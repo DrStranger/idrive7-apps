@@ -175,7 +175,7 @@ export type Tg = {
   code?: { code: string; left_min: number; link: string | null } | null;
   burned?: boolean;
   blocked?: boolean;
-  sent?: { at: number | null; kind: 'test' | 'trip'; ok: boolean; why: string | null }[];
+  sent?: { at: number | null; kind: 'test' | 'trip' | 'login' | 'storm'; ok: boolean; why: string | null }[];
 };
 
 export type Msg = { code: string; tone: string; text: string } | null;

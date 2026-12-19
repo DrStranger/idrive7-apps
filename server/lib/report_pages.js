@@ -40,7 +40,21 @@ const MODE_RU = Object.freeze({
 });
 const MODES_SHOWN = 8;
 
+/**
+ * The kind of a message the bridge sent, by its queue id: 'trip-' a trip's report, 'test-' «Проверить», 'auth-login-'
+ * and 'auth-storm-' the receiver's notes of a login (receiver.js noteMaker). Anything else counts as a trip.
+ */
+function sentKind(id) {
+    if (typeof id !== 'string') return 'trip';
+    if (id.indexOf('test-') === 0) return 'test';
+    if (id.indexOf('auth-storm-') === 0) return 'storm';
+    if (id.indexOf('auth-') === 0) return 'login';
+    return 'trip';
+}
+const SENT_RU = { trip: 'поездка', test: 'проверка', login: 'вход на сайт', storm: 'попытки входа' };
+
 /** A drive_mode (a CSV cell, a wire number, a run's bucket) in Russian; an unknown one as it came; null for none. */
+
 function modeName(x) {
     const code = C.modeCode(x);
     if (code === null) return null;
@@ -292,7 +306,7 @@ function make(o) {
             b += '<h2>Последние сообщения</h2><div class="wrap"><table><tr><th>Когда</th><th>Что</th><th>Итог</th></tr>';
             list.forEach((s) => {
                 if (!s || typeof s !== 'object') return;
-                const kind = typeof s.id === 'string' && s.id.indexOf('test-') === 0 ? 'проверка' : 'поездка';
+                const kind = SENT_RU[sentKind(s.id)];
                 b += '<tr><td>' + when(s.at) + '</td><td>' + kind + '</td><td>' + (s.ok === true ? 'отправлено' : '<span class="warn">не отправлено: ' + esc(FAIL_RU[s.code] || 'ошибка') + '</span>') + '</td></tr>';
             });
             b += '</table></div>';
@@ -394,7 +408,7 @@ function make(o) {
         out.blocked = st.last_err === 'blocked';
         const sent = await rs.readTgSent();
         out.sent = (sent && Array.isArray(sent.sent) ? sent.sent.slice(-5).reverse() : []).filter((x) => x && typeof x === 'object').map((x) => ({
-            at: isNum(x.at) ? x.at : null, kind: typeof x.id === 'string' && x.id.indexOf('test-') === 0 ? 'test' : 'trip', ok: x.ok === true,
+            at: isNum(x.at) ? x.at : null, kind: sentKind(x.id), ok: x.ok === true,
             why: x.ok === true ? null : (FAIL_RU[x.code] || 'ошибка')
         }));
         return out;

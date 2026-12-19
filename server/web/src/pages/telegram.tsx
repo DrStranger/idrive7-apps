@@ -8,6 +8,9 @@ import { Failed, Loading, Note, PageHeader, Section } from '@/components/common'
 import { Code, Live } from '@/components/viz';
 import { Button } from '@/components/ui/button';
 
+/** What each sent message was, by the kind the server gives (lib/report_pages.js sentKind). */
+const SENT_RU: Record<string, string> = { trip: 'поездка', test: 'проверка', login: 'вход на сайт', storm: 'попытки входа' };
+
 export default function TelegramPage() {
   const [sp, setSp] = useSearchParams();
   const m = sp.get('m');
@@ -131,7 +134,7 @@ export default function TelegramPage() {
             {d.sent.map((s, i) => (
               <li key={i} className="border-hair flex items-center gap-4 border-b py-3 text-sm">
                 <span className="font-mono text-[12.5px]">{dateTime(s.at)}</span>
-                <span className="text-muted-foreground">{s.kind === 'test' ? 'проверка' : 'поездка'}</span>
+                <span className="text-muted-foreground">{SENT_RU[s.kind] ?? 'поездка'}</span>
                 <span className={'ml-auto ' + (s.ok ? 'tag tag-ok' : 'tag tag-warn')}>{s.ok ? 'отправлено' : 'не отправлено: ' + s.why}</span>
               </li>
             ))}

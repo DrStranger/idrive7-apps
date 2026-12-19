@@ -41,7 +41,7 @@ const L = require('./lib/login');
 const T = require('./lib/trips');
 const { RepStore } = require('./lib/report_store');
 
-const VERSION = '0.34.0';
+const VERSION = '0.34.1';
 const TRIP_PATH = /^\/t\/([a-z0-9][a-z0-9-]{0,31})\/([A-Za-z0-9][A-Za-z0-9-]{5,63})(\.csv|\.gpx)?$/;
 const LOG_PATH = /^\/cars\/([a-z0-9][a-z0-9-]{0,31})\/logs\/([A-Za-z0-9._-]{1,100})$/;
 const API = {
@@ -417,9 +417,9 @@ async function start(opts) {
 /**
  * The Telegram note of a new login and of a login storm (PLAN D9): a message in the bridge's queue (data/tg/queue,
  * report_store.js enqueue: the bridge sends it and deletes the file), only when the bridge is on and a chat is bound.
- * The text names the device (session.js deviceLabel: «iPhone · Safari») and the time, never an address. The queue
- * takes ids of 'trip-' and 'test-' only (report_store.js, tg/main.js QUEUE_RE): the notes use 'test-login-' and
- * 'test-storm-'. Never throws and never holds a login up.
+ * The text names the device (session.js deviceLabel: «iPhone · Safari») and the time, never an address. Their ids are
+ * 'auth-login-' and 'auth-storm-' (report_store.js, tg/main.js QUEUE_RE take trip-, test- and auth-), so «Telegram»
+ * lists them as «вход на сайт» and «попытки входа». Never throws and never holds a login up.
  */
 function noteMaker(cfg, log) {
     const rs = new RepStore(cfg.data);
@@ -438,7 +438,7 @@ function noteMaker(cfg, log) {
             const text = kind === 'storm'
                 ? 'Много неверных попыток входа на сайт: больше ' + Math.max(0, Number(ev.n) - 1 || 0) + ' за час. Открытые входы работают. Если пароль простой, смените его на сервере (README, раздел «Пароль»).'
                 : 'Вход на сайт: ' + dev + ', ' + when(isFinite(ev.at) ? ev.at : now) + '. Если это были не вы, смените пароль на сервере (README, раздел «Пароль»).';
-            await rs.enqueue({ id: 'test-' + kind + '-' + now + '-' + crypto.randomBytes(3).toString('hex'), kind, text, silent: false, created: now });
+            await rs.enqueue({ id: 'auth-' + kind + '-' + now + '-' + crypto.randomBytes(3).toString('hex'), kind, text, silent: false, created: now });
             log.info('login_note', { kind, result: 'queued' });
         } catch (e) {
             log.warn('login_note', { kind, result: 'error', reason: String(e && e.code || 'error') });

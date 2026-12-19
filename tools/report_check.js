@@ -626,7 +626,16 @@ async function checkPages() {
     fs.writeFileSync(path.join(out, 'chat.json'), JSON.stringify({ chat_id: CHAT, bound_at: T0, bind_n: 1 }));
     fs.writeFileSync(path.join(out, 'status.json'), JSON.stringify({ on: true, bot: '<b>x</b>', at: NOW, last_err: 'blocked' }));
     fs.writeFileSync(path.join(out, 'sent.json'), JSON.stringify({ v: 1, sent: [{ id: 'trip-' + CAR + '-' + tripA, at: NOW - 60000, ok: true }, { id: 'test-1', at: NOW, ok: false, code: '<i>' }] }));
+    // receiver 0.34.1: the login notes (auth-login-, auth-storm-) have their own words, never «проверка»
+    fs.writeFileSync(path.join(out, 'sent.json'), JSON.stringify({ v: 1, sent: [{ id: 'trip-' + CAR + '-' + tripA, at: NOW - 60000, ok: true },
+        { id: 'auth-login-1797600000000-a1b2c3', at: NOW - 30000, ok: true }, { id: 'auth-storm-1797600000000-d4e5f6', at: NOW - 20000, ok: true },
+        { id: 'test-1', at: NOW, ok: false, code: '<i>' }] }));
     r = await get(srv, '/tg');
+    const kindsRu = (r.text.match(/<tr><td>[^<]*<\/td><td>([^<]+)<\/td>/g) || []).map((x) => x.replace(/^.*<td>([^<]+)<\/td>$/, '$1'));
+    const tgj = (await get(srv, '/ui/api/tg')).json;
+    ok(kindsRu.join(',') === 'проверка,попытки входа,вход на сайт,поездка' && tgj && tgj.sent && tgj.sent.map((x) => x.kind).join(',') === 'test,storm,login,trip',
+        '5 /tg «Последние сообщения» and /ui/api/tg: a login note «вход на сайт» (login), a storm «попытки входа» (storm), «Проверить» «проверка», a trip «поездка»',
+        kindsRu.join(',') + ' | ' + (tgj && tgj.sent ? tgj.sent.map((x) => x.kind).join(',') : 'no json'));
     ok(/Отчёты приходят в чат ••••0123 с 16\.12\.2026\./.test(r.text) && /action="\/tg\/test">\s*<input type="hidden" name="_csrf" value="[^"]+"><button>Проверить/.test(r.text) &&
         /action="\/tg\/unbind">\s*<input type="hidden" name="_csrf" value="[^"]+"><button>Отвязать/.test(r.text) &&
         r.text.indexOf(String(CHAT)) < 0 && /Бот заблокирован в чате/.test(r.text) && r.text.indexOf('<b>x</b>') < 0 && r.text.indexOf('<i>') < 0 && /не отвечено|не отправлено: ошибка/.test(r.text),
@@ -900,6 +909,11 @@ async function checkBridge() {
     ok(s1.length === 2 && s1[0].body.text === 'TRIP-ONE' && s1[0].body.disable_notification === false && s1[1].body.disable_notification === true &&
         sent.sent.filter((x) => x.ok === true).length === 2 && readJ(path.join(tg, 'out', 'status.json')).sent_n === 2,
     '7 the queue in name order: sent, the files deleted, sent.json and sent_n; silent -> disable_notification', JSON.stringify(s1.map((x) => x.body)));
+    // the receiver's login note (auth-login-…, receiver 0.34.1) goes through the same queue
+    queueMsg(tg, 'auth-login-1797600000000-a1b2c3', 'LOGIN-NOTE');
+    await until(() => fs.readdirSync(path.join(tg, 'queue')).length === 0, 10000);
+    ok(api.sends(CHAT).filter((x) => x.body.text === 'LOGIN-NOTE').length === 1 && readJ(path.join(tg, 'out', 'sent.json')).sent.some((x) => x.id === 'auth-login-1797600000000-a1b2c3' && x.ok === true),
+        '7 the queue takes the receiver\'s login note (auth-login-…): sent once, in sent.json', api.sends(CHAT).map((x) => x.body.text).join(','));
     // 429 with retry_after
     SLEEPS.length = 0;
     api.script.sendMessage = [{ status: 429, retry: 7 }];
@@ -1213,7 +1227,7 @@ async function checkCarRuns() {
     pg = await get(srv, '/records');
     ok(/<dt>0–100<\/dt><dd>4,93 с <span class="muted">машина<\/span> · /.test(pg.text) && pg.text.indexOf(P.CAR_NOTE) > 0, '13 /records: the best 0-100 is the car\'s own, marked «машина», with the note', pg.text.slice(pg.text.indexOf('<h1>'), pg.text.indexOf('<h1>') + 600));
     // a report of receiver 0.31.0 (its basis without calc): computed again once, quietly. The checks' login on the new
-    // server queues its own note (receiver 0.34.0: test-login-*), so only the trip messages are counted
+    // server queues its own note (receiver 0.34.1: auth-login-*), so only the trip messages are counted
     const tripQ = () => fs.readdirSync(path.join(dir, 'tg', 'queue')).filter((f) => /^trip-/.test(f)).length;
     const qn = tripQ();
     const ixf = path.join(dir, 'reports', CAR, 'index.json');
@@ -1366,7 +1380,7 @@ async function checkOneWriter() {
     const badR = LOGS.slice(m0).filter((l) => /"lvl":"(warn|error)"/.test(l));
     const q10 = fs.readdirSync(path.join(rd, 'tg', 'queue')).sort();
     ok(pages.every((p) => p.status === 200) && acts.every((a) => a.status === 303 && /m=(code|test)$/.test(a.headers.location)) && !badR.length &&
-        q10.length === 3 && q10.filter((f) => /^trip-/.test(f)).length === 1 && q10.indexOf('test-1.json') >= 0 && q10.filter((f) => /^test-login-\d+-[0-9a-f]{6}\.json$/.test(f)).length === 1,
+        q10.length === 3 && q10.filter((f) => /^trip-/.test(f)).length === 1 && q10.indexOf('test-1.json') >= 0 && q10.filter((f) => /^auth-login-\d+-[0-9a-f]{6}\.json$/.test(f)).length === 1,
     '10 the receiver with tg/out 0500: report, queue (the trip, «Проверить», the login\'s note), pages and actions work; no write error', badR.join(' ').slice(0, 300) + acts.map((a) => a.headers.location).join(',') + ' ' + q10.join(','));
     await srv.close();
 }

@@ -4,6 +4,13 @@ Newest first. Dates are when the build was pushed.
 
 ## Dec 19 2026
 
+- **Receiver 0.34.1: the login notes in Telegram named as such.** Server side only (`server/`, `tools/`).
+  - The receiver's notes of a new login and of a login storm are queued as `auth-login-…` and `auth-storm-…` instead
+    of `test-…`, and «Telegram» («Последние сообщения», the old page and the new one) lists them as «вход на сайт»
+    and «попытки входа», no longer as «проверка». The bridge's queue takes `trip-`, `test-` and `auth-`
+    (`server/lib/report_store.js`, `server/tg/main.js`). A note already queued as `test-…` is still sent.
+  - Checks: report_check §5 (the words and the JSON kinds), §7 (the bridge sends an `auth-` note), §10; receiver_check
+    §18. Builder, receiver and tg at 0.34.1.
 - **Cat Clusters 0.36.0: no G-ball in SPORT INDIVIDUAL, speed cameras only after pairing and along the route,
   «Карта» as the one place for the map, «О приложении» in place of «Проверки», a matte page.** «Что нового» 0.36 says
   it in five lines for the driver. To do once: parked, update Maps on cluster (in the Store, or from «Карта › Ещё» once

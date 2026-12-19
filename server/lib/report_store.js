@@ -28,7 +28,7 @@ const IO = require('./report_io');
 const F = require('./format');
 
 const QUEUE_MAX = 50;
-const QUEUE_RE = /^(trip|test)-[A-Za-z0-9-]{1,110}\.json$/;
+const QUEUE_RE = /^(trip|test|auth)-[A-Za-z0-9-]{1,110}\.json$/;
 const OWN_MAX = 32 * 1024 * 1024;        // our own files (reports/): generous, they are ours
 const isNum = (v) => typeof v === 'number' && isFinite(v);
 

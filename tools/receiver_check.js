@@ -3924,7 +3924,7 @@ async function checkLoginHttp() {
     /* -------- the Telegram note of a new login -------- */
     const td = tmpDir();
     srv = await startServer(td, { RECV_TRUST_PROXY: '1' });
-    const queue = () => { try { return fs.readdirSync(path.join(td, 'tg', 'queue')).filter((f) => /^test-login-/.test(f)); } catch (e) { return []; } };
+    const queue = () => { try { return fs.readdirSync(path.join(td, 'tg', 'queue')).filter((f) => /^auth-login-/.test(f)); } catch (e) { return []; } };
     let x = await login(srv, { ua: UA, ip: '203.0.113.77' });
     keep(x.sid, x.csrf);
     await sleep(150);

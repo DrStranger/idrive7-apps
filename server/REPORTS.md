@@ -213,8 +213,9 @@ in the queue: the receiver deletes the oldest.
 
 Since 0.34.0 the receiver also queues a note of each new login to the site and of a login storm (receiver.js
 `noteMaker`, README «Пароль»), under the same conditions (the bridge on, a chat bound): «Вход на сайт: iPhone · Safari,
-19.12 в 03:15. …», the device label and the time, never an address. Their ids are `test-login-<ms>-<hex>` and
-`test-storm-<ms>-<hex>` (the queue takes `trip-` and `test-` only), so «Telegram» lists them as «проверка».
+19.12 в 03:15. …», the device label and the time, never an address. Their ids are `auth-login-<ms>-<hex>` and
+`auth-storm-<ms>-<hex>` (since 0.34.1; the queue takes `trip-`, `test-` and `auth-`), so «Telegram» lists them as
+«вход на сайт» and «попытки входа».
 
 **Once per trip**: the file name is the trip's; before queueing, the receiver looks for that file in the queue and for
 its id in the bridge's `sent.json` (the bridge writes `sent.json` before it deletes a file), so a crash between the
