@@ -7,7 +7,8 @@
  *   countries.json   the 56 countries and territories: default mode, mobile, legal note, tier, fetch, bbox
  *   sources.json     the sources: licence, attribution, role, merge radius, schedule, urls; default (false: off until
  *                    the owner switches it on, South Tyrol's mobile checks of the day; else on); kind "file": camera
- *                    files the owner supplies in in/paid/<dir>/ (files.js), with warnDays / maxDays for their age
+ *                    files the owner supplies in in/paid/<dir>/ (files.js), with warnDays / maxDays for their age;
+ *                    addOnly: a source below all the others that only adds the cameras they do not have (merge.js)
  *   in/settings.json { v, countries: { RS: { mode, mobile, fetch } }, sources: { osm: true }, accept: [{source, cc, held}],
  *                      refresh_n, at }                                                              (owner's overrides)
  *   in/manual.json   { v, items: [{ id, type, lat, lon, end_lat?, end_lon?, maxspeed, bearing, bidir, cc, unofficial, note, at }] }
@@ -24,11 +25,13 @@ const MODES = ['warn', 'zone', 'off'];
 const TYPES = ['fixed', 'red_light', 'average_section', 'mobile_zone', 'zone'];
 const KINDS = ['camera', 'not_here', 'mobile'];
 const BALKANS = ['RS', 'HR', 'BA', 'ME', 'MK', 'AL', 'XK', 'SI', 'BG', 'RO', 'GR', 'HU'];
-/** Merge priority (lower wins). paid: a licensed base the owner supplies as files (SCDB), below his own records, the
+/** Merge priority (lower wins). paid: a licensed base the owner supplies as files (SCDB, POIbase), below his own records, the
  * official feeds and OpenStreetMap (18.12.2026): a merged camera keeps their id, place, bearing and limit, so the car's
  * «камеры нет» marks and the owner's hides, which name cameras by id, stay valid; the paid file adds its limit where
- * none is known. */
+ * none is known. ADD_RANK: a source that only adds (sources.json addOnly: POIbase), below all the others whatever its
+ * role: merge.js gives it a group only where no other source has a camera near. */
 const ROLE_RANK = { own: 0, official: 1, curated: 2, osm: 3, paid: 3.5, other: 4 };
+const ADD_RANK = 5;
 /**
  * The caps (bytes) of the builder's files the receiver reads (data/cams/out): what the real files need with room to
  * spare, no more, because dense JSON swells about 22 times when parsed (review S-2 of 17.12.2026). The builder warns
@@ -179,10 +182,11 @@ function cleanMarks(raw) {
     return { v: 1, marks: marks.slice(0, 20000).map(cleanMark).filter(Boolean) };
 }
 
-/** Merge priority of a source id: own 0, official 1, curated 2, osm 3, paid 3.5, other 4. */
+/** Merge priority of a source id: own 0, official 1, curated 2, osm 3, paid 3.5, other 4, one that only adds 5. */
 function rank(source) {
     if (source === 'own') return 0;
     const s = SRC[source];
+    if (s && s.addOnly) return ADD_RANK;
     return s ? (ROLE_RANK[s.role] !== undefined ? ROLE_RANK[s.role] : 4) : 4;
 }
 /** The role of a source id ('own' for the owner's records). */
@@ -191,11 +195,13 @@ const role = (source) => (source === 'own' ? 'own' : SRC[source] ? SRC[source].r
 const isFile = (source) => !!(SRC[source] && SRC[source].kind === 'file');
 /** A licensed base the owner pays for (role paid). */
 const isPaid = (source) => role(source) === 'paid';
+/** A source that only adds cameras no other source has (sources.json addOnly: POIbase). */
+const isAddOnly = (source) => !!(SRC[source] && SRC[source].addOnly);
 /** A day list (sources.json lifetimeH: South Tyrol's mobile checks of the day, it_bz): mobile police, not a place. */
 const isDayList = (source) => !!(SRC[source] && SRC[source].lifetimeH);
 
 module.exports = {
     OUT_MAX,
     COUNTRIES, SOURCES, BY_CC, SRC, MODES, TYPES, KINDS, BALKANS, CC_RE, SRC_RE, HELD_RE, MAN_RE, MARK_RE, CAR_RE, TRIP_RE, SET_RE,
-    ROLE_RANK, cleanSettings, effective, guessCountry, candidates, countryByGrid, parsePoint, cleanManual, cleanManualItem, cleanMarks, cleanMark, rank, role, isFile, isPaid, isDayList, r6
+    ROLE_RANK, ADD_RANK, cleanSettings, effective, guessCountry, candidates, countryByGrid, parsePoint, cleanManual, cleanManualItem, cleanMarks, cleanMark, rank, role, isFile, isPaid, isAddOnly, isDayList, r6
 };

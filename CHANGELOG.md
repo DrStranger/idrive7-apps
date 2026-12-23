@@ -2,6 +2,27 @@
 
 Newest first. Dates are when the build was pushed.
 
+## Dec 23 2026
+
+- **Receiver 0.34.2: a second bought camera base, POIbase (KML), that only adds.** Server side only (`server/`,
+  `tools/`). The owner copies the `.kml` files of his POIbase download to `in/paid/poibase/` himself (README «Купленная
+  база (POIbase)»: `unzip`, `scp -p`, the same one-command swap as SCDB's); no POIbase data is in the repository.
+  - `server/cams/files/poibase.js`: one KML file per kind, the kind from its name. Fixed cameras, red lights and the
+    starts of sections are taken; mobile places, section ends, distance, access and lorry checks, semi-stationary ones
+    and dummies are only counted. No street, town or post code is kept; the id is a hash of the type and the place. A
+    file cut short refuses the set, a web page or a zip named `.kml` is skipped.
+  - It never changes another camera (`addOnly` in `sources.json`): its points merge last, within 100 m of any camera of
+    OpenStreetMap, an official list, SCDB or the owner they are that camera, and only a limit nobody knew is filled.
+    SCDB and OpenStreetMap still meet at their own radii, and no two cameras are joined through a POIbase point. A
+    section takes a POIbase point within 100 m of its start, but only within 15 m of its end (nothing else warns there).
+  - The country the file gives counts only inside that country's border or within 1.5 km of it; else the borders decide.
+    An OpenStreetMap, official or SCDB camera within 100 m decides first.
+  - SCDB and POIbase are independent: guards, age, errors and a crash of one leave the other in use. They share the
+    budget (150 000 / 60 000); over it together SCDB is used and POIbase waits, with a line in «Внимание», and is read
+    again once SCDB's set shrank or went.
+  - «Камеры»: POIbase in «Источники», its own line and warnings; private licence in the packs.
+  - Checks: cams_check §15 Q (invented rows only; README's commands run as written in bash and zsh). Builder, receiver and tg at 0.34.2.
+
 ## Dec 19 2026
 
 - **Receiver 0.34.1: the login notes in Telegram named as such.** Server side only (`server/`, `tools/`).

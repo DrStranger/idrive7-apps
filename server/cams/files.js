@@ -2,13 +2,13 @@
 /**
  * files.js - the driver of the file sources (server/CAMS.md "File sources"): camera files the owner has the rights to
  * and copies to data/cams/in/paid/<dir>/ himself (scp; the builder sees in/ read-only and never writes there). Generic
- * for every file format: a format is a module files/<id>.js (SCDB ASC: files/scdb.js) with
+ * for every file format: a format is a module files/<id>.js (SCDB ASC: files/scdb.js, POIbase KML: files/poibase.js) with
  *   { id, dir, accept(name), caps: { fileMax, totalMax, rowsMax, filesMax }, parse(files, ctx) -> { points, sections, stats, feedDate } }
  * and one sources.json entry ("kind": "file", its role, radius, attribution, warnDays, maxDays).
  *
  * This module lists a source's folder (a real folder, plain files only, names the format accepts; dot-folders such as
  * in/paid/.scdb-new are never read), reads the files within the caps, has them parsed, gives every point and section its
- * country (country.js; a format that brings a country keeps it when that country's bbox holds the point), turns the
+ * country (country.js; one the format brings counts where that country's border allows it), turns the
  * suspect sections into a point at their start and returns the records per country within the budget of all file
  * sources (BUDGET), with counts for the page: never a position, never a file name the format does not accept.
  *
@@ -28,7 +28,7 @@ const G = require('./geo');
 const S = require('./settings');
 const CO = require('./country');
 
-const FORMATS = { scdb: require('./files/scdb') };
+const FORMATS = { scdb: require('./files/scdb'), poibase: require('./files/poibase') };
 const LONG_M = 50000;
 const BENT = 1.5;
 const TURN_DEG = 45;
@@ -87,11 +87,14 @@ async function listing(inDir, id) {
     return out;
 }
 
-/** Labels for the country rule: the records of every source in out/src but the file sources and rs_toll (its plazas). */
-async function labels(srcDir) {
+/**
+ * Labels for the country rule: the records of every source in out/src but the file sources and rs_toll (its plazas); with
+ * files (ids): those of these file sources alone (run's known, for a source that only adds).
+ */
+async function labels(srcDir, files) {
     const L = CO.labels();
     for (const s of S.SOURCES) {
-        if (s.kind === 'file' || s.id === 'rs_toll') continue;
+        if (files ? files.indexOf(s.id) < 0 : s.kind === 'file' || s.id === 'rs_toll') continue;
         for (const c of S.COUNTRIES) {
             const x = await FS.readGzJson(path.join(srcDir, s.id, c.cc + '.json.gz'));
             if (x && Array.isArray(x.records)) x.records.forEach((r) => { if (r && r.country === c.cc) L.add(r.lat, r.lon, c.cc); });
@@ -126,12 +129,17 @@ function suspect(line, len, straight) {
 
 const okPt = (lat, lon) => typeof lat === 'number' && typeof lon === 'number' && lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180;
 
-/** The rows the other file sources in use hold (their caches, by the jobs' counts): { n, byCc } for run()'s budget. */
+/**
+ * The rows the other file sources in use hold (their caches, by the jobs' counts): { n, byCc } for run()'s budget. The
+ * rows of a source that only adds (POIbase) count for nothing against another one's set: SCDB's set is never refused for
+ * them; main.js leaves the adding source out when both are over the budget (crowded).
+ */
 function othersOf(id, jobs, used) {
     const out = { n: 0, byCc: {} };
     Object.keys(jobs || {}).forEach((k) => {
         const j = jobs[k];
         if (!j || j.source === id || !S.isFile(j.source) || !used(j.source) || !(j.count > 0)) return;
+        if (S.isAddOnly(j.source) && !S.isAddOnly(id)) return;
         out.n += j.count;
         out.byCc[j.cc] = (out.byCc[j.cc] || 0) + j.count;
     });
@@ -139,10 +147,23 @@ function othersOf(id, jobs, used) {
 }
 
 /**
+ * Rows per country (perCc) with what the other file sources hold (oth) against the budget: null, or what is over it:
+ * { rows, max, cc, cc_rows, cc_max } (cc: the first country over its cap, else null). run() adds others (the others'
+ * rows) when the set fits alone and only not beside them.
+ */
+function overBudget(perCc, oth, B) {
+    const rows = Object.keys(perCc).reduce((a, cc) => a + perCc[cc], 0) + oth.n;
+    const in1 = (cc) => perCc[cc] + (oth.byCc[cc] || 0);
+    const cc = Object.keys(perCc).sort().find((x) => in1(x) > B.ccMax) || null;
+    return rows > B.keptMax || cc ? { rows, max: B.keptMax, cc, cc_rows: cc ? in1(cc) : 0, cc_max: B.ccMax } : null;
+}
+
+/**
  * One run of a file source over its listing: read (caps), parse, country, sections. Nothing is written here, and the
  * records are built one country at a time when asked (records(cc)): a big set never sits on the heap as objects.
- * opts: { L (labels), now, others ({ n, byCc }: othersOf), budget (BUDGET) }.
- * -> { err: null | 'too_big' | 'unreadable' | 'not_asc', ccs: [CC with rows], records(cc) -> [records sorted by id], stats,
+ * opts: { L (labels), known (labels of the other file sources in use, for a source that only adds: country.js assign),
+ *         now, others ({ n, byCc }: othersOf), budget (BUDGET) }.
+ * -> { err: null | 'too_big' | 'unreadable' | 'not_asc' (no file like the format) | 'cut' (POIbase: a file without its end), ccs: [CC with rows], records(cc) -> [records sorted by id], stats,
  * feedDate, changed: the files read with another size than the listing gave }.
  * On an error nothing is to be taken: a file it may not read, no file of the set like the format, more than the caps
  * (the lines, or the rows kept with the other file sources' over BUDGET: stats.over).
@@ -180,10 +201,7 @@ async function run(id, list, opts) {
     const CCS = S.COUNTRIES.map((c) => c.cc);
     const ccIdx = {};
     CCS.forEach((c, i) => { ccIdx[c] = i; });
-    const countryOf = (x) => {
-        if (x.country && S.BY_CC[x.country] && S.candidates(x.lat, x.lon).indexOf(x.country) >= 0) return { cc: x.country, how: 'given' };
-        return CO.assign(L, x.lat, x.lon);
-    };
+    const countryOf = (x) => CO.assign(L, x.lat, x.lon, x.country, opts.known);
     const point = (x, cc) => {
         const r = {
             id: id + ':' + x.id, source: id, ref: String(x.ref === undefined ? x.id : x.ref).slice(0, 64), lat: G.r6(x.lat), lon: G.r6(x.lon), type: x.type,
@@ -219,7 +237,7 @@ async function run(id, list, opts) {
         const line = Array.isArray(x.line) && x.line.length >= 2 && x.line.every((q) => Array.isArray(q) && okPt(q[0], q[1])) ? x.line : [[x.lat, x.lon], [x.end_lat, x.end_lon]];
         const len = G.lineLen(line), straight = G.dist(x.lat, x.lon, x.end_lat, x.end_lon);
         let why = suspect(line, len, straight);
-        if (!why && CO.assign(L, x.end_lat, x.end_lon).cc !== a.cc) why = 'border';
+        if (!why && CO.assign(L, x.end_lat, x.end_lon, null, opts.known).cc !== a.cc) why = 'border';
         if (why) {
             st.suspect[why]++;
             const key = ID_RE.test(String(x.start)) ? String(x.start) : String(x.id);
@@ -235,12 +253,11 @@ async function run(id, list, opts) {
     }
     asPoint.forEach(addSec);
     // the budget, before a record is built: with what the other file sources in use hold, in all and per country
-    const B = opts.budget || BUDGET;
-    const oth = opts.others || { n: 0, byCc: {} };
-    const kept = Object.keys(perCc).reduce((a, cc) => a + perCc[cc], 0);
-    const overCc = Object.keys(perCc).sort().find((cc) => perCc[cc] + (oth.byCc[cc] || 0) > B.ccMax) || null;
-    if (kept + oth.n > B.keptMax || overCc) {
-        st.over = { rows: kept + oth.n, max: B.keptMax, cc: overCc, cc_rows: overCc ? perCc[overCc] + (oth.byCc[overCc] || 0) : 0, cc_max: B.ccMax };
+    const B = opts.budget || BUDGET, oth = opts.others || { n: 0, byCc: {} };
+    const over = overBudget(perCc, oth, B);
+    if (over) {
+        // the set by itself is too big, or only together with the others' (the page says which)
+        st.over = overBudget(perCc, { n: 0, byCc: {} }, B) || Object.assign(over, { others: oth.n });
         out.err = 'too_big';
         return out;
     }
@@ -256,4 +273,4 @@ async function run(id, list, opts) {
     return out;
 }
 
-module.exports = { FORMATS, ids, listing, labels, run, othersOf, suspect, dirAt, BUDGET, LONG_M, BENT, TURN_DEG, TURN_AT_M, CONF, RULE: CO.RULE };
+module.exports = { FORMATS, ids, listing, labels, run, othersOf, overBudget, suspect, dirAt, BUDGET, LONG_M, BENT, TURN_DEG, TURN_AT_M, CONF, RULE: CO.RULE };

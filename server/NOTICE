@@ -66,6 +66,9 @@ tools/fixtures/cams/; tools/fixtures/cams/SOURCES.md gives each file's address, 
    code reads files in the SCDB ASC layout; their licence is the owner's own (a private SCDB.info licence); packs
    built from them carry "SCDB.info (private licence)" and are for the owner's car only. No SCDB data, file or text is
    included; the tests use invented rows.
+   The same for the source "poibase" (data/cams/in/paid/poibase/): files in the POIbase KML layout under the owner's
+   own private POIbase licence; packs built with them carry "POIbase (private licence)". No POIbase data, file or text
+   is included.
 
 11. Natural Earth - admin-0 countries at 1:10m, version 5.1.1 (server/cams/borders.json: the borders the country rule
    of the camera files uses, and the other countries' land in their bboxes). Public domain,

@@ -1,10 +1,10 @@
 # The camera base (server side)
 
 Speed-camera places for the owner's car, collected on the owner's own server from open sources, plus camera files the
-owner has the rights to (a paid base under a private licence, such as the SCDB ASC download), which he copies to the
-server himself (never Waze, Google or a base scraped from an app), merged into one base per country and packed for
-the car (Cat Clusters 0.33 reads the packs; a later release sends the driver's marks back). Russian help for
-the owner is in README.md («Камеры»); the car's routes are in API.md.
+owner has the rights to (a paid base under a private licence, such as the SCDB ASC or the POIbase KML download), which
+he copies to the server himself (never Waze, Google or a base scraped from an app), merged into one base per country
+and packed for the car (Cat Clusters 0.33 reads the packs; a later release sends the driver's marks back). Russian help
+for the owner is in README.md («Камеры»); the car's routes are in API.md.
 
 ## Shape
 
@@ -62,6 +62,7 @@ every string from out/ is escaped on the page.
 | `it_bz` | IT (South Tyrol) | the day's mobile checks, expiring after 24 h; off by default (`default: false`): the owner switches it on in «Источники» | WFS GeoJSON | CC0 1.0 | Provincia autonoma di Bolzano, civis.bz.it (CC0) | official, mobile_zone |
 | `fi_vayla` | FI | "Kameravalvonta" signs -> zones of 2 km, confidence 0.5 | OGC API Features | CC BY 4.0 | Väylävirasto (CC BY 4.0) | official, zone |
 | `scdb` | every country (by the country rule below) | the owner's SCDB ASC files in `in/paid/scdb/`: fixed, red-light (with or without a limit), sections; confidence 0.7 | ASC text files (below) | the owner's private SCDB.info licence | SCDB.info (private licence) | paid, 50 m |
+| `poibase` | every country (the file's own code, checked against the borders, else the country rule) | the owner's POIbase KML files in `in/paid/poibase/`: fixed, red-light (with or without a limit), the starts of sections as points; confidence 0.7 | KML files (below) | the owner's private POIbase licence | POIbase (private licence) | paid, `addOnly`, 100 m |
 
 Addresses and schedules: `server/cams/sources.json`; files with a date in their name (PL, FR) are found through the
 portal's API on every fetch, and only on the portal's own hosts.
@@ -75,7 +76,7 @@ within 300 m) median 7 m, p75 38 m, p90 59 m, max 71 m, the far ones OSM nodes n
 -> 75 m; Brussels (95 of 140) median 10 m, p75 19 m, then three at 31-32 m and a tail of other cameras at 56-277 m
 -> 40 m.
 
-Not in v1 (later): POIbase (KML): a second file format, `files/poibase.js` once its file is seen; ES (DGT DATEX II stale since 12.2025; Radares Anunciados ODbL unchecked), SE (needs a key), LT / LV /
+Not in v1 (later): ES (DGT DATEX II stale since 12.2025; Radares Anunciados ODbL unchecked), SE (needs a key), LT / LV /
 EE (licence not stated), UA (HTML without a licence), BG ОДМВР and BG TOLL (road and km, needs map matching), HU VÉDA
 (addresses), RS PDF МВД (addresses, no coordinates: cross-check only), German cities (Germany is off), MapAtlas Camera
 Index (CC BY 4.0 claimed, but crowd reports of a commercial navigation app with unverified upstream provenance and
@@ -103,8 +104,13 @@ reads them (the page shows what the builder reports).
         stats: { files, lines, bad, bad_files, not_asc, range, dup, orphan, outside, ... }, feedDate, err? } }
   ```
   The driver gives each record its id (`<source>:<id>`), `conf` 0.7, `fetched` (the newest file's date) and its
-  country; a format that brings a country keeps it when that country's bbox holds the point; a direction, when a format
-  has one, passes through. A second format (POIbase) is a module, a sources.json entry and its invented fixture.
+  country (a country a format brings is checked first: "The country of a point"); a direction, when a format has one,
+  passes through. A further format is a module, a sources.json entry (`fmt`: what the page calls its files) and its
+  invented rows in the tests.
+- **SCDB and POIbase are independent.** Each has its folder, its caches, its guards and its line on the page; a set of
+  one that is cut, unreadable, too big, expired, removed or switched off changes nothing of the other's. When both are
+  due in one step (both new, or the daily run), the first one's rebuild is done and its `running` mark taken off before
+  the second one is read (main.js `settle`), so a crash is put down to the set being read, never to both.
 - **Reading.** The folder is listed (a real folder, plain files, `O_NOFOLLOW`; dot-folders such as `in/paid/.scdb-new`
   are never read) at the start of every pass and, while a pass collects countries (hours, for Europe), between its
   jobs, before each try of an Overpass job and every 30 s while a request waits (that one only lists: nothing is
@@ -114,33 +120,40 @@ reads them (the page shows what the builder reports).
   when its listing (names, sizes, mtimes) is the same as one at least 30 s older with no other between (a copy in
   progress is never half-read) and new: files copied during a long pass are read within minutes, not after it (tail F1
   of 18.12.2026: before, only once a pass). Again, at the start of a pass only (once a pass, as before): once a day,
-  or when the labels of the country rule changed by a tenth (the first OpenStreetMap answers after an install). Caps:
+  or when the labels of the country rule changed by a tenth (the first OpenStreetMap answers after an install). A source
+  that only adds (POIbase) also at the next step after the sets it stands beside changed (SCDB's came, changed, was
+  switched off, removed or expired: main.js `besideOf`, `files.poibase.beside`), unless it has no room beside them: a set
+  refused beside SCDB's is taken as soon as it fits. Caps:
   a file over `fileMax` is skipped (`too_big`), the others used; over `totalMax`, `rowsMax` or `filesMax` the run
   stops, nothing is taken, the old caches stay in use and /cams says «файлы не прочитаны». SCDB: 8 MiB a file,
   32 MiB, 400 000 lines (the pack's row cap), 200 files. The parsed points are typed columns, the records are built one
   country at a time: a 200 000-line set peaks at a few MB of heap while it is parsed.
 - **The budget** (`files.js` `BUDGET`, review P-car-1 of 18.12.2026): the line caps bound the parse, not the builder.
   Merging, the bases and the packs hold every row a file source keeps after the country rule, so the rows kept by all
-  file sources in use together (SCDB, POIbase later) are capped: 150 000 in all, 60 000 in one country (raised on
-  18.12.2026 from 80 000 and 25 000, the owner's decision: POIbase joins under the same budget). Over it the run stops
-  before a record is built (`too_big`, `stats.over`): nothing taken, the old caches stay, /cams names the count and the
-  cap. The container is sized for it: compose gives `cams` 640 MiB and `--max-old-space-size=384`. Measured on
-  synthetic sets with a synthetic full OpenStreetMap (node:22, the same limits): at the budget (spread over ten
-  countries, 60 000 in two, the B8 grid) a pass peaks at about 300-385 MiB, under 60 % of the limit; one row more,
-  twice the budget or twice a country's cap: refused at about 100-145 MiB, the builder alive. §15 B8 runs a full
-  builder pass at the budget under `--max-old-space-size=384`, and one row more is refused. The budget bounds rows, not
-  the europe pack's bytes (the car's cap is 2 MiB, `shared/cams.js` `PACK_MAX`, the publish cap too): at the budget
-  synthetic points alone made it about 1.4 MB (three countries) to 1.9 MB (thirty, beside a synthetic full
-  OpenStreetMap); a section takes two to three times a point's bytes, so a set with more sections goes over (a third of
-  150 000: 2.2 MB). Past 1.5 MiB /cams warns «близко к пределу машины»; over 2 MiB publish keeps the old europe pack
-  (the car gets none of the new cameras) and /cams says «Пакет europe не обновлён: новый — N КБ, … больше предела
-  машины» (status.json `pack_over`; §15 B14 at the budget). Then switch off far countries in «Страны».
+  file sources in use together (SCDB, POIbase) are capped: 150 000 in all, 60 000 in one country (raised on 18.12.2026
+  from 80 000 and 25 000, the owner's decision: POIbase joins under the same budget). Over it the run stops before a
+  record is built (`too_big`, `stats.over`): nothing taken, the old caches stay, /cams names the count and the cap. A
+  source that only adds (POIbase) never costs SCDB its place: SCDB's set is measured without it (`othersOf`), and when
+  the caches of both are over the budget together, POIbase's go unused (main.js `crowded`, `files.poibase.crowd`, a
+  line in «Внимание») until they fit again. A POIbase set that fits alone but not beside SCDB's is refused with both counts
+  (`stats.over.others`: «вместе с другими купленными файлами камер больше…»). The container is sized for it: compose gives `cams` 640 MiB and
+  `--max-old-space-size=384`. Measured on synthetic sets with a synthetic full OpenStreetMap (node:22, the same
+  limits): at the budget (spread over ten countries, 60 000 in two, the B8 grid) a pass peaks at about 300-385 MiB,
+  under 60 % of the limit; one row more, twice the budget or twice a country's cap: refused at about 100-145 MiB, the
+  builder alive. §15 B8 runs a full builder pass at the budget under `--max-old-space-size=384`, and one row more is
+  refused. The budget bounds rows, not the europe pack's bytes (the car's cap is 2 MiB, `shared/cams.js` `PACK_MAX`,
+  the publish cap too): at the budget synthetic points alone made it about 1.4 MB (three countries) to 1.9 MB (thirty,
+  beside a synthetic full OpenStreetMap); a section takes two to three times a point's bytes, so a set with more
+  sections goes over (a third of 150 000: 2.2 MB). Past 1.5 MiB /cams warns «близко к пределу машины»; over 2 MiB
+  publish keeps the old europe pack (the car gets none of the new cameras) and /cams says «Пакет europe не обновлён:
+  новый — N КБ, … больше предела машины» (status.json `pack_over`; §15 B14 at the budget). Then switch off far
+  countries in «Страны».
 - **Errors that never empty a set** (review P-car-2): a folder the builder may not enter or list, or a file of the
   format it may not read (README step 3 skipped: `chown 1000`, `chmod 700/600`): `dir_err: 'unreadable'`; a folder that
   is a link: `'unsafe_dir'`. Then the last listing stays (an unreadable set is not an empty one: no SCDB dropped, no
   «было N, пришло 0» to accept), nothing is parsed, and /cams says what to do. A file unreadable at the read itself:
-  `err: 'unreadable'`; not one file of the set like the format: `err: 'not_asc'`; both: nothing taken, the old caches
-  stay. A missing folder is no files (`none`).
+  `err: 'unreadable'`; not one file of the set like the format: `err: 'not_asc'` (KML too); a POIbase file without its
+  end: `err: 'cut'`; each time nothing is taken, the old caches stay. A missing folder is no files (`none`).
 - **A crash on a set**: `files.<id>.running` (the listing's signature) is in status.json before the parse and cleared
   after the rebuild with it (the step of a pass, or of a job between its tries). A builder killed in between (docker's
   OOM kill) finds it at its next start: `err: 'crashed'`, the source unused (its caches may be half the new set's), no
@@ -150,7 +163,7 @@ reads them (the page shows what the builder reports).
 - **Taking.** Per country through `take()`, as a feed's answer (`out/src/<source>/<CC>.json.gz`, the shrink guard and
   «Принять новое» included); a country whose rows are all gone gets 0. `last_ok` and «Последний приход» are the newest
   file's date (`scp -p` keeps it). Never fetched (no job), never in a country's freshness. Used while the source is on,
-  its folder has files and the newest file is at most `maxDays` old (SCDB 365: a yearly licence); off, removed or
+  its folder has files and the newest file is at most `maxDays` old (365 for both: yearly licences); off, removed or
   expired: its caches stay on disk unused, nothing is held (the country guard does not fire: the list of sources
   changed). After `warnDays` (30) /cams asks for a fresh file.
 - **The SCDB ASC layout** (`files/scdb.js`), in our words: one text file per kind, `SCDB_<Kind>[_<limit>].asc`, read
@@ -170,6 +183,32 @@ reads them (the page shows what the builder reports).
   | `SCDB_Section_<n>.asc`, `SCDB_Section_variable.asc` | a section's start, with its limit |
   | `SCDB_Section_End.asc`, `SCDB_Section_MID.asc` | a section's end(s) and points along it: id `1e9 + start * 1000 + k`, k from 1; one without its start: `orphan` |
   | `SCDB_Tunnel.asc` | no row: a point tied by id to a camera or a section start, not at its place; that camera's `ref` gets ` T` (`tunnel`; no such id: `tunnel_alone`) |
+- **The POIbase KML layout** (`files/poibase.js`), in our words: a zip with one KML file and one picture per kind; the
+  file's name says the kind (German, with spaces, UTF-8, its umlaut in whatever way the unzip wrote it). One file is one
+  long line of placemarks: a name, a description `[<CC>-<post code>] F<limit>; <street> [<town>]` (about 4 % without
+  the country part), an address and `<coordinates>lon,lat[,alt]</coordinates>`. No id, no direction. The street, the
+  town, the post code and the address are never kept: a record has its place, kind, limit and country, and one letter
+  for its `ref` (f fixed, v variable, t tunnel, r red light, s section start).
+
+  | file | record |
+  |---|---|
+  | `Blitzer fest.kml`, `Blitzer fest <n>kmh.kml` | fixed, limit 0 or n |
+  | `Blitzer fest <n>mph.kml` | fixed, limit 0 (the car's limits are km/h; as OpenStreetMap's mph) |
+  | `Blitzer fest variabel.kml` | fixed, limit 0, `maxspeed_raw: 'variable'` |
+  | `Blitzer fest im Tunnel.kml` | fixed, limit 0 |
+  | `Blitzer fest Ampel.kml`, `Blitzer fest Ampel <n>kmh.kml` | red_light, limit 0 or n |
+  | `Blitzer fest Abschnittskontrolle.kml`, `… <n>kmh.kml` | a section's START as a fixed point with its limit (`starts`): the ends are a list of their own with nothing that ties them to a start |
+  | `… Abschnittskontrolle Ende`, `… Abstand`, `… Attrappen`, `… Zufahrtskontrolle`, `Blitzer LKW`, `Blitzer teilstationär`, every `Blitzer mobil …` | no row: ends, distance checks, dummies, access checks, lorries, semi-stationary and mobile places; counted by kind (`left`) |
+
+  The file is read once, front to back, tag by tag (no regular expression over more than a tag, a description's first 80
+  characters or one pair of coordinates; comments and CDATA are skipped as such), so 8 MB of anything take well under a
+  second or two. A placemark without one good pair of coordinates is `bad`; a file with more bad ones than good ones,
+  or whose first tag is not KML's (a web page, a zip), is skipped whole and named (`not_asc`). A file of a kind that is
+  taken that ends before `</kml>` was cut on the way: the whole set is refused (`cut`, its name on the page), since a
+  cut one-line file still reads as a good one with fewer cameras. SCDB's caps.
+  The id is a hash of the type (fixed or red light) and the place at 5 decimals (`poibase:<hash>`): the same camera in
+  a later download, in another file or with another limit keeps it. One type at one place twice is one record (`dup`)
+  with the lowest limit the lists know.
 - **Sections** (every file source): one record per start-end pair (`<source>:<start>-<k>`), the length along its line
   (start, its MIDs in order along the way, end; at most 32 points kept); with several ends a MID goes to the pair whose
   straight line passes nearest (the first end on a tie; each MID is measured once against each end of its start). A suspect one is packed as one fixed point at its start (`<source>:<start>`, the
@@ -178,7 +217,15 @@ reads them (the page shows what the builder reports).
   section by the straight distance to its end), `bent` the line 1.5 times its straight distance or more, or its first
   300 m more than 45 degrees off the straight way (the car takes a section's start only within 45 degrees of its
   bearing), `border` the end in another country. A start without an end: a point.
-- **The country of a point** (`country.js`, rule 2), for files that bring none. The candidates: the countries whose
+- **The country of a point** (`country.js`, rule 2). A country the file brings (POIbase's `[CC-…]`; two capitals, one
+  of the 56) counts when the point lies inside its border or within 1.5 km of its line (`given`), unless a label of
+  another candidate lies within 100 m (`exact`: the same camera, and a camera merges only within its country). For a
+  source that only adds, a camera of the other file sources in use within 100 m decides next, before the file's own code
+  (SCDB's caches, whose countries this rule gave: `labels(src, files)`; for these 100 m only, never as a label near a
+  line): else a POIbase point with a neighbour's code would bring back a hidden SCDB camera, or an exact place beside a
+  French zone. A code
+  of another country, an unknown one (`KM`, three letters) or none: the borders decide, as for SCDB. The candidates:
+  the countries whose
   bbox (or boxes) holds the point (none: dropped, `outside`). Then a label of a candidate within 100 m: its country
   (`exact`: the same camera). Labels: the records of the other sources' caches in `out/src` (OpenStreetMap by the
   country's area, an official feed by its country; not rs_toll's plazas; never `out/db` or `cc_grid.json`, which hold
@@ -248,8 +295,23 @@ reads them (the page shows what the builder reports).
   traffic: GB IE MT CY IM JE GG). A paid section along a toll corridor folds into the ticket's section, before any
   point folds into a section; a section led by SCDB takes another source's camera at its start only, never at its end
   ("Merging").
+- **A source that only adds** (`addOnly` in sources.json: POIbase, whose places are off by 25-100 m against SCDB's and
+  OpenStreetMap's): rank 5, below every other source. Its points come after all the others are merged (merge.js
+  `addPoints`). A point within `matchRadiusM` (100 m) of any row of another source's camera, or of the start of another
+  source's section (15 m at its end or at a toll plaza), is that camera: it gives its limit when the camera has none
+  (`maxspeed_src: 'poibase'`), and nothing else. The id, the place, the type, the direction, the confidence, the dates
+  and the hides of a camera another source has are the same with and without POIbase, in the base and in every pack; a
+  limit it filled moves no zone and gives way to another source's across a border. Further points of it by the same
+  camera are `covered`. The 100 m are its own: SCDB and OpenStreetMap still meet at 50 and 30 m, and no two of their
+  cameras are joined through a point of POIbase. Where no other source has a camera, the point is one (`poibase:<hash>`,
+  no direction, as an SCDB-only one); a fixed and a red-light point of it at one place are one red-light camera with the
+  limit. «Камеры нет» on such a camera hides it alone, never one another source has there later. A section's end is no
+  camera: the car takes a section at its start, so a red light at the crossing after the end or the start of the section
+  for the way back (when the others have one way only) stays a camera of its own; a camera another source has at the end
+  is known at 100 m as any other.
 - **The page**: «Источники» has the source's row (its licence «… — частная лицензия, только для этой машины», the
-  file's date, its records, merged, new) and one line under the table: «SCDB: файл от ДД.ММ.ГГГГ, в базе N (совпали N,
+  file's date, its records, merged, new; a source that only adds counts for nothing in the other sources' merged and new)
+  and one line under the table: «SCDB: файл от ДД.ММ.ГГГГ, в базе N (совпали N,
   новых N). Не взяты: вне 56 стран — N; участков стало точками — N; на платных участках Сербии — N; плохих строк —
   N. Частная лицензия, только для этой машины.» («вне 56 стран»: outside every bbox, on the other land 500 m and more
   from the candidates' lines, or in the sea with other land nearer or 10 km from any; zero parts left out; no files:
@@ -260,9 +322,14 @@ reads them (the page shows what the builder reports).
   в ближайшие минуты» until the builder has). «Внимание»: the file older than `warnDays`, expired, not read (too
   big, over the budget with its count, no read rights with README step 3, none like ASC), the builder died on the set
   (`docker compose restart cams` for one more try), a file not like ASC (its name, when the format accepts it), a
-  folder that is a link. The footer names the paid base only while it is in use. Counts and a date only: never a row,
+  folder that is a link. POIbase's lines are the same with «KML» for «ASC», «плохих точек», and the kinds it leaves
+  out («мобильные посты — N, концы участков, дистанция, въезд, грузовые, муляжи и прочие — N»); in «Внимание» also a cut
+  file and the two sets over the budget together (only while nothing else keeps POIbase out; beside any other error of its
+  set). A source whose folder is gone has no error lines. The footer names the paid base only while it is in use. Counts and a
+  date only: never a row,
   a place or a file name the format does not accept (status.json `files.<id>`, summary.json `merge`).
-- **The pack**: `lic` gets `['scdb', 'private', 'SCDB.info (private licence)']`; `attr` names the file sources right
+- **The pack**: `lic` gets `['scdb', 'private', 'SCDB.info (private licence)']` and
+  `['poibase', 'private', 'POIbase (private licence)']` (in that order); `attr` names the file sources right
   after OpenStreetMap (the car folds the line to 4 lines and cuts the end). Format v1 unchanged.
 - **Logs**: `files` (source, status, n files, bytes, rows, ms; `code` on an error: `borders` when the server's
   borders.json is missing, cut or without a country, read again once after a restart; `write` when a cache could not
@@ -351,7 +418,7 @@ Normalisation (each rule is a check in tools/cams_check.js §3):
 
 ```
 { id          'osm:n123' | 'osm:r45' | 'pl:<code>' | 'fr:<id>' | 'no:<nvdb id>' | 'man:<hex>' | 'own:<mark id>' | 'rst:<corridor>-<i>-<f|b>' |
-              'scdb:<id>' | 'scdb:<start>-<k>' ...
+              'scdb:<id>' | 'scdb:<start>-<k>' | 'poibase:<hash>' ...
               (the canonical id of the best source; stable while that source stays the best)
   lat, lon    degrees, 6 decimals (a section: its start)
   type        fixed | red_light | average_section | mobile_zone | zone
@@ -468,12 +535,13 @@ No camera twice (the owner, 18.12.2026): the last pass over each set's rows (`pu
 rows (fixed, red_light) within 15 m with compatible directions (merge's rule: within 45 degrees, or either unknown or
 both ways), or within 30 m in two countries (each country's base is merged on its own, so one camera that two sources
 put in two countries would come twice). The row of the best rank (own, official, curated, osm, paid), then confidence,
-then id stays and takes the other's limit or direction when it has none (red_light when either is). The builder's
-self-check (`publish.nearPairs`) then counts the pairs left: logged in `publish` (`removed`, `n`; `pack_check` when not
-0) and on /cams under «Пакеты» («сведено N, осталось 0»). A country's own pack has no pair across a border. /cams warns
-when `europe` grows past 1.5 MiB of gzip or 200 000 rows (the car's cap is 2 MiB: publish keeps the old pack over it,
-and /cams then says that the set was not updated: status.json `pack_over`, the set's bytes and rows).
-Attribution: OpenStreetMap first, then the file sources, then the rest.
+then id stays and takes the other's limit or direction when it has none (red_light when either is). A row only POIbase
+has gives way within its 100 m to any other source's row in another country, and gives it a missing limit only. The
+builder's self-check (`publish.nearPairs`) then counts the pairs left: logged in `publish` (`removed`, `n`;
+`pack_check` when not 0) and on /cams under «Пакеты» («сведено N, осталось 0»). A country's own pack has no pair across
+a border. /cams warns when `europe` grows past 1.5 MiB of gzip or 200 000 rows (the car's cap is 2 MiB: publish keeps
+the old pack over it, and /cams then says that the set was not updated: status.json `pack_over`, the set's bytes and
+rows). Attribution: OpenStreetMap first, then the file sources, then the rest.
 
 A section's heading at its start (Receiver 0.33, `publish.packBearing`): the car uses a section's `brg` only to take
 its start (the angle between its heading and `brg` there: at most 45 degrees), so a section whose road bends soon after
@@ -595,11 +663,16 @@ about 135 MB of memory.
 `node tools/cams_check.js` (offline: a network fuse refuses any host but 127.0.0.1; fake Overpass and feeds; virtual
 clocks; about a minute: §5 the fold on the grid of the sections' ends against every section (G); §14 runs the builder in child processes under `--max-old-space-size=384` (compose), kills it in a
 request, feeds it 60 MiB and dense answers and a synthetic Europe; §11 the receiver under a 128 MB heap against dense
-files at its caps; §15 the file sources on invented ASC rows only: parser, kinds, sections, the country rule (points
+files at its caps; §15 the file sources on invented ASC and KML rows only: parser, kinds, sections, the country rule
+(points
 near borders, enclaves, a coast, the European parts; borders.json and its generator, a broken one; a new rule taken
 once, and when not: a new or cut set, a failing one), the
 merge, the last pass over a set, the builder end to end with the page, a 200 000-line set's heap, one start with
-200 ends, the pack with SCDB rows under node:8.16.2-alpine; §16 a section's heading at its start, through the car's
+200 ends, the pack with SCDB rows under node:8.16.2-alpine; POIbase (Q): every kind of file, the XML, cut files,
+hostile ones,
+ids, the given country, 100 m without chaining, 40 random countries with and without it, the builder and the page with
+both sources, a crash on either, the budget, a border, README's commands run in bash and zsh; §16 a section's heading at its
+start, through the car's
 matcher). Fixtures and their provenance: `tools/fixtures/cams/SOURCES.md`.
 
 `node tools/replay_check.js` (offline, about 3 s): the replay on synthetic drives around 10.0 N 10.0 E written as the

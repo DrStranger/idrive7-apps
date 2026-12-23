@@ -1,11 +1,17 @@
 'use strict';
 /**
- * country.js - the country of a point that came without one (a camera file: SCDB has none), server/CAMS.md "File
- * sources". Per point:
+ * country.js - the country of a point of a camera file (SCDB gives none, POIbase most of the time), server/CAMS.md
+ * "File sources". Per point:
  *   1. the countries whose bbox (or boxes) holds it (settings.candidates); none -> dropped, 'outside';
  *   2. a label of one of them within 100 m -> its country ('exact': the same camera). Labels: the cameras of the
  *      sources whose country is exact (OpenStreetMap by the country's area, an official feed by its country), as
- *      files.js reads them from out/src; never out/db or cc_grid.json, which hold file rows themselves;
+ *      files.js reads them from out/src; never out/db or cc_grid.json, which hold file rows themselves. This comes
+ *      before the country the file gives: the merge is per country, so the same camera must be in the same one. For a
+ *      source that only adds (POIbase) then also a camera of the other file sources in use (known: SCDB's caches, whose
+ *      countries this rule gave) within 100 m, and for these 100 m only: they are no labels near a line (3.);
+ *   given: the country the file gives, when its bbox holds the point and the point lies inside its border or within
+ *      1.5 km of its line (Natural Earth's lines lie some hundred metres off, a post code does not). Any other code (one
+ *      of no country here, three letters, a neighbour's on a point well inside another country) counts for nothing: 3.;
  *   3. else the one whose border holds it ('border'): borders.json, Natural Earth's countries at 1:10m clipped to the
  *      bboxes, Gibraltar, Monaco and Pas de la Casa redrawn (tools/cams_borders.js; its lines lie up to some hundred
  *      metres off the real border, so 2. first); within 1.5 km of that one's line, no label of it within 500 m but one
@@ -177,12 +183,15 @@ function nearest(L, lat, lon, D, ok) {
     const ci = Math.floor(lat / CELL), cj = Math.floor(lon / CELL);
     const kx = 111000 * Math.max(0.05, Math.cos(lat * Math.PI / 180));
     const ri = Math.ceil(D / 111000 / CELL), rj = Math.ceil(D / kx / CELL);
+    // a label farther north or south than D is not measured (a cell of 0.05 degrees may hold thousands of a bought set)
+    const dLat = D / 111000;
     let best = -1, bd = Infinity;
     for (let i = ci - ri; i <= ci + ri; i++) {
         for (let j = cj - rj; j <= cj + rj; j++) {
             const cell = L.grid.get(cellKey(i, j));
             if (!cell) continue;
             for (const x of cell) {
+                if (Math.abs(L.lat[x] - lat) > dLat) continue;
                 const d = G.dist(lat, lon, L.lat[x], L.lon[x]);
                 if (d <= D && d < bd && ok(x)) { bd = d; best = x; }
             }
@@ -191,13 +200,20 @@ function nearest(L, lat, lon, D, ok) {
     return best >= 0 ? { i: best, d: bd } : null;
 }
 
-/** -> { cc, how: 'exact' | 'border' | 'labels' | 'coast' | 'sea' } or { cc: null, how: 'outside' } */
-function assign(L, lat, lon) {
+/**
+ * given: the country the file gives for the point, if any; known: the cameras of the other file sources, as labels for
+ * the 100 m step alone (files.js labels, for a source that only adds).
+ * -> { cc, how: 'exact' | 'given' | 'border' | 'labels' | 'coast' | 'sea' } or { cc: null, how: 'outside' }
+ */
+function assign(L, lat, lon, given, known) {
     const cands = S.candidates(lat, lon);
     if (!cands.length) return { cc: null, how: 'outside' };
     const ok = cands.map((c) => CCI[c]);
-    const nb = nearest(L, lat, lon, EXACT_M, (i) => ok.indexOf(L.cc[i]) >= 0);
-    if (nb) return { cc: S.COUNTRIES[L.cc[nb.i]].cc, how: 'exact' };
+    for (const X of known ? [L, known] : [L]) {
+        const nb = nearest(X, lat, lon, EXACT_M, (i) => ok.indexOf(X.cc[i]) >= 0);
+        if (nb) return { cc: S.COUNTRIES[X.cc[nb.i]].cc, how: 'exact' };
+    }
+    if (given && cands.indexOf(given) >= 0 && (inside(given, lat, lon) || edgeDist(given, lat, lon, LINE_M) < Infinity)) return { cc: given, how: 'given' };
     const holds = cands.filter((c) => inside(c, lat, lon));
     if (holds.length === 1) return labelled(L, ok, lat, lon, { cc: holds[0], how: 'border' });
     if (holds.length > 1) {

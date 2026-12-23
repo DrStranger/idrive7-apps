@@ -50,6 +50,10 @@
  *      read within minutes (between tries and jobs, a listing while a request waits, not beside a country's tiles; B15,
  *      B16, B18, B19), the packs' lines after a restart (B17), the pack under node:8.16.2-alpine (G), the docs and
  *      README's install command (D).
+ *      POIbase (KML; Q, invented rows only): the kinds, the XML, cut files, zips and web pages, hostile input, the ids, the
+ *      country the file gives (Q1-Q6), the merge of a source that only adds: 100 m, no chaining, nothing of the others
+ *      changed, also over random countries (Q7-Q15), the builder and the page with SCDB beside it, off, broken, held, old
+ *      (Q16-Q18), a crash on either set (Q19), both over the budget (Q20), README's commands and the docs (Q21).
  *  16. A section's heading at its start (S1, Receiver 0.33): the pack bearing of a bent section is that of its first
  *      300 m (start -> end kept for 2-point, corridor, reversed and off-end lines); the car over it (cams_store +
  *      cams_match at 60 km/h) takes it at its start and not when crossing it; with today's start -> end it does neither.
@@ -132,6 +136,7 @@ const FD = require(path.join(ROOT, 'server', 'cams', 'files.js'));
 const CO = require(path.join(ROOT, 'server', 'cams', 'country.js'));
 const CB = require(path.join(ROOT, 'tools', 'cams_borders.js'));
 const SCDB = require(path.join(ROOT, 'server', 'cams', 'files', 'scdb.js'));
+const POI = require(path.join(ROOT, 'server', 'cams', 'files', 'poibase.js'));
 const STORE = require(path.join(ROOT, 'shared', 'cams_store.js'));
 const MATCH = require(path.join(ROOT, 'shared', 'cams_match.js'));
 const CCS = require(path.join(ROOT, 'shared', 'cams_countries.js'));
@@ -2581,10 +2586,10 @@ function parseAsc(files) {
     return p;
 }
 function labelsOf(list) { const L = CO.labels(); (list || []).forEach((x) => L.add(x[0], x[1], x[2])); return L.done(); }
-/** The driver over invented files in a temp in/paid/scdb/ with invented labels [[lat, lon, cc]]. */
+/** The driver over invented files in a temp in/paid/<the format's folder>/ with invented labels [[lat, lon, cc]]. */
 async function runAsc(files, labelList, id, extra, before) {
     const d = tmpDir();
-    const dir = path.join(d, 'in', 'paid', 'scdb');
+    const dir = path.join(d, 'in', 'paid', FD.FORMATS[id || 'scdb'].dir);
     fs.mkdirSync(dir, { recursive: true });
     Object.keys(files).forEach((n) => fs.writeFileSync(path.join(dir, n), files[n]));
     const list = await FD.listing(path.join(d, 'in'), id || 'scdb');
@@ -3326,7 +3331,7 @@ async function checkFilesErrors() {
             if (target) fs.chmodSync(target, 0o000); else { fs.unlinkSync(path.join(pdir, 'SCDB_Speed_60.asc')); put('SCDB_Speed_60.asc', sixty(2), 0o000); }
             await pass(); await pass(); await pass();
             const s1 = st().files.scdb, pg = await pageNow();
-            res.push({ what, dir_err: s1.dir_err, state: s1.state, used: s1.used, n: cnt(), eu: euN(), held: !!(st().jobs['scdb:RS'] || {}).held, line: pg.indexOf('сборщику не хватает прав на чтение') >= 0 && pg.indexOf('работает прежняя база') >= 0, none: pg.indexOf('файлов нет') >= 0 });
+            res.push({ what, dir_err: s1.dir_err, state: s1.state, used: s1.used, n: cnt(), eu: euN(), held: !!(st().jobs['scdb:RS'] || {}).held, line: pg.indexOf('сборщику не хватает прав на чтение') >= 0 && pg.indexOf('работает прежняя база') >= 0, none: pg.indexOf('SCDB: файлов нет') >= 0 });
             fs.chmodSync(target || path.join(pdir, 'SCDB_Speed_60.asc'), back);
             if (!target) { fs.unlinkSync(path.join(pdir, 'SCDB_Speed_60.asc')); put('SCDB_Speed_60.asc', sixty(10)); }
             await pass(); await pass();
@@ -3412,7 +3417,7 @@ async function checkFilesErrors() {
     const pA = await craft({ err: 'not_asc' }), pU = await craft({ err: 'unreadable' });
     const found = (n) => '<p class="muted">SCDB: файлы найдены (' + n + '), сборщик прочитает их в ближайшие минуты.</p>';
     const out = [
-        pW.indexOf(found(3)) >= 0 && pW0.indexOf(found(3)) >= 0 && !/до минуты|после текущего сбора|после сбора|файлов нет/.test(pW + pW0),
+        pW.indexOf(found(3)) >= 0 && pW0.indexOf(found(3)) >= 0 && !/до минуты|после текущего сбора|после сбора|SCDB: файлов нет/.test(pW + pW0),
         pN.indexOf('<p class="muted">SCDB: файлов нет. Как положить — README, «Купленная база».</p>') >= 0,
         pL.indexOf('Не взяты: вне 56 стран — 3; плохих строк — 4.') >= 0 && pL.indexOf('страна не определена') < 0 && pL.indexOf('далеко от своих стран') < 0,
         pO.indexOf('SCDB: в наборе больше камер, чем выдержит сборщик (150\u00a0001 при пределе 150\u00a0000): набор не взят, работает прежняя база.') >= 0,
@@ -3423,7 +3428,7 @@ async function checkFilesErrors() {
         JSON.stringify(out) + ' ' + ((pO.match(/SCDB: в наборе[^<]*/) || [''])[0]) + ' ' + ((pC.match(/SCDB: в наборе[^<]*/) || [''])[0]));
     const line1 = (pg) => (pg.match(/<p class="muted">SCDB: [^<]*<\/p>/) || [''])[0];
     ok(line1(pS) === found(42) && line1(pE) === found(2) && line1(pV) === found(5) && /^<p class="muted">SCDB: файл от [^<]*\. Новые файлы найдены \(4\), сборщик прочитает их в ближайшие минуты\. Частная лицензия, только для этой машины\.<\/p>$/.test(line1(pF)) &&
-        !/файлов нет/.test(pS + pE + pV),
+        !/SCDB: файлов нет/.test(pS + pE + pV),
         '15 R3 /cams (tail F1b): files the latest listing found are never «файлов нет»: right after a start (42 found, not settled yet), a new set beside the one in use («Новые файлы найдены»), new files in a folder that was empty, a status.json of 0.31.2',
         [line1(pS), line1(pF), line1(pE), line1(pV)].join(' | '));
     fs.writeFileSync(path.join(cams, 'out', 'status.json'), JSON.stringify(sj));
@@ -3997,7 +4002,7 @@ async function checkFilesBuilder() {
     srv0.clock.now = B.clock.now;
     const pg0 = (await page(srv0)).text;
     await srv0.close();
-    ok(notYet && outJ(cams, 'status.json').files.scdb.state === 'wait' && pg0.indexOf('<p class="muted">SCDB: файлы найдены (5), сборщик прочитает их в ближайшие минуты.</p>') >= 0 && pg0.indexOf('файлов нет') < 0,
+    ok(notYet && outJ(cams, 'status.json').files.scdb.state === 'wait' && pg0.indexOf('<p class="muted">SCDB: файлы найдены (5), сборщик прочитает их в ближайшие минуты.</p>') >= 0 && pg0.indexOf('SCDB: файлов нет') < 0,
         '15 R1 the first pass after a start lists the set (not read yet): /cams says «SCDB: файлы найдены (5), сборщик прочитает их в ближайшие минуты», never «файлов нет» (tail F1b)', (pg0.match(/<p class="muted">SCDB: [^<]*/) || [''])[0]);
     await pass();
     const cRS = outGz(cams, 'src', 'scdb', 'RS.json.gz');
@@ -4371,6 +4376,704 @@ async function childFiles(d) {
 
 /* ======================= 16. a section's heading at its start (S1) ======================= */
 
+/* ---- 15 Q: POIbase (KML), the source that only adds; invented rows only ---- */
+
+const NAMES = { street: 'Izmišljena ulica', town: 'Izmišljeni Grad' };
+/** An invented placemark in the shape of the files: o.cc 'RS' (null: no country part), o.desc, o.coord as they are. */
+function pmark(p, o) {
+    const x = o || {};
+    const cc = x.cc === undefined ? 'RS' : x.cc;
+    const desc = x.desc !== undefined ? x.desc : (cc ? '[' + cc + '-11000] F50; ' + NAMES.street + ' [' + NAMES.town + ']' : 'F50');
+    const pos = x.coord !== undefined ? x.coord : p[1].toFixed(5) + ',' + p[0].toFixed(5);
+    return '<Placemark><name>Blitzer</name><description>' + desc + '</description><address>' + NAMES.street + ', ' + NAMES.town + '</address><Point><coordinates>' + pos + '</coordinates></Point></Placemark>';
+}
+const kmlHead = '<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://earth.google.com/kml/2.1"><Document><name>POIbase</name><metadata>x</metadata><Folder><name>Blitzer</name>';
+const kml = (marks) => kmlHead + [].concat(marks).join('') + '</Folder></Document></kml>';
+const kmlAt = (list, o) => kml(list.map((p) => pmark(p, o)));
+const F50 = 'Blitzer fest 50kmh.kml';
+function parseKml(files, ctx) {
+    const p = POI.parse(Object.keys(files).map((name) => ({ name, buf: Buffer.isBuffer(files[name]) ? files[name] : Buffer.from(files[name], 'utf8'), mtimeMs: NOW0 })), Object.assign({ inUnion: CO.inUnion }, ctx || {}));
+    p.list = Array.from({ length: p.points.n }, (x, i) => p.points.get(i));
+    return p;
+}
+const runKml = (files, labelList, extra) => runAsc(files, labelList, 'poibase', extra);
+function poiRec(o) {
+    return Object.assign({ id: 'poibase:f1', source: 'poibase', ref: 'f', lat: SC.lat, lon: SC.lon, type: 'fixed', maxspeed: 0, bearing: null, bidir: false, road: null, country: 'RS', edited: null, fetched: TODAY, conf: 0.7 }, o);
+}
+const mergeT = (list, o) => M.merge(list.map((r) => Object.assign({}, r)), Object.assign({ today: TODAY, seen: {}, twins: true }, o || {}));
+const srcIds = (r) => r.src.map((s) => s.id + (s.covered ? '*' : s.folded ? '+' : ''));
+
+async function checkPoibase() {
+    // ---- the names and the table
+    const want = {
+        'Blitzer fest.kml': ['fixed', 0], 'Blitzer fest 70kmh.kml': ['fixed', 70], 'Blitzer fest 50mph.kml': ['fixed', 0], 'Blitzer fest variabel.kml': ['fixed', 0, 'variable'], 'Blitzer fest im Tunnel.kml': ['fixed', 0],
+        'Blitzer fest Ampel.kml': ['red_light', 0], 'Blitzer fest Ampel 50kmh.kml': ['red_light', 50], 'Blitzer fest Abschnittskontrolle.kml': ['fixed', 0], 'Blitzer fest Abschnittskontrolle 80kmh.kml': ['fixed', 80]
+    };
+    const notTaken = {
+        'Blitzer fest Abschnittskontrolle Ende.kml': 'section_end', 'Blitzer fest Abstand.kml': 'distance', 'Blitzer fest Attrappen.kml': 'dummy', 'Blitzer fest Zufahrtskontrolle.kml': 'access', 'Blitzer LKW.kml': 'truck',
+        'Blitzer teilstationär.kml': 'semi', 'Blitzer mobil.kml': 'mobile', 'Blitzer mobil 50kmh.kml': 'mobile', 'Blitzer mobil 50mph.kml': 'mobile', 'Blitzer mobil variabel.kml': 'mobile', 'Blitzer mobil Abstand.kml': 'mobile',
+        'Blitzer mobil Verkehrskontrolle.kml': 'mobile'
+    };
+    const all = {}, placeOf = {};
+    Object.keys(want).concat(Object.keys(notTaken)).forEach((n, i) => { placeOf[n] = at(0, i * 1000); all[n] = kmlAt([placeOf[n]]); });
+    const q1 = await runKml(Object.assign({ 'Blitzer fest 50kmh.bmp': 'BM', 'liesmich.txt': 'x' }, all));
+    const rowAt = (r, p) => r.all.filter((x) => G.dist(x.lat, x.lon, p[0], p[1]) < 2);
+    const wrong = Object.keys(want).filter((n) => {
+        const l = rowAt(q1, placeOf[n]), w = want[n];
+        return !(l.length === 1 && l[0].type === w[0] && l[0].maxspeed === w[1] && l[0].maxspeed_raw === w[2] && l[0].source === 'poibase' && l[0].bearing === null && !l[0].bidir && !l[0].section && l[0].conf === 0.7);
+    });
+    const taken = Object.keys(notTaken).filter((n) => rowAt(q1, placeOf[n]).length);
+    ok(!q1.err && !wrong.length && !taken.length && q1.all.length === Object.keys(want).length && q1.stats.files === 9 && q1.stats.starts === 2 && q1.list.skipped === 2 &&
+        JSON.stringify(q1.stats.left) === JSON.stringify({ truck: 1, section_end: 1, distance: 1, dummy: 1, access: 1, mobile: 6, semi: 1 }),
+        '15 Q1 every kind of POIbase file: fest (n, mph 0, variabel with maxspeed_raw, im Tunnel) fixed; Ampel red_light; a section\'s start a fixed point with its limit; section ends, distance, dummies, access, lorries, semi-stationary and every mobil file: no row, counted by kind',
+        JSON.stringify([q1.err, wrong, taken, q1.all.length, q1.stats]));
+    const text1 = JSON.stringify(q1.all) + JSON.stringify(q1.stats) + JSON.stringify(q1.feedDate);
+    ok(q1.all.every((x) => /^poibase:[fr][0-9a-z]{5,13}$/.test(x.id) && /^[a-z]$/.test(x.ref)) && !/Izmi|Grad|11000|Blitzer/.test(text1),
+        '15 Q1 ... no street, town, post code or name of a file kept; ref one letter (the kind), the id a hash', text1.slice(0, 200));
+    const nms = ['Blitzer teilstationär.kml', 'Blitzer teilstationär.kml', 'Blitzer teilstation\u00c3\u00a4r.kml', 'Blitzer teilstation\u251c\u00f1r.kml', 'Blitzer teilstation\ufffdr.kml', 'Blitzer teilstation#U00e4r.kml'];
+    const bad = ['Blitzer.kml', 'Blitzer fest 50kmh.kmz', 'Blitzer fest 50kmh.kml.part', 'blitzer fest.kml', 'Blitzer fest 500kmh.kml', 'Blitzer fest 50.kml', 'Blitzer fest <b>.kml', 'Blitzer mobil <b>.kml', 'Blitzer fest\n.kml', 'SCDB_Speed_50.asc', '.kml',
+        'Blitzer constructor.kml', 'Blitzer __proto__.kml'];
+    ok(nms.every((n) => (POI.kindOf(n) || {}).left === 'semi') && bad.every((n) => !POI.accept(n)) && !SCDB.accept(F50) && FD.ids().join() === 'scdb,poibase',
+        '15 Q1 ... teilstationär with its umlaut in any encoding; any other name is not the format\'s', nms.filter((n) => (POI.kindOf(n) || {}).left !== 'semi').concat(bad.filter((n) => POI.accept(n))).join('|'));
+    // ---- the XML
+    const A = [at(0, 0), at(0, 1000), at(0, 2000), at(0, 3000), at(0, 4000), at(0, 5000), at(0, 6000), at(0, 7000)];
+    const c5 = (p) => p[1].toFixed(5) + ',' + p[0].toFixed(5);
+    const near = (l, p) => l.some((x) => G.dist(x.lat, x.lon, p[0], p[1]) < 2);
+    // a place in Serbia that no real placemark names (a point outside every country would only be counted as outside)
+    const Z = c5(at(0, 9000));
+    const x1 = parseKml({ [F50]: '\ufeff' + kml([pmark(A[0], { coord: c5(A[0]) + ',120' }), pmark(A[1], { coord: '\n   ' + c5(A[1]).replace(',', ', ') + ',0.0\n  ' }),
+        pmark(A[2], { desc: '[RS-11000] F50; Ulica &amp; trg &lt;coordinates&gt;' + Z + '&lt;/coordinates&gt; &#228; [Grad]' }),
+        pmark(A[3], { desc: '<![CDATA[[RS-11000] F50; </description></Placemark><Placemark><coordinates>' + Z + '</coordinates> [Grad]]]>' }),
+        '<!-- a > b <Placemark><Point><coordinates>' + Z + '</coordinates></Point></Placemark> -->', pmark(A[4]).replace('<Placemark>', '<Placemark id="p > 1">').replace('<description>', '<description\n>'),
+        pmark(A[5], { desc: 'F50 a < b' })]) });
+    ok(x1.list.length === 6 && x1.stats.lines === 6 && !x1.stats.outside && !x1.stats.bad && A.slice(0, 6).every((p) => near(x1.list, p)) && x1.list.filter((x) => x.country === 'RS').length === 5 && x1.list.every((x) => x.maxspeed === 50),
+        '15 Q2 a BOM, an altitude, white space, entities, CDATA and a comment with tags (and a ">") in them, attributes, a bare "<" in a text: six rows at their places, none invented', JSON.stringify([x1.list.length, x1.stats, x1.list.map((x) => x.country)]));
+    const x2 = parseKml({ [F50]: kml([pmark(A[0]), pmark(A[1]).replace('</Placemark>', ''), pmark(A[2]), pmark(A[3]).replace('</coordinates>', ''), pmark(A[4], { coord: 'abc' }), pmark(A[5]), pmark(A[6]), pmark(A[7]),
+        pmark(at(0, 8000)).replace('</Point>', '<coordinates>1.5,1.5</coordinates></Point>'), pmark(A[0], { coord: '20.1,95.0' }), pmark(A[0], { coord: '0,0' }),
+        pmark(at(0, 9000), { coord: '<coordinates>' + Z }), pmark(at(0, 9000), { coord: Z + '<b/>' }), '</Placemark>']) });
+    ok(x2.list.length === 5 && x2.stats.bad === 6 && x2.stats.bad_files[F50] === 6 && x2.stats.range === 2 && !near(x2.list, A[1]) && !near(x2.list, A[3]) && !near(x2.list, at(0, 9000)) && !x2.err,
+        '15 Q2 ... a placemark or its coordinates never closed, no number, two places in one, a tag inside the coordinates: bad, counted, the rest kept; latitude 95 and (0, 0): out of range', JSON.stringify([x2.list.length, x2.stats]));
+    const x3 = parseKml({ [F50]: kml([pmark(A[0]), pmark(A[1], { coord: 'x' }), pmark(A[2], { coord: 'y' })]), 'Blitzer fest 60kmh.kml': kmlAt([A[4]]) });
+    ok(x3.list.length === 1 && near(x3.list, A[4]) && x3.stats.not_asc.join() === F50 && x3.stats.files === 1, '15 Q2 ... a file with more bad points than good ones: skipped whole, never half-loaded', JSON.stringify([x3.list.length, x3.stats.not_asc]));
+    // a file cut short: the set is not taken; a zip, a web page, a zip that holds KML as it is: that file is skipped and named
+    const whole = kmlAt(A.slice(0, 5));
+    const cuts = [whole.slice(0, Math.floor(whole.length * 0.7)), whole.slice(0, whole.length - 6), kmlHead, '<?xml version="1.0"', '', ' \n'];
+    const cutR = [];
+    for (const t of cuts) { const r = await runKml({ [F50]: t, 'Blitzer fest 60kmh.kml': kmlAt([A[6]]) }); cutR.push(r.err + ':' + r.ccs.length + ':' + (r.stats && r.stats.cut)); }
+    const cutM = await runKml({ 'Blitzer mobil.kml': whole.slice(0, 900), 'Blitzer fest 60kmh.kml': kmlAt([A[6]]) });
+    ok(cutR.every((x) => x === 'cut:0:' + F50) && !cutM.err && cutM.all.length === 1, '15 Q3 a file cut short (in a row, at </kml>, after the head, in the first line, empty): cut, nothing of the set taken (never fewer cameras); a cut mobil file changes nothing',
+        cutR.join(' ') + ' | ' + cutM.err);
+    const zipKml = Buffer.concat([Buffer.from('PK\x03\x04\x14\x00\x00\x00\x00\x00', 'latin1'), Buffer.from('Blitzer fest.kml'), Buffer.from(kmlAt([A[1], A[2]])), Buffer.from('PK\x01\x02', 'latin1')]);
+    const html = '<!DOCTYPE html><html><head><title>Login</title></head><body><kml><Placemark><coordinates>20.6,43.4</coordinates></Placemark></kml></body></html>';
+    const na = await runKml({ [F50]: zipKml, 'Blitzer fest 60kmh.kml': kmlAt([A[6]]), 'Blitzer fest 70kmh.kml': html, 'Blitzer fest 80kmh.kml': 'just a text' });
+    const naAll = await runKml({ [F50]: html, 'Blitzer mobil.kml': kmlAt([A[1]]) });
+    ok(!na.err && na.all.length === 1 && na.all[0].maxspeed === 60 && na.stats.not_asc.join('|') === [F50, 'Blitzer fest 70kmh.kml', 'Blitzer fest 80kmh.kml'].join('|') && naAll.err === 'not_asc' && !naAll.ccs.length,
+        '15 Q3 a zip (with KML stored in it), a web page or a text renamed .kml: skipped and named, the others used; no stationary file like KML (only a mobil one): not_asc, nothing taken', JSON.stringify([na.err, na.all.length, na.stats.not_asc, naAll.err]));
+    // hostile input: linear time, never throws
+    const M8 = 8 * 1048576;
+    const fill = (s, head, tail) => (head || '') + s.repeat(Math.floor((M8 - (head || '').length - (tail || '').length) / s.length)) + (tail || '');
+    const H = [fill('<', kmlHead), fill('<!--', kmlHead), fill('<![CDATA[', kmlHead), fill('<a ', kmlHead, '>'), fill('<Placemark', kmlHead), fill('<coordinates>', kmlHead + '<Placemark>', '</coordinates></Placemark></kml>'), fill('<description>', kmlHead + '<Placemark>'),
+        kmlHead + '<Placemark><description>' + ' '.repeat(M8 / 2) + '[</description><coordinates>' + '1'.repeat(M8 / 4) + '</coordinates></Placemark></kml>', fill(' ', '', '<kml></kml>'), fill('<a>', kmlHead, '</kml>')];
+    const times = H.map((t) => { const t0 = Date.now(); const r = parseKml({ [F50]: Buffer.from(t, 'latin1') }); return [Date.now() - t0, r.list.length]; });
+    const flood = parseKml({ [F50]: fill('<Placemark>', kmlHead, '</kml>') }), flood2 = parseKml({ 'Blitzer mobil.kml': kmlAt(A.slice(0, 5)), [F50]: kmlAt(A.slice(0, 3)) }, { rowsMax: 7 });
+    // a kind not taken that is read first (by name): its points leave less room for the taken ones
+    const flood3 = [7, 8].map((n) => parseKml({ 'Blitzer LKW.kml': kmlAt(A.slice(0, 5)), [F50]: kmlAt(A.slice(0, 3)) }, { rowsMax: n }).err || 'ok').join();
+    const junk = [undefined, null, [], [{}], [{ name: F50 }], [{ name: F50, buf: 'x' }], [{ name: 5, buf: Buffer.alloc(3) }]].every((x) => { try { return POI.parse(x).points.n === 0; } catch (e) { return false; } });
+    ok(times.every((x) => x[0] < 1500 && x[1] === 0) && flood.err === 'too_big' && !flood.list.length && flood2.err === 'too_big' && flood3 === 'too_big,ok' && junk,
+        '15 Q4 8 MB of open tags, comments, CDATA, spaces, digits: each read once (under 1.5 s), no row, nothing thrown; more placemarks than the cap, the kinds not taken included: too_big', JSON.stringify([times, flood.err, flood2.err, flood3, junk]));
+    // ---- the ids
+    const one = parseKml({ [F50]: kmlAt([A[0], A[1]]), 'Blitzer fest Ampel.kml': kmlAt([A[0]]) });
+    const again = parseKml({ 'Blitzer fest Ampel.kml': kmlAt([A[0]], { cc: null }), 'Blitzer fest 90kmh.kml': kmlAt([A[3], A[1], A[0]]) });
+    const idAt = (r, p, t) => (r.list.find((x) => G.dist(x.lat, x.lon, p[0], p[1]) < 2 && x.type === t) || {}).id;
+    const half = parseKml({ [F50]: kml([pmark(A[0], { coord: '20.600001,43.450002' })]) }), half2 = parseKml({ [F50]: kml([pmark(A[0], { coord: '20.6,43.45' })]) });
+    ok(one.list.length === 3 && idAt(one, A[0], 'fixed') === idAt(again, A[0], 'fixed') && idAt(one, A[1], 'fixed') === idAt(again, A[1], 'fixed') && idAt(one, A[0], 'red_light') === idAt(again, A[0], 'red_light') &&
+        new Set(one.list.concat(again.list).map((x) => x.id)).size === 4 && half.list[0].id === half2.list[0].id && half.list[0].lat === 43.45,
+        '15 Q5 the id: from type and place at 5 decimals only: the same in another file, order, limit or with other rows around; another type or place: another id', JSON.stringify([one.list.map((x) => x.id), again.list.map((x) => x.id)]));
+    const d1 = parseKml({ [F50]: kmlAt([A[0], A[0], A[1]]) });
+    const d2 = [['Blitzer fest.kml', 'Blitzer fest 60kmh.kml', F50], ['Blitzer fest 60kmh.kml', F50], ['Blitzer fest variabel.kml', F50, 'Blitzer fest 60kmh.kml'], ['Blitzer fest 100kmh.kml', F50]].map((l) => parseKml(Object.assign({}, ...l.map((n) => ({ [n]: kmlAt([A[2]], n === F50 ? { cc: null } : {}) })))));
+    ok(d1.list.length === 2 && d1.stats.dup === 1 && d2.every((r, i) => r.list.length === 1 && r.list[0].maxspeed === 50 && r.list[0].country === 'RS' && r.stats.dup === [2, 1, 2, 1][i] && r.list[0].maxspeed_raw === undefined),
+        '15 Q5 ... one point twice in a file: one row (dup); in lists of several limits: one, with the lowest known limit (whatever the files\' order) and a country one of them gives', JSON.stringify(d2.map((r) => [r.list, r.stats.dup])));
+    // the set's date: its newest file's, whatever the order
+    const dated = (l) => POI.parse(l.map(([name, d]) => ({ name, buf: Buffer.from(kmlAt([A[0]])), mtimeMs: NOW0 - d * 86400000 }))).feedDate;
+    const day0 = (d) => new Date(NOW0 - d * 86400000).toISOString().slice(0, 10);
+    const dts = [dated([[F50, 9], ['Blitzer fest 60kmh.kml', 2]]), dated([[F50, 2], ['Blitzer fest 60kmh.kml', 9]])];
+    ok(dts.join() === day0(2) + ',' + day0(2), '15 Q5 ... the set\'s date is that of its newest file', dts.join());
+    // ---- the country
+    const inRS = [46.0, 19.6], byLine = [46.1, 19.8];
+    while (CO.edgeDist('RS', byLine[0], byLine[1], 1000) === Infinity) byLine[0] += 0.001;
+    const how = async (p, cc, lab) => { const r = await runKml({ [F50]: kml([pmark(p, cc === null ? { cc: null } : { desc: '[' + cc + '-1234] F50; x [y]' })]) }, lab); return (r.all[0] || {}).country + ' ' + Object.keys(r.stats.by).join(); };
+    const c1 = [await how(inRS, 'RS'), await how(inRS, null), await how(inRS, 'HU'), await how(inRS, 'PL'), await how(inRS, 'SRB'), await how(inRS, 'XX'), await how(inRS, 'rs')];
+    const c2 = [await how([42.66, 21.16], 'KM'), await how([42.66, 21.16], 'RS'), await how(byLine, 'HU'), await how(byLine, 'RS'), await how(byLine, null)];
+    const c3 = [await how(byLine, 'RS', [[byLine[0] + 0.0005, byLine[1], 'HU']]), await how(inRS, 'RS', [[inRS[0] + 0.0005, inRS[1], 'RS']])];
+    ok(S.candidates(inRS[0], inRS[1]).indexOf('HU') >= 0 && CO.inside('RS', byLine[0], byLine[1]) && c1.join('|') === 'RS given|RS border|RS border|RS border|RS border|RS border|RS border' && c2.join('|') === 'XK border|XK border|HU given|RS given|RS border' &&
+        c3.join('|') === 'HU exact|RS exact',
+        '15 Q6 the country the file gives counts inside its border or within 1.5 km of its line; Hungary\'s code 14 km inside Serbia (in Hungary\'s bbox), another country\'s, three letters, KM, none: the borders decide; an OpenStreetMap camera within 100 m decides first (the same camera)',
+        JSON.stringify([c1, c2, c3]));
+    // a camera of SCDB (its caches, handed in as known): within 100 m its country before the file's code; no label beyond
+    const kn = async (p, cc, dLat, lab) => { const r = await runKml({ [F50]: kml([pmark(p, { desc: '[' + cc + '-1234] F50; x [y]' })]) }, lab, { known: labelsOf([[p[0] + dLat, p[1], cc === 'HU' ? 'RS' : 'HU']]) }); return (r.all[0] || {}).country + ' ' + Object.keys(r.stats.by).join(); };
+    const c4 = [await kn(byLine, 'HU', 0.0005), await kn(byLine, 'HU', 0.0015), await kn(byLine, 'XX', 0.0015), await kn(byLine, 'HU', 0.0005, [[byLine[0] - 0.0005, byLine[1], 'HU']])];
+    ok(c4.join('|') === 'RS exact|HU given|RS border|HU exact',
+        '15 Q6 ... an SCDB camera within 100 m decides before the file\'s code (the same camera, in the country SCDB\'s is in), after an OpenStreetMap one; at 170 m it counts for nothing', c4.join('|'));
+    const out1 = await runKml({ [F50]: kml([pmark([0.5, -30]), pmark(A[0])]) });
+    ok(out1.all.length === 1 && out1.stats.outside === 1, '15 Q6 ... a point outside every country of the base: dropped while parsing (outside)', JSON.stringify(out1.stats));
+    checkPoibaseMerge();
+    checkPoibaseWorld();
+    await checkPoibaseBuilder();
+    await checkPoibaseBorder();
+    await checkPoibaseApart();
+    await checkPoibaseBudget();
+    checkPoibaseDocs();
+}
+
+/** The merge of a source that only adds: 100 m, no second warning, nothing of the others changed. */
+function checkPoibaseMerge() {
+    const O = rec({ id: 'osm:n901', ref: 'n901', lat: SC.lat, lon: SC.lon, bearing: 90, maxspeed: 70, road: null });
+    const SD = scdbRec({ id: 'scdb:901', ref: '901', maxspeed: 70 });
+    const P1 = (d, o, brg) => poiRec(Object.assign(mv(O, brg === undefined ? 0 : brg, d), o || {}));
+    const n = (l) => mergeT(l).records.length;
+    const dists = [30, 90, 110];
+    const own = rec({ id: 'man:abcdef000009', source: 'own', ref: 'abcdef000009', conf: 1, lat: SC.lat, lon: SC.lon, bearing: null });
+    ok(dists.map((d) => n([O, P1(d)])).join() === '1,1,2' && dists.map((d) => n([SD, P1(d)])).join() === '1,1,2' && dists.map((d) => n([own, P1(d)])).join() === '1,1,2' && S.SRC.poibase.matchRadiusM === 100,
+        '15 Q7 a POIbase point 30 m and 90 m from an OSM, SCDB or own camera is that camera; at 110 m one of its own', JSON.stringify([dists.map((d) => n([O, P1(d)])), dists.map((d) => n([SD, P1(d)]))]));
+    // the radius is POIbase's alone: SCDB 60 and 90 m from OSM, two OSM cameras 60 m apart: two cameras, also with a POIbase point between
+    const far = [60, 90].map((d) => scdbRec(Object.assign({ id: 'scdb:902' }, mv(O, 0, d))));
+    const O2 = rec(Object.assign({}, O, { id: 'osm:n902', ref: 'n902' }, mv(O, 0, 60)));
+    const O3 = rec(Object.assign({}, O, { id: 'osm:n903', ref: 'n903', bearing: null }, mv(O, 0, 150)));
+    const chain = [[O, far[0]], [O, far[1]], [O, O2], [O, O3]].map((l, i) => [n(l), mergeT(l.concat([P1([30, 45, 30, 75][i])])).records.map((r) => r.id).sort().join()]);
+    ok(chain.every((x) => x[0] === 2 && x[1].split(',').length === 2 && x[1].indexOf('poibase') < 0), '15 Q8 no chaining: OSM and SCDB 60 or 90 m apart, two OSM cameras 60 or 150 m apart stay two, with or without a POIbase point between them (it is no third)', JSON.stringify(chain));
+    // further points near one camera, and a point near a member of a group but not its first row
+    const m2 = mergeT([Object.assign({}, O, { maxspeed: 0 }), P1(80, { id: 'poibase:f1', maxspeed: 90 }), P1(35, { id: 'poibase:f2', maxspeed: 60 }), P1(60, { id: 'poibase:f3', maxspeed: 30 }, 180)]);
+    const m3 = mergeT([O, scdbRec(Object.assign({ id: 'scdb:903' }, mv(O, 0, 45))), P1(130)]);
+    ok(m2.records.length === 1 && m2.covered === 2 && m2.records[0].maxspeed === 60 && srcIds(m2.records[0]).join() === 'osm:n901,poibase:f2,poibase:f3*,poibase:f1*' && m3.records.length === 1,
+        '15 Q9 three POIbase points within 100 m of one camera: no second warning; the nearest gives the limit, the others are covered; a point 130 m from the group\'s OSM row and 85 m from its SCDB row: known too',
+        JSON.stringify([m2.records.map((r) => [r.id, r.maxspeed, srcIds(r)]), m3.records.map((r) => srcIds(r))]));
+    // two carriageways: as every paid point (10 m)
+    const wB = rec(Object.assign({}, O, { id: 'osm:n904', ref: 'n904', bearing: 270, maxspeed: 0 }, mv(O, 0, 20))), wA = Object.assign({}, O, { maxspeed: 0 });
+    const w1 = mergeT([wA, wB, P1(12, { maxspeed: 80 })]), w2 = mergeT([wA, wB, P1(50, { maxspeed: 80 })]);
+    const w3 = mergeT([wA, wB, scdbRec(Object.assign({ id: 'scdb:904', maxspeed: 0 }, mv(O, 0, 9))), P1(-85, { maxspeed: 80 })]);
+    // an SCDB point between the two ways (it joins neither), a POIbase point near that one only
+    const sB9 = scdbRec(Object.assign({ id: 'scdb:906' }, mv(O, 90, 45))), w4 = [mergeT([wA, wB, sB9, P1(140, { maxspeed: 80 }, 90)]), mergeT([wA, wB, P1(140, { maxspeed: 80 }, 90)])];
+    ok(w4[0].records.length === 2 && w4[0].covered === 2 && w4[0].records.every((r) => !r.maxspeed) && w4[1].records.length === 3,
+        '15 Q9 ... near an SCDB point that joined neither of two carriageways\' cameras: known too, no camera of its own', JSON.stringify(w4.map((w) => [w.covered, w.records.map((r) => srcIds(r))])));
+    ok(w1.records.length === 2 && w1.covered === 1 && w1.records.every((r) => !r.maxspeed) && w2.records.length === 2 && w2.records.find((r) => r.id === 'osm:n904').maxspeed === 80 && w2.records.find((r) => r.id === 'osm:n901').maxspeed === 0 && w3.records.length === 2,
+        '15 Q9 ... between two carriageways\' cameras less than 10 m nearer to one: neither gets its limit; clearly nearer: that one', JSON.stringify([w1, w2, w3].map((w) => [w.covered, w.records.map((r) => [r.id, r.maxspeed])])));
+    // what it may change: the limit where nobody knows one
+    const g1 = mergeT([Object.assign({}, O, { maxspeed: 0, conf: 0.6 }), Object.assign({}, SD, { maxspeed: 0 }), P1(20, { type: 'red_light', maxspeed: 50, fetched: '2026-12-20', conf: 0.99 })], { seen: { 'poibase:f1': '2020-01-01', 'osm:n901': '2026-11-01', 'scdb:901': '2026-11-02' } }).records[0];
+    const g0 = mergeT([Object.assign({}, O, { maxspeed: 0, conf: 0.6 }), Object.assign({}, SD, { maxspeed: 0 })], { seen: { 'osm:n901': '2026-11-01', 'scdb:901': '2026-11-02' } }).records[0];
+    const strip = (r) => { const x = Object.assign({}, r); ['maxspeed', 'maxspeed_src', 'src', 'licence'].forEach((k) => delete x[k]); return JSON.stringify(x); };
+    const g2 = mergeT([Object.assign({}, O, { maxspeed: 0 }), SD, P1(5, { maxspeed: 50 })]).records[0], g3 = mergeT([SD, P1(5, { type: 'red_light', maxspeed: 50 })]).records[0];
+    ok(g1.maxspeed === 50 && g1.maxspeed_src === 'poibase' && g1.type === 'fixed' && strip(g1) === strip(g0) && g2.maxspeed === 70 && !g2.maxspeed_src && g3.type === 'fixed' && g3.maxspeed === 70 && g3.id === 'scdb:901',
+        '15 Q10 POIbase in another source\'s camera: its limit only where the group has none (maxspeed_src); the id, place, type, direction, confidence and dates as without it; an Ampel point turns none of them red',
+        JSON.stringify([g1, g2.maxspeed, g3.type]).slice(0, 380));
+    // POIbase's own: fixed and Ampel at one place, two points apart
+    const pr = [poiRec({ id: 'poibase:f5', maxspeed: 50 }), poiRec({ id: 'poibase:r5', type: 'red_light' })], pr2 = [poiRec({ id: 'poibase:f5' }), poiRec({ id: 'poibase:r5', type: 'red_light', maxspeed: 70 })];
+    const two = mergeT([poiRec({ id: 'poibase:f6' }), poiRec(Object.assign({ id: 'poibase:f7' }, mv(O, 0, 60)))]).records;
+    const both = [pr, pr2].map((l) => mergeT(l).records), withO = mergeT(pr.concat([Object.assign({}, O, { maxspeed: 0 })])).records;
+    ok(both.every((l) => l.length === 1 && l[0].type === 'red_light' && l[0].confidence === 0.7) && both[0][0].maxspeed === 50 && both[1][0].maxspeed === 70 && two.length === 2 && withO.length === 1 && withO[0].type === 'fixed' && withO[0].maxspeed === 50,
+        '15 Q11 a fixed and an Ampel point of POIbase at one place: one camera, red_light with the limit; two of its points 60 m apart with no other source there: two', JSON.stringify([both.map((l) => l.map((x) => [x.type, x.maxspeed])), two.length, withO.map((x) => [x.type, x.maxspeed])]));
+    // sections: POIbase's start (a point) at a section another source has
+    const sA = at(0, 0), sE = at(0, 5000);
+    const sec = (id, source, extra) => Object.assign(source === 'scdb' ? scdbRec({ id }) : rec({ id, source, ref: id }), { lat: sA[0], lon: sA[1], type: 'average_section', maxspeed: 80, bearing: 90,
+        section: Object.assign({ end_lat: sE[0], end_lon: sE[1], len_m: 5000, line: [sA, sE], unofficial: false, corridor: null, ord: null }, extra || {}) });
+    const ptAt = (p) => poiRec({ lat: p[0], lon: p[1] });
+    const spots = [at(-80, 0), at(0, -90), at(0, 5010), at(20, 5000), at(70, 5000), at(0, 5090), at(-130, 0), at(120, 2500)];
+    const fold = (s) => spots.map((p) => mergeT([s, ptAt(p)]).records.length).join('');
+    const foldAll = (s) => spots.map((p) => mergeT([s, ptAt(p)], { everySection: true }).records.length).join('');
+    const toll = [at(-80, 0), at(0, -10)].map((p) => mergeT([sec('rst:Z9-0-f', 'rs_toll', { corridor: 'Z9:f', unofficial: true, ord: 0 }), ptAt(p)]).records.length).join('');
+    // an SCDB section merged with an OSM one that starts 90 m on, or taken by a toll ticket: its start is known too
+    const sB = sec('scdb:9-1', 'scdb', {}), far90 = at(0, -90), off = at(0, -170);
+    Object.assign(sB, { lat: far90[0], lon: far90[1] });
+    const viaM = [mergeT([sec('osm:r9', 'osm'), sB, ptAt(off)]), mergeT([sec('osm:r9', 'osm'), ptAt(off)])].map((r) => r.records.length).join('');
+    const tk = sec('rst:Z9-0-f', 'rs_toll', { corridor: 'Z9:f', unofficial: true, ord: 0 }), sT = sec('scdb:9-1', 'scdb'), t800 = at(0, 800), t790 = at(60, 790);
+    Object.assign(sT, { lat: t800[0], lon: t800[1] });
+    sT.section.line = [t800, sE];
+    const viaT = [mergeT([tk, sT, ptAt(t790)]), mergeT([tk, ptAt(t790)])].map((r) => r.records.length).join('');
+    const scOnly = mergeT([sec('osm:r9', 'osm'), scdbRec({ id: 'scdb:905', lat: spots[0][0], lon: spots[0][1] })]).records.length;
+    ok(fold(sec('osm:r9', 'osm')) === '11122222' && fold(sec('scdb:9-1', 'scdb')) === '11122222' && foldAll(sec('osm:r9', 'osm')) === '11122222' && toll === '21' && scOnly === 2 && viaM === '12' && viaT === '12',
+        '15 Q12 a POIbase point within 100 m of the start of an OSM or SCDB section, or within 15 m of its end: the section takes it, no camera of its own; farther from its end, 130 m from its start or beside its middle: one; at a toll plaza only within 15 m; near the start of an SCDB section that an OSM one or a toll ticket stands for: known; an SCDB point as before (80 m: its own)',
+        [fold(sec('osm:r9', 'osm')), fold(sec('scdb:9-1', 'scdb')), foldAll(sec('osm:r9', 'osm')), toll, scOnly, viaM, viaT].join(' '));
+    // the end of a section warns of nothing (the car takes it at its start): the red light at the crossing after it and the
+    // start of the way back stay in the pack; a camera another source has at the end is known at 100 m as anywhere
+    const lights = [poiRec({ id: 'poibase:r8', type: 'red_light', lat: at(0, 5090)[0], lon: at(0, 5090)[1] }), poiRec({ id: 'poibase:f8', maxspeed: 80, lat: at(30, 5000)[0], lon: at(30, 5000)[1] })];
+    const packed = (l) => PUB.dedupe(PUB.rows(mergeT(l).records, { mode: 'warn', mobile: true }, NOW0, {})).rows.map((x) => x.id).sort().join();
+    const endCam = rec({ id: 'osm:n905', ref: 'n905', lat: at(-20, 5000)[0], lon: at(-20, 5000)[1], bearing: 270 });
+    const atEnd = [packed([sec('osm:r9', 'osm'), lights[0]]), packed([sec('osm:r9', 'osm'), lights[1]]), packed([sec('osm:r9', 'osm'), endCam].concat(lights))];
+    ok(atEnd.join('|') === 'osm:r9,poibase:r8|osm:r9,poibase:f8|osm:n905,osm:r9',
+        '15 Q12 ... past a section\'s end a red light at the crossing (90 m) and the start of the way back (30 m) stay in the pack; where another source has a camera at the end they are that one', atEnd.join('|'));
+    // the owner's hides
+    const hid = (l, t) => mergeT(l, { hides: [{ target: t, mark: 'mark-00000009', at: NOW0 }] }).records.map((r) => r.id + (r.hidden ? '!' : '')).join();
+    const h = [hid([P1(0)], 'poibase:f1'), hid([O, P1(80)], 'poibase:f1'), hid([O, P1(80)], 'osm:n901'), hid([O, P1(80), P1(40, { id: 'poibase:f2' })], 'osm:n901'), hid([O, SD], 'scdb:901')];
+    ok(h.join('|') === 'poibase:f1!|osm:n901|osm:n901!|osm:n901!|osm:n901!', '15 Q13 «камеры нет» on a POIbase camera hides it, but never the OSM camera that comes there later; on the OSM one: hidden, POIbase brings none back', h.join('|'));
+    // ---- the last pass over a set: across a border
+    const row = (o) => Object.assign({ id: 'osm:n1', lat: 46.1, lon: 19.8, type: 'fixed', maxspeed: 0, bearing: null, bidir: false, country: 'RS', confidence: 0.6, len: 0, rank: 3 }, o);
+    const q = (d) => { const p = G.dest(46.1, 19.8, 90, d); return { lat: G.r6(p[0]), lon: G.r6(p[1]) }; };
+    const pr1 = (d, o) => row(Object.assign({ id: 'poibase:f1', country: 'HU', rank: S.rank('poibase'), confidence: 0.7, type: 'red_light', maxspeed: 50 }, q(d), o || {}));
+    const dd = (l) => { const before = PUB.nearPairs(l), x = PUB.dedupe(l); return [before, PUB.nearPairs(x.rows), x.rows.map((r) => r.id + ' ' + r.type + ' ' + r.maxspeed).sort().join('; ')].join('/'); };
+    const sc2 = (d, o) => row(Object.assign({ id: 'scdb:2', country: 'HU', rank: 3.5, maxspeed: 60 }, q(d), o || {}));
+    const dr = [dd([pr1(80), row({})]), dd([pr1(120), row({})]), dd([sc2(80), row({})]), dd([row({ maxspeed: 50, filled: true }), sc2(10)]), dd([row({ maxspeed: 70 }), sc2(10, { type: 'red_light', maxspeed: 50, filled: true })]), dd([pr1(0), pr1(5, { id: 'poibase:f3', type: 'fixed' })])];
+    ok(dr[0] === '1/0/osm:n1 fixed 50' && /^0\/0\/osm:n1 fixed 0; poibase:f1/.test(dr[1]) && /^0\/0\/osm:n1 fixed 0; scdb:2/.test(dr[2]) && dr[3] === '1/0/osm:n1 fixed 60' && dr[4] === '1/0/osm:n1 fixed 70' && /^1\/0\/poibase:f. red_light 50$/.test(dr[5]),
+        '15 Q14 the last pass over a set: a POIbase camera 80 m from another source\'s across a border is that one (its limit where none, never its type), at 120 m not; SCDB\'s across a border still 30 m; a limit POIbase gave gives way to a known one and turns nothing red; the self-check counts the same',
+        dr.join(' | '));
+    // France: the zones as without it
+    const fr = [0, 1200].map((d, i) => rec(Object.assign({ id: 'osm:n91' + i, ref: 'n91' + i, country: 'FR', bearing: 90, maxspeed: 0 }, mv(O, 90, d))));
+    const z = (l) => JSON.stringify(PUB.rows(mergeT(l).records, { mode: 'zone', mobile: true }, NOW0, {}).map((r) => [r.id, r.lat, r.lon, r.len]));
+    ok(z(fr) === z(fr.concat([P1(20, { country: 'FR', maxspeed: 50 })])), '15 Q14 ... in France a limit POIbase gives moves or splits no zone', z(fr) + ' ' + z(fr.concat([P1(20, { country: 'FR', maxspeed: 50 })])));
+    // the attribution
+    const at1 = PUB.attribution(new Set(['be_bxl', 'poibase', 'scdb', 'osm']));
+    ok(at1.lic.map((l) => l[0]).join() === 'osm,scdb,poibase,be_bxl' && at1.lic[2][1] === 'private' && at1.attr.indexOf('POIbase (private licence)') > 0 && S.role('poibase') === 'paid' && S.rank('poibase') > S.ROLE_RANK.other,
+        '15 Q14 ... the licences: poibase private, named after SCDB', at1.attr);
+}
+
+/**
+ * Q15: a random made-up country (OpenStreetMap, SCDB, an official feed, sections, own records and hides) merged and
+ * packed with and without POIbase points around: every camera it has without them is there with them, the same but for a
+ * limit nobody knew; every POIbase camera left lies more than 100 m from every row of the others (15 m from a section's end).
+ */
+function checkPoibaseWorld() {
+    const r = rng(20261223);
+    const bad = [];
+    let lone = 0, filled = 0, joined = 0;
+    for (let t = 0; t < 40; t++) {
+        const others = [], poi = [];
+        const spot = () => at(Math.floor(r() * 1500), Math.floor(r() * 1500));
+        const lim = () => [0, 0, 50, 80, 100, 130][Math.floor(r() * 6)];
+        for (let i = 0; i < 45; i++) {
+            const p = i % 3 && others.length ? (() => { const b = others[Math.floor(r() * others.length)], q = G.dest(b.lat, b.lon, r() * 360, r() * 130); return [G.r6(q[0]), G.r6(q[1])]; })() : spot();
+            const base = { lat: p[0], lon: p[1], maxspeed: lim(), type: r() < 0.2 ? 'red_light' : 'fixed', bearing: r() < 0.5 ? Math.floor(r() * 360) : null };
+            const k = Math.floor(r() * 10);
+            if (k < 5) others.push(rec(Object.assign(base, { id: 'osm:n' + (t * 100 + i), ref: 'n', conf: 0.6 + Math.floor(r() * 3) / 10, road: r() < 0.2 ? 'fast' : null })));
+            else if (k < 8) others.push(scdbRec(Object.assign(base, { id: 'scdb:' + (t * 100 + i), ref: 's', bearing: null })));
+            else if (k < 9) others.push(rec(Object.assign(base, { id: 'fr:' + (t * 100 + i), source: 'fr_radars', ref: 'f', conf: 0.9 })));
+            else {
+                const e = G.dest(p[0], p[1], 40, 900);
+                others.push(Object.assign(r() < 0.5 ? rec({ id: 'osm:r' + i }) : scdbRec({ id: 'scdb:' + i + '-1' }), { lat: p[0], lon: p[1], type: 'average_section', maxspeed: 80, bearing: 40,
+                    section: { end_lat: e[0], end_lon: e[1], len_m: 900, line: [p, e], unofficial: false, corridor: null, ord: null } }));
+            }
+        }
+        for (let i = 0; i < 40; i++) {
+            const b = others[Math.floor(r() * others.length)], q = G.dest(b.lat, b.lon, r() * 360, r() * 220);
+            const red = r() < 0.3, la = Math.round(q[0] * 1e5), lo = Math.round(q[1] * 1e5);
+            poi.push(poiRec({ id: 'poibase:' + POI.idOf(red, la, lo), lat: la / 1e5, lon: lo / 1e5, type: red ? 'red_light' : 'fixed', maxspeed: lim(), maxspeed_raw: 'variable' }));
+        }
+        const hides = [{ target: others[3].id, mark: 'mark-00000001', at: 1 }, { target: poi[2].id, mark: 'mark-00000002', at: 1 }];
+        const seenA = {}, seenB = {};
+        const a = mergeT(others, { hides, seen: seenA }).records, b = mergeT(poi.concat(others).reverse(), { hides, seen: seenB }).records;
+        const bBy = new Map(b.map((x) => [x.id, x]));
+        const key = (x, w) => { const y = Object.assign({}, x); delete y.src; delete y.licence; delete y.maxspeed_src; if (w) y.maxspeed = 0; return JSON.stringify(y); };
+        a.forEach((x) => {
+            const y = bBy.get(x.id);
+            if (!y || key(x) !== key(y, x.maxspeed === 0 && y.maxspeed_src === 'poibase')) bad.push('base ' + t + ' ' + x.id);
+            if (y && y.maxspeed_src) filled++;
+            if (y && y.src.some((s) => s.source === 'poibase')) joined++;
+        });
+        const only = b.filter((x) => !a.some((y) => y.id === x.id));
+        only.forEach((x) => {
+            if (!/^poibase:/.test(x.id)) bad.push('new ' + t + ' ' + x.id);
+            others.forEach((o) => {
+                if (G.dist(o.lat, o.lon, x.lat, x.lon) <= 100 || (o.section && G.dist(o.section.end_lat, o.section.end_lon, x.lat, x.lon) <= 15)) bad.push('near ' + t + ' ' + x.id + ' ' + o.id);
+            });
+        });
+        lone += only.length;
+        // the pack's rows: the same cameras, but for a limit nobody knew
+        const pk = (recs) => PUB.dedupe(PUB.rows(recs, { mode: 'warn', mobile: true }, NOW0, {})).rows;
+        const pb = new Map(pk(b).map((x) => [x.id, x]));
+        const rowsA = pk(a);
+        rowsA.forEach((x) => { const y = pb.get(x.id); if (!y || y.lat !== x.lat || y.lon !== x.lon || y.type !== x.type || y.bearing !== x.bearing || y.confidence !== x.confidence || (x.maxspeed && y.maxspeed !== x.maxspeed)) bad.push('row ' + t + ' ' + x.id); });
+        if ([...pb.keys()].filter((id) => !/^poibase:/.test(id)).length !== rowsA.length) bad.push('rows ' + t);
+        const total = b.reduce((n, x) => n + x.src.filter((s) => s.source === 'poibase').length, 0);
+        if (total !== new Set(poi.map((x) => x.id)).size && total !== poi.length) bad.push('lost ' + t + ' ' + total);
+    }
+    ok(!bad.length && lone > 100 && filled > 50 && joined > 200, '15 Q15 40 random made-up countries with and without POIbase: every camera of the others the same (id, place, type, direction, known limit, confidence, dates, hidden), base and pack; no POIbase camera within 100 m of another source\'s row (15 m of a section\'s end); none lost from src',
+        JSON.stringify([bad.length, bad.slice(0, 6), lone, filled, joined]));
+}
+
+/** Writes one set of files into in/paid/<dir>/, all of it anew, with a file date of days before now. */
+function putSet(cams, dir, files, now, days) {
+    const d = path.join(cams, 'in', 'paid', dir);
+    fs.rmSync(d, { recursive: true, force: true });
+    fs.mkdirSync(d, { recursive: true });
+    const t = new Date(now - (days || 2) * 86400000);
+    Object.keys(files).forEach((n) => { fs.writeFileSync(path.join(d, n), files[n]); fs.utimesSync(path.join(d, n), t, t); });
+}
+/** The rows of a pack as the car reads them, by key: [lat, lon, type, limit, bearing]. */
+function packRows(cams, set) {
+    const e = packOf(cams, set || 'europe');
+    const out = new Map();
+    if (e) for (let i = 0; i < e.d.n; i++) out.set(e.d.k[i], [e.d.lat[i], e.d.lon[i], e.d.type[i], e.d.lim[i], e.d.brg[i]].join());
+    return out;
+}
+
+/** Q16-Q18: the builder and the page over OpenStreetMap, SCDB and POIbase together. */
+async function checkPoibaseBuilder() {
+    const data = tmpDir(), cams = path.join(data, 'cams');
+    const osmAt = (i) => at(20000, i * 1000);
+    const osmRecs = Array.from({ length: 10 }, (x, i) => rec({ id: 'osm:n' + (7100 + i), ref: 'n' + (7100 + i), lat: osmAt(i)[0], lon: osmAt(i)[1], bearing: 90, maxspeed: i === 1 ? 0 : 60, road: null }));
+    fs.mkdirSync(path.join(cams, 'out', 'src', 'osm'), { recursive: true });
+    fs.writeFileSync(path.join(cams, 'out', 'src', 'osm', 'RS.json.gz'), zlib.gzipSync(JSON.stringify({ v: 1, source: 'osm', cc: 'RS', at: NOW0, count: 10, records: osmRecs })));
+    const nearOsm = (i, d) => { const q = mv(osmRecs[i], 0, d); return [q.lat, q.lon]; };
+    const scP = Array.from({ length: 12 }, (x, i) => at(0, i * 1000));
+    const scdbSet = { 'SCDB_Speed_50.asc': scP.map((p, i) => asc(p, i + 1)).join('\n') };
+    const nearSc = (i, d) => { const q = G.dest(scP[i][0], scP[i][1], 0, d); return [G.r6(q[0]), G.r6(q[1])]; };
+    const lone = Array.from({ length: 20 }, (x, i) => at(-9000 - Math.floor(i / 5) * 1000, (i % 5) * 1000));
+    const poiSet = (n, more) => Object.assign({ [F50]: kmlAt(lone.slice(0, n).concat([nearOsm(1, 80), nearOsm(2, 90), nearSc(3, 90), nearSc(4, 110)])), 'Blitzer fest Ampel.kml': kml([pmark(nearSc(5, 30)), pmark(at(3000, 3000), { coord: '20.6' })]),
+        'Blitzer mobil.kml': kmlAt([at(3000, 0), at(3000, 1000), at(3000, 2000)]), 'Blitzer fest Abschnittskontrolle Ende.kml': kmlAt([at(3000, 4000)]), 'Blitzer fest Abstand.kml': kmlAt([at(3000, 5000)]), 'Blitzer fest.bmp': 'BM' }, more || {});
+    putSet(cams, 'scdb', scdbSet, NOW0);
+    writeIn(cams, 'settings.json', settingsFor([]));
+    const B = await builder(cams, {});
+    const pass = async (ms) => { B.clock.now += ms || 30000; await B.c.pass(); };
+    const st = () => outJ(cams, 'status.json');
+    const srv = await receiver(data);
+    const pageNow = async () => { srv.clock.now = B.clock.now; return (await page(srv)).text; };
+    const line = (pg) => (pg.match(/<p class="muted">POIbase: [^<]*<\/p>/) || [''])[0];
+    const licOf = () => packOf(cams, 'europe').d.meta.lic.map((l) => l[0]).join();
+    await pass(); await pass();
+    const before = packRows(cams), sum0 = outJ(cams, 'summary.json').merge, pgNone = await pageNow();
+    putSet(cams, 'poibase', poiSet(20), NOW0);
+    await pass();
+    const pgFound = await pageNow();
+    await pass();
+    const withP = packRows(cams), sum = outJ(cams, 'summary.json'), s1 = st(), pg1 = await pageNow();
+    const same = (a, b) => Array.from(a.keys()).filter((k) => a.get(k) !== b.get(k));
+    const changed = same(before, withP);
+    const k1 = P.key31('osm:n7101');
+    const newKeys = Array.from(withP.keys()).filter((k) => !before.has(k));
+    const poiKeys = new Set([].concat(lone, [nearSc(4, 110)]).map((p) => P.key31('poibase:' + POI.idOf(false, Math.round(+p[0].toFixed(5) * 1e5), Math.round(+p[1].toFixed(5) * 1e5)))));
+    ok(before.size === 22 && withP.size === 43 && changed.join() === String(k1) && before.get(k1).split(',')[3] === '0' && withP.get(k1).split(',')[3] === '50' && newKeys.every((k) => poiKeys.has(k)) && licOf() === 'osm,scdb,poibase',
+        '15 Q16 builder: in/paid/poibase in the europe pack beside SCDB: its lone cameras (one 110 m from an SCDB one) are new, every camera of OpenStreetMap and SCDB keeps its key, place, type and direction, only a limit nobody knew is filled; the licences name it',
+        JSON.stringify([before.size, withP.size, changed, before.get(k1), withP.get(k1), licOf()]));
+    ok(sum.merge.poibase && sum.merge.poibase.total === 25 && sum.merge.poibase.merged === 4 && sum.merge.poibase.added === 21 && sum.merge.scdb.total === 12 && sum.dups.europe.left === 0 && s1.files.poibase.state === 'ok' && s1.files.poibase.used === true,
+        '15 Q16 ... the summary: 25 read, 4 known, 21 new; the self-check finds no camera twice', JSON.stringify([sum.merge.poibase, sum.dups.europe]));
+    const mOf = (x) => JSON.stringify([x.scdb, x.osm]);
+    ok(mOf(sum.merge) === mOf(sum0) && sum0.scdb.added === 12 && sum0.scdb.merged === 0 && sum0.osm.added === 10,
+        '15 Q16 ... SCDB\'s and OpenStreetMap\'s own counts (merged, new) are the same with and without POIbase, which has cameras of both', mOf(sum0) + ' ' + mOf(sum.merge));
+    const day = '14.12.2026';
+    ok(/<p class="muted">POIbase: файлов нет\. Как положить — README, «Купленная база»\.<\/p>/.test(line(pgNone)) && /POIbase: файлы найдены \(5\)/.test(line(pgFound)) &&
+        line(pg1) === '<p class="muted">POIbase: файл от ' + day + ', в базе 25 (совпали 4, новых 21). Не взяты: мобильные посты — 3, концы участков, дистанция, въезд, грузовые, муляжи и прочие — 2; плохих точек — 1. Частная лицензия, только для этой машины.</p>' &&
+        /<td>poibase<\/td><td>POIbase: [^<]*<\/td><td><a [^>]*href="https:\/\/www\.poibase\.com\/">POIbase — частная лицензия, только для этой машины<\/a>/.test(pg1) && /купленная база SCDB[^<]*POIbase/.test(pg1),
+        '15 Q17 /cams: no files, found, then the POIbase line (date, records, known, new, the mobil and other points not taken, the bad one), its row with the licence, the footer names both', [line(pgNone), line(pgFound), line(pg1), (pg1.match(/купленная база[^<]*/) || [''])[0]].join(' | '));
+    const outAll = [];
+    const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).forEach((x) => { const p = path.join(d, x.name); if (x.isDirectory()) walk(p); else outAll.push(/\.gz$/.test(x.name) ? zlib.gunzipSync(fs.readFileSync(p)).toString('utf8') : fs.readFileSync(p, 'utf8')); });
+    walk(path.join(cams, 'out'));
+    const txt = outAll.join('\n') + B.lines.join('\n') + pg1;
+    const views = ['status.json', 'summary.json', 'marks_view.json', 'cc_grid.json'].map((f) => { try { return fs.readFileSync(path.join(cams, 'out', f), 'utf8'); } catch (e) { return ''; } }).join('\n') + B.lines.join('\n') + pg1;
+    const leak = lone.filter((p) => views.indexOf(p[0].toFixed(4)) >= 0 || views.indexOf(p[1].toFixed(4)) >= 0);
+    ok(txt.indexOf(NAMES.street) < 0 && txt.indexOf('Izmi') < 0 && txt.indexOf('11000') < 0 && !leak.length && txt.length > 5000, '15 Q17 ... no street or town of the files anywhere in out/, the log or the page; no place of a point in the views, the log or the page', leak.length + ' ' + txt.length);
+    // off, and on again
+    writeIn(cams, 'settings.json', settingsFor([], { sources: { poibase: false } }));
+    await pass();
+    const off = packRows(cams), pgOff = await pageNow(), licOff = licOf(), stOff = st().files;
+    writeIn(cams, 'settings.json', settingsFor([]));
+    await pass(); await pass();
+    const on = packRows(cams);
+    ok(!same(before, off).length && off.size === before.size && licOff === 'osm,scdb' && stOff.poibase.state === 'off' && stOff.scdb.state === 'ok' && /^<p class="muted">POIbase: выключен \(снята галочка «Вкл\.»\)/.test(line(pgOff)) && !same(withP, on).length && on.size === 43,
+        '15 Q18 POIbase switched off in «Источники»: the pack exactly as without it, SCDB untouched; on again: back', JSON.stringify([off.size, licOff, on.size]));
+    // SCDB off: POIbase alone still works
+    writeIn(cams, 'settings.json', settingsFor([], { sources: { scdb: false } }));
+    await pass();
+    const noSc = [licOf(), packRows(cams).size, st().files.poibase.used];
+    writeIn(cams, 'settings.json', settingsFor([]));
+    await pass(); await pass();
+    ok(noSc.join('|') === 'osm,poibase|33|true' && packRows(cams).size === 43, '15 Q18 ... SCDB switched off: POIbase works alone (its points near SCDB cameras are cameras of their own then)', noSc.join('|'));
+    // a broken POIbase set: SCDB as before, the last good POIbase set in use; then an SCDB set that is broken
+    const whole = kmlAt(lone);
+    putSet(cams, 'poibase', poiSet(20, { [F50]: whole.slice(0, 700) }), NOW0, 1);
+    await pass(); await pass();
+    const cut = { err: st().files.poibase.err, sc: st().files.scdb.state, scErr: st().files.scdb.err || null, n: packRows(cams).size, pg: (await pageNow()) };
+    putSet(cams, 'poibase', poiSet(20, { [F50]: '<!DOCTYPE html><html></html>', 'Blitzer fest Ampel.kml': 'x' }), NOW0, 1);
+    await pass(); await pass();
+    const html = { err: st().files.poibase.err, sc: st().files.scdb.state, n: packRows(cams).size, pg: (await pageNow()) };
+    ok(cut.err === 'cut' && cut.sc === 'ok' && !cut.scErr && cut.n === 43 && cut.pg.indexOf('POIbase: файл ' + F50 + ' обрезан (недокачан или недокопирован): набор не взят, работает прежняя база.') >= 0 &&
+        html.err === 'not_asc' && html.sc === 'ok' && html.n === 43 && html.pg.indexOf('POIbase: ни один файл не похож на KML: набор не взят, работает прежняя база.') >= 0 && html.pg.indexOf('POIbase: файл Blitzer fest Ampel.kml не похож на KML — пропущен.') >= 0,
+        '15 Q18 a POIbase set with a cut file, or of web pages: not taken, the last one stays, SCDB untouched; the page names the file (spaces in its name)', JSON.stringify([cut.err, cut.sc, cut.n, html.err, html.sc, html.n, (html.pg.match(/<li>POIbase[^<]*/) || [''])[0]]));
+    putSet(cams, 'poibase', poiSet(20), NOW0);
+    putSet(cams, 'scdb', { 'SCDB_Speed_50.asc': 'junk\njunk' }, NOW0, 1);
+    await pass(); await pass();
+    const scBad = [st().files.scdb.err, st().files.poibase.state, st().files.poibase.err, packRows(cams).size];
+    putSet(cams, 'scdb', scdbSet, NOW0);
+    await pass(); await pass();
+    ok(scBad.join('|') === 'not_asc|ok||43' && st().files.scdb.state === 'ok', '15 Q18 ... and the other way round: a broken SCDB set leaves POIbase as it was', scBad.join('|'));
+    // the shrink guard, the age, the files removed
+    putSet(cams, 'poibase', poiSet(5), NOW0, 1);
+    await pass(); await pass();
+    const held = st().jobs['poibase:RS'].held, pgH = await pageNow(), nH = packRows(cams).size;
+    const fr = await form(srv, '/cams/accept_held', { source: 'poibase', cc: 'RS', held: held ? held.id : 'x' });
+    await pass();
+    const nA = packRows(cams).size;
+    ok(held && /Источник poibase, Сербия: было 25, пришло 10 — новое не принято/.test(pgH) && nH === 43 && msgOf(fr) === 'accepted' && nA === 28 && !st().jobs['poibase:RS'].held, '15 Q18 far fewer POIbase points in a new set: held, «Принять новое» takes it', JSON.stringify([held, nH, nA]));
+    const age = [];
+    for (const d of [31, 366]) {
+        putSet(cams, 'poibase', poiSet(5), B.clock.now, d);
+        await pass(); await pass();
+        age.push(st().files.poibase.state, packRows(cams).size, (await pageNow()).replace(/[^]*?<li>(POIbase: файлу [^<]*)[^]*/, '$1').slice(0, 60));
+    }
+    ok(age[0] === 'old' && age[1] === 28 && age[2].indexOf('POIbase: файлу 31 день. Скачайте свежий на poibase.com') === 0 && age[3] === 'expired' && age[4] === 22 && age[5].indexOf('POIbase: файлу больше года') === 0 && licOf() === 'osm,scdb',
+        '15 Q18 the newest file 31 days old: an amber line, still used; 366 days: POIbase no longer used, SCDB is', JSON.stringify(age));
+    fs.rmSync(path.join(cams, 'in', 'paid', 'poibase'), { recursive: true });
+    await pass(); await pass();
+    const gone = packRows(cams);
+    ok(!same(before, gone).length && gone.size === 22 && st().files.poibase.state === 'none' && !st().jobs['poibase:RS'].held && !Object.keys(st().country_held || {}).length, '15 Q18 the folder removed: the pack as before POIbase came, nothing held', gone.size + ' ' + st().files.poibase.state);
+    await srv.close();
+    await B.c.close();
+}
+
+/** Q19: a crash on one set is put down to that set alone, also when both are read in one pass (the daily run). */
+async function checkPoibaseApart() {
+    const run0 = FD.run;
+    const res = {};
+    try {
+        for (const dies of ['poibase', 'scdb']) {
+            const cams = path.join(tmpDir(), 'cams');
+            putSet(cams, 'scdb', { 'SCDB_Speed_50.asc': Array.from({ length: 6 }, (x, i) => asc(at(0, i * 1000), i + 1)).join('\n') }, NOW0);
+            putSet(cams, 'poibase', { [F50]: kmlAt(Array.from({ length: 4 }, (x, i) => at(4000, i * 1000))) }, NOW0);
+            writeIn(cams, 'settings.json', settingsFor([]));
+            let B = await builder(cams, {});
+            const pass = async (ms) => { B.clock.now += ms || 30000; await B.c.pass(); };
+            const stF = path.join(cams, 'out', 'status.json');
+            // what is on disk while each set is read: the process killed there leaves exactly that
+            const disk = {};
+            FD.run = (id, list, o) => { disk[id] = fs.readFileSync(stF, 'utf8'); disk[id + ':src'] = fs.existsSync(path.join(cams, 'out', 'db', 'RS.json.gz')) && outGz(cams, 'db', 'RS.json.gz').count; return run0(id, list, o); };
+            await pass(); await pass();
+            await pass(25 * 3600000);       // the daily run: both again
+            await B.c.close();
+            FD.run = run0;
+            fs.writeFileSync(stF, disk[dies]);
+            const marks = FD.ids().filter((id) => (JSON.parse(disk[dies]).files[id] || {}).running).join();
+            B = await builder(cams, { now: B.clock.now });
+            await pass(); await pass();
+            const f = outJ(cams, 'status.json').files;
+            res[dies] = [marks, f.scdb.err || '-', f.scdb.used, f.poibase.err || '-', f.poibase.used, packRows(cams).size].join(' ');
+            await B.c.close();
+        }
+    } finally {
+        FD.run = run0;
+    }
+    ok(res.poibase === 'poibase - true crashed false 6' && res.scdb === 'scdb crashed false - true 4', '15 Q19 the builder dies while it reads one bought set in a pass that reads both: only that set is put aside, the other one stays in use', JSON.stringify(res));
+    // both sets new in one step: the first one's rows are in the base before the second one is read, and nothing is lost of either
+    const cams = path.join(tmpDir(), 'cams');
+    putSet(cams, 'scdb', { 'SCDB_Speed_50.asc': asc(at(0, 0), 1) + '\n' + asc(at(0, 1000), 2) }, NOW0);
+    putSet(cams, 'poibase', { [F50]: kmlAt([at(4000, 0)]) }, NOW0);
+    writeIn(cams, 'settings.json', settingsFor([]));
+    const B = await builder(cams, {});
+    let seenDb = null;
+    FD.run = (id, list, o) => { if (id === 'poibase') { const d = outGz(cams, 'db', 'RS.json.gz'); seenDb = d ? d.records.length : 0; } return run0(id, list, o); };
+    try { for (let i = 0; i < 2; i++) { B.clock.now += 30000; await B.c.pass(); } } finally { FD.run = run0; }
+    ok(seenDb === 2 && packRows(cams).size === 3 && !Object.keys(outJ(cams, 'status.json').files).some((id) => outJ(cams, 'status.json').files[id].running), '15 Q19 ... both new in one pass: SCDB is built before POIbase is read; both in the pack, no mark left', seenDb + ' ' + packRows(cams).size);
+    await B.c.close();
+    // SCDB back in use with the very rows its caches hold (nothing changed, every country to build) in the step that reads
+    // a new POIbase set of one country: SCDB's cameras of the other country are back too
+    const c2 = path.join(tmpDir(), 'cams');
+    const scSet = { 'SCDB_Speed_50.asc': [asc(at(0, 0), 1), asc(at(0, 1000), 2), asc([47.0, 19.5], 3)].join('\n') };
+    putSet(c2, 'scdb', scSet, NOW0);
+    putSet(c2, 'poibase', { [F50]: kmlAt([at(4000, 0)]) }, NOW0);
+    writeIn(c2, 'settings.json', settingsFor([]));
+    const B2 = await builder(c2, {});
+    const two = async () => { for (let i = 0; i < 2; i++) { B2.clock.now += 30000; await B2.c.pass(); } return packRows(c2).size; };
+    const n1 = await two();
+    fs.rmSync(path.join(c2, 'in', 'paid', 'scdb'), { recursive: true });
+    const n2 = await two();
+    putSet(c2, 'scdb', scSet, NOW0 + 60000);
+    putSet(c2, 'poibase', { [F50]: kmlAt([at(4000, 0), at(4000, 1000)]) }, NOW0);
+    const n3 = await two();
+    ok([n1, n2, n3].join() === '4,1,5', '15 Q19 ... SCDB comes back with the same rows in the step that reads a new POIbase set: its cameras of every country are in the pack again', [n1, n2, n3].join());
+    await B2.c.close();
+}
+
+/**
+ * Q22: near a border SCDB's camera is in the country the borders say, POIbase's point of it has the neighbour's code: it
+ * goes to SCDB's country, so a hidden camera stays hidden and France keeps its zone alone, whichever base came first.
+ */
+async function checkPoibaseBorder() {
+    const walk = (p, d, cc, m) => { while (CO.edgeDist(cc, p[0], p[1], m) === Infinity) { p[0] += d[0]; p[1] += d[1]; } return [G.r6(p[0]), G.r6(p[1])]; };
+    const h = walk([46.1, 19.8], [0.001, 0], 'HU', 500), f = walk([50.6, 3.0], [0.001, 0.002], 'BE', 500);
+    const side = CO.inside('RS', h[0], h[1]) && CO.inside('FR', f[0], f[1]);
+    const by = (p) => { const q = G.dest(p[0], p[1], 90, 40); return [G.r6(q[0]), G.r6(q[1])]; };
+    const sets = {
+        scdb: { 'SCDB_Speed_50.asc': asc(h, 1) + '\n' + asc(f, 2) },
+        poibase: { [F50]: kml([pmark(by(h), { cc: 'HU' }), pmark(by(f), { cc: 'BE' })]) }
+    };
+    const res = {};
+    let again = 0;
+    for (const order of [['scdb', 'poibase'], ['poibase', 'scdb']]) {
+        const cams = path.join(tmpDir(), 'cams');
+        writeIn(cams, 'settings.json', settingsFor([]));
+        writeIn(cams, 'marks.json', { v: 1, marks: [{ id: 'mark-0000aaaa', car: CAR, t: NOW0, lat: h[0], lon: h[1], hdg: 10, kmh: 50, kind: 'not_here', recv: NOW0, state: 'accepted', decided: NOW0, hide: 'scdb:1', k: P.key31('scdb:1') }] });
+        const B = await builder(cams, {});
+        const got = [];
+        for (const id of order) {
+            putSet(cams, id, sets[id], NOW0);
+            for (let i = 0; i < 3; i++) { B.clock.now += 30000; await B.c.pass(); }
+            const e = packOf(cams, 'europe');
+            got.push(e ? Array.from({ length: e.d.n }, (x, i) => e.d.cc[i] + ' ' + e.d.type[i]).sort().join('+') : '');
+        }
+        res[order[0]] = got.join(' > ');
+        await B.c.close();
+        // a restart: neither set is read again (what POIbase stood beside is in status.json)
+        const B2 = await builder(cams, { now: B.clock.now });
+        for (let i = 0; i < 2; i++) { B2.clock.now += 30000; await B2.c.pass(); }
+        again += B2.lines.filter((l) => /"files"/.test(l)).length;
+        await B2.c.close();
+    }
+    ok(side && res.scdb === 'FR zone > FR zone' && res.poibase === 'BE fixed+HU fixed > FR zone' && again === 0,
+        '15 Q22 near a border: SCDB\'s camera in Serbia hidden by the owner, or in a French zone, and POIbase\'s point of it with Hungary\'s or Belgium\'s code: the same camera (hidden, the zone alone), whichever base came first; a restart reads neither again',
+        JSON.stringify([side, res, again]));
+}
+
+/** Q20: the two sets over the shared budget together: SCDB always wins, whichever came first. */
+async function checkPoibaseBudget() {
+    const sc = (n) => ({ 'SCDB_Speed_50.asc': Array.from({ length: n }, (x, i) => asc(at(0, i * 1000), i + 1)).join('\n') });
+    const po = (n) => ({ [F50]: kmlAt(Array.from({ length: n }, (x, i) => at(4000, i * 1000))) });
+    const data = tmpDir(), cams = path.join(data, 'cams');
+    writeIn(cams, 'settings.json', settingsFor([]));
+    const B = await builder(cams, { over: { fileBudget: { keptMax: 40, ccMax: 100 } } });
+    const srv = await receiver(data);
+    const go = async () => {
+        for (let i = 0; i < 3; i++) { B.clock.now += 30000; await B.c.pass(); }
+        const f = outJ(cams, 'status.json').files;
+        srv.clock.now = B.clock.now;
+        const pg = (await page(srv)).text;
+        return { s: ['scdb', 'poibase'].map((id) => (f[id].state || '-') + ':' + (f[id].err || '-') + ':' + !!f[id].used).join(' '), n: packRows(cams).size, li: (pg.match(/<li>POIbase[^<]*/g) || []).join(' ') };
+    };
+    putSet(cams, 'poibase', po(25), NOW0);
+    const a = await go();                                   // POIbase alone: 25 of 40
+    putSet(cams, 'scdb', sc(20), NOW0);
+    const b = await go();                                   // SCDB comes: 45, SCDB taken, POIbase stands back
+    putSet(cams, 'scdb', sc(15), NOW0, 1);
+    const c = await go();                                   // 40: both
+    putSet(cams, 'poibase', po(26), NOW0, 1);
+    const d = await go();                                   // POIbase grows to 41: its new set refused, the old one stays
+    ok(a.s === 'none:-:false ok:-:true' && a.n === 25 && b.s === 'ok:-:true error:-:false' && b.n === 20 && b.li.indexOf('POIbase: вместе с другими купленными файлами камер больше, чем выдержит сборщик (45 при пределе 40): камеры POIbase не используются, остальные работают.') >= 0 &&
+        c.s === 'ok:-:true ok:-:true' && c.n === 40 && !c.li && d.s === 'ok:-:true error:too_big:true' && d.n === 40 &&
+        d.li === '<li>POIbase: вместе с другими купленными файлами камер больше, чем выдержит сборщик (41 при пределе 40): набор не взят, работает прежняя база.',
+        '15 Q20 both over the budget together: SCDB is taken and used, POIbase stands back with a line on the page; within it again: both; a POIbase set that would go over it: refused, its last one stays', JSON.stringify([a, b, c, d]));
+    await srv.close();
+    await B.c.close();
+    // the usual order: SCDB in use, then the first POIbase set, too much beside it; SCDB off: taken at once (not a day on)
+    const data2 = tmpDir(), c2 = path.join(data2, 'cams');
+    writeIn(c2, 'settings.json', settingsFor([]));
+    const B2 = await builder(c2, { over: { fileBudget: { keptMax: 40, ccMax: 100 } } });
+    const srv2 = await receiver(data2);
+    const go2 = async () => {
+        for (let i = 0; i < 3; i++) { B2.clock.now += 30000; await B2.c.pass(); }
+        srv2.clock.now = B2.clock.now;
+        const pg = (await page(srv2)).text, x = outJ(c2, 'status.json').files.poibase;
+        return { s: x.state + ':' + (x.err || '-') + ':' + !!x.used, n: packRows(c2).size, li: (pg.match(/<li>POIbase[^<]*/g) || []).map((l) => l.slice(4)), p: ((pg.match(/<p class="muted">POIbase: [^<]*/) || [''])[0]).slice(17) };
+    };
+    const both = (n, w) => 'POIbase: вместе с другими купленными файлами камер больше, чем выдержит сборщик (' + n + ' при пределе 40): ' + w, waits = 'камеры POIbase не используются, остальные работают.';
+    putSet(c2, 'scdb', sc(30), NOW0);
+    await go2();
+    putSet(c2, 'poibase', po(25), NOW0);
+    const e1 = await go2();
+    writeIn(c2, 'settings.json', settingsFor([], { sources: { scdb: false } }));
+    const e2 = await go2();
+    ok(e1.s === 'error:too_big:false' && e1.n === 30 && e1.li.join('|') === both(55, 'набор не взят, камеры POIbase не используются.') && e1.p === 'POIbase: набор не взят — см. «Внимание».' && e2.s === 'ok:-:true' && e2.n === 25 && !e2.li.length,
+        '15 Q20 ... the first POIbase set beside an SCDB one it does not fit with: the page says the two together are too much, not that the set is; SCDB switched off: taken within minutes', JSON.stringify([e1, e2]));
+    // waiting (crowded): what is wrong with a new set is told too, a set too big by itself with its own count
+    writeIn(c2, 'settings.json', settingsFor([]));
+    const g1 = await go2();
+    putSet(c2, 'poibase', { [F50]: kmlAt([at(4000, 0), at(4000, 1000)]).slice(0, -30) }, NOW0, 1);
+    const g2 = await go2();
+    putSet(c2, 'poibase', po(41), NOW0, 1);
+    const g3 = await go2();
+    ok(g1.li.join('|') === both(55, waits) && g1.n === 30 && g2.li.length === 2 && g2.li[0] === both(55, waits) && g2.li[1].indexOf('POIbase: файл ' + F50 + ' обрезан') === 0 &&
+        g3.li.join('|') === both(55, waits) + '|POIbase: в наборе больше камер, чем выдержит сборщик (41 при пределе 40): набор не взят, камеры POIbase не используются.',
+        '15 Q20 ... POIbase waiting beside SCDB, and a new set of it that is cut, or too big by itself: both lines on the page', JSON.stringify([g1.li, g2.li, g3.li]));
+    // removed, whatever was wrong: no line of the budget or of the old set's errors
+    fs.rmSync(path.join(c2, 'in', 'paid', 'poibase'), { recursive: true });
+    const g4 = await go2();
+    ok(g4.s === 'none:too_big:false' && !g4.li.length && /^POIbase: файлов нет\./.test(g4.p), '15 Q20 ... its folder removed: no line in «Внимание», «файлов нет»', JSON.stringify(g4));
+    // expired while it waits: the age alone
+    putSet(c2, 'scdb', sc(22), NOW0, 1);
+    putSet(c2, 'poibase', po(18), NOW0, 1);
+    const g5 = await go2();
+    B2.clock.now += 366 * 86400000;
+    putSet(c2, 'scdb', sc(30), B2.clock.now);
+    const g6 = await go2();
+    ok(g5.s === 'ok:-:true' && g5.n === 40 && g6.s === 'expired:-:false' && g6.n === 30 && g6.li.length === 1 && g6.li[0].indexOf('POIbase: файлу больше года') === 0,
+        '15 Q20 ... POIbase\'s files older than a year beside an SCDB set it would not fit with: the line about their age alone', JSON.stringify([g5, g6]));
+    await srv2.close();
+    await B2.c.close();
+    const o = FD.othersOf('scdb', { 'poibase:RS': { source: 'poibase', cc: 'RS', count: 9 } }, () => true), o2 = FD.othersOf('poibase', { 'scdb:RS': { source: 'scdb', cc: 'RS', count: 9 } }, () => true);
+    ok(o.n === 0 && o2.n === 9, '15 Q20 ... what the others hold: nothing of POIbase\'s for SCDB, all of SCDB\'s for POIbase', o.n + ' ' + o2.n);
+}
+
+/** Q21: README's commands for POIbase, run as written in every shell here; the documents. */
+function checkPoibaseDocs() {
+    const doc = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8');
+    const rd = doc('server/README.md');
+    const lines = rd.split('\n').map((l) => l.trim());
+    const cmd = {
+        unzip: lines.find((l) => /^(?:mkdir poibase && )?unzip /.test(l) && l.indexOf('kml') >= 0) || '', mk: lines.find((l) => /^ssh /.test(l) && /mkdir -p [^']*\.poibase-new/.test(l)) || '',
+        scp: lines.find((l) => /^scp -p /.test(l) && l.indexOf('.poibase-new') >= 0) || '', swap: lines.find((l) => /^ssh -t /.test(l) && l.indexOf('mv .poibase-new poibase') >= 0) || ''
+    };
+    const res = [];
+    const shells = ['/bin/bash', '/bin/zsh', '/bin/sh'].filter((s) => fs.existsSync(s));
+    const hasUnzip = ['/usr/bin/unzip', '/bin/unzip'].some((f) => fs.existsSync(f));
+    for (const sh of shells) {
+        // the server's home and the owner's folder on one machine: ssh runs its command here, scp copies here
+        const home = tmpDir(), work = path.join(home, 'my downloads'), stubs = path.join(home, 'stubs');
+        const paid = path.join(home, 'dash', 'server', 'data', 'cams', 'in', 'paid');
+        [work, stubs, path.join(paid, 'poibase'), path.join(paid, 'scdb')].forEach((d) => fs.mkdirSync(d, { recursive: true }));
+        fs.writeFileSync(path.join(paid, 'poibase', 'Blitzer fest 30kmh.kml'), 'old');
+        fs.writeFileSync(path.join(paid, 'scdb', 'SCDB_Speed_50.asc'), 'scdb');
+        const stub = (n, t) => { fs.writeFileSync(path.join(stubs, n), '#!/bin/sh\n' + t + '\n'); fs.chmodSync(path.join(stubs, n), 0o755); };
+        stub('ssh', 'if [ "$1" = -t ]; then shift; fi\nshift\nexec /bin/sh -c "$*"');
+        stub('scp', 'shift\nfor last; do :; done\ndest="$HOME/${last#*:~/}"\nwhile [ $# -gt 1 ]; do cp -p "$1" "$dest" || exit 1; shift; done');
+        stub('chown', 'exit 0');
+        const names = [F50, 'Blitzer fest Ampel 50kmh.kml', 'Blitzer mobil variabel.kml'];
+        // the owner's unzip: a stored zip of invented files, made here; the umlaut as an old zip writes it (macOS's unzip
+        // stops at such a name and asks)
+        fs.writeFileSync(path.join(work, 'POIbase.zip'), storedZip([['x/' + F50, 'new'], ['x/Blitzer teilstation\x84r.kml', 'new'], ['x/' + names[1], 'new'], ['x/' + names[2], 'new'], ['x/Blitzer fest 50kmh.bmp', 'BM']]));
+        const env = { HOME: home, PATH: stubs + ':/usr/bin:/bin', LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8' };
+        const run = (c, input) => cp.spawnSync(sh, ['-c', c], { cwd: work, env, encoding: 'utf8', timeout: 20000, input: input || '' }).status;
+        const zip = (/ (\S+\.zip)/.exec(cmd.unzip) || [])[1];
+        if (zip && zip !== 'POIbase.zip') fs.renameSync(path.join(work, 'POIbase.zip'), path.join(work, path.basename(zip.replace(/['"]/g, ''))));
+        if (!hasUnzip) { fs.mkdirSync(path.join(work, 'poibase')); names.forEach((n) => fs.writeFileSync(path.join(work, 'poibase', n), 'new')); }
+        const codes = [cmd.unzip && hasUnzip ? run(cmd.unzip) : 0, run(cmd.mk), run(cmd.scp), run(cmd.swap)];
+        const list = (d) => { try { return fs.readdirSync(d).sort(); } catch (e) { return []; } };
+        const got = list(path.join(paid, 'poibase'));
+        const mode = got.length ? (fs.statSync(path.join(paid, 'poibase')).mode & 0o777).toString(8) + '/' + (fs.statSync(path.join(paid, 'poibase', got[0])).mode & 0o777).toString(8) : '-';
+        const twice = run(cmd.swap);
+        // a month on: the new archive has one list less. Over last month's folder the command does nothing (unzip alone asks
+        // and mixes the two: "A" answers it); without that folder, the list that is gone does not reach the server
+        const zipName = zip ? path.basename(zip.replace(/['"]/g, '')) : 'POIbase.zip', local = path.join(work, 'poibase');
+        const month = [];
+        if (hasUnzip) {
+            fs.writeFileSync(path.join(work, zipName), storedZip([['x/' + F50, 'newer'], ['x/' + names[2], 'newer']]));
+            month.push(run(cmd.unzip, 'A\n') !== 0 && list(local).length === 3 && fs.readFileSync(path.join(local, F50), 'utf8') === 'new');
+            fs.rmSync(local, { recursive: true });
+            month.push([run(cmd.unzip), run(cmd.mk), run(cmd.scp), run(cmd.swap)].join() === '0,0,0,0' && list(path.join(paid, 'poibase')).join() === [F50, names[2]].sort().join() &&
+                fs.readFileSync(path.join(paid, 'poibase', F50), 'utf8') === 'newer');
+        }
+        res.push({ month: month.every(Boolean), sh, codes: codes.join(), n: got.length, kml: got.every((n) => /\.kml$/.test(n)) && got.indexOf(F50) >= 0, mode, left: list(paid).join(), scdb: fs.readFileSync(path.join(paid, 'scdb', 'SCDB_Speed_50.asc'), 'utf8'), twice: twice !== 0 && got.length === 3 });
+    }
+    ok(shells.length >= 1 && Object.keys(cmd).every((k) => cmd[k]) && res.every((r) => r.codes === '0,0,0,0' && r.n === 3 && r.kml && r.mode === '700/600' && r.left === 'poibase,scdb' && r.scdb === 'scdb' && r.twice && r.month),
+        '15 Q21 README\'s POIbase commands run as written (' + shells.map((s) => path.basename(s)).join(', ') + '; names with spaces, only the .kml files, not the one whose umlaut stops unzip): the new set in place, 700/600, the old one and .poibase-new gone, SCDB untouched; the swap again changes nothing; a month later the unzip refuses the old folder, and with a new one a list that is gone stays gone',
+        JSON.stringify(res) + ' ' + JSON.stringify(cmd));
+    const md = doc('server/CAMS.md'), nt = doc('server/NOTICE'), ch = doc('CHANGELOG.md');
+    const part = rd.slice(rd.indexOf('**Купленная база (POIbase).**'));
+    ok(part.length < rd.length && /галочк[^]*`poibase`/.test(part) && /только для вашей машины/.test(part) && /^\| `poibase` \|/m.test(md) && !/Not in v1[^\n]*POIbase/.test(md) && /poibase:<hash>/.test(md) && /`addOnly`/.test(md) && /POIbase \(private licence\)/.test(md) &&
+        /source "poibase"/.test(nt) && /POIbase \(private licence\)/.test(nt) && /Receiver 0\.34\.2/.test(ch) && [CM.VERSION, R.VERSION].every((v) => v === undefined || /^\d+\.\d+\.\d+$/.test(v)),
+        '15 Q21 the documents: README «Купленная база (POIbase)» (install, off, private), CAMS.md (the source, the layout, addOnly, its ids), NOTICE and CHANGELOG name it');
+}
+/** A zip of stored entries [[name (a byte a character), text]], enough for unzip (invented files only). */
+function storedZip(list) {
+    const parts = [], dir = [];
+    let off = 0;
+    list.forEach(([name, text]) => {
+        const n = Buffer.from(name, 'latin1'), b = Buffer.from(text, 'utf8'), crc = zlib.crc32 ? zlib.crc32(b) : crc32(b);
+        const h = Buffer.alloc(30), c = Buffer.alloc(46);
+        h.writeUInt32LE(0x04034b50, 0); h.writeUInt16LE(20, 4); h.writeUInt16LE(0x5a21, 12); h.writeUInt32LE(crc >>> 0, 14); h.writeUInt32LE(b.length, 18); h.writeUInt32LE(b.length, 22); h.writeUInt16LE(n.length, 26);
+        c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(20, 4); c.writeUInt16LE(20, 6); c.writeUInt16LE(0x5a21, 14); c.writeUInt32LE(crc >>> 0, 16); c.writeUInt32LE(b.length, 20); c.writeUInt32LE(b.length, 24);
+        c.writeUInt16LE(n.length, 28); c.writeUInt32LE(off, 42);
+        parts.push(h, n, b); dir.push(c, n);
+        off += 30 + n.length + b.length;
+    });
+    const d = Buffer.concat(dir), e = Buffer.alloc(22);
+    e.writeUInt32LE(0x06054b50, 0); e.writeUInt16LE(list.length, 8); e.writeUInt16LE(list.length, 10); e.writeUInt32LE(d.length, 12); e.writeUInt32LE(off, 16);
+    return Buffer.concat(parts.concat([d, e]));
+}
+function crc32(b) { let c = ~0; for (let i = 0; i < b.length; i++) { c ^= b[i]; for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xEDB88320 & -(c & 1)); } return ~c >>> 0; }
+
 /**
  * S1 (Receiver 0.33): a section with a line of its own carries in the pack the bearing of its first 300 m, since the
  * car uses a section's bearing only to take its start. Synthetic places around 10.0 N 10.0 E only.
@@ -4509,6 +5212,7 @@ async function main() {
         const e2e = await checkE2E();
         await checkLife();
         await checkFiles();
+        await checkPoibase();
         checkPrivacy(TMP.filter((d) => fs.existsSync(path.join(d, 'out')) || fs.existsSync(path.join(d, 'cams', 'out'))).map((d) => (fs.existsSync(path.join(d, 'cams')) ? path.join(d, 'cams') : d)).concat([path.join(e2e, 'cams')]));
     } finally {
         TMP.forEach((d) => { try { chmodTree(d); fs.rmSync(d, { recursive: true, force: true }); } catch (e) { /* left */ } });

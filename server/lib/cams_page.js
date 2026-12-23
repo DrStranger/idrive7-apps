@@ -66,7 +66,10 @@ const dirText = (b, bi) => (bi ? 'оба' : typeof b === 'number' ? b + '°' : '
 const fileSrcs = () => S.SOURCES.filter((s) => s.kind === 'file');
 const shortOf = (s) => String(s.short || s.id);
 const hostOf = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return ''; } };
-const NAME_OK = /^[A-Za-z0-9._-]{1,64}$/;
+/** A file name of a format as the page may show it (POIbase's have spaces; the rest of the check is the builder's). */
+const NAME_OK = /^[A-Za-z0-9._ -]{1,64}$/;
+/** What a file source's files are (sources.json fmt), for the page's words. */
+const fmtOf = (s) => String(s.fmt || 'ASC');
 
 /**
  * «файл от …, в базе N (новых N). Не взяты: вне 56 стран — N, …»: one line per file source with files (counts only).
@@ -85,7 +88,9 @@ function fileText(s, f, mg, day, on) {
         return nm + ': выключен (снята галочка «Вкл.»)' + (num(f.file_at) > 0 ? ', файл от ' + day(f.file_at) : '') + '. Камер ' + nm + ' в пакетах нет.';
     }
     if (f.state === 'off') return nm + ': включён, сборщик возьмёт его файлы в ближайшие минуты.';
-    if ((f.dir_err || f.err) && !f.done && !(num(f.file_at) > 0) && !fresh) return nm + ': файлы не прочитаны — см. «Внимание».';
+    if ((f.dir_err || (f.err && f.state !== 'none')) && !f.done && !(num(f.file_at) > 0) && !fresh) {
+        return nm + (!f.dir_err && f.err === 'too_big' && f.stats && f.stats.over ? ': набор не взят' : ': файлы не прочитаны') + ' — см. «Внимание».';
+    }
     // no set in use: the files the latest listing found (also before it settled), else none
     if (!(num(f.file_at) > 0) || f.state === 'none' || !(num(f.files) > 0)) {
         const n = listed > 0 && !f.dir_err ? listed : f.state === 'wait' ? num(f.files) || 0 : 0;
@@ -96,9 +101,12 @@ function fileText(s, f, mg, day, on) {
     const m = mg && typeof mg === 'object' ? mg : {};
     const pts = (num(sp.short) || 0) + (num(sp.long) || 0) + (num(sp.bent) || 0) + (num(sp.border) || 0);
     const cnt = (list) => list.filter((p) => num(p[1]) > 0).map((p) => p[0] + ' — ' + nf(p[1]));
-    // dropped: outside every bbox, on other land away from the candidates' lines, or out at sea (country.js)
-    const gone = cnt([['вне 56 стран', x.outside]]);
-    const parts = (gone.length ? ['не взяты: ' + gone.join(', ')] : []).concat(cnt([['участков стало точками', pts], ['на платных участках Сербии', m.toll], ['плохих строк', x.bad]]));
+    // the kinds of point the format leaves out (POIbase: files/poibase.js stats.left), then the dropped ones: outside every
+    // bbox, on other land away from the candidates' lines, or out at sea (country.js)
+    const left = x.left && typeof x.left === 'object' ? x.left : {};
+    const other = ['section_end', 'distance', 'dummy', 'access', 'truck', 'semi'].reduce((a, k) => a + (num(left[k]) || 0), 0);
+    const gone = cnt([['мобильные посты', left.mobile], ['концы участков, дистанция, въезд, грузовые, муляжи и прочие', other], ['вне 56 стран', x.outside]]);
+    const parts = (gone.length ? ['не взяты: ' + gone.join(', ')] : []).concat(cnt([['участков стало точками', pts], ['на платных участках Сербии', m.toll], [fmtOf(s) === 'KML' ? 'плохих точек' : 'плохих строк', x.bad]]));
     const tail = parts.length ? ' ' + parts.join('; ').replace(/^./, (c) => c.toUpperCase()) + '.' : '';
     return nm + ': файл от ' + (num(f.file_at) > 0 ? day(f.file_at) : '—') + ', в базе ' + nf(num(m.total) || 0) + ' (совпали ' + nf(num(m.merged) || 0) + ', новых ' +
         nf(num(m.added) || 0) + ').' + tail + (fresh ? ' Новые ' + found(listed) : '') + ' Частная лицензия, только для этой машины.';
@@ -160,7 +168,9 @@ function model(d, m) {
         const mv = (Array.isArray(cr.moved) ? cr.moved : []).filter((cc) => S.BY_CC[cc]);
         const named = mv.slice(0, 8).map(ccName).join(', ') + (mv.length > 8 ? ' и ещё ' + nf(mv.length - 8) : '');
         const kept = (Array.isArray(cr.kept) ? cr.kept : []).filter((cc) => S.BY_CC[cc]);
-        lines.push({ tone: 'muted', text: 'Правило стран обновлено: страну камер из файлов (' + fileSrcs().map(shortOf).join(', ') + ') теперь определяют границы стран, а не ближайшая камера OSM (' +
+        // the file sources the server has read (POIbase's line is not the business of an owner without it)
+        const read = fileSrcs().filter((s) => st.files && st.files[s.id] && st.files[s.id].done);
+        lines.push({ tone: 'muted', text: 'Правило стран обновлено: страну камер из файлов (' + (read.length ? read : fileSrcs()).map(shortOf).join(', ') + ') теперь определяют границы стран, а не ближайшая камера OSM (' +
             when(cr.at) + ').' + (mv.length ? ' Пересчитаны без «Принять новое»: ' + named + '.' : '') + (num(cr.dropped) > 0 ? ' Задержанное по старому правилу снято.' : '') +
             (kept.length ? ' Задержанное осталось: ' + kept.slice(0, 8).map(ccName).join(', ') + (kept.length > 8 ? ' и ещё ' + nf(kept.length - 8) : '') + ' — в файлах нет большей части прежних камер.' : '') +
             (cr.guarded === 'new_set' ? ' Набор файлов новый — взят с обычными проверками: уменьшения ждут «Принять новое».' :
@@ -211,12 +221,21 @@ function model(d, m) {
         if (f.dir_err === 'unreadable') {
             att.push({ text: '' + nm + ': сборщику не хватает прав на чтение ' + folder + ' или её файлов: набор не взят, ' + prev + '. На сервере дайте права — README, «Купленная база», шаг 3.' });
         }
+        // the files are gone: what was wrong with them is no news (the line under «Источники» says «файлов нет»)
+        if (f.state === 'none') return;
+        // a source that only adds (POIbase) stands back when it and SCDB are over the budget together (main.js crowded), or
+        // its new set is refused beside SCDB's (stats.over.others); a set over the budget by itself says so
+        const cw = f.crowd && typeof f.crowd === 'object' && num(f.crowd.max) > 0 ? f.crowd : null;
+        const beside = !!ov && num(ov.others) > 0;
+        const over = (o, both) => '' + nm + ': ' + (both ? 'вместе с другими купленными файлами камер больше' : 'в наборе больше камер') + ', чем выдержит сборщик (' +
+            (o.cc && S.BY_CC[o.cc] ? esc(ccName(o.cc)) + ' — ' + nf(o.cc_rows) + ' при пределе ' + nf(o.cc_max) : nf(o.rows) + ' при пределе ' + nf(o.max)) + '): ';
+        if (cw) att.push({ text: over(cw, true) + 'камеры ' + nm + ' не используются, остальные работают.' });
         if (f.err === 'too_big' && ov && num(ov.max) > 0) {
-            att.push({ text: '' + nm + ': в наборе больше камер, чем выдержит сборщик (' + (ov.cc && S.BY_CC[ov.cc] ? esc(ccName(ov.cc)) + ' — ' + nf(ov.cc_rows) + ' при пределе ' + nf(ov.cc_max) :
-                nf(ov.rows) + ' при пределе ' + nf(ov.max)) + '): набор не взят, ' + prev + '.' });
+            if (!cw || !beside) att.push({ text: over(ov, beside) + 'набор не взят, ' + prev + '.' });
         } else if (f.err === 'too_big') att.push({ text: '' + nm + ': файлы не прочитаны (слишком большие): ' + prev + '.' });
         else if (f.err === 'unreadable') att.push({ text: '' + nm + ': файлы не прочитаны (нет прав на чтение): ' + prev + '. На сервере дайте права — README, «Купленная база», шаг 3.' });
-        else if (f.err === 'not_asc') att.push({ text: '' + nm + ': ни один файл не похож на ASC: набор не взят, ' + prev + '.' });
+        else if (f.err === 'not_asc') att.push({ text: '' + nm + ': ни один файл не похож на ' + esc(fmtOf(s)) + ': набор не взят, ' + prev + '.' });
+        else if (f.err === 'cut') att.push({ text: '' + nm + ': файл ' + (NAME_OK.test(String(x.cut)) ? esc(x.cut) + ' ' : '') + 'обрезан (недокачан или недокопирован): набор не взят, ' + prev + '. Скопируйте файлы заново (README, «Купленная база»).' });
         else if (f.err === 'crashed') {
             att.push({ text: '' + nm + ': сборщик прервался, читая этот набор (не хватило памяти?): камеры ' + nm + ' не используются. Ещё одна попытка — на сервере docker compose restart cams; ' +
                 'новый набор файлов сборщик возьмёт сам.' });
@@ -226,7 +245,7 @@ function model(d, m) {
         } else if (f.err === 'borders') {
             att.push({ text: '' + nm + ': на сервере повреждён или не найден файл границ стран (server/cams/borders.json): набор не взят, ' + prev + '. Обновите сервер заново (README, «Обновление»).' });
         } else if (typeof f.err === 'string' && f.err) att.push({ text: '' + nm + ': файлы не прочитаны (' + esc(f.err) + '): ' + prev + '.' });
-        (Array.isArray(x.not_asc) ? x.not_asc : []).slice(0, 5).forEach((n) => { if (NAME_OK.test(String(n))) att.push({ text: '' + nm + ': файл ' + esc(n) + ' не похож на ASC — пропущен.' }); });
+        (Array.isArray(x.not_asc) ? x.not_asc : []).slice(0, 5).forEach((n) => { if (NAME_OK.test(String(n))) att.push({ text: '' + nm + ': файл ' + esc(n) + ' не похож на ' + esc(fmtOf(s)) + ' — пропущен.' }); });
         (Array.isArray(x.too_big) ? x.too_big : []).slice(0, 5).forEach((n) => { if (NAME_OK.test(String(n))) att.push({ text: '' + nm + ': файл ' + esc(n) + ' слишком большой — пропущен.' }); });
     });
     // a set the builder refused (over the car's 2 MiB): the old pack stays; europe first, the one the car loads

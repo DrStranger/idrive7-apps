@@ -26,7 +26,7 @@
  * every 5 min) goes on during a job, with the job and its try (review O-3). close() cuts the request on the wire.
  * Memory (review O-1): the bases stay on disk (out/db); a rebuild reads one country at a time.
  *
- * Camera files the owner supplies (files.js, server/CAMS.md "File sources"): in/paid/<dir>/ is listed at the start of
+ * Camera files the owner supplies (files.js, server/CAMS.md "File sources": SCDB, POIbase): in/paid/<dir>/ is listed at the start of
  * every pass and, during a long one, between its jobs, before each try of an Overpass job (until a country in tiles
  * has its first tile: fetchOsm) and every 30 s while a request waits (that one only lists); a new set is parsed when
  * its listing (names, sizes, mtimes) is the same as one at least 30 s older with no other between (a copy in progress
@@ -37,7 +37,10 @@
  * dropped) and the country guard of the countries it moved; only the set the old rule took, unchanged while it was
  * read, with 0.7 of the cameras its caches hold or more (else, or a new set: the guards), and a held country only when
  * 0.7 of its cache's cameras are still in the set (else its guards); status.json country_rule, one line on /cams. It is
- * used while on, there and at most maxDays old; never fetched, never in freshness.
+ * used while on, there and at most maxDays old; never fetched, never in freshness. The file sources never take each
+ * other away: each one's run ends with its own rebuild before the next one's starts, so a crash is put down to the set
+ * being read; and a source that only adds (POIbase) stands back when it and the others are over the budget together
+ * (crowded), never SCDB.
  */
 const path = require('path');
 const crypto = require('crypto');
@@ -56,7 +59,7 @@ const P = require('../../shared/cams_pack');
 const RST = require('./adapters/rs_toll');
 const FD = require('./files');
 
-const VERSION = '0.34.1';
+const VERSION = '0.34.2';
 const gzip = util.promisify(zlib.gzip);
 const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
 const ADAPTERS = {};
@@ -75,7 +78,7 @@ const JOB_MAX_BYTES = 24 * 1048576;     // a feed's job: all its answers togethe
 const KEEP_PACKS = 5;
 const MARKS_VIEW_MAX = 2000;
 const REFUSED = Log.allow(['source', 'cc', 'endpoint', 'count', 'prev', 'set', 'serial', 'tries', 'jobs', 'kept']);
-const FILE_FIELDS = { seen: 's', seen_at: 'n', listed: 'n', sig: 's', tried: 's', done: 's', running: 's', file_at: 'n', run_at: 'n', files: 'n', skipped: 'n', labels: 'n', err: 's', dir_err: 's', state: 's',
+const FILE_FIELDS = { seen: 's', seen_at: 'n', listed: 'n', sig: 's', tried: 's', done: 's', running: 's', file_at: 'n', run_at: 'n', files: 'n', skipped: 'n', labels: 'n', beside: 's', err: 's', dir_err: 's', state: 's',
     used: 'b', stats: 'o', hashes: 'o', rule: 'n' };
 const isNum = (v) => typeof v === 'number' && isFinite(v) && v >= 0;
 
@@ -628,12 +631,42 @@ async function start(opts) {
 
     /**
      * A file source's records are used: on, its folder has files, its last good set at most maxDays old, and the builder
-     * did not die on its set (crashed: its caches may be half the new set's, and they killed it).
+     * did not die on its set (crashed: its caches may be half the new set's, and they killed it): fileReady; one that only
+     * adds (POIbase) also only while the budget holds it beside the others.
      */
-    function fileUse(id, eff) {
+    function fileReady(id, eff) {
         const f = st.files[id];
         const s = S.SRC[id];
         return !!(eff.sources[id] && f && f.done && f.sig && f.sig !== 'none' && f.err !== 'crashed' && f.file_at && cfg.now() - f.file_at <= (s.maxDays || 365) * DAY);
+    }
+    const fileUse = (id, eff) => fileReady(id, eff) && !crowded(id, eff);
+
+    /** The file sources in use that a source that only adds stands beside. */
+    const besides = (id, eff) => FD.ids().filter((o) => o !== id && !S.isAddOnly(o) && fileUse(o, eff));
+
+    /**
+     * What a source that only adds is read beside: the sets and the counts of the other file sources in use ('': none, or
+     * no such source). Its set's budget and the countries of its points near a border depend on them, so another value than
+     * at its last run (f.beside) reads it again (filePass): a set refused beside SCDB's is taken once SCDB's shrank or went.
+     */
+    function besideOf(id, eff) {
+        const use = S.isAddOnly(id) ? besides(id, eff) : [];
+        if (!use.length) return '';
+        const o = FD.othersOf(id, st.jobs, (x) => use.indexOf(x) >= 0);
+        return sha(JSON.stringify([use.map((x) => [x, st.files[x].done]), Object.keys(o.byCc).sort().map((cc) => [cc, o.byCc[cc]])])).slice(0, 16);
+    }
+
+    /**
+     * What is over the budget (files.js overBudget) when the caches of a source that only adds go in beside those of the
+     * other file sources in use: its own set was within it when it was taken, but SCDB's may have come or grown since,
+     * and that one is never refused for it (files.js othersOf). null: it fits, or the source is no such one.
+     */
+    function crowded(id, eff) {
+        if (!S.isAddOnly(id)) return null;
+        const mine = {};
+        Object.keys(st.jobs).forEach((k) => { const j = st.jobs[k]; if (j.source === id && j.count > 0) mine[j.cc] = j.count; });
+        const use = besides(id, eff);
+        return FD.overBudget(mine, FD.othersOf(id, st.jobs, (o) => use.indexOf(o) >= 0), cfg.fileBudget || FD.BUDGET);
     }
 
     /** The count of the country rule's labels as the jobs know it (a run again when it changed by a tenth). */
@@ -645,6 +678,7 @@ async function start(opts) {
 
     /**
      * One run of a file source: parse its files, take its records per country. -> the countries whose cache changed.
+     * Only once the set read before it in this step has its rebuild (filePass, settle): on disk one source runs at a time.
      * `running` is on disk before the parse and cleared after the step's rebuild (filesStep): a builder killed in between
      * (memory: docker's OOM kill) finds it at its start and skips that set (crashed) instead of dying on it again.
      */
@@ -656,11 +690,13 @@ async function start(opts) {
         f.tried = list.sig;
         f.run_at = cfg.now();
         f.labels = labelSum();
+        f.beside = besideOf(id, eff);
         f.running = list.sig;
         await writeStatus();
         let r;
         try {
-            r = await FD.run(id, list, { L: await FD.labels(F('src')), now: cfg.now(), others: FD.othersOf(id, st.jobs, (o) => fileUse(o, eff)), budget: cfg.fileBudget || undefined });
+            const known = S.isAddOnly(id) ? await FD.labels(F('src'), besides(id, eff)) : null;
+            r = await FD.run(id, list, { L: await FD.labels(F('src')), known, now: cfg.now(), others: FD.othersOf(id, st.jobs, (o) => fileUse(o, eff)), budget: cfg.fileBudget || undefined });
         } catch (e) {
             r = { err: String(e && e.code || 'error').slice(0, 30), stats: null };
         }
@@ -782,10 +818,11 @@ async function start(opts) {
 
     /**
      * The file sources' step: filePass, the rebuild of what it changed (everything when all, or when a source came into
-     * use or went out of it; also: more countries to rebuild), then `running` off the disk. At the start of a pass
-     * (start: a set read again, a day on or when the labels moved) and during a long one, for a new set only: after each
-     * job, before each Overpass try while the job holds no answer (passBody, between). -> st.files changed (status.json
-     * to write)
+     * use or went out of it; also: more countries to rebuild), then `running` off the disk. Two sets due in one step
+     * (both new, or the daily run) are read one after the other, the first one's rebuild between them (settle). At the
+     * start of a pass (start: a set read again, a day on or when the labels moved) and during a long one, for a new set (or
+     * one that only adds, when the sets it stands beside changed): after each job, before each Overpass try while the job
+     * holds no answer (passBody, between). -> st.files changed (status.json to write)
      */
     async function filesStep(inp, all, also, start) {
         const before = JSON.stringify(st.files);
@@ -810,12 +847,28 @@ async function start(opts) {
     }
 
     /**
+     * Before the next file source's run in a step: the rebuild with what the ones before it changed, and their `running`
+     * off (fileRun writes it with its own). A builder that dies on the next set, or building with it, then finds only that
+     * one's mark at its start: POIbase's set never takes SCDB out of use, nor the other way round. (A mark found on disk
+     * for a source later in the list stays: out.ran is this step's runs only.)
+     */
+    async function settle(inp, out) {
+        if (!out.ran.length) return;
+        if (out.full) await rebuild(inp);
+        else if (out.changed.size) await rebuild(inp, Array.from(out.changed).sort());
+        out.full = false;
+        out.changed.clear();
+        out.ran.splice(0).forEach((id) => { delete st.files[id].running; });
+    }
+
+    /**
      * The file sources: list each folder; parse a set whose listing has settled (watch) and is new, or at the start of a
-     * pass (start) a day old or the labels changed by a tenth (once a pass, as before). -> { changed: Set of countries,
-     * full: in use changed }
+     * pass (start) a day old or the labels changed by a tenth (once a pass, as before); one that only adds also when the
+     * other file sources it stands beside changed (besideOf; not while it has no room beside them: crowded).
+     * -> { changed: Set of countries, full: in use changed }
      */
     async function filePass(inp, start) {
-        const out = { changed: new Set(), full: false };
+        const out = { changed: new Set(), full: false, ran: [] };
         for (const id of FD.ids()) {
             const s = S.SRC[id];
             const f = st.files[id] || (st.files[id] = {});
@@ -849,14 +902,22 @@ async function start(opts) {
                 // frees the disk)
                 const again = f.err === 'crashed' ? !crashedHere.has(id) : (cfg.now() - (f.run_at || 0) >= DAY || Math.abs(ls - (f.labels || 0)) > Math.max(100, 0.1 * (f.labels || 0)) ||
                     (!!f.done && f.rule !== FD.RULE && !f.err) || ((f.err === 'borders' || f.err === 'write') && !ranHere.has(id)));
-                const due = list.sig !== 'none' && inp.eff.sources[id] && (list.sig !== f.tried || (start && again));
-                if (due) await fileRun(id, list, f, out.changed, inp.eff);
+                // one that only adds: again when what it stands beside changed; not while the budget has no room for it
+                const moved = f.err !== 'crashed' && (f.beside || '') !== besideOf(id, inp.eff);
+                const waits = f.err !== 'crashed' && !!crowded(id, inp.eff);
+                const due = list.sig !== 'none' && inp.eff.sources[id] && (list.sig !== f.tried || (!waits && (moved || (start && again))));
+                if (due) {
+                    await settle(inp, out);
+                    out.ran.push(id);
+                    await fileRun(id, list, f, out.changed, inp.eff);
+                }
             }
             const use = fileUse(id, inp.eff);
             if (use !== !!f.used) { f.used = use; out.full = true; }
+            f.crowd = fileReady(id, inp.eff) ? crowded(id, inp.eff) : null;       // only the budget keeps it out
             const age = f.file_at ? cfg.now() - f.file_at : 0;
             f.state = !inp.eff.sources[id] ? 'off' : f.dir_err ? 'error' : !f.sig ? 'wait' : f.sig === 'none' ? 'none' : !f.done ? (f.err ? 'error' : 'wait') :
-                age > (s.maxDays || 365) * DAY ? 'expired' : f.err ? 'error' : age > (s.warnDays || 30) * DAY ? 'old' : 'ok';
+                age > (s.maxDays || 365) * DAY ? 'expired' : f.err || f.crowd ? 'error' : age > (s.warnDays || 30) * DAY ? 'old' : 'ok';
         }
         return out;
     }
@@ -876,7 +937,8 @@ async function start(opts) {
         const cells = {};
         const pending = inp.marks.marks.filter((m) => m.state === 'pending').slice(0, MARKS_VIEW_MAX)
             .map((m) => ({ m, cands: S.candidates(m.lat, m.lon), keyAt: Infinity, keyHit: null, best: 300, near: null }));
-        // per source: its records in the bases, those merged with another source's, the cameras it alone brings
+        // per source: its records in the bases, those merged with another source's, the cameras it alone brings. A source
+        // that only adds (POIbase) is no other source to the rest: their counts are the same with and without it
         const bySrc = {};
         for (const c of S.COUNTRIES) {
             const recs = await loadRecs(c.cc);
@@ -891,14 +953,15 @@ async function start(opts) {
                 x.total++;
                 x.types[r.type] = (x.types[r.type] || 0) + 1;
                 new Set(r.src.filter((s) => !s.folded).map((s) => s.source)).forEach((s) => { x.sources[s] = (x.sources[s] || 0) + 1; });
-                const all = new Set(r.src.map((s) => s.source));
+                const all = new Set(r.src.map((s) => s.source)), core = new Set(Array.from(all).filter((s) => !S.isAddOnly(s)));
                 r.src.forEach((s) => {
                     const b = bySrc[s.source] || (bySrc[s.source] = { total: 0, merged: 0, added: 0, toll: 0 });
                     b.total++;
-                    if (all.size > 1) b.merged++;
+                    if ((S.isAddOnly(s.source) ? all : core).size > 1) b.merged++;
                     if (s.toll) b.toll++;
                 });
-                if (all.size === 1) bySrc[r.src[0].source].added++;
+                const lone = core.size ? core : all;
+                if (lone.size === 1) bySrc[Array.from(lone)[0]].added++;
                 if (r.hidden) {
                     x.hidden++;
                     if (hidden.length < 500) hidden.push({ id: r.id, cc: c.cc, type: r.type, maxspeed: r.maxspeed, lat: r.lat, lon: r.lon, mark: r.hidden.mark });
