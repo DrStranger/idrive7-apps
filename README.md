@@ -46,10 +46,10 @@ process, and one simple page on the center screen shows both displays (in Russia
   to set.
 
 Add `DrStranger/idrive7-apps` as a source in the Store (channel: branch), and `DrStranger/idrive7-cluster` (channel:
-releases) for cluster-render: our fork of robertnisipeanu/idrive-apps, the same ids. Cat Clusters installs as an app of its own, with **Cat Clusters CarPlay mirror** (`tools/carplay-mirror`,
-id `cat-clusters-mirror`), which it requires: the Store installs that first, from the same source. It was a root helper
-for checks on the head unit; since its 0.4.0 it is dormant (it runs nothing, only tidies what its earlier builds left),
-and Cat Clusters 0.37 will no longer require it.
+releases) for cluster-render: our fork of robertnisipeanu/idrive-apps, the same ids. Cat Clusters installs as an app of its own, with **Cat Clusters helper** (`tools/carplay-mirror`,
+id `cat-clusters-mirror`), which it requires: the Store installs that first, from the same source. A small root service:
+since its 0.5.0 it asks the Store's Internet uplink for a Wi-Fi scan when the car is parked, and hands the app Maps on
+cluster's log for your own server.
 
 Before installing, remove in the Store: **Cluster Themes RU** (`cluster_themes_ru`), **HUD Widgets RU**
 (`hud_widgets_ru`), the old mirror probe `cluster-themes-ru-mirror`, and bimmer-lab's Cluster Themes and HUD Widgets
@@ -162,7 +162,8 @@ minute, at most 32 MiB; the oldest unsent go first when it is full) and, once a 
 iDrive has internet (the Store's Wi-Fi, for example the phone's hotspot). The server is yours: `server/` in this repo
 runs on any small VPS with Docker and a domain ([server/README.md](server/README.md), quick start in Russian). Set it
 up once, parked: «Сервер» → type the site's name in iDrive's keyboard → open pairing on the server's `/cars` page →
-«Принять» next to the code the car shows. Nothing else leaves the car, except the server's name asked from public DNS
+«Принять» next to the code the car shows. After a trip the app's own log goes to that
+server too, and a copy of Maps on cluster's log with names, addresses and positions cut out. Nothing else leaves the car, except the server's name asked from public DNS
 (1.1.1.1 / 9.9.9.9) when the hotspot's DNS does not answer (app.json `config.recorder.publicDns` false turns that
 off); the position and the server's key never go into the app's log. [More in the app's page](apps/cat_clusters/README.md#trip-recorder-самописец)
 
@@ -203,7 +204,7 @@ detector, never reports of mobile police, never a sound. Not yet checked on a ca
 ## Install
 
 1. In the Store, add the `DrStranger/idrive7-cluster` source (channel: releases; our fork of `robertnisipeanu/idrive-apps`, same ids): the app draws through its **cluster-render** (0.8.2 or newer), and the Store installs it with the app if it is missing.
-2. In the Store, go to **Settings, Add source**, enter **`DrStranger/idrive7-apps`**, and install **Cat Clusters**. It brings its CarPlay mirror helper with it (dormant since 0.4.0).
+2. In the Store, go to **Settings, Add source**, enter **`DrStranger/idrive7-apps`**, and install **Cat Clusters**. It brings Cat Clusters helper with it.
 3. Open the app from the apps menu on the center screen to pick a theme and a layout. After that, it starts with the car by itself; you only open it again to change something. To have it wait until you open it, turn off **Start with the car** in More › Car and units.
 4. Nothing to set for the time: the head unit's own clock runs on UTC, so since 0.30.0 the clocks follow the time the car's instrument cluster shows (iDrive's time zone and summer time). Until the car has said it, they show `--:--`. A zone set by hand in an older version is kept until the car's time agrees with it; while they differ, **More › Car and units** offers the car's time («Часы машины 13:57 · взять их»).
 

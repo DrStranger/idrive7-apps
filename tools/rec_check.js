@@ -2575,13 +2575,57 @@ async function checkHooks() {
     X.rec.stop(); Y.rec.stop();
 }
 
+/* ---------------- 22b. the Wi-Fi search (0.37, shared/wifi_seek.js) ---------------- */
+
+async function checkSeek() {
+    const X = await mkRec({ values: { recOn: true } });
+    const calls = [];
+    let change = null;
+    const seek = {
+        beat: (c) => calls.push(['beat', c.speed, c.lever, c.trip]), now: () => { calls.push(['now']); return true; }, view: () => ({ state: 'idle', saved: 1, can: true }),
+        onChange: (fn) => { change = fn; return () => {}; }, onWake: () => calls.push(['wake']), leave: () => calls.push(['leave']), close: () => calls.push(['close']), pageOpen: (on) => calls.push(['page', on]),
+    };
+    X.rec.setSeek(seek);
+    X.d(IF.VI, 'statusGearboxDrive', { statusActualGearDrive: 5, statusActualStageDrive: 4 });
+    X.drive(10000, 50);
+    const lever = X.rec.sig.value('lever');
+    const beats = calls.filter((c) => c[0] === 'beat'), last = beats[beats.length - 1];
+    ok(beats.length >= 9 && beats.length <= 11 && Math.round(last[1]) === 50 && last[2] === lever && typeof lever === 'string' && last[3] === true, '22b the seek hears speed, lever and trip once a second', JSON.stringify([beats.length, last]));
+    let fired = 0;
+    X.rec.onChange(() => { fired++; });
+    change();
+    X.c.go(1100);
+    ok(fired >= 1 && JSON.stringify(X.rec.view().wifi) === '{"state":"idle","saved":1,"can":true}', '22b its change is the recorder\'s; view().wifi is its view');
+    ok(X.rec.wifiNow() === true && calls.some((c) => c[0] === 'now'), '22b wifiNow(): the button');
+    X.rec.pageOpen(true);
+    const segs = X.store.added.length;
+    seek.onOnline();
+    X.c.go(200);
+    await settle(12);
+    ok(calls.some((c) => c[0] === 'page' && c[1] === true) && X.store.added.length === segs + 1 && X.rec.trip, '22b online after parking: the open segment is cut and queued, the trip goes on', String(X.store.added.length - segs));
+    X.c.sleep(3600000);
+    X.c.go(200);
+    ok(calls.some((c) => c[0] === 'wake'), '22b a sleep: told of the wake');
+    X.settings.set('recOn', false);
+    X.c.go(200);
+    ok(calls.some((c) => c[0] === 'leave'), '22b recording off: the parking ends');
+    // a seek that throws at everything
+    const bad = () => { throw new Error('seek'); };
+    X.rec.setSeek({ beat: bad, now: bad, view: bad, onChange: bad, onWake: bad, leave: bad, close: bad, pageOpen: bad });
+    X.settings.set('recOn', true);
+    X.drive(3000, 50);
+    X.rec.pageOpen(true);
+    ok(X.rec.wifiNow() === false && X.rec.view().wifi === null && X.rec.view().on === true, '22b a seek that throws: the recorder goes on, wifi null');
+    X.rec.stop();
+}
+
 /* ---------------- 22. view() and onChange ---------------- */
 
 async function checkView() {
     const X = await mkRec({ values: { recOn: false } });
     const keys = (o) => Object.keys(o).sort().join();
     const v0 = X.rec.view();
-    ok(keys(v0) === 'autoStart,full,gps,on,rec,started,store,trip,up,watch,why' && keys(v0.store) === 'bytes,cap,lastSentAt,lostSegs,segs,trips,unsentBytes,unsentSegs' &&
+    ok(keys(v0) === 'autoStart,full,gps,on,rec,started,store,trip,up,watch,why,wifi' && v0.wifi === null && keys(v0.store) === 'bytes,cap,lastSentAt,lostSegs,segs,trips,unsentBytes,unsentSegs' &&
         keys(v0.up) === 'code,host,http,lastAt,nextMs,paired,sent,state,total,url,why', '22 view(): the fields the page reads (recorder.js view()), nothing else', JSON.stringify(v0));
     ok(v0.started === true && v0.on === false && v0.rec === 'off' && v0.trip === null && v0.gps === 'unknown' && v0.up.state === 'noserver' && v0.why === null, '22 off: rec off');
     // never on, no data/rec: the uploader has not started, and there is no server.json to have a server in
@@ -3593,6 +3637,7 @@ async function main() {
         await checkProviders();
         await checkHooks();
         await checkView();
+        await checkSeek();
         await checkPrivacy();
         await checkLazy();
         await checkIdle();

@@ -237,6 +237,23 @@ function startEngines(base) {
             engines.forEach((en) => { if (en.hud) en.hud.recHooks = hooks; });
             // the route's next turn for the turn columns (0.36): the same status as the cameras' route gate
             if (typeof recorder.setTurnSource === 'function') recorder.setTurnSource(() => { const h = engines[0] && engines[0].hud; return h && h.waze ? h.waze.turnNow() : null; });
+            // a known Wi-Fi soon after parking (0.37, shared/wifi_seek.js), idle until the recorder's beat or «Сервер» is seen
+            if (link && link.up && typeof recorder.setSeek === 'function') {
+                try {
+                    const WifiSeek = require('./wifi_seek');
+                    const rc = recorder, lk = link;
+                    const HelperLink = require('./helper_link');
+                    const helper = new HelperLink({ log: tagged(base.log, '[rec]') });
+                    if (typeof lk.up.setMapLog === 'function') lk.up.setMapLog(() => helper.mapLog());
+                    recorder.setSeek(new WifiSeek({ log: tagged(base.log, '[rec]'), up: lk.up, scan: () => helper.scan(),
+                        // the engines' own word (it moves, or its lever is in a drive position): no recorder's beat while it is off
+                        moving: () => (engines || []).some((en) => {
+                            const h = en.hud, live = h && h.demo && h.demo.real && h.demo.real.live;
+                            return !!h && ((!!h._moving && h._moving()) || (!!live && (live.stage === 'D' || live.stage === 'R')));
+                        }),
+                        wants: () => lk.up.view().paired === true && (!!rc.trip || lk.store.stats().unsentSegs > 0) }));
+                } catch (err) { base.log.error('[rec] the Wi-Fi search did not load: ' + (err && err.stack || err)); }
+            }
         }
     } catch (err) {
         base.log.error('[rec] recorder failed to start: ' + (err && err.stack || err));

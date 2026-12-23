@@ -1,16 +1,17 @@
 # SPDX-License-Identifier: MIT
-# Cat Clusters: CarPlay mirror helper, dormant build 0.4.0 (Store tool cat-clusters-mirror), installed by mgu-deploy.
-# It runs no check (probe.js): it tidies what the probe builds left, writes its status and waits.
+# Cat Clusters' root helper 0.5.0 (Store tool cat-clusters-mirror), installed by mgu-deploy: it asks the Store's
+# internet uplink for a Wi-Fi scan when the app says so, and hands the app Maps on cluster's log (probe.js).
 [Unit]
-Description=Cat Clusters: CarPlay mirror helper (dormant)
+Description=Cat Clusters helper (Wi-Fi search when parked, the map's log)
 RequiresMountsFor=/var/opt
 After=local-fs.target winston.service vsomeipd.service
 
 [Service]
-# root, as the probe builds it replaces ran (their files under /run and /var/opt are root's)
+# root: the uplink's request socket (/run/mgu-uplink/ctl.sock) is root's alone, and so are
+# Maps on cluster's log files
 User=root
 Environment=XDG_RUNTIME_DIR=/run/wayland WAYLAND_DISPLAY=wayland-0 PATH=/usr/bin:/bin:/usr/sbin:/sbin
-# /run/cat-clusters-mirror: status.json (0644); kept across restarts
+# /run/cat-clusters-mirror: status.json (0644), ctl.sock and the map's log for the app; kept across restarts
 RuntimeDirectory=cat-clusters-mirror
 RuntimeDirectoryMode=0755
 RuntimeDirectoryPreserve=restart

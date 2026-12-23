@@ -15,6 +15,8 @@
  *   rec.addRun(run);                        // a finished run (shared/runs.js, main.js runs.onRun): meta.runs
  *   rec.setTurnSource(fn);                  // 0.36: fn() -> the route's next turn (waze.js turnNow()) or null, read each
  *                                           // tick while on: the turn columns (rec_signals.js turnTick)
+ *   rec.setSeek(seek); rec.wifiNow();       // 0.37: shared/wifi_seek.js: told once a second how the car stands; the page's
+ *                                           // «Найти сеть сейчас»
  *
  * The setting "recOn" (off by default): off, the recorder is idle: no timer, every SOME/IP handler and hook returns at
  * once (the seven notify-only fields' handlers keep the struct first: one assignment), the new GPS interfaces are never
@@ -96,6 +98,7 @@ const GPS_MS = 60000;             // view().gps: a position within this is 'ok';
 const RATES_MS = 60000;
 const CPU_MS = 600000;
 const LOG_EVERY_MS = 600000;
+const SEEK_MS = 1000;             // the Wi-Fi search hears how the car stands (0.37)
 const CHANGE_MS = 1000;           // onChange at most once a second
 const COLS = F.LEAD_COLS.length + F.COLUMNS.length;
 const UP_STATES = ['none', 'noserver', 'offline', 'hotspot', 'notrouted', 'clock', 'dns', 'tls', 'pairing', 'refused', 'sending', 'idle', 'retry', 'full'];
@@ -210,6 +213,8 @@ class TripRecorder {
         this.boot = '';
         this.trip = null;                 // { id, seq, startMono, startUtc, offSince, segs }
         this.seg = null;                  // { seq, mono0, mono1, off, clock, tz, lines }
+        this.seek = null;                 // shared/wifi_seek.js (setSeek)
+        this.seekAt = -Infinity;
         this.timer = null;                // the 100 ms beat (a setTimeout re-armed each time: _beat)
         this.due = NaN;                   // mono ms the next beat is planned for
         this.jump = null;                 // the jump watch: { off, tick, upVal, upMono, upWall, upAt }
@@ -266,6 +271,28 @@ class TripRecorder {
 
     /** The route's next turn for the turn columns (0.36): fn() -> waze.js turnNow() or null, read each tick while on. */
     setTurnSource(fn) { this.turnFn = typeof fn === 'function' ? fn : null; }
+
+    /**
+     * The search for a known Wi-Fi after parking (0.37, shared/wifi_seek.js): beat() about once a second while on, the
+     * wake, the page. Once online in a parking the open segment is cut and sent (the rest of the trip is at most a minute).
+     */
+    setSeek(seek) {
+        this.seek = seek && typeof seek.beat === 'function' ? seek : null;
+        if (!this.seek) return;
+        this.seek.onOnline = () => this.sendNow();
+        try { this.seek.onChange(() => this._changed()); } catch (e) { this._err('seek', e); }
+    }
+
+    /** «Найти сеть сейчас»: true when a search started. */
+    wifiNow() {
+        try { return !!this.seek && this.seek.now() === true; } catch (e) { this._err('wifiNow', e); return false; }
+    }
+
+    _seekBeat(t) {
+        if (!this.seek || t - this.seekAt < SEEK_MS) return;
+        this.seekAt = t;
+        try { this.seek.beat({ speed: this.sig.value('speed_kmh'), lever: this.sig.value('lever'), trip: !!this.trip }); } catch (e) { this._err('seek', e); }
+    }
 
     /**
      * A finished run (shared/runs.js onRun): kept for the meta of the open trip's next closed segment, while recording
@@ -330,6 +357,7 @@ class TripRecorder {
                 if (r && r.error) this._err('exit flush', null, 'the exit flush: ' + r.error);
             }
         } catch (e) { this._err('stop', e); }
+        try { if (this.seek) this.seek.close(); } catch (e) { this._err('seek', e); }
         try { if (this.up && typeof this.up.stop === 'function') this.up.stop(); } catch (e) { this._err('uploader stop', e); }
     }
 
@@ -387,6 +415,7 @@ class TripRecorder {
     /** The page opened or left the view (the uploader polls pairing faster while it is open). Writes nothing. */
     pageOpen(open) {
         try { if (this.up && typeof this.up.pageOpen === 'function') this.up.pageOpen(!!open); } catch (e) { this._err('pageOpen', e); }
+        try { if (this.seek) this.seek.pageOpen(!!open); } catch (e) { this._err('seek', e); }
         this._changed();
     }
 
@@ -394,7 +423,7 @@ class TripRecorder {
      * What the page shows: { started, on, autoStart, rec: 'off'|'wait'|'rec'|'error', why, full, trip: null|{ id,
      * startUtc, secs }, gps: 'ok'|'none'|'unknown', watch: null|'hung'|'skipped' (the GPS watch breaker: the developer
      * line), store: { bytes, cap, trips, segs, unsentSegs, unsentBytes, lostSegs, lastSentAt }, up: { state, host, url,
-     * paired, why, code, sent, total, http, lastAt, nextMs } }. A new object each time. Never a coordinate, a key or a
+     * paired, why, code, sent, total, http, lastAt, nextMs }, wifi: null | { state, saved, can } (shared/wifi_seek.js) }. A new object each time. Never a coordinate, a key or a
      * header. Never throws.
      */
     view() {
@@ -417,12 +446,17 @@ class TripRecorder {
                 store: { bytes: st.bytes, cap: st.cap, trips: st.trips, segs: st.segs, unsentSegs: st.unsentSegs, unsentBytes: st.unsentBytes,
                     lostSegs: st.lostSegs, lastSentAt: st.lastSentAt },
                 up: this._upView(),
+                wifi: this._wifiView(),
             };
         } catch (e) {
             this._err('view', e);
             return { started: false, on: false, autoStart: true, rec: 'off', why: null, full: false, trip: null, gps: 'unknown', watch: null,
-                store: { bytes: 0, cap: 0, trips: 0, segs: 0, unsentSegs: 0, unsentBytes: 0, lostSegs: 0, lastSentAt: null }, up: this._upNone() };
+                store: { bytes: 0, cap: 0, trips: 0, segs: 0, unsentSegs: 0, unsentBytes: 0, lostSegs: 0, lastSentAt: null }, up: this._upNone(), wifi: null };
         }
+    }
+
+    _wifiView() {
+        try { return this.seek ? this.seek.view() : null; } catch (e) { this._err('seek', e); return null; }
     }
 
     /* ---------------- on and off ---------------- */
@@ -513,6 +547,7 @@ class TripRecorder {
         if (this.timer) { this.clearTimeout(this.timer); this.timer = null; }
         this.jump = null;
         this.prov = {};
+        try { if (this.seek) this.seek.leave(); } catch (e) { this._err('seek', e); }
     }
 
     _lostSegs() { try { return this.store.stats().lostSegs || 0; } catch (e) { return 0; } }
@@ -592,6 +627,7 @@ class TripRecorder {
             if (this.turnFn) this._turn(t, wall);
             this._providerRule(t, wall);
             this._tripRule(t, wall);
+            this._seekBeat(t);
             if (this.trip) {
                 if (this.seg && t - this.seg.mono0 >= this.segmentMs) this._cut('time');
                 this._row(t, wall);
@@ -659,6 +695,7 @@ class TripRecorder {
         try { this.sig.refetch(); } catch (e) { this._err('refetch', e); }
         this.prov = {};
         try { if (this.up && typeof this.up.onWake === 'function') this.up.onWake(); } catch (e) { this._err('uploader onWake', e); }
+        try { if (this.seek) this.seek.onWake(); } catch (e) { this._err('seek', e); }
         this._changed();
     }
 

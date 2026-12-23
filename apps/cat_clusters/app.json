@@ -8,10 +8,10 @@
       "description": "Темы приборной панели и раскладки HUD в одном приложении. Приборы: GT3, M, M view, Vector (с панелью музыки), Sport, Minimal, Track (шар перегрузок в SPORT и SPORT+), Drag, Rally, Retro 80s, Cruise, Dyno или Ribbon; HUD: Daily, Auto, Sport, Redline, Minimal, Shift only, Boost, Warm-up, Track, Cruise, Retro, M view или Vector, с подсказками поворотов. Лампы переключения, наддув, температуры, шины, G-метр, замеры 0-100 и 80-120 в каждой поездке. Камеры на приборах и HUD по базе мест камер, которую даёт только ваш собственный сервер и только после привязки машины; где закон их запрещает, они выключены; с маршрутом — не на дороге, с которой вы сворачиваете. «Карты на приборах» настраиваются и обновляются отсюда: где показывать, карта на HUD (или только с маршрутом), карточка поворота, журналы, возврат пропавшей карты. После каждого обновления страница простыми словами говорит, что изменилось и что сделать. Заменяет Cluster Themes RU и HUD Widgets RU"
     }
   },
-  "version": "0.36.0",
+  "version": "0.37.0",
   "requires": {
     "cluster-render": "0.8.2",
-    "cat-clusters-mirror": "0.4.0"
+    "cat-clusters-mirror": "0.5.0"
   },
   "vendor": "custom",
   "loggingId": "OACC",
@@ -64,6 +64,8 @@
     "rec_signals.js",
     "recorder.js",
     "rec_upload.js",
+    "wifi_seek.js",
+    "helper_link.js",
     "rec_roots.js",
     "page_recorder.js",
     "tyres.js",

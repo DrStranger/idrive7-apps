@@ -1,14 +1,14 @@
 {
   "id": "cat-clusters-mirror",
   "kind": "tool",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "license": "MIT",
-  "title": "Cat Clusters CarPlay mirror",
-  "description": "No longer needed: a dormant build of Cat Clusters' root helper. Its checks (the centre-screen grabber, CarPlay's screen state, a read-only Bluetooth probe) are done, so it runs nothing and only tidies up what the earlier builds left. Cat Clusters 0.36 still requires it, so the Store replaces the old build that checked at every start; Cat Clusters 0.37 drops it, and then it can be removed in the Store.",
+  "title": "Cat Clusters helper",
+  "description": "Cat Clusters' root helper: parked after a drive, it asks the Store's internet uplink to look for your saved Wi-Fi networks at once, so the drive reaches your own server before iDrive sleeps. It joins, saves and switches nothing itself, and never sees a network's name or password. It also hands the app Maps on cluster's log for that server, with names, addresses and positions cut out. That is all it does. Installed with Cat Clusters, which requires it. (It was the CarPlay mirror's test helper; those checks are gone.)",
   "texts": {
     "ru": {
-      "title": "Зеркало CarPlay для Cat Clusters",
-      "description": "Больше не нужен: спящая версия root-помощника Cat Clusters. Его проверки (захват центрального экрана, состояние экрана CarPlay, проверка Bluetooth только на чтение) закончены, поэтому он ничего не запускает и только убирает то, что оставили прежние версии. Cat Clusters 0.36 ещё требует его, чтобы Store заменил старую версию, которая проверяла при каждом запуске; Cat Clusters 0.37 откажется от него, и тогда его можно удалить в Store."
+      "title": "Помощник Cat Clusters",
+      "description": "Root-помощник Cat Clusters: на стоянке после поездки просит интернет-аплинк Store сразу поискать ваши сохранённые сети Wi-Fi, чтобы поездка ушла на ваш сервер до того, как iDrive уснёт. Сам он не подключает, не сохраняет и не переключает сети, не видит их имён и паролей. Ещё он отдаёт приложению журнал «Карт на приборах» для того же сервера, вырезав имена, адреса и координаты. Больше он ничего не делает. Ставится вместе с Cat Clusters, которому он нужен. (Раньше это был помощник для проверок зеркала CarPlay; тех проверок больше нет.)"
     }
   },
   "mguHmi": ["ID7"],

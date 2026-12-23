@@ -86,12 +86,13 @@ function hung(p) {
     if (!sig || typeof sig.newState !== 'function') return false;
     try { const ns = sig.newState() || {}; return ns.Light === 'hung' || ns.VSM === 'hung'; } catch (e) { return false; }
 }
-/** Where the app's log goes (rec_upload.js: after a trip, once paired, at most every 6 h): { text, warn }. */
+/** Where the app's log goes (rec_upload.js: after a trip, once paired): { text, warn }. */
 function logLine(p) {
     if (!p.rec || typeof p.rec.view !== 'function') return { text: L('The recorder did not start: the log stays in the car'), warn: true };
-    let up = {};
-    try { const v = p.rec.view(); up = (v && v.up) || {}; } catch (e) { up = {}; }
-    if (up.paired === true) return { text: L('The app\'s log goes to your server after a trip (at most every 6 h)'), warn: false };
+    let up = {}, on = false;
+    try { const v = p.rec.view(); up = (v && v.up) || {}; on = !!v && v.on === true; } catch (e) { up = {}; }
+    if (up.paired === true && !on) return { text: L('The log goes to your server after a trip while Recorder is on'), warn: false };
+    if (up.paired === true) return { text: L('After a trip this log goes to your server and is erased here; a copy of the map\'s log goes too'), warn: false };
     if (up.host) return { text: L('The log goes to your server once it has accepted the car'), warn: false };
     return { text: L('No server set: the log stays in the car'), warn: false };
 }

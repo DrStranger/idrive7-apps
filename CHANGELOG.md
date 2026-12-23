@@ -4,6 +4,26 @@ Newest first. Dates are when the build was pushed.
 
 ## Dec 23 2026
 
+- **Cat Clusters 0.37.0: your Wi-Fi found when parked, the logs to your server.** With Cat Clusters helper 0.5.0
+  (`cat-clusters-mirror`, the Store installs it with the app). Once: Wi-Fi on and your network joined in Store › Wi-Fi;
+  on an iPhone «Режим модема» › «Максимальная совместимость».
+  - **Wi-Fi when parked** (`shared/wifi_seek.js`). The Store's uplink joins saved networks itself but looks every 2
+    minutes, and the car sleeps 1.5 to 10 minutes after parking. Now, with Recorder on, after a drive, in P (or once the trip ended), a scan
+    at once, then every 10 to 60 s while trips wait to be sent, 10 minutes at most. Once online the open part of the trip
+    is cut and sent with the rest, eight times as fast as on the road once the trip is over. Never while driving or
+    with the lever out of P, never within 150 s of the start or a wake (wireless CarPlay), never by itself with nothing to send.
+  - **«Ещё» › «Сервер» › «WI-FI»**: how the search stands and what to do; «Найти сеть сейчас» for a hotspot just turned on.
+  - **The logs** go after every trip (at most every 10 min; every 6 h before), in parts, each deleted from the car once
+    the server has it. After it Maps on cluster's: what its render logged since the last part and the journal it kept
+    around a failure, as `maps.log`, scrubbed in the car (names, addresses, positions, keys, links).
+  - **The helper 0.5.0** (`tools/carplay-mirror`) has two jobs an app may not do itself: one fixed request to the uplink
+    (scan now), and reading Maps on cluster's log. It answers Cat Clusters' user alone, sees no network name or password,
+    joins and switches nothing.
+  - «Что нового» 0.37 (0.34's notes go). New: `shared/wifi_seek.js`, `shared/helper_link.js`, `tools/wifi_check.js`;
+    `tools/mirror_helper_check.js` rewritten.
+  - Checks, 0 failed: page_check 487, rec_check 388, cams_car_check 299, map_check 265, upload_check 252, alerts_check
+    189, sig_check 150, rec_e2e_check 59, page_style_check 51, wifi_check 63, mirror_helper_check 41 (40 when not root; the last two also on
+    Node 8.16.2), es2017_check 356.
 - **Receiver 0.36.0: a message after every refuel, with the last tank's kilometres and litres.** Server side only
   (`server/`, `tools/`). Nothing to set up; the old trips are counted again by themselves. A refuel that a trip's message
   has told of is not told again; one of the last 14 days that had no message is told now.

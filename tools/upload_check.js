@@ -30,7 +30,8 @@
  *      abort, ECONNRESET on a reused socket tried once more at once, the agent dropped on a new lease and on wake,
  *      never two requests at once.
  *  12. server.json: 0600 after an overwrite, atomic, the same host keeps its key, reconnect, forget; a bad file.
- *  13. The app log after a trip: gzipped, the key scrubbed, at most every 6 h, only when it changed.
+ *  13. The app log after a trip, in parts: gzipped, the key scrubbed, at most every 10 min, each part gone from the car once
+ *      the server has it; Maps on cluster's after it (setMapLog); parked (hurry): the network seen within 2 s.
  *  14. Idle (no timer) with nothing to do; stop(); never throws (throwing store, fs, DNS, log, listeners, https).
  *  15. Privacy: the key, the host, the addresses and the phone's name never in a log line or the view.
  *  16. (0.33.0) Jobs (addJob, another service's GET through this link) and the raw mode: without a job, scenarios 3-14
@@ -98,6 +99,8 @@ async function waitFor(cond, ms) {
 const sha256hex = (b) => crypto.createHash('sha256').update(b).digest('hex');
 const codeErr = (code) => Object.assign(new Error(code), { code });
 const writeJson = (file, v) => fs.writeFileSync(file, JSON.stringify(v));
+const J = (x) => JSON.stringify(x);
+const read1 = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch (e) { return ''; } };
 const readJsonFile = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { return null; } };
 const ALL_LOGS = [];
 let TMP = null, PKI = null;
@@ -226,7 +229,11 @@ function receiver(srv, r, res) {
         srv.segs.push({ trip: r.headers['x-trip-id'], seq: r.headers['x-seq'], bytes: r.body.length });
         return answer(res, 201, { ok: true, stored: 'new', rows: 3, warnings: [] });
     }
-    if (r.method === 'POST' && r.path === '/api/v1/logs') { srv.logs.push(r); return answer(res, 201, { ok: true }); }
+    if (r.method === 'POST' && r.path === '/api/v1/logs') {
+        const st = srv.logAnswer || 201;
+        if (st === 201) srv.logs.push(r);
+        return answer(res, st, st === 201 ? { ok: true } : { error: 'x' });
+    }
     return answer(res, 404, { ok: false, error: 'not_found', retry: 'backoff' });
 }
 
@@ -1354,50 +1361,170 @@ async function checkServerJson(srv) {
 /* ---------------- 13. the app log ---------------- */
 
 async function checkAppLog(srv) {
-    const h = harness(srv, { paired: true });
-    const logFile = path.join(h.dir, 'cat_clusters.log');
-    fs.writeFileSync(logFile + '.1', 'older line\n');
-    fs.writeFileSync(logFile, 'hello log line\nan accident: ' + KEY + '\n');
-    await started(h);
-    h.up.setTrip(true);
-    await run(h, 1000);
-    h.up.setTrip(false);
-    await run(h, 0);
-    ok(srv.logs.length === 1, 'app log: sent after a trip', srv.logs.length);
-    const r = srv.logs[0] || { headers: {}, body: Buffer.alloc(0) };
-    let text = '';
-    try { text = zlib.gunzipSync(r.body).toString('utf8'); } catch (e) { text = ''; }
-    ok(r.url === '/rx/api/v1/logs' && r.headers['x-log-name'] === 'cat_clusters.log' && r.headers['x-car-id'] === CAR && r.headers['x-sha256'] === sha256hex(r.body) &&
-        r.headers['content-type'] === 'application/gzip' && r.headers.authorization === 'Bearer ' + KEY, 'app log: POST /api/v1/logs, gzip, X-Log-Name, X-Car-Id, X-Sha256');
-    ok(text === 'older line\nhello log line\nan accident: [key]\n', 'app log: the rotated part, then the log; the key scrubbed', JSON.stringify(text.slice(0, 80)));
-    await waitFor(() => typeof (readJsonFile(h.serverFile) || {}).logAt === 'number');
-    ok(typeof (readJsonFile(h.serverFile) || {}).logAt === 'number', 'app log: when, saved');
-    fs.appendFileSync(logFile, 'more\n');
-    h.up.setTrip(true);
-    h.up.setTrip(false);
-    await run(h, 60000);
-    ok(srv.logs.length === 1, 'app log: not again within 6 h');
-    h.clock.move(h.clock.mono + 6 * 3600000);
-    h.up.setTrip(true);
-    h.up.setTrip(false);
-    await run(h, 0);
-    ok(srv.logs.length === 2, 'app log: again after 6 h (it changed)');
-    h.clock.move(h.clock.mono + 6 * 3600000);
-    h.up.setTrip(true);
-    h.up.setTrip(false);
-    await run(h, 0);
-    ok(srv.logs.length === 2 && h.clock.timers.length === 0, 'app log: not when unchanged');
-    h.up.stop();
+    const gunzip = (r) => { try { return zlib.gunzipSync(r.body).toString('utf8'); } catch (e) { return ''; } };
+    const nameOf = (r) => r.headers['x-log-name'];
+    const trip = async (h, ms) => { h.up.setTrip(true); await run(h, 0); h.up.setTrip(false); await run(h, ms || 0); };
+    {
+        const h = harness(srv, { paired: true });
+        const logFile = path.join(h.dir, 'cat_clusters.log');
+        const left = () => ['', '.1', '.send'].filter((x) => fs.existsSync(logFile + x)).join(',');
+        fs.writeFileSync(logFile + '.1', 'older line\n');
+        fs.writeFileSync(logFile, 'hello log line\nan accident: ' + KEY + '\n');
+        await started(h);
+        await trip(h);
+        ok(srv.logs.length === 2 && gunzip(srv.logs[0]) === 'older line\n' && gunzip(srv.logs[1]) === 'hello log line\nan accident: [key]\n',
+            'app log: sent after a trip, the rotated part, then the log; the key scrubbed', J(srv.logs.map(gunzip)).slice(0, 160));
+        const r = srv.logs[0] || { headers: {}, body: Buffer.alloc(0) };
+        ok(r.url === '/rx/api/v1/logs' && nameOf(r) === 'cat_clusters.log' && r.headers['x-car-id'] === CAR && r.headers['x-sha256'] === sha256hex(r.body) &&
+            r.headers['content-type'] === 'application/gzip' && r.headers.authorization === 'Bearer ' + KEY, 'app log: POST /api/v1/logs, gzip, X-Log-Name, X-Car-Id, X-Sha256');
+        ok(!fs.existsSync(logFile + '.1') && !fs.existsSync(logFile + '.send') && (!fs.existsSync(logFile) || read1(logFile).indexOf('hello') < 0), 'app log: what the server has is gone from the car', left());
+        await waitFor(() => typeof (readJsonFile(h.serverFile) || {}).logAt === 'number');
+        ok(typeof (readJsonFile(h.serverFile) || {}).logAt === 'number', 'app log: when, saved');
+        fs.writeFileSync(logFile, 'more\n');
+        await trip(h, 60000);
+        ok(srv.logs.length === 2 && read1(logFile) === 'more\n', 'app log: not again within 10 min, the log left alone', srv.logs.length);
+        h.clock.move(h.clock.mono + 600000);
+        await trip(h);
+        ok(srv.logs.length === 3 && gunzip(srv.logs[2]) === 'more\n', 'app log: the next part after 10 min, only the new lines', J(srv.logs.map(gunzip)));
+        h.clock.move(h.clock.mono + 600000);
+        await trip(h);
+        ok(srv.logs.length === 3 && h.clock.timers.length === 0, 'app log: nothing new, nothing sent');
+        h.up.stop();
+    }
+    {
+        // a server that errs: the part stays in the car (.send), goes later with nothing lost or sent twice
+        const h = harness(srv, { paired: true });
+        const logFile = path.join(h.dir, 'cat_clusters.log');
+        fs.writeFileSync(logFile, 'one\n');
+        await started(h);
+        const real = srv.logAnswer;
+        srv.logAnswer = 503;
+        await trip(h);
+        fs.writeFileSync(logFile, 'two\n');
+        const held = fs.existsSync(logFile + '.send') && read1(logFile + '.send') === 'one\n';
+        srv.logAnswer = real;
+        const n = srv.logs.length;
+        await run(h, 60000);
+        ok(held && srv.logs.length === n + 1 && gunzip(srv.logs[n]) === 'one\n' && !fs.existsSync(logFile + '.send') && read1(logFile) === 'two\n',
+            'app log: a 503 keeps the part in the car; sent once the server answers, the lines written meanwhile stay for the next trip', J([held, srv.logs.map(gunzip)]));
+        // the log's tries are its own: segments go on, and after a few it waits for the next trip
+        srv.logAnswer = 503;
+        h.clock.move(h.clock.mono + 600000);
+        fs.writeFileSync(logFile, 'three\n');
+        const seen0 = srv.count('/api/v1/logs');
+        await trip(h);
+        h.store.add();
+        const t0 = h.clock.mono;
+        await run(h, 2000);
+        const segs = segPosts(srv).length;
+        await run(h, 1800000);
+        const tries = srv.count('/api/v1/logs') - seen0;
+        ok(segs === 1 && h.clock.mono - t0 > 0 && tries === 4 && h.clock.timers.length === 0 && read1(logFile + '.send') === 'three\n', 'app log: a server that errs on the log alone: the segments go at once, 4 tries in half an hour, the part kept', J([segs, tries, h.clock.timers.length]));
+        srv.logAnswer = 413;
+        h.clock.move(h.clock.mono + 600000);
+        await trip(h, 1000);
+        srv.logAnswer = real;
+        ok(!fs.existsSync(logFile + '.send') && h.clock.timers.length === 0, 'app log: one the server never takes is dropped, not tried for ever', J(fs.readdirSync(h.dir)));
+        h.up.stop();
+    }
+    for (const answer of [201, 413]) {
+        // the flash gone read-only: the part cannot be deleted; once a trip, not at once for ever
+        const ro = Object.assign({}, fs, { unlink: (f, cb) => (/\.send$/.test(String(f)) ? setImmediate(() => cb(Object.assign(new Error('x'), { code: 'EROFS' }))) : fs.unlink(f, cb)) });
+        const h = harness(srv, { paired: true, opts: { fs: ro } });
+        const real = srv.logAnswer;
+        srv.logAnswer = answer;
+        fs.writeFileSync(path.join(h.dir, 'cat_clusters.log'), 'x\n');
+        await started(h);
+        const n0 = srv.count('/api/v1/logs');
+        await trip(h, 60000);
+        const n1 = srv.count('/api/v1/logs');
+        h.clock.move(h.clock.mono + 600000);
+        await trip(h, 60000);
+        srv.logAnswer = real;
+        ok(n1 - n0 === 1 && srv.count('/api/v1/logs') - n1 === 1 && h.clock.timers.length === 0, 'app log: a part that cannot be deleted (' + answer + '): once a trip, no loop', J([n1 - n0, srv.count('/api/v1/logs') - n1, h.clock.timers.length]));
+        h.up.stop();
+    }
+    {
+        // Maps on cluster's log, through the helper (setMapLog): after the app's, once a trip, done() only when kept
+        const h = harness(srv, { paired: true });
+        fs.writeFileSync(path.join(h.dir, 'cat_clusters.log'), 'app\n');
+        let asked = 0, done = 0, give = true;
+        h.up.setMapLog(() => { asked++; return Promise.resolve(give ? { gz: zlib.gzipSync(Buffer.from('map ' + asked + '\n')), done: () => { done++; return Promise.resolve(null); } } : null); });
+        await started(h);
+        await trip(h);
+        ok(srv.logs.map(nameOf).join() === 'cat_clusters.log,maps.log' && gunzip(srv.logs[1]) === 'map 1\n' && asked === 1 && done === 1,
+            'the map\'s log: after the app\'s, as maps.log, the helper told once it is kept', J([srv.logs.map(nameOf), asked, done]));
+        h.clock.move(h.clock.mono + 600000);
+        srv.logAnswer = 503;
+        await trip(h);
+        const during = [asked, done];
+        srv.logAnswer = 201;
+        await run(h, 60000);
+        ok(J(during) === '[2,1]' && asked === 2 && done === 2 && gunzip(srv.logs[srv.logs.length - 1]) === 'map 2\n', 'the map\'s log: a 503: the same part again, not asked for anew, done() only after the 201', J([during, asked, done]));
+        h.clock.move(h.clock.mono + 600000);
+        give = false;
+        const n = srv.logs.length;
+        await trip(h);
+        ok(asked === 3 && srv.logs.length === n && h.clock.timers.length === 0, 'the map\'s log: nothing new, or no helper: nothing sent, the uploader idle');
+        h.up.setMapLog(() => { throw new Error('x'); });
+        h.clock.move(h.clock.mono + 600000);
+        await trip(h);
+        ok(srv.logs.length === n && h.clock.timers.length === 0, 'the map\'s log: a helper link that throws harms nothing');
+        h.up.stop();
+    }
+    {
+        // the trip's last segment is still being written when the trip ends: it goes first
+        const h = harness(srv, { paired: true });
+        fs.writeFileSync(path.join(h.dir, 'cat_clusters.log'), 'x\n');
+        let pending = 1;
+        const st = h.store.stats;
+        h.store.stats = () => Object.assign(st(), { pending });
+        await started(h);
+        await trip(h, 1200);
+        const early = srv.logs.length;
+        pending = 0;
+        h.store.add();
+        await run(h, 1000);
+        const order = srv.reqs.filter((r) => /segments|logs/.test(r.path)).map((r) => r.path.split('/').pop()).join();
+        ok(early === 0 && order === 'segments,logs', 'app log: after the trip\'s last segment, also one still being written', J([early, order]));
+        pending = 1;
+        h.clock.move(h.clock.mono + 600000);
+        fs.writeFileSync(path.join(h.dir, 'cat_clusters.log'), 'y\n');
+        await trip(h, 15000);
+        ok(srv.logs.length === 2, 'app log: a write that never ends holds it 10 s at most', srv.logs.length);
+        h.up.stop();
+    }
+    {
+        const h = harness(srv);
+        fs.writeFileSync(path.join(h.dir, 'cat_clusters.log'), 'x\n');
+        await started(h);
+        await h.up.setHost(HOST + ':' + srv.port + srv.prefix);
+        await trip(h, 60000);
+        ok(srv.logs.length === 0 && srv.count('/api/v1/pair') === 0 && read1(path.join(h.dir, 'cat_clusters.log')) === 'x\n', 'app log: never while not paired, and nothing set aside', srv.logs.length);
+        h.up.stop();
+    }
+}
 
-    const h2 = harness(srv);
-    fs.writeFileSync(path.join(h2.dir, 'cat_clusters.log'), 'x\n');
-    await started(h2);
-    await h2.up.setHost(HOST + ':' + srv.port + srv.prefix);
-    h2.up.setTrip(true);
-    h2.up.setTrip(false);
-    await run(h2, 60000);
-    ok(srv.logs.length === 0 && srv.count('/api/v1/pair') === 0, 'app log: never while not paired', srv.logs.length);
-    h2.up.stop();
+/* ---------------- 13b. parked: hurry() ---------------- */
+
+/** Parked after a drive (0.37, shared/wifi_seek.js): the lease looked at each 1.5 s, the upload's budget 8 times as fast once no trip is open. */
+async function checkHurry(srv) {
+    const T = Uploader.LIMITS;
+    ok(T.HURRY_LEASE_MS === 1500 && T.HURRY_RATE === 8, 'hurry: LIMITS 1.5 s, 8 times', J([T.HURRY_LEASE_MS, T.HURRY_RATE]));
+    const seen = {};
+    for (const on of [false, true]) {
+        const h = harness(srv, { paired: true, lease: null });
+        h.store.add();
+        await started(h);
+        h.up.hurry(on);
+        await run(h, 20000);
+        const t0 = h.clock.mono;
+        writeJson(h.leaseFile, { interface: 'vethuplink', ip: '127.0.0.1', prefix: 28, router: '127.0.0.1', dns: ['10.9.9.9'], leaseSeconds: 3600, updated: 1 });
+        for (let i = 0; i < 40 && !segPosts(srv).length; i++) await run(h, 500);
+        seen[on] = h.clock.mono - t0;
+        h.up.stop();
+    }
+    ok(seen.true <= 2000 && seen.false > seen.true, 'hurry: internet appears: the first segment goes within 2 s when parked', J(seen));
 }
 
 /* ---------------- 14. idle, stop, never throws ---------------- */
@@ -1480,7 +1607,7 @@ async function checkIdleAndThrows(srv) {
         [undefined, null, 5, { store: 5, log: 7, now: 'x', config: 'y' }, { store: {} }].forEach((o) => {
             const u = new Uploader(o);
             u.start(); u.view(); u.kick(); u.pageOpen('x'); u.setTrip({}); u.onWake(); u.onChange(null); u.onChange(5);
-            u.setHost(undefined).catch(boom); u.setHost('rec.test').catch(boom); u.reconnect().catch(boom); u.forget().catch(boom);
+            u.setHost(undefined).catch(boom); u.setHost('rec.test').catch(boom); u.reconnect().catch(boom); u.forget().catch(boom); u.hurry('x'); u.hurry(false); u.setMapLog(5);
             u.stop(); u.stop(); u.start(); u.stop();
         });
     } catch (e) { threw = e; }
@@ -1854,6 +1981,7 @@ async function main() {
             await checkSockets();
             await checkServerJson(srv);
             await checkAppLog(srv);
+            await checkHurry(srv);
             await checkIdleAndThrows(srv);
             checkPrivacy();
             await checkJobs(srv);

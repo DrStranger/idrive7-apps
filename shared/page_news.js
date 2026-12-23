@@ -3,7 +3,7 @@
  * page_news.js - «Что нового» (What's new, 0.34): after an update the page says in plain words what changed, where it
  * is, and what to do. page.js loads this file with care (a broken file never stops the page: then no line, no button).
  *
- *   NEWS                 the notes, newest first: { v: '0.36', head(), items() -> [[what, where]], todo() -> [line] };
+ *   NEWS                 the notes, newest first: { v: '0.37', head(), items() -> [[what, where]], todo() -> [line] };
  *                        every text through page_text.js L() (English keys, Russian in page_text.js RU), worked out when
  *                        drawn (the page language can change on the fly). where: a place, or a menu path(...) of the
  *                        page's own keys, so a name in the notes is the name on the screen. KEEP of them shown.
@@ -34,8 +34,6 @@ const MAX_SHOWN = 5;              // visits with the line before it goes by itse
 const GAP_MS = 600000;            // a visit counts only 10 min after the last one that counted (a pop-up over the app is none)
 const KEEP = 3;                   // versions in the view: this one and the 2 before it
 const VER = /^\d{1,3}(\.\d{1,3}){1,2}$/;
-// versions the notes name (one place to change them)
-const WOC_ROUTE = '0.19';         // Maps on cluster with "the HUD map only while a route runs"
 
 /** Menu names as the page writes them: «Ещё» › «Вид приборов» in Russian, More › Cluster look in English. */
 function menu() {
@@ -45,6 +43,19 @@ function menu() {
 
 // the notes are for the driver: no menu path into the developer's views (0.36: they sit behind a hidden mode)
 const NEWS = [
+    {
+        v: '0.37',
+        head: () => L('finds your Wi-Fi when parked'),
+        items: () => [
+            [L('Parked after a drive with Recorder on, the car looks for your saved Wi-Fi at once and sends the trips'), L('How it is now: {0}', menu('More', 'Server'))],
+            [L('Turned the phone\'s hotspot on? A button looks for it at once'), L('Parked: {0}', menu('More', 'Server', 'Find a network now'))],
+            [L('After every trip the app\'s log goes to your server and is erased in the car; a copy of the map\'s log goes too'), menu('More', 'About')],
+        ],
+        todo: () => [
+            L('Store › Wi-Fi: turn it on, join your garage\'s network once and leave Wi-Fi on'),
+            L('On the iPhone, in Personal Hotspot, turn on Maximize Compatibility'),
+        ],
+    },
     {
         v: '0.36',
         head: () => L('no G-ball in SPORT INDIVIDUAL, cameras after pairing'),
@@ -65,18 +76,6 @@ const NEWS = [
         head: () => L('a Bluetooth check for a live RaceBox'),
         items: () => [
             [L('A Bluetooth check: could a RaceBox be shown live on the cluster one day'), L('Answered: iDrive cannot; the check is gone in 0.36')],
-        ],
-        todo: () => [],
-    },
-    {
-        v: '0.34',
-        head: () => L('G-ball in SPORT, the {0} HUD layout', PT.themeName('hud', 'auto')),
-        items: () => [
-            [L('A G-ball in Track: in SPORT it takes the place of the music or the trip'), L('No ball in SPORT? Pick always: {0}', menu('More', 'G-meter', 'G-ball'))],
-            [L('On the ball: a trail, this drive\'s peaks and the last corner\'s g'), L('The cluster, Track theme, bottom left')],
-            [L('A new HUD layout, {0}: oil while cold, lights and gear at full throttle, the run result, tyre pressure', PT.themeName('hud', 'auto')), L('On the main screen: the HUD card, its arrows or its picture')],
-            [L('The HUD map can show only while a route runs (by default {0}, as before)', menu('Always')), L('{0} · needs Maps on cluster {1}', menu('Map', 'Map on the HUD'), WOC_ROUTE)],
-            [L('This page: what\'s new after every update'), menu('More', 'What\'s new')],
         ],
         todo: () => [],
     },

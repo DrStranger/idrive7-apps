@@ -660,6 +660,8 @@ function fakeRecorder(set) {
             started: true, on: false, autoStart: true, rec: 'off', why: null, full: false, trip: null, gps: 'ok',
             store: { bytes: 4404019, cap: 32 * MIB, trips: 3, segs: 9, unsentSegs: 2, unsentBytes: 61440, lostSegs: 0, lastSentAt: Date.now() - 26 * 3600000 },
             up: { state: 'sending', host: REC_HOST, code: null, sent: 1, total: 3, http: 201, lastAt: Date.now() - 26 * 3600000, nextMs: null, paired: true },
+            // 0.37: the search for a known Wi-Fi (shared/wifi_seek.js view())
+            wifi: { state: 'idle', saved: 2, can: true, enabled: true },
             // what a careless view might carry: never drawn
             pos: { lat: REC_LAT, lon: REC_LON }, key: REC_KEY,
         },
@@ -677,6 +679,7 @@ function fakeRecorder(set) {
         },
         forget() { r.calls.push(['forget']); Object.assign(r.v.up, { host: null, state: 'noserver', code: null, paired: false }); },
         sendNow() { r.calls.push(['sendNow']); },
+        wifiNow() { r.calls.push(['wifiNow']); Object.assign(r.v.wifi, { state: 'seeking', can: false }); return true; },
         reconnect() { r.calls.push(['reconnect']); Object.assign(r.v.up, { state: 'pairing', code: null, paired: false }); return Promise.resolve(); },
         wipe() { r.calls.push(['wipe']); Object.assign(r.v.store, { bytes: 0, trips: 0, segs: 0, unsentSegs: 0, unsentBytes: 0, lostSegs: 0 }); return Promise.resolve({ ok: true, error: null }); },
         pageOpen(on) { r.calls.push(['pageOpen', on]); },
@@ -967,6 +970,8 @@ const LATIN_OK = THEME_NAMES.concat(optionLabels('c_badge'), [
     // 0.35, the helper's Bluetooth probe (Developer details' third tab): the standard's name, as BMW's menu writes it;
     // the lap timer's name in «Что нового» 0.35
     'Bluetooth', 'RaceBox',
+    // 0.37, the search for a known Wi-Fi: the phone, the Store component's own title, the label in capitals
+    'iPhone', 'Internet uplink', 'WI-FI',
 ]).sort((a, b) => b.length - a.length);
 /** The Latin left in s once the allowed names, units (°C, °F) and hex numbers (0x351) are taken out; '' when none. */
 function latinLeft(s) {
@@ -1207,8 +1212,8 @@ function mainChecks(w, s, state) {
 
 /** What the spec says a view shows (Russian words, checked on the Russian run). */
 const EXPECT = {
-    // 0.36: the newest notes, for the driver: the cameras after pairing, «О приложении» instead of «Проверки»
-    news: [/^ЧТО ДЕЛАТЬ$/, /^Камеры скорости — только с вашего сервера, когда он принял машину$/, /^Вместо «Проверок» — «О приложении»: версии, сбои, журнал и все настройки$/,
+    // 0.37: the newest notes: the search for the Wi-Fi when parked, its button, the logs
+    news: [/^ЧТО ДЕЛАТЬ$/, /^После поездки с «Самописцем» машина на стоянке сразу ищет ваш Wi-Fi и отправляет поездки$/, /^На стоянке: «Ещё» › «Сервер» › «Найти сеть сейчас»$/,
         /^«Ещё» › «О приложении»$/, /Эта страница всегда в «Ещё»/],
     more: [/^Что нового$/, /Темы по режимам/, /Датчики в темах/, /Вид приборов/, /Вид HUD/, /HUD: положение/, /Предупреждения и лампы/, /G-метр/, /Машина и единицы/, /(^| )Демо( |$)/, /Самописец/, /^Сервер$/, /^О приложении$/],
     p1: [/Менять тему с режимом езды/, /COMFORT/, /SPORT/, /ECO PRO/],
@@ -1228,7 +1233,7 @@ const EXPECT = {
     confirm_wipe: [/^Стереть все поездки на флеше\?$/, /4,2 МБ, 3 поездки\. Что уже на сервере, там и останется\./, /^Стереть$/, /^Отмена$/],
     // B3 (0.36): «Сервер»
     server: [/^АДРЕС$/, /^Сервер$/, /^rec\.example\.ru$/, /Наберите один раз латиницей — только имя сайта, без паролей\./, /^Привязан$/, /^ЧТО ДАЁТ$/,
-        /База камер \(только привязанной машине\), журнал приложения после поездки/, /^Подключить заново$/, /^Отключить$/, /Ваш сервер: база камер/],
+        /База камер \(только привязанной машине\), журналы приложения и карты после поездки/, /^Подключить заново$/, /^Отключить$/, /Ваш сервер: база камер/],
     confirm_disconnect: [/^Отключить от сервера rec\.example\.ru\?$/, /Поездки останутся на флеше\. Камеры и отправка вернутся/, /^Отключить$/, /^Отмена$/],
     badge: [/СЕРИЯ/i, /МОДЕЛЬ/i, /Буквы BMW перед моделью/, /Без шильдика/],
     gallery_cluster: [/ТЕМА ПРИБОРОВ/],
@@ -1259,8 +1264,8 @@ function viewChecks(w, s, name) {
     if (name === 'p11' && s.targets.length !== 5) issue('main', where, s.targets.length + ' targets (Back and 4): ' + s.keys.join(' '));
     // 0.36: «О приложении» with the mode off: Back, the version row (the door), «Все настройки списком»; nothing of the mode
     if (name === 'about' && s.sig !== 'back|about:version|about:all') issue('main', where, 'targets ' + s.keys.join(' ') + ' (Back, about:version, about:all)');
-    // B3 (0.36): «Сервер»: Back, the address row, «Подключить заново», «Отключить» (parked, a server set)
-    if (name === 'server' && s.keys.join(' ') !== 'back srv:host srv:reconnect srv:forget') issue('main', where, 'targets ' + s.keys.join(' ') + ' (back srv:host srv:reconnect srv:forget)');
+    // B3 (0.36): «Сервер»: Back, the address row, «Найти сеть сейчас» (0.37), «Подключить заново», «Отключить» (parked, a server set)
+    if (name === 'server' && s.keys.join(' ') !== 'back srv:host srv:wifi srv:reconnect srv:forget') issue('main', where, 'targets ' + s.keys.join(' ') + ' (back srv:host srv:wifi srv:reconnect srv:forget)');
     // B3: the cameras' show is «Демо»'s (moved from «Камеры»): its button there, none in «Камеры»
     if (name === 'p9' && s.keys.indexOf('camsDemo') < 0) issue('views', where, 'no target camsDemo (the cameras\' show)');
     if (name === 'cams' && s.keys.indexOf('camsDemo') >= 0) issue('views', where, 'the cameras\' show still in «Камеры»');
@@ -1385,6 +1390,7 @@ async function viewStates(lang) {
             }
             checkFrame(s, { view: st.view, state: st.state, dev: st.dev });
             (st.expect || []).forEach((re) => { if (!s.has(re)) issue('words', where, 'no ' + re); });
+            if (st.never && s.has(st.never)) issue('words', where, 'there is ' + st.never);
             (st.keysHave || []).forEach((k) => { if (s.keys.indexOf(k) < 0) issue('views', where, 'no target ' + k); });
             if (st.noPlay && s.keys.indexOf('demo:play') >= 0) issue('words', where, '"Показать демо" can be pressed with both displays off (hud.js demoBlocked / _demoModes ignore on = false)');
             if (st.noAlerts && s.keys.indexOf('demo:alerts') >= 0) issue('words', where, '"Показать уведомления BMW" can be pressed though it can\'t start (hud.js alertsDemoBlocked)');
@@ -1475,6 +1481,17 @@ function serverStates(L) {
         st('refused by the cameras, the uploader paired', (v) => { Object.assign(v.up, { state: 'idle', paired: true }); }, on, [/^Сервер не принял машину$/, /^Подключить заново$/], {
             o: { values: on, rec: (v) => { Object.assign(v.up, { state: 'idle', paired: true }); }, cams: (cv) => { cv.data.src = 'nokey'; Object.assign(cv.dl, { state: 'refused', why: 'refused', canCheck: false }); cv.pos.state = 'off'; } },
         }),
+        // 0.37: the search for a known Wi-Fi: each state's line, its note, the button
+        ...[['unknown', 0, /^Проверяю…$/], ['nouplink', 0, /^Internet uplink не установлен$/, /Поставьте его в Store/], ['off', 0, /^Wi-Fi выключен$/, /Включите: Store › Wi-Fi/],
+            ['nosaved', 0, /^Нет сохранённых сетей$/, /Подключитесь к своей сети один раз: Store › Wi-Fi\. Дальше машина подключится сама\./], ['nohelper', 2, /^Поиск недоступен$/, /Обновите в Store «Помощник Cat Clusters»/],
+            ['starting', 2, /^Wi-Fi машины занят или ещё запускается$/, /Попробуйте через пару минут\./], ['seeking', 2, /^Ищу ваши сети…$/, /На iPhone держите открытым экран «Режим модема»\./],
+            ['joining', 2, /^Подключаюсь…$/], ['online', 2, /^Сеть есть$/, /После поездки, на стоянке, машина сама ищет ваши сохранённые сети\./],
+            ['notfound', 2, /^Знакомых сетей рядом нет$/, /На iPhone откройте «Режим модема» и включите «Максимальная совместимость»\./], ['joinfail', 2, /^Сеть рядом, но не подключилась$/, /Проверьте её пароль: Store › Wi-Fi/], ['noscan', 2, /^Поиск не запустился$/, /Попробуйте ещё раз\./],
+            ['idle', 2, /^Сохранено сетей: 2$/, /После поездки, на стоянке/]]
+            .map((c) => st('wifi ' + c[0], (v) => { v.on = true; v.wifi = { state: c[0], saved: c[1], can: ['idle', 'notfound', 'joinfail', 'noscan', 'nohelper', 'starting'].indexOf(c[0]) >= 0, enabled: c[0] !== 'off' }; }, on, [/^WI-FI$/, /^Найти сеть сейчас$/].concat(c.slice(2)))),
+        st('wifi, the recorder off', (v) => { v.on = false; }, on, [/^Сохранено сетей: 2$/, /С включённым «Самописцем» машина сама ищет ваши сети после поездки\./]),
+        st('wifi, not paired yet', (v) => { v.on = true; Object.assign(v.up, { state: 'offline', paired: false }); }, on, [/^Сохранено сетей: 2$/], { never: /машина сама ищет/ }),
+        st('wifi off, online over the cable', (v) => { v.on = true; v.wifi = { state: 'online', saved: 0, can: false, enabled: false }; }, on, [/^Сеть есть$/, /Wi-Fi выключен\. Включите: Store › Wi-Fi/]),
         st('no recorder', null, on, [/^Отправка недоступна$/, /^не задан$/], { o: { values: on, recorder: null } }),
     ];
 }
@@ -1969,7 +1986,7 @@ function appJson() {
     ok(ul && ul.type === 'choice' && ul.default === 'auto' && JSON.stringify((ul.options || []).map((o) => o[0])) === '["auto","ru","en"]', 'app.json: uiLanguage (auto, ru, en; auto)', JSON.stringify(ul));
     const main = (APP_JSON.screens || []).find((x) => x.name === 'MAIN');
     ok(main && JSON.stringify(main.buttons) === JSON.stringify([['BTN_SETTINGS', 'All settings']]), 'app.json: the MAIN screen has only BTN_SETTINGS "All settings"', JSON.stringify(main && main.buttons));
-    ok(APP_JSON.version === '0.36.0', 'app.json: version 0.36.0', APP_JSON.version);
+    ok(APP_JSON.version === '0.37.0', 'app.json: version 0.37.0', APP_JSON.version);
     const shared = APP_JSON.shared || [];
     const want = ['page_text.js', 'page_status.js', 'page_views.js', 'pick_sheet.js', 'alerts_demo.js', 'page_recorder.js',
         'rec_format.js', 'rec_store.js', 'rec_signals.js', 'recorder.js', 'rec_upload.js', 'rec_roots.js', 'woc_ctl.js', 'page_map.js',
@@ -3938,14 +3955,14 @@ async function newsChecks() {
         i18n.forceLanguage(lang);
         try { return NW.NEWS.map((n) => ({ v: n.v, head: n.head(), items: n.items(), todo: n.todo() })); } finally { i18n.forceLanguage('en'); }
     };
-    // N9a the notes: newest first, the newest is app.json's version, KEEP 3 (0.36, 0.35, 0.34), each 1-5 lines and at most 2 to do
-    await sub('the notes newest first, the newest of app.json\'s version, KEEP 3 (0.36, 0.35, 0.34; no 0.33), 1-5 lines and 0-2 to do each, in en and ru', (name) => {
+    // N9a the notes: newest first, the newest is app.json's version, KEEP 3 (0.37, 0.36, 0.35), each 1-5 lines and at most 2 to do
+    await sub('the notes newest first, the newest of app.json\'s version, KEEP 3 (0.37, 0.36, 0.35; no 0.34), 1-5 lines and 0-2 to do each, in en and ru', (name) => {
         const bad = [];
         NW.NEWS.forEach((n, i) => { if (i && NW.cmp(NW.NEWS[i - 1].v, n.v) <= 0) bad.push('order ' + NW.NEWS[i - 1].v + ' ' + n.v); });
         const mm = (v) => String(v).split('.').slice(0, 2).join('.');
         if (mm(latest) !== mm(APP_JSON.version)) bad.push('newest ' + latest + ' for app.json ' + APP_JSON.version);
         if (NW.KEEP !== 3 || NW.NEWS.length > NW.KEEP) bad.push(NW.NEWS.length + ' versions, KEEP ' + NW.KEEP + ' (3: this one and the 2 before it)');
-        if (J(NW.NEWS.map((n) => n.v)) !== J(['0.36', '0.35', '0.34'])) bad.push('the versions ' + NW.NEWS.map((n) => n.v).join(' ') + ' (0.36 0.35 0.34)');
+        if (J(NW.NEWS.map((n) => n.v)) !== J(['0.37', '0.36', '0.35'])) bad.push('the versions ' + NW.NEWS.map((n) => n.v).join(' ') + ' (0.37 0.36 0.35)');
         ['ru', 'en'].forEach((lang) => {
             notesIn(lang).forEach((n) => {
                 if (!(n.items.length >= 1 && n.items.length <= 5)) bad.push(lang + ' ' + n.v + ' ' + n.items.length + ' lines');
@@ -3968,11 +3985,9 @@ async function newsChecks() {
         const lost = Array.from(new Set(keys)).filter((k) => !Object.prototype.hasOwnProperty.call(RU, k) || !lits.has(k));
         ok(keys.length >= 10 && !lost.length, name + ' (' + new Set(keys).size + ' keys)', lost.join(', '));
     });
-    // N9c the words of the review (18.12): 0.34's line 3 names the layout «Авто»; no «огни» anywhere
-    await sub('the Russian notes: 0.34\'s line 3 begins «Новая раскладка HUD «Авто»:», no «огни» in any line', (name) => {
+    // N9c the words of the review (18.12): no «огни» anywhere
+    await sub('the Russian notes: no «огни» in any line', (name) => {
         const ru = notesIn('ru'), bad = [];
-        const n34 = ru.find((n) => n.v === '0.34');
-        if (!n34 || !n34.items[2] || n34.items[2][0].indexOf('Новая раскладка HUD «Авто»:') !== 0) bad.push('0.34 line 3: ' + (n34 && n34.items[2] ? n34.items[2][0] : 'none'));
         const all = (n) => [n.head].concat(...n.items, n.todo);
         ru.forEach((n) => all(n).forEach((t) => { if (/огни/i.test(t)) bad.push(n.v + ' «огни»: ' + t); }));
         ok(!bad.length, name, bad.join(' | '));
@@ -4264,9 +4279,10 @@ async function aboutViews(lang) {
     const R = lang === 'ru', T = '0.36 «О приложении» ' + lang;
     const W = (ru, en) => (R ? ru : en);
     const cases = [
-        { name: 'default', o: {}, lines: [[W(/^Приборы: работают · Track$/, /^Cluster: works · Track$/), false], [W(/^HUD: работает · Daily$/, /^HUD: works · Daily$/), false],
+        { name: 'the recorder off', o: { rec: (v) => { v.on = false; } }, lines: [[W(/^Журнал уходит на ваш сервер после поездки/, /^The log goes to your server after a trip/), false, W('Журнал уходит на ваш сервер после поездки, пока включён «Самописец»', 'The log goes to your server after a trip while Recorder is on')]] },
+        { name: 'default', o: { rec: (v) => { v.on = true; } }, lines: [[W(/^Приборы: работают · Track$/, /^Cluster: works · Track$/), false], [W(/^HUD: работает · Daily$/, /^HUD: works · Daily$/), false],
             [W(/^Cluster renderer: на связи$/, /^Cluster renderer: connected$/), false],
-            [W(/^Журнал приложения уходит на ваш сервер/, /^The app's log goes to your server/), false, W('Журнал приложения уходит на ваш сервер после поездки (не чаще раза в 6 ч)', 'The app\'s log goes to your server after a trip (at most every 6 h)')]] },
+            [W(/^После поездки этот журнал уходит на ваш сервер/, /^After a trip this log goes to your server/), false, W('После поездки этот журнал уходит на ваш сервер и здесь стирается, журнал карты — копией', 'After a trip this log goes to your server and is erased here; a copy of the map\'s log goes too')]] },
         { name: 'a damaged theme file on the HUD', set: (w) => { const h = eng(w, 'hud'); h.problem = 'layouts/daily.json is not valid JSON (Unexpected token)'; },
             lines: [[W(/^HUD: ошибка — файл темы повреждён$/, /^HUD: error, the theme's file is damaged$/), true]], not: /Unexpected token|not valid JSON/ },
         { name: 'a calibration without this size', o: { hud: '480x240' }, set: (w) => { const h = eng(w, 'hud'); h.problem = 'calibration layout "wincal" has no version for 480x240'; },
@@ -5126,7 +5142,7 @@ async function sportIndViews() {
     dispose(w);
     const NW7 = newsMod();
     i18n.forceLanguage('ru');
-    const news7 = !!NW7 && NW7.NEWS[0].items().some((it) => it.some((x) => /Своя тема для SPORT INDIVIDUAL: .*\(ячейка появится, когда машина сообщит этот режим\)$/.test(x)));
+    const news7 = !!NW7 && (NW7.NEWS.find((n) => n.v === '0.36') || { items: () => [] }).items().some((it) => it.some((x) => /Своя тема для SPORT INDIVIDUAL: .*\(ячейка появится, когда машина сообщит этот режим\)$/.test(x)));
     i18n.forceLanguage('en');
     const four = ['inComfort', 'inSport', 'inSportInd', 'inEco'];
     ok(JSON.stringify(cells7a) === JSON.stringify(['inComfort', 'inSport', 'inEco']) && hint7 && !hint7b && file7 && file7.ind === true && !hud7 &&

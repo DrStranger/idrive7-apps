@@ -11,9 +11,11 @@
  *                  (shared/cams.js dl.state 'refused': kept on the flash over restarts until a new pairing or a 200).
  *   tile(p)        More's tile as page_recorder.js tiles() makes one: { id 'server', icon 'cog' (B5: its own), title, value, warn, run }
  *   open(p)        opens «Сервер»: true (false: no page to open it on)
+ *   wifiLine(w, on, paired)  0.37: the search for a known Wi-Fi in words (w: rec.view().wifi, shared/wifi_seek.js view())
  *   VIEWS.server   the view: left ADDRESS (the row «Сервер»: the address only while parked, the head unit's keyboard
  *                  on a press, parked only), the link's state, the pairing code; right WHAT IT GIVES, «Подключить
- *                  заново» (asked first unless the server refused the car), «Отключить» (red outline, asked first)
+ *                  заново» (asked first unless the server refused the car), «Отключить» (red outline, asked first);
+ *                  0.37: WI-FI above them: its line and «Найти сеть сейчас» (parked: rec.wifiNow())
  *
  * What it reads: p.rec.view().up (shared/rec_upload.js view() through shared/recorder.js: state, host, url, paired,
  * code, why, http); p.cams.view().dl.state (shared/cams_show.js: the cameras' refusal); the engines' own speed (hud.js
@@ -181,9 +183,33 @@ function forget(p, v) {
     });
 }
 
+/* ---------------- Wi-Fi (0.37: shared/wifi_seek.js through rec.view().wifi) ---------------- */
+/**
+ * { text, warn, note } of the search for a known network, or null (no such view: an older recorder, or none). It
+ * searches by itself after a drive only with Recorder on and the car paired (on, paired): the note says so.
+ */
+function wifiLine(w, on, paired) {
+    if (!w || typeof w !== 'object') return null;
+    const park = !paired ? '' : on ? L('Parked after a drive, the car looks for your saved networks by itself.') : L('While Recorder is on, the car looks for your saved networks by itself after a drive.');
+    switch (w.state) {
+        case 'nouplink': return { text: L('Internet uplink is not installed'), warn: true, note: L('Install it in the Store') };
+        case 'off': return { text: L('Wi-Fi is off'), warn: true, note: L('Turn it on: Store › Wi-Fi') };
+        case 'nosaved': return { text: L('No saved networks'), warn: true, note: L('Join your network once: Store › Wi-Fi. After that the car joins it by itself.') };
+        case 'nohelper': return { text: L('The search is not available'), warn: true, note: L('Update Cat Clusters helper in the Store') };
+        case 'starting': return { text: L('The car\'s Wi-Fi is busy or still starting'), warn: false, note: L('Try again in a couple of minutes.') };
+        case 'seeking': return { text: L('Looking for your networks…'), warn: false, note: L('On an iPhone keep the Personal Hotspot screen open.') };
+        case 'joining': return { text: L('Joining…'), warn: false, note: '' };
+        case 'online': return { text: L('Connected'), warn: false, note: w.enabled === false ? L('Wi-Fi is off. Turn it on: Store › Wi-Fi') : w.saved > 0 ? park : '' };
+        case 'notfound': return { text: L('No saved network in range'), warn: true, note: L('On an iPhone: open Personal Hotspot, turn on Maximize Compatibility.') };
+        case 'joinfail': return { text: L('Found it, but could not join'), warn: true, note: L('Check its password: Store › Wi-Fi') };
+        case 'noscan': return { text: L('The search did not start'), warn: true, note: L('Try once more.') };
+        default: return { text: w.saved > 0 ? L('Saved networks: {0}', w.saved) : L('Checking…'), warn: false, note: w.saved > 0 ? park : '' };
+    }
+}
+
 const server = {
     title: () => L('Server'),
-    hint: () => L('Your own server: the camera base, the app\'s log and the trips (with Recorder on).'),
+    hint: () => L('Your own server: the camera base, the logs and the trips (with Recorder on).'),
     open(p) { call(p, 'pageOpen', true); },
     leave(p, v) { v.msg = null; call(p, 'pageOpen', false); },
     /** page.js: the app's screen hid or showed again with this view on top. */
@@ -221,11 +247,19 @@ const server = {
         }
         // right: what it gives, then the buttons
         p.label(cv, XR, 78, L('WHAT IT GIVES'), CW);
-        p.note(cv, XR, 116, L('The camera base (only to a paired car), the app\'s log after a trip, and the trips while Recorder is on.'), CW, { lines: 3 });
+        p.note(cv, XR, 116, L('The camera base (only to a paired car), the app\'s and the map\'s logs after a trip, and the trips while Recorder is on.'), CW, { lines: 3 });
+        // 0.37: the search for a known Wi-Fi, and the button that looks now (parked)
+        const wf = there && host ? wifiLine(view.wifi, view.on === true, up.paired === true) : null;
+        if (wf) {
+            p.label(cv, XR, 240, L('WI-FI'), CW);
+            p.tx(cv, wf.text, XR, 280, 24, wf.warn ? C.amber : C.text, { font: 'bold', maxW: CW });
+            if (wf.note) p.note(cv, XR, 308, wf.note, CW, { lines: 2 });
+            p.button(cv, XR, BTN_Y - 80, CW, 64, L('Find a network now'), () => { if (!moving(p)) call(p, 'wifiNow'); p.kick(); }, 'srv:wifi', { disabled: !stopped || view.wifi.can !== true });
+        }
         const refused = refusedOf(p, up);
         p.button(cv, XR, BTN_Y, CW, 64, L('Connect again'), () => reconnect(p, v, refused), 'srv:reconnect', { primary: refused, disabled: !there || !host || !stopped });
         S.danger(p, cv, X, BTN_Y, 300, 64, L('Disconnect'), () => forget(p, v), 'srv:forget', { disabled: !there || !host || !stopped });
     },
 };
 
-module.exports = { tileValue, tileWarn, tile, open, VIEWS: { server }, linkLine, tileState };
+module.exports = { tileValue, tileWarn, tile, open, VIEWS: { server }, linkLine, tileState, wifiLine };

@@ -7,9 +7,10 @@
  *   up.start(); up.stop(); up.kick(); up.view(); up.setHost(text) -> Promise; up.forget() -> Promise;
  *   up.reconnect() -> Promise; up.pageOpen(bool); up.onTrip(bool) (= setTrip); up.onWake(); up.onChange(fn) -> unsubscribe
  *   up.addJob(job) -> remove(); up.nudge()     (0.33.0: another service's GET through the same link, see "jobs" below)
+ *   up.hurry(bool)                             (0.37.0: parked, see "parked" below)
  *
  * How it goes, one step at a time (never two requests at once):
- *   server   data/rec/server.json {host, port, prefix, key, paired, ip, logAt, logSig}: written tmp -> fsync -> rename,
+ *   server   data/rec/server.json {host, port, prefix, key, paired, ip, logAt}: written tmp -> fsync -> rename,
  *            mode 0600 (RecStore.writeFileAtomic). The key is 32 random bytes, URL-safe base64 made by hand (Node 8
  *            has no such Buffer encoding). Never logged, never in view().
  *   clock    nothing is tried while the wall clock is before 2026-01-01 (a cold boot starts at 2023): state 'clock'.
@@ -32,9 +33,13 @@
  *            30 min), 'refused'. 507: 'full', 1 h. 429, 5xx, network, timeouts: 'retry', 5 s doubling to 5 min,
  *            and at least a Retry-After (up to 1 h). A token bucket: 8 MiB a minute, 8 MiB burst (config.upBytesPerMin,
  *            config.upBurstBytes).
+ *   parked   (0.37.0, shared/wifi_seek.js) hurry(true): the head unit sleeps soon, so the lease is read every 1.5 s, and
+ *            with no trip open (no CarPlay to disturb) the bucket fills 8 times as fast.
  *   alive    while a trip is open and there is a lease: some traffic at least every 60 s whatever the state (GET
  *            /healthz, no auth, outside the bucket): an iPhone hotspot drops a client after 90 s of silence.
- *   app log  after a trip, paired, at most every 6 h and only when it changed: the app's log, gzipped, to /api/v1/logs.
+ *   logs     after a trip, paired, at most every 10 min (0.37.0; every 6 h before), once no segment waits: the app's log in
+ *            parts, gzipped, to /api/v1/logs, each deleted in the car once the server has it; then what Maps on cluster logged
+ *            since the last time, through setMapLog(fn) (shared/helper_link.js mapLog), as maps.log.
  *   jobs     (0.33.0) addJob({ name, dueIn() -> ms | null, run(get) -> Promise }): one GET of another service (the
  *            cameras' index and pack) in the same loop: only once paired, one request a step, taking turns with the
  *            segments while some wait; the loop wakes for a job's time (at most an hour ahead). run gets
@@ -63,6 +68,8 @@ let TLS = null;                     // the name check (checkIdentity); guarded: 
 try { TLS = require('tls'); } catch (e) { TLS = null; }
 
 const LEASE_MS = 5000;              // the lease is read again after this (and the loop never sleeps longer while active)
+const HURRY_LEASE_MS = 1500;        // ... after this while parked (hurry)
+const HURRY_RATE = 8;               // the bucket fills this many times as fast while parked with no trip open
 const CLOCK_RETRY_MS = 10000;
 const DNS_TIMEOUT_MS = 8000;
 const DNS_CACHE_MS = 600000;
@@ -86,7 +93,9 @@ const MAX_SEGMENT = 1048576;        // the receiver's cap
 const MAX_ANSWER = 65536;           // kept of an answer (its JSON); the rest is read and dropped
 const MAX_DRAIN = 1048576;          // an answer longer than this: the request is cut
 const LOG_EVERY_MS = 600000;        // one log line per kind of trouble in 10 minutes
-const LOG_UP_MS = 6 * 3600000;
+const LOG_UP_MS = 600000;           // the logs after a trip, at most this often
+const LOG_RETRY_MS = [10000, 60000, 300000];     // a log part that failed: again after this, then not until the next trip
+const LOG_HOLD_MS = 500, LOG_HOLD_MAX = 20;      // the log waits for a segment still being written
 const LOG_TEXT_MAX = 786432;
 const LOG_GZ_MAX = 307200;
 const SAVE_MAX = 4096;
@@ -370,6 +379,7 @@ class Uploader {
         this._gen = 0;              // bumped by setHost / forget / reconnect / stop: late answers are dropped
         this._page = false;
         this._trip = false;
+        this._hurry = false;        // parked (0.37.0)
         this._lease = null;         // { state: 'online' | 'offline' | 'hotspot' | 'notrouted', ip, dns, own, sig }
         this._leaseAt = -Infinity;
         this._dns = null;           // { ip, until, via }
@@ -395,6 +405,13 @@ class Uploader {
         this._pairWhy = null;
         this._pairNext = 0;
         this._logWant = false;
+        this._logNext = 0;          // not before (after a failed try), how many failed, how long held for a segment
+        this._logTries = 0;
+        this._logHeld = 0;
+        this._logCut = false;       // the log itself was set aside for this trip's send
+        this._mapAsk = false;       // Maps on cluster's log still to ask for, this trip
+        this._mapHeld = null;       // ... the part the helper gave, until the server has it
+        this._mapLog = null;        // setMapLog
         this._sentLog = 0;
         this._sentLogAt = -Infinity;
         this._done = new Set();     // names just sent or refused: never sent again should the store still list them
@@ -496,6 +513,19 @@ class Uploader {
 
     onTrip(open) { this.setTrip(open); }
 
+    /** fn() -> Promise<{ gz, done() } | null>: Maps on cluster's log (shared/helper_link.js mapLog), 0.37.0. */
+    setMapLog(fn) { this._mapLog = typeof fn === 'function' ? fn : null; }
+
+    /** Parked after a drive (true) or no longer (false): 0.37.0, see "parked" at the top. Backoffs and blocks stay. */
+    hurry(on) {
+        try {
+            if (this._hurry === !!on) return;
+            this._refill(this.mono());
+            this._hurry = !!on;
+            if (this._hurry) { this._leaseAt = -Infinity; this._poke(); }
+        } catch (e) { this._oops('hurry', e); }
+    }
+
     /** The unit woke from sleep: the sockets and the DNS answer are stale. */
     onWake() {
         try {
@@ -544,7 +574,7 @@ class Uploader {
             const key = same ? old.key : this._newKey();
             if (!key) return Promise.resolve({ ok: false, why: 'none' });
             const cfg = { host: n.host, port: n.port, prefix: n.prefix, key, paired: same ? !!old.paired : false,
-                ip: same ? old.ip : null, logAt: same ? old.logAt : null, logSig: same ? old.logSig : null };
+                ip: same ? old.ip : null, logAt: same ? old.logAt : null };
             this._changeServer(cfg, !same);
             this._say('info', 'rec up: server ' + (same ? 'address changed' : 'set') + (cfg.paired ? ', paired' : ', to be paired'));
             return this._save().then((err) => (err ? { ok: true, saved: false } : { ok: true }));
@@ -561,7 +591,7 @@ class Uploader {
             if (!old) return Promise.resolve({ ok: false, why: 'none' });
             const key = this._newKey();
             if (!key) return Promise.resolve({ ok: false, why: 'none' });
-            const cfg = { host: old.host, port: old.port, prefix: old.prefix, key, paired: false, ip: old.ip, logAt: old.logAt, logSig: old.logSig };
+            const cfg = { host: old.host, port: old.port, prefix: old.prefix, key, paired: false, ip: old.ip, logAt: old.logAt };
             this._changeServer(cfg, false);
             this._say('info', 'rec up: new key for the server, to be paired');
             return this._save().then((err) => (err ? { ok: true, saved: false } : { ok: true }));
@@ -679,7 +709,7 @@ class Uploader {
         if (!(this.now() >= F.CLOCK_FLOOR_MS)) return CLOCK_RETRY_MS;
         const lease = await this._readLease();
         if (gen !== this._gen) return 0;
-        if (lease.state !== 'online') return LEASE_MS;
+        if (lease.state !== 'online') return this._leaseMs();
         if (this._blockNow(this.mono())) {
             if (this._kaDue()) await this._keepAlive(gen);
             if (gen !== this._gen) return 0;
@@ -845,9 +875,11 @@ class Uploader {
 
     /* ---------------- lease ---------------- */
 
+    _leaseMs() { return this._hurry ? HURRY_LEASE_MS : LEASE_MS; }
+
     async _readLease() {
         const t = this.mono();
-        if (this._lease && t - this._leaseAt < LEASE_MS && t >= this._leaseAt) return this._lease;
+        if (this._lease && t - this._leaseAt < this._leaseMs() && t >= this._leaseAt) return this._lease;
         this._leaseAt = t;
         let L = null;
         const own = await readJson(this.fs, this.leasePath);
@@ -1302,9 +1334,12 @@ class Uploader {
         });
     }
 
+    /** Bytes a minute now: more while parked with no trip open. */
+    _rate() { return this._hurry && !this._tripOpen() ? this.rate * HURRY_RATE : this.rate; }
+
     _refill(t) {
         if (this._tokAt === null || t < this._tokAt) { this._tokAt = t; return; }
-        this._tokens = Math.min(this.burst, this._tokens + (t - this._tokAt) * this.rate / 60000);
+        this._tokens = Math.min(this.burst, this._tokens + (t - this._tokAt) * this._rate() / 60000);
         this._tokAt = t;
     }
 
@@ -1312,7 +1347,7 @@ class Uploader {
     _budgetWait(bytes, t) {
         this._refill(t);
         const need = Math.min(bytes, this.burst);
-        return this._tokens >= need ? 0 : Math.ceil((need - this._tokens) * 60000 / this.rate - 1e-6);
+        return this._tokens >= need ? 0 : Math.ceil((need - this._tokens) * 60000 / this._rate() - 1e-6);
     }
 
     async _sendStep(gen, ip) {
@@ -1320,7 +1355,11 @@ class Uploader {
         if (!list.length) {
             this._batch = false;
             this._budgetAt = 0;
-            if (this._logWant) return this._logStep(gen, ip);
+            if (this._logWant && this.mono() >= this._logNext) {
+                // the trip's last segment is still being written: it goes first (a failing flash holds the log 10 s at most)
+                if (this._logHeld < LOG_HOLD_MAX && this._writing()) { this._logHeld++; return LOG_HOLD_MS; }
+                return this._logStep(gen, ip);
+            }
             if (this._kaDue()) await this._keepAlive(gen);
             return this._active() ? LEASE_MS : null;
         }
@@ -1402,17 +1441,43 @@ class Uploader {
 
     /* ---------------- the app log ---------------- */
 
+    /** After a trip (at most every LOG_UP_MS): the app's log goes, then Maps on cluster's. */
     _wantLog() {
         const cfg = this._cfg;
         if (!cfg || !cfg.paired) return;
         const t = this.now();
         if (typeof cfg.logAt === 'number' && t >= cfg.logAt && t - cfg.logAt < LOG_UP_MS) return;
         this._logWant = true;
+        this._logCut = false;
+        this._logNext = this._logTries = this._logHeld = 0;
+        this._mapAsk = true;
+        this._mapHeld = null;
     }
 
-    _readLog() {
-        const one = (file) => fsCall(this.fs, 'readFile', [file]).then((r) => (r.err || !Buffer.isBuffer(r.val) ? '' : r.val.slice(-LOG_TEXT_MAX).toString('utf8')));
-        return Promise.all([one(this.logPath + '.1'), one(this.logPath)]).then((a) => (a[0] + a[1]).slice(-LOG_TEXT_MAX));
+    /**
+     * The next part of the app's log to send, oldest first, as { file, text }, or null: none left. A part is a file set
+     * aside as <log>.send: one a send left there, else the kit's rotated <log>.1, else the log itself (once a trip: the
+     * kit then starts a new one). It is deleted when the server has it, so nothing is sent twice and the car keeps only
+     * what is not on the server.
+     */
+    async _logPart() {
+        const send = this.logPath + '.send';
+        for (let i = 0; i < 4; i++) {
+            const r = await fsCall(this.fs, 'readFile', [send]);
+            if (!r.err && Buffer.isBuffer(r.val)) {
+                if (r.val.length) return { file: send, text: r.val.slice(-LOG_TEXT_MAX).toString('utf8') };
+                await fsCall(this.fs, 'unlink', [send]);
+                continue;
+            }
+            if (r.err && r.err.code !== 'ENOENT') { this._oops('app log', r.err); return null; }
+            const old = await fsCall(this.fs, 'rename', [this.logPath + '.1', send]);
+            if (!old.err) continue;
+            if (this._logCut) return null;
+            this._logCut = true;
+            const cur = await fsCall(this.fs, 'rename', [this.logPath, send]);
+            if (cur.err) return null;
+        }
+        return null;
     }
 
     _gzip(buf) {
@@ -1425,38 +1490,76 @@ class Uploader {
         });
     }
 
+    /** One part of a log: the app's while any is left, then Maps on cluster's (once a trip). */
     async _logStep(gen, ip) {
-        this._logWant = false;
         const cfg = this._cfg;
-        const t = this.now();
-        if (typeof cfg.logAt === 'number' && t >= cfg.logAt && t - cfg.logAt < LOG_UP_MS) return 0;
-        const text = await this._readLog();
-        if (gen !== this._gen || !text) return 0;
-        const sig = sha256hex(text).slice(0, 16);
-        if (sig === cfg.logSig) return 0;
-        // the key is never logged; should it ever be, it still does not leave the car
-        const clean = cfg.key ? text.split(cfg.key).join('[key]') : text;
-        const gz = await this._gzip(Buffer.from(clean, 'utf8'));
+        const part = await this._logPart();
         if (gen !== this._gen) return 0;
-        if (!gz || gz.length > LOG_GZ_MAX) { this._oops('app log', codeErr(gz ? 'EFBIG' : 'EGZIP')); return 0; }
+        if (part) {
+            // the key is never logged; should it ever be, it still does not leave the car
+            const clean = cfg.key ? part.text.split(cfg.key).join('[key]') : part.text;
+            const gz = await this._gzip(Buffer.from(clean, 'utf8'));
+            if (gen !== this._gen) return 0;
+            // a part that will not go (a flash turned read-only) would be sent again at once, for ever: the next trip then
+            const drop = () => fsCall(this.fs, 'unlink', [part.file]).then((r) => {
+                if (r.err && r.err.code !== 'ENOENT') { this._oops('app log', r.err); this._logWant = false; }
+            });
+            if (!gz || gz.length > LOG_GZ_MAX) { this._oops('app log', codeErr(gz ? 'EFBIG' : 'EGZIP')); await drop(); return 0; }
+            const name = path.basename(this.logPath).replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 64) || 'app.log';
+            return this._logPost(gen, ip, name, gz, drop);
+        }
+        if (this._mapAsk && this._mapLog) {
+            this._mapAsk = false;
+            let m = null;
+            try { m = await this._mapLog(); } catch (e) { this._oops('map log', e); m = null; }
+            if (gen !== this._gen) return 0;
+            this._mapHeld = m && Buffer.isBuffer(m.gz) && m.gz.length ? m : null;
+        }
+        if (this._mapHeld) {
+            const m = this._mapHeld;
+            return this._logPost(gen, ip, 'maps.log', m.gz, () => { this._mapHeld = null; return m.done(); });
+        }
+        this._logWant = false;
+        return 0;
+    }
+
+    /** A segment is being written now (rec_store.js stats().pending). */
+    _writing() { try { return this.store.stats().pending > 0; } catch (e) { return false; } }
+
+    /** Sends one part. kept(): called when the server has it, or refused it for good (it would never take it). */
+    async _logPost(gen, ip, name, gz, kept) {
         const wait = this._budgetWait(gz.length, this.mono());
-        if (wait > 0) { this._logWant = true; return Math.min(wait, LEASE_MS); }
-        this._tokens -= gz.length;
+        if (wait > 0) return Math.min(wait, this._leaseMs());
         const car = this._car();
-        if (!car) return 0;
-        const name = path.basename(this.logPath).replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 64) || 'app.log';
+        if (!car) { this._logWant = false; return 0; }
+        this._tokens -= gz.length;
         const headers = this._auth({
             'Content-Type': 'application/gzip', 'Content-Length': String(gz.length), 'X-Car-Id': car,
             'X-Sha256': sha256hex(gz), 'X-Log-Name': name, 'User-Agent': this._ua()
         });
         const r = await this._send({ method: 'POST', path: '/api/v1/logs', headers, body: gz, ip }, gen);
         if (gen !== this._gen) return 0;
-        if (r.status >= 200 && r.status < 300) {
-            cfg.logAt = t;
-            cfg.logSig = sig;
+        const k = classify(r.status, r.json, r.err);
+        if (k === 'ok' || k === 'never') {
+            try { await kept(); } catch (e) { this._oops('app log', e); }
+            if (gen !== this._gen) return 0;
+            if (k === 'never') { this._oops('app log', codeErr('HTTP_' + r.status)); return 0; }
+            this._logTries = 0;
+            this._cfg.logAt = this.now();
             this._save();
-            this._say('info', 'rec up: app log sent (' + Math.round(gz.length / 1024) + ' KB)');
-        } else if (r.status) this._oops('app log', codeErr('HTTP_' + r.status));
+            this._say('info', 'rec up: ' + (name === 'maps.log' ? 'the map\'s log' : 'app log') + ' sent (' + Math.round(gz.length / 1024) + ' KB)');
+            return 0;
+        }
+        // no answer, 429, 5xx: the part waits, tried again a few times on a clock of its own (it never holds up the
+        // segments); anything else, or once those tries are over: after the next trip
+        const ra = retryAfterMs(r.retryAfter, this.now()) || 0;
+        if ((k === 'net' || k === 'backoff') && this._logTries < LOG_RETRY_MS.length && ra <= LOG_RETRY_MS[LOG_RETRY_MS.length - 1]) {
+            this._logNext = this.mono() + Math.max(LOG_RETRY_MS[this._logTries++], ra);
+            return 0;
+        }
+        this._oops('app log', r.status ? codeErr('HTTP_' + r.status) : r.err);
+        this._mapHeld = null;
+        this._logWant = false;
         return 0;
     }
 
@@ -1500,8 +1603,7 @@ class Uploader {
                 return;
             }
             this._cfg = { host: n.host, port: n.port, prefix: n.prefix, key: v.key, paired: v.paired === true,
-                ip: isIPv4(v.ip) ? v.ip : null, logAt: typeof v.logAt === 'number' && isFinite(v.logAt) ? v.logAt : null,
-                logSig: typeof v.logSig === 'string' && /^[0-9a-f]{16}$/.test(v.logSig) ? v.logSig : null };
+                ip: isIPv4(v.ip) ? v.ip : null, logAt: typeof v.logAt === 'number' && isFinite(v.logAt) ? v.logAt : null };
             this._say('info', 'rec up: server set, ' + (this._cfg.paired ? 'paired' : 'not paired yet'));
         });
     }
@@ -1511,7 +1613,7 @@ class Uploader {
         const cfg = this._cfg;
         if (!cfg) return Promise.resolve(null);
         const text = JSON.stringify({ v: 1, host: cfg.host, port: cfg.port, prefix: cfg.prefix, key: cfg.key, paired: !!cfg.paired,
-            ip: cfg.ip || null, logAt: cfg.logAt || null, logSig: cfg.logSig || null });
+            ip: cfg.ip || null, logAt: cfg.logAt || null });
         if (text.length > SAVE_MAX) return Promise.resolve(codeErr('EFBIG'));
         const run = () => fsCall(this.fs, 'mkdir', [this.dir, 0o700])
             .then(() => RecStore.writeFileAtomic(this.file, text, { fs: this.fs, mode: 0o600 }))
@@ -1576,7 +1678,7 @@ Uploader.leaseOf = leaseOf;
 Uploader.hotspotOf = hotspotOf;
 Uploader.STATES = STATES;
 Uploader.LIMITS = {
-    LEASE_MS, CLOCK_RETRY_MS, DNS_TIMEOUT_MS, DNS_CACHE_MS, CONNECT_MS, DEADLINE_MS, BACKOFF_MIN_MS, BACKOFF_MAX_MS,
+    LEASE_MS, HURRY_LEASE_MS, HURRY_RATE, CLOCK_RETRY_MS, DNS_TIMEOUT_MS, DNS_CACHE_MS, CONNECT_MS, DEADLINE_MS, BACKOFF_MIN_MS, BACKOFF_MAX_MS,
     RETRY_AFTER_MAX_MS, LATER_MS, LATER_MAX_MS, FULL_MS, TLS_RETRY_MS, KEEP_MS, PAIR_PAGE_MS, PAIR_IDLE_MS, RATE, BURST,
     MAX_SEGMENT, LOG_UP_MS, PUBLIC_DNS
 };

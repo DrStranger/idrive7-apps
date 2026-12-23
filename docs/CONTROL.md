@@ -346,7 +346,10 @@ service, and it stays up while a client is connected, while a save runs, and for
   `map: logs saved (N KB)` and never the address or its token. The connection is ours from the press until «Карта ›
   Ещё» is left; then it is closed (the service keeps the page 15 min after the save, and the address shows that long).
   No connection at all without a press, and no answer in 5 s (or no socket: an older Maps on cluster) is said so.
-- The archives are the service's own (scrubbed there); Cat Clusters never reads, copies or uploads them.
+- The archives are the service's own (scrubbed there); Cat Clusters never reads, copies or uploads them. Since 0.37 its
+  root helper reads two of the tool's own files, read only: the render's log (`log/waze-on-cluster.log`, `.1`) and the
+  kept journal parts (`journal/journal-*.log`), scrubs them and hands them to the app for the owner's server
+  (`tools/carplay-mirror/README.md`). Nothing is sent to Maps on cluster for it, and none of its files is changed.
 
 ## 6c. The update of Maps on cluster through the Store (Cat Clusters 0.36)
 
