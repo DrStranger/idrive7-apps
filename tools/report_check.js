@@ -48,6 +48,13 @@
  *      an empty or missing column: none, at most 32 codes; the Russian names, unknown codes as they came; the shares
  *      (whole, summing to 100, «<1%»); the trip page's line, the runs' «Режим / КПП» and /records in Russian, the
  *      trip's JSON (/ui/api/trip: report.modes, the runs' mode); an older report or none: no line; markup escaped.
+ *  15. (receiver 0.35.0) The car's history (health.json, lib/car_health.js): the pressure at 20 °C (the mean over the rows
+ *      at speed, impossible readings refused), the odometer and the level at both ends (another boot too); a tyre
+ *      against its own habit (a slow puncture said once a step, a pumped tyre starts again, a drop never does, all of
+ *      them at once, two at once), tyre_slow by the habit; refuels and tanks; the words; the reports, messages, trip
+ *      page, /car and /ui/api/car; the update from calculation 3: the same facts again, not one message, the records as
+ *      they were, a trip right after the update without a false refuel, old reports without the fields; a deleted trip,
+ *      a trip that comes in between, two cars, 1000 trips.
  * Node 20 or later (the server runs Node 24).
  */
 const fs = require('fs');
@@ -96,6 +103,7 @@ const C = require(path.join(ROOT, 'server', 'lib', 'report_calc.js'));
 const T = require(path.join(ROOT, 'server', 'lib', 'trips.js'));
 const CarRuns = require(path.join(ROOT, 'shared', 'runs.js'));
 const X = require(path.join(ROOT, 'server', 'lib', 'report_text.js'));
+const Health = require(path.join(ROOT, 'server', 'lib', 'car_health.js'));
 const W = require(path.join(ROOT, 'server', 'lib', 'report_web.js'));
 const P = require(path.join(ROOT, 'server', 'lib', 'report_pages.js'));
 const IO = require(path.join(ROOT, 'server', 'lib', 'report_io.js'));
@@ -431,7 +439,7 @@ async function checkReports() {
     ok(repA.dist_km === Math.round(vA.dist_m / 10) / 100 && repA.max_kmh === vA.max.speed_kmh && repA.duration_ms === vA.duration_ms && repA.drive_ms === vA.moving_ms &&
         repA.start === vA.start && repA.end === vA.end && repA.temps.oil_max === 95 && repA.temps.gearbox_max === 80 && repA.tz_min === 60,
     '2 the report\'s numbers are the trip\'s (distance, max speed, duration, driving time, start, end, temperatures, tz)', JSON.stringify([repA.dist_km, vA.dist_m, repA.max_kmh, vA.max.speed_kmh]));
-    ok(JSON.stringify(repA.basis) === JSON.stringify({ segs: 4, last_seq: 3, final: true, missing_n: 0, calc: W.CALC }) && W.CALC === 3 && repA.state_end.odo_km === 12345 && repA.state_end.range_km === 420 &&
+    ok(JSON.stringify(repA.basis) === JSON.stringify({ segs: 4, last_seq: 3, final: true, missing_n: 0, calc: W.CALC }) && W.CALC === 4 && repA.state_end.odo_km === 12345 && repA.state_end.range_km === 420 &&
         repA.state_end.fuel_l === 38, '2 its basis and the state at the end (odometer, range, fuel)', JSON.stringify([repA.basis, repA.state_end]));
     const zA = runOf(repA, '0-100');
     ok(zA.length === 1 && Math.abs(zA[0].t_s - EXP_0100) <= 0.05 && repA.best['0-100'] && repA.records.indexOf('0-100') >= 0,
@@ -525,11 +533,13 @@ async function checkTyres() {
     const h = (list) => list.map((d, i) => ({ trip: 't' + i, sort: i, delta: C.relative(d) }));
     const P = (fl, fr, rl, rr) => ({ fl, fr, rl, rr });
     const slow = (list) => C.slowWheels(h(list), list.length - 1).join(',');
-    ok(slow([P(2.5, 2.5, 2.3, 2.5), P(2.5, 2.5, 2.3, 2.5), P(2.5, 2.5, 2.28, 2.5)]) === 'rl', '4 ЗЛ 0.2 bar under ЗП in three trips in a row: tyre_slow rl');
-    ok(slow([P(2.5, 2.5, 2.5, 2.5), P(2.5, 2.5, 2.3, 2.5), P(2.5, 2.5, 2.3, 2.5)]) === '', '4 ... in two only: nothing');
-    ok(slow([P(2.5, 2.5, 2.3, 2.5), P(2.5, 2.5, 2.3, 2.5), P(2.5, 2.5, 2.5, 2.5)]) === '', '4 ... recovered in the third: nothing');
-    ok(slow([P(2.5, 2.5, 2.3, 2.5), P(2.5, 2.5, 2.3, 2.5), P(2.5, 2.5, 2.5, 2.3)]) === '', '4 ... another wheel low in the third: nothing');
-    ok(slow([P(2.5, 2.5, 2.3, 2.5), P(2.5, 2.5, 2.25, 2.5), P(2.5, 2.5, 2.33, 2.5)]) === '', '4 ... the last better than two trips ago: nothing');
+    // a car without a habit yet (under 8 earlier trips): 0.25 bar under the partner (section 15 has the habit)
+    ok(slow([P(2.5, 2.5, 2.25, 2.5), P(2.5, 2.5, 2.25, 2.5), P(2.5, 2.5, 2.23, 2.5)]) === 'rl', '4 ЗЛ 0.25 bar under ЗП in three trips in a row: tyre_slow rl');
+    ok(slow([P(2.5, 2.5, 2.3, 2.5), P(2.5, 2.5, 2.3, 2.5), P(2.5, 2.5, 2.28, 2.5)]) === '', '4 ... 0.2 bar (0.1 as the car is set, read by the step): nothing');
+    ok(slow([P(2.5, 2.5, 2.5, 2.5), P(2.5, 2.5, 2.2, 2.5), P(2.5, 2.5, 2.2, 2.5)]) === '', '4 ... in two only: nothing');
+    ok(slow([P(2.5, 2.5, 2.2, 2.5), P(2.5, 2.5, 2.2, 2.5), P(2.5, 2.5, 2.5, 2.5)]) === '', '4 ... recovered in the third: nothing');
+    ok(slow([P(2.5, 2.5, 2.2, 2.5), P(2.5, 2.5, 2.2, 2.5), P(2.5, 2.5, 2.5, 2.2)]) === '', '4 ... another wheel low in the third: nothing');
+    ok(slow([P(2.5, 2.5, 2.2, 2.5), P(2.5, 2.5, 2.15, 2.5), P(2.5, 2.5, 2.23, 2.5)]) === '', '4 ... the last better than two trips ago: nothing');
     ok(slow([P(2.5, 2.5, 2.7, 2.7), P(2.5, 2.5, 2.7, 2.7), P(2.5, 2.5, 2.7, 2.7)]) === '', '4 front 2.5 and rear 2.7 (the door sticker) three trips: nothing (srv review D-4)');
     ok(slow([P(2.4, 2.5, 2.4, 2.5), P(2.4, 2.5, 2.4, 2.5), P(2.4, 2.5, 2.4, 2.5)]) === '', '4 a 0.1 bar left/right difference (one TPMS step): nothing');
     ok(C.dropWheels({ start: P(2.5, 2.5, 2.5, 2.5), end: P(2.8, 2.8, 2.6, 2.6) }).join(',') === '', '4 the front axle warms more than the rear: no tyre_drop (D-4)');
@@ -541,15 +551,15 @@ async function checkTyres() {
     const srv = await startRecv(dir);
     for (let i = 0; i < 3; i++) {
         const trip = '20261216-' + (10 + i) + '00-ty000' + i;
-        await upload(srv, tripSegs(trip, 120, T0 - (3 - i) * HOUR, Object.assign({}, DRIVE, { tyres: () => P(2.5, 2.5, 2.3, 2.5) })));
+        await upload(srv, tripSegs(trip, 120, T0 - (3 - i) * HOUR, Object.assign({}, DRIVE, { tyres: () => P(2.5, 2.5, 2.2, 2.5) })));
         await srv.hook.sweep();
     }
     const rep = readJ(path.join(dir, 'reports', CAR, '20261216-1200-ty0002.json'));
     const rep1 = readJ(path.join(dir, 'reports', CAR, '20261216-1100-ty0001.json'));
-    ok(rep && rep.warnings.some((w) => w.code === 'tyre_slow' && w.wheel === 'rl') && rep1 && !rep1.warnings.length && rep.tyres.med.rl === 2.3 && rep.tyres.delta.rl === -0.2,
+    ok(rep && rep.warnings.some((w) => w.code === 'tyre_slow' && w.wheel === 'rl') && rep1 && !rep1.warnings.length && rep.tyres.med.rl === 2.2 && rep.tyres.delta.rl === -0.3,
         '4 through the receiver: the third trip with ЗЛ low warns, the second does not; medians and differences', JSON.stringify(rep && [rep.warnings, rep.tyres.delta]));
     const hist = readJ(path.join(dir, 'reports', CAR, 'tyres.json'));
-    ok(hist && hist.trips.length === 3 && hist.trips[2].delta.rl === -0.2, '4 tyres.json keeps the history');
+    ok(hist && hist.trips.length === 3 && hist.trips[2].delta.rl === -0.3, '4 tyres.json keeps the history');
     const msg = X.make({ tz: 'Europe/Belgrade', domain: DOMAIN }).message(rep, {});
     ok(msg.indexOf('⚠ ЗЛ ниже, чем ЗП, три поездки подряд — проверьте давление') > 0, '4 the message has the tyre line', msg);
     await srv.close();
@@ -1569,7 +1579,7 @@ async function checkModesPages() {
     ok(rep && rep.runs.length === 2 && rep.runs.every((x) => x.drive_mode === 'SPORT_INDIVIDUAL') && modesOf(calc) === modeList([['SPORT_INDIVIDUAL', 62000], ['COMFORT', 37900]]),
         '14 the trip through the receiver: 0-100 and 80-120 in SPORT_INDIVIDUAL; calc gives the modes', rep && JSON.stringify([rep.runs.map((r) => r.drive_mode), calc.modes]));
     if (!rep) { await srv.close(); return; }
-    ok(JSON.stringify(rep.modes) === modesOf(calc) && rep.basis.calc === 3 && W.CALC === 3, '14 the report keeps report_calc\'s modes (receiver 0.34.0: calculation 3)', JSON.stringify([rep.modes, rep.basis]));
+    ok(JSON.stringify(rep.modes) === modesOf(calc) && rep.basis.calc === W.CALC, '14 the report keeps report_calc\'s modes (since calculation 3, receiver 0.34.0)', JSON.stringify([rep.modes, rep.basis]));
     let r = await get(srv, '/t/' + CAR + '/' + trip);
     const b = r.text.slice(r.text.indexOf('<h2>Отчёт'));
     ok(r.status === 200 && b.indexOf('<p>Режимы езды: Спорт индивидуальный 62%, Комфорт 38%</p>') > 0 && b.indexOf('<td>Спорт индивидуальный / S</td>') > 0 && b.indexOf('SPORT_INDIVIDUAL') < 0,
@@ -1604,7 +1614,7 @@ async function checkModesPages() {
     await srv.hook.sweep();
     const again = readJ(repF);
     r = await get(srv, '/t/' + CAR + '/' + trip);
-    ok(stale && again && again.basis.calc === 3 && JSON.stringify(again.modes) === modesOf(calc) && r.text.indexOf('<p>Режимы езды: Спорт индивидуальный 62%, Комфорт 38%</p>') > 0,
+    ok(stale && again && again.basis.calc === W.CALC && JSON.stringify(again.modes) === modesOf(calc) && r.text.indexOf('<p>Режимы езды: Спорт индивидуальный 62%, Комфорт 38%</p>') > 0,
         '14 a report of receiver 0.33 (calculation 2, no modes): «пересчитается по новым правилам», then computed again with the modes', JSON.stringify(again && [again.basis, again.modes]));
     rep.modes = [{ mode: '<img src=x>', ms: 5000 }];
     rep.runs[0].drive_mode = 'NEW_MODE<b>';
@@ -1662,6 +1672,729 @@ async function checkModesOrder() {
     await srv.close();
 }
 
+/* ======================= 15. the car's history: tyres at 20 °C, fuel per tank (receiver 0.35.0) ======================= */
+
+const DAY = 24 * HOUR;
+/** Rows of health.json, a day apart from T0: each { p (all four, or { fl, ... }), n, f: [fuel0, fuel1], o: [odo0, odo1] }. */
+function healthRows(list) {
+    return list.map((x, i) => {
+        const p = typeof x.p === 'number' ? { fl: x.p, fr: x.p, rl: x.p, rr: x.p } : x.p || {};
+        const f = x.f || [], o = x.o || [];
+        return Health.rowOf('t' + String(i).padStart(4, '0'), T0 + i * DAY, T0 + i * DAY, T0 + i * DAY + HOUR, { p20: p, n: x.n === undefined ? 1200 : x.n, fuel0: f[0], fuel1: f[1], odo0: o[0], odo1: o[1] });
+    });
+}
+/** The trips' tyre warnings: 'index:code[:wheel]' ... */
+const saidTyres = (rows) => {
+    const w = Health.walk(rows);
+    return rows.map((r, i) => ((w.facts.get(r.trip) || { warnings: [] }).warnings.map((x) => i + ':' + x.code + (x.wheel ? ':' + x.wheel : '')))).filter((x) => x.length).map((x) => x.join('+')).join(' ');
+};
+const refuels = (rows) => { const w = Health.walk(rows); return rows.map((r, i) => { const f = w.facts.get(r.trip); return f && f.refuel ? [i, f.refuel.litres, f.refuel.tank] : null; }).filter(Boolean); };
+const rlOf = (list) => list.map((v) => ({ p: { fl: 2.4, fr: 2.4, rl: v, rr: 2.4 } }));
+
+function checkHistoryCalc() {
+    const at20 = (p, t) => Math.round(((p + 1) * 293.15 / (t + 273.15) - 1) * 1000) / 1000;
+    const temps = (o) => { const v = {}; Object.keys(o).forEach((w) => { v['tyre_temp_' + w + '_c'] = typeof o[w] === 'function' ? o[w] : () => o[w]; }); return v; };
+    // 100 s: 10 s at 10 km/h with odd readings, then 90 s at 50: the first half 2.4 bar at 20 °C, the second 2.6 at 40 °C
+    const base = { durS: 100, off: T0 - MONO0, rowMs: 100, speed: (t) => (t < 10 ? 10 : 50), tyreEveryS: 0.1,
+        tyres: (t) => { const p = t < 10 ? 4 : t < 55 ? 2.4 : 2.6; return { fl: p, fr: p + 0.1, rl: t < 10 ? 4 : 2.5, rr: 2.5 }; },
+        vals: Object.assign(temps({ fl: (t) => (t < 10 ? 90 : t < 55 ? 20 : 40), fr: (t) => (t < 55 ? 20 : 40), rl: () => 20 }), { odo_km: (t) => 1000 + Math.floor(t / 50), fuel_l: () => 30 }) };
+    let h = calcRows(sim(base), base).health;
+    ok(h && h.p20.fl === at20(2.5, 30) && h.p20.fr === at20(2.6, 30) && h.p20.rl === 2.5 && h.n === 900, '15 the pressure at 20 °C: the mean over the rows over 20 km/h (900 of 1000), by the mean temperature', JSON.stringify(h));
+    ok(h && h.p20.rr === null && h.odo0 === 1000 && h.odo1 === 1001 && h.fuel0 === 30 && h.fuel1 === 30, '15 ... a wheel without a temperature: null, and it does not count in n; the odometer and the level at both ends', JSON.stringify(h));
+    ok(h && C.TripCalc && at20(2.5, 20) === 2.5 && at20(2.5, 60) < 2.1 && Math.abs(Health.at20(2.5, 0) - 2.7563) < 0.001, '15 ... 20 °C stays as it is, a hot tyre reads less, a cold one more');
+    // impossible readings: not in the mean, not in n
+    let o = Object.assign({}, base, { speed: () => 50, tyres: (t) => ({ fl: t < 30 ? 0.3 : 2.5, fr: 2.5, rl: 2.5, rr: 2.5 }), vals: temps({ fl: 20, fr: (t) => (t < 20 ? 125 : 20), rl: (t) => (t < 10 ? -45 : 20), rr: 20 }) });
+    h = calcRows(sim(o), o).health;
+    ok(h && ['fl', 'fr', 'rl', 'rr'].every((w) => h.p20[w] === 2.5) && h.n === 700, '15 0.3 bar, 125 °C and -45 °C are no readings: 2.5 all the same, n the smallest wheel\'s (700)', JSON.stringify(h));
+    ok(h && h.odo0 === null && h.odo1 === null && h.fuel0 === null && h.fuel1 === null, '15 no odometer and no level in the rows: null');
+    o = Object.assign({}, DRIVE, { durS: 60, off: T0 - MONO0 });
+    h = calcRows(sim(o), o).health;
+    ok(h && Object.keys(h.p20).length === 4 && ['fl', 'fr', 'rl', 'rr'].every((w) => h.p20[w] === null) && h.n === 0, '15 no tyre column: all four null, n 0', JSON.stringify(h));
+    // the level: the median of the first and the last 120 s, sloshing by a litre
+    const level = (t) => (t < 60 ? undefined : Math.round(40 - (t - 60) / 60) + (Math.floor(t) % 7 === 0 ? 2 : 0));
+    o = { durS: 660, off: T0 - MONO0, rowMs: 200, segS: 60, speed: () => 50, vals: { fuel_l: level, odo_km: (t) => (t < 5 ? 0 : 2000 + Math.floor(t / 60)) } };
+    h = calcRows(sim(o), o).health;
+    ok(h && h.fuel0 === 39 && h.fuel1 === 31 && h.odo0 === 2000 && h.odo1 === 2010, '15 the level: the median of the first 120 s that have one (39) and of the last (31), not the splashes; an odometer of 0 is none', JSON.stringify(h));
+    // another boot in the middle: its clock starts again, the last 120 s are still the last
+    const r1 = sim({ durS: 300, off: T0 - MONO0, rowMs: 200, speed: () => 50, vals: { fuel_l: () => 40, odo_km: () => 100 } }), r2 = sim({ durS: 300, mono0: 60000, off: T0, rowMs: 200, speed: () => 50, vals: { fuel_l: () => 20, odo_km: () => 110 } });
+    h = calcSegs(segsOf(r1, { trip: '20261216-1830-hb0001', off: T0 - MONO0, rowMs: 200, final: false }).concat(segsOf(r2, { trip: '20261216-1830-hb0001', off: T0, rowMs: 200, seq0: 5, boot: '3f1c2b9a-0000-4000-8000-0000000000b2' }))).health;
+    ok(h && h.fuel0 === 40 && h.fuel1 === 20 && h.odo0 === 100 && h.odo1 === 110, '15 another boot (its mono from the start again): the first and the last 120 s by the trip\'s own time', JSON.stringify(h));
+    const r3 = sim({ durS: 50, off: T0 - MONO0, rowMs: 200, speed: () => 50, vals: { fuel_l: () => 40 } }), r4 = sim({ durS: 100, mono0: MONO0 + 40 * HOUR, off: T0, rowMs: 200, speed: () => 50, vals: { fuel_l: () => 20 } });
+    h = calcSegs(segsOf(r3, { trip: '20261216-1830-hb0002', off: T0 - MONO0, rowMs: 200, final: false }).concat(segsOf(r4, { trip: '20261216-1830-hb0002', off: T0, rowMs: 200, seq0: 1, boot: '3f1c2b9a-0000-4000-8000-0000000000b2' }))).health;
+    ok(h && h.fuel0 === 20 && h.fuel1 === 20, '15 ... a boot whose mono is far ahead is no pause either: the first 120 s are 50 s of 40 l and 70 s of 20 l (20)', JSON.stringify(h));
+}
+
+/** What a car hears of its sensors and its tank in long trips. */
+function checkHistoryLong() {
+    // the rear left's sensor wakes for the last 50 s of 4 minutes: it does not take the trip from the other three
+    const wheels = (o) => { const v = {}; ['fl', 'fr', 'rl', 'rr'].forEach((w) => { v['tyre_temp_' + w + '_c'] = (t) => (w === 'rl' && t < o ? undefined : 20); }); return v; };
+    let o = { durS: 240, off: T0 - MONO0, rowMs: 100, speed: () => 50, tyreEveryS: 0.1, tyres: (t) => ({ fl: 2.4, fr: 2.3, rl: t < 190 ? undefined : 2.5, rr: 2.4 }), vals: wheels(190) };
+    let h = calcRows(sim(o), o).health;
+    ok(h && h.p20.rl === null && h.p20.fr === 2.3 && h.n === 2400, '15 a sensor heard for under a minute at speed: that wheel is unknown, the trip counts for the others', JSON.stringify(h));
+    o = Object.assign({}, o, { durS: 50, tyres: () => ({ fl: 2.4, fr: 2.3, rl: 2.5, rr: 2.4 }), vals: wheels(20) });
+    h = calcRows(sim(o), o).health;
+    ok(h && h.p20.rl === 2.5 && h.n === 300, '15 ... a trip short for all of them: as it is, n the smallest', JSON.stringify(h));
+    // 400 km without switching off: 45 l down to 12, filled to 45 at 250 km, down to 25 (13.2 l/100 km)
+    const level = (t) => Math.round(t < 6000 ? 45 - 33 * t / 6000 : 45 - 20 * (t - 6000) / 3000);
+    o = { durS: 9000, off: T0 - MONO0, rowMs: 1000, segS: 600, speed: () => 50, vals: { fuel_l: (t) => level(t) + (Math.floor(t) % 11 === 0 ? 1 : 0), odo_km: (t) => (t < 6000 ? 1000 + Math.floor(t / 24) : 1250 + Math.floor((t - 6000) / 20)) } };
+    h = calcRows(sim(o), o).health;
+    ok(h && h.fuel0 === 45 && h.fuel1 === 25 && h.ups && h.ups.length === 1 && Math.abs(h.ups[0].from - 12) <= 1 && Math.abs(h.ups[0].to - 45) <= 1 && Math.abs(h.ups[0].odo - 1250) <= 6 && Math.abs(h.ups[0].at - 6000000) <= 125000,
+        '15 a refuel in the middle of a trip that burns most of it: seen, with its levels, odometer and time', JSON.stringify(h));
+    const day = (i, x) => Health.rowOf('t' + i, T0 + i * DAY, T0 + i * DAY, T0 + i * DAY + 9000000, x);
+    const rows = [day(0, { fuel0: 45, fuel1: 45, odo0: 990, odo1: 1000 }), day(1, h), day(2, { fuel0: 25, fuel1: 23, odo0: 1400, odo1: 1420 }), day(3, { fuel0: 48, fuel1: 48, odo0: 1420, odo1: 1421 })];
+    const r = refuels(rows);
+    ok(r.length === 2 && r[0][0] === 1 && Math.abs(r[0][1] - 33) <= 1 && Math.abs(r[0][2].l100 - 13.2) < 0.7 && r[1][0] === 3 && Math.abs(r[1][2].l100 - 13.2) < 1 && Math.abs(r[1][2].km - 170) <= 6,
+        '15 ... it is that trip\'s refuel, and both tanks come to 13 l/100 km (unseen, the second read 6)', JSON.stringify(r));
+    ok(Health.walk(JSON.parse(JSON.stringify(rows))).tanks.length === 2, '15 ... the same from the file');
+    o = Object.assign({}, o, { vals: { fuel_l: (t) => 30 + (Math.floor(t / 300) % 2 ? 4 : 0) - Math.floor(t / 1500), odo_km: () => 1000 } });
+    h = calcRows(sim(o), o).health;
+    ok(h && !('ups' in h), '15 ... a level that sways by 4 l is none', JSON.stringify(h));
+    // a gauge that climbs for six minutes at the pump: one refuel
+    o = Object.assign({}, o, { durS: 1500, vals: { fuel_l: (t) => (t < 600 ? 10 : Math.min(50, 10 + Math.round((t - 600) / 9))), odo_km: () => 1000 } });
+    h = calcRows(sim(o), o).health;
+    ok(h && h.ups && h.ups.length === 1 && h.ups[0].from === 10 && h.ups[0].to === 50, '15 ... a gauge that climbs for minutes: one refuel', JSON.stringify(h && h.ups));
+}
+
+function checkHistoryTyres() {
+    const walk = (rows, w) => Health.walk(rows).wheels[w || 'rl'];
+    // a slow puncture: 2.40, then a little less every trip
+    let rows = healthRows(rlOf([2.4, 2.41, 2.39, 2.4, 2.4, 2.4, 2.3, 2.25, 2.24, 2.2, 2.14, 2.13]));
+    ok(saidTyres(rows) === '8:tyre_loss:rl 11:tyre_loss:rl', '15 a slow puncture: said once at 0.15 bar and once more at 0.25, silent between', saidTyres(rows));
+    let f = Health.walk(rows).facts.get('t0008').warnings[0];
+    ok(f && f.loss === 0.15 && f.days === 3 && !f.more, '15 ... the loss against the first five trips\' median, the days since it was last near it', JSON.stringify(f));
+    f = Health.walk(rows).facts.get('t0011').warnings[0];
+    ok(f && f.loss === 0.26 && f.days === 6 && walk(rows).level === 2, '15 ... the second time: 0.26 bar in 6 days, level 2', JSON.stringify(f));
+    ok(saidTyres(rows.slice(0, 9)) === '8:tyre_loss:rl' && saidTyres(rows.slice(0, 8)) === '', '15 ... what a trip says does not depend on the later ones');
+    // its own setting: the rear left 0.1 (read as 0.2 on some trips by the old rule) under the rear right, for ever
+    rows = healthRows(Array.from({ length: 40 }, (x, i) => ({ p: { fl: 2.4, fr: 2.42, rl: 2.3 + (i % 3 - 1) * 0.024, rr: 2.45 - (i % 2) * 0.024 } })));
+    ok(saidTyres(rows) === '' && walk(rows).level === 0, '15 a wheel always 0.1-0.17 under its partner: its own habit, never a word', saidTyres(rows));
+    // recovered without being pumped: the level stays, nothing said twice
+    rows = healthRows(rlOf([2.4, 2.4, 2.4, 2.4, 2.4, 2.24, 2.24, 2.3, 2.3, 2.3, 2.24, 2.24, 2.24]));
+    ok(saidTyres(rows) === '6:tyre_loss:rl' && walk(rows).level === 1, '15 up and down around 0.15: said once', saidTyres(rows));
+    rows = healthRows(rlOf([2.4, 2.4, 2.4, 2.4, 2.4, 2.24, 2.24, 2.33, 2.33, 2.33]));
+    ok(walk(rows).level === 1 && Math.abs(walk(rows).loss - 0.07) < 1e-6, '15 ... nearly back without a pump: the level never goes down', JSON.stringify([walk(rows).level, walk(rows).loss]));
+    // pumped: both of the last two 0.12 over the three before; one trip alone is not enough; a drop is no new start
+    rows = healthRows(rlOf([2.4, 2.4, 2.4, 2.4, 2.4, 2.24, 2.24, 2.24, 2.5, 2.5, 2.5, 2.5, 2.5, 2.34, 2.34]));
+    let w = walk(rows);
+    ok(saidTyres(rows) === '6:tyre_loss:rl 14:tyre_loss:rl' && w.period.length === 7 && w.base === 2.5 && w.level === 1, '15 pumped to 2.5: a new habit from the first of the two, then a new loss is said again', saidTyres(rows) + ' ' + JSON.stringify([w.period.length, w.base, w.level]));
+    w = walk(rows.slice(0, 10));
+    ok(w.period.length === 2 && w.base === null && w.level === 0 && w.now === 2.5, '15 ... two trips after the pump: not judged yet, the new pressure shown', JSON.stringify([w.period.length, w.base, w.level, w.now]));
+    w = walk(healthRows(rlOf([2.4, 2.4, 2.4, 2.4, 2.4, 2.53, 2.4, 2.4])));
+    ok(w.period.length === 8 && w.base === 2.4, '15 ... one odd trip alone starts nothing', w.period.length);
+    w = walk(healthRows(rlOf([2.4, 2.4, 2.4, 2.4, 2.4, 2.51, 2.51, 2.51])));
+    ok(w.period.length === 8, '15 ... 0.11 over: not pumped', w.period.length);
+    // all of them: the weather and time
+    rows = healthRows([2.4, 2.4, 2.4, 2.4, 2.4, 2.3, 2.25, 2.25, 2.25].map((p, i) => ({ p: { fl: p, fr: p, rl: p + (i === 7 ? 0.02 : 0), rr: 2.4 } })));
+    f = Health.walk(rows).facts.get('t0007');
+    ok(saidTyres(rows) === '7:tyres_all' && f && Math.abs(f.warnings[0].loss - 0.143) < 0.002 && f.warnings[0].days === 3, '15 three wheels lower: one «шины ниже» (the mean loss), not said again a trip later for the one a little behind', saidTyres(rows) + ' ' + JSON.stringify(f));
+    // two wheels: each its own, and no word that the others hold
+    rows = healthRows([2.4, 2.4, 2.4, 2.4, 2.4, 2.24, 2.24].map((p) => ({ p: { fl: p, fr: 2.4, rl: p, rr: 2.4 } })));
+    f = Health.walk(rows).facts.get('t0006');
+    ok(saidTyres(rows) === '6:tyre_loss:fl+6:tyre_loss:rl' && f.warnings.every((x) => x.more === true), '15 two wheels: one line each, without «другие держат»', saidTyres(rows) + JSON.stringify(f));
+    // what counts as a trip
+    rows = healthRows([{ p: 2.4 }, { p: 2.4 }, { p: 2.4 }].concat(Array.from({ length: 5 }, () => ({ p: 2.0, n: 599 }))));
+    ok(saidTyres(rows) === '' && walk(rows).period.length === 3, '15 a trip with 599 rows at speed does not count', saidTyres(rows));
+    rows = healthRows([{ p: 2.4 }, { p: 2.4 }, { p: 2.0 }, { p: 2.0 }]);
+    ok(saidTyres(rows.slice(0, 2)) === '' && walk(rows.slice(0, 2)).base === null, '15 two trips: nothing is judged');
+    // tyre_slow against the habit (report_calc)
+    const h = (list) => list.map((d, i) => ({ trip: 't' + i, sort: i, delta: { fl: 0, fr: 0, rl: d, rr: -d } }));
+    const slow = (list) => C.slowWheels(h(list), list.length - 1).join(',');
+    const eight = [-0.1, -0.1, -0.2, -0.1, -0.1, -0.2, -0.1, -0.1];
+    ok(slow(eight.concat([-0.2, -0.2, -0.2])) === '' && C.habitOf(h(eight.concat([-0.2, -0.2, -0.2])), 10, 'rl') === -0.1, '15 tyre_slow by the habit (-0.1 over 8 trips): 0.2 under the partner three times is no warning', slow(eight.concat([-0.2, -0.2, -0.2])));
+    ok(slow(eight.concat([-0.25, -0.26, -0.27])) === 'rl', '15 ... 0.25 is (0.15 under the habit)');
+    ok(slow(eight.slice(1).concat([-0.24, -0.24, -0.24])) === '' && slow(eight.slice(1).concat([-0.25, -0.25, -0.25])) === 'rl', '15 ... with 7 earlier trips: 0.25 under the partner, as for a new car');
+    const old = eight.map(() => 0.2).concat([0.02, 0.02, 0.02]);
+    ok(slow(old) === '' && slow(old.map((x) => x - 0.2)) === 'rl', '15 ... a wheel usually 0.2 over its partner, now level with it: it is not the low one', slow(old));
+    // the other wheel of the axle leaked for weeks and was filled back: this one's habit is "0.3 over it" by then
+    const back = [0, 0, 0, 0.1, 0.1, 0.2, 0.2, 0.2, 0.3, 0.3, 0.3, 0, 0, 0];
+    ok(slow(back) === '' && slow(back.map((x) => x - 0.1)) === '' && C.habitOf(h(back), back.length - 1, 'rl') === 0.2, '15 ... the partner leaked and was pumped back: no word about the good wheel', slow(back));
+}
+
+/** Rows a day apart from lists of [fl, fr, rl, rr] (null: no reading). */
+const four = (list) => healthRows(list.map((x) => ({ p: { fl: x[0], fr: x[1], rl: x[2], rr: x[3] } })));
+const rept = (n, x) => Array.from({ length: n }, () => x);
+const line = (n, f) => Array.from({ length: n }, (x, i) => f(i));
+
+function checkHistoryPuncture() {
+    const words = (rows, i) => { const f = Health.walk(rows).facts.get(rows[i].trip); return f ? f.warnings.map((x) => X.warnText(x)) : []; };
+    // two months without a pump, three wheels 0.11 down, and one of the four goes flat
+    let rows = four(rept(5, [2.4, 2.4, 2.4, 2.4]).concat(rept(4, [2.29, 2.29, 2.29, 2.29]), line(24, (i) => [2.29, 2.29, Math.round((2.257 - 0.033 * i) * 1000) / 1000, 2.29])));
+    let said = saidTyres(rows).split(' ');
+    ok(said.join(' ') === '11:tyres_all 14:tyre_loss:rl 18:tyre_loss:rl 22:tyre_loss:rl 26:tyre_loss:rl 30:tyre_loss:rl', '15 three wheels 0.11 down and one going flat: that one by its name from 0.25 on, not «шины ниже»', said.join(' '));
+    let f = Health.walk(rows).facts.get('t0030').warnings;
+    ok(f.length === 1 && Math.abs(f[0].loss - 0.836) < 0.002 && f[0].more === true && words(rows, 30)[0] === 'ЗЛ потеряла ≈0,85 бара за 17 дней — похоже на медленный прокол', '15 ... with its own loss (0.84, not the mean of four), and no word that the others hold', JSON.stringify(f) + words(rows, 30));
+    let v = Health.view(rows, null).tyres;
+    ok(v.verdict.length === 1 && v.verdict[0].code === 'tyre_loss' && v.verdict[0].wheel === 'rl', '15 ... the page\'s verdict too', JSON.stringify(v.verdict));
+    // both at once: the nail and the time to pump
+    rows = four(rept(5, [2.4, 2.4, 2.4, 2.4]).concat(rept(3, [2.24, 2.25, 1.9, 2.24])));
+    f = (Health.walk(rows).facts.get('t0005') || { warnings: [] }).warnings;
+    ok(saidTyres(rows) === '5:tyre_loss:rl+5:tyres_all' && f[0].loss === 0.5 && f[0].days === 1 && Math.abs(f[1].loss - 0.157) < 0.001 && words(rows, 5)[0] === 'ЗЛ потеряла ≈0,5 бара за 1 день — проверьте колесо сейчас',
+        '15 0.5 bar overnight while the rest want air: said on the first trip, in that trip\'s figures for all four, to be looked at now', JSON.stringify([f, words(rows, 5)]));
+    rows = four(rept(5, [2.4, 2.4, 2.4, 2.4]).concat([[2.4, 2.4, 2.13, 2.4], [2.4, 2.4, 2.4, 2.4], [2.4, 2.4, 2.4, 2.4]]));
+    ok(saidTyres(rows) === '', '15 ... one trip 0.27 lower and back: nothing', saidTyres(rows));
+    // the first of four to come to 0.15 is no puncture: the others are close behind
+    rows = four(rept(5, [2.4, 2.4, 2.4, 2.4]).concat(line(60, (i) => [2.4 - 0.0028 * i, 2.4 - 0.0022 * i, 2.4 - 0.0022 * i, 2.4 - 0.0021 * i].map((p) => Math.round(p * 1000) / 1000))));
+    ok(/^\d+:tyres_all$/.test(saidTyres(rows)), '15 slow seepage of all four, one a little faster: one «шины ниже», never a puncture', saidTyres(rows));
+    // how fast: the days since it began to lose, not since the habit
+    rows = four(rept(30, [2.4, 2.4, 2.4, 2.4]).concat([[2.4, 2.4, 2.33, 2.4], [2.4, 2.4, 2.26, 2.4], [2.4, 2.4, 2.2, 2.4], [2.4, 2.4, 2.18, 2.4]]));
+    f = Health.walk(rows).facts;
+    said = rows.map((r) => (f.get(r.trip) || { warnings: [] }).warnings[0]).filter(Boolean)[0];
+    ok(said && said.code === 'tyre_loss' && said.days >= 3 && said.days <= 4, '15 a month steady, then 0.2 bar in three days: «за 3 дня», not «за 29 дней»', JSON.stringify(said));
+    rows = four(rept(5, [2.4, 2.4, 2.4, 2.4]).concat(line(48, (i) => { const n = Math.round((2.4 - 0.0023 * i) * 1000) / 1000, k = Math.max(0, i - 43) * 0.1; return [n, n, Math.round((n - k) * 1000) / 1000, n]; })));
+    f = Health.walk(rows).facts;
+    said = rows.map((r) => (f.get(r.trip) || { warnings: [] }).warnings.filter((x) => x.code === 'tyre_loss')[0]).filter(Boolean)[0];
+    ok(said && said.days >= 2 && said.days <= 3 && said.more, '15 ... a nail after six weeks of seepage: the days since it left the others', JSON.stringify(said));
+    rows = four(rept(10, [2.4, 2.4, 2.4, 2.4]).concat(rept(3, [2.36, 2.36, 2.24, 2.36]), rept(3, [2.36, 2.36, 2.28, 2.36])));
+    v = Health.view(rows, null).tyres.verdict;
+    ok(v.length === 1 && v[0].code === 'tyre_loss' && Math.abs(v[0].loss - 0.12) < 1e-6 && v[0].days === 6, '15 ... half back and no longer far from the others: the page still counts from the last trip near its habit', JSON.stringify(v));
+    // «другие держат» only when all three others are known to
+    rows = four(rept(5, [2.4, 2.4, 2.4, null]).concat(rept(3, [2.4, 2.4, 2.2, null])));
+    ok(words(rows, 6).join() === 'ЗЛ потеряла ≈0,2 бара за 2 дня — похоже на медленный прокол', '15 a wheel without a sensor: no word that the others hold', words(rows, 6).join());
+    rows = four(rept(9, [2.2, 2.4, 2.4, 2.4]).concat([[2.5, 2.4, 2.24, 2.4], [2.5, 2.4, 2.22, 2.4]]));
+    ok(Health.walk(rows).wheels.fl.loss === null && words(rows, 10).join() === 'ЗЛ потеряла ≈0,15 бара за 2 дня — похоже на медленный прокол', '15 ... nor while one was pumped a trip ago and is not judged yet', words(rows, 10).join());
+    // «пора подкачать», filled back by 0.11 (under the 0.12 of a pump), then a nail in the wheel that was 0.11 down
+    rows = four(rept(5, [2.4, 2.4, 2.4, 2.4]).concat(rept(4, [2.29, 2.27, 2.25, 2.26]), rept(6, [2.4, 2.4, 2.4, 2.4]), line(12, (i) => [Math.round((2.367 - 0.033 * i) * 1000) / 1000, 2.4, 2.4, 2.4])));
+    ok(saidTyres(rows) === '6:tyres_all 20:tyre_loss:fl 24:tyre_loss:fl' && Health.walk(rows).wheels.fl.period.length === 18, '15 after «пора подкачать» a fill of 0.11 starts again, and every step of a new leak is said', saidTyres(rows));
+    // a wheel with a level of its own when «шины ниже» was said, then a nail in it
+    rows = four(rept(5, [2.4, 2.4, 2.4, 2.4]).concat(rept(4, [2.29, 2.29, 2.2, 2.29]), line(6, (i) => [2.29, 2.29, Math.round((2.167 - 0.033 * i) * 1000) / 1000, 2.29])));
+    ok(saidTyres(rows) === '6:tyres_all 12:tyre_loss:rl', '15 ... and «шины ниже» does not swallow the next step of one wheel', saidTyres(rows));
+    // all filled after «шины ниже», but the rear left was not heard on the first trip after it: two of its last three say 0.16
+    rows = four(rept(5, [2.4, 2.4, 2.4, 2.4]).concat(rept(3, [2.24, 2.24, 2.26, 2.24]), rept(2, [2.24, 2.24, 2.24, 2.24]), [[2.4, 2.4, null, 2.4], [2.4, 2.4, 2.4, 2.4]]));
+    ok(saidTyres(rows) === '6:tyres_all' && Math.abs(Health.walk(rows).wheels.rl.loss) < 1e-6, '15 a trip that does not show the loss itself says nothing of it', saidTyres(rows));
+    // the owner pumps the one he was told of: the page is clean from the first trip on
+    rows = four(rept(5, [2.4, 2.4, 2.4, 2.4]).concat(rept(4, [2.4, 2.4, 2.2, 2.4]), [[2.4, 2.4, 2.39, 2.4]]));
+    v = Health.view(rows, null).tyres;
+    ok(Health.view(rows.slice(0, 9), null).tyres.verdict.length === 1 && !v.verdict.length && v.wheels.rl.now === 2.39 && v.wheels.rl.loss === 0.01, '15 pumped after a warning: no verdict from the first trip on, and its pressure is that trip\'s', JSON.stringify([v.verdict, v.wheels.rl]));
+    // a pump around the car every 40 days, 0.1 lost on each: the front left was 0.05 over the rest, and gets 0.1 less than the last time
+    const seep = (d) => 0.0025 * d, r3 = (p) => Math.round(p * 1000) / 1000;
+    rows = four(line(80, (d) => [d < 40 ? 2.45 : 2.35, 2.4, 2.4, 2.4].map((p) => r3(p - seep(d % 40)))));
+    ok(saidTyres(rows) === '' && ['fl', 'fr', 'rl', 'rr'].every((k) => Health.walk(rows).wheels[k].period.length === 40), '15 a pump around the car, 0.1 on three of them: all four start again, nothing is a puncture', saidTyres(rows));
+    // two months of seepage, the rear left a little faster, and one trip that reads it 0.05 too high
+    rows = four(line(75, (d) => [r3(2.4 - 0.002 * d), r3(2.4 - 0.002 * d), r3(2.4 - 0.0036 * d + (d === 66 ? 0.06 : 0)), r3(2.4 - 0.002 * d)]));
+    f = rows.map((r) => (Health.walk(rows).facts.get(r.trip) || { warnings: [] }).warnings.filter((x) => x.wheel === 'rl')[0]).filter(Boolean)[0];
+    ok(f && f.loss > 0.2 && f.days >= 40, '15 months of seepage ahead of the others are no loss of a few days, whatever one trip read', JSON.stringify(f));
+    // said at 0.247 («≈0,25»): 0.259 is no news, 0.35 is
+    rows = four(rept(5, [2.4, 2.4, 2.4, 2.4]).concat([2.153, 2.153, 2.141, 2.141, 2.141, 2.05, 2.05].map((p) => [2.4, 2.4, p, 2.4])));
+    ok(saidTyres(rows) === '6:tyre_loss:rl 10:tyre_loss:rl', '15 the same figure is not said twice: again from 0.1 more on', saidTyres(rows));
+    // another set of wheels: the rears 0.2 lower; all four 0.2 lower
+    rows = four(rept(8, [2.4, 2.4, 2.4, 2.4]).concat(rept(6, [2.4, 2.4, 2.2, 2.2])));
+    ok(words(rows, 9).join('|') === 'ЗЛ потеряла ≈0,2 бара за 2 дня — проверьте давление|ЗП потеряла ≈0,2 бара за 2 дня — проверьте давление', '15 both rears 0.2 lower at once: to be checked, not two punctures', words(rows, 9).join('|'));
+    rows = four(rept(8, [2.4, 2.4, 2.4, 2.4]).concat(rept(6, [2.2, 2.2, 2.2, 2.2])));
+    ok(saidTyres(rows) === '9:tyres_all', '15 ... all four: once, that they are lower than before', saidTyres(rows));
+    // a nail that starts while all of them seep: «шины ниже» names the one that is ahead
+    rows = four(rept(5, [2.4, 2.4, 2.4, 2.4]).concat(rept(3, [2.3, 2.32, 2.24, 2.31])));
+    ok(words(rows, 6).join('|') === 'Шины ниже на ≈0,1 бара, чем 2 дня назад, сильнее всего ЗЛ — пора подкачать', '15 «шины ниже», one of them 0.06 ahead: named', words(rows, 6).join('|'));
+    // which wheels the partner rule is asked about
+    const quiet = (r, w) => Health.quiet(Health.walk(r), w, true);
+    const held = four(rept(6, [2.4, 2.4, 2.4, 2.4])), short = healthRows(rept(6, { p: 2.4 }).concat(rept(3, { p: 2.0, n: 90 })));
+    ok(quiet(held, 'rl') && !quiet(four(rept(6, [2.4, 2.4, null, 2.4])), 'rl') && !quiet(short, 'rl') && quiet(short.slice(0, 8), 'rl') && !quiet(held.slice(0, 2), 'rl') && quiet(four(rept(5, [2.4, 2.4, 2.4, 2.4]).concat(rept(2, [2.4, 2.4, 2.2, 2.4]))), 'rl'),
+        '15 the partner rule is left the wheels the history cannot judge: no temperature, just pumped, three short trips in a row');
+    ok(!Health.quiet(Health.walk(held), 'rl', false) && Health.quiet(Health.walk(four(rept(5, [2.4, 2.4, 2.4, 2.4]).concat(rept(2, [2.4, 2.4, 2.2, 2.4])))), 'rl', false), '15 ... and in the first trips every wheel but one already named');
+}
+
+function checkHistoryFuel() {
+    // three refuels between trips, one inside a trip
+    let rows = healthRows([
+        { f: [50, 40], o: [1000, 1060] }, { f: [41, 30], o: [1060, 1140] },                    // 20 l over 140 km
+        { f: [55, 50], o: [1141, 1170] }, { f: [49, 44], o: [1170, 1199] },                    // refuel 25; then 11 l over 58 km: too short
+        { f: [44, 60], o: [1199, 1240] },                                                      // refuel 16 inside the trip
+        { f: [59, 53], o: [1240, 1291] }
+    ]);
+    ok(JSON.stringify(refuels(rows)) === JSON.stringify([[2, 25, { km: 140, l100: 14.3 }], [4, 16, null]]), '15 refuels: between two trips (25 l, the tank before it 14.3 l/100 km over 140 km) and inside one (16 l; the tank before under 100 km: no number)', JSON.stringify(refuels(rows)));
+    let w = Health.walk(rows);
+    ok(w.tanks.length === 2 && w.tanks[0].l100 === 14.3 && w.tanks[1].km === 58 && w.tanks[1].litres === 11 && w.tanks[1].l100 === null && w.tank && w.tank.o0 === 1240, '15 ... two closed tanks, the open one from the end of the trip with the refuel', JSON.stringify(w.tanks));
+    let v = Health.view(rows, { fuel_l: 53, range_km: 400, at: T0 + 6 * DAY });
+    ok(v.fuel.current && v.fuel.current.km === 51 && v.fuel.current.litres === 7 && v.fuel.current.l100 === 13.7 && v.fuel.tanks[0].km === 58 && v.fuel.level_l === 53 && v.fuel.range_km === 400,
+        '15 the page: the current tank from 50 km and 6 l on, the closed ones newest first, the level and the range from the last state', JSON.stringify(v.fuel));
+    ok(Health.view(healthRows([{ f: [50, 44], o: [1000, 1049] }]), null).fuel.current.l100 === null && Health.view(healthRows([{ f: [50, 45], o: [1000, 1080] }]), null).fuel.current.l100 === null,
+        '15 ... 49 km or 5 l: no number yet');
+    // 4 l up is sloshing; an odometer back or unknown, a level unknown
+    ok(!refuels(healthRows([{ f: [30, 30], o: [1, 9] }, { f: [34, 34], o: [9, 20] }])).length, '15 4 l more is no refuel');
+    rows = healthRows([{ f: [50, 40], o: [1000, 1100] }, { f: [40, 30], o: [900, 1200] }, { f: [60, 60], o: [1200, 1201] }]);
+    ok(JSON.stringify(refuels(rows)) === '[[2,30,null]]' && Health.walk(rows).tanks[0].km === null, '15 an odometer that went back inside the tank: no number', JSON.stringify(refuels(rows)));
+    rows = healthRows([{ f: [50, 40], o: [1000, 1100] }, { f: [40, 30], o: [1100, null] }, { f: [60, 60], o: [1200, 1201] }]);
+    ok(JSON.stringify(refuels(rows)) === '[[2,30,null]]', '15 ... an odometer unknown at the end: no number either', JSON.stringify(refuels(rows)));
+    rows = healthRows([{ f: [50, 40], o: [1000, 1100] }, { f: [null, null], o: [1100, 1150] }, { f: [60, 59], o: [1150, 1190] }]);
+    ok(JSON.stringify(refuels(rows)) === JSON.stringify([[2, 20, { km: 100, l100: 10 }]]), '15 a trip without a level between: the refuel is found against the last known one', JSON.stringify(refuels(rows)));
+    // the gauge still climbs in the first minutes after the pump: one refuel, not two
+    rows = healthRows([{ f: [50, 10], o: [1000, 1400] }, { f: [30, 48], o: [1400, 1420] }]);
+    ok(JSON.stringify(refuels(rows)) === JSON.stringify([[1, 38, { km: 400, l100: 10 }]]) && Health.walk(rows).tanks.length === 1, '15 a level still climbing at the start of the trip: one refuel of 38 l', JSON.stringify(refuels(rows)));
+    ok(JSON.stringify(refuels(healthRows([{ f: [10, 40], o: [1, 20] }, { f: [55, 54], o: [20, 30] }]))) === '[[0,30,null],[1,15,null]]', '15 filled twice in a row: two refuels, no tank of 0 km between');
+    // 60 km between two trips and no less fuel: a refuel went by unrecorded, so this tank gets no number
+    rows = healthRows([{ f: [50, 40], o: [1000, 1080] }, { f: [41, 30], o: [1140, 1220] }, { f: [55, 54], o: [1220, 1230] }, { f: [54, 44], o: [1230, 1310] }, { f: [46, 38], o: [1370, 1400] }]);
+    v = Health.view(rows, null);
+    ok(JSON.stringify(refuels(rows)) === '[[2,25,null]]' && v.fuel.tanks[0].km === 220 && v.fuel.tanks[0].l100 === null && v.fuel.current.l100 === null && v.fuel.current.gap === true, '15 60 km unrecorded and the level not lower: no number for that tank, closed or current', JSON.stringify([refuels(rows), v.fuel]));
+    ok(refuels(healthRows([{ f: [50, 40], o: [1000, 1080] }, { f: [35, 25], o: [1140, 1220] }, { f: [55, 54], o: [1220, 1230] }]))[0][2].l100 === 11.4, '15 ... 60 km unrecorded that did burn fuel: the tank keeps its number');
+    rows = healthRows([{ f: [45, 41], o: [5000, 5040] }, { f: [38, 37], o: [5340, 5350] }, { f: [37, 25], o: [5350, 5430] }, { f: [50, 49], o: [5430, 5440] }]);
+    ok(JSON.stringify(refuels(rows)) === '[[3,25,null]]', '15 ... 300 km unrecorded on 3 l: a refuel is missing there too, no number', JSON.stringify(refuels(rows)));
+    // two trips at the pump: the start of one climbs, and the car is filled again later on the way
+    rows = healthRows([{ f: [50, 10], o: [1000, 1400] }, { f: [30, 20], o: [1400, 1800] }]);
+    rows[1].ups = [{ from: 30, to: 48, odo: 1400, at: 120000 }, { from: 12, to: 40, odo: 1700, at: 9000000 }];
+    ok(JSON.stringify(refuels(rows)) === JSON.stringify([[1, 66, { km: 300, l100: 12 }]]) && Health.walk(rows).tanks.length === 2, '15 a refuel before the trip that goes on in it, and one more on the way: their litres together, both tanks', JSON.stringify([refuels(rows), Health.walk(rows).tanks]));
+    // a trip without a clock stands where it was received; its odometer says that it was driven before the last ones
+    rows = healthRows([{ f: [50, 30], o: [1000, 1150] }, { f: [48, 44], o: [1300, 1330] }, { f: [30, 12], o: [1150, 1300] }, { f: [44, 40], o: [1330, 1360] }]);
+    rows[2].start = rows[2].end = null;
+    ok(refuels(rows).map((x) => x[0] + ':' + x[1]).join() === '1:18' && Health.walk(rows).tank.sum(1, 1).km === 60, '15 a trip without a clock that came late: no false refuel after it, the tank keeps its number', JSON.stringify(refuels(rows)));
+    v = Health.view([], null);
+    ok(v.tyres.seen === true && v.fuel.seen === true && Health.view(healthRows([{}, {}]), null).tyres.seen === true && Health.view(healthRows([{}, {}, {}]), null).tyres.seen === false && Health.view(healthRows([{}]), null).fuel.seen === false &&
+        Health.view(healthRows([{}, {}, { p: 2.4, n: 100 }]), null).tyres.seen === true, '15 what the car never sends: after three trips without a pressure and a temperature, after one without a level');
+    ok(v.fuel.current === null && !v.fuel.tanks.length && v.fuel.level_l === null && !v.tyres.series.length && v.tyres.enough === false && v.tyres.need === 3 && v.tyres.wheels.rr.now === null, '15 no trip yet: every field there, nothing known', JSON.stringify(v));
+    // the bounds: 1000 rows kept, 200 on the page, 24 tanks, and the replay is quick
+    const many = healthRows(Array.from({ length: 1000 }, (x, i) => ({ p: 2.4 + 0.02 * Math.sin(i), f: i % 2 ? [40, 20] : [60, 40], o: [1000 + i * 100, 1090 + i * 100] })));
+    const t0 = process.hrtime.bigint();
+    v = Health.view(many, null);
+    const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+    ok(v.tyres.series.length === 200 && v.tyres.series[199].trip === 't0999' && v.fuel.tanks.length === 24 && v.fuel.tanks[0].from > v.fuel.tanks[1].from && Health.cut(Health.put(many, Object.assign({}, many[0], { trip: 'new', sort: T0 + 5000 * DAY }))).length === 1000 && ms < 250,
+        '15 1000 trips: 200 on the page, 24 tanks, the replay takes ' + ms.toFixed(0) + ' ms', ms);
+    const again = Health.put(many, Object.assign({}, many[500], { n: 7 }));
+    ok(again.length === 1000 && again[500].n === 7 && again[500].trip === 't0500', '15 a trip computed again replaces its row in its place');
+    // the words
+    const texts = [
+        [{ code: 'tyre_loss', wheel: 'rl', loss: 0.21, days: 9 }, 'ЗЛ потеряла ≈0,2 бара за 9 дней, другие держат — похоже на медленный прокол'],
+        [{ code: 'tyre_loss', wheel: 'fr', loss: 0.17, days: 1, more: true }, 'ПП потеряла ≈0,15 бара за 1 день — похоже на медленный прокол'],
+        [{ code: 'tyre_loss', wheel: 'fl', loss: 0.98, days: 22 }, 'ПЛ потеряла ≈1 бар за 22 дня, другие держат — похоже на медленный прокол'],
+        [{ code: 'tyres_all', loss: 0.152, days: 40 }, 'Шины ниже на ≈0,15 бара, чем 40 дней назад — пора подкачать'],
+        [{ code: 'tyres_all', loss: 0.31, days: 21 }, 'Шины ниже на ≈0,3 бара, чем 21 день назад — пора подкачать'],
+        [{ code: 'tyre_loss', wheel: 'fl', loss: 0.6, days: 1, fast: true }, 'ПЛ потеряла ≈0,6 бара за 1 день, другие держат — проверьте колесо сейчас'],
+        [{ code: 'tyre_loss', wheel: 'fl', loss: 0.2, days: 2, more: true, pair: true }, 'ПЛ потеряла ≈0,2 бара за 2 дня — проверьте давление'],
+        [{ code: 'tyres_all', loss: 0.152, days: 40, worst: 'rl' }, 'Шины ниже на ≈0,15 бара, чем 40 дней назад, сильнее всего ЗЛ — пора подкачать'],
+        [{ code: 'tyres_all', loss: 0.31, days: 112 }, 'Шины ниже на ≈0,3 бара, чем 112 дней назад — пора подкачать'],
+        [{ code: 'tyre_slow', wheel: 'rl', habit: true }, 'ЗЛ ниже обычного относительно ЗП, три поездки подряд — проверьте давление']
+    ];
+    ok(texts.every((x) => X.warnText(x[0]) === x[1]), '15 the words: the loss to 0.05, день/дня/дней', texts.map((x) => X.warnText(x[0])).join(' | '));
+    ok(X.refuelText({ litres: 24.6, tank: { km: 240, l100: 16.2 } }) === 'Заправка: ≈25 л. Прошлый бак: ≈16 л/100 км, 240 км' && X.refuelText({ litres: 25, tank: null }) === 'Заправка: ≈25 л' &&
+        X.refuelText(undefined) === null && X.refuelText(null) === null, '15 the refuel\'s words, with the last tank and without; none for an older report');
+}
+
+/** A 5-minute trip of the history: pressures (at 20 °C, so as they are), the level and the odometer at its start and end. */
+function histTrip(trip, endUtc, o) {
+    const p = typeof o.p === 'number' ? { fl: o.p, fr: o.p, rl: o.p, rr: o.p } : o.p;
+    const vals = Object.assign({}, DRIVE.vals, { fuel_l: (t) => (t < 150 ? o.f[0] : o.f[1]), odo_km: (t) => Math.round(o.o[0] + (o.o[1] - o.o[0]) * Math.min(1, t / 290)) });
+    ['fl', 'fr', 'rl', 'rr'].forEach((w) => { vals['tyre_temp_' + w + '_c'] = () => 20; });
+    return tripSegs(trip, 300, endUtc, { rowMs: o.rowMs || 200, speed: (t) => (t < 5 ? t * 10 : 50), vals, tyres: () => p });
+}
+
+async function checkHistoryReports() {
+    const dir = tmpDir();
+    NOW = T0;
+    let srv = await startRecv(dir);
+    const repF = (t) => path.join(dir, 'reports', CAR, t + '.json');
+    const health = () => readJ(path.join(dir, 'reports', CAR, 'health.json'));
+    const queue = () => fs.readdirSync(path.join(dir, 'tg', 'queue')).filter((f) => /^trip-/.test(f)).sort();
+    fs.writeFileSync(path.join(dir, 'tg', 'out', 'status.json'), JSON.stringify({ on: true, bot: 'catrec_test_bot', at: NOW }));
+    fs.writeFileSync(path.join(dir, 'tg', 'out', 'chat.json'), JSON.stringify({ chat_id: CHAT, bound_at: T0 - 9 * DAY, bind_n: 1 }));
+    // nine trips a day apart: the rear left loses air from the sixth on; the level goes down 3 l a trip, a refuel before the sixth
+    const name = (i) => '202612' + String(16 + i).padStart(2, '0') + '-1700-hh000' + i;
+    const rl = [2.4, 2.41, 2.4, 2.39, 2.4, 2.25, 2.23, 2.22, 2.21];
+    const fuelAt = (i) => (i < 5 ? 40 - 6 * i : 50 - 6 * (i - 5));
+    const day = (i, over) => Object.assign({ p: { fl: 2.4, fr: 2.4, rl: rl[i], rr: 2.45 }, f: [fuelAt(i), fuelAt(i) - 6], o: [10000 + 40 * i, 10040 + 40 * i] }, over || {});
+    const names = [];
+    for (let i = 0; i < 9; i++) {
+        NOW = T0 + i * DAY;
+        await upload(srv, histTrip(name(i), NOW - 5 * 60000, day(i)));
+        await srv.hook.sweep();
+        names.push(name(i));
+    }
+    const reps = names.map((t) => readJ(repF(t)));
+    const h = health();
+    ok(h && h.v === 1 && h.trips.length === 9 && h.trips.every((r, i) => r.trip === names[i] && r.n >= 600) && h.trips[0].p20.rr === 2.45 && h.trips[0].fuel0 === 40 && h.trips[0].fuel1 === 34 && h.trips[0].odo1 === 10040,
+        '15 health.json: a row a trip, by time', h && JSON.stringify(h.trips[0]));
+    const codes = reps.map((r) => r.warnings.map((w) => w.code).join('+'));
+    ok(codes.join(',') === ',,,,,,tyre_loss,,' && reps[6].warnings[0].wheel === 'rl' && reps[6].warnings[0].text === 'ЗЛ потеряла ≈0,15 бара за 2 дня, другие держат — похоже на медленный прокол',
+        '15 the slow puncture: in the report of the trip where it shows, not in the next ones', codes.join(',') + ' ' + JSON.stringify(reps[6].warnings));
+    ok(reps[5].refuel && reps[5].refuel.litres === 40 && JSON.stringify(reps[5].refuel.tank) === '{"km":200,"l100":15}' && reps.every((r, i) => i === 5 || r.refuel === null), '15 the refuel: in the report of the first trip after it, with the last tank', JSON.stringify(reps.map((r) => r.refuel)));
+    const msg = (i) => { const q = readJ(path.join(dir, 'tg', 'queue', 'trip-' + CAR + '-' + name(i) + '.json')); return q ? q.text.split('\n') : []; };
+    ok(queue().length === 9 && msg(6).indexOf('⚠ ЗЛ потеряла ≈0,15 бара за 2 дня, другие держат — похоже на медленный прокол') > 0 && msg(5).indexOf('Заправка: ≈40 л. Прошлый бак: ≈15 л/100 км, 200 км') > 0 &&
+        msg(4).concat(msg(7)).every((l) => !/потеряла|Заправка/.test(l)), '15 the messages: the warning and the refuel in those two trips\' only', JSON.stringify([msg(5), msg(6)]));
+    // the pages
+    let r = await get(srv, '/t/' + CAR + '/' + name(6));
+    const r5 = await get(srv, '/t/' + CAR + '/' + name(5));
+    const j5 = (await get(srv, '/ui/api/trip?car=' + CAR + '&trip=' + name(5))).json, j6 = (await get(srv, '/ui/api/trip?car=' + CAR + '&trip=' + name(6))).json;
+    ok(r.text.indexOf('<p class="warn">⚠ ЗЛ потеряла ≈0,15 бара за 2 дня') > 0 && r5.text.indexOf('<p>Заправка: ≈40 л. Прошлый бак: ≈15 л/100 км, 200 км</p>') > 0 && j6 && j6.report.warnings[0].indexOf('ЗЛ потеряла') === 0 && j6.report.refuel === null &&
+        j5 && JSON.stringify(j5.report.refuel) === JSON.stringify({ text: 'Заправка: ≈40 л. Прошлый бак: ≈15 л/100 км, 200 км', litres: 40, tank: { km: 200, l100: 15 } }),
+    '15 the trip page and its JSON: the warning, the refuel where the warnings are', j5 && JSON.stringify(j5.report.refuel));
+    r = await get(srv, '/ui/api/car');
+    const cj = r.json;
+    ok(r.status === 200 && cj && cj.car === CAR && JSON.stringify(cj.cars) === JSON.stringify([CAR]) && cj.tyres.enough === true && cj.tyres.need === 0 && cj.tyres.series.length === 9 && cj.tyres.series[0].trip === name(0) &&
+        cj.tyres.wheels.rl.base === 2.4 && cj.tyres.wheels.rl.now === 2.22 && cj.tyres.wheels.rl.loss === 0.18 && cj.tyres.wheels.rl.level === 1 && cj.tyres.wheels.rl.raw === 2.21 && cj.tyres.wheels.fl.level === 0 &&
+        cj.tyres.wheels.rl.since === cj.tyres.series[0].t && cj.tyres.verdict === 'ЗЛ потеряла ≈0,2 бара за 4 дня, другие держат — похоже на медленный прокол',
+    '15 /ui/api/car: the wheels against their habit, the trips, the verdict in words', JSON.stringify(cj && [cj.car, cj.tyres.wheels, cj.tyres.verdict]));
+    ok(cj && cj.fuel.level_l === 26 && cj.fuel.range_km === 420 && cj.fuel.at === reps[8].end && JSON.stringify(cj.fuel.current) === JSON.stringify({ km: 160, litres: 24, l100: 15, since: reps[5].start, gap: false }) && cj.fuel.seen === true && cj.tyres.seen === true && cj.tyres.series.every((x) => x.tripThere === true) &&
+        cj.fuel.tanks.length === 1 && cj.fuel.tanks[0].km === 200 && cj.fuel.tanks[0].litres === 30 && cj.fuel.tanks[0].l100 === 15, '15 ... the fuel: level, range, the current tank, the closed one', JSON.stringify(cj && cj.fuel));
+    r = await get(srv, '/car');
+    ok(r.status === 200 && /<h1>Состояние<\/h1>/.test(r.text) && r.text.indexOf('<script') < 0 && r.text.indexOf('ЗЛ потеряла ≈0,2 бара за 4 дня') > 0 && r.text.indexOf('<span class="warn">теряет</span>') > 0 && r.text.indexOf('<td>держит</td>') > 0 &&
+        r.text.indexOf('Давление приведено к 20 °C, чтобы мороз и нагрев не мешали сравнивать.') > 0 && r.text.indexOf('≈15 л/100 км') > 0 && r.text.indexOf('<td>2,22</td>') > 0 && r.text.indexOf('/t/' + CAR + '/' + name(8)) > 0 && r.text.indexOf('≈26 л') > 0,
+    '15 /car, the old look: the same facts, the states in words, no script', r.text.slice(r.text.indexOf('<main>'), r.text.indexOf('<main>') + 700));
+    const head = (/<header>[\s\S]*?<\/header>/.exec(r.text) || [''])[0];
+    ok(/<a href="\/">Поездки<\/a>(<a [^>]*>[^<]*<\/a>)*<a href="\/car">Состояние<\/a><a href="\/records">Рекорды<\/a>/.test(head), '15 ... «Состояние» in the header', head);
+    // the update from 0.34.1: reports of calculation 3 without the new fields, no health.json; one trip with a message held back then
+    const recs = readJ(path.join(dir, 'reports', CAR, 'records.json'));
+    const ixf = path.join(dir, 'reports', CAR, 'index.json');
+    const down = () => {
+        const ix = readJ(ixf);
+        names.forEach((t, i) => {
+            const x = readJ(repF(t));
+            x.basis.calc = 3; ix.trips[t].basis.calc = 3;
+            delete x.health; delete x.refuel; delete ix.trips[t].health;
+            x.warnings = []; ix.trips[t].warn_n = 0;
+            if (i === 8) { x.queued = null; x.tg_skip = 'no_chat'; ix.trips[t].queued = null; ix.trips[t].tg_skip = 'no_chat'; }
+            fs.writeFileSync(repF(t), JSON.stringify(x));
+        });
+        fs.writeFileSync(ixf, JSON.stringify(ix));
+        fs.rmSync(path.join(dir, 'reports', CAR, 'health.json'));
+        fs.readdirSync(path.join(dir, 'tg', 'queue')).forEach((f) => fs.unlinkSync(path.join(dir, 'tg', 'queue', f)));
+        fs.writeFileSync(path.join(dir, 'tg', 'out', 'sent.json'), JSON.stringify({ v: 1, sent: [] }));
+    };
+    await srv.close();
+    down();
+    srv = await startRecv(dir);
+    r = await get(srv, '/t/' + CAR + '/' + name(5));
+    const jo = (await get(srv, '/ui/api/trip?car=' + CAR + '&trip=' + name(5))).json, co = await get(srv, '/ui/api/car'), cp = await get(srv, '/car');
+    ok(r.status === 200 && /<h2>Отчёт<\/h2>/.test(r.text) && r.text.indexOf('Заправка') < 0 && jo && jo.report.state === 'ok' && jo.report.refuel === null && co.json && co.json.car === CAR && co.json.counting === 9 && co.json.fuel.level_l === 26 &&
+        cp.text.indexOf('Сервер считает старые поездки: осталось 9.') > 0 && !/Нужн|посчитаю|<h2>/.test(cp.text), '15 a report of 0.34 (no refuel, no history): its page as before; «Состояние» says that the old trips are being counted, and nothing of a part of them', JSON.stringify(co.json && [co.json.counting, co.json.tyres.need]));
+    // a trip that ends right after the update goes first, and does not take the weeks before it for one refuel
+    NOW += 60000;
+    const fresh = '20261224-1712-hh0009';
+    await upload(srv, histTrip(fresh, NOW - 60000, day(0, { p: { fl: 2.4, fr: 2.4, rl: 2.05, rr: 2.45 }, f: [60, 59], o: [10360, 10365] })));
+    const s1 = await srv.hook.sweep();
+    const rf1 = readJ(repF(fresh));
+    ok(s1.done === 3 && rf1 && rf1.refuel === null && !rf1.warnings.some((w) => w.code === 'tyre_loss') && queue().join() === 'trip-' + CAR + '-' + fresh + '.json' && !/Заправка/.test(readJ(path.join(dir, 'tg', 'queue', queue()[0])).text),
+        '15 after the update a trip that just ended comes first; without the history before it, its message says nothing of refuel or tyres', JSON.stringify([s1, rf1 && rf1.refuel, queue()]));
+    const half = (await get(srv, '/ui/api/car')).json.counting, halfP = (await get(srv, '/car')).text;
+    let left = 1, passes = 0;
+    while (left && passes++ < 10) { NOW += 60000; left = (await srv.hook.sweep()).left; }
+    const whole = (await get(srv, '/ui/api/car')).json.counting, wholeP = (await get(srv, '/car')).text;
+    ok(half === 7 && /осталось 7\./.test(halfP) && whole === 0 && !/осталось/.test(wholeP) && /<h2>Шины/.test(wholeP), '15 ... how many are left, until there is none', JSON.stringify([half, whole]));
+    const re = names.map((t) => readJ(repF(t)));
+    const strip = (x) => JSON.stringify(Object.assign({}, x, { computed_at: 0, queued: null, tg_skip: null }));
+    ok(left === 0 && re.every((x, i) => x.basis.calc === W.CALC && strip(x) === strip(reps[i])), '15 ... then the older reports, made again: the very same facts as when they were new (the warning at its trip, the refuel at its)', re.map((x, i) => (strip(x) === strip(reps[i]) ? '' : i + ' ' + JSON.stringify([x.warnings, x.refuel]))).join(''));
+    ok(queue().length === 1 && re[8].tg_skip === 'no_chat' && re[8].queued === null, '15 ... and not one message for them, also for the one whose message was held back then (the chat is bound now)', queue().join());
+    const rf2 = readJ(repF(fresh)), ixl = readJ(ixf);
+    ok(rf2 && rf2.refuel && rf2.refuel.litres === 34 && rf2.refuel.tank && rf2.refuel.tank.km === 160 && rf2.computed_at === rf1.computed_at && ixl.trips[fresh].warn_n === rf2.warnings.length && health().trips.length === 10,
+        '15 ... the history complete: the first trip\'s report has its refuel now, its file corrected without a new calculation', JSON.stringify(rf2 && [rf2.refuel, rf2.warnings]));
+    const recs2 = readJ(path.join(dir, 'reports', CAR, 'records.json'));
+    const noNew = (x) => JSON.stringify(Object.assign({}, x, { at: 0, last: x.last.filter((q) => q.trip !== fresh) }));
+    ok(noNew(recs) === noNew(recs2), '15 ... the records as they were', noNew(recs2).slice(0, 200));
+    NOW += 60000;
+    const quiet = await srv.hook.sweep();
+    ok(quiet.done === 0 && queue().length === 1, '15 ... and nothing more to do');
+    NOW += 2 * HOUR;
+    const next = '20261224-1915-hh0011';
+    await upload(srv, histTrip(next, NOW - 60000, day(0, { p: { fl: 2.4, fr: 2.4, rl: 2.05, rr: 2.45 }, f: [59, 58], o: [10365, 10370] })));
+    await srv.hook.sweep();
+    const nm = readJ(path.join(dir, 'tg', 'queue', 'trip-' + CAR + '-' + next + '.json'));
+    ok(nm && (nm.text.match(/ЗЛ потеряла/g) || []).length === 1 && queue().length === 2, '15 ... the wheel that lost air meanwhile: in the message of the next trip', nm && nm.text);
+    // a trip deleted from the server keeps its row, and does not hold the history up
+    await srv.close();
+    down();
+    const gone = name(2), gone2 = name(8);
+    fs.rmSync(path.join(dir, 'cars', CAR, 'trips', gone), { recursive: true, force: true });
+    srv = await startRecv(dir);
+    ok(!srv.store.index.has(CAR + '/' + gone), '15 (a trip deleted from the server)');
+    left = 1; passes = 0;
+    while (left && passes++ < 10) { NOW += 60000; left = (await srv.hook.sweep()).left; }
+    const later = readJ(repF(name(6)));
+    ok(left === 0 && later.warnings.some((w) => w.code === 'tyre_loss') && readJ(repF(name(5))).refuel && queue().length === 0, '15 an old report whose trip is gone does not hold back what the later ones say', JSON.stringify(later.warnings));
+    const n0 = health().trips.length;
+    await srv.close();
+    fs.rmSync(path.join(dir, 'cars', CAR, 'trips', gone2), { recursive: true, force: true });
+    srv = await startRecv(dir);
+    NOW += 60000;
+    await upload(srv, histTrip('20261224-1800-hh0010', NOW - 60000, day(0, { p: 2.4, f: [58, 57], o: [10365, 10375] })));
+    await srv.hook.sweep();
+    ok(!srv.store.index.has(CAR + '/' + gone2) && health().trips.length === n0 + 1 && health().trips.some((x) => x.trip === gone2), '15 a trip deleted later keeps its row (it is the car\'s history)', n0);
+    await srv.close();
+}
+
+async function checkHistoryLate() {
+    const dir = tmpDir();
+    NOW = T0;
+    const srv = await startRecv(dir);
+    const rep = (t) => readJ(path.join(dir, 'reports', CAR, t + '.json'));
+    const A1 = '20261216-1000-hl0001', B1 = '20261216-1100-hl0002', C1 = '20261216-1200-hl0003';
+    await upload(srv, histTrip(A1, T0 - 7 * HOUR, { p: 2.4, f: [20, 12], o: [500, 620] }));
+    await upload(srv, histTrip(C1, T0 - 5 * HOUR, { p: 2.4, f: [50, 49], o: [640, 650] }));
+    await srv.hook.sweep();
+    const c1 = rep(C1);
+    ok(c1 && c1.refuel && c1.refuel.litres === 38 && JSON.stringify(c1.refuel.tank) === '{"km":120,"l100":6.7}', '15 a refuel seen by the trip after it', JSON.stringify(c1 && c1.refuel));
+    // the trip between them comes late (the car sent it last): the refuel was before that one
+    await upload(srv, histTrip(B1, T0 - 6 * HOUR, { p: 2.4, f: [52, 50], o: [620, 640] }));
+    NOW += 60000;
+    await srv.hook.sweep();
+    const b2 = rep(B1), c2 = rep(C1);
+    ok(b2 && b2.refuel && b2.refuel.litres === 40 && c2 && c2.refuel === null && c2.computed_at === c1.computed_at, '15 ... a trip that comes in between: the refuel is that one\'s, the later report corrected', JSON.stringify([b2 && b2.refuel, c2 && c2.refuel]));
+    // two cars: the one asked for, else the one that drove last; a name that is not there
+    await upload(srv, tripSegs('20261216-1810-hl0009', 120, NOW - 60000, Object.assign({ car: CAR2 }, DRIVE)), TOK2);
+    await srv.hook.sweep();
+    const def = (await get(srv, '/ui/api/car')).json, one = (await get(srv, '/ui/api/car?car=' + CAR)).json, bad = (await get(srv, '/ui/api/car?car=' + encodeURIComponent('../' + CAR))).json;
+    ok(def && def.car === CAR2 && def.cars.join() === CAR + ',' + CAR2 && one && one.car === CAR && one.fuel.tanks.length === 1 && bad && bad.car === CAR2, '15 two cars: ?car= takes one of them, else the one that drove last', JSON.stringify([def && def.car, one && one.car, bad && bad.car]));
+    const pg = await get(srv, '/car?car=' + CAR);
+    ok(pg.text.indexOf('<b>' + CAR + '</b>') > 0 && pg.text.indexOf('<a href="/car?car=' + CAR2 + '">') > 0, '15 ... the old page links the other one');
+    await srv.close();
+    // months of trips: 1000 rows, 1000 reports in the index; one more trip
+    const big = tmpDir();
+    let s2 = await startRecv(big);
+    await s2.close();
+    const cd = path.join(big, 'reports', CAR);
+    fs.mkdirSync(cd, { recursive: true });
+    const rows = [], ix = { v: 1, trips: {} };
+    for (let i = 0; i < 1000; i++) {
+        const t = '20250101-0000-x' + String(i).padStart(4, '0'), s = T0 - (1000 - i) * DAY;
+        rows.push(Health.rowOf(t, s, s, s + HOUR, { p20: { fl: 2.4, fr: 2.4, rl: 2.4, rr: 2.4 }, n: 5000, odo0: 1000 + i * 40, odo1: 1040 + i * 40, fuel0: 50 - i % 6 * 6, fuel1: 45 - i % 6 * 6 }));
+        ix.trips[t] = { basis: { segs: 2, last_seq: 1, final: true, missing_n: 0, calc: W.CALC }, at: s, queued: null, tg_skip: 'old', sort: s, start: s, end: s + HOUR, complete: 'final', dist_km: 40, runs: [], runs_n: 0, warn_n: 0 };
+    }
+    fs.writeFileSync(path.join(cd, 'health.json'), JSON.stringify({ v: 1, trips: rows }));
+    fs.writeFileSync(path.join(cd, 'index.json'), JSON.stringify(ix));
+    NOW = T0;
+    s2 = await startRecv(big);
+    await upload(s2, histTrip('20261216-1815-hl0100', T0 - 60000, { p: 2.4, f: [50, 49], o: [41000, 41010] }));
+    const t0 = Date.now();
+    await s2.hook.sweep();
+    const ms = Date.now() - t0;
+    const hb = readJ(path.join(cd, 'health.json'));
+    ok(hb.trips.length === 1000 && hb.trips[0].trip === rows[1].trip && hb.trips[999].trip === '20261216-1815-hl0100' && ms < 1500, '15 1000 trips behind it: the newest 1000 rows kept, the sweep takes ' + ms + ' ms', ms);
+    const line = LOGS.map((l) => { try { return JSON.parse(l); } catch (e) { return {}; } }).filter((l) => l.ev === 'report' && l.trip === '20261216-1815-hl0100').pop();
+    if (line) info('15 the report with 1000 trips of history: ' + line.ms + ' ms');
+    const badF = path.join(cd, 'health.json');
+    fs.writeFileSync(badF, '{"v":1,"trips":[null,{"trip":5},{"trip":"a","sort":1},"x"');
+    const b1 = await get(s2, '/ui/api/car');
+    fs.writeFileSync(badF, '{"v":1,"trips":[null,{"trip":5},{"trip":"a","sort":1},"x"]}');
+    const b3 = await get(s2, '/ui/api/car'), b4 = await get(s2, '/car');
+    ok(b1.status === 200 && b1.json.tyres.series.length === 1 && b3.status === 200 && b3.json.tyres.enough === false && b3.json.tyres.series.length === 0 && b4.status === 200,
+        '15 a broken health.json: the page takes what the reports have (one of them here); odd rows in it: the page still answers', [b1.status, b3.status, b4.status].join());
+    await s2.close();
+}
+
+/** What the messages say of the tyres, trip after trip: a day apart, through the receiver with the bridge on. */
+async function checkHistoryTold() {
+    const setup = async () => {
+        const dir = tmpDir();
+        NOW = T0;
+        const srv = await startRecv(dir);
+        fs.writeFileSync(path.join(dir, 'tg', 'out', 'status.json'), JSON.stringify({ on: true, bot: 'catrec_test_bot', at: NOW }));
+        fs.writeFileSync(path.join(dir, 'tg', 'out', 'chat.json'), JSON.stringify({ chat_id: CHAT, bound_at: T0 - 9 * DAY, bind_n: 1 }));
+        const name = (i) => new Date(T0 + i * DAY).toISOString().slice(0, 10).replace(/-/g, '') + '-1700-ht' + String(i).padStart(4, '0');
+        return {
+            dir, srv, name,
+            up: (i, p) => upload(srv, histTrip(name(i), T0 + i * DAY - 5 * 60000, { p, f: [40, 39], o: [1000 + i * 10, 1010 + i * 10], rowMs: 400 })),
+            warns: (i) => (readJ(path.join(dir, 'reports', CAR, name(i) + '.json')) || { warnings: [{ code: 'no report' }] }).warnings.map((w) => w.code + (w.wheel ? ':' + w.wheel : '')).join('+'),
+            msg: (i) => { const q = readJ(path.join(dir, 'tg', 'queue', 'trip-' + CAR + '-' + name(i) + '.json')); return q ? q.text.split('\n').filter((l) => /^⚠/.test(l)).join('|') : null; }
+        };
+    };
+    // the trip where it shows comes a day late (the car was offline): no message for it, the next one says it, once
+    let x = await setup();
+    const rl = [2.4, 2.4, 2.4, 2.4, 2.4, 2.3, 2.24, 2.23, 2.22, 2.21, 2.2, 2.2, 2.2];
+    const p = (i) => ({ fl: 2.4, fr: 2.4, rl: rl[i], rr: 2.4 });
+    const day = async (i) => { NOW = T0 + i * DAY; if (i !== 7) await x.up(i, p(i)); if (i === 8) { await x.up(7, p(7)); } await x.srv.hook.sweep(); };
+    for (let i = 0; i < 7; i++) await day(i);
+    NOW = T0 + 8 * DAY;
+    await x.up(7, p(7));
+    await x.srv.hook.sweep();
+    ok(x.warns(7) === 'tyre_loss:rl' && x.msg(7) === null && readJ(path.join(x.dir, 'reports', CAR, 'index.json')).trips[x.name(7)].tg_skip === 'old', '15 the trip where a loss shows comes over a day late: in its report, no message', JSON.stringify([x.warns(7), x.msg(7)]));
+    await x.up(8, p(8));
+    await x.srv.hook.sweep();
+    ok(x.warns(8) === '' && x.msg(8) === '⚠ ЗЛ потеряла ≈0,15 бара за 4 дня, другие держат — похоже на медленный прокол', '15 ... the next trip\'s message says it (as it is by then), its report does not', JSON.stringify([x.warns(8), x.msg(8)]));
+    await day(9);
+    ok(x.msg(9) === '', '15 ... once', x.msg(9));
+    // that message never arrived (a day in the queue, the bridge was down): once more
+    const id = (i) => 'trip-' + CAR + '-' + x.name(i);
+    fs.unlinkSync(path.join(x.dir, 'tg', 'queue', id(8) + '.json'));
+    fs.writeFileSync(path.join(x.dir, 'tg', 'out', 'sent.json'), JSON.stringify({ v: 1, sent: [{ id: id(8), at: NOW, ok: false, code: 'expired' }] }));
+    await day(10);
+    await day(11);
+    ok(/ЗЛ потеряла/.test(x.msg(10) || '') && x.msg(11) === '', '15 ... the bridge says that message expired: the next one says it again, once', JSON.stringify([x.msg(10), x.msg(11)]));
+    // the bridge off for a while: the first message after it, and not the ones that waited with it
+    fs.writeFileSync(path.join(x.dir, 'tg', 'out', 'status.json'), JSON.stringify({ on: false }));
+    rl[12] = 2.1; rl[13] = 2.09; rl[14] = 2.08; rl[15] = 2.08;
+    for (let i = 12; i < 16; i++) await day(i);
+    ok(x.warns(12) === 'tyre_loss:rl' && [12, 13, 14, 15].every((i) => x.msg(i) === null), '15 (the bridge off: the next step has no message)', JSON.stringify([x.warns(12), x.warns(13), x.warns(14)]));
+    fs.writeFileSync(path.join(x.dir, 'tg', 'out', 'status.json'), JSON.stringify({ on: true, bot: 'catrec_test_bot', at: NOW }));
+    await x.srv.hook.sweep();
+    ok(/ЗЛ потеряла ≈0,3 бара/.test(x.msg(15) || '') && x.msg(13) === null, '15 ... on again: the message that waited says what the trips before it could not', JSON.stringify([x.msg(14), x.msg(15)]));
+    await x.srv.close();
+    // found in the queue again (the report could not be written after it): what it said is not known, so the next one says it
+    x = await setup();
+    for (let i = 0; i < 8; i++) {
+        NOW = T0 + i * DAY;
+        if (i === 6) fs.writeFileSync(path.join(x.dir, 'tg', 'queue', id(6) + '.json'), JSON.stringify({ id: id(6), kind: 'trip', text: 'x', silent: false, created: NOW }));
+        await x.up(i, { fl: 2.4, fr: 2.4, rl: i < 5 ? 2.4 : 2.2, rr: 2.4 });
+        await x.srv.hook.sweep();
+    }
+    ok(x.warns(6) === 'tyre_loss:rl' && x.msg(6) === '' && /ЗЛ потеряла ≈0,2 бара/.test(x.msg(7) || ''), '15 a message found in the queue is not taken for one that said the loss', JSON.stringify([x.warns(6), x.msg(6), x.msg(7)]));
+    // a trip that comes after the message of a newer one: not said again
+    NOW += 60000;
+    await upload(x.srv, histTrip('20261223-1200-ht0099', T0 + 7 * DAY - 5 * HOUR, { p: { fl: 2.4, fr: 2.4, rl: 2.2, rr: 2.4 }, f: [40, 39], o: [1065, 1070], rowMs: 400 }));
+    await x.srv.hook.sweep();
+    const late = readJ(path.join(x.dir, 'tg', 'queue', 'trip-' + CAR + '-20261223-1200-ht0099.json'));
+    ok(late && !/потеряла/.test(late.text), '15 ... nor said again by a trip that comes after the message of a newer one', late && late.text);
+    await x.srv.close();
+    // the owner does what he is told: the rear left (0.1 under the rear right as the car is set) leaks 0.2, is driven so for
+    // eleven days, then filled back. One word in all, and never one about the rear right
+    x = await setup();
+    for (let i = 0; i < 27; i++) {
+        NOW = T0 + i * DAY;
+        await x.up(i, { fl: 2.4, fr: 2.4, rl: i >= 9 && i < 20 ? 2.1 : 2.3, rr: 2.4 });
+        await x.srv.hook.sweep();
+    }
+    const all = Array.from({ length: 27 }, (y, i) => (x.warns(i) ? i + ':' + x.warns(i) : '')).filter(Boolean).join(' ');
+    ok(all === '10:tyre_loss:rl' && Array.from({ length: 27 }, (y, i) => x.msg(i)).filter(Boolean).length === 1, '15 a leak driven for days, then filled back: said once, and no word about the other wheel of the axle', all);
+    await x.srv.close();
+    // low from the first trip on: its own habit says nothing, the other wheel does
+    x = await setup();
+    for (let i = 0; i < 4; i++) { NOW = T0 + i * DAY; await x.up(i, { fl: 2.4, fr: 2.4, rl: 2.0, rr: 2.4 }); await x.srv.hook.sweep(); }
+    ok(x.warns(1) === '' && x.warns(2) === 'tyre_slow:rl' && x.msg(2) === '⚠ ЗЛ ниже, чем ЗП, три поездки подряд — проверьте давление', '15 a tyre 0.4 under the other one from the first trip on: the partner rule says it', JSON.stringify([x.warns(2), x.msg(2)]));
+    await x.srv.close();
+}
+
+/** health.json lost, broken, unreadable; a write that fails half way; an old trip that cannot be computed. */
+async function checkHistoryFiles() {
+    const Files = require(path.join(ROOT, 'server', 'lib', 'files.js'));
+    const dir = tmpDir(), cd = path.join(dir, 'reports', CAR), hf = path.join(cd, 'health.json');
+    NOW = T0;
+    let srv = await startRecv(dir);
+    const name = (i) => '202612' + String(16 + i).padStart(2, '0') + '-1700-hf' + String(i).padStart(4, '0');
+    const rl = [2.4, 2.4, 2.4, 2.4, 2.4, 2.2, 2.2, 2.2, 2.2, 2.2, 2.2, 2.2, 2.2];
+    const go = async (i) => {
+        NOW = T0 + i * DAY;
+        await upload(srv, histTrip(name(i), NOW - 5 * 60000, { p: { fl: 2.4, fr: 2.4, rl: rl[i], rr: 2.4 }, f: i < 4 ? [40 - 5 * i, 35 - 5 * i] : [60 - 4 * i, 56 - 4 * i], o: [2000 + 50 * i, 2050 + 50 * i], rowMs: 400 }));
+        return srv.hook.sweep();
+    };
+    for (let i = 0; i < 7; i++) await go(i);
+    const rows = () => (readJ(hf) || { trips: [] }).trips;
+    const warnsOf = (n0) => LOGS.slice(n0).map((l) => { try { return JSON.parse(l); } catch (e) { return {}; } }).filter((l) => l.lvl === 'warn' && l.ev === 'report_health');
+    const first = JSON.stringify(rows());
+    const cars = async () => (await get(srv, '/ui/api/car')).json;
+    const was = await cars();
+    ok(rows().length === 7 && was.tyres.verdict && was.fuel.tanks.length === 1, '15 (seven trips, a loss, a tank)', JSON.stringify([was.tyres.verdict, was.fuel.tanks]));
+    // broken: cut in the middle
+    fs.writeFileSync(hf, fs.readFileSync(hf, 'utf8').slice(0, -40));
+    let n0 = LOGS.length;
+    const page = await cars();
+    ok(page.tyres.verdict === was.tyres.verdict && page.tyres.series.length === 7 && JSON.stringify(page.fuel.tanks) === JSON.stringify(was.fuel.tanks), '15 a broken health.json: «Состояние» as before, out of the reports', JSON.stringify(page.tyres.verdict));
+    await go(7);
+    ok(rows().length === 8 && JSON.stringify(rows().slice(0, 7)) === first && exists(hf + '.bad') && warnsOf(n0).length === 1 && warnsOf(n0)[0].why === 'broken' && warnsOf(n0)[0].n === 7,
+        '15 ... the next trip makes it again from the reports (every row the same), keeps the broken one aside and logs it once', JSON.stringify([rows().length, warnsOf(n0)]));
+    // gone
+    fs.rmSync(hf);
+    n0 = LOGS.length;
+    await go(8);
+    ok(rows().length === 9 && JSON.stringify(rows().slice(0, 7)) === first && warnsOf(n0).length === 1 && warnsOf(n0)[0].why === 'missing', '15 ... a lost one too', JSON.stringify([rows().length, warnsOf(n0)]));
+    // cannot be read now: nothing is written over it
+    if (typeof process.getuid === 'function' && process.getuid() !== 0) {
+        fs.chmodSync(hf, 0);
+        n0 = LOGS.length;
+        await go(9);
+        const pg = await get(srv, '/ui/api/car'), old = await get(srv, '/car');
+        fs.chmodSync(hf, 0o600);
+        ok(rows().length === 9 && !exists(path.join(cd, name(9) + '.json')) && LOGS.slice(n0).some((l) => /"ev":"report"/.test(l) && /EACCES/.test(l)) && pg.status === 200 && old.status === 200, '15 ... one that cannot be read now stays as it is, the report waits, the pages answer', rows().length);
+        NOW += HOUR + 60000;
+        await srv.hook.sweep();
+        ok(rows().length === 10 && exists(path.join(cd, name(9) + '.json')), '15 ... and is made an hour later', rows().length);
+    } else await go(9);
+    // the row is on the disk before the index says that the trip is done
+    const orig = Files.writeAtomic;
+    const names = [];
+    Files.writeAtomic = function (f) {
+        const ix = path.basename(f) === 'index.json';
+        names.push(path.basename(f) + (ix ? ':' + rows().some((r) => r.trip === name(10)) : ''));
+        return orig.apply(this, arguments);
+    };
+    try { await go(10); } finally { Files.writeAtomic = orig; }
+    ok(names.indexOf('index.json:true') > names.indexOf('health.json') && names.indexOf('health.json') >= 0 && names.indexOf('index.json:false') < 0, '15 the row is written before the index marks the trip done', names.join(' '));
+    await srv.close();
+    // a trip that comes in between changes the later one's report; the write of that one fails once
+    const d2 = tmpDir();
+    NOW = T0;
+    srv = await startRecv(d2);
+    const rep = (t) => readJ(path.join(d2, 'reports', CAR, t + '.json'));
+    const A1 = '20261216-1000-hw0001', B1 = '20261216-1100-hw0002', C1 = '20261216-1200-hw0003';
+    await upload(srv, histTrip(A1, T0 - 7 * HOUR, { p: 2.4, f: [20, 12], o: [500, 620] }));
+    await upload(srv, histTrip(C1, T0 - 5 * HOUR, { p: 2.4, f: [50, 49], o: [640, 650] }));
+    await srv.hook.sweep();
+    await upload(srv, histTrip(B1, T0 - 6 * HOUR, { p: 2.4, f: [52, 50], o: [620, 640] }));
+    NOW += 60000;
+    let hits = 0;
+    Files.writeAtomic = function (f) { if (path.basename(f) === C1 + '.json' && !hits++) return Promise.reject(Object.assign(new Error('no space'), { code: 'ENOSPC' })); return orig.apply(this, arguments); };
+    try { await srv.hook.sweep(); } finally { Files.writeAtomic = orig; }
+    await srv.close();
+    srv = await startRecv(d2);
+    NOW += HOUR + 60000;
+    await srv.hook.sweep();
+    ok(hits === 1 && rep(B1).refuel && rep(B1).refuel.litres === 40 && rep(C1).refuel === null, '15 a write that fails while a later report is corrected: done again, nothing stays half way', JSON.stringify([hits, rep(B1) && rep(B1).refuel, rep(C1) && rep(C1).refuel]));
+    await srv.close();
+    // the update with an old trip that cannot be computed: the others do not wait for it for ever
+    const d3 = tmpDir(), c3 = path.join(d3, 'reports', CAR);
+    NOW = T0;
+    srv = await startRecv(d3);
+    const tn = (i) => '2026121' + (6 + i) + '-1700-hg000' + i;
+    const trip = (i, end) => histTrip(tn(i), end, { p: 2.4, f: [[30, 24], [24, 18], [18, 12], [50, 49], [49, 48], [48, 47]][i], o: [100 + 60 * i, 160 + 60 * i], rowMs: 400 });
+    for (let i = 0; i < 3; i++) { NOW = T0 + i * DAY; await upload(srv, trip(i, NOW - 60000)); await srv.hook.sweep(); }
+    await srv.close();
+    const ixf = path.join(c3, 'index.json'), ix = readJ(ixf);
+    [0, 1, 2].forEach((i) => { const r = readJ(path.join(c3, tn(i) + '.json')); r.basis.calc = 3; delete r.health; delete r.refuel; fs.writeFileSync(path.join(c3, tn(i) + '.json'), JSON.stringify(r)); ix.trips[tn(i)].basis.calc = 3; delete ix.trips[tn(i)].health; });
+    fs.writeFileSync(ixf, JSON.stringify(ix));
+    fs.rmSync(path.join(c3, 'health.json'));
+    NOW = T0 + 3 * DAY;
+    srv = await startRecv(d3);
+    await upload(srv, trip(3, NOW - 60000));
+    // the report of the last old trip cannot be written, now or later
+    Files.writeAtomic = function (f) { return path.basename(f) === tn(2) + '.json' ? Promise.reject(Object.assign(new Error('no'), { code: 'ENOSPC' })) : orig.apply(this, arguments); };
+    try {
+        for (let i = 0; i < 4; i++) { await srv.hook.sweep(); NOW += 60000; }
+        const i3 = readJ(ixf).trips;
+        ok(i3[tn(3)].basis.calc === W.CALC && i3[tn(3)].health_wait === true && i3[tn(1)].basis.calc === W.CALC && i3[tn(2)].basis.calc === 3, '15 (the update: the report of one old trip cannot be made)', JSON.stringify([i3[tn(1)].basis, i3[tn(2)].basis, i3[tn(3)].health_wait]));
+        // the partner rule spoke while the history was missing: of a wheel that holds, and of one low from the start
+        const rf = path.join(c3, tn(3) + '.json'), r3 = readJ(rf);
+        r3.warnings = [{ code: 'tyre_slow', wheel: 'rl', habit: true, text: 'x' }, { code: 'tyre_slow', wheel: 'fr', text: 'y' }];
+        fs.writeFileSync(rf, JSON.stringify(r3));
+        // failed once: it may still come, so a trip that ends within the hour is not judged without it
+        await upload(srv, trip(4, NOW - 60000));
+        await srv.hook.sweep();
+        ok(readJ(ixf).trips[tn(4)].health_wait === true && (await get(srv, '/ui/api/car')).json.counting === 0, '15 ... failed once: what comes after it still waits, the page does not');
+        NOW += HOUR;
+        await srv.hook.sweep();
+        await upload(srv, trip(5, NOW - 60000));
+        await srv.hook.sweep();
+    } finally { Files.writeAtomic = orig; }
+    const w4 = readJ(path.join(c3, tn(3) + '.json')), i4 = readJ(ixf).trips;
+    ok(w4 && w4.refuel && w4.refuel.litres === 38 && !i4[tn(3)].health_wait && i4[tn(4)] && !i4[tn(4)].health_wait && i4[tn(5)] && !i4[tn(5)].health_wait, '15 ... it does not hold back what the trip after the update says: there by the next trip at the latest', JSON.stringify([w4 && w4.refuel, i4[tn(3)], i4[tn(4)]]));
+    ok(w4 && w4.warnings.map((w) => w.wheel).join() === 'fr' && i4[tn(3)].warn_n === 1, '15 ... and what the partner rule said meanwhile of a wheel that holds is gone', JSON.stringify(w4 && w4.warnings));
+    await srv.close();
+}
+
+/** «Состояние» in the old look: every state in words, from a health.json and a state.json as given. */
+async function checkHistoryPage() {
+    const dir = tmpDir(), cd = path.join(dir, 'reports', CAR);
+    NOW = T0;
+    const srv = await startRecv(dir);
+    fs.mkdirSync(cd, { recursive: true });
+    const show = async (rows, state) => {
+        fs.writeFileSync(path.join(cd, 'health.json'), JSON.stringify({ v: 1, trips: rows }));
+        fs.writeFileSync(path.join(cd, 'state.json'), JSON.stringify(Object.assign({ v: 1 }, state || {})));
+        const t = (await get(srv, '/car')).text;
+        return t.slice(t.indexOf('<main>'));
+    };
+    const row = (t, name) => { const m = new RegExp('<tr><td>' + name + '</td>(.*?)</tr>').exec(t); return m ? m[1].replace(/<\/td><td>/g, '|').replace(/<[^>]+>/g, '') : null; };
+    let t = await show(four(rept(6, [2.4, 2.4, 2.4, 2.4]).concat([[2.29, 2.51, 2.24, 2.443], [2.29, 2.51, 2.24, 2.443], [2.29, 2.51, 2.3, 2.443], [2.29, 2.51, 2.33, 2.443], [2.29, 2.51, 2.33, 2.443]])), { tyres: { fl: 2.3, fr: 2.5, rl: 2.4, rr: 2.4 } });
+    ok(row(t, 'Состояние') === 'чуть ниже|чуть выше|проседала|держит' && row(t, 'На приборе') === '2,3|2,5|2,4|2,4', '15 /car, the old look: «чуть ниже», «чуть выше», «проседала», «держит»; what the gauge says', JSON.stringify([row(t, 'Состояние'), row(t, 'На приборе')]));
+    ok((t.match(/<br><span class="muted">удалена<\/span>/g) || []).length === 11 && !/href="\/t\//.test(t), '15 ... trips that are gone: no link, a short mark (the wheels stay on a phone\'s screen)', t.slice(0, 200));
+    const j = (await get(srv, '/ui/api/car')).json;
+    ok(j.tyres.series.length === 11 && j.tyres.series.every((x) => x.tripThere === false), '15 ... in the JSON: tripThere false', JSON.stringify(j.tyres.series[0]));
+    t = await show(four(rept(3, [2.4, 2.4, 2.436, 2.4]).concat(rept(5, [2.4, 2.4, 2.444, 2.4]))));
+    ok(row(t, 'Сейчас') === '2,40|2,40|2,44|2,40' && row(t, 'Обычно') === '2,40|2,40|2,44|2,40' && row(t, 'Разница') === '0,00|0,00|0,00|0,00', '15 ... the difference is the one of the two figures shown', JSON.stringify([row(t, 'Сейчас'), row(t, 'Обычно'), row(t, 'Разница')]));
+    t = await show(healthRows([{ p: 2.4, f: [50, 48], o: [1000, 1030] }, { p: 2.4, f: [48, 47], o: [1030, 1060] }]));
+    ok(t.indexOf('Нужна ещё 1 поездка, чтобы судить о давлении.') > 0 && t.indexOf('Расход посчитаю, когда уйдёт 6 л (пока 60 км)') > 0, '15 ... two trips: «Нужна ещё 1 поездка»; 60 km on 3 l: «когда уйдёт 6 л»', t.slice(0, 600));
+    t = await show(healthRows(rept(4, { p: 2.4, f: [50, 48] })));
+    ok(t.indexOf('пробег неизвестен') > 0 && t.indexOf('Расход посчитаю') < 0, '15 ... no odometer: «пробег неизвестен»', t.slice(-300));
+    t = await show(healthRows(rept(5, { p: {}, n: 0 })));
+    ok(t.indexOf(X.NO_TYRES) > 0 && t.indexOf(X.NO_FUEL) > 0 && !/Нужн|посчитаю/.test(t), '15 ... a car that sends neither: said so, nothing promised', t.slice(0, 600));
+    t = await show(healthRows([{ p: 2.4, f: [50, 40], o: [1000, 1080] }, { p: 2.4, f: [41, 30], o: [1140, 1220] }]));
+    ok(t.indexOf(X.GAP) > 0, '15 ... a refuel that went by unrecorded: no number for this tank, and why', t.slice(-400));
+    const css = /<style>([\s\S]*?)<\/style>/.exec((await get(srv, '/car')).text)[1];
+    ok(/header a\{[^}]*display:inline-block/.test(css), '15 ... the header\'s links wrap on a phone');
+    await srv.close();
+}
+
 async function main() {
     if (process.argv[2] === '--heap-child') return heapChild(process.argv[3]);
     const t0 = Date.now();
@@ -1681,6 +2414,7 @@ async function main() {
         if (want(11)) await checkFiles();
         if (want(13)) await checkCarRuns();
         if (want(14)) { checkModesCalc(); checkModeNames(); await checkModesPages(); await checkModesOrder(); }
+        if (want(15)) { checkHistoryCalc(); checkHistoryLong(); checkHistoryTyres(); checkHistoryPuncture(); checkHistoryFuel(); await checkHistoryReports(); await checkHistoryLate(); await checkHistoryTold(); await checkHistoryFiles(); await checkHistoryPage(); }
         if (want(12)) await checkLogFields();
     } finally {
         rmAll();

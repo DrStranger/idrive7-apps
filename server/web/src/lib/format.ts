@@ -100,6 +100,20 @@ export function longDate(ms: number | null | undefined): string {
   return fmt('long', { day: 'numeric', month: 'long' }).format(ms) + ', ' + hm(ms);
 }
 
+/** «12 дек» (with the year when it is not this one: «12 дек 2025») */
+export function dayShort(ms: number | null | undefined, now = Date.now()): string {
+  if (!isNum(ms)) return '—';
+  const s = fmt('dayS', { day: 'numeric', month: 'short' }).format(ms).replace(/\./g, '');
+  const y = parts(ms).year;
+  return y === parts(now).year ? s : s + ' ' + y;
+}
+
+/** Noon of the calendar day of ms, in the zone (a chart's tick for that day). */
+export function noonOf(ms: number): number {
+  const p = parts(ms);
+  return ms - (Number(p.hour) * 3600 + Number(p.minute) * 60 + Number(p.second)) * 1000 - (ms % 1000) + 43200000;
+}
+
 /** «5 мин назад», «2 ч назад», else the date */
 export function ago(ms: number | null | undefined, now = Date.now()): string {
   if (!isNum(ms)) return '—';
@@ -114,4 +128,5 @@ export function ranges(list: [number, number][]): string {
   return list.slice(0, 5).map((r) => (r[0] === r[1] ? String(r[0]) : r[0] + '–' + r[1])).join(', ') + (list.length > 5 ? ', …' : '');
 }
 
+export const WHEEL_WORDS: Record<string, string> = { fl: 'передняя левая', fr: 'передняя правая', rl: 'задняя левая', rr: 'задняя правая' };
 export const WHEEL: Record<string, string> = { fl: 'ПЛ', fr: 'ПП', rl: 'ЗЛ', rr: 'ЗП' };

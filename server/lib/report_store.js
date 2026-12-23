@@ -7,6 +7,9 @@
  *   reports/<car>/<trip>.json       one trip's report
  *   reports/<car>/records.json      derived from index.json at every change
  *   reports/<car>/tyres.json        the last 20 trips with tyre data: [{ trip, sort, med, delta }]
+ *   reports/<car>/health.json       the car's history, the newest 1000 trips (car_health.js rowOf): the pressures at 20 °C, the odometer
+ *                                   and the fuel level at both ends; a trip deleted from the server keeps its row. Lost or
+ *                                   broken: made again from the reports (health() below), the broken one kept as health.json.bad
  *   reports/<car>/state.json        the state at the end of the car's latest trip (by time)
  *   reports/tmp/                    tmp of everything the receiver writes here AND in data/tg (see below)
  *   tg/in/control.json              { bind: { code_sha256, exp, n }, unbind_n, test_n }     the receiver writes ...
@@ -26,10 +29,12 @@ const fsp = fs.promises;
 const path = require('path');
 const IO = require('./report_io');
 const F = require('./format');
+const Health = require('./car_health');
 
 const QUEUE_MAX = 50;
 const QUEUE_RE = /^(trip|test|auth)-[A-Za-z0-9-]{1,110}\.json$/;
 const OWN_MAX = 32 * 1024 * 1024;        // our own files (reports/): generous, they are ours
+const CANNOT = /^(E[A-Z0-9]+|error)$/;   // readJsonEx's why: the file may be there, it just could not be read
 const isNum = (v) => typeof v === 'number' && isFinite(v);
 
 class RepStore {
@@ -100,6 +105,36 @@ class RepStore {
         return t && Array.isArray(t.trips) ? t.trips.filter((h) => h && typeof h.trip === 'string' && isNum(h.sort)) : [];
     }
     saveTyres(car, list) { return this.write(path.join(this.carDir(car), 'tyres.json'), { v: 1, trips: list }); }
+
+    /**
+     * The car's history (car_health.js), by time. -> { rows, why }: why null, or why the rows had to be made again from the
+     * reports ('missing' while reports have rows, 'broken', 'too_big', ...): the next save would else leave one row of
+     * all, for good (index.json marks those trips done). Rejects when a file is there but cannot be read now (EACCES, EIO,
+     * EMFILE): nothing may be written over it then.
+     */
+    async health(car) {
+        const r = await IO.readJsonEx(path.join(this.carDir(car), 'health.json'), OWN_MAX);
+        const good = r.why === null && !!r.value && r.value.v === 1 && Array.isArray(r.value.trips);
+        if (good) return { rows: Health.clean(r.value.trips), why: null };
+        const why = r.why || 'broken';
+        if (CANNOT.test(why)) throw Object.assign(new Error('health.json: ' + why), { code: why });
+        const ix = await this.index(car);
+        const ids = Object.keys(ix.trips).filter((id) => { const b = ix.trips[id].basis; return !!b && b.calc >= Health.CALC && F.TRIP_RE.test(id); })
+            .sort((a, b) => (ix.trips[a].sort || 0) - (ix.trips[b].sort || 0)).slice(-Health.TH.keep);
+        const rows = [];
+        for (const id of ids) {
+            const x = await IO.readJsonEx(path.join(this.carDir(car), id + '.json'), OWN_MAX);
+            if (x.why && CANNOT.test(x.why)) throw Object.assign(new Error('report: ' + x.why), { code: x.why });
+            if (x.value && x.value.health) rows.push(Health.rowOf(id, ix.trips[id].sort || 0, x.value.start, x.value.end, x.value.health));
+        }
+        return { rows: Health.clean(rows), why: why === 'missing' && !ids.length ? null : why };
+    }
+    saveHealth(car, rows) { return this.write(path.join(this.carDir(car), 'health.json'), { v: 1, trips: rows }); }
+    /** Keeps a broken health.json aside (one, the last). Never rejects. */
+    async setHealthAside(car) {
+        const f = path.join(this.carDir(car), 'health.json');
+        await fsp.rename(f, f + '.bad').catch(() => {});
+    }
 
     readRecords(car) { return IO.readJson(path.join(this.carDir(car), 'records.json'), OWN_MAX); }
     saveRecords(car, rec) { return this.write(path.join(this.carDir(car), 'records.json'), rec); }

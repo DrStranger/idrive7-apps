@@ -37,7 +37,7 @@ const CHARTS = [
 const NOT_CHARTED = new Set(['lat', 'lon', 'gnss_lat', 'gnss_lon']);
 
 const CSS = 'body{font:15px/1.4 -apple-system,Segoe UI,Roboto,sans-serif;margin:0;color:#222;background:#f6f6f6}' +
-    'header{background:#222;color:#fff;padding:8px 14px}header a{color:#fff;margin-right:14px;text-decoration:none}' +
+    'header{background:#222;color:#fff;padding:8px 14px}header a{display:inline-block;color:#fff;margin-right:14px;text-decoration:none}' +
     'main{padding:12px 14px;max-width:1100px}h1{font-size:22px;margin:6px 0 12px}h2{font-size:18px;margin:22px 0 8px}h3{font-size:16px;margin:14px 0 6px}' +
     'table{border-collapse:collapse;background:#fff;font-size:14px}td,th{border:1px solid #ddd;padding:4px 7px;text-align:left;white-space:nowrap}' +
     'th{background:#eee}.wrap{overflow-x:auto}.warn{color:#a35b00;font-weight:600}.muted{color:#777}.code{font:600 26px/1.1 monospace;letter-spacing:2px}' +

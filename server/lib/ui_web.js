@@ -4,7 +4,7 @@
  * MODULE_FILES). Behind the same login as the old pages (lib/login.js: a live session, else /login), but for the
  * built files the login page itself needs (publicFile below):
  *
- *   /, /t/<car>/<trip>, /cars, /records, /tg, /cams, /racebox, /racebox/<car>/<id>
+ *   /, /t/<car>/<trip>, /car, /cars, /records, /tg, /cams, /racebox, /racebox/<car>/<id>
  *                          the page (dist/index.html) when it is built; ?old=1 gives the old pages instead (kept in a
  *                          cookie until ?old=0), and without dist/ the old pages are all there is. The downloads (.csv,
  *                          .gpx, .vbo, logs) and every POST stay the old pages' (receiver.js asks screen() first).
@@ -24,6 +24,7 @@
  *                          the map: the owner's own data, for his own browser), the report, the RaceBox files that cover it
  *   /ui/api/thumbs?car=&trips=a,b   the list's little pictures: speed (48 points) and the track's shape (0..100, no coordinates)
  *   /ui/api/cars?m=        pairing and the cars' keys; m: the message after a button, as /cars?m=
+ *   /ui/api/car[?car=<id>] «Состояние»: the tyres at 20 °C against their own habit, the fuel per tank (car_health.js: its shape)
  *   /ui/api/records        «Рекорды»;   /ui/api/tg?m=   «Telegram» (both from the reports module, lib/report_web.js)
  *   /ui/api/cams?m=        «Камеры» (lib/cams_web.js, cams_page.js data(): the old page's words and fields)
  *   /ui/api/racebox?m=, /ui/api/racebox/file?car=&id=&m=   «RaceBox» (lib/racebox_web.js): the files, one file
@@ -54,7 +55,7 @@ const TYPES = {
 };
 const FILE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 // the page's screens: the same paths as the old pages (not their downloads: .csv, .gpx, .vbo)
-const SCREENS = '(t\\/[a-z0-9][a-z0-9-]{0,31}\\/[A-Za-z0-9][A-Za-z0-9-]{5,63}|cars|records|tg|cams|racebox|racebox\\/[a-z0-9][a-z0-9-]{0,31}\\/rb\\d{8}T\\d{6}-[0-9a-f]{6})';
+const SCREENS = '(t\\/[a-z0-9][a-z0-9-]{0,31}\\/[A-Za-z0-9][A-Za-z0-9-]{5,63}|car|cars|records|tg|cams|racebox|racebox\\/[a-z0-9][a-z0-9-]{0,31}\\/rb\\d{8}T\\d{6}-[0-9a-f]{6})';
 const ROOT_RE = new RegExp('^\\/(' + SCREENS + ')?$');
 const UI_RE = new RegExp('^\\/ui(\\/(' + SCREENS + ')?)?\\/?$');
 const OLD_COOKIE = 'cc_view';
@@ -500,6 +501,7 @@ function make(ctx) {
         '/ui/api/trip': trip,
         '/ui/api/thumbs': thumbs,
         '/ui/api/cars': cars,
+        '/ui/api/car': (req, res, url) => fromReports(res, 'car', url.searchParams.get('car')),
         '/ui/api/records': (req, res) => fromReports(res, 'records'),
         '/ui/api/tg': (req, res, url) => fromReports(res, 'tg', url.searchParams.get('m')),
         '/ui/api/cams': cams,

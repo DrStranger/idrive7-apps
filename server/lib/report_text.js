@@ -21,6 +21,11 @@ const HELP = '/status — запас, пробег и шины на послед
 const NONE = 'Пока нет поездок';
 const KIND_RU = { '0-100': '0–100', '80-120': '80–120' };
 const CAR_WORD = 'машина';        // a run the car timed itself (Cat Clusters 0.31 and later), not the server's search
+// «Состояние»: what a car does not send, so that nothing is promised (the React page has the same words: web/src/pages/car.tsx)
+const NO_TYRES = 'Машина не передаёт давление или температуру шин: судить не по чему.';
+const NO_FUEL = 'Уровень топлива неизвестен: расход не посчитать';
+const GAP = 'Заправка прошла без записи: расход этого бака не посчитать';
+const COUNTING = 'Сервер считает старые поездки: осталось ';
 const isNum = (v) => typeof v === 'number' && isFinite(v);
 const isInt = (v, lo, hi) => typeof v === 'number' && Math.floor(v) === v && v >= lo && v <= hi;
 
@@ -36,17 +41,39 @@ function thousands(v) {
     return (v < 0 ? '−' : '') + s.replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
 }
 
-/** The text of a warning ({ code, value, wheel }). */
+/** день, дня, дней. */
+function plural(n, one, few, many) {
+    const a = Math.abs(n) % 100, b = a % 10;
+    return a > 10 && a < 20 ? many : b === 1 ? one : b > 1 && b < 5 ? few : many;
+}
+const daysRu = (n) => n + ' ' + plural(n, 'день', 'дня', 'дней');
+/** A loss of pressure to 0.05 bar: «≈0,2 бара», «≈0,15 бара», «≈1 бар». */
+function lossRu(v) {
+    const x = isNum(v) ? Math.round(v * 20) / 20 : null;
+    return x === null ? '—' : '≈' + num(x, 2).replace(/,?0+$/, '') + (x === 1 ? ' бар' : ' бара');
+}
+
+/** The text of a warning ({ code, value, wheel, habit, and car_health.js verdict()'s fields }). */
 function warnText(w) {
     switch (w.code) {
         case 'oil_hot': return 'Масло до ' + num(w.value, 0) + ' °C';
         case 'coolant_hot': return 'Антифриз до ' + num(w.value, 0) + ' °C';
         case 'gearbox_hot': return 'Масло КПП до ' + num(w.value, 0) + ' °C';
         case 'cold_revs': return 'Высокие обороты на холодном масле';
-        case 'tyre_slow': return (WHEEL_RU[w.wheel] || '?') + ' ниже, чем ' + (WHEEL_RU[PARTNER[w.wheel]] || '?') + ', три поездки подряд — проверьте давление';
+        case 'tyre_slow': return (WHEEL_RU[w.wheel] || '?') + (w.habit ? ' ниже обычного относительно ' : ' ниже, чем ') + (WHEEL_RU[PARTNER[w.wheel]] || '?') + ', три поездки подряд — проверьте давление';
         case 'tyre_drop': return (WHEEL_RU[w.wheel] || '?') + ' теряет давление в поездке';
+        case 'tyre_loss': return (WHEEL_RU[w.wheel] || '?') + ' потеряла ' + lossRu(w.loss) + ' за ' + daysRu(w.days) + (w.more ? '' : ', другие держат') + ' — ' +
+            (w.fast ? 'проверьте колесо сейчас' : w.pair ? 'проверьте давление' : 'похоже на медленный прокол');
+        case 'tyres_all': return 'Шины ниже на ' + lossRu(w.loss) + ', чем ' + daysRu(w.days) + ' назад' + (w.worst ? ', сильнее всего ' + (WHEEL_RU[w.worst] || '?') : '') + ' — пора подкачать';
         default: return String(w.code);
     }
+}
+
+/** A report's refuel ({ litres, tank: { km, l100 } | null }): «Заправка: ≈25 л. Прошлый бак: ≈16 л/100 км, 240 км»; null for none (an older report too). */
+function refuelText(r) {
+    if (!r || typeof r !== 'object' || !isNum(r.litres)) return null;
+    const t = r.tank;
+    return 'Заправка: ≈' + num(r.litres, 0) + ' л' + (t && isNum(t.km) && isNum(t.l100) ? '. Прошлый бак: ≈' + num(t.l100, 0) + ' л/100 км, ' + thousands(t.km) + ' км' : '');
 }
 
 /** h:mm of a duration. */
@@ -127,6 +154,8 @@ function make(opts) {
         if (isNum(t.gearbox_max)) temps.push('КПП ' + num(t.gearbox_max, 0) + '°');
         if (temps.length) lines.push(temps[0].charAt(0).toUpperCase() + temps[0].slice(1) + (temps.length > 1 ? ' · ' + temps.slice(1).join(' · ') : ''));
         (r.warnings || []).forEach((w) => lines.push('⚠ ' + warnText(w)));
+        const rf = refuelText(r.refuel);
+        if (rf) lines.push(rf);
         if (r.complete === 'partial') lines.push('Часть сегментов не дошла');
         const l = link(r);
         let text = lines.join('\n');
@@ -160,4 +189,4 @@ function make(opts) {
     return { message, status, dayTime, shortTime, hm, day, runText, link, parts, HELP, NONE };
 }
 
-module.exports = { make, warnText, num, thousands, hmm, WHEEL_RU, KIND_RU, CAR_WORD, HELP, NONE, MAX_CHARS };
+module.exports = { make, warnText, refuelText, plural, num, thousands, hmm, WHEEL_RU, KIND_RU, CAR_WORD, HELP, NONE, NO_TYRES, NO_FUEL, GAP, COUNTING, MAX_CHARS };

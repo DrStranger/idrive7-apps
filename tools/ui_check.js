@@ -13,7 +13,8 @@
  *   2. The files: the page (dist/index.html) on the old pages' paths with its own CSP (script-src 'self', nothing from
  *      elsewhere) and no-store; /ui/assets/<file> cached for a year; /ui/<screen> -> /<screen>; anything else under /ui
  *      is 404 (path traversal, a type it does not serve, a screen it does not have). The downloads stay the old ones.
- *   3. The data: /ui/api/app, trips, trip (numbers, the charts' columns, G-G, the report), cars, records, tg.
+ *   3. The data: /ui/api/app, trips, trip (numbers, the charts' columns, G-G, the report), car (0.35.0: every field of
+ *      lib/car_health.js's shape, before and after the first report), cars, records, tg.
  *   4. No coordinates: a track as metres from its own corner, the list's shapes as 0..100; the one «на карте» link.
  *   5. The buttons: the very forms of the old pages; their redirect carries the message code the page reads back
  *      (?m=approved -> the text), and a code it does not know is never echoed.
@@ -225,7 +226,7 @@ async function checkTiles() {
         // the cap: 12 000 bytes; each tile is 1 KiB and its .json: past the cap the oldest go to 80 %
         for (let i = 0; i < 20; i++) await get(srv, '/ui/tiles/15/' + (1000 + i) + '/2000.png');
         await new Promise((res) => setTimeout(res, 200));
-        const bytes = tileFiles(path.join(dir, 'tiles')).filter((f) => !/[\\/]tmp[\\/]/.test(f)).reduce((a, f) => a + fs.statSync(f).size, 0);
+        const bytes = tileFiles(path.join(dir, 'tiles')).filter((f) => !/[\\/]tmp[\\/]/.test(path.relative(dir, f))).reduce((a, f) => a + fs.statSync(f).size, 0);
         ok(bytes <= 12000 && bytes > 4000 && fs.existsSync(path.join(dir, 'tiles', '15', '1019', '2000.png')) && !fs.existsSync(path.join(dir, 'tiles', '15', '1000', '2000.png')),
             '11 the cache never past its cap (12 000 bytes here): the least recently used went, the newest stayed', bytes);
         // a 429: no more asking for an hour, the cache still answers
@@ -369,7 +370,7 @@ async function main() {
     const QRU = { ok: 'совпало', low: 'неточно', clock: 'по часам машины', bad: 'не совпало' };
     try {
         /* 1. the login */
-        for (const p of ['/', '/cars', '/cams', '/racebox', '/ui/', '/t/' + CAR + '/' + T1, '/ui/api/app', '/ui/api/trips', '/ui/api/trip?car=' + CAR + '&trip=x', '/ui/api/cars', '/ui/api/records', '/ui/api/tg',
+        for (const p of ['/', '/car', '/cars', '/cams', '/racebox', '/ui/', '/t/' + CAR + '/' + T1, '/ui/api/app', '/ui/api/car', '/ui/api/car?car=' + CAR, '/ui/api/trips', '/ui/api/trip?car=' + CAR + '&trip=x', '/ui/api/cars', '/ui/api/records', '/ui/api/tg',
             '/ui/api/cams', '/ui/api/racebox', '/ui/api/racebox/file?car=' + CAR + '&id=x']) {
             const r = await noAuth(srv, p);
             const api = p.indexOf('/ui/api/') === 0;
@@ -396,11 +397,11 @@ async function main() {
         ok(/script-src 'self'/.test(csp) && /default-src 'none'/.test(csp) && /connect-src 'self'/.test(csp) && /frame-ancestors 'none'/.test(csp) && !/https?:|\*/.test(csp),
             '2 ... its CSP: scripts, styles and data from this site only, never framed', csp);
         ok(/no-store/.test(String(r.headers['cache-control'])) && r.headers['x-frame-options'] === 'DENY' && r.headers['x-content-type-options'] === 'nosniff', '2 ... no-store, DENY, nosniff', JSON.stringify(r.headers));
-        for (const p of ['/t/' + CAR + '/' + T1, '/cars', '/records', '/tg', '/cams', '/racebox', '/racebox/' + CAR + '/rb20261218T100000-abcdef']) {
+        for (const p of ['/t/' + CAR + '/' + T1, '/car', '/car?car=' + CAR, '/cars', '/records', '/tg', '/cams', '/racebox', '/racebox/' + CAR + '/rb20261218T100000-abcdef']) {
             r = await get(srv, p);
             ok(isPage(r), '2 the screen ' + p + ' -> the page (it routes itself)', r.status + ' ' + r.text.slice(0, 60));
         }
-        for (const [p, to] of [['/ui', '/'], ['/ui/', '/'], ['/ui/cars', '/cars'], ['/ui/t/' + CAR + '/' + T1, '/t/' + CAR + '/' + T1], ['/ui/racebox', '/racebox']]) {
+        for (const [p, to] of [['/ui', '/'], ['/ui/', '/'], ['/ui/cars', '/cars'], ['/ui/car', '/car'], ['/ui/t/' + CAR + '/' + T1, '/t/' + CAR + '/' + T1], ['/ui/racebox', '/racebox']]) {
             r = await get(srv, p);
             ok(r.status === 303 && r.headers.location === to, '2 step A\'s address ' + p + ' -> ' + to, r.status + ' ' + r.headers.location);
         }
@@ -410,7 +411,7 @@ async function main() {
         r = await get(srv, '/ui/favicon.svg');
         ok(r.status === 200 && r.headers['content-type'] === 'image/svg+xml', '2 /ui/favicon.svg', r.status);
         for (const p of ['/ui/assets/..%2f..%2f..%2fserver%2freceiver.js', '/ui/assets/../index.html', '/ui/assets/secret.map', '/ui/.env', '/ui/assets/.env',
-            '/ui/index.html', '/ui/assets/missing-1.js', '/ui/nope', '/ui/t/' + CAR, '/ui/t/../../etc/passwd', '/ui/api/unknown', '/ui/assets/', '/nope', '/t/' + CAR]) {
+            '/ui/index.html', '/ui/assets/missing-1.js', '/ui/nope', '/car/x', '/carx', '/ui/api/car/x', '/ui/t/' + CAR, '/ui/t/../../etc/passwd', '/ui/api/unknown', '/ui/assets/', '/nope', '/t/' + CAR]) {
             r = await get(srv, p);
             ok(r.status === 404, '2 not served: ' + p + ' -> 404', r.status + ' ' + r.text.slice(0, 80));
         }
@@ -444,10 +445,28 @@ async function main() {
         ok(tj && tj.gg && tj.gg.n === 40 && Object.keys(tj.gg.cells).length > 0, '3 ... the G-G grid', tj && JSON.stringify(tj.gg).slice(0, 100));
         ok(tj && tj.files && tj.files.csv === '/t/' + CAR + '/' + T1 + '.csv' && tj.files.gpx === '/t/' + CAR + '/' + T1 + '.gpx', '3 ... the downloads are the old ones', tj && JSON.stringify(tj.files));
         ok(tj && tj.report && (tj.report.state === 'wait' || tj.report.state === 'computing'), '3 ... the report: not yet', tj && JSON.stringify(tj.report));
+        // «Состояние» before the first report: every field there, nothing known
+        const wheelOk = (w) => w && ['now', 'base', 'loss', 'since', 'raw'].every((k) => w[k] === null || typeof w[k] === 'number') && Number.isInteger(w.level) && Number.isInteger(w.need) && Object.keys(w).length === 7;
+        const carShape = (c) => c && Array.isArray(c.cars) && c.tyres && Object.keys(c.tyres.wheels).join() === 'fl,fr,rl,rr' && Object.values(c.tyres.wheels).every(wheelOk) && Array.isArray(c.tyres.series) &&
+            c.tyres.series.every((x) => typeof x.t === 'number' && typeof x.trip === 'string' && typeof x.tripThere === 'boolean' && ['fl', 'fr', 'rl', 'rr'].every((k) => x[k] === null || typeof x[k] === 'number')) && typeof c.tyres.seen === 'boolean' &&
+            (c.tyres.verdict === null || typeof c.tyres.verdict === 'string') && typeof c.tyres.enough === 'boolean' && Number.isInteger(c.tyres.need) && c.fuel && ['level_l', 'range_km', 'at'].every((k) => c.fuel[k] === null || typeof c.fuel[k] === 'number') &&
+            typeof c.fuel.seen === 'boolean' && (c.fuel.current === null || typeof c.fuel.current.gap === 'boolean') && 'current' in c.fuel && Array.isArray(c.fuel.tanks);
+        r = await get(srv, '/ui/api/car');
+        ok(r.status === 200 && carShape(r.json) && r.json.car === null && !r.json.cars.length && !r.json.tyres.series.length && r.json.tyres.need === 3 && r.json.fuel.current === null, '3 /ui/api/car before the first report: every field there, nothing known', r.text.slice(0, 300));
         await HOOK.sweep();
+        r = await get(srv, '/ui/api/car?car=' + CAR);
+        const c1 = r.json;
+        ok(r.status === 200 && carShape(c1) && c1.car === CAR && c1.cars.join() === CAR && c1.tyres.enough === false && /no-store/.test(String(r.headers['cache-control'])) && !COORD.test(r.text), '3 ... after a sweep: the car, the same shape, no coordinate', r.text.slice(0, 400));
+        for (const q of ['?car=%3Cscript%3E', '?car=..%2f..%2fkeys', '?car=car-none', '?car=__proto__']) {
+            r = await get(srv, '/ui/api/car' + q);
+            ok(r.status === 200 && r.json && r.json.car === CAR && r.text.indexOf('script') < 0, '3 ... a car that is not there: the one there is, the name not echoed: ' + q, r.text.slice(0, 120));
+        }
+        r = await get(srv, '/car?old=1');
+        ok(isOld(r) && /<h1>Состояние<\/h1>/.test(r.text) && /<h2>Шины<\/h2>/.test(r.text) && /<h2>Топливо<\/h2>/.test(r.text) && r.text.indexOf('<script') < 0 && /<a href="\/car">Состояние<\/a>/.test(r.text), '6 /car?old=1: the plain page of the same facts, with its entry in the header', r.status + ' ' + r.text.slice(r.text.indexOf('<main>'), r.text.indexOf('<main>') + 300));
         r = await get(srv, '/ui/api/trip?car=' + CAR + '&trip=' + T1);
-        ok(r.json && r.json.report && r.json.report.state === 'ok' && Array.isArray(r.json.report.runs) && typeof r.json.report.tg === 'string' && /^Сообщение в Telegram/.test(r.json.report.tg),
-            '3 ... the report after a sweep: runs, the Telegram line', r.json && JSON.stringify(r.json.report).slice(0, 300));
+        ok(r.json && r.json.report && r.json.report.state === 'ok' && Array.isArray(r.json.report.runs) && typeof r.json.report.tg === 'string' && /^Сообщение в Telegram/.test(r.json.report.tg) &&
+            Array.isArray(r.json.report.warnings) && r.json.report.refuel === null,
+            '3 ... the report after a sweep: runs, the Telegram line, the refuel (none)', r.json && JSON.stringify(r.json.report).slice(0, 300));
         r = await get(srv, '/ui/api/trip?car=' + CAR + '&trip=' + T1 + '&more=1');
         ok(r.status === 200 && r.json && Array.isArray(r.json.others) && r.json.others.length > 0 && r.json.others.every((c) => c.series.every((s) => r.json.data[s.key])) && !r.json.track,
             '3 ...&more=1: the other sensors\' charts and their columns only', r.text.slice(0, 200));
@@ -514,7 +533,7 @@ async function main() {
             '6 /?old=1: the old trip list, the wish kept in a cookie', r.status + ' ' + cookie);
         ok(/<a href="\/cars">Машины и сопряжение<\/a><a href="\/\?old=0">Новый вид<\/a><form method="post" action="\/logout"><input type="hidden" name="_csrf" value="[A-Za-z0-9_-]{43}"><button type="submit">Выйти<\/button><\/form><\/header>/.test(r.text) && r.text.indexOf('<script') < 0,
             '6 ... «Новый вид» in its header (-> /?old=0), then «Выйти» (a form with the session\'s token), still no script', (/<header>[\s\S]*?<\/header>/.exec(r.text) || [''])[0]);
-        for (const p of ['/t/' + CAR + '/' + T1, '/cams', '/racebox', '/records', '/tg', '/cars']) {
+        for (const p of ['/t/' + CAR + '/' + T1, '/car', '/cams', '/racebox', '/records', '/tg', '/cars']) {
             r = await get(srv, p, { cookie: 'x=1; cc_view=old' });
             ok(isOld(r) && r.text.indexOf('<script') < 0, '6 ... with the cookie ' + p + ' is the old page', r.status + ' ' + r.text.slice(0, 80));
         }

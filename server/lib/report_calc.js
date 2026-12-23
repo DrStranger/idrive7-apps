@@ -6,7 +6,7 @@
  *   const C = require('./report_calc');
  *   const calc = new C.TripCalc();
  *   await T.eachSegment(t, readGz, unzipMax, (p, e, off) => { calc.segment(p, e, off); });   // one segment at a time
- *   const r = calc.finish();          // { runs, runs_n, dropped, runs_bad, tyres, cold_ms, modes, rows, segs, last }
+ *   const r = calc.finish();          // { runs, runs_n, dropped, runs_bad, tyres, cold_ms, modes, health, rows, segs, last }
  *
  * Streaming: one segment's rows at a time; between segments the state is a few numbers, the last half minute of rows
  * (the runs' conditions) and bounded tyre windows, so the memory does not grow with the trip (the runs' list aside).
@@ -29,9 +29,17 @@
  * The drive modes (receiver 0.34.0): the time between two rows goes to the drive_mode the earlier row holds (a step over
  * TH.modeGapMs, time going back, another boot or a missing segment: to none), a wire number as its name (MODE_CODES).
  * finish() gives them as [{ mode, ms }], the longest first; a trip without the column or with it always empty: [].
+ *
+ * The trip's row for the car's history (receiver 0.35.0, car_health.js): health { p20: { fl, fr, rl, rr }, n, odo0, odo1,
+ * fuel0, fuel1 }. p20: the mean pressure over the rows at more than TH.tyreKmh with that wheel's pressure and temperature
+ * both known, brought to 20 °C; n: those rows (the smallest of the known wheels). A wheel heard for under a minute at
+ * speed (Health.TH.minRows) while another was heard for longer is null: a weak sensor does not take the trip from the
+ * others. fuel0, fuel1: the median level over the first and the last TH.fuelMs of the rows that have one, by the trip's own
+ * time (another boot goes on). ups, only when there is one: the refuels inside the trip (FuelUps).
  */
 const path = require('path');
 const F = require('./format');
+const Health = require('./car_health');
 
 let CarRuns;
 try {
@@ -61,13 +69,21 @@ const TH = Object.freeze({
     tyreMinN: 3,            // ... at least this many
     tyreStartMs: 180000,    // 'start': the samples of the first 3 min of the trip
     tyreEndMs: 180000,      // 'end': the samples of the last 3 min of the wheel's samples
-    tyreLow: -0.15,         // bar: a wheel is low in a trip when its median is this far below the other wheel of its axle
+    tyreLow: -0.15,         // bar: a wheel is low in a trip when it is this far below the other wheel of its axle and below its own habit against it ...
+    tyreHabitMin: 8,        // ... the habit: the median of the trips before the last three, this many at least; with fewer ...
+    tyreLowNew: -0.25,      // ... low is this far below the other wheel (a car may keep 0.1 bar between them, read as 0.2 by the step)
     tyreSlack: 0.02,        // bar: 'not better than two trips ago' allows this much reading noise
     tyreDrop: 0.20,         // bar: a wheel lost this much against the other wheel of its axle between start and end of a trip
     tyreTrips: 3,           // slow puncture: low in each of the last 3 trips with tyre data
     tyreHist: 20,           // trips kept in tyres.json
     modeGapMs: 5000,        // the drive modes' time: a step between rows up to this (a stalled tick too); longer: none
-    modesKeep: 32           // the drive modes kept per trip (a column of odd text: the first 32 codes)
+    modesKeep: 32,          // the drive modes kept per trip (a column of odd text: the first 32 codes)
+    healthBar: [0.5, 5],    // bar: a pressure outside is no reading (the car's history, car_health.js) ...
+    healthC: [-40, 120],    // °C: ... a tyre temperature either
+    fuelMs: 120000,         // the level at the start and at the end: the median over this long (it sloshes by a litre)
+    fuelUps: 8,             // refuels kept per trip
+    fuelMax: 200,           // l: above is no level
+    odoMax: 5e6             // km: above (and 0) is no odometer
 });
 
 const WHEELS = ['fl', 'fr', 'rl', 'rr'];
@@ -242,17 +258,31 @@ function relative(vals) {
     return any ? out : null;
 }
 
+/** A wheel's deltas in the trips up to sort's, oldest first. */
+const deltasOf = (hist, sort, w) => hist.filter((h) => h.sort <= sort && h.delta && isNum(h.delta[w])).map((h) => h.delta[w]);
+
+/** The wheel's own habit against the other wheel of its axle: the median delta of the trips before the last three; null under tyreHabitMin. */
+function habitOf(hist, sort, w) {
+    const before = deltasOf(hist, sort, w).slice(0, -TH.tyreTrips);
+    return before.length >= TH.tyreHabitMin ? median(before) : null;
+}
+
 /**
  * The slow-puncture rule: hist is tyres.json's list ({ trip, sort, delta }) by sort; sort this trip's. -> the wheels
- * low (delta <= tyreLow) in each of the last tyreTrips trips with data for that wheel up to this one, the last not
- * better than the first of them (with tyreSlack of reading noise).
+ * low in each of the last tyreTrips trips with data for that wheel up to this one, the last not better than the first
+ * of them (with tyreSlack of reading noise). Low: tyreLow under the wheel's own habit, the median delta of the trips
+ * before those three, and as much under the other wheel; with fewer than tyreHabitMin of them, tyreLowNew under the other
+ * wheel. Both, for a habit alone blames the good wheel: while the other one leaked, this one's usual was 'above it', and
+ * once that is pumped back this one is 'below its usual'. The receiver asks only about wheels that the car's history
+ * cannot judge (car_health.js quiet).
  */
 function slowWheels(hist, sort) {
     return WHEELS.filter((w) => {
-        const list = hist.filter((h) => h.sort <= sort && h.delta && isNum(h.delta[w]));
+        const list = deltasOf(hist, sort, w);
         if (list.length < TH.tyreTrips) return false;
-        const last = list.slice(-TH.tyreTrips);
-        return last.every((h) => h.delta[w] <= TH.tyreLow + 1e-9) && last[last.length - 1].delta[w] <= last[0].delta[w] + TH.tyreSlack + 1e-9;
+        const last = list.slice(-TH.tyreTrips), habit = habitOf(hist, sort, w);
+        const under = habit !== null ? Math.min(habit, 0) + TH.tyreLow : TH.tyreLowNew;
+        return last.every((d) => d <= under + 1e-9) && last[last.length - 1] <= last[0] + TH.tyreSlack + 1e-9;
     });
 }
 
@@ -261,6 +291,80 @@ function dropWheels(tyres) {
     const a = relative(tyres && tyres.start), b = relative(tyres && tyres.end);
     if (!a || !b) return [];
     return WHEELS.filter((w) => isNum(a[w]) && isNum(b[w]) && a[w] - b[w] >= TH.tyreDrop - 1e-9);
+}
+
+/* ---------------- the car's history: the level's ends ---------------- */
+
+/** The median of [[value, count]]. */
+function medianOf(pairs) {
+    const a = pairs.slice().sort((x, y) => x[0] - y[0]);
+    const n = a.reduce((s, x) => s + x[1], 0);
+    if (!n) return null;
+    const at = (i) => { let c = 0; for (const x of a) { c += x[1]; if (c > i) return x[0]; } return a[a.length - 1][0]; };
+    return n % 2 ? at((n - 1) / 2) : (at(n / 2 - 1) + at(n / 2)) / 2;
+}
+
+/** The fuel level over the first and the last TH.fuelMs of its rows: t is the trip's own clock, never back. Bounded: a stretch of one value is one entry a second. */
+class FuelEnds {
+    constructor() {
+        this.t0 = null;
+        this.head = new Map();       // value -> rows, over the first TH.fuelMs
+        this.tail = [];              // [value, rows, from, to], the last TH.fuelMs
+    }
+
+    add(t, v) {
+        if (this.t0 === null) this.t0 = t;
+        if (t - this.t0 <= TH.fuelMs && (this.head.has(v) || this.head.size < 256)) this.head.set(v, (this.head.get(v) || 0) + 1);
+        const e = this.tail[this.tail.length - 1];
+        if (e && e[0] === v && t - e[2] < 1000) { e[1]++; e[3] = t; } else this.tail.push([v, 1, t, t]);
+        while (this.tail[0][3] < t - TH.fuelMs || this.tail.length > 4000) this.tail.shift();
+    }
+
+    start() { return medianOf(Array.from(this.head)); }
+    end() { return medianOf(this.tail); }
+}
+
+/**
+ * The refuels inside a trip (the ignition stays on at the pump, so the recorder goes on): the level as medians over
+ * TH.fuelMs, one after another. A median Health.TH.refuelL or more over the lowest one since the last refuel is a refuel, and
+ * goes on while the next one is higher still. -> list: [{ from, to: the levels, l; odo: km where it began to rise, or null;
+ * at: ms from the trip's first row by its own clock }], at most TH.fuelUps.
+ */
+class FuelUps {
+    constructor() {
+        this.list = [];
+        this.win = null;             // the median being gathered: { t0, t1, odo, vals }
+        this.low = null;             // the lowest median since the last refuel
+        this.up = null;              // the refuel the last median belonged to
+    }
+
+    add(t, v, odo) {
+        if (this.win && t - this.win.t0 > TH.fuelMs) this._close();
+        if (!this.win) this.win = { t0: t, t1: t, odo, vals: new Map() };
+        const w = this.win;
+        w.t1 = t;
+        if (w.vals.has(v) || w.vals.size < 256) w.vals.set(v, (w.vals.get(v) || 0) + 1);
+    }
+
+    _close() {
+        const w = this.win, m = medianOf(Array.from(w.vals));
+        this.win = null;
+        if (this.up && m > this.up.to) this.up.to = this.low = m;
+        else if (this.low !== null && m - this.low >= Health.TH.refuelL - 1e-9 && this.list.length < TH.fuelUps) {
+            this.up = { from: this.low, to: m, odo: w.odo, at: Math.round(w.t0) };
+            this.list.push(this.up);
+            this.low = m;
+        } else {
+            this.up = null;
+            if (this.low === null || m < this.low) this.low = m;
+        }
+    }
+
+    /** The last stretch counts from half of TH.fuelMs on: a few rows are a splash. */
+    end() {
+        if (this.win && this.win.t1 - this.win.t0 >= TH.fuelMs / 2) this._close();
+        return this.list;
+    }
 }
 
 /* ---------------- one trip ---------------- */
@@ -298,6 +402,14 @@ class TripCalc {
         this.prevVal = {};           // no fresh mask: each column's value in the row before (a sample is a change)
         this.modeAt = null;          // the drive mode the row before holds (modeCode), or null
         this.modeMs = new Map();     // drive mode -> ms
+        this.p20 = {};               // the car's history: each wheel's sums over the rows at speed { p, t, n }
+        WHEELS.forEach((w) => { this.p20[w] = { p: 0, t: 0, n: 0 }; });
+        this.odo0 = null;
+        this.odo1 = null;
+        this.fuel = new FuelEnds();
+        this.ups = new FuelUps();
+        this.ownT = 0;               // the trip's own clock: the rows' mono, going on over a boot or time going back
+        this.ownLast = null;
     }
 
     /**
@@ -313,6 +425,7 @@ class TripCalc {
             this.gap();
             this._forget();
             this.bootN++;
+            this.ownLast = null;
         } else if (this.prevSeq === null || seq !== this.prevSeq + 1) this.gap();
         this.boot = boot;
         this.prevSeq = seq;
@@ -341,6 +454,8 @@ class TripCalc {
             }
             const dt = this.lastT === null ? 0 : t - this.lastT;
             this.lastT = t;
+            if (this.ownLast !== null && t > this.ownLast) this.ownT += t - this.ownLast;
+            this.ownLast = t;
             if (this.t0 === null) this.t0 = t;
             this.rows++;
             const fresh = r[2];
@@ -365,6 +480,9 @@ class TripCalc {
             this.c.glong = num(ix.glong);
             this.hist.push({ t, seq, off: this.cur.off, timed: this.cur.timed, gear, amb: this.c.amb, oil, mode: this.c.mode, prog: this.c.prog, glong: this.c.glong });
             [['odo', ix.odo], ['range', ix.range], ['fuel', ix.fuel], ['fuelPct', ix.fuelPct]].forEach((x) => { const v = num(x[1]); if (v !== null) this.last[x[0]] = v; });
+            const odo = num(ix.odo), fuel = num(ix.fuel);
+            if (odo !== null && odo > 0 && odo <= TH.odoMax) { if (this.odo0 === null) this.odo0 = odo; this.odo1 = odo; }
+            if (fuel !== null && fuel >= 0 && fuel <= TH.fuelMax) { this.fuel.add(this.ownT, fuel); this.ups.add(this.ownT, fuel, this.odo1); }
             const v = num(ix.speed);
             this.kmh = v;
             // the speed's sample at this row (an empty cell with its bit set: the car's "no value"); a stretch's first
@@ -393,6 +511,10 @@ class TripCalc {
                 if (isFresh(pr[w], pv) && pv > 0) this.wheels[w].add(t, pv, this.kmh, this.t0);
                 const tv = num(tt[w]);
                 if (tv !== null) this.wheels[w].temp = tv;
+                if (v !== null && v > TH.tyreKmh && pv !== null && tv !== null && pv >= TH.healthBar[0] && pv <= TH.healthBar[1] && tv >= TH.healthC[0] && tv <= TH.healthC[1]) {
+                    const s = this.p20[w];
+                    s.p += pv; s.t += tv; s.n++;
+                }
             }
         }
     }
@@ -492,7 +614,21 @@ class TripCalc {
         if (!run.timed) this.found.push(run);
     }
 
-    /** -> { runs, runs_n, dropped, runs_bad, tyres: { start, end, med, delta, temps_end }, cold_ms, modes: [{ mode, ms }], rows, segs, last } */
+    /** The trip's row for the car's history (car_health.js), what is known of it. */
+    _health() {
+        const p20 = {}, n = [], long = WHEELS.some((w) => this.p20[w].n >= Health.TH.minRows);
+        WHEELS.forEach((w) => {
+            const s = this.p20[w], known = s.n > 0 && (!long || s.n >= Health.TH.minRows);
+            p20[w] = known ? r3(Health.at20(s.p / s.n, s.t / s.n)) : null;
+            if (known) n.push(s.n);
+        });
+        const out = { p20, n: n.length ? Math.min.apply(null, n) : 0, odo0: this.odo0, odo1: this.odo1, fuel0: this.fuel.start(), fuel1: this.fuel.end() };
+        const ups = this.ups.end();
+        if (ups.length) out.ups = ups;
+        return out;
+    }
+
+    /** -> { runs, runs_n, dropped, runs_bad, tyres: { start, end, med, delta, temps_end }, cold_ms, modes: [{ mode, ms }], health, rows, segs, last } */
     finish() {
         this.rowRuns.reset();
         this._settle(Infinity);
@@ -527,6 +663,7 @@ class TripCalc {
             cold_ms: Math.round(this.coldMs),
             modes: Array.from(this.modeMs).map((x) => ({ mode: x[0], ms: Math.round(x[1]) })).filter((x) => x.ms > 0)
                 .sort((a, b) => b.ms - a.ms || (a.mode < b.mode ? -1 : a.mode > b.mode ? 1 : 0)),
+            health: this._health(),
             rows: this.rows,
             segs: this.segs,
             last: {
@@ -549,19 +686,20 @@ function bestRun(runs, kind, okOnly) {
 }
 
 /**
- * The warnings' conditions: -> [{ code, value?, wheel? }]. view: trips.js tripView (max); calc: finish()'s result;
- * slow, drop: the wheels of slowWheels / dropWheels. No data, no warning.
+ * The warnings' conditions: -> [{ code, value?, wheel?, habit? }]. view: trips.js tripView (max); calc: finish()'s result;
+ * slow, drop: the wheels of slowWheels / dropWheels; habit(w): the wheel was judged by its own habit (its words say so).
+ * No data, no warning. The car's history adds its own (car_health.js: tyre_loss, tyres_all).
  */
-function warnings(view, calc, slow, drop) {
+function warnings(view, calc, slow, drop, habit) {
     const out = [];
     const mx = (view && view.max) || {};
     if (isNum(mx.oil_temp_c) && mx.oil_temp_c >= TH.oilHot) out.push({ code: 'oil_hot', value: mx.oil_temp_c });
     if (isNum(mx.coolant_temp_c) && mx.coolant_temp_c >= TH.coolantHot) out.push({ code: 'coolant_hot', value: mx.coolant_temp_c });
     if (isNum(mx.gearbox_oil_temp_c) && mx.gearbox_oil_temp_c >= TH.gearboxHot) out.push({ code: 'gearbox_hot', value: mx.gearbox_oil_temp_c });
     if (calc.cold_ms >= TH.coldMs) out.push({ code: 'cold_revs', value: Math.round(calc.cold_ms / 100) / 10 });
-    (slow || []).forEach((w) => out.push({ code: 'tyre_slow', wheel: w }));
+    (slow || []).forEach((w) => out.push(habit && habit(w) ? { code: 'tyre_slow', wheel: w, habit: true } : { code: 'tyre_slow', wheel: w }));
     (drop || []).forEach((w) => out.push({ code: 'tyre_drop', wheel: w }));
     return out;
 }
 
-module.exports = { TH, WHEELS, PARTNER, KINDS, MODE_CODES, RowRuns, Wheel, TripCalc, median, relative, slowWheels, dropWheels, cmpRuns, bestRun, warnings, keepRuns, dedup, modeCode };
+module.exports = { TH, WHEELS, PARTNER, KINDS, MODE_CODES, RowRuns, Wheel, TripCalc, median, relative, slowWheels, habitOf, dropWheels, cmpRuns, bestRun, warnings, keepRuns, dedup, modeCode };

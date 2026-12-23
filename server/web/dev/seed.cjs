@@ -10,6 +10,10 @@
  * login dev / dev-password-12 (the login page: RECV_UI_PASS migrated into DIR/auth/owner.json at the first start, the
  * cookies without Secure, cc_sid / cc_pre, since this is plain http) and a pairing request waiting on /cars, the page
  * from server/web/dist (npm run build; RECV_WEB_DIR elsewhere). --fresh empties DIR first.
+ *
+ * For «Состояние» the six trips tell one story (the rear left loses air, a refuel before the motorway) after five weeks of
+ * history whose trips are no longer there: reports/<car>/health.json written before the first start (seedHealth). Two
+ * more cars have only such a file: car-fresh (one trip yet) and car-partly (a wheel without a sensor, no odometer lately).
  */
 const fs = require('fs');
 const os = require('os');
@@ -70,19 +74,25 @@ const lapSpeed = (s) => {
     return Math.min(175, Math.sqrt(8.8 / Math.max(k, 1e-4)) * 3.6);
 };
 
+// odo, fuel: at the start; rl: the rear left's pressure at 20 C in that trip (the other three hold P20)
+const P20 = { fl: 2.44, fr: 2.45, rl: 2.34, rr: 2.44 };
+const L100 = 11;
+/** A tyre's gauge pressure at temp C, from its pressure at 20 C. */
+const hot = (p20, temp) => (p20 + 1) * (temp + 273.15) / 293.15 - 1;
+
 const DRIVES = [
-    { id: 'city', start: at(0, 8, 32), durS: 22 * 60, curv: meander(0.004, 0.003), oil0: 40, speed: steps([
+    { id: 'city', start: Math.min(at(0, 8, 32), now - 2 * 3600000), odo: 24902, fuel: 41, rl: 2.12, durS: 22 * 60, curv: meander(0.004, 0.003), oil0: 40, speed: steps([
         [8, () => 0], [30, (t) => Math.min(50, t * 3.2)], [420, (t) => cruise(42, 12, 25)(t)], [460, (t) => brake(40, 1)(t)],
         [500, () => 0], [900, (t) => Math.min(55, t * 2) - 8 * Math.max(0, Math.sin(t / 40))], [1320, (t) => cruise(38, 14, 30)(t)]]) },
-    { id: 'motorway', start: at(1, 17, 5), durS: 48 * 60, curv: meander(0.0004, 0.0001), oil0: 70, speed: steps([
+    { id: 'motorway', start: at(1, 17, 5), odo: 24790, fuel: 52, rl: 2.15, durS: 48 * 60, curv: meander(0.0004, 0.0001), oil0: 70, speed: steps([
         [5, () => 0], [40, (t) => Math.min(90, t * 3)], [2200, (t) => cruise(128, 9, 70)(t)], [2400, (t) => cruise(105, 5, 30)(t)],
         [2880, (t) => cruise(70, 20, 40)(t)]]) },
-    { id: 'track', start: at(2, 11, 40), durS: 30 * 60, oil0: 85, launches: true, lapFrom: 150, curv: (s, t) => (t < 150 ? 0 : circuit(s)),
+    { id: 'track', start: at(2, 11, 40), odo: 24706, fuel: 25, rl: 2.17, durS: 30 * 60, oil0: 85, launches: true, lapFrom: 150, curv: (s, t) => (t < 150 ? 0 : circuit(s)),
         speed: (t, s) => steps([[10, () => 0], [24, launch(140)], [40, (x) => brake(140, 8)(x)], [70, () => 0], [84, launch(150)],
             [100, (x) => brake(150, 9)(x)], [130, () => 0], [146, launch(160)], [150, () => 120], [1720, () => lapSpeed(s)], [1800, (x) => brake(80, 1)(x)]])(t) },
-    { id: 'hop', start: at(3, 19, 12), durS: 6 * 60, curv: meander(0.006, 0.002), oil0: 30, speed: steps([[10, () => 0], [360, (t) => cruise(35, 10, 20)(t)]]) },
-    { id: 'gap', start: at(5, 9, 0), durS: 15 * 60, curv: meander(0.002, 0.001), oil0: 55, drop: [7], speed: steps([[6, () => 0], [900, (t) => cruise(75, 25, 50)(t)]]) },
-    { id: 'now', start: now - 9 * 60000, durS: 8 * 60, curv: meander(0.003, 0.001), oil0: 60, open: true, speed: steps([[4, () => 0], [480, (t) => cruise(60, 15, 30)(t)]]) }
+    { id: 'hop', start: at(3, 19, 12), odo: 24668, fuel: 27, rl: 2.20, durS: 6 * 60, curv: meander(0.006, 0.002), oil0: 30, speed: steps([[10, () => 0], [360, (t) => cruise(35, 10, 20)(t)]]) },
+    { id: 'gap', start: at(5, 9, 0), odo: 24620, fuel: 31, rl: 2.25, durS: 15 * 60, curv: meander(0.002, 0.001), oil0: 55, drop: [7], speed: steps([[6, () => 0], [900, (t) => cruise(75, 25, 50)(t)]]) },
+    { id: 'now', start: now - 9 * 60000, odo: 24921, fuel: 39, rl: 2.12, durS: 8 * 60, curv: meander(0.003, 0.001), oil0: 60, open: true, speed: steps([[4, () => 0], [480, (t) => cruise(60, 15, 30)(t)]]) }
 ];
 
 function tripId(d, i) {
@@ -102,7 +112,7 @@ function rows(d) {
     const n = d.durS * 10;
     const held = {};
     let lat = LAT0 + (d.start % 7) * 0.01, lon = LON0 + (d.start % 5) * 0.01, hdg = (d.start % 360) * Math.PI / 180;
-    let vPrev = 0, odo = 24310 + (d.start % 900), dist = 0, lapDist = 0;
+    let vPrev = 0, odo = d.odo, dist = 0, lapDist = 0;
     const r = crypto.createHash('sha256').update(d.id).digest();
     let ri = 0;
     const rnd = () => { ri = (ri + 1) % r.length; return r[ri] / 255 - 0.5; };
@@ -131,11 +141,14 @@ function rows(d) {
             boost_fes_kpa: 100 + 150 * thr, torque_nm: 450 * thr, power_pct: 100 * thr, torque_pct: 100 * thr,
             coolant_temp_c: Math.min(92, d.oil0 + 20 + t / 20), oil_temp_c: Math.min(d.launches ? 118 : 104, d.oil0 + t / 25),
             gearbox_oil_temp_c: Math.min(95, d.oil0 - 5 + t / 35), ambient_temp_c: 6.5 + Math.sin(t / 600),
-            fuel_l: Math.round(40 - t / 120), range_km: Math.round(520 - t / 12), odo_km: Math.floor(odo)
+            fuel_l: Math.round(d.fuel - (odo - d.odo) * L100 / 100), range_km: Math.round((d.fuel - (odo - d.odo) * L100 / 100) * 100 / L100), odo_km: Math.floor(odo)
         };
         if (i % 20 === 0) Object.assign(vals, { boost_dme_kpa: 98 + 150 * thr, boost_target_kpa: 100 + 160 * thr, oil_press_bar: 1.5 + rpm / 2500, intake_temp_c: 22 + 8 * thr, charge_air_temp_c: 30 + 20 * thr, battery_v: 14.2, rev_limit_rpm: 6900 });
         if (i % 10 === 0) Object.assign(vals, { lat, lon, alt_m: 120 + 10 * Math.sin(t / 200), heading_deg: ((hdg * 180 / Math.PI) % 360 + 360) % 360, gps_fix: 3, gnss_lat: lat + 0.00001, gnss_lon: lon });
-        if (i % 100 === 0) Object.assign(vals, { tyre_press_fl_bar: 2.45 + t / 9000, tyre_press_fr_bar: 2.47 + t / 9000, tyre_press_rl_bar: 2.38 + t / 9000, tyre_press_rr_bar: 2.40 + t / 9000, tyre_temp_fl_c: 18 + t / 60, tyre_temp_fr_c: 18 + t / 58, tyre_temp_rl_c: 17 + t / 62, tyre_temp_rr_c: 17 + t / 61 });
+        if (i % 100 === 0) {
+            const T = { fl: 14 + Math.min(20, t / 60), fr: 14 + Math.min(20, t / 58), rl: 13 + Math.min(20, t / 62), rr: 13 + Math.min(20, t / 61) };
+            Object.keys(T).forEach((w) => { vals['tyre_temp_' + w + '_c'] = T[w]; vals['tyre_press_' + w + '_bar'] = hot(w === 'rl' ? d.rl : P20[w], T[w]); });
+        }
         const flags = new Array(NC).fill(false);
         Object.keys(vals).forEach((k) => {
             if (IDX[k] === undefined) return;
@@ -306,11 +319,56 @@ function seedCams() {
     }
 }
 
+/**
+ * What reports/<car>/health.json (server/lib/car_health.js) keeps of trips that are no longer on the server: five weeks
+ * of the demo car up to its first trip here, and the two cars for the page's empty and partly unknown states.
+ */
+function seedHealth() {
+    let k = 0;
+    const wob = () => { k++; return Math.sin(k * 12.9898) * 0.012; };
+    const r3 = (v) => Math.round(v * 1000) / 1000;
+    const row = (daysAgo, o) => {
+        const start = at(daysAgo, 8 + (k % 10), 15);
+        const p20 = {};
+        Object.keys(P20).forEach((w) => { const p = o.p20 && w in o.p20 ? o.p20[w] : P20[w]; p20[w] = p === null ? null : r3(p + wob()); });
+        return { trip: tripId({ start, id: 'old' }, daysAgo), sort: start, start, end: start + 35 * 60000, odo0: o.odo0, odo1: o.odo1, fuel0: o.fuel0, fuel1: o.fuel1, p20, n: 12000 };
+    };
+    const save = (car, trips) => {
+        const dir = path.join(DATA, 'reports', car);
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(path.join(dir, 'health.json'), JSON.stringify({ v: 1, trips }));
+    };
+    const demo = [];
+    let odo = 22700, fuel = 24;
+    for (let d = 41; d >= 7; d--) {
+        if (d % 5 === 3) continue;                              // no trip that day
+        const km = 38 + (d * 17) % 40, l = km * (10.5 + (d % 7) / 2) / 100;
+        if (fuel - l < 6) fuel = 52;                            // refuelled before this trip
+        demo.push(row(d, { odo0: odo, odo1: odo + km, fuel0: Math.round(fuel), fuel1: Math.round(fuel - l) }));
+        odo += km;
+        fuel -= l;
+    }
+    // the last of them runs into the first trip here (24620 km, 31 l): what lies between was driven unrecorded
+    const shift = 24620 - Math.round((fuel - 31) / L100 * 100) - odo;
+    demo.forEach((r) => { r.odo0 += shift; r.odo1 += shift; });
+    save(CAR, demo);
+    save('car-fresh', [row(1, { odo0: 8010, odo1: 8033, fuel0: 47, fuel1: 44 })]);
+    save('car-partly', [12, 11, 9, 8, 6, 5, 3, 2].map((d, i) => row(d, {
+        odo0: i < 6 ? 51200 + i * 60 : null, odo1: i < 6 ? 51250 + i * 60 : null, fuel0: i < 4 ? 40 - i * 7 : 54 - (i - 4) * 6, fuel1: i < 4 ? 34 - i * 7 : 49 - (i - 4) * 6,
+        p20: { fl: 2.44 - i * 0.027, rr: null }
+    })));
+    // the last values as a trip's report would leave them (state.json): no range, no rear right
+    fs.writeFileSync(path.join(DATA, 'reports', 'car-partly', 'state.json'), JSON.stringify({
+        v: 1, trip: null, at: at(2, 15, 50), odo_km: null, range_km: null, fuel_l: 31, tyres: { fl: 2.3, fr: 2.5, rl: 2.4, rr: null }
+    }));
+}
+
 async function main() {
     if (args.includes('--fresh')) fs.rmSync(DATA, { recursive: true, force: true });
     const seeded = fs.existsSync(path.join(DATA, '.seeded'));
     fs.mkdirSync(DATA, { recursive: true });
     seedCams();
+    if (!seeded) seedHealth();
     const env = {
         RECV_DATA: DATA, RECV_UI_USER: USER, RECV_UI_PASS: PASS, PORT: String(PORT), RECV_HOST: '127.0.0.1', RECV_DOMAIN: '127.0.0.1:' + PORT,
         RECV_TOKENS: CAR + ':' + TOKEN, RECV_TZ: process.env.RECV_TZ || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
@@ -320,7 +378,8 @@ async function main() {
     // the map's tiles (lib/tiles.js): RECV_TILES=off, another provider, a contact for its User-Agent, the cache's size
     for (const k of ['RECV_TILES', 'RECV_TILES_URL', 'RECV_TILES_CONTACT', 'RECV_TILES_MAX_MB']) if (process.env[k]) env[k] = process.env[k];
     // cookies without Secure (cc_sid, cc_pre): a browser on plain http would drop __Host- ones (tests and this seed only)
-    const srv = await R.start({ env, over: { cookieInsecure: true }, sink: (line) => { if (/"lvl":"(warn|error)"/.test(line)) process.stderr.write(line + '\n'); } });
+    // the reports at once, not two minutes after the start
+    const srv = await R.start({ env, over: { cookieInsecure: true, reportFirstMs: 2000, reportSweepMs: 5000, reportBatch: 6 }, sink: (line) => { if (/"lvl":"(warn|error)"/.test(line)) process.stderr.write(line + '\n'); } });
     if (!seeded) {
         let n = 0;
         for (let i = 0; i < DRIVES.length; i++) {

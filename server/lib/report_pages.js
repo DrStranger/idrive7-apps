@@ -2,8 +2,9 @@
 /**
  * report_pages.js - the owner's pages of the trip reports (server/REPORTS.md "Pages"), in Russian, no script:
  *
- *   the «Отчёт» box on /t/<car>/<trip>   warnings, the drive modes' shares, runs (conditions, «рекорд», «неточно»), tyres,
+ *   the «Отчёт» box on /t/<car>/<trip>   warnings, the refuel, the drive modes' shares, runs (conditions, «рекорд», «неточно»), tyres,
  *                                        the Telegram line
+ *   /car «Состояние»                         the tyres at 20 °C against their own habit, the fuel per tank (car_health.js); ?car=<id>
  *   /records «Рекорды»                    best 0-100 and 80-120, the tens, the latest 20, other records, tyres
  *   /tg «Telegram»                        off / not answering / the binding code / bound (check, unbind), send errors
  *
@@ -14,6 +15,7 @@ const H = require('./http');
 const S = require('./svg');
 const X = require('./report_text');
 const C = require('./report_calc');
+const Health = require('./car_health');
 
 const esc = S.esc;
 const isNum = (v) => typeof v === 'number' && isFinite(v);
@@ -51,6 +53,7 @@ function sentKind(id) {
     if (id.indexOf('auth-') === 0) return 'login';
     return 'trip';
 }
+const TEMP_NOTE = 'Давление приведено к 20 °C, чтобы мороз и нагрев не мешали сравнивать.';
 const SENT_RU = { trip: 'поездка', test: 'проверка', login: 'вход на сайт', storm: 'попытки входа' };
 
 /** A drive_mode (a CSV cell, a wire number, a run's bucket) in Russian; an unknown one as it came; null for none. */
@@ -157,6 +160,8 @@ function make(o) {
         else if (!o.sameBasis(rep.basis, o.basisOf(view))) b += '<p class="muted">Отчёт скоро пересчитается по новым правилам.</p>';
         if (rep.complete === 'partial') b += '<p class="muted">Часть сегментов не дошла: отчёт по тому, что есть.</p>';
         (rep.warnings || []).forEach((w) => { b += '<p class="warn">⚠ ' + esc(X.warnText(w)) + '</p>'; });
+        const refuel = X.refuelText(rep.refuel);
+        if (refuel) b += '<p>' + esc(refuel) + '</p>';
         const md = modeShares(rep.modes);
         if (md) b += '<p>' + (md.list.length > 1 ? 'Режимы езды' : 'Режим езды') + ': ' + esc(md.text) + '</p>';
         const runs = Array.isArray(rep.runs) ? rep.runs : [];
@@ -187,6 +192,89 @@ function make(o) {
         }
         b += '<p>' + await tgLine(rep) + '</p>';
         return b + '</div>';
+    }
+
+    /* ---------------- /car ---------------- */
+
+    /** «Состояние» as data (the shape: the top of car_health.js): want, the car asked for; else the one that drove last. */
+    async function carData(want) {
+        const cars = await rs.cars();
+        let car = cars.indexOf(want) >= 0 ? want : null;
+        if (car === null) {
+            let at = -Infinity;
+            for (const c of cars) {
+                const ix = await rs.index(c);
+                const last = Object.keys(ix.trips).reduce((a, id) => Math.max(a, ix.trips[id].sort || 0), 0);
+                if (last > at) { at = last; car = c; }
+            }
+        }
+        // a history that cannot be read now: the page without it (the next report says so in the log)
+        const rows = car === null ? [] : await rs.health(car).then((h) => h.rows, () => []);
+        const v = Health.view(rows, car === null ? null : await rs.readState(car));
+        v.tyres.series.forEach((s) => { s.tripThere = store.index.has(car + '/' + s.trip); });
+        const said = v.tyres.verdict.map((w) => X.warnText(w));
+        v.tyres.verdict = said.length ? said.join('. ') : null;
+        return Object.assign({ cars, car, counting: car === null ? 0 : o.waiting(await rs.index(car), car, 0).length }, v);
+    }
+
+    /** The change as the two figures above it give it: «2,44» and «2,44» is 0,00, whatever the third decimals say. */
+    function change(w) {
+        if (!isNum(w.now) || !isNum(w.base)) return '—';
+        const d = Math.round(Number(w.now.toFixed(2)) * 100) - Math.round(Number(w.base.toFixed(2)) * 100);
+        return (d > 0 ? '+' : '') + num(d / 100, 2);
+    }
+    const about = (x, unit) => (isNum(x) ? '≈' + num(x, 0) + ' ' + unit : '—');
+    /** A wheel's state in words. */
+    function wheelState(w) {
+        if (w.base === null) return w.now === null ? 'нет данных' : 'рано судить';
+        if (w.level > 0) return w.loss >= Health.TH.othersBar ? '<span class="warn">теряет</span>' : 'проседала';
+        return w.loss >= Health.TH.othersBar ? 'чуть ниже' : w.loss <= -Health.TH.othersBar ? 'чуть выше' : 'держит';
+    }
+
+    function tyresHtml(d) {
+        const t = d.tyres, W = Health.WHEELS;
+        let b = '<h2>Шины</h2>';
+        if (!t.seen) return b + '<p>' + X.NO_TYRES + '</p>';
+        if (t.verdict) b += '<p class="warn">⚠ ' + esc(t.verdict) + '</p>';
+        else if (!t.enough) b += '<p>' + (t.need === 1 ? 'Нужна' : 'Нужно') + ' ещё ' + t.need + ' ' + X.plural(t.need, 'поездка', 'поездки', 'поездок') + ', чтобы судить о давлении.</p>';
+        if (!t.series.length) return b;
+        const row = (name, f) => '<tr><td>' + name + '</td>' + W.map((w) => '<td>' + f(t.wheels[w]) + '</td>').join('') + '</tr>';
+        b += '<p class="muted">' + TEMP_NOTE + '</p><div class="wrap"><table><tr><th>Бар</th>' + W.map((w) => '<th>' + X.WHEEL_RU[w] + '</th>').join('') + '</tr>' +
+            row('Сейчас', (w) => num(w.now, 2)) + row('Обычно', (w) => num(w.base, 2)) + row('Разница', change) +
+            row('Состояние', wheelState) + row('На приборе', (w) => num(w.raw, 1)) + '</table></div>' +
+            '<h3>По поездкам, бар при 20 °C</h3><div class="wrap"><table><tr><th>Поездка</th>' + W.map((w) => '<th>' + X.WHEEL_RU[w] + '</th>').join('') + '</tr>';
+        t.series.slice(-20).reverse().forEach((s) => {
+            // the mark on its own line: the four wheels stay on a phone's screen
+            b += '<tr><td>' + (s.tripThere ? tripLink(d.car, s.trip, when(s.t)) : when(s.t) + '<br><span class="muted">удалена</span>') + '</td>' + W.map((w) => '<td>' + num(s[w], 2) + '</td>').join('') + '</tr>';
+        });
+        return b + '</table></div>';
+    }
+
+    function fuelHtml(d) {
+        const f = d.fuel, c = f.current;
+        let b = '<h2>Топливо</h2><div class="box"><dl><dt>В баке</dt><dd>' + about(f.level_l, 'л') + '</dd><dt>Запас хода</dt><dd>' + (isNum(f.range_km) ? X.thousands(f.range_km) + ' км' : '—') +
+            '</dd>' + (isNum(f.at) ? '<dt>На когда</dt><dd>' + when(f.at) + '</dd>' : '') + '<dt>Этот бак, пока</dt><dd>';
+        if (c && isNum(c.l100)) b += about(c.l100, 'л/100 км') + ' · ' + X.thousands(c.km) + ' км, ' + about(c.litres, 'л');
+        else if (!f.seen) b += X.NO_FUEL;
+        else if (c && c.gap) b += X.GAP;
+        else if (c && !isNum(c.km)) b += 'пробег неизвестен';
+        else b += (c && c.km >= Health.TH.curKm ? 'Расход посчитаю, когда уйдёт ' + Health.TH.curL + ' л' : 'Расход посчитаю после ' + Health.TH.curKm + ' км') + (c ? ' (пока ' + X.thousands(c.km) + ' км)' : '');
+        b += '</dd></dl></div>';
+        if (!f.tanks.length) return b;
+        b += '<h3>Прошлые баки</h3><div class="wrap"><table><tr><th>С</th><th>По</th><th>Пробег</th><th>Топливо</th><th>Расход</th></tr>';
+        f.tanks.forEach((x) => {
+            b += '<tr><td>' + when(x.from) + '</td><td>' + when(x.to) + '</td><td>' + (isNum(x.km) ? X.thousands(x.km) + ' км' : '—') + '</td><td>' + about(x.litres, 'л') + '</td><td>' + about(x.l100, 'л/100 км') + '</td></tr>';
+        });
+        return b + '</table></div>';
+    }
+
+    async function car(req, res, url) {
+        const d = await carData(url.searchParams.get('car'));
+        let b = '<h1>Состояние</h1>';
+        if (d.cars.length > 1) b += '<p>' + d.cars.map((c) => (c === d.car ? '<b>' + esc(c) + '</b>' : '<a href="/car?car=' + esc(c) + '">' + esc(c) + '</a>')).join(' · ') + '</p>';
+        b += d.car === null ? '<p>Поездок пока нет: давление и расход появятся после первых поездок.</p>' :
+            d.counting ? '<p>' + X.COUNTING + d.counting + '.</p>' : tyresHtml(d) + fuelHtml(d);
+        H.sendHtml(res, 200, ui.page('Состояние', b));
     }
 
     /* ---------------- /records ---------------- */
@@ -328,6 +416,13 @@ function make(o) {
         };
     }
 
+    /** A report's refuel as data, with its words; null for none and for a report before receiver 0.35.0. */
+    function refuelData(r) {
+        const t = X.refuelText(r);
+        if (t === null) return null;
+        return { text: t, litres: r.litres, tank: r.tank && isNum(r.tank.km) && isNum(r.tank.l100) ? { km: r.tank.km, l100: r.tank.l100 } : null };
+    }
+
     /** The «Отчёт» box as data: state none (not yet: the last segment or waitH hours), computing, or ok. */
     async function tripData(car, trip, view) {
         const rep = await rs.readReport(car, trip);
@@ -345,6 +440,7 @@ function make(o) {
             stale: !o.sameSegs(rep.basis, o.basisOf(view)) ? 'segs' : !o.sameBasis(rep.basis, o.basisOf(view)) ? 'rules' : null,
             partial: rep.complete === 'partial',
             warnings: (rep.warnings || []).map((w) => X.warnText(w)),
+            refuel: refuelData(rep.refuel),
             modes: modeShares(rep.modes),
             runs: runs.slice(0, 30).map((r) => runData(car, r, (rep.records || []).indexOf(r.kind) >= 0 && bestOk[r.kind] === r)),
             runsMore: Math.max(0, runs.length - 30),
@@ -414,7 +510,7 @@ function make(o) {
         return out;
     }
 
-    return { tripBox, records, tg, data: { trip: tripData, records: recordsData, tg: tgData } };
+    return { tripBox, car, records, tg, data: { trip: tripData, car: carData, records: recordsData, tg: tgData } };
 }
 
-module.exports = { make, SKIP_RU, FAIL_RU, MSG, MODE_RU, PULSE_STALE_MS, EMPTY, CAR_NOTE, modeName, modeShares };
+module.exports = { make, SKIP_RU, FAIL_RU, MSG, MODE_RU, PULSE_STALE_MS, EMPTY, CAR_NOTE, TEMP_NOTE, modeName, modeShares };

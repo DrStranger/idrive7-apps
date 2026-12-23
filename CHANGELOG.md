@@ -4,6 +4,33 @@ Newest first. Dates are when the build was pushed.
 
 ## Dec 23 2026
 
+- **Receiver 0.35.0: «Состояние» — the tyres against themselves, the fuel per tank.** Server side only (`server/`,
+  `tools/`); the car's app does not change. Nothing to set up: the old trips are counted by themselves, three a minute,
+  without a message.
+  - **The car's history** (`server/lib/car_health.js`, `data/reports/<car>/health.json`): each trip leaves its mean tyre
+    pressures at speed brought to 20 °C, its odometer and its fuel level at both ends; the newest 1000 trips, also those
+    deleted from the server since.
+  - **Tyres.** Each wheel is judged against its own habit (the first trips since it was last pumped), not against the
+    other one: a wheel 0.15 bar down is said once («ЗЛ потеряла ≈0,2 бара за 9 дней, другие держат — похоже на медленный
+    прокол»), again per 0.1 more; 0.3 lost overnight is said on the first trip («проверьте колесо сейчас»). Tyres down together
+    are «Шины ниже на ≈0,15 бара, чем 40 дней назад — пора подкачать», and a wheel that lost clearly more than the rest is
+    still named. The days are counted from when it began to lose. A warning whose trip had no Telegram message goes with the
+    next one. Pumped tyres start again by themselves, a routine top-up of all four too. The
+    older «три поездки подряд» rule is left to wheels this one cannot judge, and compares with the wheel's usual difference
+    as well as with the other wheel (0.25 bar for a car with fewer than 8 earlier trips): a car set 0.1 bar apart left and
+    right, read as 0.2 by the sensors' step, would have been warned falsely.
+  - **Fuel.** Refuels are found by the level (5 l or more), the consumption is counted from one to the next by the
+    odometer; the first trip after a refuel says «Заправка: ≈25 л. Прошлый бак: ≈16 л/100 км, 240 км» in its message and
+    on its page. A refuel in the middle of a trip is found too. No number for a tank under 100 km or 8 l, with an unknown
+    odometer, or with 50 km unrecorded on less than 4 l/100 km (a refuel is missing).
+  - **«Состояние»** (`/car`, after «Поездки» in the menu; the old look too) and `/ui/api/car`: the four wheels, their habit
+    and state in words, the pressures by trip, the level, the range, the current tank and the last ones.
+  - A report made again because the calculation changed (now 4) never queues a message, also one that was held back then.
+    A trip that arrives late, between others, corrects what the later reports say. A lost or broken `health.json` is made
+    again from the reports.
+  - Checks: report_check §15 (the rows, the rules, the texts, the messages, the update without messages or changed records,
+    late and deleted trips, broken files, the old page's words, 1000 trips), §4 (the new threshold); ui_check §1-§3, §6 (`/car`, `/ui/api/car`). Builder, receiver and
+    tg at 0.35.0.
 - **Receiver 0.34.2: a second bought camera base, POIbase (KML), that only adds.** Server side only (`server/`,
   `tools/`). The owner copies the `.kml` files of his POIbase download to `in/paid/poibase/` himself (README «Купленная
   база (POIbase)»: `unzip`, `scp -p`, the same one-command swap as SCDB's); no POIbase data is in the repository.

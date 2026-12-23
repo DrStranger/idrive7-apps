@@ -74,6 +74,8 @@ export type Report =
       warnings: string[];
       /** the drive modes' shares of the trip (receiver 0.34.0); null for an older report or none recorded */
       modes?: { text: string; list: { code: string; label: string; ms: number; pct: number }[] } | null;
+      /** a refuel before or in this trip, in words (receiver 0.35.0); null for none or an older report */
+      refuel?: { text: string } | null;
       runs: Run[];
       runsMore: number;
       notes: { inexact: boolean; car: boolean };
@@ -160,6 +162,57 @@ export type Records = {
   }[];
   empty: string;
   carNote: string;
+};
+
+export type Wheel = 'fl' | 'fr' | 'rl' | 'rr';
+
+/** One wheel against its own habit: bar at 20 °C (server/lib/car_health.js, «The API»). */
+export type WheelHealth = {
+  /** the median of its last trips */
+  now: number | null;
+  /** its habit: the median of the first trips since it was last pumped; null while there are too few */
+  base: number | null;
+  /** base - now */
+  loss: number | null;
+  /** 0 holds; 1 lost 0.15 bar, one more per 0.10; never back down until it is pumped */
+  level: number;
+  /** ms: the first trip since it was last pumped */
+  since: number | null;
+  /** trips still needed before it is judged */
+  need: number;
+  /** the car's own last reading, not brought to 20 °C */
+  raw: number | null;
+};
+
+export type Tank = { from: number | null; to: number | null; km: number | null; litres: number | null; l100: number | null };
+
+export type CarHealth = {
+  cars: string[];
+  car: string | null;
+  /** older trips the server still counts after an update; above 0 the rest is of a part of the history only */
+  counting: number;
+  tyres: {
+    wheels: Record<Wheel, WheelHealth>;
+    /** the trips with enough minutes at speed, oldest first; tripThere: false when the trip was deleted from the server */
+    series: ({ t: number; trip: string; tripThere: boolean } & Wheels)[];
+    verdict: string | null;
+    /** at least one wheel is judged; else need: the trips still to go */
+    enough: boolean;
+    need: number;
+    /** false: 3 trips or more and never a pressure with its temperature */
+    seen: boolean;
+  };
+  fuel: {
+    level_l: number | null;
+    range_km: number | null;
+    at: number | null;
+    /** false: there are trips, and never a level in them */
+    seen: boolean;
+    /** since the last refuel; null: no level ever; gap: a refuel went by unrecorded, so no number for this tank */
+    current: { km: number | null; litres: number | null; l100: number | null; since: number | null; gap: boolean } | null;
+    /** the closed ones, newest first */
+    tanks: Tank[];
+  };
 };
 
 export type Tg = {

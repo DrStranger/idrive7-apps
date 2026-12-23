@@ -1,6 +1,6 @@
 import { createContext, useContext, type ReactNode } from 'react';
 import { NavLink, useLocation } from 'react-router';
-import { CarFront, Camera, LogOut, Route, Send, Timer, Trophy } from 'lucide-react';
+import { CarFront, Camera, Gauge, LogOut, Route, Send, Timer, Trophy } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { AppInfo } from '@/lib/types';
 
@@ -12,6 +12,7 @@ type Item = { to: string; label: string; icon: typeof Route; end?: boolean; badg
 function items(app: AppInfo | null): Item[] {
   const all: Item[] = [
     { to: '/', label: 'Поездки', icon: Route, end: true },
+    { to: '/car', label: 'Состояние', icon: Gauge, need: 'reports' },
     { to: '/records', label: 'Рекорды', icon: Trophy, need: 'reports' },
     { to: '/cams', label: 'Камеры', icon: Camera, need: 'cams' },
     { to: '/racebox', label: 'RaceBox', icon: Timer, need: 'racebox' },
@@ -63,7 +64,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           {nav.map((i) => (
             <NavLink key={i.to} to={i.to} end={i.end}>
               {({ isActive }) => (
-                <span className={cn('relative flex items-center gap-3 px-6 py-2.5 text-[15px] transition-colors', on(i, isActive) ? 'text-white' : 'text-muted-foreground hover:text-foreground')}>
+                <span className={cn('relative flex items-center gap-3 px-6 py-[11px] text-[15px] transition-colors', on(i, isActive) ? 'text-white' : 'text-muted-foreground hover:text-foreground')}>
                   {on(i, isActive) && <span className="bg-primary absolute top-1/2 left-0 h-[2px] w-4 -translate-y-1/2" />}
                   {i.label}
                   {i.badge ? <span className="tag tag-warn ml-auto">{i.badge}</span> : null}

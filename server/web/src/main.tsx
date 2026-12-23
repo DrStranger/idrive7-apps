@@ -16,8 +16,9 @@ import CamsPage from '@/pages/cams';
 import RaceboxPage from '@/pages/racebox';
 import NotFound from '@/pages/not-found';
 
-// the charts are the heavy part: loaded with the trip page only
+// the charts are the heavy part: loaded with the pages that draw them only
 const TripPage = lazy(() => import('@/pages/trip'));
+const CarPage = lazy(() => import('@/pages/car'));
 const RaceboxFilePage = lazy(() => import('@/pages/racebox-file'));
 
 function App() {
@@ -47,6 +48,7 @@ function App() {
                 <Routes>
                   <Route path="/" element={<TripsPage />} />
                   <Route path="/t/:car/:trip" element={<TripPage />} />
+                  <Route path="/car" element={<CarPage />} />
                   <Route path="/cars" element={<CarsPage />} />
                   <Route path="/records" element={<RecordsPage />} />
                   <Route path="/tg" element={<TelegramPage />} />

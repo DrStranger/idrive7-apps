@@ -7,11 +7,15 @@
  *     report is missing or out of date, and computes at most cfg.reportBatch (3) of them, one at a time, streaming
  *     segment by segment (report_calc.js). Reports whose calculation found other runs (below RUNS_CALC) go first,
  *     oldest first (sweep); then the trips that ended within a day (their message is waiting), then the older ones,
- *     each oldest first; a report of calculation 2 (3 only adds the modes) waits with these by its trip's end. A trip
+ *     each oldest first; a report of calculation 2 or 3 (its runs are the same) waits with these by its trip's end. A trip
  *     that got more segments later is computed again, quietly.
+ *   - the car's history (car_health.js, reports/<car>/health.json): each trip adds its row; what the tyres and the fuel
+ *     say of a trip goes into its report (warnings, refuel). A trip that comes in between (or is computed again) may
+ *     change what a later one says: that report's file is corrected quietly. What the tyres said of a trip that had no
+ *     message (it came late, was short, the bridge was off) goes into the next message while it is still so (car_health.js due).
  *   - per report: reports/<car>/... (report_store.js); the Telegram message into tg/queue/ once per trip (when the
  *     bridge is on and a chat is bound, the trip is long enough and not older than a day); tg/in/answers.json.
- *   - the pages: /records («Рекорды»), /tg («Telegram»), the «Отчёт» box on the trip page; the actions /tg/code,
+ *   - the pages: /car («Состояние»), /records («Рекорды»), /tg («Telegram»), the «Отчёт» box on the trip page; the actions /tg/code,
  *     /tg/unbind, /tg/test (same-origin checked by receiver.js).
  *
  * The receiver stays offline: the Telegram bridge (server/tg/main.js) is another process; the two talk only through
@@ -26,6 +30,7 @@ const T = require('./trips');
 const C = require('./report_calc');
 const X = require('./report_text');
 const P = require('./report_pages');
+const Health = require('./car_health');
 const { RepStore } = require('./report_store');
 
 const LOG_FIELDS = ['complete', 'runs', 'warn_n', 'queued', 'silent', 'left', 'removed_n', 'dir', 'runs_car'];
@@ -51,14 +56,20 @@ function readiness(v, now, waitH) {
  * The report's basis: what it was computed from (a late segment changes it; a variant of a seq does not) and how
  * (CALC: a report of an older calculation is made again once, quietly).
  */
-const CALC = 3;                      // 3: receiver 0.34.0, the drive modes' time (modes); 2: 0.31.1, the car's own runs (meta.runs); none: 0.31.0
-const RUNS_CALC = 2;                 // the last calculation that changed the runs, and so the records (3 added only modes)
+const CALC = 4;                      // 4: receiver 0.35.0, the car's history (health.json); 3: 0.34.0, the drive modes' time (modes); 2: 0.31.1, the car's own runs (meta.runs); none: 0.31.0
+const RUNS_CALC = 2;                 // the last calculation that changed the runs, and so the records (3 added only modes, 4 only the history)
+const HEALTH_CALC = Health.CALC;     // a report below it has no row in health.json yet
 function basisOf(v) {
     const missN = v.missing.reduce((a, m) => a + (m[1] - m[0] + 1), 0);
     return { segs: v.segs, last_seq: v.segs + missN - 1, final: !!v.final, missing_n: missN, calc: CALC };
 }
 const sameSegs = (a, b) => !!a && !!b && a.segs === b.segs && a.last_seq === b.last_seq && a.final === b.final && a.missing_n === b.missing_n;
 const sameBasis = (a, b) => sameSegs(a, b) && a.calc === b.calc;
+
+/** What the car's history says of a trip, as index.json keeps it (undefined: nothing). */
+const factsKey = (f) => (f ? JSON.stringify([f.warnings, f.refuel]) : undefined);
+const healthWarns = (f) => (f ? f.warnings : []).map((w) => Object.assign({}, w, { text: X.warnText(w) }));
+const notTyres = (list) => (list || []).filter((w) => w && Health.CODES.indexOf(w.code) < 0);
 
 /** A run as kept in index.json and records.json (no seq, no rate). source: 'car' (the car's own time) or 'rows'. */
 function compactRun(r) {
@@ -107,7 +118,7 @@ async function make(ctx) {
     const batch = isNum(cfg.reportBatch) ? cfg.reportBatch : 3;
     const rs = new RepStore(cfg.data);
     const text = X.make({ tz: cfg.tz, domain: cfg.domain });
-    const failed = new Map();               // 'car/trip' -> { basis, at } of a report that failed
+    const failed = new Map();               // 'car/trip' -> { basis, at, n } of a report that failed, n times in a row
     let mem = null;                         // the binding code: { code, n, exp } (memory only)
     let timer = null, running = null, closed = false, answersDone = false, dirWarnAt = -Infinity;
     let dirs = { rep: false, tg: false, why: null, dir: null };
@@ -137,17 +148,18 @@ async function make(ctx) {
 
     /**
      * Queues the trip's message when every condition holds (REPORTS.md "The queue"). -> { queued: { at, id } | null,
-     * skip: null | why }. The file name is the trip's, so a message already handed over (still queued, or sent) is
-     * found again rather than queued twice.
+     * skip: null | why, found? }. The file name is the trip's, so a message already handed over (still queued, or sent) is
+     * found again rather than queued twice (found: what it said of the tyres is not known here). tyres: car_health.js
+     * due()'s warnings, in the place of the report's own (null: its own).
      */
-    async function maybeQueue(r, v) {
+    async function maybeQueue(r, v, tyres) {
         const now = cfg.now();
         const id = 'trip-' + r.car + '-' + r.trip;
         const skip = (why) => { log.info('report_queue', { car: r.car, trip: r.trip, result: 'skip', why }); return { queued: null, skip: why }; };
         if (!dirs.tg) return skip('no_dir');
         if (await rs.inQueue(id) || await wasSent(id)) {
             log.info('report_queue', { car: r.car, trip: r.trip, result: 'found' });
-            return { queued: { at: now, id }, skip: null };
+            return { queued: { at: now, id }, skip: null, found: true };
         }
         const st = await rs.readTgStatus();
         if (!st || st.on !== true) return skip('bridge_off');
@@ -157,7 +169,8 @@ async function make(ctx) {
         const end = isNum(r.end) ? r.end : v.received_last;
         if (!isNum(end) || now - end > DAY) return skip('old');
         const silent = now - end > HOUR;
-        const removed = await rs.enqueue({ id, kind: 'trip', text: text.message(r, { multi: manyCars() }), silent, created: now });
+        const said = tyres ? Object.assign({}, r, { warnings: notTyres(r.warnings).concat(healthWarns({ warnings: tyres })) }) : r;
+        const removed = await rs.enqueue({ id, kind: 'trip', text: text.message(said, { multi: manyCars() }), silent, created: now });
         log.info('report_queue', { car: r.car, trip: r.trip, result: 'queued', silent, removed_n: removed });
         return { queued: { at: now, id }, skip: null };
     }
@@ -184,6 +197,73 @@ async function make(ctx) {
         answersDone = true;
     }
 
+    /* ---------------- the car's history ---------------- */
+
+    /**
+     * The trips whose row health.json still misses: a report of an older calculation, its trip still here (one deleted from
+     * the server will never come) and not failed more than `times` in a row.
+     */
+    function waiting(ix, car, times) {
+        return Object.keys(ix.trips).filter((id) => {
+            const e = ix.trips[id], key = car + '/' + id, f = failed.get(key);
+            return !(e.basis && e.basis.calc >= HEALTH_CALC) && store.index.has(key) && !(f && f.n > times);
+        });
+    }
+
+    /**
+     * The first of them but this trip. What the history says of any trip after it is not known yet: without this, a trip that
+     * ends right after the update would be compared with one of weeks ago. One that failed once is waited for: it may have
+     * been a disk that was full for a minute. -> its sort, or Infinity.
+     */
+    function historyFrom(ix, car, trip) {
+        return waiting(ix, car, 1).reduce((at, id) => (id === trip ? at : Math.min(at, ix.trips[id].sort || 0)), Infinity);
+    }
+
+    /**
+     * The other trips' reports (list: [{ trip, facts }]) after a row came in before them, or after the last row they waited
+     * for: where the history says something else of a trip now, its report and its index entry are corrected (warnings,
+     * refuel; never a message), and a word of the partner rule from before the history could judge the wheel goes. Reads
+     * only the reports that change or waited. The caller saves the index after it, with the mark that
+     * its own trip is done: a crash or a failed write in here leaves that trip to be computed, and these corrected, again.
+     */
+    async function correctOthers(car, ix, rows, list) {
+        for (const x of list) {
+            const e = ix.trips[x.trip];
+            const key = factsKey(x.facts);
+            if (!e || !(e.basis && e.basis.calc >= HEALTH_CALC)) continue;
+            if (e.health !== key || e.health_wait) {
+                const r = await rs.readReport(car, x.trip);
+                if (r && r.v === 1) {
+                    const slow = (r.warnings || []).some((w) => w && w.code === 'tyre_slow') ? Health.walk(Health.upTo(rows, x.trip)) : null;
+                    r.warnings = notTyres(r.warnings).filter((w) => w.code !== 'tyre_slow' || !Health.quiet(slow, w.wheel, w.habit)).concat(healthWarns(x.facts));
+                    r.refuel = x.facts ? x.facts.refuel : null;
+                    await rs.writeReport(car, x.trip, r);
+                    e.warn_n = r.warnings.length;
+                }
+                e.health = key;
+            }
+            delete e.health_wait;
+        }
+    }
+
+    /** What each trip's message said of the tyres (index.json tg_tyres), for car_health.js walk: not one that never arrived. */
+    async function saidInMessages(ix) {
+        const s = await rs.readTgSent();
+        const lost = new Set((s && Array.isArray(s.sent) ? s.sent : []).filter((x) => x && x.ok === false).map((x) => x.id));
+        return (trip) => { const e = ix.trips[trip]; return e && e.tg_tyres && !(e.queued && lost.has(e.queued.id)) ? e.tg_tyres : undefined; };
+    }
+
+    /**
+     * The car as it stood at the end of this trip (rows: with its row), and what the messages have said, those of later trips
+     * too (this one came late); null while a row before it is still missing.
+     */
+    async function standing(car, ix, rows, trip, sort) {
+        if (sort > historyFrom(ix, car, trip)) return null;
+        const said = await saidInMessages(ix), at = Health.walk(Health.upTo(rows, trip), said);
+        rows.slice(at.n + 1).forEach((r) => Health.note(at.wheels, 'sent', said(r.trip)));
+        return at;
+    }
+
     /* ---------------- one report ---------------- */
 
     /** Computes the report of one trip (when it is done). -> 'new' | 'update' | null. */
@@ -208,9 +288,25 @@ async function make(ctx) {
         let hist = (await rs.tyres(car)).filter((h) => h.trip !== trip);
         if (res.tyres.delta) hist.push({ trip, sort, med: res.tyres.med, delta: res.tyres.delta });
         hist = hist.sort((a, b) => a.sort - b.sort).slice(-C.TH.tyreHist);
-        const slow = res.tyres.delta ? C.slowWheels(hist, sort) : [];
+        // the car's history: this trip's row in its place, then what it says of this trip and of the later ones. Written
+        // first: the index entry is what marks the trip done, and a trip done without its row would never get one
+        const kept = await rs.health(car);
+        if (kept.why) {
+            log.warn('report_health', { car, why: kept.why, n: kept.rows.length, msg: 'health.json made again from the reports' });
+            if (kept.why !== 'missing') await rs.setHealthAside(car);
+        }
+        const rows = Health.put(kept.rows, Health.rowOf(trip, sort, v.start, v.end, res.health));
+        await rs.saveHealth(car, Health.cut(rows));
+        const said = Health.walk(rows).facts, known = historyFrom(ix, car, trip);
+        const facts = sort > known ? undefined : said.get(trip);
+        const waits = (h) => { const e = ix.trips[h.trip]; return !!(e && e.health_wait); };       // computed before the rows it needed
+        const others = rows.filter((h) => h.trip !== trip && h.sort <= known && (h.sort >= sort || waits(h))).map((h) => ({ trip: h.trip, facts: said.get(h.trip) }));
+        const at = await standing(car, ix, rows, trip, sort);
+        // the partner rule: only for a wheel that this history leaves to it
+        const byHabit = (w) => C.habitOf(hist, sort, w) !== null;
+        const slow = res.tyres.delta ? C.slowWheels(hist, sort).filter((w) => !at || !Health.quiet(at, w, byHabit(w))) : [];
         const drop = C.dropWheels(res.tyres);
-        const warnings = C.warnings(v, res, slow, drop).map((w) => Object.assign({}, w, { text: X.warnText(w) }));
+        const warnings = C.warnings(v, res, slow, drop, byHabit).map((w) => Object.assign({}, w, { text: X.warnText(w) })).concat(healthWarns(facts));
         // the best runs, and the records this trip set (against the car's earlier trips, in C.cmpRuns order: the car's
         // own times before the rows' search, then the faster)
         const best = {};
@@ -245,28 +341,37 @@ async function make(ctx) {
             state_end: Object.assign({ at: v.end, tz_min: isNum(t.tz_min) ? t.tz_min : null }, res.last),
             cold_ms: res.cold_ms,
             modes: res.modes,
+            health: res.health,
             warnings,
+            refuel: facts ? facts.refuel : null,
             lost: v.lost, missing: v.missing,
             queued: prev && prev.queued ? prev.queued : null,
             tg_skip: prev && prev.queued ? null : (prev ? prev.tg_skip || null : null)
         };
-        // the message: once per trip, never again (a later recompute keeps the mark)
-        if (!report.queued) {
+        // the message: once per trip, never again (a later recompute keeps the mark). A report made again only because the
+        // calculation changed (the same segments) sends none at all: whatever kept its message back then still stands
+        // ('bridge_off' aside, which requeue() looks after)
+        let tgTyres = prev && prev.tg_tyres ? prev.tg_tyres : undefined;
+        if (!report.queued && !(prev && sameSegs(prev.basis, basis))) {
             try {
-                const q = await maybeQueue(report, v);
+                const due = at ? Health.due(at) : null;
+                const q = await maybeQueue(report, v, due && due.warnings);
                 report.queued = q.queued;
                 report.tg_skip = q.skip;
+                if (q.queued && !q.found && due && due.said) tgTyres = due.said;
             } catch (e) {
                 report.tg_skip = 'error';
                 log.warn('report_queue', { car, trip, result: 'error', reason: e.code || 'error' });
             }
         }
         await rs.writeReport(car, trip, report);
+        await correctOthers(car, ix, rows, others);
         ix.trips[trip] = {
             basis, at: now, queued: report.queued, tg_skip: report.tg_skip, sort, start: v.start, end: v.end, complete,
             dist_km: distKm, drive_ms: v.moving_ms, duration_ms: v.duration_ms, max_kmh: report.max_kmh,
             g_lat: gLat.length ? Math.max.apply(null, gLat) : null, g_brake: isNum(mn.g_long) ? mn.g_long : null,
-            runs: indexRuns(res.runs), runs_n: res.runs_n, warn_n: warnings.length
+            runs: indexRuns(res.runs), runs_n: res.runs_n, warn_n: warnings.length, health: factsKey(facts),
+            health_wait: sort > known ? true : undefined, tg_tyres: tgTyres
         };
         await rs.saveIndex(car);
         await rs.saveTyres(car, hist);
@@ -291,15 +396,19 @@ async function make(ctx) {
         if (!chat || chat.chat_id === null || chat.chat_id === undefined) return false;
         const r = await rs.readReport(v.car, v.trip);
         if (!r || r.queued || r.tg_skip !== 'bridge_off') return false;
-        const q = await maybeQueue(r, v);
+        const ix = await rs.index(v.car), e = ix.trips[v.trip];
+        const rows = (await rs.health(v.car)).rows;
+        const at = e && rows.some((h) => h.trip === v.trip) ? await standing(v.car, ix, rows, v.trip, e.sort || 0) : null;
+        const due = at ? Health.due(at) : null;
+        const q = await maybeQueue(r, v, due && due.warnings);
         if (q.skip === 'bridge_off' || q.skip === 'no_chat' || q.skip === 'no_dir') return false;
         r.queued = q.queued;
         r.tg_skip = q.skip;
         await rs.writeReport(v.car, v.trip, r);
-        const ix = await rs.index(v.car);
-        if (ix.trips[v.trip]) {
-            ix.trips[v.trip].queued = q.queued;
-            ix.trips[v.trip].tg_skip = q.skip;
+        if (e) {
+            e.queued = q.queued;
+            e.tg_skip = q.skip;
+            if (q.queued && !q.found && due && due.said) e.tg_tyres = due.said;
             await rs.saveIndex(v.car);
         }
         return true;
@@ -311,8 +420,9 @@ async function make(ctx) {
      * records are judged against the earlier trips' runs in index.json, and such a calculation ranks them otherwise
      * (0.31.0 kept no source, so the car's own 4.80 stood there as the rows' 4.23 and a newer 5.10 of the car's beat
      * it: review S-1 of 17.12.2026). Then the trips that ended within a day (their message is waiting), then the rest,
-     * each oldest first. A report of calculation 2 has the same runs as 3 (only modes are new), so it waits with the
-     * rest: a trip that ends after the update is not held back by every older report (its message neither).
+     * each oldest first. A report of calculation 2 or 3 has the same runs as 4 (only the modes and the car's history are
+     * new), so it waits with the rest: a trip that ends after the update is not held back by every older report (its
+     * message neither); what the history says of it comes once theirs are done (historyFrom, correctOthers).
      */
     async function sweep() {
         const d = await ensureDirs();
@@ -339,7 +449,7 @@ async function make(ctx) {
             if (e && !(e.basis && e.basis.calc >= RUNS_CALC)) older.push(v);
             else (isNum(end) && now - end <= DAY ? fresh : old).push(v);
         }
-        for (const v of again) {
+        for (const v of again.sort((a, b) => a.sortKey - b.sortKey)) {          // by time: what the first says of the tyres the next need not
             if (closed) break;
             try { await requeue(v); } catch (e) { log.warn('report_queue', { car: v.car, trip: v.trip, result: 'error', reason: e.code || 'error' }); }
         }
@@ -354,7 +464,7 @@ async function make(ctx) {
                 if (await compute(v.car, v.trip)) done++;
                 failed.delete(key);
             } catch (e) {
-                failed.set(key, { basis: basisOf(v), at: cfg.now() });
+                failed.set(key, { basis: basisOf(v), at: cfg.now(), n: (failed.has(key) ? failed.get(key).n : 0) + 1 });
                 log.error('report', { car: v.car, trip: v.trip, result: 'error', msg: String(e && (e.code || e.message) || e) });
             }
         }
@@ -428,7 +538,7 @@ async function make(ctx) {
         return ctx.ui.notFound(res);
     }
 
-    const pages = P.make({ cfg, store, rs, text, ui: ctx.ui, waitH, readiness, basisOf, sameBasis, sameSegs, code, control, dirsOk: () => dirs });
+    const pages = P.make({ cfg, store, rs, text, ui: ctx.ui, waitH, readiness, basisOf, sameBasis, sameSegs, waiting, code, control, dirsOk: () => dirs });
 
     if (typeof cfg.reportHook === 'function') cfg.reportHook({ sweep, compute, rs, readiness, basisOf, code: () => mem, writeAnswers });
 
@@ -436,12 +546,13 @@ async function make(ctx) {
         name: 'reports',
         api: {},
         page(p) {
+            if (p === '/car') return pages.car;
             if (p === '/records') return pages.records;
             if (p === '/tg') return pages.tg;
             return null;
         },
         actions: { prefix: '/tg/', names: ['code', 'unbind', 'test'], run: (req, res, name) => action(req, res, name) },
-        nav: [{ href: '/records', label: 'Рекорды' }, { href: '/tg', label: 'Telegram' }],
+        nav: [{ href: '/car', label: 'Состояние' }, { href: '/records', label: 'Рекорды' }, { href: '/tg', label: 'Telegram' }],
         tripBox: (car, trip, view) => pages.tripBox(car, trip, view),
         data: pages.data,               // the same as data for the new page (lib/ui_web.js)
         async start() { schedule(firstMs); },
@@ -453,4 +564,4 @@ async function make(ctx) {
     };
 }
 
-module.exports = { make, readiness, basisOf, sameBasis, sameSegs, recordsOf, indexRuns, LOG_FIELDS, REFUSED, CALC, RUNS_CALC };
+module.exports = { make, readiness, basisOf, sameBasis, sameSegs, recordsOf, indexRuns, LOG_FIELDS, REFUSED, CALC, RUNS_CALC, HEALTH_CALC };

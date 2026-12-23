@@ -16,5 +16,8 @@ node dev/seed.cjs --fresh  # a local receiver on 127.0.0.1:8091 with made-up tri
 npm run dev                # optional: Vite on :5173, /ui/api proxied to the seeded receiver
 ```
 
-`dev/seed.cjs` writes only `server/data-dev/` (ignored by git); its trips are synthetic, around 10N 10E.
+`dev/seed.cjs` writes only `server/data-dev/` (ignored by git); its trips are synthetic, around 10N 10E. For «Состояние»
+(`src/pages/car.tsx`) it also writes a made-up `reports/<car>/health.json` for three cars: `car-demo` (five weeks, the rear
+left losing air, refuels), `car-fresh` (one trip yet) and `car-partly` (a wheel without a sensor, an unknown odometer).
+Its trip pages fetch map tiles from OpenStreetMap through the receiver; `RECV_TILES=off node dev/seed.cjs` keeps it offline.
 Checks: `node tools/ui_check.js` (the server side: login, files, CSP, the JSON, no coordinates, the buttons).
