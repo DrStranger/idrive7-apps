@@ -837,6 +837,12 @@ async function make(ctx) {
         return pipeline(f.fh.createReadStream({ end: Math.max(0, f.size - 1) }), res).catch(() => {});         // he closed the page
     }
 
+    /** The newest odometer of a car: { km, at }, or null. */
+    async function odo(car) {
+        const rows = await rs.health(car).then((h) => h.rows, () => []), d = rows.filter((r) => isNum(r.odo1) && isNum(r.end)).sort((a, b) => b.end - a.end)[0];
+        return d ? { km: Math.round(d.odo1), at: d.end } : null;
+    }
+
     /* ---------------- Telegram: the owner's actions ---------------- */
 
     async function control() {
@@ -913,7 +919,7 @@ async function make(ctx) {
         ],
         nav: [{ href: '/car', label: 'Состояние' }, { href: '/papers', label: 'Документы' }, { href: '/records', label: 'Рекорды' }, { href: '/tg', label: 'Telegram' }],
         tripBox: (car, trip, view) => pages.tripBox(car, trip, view),
-        data: pages.data,               // the same as data for the new page (lib/ui_web.js)
+        data: Object.assign({}, pages.data, { page: paperPage, odo }),        // the same as data for the new page (lib/ui_web.js), and for the phone app (lib/app_web.js)
         async start() { schedule(firstMs); schedulePrices(); },
         async close() {
             closed = true;

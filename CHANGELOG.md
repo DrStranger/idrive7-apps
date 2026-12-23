@@ -4,6 +4,14 @@ Newest first. Dates are when the build was pushed.
 
 ## Dec 23 2026
 
+- **Receiver 0.39.0: the server's side of the phone app.** Server side only (`server/`, `tools/`). Nothing changes until a phone is connected.
+  - **A phone comes in by a code**: «Машины» › «Подключить телефон», 8 characters for 10 minutes and one phone; its key opens the app's data and
+    nothing else, and is taken away on the same page. Telegram says when a phone was connected.
+  - **`/api/app/v1`** (`server/lib/app_web.js`, `server/APP.md`): the car at a glance in one answer (fuel, range, odometer, tyres, oil, the last trip); the trips, one trip, «Состояние»,
+    «Рекорды» and «Документы» in the site's own shapes, the papers' photos.
+  - A key that was taken away stays dead when the disk took nothing at that moment: the list is written again until it is there.
+  - **Refused uploads are dropped as they come** (all of the receiver, not only the app's paths): they were held in memory up to their last byte.
+  - Checks, 0 failed: `app_check` 55, `receiver_check` 714, `ui_check` 212.
 - **Receiver 0.38.0: receipts and work orders by a photo.** Server side only (`server/`, `tools/`). Off until you set a Claude API key of your
   own (`RECV_CLAUDE_KEY`, README «Чеки по фото: ключ Claude по шагам»); then photograph the paper and send it to the bot. The reading is billed to your
   Console organization: by the price list a few US cents a paper with the default model (worked out, not measured).

@@ -155,6 +155,16 @@ export type Cars = {
   }[];
 };
 
+/** The phone app's phones and the code that waits for one (server/lib/app_web.js); left: ms. */
+export type Phones = {
+  message: string | null;
+  unread: boolean;
+  left: number;
+  code: string | null;
+  link: string | null;
+  phones: { id: string; name: string; app: string | null; added: number; used: number | null }[];
+};
+
 export type Mark = { v: number | null; trip: string | null; tripThere: boolean; at: number | null } | null;
 
 export type Records = {

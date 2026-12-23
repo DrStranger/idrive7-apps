@@ -80,7 +80,14 @@ export function Code({ code, group = 3, className }: { code: string; group?: num
   return (
     <div className={cn('flex flex-wrap items-center gap-1.5', className)} aria-label={code.split('').join(' ')}>
       {code.split('').map((ch, i) => (
-        <span key={i} className={cn('fig border-input flex h-14 w-11 items-center justify-center border text-[34px] sm:h-16 sm:w-12 sm:text-[40px]', i > 0 && i % group === 0 && 'ml-3')}>
+        <span
+          key={i}
+          className={cn(
+            'fig border-input flex items-center justify-center border sm:h-16 sm:w-12 sm:text-[40px]',
+            code.length > 6 ? 'h-12 w-8 text-[26px]' : 'h-14 w-11 text-[34px]', // eight still fit a phone's width
+            i > 0 && i % group === 0 && 'ml-3',
+          )}
+        >
           {ch}
         </span>
       ))}

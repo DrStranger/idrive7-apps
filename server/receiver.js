@@ -41,7 +41,7 @@ const L = require('./lib/login');
 const T = require('./lib/trips');
 const { RepStore } = require('./lib/report_store');
 
-const VERSION = '0.38.0';
+const VERSION = '0.39.0';
 const TRIP_PATH = /^\/t\/([a-z0-9][a-z0-9-]{0,31})\/([A-Za-z0-9][A-Za-z0-9-]{5,63})(\.csv|\.gpx)?$/;
 const LOG_PATH = /^\/cars\/([a-z0-9][a-z0-9-]{0,31})\/logs\/([A-Za-z0-9._-]{1,100})$/;
 const API = {
@@ -55,7 +55,7 @@ const ACTIONS = new Set(['open', 'close', 'approve', 'reject', 'revoke']);
 /**
  * The receiver's modules (server/CONTRACT, base B1): the camera base (lib/cams_web.js), RaceBox files lined up with
  * the trips (lib/racebox_web.js, server/RACEBOX.md), the trip reports with Telegram (lib/report_web.js), and the new
- * web page under /ui/ (lib/ui_web.js, server/web). Each file, when it is there, exports make(ctx) -> (a Promise of) a spec:
+ * web page under /ui/ (lib/ui_web.js, server/web), the phone app (lib/app_web.js, server/APP.md). Each file, when it is there, exports make(ctx) -> (a Promise of) a spec:
  *   name        'cams' | 'racebox' | 'reports' | 'ui'
  *   api         { '/api/v1/...': { GET | POST: (req, res, ip) => Promise } }   the car's routes (Bearer: ctx.api.authCar)
  *   page(p)     -> handler(req, res, url) | null                               GET pages behind the owner's login
@@ -74,7 +74,7 @@ const ACTIONS = new Set(['open', 'close', 'approve', 'reject', 'revoke']);
  *   start(), close() -> Promise                                                after listening / before stopping
  * A file that is not there is skipped (a worktree that builds one of them); one that is there and throws stops the start.
  */
-const MODULE_FILES = ['lib/cams_web.js', 'lib/racebox_web.js', 'lib/report_web.js', 'lib/ui_web.js'];
+const MODULE_FILES = ['lib/cams_web.js', 'lib/racebox_web.js', 'lib/report_web.js', 'lib/ui_web.js', 'lib/app_web.js'];
 
 async function loadModules(ctx) {
     for (const f of MODULE_FILES) {
@@ -120,6 +120,7 @@ async function start(opts) {
     ctx.api = api;
     ctx.ui = ui;
     const tgNote = noteMaker(cfg, log);
+    ctx.notify = tgNote;
     const auth = L.make({ cfg, log, env, notify: tgNote });
     // the car's side never waits for the page's: the receiver starts, and while data/auth cannot be used (a folder root
     // owns after a restore) login.js logs auth_open, the login page says so and every login fails; it opens data/auth
@@ -228,7 +229,7 @@ async function start(opts) {
         if (p.indexOf('/cars/') === 0 && ACTIONS.has(p.slice(6))) return { back: '/cars', run: (req, res, form) => ui.action(req, res, p.slice(6), form) };
         for (const a of [].concat(...ctx.mods.map((mod) => mod.actions || []))) {
             if (p.indexOf(a.prefix) !== 0 || a.names.indexOf(p.slice(a.prefix.length)) < 0) continue;
-            return { back: a.prefix.replace(/\/$/, '') || '/', run: (req, res, form) => a.run(req, res, p.slice(a.prefix.length), form) };
+            return { back: a.back || a.prefix.replace(/\/$/, '') || '/', run: (req, res, form) => a.run(req, res, p.slice(a.prefix.length), form) };
         }
         return null;
     }
@@ -435,9 +436,10 @@ function noteMaker(cfg, log) {
             const chat = await rs.readTgChat();
             if (!chat || chat.chat_id === null || chat.chat_id === undefined) return;
             const now = cfg.now();
-            const dev = ev.device && ev.device !== 'unknown' ? String(ev.device).slice(0, 40) : 'неизвестное устройство';
+            const dev = ev.device && ev.device !== 'unknown' ? String(ev.device).slice(0, 40).toWellFormed() : 'неизвестное устройство';
             const text = kind === 'storm'
                 ? 'Много неверных попыток входа на сайт: больше ' + Math.max(0, Number(ev.n) - 1 || 0) + ' за час. Открытые входы работают. Если пароль простой, смените его на сервере (README, раздел «Пароль»).'
+                : ev.kind === 'phone' ? 'Подключён телефон: ' + dev + ', ' + when(isFinite(ev.at) ? ev.at : now) + '. Если это были не вы, отключите его на странице «Машины».'
                 : 'Вход на сайт: ' + dev + ', ' + when(isFinite(ev.at) ? ev.at : now) + '. Если это были не вы, смените пароль на сервере (README, раздел «Пароль»).';
             await rs.enqueue({ id: 'auth-' + kind + '-' + now + '-' + crypto.randomBytes(3).toString('hex'), kind, text, silent: false, created: now });
             log.info('login_note', { kind, result: 'queued' });

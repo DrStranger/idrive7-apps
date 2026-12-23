@@ -27,7 +27,7 @@ const B = require('./bot');
 const Claude = require('./claude');
 const Papers = require('./papers');
 
-const VERSION = '0.38.0';
+const VERSION = '0.39.0';
 const UA = 'catrec-tg/' + VERSION;
 const API = 'https://api.telegram.org';
 const TOKEN_RE = /^\d{1,20}:[A-Za-z0-9_-]{20,100}$/;

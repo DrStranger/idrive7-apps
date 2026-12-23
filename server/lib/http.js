@@ -100,9 +100,9 @@ function redirect(res, where) {
 /**
  * Reads a body of at most cap bytes. onChunk(buf) sees each piece (the sha256 is taken on the way).
  *   -> Promise of { buf } | { over: true } (more than cap; reading stopped) | { aborted: true } (cut off on the way).
- * Never rejects.
+ * Never rejects. drop: nothing is kept, buf is empty.
  */
-function readBody(req, cap, onChunk) {
+function readBody(req, cap, onChunk, drop) {
     return new Promise((resolve) => {
         let done = false, n = 0;
         const parts = [];
@@ -112,9 +112,9 @@ function readBody(req, cap, onChunk) {
             n += d.length;
             if (n > cap) { finish({ over: true }); try { req.pause(); } catch (e) { /* gone */ } return; }
             try { if (onChunk) onChunk(d); } catch (e) { finish({ aborted: true }); return; }
-            parts.push(d);
+            if (!drop) parts.push(d);
         });
-        req.on('end', () => finish({ buf: Buffer.concat(parts, n) }));
+        req.on('end', () => finish({ buf: drop ? Buffer.alloc(0) : Buffer.concat(parts, n) }));
         req.on('error', () => finish({ aborted: true }));
         req.on('close', () => { if (!req.complete) finish({ aborted: true }); });
     });
@@ -126,7 +126,7 @@ function readBody(req, cap, onChunk) {
  */
 function drain(req, cap) {
     if (req.complete) return Promise.resolve('ok');
-    return readBody(req, cap, null).then((r) => (r.buf ? 'ok' : r.over ? 'over' : 'aborted'));
+    return readBody(req, cap, null, true).then((r) => (r.buf ? 'ok' : r.over ? 'over' : 'aborted'));
 }
 
 /** An answer that also closes the connection, then drops the socket once it is sent (a body over the cap). */

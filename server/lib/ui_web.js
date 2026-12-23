@@ -536,6 +536,7 @@ function make(ctx) {
 
     return {
         name: 'ui', api: {}, page, nav: [],
+        data: { trips, trip, thumbs },          // (req, res, url): the same answers for the phone app (lib/app_web.js)
         async start() { if (tiles) await tiles.start(); },
         async close() { if (tiles) tiles.close(); }
     };

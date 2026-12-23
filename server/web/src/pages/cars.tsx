@@ -6,6 +6,7 @@ import type { Cars } from '@/lib/types';
 import { bytes, dateTime } from '@/lib/format';
 import { useApp } from '@/components/app-shell';
 import { Empty, Failed, Loading, Note, PageHeader, Section } from '@/components/common';
+import { PhonesSection } from '@/components/phones';
 import { Code, Live } from '@/components/viz';
 import { Button } from '@/components/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -197,6 +198,7 @@ export default function CarsPage() {
           </div>
         )}
       </Section>
+      <PhonesSection />
     </>
   );
 }
