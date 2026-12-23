@@ -85,10 +85,10 @@ export function AppShell({ children }: { children: ReactNode }) {
       {/* phone and tablet: the brand on top */}
       <header className="bg-background sticky top-0 z-30 flex h-12 items-center border-b px-4 lg:hidden">
         <Brand />
-        <a href="/?old=1" className="text-faint ml-auto text-xs">
+        <a href="/?old=1" className="text-faint ml-auto inline-flex h-12 items-center text-xs">
           Прежний вид
         </a>
-        <Logout app={app} className="text-faint ml-4 text-xs" />
+        <Logout app={app} className="text-faint ml-4 flex h-12 text-xs" />
       </header>
 
       <main className="pb-24 lg:pb-14 lg:pl-56">

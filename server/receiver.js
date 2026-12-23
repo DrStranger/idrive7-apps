@@ -41,7 +41,7 @@ const L = require('./lib/login');
 const T = require('./lib/trips');
 const { RepStore } = require('./lib/report_store');
 
-const VERSION = '0.36.0';
+const VERSION = '0.37.0';
 const TRIP_PATH = /^\/t\/([a-z0-9][a-z0-9-]{0,31})\/([A-Za-z0-9][A-Za-z0-9-]{5,63})(\.csv|\.gpx)?$/;
 const LOG_PATH = /^\/cars\/([a-z0-9][a-z0-9-]{0,31})\/logs\/([A-Za-z0-9._-]{1,100})$/;
 const API = {
@@ -61,7 +61,8 @@ const ACTIONS = new Set(['open', 'close', 'approve', 'reject', 'revoke']);
  *   page(p)     -> handler(req, res, url) | null                               GET pages behind the owner's login
  *   actions     { prefix: '/x/', names: ['a', ...], run(req, res, name, form) } POSTs of its pages: same-origin and
  *                                                                              CSRF checked (the form's _csrf taken
- *                                                                              out), form-encoded, at most formBodyMax
+ *                                                                              out), form-encoded, at most formBodyMax;
+ *                                                                              or a list of these, a prefix each
  *   uploads     { prefix: '/x/', names: ['a', ...], max, run(req, res, name, o) } POSTs of a file (multipart/form-data):
  *                                                                              same-origin checked, the module reads
  *                                                                              the body itself, at most max bytes, and
@@ -225,9 +226,8 @@ async function start(opts) {
     /** A POST of the web page: /cars/<action>, or a module's. -> { back, run(req, res, form) } or null. */
     function findAction(p) {
         if (p.indexOf('/cars/') === 0 && ACTIONS.has(p.slice(6))) return { back: '/cars', run: (req, res, form) => ui.action(req, res, p.slice(6), form) };
-        for (const mod of ctx.mods) {
-            const a = mod.actions;
-            if (!a || p.indexOf(a.prefix) !== 0 || a.names.indexOf(p.slice(a.prefix.length)) < 0) continue;
+        for (const a of [].concat(...ctx.mods.map((mod) => mod.actions || []))) {
+            if (p.indexOf(a.prefix) !== 0 || a.names.indexOf(p.slice(a.prefix.length)) < 0) continue;
             return { back: a.prefix.replace(/\/$/, '') || '/', run: (req, res, form) => a.run(req, res, p.slice(a.prefix.length), form) };
         }
         return null;

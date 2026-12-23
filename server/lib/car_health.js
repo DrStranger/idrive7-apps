@@ -14,9 +14,19 @@
  *   H.due(a)              { warnings, said }: what a message about it has to say of the tyres (what none has said yet)
  *   H.note(a.wheels, 'sent', said)   one more message that has gone (of a trip after this one: this one came late)
  *   H.quiet(a, wheel, byHabit)   the partner rule (report_calc.js slowWheels) has nothing to add about this wheel
- *   H.view(rows, state)   the numbers of «Состояние» (below)
+ *   H.view(rows, state, marks, now)   the numbers of «Состояние» (below)
+ *   H.period(rows, t0, t1, own)   the kilometres and the litres of the trips that began from t0 to t1 (car_sum.js)
+ *
+ * marks: the owner's «Сменил колёса» (reports/<car>/wheels.json), H.marks() of them: [{ at, set }] by place. at: ms, the place in
+ * the history: a trip with sort >= at was driven on the other set; set: ms, when the button was pressed. walk(rows, sent, marks)
+ * begins all four wheels anew at each.
+ *   H.mark(marks, at, set, sorts)   the marks with one more (sorts: the sort of every trip of the car)
+ *   H.lastSet(marks)                the one pressed last, or null
+ *   H.since(list, marks, sort)      of a list with a sort each: what was driven on the same wheels as the trip of this sort
  *
  * ---- The API: GET /ui/api/car[?car=<id>] (lib/ui_web.js, report_pages.js carData), behind the login -----------------
+ *
+ * (&m=<code>: the message after a button, as /tg?m= has: message, in words, or null)
  *
  * { cars: ['<id>', ...],           the cars with reports, by name; [] before the first report
  *   car: '<id>' | null,            the one asked for when it is in cars, else the car of the newest trip
@@ -30,23 +40,32 @@
  *         base,                    its habit: the median of the first (up to) 5 since then; null under 3 trips
  *         loss,                    base - now (above 0: lower than its habit); null without base
  *         level,                   0 holds; 1 lost 0.15 bar, one more per 0.10 (never back down until pumped)
- *         since,                   ms: the t of the first trip since it was last pumped (series[].t); null: no trip
+ *         since,                   ms: the t of the first trip since it was last pumped or the wheels were changed (series[].t);
+ *                                  null: no trip
  *         need,                    trips still needed before the wheel is judged: 0..3
- *         raw } },                 the car's own last reading, bar, not brought to 20 °C
+ *         raw } },                 the car's own last reading, bar, not brought to 20 °C; null when the wheels were changed after it
  *     series: [{ t, trip, tripThere, fl, fr, rl, rr }],   the qualified trips, oldest first, the newest 200; t: ms, the
  *                                  start; tripThere: false when the trip was deleted from the server (no page to link)
  *     verdict: '...' | null,       in words, when a wheel is lower than its habit now; else null
  *     enough: bool, need: 0..3,    at least one wheel is judged; else need: the trips still to go
- *     seen: bool },                false: 3 trips or more and never a pressure with its temperature, so none will be judged
+ *     seen: bool,                  false: 3 trips or more on these wheels and never a pressure with its temperature, so none will be
+ *                                  judged
+ *     changed: [ms, ...],          the changes of the wheels that lie within the series, and the last one, oldest first: a trip with
+ *                                  t >= it was driven on the other set
+ *     swap: { at, set, undo } | null,   the change marked last: at, its place; set, when it was marked; undo: «Отменить» is offered
+ *                                  (a week)
+ *     before: [{ trip, t }] },     the last 10 trips, newest first: what «Сменил колёса» can be put before
  *   fuel: {
  *     level_l, range_km, at,       at the end of the newest trip (at: ms); null when unknown
  *     seen: bool,                  false: there are trips, and never a level in them
  *     current: { km, litres, l100, since, gap } | null,     since the last refuel; l100 from 50 km and 6 l on; null: no level
  *                                  ever; gap: a refuel went by unrecorded, so this tank gets no number
- *     tanks: [{ from, to, km, litres, l100, first, gap, more }] } }     the closed ones, newest first, at most 24; l100 from
+ *     price: { perL, cur, at } | null,       (0.37.0) the last price of a litre the owner told; at: ms, that refuel (report_price.js costs)
+ *     tanks: [{ from, to, km, litres, l100, first, gap, more, cost }] } }     the closed ones, newest first, at most 24; l100 from
  *                                  100 km and 8 l on; first: from the first record on, not from a refuel; gap: as above, the
  *                                  litres are of no use; more: the last kilometres before the pump unrecorded, so more
- *                                  litres than these
+ *                                  litres than these; cost: { sum, km, cur, text } | null: its litres at the price of the refuel that
+ *                                  ended it; km: a kilometre's, null under 50 km; text: «≈14 400 дин · ≈60 дин/км»
  *
  * and in /ui/api/trip: report.warnings has the new texts among the others, and
  *   report.refuels: [{ text: '...', litres, more, tank: { km, litres, l100, from, first, gap, more } | null }]   (in their order,
@@ -61,7 +80,7 @@
  * Standing, the gauge may be 5 l off (a slope, the first seconds awake), so only driving counts (report_calc.js _fuel).
  */
 const WHEELS = ['fl', 'fr', 'rl', 'rr'];
-/** The calculation (report_web.js CALC) since which a report measured its trip for the history and has a row in health.json. */
+/** The calculation (report_web.js CALC) since which a report measured its trip for the history and has a row in health.json (6 measures the same). */
 const CALC = 5;
 
 /** The thresholds (REPORTS.md). */
@@ -92,11 +111,16 @@ const TH = Object.freeze({
                             // last trip and only up to its level: the gauge, low after the stand ...
     sameMs: 600000,         // ... with an odometer unknown: this long by the trip's clock
     lowKm: 15,              // refuelL under the last level at the end of a trip, this near the last one: the gauge too
-    moreKm: 10,             // this far unrecorded right before the pump: more was burned, and filled, than was seen
+    moreKm: 10,             // this far unrecorded right before the pump: more was burned, and filled, than was seen; a period whose
+                            // level was last known this far before one of its ends has no litres ...
+    briefMs: 120000,        // ... and a trip this short without an odometer went nowhere (awake for a moment)
     tankKm: 100, tankL: 8,  // a closed tank has a number from both on ...
     curKm: 50, curL: 6,     // ... the current one
     series: 200,            // the page's trips ...
-    tanks: 24               // ... and tanks
+    tanks: 24,              // ... and tanks
+    marks: 40,              // changes of the wheels kept in wheels.json
+    undoMs: 7 * 86400000,   // «Отменить» is offered this long after the button
+    before: 10              // trips the button can be put before
 });
 const DAY = 86400000;
 const EPS = 1e-9;
@@ -150,6 +174,33 @@ const upTo = (rows, trip) => rows.slice(0, rows.findIndex((r) => r.trip === trip
 const startOf = (r) => (isNum(r.start) ? r.start : r.sort);
 const endOf = (r) => (isNum(r.end) ? r.end : startOf(r));
 const qualified = (r) => isNum(r.n) && r.n >= TH.minRows && !!r.p20 && WHEELS.some((w) => isNum(r.p20[w]));
+
+/* ---------------- the changes of the wheels ---------------- */
+
+/** What is usable of wheels.json's marks, by place; one a place, the newest TH.marks places. */
+function cleanMarks(list) {
+    const by = new Map();
+    (Array.isArray(list) ? list : []).forEach((m) => { if (m && isNum(m.at) && isNum(m.set)) by.set(m.at, { at: m.at, set: m.set }); });
+    return Array.from(by.values()).sort((a, b) => a.at - b.at).slice(-TH.marks);
+}
+
+/**
+ * The marks with one more. Two of them with no trip in between are the same place (a button pressed twice): one mark, the
+ * later press. sorts: the sort of every trip of the car.
+ */
+function mark(marks, at, set, sorts) {
+    const same = (m) => !sorts.some((s) => s >= Math.min(m.at, at) && s < Math.max(m.at, at));
+    return cleanMarks(marks.filter((m) => !same(m)).concat([{ at, set }]));
+}
+
+/** The mark pressed last (not the last by place: it may have been put before an older trip); null for none. */
+const lastSet = (marks) => marks.reduce((a, m) => (a === null || m.set >= a.set ? m : a), null);
+
+/** What of a list ([{ sort }]) was driven on the wheels of the trip of this sort: from the last change before it on. */
+function since(list, marks, sort) {
+    const at = marks.reduce((a, m) => (m.at <= sort ? m.at : a), -Infinity);
+    return list.filter((x) => x.sort >= at);
+}
 
 /* ---------------- the tyres ---------------- */
 
@@ -348,25 +399,47 @@ class Tank {
 /** The refuels measured inside a trip (report_calc.js FuelLevel): [{ from, to, odo, lo, at }], what is usable of them. */
 const upsOf = (r) => (Array.isArray(r.ups) ? r.ups : []).filter((u) => u && isNum(u.from) && isNum(u.to) && u.to - u.from >= TH.refuelL - EPS);
 
+const NEAR_KM = 10;                     // a trip counted again may see its refuel this far off ...
+const NEAR_MS = DAY / 2;                // ... or, with an odometer unknown, this much
+/**
+ * A refuel noted before (n: { odo, lo, t }: a message's note, a price) and one of the history (r: { odo, lo }, at t) are the same one:
+ * each was somewhere between the last level before it and where it was seen (an odometer may go back: the lower of the two).
+ * Neither place nor time known: taken for the same.
+ */
+function sameFuel(n, r, t) {
+    if (!isNum(n.odo) || !isNum(r.odo)) return isNum(n.t) && isNum(t) ? Math.abs(n.t - t) <= NEAR_MS : !isNum(t);
+    const lo = (x) => (isNum(x.lo) ? Math.min(x.lo, x.odo) : x.odo) - NEAR_KM;
+    return lo(r) <= n.odo && lo(n) <= r.odo;
+}
+
 /* ---------------- both, trip by trip ---------------- */
+
+/** All four wheels as before their first trip. */
+function renew(st) { WHEELS.forEach((w) => { st[w] = new Wheel(); }); }
 
 /**
  * The history replayed, oldest trip first; what a trip says needs only the trips before it. sent(trip): what that trip's
- * message said of the tyres (due().said, kept in index.json), for due(); undefined: nothing.
+ * message said of the tyres (due().said, kept in index.json), for due(); undefined: nothing. marks: the changes of the wheels, by
+ * place (cleanMarks); one after the last row changes nothing here: this is how things stood at that trip's end (view() looks at it).
  * -> { facts: Map(trip -> { warnings, refuels }) (only trips with something to say), wheels, tank (open, or null), tanks,
- *      last: the last qualified trip { trip, end } or null, n: the place of the last row }.
+ *      last: the last qualified trip { trip, end } or null, n: the place of the last row,
+ *      after: per row, the counters of period() as they stand after it }.
  */
-function walk(rows, sent) {
+function walk(rows, sent, marks) {
     const facts = new Map();
-    const st = {};
-    WHEELS.forEach((w) => { st[w] = new Wheel(); });
+    const st = {}, swaps = marks || [];
+    renew(st);
+    let swap = 0;
     const tanks = [];
     let tank = null, last = null;
+    const run = { l: 0, lost: 0, gaps: 0, backs: 0, odo: null }, after = [];
 
     /** The kilometres from the open tank's last record to this odometer. */
     const restOf = (odo) => (isNum(odo) && tank.o1 !== null ? Math.max(0, odo - tank.o1) : 0);
     /** The open tank ends at the pump, at this odometer (null: at its last record): what the message says of it. */
     const close = (odo) => {
+        run.l += tank.l0 - tank.l1;
+        run.lost += restOf(odo);
         if (!tank.moved) return null;          // topped up twice in a row: nothing was driven
         const s = tank.sum(TH.tankKm, TH.tankL), rest = restOf(odo);
         if (s.km !== null) s.km = r1(s.km + rest);          // l100 stays that of the recorded part
@@ -388,7 +461,7 @@ function walk(rows, sent) {
         // no clock: it stands where it was received. An odometer wholly behind says that it was driven before the last
         // ones: its level would make a fall here and a refuel of the next trip
         const top = isNum(r.odo1) ? r.odo1 : r.odo0;
-        if (tank && r.start === null && isNum(top) && tank.top !== null && top < tank.top) return [];
+        if (tank && r.start === null && isNum(top) && tank.top !== null && (top < tank.top || (top === tank.top && isNum(r.odo0) && r.odo0 < top))) return [];
         /** This odometer is at most sameKm after that one; one of them unknown: by the time driven, ms. */
         const near = (odo, from, ms) => (isNum(odo) && from !== null ? odo - from <= TH.sameKm : ms <= TH.sameMs);
         // The gauge is low after the stand: no car burns refuelL so soon. Up again at the last known level (a litre over it is a
@@ -406,6 +479,7 @@ function walk(rows, sent) {
         const filled = (from, to, odo, lo, t, more, was) => {
             const fill = { litres: r1(to - from), more, at: r.start === null ? null : t, odo: numOr(odo), lo: numOr(lo), tank: was };
             out.push(fill);
+            if (was) tanks[tanks.length - 1].end = { odo: fill.odo, lo: fill.lo, t };        // whose price that tank is counted at
             tank = new Tank(to, odo, t);
             tank.fill = fill;
         };
@@ -428,10 +502,10 @@ function walk(rows, sent) {
         } else if (!climbs(tank.l1, f0, r.odo0, t0, tank.to - tank.from)) {
             const rest = restOf(r.odo0), burnt = rest * TH.gapL100 / 100;
             if (f0 - tank.l1 >= TH.refuelL - EPS) {
-                if (rest >= TH.gapKm && tank.l1 < burnt) tank.gap = true;         // that far on what was left: a refuel is missing
+                if (rest >= TH.gapKm && tank.l1 < burnt) { tank.gap = true; run.gaps++; }        // that far on what was left: a refuel is missing
                 filled(tank.l1, f0, r.odo0, tank.o1, t0, rest >= TH.moreKm, close(r.odo0));
             } else {
-                if (rest >= TH.gapKm && tank.l1 - f0 < burnt) tank.gap = true;
+                if (rest >= TH.gapKm && tank.l1 - f0 < burnt) { tank.gap = true; run.gaps++; }
                 tank.at(f0, r.odo0, t0);
             }
         }
@@ -446,8 +520,27 @@ function walk(rows, sent) {
         return out;
     }
 
+    /**
+     * The counters after a trip, all since the history began, so that what lies between two rows is their difference and the
+     * whole litres' steps do not add up: l: burned (the closed tanks, and the open one so far); lost: the kilometres unrecorded
+     * right before a pump, whose litres nobody saw; gaps: the refuels that went by unrecorded; odo: the odometer, there: it is that of
+     * the trip's end; backs: how often it went back; lo: where the level was last known, known: that is at the trip's end or near it.
+     */
+    function tally(r) {
+        const top = isNum(r.odo1) ? r.odo1 : r.odo0;
+        const before = r.start === null && isNum(top) && run.odo !== null && (top < run.odo || (top === run.odo && isNum(r.odo0) && r.odo0 < top));      // driven before the last ones: as in fuel()
+        if (!before) [r.odo0, r.odo1].filter(isNum).forEach((v) => { if (run.odo !== null && v < run.odo) run.backs++; run.odo = v; });
+        const there = run.odo !== null && (before || isNum(r.odo1) || endOf(r) - startOf(r) < TH.briefMs), lo = tank ? tank.o1 : null;
+        after.push({
+            l: run.l + (tank ? tank.l0 - tank.l1 : 0), lost: run.lost, gaps: run.gaps, backs: run.backs, odo: run.odo, there, lo,
+            known: !!tank && (tank.to === endOf(r) || (there && lo !== null && run.odo - lo < TH.moreKm))
+        });
+    }
+
     rows.forEach((r, i) => {
         let warnings = [];
+        // other wheels from this trip on: no habit yet, and what was said of the old ones is over
+        for (; swap < swaps.length && swaps[swap].at <= r.sort; swap++) renew(st);
         if (qualified(r)) {
             const t0 = startOf(r), t1 = endOf(r);
             WHEELS.forEach((w) => {
@@ -471,9 +564,51 @@ function walk(rows, sent) {
         }
         if (sent) note(st, 'sent', sent(r.trip));
         const refuels = fuel(r);
+        tally(r);
         if (warnings.length || refuels.length) facts.set(r.trip, { warnings, refuels });
     });
-    return { facts, wheels: st, tank, tanks, last, n: rows.length - 1 };
+    return { facts, wheels: st, tank, tanks, last, n: rows.length - 1, after };
+}
+
+/**
+ * What was driven and burned in the trips that began in [t0, t1) (ms; rows as from clean()), from the end of the last trip before
+ * them to the end of the last one of them: so with what the recorder missed in between, the kilometres and the litres alike.
+ * own(trip): a trip's own km, for when the odometer does not say. -> {
+ *   trips: rows of the period (0: the rest is null),
+ *   km, km_src: 'odo', or 'trips': their own km added up (the odometer unknown at an end, or it went back), or null,
+ *   litres: null when the level was not known near both ends, or a refuel went by unrecorded,
+ *   more: more was burned than these: 10 km or more unrecorded right before a pump,
+ *   l100: from TH.curKm and TH.curL on, and by the odometer only (the trips' own km lack what the litres have),
+ *   from: ms when the history begins inside the period (all is from there on), else null }
+ */
+function period(rows, t0, t1, own) {
+    const a = rows.findIndex((r) => r.sort >= t0), n = a < 0 ? 0 : rows.slice(a).filter((r) => r.sort < t1).length;
+    const out = { trips: n, km: null, km_src: null, litres: null, more: false, l100: null, from: null };
+    if (!n) return out;
+    const { after } = walk(rows.slice(0, a + n)), end = after[a + n - 1];
+    let was = after[a - 1];
+    if (!was) {
+        // nothing before: from the first record on; the level may be known only from a later trip on
+        const r0 = rows[0], x = rows.find((r) => isNum(r.fuel0) && isNum(r.fuel1)), lo = x ? numOr(x.odo0) : null;
+        was = { l: 0, lost: 0, gaps: 0, backs: 0, odo: numOr(r0.odo0), there: isNum(r0.odo0), lo, known: x === r0 || (lo !== null && isNum(r0.odo0) && lo - r0.odo0 < TH.moreKm) };
+        out.from = startOf(r0);
+    }
+    if (was.there && end.there && end.backs === was.backs) {
+        out.km = r1(end.odo - was.odo);
+        out.km_src = 'odo';
+    } else {
+        const km = rows.slice(a, a + n).map((r) => (own ? own(r.trip) : null)).filter(isNum);
+        if (km.length) { out.km = r1(km.reduce((s, v) => s + v, 0)); out.km_src = 'trips'; }
+    }
+    if (!was.known || !end.known || end.gaps !== was.gaps) return out;
+    const lost = end.lost - was.lost;
+    out.litres = Math.max(0, r1(end.l - was.l));
+    out.more = lost >= TH.moreKm;
+    if (out.km_src === 'odo') {
+        const km = (was.lo !== null && end.lo !== null ? end.lo - was.lo : out.km) - lost;        // of these litres
+        if (km >= TH.curKm && out.litres >= TH.curL) out.l100 = r1(out.litres / km * 100);
+    }
+    return out;
 }
 
 /**
@@ -499,21 +634,27 @@ function quiet(w, wheel, byHabit) {
 }
 
 /**
- * The numbers of «Состояние» (the API above but cars and car): rows as from clean(), state: state.json or null.
- * tyres.verdict is a list of warnings here ([]: none); report_pages.js puts it into words.
+ * The numbers of «Состояние» (the API above but cars and car, and the money: report_price.js costs): rows as from clean(), state: state.json or null.
+ * tyres.verdict is a list of warnings here ([]: none); report_pages.js puts it into words, and adds tyres.before and message.
+ * marks: the changes of the wheels: one after the last trip counts too (nothing is known of these wheels yet; the old trips stay
+ * in the series).
  */
-function view(rows, state) {
-    const w = walk(rows);
+function view(rows, state, marks, now) {
+    const swaps = marks || [], w = walk(rows, undefined, swaps);
     const s = state && typeof state === 'object' ? state : {};
     const raw = s.tyres && typeof s.tyres === 'object' ? s.tyres : {};
     const good = rows.filter(qualified);
     const last = rows.length ? rows[rows.length - 1] : null;
+    const swap = swaps.length ? swaps[swaps.length - 1] : null, pressed = lastSet(swaps);
+    const idle = swap !== null && (last === null || swap.at > last.sort);            // changed after the last trip
+    if (idle) renew(w.wheels);
+    const series = good.slice(-TH.series), mine = since(rows, swaps, Infinity);
     const wheels = {};
     WHEELS.forEach((k) => {
         const x = w.wheels[k];
         wheels[k] = {
             now: x.now === null ? null : r3(x.now), base: x.base === null ? null : r3(x.base), loss: x.loss === null ? null : r3(x.loss), level: x.level,
-            since: x.period.length ? x.period[0].t0 : null, need: Math.max(0, TH.baseMin - x.period.length), raw: numOr(raw[k])
+            since: x.period.length ? x.period[0].t0 : null, need: Math.max(0, TH.baseMin - x.period.length), raw: idle ? null : numOr(raw[k])
         };
     });
     const need = Math.min.apply(null, WHEELS.map((k) => wheels[k].need));
@@ -522,14 +663,16 @@ function view(rows, state) {
     return {
         tyres: {
             wheels,
-            series: good.slice(-TH.series).map((r) => {
+            series: series.map((r) => {
                 const o = { t: startOf(r), trip: r.trip };
                 WHEELS.forEach((k) => { o[k] = numOr(r.p20[k]); });
                 return o;
             }),
             verdict: down.length ? verdict(w.wheels, down, endOf(good[good.length - 1])) : [],
             enough: need === 0, need,
-            seen: rows.length < TH.baseMin || rows.some((r) => !!r.p20 && WHEELS.some((k) => isNum(r.p20[k])))
+            seen: mine.length < TH.baseMin || mine.some((r) => !!r.p20 && WHEELS.some((k) => isNum(r.p20[k]))),
+            changed: swaps.filter((m) => m === swap || (series.length > 0 && m.at > startOf(series[0]) && m.at <= startOf(series[series.length - 1]))).map((m) => m.at),
+            swap: pressed ? { at: pressed.at, set: pressed.set, undo: isNum(now) && now - pressed.set <= TH.undoMs } : null
         },
         fuel: {
             level_l: isNum(s.fuel_l) ? s.fuel_l : null, range_km: numOr(s.range_km), at: isNum(s.at) ? s.at : last ? last.end : null,
@@ -540,4 +683,4 @@ function view(rows, state) {
     };
 }
 
-module.exports = { TH, WHEELS, CODES: ['tyre_loss', 'tyres_all'], CALC, at20, median, rowOf, clean, put, cut, upTo, qualified, walk, due, note, quiet, view };
+module.exports = { TH, WHEELS, CODES: ['tyre_loss', 'tyres_all'], CALC, at20, median, rowOf, clean, put, cut, upTo, qualified, sameFuel, marks: cleanMarks, mark, lastSet, since, walk, due, note, quiet, view, period };

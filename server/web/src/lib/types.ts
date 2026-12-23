@@ -176,7 +176,7 @@ export type WheelHealth = {
   loss: number | null;
   /** 0 holds; 1 lost 0.15 bar, one more per 0.10; never back down until it is pumped */
   level: number;
-  /** ms: the first trip since it was last pumped */
+  /** ms: the first trip since it was last pumped or the wheels were changed */
   since: number | null;
   /** trips still needed before it is judged */
   need: number;
@@ -196,9 +196,13 @@ export type Tank = {
   gap: boolean;
   /** the last kilometres before the pump unrecorded: more litres than these */
   more: boolean;
+  /** its litres at the price of the refuel that ended it (receiver 0.37.0), in words too; km: a kilometre's */
+  cost?: { sum: number; km: number | null; cur: string; text: string } | null;
 };
 
 export type CarHealth = {
+  /** after a button (?m=), in words */
+  message: string | null;
   cars: string[];
   car: string | null;
   /** older trips the server still counts after an update; above 0 the rest is of a part of the history only */
@@ -211,8 +215,14 @@ export type CarHealth = {
     /** at least one wheel is judged; else need: the trips still to go */
     enough: boolean;
     need: number;
-    /** false: 3 trips or more and never a pressure with its temperature */
+    /** false: 3 trips or more on these wheels and never a pressure with its temperature */
     seen: boolean;
+    /** ms: the changes of the wheels within the series and the last one, oldest first; a trip with t >= it is after it */
+    changed: number[];
+    /** the change marked last: at, its place; set, when it was marked (undo takes it by that); undo: it can still be taken back */
+    swap: { at: number; set: number; undo: boolean } | null;
+    /** the last trips, newest first: what the change can be put before */
+    before: { trip: string; t: number }[];
   };
   fuel: {
     level_l: number | null;
@@ -222,6 +232,8 @@ export type CarHealth = {
     seen: boolean;
     /** since the last refuel; null: no level ever; gap: a refuel went by unrecorded, so no number for this tank */
     current: { km: number | null; litres: number | null; l100: number | null; since: number | null; gap: boolean } | null;
+    /** the last price of a litre the owner told; at: that refuel */
+    price?: { perL: number; cur: string; at: number | null } | null;
     /** the closed ones, newest first */
     tanks: Tank[];
   };
@@ -240,7 +252,7 @@ export type Tg = {
   code?: { code: string; left_min: number; link: string | null } | null;
   burned?: boolean;
   blocked?: boolean;
-  sent?: { at: number | null; kind: 'test' | 'trip' | 'fuel' | 'login' | 'storm'; ok: boolean; why: string | null }[];
+  sent?: { at: number | null; kind: 'test' | 'trip' | 'fuel' | 'price' | 'sum' | 'login' | 'storm'; ok: boolean; why: string | null }[];
 };
 
 export type Msg = { code: string; tone: string; text: string } | null;

@@ -13,7 +13,8 @@
  *
  * For «Состояние» the six trips tell one story (the rear left loses air, a refuel before the motorway) after five weeks of
  * history whose trips are no longer there: reports/<car>/health.json written before the first start (seedHealth). Two
- * more cars have only such a file: car-fresh (one trip yet) and car-partly (a wheel without a sensor, no odometer lately).
+ * more cars have only such a file: car-fresh (one trip yet) and car-partly (a wheel without a sensor, no odometer lately). A
+ * fourth, car-wheels, changed to its winter set before the last trip but one (wheels.json): «Отменить», the break in the chart.
  */
 const fs = require('fs');
 const os = require('os');
@@ -352,11 +353,22 @@ function seedHealth() {
     const shift = 24620 - Math.round((fuel - 31) / L100 * 100) - odo;
     demo.forEach((r) => { r.odo0 += shift; r.odo1 += shift; });
     save(CAR, demo);
+    // what the owner answered to some of those refuels (server/lib/report_price.js): every third one he forgot
+    const paid = demo.map((r, i) => [r, demo[i - 1]]).filter((x) => x[1] && x[0].fuel0 - x[1].fuel1 >= 5).filter((x, i) => i % 3 !== 1).map(([r, was], i) => {
+        const litres = r.fuel0 - was.fuel1;
+        return { n: r.start + 600000, id: 'fuel-' + CAR + '-' + r.trip + '-1', odo: r.odo0, lo: was.odo1, t: r.start, litres, more: false, value: Math.round(litres * (196 + i * 2) / 10) * 10, per: 'sum', cur: 'RSD', at: r.start + 600000 };
+    });
+    fs.writeFileSync(path.join(DATA, 'reports', CAR, 'prices.json'), JSON.stringify({ v: 1, prices: paid }));
     save('car-fresh', [row(1, { odo0: 8010, odo1: 8033, fuel0: 47, fuel1: 44 })]);
     save('car-partly', [12, 11, 9, 8, 6, 5, 3, 2].map((d, i) => row(d, {
         odo0: i < 6 ? 51200 + i * 60 : null, odo1: i < 6 ? 51250 + i * 60 : null, fuel0: i < 4 ? 40 - i * 7 : 54 - (i - 4) * 6, fuel1: i < 4 ? 34 - i * 7 : 49 - (i - 4) * 6,
         p20: { fl: 2.44 - i * 0.027, rr: null }
     })));
+    const swap = [20, 18, 17, 15, 13, 12, 10, 8, 6, 4, 2, 1].map((d, i) => row(d, {
+        odo0: 30100 + i * 50, odo1: 30140 + i * 50, fuel0: 50 - i % 6 * 7, fuel1: 45 - i % 6 * 7, p20: i < 10 ? {} : { fl: 2.25, fr: 2.26, rl: 2.24, rr: 2.25 }
+    }));
+    save('car-wheels', swap);
+    fs.writeFileSync(path.join(DATA, 'reports', 'car-wheels', 'wheels.json'), JSON.stringify({ v: 1, marks: [{ at: swap[10].sort, set: at(1, 20, 0) }] }));
     // the last values as a trip's report would leave them (state.json): no range, no rear right
     fs.writeFileSync(path.join(DATA, 'reports', 'car-partly', 'state.json'), JSON.stringify({
         v: 1, trip: null, at: at(2, 15, 50), odo_km: null, range_km: null, fuel_l: 31, tyres: { fl: 2.3, fr: 2.5, rl: 2.4, rr: null }

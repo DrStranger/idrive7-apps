@@ -2,7 +2,9 @@
 /**
  * tg/main.js - the Telegram bridge (server/REPORTS.md "The bridge"): its own process and container, outbound only (long
  * polling to api.telegram.org), sees only data/tg. The receiver prepares every text; the bridge binds a chat by the
- * owner's code, answers /status, /last and /help from tg/in/answers.json, and sends the queue tg/queue/ in name order.
+ * owner's code, answers /status, /last and /help from tg/in/answers.json, and sends the queue tg/queue/ in name order. A message
+ * that is a price (lib/fuel_price.js parse) goes to tg/out/prices.json with the message it replies to; the receiver answers it
+ * (lib/report_price.js), through the queue. Its words are kept nowhere, only the number and the currency.
  *
  *   node server/tg/main.js                      TG_DATA (default /data/tg), RECV_TG_TOKEN (empty: off, no request at all)
  *   const B = require('./server/tg/main');      tests: const b = B.start({ env, over, sink }); ... await b.close();
@@ -18,15 +20,18 @@ const path = require('path');
 const crypto = require('crypto');
 const Log = require('../lib/log');
 const IO = require('../lib/report_io');
+const Price = require('../lib/fuel_price');
 const B = require('./bot');
 
-const VERSION = '0.36.0';
+const VERSION = '0.37.0';
 const UA = 'catrec-tg/' + VERSION;
 const API = 'https://api.telegram.org';
 const TOKEN_RE = /^\d{1,20}:[A-Za-z0-9_-]{20,100}$/;
-const QUEUE_RE = /^(trip|fuel|test|auth)-[A-Za-z0-9-]{1,110}\.json$/;
+const QUEUE_RE = /^(trip|fuel|price|sum|test|auth)-[A-Za-z0-9-]{1,110}\.json$/;
 const DAY = 86400000, HOUR = 3600000, MIN = 60000;
 const SENT_KEEP = 200;
+const PRICES_KEEP = 50;
+const NO_REFUEL = 'fuel-unknown';       // a price's `re`: a reply, but not known to which refuel (the receiver finds none and says so)
 const FAILS_MAX = 5;
 const IN_MAX = 256 * 1024;
 const TEXTS = {
@@ -34,7 +39,8 @@ const TEXTS = {
     wrong: 'Код не подошёл или устарел. Получите новый на странице Telegram на своём сервере.',
     burned: 'Код больше не действует. Получите новый на странице Telegram на своём сервере.',
     none: 'Пока нет поездок',
-    help: '/status — запас, пробег и шины на последнем выключении; /last — последняя поездка'
+    nofile: 'Не получилось записать, попробуйте ещё раз',
+    help: '/status — запас, пробег и шины на последнем выключении; /last — последняя поездка; на сообщение о заправке можно ответить ценой: суммой или за литр'
 };
 const LOG_FIELDS = ['method', 'sent_n', 'failed_n', 'wait_s', 'updates'];
 const REFUSED = Log.allow(LOG_FIELDS);
@@ -60,6 +66,7 @@ function start(opts) {
         status: { v: 1, on: false, why: 'starting', bot: null, at: null, last_ok: null, last_err: null, chat: false, sent_n: 0, failed_n: 0, burned_n: null },
         chat: { chat_id: null, bound_at: null, bind_n: null },
         sent: [],
+        prices: [],
         state: { offset: 0, applied: { bind_n: 0, unbind_n: 0, test_n: 0 }, fails_n: 0, fails_for: null },
         requests: 0, closed: false, badUntil: 0, needMe: true, ready: false
     };
@@ -91,6 +98,7 @@ function start(opts) {
     const writeChat = () => save('chat.json', st.chat);
     const writeSent = () => save('sent.json', { v: 1, sent: st.sent });
     const writeState = () => save('state.json', st.state);
+    const writePrices = (list) => save('prices.json', { v: 1, prices: list });
 
     /** out/ and tmp-n/: made, tmp emptied; a folder that cannot be written is said in the log once a minute, tried again. */
     async function dirsReady() {
@@ -129,6 +137,8 @@ function start(opts) {
         if (c && (isInt(c.chat_id) || c.chat_id === null)) st.chat = { chat_id: c.chat_id, bound_at: isNum(c.bound_at) ? c.bound_at : null, bind_n: isInt(c.bind_n) ? c.bind_n : null };
         const se = await IO.readJson(path.join(out, 'sent.json'));
         if (se && Array.isArray(se.sent)) st.sent = se.sent.filter((x) => x && typeof x.id === 'string').slice(-SENT_KEEP);
+        const pr = await IO.readJson(path.join(out, 'prices.json'));
+        if (pr && Array.isArray(pr.prices)) st.prices = pr.prices.filter((x) => x && isInt(x.n)).slice(-PRICES_KEEP);
         const old = await IO.readJson(path.join(out, 'status.json'));
         if (old) {
             ['sent_n', 'failed_n'].forEach((k) => { if (isInt(old[k]) && old[k] >= 0) st.status[k] = old[k]; });
@@ -266,7 +276,51 @@ function start(opts) {
         return true;
     }
 
-    async function onMessage(m) {
+    /**
+     * The message this one replies to, as the receiver knows it: a refuel's or the answer to a price; null: it is no reply, or one to
+     * a trip's message or a summary: about the newest refuel then. Of a message we have no number of (sent before 0.37.0, or over 200
+     * ago) only its time and its first sign are known; when they do not say which refuel it was, NO_REFUEL: a guess would replace
+     * the price of another one.
+     */
+    function repliedTo(m) {
+        const to = m.reply_to_message;
+        if (!to) return null;
+        const mid = isInt(to.message_id) ? to.message_id : null, x = mid === null ? null : st.sent.filter((s) => s.mid === mid).pop();
+        if (x) return /^(fuel|price)-/.test(x.id) ? x.id : null;
+        if (typeof to.text !== 'string' || !/^⛽ /.test(to.text) || !isInt(to.date)) return NO_REFUEL;
+        const off = (s) => Math.abs(s.at - to.date * 1000);
+        const near = st.sent.filter((s) => !isInt(s.mid) && /^fuel-/.test(s.id) && isNum(s.at) && off(s) < MIN).sort((a, b) => off(a) - off(b));
+        return near.length && !(near[1] && off(near[1]) - off(near[0]) < 3000) ? near[0].id : NO_REFUEL;
+    }
+
+    /**
+     * A price for the receiver. n only grows, by the clock when the file was lost: the receiver does each n once; u: the update it came in,
+     * which Telegram gives again when we died before its offset was saved; at: when he wrote it, by Telegram's clock, but not before what
+     * we had sent him by then (the messages' numbers say so), whatever the two clocks think. -> written
+     */
+    async function takePrice(p, m, u) {
+        if (st.prices.some((x) => x.u === u)) return true;
+        const n = Math.max(st.prices.reduce((a, x) => Math.max(a, x.n), 0) + 1, now());
+        const seen = isInt(m.message_id) ? st.sent.filter((s) => isInt(s.mid) && s.mid < m.message_id && isNum(s.at)).map((s) => s.at) : [];
+        const at = isInt(m.date) && m.date > 0 ? Math.min(now(), Math.max.apply(null, [m.date * 1000 + 999].concat(seen))) : now();
+        const list = st.prices.concat([{ n, u, at, values: p.values, per: p.per, cur: p.cur, re: repliedTo(m) }]).slice(-PRICES_KEEP);
+        if (!(await writePrices(list))) return false;
+        st.prices = list;
+        return true;
+    }
+
+    /** The bound owner's prices of a batch, before its offset is saved: a command may be lost by a crash, a price may not. -> the updates dealt with */
+    async function pricesFirst(list) {
+        const done = new Set();
+        const found = list.map((u) => ({ u: u.update_id, m: u.message, p: u.message && typeof u.message.text === 'string' ? Price.parse(u.message.text) : null })).filter((x) => x.p);
+        if (!found.length) return done;
+        await applyControl(await readControl());                           // he may have unbound the chat since
+        for (const x of found) if (x.m.chat && isInt(x.m.chat.id) && sameChat(x.m.chat.id, st.chat.chat_id) && await takePrice(x.p, x.m, x.u)) done.add(x.u);
+        return done;
+    }
+
+    /** taken: its price is in prices.json already. */
+    async function onMessage(m, u, taken) {
         if (!m || !m.chat || !(isInt(m.chat.id)) || typeof m.text !== 'string') return;
         const chatId = m.chat.id;
         const textIn = m.text.trim().slice(0, 200);
@@ -276,6 +330,12 @@ function start(opts) {
         const s = /^\/start(?:@[A-Za-z0-9_]+)?\s+([0-9][0-9 -]{0,30})$/.exec(textIn);       // «1234 5678» as the page shows it, too
         if (s && await tryBind(chatId, s[1].replace(/[ -]/g, ''), ctl)) return;
         if (!fromBound) return;                                            // not our chat: no answer at all
+        const price = Price.parse(m.text);
+        if (price) {
+            log.info('tg_cmd', { kind: 'price' });
+            if (!taken && !(await takePrice(price, m, u))) await reply(chatId, TEXTS.nofile);
+            return;                                                        // the receiver answers, in a few seconds
+        }
         const c = /^\/([a-z]+)(?:@[A-Za-z0-9_]+)?(?:\s|$)/i.exec(textIn);
         const cmd = c ? c[1].toLowerCase() : null;
         const ans = await readAnswers();
@@ -299,10 +359,12 @@ function start(opts) {
                 webhookDone = false;
                 const list = r.json.result.filter((u) => u && isInt(u.update_id));
                 if (!list.length) continue;
+                let done = new Set();
+                try { done = await pricesFirst(list); } catch (e) { log.error('tg_msg', { msg: String(e && (e.code || e.message) || e).slice(0, 60) }); }
                 list.forEach((u) => { st.state.offset = Math.max(st.state.offset, u.update_id + 1); });
-                await writeState();                                     // first: a crash re-answers nothing twice
+                await writeState();                                     // before the answers: a crash re-answers nothing twice
                 for (const u of list) {
-                    try { await onMessage(u.message); } catch (e) { log.error('tg_msg', { msg: String(e && (e.code || e.message) || e).slice(0, 60) }); }
+                    try { await onMessage(u.message, u.update_id, done.has(u.update_id)); } catch (e) { log.error('tg_msg', { msg: String(e && (e.code || e.message) || e).slice(0, 60) }); }
                 }
                 continue;
             }
@@ -319,8 +381,9 @@ function start(opts) {
         }
     }
 
-    async function recordSent(id, ok, code) {
-        st.sent.push(Object.assign({ id, at: now(), ok }, code !== undefined ? { code } : {}));
+    /** mid: Telegram's number of the message, for the owner's replies to it. */
+    async function recordSent(id, ok, code, mid) {
+        st.sent.push(Object.assign({ id, at: now(), ok }, code !== undefined ? { code } : {}, isInt(mid) ? { mid } : {}));
         if (st.sent.length > SENT_KEEP) st.sent = st.sent.slice(-SENT_KEEP);
         if (ok) { st.status.sent_n++; st.status.last_ok = now(); } else st.status.failed_n++;
         await writeSent();                                              // before the queue file goes (receiver: no second message)
@@ -341,7 +404,7 @@ function start(opts) {
             const drop = async (code, result) => {
                 await recordSent(id, false, code);
                 await IO.removeFile(queue, name).catch(() => false);
-                log.warn('tg_send', { kind: id.slice(0, 4), result, status: typeof code === 'number' ? code : null });
+                log.warn('tg_send', { kind: id.split('-')[0], result, status: typeof code === 'number' ? code : null });
             };
             if (!msg || typeof msg.text !== 'string' || !msg.text) { await drop('bad', 'bad'); continue; }
             if (!isNum(msg.created) || now() - msg.created > DAY) { await drop('expired', 'expired'); continue; }
@@ -350,9 +413,9 @@ function start(opts) {
                 chat_id: st.chat.chat_id, text: msg.text.slice(0, 4096), link_preview_options: { is_disabled: true }, disable_notification: msg.silent === true
             }, 30000);
             if (r.ok) {
-                await recordSent(id, true);
+                await recordSent(id, true, undefined, r.json && r.json.result && r.json.result.message_id);
                 await IO.removeFile(queue, name).catch(() => false);
-                log.info('tg_send', { kind: id.slice(0, 4), result: 'ok', sent_n: st.status.sent_n });
+                log.info('tg_send', { kind: id.split('-')[0], result: 'ok', sent_n: st.status.sent_n });
                 continue;
             }
             if (r.status === 429) return Math.min(HOUR, Math.max(1, r.retryAfter || 5) * 1000);

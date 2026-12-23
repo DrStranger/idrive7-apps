@@ -8,17 +8,22 @@
  * known, else in RECV_TZ. A tz_min of 0 is taken only when RECV_TZ is UTC too (0 is also what an unset zone looks like).
  *
  *   const X = require('./report_text').make({ tz, domain });
- *   X.message(report, { multi, fuel }) -> '...'      X.fuelMessage(car, report.refuels[0], tz_min, { multi }) -> '...'
+ *   X.message(report, { multi, fuel }) -> '...'      X.fuelMessage(car, report.refuels[0], tz_min, { multi, ask }) -> '...'
+ *   X.summaryMessage(car, sum.numbers(...), { multi, price }) -> '...'      the week's or the month's (car_sum.js)
+ *   X.priceMessage(car, { r, rec, cur, cost }, { multi }) -> '...'     (the answer to a price, report_price.js)
  *   X.status([{ car, state }], multi) -> '...'
  */
 const T = require('./trips');
 const S = require('./svg');
+const Price = require('./fuel_price');
+const { COST_KM } = require('./report_price');
 
 const WHEEL_RU = { fl: 'ПЛ', fr: 'ПП', rl: 'ЗЛ', rr: 'ЗП' };
 const PARTNER = { fl: 'fr', fr: 'fl', rl: 'rr', rr: 'rl' };
+const MONTHS = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь', 'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'];
 const DAYS = ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'];
 const MAX_CHARS = 1000;
-const HELP = '/status — запас, пробег и шины на последнем выключении; /last — последняя поездка';
+const HELP = '/status — запас, пробег и шины на последнем выключении; /last — последняя поездка; на сообщение о заправке можно ответить ценой: суммой или за литр';
 const NONE = 'Пока нет поездок';
 const KIND_RU = { '0-100': '0–100', '80-120': '80–120' };
 const CAR_WORD = 'машина';        // a run the car timed itself (Cat Clusters 0.31 and later), not the server's search
@@ -100,6 +105,12 @@ function hmm(ms) {
     return Math.floor(m / 60) + ':' + String(m % 60).padStart(2, '0');
 }
 
+/** «3 ч 36 мин», «45 мин», «2 ч». */
+function hoursRu(ms) {
+    const m = Math.round(ms / 60000), h = Math.floor(m / 60);
+    return [h ? h + ' ч' : '', m % 60 || !h ? m % 60 + ' мин' : ''].filter(Boolean).join(' ');
+}
+
 function make(opts) {
     const o = opts || {};
     const tz = o.tz || 'UTC';
@@ -148,13 +159,65 @@ function make(opts) {
         return KIND_RU[run.kind] + ' ' + num(run.t_s, 1) + ' с' + (tags.length ? ' (' + tags.join(', ') + ')' : '');
     }
 
-    /** A refuel's own message (REPORTS.md "The refuel's message"): r: one of a report's refuels, tzMin: its trip's. */
+    /** A refuel's own message (REPORTS.md "The refuel's message"): r: one of a report's refuels, tzMin: its trip's; o2.ask: Price.example() while the owner may not know that he can answer. */
     function fuelMessage(car, r, tzMin, o2) {
         const t = tankText(r.tank);
         const first = t && r.tank.first ? 'С начала записи' + (isNum(r.tank.from) ? ' ' + day(r.tank.from, tzMin).slice(0, 5) : '') : 'На прошлом баке';
         const lines = ['⛽ ' + ((o2 && o2.multi) ? car + ' · ' : '') + 'Заправка' + (isNum(r.at) ? ' ' + shortTime(r.at, tzMin) : '') + ': ' + litresText(r)];
         if (t) lines.push(first + ': ' + t);
+        // (kilometres unrecorded before the pump: how much was filled is not known, so only a litre's price is of use)
+        if (o2 && o2.ask) lines.push('Ответьте ценой' + (r.more ? ' литра, например ' + o2.ask.litre : ', например ' + o2.ask.sum) + ': посчитаю, во сколько вышел километр');
         if (o.domain) lines.push('https://' + o.domain + '/car' + ((o2 && o2.multi) ? '?car=' + car : ''));
+        return lines.join('\n');
+    }
+
+    /** The week's or the month's message (REPORTS.md «The summary»): s: car_sum.js numbers(), o2.price: fuel_price.js at() or null. What is not known has no line. */
+    function summaryMessage(car, s, o2) {
+        const multi = !!(o2 && o2.multi), price = o2 && o2.price, week = s.kind === 'week';
+        const dm = (x) => p2(x.d) + '.' + p2(x.mo);
+        const per100 = (v) => '≈' + num(v, 0) + ' л/100 км';
+        const lines = ['📊 ' + (multi ? car + ' · ' : '') + (week ? 'Неделя ' + dm(s.first) + ' – ' + dm(s.last) : MONTHS[s.first.mo - 1] + ' ' + s.first.y)];
+        lines.push([
+            isNum(s.km) && s.km >= 0.5 ? thousands(s.km) + ' км' : null, s.trips + ' ' + plural(s.trips, 'поездка', 'поездки', 'поездок'),
+            s.drive_ms >= 60000 ? hoursRu(s.drive_ms) + ' за рулём' : null
+        ].filter(Boolean).join(' · '));
+        if (isNum(s.litres) && s.litres >= 0.5) {
+            const sum = price ? Price.about(s.litres * price.perL, price.cur) : null;
+            lines.push((s.more ? 'Не меньше ' : '≈') + num(s.litres, 0) + ' л' + (isNum(s.l100) ? ' (' + per100(s.l100) + ')' : '') + (sum ? ', ' + (s.more ? sum.replace('≈', 'от ') : sum) : ''));
+        }
+        if (s.idle) {
+            const l = s.idle.litres;
+            lines.push('Стоял с заведённым мотором ' + hoursRu(s.idle.ms) + ' (' + s.idle.pct + ' %)' + (l ? ', это ' + (l[0] === l[1] ? 'около ' + l[0] : 'примерно ' + l[0] + '–' + l[1]) + ' л' : ''));
+        }
+        if (s.before) lines.push((week ? 'Неделей' : 'Месяцем') + ' раньше: ' + thousands(s.before.km) + ' км' + (isNum(s.before.l100) ? ', ' + per100(s.before.l100) : ''));
+        if (isNum(s.from)) lines.push('Запись идёт с ' + day(s.from).slice(0, 5));
+        if (o.domain) lines.push('https://' + o.domain + '/car' + (multi ? '?car=' + car : ''));
+        return lines.join('\n');
+    }
+
+    /**
+     * The answer to a price (REPORTS.md «The price»). p.r: the refuel it was put to, null: none; p.rec: its record (fuel_price.js), null: no
+     * price of these litres; p.cur: the currency of the examples; p.cost: report_price.js tankCost() of the tank that ended there.
+     */
+    function priceMessage(car, p, o2) {
+        const r = p.r, rec = p.rec, head = (o2 && o2.multi && car) ? car + ' · ' : '';
+        if (!r) return head + 'Не знаю, к какой заправке это. Ответьте ценой на сообщение о ней';
+        const ex = Price.example(rec ? rec.cur : p.cur, r.litres);
+        if (!rec) {
+            return head + 'Не похоже на цену' + (r.more ? '. Напишите цену литра, например ' + ex.litre
+                : ' за ' + litresText(r) + '. Напишите сумму, например ' + ex.sum + ', или цену литра: ' + ex.litre);
+        }
+        const paid = Price.money(rec.value, rec.cur), perL = Price.perLitre(rec);
+        const lines = [head + 'Записал: ' + (rec.per === 'l'
+            ? Price.litre(rec.value, rec.cur) + (r.more ? '' : ', за ' + litresText(r) + ' вышло ' + Price.about(r.litres * rec.value, rec.cur))
+            : perL === null ? paid + '. Цену литра не посчитать: километры перед заправкой не записаны. Можно ответить ценой литра: ' + ex.litre
+                : paid + ' за ' + litresText(r) + ', ' + Price.each(perL, rec.cur) + '/л')];
+        const t = r.tank, c = p.cost;
+        if (t && c && isNum(t.km) && t.km >= COST_KM) {
+            const sum = Price.about(c.sum, rec.cur);
+            lines.push((t.first ? 'С начала записи' : 'Прошлый бак') + ': ' + thousands(t.km) + ' км, ' + litresText(t) + ', ' + (t.more ? sum.replace('≈', 'не меньше ') : sum));
+            if (c.km !== null) lines.push('Километр: ' + Price.each(c.km, rec.cur));
+        }
         return lines.join('\n');
     }
 
@@ -212,7 +275,7 @@ function make(opts) {
         return out.length ? out.join('\n') : NONE;
     }
 
-    return { message, fuelMessage, status, dayTime, shortTime, hm, day, runText, link, parts, HELP, NONE };
+    return { message, fuelMessage, priceMessage, summaryMessage, status, dayTime, shortTime, hm, day, runText, link, parts, HELP, NONE };
 }
 
 module.exports = { make, warnText, refuelText, refuelsOf, plural, num, thousands, hmm, WHEEL_RU, KIND_RU, CAR_WORD, HELP, NONE, NO_TYRES, NO_FUEL, GAP, COUNTING, MAX_CHARS };

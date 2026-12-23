@@ -4,7 +4,8 @@
  *
  *   the «Отчёт» box on /t/<car>/<trip>   warnings, the refuel, the drive modes' shares, runs (conditions, «рекорд», «неточно»), tyres,
  *                                        the Telegram line
- *   /car «Состояние»                         the tyres at 20 °C against their own habit, the fuel per tank (car_health.js); ?car=<id>
+ *   /car «Состояние»                         the tyres at 20 °C against their own habit, the fuel per tank (car_health.js); ?car=<id>;
+ *                                        «Сменил колёса» and «Отменить» (POST /car/wheels, /car/wheels-undo: report_web.js)
  *   /records «Рекорды»                    best 0-100 and 80-120, the tens, the latest 20, other records, tyres
  *   /tg «Telegram»                        off / not answering / the binding code / bound (check, unbind), send errors
  *
@@ -16,6 +17,7 @@ const S = require('./svg');
 const X = require('./report_text');
 const C = require('./report_calc');
 const Health = require('./car_health');
+const Pay = require('./report_price');
 
 const esc = S.esc;
 const isNum = (v) => typeof v === 'number' && isFinite(v);
@@ -43,19 +45,22 @@ const MODE_RU = Object.freeze({
 const MODES_SHOWN = 8;
 
 /**
- * The kind of a message the bridge sent, by its queue id: 'trip-' a trip's report, 'fuel-' a refuel, 'test-' «Проверить», 'auth-login-'
- * and 'auth-storm-' the receiver's notes of a login (receiver.js noteMaker). Anything else counts as a trip.
+ * The kind of a message the bridge sent, by its queue id: 'trip-' a trip's report, 'fuel-' a refuel, 'price-' the answer to
+ * what the owner paid for one, 'sum-' a week's or a month's summary, 'test-' «Проверить», 'auth-login-' and 'auth-storm-'
+ * the receiver's notes of a login (receiver.js noteMaker). Anything else counts as a trip.
  */
 function sentKind(id) {
     if (typeof id !== 'string') return 'trip';
     if (id.indexOf('test-') === 0) return 'test';
     if (id.indexOf('fuel-') === 0) return 'fuel';
+    if (id.indexOf('price-') === 0) return 'price';
+    if (id.indexOf('sum-') === 0) return 'sum';
     if (id.indexOf('auth-storm-') === 0) return 'storm';
     if (id.indexOf('auth-') === 0) return 'login';
     return 'trip';
 }
 const TEMP_NOTE = 'Давление приведено к 20 °C, чтобы мороз и нагрев не мешали сравнивать.';
-const SENT_RU = { trip: 'поездка', fuel: 'заправка', test: 'проверка', login: 'вход на сайт', storm: 'попытки входа' };
+const SENT_RU = { trip: 'поездка', fuel: 'заправка', price: 'цена', sum: 'итоги', test: 'проверка', login: 'вход на сайт', storm: 'попытки входа' };
 
 /** A drive_mode (a CSV cell, a wire number, a run's bucket) in Russian; an unknown one as it came; null for none. */
 
@@ -104,6 +109,18 @@ const MSG = {
     nodir: 'Нет доступа к папке data/tg на сервере. На сервере: sudo chown -R 1000:1000 data',
     error: 'Не получилось записать файл на сервере. Подробности: docker compose logs receiver'
 };
+
+/** /car after a button (?m=). */
+const CAR_MSG = {
+    wheels: 'Готово, отмечено.',
+    undo: 'Отметка снята, давление считаю как раньше.',
+    notrip: 'Такой поездки нет. Обновите страницу и выберите ещё раз.',
+    nomark: 'Этой отметки уже нет.',
+    nocar: 'Такой машины нет.',
+    norep: 'Нет доступа к папке data/reports на сервере. На сервере: sudo chown -R 1000:1000 data',
+    error: MSG.error
+};
+const msgOf = (list, m) => (Object.prototype.hasOwnProperty.call(list, m) ? list[m] : null);
 
 function make(o) {
     const { cfg, store, rs, text, ui } = o;
@@ -196,8 +213,8 @@ function make(o) {
 
     /* ---------------- /car ---------------- */
 
-    /** «Состояние» as data (the shape: the top of car_health.js): want, the car asked for; else the one that drove last. */
-    async function carData(want) {
+    /** «Состояние» as data (the shape: the top of car_health.js): want, the car asked for, else the one that drove last; m: ?m=. */
+    async function carData(want, m) {
         const cars = await rs.cars();
         let car = cars.indexOf(want) >= 0 ? want : null;
         if (car === null) {
@@ -210,11 +227,14 @@ function make(o) {
         }
         // a history that cannot be read now: the page without it (the next report says so in the log)
         const rows = car === null ? [] : await rs.health(car).then((h) => h.rows, () => []);
-        const v = Health.view(rows, car === null ? null : await rs.readState(car));
+        const marks = car === null ? [] : await rs.wheels(car).then((w) => w.marks, () => []);
+        const v = Health.view(rows, car === null ? null : await rs.readState(car), marks, cfg.now());
+        v.tyres.before = car === null ? [] : Array.from(await o.sortsOf(car, rows)).map((x) => ({ trip: x[0], t: x[1] })).sort((a, b) => b.t - a.t).slice(0, Health.TH.before);
         v.tyres.series.forEach((s) => { s.tripThere = store.index.has(car + '/' + s.trip); });
+        Pay.costs(v.fuel, car === null ? [] : await rs.prices(car));
         const said = v.tyres.verdict.map((w) => X.warnText(w));
         v.tyres.verdict = said.length ? said.join('. ') : null;
-        return Object.assign({ cars, car, counting: car === null ? 0 : o.waiting(await rs.index(car), car, 0).length }, v);
+        return Object.assign({ message: msgOf(CAR_MSG, m), cars, car, counting: car === null ? 0 : o.waiting(await rs.index(car), car, 0).length }, v);
     }
 
     /** The change as the two figures above it give it: «2,44» and «2,44» is 0,00, whatever the third decimals say. */
@@ -224,30 +244,45 @@ function make(o) {
         return (d > 0 ? '+' : '') + num(d / 100, 2);
     }
     const about = (x, unit) => (isNum(x) ? '≈' + num(x, 0) + ' ' + unit : '—');
-    /** A wheel's state in words. */
-    function wheelState(w) {
-        if (w.base === null) return w.now === null ? 'нет данных' : 'рано судить';
+    /** A wheel's state in words. idle: the wheels were changed and have no trip yet. */
+    function wheelState(w, idle) {
+        if (w.base === null) return w.now === null && !idle ? 'нет данных' : 'рано судить';
         if (w.level > 0) return w.loss >= Health.TH.othersBar ? '<span class="warn">теряет</span>' : 'проседала';
         return w.loss >= Health.TH.othersBar ? 'чуть ниже' : w.loss <= -Health.TH.othersBar ? 'чуть выше' : 'держит';
     }
 
+    /** A form of one of this page's buttons; the page works without a script. */
+    const carForm = (d, name, inner) => '<form method="post" action="/car/' + name + '"><input type="hidden" name="car" value="' + esc(d.car) + '">' + inner + '</form>';
+    /** «Сменил колёса»: now, or before one of the last trips. */
+    function swapForm(d) {
+        return '<h3>Сменили колёса?</h3><p class="muted">Обычное давление каждой шины посчитаю заново, на это уйдёт 3 поездки. ' +
+            'Если поездки на новых колёсах ещё не загрузились, отметку можно поправить позже: выберите «Перед поездкой», когда они появятся.</p>' + carForm(d, 'wheels',
+            '<label>Когда: <select name="before"><option value="">Сейчас, после последней поездки</option>' +
+            d.tyres.before.map((x) => '<option value="' + esc(x.trip) + '">Перед поездкой ' + text.shortTime(x.t) + '</option>').join('') + '</select></label> <button>Сменил колёса</button>');
+    }
+
     function tyresHtml(d) {
-        const t = d.tyres, W = Health.WHEELS;
+        const t = d.tyres, W = Health.WHEELS, idle = t.changed.length > 0 && W.every((w) => t.wheels[w].since === null);
         let b = '<h2>Шины</h2>';
-        if (!t.seen) return b + '<p>' + X.NO_TYRES + '</p>';
+        if (t.swap && t.swap.undo) {
+            b += '<div class="box">Колёса сменены ' + text.shortTime(t.swap.at).slice(0, 5) + (t.seen && !t.enough ? ': считаю заново' : '') + '. ' +
+                carForm(d, 'wheels-undo', '<input type="hidden" name="set" value="' + t.swap.set + '"><button>Отменить</button>') + '</div>';
+        }
+        // these wheels send nothing (a set without sensors); the way back is there when another set did
+        if (!t.seen) return b + '<p>' + X.NO_TYRES + '</p>' + (t.changed.length ? swapForm(d) : '');
         if (t.verdict) b += '<p class="warn">⚠ ' + esc(t.verdict) + '</p>';
         else if (!t.enough) b += '<p>' + (t.need === 1 ? 'Нужна' : 'Нужно') + ' ещё ' + t.need + ' ' + X.plural(t.need, 'поездка', 'поездки', 'поездок') + ', чтобы судить о давлении.</p>';
         if (!t.series.length) return b;
         const row = (name, f) => '<tr><td>' + name + '</td>' + W.map((w) => '<td>' + f(t.wheels[w]) + '</td>').join('') + '</tr>';
         b += '<p class="muted">' + TEMP_NOTE + '</p><div class="wrap"><table><tr><th>Бар</th>' + W.map((w) => '<th>' + X.WHEEL_RU[w] + '</th>').join('') + '</tr>' +
             row('Сейчас', (w) => num(w.now, 2)) + row('Обычно', (w) => num(w.base, 2)) + row('Разница', change) +
-            row('Состояние', wheelState) + row('На приборе', (w) => num(w.raw, 1)) + '</table></div>' +
+            row('Состояние', (w) => wheelState(w, idle)) + row('На приборе', (w) => num(w.raw, 1)) + '</table></div>' +
             '<h3>По поездкам, бар при 20 °C</h3><div class="wrap"><table><tr><th>Поездка</th>' + W.map((w) => '<th>' + X.WHEEL_RU[w] + '</th>').join('') + '</tr>';
         t.series.slice(-20).reverse().forEach((s) => {
             // the mark on its own line: the four wheels stay on a phone's screen
             b += '<tr><td>' + (s.tripThere ? tripLink(d.car, s.trip, when(s.t)) : when(s.t) + '<br><span class="muted">удалена</span>') + '</td>' + W.map((w) => '<td>' + num(s[w], 2) + '</td>').join('') + '</tr>';
         });
-        return b + '</table></div>';
+        return b + '</table></div>' + swapForm(d);
     }
 
     function fuelHtml(d) {
@@ -261,16 +296,17 @@ function make(o) {
         else b += (c && c.km >= Health.TH.curKm ? 'Расход посчитаю, когда уйдёт ' + Health.TH.curL + ' л' : 'Расход посчитаю после ' + Health.TH.curKm + ' км') + (c ? ' (пока ' + X.thousands(c.km) + ' км)' : '');
         b += '</dd></dl></div>';
         if (!f.tanks.length) return b;
-        b += '<h3>Прошлые баки</h3><div class="wrap"><table><tr><th>С</th><th>По</th><th>Пробег</th><th>Топливо</th><th>Расход</th></tr>';
+        const paid = f.tanks.some((x) => x.cost);              // no column of dashes for who never told a price
+        b += '<h3>Прошлые баки</h3><div class="wrap"><table><tr><th>С</th><th>По</th><th>Пробег</th><th>Топливо</th><th>Расход</th>' + (paid ? '<th>Цена</th>' : '') + '</tr>';
         f.tanks.forEach((x) => {
-            b += '<tr><td>' + when(x.from) + '</td><td>' + when(x.to) + '</td><td>' + (isNum(x.km) ? X.thousands(x.km) + ' км' : '—') + '</td><td>' + (x.gap ? 'одна заправка прошла без записи' : x.more ? 'от ' + num(x.litres, 0) + ' л' : about(x.litres, 'л')) + '</td><td>' + about(x.l100, 'л/100 км') + '</td></tr>';
+            b += '<tr><td>' + when(x.from) + '</td><td>' + when(x.to) + '</td><td>' + (isNum(x.km) ? X.thousands(x.km) + ' км' : '—') + '</td><td>' + (x.gap ? 'одна заправка прошла без записи' : x.more ? 'от ' + num(x.litres, 0) + ' л' : about(x.litres, 'л')) + '</td><td>' + about(x.l100, 'л/100 км') + '</td>' + (paid ? '<td>' + (x.cost ? esc(x.cost.text) : '—') + '</td>' : '') + '</tr>';
         });
         return b + '</table></div>';
     }
 
     async function car(req, res, url) {
-        const d = await carData(url.searchParams.get('car'));
-        let b = '<h1>Состояние</h1>';
+        const d = await carData(url.searchParams.get('car'), url.searchParams.get('m'));
+        let b = '<h1>Состояние</h1>' + (d.message ? '<p class="box">' + esc(d.message) + '</p>' : '');
         if (d.cars.length > 1) b += '<p>' + d.cars.map((c) => (c === d.car ? '<b>' + esc(c) + '</b>' : '<a href="/car?car=' + esc(c) + '">' + esc(c) + '</a>')).join(' · ') + '</p>';
         b += d.car === null ? '<p>Поездок пока нет: давление и расход появятся после первых поездок.</p>' :
             d.counting ? '<p>' + X.COUNTING + d.counting + '.</p>' : tyresHtml(d) + fuelHtml(d);
@@ -512,4 +548,4 @@ function make(o) {
     return { tripBox, car, records, tg, data: { trip: tripData, car: carData, records: recordsData, tg: tgData } };
 }
 
-module.exports = { make, SKIP_RU, FAIL_RU, MSG, MODE_RU, PULSE_STALE_MS, EMPTY, CAR_NOTE, TEMP_NOTE, modeName, modeShares };
+module.exports = { make, SKIP_RU, FAIL_RU, MSG, CAR_MSG, MODE_RU, PULSE_STALE_MS, EMPTY, CAR_NOTE, TEMP_NOTE, modeName, modeShares };

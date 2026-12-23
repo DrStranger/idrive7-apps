@@ -132,6 +132,7 @@ function model(d, m) {
     const age = (ms) => {
         if (!(typeof ms === 'number' && ms > 0)) return '—';
         const h = (d.now - ms) / 3600000;
+        if (h < -0.1) return '—';       // a time still to come (the server's clock ran ahead): no age
         return h < 1 ? 'меньше часа' : h < 48 ? Math.floor(h) + ' ч' : Math.floor(h / 24) + ' дн.';
     };
     const st = d.status && typeof d.status === 'object' ? d.status : null;
@@ -199,6 +200,10 @@ function model(d, m) {
         att.push({ text: esc(ccName(cc)) + ' целиком: было ' + nf(h.prev) + ', после сборки ' + nf(h.count) + ' — база страны не обновлена.', held: { source: 'osm', cc, held: String(h.id) } });
     });
     (st && Array.isArray(st.warnings) ? st.warnings : []).slice(0, 20).forEach((w) => {
+        // the builder keeps a source's warnings while it is off (they are true again once it is back on)
+        if (w && typeof w.source === 'string' && d.eff.sources[w.source] === false) return;
+        // the same of Serbia's toll sections while Serbia is in no pack
+        if (w && w.source === 'rs_toll' && d.eff.countries.RS.mode === 'off') return;
         if (w && w.code === 'plaza_missing') att.push({ text: 'Участки по пунктам оплаты, ' + esc(String(w.corridor || '')) + ': в OSM не нашлось пунктов: ' + nf(w.n) + '. Их участки пропущены.' });
     });
     // the owner's camera files: their age (a yearly licence), errors

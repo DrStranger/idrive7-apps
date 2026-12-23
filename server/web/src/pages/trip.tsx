@@ -30,7 +30,7 @@ function Report({ d }: { d: Trip }) {
   const shown = all ? r.runs : r.runs.slice(0, 6);
   return (
     <Section title="Отчёт" sub={r.tg}>
-      <div className="space-y-2.5 empty:hidden">
+      <div className="mb-8 space-y-2.5 empty:hidden">
         {r.stale === 'segs' && <Note>Пришли ещё сегменты: отчёт скоро пересчитается.</Note>}
         {r.stale === 'rules' && <Note>Отчёт скоро пересчитается по новым правилам.</Note>}
         {r.partial && <Note>Часть сегментов не дошла: отчёт по тому, что есть.</Note>}
@@ -42,7 +42,7 @@ function Report({ d }: { d: Trip }) {
         {r.refuels?.map((x, i) => <Note key={i}>{x.text}</Note>)}
         {r.modes && <Note title={r.modes.list.length > 1 ? 'Режимы езды' : 'Режим езды'}>{r.modes.text}</Note>}
       </div>
-      <div className="mt-2 grid grid-cols-2 gap-x-10 gap-y-6 sm:flex sm:gap-x-16">
+      <div className="grid grid-cols-2 gap-x-8 gap-y-6 sm:flex sm:gap-x-16">
         {['0–100', '80–120'].map((label, i) => {
           const b = best[i];
           return (
@@ -50,13 +50,14 @@ function Report({ d }: { d: Trip }) {
               key={label}
               label={label + ' км/ч'}
               size="lg"
-              unit="с"
+              unit={b ? 'с' : undefined}
               tone={b?.record ? 'primary' : undefined}
               hint={
                 b ? (
                   <span className="font-mono">
                     {hm(b.at)} · {b.gear[0] ?? '—'}
-                    {b.gear[1] && b.gear[1] !== b.gear[0] ? '→' + b.gear[1] : ''} передача{b.record ? ' · рекорд' : ''}
+                    {b.gear[1] && b.gear[1] !== b.gear[0] ? '→' + b.gear[1] : ''} передача
+                    {b.record && <span className="block">рекорд</span>}
                   </span>
                 ) : (
                   'не было'
@@ -113,7 +114,7 @@ function Others({ d, ax }: { d: Trip; ax: Axis }) {
   return (
     <Collapsible open={open} onOpenChange={setOpen} className="mt-12 border-t pt-4">
       <CollapsibleTrigger asChild>
-        <button className="label hover:!text-foreground flex items-center gap-2 !text-[11px] !text-[var(--muted-foreground)]">
+        <button className="label hover:!text-foreground -ml-1 flex min-h-11 cursor-pointer items-center gap-2 px-1 !text-[11px] !text-[var(--muted-foreground)]">
           Остальные датчики · {n} <ChevronDown className={cn('size-3.5 transition-transform', open && 'rotate-180')} />
         </button>
       </CollapsibleTrigger>
@@ -140,7 +141,7 @@ export default function TripPage() {
   const { car = '', trip = '' } = useParams();
   const { data, error, loading, reload } = useData<Trip>('/ui/api/trip?car=' + encodeURIComponent(car) + '&trip=' + encodeURIComponent(trip));
   const back = (
-    <Link to="/" className="text-faint hover:text-foreground mb-6 inline-flex items-center gap-1.5 text-sm">
+    <Link to="/" className="text-faint hover:text-foreground mb-3 -ml-1 inline-flex min-h-11 items-center gap-1.5 px-1 text-sm">
       <ArrowLeft className="size-4" /> Поездки
     </Link>
   );
@@ -155,7 +156,6 @@ export default function TripPage() {
   const d = data,
     v = d.view;
   const ax: Axis = { t0: d.t0, t1: d.t1, off: d.off, cols: d.cols };
-  const gMax = Math.max(Math.abs(v.g.long[0] ?? 0), Math.abs(v.g.long[1] ?? 0), Math.abs(v.g.lat[0] ?? 0), Math.abs(v.g.lat[1] ?? 0));
   return (
     <>
       {back}
@@ -210,7 +210,7 @@ export default function TripPage() {
       </div>
 
       {/* the readout: the trip's main figures, then the rest smaller */}
-      <div className="mt-8 grid grid-cols-2 gap-x-8 gap-y-8 border-y py-8 sm:grid-cols-3 lg:grid-cols-6">
+      <div className="mt-8 grid grid-cols-2 gap-x-8 gap-y-8 border-y py-8 sm:grid-cols-3 xl:grid-cols-6">
         <Figure label="Путь" size="lg" unit="км" hint={v.dist_src === 'gps' ? 'по GPS' : 'по спидометру'}>
           {num(v.km, 1)}
         </Figure>
@@ -230,7 +230,8 @@ export default function TripPage() {
           {num(v.max.boost_fes)}
         </Figure>
       </div>
-      <div className="grid grid-cols-3 gap-x-6 gap-y-6 border-b py-6 sm:grid-cols-4 lg:grid-cols-7">
+      {/* two a row on a phone: the ranges («−1,00…0,74 g») need the width */}
+      <div className="grid grid-cols-2 gap-x-6 gap-y-6 border-b py-6 sm:grid-cols-4 xl:grid-cols-[repeat(4,minmax(0,4fr))_repeat(3,minmax(0,6fr))]">
         <Figure label="Масло" size="sm" unit="°C" tone={(v.max.oil ?? 0) >= 120 ? 'warn' : undefined}>
           {num(v.max.oil)}
         </Figure>
@@ -249,7 +250,7 @@ export default function TripPage() {
         <Figure label="Продольные" size="sm" unit="g">
           {num(v.g.long[0], 2)}…{num(v.g.long[1], 2)}
         </Figure>
-        <Figure label="Боковые" size="sm" unit="g" hint={'наибольшая ' + num(gMax, 2) + ' g'}>
+        <Figure label="Боковые" size="sm" unit="g">
           {num(v.g.lat[0], 2)}…{num(v.g.lat[1], 2)}
         </Figure>
       </div>
@@ -281,7 +282,7 @@ export default function TripPage() {
         <Section title="RaceBox" sub="Сессии RaceBox, сверенные с этой поездкой">
           {d.racebox.map((x) => (
             <div key={x.id} className="border-hair flex flex-wrap items-center gap-x-5 gap-y-2 border-b py-3">
-              <Link to={'/racebox/' + x.car + '/' + x.id} className="fig text-[20px] hover:underline">
+              <Link to={'/racebox/' + x.car + '/' + x.id} className="fig inline-flex min-h-11 items-center text-[20px] hover:underline sm:min-h-8">
                 {x.span}
               </Link>
               <span className="text-faint font-mono text-[12px]">{x.hz ?? '—'} Гц</span>

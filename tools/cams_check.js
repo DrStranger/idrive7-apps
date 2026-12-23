@@ -41,7 +41,10 @@
  *  13. Privacy: no coordinate, key or OSM user in any log line; no user / uid in out/.
  *  14. Crashes, restarts, the pulse, memory: the builder (a child, compose's --max-old-space-size=384) killed in a request and
  *      started again; 60 MiB and dense answers; close() in a request; the pulse and the owner's changes during a long
- *      job; Serbia's window during a long pass; the window's seed across restarts; a synthetic Europe's heap.
+ *      job; Serbia's window during a long pass; the window's seed across restarts; a synthetic Europe's heap; what /cams
+ *      shows after a restart (the toll sections' warnings, a country held whole and its button), RECV_CAMS=off and back.
+ *      A lost or damaged file (checkLost): status.json, current.json, a pack, a cache, a base: never a smaller pack, a lower
+ *      serial or a pack that is named and not there; a hold and a source that comes; wrong values; a clock that ran ahead.
  *  15. File sources (the owner's camera files, SCDB ASC; invented rows only): the parser (P), the kinds (K), the sections
  *      and the car over them, one start with many ends (S), the country of a point (C), the merge with OSM and the official feeds, the hidden ones,
  *      one source twice and the last pass over a set (M), the builder end to end with the page (B, R), the budget of the
@@ -2572,6 +2575,324 @@ async function checkLife() {
     }
 }
 
+/**
+ * §14, 0.37.0: nothing that /cams shows is forgotten over a restart. 0.36.0 took back only a part of status.json: the
+ * warnings of Serbia's toll sections and their counts went, a country held whole came back under a new id (an
+ * «Принять новое» given meanwhile named no hold), and RECV_CAMS=off wrote an empty state over the file (every country
+ * fetched again once back on). A restored entry goes when it is no longer true. No request, no new pack by any of it.
+ */
+async function checkRestart() {
+    const data = tmpDir(), cams = path.join(data, 'cams');
+    const HR = (n) => camNodes(n, 970000000, 1, -4.5);
+    const tolls = els('osm/rs_tolls.json'), belgradeEls = els('osm/rs_belgrade.json');
+    const OV = { RS: belgradeEls.concat(tolls.filter((e) => e.id !== 1858788507)), HR: HR(65) };
+    const ovp = await fakeServer(overpassHandler(OV));
+    let refresh = 0, now = NOW0, B = null;
+    const set = (sources, more) => writeIn(cams, 'settings.json', settingsFor(['RS', 'HR'], Object.assign({ refresh_n: refresh, sources: sources || {} }, more || {})));
+    const up = async (env) => { B = await builder(cams, { endpoints: [ovp.base + '/api/interpreter'], now, env }); await B.c.pass(); };
+    const pass = async () => { B.clock.now += 31000; await B.c.pass(); };
+    const down = async () => { now = B.clock.now + 600000; await B.c.close(); };
+    const st = () => outJ(cams, 'status.json');
+    const cur = () => fs.readFileSync(path.join(cams, 'out', 'packs', 'current.json'), 'utf8') + fs.readdirSync(path.join(cams, 'out', 'packs')).sort().join();
+    const srv = await receiver(data);
+    const pg = async () => { srv.clock.now = B.clock.now; return (await page(srv)).text; };
+    const J = JSON.stringify;
+    const plaza = 'Участки по пунктам оплаты, A1-N: в OSM не нашлось пунктов: 1.', whole = 'Хорватия целиком: было 65, после сборки 48 ';
+    set();
+    await up();
+    OV.HR = HR(48);
+    refresh++;
+    set();
+    await pass();
+    const s1 = st(), cur1 = cur(), n1 = ovp.hits.length, sum1 = outJ(cams, 'summary.json');
+    const id = s1.country_held.HR && s1.country_held.HR.id;
+    const premise = !!id && s1.country_held.HR.count === 48 && s1.warnings.length === 1 && s1.warnings[0].corridor === 'A1-N' && s1.rs_toll && s1.rs_toll['A1-N'] === 10 && n1 === 4;
+    await down();
+    await up();
+    const s2 = st(), p2 = await pg();
+    ok(premise && J([s2.warnings, s2.rs_toll, s2.country_held]) === J([s1.warnings, s1.rs_toll, s1.country_held]) && J(outJ(cams, 'summary.json').rs_toll) === J(sum1.rs_toll) &&
+        p2.indexOf(plaza) >= 0 && p2.indexOf(whole) >= 0 && p2.indexOf('name="held" value="' + id + '"') >= 0,
+        '14 a restart keeps what /cams shows: the toll sections\' warning, rs_toll per corridor (status.json and summary.json), a country held whole with its button under the same id',
+        J([premise, s1.country_held, s2.country_held, s2.warnings, s2.rs_toll]));
+    ok(ovp.hits.length === n1 && cur() === cur1, '14 ... no request and not one pack by it (current.json byte for byte, the same files)', ovp.hits.length - n1);
+    await down();
+    // switched off and on again: the state stays (its jobs, the window's seed, what the owner has to decide)
+    await up({ RECV_CAMS: 'off' });
+    const s3 = st();
+    const flat = (f) => Object.keys(f).sort().map((x) => [x, Object.keys(f[x]).sort().filter((k) => f[x][k] !== null).map((k) => [k, f[x][k]])]);      // a null is not read back: the same as none
+    const kept = ['jobs', 'seed', 'pub', 'applied', 'warnings', 'rs_toll', 'country_held', 'serial'].filter((k) => J(s3[k]) !== J(s2[k])).concat(J(flat(s3.files)) === J(flat(s2.files)) ? [] : ['files']);
+    await down();
+    await up();
+    ok(s3.on === false && s3.why === 'off' && !kept.length && st().on === true && ovp.hits.length === n1 && cur() === cur1,
+        '14 RECV_CAMS=off keeps status.json (on: false, all else as it was), so back on: no country fetched again, the packs unchanged', J([s3.on, kept, ovp.hits.length - n1]));
+    await down();
+    // the owner presses the button while the builder is down
+    const r = await form(srv, '/cams/accept_held', { source: 'osm', cc: 'HR', held: id });
+    await up();
+    const s4 = st();
+    await down();
+    await up();
+    ok(msgOf(r) === 'accepted' && !s4.country_held.HR && s4.pub.HR.n === 48 && packOf(cams, 'hr').d.n === 48 && ovp.hits.length === n1 && !st().country_held.HR && (await pg()).indexOf('целиком') < 0,
+        '14 «Принять новое» of a country pressed while the builder is down: taken at its first pass, no request; the hold does not come back at the next restart', J([msgOf(r), s4.country_held, s4.pub.HR, ovp.hits.length - n1]));
+    // a source switched off: its warnings leave the page (and come back with it), not status.json
+    set({ rs_toll: false });
+    await pass();
+    const pOff = await pg(), wOff = st().warnings.length, tOff = outJ(cams, 'summary.json').rs_toll;
+    set();
+    await pass();
+    const pOn = await pg();
+    // the next answer of Serbia with every plaza: the warning goes, for good
+    OV.RS = belgradeEls.concat(tolls);
+    refresh++;
+    set();
+    await pass();
+    const s5 = st();
+    await down();
+    await up();
+    ok(pOff.indexOf('пунктам оплаты') < 0 && wOff === 1 && tOff === null && pOn.indexOf(plaza) >= 0 && !s5.warnings.length && s5.rs_toll['A1-N'] === 12 && !st().warnings.length && J(st().rs_toll) === J(s5.rs_toll),
+        '14 the warning goes when it is no longer true: with rs_toll switched off (back with it), and for good with the next answer that has the plaza (12 sections), also after a restart', J([wOff, tOff, s5.warnings, s5.rs_toll]));
+    // a hold, then its source switched off while the builder is down: nothing held any more
+    OV.HR = HR(36);
+    refresh++;
+    set();
+    await pass();
+    const h6 = st().country_held.HR;
+    await down();
+    set({ osm: false });
+    await up();
+    ok(h6 && h6.count === 36 && !Object.keys(st().country_held).length, '14 a country held, its source switched off while the builder is down: the restored hold goes at the first pass', J([h6, st().country_held]));
+    set();
+    await pass();
+    await down();
+    // what is not ours is not taken (read back by a builder that is off: it judges nothing); a hold over no base goes
+    const s7 = st(), cur7 = cur(), n7 = ovp.hits.length;
+    const hold = (cc, o) => Object.assign({ id: 'country-' + cc.toLowerCase() + '-1770000000000', count: 30, prev: 100, at: NOW0 }, o || {});
+    const bad = JSON.parse(J(s7));
+    bad.country_held = JSON.parse('{"__proto__":' + J(hold('RS')) + '}');
+    Object.assign(bad.country_held, { AT: hold('AT', { extra: 'x'.repeat(500) }), XX: hold('XX'), CZ: hold('AT'), DE: hold('DE', { id: 'country-de-<b>' }), FR: hold('FR', { count: '30' }), IT: hold('IT', { prev: 0 }), PL: 'held', ES: hold('ES', { at: null }) });
+    const w = (o) => Object.assign({ source: 'rs_toll', code: 'plaza_missing', corridor: 'A3', n: 2 }, o || {});
+    bad.warnings = [w({ x: 'y'.repeat(5000) }), w(), null, 'x', w({ corridor: '<img src=x>' }), w({ corridor: 'A2', n: '2' }), w({ corridor: 'A2', source: 'gone' }), w({ corridor: 'A2', code: 'other' })].concat(Array.from({ length: 50 }, () => w({ corridor: 'A1-S' })));
+    bad.warnings[25] = w({ corridor: 'A1-N' });
+    bad.rs_toll = { 'A1-S': 29, 'A1-N': '12', A2: -1, A3: 5, A9: 7 };
+    bad.jobs['osm:XX'] = { source: 'osm', cc: 'XX', fails: 5, held: { id: 'osm-xx-1770000000000', count: 1, prev: 50, at: NOW0 } };
+    bad.jobs['gone:RS'] = { source: 'gone', cc: 'RS', fails: 5 };
+    bad.files = { poibase: { state: 'error', crowd: { rows: 45, max: 40, cc: 'XX', cc_rows: 0, cc_max: 100, more: 'z' } }, scdb: { crowd: { rows: 'many', max: 40 } } };
+    const put = (s) => fs.writeFileSync(path.join(cams, 'out', 'status.json'), J(s));
+    put(bad);
+    await up({ RECV_CAMS: 'off' });
+    const s8 = st();
+    ok(J(s8.country_held) === J({ AT: hold('AT') }) && J(s8.warnings) === J([w(), w({ corridor: 'A1-S' })]) && J(s8.rs_toll) === J({ 'A1-S': 29, A3: 5 }) &&
+        J(Object.keys(s8.jobs).sort()) === J(Object.keys(s7.jobs).sort()) && J(s8.files) === J({ scdb: {}, poibase: { state: 'error', crowd: { rows: 45, max: 40, cc: null, cc_rows: 0, cc_max: 100 } } }),
+        '14 what is read back: known countries, sources and corridors, ids of the holds\' own form, whole numbers, 20 warnings at most and no other field; a country or a source that is gone: neither its hold nor its job',
+        J([s8.country_held, s8.warnings, s8.rs_toll, Object.keys(s8.jobs), s8.files]));
+    await down();
+    await up();
+    ok(!Object.keys(st().country_held).length && ovp.hits.length === n7 && cur() === cur7, '14 ... a hold over a country without a base goes at the first pass; no request, no new pack', J([st().country_held, ovp.hits.length - n7]));
+    await down();
+    // a status.json without these fields (an old one)
+    const s9 = JSON.parse(J(s7));
+    ['warnings', 'rs_toll', 'country_held', 'files', 'big', 'pack_over', 'country_rule'].forEach((k) => delete s9[k]);
+    put(s9);
+    await up();
+    ok(Array.isArray(st().warnings) && !st().warnings.length && st().rs_toll === null && !Object.keys(st().country_held).length && ovp.hits.length === n7 && cur() === cur7,
+        '14 an old status.json without these fields: works, nothing fetched, nothing published', J([st().warnings, st().rs_toll, ovp.hits.length - n7]));
+    // a new field of the state: say in CAMS.md whether a restart keeps it
+    const doc = (fs.readFileSync(path.join(ROOT, 'server', 'CAMS.md'), 'utf8').split('### What a restart keeps')[1] || '').split(/\n##+ /)[0];
+    const miss = Object.keys(st()).filter((k) => doc.indexOf('`' + k + '`') < 0);
+    ok(doc.length > 500 && !miss.length, '14 CAMS.md «What a restart keeps» names every field of status.json', miss.join(' '));
+    await srv.close(); await B.c.close(); await ovp.close();
+}
+
+/**
+ * §14, review of 0.37.0: what a lost or damaged file, a source that comes and a clock that ran ahead may not do. One world
+ * (Serbia with a toll plaza missing, SCDB and POIbase in use, Croatia held whole: 48 of 65), put back before each case.
+ */
+async function checkLost() {
+    const data = tmpDir(), cams = path.join(data, 'cams'), snap = path.join(data, 'snap');
+    const J = JSON.stringify, DAY = 86400000;
+    const HR = (n) => camNodes(n, 970000000, 1, -4.5);
+    const OV = { RS: els('osm/rs_belgrade.json').concat(els('osm/rs_tolls.json').filter((e) => e.id !== 1858788507)), HR: HR(65) };
+    const ovp = await fakeServer(overpassHandler(OV));
+    let refresh = 0, now = NOW0, B = null;
+    const set = (sources, more) => writeIn(cams, 'settings.json', settingsFor(['RS', 'HR'], Object.assign({ refresh_n: refresh, sources: sources || {} }, more || {})));
+    const lone = Array.from({ length: 40 }, (x, i) => at(Math.floor(i / 8) * 1500, (i % 8) * 1500));
+    const scdb = (list) => putSet(cams, 'scdb', { 'SCDB_Speed_50.asc': list.map((p, i) => asc(p, i + 1)).join('\n') }, NOW0);
+    const up = async (env) => { B = await builder(cams, { endpoints: [ovp.base + '/api/interpreter'], now, env }); await B.c.pass(); };
+    const pass = async (ms) => { B.clock.now += ms || 31000; await B.c.pass(); };
+    const down = async () => { now = B.clock.now + 600000; await B.c.close(); };
+    const out = (...p) => path.join(cams, 'out', ...p);
+    const st = () => outJ(cams, 'status.json');
+    const cur = () => outJ(cams, 'packs', 'current.json');
+    const counts = () => { const s = cur().sets; return Object.keys(s).sort().map((k) => k + ' ' + s[k].count).join(', '); };
+    const evs = (ev) => B.lines.map((l) => JSON.parse(l)).filter((l) => l.ev === ev);
+    const cut = (f) => fs.writeFileSync(f, fs.readFileSync(f).subarray(0, fs.statSync(f).size >> 1));
+    set();
+    scdb(lone);
+    putSet(cams, 'poibase', { [F50]: kmlAt(Array.from({ length: 6 }, (x, i) => at(15000, i * 1500))) }, NOW0);
+    await up();
+    await pass(); await pass();
+    OV.HR = HR(48);
+    refresh++;
+    set();
+    await pass(); await pass();
+    const s0 = st(), cur0 = cur(), n0 = counts();
+    await down();
+    fs.cpSync(cams, snap, { recursive: true, preserveTimestamps: true });
+    const now0 = now;
+    const back = () => { fs.rmSync(cams, { recursive: true, force: true }); fs.cpSync(snap, cams, { recursive: true, preserveTimestamps: true }); now = now0; };
+    const editStatus = (fn) => { const s = JSON.parse(J(s0)); fn(s); fs.writeFileSync(out('status.json'), J(s)); };
+    const premise = s0.country_held.HR && s0.country_held.HR.count === 48 && s0.files.scdb.used && s0.files.poibase.used && s0.warnings.length === 1 && cur0.sets.hr.count === 65;
+    // a good state: as ever
+    await up(); await pass();
+    ok(premise && J(cur()) === J(cur0) && !evs('fetch').length && !evs('cams_state').length && J(st().country_held) === J(s0.country_held), '14 L0 a start with a good state: no request, no new pack, no line about a lost file', J([premise, evs('cams_state')]));
+    await down();
+    // status.json lost: the held country stays held, the owner's files in use while their folders settle and after
+    const lost = {
+        cut: (f) => cut(f), gone: (f) => fs.unlinkSync(f), foreign: (f) => fs.writeFileSync(f, '[1,2,3]'), 'over 1 MiB': (f) => fs.writeFileSync(f, J(Object.assign({ x: 'y'.repeat(1100000) }, s0))),
+        'of 0.36.0 switched off': (f) => fs.writeFileSync(f, J({ on: false, why: 'off', jobs: {}, applied: { refresh_n: null }, warnings: [], country_held: {}, pub: {}, files: {}, v: 1, serial: 0 }))
+    };
+    const bad = [];
+    for (const k of Object.keys(lost)) {
+        back();
+        lost[k](out('status.json'));
+        await up(); await pass();
+        const h1 = st().country_held.HR;
+        await down(); await up(); await pass(); await pass();
+        const s = st(), said = k === 'of 0.36.0 switched off' ? 1 : evs('cams_state').length;      // (the second start finds a whole one)
+        if (J(cur()) !== J(cur0) || !h1 || h1.count !== 48 || h1.prev !== 65 || (s.country_held.HR || {}).id !== h1.id || s.country_rule || !s.files.scdb.used || !s.files.poibase.used || s.files.scdb.done !== s0.files.scdb.done ||
+            s.files.poibase.done !== s0.files.poibase.done || (said && k !== 'of 0.36.0 switched off')) bad.push(k + ': ' + counts() + ' ' + J([h1, s.files.scdb.state, s.files.poibase.state]));
+        await down();
+    }
+    ok(!bad.length, '14 L1 status.json lost (cut, gone, foreign, over 1 MiB, the empty one 0.36.0 left when switched off): not one new pack; the country held stays held, SCDB and POIbase in use', bad.join(' | '));
+    // ... and then their folder decides, as ever
+    const files = async (fn, sources) => { back(); fs.unlinkSync(out('status.json')); if (sources) set(sources); fn(path.join(cams, 'in', 'paid', 'scdb')); await up(); const said = evs('cams_state').map((l) => l.name + (l.source || '')).join(); await pass(); await pass(); const r = [counts() === n0, st().files.scdb.state, Object.keys(st().country_held).join(), said, packOf(cams, 'europe').d.meta.lic.some((l) => l[0] === 'scdb')]; await down(); return r; };
+    const f1 = await files((d) => fs.rmSync(d, { recursive: true })), f2 = await files(() => {}, { scdb: false }), f3 = await files(() => putSet(cams, 'scdb', { 'SCDB_Speed_50.asc': 'junk\n'.repeat(50) }, NOW0));
+    ok(J(f1) === J([false, 'none', 'HR', 'status,filesscdb,filespoibase', false]) && J(f2.slice(0, 3)) === J([false, 'off', 'HR']) && !f2[4] && J(f3.slice(0, 3)) === J([true, 'error', 'HR']) && f3[4],
+        '14 L2 ... a source that is really gone (its folder, its switch) still leaves the packs, not held; a set that cannot be read keeps the last one\'s cameras; the log names what was lost', J([f1, f2, f3]));
+    // a source that comes does not lift a hold
+    back();
+    const p = camNodes(1, 990000000, 1.3, -4.5)[0];
+    scdb(lone.concat([[p.lat, p.lon]]));
+    await up(); await pass(); await pass();
+    const h2 = st().country_held.HR, sig = st().pub.HR.sig, hr2 = packOf(cams, 'hr').d.n;
+    set({ osm: false });
+    await pass();
+    ok(st().jobs['scdb:HR'].count === 1 && sig === 'osm' && h2 && h2.count === 49 && h2.prev === 65 && hr2 === 65 && !st().country_held.HR && packOf(cams, 'hr').d.n === 1,
+        '14 L3 a country held whole stays held when another source gets a camera there (49 of 65); a source switched off is not guarded, as before', J([h2, sig, hr2, st().country_held]));
+    await down();
+    // current.json lost: made again from the packs; without them the numbers go on from status.json's
+    const c1 = [];
+    for (const k of ['cut', 'gone']) {
+        back();
+        lost[k](out('packs', 'current.json'));
+        await up(); await pass();
+        c1.push(J(cur()) === J(cur0) && !evs('publish').length);
+        await down();
+    }
+    const srv = await receiver(data);
+    srv.clock.now = now;
+    const got = await Promise.all(Object.keys(cur0.sets).map(async (x) => { const r = await apiGet(srv, '/api/v1/cams?set=' + x); return r.status === 200 && r.headers.etag === cur0.sets[x].etag; }));
+    back();
+    fs.rmSync(out('packs'), { recursive: true });
+    await up();
+    const c2 = cur();
+    ok(c1.every(Boolean) && got.length === 4 && got.every(Boolean) && counts() === n0 && Object.keys(c2.sets).every((x) => c2.sets[x].serial > cur0.serial),
+        '14 L4 current.json lost: the same packs with their numbers and ETags, every download 200; all packs lost: built again, numbered on from the last one', J([c1, got, c2]));
+    await down();
+    // a pack that is named and gone or cut is built again; the pack in use is never deleted, whatever numbers lie beside it
+    back();
+    fs.unlinkSync(out('packs', cur0.sets.rs.file));
+    cut(out('packs', cur0.sets.balkans.file));
+    for (let i = 0; i < 6; i++) fs.writeFileSync(out('packs', 'hr-' + (900 + i) + '.json.gz'), 'x');
+    await up(); await pass();
+    const c3 = cur();
+    ok(c3.sets.rs.serial > 905 && c3.sets.balkans.serial > 905 && counts() === n0 && J(c3.sets.hr) === J(cur0.sets.hr) && J(c3.sets.europe) === J(cur0.sets.europe) && Object.keys(c3.sets).every((x) => fs.existsSync(out('packs', c3.sets[x].file))),
+        '14 L5 a pack gone or cut: built again under a new number, the others stay; the file in use stays beside five newer ones', J(c3));
+    await down();
+    // a cache or a base that cannot be read takes nothing out of the packs; the source's next answer mends it
+    const c4 = [];
+    for (const f of [['db', 'HR.json.gz'], ['db', 'RS.json.gz'], ['src', 'osm', 'HR.json.gz'], ['src', 'osm', 'RS.json.gz'], ['src', 'rs_toll', 'RS.json.gz'], ['src', 'scdb', 'RS.json.gz'], ['seen.json.gz']]) {
+        for (const k of ['cut', 'gone']) {
+            back();
+            lost[k](out(...f));
+            await up(); await pass();
+            if (J(cur()) !== J(cur0) || !st().country_held.HR) c4.push(k + ' ' + f.join('/') + ': ' + counts() + ' ' + J(st().country_held));
+            await down();
+        }
+    }
+    back();
+    fs.unlinkSync(out('src', 'rs_toll', 'RS.json.gz'));
+    await up();
+    const hRS = st().country_held.RS;
+    refresh++;
+    set();
+    await pass();
+    ok(!c4.length && hRS && hRS.count < hRS.prev && !st().country_held.RS && J(cur().sets.rs) === J(cur0.sets.rs), '14 L6 a cache or a base lost: the packs stay as they are, the country is held; it goes with the source\'s next answer', c4.join(' | ') + J(hRS));
+    await down();
+    // ... the next set of the owner's files has nothing in that country: an answer too. Many cameras less wait for the owner (as with a
+    // whole cache), and with his yes the country goes on; a few go at once
+    back();
+    cut(out('src', 'scdb', 'RS.json.gz'));
+    scdb([[45.8, 16.0], [45.81, 16.02]]);
+    await up(); await pass(); await pass();
+    const h7 = st().jobs['scdb:RS'].held, l7 = J(cur().sets.rs) === J(cur0.sets.rs);
+    set({}, { accept: [{ source: 'scdb', cc: 'RS', held: (h7 || {}).id }] });
+    await pass(); await pass();
+    const s7 = st(), n7 = cur().sets.rs.count;
+    await down();
+    back();
+    fs.writeFileSync(out('src', 'scdb', 'RS.json.gz'), 'junk');
+    editStatus((s) => { s.jobs['scdb:RS'].count = 3; });
+    scdb([[45.8, 16.0], [45.81, 16.02]]);
+    set({}, { accept: [] });
+    await up(); await pass(); await pass();
+    const s8 = st(), src8 = zlib.gunzipSync(fs.readFileSync(out('src', 'scdb', 'RS.json.gz'))).toString();
+    ok(l7 && h7 && h7.count === 0 && h7.prev === 40 && !s7.jobs['scdb:RS'].held && !s7.country_held.RS && n7 < cur0.sets.rs.count && !s8.jobs['scdb:RS'].held && JSON.parse(src8).records.length === 0,
+        '14 L6 ... a set without that country is an answer too: held as from a whole cache, then the country goes on', J([l7, h7, n7, s7.country_held, s8.jobs['scdb:RS'], s8.country_held]));
+    await down();
+    // a value of a wrong kind in status.json: that value is gone, not every pass from then on
+    const wrong = { last_try: (s) => { s.jobs['osm:RS'].last_try = 'x'; }, last_ok: (s) => { s.jobs['osm:RS'].last_ok = 1e18; }, crowd: (s) => { s.files.poibase.crowd = { rows: 1, max: 2, cc: { toString: 1, valueOf: 1 }, cc_rows: 1, cc_max: 2 }; },
+        moved: (s) => { s.country_rule = { v: 1, at: NOW0, moved: [{ toString: 1, valueOf: 1 }], dropped: 0 }; }, pub: (s) => { s.pub.HR = { n: '65' }; }, sets: (s) => { s.serial = 'x'; } };
+    const c5 = [];
+    for (const k of Object.keys(wrong)) {
+        back();
+        editStatus(wrong[k]);
+        await up(); await pass();
+        if (evs('cams_pass').length || J(cur()) !== J(cur0) || !st().country_held.HR) c5.push(k + ' ' + J(evs('cams_pass')[0] || counts()));
+        await down();
+    }
+    back();
+    editStatus((s) => { Object.assign(s.jobs['osm:RS'], { more: 'x', err: 5, tiles: 'no', held: { id: 'x' } }); });
+    await up({ RECV_CAMS: 'off' });
+    const jr = st().jobs['osm:RS'];
+    ok(!c5.length && J(Object.keys(jr).sort()) === J(Object.keys(s0.jobs['osm:RS']).filter((k) => ['err', 'held', 'tiles'].indexOf(k) < 0).sort()) && jr.last_ok === s0.jobs['osm:RS'].last_ok,
+        '14 L7 a wrong value in status.json (a job\'s time, a country that is an object, a pub entry): no pass dies, the packs stay; a job is read back by its known fields alone', c5.join(' | ') + J(jr));
+    await down();
+    // one start with the clock a year ahead, then right again
+    back();
+    now = now0 + 365 * DAY;
+    await up(); await pass();
+    await B.c.close();
+    now = now0 + 3600000;
+    const hits = ovp.hits.length;
+    await up();
+    const j1 = st().jobs['osm:RS'], early = ovp.hits.length - hits;
+    for (let i = 0; i < 4; i++) await pass(DAY);
+    const hits4 = ovp.hits.length - hits;
+    srv.clock.now = B.clock.now - 2 * DAY;
+    const age = (/<td>Сербия<\/td>[^]*?<\/tr>/.exec((await page(srv)).text) || [''])[0];
+    srv.clock.now = B.clock.now;
+    ok(!early && j1.last_try <= now && j1.last_ok <= now && hits4 >= 4 && hits4 <= 6 && age && age.indexOf('меньше часа') < 0 && (await page(srv)).text.indexOf('меньше часа') >= 0,
+        '14 L8 times written by a clock a year ahead count as now once it is right: fetched on its terms, not a year later; a time still to come has no age on /cams', J([early, j1.last_try - now, hits4, age.slice(-200)]));
+    // Serbia in no pack: its toll sections are no news
+    const on = (await page(srv)).text.indexOf('пунктам оплаты') >= 0;
+    set({}, { countries: { RS: { mode: 'off', fetch: false } } });
+    await pass(); await down(); await up();
+    srv.clock.now = B.clock.now;
+    ok(on && st().warnings.length === 1 && (await page(srv)).text.indexOf('пунктам оплаты') < 0, '14 L9 Serbia switched off: the warning of its toll sections leaves the page', J([on, st().warnings]));
+    await srv.close(); await B.c.close(); await ovp.close();
+}
+
 /* ======================= 15. file sources: the owner's camera files (SCDB ASC) ======================= */
 // Invented rows only: ids from 1, places on a made-up grid (never a row of a real file). SC: a corner of Serbia that no
 // other country's bbox covers (lat 43.27..43.62, lon 20.36..22.36); offsets in metres north and east of it.
@@ -3602,8 +3923,8 @@ async function checkFilesLive() {
  * again at the first pass and taken once without the guards. The state 0.33.3 left on the server, invented: rule 1 gave
  * Slovakia 70 rows that lie in Czechia (before Czechia had OpenStreetMap labels), then held Slovakia's drop to its own
  * 30 when they came; Serbia's base held by the country guard. After the pass: Slovakia's 30 taken, its hold and held
- * file gone, its country guard not fired (the rule moved it); Serbia's old hold gone (country holds live in memory) and
- * judged again at the first pass's rebuild (held anew: the rule did not move it); one log line, «Правило стран
+ * file gone, its country guard not fired (the rule moved it); Serbia's hold judged again at the first pass's rebuild and
+ * kept, by the same id (the rule did not move it); one log line, «Правило стран
  * обновлено» on /cams for 3 days; the guards as before at the next change.
  */
 async function checkFilesRule() {
@@ -3660,8 +3981,8 @@ async function checkFilesRule() {
         '15 B20 after the update, at the first pass: the set read again; Slovakia\'s 30 taken without «Принять новое» (100 -> 30: neither the source nor the country guard holds), its held file gone; one log line (country_rule, n 1, removed 1)',
         JSON.stringify([n0('SK'), st2.jobs['scdb:SK'].held, st2.pub.SK, st2.country_rule, ruleLines.length]));
     const hr = st2.country_held.RS;
-    ok(hr && hr.id !== rsHeld && hr.count === 30 && hr.prev === 100 && n0('RS') === 30,
-        '15 B20 ... a country hold of the old rule goes; Serbia, which the rule did not move, is judged again by the country guard: held anew (30 of 100)', JSON.stringify(hr));
+    ok(hr && hr.id === rsHeld && hr.count === 30 && hr.prev === 100 && n0('RS') === 30,
+        '15 B20 ... Serbia, which the rule did not move, is judged again by the country guard: still held (30 of 100), under the same id (0.37.0: its «Принять новое» stays good)', JSON.stringify(hr));
     const srv = await receiver(data);
     srv.clock.now = B.clock.now;
     const pg = (await page(srv)).text;
@@ -5211,6 +5532,8 @@ async function main() {
         await checkReceiverHeap();
         const e2e = await checkE2E();
         await checkLife();
+        await checkRestart();
+        await checkLost();
         await checkFiles();
         await checkPoibase();
         checkPrivacy(TMP.filter((d) => fs.existsSync(path.join(d, 'out')) || fs.existsSync(path.join(d, 'cams', 'out'))).map((d) => (fs.existsSync(path.join(d, 'cams')) ? path.join(d, 'cams') : d)).concat([path.join(e2e, 'cams')]));

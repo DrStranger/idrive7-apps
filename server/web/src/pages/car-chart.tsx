@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import type { CarHealth, Wheel } from '@/lib/types';
 import { dateTime, dayShort, isNum, noonOf, num, WHEEL } from '@/lib/format';
 
@@ -54,8 +54,17 @@ function dayTicks(t0: number, t1: number, max: number): number[] {
   return out;
 }
 
-/** The four wheels' pressure at 20 °C by date: a point per trip. */
-export function PressureChart({ series }: { series: Row[] }) {
+/** The changes of the wheels that part the trips shown: the first trip needs none before it. */
+export const cutsOf = (series: Row[], changed: number[]) => changed.filter((c) => series.length > 0 && c > series[0].t);
+
+/** Where the hairline of a change stands: its moment; one put right before a trip would lie on that trip's points, so a little before them. */
+function cutX(series: Row[], c: number, end: number): number {
+  const i = series.findIndex((r) => r.t === c);
+  return Math.min(i > 0 ? Math.max((series[i - 1].t + c) / 2, c - DAY / 2) : c, end);
+}
+
+/** The four wheels' pressure at 20 °C by date: a point per trip; the lines break where the wheels were changed. */
+export function PressureChart({ series, changed }: { series: Row[]; changed: number[] }) {
   const g = useMemo(() => {
     const all = series.flatMap((r) => WHEELS.map((w) => r[w]).filter(isNum));
     if (!all.length) return null;
@@ -71,12 +80,19 @@ export function PressureChart({ series }: { series: Row[] }) {
     const x: [number, number] = [Math.min(series[0].t, ticks[0]) - DAY / 4, Math.max(series[series.length - 1].t, ticks[ticks.length - 1]) + DAY / 4];
     return { y: [lo / 10, ys[ys.length - 1] < hi / 10 ? ys[ys.length - 1] + step / 10 : hi / 10] as [number, number], ys, ticks, x };
   }, [series]);
+  const cuts = useMemo(() => cutsOf(series, changed), [series, changed]);
+  // each set of wheels has lines of its own: a wheel's missing reading is bridged, a change is not
+  const { data, sets } = useMemo(() => {
+    const data = series.map((row) => ({ ...row, set: cuts.filter((c) => c <= row.t).length }));
+    const sets = [...new Set(data.map((row) => row.set))].map((n) => ({ n, trips: data.filter((row) => row.set === n).length }));
+    return { data, sets };
+  }, [series, cuts]);
   if (!g) return null;
   const r = series.length > 20 ? 0 : 3;
   return (
-    <div className="h-[260px] w-full lg:h-[330px]" role="img" aria-label="Давление четырёх колёс по датам, бар при 20 °C. Те же числа — в таблице ниже.">
+    <div className="h-[260px] w-full lg:h-[330px]" role="img" aria-label={'Давление четырёх колёс по датам, бар при 20 °C. ' + (cuts.length ? 'Вертикальная линия — смена колёс. ' : '') + 'Те же числа — в таблице ниже.'}>
       <ResponsiveContainer width="100%" height="100%">
-        <ComposedChart data={series} margin={{ top: 8, right: 22, bottom: 0, left: 0 }}>
+        <ComposedChart data={data} margin={{ top: 8, right: 22, bottom: 0, left: 0 }}>
           <CartesianGrid vertical={false} stroke="var(--chart-grid)" />
           <XAxis
             dataKey="t"
@@ -103,21 +119,24 @@ export function PressureChart({ series }: { series: Row[] }) {
             tickLine={false}
           />
           <Tooltip content={<Tip />} cursor={{ stroke: 'var(--faint)', strokeWidth: 1 }} isAnimationActive={false} />
-          {WHEELS.map((w) => (
+          {cuts.map((c) => (
+            <ReferenceLine key={c} x={cutX(series, c, g.x[1])} stroke="var(--muted-foreground)" strokeWidth={1} />
+          ))}
+          {sets.flatMap(({ n, trips }) => WHEELS.map((w) => (
             <Line
-              key={w}
-              dataKey={w}
+              key={n + w}
+              dataKey={(row: Row & { set: number }) => (row.set === n ? row[w] : null)}
               type="linear"
               stroke={LINE[w].color}
               strokeWidth={2}
               strokeDasharray={LINE[w].dash}
               strokeLinejoin="round"
-              dot={r ? { r, fill: LINE[w].color, stroke: 'var(--background)', strokeWidth: 1, strokeDasharray: '0' } : false}
+              dot={r || trips === 1 ? { r: 3, fill: LINE[w].color, stroke: 'var(--background)', strokeWidth: 1, strokeDasharray: '0' } : false}
               activeDot={{ r: 4.5, fill: LINE[w].color, stroke: 'var(--background)', strokeWidth: 2 }}
               connectNulls
               isAnimationActive={false}
             />
-          ))}
+          )))}
         </ComposedChart>
       </ResponsiveContainer>
     </div>

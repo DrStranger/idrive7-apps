@@ -79,6 +79,13 @@ export function dateTime(ms: number | null | undefined): string {
   return p.day + '.' + p.month + '.' + p.year + ' ' + p.hour + ':' + p.minute;
 }
 
+/** 16.12 */
+export function dayMonth(ms: number | null | undefined): string {
+  if (!isNum(ms)) return '—';
+  const p = parts(ms);
+  return p.day + '.' + p.month;
+}
+
 /** the calendar day in the zone, as a sortable key */
 export function dayKey(ms: number): string {
   const p = parts(ms);

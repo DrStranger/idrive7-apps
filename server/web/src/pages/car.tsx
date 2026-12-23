@@ -1,21 +1,24 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { ChevronDown } from 'lucide-react';
-import { useData } from '@/lib/api';
+import { postForm, useData } from '@/lib/api';
 import type { CarHealth, Tank, Wheel, WheelHealth } from '@/lib/types';
-import { dateTime, dayShort, isNum, longDate, num, plural, WHEEL, WHEEL_WORDS } from '@/lib/format';
+import { dateTime, dayMonth, dayShort, hm, isNum, longDate, num, plural, WHEEL, WHEEL_WORDS } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { Empty, Failed, Figure, Loading, Note, PageHeader, Section } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { LineKey, PressureChart, WHEELS } from './car-chart';
+import { cutsOf, LineKey, PressureChart, WHEELS } from './car-chart';
 
 type State = { word: string; tone: 'ok' | 'warn' | 'dim'; low?: boolean };
 
+/** The wheels were changed and have no trip yet. */
+const isIdle = (t: CarHealth['tyres']) => t.changed.length > 0 && WHEELS.every((w) => t.wheels[w].since === null);
+
 /** A wheel's state in words: the colour only repeats it. */
-function stateOf(h: WheelHealth | undefined): State {
-  if (!h || !isNum(h.now)) return { word: 'нет данных', tone: 'dim' };
+function stateOf(h: WheelHealth | undefined, idle?: boolean): State {
+  if (!h || !isNum(h.now)) return { word: idle ? 'рано судить' : 'нет данных', tone: 'dim' };
   if (!isNum(h.base) || !isNum(h.loss)) return { word: 'рано судить', tone: 'dim' };
   if (h.level > 0) return h.loss >= 0.1 ? { word: 'теряет', tone: 'warn', low: true } : { word: 'проседала', tone: 'warn' };
   if (h.loss >= 0.1) return { word: 'чуть ниже', tone: 'dim' };
@@ -31,8 +34,8 @@ const change = (now: number, base: number) => {
   return (d > 0 ? '+' : '') + num(d / 100, 2);
 };
 
-function WheelCell({ w, h, left }: { w: Wheel; h: WheelHealth | undefined; left?: boolean }) {
-  const s = stateOf(h);
+function WheelCell({ w, h, left, idle }: { w: Wheel; h: WheelHealth | undefined; left?: boolean; idle: boolean }) {
+  const s = stateOf(h, idle);
   return (
     <div className={cn('flex min-w-0 flex-col', left ? 'items-end text-right' : 'items-start')}>
       <div className={cn('flex items-center gap-2', left && 'flex-row-reverse')}>
@@ -51,7 +54,7 @@ function WheelCell({ w, h, left }: { w: Wheel; h: WheelHealth | undefined; left?
             {change(h.now, h.base)} бар
             <br />к обычным {num(h.base, 2)}
           </>
-        ) : h && isNum(h.now) && h.need > 0 ? (
+        ) : h && (isNum(h.now) || idle) && h.need > 0 ? (
           <>
             {h.need === 1 ? 'нужна ещё' : 'нужно ещё'}
             <br />
@@ -66,7 +69,7 @@ function WheelCell({ w, h, left }: { w: Wheel; h: WheelHealth | undefined; left?
 }
 
 /** The car from above, its nose up: hairlines, the wheels filled; a wheel that loses air is amber. */
-function TopView({ wheels }: { wheels: CarHealth['tyres']['wheels'] }) {
+function TopView({ wheels, idle }: { wheels: CarHealth['tyres']['wheels']; idle: boolean }) {
   const at: Record<Wheel, [number, number]> = { fl: [2, 38], fr: [84, 38], rl: [2, 164], rr: [84, 164] };
   return (
     <svg viewBox="0 0 100 240" className="h-auto w-full" aria-hidden>
@@ -78,7 +81,7 @@ function TopView({ wheels }: { wheels: CarHealth['tyres']['wheels'] }) {
         <path d="M24 26 Q28 18 36 15 M76 26 Q72 18 64 15" />
       </g>
       {WHEELS.map((w) => {
-        const s = stateOf(wheels[w]);
+        const s = stateOf(wheels[w], idle);
         const c = s.low ? 'var(--warn)' : s.word === 'нет данных' ? 'var(--background)' : 'var(--foreground)';
         return <rect key={w} x={at[w][0]} y={at[w][1]} width="14" height="36" rx="3" fill={c} stroke={s.low ? 'var(--warn)' : 'var(--muted-foreground)'} strokeWidth="1.2" />;
       })}
@@ -160,12 +163,96 @@ function Numbers({ car, series }: { car: string; series: CarHealth['tyres']['ser
   );
 }
 
-function Tyres({ car, t }: { car: string; t: CarHealth['tyres'] }) {
+/** What the page can do: a button's form is posted, then the page is read again. */
+type Act = (path: string, fields: Record<string, string>) => Promise<boolean>;
+
+/** «Сменил колёса», opened: since when. */
+function SwapForm({ car, t, busy, act, close }: { car: string; t: CarHealth['tyres']; busy: boolean; act: Act; close: () => void }) {
+  const [before, setBefore] = useState('');
+  const first = useRef<HTMLSelectElement>(null);
+  useEffect(() => first.current?.focus(), []);
+  return (
+    <form
+      id="swap-form"
+      className="mb-6 max-w-md border p-4"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (await act('/car/wheels', { car, before })) close();
+      }}
+    >
+      <label className="flex flex-col gap-2">
+        <span className="label">Когда</span>
+        <select
+          ref={first}
+          className="border-input bg-background focus-visible:border-primary h-11 w-full min-w-0 rounded-sm border px-2 text-base text-white outline-none disabled:opacity-40"
+          value={before}
+          disabled={busy}
+          onChange={(e) => setBefore(e.target.value)}
+        >
+          <option value="">Сейчас, после последней поездки</option>
+          {t.before.map((x) => (
+            <option key={x.trip} value={x.trip}>
+              Перед поездкой {dayMonth(x.t)} {hm(x.t)}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p className="text-muted-foreground mt-3 text-sm">
+        Обычное давление каждой шины посчитаю заново, на это уйдёт 3 поездки. Если поездки на новых колёсах ещё не загрузились, отметку можно поправить позже: выберите «Перед поездкой», когда они появятся.
+      </p>
+      <div className="mt-4 flex flex-wrap gap-2">
+        <Button type="submit" className="h-11" disabled={busy}>
+          Готово
+        </Button>
+        <Button type="button" variant="ghost" className="h-11" disabled={busy} onClick={close}>
+          Отмена
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+/** The tyres' part with its button; the change marked last can be taken back for a week. */
+function TyresSection({ car, t, sub, busy, act, canSwap, children }: { car: string; t: CarHealth['tyres']; sub?: string; busy: boolean; act: Act; canSwap: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const s = t.swap;
+  return (
+    <Section
+      title="Шины"
+      sub={sub}
+      actions={
+        canSwap ? (
+          <Button variant="outline" className="h-11" aria-expanded={open} aria-controls="swap-form" onClick={() => setOpen(!open)}>
+            Сменил колёса
+          </Button>
+        ) : undefined
+      }
+    >
+      {open && canSwap && <SwapForm car={car} t={t} busy={busy} act={act} close={() => setOpen(false)} />}
+      {s && s.undo && (
+        <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1">
+          <Note>
+            Колёса сменены {dayMonth(s.at)}
+            {t.seen && !t.enough && ': считаю заново'}
+          </Note>
+          <Button variant="ghost" className="h-11 px-3" disabled={busy} onClick={() => act('/car/wheels-undo', { car, set: String(s.set) })}>
+            Отменить
+          </Button>
+        </div>
+      )}
+      {children}
+    </Section>
+  );
+}
+
+function Tyres({ car, t, busy, act }: { car: string; t: CarHealth['tyres']; busy: boolean; act: Act }) {
+  const idle = isIdle(t);
   if (!t.seen) {
+    // these wheels send nothing (a set without sensors); the way back is there when another set did
     return (
-      <Section title="Шины">
+      <TyresSection car={car} t={t} busy={busy} act={act} canSwap={t.changed.length > 0}>
         <p className="text-sm text-white">Машина не передаёт давление или температуру шин: судить не по чему.</p>
-      </Section>
+      </TyresSection>
     );
   }
   if (!t.series.length) {
@@ -177,20 +264,20 @@ function Tyres({ car, t }: { car: string; t: CarHealth['tyres'] }) {
     );
   }
   return (
-    <Section title="Шины" sub="Давление приведено к 20 °C, чтобы мороз и нагрев не мешали сравнивать">
+    <TyresSection car={car} t={t} busy={busy} act={act} canSwap sub="Давление приведено к 20 °C, чтобы мороз и нагрев не мешали сравнивать">
       <Verdict t={t} />
       <div className="mt-8 grid gap-x-14 gap-y-10 lg:grid-cols-[minmax(0,25rem)_minmax(0,1fr)]">
         <div className="mx-auto grid w-full max-w-md self-start grid-cols-[minmax(0,1fr)_5.5rem_minmax(0,1fr)] gap-x-4 sm:grid-cols-[minmax(0,1fr)_7.5rem_minmax(0,1fr)] sm:gap-x-6">
           <div className="flex flex-col justify-between gap-8 py-2">
-            <WheelCell w="fl" h={t.wheels.fl} left />
-            <WheelCell w="rl" h={t.wheels.rl} left />
+            <WheelCell w="fl" h={t.wheels.fl} idle={idle} left />
+            <WheelCell w="rl" h={t.wheels.rl} idle={idle} left />
           </div>
           <div className="flex items-center">
-            <TopView wheels={t.wheels} />
+            <TopView wheels={t.wheels} idle={idle} />
           </div>
           <div className="flex flex-col justify-between gap-8 py-2">
-            <WheelCell w="fr" h={t.wheels.fr} />
-            <WheelCell w="rr" h={t.wheels.rr} />
+            <WheelCell w="fr" h={t.wheels.fr} idle={idle} />
+            <WheelCell w="rr" h={t.wheels.rr} idle={idle} />
           </div>
         </div>
         <div className="min-w-0">
@@ -204,14 +291,20 @@ function Tyres({ car, t }: { car: string; t: CarHealth['tyres'] }) {
                     {WHEEL[w]}
                   </span>
                 ))}
+                {cutsOf(t.series, t.changed).length > 0 && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="bg-muted-foreground h-3 w-px" aria-hidden />
+                    смена колёс
+                  </span>
+                )}
               </div>
             )}
           </div>
-          {t.series.length > 1 ? <PressureChart series={t.series} /> : <p className="text-muted-foreground py-6 text-sm">График начнётся со второй поездки.</p>}
+          {t.series.length > 1 ? <PressureChart series={t.series} changed={t.changed} /> : <p className="text-muted-foreground py-6 text-sm">График начнётся со второй поездки.</p>}
           <Numbers car={car} series={t.series} />
         </div>
       </div>
-    </Section>
+    </TyresSection>
   );
 }
 
@@ -252,6 +345,7 @@ function Tanks({ tanks }: { tanks: Tank[] }) {
               </span>
               <span className="whitespace-nowrap">{isNum(t.km) ? num(t.km) + ' км' : 'пробег неизвестен'}</span>
               <span className="whitespace-nowrap">{isNum(t.litres) && !t.gap ? (t.more ? 'от ' : '≈') + num(t.litres) + ' л' : 'литры неизвестны'}</span>
+              {t.cost && <span className="whitespace-nowrap">{t.cost.text}</span>}
               {t.gap && <span>одна заправка прошла без записи</span>}
               {!t.gap && !isNum(t.l100) && isNum(t.km) && isNum(t.litres) && <span>{t.km < 100 ? 'меньше 100 км: расход не посчитать' : 'расход не посчитать'}</span>}
             </div>
@@ -288,9 +382,30 @@ function Fuel({ f }: { f: CarHealth['fuel'] }) {
 }
 
 export default function CarPage() {
-  const [sp] = useSearchParams();
-  const want = sp.get('car');
-  const { data, error, loading, reload } = useData<CarHealth>('/ui/api/car' + (want ? '?car=' + encodeURIComponent(want) : ''));
+  const [sp, setSp] = useSearchParams();
+  const want = sp.get('car'),
+    m = sp.get('m');
+  const q = new URLSearchParams({ ...(want ? { car: want } : {}), ...(m ? { m } : {}) }).toString();
+  const { data, error, loading, reload } = useData<CarHealth>('/ui/api/car' + (q ? '?' + q : ''));
+  const [busy, setBusy] = useState(false);
+  const [fail, setFail] = useState<string | null>(null);
+
+  /** One of the page's buttons: the old page's form, then the message its answer names and the page read again. */
+  const act: Act = async (path, fields) => {
+    setBusy(true);
+    setFail(null);
+    try {
+      const code = await postForm(path, fields);
+      setSp({ ...(want ? { car: want } : {}), ...(code ? { m: code } : {}) }, { replace: true });
+      reload(true);
+      return code === 'wheels' || code === 'undo';
+    } catch {
+      setFail('Не получилось: сервер не принял запрос. Обновите страницу и попробуйте ещё раз.');
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
   if (error && !data) return <Failed error={error} retry={() => reload()} />;
   if (!data) return <Loading />;
   return (
@@ -311,11 +426,16 @@ export default function CarPage() {
             : undefined
         }
       />
+      <div className="space-y-2.5 empty:hidden">
+        {/* a change that went through has its own line at the tyres */}
+        {data.message && m !== 'wheels' && <Note tone={m === 'undo' ? 'ok' : 'warn'}>{data.message}</Note>}
+        {fail && <Note tone="warn">{fail}</Note>}
+      </div>
       {data.car && data.counting > 0 ? (
         <Note>Сервер считает старые поездки: осталось {data.counting}</Note>
       ) : data.car ? (
         <>
-          <Tyres car={data.car} t={data.tyres} />
+          <Tyres key={data.car} car={data.car} t={data.tyres} busy={busy} act={act} />
           <Fuel f={data.fuel} />
         </>
       ) : (

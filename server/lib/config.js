@@ -4,7 +4,7 @@
  *
  *   load(env, over?) -> a frozen config, or throws an Error with .code 'config' and a message for the owner.
  *
- * It refuses to start when a number or a choice is malformed, when RECV_TZ is not a time zone, and when RECV_UI_PASS
+ * It refuses to start when a number or a choice is malformed (RECV_CURRENCY too), when RECV_TZ is not a time zone, and when RECV_UI_PASS
  * is set but shorter than 12 characters (a "$" eaten by Docker Compose cuts it: the message says how many it got).
  * Whether RECV_DATA is writable is checked by the store at start (store.js open()).
  *
@@ -19,6 +19,7 @@
  * environment variable.
  */
 const F = require('./format');
+const Price = require('./fuel_price');
 
 const MiB = 1024 * 1024;
 const GiB = 1024 * MiB;
@@ -107,6 +108,9 @@ function load(env, over) {
     if (!tzOk(tz)) throw cfgError('RECV_TZ: "' + tz.slice(0, 40) + '" is not a time zone (examples: UTC, Europe/Moscow)');
     const domain = e.RECV_DOMAIN === undefined ? '' : String(e.RECV_DOMAIN).trim().toLowerCase();
     if (domain && !/^[a-z0-9.-]{1,253}(:\d{1,5})?$/.test(domain)) throw cfgError('RECV_DOMAIN must be a plain host name, like rec.example.com');
+    // the money of a refuel answered without a word of the currency (report_price.js); the owner's own words go first
+    const cur = e.RECV_CURRENCY === undefined ? '' : String(e.RECV_CURRENCY).trim().toUpperCase();
+    if (cur && Price.CURRENCIES.indexOf(cur) < 0) throw cfgError('RECV_CURRENCY must be one of: ' + Price.CURRENCIES.join(', '));
     const cfg = {
         port: int(e, 'PORT', 8080, 0, 65535),
         host: e.RECV_HOST ? String(e.RECV_HOST) : '0.0.0.0',
@@ -115,9 +119,11 @@ function load(env, over) {
         tokens: tokens(e),
         pair: choice(e, 'RECV_PAIR', 'on', ['on', 'off']),
         tz,
+        currency: cur || (tz === 'Europe/Belgrade' ? 'RSD' : 'EUR'),
         maxBytes: int(e, 'RECV_MAX_BYTES', 4 * GiB, MiB, Number.MAX_SAFE_INTEGER),
         minFree: int(e, 'RECV_MIN_FREE', GiB, 0, Number.MAX_SAFE_INTEGER),
         onFull: choice(e, 'RECV_ON_FULL', 'refuse', ['refuse', 'prune']),
+        tgSummary: choice(e, 'RECV_TG_SUMMARY', 'week,month', ['week,month', 'week', 'month', 'off']),
         logsDays: int(e, 'RECV_LOGS_DAYS', 30, 1, 365),
         trustProxy: choice(e, 'RECV_TRUST_PROXY', '0', ['0', '1']) === '1',
         maxBody: int(e, 'RECV_MAX_BODY', MiB, 1024, 16 * MiB),

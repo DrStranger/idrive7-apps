@@ -6,7 +6,7 @@
  *   const C = require('./report_calc');
  *   const calc = new C.TripCalc();
  *   await T.eachSegment(t, readGz, unzipMax, (p, e, off) => { calc.segment(p, e, off); });   // one segment at a time
- *   const r = calc.finish();          // { runs, runs_n, dropped, runs_bad, tyres, cold_ms, modes, health, rows, segs, last }
+ *   const r = calc.finish();          // { runs, runs_n, dropped, runs_bad, tyres, cold_ms, modes, engine_ms, idle_ms, health, rows, segs, last }
  *
  * Streaming: one segment's rows at a time; between segments the state is a few numbers, the last half minute of rows
  * (the runs' conditions) and bounded tyre windows, so the memory does not grow with the trip (the runs' list and the fuel
@@ -30,6 +30,11 @@
  * The drive modes (receiver 0.34.0): the time between two rows goes to the drive_mode the earlier row holds (a step over
  * TH.modeGapMs, time going back, another boot or a missing segment: to none), a wire number as its name (MODE_CODES).
  * finish() gives them as [{ mode, ms }], the longest first; a trip without the column or with it always empty: [].
+ *
+ * The engine (receiver 0.37.0): engine_ms, the time it ran (the held rpm at TH.engineRpm or more), and idle_ms, the part of it
+ * in which the car stood (the held speed known, at most TH.idleKmh). The steps count as the drive modes' do. Start-stop has the
+ * rpm at 0, so a red light with the engine off is neither. A trip without a single rpm: null for both, for 0 would claim
+ * that it never stood.
  *
  * The trip's row for the car's history (receiver 0.35.0, car_health.js): health { p20: { fl, fr, rl, rr }, n, odo0, odo1,
  * fuel0, fuel1 }. p20: the mean pressure over the rows at more than TH.tyreKmh with that wheel's pressure and temperature
@@ -80,6 +85,8 @@ const TH = Object.freeze({
     tyreTrips: 3,           // slow puncture: low in each of the last 3 trips with tyre data
     tyreHist: 20,           // trips kept in tyres.json
     modeGapMs: 5000,        // the drive modes' time: a step between rows up to this (a stalled tick too); longer: none
+    engineRpm: 300,         // the engine runs from this held rpm on (a two-litre idles at 650 to 900; start-stop reads 0) ...
+    idleKmh: 3,             // ... and the car stands up to this speed (trips.js MOVING_KMH: what is not driving time)
     modesKeep: 32,          // the drive modes kept per trip (a column of odd text: the first 32 codes)
     healthBar: [0.5, 5],    // bar: a pressure outside is no reading (the car's history, car_health.js) ...
     healthC: [-40, 120],    // °C: ... a tyre temperature either
@@ -447,6 +454,11 @@ class TripCalc {
         this.prevVal = {};           // no fresh mask: each column's value in the row before (a sample is a change)
         this.modeAt = null;          // the drive mode the row before holds (modeCode), or null
         this.modeMs = new Map();     // drive mode -> ms
+        this.runsAt = false;         // the engine runs by the row before ...
+        this.standsAt = false;       // ... and the car stands by it
+        this.rpmSeen = false;        // the trip has an rpm at all
+        this.engineMs = 0;
+        this.idleMs = 0;
         this.p20 = {};               // the car's history: each wheel's sums over the rows at speed { p, t, n }
         WHEELS.forEach((w) => { this.p20[w] = { p: 0, t: 0, n: 0 }; });
         this.odo0 = null;
@@ -505,7 +517,9 @@ class TripCalc {
             const t = Number(r[1]);
             if (!isNum(t)) continue;
             // the drive modes: the step since the row before is that row's mode's (lastT is null after a hole or a boot)
-            if (this.modeAt !== null && this.lastT !== null && t > this.lastT && t - this.lastT <= TH.modeGapMs) this._modeAdd(this.modeAt, t - this.lastT);
+            const held = this.lastT !== null && t > this.lastT && t - this.lastT <= TH.modeGapMs ? t - this.lastT : 0;
+            if (this.modeAt !== null && held) this._modeAdd(this.modeAt, held);
+            if (this.runsAt) { this.engineMs += held; if (this.standsAt) this.idleMs += held; }
             if (this.lastT !== null && (t <= this.lastT || t - this.lastT > TH.gapMs)) {
                 const back = t < this.lastT;
                 this.gap();
@@ -562,6 +576,9 @@ class TripCalc {
             this._trim(t);
             // cold revs: time with the held rpm >= coldRpm while the held oil is known and under coldOilC
             const rpm = num(ix.rpm);
+            if (rpm !== null) this.rpmSeen = true;
+            this.runsAt = rpm !== null && rpm >= TH.engineRpm;
+            this.standsAt = v !== null && v <= TH.idleKmh;
             if (dt > 0 && dt <= TH.gapMs && rpm !== null && rpm >= TH.coldRpm && oil !== null && oil < TH.coldOilC) this.coldMs += dt;
             // tyres
             for (let k = 0; k < 4; k++) {
@@ -689,7 +706,7 @@ class TripCalc {
         return out;
     }
 
-    /** -> { runs, runs_n, dropped, runs_bad, tyres: { start, end, med, delta, temps_end }, cold_ms, modes: [{ mode, ms }], health, rows, segs, last } */
+    /** -> { runs, runs_n, dropped, runs_bad, tyres: { start, end, med, delta, temps_end }, cold_ms, modes: [{ mode, ms }], engine_ms, idle_ms, health, rows, segs, last } */
     finish() {
         this.rowRuns.reset();
         this._settle(Infinity);
@@ -724,6 +741,8 @@ class TripCalc {
             cold_ms: Math.round(this.coldMs),
             modes: Array.from(this.modeMs).map((x) => ({ mode: x[0], ms: Math.round(x[1]) })).filter((x) => x.ms > 0)
                 .sort((a, b) => b.ms - a.ms || (a.mode < b.mode ? -1 : a.mode > b.mode ? 1 : 0)),
+            engine_ms: this.rpmSeen ? Math.round(this.engineMs) : null,
+            idle_ms: this.rpmSeen ? Math.round(this.idleMs) : null,
             health: this._health(),
             rows: this.rows,
             segs: this.segs,

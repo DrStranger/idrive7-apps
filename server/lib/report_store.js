@@ -3,19 +3,23 @@
  * report_store.js - the receiver's files of the trip reports and its side of the Telegram bridge (server/REPORTS.md
  * "Files"). Everything atomic (files.js writeAtomic through report_io.js: tmp -> fsync -> rename), folders 0700:
  *
- *   reports/<car>/index.json        { v, trips: { <trip>: { basis, at, queued, sort, start, runs, ... } } }   (no report read at start)
+ *   reports/<car>/index.json        { v, trips: { <trip>: { basis, at, queued, sort, start, runs, ... } }, tg_sum? }   (no report read at start)
  *   reports/<car>/<trip>.json       one trip's report
  *   reports/<car>/records.json      derived from index.json at every change
  *   reports/<car>/tyres.json        the last 20 trips with tyre data: [{ trip, sort, med, delta }]
  *   reports/<car>/health.json       the car's history, the newest 1000 trips (car_health.js rowOf): the pressures at 20 °C, the odometer
  *                                   and the fuel level at both ends; a trip deleted from the server keeps its row. Lost or
  *                                   broken: made again from the reports (health() below), the broken one kept as health.json.bad
+ *   reports/<car>/wheels.json       { v, marks: [{ at, set }], todo? }: the owner's «Сменил колёса» (car_health.js marks); todo: the reports
+ *                                   from this place on are still to be corrected for the last press (report_web.js correctWheels)
  *   reports/<car>/state.json        the state at the end of the car's latest trip (by time)
+ *   reports/<car>/prices.json       what the owner paid for the refuels (fuel_price.js: a record); a broken one is kept as prices.json.bad
+ *   reports/prices_seen.json        { v, n }: the last answer of tg/out/prices.json that was done (report_price.js)
  *   reports/tmp/                    tmp of everything the receiver writes here AND in data/tg (see below)
  *   tg/in/control.json              { bind: { code_sha256, exp, n }, unbind_n, test_n }     the receiver writes ...
  *   tg/in/answers.json              { status, last, help, at }
  *   tg/queue/<id>.json              { id, kind, text, silent, created }   ... creates; the bridge deletes after sending
- *   tg/out/*.json                   the bridge's: status, chat, sent, state (read here, never written)
+ *   tg/out/*.json                   the bridge's: status, chat, sent, state, prices (read here, never written)
  *
  * Why the tmp of tg/in and tg/queue is reports/tmp and not a folder in data/tg: the bridge's container has data/tg
  * mounted read-write, so a tmp folder there could be swapped for a link; reports/ is the receiver's alone. The
@@ -30,9 +34,10 @@ const path = require('path');
 const IO = require('./report_io');
 const F = require('./format');
 const Health = require('./car_health');
+const Price = require('./fuel_price');
 
 const QUEUE_MAX = 50;
-const QUEUE_RE = /^(trip|fuel|test|auth)-[A-Za-z0-9-]{1,110}\.json$/;
+const QUEUE_RE = /^(trip|fuel|price|sum|test|auth)-[A-Za-z0-9-]{1,110}\.json$/;
 const OWN_MAX = 32 * 1024 * 1024;        // our own files (reports/): generous, they are ours
 const CANNOT = /^(E[A-Z0-9]+|error)$/;   // readJsonEx's why: the file may be there, it just could not be read
 const isNum = (v) => typeof v === 'number' && isFinite(v);
@@ -136,11 +141,42 @@ class RepStore {
         await fsp.rename(f, f + '.bad').catch(() => {});
     }
 
+    /** The changes of the wheels: { marks, todo: ms | null }. Rejects when the file is there but cannot be read now, as health(). */
+    async wheels(car) {
+        const r = await IO.readJsonEx(path.join(this.carDir(car), 'wheels.json'), OWN_MAX);
+        if (r.why && CANNOT.test(r.why)) throw Object.assign(new Error('wheels.json: ' + r.why), { code: r.why });
+        const w = r.value && r.value.v === 1 ? r.value : {};
+        return { marks: Health.marks(w.marks), todo: isNum(w.todo) ? w.todo : null };
+    }
+    saveWheels(car, marks, todo) { return this.write(path.join(this.carDir(car), 'wheels.json'), Object.assign({ v: 1, marks }, isNum(todo) ? { todo } : {})); }
+
     readRecords(car) { return IO.readJson(path.join(this.carDir(car), 'records.json'), OWN_MAX); }
     saveRecords(car, rec) { return this.write(path.join(this.carDir(car), 'records.json'), rec); }
 
     readState(car) { return IO.readJson(path.join(this.carDir(car), 'state.json'), OWN_MAX); }
     saveState(car, st) { return this.write(path.join(this.carDir(car), 'state.json'), st); }
+
+    /** What the owner paid for the refuels, by time (fuel_price.js). */
+    async prices(car) {
+        const p = await IO.readJson(path.join(this.carDir(car), 'prices.json'), OWN_MAX);
+        return Price.clean(p && p.prices);
+    }
+    savePrices(car, list) { return this.write(path.join(this.carDir(car), 'prices.json'), { v: 1, prices: list }); }
+    /** The same before a change: rejects when the file is there but cannot be read now (nobody can type them all again). */
+    async pricesToChange(car) {
+        const f = path.join(this.carDir(car), 'prices.json'), r = await IO.readJsonEx(f, OWN_MAX);
+        if (r.why && CANNOT.test(r.why)) throw Object.assign(new Error('prices.json: ' + r.why), { code: r.why });
+        const good = !!r.value && Array.isArray(r.value.prices);
+        if (!good && r.why !== 'missing') await fsp.rename(f, f + '.bad').catch(() => {});
+        return good ? Price.clean(r.value.prices) : [];
+    }
+    /** The n of the last answer done; null: no such file, or a broken one. Rejects when it cannot be read now. */
+    async pricesSeen() {
+        const r = await IO.readJsonEx(path.join(this.rep, 'prices_seen.json'), OWN_MAX);
+        if (r.why && CANNOT.test(r.why)) throw Object.assign(new Error('prices_seen.json: ' + r.why), { code: r.why });
+        return r.value && Number.isSafeInteger(r.value.n) && r.value.n >= 0 ? r.value.n : null;
+    }
+    savePricesSeen(n) { return this.write(path.join(this.rep, 'prices_seen.json'), { v: 1, n }); }
 
     /** The cars with reports (folders under reports/). */
     async cars() {
@@ -159,6 +195,13 @@ class RepStore {
     readTgChat() { return this.readOut('chat.json'); }
     readTgSent() { return this.readOut('sent.json'); }
     readTgState() { return this.readOut('state.json'); }
+    readTgPrices() { return this.readOut('prices.json'); }
+    /** Which tg/out/prices.json it is, without opening it (the bridge renames a new one into place); null: none, or no plain file. */
+    async lookTgPrices() {
+        if (!(await IO.realDir(this.tgOut))) return null;
+        const st = await fsp.lstat(path.join(this.tgOut, 'prices.json')).catch(() => null);
+        return st && st.isFile() ? [st.ino, st.size, st.mtimeMs].join() : null;
+    }
     async readControl() {
         if (!(await IO.realDir(this.tgIn))) return null;
         return IO.readJson(path.join(this.tgIn, 'control.json'));

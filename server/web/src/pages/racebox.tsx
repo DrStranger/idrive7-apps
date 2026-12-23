@@ -9,9 +9,9 @@ import { Button } from '@/components/ui/button';
 import { field } from './cams';
 
 export function RbDownloads({ links, short }: { links: RbLinks; short?: boolean }) {
-  const a = 'text-muted-foreground hover:text-foreground underline decoration-[var(--faint)] underline-offset-4';
+  const a = 'text-muted-foreground hover:text-foreground inline-flex min-h-11 items-center underline decoration-[var(--faint)] underline-offset-4 sm:min-h-8';
   return (
-    <span className="inline-flex flex-wrap gap-x-3 gap-y-1 text-[12.5px]">
+    <span className="inline-flex flex-wrap gap-x-4 text-[12.5px]">
       <a className={a} href={links.to}>
         {short ? 'CSV TO' : 'CSV (Telemetry Overlay)'}
       </a>

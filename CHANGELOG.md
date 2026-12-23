@@ -4,6 +4,27 @@ Newest first. Dates are when the build was pushed.
 
 ## Dec 23 2026
 
+- **Receiver 0.37.0: the week and the month in Telegram, the price of a kilometre, «Сменил колёса».** Server side only
+  (`server/`, `tools/`). Nothing to set up; the old trips are counted again by themselves (the engine's and the idling time
+  are new in their reports), without messages.
+  - **The summaries** (`server/lib/car_sum.js`): on Monday the last week, on the 1st the last month, between nine and nine:
+    kilometres, trips, driving time, litres, l/100 km, the money once a price is known, how long the car stood with its engine on
+    and roughly what that burned, the period before. It waits for the trips that come late (until one of the next period
+    is there, 48 hours at most). Once each. `RECV_TG_SUMMARY=week,month` (or one of them, or `off`).
+  - **The price** (`server/lib/report_price.js`, `fuel_price.js`): answer a refuel's message with a sum («4950») or a litre's
+    price («198/л», «45 евро») and the bot says what the last tank and a kilometre cost; the tanks on «Состояние»
+    have it too. A number that cannot be a price of those litres is not taken. 16 currencies; one not named is
+    `RECV_CURRENCY` (empty: dinars in Belgrade's time zone, else euros), or that of your last answer when only it makes
+    sense. Never in the logs.
+  - **«Сменил колёса»** on «Состояние»: the usual pressure of each wheel is learned anew from now, or from before one of the last
+    ten trips; «Отменить» for a week. The reports after it are corrected quietly, the chart marks the change.
+  - **The camera builder** keeps over a restart what «Камеры» says: a country held back (the same accept button), the toll roads'
+    counts and warnings, why POIbase stands back; `RECV_CAMS=off` no longer forgets the state either. A lost or damaged
+    file of its own, a new source or a clock that was wrong for one start never takes cameras out of the packs.
+  - **The site**: the trip page fits a phone and a small laptop (the accelerations ran out of the screen, the figures over each
+    other, links too low for a finger); stray lines in «Поездки» and «Рекорды» are gone.
+  - Checks, 0 failed: `report_check` 587, `receiver_check` 714, `cams_check` 537 (1 skipped), `ui_check` 212, `es2017_check` 356,
+    `replay_check` 57 (1 skipped), `racebox_check` 93; the car's suites as they were.
 - **Cat Clusters 0.37.0: your Wi-Fi found when parked, the logs to your server.** With Cat Clusters helper 0.5.0
   (`cat-clusters-mirror`, the Store installs it with the app). Once: Wi-Fi on and your network joined in Store › Wi-Fi;
   on an iPhone «Режим модема» › «Максимальная совместимость».

@@ -289,14 +289,16 @@ function attribution(srcIds) {
     return { attr: lic.map((l) => l[2]).join('; '), lic };
 }
 
-/** The pack object and its content hash (all but serial and built). */
+/** The content hash of a pack object (all but serial and built). */
+const contentOf = (obj) => crypto.createHash('sha256').update(JSON.stringify(Object.assign({}, obj, { serial: 0, built: '' }))).digest('hex');
+
+/** The pack object and its content hash. */
 function pack(set, rowList, eff, srcIds, serial, built) {
     const a = attribution(srcIds);
     const obj = P.encode(rowList, { set, serial, built, attr: a.attr, lic: a.lic, cc: ccHeader(eff) });
-    const content = crypto.createHash('sha256').update(JSON.stringify(Object.assign({}, obj, { serial: 0, built: '' }))).digest('hex');
-    return { obj, content };
+    return { obj, content: contentOf(obj) };
 }
 
 const etag = (serial, gz) => '"' + serial + '-' + crypto.createHash('sha256').update(gz).digest('hex').slice(0, 8) + '"';
 
-module.exports = { zones, rows, packBearing, keep, dayCheck, rankOf, dedupe, nearPairs, sets, ccHeader, attribution, pack, etag, zoneLen, frac, MAX_PACK, BIG_PACK, BIG_ROWS, NEAR_M, XBORDER_M };
+module.exports = { zones, rows, packBearing, keep, dayCheck, rankOf, dedupe, nearPairs, sets, ccHeader, attribution, pack, contentOf, etag, zoneLen, frac, MAX_PACK, BIG_PACK, BIG_ROWS, NEAR_M, XBORDER_M };

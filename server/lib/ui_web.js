@@ -24,12 +24,12 @@
  *                          the map: the owner's own data, for his own browser), the report, the RaceBox files that cover it
  *   /ui/api/thumbs?car=&trips=a,b   the list's little pictures: speed (48 points) and the track's shape (0..100, no coordinates)
  *   /ui/api/cars?m=        pairing and the cars' keys; m: the message after a button, as /cars?m=
- *   /ui/api/car[?car=<id>] «Состояние»: the tyres at 20 °C against their own habit, the fuel per tank (car_health.js: its shape)
+ *   /ui/api/car[?car=<id>][&m=]   «Состояние»: the tyres at 20 °C against their own habit, the fuel per tank (car_health.js: its shape)
  *   /ui/api/records        «Рекорды»;   /ui/api/tg?m=   «Telegram» (both from the reports module, lib/report_web.js)
  *   /ui/api/cams?m=        «Камеры» (lib/cams_web.js, cams_page.js data(): the old page's words and fields)
  *   /ui/api/racebox?m=, /ui/api/racebox/file?car=&id=&m=   «RaceBox» (lib/racebox_web.js): the files, one file
  *
- * GET only. The page's buttons post the very forms of the old pages (/cars/*, /tg/*, /cams/*, /racebox/*), checked
+ * GET only. The page's buttons post the very forms of the old pages (/cars/*, /car/*, /tg/*, /cams/*, /racebox/*), checked
  * there as before (receiver.js: same origin; form-encoded, or the RaceBox file as multipart); the page then reads the
  * message code from where that answer redirects. dist/ is RECV_WEB_DIR, else server/web/dist under NODE_ENV=production
  * (the image): a checkout's own build never turns the old pages' checks into the new page's.
@@ -489,10 +489,10 @@ function make(ctx) {
     }
     ctx.uiScreen = screen;
 
-    async function fromReports(res, fn, arg) {
+    async function fromReports(res, fn, arg, m) {
         const r = mod('reports');
         if (!r || !r.data) return H.sendJson(res, 404, { error: 'no_reports' });
-        return json(res, await r.data[fn](arg));
+        return json(res, await r.data[fn](arg, m));
     }
 
     const API = {
@@ -501,7 +501,7 @@ function make(ctx) {
         '/ui/api/trip': trip,
         '/ui/api/thumbs': thumbs,
         '/ui/api/cars': cars,
-        '/ui/api/car': (req, res, url) => fromReports(res, 'car', url.searchParams.get('car')),
+        '/ui/api/car': (req, res, url) => fromReports(res, 'car', url.searchParams.get('car'), url.searchParams.get('m')),
         '/ui/api/records': (req, res) => fromReports(res, 'records'),
         '/ui/api/tg': (req, res, url) => fromReports(res, 'tg', url.searchParams.get('m')),
         '/ui/api/cams': cams,

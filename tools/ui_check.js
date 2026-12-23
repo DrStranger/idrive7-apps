@@ -449,7 +449,8 @@ async function main() {
         const wheelOk = (w) => w && ['now', 'base', 'loss', 'since', 'raw'].every((k) => w[k] === null || typeof w[k] === 'number') && Number.isInteger(w.level) && Number.isInteger(w.need) && Object.keys(w).length === 7;
         const carShape = (c) => c && Array.isArray(c.cars) && c.tyres && Object.keys(c.tyres.wheels).join() === 'fl,fr,rl,rr' && Object.values(c.tyres.wheels).every(wheelOk) && Array.isArray(c.tyres.series) &&
             c.tyres.series.every((x) => typeof x.t === 'number' && typeof x.trip === 'string' && typeof x.tripThere === 'boolean' && ['fl', 'fr', 'rl', 'rr'].every((k) => x[k] === null || typeof x[k] === 'number')) && typeof c.tyres.seen === 'boolean' &&
-            (c.tyres.verdict === null || typeof c.tyres.verdict === 'string') && typeof c.tyres.enough === 'boolean' && Number.isInteger(c.tyres.need) && c.fuel && ['level_l', 'range_km', 'at'].every((k) => c.fuel[k] === null || typeof c.fuel[k] === 'number') &&
+            (c.tyres.verdict === null || typeof c.tyres.verdict === 'string') && typeof c.tyres.enough === 'boolean' && Number.isInteger(c.tyres.need) && Array.isArray(c.tyres.changed) && c.tyres.changed.every(Number.isFinite) && 'swap' in c.tyres &&
+            Array.isArray(c.tyres.before) && c.tyres.before.every((x) => typeof x.t === 'number' && typeof x.trip === 'string') && 'message' in c && c.fuel && ['level_l', 'range_km', 'at'].every((k) => c.fuel[k] === null || typeof c.fuel[k] === 'number') &&
             typeof c.fuel.seen === 'boolean' && (c.fuel.current === null || typeof c.fuel.current.gap === 'boolean') && 'current' in c.fuel && Array.isArray(c.fuel.tanks);
         r = await get(srv, '/ui/api/car');
         ok(r.status === 200 && carShape(r.json) && r.json.car === null && !r.json.cars.length && !r.json.tyres.series.length && r.json.tyres.need === 3 && r.json.fuel.current === null, '3 /ui/api/car before the first report: every field there, nothing known', r.text.slice(0, 300));
@@ -517,9 +518,9 @@ async function main() {
         r = await RC.formPost(srv, '/cars/approve', { id: 'abcdef0123456789' }, { origin: 'https://evil.example', 'sec-fetch-site': 'cross-site' });
         ok(r.status === 403, '5 ... a button from another site is refused as before', r.status);
         for (const m of ['%3Cscript%3E', 'constructor', '__proto__', 'toString']) {
-            const a = await get(srv, '/ui/api/cars?m=' + m), b = await get(srv, '/ui/api/tg?m=' + m), c = await get(srv, '/ui/api/cams?m=' + m), d = await get(srv, '/ui/api/racebox?m=' + m);
-            ok(a.json && a.json.message === null && b.json && b.json.message === null && c.json && c.json.message === null && d.json && d.json.message === null,
-                '5 a code it does not know is never echoed (cars, tg, cams, racebox): ' + m, [a, b, c, d].map((x) => x.text.slice(0, 60)).join(' | '));
+            const a = await get(srv, '/ui/api/cars?m=' + m), b = await get(srv, '/ui/api/tg?m=' + m), c = await get(srv, '/ui/api/cams?m=' + m), d = await get(srv, '/ui/api/racebox?m=' + m), e = await get(srv, '/ui/api/car?m=' + m);
+            ok(e.json && e.json.message === null && a.json && a.json.message === null && b.json && b.json.message === null && c.json && c.json.message === null && d.json && d.json.message === null,
+                '5 a code it does not know is never echoed (cars, tg, cams, racebox, car): ' + m, [a, b, c, d, e].map((x) => x.text.slice(0, 60)).join(' | '));
             const old = await get(srv, '/cams?old=1&m=' + m);
             ok(old.status === 200 && old.text.indexOf('function') < 0 && old.text.indexOf('[native code]') < 0, '5 ... nor on the old /cams (it printed a function before): ' + m, old.text.slice(old.text.indexOf('<h1>'), old.text.indexOf('<h1>') + 120));
         }
@@ -632,7 +633,7 @@ async function main() {
     await checkLogin();
 
     /* 10. privacy */
-    const coord = LOGS.filter((l) => COORD.test(l));
+    const coord = LOGS.filter((l) => COORD.test(l.replace(/T\d\d:\d\d:\d\d\.\d+Z/g, '')));      // (a log line's own time, «:48.868Z», is none)
     ok(LOGS.length > 0 && !coord.length, '10 no coordinate in ' + LOGS.length + ' log lines', coord[0]);
 
     TMP.forEach((d) => { try { fs.rmSync(d, { recursive: true, force: true }); } catch (e) { /* left */ } });

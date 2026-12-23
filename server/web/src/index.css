@@ -149,11 +149,6 @@
   .tag-dim {
     color: var(--muted-foreground);
   }
-  /* a block of the page: a hairline above, its label in the corner */
-  .block {
-    border-top: 1px solid var(--border);
-    padding-top: 18px;
-  }
   .rise {
     animation: rise 0.35s ease-out both;
   }

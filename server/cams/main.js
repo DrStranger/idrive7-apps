@@ -24,6 +24,12 @@
  * request, so a job that killed the process (memory, docker's SIGKILL, a reboot) counts as tried: it runs again an hour
  * after that try, and after a second unfinished start only at its next term (shown on /cams). The pulse (status.json
  * every 5 min) goes on during a job, with the job and its try (review O-3). close() cuts the request on the wire.
+ * What a restart keeps (server/CAMS.md "What a restart keeps"): status.json is written whole and read back by loadState,
+ * also with RECV_CAMS=off (0.36.0 wrote an empty one over it then: every country fetched again once back on). A field
+ * that /cams shows must be read back there or be computed before this process's first write.
+ * What a lost or damaged file costs (server/CAMS.md "A lost or damaged file"): requests, never cameras. What status.json
+ * and current.json said of the published bases and packs is taken from these themselves (pubOf, recoverFiles, readPacks); a
+ * country whose cache or base cannot be read stays as published (rebuildCountry, publish).
  * Memory (review O-1): the bases stay on disk (out/db); a rebuild reads one country at a time.
  *
  * Camera files the owner supplies (files.js, server/CAMS.md "File sources": SCDB, POIbase): in/paid/<dir>/ is listed at the start of
@@ -59,12 +65,13 @@ const P = require('../../shared/cams_pack');
 const RST = require('./adapters/rs_toll');
 const FD = require('./files');
 
-const VERSION = '0.36.0';
+const VERSION = '0.37.0';
 const gzip = util.promisify(zlib.gzip);
 const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
 const ADAPTERS = {};
 ['pl_canard', 'fr_radars', 'no_nvdb', 'lu_radar', 'be_bxl', 'it_bz', 'fi_vayla'].forEach((id) => { ADAPTERS[id] = require('./adapters/' + id); });
 const DAY = 86400000;
+const HOUR = 3600000;
 const PASS_MS = 30000;
 const PULSE_MS = 5 * 60000;
 const LOOK_MS = 30000;           // the folders of the file sources listed this often while a pass waits for an answer
@@ -80,7 +87,97 @@ const MARKS_VIEW_MAX = 2000;
 const REFUSED = Log.allow(['source', 'cc', 'endpoint', 'count', 'prev', 'set', 'serial', 'tries', 'jobs', 'kept']);
 const FILE_FIELDS = { seen: 's', seen_at: 'n', listed: 'n', sig: 's', tried: 's', done: 's', running: 's', file_at: 'n', run_at: 'n', files: 'n', skipped: 'n', labels: 'n', beside: 's', err: 's', dir_err: 's', state: 's',
     used: 'b', stats: 'o', hashes: 'o', rule: 'n' };
+// a job's fields: n a number (times, counts), s a short code, h a held answer, t the tiles (osm.tilesOf checks them)
+const JOB_FIELDS = { last_try: 'n', last_ok: 'n', count: 'n', errors: 'n', fails: 'n', again: 'n', unfinished: 'n', err: 's', held: 'h', tiles: 't' };
+const NUM_MAX = Date.UTC(2100, 0, 1);   // a job's number above it is damage: a Date of it throws in every pass
+const CLOCK_MIN = Date.UTC(2026, 0, 1); // a clock before this program was written is itself the wrong one (mendClock)
+const SERIAL_MAX = 1e8;                 // a pack number taken from status.json or a file name (the receiver reads 9 digits)
+const LOST = 'lost';                    // files.<id>.done and sig of a set in use whose entry was lost (recoverFiles)
 const isNum = (v) => typeof v === 'number' && isFinite(v) && v >= 0;
+const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+const TOLL_IDS = RST.SEED.corridors.map((c) => c.id);
+const WARN_MAX = 20;                    // the warnings /cams shows (lib/cams_page.js), no more are read back
+
+/* What loadState takes back of status.json (its own file, yet bounded: known names, numbers, nothing else of an entry). */
+
+/** A held answer or country: { id, count, prev, at } (hash: a file source's), or null. */
+function cleanHeld(h) {
+    if (!h || typeof h !== 'object' || typeof h.id !== 'string' || !S.HELD_RE.test(h.id) || !Number.isInteger(h.count) || h.count < 0 || !Number.isInteger(h.prev) || h.prev <= 0 || !isNum(h.at)) return null;
+    const out = { id: h.id, count: h.count, prev: h.prev, at: h.at };
+    if (typeof h.hash === 'string' && h.hash.length <= 64) out.hash = h.hash;
+    return out;
+}
+
+/** A job: its known fields alone (a null stays), whose it is from its key. A field that is damaged is one never written. */
+function cleanJob(j, source, cc) {
+    const out = { source, cc };
+    Object.keys(j).forEach((k) => {
+        const v = j[k], t = has(JOB_FIELDS, k) ? JOB_FIELDS[k] : '';
+        if (!t) return;
+        if (v === null) out[k] = null;
+        else if (t === 'h') { const h = cleanHeld(v); if (h) out[k] = h; }
+        else if ((t === 'n' && isNum(v) && v < NUM_MAX) || (t === 's' && typeof v === 'string' && v.length <= 64) ||
+            (t === 't' && Array.isArray(v) && v.length <= 64 && v.every((x) => typeof x === 'string' && x.length <= 8))) out[k] = v;
+    });
+    return out;
+}
+
+/** What the country guard compares with; an entry that is not whole is made again from the base on disk (rebuildCountry). */
+function cleanPub(raw) {
+    const out = {};
+    if (raw && typeof raw === 'object') {
+        Object.keys(raw).forEach((cc) => {
+            const x = raw[cc];
+            if (has(S.BY_CC, cc) && x && typeof x === 'object' && Number.isInteger(x.n) && x.n >= 0 && typeof x.sig === 'string' && x.sig.split(',').every((id) => !id || has(S.SRC, id)) && isNum(x.at)) out[cc] = { n: x.n, sig: x.sig, at: x.at };
+        });
+    }
+    return out;
+}
+
+/** The same of a base itself: the records that stay, the sources they came from (not the owner's: no source of the guard). */
+function pubOf(records) {
+    const ids = new Set();
+    let n = 0;
+    records.forEach((r) => {
+        if (typeof r.expires !== 'number') n++;
+        (Array.isArray(r.src) ? r.src : []).forEach((x) => { if (x && x.source !== 'own') ids.add(x.source); });
+    });
+    return { n, sig: Array.from(ids).join(','), at: 0 };
+}
+
+/** Countries held whole: the id stays the same over a restart, or an «Принять новое» given meanwhile would name no hold. */
+function cleanHolds(raw) {
+    const out = {};
+    const o = raw && typeof raw === 'object' ? raw : {};
+    S.COUNTRIES.forEach(({ cc }) => {
+        const h = has(o, cc) ? cleanHeld(o[cc]) : null;
+        if (h && h.id.indexOf('country-' + cc.toLowerCase() + '-') === 0) out[cc] = { id: h.id, count: h.count, prev: h.prev, at: h.at };
+    });
+    return out;
+}
+
+/** The warnings of Serbia's toll sections (the only ones there are): the corridors of today's seed, one each. */
+function cleanWarnings(raw) {
+    const out = [];
+    (Array.isArray(raw) ? raw : []).slice(0, WARN_MAX).forEach((w) => {
+        if (w && typeof w === 'object' && w.source === 'rs_toll' && w.code === 'plaza_missing' && TOLL_IDS.indexOf(w.corridor) >= 0 && Number.isInteger(w.n) && w.n > 0 && w.n < 1000 &&
+            !out.some((x) => x.corridor === w.corridor)) out.push({ source: 'rs_toll', code: 'plaza_missing', corridor: w.corridor, n: w.n });
+    });
+    return out;
+}
+
+/** The sections per corridor of the last rs_toll run, or null. */
+function cleanTolls(raw) {
+    const out = {};
+    if (raw && typeof raw === 'object') TOLL_IDS.forEach((id) => { if (has(raw, id) && isNum(raw[id]) && raw[id] < 1000) out[id] = raw[id]; });
+    return Object.keys(out).length ? out : null;
+}
+
+/** Why a source that only adds stands back (files.js overBudget), or null. */
+function cleanCrowd(x) {
+    if (!x || typeof x !== 'object' || !['rows', 'max', 'cc_rows', 'cc_max'].every((k) => isNum(x[k]))) return null;
+    return { rows: x.rows, max: x.max, cc: typeof x.cc === 'string' && has(S.BY_CC, x.cc) ? x.cc : null, cc_rows: x.cc_rows, cc_max: x.cc_max };
+}
 
 function tzOk(tz) {
     try { new Intl.DateTimeFormat('en-US', { timeZone: tz }).format(0); return true; } catch (e) { return false; }
@@ -130,13 +227,14 @@ async function start(opts) {
     const net = NET.make({ now: cfg.now, sleep: cfg.sleep, version: VERSION, allowHttpLocal: cfg.allowHttpLocal, timeouts: cfg.timeouts, caps: cfg.caps });
     const st = {
         on: cfg.on, why: cfg.on ? null : 'off', started: cfg.now(), at: 0, pass_at: 0, version: VERSION, jobs: {}, endpoint: null,
-        applied: { refresh_n: null }, warnings: [], country_held: {}, pub: {}, errors_dir: null, next_expiry: null, job: null, files: {}, big: null, pack_over: null, country_rule: null,
+        applied: { refresh_n: null }, warnings: [], rs_toll: null, country_held: {}, pub: {}, errors_dir: null, next_expiry: null, job: null, files: {}, big: null, pack_over: null, country_rule: null,
         seed: crypto.randomBytes(8).toString('hex')        // the night window's minute per day (kept: review O-5)
     };
     const ovpState = { last: null };
     const caches = new Map();       // 'source/CC' -> { count, at } of out/src (the records stay on disk)
-    const meta = new Map();         // CC -> { n, hash } of out/db/<CC>.json.gz (the records stay on disk: review O-1)
+    const meta = new Map();         // CC -> { n, hash, pub } of out/db/<CC>.json.gz (the records stay on disk: review O-1)
     let current = { v: 1, serial: 0, sets: {} };
+    let packsMended = false;        // current.json on disk is not what current says (readPacks): written at the next publish
     let seen = {};
     let inp = null;                  // the owner's files as last read
     const acceptedNow = new Set();   // countries whose held drop the owner just accepted: no country guard on their next build
@@ -193,13 +291,23 @@ async function start(opts) {
 
     async function loadState() {
         const s = await FS.readJson(F('status.json'), 1048576);
-        if (s && s.jobs && typeof s.jobs === 'object') {
-            Object.keys(s.jobs).forEach((k) => { const j = s.jobs[k]; if (j && typeof j === 'object' && /^[a-z_]+:[A-Z]{2}$/.test(k)) st.jobs[k] = j; });
+        const whole = !!(s && s.jobs && typeof s.jobs === 'object');
+        if (whole) {
+            // (a source or a country the tables no longer have: its job goes, its «Принять новое» with it)
+            Object.keys(s.jobs).forEach((k) => {
+                const j = s.jobs[k], m = /^([a-z_]+):([A-Z]{2})$/.exec(k);
+                if (j && typeof j === 'object' && m && has(S.SRC, m[1]) && has(S.BY_CC, m[2])) st.jobs[k] = cleanJob(j, m[1], m[2]);
+            });
             if (s.applied && Number.isInteger(s.applied.refresh_n)) st.applied.refresh_n = s.applied.refresh_n;
-            if (s.pub && typeof s.pub === 'object') st.pub = s.pub;
+            st.pub = cleanPub(s.pub);
             if (typeof s.endpoint === 'string' && cfg.mirrors.indexOf(s.endpoint) >= 0) { st.endpoint = s.endpoint; ovpState.last = s.endpoint; }
             if (typeof s.seed === 'string' && /^[0-9a-f]{16}$/.test(s.seed)) st.seed = s.seed;
             if (s.job && typeof s.job === 'object' && typeof s.job.key === 'string') log.warn('cams_cut', { source: String(s.job.key).split(':')[0].slice(0, 12), cc: String(s.job.key).split(':')[1] || '', tries: Number(s.job.try) || 0 });
+            // what /cams warns of, until the first pass's rebuild judges every country again (rebuildCountry: a hold that
+            // still stands keeps its id, any other goes) and Serbia's next answer makes the toll sections anew (runJob)
+            st.country_held = cleanHolds(s.country_held);
+            st.warnings = cleanWarnings(s.warnings);
+            st.rs_toll = cleanTolls(s.rs_toll);
             // the file sources' last listing and run: a restart does not parse an unchanged set again
             if (s.files && typeof s.files === 'object') {
                 FD.ids().forEach((id) => {
@@ -211,6 +319,8 @@ async function start(opts) {
                         if ((t === 's' && typeof v === 'string' && v.length <= 64) || (t === 'n' && typeof v === 'number' && isFinite(v)) || (t === 'b' && typeof v === 'boolean') ||
                             (t === 'o' && v && typeof v === 'object')) f[k] = v;
                     });
+                    const cw = cleanCrowd(x.crowd);         // POIbase's line while SCDB's set is read at the start
+                    if (cw) f.crowd = cw;
                     st.files[id] = f;
                 });
             }
@@ -226,16 +336,103 @@ async function start(opts) {
             }
             if (s.big && typeof s.big === 'object' && isNum(s.big.bytes) && isNum(s.big.count)) st.big = { bytes: s.big.bytes, count: s.big.count };
             // the last change of the country rule (the line on /cams stays for its days across a restart)
-            const cr = s.country_rule;
+            const cr = s.country_rule, known = (cc) => typeof cc === 'string' && has(S.BY_CC, cc);
             if (cr && typeof cr === 'object' && Number.isInteger(cr.v) && isNum(cr.at)) {
-                st.country_rule = { v: cr.v, at: cr.at, moved: (Array.isArray(cr.moved) ? cr.moved : []).filter((cc) => S.BY_CC[cc]).slice(0, 60), dropped: isNum(cr.dropped) ? cr.dropped : 0,
-                    guarded: cr.guarded === 'new_set' || cr.guarded === 'short' ? cr.guarded : null, kept: (Array.isArray(cr.kept) ? cr.kept : []).filter((cc) => S.BY_CC[cc]).slice(0, 60) };
+                st.country_rule = { v: cr.v, at: cr.at, moved: (Array.isArray(cr.moved) ? cr.moved : []).filter(known).slice(0, 60), dropped: isNum(cr.dropped) ? cr.dropped : 0,
+                    guarded: cr.guarded === 'new_set' || cr.guarded === 'short' ? cr.guarded : null, kept: (Array.isArray(cr.kept) ? cr.kept : []).filter(known).slice(0, 60) };
             }
         }
-        const c = await FS.readJson(F('packs', 'current.json'), S.OUT_MAX.current);
-        if (c && Number.isInteger(c.serial) && c.sets && typeof c.sets === 'object') current = { v: 1, serial: c.serial, sets: c.sets };
+        await readPacks(s && typeof s === 'object' ? s.serial : 0);
+        // no status.json where packs are out: say so (its next write mends it; every country is fetched again, each answer
+        // against its cache as ever)
+        if (!whole && (Object.keys(current.sets).length || await FS.stamp(F('status.json')))) log.warn('cams_state', { name: 'status', status: LOST });
+        await recoverFiles();
         const sn = await FS.readGzJson(F('seen.json.gz'), 64 * 1048576);
         if (sn && sn.cc && typeof sn.cc === 'object') seen = sn.cc;
+    }
+
+    /**
+     * The packs in use: current.json. One that cannot be read is made again from the newest whole pack of each set (its
+     * number, ETag and content are its own: nothing is published for it); a set whose file is gone or cut is dropped, so that
+     * it is built again (the index would name it for ever, every download a 404). The serial never goes back: at least
+     * status.json's and the highest number among the files, or the new packs would be deleted as the oldest.
+     */
+    async function readPacks(statusSerial) {
+        const c = await FS.readJson(F('packs', 'current.json'), S.OUT_MAX.current);
+        const nums = {};
+        let top = Number.isInteger(statusSerial) && statusSerial > 0 && statusSerial < SERIAL_MAX ? statusSerial : 0;
+        (await FS.listFiles(F('packs'))).forEach((f) => {
+            const m = /^([a-z]+)-(\d{1,9})\.json\.gz$/.exec(f), n = m ? Number(m[2]) : 0;
+            if (!m || !S.SET_RE.test(m[1]) || n >= SERIAL_MAX) return;
+            (nums[m[1]] || (nums[m[1]] = [])).push(n);
+            if (n > top) top = n;
+        });
+        if (c && Number.isInteger(c.serial) && c.sets && typeof c.sets === 'object') {
+            current = { v: 1, serial: c.serial, sets: c.sets };
+            for (const set of Object.keys(c.sets)) {
+                const x = c.sets[set];
+                const f = x && typeof x.file === 'string' && /^[a-z]+-\d{1,9}\.json\.gz$/.test(x.file) && x.file.indexOf(set + '-') === 0 ? await FS.stamp(F('packs', x.file)) : null;
+                if (f && (!isNum(x.bytes) || f.size === x.bytes)) continue;
+                delete current.sets[set];
+                packsMended = true;
+                log.warn('cams_state', { name: 'pack', set, status: LOST });
+            }
+        } else if (Object.keys(nums).length) {
+            for (const set of Object.keys(nums)) {
+                for (const n of nums[set].sort((a, b) => b - a)) {
+                    const file = set + '-' + n + '.json.gz';
+                    const gz = await FS.readBuf(F('packs', file), PUB.MAX_PACK), obj = gz && await FS.readGzJson(F('packs', file), PUB.MAX_PACK);
+                    const d = P.decode(obj);
+                    if (!d.ok || obj.set !== set || obj.serial !== n) continue;
+                    current.sets[set] = { serial: n, sha256: sha(gz), file, bytes: gz.length, count: d.n, built: d.meta.built, etag: PUB.etag(n, gz), content: PUB.contentOf(obj) };
+                    break;
+                }
+            }
+            packsMended = true;
+            log.warn('cams_state', { name: 'current', status: LOST, n: Object.keys(current.sets).length });
+        }
+        if (top > current.serial) current.serial = top;
+    }
+
+    /**
+     * A file source whose entry in status.json was lost while its cameras are in the bases: in use as it was, from its
+     * caches (their counts, the newest file's day), until its folder has settled. Then the folder decides as ever: the set
+     * is read (its caches the guard), one that fails leaves these in use, no files take it out of the packs. Without this
+     * the packs would go out without it, and with it again a pass later. (A set never taken, crashed or gone has none of
+     * its cameras in a base.)
+     */
+    async function recoverFiles() {
+        const ids = FD.ids().filter((id) => { const f = st.files[id] || {}; return !(f.done && f.sig && f.file_at > 0) && f.sig !== 'none' && !f.running && f.err !== 'crashed'; });
+        if (!ids.length) return;
+        const used = new Set();
+        for (const c of S.COUNTRIES) { const m = await metaOf(c.cc); if (m) m.pub.sig.split(',').forEach((x) => used.add(x)); }
+        for (const id of ids.filter((x) => used.has(x))) {
+            let newest = 0;
+            for (const c of S.COUNTRIES) {
+                const x = await cache(id, c.cc), k = id + ':' + c.cc;
+                if (!x) continue;
+                const day = Date.parse(x.feed) || x.at;
+                newest = Math.max(newest, day);
+                if (!st.jobs[k]) st.jobs[k] = { source: id, cc: c.cc, count: x.count, last_ok: day };
+            }
+            st.files[id] = Object.assign({}, st.files[id], { done: LOST, sig: LOST, file_at: newest || cfg.now(), rule: FD.RULE, used: true });
+            log.warn('cams_state', { name: 'files', source: id, status: LOST });
+        }
+    }
+
+    /**
+     * Times ahead of the clock: written while it ran ahead (a server that started before its time was set). The term after
+     * them would come in that future, so a year without a request; they count as now. Never by a clock before 2026. One that is
+     * some days behind costs one more request a country once it is right, never a camera.
+     */
+    function mendClock() {
+        const now = cfg.now();
+        if (now < CLOCK_MIN) return;
+        const mend = (o, k) => { if (o && o[k] > now + HOUR) o[k] = now; };
+        Object.keys(st.jobs).forEach((k) => { mend(st.jobs[k], 'last_try'); mend(st.jobs[k], 'last_ok'); });
+        Object.keys(st.files).forEach((k) => { mend(st.files[k], 'seen_at'); mend(st.files[k], 'run_at'); });
+        mend(st.country_rule, 'at');
+        if (lastStatusWrite > now + HOUR) lastStatusWrite = 0;      // the pulse too
     }
 
     /** The last good answer of a source for a country: its count in memory, its records read from out/src when asked (heap). */
@@ -243,7 +440,7 @@ async function start(opts) {
         const k = source + '/' + cc;
         if (caches.has(k) && !withRecords) return caches.get(k);
         const c = await FS.readGzJson(F('src', source, cc + '.json.gz'));
-        const v = c && Array.isArray(c.records) ? { count: c.records.length, at: c.at || 0 } : null;
+        const v = c && Array.isArray(c.records) ? { count: c.records.length, at: c.at || 0, feed: c.feed || null } : null;
         caches.set(k, v);
         return v && withRecords ? Object.assign({ records: c.records }, v) : v;
     }
@@ -344,7 +541,8 @@ async function start(opts) {
         }
         const prev = await cache(source, cc);
         const n = res.records.length;
-        const pn = prev ? prev.count : 0;
+        // (an owner's file whose cache cannot be read: the count it had, or a cut set would pass unseen)
+        const pn = prev ? prev.count : FD.ids().indexOf(source) >= 0 ? j.count || 0 : 0;
         // a day list (it_bz: lifetimeH) is a new list each time, often empty: never held (review D-8)
         const daily = !!(S.SRC[source] && S.SRC[source].lifetimeH);
         // OpenStreetMap empty where it had cameras: never taken by itself, whatever the count (two mirrors said so)
@@ -561,11 +759,11 @@ async function start(opts) {
         return { byCc, hides };
     }
 
-    /** { n, hash } of a country's base on disk (out/db), or null: kept in memory, the records are not (review O-1). */
+    /** { n, hash, pub (pubOf) } of a country's base on disk (out/db), or null: kept in memory, the records are not (review O-1). */
     async function metaOf(cc) {
         if (meta.has(cc)) return meta.get(cc);
         const old = await FS.readGzJson(F('db', cc + '.json.gz'));
-        const m = old && Array.isArray(old.records) ? { n: old.records.length, hash: sha(JSON.stringify(old.records)) } : null;
+        const m = old && Array.isArray(old.records) ? { n: old.records.length, hash: sha(JSON.stringify(old.records)), pub: pubOf(old.records) } : null;
         meta.set(cc, m);
         return m;
     }
@@ -580,26 +778,34 @@ async function start(opts) {
         const eff = inp.eff;
         const recs = [];
         const sig = [];
+        const on = new Set();
         for (const id of ['osm', 'rs_toll'].concat(Object.keys(ADAPTERS), FD.ids())) {
             const s = S.SRC[id];
             if (!eff.sources[id] || (s.countries[0] !== '*' && s.countries.indexOf(cc) < 0)) continue;
             if (S.isFile(id) && !fileUse(id, eff)) continue;            // off, gone or too old: its caches stay on disk, unused
+            on.add(id);
             const c = await cache(id, cc, true);
             if (c) { c.records.forEach((r) => recs.push(r)); sig.push(id); }
         }
         (own.byCc[cc] || []).forEach((r) => recs.push(r));
         const before = await metaOf(cc);
-        if (!recs.length && !before) return false;
+        if (!recs.length && !before) { delete st.country_held[cc]; return false; }      // no base: nothing to hold (a hold read back at the start)
         const seenCc = Object.assign({}, seen[cc] || {});
         const m = M.merge(recs, { today: today(), seen: seenCc, hides: own.hides, twins: true });
         // the country guard counts what stays: a day list's checks (expires) come and go every day (review D-8)
         const n = m.records.filter((r) => typeof r.expires !== 'number').length;
+        // published, but status.json does not say so (lost): the base on disk does
+        if (!st.pub[cc] && before) st.pub[cc] = before.pub;
         const prevPub = st.pub[cc] ? st.pub[cc].n : 0;
         const sigStr = sig.join(',');
         const accepted = acceptedNow.has(cc) || inp.settings.accept.some((a) => a.source === 'osm' && a.cc === cc && st.country_held[cc] && a.held === st.country_held[cc].id);
         acceptedNow.delete(cc);
-        const sameSources = !st.pub[cc] || st.pub[cc].sig === sigStr;
-        if (prevPub >= 20 && n < 0.8 * prevPub && sameSources && !accepted) {
+        // a source that went away (switched off, its files gone) takes its cameras with it: no guard then. One that came
+        // does not lift it (it only adds), nor does one still on whose cache cannot be read: nobody took that away, so
+        // the country never shrinks by it, however little
+        const was = st.pub[cc] ? st.pub[cc].sig.split(',').filter(Boolean) : [];
+        const went = was.some((x) => !on.has(x)), unread = was.some((x) => on.has(x) && sig.indexOf(x) < 0);
+        if (((prevPub >= 20 && n < 0.8 * prevPub && !went) || (unread && n < prevPub)) && !accepted) {
             if (!st.country_held[cc] || st.country_held[cc].count !== n) {
                 st.country_held[cc] = { id: 'country-' + cc.toLowerCase() + '-' + cfg.now(), count: n, prev: prevPub, at: cfg.now() };
                 log.warn('held', { source: 'all', cc, count: n, prev: prevPub });
@@ -617,7 +823,7 @@ async function start(opts) {
             const text = '{"v":1,"cc":' + JSON.stringify(cc) + ',"built":' + JSON.stringify(new Date(cfg.now()).toISOString()) + ',"records":' + json + '}';
             await FS.writeAtomic(F('db', cc + '.json.gz'), await gzip(Buffer.from(text), { level: 6 }), D.tmp);
         }
-        meta.set(cc, { n, hash });
+        meta.set(cc, { n, hash, pub: st.pub[cc] });
         return !same;
     }
 
@@ -709,7 +915,9 @@ async function start(opts) {
         // every country with rows now or a cache before: one whose rows are all gone gets 0 (the shrink guard decides);
         // the records of one country at a time (heap); the same records as last time: nothing to take (the daily run)
         const ccs = new Set(r.ccs);
-        for (const c of S.COUNTRIES) if (!ccs.has(c.cc) && await cache(id, c.cc)) ccs.add(c.cc);
+        // (a cache that cannot be read counts too: written anew it lets its country go, see rebuildCountry's unread)
+        const had = (cc) => !!st.pub[cc] && st.pub[cc].sig.split(',').indexOf(id) >= 0;
+        for (const c of S.COUNTRIES) if (!ccs.has(c.cc) && (had(c.cc) || await cache(id, c.cc))) ccs.add(c.cc);
         // a new rule takes without the guards only the very set the old rule took (a new one, maybe a cut copy, or one
         // the source was off for at the update: the guards; so is one that changed while it was read: a copy that came
         // between the listing and the read), and only with about the cameras the caches hold: a rule moves rows between
@@ -771,8 +979,8 @@ async function start(opts) {
         f.done = list.sig;
         f.file_at = list.newest;
         if (newRule) {
-            // the countries the rule moved: no country guard in the rebuild of this step (the country holds live in
-            // memory: a rule comes with a start, whose first pass judges every other country again)
+            // the countries the rule moved: no country guard in the rebuild of this step (a rule comes with a start, whose
+            // first pass judges every other country again: one held before stays held, by the same id, only if it still is)
             moved.forEach((n, cc) => acceptedNow.add(cc));
             const order = Array.from(moved.keys()).sort((a, b) => (moved.get(b) - moved.get(a)) || (a < b ? -1 : 1));
             // the holds that stay (the files lost most of that country's cameras): the page names them
@@ -940,9 +1148,13 @@ async function start(opts) {
         // per source: its records in the bases, those merged with another source's, the cameras it alone brings. A source
         // that only adds (POIbase) is no other source to the rest: their counts are the same with and without it
         const bySrc = {};
+        const unread = new Set();       // published countries whose base cannot be read (and is not made again: held): their packs stay
         for (const c of S.COUNTRIES) {
             const recs = await loadRecs(c.cc);
-            if (!recs) continue;
+            if (!recs) {
+                if (st.pub[c.cc] && st.pub[c.cc].n > 0) { unread.add(c.cc); log.warn('cams_state', { name: 'db', cc: c.cc, status: LOST }); }
+                continue;
+            }
             const x = { total: 0, types: {}, sources: {}, hidden: 0, fresh: freshness(c.cc), packed: 0 };
             const ids = new Set();
             recs.forEach((r) => {
@@ -995,13 +1207,15 @@ async function start(opts) {
             }
         }
         st.next_expiry = nextExp;
-        const sets = PUB.sets(eff, (cc) => !!rowsBy[cc] || !!srcBy[cc]);
-        let changed = false;
+        const sets = PUB.sets(eff, (cc) => !!rowsBy[cc] || !!srcBy[cc] || unread.has(cc));
+        let changed = packsMended;
         const built = new Date(nowMs).toISOString();
         const keep = {};
         const over = {};        // the sets built over the car's cap: not published, the old pack (if any) stays
         const dups = {};
         for (const set of Object.keys(sets).sort()) {
+            if (current.sets[set] && sets[set].some((cc) => unread.has(cc))) { keep[set] = current.sets[set]; continue; }
+            if (sets[set].every((cc) => unread.has(cc))) continue;
             const all = [];
             const srcIds = new Set();
             sets[set].forEach((cc) => {
@@ -1041,14 +1255,18 @@ async function start(opts) {
         st.big = eu && (eu.bytes > PUB.BIG_PACK || eu.count > PUB.BIG_ROWS) ? { bytes: eu.bytes, count: eu.count } : null;
         if (changed) {
             await writeView('current', S.OUT_MAX.current, current, F('packs', 'current.json'));
-            // the 5 newest files of each set stay; the others (and the sets that are gone) go
+            packsMended = false;
+            // the 5 newest files of each set stay, and the one in use always; the others (and the sets that are gone) go
             const files = await FS.listFiles(F('packs'));
             const bySet = {};
             files.forEach((f) => { const m = /^([a-z]+)-(\d+)\.json\.gz$/.exec(f); if (m) (bySet[m[1]] || (bySet[m[1]] = [])).push(Number(m[2])); });
             for (const set of Object.keys(bySet)) {
                 const list = bySet[set].sort((a, b) => b - a);
                 const drop = keep[set] ? list.slice(KEEP_PACKS) : list;
-                for (const x of drop) await FS.remove(F('packs', set + '-' + x + '.json.gz'));
+                for (const x of drop) {
+                    const file = set + '-' + x + '.json.gz';
+                    if (!keep[set] || keep[set].file !== file) await FS.remove(F('packs', file));
+                }
             }
         }
         // the views of the page (summary, the pending marks, the country cells)
@@ -1068,7 +1286,7 @@ async function start(opts) {
             x.last_ok = f && f.file_at ? f.file_at : 0;
             if (!fileUse(id, eff)) x.count = 0;
         });
-        await writeView('summary', S.OUT_MAX.summary, { v: 1, at: cfg.now(), countries, sources, merge: bySrc, dups, hidden, rs_toll: st.rs_toll || null });
+        await writeView('summary', S.OUT_MAX.summary, { v: 1, at: cfg.now(), countries, sources, merge: bySrc, dups, hidden, rs_toll: eff.sources.rs_toll ? st.rs_toll : null });
         const view = {};
         pending.forEach((p) => {
             const near = p.keyHit || p.near;
@@ -1105,7 +1323,7 @@ async function start(opts) {
             await FS.remove(F('held', a.source, a.cc + '.json.gz'));
             j.held = null;
             j.count = c.count;
-            j.last_ok = Math.max(j.last_ok || 0, h.at);
+            j.last_ok = Math.max(j.last_ok || 0, Math.min(h.at, cfg.now()));
             acceptedNow.add(a.cc);
             log.info('fetch', { source: a.source, cc: a.cc, status: 'accepted', count: c.count });
             n++;
@@ -1115,12 +1333,17 @@ async function start(opts) {
 
     async function passBody() {
         if (!st.on) {
-            if (cfg.now() - lastStatusWrite >= PULSE_MS && await ensureDirs()) await writeStatus();
+            if (cfg.now() - lastStatusWrite >= PULSE_MS && await ensureDirs()) {
+                // switched off, not forgotten: the pulse writes status.json whole, so what is in it is read first
+                if (!ready) { await loadState(); ready = true; }
+                await writeStatus();
+            }
             return;
         }
         const t0 = Date.now();
         if (!await ensureDirs()) return;
         if (!ready) { await loadState(); ready = true; }
+        mendClock();
         inp = await readIn();
         let sig = await inSignature();
         let dirty = sig !== inSig;

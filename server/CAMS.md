@@ -23,10 +23,12 @@ data/cams/
   in/paid/<source>/*    O  camera files the owner licensed (written by hand: scp), read by the builder only ("File sources")
   tmp-r/                R  the receiver's tmp
   out/status.json       C  pulse (at, every 5 min, during a job too), job (the one running: key, since, try), jobs per source x country (last_try, last_ok,
-                           count, fails, again, err, held, unfinished, tiles), country_held, warnings, seed (the night window's minute),
+                           count, fails, again, err, held, unfinished, tiles), country_held, warnings and rs_toll (Serbia's toll sections: the plazas missing,
+                           the sections per corridor), pub (per country: what the country guard compares with), seed (the night window's minute),
                            files (the file sources), big (europe near the car's cap), pack_over (the sets publish refused),
                            country_rule (the last change of the file sources' country rule: v, at, moved, dropped, guarded);
-                           big and pack_over are read back at a start, until the next publish (tail F5 of 18.12.2026)
+                           big and pack_over are read back at a start, until the next publish (tail F5 of 18.12.2026), and
+                           so is most of the rest: "What a restart keeps"
   out/summary.json      C  counts per country / type / source, freshness, the hidden cameras (for /cams)
   out/marks_view.json   C  per pending mark: the country and the nearest camera of the base
   out/cc_grid.json      C  0.05-degree cells -> the country whose cameras are there ('*' when two): the page's country guess near borders
@@ -164,8 +166,8 @@ reads them (the page shows what the builder reports).
   «Принять новое» included); a country whose rows are all gone gets 0. `last_ok` and «Последний приход» are the newest
   file's date (`scp -p` keeps it). Never fetched (no job), never in a country's freshness. Used while the source is on,
   its folder has files and the newest file is at most `maxDays` old (365 for both: yearly licences); off, removed or
-  expired: its caches stay on disk unused, nothing is held (the country guard does not fire: the list of sources
-  changed). After `warnDays` (30) /cams asks for a fresh file.
+  expired: its caches stay on disk unused, nothing is held (the country guard does not fire: a source
+  went away). After `warnDays` (30) /cams asks for a fresh file.
 - **The SCDB ASC layout** (`files/scdb.js`), in our words: one text file per kind, `SCDB_<Kind>[_<limit>].asc`, read
   as latin-1; one camera per line, `<lon>, <lat>, "[<id>]"`, longitude first; some ids end in `-` (`"[<id>-]"`), a flag
   whose meaning is unknown and is not the direction: kept raw in `ref`, used for nothing. No direction, no country, no
@@ -266,8 +268,8 @@ reads them (the page shows what the builder reports).
   A new rule (`RULE` in country.js) is taken once without the guards: the builder reads each file source's set again at
   its next pass (status.json `files.<id>.rule` differs), takes every country's rows without the shrink guard (the holds
   the old rule left are dropped: their «Принять новое» goes) and skips the country guard of the countries it moved in
-  that pass's rebuild; the country holds live in memory, and the first pass after a start judges the other countries
-  again. Only the very set the old rule took (`files.<id>.done`), unchanged while it was read (the folder listed again
+  that pass's rebuild; the first pass after a start judges the other countries again (one held before stays held, by the
+  same id, only if it still is). Only the very set the old rule took (`files.<id>.done`), unchanged while it was read (the folder listed again
   after the read, and each file read with the size the listing gave: a copy that lands in between), and only when it
   keeps at least 0.7 of the cameras the source's caches hold, each once (a rule moves rows between countries and drops
   few; the old rule's holds left a row in two caches): a new set (copied with the update, or during the read, or after
@@ -476,8 +478,12 @@ independent source, at most 1.0. A camera gone from every source is gone from th
   with 0 where it had any (two mirrors said so: "OpenStreetMap" above) -> the new answer is held (`out/held/`), the old one
   stays in use. An answer that does not parse is refused (not held). A day list
   (`lifetimeH`: South Tyrol) is never held: each answer is the whole day's list, often empty (review D-8).
-- A country after merging under 80 % of its last published count (>= 20), with the same sources on -> its base and packs
-  stay, a warning. Records that expire (a day list's checks) are not counted.
+- A country after merging under 80 % of its last published count (>= 20) -> its base and packs stay, a warning. Records
+  that expire (a day list's checks) are not counted. Not when a source of the published base went away (switched off, its
+  files gone or too old): its cameras go with it. A source that came lifts no hold (it only adds; up to 0.37.0's review one
+  SCDB camera in a country published the held drop by itself).
+- A source that is on and was in the published base, but its cache cannot be read (a damaged disk, a bad restore): the
+  country is held at any smaller count, also under 20, until the source's next answer.
 - /cams shows each held answer with «Принять новое»; the decision goes to `in/settings.json` `accept` and the builder
   takes it at its next pass. The builder never lets a held answer through by itself.
 
@@ -493,7 +499,8 @@ would have waited a week: review OPS-1 of 19.12.2026). The first pass after a st
 term or never fetched (unless tried within the hour); an OpenStreetMap job of a large country taken with 0 cameras counts
 as never fetched (Austria, 18.12.2026). When Serbia's window opens during a long pass, its job goes next. A change of
 `in/` rebuilds from the cache without the network, also between the tries (and pages) of a running job.
-«Обновить сейчас» (`refresh_n`) fetches tier 1 and 2 at once. `RECV_CAMS=off`: no request at all, status says so.
+«Обновить сейчас» (`refresh_n`) fetches tier 1 and 2 at once. `RECV_CAMS=off`: no request at all, status says so (and
+keeps the rest: "What a restart keeps").
 
 Crashes and stops (review S-1, O-2 of 17.12.2026): a job's try (`last_try`, `unfinished` + 1, `job`) is written to
 `status.json` before its first request, so a job that kills the process (memory, docker's SIGKILL, a reboot) counts
@@ -502,6 +509,52 @@ as tried. Cut short once: it runs again an hour after that try; cut short twice 
 pulse (`status.json` every 5 min) goes on during a job (between tries, and a 30-s timer while a request waits), with
 the job and its try: /cams shows «Сейчас: OSM, Россия, попытка 3» instead of «Сборщик камер не отвечает» (review O-3).
 `close()` (SIGTERM) cuts the request on the wire, so the builder stops well within docker's 15 s.
+
+### What a restart keeps (0.37.0)
+
+The builder writes its whole state to `status.json` and reads it back at its start (`main.js` `loadState`), strictly:
+known countries, sources and corridors, numbers, ids of their own form, no other field (a job too: a value of a wrong kind
+is one never written; read as it was, a time that is no time ended every pass). Nothing is fetched and no pack
+is made because of it: the first pass rebuilds every country from the caches, and the same content keeps its serial.
+
+| status.json | At a start | Goes or changes |
+| --- | --- | --- |
+| `jobs`, `seed`, `pub`, `applied`, `endpoint` | read back (always were; 0.37.0: a job of a country or a source the tables no longer have is dropped, its «Принять новое» with it) | by the next fetch, build or button |
+| `country_held` | read back since 0.37.0. 0.36.0 made the hold again at the first pass under a new id, so an «Принять новое» given while the builder was down was lost | the first pass judges every country again: still short by the same count, the same id; another count, a new id; else (a good build, its source switched off, no base) it goes |
+| `warnings`, `rs_toll` | read back since 0.37.0 (0.36.0: gone from /cams and null in `summary.json` until Serbia's next answer, up to a day) | replaced by the next run of the toll sections; while `rs_toll` or Serbia (mode) is switched off /cams leaves its warnings out; with `rs_toll` off `summary.json` says null |
+| `files` | read back; since 0.37.0 with `crowd` (why POIbase stands back) | by the first pass's listing |
+| `big`, `pack_over` | read back (tail F5 of 18.12.2026) | by the next publish |
+| `country_rule` | read back | /cams shows it for 3 days |
+| `v`, `on`, `why`, `started`, `at`, `version`, `errors_dir`, `job`, `pass_at`, `next_expiry`, `serial` | this process's own, not read back: `pass_at` 0 is what makes the first pass rebuild all; a `job` found there is only logged (`cams_cut`); `serial` comes from `packs/current.json` (status.json's only when it is higher: "A lost or damaged file") | |
+
+`summary.json`, `marks_view.json` and `cc_grid.json` are written anew by that first pass, from the bases on disk and the
+state above. With `RECV_CAMS=off` the state is read back too and written with `on: false`: 0.36.0 wrote an empty one over
+it, and every country was fetched again once the cameras were back on. A status.json of 0.36.0 or older works as it is;
+what it has already lost comes with the next pass or Serbia's next answer. In memory only, on purpose: a set of camera
+files that killed the builder is tried once more after a restart ("File sources").
+
+### A lost or damaged file
+
+Every file of `out/` is written atomically, so this needs a bad restore, a wrong owner or a damaged disk. It may cost
+requests, never cameras: no smaller pack by itself, no lower serial, no pack that is named and not there. The log says
+`cams_state` with `status: lost` and what (`name`: status, files, current, pack, db).
+
+| Lost, cut or not readable | What happens |
+| --- | --- |
+| `status.json` (or the empty one 0.36.0 left with `RECV_CAMS=off`) | what the country guard compares with is taken from the bases on disk, so a country held is held again (under a new id). SCDB and POIbase stay in use from their caches when their cameras are in the bases (`files.<id>.done` is `lost`) until their folder has settled; then it decides as ever: the set is read, one that fails leaves the last cameras in use, no files takes them out of the packs. Every country is fetched again, each answer against its cache |
+| `packs/current.json` | made again from the newest whole pack of each set, with its number and ETag: nothing is published. The serial goes on from the highest of current.json's, status.json's and the files' numbers |
+| a pack that current.json names (gone, or of another size) | built again under a new number. The pack in use is never deleted, whatever numbers lie beside it |
+| a cache (`src/`) | the country is held ("The shrink guard") until the source's next answer |
+| a base (`db/`) | built again from the caches; while its country is held, every pack with that country stays as it is |
+
+Not covered: `status.json` and the base of a country held at that moment both lost (nothing says what was published: the
+new count goes out), and the owner's files in `in/` (without `settings.json` the defaults count).
+
+Times ahead of the clock by more than an hour (written while the server's clock ran ahead) count as now, at the start of
+every pass: the next fetch comes a term later, not a year. A clock before 2026 mends nothing: it is the wrong one itself.
+One that is only some days behind cannot be told from a right one: every source is asked once more when it is right again; the
+packs stay as they are.
+/cams shows no age for a time still to come.
 
 Memory (review O-1): the bases stay on disk (`out/db`); a rebuild reads one country's base at a time and keeps only
 its pack rows, the views and a hash per country. On a synthetic Europe of 56 900 cameras (Russia 9 600) under
@@ -520,7 +573,8 @@ when the builder gave up at 20 s with `connect_timeout`; Overpass 330 s, others 
 
 Logs (one JSON line each, `server/lib/log.js`): builder `cams_start`, `fetch` (source, cc, status, ms, bytes, count,
 endpoint host, code; status `retry`, `ok`, `held`, `error`, `cut`, `split` with the count of tiles, `again` with the count of tiles asked once more), `held` (source, cc, count, prev), `publish` (set,
-serial, count, bytes), `pass`, `cams_cut` (at a start: the job the last run died in), `cams_write` (name, code
+serial, count, bytes), `pass`, `cams_cut` (at a start: the job the last run died in), `cams_state` (at a start or a
+publish: a file that was lost: name, status `lost`, source, set or cc), `cams_write` (name, code
 `too_big`, bytes), `cams_dir` (EACCES: «на сервере: sudo chown -R 1000:1000 data», retried every minute); receiver `cams_pack` (car, set, status),
 `cams_marks` (car, n, result), `cams_action` (name, result); `files` (a file source's run: source, status, n, bytes,
 rows, ms), `country_rule` (a new country rule taken: source, version, n, removed, reason) and `pack_check` (set, n left,
@@ -575,9 +629,9 @@ no maxOutputLength). Mode `zone` (France, Monaco): no exact place; each camera -
 110+), 300 m (limit 50 or less), else 2000 m, the camera at a share 0.25..0.75 from a hash of its id; without a
 direction a circle of radius L/2 whose centre lies 0.25 L .. 0.45 L from the camera at a hashed azimuth (the camera
 inside, never at or near the centre: review D-4); overlapping stretches of one road and direction merge (at most 2L). `mobile: false` (Norway) -> no mobile_zone; hidden -> never; expired mobile zones -> gone (the packs
-are rebuilt when the next one expires). Serial: monotonic over the store (continued from current.json); a pack is
+are rebuilt when the next one expires). Serial: monotonic over the store (continued from current.json; without it: "A lost or damaged file"); a pack is
 rewritten only when its content (all but serial and built) changed, else the same ETag
-(`"<serial>-<sha256(gz)[0..8]>"`) and the car gets 304. The newest 5 files per set are kept.
+(`"<serial>-<sha256(gz)[0..8]>"`) and the car gets 304. The newest 5 files per set are kept, and the one in use.
 
 Sizes: synthetic rs 500 -> 7.7 KB, balkans 6 000 -> 84 KB, europe 60 000 -> 0.8 MiB (limits 8 KB, 96 KB, 1.5 MiB;
 any set at most 2 MiB); the fixtures' europe (179 rows) 5 KB.

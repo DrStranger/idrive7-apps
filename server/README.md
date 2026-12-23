@@ -379,6 +379,39 @@ Telegram не было, скажет сообщение следующей. По
 `/status` показывают последнее, что сказал датчик. Если сразу после заправки проехать две-три минуты и заглушить, датчик может
 не успеть подняться: литров в сообщении будет меньше, в отчёте на сайте они поправятся после следующей поездки.
 
+**Цена километра** (с 0.37.0). Ответьте на сообщение о заправке ценой: суммой (`4950`) или за литр (`198/л`). Сервер посчитает,
+во сколько обошёлся прошлый бак и километр:
+
+```
+Записал: 4 950 дин за ≈25 л, ≈198 дин/л
+Прошлый бак: 240 км, ≈38 л, ≈7 520 дин
+Километр: ≈31 дин
+```
+
+Просто написать число в чат тоже можно: оно относится к последней заправке. Ошиблись — ответьте ещё раз, верной считается
+последняя цена. Валюта без слова — динары (`RECV_CURRENCY`), а если число на них не похоже, та, что была в прошлом ответе; за границей
+допишите: `45 евро`. Число, которое не похоже на цену этих литров, сервер не запишет и скажет об этом. Пока цен меньше трёх, сообщение о
+заправке само напоминает, что можно ответить. На «Состоянии» у бака, после которого вы назвали цену, стоит «≈7 520 дин · ≈31 дин/км».
+Все суммы примерные: датчик показывает целые литры. Цены хранятся только на вашем сервере, в журналах их нет.
+
+**Итоги недели и месяца** (с 0.37.0) приходят в Telegram в понедельник и 1-го числа, с девяти утра до девяти вечера:
+
+```
+📊 Неделя 07.12 – 13.12
+212 км · 18 поездок · 5 ч 34 мин за рулём
+≈34 л (≈16 л/100 км), ≈6 700 дин
+Стоял с заведённым мотором 2 ч 20 мин (30 %), это примерно 2–3 л
+Неделей раньше: 180 км, ≈15 л/100 км
+```
+
+Машина присылает поездки, когда есть связь, поэтому итог ждёт: до первой поездки после конца недели, а если её нет — ещё двое суток.
+Литры на стоянке — оценка (0,8–1,2 л в час), а не замер. Деньги появляются, когда известна цена хотя бы одной заправки. Чего сервер не
+знает, того в сообщении нет. Оставить только неделю, только месяц или выключить: `RECV_TG_SUMMARY` в `.env`.
+
+**«Сменил колёса»** (с 0.37.0) — кнопка на «Состоянии», справа от «Шины». Поставили другой комплект — нажмите, и сервер не будет сравнивать новые
+колёса с привычным давлением старых: обычное давление посчитает заново за три поездки. Забыли нажать вовремя — выберите поездку, перед которой
+меняли. Нажали зря — «Отменить» рядом, семь дней. На графике смена отмечена чертой.
+
 - Отчёт — на странице поездки (блок «Отчёт») и на странице «Рекорды»: лучшие разгоны с условиями (передача, снаружи,
   масло, режим), десятка лучших, наибольшая скорость и перегрузки, шины за последние поездки.
 - Отчёт появляется, когда пришёл последний сегмент поездки. Если он не пришёл (машина потеряла связь или сегменты),
@@ -411,13 +444,13 @@ Telegram не было, скажет сообщение следующей. По
 6. Бот ответит «Готово…», страница «Telegram» покажет «Отчёты приходят в чат ••••1234». Кнопка **«Проверить»**
    пришлёт пробное сообщение.
 
-Команды бота: `/status` — пробег, запас хода, бак и шины на момент выключения; `/last` — последняя поездка. Бот
-отвечает только привязанному чату. Отвязать — кнопка «Отвязать» на странице «Telegram». Выключить Telegram совсем —
+Команды бота: `/status` — пробег, запас хода, бак и шины на момент выключения; `/last` — последняя поездка. Цена заправки — просто
+числом, командой не нужно. Бот отвечает только привязанному чату. Отвязать — кнопка «Отвязать» на странице «Telegram». Выключить Telegram совсем —
 очистите `RECV_TG_TOKEN` в `.env` и `docker compose up -d`.
 
 Сообщение приходит, если поездка не короче 0,5 км или минуты в движении и кончилась не раньше чем сутки назад. Если
 машина была без связи больше часа, сообщение придёт без звука. Каждая поездка — одно сообщение. О заправке — отдельное, всегда
-со звуком, даже если поездка пришла через несколько дней.
+со звуком, даже если поездка пришла через несколько дней. Итоги недели и месяца — тоже отдельно и со звуком.
 
 Если что-то не так:
 - «Telegram не принял токен» — токен вписан неверно: поправьте `RECV_TG_TOKEN`, затем `docker compose up -d`.
@@ -442,11 +475,13 @@ Telegram не было, скажет сообщение следующей. По
 | `RECV_CAMS` | `on` | `off`: the camera builder sleeps and makes no request at all, «Камеры» says so, the car gets 404 `none_yet`. Read by the receiver and the `cams` container |
 | `RECV_CAMS_OVERPASS` | (the built-in list) | your own Overpass mirrors, https only, comma-separated; usually not needed. Read by the `cams` container |
 | `RECV_REPORT_WAIT_H` | `6` | hours to wait for a trip's last segment before its report is made from what came (1-72) |
+| `RECV_CURRENCY` | (empty) | the currency of a refuel's price answered in Telegram without naming one: RSD, EUR, BAM, HUF, RON, BGN, MKD, ALL, CHF, PLN, CZK, GBP, USD, TRY, RUB or UAH. Empty: RSD with `RECV_TZ=Europe/Belgrade`, else EUR. A number that makes no sense in it is tried in the currency of your last answer |
 | `RECV_TILES` | `on` | the map under the tracks: OpenStreetMap's tiles through the receiver and its cache (the browser never asks a tile server); `off`: no map, the track alone |
 | `RECV_TILES_CONTACT` | (the site's address) | an e-mail or https address in the tile requests' User-Agent, so the provider can reach you (its policy asks for one) |
 | `RECV_TILES_MAX_MB` | `200` | the tiles' cache on disk (`data/tiles`), MB (10-10000); past it the least recently used go |
 | `RECV_TILES_URL` | `https://tile.openstreetmap.org/{z}/{x}/{y}.png` | another raster tile provider (https, with `{z}`, `{x}`, `{y}`); mind its terms and attribution |
 | `RECV_TG_TOKEN` | (empty) | the Telegram bot's token from @BotFather; empty: Telegram off. Read by the `tg` container only |
+| `RECV_TG_SUMMARY` | `week,month` | the summaries in Telegram: `week` (on Monday, the last week), `month` (on the 1st, the last month), both, or `off` |
 | `RECV_TOKENS` | (none) | tests only: static keys `car:token,...` for curl; the car always pairs |
 | `RECV_MAX_BODY` | `1048576` | the largest upload |
 | `RECV_TRUST_PROXY` | `1` in compose | take the client address from the proxy's X-Forwarded-For (rightmost entry) |
