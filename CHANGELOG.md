@@ -4,6 +4,24 @@ Newest first. Dates are when the build was pushed.
 
 ## Dec 23 2026
 
+- **Receiver 0.38.0: receipts and work orders by a photo.** Server side only (`server/`, `tools/`). Off until you set a Claude API key of your
+  own (`RECV_CLAUDE_KEY`, README «Чеки по фото: ключ Claude по шагам»); then photograph the paper and send it to the bot. The reading is billed to your
+  Console organization: by the price list a few US cents a paper with the default model (worked out, not measured).
+  - **What it reads** (`server/tg/papers.js`, `claude.js`, `exif.js`): photos, albums up to 10 pages and PDFs of fuel receipts, work orders, parts, insurance, tolls, fines. Kind, date, seller,
+    sums, litres, mileage, works, the next service; what cannot be read is said, not guessed. Claude Opus 5.6, or Sonnet 5.6 or Haiku 5.5 (`RECV_CLAUDE_MODEL`).
+  - **A fuel receipt** finds its refuel by the time and the litres and gives it its real price, also when the trip arrives days later (it
+    waits until the trips before it are counted); the refuel's message then has the litres and the money of the receipt and asks nothing.
+  - **«Обслуживание»** on «Состояние»: when and at what mileage the oil and the rest were last done, how many kilometres ago; when the paper names the
+    next service, what is left to it in kilometres and days, with a warning once it is overdue by either. **«Документы»** (`/papers`): every paper with its photos, the sums per year and kind.
+  - **Corrections**: reply to the bot's answer with words («пробег 42310»), or «удали».
+  - **Nothing lost, nothing twice, nothing billed without a bound**: a photo is written down before Telegram is told it was taken, a request is counted before
+    it is sent, at most 3 billed requests a photo or a correction, `RECV_CLAUDE_USD` a month (10 by default). No money, a wrong key, Claude or
+    Telegram away: the photos wait up to 14 days (35 for the next month's limit) and are read by themselves. A damaged list of photos is kept aside, and the bot says so.
+  - **Privacy**: only the photo, your words with it, the date and the currency go to Anthropic's API, nothing of the trips; how long it is kept there: `server/PAPERS.md`. The place of the
+    shot is taken out of a JPEG, PNG or WebP that you send as a file; a PDF goes as it is. Only the `tg`
+    container has the key and talks to Anthropic. No sums, sellers or words in the logs. The `tg` container has 192 MB now (128 before).
+  - Not tried yet with a real key and real papers. New: `server/PAPERS.md`, `tools/papers_check.js`, `tools/papers_bridge_check.js`, `tools/papers_e2e_check.js`.
+  - Checks, 0 failed: `papers_bridge_check` 260, `papers_check` 185, `papers_e2e_check` 156, `report_check` 587, `ui_check` 212, `cams_check` 537 (1 skipped).
 - **Receiver 0.37.0: the week and the month in Telegram, the price of a kilometre, «Сменил колёса».** Server side only
   (`server/`, `tools/`). Nothing to set up; the old trips are counted again by themselves (the engine's and the idling time
   are new in their reports), without messages.

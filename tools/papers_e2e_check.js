@@ -1,0 +1,591 @@
+'use strict';
+/**
+ * papers_e2e_check.js - the owner's papers from his photo to the site and back (server/PAPERS.md): the real receiver and the real Telegram
+ * bridge on one data folder, a fake Telegram and a fake Claude API, all on 127.0.0.1. Claude's answer is made from the picture that came
+ * with the request, so a photo that got lost or mixed up on its way shows. The halves alone, with every odd case: papers_bridge_check.js,
+ * papers_check.js. Offline: a network fuse fails the run on any other host. No real key; every shop and number is made up.
+ *
+ *   node tools/papers_e2e_check.js [--verbose] [--only=1,2,3]
+ *
+ * One line per failed check (every one with --verbose), exit 1 on any failure or after the 170 s watchdog.
+ *   1. The first start without a key, the binding by the code of the page; then the key: a work order of two photos: job -> read -> record
+ *      -> the bot's answer -> the page and its photos behind the login -> «Состояние»; the owner's replies correct it; «удали» takes it
+ *      from everywhere, the bridge's files too; a work order whose date cannot be read.
+ *   2. A receipt from the pump: its trip comes in three pieces, both processes start anew in between: the refuel's own message has the
+ *      price. A receipt as a reply to a refuel's message; «Удалить» on the site; a PDF; a key that is refused.
+ *   3. The answers of every page's address against server/web/src/lib/types.ts, each field: none missing, none unknown, the right type; and
+ *      each field of the papers' types was there with a value and, where it may be, as null.
+ *   4. Both processes killed (SIGKILL) again and again while photos come: each photo is one record with its own picture, at most three
+ *      billed requests, an answer in the chat.
+ *   5. The logs of both: no word, shop, sum, chat, key or token.
+ */
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const http = require('http');
+const https = require('https');
+const dns = require('dns');
+const zlib = require('zlib');
+const util = require('util');
+const crypto = require('crypto');
+const childProcess = require('child_process');
+
+/* ---------------- the network fuse: nothing but 127.0.0.1 ---------------- */
+
+const LOCAL = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']), NET_BAD = [];
+function hostOf(a) {
+    try { return typeof a === 'string' ? new URL(a).hostname : (a && (a.hostname || a.host)) || 'localhost'; } catch (e) { return '?'; }
+}
+[[http, 'request'], [http, 'get'], [https, 'request'], [https, 'get']].forEach(([mod, name]) => {
+    const orig = mod[name];
+    mod[name] = function (a) {
+        const h = String(hostOf(a)).replace(/:\d+$/, '');
+        if (!LOCAL.has(h)) { NET_BAD.push(name + ' ' + h); throw Object.assign(new Error('network fuse'), { code: 'EFUSE' }); }
+        return orig.apply(this, arguments);
+    };
+});
+const lookup = dns.lookup;
+dns.lookup = function (h) {
+    if (LOCAL.has(String(h))) return lookup.apply(this, arguments);
+    NET_BAD.push('dns ' + h);
+    throw Object.assign(new Error('network fuse'), { code: 'EFUSE' });
+};
+
+const ROOT = path.resolve(__dirname, '..');
+const F = require(path.join(ROOT, 'shared', 'rec_format.js'));
+const R = require(path.join(ROOT, 'server', 'receiver.js'));
+const TG = require(path.join(ROOT, 'server', 'tg', 'main.js'));
+const Told = require(path.join(ROOT, 'server', 'tg', 'papers.js')).TEXTS;
+const RC = require(path.join(__dirname, 'receiver_check.js'));
+const VERBOSE = process.argv.indexOf('--verbose') >= 0;
+const ONLY = (() => { const a = process.argv.find((x) => x.indexOf('--only=') === 0); return a ? new Set(a.slice(7).split(',').map(Number)) : null; })();
+
+let failed = 0, passed = 0;
+function ok(cond, name, detail) {
+    if (cond) { passed++; if (VERBOSE) console.log('ok   ' + name); } else { failed++; console.log('FAIL ' + name + (detail !== undefined ? ' -- ' + String(typeof detail === 'string' ? detail : JSON.stringify(detail)).slice(0, 1200) : '')); }
+}
+function is(got, want, name) { ok(util.isDeepStrictEqual(got, want), name, 'got ' + JSON.stringify(got) + ' want ' + JSON.stringify(want)); }
+process.on('uncaughtException', (e) => { console.log('FAIL uncaught exception: ' + (e && e.stack || e)); process.exit(1); });
+process.on('unhandledRejection', (e) => { console.log('FAIL unhandled rejection: ' + (e && e.stack || e)); process.exit(1); });
+
+const TMP = [], sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function tmpDir() { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'papers-e2e-')); TMP.push(d); return d; }
+const readJ = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { return null; } };
+const list = (d) => { try { return fs.readdirSync(d).sort(); } catch (e) { return []; } };
+/** What cond gives once it is true; after ms: a failed check, and the last it gave. */
+async function until(cond, what, ms) {
+    for (const t0 = Date.now(); Date.now() - t0 < (ms || 8000);) { const v = await cond(); if (v) return v; await sleep(10); }
+    const v = await cond();
+    if (!v) ok(false, 'waited in vain: ' + what);
+    return v;
+}
+
+const MIN = 60000, HOUR = 60 * MIN, DAY = 24 * HOUR;
+const T0 = Date.UTC(2026, 11, 16, 17, 30, 0);          // Wed 16.12.2026 18:30 in Belgrade
+let NOW = T0;
+const CAR = 'car-e2e001', TOK = 'r'.repeat(40), CHAT = 555000123, DOMAIN = 'rec.example.test';
+const TOKEN = '123456:TEST-tokenCanary-0123456789abcdef', KEY = 'test-keyCanary-0123456789abcdef-NOT-A-KEY';
+const LINK = 'https://' + DOMAIN + '/papers', TAIL = '\n\nНе так? Ответьте на это сообщение, что исправить, или «удали»\n' + LINK;
+const LOGS = [], SAID = [];
+
+/* ---------------- the pictures and what Claude reads in them ---------------- */
+
+/** A JPEG by its headers, 1200 x 900, with its name inside: the fake Claude reads that. */
+const jpg = (name) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, 900 >> 8, 900 & 255, 1200 >> 8, 1200 & 255, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]), Buffer.from('<' + name + '>'), crypto.randomBytes(5000)]);
+const pdf = (name) => Buffer.concat([Buffer.from('%PDF-1.7\n<' + name + '>'), crypto.randomBytes(3000)]);
+const page = (o) => Object.assign({ title: '', pages: [1], date: '', time: '', seller: '', currency: 'RSD', total: null, odometer_km: null, fuel: null, items: [], services: [], next_service: null, unclear: '' }, o);
+const item = (name, type, qty, sum, orig) => ({ name, orig: orig || '', type, qty, sum });
+const fuelPaper = (litres, per, o) => page(Object.assign({ kind: 'fuel', title: 'Чек с заправки', seller: 'SellerCanary Petrol', total: Math.round(litres * per * 100) / 100, fuel: { litres, per_litre: per, sum: Math.round(litres * per * 100) / 100, type: 'Evro 95' } }, o));
+/** By the name in the first picture. fix: what a correction makes of it. */
+const READS = {
+    work: () => [page({
+        kind: 'service', title: 'Заказ-наряд', pages: [1, 2], date: '2026-11-12', seller: 'SellerCanary Servis', total: 41300, services: ['oil', 'oil_filter'],
+        items: [item('замена масла и фильтра', 'work', 1, 9000, 'Zamena ulja i filtera'), item('масло 5W-30', 'fluid', 5.25, 9450), item('проверка подвески', 'work', null, null)],
+        next_service: { km: 16000, date: '2027-11-12' }, unclear: 'номер детали во второй строке'
+    })],
+    pump: () => [fuelPaper(26.4, 198.5, { date: '2026-12-16', time: '17:20' })],
+    late: () => [fuelPaper(27.6, 200)],                                                  // no date on it
+    bare: () => [page({ kind: 'other' }), page({ kind: 'service', date: '2026-12-16', services: ['oil'] })],
+    blur: () => [page({ kind: 'service', services: ['oil', 'wipers'] })],                 // no date, no mileage, no term
+    fluid: () => [page({ kind: 'service', date: '2026-12-15', services: ['brake_fluid'], next_service: { km: 16000, date: '2026-12-20' } })],
+    policy: () => [page({ kind: 'insurance', title: 'Полис', date: '2026-12-15', time: '09:30', currency: 'EUR', total: 120.5 })]
+};
+
+const listen = (handler) => {
+    const s = { server: http.createServer((req, res) => { const parts = []; req.on('data', (d) => parts.push(d)); req.on('error', () => {}); req.on('end', () => handler(req, res, Buffer.concat(parts))); }) };
+    s.start = () => new Promise((r) => s.server.listen(0, '127.0.0.1', () => { s.base = 'http://127.0.0.1:' + s.server.address().port; r(s); }));
+    s.stop = () => new Promise((r) => { s.server.close(() => r()); s.server.closeAllConnections(); });
+    return s;
+};
+
+/** The Messages API: refuses what the real one would, reads the picture. mode: null, 'hold' (no answer), 'key' (401); delay: ms. */
+function fakeClaude() {
+    const s = Object.assign(listen((req, res, raw) => {
+        const send = (st, j) => { res.writeHead(st, { 'content-type': 'application/json', 'request-id': 'req_e2e' + s.reqs.length }); res.end(JSON.stringify(j)); };
+        const no = (st, type) => send(st, { type: 'error', error: { type, message: 'DetailCanary' } });
+        const count = req.url === '/v1/messages/count_tokens', h = req.headers;
+        let b = null;
+        try { b = JSON.parse(raw.toString('utf8')); } catch (e) { return no(400, 'invalid_request_error'); }
+        const blocks = b.messages[0].content, files = blocks.filter((x) => x.type === 'image' || x.type === 'document').map((x) => Buffer.from(x.source.data, 'base64'));
+        const words = blocks[blocks.length - 1].text || '', names = files.map((f) => (/<([a-z]+-?\d*)>/.exec(f.toString('latin1')) || [])[1]);
+        const part = (tag) => (new RegExp('<' + tag + '>\\n([\\s\\S]*?)\\n</' + tag + '>').exec(words) || [])[1] || null;
+        const q = { count, names, files, note: part('owner_note'), fix: part('owner_correction'), former: JSON.parse(part('former_result') || 'null'), model: b.model };
+        s.reqs.push(q);
+        if (h['x-api-key'] !== KEY || !h['anthropic-version'] || s.mode === 'key') return no(401, 'authentication_error');
+        if (Number(h['content-length']) !== raw.length || (!count && (!b.max_tokens || !b.output_config || b.temperature !== undefined)) || names.some((x) => !x)) return no(400, 'invalid_request_error');
+        if (count) return send(200, { input_tokens: 2000 });
+        if (s.mode === 'hold') return undefined;
+        const [name, i] = names[0].split('-');
+        let papers = name === 'shot' ? [page({ kind: 'other', title: 'Снимок ' + i, total: 1000 + Number(i) })] : READS[name]();
+        // a correction: the former result with the numbers of his words
+        if (q.fix) papers = q.former.papers.map((p) => Object.assign({}, p, /^пробег/.test(q.fix) ? { odometer_km: Number(/\d+/.exec(q.fix)[0]) } : { total: Number(/\d+/.exec(q.fix)[0]), unclear: '' }));
+        return setTimeout(() => send(200, {
+            id: 'msg_e2e', type: 'message', role: 'assistant', model: b.model, content: [{ type: 'text', text: JSON.stringify({ papers }) }], stop_reason: 'end_turn', usage: { input_tokens: 5000, output_tokens: 1000 }
+        }, s.answers++), s.delay);
+    }), { reqs: [], answers: 0, mode: null, delay: 0 });
+    s.reads = () => s.reqs.filter((q) => !q.count);
+    return s;
+}
+
+/** Telegram with one private chat: one row of numbers for his messages and the bot's. */
+function fakeTelegram() {
+    const s = Object.assign(listen((req, res, raw) => {
+        const send = (st, j) => { res.writeHead(st, { 'content-type': 'application/json' }); res.end(JSON.stringify(j)); };
+        const f = /^\/file\/bot([^/]+)\/(.+)$/.exec(req.url), m = /^\/bot([^/]+)\/([A-Za-z]+)$/.exec(req.url);
+        if (f && f[1] === TOKEN && req.method === 'GET') { const x = s.files.find((y) => y.path === f[2]); if (!x) return send(404, { ok: false }); res.writeHead(200); return res.end(x.data); }
+        if (!m || m[1] !== TOKEN) return send(404, { ok: false, error_code: 404 });
+        const body = JSON.parse(raw.toString('utf8') || '{}'), good = (result) => send(200, { ok: true, result });
+        if (m[2] === 'getMe') return good({ id: 42, is_bot: true, username: 'catrec_test_bot' });
+        if (m[2] === 'getUpdates') { const l = s.updates.filter((u) => u.update_id >= (body.offset || 0)); return l.length ? good(l) : setTimeout(() => good([]), 10); }
+        if (m[2] === 'getFile') { const x = s.files[Number(body.file_id.split('-')[1])]; return good({ file_id: body.file_id, file_path: x.path }); }
+        if (m[2] !== 'sendMessage') return good(true);
+        const x = { message_id: ++s.mid, date: Math.floor(NOW / 1000), chat: { id: body.chat_id, type: 'private' }, text: body.text };
+        s.said.push(x);
+        SAID.push(x.text);
+        return good(x);
+    }), { updates: [], files: [], said: [], mid: 100 });
+    s.write = (m) => {
+        const x = Object.assign({ message_id: ++s.mid, date: Math.floor(NOW / 1000), chat: { id: CHAT, type: 'private' } }, m);
+        s.updates.push({ update_id: 7000 + s.updates.length, message: x });
+        return x;
+    };
+    s.file = (data, name) => { s.files.push({ path: name + '_' + s.files.length, data }); return 'file-' + (s.files.length - 1); };
+    s.photo = (data, more) => s.write(Object.assign({ photo: [{ file_id: s.file(jpg('thumb'), 'photos/small'), width: 90, height: 67, file_size: 900 }, { file_id: s.file(data, 'photos/file'), width: 1200, height: 900, file_size: data.length }] }, more || {}));
+    s.doc = (data, more) => s.write(Object.assign({ document: { file_id: s.file(data, 'documents/file'), file_name: 'FileCanary.pdf', mime_type: 'application/pdf', file_size: data.length } }, more || {}));
+    s.reply = (text, to) => s.write({ text, reply_to_message: to });
+    return s;
+}
+
+/* ---------------- both processes on one data folder ---------------- */
+
+const shorter = (ms) => sleep(Math.min(100, Math.max(1, ms / 200)));         // the bridge's waits
+const recvEnv = (dir) => RC.envFor(dir, { RECV_TOKENS: CAR + ':' + TOK, RECV_DOMAIN: DOMAIN, RECV_TZ: 'Europe/Belgrade', RECV_CURRENCY: 'RSD', RECV_TG_SUMMARY: 'off' });
+const bridgeEnv = (dir) => ({ TG_DATA: path.join(dir, 'tg'), RECV_TG_TOKEN: TOKEN, RECV_CLAUDE_KEY: KEY, RECV_CURRENCY: 'RSD' });
+const bridgeOver = (tg, cl) => ({ sleep: shorter, api: tg, claude: cl, pollTimeoutS: 1, queueEveryMs: 1000 });
+
+async function world() {
+    const w = { dir: tmpDir(), tg: await fakeTelegram().start(), cl: await fakeClaude().start(), srv: null, b: null, hook: null };
+    const file = w.file = (...a) => path.join(w.dir, ...a);
+    w.recvUp = async () => {
+        w.srv = await R.start({
+            env: recvEnv(w.dir), sink: (l) => LOGS.push(l),
+            over: { now: () => NOW, scrypt: RC.SCRYPT_FAST, reportBatch: 20, reportFirstMs: 100 * HOUR, reportPriceMs: 30, reportHook: (h) => { w.hook = h; } }        // the 3 s look on its own, the sweep by hand
+        });
+    };
+    w.bridgeUp = async (env) => {
+        w.b = TG.start({ env: Object.assign(bridgeEnv(w.dir), env || {}), sink: (l) => LOGS.push(l), over: Object.assign({ now: () => NOW }, bridgeOver(w.tg.base, w.cl.base)) });
+        await until(() => w.b.state.ready && !w.b.state.needMe, 'the bridge is up');
+    };
+    w.again = async (env) => { await Promise.all([w.b.close(), w.srv.close()]); await w.recvUp(); await w.bridgeUp(env); };
+    w.end = async () => { await w.b.close(); await w.srv.close(); await w.tg.stop(); await w.cl.stop(); };
+    w.sweep = async () => { NOW += MIN; await w.hook.sweep(); };
+    w.get = (p) => RC.get(w.srv, p);
+    w.papers = async (m) => (await w.get('/ui/api/papers' + (m ? '?m=' + m : ''))).json;
+    w.one = async (n) => (await w.papers()).papers.find((p) => p.id === n + '-1');
+    w.jobs = () => (readJ(file('tg', 'out', 'papers.json')) || { papers: [] }).papers;
+    w.index = () => readJ(file('papers', 'index.json')) || { papers: [], gone: [] };
+    w.prices = () => (readJ(file('reports', CAR, 'prices.json')) || { prices: [] }).prices;
+    /** The job of his message. */
+    w.jobOf = (m) => until(() => { const u = w.tg.updates.find((x) => x.message === m).update_id; return w.jobs().find((j) => j.u.indexOf(u) >= 0); }, 'the job of a message');
+    /** The bot's message with this id of the queue, as it is in the chat. */
+    w.answer = async (id) => {
+        const mid = await until(() => ((readJ(file('tg', 'out', 'sent.json')) || { sent: [] }).sent.find((x) => x.id === id && x.ok) || {}).mid, 'the message ' + id);
+        return w.tg.said.find((x) => x.message_id === mid) || { text: '' };
+    };
+    /** His message with a photo, or a reply, once the receiver has told the bridge that it is done: -> { n, text, msg: the bot's answer }. */
+    w.done = async (m) => {
+        const j = await w.jobOf(m), a = await w.answer('paper-' + j.n);
+        await until(() => (readJ(file('tg', 'in', 'papers.json')) || {}).seen >= j.n, 'the bridge is told of ' + j.n);
+        return { n: j.n, text: a.text, msg: a };
+    };
+    /** How many messages there were, but for those of a sign-in on the site: a restart of the receiver makes the test sign in again. */
+    w.said = () => w.tg.said.filter((x) => !/^Вход на сайт/.test(x.text)).length;
+    w.toldOf = (text) => until(() => w.tg.said.find((x) => x.text === text), 'the words «' + text.slice(0, 40) + '»');
+    await w.recvUp();
+    return w;
+}
+
+/** A trip of 5 minutes ending at `end`, in `parts` segments: the level and the odometer at its start and end. */
+function trip(name, end, fuel, odo, parts) {
+    const mono0 = 7200000, off = end - (mono0 + 300000), rows = [], held = {}, n = 750 / parts;
+    const vals = {
+        speed_kmh: (t) => (t < 5 ? t * 10 : 50), oil_temp_c: () => 95, coolant_temp_c: () => 90, range_km: () => 420,
+        fuel_l: (t) => (t < 150 ? fuel[0] : fuel[1]), odo_km: (t) => Math.round(odo[0] + (odo[1] - odo[0]) * Math.min(1, t / 290))
+    };
+    for (let i = 0; i < 750; i++) {
+        const flags = new Array(F.KEYS.length).fill(false);
+        Object.keys(vals).forEach((k) => { const c = F.cell(k, vals[k](i * 0.4)); if (held[k] !== c) { held[k] = c; flags[F.INDEX[k]] = true; } });
+        rows.push([mono0 + i * 400 + off, mono0 + i * 400, F.freshHex(flags, F.KEYS.length)].concat(F.KEYS.map((k) => held[k] || '')).join(','));
+    }
+    return Array.from({ length: parts }, (v, s) => {
+        const meta = {
+            v: 1, car: CAR, trip: name, seq: s, n: s + 1, final: s === parts - 1, why: s === parts - 1 ? 'end' : 'time', app: '0.30.0', node: 'v8.16.2', boot: '3f1c2b9a-0000-4000-8000-0000000000b1', clock: 'ok', off_ms: off,
+            tz_min: 60, mono0: mono0 + s * n * 400, mono1: mono0 + ((s + 1) * n - 1) * 400, rows: n, cols: F.KEYS.length + 3, upd: {}, lost: 0
+        };
+        const gz = zlib.gzipSync(Buffer.from(F.segmentText(meta, F.KEYS, rows.slice(s * n, (s + 1) * n))));
+        return { gz, sha: crypto.createHash('sha256').update(gz).digest('hex'), meta };
+    });
+}
+const drive = async (w, segs) => { for (const s of segs) { const r = await RC.upload(w.srv, TOK, s); if (r.status !== 201) throw new Error('upload ' + r.status + ' ' + r.text); } };
+const Z = '20261216-0800-ee0001', A = '20261216-0900-ee0002', B = '20261216-1000-ee0003';
+/** 28 l at 1000 km (told at 15:25), 240 km on them. */
+const first = async (w) => { await drive(w, trip(Z, T0 - 5 * HOUR, [30, 20], [900, 1000], 1)); await drive(w, trip(A, T0 - 3 * HOUR, [48, 10], [1000, 1240], 1)); await w.sweep(); };
+
+/* ---------------- 3. the types of the page ---------------- */
+
+/** The types of lib/types.ts: a reader of as much TypeScript as that file has. -> { Name: type }; a type: { is }, { name }, { or }, { and }, { list }, { tuple }, { record }, { props } */
+function readTypes(src) {
+    const tok = src.replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, ' ').match(/'[^']*'|[A-Za-z_$][\w$]*|\d+|[^\s\w]/g), out = {};
+    let i = 0;
+    const eat = (t) => { if (tok[i++] !== t) throw new Error('types.ts: ' + t + ' expected at ' + tok.slice(i - 4, i + 4).join(' ')); };
+    const many = (sep, one, key) => { if (tok[i] === sep) i++; const a = [one()]; while (tok[i] === sep) { i++; a.push(one()); } return a.length > 1 ? { [key]: a } : a[0]; };
+    const type = () => many('|', () => many('&', postfix, 'and'), 'or');
+    const postfix = () => { let t = one(); while (tok[i] === '[' && tok[i + 1] === ']') { i += 2; t = { list: t }; } return t; };
+    function one() {
+        const t = tok[i++];
+        if (t === '(') { const x = type(); eat(')'); return x; }
+        if (t === '[') { const a = []; while (tok[i] !== ']') { a.push(type()); if (tok[i] === ',') i++; } i++; return { tuple: a }; }
+        if (t === '{') {
+            const props = {};
+            while (tok[i] !== '}') { const k = tok[i++].replace(/'/g, ''), opt = tok[i] === '?'; if (opt) i++; eat(':'); props[k] = { opt, type: type() }; if (tok[i] === ';' || tok[i] === ',') i++; }
+            i++;
+            return { props };
+        }
+        if (t === 'Record') { eat('<'); const k = type(); eat(','); const v = type(); eat('>'); return { record: v, keys: k }; }
+        return /^['\d]/.test(t) ? { is: t[0] === "'" ? t.slice(1, -1) : Number(t) } : t === 'true' || t === 'false' || t === 'null' ? { is: JSON.parse(t) } : { name: t };
+    }
+    while (i < tok.length) { eat('export'); eat('type'); const name = tok[i++]; eat('='); out[name] = type(); eat(';'); }
+    return out;
+}
+const TYPES = readTypes(fs.readFileSync(path.join(ROOT, 'server', 'web', 'src', 'lib', 'types.ts'), 'utf8'));
+const SEEN = new Set();                 // 'Paper.time=null', 'Paper.time=some': what came by for each place of a type
+const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+
+/** The fields of an object type, also of an intersection. */
+function propsOf(t) {
+    if (t.props) return t.props;
+    if (t.name && own(TYPES, t.name)) return propsOf(TYPES[t.name]);
+    return t.and ? Object.assign.apply(null, [{}].concat(t.and.map(propsOf))) : null;
+}
+/** What of v is not as t says: ['Paper.time: number'], [] when all is. seen: the places met. */
+function misfits(v, t, at, seen) {
+    const bad = (what) => [at + ': ' + what + ' ' + String(JSON.stringify(v)).slice(0, 60)], walk = (pairs) => [].concat(...pairs.map(([x, y, z]) => misfits(x, y, z, seen)));
+    if (t.or) {
+        const all = t.or.filter((x) => (v === null) === (x.is === null) || t.or.length < 2).map((x) => { const s = new Set(); return { s, bad: misfits(v, x, at, s) }; }).sort((a, b) => a.bad.length - b.bad.length)[0];
+        all.s.forEach((x) => seen.add(x));
+        return all.bad;
+    }
+    seen.add(at + (v === null ? '=null' : '=some'));
+    if (own(t, 'is')) return v === t.is ? [] : bad('not ' + t.is);
+    if (t.name && own(TYPES, t.name)) return misfits(v, TYPES[t.name], t.name, seen);
+    if (t.name) return typeof v === t.name && (t.name !== 'number' || isFinite(v)) ? [] : bad('not a ' + t.name);
+    if (t.list) return Array.isArray(v) ? walk(v.map((x) => [x, t.list, at + '[]'])) : bad('no list');
+    if (t.tuple) return Array.isArray(v) && v.length === t.tuple.length ? walk(v.map((x, i) => [x, t.tuple[i], at + '[' + i + ']'])) : bad('not ' + t.tuple.length + ' long');
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return bad('no object');
+    if (t.record) return walk(Object.keys(v).map((k) => [v[k], t.record, at + '{}']));
+    const props = propsOf(t);
+    return walk(Object.keys(v).filter((k) => own(props, k)).map((k) => [v[k], props[k].type, at + '.' + k]))
+        .concat(Object.keys(v).filter((k) => !own(props, k)).map((k) => at + '.' + k + ': not in types.ts'), Object.keys(props).filter((k) => !props[k].opt && !own(v, k)).map((k) => at + '.' + k + ': missing'));
+}
+/** The places of a type that must have been met: with a value, and as null where it may be. */
+function places(t, at) {
+    const l = t.or || [t], some = l.filter((x) => x.is !== null);
+    return (l.length > some.length ? [at + '=null'] : []).concat([at + '=some'], ...some.map((x) => (x.list ? places(x.list, at + '[]') : x.props ? [].concat(...Object.keys(x.props).map((k) => places(x.props[k].type, at + '.' + k))) : [])));
+}
+/** Every address of the page, as it answers now. */
+async function checkTypes(w, when) {
+    const e = encodeURIComponent, tr = '/ui/api/trip?car=' + CAR + '&trip=' + e(A);
+    const all = [['AppInfo', '/ui/api/app'], ['Trips', '/ui/api/trips'], ['Cars', '/ui/api/cars'], ['CarHealth', '/ui/api/car'], ['Papers', '/ui/api/papers'], ['Papers', '/ui/api/papers?m=deleted'], ['Records', '/ui/api/records'], ['Tg', '/ui/api/tg'], ['Cams', '/ui/api/cams'], ['RbList', '/ui/api/racebox']]
+        .concat((await w.get('/ui/api/trips')).json.trips.length ? [['Trip', tr], ['TripMore', tr + '&more=1']] : []);
+    for (const [name, url] of all) {
+        const r = await w.get(url), bad = r.status === 200 ? misfits(r.json, { name }, name, SEEN) : ['HTTP ' + r.status];
+        ok(!bad.length, '3 ' + url + ' is a ' + name + ' of types.ts (' + when + ')', bad.slice(0, 8));
+    }
+}
+
+/* ======================= 1. a work order, its corrections, «удали» ======================= */
+
+async function checkWork(w) {
+    await w.bridgeUp({ RECV_CLAUDE_KEY: '' });
+    is((await RC.formPost(w.srv, '/tg/code', {})).headers.location, '/tg?m=code', '1 the button for the code');
+    w.tg.write({ text: '/start ' + (await w.get('/ui/api/tg')).json.code.code });
+    await w.toldOf(TG.TEXTS.bound);
+    w.tg.photo(jpg('work-1'));
+    await w.toldOf(Told.off);
+    is([await w.papers(), w.cl.reqs.length], [{ state: { on: false, why: 'не задан ключ Claude (RECV_CLAUDE_KEY)', month: null, seen: true }, totals: [], papers: [], message: null }, 0], '1 without a key: said in the chat and on the page, nothing is asked');
+    await checkTypes(w, 'no key');
+    await w.b.close();
+    await w.bridgeUp();
+    is((await w.papers()).state, { on: true, why: null, month: '0 $ из 10 $', seen: true }, '1 with a key: on');
+    await first(w);
+    await w.answer('fuel-' + CAR + '-' + A + '-1');
+
+    const p1 = jpg('work-1'), p2 = jpg('work-2'), m1 = w.tg.photo(p1, { media_group_id: 'g1', caption: 'NoteCanary, сделали масло' });
+    w.tg.photo(p2, { media_group_id: 'g1' });
+    const j = await w.jobOf(m1);
+    await until(() => w.jobs()[0].pages.length === 2, 'the second photo of the album');
+    NOW += 4000;
+    const a = await w.done(m1), n = a.n, q = w.cl.reads()[0], card = '🔧 Заказ-наряд · 12.11.2026 · SellerCanary Servis\n';
+    is([w.cl.reads().length, q.names, q.files.map((f, i) => f.equals([p1, p2][i])), q.note, q.fix, w.jobs().length, j.n], [1, ['work-1', 'work-2'], [true, true], 'NoteCanary, сделали масло', null, 1, n], '1 an album of two is one request with both photos and his words');
+    is(a.text, card + '· замена масла и фильтра — 9 000 дин\n· масло 5W-30 × 5,25 — 9 450 дин\n· проверка подвески\nИтого 41 300 дин\nСледующее ТО: 16 000 км или 12.11.2027\nНе разобрал: номер детали во второй строке' + TAIL, '1 the bot\'s answer in the chat');
+    const names = [n + '-1.jpg', n + '-2.jpg'], href = names.map((x) => ({ href: '/ui/papers/' + x, pdf: false }));
+    is(await w.one(n), {
+        id: n + '-1', car: CAR, kind: 'service', label: 'Сервис', title: 'Заказ-наряд', dateText: '12.11.2026', time: null, sentText: '16.12.2026 18:31', seller: 'SellerCanary Servis', total: '41 300 дин', odo: null, odoEst: false, fuel: null,
+        items: [{ name: 'замена масла и фильтра', orig: 'Zamena ulja i filtera', type: 'work', qty: null, sum: '9 000 дин' }, { name: 'масло 5W-30', orig: null, type: 'fluid', qty: '5,25', sum: '9 450 дин' }, { name: 'проверка подвески', orig: null, type: 'work', qty: null, sum: null }],
+        services: ['масло в двигателе', 'масляный фильтр'], next: '16 000 км или 12.11.2027', note: 'NoteCanary, сделали масло', warn: ['Не разобрал: номер детали во второй строке'], pages: href
+    }, '1 the page has it');
+    is([list(w.file('papers', 'files')), list(w.file('tg', 'out', 'papers')), readJ(w.file('tg', 'in', 'papers.json'))], [names, names, { v: 1, seen: n, gone: [] }], '1 the photos on both sides, the bridge is told');
+    const pic = await w.get(href[1].href), bare = await RC.send(w.srv, { path: href[1].href });
+    ok(pic.status === 200 && pic.buf.equals(p2) && pic.headers['content-type'] === 'image/jpeg', '1 the photo on the site is the photo he sent', pic.status);
+    ok(bare.status === 303 && /^\/login/.test(bare.headers.location) && bare.buf.length < 1000, '1 ... behind the login', [bare.status, bare.headers.location]);
+    const s0 = (await w.get('/ui/api/car')).json.service;
+    const term = { dateText: '12.11.2026', odo: null, ago: '34 дня назад', next: '16 000 км или 12.11.2027', left: '14 760 км', leftDays: 331 };
+    is(s0, { oil: Object.assign({ est: false }, term), last: [Object.assign({ label: 'масляный фильтр' }, term, { next: null, left: null, leftDays: null })] }, '1 «Состояние»: the oil and its term');
+    await checkTypes(w, 'a work order');
+
+    // a reply to the bot's answer, then one to his own photo
+    const c1 = await w.done(w.tg.reply('пробег 1180 FixCanary', a.msg)), q1 = w.cl.reads()[1];
+    is([q1.fix, q1.note, q1.names, q1.former.papers.length, q1.former.papers[0].seller, q1.former.papers[0].items.length], ['пробег 1180 FixCanary', 'NoteCanary, сделали масло', ['work-1', 'work-2'], 1, 'SellerCanary Servis', 3], '1 his correction goes with the photos and what was read before');
+    ok(c1.n > n && c1.text.indexOf(card + 'Пробег 1 180 км\n') === 0, '1 ... the bot answers with the paper anew', c1.text);
+    const c2 = await w.done(w.tg.reply('итого 40000', m1)), now = await w.one(n);
+    is([c2.n > c1.n, now.odo, now.total, now.warn, now.pages, (await w.papers()).papers.length, w.index().papers.map((x) => [x.id, x.last]), (await w.papers()).totals[0].rows[0].sums], [true, '1 180 км', '40 000 дин', [], href, 1, [[n + '-1', c2.n]], ['40 000 дин']],
+        '1 a reply to his own photo: the second correction stands on the first; still one paper, the same photos');
+    is((await w.get('/ui/api/car')).json.service.oil.ago, '60 км и 34 дня назад', '1 ... «Состояние» counts from his mileage');
+    await checkTypes(w, 'corrected');
+
+    // «удали» to the answer of a correction; both start anew
+    const d = await w.done(w.tg.reply('Удали.', c1.msg)), gone = () => [w.index().papers.length, w.index().gone, list(w.file('papers', 'files'))];
+    is([d.text, gone(), (await w.papers()).papers, (await w.papers()).totals, (await w.get(href[0].href)).status, (await w.get('/ui/api/car')).json.service], ['Удалил', [0, [n], []], [], [], 404, null], '1 «удали»: gone from the records, the photos, the page and «Состояние»');
+    NOW += 2 * MIN;
+    await until(() => !w.jobs().length && !list(w.file('tg', 'out', 'papers')).length, 'the bridge forgets the deleted paper');
+    is([w.jobs(), list(w.file('tg', 'out', 'papers'))], [[], []], '1 ... and from the bridge\'s files');
+    const said = w.said();
+    await w.again();
+    await w.sweep();
+    await sleep(300);
+    is([gone(), w.said(), w.cl.reads().length], [[0, [n], []], said, 3], '1 ... nothing comes back after a restart of both, nothing is said or asked twice');
+    const late = w.tg.reply('пробег 5', a.msg);
+    await w.toldOf(Told.gone);
+    ok(!w.jobs().length && late.message_id > 0, '1 a correction of a deleted paper: said so, no request');
+
+    // a work order whose date cannot be read
+    const u = await w.done(w.tg.photo(jpg('blur-1'))), blank = { dateText: null, odo: null, ago: 'дата не видна', next: null, left: null, leftDays: null };
+    is([u.text, (await w.get('/ui/api/car')).json.service], ['🔧 Сервис · дата не видна\nСделано: масло в двигателе, щётки' + TAIL, { oil: Object.assign({ est: false }, blank), last: [Object.assign({ label: 'щётки' }, blank)] }], '1 a work order without a date: «Состояние» does not make one up');
+    await checkTypes(w, 'without a date');
+    await w.done(w.tg.reply('удали', u.msg));
+    NOW += 2 * MIN;
+    await until(() => !w.jobs().length && !list(w.file('tg', 'out', 'papers')).length, 'the bridge forgets that one too');
+
+    // a work without oil has a term of its own
+    const b = await w.done(w.tg.photo(jpg('fluid-1'))), s1 = (await w.get('/ui/api/car')).json.service;
+    is([s1.oil, s1.last.map((x) => [x.label, x.next, x.left, x.leftDays])], [null, [['тормозная жидкость', '16 000 км или 20.12.2026', '14 760 км', 4]]], '1 «Состояние»: the term of another work than the oil');
+    await checkTypes(w, 'another work');
+    await w.done(w.tg.reply('удали', b.msg));
+    NOW += 2 * MIN;
+    await until(() => !w.jobs().length && !list(w.file('tg', 'out', 'papers')).length, 'the bridge forgets it as well');
+}
+
+/* ======================= 2. a receipt from the pump ======================= */
+
+async function checkPump(w) {
+    if (!w.b) {                                             // --only=2
+        fs.writeFileSync(w.file('tg', 'out', 'chat.json'), JSON.stringify({ chat_id: CHAT, bound_at: T0 - DAY, bind_n: 1 }));
+        await w.bridgeUp();
+        await first(w);
+    }
+    // the photo comes, Claude is asked; both stop before the answer
+    const reads = w.cl.reads().length, photo = jpg('pump-1');
+    NOW = T0 - 65 * MIN + 5 * MIN;
+    w.cl.mode = 'hold';
+    const m = w.tg.photo(photo);
+    await until(() => w.cl.reads().length === reads + 1, 'the request');
+    w.cl.mode = null;
+    await w.again();
+    const a = await w.done(m), n = a.n, job = w.jobs().find((j) => j.n === n);
+    is([w.cl.reads().length - reads, job.bills, job.state, w.tg.said.filter((x) => x.text === a.text).length], [2, 2, 'read', 1], '2 both stopped while Claude read: asked again, both requests counted, one answer');
+    ok((readJ(w.file('tg', 'out', 'papers.json')).spent['202612'] || 0) > 0.03, '2 ... the money of the month is counted');
+    is(a.text, '🧾 Чек с заправки · 16.12 17:20 · SellerCanary Petrol\n26,40 л × 198,50 дин/л = 5 240 дин\nЗаправка ещё не пришла с машины: привяжу сам' + TAIL, '2 the answer at the pump');
+    is([(await w.one(n)).fuel, w.prices().length], [{ text: '26,40 л × 198,50 дин/л', refuel: null, waiting: true }, 0], '2 ... the page says that it waits');
+    await checkTypes(w, 'at the pump');
+
+    // the trip comes in pieces, a restart in between
+    const segs = trip(B, T0 - HOUR + 30 * MIN, [35, 34], [1240, 1250], 3), id = 'fuel-' + CAR + '-' + B + '-1';
+    NOW = T0;
+    await drive(w, segs.slice(0, 1));
+    await w.sweep();
+    is([w.prices().length, (await w.one(n)).fuel.waiting], [0, true], '2 the first piece of the trip: not yet');
+    await w.again();
+    await drive(w, segs.slice(1));
+    await w.sweep();
+    const f = await w.answer(id);
+    is(f.text.split('\n'), ['⛽ Заправка 16.12 17:55: ≈25 л', 'На прошлом баке: 240 км, ≈38 л (≈16 л/100 км), ≈7 540 дин', 'По чеку: 26,40 л, 5 240 дин (198,50 дин/л)', 'Километр: ≈31 дин', 'https://' + DOMAIN + '/car'], '2 the refuel comes: the bot\'s message has the price of the receipt and does not ask');
+    const car = (await w.get('/ui/api/car')).json;
+    is([(await w.one(n)).fuel, w.prices().map((p) => [p.value, p.cur, p.doc]), car.fuel.price.perL, car.fuel.tanks[0].cost.text], [{ text: '26,40 л × 198,50 дин/л', refuel: '16.12 17:55', waiting: false }, [[198.5, 'RSD', n + '-1']], 198.5, '≈7 540 дин · ≈31 дин/км'], '2 ... the page and «Состояние» have it');
+    const said = w.said();
+    await w.sweep();
+    await w.again();
+    await w.sweep();
+    await sleep(200);
+    is([w.said(), w.prices().length], [said, 1], '2 ... once');
+
+    // a receipt without a date as a reply to the message of the refuel before: that one
+    const old = await w.answer('fuel-' + CAR + '-' + A + '-1');
+    const m2 = w.tg.photo(jpg('late-1'), { reply_to_message: old }), l = await w.done(m2);
+    ok(/^🧾 Чек с заправки · дата не видна · SellerCanary Petrol\n27,60 л × 200 дин\/л = 5 520 дин\nЦена записана к заправке 16\.12 15:25\n/.test(l.text), '2 a receipt as a reply to a refuel\'s message is of that refuel', l.text);
+    is([w.prices().map((p) => p.doc).sort(), (await w.papers()).totals[0].rows], [[n + '-1', l.n + '-1'].sort(), [{ kind: 'fuel', label: 'Заправка', sums: ['10 760 дин'], n: 2 }]], '2 ... both have their prices, the sum of the year');
+    // a PDF
+    const file = pdf('policy-1'), p = await w.done(w.tg.doc(file)), one = await w.one(p.n), href = '/ui/papers/' + p.n + '-1.pdf', got = await w.get(href);
+    is([p.text.split('\n').slice(0, 3), one.pages, one.time, got.buf.equals(file), got.headers['content-disposition'], w.cl.reqs.filter((q) => q.count).length], [['📄 Полис · 15.12.2026', 'Пробег тогда ≈900 км', 'Итого 120,50 €'], [{ href, pdf: true }], '09:30', true, 'attachment; filename="' + p.n + '-1.pdf"', 1], '2 a PDF: counted first, read, on the site for saving');
+    await checkTypes(w, 'a PDF and receipts');
+
+    // the button on the site, with the token of the session, as lib/api.ts posts it
+    const del = await RC.formPost(w.srv, '/papers/delete', { id: n + '-1' });
+    is([del.status, del.headers.location, (await w.papers('deleted')).message, await w.one(n), w.prices().map((x) => x.doc), (await w.get('/ui/papers/' + n + '-1.jpg')).status], [303, '/papers?m=deleted', 'Удалил.', undefined, [l.n + '-1'], 404], '2 «Удалить» on the site: the paper, its price and its photo go');
+    NOW += 2 * MIN;
+    await until(() => !w.jobs().some((j) => j.n === n) && list(w.file('tg', 'out', 'papers')).indexOf(n + '-1.jpg') < 0, 'the bridge forgets what was deleted on the site');
+    is(list(w.file('tg', 'out', 'papers')), [l.n + '-1.jpg', p.n + '-1.pdf'], '2 ... at the bridge too, and only that');
+
+    // the key is refused: he learns it in the chat and on the page; a restart, and the photo that waited is read
+    w.cl.mode = 'key';
+    const m3 = w.tg.photo(jpg('work-9'));
+    await w.toldOf(Told.key);
+    await until(async () => (await w.papers()).state.why, 'why it does not read');
+    is((await w.papers()).state.why, 'ключ Claude не подошёл, проверьте RECV_CLAUDE_KEY на сервере', '2 a key that is refused: the page says why');
+    await checkTypes(w, 'a refused key');
+    w.cl.mode = null;
+    await w.again();
+    ok(/^🔧 Заказ-наряд/.test((await w.done(m3)).text) && (await w.papers()).state.why === null, '2 ... the photo was kept, and is read after a restart');
+    // two papers in one photo, with next to nothing on them
+    const x = await w.done(w.tg.photo(jpg('bare-1')));
+    is([x.text, (await w.get('/ui/api/car')).json.service.oil], ['📄 Другое · дата не видна\n\n🔧 Сервис · 16.12.2026\nПробег тогда ≈900 км\nСделано: масло в двигателе' + TAIL, { dateText: '16.12.2026', odo: '900 км', est: true, ago: '350 км назад', next: null, left: null, leftDays: null }], '2 two papers in one photo, one answer; the oil by the newest');
+    await checkTypes(w, 'the end');
+}
+
+/** Each field of the papers' types came by. */
+function checkPlaces() {
+    const want = [].concat(places(TYPES.Papers, 'Papers'), places(TYPES.Paper, 'Paper'), places(TYPES.PapersState, 'PapersState'), places(TYPES.CarService, 'CarService'), places(TYPES.CarHealth.props.service.type, 'CarHealth.service'), ['Tg.papers=some', 'Tg.sent[].kind=some']);
+    // (never null here: a car's oil without an oil change is papers_check.js section 9's; a paper has no car only before the first trip)
+    const no = want.filter((x) => !SEEN.has(x) && ['CarService.oil=null', 'Paper.car=null'].indexOf(x) < 0);
+    ok(!no.length && want.length > 60, '3 every field of Papers, Paper, PapersState and CarService came with a value, and as null where it may be null (' + want.length + ')', no);
+    const kinds = Object.keys(TYPES).length;
+    ok(kinds > 25 && misfits({ on: 1, why: null, seen: true, more: 1 }, { name: 'PapersState' }, 'PapersState', new Set()).length === 3, '3 ... and the check itself sees a wrong type, a missing and an unknown field (' + kinds + ' types)');
+}
+
+/* ======================= 4. killed again and again ======================= */
+
+/** One of the two as a process of its own, on the real clock. */
+async function child(what, dir, tg, cl) {
+    const sink = (l) => fs.appendFileSync(path.join(dir, what + '.log'), l);
+    if (what === 'bridge') return TG.start({ env: bridgeEnv(dir), sink, over: bridgeOver(tg, cl) });
+    const srv = await R.start({ env: recvEnv(dir), sink, over: { scrypt: RC.SCRYPT_FAST, reportFirstMs: 50, reportSweepMs: 300, reportPriceMs: 20 } });
+    fs.writeFileSync(path.join(dir, 'port'), String(srv.port));
+    return srv;
+}
+
+async function checkKills() {
+    const N = 10, ROUNDS = 15, dir = tmpDir(), tg = await fakeTelegram().start(), cl = await fakeClaude().start(), file = (...a) => path.join(dir, ...a), kids = {};
+    NOW = Date.now();
+    cl.delay = 40;
+    fs.mkdirSync(file('tg', 'out'), { recursive: true });
+    fs.writeFileSync(file('tg', 'out', 'chat.json'), JSON.stringify({ chat_id: CHAT, bound_at: NOW, bind_n: 1 }));
+    const up = (what) => { const k = childProcess.spawn(process.execPath, [__filename, '--child', what, dir, tg.base, cl.base], { stdio: ['ignore', 'inherit', 'inherit'] }); k.gone = new Promise((r) => k.on('exit', r)); kids[what] = k; };
+    const down = async (what) => { kids[what].kill('SIGKILL'); await kids[what].gone; };
+    const photos = Array.from({ length: N }, (v, i) => jpg('shot-' + i)), msgs = [];
+    const index = () => (readJ(file('papers', 'index.json')) || { papers: [] }).papers, jobs = () => (readJ(file('tg', 'out', 'papers.json')) || { papers: [] }).papers;
+    const sent = () => (readJ(file('tg', 'out', 'sent.json')) || { sent: [] }).sent.map((x) => x.id);
+    /** Where a round ends: what is waited for, how long after it, who is killed. */
+    const unfiled = () => jobs().some((j) => j.state === 'read' && !index().some((x) => x.n === j.n));
+    const ends = [
+        [() => cl.reads().length, 'grows', 5, ['bridge']],                  // while Claude reads
+        [() => cl.answers, 'grows', 0, ['bridge']],                         // the answer is on its way, or just here
+        [unfiled, 'is', 0, ['receiver']],                                   // the receiver takes it over
+        [() => tg.said.length, 'grows', 0, ['bridge']],                     // the answer went to the chat, not written down yet
+        [unfiled, 'is', 15, ['bridge', 'receiver']]
+    ];
+    let kills = 0;
+    const at = [];
+    up('receiver'); up('bridge');
+    for (let i = 0; i < ROUNDS; i++) {
+        const [look, how, ms, who] = ends[i % ends.length], was = look(), t0 = Date.now();
+        if (i < N) { NOW = Date.now(); msgs.push(tg.photo(photos[i])); }
+        while (Date.now() - t0 < 1500 && !(how === 'is' ? look() : look() > was)) await sleep(1);
+        await sleep(ms + 2 * i);
+        at.push(jobs().map((j) => j.state[0]).join('') + '/' + index().length);
+        await Promise.all(who.map(down));
+        if (who[0] === 'bridge') kills++;
+        who.forEach(up);
+    }
+    const all = () => jobs().length >= N && jobs().every((j) => (j.state === 'read' ? index().some((x) => x.n === j.n) && sent().indexOf('paper-' + j.n) >= 0 : j.state === 'failed' && j.told === j.why));
+    await until(all, 'every photo is read and answered', 40000);
+    await sleep(300);
+    const by = msgs.map((m) => jobs().filter((j) => j.pages[0].mid === m.message_id)), done = by.filter((l) => l.length === 1 && l[0].state === 'read').map((l) => l[0]);
+    is([by.map((l) => l.length).join(''), jobs().length, new Set(jobs().map((j) => j.n)).size], ['1'.repeat(N), N, N], '4 each photo is one job');
+    ok(jobs().every((j) => j.state === 'read' || (j.state === 'failed' && j.why === 'tries' && j.bills === 3)), '4 ... read, or given up after three requests and told so', jobs().map((j) => [j.state, j.why, j.bills]));
+    is(index().map((x) => x.id).sort(), done.map((j) => j.n + '-1').sort(), '4 each photo that was read is one record');
+    const mixed = done.filter((j) => { const i = msgs.findIndex((m) => m.message_id === j.pages[0].mid), x = index().find((y) => y.n === j.n); return !x || x.paper.total !== 1000 + i || !fs.readFileSync(file('papers', 'files', x.files[0])).equals(photos[i]); });
+    is([mixed.length, list(file('papers', 'files')).length, list(file('tg', 'out', 'papers')).length], [0, done.length, N], '4 ... with its own sum and its own picture');
+    const asked = photos.map((p) => cl.reads().filter((q) => q.files[0].equals(p)).length);
+    ok(asked.every((x) => x >= 1 && x <= 3) && jobs().every((j) => j.bills >= 1 && j.bills <= 3), '4 ... at most three billed requests each', asked);
+    const words = msgs.map((m, i) => tg.said.filter((x) => x.text.indexOf('📄 Снимок ' + i + ' ·') === 0).length), twice = words.reduce((a, x) => a + Math.max(0, x - 1), 0);
+    ok(done.every((j) => words[msgs.findIndex((m) => m.message_id === j.pages[0].mid)] >= 1) && twice <= kills, '4 ... an answer in the chat; twice only when the bridge died between sending and writing it down (' + twice + ' of ' + kills + ' kills)', words);
+    if (VERBOSE) console.log('info 4 killed at (jobs/records): ' + at.join(' ') + '; requests ' + asked.join(''));
+    await Promise.all(Object.keys(kids).map(down));
+    const port = await R.start({ env: recvEnv(dir), sink: (l) => LOGS.push(l), over: { scrypt: RC.SCRYPT_FAST } }), d = (await RC.get(port, '/ui/api/papers')).json;
+    is([d.papers.length, misfits(d, { name: 'Papers' }, 'Papers', SEEN)], [done.length, []], '4 the page has them all');
+    ok(d.papers.every((p) => p.car === null), '4 ... of no car: none has driven yet');
+    await port.close();
+    ['bridge', 'receiver'].forEach((x) => LOGS.push(fs.readFileSync(file(x + '.log'), 'utf8')));
+    await tg.stop();
+    await cl.stop();
+}
+
+/* ======================= 5. the logs ======================= */
+
+function checkLogs() {
+    // (the times and the numbers of the jobs have any digits in them)
+    const all = LOGS.join('').split('\n').filter(Boolean).map((l) => { const x = JSON.parse(l); delete x.t; delete x.n; delete x.ms; return JSON.stringify(x); }).join('\n');
+    const bad = ['Canary', 'NOT-A-KEY', TOKEN, String(CHAT), '41300', '40000', '5240', '198.5', '26.4', '120.5', '1180', 'Полис', 'Снимок', 'Заказ', 'масло', 'пробег', 'file-', '.jpg', '.pdf'].filter((x) => all.indexOf(x) >= 0);
+    ok(/"ev":"report_papers"/.test(all) && /"ev":"tg_paper"/.test(all) && !bad.length, '5 the logs of both have no word, shop, sum, chat, key or file of his', bad);
+    ok(!/refused log fields/.test(all) && !/"lvl":"error"/.test(all), '5 ... no refused field, no error', (all.split('\n').filter((l) => /refused log fields|"lvl":"error"/.test(l)))[0]);
+    ok(!SAID.some((x) => /Canary-|undefined|null|NaN|\[object/.test(x)), '5 no key and no broken word in a message', SAID.filter((x) => /Canary-|undefined|null|NaN|\[object/.test(x))[0]);
+    is(NET_BAD, [], '5 nothing but 127.0.0.1');
+}
+
+async function main() {
+    const c = process.argv.indexOf('--child');
+    if (c > 0) return child.apply(null, process.argv.slice(c + 1));
+    const t0 = Date.now(), want = (n) => !ONLY || ONLY.has(n);
+    setTimeout(() => { console.log('FAIL papers_e2e_check did not finish in 170 s'); process.exit(1); }, 170000).unref();
+    try {
+        const w = await world();
+        if (want(1)) await checkWork(w);
+        if (want(2)) await checkPump(w);
+        if (w.b) await w.end(); else await w.srv.close();
+        if (want(4)) await checkKills();
+        if (!ONLY) { checkPlaces(); checkLogs(); }
+    } finally { TMP.forEach((d) => fs.rmSync(d, { recursive: true, force: true })); }
+    console.log((failed ? 'FAIL' : 'ok') + ' papers_e2e_check: ' + passed + ' passed, ' + failed + ' failed (' + ((Date.now() - t0) / 1000).toFixed(1) + ' s)');
+    return process.exit(failed ? 1 : 0);
+}
+
+main();

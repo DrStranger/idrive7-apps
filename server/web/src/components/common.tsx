@@ -34,6 +34,18 @@ export function Figure({ label, children, unit, hint, size = 'md', tone, classNa
   );
 }
 
+/** A number the server wrote with its unit («9 195 дин», «57 310 км»), for inside a .fig: the unit small. */
+export function Amount({ text }: { text: string }) {
+  const m = /^(.*\d)\s+(\D+)$/.exec(text);
+  if (!m) return <>{text}</>;
+  return (
+    <>
+      {m[1]}
+      <span className="u">{m[2]}</span>
+    </>
+  );
+}
+
 export function Note({ tone = 'info', title, children, className }: { tone?: 'info' | 'warn' | 'ok'; title?: ReactNode; children?: ReactNode; className?: string }) {
   return (
     <div

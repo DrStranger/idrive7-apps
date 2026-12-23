@@ -11,11 +11,13 @@
  *   X.message(report, { multi, fuel }) -> '...'      X.fuelMessage(car, report.refuels[0], tz_min, { multi, ask }) -> '...'
  *   X.summaryMessage(car, sum.numbers(...), { multi, price }) -> '...'      the week's or the month's (car_sum.js)
  *   X.priceMessage(car, { r, rec, cur, cost }, { multi }) -> '...'     (the answer to a price, report_price.js)
+ *   X.paperMessage(papers.looks(n), { multi }) -> '...'                (what was read from a photo, report_papers.js)
  *   X.status([{ car, state }], multi) -> '...'
  */
 const T = require('./trips');
 const S = require('./svg');
 const Price = require('./fuel_price');
+const Paper = require('./paper');
 const { COST_KM } = require('./report_price');
 
 const WHEEL_RU = { fl: 'ПЛ', fr: 'ПП', rl: 'ЗЛ', rr: 'ЗП' };
@@ -23,7 +25,10 @@ const PARTNER = { fl: 'fr', fr: 'fl', rl: 'rr', rr: 'rl' };
 const MONTHS = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь', 'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'];
 const DAYS = ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'];
 const MAX_CHARS = 1000;
-const HELP = '/status — запас, пробег и шины на последнем выключении; /last — последняя поездка; на сообщение о заправке можно ответить ценой: суммой или за литр';
+const PAPER_CHARS = 4000;         // Telegram takes 4096
+const PAPER_ITEMS = [12, 6, 3, 0];      // lines of a paper in its message, the fewer the more papers there are
+const HELP = '/status — запас, пробег и шины на последнем выключении; /last — последняя поездка; на сообщение о заправке можно ответить ценой: суммой или за литр; ' +
+    'пришлите фото чека или заказ-наряда — прочитаю и запишу; ответом на мой ответ можно поправить';
 const NONE = 'Пока нет поездок';
 const KIND_RU = { '0-100': '0–100', '80-120': '80–120' };
 const CAR_WORD = 'машина';        // a run the car timed itself (Cat Clusters 0.31 and later), not the server's search
@@ -98,6 +103,38 @@ function refuelText(r) {
     return 'Заправка: ' + litresText(r) + (t ? '. ' + (r.tank.first ? 'С начала записи' : 'Прошлый бак') + ': ' + t : '');
 }
 
+/* ---------------- a paper (paper.js), as its message and the page show it; cur: its currency, or the server's when it names none ---------------- */
+
+/** '2026-12-23' -> '23.12.2026'. */
+const dateRu = (date) => date.split('-').reverse().join('.');
+/** 46.32 -> '46,32', 2 -> '2'. */
+const short = (v) => num(v, 3).replace(/,?0+$/, '');
+/** '46,32 л × 198,50 дин/л', or the one of the two that is known. */
+const pumpText = (f, cur) => [f.litres === null ? null : num(f.litres, 2) + ' л', f.perL === null ? null : Price.litre(f.perL, cur)].filter(Boolean).join(' × ');
+const totalOf = (p) => (p.total === null && p.fuel ? p.fuel.sum : p.total);
+/** When the paper wants the next service: '57 310 км или 12.11.2027', null for nothing. */
+const nextText = (n) => (n ? [n.km === null ? null : thousands(n.km) + ' км', n.date && dateRu(n.date)].filter(Boolean).join(' или ') : null);
+/** '42 310 км'; one by the trips to ten kilometres. */
+const odoText = (odo) => thousands(odo.est ? Math.round(odo.km / 10) * 10 : odo.km) + ' км';
+/** What the owner should look at in a paper (v: one of report_papers.js looks()), as sentences without a dot. */
+function paperWarnings(v) {
+    const p = v.x.paper, f = p.fuel;
+    return [
+        f && f.odd ? 'Числа на чеке не сходятся, проверьте' : null,
+        v.refuel && f.perL !== null && !v.price && !v.typed ? 'Цена литра не похожа на настоящую: к заправке не записал' : null,
+        v.misfit === null ? null : 'Пробег на бумаге не похож на машину: тогда было ≈' + odoText({ km: v.misfit, est: true }),
+        v.twin ? 'Похоже, такой документ уже есть' : null,
+        p.unclear ? 'Не разобрал: ' + p.unclear : null
+    ].filter(Boolean);
+}
+/** How long ago and how far: «12 400 км и 7 мес. назад»; km: null when not known. */
+function agoRu(ms, km) {
+    const days = Math.floor(ms / 86400000), months = Math.round(days / 30.44);
+    const t = days < 1 ? null : days < 60 ? daysRu(days) : months < 24 ? months + ' мес.' : Math.floor(months / 12) + ' ' + plural(Math.floor(months / 12), 'год', 'года', 'лет');
+    const all = [isNum(km) && km >= 1 ? thousands(km) + ' км' : null, t].filter(Boolean);
+    return all.length ? all.join(' и ') + ' назад' : 'сегодня';
+}
+
 /** h:mm of a duration. */
 function hmm(ms) {
     if (!isNum(ms) || ms < 0) return '—';
@@ -118,13 +155,20 @@ function make(opts) {
     const tzUtc = tz === 'UTC' || tz === 'Etc/UTC';
     const p2 = (n) => String(n).padStart(2, '0');
 
+    const isTz = (tzMin) => isInt(tzMin, -720, 840) && (tzMin !== 0 || tzUtc);
+
     /** Local parts of ms: by the trip's tz_min when known (see the top), else RECV_TZ. */
     function parts(ms, tzMin) {
-        if (isInt(tzMin, -720, 840) && (tzMin !== 0 || tzUtc)) {
+        if (isTz(tzMin)) {
             const d = new Date(ms + tzMin * 60000);
             return { y: d.getUTCFullYear(), mo: d.getUTCMonth() + 1, d: d.getUTCDate(), h: d.getUTCHours(), mi: d.getUTCMinutes() };
         }
         return tzClock.parts(ms);
+    }
+    /** The other way round: '2026-12-16', '18:42' -> ms. */
+    function utc(date, time, tzMin) {
+        const [y, mo, d] = date.split('-').map(Number), [h, mi] = time.split(':').map(Number);
+        return isTz(tzMin) ? Date.UTC(y, mo - 1, d, h, mi) - tzMin * 60000 : tzClock.at(y, mo, d, h, mi);
     }
     /** 'Вт 16.12 18:42'. */
     function dayTime(ms, tzMin) {
@@ -159,12 +203,21 @@ function make(opts) {
         return KIND_RU[run.kind] + ' ' + num(run.t_s, 1) + ' с' + (tags.length ? ' (' + tags.join(', ') + ')' : '');
     }
 
-    /** A refuel's own message (REPORTS.md "The refuel's message"): r: one of a report's refuels, tzMin: its trip's; o2.ask: Price.example() while the owner may not know that he can answer. */
+    /**
+     * A refuel's own message (REPORTS.md "The refuel's message"): r: one of a report's refuels, tzMin: its trip's; o2.ask: Price.example()
+     * while the owner may not know that he can answer; o2.paid: what his receipt says of it (report_papers.js paid()) or null.
+     */
     function fuelMessage(car, r, tzMin, o2) {
         const t = tankText(r.tank);
         const first = t && r.tank.first ? 'С начала записи' + (isNum(r.tank.from) ? ' ' + day(r.tank.from, tzMin).slice(0, 5) : '') : 'На прошлом баке';
         const lines = ['⛽ ' + ((o2 && o2.multi) ? car + ' · ' : '') + 'Заправка' + (isNum(r.at) ? ' ' + shortTime(r.at, tzMin) : '') + ': ' + litresText(r)];
-        if (t) lines.push(first + ': ' + t);
+        const paid = o2 && o2.paid, cost = paid && costOf(r.tank, paid.cost, paid.rec.cur);
+        if (t) lines.push(first + ': ' + t + (cost ? ', ' + cost.sum : ''));
+        if (paid) {
+            const f = paid.fuel, per = Price.litre(paid.rec.value, paid.rec.cur);
+            lines.push('По чеку: ' + (f.litres === null ? per : num(f.litres, 2) + ' л, ' + Price.exact(f.sum, paid.rec.cur) + ' (' + per + ')'));
+            if (cost && cost.km) lines.push(cost.km);
+        }
         // (kilometres unrecorded before the pump: how much was filled is not known, so only a litre's price is of use)
         if (o2 && o2.ask) lines.push('Ответьте ценой' + (r.more ? ' литра, например ' + o2.ask.litre : ', например ' + o2.ask.sum) + ': посчитаю, во сколько вышел километр');
         if (o.domain) lines.push('https://' + o.domain + '/car' + ((o2 && o2.multi) ? '?car=' + car : ''));
@@ -195,6 +248,18 @@ function make(opts) {
         return lines.join('\n');
     }
 
+    /** What the fuel of a tank cost (c: report_price.js tankCost()): { sum: '≈7 640 дин', km: 'Километр: ≈32 дин' | null }; null: not known, or too few kilometres. */
+    function costOf(t, c, cur) {
+        if (!t || !c || !isNum(t.km) || t.km < COST_KM) return null;
+        const sum = Price.about(c.sum, cur);
+        return { sum: t.more ? sum.replace('≈', 'не меньше ') : sum, km: c.km === null ? null : 'Километр: ' + Price.each(c.km, cur) };
+    }
+    /** The same as lines of an answer that has not named the tank yet. */
+    function tankLines(t, c, cur) {
+        const cost = costOf(t, c, cur);
+        return cost ? [(t.first ? 'С начала записи' : 'Прошлый бак') + ': ' + thousands(t.km) + ' км, ' + litresText(t) + ', ' + cost.sum].concat(cost.km || []) : [];
+    }
+
     /**
      * The answer to a price (REPORTS.md «The price»). p.r: the refuel it was put to, null: none; p.rec: its record (fuel_price.js), null: no
      * price of these litres; p.cur: the currency of the examples; p.cost: report_price.js tankCost() of the tank that ended there.
@@ -212,13 +277,45 @@ function make(opts) {
             ? Price.litre(rec.value, rec.cur) + (r.more ? '' : ', за ' + litresText(r) + ' вышло ' + Price.about(r.litres * rec.value, rec.cur))
             : perL === null ? paid + '. Цену литра не посчитать: километры перед заправкой не записаны. Можно ответить ценой литра: ' + ex.litre
                 : paid + ' за ' + litresText(r) + ', ' + Price.each(perL, rec.cur) + '/л')];
-        const t = r.tank, c = p.cost;
-        if (t && c && isNum(t.km) && t.km >= COST_KM) {
-            const sum = Price.about(c.sum, rec.cur);
-            lines.push((t.first ? 'С начала записи' : 'Прошлый бак') + ': ' + thousands(t.km) + ' км, ' + litresText(t) + ', ' + (t.more ? sum.replace('≈', 'не меньше ') : sum));
-            if (c.km !== null) lines.push('Километр: ' + Price.each(c.km, rec.cur));
-        }
-        return lines.join('\n');
+        return lines.concat(tankLines(r.tank, p.cost, rec.cur)).join('\n');
+    }
+
+    /** What became of a fuel receipt (v: one of looks()): its refuel and the price there. */
+    function refuelLines(v) {
+        const f = v.x.paper.fuel;
+        if (!f) return ['Литров и цены литра на чеке не видно: к заправке не привязал'];
+        // (without a date: the sweeps go on looking, his own refuel may be the one still to come)
+        if (v.busy) return ['У этой заправки уже есть другой чек' + (v.waiting ? '. Когда с машины придёт следующая, проверю и её' : '')];
+        if (!v.refuel) return [v.waiting ? 'Заправка ещё не пришла с машины: привяжу сам' : 'Такой заправки в журнале нет'];
+        const at = 'заправк' + (v.price ? 'е ' : 'а ') + shortTime(v.refuel.t, v.tz);
+        if (!v.price) return ['Это ' + at + (v.typed ? '. Цену оставил вашу' : f.perL === null ? '. Цены литра на чеке не видно' : '')];
+        return ['Цена записана к ' + at].concat(tankLines(v.f && v.f.r.tank, v.cost, v.price.cur));
+    }
+
+    /** The lines of one paper, at most `max` of its items. */
+    function paperLines(v, max, multi) {
+        const p = v.x.paper, cur = v.cur, fuel = p.kind === 'fuel', total = totalOf(p), sum = p.fuel ? p.fuel.sum : null;
+        const sameYear = p.date && p.date.slice(0, 4) === String(parts(v.x.at).y);
+        const lines = [(fuel ? '🧾 ' : p.kind === 'service' ? '🔧 ' : '📄 ') + (multi && v.x.car ? v.x.car + ' · ' : '') + [
+            fuel ? 'Чек с заправки' : p.title || Paper.KIND_RU[p.kind],
+            p.date ? (fuel && sameYear ? dateRu(p.date).slice(0, 5) : dateRu(p.date)) + (fuel && p.time ? ' ' + p.time : '') : 'дата не видна', p.seller
+        ].filter(Boolean).join(' · ')];
+        if (p.fuel) lines.push(pumpText(p.fuel, cur) + (p.fuel.sum === null ? '' : ' = ' + Price.exact(p.fuel.sum, cur)));
+        if (v.odo && (!v.odo.est || !fuel)) lines.push('Пробег ' + (v.odo.est ? 'тогда ≈' : '') + odoText(v.odo));
+        p.items.slice(0, max).forEach((i) => lines.push('· ' + i.name + (i.qty === null || i.qty === 1 ? '' : ' × ' + short(i.qty)) + (i.sum === null ? '' : ' — ' + Price.exact(i.sum, cur))));
+        if (p.items.length > max) lines.push((max ? '· и ещё ' : 'Строк: ') + (p.items.length - max));
+        if (!p.items.length && p.services.length) lines.push('Сделано: ' + p.services.map((c) => Paper.SERVICE_RU[c]).join(', '));
+        if (total !== null && (sum === null || Math.abs(total - sum) >= 0.01)) lines.push('Итого ' + Price.exact(total, cur));
+        if (p.next) lines.push('Следующее ТО: ' + nextText(p.next));
+        return lines.concat(fuel ? refuelLines(v) : [], paperWarnings(v));
+    }
+
+    /** What was read from a photo (list: report_papers.js looks() of its papers, a refuel's with the tz_min of its trip as tz): at most 4000 characters. */
+    function paperMessage(list, o2) {
+        const tail = '\n\nНе так? Ответьте на это сообщение, что исправить, или «удали»' + (o.domain ? '\nhttps://' + o.domain + '/papers' : ''), room = PAPER_CHARS - tail.length;
+        const all = PAPER_ITEMS.map((max) => list.map((v) => paperLines(v, max, !!(o2 && o2.multi)).join('\n')).join('\n\n'));
+        const body = all.find((x) => x.length <= room) || all.pop().slice(0, room - 1).replace(/[\ud800-\udbff]$/, '') + '…';
+        return body + tail;
     }
 
     /** The trip's message (REPORTS.md "The message"): at most 1000 characters, plain text. o2.multi: the car's id first; o2.fuel false: without its refuels, which have messages of their own. */
@@ -275,7 +372,7 @@ function make(opts) {
         return out.length ? out.join('\n') : NONE;
     }
 
-    return { message, fuelMessage, priceMessage, summaryMessage, status, dayTime, shortTime, hm, day, runText, link, parts, HELP, NONE };
+    return { message, fuelMessage, priceMessage, paperMessage, summaryMessage, status, dayTime, shortTime, hm, day, utc, runText, link, parts, HELP, NONE };
 }
 
-module.exports = { make, warnText, refuelText, refuelsOf, plural, num, thousands, hmm, WHEEL_RU, KIND_RU, CAR_WORD, HELP, NONE, NO_TYRES, NO_FUEL, GAP, COUNTING, MAX_CHARS };
+module.exports = { make, warnText, refuelText, refuelsOf, plural, num, thousands, dateRu, short, pumpText, totalOf, nextText, odoText, paperWarnings, agoRu, hmm, WHEEL_RU, KIND_RU, CAR_WORD, HELP, NONE, NO_TYRES, NO_FUEL, GAP, COUNTING, MAX_CHARS };

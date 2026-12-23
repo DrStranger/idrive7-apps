@@ -7,15 +7,19 @@
  *   const bot = B.make({ token, base: 'https://api.telegram.org', ua: 'catrec-tg/0.31.0' });
  *   const r = await bot.call('getMe', {}, 30000);
  *   // -> { ok, status (HTTP, 0 for a network error), json, retryAfter (s | null), net (an error code | null), ms }
+ *   const d = await bot.download(file_path, file, maxBytes, 120000);     // getFile's file_path: GET <base>/file/bot<token>/<file_path>
+ *   // -> { ok, status, bytes, net ('bad_path', 'too_big', 'cut', an error code | null), ms }; `file` is new, 0600, gone unless ok
  *   bot.close();                       // drops the requests in progress
  *
  * Never rejects and never throws. The token is in the request path only: it is not in any result, error or log line
  * (a network error gives its code, never its message: Node's messages can carry the address).
  */
+const fsp = require('fs').promises;
 const http = require('http');
 const https = require('https');
 
 const MAX_BODY = 4 * 1024 * 1024;
+const PATH_RE = /^[A-Za-z0-9_./-]{1,200}$/;
 
 /** The base must be https, or http://127.0.0.1:<port> when allowLocal. -> URL or null. */
 function baseUrl(base, allowLocal) {
@@ -81,13 +85,53 @@ function make(o) {
         });
     }
 
+    async function download(filePath, file, max, timeoutMs) {
+        const t0 = Date.now(), r = { ok: false, status: 0, bytes: 0, net: null, ms: 0 };
+        if (closed || !u) return Object.assign(r, { net: closed ? 'closed' : 'bad_base' });
+        if (typeof filePath !== 'string' || !PATH_RE.test(filePath) || filePath.indexOf('..') >= 0) return Object.assign(r, { net: 'bad_path' });
+        let req = null, fh = null, late = false;
+        const deadline = setTimeout(() => { late = true; if (req) req.destroy(); }, timeoutMs > 0 ? timeoutMs : 120000);
+        try {
+            fh = await fsp.open(file, 'wx', 0o600);
+            const res = await new Promise((resolve, reject) => {
+                req = mod.request({
+                    protocol: u.protocol, hostname: u.hostname, port: u.port || undefined, method: 'GET',
+                    path: (u.pathname.replace(/\/$/, '')) + '/file/bot' + token + '/' + filePath, headers: { 'user-agent': ua }
+                }, resolve);
+                inflight.add(req);
+                req.on('close', () => { inflight.delete(req); reject(new Error('closed')); });
+                req.on('error', reject);
+                req.end();
+            });
+            r.status = res.statusCode;
+            if (r.status !== 200) req.destroy();
+            else {
+                for await (const d of res) {
+                    r.bytes += d.length;
+                    if (r.bytes > max) { r.net = 'too_big'; break; }
+                    await fh.appendFile(d);
+                }
+                if (!r.net && !res.complete) r.net = 'cut';
+                if (!r.net) { await fh.sync(); r.ok = true; }
+            }
+        } catch (e) {
+            r.net = late ? 'ETIMEDOUT' : closed ? 'closed' : (e && e.code) || 'error';
+        } finally {
+            clearTimeout(deadline);
+            if (fh) await fh.close().catch(() => {});
+            if (fh && !r.ok) await fsp.unlink(file).catch(() => {});
+        }
+        r.ms = Date.now() - t0;
+        return r;
+    }
+
     function close() {
         closed = true;
         inflight.forEach((r) => { try { r.destroy(); } catch (e) { /* gone */ } });
         inflight.clear();
     }
 
-    return { call, close, usable: !!u };
+    return { call, download, close, usable: !!u };
 }
 
 module.exports = { make, baseUrl, MAX_BODY };

@@ -135,5 +135,8 @@ export function ranges(list: [number, number][]): string {
   return list.slice(0, 5).map((r) => (r[0] === r[1] ? String(r[0]) : r[0] + '–' + r[1])).join(', ') + (list.length > 5 ? ', …' : '');
 }
 
+/** «≈42 300 км»: a mileage counted from the trips, not read from the paper. */
+export const approx = (text: string, est: boolean) => (est && !text.startsWith('≈') ? '≈' + text : text);
+
 export const WHEEL_WORDS: Record<string, string> = { fl: 'передняя левая', fr: 'передняя правая', rl: 'задняя левая', rr: 'задняя правая' };
 export const WHEEL: Record<string, string> = { fl: 'ПЛ', fr: 'ПП', rl: 'ЗЛ', rr: 'ЗП' };

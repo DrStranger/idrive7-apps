@@ -1,0 +1,504 @@
+'use strict';
+/**
+ * papers.js - the owner's photos of receipts and work orders in the bridge (server/PAPERS.md): takes them down, downloads them, has Claude
+ * read them (tg/claude.js) and leaves what was read to the receiver (lib/report_papers.js), which files it and answers.
+ *
+ *   const papers = Papers.make({ dir, now, sleep, log, bot, call, say, repliedTo, sent, prices, ready, closed, changed, set, api });
+ *   await papers.load();
+ *   papers.about(message)                    a photo, a file, or a text reply to a paper: ours to deal with
+ *   await papers.take(message, update_id)    { say: words for the owner | null } once it is written down, null when it could not be
+ *   papers.loop()                            downloads, asks, tells the failures; one job at a time, until closed()
+ *   await papers.tidy()                      what is gone or old: the loop does it; without a loop (Telegram is off) the caller, no request
+ *   papers.status()                          status.json's `papers`
+ *
+ * Files under dir (data/tg): out/papers.json { v, spent: { 'YYYYMM': dollars }, papers: [job, ...], lost? } and the pages out/papers/<n>-<i>.<ext>
+ * are ours alone; in/papers.json { v, seen, gone } is the receiver's. A job: { n, u: [update_id], mg, at, note, re, of, del?, pages: [{ f, kind, mid,
+ * name, size }], state: 'new' | 'read' | 'failed', tries, bills, next, why, told, knows?, result, model, usd, done }. lost: papers.json could not
+ * be read at a start and was begun anew (the old one is papers.json.bad), and he is still to be told.
+ *   - n only grows; `of`: the job a text reply corrects (its pages, his words in `note`); `del`: he wrote «удали»;
+ *   - why: what a new job waits for, or how it failed ('del': he took it back before it was read); told: the last of these that he was told;
+ *     knows: all the reasons to wait that he was told of for this one: each is said once.
+ *
+ * Nothing is lost, nothing is done twice: a job is on the disk before the offset of its update is saved, and known by its update_id. Nothing
+ * is billed without a bound: `bills` (at most 3) and the price of a full answer in `spent` are on the disk BEFORE a request goes out and taken
+ * back only by an answer that says it was not billed, so a crash can but count too much; and a month has its limit in dollars.
+ * How long a job waits (later()): a try that cost nothing never ends it, the next one comes after 10 s, 30 s, ... an hour, then every hour, for
+ * WAIT_DAYS. One whose answer was lost may be billed: again after 10 min, then an hour, and the third is the last. `tries` is counted before
+ * a try too and held at the last wait by every try that comes back: only a crash in each of them brings it to TRIES, the end.
+ * Never logged: the words, the result, the money, a file's name.
+ */
+const fsp = require('fs').promises;
+const path = require('path');
+const crypto = require('crypto');
+const IO = require('../lib/report_io');
+const Files = require('../lib/files');
+const Paper = require('../lib/paper');
+const Claude = require('./claude');
+const Exif = require('./exif');
+
+const MIN = 60000, HOUR = 60 * MIN, DAY = 24 * HOUR, MB = 1024 * 1024;
+const TRIES = 8, BILLS = 3;
+const WAIT = [10000, 30000, 2 * MIN, 10 * MIN, 30 * MIN, HOUR];     // after a try that was not billed
+const LOST = [10 * MIN, HOUR];          // after the first and the second whose answer never came, by `bills`
+const ALBUM_MS = 3000;                  // an album comes as one message per picture
+const PAGES = Paper.MAX.pages;
+const IMG_MAX = 7 * MB, PDF_MAX = 15 * MB, ALL_MAX = 90 * MB;       // the API: 10 MB a picture and 128 MB a request, as base64
+const SIDE_MAX = 8000;
+const PDF_TOKENS = 60000;
+const KEEP = 60, KEEP_MAX = 200;        // jobs; the second one for those the receiver has not taken yet
+const FILES_DAYS = 60, WAIT_DAYS = 14, LIMIT_DAYS = 35;       // the last one for a photo that waits for the next month
+const FILE_MAX = 16 * MB;
+const DEL_RE = /^[\s«"'„“(]*(удали|удалить|убери|delete)((\s*,)?\s+(это|его|фото|пожалуйста))*[\s.!»"'”“)]*$/i;      // no «чек»: one photo can hold several
+const TEXTS = {
+    off: 'Читать чеки пока не умею: на сервере не задан ключ Claude (RECV_CLAUDE_KEY)',
+    many: 'Больше ' + PAGES + ' страниц за раз не читаю, остальные пришлите отдельно',
+    full: 'Уже много фото ждут чтения, пока больше не беру. Пришлите позже',
+    gone: 'Этого фото уже нет, пришлите его ещё раз',
+    size: 'Слишком большой файл. Пришлите фото или PDF до ' + PDF_MAX / MB + ' МБ',
+    type: 'Такой файл не читаю. Пришлите фото, JPEG, PNG или PDF',
+    pixels: 'Слишком большая картинка, пришлите её как обычное фото',
+    pages: 'Слишком длинный документ (больше ~15 страниц)',
+    long: 'Слишком длинный документ',
+    nothing: 'Не вижу здесь чека или документа',
+    refused: 'Claude отказался это читать',
+    file: 'Не смог прочитать этот файл. Пришлите фото почётче',
+    answer: 'Так и не вышло прочитать. Пришлите фото ещё раз',
+    tries: 'Так и не вышло прочитать. Пришлите фото ещё раз',
+    fix: 'Поправку не вышло прочитать, напишите её ещё раз ответом на то же сообщение',
+    lost: 'Список фото, которые ждали чтения, на сервере повреждён. Если я на какое-то не ответил, пришлите его ещё раз',
+    busy: 'Claude сейчас не отвечает. Фото у меня, прочитаю, как только оживёт',
+    telegram: 'Telegram сейчас не отдаёт файл. Попробую ещё, присылать заново не нужно',
+    request: 'Claude не принял запрос сервера, дело, похоже, не в фото. Фото у меня, попробую ещё. Причина в журнале: docker compose logs tg',
+    account: 'Claude не принимает запросы с этим ключом: дело в деньгах, лимите или настройках ключа. Фото у меня, попробую ещё',
+    money: 'На счёте Claude кончились деньги или упёрлись в лимит. Фото у меня, прочитаю, когда счёт пополнится',
+    key: 'Ключ Claude не подошёл: проверьте RECV_CLAUDE_KEY на сервере. Фото у меня, прочитаю потом',
+    model: 'Модель Claude недоступна этому ключу. Фото у меня, прочитаю потом',
+    limit: 'Лимит на чтение документов в этом месяце исчерпан (RECV_CLAUDE_USD). Фото у меня'
+};
+const isInt = (v) => typeof v === 'number' && Math.floor(v) === v;
+const isNum = (v) => typeof v === 'number' && isFinite(v);
+/** A request that is billed, or may be: answered, or gone out whole and never answered. */
+const billed = (r) => r.status === 200 || (r.status === 0 && r.sent);
+
+/** By the first bytes, never by the name: { ext, side } (the longer side in pixels by the headers, 0: not known), or null for any other file. */
+async function looksLike(file) {
+    const fh = await fsp.open(file, 'r');
+    try {
+        const at = async (pos, n) => { const b = Buffer.alloc(n); await fh.read(b, 0, n, pos); return b; };          // zeroes past the end
+        const h = await at(0, 32), s = h.toString('latin1');
+        if (s.startsWith('%PDF-')) return { ext: 'pdf', side: 0 };
+        if (s.startsWith('\x89PNG\r\n\x1a\n')) return { ext: 'png', side: Math.max(h.readUInt32BE(16), h.readUInt32BE(20)) };
+        if (/^GIF8[79]a/.test(s)) return { ext: 'gif', side: Math.max(h.readUInt16LE(6), h.readUInt16LE(8)) };
+        if (s.slice(0, 4) === 'RIFF' && s.slice(8, 12) === 'WEBP') {
+            const kind = s.slice(12, 16), bits = h.readUInt32LE(21);
+            return { ext: 'webp', side: kind === 'VP8X' ? 1 + Math.max(h.readUIntLE(24, 3), h.readUIntLE(27, 3))
+                : kind === 'VP8L' ? 1 + Math.max(bits & 0x3fff, (bits >>> 14) & 0x3fff)
+                    : Math.max(h.readUInt16LE(26) & 0x3fff, h.readUInt16LE(28) & 0x3fff) };
+        }
+        if (!s.startsWith('\xff\xd8\xff')) return null;
+        for (let i = 0, pos = 2; i < 500; i++) {                       // a JPEG's segments up to its frame header
+            const b = await at(pos, 9), t = b[1];
+            if (b[0] !== 0xff || t === 0xd9 || t === 0xda) break;
+            if (t >= 0xc0 && t <= 0xcf && t !== 0xc4 && t !== 0xc8 && t !== 0xcc) return { ext: 'jpg', side: Math.max(b.readUInt16BE(5), b.readUInt16BE(7)) };
+            pos += t === 0xff ? 1 : t === 0x01 || (t >= 0xd0 && t <= 0xd7) ? 2 : 2 + b.readUInt16BE(2);
+        }
+        return { ext: 'jpg', side: 0 };
+    } finally { await fh.close().catch(() => {}); }
+}
+
+function make(o) {
+    const { now, sleep, log, set, api } = o;
+    const out = path.join(o.dir, 'out'), tmp = path.join(o.dir, 'tmp-n'), inDir = path.join(o.dir, 'in'), folder = path.join(out, 'papers');
+    const main = path.join(out, 'papers.json'), bad = main + '.bad';
+    let jobs = [], spent = {}, seen = 0;
+    let rest = set.key && !set.keyOk ? { why: 'key', until: Infinity } : { why: null, until: 0 };        // until a restart at the longest
+    let busy = null, dirty = false, tellAt = 0, refused = null, lost = false;
+    let held = null;                        // { m, usd }: what `spent` holds for the request on its way: no money of the month's yet
+    const unsaved = new Set();              // jobs not on the disk yet: nobody may start them
+
+    /* ---------------- the file ---------------- */
+
+    let tail = Promise.resolve();
+    /** One write at a time, each of what is true when its turn comes. -> written */
+    function save() {
+        tail = tail.then(async () => {
+            dirty = false;
+            try { await IO.writeJson(main, Object.assign({ v: 1, spent, papers: jobs }, lost ? { lost } : {}), tmp); return true; } catch (e) {
+                dirty = true;
+                log.warn('tg_file', { name: 'papers.json', reason: e.code || 'error' });
+                return false;
+            }
+        });
+        return tail;
+    }
+
+    async function load() {
+        const got = await IO.readJsonEx(main, FILE_MAX), f = got.value, why = got.why || (f && Array.isArray(f.papers) ? null : 'broken');
+        if (why === 'missing' && !(await IO.has(out, path.basename(bad)))) return;
+        if (why) {
+            // not taken for an empty one: the last broken list is kept beside, with its pages (tidy), he is told (loop), and the month's money is
+            // in status.json too. Missing with a broken one there: it broke, and the new one could not be written
+            log.warn('tg_file', { name: 'papers.json', reason: why });
+            if (why !== 'missing') await fsp.rename(main, bad).catch(() => {});
+            const s = await IO.readJson(path.join(out, 'status.json')), p = s && s.papers;
+            if (p && isNum(p.month_usd) && p.month_usd > 0 && isNum(s.at) && s.at > 0 && s.at <= now() + DAY) spent[month(s.at)] = p.month_usd;
+            lost = true;
+            await save();
+            return;
+        }
+        lost = f.lost === true;
+        if (f.spent && typeof f.spent === 'object') Object.keys(f.spent).forEach((k) => { if (/^\d{6}$/.test(k) && isNum(f.spent[k]) && f.spent[k] > 0) spent[k] = f.spent[k]; });
+        jobs = f.papers.filter((j) => j && isInt(j.n) && Array.isArray(j.u) && Array.isArray(j.pages));
+    }
+
+    const byN = (n) => jobs.find((j) => j.n === n);
+    /** The jobs of one paper: the photo's own and the corrections, by the photo's n. */
+    const paperOf = (j) => j.of || j.n;
+    /** He wrote «удали» after it. */
+    const dropped = (j) => jobs.some((x) => x.del && x.of === paperOf(j) && x.n > j.n);
+    const month = (t) => new Date(t).toISOString().slice(0, 7).replace('-', '');
+    /** Dollars of this month so far. */
+    const used = () => { const m = month(now()); return Math.max(0, (spent[m] || 0) - (held && held.m === m ? held.usd : 0)); };
+    /** Why nothing may be asked now, or null. */
+    const resting = () => (!set.key ? 'no_key' : now() < rest.until ? rest.why : used() >= set.usd ? 'limit' : null);
+
+    function status() {
+        const m = month(now()), why = resting();
+        return {
+            on: !!set.key, why: why === 'account' ? 'money' : why,       // the receiver has words for money only
+            month_usd: Math.round(used() * 10000) / 10000, limit_usd: set.usd,
+            month_n: jobs.filter((j) => j.state === 'read' && !j.del && month(j.done) === m).length
+        };
+    }
+
+    /* ---------------- taking them down ---------------- */
+
+    /** The file of a message: { f, kind, mid, size } or null. Telegram gives a photo in several sizes. */
+    function fileOf(m) {
+        const d = m.document, mid = isInt(m.message_id) ? m.message_id : null;
+        const p = Array.isArray(m.photo) ? m.photo.filter((x) => x && typeof x.file_id === 'string' && !(x.file_size > IMG_MAX))
+            .sort((a, b) => (b.width * b.height || 0) - (a.width * a.height || 0))[0] : null;
+        if (p) return { f: p.file_id, kind: 'photo', mid, name: null, size: null };
+        return d && typeof d.file_id === 'string' ? { f: d.file_id, kind: 'doc', mid, name: null, size: isInt(d.file_size) ? d.file_size : null } : null;
+    }
+
+    /** The first job of the paper that a text replies to: our message about it, or his own photo; null: neither. */
+    function rootOf(m) {
+        const mid = m.reply_to_message && m.reply_to_message.message_id;
+        if (!isInt(mid) || typeof m.text !== 'string' || /^\s*\//.test(m.text)) return null;
+        const x = o.sent().filter((s) => s.mid === mid).pop(), id = x && /^paper-(\d{1,15})$/.exec(x.id);
+        const own = id ? null : jobs.find((j) => j.pages.some((p) => p.mid === mid));
+        if (!id && !own) return null;
+        const j = own || byN(Number(id[1]));
+        return j ? paperOf(j) : Number(id[1]);
+    }
+
+    /** Ours to deal with. With Claude off a reply is a correction no more, only «удали» still works. */
+    const about = (m) => !!m && (!!fileOf(m) || (rootOf(m) !== null && (!!set.key || DEL_RE.test(m.text.trim()))));
+
+    /** A new job on the disk. -> { say: null }, or null when it could not be written */
+    async function add(m, u, fields) {
+        const used = new Set(o.prices().map((p) => p.n));
+        let n = Math.max(jobs.reduce((a, j) => Math.max(a, j.n), seen) + 1, now());
+        while (used.has(n)) n++;
+        const j = Object.assign({
+            n, u: [u], mg: null, at: isInt(m.date) && m.date > 0 ? Math.min(now(), m.date * 1000) : now(), note: null, re: null, of: null, pages: [],
+            state: 'new', tries: 0, bills: 0, next: 0, why: null, told: null, result: null, model: null, usd: 0, done: null
+        }, fields);
+        jobs.push(j);
+        unsaved.add(j);
+        const ok = await save();
+        unsaved.delete(j);
+        if (!ok) jobs = jobs.filter((x) => x !== j);
+        return ok ? { say: null } : null;
+    }
+
+    async function take(m, u) {
+        if (jobs.some((j) => j.u.indexOf(u) >= 0)) return { say: null };                 // Telegram gives it again: we died before its offset was saved
+        const file = fileOf(m), waiting = jobs.filter((j) => j.state === 'new');
+        if (!file) {
+            const of = rootOf(m), root = byN(of), words = Paper.line(m.text, 500);
+            if (DEL_RE.test(m.text.trim())) return add(m, u, { of, del: true, state: 'read', done: now() });
+            if (!root || dropped(root) || (root.state !== 'new' && !root.pages.some((p) => p.name))) return { say: TEXTS.gone };
+            if (waiting.length >= KEEP_MAX) return { say: TEXTS.full };
+            return words ? add(m, u, { of, note: words }) : { say: null };
+        }
+        const mg = typeof m.media_group_id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(m.media_group_id) ? m.media_group_id : null;
+        /** Said once an album, not once a picture. */
+        const once = (text) => { const k = mg && mg + text, r = { say: k && k === refused ? null : text }; refused = k; return r; };
+        if (!set.key) return once(TEXTS.off);
+        if (file.size > PDF_MAX) return once(TEXTS.size);
+        const note = Paper.line(m.caption, 500);
+        const j = mg && waiting.find((x) => x.mg === mg && !x.tries && x !== busy && !unsaved.has(x));
+        if (j) {
+            if (j.pages.length >= PAGES) return once(TEXTS.many);
+            const was = { u: j.u, pages: j.pages, note: j.note, next: j.next };
+            Object.assign(j, { u: j.u.concat(u), pages: j.pages.concat(file), note: note && j.note ? Paper.line(j.note + ' ' + note, 500) : j.note || note, next: now() + ALBUM_MS });
+            if (await save()) return { say: null };
+            Object.assign(j, was);
+            return null;
+        }
+        if (waiting.length >= KEEP_MAX) return once(TEXTS.full);
+        const re = o.repliedTo(m);
+        return add(m, u, { mg, note, re: re && re !== o.noRefuel ? re : null, pages: [file], next: mg ? now() + ALBUM_MS : 0 });
+    }
+
+    /* ---------------- the pages ---------------- */
+
+    /** The place where it was taken goes out of a picture before anybody has it: one that came as a file still holds it. */
+    async function noPlace(file) {
+        const b = await fsp.readFile(file);
+        if (!Exif.scrub(b)) return;
+        const fh = await fsp.open(file, 'r+');
+        try { await fh.writeFile(b); await fh.sync(); } finally { await fh.close().catch(() => {}); }
+    }
+
+    /** One page into out/papers. -> null, or { fail: code } | { wait: seconds } (Telegram's trouble: again later) */
+    async function fetchPage(j, i) {
+        const p = j.pages[i];
+        const r = await o.call('getFile', { file_id: p.f }, 30000);
+        if (!r.ok) return r.status === 400 || r.status === 404 ? { fail: 'file' } : { wait: r.retryAfter || 0 };
+        const file = path.join(tmp, process.pid + '.' + Date.now() + '.' + crypto.randomBytes(4).toString('hex') + '.tmp');       // clearTmp knows it
+        const d = await o.bot.download(r.json && r.json.result && r.json.result.file_path, file, p.kind === 'photo' ? IMG_MAX : PDF_MAX, 2 * MIN);
+        if (!d.ok) return d.net === 'too_big' ? { fail: 'size' } : d.net === 'bad_path' ? { fail: 'file' } : { wait: 0 };
+        try {
+            const is = await looksLike(file);
+            if (!is) return { fail: 'type' };
+            if (is.ext !== 'pdf' && (d.bytes > IMG_MAX || is.side > SIDE_MAX)) return { fail: 'pixels' };
+            if (is.ext !== 'pdf') await noPlace(file);
+            const name = j.n + '-' + (i + 1) + '.' + is.ext;
+            await IO.ensureDir(folder);
+            await fsp.rename(file, path.join(folder, name));
+            await Files.fsyncDir(folder);
+            Object.assign(p, { name, size: d.bytes });
+            return null;
+        } finally { await fsp.unlink(file).catch(() => {}); }            // renamed: there is none
+    }
+
+    /** The pages of a job on the disk, downloaded when missing. -> { list: [{ file, size, ext }] } | { fail } | { wait } */
+    async function pagesOf(j) {
+        const list = [];
+        for (let i = 0; i < j.pages.length; i++) {
+            const p = j.pages[i], size = () => (p.name ? fsp.lstat(path.join(folder, p.name)).then((s) => (s.isFile() ? s.size : 0), () => 0) : 0);
+            if (!(await size())) {
+                const bad = await fetchPage(j, i);
+                if (bad) return bad;
+            }
+            list.push({ file: path.join(folder, p.name), size: await size(), ext: p.name.split('.').pop() });
+        }
+        return list.reduce((a, p) => a + p.size, 0) > ALL_MAX ? { fail: 'long' } : { list };
+    }
+
+    /* ---------------- one job ---------------- */
+
+    /** What the log says of a job: never its words, its result or its cost. r: the answer it is about. */
+    function logJob(j, result, why, r) {
+        const x = r || {};
+        log.info('tg_paper', { kind: j.of ? 'fix' : 'photo', result, why, status: x.status, type: x.type, code: x.code || x.about || x.net, req: x.req, ms: x.ms, pages: j.pages.length, tries: j.tries });
+    }
+
+    async function end(j, fields, r) {
+        Object.assign(j, { why: null, done: now() }, dropped(j) ? { state: 'failed', why: 'del' } : fields);
+        if (j.why) j.told = j.why === 'del' ? 'del' : null;
+        logJob(j, j.state, j.why, r);
+        await save();
+    }
+    const fail = (j, why, r) => end(j, { state: 'failed', why }, r);
+
+    /**
+     * Again after a while, longer each time and at least as long as we are asked to wait. paid: this try may be billed; the last of BILLS ends the
+     * job. One that cost nothing never does: loop() ends the wait by its days.
+     */
+    async function later(j, why, r, seconds, paid) {
+        if (j.bills >= BILLS) return fail(j, 'tries', r);
+        j.tries = Math.min(j.tries, WAIT.length);                         // it came back: no crash
+        const ms = Math.max(paid ? LOST[j.bills - 1] : WAIT[j.tries - 1], Math.min(DAY, (seconds || 0) * 1000));
+        Object.assign(j, { why, next: now() + ms });
+        logJob(j, 'again', why, r);
+        await save();
+        if (ms > MIN) await tellWaiting(j, why);
+    }
+
+    /** The API said no, or nothing. counted: it was count_tokens that said it. */
+    async function trouble(j, r0, q, counted) {
+        const good = (c) => c.status === 200 && c.json && isNum(c.json.input_tokens);
+        let r = r0, v = Claude.verdict(r);
+        if (v === 'body') {
+            // the file, or something of ours around it that the API does not take (the schema, a beta)? Counting is free: it takes the same file
+            // without the rest, then a few words alone. When even those are refused it is the account or the key
+            if (!counted) r = await api.count(q);
+            v = good(r) ? 'request' : Claude.verdict(r);
+            if (v === 'body') {
+                r = await api.probe();
+                v = good(r) ? 'file' : Claude.verdict(r) === 'body' ? 'account' : Claude.verdict(r);
+            }
+            if (v === 'request' || v === 'account' || v === 'file') r = r0;          // the log says what the first one said
+        }
+        if (o.closed()) return null;
+        if (v === 'file') return fail(j, 'file', r);
+        if (v === 'other') return fail(j, 'answer', r);
+        if (v === 'again') return later(j, 'busy', r, r.retryAfter, !counted && billed(r0));
+        if (v === 'request') return later(j, v, r, HOUR / 1000);          // this one alone: the others may be fine
+        rest = { why: v, until: now() + HOUR };                          // money, account, key, model: for every job, and no try of this one
+        j.tries--;
+        j.why = v;
+        logJob(j, 'rest', v, r);
+        await save();
+        return tellWaiting(j, v);
+    }
+
+    async function answered(j, m, r) {
+        const again = () => {
+            if (j.why === 'json' || j.bills >= BILLS) return fail(j, 'answer', r);
+            Object.assign(j, { why: 'json', next: now() });
+            logJob(j, 'again', 'json', r);
+            return save();
+        };
+        if (m.stop_reason === 'schema_enforcement_failed') return again();
+        if (m.stop_reason === 'refusal') return fail(j, 'refused', r);
+        if (m.stop_reason === 'max_tokens' || m.stop_reason === 'model_context_window_exceeded') return fail(j, 'long', r);
+        if (m.stop_reason !== 'end_turn') return fail(j, 'answer', r);
+        const got = Claude.papersOf(m, now());
+        if (!got) return again();
+        if (!got.papers.length) return fail(j, 'nothing', r);
+        return end(j, { state: 'read', result: got.papers, model: typeof m.model === 'string' && /^claude-[a-z0-9.-]{1,60}$/.test(m.model) ? m.model : set.model }, r);
+    }
+
+    /** What was read of this paper last, for a correction. */
+    function formerOf(j) {
+        const x = jobs.filter((k) => k.n < j.n && (k.n === j.of || k.of === j.of) && k.state === 'read' && k.result).pop();
+        return x ? x.result : null;
+    }
+
+    async function work(j) {
+        const root = j.of ? byN(j.of) : j;
+        if (!root) return fail(j, 'gone');
+        if (j.tries >= TRIES || j.bills >= BILLS) return fail(j, 'tries');
+        j.tries++;
+        if (!(await save())) { j.tries--; return sleep(MIN); }
+        const got = await pagesOf(root);
+        if (o.closed()) return null;
+        if (got.fail) return fail(j, got.fail);
+        if (!got.list) return later(j, 'telegram', null, got.wait);
+        const q = { pages: got.list, note: root.note, fix: j.of ? j.note : null, former: j.of ? formerOf(j) : null, today: new Date(j.at).toISOString().slice(0, 10) };
+        if (!j.bills && q.pages.some((p) => p.ext === 'pdf')) {           // a PDF of a few hundred kB can have a hundred pages
+            const c = await api.count(q);
+            if (o.closed()) return null;
+            if (c.status !== 200 || !c.json || !isNum(c.json.input_tokens)) return trouble(j, c, q, true);
+            if (c.json.input_tokens > PDF_TOKENS) return fail(j, 'pages', c);
+        }
+        if (dropped(j)) return fail(j, 'del');
+        // from now on it counts as a full answer, in the month it is asked in; what comes back puts its own price there, or none
+        const m = month(now()), before = spent[m] || 0, usd0 = j.usd;
+        const pay = (usd) => { j.usd = usd0 + usd; spent[m] = before + usd; if (!spent[m]) delete spent[m]; };
+        held = { m, usd: Claude.lost(set.model) };
+        j.bills++;
+        pay(held.usd);
+        if (!(await save())) { j.bills--; j.tries--; pay(0); held = null; return sleep(MIN); }
+        const r = await api.read(q);
+        if (o.closed()) return null;                                      // counted already; asked again after the start
+        held = null;
+        const v = Claude.verdict(r);
+        if (!billed(r)) { j.bills--; pay(0); } else {
+            if (v === 'answer') pay(Claude.cost(r.json));
+            Object.keys(spent).sort().slice(0, -12).forEach((k) => { delete spent[k]; });
+        }
+        return v === 'answer' ? answered(j, r.json, r) : trouble(j, r, q, false);
+    }
+
+    /* ---------------- telling him ---------------- */
+
+    /** Why his photos wait: once for all that wait now, and again only for a reason he does not know. */
+    const knows = (j, why) => (j.knows || []).indexOf(why) >= 0;
+    /** He was told that the month's money is used up, for this photo; its corrections wait as long as it does. */
+    const limited = (j) => jobs.some((x) => knows(x, 'limit') && paperOf(x) === paperOf(j));
+    async function tellWaiting(j, why) {
+        if (knows(j, why) || now() < tellAt) return;
+        if (!(await o.say(TEXTS[why]))) { tellAt = now() + MIN; return; }
+        jobs.forEach((x) => { if (x.state === 'new') { x.told = why; if (!knows(x, why)) x.knows = (x.knows || []).concat(why); } });
+        await save();
+    }
+
+    /**
+     * The failures he was not told yet; a day later it is too late, as for the queue. A photo sent again for a correction of a paper that was
+     * read would be a second paper; when nothing of that photo was read, only a better photo helps.
+     */
+    async function tellFailed() {
+        const stands = (j) => jobs.some((x) => x.state === 'read' && !x.del && paperOf(x) === j.of);
+        for (const j of jobs.filter((x) => x.state === 'failed' && x.told !== x.why)) {
+            if (now() - j.done <= DAY) {
+                if (now() < tellAt) return;
+                if (!(await o.say(TEXTS[j.of && ['tries', 'answer', 'file'].indexOf(j.why) >= 0 && stands(j) ? 'fix' : j.why]))) { tellAt = now() + MIN; return; }
+            }
+            j.told = j.why;
+            await save();
+        }
+    }
+
+    /* ---------------- the loop ---------------- */
+
+    /** Out go: what the owner deleted, the oldest jobs the receiver has taken, old pages, files of no job. */
+    async function tidy() {
+        const f = (await IO.realDir(inDir)) ? await IO.readJson(path.join(inDir, 'papers.json')) : null;
+        if (f && isInt(f.seen) && f.seen > 0) seen = f.seen;
+        const gone = new Set(f && Array.isArray(f.gone) ? f.gone : []), before = jobs.length;
+        const idle = (j) => (j.state === 'read' || (j.state === 'failed' && j.told === j.why)) && !unsaved.has(j) && !jobs.some((x) => x.of === j.n && x.state === 'new');
+        const cut = (max, may) => { for (const j of jobs.slice()) if (jobs.length > max && idle(j) && may(j)) jobs = jobs.filter((x) => x !== j); };
+        jobs = jobs.filter((j) => (!gone.has(j.n) && !gone.has(j.of)) || (j.del && j.n > seen));       // «удали» itself until it is answered
+        cut(KEEP, (j) => j.n <= seen);
+        cut(KEEP_MAX, () => true);
+        let changed = jobs.length !== before;
+        jobs.forEach((j) => {
+            if (j.n <= seen && now() - j.at > FILES_DAYS * DAY && idle(j)) j.pages.forEach((p) => { if (p.name) { p.name = null; changed = true; } });
+        });
+        if (changed && !(await save())) return;
+        const names = new Set([].concat(...jobs.map((j) => j.pages.map((p) => p.name))));
+        // after a broken list a page of no job may be all there is of a photo: it goes with its paper or by its age
+        const broke = await IO.has(out, path.basename(bad));
+        const young = (name) => fsp.lstat(path.join(folder, name)).then((s) => now() - s.mtimeMs <= FILES_DAYS * DAY, () => false);
+        for (const name of await IO.listFiles(folder)) {
+            if (!names.has(name) && !(broke && !gone.has(parseInt(name, 10)) && await young(name))) await IO.removeFile(folder, name);
+        }
+    }
+
+    /** «печатает…» while it works. -> stop */
+    function typing() {
+        let on = true;
+        (async () => { while (on && !o.closed() && await o.typing()) await sleep(5000); })().catch(() => {});
+        return () => { on = false; };
+    }
+
+    async function loop() {
+        let tidyAt = 0, was = JSON.stringify(status());
+        while (!o.closed()) {
+            await sleep(2000);
+            if (o.closed()) break;
+            try {
+                if (dirty && !(await save())) { await sleep(MIN); continue; }
+                if (now() >= tidyAt) { tidyAt = now() + MIN; await tidy(); }
+                if (!o.ready()) continue;
+                if (lost && now() >= tellAt) { if (await o.say(TEXTS.lost)) { lost = false; await save(); } else tellAt = now() + MIN; }
+                const waiting = jobs.filter((j) => j.state === 'new' && !unsaved.has(j));
+                for (const j of waiting) if (dropped(j) || now() - j.at > (limited(j) ? LIMIT_DAYS : WAIT_DAYS) * DAY) await fail(j, 'tries');
+                // a correction waits for the photo itself and for the corrections before it; one that was refused for money goes last: should
+                // the refusal be its own after all, it must not keep the others waiting
+                const due = waiting.filter((j) => j.state === 'new' && j.next <= now() && !jobs.some((x) => x.state === 'new' && x.n < j.n && paperOf(x) === paperOf(j)))
+                    .sort((a, b) => (a.why === 'money') - (b.why === 'money'));
+                const why = resting();
+                if (due.length && why) { if (why !== 'no_key') await tellWaiting(due.find((j) => !knows(j, why)) || due[0], why); }
+                else if (due.length) {
+                    busy = due[0];
+                    const stop = typing();
+                    try { await work(busy); } finally { busy = null; stop(); }
+                }
+                await tellFailed();
+                const is = JSON.stringify(status());
+                if (is !== was) { was = is; await o.changed(); }
+            } catch (e) { log.error('tg_paper', { msg: String(e && (e.code || e.message) || e).slice(0, 60) }); await sleep(MIN); }
+        }
+    }
+
+    return { load, about, take, loop, tidy, status, get jobs() { return jobs; } };
+}
+
+module.exports = { make, TEXTS, looksLike };

@@ -14,6 +14,8 @@
  *   await pay.step()               its new answers, one by one. Never rejects. NOT beside a sweep: both write; report_web.js queues them
  *   await pay.refresh()            the records' litres as the history has them today (the gauge was still climbing, or a late trip came)
  *   await pay.ask(car, refuel)     the examples for a refuel's message, null once the owner knows how (ASK_UNTIL prices)
+ *   await pay.refuelsOf(car)       the refuels of its history;   await pay.about({ last, at, re })   the one a message of ours is about
+ *                                  (both for report_papers.js, whose prices, without n, stand among these records)
  *
  * Nothing twice, nothing lost: the record is saved first, then the answer goes into the queue, then n into prices_seen.json. After
  * a crash in between the same answer gives the same record (records carry n), and its message is found in the queue or in sent.json.
@@ -106,10 +108,10 @@ function make(o) {
         return out;
     }
 
-    /** The currency of the owner's last answer; null: none yet. */
+    /** The currency of the owner's last answer; null: none yet (a paper's price is no answer). */
     function lastCur(all) {
         let p = null;
-        all.forEach((list) => list.forEach((x) => { if (!p || (x.n || 0) > (p.n || 0)) p = x; }));
+        all.forEach((list) => list.forEach((x) => { if (!x.doc && (!p || (x.n || 0) > (p.n || 0))) p = x; }));
         return p ? p.cur : null;
     }
 
@@ -188,6 +190,13 @@ function make(o) {
             if (hit) return hit;
         }
         return null;
+    }
+
+    /** The refuel of a message of ours that a photo was sent as a reply to: as find(); nothing is written. */
+    async function about(x) {
+        const all = new Map();
+        for (const car of await rs.cars()) all.set(car, await rs.prices(car));
+        return find({ n: x.last, at: x.at, re: x.re }, answersOf(await rs.readTgPrices()), all);
     }
 
     /** One answer: its record, then its message. */
@@ -270,7 +279,7 @@ function make(o) {
 
     const ask = async (car, r) => ((await rs.prices(car)).length >= ASK_UNTIL ? null : Price.example(cfg.currency, r.litres));
 
-    return { changed, step, refresh, ask };
+    return { changed, step, refresh, ask, refuelsOf, about };
 }
 
-module.exports = { make, answersOf, match, tankCost, costs, COST_KM, ASK_UNTIL, NEWEST_DAYS };
+module.exports = { make, answersOf, match, tankCost, costs, COST_KM, ASK_UNTIL, NEWEST_DAYS, RE_RE };

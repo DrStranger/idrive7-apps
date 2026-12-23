@@ -8,7 +8,7 @@
  *   node tools/report_check.js [--verbose] [--only=1,2,7]
  *
  * One line per check ("ok", "FAIL", "info", "skip"), exit 1 on any failure, an uncaught exception, an unhandled
- * rejection or the 170 s watchdog. Temporary folders are removed at the end.
+ * rejection or the 300 s watchdog. Temporary folders are removed at the end.
  *   1. Runs: 0-100 from standing (10 Hz with ±30 ms jitter, 43 Hz; the speed every row, on change only, without the
  *      fresh mask, with a sensor dead zone), 80-120 from below (also after holding 80 with the reading over and under
  *      it: from the last crossing), the cancels (a lift, over 20 s, a gap over 500 ms),
@@ -2172,7 +2172,7 @@ async function checkHistoryReports() {
         r.text.indexOf('Давление приведено к 20 °C, чтобы мороз и нагрев не мешали сравнивать.') > 0 && r.text.indexOf('≈15 л/100 км') > 0 && r.text.indexOf('<td>2,22</td>') > 0 && r.text.indexOf('/t/' + CAR + '/' + name(8)) > 0 && r.text.indexOf('≈26 л') > 0,
     '15 /car, the old look: the same facts, the states in words, no script', r.text.slice(r.text.indexOf('<main>'), r.text.indexOf('<main>') + 700));
     const head = (/<header>[\s\S]*?<\/header>/.exec(r.text) || [''])[0];
-    ok(/<a href="\/">Поездки<\/a>(<a [^>]*>[^<]*<\/a>)*<a href="\/car">Состояние<\/a><a href="\/records">Рекорды<\/a>/.test(head), '15 ... «Состояние» in the header', head);
+    ok(/<a href="\/">Поездки<\/a>(<a [^>]*>[^<]*<\/a>)*<a href="\/car">Состояние<\/a><a href="\/papers">Документы<\/a><a href="\/records">Рекорды<\/a>/.test(head), '15 ... «Состояние» and «Документы» in the header', head);
     // the update from 0.34.1: reports of calculation 3 without the new fields, no health.json; one trip with a message held back then
     const recs = readJ(path.join(dir, 'reports', CAR, 'records.json'));
     const ixf = path.join(dir, 'reports', CAR, 'index.json');
@@ -3742,7 +3742,7 @@ async function checkPriceBridge() {
 async function main() {
     if (process.argv[2] === '--heap-child') return heapChild(process.argv[3]);
     const t0 = Date.now();
-    const watchdog = setTimeout(() => { console.log('FAIL report_check did not finish in 170 s'); process.exit(1); }, 170000);
+    const watchdog = setTimeout(() => { console.log('FAIL report_check did not finish in 300 s'); process.exit(1); }, 300000);
     watchdog.unref();
     try {
         if (want(1)) checkRuns();

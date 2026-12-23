@@ -41,7 +41,7 @@ const L = require('./lib/login');
 const T = require('./lib/trips');
 const { RepStore } = require('./lib/report_store');
 
-const VERSION = '0.37.0';
+const VERSION = '0.38.0';
 const TRIP_PATH = /^\/t\/([a-z0-9][a-z0-9-]{0,31})\/([A-Za-z0-9][A-Za-z0-9-]{5,63})(\.csv|\.gpx)?$/;
 const LOG_PATH = /^\/cars\/([a-z0-9][a-z0-9-]{0,31})\/logs\/([A-Za-z0-9._-]{1,100})$/;
 const API = {
@@ -70,7 +70,7 @@ const ACTIONS = new Set(['open', 'close', 'approve', 'reject', 'revoke']);
  *                                                                              (the CSRF token of the first part)
  *   nav         [{ href, label }]                                              links in the page header
  *   tripBox(car, trip, view) -> Promise of HTML for the trip page ('' for none; a throw is logged, the page still shows)
- *   data        { trip, records, tg }: the same as data for the new page (reports only; lib/ui_web.js reads it)
+ *   data        { trip, car, papers, records, tg }: the same as data for the new page (reports only; lib/ui_web.js reads it)
  *   start(), close() -> Promise                                                after listening / before stopping
  * A file that is not there is skipped (a worktree that builds one of them); one that is there and throws stops the start.
  */

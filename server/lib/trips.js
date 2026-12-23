@@ -364,7 +364,14 @@ function tzClock(tz) {
         const d = new Date(ms + offset(ms));
         return { y: d.getUTCFullYear(), mo: d.getUTCMonth() + 1, d: d.getUTCDate(), h: d.getUTCHours(), mi: d.getUTCMinutes(), s: d.getUTCSeconds() };
     }
-    return { offset, stamp, parts, pad };
+    /** The moment the local day y-mo-d (any d: 0 is the day before the 1st) comes to h:mi; an hour the clocks skip: the first moment after it. */
+    function at(y, mo, d, h, mi) {
+        const wall = Date.UTC(y, mo - 1, d, h || 0, mi || 0), day = 86400000;
+        const a = wall - offset(wall - day), b = wall - offset(wall + day);
+        const good = [a, b].filter((t) => t + offset(t) === wall);
+        return good.length ? Math.min.apply(null, good) : a;
+    }
+    return { offset, stamp, parts, at, pad };
 }
 
 /* ---------------- streaming ---------------- */

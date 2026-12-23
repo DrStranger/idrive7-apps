@@ -253,7 +253,8 @@ RECV_DATA/cams/out/                                    the camera builder's (cam
 RECV_DATA/reports/<car>/                               the receiver's: a report per trip, index, records, tyres, the last state
 RECV_DATA/reports/tmp/                                 tmp of what the receiver writes in reports/ and tg/
 RECV_DATA/tg/in/, tg/queue/                            the receiver's: the binding code's hash, /status and /last texts, messages to send
-RECV_DATA/tg/out/                                      the Telegram bridge's (tg container): status, the bound chat, what was sent
+RECV_DATA/tg/out/                                      the Telegram bridge's (tg container): status, the bound chat, what was sent, what was read of the owner's papers
+RECV_DATA/papers/index.json, papers/files/             the owner's receipts and work orders: what was read, and the photos (0.38.0, server/PAPERS.md)
 ```
 
 Every file is written tmp (`wx`, 0600) → fsync → rename → fsync of the folder; folders are 0700. The trip pages read
@@ -269,10 +270,12 @@ one. Derived views use each seq's first version; variants are kept and counted.
   the runs with their conditions, temperatures, tyre pressures, warnings; no coordinates), `records.json`,
   `tyres.json` (the last 20 trips), `state.json` (odometer, range, fuel, tyres at the last switch-off). A report is
   made again from the segments whenever they change.
+- `papers/` — the receiver's alone (server/PAPERS.md): `index.json` (the records: kind, date, seller, sums, works, the refuel a receipt belongs to) and
+  `files/<n>-<i>.<ext>`, the photos and PDFs, until the owner deletes the paper.
 - `tg/` — the Telegram bridge's exchange with the receiver: `in/control.json` (the SHA-256 of the binding code, never
   the code), `in/answers.json` (the texts of /status and /last), `queue/` (messages waiting, deleted once sent or
-  refused), `out/` (written by the bridge: its status, the bound chat's id, the last 200 sends without their text).
-  The bot's token is in no file.
+  refused), `out/` (written by the bridge: its status, the bound chat's id, the last 200 sends without their text, `papers.json` and `papers/` with the
+  owner's photos and what Claude read there, 60 days). The bot's token and the Claude key are in no file.
 
 **utc back-fill:** a segment written before the car's clock was set (meta `clock` `unset`) takes `off_ms` from the
 nearest segment (by seq) of the same trip and boot whose clock was set; with none, the trip's time is unknown.
@@ -282,8 +285,8 @@ nearest segment (by seq) of the same trip and boot whose clock was set; with non
 `/` trips, `/t/<car>/<trip>` a trip, `/t/<car>/<trip>.csv` (`?excel=1`: `;`, decimal commas, BOM, CRLF, and
 `fresh` as `0x<hex>`: bare, Excel would read a mask like `00000000000000e5` as a number and lose its bits),
 `/t/<car>/<trip>.gpx`, `/cars` pairing and keys, `/cars/<car>/logs/<file>`, `/cams` the camera base, `/car` the tyres
-and the fuel (0.35.0), `/records` the records, `/tg` Telegram. Its POSTs (`/cars/open`, `close`, `approve`, `reject`, `revoke`; `/cams/modes`,
-`sources`, `refresh`, `accept_held`, `manual_add`, `manual_del`, `mark_accept`, `mark_reject`, `unhide`; `/car/wheels` (`car`, `before`), `/car/wheels-undo` (`car`, `set`), `/tg/code`,
+and the fuel (0.35.0), `/papers` the receipts and work orders (0.38.0; a page of one: `/ui/papers/<file>`), `/records` the records, `/tg` Telegram. Its POSTs (`/cars/open`, `close`, `approve`, `reject`, `revoke`; `/cams/modes`,
+`sources`, `refresh`, `accept_held`, `manual_add`, `manual_del`, `mark_accept`, `mark_reject`, `unhide`; `/car/wheels` (`car`, `before`), `/car/wheels-undo` (`car`, `set`), `/papers/delete` (`id`), `/tg/code`,
 `unbind`, `test`) must come from the page itself: `Sec-Fetch-Site: same-origin`, or an `Origin` naming this host,
 else 403; a module's form is `application/x-www-form-urlencoded` of at most 4096 bytes. Every one also carries the
 session's CSRF token (below), else 403 and nothing is done. The merged CSV's header is `utc_ms,time,mono_ms,fresh,` then every format-1 column in order, then
@@ -340,7 +343,7 @@ cookie, a session id, a token or `next`.
 ### The new look (same login)
 
 The page in `server/web` (React, Tailwind, shadcn/ui), built into `server/web/dist` and served by `lib/ui_web.js` on
-the old pages' paths: `/`, `/t/<car>/<trip>`, `/car`, `/cars`, `/records`, `/tg`, `/cams`, `/racebox`, `/racebox/<car>/<id>`
+the old pages' paths: `/`, `/t/<car>/<trip>`, `/car`, `/papers`, `/cars`, `/records`, `/tg`, `/cams`, `/racebox`, `/racebox/<car>/<id>`
 answer its `index.html` with its own CSP (scripts, fonts and `fetch` from this site only, no inline script, never
 framed); `/ui/assets/<file>` are its hashed files, cached for a year; `/ui/<screen>` redirects to `/<screen>`. The old
 pages answer instead with `?old=1` (a cookie `cc_view=old` keeps the wish until `?old=0`) and whenever there is no
@@ -355,8 +358,10 @@ It reads JSON, GET only:
 | `/ui/api/trips?p=N` | the trips page by page, newest first; disk use; the month; km per day for 14 days |
 | `/ui/api/trip?car=&trip=[&more=1]` | one trip: its figures, the charts' 600 columns, G-G, the report (with `modes`: the drive modes' shares, or null; `refuels`: each with its words and the tank that ended there, often none), the RaceBox files that cover it, the track (`pts` in metres from its own corner for the drawing without a map, `ll` the same points' latitude and longitude for the map, `osm` the first point for «на карте»); `more=1`: the other sensors' charts |
 | `/ui/api/thumbs?car=&trips=a,b` | the list's pictures, up to 50 trips: 48 speeds and the track's shape in 0..100 (no coordinates) |
-| `/ui/api/cars?m=`, `/ui/api/tg?m=` | pairing and keys; Telegram; `m`: the message code a button's redirect carries |
-| `/ui/api/car[?car=][&m=]` | «Состояние»: the tyres at 20 °C against their own habit, the trips' pressures, the fuel level, the current and the closed tanks, `counting`: the old trips still to be counted after an update (the shape: the top of `lib/car_health.js`); without `car`, or with one that has no reports, the car that drove last |
+| `/ui/api/cars?m=`, `/ui/api/tg?m=` | pairing and keys; Telegram (`papers`: whether photos are read, as `state` of `/ui/api/papers`); `m`: the message code a button's redirect carries |
+| `/ui/api/car[?car=][&m=]` | «Состояние»: the tyres at 20 °C against their own habit, the trips' pressures, the fuel level, the current and the closed tanks, `counting`: the old trips still to be counted after an update, `service`: the last works by the papers and when the next are due, or null (its shape: PAPERS.md «Pages and API»; the rest: the top of `lib/car_health.js`); without `car`, or with one that has no reports, the car that drove last |
+| `/ui/api/papers[?m=]` | «Документы»: `state` (is it on, why not, the month's cost), `totals` per year and kind, `papers` newest first with their pages' links, `message` (the shape: PAPERS.md «Pages and API») |
+| `/ui/papers/<n>-<i>.<ext>` | a photo or PDF of a paper: `nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `private, max-age=86400`, a PDF as an attachment; 404 for any other name |
 | `/ui/api/records` | the records |
 | `/ui/api/cams?m=` | «Камеры»: the old page's words (state, «Внимание», the file lines, the footer), every country and source, the marks with what their form offers, the owner's records, the hidden cameras, the packs |
 | `/ui/api/racebox?m=`, `/ui/api/racebox/file?car=&id=&m=` | «RaceBox»: the files; one file: its figures, the match in words, the charts' columns, its track in metres |
@@ -364,4 +369,4 @@ It reads JSON, GET only:
 
 Its buttons post the very forms above (same checks, the CSRF token as `x-csrf-token`); the page reads the `m` code
 from where the answer redirects. Without a session every `/ui/api/*` answers 401 `{"error":"login"}`, and
-`/ui/tiles/*` 303 to the login like a page.
+`/ui/tiles/*` and `/ui/papers/*` 303 to the login like a page.

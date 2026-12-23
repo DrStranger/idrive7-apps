@@ -23,14 +23,18 @@
  *     trip came days late or was too short for a message of its own.
  *   - what the owner answers it (report_price.js): the price of the refuel, looked for every cfg.reportPriceMs (3 s) and at every
  *     sweep, in the same queue (serial).
- *   - the pages: /car («Состояние»), /records («Рекорды»), /tg («Telegram»), the «Отчёт» box on the trip page; the actions /tg/code,
- *     /tg/unbind, /tg/test, /car/wheels, /car/wheels-undo (same-origin checked by receiver.js).
+ *   - the photos of receipts and work orders he sends (report_papers.js), looked for likewise: a sweep files them before it tells of
+ *     the refuels, so a receipt sent from the pump has its price in the refuel's own message.
+ *   - the pages: /car («Состояние»), /papers («Документы»), /records («Рекорды»), /tg («Telegram»), the «Отчёт» box on the trip page, a
+ *     paper's photo /ui/papers/<file>; the actions /tg/code, /tg/unbind, /tg/test, /car/wheels, /car/wheels-undo, /papers/delete
+ *     (same-origin checked by receiver.js).
  *
  * The receiver stays offline: the Telegram bridge (server/tg/main.js) is another process; the two talk only through
  * files in data/tg. This module never reads RECV_TG_TOKEN. The binding code lives only in this process's memory (its
  * sha256 goes to tg/in/control.json).
  */
 const crypto = require('crypto');
+const { pipeline } = require('stream/promises');
 const Config = require('./config');
 const Log = require('./log');
 const H = require('./http');
@@ -42,6 +46,7 @@ const Health = require('./car_health');
 const Price = require('./fuel_price');
 const Sum = require('./car_sum');
 const Pay = require('./report_price');
+const Papers = require('./report_papers');
 const { RepStore } = require('./report_store');
 
 const LOG_FIELDS = ['complete', 'runs', 'warn_n', 'queued', 'silent', 'left', 'removed_n', 'dir', 'runs_car'];
@@ -55,6 +60,7 @@ const MIN_KM = 0.5, MIN_DRIVE_MS = 60000;
 const RETRY_MS = HOUR;               // a report that failed is tried again after this (or when its trip changes)
 const RUNS_INDEX = 10;               // runs of each kind kept in index.json per trip (the fastest 'ok' ones) ...
 const RUNS_INDEX_LAST = 5;           // ... and the latest
+const PAGE_TYPES = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif', pdf: 'application/pdf' };
 const isNum = (v) => typeof v === 'number' && isFinite(v);
 
 /** The trip is done: 'final' (its last segment came, nothing missing), 'partial' (waited long enough), or null. */
@@ -181,6 +187,31 @@ async function make(ctx) {
 
     const pay = Pay.make({ cfg, log, rs, text, multi: manyCars, sent: sentList, ready: () => dirs.rep && dirs.tg });
 
+    /** The car that drove last, or null. */
+    async function newestCar() {
+        let car = null, at = -Infinity;
+        for (const c of await rs.cars()) {
+            const ix = await rs.index(c), last = Object.keys(ix.trips).reduce((a, id) => Math.max(a, ix.trips[id].sort || 0), 0);
+            if (last > at) { at = last; car = c; }
+        }
+        return car;
+    }
+
+    /**
+     * The refuels that may still move or go: (trip, r) -> bool. A trip before it is here and still to be counted (one that failed twice is
+     * not waited for), or kilometres are missing before the pump and that trip may be on its way. No message tells of one, no receipt is put to it.
+     */
+    function unsettled(car, ix, list) {
+        const now = cfg.now(), n = (y) => (failed.get(car + '/' + y.trip) || { n: 0 }).n, came = new Map(list.map((y) => [y.trip, y.received_last]));
+        const first = list.reduce((a, y) => (inHistory(ix.trips[y.trip], basisOf(y)) || n(y) > 1 ? a : Math.min(a, y.sortKey)), Infinity);
+        return (trip, r) => first < ix.trips[trip].sort || !!(r.more && now - came.get(trip) < waitH * HOUR);
+    }
+
+    const papers = Papers.make({
+        cfg, log, rs, text, pay, multi: manyCars, sent: sentList, newestCar, ready: () => dirs.rep && dirs.tg,
+        unsettled: async (car) => unsettled(car, await rs.index(car), store.list().filter((v) => v.car === car))
+    });
+
     /**
      * Queues the trip's message when every condition holds (REPORTS.md "The queue"). -> { queued: { at, id } | null,
      * skip: null | why, found? }. The file name is the trip's, so a message already handed over (still queued, or sent) is
@@ -247,7 +278,7 @@ async function make(ctx) {
             left.forEach((n) => moved.push(n));
         });
         moved.sort((a, b) => (a.odo || 0) - (b.odo || 0));                       // as the refuels, so that each finds its own
-        const f = (y) => failed.get(car + '/' + y.trip);
+        const early = unsettled(car, ix, list);
         const note = async (x, id, why) => {
             const n = { at: now, odo: x.r.odo, lo: x.r.lo, t: x.t };
             if (why) { n.why = why; if (id) n.of = id; } else n.id = id;
@@ -265,18 +296,15 @@ async function make(ctx) {
             } else if (x.e.tg_before) await note(x, null, 'before');
             else if (!isNum(x.t) || now - x.t > FUEL_DAYS * DAY) await note(x, null, 'old');
             else {
-                // a trip before it still to be counted (one that failed twice is not waited for)
-                if (list.some((y) => y.sortKey < x.e.sort && !inHistory(ix.trips[y.trip], basisOf(y)) && !(f(y) && f(y).n > 1))) continue;
-                // kilometres missing before the pump: that trip may be on its way
-                if (x.r.more && x.v && now - x.v.received_last < waitH * HOUR) continue;
+                if (early(x.trip, x.r)) continue;
                 const st = await rs.readTgStatus();
                 if (!st || st.on !== true) continue;
                 const chat = await rs.readTgChat();
                 if (!chat || chat.chat_id === null || chat.chat_id === undefined) continue;
                 const id = 'fuel-' + car + '-' + x.trip + '-' + ((x.e.tg_fuel || []).length + 1);
                 if (!(await rs.inQueue(id)) && !(await wasSent(id))) {
-                    const rep = await rs.readReport(car, x.trip);
-                    await rs.enqueue({ id, kind: 'fuel', text: text.fuelMessage(car, x.r, rep ? rep.tz_min : null, { multi: manyCars(), ask: await pay.ask(car, x.r) }), silent: false, created: now });
+                    const rep = await rs.readReport(car, x.trip), paid = await papers.paid(car, x.trip, x.r).catch(() => null);
+                    await rs.enqueue({ id, kind: 'fuel', text: text.fuelMessage(car, x.r, rep ? rep.tz_min : null, { multi: manyCars(), paid, ask: paid ? null : await pay.ask(car, x.r) }), silent: false, created: now });
                 }
                 await note(x, id);
             }
@@ -713,6 +741,7 @@ async function make(ctx) {
                 log.error('report', { car: v.car, trip: v.trip, result: 'error', msg: String(e && (e.code || e.message) || e) });
             }
         }
+        if (!closed) await serial(() => papers.sweep());
         await serial(() => fuelNotes(store.list()));
         if (!closed) await serial(() => pay.step());
         if (!closed) await serial(() => pay.refresh()).catch((e) => log.warn('report_price', { result: 'error', reason: e.code || 'error' }));
@@ -733,9 +762,10 @@ async function make(ctx) {
         if (timer.unref) timer.unref();
     }
 
-    /** The owner waits for his answer: a look at the bridge's file every few seconds, its reading only when it is another one. */
+    /** The owner waits for his answer: a look at the bridge's files every few seconds, their reading only when they are other ones. */
     async function priceLook() {
         if (!closed && await pay.changed()) await serial(() => (closed ? null : pay.step()));
+        if (!closed && await papers.changed()) await serial(() => (closed ? null : papers.step()));
     }
     function schedulePrices() {
         if (closed) return;
@@ -786,6 +816,25 @@ async function make(ctx) {
             if (code === 'wheels' || code === 'undo') await correctWheels(car).catch(failure);
             return back(code);
         });
+    }
+
+    /* ---------------- «Документы» ---------------- */
+
+    /** POST /papers/delete (id). */
+    async function papersAction(req, res, name, form) {
+        const back = (m) => H.redirect(res, '/papers?m=' + m), id = String(form.get('id') || '');
+        const d = await ensureDirs();
+        return d.rep && d.tg ? back(await serial(() => papers.remove(id))) : back('norep');
+    }
+
+    /** GET /ui/papers/<file>: a page of a paper as he sent it. A stranger's file: nothing in it may run, a PDF is only for saving. */
+    async function paperPage(req, res, name) {
+        const f = await rs.openPage(name);
+        if (!f) return ctx.ui.notFound(res);
+        const h = { 'content-type': PAGE_TYPES[f.ext], 'content-length': String(f.size), 'cache-control': 'private, max-age=86400', 'content-security-policy': "default-src 'none'; sandbox" };
+        if (f.ext === 'pdf') h['content-disposition'] = 'attachment; filename="' + name + '"';
+        res.writeHead(200, H.headers(h));
+        return pipeline(f.fh.createReadStream({ end: Math.max(0, f.size - 1) }), res).catch(() => {});         // he closed the page
     }
 
     /* ---------------- Telegram: the owner's actions ---------------- */
@@ -842,7 +891,7 @@ async function make(ctx) {
         return ctx.ui.notFound(res);
     }
 
-    const pages = P.make({ cfg, store, rs, text, ui: ctx.ui, waitH, readiness, basisOf, sameBasis, sameSegs, waiting, sortsOf, code, control, dirsOk: () => dirs });
+    const pages = P.make({ cfg, store, rs, text, ui: ctx.ui, waitH, readiness, basisOf, sameBasis, sameSegs, waiting, sortsOf, newestCar, papers, code, control, dirsOk: () => dirs });
 
     if (typeof cfg.reportHook === 'function') cfg.reportHook({ sweep, priceLook, compute, rs, readiness, basisOf, code: () => mem, writeAnswers });
 
@@ -851,15 +900,18 @@ async function make(ctx) {
         api: {},
         page(p) {
             if (p === '/car') return pages.car;
+            if (p === '/papers') return pages.papers;
             if (p === '/records') return pages.records;
             if (p === '/tg') return pages.tg;
-            return null;
+            const m = /^\/ui\/papers\/([^/]+)$/.exec(p);
+            return m ? (req, res) => paperPage(req, res, m[1]) : null;
         },
         actions: [
             { prefix: '/tg/', names: ['code', 'unbind', 'test'], run: (req, res, name) => action(req, res, name) },
-            { prefix: '/car/', names: ['wheels', 'wheels-undo'], run: wheelsAction }
+            { prefix: '/car/', names: ['wheels', 'wheels-undo'], run: wheelsAction },
+            { prefix: '/papers/', names: ['delete'], run: papersAction }
         ],
-        nav: [{ href: '/car', label: 'Состояние' }, { href: '/records', label: 'Рекорды' }, { href: '/tg', label: 'Telegram' }],
+        nav: [{ href: '/car', label: 'Состояние' }, { href: '/papers', label: 'Документы' }, { href: '/records', label: 'Рекорды' }, { href: '/tg', label: 'Telegram' }],
         tripBox: (car, trip, view) => pages.tripBox(car, trip, view),
         data: pages.data,               // the same as data for the new page (lib/ui_web.js)
         async start() { schedule(firstMs); schedulePrices(); },

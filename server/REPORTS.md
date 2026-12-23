@@ -4,17 +4,18 @@ The receiver turns every finished trip into a short report: distance, time, spee
 car's own times since Cat Clusters 0.31, else found in the rows), temperatures, tyres, warnings only when something is
 wrong. The owner sees it on the trip page and on
 «Рекорды», and gets one Telegram message per trip and one per refuel; answered with a price, that one says what the last
-tank and a kilometre cost. A summary of every week and month comes too (0.37.0). «Состояние» (0.35.0) shows the tyres against their own habit and the
+tank and a kilometre cost. A summary of every week and month comes too (0.37.0). A photo of
+a receipt or a work order is read by Claude and filed (0.38.0): PAPERS.md; here only what it touches. «Состояние» (0.35.0) shows the tyres against their own habit and the
 fuel from one refuel to the next. This file is for whoever changes that code.
 
 | part | files | runs in |
 |---|---|---|
-| the receiver's module | `lib/report_web.js` (sweep, queue, actions), `lib/report_calc.js` (runs, tyres, warnings; the runs' search is `../shared/runs.js`, the car's own timer), `lib/car_health.js` (the car's history: tyres at 20 °C, refuels and tanks; pure functions), `lib/car_sum.js` (the weekly and monthly summary: the calendar, when it is due, its numbers; pure functions), `lib/report_price.js` with `lib/fuel_price.js` (what the owner paid), `lib/report_text.js` (Russian texts), `lib/report_pages.js` (pages), `lib/report_store.js` (files), `lib/report_io.js` (careful file access) | `receiver` (it has the trips; no network) |
-| the bridge | `tg/main.js` (loops, binding, commands, sending), `tg/bot.js` (Bot API client) | `tg` (outbound to api.telegram.org only; sees only `data/tg`) |
-| tests | `../tools/report_check.js` | Node 20+, offline |
+| the receiver's module | `lib/report_web.js` (sweep, queue, actions), `lib/report_calc.js` (runs, tyres, warnings; the runs' search is `../shared/runs.js`, the car's own timer), `lib/car_health.js` (the car's history: tyres at 20 °C, refuels and tanks; pure functions), `lib/car_sum.js` (the weekly and monthly summary: the calendar, when it is due, its numbers; pure functions), `lib/report_price.js` with `lib/fuel_price.js` (what the owner paid), `lib/report_papers.js` with `lib/paper.js` (his receipts and work orders, PAPERS.md), `lib/report_text.js` (Russian texts), `lib/report_pages.js` (pages), `lib/report_store.js` (files), `lib/report_io.js` (careful file access) | `receiver` (it has the trips; no network) |
+| the bridge | `tg/main.js` (loops, binding, commands, sending), `tg/bot.js` (Bot API client), `tg/papers.js` with `tg/claude.js` and `tg/exif.js` (papers) | `tg` (outbound to api.telegram.org, and to api.anthropic.com with a key; sees only `data/tg`) |
+| tests | `../tools/report_check.js`; papers: `../tools/papers_check.js`, `../tools/papers_bridge_check.js`, `../tools/papers_e2e_check.js` | Node 20+, offline |
 
 `receiver.js` loads `lib/report_web.js` by itself (`MODULE_FILES`); nothing else in the receiver knows about reports.
-The receiver never reads `RECV_TG_TOKEN`: only the bridge does. The two processes talk through files in `data/tg`
+The receiver never reads `RECV_TG_TOKEN` or `RECV_CLAUDE_KEY`: only the bridge does. The two processes talk through files in `data/tg`
 only.
 
 ## When a trip is done
@@ -328,6 +329,11 @@ record or a message is done, and so is an answer over a day old. The file is ano
 The refuel's message says how to answer (`Ответьте ценой, например 9500: посчитаю, во сколько вышел километр`; with `more` a litre's
 price) while the car has fewer than 3 prices, with an example for these litres in the server's currency.
 
+**From a receipt** (0.38.0, `report_papers.js follow`): the same list has records `{ id: 'paper-<n>', odo, lo, t, litres, more, value, per: 'l', cur, at, doc: '<the paper's id>', typed? }`,
+without `n`. They follow the papers: made anew from `papers/index.json` at every change, gone with the paper (one whose photo nobody knows any more, because that file was lost, stays: PAPERS.md). One per refuel as before: of a typed price and a receipt
+the later one counts, and a typed one that a receipt replaced stands again when the paper is deleted (`typed`). A receipt's currency is not «the last answer's». A text that is a reply to a paper's
+message is a correction of that paper and never a price.
+
 ## Warnings
 
 Only when something is wrong; no data, no warning (never «0 °C»). The constants are `TH` in `report_calc.js`.
@@ -359,7 +365,7 @@ trip deleted from the server stays in the table without a link (`tripThere`). A 
 temperatures (after 3 trips) or the fuel level is told so (`seen`), not promised a figure after more trips. While old trips
 are being counted after an update: «Сервер считает старые поездки: осталось 9», nothing else. A closed tank has `cost`
 (`{ sum, km, cur, text }`, «≈14 400 дин · ≈60 дин/км», `report_price.js costs`) when the refuel that ended it has a price;
-`fuel.price` is the last one. The trip's JSON (`/ui/api/trip`) has the refuels as
+`fuel.price` is the last one. `service`: «Обслуживание» from the work orders, null without any (PAPERS.md). The trip's JSON (`/ui/api/trip`) has the refuels as
 `report.refuels: [{ text, litres, more, tank }]`; the new warnings are among
 `report.warnings`.
 
@@ -374,15 +380,18 @@ data/reports/                          the receiver's alone (no other container 
   <car>/records.json, tyres.json, state.json
   <car>/prices.json                    { v, prices: [record] } what the owner paid (above); prices.json.bad: the last broken one
   prices_seen.json                     { v, n } the last answer of out/prices.json that was done
-  tmp/                                 tmp of EVERY file the receiver writes here and in data/tg
+  tmp/                                 tmp of EVERY file the receiver writes here, in data/papers and in data/tg
+data/papers/                           the receiver's alone: index.json, files/ (PAPERS.md «Files»)
 data/tg/                               mounted read-write into the tg container
   in/control.json                      R  { bind: { code_sha256, exp, n }, unbind_n, test_n }
   in/answers.json                      R  { v, at, status, last, help }
+  in/papers.json                       R  { v, seen, gone } which papers the receiver has, which the owner deleted
   queue/<id>.json                      R creates, T deletes   { id, kind: 'trip' | 'fuel' | 'sum' | 'test' | ..., text, silent, created }
-  out/status.json                      T  { v, on, why (null | 'connecting' | 'no_token' | 'bad_token'), bot, at, last_ok, last_err, chat (bool), sent_n, failed_n, burned_n }
+  out/status.json                      T  { v, on, why (null | 'connecting' | 'no_token' | 'bad_token'), bot, at, last_ok, last_err, chat (bool), sent_n, failed_n, burned_n, papers }
   out/chat.json                        T  { chat_id | null, bound_at, bind_n }
   out/sent.json                        T  { v, sent: [{ id, at, ok, code?, mid? }] } the last 200; mid: Telegram's number of the message
   out/prices.json                      T  { v, prices: [{ n, at, values, per, cur, re }] } the owner's prices, the newest 50 (above)
+  out/papers.json, out/papers/         T  what was read of his photos, and the photos (PAPERS.md); papers.json.bad: the last list that could not be read
   out/state.json                       T  { offset, applied: { bind_n, unbind_n, test_n }, fails_n, fails_for }
   tmp-n/                               T's tmp
 ```
@@ -395,7 +404,7 @@ folder at 0500).
 `data/tg` writable, so it could put a link, a FIFO or a huge file where the receiver works. So: the receiver's tmp is
 `reports/tmp`, never a folder in `data/tg` (a tmp folder swapped for a link to `..` would make a start-up clean-up wipe
 `keys.json`); every folder written into is checked to be a real folder first (`unsafe_dir`); files of `tg/out` are
-opened `O_NOFOLLOW | O_NONBLOCK`, must be plain files of at most 1 MiB, and broken JSON is null; tmp clean-up removes
+opened `O_NOFOLLOW | O_NONBLOCK`, must be plain files of at most 1 MiB (`papers.json` 4 MiB, a page of a paper 15 MiB), and broken JSON is null; tmp clean-up removes
 only plain files named like our tmp files, never recursively; a queue file is removed with unlink (a link goes, never
 its target). The bridge reads `tg/in` and the queue the same way.
 
@@ -464,7 +473,8 @@ refuel), once per refuel, never silent:
 https://<RECV_DOMAIN>/car
 ```
 
-The time is the start of the first trip that has the new level (or when it rose inside a trip). «С начала записи 17.12:»
+With a receipt already there (the papers are filed before this in the same sweep) it has `По чеку: 45,62 л, 9 170 дин (201 дин/л)`, what the tank and a
+kilometre cost, and no question. The time is the start of the first trip that has the new level (or when it rose inside a trip). «С начала записи 17.12:»
 for a `first` tank. It is apart from the trip's message because the car sends its trips up to days late (half of the
 first 20 came more than twelve hours after they ended), when a trip has no message any more, and because the history may know a refuel only after older
 trips were counted. At every sweep the refuels without a note in `index.json` (`tg_fuel`, one per refuel of the trip) are
@@ -474,7 +484,8 @@ comes first. After 12 notes a trip is told of no more, whatever its data say (an
 
 - not older than 14 days, else `'old'`; the bridge off or no chat bound: it waits;
 - every trip before it that is on the server has its row in the history (one still coming in is waited for, at most
-  `RECV_REPORT_WAIT_H`; one that failed twice is not); with `more`, the missing trip has as long to come;
+  `RECV_REPORT_WAIT_H`; one that failed twice is not); with `more`, the missing trip has as long to come (`unsettled`: a receipt waits
+  for its refuel by the same rule);
 - not told already: a trip that comes late may take the refuel over from the one it was told under. That trip has it no
   more, its note is left without a refuel, and the new one is the same: `'same'`, and the note that was left is `gone` (it
   stands for no other one). Two real refuels close together in different trips keep a refuel each, so both are told;
@@ -527,8 +538,8 @@ most the last week's and the last month's, once their trips are counted again.
 Since 0.34.0 the receiver also queues a note of each new login to the site and of a login storm (receiver.js
 `noteMaker`, README «Пароль»), under the same conditions (the bridge on, a chat bound): «Вход на сайт: iPhone · Safari,
 19.12 в 03:15. …», the device label and the time, never an address. Their ids are `auth-login-<ms>-<hex>` and
-`auth-storm-<ms>-<hex>` (since 0.34.1; the queue takes `trip-`, `fuel-`, `price-`, `sum-`, `test-` and `auth-`), so «Telegram» lists them as
-«вход на сайт» and «попытки входа».
+`auth-storm-<ms>-<hex>` (since 0.34.1; the queue takes `trip-`, `fuel-`, `price-`, `paper-`, `sum-`, `test-` and `auth-`), so «Telegram» lists them as
+«вход на сайт» and «попытки входа» (a paper's answer, `paper-<n>`: «документ»).
 
 **Once per trip**: the file name is the trip's; before queueing, the receiver looks for that file in the queue and for
 its id in the bridge's `sent.json` (the bridge writes `sent.json` before it deletes a file), so a crash between the
@@ -556,7 +567,8 @@ No trip yet: «Пока нет поездок».
   chat goes to `chat.json`, «Готово. Сюда будут приходить отчёты о поездках. Команды: /status, /last.». Wrong: a short
   answer, at most 4 times; the 5th burns the code (`status.burned_n`), then silence until a new code.
 - From the bound chat: `/status`, `/last`, `/help` from `answers.json`; a price goes to `prices.json` (above) without an
-  answer of its own; anything else: help. Any other chat: no answer
+  answer of its own; a photo, a file and a reply to a paper's message go to `papers.js` (before the price, PAPERS.md); a video, a voice message, an audio
+  file: «Видео и голос не читаю. Чек пришлите фото, поправку напишите текстом»; a sticker, a location, a service message: nothing; any other text: help. Any other chat: no answer
   at all.
 - `unbind_n` grew: `chat.json {chat_id: null}`; queued messages wait (and expire after 24 h).
 - Sending: `sendMessage` with `link_preview_options: {is_disabled: true}` (else Telegram itself would fetch the trip
@@ -582,8 +594,8 @@ One JSON line per event (`lib/log.js`), the modules' own field names added with 
 `Log.NEVER`). Receiver: `report` (car, trip, result, complete, ms, segs, rows, runs, runs_car, warn_n),
 `report_runs` (a warning: car, trip, seq of the first segment whose meta.runs was refused, n of them, why
 `meta_runs`), `report_health` (a warning: car, why, n of the rows made again), `report_queue` (car, trip, kind: `fuel`, `sum-week`, `sum-month`, none for a trip's; result, why, silent, removed_n), `report_price` (car, trip, n, result `saved`, `not_a_price`, `no_refuel` or `error`; never the money), `report_sweep`, `report_dir` (with «на сервере: sudo chown -R 1000:1000 data»),
-`tg_action` (kind, n), `wheels` (car, kind `now`, `before` or `undo`, result, n of the marks). Bridge: `tg_start`, `tg_on`, `tg_api` (method, status, code, ms), `tg_bind` (result, n),
-`tg_unbind`, `tg_cmd` (kind; `price`: a price came, not which), `tg_send` (kind, result, status), `tg_dir`, `tg_file`.
+`report_papers` (PAPERS.md «Logs»), `tg_action` (kind, n), `wheels` (car, kind `now`, `before` or `undo`, result, n of the marks). Bridge: `tg_start`, `tg_on`, `tg_api` (method, status, code, ms), `tg_bind` (result, n),
+`tg_unbind`, `tg_cmd` (kind; `price`, `paper`: one came, not which; `other`: a video or a voice), `tg_paper` (PAPERS.md «Logs»), `tg_send` (kind, result, status), `tg_dir`, `tg_file`.
 
 ## Tests
 
@@ -600,4 +612,4 @@ writes, old reports made again), 16 the refuel's own message, 17 the engine's ti
 periods and the summaries (the other sections run with `RECV_TG_SUMMARY=off`: they count the queue's files),
 18 the owner's price (what is one, the refuel it is put to, once over crashes and lost files, the texts, «Состояние», the
 bridge, end to end),
-19 «Сменил колёса» (the habits anew, the partner rule, the reports corrected and back, a mark moved, refusals, a crash, one queue with the sweep).
+19 «Сменил колёса» (the habits anew, the partner rule, the reports corrected and back, a mark moved, refusals, a crash, one queue with the sweep). The papers have checks of their own (PAPERS.md «Tests»).

@@ -10,6 +10,7 @@ import { Loading } from '@/components/common';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import TripsPage from '@/pages/trips';
 import CarsPage from '@/pages/cars';
+import PapersPage from '@/pages/papers';
 import RecordsPage from '@/pages/records';
 import TelegramPage from '@/pages/telegram';
 import CamsPage from '@/pages/cams';
@@ -49,6 +50,7 @@ function App() {
                   <Route path="/" element={<TripsPage />} />
                   <Route path="/t/:car/:trip" element={<TripPage />} />
                   <Route path="/car" element={<CarPage />} />
+                  <Route path="/papers" element={<PapersPage />} />
                   <Route path="/cars" element={<CarsPage />} />
                   <Route path="/records" element={<RecordsPage />} />
                   <Route path="/tg" element={<TelegramPage />} />

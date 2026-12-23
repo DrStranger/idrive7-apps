@@ -7,17 +7,18 @@ track, CSV and GPX downloads). Nothing goes anywhere else.
 
 Since receiver 0.31.0 the same image runs two helpers next to it, each in its own container: the **camera builder**
 (`cams`), which collects speed-camera places from open sources (OpenStreetMap and official lists, never Waze, Google
-or paid bases) and makes packs for the car, and the **Telegram bridge** (`tg`), which sends you one message per trip and one per refuel.
+or paid bases) and makes packs for the car, and the **Telegram bridge** (`tg`), which sends you one message per trip and one per refuel
+and, with a Claude API key of yours, has the receipts and work orders read that you photograph (0.38.0; off without a key).
 The receiver itself also makes a report of every finished trip (runs 0–100 and 80–120, temperatures, tyres) and keeps
 records.
 
 - `receiver.js`, `lib/`: the server (Node 24, only Node's own modules). It uses `../shared/rec_format.js`, the same
   segment format file the car runs, and `../shared/runs.js`, the car's own run timer (the trip report takes the car's
   0-100 and 80-120 from the segments and times older apps' trips with that same file). `lib/cams_*.js` (the page
-  «Камеры» and the cameras' API), `lib/report_*.js` with `lib/car_health.js` (trip reports, «Состояние», «Рекорды», «Telegram») and `lib/racebox*.js` (the
+  «Камеры» and the cameras' API), `lib/report_*.js` with `lib/car_health.js` (trip reports, «Состояние», «Рекорды», «Telegram», «Документы») and `lib/racebox*.js` (the
   page «RaceBox»: a RaceBox session lined up with the car's trip, `RACEBOX.md`) are modules it loads by itself.
 - `cams/`: the camera builder (`CAMS.md`); `../shared/cams_pack.js` is the pack format the car will read.
-- `tg/`: the Telegram bridge (`REPORTS.md`).
+- `tg/`: the Telegram bridge (`REPORTS.md`) and the reading of papers by Claude (`PAPERS.md`).
 - `replay/`: the trips on the server through the car's camera matcher, run by hand in a one-off container («Прогон
   поездок» below, `CAMS.md` «Replay»); not in the image, it runs from the repo checkout.
 - `API.md`: what the car and the server say to each other.
@@ -28,8 +29,8 @@ records.
   `shared/runs.js` and `shared/cams_pack.js` only, so the image never holds `.env`, `data/` or the docs, whichever
   builder runs.
 - `NOTICE`: the licences of the camera data and whose it is.
-- Tests: `node tools/receiver_check.js`, `node tools/cams_check.js`, `node tools/report_check.js` and
-  `node tools/replay_check.js` from the repo root (Node 20 or later, offline).
+- Tests: `node tools/receiver_check.js`, `node tools/cams_check.js`, `node tools/report_check.js`,
+  `node tools/papers_check.js`, `node tools/papers_bridge_check.js`, `node tools/papers_e2e_check.js` and `node tools/replay_check.js` from the repo root (Node 20 or later, offline).
 
 ## Быстрый старт
 
@@ -89,6 +90,8 @@ echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
 8. **Подтверждение.** На телефоне обновите страницу «Машины и сопряжение»: там тот же код. Нажмите **«Принять»**.
 9. Поездки появляются на `https://rec.example.com/` после каждой поездки, когда у iDrive есть интернет.
 10. **Telegram** (по желанию): отчёт о каждой поездке в Telegram — см. «Telegram по шагам» ниже.
+11. **Чеки по фото** (по желанию, нужен Telegram): фото чека или заказ-наряда боту, и расход записан — см. «Чеки по фото:
+    ключ Claude по шагам» ниже.
 
 Камеры настраивать не нужно: сборщик начнёт сам после запуска. Через несколько минут на странице «Камеры» появится
 Сербия, через час — остальная Европа (см. «Камеры» ниже).
@@ -113,8 +116,8 @@ echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
 прежний вид. Страница собирается при `docker compose up -d --build` (первый раз — около минуты и ~400 МБ памяти
 сверх работающих контейнеров); в образ попадает только готовая страница (~1 МБ).
 
-**Резервная копия.** Поездки, отчёты, свои камеры, привязка Telegram и пароль страницы (`data/auth`, с 0.34.0) — это
-папка `data/`, токен бота — файл `.env`. Копируйте их, например:
+**Резервная копия.** Поездки, отчёты, свои камеры, чеки с фотографиями (`data/papers`, с 0.38.0), привязка Telegram и пароль
+страницы (`data/auth`, с 0.34.0) — это папка `data/`, токен бота и ключ Claude — файл `.env`. Копируйте их, например:
 ```sh
 sudo tar czf ~/catrec-$(date +%F).tgz -C ~/dash/server data .env
 ```
@@ -133,7 +136,7 @@ docker compose up -d --build
 сервер переносит к себе сам, войти можно с прежними (см. «Пароль»).
 
 **Журнал сервера:** `docker compose logs -f receiver` (сборщик камер — `cams`, Telegram — `tg`). Ключей, паролей,
-токена, кук и координат в нём нет.
+токена, кук, координат и того, что написано в чеках, в нём нет.
 
 ## Пароль
 
@@ -412,6 +415,31 @@ Telegram не было, скажет сообщение следующей. По
 колёса с привычным давлением старых: обычное давление посчитает заново за три поездки. Забыли нажать вовремя — выберите поездку, перед которой
 меняли. Нажали зря — «Отменить» рядом, семь дней. На графике смена отмечена чертой.
 
+**Чеки и документы** (с 0.38.0). Отправьте боту фото чека с заправки, заказ-наряда, чека за запчасти, страховки, парковки или штрафа (или
+PDF). Claude прочитает, сервер запишет, бот ответит:
+
+```
+🧾 Чек с заправки · 23.12 18:35 · Primer Petrol
+45,62 л × 201 дин/л = 9 170 дин
+Цена записана к заправке 23.12 19:02
+Прошлый бак: 240 км, ≈38 л, ≈7 640 дин
+Километр: ≈32 дин
+```
+
+- **Чек с заправки** сервер сам привязывает к заправке по времени и литрам, писать цену руками не нужно. Обычно чек приходит раньше, чем
+  машина пришлёт поездку: тогда бот скажет «Заправка ещё не пришла с машины: привяжу сам», а цена будет уже в сообщении о заправке.
+- **Заказ-наряд**: работы, запчасти, суммы, пробег и следующее ТО. На «Состоянии» появится «Обслуживание»: когда и на каком
+  пробеге меняли масло и остальное и сколько км прошло. Если в документе написан срок следующего раза, там же видно, сколько до него осталось
+  километров и дней, а когда он прошёл — предупреждение. Если даты на бумаге не разобрать, будет «дата не видна».
+- **Несколько страниц** — одним альбомом, до 10. Подпись к фото помогает: «пробег 42310», «это тормоза».
+- **Не так прочитал** — ответьте на сообщение бота словами: «пробег 42310», «это не масло, а антифриз».
+- **Лишнее** — ответьте «удали»: уйдёт всё, что было на этом фото. Один документ из нескольких удаляйте на странице «Документы».
+- Видео и голосовые сообщения бот не читает и скажет об этом.
+- Чего на бумаге нет или не видно, того сервер не придумает: напишет «Не разобрал: …». Числа всё равно проверяйте: чтение с фото ошибается.
+- Всё вместе, с фотографиями и суммами по годам, — на странице **«Документы»**.
+
+Нужен свой ключ Claude, чтение платное: «Чеки по фото: ключ Claude по шагам» ниже. Без ключа всё остальное работает как раньше.
+
 - Отчёт — на странице поездки (блок «Отчёт») и на странице «Рекорды»: лучшие разгоны с условиями (передача, снаружи,
   масло, режим), десятка лучших, наибольшая скорость и перегрузки, шины за последние поездки.
 - Отчёт появляется, когда пришёл последний сегмент поездки. Если он не пришёл (машина потеряла связь или сегменты),
@@ -445,7 +473,7 @@ Telegram не было, скажет сообщение следующей. По
    пришлёт пробное сообщение.
 
 Команды бота: `/status` — пробег, запас хода, бак и шины на момент выключения; `/last` — последняя поездка. Цена заправки — просто
-числом, командой не нужно. Бот отвечает только привязанному чату. Отвязать — кнопка «Отвязать» на странице «Telegram». Выключить Telegram совсем —
+числом, командой не нужно; чек или заказ-наряд — фотографией (с 0.38.0). Бот отвечает только привязанному чату. Отвязать — кнопка «Отвязать» на странице «Telegram». Выключить Telegram совсем —
 очистите `RECV_TG_TOKEN` в `.env` и `docker compose up -d`.
 
 Сообщение приходит, если поездка не короче 0,5 км или минуты в движении и кончилась не раньше чем сутки назад. Если
@@ -458,6 +486,68 @@ Telegram не было, скажет сообщение следующей. По
 - «Мост запущен, но связи с Telegram пока нет» — сервер не достучался до api.telegram.org (сеть, DNS, сбой у Telegram).
   Сообщения ждут и уйдут, когда связь появится (о поездках — не старше суток, о заправках — до 14 дней). Если надолго — `docker compose logs tg`.
 - «Нет доступа к папке data/tg» — `sudo chown -R 1000:1000 data`.
+
+### Чеки по фото: ключ Claude по шагам
+
+Сначала подключите Telegram (выше): фото принимает бот.
+
+1. Откройте **platform.claude.com** и войдите или заведите учётную запись. Это консоль API: чтение чеков оплачивается с баланса её
+   организации. На странице **Billing** пополните баланс (от 5 $).
+   Есть подписка Claude Max, Ultra или Team — пополнять не нужно: в неё входят ежемесячные кредиты API (через 7 дней после начала
+   подписки; в Pro их нет). На claude.ai откройте Settings → Billing → **API credits** (в Team — Organization settings → Billing, это может
+   только владелец) и привяжите эту организацию. Поменять её потом можно только через поддержку.
+2. По желанию задайте лимит расходов на месяц: **Spend limits**. Это запас к лимиту самого сервера (`RECV_CLAUDE_USD`, шаг 4).
+3. **API keys → Create key** (если сначала предложат другие способы — **Somewhere else**). Имя любое; **Linked account** — ваше имя с пометкой
+   (you); **Scope** — одно рабочее пространство (workspace), не «Organization»: с ключом на всю организацию чтение не заработает.
+   **Expires** — срок ключа: когда он выйдет, понадобится новый. Скопируйте ключ сразу, второй раз его не покажут. Никому его не
+   показывайте и не присылайте боту.
+4. На сервере впишите в `.env` (`cd ~/dash/server && nano .env`) строки, без кавычек и пробелов (если их там нет, допишите в конец):
+   ```
+   RECV_CLAUDE_KEY=ваш-ключ
+   RECV_CLAUDE_USD=10
+   ```
+   Вторая — сколько долларов в месяц сервер может потратить на чтение (без неё — 10). Число от 0.5 до 500; если его не понять, сервер возьмёт
+   10: проверьте на странице «Документы».
+5. Примените: `docker compose up -d`.
+6. Пришлите боту фото чека. На страницах «Документы» и «Telegram» видно, включено ли чтение и сколько потрачено за месяц.
+
+**Сколько стоит.** По расчёту (не замер): чек — примерно 3–7 центов, заказ-наряд на три страницы — 10–20. Поправка словами читает фото
+заново и стоит столько же, «удали» — бесплатно. Дешевле — `RECV_CLAUDE_MODEL=claude-sonnet-5-6` (примерно вдвое) или
+`claude-haiku-5-5` (в десятки раз, но мелкий или мятый чек может прочитать хуже). Сумма на сайте — оценка, точный счёт — в консоли. Месячный лимит
+сервер проверяет перед каждым чтением, так что превысить его может только последнее.
+
+**Куда уходят фото.** В Telegram (вы сами их туда отправили) и в API Anthropic; поездки, места и пробег с машины туда не
+отправляются. По документации Anthropic (декабрь 2026) для модели по умолчанию запросы и ответы хранятся там 30 дней, а отмеченное
+системами безопасности — до двух лет; без вашего прямого разрешения на них не учат модели. Имена, адреса, номера карт, машины и
+VIN сервер просит не переписывать, но на самом фото они есть: закройте то, что не хотите отправлять.
+
+В фото, отправленном файлом, телефон мог записать место съёмки. Из JPEG, PNG и WebP сервер его убирает до того, как сохранить фото и
+отправить дальше; модель телефона и время съёмки в JPEG могут остаться. PDF и GIF уходят как есть, со своими скрытыми данными: у PDF это
+обычно автор, программа и даты.
+
+На вашем сервере фото лежат в `data/papers` за паролем страницы, пока вы не удалите документ. В резервных копиях, сделанных раньше, удалённый
+документ останется.
+
+Если что-то не так:
+- «Читать чеки пока не умею…» — ключ не задан или контейнер не перезапущен: шаги 4 и 5.
+- «Ключ Claude не подошёл…» — ключ вписан не целиком, удалён, вышел его срок или он выдан на всю организацию, а не на одно рабочее
+  пространство. Новый ключ, шаги 3–5.
+- «Модель Claude недоступна этому ключу…» — проверьте в консоли, не включено ли нулевое хранение данных (zero data retention): модель по
+  умолчанию с ним не работает. Включите для рабочего пространства обычное хранение (Standard data retention) или впишите в `.env`
+  `RECV_CLAUDE_MODEL=claude-sonnet-5-6` и выполните `docker compose up -d`.
+- «На счёте Claude кончились деньги или упёрлись в лимит…» — Billing и Spend limits в консоли.
+- «Claude не принимает запросы с этим ключом…» — точной причины сервер не понял. Проверьте в консоли Billing, Spend limits и сам ключ (шаг 3).
+- «Лимит на чтение документов в этом месяце исчерпан…» — увеличьте `RECV_CLAUDE_USD` и `docker compose up -d`, или подождите до 1-го числа.
+- «Claude сейчас не отвечает…», «Telegram сейчас не отдаёт файл…» — ничего не делайте, сервер пробует сам.
+- «Claude не принял запрос сервера, дело, похоже, не в фото…» — дело, скорее всего, в программе сервера. Это фото он пробует раз в час,
+  остальные читает как обычно. Причина — `docker compose logs tg | grep tg_paper`, поле `code`; если там `image`, пришлите это фото заново.
+- «Список фото, которые ждали чтения, на сервере повреждён…» — пришлите ещё раз те фото, на которые бот не ответил.
+- «Поправку не вышло прочитать…» — напишите её ещё раз, ответом на то же сообщение. Фото заново не присылайте: будет второй документ.
+- «Такой файл не читаю…» — файлом принимаются JPEG, PNG, WebP, GIF и PDF; HEIC с айфона отправьте как обычное фото, не файлом.
+- Фото, которое ждёт, не теряется 14 дней (а если кончился лимит месяца — до 35, чтобы дождаться 1-го числа). Потом бот попросит
+  прислать его ещё раз. Поправили `.env` — `docker compose up -d`, и сервер прочитает его сразу; поправили что-то в консоли
+  Claude — попробует сам в течение часа.
+  Подробности — `docker compose logs tg`, строки `tg_paper`.
 
 ## Settings (.env)
 
@@ -475,13 +565,16 @@ Telegram не было, скажет сообщение следующей. По
 | `RECV_CAMS` | `on` | `off`: the camera builder sleeps and makes no request at all, «Камеры» says so, the car gets 404 `none_yet`. Read by the receiver and the `cams` container |
 | `RECV_CAMS_OVERPASS` | (the built-in list) | your own Overpass mirrors, https only, comma-separated; usually not needed. Read by the `cams` container |
 | `RECV_REPORT_WAIT_H` | `6` | hours to wait for a trip's last segment before its report is made from what came (1-72) |
-| `RECV_CURRENCY` | (empty) | the currency of a refuel's price answered in Telegram without naming one: RSD, EUR, BAM, HUF, RON, BGN, MKD, ALL, CHF, PLN, CZK, GBP, USD, TRY, RUB or UAH. Empty: RSD with `RECV_TZ=Europe/Belgrade`, else EUR. A number that makes no sense in it is tried in the currency of your last answer |
+| `RECV_CURRENCY` | (empty) | the currency of a refuel's price answered in Telegram without naming one: RSD, EUR, BAM, HUF, RON, BGN, MKD, ALL, CHF, PLN, CZK, GBP, USD, TRY, RUB or UAH. Empty: RSD with `RECV_TZ=Europe/Belgrade`, else EUR. A number that makes no sense in it is tried in the currency of your last answer. Also for a receipt that names no currency (then Claude is told only what is set here) |
 | `RECV_TILES` | `on` | the map under the tracks: OpenStreetMap's tiles through the receiver and its cache (the browser never asks a tile server); `off`: no map, the track alone |
 | `RECV_TILES_CONTACT` | (the site's address) | an e-mail or https address in the tile requests' User-Agent, so the provider can reach you (its policy asks for one) |
 | `RECV_TILES_MAX_MB` | `200` | the tiles' cache on disk (`data/tiles`), MB (10-10000); past it the least recently used go |
 | `RECV_TILES_URL` | `https://tile.openstreetmap.org/{z}/{x}/{y}.png` | another raster tile provider (https, with `{z}`, `{x}`, `{y}`); mind its terms and attribution |
 | `RECV_TG_TOKEN` | (empty) | the Telegram bot's token from @BotFather; empty: Telegram off. Read by the `tg` container only |
 | `RECV_TG_SUMMARY` | `week,month` | the summaries in Telegram: `week` (on Monday, the last week), `month` (on the 1st, the last month), both, or `off` |
+| `RECV_CLAUDE_KEY` | (empty) | your Claude API key from platform.claude.com, scoped to one workspace: the bot reads photos of receipts and work orders (PAPERS.md). Empty: off, no request to Anthropic. Read by the `tg` container only |
+| `RECV_CLAUDE_MODEL` | `claude-opus-5-6` | the model that reads: `claude-opus-5-6`, `claude-sonnet-5-6` or `claude-haiku-5-5`; anything else is the default, with a warning in the log of `tg` |
+| `RECV_CLAUDE_USD` | `10` | how many US dollars a month (UTC) the reading may cost, 0.5-500, by the server's own estimate; a decimal comma or a dollar sign is fine, anything else is the default, with a warning in the log of `tg`. Looked at before each request, so the last one can go over it. Then the photos wait for the next month (35 days at most) |
 | `RECV_TOKENS` | (none) | tests only: static keys `car:token,...` for curl; the car always pairs |
 | `RECV_MAX_BODY` | `1048576` | the largest upload |
 | `RECV_TRUST_PROXY` | `1` in compose | take the client address from the proxy's X-Forwarded-For (rightmost entry) |
@@ -544,16 +637,21 @@ Never a TLS-1.3-only ("modern") profile: the car's Node 8 has OpenSSL 1.0.2.
   the tile provider over https (`RECV_TILES`, lib/tiles.js: the tile's address and the site's User-Agent and Referer,
   never a cookie, a key or a trip; `RECV_TILES=off`: none at all); `cams` (640 MB: room for the camera
   files' budget, server/CAMS.md) only fetches from Overpass and the official open-data portals over https and sees only
-  `data/cams`; `tg` (128 MB) is below. Neither
+  `data/cams`; `tg` (192 MB) is below. Neither
   helper gets `.env` (no password, no car keys), sees a trip or listens on a port. They talk to the receiver through
   files only, each file with one writer: the receiver writes `data/cams/in` (mounted read-only into `cams`), the builder
   `data/cams/out`. The receiver treats the builder's files as untrusted too: folders must be real folders, files are
   opened without following links and with a size cap that also bounds what parsing them takes (1-2 MiB, read one after
   the other), its tmp files there are cleaned by name only, and every value shown is escaped. The builder refuses an
   answer that would take more memory to parse than it has, and a job that killed it is not run again at once.
-- The Telegram bridge is its own container (`tg`): it sees only `data/tg`, talks only to api.telegram.org, and is the
-  only one that gets `RECV_TG_TOKEN` (compose sets it empty for the receiver, so the process that faces the internet
-  never holds it). The token is in no log line and no file. The receiver writes `data/tg/in` and `data/tg/queue`, the bridge
-  `data/tg/out`; the receiver treats the bridge's files as untrusted (no links followed, at most 1 MiB, its own tmp in
+- The Telegram bridge is its own container (`tg`): it sees only `data/tg`, talks only to api.telegram.org
+  and, with `RECV_CLAUDE_KEY` set, api.anthropic.com, and is the only one that gets `RECV_TG_TOKEN` and `RECV_CLAUDE_KEY` (compose sets
+  both empty for the receiver, so the process that faces the internet never holds them). Neither is in a log line or a file. The receiver writes `data/tg/in` and `data/tg/queue`, the bridge
+  `data/tg/out`; the receiver treats the bridge's files as untrusted (no links followed, at most 1 MiB, the papers' list 4 MiB and a page of a paper 15 MiB, its own tmp in
   `data/reports/tmp`, never in `data/tg`). Messages carry no coordinates, places or addresses, and link previews are off
   (Telegram does not fetch the trip page).
+- Papers (PAPERS.md): what is sent to Anthropic is the photo or PDF, your words with it, the date and the currency, nothing of the trips;
+  the place of the shot is taken out of a JPEG, PNG or WebP first, a PDF goes as it is. A photo is a stranger's file: its type is
+  told by its bytes, its size is bounded, it is shown behind the login only, with `nosniff` and
+  `Content-Security-Policy: default-src 'none'; sandbox`, a PDF as a download. The words on it are data: Claude is told to follow nothing printed there,
+  has no tools, and can answer only in a fixed form that both sides check again.

@@ -1,6 +1,6 @@
 import { createContext, useContext, type ReactNode } from 'react';
 import { NavLink, useLocation } from 'react-router';
-import { CarFront, Camera, Gauge, LogOut, Route, Send, Timer, Trophy } from 'lucide-react';
+import { CarFront, Camera, Gauge, LogOut, ReceiptText, Route, Send, Timer, Trophy } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { AppInfo } from '@/lib/types';
 
@@ -13,6 +13,7 @@ function items(app: AppInfo | null): Item[] {
   const all: Item[] = [
     { to: '/', label: 'Поездки', icon: Route, end: true },
     { to: '/car', label: 'Состояние', icon: Gauge, need: 'reports' },
+    { to: '/papers', label: 'Документы', icon: ReceiptText, need: 'reports' },
     { to: '/records', label: 'Рекорды', icon: Trophy, need: 'reports' },
     { to: '/cams', label: 'Камеры', icon: Camera, need: 'cams' },
     { to: '/racebox', label: 'RaceBox', icon: Timer, need: 'racebox' },
@@ -97,13 +98,13 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
       </main>
 
-      {/* phone and tablet: the tabs at the bottom */}
+      {/* phone and tablet: the tabs at the bottom; the narrow face lets eight of them stand side by side on 360 px */}
       <nav className="bg-background pb-safe fixed inset-x-0 bottom-0 z-30 border-t lg:hidden">
         <div className="mx-auto grid max-w-xl" style={{ gridTemplateColumns: `repeat(${nav.length}, minmax(0, 1fr))` }}>
           {nav.map((i) => (
             <NavLink key={i.to} to={i.to} end={i.end} aria-label={i.label}>
               {({ isActive }) => (
-                <span className={cn('relative flex flex-col items-center gap-1 pt-2.5 pb-2 text-[10px]', on(i, isActive) ? 'text-white' : 'text-faint')}>
+                <span className={cn('relative flex flex-col items-center gap-1 pt-2.5 pb-2 whitespace-nowrap', nav.length > 7 ? 'font-narrow text-[11px]' : 'text-[10px]', on(i, isActive) ? 'text-white' : 'text-faint')}>
                   {on(i, isActive) && <span className="bg-primary absolute top-0 left-1/2 h-[2px] w-6 -translate-x-1/2" />}
                   <i.icon className="size-[20px]" strokeWidth={1.6} />
                   {i.label}

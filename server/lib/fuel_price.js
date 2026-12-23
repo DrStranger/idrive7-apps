@@ -11,11 +11,13 @@
  *   P.perLitre(p)                 the price of a litre by a record of prices.json, or null (a sum, and the litres not known well)
  *   P.at(prices, t)               { perL, cur }: the price in force at t (the newest refuel before it with one), or null
  *   P.money(9500, 'RSD')          '9 500 дин';   P.litre(198.5, 'RSD') '198,50 дин/л';   P.about(7643, 'RSD') '≈7 640 дин';   P.each(31.87, 'RSD') '≈32 дин'
+ *   P.exact(120.5, 'EUR')         '120,50 €': a sum as a paper has it, without its cents from a thousand on
  *   P.example('RSD', 48)          { sum: '9500', litre: '198/л' }: how a price for so many litres may be written, as parse() reads it
  *
  * A record of reports/<car>/prices.json: { n, id, odo, lo, t, litres, more, value, per, cur, at }: n: the answer's number
  * (tg/out/prices.json), id: the message answered, odo, lo, t: the refuel's place and time as in index.json tg_fuel, litres
- * and more: as the history has them today (report_price.js refresh), at: when it was answered.
+ * and more: as the history has them today (report_price.js refresh), at: when it was answered. One from a paper (report_papers.js)
+ * has no n: { id: 'paper-<n>', odo, lo, t, litres, more, value, per: 'l', cur, at, doc: the paper's id, typed?: the answer it replaced }.
  */
 const S = require('./svg');
 
@@ -117,8 +119,9 @@ const digits = (v) => spaced(S.num(v, v >= 100 || Math.abs(v - Math.round(v)) < 
 const sig = (v, n) => { const k = Math.pow(10, Math.max(0, Math.floor(Math.log10(v)) + 1 - n)); return Math.round(v / k) * k; };
 
 const money = (v, cur) => (isNum(v) ? digits(v) + ' ' + sign(cur) : '—');
-/** A litre's price as he wrote it: a pump has up to three decimals. */
-const litre = (v, cur) => (isNum(v) ? spaced(S.num(v, [0, 2, 3].find((n) => Math.abs(v - Number(v.toFixed(n))) < 1e-9) || (v % 1 ? 3 : 0))) + ' ' + sign(cur) + '/л' : '—');
+const exact = (v, cur) => (isNum(v) && v < 1000 && Math.abs(v - Math.round(v)) >= 0.005 ? S.num(v, 2) + ' ' + sign(cur) : money(v, cur));
+/** A litre's price as he wrote it: a pump has up to three decimals, from 10 on two. */
+const litre = (v, cur) => (isNum(v) ? spaced(S.num(v, Math.abs(v - Math.round(v)) < 1e-9 ? 0 : v >= 10 || Math.abs(v - Number(v.toFixed(2))) < 1e-9 ? 2 : 3)) + ' ' + sign(cur) + '/л' : '—');
 /** An estimate: three digits that count. */
 const about = (v, cur) => (isNum(v) && v > 0 ? '≈' + (v >= 10 ? spaced(S.num(sig(v, 3), 0)) : S.num(v, 1)) + ' ' + sign(cur) : '—');
 /** The price of a kilometre or a litre: whole from 10 on, else two decimals. */
@@ -130,4 +133,4 @@ function example(cur, litres) {
     return { sum: String(sig(one * (isNum(litres) && litres > 0 ? litres : 40), 2)), litre: S.num(one, one >= 10 ? 0 : 2) + '/л' };
 }
 
-module.exports = { parse, judge, clean, perLitre, at, money, litre, about, each, example, CURRENCIES: Object.keys(CUR), MAX_LEN, MAX };
+module.exports = { parse, judge, clean, perLitre, at, money, exact, litre, about, each, example, CURRENCIES: Object.keys(CUR), MAX_LEN, MAX };

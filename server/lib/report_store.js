@@ -15,16 +15,21 @@
  *   reports/<car>/state.json        the state at the end of the car's latest trip (by time)
  *   reports/<car>/prices.json       what the owner paid for the refuels (fuel_price.js: a record); a broken one is kept as prices.json.bad
  *   reports/prices_seen.json        { v, n }: the last answer of tg/out/prices.json that was done (report_price.js)
- *   reports/tmp/                    tmp of everything the receiver writes here AND in data/tg (see below)
+ *   reports/tmp/                    tmp of everything the receiver writes here, in data/papers AND in data/tg (see below)
+ *   papers/index.json               { v, seen, done, gone, papers }: the owner's receipts and work orders (report_papers.js); a broken one is
+ *                                   kept as index.json.bad. Not under reports/ or cars/: no listing takes this folder for a car
+ *   papers/files/<n>-<i>.<ext>      our copies of their pages
  *   tg/in/control.json              { bind: { code_sha256, exp, n }, unbind_n, test_n }     the receiver writes ...
  *   tg/in/answers.json              { status, last, help, at }
+ *   tg/in/papers.json               { v, seen, gone }: the photos taken over, and those the owner deleted
  *   tg/queue/<id>.json              { id, kind, text, silent, created }   ... creates; the bridge deletes after sending
- *   tg/out/*.json                   the bridge's: status, chat, sent, state, prices (read here, never written)
+ *   tg/out/*.json                   the bridge's: status, chat, sent, state, prices, papers (read here, never written)
+ *   tg/out/papers/<n>-<i>.<ext>     the bridge's: the pages of the papers
  *
  * Why the tmp of tg/in and tg/queue is reports/tmp and not a folder in data/tg: the bridge's container has data/tg
  * mounted read-write, so a tmp folder there could be swapped for a link; reports/ is the receiver's alone. The
  * receiver sees the whole data/ as one mount, so the rename stays on one file system. Every folder written into is
- * checked to be a real folder first; files of tg/out are read without following links, at most 1 MiB.
+ * checked to be a real folder first; files of tg/out are read without following links, at most 1 MiB (papers.json 4 MiB, a page 15 MiB).
  *
  * One writer per file (CONTRACT §3.3): nothing here opens a file of tg/out for writing. Reads never throw.
  */
@@ -37,10 +42,22 @@ const Health = require('./car_health');
 const Price = require('./fuel_price');
 
 const QUEUE_MAX = 50;
-const QUEUE_RE = /^(trip|fuel|price|sum|test|auth)-[A-Za-z0-9-]{1,110}\.json$/;
+const QUEUE_RE = /^(trip|fuel|price|paper|sum|test|auth)-[A-Za-z0-9-]{1,110}\.json$/;
 const OWN_MAX = 32 * 1024 * 1024;        // our own files (reports/): generous, they are ours
 const CANNOT = /^(E[A-Z0-9]+|error)$/;   // readJsonEx's why: the file may be there, it just could not be read
+const PAPERS_MAX = 4 * 1024 * 1024;     // the bridge's papers.json
+const PAGE_MAX = 15 * 1024 * 1024;
+const PAGE_RE = /^(\d{1,15})-\d{1,2}\.(jpg|png|webp|gif|pdf)$/;
+/** What the bytes of a page begin with. */
+const MAGIC = {
+    jpg: (b) => b.toString('latin1', 0, 3) === '\xff\xd8\xff',
+    png: (b) => b.toString('latin1', 0, 8) === '\x89PNG\r\n\x1a\n',
+    webp: (b) => b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP',
+    gif: (b) => /^GIF8[79]a/.test(b.toString('latin1', 0, 6)),
+    pdf: (b) => b.toString('latin1', 0, 1024).indexOf('%PDF-') >= 0
+};
 const isNum = (v) => typeof v === 'number' && isFinite(v);
+const isN = (v) => Number.isSafeInteger(v) && v >= 0;
 
 class RepStore {
     constructor(dataRoot) {
@@ -51,6 +68,9 @@ class RepStore {
         this.tgIn = path.join(this.tg, 'in');
         this.tgOut = path.join(this.tg, 'out');
         this.queue = path.join(this.tg, 'queue');
+        this.pap = path.join(this.root, 'papers');
+        this.pages = path.join(this.pap, 'files');
+        this.paps = null;               // papers/index.json (cached; written through)
         this.idx = new Map();           // car -> index object (cached; written through)
         this.cleared = false;
     }
@@ -178,6 +198,58 @@ class RepStore {
     }
     savePricesSeen(n) { return this.write(path.join(this.rep, 'prices_seen.json'), { v: 1, n }); }
 
+    /* ---------------- the owner's papers (report_papers.js) ---------------- */
+
+    /**
+     * { seen, done, gone, papers }, cached: never changed in place. lost: there was no usable file. Rejects when it is there but cannot be
+     * read now, as health().
+     */
+    async papers() {
+        if (this.paps) return this.paps;
+        const f = path.join(this.pap, 'index.json'), r = await IO.readJsonEx(f, OWN_MAX), v = r.value;
+        if (r.why && CANNOT.test(r.why)) throw Object.assign(new Error('papers: ' + r.why), { code: r.why });
+        const good = !!v && v.v === 1 && Array.isArray(v.papers), ns = (l) => (good && Array.isArray(l) ? l.filter(isN) : []);
+        if (!good && r.why !== 'missing') await fsp.rename(f, f + '.bad').catch(() => {});
+        this.paps = Object.assign({
+            seen: good && isN(v.seen) ? v.seen : 0, done: ns(good && v.done), gone: ns(good && v.gone),
+            papers: good ? v.papers.filter((x) => x && typeof x === 'object' && typeof x.id === 'string' && isN(x.n) && x.paper && typeof x.paper === 'object') : []
+        }, good ? {} : { lost: true });
+        return this.paps;
+    }
+    async savePapers(p) {
+        const next = { seen: p.seen, done: p.done, gone: p.gone, papers: p.papers };
+        await this.write(path.join(this.pap, 'index.json'), Object.assign({ v: 1 }, next));
+        this.paps = next;
+    }
+
+    /** A page of the bridge's into papers/files. -> null, or why there is none ('missing', 'link', 'type', ...). Rejects when it may work later. */
+    async takePage(name) {
+        const m = PAGE_RE.exec(name), dir = path.join(this.tgOut, 'papers');
+        if (!m) return 'name';
+        if (await IO.has(this.pages, name)) return null;
+        if (!(await IO.realDir(this.tgOut)) || !(await IO.realDir(dir))) return 'missing';
+        const r = await IO.readFileEx(path.join(dir, name), PAGE_MAX);
+        if (r.why && CANNOT.test(r.why)) throw Object.assign(new Error('page: ' + r.why), { code: r.why });
+        if (r.why || !MAGIC[m[2]](r.buf)) return r.why || 'type';
+        await IO.ensureDir(this.pap);
+        await IO.ensureDir(this.pages);
+        await IO.writeFile(path.join(this.pages, name), r.buf, this.tmp);
+        return null;
+    }
+    /** Our pages, by name. */
+    pageNames() {
+        return IO.listFiles(this.pages, PAGE_RE).catch(() => []);
+    }
+    dropPage(name) { return IO.removeFile(this.pages, name); }
+    /** One of our pages, open for reading: { fh, size, ext }, or null. */
+    async openPage(name) {
+        const m = PAGE_RE.exec(name), fh = m ? await fsp.open(path.join(this.pages, name), IO.READ_FLAGS).catch(() => null) : null;
+        const st = fh ? await fh.stat().catch(() => null) : null;
+        if (st && st.isFile()) return { fh, size: st.size, ext: m[2] };
+        if (fh) await fh.close().catch(() => {});
+        return null;
+    }
+
     /** The cars with reports (folders under reports/). */
     async cars() {
         let list = [];
@@ -196,12 +268,19 @@ class RepStore {
     readTgSent() { return this.readOut('sent.json'); }
     readTgState() { return this.readOut('state.json'); }
     readTgPrices() { return this.readOut('prices.json'); }
-    /** Which tg/out/prices.json it is, without opening it (the bridge renames a new one into place); null: none, or no plain file. */
-    async lookTgPrices() {
+    /** Which file of tg/out it is, without opening it (the bridge renames a new one into place); null: none, or no plain file. */
+    async lookOut(name) {
         if (!(await IO.realDir(this.tgOut))) return null;
-        const st = await fsp.lstat(path.join(this.tgOut, 'prices.json')).catch(() => null);
+        const st = await fsp.lstat(path.join(this.tgOut, name)).catch(() => null);
         return st && st.isFile() ? [st.ino, st.size, st.mtimeMs].join() : null;
     }
+    lookTgPrices() { return this.lookOut('prices.json'); }
+    lookTgPapers() { return this.lookOut('papers.json'); }
+    /** The bridge's photos: { value, why } (report_io.js readJsonEx). */
+    async readTgPapers() {
+        return (await IO.realDir(this.tgOut)) ? IO.readJsonEx(path.join(this.tgOut, 'papers.json'), PAPERS_MAX) : { value: null, why: 'missing' };
+    }
+    tellPapers(o) { return IO.writeJson(path.join(this.tgIn, 'papers.json'), o, this.tmp); }
     async readControl() {
         if (!(await IO.realDir(this.tgIn))) return null;
         return IO.readJson(path.join(this.tgIn, 'control.json'));
@@ -241,4 +320,4 @@ class RepStore {
     }
 }
 
-module.exports = { RepStore, QUEUE_MAX, QUEUE_RE };
+module.exports = { RepStore, QUEUE_MAX, QUEUE_RE, PAGE_RE };

@@ -18,8 +18,9 @@ services:
       RECV_DATA: /data
       PORT: "8080"
       RECV_TRUST_PROXY: "1"
-      # the bot's token is the tg container's alone: emptied here, so the internet-facing process never holds it
+      # the bot's token and the Claude key are the tg container's alone: emptied here, so the internet-facing process never holds them
       RECV_TG_TOKEN: ""
+      RECV_CLAUDE_KEY: ""
     volumes:
       - ./data:/data
     expose:
@@ -79,8 +80,9 @@ services:
         max-size: "10m"
         max-file: "3"
 
-  # The Telegram bridge (server/REPORTS.md): the same image, outbound https to api.telegram.org only, sees ./data/tg and
-  # nothing else. The only one that gets RECV_TG_TOKEN; empty: it sleeps and makes no request at all.
+  # The Telegram bridge (server/REPORTS.md): the same image, outbound https to api.telegram.org only, and to api.anthropic.com
+  # when RECV_CLAUDE_KEY is set (it reads the photos of receipts, server/PAPERS.md); sees ./data/tg and nothing else. The only one
+  # that gets RECV_TG_TOKEN and RECV_CLAUDE_KEY; without the token it sleeps and makes no request at all.
   tg:
     build:
       context: ..
@@ -93,6 +95,10 @@ services:
     environment:
       TG_DATA: /data/tg
       RECV_TG_TOKEN: ${RECV_TG_TOKEN:-}
+      RECV_CLAUDE_KEY: ${RECV_CLAUDE_KEY:-}
+      RECV_CLAUDE_MODEL: ${RECV_CLAUDE_MODEL:-}
+      RECV_CLAUDE_USD: ${RECV_CLAUDE_USD:-}
+      RECV_CURRENCY: ${RECV_CURRENCY:-}
     volumes:
       - ./data/tg:/data/tg
     read_only: true
@@ -102,7 +108,7 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
-    mem_limit: 128m
+    mem_limit: 192m
     # the image's HEALTHCHECK asks the receiver's :8080, which this one does not run
     healthcheck:
       disable: true

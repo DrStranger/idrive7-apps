@@ -5,7 +5,10 @@
  *   the «Отчёт» box on /t/<car>/<trip>   warnings, the refuel, the drive modes' shares, runs (conditions, «рекорд», «неточно»), tyres,
  *                                        the Telegram line
  *   /car «Состояние»                         the tyres at 20 °C against their own habit, the fuel per tank (car_health.js); ?car=<id>;
- *                                        «Сменил колёса» and «Отменить» (POST /car/wheels, /car/wheels-undo: report_web.js)
+ *                                        «Сменил колёса» and «Отменить» (POST /car/wheels, /car/wheels-undo: report_web.js); what was done
+ *                                        to the car last, by the owner's papers (report_papers.js service())
+ *   /papers «Документы»                   his receipts and work orders (report_papers.js looks()): the sums of the years, each paper, its
+ *                                        photos (/ui/papers/<file>), «Удалить» (POST /papers/delete)
  *   /records «Рекорды»                    best 0-100 and 80-120, the tens, the latest 20, other records, tyres
  *   /tg «Telegram»                        off / not answering / the binding code / bound (check, unbind), send errors
  *
@@ -18,6 +21,8 @@ const X = require('./report_text');
 const C = require('./report_calc');
 const Health = require('./car_health');
 const Pay = require('./report_price');
+const Price = require('./fuel_price');
+const Paper = require('./paper');
 
 const esc = S.esc;
 const isNum = (v) => typeof v === 'number' && isFinite(v);
@@ -46,7 +51,7 @@ const MODES_SHOWN = 8;
 
 /**
  * The kind of a message the bridge sent, by its queue id: 'trip-' a trip's report, 'fuel-' a refuel, 'price-' the answer to
- * what the owner paid for one, 'sum-' a week's or a month's summary, 'test-' «Проверить», 'auth-login-' and 'auth-storm-'
+ * what the owner paid for one, 'paper-' to a photo of his, 'sum-' a week's or a month's summary, 'test-' «Проверить», 'auth-login-' and 'auth-storm-'
  * the receiver's notes of a login (receiver.js noteMaker). Anything else counts as a trip.
  */
 function sentKind(id) {
@@ -54,13 +59,14 @@ function sentKind(id) {
     if (id.indexOf('test-') === 0) return 'test';
     if (id.indexOf('fuel-') === 0) return 'fuel';
     if (id.indexOf('price-') === 0) return 'price';
+    if (id.indexOf('paper-') === 0) return 'paper';
     if (id.indexOf('sum-') === 0) return 'sum';
     if (id.indexOf('auth-storm-') === 0) return 'storm';
     if (id.indexOf('auth-') === 0) return 'login';
     return 'trip';
 }
 const TEMP_NOTE = 'Давление приведено к 20 °C, чтобы мороз и нагрев не мешали сравнивать.';
-const SENT_RU = { trip: 'поездка', fuel: 'заправка', price: 'цена', sum: 'итоги', test: 'проверка', login: 'вход на сайт', storm: 'попытки входа' };
+const SENT_RU = { trip: 'поездка', fuel: 'заправка', price: 'цена', paper: 'документ', sum: 'итоги', test: 'проверка', login: 'вход на сайт', storm: 'попытки входа' };
 
 /** A drive_mode (a CSV cell, a wire number, a run's bucket) in Russian; an unknown one as it came; null for none. */
 
@@ -119,6 +125,18 @@ const CAR_MSG = {
     nocar: 'Такой машины нет.',
     norep: 'Нет доступа к папке data/reports на сервере. На сервере: sudo chown -R 1000:1000 data',
     error: MSG.error
+};
+/** /papers after a button (?m=). */
+const PAPER_MSG = {
+    deleted: 'Удалил.',
+    nopaper: 'Этого документа уже нет.',
+    norep: CAR_MSG.norep,
+    error: MSG.error
+};
+/** Why the bridge reads no photos (its status.json papers.why). */
+const READ_WHY = {
+    no_key: 'не задан ключ Claude (RECV_CLAUDE_KEY)', key: 'ключ Claude не подошёл, проверьте RECV_CLAUDE_KEY на сервере', model: 'модель Claude недоступна этому ключу',
+    money: 'на счёте Claude кончились деньги или упёрлись в лимит', limit: 'лимит на этот месяц исчерпан (RECV_CLAUDE_USD)'
 };
 const msgOf = (list, m) => (Object.prototype.hasOwnProperty.call(list, m) ? list[m] : null);
 
@@ -216,15 +234,7 @@ function make(o) {
     /** «Состояние» as data (the shape: the top of car_health.js): want, the car asked for, else the one that drove last; m: ?m=. */
     async function carData(want, m) {
         const cars = await rs.cars();
-        let car = cars.indexOf(want) >= 0 ? want : null;
-        if (car === null) {
-            let at = -Infinity;
-            for (const c of cars) {
-                const ix = await rs.index(c);
-                const last = Object.keys(ix.trips).reduce((a, id) => Math.max(a, ix.trips[id].sort || 0), 0);
-                if (last > at) { at = last; car = c; }
-            }
-        }
+        const car = cars.indexOf(want) >= 0 ? want : await o.newestCar();
         // a history that cannot be read now: the page without it (the next report says so in the log)
         const rows = car === null ? [] : await rs.health(car).then((h) => h.rows, () => []);
         const marks = car === null ? [] : await rs.wheels(car).then((w) => w.marks, () => []);
@@ -234,7 +244,25 @@ function make(o) {
         Pay.costs(v.fuel, car === null ? [] : await rs.prices(car));
         const said = v.tyres.verdict.map((w) => X.warnText(w));
         v.tyres.verdict = said.length ? said.join('. ') : null;
-        return Object.assign({ message: msgOf(CAR_MSG, m), cars, car, counting: car === null ? 0 : o.waiting(await rs.index(car), car, 0).length }, v);
+        return Object.assign({ message: msgOf(CAR_MSG, m), cars, car, counting: car === null ? 0 : o.waiting(await rs.index(car), car, 0).length }, v, { service: await serviceData(car).catch(() => null) });
+    }
+
+    /**
+     * «Обслуживание» as data: null, or { oil: { dateText, odo, ago, next, left, leftDays, est } | null, last: [{ label, and the same but est }] }.
+     * dateText: null when the paper has no date that could be read; left: '−…', leftDays: below 0 when overdue, 0: today.
+     */
+    async function serviceData(car) {
+        const s = car === null ? null : await o.papers.service(car), now = cfg.now();
+        if (!s) return null;
+        const base = (x) => ({
+            dateText: x.when === null ? null : text.day(x.when), odo: x.odo && X.odoText(x.odo),
+            ago: x.when !== null ? X.agoRu(now - x.when, x.km) : x.km >= 1 ? X.agoRu(0, x.km) : 'дата не видна',
+            next: X.nextText(x.next), left: x.left === null ? null : X.thousands(x.left) + ' км', leftDays: x.days
+        });
+        return {
+            oil: s.oil && Object.assign(base(s.oil), { est: !!s.oil.odo && s.oil.odo.est }),
+            last: s.last.map((x) => { const b = base(x); return Object.assign({ label: Paper.SERVICE_RU[x.code] }, b, { odo: b.odo && (x.odo.est ? '≈' : '') + b.odo }); })
+        };
     }
 
     /** The change as the two figures above it give it: «2,44» and «2,44» is 0,00, whatever the third decimals say. */
@@ -304,13 +332,99 @@ function make(o) {
         return b + '</table></div>';
     }
 
+    /** When the next one is due and how far that is (the page has the same words: web/src/pages/car.tsx leftOf). */
+    function dueHtml(x) {
+        const d = x.leftDays, days = (n) => n + ' ' + X.plural(n, 'день', 'дня', 'дней'), rest = [x.left, d > 0 ? days(d) : null].filter(Boolean).join(' и ');
+        const late = /^−/.test(x.left || '') ? 'пройдено лишних ' + x.left.slice(1) : d < 0 ? 'срок прошёл ' + days(-d) + ' назад' : null;
+        return esc(x.next + (late ? '' : (rest && ', осталось ' + rest) + (d === 0 ? ', срок сегодня' : ''))) + (late ? ' <span class="warn">⚠ ' + esc(late) + '</span>' : '');
+    }
+
+    function serviceHtml(s) {
+        if (!s) return '';
+        const oil = s.oil, row = (label, x, odo) => '<tr><td>' + label + '</td><td>' + esc(x.ago) + '</td><td>' + esc(x.dateText || '—') + '</td><td>' + esc(odo || '—') + '</td></tr>';
+        const next = (x) => (x.next ? '<br><span class="muted">Следующее ТО: ' + dueHtml(x) + '</span>' : '');
+        return '<h2>Обслуживание</h2>' + (oil && oil.next ? '<p>Следующая замена масла: ' + dueHtml(oil) + '</p>' : '') +
+            '<div class="wrap"><table><tr><th>Что</th><th>Когда</th><th>Дата</th><th>Пробег</th></tr>' +
+            (oil ? row(esc(Paper.SERVICE_RU.oil), oil, oil.odo && (oil.est ? '≈' : '') + oil.odo) : '') + s.last.map((x) => row(esc(x.label) + next(x), x, x.odo)).join('') +
+            '</table></div><p class="muted">По вашим <a href="/papers">документам</a>.</p>';
+    }
+
     async function car(req, res, url) {
         const d = await carData(url.searchParams.get('car'), url.searchParams.get('m'));
         let b = '<h1>Состояние</h1>' + (d.message ? '<p class="box">' + esc(d.message) + '</p>' : '');
         if (d.cars.length > 1) b += '<p>' + d.cars.map((c) => (c === d.car ? '<b>' + esc(c) + '</b>' : '<a href="/car?car=' + esc(c) + '">' + esc(c) + '</a>')).join(' · ') + '</p>';
         b += d.car === null ? '<p>Поездок пока нет: давление и расход появятся после первых поездок.</p>' :
             d.counting ? '<p>' + X.COUNTING + d.counting + '.</p>' : tyresHtml(d) + fuelHtml(d);
-        H.sendHtml(res, 200, ui.page('Состояние', b));
+        H.sendHtml(res, 200, ui.page('Состояние', b + serviceHtml(d.service)));
+    }
+
+    /* ---------------- /papers ---------------- */
+
+    /** Whether photos are read, by the bridge's status.json: { on, why: words | null, month: '1,24 $ из 10 $' | null, seen: the bridge ran }; on with a why: they wait. */
+    async function readingData() {
+        const st = await rs.readTgStatus(), p = st && st.papers && typeof st.papers === 'object' ? st.papers : null, on = !!(p && st.on === true && p.on === true);
+        const quiet = !!st && !(cfg.now() - st.at <= PULSE_STALE_MS);             // (no time in it: the same)
+        const usd = (v) => (isNum(v) && v >= 0 && v < 1e6 ? Price.exact(v, 'USD') : null), spent = p && usd(p.month_usd), limit = p && usd(p.limit_usd);
+        return { on, why: st && st.on !== true ? 'Telegram выключен' : quiet ? 'мост Telegram не отвечает' : p ? msgOf(READ_WHY, p.why) : null, month: on && spent && limit ? spent + ' из ' + limit : null, seen: !!st };
+    }
+
+    function paperData(v) {
+        const x = v.x, p = x.paper, total = X.totalOf(p), sum = (s) => (s === null ? null : Price.exact(s, v.cur));
+        return {
+            id: x.id, car: x.car, kind: p.kind, label: Paper.KIND_RU[p.kind], title: p.title, dateText: p.date && X.dateRu(p.date), time: p.time, sentText: when(x.at), seller: p.seller,
+            total: sum(total), odo: v.odo && X.odoText(v.odo), odoEst: !!v.odo && v.odo.est,
+            fuel: p.fuel && { text: X.pumpText(p.fuel, v.cur), refuel: v.refuel && text.shortTime(v.refuel.t), waiting: v.waiting },
+            items: p.items.map((i) => ({ name: i.name, orig: i.orig, type: i.type, qty: i.qty === null || i.qty === 1 ? null : X.short(i.qty), sum: sum(i.sum) })),
+            services: p.services.map((c) => Paper.SERVICE_RU[c]), next: X.nextText(p.next), note: x.note, warn: X.paperWarnings(v),
+            pages: x.files.map((f) => ({ href: '/ui/papers/' + f, pdf: /\.pdf$/.test(f) }))
+        };
+    }
+
+    /** What the papers of each year come to, by kind and currency, the newest year first; one without a date is of the day it was sent. */
+    function totalsOf(list) {
+        const years = new Map();
+        list.forEach((v) => {
+            const p = v.x.paper, y = p.date ? Number(p.date.slice(0, 4)) : text.parts(v.x.at).y, sum = X.totalOf(p);
+            if (!years.has(y)) years.set(y, new Map());
+            const kinds = years.get(y), k = kinds.get(p.kind) || { n: 0, sums: new Map() };
+            k.n++;
+            if (sum !== null) k.sums.set(v.cur, (k.sums.get(v.cur) || 0) + sum);
+            kinds.set(p.kind, k);
+        });
+        return Array.from(years).sort((a, b) => b[0] - a[0]).map(([year, kinds]) => ({
+            year, rows: Object.keys(Paper.KIND_RU).filter((k) => kinds.has(k)).map((kind) => ({
+                kind, label: Paper.KIND_RU[kind], sums: Array.from(kinds.get(kind).sums, ([cur, s]) => Price.exact(s, cur)), n: kinds.get(kind).n
+            }))
+        }));
+    }
+
+    /** «Документы» as data; m: ?m=. */
+    async function papersData(m) {
+        const list = (await o.papers.looks()).sort((a, b) => b.when - a.when || b.x.n - a.x.n || a.x.k - b.x.k);
+        return { state: await readingData(), totals: totalsOf(list), papers: list.map(paperData), message: msgOf(PAPER_MSG, m) };
+    }
+
+    async function papers(req, res, url) {
+        const d = await papersData(url.searchParams.get('m')), s = d.state;
+        let b = '<h1>Документы</h1>' + (d.message ? '<p class="box">' + esc(d.message) + '</p>' : '') +
+            '<p class="muted">Чтение фото: ' + esc((s.why || (s.on ? 'работает' : 'выключено')) + (s.month ? '. За месяц ' + s.month : '')) + '.' +
+            (/Telegram/.test(s.why || '') ? ' Подробности на странице <a href="/tg">Telegram</a>.' : '') + '</p>';
+        if (!d.papers.length) b += '<p>Документов пока нет. Пришлите боту в Telegram фото чека или заказ-наряда, можно PDF.</p>';
+        d.totals.forEach((t) => {
+            b += '<h2>' + t.year + '</h2><div class="box"><dl>' + t.rows.map((r) => '<dt>' + esc(r.label) + '</dt><dd>' + esc(r.sums.join(' + ') || '—') + ' <span class="muted">(' + r.n + ')</span></dd>').join('') + '</dl></div>';
+        });
+        d.papers.forEach((p) => {
+            const line = (label, v) => (v ? '<p>' + (label ? label + ': ' : '') + esc(v) + '</p>' : '');
+            b += '<h3>' + esc([p.dateText ? p.dateText + (p.time ? ' ' + p.time : '') : 'Без даты', p.title || p.label, p.seller].filter(Boolean).join(' · ')) + '</h3><div class="box">' +
+                line('Итого', p.total) + (p.fuel ? line('Топливо', p.fuel.text) + line('Заправка', p.fuel.refuel || (p.fuel.waiting ? 'ещё не пришла с машины' : 'такой в журнале нет')) : '') +
+                line('Пробег', p.odo && (p.odoEst ? '≈' : '') + p.odo) +
+                (p.items.length ? '<ul>' + p.items.map((i) => '<li>' + esc(i.name + (i.qty ? ' × ' + i.qty : '') + (i.sum ? ' — ' + i.sum : '')) + '</li>').join('') + '</ul>' : '') +
+                line('Сделано', p.services.join(', ')) + line('Следующее ТО', p.next) + line('Вы написали', p.note) + p.warn.map((w) => '<p class="warn">⚠ ' + esc(w) + '</p>').join('') +
+                '<p>' + p.pages.map((x, i) => '<a href="' + esc(x.href) + '">' + (x.pdf ? 'PDF' : 'Фото') + (p.pages.length > 1 ? ' ' + (i + 1) : '') + '</a>').join(' · ') + '</p>' +
+                '<details><summary>Удалить</summary><p>Удалить этот документ? Вернуть будет нельзя.</p>' +
+                '<form method="post" action="/papers/delete"><input type="hidden" name="id" value="' + esc(p.id) + '"><button>Да, удалить</button></form></details></div>';
+        });
+        H.sendHtml(res, 200, ui.page('Документы', b));
     }
 
     /* ---------------- /records ---------------- */
@@ -519,7 +633,7 @@ function make(o) {
     async function tgData(m) {
         const now = cfg.now();
         const st = await rs.readTgStatus();
-        const out = { message: Object.prototype.hasOwnProperty.call(MSG, m) ? MSG[m] : null, dirOk: !!o.dirsOk().tg, nodir: MSG.nodir, on: !!(st && st.on === true) };
+        const out = { message: Object.prototype.hasOwnProperty.call(MSG, m) ? MSG[m] : null, dirOk: !!o.dirsOk().tg, nodir: MSG.nodir, on: !!(st && st.on === true), papers: await readingData() };
         if (!out.on) {
             out.why = st && st.why === 'bad_token' ? 'bad_token' : 'off';
             return out;
@@ -545,7 +659,7 @@ function make(o) {
         return out;
     }
 
-    return { tripBox, car, records, tg, data: { trip: tripData, car: carData, records: recordsData, tg: tgData } };
+    return { tripBox, car, papers, records, tg, data: { trip: tripData, car: carData, papers: papersData, records: recordsData, tg: tgData } };
 }
 
-module.exports = { make, SKIP_RU, FAIL_RU, MSG, CAR_MSG, MODE_RU, PULSE_STALE_MS, EMPTY, CAR_NOTE, TEMP_NOTE, modeName, modeShares };
+module.exports = { make, SKIP_RU, FAIL_RU, MSG, CAR_MSG, PAPER_MSG, MODE_RU, PULSE_STALE_MS, EMPTY, CAR_NOTE, TEMP_NOTE, modeName, modeShares };

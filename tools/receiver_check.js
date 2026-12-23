@@ -1480,8 +1480,9 @@ const HELPERS = {
         env: ['CAMS_DATA: /data/cams', 'RECV_TZ: ${RECV_TZ:-UTC}', 'RECV_CAMS: ${RECV_CAMS:-on}', 'RECV_CAMS_OVERPASS: ${RECV_CAMS_OVERPASS:-}'],
     },
     tg: {
-        command: '["node", "server/tg/main.js"]', mem: '128m', volume: ['- ./data/tg:/data/tg'],
-        env: ['TG_DATA: /data/tg', 'RECV_TG_TOKEN: ${RECV_TG_TOKEN:-}'],
+        command: '["node", "server/tg/main.js"]', mem: '192m', volume: ['- ./data/tg:/data/tg'],
+        env: ['TG_DATA: /data/tg', 'RECV_TG_TOKEN: ${RECV_TG_TOKEN:-}', 'RECV_CLAUDE_KEY: ${RECV_CLAUDE_KEY:-}', 'RECV_CLAUDE_MODEL: ${RECV_CLAUDE_MODEL:-}', 'RECV_CLAUDE_USD: ${RECV_CLAUDE_USD:-}',
+            'RECV_CURRENCY: ${RECV_CURRENCY:-}'],
     },
 };
 const HELPER_KEYS = ['build', 'command', 'restart', 'depends_on', 'environment', 'volumes', 'read_only', 'tmpfs', 'cap_drop', 'security_opt', 'mem_limit',
@@ -1596,15 +1597,15 @@ function checkDeployFiles() {
     ok(/RECV_DOMAIN: \$\{RECV_DOMAIN:\?/.test(caddyPart) && !/^\s*env_file/m.test(caddyPart) && /"443:443"/.test(caddyPart) && /image: caddy:2-alpine/.test(caddyPart) &&
         cy.svc.caddy && cy.svc.caddy.environment && cy.svc.caddy.environment.sub.length === 1,
         '15 compose.yaml: Caddy gets RECV_DOMAIN (required) and nothing else of .env (R5)');
-    ok(/^ {6}RECV_TG_TOKEN: ""$/m.test(recvPart) && /^ {6}RECV_TG_TOKEN: ""$/m.test(cp.text.receiver || '') && cy.svc.receiver.environment.sub.indexOf('RECV_TG_TOKEN: ""') >= 0,
-        '15 compose (both files): the receiver\'s environment sets RECV_TG_TOKEN empty: env_file .env never gives the bot\'s token to the internet-facing process (review S-3)');
+    ok(['RECV_TG_TOKEN: ""', 'RECV_CLAUDE_KEY: ""'].every((l) => cy.svc.receiver.environment.sub.indexOf(l) >= 0 && cp.svc.receiver.environment.sub.indexOf(l) >= 0),
+        '15 compose (both files): the receiver\'s environment sets RECV_TG_TOKEN and RECV_CLAUDE_KEY empty: env_file .env never gives the bot\'s token or the Claude key to the internet-facing process (review S-3)');
     ok(/context: \.\./.test(recvPart) && /dockerfile: server\/Dockerfile/.test(recvPart) && /env_file: \.env/.test(recvPart) && /RECV_TRUST_PROXY: "1"/.test(recvPart) &&
         /read_only: true/.test(recvPart) && /- ALL/.test(recvPart) && /mem_limit: 256m/.test(recvPart) && /\.\/data:\/data/.test(recvPart) && !/ports:/.test(recvPart) && !cy.svc.receiver.command,
         '15 compose.yaml: the receiver built from the repo root, read-only, no capabilities, 256 MB, ./data, not published (Caddy only), the image\'s own command');
     Object.keys(HELPERS).forEach((h) => {
         const p1 = helperProblems(cy, h), p2 = helperProblems(cp, h);
         ok(!p1.length && !p2.length && cy.text[h] === cp.text[h],
-            '15 compose: ' + h + ' is the same image with its own command, ' + (h === 'cams' ? 'CAMS_DATA, RECV_TZ, RECV_CAMS, RECV_CAMS_OVERPASS' : 'TG_DATA and RECV_TG_TOKEN') +
+            '15 compose: ' + h + ' is the same image with its own command, ' + (h === 'cams' ? 'CAMS_DATA, RECV_TZ, RECV_CAMS, RECV_CAMS_OVERPASS' : 'TG_DATA, RECV_TG_TOKEN, RECV_CLAUDE_KEY, _MODEL and _USD, RECV_CURRENCY') +
             ' only (no env_file), ./data/' + h + ' only' + (h === 'cams' ? ' (its in/, the receiver\'s, read-only: review S-2)' : '') + ', read-only, no capabilities, no port, ' + HELPERS[h].mem + ', the image\'s healthcheck off; the same in both files',
             p1.concat(p2.map((x) => 'proxy: ' + x)).join('; ') + (cy.text[h] !== cp.text[h] ? ' (the two files differ)' : ''));
     });
@@ -1715,8 +1716,8 @@ function checkDocker() {
     if (v.error || v.status !== 0) { console.log('skip 15 docker compose not here: compose config not run'); return; }
     const d = tmpDir();
     ['compose.yaml', 'compose.proxy.yaml', 'Caddyfile'].forEach((f) => fs.copyFileSync(path.join(ROOT, 'server', f), path.join(d, f)));
-    const TOKEN = '123456:TEST-not-a-real-bot-token';
-    fs.writeFileSync(path.join(d, '.env'), 'RECV_DOMAIN=rec.test.example\nRECV_UI_USER=owner\nRECV_UI_PASS=a-test-password-123\nRECV_TZ=Europe/Moscow\nRECV_TG_TOKEN=' + TOKEN + '\n');
+    const TOKEN = '123456:TEST-not-a-real-bot-token', KEY = 'test-not-a-real-claude-key';
+    fs.writeFileSync(path.join(d, '.env'), 'RECV_DOMAIN=rec.test.example\nRECV_UI_USER=owner\nRECV_UI_PASS=a-test-password-123\nRECV_TZ=Europe/Moscow\nRECV_TG_TOKEN=' + TOKEN + '\nRECV_CLAUDE_KEY=' + KEY + '\nRECV_CLAUDE_USD=5\nRECV_CURRENCY=RSD\n');
     let r = sh('docker', ['compose', '-f', path.join(d, 'compose.yaml'), 'config', '--format', 'json']);
     let cfg = null;
     try { cfg = JSON.parse(r.stdout); } catch (e) { cfg = null; }
@@ -1738,7 +1739,7 @@ function checkDocker() {
         if (Number(s.mem_limit) !== parseInt(HELPERS[h].mem, 10) * 1024 * 1024) bad.push('mem_limit ' + s.mem_limit);
         return bad;
     };
-    const camsEnv = { CAMS_DATA: '/data/cams', RECV_TZ: 'Europe/Moscow', RECV_CAMS: 'on', RECV_CAMS_OVERPASS: '' }, tgEnv = { TG_DATA: '/data/tg', RECV_TG_TOKEN: TOKEN };
+    const camsEnv = { CAMS_DATA: '/data/cams', RECV_TZ: 'Europe/Moscow', RECV_CAMS: 'on', RECV_CAMS_OVERPASS: '' }, tgEnv = { TG_DATA: '/data/tg', RECV_TG_TOKEN: TOKEN, RECV_CLAUDE_KEY: KEY, RECV_CLAUDE_MODEL: '', RECV_CLAUDE_USD: '5', RECV_CURRENCY: 'RSD' };
     if (cfg) {
         const ce = cfg.services.caddy.environment || {}, re = cfg.services.receiver.environment || {};
         ok(Object.keys(cfg.services).sort().join(',') === 'caddy,cams,receiver,tg', '15 ... four services: receiver, cams, tg, caddy', Object.keys(cfg.services).join(','));
@@ -1747,11 +1748,12 @@ function checkDocker() {
         ok(cfg.services.receiver.read_only === true && (cfg.services.receiver.cap_drop || []).indexOf('ALL') >= 0 && !cfg.services.receiver.ports, '15 ... read-only, no capabilities, not published');
         const pc = helperCfg(cfg, 'cams', camsEnv), pt = helperCfg(cfg, 'tg', tgEnv);
         ok(!pc.length, '15 ... cams: CAMS_DATA, RECV_TZ from .env, RECV_CAMS on, RECV_CAMS_OVERPASS empty and nothing else (no password, no token); ./data/cams on /data/cams only, its in/ read-only; read-only, no port, healthcheck off', pc.join('; '));
-        ok(!pt.length, '15 ... tg: TG_DATA and the token from .env and nothing else (no password); ./data/tg on /data/tg only; read-only, no port, healthcheck off', pt.join('; '));
+        ok(!pt.length, '15 ... tg: TG_DATA, the token and the Claude settings from .env and nothing else (no password); ./data/tg on /data/tg only; read-only, no port, healthcheck off', pt.join('; '));
         ok(cfg.services.cams.build && cfg.services.tg.build && cfg.services.cams.build.dockerfile === cfg.services.receiver.build.dockerfile &&
             cfg.services.cams.build.context === cfg.services.receiver.build.context && cfg.services.tg.build.context === cfg.services.receiver.build.context,
             '15 ... cams and tg are built from the receiver\'s Dockerfile and context (one image)');
-        ok(re.RECV_TG_TOKEN === '' && cfg.services.tg.environment.RECV_TG_TOKEN === TOKEN, '15 ... with the token in .env: the receiver\'s RECV_TG_TOKEN is empty, the tg container\'s is the token (review S-3)', JSON.stringify(re.RECV_TG_TOKEN));
+        ok(re.RECV_TG_TOKEN === '' && cfg.services.tg.environment.RECV_TG_TOKEN === TOKEN && re.RECV_CLAUDE_KEY === '' && cfg.services.tg.environment.RECV_CLAUDE_KEY === KEY && !cfg.services.cams.environment.RECV_CLAUDE_KEY,
+            '15 ... with the token and the Claude key in .env: the receiver\'s are empty, the tg container has them (review S-3)', JSON.stringify([re.RECV_TG_TOKEN, re.RECV_CLAUDE_KEY]));
     }
     // RECV_CAMS=off and own mirrors reach cams; an empty .env still gives the defaults
     fs.writeFileSync(path.join(d, '.env'), 'RECV_DOMAIN=rec.test.example\nRECV_UI_PASS=a-test-password-123\nRECV_CAMS=off\nRECV_CAMS_OVERPASS=https://overpass.test.example/api/interpreter\n');
@@ -1773,13 +1775,13 @@ function checkDocker() {
     fs.writeFileSync(path.join(d, '.env'), 'RECV_UI_PASS=a-test-password-123\n');
     r = sh('docker', ['compose', '-f', path.join(d, 'compose.yaml'), 'config']);
     ok(r.status !== 0 && /RECV_DOMAIN/.test(r.stderr), '15 ... without RECV_DOMAIN compose refuses (Caddy would get no site)', r.stderr.trim().slice(0, 120));
-    fs.writeFileSync(path.join(d, '.env'), 'RECV_UI_PASS=a-test-password-123\nRECV_TG_TOKEN=' + TOKEN + '\n');
+    fs.writeFileSync(path.join(d, '.env'), 'RECV_UI_PASS=a-test-password-123\nRECV_TG_TOKEN=' + TOKEN + '\nRECV_CLAUDE_KEY=' + KEY + '\nRECV_CLAUDE_USD=5\nRECV_CURRENCY=RSD\n');
     r = sh('docker', ['compose', '-f', path.join(d, 'compose.proxy.yaml'), 'config', '--format', 'json']);
     let pc = null;
     try { pc = JSON.parse(r.stdout); } catch (e) { pc = null; }
     ok(pc && !pc.services.caddy && pc.services.receiver.ports && pc.services.receiver.ports[0].host_ip === '127.0.0.1' && String(pc.services.receiver.ports[0].published) === '8080' &&
-        pc.services.receiver.environment.RECV_TG_TOKEN === '',
-        '15 ... compose.proxy.yaml: the receiver on 127.0.0.1:8080 only, without the bot\'s token', r.stderr);
+        pc.services.receiver.environment.RECV_TG_TOKEN === '' && pc.services.receiver.environment.RECV_CLAUDE_KEY === '',
+        '15 ... compose.proxy.yaml: the receiver on 127.0.0.1:8080 only, without the bot\'s token and the Claude key', r.stderr);
     if (pc) {
         const bad = helperCfg(pc, 'cams', Object.assign({}, camsEnv, { RECV_TZ: 'UTC' })).concat(helperCfg(pc, 'tg', tgEnv).map((x) => 'tg: ' + x));
         ok(!bad.length, '15 ... compose.proxy.yaml: cams and tg as in compose.yaml', bad.join('; '));

@@ -4,17 +4,19 @@
  * polling to api.telegram.org), sees only data/tg. The receiver prepares every text; the bridge binds a chat by the
  * owner's code, answers /status, /last and /help from tg/in/answers.json, and sends the queue tg/queue/ in name order. A message
  * that is a price (lib/fuel_price.js parse) goes to tg/out/prices.json with the message it replies to; the receiver answers it
- * (lib/report_price.js), through the queue. Its words are kept nowhere, only the number and the currency.
+ * (lib/report_price.js), through the queue. Its words are kept nowhere, only the number and the currency. Photos of papers, and the
+ * replies that correct them, are tg/papers.js's (server/PAPERS.md): with a key it asks the Claude API, the only other host there is.
  *
- *   node server/tg/main.js                      TG_DATA (default /data/tg), RECV_TG_TOKEN (empty: off, no request at all)
+ *   node server/tg/main.js                      TG_DATA (default /data/tg), RECV_TG_TOKEN (empty: off, no request at all),
+ *                                               RECV_CLAUDE_KEY (empty: no papers), RECV_CLAUDE_MODEL, RECV_CLAUDE_USD, RECV_CURRENCY
  *   const B = require('./server/tg/main');      tests: const b = B.start({ env, over, sink }); ... await b.close();
  *     over: now, sleep(ms) (a virtual clock), api ('http://127.0.0.1:<port>', a fake Bot API), pollTimeoutS,
- *           queueEveryMs (5000), pulseMs (300000)
+ *           queueEveryMs (5000), pulseMs (300000), claude ('http://127.0.0.1:<port>', a fake Claude API)
  *
  * Files (one writer each, CONTRACT §3.3): it writes only tg/out/* (through its tmp tg/tmp-n) and deletes the files of
- * tg/queue/ it sent or refused; it reads tg/in/control.json, tg/in/answers.json and the queue. The token lives in this
- * process's memory only: never in a log line, a file, an error text or a message. The chat id is in tg/out/chat.json
- * only. The binding code is never seen here, only its sha256 (tg/in/control.json).
+ * tg/queue/ it sent or refused; it reads tg/in/control.json, tg/in/answers.json, tg/in/papers.json and the queue. The token and the
+ * Claude key live in this process's memory only: never in a log line, a file, an error text or a message. The chat id is in
+ * tg/out/chat.json only. The binding code is never seen here, only its sha256 (tg/in/control.json).
  */
 const path = require('path');
 const crypto = require('crypto');
@@ -22,12 +24,14 @@ const Log = require('../lib/log');
 const IO = require('../lib/report_io');
 const Price = require('../lib/fuel_price');
 const B = require('./bot');
+const Claude = require('./claude');
+const Papers = require('./papers');
 
-const VERSION = '0.37.0';
+const VERSION = '0.38.0';
 const UA = 'catrec-tg/' + VERSION;
 const API = 'https://api.telegram.org';
 const TOKEN_RE = /^\d{1,20}:[A-Za-z0-9_-]{20,100}$/;
-const QUEUE_RE = /^(trip|fuel|price|sum|test|auth)-[A-Za-z0-9-]{1,110}\.json$/;
+const QUEUE_RE = /^(trip|fuel|price|paper|sum|test|auth)-[A-Za-z0-9-]{1,110}\.json$/;
 const DAY = 86400000, HOUR = 3600000, MIN = 60000;
 const SENT_KEEP = 200;
 const PRICES_KEEP = 50;
@@ -39,10 +43,12 @@ const TEXTS = {
     wrong: 'Код не подошёл или устарел. Получите новый на странице Telegram на своём сервере.',
     burned: 'Код больше не действует. Получите новый на странице Telegram на своём сервере.',
     none: 'Пока нет поездок',
+    other: 'Видео и голос не читаю. Чек пришлите фото, поправку напишите текстом',
     nofile: 'Не получилось записать, попробуйте ещё раз',
-    help: '/status — запас, пробег и шины на последнем выключении; /last — последняя поездка; на сообщение о заправке можно ответить ценой: суммой или за литр'
+    help: '/status — запас, пробег и шины на последнем выключении; /last — последняя поездка; на сообщение о заправке можно ответить ценой: суммой или за литр; ' +
+        'пришлите фото чека или заказ-наряда — прочитаю и запишу; ответом на мой ответ можно поправить'
 };
-const LOG_FIELDS = ['method', 'sent_n', 'failed_n', 'wait_s', 'updates'];
+const LOG_FIELDS = ['method', 'sent_n', 'failed_n', 'wait_s', 'updates', 'type', 'req', 'pages', 'tries'];
 const REFUSED = Log.allow(LOG_FIELDS);
 const isNum = (v) => typeof v === 'number' && isFinite(v);
 const isInt = (v) => typeof v === 'number' && Math.floor(v) === v;
@@ -61,6 +67,8 @@ function start(opts) {
     const queueMs = isNum(over.queueEveryMs) ? over.queueEveryMs : 5000;
     const pulseMs = isNum(over.pulseMs) ? over.pulseMs : 5 * MIN;
     const bot = B.make({ token, base: over.api || API, allowLocal: !!over.api, ua: UA });
+    const claude = Claude.settings(env);
+    const claudeApi = Claude.make({ key: claude.key, model: claude.model, currency: claude.currency, base: over.claude, allowLocal: !!over.claude, ua: UA });
 
     const st = {
         status: { v: 1, on: false, why: 'starting', bot: null, at: null, last_ok: null, last_err: null, chat: false, sent_n: 0, failed_n: 0, burned_n: null },
@@ -94,7 +102,12 @@ function start(opts) {
             return false;
         }
     }
-    const writeStatus = () => { st.status.at = now(); st.status.chat = st.chat.chat_id !== null; return save('status.json', st.status); };
+    const writeStatus = () => {
+        st.status.at = now();
+        st.status.chat = st.chat.chat_id !== null;
+        st.status.papers = papers.status();
+        return save('status.json', st.status);
+    };
     const writeChat = () => save('chat.json', st.chat);
     const writeSent = () => save('sent.json', { v: 1, sent: st.sent });
     const writeState = () => save('state.json', st.state);
@@ -278,15 +291,15 @@ function start(opts) {
 
     /**
      * The message this one replies to, as the receiver knows it: a refuel's or the answer to a price; null: it is no reply, or one to
-     * a trip's message or a summary: about the newest refuel then. Of a message we have no number of (sent before 0.37.0, or over 200
-     * ago) only its time and its first sign are known; when they do not say which refuel it was, NO_REFUEL: a guess would replace
-     * the price of another one.
+     * a trip's message or a summary: about the newest refuel then. NO_REFUEL for a paper's message; and for one we have no number of
+     * (sent before 0.37.0, or over 200 ago) when its time and its first sign do not say which refuel it was: a guess would replace the
+     * price of another one.
      */
     function repliedTo(m) {
         const to = m.reply_to_message;
         if (!to) return null;
         const mid = isInt(to.message_id) ? to.message_id : null, x = mid === null ? null : st.sent.filter((s) => s.mid === mid).pop();
-        if (x) return /^(fuel|price)-/.test(x.id) ? x.id : null;
+        if (x) return /^(fuel|price)-/.test(x.id) ? x.id : /^paper-/.test(x.id) ? NO_REFUEL : null;
         if (typeof to.text !== 'string' || !/^⛽ /.test(to.text) || !isInt(to.date)) return NO_REFUEL;
         const off = (s) => Math.abs(s.at - to.date * 1000);
         const near = st.sent.filter((s) => !isInt(s.mid) && /^fuel-/.test(s.id) && isNum(s.at) && off(s) < MIN).sort((a, b) => off(a) - off(b));
@@ -309,27 +322,53 @@ function start(opts) {
         return true;
     }
 
-    /** The bound owner's prices of a batch, before its offset is saved: a command may be lost by a crash, a price may not. -> the updates dealt with */
-    async function pricesFirst(list) {
-        const done = new Set();
-        const found = list.map((u) => ({ u: u.update_id, m: u.message, p: u.message && typeof u.message.text === 'string' ? Price.parse(u.message.text) : null })).filter((x) => x.p);
-        if (!found.length) return done;
+    const papers = Papers.make({
+        dir, now, sleep, log, bot, call, repliedTo, noRefuel: NO_REFUEL, set: claude, api: claudeApi,
+        sent: () => st.sent, prices: () => st.prices, closed: () => st.closed, ready: () => !st.needMe && !bad(), changed: writeStatus,
+        say: (text) => (st.chat.chat_id === null ? false : reply(st.chat.chat_id, text)),
+        typing: async () => st.chat.chat_id !== null && (await bot.call('sendChatAction', { chat_id: st.chat.chat_id, action: 'typing' }, 10000)).ok
+    });
+
+    /**
+     * The bound owner's papers and prices of a batch, before its offset is saved: a command may be lost by a crash, these may not.
+     * -> Map(update_id -> what papers.take said, or true for a price) of those dealt with
+     */
+    async function writeFirst(list) {
+        const done = new Map();
+        const priceIn = (m) => (typeof m.text === 'string' ? Price.parse(m.text) : null);
+        const mine = list.filter((u) => u.message && u.message.chat && isInt(u.message.chat.id));
+        if (!mine.some((u) => papers.about(u.message) || priceIn(u.message))) return done;
         await applyControl(await readControl());                           // he may have unbound the chat since
-        for (const x of found) if (x.m.chat && isInt(x.m.chat.id) && sameChat(x.m.chat.id, st.chat.chat_id) && await takePrice(x.p, x.m, x.u)) done.add(x.u);
+        for (const u of mine) {
+            const m = u.message;
+            if (!sameChat(m.chat.id, st.chat.chat_id) || !(papers.about(m) || priceIn(m))) continue;      // asked again: a reply to a photo of the same batch
+            const r = papers.about(m) ? await papers.take(m, u.update_id) : await takePrice(priceIn(m), m, u.update_id);
+            if (r) done.set(u.update_id, r);
+        }
         return done;
     }
 
-    /** taken: its price is in prices.json already. */
+    /** taken: it is written down already (writeFirst). */
     async function onMessage(m, u, taken) {
-        if (!m || !m.chat || !(isInt(m.chat.id)) || typeof m.text !== 'string') return;
+        if (!m || !m.chat || !(isInt(m.chat.id))) return;
+        const paper = taken ? taken !== true : papers.about(m);
+        const other = !paper && ['video', 'video_note', 'voice', 'audio'].some((k) => m[k]);       // he may think that it was taken
+        if (!paper && !other && typeof m.text !== 'string') return;
         const chatId = m.chat.id;
-        const textIn = m.text.trim().slice(0, 200);
+        const textIn = (paper || other ? '' : m.text).trim().slice(0, 200);
         const ctl = await readControl();
         await applyControl(ctl);
         const fromBound = sameChat(chatId, st.chat.chat_id);
         const s = /^\/start(?:@[A-Za-z0-9_]+)?\s+([0-9][0-9 -]{0,30})$/.exec(textIn);       // «1234 5678» as the page shows it, too
         if (s && await tryBind(chatId, s[1].replace(/[ -]/g, ''), ctl)) return;
         if (!fromBound) return;                                            // not our chat: no answer at all
+        if (other) { log.info('tg_cmd', { kind: 'other' }); await reply(chatId, TEXTS.other); return; }
+        if (paper) {
+            log.info('tg_cmd', { kind: 'paper' });
+            const r = taken || await papers.take(m, u);
+            if (!r || r.say) await reply(chatId, r ? r.say : TEXTS.nofile);
+            return;                                                        // what was read: the receiver answers
+        }
         const price = Price.parse(m.text);
         if (price) {
             log.info('tg_cmd', { kind: 'price' });
@@ -359,12 +398,12 @@ function start(opts) {
                 webhookDone = false;
                 const list = r.json.result.filter((u) => u && isInt(u.update_id));
                 if (!list.length) continue;
-                let done = new Set();
-                try { done = await pricesFirst(list); } catch (e) { log.error('tg_msg', { msg: String(e && (e.code || e.message) || e).slice(0, 60) }); }
+                let done = new Map();
+                try { done = await writeFirst(list); } catch (e) { log.error('tg_msg', { msg: String(e && (e.code || e.message) || e).slice(0, 60) }); }
                 list.forEach((u) => { st.state.offset = Math.max(st.state.offset, u.update_id + 1); });
                 await writeState();                                     // before the answers: a crash re-answers nothing twice
                 for (const u of list) {
-                    try { await onMessage(u.message, u.update_id, done.has(u.update_id)); } catch (e) { log.error('tg_msg', { msg: String(e && (e.code || e.message) || e).slice(0, 60) }); }
+                    try { await onMessage(u.message, u.update_id, done.get(u.update_id)); } catch (e) { log.error('tg_msg', { msg: String(e && (e.code || e.message) || e).slice(0, 60) }); }
                 }
                 continue;
             }
@@ -441,10 +480,12 @@ function start(opts) {
         }
     }
 
-    async function pulseLoop() {
+    /** more: what else is to be done now and then. */
+    async function pulseLoop(more) {
         while (!st.closed) {
             await sleep(pulseMs);
             if (!st.closed) await writeStatus();
+            if (!st.closed && more) await more();
         }
     }
 
@@ -452,6 +493,8 @@ function start(opts) {
         if (REFUSED.length) log.warn('tg_log', { msg: 'refused log fields: ' + REFUSED.join(',') });
         if (!(await dirsReady())) return;
         await load();
+        await papers.load();
+        claude.warn.forEach((name) => log.warn('tg_paper', { why: 'setting', name }));
         if (!token || !TOKEN_RE.test(token) || !bot.usable) {
             st.status.on = false;
             st.status.why = !token ? 'no_token' : 'bad_token';
@@ -459,7 +502,10 @@ function start(opts) {
             await writeStatus();
             log.info('tg_start', { version: VERSION, result: 'off', why: st.status.why });
             st.ready = true;
-            await pulseLoop();                                          // asleep: not one request
+            // asleep: not one request. But what the owner deletes on the site, and what is too old, goes here too
+            const tidy = () => papers.tidy().catch((e) => log.warn('tg_paper', { result: 'error', msg: String(e && (e.code || e.message) || e).slice(0, 60) }));
+            await tidy();
+            await pulseLoop(tidy);
             return;
         }
         // a token: on from the start, 'connecting' until getMe answers (Telegram may be out of reach at a boot): the receiver
@@ -469,7 +515,7 @@ function start(opts) {
         await writeStatus();
         log.info('tg_start', { version: VERSION, result: 'on' });
         st.ready = true;
-        await Promise.all([pollLoop(), queueLoop(), pulseLoop()]);
+        await Promise.all([pollLoop(), queueLoop(), pulseLoop(), papers.loop()]);
     }
 
     const running = main().catch((e) => log.error('tg_main', { msg: String(e && (e.code || e.message) || e).slice(0, 60) }));
@@ -478,6 +524,7 @@ function start(opts) {
         if (st.closed) return running;
         st.closed = true;
         bot.close();
+        claudeApi.close();
         sleepers.forEach((s) => s.done());
         await running;
         log.info('tg_stop', {});

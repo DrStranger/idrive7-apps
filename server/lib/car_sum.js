@@ -35,15 +35,8 @@ const isNum = (v) => typeof v === 'number' && isFinite(v);
 const p2 = (n) => String(n).padStart(2, '0');
 
 function make(tz) {
-    const clock = T.tzClock(tz || 'UTC');
+    const clock = T.tzClock(tz || 'UTC'), at = clock.at;
 
-    /** The moment the local day y-mo-d (any d: 0 is the day before the 1st) comes to hour h; an hour the clocks skip: the first moment after it. */
-    function at(y, mo, d, h) {
-        const wall = Date.UTC(y, mo - 1, d, h || 0);
-        const a = wall - clock.offset(wall - DAY), b = wall - clock.offset(wall + DAY);
-        const good = [a, b].filter((t) => t + clock.offset(t) === wall);
-        return good.length ? Math.min.apply(null, good) : a;
-    }
     /** A calendar day, normalized. */
     const dayOf = (y, mo, d) => { const x = new Date(Date.UTC(y, mo - 1, d)); return { y: x.getUTCFullYear(), mo: x.getUTCMonth() + 1, d: x.getUTCDate() }; };
 

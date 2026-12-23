@@ -74,8 +74,13 @@ export type Report =
       warnings: string[];
       /** the drive modes' shares of the trip (receiver 0.34.0); null for an older report or none recorded */
       modes?: { text: string; list: { code: string; label: string; ms: number; pct: number }[] } | null;
-      /** the refuels before and in this trip, in words (receiver 0.36.0) */
-      refuels?: { text: string }[];
+      /** the refuels before and in this trip, in words (receiver 0.36.0); tank: the one that ended there */
+      refuels?: {
+        text: string;
+        litres: number;
+        more: boolean;
+        tank: { km: number | null; litres: number | null; l100: number | null; from: number | null; first: boolean; gap: boolean; more: boolean } | null;
+      }[];
       runs: Run[];
       runsMore: number;
       notes: { inexact: boolean; car: boolean };
@@ -237,6 +242,59 @@ export type CarHealth = {
     /** the closed ones, newest first */
     tanks: Tank[];
   };
+  /** what the owner's papers say was done (receiver 0.38.0); null: no such paper */
+  service?: CarService | null;
+};
+
+/**
+ * The last oil change and the last of each other work, by the papers; the texts are ready, ago: «12 400 км и 7 мес. назад». dateText null: the
+ * paper has no date that could be read. next, left, leftDays: when the paper says when the next one is due; left «−150 км», leftDays below 0:
+ * overdue; leftDays 0: today.
+ */
+export type CarService = {
+  /** est: the mileage is by the trips, not from the paper */
+  oil: { dateText: string | null; odo: string | null; ago: string; next: string | null; left: string | null; leftDays: number | null; est: boolean } | null;
+  last: { label: string; dateText: string | null; odo: string | null; ago: string; next: string | null; left: string | null; leftDays: number | null }[];
+};
+
+/** Reading the papers: why, in words, when it is off (on: false) or waits (on: true); month: «1,24 $ из 10 $»; seen: the bridge has told its state. */
+export type PapersState = { on: boolean; why: string | null; month: string | null; seen: boolean };
+
+/** A receipt, a work order or another paper as Claude read it from a photo (server/PAPERS.md); the sums are ready texts. */
+export type Paper = {
+  id: string;
+  car: string | null;
+  kind: string;
+  label: string;
+  title: string | null;
+  /** 23.12.2026; null: the paper has none that could be read */
+  dateText: string | null;
+  time: string | null;
+  /** when he sent it, with the full date: the month of a paper without its own */
+  sentText: string;
+  seller: string | null;
+  total: string | null;
+  odo: string | null;
+  /** odo is by the trips, not from the paper */
+  odoEst: boolean;
+  /** refuel: the refuel it belongs to; waiting: that one has not come from the car yet */
+  fuel: { text: string; refuel: string | null; waiting: boolean } | null;
+  items: { name: string; orig: string | null; type: string; qty: string | null; sum: string | null }[];
+  services: string[];
+  next: string | null;
+  /** what he wrote under the photo */
+  note: string | null;
+  warn: string[];
+  pages: { href: string; pdf: boolean }[];
+};
+
+export type Papers = {
+  message: string | null;
+  state: PapersState;
+  /** newest year first; a sum per currency */
+  totals: { year: number; rows: { kind: string; label: string; sums: string[]; n: number }[] }[];
+  /** newest first */
+  papers: Paper[];
 };
 
 export type Tg = {
@@ -252,7 +310,9 @@ export type Tg = {
   code?: { code: string; left_min: number; link: string | null } | null;
   burned?: boolean;
   blocked?: boolean;
-  sent?: { at: number | null; kind: 'test' | 'trip' | 'fuel' | 'price' | 'sum' | 'login' | 'storm'; ok: boolean; why: string | null }[];
+  sent?: { at: number | null; kind: 'test' | 'trip' | 'fuel' | 'price' | 'sum' | 'paper' | 'login' | 'storm'; ok: boolean; why: string | null }[];
+  /** the state of /ui/api/papers (receiver 0.38.0) */
+  papers?: PapersState | null;
 };
 
 export type Msg = { code: string; tone: string; text: string } | null;

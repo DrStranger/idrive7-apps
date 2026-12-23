@@ -46,15 +46,15 @@ async function ensureDir(dir) {
     if (!(await realDir(dir))) throw unsafe(dir);
 }
 
-/** -> { value, why }: why null | 'missing' | 'link' | 'not_file' | 'too_big' | 'broken' | <errno code>. Never rejects. */
-async function readJsonEx(file, max) {
+/** The bytes of a plain file. -> { buf, why }: why null | 'missing' | 'link' | 'not_file' | 'too_big' | <errno code>. Never rejects. */
+async function readFileEx(file, max) {
     const cap = max > 0 ? max : MAX_READ;
     let fh = null;
     try {
         fh = await fsp.open(file, READ_FLAGS);
         const st = await fh.stat();
-        if (!st.isFile()) return { value: null, why: 'not_file' };
-        if (st.size > cap) return { value: null, why: 'too_big' };
+        if (!st.isFile()) return { buf: null, why: 'not_file' };
+        if (st.size > cap) return { buf: null, why: 'too_big' };
         const buf = Buffer.alloc(st.size);
         let off = 0;
         while (off < st.size) {
@@ -62,14 +62,21 @@ async function readJsonEx(file, max) {
             if (!r.bytesRead) break;
             off += r.bytesRead;
         }
-        try { return { value: JSON.parse(buf.slice(0, off).toString('utf8')), why: null }; } catch (e) { return { value: null, why: 'broken' }; }
+        return { buf: buf.slice(0, off), why: null };
     } catch (e) {
-        if (e.code === 'ENOENT') return { value: null, why: 'missing' };
-        if (e.code === 'ELOOP' || e.code === 'EMLINK') return { value: null, why: 'link' };
-        return { value: null, why: e.code || 'error' };
+        if (e.code === 'ENOENT') return { buf: null, why: 'missing' };
+        if (e.code === 'ELOOP' || e.code === 'EMLINK') return { buf: null, why: 'link' };
+        return { buf: null, why: e.code || 'error' };
     } finally {
         if (fh) await fh.close().catch(() => {});
     }
+}
+
+/** -> { value, why }: why as readFileEx, or 'broken'. Never rejects. */
+async function readJsonEx(file, max) {
+    const r = await readFileEx(file, max);
+    if (r.why) return { value: null, why: r.why };
+    try { return { value: JSON.parse(r.buf.toString('utf8')), why: null }; } catch (e) { return { value: null, why: 'broken' }; }
 }
 
 /** The object (only a plain object or array), or null. */
@@ -78,12 +85,13 @@ async function readJson(file, max) {
     return r.value !== null && typeof r.value === 'object' ? r.value : null;
 }
 
-/** JSON.stringify(obj) into file, atomically through tmpDir; both folders must be real. Rejects on failure. */
-async function writeJson(file, obj, tmpDir) {
+/** data into file, atomically through tmpDir; both folders must be real. Rejects on failure. */
+async function writeFile(file, data, tmpDir) {
     if (!(await realDir(path.dirname(file)))) throw unsafe(path.dirname(file));
     if (!(await realDir(tmpDir))) throw unsafe(tmpDir);
-    await Files.writeAtomic(file, JSON.stringify(obj), tmpDir);
+    await Files.writeAtomic(file, data, tmpDir);
 }
+const writeJson = (file, obj, tmpDir) => writeFile(file, JSON.stringify(obj), tmpDir);
 
 /** Makes tmpDir (a real folder) and removes the tmp files a crash left in it. -> how many went. */
 async function clearTmp(tmpDir) {
@@ -119,4 +127,4 @@ async function removeFile(dir, name) {
     try { await fsp.unlink(path.join(dir, name)); return true; } catch (e) { return false; }
 }
 
-module.exports = { realDir, ensureDir, readJsonEx, readJson, writeJson, clearTmp, listFiles, has, removeFile, MAX_READ, TMP_RE };
+module.exports = { realDir, ensureDir, readFileEx, readJsonEx, readJson, writeFile, writeJson, clearTmp, listFiles, has, removeFile, MAX_READ, TMP_RE, READ_FLAGS };

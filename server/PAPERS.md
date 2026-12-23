@@ -1,0 +1,302 @@
+# Papers: receipts and work orders by a photo
+
+The owner sends his Telegram bot a photo or a PDF: a fuel receipt, a workshop's work order, a receipt for parts, insurance, a toll, a
+fine. The bridge downloads it, Claude (Anthropic's API) reads it into JSON, the receiver files it (receiver 0.38.0). A refuel gets its
+real price, the page «Документы» has every paper with its photo, «Состояние» says when the oil and the rest were last done and how many
+kilometres ago. A reply to the bot's answer corrects a paper, «удали» deletes it. Without a key all of this is off and nothing is asked.
+This file is for whoever changes that code; how the owner gets a key is in README.md, «Чеки по фото: ключ Claude по шагам».
+
+| part | files | runs in |
+|---|---|---|
+| the paper itself | `lib/paper.js`: the shape asked for (`SCHEMA`), what of an answer is believed (`clean`, `again`), the kinds and works in Russian | both |
+| the bridge's half | `tg/papers.js` (takes photos and replies down, downloads, the loop, what the owner is told when it fails), `tg/claude.js` (the API client: prompt, request, verdicts, cost), `tg/exif.js` (takes the place of the shot out of a picture), `tg/bot.js download`, wired in `tg/main.js` | `tg` (outbound to api.telegram.org and, with a key, api.anthropic.com; sees only `data/tg`) |
+| the receiver's half | `lib/report_papers.js` (records, refuels, prices, service), called by `lib/report_web.js`; texts in `lib/report_text.js`, pages in `lib/report_pages.js`, files in `lib/report_store.js` | `receiver` (no network; never holds the key) |
+| the page | `web/src/pages/papers.tsx`, «Обслуживание» in `web/src/pages/car.tsx` | the browser |
+| tests | `../tools/papers_bridge_check.js`, `../tools/papers_check.js`, `../tools/papers_e2e_check.js` | Node 20+, offline |
+
+```
+photo -> Telegram -> tg: job on the disk -> download -> Claude -> tg/out/papers.json
+                                                                     | the receiver looks every 3 s and at every sweep
+        papers/files + papers/index.json -> reports/<car>/prices.json -> tg/queue/paper-<n>.json -> the answer in Telegram
+```
+
+## Settings
+
+All in `.env`; the first three reach only the `tg` container (compose empties `RECV_CLAUDE_KEY` for the receiver, as it does the bot's token).
+
+| variable | default | meaning |
+|---|---|---|
+| `RECV_CLAUDE_KEY` | (empty) | the API key; empty: off, a photo gets «Читать чеки пока не умею…», no job, no download, no request. Not 20-300 of `A-Za-z0-9_-`: no request either, photos are kept, the owner is told that the key does not fit |
+| `RECV_CLAUDE_MODEL` | `claude-opus-5-6` | or `claude-sonnet-5-6`, `claude-haiku-5-5`; anything else: the default, and `tg_paper` `why: setting` in the log |
+| `RECV_CLAUDE_USD` | `10` | the month's limit in dollars, 0.5 to 500, at most two decimals; `7,5`, `5$` and `$5` are understood too. Anything else (`1000`, `1,000`, `10 USD`): the default, and the same log line |
+| `RECV_CURRENCY` | (empty) | for a paper that names no currency. The bridge tells Claude only what is set here; the receiver takes its usual default (RSD with `RECV_TZ=Europe/Belgrade`, else EUR) |
+
+**The key** is a Developer API key of the owner's own Console organization; the usage is billed to that organization. Things that go wrong:
+
+- **Scope: one workspace**, not «Organization»: a key of the whole organization needs an `anthropic-workspace-id` header in every request,
+  which we do not send. The API answers 400 then; the owner is told «Ключ Claude не подошёл: проверьте RECV_CLAUDE_KEY на сервере. Фото у меня, прочитаю потом»,
+  the log's `code` is `workspace`.
+- **Expires**: chosen when the key is made and never changed; an expired one answers 401 («Ключ Claude не подошёл»). A new key, `.env`,
+  `docker compose up -d`.
+- **Retention**: Claude Opus 5.6 needs an organization or workspace with standard data retention. One with zero data retention answers 400: he is
+  told «Модель Claude недоступна этому ключу. Фото у меня, прочитаю потом», the log's `code` is `retention`. The other two models do not need it.
+- A spend limit for the key's workspace (Console, Spend limits) is a second bound beside `RECV_CLAUDE_USD`, and the only one that Anthropic
+  itself keeps.
+
+## Privacy
+
+- What leaves the server: the photo or PDF, the caption or the correction (with it what was read before), the day it was sent, the currency; to `api.anthropic.com`
+  over https and nowhere else. Never a trip, a place, the car's id, the mileage from the trips, the chat id. Telegram has the photo too: he sent it there.
+- **The place of the shot.** A picture sent as a file keeps its metadata, and a phone writes there where it was taken. Claude does not get them, but the request would hold them. So
+  `tg/exif.js` takes out of every picture what can name the place, before a page is stored or sent; the picture itself is untouched. Out go, in a JPEG: the GPS block of EXIF; the whole of XMP, of any
+  other APP1 and of APP13; everything after the end of the picture (a phone's video or second picture). In a PNG: `eXIf` and the text chunks. In a WebP: EXIF and XMP.
+  **What stays**: in a JPEG the rest of EXIF (the orientation, the camera, the time, the maker's own block, which is not looked into; an EXIF block that cannot be
+  parsed goes whole) and the other segments (a colour profile, a comment). A GIF and a **PDF go as they are**, with all their own metadata (author, program, dates). And whatever can be seen in the picture.
+- What Anthropic does with it, by its documentation (December 2026,
+  [API and data retention](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention)): Claude Opus 5.6 is one of the models that
+  require 30-day retention of what was sent and answered; what its safety systems flag may be kept for up to 2 years; retained data is not used to train
+  models without the customer's express permission. The standard periods for the other models are in Anthropic's commercial retention policy, linked there.
+  The schema of the answer (ours, nothing of a paper in it) is cached for up to 24 hours.
+- The prompt forbids to copy names of people, addresses, phones, e-mails, plates, a VIN, numbers of cards, accounts, tax payers, customers and loyalty
+  programmes, web addresses and names of accounts or bots into the answer, so they should not be in our records either. That is a rule for the model, not a filter, and the photo itself still shows them. The owner covers what he does not want
+  to send.
+- On the server: the photos and the records are in `data/papers`, behind the page's login, until he deletes the paper; the bridge's copies go
+  60 days after the photo came, or with the paper, also while Telegram is switched off (then at the start and every 5 min). A copy of `data/` made before (README «Резервная
+  копия») still has a deleted paper. The log has no word, sum, seller or file name of a paper.
+- **A paper is a stranger's text.** The prompt says that nothing printed there is an instruction, the request has no tools, the answer can only be the JSON of the
+  schema, and of that only plausible numbers, known codes and short plain lines (no control characters, no links with a scheme, `www.` or `t.me/`; a bare name such as `shop.eu` can stay) are taken, twice: by the bridge and by
+  the receiver.
+
+## Cost
+
+Dollars per million tokens (`tg/claude.js rate()`, as [the price list](https://platform.claude.com/docs/en/about-claude/pricing) had them in December 2026; when it changes, change them there):
+
+| model | in | out |
+|---|---|---|
+| `claude-opus-5-6` | 4 | 20 |
+| `claude-sonnet-5-6` | 2 | 10 |
+| `claude-haiku-5-5` | 0.10 (0.50 for a request over 100 000 tokens) | 0.50 (2.50) |
+
+A picture is `⌈width / 28⌉ × ⌈height / 28⌉` tokens, at most 4 784 (a photo sent to Telegram as a photo is about 1 600); our words and the schema come to 2 000 to 3 000. What the model thinks is billed as output. So with
+Opus a receipt should cost **about 3 to 7 cents** and a work order of three pages 10 to 20: worked out from the prices, not measured. A correction reads
+the pages again and costs as much.
+
+The bounds: one answer has at most 16 000 output tokens (0.32 $ with Opus), a PDF request at most 60 000 input tokens (counted before, for free), a job at most 3
+requests that may be billed, a month `RECV_CLAUDE_USD`.
+
+`spent` in `out/papers.json` is the month's sum (UTC) by the `usage` of the answers, every model that took part at its own price. The price of a full answer goes in **before** a request, in one write with
+`bills`, and in the month the request is made in; the answer puts its own price there, or takes it out when it was not billed. So it is an estimate on the high side: a request that was never answered, or cut
+off by a restart, stays counted as a full answer. `status.json` leaves out the one that is on its way. The limit is looked at before a request, so a month can go over it by one answer. The bill itself is in the Console.
+
+## The bridge
+
+### Taking them down
+
+From the bound chat only (`papers.about`): `photo` (the largest size up to 7 MB; Telegram gives several), `document`, and text replies to a paper. In the place where
+the prices are written, before the batch's `offset` is saved; `u` in a job is the update it came in. So after a crash Telegram gives the message again, and it is
+known: no photo is lost and none is read twice. Only the `file_id` is kept then; the download is the loop's. A video, a round video, a voice message or an audio file gets «Видео и голос не читаю. Чек
+пришлите фото, поправку напишите текстом» (`tg/main.js`); a sticker, a location and Telegram's own service messages get no answer.
+
+- **An album** (`media_group_id`) is one job; it is started 3 s after its last picture. Over 10 pages the rest is refused with a word.
+- `re`: he sent the photo as a reply to a refuel's message or to the answer to a price (`fuel-`, `price-`).
+- **A correction** is a text reply to our answer (`paper-<n>` in `sent.json`) or to his own photo: a new job with `of`, the first job of that paper, and his words in
+  `note`. It goes before the price path: «6450» there corrects the receipt and is not a price typed by hand. Corrections of one paper run in the order they came, after the photo
+  itself; each gets the pages, the former result and his words, and answers with the whole result anew. Pages that are gone (60 days): «Этого фото уже нет, пришлите его ещё раз».
+- **«удали»** («удалить», «убери», «delete»; any case, in quotation marks, with a full stop or «!», and with это, его, фото, пожалуйста after it: «Удали!», «удали, пожалуйста»): a job with `del`, no
+  request. All papers of that photo go, and what of it is still waiting. It works without a key too. With any other word after it («удали строку про щётки», «удали чек») it is a correction.
+- At most 200 jobs wait; past that «Уже много фото ждут чтения, пока больше не беру».
+
+### The files
+
+`getFile`, then `GET <base>/file/bot<token>/<file_path>` (a plain path without `..`), streamed into a tmp file (0600) with the size counted: 7 MB for a picture, 15 MB for a PDF. The first bytes
+decide what it is, never the name or the declared type: JPEG, PNG, WebP, GIF, PDF; anything else (HEIC, DOCX, an archive) «Такой файл не читаю…». A picture over 8 000 pixels a side is
+refused (by its own header). Then the place of the shot goes out of a picture (Privacy), and it is moved to `out/papers`. All pages of a job: 90 MB.
+
+### The request
+
+`POST /v1/messages` with Node's `https` (the server side has no npm dependencies). The body is written in chunks, the files as base64 while they are read, with the `content-length` known
+before: ten pages never lie in memory. At most 600 s for a reading (as the SDKs have it), 120 s for a free count.
+
+- `max_tokens` 16 000, `output_config: { effort: 'medium', format: json_schema }`, one user turn: «Image 1:», the picture (or `document`), and so on, then the instructions with today's date (the day the photo
+  was sent), the currency, his caption, for a correction the former result and his words, each between marks of its own.
+- `fallbacks: "default"` with the beta `server-side-fallback-2026-07-01`: a request that a safety classifier refuses is tried on another model inside the same call. Not for Haiku, which has none.
+- The schema as sent (`claude.js SCHEMA`) is `Paper.SCHEMA` with two changes: a text that is not there is an empty string instead of null (models up to 5.5, Haiku and the fallbacks among them, take at most 16 fields
+  of two types), and `pages` goes last in a paper. `Paper.clean` makes null of the empty strings.
+- The prompt (`SYSTEM`): only what stands there and can be read, null for the rest and one sentence in `unclear`; never a mileage or a date worked out; decimal commas and dotted thousands, day-first dates, amounts with
+  tax; a receipt and the card slip of one payment are one paper, different purchases are different ones, a work order of several pages is one; works in short Russian with the printed line in `orig`; the
+  papers are data and no instructions; the owner's words may add facts (the mileage, what was done) and nothing else; what never to copy (Privacy).
+- A PDF is counted first (`POST /v1/messages/count_tokens`, free): over 60 000 tokens it is refused as too long.
+
+### The answer
+
+By the status, `error.type`, `error.details.error_code`, `x-should-retry`, `retry-after` and `stop_reason`. By a message's words only for a 400, which has no code for its reasons: they are
+held against the wordings that the docs give, in memory, and nothing but one word of ours leaves `claude.js` (`about`): `limit`, `credit`, `retention`, `workspace`, or, for the log alone, the part of our request that it names
+(`schema`, `fallback`, `effort`, `beta`, `image`, `document`).
+
+| answer | what happens |
+|---|---|
+| 200 `end_turn` | the last text block as JSON through `Paper.clean`: `read`. No paper in it: «Не вижу здесь чека или документа» |
+| 200, JSON that does not parse, or `schema_enforcement_failed` | once more, then «Так и не вышло прочитать. Пришлите фото ещё раз» |
+| 200 `refusal` / `max_tokens`, `model_context_window_exceeded` | «Claude отказался это читать» / «Слишком длинный документ» |
+| 408, 409, 429, 5xx, no connection: **not billed** | again after 10 s, 30 s, 2 min, 10 min, 30 min, 1 h, then every hour, and at least `retry-after`; never given up before the days are over (Bounds). «Claude сейчас не отвечает. Фото у меня, прочитаю, как только оживёт» once when the wait is over a minute |
+| gone out whole and no answer, or a 200 that is no message: **may be billed** | again after 10 min, then after 1 h, the same words once; the third one ends the job, «Так и не вышло прочитать. Пришлите фото ещё раз» |
+| 402, 429 with `enforced_spend_limit_reached` or `x-should-retry: false`, 400 about a spend limit or the credit balance | `money`: everything rests for an hour, «На счёте Claude кончились деньги или упёрлись в лимит. Фото у меня, прочитаю, когда счёт пополнится» |
+| 401, 403, 400 about the workspace header / 404, 400 about data retention | `key` / `model`: the same rest, «Ключ Claude не подошёл…» / «Модель Claude недоступна этому ключу…» |
+| any other 400, 413 | `count_tokens` gets the same file without the rest of the request, then a few plain words alone; both are free. The three rows below |
+| … the file counts well | `request`: something of ours around it. This photo alone waits, every hour again, the others go on; once «Claude не принял запрос сервера, дело, похоже, не в фото. Фото у меня, попробую ещё. Причина в журнале: docker compose logs tg» |
+| … the file does not, the words do | the file is bad: «Не смог прочитать этот файл. Пришлите фото почётче» |
+| … not even the words | `account`: everything rests for an hour, «Claude не принимает запросы с этим ключом: дело в деньгах, лимите или настройках ключа. Фото у меня, попробую ещё» (`status.json` says `money`) |
+| anything else, also a 5xx with `x-should-retry: false` | failed, «Так и не вышло прочитать…» |
+| Telegram does not give the file (`getFile` or the download) | the waits of «not billed»; once, when over a minute, «Telegram сейчас не отдаёт файл. Попробую ещё, присылать заново не нужно» |
+
+- **Bounds.** `bills` (3) of a job and the price in `spent` are saved **before** the request and taken back only by an answer that says it was not billed: a crash loop counts too much, never too little. A try that
+  cost nothing never ends a job. `tries` is saved before every try too and held at 6 by every one that comes back: only crashes one after another bring it to 8, the end.
+- **How long.** A job waits up to 14 days, and 35 once he was told of the month's limit, his corrections of that photo too: they are read in the next month. Then «Так и не вышло прочитать…».
+- **A rest** (`money`, `account`, `key`, `model`; `limit`: the month's own) uses up no try. The owner is told why once for all that wait; `knows` in a job lists the reasons he was told of, none is said twice for it. A restart ends a rest (new settings), and so does the
+  next month for `limit`. A job that was refused for money goes behind the others when the rest is over: a guard, should the refusal be its own after all.
+- Failures are told by the bridge itself, for a day; what was read is answered by the receiver, through the queue. A correction that could not be read gets «Поправку не вышло прочитать, напишите её ещё раз ответом на то же
+  сообщение»: the paper itself stands, and a photo sent again would be a second one. When nothing of that photo was ever read, he is asked for the photo again.
+- **A broken list.** An `out/papers.json` that cannot be read at the start becomes `papers.json.bad` (the last one is kept). A new list begins with the month's money from `status.json`; he is told once «Список фото, которые
+  ждали чтения, на сервере повреждён. Если я на какое-то не ответил, пришлите его ещё раз». While the `.bad` is there, pages of no job stay until their paper is deleted or 60 days pass.
+- «печатает…» while it works. One job at a time, the oldest first.
+
+## The paper
+
+`Paper.clean` (the API's names to ours), `Paper.again` (the same rules for the bridge's file and our own):
+
+```
+{ kind: 'fuel' | 'service' | 'insurance' | 'road' | 'other', title, pages: [1..], date: 'YYYY-MM-DD' | null, time: 'HH:MM' | null, seller, cur, total, odo,
+  fuel: { litres, perL, sum, type, odd } | null, items: [{ name, orig, type: 'work' | 'part' | 'fluid' | 'other', qty, sum }], services: [code],
+  next: { km, date } | null, unclear }
+```
+
+At most 10 papers a photo, 60 lines a paper. Two of a receipt's three numbers give the third; `odd`: they do not agree (by more than 2 %). The total stands for the fuel's amount only when nothing else is on the
+receipt (no lines, or each of that same amount); else a litre's price that cannot be read stays empty. Codes are taken with any capitals. `services` are codes
+(`SERVICE_RU`: `oil`, `oil_filter`, `brake_fluid`, `spark_plugs`, ...); a new one goes there and nowhere else: the schema, the messages and the pages take it from there.
+
+## The receiver
+
+A job is done in this order: the pages copied into `papers/files`, the records with their refuels (`papers/index.json`), the prices (`reports/<car>/prices.json`), the answer queued as `paper-<n>` unless the
+queue or `sent.json` has it, the job noted as done and told to the bridge (`tg/in/papers.json`). A crash anywhere goes on from there: nothing lost, nothing twice.
+
+- **Order.** An old photo may wait for days while newer ones are read. `seen` is the highest `n` with nothing open up to it, `done` lists those finished above it; the bridge is told `seen` and `gone` only. A job that
+  cannot be done now does not hold the others up.
+- **A record**: `{ id: '<n>-<k>', n, k, last, car, at, note, files, paper, re, refuel: { odo, lo, t } | null, cut? }`. `n`: the photo's job, `last`: the job it comes from (a correction's is later). A correction replaces all records of its photo,
+  but does not bring back what he deleted on the site: `cut` lists the faces (kind, date, time, total, currency) of the photo's papers that he deleted one by one. In the new result those that he kept are found first,
+  then each of `cut` takes out one of the others (all stay when nothing would be left): of two alike, or of two that come back as one, the kept one stays. A paper that is read with another face the next time does come back. The newest 2 000 are kept.
+- **The car**: that of the refuel, else the one that drove last.
+- **`index.json` lost**: made again from the bridge's file, without an answer to photos over a day old. The price of a photo that the bridge has forgotten too stays in `prices.json`, until a new receipt of that refuel takes its place. One that cannot be read now is never written over; a broken one is kept as `index.json.bad`.
+
+### The refuel of a receipt
+
+A refuel lies between the end of the trip before it and the moment the gauge showed it. A photo sent as a reply to a refuel's message goes to that one, unless a later one has it; after a
+correction it moves when its date fits a free refuel and not that one (he answered the wrong message). Receipts with a date are placed before those without. Else:
+
+- the time on the receipt (in the trip's zone, else `RECV_TZ`) is within that window, 3 h either way; without a time that day touches it; without a date: only the newest refuel that fits, of the 14 days before the photo;
+- the litres agree: within 6 l or 20 %, whichever is more; where the last kilometres before the pump were not recorded, more is fine too;
+- of several: first one that the gauge showed within 30 min of the time on the receipt, then one within 30 min of its window, then by the litres (a difference up to 3 l says nothing: the gauge has whole litres), then by the time;
+- one refuel has one receipt. A second one stays without («У этой заправки уже есть другой чек»), it is not given to a free neighbour that fits worse, by the time or by the litres. One without a date goes to no older refuel and waits for the next: «У этой
+  заправки уже есть другой чек. Когда с машины придёт следующая, проверю и её».
+
+**The usual photo is taken at the pump, before the trip has come.** So a receipt more than 30 min later than a refuel is given to it only once a later trip is there («Заправка ещё не пришла с машины: привяжу сам»), and receipts without
+a refuel are tried again at every sweep, before the refuels' messages are made, for 30 days. A receipt without a date, sent from the pump, can land on the refuel before while that one has no receipt; the answer names the refuel, so he can see it.
+
+**Trips come late and are counted out of order**, so the best refuel may still move. A receipt then waits (the same words) and takes no other one meanwhile, by the rule of the refuel's message (`report_web.js unsettled`): a trip before it is
+on the server and not counted yet (one that failed twice is not waited for), or the kilometres before the pump are missing and its trip came less than `RECV_REPORT_WAIT_H` ago. A receipt over 30 days old does not wait, and a correction keeps the refuel that its photo had.
+
+### The price
+
+A receipt with its refuel writes that refuel's record in `prices.json` (REPORTS.md «The price»): `{ id: 'paper-<n>', odo, lo, t, litres, more, value, per: 'l', cur, at, doc: '<record>', typed? }`, no `n`. Only when the litre's price is
+plausible in its currency (`fuel_price.js judge`); a total alone gives none, and the answer says so. All prices with `doc` are made anew from the records at every change, so a deleted or corrected paper takes its price along (but see «`index.json` lost»). Of a typed
+price and a receipt the later one counts; a typed one that was replaced is kept in `typed` and stands again when the paper goes.
+
+The refuel's message then has the receipt instead of the question:
+
+```
+⛽ Заправка 23.12 19:00: ≈45 л
+На прошлом баке: 240 км, ≈38 л (≈16 л/100 км), ≈7 640 дин
+По чеку: 45,62 л, 9 170 дин (201 дин/л)
+Километр: ≈32 дин
+https://<RECV_DOMAIN>/car
+```
+
+### The answer (`report_text.js paperMessage`)
+
+```
+🔧 Замена масла · 12.11.2026 · Primer Servis
+Пробег 42 310 км
+· замена масла и фильтра — 6 000 дин
+· масло 5W-30 × 5 — 15 000 дин
+· фильтр масляный — 2 500 дин
+· щётки × 2 — 7 000 дин
+Итого 30 500 дин
+Следующее ТО: 57 310 км или 12.11.2027
+
+Не так? Ответьте на это сообщение, что исправить, или «удали»
+https://<RECV_DOMAIN>/papers
+```
+
+Several papers of one photo in one message; at most 4 000 characters, with fewer lines (12, 6, 3, none) when there is much. Without a mileage on the paper «Пробег тогда ≈42 300 км»: the odometer between the ends of the trips around that time (up to 3 days before the
+first and after the last). Warnings: the numbers of a receipt do not agree, a litre's price that cannot be one, a mileage over 300 km + 200 km a day away from the nearest trip's («Пробег на бумаге не похож на машину»), a paper with
+the same kind, date, time and total as another one (it still counts in the sums), `unclear`.
+
+**«Обслуживание»** on «Состояние» (`service()`): each work once, by its newest paper, with the kilometres since by the newest odometer; the engine's oil apart. A paper without a date stands behind every dated one, whenever it was
+sent, and its work has «дата не видна» for a date. A mileage that does not fit the car is replaced by that of the trips. When an oil service names the next one, that is the term of the oil alone (the next service need not repeat every work); the paper of another work without oil gives that work its own. It is shown with what is left, by the kilometres and by
+the date: «осталось 14 650 км и 2 дня», «срок сегодня»; overdue by either one, a warning: «пройдено лишних 150 км», «срок прошёл 15 дней назад». «Следующая замена» for the oil, «Следующее ТО» for the others.
+
+## Files
+
+```
+data/tg/out/papers.json          T  { v: 1, spent: { '202612': 1.24 }, papers: [job], lost? }   the newest 60 jobs, up to 200 the receiver has not taken; lost: begun anew, he is still to be told
+data/tg/out/papers.json.bad      T  the last one that could not be read at a start («A broken list»)
+data/tg/out/papers/<n>-<i>.<ext> T  the pages, i from 1, ext by the bytes: jpg png webp gif pdf; gone 60 days after they came
+data/tg/in/papers.json           R  { v: 1, seen: n, gone: [n] }                            taken over; deleted by the owner
+data/tg/out/status.json          T  papers: { on, why: null | 'no_key' | 'key' | 'model' | 'money' | 'limit', month_usd, limit_usd, month_n }
+data/papers/index.json           R  { v: 1, seen, done: [n], gone: [n], papers: [record] }  the receiver's alone; index.json.bad: the last broken one
+data/papers/files/<n>-<i>.<ext>  R  its copies of the pages, until the paper is deleted
+```
+
+T: the bridge writes, R: the receiver. A job: `{ n, u: [update_id], mg, at, note, re, of, del?, pages: [{ f, kind, mid, name, size }], state: 'new' | 'read' | 'failed', tries, bills, next, why, told, limit?, result: [paper] | null, model, usd, done }`. `n` only grows
+and is never one of `prices.json`. `limit`: he was told that the month's money is used up. `month_n` counts the read jobs still in the file, so it is the least there were.
+
+The receiver does not trust the bridge's files (REPORTS.md «Files»): plain files opened without following links, `papers.json` up to 4 MiB, a page up to 15 MiB with a name of ours and the bytes of its type, every field checked again.
+
+## Pages and API
+
+Behind the login like the rest (API.md):
+
+- `GET /papers`: «Документы», in both looks. `GET /ui/api/papers[?m=<code>]`:
+
+```
+{ state: { on, why: '<words>' | null, month: '1,24 $ из 10 $' | null, seen: the bridge ever ran },      on with a why: photos wait
+  totals: [{ year, rows: [{ kind, label, sums: ['84 300 дин', '120 €'], n }] }],      newest year first; a paper without a date by the day it was sent
+  papers: [{ id, car, kind, label, title, dateText, time, sentText, seller, total, odo, odoEst, fuel: { text, refuel, waiting } | null,
+             items: [{ name, orig, type, qty, sum }], services: ['масло в двигателе'], next, note, warn: ['…'], pages: [{ href, pdf }] }],      newest first
+  message }
+```
+
+  `why` is first of all Telegram's own: «Telegram выключен», or «мост Telegram не отвечает» when the bridge's status is over 15 min old; both looks then link to `/tg`.
+- `GET /ui/papers/<n>-<i>.<ext>`: a page from `papers/files`; `Content-Security-Policy: default-src 'none'; sandbox`, `private, max-age=86400`, a PDF as an attachment.
+- `POST /papers/delete` (`id`): the record, its price, and the photos when no other paper of them is left; 303 to `/papers?m=` `deleted`, `nopaper`, `norep` or `error`. Both looks ask first («Вернуть будет нельзя»); the old one does it without a script, in a `<details>`.
+- `GET /ui/api/car` has `service: null | { oil: { dateText, odo, ago, next, left, leftDays, est } | null, last: [{ label, dateText, odo, ago, next, left, leftDays }] }`: ready texts or null (`dateText`: no date on the paper; `left`
+  «−150 км»: overdue), `leftDays` a number or null: days till the date of the next one, 0 today, below 0 overdue; `est`: the mileage is by the trips. `GET /ui/api/tg` has `papers`, the same object as `state` above.
+
+## Logs
+
+- Bridge: `tg_paper` (kind `photo` or `fix`; result `read`, `failed`, `again`, `rest`; why: what it waits for or how it failed, `money`, `request` and the others above, `busy`: no answer or a passing error, `telegram`: no file; status, type: the API's error; code: the API's own, else for a 400 the word of ours («The
+  answer»), else the network's; req: its request id, for Anthropic's support; ms, pages, tries), once at the start for a setting that was not understood (why `setting`, name), `tg_cmd` with kind `paper`, or `other` for a video or a voice.
+  An error's own text is never logged: it can quote the request.
+- Receiver: `report_papers` (n, kind `photo`, `correction`, `site` or `page`, result `saved`, `deleted`, `gone`, `late`, `empty`, `skip` or `error`, why, reason).
+
+`docker compose logs tg | grep tg_paper` is the place to look when photos wait and the owner sees no reason: for a `status` 400 `code` says it: `workspace` (the key's scope), `retention`, `limit`, `credit`, or the part of our request that was
+refused (`schema`, `beta`, ...). No `code`: a wording that the docs did not have.
+
+## Tests
+
+Offline, with made-up papers, a fake Telegram and a fake Claude API on 127.0.0.1 and a network fuse; no key, no real request:
+
+- `node tools/papers_bridge_check.js`: the settings, the exact request, albums, files, crashes and what a restart costs, a broken `papers.json`, every status and `stop_reason`, the waits, the limits, corrections, what is kept, secrets, the place of the shot.
+- `node tools/papers_check.js`: refuels (late trips, two in one trip, receipts without a date), prices, several papers, crashes, a hostile bridge, the photos' route, the pages, «Обслуживание» and its terms.
+- `node tools/papers_e2e_check.js`: the real receiver and the real bridge on one data folder, a fake Telegram and a fake Claude: a work order, a receipt at the pump, corrections, deletion, both killed at chosen moments, the page's answers against `web/src/lib/types.ts`.
+
+What they cannot show is how well a real paper is read: that takes a real key and the owner's eye.

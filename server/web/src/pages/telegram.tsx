@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useSearchParams } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { BellRing, ExternalLink, KeyRound, Unlink } from 'lucide-react';
 import { postForm, useData } from '@/lib/api';
 import type { Tg } from '@/lib/types';
@@ -7,9 +7,10 @@ import { dateTime } from '@/lib/format';
 import { Failed, Loading, Note, PageHeader, Section } from '@/components/common';
 import { Code, Live } from '@/components/viz';
 import { Button } from '@/components/ui/button';
+import { readingText } from './papers';
 
 /** What each sent message was, by the kind the server gives (lib/report_pages.js sentKind). */
-const SENT_RU: Record<string, string> = { trip: 'поездка', fuel: 'заправка', price: 'цена', sum: 'итоги', test: 'проверка', login: 'вход на сайт', storm: 'попытки входа' };
+const SENT_RU: Record<string, string> = { trip: 'поездка', fuel: 'заправка', price: 'цена', sum: 'итоги', paper: 'документ', test: 'проверка', login: 'вход на сайт', storm: 'попытки входа' };
 
 export default function TelegramPage() {
   const [sp, setSp] = useSearchParams();
@@ -72,6 +73,14 @@ export default function TelegramPage() {
                 ? 'Отчёты приходят в чат ••••' + d.bound.tail + (d.bound.since ? ' с ' + dateTime(d.bound.since).split(' ')[0] : '') + '.'
                 : 'Чтобы получать отчёты о поездках, привяжите свой чат с ботом.'}
           </p>
+          {d.papers && (
+            <p className="text-muted-foreground mt-3 max-w-md text-sm">
+              <Link to="/papers" className="decoration-faint text-white underline underline-offset-4 hover:decoration-white">
+                Чеки и документы
+              </Link>
+              : <span className={d.papers.on && d.papers.why ? 'text-warn' : undefined}>{readingText(d.papers)}</span>
+            </p>
+          )}
           {d.on && (
             <div className="mt-5 flex gap-2">
               {d.bound ? (

@@ -2,10 +2,10 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { ChevronDown } from 'lucide-react';
 import { postForm, useData } from '@/lib/api';
-import type { CarHealth, Tank, Wheel, WheelHealth } from '@/lib/types';
-import { dateTime, dayMonth, dayShort, hm, isNum, longDate, num, plural, WHEEL, WHEEL_WORDS } from '@/lib/format';
+import type { CarHealth, CarService, Tank, Wheel, WheelHealth } from '@/lib/types';
+import { approx, dateTime, dayMonth, dayShort, hm, isNum, longDate, num, plural, WHEEL, WHEEL_WORDS } from '@/lib/format';
 import { cn } from '@/lib/utils';
-import { Empty, Failed, Figure, Loading, Note, PageHeader, Section } from '@/components/common';
+import { Amount, Empty, Failed, Figure, Loading, Note, PageHeader, Section } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -381,6 +381,82 @@ function Fuel({ f }: { f: CarHealth['fuel'] }) {
   );
 }
 
+const NO_DATE = 'дата не видна';
+
+/** The day and the mileage of a work, small under its name; that the paper has no date is said once: here, or in ago when nothing else is known. */
+const placeOf = (dateText: string | null, ago: string, odo: string | null) => [dateText ?? (ago === NO_DATE ? null : NO_DATE), odo].filter(Boolean).join(', ');
+
+/** How far it is to the next one, or that it is overdue: by the kilometres or by the date (the old page: report_pages.js dueHtml). */
+function leftOf({ left, leftDays: d }: { left: string | null; leftDays: number | null }): { late: boolean; text: string } {
+  const days = (n: number) => n + ' ' + plural(n, 'день', 'дня', 'дней');
+  if (left && /^[−-]/.test(left)) return { late: true, text: 'Пора: пройдено лишних ' + left.slice(1).trim() };
+  if (d !== null && d < 0) return { late: true, text: 'Пора: срок прошёл ' + days(-d) + ' назад' };
+  const rest = [left, d ? days(d) : null].filter(Boolean).join(' и ');
+  return { late: false, text: [rest && 'Осталось ' + rest, d === 0 && 'Срок сегодня'].filter(Boolean).join('. ') };
+}
+
+/** What was done to the car and how long ago, by the papers he sent to the bot. */
+function Service({ s: { oil, last } }: { s: CarService }) {
+  const due = oil && leftOf(oil);
+  return (
+    <Section
+      title="Обслуживание"
+      sub={
+        <>
+          По чекам и заказ-нарядам со страницы{' '}
+          <Link to="/papers" className="text-muted-foreground hover:text-foreground underline underline-offset-4">
+            «Документы»
+          </Link>
+        </>
+      }
+    >
+      {oil && (
+        <div className="grid gap-x-8 gap-y-8 sm:grid-cols-2">
+          <div className="min-w-0">
+            <div className="label mb-3">Масло в двигателе</div>
+            <div className="fig text-[28px] !leading-[1.05] sm:text-[32px]">{oil.ago}</div>
+            <div className="text-muted-foreground mt-2 text-xs first-letter:uppercase">
+              {oil.dateText && 'Замена '}
+              {placeOf(oil.dateText, oil.ago, oil.odo && approx(oil.odo, oil.est))}
+            </div>
+          </div>
+          {oil.next && (
+            <Figure label="Следующая замена" tone={due?.late ? 'warn' : undefined} hint={due?.text}>
+              {/* a mileage and a date do not fit one line of a phone or a tablet: as large as the figure beside it, and it may wrap */}
+              <span className="block text-[28px] !leading-[1.05] whitespace-normal sm:text-[32px]">
+                <Amount text={oil.next} />
+              </span>
+            </Figure>
+          )}
+        </div>
+      )}
+      {last.length > 0 && (
+        <ul className={oil ? 'border-hair mt-8 border-t' : ''}>
+          {last.map((x) => {
+            const far = leftOf(x);
+            return (
+              <li key={x.label} className="border-hair flex flex-wrap items-baseline justify-between gap-x-4 border-b py-3 text-sm">
+                <span className="min-w-0 flex-1">
+                  <span className="block text-white first-letter:uppercase">{x.label}</span>
+                  <span className="text-faint mt-1 block text-xs first-letter:uppercase empty:hidden">{placeOf(x.dateText, x.ago, x.odo)}</span>
+                </span>
+                <span className="text-muted-foreground max-w-[55%] shrink-0 text-right">{x.ago}</span>
+                {x.next && (
+                  <span className="text-faint mt-1 basis-full text-xs">
+                    Следующее ТО: {x.next}
+                    {far.text && '. '}
+                    <span className={far.late ? 'text-warn' : undefined}>{far.text}</span>
+                  </span>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </Section>
+  );
+}
+
 export default function CarPage() {
   const [sp, setSp] = useSearchParams();
   const want = sp.get('car'),
@@ -441,6 +517,7 @@ export default function CarPage() {
       ) : (
         <Empty title="Поездок пока нет">Давление и расход появятся после первых поездок.</Empty>
       )}
+      {data.service && <Service s={data.service} />}
     </div>
   );
 }
