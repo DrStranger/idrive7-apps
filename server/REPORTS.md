@@ -3,7 +3,7 @@
 The receiver turns every finished trip into a short report: distance, time, speeds, the 0-100 and 80-120 runs (the
 car's own times since Cat Clusters 0.31, else found in the rows), temperatures, tyres, warnings only when something is
 wrong. The owner sees it on the trip page and on
-«Рекорды», and gets one Telegram message per trip. «Состояние» (0.35.0) shows the tyres against their own habit and the
+«Рекорды», and gets one Telegram message per trip and one per refuel. «Состояние» (0.35.0) shows the tyres against their own habit and the
 fuel from one refuel to the next. This file is for whoever changes that code.
 
 | part | files | runs in |
@@ -27,18 +27,19 @@ A trip's view (`trips.js tripView`, from the receiver's in-memory index) is:
 
 A report remembers its **basis** `{segs, last_seq, final, missing_n, calc}`. When a later segment changes it, the
 report is computed again quietly: there is never a second message. A variant of a seq (same seq, other bytes) does not
-change the basis. `calc` is the calculation's version (4 since receiver 0.35.0, the car's history; 3 since 0.34.0, the
+change the basis. `calc` is the calculation's version (5 since receiver 0.36.0, the fuel level only while driving; 4 since 0.35.0, the car's history; 3 since 0.34.0, the
 drive modes' time; 2 since 0.31.1, the car's own runs; reports of 0.31.0 have none): an older report is computed again once, quietly, three a minute; until then its trip page says «Отчёт
 скоро пересчитается по новым правилам». Reports without a `calc` (0.31.0) go before any other trip, oldest first: a
 report's records are judged against the earlier trips' runs in `index.json`, and 0.31.0 kept there the rows' estimate
 without a source also for a trip the car timed, so a newer trip judged against it would take a slower time of the
 car's for a record, for good (review S-1 of 17.12.2026). A trip that ends meanwhile waits for those (its message too:
-silent after an hour). Reports of `calc` 2 and 3 have the same runs as 4 (`RUNS_CALC` in `report_web.js`; 3 adds only
-`modes`, 4 only the history), so they wait with the other older trips by their trip's end, and a trip that ends after
+silent after an hour). Reports of `calc` 2 to 4 have the same runs as 5 (`RUNS_CALC` in `report_web.js`; 3 adds only
+`modes`, 4 and 5 only the history), so they wait with the other older trips by their trip's end, and a trip that ends after
 the update goes first.
 
-A report made again only because the calculation changed (the same segments) queues **no message at all**, also when its
-own was held back then (`no_chat`, `old`, ...); only `bridge_off` keeps its way (below). What the history says of a trip
+A report made again only because the calculation changed (the same segments) queues **no trip message at all**, also when its
+own was held back then (`no_chat`, `old`, ...); only `bridge_off` keeps its way (below). A refuel of the last 14 days that no
+message has named is told all the same («The refuel's message», below). What the history says of a trip
 needs the trips before it, so while older reports wait for their row in `health.json` (`waiting`: `calc` under
 `HEALTH_CALC`, the trip still on the server and not failed twice, an hour apart: once may be a full disk) a newer trip's
 report says nothing of refuels or lost pressure, nor does its message (`health_wait` in its index entry); once they are
@@ -54,7 +55,8 @@ passes, 21.5 MB peak against 21.2: the calculation streams). A report that faile
 an hour, or when its basis changes.
 
 The calculation streams: segment after segment (`trips.js eachSegment` over `store.readSegGz`); between segments it
-keeps a few numbers, the last 30 s of rows' conditions (for the runs) and two bounded tyre windows. A 3 h trip (180
+keeps a few numbers, the last 30 s of rows' conditions (for the runs), two bounded tyre windows and a median of the fuel
+level per two minutes of driving. A 3 h trip (180
 segments, 108 000 rows) takes about 0.6 s and about 21 MB of heap at its peak, garbage included (`report_check` §9
 runs it under a 40 MB limit).
 
@@ -105,22 +107,32 @@ are lost (the speed reads 0 up to 15 km/h) is no run (0.31.0 went back up to 1 s
 
 ## The car's history
 
-Each report adds a row to `reports/<car>/health.json` (`car_health.js rowOf`; `report_calc.js` measures it, constant
-memory), by the trip's time, the newest 1000:
+Each report adds a row to `reports/<car>/health.json` (`car_health.js rowOf`; `report_calc.js` measures it), by the trip's
+time, the newest 1000:
 
 ```
-{ v: 1, trips: [{ trip, sort, start, end, odo0, odo1, fuel0, fuel1, p20: { fl, fr, rl, rr }, n, ups? }] }
+{ v: 1, trips: [{ trip, sort, start, end, odo0, odo1, fuel0, fuel1, p20: { fl, fr, rl, rr }, n, ups?, climbs? }] }
 ```
 
 - `p20`: the mean pressure over the rows at more than 20 km/h in which the wheel's pressure and temperature are both
   known, brought to 20 °C: `(mean p + 1) * 293.15 / (mean t + 273.15) - 1`, 3 decimals. Readings outside 0.5..5 bar or
   -40..120 °C are none. `n`: the rows used (the smallest of the known wheels). A wheel with fewer than 600 rows while
   another has them is null: a sensor heard for the last seconds does not take the trip from the others.
-- `odo0`, `odo1`: the first and the last known odometer. `fuel0`, `fuel1`: the median level over the first and the last
-  120 s of the rows that have one, by the trip's own time (another boot goes on).
+- `odo0`, `odo1`: the first and the last known odometer. `fuel0`, `fuel1`: the fuel level at the start and at the end, only
+  from rows while the car drives (10 km/h and on), without the first minute of it at the start and after each stand of a
+  minute or more: standing, the gauge can be litres off (an F40 awake for two rows read 26 l, and 21 l nine minutes later at
+  the same place, which 0.35.0 took for a refuel). `FuelLevel` takes medians per stretch of such driving, 10 to 120 s long and
+  never over a stand; `fuel0` and `fuel1` are the medians of the first and the last minute or two. The gauge may still be off
+  after that first minute, either way: no car burns 5 l in 8 km (`fuelOffKm`; at most 10 min of driving, `fuelOffMs`, which is
+  all there is to go by with the odometer unknown), so a level that far off and back by then was the gauge, and so was a higher
+  one at the trip's start or a lower one at its end. Less than a minute of such driving in all: null, and the trip says nothing
+  of the level.
 - `ups`, only when there is one: the refuels inside the trip (the engine was not switched off, or the recorder went on),
-  `[{ from, to, odo, at }]`: the levels, the odometer and the ms from the trip's start (`FuelUps`: medians over 120 s, one
-  5 l or more over the lowest since the last refuel; at most 8).
+  `[{ from, to, odo, lo, at }]`: the levels, the odometer where the new level was first seen and where the old one was last
+  seen, and the ms from the trip's start. From the same stretches: one 5 l or more over the lowest since the last refuel; at
+  most 8.
+- `climbs: true`, only then: the level went up by 2 l or more within the trip's last stretch. The pump was just before, and the
+  trip was over before the gauge was up.
 - Unknown: null. A trip computed again replaces its row; a trip deleted from the server keeps its row.
 
 The rows are replayed for every report (`walk`, 1000 trips in a few ms). What a trip says needs only the trips before
@@ -197,17 +209,32 @@ history by time:
 
 - **a refuel**: the level at a trip's start is 5 l or more over the last known one (the refuel belongs to that trip), or it
   rises by as much inside the trip (`ups`, also when the trip burns it all again; in a trip too short for them its end over
-  its start). A gauge still climbing at the start is one refuel. The litres are the difference, so what the car burned
-  unrecorded in between is missing from them; two refuels in one trip give their litres together;
+  its start). The litres are the difference, so what the car burned unrecorded in between is missing from them. A trip may
+  have several, each with its own tank;
+- **a gauge still climbing**: it needs minutes after the pump. A rise within 10 km of it (`sameKm`; 10 min with the odometer
+  unknown) with nothing burned in between is still that refuel: in the same trip, and at the start of the next one when the
+  first was over before the gauge was up (`climbs`; near is then where that first trip ended, whatever is unrecorded after it).
+  Its litres are added to it, in the report of the trip that has it too; a
+  message that has gone keeps the fewer. Two real pumps that close to each other in one trip are therefore one refuel, with the
+  litres of both;
+- **a gauge that is low after a stand**: the next trip begins 5 l or more under the last level and is back at it within 10 km:
+  no refuel, the trip began there. Over within 15 km (`lowKm`) without coming back: it says nothing of the level. Not to be
+  told from a refuel: a trip that ends, or passes, with the gauge 5 l or more too high;
 - **a tank**: from one refuel to the next, or from the first record to the first refuel: the kilometres by the odometer, the
   litres by the level after the refuel and before the next one. l/100 km only from 100 km and 8 l on; the current tank
   («пока») from 50 km and 6 l. An odometer unknown at an end, or going back in between: no number. Nor when 50 km or more
-  (`gapKm`) went by unrecorded on less than 4 l/100 km (`gapL100`; the level no lower, or not low enough): a refuel is missing;
+  (`gapKm`) went by unrecorded on less than 4 l/100 km (`gapL100`; the level no lower, or not low enough), or right before
+  a refuel on less than was left in the tank for them: a refuel is missing;
 - **a trip without a clock** stands where it was received. When its odometer lies wholly behind the tank's, it was driven
   before the last ones, and is left out here: its low level would make a refuel of the next trip.
 
-The first trip after a refuel has it in its report (`refuel`) and in its message: «Заправка: ≈25 л. Прошлый бак: ≈16 л/100 км,
-240 км», without a number for the last tank only «Заправка: ≈25 л». The oil level is not used: the car this was made on has
+The kilometres of a closed tank go to the pump: to the odometer of the trip that has the refuel. When 10 km or more of
+them (`moreKm`) went by unrecorded right before it, more was burned and filled than was seen (`more`: «не меньше»); its
+l/100 km is that of the recorded part. `first`: the tank began with the first record, not at a pump. `gap`: as above, a
+refuel is missing in it, so no litres.
+
+The first trip after a refuel has it in its report (`refuels`): «Заправка: ≈25 л. Прошлый бак: 240 км, ≈38 л (≈16 л/100 км)»,
+or only «Заправка: ≈25 л» when nothing was driven on the last tank. Telegram gets it as a message of its own (below). The oil level is not used: the car this was made on has
 never sent one.
 
 ## Warnings
@@ -239,7 +266,7 @@ Its shape is at the top of `lib/car_health.js`. The car asked for when it has re
 trip deleted from the server stays in the table without a link (`tripThere`). A car that never sends the tyres'
 temperatures (after 3 trips) or the fuel level is told so (`seen`), not promised a figure after more trips. While old trips
 are being counted after an update: «Сервер считает старые поездки: осталось 9», nothing else. The
-trip's JSON (`/ui/api/trip`) has the refuel as `report.refuel: { text, litres, tank } | null`; the new warnings are among
+trip's JSON (`/ui/api/trip`) has them as `report.refuels: [{ text, litres, more, tank }]`; the new warnings are among
 `report.warnings`.
 
 ## Files
@@ -254,7 +281,7 @@ data/reports/                          the receiver's alone (no other container 
 data/tg/                               mounted read-write into the tg container
   in/control.json                      R  { bind: { code_sha256, exp, n }, unbind_n, test_n }
   in/answers.json                      R  { v, at, status, last, help }
-  queue/<id>.json                      R creates, T deletes   { id, kind: 'trip' | 'test', text, silent, created }
+  queue/<id>.json                      R creates, T deletes   { id, kind: 'trip' | 'fuel' | 'test' | ..., text, silent, created }
   out/status.json                      T  { v, on, why (null | 'connecting' | 'no_token' | 'bad_token'), bot, at, last_ok, last_err, chat (bool), sent_n, failed_n, burned_n }
   out/chat.json                        T  { chat_id | null, bound_at, bind_n }
   out/sent.json                        T  { v, sent: [{ id, at, ok, code? }] } the last 200
@@ -287,7 +314,7 @@ The report (`reports/<car>/<trip>.json`):
   tyres: { start, end, med, delta (against the axle partner), temps_end },
   state_end: { at, tz_min, odo_km, range_km, fuel_l, fuel_pct, tyres },
   cold_ms, modes: [{ mode, ms }], health: { p20, n, odo0, odo1, fuel0, fuel1, ups? },
-  warnings: [{ code, value?, wheel?, habit?, loss?, days?, more?, pair?, fast?, worst?, text }], refuel: { litres, tank: { km, l100 } | null } | null,
+  warnings: [{ code, value?, wheel?, habit?, loss?, days?, more?, pair?, fast?, worst?, text }], refuels: [{ litres, more, at, odo, lo, tank: { km, litres, l100, from, first, gap, more } | null }],
   lost, missing,
   queued: null | { at, id }, tg_skip: null | 'bridge_off' | 'no_chat' | 'short' | 'old' | 'no_dir' | 'error' }
 ```
@@ -309,7 +336,6 @@ Plain text (no `parse_mode`), at most 1000 characters, never a coordinate, a pla
 0–100 4,9 с (машина, рекорд) · 80–120 2,8 с (машина)
 Масло 108° · антифриз 96° · КПП 84°
 ⚠ Масло до 137 °C
-Заправка: ≈25 л. Прошлый бак: ≈16 л/100 км, 240 км
 https://<RECV_DOMAIN>/t/<car>/<trip>
 ```
 
@@ -325,10 +351,45 @@ matter: the message waits), a chat is bound, the trip is at least 0.5 km or 60 s
 a clock, came) within 24 h. `silent: true` when it ended more than an hour ago (the car was offline). At most 50 files
 in the queue: the receiver deletes the oldest.
 
+**The refuel's message** (0.36.0, `fuelNotes`): `tg/queue/fuel-<car>-<trip>-<n>.json` (`n` is 1, 2 for the trip's second
+refuel), once per refuel, never silent:
+
+```
+⛽ Заправка 23.12 18:40: ≈25 л
+На прошлом баке: 240 км, ≈38 л (≈16 л/100 км)
+https://<RECV_DOMAIN>/car
+```
+
+The time is the start of the first trip that has the new level (or when it rose inside a trip). «С начала записи 17.12:»
+for a `first` tank. It is apart from the trip's message because the car sends its trips up to days late (half of the
+first 20 came more than twelve hours after they ended), when a trip has no message any more, and because the history may know a refuel only after older
+trips were counted. At every sweep the refuels without a note in `index.json` (`tg_fuel`, one per refuel of the trip) are
+looked at. A note and a refuel are the same one when the ways between the last level before (`lo`) and where the new one was
+seen (`odo`) meet, or miss each other by 10 km at most (12 h without an odometer). A refuel's own note, with the same `odo`,
+comes first. After 12 notes a trip is told of no more, whatever its data say (an odometer that jumps back):
+
+- not older than 14 days, else `'old'`; the bridge off or no chat bound: it waits;
+- every trip before it that is on the server is counted (one still coming in is waited for, at most
+  `RECV_REPORT_WAIT_H`; one that failed twice is not); with `more`, the missing trip has as long to come;
+- not told already: a trip that comes late may take the refuel over from the one it was told under. That trip has it no
+  more, its note is left without a refuel, and the new one is the same: `'same'`, and the note that was left is `gone` (it
+  stands for no other one). Two real refuels close together in different trips keep a refuel each, so both are told;
+- a message that lay in the queue for a day and expired (`sent.json`: the bridge was stopped, or Telegram out of reach) told
+  nobody: its note is `gone`, and the refuel is told again under the next `n` while it is under 14 days old (also when a late
+  trip has taken it over by then: `of` in its `'same'` note is that message). Not one that
+  Telegram refused (400, 403): it would do so again at every sweep;
+- the trip's own message named it: `'before'`. Only receiver 0.35.0 did that, so only a report that it counted last when it made
+  the message, with a refuel in it. Any other (of 0.34 or older, short, sent late) is told of now. Two cases are not caught, once,
+  at the update from 0.35.0: a refuel it added to a report after the message is not told, and one that 0.35.0 named in a trip that
+  has it no more is told again.
+
+A note is `{ at, odo, lo, t, id }`, or with `why` in place of `id`. It is written after the queue file; a crash in between
+finds the file, or `sent.json`. The trip's own message leaves the refuel out; `/last` keeps it.
+
 Since 0.34.0 the receiver also queues a note of each new login to the site and of a login storm (receiver.js
 `noteMaker`, README «Пароль»), under the same conditions (the bridge on, a chat bound): «Вход на сайт: iPhone · Safari,
 19.12 в 03:15. …», the device label and the time, never an address. Their ids are `auth-login-<ms>-<hex>` and
-`auth-storm-<ms>-<hex>` (since 0.34.1; the queue takes `trip-`, `test-` and `auth-`), so «Telegram» lists them as
+`auth-storm-<ms>-<hex>` (since 0.34.1; the queue takes `trip-`, `fuel-`, `test-` and `auth-`), so «Telegram» lists them as
 «вход на сайт» and «попытки входа».
 
 **Once per trip**: the file name is the trip's; before queueing, the receiver looks for that file in the queue and for
@@ -371,7 +432,7 @@ No trip yet: «Пока нет поездок».
 | 403 (blocked by the user) | as 400, and `status.last_err = 'blocked'` |
 | 401 | `on: false, why: 'bad_token'`; every request stops for an hour, then `getMe` again |
 | 409 on `getUpdates` | `deleteWebhook` once, then 60 s pauses |
-| a message over 24 h old in the queue | refused `expired`, not sent |
+| a message over 24 h old in the queue | refused `expired`, not sent (a refuel's is queued again, see above) |
 
 The token lives in the bridge's memory only: it is in the request path (`/bot<token>/<method>`) and nowhere else; a
 network error gives its code, never its message; there is no URL, text or chat id in any log line.
@@ -381,7 +442,7 @@ network error gives its code, never its message; there is no URL, text or chat i
 One JSON line per event (`lib/log.js`), the modules' own field names added with `Log.allow` (none refused, none of
 `Log.NEVER`). Receiver: `report` (car, trip, result, complete, ms, segs, rows, runs, runs_car, warn_n),
 `report_runs` (a warning: car, trip, seq of the first segment whose meta.runs was refused, n of them, why
-`meta_runs`), `report_health` (a warning: car, why, n of the rows made again), `report_queue` (car, trip, result, why, silent, removed_n), `report_sweep`, `report_dir` (with «на сервере: sudo chown -R 1000:1000 data»),
+`meta_runs`), `report_health` (a warning: car, why, n of the rows made again), `report_queue` (car, trip, kind, result, why, silent, removed_n), `report_sweep`, `report_dir` (with «на сервере: sudo chown -R 1000:1000 data»),
 `tg_action` (kind, n). Bridge: `tg_start`, `tg_on`, `tg_api` (method, status, code, ms), `tg_bind` (result, n),
 `tg_unbind`, `tg_cmd` (kind), `tg_send` (kind, result, status), `tg_dir`, `tg_file`.
 
@@ -395,4 +456,4 @@ code), 9 memory, 10 one writer, 11 files from the bridge's side, 12 log fields a
 (meta.runs taken, the search's fallback, no doubles across segment borders and boots, bad lists, the order, the
 words, a report of 0.31.0 computed again; after the update the reports of 0.31.0 before any newer trip, oldest
 first), 14 the drive modes, 15 the car's history (the row, the habit, refuels and tanks, the words, «Состояние», the update
-from calculation 3 without a message or a changed record, late and deleted trips, 1000 trips).
+from calculation 3 without a message or a changed record, late and deleted trips, 1000 trips), 16 the refuel's own message.

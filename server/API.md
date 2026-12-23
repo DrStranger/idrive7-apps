@@ -143,12 +143,15 @@ key added to it, so its trips stay together. Its old keys stay until the owner p
 
 ## POST /api/v1/logs (Bearer)
 
-The car's app log, gzip, for the first drives (P1). Headers: `Authorization`, `Content-Type: application/gzip`,
+The car's app log, gzip: after a trip, one request per log (`cat_clusters.log`, `maps.log`), each with the part written since
+the last one; an older app sends the whole file. Headers: `Authorization`, `Content-Type: application/gzip`,
 `Content-Length` ≤ 1 MiB, `X-Car-Id` (the key's car), `X-Sha256` of the body, `X-Log-Name` matching
 `^[A-Za-z0-9._-]{1,64}$`.
 
 - 201 `{"ok":true,"stored":"20261215T083012345Z_cat_clusters.log.gz"}`; kept as
-  `cars/<car>/logs/<utc>_<name>.gz`, the newest 20 per car; listed on `/cars` for download.
+  `cars/<car>/logs/<utc>_<name>.gz` (`<utc>`: when it came); the newest five are on `/cars` for download. Kept per car: the
+  newest 400 files, at most 60 MB in all, none older than `RECV_LOGS_DAYS` (30). The oldest go first, at each new one, at the
+  start and once a day; a file with another name is never touched.
 - 400 `bad_header` (`detail`: the header), 401, 403 `wrong_car` / `pending`, 411, 413, 415, 422 `bad_checksum` /
   `not_gzip`, 429, 507: as for segments.
 
@@ -243,7 +246,7 @@ RECV_DATA/cars/<car>/trips/<trip>/seg/SSSSSS.json      its summary: meta, sha, p
                                                        1 s min/max series, GPS points (1/s, real samples only), G-G
 RECV_DATA/cars/<car>/trips/<trip>/seg/SSSSSS~xxxxxxxx.*  another version of the same seq
 RECV_DATA/cars/<car>/trips/<trip>/trip.json            derived, rebuilt from seg/*.json when missing
-RECV_DATA/cars/<car>/logs/<utc>_<name>.gz              app logs, newest 20
+RECV_DATA/cars/<car>/logs/<utc>_<name>.gz              app logs: the newest 400, 60 MB, RECV_LOGS_DAYS
 RECV_DATA/tmp/                                         writes in progress, emptied at start
 RECV_DATA/cams/in/, cams/tmp-r/                        the receiver's: the owner's camera settings, own records, the car's marks
 RECV_DATA/cams/out/                                    the camera builder's (cams container): caches, the base, the packs, status
@@ -350,7 +353,7 @@ It reads JSON, GET only:
 |---|---|
 | `/ui/api/app` | version, `RECV_TZ`, which modules there are, pairings waiting, the session's CSRF token (`csrf`) and the login name (`user`) |
 | `/ui/api/trips?p=N` | the trips page by page, newest first; disk use; the month; km per day for 14 days |
-| `/ui/api/trip?car=&trip=[&more=1]` | one trip: its figures, the charts' 600 columns, G-G, the report (with `modes`: the drive modes' shares, or null; `refuel`: a refuel with its words, or null), the RaceBox files that cover it, the track (`pts` in metres from its own corner for the drawing without a map, `ll` the same points' latitude and longitude for the map, `osm` the first point for «на карте»); `more=1`: the other sensors' charts |
+| `/ui/api/trip?car=&trip=[&more=1]` | one trip: its figures, the charts' 600 columns, G-G, the report (with `modes`: the drive modes' shares, or null; `refuels`: each with its words and the tank that ended there, often none), the RaceBox files that cover it, the track (`pts` in metres from its own corner for the drawing without a map, `ll` the same points' latitude and longitude for the map, `osm` the first point for «на карте»); `more=1`: the other sensors' charts |
 | `/ui/api/thumbs?car=&trips=a,b` | the list's pictures, up to 50 trips: 48 speeds and the track's shape in 0..100 (no coordinates) |
 | `/ui/api/cars?m=`, `/ui/api/tg?m=` | pairing and keys; Telegram; `m`: the message code a button's redirect carries |
 | `/ui/api/car[?car=]` | «Состояние»: the tyres at 20 °C against their own habit, the trips' pressures, the fuel level, the current and the closed tanks, `counting`: the old trips still to be counted after an update (the shape: the top of `lib/car_health.js`); without `car`, or with one that has no reports, the car that drove last |

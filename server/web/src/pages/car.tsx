@@ -251,8 +251,9 @@ function Tanks({ tanks }: { tanks: Tank[] }) {
                 {dayShort(t.from)} – {dayShort(t.to)}
               </span>
               <span className="whitespace-nowrap">{isNum(t.km) ? num(t.km) + ' км' : 'пробег неизвестен'}</span>
-              <span className="whitespace-nowrap">{isNum(t.litres) ? '≈' + num(t.litres) + ' л' : 'литры неизвестны'}</span>
-              {!isNum(t.l100) && isNum(t.km) && isNum(t.litres) && <span>{t.km < 100 ? 'меньше 100 км: расход не посчитать' : 'расход не посчитать'}</span>}
+              <span className="whitespace-nowrap">{isNum(t.litres) && !t.gap ? (t.more ? 'от ' : '≈') + num(t.litres) + ' л' : 'литры неизвестны'}</span>
+              {t.gap && <span>одна заправка прошла без записи</span>}
+              {!t.gap && !isNum(t.l100) && isNum(t.km) && isNum(t.litres) && <span>{t.km < 100 ? 'меньше 100 км: расход не посчитать' : 'расход не посчитать'}</span>}
             </div>
           </div>
         </li>

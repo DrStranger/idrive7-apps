@@ -20,11 +20,11 @@ const Log = require('../lib/log');
 const IO = require('../lib/report_io');
 const B = require('./bot');
 
-const VERSION = '0.35.0';
+const VERSION = '0.36.0';
 const UA = 'catrec-tg/' + VERSION;
 const API = 'https://api.telegram.org';
 const TOKEN_RE = /^\d{1,20}:[A-Za-z0-9_-]{20,100}$/;
-const QUEUE_RE = /^(trip|test|auth)-[A-Za-z0-9-]{1,110}\.json$/;
+const QUEUE_RE = /^(trip|fuel|test|auth)-[A-Za-z0-9-]{1,110}\.json$/;
 const DAY = 86400000, HOUR = 3600000, MIN = 60000;
 const SENT_KEEP = 200;
 const FAILS_MAX = 5;

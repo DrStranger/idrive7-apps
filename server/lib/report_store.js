@@ -32,7 +32,7 @@ const F = require('./format');
 const Health = require('./car_health');
 
 const QUEUE_MAX = 50;
-const QUEUE_RE = /^(trip|test|auth)-[A-Za-z0-9-]{1,110}\.json$/;
+const QUEUE_RE = /^(trip|fuel|test|auth)-[A-Za-z0-9-]{1,110}\.json$/;
 const OWN_MAX = 32 * 1024 * 1024;        // our own files (reports/): generous, they are ours
 const CANNOT = /^(E[A-Z0-9]+|error)$/;   // readJsonEx's why: the file may be there, it just could not be read
 const isNum = (v) => typeof v === 'number' && isFinite(v);

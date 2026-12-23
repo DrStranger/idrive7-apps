@@ -4,6 +4,26 @@ Newest first. Dates are when the build was pushed.
 
 ## Dec 23 2026
 
+- **Receiver 0.36.0: a message after every refuel, with the last tank's kilometres and litres.** Server side only
+  (`server/`, `tools/`). Nothing to set up; the old trips are counted again by themselves. A refuel that a trip's message
+  has told of is not told again; one of the last 14 days that had no message is told now.
+  - **The message**: «⛽ Заправка 23.12 18:40: ≈25 л / На прошлом баке: 240 км, ≈38 л (≈16 л/100 км)», apart from the
+    trip's. It comes with the first trip after the refuel, also when the car sent that trip days late (up to 14) and the trip
+    itself has no message any more; it waits for the trips before it that are still coming in, and goes once: a late trip that
+    takes the refuel over makes no second one. A message that Telegram could not get for a day is sent again. Two refuels in one
+    trip are two messages, each with its own tank (within 10 km of each other and with nothing burned in between they count as
+    one: the gauge may still be climbing). Short tanks have their kilometres and litres too, without a consumption;
+    «С начала записи» for the first one, «не меньше» when the last kilometres before the pump were not recorded.
+  - **No false refuel from a standing car** (a fault of 0.35.0). A trip of two rows on a slope read 26 l between 21 and 21
+    and was taken for a refuel of 5 l. The level now counts only while driving, without the first minute after a stand;
+    a trip under two minutes of driving says nothing of it. A gauge that is still off after that, high or low, and comes back
+    within 8 km, in this trip or the next, or that climbs on after the pump, also into the next trip, makes no refuel of its
+    own. Calculation 5: the reports are made again, the records stay.
+  - **The car's app logs** are cleaned up: the newest 400 files, 60 MB and 30 days (`RECV_LOGS_DAYS`) per car, not the newest
+    20 (the car will send two after every trip).
+  - The trip page has the same words; «Состояние» shows the litres of every tank, and says when a refuel is missing in one.
+  - Checks: report_check §16 (the message), §15 (standing, creeping, stop and go, a slow, high or low gauge; the words), §5, §7;
+    receiver_check §8 (the logs). Builder, receiver and tg at 0.36.0.
 - **Receiver 0.35.0: «Состояние» — the tyres against themselves, the fuel per tank.** Server side only (`server/`,
   `tools/`); the car's app does not change. Nothing to set up: the old trips are counted by themselves, three a minute,
   without a message.

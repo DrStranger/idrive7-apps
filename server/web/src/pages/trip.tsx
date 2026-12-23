@@ -39,7 +39,7 @@ function Report({ d }: { d: Trip }) {
             {w}
           </Note>
         ))}
-        {r.refuel && <Note>{r.refuel.text}</Note>}
+        {r.refuels?.map((x, i) => <Note key={i}>{x.text}</Note>)}
         {r.modes && <Note title={r.modes.list.length > 1 ? 'Режимы езды' : 'Режим езды'}>{r.modes.text}</Note>}
       </div>
       <div className="mt-2 grid grid-cols-2 gap-x-10 gap-y-6 sm:flex sm:gap-x-16">

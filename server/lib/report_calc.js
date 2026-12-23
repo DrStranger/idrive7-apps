@@ -9,7 +9,8 @@
  *   const r = calc.finish();          // { runs, runs_n, dropped, runs_bad, tyres, cold_ms, modes, health, rows, segs, last }
  *
  * Streaming: one segment's rows at a time; between segments the state is a few numbers, the last half minute of rows
- * (the runs' conditions) and bounded tyre windows, so the memory does not grow with the trip (the runs' list aside).
+ * (the runs' conditions) and bounded tyre windows, so the memory does not grow with the trip (the runs' list and the fuel
+ * level's, one entry per two minutes of driving, aside).
  * Nothing here reads files or throws on odd data (a malformed cell is just no value).
  *
  * The runs (Cat Clusters 0.31 and later): the car times them itself (shared/runs.js) and lists them in each segment's
@@ -34,8 +35,10 @@
  * fuel0, fuel1 }. p20: the mean pressure over the rows at more than TH.tyreKmh with that wheel's pressure and temperature
  * both known, brought to 20 °C; n: those rows (the smallest of the known wheels). A wheel heard for under a minute at
  * speed (Health.TH.minRows) while another was heard for longer is null: a weak sensor does not take the trip from the
- * others. fuel0, fuel1: the median level over the first and the last TH.fuelMs of the rows that have one, by the trip's own
- * time (another boot goes on). ups, only when there is one: the refuels inside the trip (FuelUps).
+ * others. fuel0, fuel1: the level at the start and at the end (FuelLevel), only from rows while the car drives and not in
+ * the first TH.fuelSkipMs after a stand (_fuel): on a slope, or in the first seconds awake, the gauge may be litres off (an
+ * F40 read 26 l standing and 21 l nine minutes later). Under TH.fuelMinMs of such rows: null. ups, only when there is one:
+ * the refuels inside the trip. climbs, only when true: the trip was over before the gauge was up after a pump.
  */
 const path = require('path');
 const F = require('./format');
@@ -80,7 +83,15 @@ const TH = Object.freeze({
     modesKeep: 32,          // the drive modes kept per trip (a column of odd text: the first 32 codes)
     healthBar: [0.5, 5],    // bar: a pressure outside is no reading (the car's history, car_health.js) ...
     healthC: [-40, 120],    // °C: ... a tyre temperature either
-    fuelMs: 120000,         // the level at the start and at the end: the median over this long (it sloshes by a litre)
+    fuelMs: 120000,         // the fuel level: a median over at most this much driving (it sloshes by a litre) ...
+    fuelBitMs: 10000,       // ... and at least this much
+    fuelOffKm: 8,           // the gauge may be off for this long after a stand: a level back where it was by then is no refuel ...
+    fuelOffMs: 600000,      // ... and for this much driving (all there is to go by with the odometer unknown)
+    fuelClimbL: 2,          // a level up by this much within a stretch, or from one to the next: climbing after a pump, no splash
+    fuelKmh: 10,            // ... driving: from this speed on ...
+    fuelSkipMs: 60000,      // ... but not the first of it, at the start and after standing this long (a slope: litres off)
+    fuelMinMs: 60000,       // ... and with less than this of it the trip says nothing of the level
+    fuelStepMs: 2000,       // ... a step between two rows counts for this at most (a hole in the record)
     fuelUps: 8,             // refuels kept per trip
     fuelMax: 200,           // l: above is no level
     odoMax: 5e6             // km: above (and 0) is no odometer
@@ -304,66 +315,100 @@ function medianOf(pairs) {
     return n % 2 ? at((n - 1) / 2) : (at(n / 2 - 1) + at(n / 2)) / 2;
 }
 
-/** The fuel level over the first and the last TH.fuelMs of its rows: t is the trip's own clock, never back. Bounded: a stretch of one value is one entry a second. */
-class FuelEnds {
-    constructor() {
-        this.t0 = null;
-        this.head = new Map();       // value -> rows, over the first TH.fuelMs
-        this.tail = [];              // [value, rows, from, to], the last TH.fuelMs
-    }
-
-    add(t, v) {
-        if (this.t0 === null) this.t0 = t;
-        if (t - this.t0 <= TH.fuelMs && (this.head.has(v) || this.head.size < 256)) this.head.set(v, (this.head.get(v) || 0) + 1);
-        const e = this.tail[this.tail.length - 1];
-        if (e && e[0] === v && t - e[2] < 1000) { e[1]++; e[3] = t; } else this.tail.push([v, 1, t, t]);
-        while (this.tail[0][3] < t - TH.fuelMs || this.tail.length > 4000) this.tail.shift();
-    }
-
-    start() { return medianOf(Array.from(this.head)); }
-    end() { return medianOf(this.tail); }
-}
-
 /**
- * The refuels inside a trip (the ignition stays on at the pump, so the recorder goes on): the level as medians over
- * TH.fuelMs, one after another. A median Health.TH.refuelL or more over the lowest one since the last refuel is a refuel, and
- * goes on while the next one is higher still. -> list: [{ from, to: the levels, l; odo: km where it began to rise, or null;
- * at: ms from the trip's first row by its own clock }], at most TH.fuelUps.
+ * The fuel level of a trip, from its rows while the car drives (_fuel). The level is a median per stretch of driving: at most
+ * TH.fuelMs long and never over a stand or a hole, so none mixes the level before a pump with the one after it; under
+ * TH.fuelBitMs a stretch is a splash. ends() then goes over them all:
+ *   - No car burns Health.TH.refuelL (5 l) in TH.fuelOffKm, and a refuel stays. So a level that far off (up or down) that is back
+ *     by then was the gauge, still off after a stand; and so was a higher one that the trip began with, or a lower one that it
+ *     ended with (steady()).
+ *   - fuel0, fuel1: the median over the first and over the last stretches that are left (as many as make TH.fuelMinMs, none across
+ *     a jump of refuelL).
+ *   - ups: the refuels inside the trip (the ignition stays on at the pump, so the recorder goes on): a stretch refuelL or more
+ *     over the lowest one since the last refuel is one, and it goes on while the next stretch is higher still: [{ from, to: the
+ *     levels, l; odo: km where it was first seen; lo: km where the low level was last seen (both null when unknown); at: ms from
+ *     the trip's first row by its own clock }], at most TH.fuelUps. All from the same stretches: a rise that only one of them saw
+ *     would be lost, or told twice.
+ *   - climbs: the level was still going up when the trip ended (the pump was just before): car_health.js walk.
  */
-class FuelUps {
+class FuelLevel {
     constructor() {
-        this.list = [];
-        this.win = null;             // the median being gathered: { t0, t1, odo, vals }
-        this.low = null;             // the lowest median since the last refuel
-        this.up = null;              // the refuel the last median belonged to
+        this.list = [];              // the stretches [{ m, ms, t1, odo0, odo1, at, vals, rise }], one for up to two minutes
+        this.win = null;             // the one being gathered
     }
 
-    add(t, v, odo) {
-        if (this.win && t - this.win.t0 > TH.fuelMs) this._close();
-        if (!this.win) this.win = { t0: t, t1: t, odo, vals: new Map() };
+    /** t: the driven time; at: the trip's own clock. */
+    add(t, v, odo, at) {
+        const o = this.win;
+        if (o && (t - o.t0 > TH.fuelMs || (odo !== null && o.odo1 !== null && odo - o.odo1 > TH.fuelOffKm))) this.close();
+        if (!this.win) this.win = { t0: t, t1: t, odo0: odo, odo1: odo, at, v0: v, v1: v, vals: new Map() };
         const w = this.win;
         w.t1 = t;
+        w.odo1 = odo;
+        w.v1 = v;
         if (w.vals.has(v) || w.vals.size < 256) w.vals.set(v, (w.vals.get(v) || 0) + 1);
     }
 
-    _close() {
-        const w = this.win, m = medianOf(Array.from(w.vals));
+    /** The stretch ends: it is full, the car stood, or the trip is over. */
+    close() {
+        const w = this.win;
         this.win = null;
-        if (this.up && m > this.up.to) this.up.to = this.low = m;
-        else if (this.low !== null && m - this.low >= Health.TH.refuelL - 1e-9 && this.list.length < TH.fuelUps) {
-            this.up = { from: this.low, to: m, odo: w.odo, at: Math.round(w.t0) };
-            this.list.push(this.up);
-            this.low = m;
-        } else {
-            this.up = null;
-            if (this.low === null || m < this.low) this.low = m;
-        }
+        if (!w || w.t1 - w.t0 < TH.fuelBitMs) return;
+        const vals = Array.from(w.vals);
+        this.list.push({ m: medianOf(vals), ms: w.t1 - w.t0, t1: w.t1, odo0: w.odo0, odo1: w.odo1, at: w.at, vals, rise: w.v1 - w.v0 });
     }
 
-    /** The last stretch counts from half of TH.fuelMs on: a few rows are a splash. */
-    end() {
-        if (this.win && this.win.t1 - this.win.t0 >= TH.fuelMs / 2) this._close();
-        return this.list;
+    /** The stretches without those where the gauge was off. */
+    steady() {
+        const L = [];
+        const far = (hi, lo) => hi.m - lo.m >= Health.TH.refuelL - 1e-9;
+        /** From the end of y to the end of x: at most TH.fuelOffMs of driving and TH.fuelOffKm (an odometer may be unknown). */
+        const near = (y, x) => x.t1 - y.t1 <= TH.fuelOffMs && !(y.odo1 !== null && x.odo1 !== null && x.odo1 - y.odo1 > TH.fuelOffKm);
+        for (const x of this.list) {
+            // back at the level of a moment ago (a litre over it is a splash): what was far off in between was the gauge
+            for (let i = L.length - 2; i >= 0 && near(L[i], x); i--) {
+                if (x.m <= L[i].m + 1 && L.slice(i + 1).some((z) => far(z, L[i]) || far(x, z))) { L.length = i + 1; break; }
+            }
+            L.push(x);
+        }
+        const from = L.findIndex((x) => far(L[0], x) && near(L[0], x));
+        if (from > 0) L.splice(0, from);
+        const end = L[L.length - 1];
+        for (let i = L.length - 2; i >= 0 && near(L[i], end); i--) if (far(L[i], L[i + 1])) { L.length = i + 1; break; }
+        // after a pump the gauge climbs for minutes: the trip's start is where it got to
+        while (L.length > 1 && L[1].m - L[0].m >= TH.fuelClimbL && !far(L[1], L[0]) && near(L[0], L[1])) L.shift();
+        return L;
+    }
+
+    /** -> { fuel0, fuel1, ups, climbs }: null, null and none with less than TH.fuelMinMs of driving. */
+    ends() {
+        this.close();
+        const L = this.steady();
+        if (L.reduce((n, x) => n + x.ms, 0) < TH.fuelMinMs) return { fuel0: null, fuel1: null, ups: [], climbs: false };
+        const over = (list) => {
+            const vals = [];
+            let ms = 0;
+            for (const x of list) {
+                if (ms >= TH.fuelMinMs || Math.abs(x.m - list[0].m) >= Health.TH.refuelL - 1e-9) break;
+                vals.push.apply(vals, x.vals);
+                ms += x.ms;
+            }
+            return medianOf(vals);
+        };
+        const ups = [];
+        let low = null, up = null;       // the lowest stretch since the last refuel; the refuel the last stretch belonged to
+        for (const x of L) {
+            if (up && x.m > up.to) up.to = x.m;
+            else if (low && x.m - low.m >= Health.TH.refuelL - 1e-9 && ups.length < TH.fuelUps) {
+                up = { from: low.m, to: x.m, odo: x.odo0, lo: low.odo1, at: Math.round(x.at) };
+                ups.push(up);
+            } else {
+                up = null;
+                if (low && x.m > low.m) continue;
+            }
+            low = x;
+        }
+        return { fuel0: over(L), fuel1: over(L.slice().reverse()), ups, climbs: L[L.length - 1].rise >= TH.fuelClimbL };
     }
 }
 
@@ -406,10 +451,24 @@ class TripCalc {
         WHEELS.forEach((w) => { this.p20[w] = { p: 0, t: 0, n: 0 }; });
         this.odo0 = null;
         this.odo1 = null;
-        this.fuel = new FuelEnds();
-        this.ups = new FuelUps();
+        this.fuel = new FuelLevel();
         this.ownT = 0;               // the trip's own clock: the rows' mono, going on over a boot or time going back
         this.ownLast = null;
+        this.fuelT = 0;              // the fuel's clock: the time driven so far ...
+        this.fuelFrom = TH.fuelSkipMs;   // ... the level counts from here on
+        this.fuelRow = null;         // the own time of the last row that drove
+    }
+
+    /** The level v at a row at speed kmh, step ms after the row before (TH.fuelKmh and on). */
+    _fuel(v, kmh, step) {
+        if (kmh === null || kmh < TH.fuelKmh) return;
+        if (this.fuelRow !== null && this.ownT - this.fuelRow >= TH.fuelSkipMs) {
+            this.fuelFrom = this.fuelT + TH.fuelSkipMs;
+            this.fuel.close();
+        } else this.fuelT += Math.min(step, TH.fuelStepMs);
+        this.fuelRow = this.ownT;
+        if (v === null || v < 0 || v > TH.fuelMax || this.fuelT < this.fuelFrom) return;
+        this.fuel.add(this.fuelT, v, this.odo1, this.ownT);
     }
 
     /**
@@ -454,7 +513,8 @@ class TripCalc {
             }
             const dt = this.lastT === null ? 0 : t - this.lastT;
             this.lastT = t;
-            if (this.ownLast !== null && t > this.ownLast) this.ownT += t - this.ownLast;
+            const step = this.ownLast !== null && t > this.ownLast ? t - this.ownLast : 0;
+            this.ownT += step;
             this.ownLast = t;
             if (this.t0 === null) this.t0 = t;
             this.rows++;
@@ -482,8 +542,8 @@ class TripCalc {
             [['odo', ix.odo], ['range', ix.range], ['fuel', ix.fuel], ['fuelPct', ix.fuelPct]].forEach((x) => { const v = num(x[1]); if (v !== null) this.last[x[0]] = v; });
             const odo = num(ix.odo), fuel = num(ix.fuel);
             if (odo !== null && odo > 0 && odo <= TH.odoMax) { if (this.odo0 === null) this.odo0 = odo; this.odo1 = odo; }
-            if (fuel !== null && fuel >= 0 && fuel <= TH.fuelMax) { this.fuel.add(this.ownT, fuel); this.ups.add(this.ownT, fuel, this.odo1); }
             const v = num(ix.speed);
+            this._fuel(fuel, v, step);
             this.kmh = v;
             // the speed's sample at this row (an empty cell with its bit set: the car's "no value"); a stretch's first
             // row gives its held value
@@ -622,9 +682,10 @@ class TripCalc {
             p20[w] = known ? r3(Health.at20(s.p / s.n, s.t / s.n)) : null;
             if (known) n.push(s.n);
         });
-        const out = { p20, n: n.length ? Math.min.apply(null, n) : 0, odo0: this.odo0, odo1: this.odo1, fuel0: this.fuel.start(), fuel1: this.fuel.end() };
-        const ups = this.ups.end();
-        if (ups.length) out.ups = ups;
+        const lv = this.fuel.ends();
+        const out = { p20, n: n.length ? Math.min.apply(null, n) : 0, odo0: this.odo0, odo1: this.odo1, fuel0: lv.fuel0, fuel1: lv.fuel1 };
+        if (lv.ups.length) out.ups = lv.ups;
+        if (lv.climbs) out.climbs = true;
         return out;
     }
 

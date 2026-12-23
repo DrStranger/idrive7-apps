@@ -9,7 +9,7 @@ import { Code, Live } from '@/components/viz';
 import { Button } from '@/components/ui/button';
 
 /** What each sent message was, by the kind the server gives (lib/report_pages.js sentKind). */
-const SENT_RU: Record<string, string> = { trip: 'поездка', test: 'проверка', login: 'вход на сайт', storm: 'попытки входа' };
+const SENT_RU: Record<string, string> = { trip: 'поездка', fuel: 'заправка', test: 'проверка', login: 'вход на сайт', storm: 'попытки входа' };
 
 export default function TelegramPage() {
   const [sp, setSp] = useSearchParams();

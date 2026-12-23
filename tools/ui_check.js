@@ -465,7 +465,7 @@ async function main() {
         ok(isOld(r) && /<h1>Состояние<\/h1>/.test(r.text) && /<h2>Шины<\/h2>/.test(r.text) && /<h2>Топливо<\/h2>/.test(r.text) && r.text.indexOf('<script') < 0 && /<a href="\/car">Состояние<\/a>/.test(r.text), '6 /car?old=1: the plain page of the same facts, with its entry in the header', r.status + ' ' + r.text.slice(r.text.indexOf('<main>'), r.text.indexOf('<main>') + 300));
         r = await get(srv, '/ui/api/trip?car=' + CAR + '&trip=' + T1);
         ok(r.json && r.json.report && r.json.report.state === 'ok' && Array.isArray(r.json.report.runs) && typeof r.json.report.tg === 'string' && /^Сообщение в Telegram/.test(r.json.report.tg) &&
-            Array.isArray(r.json.report.warnings) && r.json.report.refuel === null,
+            Array.isArray(r.json.report.warnings) && Array.isArray(r.json.report.refuels) && !r.json.report.refuels.length,
             '3 ... the report after a sweep: runs, the Telegram line, the refuel (none)', r.json && JSON.stringify(r.json.report).slice(0, 300));
         r = await get(srv, '/ui/api/trip?car=' + CAR + '&trip=' + T1 + '&more=1');
         ok(r.status === 200 && r.json && Array.isArray(r.json.others) && r.json.others.length > 0 && r.json.others.every((c) => c.series.every((s) => r.json.data[s.key])) && !r.json.track,

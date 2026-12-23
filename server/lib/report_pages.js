@@ -43,18 +43,19 @@ const MODE_RU = Object.freeze({
 const MODES_SHOWN = 8;
 
 /**
- * The kind of a message the bridge sent, by its queue id: 'trip-' a trip's report, 'test-' «Проверить», 'auth-login-'
+ * The kind of a message the bridge sent, by its queue id: 'trip-' a trip's report, 'fuel-' a refuel, 'test-' «Проверить», 'auth-login-'
  * and 'auth-storm-' the receiver's notes of a login (receiver.js noteMaker). Anything else counts as a trip.
  */
 function sentKind(id) {
     if (typeof id !== 'string') return 'trip';
     if (id.indexOf('test-') === 0) return 'test';
+    if (id.indexOf('fuel-') === 0) return 'fuel';
     if (id.indexOf('auth-storm-') === 0) return 'storm';
     if (id.indexOf('auth-') === 0) return 'login';
     return 'trip';
 }
 const TEMP_NOTE = 'Давление приведено к 20 °C, чтобы мороз и нагрев не мешали сравнивать.';
-const SENT_RU = { trip: 'поездка', test: 'проверка', login: 'вход на сайт', storm: 'попытки входа' };
+const SENT_RU = { trip: 'поездка', fuel: 'заправка', test: 'проверка', login: 'вход на сайт', storm: 'попытки входа' };
 
 /** A drive_mode (a CSV cell, a wire number, a run's bucket) in Russian; an unknown one as it came; null for none. */
 
@@ -160,8 +161,7 @@ function make(o) {
         else if (!o.sameBasis(rep.basis, o.basisOf(view))) b += '<p class="muted">Отчёт скоро пересчитается по новым правилам.</p>';
         if (rep.complete === 'partial') b += '<p class="muted">Часть сегментов не дошла: отчёт по тому, что есть.</p>';
         (rep.warnings || []).forEach((w) => { b += '<p class="warn">⚠ ' + esc(X.warnText(w)) + '</p>'; });
-        const refuel = X.refuelText(rep.refuel);
-        if (refuel) b += '<p>' + esc(refuel) + '</p>';
+        X.refuelsOf(rep).forEach((r) => { b += '<p>' + esc(X.refuelText(r)) + '</p>'; });
         const md = modeShares(rep.modes);
         if (md) b += '<p>' + (md.list.length > 1 ? 'Режимы езды' : 'Режим езды') + ': ' + esc(md.text) + '</p>';
         const runs = Array.isArray(rep.runs) ? rep.runs : [];
@@ -263,7 +263,7 @@ function make(o) {
         if (!f.tanks.length) return b;
         b += '<h3>Прошлые баки</h3><div class="wrap"><table><tr><th>С</th><th>По</th><th>Пробег</th><th>Топливо</th><th>Расход</th></tr>';
         f.tanks.forEach((x) => {
-            b += '<tr><td>' + when(x.from) + '</td><td>' + when(x.to) + '</td><td>' + (isNum(x.km) ? X.thousands(x.km) + ' км' : '—') + '</td><td>' + about(x.litres, 'л') + '</td><td>' + about(x.l100, 'л/100 км') + '</td></tr>';
+            b += '<tr><td>' + when(x.from) + '</td><td>' + when(x.to) + '</td><td>' + (isNum(x.km) ? X.thousands(x.km) + ' км' : '—') + '</td><td>' + (x.gap ? 'одна заправка прошла без записи' : x.more ? 'от ' + num(x.litres, 0) + ' л' : about(x.litres, 'л')) + '</td><td>' + about(x.l100, 'л/100 км') + '</td></tr>';
         });
         return b + '</table></div>';
     }
@@ -416,11 +416,10 @@ function make(o) {
         };
     }
 
-    /** A report's refuel as data, with its words; null for none and for a report before receiver 0.35.0. */
+    /** One of a report's refuels as data, with its words (car_health.js, the API). */
     function refuelData(r) {
-        const t = X.refuelText(r);
-        if (t === null) return null;
-        return { text: t, litres: r.litres, tank: r.tank && isNum(r.tank.km) && isNum(r.tank.l100) ? { km: r.tank.km, l100: r.tank.l100 } : null };
+        const k = r.tank, n = (v) => (isNum(v) ? v : null);
+        return { text: X.refuelText(r), litres: r.litres, more: !!r.more, tank: k ? { km: n(k.km), litres: n(k.litres), l100: n(k.l100), from: n(k.from), first: !!k.first, gap: !!k.gap, more: !!k.more } : null };
     }
 
     /** The «Отчёт» box as data: state none (not yet: the last segment or waitH hours), computing, or ok. */
@@ -440,7 +439,7 @@ function make(o) {
             stale: !o.sameSegs(rep.basis, o.basisOf(view)) ? 'segs' : !o.sameBasis(rep.basis, o.basisOf(view)) ? 'rules' : null,
             partial: rep.complete === 'partial',
             warnings: (rep.warnings || []).map((w) => X.warnText(w)),
-            refuel: refuelData(rep.refuel),
+            refuels: X.refuelsOf(rep).map(refuelData),
             modes: modeShares(rep.modes),
             runs: runs.slice(0, 30).map((r) => runData(car, r, (rep.records || []).indexOf(r.kind) >= 0 && bestOk[r.kind] === r)),
             runsMore: Math.max(0, runs.length - 30),

@@ -25,7 +25,8 @@
  *   7. The failure limiter: 20 different wrong keys per address block it 15 min, a repeated stale key never does,
  *      the car's keys and the login page apart (10 wrong passwords block the login, not the car), the RIGHTMOST
  *      X-Forwarded-For only behind a trusted (private) proxy.
- *   8. App logs: stored, the newest 20 kept, checks.
+ *   8. App logs: stored, checks; the newest 400 kept, 60 MB, RECV_LOGS_DAYS (0.36.0): at each one, at the start and once a
+ *      day, the oldest first, nothing else in the folder touched, the bytes counted right.
  *   9. Atomic writes: a write that dies before its rename leaves nothing; a cut-off body leaves nothing; at restart
  *      tmp/ is emptied, a missing summary is made again, trip.json rebuilt.
  *  10. The web page: behind the login page (303 /login?next=, a Basic header never read), the security headers, the
@@ -393,6 +394,7 @@ async function checkConfig() {
     await refuse(envFor(dir, { RECV_TZ: 'Mars/Olympus' }), /RECV_TZ/, 'a time zone that does not exist');
     await refuse(envFor(dir, { RECV_MAX_BYTES: '4G' }), /RECV_MAX_BYTES/, 'a number with a unit');
     await refuse(envFor(dir, { RECV_ON_FULL: 'delete' }), /RECV_ON_FULL/, 'an unknown choice');
+    for (const v of ['0', '366']) await refuse(envFor(dir, { RECV_LOGS_DAYS: v }), /RECV_LOGS_DAYS must be between 1 and 365/, 'RECV_LOGS_DAYS=' + v);
     await refuse(envFor(dir, { RECV_TOKENS: 'car-1:short' }), /RECV_TOKENS/, 'a short RECV_TOKENS token');
     await refuse(envFor(dir, { RECV_DOMAIN: 'https://x.example.com/' }), /RECV_DOMAIN/, 'RECV_DOMAIN with a scheme');
     if (process.getuid && process.getuid() !== 0) {
@@ -974,9 +976,10 @@ async function checkLogs() {
     ok(r.status === 422 && r.json.error === 'not_gzip', '8 not gzip: 422 not_gzip', r.text);
     r = await send({ authorization: null });
     ok(r.status === 401, '8 no key: 401', r.status);
-    for (let i = 0; i < 23; i++) { NOW += 1000; await send(); }
+    // two names after every trip; the page lists the newest five
+    for (let i = 0; i < 12; i++) { NOW += 1000; await Promise.all([send(), send({ 'x-log-name': 'maps.log' })]); }
     NOW = T0;
-    ok(fs.readdirSync(ldir).length === 20, '8 the newest 20 per car are kept', fs.readdirSync(ldir).length);
+    ok(fs.readdirSync(ldir).length === 25 && fs.readdirSync(ldir).filter((f) => /_maps\.log\.gz$/.test(f)).length === 12, '8 two logs at once, twelve times: all kept', fs.readdirSync(ldir).length);
     const page = await get(srv, '/cars');
     const m = /href="(\/cars\/car-3f9a2c\/logs\/[^"]+)"/.exec(page.text);
     const dl = m ? await get(srv, m[1]) : null;
@@ -984,7 +987,53 @@ async function checkLogs() {
     const trav = await get(srv, '/cars/car-3f9a2c/logs/..%2f..%2fkeys.json');
     const trav2 = await get(srv, '/cars/car-3f9a2c/logs/keys.json');
     ok(trav.status === 404 && trav2.status === 404, '8 a log path that is not a log file name: 404', trav.status + ' ' + trav2.status);
+    ok(/Журналы приложения: [^<]*<a /.test(page.text) && (page.text.match(/\/logs\/2026/g) || []).length === 5 && / и ещё 20<\/p>/.test(page.text), '8 ... the newest five of them, «и ещё 20»');
     await srv.close();
+
+    // what is kept. Files as they would lie there: d days old, a name, bytes (sparse)
+    const HOUR = 3600000, DAY = 24 * HOUR;
+    const stamp = (ms) => new Date(ms).toISOString().replace(/[-:.]/g, '');
+    const put = (ms, name, bytes) => { const f = path.join(ldir, stamp(ms) + '_' + name + '.gz'); fs.writeFileSync(f, ''); fs.truncateSync(f, bytes); return path.basename(f); };
+    const LOG_RE = /^\d{8}T\d{9}Z_[A-Za-z0-9._-]{1,64}\.gz$/;
+    const ls = () => fs.readdirSync(ldir).filter((f) => LOG_RE.test(f)).sort();
+    const onDisk = (d) => fs.readdirSync(d, { withFileTypes: true }).reduce((n, e) => n + (e.isDirectory() ? onDisk(path.join(d, e.name)) : LOG_RE.test(e.name) ? fs.statSync(path.join(d, e.name)).size : 0), 0);
+    const counted = (s) => s.store.used === onDisk(path.join(dir, 'cars')) && s.store.logs.get(CAR) === s.store.used;
+    fs.rmSync(ldir, { recursive: true });
+    fs.mkdirSync(ldir);
+    const other = ['notes.txt', '20200101T000000000Z_cat_clusters.log', 'x_20200101T000000000Z_a.gz', '20200101T0000Z_a.gz'];
+    other.forEach((f) => fs.writeFileSync(path.join(ldir, f), 'mine'));
+    fs.mkdirSync(path.join(ldir, '20200101T000000000Z_dir.gz'));
+    put(T0 - 30 * DAY - 1000, 'cat_clusters.log', 1000);
+    const month = put(T0 - 30 * DAY + 1000, 'maps.log', 1000);
+    const day0 = put(T0 - 29 * DAY + 1000, 'maps.log', 1000);
+    let s = await startServer(dir);
+    ok(ls().join() === ['20200101T000000000Z_dir.gz', month, day0].join() && other.every((f) => fs.existsSync(path.join(ldir, f))) && counted(s), '8 at the start: a log over 30 days old goes; what is no log of the car\'s stays and is not counted', ls().join() + ' ' + s.store.used);
+    NOW += 23 * HOUR;
+    await s.store.sweepLogs();
+    const before = ls().length;
+    NOW += HOUR;
+    await s.store.sweepLogs();
+    ok(before === 3 && ls().length === 2 && ls()[1] === day0 && counted(s), '8 once a day: the next one, though the car sends nothing', before + ' ' + ls().join());
+    NOW = T0;
+    fs.rmdirSync(path.join(ldir, '20200101T000000000Z_dir.gz'));
+    // 405 of them, then two more at once
+    fs.unlinkSync(path.join(ldir, day0));
+    for (let i = 0; i < 405; i++) put(T0 - DAY + i * 1000, i % 2 ? 'maps.log' : 'cat_clusters.log', 10 + i);
+    const two = async (k) => { const h = (name) => ({ authorization: 'Bearer ' + k, 'content-type': 'application/gzip', 'x-car-id': CAR, 'x-sha256': shaHex(logGz), 'x-log-name': name }); return (await Promise.all(['cat_clusters.log', 'maps.log'].map((n) => request(s, { method: 'POST', path: '/api/v1/logs', headers: h(n), body: logGz })))).map((x) => x.status).join(); };
+    let st = await two(key);
+    ok(st === '201,201' && ls().length === 400 && ls()[0] === stamp(T0 - DAY + 7000) + '_maps.log.gz' && ls().slice(-2).join() === [stamp(T0) + '_cat_clusters.log.gz', stamp(T0) + '_maps.log.gz'].join() && counted(s), '8 at most 400 of a car: the oldest go, the two that came stay', st + ' ' + ls().length + ' ' + ls()[0]);
+    ls().forEach((f) => fs.unlinkSync(path.join(ldir, f)));
+    const big = [1, 2, 3, 4].map((i) => put(T0 - (10 - i) * HOUR, 'maps.log', 20 * 1024 * 1024));
+    NOW += 1000;
+    st = await two(key);
+    ok(st === '201,201' && ls().length === 4 && ls().slice(0, 2).join() === big.slice(2).join() && counted(s) && s.store.used > 40 * 1024 * 1024, '8 at most 60 MB of a car: the oldest go', st + ' ' + ls().join());
+    await s.close();
+    // RECV_LOGS_DAYS
+    put(T0 - 3 * DAY, 'maps.log', 1000);
+    s = await startServer(dir, { RECV_LOGS_DAYS: '2' });
+    ok(ls().length === 4 && ls()[0] === big[2] && counted(s), '8 RECV_LOGS_DAYS=2: three days old goes', ls().join());
+    await s.close();
+    NOW = T0;
 }
 
 /* ======================= 9. atomic writes and the restart ======================= */

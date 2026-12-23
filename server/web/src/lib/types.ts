@@ -74,8 +74,8 @@ export type Report =
       warnings: string[];
       /** the drive modes' shares of the trip (receiver 0.34.0); null for an older report or none recorded */
       modes?: { text: string; list: { code: string; label: string; ms: number; pct: number }[] } | null;
-      /** a refuel before or in this trip, in words (receiver 0.35.0); null for none or an older report */
-      refuel?: { text: string } | null;
+      /** the refuels before and in this trip, in words (receiver 0.36.0) */
+      refuels?: { text: string }[];
       runs: Run[];
       runsMore: number;
       notes: { inexact: boolean; car: boolean };
@@ -184,7 +184,19 @@ export type WheelHealth = {
   raw: number | null;
 };
 
-export type Tank = { from: number | null; to: number | null; km: number | null; litres: number | null; l100: number | null };
+export type Tank = {
+  from: number | null;
+  to: number | null;
+  km: number | null;
+  litres: number | null;
+  l100: number | null;
+  /** since the first record, not since a refuel */
+  first: boolean;
+  /** a refuel in it went by unrecorded: the litres are of no use */
+  gap: boolean;
+  /** the last kilometres before the pump unrecorded: more litres than these */
+  more: boolean;
+};
 
 export type CarHealth = {
   cars: string[];
@@ -228,7 +240,7 @@ export type Tg = {
   code?: { code: string; left_min: number; link: string | null } | null;
   burned?: boolean;
   blocked?: boolean;
-  sent?: { at: number | null; kind: 'test' | 'trip' | 'login' | 'storm'; ok: boolean; why: string | null }[];
+  sent?: { at: number | null; kind: 'test' | 'trip' | 'fuel' | 'login' | 'storm'; ok: boolean; why: string | null }[];
 };
 
 export type Msg = { code: string; tone: string; text: string } | null;

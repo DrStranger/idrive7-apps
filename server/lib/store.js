@@ -7,7 +7,7 @@
  *   cars/<car>/trips/<trip>/seg/SSSSSS.json           its summary (trips.js segSummary)
  *   cars/<car>/trips/<trip>/seg/SSSSSS~xxxxxxxx.*     another version of the same seq (other bytes), at most 3
  *   cars/<car>/trips/<trip>/trip.json                 derived, rebuilt from seg/*.json when missing or out of step
- *   cars/<car>/logs/<utc>_<name>.gz                   the car's app logs, the newest 20
+ *   cars/<car>/logs/<utc>_<name>.gz                   the car's app logs, the newest ones (pruneLogs())
  *   tmp/                                              writes in progress (same file system: rename is atomic)
  *
  * Every file is written tmp ('wx', 0600) -> write -> fsync -> close -> rename -> fsync the folder. The data file goes
@@ -34,7 +34,11 @@ const LOG_FILE_RE = /^(\d{8}T\d{9}Z)_([A-Za-z0-9._-]{1,64})\.gz$/;
 const DIR_MODE = 0o700;
 const FILE_MODE = 0o600;
 
+const DAY = 86400000;
+
 const pad6 = (n) => String(n).padStart(6, '0');
+/** The time in a log's file name: 20261215T083012345Z, so the names sort by it. */
+const logStamp = (ms) => new Date(ms).toISOString().replace(/[-:.]/g, '');
 const segBase = (seq, variant) => pad6(seq) + (variant ? '~' + variant : '');
 
 class Store {
@@ -47,6 +51,7 @@ class Store {
         this.locks = new Map();
         this.index = new Map();          // 'car/trip' -> { car, trip, view, jsonBytes }
         this.logs = new Map();           // car -> bytes of its logs
+        this.logsAt = 0;                 // the last sweepLogs()
         this.used = 0;                   // bytes under cars/
         this.statfs = { at: 0, free: null };
         this.health = { ok: false, why: 'starting', at: 0 };
@@ -130,8 +135,7 @@ class Store {
         let rebuilt = 0, trips = 0;
         for (const car of await this.ls(this.cars)) {
             if (!F.CAR_RE.test(car)) continue;
-            this.logs.set(car, await this.logBytes(car));
-            this.used += this.logs.get(car);
+            await this.withLogs(car, () => this.pruneLogs(car));
             for (const trip of await this.ls(path.join(this.cars, car, 'trips'))) {
                 if (!F.TRIP_RE.test(trip)) continue;
                 const r = await this.scanTrip(car, trip);
@@ -139,6 +143,7 @@ class Store {
                 if (r.ok) trips++;
             }
         }
+        this.logsAt = this.cfg.now();
         this.health = { ok: true, why: null, at: this.cfg.now() };
         await this.checkHealth(true);
         return { trips, rebuilt, removed, used: this.used };
@@ -239,16 +244,6 @@ class Store {
     /** A summary without its series and points (what tripMerge needs), so a rebuild holds little. */
     slim(sum) {
         return Object.assign({}, sum, { series: null, gps: null, gg: null, gps_n: sum.gps_n || { pos: 0, gnss: 0 } });
-    }
-
-    async logBytes(car) {
-        let n = 0;
-        for (const f of await this.ls(this.logDir(car))) {
-            if (!LOG_FILE_RE.test(f)) continue;
-            const st = await fsp.stat(path.join(this.logDir(car), f)).catch(() => null);
-            if (st) n += st.size;
-        }
-        return n;
     }
 
     /* ---------------- disk ---------------- */
@@ -420,30 +415,51 @@ class Store {
 
     /* ---------------- the car's logs ---------------- */
 
-    /** Keeps buf as cars/<car>/logs/<utc>_<name>.gz; the oldest beyond logsKeep go. */
+    /** One write or sweep of a car's logs at a time (no trip's key has a ':'). */
+    withLogs(car, fn) { return this.withLock('logs:' + car, fn); }
+
+    /** Keeps buf as cars/<car>/logs/<utc>_<name>.gz; the oldest go (pruneLogs). */
     async putLog(car, name, buf) {
-        const dir = this.logDir(car);
-        await this.mkdirs(dir);
-        const d = new Date(this.cfg.now());
-        const stamp = d.toISOString().replace(/[-:.]/g, '');      // 20261215T083012345Z
-        const file = path.join(dir, stamp + '_' + name + '.gz');
-        const had = await fsp.stat(file).catch(() => null);
-        await this.writeAtomic(file, buf);
-        this.used += buf.length - (had ? had.size : 0);
-        const files = (await this.ls(dir)).filter((f) => LOG_FILE_RE.test(f));
-        let n = files.length;
-        for (const f of files) {
-            if (n <= this.cfg.logsKeep) break;
-            const st = await fsp.stat(path.join(dir, f)).catch(() => null);
-            await fsp.unlink(path.join(dir, f)).catch(() => {});
-            if (st) this.used -= st.size;
-            n--;
-        }
-        this.logs.set(car, await this.logBytes(car));
-        return path.basename(file);
+        return this.withLogs(car, async () => {
+            await this.mkdirs(this.logDir(car));
+            const file = logStamp(this.cfg.now()) + '_' + name + '.gz';
+            try { await this.writeAtomic(path.join(this.logDir(car), file), buf); } finally { await this.pruneLogs(car); }
+            return file;
+        });
     }
 
-    /** [{ name, bytes, at }] newest first. */
+    /**
+     * What is kept of a car's logs: the newest logsKeep files, logsMaxBytes in all, none over RECV_LOGS_DAYS old by the time in
+     * its name. The oldest go; a file whose name is not a log's stays, and is not counted. Then the bytes are counted again.
+     * Inside withLogs().
+     */
+    async pruneLogs(car) {
+        const files = [];
+        for (const f of await this.ls(this.logDir(car))) {                  // by name: the oldest first
+            if (!LOG_FILE_RE.test(f)) continue;
+            const st = await fsp.stat(path.join(this.logDir(car), f)).catch(() => null);
+            if (st && st.isFile()) files.push({ f, bytes: st.size });
+        }
+        const before = logStamp(this.cfg.now() - this.cfg.logsDays * DAY);
+        let n = files.length, sum = files.reduce((a, x) => a + x.bytes, 0), kept = 0, gone = 0;
+        for (const x of files) {
+            const go = n > this.cfg.logsKeep || sum > this.cfg.logsMaxBytes || x.f < before;
+            if (go && await fsp.unlink(path.join(this.logDir(car), x.f)).then(() => true, () => false)) gone++; else kept += x.bytes;
+            if (go) { n--; sum -= x.bytes; }
+        }
+        this.used += kept - (this.logs.get(car) || 0);
+        this.logs.set(car, kept);
+        if (gone) this.log.info('app_logs_pruned', { car, n: gone, bytes: kept });
+    }
+
+    /** Once a day, for a car that sends nothing any more (receiver.js, every minute). */
+    async sweepLogs() {
+        if (this.cfg.now() - this.logsAt < DAY) return;
+        this.logsAt = this.cfg.now();
+        for (const car of await this.carsOnDisk()) await this.withLogs(car, () => this.pruneLogs(car));
+    }
+
+    /** [{ name, bytes }] newest first. */
     async listLogs(car) {
         const out = [];
         for (const f of await this.ls(this.logDir(car))) {

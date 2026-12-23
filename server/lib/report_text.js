@@ -8,7 +8,8 @@
  * known, else in RECV_TZ. A tz_min of 0 is taken only when RECV_TZ is UTC too (0 is also what an unset zone looks like).
  *
  *   const X = require('./report_text').make({ tz, domain });
- *   X.message(report, { multi }) -> '...'      X.status([{ car, state }], multi) -> '...'
+ *   X.message(report, { multi, fuel }) -> '...'      X.fuelMessage(car, report.refuels[0], tz_min, { multi }) -> '...'
+ *   X.status([{ car, state }], multi) -> '...'
  */
 const T = require('./trips');
 const S = require('./svg');
@@ -69,11 +70,27 @@ function warnText(w) {
     }
 }
 
-/** A report's refuel ({ litres, tank: { km, l100 } | null }): «Заправка: ≈25 л. Прошлый бак: ≈16 л/100 км, 240 км»; null for none (an older report too). */
+/**
+ * What was driven and burned on the tank that ended at a refuel (car_health.js: { km, litres, l100, first, gap, more }): «240 км, ≈38 л
+ * (≈16 л/100 км)»; null for none. more: its last kilometres went by unrecorded.
+ */
+function tankText(t) {
+    if (!t || typeof t !== 'object') return null;
+    const km = isNum(t.km) ? thousands(t.km) + ' км' : null;
+    if (t.gap) return (km ? km + ', литры' : 'литры') + ' не посчитать, одна заправка прошла без записи';
+    if (!isNum(t.litres)) return isNum(t.l100) && km ? km + ' (≈' + num(t.l100, 0) + ' л/100 км)' : null;      // a report of 0.35.0
+    return (km ? km + ', ' : '') + (t.more ? 'не меньше ' : '≈') + num(t.litres, 0) + ' л' + (isNum(t.l100) ? ' (≈' + num(t.l100, 0) + ' л/100 км)' : '') + (km ? '' : ', пробег неизвестен');
+}
+const litresText = (r) => (r.more ? 'не меньше ' : '≈') + num(r.litres, 0) + ' л';
+
+/** The refuels of a report, in their order; one of 0.35.0 has at most one (refuel). */
+const refuelsOf = (rep) => (Array.isArray(rep.refuels) ? rep.refuels : [rep.refuel]).filter((r) => r && typeof r === 'object' && isNum(r.litres));
+
+/** One of them ({ litres, more, tank | null }): «Заправка: ≈25 л. Прошлый бак: 240 км, ≈38 л (≈16 л/100 км)»; null for none (an older report too). */
 function refuelText(r) {
     if (!r || typeof r !== 'object' || !isNum(r.litres)) return null;
-    const t = r.tank;
-    return 'Заправка: ≈' + num(r.litres, 0) + ' л' + (t && isNum(t.km) && isNum(t.l100) ? '. Прошлый бак: ≈' + num(t.l100, 0) + ' л/100 км, ' + thousands(t.km) + ' км' : '');
+    const t = tankText(r.tank);
+    return 'Заправка: ' + litresText(r) + (t ? '. ' + (r.tank.first ? 'С начала записи' : 'Прошлый бак') + ': ' + t : '');
 }
 
 /** h:mm of a duration. */
@@ -131,7 +148,17 @@ function make(opts) {
         return KIND_RU[run.kind] + ' ' + num(run.t_s, 1) + ' с' + (tags.length ? ' (' + tags.join(', ') + ')' : '');
     }
 
-    /** The trip's message (REPORTS.md "The message"): at most 1000 characters, plain text. o2.multi: the car's id first. */
+    /** A refuel's own message (REPORTS.md "The refuel's message"): r: one of a report's refuels, tzMin: its trip's. */
+    function fuelMessage(car, r, tzMin, o2) {
+        const t = tankText(r.tank);
+        const first = t && r.tank.first ? 'С начала записи' + (isNum(r.tank.from) ? ' ' + day(r.tank.from, tzMin).slice(0, 5) : '') : 'На прошлом баке';
+        const lines = ['⛽ ' + ((o2 && o2.multi) ? car + ' · ' : '') + 'Заправка' + (isNum(r.at) ? ' ' + shortTime(r.at, tzMin) : '') + ': ' + litresText(r)];
+        if (t) lines.push(first + ': ' + t);
+        if (o.domain) lines.push('https://' + o.domain + '/car' + ((o2 && o2.multi) ? '?car=' + car : ''));
+        return lines.join('\n');
+    }
+
+    /** The trip's message (REPORTS.md "The message"): at most 1000 characters, plain text. o2.multi: the car's id first; o2.fuel false: without its refuels, which have messages of their own. */
     function message(r, o2) {
         const lines = [];
         const head = [];
@@ -154,8 +181,7 @@ function make(opts) {
         if (isNum(t.gearbox_max)) temps.push('КПП ' + num(t.gearbox_max, 0) + '°');
         if (temps.length) lines.push(temps[0].charAt(0).toUpperCase() + temps[0].slice(1) + (temps.length > 1 ? ' · ' + temps.slice(1).join(' · ') : ''));
         (r.warnings || []).forEach((w) => lines.push('⚠ ' + warnText(w)));
-        const rf = refuelText(r.refuel);
-        if (rf) lines.push(rf);
+        if (!(o2 && o2.fuel === false)) refuelsOf(r).forEach((x) => lines.push(refuelText(x)));
         if (r.complete === 'partial') lines.push('Часть сегментов не дошла');
         const l = link(r);
         let text = lines.join('\n');
@@ -186,7 +212,7 @@ function make(opts) {
         return out.length ? out.join('\n') : NONE;
     }
 
-    return { message, status, dayTime, shortTime, hm, day, runText, link, parts, HELP, NONE };
+    return { message, fuelMessage, status, dayTime, shortTime, hm, day, runText, link, parts, HELP, NONE };
 }
 
-module.exports = { make, warnText, refuelText, plural, num, thousands, hmm, WHEEL_RU, KIND_RU, CAR_WORD, HELP, NONE, NO_TYRES, NO_FUEL, GAP, COUNTING, MAX_CHARS };
+module.exports = { make, warnText, refuelText, refuelsOf, plural, num, thousands, hmm, WHEEL_RU, KIND_RU, CAR_WORD, HELP, NONE, NO_TYRES, NO_FUEL, GAP, COUNTING, MAX_CHARS };

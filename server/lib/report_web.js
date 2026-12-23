@@ -7,14 +7,16 @@
  *     report is missing or out of date, and computes at most cfg.reportBatch (3) of them, one at a time, streaming
  *     segment by segment (report_calc.js). Reports whose calculation found other runs (below RUNS_CALC) go first,
  *     oldest first (sweep); then the trips that ended within a day (their message is waiting), then the older ones,
- *     each oldest first; a report of calculation 2 or 3 (its runs are the same) waits with these by its trip's end. A trip
+ *     each oldest first; a report of calculation 2 to 4 (its runs are the same) waits with these by its trip's end. A trip
  *     that got more segments later is computed again, quietly.
  *   - the car's history (car_health.js, reports/<car>/health.json): each trip adds its row; what the tyres and the fuel
- *     say of a trip goes into its report (warnings, refuel). A trip that comes in between (or is computed again) may
+ *     say of a trip goes into its report (warnings, refuels). A trip that comes in between (or is computed again) may
  *     change what a later one says: that report's file is corrected quietly. What the tyres said of a trip that had no
  *     message (it came late, was short, the bridge was off) goes into the next message while it is still so (car_health.js due).
  *   - per report: reports/<car>/... (report_store.js); the Telegram message into tg/queue/ once per trip (when the
  *     bridge is on and a chat is bound, the trip is long enough and not older than a day); tg/in/answers.json.
+ *   - a refuel's own message (fuelNotes): the kilometres and the litres of the tank that ended, once per refuel, also when its
+ *     trip came days late or was too short for a message of its own.
  *   - the pages: /car («Состояние»), /records («Рекорды»), /tg («Telegram»), the «Отчёт» box on the trip page; the actions /tg/code,
  *     /tg/unbind, /tg/test (same-origin checked by receiver.js).
  *
@@ -37,6 +39,10 @@ const LOG_FIELDS = ['complete', 'runs', 'warn_n', 'queued', 'silent', 'left', 'r
 const REFUSED = Log.allow(LOG_FIELDS);
 
 const DAY = 86400000, HOUR = 3600000;
+const FUEL_DAYS = 14;                // a refuel is told of up to this old (the car sends its trips up to days late) ...
+const FUEL_NEAR_KM = 10;             // ... and a trip counted again may see it this far off ...
+const FUEL_NEAR_MS = 12 * HOUR;      // ... or, with an odometer unknown, this much
+const FUEL_NOTES = 12;               // notes of refuels a trip at most (it has 9 refuels at most): then it is told no more, whatever its data say
 const CODE_MS = 10 * 60000;
 const MIN_KM = 0.5, MIN_DRIVE_MS = 60000;
 const RETRY_MS = HOUR;               // a report that failed is tried again after this (or when its trip changes)
@@ -56,8 +62,8 @@ function readiness(v, now, waitH) {
  * The report's basis: what it was computed from (a late segment changes it; a variant of a seq does not) and how
  * (CALC: a report of an older calculation is made again once, quietly).
  */
-const CALC = 4;                      // 4: receiver 0.35.0, the car's history (health.json); 3: 0.34.0, the drive modes' time (modes); 2: 0.31.1, the car's own runs (meta.runs); none: 0.31.0
-const RUNS_CALC = 2;                 // the last calculation that changed the runs, and so the records (3 added only modes, 4 only the history)
+const CALC = 5;                      // 5: 0.36.0, the fuel level only while driving; 4: receiver 0.35.0, the car's history (health.json); 3: 0.34.0, the drive modes' time (modes); 2: 0.31.1, the car's own runs (meta.runs); none: 0.31.0
+const RUNS_CALC = 2;                 // the last calculation that changed the runs, and so the records (3 added only modes, 4 and 5 only the history)
 const HEALTH_CALC = Health.CALC;     // a report below it has no row in health.json yet
 function basisOf(v) {
     const missN = v.missing.reduce((a, m) => a + (m[1] - m[0] + 1), 0);
@@ -67,7 +73,19 @@ const sameSegs = (a, b) => !!a && !!b && a.segs === b.segs && a.last_seq === b.l
 const sameBasis = (a, b) => sameSegs(a, b) && a.calc === b.calc;
 
 /** What the car's history says of a trip, as index.json keeps it (undefined: nothing). */
-const factsKey = (f) => (f ? JSON.stringify([f.warnings, f.refuel]) : undefined);
+const factsKey = (f) => (f ? JSON.stringify([f.warnings, f.refuels]) : undefined);
+const refuelsIn = (e) => (e.health ? JSON.parse(e.health)[1] : null);
+/**
+ * A told refuel (tg_fuel) and one of the history are the same one: each was somewhere between the last level before it and
+ * where it was seen (an odometer may go back: the lower of the two). Neither place nor time known: taken for the same.
+ */
+const sameFuel = (n, r, t) => {
+    if (!isNum(n.odo) || !isNum(r.odo)) return isNum(n.t) && isNum(t) ? Math.abs(n.t - t) <= FUEL_NEAR_MS : !isNum(t);
+    const lo = (x) => (isNum(x.lo) ? Math.min(x.lo, x.odo) : x.odo) - FUEL_NEAR_KM;
+    return lo(r) <= n.odo && lo(n) <= r.odo;
+};
+/** Receiver 0.35.0 named the trip's refuel in the trip's own message: that report had it when the message was made (0.34 knew none). */
+const saidBefore = (e) => !!(e && e.queued && e.basis && e.basis.calc === 4 && e.queued.at >= e.at && refuelsIn(e));
 const healthWarns = (f) => (f ? f.warnings : []).map((w) => Object.assign({}, w, { text: X.warnText(w) }));
 const notTyres = (list) => (list || []).filter((w) => w && Health.CODES.indexOf(w.code) < 0);
 
@@ -140,10 +158,15 @@ async function make(ctx) {
 
     /* ---------------- Telegram: the queue and the answers ---------------- */
 
+    /** What became of the messages, by the bridge: [{ id, ok, code? }]. */
+    async function sentList() {
+        const s = await rs.readTgSent();
+        return (s && Array.isArray(s.sent) ? s.sent : []).filter(Boolean);
+    }
+
     /** The id is in the bridge's sent.json: it was handed over before (a crash may have kept index.json from knowing). */
     async function wasSent(id) {
-        const s = await rs.readTgSent();
-        return !!(s && Array.isArray(s.sent) && s.sent.some((x) => x && x.id === id));
+        return (await sentList()).some((x) => x.id === id);
     }
 
     /**
@@ -170,9 +193,88 @@ async function make(ctx) {
         if (!isNum(end) || now - end > DAY) return skip('old');
         const silent = now - end > HOUR;
         const said = tyres ? Object.assign({}, r, { warnings: notTyres(r.warnings).concat(healthWarns({ warnings: tyres })) }) : r;
-        const removed = await rs.enqueue({ id, kind: 'trip', text: text.message(said, { multi: manyCars() }), silent, created: now });
+        const removed = await rs.enqueue({ id, kind: 'trip', text: text.message(said, { multi: manyCars(), fuel: false }), silent, created: now });
         log.info('report_queue', { car: r.car, trip: r.trip, result: 'queued', silent, removed_n: removed });
         return { queued: { at: now, id }, skip: null };
+    }
+
+    /**
+     * The refuels no message has told of yet: tg/queue/fuel-<car>-<trip>-<n>.json (n: 1, seldom 2), once each. Not with
+     * the trip's report: what the history says of a trip may come later, and a trip has no message when it is short or older
+     * than a day. index.json tg_fuel keeps a note of each: { at, odo, lo, t, id }, or without an id why there is no message:
+     * 'before' (the trip's own message said it, saidBefore), 'old', 'same': a trip that came late took it over from the one it was
+     * told under (of: that message). gone: the note counts no more: a 'same' one stands for it, or its message lay in the queue for a day and the
+     * bridge let it expire (then the refuel is told again under the next n; not one that Telegram refused: it would again). Waits,
+     * at most waitH hours after they came, for the trips before it that are still coming in (they are part of the tank), and
+     * while the bridge is off or no chat is bound. Never rejects.
+     */
+    async function fuelNotes(list) {
+        if (!dirs.tg) return;
+        for (const car of new Set(list.map((v) => v.car))) {
+            if (closed) return;
+            try { await fuelNotesOf(car, list.filter((v) => v.car === car)); } catch (e) {
+                log.warn('report_queue', { car, kind: 'fuel', result: 'error', reason: e.code || 'error' });
+            }
+        }
+    }
+
+    async function fuelNotesOf(car, list) {
+        const now = cfg.now(), ix = await rs.index(car), views = new Map(list.map((v) => [v.trip, v]));
+        const expired = new Set((await sentList()).filter((x) => x.ok === false && x.code === 'expired').map((x) => x.id));
+        const open = [], moved = [];             // the refuels without a note; the notes whose trip has that refuel no more
+        Object.keys(ix.trips).forEach((trip) => {
+            const e = ix.trips[trip];
+            if (!(e.basis && e.basis.calc >= HEALTH_CALC) || e.health_wait || !(e.health || e.tg_fuel || e.tg_before)) return;
+            (e.tg_fuel || []).forEach((n) => { if (expired.has(n.id || n.of)) n.gone = true; });
+            const v = views.get(trip), left = (e.tg_fuel || []).filter((n) => !n.gone);
+            const time = (r) => (isNum(r.at) ? r.at : isNum(e.end) ? e.end : v ? v.received_last : null);
+            const take = (i) => { if (i >= 0) left.splice(i, 1); return i >= 0; };
+            // its own note first: another refuel of the trip may be near enough to take it
+            const rest = (refuelsIn(e) || []).filter((r) => !take(left.findIndex((n) => isNum(n.odo) && n.odo === r.odo)));
+            rest.forEach((r) => { const t = time(r); if (!take(left.findIndex((n) => sameFuel(n, r, t)))) open.push({ trip, e, r, t, v }); });
+            left.forEach((n) => moved.push(n));
+        });
+        moved.sort((a, b) => (a.odo || 0) - (b.odo || 0));                       // as the refuels, so that each finds its own
+        const f = (y) => failed.get(car + '/' + y.trip);
+        const note = async (x, id, why) => {
+            const n = { at: now, odo: x.r.odo, lo: x.r.lo, t: x.t };
+            if (why) { n.why = why; if (id) n.of = id; } else n.id = id;
+            x.e.tg_fuel = (x.e.tg_fuel || []).concat([n]);
+            await rs.saveIndex(car);
+            log.info('report_queue', why ? { car, trip: x.trip, kind: 'fuel', result: 'skip', why } : { car, trip: x.trip, kind: 'fuel', result: 'queued' });
+        };
+        for (const x of open.sort((a, b) => a.e.sort - b.e.sort)) {              // a trip's own stay in their order
+            if ((x.e.tg_fuel || []).length >= FUEL_NOTES) continue;
+            const was = moved.findIndex((n) => sameFuel(n, x.r, x.t));
+            if (was >= 0) {
+                const m = moved.splice(was, 1)[0];
+                m.gone = true;
+                await note(x, m.id || m.of, 'same');
+            } else if (x.e.tg_before) await note(x, null, 'before');
+            else if (!isNum(x.t) || now - x.t > FUEL_DAYS * DAY) await note(x, null, 'old');
+            else {
+                // a trip before it still to be counted (one that failed twice is not waited for)
+                if (list.some((y) => y.sortKey < x.e.sort && !sameBasis((ix.trips[y.trip] || {}).basis, basisOf(y)) && !(f(y) && f(y).n > 1))) continue;
+                // kilometres missing before the pump: that trip may be on its way
+                if (x.r.more && x.v && now - x.v.received_last < waitH * HOUR) continue;
+                const st = await rs.readTgStatus();
+                if (!st || st.on !== true) continue;
+                const chat = await rs.readTgChat();
+                if (!chat || chat.chat_id === null || chat.chat_id === undefined) continue;
+                const id = 'fuel-' + car + '-' + x.trip + '-' + ((x.e.tg_fuel || []).length + 1);
+                if (!(await rs.inQueue(id)) && !(await wasSent(id))) {
+                    const rep = await rs.readReport(car, x.trip);
+                    await rs.enqueue({ id, kind: 'fuel', text: text.fuelMessage(car, x.r, rep ? rep.tz_min : null, { multi: manyCars() }), silent: false, created: now });
+                }
+                await note(x, id);
+            }
+        }
+        // what the old trips' messages said is noted: a refuel that comes later is a new one
+        const old = Object.keys(ix.trips).map((id) => ix.trips[id]).filter((e) => e.tg_before && e.basis && e.basis.calc >= HEALTH_CALC && !e.health_wait);
+        if (old.length) {
+            old.forEach((e) => { delete e.tg_before; });
+            await rs.saveIndex(car);
+        }
     }
 
     /** tg/in/answers.json: /status, /last, /help. */
@@ -236,7 +338,8 @@ async function make(ctx) {
                 if (r && r.v === 1) {
                     const slow = (r.warnings || []).some((w) => w && w.code === 'tyre_slow') ? Health.walk(Health.upTo(rows, x.trip)) : null;
                     r.warnings = notTyres(r.warnings).filter((w) => w.code !== 'tyre_slow' || !Health.quiet(slow, w.wheel, w.habit)).concat(healthWarns(x.facts));
-                    r.refuel = x.facts ? x.facts.refuel : null;
+                    r.refuels = x.facts ? x.facts.refuels : [];
+                    delete r.refuel;
                     await rs.writeReport(car, x.trip, r);
                     e.warn_n = r.warnings.length;
                 }
@@ -248,8 +351,7 @@ async function make(ctx) {
 
     /** What each trip's message said of the tyres (index.json tg_tyres), for car_health.js walk: not one that never arrived. */
     async function saidInMessages(ix) {
-        const s = await rs.readTgSent();
-        const lost = new Set((s && Array.isArray(s.sent) ? s.sent : []).filter((x) => x && x.ok === false).map((x) => x.id));
+        const lost = new Set((await sentList()).filter((x) => x.ok === false).map((x) => x.id));
         return (trip) => { const e = ix.trips[trip]; return e && e.tg_tyres && !(e.queued && lost.has(e.queued.id)) ? e.tg_tyres : undefined; };
     }
 
@@ -300,7 +402,9 @@ async function make(ctx) {
         const said = Health.walk(rows).facts, known = historyFrom(ix, car, trip);
         const facts = sort > known ? undefined : said.get(trip);
         const waits = (h) => { const e = ix.trips[h.trip]; return !!(e && e.health_wait); };       // computed before the rows it needed
-        const others = rows.filter((h) => h.trip !== trip && h.sort <= known && (h.sort >= sort || waits(h))).map((h) => ({ trip: h.trip, facts: said.get(h.trip) }));
+        // (the last one before with a refuel too: a gauge still climbing in this trip adds to its litres)
+        const last = rows.slice(0, rows.findIndex((h) => h.trip === trip)).reverse().find((h) => (said.get(h.trip) || { refuels: [] }).refuels.length);
+        const others = rows.filter((h) => h.trip !== trip && h.sort <= known && (h.sort >= sort || h === last || waits(h))).map((h) => ({ trip: h.trip, facts: said.get(h.trip) }));
         const at = await standing(car, ix, rows, trip, sort);
         // the partner rule: only for a wheel that this history leaves to it
         const byHabit = (w) => C.habitOf(hist, sort, w) !== null;
@@ -343,7 +447,7 @@ async function make(ctx) {
             modes: res.modes,
             health: res.health,
             warnings,
-            refuel: facts ? facts.refuel : null,
+            refuels: facts ? facts.refuels : [],
             lost: v.lost, missing: v.missing,
             queued: prev && prev.queued ? prev.queued : null,
             tg_skip: prev && prev.queued ? null : (prev ? prev.tg_skip || null : null)
@@ -371,7 +475,9 @@ async function make(ctx) {
             dist_km: distKm, drive_ms: v.moving_ms, duration_ms: v.duration_ms, max_kmh: report.max_kmh,
             g_lat: gLat.length ? Math.max.apply(null, gLat) : null, g_brake: isNum(mn.g_long) ? mn.g_long : null,
             runs: indexRuns(res.runs), runs_n: res.runs_n, warn_n: warnings.length, health: factsKey(facts),
-            health_wait: sort > known ? true : undefined, tg_tyres: tgTyres
+            health_wait: sort > known ? true : undefined, tg_tyres: tgTyres,
+            tg_fuel: prev ? prev.tg_fuel : undefined,
+            tg_before: prev && (prev.tg_before || saidBefore(prev)) ? true : undefined       // until fuelNotes has noted it
         };
         await rs.saveIndex(car);
         await rs.saveTyres(car, hist);
@@ -420,7 +526,7 @@ async function make(ctx) {
      * records are judged against the earlier trips' runs in index.json, and such a calculation ranks them otherwise
      * (0.31.0 kept no source, so the car's own 4.80 stood there as the rows' 4.23 and a newer 5.10 of the car's beat
      * it: review S-1 of 17.12.2026). Then the trips that ended within a day (their message is waiting), then the rest,
-     * each oldest first. A report of calculation 2 or 3 has the same runs as 4 (only the modes and the car's history are
+     * each oldest first. A report of calculation 2 to 4 has the same runs as 5 (only the modes and the car's history are
      * new), so it waits with the rest: a trip that ends after the update is not held back by every older report (its
      * message neither); what the history says of it comes once theirs are done (historyFrom, correctOthers).
      */
@@ -468,6 +574,7 @@ async function make(ctx) {
                 log.error('report', { car: v.car, trip: v.trip, result: 'error', msg: String(e && (e.code || e.message) || e) });
             }
         }
+        await fuelNotes(store.list());
         if (!answersDone && d.tg) { try { await writeAnswers(); } catch (e) { /* the next pass */ } }
         const left = all.length - todo.length;
         if (left) log.info('report_sweep', { n: done, left });
