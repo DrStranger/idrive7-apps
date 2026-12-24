@@ -379,6 +379,7 @@ data/reports/                          the receiver's alone (no other container 
   <car>/wheels.json                    { v, marks: [{ at, set }], todo? }: the owner's «Сменил колёса» (above)
   <car>/records.json, tyres.json, state.json
   <car>/prices.json                    { v, prices: [record] } what the owner paid (above); prices.json.bad: the last broken one
+  bmw_said.json                        { v, lock, open: { key, at } | null, lost_n, lost_at, sent }: what Telegram was told last of BMW's data (CARDATA.md «The warnings»)
   prices_seen.json                     { v, n } the last answer of out/prices.json that was done
   tmp/                                 tmp of EVERY file the receiver writes here, in data/papers and in data/tg
 data/papers/                           the receiver's alone: index.json, files/ (PAPERS.md «Files»); uploads.json: the papers of the phone app that were handed to the bridge
@@ -388,7 +389,7 @@ data/tg/                               mounted read-write into the tg container
   in/papers.json                       R  { v, seen, gone } which papers the receiver has, which the owner deleted
   in/up/<id>-<i>.<jpg|pdf>, <id>.json  R  a paper sent from the phone app: its pages, then the manifest { v, id, at, note, pages } (APP.md, PAPERS.md «From the app»);
                                           the bridge reads it and deletes nothing there, the receiver removes it once the bridge's job has the pages
-  queue/<id>.json                      R creates, T deletes   { id, kind: 'trip' | 'fuel' | 'sum' | 'test' | ..., text, silent, created }
+  queue/<id>.json                      R creates, T deletes   { id, kind: 'trip' | 'fuel' | 'sum' | 'test' | 'bmw' | ..., text, silent, created }
   out/status.json                      T  { v, on, why (null | 'connecting' | 'no_token' | 'bad_token'), bot, at, last_ok, last_err, chat (bool), sent_n, failed_n, burned_n, papers }
   out/chat.json                        T  { chat_id | null, bound_at, bind_n }
   out/sent.json                        T  { v, sent: [{ id, at, ok, code?, mid? }] } the last 200; mid: Telegram's number of the message
@@ -543,8 +544,13 @@ most the last week's and the last month's, once their trips are counted again.
 Since 0.34.0 the receiver also queues a note of each new login to the site and of a login storm (receiver.js
 `noteMaker`, README «Пароль»), under the same conditions (the bridge on, a chat bound): «Вход на сайт: iPhone · Safari,
 19.12 в 03:15. …», the device label and the time, never an address. Their ids are `auth-login-<ms>-<hex>` and
-`auth-storm-<ms>-<hex>` (since 0.34.1; the queue takes `trip-`, `fuel-`, `price-`, `paper-`, `sum-`, `test-` and `auth-`), so «Telegram» lists them as
+`auth-storm-<ms>-<hex>` (since 0.34.1; the queue takes `trip-`, `fuel-`, `price-`, `paper-`, `sum-`, `test-`, `auth-` and, since 0.41.0, `bmw-`), so «Telegram» lists them as
 «вход на сайт» and «попытки входа» (a paper's answer, `paper-<n>`: «документ»).
+
+**A warning that is not about a trip** (0.41.0, `lib/report_bmw.js`, CARDATA.md «The warnings»): each sweep looks at what BMW's helper left in `data/cardata/out`. A car that BMW says is not locked,
+or has a door, a window, the boot or the bonnet open, for ten minutes by BMW's own times, and was seen so by a request made after them, gets `bmw-lock-o<odometer>` or `bmw-open-o<odometer>` («машина не
+закрыта», «открыто»): once a parking, because the id is the parking's. A login that BMW refused gets `bmw-lost-<n>` («доступ к BMW»). They wait for the bridge and a chat like the others, but not
+longer than twelve hours: old news is not told.
 
 **Once per trip**: the file name is the trip's; before queueing, the receiver looks for that file in the queue and for
 its id in the bridge's `sent.json` (the bridge writes `sent.json` before it deletes a file), so a crash between the
@@ -588,7 +594,7 @@ No trip yet: «Пока нет поездок».
 | 403 (blocked by the user) | as 400, and `status.last_err = 'blocked'` |
 | 401 | `on: false, why: 'bad_token'`; every request stops for an hour, then `getMe` again |
 | 409 on `getUpdates` | `deleteWebhook` once, then 60 s pauses |
-| a message over 24 h old in the queue | refused `expired`, not sent (a refuel's is queued again, see above) |
+| a message over 24 h old in the queue; one of BMW's two warnings (`bmw-lock-…`, `bmw-open-…`) over 1 h old | refused `expired`, not sent (a refuel's is queued again, see above) |
 
 The token lives in the bridge's memory only: it is in the request path (`/bot<token>/<method>`) and nowhere else; a
 network error gives its code, never its message; there is no URL, text or chat id in any log line.
@@ -599,7 +605,7 @@ One JSON line per event (`lib/log.js`), the modules' own field names added with 
 `Log.NEVER`). Receiver: `report` (car, trip, result, complete, ms, segs, rows, runs, runs_car, warn_n),
 `report_runs` (a warning: car, trip, seq of the first segment whose meta.runs was refused, n of them, why
 `meta_runs`), `report_health` (a warning: car, why, n of the rows made again), `report_queue` (car, trip, kind: `fuel`, `sum-week`, `sum-month`, none for a trip's; result, why, silent, removed_n), `report_price` (car, trip, n, result `saved`, `not_a_price`, `no_refuel` or `error`; never the money), `report_sweep`, `report_dir` (with «на сервере: sudo chown -R 1000:1000 data»),
-`report_papers` (PAPERS.md «Logs»), `tg_action` (kind, n), `wheels` (car, kind `now`, `before` or `undo`, result, n of the marks). Bridge: `tg_start`, `tg_on`, `tg_api` (method, status, code, ms), `tg_bind` (result, n),
+`report_papers` (PAPERS.md «Logs»), `bmw_action`, `bmw_warn`, `bmw_file` (CARDATA.md «Logs»), `tg_action` (kind, n), `wheels` (car, kind `now`, `before` or `undo`, result, n of the marks). Bridge: `tg_start`, `tg_on`, `tg_api` (method, status, code, ms), `tg_bind` (result, n),
 `tg_unbind`, `tg_cmd` (kind; `price`, `paper`: one came, not which; `other`: a video or a voice), `tg_paper` (PAPERS.md «Logs»), `tg_send` (kind, result, status), `tg_dir`, `tg_file`.
 
 ## Tests

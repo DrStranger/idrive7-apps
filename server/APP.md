@@ -1,6 +1,6 @@
 # The phone app's API
 
-Receiver 0.40.0, `server/lib/app_web.js`. A phone's key reads, and since 0.40.0 it adds papers («Sending a paper»): with them a fuel price and
+Receiver 0.41.0, `server/lib/app_web.js`. A phone's key reads, and since 0.40.0 it adds papers («Sending a paper»): with them a fuel price and
 service history, and Claude money within the bounds below. It changes and deletes nothing, opens nothing of the site, reaches no car and chooses no
 file name.
 
@@ -50,11 +50,17 @@ the very answers of the site; new fields may come, none goes away within v1.
   fuel: { level_l, range_km, at, l100, tank_km }, odo: { km, at } | null,
   tyres: { enough, seen, verdict, wheels: { fl: { bar, raw, level }, fr, rl, rr } },
   oil: { ago, next, left, leftDays } | null,
-  last: { car, trip, start, duration_ms, km } | null }
+  last: { car, trip, start, duration_ms, km } | null,
+  bmw: { at, head, tone, sub, old, nums_at, fuel_l, fuel_pct, range_km, odo_km, tyres, volt, service, faults } | null }
 ```
 
-Times are ms, UTC. `bar` is at 20 °C, `raw` the car's own last reading. All of it is as of the end of the last trip that reached the server (`fuel.at`), not of now. No places in it: a widget
-may show it on a locked phone.
+Times are ms, UTC. `bar` is at 20 °C, `raw` the car's own last reading. All of it is as of the end of the last trip that reached the server (`fuel.at`), not of now,
+except `bmw`, BMW's own last word with BMW's time (`at`). No places in it: a widget may show it on a locked phone.
+
+`bmw` (since 0.41.0; `BmwCar` of `types.ts`, CARDATA.md) is absent (a receiver before 0.41), null (BMW not connected, or nothing heard yet), or an object: `at`, `nums_at` ms or null; `head`
+(«Машина закрыта»), `tone` (`ok`, `warn`, `dim`) strings; `sub` a string or null; `old` null or `{ tone, title, text }`, `title` a string or null; `fuel_l`, `fuel_pct`, `range_km`, `odo_km`, `volt`,
+`faults` numbers or null; `tyres` `fl`, `fr`, `rl`, `rr`, each `{ bar, target }`, numbers or null, as the car shows them (not at 20 °C); `service` null or `{ text, late }`, a string and a boolean. New
+members may come. How the connection is, BMW's code and the buttons are not in it. The app 0.2.0 shows nothing of it yet.
 
 ## Sending a paper
 

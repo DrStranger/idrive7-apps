@@ -15,6 +15,7 @@
  *   reports/<car>/state.json        the state at the end of the car's latest trip (by time)
  *   reports/<car>/prices.json       what the owner paid for the refuels (fuel_price.js: a record); a broken one is kept as prices.json.bad
  *   reports/prices_seen.json        { v, n }: the last answer of tg/out/prices.json that was done (report_price.js)
+ *   reports/bmw_said.json           what Telegram was told of the car by BMW's data (report_bmw.js): a file, a folder here would be taken for a car
  *   reports/tmp/                    tmp of everything the receiver writes here, in data/papers AND in data/tg (see below)
  *   papers/index.json               { v, seen, done, gone, papers }: the owner's receipts and work orders (report_papers.js); a broken one is
  *                                   kept as index.json.bad. Not under reports/ or cars/: no listing takes this folder for a car
@@ -50,7 +51,7 @@ const Health = require('./car_health');
 const Price = require('./fuel_price');
 
 const QUEUE_MAX = 50;
-const QUEUE_RE = /^(trip|fuel|price|paper|sum|test|auth)-[A-Za-z0-9-]{1,110}\.json$/;
+const QUEUE_RE = /^(trip|fuel|price|paper|sum|test|auth|bmw)-[A-Za-z0-9-]{1,110}\.json$/;
 const OWN_MAX = 32 * 1024 * 1024;        // our own files (reports/): generous, they are ours
 const CANNOT = /^(E[A-Z0-9]+|error)$/;   // readJsonEx's why: the file may be there, it just could not be read
 const PAPERS_MAX = 4 * 1024 * 1024;     // the bridge's papers.json

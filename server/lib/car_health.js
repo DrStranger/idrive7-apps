@@ -66,6 +66,25 @@
  *                                  litres are of no use; more: the last kilometres before the pump unrecorded, so more
  *                                  litres than these; cost: { sum, km, cur, text } | null: its litres at the price of the refuel that
  *                                  ended it; km: a kilometre's, null under 50 km; text: «≈14 400 дин · ≈60 дин/км»
+ *   bmw: null | {                  (0.41.0) the car between the trips, by BMW CarData (report_bmw.js view, bmw_state.js; not from the trips and
+ *                                  with BMW's own times). null: the page is of another car than the one that drove last. Every key always there
+ *     state,                       'none' (the helper never answered) | 'off' | 'ready' | 'wait' | 'on' | 'lost'
+ *     first: bool,                 the block stands first on the page; false: one quiet line at the bottom (BMW was never set up)
+ *     busy: bool,                  a button is being done or BMW's code waits: read the answer again in 2 s
+ *     note: { tone: 'info' | 'warn' | 'ok', title: '...' | null, text: '...' } | null,     how the connection is, in words
+ *     code: { code, link: 'https://…bmwgroup.com/…' | null, left_min } | null,             BMW's code while the owner is to confirm it
+ *     can: { connect, disconnect, refresh: bool },     which of POST /bmw/connect, /bmw/disconnect, /bmw/refresh would be taken now
+ *     car: null | {                nothing known yet; else the newest value of each thing, whichever way it came
+ *       at,                        ms: BMW's time of the lock, the doors, the windows and the lids (the newest of them); null: none of them
+ *       head, sub: '...' | null,   «Машина закрыта», «Открыто: окно водителя, багажник»
+ *       tone: 'ok' | 'warn' | 'dim',      closed · not locked or something open · not to be trusted now (the helper is silent, BMW is not
+ *                                  connected, the data are older than a trip)
+ *       old: null | the same as note,     the data are older than the last trip, or the car has not reported for two days or more
+ *       nums_at,                   ms: BMW's time of the newest of the figures below
+ *       fuel_l, fuel_pct, range_km, odo_km, volt, faults,     numbers or null; faults: the entries in the control units' memory
+ *       tyres: { fl, fr, rl, rr: { bar, target } },     as the car shows them, not brought to 20 °C; target: the car's own
+ *       service: { text, late: bool } | null },         the next service as BMW counts it: «через 9 000 км или в июне 2027»
+ *     foot: ['...', ...] }         the lines under the block: the stream, the polling, what Telegram will be told
  *
  * and in /ui/api/trip: report.warnings has the new texts among the others, and
  *   report.refuels: [{ text: '...', litres, more, tank: { km, litres, l100, from, first, gap, more } | null }]   (in their order,

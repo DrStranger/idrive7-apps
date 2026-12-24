@@ -27,13 +27,17 @@
  *     the refuels, so a receipt sent from the pump has its price in the refuel's own message.
  *   - the papers he sends from the phone app (report_uploads.js; the requests are app_web.js's, through data.up): their pages and
  *     manifests in tg/in/up for the bridge, removed in the same queue once it has them.
+ *   - the car between the trips, by BMW CarData (report_bmw.js; server/CARDATA.md): the block «По данным BMW» on «Состояние» from the files of
+ *     the cardata helper, its three buttons, and at the end of every sweep the two warnings («Машина не закрыта», «Открыто: …») and the note
+ *     of a lost access, in the same queue (serial).
  *   - the pages: /car («Состояние»), /papers («Документы»), /records («Рекорды»), /tg («Telegram»), the «Отчёт» box on the trip page, a
- *     paper's photo /ui/papers/<file>; the actions /tg/code, /tg/unbind, /tg/test, /car/wheels, /car/wheels-undo, /papers/delete
- *     (same-origin checked by receiver.js).
+ *     paper's photo /ui/papers/<file>; the actions /tg/code, /tg/unbind, /tg/test, /car/wheels, /car/wheels-undo, /papers/delete,
+ *     /bmw/connect, /bmw/disconnect, /bmw/refresh (same-origin checked by receiver.js).
  *
  * The receiver stays offline: the Telegram bridge (server/tg/main.js) is another process; the two talk only through
  * files in data/tg. This module never reads RECV_TG_TOKEN. The binding code lives only in this process's memory (its
- * sha256 goes to tg/in/control.json).
+ * sha256 goes to tg/in/control.json). BMW is asked by another process too (server/cardata/main.js), through files in data/cardata;
+ * BMW's tokens are in a folder the receiver does not have.
  */
 const crypto = require('crypto');
 const { pipeline } = require('stream/promises');
@@ -50,6 +54,7 @@ const Sum = require('./car_sum');
 const Pay = require('./report_price');
 const Papers = require('./report_papers');
 const Ups = require('./report_uploads');
+const Bmw = require('./report_bmw');
 const { RepStore } = require('./report_store');
 
 const LOG_FIELDS = ['complete', 'runs', 'warn_n', 'queued', 'silent', 'left', 'removed_n', 'dir', 'runs_car'];
@@ -218,6 +223,8 @@ async function make(ctx) {
         handed: (jobs) => ups.handed(jobs), old: () => ups.old()
     });
     ups = Ups.make({ cfg, log, rs, store, text, ready: () => dirs.rep && dirs.tg, serial, jobs: () => papers.jobs(), settled: (j) => papers.settled(j) });
+    // the car between the trips, by BMW CarData: the helper's files as «Состояние» shows them, its buttons, the two warnings
+    const bmw = Bmw.make({ cfg, log, env, rs, store, text, newestCar, sent: sentList, dirs: () => dirs, ensureDirs });
 
     /**
      * Queues the trip's message when every condition holds (REPORTS.md "The queue"). -> { queued: { at, id } | null,
@@ -753,6 +760,7 @@ async function make(ctx) {
         if (!closed) await serial(() => pay.step());
         if (!closed) await serial(() => pay.refresh()).catch((e) => log.warn('report_price', { result: 'error', reason: e.code || 'error' }));
         await serial(() => summaries(store.list()));
+        if (!closed) await serial(() => bmw.step()).catch((e) => log.warn('bmw_warn', { result: 'error', reason: e.code || 'error' }));
         if (!answersDone && d.tg) { try { await writeAnswers(); } catch (e) { /* the next pass */ } }
         const left = all.length - todo.length;
         if (left) log.info('report_sweep', { n: done, left });
@@ -904,9 +912,9 @@ async function make(ctx) {
         return ctx.ui.notFound(res);
     }
 
-    const pages = P.make({ cfg, store, rs, text, ui: ctx.ui, waitH, readiness, basisOf, sameBasis, sameSegs, waiting, sortsOf, newestCar, papers, code, control, dirsOk: () => dirs });
+    const pages = P.make({ cfg, store, rs, text, ui: ctx.ui, waitH, readiness, basisOf, sameBasis, sameSegs, waiting, sortsOf, newestCar, papers, code, control, dirsOk: () => dirs, bmw });
 
-    if (typeof cfg.reportHook === 'function') cfg.reportHook({ sweep, priceLook, compute, rs, readiness, basisOf, code: () => mem, writeAnswers });
+    if (typeof cfg.reportHook === 'function') cfg.reportHook({ sweep, priceLook, compute, rs, readiness, basisOf, code: () => mem, writeAnswers, bmw });
 
     return {
         name: 'reports',
@@ -922,7 +930,9 @@ async function make(ctx) {
         actions: [
             { prefix: '/tg/', names: ['code', 'unbind', 'test'], run: (req, res, name) => action(req, res, name) },
             { prefix: '/car/', names: ['wheels', 'wheels-undo'], run: wheelsAction },
-            { prefix: '/papers/', names: ['delete'], run: papersAction }
+            { prefix: '/papers/', names: ['delete'], run: papersAction },
+            // (one press at a time, and never while a sweep decides a warning: the same queue)
+            { prefix: '/bmw/', back: '/car', names: ['connect', 'disconnect', 'refresh'], run: (req, res, name) => serial(() => bmw.action(req, res, name)) }
         ],
         nav: [{ href: '/car', label: 'Состояние' }, { href: '/papers', label: 'Документы' }, { href: '/records', label: 'Рекорды' }, { href: '/tg', label: 'Telegram' }],
         tripBox: (car, trip, view) => pages.tripBox(car, trip, view),

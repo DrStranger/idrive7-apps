@@ -19,6 +19,7 @@ npm run dev                # optional: Vite on :5173, /ui/api proxied to the see
 `dev/seed.cjs` writes only `server/data-dev/` (ignored by git); its trips are synthetic, around 10N 10E. For «Состояние»
 (`src/pages/car.tsx`) it also writes a made-up `reports/<car>/health.json` for three cars: `car-demo` (five weeks, the rear
 left losing air, refuels), `car-fresh` (one trip yet) and `car-partly` (a wheel without a sensor, an unknown odometer).
+`--bmw[=SCENE]` plays BMW's helper for the block «По данным BMW» (`src/pages/car-bmw.tsx`); the scenes are at the top of `dev/seed.cjs`.
 «Документы» (`src/pages/papers.tsx`) has no made-up papers there yet: it shows how to switch it on.
 Its trip pages fetch map tiles from OpenStreetMap through the receiver; `RECV_TILES=off node dev/seed.cjs` keeps it offline.
 Checks: `node tools/ui_check.js` (the server side: login, files, CSP, the JSON, no coordinates, the buttons).

@@ -10,7 +10,20 @@ import { Button } from '@/components/ui/button';
 import { readingText } from './papers';
 
 /** What each sent message was, by the kind the server gives (lib/report_pages.js sentKind). */
-const SENT_RU: Record<string, string> = { trip: 'поездка', fuel: 'заправка', price: 'цена', sum: 'итоги', paper: 'документ', test: 'проверка', login: 'вход на сайт', storm: 'попытки входа' };
+const SENT_RU: Record<string, string> = {
+  trip: 'поездка',
+  fuel: 'заправка',
+  price: 'цена',
+  sum: 'итоги',
+  paper: 'документ',
+  test: 'проверка',
+  login: 'вход на сайт',
+  storm: 'попытки входа',
+  // the warnings by BMW's data and the note of a lost access (receiver 0.41.0)
+  lock: 'машина не закрыта',
+  open: 'что-то открыто',
+  bmw: 'доступ к BMW',
+};
 
 export default function TelegramPage() {
   const [sp, setSp] = useSearchParams();

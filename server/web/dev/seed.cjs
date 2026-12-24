@@ -4,7 +4,7 @@
  * runs on the server. The trips are synthetic: a car "car-demo", positions around 10N 10E (open land, not a real route),
  * a city drive, a motorway run, a track day with launches, a short hop, one still on the way and one with a gap.
  *
- *   node server/web/dev/seed.cjs [--data DIR] [--port 8091] [--fresh] [--reader]
+ *   node server/web/dev/seed.cjs [--data DIR] [--port 8091] [--fresh] [--reader] [--bmw[=SCENE]]
  *
  * It fills DIR (default server/data-dev, ignored by git) once, then keeps serving it on 127.0.0.1:PORT with the owner's
  * login dev / dev-password-12 (the login page: RECV_UI_PASS migrated into DIR/auth/owner.json at the first start, the
@@ -14,6 +14,13 @@
  * --reader plays the Telegram bridge's status (DIR/tg/out/status.json, now and every 5 minutes): the receiver then takes papers from
  * the phone app (server/APP.md «Sending a paper»). Nothing reads them here, they stay «waiting». Without it they are refused
  * (reading_off), once a status left by an earlier run with --reader is 15 minutes old or DIR was emptied by --fresh.
+ *
+ * --bmw plays the BMW container (server/cardata) by its two files, DIR/cardata/out/status.json and state.json, with made-up values, now,
+ * at every change and every 5 minutes: «Состояние» then shows «По данным BMW». The page's buttons work against it: «Подключить BMW»
+ * gets a code that «is confirmed at BMW» by itself 20 s later, «Обновить» is a poll (three a day), «Отключить BMW» forgets the car.
+ * Nothing is asked of BMW. SCENE is where it starts (BMW_SCENES below): on (the default: shut and locked), open, old, empty, wait,
+ * nolink, ready, lost, off, stale, or a state with its reason as the container names them, e.g. on:limit, on:net, on:setup,
+ * ready:expired, off:bad_id. Without --bmw the page says «Модуль BMW ещё не отвечал», or, after an earlier run with it, «не отвечает с ...».
  *
  * For «Состояние» the six trips tell one story (the rear left loses air, a refuel before the motorway) after five weeks of
  * history whose trips are no longer there: reports/<car>/health.json written before the first start (seedHealth). Two
@@ -379,7 +386,119 @@ function seedHealth() {
     }));
 }
 
+/* ---------------- BMW: the cardata container, played ---------------- */
+
+// a state of the container and the reasons it may give with it (its status.json; null: none)
+const BMW_WHY = {
+    off: ['no_id', 'bad_id', 'keys_dir'], ready: [null, 'expired', 'denied', 'refused', 'net', 'often', 'changed'], wait: [null],
+    on: [null, 'setup', 'no_car', 'many', 'denied', 'full', 'limit', 'net', 'quota'], lost: [null]
+};
+// with these the container knows nothing of the car yet
+const BMW_BARE = ['setup', 'no_car', 'many', 'denied', 'full'];
+const BMW_PARTS = ['door_fd', 'door_fp', 'door_rd', 'door_rp', 'win_fd', 'win_fp', 'win_rd', 'win_rp', 'boot', 'hood'];
+// the scenes with a name of their own: open (not locked, a window and the boot open, the hood unknown), old (BMW's word three hours old:
+// older than the demo's trip on the way, and the block says so), empty (connected, nothing told yet), stale (the container stopped 20
+// minutes ago), nolink (a code without BMW's link)
+const BMW_SCENES = { on: 'on', open: 'on', old: 'on', empty: 'on', stale: 'on', wait: 'wait', nolink: 'wait', ready: 'ready', lost: 'lost', off: 'off:no_id' };
+
+/** --bmw=SCENE -> { scene, state, why }; throws with the list when it is none. */
+function bmwScene(scene) {
+    const [state, why = null] = (BMW_SCENES[scene] || scene).split(':');
+    if (!BMW_WHY[state] || BMW_WHY[state].indexOf(why) < 0) {
+        throw new Error('--bmw=' + scene + ': no such scene. There are: ' + Object.keys(BMW_SCENES).join(', ') + ', and a state with its reason: ' +
+            Object.keys(BMW_WHY).map((k) => BMW_WHY[k].filter(Boolean).map((w) => k + ':' + w).join(', ')).filter(Boolean).join(', '));
+    }
+    return { scene, state, why };
+}
+
+/**
+ * The made-up car as BMW would know it: the lock, the ten doors, windows and lids, the figures, each with BMW's own time t. It
+ * fits the demo car's last trip (the rear left low). over: other values for some fields.
+ */
+function bmwCar(t, over) {
+    const due = new Date(t + 240 * DAY);
+    const v = Object.assign({
+        lock: 'locked', moving: false, ignition: false, engine: false, fuel_l: 38, fuel_pct: 73, range_km: 340, odo_km: 24929,
+        tyre_fl: 2.5, tyre_fr: 2.5, tyre_rl: 2.2, tyre_rr: 2.5, tyre_fl_t: 2.5, tyre_fr_t: 2.5, tyre_rl_t: 2.6, tyre_rr_t: 2.6,
+        volt: 12.6, service_km: 7400, service_ym: due.getFullYear() * 100 + due.getMonth() + 1, dtc_n: 2
+    }, over || {});
+    const f = {};
+    BMW_PARTS.concat(Object.keys(v)).forEach((k) => { f[k] = { v: k in v ? v[k] : 'closed', t }; });
+    return f;
+}
+
+/**
+ * --bmw: the BMW container played by its files, written as it writes them (a new file in cardata/tmp-c renamed into cardata/out).
+ * Every second it looks at the receiver's cardata/in/control.json: a counter that grew is that button's press. A code that a button
+ * asked for «is confirmed» 20 s later and the first values come 4 s after that; the code of the scene «wait» is never confirmed and
+ * runs out after 5 minutes, as BMW's does. -> the timer.
+ */
+function playBmw(plan) {
+    const MIN = 60000, t0 = Date.now(), scene = plan.scene, NAMES = ['connect_n', 'disconnect_n', 'refresh_n'];
+    const dir = path.join(DATA, 'cardata'), out = path.join(dir, 'out'), tmp = path.join(dir, 'tmp-c'), ctl = path.join(dir, 'in', 'control.json');
+    const counters = () => {
+        let c = null;
+        try { c = JSON.parse(fs.readFileSync(ctl, 'utf8')); } catch (e) { return null; }
+        return c && c.v === 1 && NAMES.every((k) => Number.isSafeInteger(c[k]) && c[k] >= 0) ? { connect_n: c.connect_n, disconnect_n: c.disconnect_n, refresh_n: c.refresh_n } : null;
+    };
+    // BMW's time of every value: the car was shut two minutes before this start, so not before the demo's trip on the way ended
+    // (three hours ago in «old», 16 days ago in «lost»)
+    const shut = scene === 'lost' ? t0 - 16 * DAY : scene === 'old' ? t0 - 3 * 3600000 : t0 - 2 * MIN;
+    const code = (link) => ({ user: 'DEMO-7Q4K', link: link ? 'https://customer.bmwgroup.com/oneid/link?user_code=DEMO-7Q4K' : null, exp: Date.now() + 5 * MIN });
+    const knows = plan.state === 'lost' || (plan.state === 'on' && scene !== 'empty' && BMW_BARE.indexOf(plan.why) < 0);
+    // what the played container remembers; the presses made before this start are history, as for the real one
+    const m = {
+        state: plan.state, why: plan.why, code: plan.state === 'wait' ? code(scene !== 'nolink') : null, lost_n: plan.state === 'lost' ? 1 : 0,
+        applied: counters() || { connect_n: 0, disconnect_n: 0, refresh_n: 0 },
+        f: knows ? bmwCar(shut, scene === 'open' ? { lock: 'unlocked', win_fd: 'open', boot: 'open', hood: null } : {}) : {},
+        ok: knows && plan.state === 'on' ? t0 - (plan.why === 'net' ? 50 : 6) * MIN : null, used: plan.state === 'on' ? 12 : 0, hand: 3,
+        confirm: null, first: null, wrote: 0
+    };
+    const write = () => {
+        const now = Date.now(), on = m.state === 'on', every = on && scene === 'on' ? 10800 : 2160;
+        const status = {
+            v: 1, at: scene === 'stale' ? now - 20 * MIN : now, state: m.state, why: m.why, code: m.state === 'wait' ? m.code : null, lost_n: m.lost_n, applied: m.applied,
+            api: {
+                ok: m.ok, try: on && m.why === 'net' ? now - 2 * MIN : m.ok, next: on ? Math.max(now + MIN, (m.ok || now) + every * 1000) : null, every_s: every,
+                rest: on && m.why === 'limit' ? now + 5 * 3600000 : null, used: m.used, hand: m.hand
+            },
+            // the stream: delivering in the scene «on», between two tries in the others while a car is known, else off
+            stream: !on || BMW_BARE.indexOf(m.why) >= 0 ? { state: 'off', proved: false, since: null, msg: null, next: null } :
+                scene === 'on' ? { state: 'up', proved: true, since: t0 - 2 * 3600000, msg: shut, next: null } :
+                    { state: 'wait', proved: false, since: t0 - 4 * MIN, msg: null, next: now + 3 * MIN }
+        };
+        try {
+            [out, tmp].forEach((d) => fs.mkdirSync(d, { recursive: true, mode: 0o700 }));
+            [['status.json', status], ['state.json', { v: 1, at: now, polled: m.ok, f: m.f }]].forEach(([name, o]) => {
+                fs.writeFileSync(path.join(tmp, name), JSON.stringify(o), { mode: 0o600 });
+                fs.renameSync(path.join(tmp, name), path.join(out, name));
+            });
+            m.wrote = now;
+        } catch (e) { process.stderr.write('seed: --bmw: ' + (e.code || e.message) + '\n'); }
+    };
+    const step = () => {
+        const now = Date.now(), c = counters(), was = JSON.stringify([m.state, m.why, m.applied, m.ok]);
+        // in the container's own order: «Отключить BMW» (in «wait» it is «Отменить» and only drops the code), «Подключить BMW», «Обновить»
+        if (c && c.disconnect_n > m.applied.disconnect_n && m.state !== 'off') {
+            Object.assign(m, { state: 'ready', why: null, code: null, confirm: null, first: null }, m.state === 'wait' ? {} : { f: {}, ok: null });
+        }
+        if (c && c.connect_n > m.applied.connect_n && (m.state === 'ready' || m.state === 'lost')) Object.assign(m, { state: 'wait', why: null, code: code(true), confirm: now + 20000 });
+        if (c && c.refresh_n > m.applied.refresh_n && m.state === 'on' && m.hand > 0) Object.assign(m, { ok: now, used: m.used + 1, hand: m.hand - 1 }, m.why === 'net' ? { why: null } : {});
+        if (c) m.applied = c;
+        // the code is confirmed, or it runs out; the first poll after a confirmation brings the car
+        if (m.state === 'wait' && m.confirm !== null && now >= m.confirm) Object.assign(m, { state: 'on', why: 'setup', code: null, confirm: null, first: now + 4000, f: {}, ok: null, used: 3 });
+        else if (m.state === 'wait' && now >= m.code.exp) Object.assign(m, { state: 'ready', why: 'expired', code: null });
+        if (m.state === 'on' && m.why === 'setup' && m.first !== null && now >= m.first) Object.assign(m, { why: null, first: null, ok: now, used: m.used + 1, f: bmwCar(now - MIN) });
+        // at every change and every 5 minutes; a stopped container («stale») writes nothing more
+        if (scene !== 'stale' && (was !== JSON.stringify([m.state, m.why, m.applied, m.ok]) || now - m.wrote >= 5 * MIN)) write();
+    };
+    write();
+    return setInterval(step, 1000);
+}
+
 async function main() {
+    const bmwArg = args.find((a) => a === '--bmw' || a.indexOf('--bmw=') === 0);
+    const bmwPlan = bmwArg ? bmwScene(bmwArg.slice(6) || 'on') : null;         // a wrong scene stops the start here
     if (args.includes('--fresh')) fs.rmSync(DATA, { recursive: true, force: true });
     const seeded = fs.existsSync(path.join(DATA, '.seeded'));
     fs.mkdirSync(DATA, { recursive: true });
@@ -410,6 +529,8 @@ async function main() {
         reader = setInterval(play, 5 * 60000);
         process.stdout.write('playing the bridge: papers from the phone app are taken (and stay waiting)\n');
     }
+    const bmw = bmwPlan ? playBmw(bmwPlan) : null;
+    if (bmw) process.stdout.write('playing the BMW container (' + bmwPlan.scene + '): «По данным BMW» on /car, its buttons work\n');
     if (!seeded) {
         let n = 0;
         for (let i = 0; i < DRIVES.length; i++) {
@@ -434,7 +555,7 @@ async function main() {
     const pair = JSON.stringify({ car: 'car-guest', key_sha256: crypto.createHash('sha256').update(os.hostname() + Date.now()).digest('hex'), app: '0.34.0' });
     await req(srv.port, { method: 'POST', path: '/api/v1/pair', body: pair, headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(pair) } });
     process.stdout.write('serving http://127.0.0.1:' + srv.port + '/  login ' + USER + ' / ' + PASS + '\n');
-    const stop = () => { clearInterval(reader); return srv.close().then(() => process.exit(0)); };
+    const stop = () => { clearInterval(reader); clearInterval(bmw); return srv.close().then(() => process.exit(0)); };
     process.on('SIGTERM', stop);
     process.on('SIGINT', stop);
 }

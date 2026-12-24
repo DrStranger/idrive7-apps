@@ -36,12 +36,23 @@
  *      does not exist is 404; a provider's error is 502 and not cached; an expired tile asked with If-None-Match (304);
  *      the cache never past its cap; a 429 stops the asking (the cache still answers); RECV_TILES=off; bad settings
  *      refused; never a tile's z, x or y in the log.
+ *  13. «По данным BMW» on «Состояние» (0.41.0, lib/report_bmw.js; the BMW container itself is not run here). Before it ever
+ *      answered: `bmw` of /ui/api/car with every key (state none, not first, no car, no button, the note in words), before the
+ *      first report and after a sweep; the old page: the block's name and its one line at the very bottom, no form, no script.
+ *      Its buttons /bmw/connect, /bmw/disconnect, /bmw/refresh as every button: 303 to /car?m=bmw_down and no
+ *      cardata/in/control.json, from another site 403 with «Назад» to /car, a session without the token 403, no session 401
+ *      with the way back to /car; another name under /bmw/ 405, a GET 404; each code a button may answer gives its words.
+ *      Then the container is played by its status file («ready», then «wait» with a code): the block first in both looks with
+ *      «Подключить BMW», the press as the container reads it (control.json), the page told to read itself again, the code.
+ *      The new page's block is not run: its source has the old page's labels and buttons word for word, posts the three
+ *      forms only, and «Состояние» places it and reads itself again as the answer says.
  */
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const http = require('http');
+const util = require('util');
 
 const ROOT = path.resolve(__dirname, '..');
 const RC = require(path.join(ROOT, 'tools', 'receiver_check.js'));
@@ -151,6 +162,55 @@ async function pairCar(srv, car, key) {
     const r = await RC.formPost(srv, '/cars/approve', { id: p ? p.id : '' });
     if (r.headers.location !== '/cars?m=approved') throw new Error('pairing: ' + r.status + ' ' + r.headers.location);
 }
+
+/* ---------------- 13. «По данным BMW»: what the page is promised (server/CARDATA.md «Pages and API») ---------------- */
+
+const same = (a, b) => util.isDeepStrictEqual(a, b);
+const NO_BUTTON = { connect: false, disconnect: false, refresh: false };
+// `bmw` while the BMW container has never written its status
+const BMW_NONE = {
+    state: 'none', first: false, busy: false,
+    note: { tone: 'info', title: 'Модуль BMW ещё не отвечал', text: 'На сервере: docker compose ps cardata; docker compose logs cardata. Если папок нет: mkdir -p data/cams/in data/tg data/cardata/in bmw-keys && sudo chown -R 1000:1000 data bmw-keys' },
+    code: null, can: NO_BUTTON, car: null, foot: []
+};
+// ... when it says «ready»: nobody has connected BMW yet
+const BMW_READY = {
+    state: 'ready', first: true, busy: false,
+    note: { tone: 'info', title: 'BMW ещё не подключён', text: 'Нажмите «Подключить BMW»: сервер получит у BMW код, а вы подтвердите его на сайте BMW под своей учётной записью. Пароль от BMW серверу не нужен.' },
+    code: null, can: { connect: true, disconnect: false, refresh: false }, car: null, foot: []
+};
+// ... and when it shows BMW's code (made up here) with BMW's link
+const BMW_CODE = { user: 'CNRY-0001', link: 'https://customer.bmwgroup.com/oneid/link?user_code=CNRY-0001' };
+const BMW_WAIT = {
+    state: 'wait', first: true, busy: true,
+    note: { tone: 'info', title: 'Подтвердите доступ на сайте BMW', text: '1. Нажмите «Открыть сайт BMW». 2. Войдите под своей учётной записью BMW. 3. Сверьте код и подтвердите. Эта страница обновится сама.' },
+    code: { code: BMW_CODE.user, link: BMW_CODE.link, left_min: 5 }, can: { connect: false, disconnect: true, refresh: false }, car: null, foot: []
+};
+// what /car says after a button of the block (?m=)
+const BMW_MSG = {
+    bmw_connect: 'Запросил код у BMW: он появится здесь через несколько секунд.',
+    bmw_cancel: 'Подключение отменено.',
+    bmw_disconnect: 'Отключаю BMW: сервер забудет вход через несколько секунд.',
+    bmw_refresh: 'Спрашиваю BMW. Новые данные появятся через несколько секунд.',
+    bmw_fresh: 'Данные уже свежие: BMW спрашивали меньше двух минут назад.',
+    bmw_often: 'Кнопка «Обновить» на сегодня израсходована: BMW даёт 50 запросов в сутки. Сервер продолжит опрашивать сам.',
+    bmw_limit: 'Запросы к BMW на сегодня кончились. Сервер спросит сам, когда BMW снова ответит.',
+    bmw_busy: 'Прошлая кнопка ещё выполняется. Подождите несколько секунд.',
+    bmw_no: 'Сейчас так нельзя: обновите страницу.',
+    bmw_noid: 'Сначала впишите RECV_BMW_CLIENT_ID в файл .env на сервере (README, раздел «Данные BMW»).',
+    bmw_down: 'Модуль BMW не отвечает, сейчас это не сделать. На сервере: docker compose ps cardata',
+    bmw_nodir: 'Нет доступа к папке data/cardata на сервере. На сервере: mkdir -p data/cardata/in && sudo chown -R 1000:1000 data'
+};
+/** The container's status.json as it writes one while nobody is connected (server/CARDATA.md «The files»); over: what differs. */
+const bmwStatus = (over) => Object.assign({
+    v: 1, at: Date.now(), state: 'ready', why: null, code: null, lost_n: 0, applied: { connect_n: 0, disconnect_n: 0, refresh_n: 0 },
+    api: { ok: null, try: null, next: null, every_s: 2160, rest: null, used: 0, hand: 3 }, stream: { state: 'off', proved: false, since: null, msg: null, next: null }
+}, over || {});
+// the words of the block that are not in the answer: both looks write them (the old page: lib/bmw_text.js LABEL)
+const BMW_LABELS = ['По данным BMW', 'Данные на ', 'В баке', 'Запас хода', 'Пробег', 'Бортовая сеть', 'Шины, бар', 'норма ', 'Как показывает машина; норма задана в ней самой', 'Следующее ТО по BMW', 'Сохранённых ошибок',
+    'Записи в памяти блоков машины, не обязательно неисправности', 'Числа: на ', 'Код · ещё {code.left_min} мин', 'Обновить', 'Подключить BMW', 'Отключить BMW', 'Отменить', 'Открыть сайт BMW',
+    'Отключить BMW? Сервер забудет вход. Чтобы вернуть, придётся подтверждать на сайте BMW заново.', 'Да, отключить'];
+const BMW_FORM = (name, label) => new RegExp('<form method="post" action="/bmw/' + name + '"><input type="hidden" name="_csrf" value="[A-Za-z0-9_-]{43}"><button>' + label + '</button></form>');
 
 const get = (srv, p, headers) => RC.request(srv, { path: p, headers: Object.assign({ authorization: AUTH }, headers || {}) });
 const noAuth = (srv, p, method) => RC.request(srv, { method: method || 'GET', path: p });
@@ -454,16 +514,25 @@ async function main() {
             typeof c.fuel.seen === 'boolean' && (c.fuel.current === null || typeof c.fuel.current.gap === 'boolean') && 'current' in c.fuel && Array.isArray(c.fuel.tanks);
         r = await get(srv, '/ui/api/car');
         ok(r.status === 200 && carShape(r.json) && r.json.car === null && !r.json.cars.length && !r.json.tyres.series.length && r.json.tyres.need === 3 && r.json.fuel.current === null, '3 /ui/api/car before the first report: every field there, nothing known', r.text.slice(0, 300));
+        const b0 = r.json && r.json.bmw;
+        ok(r.json && 'bmw' in r.json && b0 && b0.state === 'none' && b0.first === false && b0.car === null && Array.isArray(b0.foot) && same(b0.can, NO_BUTTON) && carShape(r.json),
+            '13 /ui/api/car before the first report: bmw is there with state none, not first, no car, a list for the foot, no button; the rest of the shape as before', JSON.stringify(b0));
+        ok(same(b0, BMW_NONE), '13 ... every key of it, and the note «Модуль BMW ещё не отвечал» with what to do on the server', JSON.stringify(b0));
         await HOOK.sweep();
         r = await get(srv, '/ui/api/car?car=' + CAR);
         const c1 = r.json;
         ok(r.status === 200 && carShape(c1) && c1.car === CAR && c1.cars.join() === CAR && c1.tyres.enough === false && /no-store/.test(String(r.headers['cache-control'])) && !COORD.test(r.text), '3 ... after a sweep: the car, the same shape, no coordinate', r.text.slice(0, 400));
+        ok(c1 && same(c1.bmw, BMW_NONE) && carShape(c1), '13 ... after a sweep, on the page of the car that drove last: the same bmw', JSON.stringify(c1 && c1.bmw));
         for (const q of ['?car=%3Cscript%3E', '?car=..%2f..%2fkeys', '?car=car-none', '?car=__proto__']) {
             r = await get(srv, '/ui/api/car' + q);
             ok(r.status === 200 && r.json && r.json.car === CAR && r.text.indexOf('script') < 0, '3 ... a car that is not there: the one there is, the name not echoed: ' + q, r.text.slice(0, 120));
         }
         r = await get(srv, '/car?old=1');
         ok(isOld(r) && /<h1>Состояние<\/h1>/.test(r.text) && /<h2>Шины<\/h2>/.test(r.text) && /<h2>Топливо<\/h2>/.test(r.text) && r.text.indexOf('<script') < 0 && /<a href="\/car">Состояние<\/a>/.test(r.text), '6 /car?old=1: the plain page of the same facts, with its entry in the header', r.status + ' ' + r.text.slice(r.text.indexOf('<main>'), r.text.indexOf('<main>') + 300));
+        const iFuel = r.text.indexOf('<h2>Топливо</h2>'), iBmw = r.text.indexOf('По данным BMW'), iNote = r.text.indexOf('Модуль BMW ещё не отвечал');
+        ok(isOld(r) && iFuel > 0 && iBmw > iFuel && iNote > iBmw && r.text.indexOf('На сервере: docker compose ps cardata; docker compose logs cardata', iNote) > iNote && r.text.indexOf('<script') < 0,
+            '13 /car?old=1 while the BMW container never answered: «По данным BMW» is on it, under the tyres and the fuel, with «Модуль BMW ещё не отвечал» and what to do; still no script', r.text.slice(iFuel > 0 ? iFuel : 0).slice(-500));
+        ok(r.text.indexOf('action="/bmw/') < 0 && r.text.indexOf('http-equiv="refresh"') < 0, '13 ... no button of the block there, and the page does not reload itself', (/<form[^>]*bmw[^>]*>|<meta http-equiv[^>]*>/.exec(r.text) || [''])[0]);
         r = await get(srv, '/ui/api/trip?car=' + CAR + '&trip=' + T1);
         ok(r.json && r.json.report && r.json.report.state === 'ok' && Array.isArray(r.json.report.runs) && typeof r.json.report.tg === 'string' && /^Сообщение в Telegram/.test(r.json.report.tg) &&
             Array.isArray(r.json.report.warnings) && Array.isArray(r.json.report.refuels) && !r.json.report.refuels.length,
@@ -526,6 +595,84 @@ async function main() {
         }
         r = await RC.formPost(srv, '/tg/code');
         ok(r.status === 303 && /^\/tg\?m=/.test(r.headers.location), '5 «Получить код» as the page sends it', r.status + ' ' + r.headers.location);
+
+        /* 13. the buttons of «По данным BMW»; no BMW container runs here */
+        const bmwCtl = path.join(dir, 'cardata', 'in', 'control.json');
+        const sameSite = { 'content-type': 'application/x-www-form-urlencoded', origin: 'http://127.0.0.1:' + srv.port, 'sec-fetch-site': 'same-origin' };
+        for (const name of ['connect', 'disconnect', 'refresh']) {
+            r = await RC.formPost(srv, '/bmw/' + name);
+            ok(r.status === 303 && r.headers.location === '/car?m=bmw_down' && !fs.existsSync(bmwCtl), '13 POST /bmw/' + name + ' as the page sends it, the container silent: 303 /car?m=bmw_down, no control.json', r.status + ' ' + r.headers.location);
+            r = await RC.formPost(srv, '/bmw/' + name, {}, { origin: 'https://evil.example', 'sec-fetch-site': 'cross-site' });
+            ok(r.status === 403 && /<a href="\/car">Назад<\/a>/.test(r.text) && !fs.existsSync(bmwCtl), '13 ... from another site: 403 with «Назад» to /car', r.status + ' ' + r.text.slice(r.text.indexOf('<main>'), r.text.indexOf('<main>') + 200));
+            r = await RC.request(srv, { method: 'POST', path: '/bmw/' + name, body: '', headers: Object.assign({ authorization: AUTH, 'x-csrf-token': null }, sameSite) });
+            ok(r.status === 403 && /страница устарела/.test(r.text) && /<a href="\/car">Назад<\/a>/.test(r.text) && !fs.existsSync(bmwCtl), '13 ... with the session but without its token: 403, nothing done', r.status + ' ' + r.text.slice(r.text.indexOf('<main>'), r.text.indexOf('<main>') + 200));
+            r = await RC.request(srv, { method: 'POST', path: '/bmw/' + name, body: '', headers: sameSite });
+            ok(r.status === 401 && /<a href="\/login\?next=%2Fcar">Войти<\/a>/.test(r.text) && !fs.existsSync(bmwCtl), '13 ... without a session: 401, the way back to /car after the login', r.status + ' ' + r.text.slice(r.text.indexOf('<main>'), r.text.indexOf('<main>') + 200));
+        }
+        for (const p of ['/bmw/x', '/bmw/', '/bmw/connect/x', '/bmw/Connect']) {
+            r = await RC.formPost(srv, p);
+            ok(r.status === 405 && !fs.existsSync(bmwCtl), '13 no button: POST ' + p + ' -> 405', r.status + ' ' + (r.headers.location || ''));
+        }
+        for (const p of ['/bmw/connect', '/bmw/refresh', '/bmw']) {
+            r = await get(srv, p);
+            ok(r.status === 404, '13 no page: GET ' + p + ' -> 404', r.status);
+        }
+        for (const m of Object.keys(BMW_MSG)) {
+            r = await get(srv, '/ui/api/car?m=' + m);
+            ok(r.json && r.json.message === BMW_MSG[m], '13 /ui/api/car?m=' + m + ': its words', r.json && r.json.message);
+        }
+        r = await get(srv, '/ui/api/car?m=bmw_');
+        const rUp = await get(srv, '/ui/api/car?m=BMW_REFRESH');
+        ok(r.json && r.json.message === null && rUp.json && rUp.json.message === null, '13 ... a code that is none (bmw_, BMW_REFRESH): null', r.text.slice(0, 80));
+        r = await get(srv, '/car?old=1&m=bmw_down');
+        ok(isOld(r) && r.text.indexOf('<p class="box">' + BMW_MSG.bmw_down + '</p>') > 0, '13 ... and the old page says them in its box', r.text.slice(r.text.indexOf('<main>'), r.text.indexOf('<main>') + 200));
+
+        /* 13. the container played by its status file: nobody connected yet */
+        fs.mkdirSync(path.join(dir, 'cardata', 'out'), { recursive: true });
+        const bmwSays = (over) => fs.writeFileSync(path.join(dir, 'cardata', 'out', 'status.json'), JSON.stringify(bmwStatus(over)));
+        bmwSays();
+        r = await get(srv, '/ui/api/car');
+        ok(r.json && same(r.json.bmw, BMW_READY) && carShape(r.json), '13 the container says «ready»: the block is first, «BMW ещё не подключён», only «Подключить BMW» would work', JSON.stringify(r.json && r.json.bmw));
+        r = await get(srv, '/car?old=1');
+        const iTitle = r.text.indexOf('<h2>По данным BMW</h2>'), iTyres = r.text.indexOf('<h2>Шины</h2>');
+        ok(isOld(r) && iTitle > 0 && iTitle < iTyres && r.text.indexOf('BMW ещё не подключён') > iTitle && BMW_FORM('connect', 'Подключить BMW').test(r.text) && r.text.indexOf('<script') < 0 && r.text.indexOf('http-equiv="refresh"') < 0,
+            '13 ... the old page: <h2>По данным BMW</h2> above the tyres, the note, the form of «Подключить BMW» with the session\'s token, no script, no reload', r.text.slice(r.text.indexOf('<main>'), r.text.indexOf('<main>') + 600));
+        ok(!/action="\/bmw\/(disconnect|refresh)"/.test(r.text), '13 ... and no button that would not work now', (/<form[^>]*bmw\/(disconnect|refresh)[^>]*>/.exec(r.text) || [''])[0]);
+        const tPress = Date.now();
+        r = await RC.formPost(srv, '/bmw/connect');
+        let ctl = null;
+        try { ctl = JSON.parse(fs.readFileSync(bmwCtl, 'utf8')); } catch (e) { ctl = null; }
+        ok(r.status === 303 && r.headers.location === '/car?m=bmw_connect' && ctl && Number.isSafeInteger(ctl.at) && ctl.at >= tPress && ctl.at <= Date.now() && same(Object.assign({}, ctl, { at: 0 }), { v: 1, at: 0, connect_n: 1, disconnect_n: 0, refresh_n: 0 }),
+            '13 «Подключить BMW» as the page sends it: 303 /car?m=bmw_connect, control.json { v: 1, at: now, connect_n: 1, disconnect_n: 0, refresh_n: 0 }', r.status + ' ' + r.headers.location + ' ' + JSON.stringify(ctl));
+        r = await get(srv, '/ui/api/car?m=bmw_connect');
+        const bp = r.json && r.json.bmw;
+        ok(r.json && r.json.message === BMW_MSG.bmw_connect && bp && bp.busy === true && bp.first === true && same(bp.note, { tone: 'info', title: null, text: 'Запрашиваю код у BMW…' }) && same(bp.can, NO_BUTTON) && bp.code === null,
+            '13 ... where it redirects: the words, and until the container takes the press bmw is busy (the page reads itself again), «Запрашиваю код у BMW…», no button', JSON.stringify(bp));
+        r = await get(srv, '/car?old=1&m=bmw_connect');
+        ok(isOld(r) && /<meta http-equiv="refresh" content="5">/.test(r.text) && r.text.indexOf('Запрашиваю код у BMW…') > 0 && r.text.indexOf('action="/bmw/') < 0 && r.text.indexOf('<script') < 0,
+            '13 ... the old page reloads itself every 5 s meanwhile (a tag, no script) and has no button', (/<meta http-equiv[^>]*>/.exec(r.text) || ['no tag'])[0]);
+        r = await RC.formPost(srv, '/bmw/connect');
+        ok(r.status === 303 && r.headers.location === '/car?m=bmw_busy' && same(JSON.parse(fs.readFileSync(bmwCtl, 'utf8')), ctl), '13 ... a second press meanwhile: 303 /car?m=bmw_busy, control.json as it was', r.status + ' ' + r.headers.location);
+        // the container took the press and shows BMW's code
+        bmwSays({ state: 'wait', code: { user: BMW_CODE.user, link: BMW_CODE.link, exp: Date.now() + 5 * 60000 - 2000 }, applied: { connect_n: 1, disconnect_n: 0, refresh_n: 0 } });
+        r = await get(srv, '/ui/api/car');
+        ok(r.json && same(r.json.bmw, BMW_WAIT), '13 the container shows BMW\'s code: code, link and minutes left for the page, still busy, «Отменить» would work', JSON.stringify(r.json && r.json.bmw));
+        r = await get(srv, '/car?old=1');
+        // (the code as /tg shows one, in its own element: the link carries it too)
+        ok(isOld(r) && r.text.indexOf('<span class="code">' + BMW_CODE.user + '</span>') > 0 && r.text.indexOf('href="' + BMW_CODE.link + '"') > 0 && BMW_FORM('disconnect', 'Отменить').test(r.text) &&
+            /<meta http-equiv="refresh" content="5">/.test(r.text) && r.text.indexOf('<script') < 0,
+        '13 ... the old page: the code, BMW\'s link, «Отменить», the reload tag, no script', r.text.slice(r.text.indexOf('<h2>По данным BMW</h2>'), r.text.indexOf('<h2>По данным BMW</h2>') + 700));
+        // (the new page is not run here: what its source must have)
+        const srcBmw = fs.readFileSync(path.join(ROOT, 'server', 'web', 'src', 'pages', 'car-bmw.tsx'), 'utf8'), srcCar = fs.readFileSync(path.join(ROOT, 'server', 'web', 'src', 'pages', 'car.tsx'), 'utf8');
+        const lost = BMW_LABELS.filter((x) => srcBmw.indexOf(x) < 0);
+        ok(!lost.length, '13 the new page\'s block has the labels, the buttons and the question of the old one, word for word (' + BMW_LABELS.length + ')', lost.join(' | '));
+        const posts = srcBmw.match(/'\/bmw\/[^']*'/g) || [];
+        ok(posts.length >= 3 && posts.every((x) => /^'\/bmw\/(connect|disconnect|refresh)'$/.test(x)) && ['connect', 'disconnect', 'refresh'].every((n) => srcBmw.indexOf("act('/bmw/" + n + "', {})") > 0) &&
+            /<a href=\{link\} target="_blank" rel="noreferrer noopener">/.test(srcBmw) && (srcBmw.match(/<a\b/g) || []).length === 1 && !/dangerouslySetInnerHTML|innerHTML/.test(srcBmw),
+        '13 ... its buttons post the three forms and nothing else; BMW\'s link is its one link, in a new tab, without a referrer; no HTML put in as it came', posts.join(' '));
+        ok(/\{data\.bmw\?\.first && <BmwBlock b=\{data\.bmw\} busy=\{busy\} act=\{act\} \/>\}\s*\{data\.car && data\.counting > 0 \?/.test(srcCar) && /\{data\.service && <Service s=\{data\.service\} \/>\}\s*\{data\.bmw && !data\.bmw\.first && <BmwBlock /.test(srcCar) &&
+            /data\?\.bmw\?\.busy/.test(srcCar) && /onWay \? 2000 : data\?\.bmw\?\.state === 'on' \? 60000 : undefined/.test(srcCar) && /const DONE = \['undo', 'bmw_connect', 'bmw_disconnect', 'bmw_cancel', 'bmw_refresh', 'bmw_fresh'\];/.test(srcCar),
+        '13 «Состояние» puts the block first when bmw.first, else after «Обслуживание»; reads itself again every 2 s while bmw.busy, every 60 s while connected; the five codes of a press that went through are good news');
 
         /* 6. the old pages */
         r = await get(srv, '/?old=1');

@@ -254,6 +254,8 @@ export type CarHealth = {
   };
   /** what the owner's papers say was done (receiver 0.38.0); null: no such paper */
   service?: CarService | null;
+  /** what BMW says of the car between the trips (receiver 0.41.0); null: the page is of another car than the one that drove last */
+  bmw?: Bmw | null;
 };
 
 /**
@@ -265,6 +267,48 @@ export type CarService = {
   /** est: the mileage is by the trips, not from the paper */
   oil: { dateText: string | null; odo: string | null; ago: string; next: string | null; left: string | null; leftDays: number | null; est: boolean } | null;
   last: { label: string; dateText: string | null; odo: string | null; ago: string; next: string | null; left: string | null; leftDays: number | null }[];
+};
+
+/** A note of the BMW block, its words made by the server (server/lib/report_bmw.js): of the connection, or of how old BMW's word is. */
+export type BmwNote = { tone: 'info' | 'warn' | 'ok'; title: string | null; text: string };
+
+/**
+ * The car as BMW last heard of it. at: BMW's own time of the lock, the doors, the windows and the lids (ms); head and sub: that in words;
+ * tone dim: nothing to rely on now (the lock is not known, the server lost touch with BMW, or a trip ended after BMW's word); old: that
+ * said in words, or that the car has been silent for days. nums_at: BMW's time of the figures. The pressures are the car's own readings,
+ * target: the pressure the car itself wants for that wheel. faults: codes kept in the car's memory.
+ */
+export type BmwCar = {
+  at: number | null;
+  head: string;
+  tone: 'ok' | 'warn' | 'dim';
+  sub: string | null;
+  old: BmwNote | null;
+  nums_at: number | null;
+  fuel_l: number | null;
+  fuel_pct: number | null;
+  range_km: number | null;
+  odo_km: number | null;
+  tyres: Record<Wheel, { bar: number | null; target: number | null }>;
+  volt: number | null;
+  service: { text: string; late: boolean } | null;
+  faults: number | null;
+};
+
+/**
+ * «По данным BMW» of /ui/api/car. state none: the BMW container has not answered yet. first: the block stands above the tyres, else it
+ * is one quiet line at the bottom. busy: something is on its way, the page reads itself again in 2 s. code: what the owner confirms at
+ * BMW's site, left_min: for how long. can: the buttons that would work now. foot: the lines under the block, ready.
+ */
+export type Bmw = {
+  state: 'none' | 'off' | 'ready' | 'wait' | 'on' | 'lost';
+  first: boolean;
+  busy: boolean;
+  note: BmwNote | null;
+  code: { code: string; link: string | null; left_min: number } | null;
+  can: { connect: boolean; disconnect: boolean; refresh: boolean };
+  car: BmwCar | null;
+  foot: string[];
 };
 
 /** Reading the papers: why, in words, when it is off (on: false) or waits (on: true); month: «1,24 $ из 10 $»; seen: the bridge has told its state. */
@@ -320,7 +364,7 @@ export type Tg = {
   code?: { code: string; left_min: number; link: string | null } | null;
   burned?: boolean;
   blocked?: boolean;
-  sent?: { at: number | null; kind: 'test' | 'trip' | 'fuel' | 'price' | 'sum' | 'paper' | 'login' | 'storm'; ok: boolean; why: string | null }[];
+  sent?: { at: number | null; kind: 'test' | 'trip' | 'fuel' | 'price' | 'sum' | 'paper' | 'login' | 'storm' | 'lock' | 'open' | 'bmw'; ok: boolean; why: string | null }[];
   /** the state of /ui/api/papers (receiver 0.38.0) */
   papers?: PapersState | null;
 };

@@ -1,8 +1,9 @@
 # The receiver without Caddy, for a host that already runs a reverse proxy (nginx, Traefik, Caddy) with HTTPS, plus the
-# camera builder (cams) and the Telegram bridge (tg), the same as in compose.yaml. The receiver listens on 127.0.0.1:8080
-# only; point the proxy there (server/README.md, "Behind your own proxy").
+# camera builder (cams), the Telegram bridge (tg) and BMW CarData's helper (cardata), the same as in compose.yaml: four
+# containers from one image (compose.yaml has a fifth, Caddy). The receiver listens on 127.0.0.1:8080 only; point the
+# proxy there (server/README.md, "Behind your own proxy").
 #
-#   mkdir -p data/cams/in data/tg && sudo chown -R 1000:1000 data
+#   mkdir -p data/cams/in data/tg data/cardata/in bmw-keys && sudo chown -R 1000:1000 data bmw-keys
 #   docker compose -f compose.proxy.yaml up -d --build
 name: catrec
 
@@ -17,9 +18,11 @@ services:
       RECV_DATA: /data
       PORT: "8080"
       RECV_TRUST_PROXY: "1"
-      # the bot's token and the Claude key are the tg container's alone: emptied here, so the internet-facing process never holds them
+      # the bot's token and the Claude key are the tg container's alone, BMW's Client ID is cardata's: emptied here, so the
+      # internet-facing process never holds them
       RECV_TG_TOKEN: ""
       RECV_CLAUDE_KEY: ""
+      RECV_BMW_CLIENT_ID: ""
     volumes:
       - ./data:/data
     ports:
@@ -108,6 +111,49 @@ services:
     security_opt:
       - no-new-privileges:true
     mem_limit: 192m
+    # the image's HEALTHCHECK asks the receiver's :8080, which this one does not run
+    healthcheck:
+      disable: true
+    stop_grace_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # BMW CarData (server/CARDATA.md): the same image, outbound only to BMW (customer.bmwgroup.com, api-cardata.bmwgroup.com and the stream's host),
+  # sees ./data/cardata (its in/ read-only) and ./bmw-keys, where BMW's tokens are. The only one that gets RECV_BMW_CLIENT_ID;
+  # without it it sleeps and makes no request at all.
+  cardata:
+    build:
+      context: ..
+      dockerfile: server/Dockerfile
+    command: ["node", "--max-old-space-size=64", "server/cardata/main.js"]
+    restart: unless-stopped
+    depends_on:
+      - receiver
+    # only its own settings: never env_file .env here (no password, no Telegram token)
+    environment:
+      CARDATA_DATA: /data/cardata
+      CARDATA_KEYS: /keys
+      RECV_BMW_CLIENT_ID: ${RECV_BMW_CLIENT_ID:-}
+      RECV_BMW_STREAM_HOST: ${RECV_BMW_STREAM_HOST:-}
+      RECV_BMW_STREAM_PORT: ${RECV_BMW_STREAM_PORT:-}
+    volumes:
+      - ./data/cardata:/data/cardata
+      # in/ is the receiver's (the owner's buttons): this one only reads it
+      - ./data/cardata/in:/data/cardata/in:ro
+      # BMW's tokens: outside ./data, which the receiver mounts whole
+      - ./bmw-keys:/keys
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    # 128 MiB with a 64 MB heap: the largest thing parsed is one API answer of at most 1 MiB
+    mem_limit: 128m
     # the image's HEALTHCHECK asks the receiver's :8080, which this one does not run
     healthcheck:
       disable: true

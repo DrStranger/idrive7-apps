@@ -133,6 +133,10 @@ node tools/app_check.js          # the receiver's side of the phone app (server/
 node tools/papers_check.js       # the receiver's half of the receipts by a photo (server/PAPERS.md), made-up papers
 node tools/papers_e2e_check.js   # both halves together, with a fake Telegram and a fake Claude on 127.0.0.1, killed at chosen moments; papers from the phone app too
 node tools/papers_bridge_check.js # the bridge's half: a fake Telegram and a fake Claude API on 127.0.0.1, no key; the papers handed over by the receiver
+node tools/cardata_check.js      # BMW's helper (server/CARDATA.md) with a fake BMW on 127.0.0.1: the login, the day's requests, crashes at chosen moments
+node tools/cardata_mqtt_check.js # its MQTT client against a fake broker, byte by byte, and over TLS with a certificate made at run time
+node tools/cardata_web_check.js  # the receiver's half: hostile files of the helper, the block «По данным BMW», the buttons, when Telegram is told
+node tools/cardata_e2e_check.js  # all of it together: the button, the code, the stream, a car left unlocked, one message in a fake Telegram
 node tools/rec_e2e_check.js      # a 3-minute drive from the car's signals to the receiver's CSV and GPX, and the page
 node tools/es2017_check.js       # every file the car runs: compiles, ES2017 syntax only, no call newer than Node 8
 ```
@@ -141,7 +145,7 @@ The car-side checks (rec_check, upload_check, rec_e2e_check, test_pki; since 0.3
 kit/tools/test_settings) are themselves ES2017 and Node 8, meant to run under `node:8.16.2` too: without openssl
 there, make the certificates elsewhere with `node tools/lib/test_pki.js --out DIR` and set `TEST_PKI_DIR=DIR`;
 rec_e2e_check then runs the receiver in a child process of `RECV_NODE` (a Node 20+ binary). The receiver itself is
-`node server/receiver.js` with the settings of `server/.env.example`; `server/.env` and `server/data/` are gitignored.
+`node server/receiver.js` with the settings of `server/.env.example`; `server/.env`, `server/data/` and `server/bmw-keys/` are gitignored.
 
 ## «Карта»: Maps on cluster's map (0.32.0)
 

@@ -8,7 +8,8 @@
  * One line per failed check (every one with --verbose), exit 1 on any failure or after the 120 s watchdog.
  *   1. The code: only with the login, 10 minutes, one phone, a new one ends the old one; wrong codes, wrong bodies, the block.
  *   2. The key: nothing without it, a car's key opens nothing of the app and the phone's nothing of the car's or the site's.
- *   3. The data: each path is the site's own answer; the first screen's; a photo of a paper; no trips yet.
+ *   3. The data: each path is the site's own answer; the first screen's; a photo of a paper; no trips yet; BMW's data on the first screen (0.41.0):
+ *      the car alone, never BMW's code or anything of the connection (the helper is played by its two files).
  *   4. «Отключить», from the site and from the phone; a restart; phones.json broken, not readable, not writable.
  *   6. What the review of 0.39.0 found: a revoke that did not reach the disk, bodies dropped without keeping them, guesses at once.
  *   5. The log and phones.json: no key, no code, no name; the note in Telegram.
@@ -139,6 +140,7 @@ async function checkData() {
     await pair(await code(), a);
     const e = (await api('state', a.k)).json;
     is([e.v, e.car, e.cars, e.odo, e.last, e.oil, e.fuel], [1, null, [], null, null, null, { level_l: null, range_km: null, at: null, l100: null, tank_km: null }], '3 no trips yet: an empty first screen');
+    is(['bmw' in e, e.bmw, Object.keys(e).pop()], [true, null, 'bmw'], '3 ... and nothing of BMW: `bmw` null, the last key (0.41.0)');
     await drive('20261216-0900-app001', T0 - 3 * HOUR, [1000, 1040]);
     await drive('20261216-1000-app002', T0 - HOUR, [1040, 1080]);
     NOW += MIN;
@@ -165,6 +167,26 @@ async function checkData() {
     const pic = await RC.send(srv, { path: href, headers: { authorization: 'Bearer ' + a.k } });
     is([pic.status, pic.headers['content-type'], pic.buf.equals(jpg), (await RC.send(srv, { path: href })).status], [200, 'image/jpeg', true, 401], '3 ... the photo itself, with the key alone');
     is([(await api('paper?f=..%2Findex.json', a.k)).status, (await api('paper', a.k)).status, (await api('paper?f=' + n + '-9.jpg', a.k)).status], [404, 404, 404], '3 ... no other file');
+    // 0.41.0: the car between the trips, by BMW CarData; the helper is played by its two files (made-up values; the receiver's half is tools/cardata_web_check.js)
+    const t = NOW - 20 * MIN, fv = (v) => ({ v, t }), f = { lock: fv('locked'), fuel_l: fv(27), fuel_pct: fv(54), range_km: fv(380), odo_km: fv(61480), volt: fv(12.43), tyre_fl: fv(2.4), tyre_fl_t: fv(2.5), service_km: fv(9000), dtc_n: fv(4), lat: fv(44.123456) };
+    ['door_fd', 'door_fp', 'door_rd', 'door_rp', 'win_fd', 'win_fp', 'win_rd', 'win_rp', 'boot', 'hood'].forEach((k) => { f[k] = fv('closed'); });
+    const played = (state, code) => ({ v: 1, at: NOW, state, why: null, code, lost_n: 0, applied: { connect_n: 0, disconnect_n: 0, refresh_n: 0 }, api: { ok: NOW - MIN, try: NOW - MIN, next: NOW + 35 * MIN, every_s: 2160, rest: null, used: 9, hand: 3 },
+        stream: { state: 'off', proved: false, since: null, msg: null, next: null } });
+    fs.mkdirSync(file('cardata', 'out'), { recursive: true });
+    fs.writeFileSync(file('cardata', 'out', 'status.json'), JSON.stringify(played('on', null)));
+    fs.writeFileSync(file('cardata', 'out', 'state.json'), JSON.stringify({ v: 1, at: NOW, polled: NOW - MIN, f }));
+    const b = (await api('state', a.k)).json, appCar = await api('car', a.k), siteCar = await RC.get(srv, '/ui/api/car');
+    is(b.bmw, { at: t, head: 'Машина закрыта', tone: 'ok', sub: 'Двери, окна, багажник и капот закрыты', old: null, nums_at: t, fuel_l: 27, fuel_pct: 54, range_km: 380, odo_km: 61480,
+        tyres: { fl: { bar: 2.4, target: 2.5 }, fr: { bar: null, target: null }, rl: { bar: null, target: null }, rr: { bar: null, target: null } }, volt: 12.43, service: { text: 'через 9 000 км', late: false }, faults: 4 },
+    '3 BMW\'s data on the first screen (0.41.0): `bmw` is the car as BMW last told it, with BMW\'s own time');
+    ok(siteCar.json && siteCar.json.bmw && JSON.stringify(b.bmw) === JSON.stringify(siteCar.json.bmw.car) && appCar.status === 200 && appCar.text === siteCar.text && appCar.text.indexOf('"bmw":{"state":"on"') > 0,
+        '3 ... the very `car` object of the site\'s answer; /api/app/v1/car is still the site\'s text', [appCar.status, appCar.text.length, siteCar.text.length]);
+    is([b.fuel.level_l, b.fuel.range_km, b.odo.km, Object.keys(b.fuel), Object.keys(b.odo)], [35, 420, 1080, ['level_l', 'range_km', 'at', 'l100', 'tank_km'], ['km', 'at']], '3 ... the trip\'s own fuel and odometer stay the trip\'s, with their keys');
+    ok(!/"(lat|lon|ll|pts)"/.test(JSON.stringify(b)) && JSON.stringify(b).indexOf('44.12') < 0, '3 ... still nothing of where the car is');
+    fs.writeFileSync(file('cardata', 'out', 'status.json'), JSON.stringify(played('wait', { user: 'KQ7M-2XPD', link: 'https://customer.bmwgroup.com/oneid/link?user_code=KQ7M-2XPD', exp: NOW + 4 * MIN })));
+    const w = await api('state', a.k), wCar = await api('car', a.k), wSite = await RC.get(srv, '/ui/api/car');
+    ok(wSite.json.bmw.code && wSite.json.bmw.code.code === 'KQ7M-2XPD' && wCar.text === wSite.text && w.json.bmw && w.json.bmw.tone === 'dim' && !/KQ7M|bmwgroup|"(code|link|foot|can|note)"/.test(w.text),
+        '3 ... while BMW\'s code waits on the site: the first screen has the car alone, no code, no link, nothing of the connection', w.text.slice(-300));
 }
 
 async function checkRevoke() {

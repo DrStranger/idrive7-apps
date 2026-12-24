@@ -1,0 +1,241 @@
+# The car between trips, from BMW CarData
+
+The car sends its trips when it has internet, and says nothing while it stands. BMW knows how it was left: locked or not, what is open, the fuel, the tyres. Since
+receiver 0.41.0 a small helper asks BMW for that with the owner's own CarData client. «Состояние» has the block «По данным BMW», and Telegram gets a message when the car was
+left unlocked or with something open. Where the car is, is never asked. Without a Client ID all of this is off and nothing is asked of BMW.
+This file is for whoever changes that code; how the owner connects BMW is in README.md, «Данные BMW».
+
+| part | files | runs in |
+|---|---|---|
+| the helper | `cardata/main.js` (settings, the login, the state machine, the loops, the two files), `cardata/bmw.js` (the only HTTPS client), `cardata/keys.js` (BMW's keys to our fields), `cardata/plan.js` (the quota and the schedule, pure), `cardata/mqtt.js` (one MQTT session over a socket it is given) | `cardata` (outbound to BMW only; sees `data/cardata` and `bmw-keys`) |
+| the receiver's half | `lib/report_bmw.js` (reads the files, the block, the buttons, the warnings), `lib/bmw_state.js` (what of the files is believed; the decisions, pure), `lib/bmw_text.js` (every word the owner reads); made by `lib/report_web.js` | `receiver` (no request to BMW; never holds a token) |
+| the page | `web/src/pages/car-bmw.tsx`; the old look: `report_bmw.js html` | the browser |
+
+```
+customer.bmwgroup.com       <- https --+                 bmw-keys/keep.json            tokens, VIN, the ledger of requests: the helper's alone
+api-cardata.bmwgroup.com    <- https --+-- cardata ----- data/cardata/out/status.json  how the connection is            --+
+the stream, MQTT over TLS   <----------+           |     data/cardata/out/state.json   the car's values, BMW's times      |
+                                                   +---- data/cardata/in/control.json  three counters: his buttons  <--+  |
+                                                                                                                       |  v
+                            «Состояние», the app  <---------------------------------------------------------------  receiver
+                            Telegram  <-- tg <-- data/tg/queue/bmw-*.json  <------------------- a look every 60 s ------+
+```
+
+## Settings
+
+All in `.env`.
+
+| variable | default | read by | meaning |
+|---|---|---|---|
+| `RECV_BMW_CLIENT_ID` | (empty) | `cardata` only (compose empties it for the receiver, as it does the bot's token) | the Client ID of the owner's CarData client, 8 to 64 letters, digits and hyphens. Empty: off, not one request. Of another form: off too, the page says so, the value goes nowhere |
+| `RECV_BMW_STREAM_HOST` | `customer.streaming-cardata.bmwgroup.com` | `cardata` | the stream's host as BMW's portal shows it. It must end in `.bmwgroup.com`: the ID token goes there. Anything else: the default, and `cardata_setting` in the log |
+| `RECV_BMW_STREAM_PORT` | `9000` | `cardata` | its port, the same rule |
+| `RECV_BMW_WARN_LOCK`, `RECV_BMW_WARN_OPEN` | `on` | the receiver | `off`: no «Машина не закрыта», no «Открыто: …» |
+| `CARDATA_DATA`, `CARDATA_KEYS` | `/data/cardata`, `/keys` | `cardata` | set by compose |
+
+A setting never stops the helper: a container that exits is started again for ever.
+
+## What leaves the server
+
+To BMW, over https and TLS with the usual certificate check, and to nobody else: the Client ID, the tokens BMW gave, the VIN (BMW told it to us) in the address of a poll, the id and the
+name of our container of keys, and the 31 names below. Never a trip, a place, the site's address or anything the receiver knows.
+
+**Never asked: where the car is.** No key under `currentLocation` is in the list; one that comes all the same, by an answer or by the stream, is dropped unseen, because only our own 31 names are
+looked up. Nor are the texts of the services, the fault codes themselves or BMW's picture of the car kept.
+
+## Authorization
+
+OAuth's device flow with PKCE. «Подключить BMW» asks `customer.bmwgroup.com` for a code (`/gcdm/oauth/device/code`, scope `authenticate_user openid cardata:api:read cardata:streaming:read`); the page shows
+the code and BMW's link; the owner confirms it at BMW under his own login. Meanwhile the helper asks `/gcdm/oauth/token` at the pace BMW named, until he confirms, declines or the code runs out. We never see his password.
+
+- **The link** is shown only when it is https under `bmwgroup.com`, with no user, port or fragment, and holds neither the Client ID nor the device code. Else the page has the code alone and says where to look for the address.
+- **The bounds**: 6 codes an hour, 20 s apart; 48 refreshes in 24 hours. Both are counted on the disk before the request.
+- **The tokens**: access and ID token live an hour, the refresh token two weeks, and every refresh gives a new set. The new set is on the disk (fsync) before anything uses it. One refresh at a time, whoever asks: an API request that
+  finds less than a minute left, or the stream when the tokens are 45 minutes old. A start asks for none while the ones on the disk are good.
+- **The login is lost** (`lost`) when BMW refuses a refresh with one of OAuth's words (`invalid_grant`, `invalid_client`, `unauthorized_client`, `invalid_token`, `access_denied`), or with another word of OAuth's five times in a row
+  (10 min, 1, 2, 3 h between them). A 4xx without such a word (a proxy's page), or with `temporarily_unavailable`, `server_error`, `slow_down`, is tried again every 3 h and is a loss only when the tokens are two days old. Telegram says it once. Silence, a 5xx, a 429, a page instead of JSON are never a loss: again after 5 s, 30 s, 2, 5, 15 min, then every 30 min (after a 429 as BMW says, 60 s to 6 h).
+- **Another Client ID in `.env`**: the login belonged to the old one, it is forgotten at the start (`ready`, `changed`).
+- **«Отключить BMW»**: the stream is closed, our container of keys deleted at BMW (once, best effort), then the tokens, the VIN and the container's id go from the disk in one write. The ledger stays: BMW's day does not begin
+  anew because we forgot. No request is known that takes the grant itself back; the owner deletes the client in BMW's portal.
+
+| state | what it does | `why` |
+|---|---|---|
+| `off` | the pulse alone | `no_id`, `bad_id`, `keys_dir` |
+| `ready` | waits for «Подключить BMW» | null, `expired`, `denied`, `refused`, `net`, `often`, `changed` |
+| `wait` | the owner has a code to confirm | null |
+| `on` | the start-up calls, the polls, the stream | null, `setup`, `no_car`, `many`, `denied`, `full`, `limit`, `net`, `quota` |
+| `lost` | the pulse; the last values stay on the page, dimmed | null |
+
+## The quota
+
+BMW gives 50 requests a day. When its day turns, and whether a refused request counts, is not known, so the helper counts **any 24 hours** and never sends the fiftieth: all classes together at most 49, in a ledger on the disk
+(`calls`), written before the request and never taken back. A count that cannot be saved is a request that is not sent.
+
+| class | what | when | at most in 24 h |
+|---|---|---|---|
+| `p` | a regular poll of the values | every 36 minutes; every 3 hours with a proved stream; after a failure 5, 10, 20 minutes, then the regular pace | `p` and `e` together 44 |
+| `e` | a poll because something happened: ten and a half minutes after the car was left open (never two within 30 minutes), or the proved stream fell silent for ten minutes after a trip | instead of waiting for the regular one | 3; 35 with a proved stream |
+| `m` | «Обновить» | not within 2 minutes of a poll | 3 |
+| `s` | the start-up calls: which car, our container of keys (found by its name, else made), a deletion | after a connect; again after a refusal | the rest |
+
+Without the stream a day is 41 regular polls and 3 events, 44; with it 9 and 35, 44 again. The numbers hold across restarts, kills and a clock that is set.
+
+| BMW's answer | then |
+|---|---|
+| 200 with `telematicData` | taken (the list of containers: also a bare list; `null`, `{}` or a 204 for «none») |
+| 401 | one refresh, the same request once more (counted), then `denied` |
+| 429, or `CU-429` with any status | `limit`: nothing before the next 00:05 UTC, an hour at least, 24 at most, or as `Retry-After` says |
+| another 4xx | `denied`: 1, 2, 4, then every 6 hours, beginning with the container of keys (its id is kept, so that «Отключить BMW» can still delete it); «Обновить» tries at once |
+| no answer, 5xx, a redirect (none is followed), over 1 MiB, not JSON | `net`: 5, 10, 20 minutes, then the regular pace; the values stay |
+
+**The container of keys** is BMW's word for a list of keys. Ours is `catrec-state-1`; the number is `KEYS_V` and goes up with the list. Only names of exactly that pattern are ever deleted. BMW allows ten
+(`full` when they are taken). **The car**: the one of which the account is the PRIMARY user. None: `no_car`; several: `many`, and no data at all, because the wrong car's «не закрыта» is worse than none.
+
+## The stream
+
+BMW pushes what the owner ticked in the portal over MQTT. `cardata/mqtt.js` is a small client of our own (no package): MQTT 3.1.1, clean session, TLS 1.3 only, one subscription.
+`session(o)` is one socket from connect to close; its `done` resolves only after the socket's `close`, and the next one starts only then: so never two connections.
+
+What BMW's documentation says: MQTT over TLS, the account's number as the user, the ID token as the password, the topic `<account>/<vin>`, one connection an account, a new one when the token has run out. What is **assumed** from how other
+programs do it, and not confirmed: the host and port, version 3.1.1, the account's number as the client id, the message's JSON. Each has a way down: `.env`, the constant `PROTO`, two forms read in `keys.js fromStream`, and the polls,
+which give everything the page shows without any stream.
+
+- **The hour**: when the tokens are 45 minutes old, they are refreshed first, then the connection is changed. A refresh that fails leaves the old one up.
+- **Proved.** A connection that is up proves nothing: the owner may have ticked the fuel alone. Only when it brought a lock, a door, a window or a lid does the pace go down to 3 hours. A poll that finds such a value changed while the stream was up and
+  silent takes that back (`deaf`), and so does one that finds more kilometres when the stream has said nothing since the poll before. A value that we cannot read proves nothing.
+- **What the page says of it** comes from two times in `status.json`: `msg`, a message of a form we know, though perhaps with none of our keys; `odd`, one that we could not read (`drop`, `json` or `shape`).
+- **The waits.** A line that broke: 10 s doubling to 10 minutes, never two starts within 10 s; ten minutes up end the count, also when we changed the connection ourselves, and so does a new «Подключить BMW», which tries at once. «Not authorized» (CONNACK 4, 5), or thrown out six times shortly after it was let in: 60 s, 10, 30 minutes, 1, 2, 4,
+  then every 6 hours, with one refresh at the first. Another refusal: the same from 10 minutes on. The first connection comes 30 s after a start.
+- **The bounds**: a message over 256 KiB is counted off and never kept; 600 messages and 8 MiB a minute; a topic that is not our car is dropped.
+
+## The keys and fields
+
+A value without a usable time of BMW's (since 2020, at most 10 minutes ahead) does not exist. The newest time of a field wins, whichever way it came; an equal one changes nothing.
+
+| BMW's key | field | taken as |
+|---|---|---|
+| `vehicle.cabin.door.lock.status` | `lock` | `SECURED`, `LOCKED`: `locked`; `UNLOCKED`: `unlocked`; `SELECTIVELOCKED`, `PARTIALLYLOCKED`, `PARTIALLOCKED`: `partly` |
+| `vehicle.cabin.door.row1.driver.isOpen`, `vehicle.cabin.door.row1.passenger.isOpen`, `vehicle.cabin.door.row2.driver.isOpen`, `vehicle.cabin.door.row2.passenger.isOpen` | `door_fd`, `door_fp`, `door_rd`, `door_rp` | `CLOSED`, `FALSE`: `closed`; `OPEN`, `OPENED`, `TRUE`, `INTERMEDIATE`, `TILT`, `TILTED`, `OPENTILT`, `AJAR`: `open` |
+| `vehicle.cabin.window.row1.driver.status`, `vehicle.cabin.window.row1.passenger.status`, `vehicle.cabin.window.row2.driver.status`, `vehicle.cabin.window.row2.passenger.status` | `win_fd`, `win_fp`, `win_rd`, `win_rp` | the same |
+| `vehicle.body.trunk.isOpen`, `vehicle.body.trunk.door.isOpen` | `boot` | the same; the newer of the two |
+| `vehicle.body.hood.isOpen` | `hood` | the same |
+| `vehicle.isMoving`, `vehicle.drivetrain.engine.isIgnitionOn`, `vehicle.drivetrain.engine.isActive` | `moving`, `ignition`, `engine` | true or false; they only hold a warning back |
+| `vehicle.drivetrain.fuelSystem.remainingFuel`, `vehicle.drivetrain.fuelSystem.level` | `fuel_l`, `fuel_pct` | 0..200 litres, 0..100 % |
+| `vehicle.drivetrain.lastRemainingRange`, `vehicle.vehicle.travelledDistance` | `range_km`, `odo_km` | whole kilometres, 0..3000 and 0..2000000; miles are turned into them |
+| `vehicle.chassis.axle.row1.wheel.left.tire.pressure`, `vehicle.chassis.axle.row1.wheel.right.tire.pressure`, `vehicle.chassis.axle.row2.wheel.left.tire.pressure`, `vehicle.chassis.axle.row2.wheel.right.tire.pressure` | `tyre_fl`, `tyre_fr`, `tyre_rl`, `tyre_rr` | bar, 0.5..5; from kPa or psi |
+| the same four with `pressureTarget` in the place of `pressure` | `tyre_fl_t`, `tyre_fr_t`, `tyre_rl_t`, `tyre_rr_t` | the same: what the car itself wants there |
+| `vehicle.electricalSystem.battery.voltage` | `volt` | 5..20 V |
+| `vehicle.status.serviceDistance.next` | `service_km` | -100000..100000; below 0: overdue |
+| `vehicle.status.conditionBasedServices` | `service_ym` | the earliest `YYYY-MM` of its list; no description is taken |
+| `vehicle.electronicControlUnit.diagnosticTroubleCodes.raw` | `dtc_n` | the count in its first tag, 0..999; the codes are not kept |
+
+A word that is not known, or none: the field becomes null with BMW's time («BMW no longer knows», it can cause no warning), and the word itself is logged once a day when it is only capitals. A number with another unit or out of its range is dropped, the older one stays.
+The same table of the 30 fields is in `lib/bmw_state.js`: the receiver believes no more than its own copy says, and `cardata_e2e_check` §2 holds the two together.
+
+What the owner ticks for the stream: the lock, the doors, the windows, the boot and the bonnet for the warnings; `isMoving`, the ignition, the engine and the odometer so that none comes while he is in the car; the rest if he likes. **Never** a key with `currentLocation`.
+
+## The files
+
+```
+data/cardata/                 the receiver's folder, mounted into cardata
+  in/control.json             R  { v, at, connect_n, disconnect_n, refresh_n }: how often each button was pressed. in/ is mounted read-only
+  out/status.json             C  { v, at, state, why, code, lost_n, applied, api, stream: { state, proved, since, msg, odd, next } }: at every change and every 5 minutes, also when off
+  out/state.json              C  { v, at, polled, f: { <field>: { v, t } } }: t is BMW's time, polled when the last poll left
+  tmp-c/                      C  its tmp
+data/reports/bmw_said.json    R  what Telegram was told last of each kind, and at which odometer the car was last seen locked, or with nothing open
+bmw-keys/                     mounted into cardata alone, as /keys; not under data/: neither the receiver nor the backup has it
+  keep.json                   C  0600: the tokens, the account's number, the VIN, our container's id, the pending code, the ledgers. keep.json.bad: the last broken one
+  tmp/                        C
+```
+
+R: the receiver writes; C: the helper. Every write is atomic (tmp, fsync, rename, fsync of the folder), and nobody writes in the other's folder (`cardata_e2e_check` §4 runs each with the other's at 0500).
+
+- **A button** makes its counter one more; the helper does it once and says so in `applied`. The receiver takes no second press while one is not applied. A first start without `keep.json` takes the counters as history.
+- **`status.json`** is refused as a whole when its version, state, `why`, times or counters do not fit; older than 15 minutes it is «Модуль BMW не отвечает»: the values are dimmed, no button works, no warning is decided.
+- **`state.json`** is looked up by our 30 names, each with its type and range; what does not fit is dropped alone. 8 KiB and 16 KiB at most, no link is followed.
+- **`keep.json`** that cannot be read now is never written over and no login is started meanwhile. The Client ID itself is in no file: only the first 16 hex digits of its SHA-256, to notice another one.
+
+## The warnings
+
+`report_bmw.js step`, at the end of every sweep (60 s). For the lock («Машина не закрыта», «Машина закрыта не полностью») and for the ten parts («Открыто: …») alike:
+
+- **Ten minutes, by BMW's times, seen by a poll.** The minutes count from the latest of BMW's times of the bad state, of the odometer and of the last word on moving, the ignition or the engine. A poll that left at the tenth minute or after must still have shown it, and be no older than 45 minutes. A
+  look at the third minute says nothing about the tenth. The helper makes exactly that poll (class `e`).
+- **Once a parking.** The key is the odometer reading, and with it the message's id, `bmw-lock-o<km>`: a crash, a lost ledger or a second look make no second message. Without an odometer: the UTC day.
+- **Held back** (`why` in the log): `off` the switch · `said` told already · `old` over 12 hours · `use` moving, ignition or engine is on, said not before the state and within 3 hours · `blind` opened where it had stood shut, or over 5 minutes after the odometer's time, while BMW has never said a word of moving, ignition or engine: he may be driving off · `trip` a trip is coming in · `stale` BMW's picture is older than the last trip ·
+  `stand` no poll at its tenth minute yet · `look` that poll is old · `gap` within 30 minutes of the last message of the kind · `cap` four of the kind in 24 hours · `no_dir`, `bridge_off`, `no_chat` nobody to send it: looked at again at each sweep.
+- **An hour in the queue** at most: when Telegram cannot be reached for longer, the bridge drops the two warnings (`expired`), because the car may be locked by then. That parking is not told again; the page still shows it.
+- **A lost login** is told once a loss (`bmw-lost-<n>`), never two within 24 hours, never for «Отключить BMW».
+
+**The timing.** With a proved stream the message comes 10 to 12 minutes after the car said it. By polls alone usually within 45: the first poll that sees the state ten minutes old, 36 minutes at most, a little more when the day's three `e` polls are used up.
+What it cannot know: whether he sits in the car with the ignition off, whether he stands at a pump while BMW does not send the ignition, and what happened where the car had no connection. So every message has BMW's time in it.
+
+## Pages and API
+
+- `/ui/api/car` and `/api/app/v1/car` have `bmw` (`Bmw` in `web/src/lib/types.ts`): `state`, `first` (the block stands first; else one quiet line at the bottom), `busy` (read again in 2 s), `note`, `code`, `can` (which buttons work), `car`, `foot` (lines for the bottom).
+  Every word in it is the receiver's; the helper sends states, numbers and times. It is null on the page of another car than the one that drove last: nothing says which of the receiver's cars is BMW's.
+- `/api/app/v1/state` has `bmw`: the `car` of the above alone, or null (APP.md). No code, no link, no button.
+- `POST /bmw/connect`, `/bmw/disconnect` (also «Отменить»), `/bmw/refresh`: no field, the site's session and CSRF token; back to `/car?m=<code>`: `bmw_connect`, `bmw_cancel`, `bmw_disconnect`, `bmw_refresh`, or why not: `bmw_fresh`,
+  `bmw_often`, `bmw_limit`, `bmw_busy`, `bmw_no`, `bmw_noid`, `bmw_down`, `bmw_nodir`.
+- The figures are the car's own, as of BMW's time. They do not touch the trips' fuel, tyres and odometer, the reports, `/status` or the summaries: those stay «at the end of the last trip».
+
+## What a crash leaves
+
+| killed | what is there | after the start |
+|---|---|---|
+| after a code, before it was saved | nothing of it | he presses again |
+| while he confirms | the code | the same code goes on |
+| between BMW's «approved» and the write | a code that BMW has used up | «Код не подтвердили вовремя», he connects again |
+| after a request was counted | the count | that poll's values come with the next one; a start polls nothing before its time |
+| after our container was made, before its id was saved | it is at BMW | found by its name, never made twice |
+| **between a refresh's answer and the write** | the old tokens | the old refresh token once more. If BMW does not forgive that: `lost`, one message, one press. This window (a SIGKILL, the power) cannot be closed from our side; a normal stop waits for the answer and saves it |
+| during a stream message | the values before | the next poll brings them |
+| during «Отключить BMW» | everything, or nothing | done again; BMW then answers 404 |
+| between a warning's queue file and `bmw_said.json` | the queue file | found by its id, nothing twice |
+
+A restart loop costs no request: tokens that are good are used, polls keep their time from the disk, the stream waits 30 s.
+
+## Logs
+
+One JSON line an event. The helper (`docker compose logs cardata`):
+
+| event | fields |
+|---|---|
+| `cardata_start`, `cardata_stop` | `version`, `result` (the state), `why` |
+| `cardata_setting` | `name`: a bad host or port, the default is used |
+| `cardata_dir`, `cardata_file` | `name`, `reason`, `msg` (the owner's command); once a minute at most |
+| `cardata_ctl` | a button: `kind`, `n`, `result` (`ok`, `skip`), `why` |
+| `cardata_auth` | `kind` (`code`, `token`, `refresh`), `result`, `status`, `why` (OAuth's word, `shape`, `no_link`), `code` (an errno), `ms` |
+| `cardata_api` | `kind` (`mappings`, `containers`, `create`, `delete`, `poll`), `result` (`ok`, `token`, `limit`, `denied`, `again`, `skip`), `status`, `code` (`CU-nnn` or an errno), `why` (the class; for `skip` the reason), `n` (fields changed), `used` (of the 24 hours), `ms`, `wait_s` |
+| `cardata_stream` | `result` (`up`, `proved`, `deaf`, `drop`, `renew`, `stop`, `unauthorized`, `refused`, `closed`, `net`, `timeout`, `proto`, `flood`, `bad_arg`), `status` (CONNACK's code), `code`, `n`, `ms`, `wait_s`; `drop`: `why` (`car`, `json`, `shape`, `big`, `rate`) |
+| `cardata_seen` | the lock or a part changed: `name`, `via` (`stream`, `poll`), `lag_s` (how long after BMW's time it came) |
+| `cardata_value` | something not understood: `name` (our field), `why` (`word`, `unit`, `range`, `time`, `long`), `detail` (BMW's word, capitals only); once a day each |
+| `cardata_main` | `name`, `msg` (a code): something that should not happen |
+
+The receiver: `bmw_action` (`kind`, `n`, `result`, `reason`), `bmw_warn` (`kind`, `result` `queued`, `found`, `skip`, `error`, `why` above; only when it changes), `bmw_file` (`name`, `why`; once in 10 minutes).
+
+Never in a line of either: the VIN, the account's number, the Client ID, a token, a code, a link, a host, a container's id, BMW's error text, a value of the car.
+
+## Tests
+
+From the repo root, offline (a network fuse), Node 20 or later; every value is made up.
+
+- `node tools/cardata_check.js`: the helper with a fake BMW (`tools/lib/fake_bmw.js`), a virtual clock (ten days) and a scripted stream: the login, the quota, every answer, kills at chosen moments, the secrets.
+- `node tools/cardata_mqtt_check.js`: `mqtt.js` against a fake broker (`tools/lib/mqtt_broker.js`), and over TLS where `openssl` is there.
+- `node tools/cardata_web_check.js`: the receiver with made files: hostile ones, every state of the block, the buttons, each clause of the warnings.
+- `node tools/cardata_e2e_check.js`: the real three processes together, from «Подключить BMW» to one message in Telegram and «Отключить BMW».
+- `node server/web/dev/seed.cjs --bmw[=SCENE]`: a demo server with the block in one of its states, to look at the page.
+
+## Not known yet
+
+Seen on a real account (December 2026): the login, a refresh a day later, the list of cars (a bare list), the list of containers (under `containers`), the values of 28 of our 31 keys (not `isMoving`, `isIgnitionOn`, `isActive`: those can only come by the stream).
+
+Nobody has seen these yet. The log answers most of them in the first days.
+
+1. Whether a parked car reports a lock, a door or a window at all, and how fast: `cardata_seen`, its `via` and `lag_s`. One look through the API found only the values of the moment the car was shut.
+2. Whether it reports anything while it is driven (the odometer, the ignition). If it reports the unlocking and then nothing, only `blind` keeps «Машина не закрыта» from coming ten minutes into a drive: `bmw_warn`.
+3. The stream: the message's JSON (`cardata_stream` `drop`, `why` `shape`), which keys this car streams, what BMW answers when it is not set up (`unauthorized`, `refused`).
+4. The words of the lock and the windows beyond the shut ones: `cardata_value`.
+5. When BMW's day turns and what counts against the 50; whether a repeated refresh with the old token is forgiven; the form of the link and of a Client ID; the wording of BMW's portal.
+
+Left out of this version: several BMW cars or accounts, a history of the values, warnings by the numbers (a tyre, the 12 V), quiet hours, an «all clear», a line in the phone app.

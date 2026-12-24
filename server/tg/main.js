@@ -28,11 +28,13 @@ const B = require('./bot');
 const Claude = require('./claude');
 const Papers = require('./papers');
 
-const VERSION = '0.40.0';
+const VERSION = '0.41.0';
 const UA = 'catrec-tg/' + VERSION;
 const API = 'https://api.telegram.org';
 const TOKEN_RE = /^\d{1,20}:[A-Za-z0-9_-]{20,100}$/;
-const QUEUE_RE = /^(trip|fuel|price|paper|sum|test|auth)-[A-Za-z0-9-]{1,110}\.json$/;
+/** «Машина не закрыта» and «Открыто»: an hour later they are more likely wrong than of use. */
+const BRIEF_RE = /^bmw-(lock|open)-/;
+const QUEUE_RE = /^(trip|fuel|price|paper|sum|test|auth|bmw)-[A-Za-z0-9-]{1,110}\.json$/;
 const DAY = 86400000, HOUR = 3600000, MIN = 60000;
 const SENT_KEEP = 200;
 const PRICES_KEEP = 50;
@@ -448,7 +450,7 @@ function start(opts) {
                 log.warn('tg_send', { kind: id.split('-')[0], result, status: typeof code === 'number' ? code : null });
             };
             if (!msg || typeof msg.text !== 'string' || !msg.text) { await drop('bad', 'bad'); continue; }
-            if (!isNum(msg.created) || now() - msg.created > DAY) { await drop('expired', 'expired'); continue; }
+            if (!isNum(msg.created) || now() - msg.created > (BRIEF_RE.test(id) ? HOUR : DAY)) { await drop('expired', 'expired'); continue; }
             if (st.chat.chat_id === null) return 0;                    // no chat: they wait (and expire after a day)
             const r = await call('sendMessage', {
                 chat_id: st.chat.chat_id, text: msg.text.slice(0, 4096), link_preview_options: { is_disabled: true }, disable_notification: msg.silent === true

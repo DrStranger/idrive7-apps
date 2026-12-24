@@ -4,6 +4,23 @@ Newest first. Dates are when the build was pushed.
 
 ## Dec 24 2026
 
+- **Receiver 0.41.0: the car's state from BMW CarData.** Server side only (`server/`, `tools/`). Off until you set the Client ID of a CarData client of your own
+  (`RECV_BMW_CLIENT_ID`, README «Данные BMW») and press «Подключить BMW». **Every server needs two new folders before the update**, also without BMW:
+  `mkdir -p data/cams/in data/tg data/cardata/in bmw-keys && sudo chown -R 1000:1000 data bmw-keys`.
+  - **«По данным BMW» on «Состояние»**, both looks: locked or not, what stands open, fuel, range, mileage, 12 V, the tyres as the car shows them, the next service, the number of stored faults, always with
+    BMW's own time. It is what BMW heard last, also between the trips; the trips' own figures stay as they were. Where the car is, is never asked.
+  - **Two messages in Telegram**: «Машина не закрыта» and «Открыто: …», when BMW says so for ten minutes and a request made after them still finds it. Once a parking. While BMW does not say
+    whether the car is in use (its stream can), none comes for a car opened where it stood shut: you may be driving off. Each has its switch (`RECV_BMW_WARN_LOCK`, `RECV_BMW_WARN_OPEN`). A third one says when BMW no longer takes the server's login.
+  - **A fifth container, `cardata`** (`server/CARDATA.md`; `server/cardata/`): the same image, 128 MB, outbound to BMW only. It alone has the Client ID and BMW's tokens, which are in
+    `bmw-keys/`, outside `data/`: neither the receiver nor the backup of `data/` sees them. No package was added; the MQTT client is our own.
+  - **The login** is BMW's device code: the page shows a code and a link, you confirm at BMW. The server never sees your BMW password.
+  - **Never more than 49 of BMW's 50 requests in any 24 hours**, counted on the disk before each one: a poll every 36 minutes, every 3 hours while BMW's stream is known to bring the lock and the doors;
+    «Обновить» has three a day of its own.
+  - **The app** (`/api/app/v1/state`) gets the same figures as `bmw`; app 0.2.0 does not show them yet.
+  - **Not known until it has run on the car**: whether it reports a lock or a door while it stands, how fast, and the form of the stream's messages, which was taken from descriptions (CARDATA.md «Not known yet»).
+    Until the log has shown it, take the messages as help and not as a guard. The names of the buttons in BMW's portal are not checked either.
+  - Checks, 0 failed: `cardata_check` 422, `cardata_mqtt_check` 362, `cardata_web_check` 300, `cardata_e2e_check` 126 (new), `app_check` 164, `report_check` 593, `receiver_check` 724,
+    `ui_check` 262, `papers_check` 188, `papers_bridge_check` 351, `papers_e2e_check` 190.
 - **Receiver 0.40.0: a paper can be sent from the phone app.** Server side only (`server/`, `tools/`); the phone's side is app 0.2.0. Nothing changes for a
   server without a phone. After the update start Caddy again once (`docker compose restart caddy`): its file has a new rule and is read at its start only.
   - **Two requests** (`server/APP.md` «Sending a paper»; `server/lib/app_web.js`, `report_uploads.js`): one page at a time as the raw body (a JPEG up to 4 MiB, up to

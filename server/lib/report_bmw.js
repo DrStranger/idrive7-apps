@@ -1,0 +1,316 @@
+'use strict';
+/**
+ * report_bmw.js - the receiver's half of BMW CarData (server/CARDATA.md), a part of the reports module (report_web.js makes it beside
+ * the papers and the uploads). The receiver stays offline: a helper container (server/cardata/main.js) talks to BMW and holds BMW's
+ * tokens, which the receiver cannot even see; the two meet in files only.
+ *
+ *   const bmw = Bmw.make({ cfg, log, env, rs, store, text, newestCar, sent, dirs, ensureDirs });
+ *   await bmw.view(car)             `bmw` of /ui/api/car and /api/app/v1/car (the shape: the top of car_health.js); null for another car
+ *                                   than the one that drove last. Never rejects: any trouble reads «Модуль BMW ещё не отвечал»
+ *   bmw.html(b)                     the same as the old page's block «По данным BMW» (no script; every string escaped)
+ *   await bmw.action(req, res, name)   POST /bmw/connect | disconnect | refresh: a 303 to /car?m=<code>, a counter in control.json
+ *   await bmw.step()                at the end of a sweep: «Машина не закрыта», «Открыто: …», «Сервер потерял доступ к BMW». Never rejects
+ *
+ * Files (data/, as the receiver has it; server/CARDATA.md «The files»):
+ *   cardata/out/status.json   the helper's: how the connection is, a pulse every 5 minutes. Read here, never written
+ *   cardata/out/state.json    the helper's: the newest value of each field with BMW's own time. Read here, never written
+ *   cardata/in/control.json   ours: { v, at, connect_n, disconnect_n, refresh_n }, counters that only grow; the helper has in/ read-only.
+ *                             Written at a button, through reports/tmp (the helper can write in data/cardata: no tmp of ours there)
+ *   reports/bmw_said.json     ours: what Telegram was told last (bmw_state.js cleanSaid), written after the queue's file
+ *
+ * Nothing of BMW's is kept in memory between two looks: every view and every step reads the files anew, as another process's: the
+ * folder must be a real folder, a link is never followed, only a plain file of at most 8 KiB (the state 16) is read, and then only what
+ * bmw_state.js lets through. A file that is refused is said once in ten minutes (bmw_file), never on a page.
+ *
+ * The two warnings (bmw_state.js verdict): from the newest values, whichever way they came; only when a poll has seen the state at its
+ * tenth minute or later; once per parking: the message's id is the odometer's reading, so a crash between the queue's file and the
+ * ledger, a lost ledger or a second look can queue nothing twice. Never a place: none is asked of BMW.
+ * Never logged: a value of the car, the key of a parking, BMW's code or link.
+ */
+const fsp = require('fs').promises;
+const path = require('path');
+const Config = require('./config');
+const H = require('./http');
+const S = require('./svg');
+const X = require('./report_text');
+const IO = require('./report_io');
+const State = require('./bmw_state');
+const Words = require('./bmw_text');
+
+const MAX = { status: 8192, state: 16384, control: 4096, said: 16384 };         // bytes read of each file
+const CANNOT = /^(E[A-Z0-9]+|error)$/;          // report_io.js: the file may be there, it could not be read now
+const FILE_LOG_MS = 10 * 60000;
+const DAY = 86400000, MIN = 60000;
+const FITS = { connect: ['ready', 'lost'], disconnect: ['wait', 'on', 'lost'], refresh: ['on'] };      // the states a button works in
+const esc = S.esc;
+const isNum = (v) => typeof v === 'number' && isFinite(v);
+
+function make(o) {
+    const { cfg, log, rs, store, text } = o;
+    const env = o.env || {};
+    // each warning has its switch; a value that is neither stops the start with the variable's name, as every setting does
+    const warn = {
+        lock: Config.choice(env, 'RECV_BMW_WARN_LOCK', 'on', ['on', 'off']) === 'on',
+        open: Config.choice(env, 'RECV_BMW_WARN_OPEN', 'on', ['on', 'off']) === 'on'
+    };
+    const W = Words.make({ shortTime: (ms) => text.shortTime(ms), domain: cfg.domain }), L = Words.LABEL;
+    const inDir = path.join(rs.root, 'cardata', 'in'), outDir = path.join(rs.root, 'cardata', 'out'), saidFile = path.join(rs.rep, 'bmw_said.json');
+    const fileAt = new Map();                   // a file's name -> when its trouble was logged last
+    const lastSaid = new Map();                 // a warning's kind -> its last log line
+
+    /* ---------------- reading ---------------- */
+
+    /** A file that cannot be used: one line in ten minutes a name. */
+    function trouble(name, why) {
+        const now = cfg.now(), was = fileAt.get(name);
+        if (was !== undefined && now >= was && now - was < FILE_LOG_MS) return;
+        fileAt.set(name, now);
+        log.warn('bmw_file', { name, why });
+    }
+
+    /** A file of the helper's as parsed: { value, why } (report_io.js readJsonEx); why 'missing' too when it never made its folder. Never rejects. */
+    async function readOut(name, max) {
+        let st = null;
+        try { st = await fsp.lstat(outDir); } catch (e) { return { value: null, why: e.code === 'ENOENT' || e.code === 'ENOTDIR' ? 'missing' : e.code || 'error' }; }
+        if (!st.isDirectory()) return { value: null, why: 'link' };
+        return IO.readJsonEx(path.join(outDir, name), max);
+    }
+
+    /** The helper's status, or null: it never answered, or its file cannot be used (said in the log, but for one that is not there). */
+    async function readStatus(now) {
+        const r = await readOut('status.json', MAX.status), st = r.why ? null : State.cleanStatus(r.value, now);
+        if (r.why ? r.why !== 'missing' : st === null) trouble('status', r.why || 'refused');
+        return st;
+    }
+
+    /**
+     * The newest values: { F, cannot }. cannot: the file is there and could not be read now, so nothing may be decided from F. ran: the
+     * helper has answered (its status is there): then a state that is missing is said too; before it ever ran there is nothing to say.
+     */
+    async function readState(now, ran) {
+        const r = await readOut('state.json', MAX.state);
+        if (r.why ? ran || r.why !== 'missing' : !State.fits(r.value)) trouble('state', r.why || 'refused');
+        return { F: State.cleanState(r.why ? null : r.value, now), cannot: !!r.why && CANNOT.test(r.why) };
+    }
+
+    /** Our own control.json: the counters as they stand, each 0 without a usable file. */
+    async function readControl() {
+        if (!(await IO.realDir(inDir))) return State.cleanControl(null);
+        const r = await IO.readJsonEx(path.join(inDir, 'control.json'), MAX.control);
+        if (r.why && r.why !== 'missing') trouble('control', r.why);
+        return State.cleanControl(r.value);
+    }
+
+    /** What Telegram was told, or null: the ledger is there and cannot be read now (then nothing is decided and it is never written over). */
+    async function readSaid() {
+        const r = await IO.readJsonEx(saidFile, MAX.said);
+        if (r.why ? r.why !== 'missing' : !State.fits(r.value)) trouble('said', r.why || 'broken');
+        return r.why && CANNOT.test(r.why) ? null : State.cleanSaid(r.value);
+    }
+
+    /** Of a car's trips: the end of the latest one with a known clock (ms | null), and whether one is coming in right now. */
+    function tripsOf(car, now) {
+        let end = null, live = false;
+        if (typeof car === 'string') {
+            for (const v of store.list()) {
+                if (v.car !== car) continue;
+                if (v.timeKnown && isNum(v.end) && (end === null || v.end > end)) end = v.end;
+                if (!v.final && isNum(v.received_last) && now - v.received_last <= State.LIVE) live = true;
+            }
+        }
+        return { end, live };
+    }
+
+    /** The bridge says it is on and a chat is bound: there is someone to warn. */
+    async function bound() {
+        const st = await rs.readTgStatus();
+        if (!st || st.on !== true) return false;
+        const chat = await rs.readTgChat();
+        return !!chat && chat.chat_id !== null && chat.chat_id !== undefined;
+    }
+
+    /* ---------------- the block ---------------- */
+
+    const nothing = () => State.view({ S: null, F: State.cleanState(null, 0), C: State.cleanControl(null), now: cfg.now(), tripEnd: null, ymNow: 0, warn: { lock: warn.lock, open: warn.open, bound: false } }, W);
+
+    async function view(car) {
+        try {
+            // BMW's car has no id of ours: it is the one that drove last, and the owner has one
+            if (typeof car === 'string' && car !== await o.newestCar()) return null;
+            const now = cfg.now(), st = await readStatus(now), F = (await readState(now, st !== null)).F, C = await readControl(), p = text.parts(now);
+            const on = State.fresh(st, now) && st.state === 'on';
+            return State.view({
+                S: st, F, C, now, tripEnd: tripsOf(car, now).end, ymNow: p.y * 100 + p.mo,
+                warn: { lock: warn.lock, open: warn.open, bound: on && await bound() }
+            }, W);
+        } catch (e) {
+            return nothing();
+        }
+    }
+
+    const figure = (v, dec, unit) => (isNum(v) ? X.num(v, dec) + ' ' + unit : '—');
+    const whole = (v, unit) => (isNum(v) ? X.thousands(v) + ' ' + unit : '—');
+    const when = (ms) => text.day(ms) + ' ' + text.hm(ms);
+    const form = (name, label) => '<form method="post" action="/bmw/' + name + '"><button>' + esc(label) + '</button></form>';
+    /** A note of the block: a warning stands out, the rest is a plain box. */
+    const noteHtml = (n) => '<p class="' + (n.tone === 'warn' ? 'warn' : 'box') + '">' + esc([n.title, n.text].filter(Boolean).join('. ')) + '</p>';
+
+    /** The car's figures as a table of two columns. */
+    function figures(c) {
+        const fuel = isNum(c.fuel_l) ? X.num(c.fuel_l, 0) + ' л' + (isNum(c.fuel_pct) ? ' (' + X.num(c.fuel_pct, 0) + ' %)' : '') : figure(c.fuel_pct, 0, '%');
+        const tyres = ['fl', 'fr', 'rl', 'rr'].map((w) => X.WHEEL_RU[w] + ' ' + X.num(c.tyres[w].bar, 1) + ' ' + L.target + ' ' + X.num(c.tyres[w].target, 1)).join(' · ');
+        const service = c.service ? (c.service.late ? '<span class="warn">' + esc(c.service.text) + '</span>' : esc(c.service.text)) : '—';
+        const row = (label, value) => '<tr><td>' + esc(label) + '</td><td>' + value + '</td></tr>';
+        const hint = (words) => '<br><span class="muted">' + esc(words) + '</span>';
+        return '<div class="wrap"><table>' + row(L.fuel, esc(fuel)) + row(L.range, esc(whole(c.range_km, 'км'))) + row(L.odo, esc(whole(c.odo_km, 'км'))) + row(L.volt, esc(figure(c.volt, 1, 'В'))) +
+            row(L.tyres, esc(tyres) + hint(L.tyresHint)) + row(L.service, service) + row(L.faults, esc(isNum(c.faults) ? String(c.faults) : '—') + hint(L.faultsHint)) + '</table></div>';
+    }
+
+    /**
+     * The old page's block. b: view()'s object, or null: nothing. BMW never set up: one quiet line under the block's name, no heading
+     * (the page puts it last, and a page that only says «Сервер считает старые поездки» keeps no section).
+     */
+    function html(b) {
+        if (!b) return '';
+        if (!b.first) return '<p class="muted">' + esc(L.title) + (b.note ? '<br>' + esc([b.note.title, b.note.text].filter(Boolean).join('. ')) : '') + '</p>';
+        let h = '<h2>' + esc(L.title) + '</h2>';
+        const c = b.car;
+        if (c && isNum(c.at)) h += '<p class="muted">' + esc(L.at + when(c.at)) + '</p>';
+        if (b.note) h += noteHtml(b.note);
+        if (b.code) {
+            h += '<p>' + esc(L.code(b.code.left_min)) + ': <span class="code">' + esc(b.code.code) + '</span></p>' +
+                (b.code.link ? '<p><a target="_blank" rel="noreferrer noopener" href="' + esc(b.code.link) + '">' + esc(L.open) + '</a></p>' : '');
+        }
+        if (c) {
+            const head = c.tone === 'warn' ? '<b class="warn">⚠ ' + esc(c.head) + '</b>' : c.tone === 'ok' ? '<b>' + esc(c.head) + '</b>' : '<span class="muted">' + esc(c.head) + '</span>';
+            h += '<div class="box">' + head + (c.sub ? '<br>' + (c.tone === 'dim' ? '<span class="muted">' + esc(c.sub) + '</span>' : esc(c.sub)) : '') + '</div>';
+            if (c.old) h += noteHtml(c.old);
+            h += figures(c);
+            if (isNum(c.nums_at) && isNum(c.at) && Math.abs(c.nums_at - c.at) > 60 * MIN) h += '<p class="muted">' + esc(L.nums + text.shortTime(c.nums_at)) + '</p>';
+        }
+        b.foot.forEach((line) => { h += '<p class="muted">' + esc(line) + '</p>'; });
+        const buttons = [b.can.refresh ? form('refresh', L.refresh) : '', b.can.connect ? form('connect', L.connect) : '',
+            !b.can.disconnect ? '' : b.state === 'wait' ? form('disconnect', L.cancel)
+                : '<details><summary>' + esc(L.disconnect) + '</summary><p>' + esc(L.ask) + '</p>' + form('disconnect', L.yes) + '</details>'].filter(Boolean);
+        return h + (buttons.length ? '<div>' + buttons.join(' ') + '</div>' : '');
+    }
+
+    /* ---------------- the buttons ---------------- */
+
+    /**
+     * POST /bmw/<name>: the first test that fails answers. A press is a counter one above what our own file and the helper's `applied`
+     * say, so a lost or restored control.json never makes a number the helper has seen; none is written while another is not applied.
+     */
+    async function action(req, res, name) {
+        const back = (m) => H.redirect(res, '/car?m=' + m);
+        try {
+            if (!(await o.ensureDirs()).rep) return back('norep');
+            const now = cfg.now(), st = await readStatus(now);
+            if (!State.fresh(st, now)) return back('bmw_down');
+            const C = await readControl(), fits = Object.prototype.hasOwnProperty.call(FITS, name) ? FITS[name] : [];
+            if (State.pend(st, C, true) !== null) return back('bmw_busy');
+            if (fits.indexOf(st.state) < 0) return back(name === 'connect' && st.state === 'off' ? 'bmw_noid' : 'bmw_no');
+            if (name === 'refresh') {
+                if (st.api.rest > now) return back('bmw_limit');
+                if (!(st.api.hand > 0)) return back('bmw_often');
+                if (st.api.try !== null && now - st.api.try < 2 * MIN) return back('bmw_fresh');
+            }
+            const key = name + '_n', n = Math.max(C[key], st.applied[key]) + 1;
+            const next = { v: 1, at: now, connect_n: C.connect_n, disconnect_n: C.disconnect_n, refresh_n: C.refresh_n };
+            next[key] = n;
+            try {
+                if (n > State.N_MAX) throw Object.assign(new Error('the counter is at its end'), { code: 'counter' });
+                await IO.ensureDir(inDir);
+                await IO.writeJson(path.join(inDir, 'control.json'), next, rs.tmp);
+            } catch (e) {
+                log.warn('bmw_action', { kind: name, result: 'error', reason: e.code || 'error' });
+                return back('bmw_nodir');
+            }
+            log.info('bmw_action', { kind: name, n, result: 'ok' });
+            return back(name === 'disconnect' ? (st.state === 'wait' ? 'bmw_cancel' : 'bmw_disconnect') : 'bmw_' + name);
+        } catch (e) {
+            log.warn('bmw_action', { kind: name, result: 'error', reason: e.code || 'error' });
+            return back('error');
+        }
+    }
+
+    /* ---------------- Telegram ---------------- */
+
+    /** One line a change: written only when the result, its reason or the parking differ from the last line of that kind (null: of no kind, the step itself). */
+    function said(kind, result, why, key, reason) {
+        const line = [result, why, key, reason].join('/');
+        if (lastSaid.get(kind) === line) return;
+        lastSaid.set(kind, line);
+        log[result === 'error' ? 'warn' : 'info']('bmw_warn', Object.assign(kind ? { kind } : {}, { result }, why ? { why } : {}, reason ? { reason } : {}));
+    }
+
+    /** What keeps any message of ours back: the queue's folder, the bridge (off, or its pulse older than three), no chat. The message waits. */
+    async function holds(now) {
+        if (!o.dirs().tg) return 'no_dir';
+        const st = await rs.readTgStatus();
+        if (!st || st.on !== true || !(now - st.at <= State.STALE_MS)) return 'bridge_off';
+        const chat = await rs.readTgChat();
+        return !chat || chat.chat_id === null || chat.chat_id === undefined ? 'no_chat' : null;
+    }
+
+    /**
+     * One message, once: tg/queue/bmw-<kind>-<key>.json unless it is there or the bridge has sent it, then the ledger. In that order: a
+     * crash in between leaves the queue's file, which the next look finds; the other way round a message would be marked and never sent.
+     */
+    async function tell(kind, key, words, led, now, mark) {
+        const hold = await holds(now);
+        if (hold) return said(kind, 'skip', hold, key);
+        const id = 'bmw-' + kind + '-' + key;
+        const found = await rs.inQueue(id) || (await o.sent()).some((x) => x.id === id);
+        if (!found) await rs.enqueue({ id, kind: 'bmw', text: words(), silent: false, created: now });
+        mark();
+        await rs.write(saidFile, Object.assign({ v: 1 }, led));
+        return said(kind, found ? 'found' : 'queued', null, key);
+    }
+
+    /** tell(), with a failure said in the log under its kind: the next sweep looks again. */
+    async function attempt(kind, key, words, led, now, mark) {
+        try { await tell(kind, key, words, led, now, mark); } catch (e) { said(kind, 'error', null, key, e.code || 'error'); }
+    }
+
+    async function decide() {
+        const now = cfg.now(), st = await readStatus(now);
+        // a helper that is silent or not connected says nothing that could be acted on
+        if (!State.fresh(st, now) || (st.state !== 'on' && st.state !== 'lost')) return;
+        const led = await readSaid();
+        if (led === null) return;
+        if (st.state === 'lost') {
+            // once per loss, and never two in a day, however the helper counts
+            if (st.lost_n > led.lost_n && !(now - led.lost_at < DAY)) {
+                await attempt('lost', String(st.lost_n), () => W.lostMessage(), led, now, () => { led.lost_n = st.lost_n; led.lost_at = now; });
+            }
+            return;
+        }
+        const r = await readState(now, true);
+        if (r.cannot) return;
+        const f = r.F.f, trips = tripsOf(await o.newestCar(), now);
+        // where it was seen shut last: written down once a parking, before the verdict that reads it
+        const shut = { lock: State.shutAt('lock', f) || led.shut.lock, open: State.shutAt('open', f) || led.shut.open };
+        if (shut.lock !== led.shut.lock || shut.open !== led.shut.open) {
+            led.shut = shut;
+            try { await rs.write(saidFile, Object.assign({ v: 1 }, led)); } catch (e) { trouble('said', e.code || 'error'); }
+        }
+        for (const kind of ['lock', 'open']) {
+            const v = State.verdict(kind, { f, polled: r.F.polled, now, said: led, on: warn[kind], tripEnd: trips.end, live: trips.live });
+            if (v === null) continue;
+            if (v.why !== null) { said(kind, 'skip', v.why, v.key); continue; }
+            await attempt(kind, v.key, () => (kind === 'lock' ? W.lockMessage(v.lock, v.at) : W.openMessage(v.parts, v.at)), led, now, () => {
+                led[kind] = { key: v.key, at: now };
+                led.sent[kind] = led.sent[kind].concat([now]).slice(-State.CAP);
+            });
+        }
+    }
+
+    async function step() {
+        try { await decide(); } catch (e) { said(null, 'error', null, null, e.code || 'error'); }
+    }
+
+    return { view, html, action, step };
+}
+
+module.exports = { make, MAX };

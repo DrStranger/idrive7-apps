@@ -263,6 +263,9 @@ RECV_DATA/tg/in/, tg/queue/                            the receiver's: the bindi
 RECV_DATA/tg/in/up/                                    the receiver's: the papers sent from the phone app, until the bridge has its copies (0.40.0); the bridge only reads here
 RECV_DATA/tg/out/                                      the Telegram bridge's (tg container): status, the bound chat, what was sent, what was read of the owner's papers
 RECV_DATA/papers/index.json, papers/files/             the owner's receipts and work orders: what was read, and the photos (0.38.0, server/PAPERS.md)
+RECV_DATA/reports/bmw_said.json                        the receiver's: what Telegram was told last of the car left open (0.41.0, server/CARDATA.md)
+RECV_DATA/cardata/in/                                  the receiver's: how often each of the owner's three BMW buttons was pressed; the helper only reads here
+RECV_DATA/cardata/out/, cardata/tmp-c/                 BMW's helper's (cardata container): how the connection is, the car's values with BMW's times; no VIN, no token
 RECV_DATA/papers/uploads.json                          the ids of the app's papers that were handed to the bridge, 60 days: one sent again is known
 ```
 
@@ -287,6 +290,8 @@ one. Derived views use each seq's first version; variants are kept and counted.
   owner's photos and what Claude read there, 60 days). The bot's token and the Claude key are in no file. `in/up/` (written by the receiver): the pages and
   the manifest of a paper sent from the phone app (server/APP.md), as the phone sent them, from «send» until the bridge's job has its own copies or has
   ended; the bridge reads it and deletes nothing there. Pages that no «send» followed go after 24 hours, a paper the bridge never took after 14 days.
+- `cardata/` — BMW's helper's exchange with the receiver (server/CARDATA.md): `in/control.json` (three counters), `out/status.json` (the state of the connection, its times, BMW's
+  code for the owner while he is asked to approve), `out/state.json` (30 values at most, each with BMW's time; never a place). BMW's tokens are in `bmw-keys/`, outside `RECV_DATA`: the receiver cannot read them.
 
 **utc back-fill:** a segment written before the car's clock was set (meta `clock` `unset`) takes `off_ms` from the
 nearest segment (by seq) of the same trip and boot whose clock was set; with none, the trip's time is unknown.
@@ -297,7 +302,7 @@ nearest segment (by seq) of the same trip and boot whose clock was set; with non
 `fresh` as `0x<hex>`: bare, Excel would read a mask like `00000000000000e5` as a number and lose its bits),
 `/t/<car>/<trip>.gpx`, `/cars` pairing and keys, `/cars/<car>/logs/<file>`, `/cams` the camera base, `/car` the tyres
 and the fuel (0.35.0), `/papers` the receipts and work orders (0.38.0; a page of one: `/ui/papers/<file>`), `/records` the records, `/tg` Telegram. Its POSTs (`/cars/open`, `close`, `approve`, `reject`, `revoke`; `/cams/modes`,
-`sources`, `refresh`, `accept_held`, `manual_add`, `manual_del`, `mark_accept`, `mark_reject`, `unhide`; `/car/wheels` (`car`, `before`), `/car/wheels-undo` (`car`, `set`), `/papers/delete` (`id`), `/tg/code`,
+`sources`, `refresh`, `accept_held`, `manual_add`, `manual_del`, `mark_accept`, `mark_reject`, `unhide`; `/car/wheels` (`car`, `before`), `/car/wheels-undo` (`car`, `set`), `/bmw/connect`, `/bmw/disconnect`, `/bmw/refresh` (no field; back to `/car`), `/papers/delete` (`id`), `/tg/code`,
 `unbind`, `test`) must come from the page itself: `Sec-Fetch-Site: same-origin`, or an `Origin` naming this host,
 else 403; a module's form is `application/x-www-form-urlencoded` of at most 4096 bytes. Every one also carries the
 session's CSRF token (below), else 403 and nothing is done. The merged CSV's header is `utc_ms,time,mono_ms,fresh,` then every format-1 column in order, then
@@ -370,7 +375,7 @@ It reads JSON, GET only:
 | `/ui/api/trip?car=&trip=[&more=1]` | one trip: its figures, the charts' 600 columns, G-G, the report (with `modes`: the drive modes' shares, or null; `refuels`: each with its words and the tank that ended there, often none), the RaceBox files that cover it, the track (`pts` in metres from its own corner for the drawing without a map, `ll` the same points' latitude and longitude for the map, `osm` the first point for «на карте»); `more=1`: the other sensors' charts |
 | `/ui/api/thumbs?car=&trips=a,b` | the list's pictures, up to 50 trips: 48 speeds and the track's shape in 0..100 (no coordinates) |
 | `/ui/api/cars?m=`, `/ui/api/tg?m=` | pairing and keys; Telegram (`papers`: whether photos are read, as `state` of `/ui/api/papers`); `m`: the message code a button's redirect carries |
-| `/ui/api/car[?car=][&m=]` | «Состояние»: the tyres at 20 °C against their own habit, the trips' pressures, the fuel level, the current and the closed tanks, `counting`: the old trips still to be counted after an update, `service`: the last works by the papers and when the next are due, or null (its shape: PAPERS.md «Pages and API»; the rest: the top of `lib/car_health.js`); without `car`, or with one that has no reports, the car that drove last |
+| `/ui/api/car[?car=][&m=]` | «Состояние»: the tyres at 20 °C against their own habit, the trips' pressures, the fuel level, the current and the closed tanks, `counting`: the old trips still to be counted after an update, `service`: the last works by the papers and when the next are due, or null (its shape: PAPERS.md «Pages and API»; the rest: the top of `lib/car_health.js`), `bmw`: the block «По данным BMW», null on the page of another car than the one that drove last (its shape: CARDATA.md «Pages and API»); without `car`, or with one that has no reports, the car that drove last |
 | `/ui/api/papers[?m=]` | «Документы»: `state` (is it on, why not, the month's cost), `totals` per year and kind, `papers` newest first with their pages' links, `message` (the shape: PAPERS.md «Pages and API») |
 | `/ui/papers/<n>-<i>.<ext>` | a photo or PDF of a paper: `nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `private, max-age=86400`, a PDF as an attachment; 404 for any other name |
 | `/ui/api/records` | the records |

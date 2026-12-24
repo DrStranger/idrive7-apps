@@ -20,7 +20,7 @@
  *   4. Tyres: three trips low -> tyre_slow; two, recovered, another wheel, front/rear set apart, the front axle warmer:
  *      nothing; tyre_drop; the message line.
  *   5. Records and pages: /records, the trip page's box, /tg in every state (connecting too), the actions (same origin; another Origin
- *      403; Basic auth on every page and action), escaping.
+ *      403; Basic auth on every page and action), escaping; (0.41.0) the queue's ids and the words of the messages by BMW's data.
  *   6. The queue and the answers: one file per trip, the conditions (bridge off, then queued once it is on; no chat,
  *      short, old, silent), a
  *      crash between the queue and index.json (no second message), at most 50 files, answers.json, the message text.
@@ -665,6 +665,23 @@ async function checkPages() {
         /action="\/tg\/unbind">\s*<input type="hidden" name="_csrf" value="[^"]+"><button>Отвязать/.test(r.text) &&
         r.text.indexOf(String(CHAT)) < 0 && /Бот заблокирован в чате/.test(r.text) && r.text.indexOf('<b>x</b>') < 0 && r.text.indexOf('<i>') < 0 && /не отвечено|не отправлено: ошибка/.test(r.text),
     '5 /tg bound: the chat\'s last 4 digits only, «Проверить», «Отвязать», blocked, the last messages; a bot name or code with markup is not shown', r.text.slice(r.text.indexOf('<main>')));
+    // receiver 0.41.0: the two warnings by BMW's data and the note of a lost access (report_bmw.js) have their words too, never «поездка»
+    const sentWas = fs.readFileSync(path.join(out, 'sent.json'), 'utf8');
+    fs.writeFileSync(path.join(out, 'sent.json'), JSON.stringify({ v: 1, sent: [{ id: 'trip-' + CAR + '-' + tripA, at: NOW - 60000, ok: true }, { id: 'bmw-lock-o61480', at: NOW - 40000, ok: true },
+        { id: 'bmw-open-d20261224', at: NOW - 30000, ok: true }, { id: 'bmw-lost-3', at: NOW - 20000, ok: false, code: 'expired' }, { id: 'bmw-other', at: NOW - 10000, ok: true }] }));
+    const bmwRu = ((await get(srv, '/tg')).text.match(/<tr><td>[^<]*<\/td><td>([^<]+)<\/td>/g) || []).map((x) => x.replace(/^.*<td>([^<]+)<\/td>$/, '$1')), bmwJ = (await get(srv, '/ui/api/tg')).json;
+    ok(bmwRu.join(',') === 'доступ к BMW,доступ к BMW,что-то открыто,машина не закрыта,поездка' && bmwJ && bmwJ.sent && bmwJ.sent.map((x) => x.kind).join(',') === 'bmw,bmw,open,lock,trip' && bmwJ.sent[1].why === 'больше суток в очереди',
+        '5 /tg «Последние сообщения» and /ui/api/tg (0.41.0): «машина не закрыта» (lock), «что-то открыто» (open), «доступ к BMW» (bmw) for ids bmw-lock-, bmw-open- and any other bmw-',
+        bmwRu.join(',') + ' | ' + (bmwJ && bmwJ.sent ? bmwJ.sent.map((x) => x.kind).join(',') : 'no json'));
+    fs.writeFileSync(path.join(out, 'sent.json'), sentWas);
+    ok(['bmw-lock-o61480.json', 'bmw-open-d20261224.json', 'bmw-lost-3.json'].every((f) => RS.QUEUE_RE.test(f)) && ['bmw.json', 'bmw-.json', 'bmw-lock-o1.json.tmp', 'bmw-lock_o1.json', 'bmv-lock-o1.json', 'x-bmw-lock-o1.json'].every((f) => !RS.QUEUE_RE.test(f)),
+        '5 the queue\'s pattern takes bmw-lock-o61480.json, bmw-open-d20261224.json, bmw-lost-3.json (0.41.0)', RS.QUEUE_RE.source);
+    const bmwIds = ['bmw-lock-o61480', 'bmw-open-d20261224', 'bmw-lost-3'], bmwPut = [];
+    for (const id of bmwIds) bmwPut.push(await srv.hook.rs.enqueue({ id, kind: 'bmw', text: 'x', silent: false, created: NOW }).then(() => 'ok', (e) => e.code));
+    const bmwListed = (await srv.hook.rs.queueList()).map((x) => x.name).filter((f) => /^bmw-/.test(f)).sort();
+    ok(bmwPut.join() === 'ok,ok,ok' && bmwListed.join() === 'bmw-lock-o61480.json,bmw-lost-3.json,bmw-open-d20261224.json' && (await srv.hook.rs.enqueue({ id: 'bmx-1', kind: 'bmw', text: 'x', silent: false, created: NOW }).then(() => 'ok', (e) => e.code)) === 'bad_id',
+        '5 ... the store queues such ids and lists them (so the cap of 50 counts them); another prefix is still refused', bmwPut.join() + ' | ' + bmwListed.join());
+    bmwIds.forEach((id) => fs.unlinkSync(path.join(dir, 'tg', 'queue', id + '.json')));
     r = await formPost(srv, '/tg/test');
     const q = fs.readdirSync(path.join(dir, 'tg', 'queue'));
     const qt = readJ(path.join(dir, 'tg', 'queue', 'test-1.json'));
@@ -972,6 +989,14 @@ async function checkBridge() {
     await until(() => !exists(path.join(tg, 'queue', 'trip-car-a-20261215-1800-aaaa07.json')), 10000);
     se = readJ(path.join(tg, 'out', 'sent.json')).sent;
     ok(api.sends().length === nSend && se.some((x) => x.id === 'trip-car-a-20261215-1800-aaaa07' && x.code === 'expired'), '7 a message over 24 h in the queue: refused (expired), not sent');
+    // «Машина не закрыта» and «Открыто» live an hour
+    const nBmw = api.sends().length;
+    const brief = [['bmw-lock-o61480', 61], ['bmw-open-o61480', 61], ['bmw-lost-1', 61], ['bmw-lock-o61481', 59]];
+    brief.forEach((x) => queueMsg(tg, x[0], 'BMW-' + x[0], { created: NOWB - x[1] * 60000 }));
+    await until(() => brief.every((x) => !exists(path.join(tg, 'queue', x[0] + '.json'))), 10000);
+    se = readJ(path.join(tg, 'out', 'sent.json')).sent;
+    ok(api.sends().length === nBmw + 2 && brief.map((x) => { const y = se.filter((z) => z.id === x[0])[0] || {}; return y.ok ? 'sent' : y.code; }).join() === 'expired,expired,sent,sent',
+        '7 a warning of BMW\'s that waited over an hour: expired, not sent; the lost access and a younger one go', brief.map((x) => JSON.stringify(se.filter((z) => z.id === x[0]))).join(' '));
     // 409: deleteWebhook once, then 60 s
     SLEEPS.length = 0;
     api.script.getUpdates = [{ status: 409 }, { status: 409 }];

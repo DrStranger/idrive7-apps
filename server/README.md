@@ -5,38 +5,42 @@ in 60-second segments and sends them, when iDrive has internet, to **your own se
 a small Node program in Docker that keeps the segments and shows the trips on a Russian web page (charts, the GPS
 track, CSV and GPX downloads). Nothing goes anywhere else.
 
-Since receiver 0.31.0 the same image runs two helpers next to it, each in its own container: the **camera builder**
+Since receiver 0.31.0 the same image runs helpers next to it, each in its own container, three by now: the **camera builder**
 (`cams`), which collects speed-camera places from open sources (OpenStreetMap and official lists, never Waze, Google
 or paid bases) and makes packs for the car, and the **Telegram bridge** (`tg`), which sends you one message per trip and one per refuel
-and, with a Claude API key of yours, has the receipts and work orders read that you photograph (0.38.0; off without a key).
+and, with a Claude API key of yours, has the receipts and work orders read that you photograph (0.38.0; off without a key), and **BMW's helper** (`cardata`, 0.41.0; off without a
+Client ID), which asks BMW CarData how the car is between the trips: locked or not, what stands open, fuel, tyres. Never where it is.
 The receiver itself also makes a report of every finished trip (runs 0–100 and 80–120, temperatures, tyres) and keeps
 records.
 
 - `receiver.js`, `lib/`: the server (Node 24, only Node's own modules). It uses `../shared/rec_format.js`, the same
   segment format file the car runs, and `../shared/runs.js`, the car's own run timer (the trip report takes the car's
   0-100 and 80-120 from the segments and times older apps' trips with that same file). `lib/cams_*.js` (the page
-  «Камеры» and the cameras' API), `lib/report_*.js` with `lib/car_health.js` (trip reports, «Состояние», «Рекорды», «Telegram», «Документы») and `lib/racebox*.js` (the
+  «Камеры» and the cameras' API), `lib/report_*.js` with `lib/car_health.js` (trip reports, «Состояние», «Рекорды», «Telegram», «Документы»), `lib/report_bmw.js` with `lib/bmw_*.js` (the block «По данным BMW») and `lib/racebox*.js` (the
   page «RaceBox»: a RaceBox session lined up with the car's trip, `RACEBOX.md`) are modules it loads by itself.
 - `cams/`: the camera builder (`CAMS.md`); `../shared/cams_pack.js` is the pack format the car will read.
 - `tg/`: the Telegram bridge (`REPORTS.md`) and the reading of papers by Claude (`PAPERS.md`).
+- `cardata/`: BMW's helper: the login at BMW, the requests, the stream (`CARDATA.md`).
 - `replay/`: the trips on the server through the car's camera matcher, run by hand in a one-off container («Прогон
   поездок» below, `CAMS.md` «Replay»); not in the image, it runs from the repo checkout.
 - `API.md`: what the car and the server say to each other.
 - `compose.yaml` + `Caddyfile`: the server with Caddy in front, which gets a Let's Encrypt certificate by itself.
 - `compose.proxy.yaml`: the same without Caddy, the receiver on 127.0.0.1:8080, for a host that already runs a proxy.
 - `Dockerfile` (+ `Dockerfile.dockerignore`, and the repo root's `.dockerignore` for Docker's classic builder):
-  built from the repo root; it copies `receiver.js`, `lib/`, `cams/`, `tg/`, `shared/rec_format.js`,
-  `shared/runs.js` and `shared/cams_pack.js` only, so the image never holds `.env`, `data/` or the docs, whichever
+  built from the repo root; it copies `receiver.js`, `lib/`, `cams/`, `tg/`, `cardata/`, `shared/rec_format.js`,
+  `shared/runs.js` and `shared/cams_pack.js` only, so the image never holds `.env`, `data/`, `bmw-keys/` or the docs, whichever
   builder runs.
 - `NOTICE`: the licences of the camera data and whose it is.
 - Tests: `node tools/receiver_check.js`, `node tools/cams_check.js`, `node tools/report_check.js`,
-  `node tools/papers_check.js`, `node tools/papers_bridge_check.js`, `node tools/papers_e2e_check.js` and `node tools/replay_check.js` from the repo root (Node 20 or later, offline).
+  `node tools/papers_check.js`, `node tools/papers_bridge_check.js`, `node tools/papers_e2e_check.js`, `node tools/cardata_check.js`,
+  `node tools/cardata_mqtt_check.js`, `node tools/cardata_web_check.js`, `node tools/cardata_e2e_check.js` and `node tools/replay_check.js` from the repo root (Node 20 or later, offline).
 
 ## Быстрый старт
 
 Нужны: VPS с Linux и Docker, 1 ядро и 1 ГБ памяти, свой домен. На VPS с 512 МБ — только со swap-файлом на 1 ГБ:
-четыре контейнера вместе с Docker в 512 МБ без swap не помещаются (раз в неделю сборщик камер берёт до 256 МБ, с
-купленными файлами камер у их предела — до 400 МБ; compose даёт ему 640 МБ).
+пять контейнеров вместе с Docker в 512 МБ без swap не помещаются (раз в неделю сборщик камер берёт до 256 МБ, с
+купленными файлами камер у их предела — до 400 МБ; compose даёт ему 640 МБ). Пятый, `cardata` (0.41.0), получает не больше 128 МБ, а без Client ID просто спит. Если на 1 ГБ памяти
+у вас работает что-то ещё, swap-файл сделайте и там.
 Swap-файл (один раз):
 ```sh
 sudo fallocate -l 1G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
@@ -65,16 +69,17 @@ echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
    Compose примет `$` за начало переменной и обрежет пароль (сервер тогда не запустится или войти не получится).
 4. **Папки для данных.**
    ```sh
-   mkdir -p data/cams/in data/tg && sudo chown -R 1000:1000 data
+   mkdir -p data/cams/in data/tg data/cardata/in bmw-keys && sudo chown -R 1000:1000 data bmw-keys
    ```
-   `data/` — поездки и ключи, `data/cams` — база камер, `data/tg` — Telegram. Их хозяин — пользователь 1000 из
+   `data/` — поездки и ключи, `data/cams` — база камер, `data/tg` — Telegram, `data/cardata` — состояние машины от BMW, `bmw-keys` — вход в BMW
+   (папка нужна, даже если BMW вы не подключаете). Их хозяин — пользователь 1000 из
    контейнеров. Если Docker сам создаст папку (от root), контейнер не сможет в неё писать.
 5. **Запуск.**
    ```sh
    docker compose up -d --build
    ```
-   Проверка: `curl https://rec.example.com/healthz` отвечает `{"ok":true}`, а `docker compose ps` показывает четыре
-   контейнера: `receiver`, `cams`, `tg`, `caddy`.
+   Проверка: `curl https://rec.example.com/healthz` отвечает `{"ok":true}`, а `docker compose ps` показывает пять
+   контейнеров: `receiver`, `cams`, `tg`, `cardata`, `caddy`.
    Если хотите заранее убедиться, что машина (Node 8) примет сертификат:
    ```sh
    docker run --rm node:8.16.2-alpine node -e "const t=require('tls');require('https').get({host:'rec.example.com',path:'/healthz',checkServerIdentity:(h,c)=>t.checkServerIdentity(h,c&&!c.subject?Object.assign({},c,{subject:{}}):c)},r=>console.log(r.statusCode,r.socket.getCipher().name)).on('error',e=>console.log('ERR',e.code||e.message))"
@@ -92,6 +97,8 @@ echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
 10. **Telegram** (по желанию): отчёт о каждой поездке в Telegram — см. «Telegram по шагам» ниже.
 11. **Чеки по фото** (по желанию, нужен Telegram): фото чека или заказ-наряда боту, и расход записан — см. «Чеки по фото:
     ключ Claude по шагам» ниже.
+12. **Данные BMW** (по желанию): закрыта ли машина, пока она стоит, топливо и шины между поездками, и сообщение в Telegram, если она
+    осталась незакрытой — см. «Данные BMW» ниже.
 
 Камеры настраивать не нужно: сборщик начнёт сам после запуска. Через несколько минут на странице «Камеры» появится
 Сербия, через час — остальная Европа (см. «Камеры» ниже).
@@ -122,12 +129,13 @@ echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
 sudo tar czf ~/catrec-$(date +%F).tgz -C ~/dash/server data .env
 ```
 или `sudo rsync -a ~/dash/server/data/ backup-host:catrec/`. Сегменты после записи не меняются, так что копировать
-можно на ходу.
+можно на ходу. Папку `bmw-keys` (вход в BMW) копировать не нужно: после восстановления создайте её командой из шага 4 «Быстрого старта» и нажмите
+«Подключить BMW» заново.
 
 **Обновление.**
 ```sh
 cd ~/dash && git pull && cd server
-mkdir -p data/cams/in data/tg && sudo chown -R 1000:1000 data
+mkdir -p data/cams/in data/tg data/cardata/in bmw-keys && sudo chown -R 1000:1000 data bmw-keys
 docker compose up -d --build
 ```
 Вторая строка нужна при переходе на сервер 0.31.0 (появились папки `data/cams`, `data/cams/in` и `data/tg`); повторять
@@ -135,12 +143,15 @@ docker compose up -d --build
 доступа к папке» — тогда выполните её и `docker compose restart`. При переходе на 0.34.0 логин и пароль из `.env`
 сервер переносит к себе сам, войти можно с прежними (см. «Пароль»).
 
+При переходе на 0.41.0 выполните вторую строку: появились папки `data/cardata` и `bmw-keys`. Без неё сервер работает как раньше, но данных BMW
+не будет: их модуль не сможет писать в свои папки.
+
 При переходе на 0.40.0 выполните ещё `docker compose restart caddy`. В `Caddyfile` появилось правило для PDF из
 приложения, а Caddy читает этот файл только при запуске. Без перезапуска PDF больше 2 МБ с телефона не пройдёт; фото
 проходят и так.
 
-**Журнал сервера:** `docker compose logs -f receiver` (сборщик камер — `cams`, Telegram — `tg`). Ключей, паролей,
-токена, кук, координат и того, что написано в чеках, в нём нет.
+**Журнал сервера:** `docker compose logs -f receiver` (сборщик камер — `cams`, Telegram — `tg`, данные BMW — `cardata`). Ключей, паролей,
+токенов, кук, координат, VIN и того, что написано в чеках, в нём нет.
 
 ## Пароль
 
@@ -590,6 +601,68 @@ VIN сервер просит не переписывать, но на само�
   `docker compose restart caddy`. Если у вас свой nginx — добавьте блок `location = /api/app/v1/upload/page` из примера ниже.
 - Документ долго «Ждёт чтения» — причины те же, что у фото боту (список выше). Сервер пробует сам до 14 дней.
 
+### Данные BMW
+
+С 0.41.0 сервер может сам узнавать у BMW, что с машиной, пока она стоит: закрыта ли, не открыто ли окно, сколько топлива, какое давление в шинах.
+Свои поездки машина присылает только через вайфай, а BMW знает её состояние сразу, как её закрыли. На странице «Состояние» появляется блок «По данным BMW»,
+в Telegram приходят два предупреждения: «Машина не закрыта» и «Открыто: …». Где находится машина, сервер у BMW не спрашивает вовсе.
+
+Нужны: учётная запись BMW, в которой вы основной пользователь машины, и Telegram («Telegram по шагам»), если хотите предупреждения.
+
+1. **Кабинет BMW CarData.** На сайте BMW войдите в свою учётную запись, откройте машину и раздел «BMW CarData». Создайте клиента. BMW покажет Client ID:
+   строку из букв, цифр и дефисов. Скопируйте её.
+2. **Две услуги.** У этого клиента включите «CarData API» и «CarData Stream». Сделайте это до шага 6: если включить позже, BMW на сервере придётся отключить и подключить заново.
+3. **Поток.** В разделе «CarData Stream» откройте выбор данных и отметьте, что BMW будет присылать. Для предупреждений нужны:
+   - замок и двери: `vehicle.cabin.door.lock.status` и четыре строки `vehicle.cabin.door.….isOpen`;
+   - окна: четыре строки `vehicle.cabin.window.….status`;
+   - багажник и капот: `vehicle.body.trunk.isOpen`, `vehicle.body.trunk.door.isOpen`, `vehicle.body.hood.isOpen`;
+   - «машиной пользуются»: `vehicle.isMoving`, `vehicle.drivetrain.engine.isIgnitionOn`, `vehicle.drivetrain.engine.isActive`, `vehicle.vehicle.travelledDistance` (по ним сервер понимает, что вы в машине, и не пишет зря). Без них он молчит, если машину открыли там, где она стояла закрытой: вдруг вы уезжаете.
+
+   Топливо, запас хода, шины, 12 В, ТО и ошибки можно отметить тоже (полный список — `CARDATA.md`), сервер берёт их и без потока. **Строки с `currentLocation` не отмечайте**: место машины серверу не нужно.
+   Кабинет покажет Host и Port потока: если они не `customer.streaming-cardata.bmwgroup.com` и `9000`, впишите свои в `.env` строками `RECV_BMW_STREAM_HOST=…` и `RECV_BMW_STREAM_PORT=…`.
+4. **Настройка.** На сервере впишите Client ID в `.env` (`cd ~/dash/server && nano .env`), без кавычек и пробелов: `RECV_BMW_CLIENT_ID=ваш-client-id`
+5. **Папки и запуск.**
+   ```sh
+   mkdir -p data/cams/in data/tg data/cardata/in bmw-keys && sudo chown -R 1000:1000 data bmw-keys
+   docker compose up -d --build
+   ```
+   `docker compose ps` покажет пять контейнеров, новый называется `cardata`.
+6. **Подключение.** На сайте откройте «Состояние» и нажмите **«Подключить BMW»**. Появятся код и кнопка «Открыть сайт BMW»: войдите там под своей учётной записью BMW и подтвердите код.
+   Страница сама покажет «Подключено», через несколько секунд появятся данные. Пароль от BMW сервер не видит и не хранит.
+
+**Как это работает.**
+- С потоком BMW сам сообщает серверу, когда машину открыли или закрыли. Если она простояла незакрытой или с чем-то открытым 10 минут, сервер переспрашивает BMW и пишет в Telegram:
+  обычно через 10–12 минут после того, как машина сообщила о себе. Эти минуты он ждёт нарочно: вдруг вы ещё рядом.
+- Без потока сервер спрашивает BMW раз в 36 минут, и сообщение приходит в пределах 45 минут. Всё, что показывает страница, есть и без потока.
+- На одну стоянку одно сообщение каждого вида. Проехали хотя бы километр и снова оставили незакрытой: придёт новое.
+- В сообщении и на странице всегда стоит время данных BMW. Если машина стоит неделю, данные будут недельной давности, и это нормально: машина сообщает BMW о себе, когда её закрывают после поездки.
+- BMW даёт 50 запросов в сутки. По расписанию сервер тратит не больше 44, кнопка «Обновить» берёт из остатка: три раза в сутки.
+- У BMW одно подключение к потоку на учётную запись. Если поток слушает другая программа, они будут выбивать друг друга: оставьте одну.
+
+**Чего сервер знать не может.**
+- Рядом ли вы. Если сидеть в незакрытой машине 10 минут с выключенным зажиганием и ничего не трогать, сообщение придёт. Не нравится: `RECV_BMW_WARN_LOCK=off`, `RECV_BMW_WARN_OPEN=off` в `.env`.
+- Стоите ли вы на заправке. Пока BMW не присылает зажигание (шаг 3), короткая остановка в незакрытой машине выглядит как стоянка. Страница об этом предупреждает.
+- Что было там, где у машины нет связи. Если её открыли, а закрыли в подземном гараже, BMW об этом не узнает, и сообщение может прийти зря. Смотрите на время в сообщении.
+
+**Что где хранится.** Client ID лежит только в `.env`. Вход в BMW лежит в папке `bmw-keys` рядом с `data`: её видит только та часть сервера, что ходит в BMW, сайт до неё не дотягивается.
+В резервную копию её класть не нужно: после восстановления просто нажмите «Подключить BMW». В журнале и на страницах нет VIN, номера учётной записи BMW и ключей входа.
+Если сервер был выключен больше двух недель, BMW забывает вход: придёт сообщение в Telegram, нажмите «Подключить BMW» заново.
+
+**Отключить.** «Состояние» → «Отключить BMW»: сервер забывает вход и убирает свой набор данных у BMW. Совсем убрать: очистите `RECV_BMW_CLIENT_ID` в `.env`, выполните `docker compose up -d` и удалите клиента в кабинете BMW CarData.
+
+**Если что-то не так** (`docker compose logs cardata`):
+- «BMW не выдал код» — Client ID в `.env` не тот, или у него не включены «CarData API» и «CarData Stream»: шаги 1, 2 и 4.
+- «Код не подтвердили вовремя» — нажмите «Подключить BMW» ещё раз, код живёт несколько минут.
+- «BMW не отдаёт данные машины» — услугу «CarData API» включили после подключения: «Отключить BMW», потом «Подключить BMW».
+- «BMW не показывает серверу вашу машину» — в учётной записи вы не основной пользователь машины: это меняется в приложении My BMW.
+- «Поток BMW: BMW отказал…» — к потоку подключено что-то ещё, или он не настроен: шаг 3. Опрос при этом работает.
+- «Поток BMW: подключён, но замок и двери по нему не приходят» — в шаге 3 не отмечены строки про замок и двери.
+- «Поток BMW: … сервер не понимает их формат» — от вас ничего не нужно, это чинится обновлением. Опрос при этом работает.
+- «Запросы к BMW на сегодня кончились» — ничего не делайте, сервер продолжит сам. Если тем же Client ID пользуется другая программа, лимит у них общий.
+- «Доступ к BMW пропал» — нажмите «Подключить BMW» заново.
+- «Модуль BMW не отвечает» — `docker compose ps cardata`, `docker compose logs cardata`.
+- «Нет доступа к папке…» — команда из шага 5.
+
 ## Settings (.env)
 
 | variable | default | meaning |
@@ -616,16 +689,22 @@ VIN сервер просит не переписывать, но на само�
 | `RECV_CLAUDE_KEY` | (empty) | your Claude API key from platform.claude.com, scoped to one workspace: the bot reads photos of receipts and work orders (PAPERS.md). Empty: off, no request to Anthropic. Read by the `tg` container only |
 | `RECV_CLAUDE_MODEL` | `claude-opus-5-6` | the model that reads: `claude-opus-5-6`, `claude-sonnet-5-6` or `claude-haiku-5-5`; anything else is the default, with a warning in the log of `tg` |
 | `RECV_CLAUDE_USD` | `10` | how many US dollars a month (UTC) the reading may cost, 0.5-500, by the server's own estimate; a decimal comma or a dollar sign is fine, anything else is the default, with a warning in the log of `tg`. Looked at before each request, so the last one can go over it. Then the photos wait for the next month (35 days at most) |
+| `RECV_BMW_CLIENT_ID` | (empty) | the Client ID of your BMW CarData client («Данные BMW»): 8-64 letters, digits and hyphens. Empty: BMW off, not one request to it. Read by the `cardata` container only, never logged, written to no file |
+| `RECV_BMW_STREAM_HOST` | `customer.streaming-cardata.bmwgroup.com` | the host of BMW's stream, when BMW's portal shows you another one; it must end in `.bmwgroup.com`, anything else is the default, with a warning in the log of `cardata` |
+| `RECV_BMW_STREAM_PORT` | `9000` | its port |
+| `RECV_BMW_WARN_LOCK` | `on` | `off`: no «Машина не закрыта» in Telegram. Read by the receiver |
+| `RECV_BMW_WARN_OPEN` | `on` | `off`: no «Открыто: …» in Telegram. Read by the receiver |
 | `RECV_TOKENS` | (none) | tests only: static keys `car:token,...` for curl; the car always pairs |
 | `RECV_MAX_BODY` | `1048576` | the largest upload |
 | `RECV_TRUST_PROXY` | `1` in compose | take the client address from the proxy's X-Forwarded-For (rightmost entry) |
 | `RECV_DATA`, `PORT`, `RECV_HOST` | `/data`, `8080`, `0.0.0.0` | set by compose (tests listen on 127.0.0.1) |
 | `CAMS_DATA`, `TG_DATA` | `/data/cams`, `/data/tg` | set by compose for the `cams` and `tg` containers |
+| `CARDATA_DATA`, `CARDATA_KEYS` | `/data/cardata`, `/keys` | set by compose for the `cardata` container |
 
 ## Behind your own proxy
 
 Use `docker compose -f compose.proxy.yaml up -d --build` (after the same `mkdir`/`chown` as in step 4): the receiver
-listens on 127.0.0.1:8080 only; `cams` and `tg` run as with Caddy and listen on nothing. nginx example:
+listens on 127.0.0.1:8080 only; `cams`, `tg` and `cardata` run as with Caddy and listen on nothing. nginx example:
 
 ```nginx
 server {
@@ -684,12 +763,12 @@ Never a TLS-1.3-only ("modern") profile: the car's Node 8 has OpenSSL 1.0.2.
 - Ids from the car must match strict patterns, so a path never leaves `data/`; every value shown is escaped.
 - The container runs as uid 1000, read-only, without capabilities, with 256 MB of memory; a 3-hour trip's page and
   downloads need about 20 MB.
-- Three processes, one image, each in its own container (uid 1000, read-only, no capabilities, `no-new-privileges`):
+- Four processes, one image, each in its own container (uid 1000, read-only, no capabilities, `no-new-privileges`):
   `receiver` takes requests (through Caddy) and makes one kind of outbound connection only: a GET of a map tile from
   the tile provider over https (`RECV_TILES`, lib/tiles.js: the tile's address and the site's User-Agent and Referer,
   never a cookie, a key or a trip; `RECV_TILES=off`: none at all); `cams` (640 MB: room for the camera
   files' budget, server/CAMS.md) only fetches from Overpass and the official open-data portals over https and sees only
-  `data/cams`; `tg` (192 MB) is below. Neither
+  `data/cams`; `tg` (192 MB) and `cardata` (128 MB) are below. No
   helper gets `.env` (no password, no car keys), sees a trip or listens on a port. They talk to the receiver through
   files only, each file with one writer: the receiver writes `data/cams/in` (mounted read-only into `cams`), the builder
   `data/cams/out`. The receiver treats the builder's files as untrusted too: folders must be real folders, files are
@@ -702,6 +781,11 @@ Never a TLS-1.3-only ("modern") profile: the car's Node 8 has OpenSSL 1.0.2.
   `data/tg/out`; the receiver treats the bridge's files as untrusted (no links followed, at most 1 MiB, the papers' list 4 MiB and a page of a paper 15 MiB, its own tmp in
   `data/reports/tmp`, never in `data/tg`). Messages carry no coordinates, places or addresses, and link previews are off
   (Telegram does not fetch the trip page).
+- BMW's helper is its own container (`cardata`): it sees only `data/cardata` (its `in/`, the receiver's, read-only) and `bmw-keys`, talks only to customer.bmwgroup.com,
+  api-cardata.bmwgroup.com and the stream's host under `bmwgroup.com`, each over TLS with the usual certificate check, and is the only one that gets `RECV_BMW_CLIENT_ID` (compose sets it empty
+  for the receiver). BMW's tokens, the account's number and the VIN are in `bmw-keys/keep.json` (0600) and nowhere else: outside `data/`, so the process that faces the internet cannot read them and the
+  backup does not copy them. The receiver treats the helper's two files as untrusted (no links followed, 8 and 16 KiB, only known names and numbers in their ranges; the one link it shows must be https under
+  `bmwgroup.com`). The place of the car is never asked, and thrown away if BMW sends it. The app's key reads the block too, with BMW's code while you connect; that code opens nothing without your login at BMW.
 - The phone app (APP.md): each phone has a key of its own, made on the phone and let in by a code from «Машины» (10 minutes, one phone); the server keeps
   only its SHA-256, and «Отключить» ends it at once. The key reads what the site shows and opens nothing else: not the site, not a car's API. Since 0.40.0 it
   can also add papers (and with them a fuel price and service history), and nothing more: it changes and deletes nothing and chooses no file name. A page is

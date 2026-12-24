@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { cutsOf, LineKey, PressureChart, WHEELS } from './car-chart';
+import { BmwBlock } from './car-bmw';
 
 type State = { word: string; tone: 'ok' | 'warn' | 'dim'; low?: boolean };
 
@@ -457,14 +458,29 @@ function Service({ s: { oil, last } }: { s: CarService }) {
   );
 }
 
+/** The codes of a button (?m=) that went through: their message is good news, any other says why the button did not work. */
+const DONE = ['undo', 'bmw_connect', 'bmw_disconnect', 'bmw_cancel', 'bmw_refresh', 'bmw_fresh'];
+
 export default function CarPage() {
   const [sp, setSp] = useSearchParams();
   const want = sp.get('car'),
     m = sp.get('m');
   const q = new URLSearchParams({ ...(want ? { car: want } : {}), ...(m ? { m } : {}) }).toString();
-  const { data, error, loading, reload } = useData<CarHealth>('/ui/api/car' + (q ? '?' + q : ''));
+  // BMW's block changes without a button: the page reads itself again every 2 s while something is on its way there
+  // (a button's work, the code, the first values), once a minute while BMW is connected, else never
+  const [every, setEvery] = useState<number | undefined>(undefined);
+  const { data, error, loading, reload } = useData<CarHealth>('/ui/api/car' + (q ? '?' + q : ''), every);
   const [busy, setBusy] = useState(false);
   const [fail, setFail] = useState<string | null>(null);
+  const onWay = !!data?.bmw?.busy;
+  const pace = onWay ? 2000 : data?.bmw?.state === 'on' ? 60000 : undefined;
+  useEffect(() => setEvery(pace), [pace]);
+  // what a BMW button answered stands while its work is on the way; once that is over the block itself says how it ended
+  const wasOnWay = useRef(false);
+  useEffect(() => {
+    if (wasOnWay.current && !onWay && m !== null && m.startsWith('bmw_')) setSp(want ? { car: want } : {}, { replace: true });
+    wasOnWay.current = onWay;
+  }, [data]);
 
   /** One of the page's buttons: the old page's form, then the message its answer names and the page read again. */
   const act: Act = async (path, fields) => {
@@ -504,11 +520,13 @@ export default function CarPage() {
       />
       <div className="space-y-2.5 empty:hidden">
         {/* a change that went through has its own line at the tyres */}
-        {data.message && m !== 'wheels' && <Note tone={m === 'undo' ? 'ok' : 'warn'}>{data.message}</Note>}
+        {data.message && m !== 'wheels' && <Note tone={m !== null && DONE.includes(m) ? 'ok' : 'warn'}>{data.message}</Note>}
         {fail && <Note tone="warn">{fail}</Note>}
       </div>
+      {/* BMW's word of the car: first once it is set up, whatever the trips say; else one quiet line at the very bottom */}
+      {data.bmw?.first && <BmwBlock b={data.bmw} busy={busy} act={act} />}
       {data.car && data.counting > 0 ? (
-        <Note>Сервер считает старые поездки: осталось {data.counting}</Note>
+        <Note className={data.bmw?.first ? 'mt-12' : undefined}>Сервер считает старые поездки: осталось {data.counting}</Note>
       ) : data.car ? (
         <>
           <Tyres key={data.car} car={data.car} t={data.tyres} busy={busy} act={act} />
@@ -518,6 +536,7 @@ export default function CarPage() {
         <Empty title="Поездок пока нет">Давление и расход появятся после первых поездок.</Empty>
       )}
       {data.service && <Service s={data.service} />}
+      {data.bmw && !data.bmw.first && <BmwBlock b={data.bmw} busy={busy} act={act} />}
     </div>
   );
 }

@@ -235,7 +235,9 @@ async function make(ctx) {
             fuel: { level_l: f.level_l, range_km: f.range_km, at: f.at, l100: f.current ? f.current.l100 : null, tank_km: f.current ? f.current.km : null },
             odo, tyres: { enough: t.enough, seen: t.seen, verdict: t.verdict, wheels: w },
             oil: c.service && c.service.oil ? { ago: c.service.oil.ago, next: c.service.oil.next, left: c.service.oil.left, leftDays: c.service.oil.leftDays } : null,
-            last: last && { car: last.car, trip: last.trip, start: last.start, duration_ms: last.duration_ms, km: Math.round(last.dist_m / 100) / 10 }
+            last: last && { car: last.car, trip: last.trip, start: last.start, duration_ms: last.duration_ms, km: Math.round(last.dist_m / 100) / 10 },
+            // the car as BMW last told it (report_bmw.js), with BMW's own time, not the trip's: the values alone, no code, no button
+            bmw: c.bmw ? c.bmw.car : null
         };
     }
 

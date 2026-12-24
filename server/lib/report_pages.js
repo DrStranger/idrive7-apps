@@ -6,14 +6,15 @@
  *                                        the Telegram line
  *   /car «Состояние»                         the tyres at 20 °C against their own habit, the fuel per tank (car_health.js); ?car=<id>;
  *                                        «Сменил колёса» and «Отменить» (POST /car/wheels, /car/wheels-undo: report_web.js); what was done
- *                                        to the car last, by the owner's papers (report_papers.js service())
+ *                                        to the car last, by the owner's papers (report_papers.js service()); the block «По данным BMW»
+ *                                        (report_bmw.js): first once BMW is set up, one quiet line at the bottom until then
  *   /papers «Документы»                   his receipts and work orders (report_papers.js looks()): the sums of the years, each paper, its
  *                                        photos (/ui/papers/<file>), «Удалить» (POST /papers/delete)
  *   /records «Рекорды»                    best 0-100 and 80-120, the tens, the latest 20, other records, tyres
  *   /tg «Telegram»                        off / not answering / the binding code / bound (check, unbind), send errors
  *
- * Everything from a file goes through esc(): the bridge's files (tg/out) are written by another process. Times on
- * these pages are in RECV_TZ like the rest of the site.
+ * Everything from a file goes through esc(): the bridge's files (tg/out) and the BMW helper's (cardata/out) are written by
+ * another process. Times on these pages are in RECV_TZ like the rest of the site.
  */
 const H = require('./http');
 const S = require('./svg');
@@ -23,6 +24,7 @@ const Health = require('./car_health');
 const Pay = require('./report_price');
 const Price = require('./fuel_price');
 const Paper = require('./paper');
+const BmwText = require('./bmw_text');
 
 const esc = S.esc;
 const isNum = (v) => typeof v === 'number' && isFinite(v);
@@ -52,7 +54,8 @@ const MODES_SHOWN = 8;
 /**
  * The kind of a message the bridge sent, by its queue id: 'trip-' a trip's report, 'fuel-' a refuel, 'price-' the answer to
  * what the owner paid for one, 'paper-' to a photo of his, 'sum-' a week's or a month's summary, 'test-' «Проверить», 'auth-login-' and 'auth-storm-'
- * the receiver's notes of a login (receiver.js noteMaker). Anything else counts as a trip.
+ * the receiver's notes of a login (receiver.js noteMaker), 'bmw-lock-' and 'bmw-open-' the two warnings by BMW's data, any other 'bmw-' the note
+ * of a lost access to BMW (report_bmw.js). Anything else counts as a trip.
  */
 function sentKind(id) {
     if (typeof id !== 'string') return 'trip';
@@ -63,10 +66,16 @@ function sentKind(id) {
     if (id.indexOf('sum-') === 0) return 'sum';
     if (id.indexOf('auth-storm-') === 0) return 'storm';
     if (id.indexOf('auth-') === 0) return 'login';
+    if (id.indexOf('bmw-lock-') === 0) return 'lock';
+    if (id.indexOf('bmw-open-') === 0) return 'open';
+    if (id.indexOf('bmw-') === 0) return 'bmw';
     return 'trip';
 }
 const TEMP_NOTE = 'Давление приведено к 20 °C, чтобы мороз и нагрев не мешали сравнивать.';
-const SENT_RU = { trip: 'поездка', fuel: 'заправка', price: 'цена', paper: 'документ', sum: 'итоги', test: 'проверка', login: 'вход на сайт', storm: 'попытки входа' };
+const SENT_RU = {
+    trip: 'поездка', fuel: 'заправка', price: 'цена', paper: 'документ', sum: 'итоги', test: 'проверка', login: 'вход на сайт', storm: 'попытки входа',
+    lock: 'машина не закрыта', open: 'что-то открыто', bmw: 'доступ к BMW'
+};
 
 /** A drive_mode (a CSV cell, a wire number, a run's bucket) in Russian; an unknown one as it came; null for none. */
 
@@ -116,8 +125,8 @@ const MSG = {
     error: 'Не получилось записать файл на сервере. Подробности: docker compose logs receiver'
 };
 
-/** /car after a button (?m=). */
-const CAR_MSG = {
+/** /car after a button (?m=): the wheels', and those of the block «По данным BMW» (bmw_text.js MSG: bmw_connect, bmw_busy, ...). */
+const CAR_MSG = Object.assign({
     wheels: 'Готово, отмечено.',
     undo: 'Отметка снята, давление считаю как раньше.',
     notrip: 'Такой поездки нет. Обновите страницу и выберите ещё раз.',
@@ -125,7 +134,7 @@ const CAR_MSG = {
     nocar: 'Такой машины нет.',
     norep: 'Нет доступа к папке data/reports на сервере. На сервере: sudo chown -R 1000:1000 data',
     error: MSG.error
-};
+}, BmwText.MSG);
 /** /papers after a button (?m=). */
 const PAPER_MSG = {
     deleted: 'Удалил.',
@@ -244,7 +253,8 @@ function make(o) {
         Pay.costs(v.fuel, car === null ? [] : await rs.prices(car));
         const said = v.tyres.verdict.map((w) => X.warnText(w));
         v.tyres.verdict = said.length ? said.join('. ') : null;
-        return Object.assign({ message: msgOf(CAR_MSG, m), cars, car, counting: car === null ? 0 : o.waiting(await rs.index(car), car, 0).length }, v, { service: await serviceData(car).catch(() => null) });
+        // bmw: the car between the trips as BMW tells it, with BMW's own times; null for another car than the one that drove last
+        return Object.assign({ message: msgOf(CAR_MSG, m), cars, car, counting: car === null ? 0 : o.waiting(await rs.index(car), car, 0).length }, v, { service: await serviceData(car).catch(() => null), bmw: await o.bmw.view(car) });
     }
 
     /**
@@ -353,9 +363,12 @@ function make(o) {
         const d = await carData(url.searchParams.get('car'), url.searchParams.get('m'));
         let b = '<h1>Состояние</h1>' + (d.message ? '<p class="box">' + esc(d.message) + '</p>' : '');
         if (d.cars.length > 1) b += '<p>' + d.cars.map((c) => (c === d.car ? '<b>' + esc(c) + '</b>' : '<a href="/car?car=' + esc(c) + '">' + esc(c) + '</a>')).join(' · ') + '</p>';
-        b += d.car === null ? '<p>Поездок пока нет: давление и расход появятся после первых поездок.</p>' :
-            d.counting ? '<p>' + X.COUNTING + d.counting + '.</p>' : tyresHtml(d) + fuelHtml(d);
-        H.sendHtml(res, 200, ui.page('Состояние', b + serviceHtml(d.service)));
+        // «По данным BMW» does not hang on the trips: above everything once BMW is set up, else one quiet line after the rest
+        const bmw = o.bmw.html(d.bmw), first = !!(d.bmw && d.bmw.first);
+        b += (first ? bmw : '') + (d.car === null ? '<p>Поездок пока нет: давление и расход появятся после первых поездок.</p>' :
+            d.counting ? '<p>' + X.COUNTING + d.counting + '.</p>' : tyresHtml(d) + fuelHtml(d));
+        // while a button is being done or BMW's code waits, the page reads itself again
+        H.sendHtml(res, 200, ui.page('Состояние', b + serviceHtml(d.service) + (first ? '' : bmw), d.bmw && d.bmw.busy ? '<meta http-equiv="refresh" content="5">' : ''));
     }
 
     /* ---------------- /papers ---------------- */

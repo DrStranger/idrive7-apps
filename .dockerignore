@@ -1,12 +1,13 @@
-# The repo root as a Docker build context (server/Dockerfile: the trip recorder's receiver, the camera builder and the
-# Telegram bridge): only what the image runs, server/receiver.js, server/lib/, server/cams/, server/tg/, the shared
-# segment format, the car's run timer and the shared camera pack format. The classic builder (DOCKER_BUILDKIT=0,
-# docker-compose v1) reads only this file; BuildKit prefers server/Dockerfile.dockerignore, which holds the same list.
+# The repo root as a Docker build context (server/Dockerfile: the trip recorder's receiver, the camera builder, the
+# Telegram bridge and BMW CarData's helper): only what the image runs, server/receiver.js, server/lib/, server/cams/, server/tg/,
+# server/cardata/, the shared segment format, the car's run timer and the shared camera pack format. The classic builder
+# (DOCKER_BUILDKIT=0, docker-compose v1) reads only this file; BuildKit prefers server/Dockerfile.dockerignore, which holds the same list.
 *
 !server/receiver.js
 !server/lib
 !server/cams
 !server/tg
+!server/cardata
 !shared/rec_format.js
 !shared/runs.js
 !shared/cams_pack.js

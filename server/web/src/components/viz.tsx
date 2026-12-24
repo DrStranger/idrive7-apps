@@ -83,8 +83,10 @@ export function Code({ code, group = 3, className }: { code: string; group?: num
         <span
           key={i}
           className={cn(
-            'fig border-input flex items-center justify-center border sm:h-16 sm:w-12 sm:text-[40px]',
-            code.length > 6 ? 'h-12 w-8 text-[26px]' : 'h-14 w-11 text-[34px]', // eight still fit a phone's width
+            'fig border-input flex items-center justify-center border',
+            // eight still fit a phone's width; a longer one (BMW's, with its hyphen) keeps that size, so that it stays on one line
+            code.length > 6 ? 'h-12 w-8 text-[26px]' : 'h-14 w-11 text-[34px]',
+            code.length <= 8 && 'sm:h-16 sm:w-12 sm:text-[40px]',
             i > 0 && i % group === 0 && 'ml-3',
           )}
         >

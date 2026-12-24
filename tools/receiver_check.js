@@ -37,13 +37,14 @@
  *      in progress finish.
  *  13. Privacy: the key, the coordinates, the code and the password never reach the receiver's log.
  *  14. Memory (R10): a 3 h trip's page, CSV, Excel CSV and GPX in a child process under a 40 MB heap limit.
- *  15. Deployment files: Dockerfile (seven COPY lines: server/receiver.js, server/lib/, server/cams/, server/tg/,
+ *  15. Deployment files: Dockerfile (eight COPY lines: server/receiver.js, server/lib/, server/cams/, server/tg/, server/cardata/,
  *      shared/rec_format.js, shared/runs.js, shared/cams_pack.js; never the whole server/ folder), its .dockerignore and the repo root's
- *      (the same list), server/cams/ and server/tg/ hold code only, the Caddyfile (Let's Encrypt only, RSA, the chain to
+ *      (the same list), server/cams/, server/tg/ and server/cardata/ hold code only, the Caddyfile (Let's Encrypt only, RSA, the chain to
  *      ISRG Root X1, HSTS; 16 MB for a page of a paper from the phone app, in the README's nginx too); compose.yaml and compose.proxy.yaml read service by service: Caddy gets RECV_DOMAIN and
- *      nothing else from .env, the camera builder (cams) and the Telegram bridge (tg) are the same image with their own
- *      command, only their own settings (no env_file), only their own data folder, read-only, no port, no healthcheck;
- *      .env.example (RECV_TG_TOKEN empty), RECV_TG_TOKEN read by server/tg/ only, the helpers' VERSION, CHANGELOG's
+ *      nothing else from .env, the camera builder (cams), the Telegram bridge (tg) and BMW CarData's helper (cardata) are the same
+ *      image with their own command, only their own settings (no env_file), only their own data folder (cardata: ./bmw-keys too,
+ *      BMW's tokens, outside ./data and in no other container), read-only, no port, no healthcheck;
+ *      .env.example (RECV_TG_TOKEN and RECV_BMW_CLIENT_ID empty), RECV_TG_TOKEN read by server/tg/ only, RECV_BMW_CLIENT_ID by server/cardata/ only, the helpers' VERSION, CHANGELOG's
  *      newest «Receiver» entry the same (0.33.1); every module
  *      loads from the image's files alone (shared/runs.js for the trip reports, 0.31.1); API.md names
  *      every error code (the cameras' too) and route, README names every setting, the folders (mkdir, chown -R),
@@ -1473,7 +1474,7 @@ function composeOf(text) {
     return r;
 }
 
-/** What contract §6.1 asks of a helper service (cams, tg): its own command, settings, folder and memory, nothing else. */
+/** What contract §6.1 asks of a helper service (cams, tg, cardata): its own command, settings, folder and memory, nothing else. */
 const HELPERS = {
     cams: {
         command: '["node", "--max-old-space-size=384", "server/cams/main.js"]', mem: '640m', volume: ['- ./data/cams:/data/cams', '- ./data/cams/in:/data/cams/in:ro'],
@@ -1484,6 +1485,24 @@ const HELPERS = {
         env: ['TG_DATA: /data/tg', 'RECV_TG_TOKEN: ${RECV_TG_TOKEN:-}', 'RECV_CLAUDE_KEY: ${RECV_CLAUDE_KEY:-}', 'RECV_CLAUDE_MODEL: ${RECV_CLAUDE_MODEL:-}', 'RECV_CLAUDE_USD: ${RECV_CLAUDE_USD:-}',
             'RECV_CURRENCY: ${RECV_CURRENCY:-}'],
     },
+    cardata: {
+        command: '["node", "--max-old-space-size=64", "server/cardata/main.js"]', mem: '128m',
+        volume: ['- ./data/cardata:/data/cardata', '- ./data/cardata/in:/data/cardata/in:ro', '- ./bmw-keys:/keys'],
+        env: ['CARDATA_DATA: /data/cardata', 'CARDATA_KEYS: /keys', 'RECV_BMW_CLIENT_ID: ${RECV_BMW_CLIENT_ID:-}', 'RECV_BMW_STREAM_HOST: ${RECV_BMW_STREAM_HOST:-}',
+            'RECV_BMW_STREAM_PORT: ${RECV_BMW_STREAM_PORT:-}'],
+    },
+};
+/** What each helper is said to get, in the names of its cases. */
+const HELPER_SAYS = {
+    cams: ['CAMS_DATA, RECV_TZ, RECV_CAMS, RECV_CAMS_OVERPASS', './data/cams only (its in/, the receiver\'s, read-only: review S-2)'],
+    tg: ['TG_DATA, RECV_TG_TOKEN, RECV_CLAUDE_KEY, _MODEL and _USD, RECV_CURRENCY', './data/tg only'],
+    cardata: ['CARDATA_DATA, CARDATA_KEYS, RECV_BMW_CLIENT_ID, RECV_BMW_STREAM_HOST and _PORT', './data/cardata (its in/, the receiver\'s, read-only) and ./bmw-keys only'],
+};
+/** The binds of a helper as `docker compose config` tells them, by target: [target, the end of the source on the host, read-only]. */
+const HELPER_BINDS = {
+    cams: [['/data/cams', '/data/cams', false], ['/data/cams/in', '/data/cams/in', true]],
+    tg: [['/data/tg', '/data/tg', false]],
+    cardata: [['/data/cardata', '/data/cardata', false], ['/data/cardata/in', '/data/cardata/in', true], ['/keys', '/bmw-keys', false]],
 };
 const HELPER_KEYS = ['build', 'command', 'restart', 'depends_on', 'environment', 'volumes', 'read_only', 'tmpfs', 'cap_drop', 'security_opt', 'mem_limit',
     'healthcheck', 'stop_grace_period', 'logging'];
@@ -1523,6 +1542,7 @@ const IMAGE_COPIES = [
     'COPY --chown=root:root server/lib/ /app/server/lib/',
     'COPY --chown=root:root server/cams/ /app/server/cams/',
     'COPY --chown=root:root server/tg/ /app/server/tg/',
+    'COPY --chown=root:root server/cardata/ /app/server/cardata/',
     'COPY --chown=root:root shared/rec_format.js /app/shared/rec_format.js',
     'COPY --chown=root:root shared/runs.js /app/shared/runs.js',
     'COPY --chown=root:root shared/cams_pack.js /app/shared/cams_pack.js',
@@ -1536,7 +1556,7 @@ const WEB_COPIES = [
     'COPY server/web/src/ ./src/',
 ];
 /** The ignore list both .dockerignore files hold (§6.2), comments aside. */
-const IGNORE_LIST = ['*', '!server/receiver.js', '!server/lib', '!server/cams', '!server/tg', '!shared/rec_format.js', '!shared/runs.js', '!shared/cams_pack.js', '!server/web',
+const IGNORE_LIST = ['*', '!server/receiver.js', '!server/lib', '!server/cams', '!server/tg', '!server/cardata', '!shared/rec_format.js', '!shared/runs.js', '!shared/cams_pack.js', '!server/web',
     'server/.env', 'server/.env.*', 'server/data', '**/node_modules', 'server/web/dist', 'server/web/dev', 'server/web/*.md'];
 
 function checkDeployFiles() {
@@ -1550,7 +1570,7 @@ function checkDeployFiles() {
     const webCopies = webPart.split('\n').filter((l) => /^COPY /.test(l));
     ok(/^ARG NODE_IMAGE=node:24-alpine$/m.test(df) && /^FROM \$\{NODE_IMAGE\} AS web$/m.test(webPart) && at > 0 && copies.join('\n') === IMAGE_COPIES.join('\n') &&
         !copies.some((l) => /\sserver\/?\s|\s\.\s|\s\.\/?\s|\sshared\/?\s/.test(l + ' ')) && /^USER node$/m.test(imgPart) && /HEALTHCHECK[\s\S]*\/healthz/.test(imgPart) && /CMD \["node", "server\/receiver\.js"\]/.test(imgPart),
-        '15 Dockerfile: node:24-alpine (ARG NODE_IMAGE); the image\'s COPY lines: server/receiver.js, server/lib/, server/cams/, server/tg/, shared/rec_format.js, shared/runs.js, shared/cams_pack.js and the web page\'s dist/ from its build stage, never the whole server/ or shared/ folder (SEC1); USER node, HEALTHCHECK /healthz, the receiver by default',
+        '15 Dockerfile: node:24-alpine (ARG NODE_IMAGE); the image\'s COPY lines: server/receiver.js, server/lib/, server/cams/, server/tg/, server/cardata/, shared/rec_format.js, shared/runs.js, shared/cams_pack.js and the web page\'s dist/ from its build stage, never the whole server/ or shared/ folder (SEC1); USER node, HEALTHCHECK /healthz, the receiver by default',
         copies.join(' | '));
     ok(webCopies.join('\n') === WEB_COPIES.join('\n') && /^RUN npm ci /m.test(webPart) && /^RUN NODE_OPTIONS=--max-old-space-size=512 npm run build$/m.test(webPart) && !/NODE_ENV/.test(webPart) && /^ENV NODE_ENV=production$/m.test(imgPart),
         '15 Dockerfile\'s stage «web»: the page\'s sources only, npm ci (its devDependencies too: no NODE_ENV there), the build in a 512 MB heap (the 2 GB droplet); the image runs with NODE_ENV=production (the receiver serves the page then)',
@@ -1559,24 +1579,24 @@ function checkDeployFiles() {
     const di = listOf(read('Dockerfile.dockerignore'));
     let rootDi = null;
     try { rootDi = listOf(fs.readFileSync(path.join(ROOT, '.dockerignore'), 'utf8')); } catch (e) { rootDi = null; }
-    ok(di.join('\n') === IGNORE_LIST.join('\n'), '15 Dockerfile.dockerignore: everything out, then server/receiver.js, server/lib, server/cams, server/tg, shared/rec_format.js, shared/runs.js, shared/cams_pack.js, server/web in; .env, data, node_modules, the page\'s dist/ and dev/ out', di.join(' '));
+    ok(di.join('\n') === IGNORE_LIST.join('\n'), '15 Dockerfile.dockerignore: everything out, then server/receiver.js, server/lib, server/cams, server/tg, server/cardata, shared/rec_format.js, shared/runs.js, shared/cams_pack.js, server/web in; .env, data, node_modules, the page\'s dist/ and dev/ out', di.join(' '));
     // the image's files alone are enough: every module loads with only what the COPY lines take (a shared file that
     // starts to require another one, say shared/runs.js, would break the image's start, not the repo's tests)
     const img = tmpDir();
     const imgFiles = ['server/receiver.js', 'shared/rec_format.js', 'shared/runs.js', 'shared/cams_pack.js']
         .concat(fs.readdirSync(path.join(SRV, 'lib')).filter((f) => /\.js$/.test(f)).map((f) => 'server/lib/' + f))
-        .concat(treeFiles(path.join(SRV, 'cams'), 'server/cams'), treeFiles(path.join(SRV, 'tg'), 'server/tg'));
+        .concat(treeFiles(path.join(SRV, 'cams'), 'server/cams'), treeFiles(path.join(SRV, 'tg'), 'server/tg'), treeFiles(path.join(SRV, 'cardata'), 'server/cardata'));
     imgFiles.forEach((f) => { fs.mkdirSync(path.dirname(path.join(img, f)), { recursive: true }); fs.copyFileSync(path.join(ROOT, f), path.join(img, f)); });
-    const mods = imgFiles.filter((f) => /^server\/(receiver\.js|lib\/[^/]+\.js|cams\/main\.js|tg\/main\.js)$/.test(f));
+    const mods = imgFiles.filter((f) => /^server\/(receiver\.js|lib\/[^/]+\.js|cams\/main\.js|tg\/main\.js|cardata\/[^/]+\.js)$/.test(f));
     const ld = sh(process.execPath, ['-e', 'for (const f of JSON.parse(process.argv[1])) require(f); console.log("loaded")', JSON.stringify(mods.map((f) => path.join(img, f)))], { cwd: img });
-    ok(ld.status === 0 && /loaded/.test(ld.stdout) && mods.indexOf('server/lib/report_calc.js') >= 0,
-        '15 the image\'s files alone (the COPY lines\' set, the layout of /app): receiver.js, every lib/ module (report_calc.js with shared/runs.js and rec_format.js), cams/ and tg/ load',
+    ok(ld.status === 0 && /loaded/.test(ld.stdout) && mods.indexOf('server/lib/report_calc.js') >= 0 && mods.indexOf('server/cardata/main.js') >= 0 && mods.indexOf('server/cardata/mqtt.js') >= 0,
+        '15 the image\'s files alone (the COPY lines\' set, the layout of /app): receiver.js, every lib/ module (report_calc.js with shared/runs.js and rec_format.js), cams/, tg/ and every file of cardata/ load',
         String(ld.stderr).trim().split('\n').slice(0, 4).join(' | '));
     ok(rootDi && rootDi.join('\n') === di.join('\n'), '15 the repo root\'s .dockerignore holds the same list (the classic builder reads only that one: SEC1)', rootDi && rootDi.join(' '));
-    // what goes into the image is code and its data only: docs and fixtures stay out of server/cams and server/tg (I5)
-    const helperFiles = treeFiles(path.join(SRV, 'cams'), 'server/cams').concat(treeFiles(path.join(SRV, 'tg'), 'server/tg'));
-    ok(helperFiles.length >= 10 && helperFiles.indexOf('server/cams/main.js') >= 0 && helperFiles.indexOf('server/tg/main.js') >= 0 && helperFiles.every((f) => /\.(js|json)$/.test(f)),
-        '15 server/cams/ and server/tg/ hold only .js and .json (no docs, no fixtures: the folders go into the image whole)', helperFiles.filter((f) => !/\.(js|json)$/.test(f)).join(' '));
+    // what goes into the image is code and its data only: docs and fixtures stay out of server/cams, server/tg and server/cardata (I5)
+    const helperFiles = treeFiles(path.join(SRV, 'cams'), 'server/cams').concat(treeFiles(path.join(SRV, 'tg'), 'server/tg'), treeFiles(path.join(SRV, 'cardata'), 'server/cardata'));
+    ok(helperFiles.length >= 10 && ['cams', 'tg', 'cardata'].every((h) => helperFiles.indexOf('server/' + h + '/main.js') >= 0) && helperFiles.every((f) => /\.(js|json)$/.test(f)),
+        '15 server/cams/, server/tg/ and server/cardata/ hold only .js and .json (no docs, no fixtures: the folders go into the image whole)', helperFiles.filter((f) => !/\.(js|json)$/.test(f)).join(' '));
     const cf = read('Caddyfile');
     const cfCode = cf.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
     ok(/^\{\$RECV_DOMAIN\} \{/m.test(cfCode) && /key_type rsa2048/.test(cfCode) && /issuer acme \{/.test(cfCode) && /root_common_name "ISRG Root X1"/.test(cfCode) &&
@@ -1597,24 +1617,23 @@ function checkDeployFiles() {
     // compose, service by service (not slices of the text: a service moved or added must not hide another's settings)
     const cyText = read('compose.yaml'), cpText = read('compose.proxy.yaml');
     const cy = composeOf(cyText), cp = composeOf(cpText);
-    ok(cy.order.join(',') === 'receiver,cams,tg,caddy' && cy.top.join(',') === 'name,services,volumes' && !cy.odd.length &&
-        cp.order.join(',') === 'receiver,cams,tg' && cp.top.join(',') === 'name,services' && !cp.odd.length,
-        '15 compose.yaml: receiver, cams, tg, caddy; compose.proxy.yaml: receiver, cams, tg (each file read service by service)',
+    ok(cy.order.join(',') === 'receiver,cams,tg,cardata,caddy' && cy.top.join(',') === 'name,services,volumes' && !cy.odd.length &&
+        cp.order.join(',') === 'receiver,cams,tg,cardata' && cp.top.join(',') === 'name,services' && !cp.odd.length,
+        '15 compose.yaml: receiver, cams, tg, cardata, caddy; compose.proxy.yaml: receiver, cams, tg, cardata (each file read service by service)',
         cy.order.join(',') + ' / ' + cp.order.join(',') + (cy.odd.length + cp.odd.length ? ' odd: ' + cy.odd.concat(cp.odd).join(' | ') : ''));
     const caddyPart = cy.text.caddy || '', recvPart = cy.text.receiver || '';
     ok(/RECV_DOMAIN: \$\{RECV_DOMAIN:\?/.test(caddyPart) && !/^\s*env_file/m.test(caddyPart) && /"443:443"/.test(caddyPart) && /image: caddy:2-alpine/.test(caddyPart) &&
         cy.svc.caddy && cy.svc.caddy.environment && cy.svc.caddy.environment.sub.length === 1,
         '15 compose.yaml: Caddy gets RECV_DOMAIN (required) and nothing else of .env (R5)');
-    ok(['RECV_TG_TOKEN: ""', 'RECV_CLAUDE_KEY: ""'].every((l) => cy.svc.receiver.environment.sub.indexOf(l) >= 0 && cp.svc.receiver.environment.sub.indexOf(l) >= 0),
-        '15 compose (both files): the receiver\'s environment sets RECV_TG_TOKEN and RECV_CLAUDE_KEY empty: env_file .env never gives the bot\'s token or the Claude key to the internet-facing process (review S-3)');
+    ok(['RECV_TG_TOKEN: ""', 'RECV_CLAUDE_KEY: ""', 'RECV_BMW_CLIENT_ID: ""'].every((l) => cy.svc.receiver.environment.sub.indexOf(l) >= 0 && cp.svc.receiver.environment.sub.indexOf(l) >= 0),
+        '15 compose (both files): the receiver\'s environment sets RECV_TG_TOKEN, RECV_CLAUDE_KEY and RECV_BMW_CLIENT_ID empty: env_file .env never gives the bot\'s token, the Claude key or BMW\'s Client ID to the internet-facing process (review S-3)');
     ok(/context: \.\./.test(recvPart) && /dockerfile: server\/Dockerfile/.test(recvPart) && /env_file: \.env/.test(recvPart) && /RECV_TRUST_PROXY: "1"/.test(recvPart) &&
         /read_only: true/.test(recvPart) && /- ALL/.test(recvPart) && /mem_limit: 256m/.test(recvPart) && /\.\/data:\/data/.test(recvPart) && !/ports:/.test(recvPart) && !cy.svc.receiver.command,
         '15 compose.yaml: the receiver built from the repo root, read-only, no capabilities, 256 MB, ./data, not published (Caddy only), the image\'s own command');
     Object.keys(HELPERS).forEach((h) => {
         const p1 = helperProblems(cy, h), p2 = helperProblems(cp, h);
         ok(!p1.length && !p2.length && cy.text[h] === cp.text[h],
-            '15 compose: ' + h + ' is the same image with its own command, ' + (h === 'cams' ? 'CAMS_DATA, RECV_TZ, RECV_CAMS, RECV_CAMS_OVERPASS' : 'TG_DATA, RECV_TG_TOKEN, RECV_CLAUDE_KEY, _MODEL and _USD, RECV_CURRENCY') +
-            ' only (no env_file), ./data/' + h + ' only' + (h === 'cams' ? ' (its in/, the receiver\'s, read-only: review S-2)' : '') + ', read-only, no capabilities, no port, ' + HELPERS[h].mem + ', the image\'s healthcheck off; the same in both files',
+            '15 compose: ' + h + ' is the same image with its own command, ' + HELPER_SAYS[h][0] + ' only (no env_file), ' + HELPER_SAYS[h][1] + ', read-only, no capabilities, no port, ' + HELPERS[h].mem + ', the image\'s healthcheck off; the same in both files',
             p1.concat(p2.map((x) => 'proxy: ' + x)).join('; ') + (cy.text[h] !== cp.text[h] ? ' (the two files differ)' : ''));
     });
     ok(/"127\.0\.0\.1:8080:8080"/.test(cp.text.receiver || '') && !/caddy/i.test(cpText.replace(/^\s*#.*$/gm, '')) && /RECV_TRUST_PROXY: "1"/.test(cp.text.receiver || ''),
@@ -1623,16 +1642,25 @@ function checkDeployFiles() {
     ok(/^RECV_DOMAIN=/m.test(ex) && /^RECV_UI_PASS=$/m.test(ex) && /^# RECV_TOKENS=/m.test(ex) && !/^RECV_TOKENS=/m.test(ex), '15 .env.example: no real values, RECV_TOKENS only as a comment (tests)');
     ok(/^RECV_TG_TOKEN=$/m.test(ex) && /^RECV_CAMS=on$/m.test(ex) && /^RECV_CAMS_OVERPASS=$/m.test(ex) && /^RECV_REPORT_WAIT_H=6$/m.test(ex) && /@BotFather/.test(ex),
         '15 .env.example: RECV_TG_TOKEN empty (Telegram off until the owner sets it), RECV_CAMS=on, RECV_CAMS_OVERPASS empty, RECV_REPORT_WAIT_H=6');
+    ok(/^RECV_BMW_CLIENT_ID=$/m.test(ex) && /^RECV_BMW_STREAM_HOST=$/m.test(ex) && /^RECV_BMW_STREAM_PORT=$/m.test(ex) && /^RECV_BMW_WARN_LOCK=on$/m.test(ex) && /^RECV_BMW_WARN_OPEN=on$/m.test(ex),
+        '15 .env.example: RECV_BMW_CLIENT_ID empty (BMW off until the owner sets it), its stream\'s host and port empty, both warnings on');
     // only the bridge reads the bot's token: compose empties it for the receiver, and its code never takes it (I4)
     const readsToken = /(?:\benv\b|process\.env)\s*(?:\.\s*RECV_TG_TOKEN\b|\[\s*['"`]RECV_TG_TOKEN)|Config\.\w+\([^)]*RECV_TG_TOKEN/;
     const recvCode = ['receiver.js'].concat(fs.readdirSync(path.join(SRV, 'lib')).filter((f) => /\.js$/.test(f)).map((f) => 'lib/' + f))
         .concat(helperFiles.filter((f) => /^server\/cams\/.*\.js$/.test(f)).map((f) => f.slice('server/'.length)));
     const takers = recvCode.filter((f) => readsToken.test(read(f)));
     ok(!takers.length && readsToken.test(read('tg/main.js')), '15 RECV_TG_TOKEN is read by server/tg/main.js only: not by the receiver, its modules or the camera builder (I4)', takers.join(' '));
+    // ... and only BMW's helper reads the Client ID; BMW's hosts are named by no other process's code
+    const readsClient = /(?:\benv\b|process\.env)\s*(?:\.\s*RECV_BMW_CLIENT_ID\b|\[\s*['"`]RECV_BMW_CLIENT_ID)|Config\.\w+\([^)]*RECV_BMW_CLIENT_ID/;
+    const clientTakers = recvCode.concat(helperFiles.filter((f) => /^server\/(tg|cardata)\/.*\.js$/.test(f)).map((f) => f.slice('server/'.length))).filter((f) => readsClient.test(read(f)));
+    ok(clientTakers.join(' ') === 'cardata/main.js', '15 RECV_BMW_CLIENT_ID is read by server/cardata/main.js only: not by the receiver, its modules or the other helpers', clientTakers.join(' '));
+    const keysNamed = [cy.text.receiver, cy.text.cams, cy.text.tg, cy.text.caddy, cp.text.receiver, cp.text.cams, cp.text.tg].filter((t) => /bmw-keys/.test(t || '')).length;
+    ok(keysNamed === 0 && !/data\/[^\s]*bmw-keys/.test(cyText + cpText) && /^server\/bmw-keys\/$/m.test(fs.readFileSync(path.join(ROOT, '.gitignore'), 'utf8')),
+        '15 ./bmw-keys (BMW\'s tokens): in no other service, not under ./data, which the receiver mounts and the backup copies, and out of git', keysNamed);
     // the helpers carry the receiver's version (their User-Agent says it)
     const verOf = (f) => ((/const VERSION = '([0-9.]+)'/.exec(read(f)) || [])[1] || '?');
-    ok(verOf('receiver.js') !== '?' && verOf('receiver.js') === verOf('cams/main.js') && verOf('receiver.js') === verOf('tg/main.js'),
-        '15 server/cams/main.js and server/tg/main.js have the receiver\'s VERSION (their User-Agent says it)', [verOf('receiver.js'), verOf('cams/main.js'), verOf('tg/main.js')].join(' '));
+    ok(verOf('receiver.js') !== '?' && ['cams', 'tg', 'cardata'].every((h) => verOf(h + '/main.js') === verOf('receiver.js')),
+        '15 server/cams/main.js, server/tg/main.js and server/cardata/main.js have the receiver\'s VERSION (their User-Agent says it)', [verOf('receiver.js'), verOf('cams/main.js'), verOf('tg/main.js'), verOf('cardata/main.js')].join(' '));
     // the release: the newest «Receiver x.y.z» of CHANGELOG.md is the VERSION the code says (0.33.1: the review of the Overpass tails)
     const chl = (() => { try { return fs.readFileSync(path.join(ROOT, 'CHANGELOG.md'), 'utf8'); } catch (e) { return ''; } })();
     const newestRecv = (/^- \*\*Receiver (\d+\.\d+\.\d+):/m.exec(chl) || [])[1] || '?';
@@ -1664,11 +1692,17 @@ function checkDeployFiles() {
         /«Нет доступа к файлам пароля»/.test(pwd.replace(/\s+/g, ' ')) && /Перезапуск не нужен/.test(pwd) && /docker compose exec receiver node server\/lib\/passwd\.js/.test(pwd),
         '15 README «Пароль»: passwd.js without -u root, the login checked not from the server itself (login_ip_private), «Нет доступа к файлам пароля» and a chown without a restart', pwd.length);
     // the folders: made by the owner and given to uid 1000 at the start and at every update (else Docker makes them as root)
-    const mk = 'mkdir -p data/cams/in data/tg && sudo chown -R 1000:1000 data';
+    const mk = 'mkdir -p data/cams/in data/tg data/cardata/in bmw-keys && sudo chown -R 1000:1000 data bmw-keys';
     const step4 = rd.slice(rd.indexOf('4. **'), rd.indexOf('5. **'));
     const update = rd.slice(rd.indexOf('**Обновление.**'), rd.indexOf('**Журнал сервера'));
-    ok(step4.indexOf(mk) > 0 && update.indexOf(mk) > 0 && update.indexOf(mk) < update.indexOf('docker compose up -d --build') && cyText.indexOf(mk) > 0,
-        '15 README step 4, «Обновление» (before the build) and compose.yaml\'s header: ' + mk);
+    ok(step4.indexOf(mk) > 0 && update.indexOf(mk) > 0 && update.indexOf(mk) < update.indexOf('docker compose up -d --build') && cyText.indexOf(mk) > 0 && cpText.indexOf(mk) > 0,
+        '15 README step 4, «Обновление» (before the build) and both compose files\' headers: ' + mk);
+    // the sentence the page, the log and the README say is one command
+    ok(read('lib/bmw_text.js').indexOf(mk) > 0 && read('cardata/main.js').indexOf(mk) > 0, '15 ... and the page of a helper that never answered and the helper\'s own log name the same command');
+    const bmwPart = (rd.split('\n### Данные BMW\n')[1] || '').split('\n## ')[0];
+    ok(/12\. \*\*Данные BMW\*\*/.test(rd) && /RECV_BMW_CLIENT_ID=ваш-client-id/.test(bmwPart) && /«CarData API» и «CarData Stream»/.test(bmwPart) && /`vehicle\.cabin\.door\.lock\.status`/.test(bmwPart) &&
+        /currentLocation` не отмечайте/.test(bmwPart) && bmwPart.indexOf(mk) > 0 && /\*\*«Подключить BMW»\*\*/.test(bmwPart) && /«Отключить BMW»/.test(bmwPart) && /docker compose logs cardata/.test(bmwPart),
+        '15 README «Данные BMW» step by step (the Client ID, the two services, the stream\'s keys but never the place, the folders, «Подключить BMW»), step 12 of «Быстрый старт»', bmwPart.length);
     ok(/@BotFather/.test(rd) && /RECV_TG_TOKEN=/.test(rd) && /«Получить код»/.test(rd) && /\/start/.test(rd) && /«Отвязать»/.test(rd) && /10\. \*\*Telegram\*\*/.test(rd) && /### Telegram по шагам/.test(rd),
         '15 README: Telegram step by step (BotFather, the token in .env, «Получить код», /start with the code, «Отвязать»), step 10 of «Быстрый старт»');
     ok(/## Камеры/.test(rd) && /«Обновить сейчас»/.test(rd) && /не публикуйте/.test(rd) && /RECV_CAMS=off/.test(rd) && /docker compose logs cams/.test(rd),
@@ -1712,7 +1746,7 @@ function checkDeployFiles() {
     const wiped = ((/\*\*Если данные приложения стёрлись\*\*[\s\S]*?\n\n/.exec(rd) || [''])[0]).replace(/\s+/g, ' ');
     ok(/Записывать поездки/.test(wiped) && /«Сервер»/.test(wiped) && /Открыть сопряжение/.test(wiped) && /Подключить заново» нужна, когда машина пишет «Сервер не принял машину»/.test(wiped) &&
         !/Если машину сбросили/.test(rd), '15 README: after a wipe, switch recording on and set the server again (no «Подключить заново» button then: UI2)', wiped.slice(0, 120));
-    ok(/copies `receiver\.js`, `lib\/`, `cams\/`, `tg\/`, `shared\/rec_format\.js`,\s+`shared\/runs\.js` and\s+`shared\/cams_pack\.js` only/.test(rd) && !/the image gets `server\/`/.test(rd),
+    ok(/copies `receiver\.js`, `lib\/`, `cams\/`, `tg\/`,\s+`cardata\/`, `shared\/rec_format\.js`,\s+`shared\/runs\.js` and\s+`shared\/cams_pack\.js` only/.test(rd) && !/the image gets `server\/`/.test(rd),
         '15 README says what the image holds as the Dockerfile copies it (SEC1)');
     ok(/checkServerIdentity:\(h,c\)=>t\.checkServerIdentity\(h,c&&!c\.subject\?Object\.assign\(\{\},c,\{subject:\{\}\}\):c\)/.test(rd),
         '15 README: the Node 8 one-line check names the host as the car does (Let\'s Encrypt leaves without a subject: CAR7)');
@@ -1724,8 +1758,8 @@ function checkDocker() {
     if (v.error || v.status !== 0) { console.log('skip 15 docker compose not here: compose config not run'); return; }
     const d = tmpDir();
     ['compose.yaml', 'compose.proxy.yaml', 'Caddyfile'].forEach((f) => fs.copyFileSync(path.join(ROOT, 'server', f), path.join(d, f)));
-    const TOKEN = '123456:TEST-not-a-real-bot-token', KEY = 'test-not-a-real-claude-key';
-    fs.writeFileSync(path.join(d, '.env'), 'RECV_DOMAIN=rec.test.example\nRECV_UI_USER=owner\nRECV_UI_PASS=a-test-password-123\nRECV_TZ=Europe/Moscow\nRECV_TG_TOKEN=' + TOKEN + '\nRECV_CLAUDE_KEY=' + KEY + '\nRECV_CLAUDE_USD=5\nRECV_CURRENCY=RSD\n');
+    const TOKEN = '123456:TEST-not-a-real-bot-token', KEY = 'test-not-a-real-claude-key', CLIENT = 'test-client-canary-0001';
+    fs.writeFileSync(path.join(d, '.env'), 'RECV_DOMAIN=rec.test.example\nRECV_UI_USER=owner\nRECV_UI_PASS=a-test-password-123\nRECV_TZ=Europe/Moscow\nRECV_TG_TOKEN=' + TOKEN + '\nRECV_CLAUDE_KEY=' + KEY + '\nRECV_CLAUDE_USD=5\nRECV_CURRENCY=RSD\nRECV_BMW_CLIENT_ID=' + CLIENT + '\n');
     let r = sh('docker', ['compose', '-f', path.join(d, 'compose.yaml'), 'config', '--format', 'json']);
     let cfg = null;
     try { cfg = JSON.parse(r.stdout); } catch (e) { cfg = null; }
@@ -1737,9 +1771,10 @@ function checkDocker() {
         const bad = [];
         if (JSON.stringify(s.environment || {}, Object.keys(s.environment || {}).sort()) !== JSON.stringify(wantEnv, Object.keys(wantEnv).sort())) bad.push('environment ' + Object.keys(s.environment || {}).join(','));
         const vols = (s.volumes || []).slice().sort((a, b) => (a.target < b.target ? -1 : 1));
-        const okMain = vols[0] && vols[0].type === 'bind' && vols[0].target === '/data/' + h && /\/data\/(cams|tg)$/.test(vols[0].source) && path.basename(vols[0].source) === h && !vols[0].read_only;
-        const okIn = h !== 'cams' || (vols[1] && vols[1].type === 'bind' && vols[1].target === '/data/cams/in' && /\/data\/cams\/in$/.test(vols[1].source) && vols[1].read_only === true);
-        if (vols.length !== (h === 'cams' ? 2 : 1) || !okMain || !okIn) bad.push('volumes ' + JSON.stringify(vols));
+        // each bind by its target, from exactly that folder beside the compose file (so ./bmw-keys is not under ./data)
+        const okVols = vols.length === HELPER_BINDS[h].length && HELPER_BINDS[h].every((b, i) => vols[i].type === 'bind' && vols[i].target === b[0] &&
+            vols[i].source.slice(-b[1].length) === b[1] && path.basename(vols[i].source.slice(0, -b[1].length)) === path.basename(d) && (vols[i].read_only === true) === b[2]);
+        if (!okVols) bad.push('volumes ' + JSON.stringify(vols));
         if (s.read_only !== true || (s.cap_drop || []).join() !== 'ALL' || (s.security_opt || []).join() !== 'no-new-privileges:true') bad.push('read_only/cap_drop/security_opt');
         if (s.ports || s.expose || s.network_mode || s.privileged) bad.push('ports/expose/network_mode/privileged');
         if (!s.healthcheck || s.healthcheck.disable !== true) bad.push('healthcheck');
@@ -1748,20 +1783,24 @@ function checkDocker() {
         return bad;
     };
     const camsEnv = { CAMS_DATA: '/data/cams', RECV_TZ: 'Europe/Moscow', RECV_CAMS: 'on', RECV_CAMS_OVERPASS: '' }, tgEnv = { TG_DATA: '/data/tg', RECV_TG_TOKEN: TOKEN, RECV_CLAUDE_KEY: KEY, RECV_CLAUDE_MODEL: '', RECV_CLAUDE_USD: '5', RECV_CURRENCY: 'RSD' };
+    const cardataEnv = { CARDATA_DATA: '/data/cardata', CARDATA_KEYS: '/keys', RECV_BMW_CLIENT_ID: CLIENT, RECV_BMW_STREAM_HOST: '', RECV_BMW_STREAM_PORT: '' };
     if (cfg) {
         const ce = cfg.services.caddy.environment || {}, re = cfg.services.receiver.environment || {};
-        ok(Object.keys(cfg.services).sort().join(',') === 'caddy,cams,receiver,tg', '15 ... four services: receiver, cams, tg, caddy', Object.keys(cfg.services).join(','));
+        ok(Object.keys(cfg.services).sort().join(',') === 'caddy,cams,cardata,receiver,tg', '15 ... five services: receiver, cams, tg, cardata, caddy', Object.keys(cfg.services).join(','));
         ok(ce.RECV_DOMAIN === 'rec.test.example' && Object.keys(ce).length === 1, '15 ... Caddy\'s environment is RECV_DOMAIN alone', JSON.stringify(ce));
         ok(re.RECV_UI_PASS === 'a-test-password-123' && re.RECV_DATA === '/data' && re.RECV_TRUST_PROXY === '1' && re.RECV_TZ === 'Europe/Moscow', '15 ... the receiver gets .env and its fixed settings', Object.keys(re).join(','));
         ok(cfg.services.receiver.read_only === true && (cfg.services.receiver.cap_drop || []).indexOf('ALL') >= 0 && !cfg.services.receiver.ports, '15 ... read-only, no capabilities, not published');
-        const pc = helperCfg(cfg, 'cams', camsEnv), pt = helperCfg(cfg, 'tg', tgEnv);
+        const pc = helperCfg(cfg, 'cams', camsEnv), pt = helperCfg(cfg, 'tg', tgEnv), pb = helperCfg(cfg, 'cardata', cardataEnv);
         ok(!pc.length, '15 ... cams: CAMS_DATA, RECV_TZ from .env, RECV_CAMS on, RECV_CAMS_OVERPASS empty and nothing else (no password, no token); ./data/cams on /data/cams only, its in/ read-only; read-only, no port, healthcheck off', pc.join('; '));
         ok(!pt.length, '15 ... tg: TG_DATA, the token and the Claude settings from .env and nothing else (no password); ./data/tg on /data/tg only; read-only, no port, healthcheck off', pt.join('; '));
+        ok(!pb.length, '15 ... cardata: its two folders and the Client ID from .env and nothing else (no password, no token); ./data/cardata, its in/ read-only, and ./bmw-keys, beside ./data and not in it, on /keys; read-only, no port, healthcheck off', pb.join('; '));
         ok(cfg.services.cams.build && cfg.services.tg.build && cfg.services.cams.build.dockerfile === cfg.services.receiver.build.dockerfile &&
-            cfg.services.cams.build.context === cfg.services.receiver.build.context && cfg.services.tg.build.context === cfg.services.receiver.build.context,
-            '15 ... cams and tg are built from the receiver\'s Dockerfile and context (one image)');
+            ['cams', 'tg', 'cardata'].every((h) => cfg.services[h].build.context === cfg.services.receiver.build.context && cfg.services[h].build.dockerfile === cfg.services.receiver.build.dockerfile),
+            '15 ... cams, tg and cardata are built from the receiver\'s Dockerfile and context (one image)');
         ok(re.RECV_TG_TOKEN === '' && cfg.services.tg.environment.RECV_TG_TOKEN === TOKEN && re.RECV_CLAUDE_KEY === '' && cfg.services.tg.environment.RECV_CLAUDE_KEY === KEY && !cfg.services.cams.environment.RECV_CLAUDE_KEY,
             '15 ... with the token and the Claude key in .env: the receiver\'s are empty, the tg container has them (review S-3)', JSON.stringify([re.RECV_TG_TOKEN, re.RECV_CLAUDE_KEY]));
+        ok(re.RECV_BMW_CLIENT_ID === '' && cfg.services.cardata.environment.RECV_BMW_CLIENT_ID === CLIENT && ['cams', 'tg', 'caddy'].every((h) => (cfg.services[h].environment || {}).RECV_BMW_CLIENT_ID === undefined),
+            '15 ... with BMW\'s Client ID in .env: the receiver\'s is empty, cardata has it, the others none', JSON.stringify(re.RECV_BMW_CLIENT_ID));
     }
     // RECV_CAMS=off and own mirrors reach cams; an empty .env still gives the defaults
     fs.writeFileSync(path.join(d, '.env'), 'RECV_DOMAIN=rec.test.example\nRECV_UI_PASS=a-test-password-123\nRECV_CAMS=off\nRECV_CAMS_OVERPASS=https://overpass.test.example/api/interpreter\n');
@@ -1783,16 +1822,16 @@ function checkDocker() {
     fs.writeFileSync(path.join(d, '.env'), 'RECV_UI_PASS=a-test-password-123\n');
     r = sh('docker', ['compose', '-f', path.join(d, 'compose.yaml'), 'config']);
     ok(r.status !== 0 && /RECV_DOMAIN/.test(r.stderr), '15 ... without RECV_DOMAIN compose refuses (Caddy would get no site)', r.stderr.trim().slice(0, 120));
-    fs.writeFileSync(path.join(d, '.env'), 'RECV_UI_PASS=a-test-password-123\nRECV_TG_TOKEN=' + TOKEN + '\nRECV_CLAUDE_KEY=' + KEY + '\nRECV_CLAUDE_USD=5\nRECV_CURRENCY=RSD\n');
+    fs.writeFileSync(path.join(d, '.env'), 'RECV_UI_PASS=a-test-password-123\nRECV_TG_TOKEN=' + TOKEN + '\nRECV_CLAUDE_KEY=' + KEY + '\nRECV_CLAUDE_USD=5\nRECV_CURRENCY=RSD\nRECV_BMW_CLIENT_ID=' + CLIENT + '\n');
     r = sh('docker', ['compose', '-f', path.join(d, 'compose.proxy.yaml'), 'config', '--format', 'json']);
     let pc = null;
     try { pc = JSON.parse(r.stdout); } catch (e) { pc = null; }
     ok(pc && !pc.services.caddy && pc.services.receiver.ports && pc.services.receiver.ports[0].host_ip === '127.0.0.1' && String(pc.services.receiver.ports[0].published) === '8080' &&
-        pc.services.receiver.environment.RECV_TG_TOKEN === '' && pc.services.receiver.environment.RECV_CLAUDE_KEY === '',
-        '15 ... compose.proxy.yaml: the receiver on 127.0.0.1:8080 only, without the bot\'s token and the Claude key', r.stderr);
+        pc.services.receiver.environment.RECV_TG_TOKEN === '' && pc.services.receiver.environment.RECV_CLAUDE_KEY === '' && pc.services.receiver.environment.RECV_BMW_CLIENT_ID === '',
+        '15 ... compose.proxy.yaml: the receiver on 127.0.0.1:8080 only, without the bot\'s token, the Claude key and BMW\'s Client ID', r.stderr);
     if (pc) {
-        const bad = helperCfg(pc, 'cams', Object.assign({}, camsEnv, { RECV_TZ: 'UTC' })).concat(helperCfg(pc, 'tg', tgEnv).map((x) => 'tg: ' + x));
-        ok(!bad.length, '15 ... compose.proxy.yaml: cams and tg as in compose.yaml', bad.join('; '));
+        const bad = helperCfg(pc, 'cams', Object.assign({}, camsEnv, { RECV_TZ: 'UTC' })).concat(helperCfg(pc, 'tg', tgEnv).map((x) => 'tg: ' + x), helperCfg(pc, 'cardata', cardataEnv).map((x) => 'cardata: ' + x));
+        ok(!bad.length, '15 ... compose.proxy.yaml: cams, tg and cardata as in compose.yaml', bad.join('; '));
     }
     // what the image gets: a copy of the relevant tree with decoys, built FROM scratch (nothing to pull), by BuildKit and
     // by the classic builder (DOCKER_BUILDKIT=0: docker-compose v1 and a Docker without buildx use it; it reads only the
@@ -1817,12 +1856,14 @@ function checkDocker() {
     fs.mkdirSync(path.join(ctx, 'server', 'data', 'tg', 'out'), { recursive: true });
     fs.writeFileSync(path.join(ctx, 'server', 'data', 'keys.json'), '{}');
     fs.writeFileSync(path.join(ctx, 'server', 'data', 'tg', 'out', 'chat.json'), '{}');
+    fs.mkdirSync(path.join(ctx, 'server', 'bmw-keys'));
+    fs.writeFileSync(path.join(ctx, 'server', 'bmw-keys', 'keep.json'), '{}');           // BMW's tokens: in no context and no image
     fs.mkdirSync(path.join(ctx, 'server', 'lib', 'node_modules'));
     fs.writeFileSync(path.join(ctx, 'server', 'lib', 'node_modules', 'x.js'), '');
     fs.mkdirSync(path.join(ctx, 'server', 'cams', 'node_modules'));
     fs.writeFileSync(path.join(ctx, 'server', 'cams', 'node_modules', 'x.js'), '');
     const libs = fs.readdirSync(path.join(ROOT, 'server', 'lib')).filter((f) => /\.js$/.test(f)).sort();
-    const helpers = treeFiles(path.join(ROOT, 'server', 'cams'), 'server/cams').concat(treeFiles(path.join(ROOT, 'server', 'tg'), 'server/tg'));
+    const helpers = treeFiles(path.join(ROOT, 'server', 'cams'), 'server/cams').concat(treeFiles(path.join(ROOT, 'server', 'tg'), 'server/tg'), treeFiles(path.join(ROOT, 'server', 'cardata'), 'server/cardata'));
     const tag = 'recv-ctx-check:' + process.pid;
     /** docker build (classic: DOCKER_BUILDKIT=0) -> the image's files under top/, or null (and a skip line) when it cannot build. */
     const build = (dockerfile, classic, top, label) => {
@@ -1837,7 +1878,7 @@ function checkDocker() {
         sh('docker', ['rmi', tag]);
         return String(tar.stdout).split('\n').filter((f) => f.indexOf(top + '/') === 0 && !/\/$/.test(f)).sort();
     };
-    const bad = (files) => files.filter((f) => /\.env|\/data\/|hud\.js|apps\/|tools\/|node_modules|Dockerfile|\.md$|NOTICE/.test(f));
+    const bad = (files) => files.filter((f) => /\.env|\/data\/|bmw-keys|hud\.js|apps\/|tools\/|node_modules|Dockerfile|\.md$|NOTICE/.test(f));
     // the context as each builder cuts it (COPY . of all of it)
     const dfDir = tmpDir();
     fs.writeFileSync(path.join(dfDir, 'Dockerfile'), 'FROM scratch\nCOPY . /ctx/\n');
@@ -1847,9 +1888,9 @@ function checkDocker() {
     const want = (top, extra) => ['server/receiver.js', 'shared/rec_format.js', 'shared/runs.js', 'shared/cams_pack.js'].concat(libs.map((f) => 'server/lib/' + f), helpers, extra || []).map((f) => top + '/' + f).sort();
     const wantCtx = want('ctx', webSrc);
     const bk = build(path.join(dfDir, 'Dockerfile'), false, 'ctx', 'BuildKit context');
-    if (bk) ok(bk.join(' ') === wantCtx.join(' '), '15 the build context (BuildKit, the Dockerfile\'s own ignore file): server/receiver.js, server/lib/*.js, server/cams/**, server/tg/**, shared/rec_format.js, shared/runs.js, shared/cams_pack.js, the page\'s sources (server/web, no node_modules, dist/, dev/ or docs), nothing else', bad(bk).join(' ') || bk.length + ' files vs ' + wantCtx.length);
+    if (bk) ok(bk.join(' ') === wantCtx.join(' '), '15 the build context (BuildKit, the Dockerfile\'s own ignore file): server/receiver.js, server/lib/*.js, server/cams/**, server/tg/**, server/cardata/**, shared/rec_format.js, shared/runs.js, shared/cams_pack.js, the page\'s sources (server/web, no node_modules, dist/, dev/ or docs), nothing else', bad(bk).join(' ') || bk.length + ' files vs ' + wantCtx.length);
     const cl = build(path.join(dfDir, 'Dockerfile'), true, 'ctx', 'classic builder context');
-    if (cl) ok(cl.filter((f) => f !== 'ctx/.dockerignore').join(' ') === wantCtx.join(' '), '15 ... and the classic builder\'s (the root .dockerignore): the same, no .env, no data/, no docs (SEC1)', bad(cl).join(' ') || cl.length + ' files');
+    if (cl) ok(cl.filter((f) => f !== 'ctx/.dockerignore').join(' ') === wantCtx.join(' '), '15 ... and the classic builder\'s (the root .dockerignore): the same, no .env, no data/, no bmw-keys/, no docs (SEC1)', bad(cl).join(' ') || cl.length + ' files');
     // the real Dockerfile (FROM scratch, no --chown: no /etc/passwd there), by both builders, and by the classic one with no ignore file
     // the page's build stage runs npm, which scratch has not: it stands in with index.html as dist/ (the COPY lines as they are)
     const real = fs.readFileSync(path.join(ROOT, 'server', 'Dockerfile'), 'utf8').replace(/^FROM \$\{NODE_IMAGE\} AS web$/m, 'FROM scratch AS web').replace(/^FROM \$\{NODE_IMAGE\}$/m, 'FROM scratch')
@@ -1857,16 +1898,16 @@ function checkDocker() {
     fs.writeFileSync(path.join(ctx, 'server', 'Dockerfile'), real);
     const wantImg = want('app', ['server/web/dist/index.html']);
     const r1 = build(path.join(ctx, 'server', 'Dockerfile'), false, 'app', 'the Dockerfile with BuildKit');
-    if (r1) ok(r1.join(' ') === wantImg.join(' '), '15 the image (BuildKit): server/receiver.js, server/lib/*.js, server/cams/**, server/tg/**, shared/rec_format.js, shared/runs.js, shared/cams_pack.js and the page\'s dist/ only', bad(r1).join(' ') || r1.length + ' files vs ' + wantImg.length);
+    if (r1) ok(r1.join(' ') === wantImg.join(' '), '15 the image (BuildKit): server/receiver.js, server/lib/*.js, server/cams/**, server/tg/**, server/cardata/**, shared/rec_format.js, shared/runs.js, shared/cams_pack.js and the page\'s dist/ only', bad(r1).join(' ') || r1.length + ' files vs ' + wantImg.length);
     const r2 = build(path.join(ctx, 'server', 'Dockerfile'), true, 'app', 'the Dockerfile with the classic builder');
-    if (r2) ok(r2.join(' ') === wantImg.join(' '), '15 the image (the classic builder, DOCKER_BUILDKIT=0): the same, no .env, no data/ (SEC1)', bad(r2).join(' ') || r2.length + ' files');
+    if (r2) ok(r2.join(' ') === wantImg.join(' '), '15 the image (the classic builder, DOCKER_BUILDKIT=0): the same, no .env, no data/, no bmw-keys/ (SEC1)', bad(r2).join(' ') || r2.length + ' files');
     fs.unlinkSync(path.join(ctx, '.dockerignore'));
     fs.unlinkSync(path.join(ctx, 'server', 'Dockerfile.dockerignore'));
     const r3 = build(path.join(ctx, 'server', 'Dockerfile'), true, 'app', 'the Dockerfile with no ignore file');
     if (r3) {
-        ok(wantImg.every((f) => r3.indexOf(f) >= 0) && !r3.some((f) => /\.env|\/data\/|hud\.js|apps\/|tools\/|Dockerfile|\.md$/.test(f)) &&
-            r3.every((f) => /^app\/(server\/receiver\.js$|server\/lib\/|server\/cams\/|server\/tg\/|server\/web\/dist\/|shared\/rec_format\.js$|shared\/runs\.js$|shared\/cams_pack\.js$)/.test(f)),
-            '15 ... even with no ignore file at all: the Dockerfile itself copies only what runs, never .env, data/ or the docs (SEC1)', r3.filter((f) => !/^app\/(server\/receiver\.js$|server\/lib\/|server\/cams\/|server\/tg\/|shared\/)/.test(f)).join(' '));
+        ok(wantImg.every((f) => r3.indexOf(f) >= 0) && !r3.some((f) => /\.env|\/data\/|bmw-keys|hud\.js|apps\/|tools\/|Dockerfile|\.md$/.test(f)) &&
+            r3.every((f) => /^app\/(server\/receiver\.js$|server\/lib\/|server\/cams\/|server\/tg\/|server\/cardata\/|server\/web\/dist\/|shared\/rec_format\.js$|shared\/runs\.js$|shared\/cams_pack\.js$)/.test(f)),
+            '15 ... even with no ignore file at all: the Dockerfile itself copies only what runs, never .env, data/, bmw-keys/ or the docs (SEC1)', r3.filter((f) => !/^app\/(server\/receiver\.js$|server\/lib\/|server\/cams\/|server\/tg\/|server\/cardata\/|shared\/)/.test(f)).join(' '));
     }
 }
 
