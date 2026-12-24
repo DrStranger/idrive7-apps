@@ -2,6 +2,30 @@
 
 Newest first. Dates are when the build was pushed.
 
+## Dec 24 2026
+
+- **Receiver 0.40.0: a paper can be sent from the phone app.** Server side only (`server/`, `tools/`); the phone's side is app 0.2.0. Nothing changes for a
+  server without a phone. After the update start Caddy again once (`docker compose restart caddy`): its file has a new rule and is read at its start only.
+  - **Two requests** (`server/APP.md` «Sending a paper»; `server/lib/app_web.js`, `report_uploads.js`): one page at a time as the raw body (a JPEG up to 4 MiB, up to
+    10 of them, or one PDF up to 15 MiB), streamed to the disk, then a small «send». From its answer on the paper is the server's: Claude reads it and it is filed like
+    a photo sent to the bot. `GET /api/app/v1/papers` says whether a paper would be taken now (`send`) and shows those not filed yet (`waiting`).
+  - **Nothing twice, nothing lost**: the phone names a paper by an id of its own and repeats a request until it is answered; an id the server has seen is answered «known», for 60 days.
+    The bridge reads the pages out of `data/tg/in/up` and removes nothing there; the receiver removes them once the bridge's job has its own copies, and the bridge keeps
+    that job until then.
+  - **In Telegram** the answer begins «📱 Из приложения» when a chat is bound; a reply corrects the paper, «удали» deletes it, as for a photo. A chat need not be
+    bound, but a Telegram token must be set: the process that talks to Telegram is the one that reads the papers.
+  - **What a phone's key can do now**: read, and add papers (with them a fuel price and service history); it still changes and deletes nothing. Against a key in the wrong hands:
+    30 papers in 24 hours for all phones, 20 not read yet, 256 MiB waiting, and the app's papers are read only while the month is under 80 % of `RECV_CLAUDE_USD`, the
+    rest is left to the photos in Telegram.
+  - A server that would not read now (no Claude key, the bridge silent, that share used up, a full disk) takes nothing: the paper stays on the phone and goes by itself later.
+  - **The proxy**: 16 MB for `/api/app/v1/upload/page` in the `Caddyfile`; an own nginx needs the `location` of the README. Without it a PDF over 2 MB does not pass; photos do.
+  - **In flight**: one page a phone and two in all, the same for «send» (429 `busy`, the app comes again by itself); a page whose body stops coming for a minute is cut off, so a
+    phone whose connection died does not keep its place.
+  - **Fixed on the way** (`lib/http.js`): a request that had ended before the server came to read its body was waited for without end, with whatever it held. For a car's upload
+    that was its place in the limits: after four uploads cut off at the wrong moment that car was refused until a restart. Such a request now ends at once.
+  - The demo server (`server/web/dev/seed.cjs`) takes papers when started with `--reader`.
+  - Checks, 0 failed: `app_check` 158, `papers_bridge_check` 351, `papers_check` 188, `papers_e2e_check` 190, `report_check` 589, `receiver_check` 716, `ui_check` 212.
+
 ## Dec 23 2026
 
 - **Receiver 0.39.0: the server's side of the phone app.** Server side only (`server/`, `tools/`). Nothing changes until a phone is connected.

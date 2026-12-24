@@ -14,9 +14,10 @@
  *           queueEveryMs (5000), pulseMs (300000), claude ('http://127.0.0.1:<port>', a fake Claude API)
  *
  * Files (one writer each, CONTRACT §3.3): it writes only tg/out/* (through its tmp tg/tmp-n) and deletes the files of
- * tg/queue/ it sent or refused; it reads tg/in/control.json, tg/in/answers.json, tg/in/papers.json and the queue. The token and the
- * Claude key live in this process's memory only: never in a log line, a file, an error text or a message. The chat id is in
- * tg/out/chat.json only. The binding code is never seen here, only its sha256 (tg/in/control.json).
+ * tg/queue/ it sent or refused; it reads tg/in/control.json, tg/in/answers.json, tg/in/papers.json, the queue, and the papers
+ * sent from the phone app, which the receiver hands over in tg/in/up/ (read, never changed or removed here: tg/papers.js).
+ * The token and the Claude key live in this process's memory only: never in a log line, a file, an error text or a message.
+ * The chat id is in tg/out/chat.json only. The binding code is never seen here, only its sha256 (tg/in/control.json).
  */
 const path = require('path');
 const crypto = require('crypto');
@@ -27,7 +28,7 @@ const B = require('./bot');
 const Claude = require('./claude');
 const Papers = require('./papers');
 
-const VERSION = '0.39.0';
+const VERSION = '0.40.0';
 const UA = 'catrec-tg/' + VERSION;
 const API = 'https://api.telegram.org';
 const TOKEN_RE = /^\d{1,20}:[A-Za-z0-9_-]{20,100}$/;
@@ -326,6 +327,7 @@ function start(opts) {
         dir, now, sleep, log, bot, call, repliedTo, noRefuel: NO_REFUEL, set: claude, api: claudeApi,
         sent: () => st.sent, prices: () => st.prices, closed: () => st.closed, ready: () => !st.needMe && !bad(), changed: writeStatus,
         say: (text) => (st.chat.chat_id === null ? false : reply(st.chat.chat_id, text)),
+        can: () => st.chat.chat_id !== null,                               // a chat is bound: a failure can be said at all
         typing: async () => st.chat.chat_id !== null && (await bot.call('sendChatAction', { chat_id: st.chat.chat_id, action: 'typing' }, 10000)).ok
     });
 

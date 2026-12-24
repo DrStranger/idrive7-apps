@@ -26,6 +26,9 @@
  *  12. What is kept: the receiver's seen and gone, 60 jobs, 60 days, the numbers, 14 days of waiting.
  *  13. Secrets: the key and the token in no log line, file or message; no words, sellers, sums or file names in the log; the compose files.
  *  14. The place of the shot (tg/exif.js): out of JPEG, PNG and WebP, the rest as it was, hostile blocks, and through the whole bridge.
+ *  15. Papers from the phone app (tg/in/up, the receiver's half played by hand): one job a manifest, read with nothing of Telegram, in/ and
+ *      in/up read-only; what a page or a manifest can be; crashes at each step; what is kept while a manifest stands; the bounds (no key, 200
+ *      and 20 waiting, four fifths of the month); no chat, no token, a refused token; the id and the note in no log line.
  * Node 20 or later (the server runs Node 24).
  */
 const fs = require('fs');
@@ -1370,11 +1373,437 @@ async function checkPlace() {
     await s.end();
 }
 
+/* ---------------- 15. papers from the phone app ---------------- */
+
+let upN = 0;
+const UPS = [];                                                  // every upload's id of the run
+const inOf = (s) => path.join(s.dir, 'in'), upOf = (s) => path.join(s.dir, 'in', 'up');
+/** The receiver's hand in a folder that the bridge may only read: open for this one change. */
+function recv(dir, fn) { fs.chmodSync(dir, 0o700); try { return fn(); } finally { fs.chmodSync(dir, 0o500); } }
+/**
+ * The receiver's half, by hand: a paper from the app in in/up, the pages first, the manifest last and at once. pages: the bytes (null: told of,
+ * not there); o.manifest: fields over the right ones, o.raw: the manifest's text as it is, o.first(up, id): done before the manifest. -> the id
+ */
+function hand(s, pages, o) {
+    const x = o || {}, id = 'a5c3'.repeat(6) + ('0000000' + (++upN).toString(16)).slice(-8), up = upOf(s), tmp = path.join(s.dir, '..', 'hand.tmp');
+    const ext = (p) => (p && p.subarray(0, 5).toString('latin1') === '%PDF-' ? 'pdf' : 'jpg');
+    UPS.push(id);
+    if (!fs.existsSync(up)) recv(inOf(s), () => fs.mkdirSync(up, { mode: 0o700 }));
+    recv(up, () => {
+        pages.forEach((p, i) => { if (p) fs.writeFileSync(path.join(up, id + '-' + (i + 1) + '.' + ext(p)), p, { mode: 0o600 }); });
+        if (x.first) x.first(up, id);
+        const f = Object.assign({ v: 1, id, at: NOW - 5000, note: null, pages: pages.map((p) => ({ ext: ext(p), size: p ? p.length : 3000 })) }, x.manifest || {});
+        fs.writeFileSync(tmp, typeof x.raw === 'string' ? x.raw : JSON.stringify(f), { mode: 0o600 });
+        if (x.mode !== undefined) fs.chmodSync(tmp, x.mode);
+        fs.renameSync(tmp, path.join(up, id + '.json'));
+    });
+    return id;
+}
+/** The receiver takes a hand-over away: the manifest first, then its pages. */
+const drop = (s, id) => recv(upOf(s), () => fs.readdirSync(upOf(s)).filter((x) => x.indexOf(id) === 0).sort((a, b) => /json$/.test(b) - /json$/.test(a)).forEach((x) => fs.rmSync(path.join(upOf(s), x))));
+/** Everything under in/: names, modes, sizes, times, bytes. */
+function snap(s) {
+    const l = [];
+    (function walk(f) {
+        const st = fs.lstatSync(f);
+        l.push([f.slice(s.dir.length), st.mode, st.isFile() ? st.size : 0, st.mtimeMs, st.ctimeMs, st.isFile() ? fs.readFileSync(f).toString('base64') : '']);
+        if (st.isDirectory()) fs.readdirSync(f).sort().forEach((x) => walk(path.join(f, x)));
+    })(inOf(s));
+    return JSON.stringify(l);
+}
+/** in/ and in/up of a scene open again: the run's folders must go at its end. */
+const unlock = (dir) => [path.join(dir, 'in'), path.join(dir, 'in', 'up')].forEach((d) => { try { if (fs.lstatSync(d).isDirectory()) fs.chmodSync(d, 0o700); } catch (e) { /* none */ } });
+async function endLocal(s) {
+    await s.end();
+    unlock(s.dir);
+}
+/** A job as the bridge keeps it: a photo from Telegram that was read. */
+const jobOf = (n, more) => Object.assign({
+    n, u: [n], mg: null, at: NOW, note: null, re: null, of: null, pages: [{ f: 'f', kind: 'photo', mid: 5000 + n, name: n + '-1.jpg', size: 3 }], state: 'read', tries: 1, bills: 1, next: 0,
+    why: null, told: null, result: Paper.clean({ papers: [FUEL] }, NOW).papers, model: 'claude-opus-5-6', usd: 0.01, done: NOW
+}, more || {});
+
+async function checkLocal() {
+    const d0 = DIRS.length;
+    try { await localChecks(); } finally { DIRS.slice(d0).forEach(unlock); }            // also when a check throws
+}
+
+async function localChecks() {
+    const n0 = LOGS.length, m0 = SAID.length, d0 = DIRS.length;
+    const noisy = (from, lvl) => LOGS.slice(from).filter((l) => new RegExp('"lvl":"(' + (lvl || 'warn|error') + ')"').test(l));
+    const appLines = (from) => LOGS.slice(from).map((l) => JSON.parse(l)).filter((x) => x.ev === 'tg_paper' && x.kind === 'app');
+    const byUp = (s, id) => s.jobs().find((j) => j.up === id) || {};
+    const upsOf = (s, id) => s.jobs().filter((j) => j.up === id).length;
+    const pageOf = (s, name) => path.join(s.out, 'papers', String(name));
+    const pic = (q, i) => { const b = q && q.body && q.body.messages[0].content[2 * i + 1]; return Buffer.from(b && b.source ? b.source.data : '', 'base64'); };
+    const bytes = (f) => { try { return fs.readFileSync(f); } catch (e) { return Buffer.alloc(0); } };
+    const nameOf = (x, i) => ((x.pages || [])[i] || {}).name;
+    const mode = (f) => { try { return fs.lstatSync(f).mode & 0o777; } catch (e) { return -1; } };
+    const app = (why) => 'Документ из приложения не прочитан: ' + Paper.WHY_RU[why];
+    const jfif = seg(0xe0, Buffer.from('JFIF\0\x01\x01\0\0\x01\0\x01\0\0', 'latin1')), ex = (b) => seg(0xe1, Buffer.concat([Buffer.from('Exif\0\0', 'latin1'), b]));
+    const scrubbed = (b) => { const x = Buffer.from(b); Exif.scrub(x); return x; };
+
+    /* --- one paper of two pages, with in/ and in/up read-only from the start to the end --- */
+    let s = await scene();
+    const BIG = NOW + 5000;
+    fs.writeFileSync(path.join(inOf(s), 'papers.json'), JSON.stringify({ v: 1, seen: BIG, gone: [] }));
+    fs.writeFileSync(path.join(s.out, 'prices.json'), JSON.stringify({ v: 1, prices: [{ n: BIG + 1, u: 1 }] }));
+    const p1 = photo([jfif, ex(tiff(true)), seg(0xe1, XMP)]), p2 = jpg(1280, 960, 4001);
+    const id = hand(s, [p1, p2], { manifest: { note: 'AppNoteCanary масло,\n 42 310 км' } }), at = NOW - 5000;
+    const before = snap(s);
+    await s.start();
+    ok(await s.settled(1), '15 a paper handed over in in/up is read', s.jobs());
+    await s.quiet();
+    let j = Object.assign({ pages: [] }, s.last()), q = s.cl.reqs[0] || { body: { messages: [{ content: [] }] } }, c = q.body.messages[0].content;
+    ok(s.jobs().length === 1 && j.up === id && Array.isArray(j.u) && !j.u.length && j.mg === null && j.of === null && j.re === null && j.pages.length === 2 &&
+        j.pages.every((p, i) => p.f === null && p.mid === null && p.kind === 'photo' && p.name === j.n + '-' + (i + 1) + '.jpg') && j.pages[0].size === p1.length && j.pages[1].size === p2.length,
+    '15 ... one job with the upload\'s id, of no update and no message', j);
+    ok(j.n === BIG + 2, '15 ... its number: above the receiver\'s seen, none that a price has', [j.n, BIG]);
+    ok(j.at === at && j.note === 'AppNoteCanary масло, 42 310 км' && j.state === 'read' && j.tries === 1 && j.bills === 1 && j.why === null, '15 ... the time of «send», the note in one line, one billed request', j);
+    ok(!s.tg.of('getFile').length && !s.tg.gets.length, '15 ... with no getFile and no download', s.tg.gets);
+    ok(s.cl.reqs.length === 1 && q.kind === 'read' && c.length === 5 && c[0].text === 'Image 1:' && c[2].text === 'Image 2:' && pic(q, 0).equals(scrubbed(p1)) && pic(q, 1).equals(p2) &&
+        /GPS/.test(p1.toString('latin1')) && !/GPS|xmpmeta/.test(pic(q, 0).toString('latin1')) && pic(q, 0).length === p1.length, '15 ... the request has both pages in their order, the place of the shot out of them');
+    ok(c[4] && /Today is 2026-12-23\./.test(c[4].text) && /AppNoteCanary масло, 42 310 км/.test(c[4].text), '15 ... and the note');
+    ok(bytes(pageOf(s, nameOf(j, 0))).equals(scrubbed(p1)) && bytes(pageOf(s, nameOf(j, 1))).equals(p2) && j.pages.every((p) => mode(pageOf(s, p.name)) === 0o600) && await clean(s), '15 ... the pages in out/papers, 0600, nothing left in tmp-n');
+    ok(!s.tg.said().length, '15 ... a success is told by the receiver, not here', s.tg.said());
+    await until(() => s.status().month_n === 1);
+    ok(JSON.stringify(s.status()) === JSON.stringify({ on: true, why: null, month_usd: 0.022, limit_usd: 10, month_n: 1 }), '15 ... status.json\'s papers: the same five fields', s.status());
+    const l1 = appLines(n0);
+    ok(l1.length === 1 && l1[0].result === 'read' && l1[0].pages === 2 && l1[0].tries === 1 && l1[0].status === 200, '15 ... the log line says «app»', l1);
+    // a reply to the receiver's answer corrects it, as any paper: by sent.json, with the pages it has
+    const m = await s.sent('paper-' + j.n);
+    s.text('пробег 42311', m);
+    await s.settled(2);
+    await s.quiet();
+    const fix = s.last(), q2 = s.cl.reqs[1];
+    ok(s.jobs().length === 2 && fix.of === j.n && !fix.up && fix.state === 'read' && q2 && pic(q2, 0).equals(scrubbed(p1)) && pic(q2, 1).equals(p2) && !s.tg.of('getFile').length && appLines(n0).length === 1,
+        '15 a reply to its answer corrects it: no second job of the manifest that still stands, the same pages, nothing of Telegram', s.jobs());
+    await s.b.close();
+    ok(snap(s) === before && mode(inOf(s)) === 0o500 && mode(upOf(s)) === 0o500 && !noisy(n0).length, '15 in/ and in/up were read-only all the while: nothing in them changed, not one warning', noisy(n0));
+
+    /* --- what a page can be --- */
+    await s.start();
+    s.cl.reqs.length = 0;
+    const pd = pdf(30000), idp = hand(s, [pd], { manifest: { at: NOW + DAY } });
+    await until(() => byUp(s, idp).state === 'read');
+    j = byUp(s, idp);
+    const [c1, c2] = s.cl.reqs, doc = c2 && c2.body.messages[0].content[1];
+    ok(s.cl.reqs.length === 2 && c1.kind === 'count' && c2.kind === 'read' && j.pages[0].kind === 'doc' && j.pages[0].name === j.n + '-1.pdf' && doc.type === 'document' && Buffer.from(doc.source.data, 'base64').equals(pd), '15 a PDF: counted first, then read as a document', j);
+    ok(j.at === NOW && !!c2 && /Today is 2026-12-23\./.test(c2.body.messages[0].content[2].text), '15 ... a time of «send» that is ahead of our clock is not believed', j.at - NOW);
+    const refuse = async (name, why, pages, o, asked) => {
+        const n = s.jobs().length, r = s.cl.reqs.length, k = s.tg.said().length;
+        const up = hand(s, pages, o);
+        await until(() => s.tg.said().length > k);
+        await s.quiet();
+        const x = byUp(s, up);
+        ok(s.jobs().length === n + 1 && x.state === 'failed' && x.why === why && x.told === why && s.tg.said().slice(k).join('|') === app(why) && s.cl.reqs.length === r + (asked || 0) && !x.tries === (why === 'file'),
+            '15 ' + name + ': «' + why + '», said in the app\'s words, not read', { said: s.tg.said().slice(k), x });
+        return x;
+    };
+    s.cl.count.push(tokens(60001));
+    await refuse('a long PDF', 'pages', [pdf()], null, 1);
+    await refuse('HEIC bytes under the name of a JPEG', 'type', [heic()]);
+    await refuse('a JPEG of 8001 px', 'pixels', [jpg(8001, 100)]);
+    j = await refuse('a page that is not there', 'gone', [jpg(640, 480), null]);
+    ok(!!nameOf(j, 0) && nameOf(j, 1) === null, '15 ... after the first one was copied', j.pages);
+    const aside = path.join(s.dir, '..', 'aside.jpg');
+    fs.writeFileSync(aside, jpg(640, 480));
+    await refuse('a page that is a link', 'gone', [null], { first: (up, x) => fs.symlinkSync(aside, path.join(up, x + '-1.jpg')) });
+    await refuse('a page of another size than the manifest tells', 'gone', [jpg(640, 480)], { manifest: { pages: [{ ext: 'jpg', size: 2999 }] } });
+    await refuse('a page over 7 MB', 'gone', [jpg(640, 480, 7 * 1048576 + 1)], { manifest: { pages: [{ ext: 'jpg', size: 7 * 1048576 }] } });
+    ok(await clean(s), '15 ... nothing is left in tmp-n');
+    // a page that cannot be read now: the disk's trouble, not the paper's
+    const said = s.tg.said().length, reqs = s.cl.reqs.length, w0 = LOGS.length, ways = [];
+    const ide = hand(s, [jpg(640, 480, 3333)], { first: (up, x) => fs.chmodSync(path.join(up, x + '-1.jpg'), 0) });
+    for (let k = 1; k <= 3; k++) {
+        await until(() => byUp(s, ide).tries === k && byUp(s, ide).next > NOW);
+        ways.push((byUp(s, ide).next - NOW) / 1000);
+        if (k < 3) NOW = byUp(s, ide).next;
+    }
+    await until(() => s.tg.said().length > said);
+    await s.quiet();
+    j = byUp(s, ide);
+    ok(ways.join() === '10,30,120' && j.state === 'new' && j.why === 'disk' && !j.bills && j.pages[0].name === null && s.cl.reqs.length === reqs && s.tg.said().slice(said).join('|') === T.disk && /на сервере/.test(T.disk) && !/Telegram/.test(T.disk),
+        '15 a page that cannot be read now: again later, said once, and Telegram is not blamed', { ways, j, said: s.tg.said().slice(said) });
+    ok(appLines(w0).length === 3 && appLines(w0).every((x) => x.result === 'again' && x.why === 'disk') && await clean(s), '15 ... the log says «again», «disk»', appLines(w0));
+    fs.chmodSync(path.join(upOf(s), ide + '-1.jpg'), 0o600);
+    NOW = j.next;
+    ok(await until(() => byUp(s, ide).state === 'read') && byUp(s, ide).bills === 1 && s.cl.reqs.length === reqs + 1, '15 ... and read when it can be', byUp(s, ide));
+
+    /* --- what a manifest can be --- */
+    const e0 = LOGS.length, r0 = s.cl.reqs.length, one = { ext: 'jpg', size: 3000 };
+    const spoilt = [
+        ['eleven pages', [jpg(640, 480)], { manifest: { pages: Array(11).fill(one) } }], ['another id inside', [jpg(640, 480)], { manifest: { id: 'b'.repeat(32) } }],
+        ['a PDF among two pages', [jpg(640, 480), pdf()]], ['broken JSON', [jpg(640, 480)], { raw: '{"v":1,"id":' }], ['a list', [jpg(640, 480)], { raw: '[]' }],
+        ['no pages', [], {}], ['a page of no bytes', [jpg(640, 480)], { manifest: { pages: [{ ext: 'jpg', size: 0 }] } }],
+        ['a picture over 7 MB by its own words', [jpg(640, 480)], { manifest: { pages: [{ ext: 'jpg', size: 7 * 1048576 + 1 }] } }],
+        ['a PNG by its own words', [jpg(640, 480)], { manifest: { pages: [{ ext: 'png', size: 3000 }] } }], ['another version', [jpg(640, 480)], { manifest: { v: 2 } }],
+        ['no time', [jpg(640, 480)], { manifest: { at: 0 } }], ['over 64 KiB', [jpg(640, 480)], { manifest: { note: 'x'.repeat(70000) } }]
+    ];
+    for (const [name, pages, o] of spoilt) {
+        j = await refuse('a manifest with ' + name, 'file', pages, o);
+        ok(Array.isArray(j.u) && !j.u.length && Array.isArray(j.pages) && !j.pages.length && j.done > 0 && j.result === null, '15 ... a job of no pages', j);
+    }
+    const lf = appLines(e0);
+    ok(s.cl.reqs.length === r0 && lf.length === spoilt.length && lf.every((x) => x.result === 'failed' && x.why === 'file' && x.pages === 0) && !noisy(e0, 'error').length, '15 ... not one request, one log line each, no error line', [lf.length, noisy(e0, 'error')]);
+    const idl = hand(s, [jpg(640, 480)], { mode: 0 }), nl = s.jobs().length;
+    await sleep(250);
+    ok(s.jobs().length === nl && !upsOf(s, idl) && s.cl.reqs.length === r0, '15 a manifest that cannot be read now: left for later, no job');
+    fs.chmodSync(path.join(upOf(s), idl + '.json'), 0o600);
+    ok(await until(() => byUp(s, idl).state === 'read') && upsOf(s, idl) === 1, '15 ... taken when it can be');
+    await endLocal(s);
+
+    /* --- crashes --- */
+    s = await scene();
+    await s.start();
+    const list = path.join(s.out, 'papers.json'), folder = path.join(s.out, 'papers');
+    // K5: the job cannot be written
+    let w = LOGS.length, r = s.cl.reqs.length;
+    fs.rmSync(list, { force: true });
+    fs.mkdirSync(path.join(list, 'x'), { recursive: true });
+    const id5 = hand(s, [jpg(640, 480, 3100)]);
+    await until(() => LOGS.slice(w).some((l) => /"ev":"tg_file"/.test(l)));
+    await sleep(150);
+    ok(s.cl.reqs.length === r && fs.existsSync(path.join(upOf(s), id5 + '.json')), '15 K5 a job that cannot be written: nothing is asked, the manifest waits');
+    fs.rmSync(list, { recursive: true });
+    ok(await until(() => byUp(s, id5).state === 'read') && upsOf(s, id5) === 1 && s.cl.reqs.length === r + 1 && byUp(s, id5).bills === 1, '15 ... one job and one request when the disk is back', byUp(s, id5));
+    // K6: died after the job was written, before anything else (Telegram is not there yet: nothing is read)
+    await s.b.close();
+    s.tg.script.getMe = Array(500).fill({ status: 500 });
+    const id6 = hand(s, [jpg(640, 480, 3200)]);
+    await s.start();
+    await until(() => byUp(s, id6).n > 0);
+    await sleep(100);
+    ok(byUp(s, id6).state === 'new' && !byUp(s, id6).tries && s.cl.reqs.length === r + 1, '15 K6 Telegram is not there yet: the job is born all the same, nothing is asked', byUp(s, id6));
+    await s.b.close();
+    s.tg.script.getMe = [];
+    await s.start();
+    ok(await until(() => byUp(s, id6).state === 'read') && upsOf(s, id6) === 1 && s.cl.reqs.length === r + 2 && byUp(s, id6).bills === 1, '15 ... a restart there: still one job, one request', s.jobs().length);
+    // K7: died in the copy, after the page came into out/papers and before the job named it
+    const ren = fs.promises.rename, p7 = jpg(640, 480, 3300);
+    let closing = null, at7 = null, copies = 0, id7 = null;
+    fs.promises.rename = async (a, b) => {
+        const x = await ren(a, b);
+        if (path.dirname(b) === folder) copies++;
+        if (!closing && path.dirname(b) === folder) { at7 = { there: fs.existsSync(b), j: byUp(s, id7) }; closing = s.b.close(); }
+        return x;
+    };
+    id7 = hand(s, [p7]);
+    await until(() => closing);
+    await closing;
+    j = byUp(s, id7);
+    ok(at7 && at7.there && at7.j.tries === 1 && j.tries === 1 && j.pages[0].name === null && j.state === 'new' && fs.existsSync(pageOf(s, j.n + '-1.jpg')) && s.cl.reqs.length === r + 2,
+        '15 K7 died in the copy: the try is counted, the page is in out/papers, the job does not name it yet', at7);
+    await s.start();
+    ok(await until(() => byUp(s, id7).state === 'read') && upsOf(s, id7) === 1 && s.cl.reqs.length === r + 3 && byUp(s, id7).bills === 1 && copies === 2 && bytes(pageOf(s, nameOf(byUp(s, id7), 0))).equals(p7) && await clean(s),
+        '15 ... after the start it is copied again from the hand-over: one job, one request', { copies, j: byUp(s, id7) });
+    // K8: died while Claude read; the receiver has seen the names meanwhile and taken the hand-over away
+    const p8 = [jpg(640, 480, 3400), jpg(640, 481, 3401)];
+    s.cl.read.push('hold');
+    const id8 = hand(s, p8), reads = s.cl.of('read').length;
+    await until(() => s.cl.of('read').length === reads + 1);
+    const mid = byUp(s, id8);
+    await s.b.close();
+    drop(s, id8);
+    await s.start();
+    ok(await until(() => byUp(s, id8).state === 'read'), '15 K8 died while Claude read: read after the start', byUp(s, id8));
+    fs.promises.rename = ren;
+    j = byUp(s, id8);
+    const q8 = s.cl.of('read').slice(-1)[0];
+    ok(mid.tries === 1 && mid.bills === 1 && mid.pages.every((p) => p.name) && j.bills === 2 && upsOf(s, id8) === 1 && s.cl.of('read').length === reads + 2 && pic(q8, 0).equals(p8[0]) && pic(q8, 1).equals(p8[1]) && copies === 4,
+        '15 ... names and the bill were on the disk before the request; the pages are its own by then: not copied again, the hand-over not needed; two billed in all', { mid, j, copies });
+    ok(!fs.readdirSync(upOf(s)).some((x) => x.indexOf(id8) === 0) && !noisy(w, 'error').length, '15 ... no error line in any of these');
+    await endLocal(s);
+
+    /* --- B1: a job is not cut while its manifest stands --- */
+    s = await scene();
+    const idb = hand(s, [jpg(640, 480)]);
+    await s.start();
+    await until(() => byUp(s, idb).state === 'read');
+    await s.quiet();
+    await s.b.close();
+    const d = s.disk(), n1 = (d.papers[0] || { n: NOW }).n, newer = Array.from({ length: 61 }, (x, i) => jobOf(n1 + 1 + i));
+    newer.forEach((x) => fs.writeFileSync(pageOf(s, x.pages[0].name), 'abc'));
+    fs.writeFileSync(path.join(s.out, 'papers.json'), JSON.stringify({ v: 1, spent: d.spent, papers: d.papers.concat(newer) }));
+    const seenIs = (gone) => recv(inOf(s), () => fs.writeFileSync(path.join(inOf(s), 'papers.json'), JSON.stringify({ v: 1, seen: n1 + 100, gone })));
+    const has = (n) => s.jobs().some((x) => x.n === n);
+    seenIs([]);
+    await s.start();
+    await until(() => s.jobs().length === 60);
+    await s.quiet();
+    ok(s.jobs().length === 60 && has(n1) && !has(n1 + 1) && !has(n1 + 2) && has(n1 + 3), '15 61 newer jobs, all taken by the receiver: the oldest of them go, not the one whose manifest still stands', s.jobs().map((x) => x.n - n1).slice(0, 4));
+    seenIs([n1, n1 + 10]);
+    NOW += MIN;
+    await until(() => !has(n1 + 10));
+    await s.quiet();
+    ok(has(n1) && fs.existsSync(pageOf(s, n1 + '-1.jpg')), '15 ... nor when the receiver\'s list of deleted papers names it');
+    drop(s, idb);
+    fs.chmodSync(upOf(s), 0);
+    seenIs([n1, n1 + 10, n1 + 11]);
+    NOW += MIN;
+    await until(() => !has(n1 + 11));
+    await s.quiet();
+    ok(has(n1), '15 ... nor while in/up cannot be listed: every hand-over counts as there');
+    fs.chmodSync(upOf(s), 0o500);
+    NOW += MIN;
+    ok(await until(() => !has(n1)) && await until(() => !fs.existsSync(pageOf(s, n1 + '-1.jpg'))) && s.jobs().length === 57, '15 ... it goes once the manifest is gone, with its page', s.jobs().length);
+    await sleep(150);
+    ok(!s.jobs().some((x) => x.up) && !noisy(n0, 'error').length, '15 ... and is not taken a second time');
+    await endLocal(s);
+
+    /* --- the bounds: no key, 200 waiting --- */
+    s = await scene();
+    const idk = hand(s, [jpg(640, 480)]);
+    await s.start({ RECV_CLAUDE_KEY: '' });
+    await sleep(250);
+    ok(!s.jobs().length && !s.tg.said().length && !s.cl.reqs.length && fs.existsSync(path.join(upOf(s), idk + '.json')), '15 no key: the manifest is left where it is, nothing is said, not one request', s.jobs());
+    await s.b.close();
+    await s.start({ RECV_CLAUDE_KEY: 'not a key\r\nx: y' });
+    await until(() => s.tg.said().indexOf(T.key) >= 0);
+    await s.quiet();
+    ok(count(s.tg.said(), T.key) === 1 && s.tg.said().length === 1 && byUp(s, idk).state === 'new' && !byUp(s, idk).tries && !s.cl.reqs.length, '15 a malformed key: taken and kept, said once, not one request', s.tg.said());
+    await s.b.close();
+    const rests = (k) => Array.from({ length: k }, (x, i) => jobOf(NOW - 1000 + i, { state: 'new', tries: 0, bills: 0, next: NOW + 30 * DAY, result: null, done: null, pages: [{ f: 'f', kind: 'photo', mid: 7000 + i, name: null, size: null }] }));
+    fs.writeFileSync(path.join(s.out, 'papers.json'), JSON.stringify({ v: 1, spent: {}, papers: rests(200) }));
+    await s.start();
+    await sleep(300);
+    ok(s.jobs().length === 200 && !upsOf(s, idk) && !s.cl.reqs.length, '15 200 jobs wait: the manifest is left where it is', s.jobs().length);
+    await s.b.close();
+    fs.writeFileSync(path.join(s.out, 'papers.json'), JSON.stringify({ v: 1, spent: {}, papers: rests(199) }));
+    await s.start();
+    ok(await until(() => byUp(s, idk).state === 'read') && s.jobs().length === 200 && s.cl.of('read').length === 1, '15 ... one less: taken and read');
+    await endLocal(s);
+
+    /* --- the month's share and the twenty --- */
+    s = await scene();
+    fs.writeFileSync(path.join(s.out, 'papers.json'), JSON.stringify({ v: 1, spent: { 202612: 0.39 }, papers: [] }));
+    await s.start({ RECV_CLAUDE_USD: '0.5' });
+    const a1 = hand(s, [jpg(640, 480)]);
+    ok(await until(() => byUp(s, a1).state === 'read'), '15 the month just under four fifths of its limit: an app paper is read', s.disk().spent);
+    const more = Array.from({ length: 21 }, () => hand(s, [jpg(640, 480)]));
+    await until(() => s.jobs().length === 21);
+    s.photo();
+    await until(() => s.jobs().length === 22 && s.last().state === 'read');
+    await s.quiet();
+    await until(() => s.status().month_n === 2);
+    const held = s.jobs().filter((x) => x.up && x.state === 'new');
+    ok(held.length === 20 && held.every((x) => !x.tries && !x.bills && x.why === null && x.told === null) && s.cl.of('read').length === 2 && !s.tg.said().length && s.status().why === null && s.status().month_usd === 0.434,
+        '15 at four fifths: the app\'s papers wait and nothing is said; a photo from Telegram is read', { n: held.length, st: s.status(), said: s.tg.said() });
+    ok(!upsOf(s, more[20]) && (s.last().u || []).length === 1, '15 twenty app papers wait: the 21st is left where it is, a photo from Telegram is still taken');
+    s.cl.read.push(...Array(21).fill(msg([FUEL], { usage: { input_tokens: 10, output_tokens: 10 } })));
+    NOW += 10 * DAY;
+    ok(await until(() => s.jobs().length === 23 && s.jobs().every((x) => x.state === 'read'), 15000) && s.cl.of('read').length === 23 && more.every((x) => upsOf(s, x) === 1), '15 the next month: all of them are read, the 21st too', s.jobs().filter((x) => x.state !== 'read').length);
+    await endLocal(s);
+
+    /* --- no chat bound --- */
+    s = await scene();
+    fs.rmSync(path.join(s.out, 'chat.json'));
+    const dull = { pages: [{ f: 'f', kind: 'photo', mid: 1, name: null, size: 3 }], state: 'failed', result: null, told: null };
+    fs.writeFileSync(path.join(s.out, 'papers.json'), JSON.stringify({ v: 1, spent: {}, papers: [jobOf(NOW - 10, Object.assign({}, dull, { why: 'nothing' }))] }));
+    await s.start();
+    const good = hand(s, [jpg(640, 480)]), poor = hand(s, [heic()]);
+    await until(() => byUp(s, good).state === 'read' && byUp(s, poor).told === 'type');
+    await s.quiet();
+    ok(byUp(s, good).state === 'read' && s.cl.of('read').length === 1, '15 no chat bound: an app paper is read all the same', byUp(s, good));
+    ok(byUp(s, poor).state === 'failed' && byUp(s, poor).told === 'type' && s.jobs()[0].told === null && !s.tg.of('sendMessage').length, '15 ... one that failed counts as told at once, whatever waits before it, and nothing is said', s.jobs().map((x) => x.told));
+    await s.b.close();
+    const dc = s.disk();
+    dc.papers.push(jobOf(NOW + 10, Object.assign({}, dull, { why: 'refused' })));
+    fs.writeFileSync(path.join(s.out, 'papers.json'), JSON.stringify(dc));
+    fs.writeFileSync(path.join(s.out, 'chat.json'), JSON.stringify({ chat_id: CHAT, bound_at: T0, bind_n: 1 }));
+    await s.start();
+    await until(() => s.tg.said().length >= 2);
+    await s.quiet();
+    ok(s.tg.said().join('|') === T.nothing + '|' + T.refused && s.jobs().filter((x) => x.state === 'failed').every((x) => x.told === x.why), '15 ... the failures of Telegram\'s photos before and behind it are told once a chat is there, the app\'s one not again', s.tg.said());
+    await endLocal(s);
+
+    /* --- Telegram off, refused; a folder that is a link --- */
+    s = await scene();
+    const idh = hand(s, [jpg(640, 480)]), h0 = LOGS.length;
+    await s.start({ RECV_TG_TOKEN: '' });
+    await sleep(250);
+    ok(!s.jobs().length && !s.tg.reqs.length && !s.tg.gets.length && !s.cl.reqs.length && !noisy(h0).length, '15 no Telegram token: the hand-over is not taken, not one request of any kind', s.jobs());
+    await s.b.close();
+    s.tg.script.getMe = [{ status: 401 }];
+    await s.start();
+    await until(() => byUp(s, idh).n > 0);
+    await sleep(150);
+    ok(byUp(s, idh).state === 'new' && !byUp(s, idh).tries && !s.cl.reqs.length && s.tg.of('getMe').length === 1, '15 Telegram refuses the token: the job is born, and not read', byUp(s, idh));
+    NOW += HOUR + 1;
+    ok(await until(() => byUp(s, idh).state === 'read') && s.cl.of('read').length === 1, '15 ... read when Telegram takes the token again');
+    await s.b.close();
+    const away = path.join(s.dir, '..', 'away'), swap = (dir, parent) => {
+        fs.chmodSync(dir, 0o700);
+        if (parent) fs.chmodSync(parent, 0o700);
+        fs.renameSync(dir, away);
+        fs.symlinkSync(away, dir);
+        return () => { fs.rmSync(dir); fs.renameSync(away, dir); fs.chmodSync(dir, 0o500); if (parent) fs.chmodSync(parent, 0o500); };
+    };
+    const idu = hand(s, [jpg(640, 480)]), e1 = LOGS.length;
+    let back = swap(inOf(s));
+    await s.start();
+    await sleep(250);
+    const none = !upsOf(s, idu);
+    await s.b.close();
+    back();
+    back = swap(upOf(s), inOf(s));
+    await s.start();
+    await sleep(250);
+    ok(none && !upsOf(s, idu) && s.cl.of('read').length === 1 && !noisy(e1, 'error').length, '15 in/ or in/up that is a link: nothing is taken through it', s.jobs().length);
+    await s.b.close();
+    back();
+    await s.start({ RECV_CLAUDE_KEY: 'not a key\r\nx: y' });                         // taken, and kept unread
+    ok(await until(() => byUp(s, idu).state === 'new') && upsOf(s, idu) === 1, '15 ... taken once it is a folder again', s.jobs().length);
+    await s.b.close();
+    back = swap(upOf(s), inOf(s));
+    await s.start();
+    await until(() => byUp(s, idu).why === 'disk');
+    await s.quiet();
+    j = byUp(s, idu);
+    ok(j.state === 'new' && j.why === 'disk' && j.tries === 1 && !j.bills && j.pages[0].name === null && s.cl.of('read').length === 1 && await clean(s), '15 ... a page of a job is not read through a link either: it waits', j);
+    await s.b.close();
+    back();
+    await s.start();
+    NOW = j.next;
+    ok(await until(() => byUp(s, idu).state === 'read') && byUp(s, idu).bills === 1, '15 ... and is read from the folder');
+    await endLocal(s);
+
+    /* --- a list begun anew (PAPERS.md «A broken list»): a hand-over that still stands is taken once more, one that is gone is not --- */
+    s = await scene();
+    const idg = hand(s, [jpg(640, 480, 3600)]), fgone = path.join(s.out, 'papers.json');
+    await s.start();
+    await until(() => byUp(s, idg).state === 'read' && s.status().month_n === 1);
+    await s.quiet();
+    const was0 = byUp(s, idg), askedG = s.cl.of('read').length, usdG = s.status().month_usd;
+    const loseList = async () => { await s.b.close(); fs.writeFileSync(fgone, fs.readFileSync(fgone, 'utf8').slice(0, 200)); NOW += MIN; await s.start(); };
+    await loseList();
+    ok(await until(() => byUp(s, idg).state === 'read' && byUp(s, idg).n !== was0.n), '15 the list is lost while a hand-over still stands: the paper is not lost with it, the new list takes it', s.jobs());
+    await until(() => s.status().month_n === 2);
+    await s.quiet();
+    ok(was0.bills === 1 && upsOf(s, idg) === 1 && byUp(s, idg).bills === 1 && s.cl.of('read').length === askedG + 1 && s.status().month_usd === 2 * usdG,
+        '15 ... by one new job, read and paid a second time: the month holds both', { was: was0.n, now: byUp(s, idg), st: s.status() });
+    drop(s, idg);
+    await loseList();
+    await until(() => fs.existsSync(fgone + '.bad') && Array.isArray(s.disk().papers));
+    NOW += MIN;
+    await s.quiet();
+    ok(!s.jobs().length && s.cl.of('read').length === askedG + 1 && s.status().month_usd === 2 * usdG, '15 ... one that the receiver had taken away is not: no job, no request', s.jobs());
+    await endLocal(s);
+
+    /* --- what the log and the messages hold --- */
+    const lines = LOGS.slice(n0).map((l) => JSON.stringify(Object.assign(JSON.parse(l), { t: null }))), told = SAID.slice(m0), files = [];
+    DIRS.slice(d0).forEach(function walk(dir) { fs.readdirSync(dir, { withFileTypes: true }).forEach((x) => { const f = path.join(dir, x.name); if (x.isDirectory()) walk(f); else if (x.isFile()) files.push(fs.readFileSync(f, 'latin1')); }); });
+    const inAny = (l, x) => l.some((v) => v.indexOf(x) >= 0);
+    ok(UPS.length >= 50 && lines.length > 100 && UPS.every((x) => !inAny(lines, x) && !inAny(told, x)) && !lines.some((l) => /[0-9a-f]{32}|a5c3a5c3|AppNoteCanary|42 310|\.jpg|\.pdf|in\/up/.test(l)) && !inAny(told, 'AppNoteCanary'),
+        '15 an upload\'s id, its note, a file\'s name: in no log line, no message (' + UPS.length + ' uploads, ' + lines.length + ' lines, ' + told.length + ' messages)', lines.filter((l) => /[0-9a-f]{32}|AppNoteCanary|\.jpg|\.pdf|in\/up/.test(l)).slice(0, 3));
+    ok(files.length > 100 && [KEY, TOKEN, 'keyCanary', 'tokenCanary'].every((x) => !inAny(files, x) && !inAny(lines, x) && !inAny(told, x)) && !TG.REFUSED.length, '15 the key and the token: in no log line, file or message; no log field refused (' + files.length + ' files)');
+}
+
 async function main() {
     const t0 = Date.now();
     const watchdog = setTimeout(() => { console.log('FAIL papers_bridge_check did not finish in 170 s'); process.exit(1); }, 170000);
     watchdog.unref();
-    const all = [checkParts, checkOff, checkPhoto, checkAlbum, checkFiles, checkChat, checkCrash, checkHttp, checkAnswers, checkLimit, checkFix, checkKeep, checkSecrets, checkPlace];
+    const all = [checkParts, checkOff, checkPhoto, checkAlbum, checkFiles, checkChat, checkCrash, checkHttp, checkAnswers, checkLimit, checkFix, checkKeep, checkSecrets, checkPlace, checkLocal];
     try { for (let i = 0; i < all.length; i++) if (want(i + 1)) { NOW = T0; await all[i](); } } finally { rmAll(); }
     ok(!NET_BAD.length, 'the network fuse: nothing but 127.0.0.1', NET_BAD);
     console.log((failed ? 'FAIL' : 'ok') + ' papers_bridge_check: ' + passed + ' passed, ' + failed + ' failed (' + ((Date.now() - t0) / 1000).toFixed(1) + ' s)');

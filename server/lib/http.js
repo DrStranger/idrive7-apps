@@ -1,11 +1,12 @@
 'use strict';
 /**
  * http.js - the receiver's HTTP helpers: JSON answers with the car's retry hint (API.md "Errors"), the security headers
- * of every answer, capped body reads, draining a body before an early answer, the client's address, the same-origin
- * check of the web page's POSTs, Set-Cookie values appended (appendCookie), the session's CSRF token put into every
- * form of an old page (formToken: one choke point, sendHtml).
+ * of every answer, capped body reads (readBody into memory, saveBody into a file), draining a body before an early
+ * answer, the client's address, the same-origin check of the web page's POSTs, Set-Cookie values appended
+ * (appendCookie), the session's CSRF token put into every form of an old page (formToken: one choke point, sendHtml).
  */
 const net = require('net');
+const fsp = require('fs').promises;
 
 /**
  * On every answer (API.md "Web UI"). Referrer-Policy is same-origin, not no-referrer: see sameOrigin() below. HSTS: a
@@ -99,14 +100,18 @@ function redirect(res, where) {
 
 /**
  * Reads a body of at most cap bytes. onChunk(buf) sees each piece (the sha256 is taken on the way).
- *   -> Promise of { buf } | { over: true } (more than cap; reading stopped) | { aborted: true } (cut off on the way).
- * Never rejects. drop: nothing is kept, buf is empty.
+ *   -> Promise of { buf } | { over: true } (more than cap; reading stopped) | { aborted: true } (cut off on the way, or
+ *      before this call).
+ * Never rejects, always settles. drop: nothing is kept, buf is empty.
  */
 function readBody(req, cap, onChunk, drop) {
     return new Promise((resolve) => {
         let done = false, n = 0;
         const parts = [];
         const finish = (r) => { if (!done) { done = true; resolve(r); } };
+        // cut off (or read to its end by someone) before anyone listened here: it will not say so a second time, and a caller
+        // that awaited something first (the disk, a list) would wait for ever, with whatever it holds (a slot, a limit's token)
+        if (req.destroyed || req.readableEnded) { finish({ aborted: true }); return; }
         req.on('data', (d) => {
             if (done) return;
             n += d.length;
@@ -118,6 +123,37 @@ function readBody(req, cap, onChunk, drop) {
         req.on('error', () => finish({ aborted: true }));
         req.on('close', () => { if (!req.complete) finish({ aborted: true }); });
     });
+}
+
+/**
+ * A body of at most cap bytes into the new file `file` ('wx', 0600), never held in memory: the request is read only as fast
+ * as the disk writes (a page of a paper from the phone app, app_web.js).
+ *   -> Promise of { bytes, head } (head: its first 16 bytes; on the disk, fsynced) | { over: true } (more than cap; reading
+ *      stopped) | { aborted: true } (cut off on the way) | { io: code } (the file could not be made or written).
+ * Never rejects. Anything but success leaves no file; the request is never destroyed here, the caller answers.
+ */
+async function saveBody(req, file, cap) {
+    let fh = null, n = 0, out = null;
+    const head = Buffer.alloc(16);
+    try { fh = await fsp.open(file, 'wx', 0o600); } catch (e) { return { io: e.code || 'error' }; }
+    try {
+        // (destroyOnReturn: leaving the loop early must not take the socket along: the answer is still to be sent)
+        for await (const d of req.iterator({ destroyOnReturn: false })) {
+            if (n + d.length > cap) { out = { over: true }; break; }
+            if (n < 16) d.copy(head, n, 0, Math.min(d.length, 16 - n));
+            n += d.length;
+            try {
+                for (let off = 0; off < d.length;) off += (await fh.write(d, off, d.length - off)).bytesWritten;
+            } catch (e) { out = { io: e.code || 'error' }; break; }
+        }
+    } catch (e) { out = { aborted: true }; }
+    if (!out && !req.complete) out = { aborted: true };
+    if (!out) {
+        try { await fh.sync(); } catch (e) { out = { io: e.code || 'error' }; }
+    }
+    await fh.close().catch((e) => { if (!out) out = { io: e.code || 'error' }; });
+    if (out) { await fsp.unlink(file).catch(() => {}); return out; }
+    return { bytes: n, head: head.subarray(0, Math.min(n, 16)) };
 }
 
 /**
@@ -199,4 +235,4 @@ function sameOrigin(req, domain) {
     return yes;
 }
 
-module.exports = { SECURITY, headers, sendJson, apiError, sendHtml, redirect, readBody, drain, closeAfter, isPrivate, clientIp, sameOrigin, formToken, appendCookie };
+module.exports = { SECURITY, headers, sendJson, apiError, sendHtml, redirect, readBody, saveBody, drain, closeAfter, isPrivate, clientIp, sameOrigin, formToken, appendCookie };

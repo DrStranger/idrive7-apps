@@ -209,6 +209,12 @@ function checkParts() {
     const x = Papers.jobsOf({ papers: [j({ re: '../etc', note: 'a\u202e\nb', pages: [{ name: '../5-1.jpg' }, { name: '5-1.jpg/x' }, { name: 7 }, null, { name: '5-2.jpg' }, { name: '5-3.svg' }], result: [null, { kind: 'x' }, { kind: 'other', title: 'b', seller: 7 }] })] }, T0)[0];
     is([x.re, x.note, x.pages, x.result.length, x.result[0].title, x.result[0].seller], [null, 'a b', ['5-2.jpg'], 1, 'b', null], '1 ... a job: only what is well formed');
     is(Papers.jobsOf({ papers: Array.from({ length: 900 }, (v, i) => j({ n: i + 1 })) }, T0).length, 300, '1 ... the last 300');
+    // a paper sent from the phone app: the fields of its job, each only when it is well formed
+    const up = 'a'.repeat(32), app = (o) => { const y = Papers.jobsOf({ papers: [j(o)] }, T0)[0]; return [y.up, y.why, y.named, y.count]; };
+    is([app({ up, why: 'busy', pages: [{ name: '5-1.jpg' }, { name: '5-2.pdf' }] }), app({ up: up.toUpperCase(), why: 'Busy', pages: [{ name: '5-1.jpg' }, { name: null }] }), app({ up: up + 'a', why: 'x'.repeat(13), pages: [] }),
+        app({ up: 7, why: 7, pages: [{ name: '../5-1.jpg' }] }), app({ up: [up], why: '', pages: [null] }), app({}), app({ up, pages: Array.from({ length: 12 }, () => ({ name: null })) })],
+        [[up, 'busy', true, 2], [null, null, false, 2], [null, null, false, 0], [null, null, false, 1], [null, null, false, 1], [null, null, false, 0], [up, null, false, 10]],
+        '1 ... of an app paper: its id, the bridge\'s reason, whether every page has its name, how many pages');
     const dots = [[0, 1000], [HOUR, 1100], [10 * DAY, 1100], [10 * DAY + HOUR, 1200]];
     is([Papers.odoAt(dots, HOUR / 2), Papers.odoAt(dots, 5 * DAY), Papers.odoAt(dots, 10 * DAY + HOUR), Papers.odoAt(dots, 12 * DAY), Papers.odoAt(dots, 14 * DAY), Papers.odoAt(dots, -DAY), Papers.odoAt(dots, -4 * DAY), Papers.odoAt([], 0)],
         [1050, 1100, 1200, 1200, null, 1000, null, null], '1 the odometer at a time: between the trips, three days around them, else none');
@@ -514,6 +520,13 @@ async function checkPrice() {
     ok(/Цена литра не похожа на настоящую: к заправке не записал/.test(told(n5)) && /26,40 л × 198,50 XXX\/л/.test(told(n5)) && /Цена литра не похожа/.test(told(n6)) && !prices().length && recOf(n5).refuel.odo === 1240, '3 a price in no known currency, or that no fuel has: not taken, said so', [told(n5), told(n6)]);
     await send(fuel({ currency: null }), { of: n5 });
     is([prices()[0].cur, prices()[0].value], ['RSD', 198.5], '3 no currency on the paper: the server\'s');
+
+    // a paper sent from the phone app (the bridge's job has `up`): filed as a photo's, and its answer says where it came from
+    const run = async (o) => { await begin(); await two(); const n = await send(fuel(), o); return { n, index: JSON.stringify(index().papers), prices: JSON.stringify(prices()), said: told(n) }; };
+    const photo = await run(), mine = { up: 'c'.repeat(32), u: [] }, sent = await run(mine);
+    is([sent.n, sent.index, sent.prices, sent.said], [photo.n, photo.index, photo.prices, '📱 Из приложения\n' + photo.said], '3 a paper from the phone app: the same record and price as a photo\'s, its answer begins «Из приложения»');
+    const fix = await send(fuel({ total: 5300 }), Object.assign({ of: sent.n, note: 'итог 5300' }, mine));
+    ok(/Цена записана/.test(told(fix) || '') && told(fix).indexOf('📱') < 0 && recOf(sent.n).paper.total === 5300, '3 ... a correction of it is his own reply in the chat: no such line', told(fix));
 }
 
 /* ======================= 4. several papers, the order, how many ======================= */

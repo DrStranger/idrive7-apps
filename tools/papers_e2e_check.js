@@ -17,7 +17,11 @@
  *      each field of the papers' types was there with a value and, where it may be, as null.
  *   4. Both processes killed (SIGKILL) again and again while photos come: each photo is one record with its own picture, at most three
  *      billed requests, an answer in the chat.
- *   5. The logs of both: no word, shop, sum, chat, key or token.
+ *   5. The logs of both: no word, shop, sum, chat, key or token, no id of a paper sent from the app.
+ *   6. A paper from the phone app (server/APP.md «Sending a paper»): a phone paired by the code of the site sends two pages with his words, then a
+ *      PDF, through the app's two requests: job -> read -> record -> the answer «📱 Из приложения» -> the app's row becomes the paper; a reply in
+ *      Telegram corrects it, «удали» deletes it; a picture that cannot be read; the chat unbound. And in 4: such papers among the photos, and
+ *      a kill between the last page and «send», between the bridge's job and its copy, between the named job and the hand-over's removal.
  */
 const fs = require('fs');
 const os = require('os');
@@ -87,6 +91,11 @@ const CAR = 'car-e2e001', TOK = 'r'.repeat(40), CHAT = 555000123, DOMAIN = 'rec.
 const TOKEN = '123456:TEST-tokenCanary-0123456789abcdef', KEY = 'test-keyCanary-0123456789abcdef-NOT-A-KEY';
 const LINK = 'https://' + DOMAIN + '/papers', TAIL = '\n\nНе так? Ответьте на это сообщение, что исправить, или «удали»\n' + LINK;
 const LOGS = [], SAID = [];
+const PHONE = 'NameCanary iPhone', KEYS = [], UPS = [];          // the phones' keys and the ids of the app's papers: in no log
+const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
+const upId = () => { const id = crypto.randomBytes(16).toString('hex'); UPS.push(id); return id; };
+/** The day and the minute as the pages say them. */
+const when = (ms) => new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Belgrade', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(ms).replace(', ', ' ');
 
 /* ---------------- the pictures and what Claude reads in them ---------------- */
 
@@ -108,7 +117,9 @@ const READS = {
     bare: () => [page({ kind: 'other' }), page({ kind: 'service', date: '2026-12-16', services: ['oil'] })],
     blur: () => [page({ kind: 'service', services: ['oil', 'wipers'] })],                 // no date, no mileage, no term
     fluid: () => [page({ kind: 'service', date: '2026-12-15', services: ['brake_fluid'], next_service: { km: 16000, date: '2026-12-20' } })],
-    policy: () => [page({ kind: 'insurance', title: 'Полис', date: '2026-12-15', time: '09:30', currency: 'EUR', total: 120.5 })]
+    policy: () => [page({ kind: 'insurance', title: 'Полис', date: '2026-12-15', time: '09:30', currency: 'EUR', total: 120.5 })],
+    toll: () => [page({ kind: 'road', title: 'Платная дорога', pages: [1, 2], date: '2026-12-10', seller: 'SellerCanary Putevi', total: 61700 })],          // the app's
+    parts: () => [page({ kind: 'other', title: 'Запчасти', date: '2026-12-11', total: 23450, items: [item('свечи', 'part', 4, 23450)] })]
 };
 
 const listen = (handler) => {
@@ -147,13 +158,14 @@ function fakeClaude() {
     return s;
 }
 
-/** Telegram with one private chat: one row of numbers for his messages and the bot's. */
+/** Telegram with one private chat: one row of numbers for his messages and the bot's. away: it answers nothing but 502. */
 function fakeTelegram() {
     const s = Object.assign(listen((req, res, raw) => {
         const send = (st, j) => { res.writeHead(st, { 'content-type': 'application/json' }); res.end(JSON.stringify(j)); };
         const f = /^\/file\/bot([^/]+)\/(.+)$/.exec(req.url), m = /^\/bot([^/]+)\/([A-Za-z]+)$/.exec(req.url);
         if (f && f[1] === TOKEN && req.method === 'GET') { const x = s.files.find((y) => y.path === f[2]); if (!x) return send(404, { ok: false }); res.writeHead(200); return res.end(x.data); }
         if (!m || m[1] !== TOKEN) return send(404, { ok: false, error_code: 404 });
+        if (s.away) return send(502, { ok: false, error_code: 502 });
         const body = JSON.parse(raw.toString('utf8') || '{}'), good = (result) => send(200, { ok: true, result });
         if (m[2] === 'getMe') return good({ id: 42, is_bot: true, username: 'catrec_test_bot' });
         if (m[2] === 'getUpdates') { const l = s.updates.filter((u) => u.update_id >= (body.offset || 0)); return l.length ? good(l) : setTimeout(() => good([]), 10); }
@@ -163,7 +175,7 @@ function fakeTelegram() {
         s.said.push(x);
         SAID.push(x.text);
         return good(x);
-    }), { updates: [], files: [], said: [], mid: 100 });
+    }), { updates: [], files: [], said: [], mid: 100, away: false });       // away: Telegram is out of reach
     s.write = (m) => {
         const x = Object.assign({ message_id: ++s.mid, date: Math.floor(NOW / 1000), chat: { id: CHAT, type: 'private' } }, m);
         s.updates.push({ update_id: 7000 + s.updates.length, message: x });
@@ -182,6 +194,20 @@ const shorter = (ms) => sleep(Math.min(100, Math.max(1, ms / 200)));         // 
 const recvEnv = (dir) => RC.envFor(dir, { RECV_TOKENS: CAR + ':' + TOK, RECV_DOMAIN: DOMAIN, RECV_TZ: 'Europe/Belgrade', RECV_CURRENCY: 'RSD', RECV_TG_SUMMARY: 'off' });
 const bridgeEnv = (dir) => ({ TG_DATA: path.join(dir, 'tg'), RECV_TG_TOKEN: TOKEN, RECV_CLAUDE_KEY: KEY, RECV_CURRENCY: 'RSD' });
 const bridgeOver = (tg, cl) => ({ sleep: shorter, api: tg, claude: cl, pollTimeoutS: 1, queueEveryMs: 1000 });
+
+/** A phone comes in as the app does it: the code of «Машины», its own key. -> the key */
+async function phone(srv) {
+    await RC.formPost(srv, '/phones/open', {});
+    const code = (await RC.get(srv, '/ui/api/phones')).json.code, key = crypto.randomBytes(32).toString('base64url');
+    const r = await RC.send(srv, { method: 'POST', path: '/api/app/v1/pair', body: JSON.stringify({ code, key_sha256: sha(key), name: PHONE, app: '0.2.0' }), headers: { 'content-type': 'application/json' } });
+    if (r.status !== 201) throw new Error('pair ' + r.status + ' ' + r.text);
+    KEYS.push(key);
+    return key;
+}
+/** One request of the app with its key, to the receiver that listens on `port`. */
+const appReq = (port, key, method, p, body, type) => RC.send({ port }, { method, path: '/api/app/v1/' + p, body, headers: Object.assign({ authorization: 'Bearer ' + key }, type ? { 'content-type': type } : {}) });
+const isPdf = (b) => b.toString('latin1', 0, 5) === '%PDF-';
+const pageOf = (id, i) => 'upload/page?id=' + id + '&i=' + i;
 
 async function world() {
     const w = { dir: tmpDir(), tg: await fakeTelegram().start(), cl: await fakeClaude().start(), srv: null, b: null, hook: null };
@@ -205,14 +231,14 @@ async function world() {
     w.jobs = () => (readJ(file('tg', 'out', 'papers.json')) || { papers: [] }).papers;
     w.index = () => readJ(file('papers', 'index.json')) || { papers: [], gone: [] };
     w.prices = () => (readJ(file('reports', CAR, 'prices.json')) || { prices: [] }).prices;
-    /** The job of his message. */
-    w.jobOf = (m) => until(() => { const u = w.tg.updates.find((x) => x.message === m).update_id; return w.jobs().find((j) => j.u.indexOf(u) >= 0); }, 'the job of a message');
+    /** The job of his message, or of a paper from the app by its id. */
+    w.jobOf = (m) => until(() => { if (typeof m === 'string') return w.jobs().find((j) => j.up === m); const u = w.tg.updates.find((x) => x.message === m).update_id; return w.jobs().find((j) => j.u.indexOf(u) >= 0); }, 'the job of a message');
     /** The bot's message with this id of the queue, as it is in the chat. */
     w.answer = async (id) => {
         const mid = await until(() => ((readJ(file('tg', 'out', 'sent.json')) || { sent: [] }).sent.find((x) => x.id === id && x.ok) || {}).mid, 'the message ' + id);
         return w.tg.said.find((x) => x.message_id === mid) || { text: '' };
     };
-    /** His message with a photo, or a reply, once the receiver has told the bridge that it is done: -> { n, text, msg: the bot's answer }. */
+    /** His message with a photo, a reply, or the id of a paper from the app, once the receiver has told the bridge that it is done: -> { n, text, msg: the bot's answer }. */
     w.done = async (m) => {
         const j = await w.jobOf(m), a = await w.answer('paper-' + j.n);
         await until(() => (readJ(file('tg', 'in', 'papers.json')) || {}).seen >= j.n, 'the bridge is told of ' + j.n);
@@ -221,7 +247,20 @@ async function world() {
     /** How many messages there were, but for those of a sign-in on the site: a restart of the receiver makes the test sign in again. */
     w.said = () => w.tg.said.filter((x) => !/^Вход на сайт/.test(x.text)).length;
     w.toldOf = (text) => until(() => w.tg.said.find((x) => x.text === text), 'the words «' + text.slice(0, 40) + '»');
+    /** The app: what it reads, one page, «send»; a whole paper of these pages -> its id. */
+    w.app = async (p) => (await appReq(w.srv.port, w.key, 'GET', p)).json;
+    w.page = (id, i, data) => appReq(w.srv.port, w.key, 'POST', pageOf(id, i), data, isPdf(data) ? 'application/pdf' : 'image/jpeg');
+    w.send = (id, pages, note) => appReq(w.srv.port, w.key, 'POST', 'upload/send', JSON.stringify(Object.assign({ id, pages }, note === undefined ? {} : { note })), 'application/json');
+    w.upload = async (pages, note) => {
+        const id = upId(), st = [];
+        for (let i = 0; i < pages.length; i++) st.push((await w.page(id, i + 1, pages[i])).status);
+        const s = await w.send(id, pages.length, note);
+        if (st.concat(s.status).some((x) => x !== 201)) throw new Error('the app\'s paper was not taken: ' + st.concat(s.status).join(' ') + ' ' + s.text);
+        return id;
+    };
+    w.ups = () => (readJ(file('papers', 'uploads.json')) || { ups: [] }).ups.map((x) => x.id);
     await w.recvUp();
+    w.key = await phone(w.srv);
     return w;
 }
 
@@ -481,6 +520,101 @@ async function checkPump(w) {
     await checkTypes(w, 'the end');
 }
 
+/* ======================= 6. a paper from the phone app ======================= */
+
+async function checkApp(w) {
+    if (!w.b) {                                             // --only=6
+        fs.writeFileSync(w.file('tg', 'out', 'chat.json'), JSON.stringify({ chat_id: CHAT, bound_at: T0 - DAY, bind_n: 1 }));
+        await w.bridgeUp();
+    }
+    const up = () => list(w.file('tg', 'in', 'up')), pile = () => list(w.file('tg', 'out', 'papers')), told = () => readJ(w.file('tg', 'in', 'papers.json')) || { v: 1, seen: 0, gone: [] };
+    const jobsOf = (id) => w.jobs().filter((j) => j.up === id), counts = () => w.cl.reqs.filter((q) => q.count).length;
+    const pile0 = pile(), gone0 = told().gone, before = await w.app('papers');
+    await until(async () => (await w.app('papers')).send.on, 'the bridge reads');
+    is([(await w.app('papers')).send, before.waiting, Object.keys(await w.papers()).filter((k) => k === 'send' || k === 'waiting')], [{ on: true, why: null, max: { pages: 10, jpeg: 4194304, pdf: 15728640, note: 500 } }, [], []],
+        '6 the app is told that a paper would be taken now; the site\'s own answer has neither field');
+
+    // two pages and his words; Claude is asked, both stop before the answer
+    const reads = w.cl.reads().length, p1 = jpg('toll-1'), p2 = jpg('toll-2'), at = NOW;
+    w.cl.mode = 'hold';
+    const id = await w.upload([p1, p2], 'NoteCanary из приложения\nи вторая строка'), j = await w.jobOf(id);
+    await until(() => w.cl.reads().length === reads + 1, 'the request of the app\'s paper');
+    await until(() => !up().length, 'the hand-over goes once the bridge has its copies');
+    is([j.u, j.pages.map((p) => [p.f, p.mid, p.kind]), j.at, j.note, w.ups(), (await w.app('papers')).waiting], [[], [[null, null, 'photo'], [null, null, 'photo']], at, 'NoteCanary из приложения и вторая строка', [id], [{ id, state: 'waiting', text: null, sentText: when(at), pages: 2 }]],
+        '6 two pages and «send»: one job of the bridge with no message of Telegram behind it; the hand-over goes, its id is kept; the app has a row');
+    const twice = [await w.send(id, 2, null), await w.page(id, 1, jpg('toll-9'))];
+    is([twice.map((r) => [r.status, r.json]), jobsOf(id).length, up()], [[[200, { ok: true, id, known: true }], [200, { ok: true, known: true }]], 1, []], '6 ... «send» and a page once more: known, nothing new');
+    w.cl.mode = null;
+    await w.again();
+    const a = await w.done(id), n = a.n, q = w.cl.reads()[reads + 1], names = [n + '-1.jpg', n + '-2.jpg'], card = '📄 Платная дорога · 10.12.2026 · SellerCanary Putevi\n';
+    is([w.cl.reads().length - reads, q.names, q.files.map((f, i) => f.equals([p1, p2][i])), q.note, q.fix, jobsOf(id).map((x) => [x.n, x.state, x.bills])], [2, ['toll-1', 'toll-2'], [true, true], 'NoteCanary из приложения и вторая строка', null, [[n, 'read', 2]]],
+        '6 both stopped while Claude read: asked again with both pages and his words, still one job, both requests counted');
+    ok(a.text.indexOf('📱 Из приложения\n' + card) === 0 && a.text.slice(-TAIL.length) === TAIL && w.tg.said.filter((x) => x.text === a.text).length === 1, '6 the answer in the chat says where the paper came from, once', a.text);
+    const rec = await w.one(n), mine = await w.app('papers'), got = await appReq(w.srv.port, w.key, 'GET', 'paper?f=' + names[1]);
+    is([rec.title, rec.total, rec.note, rec.sentText, rec.pages, names.map((x, i) => fs.readFileSync(w.file('papers', 'files', x)).equals([p1, p2][i])), got.status, got.buf.equals(p2)],
+        ['Платная дорога', '61 700 дин', 'NoteCanary из приложения и вторая строка', when(at), names.map((x) => ({ href: '/ui/papers/' + x, pdf: false })), [true, true], 200, true], '6 one record with its own two pictures, his words and the time of «send»; the app gets the picture back');
+    is([mine.waiting, mine.papers.filter((x) => x.id === n + '-1').length, told(), pile(), up()], [[], 1, { v: 1, seen: n, gone: gone0 }, pile0.concat(names).sort(), []],
+        '6 the row became the paper; the bridge is told as of a photo, its folder has these pages and no other, nothing is left of the hand-over');
+
+    // a PDF, without words; the app asks all the while: a row or the paper, never both
+    const doc = pdf('parts-1'), counted = counts(), seen = [];
+    let stop = false;
+    w.cl.delay = 150;
+    const id2 = await w.upload([doc]);
+    const asking = (async () => {
+        while (!stop) {
+            const d = await w.app('papers'), job = jobsOf(id2)[0];
+            seen.push((d.waiting.some((x) => x.id === id2) ? 'r' : '-') + (job && d.papers.some((x) => x.id === job.n + '-1') ? 'p' : '-'));
+            await sleep(5);
+        }
+    })();
+    const b = await w.done(id2), last = w.cl.reads().pop(), one = await w.one(b.n);
+    await until(() => seen[seen.length - 1] === '-p', 'the paper in the app\'s answer');
+    stop = true;
+    await asking;
+    w.cl.delay = 0;
+    const turns = seen.filter((x, i) => x !== seen[i - 1]).join(' ');           // (for one answer there may be neither)
+    ok(seen.indexOf('rp') < 0 && (turns === 'r- -p' || turns === 'r- -- -p'), '6 a PDF: the app has its row until the paper is there, never both', turns);
+    is([counts() - counted, last.names, last.files[0].equals(doc), last.note, b.text.split('\n').slice(0, 2), one.note, one.pages, fs.readFileSync(w.file('papers', 'files', b.n + '-1.pdf')).equals(doc), jobsOf(id2)[0].pages.map((p) => [p.f, p.mid, p.kind])],
+        [1, ['parts-1'], true, null, ['📱 Из приложения', '📄 Запчасти · 11.12.2026'], null, [{ href: '/ui/papers/' + b.n + '-1.pdf', pdf: true }], true, [[null, null, 'doc']]], '6 ... counted first, read as it is, filed with its file');
+    is([told(), pile(), up(), w.ups().sort()], [{ v: 1, seen: b.n, gone: gone0 }, pile0.concat(names, b.n + '-1.pdf').sort(), [], [id, id2].sort()], '6 ... the bridge is told, its folder is exact, the hand-over is gone');
+    await checkTypes(w, 'papers from the app');
+
+    // a reply in Telegram to the answer corrects it; «удали» deletes it
+    const c = await w.done(w.tg.reply('итого 62000', a.msg)), qc = w.cl.reads().pop();
+    is([qc.fix, qc.names, qc.note, qc.former.papers[0].total, c.n > b.n, c.text.indexOf(card), (await w.one(n)).total, w.index().papers.filter((x) => x.n === n).map((x) => x.last), (await w.app('papers')).waiting],
+        ['итого 62000', ['toll-1', 'toll-2'], 'NoteCanary из приложения и вторая строка', 61700, true, 0, '62 000 дин', [c.n], []], '6 a reply in Telegram to the answer corrects the app\'s paper: the pages again, one record; that answer is his own chat\'s');
+    const d = await w.done(w.tg.reply('удали', b.msg)), left = await w.app('papers');
+    is([d.text, await w.one(b.n), list(w.file('papers', 'files')).filter((x) => x.indexOf(b.n + '-') === 0), left.waiting, left.papers.some((x) => x.id === b.n + '-1'), told().gone.indexOf(b.n) >= 0], ['Удалил', undefined, [], [], false, true],
+        '6 «удали» as a reply: the app\'s paper goes from the records, the files and the app');
+    NOW += 2 * MIN;
+    await until(() => !jobsOf(id2).length && pile().indexOf(b.n + '-1.pdf') < 0, 'the bridge forgets the deleted paper of the app');
+    const late = await w.send(id2, 1, null);
+    await sleep(150);
+    is([late.status, late.json, jobsOf(id2).length, up(), pile()], [200, { ok: true, id: id2, known: true }, 0, [], pile0.concat(names).sort()], '6 ... its id stays known: a «send» that comes again makes no second paper');
+
+    // a picture that the bridge refuses: said in the chat with the app's words, a row that says why
+    const huge = jpg('huge-1'), asked = w.cl.reqs.length, at3 = NOW;
+    huge.writeUInt16BE(9000, 9);
+    const id3 = await w.upload([huge]), words = 'слишком большая картинка';
+    await w.toldOf('Документ из приложения не прочитан: ' + words);
+    await until(() => !up().length, 'the hand-over of a paper that failed goes too');
+    is([jobsOf(id3).map((x) => [x.state, x.why, x.bills]), (await w.app('papers')).waiting, w.cl.reqs.length - asked, w.ups().indexOf(id3) >= 0], [[['failed', 'pixels', 0]], [{ id: id3, state: 'failed', text: words, sentText: when(at3), pages: 1 }], 0, true],
+        '6 a picture of 9000 pixels: not asked, said in the chat with the app\'s words, the row says why');
+
+    // no chat bound: read all the same, the row becomes the paper, nothing is said
+    await RC.formPost(w.srv, '/tg/unbind', {});
+    await until(() => (readJ(w.file('tg', 'out', 'chat.json')) || {}).chat_id === null, 'the chat is unbound');
+    await sleep(200);
+    const said = w.tg.said.length, p4 = jpg('shot-77'), id4 = await w.upload([p4]), j4 = await w.jobOf(id4);
+    await until(async () => (await w.app('papers')).papers.some((x) => x.id === j4.n + '-1'), 'the app\'s paper without a chat');
+    await until(() => told().seen >= j4.n && !up().length, 'the bridge is told of it');
+    await sleep(300);
+    const end = await w.app('papers');
+    is([end.waiting.map((x) => x.id), end.papers.filter((x) => x.id === j4.n + '-1').map((x) => x.title), fs.readFileSync(w.file('papers', 'files', j4.n + '-1.jpg')).equals(p4), jobsOf(id4).map((x) => x.state), w.tg.said.length - said],
+        [[id3], ['Снимок 77'], true, ['read'], 0], '6 the chat unbound: the app\'s paper is read all the same, its row becomes the paper, nothing is said');
+}
+
 /** Each field of the papers' types came by. */
 function checkPlaces() {
     const want = [].concat(places(TYPES.Papers, 'Papers'), places(TYPES.Paper, 'Paper'), places(TYPES.PapersState, 'PapersState'), places(TYPES.CarService, 'CarService'), places(TYPES.CarHealth.props.service.type, 'CarHealth.service'), ['Tg.papers=some', 'Tg.sent[].kind=some']);
@@ -492,6 +626,10 @@ function checkPlaces() {
 }
 
 /* ======================= 4. killed again and again ======================= */
+
+/** The two as processes of their own: a run that ends early (a throw, the watchdog) leaves none of them behind. */
+const KIDS = new Set();
+process.on('exit', () => KIDS.forEach((k) => { try { k.kill('SIGKILL'); } catch (e) { /* gone */ } }));
 
 /** One of the two as a process of its own, on the real clock. */
 async function child(what, dir, tg, cl) {
@@ -508,7 +646,10 @@ async function checkKills() {
     cl.delay = 40;
     fs.mkdirSync(file('tg', 'out'), { recursive: true });
     fs.writeFileSync(file('tg', 'out', 'chat.json'), JSON.stringify({ chat_id: CHAT, bound_at: NOW, bind_n: 1 }));
-    const up = (what) => { const k = childProcess.spawn(process.execPath, [__filename, '--child', what, dir, tg.base, cl.base], { stdio: ['ignore', 'inherit', 'inherit'] }); k.gone = new Promise((r) => k.on('exit', r)); kids[what] = k; };
+    // a phone, paired before the two go up as processes of their own
+    const pre = await R.start({ env: recvEnv(dir), sink: (l) => LOGS.push(l), over: { scrypt: RC.SCRYPT_FAST } }), key = await phone(pre);
+    await pre.close();
+    const up = (what) => { const k = childProcess.spawn(process.execPath, [__filename, '--child', what, dir, tg.base, cl.base], { stdio: ['ignore', 'inherit', 'inherit'] }); k.gone = new Promise((r) => k.on('exit', r)); k.gone.then(() => KIDS.delete(k)); KIDS.add(k); kids[what] = k; };
     const down = async (what) => { kids[what].kill('SIGKILL'); await kids[what].gone; };
     const photos = Array.from({ length: N }, (v, i) => jpg('shot-' + i)), msgs = [];
     const index = () => (readJ(file('papers', 'index.json')) || { papers: [] }).papers, jobs = () => (readJ(file('tg', 'out', 'papers.json')) || { papers: [] }).papers;
@@ -524,10 +665,40 @@ async function checkKills() {
     ];
     let kills = 0;
     const at = [];
+    /** The app in these rounds: each request again until it is answered, wherever the receiver listens by then. */
+    const ask = async (method, p, body, type) => {
+        for (let t0 = Date.now(), last = null; ; await sleep(20)) {
+            try {
+                const r = await appReq(Number(fs.readFileSync(file('port'), 'utf8')), key, method, p, body, type);
+                if (r.status < 300 || (r.json && r.json.error === 'no_pages')) return r;
+                last = r.status + ' ' + r.text;
+            } catch (e) { last = e.code || e.message; }             // killed, or not up yet
+            if (Date.now() - t0 > 30000) throw new Error('the app got no answer: ' + method + ' ' + p.split('?')[0] + ' ' + last);
+        }
+    };
+    const sheets = [], inUp = () => list(file('tg', 'in', 'up')), jobOf = (x) => jobs().find((j) => j.up === x.id);
+    /** A paper of the app: shot-<k> is what Claude reads of it. pages(): its pages are on the server; send(): «send» -> how often pages were said to be missing (each is sent once more, as the app does). */
+    const sheet = (n) => {
+        const k = 100 + sheets.length, x = { id: upId(), k, data: Array.from({ length: n || 1 }, (v, i) => jpg((i ? 'more-' : 'shot-') + k)) };
+        const put = (i) => ask('POST', pageOf(x.id, i), x.data[i - 1], 'image/jpeg');
+        x.pages = async () => { for (let i = 1; i <= x.data.length; i++) await put(i); };
+        x.send = async () => {
+            for (let r = null, again = 0; ; again++) {
+                r = await ask('POST', 'upload/send', JSON.stringify({ id: x.id, pages: x.data.length }), 'application/json');
+                if (r.status < 300) return again;
+                for (const i of r.json.missing) await put(i);
+            }
+        };
+        x.whole = async () => { await x.pages(); await x.send(); };
+        sheets.push(x);
+        return x;
+    };
+    const going = [];
     up('receiver'); up('bridge');
     for (let i = 0; i < ROUNDS; i++) {
         const [look, how, ms, who] = ends[i % ends.length], was = look(), t0 = Date.now();
         if (i < N) { NOW = Date.now(); msgs.push(tg.photo(photos[i])); }
+        if (i % 3 === 1) going.push(sheet().whole());              // a paper from the app on its way while they die
         while (Date.now() - t0 < 1500 && !(how === 'is' ? look() : look() > was)) await sleep(1);
         await sleep(ms + 2 * i);
         at.push(jobs().map((j) => j.state[0]).join('') + '/' + index().length);
@@ -535,23 +706,60 @@ async function checkKills() {
         if (who[0] === 'bridge') kills++;
         who.forEach(up);
     }
-    const all = () => jobs().length >= N && jobs().every((j) => (j.state === 'read' ? index().some((x) => x.n === j.n) && sent().indexOf('paper-' + j.n) >= 0 : j.state === 'failed' && j.told === j.why));
+    await Promise.all(going);
+    // K9: the receiver dies between the last page and «send»; the phone asks again when the new one has started and swept
+    const k9 = sheet(2), born = () => { try { return fs.statSync(file('port')).mtimeMs; } catch (e) { return 0; } }, was = born();
+    await k9.pages();
+    await down('receiver');
+    up('receiver');
+    await until(() => born() !== was, 'K9 the receiver is up again');
+    await sleep(800);
+    is(inUp().filter((x) => x.indexOf(k9.id) === 0), [k9.id + '-1.jpg', k9.id + '-2.jpg'], '4 K9 the receiver died after the last page: the pages are there for the next one, no «send» yet');
+    is(await k9.send(), 0, '4 K9 ... they count: «send» is taken at once');
+    // K10: the bridge dies between the job and its own copy of the pages. Telegram is away, so it makes the job and goes no further
+    await down('bridge');
+    kills++;
+    tg.away = true;
+    up('bridge');
+    const k10 = sheet();
+    await k10.whole();
+    await until(() => jobOf(k10), 'K10 the job of the app\'s paper while Telegram is away');
+    is([[jobOf(k10) || { pages: [] }].map((j) => [j.state, j.bills, j.pages.map((p) => p.name)]), inUp().filter((x) => x.indexOf(k10.id) === 0)], [[['new', 0, [null]]], [k10.id + '-1.jpg', k10.id + '.json']], '4 K10 the job is on the disk, its page not copied yet, the hand-over stands');
+    await down('bridge');                                           // (it sent nothing in this life: no answer can come twice of it)
+    tg.away = false;
+    // K11: the receiver dies between the job that names its pages and the removal of the hand-over: it is down while the bridge names them
+    const k11 = sheet();
+    await k11.whole();
+    await down('receiver');
+    up('bridge');
+    await until(() => { const j = jobOf(k11); return j && j.pages.every((p) => p.name); }, 'K11 the bridge has its copy of the page');
+    is(inUp().filter((x) => x.indexOf(k11.id) === 0), [k11.id + '-1.jpg', k11.id + '.json'], '4 K11 the bridge has its copy and took nothing of the hand-over away');
+    up('receiver');
+    const M = sheets.length;
+    const all = () => jobs().length >= N + M && jobs().every((j) => (j.state === 'read' ? index().some((x) => x.n === j.n) && sent().indexOf('paper-' + j.n) >= 0 : j.state === 'failed' && j.told === j.why));
     await until(all, 'every photo is read and answered', 40000);
     await sleep(300);
     const by = msgs.map((m) => jobs().filter((j) => j.pages[0].mid === m.message_id)), done = by.filter((l) => l.length === 1 && l[0].state === 'read').map((l) => l[0]);
-    is([by.map((l) => l.length).join(''), jobs().length, new Set(jobs().map((j) => j.n)).size], ['1'.repeat(N), N, N], '4 each photo is one job');
+    const mine = sheets.map((x) => jobs().filter((j) => j.up === x.id)), filed = sheets.filter((x, i) => mine[i].length === 1 && mine[i][0].state === 'read');
+    is([by.map((l) => l.length).join(''), mine.map((l) => l.length).join(''), jobs().length, new Set(jobs().map((j) => j.n)).size], ['1'.repeat(N), '1'.repeat(M), N + M, N + M], '4 each photo is one job, each paper of the app too');
     ok(jobs().every((j) => j.state === 'read' || (j.state === 'failed' && j.why === 'tries' && j.bills === 3)), '4 ... read, or given up after three requests and told so', jobs().map((j) => [j.state, j.why, j.bills]));
-    is(index().map((x) => x.id).sort(), done.map((j) => j.n + '-1').sort(), '4 each photo that was read is one record');
+    is(index().map((x) => x.id).sort(), done.concat(filed.map(jobOf)).map((j) => j.n + '-1').sort(), '4 each photo that was read is one record, each paper of the app too');
     const mixed = done.filter((j) => { const i = msgs.findIndex((m) => m.message_id === j.pages[0].mid), x = index().find((y) => y.n === j.n); return !x || x.paper.total !== 1000 + i || !fs.readFileSync(file('papers', 'files', x.files[0])).equals(photos[i]); });
-    is([mixed.length, list(file('papers', 'files')).length, list(file('tg', 'out', 'papers')).length], [0, done.length, N], '4 ... with its own sum and its own picture');
+    const pagesOf = (l) => l.reduce((a, x) => a + x.data.length, 0);
+    is([mixed.length, list(file('papers', 'files')).length, list(file('tg', 'out', 'papers')).length], [0, done.length + pagesOf(filed), N + pagesOf(sheets)], '4 ... with its own sum and its own picture');
+    const wrong = filed.filter((x) => { const y = index().find((z) => z.n === jobOf(x).n); return !y || y.paper.total !== 1000 + x.k || !x.data.every((d, i) => { try { return fs.readFileSync(file('papers', 'files', y.n + '-' + (i + 1) + '.jpg')).equals(d); } catch (e) { return false; } }); });
+    is([wrong.map((x) => x.k), M >= 8, inUp(), (readJ(file('papers', 'uploads.json')) || { ups: [] }).ups.map((x) => x.id).sort()], [[], true, [], sheets.map((x) => x.id).sort()],
+        '4 ... a paper of the app with its own sum and its own pages, whatever died on its way; nothing is left of the hand-overs, their ids are kept');
     const asked = photos.map((p) => cl.reads().filter((q) => q.files[0].equals(p)).length);
     ok(asked.every((x) => x >= 1 && x <= 3) && jobs().every((j) => j.bills >= 1 && j.bills <= 3), '4 ... at most three billed requests each', asked);
+    const asked2 = sheets.map((x) => cl.reads().filter((q) => q.files.length === x.data.length && q.files.every((f, i) => f.equals(x.data[i]))).length), said2 = sheets.map((x) => tg.said.filter((y) => y.text.indexOf('📱 Из приложения\n📄 Снимок ' + x.k + ' ·') === 0).length);
+    ok(asked2.every((x) => x >= 1 && x <= 3) && cl.reads().every((q) => q.files.length <= 2) && filed.every((x) => said2[sheets.indexOf(x)] >= 1), '4 ... the same for the app\'s papers: every request with all its pages, an answer that says where it came from', [asked2, said2]);
     const words = msgs.map((m, i) => tg.said.filter((x) => x.text.indexOf('📄 Снимок ' + i + ' ·') === 0).length), twice = words.reduce((a, x) => a + Math.max(0, x - 1), 0);
     ok(done.every((j) => words[msgs.findIndex((m) => m.message_id === j.pages[0].mid)] >= 1) && twice <= kills, '4 ... an answer in the chat; twice only when the bridge died between sending and writing it down (' + twice + ' of ' + kills + ' kills)', words);
-    if (VERBOSE) console.log('info 4 killed at (jobs/records): ' + at.join(' ') + '; requests ' + asked.join(''));
+    if (VERBOSE) console.log('info 4 killed at (jobs/records): ' + at.join(' ') + '; requests ' + asked.join('') + ', of the app\'s ' + asked2.join('') + '; the month ' + JSON.stringify((readJ(file('tg', 'out', 'papers.json')) || {}).spent));
     await Promise.all(Object.keys(kids).map(down));
     const port = await R.start({ env: recvEnv(dir), sink: (l) => LOGS.push(l), over: { scrypt: RC.SCRYPT_FAST } }), d = (await RC.get(port, '/ui/api/papers')).json;
-    is([d.papers.length, misfits(d, { name: 'Papers' }, 'Papers', SEEN)], [done.length, []], '4 the page has them all');
+    is([d.papers.length, misfits(d, { name: 'Papers' }, 'Papers', SEEN)], [done.length + filed.length, []], '4 the page has them all');
     ok(d.papers.every((p) => p.car === null), '4 ... of no car: none has driven yet');
     await port.close();
     ['bridge', 'receiver'].forEach((x) => LOGS.push(fs.readFileSync(file(x + '.log'), 'utf8')));
@@ -564,8 +772,10 @@ async function checkKills() {
 function checkLogs() {
     // (the times and the numbers of the jobs have any digits in them)
     const all = LOGS.join('').split('\n').filter(Boolean).map((l) => { const x = JSON.parse(l); delete x.t; delete x.n; delete x.ms; return JSON.stringify(x); }).join('\n');
-    const bad = ['Canary', 'NOT-A-KEY', TOKEN, String(CHAT), '41300', '40000', '5240', '198.5', '26.4', '120.5', '1180', 'Полис', 'Снимок', 'Заказ', 'масло', 'пробег', 'file-', '.jpg', '.pdf'].filter((x) => all.indexOf(x) >= 0);
+    const bad = ['Canary', 'NOT-A-KEY', TOKEN, String(CHAT), '41300', '40000', '5240', '198.5', '26.4', '120.5', '1180', 'Полис', 'Снимок', 'Заказ', 'масло', 'пробег', 'file-', '.jpg', '.pdf', '61700', '62000', '23450', 'Платная', 'Запчасти', 'свечи', 'строка']
+        .concat(KEYS, KEYS.map(sha), UPS).filter((x) => all.indexOf(x) >= 0);
     ok(/"ev":"report_papers"/.test(all) && /"ev":"tg_paper"/.test(all) && !bad.length, '5 the logs of both have no word, shop, sum, chat, key or file of his', bad);
+    ok(/"ev":"app_upload"/.test(all) && /"kind":"app"/.test(all) && /"kind":"upload"/.test(all) && UPS.length > 10 && KEYS.length === 2, '5 ... and they are the logs of the app\'s papers too: none of their ids, no key of a phone (' + UPS.length + ' ids)');
     ok(!/refused log fields/.test(all) && !/"lvl":"error"/.test(all), '5 ... no refused field, no error', (all.split('\n').filter((l) => /refused log fields|"lvl":"error"/.test(l)))[0]);
     ok(!SAID.some((x) => /Canary-|undefined|null|NaN|\[object/.test(x)), '5 no key and no broken word in a message', SAID.filter((x) => /Canary-|undefined|null|NaN|\[object/.test(x))[0]);
     is(NET_BAD, [], '5 nothing but 127.0.0.1');
@@ -580,6 +790,7 @@ async function main() {
         const w = await world();
         if (want(1)) await checkWork(w);
         if (want(2)) await checkPump(w);
+        if (want(6)) await checkApp(w);
         if (w.b) await w.end(); else await w.srv.close();
         if (want(4)) await checkKills();
         if (!ONLY) { checkPlaces(); checkLogs(); }

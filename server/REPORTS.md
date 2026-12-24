@@ -381,11 +381,13 @@ data/reports/                          the receiver's alone (no other container 
   <car>/prices.json                    { v, prices: [record] } what the owner paid (above); prices.json.bad: the last broken one
   prices_seen.json                     { v, n } the last answer of out/prices.json that was done
   tmp/                                 tmp of EVERY file the receiver writes here, in data/papers and in data/tg
-data/papers/                           the receiver's alone: index.json, files/ (PAPERS.md «Files»)
+data/papers/                           the receiver's alone: index.json, files/ (PAPERS.md «Files»); uploads.json: the papers of the phone app that were handed to the bridge
 data/tg/                               mounted read-write into the tg container
   in/control.json                      R  { bind: { code_sha256, exp, n }, unbind_n, test_n }
   in/answers.json                      R  { v, at, status, last, help }
   in/papers.json                       R  { v, seen, gone } which papers the receiver has, which the owner deleted
+  in/up/<id>-<i>.<jpg|pdf>, <id>.json  R  a paper sent from the phone app: its pages, then the manifest { v, id, at, note, pages } (APP.md, PAPERS.md «From the app»);
+                                          the bridge reads it and deletes nothing there, the receiver removes it once the bridge's job has the pages
   queue/<id>.json                      R creates, T deletes   { id, kind: 'trip' | 'fuel' | 'sum' | 'test' | ..., text, silent, created }
   out/status.json                      T  { v, on, why (null | 'connecting' | 'no_token' | 'bad_token'), bot, at, last_ok, last_err, chat (bool), sent_n, failed_n, burned_n, papers }
   out/chat.json                        T  { chat_id | null, bound_at, bind_n }
@@ -398,7 +400,9 @@ data/tg/                               mounted read-write into the tg container
 
 Every write is atomic (`files.js writeAtomic`: tmp 'wx' 0600, fsync, rename, fsync the folder). One writer per file:
 the receiver never writes `tg/out`, the bridge never writes `tg/in` (`report_check` §10 runs each with the other's
-folder at 0500).
+folder at 0500). That holds for `tg/in/up` too: a page of the phone app's paper is streamed into `reports/tmp` and renamed
+into `in/up`, the bridge copies it into its own `out/papers` and leaves the original alone (§10 has the bridge read such a
+paper with `in/` and `in/up` at 0500, and the receiver take one with `out/` at 0500).
 
 **The bridge is not trusted with the receiver's files** (`report_io.js`). The tg container runs as the same uid with
 `data/tg` writable, so it could put a link, a FIFO or a huge file where the receiver works. So: the receiver's tmp is
@@ -406,7 +410,8 @@ folder at 0500).
 `keys.json`); every folder written into is checked to be a real folder first (`unsafe_dir`); files of `tg/out` are
 opened `O_NOFOLLOW | O_NONBLOCK`, must be plain files of at most 1 MiB (`papers.json` 4 MiB, a page of a paper 15 MiB), and broken JSON is null; tmp clean-up removes
 only plain files named like our tmp files, never recursively; a queue file is removed with unlink (a link goes, never
-its target). The bridge reads `tg/in` and the queue the same way.
+its target). The bridge reads `tg/in` and the queue the same way. `tg/in` and `tg/in/up` are checked to be real folders before
+every rename and unlink of a paper's page or manifest there, and `in/up` is listed as plain files with names of ours only.
 
 The report (`reports/<car>/<trip>.json`):
 

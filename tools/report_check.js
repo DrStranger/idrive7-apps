@@ -32,7 +32,8 @@
  *   8. Canaries: the token never in a log line of either process, in a file under data/ or on a page; the chat id and
  *      the binding code never in a log line.
  *   9. Memory: the report of a 3 h trip (180 segments) in a child process under a 40 MB heap.
- *  10. One writer: the bridge with tg/in read-only; the receiver's sweep, pages and actions with tg/out read-only.
+ *  10. One writer: the bridge with tg/in read-only; the receiver's sweep, pages and actions with tg/out read-only; a paper from the phone
+ *      app both ways (the bridge reads it out of tg/in/up, the receiver takes one in).
  *  11. Files from the bridge's side are not trusted: links, a FIFO, a huge file, a linked folder (srv review S-1, S-2).
  *  12. Log fields: Log.allow refuses none of the modules' names.
  *  13. (receiver 0.31.1) The car's own runs (meta.runs): taken as the car says (t, q, rate, gears; the rest of the
@@ -837,9 +838,9 @@ function fakeApi(token) {
 
 let NOWB = T0;
 const SLEEPS = [];
-function startBridge(tgDir, api, extra, token) {
+function startBridge(tgDir, api, extra, token, env) {
     return TG.start({
-        env: { TG_DATA: tgDir, RECV_TG_TOKEN: token === undefined ? TG_TOKEN : token },
+        env: Object.assign({ TG_DATA: tgDir, RECV_TG_TOKEN: token === undefined ? TG_TOKEN : token }, env || {}),
         sink: (l) => TG_LOGS.push(l),
         over: Object.assign({ now: () => NOWB, sleep: (ms) => { SLEEPS.push(ms); return sleep(Math.min(200, Math.max(1, ms / 100))); }, api: 'http://127.0.0.1:' + api.port, pollTimeoutS: 1, queueEveryMs: 1000 }, extra || {})
     });
@@ -1391,6 +1392,43 @@ async function checkOneWriter() {
     fs.chmodSync(path.join(tg, 'in'), 0o700);
     const bad = TG_LOGS.slice(n0).filter((l) => /"lvl":"(warn|error)"/.test(l));
     ok(api.sends(CHAT).length === 3 && !bad.length, '10 the bridge with tg/in 0500: binds, answers, sends; no write error', bad.join(' ').slice(0, 300) + ' sends ' + api.sends(CHAT).length);
+    // ... and a paper from the phone app, handed over as the receiver does it (report_uploads.js): the bridge reads it out of tg/in/up and
+    // has Claude read it, with both folders read-only; no chat is bound
+    const d2 = tmpDir(), tg2 = path.join(d2, 'tg'), upDir = path.join(tg2, 'in', 'up'), upId = 'ab'.repeat(16);
+    const shot = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, 900 >> 8, 900 & 255, 1200 >> 8, 1200 & 255, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]), crypto.randomBytes(3000)]);
+    const claude = { reads: 0, server: null };
+    claude.server = http.createServer((req, res) => {
+        const parts = [];
+        req.on('data', (x) => parts.push(x));
+        req.on('end', () => {
+            const count = req.url === '/v1/messages/count_tokens', model = (/"model":"([a-z0-9.-]+)"/.exec(Buffer.concat(parts).toString('latin1')) || [])[1];
+            const one = { kind: 'other', title: 'Paper', pages: [1], date: '', time: '', seller: '', currency: 'RSD', total: 100, odometer_km: null, fuel: null, items: [], services: [], next_service: null, unclear: '' };
+            if (!count) claude.reads++;
+            res.writeHead(200, { 'content-type': 'application/json', 'request-id': 'req_10' });
+            res.end(JSON.stringify(count ? { input_tokens: 2000 } : { id: 'msg_10', type: 'message', role: 'assistant', model, content: [{ type: 'text', text: JSON.stringify({ papers: [one] }) }], stop_reason: 'end_turn', usage: { input_tokens: 5000, output_tokens: 1000 } }));
+        });
+    });
+    await new Promise((r) => claude.server.listen(0, '127.0.0.1', r));
+    fs.mkdirSync(upDir, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(path.join(upDir, upId + '-1.jpg'), shot, { mode: 0o600 });
+    fs.writeFileSync(path.join(upDir, upId + '.json'), JSON.stringify({ v: 1, id: upId, at: NOWB, note: null, pages: [{ ext: 'jpg', size: shot.length }] }), { mode: 0o600 });
+    const look = () => fs.readdirSync(upDir).sort().map((f) => { const st = fs.lstatSync(path.join(upDir, f)); return [f, st.mode & 0o777, st.mtimeMs, sha(fs.readFileSync(path.join(upDir, f)))].join(' '); });
+    const was = look();
+    fs.chmodSync(upDir, 0o500);
+    fs.chmodSync(path.join(tg2, 'in'), 0o500);
+    const n2 = TG_LOGS.length;
+    const b2 = startBridge(tg2, api, { claude: 'http://127.0.0.1:' + claude.server.address().port }, undefined, { RECV_CLAUDE_KEY: 'test-key-0123456789abcdef-NOT-A-KEY' });
+    const jobOf = () => ((readJ(path.join(tg2, 'out', 'papers.json')) || { papers: [] }).papers || []).find((j) => j.up === upId);
+    await until(() => (jobOf() || {}).state === 'read', 10000);
+    await b2.close();
+    const j2 = jobOf() || { pages: [{}] }, bad2 = TG_LOGS.slice(n2).filter((l) => /"lvl":"(warn|error)"/.test(l));
+    const mine = (() => { try { return fs.readFileSync(path.join(tg2, 'out', 'papers', String(j2.pages[0].name))).equals(shot); } catch (e) { return false; } })();
+    ok(j2.state === 'read' && j2.bills === 1 && claude.reads === 1 && j2.pages[0].name === j2.n + '-1.jpg' && mine && JSON.stringify(look()) === JSON.stringify(was) && !bad2.length,
+        '10 the bridge with tg/in and tg/in/up 0500: takes a paper of the phone app and reads it out of there, changes nothing there; no write error',
+        bad2.join(' ').slice(0, 300) + ' ' + JSON.stringify([j2.state, j2.why, j2.bills, claude.reads, j2.pages[0].name, mine, look().length]));
+    fs.chmodSync(path.join(tg2, 'in'), 0o700);
+    fs.chmodSync(upDir, 0o700);
+    await new Promise((r) => { claude.server.close(() => r()); claude.server.closeAllConnections(); });
     await api.stop();
     // the receiver with tg/out read-only: sweep, queue, pages, actions
     const rd = tmpDir();
@@ -1410,6 +1448,20 @@ async function checkOneWriter() {
     ok(pages.every((p) => p.status === 200) && acts.every((a) => a.status === 303 && /m=(code|test)$/.test(a.headers.location)) && !badR.length &&
         q10.length === 3 && q10.filter((f) => /^trip-/.test(f)).length === 1 && q10.indexOf('test-1.json') >= 0 && q10.filter((f) => /^auth-login-\d+-[0-9a-f]{6}\.json$/.test(f)).length === 1,
     '10 the receiver with tg/out 0500: report, queue (the trip, «Проверить», the login\'s note), pages and actions work; no write error', badR.join(' ').slice(0, 300) + acts.map((a) => a.headers.location).join(',') + ' ' + q10.join(','));
+    // ... and it takes a paper from the phone app: a bridge that reads (its status), a phone, a page and «send», with tg/out read-only again
+    fs.writeFileSync(path.join(rd, 'tg', 'out', 'status.json'), JSON.stringify({ on: true, why: null, at: NOW, chat: true, papers: { on: true, why: null, month_usd: 0, limit_usd: 10, month_n: 0 } }));
+    fs.chmodSync(path.join(rd, 'tg', 'out'), 0o500);
+    const m1 = LOGS.length, phoneKey = crypto.randomBytes(32).toString('base64url'), pid = 'cd'.repeat(16), pic = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), crypto.randomBytes(2000)]);
+    await formPost(srv, '/phones/open', {});
+    const app = (p, body, type) => RC.send(srv, { method: 'POST', path: '/api/app/v1/' + p, body, headers: { authorization: 'Bearer ' + phoneKey, 'content-type': type } });
+    const paired = await RC.send(srv, { method: 'POST', path: '/api/app/v1/pair', body: JSON.stringify({ code: (await get(srv, '/ui/api/phones')).json.code, key_sha256: sha(phoneKey), name: 'Phone', app: '0.2.0' }), headers: { 'content-type': 'application/json' } });
+    const took = [paired.status, (await app('upload/page?id=' + pid + '&i=1', pic, 'image/jpeg')).status, (await app('upload/send', JSON.stringify({ id: pid, pages: 1 }), 'application/json')).status];
+    const row = ((await RC.send(srv, { path: '/api/app/v1/papers', headers: { authorization: 'Bearer ' + phoneKey } })).json || {}).waiting;
+    fs.chmodSync(path.join(rd, 'tg', 'out'), 0o700);
+    const badU = LOGS.slice(m1).filter((l) => /"lvl":"(warn|error)"/.test(l)), inUp = fs.readdirSync(path.join(rd, 'tg', 'in', 'up')).sort(), man = readJ(path.join(rd, 'tg', 'in', 'up', pid + '.json')) || {};
+    ok(took.join(' ') === '201 201 201' && inUp.join(' ') === pid + '-1.jpg ' + pid + '.json' && fs.readFileSync(path.join(rd, 'tg', 'in', 'up', pid + '-1.jpg')).equals(pic) &&
+        JSON.stringify(man) === JSON.stringify({ v: 1, id: pid, at: NOW, note: null, pages: [{ ext: 'jpg', size: pic.length }] }) && Array.isArray(row) && row.length === 1 && row[0].id === pid && row[0].state === 'waiting' && !badU.length,
+    '10 the receiver with tg/out 0500: takes a paper from the phone app: the page and the manifest in tg/in/up, a row for the app; no write error', badU.join(' ').slice(0, 300) + ' ' + took.join(' ') + ' ' + inUp.join(',') + ' ' + JSON.stringify(row));
     await srv.close();
 }
 

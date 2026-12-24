@@ -4,12 +4,16 @@
  * runs on the server. The trips are synthetic: a car "car-demo", positions around 10N 10E (open land, not a real route),
  * a city drive, a motorway run, a track day with launches, a short hop, one still on the way and one with a gap.
  *
- *   node server/web/dev/seed.cjs [--data DIR] [--port 8091] [--fresh]
+ *   node server/web/dev/seed.cjs [--data DIR] [--port 8091] [--fresh] [--reader]
  *
  * It fills DIR (default server/data-dev, ignored by git) once, then keeps serving it on 127.0.0.1:PORT with the owner's
  * login dev / dev-password-12 (the login page: RECV_UI_PASS migrated into DIR/auth/owner.json at the first start, the
  * cookies without Secure, cc_sid / cc_pre, since this is plain http) and a pairing request waiting on /cars, the page
  * from server/web/dist (npm run build; RECV_WEB_DIR elsewhere). --fresh empties DIR first.
+ *
+ * --reader plays the Telegram bridge's status (DIR/tg/out/status.json, now and every 5 minutes): the receiver then takes papers from
+ * the phone app (server/APP.md «Sending a paper»). Nothing reads them here, they stay «waiting». Without it they are refused
+ * (reading_off), once a status left by an earlier run with --reader is 15 minutes old or DIR was emptied by --fresh.
  *
  * For «Состояние» the six trips tell one story (the rear left loses air, a refuel before the motorway) after five weeks of
  * history whose trips are no longer there: reports/<car>/health.json written before the first start (seedHealth). Two
@@ -392,6 +396,20 @@ async function main() {
     // cookies without Secure (cc_sid, cc_pre): a browser on plain http would drop __Host- ones (tests and this seed only)
     // the reports at once, not two minutes after the start
     const srv = await R.start({ env, over: { cookieInsecure: true, reportFirstMs: 2000, reportSweepMs: 5000, reportBatch: 6 }, sink: (line) => { if (/"lvl":"(warn|error)"/.test(line)) process.stderr.write(line + '\n'); } });
+    let reader = null;
+    if (args.includes('--reader')) {
+        // as the bridge writes it (tg/main.js): a new file renamed into place; no chat is bound, the month's limit untouched
+        const out = path.join(DATA, 'tg', 'out'), play = () => {
+            try {
+                fs.mkdirSync(out, { recursive: true, mode: 0o700 });
+                fs.writeFileSync(path.join(out, 'status.json.new'), JSON.stringify({ on: true, why: null, at: Date.now(), chat: false, papers: { on: true, why: null, month_usd: 0, limit_usd: 10, month_n: 0 } }));
+                fs.renameSync(path.join(out, 'status.json.new'), path.join(out, 'status.json'));
+            } catch (e) { process.stderr.write('seed: --reader: ' + (e.code || e.message) + '\n'); }
+        };
+        play();
+        reader = setInterval(play, 5 * 60000);
+        process.stdout.write('playing the bridge: papers from the phone app are taken (and stay waiting)\n');
+    }
     if (!seeded) {
         let n = 0;
         for (let i = 0; i < DRIVES.length; i++) {
@@ -416,7 +434,7 @@ async function main() {
     const pair = JSON.stringify({ car: 'car-guest', key_sha256: crypto.createHash('sha256').update(os.hostname() + Date.now()).digest('hex'), app: '0.34.0' });
     await req(srv.port, { method: 'POST', path: '/api/v1/pair', body: pair, headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(pair) } });
     process.stdout.write('serving http://127.0.0.1:' + srv.port + '/  login ' + USER + ' / ' + PASS + '\n');
-    const stop = () => srv.close().then(() => process.exit(0));
+    const stop = () => { clearInterval(reader); return srv.close().then(() => process.exit(0)); };
     process.on('SIGTERM', stop);
     process.on('SIGINT', stop);
 }

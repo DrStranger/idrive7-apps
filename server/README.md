@@ -135,6 +135,10 @@ docker compose up -d --build
 доступа к папке» — тогда выполните её и `docker compose restart`. При переходе на 0.34.0 логин и пароль из `.env`
 сервер переносит к себе сам, войти можно с прежними (см. «Пароль»).
 
+При переходе на 0.40.0 выполните ещё `docker compose restart caddy`. В `Caddyfile` появилось правило для PDF из
+приложения, а Caddy читает этот файл только при запуске. Без перезапуска PDF больше 2 МБ с телефона не пройдёт; фото
+проходят и так.
+
 **Журнал сервера:** `docker compose logs -f receiver` (сборщик камер — `cams`, Telegram — `tg`). Ключей, паролей,
 токена, кук, координат и того, что написано в чеках, в нём нет.
 
@@ -549,6 +553,43 @@ VIN сервер просит не переписывать, но на само�
   Claude — попробует сам в течение часа.
   Подробности — `docker compose logs tg`, строки `tg_paper`.
 
+### Документы из приложения
+
+С 0.40.0 чек или заказ-наряд можно отправить прямо из приложения на айфоне (приложение 0.2.0 и новее): «Документы» → «+».
+Снимите бумагу камерой, выберите фото (до 10 страниц) или один PDF (до 15 МБ). Дальше всё как с фото боту: сервер отдаёт
+документ на чтение в Claude и кладёт его на страницу «Документы».
+
+Что нужно на сервере:
+- Телефон подключён: на сайте «Машины» → «Подключить телефон», код действует 10 минут.
+- Задан ключ Claude (раздел выше).
+- Задан токен бота `RECV_TG_TOKEN` («Telegram по шагам», шаги 1–3). Документы читает та же часть сервера, что работает
+  с Telegram, без токена она спит. Привязывать чат (шаги 4–5) не обязательно.
+
+Как это выглядит:
+- Пока документ не прочитан, в приложении он стоит строкой «Ждёт чтения». Прочитан — становится обычным документом.
+- Если чат привязан, бот пришлёт такой же ответ, как на фото, с первой строкой «📱 Из приложения». Ответьте на него
+  словами, чтобы поправить, или «удали». Без чата поправить нельзя: удалите документ на сайте и отправьте заново.
+- Не прочитался — в приложении строка «Не прочитан» с причиной (видна 7 дней), а бот напишет «Документ из приложения
+  не прочитан: …».
+- Место съёмки приложение убирает из фото ещё на телефоне. PDF уходит как есть. В Telegram такой документ не попадает:
+  только на ваш сервер и в Claude.
+
+Ограничения. Они на случай, если ключ телефона попадёт в чужие руки:
+- 30 документов в сутки со всех телефонов вместе.
+- Не больше 20 документов ждут чтения.
+- На документы из приложения идёт не больше 80 % месячного лимита `RECV_CLAUDE_USD`. Остаток оставлен для фото боту.
+- Сервер берёт документ, только когда может его прочитать: есть ключ Claude, часть с Telegram работает, на диске есть
+  место. Иначе документ остаётся в телефоне, и приложение отправит его само, когда сервер будет готов.
+- «Отключить» на странице «Машины» закрывает телефону доступ сразу. То, что он уже отправил, сервер дочитает.
+
+Если что-то не так:
+- «Сервер сейчас не берёт документы: …» — причина написана после двоеточия. «Telegram выключен» — впишите токен бота;
+  «мост Telegram не отвечает» — `docker compose logs tg`; про лимит — увеличьте `RECV_CLAUDE_USD` или подождите до 1-го числа.
+- «Сервер ещё не умеет принимать документы…» — обновите сервер («Обновление»).
+- «Файл больше, чем пропускает прокси перед сервером» — после обновления не перезапущен Caddy:
+  `docker compose restart caddy`. Если у вас свой nginx — добавьте блок `location = /api/app/v1/upload/page` из примера ниже.
+- Документ долго «Ждёт чтения» — причины те же, что у фото боту (список выше). Сервер пробует сам до 14 дней.
+
 ## Settings (.env)
 
 | variable | default | meaning |
@@ -608,8 +649,19 @@ server {
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_request_buffering off;
     }
+    # a page of a paper from the phone app (server/APP.md): a PDF up to 15 MiB
+    location = /api/app/v1/upload/page {
+        client_max_body_size 16m;
+        access_log off;    # the address names the paper (?id=): not for a log
+        proxy_pass http://127.0.0.1:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_request_buffering off;
+    }
 }
 ```
+
+Without the last block (new in 0.40.0) a PDF over 2 MB from the phone app is refused by nginx; photos pass anyway.
 
 Never a TLS-1.3-only ("modern") profile: the car's Node 8 has OpenSSL 1.0.2.
 
@@ -650,6 +702,11 @@ Never a TLS-1.3-only ("modern") profile: the car's Node 8 has OpenSSL 1.0.2.
   `data/tg/out`; the receiver treats the bridge's files as untrusted (no links followed, at most 1 MiB, the papers' list 4 MiB and a page of a paper 15 MiB, its own tmp in
   `data/reports/tmp`, never in `data/tg`). Messages carry no coordinates, places or addresses, and link previews are off
   (Telegram does not fetch the trip page).
+- The phone app (APP.md): each phone has a key of its own, made on the phone and let in by a code from «Машины» (10 minutes, one phone); the server keeps
+  only its SHA-256, and «Отключить» ends it at once. The key reads what the site shows and opens nothing else: not the site, not a car's API. Since 0.40.0 it
+  can also add papers (and with them a fuel price and service history), and nothing more: it changes and deletes nothing and chooses no file name. A page is
+  streamed to the disk with a cap, taken by its first bytes only, and what a stolen key could do is bounded: 30 papers a day for all phones, 20 not read yet,
+  256 MiB waiting, 80 % of the month's Claude limit; each such paper is answered in Telegram with «📱 Из приложения» when a chat is bound.
 - Papers (PAPERS.md): what is sent to Anthropic is the photo or PDF, your words with it, the date and the currency, nothing of the trips;
   the place of the shot is taken out of a JPEG, PNG or WebP first, a PDF goes as it is. A photo is a stranger's file: its type is
   told by its bytes, its size is bounded, it is shown behind the login only, with `nosniff` and

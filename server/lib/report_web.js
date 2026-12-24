@@ -25,6 +25,8 @@
  *     sweep, in the same queue (serial).
  *   - the photos of receipts and work orders he sends (report_papers.js), looked for likewise: a sweep files them before it tells of
  *     the refuels, so a receipt sent from the pump has its price in the refuel's own message.
+ *   - the papers he sends from the phone app (report_uploads.js; the requests are app_web.js's, through data.up): their pages and
+ *     manifests in tg/in/up for the bridge, removed in the same queue once it has them.
  *   - the pages: /car («Состояние»), /papers («Документы»), /records («Рекорды»), /tg («Telegram»), the «Отчёт» box on the trip page, a
  *     paper's photo /ui/papers/<file>; the actions /tg/code, /tg/unbind, /tg/test, /car/wheels, /car/wheels-undo, /papers/delete
  *     (same-origin checked by receiver.js).
@@ -47,6 +49,7 @@ const Price = require('./fuel_price');
 const Sum = require('./car_sum');
 const Pay = require('./report_price');
 const Papers = require('./report_papers');
+const Ups = require('./report_uploads');
 const { RepStore } = require('./report_store');
 
 const LOG_FIELDS = ['complete', 'runs', 'warn_n', 'queued', 'silent', 'left', 'removed_n', 'dir', 'runs_car'];
@@ -207,10 +210,14 @@ async function make(ctx) {
         return (trip, r) => first < ix.trips[trip].sort || !!(r.more && now - came.get(trip) < waitH * HOUR);
     }
 
+    // (each needs the other: the papers tell the uploads which jobs the bridge has, the uploads ask the papers for them)
+    let ups = null;
     const papers = Papers.make({
         cfg, log, rs, text, pay, multi: manyCars, sent: sentList, newestCar, ready: () => dirs.rep && dirs.tg,
-        unsettled: async (car) => unsettled(car, await rs.index(car), store.list().filter((v) => v.car === car))
+        unsettled: async (car) => unsettled(car, await rs.index(car), store.list().filter((v) => v.car === car)),
+        handed: (jobs) => ups.handed(jobs), old: () => ups.old()
     });
+    ups = Ups.make({ cfg, log, rs, store, text, ready: () => dirs.rep && dirs.tg, serial, jobs: () => papers.jobs(), settled: (j) => papers.settled(j) });
 
     /**
      * Queues the trip's message when every condition holds (REPORTS.md "The queue"). -> { queued: { at, id } | null,
@@ -919,7 +926,8 @@ async function make(ctx) {
         ],
         nav: [{ href: '/car', label: 'Состояние' }, { href: '/papers', label: 'Документы' }, { href: '/records', label: 'Рекорды' }, { href: '/tg', label: 'Telegram' }],
         tripBox: (car, trip, view) => pages.tripBox(car, trip, view),
-        data: Object.assign({}, pages.data, { page: paperPage, odo }),        // the same as data for the new page (lib/ui_web.js), and for the phone app (lib/app_web.js)
+        // the same as data for the new page (lib/ui_web.js), and for the phone app (lib/app_web.js); up: the app's alone
+        data: Object.assign({}, pages.data, { page: paperPage, odo, up: { known: ups.known, state: ups.state, page: ups.page, send: ups.send, rows: ups.rows } }),
         async start() { schedule(firstMs); schedulePrices(); },
         async close() {
             closed = true;

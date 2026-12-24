@@ -26,6 +26,21 @@ const SERVICE_RU = Object.freeze({
     battery: 'аккумулятор', wipers: 'щётки', aircon: 'кондиционер', inspection: 'техосмотр', diagnostics: 'диагностика', software: 'обновление ПО',
     suspension: 'подвеска', body: 'кузов', wash: 'мойка'
 });
+/** A paper sent from the phone app (APP.md «Sending a paper») is read only while the month is under this share of RECV_CLAUDE_USD: the rest stays for Telegram's photos. */
+const APP_SHARE = 0.8;
+/** Why an app paper could not be read, by the job's `why`: for the app's row and the bridge's word in Telegram. Lower case, to stand after a colon. */
+const WHY_RU = Object.freeze({
+    type: 'такой файл не читаю, нужны фото или PDF', size: 'слишком большой файл', pixels: 'слишком большая картинка',
+    pages: 'слишком длинный документ (больше ~15 страниц)', long: 'слишком длинный документ', nothing: 'не вижу здесь чека или документа',
+    refused: 'Claude отказался это читать', file: 'файл не разобрать, снимите почётче и отправьте ещё раз',
+    answer: 'так и не вышло, отправьте ещё раз', tries: 'так и не вышло, отправьте ещё раз', gone: 'файл пропал на сервере, отправьте ещё раз'
+});
+/** What an app paper waits for, by the job's `why`: for the app's row. */
+const WAIT_RU = Object.freeze({
+    busy: 'Claude сейчас не отвечает', request: 'Claude не принял запрос сервера, попробую ещё', disk: 'сервер пока не может прочитать файл',
+    money: 'на счёте Claude кончились деньги или упёрлись в лимит', account: 'на счёте Claude кончились деньги или упёрлись в лимит',
+    key: 'ключ Claude не подошёл, проверьте RECV_CLAUDE_KEY на сервере', model: 'модель Claude недоступна этому ключу', limit: 'лимит на этот месяц исчерпан'
+});
 const TYPES = ['work', 'part', 'fluid', 'other'];
 const MAX = Object.freeze({ papers: 10, items: 60, pages: 10, title: 60, seller: 60, name: 120, unclear: 200, fuelType: 30 });
 const DAY = 86400000;
@@ -145,4 +160,4 @@ function again(p, now) {
     return paperOf(Object.assign({}, p, { currency: p.cur, odometer_km: p.odo, next_service: p.next, fuel: f }), now);
 }
 
-module.exports = { SCHEMA, KIND_RU, SERVICE_RU, TYPES, MAX, clean, again, line };
+module.exports = { SCHEMA, KIND_RU, SERVICE_RU, TYPES, MAX, APP_SHARE, WHY_RU, WAIT_RU, clean, again, line };

@@ -40,7 +40,7 @@
  *  15. Deployment files: Dockerfile (seven COPY lines: server/receiver.js, server/lib/, server/cams/, server/tg/,
  *      shared/rec_format.js, shared/runs.js, shared/cams_pack.js; never the whole server/ folder), its .dockerignore and the repo root's
  *      (the same list), server/cams/ and server/tg/ hold code only, the Caddyfile (Let's Encrypt only, RSA, the chain to
- *      ISRG Root X1, HSTS); compose.yaml and compose.proxy.yaml read service by service: Caddy gets RECV_DOMAIN and
+ *      ISRG Root X1, HSTS; 16 MB for a page of a paper from the phone app, in the README's nginx too); compose.yaml and compose.proxy.yaml read service by service: Caddy gets RECV_DOMAIN and
  *      nothing else from .env, the camera builder (cams) and the Telegram bridge (tg) are the same image with their own
  *      command, only their own settings (no env_file), only their own data folder, read-only, no port, no healthcheck;
  *      .env.example (RECV_TG_TOKEN empty), RECV_TG_TOKEN read by server/tg/ only, the helpers' VERSION, CHANGELOG's
@@ -1582,8 +1582,16 @@ function checkDeployFiles() {
     ok(/^\{\$RECV_DOMAIN\} \{/m.test(cfCode) && /key_type rsa2048/.test(cfCode) && /issuer acme \{/.test(cfCode) && /root_common_name "ISRG Root X1"/.test(cfCode) &&
         !/protocols|smallest|zerossl/i.test(cfCode) && /reverse_proxy receiver:8080/.test(cfCode) && /max_size 2MB/.test(cfCode),
         '15 Caddyfile: RECV_DOMAIN, RSA, Let\'s Encrypt only, the chain to ISRG Root X1, TLS 1.2 kept, 2 MB bodies, to receiver:8080');
+    // a page of a paper from the phone app (lib/app_web.js: a PDF up to 15 MiB) has a matcher of its own; every other body keeps its 2 MB
+    ok(/^\s*@paper_page path \/api\/app\/v1\/upload\/page$/m.test(cfCode) && /request_body @paper_page \{\s*max_size 16MB\s*\}/.test(cfCode) &&
+        /^\s*@other_body not path \/racebox\/upload \/api\/app\/v1\/upload\/page$/m.test(cfCode) && /request_body @other_body \{\s*max_size 2MB\s*\}/.test(cfCode),
+        '15 Caddyfile: a paper\'s page from the phone app may be 16 MB, that path alone; the others still 2 MB');
     const rdm = read('README.md');
     const nginx = (/```nginx\n([\s\S]*?)```/.exec(rdm) || [])[1] || '';
+    // ... and an own nginx needs the same rule by hand; Caddy reads its file at its start only, so the update has one more step
+    ok(/^ {4}client_max_body_size 2m;$/m.test(nginx) && /location = \/api\/app\/v1\/upload\/page \{[^}]*client_max_body_size 16m;[^}]*access_log off;[^}]*proxy_pass http:\/\/127\.0\.0\.1:8080;[^}]*proxy_request_buffering off;[^}]*\}/.test(nginx) &&
+        /0\.40\.0[^\n]*`docker compose restart caddy`/.test(rdm),
+        '15 README: the nginx example has that path with 16 MB, out of its log, passed on unbuffered, 2 MB for the rest; the update to 0.40.0 names the restart of Caddy');
     ok(/^\s*header Strict-Transport-Security "max-age=31536000"$/m.test(cfCode) && /^\s*add_header Strict-Transport-Security "max-age=31536000" always;$/m.test(nginx) && !/includeSubDomains/.test(cfCode + nginx),
         '15 HSTS (a year, no includeSubDomains) in the Caddyfile and in the README\'s nginx example too (SEC4)');
     // compose, service by service (not slices of the text: a service moved or added must not hide another's settings)

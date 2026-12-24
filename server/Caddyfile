@@ -13,11 +13,16 @@
 			}
 		}
 	}
-	# a RaceBox file from the owner's browser (lib/racebox_web.js, up to 40 MiB); every other body: 2 MB
+	# a RaceBox file from the owner's browser (lib/racebox_web.js, up to 40 MiB); a page of a paper from the phone app
+	# (lib/app_web.js: a PDF up to 15 MiB); every other body: 2 MB
 	@racebox_upload path /racebox/upload
-	@other_body not path /racebox/upload
+	@paper_page path /api/app/v1/upload/page
+	@other_body not path /racebox/upload /api/app/v1/upload/page
 	request_body @racebox_upload {
 		max_size 50MB
+	}
+	request_body @paper_page {
+		max_size 16MB
 	}
 	request_body @other_body {
 		max_size 2MB

@@ -4,11 +4,16 @@
  * Claude read it (tg/papers.js) and puts what it says into tg/out/papers.json; this module takes it over: the pages into
  * papers/files, a record per paper into papers/index.json, a fuel paper to its refuel and its price into
  * reports/<car>/prices.json, the answer paper-<n> into the queue. A paper's shape is paper.js's, the texts are report_text.js's.
+ * A paper sent from the phone app (APP.md «Sending a paper», report_uploads.js) is a job like a photo's, with `up`: the id the phone gave
+ * it; its answer begins «📱 Из приложения», so that a paper nobody sent in the chat is seen there.
  *
  *   const Papers = require('./report_papers');
- *   Papers.jobsOf(file, now)       the usable jobs of a tg/out/papers.json (another process wrote it), by n
+ *   Papers.jobsOf(file, now)       the usable jobs of a tg/out/papers.json (another process wrote it), by n; of an app paper also up, why
+ *                                  (the bridge's code of what it waits for or why it failed), named (every page has its name: the
+ *                                  bridge has its own copies), count (its pages)
  *   Papers.odoAt(dots, t)          the odometer at a time, by the ends of the trips around it ([[ms, km]] by time), or null
- *   const papers = Papers.make({ cfg, log, rs, text, pay, multi, sent, newestCar, ready, unsettled });      unsettled: report_web.js's
+ *   const papers = Papers.make({ cfg, log, rs, text, pay, multi, sent, newestCar, ready, unsettled, handed, old });
+ *                                    unsettled: report_web.js's; handed(jobs), old(): report_uploads.js's, at every look and every sweep
  *   await papers.changed()         a cheap look (lstat): is there a papers.json that was not looked at yet
  *   await papers.step()            its new jobs, one by one. Never rejects. In the queue of report_web.js, as pay.step(); so are:
  *   await papers.sweep()             step(), then the fuel papers without a refuel once more. Never rejects
@@ -16,6 +21,9 @@
  *   await papers.paid(car, trip, r)  what a paper says of a refuel, for the refuel's message: { fuel, rec, cost } or null
  *   await papers.looks()             every record as the page shows it, with what the car's history says of it
  *   await papers.service(car)        what was done to the car last
+ *   await papers.jobs()              { list, ok }: the bridge's jobs as they are now, read again only when the file is another one; ok
+ *                                    false: the file is there and cannot be read now (then nobody may conclude anything from the list)
+ *   await papers.settled(j)          nothing is left to do about this job
  *
  * A record: { id: '<n>-<k>', n: the photo's job, k: 1.., last: the job it comes from (a correction's is later), car, at, note, files, paper,
  * re: the message it was a reply to, refuel: { odo, lo, t } | null, cut?: the faces of the photo's papers that he deleted one by one }.
@@ -32,7 +40,7 @@
 const Price = require('./fuel_price');
 const Paper = require('./paper');
 const Pay = require('./report_price');
-const { PAGE_RE } = require('./report_store');
+const { PAGE_RE, UP_RE } = require('./report_store');
 
 const HOUR = 3600000, DAY = 86400000;
 const KEEP = 2000;              // records kept
@@ -48,6 +56,7 @@ const GAUGE_L = 3;              // ... and up to here the difference says nothin
 const ODO_DAYS = 3;             // before the first and after the last trip: its odometer stands for this long
 const ODD_KM = 300, ODD_KM_DAY = 200;       // further from the nearest trip's odometer than this: another car, or misread
 const N_MAX = 1e15;
+const FROM_APP = '📱 Из приложения';
 const isNum = (v) => typeof v === 'number' && isFinite(v);
 const isN = (v) => Number.isSafeInteger(v) && v > 0 && v < N_MAX;
 
@@ -55,12 +64,14 @@ function jobsOf(file, now) {
     const out = new Map(), list = (v, max) => (Array.isArray(v) ? v.slice(0, max) : []);
     list(file && file.papers, Infinity).slice(-FILE_KEEP).forEach((j) => {
         if (!j || typeof j !== 'object' || !isN(j.n) || !isNum(j.at) || !(j.at > 0 && j.at < N_MAX) || out.has(j.n) || ['new', 'read', 'failed'].indexOf(j.state) < 0) return;
-        const of = j.of === undefined ? null : j.of, del = j.del === true;
+        const of = j.of === undefined ? null : j.of, del = j.del === true, raw = list(j.pages, Paper.MAX.pages);
         if (of === null ? del : !(isN(of) && of < j.n)) return;
         out.set(j.n, {
+            up: typeof j.up === 'string' && UP_RE.test(j.up) ? j.up : null, why: typeof j.why === 'string' && /^[a-z]{1,12}$/.test(j.why) ? j.why : null,
+            named: raw.length > 0 && raw.every((p) => !!p && typeof p.name === 'string' && PAGE_RE.test(p.name)), count: raw.length,
             n: j.n, root: of === null ? j.n : of, fix: of !== null, del, state: j.state, at: j.at, done: isNum(j.done) ? j.done : j.at,
             note: Paper.line(j.note, 500), re: typeof j.re === 'string' && Pay.RE_RE.test(j.re) ? j.re : null,
-            pages: list(j.pages, Paper.MAX.pages).map((p) => p && p.name).filter((f) => typeof f === 'string' && PAGE_RE.test(f)),
+            pages: raw.map((p) => p && p.name).filter((f) => typeof f === 'string' && PAGE_RE.test(f)),
             result: list(j.result, Paper.MAX.papers).map((p) => Paper.again(p, now)).filter(Boolean)
         });
     });
@@ -98,6 +109,7 @@ function make(o) {
     let begun = false, lost = false;    // lost: index.json was not there: the old jobs in the file are no news
     let stale = true;                   // the prices are to be looked over
     let told = null;                    // tg/in/papers.json as written last
+    let memo = null;                    // jobs(): { key, v } of the papers.json read last
 
     /* ---------------- the car's history ---------------- */
 
@@ -317,7 +329,8 @@ function make(o) {
             if (list.length) words = text.paperMessage(list, { multi: o.multi() });
         }
         if (words !== null && !(lost && now - j.done > DAY) && !(await rs.inQueue(id)) && !(await o.sent()).some((x) => x.id === id)) {
-            await rs.enqueue({ id, kind: 'paper', text: words, silent: false, created: now });
+            // (a paper from the phone app was never in the chat: its answer says where it came from; a correction is his own reply)
+            await rs.enqueue({ id, kind: 'paper', text: (j.up && !j.fix ? FROM_APP + '\n' : '') + words, silent: false, created: now });
         }
         log.info('report_papers', { n: j.n, result, kind: j.fix ? 'correction' : 'photo' });
     }
@@ -334,6 +347,17 @@ function make(o) {
     }
 
     const failure = (e, n) => log.warn('report_papers', Object.assign({ result: 'error', reason: e.code || 'error' }, n ? { n } : {}));
+    /** The hand-overs of the phone app's papers (report_uploads.js): a failure there holds no job up. */
+    const uploads = async (fn, arg) => { try { if (fn) await fn(arg); } catch (e) { log.warn('report_papers', { kind: 'upload', result: 'error', reason: e.code || 'error' }); } };
+
+    async function jobs() {
+        const key = await rs.lookTgPapers();
+        if (key !== null && memo && memo.key === key) return memo.v;
+        // (no file at all is a list without jobs; anything else in its place, or a file that does not open, says nothing)
+        const r = await rs.readTgPapers(), ok = !r.why || r.why === 'missing', v = { list: ok ? jobsOf(r.value, cfg.now()) : [], ok };
+        memo = ok && key !== null ? { key, v } : null;
+        return v;
+    }
 
     async function step() {
         if (!o.ready()) return;
@@ -350,6 +374,7 @@ function make(o) {
                 if (r.why) log.warn('report_papers', { result: 'error', reason: r.why });
                 const jobs = jobsOf(r.value, cfg.now());
                 let left = /^E/.test(r.why || '');                      // it may be readable later
+                await uploads(o.handed, jobs);                          // first: the bridge has its copies, ours go
                 for (const j of jobs) {
                     const all = await rs.papers();
                     if (j.state !== 'read' || settled(all, all.done, j)) continue;
@@ -367,6 +392,7 @@ function make(o) {
     async function sweep() {
         if (!o.ready()) return;
         await step();
+        await uploads(o.old);
         try {
             const all = await rs.papers(), now = cfg.now(), open1 = all.papers.filter((x) => waits(x, now)).sort((a, b) => (a.paper.date === null) - (b.paper.date === null));
             let papers = all.papers;
@@ -462,7 +488,7 @@ function make(o) {
         return key !== null && key !== tried;
     }
 
-    return { changed, step, sweep, remove, paid, looks, service };
+    return { changed, step, sweep, remove, paid, looks, service, jobs, settled: async (j) => { const all = await rs.papers(); return settled(all, all.done, j); } };
 }
 
-module.exports = { make, jobsOf, odoAt, KEEP };
+module.exports = { make, jobsOf, odoAt, KEEP, FROM_APP };

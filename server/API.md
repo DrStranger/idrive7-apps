@@ -4,6 +4,9 @@ Cat Clusters 0.29.0 «Самописец» (trip recorder): what the car (`share
 (`server/receiver.js`) agree on. The segment format itself is `shared/rec_format.js`, the same file on both sides.
 Receiver 0.31.0 adds the camera packs (`/api/v1/cams*`, the pack format `shared/cams_pack.js`, server/CAMS.md); the car
 reads them from Cat Clusters 0.33 on.
+The owner's phone app has paths of its own with keys of its own (`/api/app/v1/*`, receiver 0.39.0): server/APP.md. Since
+0.40.0 it can send a paper there (two POSTs, their words and bounds: APP.md «Sending a paper»); the rules of this
+page about errors, bodies and addresses hold for them too.
 
 ## Common rules
 
@@ -232,6 +235,9 @@ while it has a lease, a server and an open trip, whatever its upload state. It i
 | all cars | 32 uploads in flight |
 | pairing | 30 pending, one per address (IPv6: per /64), 10 new codes per address per 10 min, a code lives 10 min, the window 10 min |
 | variants | 3 per seq |
+| the phone app (APP.md) | its key reads without a rate limit of its own; 20 different wrong keys from an address block it there for 15 min (kind `app`) |
+| a paper from the phone app | a page 4 MiB (JPEG) or 15 MiB (one PDF), 10 pages, streamed to the disk; one page in flight a phone, two in all; 30 papers in 24 h for all phones; 20 not read yet; `tg/in/up` 256 MiB and 400 files; free disk `RECV_MIN_FREE` + 512 MiB; read only while the month is under 80 % of `RECV_CLAUDE_USD` (APP.md «Bounds») |
+| the proxy in front | 2 MB a body; 50 MB for `/racebox/upload`, 16 MB for `/api/app/v1/upload/page` (`Caddyfile`, README's nginx example) |
 | Node | headers 20 s, a request 120 s, keep-alive 65 s |
 
 ## What the server keeps
@@ -252,9 +258,12 @@ RECV_DATA/cams/in/, cams/tmp-r/                        the receiver's: the owner
 RECV_DATA/cams/out/                                    the camera builder's (cams container): caches, the base, the packs, status
 RECV_DATA/reports/<car>/                               the receiver's: a report per trip, index, records, tyres, the last state
 RECV_DATA/reports/tmp/                                 tmp of what the receiver writes in reports/ and tg/
+RECV_DATA/phones.json                                  the phones of the app: sha256 of each key, a name, times (0600; 0.39.0, server/APP.md)
 RECV_DATA/tg/in/, tg/queue/                            the receiver's: the binding code's hash, /status and /last texts, messages to send
+RECV_DATA/tg/in/up/                                    the receiver's: the papers sent from the phone app, until the bridge has its copies (0.40.0); the bridge only reads here
 RECV_DATA/tg/out/                                      the Telegram bridge's (tg container): status, the bound chat, what was sent, what was read of the owner's papers
 RECV_DATA/papers/index.json, papers/files/             the owner's receipts and work orders: what was read, and the photos (0.38.0, server/PAPERS.md)
+RECV_DATA/papers/uploads.json                          the ids of the app's papers that were handed to the bridge, 60 days: one sent again is known
 ```
 
 Every file is written tmp (`wx`, 0600) → fsync → rename → fsync of the folder; folders are 0700. The trip pages read
@@ -271,11 +280,13 @@ one. Derived views use each seq's first version; variants are kept and counted.
   `tyres.json` (the last 20 trips), `state.json` (odometer, range, fuel, tyres at the last switch-off). A report is
   made again from the segments whenever they change.
 - `papers/` — the receiver's alone (server/PAPERS.md): `index.json` (the records: kind, date, seller, sums, works, the refuel a receipt belongs to) and
-  `files/<n>-<i>.<ext>`, the photos and PDFs, until the owner deletes the paper.
+  `files/<n>-<i>.<ext>`, the photos and PDFs, until the owner deletes the paper. `uploads.json`: ids and times only, of the papers that came from the phone app.
 - `tg/` — the Telegram bridge's exchange with the receiver: `in/control.json` (the SHA-256 of the binding code, never
   the code), `in/answers.json` (the texts of /status and /last), `queue/` (messages waiting, deleted once sent or
   refused), `out/` (written by the bridge: its status, the bound chat's id, the last 200 sends without their text, `papers.json` and `papers/` with the
-  owner's photos and what Claude read there, 60 days). The bot's token and the Claude key are in no file.
+  owner's photos and what Claude read there, 60 days). The bot's token and the Claude key are in no file. `in/up/` (written by the receiver): the pages and
+  the manifest of a paper sent from the phone app (server/APP.md), as the phone sent them, from «send» until the bridge's job has its own copies or has
+  ended; the bridge reads it and deletes nothing there. Pages that no «send» followed go after 24 hours, a paper the bridge never took after 14 days.
 
 **utc back-fill:** a segment written before the car's clock was set (meta `clock` `unset`) takes `off_ms` from the
 nearest segment (by seq) of the same trip and boot whose clock was set; with none, the trip's time is unknown.

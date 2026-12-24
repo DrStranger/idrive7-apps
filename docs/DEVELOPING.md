@@ -129,10 +129,10 @@ the car, a second one uninstalls it).
 node tools/rec_check.js          # format, decoders, holds, trips and segments, the store, hooks, the view, privacy
 node tools/upload_check.js       # the uploader against a local HTTPS receiver (test CA made with openssl at run time)
 node tools/receiver_check.js     # the receiver (Node 20+), a 3-hour trip under a memory bound, docker compose config
-node tools/app_check.js          # the receiver's side of the phone app (server/APP.md): the code, the keys, the data
+node tools/app_check.js          # the receiver's side of the phone app (server/APP.md): the code, the keys, the data, a paper sent from the phone
 node tools/papers_check.js       # the receiver's half of the receipts by a photo (server/PAPERS.md), made-up papers
-node tools/papers_e2e_check.js   # both halves together, with a fake Telegram and a fake Claude on 127.0.0.1, killed at chosen moments
-node tools/papers_bridge_check.js # the bridge's half: a fake Telegram and a fake Claude API on 127.0.0.1, no key
+node tools/papers_e2e_check.js   # both halves together, with a fake Telegram and a fake Claude on 127.0.0.1, killed at chosen moments; papers from the phone app too
+node tools/papers_bridge_check.js # the bridge's half: a fake Telegram and a fake Claude API on 127.0.0.1, no key; the papers handed over by the receiver
 node tools/rec_e2e_check.js      # a 3-minute drive from the car's signals to the receiver's CSV and GPX, and the page
 node tools/es2017_check.js       # every file the car runs: compiles, ES2017 syntax only, no call newer than Node 8
 ```

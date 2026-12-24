@@ -4,6 +4,8 @@ The owner sends his Telegram bot a photo or a PDF: a fuel receipt, a workshop's 
 fine. The bridge downloads it, Claude (Anthropic's API) reads it into JSON, the receiver files it (receiver 0.38.0). A refuel gets its
 real price, the page «Документы» has every paper with its photo, «Состояние» says when the oil and the rest were last done and how many
 kilometres ago. A reply to the bot's answer corrects a paper, «удали» deletes it. Without a key all of this is off and nothing is asked.
+Since receiver 0.40.0 a paper can also be sent from the phone app (APP.md «Sending a paper»): it comes to the receiver, which hands it to the bridge, and
+from there it is read and filed like a photo («From the app» below).
 This file is for whoever changes that code; how the owner gets a key is in README.md, «Чеки по фото: ключ Claude по шагам».
 
 | part | files | runs in |
@@ -11,12 +13,15 @@ This file is for whoever changes that code; how the owner gets a key is in READM
 | the paper itself | `lib/paper.js`: the shape asked for (`SCHEMA`), what of an answer is believed (`clean`, `again`), the kinds and works in Russian | both |
 | the bridge's half | `tg/papers.js` (takes photos and replies down, downloads, the loop, what the owner is told when it fails), `tg/claude.js` (the API client: prompt, request, verdicts, cost), `tg/exif.js` (takes the place of the shot out of a picture), `tg/bot.js download`, wired in `tg/main.js` | `tg` (outbound to api.telegram.org and, with a key, api.anthropic.com; sees only `data/tg`) |
 | the receiver's half | `lib/report_papers.js` (records, refuels, prices, service), called by `lib/report_web.js`; texts in `lib/report_text.js`, pages in `lib/report_pages.js`, files in `lib/report_store.js` | `receiver` (no network; never holds the key) |
+| from the phone app | `lib/app_web.js` (the two requests), `lib/report_uploads.js` (the hand-over to the bridge, its bounds, the app's rows), `lib/http.js saveBody`; in the bridge `tg/papers.js intake`, `copyPage` | `receiver`, then `tg` |
 | the page | `web/src/pages/papers.tsx`, «Обслуживание» in `web/src/pages/car.tsx` | the browser |
-| tests | `../tools/papers_bridge_check.js`, `../tools/papers_check.js`, `../tools/papers_e2e_check.js` | Node 20+, offline |
+| tests | `../tools/papers_bridge_check.js`, `../tools/papers_check.js`, `../tools/papers_e2e_check.js`, for the app's requests `../tools/app_check.js` | Node 20+, offline |
 
 ```
 photo -> Telegram -> tg: job on the disk -> download -> Claude -> tg/out/papers.json
-                                                                     | the receiver looks every 3 s and at every sweep
+                                             ^                       | the receiver looks every 3 s and at every sweep
+app -> receiver: tg/in/up/<id>-<i>.<ext>,    | its own copy
+       then <id>.json -> tg: job with `up` --+
         papers/files + papers/index.json -> reports/<car>/prices.json -> tg/queue/paper-<n>.json -> the answer in Telegram
 ```
 
@@ -47,11 +52,14 @@ All in `.env`; the first three reach only the `tg` container (compose empties `R
 
 - What leaves the server: the photo or PDF, the caption or the correction (with it what was read before), the day it was sent, the currency; to `api.anthropic.com`
   over https and nowhere else. Never a trip, a place, the car's id, the mileage from the trips, the chat id. Telegram has the photo too: he sent it there.
+  **A paper from the app is never at Telegram**: its pages go from the phone to this server and from it to Anthropic; only the answer about it is in the chat, when one is bound.
 - **The place of the shot.** A picture sent as a file keeps its metadata, and a phone writes there where it was taken. Claude does not get them, but the request would hold them. So
   `tg/exif.js` takes out of every picture what can name the place, before a page is stored or sent; the picture itself is untouched. Out go, in a JPEG: the GPS block of EXIF; the whole of XMP, of any
   other APP1 and of APP13; everything after the end of the picture (a phone's video or second picture). In a PNG: `eXIf` and the text chunks. In a WebP: EXIF and XMP.
   **What stays**: in a JPEG the rest of EXIF (the orientation, the camera, the time, the maker's own block, which is not looked into; an EXIF block that cannot be
   parsed goes whole) and the other segments (a colour profile, a comment). A GIF and a **PDF go as they are**, with all their own metadata (author, program, dates). And whatever can be seen in the picture.
+  The phone app does more before a page leaves the phone: it draws every picture anew as a JPEG of at most 2400 pixels, so nothing of the camera's metadata comes along but the colour space and the
+  size (no place, no camera, no time); the bridge's scrub runs over it all the same. A PDF from the app goes as it is too.
 - What Anthropic does with it, by its documentation (December 2026,
   [API and data retention](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention)): Claude Opus 5.6 is one of the models that
   require 30-day retention of what was sent and answered; what its safety systems flag may be kept for up to 2 years; retained data is not used to train
@@ -106,6 +114,37 @@ known: no photo is lost and none is read twice. Only the `file_id` is kept then;
   request. All papers of that photo go, and what of it is still waiting. It works without a key too. With any other word after it («удали строку про щётки», «удали чек») it is a correction.
 - At most 200 jobs wait; past that «Уже много фото ждут чтения, пока больше не беру».
 
+### From the app
+
+The receiver takes the pages and then a manifest into `tg/in/up` (APP.md «Sending a paper», `lib/report_uploads.js`): `<id>-<i>.<jpg|pdf>` and, written last,
+`<id>.json` `{ v: 1, id, at, note, pages: [{ ext, size }] }`. The manifest is the hand-over: pages without one are not seen here. The bridge only reads that
+folder: it writes, renames and removes nothing in it.
+
+- **`intake`**, in every pass of the loop, after `tidy` and before the wait for Telegram: each manifest that no job has as `up` becomes a job
+  `{ up: '<id>', u: [], at: the time of «send», note, pages: [{ f: null, kind: 'photo' | 'doc', mid: null, name: null, size }] }`. With `u: []` and `mid: null` no update and
+  no reply is ever taken for it; a reply to its answer `paper-<n>` corrects it through `sent.json`, as for a photo. Not without a key (the receiver takes no
+  paper then). A manifest that cannot be used (broken, another `id`, a PDF among several pages, sizes out of bounds) becomes a failed job (`file`), so that the
+  receiver's clean-up and the app's row have an end; one that cannot be read now is looked at again in the next pass.
+- **The pages** are copied, not downloaded (`copyPage`): `in/up/<id>-<i>.<ext>` read without following links into the same tmp file a download would leave, then the
+  same checks (the first bytes, 7 MB and 8000 pixels for a picture, the place of the shot) and the same name `out/papers/<n>-<i>.<ext>`. A page that is missing, is a link or has
+  another size than the manifest says: `gone`, «файл пропал на сервере, отправьте ещё раз». Any other trouble of the disk: `disk`, tried again like a download that failed,
+  once said as «Не могу прочитать файл на сервере. Попробую ещё».
+- **Who removes what.** Once the job names all its pages (it has its own copies; the names reach the disk in one write with `bills`) or has ended, the receiver writes the
+  id into `papers/uploads.json` and only then removes the manifest and the pages (`handed`, at every look at `out/papers.json`). Until then the bridge never cuts that job
+  (`tidy`): a manifest without a job means «never taken», so nothing is taken twice and nothing paid twice, but for a list of the bridge that was lost («A broken list»). A crash on either side leaves files that the next look or sweep
+  removes; pages that no «send» followed go after 24 hours, a manifest the bridge never took after 14 days.
+- **The bounds.** At most 20 jobs of the app wait (of the 200); the manifests past that stay where they are, and the receiver refuses new papers. The app's jobs are read
+  only while the month is under 80 % of `RECV_CLAUDE_USD` (`Paper.APP_SHARE`): the last fifth is left to the photos sent in Telegram, and the receiver refuses new papers from the
+  app by the same number in `status.json`. A job held by this waits silently and ends as `tries` after 14 days when the month does not turn before.
+  A bridge that was started while Telegram cannot be reached still takes the app's papers (their jobs are born, the rows wait without a reason) and reads none of them
+  until Telegram has answered it once; after that an outage of Telegram does not stop them, their pages do not come from there.
+- **Telling.** The answer of a paper that was read comes from the receiver as for a photo, with the first line «📱 Из приложения» (not on the answer to a correction: that one is
+  his own reply): a paper that nobody sent in the chat is seen there. A failure is said as «Документ из приложения не прочитан: » and the reason (`Paper.WHY_RU`); with no chat
+  bound it counts as told at once, the app shows it in its row. What a job waits for is said with the same words as for a photo.
+- **Without a chat** the papers are read all the same; the answer `paper-<n>` waits in the queue for a day and is dropped then. Such a paper can be corrected only by deleting it on
+  the site and sending it again.
+- **Without a Telegram token** the bridge sleeps as before and reads nothing: the receiver then takes no paper (`reading_off`), it stays on the phone.
+
 ### The files
 
 `getFile`, then `GET <base>/file/bot<token>/<file_path>` (a plain path without `..`), streamed into a tmp file (0600) with the size counted: 7 MB for a picture, 15 MB for a PDF. The first bytes
@@ -152,12 +191,16 @@ held against the wordings that the docs give, in memory, and nothing but one wor
 - **Bounds.** `bills` (3) of a job and the price in `spent` are saved **before** the request and taken back only by an answer that says it was not billed: a crash loop counts too much, never too little. A try that
   cost nothing never ends a job. `tries` is saved before every try too and held at 6 by every one that comes back: only crashes one after another bring it to 8, the end.
 - **How long.** A job waits up to 14 days, and 35 once he was told of the month's limit, his corrections of that photo too: they are read in the next month. Then «Так и не вышло прочитать…».
+- **The month's share of the app.** A job with `up` is not started while the month is at 80 % of `RECV_CLAUDE_USD` or over («From the app»); a correction of it is his own and is not held.
 - **A rest** (`money`, `account`, `key`, `model`; `limit`: the month's own) uses up no try. The owner is told why once for all that wait; `knows` in a job lists the reasons he was told of, none is said twice for it. A restart ends a rest (new settings), and so does the
   next month for `limit`. A job that was refused for money goes behind the others when the rest is over: a guard, should the refusal be its own after all.
 - Failures are told by the bridge itself, for a day; what was read is answered by the receiver, through the queue. A correction that could not be read gets «Поправку не вышло прочитать, напишите её ещё раз ответом на то же
   сообщение»: the paper itself stands, and a photo sent again would be a second one. When nothing of that photo was ever read, he is asked for the photo again.
 - **A broken list.** An `out/papers.json` that cannot be read at the start becomes `papers.json.bad` (the last one is kept). A new list begins with the month's money from `status.json`; he is told once «Список фото, которые
   ждали чтения, на сервере повреждён. Если я на какое-то не ответил, пришлите его ещё раз». While the `.bad` is there, pages of no job stay until their paper is deleted or 60 days pass.
+  The papers of the phone app are not lost with the list: a hand-over that still stands in `in/up` becomes a job of the new list (the phone has no copy any more, so reading
+  again is the safer side). The price: one that the lost list had read already, with the hand-over not removed yet (the receiver does that at its next look, seconds later; longer
+  only while it is down), is read and paid a second time, inside `bills` and the month, and filed a second time if the first reading had been filed.
 - «печатает…» while it works. One job at a time, the oldest first.
 
 ## The paper
@@ -251,15 +294,20 @@ data/tg/out/papers.json          T  { v: 1, spent: { '202612': 1.24 }, papers: [
 data/tg/out/papers.json.bad      T  the last one that could not be read at a start («A broken list»)
 data/tg/out/papers/<n>-<i>.<ext> T  the pages, i from 1, ext by the bytes: jpg png webp gif pdf; gone 60 days after they came
 data/tg/in/papers.json           R  { v: 1, seen: n, gone: [n] }                            taken over; deleted by the owner
+data/tg/in/up/<id>-<i>.<jpg|pdf> R  a page of a paper from the phone app, as the phone sent it (0600; the folder 0700); the bridge only reads here
+data/tg/in/up/<id>.json          R  { v: 1, id, at, note, pages: [{ ext, size }] }           the manifest, written last: the hand-over. Removed by the receiver, the manifest first
+data/papers/uploads.json         R  { v: 1, ups: [{ id, at }] }                              the ids whose hand-over was removed: 60 days, at most 2000; uploads.json.bad: the last broken one
 data/tg/out/status.json          T  papers: { on, why: null | 'no_key' | 'key' | 'model' | 'money' | 'limit', month_usd, limit_usd, month_n }
 data/papers/index.json           R  { v: 1, seen, done: [n], gone: [n], papers: [record] }  the receiver's alone; index.json.bad: the last broken one
 data/papers/files/<n>-<i>.<ext>  R  its copies of the pages, until the paper is deleted
 ```
 
-T: the bridge writes, R: the receiver. A job: `{ n, u: [update_id], mg, at, note, re, of, del?, pages: [{ f, kind, mid, name, size }], state: 'new' | 'read' | 'failed', tries, bills, next, why, told, limit?, result: [paper] | null, model, usd, done }`. `n` only grows
-and is never one of `prices.json`. `limit`: he was told that the month's money is used up. `month_n` counts the read jobs still in the file, so it is the least there were.
+T: the bridge writes, R: the receiver. A job: `{ n, u: [update_id], mg, at, note, re, of, del?, up?, pages: [{ f, kind, mid, name, size }], state: 'new' | 'read' | 'failed', tries, bills, next, why, told, knows?, result: [paper] | null, model, usd, done }`. `n` only grows
+and is never one of `prices.json`. `up`: the id of a paper from the phone app (then `u` is empty and the pages have no `f` and no `mid`). `knows`: the reasons to wait that he was told of for this one; `limit` among them: he was told that
+the month's money is used up. `month_n` counts the read jobs still in the file, so it is the least there were.
 
 The receiver does not trust the bridge's files (REPORTS.md «Files»): plain files opened without following links, `papers.json` up to 4 MiB, a page up to 15 MiB with a name of ours and the bytes of its type, every field checked again.
+The bridge reads `in/up` the same way: a manifest up to 64 KiB with every field checked, a page as a plain file of exactly the size the manifest says.
 
 ## Pages and API
 
@@ -276,6 +324,7 @@ Behind the login like the rest (API.md):
 ```
 
   `why` is first of all Telegram's own: «Telegram выключен», or «мост Telegram не отвечает» when the bridge's status is over 15 min old; both looks then link to `/tg`.
+  The phone app's `GET /api/app/v1/papers` is this answer with two more fields, `send` and `waiting` (APP.md); the site's has neither, and a paper from the app is shown here like any other.
 - `GET /ui/papers/<n>-<i>.<ext>`: a page from `papers/files`; `Content-Security-Policy: default-src 'none'; sandbox`, `private, max-age=86400`, a PDF as an attachment.
 - `POST /papers/delete` (`id`): the record, its price, and the photos when no other paper of them is left; 303 to `/papers?m=` `deleted`, `nopaper`, `norep` or `error`. Both looks ask first («Вернуть будет нельзя»); the old one does it without a script, in a `<details>`.
 - `GET /ui/api/car` has `service: null | { oil: { dateText, odo, ago, next, left, leftDays, est } | null, last: [{ label, dateText, odo, ago, next, left, leftDays }] }`: ready texts or null (`dateText`: no date on the paper; `left`
@@ -283,10 +332,13 @@ Behind the login like the rest (API.md):
 
 ## Logs
 
-- Bridge: `tg_paper` (kind `photo` or `fix`; result `read`, `failed`, `again`, `rest`; why: what it waits for or how it failed, `money`, `request` and the others above, `busy`: no answer or a passing error, `telegram`: no file; status, type: the API's error; code: the API's own, else for a 400 the word of ours («The
+- Bridge: `tg_paper` (kind `photo`, `fix`, or `app` for a paper from the phone app; result `read`, `failed`, `again`, `rest`; why: what it waits for or how it failed, `money`, `request` and the others above, `busy`: no answer or a passing error, `telegram`: no file, `disk`: a page of the app's
+  paper cannot be read now, `gone`: it is not there, `file` also for a manifest that cannot be used; status, type: the API's error; code: the API's own, else for a 400 the word of ours («The
   answer»), else the network's; req: its request id, for Anthropic's support; ms, pages, tries), once at the start for a setting that was not understood (why `setting`, name), `tg_cmd` with kind `paper`, or `other` for a video or a voice.
   An error's own text is never logged: it can quote the request.
-- Receiver: `report_papers` (n, kind `photo`, `correction`, `site` or `page`, result `saved`, `deleted`, `gone`, `late`, `empty`, `skip` or `error`, why, reason).
+- Receiver: `report_papers` (n, kind `photo`, `correction`, `site` or `page`, result `saved`, `deleted`, `gone`, `late`, `empty`, `skip` or `error`, why, reason); for the hand-overs of the app's papers
+  kind `upload` with result `handed` (the bridge has them), `old` (a manifest the bridge never took, removed after 14 days) or `error` (reason); and `app_upload`, a line a request of the app (APP.md «Never logged»).
+  Never an upload's id, its note or a file's name, on either side.
 
 `docker compose logs tg | grep tg_paper` is the place to look when photos wait and the owner sees no reason: for a `status` 400 `code` says it: `workspace` (the key's scope), `retention`, `limit`, `credit`, or the part of our request that was
 refused (`schema`, `beta`, ...). No `code`: a wording that the docs did not have.
@@ -295,8 +347,11 @@ refused (`schema`, `beta`, ...). No `code`: a wording that the docs did not have
 
 Offline, with made-up papers, a fake Telegram and a fake Claude API on 127.0.0.1 and a network fuse; no key, no real request:
 
-- `node tools/papers_bridge_check.js`: the settings, the exact request, albums, files, crashes and what a restart costs, a broken `papers.json`, every status and `stop_reason`, the waits, the limits, corrections, what is kept, secrets, the place of the shot.
-- `node tools/papers_check.js`: refuels (late trips, two in one trip, receipts without a date), prices, several papers, crashes, a hostile bridge, the photos' route, the pages, «Обслуживание» and its terms.
-- `node tools/papers_e2e_check.js`: the real receiver and the real bridge on one data folder, a fake Telegram and a fake Claude: a work order, a receipt at the pump, corrections, deletion, both killed at chosen moments, the page's answers against `web/src/lib/types.ts`.
+- `node tools/papers_bridge_check.js`: the settings, the exact request, albums, files, crashes and what a restart costs, a broken `papers.json`, every status and `stop_reason`, the waits, the limits, corrections, what is kept, secrets, the place of the shot;
+  the papers handed over from the app (`tg/in/up` read-only all the while): the job, the copy, manifests that cannot be used, crashes, the job kept while its manifest stands, no chat, no token, the month's share.
+- `node tools/papers_check.js`: refuels (late trips, two in one trip, receipts without a date), prices, several papers, crashes, a hostile bridge, the photos' route, the pages, «Обслуживание» and its terms; an app paper's job and its answer.
+- `node tools/papers_e2e_check.js`: the real receiver and the real bridge on one data folder, a fake Telegram and a fake Claude: a work order, a receipt at the pump, corrections, deletion, both killed at chosen moments, the page's answers against `web/src/lib/types.ts`;
+  a phone paired by the site's code that sends two pages and a PDF through the app's requests, a reply in Telegram that corrects one, «удали», a picture that fails, the chat unbound, and such papers among the kills.
+- `node tools/app_check.js` (section 7): the app's two requests against the real receiver with the bridge played by its files: what is refused, the bounds, the hand-over and its removal, the rows, crashes between the steps.
 
 What they cannot show is how well a real paper is read: that takes a real key and the owner's eye.

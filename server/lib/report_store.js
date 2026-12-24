@@ -19,9 +19,14 @@
  *   papers/index.json               { v, seen, done, gone, papers }: the owner's receipts and work orders (report_papers.js); a broken one is
  *                                   kept as index.json.bad. Not under reports/ or cars/: no listing takes this folder for a car
  *   papers/files/<n>-<i>.<ext>      our copies of their pages
+ *   papers/uploads.json             { v, ups: [{ id, at }] }: the papers of the phone app whose hand-over was removed (report_uploads.js),
+ *                                   60 days, 2000 at most; a broken one is kept as uploads.json.bad
  *   tg/in/control.json              { bind: { code_sha256, exp, n }, unbind_n, test_n }     the receiver writes ...
  *   tg/in/answers.json              { status, last, help, at }
  *   tg/in/papers.json               { v, seen, gone }: the photos taken over, and those the owner deleted
+ *   tg/in/up/<id>-<i>.<jpg|pdf>     a page of a paper sent from the phone app (APP.md), as the phone sent it, 0600; the bridge only reads here
+ *   tg/in/up/<id>.json              { v, id, at, note, pages: [{ ext, size }] }: written last, it is the hand-over; the receiver removes
+ *                                   both once the bridge's job has the pages, the manifest first
  *   tg/queue/<id>.json              { id, kind, text, silent, created }   ... creates; the bridge deletes after sending
  *   tg/out/*.json                   the bridge's: status, chat, sent, state, prices, papers (read here, never written)
  *   tg/out/papers/<n>-<i>.<ext>     the bridge's: the pages of the papers
@@ -29,14 +34,17 @@
  * Why the tmp of tg/in and tg/queue is reports/tmp and not a folder in data/tg: the bridge's container has data/tg
  * mounted read-write, so a tmp folder there could be swapped for a link; reports/ is the receiver's alone. The
  * receiver sees the whole data/ as one mount, so the rename stays on one file system. Every folder written into is
- * checked to be a real folder first; files of tg/out are read without following links, at most 1 MiB (papers.json 4 MiB, a page 15 MiB).
+ * checked to be a real folder first (tg/in and tg/in/up before every rename and unlink there); files of tg/out are read
+ * without following links, at most 1 MiB (papers.json 4 MiB, a page 15 MiB).
  *
  * One writer per file (CONTRACT §3.3): nothing here opens a file of tg/out for writing. Reads never throw.
  */
 const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
+const crypto = require('crypto');
 const IO = require('./report_io');
+const Files = require('./files');
 const F = require('./format');
 const Health = require('./car_health');
 const Price = require('./fuel_price');
@@ -48,6 +56,9 @@ const CANNOT = /^(E[A-Z0-9]+|error)$/;   // readJsonEx's why: the file may be th
 const PAPERS_MAX = 4 * 1024 * 1024;     // the bridge's papers.json
 const PAGE_MAX = 15 * 1024 * 1024;
 const PAGE_RE = /^(\d{1,15})-\d{1,2}\.(jpg|png|webp|gif|pdf)$/;
+const UP_RE = /^[0-9a-f]{32}$/;          // a paper of the phone app: the id the phone made
+const UP_PAGE_RE = /^([0-9a-f]{32})-(\d{1,2})\.(jpg|pdf)$/, UP_SEND_RE = /^([0-9a-f]{32})\.json$/;
+const UP_SEND_MAX = 64 * 1024;
 /** What the bytes of a page begin with. */
 const MAGIC = {
     jpg: (b) => b.toString('latin1', 0, 3) === '\xff\xd8\xff',
@@ -70,14 +81,16 @@ class RepStore {
         this.queue = path.join(this.tg, 'queue');
         this.pap = path.join(this.root, 'papers');
         this.pages = path.join(this.pap, 'files');
+        this.tgUp = path.join(this.tgIn, 'up');
+        this.upSeq = 0;
         this.paps = null;               // papers/index.json (cached; written through)
         this.idx = new Map();           // car -> index object (cached; written through)
         this.cleared = false;
     }
 
     /**
-     * The folders (0700): reports/, reports/tmp/ (emptied once), tg/{in,out,queue}. -> { rep, tg, why, dir } (true when
-     * usable; why: the error code of the first failure, dir: which).
+     * The folders (0700): reports/, reports/tmp/ (emptied once), tg/{in,out,queue}, tg/in/up. -> { rep, tg, why, dir } (true
+     * when usable; why: the error code of the first failure, dir: which).
      */
     async ensure() {
         let why = null, dir = null, rep = false, tg = false;
@@ -88,8 +101,9 @@ class RepStore {
             rep = true;
         } catch (e) { why = e.code || 'error'; dir = 'reports'; }
         try {
-            for (const d of [this.tgIn, this.tgOut, this.queue]) await IO.ensureDir(d);
+            for (const d of [this.tgIn, this.tgOut, this.queue, this.tgUp]) await IO.ensureDir(d);
             await fsp.access(this.tgIn, fs.constants.W_OK);
+            await fsp.access(this.tgUp, fs.constants.W_OK);
             await fsp.access(this.queue, fs.constants.W_OK);
             tg = rep;
         } catch (e) { if (!why) { why = e.code || 'error'; dir = 'tg'; } }
@@ -250,6 +264,72 @@ class RepStore {
         return null;
     }
 
+    /* ---------------- papers sent from the phone app (report_uploads.js) ---------------- */
+
+    /** The ids whose hand-over was removed: [{ id, at }]. A broken file is set aside; rejects when it is there but cannot be read now, as papers(). */
+    async readUps() {
+        const f = path.join(this.pap, 'uploads.json'), r = await IO.readJsonEx(f, OWN_MAX), v = r.value;
+        if (r.why && CANNOT.test(r.why)) throw Object.assign(new Error('uploads: ' + r.why), { code: r.why });
+        const good = !!v && v.v === 1 && Array.isArray(v.ups);
+        if (!good && r.why !== 'missing') await fsp.rename(f, f + '.bad').catch(() => {});
+        return good ? v.ups.filter((x) => x && typeof x === 'object' && typeof x.id === 'string' && UP_RE.test(x.id) && isN(x.at)).map((x) => ({ id: x.id, at: x.at })) : [];
+    }
+    saveUps(list) { return this.write(path.join(this.pap, 'uploads.json'), { v: 1, ups: list }); }
+
+    /** tg/in and tg/in/up are real folders: asked before every rename and unlink there. Rejects 'unsafe_dir'. */
+    async upDir() {
+        for (const d of [this.tgIn, this.tgUp]) if (!(await IO.realDir(d))) throw Object.assign(new Error('not a plain folder: ' + path.basename(d)), { code: 'unsafe_dir' });
+    }
+    /** A name in reports/tmp for a page on its way in (one that the start clears). Rejects 'unsafe_dir'. */
+    async upTmp() {
+        if (!(await IO.realDir(this.tmp))) throw Object.assign(new Error('not a plain folder: tmp'), { code: 'unsafe_dir' });
+        return path.join(this.tmp, process.pid + '.' + (++this.upSeq) + '.' + crypto.randomBytes(4).toString('hex') + '.tmp');
+    }
+    /** A page into its place, over the one that was there; the same page of the other type goes. Rejects on failure: the caller removes tmpfile. */
+    async upPlace(tmpfile, id, i, ext) {
+        if (!UP_RE.test(id) || !(Number.isInteger(i) && i >= 1 && i <= 99) || ['jpg', 'pdf'].indexOf(ext) < 0) throw Object.assign(new Error('bad page'), { code: 'bad_id' });
+        await this.upDir();
+        await fsp.rename(tmpfile, path.join(this.tgUp, id + '-' + i + '.' + ext));
+        await fsp.unlink(path.join(this.tgUp, id + '-' + i + '.' + (ext === 'jpg' ? 'pdf' : 'jpg'))).catch(() => {});
+        await Files.fsyncDir(this.tgUp);
+    }
+    /** The manifest: with it on the disk the paper is handed over. */
+    async upSend(id, o) {
+        if (!UP_RE.test(id)) throw Object.assign(new Error('bad id'), { code: 'bad_id' });
+        await this.upDir();
+        await IO.writeJson(path.join(this.tgUp, id + '.json'), o, this.tmp);
+    }
+    /** What is there, plain files only: { pages: [{ name, id, i, ext, size, mtime }], sends: [{ name, id, size, mtime }] }. Rejects when the folder cannot be listed. */
+    async upList() {
+        await this.upDir();
+        const pages = [], sends = [];
+        for (const d of await fsp.readdir(this.tgUp, { withFileTypes: true })) {
+            const p = UP_PAGE_RE.exec(d.name), m = p ? null : UP_SEND_RE.exec(d.name), st = d.isFile() && (p || m) ? await fsp.lstat(path.join(this.tgUp, d.name)).catch(() => null) : null;
+            if (!st || !st.isFile()) continue;
+            if (p) pages.push({ name: d.name, id: p[1], i: Number(p[2]), ext: p[3], size: st.size, mtime: st.mtimeMs });
+            else sends.push({ name: d.name, id: m[1], size: st.size, mtime: st.mtimeMs });
+        }
+        return { pages, sends };
+    }
+    /** A manifest as it is on the disk: { value, why } (report_io.js readJsonEx). Never rejects. */
+    async upRead(id) {
+        if (!UP_RE.test(id) || !(await IO.realDir(this.tgIn)) || !(await IO.realDir(this.tgUp))) return { value: null, why: 'missing' };
+        return IO.readJsonEx(path.join(this.tgUp, id + '.json'), UP_SEND_MAX);
+    }
+    /** One file of tg/in/up by its name. -> true when it went. Rejects 'unsafe_dir', or when it is there and does not go. */
+    async upRemove(name) {
+        if (!UP_PAGE_RE.test(name) && !UP_SEND_RE.test(name)) return false;
+        await this.upDir();
+        try { await fsp.unlink(path.join(this.tgUp, name)); return true; } catch (e) { if (e.code === 'ENOENT') return false; throw e; }
+    }
+    /** A hand-over goes: the manifest first (the bridge sees a paper by it: with it standing and a page gone, it would fail the paper), then every page of the id. Rejects when one does not go. */
+    async upDrop(id) {
+        if (!UP_RE.test(id)) return;
+        await this.upRemove(id + '.json');
+        for (const p of (await this.upList()).pages) if (p.id === id) await this.upRemove(p.name);
+        await Files.fsyncDir(this.tgUp);
+    }
+
     /** The cars with reports (folders under reports/). */
     async cars() {
         let list = [];
@@ -320,4 +400,4 @@ class RepStore {
     }
 }
 
-module.exports = { RepStore, QUEUE_MAX, QUEUE_RE, PAGE_RE };
+module.exports = { RepStore, QUEUE_MAX, QUEUE_RE, PAGE_RE, UP_RE };

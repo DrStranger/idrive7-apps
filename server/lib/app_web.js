@@ -1,6 +1,7 @@
 'use strict';
 /**
- * app_web.js - the owner's phone app (Receiver 0.39.0, server/APP.md): its keys, its pairing, and the data it reads.
+ * app_web.js - the owner's phone app (Receiver 0.39.0, server/APP.md): its keys, its pairing, the data it reads, and from 0.40.0 the
+ * papers it sends.
  *
  * RECV_DATA/phones.json (atomic writes, one at a time): { "v": 1, "phones": [{ id, sha, name, app, added, used }] }
  *   sha: the sha256 of the phone's key, hex. The phone makes the key itself (32 random bytes, base64url) and keeps it in its
@@ -18,8 +19,16 @@
  *   /api/app/v1/car?car=     /api/app/v1/records     /api/app/v1/papers     /api/app/v1/paper?f=<file>  (a photo or a PDF)
  * POST /api/app/v1/unpair   the phone gives its key back
  *
+ * A paper from the phone (APP.md «Sending a paper»; the files and the bounds are report_uploads.js's):
+ *   POST /api/app/v1/upload/page?id=<32 hex>&i=<1..10>   one page as the raw body: image/jpeg up to 4 MiB, or one application/pdf up to
+ *                                                        15 MiB. Streamed to the disk, never held in memory; one in flight a phone, two in all
+ *   POST /api/app/v1/upload/send                         JSON { id, pages, note }: from its 201 on the paper is the server's
+ *   and /api/app/v1/papers also says whether a paper would be taken now (send) and which are not read yet (waiting).
+ * So a phone's key reads, and it adds papers: with them a fuel price and service history, and Claude money within those bounds. It
+ * changes and deletes nothing, opens nothing of the site or of a car, and chooses no file name.
+ *
  * For the site: GET /ui/api/phones, POST /phones/open, /phones/close, /phones/revoke (id).
- * Never logged: the code, a key, a phone's name (it may be a person's).
+ * Never logged: the code, a key, a phone's name (it may be a person's), a paper's id, its note, a file's name or type.
  */
 const crypto = require('crypto');
 const fsp = require('fs').promises;
@@ -27,6 +36,8 @@ const path = require('path');
 const A = require('./auth');
 const H = require('./http');
 const Ingest = require('./ingest');
+const Paper = require('./paper');
+const Ups = require('./report_uploads');
 const { addrBucket } = require('./keys');
 
 const CODE_MS = 10 * 60000;
@@ -37,6 +48,21 @@ const USE_SAVE_MS = 5 * 60000;
 const RETRY_MS = 30000;
 const BODY_MAX = 4096;
 const SHA_RE = /^[0-9a-f]{64}$/, ID_RE = /^[0-9a-f]{16}$/, APP_RE = /^[0-9.]{1,16}$/;
+const UP_RE = /^[0-9a-f]{32}$/, UP_I_RE = /^([1-9]|10)$/;      // a paper's id, made by the phone; its page
+const UP_TYPES = { 'image/jpeg': 'jpg', 'application/pdf': 'pdf' };
+const FLY_PHONE = 1, FLY_ALL = 2;                               // pages in flight: a phone sends them one by one
+const UP_IDLE_MS = 60000;                                       // a page whose body stops coming: its socket goes after a minute of silence (cfg.upIdleMs: a test's)
+const REFUSED_LOG_MS = 60000;
+/** Why a paper would not be taken now, for the app, to stand after a colon (APP.md; reading_off: the words of `state`). */
+const SEND_WHY = {
+    reading_off: 'чтение документов на сервере не настроено',
+    month_limit: 'из приложения в этом месяце больше не читаю: остаток лимита оставлен для фото в Telegram (RECV_CLAUDE_USD)',
+    month_full: 'лимит на этот месяц исчерпан (RECV_CLAUDE_USD)',
+    day_limit: 'на сегодня достаточно: сервер берёт 30 документов в сутки',
+    too_many_waiting: 'на сервере уже много документов ждут чтения',
+    storage_full: 'на сервере мало места',
+    not_ready: 'сервер не может записать файлы'
+};
 const MSG = {
     open: 'Код готов. Он на один телефон и живёт 10 минут.',
     closed: 'Код отменён.',
@@ -59,6 +85,9 @@ async function make(ctx) {
     let dirty = false, retry = null;                        // the list is not on the disk as it is here; the timer that tries again
     let unread = false;                                     // the file is there and cannot be read: no phone comes in, nothing is written
     let open = null, turn = 0;                              // { code, exp }: the one waiting code; turn: how often he opened or closed one
+    const flying = new Map(), refusedAt = new Map();        // phone id -> its pages in flight; a refusal's word -> when it was logged last
+    let flight = 0;                                         // pages in flight in all
+    const sending = new Set();                              // the phones with a «send» in the reports' queue
 
     const index = () => { bySha = new Map(phones.map((p) => [p.sha, p])); };
     /** The list as it is when its turn comes. A write that fails is tried again until one succeeds: a key taken away must not come back after a restart. */
@@ -210,10 +239,109 @@ async function make(ctx) {
         };
     }
 
-    /** «Документы» with the photos' addresses of the app. */
+    /**
+     * «Документы» with the photos' addresses of the app, and what only the app has: send: would a new paper be taken now; waiting: those
+     * handed over that are no paper yet (asked after the papers, with their ids: one is never both a row and a paper).
+     */
     async function papers(d) {
-        const p = await d.papers(null);
-        return Object.assign({}, p, { papers: p.papers.map((x) => Object.assign({}, x, { pages: x.pages.map((g) => ({ href: '/api/app/v1/paper?f=' + encodeURIComponent(g.href.split('/').pop()), pdf: g.pdf })) })) });
+        const p = await d.papers(null), no = await d.up.state();
+        const why = !no ? null : no.error === 'reading_off' ? p.state.why || SEND_WHY.reading_off : no.error === 'month_limit' && no.full ? SEND_WHY.month_full : SEND_WHY[no.error] || null;
+        return Object.assign({}, p, {
+            papers: p.papers.map((x) => Object.assign({}, x, { pages: x.pages.map((g) => ({ href: '/api/app/v1/paper?f=' + encodeURIComponent(g.href.split('/').pop()), pdf: g.pdf })) })),
+            send: { on: !no, why, max: Ups.MAX }, waiting: await d.up.rows(p.papers.map((x) => x.id))
+        });
+    }
+
+    /* ---------------- a paper from the phone ---------------- */
+
+    /** One line an upload: counts and words only. A refusal's word at most once a minute: a phone that asks again and again fills no log. */
+    function said(ip, kind, out, n, bytes) {
+        const f = Object.assign({ ip, kind }, n ? { n } : {}, bytes ? { bytes } : {});
+        if (out.status < 300) return log.info('app_upload', Object.assign(f, { result: out.known ? 'known' : 'ok' }));
+        if (out.error === 'internal') return log.error('app_upload', Object.assign(f, { result: 'error', reason: out.reason || 'error' }));
+        if (cfg.now() - (refusedAt.has(out.error) ? refusedAt.get(out.error) : -Infinity) < REFUSED_LOG_MS) return undefined;
+        refusedAt.set(out.error, cfg.now());
+        return log.warn('app_upload', Object.assign(f, { result: 'refused', reason: out.error }));
+    }
+    /** The uploads of the reports module, or null after the answer. */
+    async function ups(req, res) {
+        const r = mod('reports');
+        if (r && r.data && r.data.up) return r.data.up;
+        await early(req, res, 404, 'no_reports', 'later', 3600);
+        return null;
+    }
+
+    /** POST upload/page?id=&i=: one page of a paper. A phone has one in flight, all of them two: the slot is given back whatever happens. */
+    async function upPage(req, res, ip) {
+        const p = await who(req, res, ip);
+        if (!p) return undefined;
+        const up = await ups(req, res);
+        if (!up) return undefined;
+        if (flight >= FLY_ALL || (flying.get(p.id) || 0) >= FLY_PHONE) {
+            said(ip, 'page', { status: 429, error: 'busy' }, null, null);
+            return early(req, res, 429, 'busy', 'backoff', 5);
+        }
+        flight++;
+        flying.set(p.id, (flying.get(p.id) || 0) + 1);
+        // the phone's path may die without a word (Wi-Fi to cellular): its slot must not stay taken for the request's whole two minutes, past the
+        // app's next tries, or for ever where no proxy closes the other side. Nobody listens for 'timeout', so Node drops the socket and the body's read ends
+        req.setTimeout(typeof cfg.upIdleMs === 'number' && cfg.upIdleMs > 0 ? cfg.upIdleMs : UP_IDLE_MS);
+        req.once('end', () => { try { req.setTimeout(0); } catch (e) { /* gone */ } });
+        try { return await pageIn(req, res, ip, up); } finally {
+            flight--;
+            if (flying.get(p.id) > 1) flying.set(p.id, flying.get(p.id) - 1); else flying.delete(p.id);
+        }
+    }
+
+    async function pageIn(req, res, ip, up) {
+        const q = new URL(req.url, 'http://receiver').searchParams, id = String(q.get('id') || ''), i = UP_I_RE.test(String(q.get('i'))) ? Number(q.get('i')) : 0;
+        const type = Ingest.mediaType(req), ext = Object.prototype.hasOwnProperty.call(UP_TYPES, type) ? UP_TYPES[type] : null;
+        const cl = Ingest.contentLength(req), cap = ext === 'pdf' ? Ups.MAX.pdf : Ups.MAX.jpeg;
+        /** The answer once the body is read away (within the type's cap), so that the phone sees the word and not a reset connection. */
+        const answer = async (out, unread) => {
+            const big = unread && cl !== null && cl > cap, d = unread && !big ? await H.drain(req, cap) : 'ok';
+            if (d === 'aborted') return undefined;
+            said(ip, 'page', out, i || null, cl);
+            const close = big || d === 'over' ? H.closeAfter(req, res) : null;
+            if (out.status < 300) return H.sendJson(res, out.status, out.known ? { ok: true, known: true } : { ok: true }, close);
+            return H.apiError(res, out.status, out.error, out.retry, out.after, null, close);
+        };
+        const no = (status, error) => answer({ status, error, retry: 'never', after: 0 }, true);
+        if (!UP_RE.test(id) || !i || (ext === 'pdf' && i > 1) || cl === 0) return no(400, 'bad_upload');
+        if (cl === null) return no(411, 'length_required');
+        if (!ext) return no(415, 'bad_content_type');
+        if (cl > cap) return no(413, 'too_large');
+        const out = await up.page(id, i, ext, cl, (file) => H.saveBody(req, file, cap));
+        if (out.cut) { try { res.destroy(); } catch (e) { /* gone */ } return undefined; }        // cut off on the way: nothing kept, nobody to answer
+        return answer(out, !!out.unread);
+    }
+
+    /** POST upload/send {id, pages, note}: the paper is whole. From the 201 on it is the server's; the same id again is answered «known». */
+    async function upSend(req, res, ip) {
+        const p = await who(req, res, ip);
+        if (!p) return undefined;
+        const up = await ups(req, res);
+        if (!up) return undefined;
+        if (Ingest.mediaType(req) !== 'application/json') return early(req, res, 415, 'bad_content_type', 'never', 0);
+        const b = await H.readBody(req, BODY_MAX, null);
+        if (!b.buf) { if (b.over) H.apiError(res, 413, 'too_large', 'never', 0, null, H.closeAfter(req, res)); return undefined; }
+        let j = null;
+        try { j = JSON.parse(b.buf.toString('utf8')); } catch (e) { j = null; }
+        const n = j && Number.isInteger(j.pages) && j.pages >= 1 && j.pages <= Ups.MAX.pages ? j.pages : 0;
+        let out = null;
+        if (!j || typeof j !== 'object' || typeof j.id !== 'string' || !UP_RE.test(j.id)) out = { status: 400, error: 'bad_upload', retry: 'never', after: 0 };
+        else if (await up.known(j.id)) out = { status: 200, known: true };          // before anything else: what a repeated «send» gets, whatever came after it
+        else if (!n || !(j.note === undefined || j.note === null || typeof j.note === 'string')) out = { status: 400, error: 'bad_upload', retry: 'never', after: 0 };
+        // one in flight a phone, two in all, as for a page (a phone sends them one by one): each takes a turn in the reports' one queue, which the
+        // trips' messages and the hand-overs share, and nothing there refuses it sooner. No await between this look and the count
+        else if (sending.size >= FLY_ALL || sending.has(p.id)) out = { status: 429, error: 'busy', retry: 'backoff', after: 5 };
+        else {
+            sending.add(p.id);
+            try { out = await up.send(j.id, n, Paper.line(j.note, Ups.MAX.note)); } finally { sending.delete(p.id); }
+        }
+        said(ip, 'send', out, n || null, null);
+        if (out.status < 300) return H.sendJson(res, out.status, Object.assign({ ok: true, id: j.id }, out.known ? { known: true } : {}));
+        return H.apiError(res, out.status, out.error, out.retry, out.after, out.missing ? { missing: out.missing } : null);
     }
 
     /* ---------------- the site's side ---------------- */
@@ -256,7 +384,9 @@ async function make(ctx) {
             '/api/app/v1/car': reports((d, url) => d.car(url.searchParams.get('car'), null)),
             '/api/app/v1/records': reports((d) => d.records()),
             '/api/app/v1/papers': reports((d) => papers(d)),
-            '/api/app/v1/paper': reports((d, url, req, res) => d.page(req, res, String(url.searchParams.get('f') || '')))
+            '/api/app/v1/paper': reports((d, url, req, res) => d.page(req, res, String(url.searchParams.get('f') || ''))),
+            '/api/app/v1/upload/page': { POST: upPage },
+            '/api/app/v1/upload/send': { POST: upSend }
         },
         page: (p) => (p === '/ui/api/phones' ? list : null),
         actions: { prefix: '/phones/', back: '/cars', names: ['open', 'close', 'revoke'], run: action },
