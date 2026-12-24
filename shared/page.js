@@ -9,8 +9,9 @@
  *   ], { recorder }).start();                                       // the trip recorder (shared/recorder.js) or null
  *
  * The main screen: a line of state (page_status.js), a card per display (its picture, the arrows change the theme at
- * once, the picture opens the gallery, an on / off switch), the map's card «Карта» (page_map.js, loaded with care, 0.32:
- * it opens «Карта» and «Карта › Ещё»; Maps on cluster's sockets through opts.woc, shared/woc_ctl.js), the cameras' card
+ * once, the picture opens the gallery, an on / off switch; 0.38: the cluster's first look is BMW's own, offCard()), the
+ * map's card «Карта» (page_map.js, loaded with care, 0.32: it opens «Карта» and «Карта › Ещё»; Maps on cluster's sockets
+ * through opts.woc, shared/woc_ctl.js), the cameras' card
  * «Камеры» (page_cams.js, loaded with care, 0.33.0: it opens «Камеры» and «Камеры: страны»; the cameras' display through
  * page.cams or opts.cams, shared/cams_show.js; without page_cams.js the bottom row is 0.32's), and More. After an
  * update the line of state reads «Обновлено до … · Что нового» (page_news.js, loaded with care, 0.34: after a fault,
@@ -339,7 +340,8 @@ class Page {
     /** A layout's name where page_text.js has none (calibrations, the data folder's own): app.json's label in the page's words. */
     layoutLabel(e, v) { const s = this.item(e, 'hudLayout'), o = s && (s.options || []).find((x) => x[0] === v); return o ? L(o[1]) : CAL_NAMES[v] ? L(CAL_NAMES[v]) : String(v); }
     themeName(e, v) {
-        const known = v === 'off' || v === 'same' || (PT.NAMES && PT.NAMES[e.id === 'hud' ? 'hud' : 'cluster'][v]);
+        if (v === 'off') return this.offCard(e).name;
+        const known = v === 'same' || (PT.NAMES && PT.NAMES[e.id === 'hud' ? 'hud' : 'cluster'][v]);
         return known ? PT.themeName(e.id, v) : PT.themeName(e.id, v, this.layoutLabel(e, v));
     }
 
@@ -380,8 +382,34 @@ class Page {
         const k = this.nowKey(e);
         return this.get(e, 'byMode') === true && k ? k : 'hudLayout';
     }
-    /** The themes the arrows go round and the gallery shows (no Off, no calibrations). */
-    looks(e) { return ((this.item(e, 'inSport') || {}).options || []).map((o) => o[0]).filter((v) => v !== 'off'); }
+    /** The looks the arrows go round and the gallery shows (no calibrations): the cluster's begin with BMW's own ("off",
+     *  0.38.0: offCard()), then the themes; the HUD's are its layouts alone (its Off is the switch, and a mode's choice). */
+    looks(e) {
+        const own = ((this.item(e, 'inSport') || {}).options || []).map((o) => o[0]).filter((v) => v !== 'off');
+        return e.id === 'cluster' && own.length ? ['off'].concat(own) : own;
+    }
+    /** 0.38.0: the phone's map is meant for the cluster now (page_map.js clusterMap()): true | false | null (not known: no
+     *  fresh status, or page_map.js did not load). */
+    clusterMap() {
+        const m = this.mapPage;
+        if (!m || typeof m.clusterMap !== 'function') return null;
+        try { const v = m.clusterMap(this); return v === true || v === false ? v : null; } catch (err) {
+            if (!this._cmWarned) { this._cmWarned = true; this.ctx.log.warn('page: cluster map: ' + err); }
+            return null;
+        }
+    }
+    /**
+     * 0.38.0: what the choice "off" is on the page: { name, tag, pic }. We draw nothing then, and the phone's map goes to
+     * BMW's own window by itself: while it is meant for the cluster that is «BMW с картой» with a picture of its own
+     * (panel/previews/bmw_map.json, tools/previews.py drawn); else BMW's own display as from the factory (pic null: the
+     * word BMW). The HUD's is always the latter.
+     */
+    offCard(e) {
+        if (e.id === 'cluster' && this.clusterMap() === true) {
+            return { name: L('BMW with the map'), tag: L('the phone\'s map in BMW\'s window'), pic: 'bmw_map' };
+        }
+        return { name: PT.themeName(e.id, 'off'), tag: PT.themeTag(e.id, 'off'), pic: null };
+    }
     /** The theme picked for now (the card): the mode's own while byMode, else the plain one (SPORT INDIVIDUAL's «Как в
      *  SPORT»: SPORT's). */
     chosen(e) { return this.themeOf(e, this.lookKey(e)); }
@@ -394,18 +422,19 @@ class Page {
     modeName(key) { return MODE_NAME[key] || ''; }
 
     /**
-     * A theme or layout picked on this page (key: hudLayout or a mode's). A theme turns the display on. Before
+     * A theme or layout picked on this page (key: hudLayout or a mode's). A theme turns the display on; so does BMW's
+     * own on the cluster (0.38.0: a look like any other there, so the switch stays on and the arrows lead on). Before
      * cluster-render 0.5.1 the cluster and the HUD share one screen (screen.js; 0.5.1+ shows both and this never
      * asks): while the other one is drawing, ask first; yes takes the screen, Cancel changes nothing.
      */
     chooseLayout(e, key, v) {
-        const on = v !== 'off' && v !== 'same';
+        const on = v !== 'off' && v !== 'same', turnsOn = on || (v === 'off' && e.id === 'cluster');
         this._takeScreen(e, on ? v : null, () => {
             // from a calibration: the display's own keys back first; a pick for the plain theme then goes where the
             // arrows and the gallery write now (the drive mode's own while the theme changes with the drive mode)
             if (CALS.indexOf(v) < 0 && this.uncal(e) && key === 'hudLayout') key = this.lookKey(e);
             this.set(e, key, v);
-            if (on && this.get(e, 'on') === false) this.set(e, 'on', true);
+            if (turnsOn && this.get(e, 'on') === false) this.set(e, 'on', true);
         });
     }
     /** The card's switch (a calibration left so has its display's own theme back: it shows when turned on again). */
@@ -449,13 +478,14 @@ class Page {
             run: () => { scr.claim(); go(); },
         });
     }
-    /** The arrows: the next or the previous theme, round (from a calibration kept on the page: the theme from before it). */
+    /** The arrows: the next or the previous look, round (from a calibration kept on the page: the theme from before it). */
     step(e, d) {
         if (this.uncal(e)) { if (this.get(e, 'on') === false) this.set(e, 'on', true); return; }
         const looks = this.looks(e), key = this.lookKey(e), cur = this.themeOf(e, key);
         if (!looks.length) return;
         let i = looks.indexOf(cur);
-        i = i < 0 ? (d > 0 ? 0 : looks.length - 1) : (i + d + looks.length) % looks.length;
+        // a choice not among them (a calibration set elsewhere): one of our themes, not BMW's own
+        i = i < 0 ? (d > 0 ? looks.findIndex((x) => x !== 'off') : looks.length - 1) : (i + d + looks.length) % looks.length;
         this.chooseLayout(e, key, looks[i]);
     }
 
@@ -529,14 +559,16 @@ class Page {
                 this.camsCard(cv, 884, 428, 492, 80);
                 this.moreButton(cv, 1392, 428, 192, 80);
             } else this.moreButton(cv, 884, 428, 700, 80);
+            if (c && c.hud) this.bmwMapHint(cv, c, bottom);
         } else {
             this.tx(cv, L('To change: the All settings button under the screen'), W / 2, 478, SZ.note, C.dim, { align: 'center', maxW: 1500 });
         }
     }
 
-    /** The line of state: a dot, the phrase, a grey tail; a task or the demo is a place to press (a chevron). */
+    /** The line of state: a dot, the phrase, a grey tail; a task or the demo is a place to press (a chevron). ph.red (0.38.0):
+     *  in red, BMW's warnings off in the themes. */
     phraseRow(cv, ph, gpu) {
-        const x = 16, y = 50, w = 1568, h = 44, tone = TONE[ph.tone] || C.dim, act = gpu && ph.run;
+        const x = 16, y = 50, w = 1568, h = 44, tone = ph.red ? C.red : TONE[ph.tone] || C.dim, act = gpu && ph.run;
         if (act) {
             cv.roundRect(x, y, w, h, 12, A(tone, 0.10));
             cv.strokeRoundRect(x, y, w, h, 12, 2, A(tone, 0.85));
@@ -589,14 +621,15 @@ class Page {
         const nx = wide ? x + 24 : x + w / 2, al = wide ? 'left' : 'center', nw = wide ? w / 2 - 40 : w - 40;
         let name, line, col = C.dim;
         const key = this.lookKey(e), mode = key !== 'hudLayout' ? this.modeName(key) : '';
-        if (!on) { name = PT.themeName(e.id, 'off'); line = isHud ? L('Turn on to show a layout') : L('Turn on to show a theme'); }
+        // 0.38.0: BMW's own on the cluster reads as a theme does; switched off with it chosen, the same words (turning it on
+        // would show no theme)
+        const bmw = !isHud && v === 'off' ? this.offCard(e) : null;
+        if (bmw) { name = bmw.name; line = bmw.tag; }
+        else if (!on) { name = PT.themeName(e.id, 'off'); line = isHud ? L('Turn on to show a layout') : L('Turn on to show a theme'); }
         else if (shownOff) { name = PT.themeName(e.id, 'off'); line = mode ? L('in {0} mode, as set in Themes by mode', mode) : PT.themeTag(e.id, 'off'); }
-        else {
-            name = this.themeName(e, v);
-            line = PT.themeTag(e.id, v);
-            // 0.36.0: SPORT INDIVIDUAL always (the arrows change its theme alone, not SPORT's)
-            if (mode && (this.byModeDiffers(e) || key === SPORT_IND[0])) line = (line ? line + ' ' : '') + L('· for {0} mode', mode);
-        }
+        else { name = this.themeName(e, v); line = PT.themeTag(e.id, v); }
+        // 0.36.0: SPORT INDIVIDUAL always (the arrows change its theme alone, not SPORT's)
+        if (on && (bmw || !shownOff) && mode && (this.byModeDiffers(e) || key === SPORT_IND[0])) line = (line ? line + ' ' : '') + L('· for {0} mode', mode);
         if (hud.screen && hud.screen.yielded) {
             line = isHud ? L('The cluster has the screen: press an arrow or the picture to take it back') : L('The HUD has the screen: press an arrow or the picture to take it back');
             col = C.amber;
@@ -621,6 +654,22 @@ class Page {
             try { this.mapPage.card(this, cv, x, y, w, h); return; } catch (e) { this.ctx.log.warn('page: map card: ' + e); }
         }
         this.mapButton(cv, x, y, w, h);
+    }
+
+    /**
+     * 0.38.0, the line under the map card while «BMW с картой» shows: BMW's own setting gives its middle to the map, and we
+     * cannot read it; until «Вижу карту» is pressed once (checks.json bmwMapSeen). In the room below the page's 512 that the
+     * kit gives where it runs the whole screen (bottom); no such room: no line.
+     */
+    bmwMapHint(cv, e, bottom) {
+        if (bottom < 560 || this.get(e, 'on') === false || this.chosen(e) !== 'off') return;
+        if (this.clusterMap() !== true || this.status.get('bmwMapSeen')) return;
+        const y = bottom - 52, yes = L('I see the map'), bw = cv.textWidth(yes, 22, { font: 'bold', literal: true }) + 44;
+        const tw = this.tx(cv, L('No map in the middle? In BMW\'s cluster settings choose Map for the centre'), 40, y + 35, SZ.note, C.text, { maxW: X1 - 40 - 24 - bw });
+        const x = 40 + tw + 24;
+        S.chip(cv, x, y + 6, bw, 44, false);
+        this.tx(cv, yes, x + bw / 2, y + 35, 22, C.text, { align: 'center', font: 'bold', maxW: bw - 16 });
+        cv.target(x, y, bw, 52, () => this.status.mark('bmwMapSeen'), 'bmwMapSeen', 22);
     }
     /** What the map does now, for a page_map.js that did not load (0.36: no switch here, «Карта в теме» is «Карта»'s alone). */
     mapButton(cv, x, y, w, h) {
@@ -651,10 +700,10 @@ class Page {
     }
 
     /**
-     * A theme's picture, letterboxed in its own aspect (black when there is none: BMW's own, or a build without
-     * previews). On a HUD of another size than the design one (an F-series 480x240): its picture for that size first
-     * (<name>@WxH), else the design one, and (0.36: in the developer mode only) a "fitted" tag on a layout with no
-     * version of its own for this size.
+     * A theme's picture, letterboxed in its own aspect (black when there is none: BMW's own without the phone's map,
+     * offCard(), or a build without previews). On a HUD of another size than the design one (an F-series 480x240): its
+     * picture for that size first (<name>@WxH), else the design one, and (0.36: in the developer mode only) a "fitted"
+     * tag on a layout with no version of its own for this size.
      * dim: drawn at that opacity (a display turned off).
      */
     picture(cv, e, name, size, x, y, w, h, dim) {
@@ -662,7 +711,8 @@ class Page {
         const hud = e.hud, sz = hud && hud.size, ds = hud && hud.design;
         const other = !!(sz && ds && (sz[0] !== ds[0] || sz[1] !== ds[1])) && name !== 'off' && name !== 'same';
         const target = hud ? hud.target : e.id === 'cluster' ? 'panel' : 'hud';
-        const p = name !== 'off' && name !== 'same' && ((other && previews.get(name + '@' + sz[0] + 'x' + sz[1], size, target)) || previews.get(name, size, target));
+        const pic = name === 'off' ? this.offCard(e).pic : name === 'same' ? null : name;
+        const p = pic && ((other && previews.get(pic + '@' + sz[0] + 'x' + sz[1], size, target)) || previews.get(pic, size, target));
         if (p) {
             const a = p.w / p.h, b = w / h;
             if (Math.abs(a - b) / b < 0.01) cv.image(p.id, x, y, w, h);
@@ -690,15 +740,17 @@ class Page {
         const isHud = e.id === 'hud', mode = v.key !== 'hudLayout' && (v.from === 'modes' || this.byModeDiffers(e) || v.key === SPORT_IND[0]) ? this.modeName(v.key) : '';
         const title = isHud ? (mode ? L('HUD LAYOUT: FOR {0} MODE', mode) : L('HUD LAYOUT')) : (mode ? L('CLUSTER THEME: FOR {0} MODE', mode) : L('CLUSTER THEME'));
         this.tx(cv, title, 240, 86, SZ.head, '#ffffff', { font: 'bold', maxW: X1 - 240, spacing: 1 });
+        // the cluster's looks have BMW's own already (0.38.0); the HUD's has it only for a mode
         let list = this.looks(e);
-        if (v.from === 'modes') list = (SAME_KEYS[v.key] ? ['same', 'off'] : ['off']).concat(list);
+        if (v.from === 'modes') list = (SAME_KEYS[v.key] ? ['same'] : []).concat(list.indexOf('off') < 0 ? ['off'] : [], list);
+        const stock = this.offCard(e);
         // from the main screen (no «Как в SPORT» there): SPORT INDIVIDUAL's «Как в SPORT» marks SPORT's theme (0.36.0)
         const cur = v.from === 'modes' ? this.get(e, v.key) : this.themeOf(e, v.key), x0 = 16 + (1568 - (5 * 316 - 16)) / 2;
         list.slice(0, 15).forEach((name, i) => {
             const x = x0 + (i % 5) * 316, y = 110 + Math.floor(i / 5) * 138, cw = 300, ch = 128, sel = name === cur;
             glass(cv, x, y, cw, ch, sel);
             this.picture(cv, e, name, 'small', x + (cw - 224) / 2, y + 8, 224, 84);
-            const label = name === 'off' ? L('Stock BMW') : name === 'same' ? this.sameLabel(v.key) : this.themeName(e, name);
+            const label = name === 'off' ? (stock.pic ? stock.name : L('Stock BMW')) : name === 'same' ? this.sameLabel(v.key) : this.themeName(e, name);
             this.tx(cv, label, x + cw / 2, y + 120, 22, sel ? '#ffffff' : C.text, { align: 'center', font: 'bold', maxW: cw - (sel ? 56 : 20) });
             if (sel) check(cv, x + cw - 22, y + 110, C.blueHi);
             cv.target(x, y, cw, ch, () => {

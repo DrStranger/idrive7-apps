@@ -42,8 +42,8 @@
  * - The card «КАМЕРЫ НЕ РАБОТАЮТ» (8 s, once a drive): no target, the cameras on and on the cluster, a drive open with
  *   60 s at 20 km/h or more, and no position from the car (none, absent, error, hung, skipped and not joined) or no base.
  * - The HUD (route): off (the cameras off, only the cluster, P, the drive demo), woc (Maps on cluster's fresh status:
- *   its map on the HUD, hud_why '' or 'shared', hud_cam there and not 'no_room', and the file written: it draws the
- *   camera from the file), own (our HUD engine draws a layout with its directions window shown; name its label, id its
+ *   its map on the HUD, hud_why '' or 'shared' ('?', not said: no), hud_cam there and not 'no_room', and the file
+ *   written: it draws the camera from the file), own (our HUD engine draws a layout with its directions window shown; name its label, id its
  *   id), none (why: 'foreign' the folder another user's or not a folder, 'write' the file not written, 'oldWoc', 'navOff',
  *   'nowhere'; 0.34, our HUD engine stepped aside for Maps on cluster's map, «Только с маршрутом»: camsCanShow() says
  *   'wocHeld', and the reason is, in this order, 'foreign' / 'write' as above, 'noRoom' (its map on the HUD, the tall
@@ -468,6 +468,8 @@ class CamsShow {
             hudState = st && st.hud && typeof st.hud.state === 'string' ? st.hud.state : '';
         } catch (e) { map = null; }
         const onHud = !!(fresh && map && map.hud === 1 && (map.hud_why === '' || map.hud_why === 'shared'));
+        // 0.38: its map meant for the HUD, and its status without hud_why: not known to be there, never drawn through it
+        const unsure = !!(fresh && map && map.hud === 1 && map.hud_why === '?');
         const hudCam = map && typeof map.hud_cam === 'string' ? map.hud_cam : null;
         // Maps on cluster draws only what the file says: it keeps the camera while its copy is fresh; a write that
         // failed once and works on the next tick moves nothing (down(): structural codes at once, else past the ttl)
@@ -492,7 +494,7 @@ class CamsShow {
         let why = 'nowhere';
         if (code === 'foreign' || code === 'notdir') why = 'foreign';
         else if (file) why = 'write';
-        else if (onHud && hudCam === null) why = 'oldWoc';
+        else if ((onHud || unsure) && hudCam === null) why = 'oldWoc';
         else if (h && h.why === 'navOff') why = 'navOff';
         return { r: 'none', why, hudCam, file };
     }

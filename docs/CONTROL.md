@@ -1,16 +1,23 @@
-# Talking to Maps on cluster (Cat Clusters 0.32 «Карта», 0.33 «Камеры», 0.34 «Карта на HUD», 0.36 the logs, the update)
+# Talking to Maps on cluster (Cat Clusters 0.32 «Карта», 0.33 «Камеры», 0.34 «Карта на HUD», 0.36 the logs, the update, 0.38 one app)
 
-Maps on cluster (waze-on-cluster) is a separate app with its own licence (GPL). Cat Clusters (MIT) works with it
-only through the sockets and files it offers: no code, comment, text or picture of it is in this repo. What follows
-is the protocol as we use it, in our own words. The code is `shared/woc_ctl.js` (the sockets, the rules, the exact
-bytes) and `shared/page_map.js` (the main screen's card «Карта» and the views «Карта», «Карта › Ещё» and, from 0.36,
-«Карта › Подробнее»); from 0.36 also `shared/store_link.js` (the Store's updater, §6c); the checks are
-`tools/map_check.js` and `tools/page_check.js`.
+Maps on cluster (waze-on-cluster), the map engine («движок карты» on the page), is a separate program with its own
+licence (GPL). Cat Clusters (MIT) works with it only through the sockets and files it offers: no code, comment, text or
+picture of it is in this repo. What follows is the protocol as we use it, in our own words. The code is
+`shared/woc_ctl.js` (the sockets, the rules, the exact bytes) and `shared/page_map.js` (the main screen's card «Карта»
+and the views «Карта», «Карта › Ещё» and, from 0.36, «Карта › Подробнее»); from 0.36 also `shared/store_link.js` (the
+Store's updater, §6c); the checks are `tools/map_check.js` and `tools/page_check.js`.
 
-Cat Clusters does not need Maps on cluster: without it the card says «не установлена» and nothing else changes
-(app.json `requires` is as before: a requirement would make every install of Cat Clusters install Maps on cluster, and
-with it the CarPlay patch). Cat Clusters 0.36 can update an installed Maps on cluster through the Store's updater, on
-the owner's press, parked, after a question (§6c); it installs nothing that is not there.
+Since 0.38 Cat Clusters requires it (app.json `requires`, 0.20.0 or newer): the Store installs it along with the app,
+and with it the CarPlay patch; both Store texts and the README say so, and «Карта › Ещё» › «Выключить карту» takes the patch
+out. The Store takes any engine with that id and that version, also one that is not our fork's, whose status may lack
+some fields: what it does not say is not known, never "well" (§1, §3a). Without it (a car where its install failed)
+the card says «движок карты не установлен» and the themes work without a map. Cat Clusters itself installs nothing:
+from 0.36 it can ask the Store's updater to update an installed Maps on cluster, on the owner's press, parked, after a
+question (§6c).
+
+The Store has two rows of it: the engine, the tool `waze-on-cluster`, among the head-unit tools («Системные утилиты»), and
+the old page to set it, the app `robertn_waze_cluster` («Карты на приборах»), among the apps. The old page is not needed
+any more; Cat Clusters only looks whether it is still installed (§6c).
 
 ## 1. What is read, and whose it is
 
@@ -21,7 +28,7 @@ the owner's press, parked, after a question (§6c); it installs nothing that is 
 | `/dev/shm/waze-on-cluster/patch.sock` | patchd (root), 0660 `root:tm_oap_app` | the patch daemon's socket: any number of clients. Its presence is how we tell that Maps on cluster is installed |
 | `/dev/shm/waze-on-cluster/activation-pending` | patchd, 0644 | `{action, reason, boot}`: patchd's note of a change that takes effect only once the head unit has started again. A `boot` other than `/proc/sys/kernel/random/boot_id` is an old marker and does not count; one without `boot` counts. Read with the boot id at most once in 5 s, only while the card or a view needs it |
 | `/dev/shm/waze-on-cluster/logs.sock` | the logs service, a socket systemd holds (0660, group `tm_oap_app`) | 0.36, §6b: a connection starts the service that saves Maps on cluster's logs. Connected only by a press of «Сохранить журналы карты» |
-| `/dev/shm/mgu-updater/updater.sock` | the Store's updater (root), 0660 `root:tm_oap_app` | 0.36, §6c: the updater's socket, open to every app for a few requests. Held only while «Карта › Ещё» or «Карта › Подробнее» is seen |
+| `/dev/shm/mgu-updater/updater.sock` | the Store's updater (root), 0660 `root:tm_oap_app` | 0.36, §6c: the updater's socket, open to every app for a few requests. Held only while «Карта › Ещё» or «Карта › Подробнее» is seen; 0.38: besides, one short look for the main screen's card and one for «О приложении» |
 
 The bench overrides the paths with `WAZE_CTL`, `WAZE_STATUS`, `WOC_PATCH`, `WOC_PENDING`, `WOC_BOOT_ID`, `WOC_LOGS` and
 `MGU_UPDATER_SOCK` (`bench/fake-waze.js --patch`; the last two: `bench/server.js`'s own stand-ins).
@@ -34,13 +41,15 @@ dropped): `cluster`, `hud`, `hud_width_pct` (in effect), `hud_max_pct`, `hud_x`,
 `hud_width_asked`, `hud_x_asked`, `hud_y_asked` (the settings), `hud_keep_shown`, `hud_turn_card`, `hud_card`,
 `hud_why`, `hud_others`, `hide_bmw_guidance`; `turn_card` and `turn_card_blocked` (0.36: where the turn card sits over
 the map on BMW's own cluster view, `off`, `bottom` or `top`, and why the car gives it no turns, `''` none; `''` without
-the field); `hud_cam` (Maps on cluster 0.18 and newer: its word on the speed camera
+the field; 0.38: `phone` when the line has `carplay_card` 1, the phone's own card there); `hud_cam` (Maps on cluster 0.18 and newer: its word on the speed camera
 under its HUD arrow, §6; null without the field), `hud_map_when` (0.19 and newer: `always`, or `route` for the HUD map only
 while a navigation guides, §5a; `''` without the field); and, only when the line has `mirror` (a render that can copy
 CarPlay's screen into the theme's window), `source` and the `mirror*` fields. With `hud_map_when` `route` and the HUD map
 on, `hud_why` has three more codes, none of them a fault: `no_route` (no route: nothing of the render's on the HUD),
 `route_wait` (the render does not know yet whether a route runs, a minute at most after it starts: nothing on the HUD
-either) and `route_soon` (a route runs: the map comes in 3 s).
+either) and `route_soon` (a route runs: the map comes in 3 s). 0.38: with the HUD map on and no `hud_why` in the line (an
+engine that does not tell) waze.js puts `?` there: not known. The card is never green for it («на HUD, без
+подтверждения», grey), the cameras are never drawn through it, and it is no proof that the map has shown.
 
 ## 2. What Cat Clusters sends
 
@@ -52,14 +61,14 @@ To the render (`ctl.sock`), the values as strings except `guide`'s `hide`, as th
 
 | Press | Lines |
 |---|---|
-| Показывать на: Приборке / HUD / Приборке и HUD / Нигде | `{"cmd":"cluster","on":"1"}` `{"cmd":"hud","on":"0"}` (and the other three pairs of 0 and 1) |
+| Показывать на приборах, or Показывать на HUD (0.38; before, one row «Показывать на») | `{"cmd":"cluster","on":"1"}` `{"cmd":"hud","on":"0"}` (and the other three pairs of 0 and 1): always both, the other display's value as it is (§3a) |
 | HUD size | `{"cmd":"hud","hud_width_pct":"60"}` (0: the standard box) |
 | HUD place | `{"cmd":"hud","hud_x":"10","hud_y":"-20"}` |
 | Over BMW's windows | `{"cmd":"hud","hud_keep_shown":"1"}` |
 | The turn arrow on the HUD | `{"cmd":"turn_card","hud":"1"}` |
 | Hide BMW's turn arrow | `{"cmd":"guide","hide":1}` |
 | Карта на HUD: Всегда / Только с маршрутом (0.34; Maps on cluster 0.19) | `{"cmd":"hud_map","when":"always"}` / `{"cmd":"hud_map","when":"route"}` |
-| Карточка поворота: Вверху карты / Внизу карты / Нет (0.36; on BMW's own cluster view) | `{"cmd":"turn_card","mode":"top"}` / `"bottom"` / `"off"` |
+| Карточка поворота: Вверху карты / Внизу карты / Нет (0.36; on BMW's own cluster view) | `{"cmd":"turn_card","mode":"top"}` / `"bottom"` / `"off"` (never `"phone"`: that one is only read) |
 | The theme's window: the phone's map / a copy of CarPlay | `{"cmd":"mirror","mode":"off"}` / `{"cmd":"mirror","mode":"carplay"}` |
 | Crop | `{"cmd":"mirror","crop":"map"}` / `"map_cards"` / `"full"` |
 | Larger, smaller, no zoom | `{"cmd":"mirror","zoom":"+1"}` / `"-1"` / `"0"` |
@@ -70,7 +79,7 @@ To patchd (`patch.sock`), numbers as numbers (patchd refuses `"1"` for 1), never
 
 | Press | Line |
 |---|---|
-| the pair of «Показывать на» | `{"cmd":"cluster","on":1}` `{"cmd":"hud","on":0}` |
+| the pair of «Показывать на приборах» or «Показывать на HUD» | `{"cmd":"cluster","on":1}` `{"cmd":"hud","on":0}` |
 | the pair of the size | `{"cmd":"hud-size","hud_width_pct":60}` |
 | the pair of the place | `{"cmd":"hud-pos","hud_x":10,"hud_y":-20}` |
 | the pair of «Поверх окон BMW» | `{"cmd":"hud-keep-shown","on":1}` |
@@ -83,13 +92,13 @@ To patchd (`patch.sock`), numbers as numbers (patchd refuses `"1"` for 1), never
 To the logs service (`logs.sock`, 0.36, §6b): `{"cmd":"save"}` on «Сохранить журналы карты», and nothing else.
 
 To the Store's updater (`updater.sock`, 0.36, §6c): `{"op":"hello","id":"cat_clusters","version":"<the app's>","language":"en"}`
-at each connection, and on «Да» of «Обновить «Карты на приборах»» `{"op":"install","id":"waze-on-cluster","rid":<n>}`;
-nothing else.
+at each connection, and on «Да» of «Обновить движок карты» `{"op":"install","id":"waze-on-cluster","rid":<n>}`;
+nothing else. 0.38: a line with the old page's id in it is refused by `store_link.js` itself before it is written.
 
 **Never sent**: `aa-*` (Android Auto), `capture-*`, `profile`, `profile-own`, patchd's `logs`, the snapshot and the copy
 test, nothing that runs `systemctl`, and to the updater no request of any other kind (no reading of the sources, no
 install of a tool that is not there, no removal, no head-unit restart, nothing that needs the Store's secret). Android
-Auto and drivers' own map settings stay in Maps on cluster's own page.
+Auto and drivers' own map settings are in Maps on cluster's own page, the old app.
 
 What we listen to on `patch.sock`: `status`, the `*-reply` of what we sent, `refused`, `carplay-restart-reply` and
 `reboot-reply`. Everything else (its log lines, capture, profile and Android Auto events) is skipped.
@@ -126,6 +135,23 @@ comes into view and patchd's last status is older than 5 minutes, we connect, wa
 most) and close: at most once in 5 minutes, never while the screen is hidden. A line over 64 KiB without a newline
 drops either connection.
 
+### 3a. The two rows (Cat Clusters 0.38)
+
+The render's command takes the cluster and the HUD together, so a row that changes one display sends the other's value
+too, as the status has it (or as pressed a moment ago).
+
+- **«Показывать на приборах»** is two settings in one list: «Везде: в темах и с приборами BMW» (the engine's cluster on, our own
+  `c_mapInTheme` on), «Только с приборами BMW» (the cluster on, ours off), «Нет» (the cluster off, ours as it was). Our own
+  setting changes only once the engine's line went, or when no line is needed (the cluster is on already): from «Везде»
+  to «Только с приборами BMW» and back not a byte goes out.
+- **«Показывать на HUD»** is the engine's HUD switch alone, with the cluster as it is.
+- **Nothing is sent while a display is not known.** When the status does not say `cluster` or does not say `hud`, neither
+  row sends (`page_map.js` `sendShow`, and `woc_ctl.js` `show()` itself refuses): a guess would switch the other
+  display. The row shows «–», the reason is under it.
+- With nothing to be sent (the render busy, own settings of a driver) and the engine's map on for the cluster, the
+  first row still opens its two choices of our own setting; «Нет» is not in the list.
+- After the engine refused, the row goes back to what the status says, with its reason (the pair rule above).
+
 ## 4. What is allowed when
 
 `ps` is patchd's last status, `W` the render's fresh status, `M` the marker of this boot, and "idle" is `ps` with
@@ -161,12 +187,12 @@ drops either connection.
   (moving)`, while a «Карта» view is seen: how it behaved on the move is read from the log after the drive.
 - **Карточка поворота** (0.36) is the render's alone, as the HUD's turn arrow: the row is there only while the render's
   status has `turn_card` and the map is on the cluster outside a theme (`hosted` 0); a press sends its line only when the
-  status says another value. A render without `turn_card` (before 0.20) gets the row dim, «после обновления», no press. With `turn_card_blocked` set the row says the card stays empty (the car's cluster shows no
+  status says another value (0.38: also from `phone`, the phone's own card, which is shown and never asked for). A render without `turn_card` (before 0.20) gets the row dim, «после обновления», no press. With `turn_card_blocked` set the row says the card stays empty (the car's cluster shows no
   navigation view).
 - **Сохранить журналы карты** (0.36, §6b): parked, not while a save runs, one press a line and the next at least 10 s
   later; not offered while Maps on cluster is not installed. The service closing its socket mid-save ends «saving» on our
   side («нет ответа»).
-- **Обновить «Карты на приборах»** (0.36, §6c): parked, after a question, only for an installed Maps on cluster the
+- **Обновить движок карты** (0.36, §6c): parked, after a question, only for an installed Maps on cluster the
   Store has newer, and only while the updater installs nothing else.
 
 **Parked** (stricter than the demos' rule): no demo; the car's own speed (Vehicle2 `statusCarSpeed2`, read every
@@ -198,7 +224,7 @@ or a call is on. Its fork's `patch/PATCH.md` ("Activation") has the command's ow
   left}`; `possible` false means this head unit cannot restart CarPlay alone (no restart entry loaded this boot, or
   systemd without patchd's drop-in), null not known yet. During a restart the status says `busy: "carplay-restart"`,
   and `state` keeps describing the patch itself. Maps on cluster 0.16.10 has no such field: the page then says
-  «Обновите «Карты на приборах» или переподключите телефон» instead of the button.
+  «Обновите движок карты или переподключите телефон» instead of the button.
 - What the page does: the question (CarPlay's screen goes dark for 15-20 s, a call through CarPlay may leave the car
   or drop, parked only); the line; no first answer in 5 s: «нет ответа», not asked again, the button off until patchd
   says something (a minute at most; a first answer that comes later is still taken: patchd's checks and its lock can
@@ -358,15 +384,26 @@ Clusters uses one of them, an install request for the tool `waze-on-cluster`, an
 `shared/store_link.js`; «Карта › Ещё» draws it (`page_map.js`).
 
 - **The connection**: held while «Карта › Ещё» or «Карта › Подробнее» is seen, closed on leaving; lost while seen, tried
-  again 5 s later. At each connection a `hello` (§2) says who we are; its `language` `en` keeps the other languages'
+  again 5 s later. 0.38, `status(cb, id)`: one look (connect, `hello`, the state, close; 3 s at most) when «О приложении»
+  opens, for the engine's version, and one each time the main screen comes up when the card about the old page could show. At each connection a `hello` (§2) says who we are; its `language` `en` keeps the other languages'
   texts out of the updater's lines.
 - **What the updater says**: its whole state as one JSON line (`"type":"state"`), at the connection and at each change.
   From it we keep `busy` (what it installs now: `id`, `phase` download / build / verify / install / check, `progress`,
   `total`), `rebooting`, and of `components` the row whose `id` is `waze-on-cluster`: `installed` (null: not installed),
   `version` (the source's), `status` (`update` when the source has a newer version), `blocked`, `queued`, `pendingReboot`,
   `problem`, `error`. Lines up to 1 MiB are read; a longer one drops the connection.
-- **The request**: `{"op":"install","id":"waze-on-cluster","rid":<n>}` after «Да» of the question «Обновить «Карты на
-  приборах»?» (the map on the cluster and the HUD drops for a moment while the render restarts; «Вернуть карту на HUD» if
+- **The old page, only looked at** (0.38): of the same state, the row whose `id` is `robertn_waze_cluster`: `installed`, `queued`,
+  whether `busy` names it, and `requiredAlone`, the tools the Store would offer to remove together with it. It is
+  believed only from a state heard on this connection that has the engine installed in it. The main screen's card
+  «Старое приложение карты больше не нужно» comes only when all four are known: the map has shown in this version of
+  Cat Clusters (`panel/checks.json` `mapShown`), the engine's status is there, the old page is listed as installed and
+  not at work, with the engine not among its `requiredAlone`, and patchd says `own_settings` false (true: the card asks to
+  switch those off first and says nothing of removing). Anything not known: no card. The reason for the care: while the
+  old page is the only one that needs the engine, the Store offers to remove both, and the engine's removal takes its settings
+  and the CarPlay patch with it. The owner removes it in the Store himself; no request for it exists here. Once it is
+  gone from the list, `checks.json` `oldApp` is `gone` and it is never asked for again.
+- **The request**: `{"op":"install","id":"waze-on-cluster","rid":<n>}` after «Да» of the question «Обновить движок
+  карты?» (the map on the cluster and the HUD drops for a moment while the render restarts; «Вернуть карту на HUD» if
   the phone's map does not come back, «Вернуть карту» when the HUD shows no map; parked only). Only when: the row says installed and `status` `update`, not
   `blocked`, the updater installs nothing (`busy` null, the row not `queued`), not `rebooting`, no request of ours
   waiting, queued or running, and parked (§4), checked at the press and again at «Да». One press, one line; nothing by

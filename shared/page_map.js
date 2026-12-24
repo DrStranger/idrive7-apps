@@ -7,11 +7,18 @@
  *
  *   card(p, cv, x, y, w, h)    the main screen's card «Карта»: its line of state (cardLine) and a tap that opens «Карта»
  *   cardLine(p)                { text, tone: 'grey' | 'amber' | 'green' | 'ok' | 'warn' } the first that applies of the
- *                              contract's C.6.1: not installed, not running, not supported, an iDrive restart to finish,
- *                              the map to turn on or update, built in, off, the phone's map lost, frozen, showing (in the
- *                              theme, a copy, BMW's own; and on the HUD, or why not), no map from the phone, waze.js's own
+ *                              contract's C.6.1 (0.38: as the one app has it): the engine not installed, not running, not
+ *                              supported, an iDrive restart to finish, the map to turn on or update, built in, off, the
+ *                              phone's map lost, frozen, showing where it is seen (BMW's own cluster while no theme of ours
+ *                              is up, else in the theme, a copy; and on the HUD, or why not), on the HUD not confirmed
+ *                              (hud_why '?', never green), under a theme meant for BMW's cluster only, the theme's window
+ *                              waiting or none (both with how the HUD's does), on the HUD alone, no map from the phone,
+ *                              the HUD's fault with the cluster off, waze.js's own
+ *   clusterMap(p)              0.38, for page.js: the phone's map is on for the cluster: true | false | null (not known)
  *   VIEWS.map                  «Карта»: left, the state, «Вернуть карту на HUD» (the phone's map lost), «Включить карту» /
- *                              «Обновить карту», «Перезапустить iDrive», «Показывать на», «Карта в теме», «Карта ночью»
+ *                              «Обновить карту», «Перезапустить iDrive», «Показывать на приборах» (0.38: in the themes and on
+ *                              BMW's cluster, on BMW's alone, none: Maps on cluster's switch and our mapInTheme in one
+ *                              row), «Показывать на HUD», «Карта ночью»
  *                              (0.36: moved here from «Вид приборов», while the map is in the theme), «В окне темы»
  *                              (a render that copies CarPlay's screen), «Прятать стрелку BMW», «Карточка поворота» (0.36:
  *                              the turn card on BMW's own cluster view, while no theme holds the map): the actions
@@ -63,8 +70,9 @@ const TONE = { grey: C.dim, amber: C.amber, green: C.live };
 const dimIfOff = (on) => (on ? {} : { color: C.dim });
 const STREAM_LOST = /^Stream lost/;
 const PARK = ['noSpeed', 'hold', 'notP', 'moving', 'demo'];   // woc_ctl.js parked()'s reasons: the button shown off, with them
+const CALM = ['no_route', 'route_wait', 'route_soon'];       // hud_why of a HUD map only with a route: grey, not a fault
 const LH = { 24: 30, 22: 28, 20: 24 };                      // a line's height by the text's size
-const TURN_CARDS = WocCtl.TURN_CARDS || ['off', 'bottom', 'top'];
+const TURN_CARDS = WocCtl.TURN_SAID || ['off', 'bottom', 'top', 'phone'];      // what the render may say of its card
 /** The developer mode is on (page_dev.js; false when it did not load or throws). */
 function devOn(p) { try { return !!(DEV && typeof DEV.devOn === 'function' && DEV.devOn(p)); } catch (e) { return false; } }
 
@@ -85,6 +93,18 @@ function themeNow(p) {
     const e = p.E.cluster, h = e && e.hud;
     return h && h.activeName && h.activeName !== 'off' ? p.themeName(e, h.activeName) : '';
 }
+/** 0.38: the phone's map is on for the cluster, for page.js's «BMW с картой»: true | false | null (no status, not said). */
+function clusterMap(p) {
+    const W = Wof(p);
+    if (!W) return null;
+    if (W.state === 'unsupported') return false;
+    const c = shown(p, 'cluster');
+    return c === 1 ? true : c === 0 ? false : null;
+}
+/** 0.38: the HUD map is on, its status without hud_why, and not saying either that there is nothing there. */
+function hudUnsure(W) {
+    return !!(W && W.map && W.map.hud === 1 && W.map.hud_why === '?') && ['idle', 'off', 'disabled'].indexOf(W.hud ? W.hud.state : '') < 0;
+}
 /** Which map the phone's stream lost: 'hud' | 'cluster' | null (C.5). */
 function lost(W) {
     if (!W || !W.map) return null;
@@ -104,7 +124,7 @@ function cardLine(p) {
     const w = wocOf(p), W = Wof(p), ps = w ? w.ps : null;
     const M = w ? safe(() => w.marker(), null) : null, inst = w ? safe(() => w.installed(), null) : null;
     const m = W && W.map ? W.map : {};
-    if (!W && inst === false) return { text: L('not installed: Maps on cluster is in the Store'), tone: 'grey' };
+    if (!W && inst === false) return { text: L('the map engine is not installed: update the app in the Store'), tone: 'amber' };
     if (!W) return { text: L('not running'), tone: 'amber' };
     if (W.state === 'unsupported') return { text: L('not supported on this car'), tone: 'grey' };
     if (M || (ps && ps.pending)) return { text: L('restart iDrive to complete the change'), tone: 'amber' };
@@ -121,23 +141,43 @@ function cardLine(p) {
         return { text: l === 'hud' ? L('the phone\'s map is lost: press Restore the HUD map or reconnect the phone') : L('the phone\'s map is lost: press Restore the map or reconnect the phone'), tone: 'amber' };
     }
     if (W.state === 'frozen') return { text: L('the picture froze: reconnect the phone'), tone: 'amber' };
-    const clusterUp = m.cluster === 1 && W.state === 'showing', hudUp = m.hud === 1 && (m.hud_why === '' || m.hud_why === 'shared');
-    if (clusterUp || hudUp) {
-        const th = themeNow(p) || '';
-        let t;
-        if (!clusterUp) t = L('on the HUD');
-        else {
-            t = !W.hosted ? L('on BMW\'s cluster') : m.mirror && m.mirror.source === 'mirror' ? L('a copy of CarPlay in the {0} theme', th) : L('in the {0} theme', th);
-            if (m.hud === 1) t = hudUp ? L('{0} and on the HUD', t) : L('{0} · on the HUD: {1}', t, PT.hudWhy(m.hud_why, m.hud_others));
-        }
+    // 0.38: green only where the map is seen: in the theme that has it, or on BMW's cluster while no theme of ours covers it
+    const th = themeNow(p) || '', hudUp = m.hud === 1 && (m.hud_why === '' || m.hud_why === 'shared');
+    const clusterUp = m.cluster === 1 && W.state === 'showing' && (W.hosted ? !!th : !th);
+    if (clusterUp) {
+        let t = !W.hosted ? L('on BMW\'s cluster') : m.mirror && m.mirror.source === 'mirror' ? L('a copy of CarPlay in the {0} theme', th) : L('in the {0} theme', th);
+        // '?': the engine does not say how the HUD's does, so nothing of it in a green line («Карта» has it, in grey)
+        if (m.hud === 1 && m.hud_why !== '?') t = hudUp ? L('{0} and on the HUD', t) : L('{0} · on the HUD: {1}', t, PT.hudWhy(m.hud_why, m.hud_others));
         return { text: t, tone: 'green' };
     }
-    // 0.34: Maps on cluster 0.19's HUD map only with a route: none running, not known yet, or the map comes (no fault)
-    if (m.hud === 1 && ['no_route', 'route_wait', 'route_soon'].indexOf(m.hud_why) >= 0) return { text: L('on the HUD: {0}', PT.hudWhy(m.hud_why)), tone: 'green' };
-    if (m.hud_why === 'no_phone_stream' || W.state === 'idle' || W.state === 'starting') return { text: L('no map from the phone: start the navigation in CarPlay'), tone: 'grey' };
+    if (hudUnsure(W)) return { text: L('on the HUD, not confirmed'), tone: 'grey' };
     const mi = safe(() => p.mapInfo(), { ok: true, text: '' });
-    return { text: mi.text, tone: mi.ok === false ? 'amber' : 'grey' };
+    // the HUD alone: the engine's own state is "off" (the cluster's), so without hud_why its hud_state tells of the phone
+    const hudOnly = m.cluster === 0 && m.hud === 1, blind = m.hud_why === '?', calm = CALM.indexOf(m.hud_why) >= 0;
+    const noPhone = m.hud_why === 'no_phone_stream' || W.state === 'idle' || W.state === 'starting' || (hudOnly && blind && !!W.hud && W.hud.state === 'idle');
+    const sick = W.state === 'error' || W.state === 'off';
+    // 0.38: a theme of ours is up and the map is not in it: meant for BMW's cluster only, or the theme's window waits (a
+    // theme without one said also with no phone; else the phone's own row below)
+    if (m.cluster === 1 && th && !W.hosted && !sick) {
+        const own = safe(() => p.get(p.E.cluster, 'mapInTheme'), undefined);
+        const ln = own === false ? { text: L('off in the themes: it shows with BMW\'s cluster'), tone: 'grey' } : own === true && (!noPhone || mi.code === 'noWindow') ? infoLine(mi) : null;
+        // how the HUD's does belongs to the line, a fault of it in amber; not '?', as in a green line, nor a route waited
+        // for (no fault, and no room for its words here: «Карта» has them)
+        if (ln && m.hud === 1 && !blind && !calm) return { text: L('{0} · on the HUD: {1}', ln.text, hudUp ? PT.hudWhy('') : PT.hudWhy(m.hud_why, m.hud_others)), tone: hudUp || noPhone ? ln.tone : 'amber' };
+        if (ln) return ln;
+    }
+    if (hudUp) return { text: L('on the HUD'), tone: 'green' };
+    // 0.34: Maps on cluster 0.19's HUD map only with a route: none running, not known yet, or the map comes (no fault)
+    if (m.hud === 1 && calm) return { text: L('on the HUD: {0}', PT.hudWhy(m.hud_why)), tone: 'green' };
+    if (noPhone) return { text: L('no map from the phone: start the navigation in CarPlay'), tone: 'grey' };
+    // on the HUD alone and not there: why, and never the words of the theme's window or of an engine switched off
+    if (hudOnly) return { text: L('on the HUD: {0}', PT.hudWhy(blind ? 'no_picture' : m.hud_why, m.hud_others)), tone: blind ? 'grey' : 'amber' };
+    // waze.js's words are about the theme's window: with the map not meant for it an engine's error is not in them
+    if (W.state === 'error' && mi.ok !== false) return { text: PT.wazeText('error'), tone: 'amber' };
+    return infoLine(mi);
 }
+/** page.js mapInfo() as a line: a fault amber, a theme without a window (no fault) and waiting grey. */
+function infoLine(mi) { return { text: mi.text, tone: mi.ok === false && mi.code !== 'noWindow' ? 'amber' : 'grey' }; }
 
 /** The main screen's card «Карта» (where «Карта в теме» was): the title, the line, a tap opens the view. */
 function card(p, cv, x, y, w, h) {
@@ -301,19 +341,60 @@ function pressApply(p, v) {
 }
 
 /* ---------------- «Карта» ---------------- */
-const SHOW = () => [['cluster', L('the cluster')], ['hud', L('HUD')], ['both', L('the cluster and HUD')], ['none', L('nowhere')]];
-function showNow(p) {
+/*
+ * 0.38: where the map shows, in two rows. «Показывать на приборах» is Maps on cluster's switch for the cluster and our own
+ * mapInTheme together; «Показывать на HUD» its switch for the HUD. It takes both displays in one command, so each row sends
+ * the other display's value as the status has it (or as pressed a moment ago), and nothing while that is not known.
+ */
+/** «Показывать на приборах» now: 'all' (the themes and BMW's cluster) | 'bmw' | 'none', null: not known. */
+function clusterNow(p) {
+    const c = shown(p, 'cluster');
+    return c === 1 ? (p.get(p.E.cluster, 'mapInTheme') === true ? 'all' : 'bmw') : c === 0 ? 'none' : null;
+}
+const CLUSTER_VALUE = () => ({ all: L('Everywhere'), bmw: L('Only with BMW\'s cluster'), none: L('No map') });
+/** Its list; canShow false (nothing can go to Maps on cluster now): the two that change our own setting alone. */
+const CLUSTER_LIST = (canShow) => [['all', L('Everywhere: in the themes and with BMW\'s cluster')], ['bmw', L('Only with BMW\'s cluster')]].concat(canShow ? [['none', L('No map')]] : []);
+/** Why neither row can send now, in words: the link's (as the hint has them), or a display the status does not tell; '' when they can. */
+function showNote(p) { return writeNote(p) || (shown(p, 'cluster') === null || shown(p, 'hud') === null ? L('state not known') : ''); }
+/** Both displays (1 | 0 each) in one command; false: nothing sent. */
+function sendShow(p, c, h) {
+    if (c === null || h === null) return false;
+    return safe(() => wocOf(p).show(c === 1 ? (h === 1 ? 'both' : 'cluster') : h === 1 ? 'hud' : 'none'), false) === true;
+}
+/** v.showWhy: a press that did not go, said under its row ('cluster' | 'hud') until the next press or the view is left. */
+function notSent(p, v, row) { v.showWhy = { row, text: showNote(p) || L('no link to Maps on cluster') }; }
+/** «Показывать на приборах» picked: Maps on cluster first (the HUD as it is), our own setting only once that went, or needs no line. */
+function setCluster(p, v, x) {
     const c = shown(p, 'cluster'), h = shown(p, 'hud');
-    if (c === null && h === null) return null;
-    return c === 1 && h === 1 ? 'both' : c === 1 ? 'cluster' : h === 1 ? 'hud' : 'none';
+    v.showWhy = null;
+    if (c === null) notSent(p, v, 'cluster');
+    else if (x === 'none') { if (c === 1 && !sendShow(p, 0, h)) notSent(p, v, 'cluster'); }
+    else if (c === 1 || sendShow(p, 1, h)) p.set(p.E.cluster, 'mapInTheme', x === 'all');
+    else notSent(p, v, 'cluster');
+    p.kick();
+}
+/** «Показывать на HUD» pressed: the HUD's other value, the cluster as it is. */
+function flipHud(p, v) {
+    const c = shown(p, 'cluster'), h = shown(p, 'hud');
+    v.showWhy = null;
+    if (!sendShow(p, c, h === null ? null : 1 - h)) notSent(p, v, 'hud');
+    p.kick();
+}
+/** The themes that have a window for the map, by their names (kept: a layout file is read once). */
+function windowThemes(p) {
+    const e = p.E.cluster, h = e && e.hud;
+    if (!h || !h.layouts) return '';
+    if (!p._mapThemes) p._mapThemes = p.looks(e).filter((n) => n !== 'off' && safe(() => h.layouts.load(n).widgets.some((w) => w.holeWhen === 'mapUp'), false));
+    return p._mapThemes.map((n) => p.themeName(e, n)).join(', ');
 }
 const CROP = () => [['map', L('Only the map (auto)')], ['map_cards', L('With Google\'s cards')], ['full', L('The whole screen')]];
 
 /**
  * The left column: the state (and the last answer), the restore button, «Включить карту» / «Обновить карту»,
- * «Перезапустить iDrive», then where, in the theme, at night, the window, BMW's arrow, the turn card on BMW's view.
- * Never below the page (bottom, 561 at most): when it would be, the optional rows give way (the turn card, BMW's arrow,
- * the window, the map at night), then our words (one line). 0.36: no reason as it came here (they are in «Подробнее»).
+ * «Перезапустить iDrive», then on the cluster, on the HUD, at night, the window, BMW's arrow, the turn card on BMW's view.
+ * Never below the page (bottom, 561 at most): when it would be, the optional rows give way (0.38: under a theme with no
+ * window «В окне темы» and the names of the themes with one first; then the turn card, BMW's arrow, the window, the map
+ * at night), then our words (one line). 0.36: no reason as it came here (they are in «Подробнее»).
  */
 function leftColumn(p, cv, v, bottom) {
     const w = wocOf(p), W = Wof(p), ps = w ? w.ps : null, rs = w && w.rs;
@@ -333,14 +414,21 @@ function leftColumn(p, cv, v, bottom) {
     const r = can(p, 'reboot');
     const rebootOn = r.ok || (r.why !== 'noPending' && r.why !== 'noLink' && ps && (ps.pending || ps.carplay === 'deferred' || safe(() => w.marker(), null)));
     // the settings
-    const e = p.E.cluster, pair = can(p, 'pair').ok, rend = can(p, 'render').ok;
+    const e = p.E.cluster, rend = can(p, 'render').ok;
     const mir = W && W.map && W.map.mirror;
     const inTheme = !!(e && e.hud && p.get(e, 'mapInTheme') === true);
     // 0.36: the turn card on BMW's own cluster view: a render that says turn_card, its map on the cluster, not in a theme
     const tc = W && W.map && TURN_CARDS.indexOf(W.map.turn_card) >= 0 && !W.hosted && W.map.cluster !== 0 ? shown(p, 'turn_card') : null;
     // a render without turn_card (Maps on cluster before 0.20) where the card would be: the row dim, «после обновления»
     const tcOld = !!(W && W.map && !W.map.turn_card && !W.hosted && W.map.cluster !== 0);
-    const lim = { words: 2, window: !!(mir && shown(p, 'cluster') === 1), guide: !!(W && W.map), night: inTheme && !!p.item(e, 'mapNight'), card: TURN_CARDS.indexOf(tc) >= 0 || tcOld };
+    // 0.38: the two rows: what they show, whether a press can send, and what is said under them
+    const cn = clusterNow(p), hn = shown(p, 'hud'), note = showNote(p), canShow = !note, sw = v.showWhy;
+    // a «–» with the engine running: its status does not say that display (once, where both rows would say it)
+    const notSaid = W ? L('state not known') : '';
+    const clusterSays = cn === null ? notSaid : cn === 'none' && note ? note : sw && sw.row === 'cluster' ? sw.text : '';
+    const hudSays = hn === null && clusterSays !== notSaid ? notSaid : sw && sw.row === 'hud' ? sw.text : '';
+    const noWindow = cn === 'all' && safe(() => p.mapInfo().code, '') === 'noWindow', withWindow = noWindow ? safe(() => windowThemes(p), '') : '';
+    const lim = { words: 2, names: !!withWindow, window: !!(mir && shown(p, 'cluster') === 1), guide: !!(W && W.map), night: inTheme && !!p.item(e, 'mapNight'), card: TURN_CARDS.indexOf(tc) >= 0 || tcOld };
 
     /** The column once: dry, only its height (what would be drawn); else drawn. Returns the y after it. */
     const run = (dry) => {
@@ -381,15 +469,24 @@ function leftColumn(p, cv, v, bottom) {
             }
             y += RH + GAP;
         }
-        // 5. where the map shows (a pair)
-        const now = showNow(p), lbl = (SHOW().find((o) => o[0] === now) || [null, ''])[1];
-        if (!dry) p.pickRow(cv, X, y, CW, L('Show on'), lbl, pair ? () => p.pick({ title: L('Show on'), options: SHOW(), value: now, set: (x) => { safe(() => w.show(x)); p.kick(); } }) : null, 'set:show', RH, dimIfOff(pair));
-        y += RH + GAP;
-        // 6. the map in the theme (our own setting), and 0.36: how dark at night (100 / 80 / 60 %), only while it is on
-        if (e && e.hud) {
-            if (!dry) p.toggleRow(cv, X, y, CW, L('Map in the theme'), inTheme, () => p.set(e, 'mapInTheme', !inTheme), 'set:mapInTheme', RH);
-            y += RH + GAP;
+        // 5. 0.38: the map on the cluster (Maps on cluster's switch and our own setting). On, with nothing to be sent now:
+        // the list has the two choices of our own; off, or not known: no press
+        const says = (yy, s) => words(yy + 16, s, C.dim, 20) - 4, clusterOn = cn === 'all' || cn === 'bmw' || (cn === 'none' && canShow);
+        if (!dry) {
+            p.pickRow(cv, X, y, CW, L('Map on the cluster'), cn === null ? '–' : CLUSTER_VALUE()[cn], clusterOn ? () => p.pick({ title: L('Map on the cluster'), options: CLUSTER_LIST(canShow), value: cn,
+                set: (x) => setCluster(p, v, x) }) : null, 'set:mapCluster', RH, dimIfOff(clusterOn));
         }
+        y += RH + GAP;
+        if (clusterSays) y = says(y, clusterSays);
+        if (lim.names) y = says(y, L('The map window is in themes: {0}.', withWindow));
+        // 6. 0.38: on the HUD; not known: no switch (it would look off)
+        if (!dry) {
+            if (hn === null) p.pickRow(cv, X, y, CW, L('Show on the HUD'), '–', null, 'set:mapHud', RH, dimIfOff(false));
+            else toggle(p, cv, X, y, CW, L('Show on the HUD'), hn === 1, canShow ? () => flipHud(p, v) : null, 'set:mapHud');
+        }
+        y += RH + GAP;
+        if (hudSays) y = says(y, hudSays);
+        // 0.36: how dark at night (100 / 80 / 60 %), only while the map is in the theme
         if (lim.night) {
             if (!dry) {
                 const mn = p.get(e, 'mapNight'), MN = [[100, '100 %'], [80, '80 %'], [60, '60 %']], nl = (MN.find((o) => o[0] === mn) || MN[0])[1];
@@ -420,7 +517,8 @@ function leftColumn(p, cv, v, bottom) {
             if (!dry) p.pickRow(cv, X, y, CW, L('Turn card'), L('after the update'), null, 'set:turnCard', RH, dimIfOff(false));
             y += RH + GAP;
         } else if (lim.card) {
-            const opts = TC(), lb = (opts.find((o) => o[0] === tc) || [null, ''])[1];
+            // the phone's own card (0.38): in the list only while it is the one in use
+            const opts = tc === 'phone' ? TC().concat([['phone', L('From the phone')]]) : TC(), lb = (opts.find((o) => o[0] === tc) || [null, ''])[1];
             if (!dry) {
                 p.pickRow(cv, X, y, CW, L('Turn card'), lb, rend ? () => p.pick({ title: L('Turn card on BMW\'s view'), options: opts, value: tc,
                     set: (x) => { if (x !== tc) safe(() => w.turnCardMode(x)); p.kick(); } }) : null, 'set:turnCard', RH, dimIfOff(rend));
@@ -432,7 +530,8 @@ function leftColumn(p, cv, v, bottom) {
         return y;
     };
     // the last row's bottom on the page: else the optional rows give way, then our words
-    const cuts = [() => { lim.card = false; }, () => { lim.guide = false; }, () => { lim.window = false; }, () => { lim.night = false; }, () => { lim.words = 1; }];
+    const cuts = (noWindow ? [() => { lim.window = false; }, () => { lim.names = false; }] : [])
+        .concat([() => { lim.card = false; }, () => { lim.guide = false; }, () => { lim.window = false; }, () => { lim.night = false; }, () => { lim.words = 1; }]);
     for (let i = 0; i < cuts.length && run(true) - GAP > B; i++) cuts[i]();
     return run(false);
 }
@@ -482,8 +581,11 @@ function routeHint(p, cv, y) {
 function hudBlock(p, cv, w, W, y, beside) {
     const m = W.map, pair = can(p, 'pair').ok, rend = can(p, 'render').ok;
     // 0.34: no route, not known yet, the map coming (Maps on cluster 0.19, «Только с маршрутом»): grey, not a fault
-    const calm = ['no_route', 'route_wait', 'route_soon'].indexOf(m.hud_why) >= 0;
-    const stTone = m.hud_why === '' || m.hud_why === 'shared' ? C.live : calm ? C.dim : C.amber, stText = L('HUD: {0}', PT.hudWhy(m.hud_why, m.hud_others));
+    const calm = CALM.indexOf(m.hud_why) >= 0;
+    // 0.38: '?', the status does not say how it does: grey, not confirmed (or nothing there yet, when it says that much);
+    // the same while the status still has the HUD map off (switched on a moment ago): never "shown" before it says so
+    const blind = m.hud_why === '?' || m.hud !== 1, stTone = calm || blind ? C.dim : m.hud_why === '' || m.hud_why === 'shared' ? C.live : C.amber;
+    const stText = blind && hudUnsure(W) ? L('on the HUD, not confirmed') : L('HUD: {0}', PT.hudWhy(blind ? 'no_picture' : m.hud_why, m.hud_others));
     if (beside) { const bw = XR + CW - beside - 10; drawLines(p, cv, beside + 10, 56 + 22, fitLines(p, cv, stText, 20, bw, 2), 20, stTone, bw); }
     else y = say(p, cv, XR, y + 24, stText, CW, stTone) + 2;
     // 0.34 «Карта на HUD» (C.5): only for a render whose status has hud_map_when (0.19); the render keeps it, a press sends it
@@ -520,8 +622,9 @@ function hudBlock(p, cv, w, W, y, beside) {
     [['left', -10, 0], ['right', 10, 0], ['up', 0, -10], ['down', 0, 10]].forEach((d) => { arrowBtn(p, cv, ax, y, d[0], move(d[1], d[2]), 'pos:' + d[0]); ax += 62; });
     p.button(cv, ax + 4, y + 2, XR + CW - 8 - ax - 4, RH - 4, L('Centred'), () => { safe(() => w.hudPos(0, 0)); p.kick(); }, 'pos:centre', { disabled: !pair || (hx === 0 && hy === 0), size: 22 });
     y += RH + GAP;
+    // (0.38: a render that does not tell of its arrow on the HUD has none: no press)
     const card = shown(p, 'hud_turn_card') === 1;
-    y = toggle(p, cv, XR, y, CW, L('Manoeuvre arrow on the HUD'), card, rend ? () => { safe(() => w.turnCard(!card)); p.kick(); } : null, 'set:hudCard');
+    y = toggle(p, cv, XR, y, CW, L('Manoeuvre arrow on the HUD'), card, rend && shown(p, 'hud_turn_card') !== null ? () => { safe(() => w.turnCard(!card)); p.kick(); } : null, 'set:hudCard');
     const keep = shown(p, 'hud_keep_shown') === 1;
     toggle(p, cv, XR, y, CW, L('Over BMW\'s windows'), keep, pair ? () => { safe(() => w.keepShown(!keep)); p.kick(); } : null, 'set:hudKeep');
 }
@@ -589,7 +692,7 @@ const map = {
         p.pickRow(cv, 16, by, 252, L('More'), '', () => p.open({ v: 'mapMore' }), 'open:mapMore', RH);
     },
     open(p) { sync(p); },
-    leave(p, v) { v.why = null; sync(p); },
+    leave(p, v) { v.why = null; v.showWhy = null; sync(p); },
     shown(p) { sync(p); },
     resume(p) { sync(p); },
 };
@@ -766,7 +869,10 @@ const more = {
         if (ans) ry = say(p, cv, XR, ry + 22, ans[0], CW, C.amber) + 4;
         ry = storeBlock(p, cv, v, XR, ry);
         const B = Math.min(typeof bottom === 'number' && bottom > 0 ? bottom : 561, 561);
-        if (!notInstalled(p)) p.note(cv, XR, Math.min(Math.max(ry + 30, 300), B - 30), L('Android Auto and drivers\' own settings are in Maps on cluster.'), CW, { lines: 2 });
+        // 0.38: they were the old map app's: nothing said once it is gone from the Store's list (page_status.js oldApp)
+        // (nor while the Store, asked by this view, does not have it: a car it never was on)
+        const old = p.updater ? safe(() => p.updater.oldThere(), null) : null;
+        if (!notInstalled(p) && old !== false && !(p.status && p.status.get('oldApp') === 'gone')) p.note(cv, XR, Math.min(Math.max(ry + 30, 300), B - 30), L('Android Auto and drivers\' own settings are in Maps on cluster.'), CW, { lines: 2 });
         // «Подробнее ›» under the title and the hint, in the left strip: the reasons as they came
         p.pickRow(cv, 16, B - RH - 12, 252, L('Details'), '', () => p.open({ v: 'mapRaw' }), 'open:mapRaw', RH);
     },
@@ -841,4 +947,4 @@ const details = {
 /** The raw reasons drawn in the last frame (English as they came), for tools/page_check.js. */
 function raw(p) { return (p && p._mapRaw) || []; }
 
-module.exports = { VIEWS: { map, mapMore: more, mapRaw: details }, card, cardLine, peek, sync, raw, lost, storeWhy };
+module.exports = { VIEWS: { map, mapMore: more, mapRaw: details }, card, cardLine, clusterMap, peek, sync, raw, lost, storeWhy };

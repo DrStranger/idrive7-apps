@@ -25,7 +25,8 @@
  *   woc.show(where) / hudSize(pct) / hudPos(x, y) / keepShown(on)   a pair: the render's lines, then patchd's
  *   woc.turnCard(on) / guide(hide) / mirror(field, value)          the render alone (it keeps them itself)
  *   woc.turnCardMode(mode)           0.36: the turn card on BMW's own cluster view, 'off' | 'bottom' | 'top';
- *                                    the render alone, only when its status has turn_card and says another value
+ *                                    the render alone, only when its status has turn_card and says another value (0.38:
+ *                                    also from 'phone', the phone's own card, which is never asked for)
  *   woc.saveLogs()                   0.36 «Сохранить журналы карты»: {"cmd":"save"} to Maps on cluster's logs service, on
  *                                    the press only, parked, once in 10 s; woc.logs() what it said ({ url, saving, error,
  *                                    saved, n, at, asked } or null): where a phone joined to the car's hotspot fetches them
@@ -96,6 +97,7 @@ const T = {
     LOGS_ASK_MS: 5000,           // no first state from the logs service within this: said so
 };
 const TURN_CARDS = ['off', 'bottom', 'top'];
+const TURN_SAID = TURN_CARDS.concat('phone');       // what a status may say; 'phone' (its own card) is read, never sent
 /** Refusals of carplay-restart that only patchd's next status can lift (the rest pass by themselves: busy, lock, record). */
 const RS_STAYS = ['confirm', 'lever', 'moving', 'call', 'unsupported', 'pending', 'boot-limit', 'blocked', 'not-patched', 'not-armed', 'error', 'stock'];
 const RS_ENDS = ['noAnswer', 'failed', 'notBack', 'noRoute'];
@@ -610,10 +612,14 @@ class WocCtl {
         this._changed();
         return true;
     }
-    /** «Показывать на»: 'cluster' | 'hud' | 'both' | 'none'. */
+    /**
+     * Where the map shows: 'cluster' | 'hud' | 'both' | 'none'. One command for both displays, so (0.38) nothing goes out
+     * while the status does not say both: the one not said would be switched by a guess.
+     */
     show(where) {
         const c = where === 'cluster' || where === 'both' ? 1 : 0, h = where === 'hud' || where === 'both' ? 1 : 0;
         if (['cluster', 'hud', 'both', 'none'].indexOf(where) < 0) return false;
+        if (this.shown('cluster') === null || this.shown('hud') === null) return false;
         const ok = this._pair([{ cmd: 'cluster', on: String(c) }, { cmd: 'hud', on: String(h) }], [{ cmd: 'cluster', on: c }, { cmd: 'hud', on: h }], 'shown on: cluster ' + c + ', HUD ' + h);
         if (ok) { this._ask('cluster', c); this._ask('hud', h); }
         return ok;
@@ -670,7 +676,7 @@ class WocCtl {
     turnCardMode(mode) {
         if (TURN_CARDS.indexOf(mode) < 0) return false;
         const now = this.shown('turn_card');
-        if (TURN_CARDS.indexOf(now) < 0 || now === mode) return false;
+        if (TURN_SAID.indexOf(now) < 0 || now === mode) return false;
         const ok = this._render({ cmd: 'turn_card', mode }, 'turn card on BMW\'s view: ' + mode);
         if (ok) this._ask('turn_card', mode);
         return ok;
@@ -888,9 +894,9 @@ class WocCtl {
         }
     }
     /**
-     * After «done»: the map back on the HUD (hud_why "" or shared) within 60 s, else not back. 0.34: Maps on cluster 0.19
-     * with its HUD map only for routes and none running (hud_why no_route or route_wait): noRoute, the map comes with one
-     * (still watched: back within the 60 s is «Карта вернулась»).
+     * After «done»: the map back on the HUD (hud_why "" or shared; "?", not said, is not back) within 60 s, else not
+     * back. 0.34: Maps on cluster 0.19 with its HUD map only for routes and none running (hud_why no_route or route_wait):
+     * noRoute, the map comes with one (still watched: back within the 60 s is «Карта вернулась»).
      */
     _watchBack() {
         clearInterval(this.rsWatch);
@@ -997,4 +1003,5 @@ WocCtl.T = T;
 WocCtl.PATHS = PATHS;
 WocCtl.CROPS = CROPS;
 WocCtl.TURN_CARDS = TURN_CARDS;
+WocCtl.TURN_SAID = TURN_SAID;
 module.exports = WocCtl;

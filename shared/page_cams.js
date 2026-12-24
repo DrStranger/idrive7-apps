@@ -9,7 +9,8 @@
  *   card(p, cv, x, y, w, h)    the card «Камеры» between «Карта» and «Ещё»: its line (cardLine), a tap opens «Камеры»
  *   cardLine(p)                { text, tone: 'amber' | 'grey' | 'green' }: the first that applies (CONTRACT-CAMS §V.6):
  *                              not started, off, no accepted key (0.36: no server, waiting for «Принять», refused),
- *                              no base, loading, no position, HUD only and nowhere there, waiting for the position, the
+ *                              no base, loading, no position, HUD only and nowhere there, (0.38) BMW's own cluster up and
+ *                              none on the HUD: nowhere at all, waiting for the position, the
  *                              built-in base (only Serbia and its neighbours), a server base not updated for 7 days, the
  *                              server's base and its date
  *   VIEWS.cams                 «Камеры»: left, the state (two lines), «Предупреждать о камерах», «Показывать на»,
@@ -75,6 +76,16 @@ function cfgOf(p) {
     const c = s && typeof s.cfg === 'function' ? safe(() => s.cfg(), null) : null;
     return c || { on: p.kget('camsOn') !== false, where: p.kget('camsWhere') || 'both', tol: 5 };
 }
+/**
+ * 0.38: BMW's own cluster is up (chosen, or the themes switched off), where nothing of ours shows, and the cameras are not
+ * on the HUD either (route: routeOf; «smart»: the seconds before the map's HUD, no fault). Not while the car is off or
+ * another app has the cluster: the theme comes back by itself.
+ */
+function nowhere(p, c, route) {
+    const e = p.E && p.E.cluster, h = e && e.hud;
+    if (c.where === 'hud' || !h || h.activeName !== 'off' || h.vehHeld || h.claimBy) return false;
+    return c.where === 'cluster' || (route.r === 'none' && route.why !== 'smart');
+}
 function routeOf(p) { const s = showOf(p); return s && typeof s.route === 'function' ? safe(() => s.route(true), { r: 'none', why: 'nowhere' }) : { r: 'none', why: 'nowhere' }; }
 
 /**
@@ -135,6 +146,7 @@ function cardLine(p) {
         if (r.r === 'none' && r.why === 'smart') return { text: L('on · the map has the HUD now'), tone: 'grey' };
         if (r.r === 'none') return { text: L('on · nowhere to show on the HUD'), tone: 'amber' };
     }
+    if (nowhere(p, c, routeOf(p))) return { text: L('on · nowhere to show: BMW\'s own cluster is up'), tone: 'amber' };
     if (pos === 'wait') return { text: L('waiting for the car\'s position'), tone: 'grey' };
     if (d.src === 'base') return { text: L('on · built-in base: Serbia and neighbours'), tone: 'green' };
     if (isNum(d.ageDays) && d.ageDays >= 7) return { text: L('on · server base not updated since {0}', dateOf(p, d.checked)), tone: 'amber' };
@@ -224,6 +236,7 @@ function stateOf(p, v, c, route) {
     if (pos === 'none' || pos === 'skipped') return [L('No position from the car'), C.amber, L('No warnings without coordinates.')];
     if (c.where === 'hud' && route.r === 'none' && route.why === 'smart') return [L('On: the map has the HUD now'), C.dim, hudWords(p, route, c, v)[0]];
     if (c.where === 'hud' && route.r === 'none') return [L('On, but nowhere on the HUD'), C.amber, hudWords(p, route, c, v)[0]];
+    if (nowhere(p, c, route)) return [L('On, but nowhere to show'), C.amber, L('BMW\'s own cluster has none: a theme or the HUD is needed.')];
     if (pos === 'wait') return [L('Waiting for the car\'s position'), C.dim, L('It comes on the move.')];
     return [L('Warning on'), C.live, c.where === 'cluster' ? L('on the cluster only') : c.where === 'hud' ? L('on the HUD only') : L('on the cluster and the HUD')];
 }

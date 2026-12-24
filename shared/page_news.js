@@ -3,7 +3,7 @@
  * page_news.js - «Что нового» (What's new, 0.34): after an update the page says in plain words what changed, where it
  * is, and what to do. page.js loads this file with care (a broken file never stops the page: then no line, no button).
  *
- *   NEWS                 the notes, newest first: { v: '0.37', head(), items() -> [[what, where]], todo() -> [line] };
+ *   NEWS                 the notes, newest first: { v: '0.38', head(), items() -> [[what, where]], todo() -> [line] };
  *                        every text through page_text.js L() (English keys, Russian in page_text.js RU), worked out when
  *                        drawn (the page language can change on the fly). where: a place, or a menu path(...) of the
  *                        page's own keys, so a name in the notes is the name on the screen. KEEP of them shown.
@@ -42,7 +42,23 @@ function menu() {
 }
 
 // the notes are for the driver: no menu path into the developer's views (0.36: they sit behind a hidden mode)
+// 0.38: they never speak of removing the old map app: only the card on the main screen does, once it is safe (page_status.js)
 const NEWS = [
+    {
+        v: '0.38',
+        head: () => L('BMW\'s cluster with the phone\'s map, one app for the map'),
+        items: () => [
+            [L('A new choice among the themes: {0}', L('BMW with the map')), L('On the cluster card: its arrows or its picture. For a drive mode: {0}', menu('More', 'Themes by mode'))],
+            [L('The map on the cluster and on the HUD: two rows, each by itself'), menu('Map')],
+            [L('The map engine comes with the app: the Store installs it along'), L('In the Store it is a row of Head-unit tools; its update: {0}', menu('Map', 'More'))],
+            [L('A theme that does not open leaves no empty screen: another one shows, and the reason is said'), menu('More', 'About')],
+            [L('The app remembers when BMW\'s last warning came, and in which theme'), menu('More', 'About')],
+        ],
+        todo: () => [
+            L('With the arrows on the cluster card find {0}', L('BMW with the map')),
+            L('No map in the middle? In BMW\'s cluster settings choose Map for the centre'),
+        ],
+    },
     {
         v: '0.37',
         head: () => L('finds your Wi-Fi when parked'),
@@ -70,14 +86,6 @@ const NEWS = [
             L('Check that {0} says paired: without it there are no cameras', menu('More', 'Server')),
             L('Had picked always or never for the G-ball? Pick it again: {0}', menu('More', 'G-meter', 'G-ball')),
         ],
-    },
-    {
-        v: '0.35',
-        head: () => L('a Bluetooth check for a live RaceBox'),
-        items: () => [
-            [L('A Bluetooth check: could a RaceBox be shown live on the cluster one day'), L('Answered: iDrive cannot; the check is gone in 0.36')],
-        ],
-        todo: () => [],
     },
 ];
 

@@ -49,12 +49,17 @@
  *      running one: none); none while moving, in the demo, with the lever not in P, with no speed, with the Store busy,
  *      with the row blocked, while the head unit restarts, for a tool that is not installed or up to date; its answers (queued, running, done; a refusal said, never sent
  *      again; no answer in 10 s); a state line of 300 KB taken, one over 1 MiB drops the link; no socket: no throw; the
- *      page: «Обновить «Карты на приборах»» asks first and sends one line on «Да».
+ *      page: «Обновить движок карты» asks first and sends one line on «Да».
  *  10. (0.36, B4 A2) Maps on cluster's logs service on a stand-in logs.sock: no connection without a press (30 min of
  *      «Карта › Ещё»); a press parked: one connection, {"cmd":"save"} once; none while moving or in the demo, nor twice
  *      in 10 s; the address shown, never in the log; the socket gone within a second of leaving «Карта › Ещё».
  *  11. (0.36, B4 A4) The turn card on BMW's own view: {"cmd":"turn_card","mode":"..."} to the render alone, one per
  *      press, none for the value it shows, a value it does not take, a render without turn_card or not ours.
+ *  12. (0.38) «Карта»'s two rows on the real sockets: the exact bytes of each choice with the HUD on and off, the HUD's
+ *      value in them as it is; the HUD not said: no byte; a pair refused with the map on and off; the status of an engine
+ *      that is not ours: nothing green about its HUD map.
+ *  13. (0.38) The old map app: its card only when all four conditions are known and so, on the real updater, patchd and
+ *      status; each unknown no card; its id in no line sent.
  *  7l also reads Maps on cluster's README, the old app's README and the Store texts (IA_DIR, the idrive-apps folder;
  *      else two folders above MAPS_APP_DIR): no run of 7 words of our English and of 4 of our Russian is in them.
  */
@@ -318,11 +323,12 @@ class FakeUpdater {
     constructor() { this.reset(); }
     reset() {
         this.row = { id: 'waze-on-cluster', kind: 'tool', title: 'Maps on cluster', version: '0.20.0', installed: '0.19.0', status: 'update', blocked: null, queued: false, pendingReboot: false, problem: null, error: null };
+        this.others = [];            // 0.38: more rows of its list (the old map page's)
         this.busy = null; this.rebooting = false; this.lines = []; this.connects = []; this.live = 0; this.clients = []; this.mode = 'accept'; this.pad = 0;
     }
     state(rid) {
         const st = { type: 'state', updater: { version: '0.9.0' }, online: true, busy: this.busy, rebooting: this.rebooting,
-            components: [{ id: 'cluster-render', kind: 'tool', title: 'Cluster renderer', version: '0.9.5', installed: '0.9.5', status: 'installed', queued: false }, this.row],
+            components: [{ id: 'cluster-render', kind: 'tool', title: 'Cluster renderer', version: '0.9.5', installed: '0.9.5', status: 'installed', queued: false }, this.row].concat(this.others),
             sources: [{ id: 'a-source', status: 'ok' }] };
         if (this.pad) st.offers = [{ id: 'x', description: 'x'.repeat(this.pad) }];
         if (rid !== undefined) st.rid = rid;
@@ -563,8 +569,13 @@ async function ctlSocket() {
     ok(R.maxLive <= 1, T + ': "busy": never more than one connection at a time', String(R.maxLive));
     ok(R.busyData === '' && R.lines.length === 0, T + ': "busy": not a byte written to the render', clip(R.busyData));
     s = await w.frame();
-    ok(s.has(/Открыты «Карты на приборах»: закройте их, чтобы менять здесь/) && s.keys.indexOf('set:show') < 0 && s.keys.indexOf('set:mapInTheme') >= 0,
-        T + ': "busy": said under the title, the rows that need the render take no press', clip(s.keys.join(' ')));
+    // (0.38: «Показывать на приборах» needs to know what the map does: not known here, no press; with the render's file
+    // saying the map is on for the cluster, its two choices of our own setting; the HUD's row needs the render)
+    const unknown = s.keys.indexOf('set:mapCluster') < 0;
+    w.engines.find((e) => e.id === 'cluster').hud.waze.st = Waze._statusOf(R.base);
+    const s1 = await w.frame();
+    ok(s.has(/Открыты «Карты на приборах»: закройте их, чтобы менять здесь/) && unknown && s1.keys.indexOf('set:mapCluster') >= 0 && s.keys.concat(s1.keys).indexOf('set:mapHud') < 0,
+        T + ': "busy": said under the title, the rows that need the render take no press', clip(s.keys.concat('|', s1.keys).join(' ')));
     const before = R.connects.length;
     await PC.back(w); await pass(30000, 1000);
     ok(R.connects.length === before, T + ': "busy": left the view: tried no more', String(R.connects.length - before));
@@ -1094,15 +1105,15 @@ async function restart() {
     if (s.keys.indexOf('restore') >= 0) { s = await PC.pressKey(w, s, 'restore'); s = await PC.pressKey(w, s, 'confirm:yes'); }
     await pass(4500, 500);
     s = await w.frame();
-    const early = s.has(/нет ответа от «Карт на приборах»/);
+    const early = s.has(/нет ответа от движка карты/);
     await pass(1000, 250);
     s = await w.frame();
-    ok(!early && s.has(/нет ответа от «Карт на приборах»/), T + ': no answer: said after 5 s («нет ответа от «Карт на приборах»»)', clip(s.all.join(' / ')));
+    ok(!early && s.has(/нет ответа от движка карты/), T + ': no answer: said after 5 s («нет ответа от движка карты»)', clip(s.all.join(' / ')));
     await pass(120000, 5000);
     ok(cmds(/carplay-restart/).length === 1, T + ': no answer: never sent again (2 min)', String(cmds(/carplay-restart/).length));
     await pass(490000, 10000);
     s = await w.frame();
-    ok(!s.has(/нет ответа от «Карт на приборах»/) && w.woc.rs === null, T + ': «нет ответа» gone by itself after 10 min', J(w.woc.rs));
+    ok(!s.has(/нет ответа от движка карты/) && w.woc.rs === null, T + ': «нет ответа» gone by itself after 10 min', J(w.woc.rs));
     stop(); await PC.back(w); done(w); await pass(1500, 250);
     // failed (error): our words, the reason
     w = await world(T + ' failed', { render: LOST });
@@ -1193,7 +1204,7 @@ async function restart() {
         J([lateNo, lateYes]) + ' ' + clip(s.all.join(' / ')));
     await pass(1600, 250);
     s = await w.frame();
-    ok(s.has(/CarPlay перезапущен, ждём карту…/) && !s.has(/нет ответа от «Карт на приборах»/),
+    ok(s.has(/CarPlay перезапущен, ждём карту…/) && !s.has(/нет ответа от движка карты/),
         T + ': ... and its end at 6.5 s: «CarPlay перезапущен, ждём карту…»', J(w.woc.rs && w.woc.rs.phase) + ' ' + clip(s.all.join(' / ')));
     stop(); await PC.back(w); done(w); await pass(1500, 250);
 
@@ -1214,7 +1225,7 @@ async function restart() {
     stop = keepParked(w);
     await pass(600, 100);
     s = await w.frame();
-    ok(leftAs === 'restarting' && awayAs === 'noAnswer' && !s.has(/нет ответа от «Карт на приборах»/) && /^(done|back|notBack)$/.test(w.woc.rs && w.woc.rs.phase || ''),
+    ok(leftAs === 'restarting' && awayAs === 'noAnswer' && !s.has(/нет ответа от движка карты/) && /^(done|back|notBack)$/.test(w.woc.rs && w.woc.rs.phase || ''),
         T + ': left during the restart, back after its end: patchd\'s status says done, no «нет ответа»', J([leftAs, awayAs, w.woc.rs && w.woc.rs.phase]) + ' ' + clip(s.all.join(' / ')));
     stop(); await PC.back(w); done(w); await pass(1500, 250);
 
@@ -1292,12 +1303,14 @@ async function cardOrder() {
         // o.peek: patchd's status from the main screen's peek (its socket closed since), as the main screen has it
         if (o.ps && o.peek) { wc.ps = o.ps; wc.psAt = mono(); }
         else if (o.ps) { wc.pt.sock = { write() { return true; }, end() {}, destroy() {} }; wc.pt.kind = 'hold'; wc.ps = o.ps; }
-        const p = { woc: wc, E: { cluster: { id: 'cluster', hud: { activeName: 'track' } } }, themeName: (e, v) => (v === 'track' ? 'Track' : v),
-            mapInfo: () => ({ ok: false, text: 'слова waze.js' }) };
+        // o.th our theme up ('off': none), o.t our «in the themes», o.mi waze.js info() as page.js mapInfo() gives it
+        const p = { woc: wc, E: { cluster: { id: 'cluster', hud: { activeName: o.th || 'track' } } }, get: () => o.t, themeName: (e, v) => ({ track: 'Track', minimal: 'Minimal' }[v] || v),
+            mapInfo: () => o.mi || ({ ok: false, text: 'слова waze.js' }) };
         return p;
     };
     const rows = [
-        [1, 'not installed', { W: null, inst: false }, /^не установлена: «Карты на приборах» в Store$/, 'grey'],
+        // 0.38: the engine comes with the app, so it missing is a fault
+        [1, 'not installed', { W: null, inst: false }, /^движок карты не установлен: обновите приложение в Store$/, 'amber'],
         [2, 'not running', { W: null }, /^не запущена$/, 'amber'],
         [3, 'not supported', { W: W({ state: 'unsupported' }), ps: PSX({ state: 'original', pending: 'apply' }) }, /^эта машина не поддерживается$/, 'grey'],
         [4, 'the marker', { W: W({ cluster: 0, hud: 0 }), ps: PSX({ state: 'original' }), M: { action: 'apply' } }, /^перезапустите iDrive, чтобы закончить$/, 'amber'],
@@ -1318,8 +1331,27 @@ async function cardOrder() {
         [9, 'frozen', { W: W({ state: 'frozen', hud: 0 }), ps: PSX() }, /^картинка застыла: переподключите телефон$/, 'amber'],
         [10, 'in the theme and on the HUD', { W: W(), ps: PSX() }, /^в теме Track и на HUD$/, 'green'],
         [10, 'a copy, the HUD shared', { W: W({ source: 'mirror', mirror: 'carplay', hud_why: 'shared', hud_others: 'X' }), ps: PSX() }, /^копия CarPlay в теме Track и на HUD$/, 'green'],
-        [10, 'BMW\'s own, HUD: BMW has it', { W: W({ hosted: 0, hud_why: 'slot_stock' }), ps: PSX() }, /^на приборке BMW · на HUD: сейчас у BMW$/, 'green'],
+        // 0.38: BMW's cluster has the map only while no theme of ours covers it
+        [10, 'BMW\'s own, HUD: BMW has it', { W: W({ hosted: 0, hud_why: 'slot_stock' }), ps: PSX(), th: 'off' }, /^на приборке BMW · на HUD: сейчас у BMW$/, 'green'],
+        [10, 'BMW\'s own and the HUD', { W: W({ hosted: 0 }), ps: PSX(), th: 'off', t: true }, /^на приборке BMW и на HUD$/, 'green'],
+        [10, 'the theme, the HUD not said', { W: W({ hud_why: undefined }), ps: PSX(), t: true }, /^в теме Track$/, 'green'],
+        [10, 'the HUD alone, not said how', { W: W({ hosted: 0, cluster: 0, hud_why: undefined }), ps: PSX(), t: true }, /^на HUD, без подтверждения$/, 'grey'],
+        [10, 'off in the themes, a theme up', { W: W({ hosted: 0, hud: 0, hud_why: 'off' }), ps: PSX(), t: false }, /^в темах выключена: видна с приборами BMW$/, 'grey'],
+        [10, 'off in the themes, the HUD up', { W: W({ hosted: 0 }), ps: PSX(), t: false }, /^в темах выключена: видна с приборами BMW · на HUD: показана$/, 'grey'],
+        [10, 'a theme without a window', { W: W({ hosted: 0, hud: 0, hud_why: 'off' }), ps: PSX(), t: true, th: 'minimal', mi: { ok: false, code: 'noWindow', text: PT.wazeText('noWindow', 'Minimal') } }, /^в теме Minimal нет окна для карты$/, 'grey'],
+        [10, 'the window waits', { W: W({ hosted: 0, hud: 0, hud_why: 'off' }), ps: PSX(), t: true, mi: { ok: true, code: 'waitTheme', text: PT.wazeText('waitTheme') } }, /^ждёт тему$/, 'grey'],
         [10, 'the HUD alone', { W: W({ state: 'idle', cluster: 0 }), ps: PSX() }, /^на HUD$/, 'green'],
+        // 0.38: the HUD's fault beside a theme without the map, and alone with the cluster off (the engine's state "off" then)
+        [10, 'off in the themes, the HUD taken', { W: W({ hosted: 0, hud_why: 'slot_foreign' }), ps: PSX(), t: false }, /^в темах выключена: видна с приборами BMW · на HUD: у другого приложения$/, 'amber'],
+        [10, 'a theme without a window, the HUD taken', { W: W({ hosted: 0, hud_why: 'slot_foreign' }), ps: PSX(), t: true, th: 'minimal', mi: { ok: false, code: 'noWindow', text: PT.wazeText('noWindow', 'Minimal') } }, /^в теме Minimal нет окна для карты · на HUD: у другого приложения$/, 'amber'],
+        [10, 'off in the themes, no route for the HUD', { W: W({ hosted: 0, hud_why: 'no_route' }), ps: PSX(), t: false }, /^в темах выключена: видна с приборами BMW$/, 'grey'],
+        [10, 'off in the themes, the HUD not said', { W: W({ hosted: 0, hud_why: undefined, hud_state: 'idle' }), ps: PSX(), t: false }, /^в темах выключена: видна с приборами BMW$/, 'grey'],
+        [10, 'the HUD alone, no route', { W: W({ state: 'off', hosted: 0, cluster: 0, hud_why: 'no_route' }), ps: PSX(), t: true }, /^на HUD: нет маршрута, карта будет с маршрутом$/, 'green'],
+        [10, 'the HUD alone, frozen', { W: W({ state: 'off', hosted: 0, cluster: 0, hud_why: 'frozen' }), ps: PSX(), t: true, mi: { ok: false, code: 'off', text: PT.wazeText('off') } }, /^на HUD: картинка застыла$/, 'amber'],
+        [10, 'the HUD alone, no picture', { W: W({ state: 'off', hosted: 0, cluster: 0, hud_why: 'no_picture' }), ps: PSX(), t: true, th: 'minimal', mi: { ok: false, code: 'noWindow', text: PT.wazeText('noWindow', 'Minimal') } }, /^на HUD: ждём первую картинку$/, 'amber'],
+        [10, 'the HUD alone, BMW has it', { W: W({ state: 'off', hosted: 0, cluster: 0, hud_why: 'slot_stock' }), ps: PSX(), t: false }, /^на HUD: сейчас у BMW$/, 'amber'],
+        [10, 'the HUD alone, not said, off', { W: W({ state: 'off', hosted: 0, cluster: 0, hud_why: undefined, hud_state: 'off' }), ps: PSX(), t: true }, /^на HUD: ждём первую картинку$/, 'grey'],
+        [11, 'the HUD alone, not said, no map from the phone', { W: W({ state: 'off', hosted: 0, cluster: 0, hud_why: undefined, hud_state: 'idle' }), ps: PSX(), t: true }, /^нет карты от телефона: включите навигацию в CarPlay$/, 'grey'],
         [11, 'no map from the phone', { W: W({ state: 'idle', hud: 0, hud_why: 'off' }), ps: PSX() }, /^нет карты от телефона: включите навигацию в CarPlay$/, 'grey'],
         [12, 'waze.js\'s own words', { W: W({ state: 'error', hud: 0 }), ps: PSX() }, /^слова waze\.js$/, 'amber'],
     ];
@@ -1548,6 +1580,13 @@ async function store() {
     ok(J(U.lines) === J([HELLO]) && r0 && r0.installed === '0.19.0' && r0.version === '0.20.0' && r0.status === 'update' && sl.can().ok,
         T + ' 9a: connected while wanted: the hello ' + HELLO + ', the row read (0.19.0, the Store has 0.20.0), the button allowed parked', J([U.lines, r0, sl.can()]));
     for (let i = 0; i < 30; i++) { U.row.problem = i % 2 ? 'the test\'s problem' : null; U.all(); pk.v = i % 3 ? PARKED : { ok: false, why: 'moving' }; await pass(60000, 10000); }
+    // the old map page: known only from a list that can be believed (the engine in it, installed)
+    const there = [], engine = U.row;
+    for (const o of [[[], engine], [[{ id: StoreLink.OLD_PAGE, installed: '0.8.0' }], engine], [[{ id: StoreLink.OLD_PAGE, installed: null }], engine], [[{ id: StoreLink.OLD_PAGE, installed: '0.8.0' }], Object.assign({}, engine, { installed: null })]]) {
+        U.others = o[0]; U.row = o[1]; U.all(); await pass(300, 100); there.push(sl.oldThere());
+    }
+    U.others = []; U.row = engine; U.all(); await pass(300, 100);
+    ok(J([storeLink(pk).oldThere(), there]) === '[null,[false,true,false,null]]', T + ' 9a: the old map page installed, not, not known, without a line of its own', J(there));
     ok(U.lines.length === 1, T + ' 9a: 30 min of states, parked and moving, no press: nothing but the hello', J(U.lines.slice(1, 4)));
     // not parked, each reason: no line, the reason as the code
     const why = [];
@@ -1653,9 +1692,12 @@ async function store() {
     const mainSrc = fs.readFileSync(path.join(ROOT, 'apps', 'cat_clusters', 'main.js'), 'utf8'), app = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps', 'cat_clusters', 'app.json'), 'utf8'));
     const at = (x) => mainSrc.indexOf(x);
     ok(at('new WocCtl(') > 0 && at('new StoreLink(') > at('new WocCtl(') && /new StoreLink\(\{ log: base\.log, parked: \(\) => wc\.parked\(\)/.test(mainSrc) && at('page.updater = updater;') > at('new Page(') &&
-        at('page.updater = updater;') < at('page.start();') && (app.shared || []).indexOf('store_link.js') >= 0 && !/"waze-on-cluster"/.test(JSON.stringify(app.requires || {})),
-        T + ' 9k: main.js makes the Store link after the map link, parked by its rule, and gives it to the page before start(); app.json ships store_link.js and requires no waze-on-cluster');
-    // the page: «Обновить «Карты на приборах»» in «Карта › Ещё»: a question first, one line on «Да», none twice
+        at('page.updater = updater;') < at('page.start();') && (app.shared || []).indexOf('store_link.js') >= 0,
+        T + ' 9k: main.js makes the Store link after the map link, parked by its rule, and gives it to the page before start(); app.json ships store_link.js');
+    // 0.38: the app brings the map engine (one install): a minimum, so a newer engine and the driver's own update stay
+    const need = (app.requires || {})['waze-on-cluster'];
+    ok(need === '0.20.0' && /Maps on cluster/.test(app.description) && /changes CarPlay/.test(app.description), T + ' 9k: app.json requires waze-on-cluster 0.20.0 at least (0.38), and its description says that it changes CarPlay', J(app.requires));
+    // the page: «Обновить движок карты» in «Карта › Ещё»: a question first, one line on «Да», none twice
     const w = await world(T + ' page');
     try {
         let s0 = await openMap(w);
@@ -1663,7 +1705,7 @@ async function store() {
         let s = await PC.pressKey(w, s0, 'open:mapMore'); await pass(1500, 250);
         s = await w.frame();
         const n0 = U.lines.length;
-        const has = s.keys.indexOf('storeUpdate') >= 0 && s.has(/^«Карты на приборах» 0\.19\.0, в Store есть 0\.20\.0$/);
+        const has = s.keys.indexOf('storeUpdate') >= 0 && s.has(/^Движок карты 0\.19\.0, в Store есть 0\.20\.0$/);
         s = await PC.pressKey(w, s, 'storeUpdate'); await pass(300, 100);
         const asked = !!w.page.confirm && U.lines.length === n0;
         s = await PC.pressKey(w, await w.frame(), 'confirm:yes'); await pass(400, 100);
@@ -1758,11 +1800,11 @@ async function logs() {
         parkW(w);
         s = await PC.pressKey(w, await w.frame(), 'logsSave'); await pass(600, 100);
         s = await w.frame();
-        ok(s.has(/^Эти «Карты на приборах» не умеют сохранять журналы: обновите их$/), T + ': no logs service: «Эти «Карты на приборах» не умеют сохранять журналы: обновите их»', clip(s.all.join(' / ')));
+        ok(s.has(/^Этот движок карты не умеет сохранять журналы: обновите его$/), T + ': no logs service: «Этот движок карты не умеет сохранять журналы: обновите его»', clip(s.all.join(' / ')));
     } finally { done(w); await G.start(); }
     await pass(1500, 250);
     // RT-1 (0.36.0): the service drops its socket while it says «saving» (it died mid-save): no «saving» held until the
-    // app restarts: «нет ответа от «Карт на приборах»», the button back once the 10 s are over; left and back: the same
+    // app restarts: «нет ответа от движка карты», the button back once the 10 s are over; left and back: the same
     w = await world(T + ' died');
     try {
         let s = await openMap(w);
@@ -1776,14 +1818,14 @@ async function logs() {
         parkW(w);
         s = await w.frame();
         const c1 = w.woc.can('logs'), st1 = w.woc.lg.st;
-        const ok1 = !!was && was.saving === true && c1.ok && !(st1 && st1.saving) && s.keys.indexOf('logsSave') >= 0 && s.has(/^нет ответа от «Карт на приборах»$/) && !s.has(/^Сохраняю журналы…$/);
+        const ok1 = !!was && was.saving === true && c1.ok && !(st1 && st1.saving) && s.keys.indexOf('logsSave') >= 0 && s.has(/^нет ответа от движка карты$/) && !s.has(/^Сохраняю журналы…$/);
         await PC.back(w); await pass(1200, 200);
         s = await PC.pressKey(w, await w.frame(), 'open:mapMore'); await pass(300, 100);
         parkW(w);
         s = await w.frame();
         const c2 = w.woc.can('logs');
         ok(ok1 && c2.ok && s.keys.indexOf('logsSave') >= 0 && !s.has(/^Сохраняю журналы…$/),
-            T + ': the service gone mid-save: «нет ответа от «Карт на приборах»», no «Сохраняю журналы…» held, the button back after 10 s (and after leaving and coming back)', J([was, c1, st1, c2, clip(s.all.join(' / '), 200)]));
+            T + ': the service gone mid-save: «нет ответа от движка карты», no «Сохраняю журналы…» held, the button back after 10 s (and after leaving and coming back)', J([was, c1, st1, c2, clip(s.all.join(' / '), 200)]));
         await PC.back(w); await pass(1200, 200);
     } finally { done(w); }
     await pass(2500, 250);
@@ -1805,7 +1847,14 @@ async function turnCardMode() {
     const same = wc.turnCardMode('bottom'), odd = [wc.turnCardMode('middle'), wc.turnCardMode(1), wc.turnCardMode(), wc.turnCardMode('TOP')];
     await pass(300, 100);
     ok(same === false && odd.every((x) => x === false) && R.data.length === r0, T + ': the value it shows, values it does not take: nothing', J([same, odd]));
-    delete R.st.turn_card; R.push(); await pass(300, 100);
+    // 0.38: the phone's own card is there: ours can be asked for, the phone's never
+    Object.assign(R.st, { turn_card: 'off', carplay_card: 1 }); R.push(); await pass(300, 100);
+    r0 = R.data.length;
+    const ph = [wc.shown('turn_card'), wc.turnCardMode('phone'), wc.turnCardMode('top')];
+    await pass(300, 100);
+    ok(J(ph) === J(['phone', false, true]) && R.data.slice(r0) === '{"cmd":"turn_card","mode":"top"}\n', T + ': the phone\'s own card shown (0.38): never asked for; from it to ours: one line', J([ph, R.data.slice(r0)]));
+    delete R.st.carplay_card;
+    delete R.st.turn_card; R.push(); await pass(4000, 200);          // (past the time a value asked for is shown as it was asked)
     r0 = R.data.length;
     const old = wc.turnCardMode('off');
     await pass(300, 100);
@@ -1822,11 +1871,124 @@ async function turnCardMode() {
     wc.close(); await pass(1200, 200);
 }
 
+/* ---------------- 12. «Карта»'s two rows on the real sockets (0.38) ---------------- */
+const PAIR = (c, h) => ['{"cmd":"cluster","on":"' + c + '"}\n{"cmd":"hud","on":"' + h + '"}\n', '{"cmd":"cluster","on":' + c + '}\n{"cmd":"hud","on":' + h + '}\n'];
+async function twoRows() {
+    const T = '12 the two rows';
+    const row = (s, x) => s.all[s.all.indexOf(x) + 1];
+    const press = async (w, key, pick) => {
+        const r0 = R.data.length, p0 = P.data.length;
+        let s = await PC.pressKey(w, await w.frame(), key);
+        const opts = s.keys.filter((k) => /^pick:(all|bmw|none)$/.test(k)).map((k) => k.slice(5));
+        if (pick) s = await PC.pressKey(w, s, 'pick:' + pick);
+        await pass(700, 100);
+        return { opts, sent: [R.data.slice(r0), P.data.slice(p0)], s: await w.frame(), t: w.store.get('c_mapInTheme') };
+    };
+    // the HUD on, then off: none, BMW's cluster only, everywhere; each line of the cluster with the HUD as it is
+    for (const h of [1, 0]) {
+        const w = await world(T + ' HUD ' + h, { render: h ? {} : { hud: 0, hud_state: 'off', hud_why: 'off' } });
+        const got = [];
+        let s = await openMap(w);
+        got.push(row(s, 'Показывать на приборах'));
+        for (const p of ['none', 'bmw', 'all', 'bmw']) { const g = await press(w, 'set:mapCluster', p); s = g.s; got.push([p, g.sent, row(s, 'Показывать на приборах'), g.t, R.st.hud]); }
+        const want = ['Везде', ['none', PAIR(0, h), 'Нет', true, h], ['bmw', PAIR(1, h), 'Только с приборами BMW', false, h], ['all', ['', ''], 'Везде', true, h], ['bmw', ['', ''], 'Только с приборами BMW', false, h]];
+        ok(J(got) === J(want), T + ': the HUD ' + (h ? 'on' : 'off') + ': «Нет», «Только с приборами BMW», «Везде»: the exact lines, the HUD in them as it is; between the last two only our own setting', J(got));
+        const g = await press(w, 'set:mapHud');
+        ok(J(g.sent) === J(PAIR(1, 1 - h)) && g.t === false && R.st.cluster === 1, T + ': «Показывать на HUD» pressed: the HUD\'s other value, the cluster as it is, our own setting untouched', J([g.sent, g.t]));
+        await PC.back(w); done(w); await pass(1500, 250);
+    }
+    // the HUD not in the status: no HUD row to press, only the two choices of our own, not a byte
+    {
+        const w = await world(T + ' HUD unknown');
+        delete R.st.hud;
+        let s = await openMap(w);
+        const g = await press(w, 'set:mapCluster', 'bmw');
+        ok(s.keys.indexOf('set:mapHud') < 0 && row(s, 'Показывать на HUD') === '–' && J(g.opts) === J(['all', 'bmw']) && J(g.sent) === J(['', '']) && g.t === false,
+            T + ': the HUD not said by the engine: its row takes no press, the cluster\'s two choices of our own, not a byte', J([g.opts, g.sent, g.t]));
+        const no = [w.woc.show('cluster'), w.woc.show('both')];
+        await PC.back(w); done(w); await pass(1500, 250);
+        ok(J(no) === '[false,false]', T + ': show() itself sends nothing while one display is not known', J(no));
+    }
+    // the pair refused (a driver's own settings): on, our two choices without a byte; off, no press and why
+    for (const c of [1, 0]) {
+        const w = await world(T + ' own settings ' + c, { render: { cluster: c, hosted: c }, ps: { own_settings: true } });
+        const s = await openMap(w);
+        const g = c ? await press(w, 'set:mapCluster', 'bmw') : null;
+        ok(s.keys.indexOf('set:mapHud') < 0 && (c ? J(g.opts) === J(['all', 'bmw']) && J(g.sent) === J(['', '']) && g.t === false : s.keys.indexOf('set:mapCluster') < 0) && s.has(/меняйте там$/),
+            T + ': own settings of a driver, the map ' + (c ? 'on: the two choices of our own, not a byte' : 'off: no press') + ', and why', J([g && g.opts, g && g.sent, s.keys]));
+        await PC.back(w); done(w); await pass(1500, 250);
+    }
+    // an engine that is not ours: the fields of its status as it writes them; its HUD map is never said to be seen
+    {
+        const w = await world(T + ' another engine', { ps: { carplay_restart: undefined } });
+        R.st = { state: 'showing', target: 'map', page: null, reason: '', cluster: 1, hud: 1, hud_state: 'showing', hud_width_pct: 57, hud_max_pct: 85, hud_standard_pct: 57, hud_x: 0, hud_y: 0,
+            hud_room_x: 100, hud_room_y: 50, hud_keep_shown: 0, turn_card: 'top', turn_card_size_pct: 100, carplay_card: 0, hide_bmw_guidance: 0, guide_disabled: 0, upload_cap_kb_per_s: 0 };
+        const s = await openMap(w), W = w.woc.W();
+        const live = String(require(path.join(SHARED, 'page_style.js')).C.live).toLowerCase();
+        const green = s.texts.filter((t) => !t.frame && /HUD/.test(t.s) && String(t.color).toLowerCase() === live).map((t) => t.s);
+        ok(!!W && W.map.hud_why === '?' && s.has(/^на HUD, без подтверждения$/) && !green.length && s.keys.indexOf('set:turnCard') >= 0 && s.keys.indexOf('set:mapHud') >= 0,
+            T + ': an engine without hud_why: «на HUD, без подтверждения», nothing green about the HUD, the turn card\'s row and both rows there', J([W && W.map.hud_why, green, s.keys]));
+        await PC.back(w); done(w); await pass(1500, 250);
+    }
+}
+
+/* ---------------- 13. the old map app (0.38): only looked at ---------------- */
+async function oldApp() {
+    const T = '13 the old map app', OLD = StoreLink.OLD_PAGE;
+    const ROW = (o) => Object.assign({ id: OLD, kind: 'app', title: 'Maps on cluster', version: '0.8.0', installed: '0.8.0', status: 'installed', queued: false }, o || {});
+    const WORD = /Старое приложение карты больше не нужно/, REMOVE = /Удалить|Уберите|больше не нужно/;
+    const APP = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps', 'cat_clusters', 'app.json'), 'utf8')).version;
+    /** The real page with the four things known and so (what o does not change), the screen up: its texts. */
+    const look = async (name, o) => {
+        o = o || {};
+        const w = await world(T + ' ' + name, { ps: o.ps });
+        U.others = o.rows === undefined ? [ROW()] : o.rows;
+        if (o.upd) o.upd();
+        if (o.checks) w.page.status.data = Object.assign(w.page.status.data, o.checks);
+        // (no status file in these worlds: waze.js finds none every second, so its status is put in at each frame)
+        const c = w.engines.find((e) => e.id === 'cluster').hud;
+        const frame = () => { c.waze.st = o.st === null ? null : Waze._statusOf(Object.assign({}, R.st, o.st)); return w.frame(); };
+        w.vis(false); await pass(500, 100); w.vis(true);
+        await pass(500, 100); await frame();
+        await pass(4000, 250);
+        const s = await frame();
+        const out = { w, s, line: s.texts.filter((t) => !t.frame && t.y > 50 && t.y <= 100).map((t) => t.s).join(' '), kept: w.page.status.get('oldApp') };
+        return out;
+    };
+    // all four: the card; the updater asked once (a hello alone), its socket closed
+    let g = await look('all four');
+    ok(WORD.test(g.line) && g.kept === undefined && U.live === 0 && U.lines.length === 1 && /^\{"op":"hello",/.test(U.lines[0]), T + ': the map has shown, the engine answers, the Store lists the old app, no settings of a driver\'s own: the card; the updater got one hello', J([g.line, g.kept, U.lines]));
+    done(g.w); await pass(1500, 250);
+    // each of the four unknown (or not so): not a word; the Store's row gone, from a list that can be believed: kept as gone
+    const bad = [];
+    const cases = {
+        'the map not shown': [{ st: { state: 'idle' } }], 'the engine silent': [{ st: null, checks: { mapShown: APP } }], 'patchd silent on own settings': [{ ps: { own_settings: null } }],
+        'the updater silent': [{ upd: () => { U.state = () => '\n'; } }], 'a list without the engine': [{ upd: () => { U.row = Object.assign({}, U.row, { id: 'something-else' }); } }],
+        'the engine would go along': [{ rows: [ROW({ requiredAlone: ['waze-on-cluster'] })] }], 'gone': [{ rows: [] }, 'gone'], 'listed, not installed': [{ rows: [ROW({ installed: null, status: 'available' })] }, 'gone'],
+    };
+    for (const k of Object.keys(cases)) {
+        g = await look(k, cases[k][0]);
+        if (g.s.all.some((t) => REMOVE.test(t)) || g.kept !== cases[k][1]) bad.push(k + ': ' + J([g.line, g.kept]));
+        delete U.state;                       // (its own state() again)
+        done(g.w); await pass(1500, 250);
+    }
+    ok(!bad.length, T + ': each of the four unknown or not so: no card, nothing kept; gone from the Store\'s list: oldApp "gone" (' + Object.keys(cases).length + ' states)', bad.join(' | '));
+    // the link: its own rows, and a line that names the old app is not written, whoever asks
+    U.reset(); U.others = [ROW()];
+    const sl = storeLink({ v: { ok: true, why: null } }, {});
+    sl.want(true); await pass(600, 100);
+    let r = null; sl.status((row, known) => { r = [row && row.installed, known]; }, OLD);
+    const n = U.lines.length, wrote = sl._write(JSON.stringify({ op: 'remove', id: OLD }));
+    sl.update(() => {}); await pass(4500, 250);
+    ok(J(r) === J(['0.8.0', true]) && !wrote && J(U.lines.slice(n)) === J(['{"op":"install","id":"waze-on-cluster","rid":1}']), T + ': the link: the old app\'s row read; a line with its id refused; an update names the engine alone', J([r, wrote, U.lines.slice(n)]));
+    sl.close(); await pass(600, 100);
+}
+
 /* ---------------- the whole run ---------------- */
 async function main() {
     await R.start(); await P.start(); await U.start(); await G.start();
     const steps = [['1', statusFile], ['2', ctlSocket], ['3', patchSocket], ['4', pairs], ['5', rules], ['5s', speedSamples], ['6', restart], ['7', words], ['7c', cardOrder], ['7l', licence],
-        ['8', smartHud], ['9', store], ['10', logs], ['11', turnCardMode]];
+        ['8', smartHud], ['9', store], ['10', logs], ['11', turnCardMode], ['12', twoRows], ['13', oldApp]];
     for (const st of steps) {
         if (ONLY && ONLY.indexOf(st[0]) < 0) continue;
         try { await st[1](); } catch (e) { ok(false, 'step ' + st[0] + ' ran', e && e.stack ? e.stack.split('\n').slice(0, 4).join(' | ') : String(e)); }
@@ -1843,6 +2005,8 @@ async function main() {
     const up = EVERY.filter((x) => x[0] === 'updater'), lg = EVERY.filter((x) => x[0] === 'logs');
     ok(up.every((x) => /^\{"op":"(hello|install)",/.test(x[1])) && lg.every((x) => x[1] === '{"cmd":"save"}'), 'the whole run (0.36): the Store\'s updater got ' + up.length + ' lines, each a hello or an install; the logs service ' + lg.length + ', each {"cmd":"save"}',
         J(up.filter((x) => !/^\{"op":"(hello|install)",/.test(x[1])).concat(lg.filter((x) => x[1] !== '{"cmd":"save"}')).slice(0, 4)));
+    // 0.38: the old map app is only looked at: no byte to the updater (nor to anyone) names it
+    ok(!EVERY.some((x) => x[1].indexOf('robertn_waze_cluster') >= 0), 'the whole run (0.38): no line sent anywhere names the old map app', J(EVERY.filter((x) => x[1].indexOf('robertn_waze_cluster') >= 0).slice(0, 3)));
     await R.stop(); await P.stop(); await U.stop(); await G.stop();
     const dt = HRTIME(T0);
     console.log('\n' + passed + ' ok, ' + failed + ' failed, ' + skipped + ' skipped (' + (dt[0] + dt[1] / 1e9).toFixed(1) + ' s)');

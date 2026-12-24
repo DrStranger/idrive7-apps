@@ -888,6 +888,10 @@ async function smartHud() {
     const rS = nr('starting'), rE = nr('error'), rN = nr(undefined);
     ok(rS.r === 'none' && rS.why === 'smart' && rE.r === 'none' && rE.why === 'mapLost' && rN.r === 'none' && rN.why === 'mapLost',
         '18 smart HUD: no_renderer just after On (HUD state starting): smart, not mapLost; the render away for long (error) or no HUD state: mapLost', J([rS, rE, rN]));
+    // 0.38: the HUD map on, the status without hud_why ("?"): not known to be there, never drawn through it; without
+    // hud_cam too (an engine that knows no cameras): the words for an old one
+    const none = () => ({ ok: false, why: 'off' }), u1 = R(M({ hud_why: '?', hud_cam: 'on' }), { hud: none }), u2 = R(M({ hud_why: '?', hud_cam: null }), { hud: none });
+    ok(u1.r === 'none' && u1.why === 'nowhere' && u2.r === 'none' && u2.why === 'oldWoc', '18 smart HUD: hud_why not said ("?"): never through its map; no hud_cam either: oldWoc', J([u1, u2]));
     // the file not written while the map is up (the disk full): write, with its code, not smart; another app's folder before the map: foreign
     const full = Object.assign({}, fs, { writeFileSync: () => { const e = new Error('no access'); e.code = 'EACCES'; throw e; } });
     const exW = new HudExtras({ dir: path.join(TMP, 's18w'), fs: full, log: { info() {}, warn() {} } });
@@ -913,7 +917,7 @@ async function smartHud() {
     i18n.forceLanguage('ru');
     const ww = ['smart', 'noRoom', 'mapLost'].map((why) => pageCams.hudWords({ cams: null }, { r: 'none', why }, { on: true, where: 'hud' }, null));
     i18n.forceLanguage('en');
-    ok(ww[0][0] === 'На HUD: сейчас карта «Карт на приборах»' && ww[0][1] === '#8a96a8' && ww[1][0] === 'На HUD: нет места под картой «Карт на приборах»' && ww[1][1] === '#f0a830' &&
+    ok(ww[0][0] === 'На HUD: сейчас карта телефона' && ww[0][1] === '#8a96a8' && ww[1][0] === 'На HUD: нет места под картой' && ww[1][1] === '#f0a830' &&
         ww[2][0] === 'На HUD: карта пропала — камеры на HUD нет' && ww[2][1] === '#f0a830', '18 smart HUD: the page says smart in grey, noRoom and mapLost in amber', J(ww));
     // the file: a camera under Maps on cluster's arrow (woc), then the route leaves woc: one cam "" (the plate goes), the log's lines
     const cases = [['smart', M({ hud_why: 'route_soon', hud_cam: 'on' })], ['noRoom', M({ hud_cam: 'no_room' })], ['mapLost', M({ hud_why: 'stream_lost', hud_cam: 'on' })]];

@@ -53,7 +53,8 @@ function stepper(p, k) {
         up: i >= 0 && i < st.length - 1 ? () => p.sset(k, st[i + 1]) : null,
     };
 }
-/** The themes whose layout has something (cache per display): the map window, the badge, readout cells. */
+/** The themes whose layout has something (cache per display): the map window, the badge, readout cells. Never BMW's own
+ *  ("off", among the cluster's looks since 0.38.0): it has no layout, and slotsOf() of it would give the last theme's. */
 function layoutsWith(p, e, what) {
     const h = e.hud;
     if (!h || !h.layouts) return [];
@@ -61,6 +62,7 @@ function layoutsWith(p, e, what) {
     const key = e.id + ':' + what + ':' + (h.size ? h.size.join('x') : '');
     if (cache[key]) return cache[key];
     const out = p.looks(e).filter((v) => {
+        if (v === 'off') return false;
         try {
             if (what === 'slots') return h.slotsOf(v).length > 0;
             const l = h.layouts.load(v);

@@ -22,10 +22,16 @@
  * One at a time: a collision warning first, then an assistant's, then the newest Check Control message.
  *
  * new BmwAlerts({ log, enabled: () => bool, readNames: (onName) => stop(), store: { load(), save(obj) }, clean: (text) => text
- *   the fonts can draw })
+ *   the fonts can draw, theme: () => the name of the theme on the cluster now ('off': BMW's own), plate: () => bool,
+ *   that theme has a box for them })
  * alerts.cc(msg), alerts.assist(msg): the signals; alerts.now(): the notification showing, or null:
  * { kind, red, head, title, sub }; alerts.diag(): the settings page's line.
  * alerts.realNow(): the car's own notification only; alerts.enabled(): the setting.
+ * alerts.last (0.38.0): the last real warning that came, for «О приложении», or null: { at (ms), kind: 'cc' | 'collision' |
+ * 'assist', n (the message's number, else 0), theme (what was on the cluster, '' not known), shown (our box had it) }. Set when
+ * a number enters the list or a red warning begins, never by the demo, never for a number of LASTING; for one learnt as
+ * lasting (a door once left open) only after the first minute (what is listed at the start stood there before). Kept in
+ * the store with the names ("last"), written at most once a minute (the last one within the minute when it is over).
  *
  * The BMW warnings demo (alerts_demo.js, the page's "Show BMW warnings") sets alerts.demo: now() gives its notification
  * only while the car has none of its own, and a real warning or a fresh Check Control message stops it at once. The
@@ -48,6 +54,8 @@ const HOLD_MS = 3000;
 const ASSIST_MAX_MS = 20000;                   // a warning on longer than this is stuck: hidden until it changes
 const NAMES_MS = 8000;                         // how long the cluster's message names are listened to, a new number
 const NAMES_GRACE_MS = 60000;                  // never in the first minute after the app starts (the car waking up)
+const LAST_MS = 60000;                         // the last real warning is written at most once in this long
+const KINDS = ['cc', 'collision', 'assist'];
 
 const listedNumber = (n) => typeof n === 'number' && n > 0 && n < 65534;
 const is = (v, name, num) => v === name || v === num;   // enum values come as names or wire numbers
@@ -107,6 +115,13 @@ function ccNote(n, nm, more) {
         sub: (nm && num ? '№' + n : 'Подробности в iDrive: Мой автомобиль') + tail };
 }
 
+/** The store's "last" as kept, or null for anything not its shape (an older file has none). */
+function lastOf(v) {
+    if (!v || typeof v !== 'object' || KINDS.indexOf(v.kind) < 0) return null;
+    if (typeof v.at !== 'number' || !(v.at > 0 && v.at < 4e12)) return null;       // a time a Date can say (till 2096)
+    return { at: v.at, kind: v.kind, n: listedNumber(v.n) ? v.n : 0, theme: typeof v.theme === 'string' ? v.theme.slice(0, 40) : '', shown: v.shown === true };
+}
+
 class BmwAlerts {
     constructor(opts) {
         this.o = opts;
@@ -119,8 +134,12 @@ class BmwAlerts {
         this.names = {};           // number -> { name, red }: the cluster's own text for it
         this.asked = {};           // numbers whose names were listened for since the app started
         this.t0 = Date.now();
+        this.last = null;          // the last real warning (see the top)
+        this.lastTimer = null;     // running: "last" was written less than LAST_MS ago
+        this.lastDue = false;      // a newer one waits for that timer
         try {
             const kept = (opts.store && opts.store.load()) || {};
+            this.last = lastOf(kept.last);
             Object.assign(this.names, kept.names && typeof kept.names === 'object' ? kept.names : kept);
             (Array.isArray(kept.lasting) ? kept.lasting : []).forEach((n) => { if (listedNumber(n) && this.lasting.indexOf(n) < 0) this.lasting.push(n); });
             Object.keys(this.names).forEach((k) => { const v = this.names[k]; if (!v || typeof v.name !== 'string') delete this.names[k]; });
@@ -213,6 +232,19 @@ class BmwAlerts {
         if (fresh.some((n) => !this.names[n] && !this.asked[n])) this._readNames();
         if (this.ccShow.join() !== was) this.log.info('check control shown: ' + (this.ccShow.join(', ') || 'none'));
         if (fresh.length && this._on()) this._realCame('a real BMW message');
+        const late = Date.now() - this.t0 >= NAMES_GRACE_MS;
+        const real = this.ccShow.find((n) => fresh.indexOf(n) >= 0 && (this.lasting.indexOf(n) < 0 || (late && LASTING.indexOf(n) < 0)));
+        if (real !== undefined) this._came('cc', real);
+    }
+
+    /** A real warning came: kept as the last one, written now or, within a minute of the last write, when that is over. */
+    _came(kind, n) {
+        let theme = '', plate = false;
+        try { theme = typeof this.o.theme === 'function' ? String(this.o.theme() || '').slice(0, 40) : ''; } catch (e) { theme = ''; }
+        try { plate = typeof this.o.plate === 'function' && this.o.plate() === true; } catch (e) { plate = false; }
+        this.last = { at: Date.now(), kind, n: n || 0, theme, shown: this._on() && plate && theme !== '' && theme !== 'off' };
+        this.lastDue = true;
+        if (!this.lastTimer) this._save();
     }
 
     _hideAfter(n, ms) {
@@ -258,7 +290,16 @@ class BmwAlerts {
         }
     }
 
-    _save() { try { if (this.o.store) this.o.store.save({ names: this.names, lasting: this.lasting }); } catch (e) { /* read-only */ } }
+    _save() {
+        const o = { names: this.names, lasting: this.lasting };
+        if (this.last) o.last = this.last;
+        try { if (this.o.store) this.o.store.save(o); } catch (e) { /* read-only */ }
+        if (!this.lastDue) return;
+        this.lastDue = false;
+        clearTimeout(this.lastTimer);
+        this.lastTimer = setTimeout(() => { this.lastTimer = null; if (this.lastDue) this._save(); }, LAST_MS);
+        if (this.lastTimer && this.lastTimer.unref) this.lastTimer.unref();
+    }
 
     _namesDone() {
         clearTimeout(this.namesTimer); this.namesTimer = null;
@@ -287,6 +328,7 @@ class BmwAlerts {
             clearTimeout(this.holdTimer); this.holdTimer = null;
             this.assistShow = w;
             if (this._on()) this._realCame('a real BMW warning');
+            this._came(w.kind, 0);
         } else {
             this.log.info('BMW warning over');
             clearTimeout(this.holdTimer);
@@ -306,7 +348,7 @@ class BmwAlerts {
     }
 
     stop() {
-        clearTimeout(this.holdTimer); clearTimeout(this.graceTimer); this._namesDone();
+        clearTimeout(this.holdTimer); clearTimeout(this.graceTimer); clearTimeout(this.lastTimer); this.lastTimer = null; this._namesDone();
         Object.keys(this.stuck).forEach((k) => clearTimeout(this.stuck[k]));
         Object.keys(this.lastingTimers).forEach((k) => clearTimeout(this.lastingTimers[k]));
     }

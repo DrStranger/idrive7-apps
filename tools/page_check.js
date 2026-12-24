@@ -25,16 +25,17 @@
  *      developer's lines.
  *   4. Nothing cut: no text past the page's edges or wider than its button, no "…" cut.
  *   5. Targets inside the view, at least 52 px high (56 but chips), at most 30 on a view, keys unique; the main screen
- *      11 (12 with a task or the line «Обновлено до …»; 10 / 11 without page_cams.js), "More" 14 (12 tiles since
+ *      11 (12 with a task or the line «Обновлено до …»; 10 / 11 without page_cams.js; 0.38: one more, last, with the
+ *      hint of BMW's own cluster), "More" 14 (12 tiles since
  *      0.29.0, Back, «Что нового» last since 0.34; 13 without page_news.js), the recorder 5.
  *   6. Every view but the main one has "‹ Back" as its first target, and onBack() returns to its parent; on the main
  *      screen onBack() is false.
- *   7. ‹ › write lookKey() and go round without off and the calibrations; the switches write c_on / h_on; a pick in the
- *      gallery sets on.
+ *   7. ‹ › write lookKey() and go round without the calibrations, the HUD's without off (0.38: the cluster's off is BMW's
+ *      own cluster, before the first theme); the switches write c_on / h_on; a pick in the gallery sets on.
  *   8. English: no Cyrillic.
  *   9. The software path: the main screen only, no arrows or switches, the "Change: ..." line.
  *  10. where() translates every "where" of every layout; RU has every L() key of the sources.
- *  11. The one-time "on" migration (byMode off and "off").
+ *  11. The one-time "on" migration of the HUD (byMode off and "off"; 0.38: the cluster's "off" is kept as chosen).
  *   2 also finds atlas entries that are only an empty box (the original bake's ← ↑ → ↓ ✕ │ are), drawn or not: every
  *   value of page_text RU and of the kit's ru.json is looked at in label and bold at each size; 4 also takes the page's
  *   own count of texts it cut (page.js tx(): page.cuts / page.cutList) and numbers broken over two lines.
@@ -81,7 +82,7 @@
  * и SPORT+ · шкала 1,2 g»; app.json c_gBall after c_badgeBMW ("reset": 1), "gBall" the cluster's own in main.js, the
  * kit's catalog in Russian (and the cameras' still).
  * 0.34 (newsChecks, «Что нового», shared/page_news.js): the notes newest first, the newest of app.json's version, 3
- * kept (0.36: 0.36, 0.35, 0.34), 1-5 lines and 0-2 to do each in en and ru, every menu name in them a name the page
+ * kept (0.38: 0.38, 0.37, 0.36), 1-5 lines and 0-2 to do each in en and ru, every menu name in them a name the page
  * draws; the Russian words of the review (the layout «Авто», no «огни»); 0.36's notes for the driver only (no menu path
  * into a developer's view in any version's notes, its cameras line and to-do at «Ещё › Сервер», the G-ball's at
  * «Ещё › G-метр › Шар перегрузок», no «вся Европа» or built-in base); only page.js loads the file; a new data folder shows no line; an update shows «Обновлено до <v> · Что нового» first (12
@@ -114,6 +115,15 @@
  * 0.36.0 (packageLists, the last look): PK1 the calibrations in no hudLayout option yet taken by the engine; PK2 app.json
  * texts.ru for the Store; PK3 the package's notes; PK4 no RHMI component of a hidden setting (mgu.js; build.py with
  * python3); PK5 the CHANGELOG entry of this version gives this suite's count (Node 8's skips included).
+ * 0.38 (bmwLook, oneAppLines, hudFaults, camsNowhere, oneAppCards, mapRows): BMW's own cluster as the cluster's first look: ‹ › over it and back,
+ * 14 cards in the gallery (15 for a mode with «the same»), «BMW с картой» with its picture only while the phone's map is
+ * known to be on for the cluster, the hint and «Вижу карту» (bmwMapSeen), a pick that turns the switch on, the choice
+ * kept over a checks.json that is gone or torn. The line of a theme drawn instead of a broken one, the red line of BMW's
+ * warnings off in the themes (on the road before all that may stay up), the map engine and BMW's last warning in «О
+ * приложении». The HUD map's fault on the map's card, the cameras with nowhere to show. The two one-time cards: the old
+ * map app spoken of only when all four conditions are known and so, each unknown a silence, own settings first, COMFORT
+ * once. «Карта»'s two rows: every value of both displays and each link, the exact lines sent, neither changing the
+ * other's display; an engine that is not ours never told green about its HUD map.
  *
  * It loads shared/ as the car does ("./kit/<x>" from shared/ is kit/runtime/<x>.js; shared/panel and shared/hud are
  * apps/cat_clusters/panel and hud), like tools/hud_fit_check.js. Data goes to a temporary folder; nothing of the repo
@@ -843,7 +853,7 @@ function checkFrame(s, meta) {
     // 0.33.0: the sources of the cameras' base as the pack names them (Latin, folded to the page's letters: page_cams.js raw())
     const camsRaw = meta.view === 'camsCountries' ? (s.w && s.w.page && s.w.page._camsRaw) || [] : [];
     const isDev = (t) => meta.dev || mapRaw.indexOf(t.s) >= 0 || camsRaw.indexOf(t.s) >= 0;
-    s.texts.forEach((t) => {
+    s.texts.forEach((t, idx) => {
         if (t.frame) return;
         counts.texts++;
         // 1. size (0.33.0: «Камеры: страны» may take its names and notes down to 18 px to fit, CONTRACT-CAMS §V.6)
@@ -867,7 +877,9 @@ function checkFrame(s, meta) {
         if (!t.literal && !meta.sheet && /[A-Za-z]/.test(t.s)) issue('literal', where, '"' + clip(t.s) + '" drawn through the kit\'s t() (literal: false)');
         // 3. / 8. the language
         if (s.lang === 'ru' && !isDev(t)) {
-            const left = latinLeft(t.s);
+            // («Cluster renderer» broken over two lines is that name still)
+            const nx = s.texts[idx + 1], pv = s.texts[idx - 1], own = nx && /Cluster$/.test(t.s) && /^renderer/.test(nx.s) ? t.s.slice(0, -7) : pv && /^renderer/.test(t.s) && /Cluster$/.test(pv.s) ? t.s.slice(8) : t.s;
+            const left = latinLeft(own);
             if (left) issue('latin', where, '"' + clip(t.s) + '": Latin "' + left + '"');
         }
         if (s.lang === 'en') {
@@ -972,6 +984,8 @@ const LATIN_OK = THEME_NAMES.concat(optionLabels('c_badge'), [
     'Bluetooth', 'RaceBox',
     // 0.37, the search for a known Wi-Fi: the phone, the Store component's own title, the label in capitals
     'iPhone', 'Internet uplink', 'WI-FI',
+    // 0.38, the map engine: the tool's own name, as the Store lists it under «Системные утилиты»
+    'Maps on cluster',
 ]).sort((a, b) => b.length - a.length);
 /** The Latin left in s once the allowed names, units (°C, °F) and hex numbers (0x351) are taken out; '' when none. */
 function latinLeft(s) {
@@ -1033,14 +1047,15 @@ const VIEW = {};
 VIEWS.forEach((v) => { VIEW[v.name] = v; });
 const NAVKEY = {};          // view name -> the key pressed to open it from its parent (the Russian run's)
 
-/** The main screen's targets by role (spec 3.1): task, the two cards' switch, ‹, picture, ›, «Карта», «Камеры» (0.33.0), «Ещё». */
+/** The main screen's targets by role (spec 3.1): task, the two cards' switch, ‹, picture, ›, «Карта», «Камеры» (0.33.0), «Ещё», and 0.38 the hint's «Вижу карту». */
 function classifyMain(s, w) {
     const both = w.engines.filter((e) => e.hud).length === 2, only = w.engines.filter((e) => e.hud).map((e) => e.id)[0];
-    const out = { task: -1, c: { arrows: [] }, h: { arrows: [] }, map: -1, cams: -1, more: -1, other: [], order: [] };
+    const out = { task: -1, c: { arrows: [] }, h: { arrows: [] }, map: -1, cams: -1, more: -1, hint: -1, other: [], order: [] };
     s.targets.forEach((g, i) => {
         const cx = g.x + g.w / 2, cy = g.y + g.h / 2;
         let role;
-        if (cy < 100) { out.task = i; role = 'task'; } else if (cy > 424) {
+        // 0.38: «Вижу карту» of the hint under the cards (BMW's own cluster chosen, the phone's map on)
+        if (g.key === 'bmwMapSeen') { out.hint = i; role = 'hint'; } else if (cy < 100) { out.task = i; role = 'task'; } else if (cy > 424) {
             // the bottom row: «Карта» 16/852, «Камеры» 884/492, «Ещё» 1392/192 (without page_cams.js: «Ещё» 884/700)
             const camsRow = !!(w.page && w.page.camsPage);
             if (cx < 876) { out.map = i; role = 'map'; } else if (camsRow && cx < 1384) { out.cams = i; role = 'cams'; } else { out.more = i; role = 'more'; }
@@ -1197,10 +1212,11 @@ function mainChecks(w, s, state) {
     const camsRow = !!(w.page && w.page.camsPage);
     if (camsRow) want.push('cams');
     want.push('more');
+    if (m.hint >= 0) want.push('hint');
     const allOn = both && w.store.get('c_on') !== false && w.store.get('h_on') !== false;
     if (w.path === 'gpu') {
         const n = camsRow ? 11 : 10;
-        if (allOn && s.targets.length !== n + (m.task >= 0 ? 1 : 0)) issue('main', where, s.targets.length + ' targets (' + n + ', ' + (n + 1) + ' with a task): ' + clip(s.targets.map((g, i) => g.key + ' "' + s.label(i) + '"').join(', '), 240));
+        if (allOn && s.targets.length !== n + (m.task >= 0 ? 1 : 0) + (m.hint >= 0 ? 1 : 0)) issue('main', where, s.targets.length + ' targets (' + n + ', ' + (n + 1) + ' with a task): ' + clip(s.targets.map((g, i) => g.key + ' "' + s.label(i) + '"').join(', '), 240));
         if (JSON.stringify(m.order) !== JSON.stringify(want)) issue('main', where, 'the controller\'s order ' + m.order.join(' ') + ' (spec: ' + want.join(' ') + ')');
     }
     if (w.lang === 'ru') {
@@ -1212,21 +1228,22 @@ function mainChecks(w, s, state) {
 
 /** What the spec says a view shows (Russian words, checked on the Russian run). */
 const EXPECT = {
-    // 0.37: the newest notes: the search for the Wi-Fi when parked, its button, the logs
-    news: [/^ЧТО ДЕЛАТЬ$/, /^После поездки с «Самописцем» машина на стоянке сразу ищет ваш Wi-Fi и отправляет поездки$/, /^На стоянке: «Ещё» › «Сервер» › «Найти сеть сейчас»$/,
-        /^«Ещё» › «О приложении»$/, /Эта страница всегда в «Ещё»/],
+    // 0.38: the newest notes: one app for the map, BMW's cluster among the themes, the theme that opens another; what to do
+    news: [/^ЧТО ДЕЛАТЬ$/, /^Новый выбор среди тем: BMW с картой$/, /^Движок карты идёт вместе с приложением: Store ставит его сам$/, /^Стрелками на карточке приборов найдите «BMW с картой»$/,
+        /^«Карта»$/, /^«Ещё» › «О приложении»$/, /Эта страница всегда в «Ещё»/],
     more: [/^Что нового$/, /Темы по режимам/, /Датчики в темах/, /Вид приборов/, /Вид HUD/, /HUD: положение/, /Предупреждения и лампы/, /G-метр/, /Машина и единицы/, /(^| )Демо( |$)/, /Самописец/, /^Сервер$/, /^О приложении$/],
     p1: [/Менять тему с режимом езды/, /COMFORT/, /SPORT/, /ECO PRO/],
     p3: [/Шильдик/, /Сама карта — в карточке «Карта» на главном экране\./, /Ночью темнее/, /Показывать наддув/, /Предупреждения BMW внутри темы/, /Не закрывать нижнюю полосу BMW/, /Праздничное оформление/],
     // 0.28.0: the directions' note names both sources (BMW's guidance, else Maps on cluster's own turn)
-    p4: [/Цвета/, /Часы/, /Температура масла/, /Температура охлаждающей жидкости/, /Наддув/, /Подсказки поворотов/, /Сначала от навигации BMW, иначе от «Карт на приборах»/],
+    p4: [/Цвета/, /Часы/, /Температура масла/, /Температура охлаждающей жидкости/, /Наддув/, /Подсказки поворотов/, /Сначала от навигации BMW, иначе от движка карты/],
     p5: [/Размер/, /По центру/],
     p6: [/МИГАТЬ КРАСНЫМ, ЕСЛИ ВЫШЕ/i, /ЛАМПЫ ПЕРЕКЛЮЧЕНИЯ/i, /Отсечка/, /Беречь холодный мотор/, /Проверить лампы/],
     p7: [/Шкала/, /След/, /Поменять лево и право/, /Торможение сверху/, /Сбросить/],
     p8: [/МАШИНА/i, /Бак/, /Запускать вместе с машиной/, /Язык страницы/, /^Единицы$/, /Часы/],
     p9: [/ПОЕЗДКА/, /Показать демо/, /УВЕДОМЛЕНИЯ BMW/, /Показать уведомления BMW/, /^КАМЕРЫ$/, /^Показать на приборке$/, /^Пять шагов, около 30 секунд\. Только на приборах, стоя\.$/],
     // 0.36: «О приложении» (page_about.js) with the mode off: no «Разработчик ›»
-    about: [/^Cat Clusters \d+\.\d+\.\d+$/, /^ЧТО РАБОТАЕТ$/, /^Приборы: /, /^HUD: /, /^Cluster renderer: /, /^Все настройки списком$/, /^ЖУРНАЛ$/, /^ДАННЫЕ$/,
+    // (0.38: the map engine, a row of its own, and the last warning of BMW's)
+    about: [/^Cat Clusters \d+\.\d+\.\d+$/, /^ЧТО РАБОТАЕТ$/, /^Приборы: /, /^HUD: /, /^Cluster renderer: /, /^Движок карты: /, /^Предупреждени[ея] BMW/, /^Все настройки списком$/, /^ЖУРНАЛ$/, /^ДАННЫЕ$/,
         /^Камеры: участники OpenStreetMap, лицензия ODbL\./],
     p11: [/ЗАПИСЬ/, /ОТПРАВКА/, /Записывать поездки/, /^Сервер$/, /^привязан$/, /Отправить сейчас/, /Стереть всё/, /На флеше: 4,2 из 32,0 МБ · 3 поездки/,
         /Пишет датчики и GPS каждой поездки/],
@@ -1236,10 +1253,11 @@ const EXPECT = {
         /База камер \(только привязанной машине\), журналы приложения и карты после поездки/, /^Подключить заново$/, /^Отключить$/, /Ваш сервер: база камер/],
     confirm_disconnect: [/^Отключить от сервера rec\.example\.ru\?$/, /Поездки останутся на флеше\. Камеры и отправка вернутся/, /^Отключить$/, /^Отмена$/],
     badge: [/СЕРИЯ/i, /МОДЕЛЬ/i, /Буквы BMW перед моделью/, /Без шильдика/],
-    gallery_cluster: [/ТЕМА ПРИБОРОВ/],
+    gallery_cluster: [/ТЕМА ПРИБОРОВ/, /Штатные BMW/],
     gallery_hud: [/РАСКЛАДКА HUD/],
     gallery_mode: [/Штатные BMW/],
-    map: [/Показывать на/, /Карта в теме/, /^Ещё$/],
+    // 0.38: two rows for where the map is («Показывать на» and «Карта в теме» are gone)
+    map: [/^Показывать на приборах$/, /^Показывать на HUD$/, /^Ещё$/],
     // 0.36 (B4): the logs, «Подробнее ›»; «Обновить состояние» in the developer mode only (mapB4)
     // (the logs' button and «Android Auto…» only with Maps on cluster there: mapB4's «logs: parked»; this world has none)
     mapMore: [/^CarPlay: /, /Перезапуск CarPlay/, /^Подробнее$/],
@@ -1269,7 +1287,8 @@ function viewChecks(w, s, name) {
     // B3: the cameras' show is «Демо»'s (moved from «Камеры»): its button there, none in «Камеры»
     if (name === 'p9' && s.keys.indexOf('camsDemo') < 0) issue('views', where, 'no target camsDemo (the cameras\' show)');
     if (name === 'cams' && s.keys.indexOf('camsDemo') >= 0) issue('views', where, 'the cameras\' show still in «Камеры»');
-    if (name === 'gallery_cluster' && s.targets.length !== 14) issue('main', where, s.targets.length + ' targets (13 themes and Back: 14)');
+    // (0.38: the first card is BMW's own cluster)
+    if (name === 'gallery_cluster' && s.targets.length !== 15) issue('main', where, s.targets.length + ' targets (BMW\'s own, 13 themes and Back: 15)');
     if (name === 'gallery_hud' && s.targets.length !== 14) issue('main', where, s.targets.length + ' targets (13 layouts and Back: 14)');
     if (name === 'p3' && w.lang === 'ru') {
         const notch = s.has(/Место для камеры водителя/);
@@ -1357,7 +1376,7 @@ async function viewStates(lang) {
         { view: 'p9', state: 'warnings, the lever not in P ' + hud, o: { hud, lever: 'D' }, expect: L && [/^Поставьте рычаг в P и остановитесь$/], noAlerts: true },
         { view: 'p9', state: 'warnings, no lever from the car ' + hud, o: { hud, lever: null }, expect: L && [/^Поставьте рычаг в P и остановитесь$/], noAlerts: true },
         { view: 'p9', state: 'warnings, the cluster taken ' + hud, o: { hud }, set: (w) => { toClient(eng(w, 'cluster').client, { ev: 'target', target: 'panel', state: 'parked', holder: 'foreign', reason: 'parked behind foreign' }); },
-            expect: L && [/Приборы заняты: «Карты на приборах», другое приложение или BMW/], noAlerts: true },
+            expect: L && [/Приборы заняты: движок карты, другое приложение или BMW/], noAlerts: true },
         { view: 'p9', state: 'warnings, not drawing yet ' + hud, o: { hud }, set: (w) => { eng(w, 'cluster').alertsDemoBlocked = () => 'notready'; }, expect: L && [/^Приборы ещё не рисуют$/], noAlerts: true },
         { view: 'p9', state: 'warnings, no DEMO tag ' + hud, o: { hud }, set: (w) => { eng(w, 'cluster').alertsDemoBlocked = () => 'notag'; }, expect: L && [/^Приборы сейчас не могут показать метку DEMO$/], noAlerts: true },
         { view: 'p9', state: 'warnings, no cluster at all ' + hud, o: { hud, pageEngines: ['hud'] }, expect: L && [/^Уведомления BMW показываются только на приборах$/], noAlerts: true },
@@ -1502,7 +1521,8 @@ async function arrowsAndSwitches(lang) {
     const w = await makeWorld({ name: lang + ' arrows', lang, hud: '480x240' });
     if (!w.page) return;
     const cycleOf = (key, out) => optionLabels(key).length && APP_JSON.settings.find((x) => x.key === key).options.map((o) => o[0]).filter((v) => out.indexOf(v) < 0);
-    const CYC = { c: cycleOf('c_hudLayout', ['off', 'grid', 'mapcal']), h: cycleOf('h_hudLayout', ['off', 'grid', 'wincal']) };
+    // 0.38: the cluster's ring has BMW's own cluster ('off') before the themes; the HUD's has not
+    const CYC = { c: cycleOf('c_hudLayout', ['grid', 'mapcal']), h: cycleOf('h_hudLayout', ['off', 'grid', 'wincal']) };
     for (const card of ['c', 'h']) {
         const key = card + '_hudLayout', list = CYC[card], what = lang + ' ' + (card === 'c' ? 'cluster' : 'HUD') + ' card';
         let s = await goMain(w), m = classifyMain(s, w);
@@ -1514,13 +1534,14 @@ async function arrowsAndSwitches(lang) {
             if (m[card].next === undefined) break;
         }
         const exp = list.map((_, i) => list[(list.indexOf(start) + 1 + i) % list.length]);
-        ok(JSON.stringify(seen) === JSON.stringify(exp), what + ': › goes round the ' + list.length + ' ' + (card === 'c' ? 'themes' : 'layouts') + ' in order, without off and calibrations', 'got ' + seen.join(' '));
+        ok(JSON.stringify(seen) === JSON.stringify(exp) && list.length === (card === 'c' ? 14 : 13) && (card === 'c') === (seen.indexOf('off') >= 0),
+            what + ': › goes round the ' + (card === 'c' ? '13 themes and BMW\'s own cluster (before the first)' : list.length + ' layouts, without off') + ' in order, without calibrations', 'got ' + seen.join(' '));
         s = await pressAt(w, s, m[card].prev);
         ok(w.store.get(key) === list[(list.indexOf(start) - 1 + list.length) % list.length], what + ': ‹ goes back one (and round)', w.store.get(key));
-        // from a calibration (set elsewhere): › gives a theme
+        // from a calibration (set elsewhere): › gives a theme, not BMW's own
         w.store.set(key, card === 'c' ? 'grid' : 'wincal');
         s = await frame(w); m = classifyMain(s, w);
-        if (m[card].next !== undefined) { s = await pressAt(w, s, m[card].next); ok(list.indexOf(w.store.get(key)) >= 0, what + ': › from a calibration gives a theme', w.store.get(key)); }
+        if (m[card].next !== undefined) { s = await pressAt(w, s, m[card].next); ok(list.indexOf(w.store.get(key)) >= 0 && w.store.get(key) !== 'off', what + ': › from a calibration gives a theme', w.store.get(key)); }
         w.store.set(key, start);
         // the drive mode's key while it changes with the drive mode (lookKey)
         const eng = w.engines.find((e) => e.id === (card === 'c' ? 'cluster' : 'hud')).hud;
@@ -1622,7 +1643,8 @@ async function states(lang) {
         { state: 'HUD off', o: { values: { h_on: false } }, expect: L && [/Штатный HUD BMW/] },
         { state: 'both off', o: { values: { c_on: false, h_on: false } }, expect: L && [/Показываются штатные приборы и HUD BMW/] },
         { state: 'by mode, SPORT differs', o: { values: { c_inSport: 'gt3' } }, set: (w) => { eng(w, 'cluster').driveMode = 'sport'; eng(w, 'cluster')._rebuild(); }, expect: L && [/для режима SPORT/] },
-        { state: 'by mode, off in SPORT', o: { values: { c_inSport: 'off' } }, set: (w) => { eng(w, 'cluster').driveMode = 'sport'; eng(w, 'cluster')._rebuild(); }, expect: L && [/в режиме SPORT/] },
+        // (0.38: 'off' is a choice like a theme: the card says for which mode, no more why nothing of ours is drawn)
+        { state: 'by mode, off in SPORT', o: { values: { c_inSport: 'off' } }, set: (w) => { eng(w, 'cluster').driveMode = 'sport'; eng(w, 'cluster')._rebuild(); }, expect: L && [/^Штатные приборы BMW$/, /для режима SPORT/] },
         { state: 'no cluster engine', o: { noCluster: true }, expect: L && [/Приборы не запустились/] },
         { state: 'no HUD engine', o: { noHud: true }, expect: L && [/HUD не запустился/] },
         { state: 'connecting', o: { noRender: true }, expect: L && [/Подключаюсь к приборам/] },
@@ -1651,7 +1673,13 @@ async function states(lang) {
         { state: 'HUD problem, the words', o: {}, set: (w) => { const h = eng(w, 'hud'); h.problem = 'layouts/daily.json is not valid JSON (x)'; h._status(); }, expect: L && [/^Ошибка на HUD — подробности: «Ещё» › «О приложении»$/] },
         { state: 'car data stuck', o: { sig: fakeSigProbe({ ns: { Light: 'hung', VSM: 'ok' } }).sig }, expect: L && [/^Часть данных машины зависла — вернётся после перезапуска iDrive$/], tone: '#f0a830' },
         { state: 'car data skipped, not stuck', o: { sig: fakeSigProbe({ ns: { Light: 'skipped', VSM: 'ok' } }).sig }, expect: L && [/Всё работает/], absent: /зависла|stuck/ },
-        { state: 'map in Minimal', o: { values: { c_mapInTheme: true, c_hudLayout: 'minimal', c_byMode: false } }, expect: L && [/в теме Minimal нет окна для карты/] },
+        // 0.38: a theme without a window is no fault (the map in the themes is the default now): the line of state stays well,
+        // the map's card says it in grey
+        { state: 'map in Minimal', o: { values: { c_mapInTheme: true, c_hudLayout: 'minimal', c_byMode: false } }, set: (w) => { mapState(w, { W: MW({ hosted: 0, hud: 0, hud_why: 'off' }), ps: MPS() }); },
+            expect: L && [/^Всё работает · приборы: Minimal/, /^в теме Minimal нет окна для карты$/], absent: /кроме карты/, grey: 'в теме Minimal нет окна для карты' },
+        // ... nor is a car the engine does not support: nothing to repair there
+        { state: 'map on a car not supported', o: { values: { c_mapInTheme: true, c_hudLayout: 'track', c_byMode: false } }, set: (w) => { mapState(w, { W: MW({ state: 'unsupported', hosted: 0, hud: 0, hud_why: 'off' }), ps: MPS() }); },
+            expect: L && [/^Всё работает · приборы: Track/, /^эта машина не поддерживается$/], absent: /кроме карты/, grey: 'эта машина не поддерживается' },
     ].concat(WAZE_CODES.map((code) => ({ state: 'map ' + code, o: { values: { c_mapInTheme: true } },
         set: (w) => { const c = eng(w, 'cluster'); c.waze.info = () => ({ text: 'Waze says ' + code, up: code === 'showing', ok: ['off', 'moving', 'showing', 'waitCluster', 'waitTheme', 'waitDraw', 'waiting', 'waitMap'].indexOf(code) >= 0, code }); c._status(); } })));
     for (const st of S) {
@@ -1670,6 +1698,7 @@ async function states(lang) {
             if (st.chip && !(s.tabs && s.tabs.badges || []).some((b) => b.text === st.chip)) issue('words', where, 'no header chip ' + st.chip + ' (' + JSON.stringify(s.tabs && s.tabs.badges) + ')');
             if (st.absent && s.has(st.absent)) issue('words', where, st.absent + ' shows (status: ' + clip(statusOf(s)) + ')');
             if (st.tone) { const t = s.texts.find((x) => !x.frame && x.y > 50 && x.y <= 100 && x.size >= 28); if (!t || String(t.color).toLowerCase() !== st.tone) issue('words', where, 'the phrase not in ' + st.tone + ': ' + (t && t.color)); }
+            if (st.grey && L) { const t = s.texts.find((x) => !x.frame && x.s === st.grey), dim = String(require(path.join(SHARED, 'page_style.js')).C.dim).toLowerCase(); if (!t || String(t.color).toLowerCase() !== dim) issue('words', where, '«' + st.grey + '» not in grey: ' + (t ? t.color : 'not drawn')); }
             if (st.task && classifyMain(s, w).task < 0) issue('main', where, 'the task is no target');
             if (st.task && st.press && classifyMain(s, w).task >= 0) {
                 const s2 = await pressAt(w, s, classifyMain(s, w).task);
@@ -1764,7 +1793,8 @@ async function softwarePath(lang) {
 
 async function migration() {
     const cases = [
-        { name: 'cluster byMode off + off', values: { c_byMode: false, c_hudLayout: 'off' }, want: { c_on: false, c_hudLayout: 'track' } },
+        // 0.38: 'off' is BMW's own cluster, a look of its own: kept as chosen, the switch left on
+        { name: 'cluster byMode off + off', values: { c_byMode: false, c_hudLayout: 'off' }, want: { c_on: true, c_hudLayout: 'off' } },
         { name: 'HUD byMode off + off', values: { h_byMode: false, h_hudLayout: 'off' }, want: { h_on: false, h_hudLayout: 'daily' } },
         { name: 'cluster byMode on + off', values: { c_byMode: true, c_hudLayout: 'off' }, want: { c_on: true, c_hudLayout: 'off' } },
         { name: 'the defaults (Track, Daily)', values: {}, want: { c_on: true, h_on: true, c_hudLayout: 'track', h_hudLayout: 'daily' } },
@@ -1778,9 +1808,9 @@ async function migration() {
         const other = Object.keys(w.store.values).filter((k) => !(k in c.want) && JSON.stringify(w.store.values[k]) !== JSON.stringify(k in c.values ? c.values[k] : (APP_JSON.settings.find((x) => x.key === k) || {}).default));
         ok(!other.length, 'migration: ' + c.name + ': nothing else changes', other.join(', '));
         // once only: the same data again, the value set back by hand, stays
-        if (c.name === 'cluster byMode off + off') {
-            const w2 = await makeWorld({ name: 'migration again', lang: 'en', dir: w.dir, values: { c_byMode: false, c_hudLayout: 'off', c_on: true } });
-            ok(w2.store.get('c_on') === true && w2.store.get('c_hudLayout') === 'off', 'migration: once only (marked in the data folder)', 'c_on ' + w2.store.get('c_on') + ', c_hudLayout ' + w2.store.get('c_hudLayout'));
+        if (c.name === 'HUD byMode off + off') {
+            const w2 = await makeWorld({ name: 'migration again', lang: 'en', dir: w.dir, values: { h_byMode: false, h_hudLayout: 'off', h_on: true } });
+            ok(w2.store.get('h_on') === true && w2.store.get('h_hudLayout') === 'off', 'migration: once only (marked in the data folder)', 'h_on ' + w2.store.get('h_on') + ', h_hudLayout ' + w2.store.get('h_hudLayout'));
         }
     }
 }
@@ -1986,7 +2016,7 @@ function appJson() {
     ok(ul && ul.type === 'choice' && ul.default === 'auto' && JSON.stringify((ul.options || []).map((o) => o[0])) === '["auto","ru","en"]', 'app.json: uiLanguage (auto, ru, en; auto)', JSON.stringify(ul));
     const main = (APP_JSON.screens || []).find((x) => x.name === 'MAIN');
     ok(main && JSON.stringify(main.buttons) === JSON.stringify([['BTN_SETTINGS', 'All settings']]), 'app.json: the MAIN screen has only BTN_SETTINGS "All settings"', JSON.stringify(main && main.buttons));
-    ok(APP_JSON.version === '0.37.0', 'app.json: version 0.37.0', APP_JSON.version);
+    ok(APP_JSON.version === '0.38.0', 'app.json: version 0.38.0', APP_JSON.version);
     const shared = APP_JSON.shared || [];
     const want = ['page_text.js', 'page_status.js', 'page_views.js', 'pick_sheet.js', 'alerts_demo.js', 'page_recorder.js',
         'rec_format.js', 'rec_store.js', 'rec_signals.js', 'recorder.js', 'rec_upload.js', 'rec_roots.js', 'woc_ctl.js', 'page_map.js',
@@ -2737,17 +2767,18 @@ async function mapNightRow() {
         T + ': app.json c_mapNight 100 / 80 / 60 (100 by default), «Карта ночью» in page_text');
     let w = await makeWorld({ name: T + ' off', lang: 'ru', values: { c_mapInTheme: false } });
     let s = await open(w, 'map');
-    ok(!s.has(/Карта ночью/) && s.keys.indexOf('set:mapNight') < 0, T + ': the map not in the theme: no «Карта ночью» on «Карта»', clip(s.all.join(' / '), 200));
+    ok(!s.has(/Карта ночью/) && s.keys.indexOf('set:mapNight') < 0, T + ': the map not in the themes: no «Карта ночью» on «Карта»', clip(s.all.join(' / '), 200));
     dispose(w);
     w = await makeWorld({ name: T, lang: 'ru', values: { c_mapInTheme: true } });
     s = await open(w, 'p3');
-    ok(['set:mapInTheme', 'set:mapNight', 'open:map'].every((k) => s.keys.indexOf(k) < 0) && !s.has(/^Карта в теме$/) && !s.has(/^Карта ночью$/) && s.has(/Окно для карты есть в темах/),
+    ok(['set:mapInTheme', 'set:mapCluster', 'set:mapNight', 'open:map'].every((k) => s.keys.indexOf(k) < 0) && !s.has(/^Карта в теме$/) && !s.has(/^Карта ночью$/) && s.has(/Окно для карты есть в темах/),
         T + ': «Вид приборов» has no «Карта в теме», «Карта ночью» or «Карта ›» (0.36: «Карта»\'s alone), the themes with the window stay', clip(s.keys.join(' '), 200));
+    mapState(w, { W: MW(), ps: MPS() });
     s = await open(w, 'map');
     checkFrame(s, { view: 'map', state: 'map at night' });
-    const i = s.keys.indexOf('set:mapNight'), m = s.keys.indexOf('set:mapInTheme');
+    const i = s.keys.indexOf('set:mapNight'), m = s.keys.indexOf('set:mapHud');
     ok(i >= 0 && s.label(i).indexOf('Карта ночью') >= 0 && s.label(i).indexOf('100 %') >= 0 && m >= 0 && s.targets[i].y > s.targets[m].y && Math.abs(s.targets[i].x - s.targets[m].x) < 2,
-        T + ': the map in the theme: «Карта ночью · 100 %» under «Карта в теме», in «Карта»\'s left column', i >= 0 ? s.label(i) : clip(s.keys.join(' '), 200));
+        T + ': the map in the themes: «Карта ночью · 100 %» under «Показывать на HUD», in «Карта»\'s left column', i >= 0 ? s.label(i) : clip(s.keys.join(' '), 200));
     s = await pressKey(w, s, 'set:mapNight');
     const picks = s.keys.filter((k) => /^pick:\d/.test(k));
     ok(w.page.picker && picks.join(' ') === 'pick:100 pick:80 pick:60' && s.has(/^100 %$/) && s.has(/^80 %$/) && s.has(/^60 %$/), T + ': a list of 100 %, 80 %, 60 %', picks.join(' '));
@@ -2815,7 +2846,7 @@ async function mapViews(lang) {
             expectRaw: [/^brand_new$/] },
         { state: 'the HUD map lost, restart possible', o: { W: MW(LOST), ps: MPS(), kmh: 0 }, expect: R && [/пропала карта телефона: «Вернуть карту на HUD» или переподключите телефон/, /^Вернуть карту на HUD$/], key: 'restore' },
         { state: 'the cluster map lost', o: { W: MW({ state: 'idle', reason: 'Stream lost: the decoder gave up', hud: 0, hud_why: 'off' }), ps: MPS(), kmh: 0 }, expect: R && [/^Вернуть карту$/], key: 'restore' },
-        { state: 'the HUD map lost, woc 0.16.10', o: { W: MW(LOST), ps: MPS({ carplay_restart: undefined }) }, expect: R && [/Обновите «Карты на приборах» или переподключите телефон/], nokey: 'restore' },
+        { state: 'the HUD map lost, woc 0.16.10', o: { W: MW(LOST), ps: MPS({ carplay_restart: undefined }) }, expect: R && [/Обновите движок карты или переподключите телефон/], nokey: 'restore' },
         // O-7: «стоим»'s reasons, each in its own words
         { state: 'the HUD map lost, moving', o: { W: MW(LOST), ps: MPS(), kmh: 30 }, expect: R && [/^машина едет$/], nokey: 'restore' },
         { state: 'the HUD map lost, lever in D', o: { W: MW(LOST), ps: MPS(), kmh: 0, lever: 'D' }, expect: R && [/^рычаг не в P$/], nokey: 'restore' },
@@ -2836,14 +2867,14 @@ async function mapViews(lang) {
         { state: 'the HUD map lost, restarting', o: { W: MW(LOST), ps: MPS({ busy: 'carplay-restart', carplay_restart: { possible: true, state: 'restarting', left: 4 } }), kmh: 0, rs: { phase: 'restarting' } }, expect: R && [/Перезапускаю CarPlay…/] },
         { state: 'the map back', o: { W: MW(), ps: MPS(), kmh: 0, rs: { phase: 'back' } }, expect: R && [/Карта вернулась/] },
         { state: 'the map not back', o: { W: MW(LOST), ps: MPS({ carplay_restart: { possible: true, state: 'done', left: 4, possibleAt: 0 } }), kmh: 0, rs: { phase: 'notBack' } }, expect: R && [/Карта не вернулась: выключите и включите машину/] },
-        { state: 'the old app holds the render', o: { W: MW(), ps: MPS(), busy: true }, expect: R && [/Открыты «Карты на приборах»: закройте их, чтобы менять здесь/], nokey: 'set:show' },
-        { state: 'own driver settings', o: { W: MW(), ps: MPS({ own_settings: true }) }, expect: R && [/Свои настройки водителей включены в «Картах на приборах»: меняйте там/], nokey: 'set:show' },
-        { state: 'a refused save', o: { W: MW(), ps: MPS(), msg: { kind: 'refused', cmd: 'hud-size', reason: 'width out of range: 7 %' } }, expect: R && [/«Карты на приборах» не сохранили это/],
+        { state: 'the old app holds the render', o: { W: MW(), ps: MPS(), busy: true }, expect: R && [/Открыты «Карты на приборах»: закройте их, чтобы менять здесь/], nokey: 'set:mapHud', key: 'set:mapCluster' },
+        { state: 'own driver settings', o: { W: MW(), ps: MPS({ own_settings: true }) }, expect: R && [/Свои настройки водителей включены в «Картах на приборах»: меняйте там/], nokey: 'set:mapHud', key: 'set:mapCluster' },
+        { state: 'a refused save', o: { W: MW(), ps: MPS(), msg: { kind: 'refused', cmd: 'hud-size', reason: 'width out of range: 7 %' } }, expect: R && [/движок карты не сохранил это/],
             expectRaw: [/^width out of range: 7 %$/] },
-        { state: 'no patchd', o: { W: MW() }, expect: R && [/нет связи с «Картами на приборах»/] },
+        { state: 'no patchd', o: { W: MW() }, expect: R && [/нет связи с движком карты/], nokey: 'set:mapHud' },
         { state: 'not running', o: { W: null }, expect: R && [/^не запущена$/] },
         // L-5: the status line says the same as the card: not installed, not «не запущены»
-        { state: 'not installed', o: { W: null, installed: false }, expect: R && [/не установлена: «Карты на приборах» в Store/], main: R && [/^Всё работает, кроме карты: не установлены «Карты на приборах»$/] },
+        { state: 'not installed', o: { W: null, installed: false }, expect: R && [/^движок карты не установлен: обновите приложение в Store$/], main: R && [/^Всё работает, кроме карты: движок карты не установлен$/] },
         { state: 'not supported', o: { W: MW({ state: 'unsupported', cluster: 0, hud: 0 }) }, expect: R && [/эта машина не поддерживается/] },
         { state: 'a change waits, parked', o: { W: MW(), ps: MPS({ state: 'unknown', reason: 'carplay runs the original binary until the next head-unit start', pending: 'apply', carplay: 'deferred' }), kmh: 0 },
             expect: R && [/перезапустите iDrive, чтобы закончить/, /^Перезапустить iDrive$/], key: 'reboot' },
@@ -2873,12 +2904,14 @@ async function mapViews(lang) {
             ps: MPS({ carplay: 'deferred', restart: { state: 'failed', code: 'refused', reason: 'the head unit refused the restart, the test says, while something else ran there' } }), kmh: 0,
             rs: { phase: 'failed', code: 'not-armed', at: 0, reason: 'the next CarPlay start would come without the map (the test\'s words)' } }, key: 'reboot' },
         { state: 'built in', o: { W: MW({ cluster: 0, hud: 0 }), ps: MPS({ state: 'original', conflict: 'built in on this cluster (ID7 HIGH)' }) }, expect: R && [/карта уже встроена в приборку/], nokey: 'apply' },
-        { state: 'off everywhere', o: { W: MW({ state: 'idle', cluster: 0, hud: 0, hud_why: 'off' }), ps: MPS() }, expect: R && [/^выключена$/, /^Нигде$/] },
+        { state: 'off everywhere', o: { W: MW({ state: 'idle', cluster: 0, hud: 0, hud_why: 'off' }), ps: MPS() }, expect: R && [/^выключена$/, /^Показывать на приборах$/, /^Нет$/], key: 'set:mapCluster' },
         { state: 'frozen', o: { W: MW({ state: 'frozen', hud_why: 'frozen' }), ps: MPS() }, expect: R && [/картинка застыла: переподключите телефон/] },
         // L-6: «HUD» said once
         { state: 'HUD: BMW has it', o: { W: MW({ hud_why: 'slot_stock' }), ps: MPS() }, expect: R && [/^в теме Track · на HUD: сейчас у BMW$/, /^HUD: сейчас у BMW$/] },
         { state: 'HUD shared', o: { W: MW({ hud_why: 'shared', hud_others: 'Cat Clusters' }), ps: MPS() }, expect: R && [/^HUD: показана вместе с Cat Clusters$/] },
-        { state: 'not hosted', o: { W: MW({ hosted: 0, hud: 0, hud_why: 'off' }), ps: MPS() }, expect: R && [/^на приборке BMW$/] },
+        // 0.38: BMW's cluster has it only while no theme of ours is up; under one the card says what the theme's window does
+        { state: 'not hosted', values: { c_hudLayout: 'off' }, o: { W: MW({ hosted: 0, hud: 0, hud_why: 'off' }), ps: MPS() }, expect: R && [/^на приборке BMW$/] },
+        { state: 'not hosted, under a theme', o: { W: MW({ hosted: 0, hud: 0, hud_why: 'off' }), ps: MPS() }, noexpect: R && [/^на приборке BMW$/] },
         { state: 'no map from the phone', o: { W: MW({ state: 'idle', hud: 0, hud_why: 'off' }), ps: MPS() }, expect: R && [/нет карты от телефона: включите навигацию в CarPlay/] },
         { state: 'the restart asked', o: { W: MW(LOST), ps: MPS(), kmh: 0 }, key: 'restore', press: 'restore', expectPress: R && [/^Перезапустить CarPlay\?$/, /Экран CarPlay погаснет на 15-20 секунд, телефон подключится сам\./,
             /Если идёт звонок через CarPlay, звук уйдёт из машины или звонок прервётся\./, /Только на стоянке, рычаг в P\./, /^Перезапустить$/, /^Отмена$/], yes: true, expectYes: R && [/Спрашиваю…/] },
@@ -2888,7 +2921,7 @@ async function mapViews(lang) {
     const before = found();
     let drawn = 0, sentEarly = 0;
     for (const st of S) {
-        const w = await makeWorld({ name: lang + ' map ' + st.state, lang, values: { c_mapInTheme: true, c_hudLayout: 'track', c_byMode: false } });
+        const w = await makeWorld({ name: lang + ' map ' + st.state, lang, values: Object.assign({ c_mapInTheme: true, c_hudLayout: 'track', c_byMode: false }, st.values) });
         try {
             mapState(w, st.o);
             if (st.pre) st.pre(w);
@@ -3381,13 +3414,13 @@ async function camsViews2(lang) {
         ['only the cluster', null, [R ? /^только на приборке$/ : /^on the cluster only$/, R ? /^На HUD: не показываю$/ : /^On the HUD: not shown$/], null, null, { camsWhere: 'cluster' }],
         ['only the HUD, nowhere', null, [R ? /^Вкл\., но на HUD негде показать$/ : /^On, but nowhere on the HUD$/, R ? /^На HUD: негде — HUD выключен, карты на нём нет$/ : /^On the HUD: nowhere/], null, null, { camsWhere: 'hud' }, null, null, (w) => { w.cams.show.route = () => ({ r: 'none', why: 'nowhere' }); }],
         // R4, where on the HUD
-        ['HUD: woc', null, [R ? /^На HUD: рисуют «Карты на приборах»$/ : /^On the HUD: drawn by Maps on cluster$/], null, null, null, null, null, (w) => { w.cams.show.route = () => ({ r: 'woc', hudCam: 'on' }); }],
-        ['HUD: woc without data', null, [R ? /^На HUD: «Карты на приборах» не видят данных$/ : /gets no data/], null, null, null, null, null, (w) => { w.cams.show.route = () => ({ r: 'woc', hudCam: 'stale' }); w.cams.show.extras = { wrote: { cam: 'point' }, code: () => null }; }],
+        ['HUD: woc', null, [R ? /^На HUD: рисует движок карты$/ : /^On the HUD: drawn by Maps on cluster$/], null, null, null, null, null, (w) => { w.cams.show.route = () => ({ r: 'woc', hudCam: 'on' }); }],
+        ['HUD: woc without data', null, [R ? /^На HUD: движок карты не видит данных$/ : /gets no data/], null, null, null, null, null, (w) => { w.cams.show.route = () => ({ r: 'woc', hudCam: 'stale' }); w.cams.show.extras = { wrote: { cam: 'point' }, code: () => null }; }],
         ['HUD: own', null, [R ? /^На HUD: в раскладке Daily$/ : /^On the HUD: in the Daily layout$/], null, null, null, null, null, (w) => { w.cams.show.route = () => ({ r: 'own', name: 'Daily' }); }],
-        ['HUD: woc 0.17', null, [R ? /^На HUD: обновите «Карты на приборах» до 0\.18$/ : /update Maps on cluster to 0\.18/], null, null, null, null, null, (w) => { w.cams.show.route = () => ({ r: 'none', why: 'oldWoc' }); }],
+        ['HUD: woc 0.17', null, [R ? /^На HUD: этот движок карты камер не рисует$/ : /update Maps on cluster to 0\.18/], null, null, null, null, null, (w) => { w.cams.show.route = () => ({ r: 'none', why: 'oldWoc' }); }],
         ['HUD: directions off', null, [R ? /^На HUD: включите «Подсказки поворотов» в «Ещё › Вид HUD»$/ : /Turn directions/], null, null, null, null, null, (w) => { w.cams.show.route = () => ({ r: 'none', why: 'navOff' }); }],
         ['HUD: the folder taken', null, [R ? /^На HUD: папка занята другим приложением$/ : /belongs to another app/], null, null, null, null, null, (w) => { w.cams.show.route = () => ({ r: 'none', why: 'foreign' }); }],
-        ['HUD: the file not written', null, [R ? /^На HUD: не могу записать файл для «Карт на приборах»$/ : /^On the HUD: cannot write the file for Maps on cluster$/], null, null, null, null, null, (w) => { w.cams.show.route = () => ({ r: 'none', why: 'write', file: 'ENOSPC' }); }],
+        ['HUD: the file not written', null, [R ? /^На HUD: не могу записать файл для движка карты$/ : /^On the HUD: cannot write the file for Maps on cluster$/], null, null, null, null, null, (w) => { w.cams.show.route = () => ({ r: 'none', why: 'write', file: 'ENOSPC' }); }],
     ];
     for (const st of V) {
         const where = lang + ' cams [' + st[0] + ']';
@@ -3895,9 +3928,9 @@ async function smartHudViews(lang) {
     const CAMS = [
         ['own on Auto', { h_hudLayout: 'auto' }, null, R ? /^На HUD: в раскладке Авто$/ : /^On the HUD: in the Auto layout$/, '#7fd3a0', null],
         ['smart (route_soon), on the HUD', { h_hudLayout: 'daily', camsWhere: 'hud' }, { hud_why: 'route_soon', hud_state: 'off', hud_cam: 'absent' },
-            R ? /^На HUD: сейчас карта «Карт на приборах»$/ : /^On the HUD: Maps on cluster's map now$/, SMART_GREY, [R ? /^вкл\. · на HUD сейчас карта$/ : /^on · the map has the HUD now$/, 'grey', R ? /^Вкл\.: на HUD сейчас карта$/ : /^On: the map has the HUD now$/]],
+            R ? /^На HUD: сейчас карта телефона$/ : /^On the HUD: Maps on cluster's map now$/, SMART_GREY, [R ? /^вкл\. · на HUD сейчас карта$/ : /^on · the map has the HUD now$/, 'grey', R ? /^Вкл\.: на HUD сейчас карта$/ : /^On: the map has the HUD now$/]],
         ['noRoom, on the HUD', { h_hudLayout: 'daily', camsWhere: 'hud' }, { hud_why: '', hud_cam: 'no_room' },
-            R ? /^На HUD: нет места под картой «Карт на приборах»$/ : /^On the HUD: no room under Maps on cluster's map$/, SMART_AMBER, [R ? /^вкл\. · на HUD негде показать$/ : /^on · nowhere to show on the HUD$/, 'amber', null]],
+            R ? /^На HUD: нет места под картой$/ : /^On the HUD: no room under Maps on cluster's map$/, SMART_AMBER, [R ? /^вкл\. · на HUD негде показать$/ : /^on · nowhere to show on the HUD$/, 'amber', null]],
         ['mapLost, on the HUD', { h_hudLayout: 'daily', camsWhere: 'hud' }, { hud_why: 'stream_lost', hud_state: 'idle', state: 'idle', reason: 'Stream lost' },
             R ? /^На HUD: карта пропала — камеры на HUD нет$/ : /^On the HUD: the map is lost, no camera on the HUD$/, SMART_AMBER, [R ? /^вкл\. · на HUD негде показать$/ : /^on · nowhere to show on the HUD$/, 'amber', null]],
         ['mapLost, everywhere', { h_hudLayout: 'daily', camsWhere: 'both' }, { hud_why: 'stream_lost', hud_state: 'idle', state: 'idle', reason: 'Stream lost' },
@@ -3955,14 +3988,14 @@ async function newsChecks() {
         i18n.forceLanguage(lang);
         try { return NW.NEWS.map((n) => ({ v: n.v, head: n.head(), items: n.items(), todo: n.todo() })); } finally { i18n.forceLanguage('en'); }
     };
-    // N9a the notes: newest first, the newest is app.json's version, KEEP 3 (0.37, 0.36, 0.35), each 1-5 lines and at most 2 to do
-    await sub('the notes newest first, the newest of app.json\'s version, KEEP 3 (0.37, 0.36, 0.35; no 0.34), 1-5 lines and 0-2 to do each, in en and ru', (name) => {
+    // N9a the notes: newest first, the newest is app.json's version, KEEP 3 (0.38, 0.37, 0.36), each 1-5 lines and at most 2 to do
+    await sub('the notes newest first, the newest of app.json\'s version, KEEP 3 (0.38, 0.37, 0.36; no 0.35), 1-5 lines and 0-2 to do each, in en and ru', (name) => {
         const bad = [];
         NW.NEWS.forEach((n, i) => { if (i && NW.cmp(NW.NEWS[i - 1].v, n.v) <= 0) bad.push('order ' + NW.NEWS[i - 1].v + ' ' + n.v); });
         const mm = (v) => String(v).split('.').slice(0, 2).join('.');
         if (mm(latest) !== mm(APP_JSON.version)) bad.push('newest ' + latest + ' for app.json ' + APP_JSON.version);
         if (NW.KEEP !== 3 || NW.NEWS.length > NW.KEEP) bad.push(NW.NEWS.length + ' versions, KEEP ' + NW.KEEP + ' (3: this one and the 2 before it)');
-        if (J(NW.NEWS.map((n) => n.v)) !== J(['0.37', '0.36', '0.35'])) bad.push('the versions ' + NW.NEWS.map((n) => n.v).join(' ') + ' (0.37 0.36 0.35)');
+        if (J(NW.NEWS.map((n) => n.v)) !== J(['0.38', '0.37', '0.36'])) bad.push('the versions ' + NW.NEWS.map((n) => n.v).join(' ') + ' (0.38 0.37 0.36)');
         ['ru', 'en'].forEach((lang) => {
             notesIn(lang).forEach((n) => {
                 if (!(n.items.length >= 1 && n.items.length <= 5)) bad.push(lang + ' ' + n.v + ' ' + n.items.length + ' lines');
@@ -4582,19 +4615,19 @@ async function mapB4(lang) {
     const URL = 'http://192.0.2.1:8475/0123456789abcdef0123456789abcdef/';
     const S = [
         // the update through the Store (A1): the version line, the button parked only, the question, one line on «Да»
-        { state: 'store: no updater', o: { W: MW(), ps: MPS(), kmh: 0 }, store: { st: null }, more: R && [/^«Карты на приборах»: нет связи со Store$/], nokeyMore: 'storeUpdate' },
-        { state: 'store: up to date', o: { W: MW(), ps: MPS(), kmh: 0 }, store: { st: UST(WOCROW({ installed: '0.20.0', status: 'installed' })) }, more: R && [/^«Карты на приборах» 0\.20\.0: последняя версия$/], nokeyMore: 'storeUpdate' },
-        { state: 'store: not installed', o: { W: null, installed: false }, store: { st: UST(WOCROW({ installed: null, status: 'available' })) }, more: R && [/^«Карты на приборах» не установлены: поставьте их в Store$/], nokeyMore: 'storeUpdate' },
+        { state: 'store: no updater', o: { W: MW(), ps: MPS(), kmh: 0 }, store: { st: null }, more: R && [/^Движок карты: нет связи со Store$/], nokeyMore: 'storeUpdate' },
+        { state: 'store: up to date', o: { W: MW(), ps: MPS(), kmh: 0 }, store: { st: UST(WOCROW({ installed: '0.20.0', status: 'installed' })) }, more: R && [/^Движок карты 0\.20\.0: последняя версия$/], nokeyMore: 'storeUpdate' },
+        { state: 'store: not installed', o: { W: null, installed: false }, store: { st: UST(WOCROW({ installed: null, status: 'available' })) }, more: R && [/^Движок карты не установлен: поставьте его в Store$/], nokeyMore: 'storeUpdate' },
         // OWN-4 (0.36.0): not installed, parked: no «Сохранить журналы карты» (a press asked a service that is not there and
-        // said «обновите их»), no «Android Auto… в «Картах на приборах»»; the right column says why
+        // said «обновите его»), no «Android Auto… в старом приложении»; the right column says why
         { state: 'store: not installed, parked', o: { W: null, installed: false, kmh: 0 }, store: { st: UST(WOCROW({ installed: null, status: 'available' })) },
-            more: R && [/^«Карты на приборах» не установлены: поставьте их в Store$/], moreNot: [/^Сохранить журналы карты$/, /^Save the map's logs$/, /Android Auto/, /не умеют сохранять журналы|cannot save its logs/], nokeyMore: 'logsSave' },
-        { state: 'store: not in any source', o: { W: MW(), ps: MPS(), kmh: 0 }, store: { st: UST(null) }, more: R && [/^«Карт на приборах» нет в источниках Store$/], nokeyMore: 'storeUpdate' },
-        { state: 'store: an update, parked', o: { W: MW(), ps: MPS(), kmh: 0 }, store: { st: UST(WOCROW()) }, more: R && [/^«Карты на приборах» 0\.19\.0, в Store есть 0\.20\.0$/, /^Обновить «Карты на приборах» до 0\.20\.0$/],
-            keyMore: 'storeUpdate', press: 'storeUpdate', asked: R && [/^Обновить «Карты на приборах»\?$/, /Store поставит 0\.20\.0\. Карта на приборах и HUD на миг пропадёт, пока они перезапускаются\./,
+            more: R && [/^Движок карты не установлен: поставьте его в Store$/], moreNot: [/^Сохранить журналы карты$/, /^Save the map's logs$/, /Android Auto/, /не умеет сохранять журналы|cannot save its logs/], nokeyMore: 'logsSave' },
+        { state: 'store: not in any source', o: { W: MW(), ps: MPS(), kmh: 0 }, store: { st: UST(null) }, more: R && [/^Движка карты нет в источниках Store$/], nokeyMore: 'storeUpdate' },
+        { state: 'store: an update, parked', o: { W: MW(), ps: MPS(), kmh: 0 }, store: { st: UST(WOCROW()) }, more: R && [/^Движок карты 0\.19\.0, в Store есть 0\.20\.0$/, /^Обновить движок карты до 0\.20\.0$/],
+            keyMore: 'storeUpdate', press: 'storeUpdate', asked: R && [/^Обновить движок карты\?$/, /Store поставит 0\.20\.0\. Карта на приборах и HUD на миг пропадёт, пока движок перезапускается\./,
                 /Если карта телефона не вернётся, нажмите «Вернуть карту на HUD»\./, /Только на стоянке, рычаг в P\./, /^Обновить$/, /^Отмена$/],
             yes: true, sentYes: ['{"op":"install","id":"waze-on-cluster","rid":1}'], afterYes: R && [/^Спрашиваю Store…$/], nokeyAfter: 'storeUpdate' },
-        { state: 'store: an update, moving', o: { W: MW(), ps: MPS(), kmh: 30 }, store: { st: UST(WOCROW()) }, more: R && [/^Обновить «Карты на приборах» до 0\.20\.0$/, /^машина едет$/], nokeyMore: 'storeUpdate' },
+        { state: 'store: an update, moving', o: { W: MW(), ps: MPS(), kmh: 30 }, store: { st: UST(WOCROW()) }, more: R && [/^Обновить движок карты до 0\.20\.0$/, /^машина едет$/], nokeyMore: 'storeUpdate' },
         { state: 'store: an update, the demo', o: { W: MW(), ps: MPS(), kmh: 0 }, pre: (w) => { w.woc.motion = Object.assign({}, w.woc.motion, { demo: () => true }); }, store: { st: UST(WOCROW()) },
             more: R && [/^идёт демо$/], nokeyMore: 'storeUpdate' },
         { state: 'store: an update, lever in D', o: { W: MW(), ps: MPS(), kmh: 0, lever: 'D' }, store: { st: UST(WOCROW()) }, more: R && [/^рычаг не в P$/], nokeyMore: 'storeUpdate' },
@@ -4620,12 +4653,12 @@ async function mapB4(lang) {
             store: { st: UST(WOCROW({ installed: '0.20.0', status: 'installed' })), job: { phase: 'done' } }, map: R && [/^Вернуть карту$/], mapNot: R && [/^Вернуть карту на HUD$/],
             more: R && [/^Обновлено до 0\.20\.0$/, /^Вернуть карту$/], moreNot: R && [/^Вернуть карту на HUD$/], keyMore: 'restore' },
         { state: 'store: refused', o: { W: MW(), ps: MPS(), kmh: 0 }, store: { st: UST(WOCROW()), job: { phase: 'failed', code: 'notListed', raw: 'waze-on-cluster is not in any source' } },
-            more: R && [/^«Карт на приборах» нет в источниках Store$/], raw: [/^waze-on-cluster is not in any source$/] },
+            more: R && [/^Движка карты нет в источниках Store$/], raw: [/^waze-on-cluster is not in any source$/] },
         { state: 'store: no answer', o: { W: MW(), ps: MPS(), kmh: 0 }, store: { st: UST(WOCROW()), job: { phase: 'noAnswer', code: 'noAnswer' } }, more: R && [/^Store не ответил: посмотрите в Store$/] },
         { state: 'store: failed, the row\'s error', o: { W: MW(), ps: MPS(), kmh: 0 }, store: { st: UST(WOCROW({ error: 'download: the test\'s source answered 404' })), job: { phase: 'failed', code: 'failed', raw: 'download: the test\'s source answered 404' } },
             more: R && [/^не обновилось: см\. «Подробнее»$/], raw: [/^download: the test's source answered 404$/], rawView: R && [/^Ошибка Store$/], rawNot: [/^Store$/] },
         // the logs (A2): the button parked only, what the service said, the address for a phone (Latin: an address)
-        { state: 'logs: parked', o: { W: MW(), ps: MPS(), kmh: 0 }, more: R && [/^Сохранить журналы карты$/, /Android Auto и свои настройки водителей — в «Картах на приборах»\./], keyMore: 'logsSave' },
+        { state: 'logs: parked', o: { W: MW(), ps: MPS(), kmh: 0 }, more: R && [/^Сохранить журналы карты$/, /Android Auto и свои настройки водителей — в «Картах на приборах», старом приложении карты\./], keyMore: 'logsSave' },
         { state: 'logs: moving', o: { W: MW(), ps: MPS(), kmh: 30 }, more: R && [/^Сохранить журналы карты$/, /^машина едет$/], nokeyMore: 'logsSave' },
         { state: 'logs: saving', o: { W: MW(), ps: MPS(), kmh: 0 }, logs: { st: { saving: true, url: URL }, pressedAgo: 2000 }, more: R && [/^Сохраняю журналы…$/], nokeyMore: 'logsSave' },
         { state: 'logs: saved, the address', o: { W: MW(), ps: MPS(), kmh: 0 }, logs: { st: { saved: 'woc-logs-20261219T120000Z.tar.gz', url: URL, n: 1, size: 812000 }, pressedAgo: 60000 },
@@ -4633,7 +4666,7 @@ async function mapB4(lang) {
         { state: 'logs: saved, no address', o: { W: MW(), ps: MPS(), kmh: 0 }, logs: { st: { saved: 'woc-logs-20261219T120000Z.tar.gz', url: null, n: 1 }, pressedAgo: 60000 },
             more: R && [/Сохранено\. Адреса нет: включите точку доступа Wi-Fi машины и подключите к ней телефон/] },
         { state: 'logs: no room', o: { W: MW(), ps: MPS(), kmh: 0 }, logs: { st: { error: 'no-space', url: URL }, pressedAgo: 30000 }, more: R && [/^Не сохранено: мало места$/], raw: [/^no-space$/] },
-        { state: 'logs: an older Maps on cluster', o: { W: MW(), ps: MPS(), kmh: 0 }, logs: { err: 'noLogs', pressedAgo: 30000 }, more: R && [/^Эти «Карты на приборах» не умеют сохранять журналы: обновите их$/] },
+        { state: 'logs: an older Maps on cluster', o: { W: MW(), ps: MPS(), kmh: 0 }, logs: { err: 'noLogs', pressedAgo: 30000 }, more: R && [/^Этот движок карты не умеет сохранять журналы: обновите его$/] },
         // the turn card on BMW's own view (A4): only while no theme holds the map, its three places, the car's view off
         { state: 'turn card: in the theme', o: { W: MW({ turn_card: 'top' }), ps: MPS() }, nokeyMap: 'set:turnCard' },
         { state: 'turn card: BMW\'s view', o: { W: MW({ hosted: 0, hud: 0, hud_why: 'off', turn_card: 'top' }), ps: MPS() }, map: R && [/^Карточка поворота$/, /^Вверху карты$/], keyMap: 'set:turnCard',
@@ -4751,7 +4784,7 @@ async function mapB4(lang) {
     const off = await devCase(false), on = await withDev(true, () => devCase(true));
     ok(!off.fps && !off.status && !off.wifi && !off.refresh && on.fps === 3 && on.status && on.wifi && on.refresh,
         '0.36 B4 «Карта»: the copy\'s frames a second, CarPlay\'s Wi-Fi and «Обновить состояние» only in the developer mode', JSON.stringify({ off, on }));
-    // D8: «Карта»'s live values in one colour: the list rows page_map.js draws (Show on, the theme's window, the turn card,
+    // D8: «Карта»'s live values in one colour: the list rows page_map.js draws (on the cluster, the theme's window, the turn card,
     // the HUD map, the crop) and the HUD size as the row that names no colour («Карта ночью»). Then the rows again with
     // a value colour of the page's own put into page.js pickRow (as B5's C.value): they follow it, none keeps a colour of
     // page_map.js's. The HUD size names stepRow's colour itself (page_style.js has none for values yet): the first run
@@ -4777,7 +4810,7 @@ async function mapB4(lang) {
         } finally { if (was === undefined) delete Sty.C.value; else Sty.C.value = was; w.page.pickRow = pr; dispose(w); }
     };
     const VALUES = [
-        [{ W: MW({ hosted: 0, hud_map_when: 'always', turn_card: 'top' }), ps: MPS(), kmh: 0 }, null, [/^Вверху карты$/, /^80 %$/, /^Всегда$/, /^стандартный \(57 %\)$/]],
+        [{ W: MW({ hosted: 0, hud_map_when: 'always', turn_card: 'top' }), ps: MPS(), kmh: 0 }, null, [/^Везде$/, /^Вверху карты$/, /^80 %$/, /^Всегда$/, /^стандартный \(57 %\)$/]],
         [{ W: MW(MIRROR()), ps: MPS(), kmh: 0 }, 'tab:copy', [/^Копия CarPlay$/, /^Только карта \(авто\)$/]],
     ];
     for (const own of [null, '#fefefe']) {
@@ -4786,15 +4819,19 @@ async function mapB4(lang) {
         const miss = VALUES.reduce((m, c) => m.concat(c[2].filter((re) => !got.some((g) => re.test(g[0])))), []).map(String);
         const cols = Array.from(new Set(got.filter((g) => !own || g[2] === 'row').map((g) => g[1])));
         ok(!miss.length && cols.length === 1 && (!own || cols[0] === own),
-            '0.36 B4 «Карта» (D8): ' + (own ? 'the list rows\' values in the colour page.js pickRow gives (' + own + ' put in): Show on, the turn card, the HUD map, the theme\'s window, the crop as «Карта ночью»'
-                : 'the live values in one colour: Show on, the turn card, the HUD map and its size, the theme\'s window, the crop as «Карта ночью»'), JSON.stringify({ miss, got }));
+            '0.36 B4 «Карта» (D8): ' + (own ? 'the list rows\' values in the colour page.js pickRow gives (' + own + ' put in): the map on the cluster, the turn card, the HUD map, the theme\'s window, the crop as «Карта ночью»'
+                : 'the live values in one colour: the map on the cluster, the turn card, the HUD map and its size, the theme\'s window, the crop as «Карта ночью»'), JSON.stringify({ miss, got }));
     }
-    // and grey while the row takes no press (the render's socket not ours): Show on, the turn card, the HUD map, the HUD size
+    // and grey while the row takes no press (the render's socket not ours): the turn card, the HUD map, the HUD size; 0.38:
+    // «Показывать на приборах» too while the map is off there (on, its two choices of our own can be pressed: in the live colour)
     {
+        const dimOf = (got, re) => { const g = got.find((x) => re.test(x[0])); return !!g && g[1] === String(Sty.C.dim).toLowerCase(); };
         const got = await valueCase({ W: MW({ hosted: 0, hud_map_when: 'always', turn_card: 'top' }), ps: MPS(), kmh: 0, owner: false }, null, null);
-        const OFF = [/^Приборке и HUD$/, /^Вверху карты$/, /^Всегда$/, /^стандартный \(57 %\)$/];
-        const bad = OFF.filter((re) => { const g = got.find((x) => re.test(x[0])); return !g || g[1] !== String(Sty.C.dim).toLowerCase(); }).map(String);
-        ok(!bad.length, '0.36 B4 «Карта» (D8): the values of rows that take no press (the render\'s socket not ours) in grey: Show on, the turn card, the HUD map and its size', JSON.stringify({ bad, got }));
+        const off = await valueCase({ W: MW({ hosted: 0, cluster: 0, hud_map_when: 'always', turn_card: 'top' }), ps: MPS(), kmh: 0, owner: false }, null, null);
+        const bad = [/^Вверху карты$/, /^Всегда$/, /^стандартный \(57 %\)$/].filter((re) => !dimOf(got, re)).map(String);
+        if (!got.some((x) => x[0] === 'Везде') || dimOf(got, /^Везде$/)) bad.push('«Везде» not live');
+        if (!dimOf(off, /^Нет$/)) bad.push('«Нет» not grey');
+        ok(!bad.length, '0.36 B4 «Карта» (D8): the values of rows that take no press (the render\'s socket not ours) in grey: the turn card, the HUD map and its size, 0.38 «Показывать на приборах» while off (on, it can be pressed)', JSON.stringify({ bad, got, off }));
     }
 }
 
@@ -4951,6 +4988,15 @@ async function main() {
     try { await checksWords(); } catch (e) { fail('0.36 the words that pointed to «Проверки»', e.stack.split('\n').slice(0, 3).join(' | ')); }
     try { await serverTileTone(); } catch (e) { fail('0.36 More › «Сервер» tile', e.stack.split('\n').slice(0, 3).join(' | ')); }
     try { await lookChecks(); } catch (e) { fail('0.36 look', e.stack.split('\n').slice(0, 3).join(' | ')); }
+    // 0.38
+    for (const lang of ['ru', 'en']) {
+        try { await bmwLook(lang); } catch (e) { fail('0.38 BMW\'s own cluster ' + lang, e.stack.split('\n').slice(0, 3).join(' | ')); }
+        try { await oneAppLines(lang); } catch (e) { fail('0.38 lines ' + lang, e.stack.split('\n').slice(0, 3).join(' | ')); }
+        try { await hudFaults(lang); } catch (e) { fail('0.38 the HUD map\'s fault ' + lang, e.stack.split('\n').slice(0, 3).join(' | ')); }
+        try { await camsNowhere(lang); } catch (e) { fail('0.38 the cameras ' + lang, e.stack.split('\n').slice(0, 3).join(' | ')); }
+    }
+    try { await oneAppCards(); } catch (e) { fail('0.38 the two cards', e.stack.split('\n').slice(0, 3).join(' | ')); }
+    try { await mapRows(); } catch (e) { fail('0.38 «Карта»\'s rows', e.stack.split('\n').slice(0, 3).join(' | ')); }
     return finish(t0);
 }
 
@@ -4969,7 +5015,7 @@ function finish(t0) {
     report('latin', 'check 3: Russian page: no Latin but the allowed names');
     report('cut', 'check 4: nothing cut or past its button');
     report('target', 'check 5: targets inside the view, high enough, unique, at most 30', counts.targets + ' targets');
-    report('main', 'check 5: the main screen 11 targets (12 with a task or «Что нового»; 10 / 11 without page_cams.js) in the spec\'s order, "More" 14, galleries 14 / 14, the recorder 5');
+    report('main', 'check 5: the main screen 11 targets (12 with a task or «Что нового»; 10 / 11 without page_cams.js) in the spec\'s order, "More" 14, galleries 15 (0.38: BMW\'s own first) / 14, the recorder 5; 0.38 one more on the main screen with the hint of BMW\'s cluster');
     report('back', 'check 6: "‹ Назад" first on every view, onBack() back to its parent');
     report('cyrillic', 'check 8: English page: no Cyrillic');
     report('chips', 'header: no tabs, only the DEMO chips');
@@ -5198,9 +5244,9 @@ async function packageLists() {
     // English one's news too (the cameras after pairing, the route), Cyrillic, no Latin sentence
     const ru = APP_JSON.texts && APP_JSON.texts.ru;
     const d = ru && typeof ru.description === 'string' ? ru.description : '';
-    ok(!!ru && ru.title === APP_JSON.title && d.length > 300 && d.length <= 1000 && /после привязки машины/.test(d) && /с маршрутом/.test(d) && /«Карты на приборах»/.test(d) &&
+    ok(!!ru && ru.title === APP_JSON.title && d.length > 300 && d.length <= 1000 && /после привязки машины/.test(d) && /с маршрутом/.test(d) && /движок карты \(Maps on cluster\)/.test(d) && /меняет CarPlay/.test(d) && /перезапуск iDrive/.test(d) &&
         (d.match(/[а-яё]/gi) || []).length > d.length / 3 && !/\b(the|and|with)\b/.test(d) && Object.keys(APP_JSON.texts).join() === 'ru',
-        T + ' PK2 (PKG-2): app.json texts.ru (the Store on a Russian iDrive): the title, a Russian description of ' + d.length + ' chars (1000 at most) with the pairing and the route',
+        T + ' PK2 (PKG-2): app.json texts.ru (the Store on a Russian iDrive): the title, a Russian description of ' + d.length + ' chars (1000 at most) with the pairing, the route and (0.38) the map engine it brings, that it changes CarPlay and asks for one iDrive restart',
         JSON.stringify(ru || null).slice(0, 200));
     // PK3 (PKG-3) the package's notes (build.py copies "_optional" into meta.json): no «Проверки» (gone in 0.36)
     const stale = Object.keys(APP_JSON.signals || {}).filter((k) => /\bChecks\b|Developer details/.test(String((APP_JSON.signals[k] || {})._optional || '')));
@@ -5242,6 +5288,521 @@ async function packageLists() {
     const shownKeys = APP_JSON.settings.filter((x) => !x.hidden).map((x) => 'SET_' + x.key.toUpperCase());
     ok(!!names && !names.some((n) => hiddenKeys.indexOf(n) >= 0) && shownKeys.every((n) => names.indexOf(n) >= 0),
         T + ' PK4 (PKG-5): build.py\'s RHMI settings: every shown setting, no hidden one (SET_C_INSPORTIND, SET_C_INHYBRID…)', names ? JSON.stringify(names.filter((n) => hiddenKeys.indexOf(n) >= 0)) : clip(String(r.stderr), 300));
+}
+
+/* ---------------- 0.38: one app for the phone's map ---------------- */
+
+/** What the panel's checks.json holds now, or null. */
+function checksFile(w) { try { return JSON.parse(fs.readFileSync(path.join(w.dir, 'panel', 'checks.json'), 'utf8')); } catch (e) { return null; } }
+/** A frame's texts drawn as the page's own (no kit frame). */
+function said(s) { return s.texts.filter((t) => !t.frame).map((t) => t.s); }
+/** The colour text x is drawn in, lower case, or null when it is not drawn. */
+function colourOf(s, x) { const t = textOf(s, x); return t ? String(t.color).toLowerCase() : null; }
+// everything answered before: neither the F40 question nor «Что нового» in the way
+const ONE_PRIOR = { onMigrated: '2026-12-01T00:00:00.000Z', f40Asked: '2026-12-13T00:00:00.000Z', f40EngineAsked: '2026-12-13T00:00:00.000Z', track6Migrated: '2026-12-13T00:00:00.000Z' };
+/** A world for these: o as makeWorld's, o.checks more of checks.json, o.map a render's status (mapState), o.hudOnly none. */
+async function oneWorld(name, o) {
+    o = o || {};
+    const w = await makeWorld(Object.assign({ name, lang: 'ru', hud: '480x240' }, o, {
+        values: Object.assign({ tankLitres: 50, engineNm: 450, engineKw: 225, c_badge: 'M135i', c_byMode: false }, o.values),
+        files: o.files || { 'panel/checks.json': Object.assign({}, ONE_PRIOR, o.checks) } }));
+    if (o.map !== undefined) mapState(w, { W: o.map, ps: o.ps === undefined ? MPS() : o.ps, owner: o.owner, installed: o.installed, kmh: o.kmh });
+    return w;
+}
+
+/** BMW's own cluster as a look: ‹ ›, the galleries, its name and picture by the phone's map, the hint, the switch. */
+async function bmwLook(lang) {
+    const R = lang === 'ru', T = lang + ' 0.38 BMW\'s own cluster', J = JSON.stringify;
+    const N = R ? 'BMW с картой' : 'BMW with the map', G = R ? 'карта телефона в окне BMW' : 'the phone\'s map in BMW\'s window';
+    const ST = R ? 'Штатные приборы BMW' : 'Stock BMW cluster', FT = R ? 'как с завода' : 'as from the factory', SG = R ? 'Штатные BMW' : 'Stock BMW';
+    const HINT = R ? 'Нет карты посередине? В настройках приборов BMW выберите для центра «Карта»' : 'No map in the middle? In BMW\'s cluster settings choose Map for the centre';
+    const OFF = MW({ hosted: 0, hud: 0, hud_why: 'off' }), NONE = MW({ cluster: 0, hosted: 0, hud: 1 });
+    const looks = (s) => s.keys.filter((k) => /^look:/.test(k)).map((k) => k.slice(5));
+    const RING = ['off'].concat(APP_JSON.settings.find((x) => x.key === 'c_hudLayout').options.map((o) => o[0]).filter((v) => ['off', 'grid', 'mapcal'].indexOf(v) < 0));
+    // 1. ‹ › from Ribbon: BMW, then GT3, and back; the card, its picture, the engine draws nothing; the main line
+    let w = await oneWorld(T, { lang, map: OFF, values: { c_hudLayout: 'ribbon' } });
+    await clock.tick(1100);
+    let s = await frame(w);
+    s = await pressKey(w, s, 'next:cluster');
+    const at = [w.store.get('c_hudLayout'), w.store.get('c_on'), eng(w, 'cluster').activeName], pic = s.images.length;
+    ok(J(at) === J(['off', true, 'off']) && said(s).indexOf(N) >= 0 && said(s).indexOf(G) >= 0 && said(s).indexOf('BMW') < 0 && s.keys.indexOf('prev:cluster') >= 0,
+        T + ': › from Ribbon: «' + N + '» with its picture, the switch stays on, the engine draws nothing of ours, ‹ › stay', J([at, pic, said(s).slice(0, 14)]));
+    await clock.tick(1100);
+    s = await frame(w);
+    checkFrame(s, { view: 'main', state: 'BMW with the map' });
+    mainChecks(w, s, 'BMW with the map');
+    ok(R ? /^Всё работает · приборы: BMW с картой/.test(statusOf(s)) : /^Everything works · cluster: BMW with the map/.test(statusOf(s)), T + ': the line of state counts it as shown', statusOf(s));
+    // 1b. the map there broken: the line of state says so, as under a theme; no map from the phone yet is no fault
+    const broken = [];
+    for (const t of [true, false]) for (const c of [[{ state: 'frozen' }, 'frozen'], [{ state: 'error' }, 'error'], [{ state: 'idle', reason: 'Stream lost: x' }, 'streamLost'], [{ state: 'idle' }, null], [{}, null], [{ state: 'frozen', cluster: 0, hud: 1, hud_why: '' }, null]]) {
+        const x = await oneWorld(T + ' map ' + c[1], { lang, map: MW(Object.assign({ hosted: 0, hud: 0, hud_why: 'off' }, c[0])), values: { c_hudLayout: 'off', c_mapInTheme: t } });
+        await clock.tick(1100);
+        const f = await frame(x);
+        checkFrame(f, { view: 'main', state: 'BMW, ' + J(c[0]) });
+        const bad = (R ? 'Всё работает, кроме карты: ' : 'Everything works except the map: ') + (c[1] ? (R ? { frozen: 'картинка зависла, ждёт телефон', error: 'ошибка в движке карты', streamLost: 'пропала карта телефона: переподключите телефон' } : { frozen: 'picture frozen, waiting for the phone', error: 'error in Maps on cluster', streamLost: 'the phone\'s map is lost: reconnect the phone' })[c[1]] : '');
+        if (c[1] ? statusOf(f) !== bad || colourOf(f, bad) !== '#f0a830' : statusOf(f).indexOf(bad) >= 0) broken.push(J([t, c[0], statusOf(f)]));
+    }
+    ok(!broken.length, T + ': the map on it frozen, in error or lost: «everything works except the map» in amber with the reason, the map meant for the themes or not; none from the phone, or off for the cluster: no fault', broken.join(' | '));
+    // 2. the hint under the cards, its button last on the controller's ring; pressed: kept in checks.json, gone for good
+    let noRoom = 0;                                          // a kit that gives the page no more than its 512 px: no line
+    w.page.bmwMapHint(new Proxy({}, { get: () => () => { noRoom++; return 100; } }), w.page.E.cluster, 512);
+    const hinted = said(s).indexOf(HINT) >= 0 && s.keys[s.keys.length - 1] === 'bmwMapSeen' && noRoom === 0;
+    s = await pressKey(w, s, 'bmwMapSeen');
+    const kept = checksFile(w) || {}, gone = said(s).indexOf(HINT) < 0 && s.keys.indexOf('bmwMapSeen') < 0;
+    s = await pressKey(w, s, 'next:cluster');
+    const gt3 = w.store.get('c_hudLayout');
+    s = await pressKey(w, s, 'prev:cluster');
+    s = await pressKey(w, s, 'prev:cluster');
+    ok(gt3 === 'gt3' && w.store.get('c_hudLayout') === 'ribbon', T + ': › from it GT3, ‹ ‹ back over it to Ribbon', gt3 + ' ' + w.store.get('c_hudLayout'));
+    const dir = w.dir;
+    w = await makeWorld({ name: T + ' again', lang, hud: '480x240', dir, values: { tankLitres: 50, engineNm: 450, engineKw: 225, c_badge: 'M135i', c_byMode: false, c_hudLayout: 'off' } });
+    mapState(w, { W: OFF, ps: MPS() });
+    s = await frame(w);
+    ok(hinted && /^\d{4}-\d\d-\d\dT/.test(String(kept.bmwMapSeen)) && gone && said(s).indexOf(N) >= 0 && said(s).indexOf(HINT) < 0,
+        T + ': the hint «' + HINT + '» with a button last on the ring; pressed: bmwMapSeen (a time) in checks.json, gone, also at the next start', J([hinted, kept.bmwMapSeen, gone]));
+    // 3. the name, the line and the picture by the phone's map: on; off, unknown, no such function, one that throws: as from the factory
+    const bad = [];
+    const cases = [['on', () => true, N, G], ['off', () => false, ST, FT], ['unknown', () => null, ST, FT], ['absent', undefined, ST, FT], ['throws', () => { throw new Error('test'); }, ST, FT]];
+    for (const c of cases) {
+        w = await oneWorld(T + ' map ' + c[0], { lang, map: c[0] === 'on' ? OFF : c[0] === 'off' ? NONE : null, values: { c_hudLayout: 'off' } });
+        // the real answer first (page_map.js clusterMap on the status), then the stand-in's
+        const real = c[0] === 'on' ? true : c[0] === 'off' ? false : null;
+        if (['on', 'off', 'unknown'].indexOf(c[0]) >= 0 && w.page.mapPage.clusterMap(w.page) !== real) bad.push(c[0] + ': clusterMap() ' + w.page.mapPage.clusterMap(w.page));
+        const M = w.page.mapPage;
+        w.page.mapPage = Object.assign({}, M, { clusterMap: c[1] });
+        try {
+            s = await frame(w);
+            checkFrame(s, { view: 'main', state: 'BMW, the map ' + c[0], fits508: c[0] !== 'on' });
+            const t = said(s), hint = t.indexOf(HINT) >= 0 && s.keys.indexOf('bmwMapSeen') >= 0;
+            if (t.indexOf(c[2]) < 0 || t.indexOf(c[3]) < 0 || (c[2] === N) !== hint || (c[2] === N ? t.indexOf(ST) >= 0 || t.indexOf('BMW') >= 0 : t.indexOf(N) >= 0 || t.indexOf('BMW') < 0)) bad.push(c[0] + ': ' + J(t.slice(0, 14)));
+        } finally { w.page.mapPage = M; }
+    }
+    ok(!bad.length, T + ': the map on for the cluster: «' + N + '», its line, its picture, the hint; off, unknown, a page_map.js without clusterMap() or one that throws: «' + ST + '», «' + FT + '», the word BMW, no hint', bad.join(' | '));
+    // 4. the galleries: 14 cards from the main screen, 14 for a mode, 15 for HYBRID («the same»); the name there; the HUD's as before
+    w = await oneWorld(T + ' galleries', { lang, map: OFF, values: { c_hudLayout: 'track', c_byMode: true, c_inHybrid: 'off' } });
+    eng(w, 'cluster').phevSeen = true;
+    s = await pressKey(w, await frame(w), 'gallery:cluster');
+    checkFrame(s, { view: 'gallery_cluster', state: 'BMW with the map' });
+    const g1 = looks(s), named = s.label(s.keys.indexOf('look:off')) === N && s.images.length === 14;
+    s = await open(w, 'p1');
+    checkFrame(s, { view: 'p1', state: 'BMW with the map in HYBRID' });
+    const cell = s.label(s.keys.indexOf('mode:inHybrid')).indexOf(N) >= 0;
+    s = await pressKey(w, s, 'mode:inHybrid');
+    checkFrame(s, { view: 'gallery_mode', state: 'BMW with the map' });
+    const g2 = looks(s), n2 = s.targets.length;
+    s = await pressKey(w, s, 'look:same');
+    s = await pressKey(w, s, 'mode:inSport');
+    const g3 = looks(s);
+    s = await pressKey(w, s, 'look:off');
+    const sport = w.store.get('c_inSport') === 'off' && w.store.get('c_hudLayout') === 'track' && w.store.get('c_on') === true;
+    s = await pressKey(w, await goMain(w), 'gallery:hud');
+    const g4 = looks(s);
+    ok(J(g1) === J(RING) && named && cell && J(g2) === J(['same'].concat(RING)) && n2 === 16 && J(g3) === J(RING) && sport && g4.length === 13 && g4.indexOf('off') < 0,
+        T + ': the gallery has 14 cards, BMW\'s first with its picture; a mode\'s 14, HYBRID\'s 15 («the same» first); the pick for SPORT writes c_inSport alone; the HUD\'s gallery its 13, without it', J([g1.slice(0, 3), named, cell, g2.length, n2, g3.length, sport, g4.length]));
+    // 5. picked from the gallery with the switch off: on; switched off with it chosen: no promise of a theme
+    w = await oneWorld(T + ' switch', { lang, map: OFF, values: { c_hudLayout: 'track', c_on: false } });
+    s = await pressKey(w, await frame(w), 'gallery:cluster');
+    s = await pressKey(w, s, 'look:off');
+    const on = [w.store.get('c_on'), w.store.get('c_hudLayout'), s.keys.indexOf('next:cluster') >= 0];
+    s = await pressKey(w, s, 'on:cluster');
+    checkFrame(s, { view: 'main', state: 'BMW chosen, switched off' });
+    ok(J(on) === J([true, 'off', true]) && w.store.get('c_on') === false && w.store.get('c_hudLayout') === 'off' && !s.has(/Включите, чтобы показать тему|Turn on to show a theme/) && said(s).indexOf(N) >= 0,
+        T + ': picked with the switch off: the switch on; switched off with it chosen: what shows, no «turn on to show a theme»', J([on, w.store.get('c_on'), said(s).slice(0, 12)]));
+    // 6. the choice outlives checks.json, wiped or broken (the old migration took "off" for the switch)
+    const lost = [];
+    for (const f of [undefined, '{"on', '[1,2]', 'null']) {
+        w = await oneWorld(T + ' checks ' + f, { lang, files: f === undefined ? {} : { 'panel/checks.json': f }, values: { c_hudLayout: 'off', c_byMode: false } });
+        await frame(w);
+        if (w.store.get('c_hudLayout') !== 'off' || w.store.get('c_on') !== true || !checksFile(w)) lost.push(String(f) + ': ' + w.store.get('c_hudLayout') + ' ' + w.store.get('c_on') + ' ' + J(checksFile(w)));
+    }
+    ok(!lost.length, T + ': chosen, it survives a checks.json that is gone, torn or no object: the choice and the switch as they were', lost.join(' | '));
+    dispose(w);
+}
+
+/** The lines the page has for a theme that did not open and for BMW's warnings; «О приложении» with the worst of them. */
+async function oneAppLines(lang) {
+    const R = lang === 'ru', T = lang + ' 0.38 lines', J = JSON.stringify, S = require(path.join(SHARED, 'page_style.js')).C;
+    const col = (k) => String(S[k]).toLowerCase();
+    const FB = R ? 'Track вместо «Ribbon»: тема не открылась' : 'Track instead of Ribbon: the theme did not open';
+    const RED = R ? 'Предупреждения BMW в темах выключены: под темой их не видно' : 'BMW\'s warnings are off in the themes: they are not seen under a theme';
+    // the theme drawn instead (hud.js fallback)
+    let w = await oneWorld(T + ' fallback', { lang });
+    await clock.tick(1100);
+    eng(w, 'cluster').fallback = { from: 'ribbon', to: 'track', why: 'layouts/ribbon.json is not valid JSON (x)' };
+    let s = await frame(w);
+    checkFrame(s, { view: 'main', state: 'another theme drawn', fits508: true });
+    const line = statusOf(s), tone = colourOf(s, FB);
+    s = await open(w, 'about');
+    checkFrame(s, { view: 'about', state: 'another theme drawn' });
+    ok(line === FB && tone === col('amber') && s.has(R ? /^Приборы: Track вместо «Ribbon» — файл темы повреждён$/ : /^Cluster: Track instead of Ribbon, /),
+        T + ': a theme that did not open: «' + FB + '» in amber, «О приложении» says why in a few words', J([line, tone, s.all.filter((x) => /Ribbon/.test(x))]));
+    // both at once: parked the theme that did not open first, on the road BMW's warnings off (a stand-in never goes by itself)
+    const both = [];
+    for (const id of ['cluster', 'hud']) {
+        w = await oneWorld(T + ' fallback, warnings off', { lang, values: { c_bmwAlerts: false } });
+        await clock.tick(1100);
+        eng(w, id).fallback = { from: id === 'hud' ? 'cruise' : 'ribbon', to: id === 'hud' ? 'daily' : 'track', why: 'x' };
+        const still = statusOf(await frame(w));
+        w.engines.forEach((e) => { e.hud.demo.real.live.stage = 'D'; });
+        const road = await frame(w);
+        both.push([/вместо|instead/.test(still), statusOf(road) === RED, colourOf(road, RED) === col('red')]);
+    }
+    ok(J(both) === '[[true,true,true],[true,true,true]]', T + ': a theme that did not open, on either display, with BMW\'s warnings off: on the road the red line, not the stand-in\'s', J(both));
+    // BMW's warnings off in the themes: red, a press opens their switch; on the road before «Что нового»; under BMW's own cluster nothing
+    w = await oneWorld(T + ' warnings off', { lang, values: { c_bmwAlerts: false } });
+    await clock.tick(1100);
+    s = await frame(w);
+    checkFrame(s, { view: 'main', state: 'BMW warnings off', fits508: true });
+    const red = [statusOf(s), colourOf(s, RED)];
+    s = await pressKey(w, s, 'alertsOff');
+    const opened = s.has(R ? /Предупреждения BMW внутри темы/ : /BMW's warnings inside the theme|BMW warnings/);
+    const armed = { files: Object.assign({}, NEWS_PRIOR), newsArmed: true };
+    w = await oneWorld(T + ' warnings off, news', Object.assign({ lang, values: { c_bmwAlerts: false } }, armed));
+    await clock.tick(1100);
+    const parkedLine = statusOf(await frame(w));
+    w.engines.forEach((e) => { e.hud.demo.real.live.stage = 'D'; });
+    const roadLine = statusOf(await frame(w));
+    w = await oneWorld(T + ' warnings off, BMW', { lang, values: { c_bmwAlerts: false, c_hudLayout: 'off' } });
+    await clock.tick(1100);
+    const own = statusOf(await frame(w));
+    ok(red[0] === RED && red[1] === col('red') && opened && /Обновлено до|Updated to/.test(parkedLine) && roadLine === RED && own !== RED,
+        T + ': BMW\'s warnings off in the themes: «' + RED + '» in red, a press opens their switch; on the road before «Что нового»; not under BMW\'s own cluster', J([red, opened, parkedLine, roadLine, own]));
+    // «О приложении»: the map engine by the Store's word, BMW's last warning in each state; the most it can hold fits
+    const bad = [];
+    const upd = (row) => ({ status(cb, id) { cb(id ? null : row, !!row && !id); }, want() {}, can: () => ({ ok: false, why: 'noUpdater' }), close() {} });
+    const HERE = { map: MW({ hud: 0, hud_why: 'off' }) }, ABSENT = { map: null, installed: false }, NOENG = R ? /^Движок карты: не установлен — обновите приложение в Store$/ : /^Map engine: not installed, update the app in the Store$/;
+    const cases = [
+        ['none', null, { installed: '0.20.0' }, R ? [/^Движок карты: Maps on cluster 0\.20\.0, в Store/, /^Предупреждение BMW: ещё не приходило$/, /^Проверка: двигатель работает, рычаг в P, откройте дверь$/] : [/^Map engine: Maps on cluster 0\.20\.0, in the/, /^BMW's warning: none has come yet$/, /^To test: engine on, lever in P, open a door$/]],
+        ['came', { at: Date.now() - 3600000, kind: 'cc', n: 40, theme: 'track', shown: true }, null, R ? [/^Движок карты: Maps on cluster, в Store/, /^Предупреждение BMW: пришло .*\d\d:\d\d, тема Track$/] : [/^Map engine: Maps on cluster, in the/, /^BMW's warning: came .*\d\d:\d\d, theme Track$/], HERE],
+        ['no engine', null, { installed: null }, [NOENG]],
+        // the Store silent: by the page's own look, as the main line has it
+        ['no engine, the Store silent', null, null, [NOENG], ABSENT],
+        ['the most', null, { installed: '0.20.0' }, [new RegExp('^' + RED.slice(0, 30))]],
+    ];
+    for (const c of cases) {
+        w = await oneWorld(T + ' about ' + c[0], Object.assign({ lang }, c[4], { values: { c_bmwAlerts: c[0] !== 'the most' }, sig: c[0] === 'the most' ? fakeSigProbe({ ns: { Light: 'hung', VSM: 'ok' } }).sig : null }));
+        eng(w, 'cluster').alerts.last = c[1];
+        w.page.updater = upd(c[2]);
+        if (c[0] === 'the most') {
+            eng(w, 'cluster').fallback = { from: 'retro80s', to: 'minimal', why: 'widget 3 (tacho): needs "size"' };
+            eng(w, 'hud').fallback = { from: 'shiftonly', to: 'minimal', why: 'atlas' };
+        }
+        s = await open(w, 'about');
+        checkFrame(s, { view: 'about', state: '0.38 ' + c[0] });
+        const low = Math.max.apply(null, s.texts.filter((t) => !t.frame && t.x >= 290 && t.x < 900).map((t) => t.y));
+        if (c[0] === 'came' && s.has(R ? /^Проверка: / : /^To test: /)) bad.push('came: how to test it still said');
+        const eline = s.texts.find((t) => NOENG.test(t.s));
+        if (/^no engine/.test(c[0]) && (!eline || String(eline.color).toLowerCase() !== col('amber'))) bad.push(c[0] + ': not in amber');
+        c[3].forEach((re) => { if (!s.has(re)) bad.push(c[0] + ': no ' + re + ' (' + clip(s.all.join(' / '), 260) + ')'); });
+        if (low > s.bottom - 6 || w.page.cuts) bad.push(c[0] + ': down to ' + low + ' of ' + s.bottom + ', ' + w.page.cuts + ' cut');
+    }
+    ok(!bad.length, T + ': «О приложении»: the map engine (its version, without the Store, not installed), BMW\'s last warning (none and how to test it, when and in which theme), with every fault at once still on the page', bad.join(' | '));
+    dispose(w);
+}
+
+/**
+ * The map's card while the HUD map is on and not there (page_map.js cardLine): under a theme without the map in it the
+ * HUD's reason stands beside the theme's words (but for a route waited for: no fault, and no room), with the cluster off
+ * it stands alone, never the theme's words or «off in the engine»; a fault in amber, no map from the phone and an engine
+ * that does not say in grey. Every reason fits the card.
+ */
+async function hudFaults(lang) {
+    const R = lang === 'ru', T = lang + ' 0.38 the HUD map\'s fault', J = JSON.stringify, PTX = require(path.join(SHARED, 'page_text.js')), S = require(path.join(SHARED, 'page_style.js')).C;
+    const OFF = R ? 'в темах выключена: видна с приборами BMW' : 'off in the themes: it shows with BMW\'s cluster', NOWIN = R ? 'в теме Drag нет окна для карты' : 'the Drag theme has no window for the map';
+    const ON = R ? 'на HUD: ' : 'on the HUD: ', NOPHONE = R ? 'нет карты от телефона: включите навигацию в CarPlay' : 'no map from the phone: start the navigation in CarPlay';
+    const bad = [];
+    let n = 0;
+    const card = async (name, values, W, want, tone) => {
+        n++;
+        const w = await oneWorld(T + ' ' + name, { lang, map: W, values });
+        let s = await frame(w);
+        checkFrame(s, { view: 'main', state: 'the map\'s card, ' + name, fits508: true });
+        const c = colourOf(s, want);
+        if (c !== String(S[tone]).toLowerCase()) bad.push(name + ': ' + J([want, tone, c, said(s).filter((x) => /HUD|движок|движке|карт|map/i.test(x))]));
+        s = await open(w, 'map');
+        checkFrame(s, { view: 'map', state: 'the map\'s card, ' + name });
+        if (s.joined.indexOf(want) < 0) bad.push(name + ', «Карта»: ' + clip(s.joined, 200));
+        dispose(w);
+    };
+    const WHY = Object.keys(PTX.HUD_WHY).filter((k) => ['', 'off', 'stream_lost'].indexOf(k) < 0);
+    for (const y of WHY) {
+        const grey = ['no_route', 'route_wait', 'route_soon', 'no_phone_stream', 'shared'].indexOf(y) >= 0, o = { hosted: 0, hud_why: y, hud_state: 'idle', hud_others: y === 'shared' ? 'Cat Clusters' : '' };
+        const said1 = PTX.hudWhy(y === 'shared' ? '' : y), more = /route/.test(y) ? '' : ' · ' + ON + said1;
+        await card('for BMW\'s cluster only, ' + y, { c_hudLayout: 'track', c_mapInTheme: false }, MW(o), OFF + more, grey ? 'dim' : 'amber');
+        await card('no window, ' + y, { c_hudLayout: 'drag', c_mapInTheme: true }, MW(o), NOWIN + more, grey ? 'dim' : 'amber');
+        if (grey) continue;                 // (a route waited for with the cluster off: green since 0.34; shared: up)
+        for (const th of ['track', 'drag']) await card('the cluster off, ' + th + ', ' + y, { c_hudLayout: th, c_mapInTheme: true }, MW(Object.assign({}, o, { state: 'off', cluster: 0 })), ON + said1, 'amber');
+    }
+    // an engine without hud_why: no map from the phone is that, in grey; else that a picture is waited for; never the theme's words
+    const UP = (o) => { const W = MW(Object.assign({ state: 'off', hosted: 0, cluster: 0 }, o)); delete W.hud_why; return W; };
+    for (const th of ['track', 'drag']) {
+        await card('the cluster off, ' + th + ', an engine that does not say', { c_hudLayout: th, c_mapInTheme: true }, UP({ hud_state: 'idle' }), NOPHONE, 'dim');
+        await card('the cluster off, ' + th + ', its HUD off', { c_hudLayout: th, c_mapInTheme: true }, UP({ hud_state: 'off' }), ON + PTX.hudWhy('no_picture'), 'dim');
+    }
+    ok(!bad.length, T + ': ' + n + ' states: beside the words of a theme without the map, alone with the cluster off; a fault in amber, the rest in grey', bad.slice(0, 6).join(' | '));
+}
+
+/** The cameras while BMW's own cluster is up, where nothing of ours shows: «nowhere» in amber unless the HUD has them. */
+async function camsNowhere(lang) {
+    const R = lang === 'ru', T = lang + ' 0.38 the cameras', J = JSON.stringify;
+    const CARD = R ? 'вкл. · негде показать: стоят приборы BMW' : 'on · nowhere to show: BMW\'s own cluster is up', HEAD = R ? 'Вкл., но показать негде' : 'On, but nowhere to show';
+    const bad = [];
+    const cases = [
+        ['the cluster only', { c_hudLayout: 'off', camsWhere: 'cluster' }, null, true], ['the cluster only, the themes off', { c_on: false, camsWhere: 'cluster' }, null, true],
+        ['both, the HUD off', { c_hudLayout: 'off', h_on: false, camsWhere: 'both' }, null, true], ['both, on the HUD', { c_hudLayout: 'off', camsWhere: 'both' }, { r: 'own', name: 'Daily' }, false],
+        ['both, the map\'s HUD coming', { c_hudLayout: 'off', camsWhere: 'both' }, { r: 'none', why: 'smart' }, false], ['a theme, the cluster only', { c_hudLayout: 'track', camsWhere: 'cluster' }, null, false],
+        ['the car off', { c_hudLayout: 'track', h_on: false, camsWhere: 'both' }, null, false, (h) => { h.activeName = 'off'; h.vehHeld = true; }],
+    ];
+    for (const c of cases) {
+        const w = await oneWorld(T + ' ' + c[0], { lang, map: MW({ hosted: 0, hud: 0, hud_why: 'off' }), values: c[1] });
+        if (c[2]) w.cams.show.route = () => c[2];
+        await clock.tick(1100);
+        if (c[4]) c[4](eng(w, 'cluster'));
+        let s = await frame(w);
+        checkFrame(s, { view: 'main', state: 'cameras, ' + c[0] });
+        const line = camsCard(s, w);
+        s = await open(w, 'cams');
+        checkFrame(s, { view: 'cams', state: 'cameras, ' + c[0] });
+        const head = colourOf(s, HEAD);
+        if (!line || (c[3] ? line.text !== CARD || String(line.color).toLowerCase() !== CAMS_TONE.amber || head !== CAMS_TONE.amber : line.text === CARD || head !== null)) bad.push(c[0] + ': ' + J([line, head]));
+        dispose(w);
+    }
+    ok(!bad.length, T + ': BMW\'s own cluster up and none on the HUD: «' + CARD + '» in amber, «Камеры» says so too; on the HUD, the map\'s HUD coming, a theme up, the car off: as before', bad.join(' | '));
+}
+
+/**
+ * The two one-time cards (page_status.js): the old map app is spoken of only when all four are known and so (the map has
+ * shown in this version, the engine answers, the Store lists the old app, patchd says own settings are off). Taken off
+ * first, it makes the Store offer to take the engine along, with CarPlay's patch: so each unknown is a silence here.
+ */
+async function oneAppCards() {
+    const T = '0.38 the two cards', J = JSON.stringify, VER = APP_JSON.version, OLD = 'robertn_waze_cluster';
+    const mono = () => { const t = process.hrtime(); return t[0] * 1000 + t[1] / 1e6; };
+    const REMOVE = /Удалить|Уберите|больше не нужно|Remove|not needed/;
+    const upd = (o) => Object.assign({ asked: [], row: { installed: '0.8.0', busy: null, queued: false, alone: [] }, known: true,
+        status(cb, id) { this.asked.push(id || 'waze-on-cluster'); if (this.mute) return; if (id === OLD) cb(this.known ? this.row : null, this.known); else cb({ installed: '0.20.0' }, true); },
+        want() {}, can: () => ({ ok: false, why: 'noUpdater' }), close() {} }, o);
+    /** All four known and so, but what o changes: st the status, own patchd's own_settings, psOld its age, u the updater. */
+    const world = async (name, o) => {
+        o = o || {};
+        const w = await oneWorld(T + ' ' + name, Object.assign({ map: o.st === null ? null : MW(Object.assign({ hud: 0, hud_why: 'off' }, o.st)), ps: o.own === null ? null : MPS({ own_settings: o.own === undefined ? false : o.own }) }, o));
+        if (w.woc.ps) w.woc.psAt = mono() - (o.psOld || 0);
+        w.u = w.page.updater = o.u === undefined ? upd() : o.u;
+        if (o.pre) o.pre(w);
+        w.look = async () => { await frame(w); return frame(w); };
+        return w;
+    };
+    const vis = (w, v) => w.visFns.forEach((f) => f('MAIN', v));
+    // C1 all four: the card, the Store asked once, by the old app's id; its question; the car moves off: both gone
+    let w = await world('all'), s = await w.look();
+    checkFrame(s, { view: 'main', state: 'card: the old map app', fits508: true });
+    mainChecks(w, s, 'card: the old map app');
+    const first = statusOf(s), asked = w.u.asked.slice(), shownKept = (checksFile(w) || {}).mapShown;
+    s = await pressKey(w, s, 'task');
+    checkFrame(s, { view: 'main', state: 'card: the old map app (asked)' });
+    // what goes with it is named before where to remove it (the settings only it has)
+    const at = (re) => s.joined.search(re);
+    const q = at(/Только в старом приложении: настройки Android Auto, свои настройки водителей/) >= 0 && at(/уберите его: Store › «Приложения»/) > at(/Android Auto/) && !s.has(/Все его настройки/) && s.keys.indexOf('confirm:yes') >= 0;
+    w.engines.forEach((e) => { e.hud.demo.real.live.stage = 'D'; });
+    s = await w.look();
+    const moved = !w.page.confirm && !s.all.some((t) => REMOVE.test(t));
+    w.engines.forEach((e) => { e.hud.demo.real.live.stage = 'P'; });
+    s = await pressKey(w, await frame(w), 'task');
+    const again = !!w.page.confirm, hud = eng(w, 'cluster'), playing = hud.demoPlaying;
+    hud.demoPlaying = () => true;
+    s = await w.look();
+    const demo = again && !w.page.confirm && !s.all.some((t) => REMOVE.test(t));
+    hud.demoPlaying = playing;
+    s = await frame(w);
+    ok(/^Старое приложение карты больше не нужно/.test(first) && J(asked) === J([OLD]) && shownKept === VER && q && moved && demo && REMOVE.test(statusOf(s)),
+        T + ' C1: all four known and so: «Старое приложение карты больше не нужно», in its question what goes with it, then where to remove it; the lever out of P, or a demo, closes both', J([first, asked, shownKept, q, moved, demo, statusOf(s)]));
+    // C2 «Понятно»: away till the screen comes up again; «Позже»: 7 days
+    s = await pressKey(w, s, 'task'); s = await pressKey(w, s, 'confirm:yes'); s = await w.look();
+    const ack = !REMOVE.test(statusOf(s)) && (checksFile(w) || {}).oldApp === undefined;
+    vis(w, false); await clock.tick(5000); vis(w, true); w.woc.psAt = mono();
+    s = await w.look();
+    const back2 = REMOVE.test(statusOf(s));
+    s = await pressKey(w, s, 'task'); s = await pressKey(w, s, 'confirm:no'); s = await w.look();
+    const later = String((checksFile(w) || {}).oldApp), away = !REMOVE.test(statusOf(s));
+    const days = [];
+    for (const d of [6.9, 7.1]) { w = await world('later ' + d, { checks: { oldApp: 'later:' + new Date(Date.now() - d * 86400000).toISOString() } }); days.push(REMOVE.test(statusOf(await w.look()))); }
+    ok(ack && back2 && /^later:\d{4}-/.test(later) && away && J(days) === '[false,true]', T + ' C2: «Понятно» till the next opening, nothing written; «Позже» writes oldApp later:<time>, back after 7 days', J([ack, back2, later, away, days]));
+    // C3 each of the four not known, or not so: not a word of removing anything, on any part of the page
+    const cases = {
+        'the map not shown yet': { st: { state: 'idle' } }, 'shown in an older version only': { st: { state: 'idle' }, checks: { mapShown: '0.37.0' } }, 'the HUD map of an engine that does not say how it does': { st: { cluster: 0, hosted: 0, hud: 1, hud_why: '?' } },
+        'the engine silent': { st: null, checks: { mapShown: VER } }, 'the engine in error': { st: { state: 'error' }, checks: { mapShown: VER } },
+        'patchd silent': { own: null }, 'patchd without the field': { ps: MPS({ own_settings: undefined }) }, 'patchd heard long ago': { psOld: 400000 },
+        'the Store silent': { u: upd({ mute: true }) }, 'the Store does not know': { u: upd({ known: false }) }, 'no Store link': { u: null }, 'the Store link throws': { u: { status() { throw new Error('test'); }, close() {}, want() {}, can: () => ({ ok: false }) } },
+        'the Store would take the engine along': { u: upd({ row: { installed: '0.8.0', busy: null, queued: false, alone: ['waze-on-cluster'] } }) },
+        'the Store at work on it': { u: upd({ row: { installed: '0.8.0', busy: 'remove', queued: false, alone: [] } }) }, 'waiting there': { u: upd({ row: { installed: '0.8.0', busy: null, queued: true, alone: [] } }) },
+        'not parked': { lever: 'D' }, 'the lever not known': { lever: null }, 'gone before': { checks: { oldApp: 'gone' } },
+        'not installed': { u: upd({ row: { installed: null } }) }, 'no such row': { u: upd({ row: null }) },
+    };
+    const bad = [];
+    for (const k of Object.keys(cases)) {
+        w = await world(k, cases[k]);
+        s = await w.look();
+        const word = s.all.filter((t) => REMOVE.test(t)), kept = (checksFile(w) || {}).oldApp, want = /^(gone before|not installed|no such row)$/.test(k) ? 'gone' : undefined;
+        if (word.length || kept !== want) bad.push(k + ': ' + J([word, kept]));
+    }
+    ok(!bad.length, T + ' C3: any of the four unknown or not so (' + Object.keys(cases).length + ' states): never a word of removing it; gone from the Store\'s list: oldApp "gone", for good', bad.join(' | '));
+    // C4 a driver's own settings on: first that, nothing of removing; and nothing else of the page speaks of removing the old app
+    w = await world('own', { own: true }); s = await w.look();
+    checkFrame(s, { view: 'main', state: 'card: own settings first', fits508: true });
+    const own = statusOf(s), quiet = !s.all.some((t) => REMOVE.test(t));
+    s = await pressKey(w, s, 'task');
+    checkFrame(s, { view: 'main', state: 'card: own settings first (asked)' });
+    const quiet2 = !s.all.some((t) => REMOVE.test(t)) && s.has(/Пока они включены, карту отсюда не настроить/);
+    const loud = [];
+    for (const v of ['news', 'map', 'mapMore', 'about']) { w = await world('quiet ' + v); s = await open(w, v); if (s.all.some((t) => REMOVE.test(t))) loud.push(v); }
+    ok(/^Сначала выключите в старом приложении «Свои настройки для этого водителя»/.test(own) && quiet && quiet2 && !loud.length,
+        T + ' C4: own settings on: only the card to switch them off first; «Что нового», «Карта», «Карта › Ещё» and «О приложении» never speak of removing the old app', J([own, quiet, quiet2, loud]));
+    // C5 after the F40 question, one at a time; then COMFORT once, «Да» writes c_inComfort alone, «Нет» nothing
+    w = await world('f40', { checks: { f40Asked: undefined, f40EngineAsked: undefined }, values: { tankLitres: 65, engineNm: 500, engineKw: 285, c_badge: 'none', c_byMode: true } }); s = await w.look();
+    const one = [/M135i/.test(statusOf(s)), w.page.status.tasks().length];
+    const comfort = async (name, o) => { const x = await world('comfort ' + name, Object.assign({ u: upd({ row: null }) }, o, { values: Object.assign({ c_byMode: true }, o && o.values) })); return { w: x, s: await x.look() }; };
+    let c = await comfort('yes');
+    checkFrame(c.s, { view: 'main', state: 'card: COMFORT', fits508: true });
+    const cq = statusOf(c.s), before = Object.assign({}, c.w.store.values);
+    c.s = await pressKey(c.w, c.s, 'task');
+    checkFrame(c.s, { view: 'main', state: 'card: COMFORT (asked)' });
+    const CAM = /Предупреждений о камерах в COMFORT тогда не будет/, cqs = c.s.has(/В SPORT останется Track/) && !c.s.has(CAM);
+    const cams = [];
+    for (const v of [{ camsWhere: 'cluster' }, { camsWhere: 'hud' }, { camsWhere: 'cluster', camsOn: false }]) {
+        const x = await comfort('cameras ' + J(v), { values: v }), s2 = await pressKey(x.w, x.s, 'task');
+        checkFrame(s2, { view: 'main', state: 'card: COMFORT (asked), ' + J(v) });
+        cams.push(s2.has(CAM));
+    }
+    c.s = await pressKey(c.w, c.s, 'confirm:yes'); c.s = await c.w.look();
+    const yes = [storeDiff(before, c.w.store.values).join(), c.w.store.get('c_inComfort'), !!(checksFile(c.w) || {}).comfortAsked, /COMFORT/.test(statusOf(c.s))];
+    c = await comfort('no');
+    c.s = await pressKey(c.w, c.s, 'task'); c.s = await pressKey(c.w, c.s, 'confirm:no'); c.s = await c.w.look();
+    const no = [c.w.store.get('c_inComfort'), !!(checksFile(c.w) || {}).comfortAsked, /COMFORT/.test(statusOf(c.s))];
+    const never = [];
+    const NOT = { 'the themes not by mode': { values: { c_byMode: false } }, 'COMFORT is BMW already': { values: { c_inComfort: 'off' } }, 'asked before': { checks: { comfortAsked: '2026-12-20T00:00:00.000Z' } }, 'the map off for the cluster': { st: { cluster: 0, hosted: 0, hud: 1, hud_why: '' } }, 'not parked': { lever: 'D' }, 'the map not shown': { st: { state: 'idle' } } };
+    for (const k of Object.keys(NOT)) { c = await comfort(k, NOT[k]); if (/COMFORT/.test(statusOf(c.s))) never.push(k); }
+    ok(J(one) === '[true,1]' && /^В COMFORT показывать BMW с картой\?/.test(cq) && cqs && J(cams) === '[true,false,false]' && J(yes) === J(['c_inComfort', 'off', true, false]) && J(no) === J(['track', true, false]) && !never.length,
+        T + ' C5: the F40 question first, one card at a time; «В COMFORT показывать BMW с картой?» once: «Да» sets c_inComfort alone, «Нет» nothing; never without its conditions; the cameras shown on the cluster alone: that COMFORT has none then', J([one, cq, cqs, cams, yes, no, never]));
+    // C7 main.js's watch while the page is closed (MapSeen): the version into the file as it is, once; never a HUD map not
+    // confirmed; a file that is not there (a new install), or is no JSON, is left as it is
+    const MapSeen = require(path.join(SHARED, 'page_status.js')).MapSeen, ms = [];
+    const seenBy = (body, st) => {
+        const d = fs.mkdtempSync(path.join(TMP, 'data', 'seen')), f = path.join(d, 'panel', 'checks.json');
+        fs.mkdirSync(path.join(d, 'panel'));
+        if (body !== null) { fs.writeFileSync(f, body); fs.utimesSync(f, 1, 1); }
+        const m = new MapSeen({ dataDir: d, version: VER, log: null }), r = [].concat(st).map((x) => m.see(x)).pop();
+        let now = null, wrote = null;
+        try { now = fs.readFileSync(f, 'utf8'); wrote = fs.statSync(f).mtimeMs !== 1000; } catch (e) { /* not there */ }
+        return [r, now, wrote];
+    };
+    const up = { state: 'showing', map: { cluster: 1, hud: 0, hud_why: '' } }, unsure = { state: 'showing', map: { cluster: 0, hud: 1, hud_why: '?' } };
+    ms.push(seenBy('{"tankAsked":"x","mapShown":"0.37.0"}', [null, unsure, up]), seenBy(J({ mapShown: VER }), up), seenBy('{}', [unsure, { state: 'idle', map: { cluster: 1 } }]), seenBy(null, up), seenBy('{"a', up));
+    ok(ms[0][0] === true && J(JSON.parse(ms[0][1])) === J({ tankAsked: 'x', mapShown: VER }) && J(ms.slice(1)) === J([[true, J({ mapShown: VER }), false], [false, '{}', false], [true, null, null], [true, '{"a', false]]),
+        T + ' C7: main.js\'s watch with the page closed: mapShown written once a version, the rest of checks.json as it was; not for a HUD map not confirmed; no file, a torn one: left alone', J(ms));
+    // C6 «Карта › Ещё»: what the old app alone can do is named while it may be there, not once it is gone
+    const aa = [];
+    for (const o of [undefined, 'gone']) { w = await world('android ' + o, { checks: o ? { oldApp: o } : {}, kmh: 0 }); s = await open(w, 'mapMore'); aa.push(s.has(/Android Auto и свои настройки водителей — в «Картах на приборах»/)); }
+    for (const there of [true, null, false]) { w = await world('android, the Store: ' + there, { kmh: 0, u: upd({ oldThere: () => there }) }); s = await open(w, 'mapMore'); aa.push(s.has(/Android Auto и свои настройки водителей — в «Картах на приборах»/)); }
+    ok(J(aa) === '[true,false,true,true,false]', T + ' C6: «Карта › Ещё» names the old app for Android Auto and the drivers\' own settings, no more once it is gone, nor where the Store does not have it', J(aa));
+    dispose(w);
+}
+
+/**
+ * «Карта»'s two rows (page_map.js, 3.3): every value of the engine's switch for the cluster, our mapInTheme and the HUD,
+ * each link: what the row says, what a press may do, the exact lines sent, and that neither row changes the other's display.
+ */
+async function mapRows() {
+    const T = '0.38 «Карта»\'s rows', J = JSON.stringify;
+    const LAB = { all: 'Везде', bmw: 'Только с приборами BMW', none: 'Нет' };
+    const drop = (o, k) => { const r = Object.assign({}, o); delete r[k]; return r; };
+    const pair = (c, h) => ['ctl {"cmd":"cluster","on":"' + c + '"}', 'ctl {"cmd":"hud","on":"' + h + '"}', 'patch {"cmd":"cluster","on":' + c + '}', 'patch {"cmd":"hud","on":' + h + '}'];
+    const after = (s, x) => s.all[s.all.indexOf(x) + 1];
+    const bad = []; let states = 0, presses = 0;
+    for (const link of ['ok', 'own', 'busy', 'nopatch']) for (const c of [1, 0, null]) for (const t of [true, false]) for (const h of [1, 0, null]) {
+        if (link !== 'ok' && t && c !== 1) continue;                       // our own setting shows only with the map on for the cluster
+        const at = J([link, c, t, h]);
+        const mk = async () => {
+            let W = MW({ hosted: c === 1 && t ? 1 : 0, cluster: c, hud: h });
+            if (c === null) W = drop(W, 'cluster');
+            if (h === null) W = drop(W, 'hud');
+            const w = await makeWorld({ name: T + ' ' + at, lang: 'ru', hud: '480x240', values: { c_mapInTheme: t, c_hudLayout: 'track', c_byMode: false } });
+            mapState(w, { W, ps: link === 'nopatch' ? null : MPS(link === 'own' ? { own_settings: true } : {}), busy: link === 'busy' });
+            return w;
+        };
+        states++;
+        let w = await mk(), s = await open(w, 'map');
+        checkFrame(s, { view: 'map', state: 'rows ' + at });
+        const now = c === null ? '–' : LAB[c === 0 ? 'none' : t ? 'all' : 'bmw'], can = link === 'ok' && c !== null && h !== null, click = c === 1 || (c === 0 && can);
+        if (after(s, 'Показывать на приборах') !== now) bad.push(at + ' says ' + after(s, 'Показывать на приборах'));
+        if ((s.keys.indexOf('set:mapCluster') >= 0) !== click || (s.keys.indexOf('set:mapHud') >= 0) !== can) bad.push(at + ' takes a press: ' + s.keys.filter((k) => /^set:map/.test(k)).join(' '));
+        // a «–» says why, once: under the cluster's row, else under the HUD's
+        const NS = 'состояние неизвестно', yOf = (x) => { const e = s.texts.find((q) => !q.frame && q.s === x); return e ? e.y : -1; };
+        const says = s.all.filter((x) => x === NS).length, under = c === null || c === 0 ? 'Показывать на приборах' : 'Показывать на HUD';
+        const unsaid = c === null || h === null, elsewhere = link !== 'ok' && c === 0;       // (off and no link: the link's words stand under the first row)
+        if (unsaid ? says !== 1 || yOf(NS) <= yOf(elsewhere ? 'Показывать на HUD' : under) || (!elsewhere && under !== 'Показывать на HUD' && yOf(NS) >= yOf('Показывать на HUD')) : says) bad.push(at + ' why «–»: ' + J([says, yOf(NS)]));
+        if (!click) continue;
+        for (const o of can ? ['all', 'bmw', 'none'] : ['all', 'bmw']) {
+            presses++;
+            w = await mk(); s = await pressKey(w, await open(w, 'map'), 'set:mapCluster');
+            const opts = s.keys.filter((k) => /^pick:(all|bmw|none)$/.test(k)).length;
+            const n = w.mapSent.length;
+            s = await pressKey(w, s, 'pick:' + o);
+            const sent = w.mapSent.slice(n), want = o === 'none' ? (c === 0 ? [] : pair(0, h)) : c === 0 ? pair(1, h) : [];
+            const tNow = w.store.get('c_mapInTheme');
+            if (opts !== (can ? 3 : 2) || J(sent) !== J(want) || tNow !== (o === 'none' ? t : o === 'all') || after(s, 'Показывать на приборах') !== LAB[o])
+                bad.push(at + ' ' + o + ': ' + J([opts, sent, tNow, after(s, 'Показывать на приборах')]));
+        }
+        if (!can) continue;
+        presses++;
+        w = await mk(); s = await open(w, 'map');
+        const n = w.mapSent.length;
+        s = await pressKey(w, s, 'set:mapHud');
+        if (J(w.mapSent.slice(n)) !== J(pair(c, 1 - h)) || w.store.get('c_mapInTheme') !== t) bad.push(at + ' HUD: ' + J(w.mapSent.slice(n)));
+    }
+    ok(!bad.length, T + ' R1: ' + states + ' states (on, off, not known, each link), ' + presses + ' presses: what each says and sends, the other display as it is, nothing while one is not known', bad.slice(0, 6).join(' | '));
+    // refused by the link: our own setting stays, the reason under the row; the list open while the HUD goes unknown: nothing sent
+    let w = await makeWorld({ name: T + ' refused', lang: 'ru', values: { c_mapInTheme: false, c_hudLayout: 'track', c_byMode: false } });
+    mapState(w, { W: MW({ cluster: 0, hosted: 0 }), ps: MPS() });
+    let s = await pressKey(w, await open(w, 'map'), 'set:mapCluster');
+    w.woc.show = () => false;
+    s = await pressKey(w, s, 'pick:all');
+    checkFrame(s, { view: 'map', state: 'rows refused' });
+    const refused = w.store.get('c_mapInTheme') === false && s.has(/^нет связи с движком карты$/);
+    w = await makeWorld({ name: T + ' gone', lang: 'ru', values: { c_mapInTheme: true, c_hudLayout: 'track', c_byMode: false } });
+    mapState(w, { W: MW(), ps: MPS() });
+    s = await pressKey(w, await open(w, 'map'), 'set:mapCluster');
+    const n = w.mapSent.length;
+    w.woc.ctl.st = require(path.join(SHARED, 'woc_ctl.js')).statusOf(drop(MW(), 'hud'));
+    s = await pressKey(w, s, 'pick:none');
+    ok(refused && w.mapSent.length === n && s.has(/^состояние неизвестно$/), T + ' R2: a press that did not go changes nothing of ours and says why under its row; the HUD\'s value gone while the list was open: nothing sent', J([refused, w.mapSent.slice(n)]));
+    // the engine of upstream (its status has no hud_why, hosted, hud_reason: main.cpp's fields): no green word of the HUD, the turn card's row there
+    const UP = (o) => Object.assign({ ev: 'status', state: 'showing', target: 'map', page: null, reason: '', cluster: 1, hud: 1, hud_state: 'showing', hud_width_pct: 57, hud_max_pct: 85, hud_standard_pct: 57,
+        hud_x: 0, hud_y: 0, hud_room_x: 100, hud_room_y: 50, hud_keep_shown: 0, turn_card: 'top', turn_card_size_pct: 100, carplay_card: 0, hide_bmw_guidance: 0, guide_disabled: 0, upload_cap_kb_per_s: 0 }, o);
+    const live = String(require(path.join(SHARED, 'page_style.js')).C.live).toLowerCase(), up = [];
+    for (const lang of ['ru', 'en']) for (const o of [{}, { hosted: 1 }, { state: 'idle', hud_state: 'idle' }, { state: 'native' }, { turn_card: 'off', carplay_card: 1 }, { cluster: 0 }, { reason: 'Stream lost' }]) {
+        w = await makeWorld({ name: T + ' upstream', lang, values: { c_mapInTheme: true, c_hudLayout: 'track', c_byMode: false } });
+        mapState(w, { W: UP(o), ps: MPS({ carplay_restart: undefined }), kmh: 0 });
+        for (const v of ['main', 'map', 'mapMore', 'mapRaw', 'cams']) {
+            s = v === 'main' ? await frame(w) : await open(w, v);
+            checkFrame(s, { view: v, state: 'upstream ' + J(o) });
+            const green = v === 'cams' ? [] : s.texts.filter((t) => !t.frame && String(t.color).toLowerCase() === live && /HUD/.test(t.s) && !/HUD: (Daily|Ribbon)/.test(t.s) && !/^(Всё работает|Everything works)/.test(t.s)).map((t) => t.s);
+            if (green.length) up.push(lang + ' ' + v + ' ' + J(o) + ': green ' + J(green));
+            if (v === 'map' && !o.hosted && !('cluster' in o) && s.keys.indexOf('set:turnCard') < 0) up.push(lang + ' ' + J(o) + ': no turn card row');
+            if (v === 'map' && !('hud_state' in o) && !o.reason) {
+                // «Показывать на HUD» just pressed on: nothing green of the HUD before the status has it on
+                const x = await makeWorld({ name: T + ' upstream, pressed', lang, values: { c_mapInTheme: true, c_hudLayout: 'track', c_byMode: false } });
+                mapState(x, { W: UP(Object.assign({}, o, { hud: 0, hud_state: 'off' })), ps: MPS({ carplay_restart: undefined }), kmh: 0 });
+                const y = await pressKey(x, await open(x, 'map'), 'set:mapHud');
+                checkFrame(y, { view: 'map', state: 'upstream, the HUD pressed ' + J(o) });
+                const st = y.texts.filter((t) => !t.frame && /^HUD: /.test(t.s));
+                if (st.length !== 1 || st.some((t) => String(t.color).toLowerCase() === live) || !y.has(lang === 'ru' ? /^HUD: ждём первую картинку$/ : /^HUD: waiting for a picture$/)) up.push(lang + ' pressed ' + J(o) + ': ' + J(st.map((t) => [t.s, t.color])));
+                dispose(x);
+            }
+            if (v === 'map' && o.carplay_card && !s.has(lang === 'ru' ? /^Телефона$/ : /^From the phone$/)) up.push(lang + ': the phone\'s own card not named');
+        }
+    }
+    ok(!up.length, T + ' R3: an engine that is not ours (no hud_why, no hosted): nothing thrown, never a green word about its HUD map (nor right after a press), the turn card\'s row there, the phone\'s own card named', up.slice(0, 5).join(' | '));
+    dispose(w);
 }
 
 if (require.main === module) main().catch((e) => { console.error(e && e.stack || e); process.exit(2); });

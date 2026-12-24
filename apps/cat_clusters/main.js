@@ -30,7 +30,9 @@
  *
  * One link to Maps on cluster for the process (shared/woc_ctl.js, 0.32): the page's «Карта» section talks to that app's
  * render (ctl.sock, one owner: held only while the view is seen) and its patch daemon (patch.sock), only on the owner's
- * presses (docs/CONTROL.md). Made with the engines, after them; it does nothing until the page shows the map.
+ * presses (docs/CONTROL.md). Made with the engines, after them; it does nothing until the page shows the map. Maps on
+ * cluster itself comes with this app since 0.38 (app.json requires). Whether its map has shown in this version (0.38,
+ * page_status.js MapSeen) is looked at here every 15 s until it has, for the page's two one-time cards.
  *
  * One run timer for the process (shared/runs.js, 0.31.0): 0-100 and 80-120 km/h timed on the car's own speed samples
  * by the monotonic clock, made in the same pass (its Vehicle2 field joins the engines' subscription). Both engines read
@@ -167,6 +169,8 @@ let runs = null;
 let woc = null;
 /** 0.36: the Store's updater link (shared/store_link.js) for «Карта › Ещё»'s update of Maps on cluster; null: none. */
 let updater = null;
+/** 0.38: the watch for "the phone's map has shown in this version" (page_status.js MapSeen); null when it did not start. */
+let mapSeen = null;
 /**
  * Both engines, made once per process: by background() when the car starts the app (app.json "autostart"), or by
  * start() when it was opened first. Returns [{ id, name, hud, settings, cfg }] in ORDER for the page; hud is null for
@@ -433,6 +437,22 @@ function startEngines(base) {
             updater = null;
         }
     }
+    // 0.38: has the phone's map shown in this version? The status the cluster's waze.js reads anyway, looked at every
+    // 15 s until it has; one write a version, none before (page_status.js MapSeen)
+    try {
+        const MapSeen = require('./page_status').MapSeen;
+        const ms = mapSeen = new MapSeen({ dataDir: base.dataDir, version: base.spec && base.spec.version, log: base.log });
+        const t = setInterval(() => {
+            try {
+                const c = engines && engines[0] && engines[0].hud;
+                if (ms.see(c && c.waze ? c.waze.st : null)) clearInterval(t);
+            } catch (err) { clearInterval(t); base.log.warn('[map] the watch for the map: ' + (err && err.message || err)); }
+        }, 15000);
+        if (t && t.unref) t.unref();
+    } catch (err) {
+        base.log.error('[map] the watch for the map failed to start: ' + (err && err.stack || err));
+        mapSeen = null;
+    }
     // after the engines: the recorder's timer and store (only while "recOn" is on); its open segment is written
     // synchronously at the process's exit
     if (recorder) {
@@ -501,10 +521,12 @@ mgu.run({
         // sig: the developer details' «Сигналы» tab (null: it says the probe did not start); woc: «Карта» (Maps on
         // cluster's sockets, null: the card says it has no link); cams: the speed cameras' display (cams_show.js: the
         // card «Камеры», its views, «Подробности»; null: «не запустились»), set before start(); updater (0.36): «Карта ›
-        // Ещё»'s update of Maps on cluster through the Store (null: the row is not there), set before start() as well
+        // Ещё»'s update of Maps on cluster through the Store (null: the row is not there), set before start() as well, and so
+        // is mapSeen (0.38: the map has shown in this version; null: the page looks by itself while it is open)
         const page = new Page(ctx, list, { recorder, clock, sig: probe, woc });
         page.cams = camsShow;
         page.updater = updater;
+        page.mapSeen = mapSeen;
         page.start();
     },
 });

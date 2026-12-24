@@ -36,6 +36,13 @@
  * first), this one draws nothing until a theme or layout is picked on its own page again.
  * The colour theme is the layout's own "theme" when it has one (the cluster themes), else the "hudTheme"
  * setting (auto = Night after sunset).
+ * A layout that can't be drawn (0.38.0): one that throws while it is loaded, checked, fitted, built or painted for the
+ * first time is taken down whole and another is drawn in its place (_standIns: the last built-in that drew in this run,
+ * the setting's default, "minimal"; each once). activeName is the one drawn, this.fallback says { from, to, why };
+ * nothing the driver chose changes. The broken one is tried again only when a theme is picked, a file in <data>/layouts/
+ * or the HUD's size changes, or at the next start (_brokenForget), never by a timer. None of them works, or it was a
+ * calibration layout: nothing is drawn, BMW's own shows and this.problem says why. A throw after the first tick is
+ * logged and the rest goes on, as before.
  *
  * Effect shaders: cluster-render's v_uv has (0,0) at the TOP-left (PROTOCOL.md; confirmed on the car,
  * Nov 4 2026, when a box's header strip drew at the bottom). The bench draws the same way.
@@ -834,7 +841,15 @@ class HudApp {
                 const sub = this.ctx.signals.watch('de.bmw.infotainment.KombiInterface_2', '1', { ccList: onName, newCCMessage: onName }, this.log);
                 return () => { Promise.resolve(sub).then((x) => x && x.shutdown && x.shutdown()).catch(() => {}); };
             },
-            store: { load: () => JSON.parse(fs.readFileSync(ccNames, 'utf8')), save: (o) => fs.writeFileSync(ccNames, JSON.stringify(o)) },
+            // (0.38.0: written at real warnings too, so beside and renamed over: cut short, it leaves the old file)
+            store: { load: () => JSON.parse(fs.readFileSync(ccNames, 'utf8')), save: (o) => writeOver(ccNames, JSON.stringify(o)) },
+            // 0.38.0: the layout the cluster shows as a warning comes, 'off' for BMW's own (also while someone else has
+            // the cluster, or cluster-render shut us out); plate: whether that layout has a box for BMW's warnings
+            theme: () => {
+                const ts = this.targetState, away = !!ts && ts.state !== 'shown' && ts.state !== 'lingering';
+                return this.problem || !this.client.ready || this.client.quarantined || away ? 'off' : this.activeName || 'off';
+            },
+            plate: () => this._alertWidgets(),
         }) : null;
         this.widgets = new Map();        // widget.id -> { w, ref, sheet | null, last, lastPaint }
         this.sheets = [];                // the packed image layers: { ref, klass, z, x, y, w, h, members, buf }
@@ -879,6 +894,7 @@ class HudApp {
         if (this.alerts) this.alerts.cam = (peek) => (this._demoTagOn() || !this.cams || typeof this.cams.note !== 'function' ? null : this.cams.note(Date.now(), peek));
         this.warmSt = {};                // the warm-up line's latch (smart_temps.js warmLine)
         this.activeName = null;          // the layout shown now ('off' = nothing)
+        this.askedName = null;           // 0.38.0: the one asked for at the last rebuild (_layoutName): activeName, but for a fallback
         this.pixelBytes = 0;             // what the layout's image layers and glyph atlases cost of cluster-render's pixel memory
         this.atlases = new Map();        // "<conn>:<font>" -> { ref, c, ci, cols, rows, cellW, cellH, chars, bytes }: R8 assets, kept across rebuilds
         this.targetState = null;         // { state, holder, reason } of our target
@@ -886,6 +902,11 @@ class HudApp {
         this.themeName = null;
         this.flash = false;
         this.problem = null;             // why nothing shows (a bad layout), for the status line
+        this.fallback = null;            // 0.38.0: { from, to, why } while `to` is drawn because `from` can't be, else null
+        this.broken = new Map();         // ... layout name -> why it can't be drawn: not tried again until _brokenForget
+        this.lastGood = null;            // ... the last built-in layout whose first tick went well in this run
+        this.unproven = false;           // ... the layout up has not had its first tick yet
+        this.assetsMade = [];            // ... { map, key, c, ref }: the atlases and envelopes made for the layout up
         this.statusListeners = [];
         this.lastStatus = null;
         this.modeDiag = {};              // issue #8 (M cars): the raw drive-mode candidates by short name, shown while byMode is on
@@ -944,11 +965,11 @@ class HudApp {
         this.cue = new ShiftCue(ctx.dataDir, this.log);
         this.slotBumps = {};             // { slot id: sensor id }: a hot temperature shown there for now (smart_temps.js)
         this._setupVehicleData();
-        this.layouts.onChange(() => this._rebuild());
+        this.layouts.onChange(() => { this._brokenForget(); this._rebuild(); });
         ctx.settings.onChange((key) => {
             // a theme or layout picked anywhere (the page asks first, the kit's All settings list doesn't): no longer stepping aside
             if (['hudLayout', 'inComfort', 'inSport', 'inSportInd', 'inEco', 'inHybrid', 'inElectric', 'byMode'].indexOf(key) >= 0 && this.screen.yielded) this.screen.release();
-            if (LAYOUT_KEYS.indexOf(key) >= 0) this.calDropped = false;   // 0.36.0: picked again (still dropped while moving: _layoutName)
+            if (LAYOUT_KEYS.indexOf(key) >= 0) { this.calDropped = false; this._brokenForget(); }   // 0.36.0: picked again (still dropped while moving: _layoutName)
             if (PLACE_KEYS.indexOf(key) >= 0) { if (!this.placeHold) this._guard('place', () => this._place()); }
             else if (LIVE_KEYS.indexOf(key) >= 0) this.widgets.forEach((x) => { x.last = null; });
             else if (key === 'autoStart') { /* read by main.js at the next start only */ }
@@ -1462,6 +1483,7 @@ class HudApp {
         this.geo = geo;
         this.fitPlan = hudFit.plan(this.design, this.size);
         this.resolved = null;
+        this._brokenForget();            // another file or another fit for this size: a broken one is tried again
         // connection 0's 'ready' comes right after its hello and rebuilds (a status now would name no layout yet)
         if (ci !== 0 && this.client.ready) this._rebuild();
         else if (ci !== 0) this._status();
@@ -1845,6 +1867,7 @@ class HudApp {
         c.pixels(ref, null, buf);
         const a = { ref, c, ci, cols, rows, cellW, cellH, chars, bytes: w * h * 2 };
         this.atlases.set(key, a);
+        this.assetsMade.push({ map: this.atlases, key, c, ref });
         this.log.info('glyph atlas "' + fontName + '"' + (ci ? ' on connection ' + (ci + 1) : '') + ': ' + chars.length + ' glyphs in ' +
             cellW + 'x' + cellH + ' cells, ' + w + 'x' + h + ' R8 asset, ' + mib(a.bytes) + ' of pixel memory');
         return a;
@@ -1868,6 +1891,7 @@ class HudApp {
         if (!ref) { this.log.warn('widget "' + x.w.id + '": envelope asset refused; the G-meter draws without it'); return null; }
         x.c.pixels(ref, null, Buffer.alloc(G_ENV_TEX, 0));
         this.gEnvTex.set(key, ref);
+        this.assetsMade.push({ map: this.gEnvTex, key, c: x.c, ref });
         return ref;
     }
 
@@ -1916,7 +1940,7 @@ class HudApp {
         if (!CAL_LAYOUTS[name]) return false;
         this.calDropped = true;
         this.log.info('calibration ' + name + ' dropped: the car moves; it shows again when picked while parked');
-        if (this.activeName !== this._layoutName()) { this._rebuild(); return true; }
+        if (this.askedName !== this._layoutName()) { this._rebuild(); return true; }
         this._status();
         return false;
     }
@@ -1975,7 +1999,7 @@ class HudApp {
     /** waze.js onHud (main.js) and the claim timer: step aside or come back, at once; a rebuild only when the layout to draw changed. */
     _wocCheck() {
         this._wocSync();
-        if (this._layoutName() !== this.activeName) this._rebuild();
+        if (this._layoutName() !== this.askedName) this._rebuild();
     }
     /** wocHeld as of now (_wocCheck, and every rebuild: it went false while the HUD's switch was off, and the switch turned
      *  on mid-route must not draw our layout over the map until the next claim tick). */
@@ -2140,7 +2164,8 @@ class HudApp {
         const name = this._layoutLabel(this.activeName) + (this.fitPlan ? ' · ' + visible.sizeKey(this.size) : '') + (r && r.source === 'fit' ? ' · fitted' : '');
         const d = this.car.data();
         const demo = (d.demoShow ? ', playing the demo' : d.demo ? ', demo data' : '') + (this.alertsDemoPlaying() ? ', showing the BMW warnings demo' : '') + (this.camsDemoPlaying() ? ', showing the cameras demo' : '');
-        const drawn = this._drawnNote();
+        const fb = this.fallback;
+        const drawn = this._drawnNote() + (fb ? ', instead of ' + this._layoutLabel(fb.from) + ' (' + fb.why.slice(0, 160) + ')' : '');
         const conns = this._connCount();
         const layers = ', ' + this._layerCount(this._layerRefs().length) + (conns > 1 ? ' on ' + conns + ' connections' : '')
             + (this.pixelBytes ? ', ' + mib(this.pixelBytes) + ' of 16 MiB pixels' : '');
@@ -2174,7 +2199,7 @@ class HudApp {
         if (m === this.driveMode && variant === this.driveVariant && phev === this.drivePhev) return;
         this.log.info('drive mode ' + MODE_NAME[m] + (variant ? ' ' + variant : '') + (phev ? ' (' + phev + ')' : '') + ' (' + raw + ')');
         this.driveMode = m; this.driveVariant = variant; this.drivePhev = phev;
-        if (this._layoutName() !== this.activeName) this._rebuild(); else this._status();
+        if (this._layoutName() !== this.askedName) this._rebuild(); else this._status();
     }
 
     /** 0.36.0: a mode the car said: modesSeen (12 at most), sportIndSeen; a new one logged by the cluster's engine (both
@@ -2634,7 +2659,7 @@ class HudApp {
                 if (m) { this.driveMode = m; this.driveVariant = null; this.drivePhev = null; }
                 else if (this.demoKeep) { this.driveMode = this.demoKeep.mode; this.driveVariant = this.demoKeep.variant; this.drivePhev = this.demoKeep.phev || null; this.demoKeep = null; }
                 // a calibration layout carries the DEMO tag only while the show plays (CAL_LAYOUTS): Play and Stop rebuild it
-                if (force || this._layoutName() !== this.activeName || CAL_LAYOUTS[this.activeName]) this._rebuild(); else this._status();
+                if (force || this._layoutName() !== this.askedName || CAL_LAYOUTS[this.activeName]) this._rebuild(); else this._status();
             },
         };
     }
@@ -3322,6 +3347,47 @@ class HudApp {
             this.camsDemo.stop(AlertsDemo.STOP[why] || why, why);
         }
         this.rebuildAtStop = false;
+        this._takeDown();
+        this.refused = null;
+        this.fallback = null;
+        clearTimeout(this.statusAskT); this.statusAskT = null;
+        this.car.setRedline(this.setting('redline'));
+        const name = this._layoutName();
+        this.askedName = name;
+        this._layoutReset(name);
+        this.holidayAt = this._holidayNow();     // the light string's holiday (garland.js); the minute timer rebuilds when it changes
+        if (name === 'off') {
+            this._wazeWant();
+            this.problem = null; this.layoutTheme = null;
+            this._clearNeeds();                  // nothing of ours shows: nothing asked from the car's units (_startDme)
+            // 0.38.0: "off" is a look of the cluster's own now: nothing for the minute timer to find changed (it rebuilt it
+            // once a minute, a log line each time)
+            this.themeName = this._themeName(); this.hudHoliday = this._hudHoliday(); this.nightOn = this._nightDim();
+            this.log.info('off: nothing drawn, BMW\'s own ' + (this.target === 'panel' ? 'cluster' : 'HUD') + ' shows');
+            return;
+        }
+        // the one asked for, else the first of its stand-ins that can be drawn
+        const to = [name].concat(CAL_LAYOUTS[name] ? [] : this._standIns(name)).find((n) => this._tryBuild(n));
+        if (to) {
+            this.problem = null;
+            this.fallback = to === name ? null : { from: name, to, why: this.broken.get(name) };
+            if (this.fallback) this.log.warn('layout "' + to + '" drawn instead of "' + name + '" (' + this.fallback.why + ')');
+            return;
+        }
+        // none can be drawn: nothing of ours, as with "off", and nothing for the minute timer to find changed
+        this._layoutReset(name);
+        const why = this.broken.get(name);
+        if (why !== this.problem) this.log.warn(why + '; showing nothing');
+        this.problem = why;
+        this.shown = []; this.layoutSlots = [];
+        this.layoutTheme = null;
+        this.themeName = this._themeName(); this.hudHoliday = this._hudHoliday(); this.nightOn = this._nightDim();
+        this._clearNeeds();
+        this._wazeWant();
+    }
+
+    /** Every layer up goes, on every connection, with what was kept of it (a rebuild's start, a layout that broke). */
+    _takeDown() {
         this._layerRefs().forEach((r) => r.c.drop(r.ref));
         this.placed = [];
         this.widgets.clear();
@@ -3330,36 +3396,76 @@ class HudApp {
         this.pixelBytes = 0;
         this.layerStates.clear();
         this.stallTimers.forEach((t) => clearTimeout(t)); this.stallTimers.clear();
-        this.refused = null;
-        clearTimeout(this.statusAskT); this.statusAskT = null;
-        this.car.setRedline(this.setting('redline'));
-        const name = this._layoutName();
+    }
+
+    /** `name` is the layout from here on, nothing of it known yet. */
+    _layoutReset(name) {
         this.activeName = name;
-        this.holidayAt = this._holidayNow();     // the light string's holiday (garland.js); the minute timer rebuilds when it changes
         this.mapLayout = false;
         this.mapRect = null;
         this.mapShown = this.setting('mapUp');
         this.resolved = null;
         this.layoutK = 1;
-        if (name === 'off') {
-            this._wazeWant();
-            this.problem = null; this.layoutTheme = null;
-            this._clearNeeds();                  // nothing of ours shows: nothing asked from the car's units (_startDme)
-            this.log.info('off: nothing drawn, BMW\'s own ' + (this.target === 'panel' ? 'cluster' : 'HUD') + ' shows');
+        this.unproven = false;
+        this.assetsMade = [];
+    }
+
+    /* ---------------- a layout that can't be drawn (0.38.0) ---------------- */
+
+    /** What is drawn in place of `name`, in this order: the last built-in that drew in this run, the setting's default, "minimal". */
+    _standIns(name) {
+        const s = this.ctx.settings.item('hudLayout');
+        return [this.lastGood, s && s.default, 'minimal'].filter((n, i, all) => n && n !== name && n !== 'off' && !CAL_LAYOUTS[n] && all.indexOf(n) === i);
+    }
+    /** Layout `name` built; false when it can't be drawn: found now, or before (this.broken: not tried again). */
+    _tryBuild(name) {
+        if (this.broken.has(name)) return false;
+        this._layoutReset(name);
+        try { this._build(name); return true; } catch (e) { this._layoutBroke(name, e); return false; }
+    }
+    /** The layouts that broke are tried again at the next rebuild (a theme picked, a file or the size changed). */
+    _brokenForget() { this.broken.clear(); }
+    /** Layout `name` threw e (loading, building, its first tick): remembered with the reason, every layer and asset of it down. */
+    _layoutBroke(name, e) {
+        const why = String((e && e.message) || e);
+        this.broken.set(name, why);
+        if (this.resolved) this.log.error('hud layout "' + name + '" broke: ' + ((e && e.stack) || e));      // a layout that loads: the place in the code
+        else this.log.warn('layout "' + name + '" unusable (' + why + ')');
+        this._takeDown();
+        this.assetsMade.forEach((a) => { a.map.delete(a.key); a.c.drop(a.ref); });      // after the layers: none samples them now
+        this.assetsMade = [];
+        this.unproven = false;
+    }
+    /** Work on widget w while its layout is not proven yet: a throw goes up (_layoutBroke), but one of a part the layout
+     *  can't be blamed for (outsidePart) is logged and the rest goes on. */
+    _part(w, fn) {
+        try { fn(); } catch (e) {
+            if (!outsidePart(w)) throw e;
+            this.log.error('hud widget ' + w.id + ': ' + (e && e.stack || e));
+        }
+    }
+    /** The first tick of the layout up: every widget once. It proves the layout, or the next one is built (_rebuildInner). */
+    _firstTick(now) {
+        const name = this.activeName;
+        try { this.widgets.forEach((x) => this._part(x.w, () => this._update(x, now, false))); } catch (e) {
+            this._layoutBroke(name, e);
+            this._rebuild();
             return;
         }
+        this.unproven = false;
+        if (!CAL_LAYOUTS[name] && !this._ownLayout(name)) this.lastGood = name;
+    }
+    /** Whether `name` comes from the data folder at the size now (an override, a layout that is not built in). */
+    _ownLayout(name) {
+        const sized = this.fitPlan ? this.layouts.sizedFile(name, this.size) : null;
+        return sized ? sized.where === 'data' : this.layouts.ownFile(name);
+    }
+
+    /** Layout `name` built: loaded, checked, its layers made. Throws when it can't be; what it left is _layoutBroke's to clear. */
+    _build(name) {
         // the layout for the target's size now (hud_fit.js): the design one, a hand-made <name>@WxH.json, or the design
         // one fitted; a calibration layout without its own version for this size is not drawn
-        let layout, res;
-        try { res = this._resolveLayout(name); layout = res.layout; } catch (e) {
-            this.problem = e.message;
-            if (CAL_LAYOUTS[name] && this.fitPlan && /has no version for/.test(e.message)) this.log.warn(e.message + '; showing nothing');
-            else this.log.warn('layout "' + name + '" unusable (' + e.message + '); showing nothing');
-            this._clearNeeds();
-            this._wazeWant();
-            return;
-        }
-        this.problem = null;
+        const res = this._resolveLayout(name), layout = res.layout;
         this.resolved = { name, source: res.source, size: this.size.slice(), fitK: res.fit ? res.fit.k : null, file: res.file };
         this.layoutK = isNum(layout.k) && layout.k > 0 ? layout.k : 1;
         if (res.source === 'fit') this._fitWarn(name, layout, res);
@@ -3460,10 +3566,10 @@ class HudApp {
         const maxPx = budget.maxPx, plan = budget.plan;
         let effects = 0, own = 0, sheets = 0, bytes = 0, px = 0;
         plan.forEach((e) => {
-            if (e.kind === 'sheet') { sheets++; bytes += e.w * e.h * 4; px += e.w * e.h * 8; this._guard('sheet ' + e.members[0].id, () => this._createSheet(e)); }
+            if (e.kind === 'sheet') { sheets++; bytes += e.w * e.h * 4; px += e.w * e.h * 8; this._createSheet(e); }
             else {
                 if (IMAGE_TYPES[e.w.type]) { own++; px += e.w.w * e.w.h * 8; } else effects++;
-                this._guard('widget ' + e.w.id, () => this._create(e.w, null));
+                this._part(e.w, () => this._create(e.w, null));
             }
         });
         if (this._offset().x || this._offset().y || this._scale() !== 1) this._place();
@@ -3481,6 +3587,7 @@ class HudApp {
         });
         if (px > PIXEL_BYTES) this.log.warn('layout "' + layout.name + '" needs ' + mib(px) + ' of pixel memory; cluster-render has 16 MiB for every app together (each image counts twice)');
         this.statusAskT = setTimeout(() => { this.statusAskT = null; this._guard('status request', () => this.client.status()); }, STATUS_ASK_MS);
+        this.unproven = true;            // until its first tick (_firstTick)
     }
 
     /**
@@ -3586,7 +3693,7 @@ class HudApp {
         this.placed.push({ c, ref, x: s.x, y: s.y, w: s.w, h: s.h });
         s.buf = Buffer.alloc(s.w * s.h * 4, 0);
         this.sheets.push(s);
-        s.members.forEach((w) => this._guard('widget ' + w.id, () => this._create(w, s)));
+        s.members.forEach((w) => this._part(w, () => this._create(w, s)));
         const buf = s.buf;
         s.buf = null;                    // from here on _blit sends dirty rects
         c.pixels(ref, null, buf);
@@ -4213,6 +4320,7 @@ class HudApp {
         }
         this._alertsTogether();
         this._gBallTogether();             // 0.34.0: the G-ball and the music / trip words in the same tick
+        if (this.unproven) { this._firstTick(now); return; }      // 0.38.0: just built: a throw now is the layout's
         // one closure per tick, not a closure and a label string per widget (20 Hz): the label only when one throws
         this.widgets.forEach((x) => { try { this._update(x, now, false); } catch (e) { this.log.error('hud widget ' + x.w.id + ': ' + (e && e.stack || e)); } });
     }
@@ -4854,6 +4962,10 @@ function dimTheme(theme, k) {
     return out;
 }
 
+/** The parts whose failure says nothing about the layout they are in: the ones the engine adds by itself (the light string,
+ *  the DEMO tag, the map's dark layer) and the directions, whose data comes from the phone and BMW's guidance. */
+function outsidePart(w) { return w.type === 'nav' || w.type === 'garland' || w.tone === 'demo' || w.mapDim === true; }
+
 /** A text widget's "dropTail" (see the header): s less its last parts after w.dropTail while measure(s) is over w.w. */
 function dropTail(s, w, measure) {
     const sep = typeof w.dropTail === 'string' ? w.dropTail : '';
@@ -4864,6 +4976,14 @@ function dropTail(s, w, measure) {
 }
 
 function pad2(n) { return n < 10 ? '0' + n : String(n); }
+/** A small file written beside and renamed over (no fsync: it would hold up the warning being drawn); throws what the disk says. */
+function writeOver(file, text) {
+    const tmp = file + '.tmp';
+    try { fs.writeFileSync(tmp, text); fs.renameSync(tmp, file); } catch (e) {
+        try { fs.unlinkSync(tmp); } catch (x) { /* none */ }
+        throw e;
+    }
+}
 function mib(bytes) { return (bytes / 1048576).toFixed(1) + ' MiB'; }
 
 HudApp.LAYER_BUDGET = LAYER_BUDGET;

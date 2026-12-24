@@ -4,6 +4,52 @@ Newest first. Dates are when the build was pushed.
 
 ## Dec 24 2026
 
+- **Cat Clusters 0.38.0: BMW's own cluster with the phone's map, and one app for the map.** **Every install now brings the map
+  engine**, Maps on cluster (`waze-on-cluster` 0.20.0 or newer, app.json `requires`), and **the engine changes CarPlay**: it
+  patches it so that the phone's map goes to the cluster. A car that did not have it is asked for one iDrive restart.
+  «Карта › Ещё» › «Выключить карту» takes the patch out. In the Store the engine keeps a row of its own, «Системные утилиты» ›
+  Maps on cluster: the Store hides no rows. It comes from the same source as Cluster renderer, `DrStranger/idrive7-cluster`; a car
+  on which it cannot be installed stays on 0.37.0, which goes on working.
+  - **If you have the old app «Карты на приборах»** (`robertn_waze_cluster`), the order matters. First update Cat Clusters to
+    0.38.0, parked; drive once with the map; remove the old app when Cat Clusters says «Старое приложение карты больше не
+    нужно». **Removed before the update, it makes the Store offer to take the engine along, and with it go all map
+    settings and CarPlay's patch.** The app says nothing of removing while anything it needs to know is not known, and
+    removes nothing itself.
+  - **What the old app had and this one does not**: Android Auto's settings, map settings of each driver, the screenshots
+    for the engine's author. Keep the old app if you need one of them. If each driver's own settings are on there, switch
+    them off first: the map cannot be set from here while they are.
+  - **«BMW с картой»** (`shared/page.js` `offCard`), the first of the cluster's 14 looks, with the arrows, in the gallery and
+    for a drive mode: BMW's own dials with the phone's map in BMW's own window in their middle, nothing drawn by us. No
+    map there? Choose the map for the centre in BMW's own cluster settings; the page says so until «Вижу карту». Without
+    the phone's map it is called «Штатные приборы BMW», as before. Once, with «Темы по режимам» on, the page asks whether
+    COMFORT should show it.
+  - **«Карта»: two rows, one per display**, instead of «Показывать на» and «Карта в теме»: «Показывать на приборах»
+    (everywhere, only with BMW's cluster, not at all) and «Показывать на HUD», each without touching the other. While the
+    engine does not say how one of the two displays is, nothing is sent. The map inside the themes is on by default now;
+    a choice made before stays.
+  - **An engine that is not ours** (the Store takes any of that name and version) never looks well by mistake: its HUD map
+    without a word how it does is «на HUD, без подтверждения», in grey, and no camera is drawn through it.
+  - **A theme that can't be drawn** (`shared/hud.js`) leaves no empty cluster: the last theme that worked shows instead, the
+    main screen says «Track вместо «Ribbon»: тема не открылась», «О приложении» why. The choice stays.
+  - **BMW's last real warning** is remembered (`shared/bmw_alerts.js`): «О приложении» says when it came and in which theme, or
+    that none has come yet and how to test it. With «Предупреждения BMW внутри темы» off, a red line says that they are not
+    seen under a theme.
+  - **The main screen says what is broken**: the map in BMW's own cluster lost, frozen or in error; the HUD's map with a fault
+    while the theme has no map; and, in amber, cameras that are on with nowhere to show (BMW's own cluster up, none on the HUD).
+  - Nothing of yours is reset or renamed. `panel/checks.json` has four new keys: `bmwMapSeen`, `oldApp`, `comfortAsked` and
+    `mapShown` (the version the phone's map last showed in); `panel/cc_names.json` has `last`. Going back to 0.37.0 keeps
+    the engine and every setting.
+  - **Fixed on the way**: with BMW's own cluster chosen the engine rebuilt "nothing" once a minute, a log line each time.
+  - **Not tried in the car**: all of the above. Above all: how large BMW's own window is on the F40's dials and what BMW
+    calls that choice in its menu; how long the change by the drive-mode button takes and whether the map follows; the
+    cluster and the HUD with the map together; the update over 0.37.0 and the old app's removal in the real Store; a first
+    install with its restart; a real BMW warning, which this app has never been seen to receive; and any engine but ours.
+  - «Что нового» 0.38 (0.35's notes go). New: `tools/fallback_check.js`, `tools/previews.py drawn` (`panel/previews/bmw_map.json`,
+    our own drawing).
+  - Checks, 0 failed: page_check 527, rec_check 388, cams_car_check 299, map_check 281, upload_check 252, alerts_check 199,
+    sensor_poll_check 185, sig_check 150, cams_show_check 110, fallback_check 104 (new), speed_check 66, wifi_check 63,
+    rec_e2e_check 59, page_style_check 51, es2017_check 356. The new cases were seen to fail on code broken on purpose.
+    The same on Node 8.16.2, the car's. Not tried against the real Store, nor with an engine that is not ours.
 - **Receiver 0.41.1: a file sent as a reply joins its paper; which of BMW's keys the stream brings.** Server side only (`server/`, `tools/`). Nothing to do after the update.
   - **No second paper for a file sent as a reply.** The PDF of a work order, a better photo or a missing page, sent in Telegram as a reply to the bot's answer or to his own photo, is added to that paper: Claude reads
     all its pages together, the record stays one, the answer begins «📎 Добавил к тому же документу». Up to ten pages a paper. Until now any file began a paper of its own (`server/PAPERS.md` «Taking them down»).

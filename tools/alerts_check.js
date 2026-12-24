@@ -72,6 +72,11 @@
  *      due while the run card shows waits for it (hud.js _tyreTick holds it), then shows whole (8 s) in the literal
  *      amber again; a real BMW warning over a run card with the tyres due: neither shows under it, the box's own colours,
  *      and after it the tyres' card whole.
+ *  15. (0.38) The last real warning (bmw_alerts.js last): once for a real number with its time and the theme on the cluster,
+ *      at most one write a minute; never for a lasting number or the demo, but for one learnt as lasting after the first
+ *      minute; not in our box under BMW's own cluster, with the setting off, under a theme without a box for them, or while
+ *      another app has the cluster or cluster-render shut us out; read back, an old file without it, an odd or torn one;
+ *      through hud.js in cc_names.json, whole after a write cut short.
  *
  * Node 8 or later, no dependencies. Nothing of the repo is written.
  */
@@ -108,12 +113,14 @@ const same = (a, b) => J(a) === J(b);
 /** A BmwAlerts as hud.js makes one, with everything it does recorded. */
 function alertsWith(o) {
     o = o || {};
-    const rec = { logs: [], saves: 0, reads: 0, stops: 0, onName: null };
+    const rec = { logs: [], saves: 0, kept: [], reads: 0, stops: 0, onName: null };
     const log = { info: (m) => rec.logs.push('I ' + m), warn: (m) => rec.logs.push('W ' + m), error: (m) => rec.logs.push('E ' + m), debug: () => {} };
     const a = new BmwAlerts({
         log, enabled: () => (o.enabled ? o.enabled() : true),
         readNames: (cb) => { rec.reads++; rec.onName = cb; return () => { rec.stops++; rec.onName = null; }; },
-        store: { load: () => o.kept || {}, save: () => { rec.saves++; } },
+        store: { load: () => o.kept || {}, save: (x) => { rec.saves++; rec.kept.push(JSON.parse(J(x))); } },
+        theme: o.theme === undefined ? () => 'track' : o.theme,
+        plate: o.plate === undefined ? () => true : o.plate,
         clean: (s) => String(s).replace(/[^\x20-\x7eЀ-ӿ«»·—–]/g, ''),
     });
     a.rec = rec; a.testLog = log;
@@ -176,8 +183,9 @@ async function checkControl() {
     cc(40); let n = now();
     ok(n && n.kind === 'cc' && !n.red && n.title === 'Сообщение BMW №40' && n.head === 'CHECK CONTROL' && n.sub === 'Подробности в iDrive: Мой автомобиль', '2: an unknown 40: amber «Сообщение BMW №40», where to read it', J(n));
     ok(typeof a.rec.onName === 'function', '2: a new number: the cluster\'s names are read');
+    const saved40 = a.rec.saves;            // (0.38: that it came is kept, "last", before its name is)
     a.rec.onName([{ cCIdentifer: 40, cCShortName: 'Нажмите тормоз ✋', cCColor: 'YELLOW' }, { cCIdentifer: 41, cCShortName: 'Давление в шинах', cCColor: 'RED' }]);
-    n = now(); ok(n.title === 'Нажмите тормоз' && n.sub === '№40' && a.rec.saves === 1 && a.names[41].red, '2: the name comes, cleaned, kept, "№40" under it', J(n));
+    n = now(); ok(n.title === 'Нажмите тормоз' && n.sub === '№40' && saved40 === 1 && a.rec.saves === 2 && a.names[41].red, '2: the name comes, cleaned, kept, "№40" under it', J(n));
     await settle(8100); ok(a.rec.stops === 1, '2: the names are listened to for 8 s only');
     cc(40, 41); n = now(); ok(n.title === 'Давление в шинах' && n.red && n.sub === '№41 · ещё 1', '2: the newest first, red as the cluster says, "· ещё 1"', J(n));
     ok(a.rec.onName === null, '2: both known: no names read');
@@ -216,6 +224,105 @@ async function checkControl() {
         && same(BmwAlerts.ccNote(null, { name: 'Давление в шинах', red: false }, 2).sub, 'Подробности в iDrive: Мой автомобиль · ещё 2')
         && BmwAlerts.ccNote(null, null, 0).title === 'Сообщение BMW', '2: ccNote: a number without a name, a name without a number (no made-up number)');
     a.stop(); b.stop(); c.stop();
+}
+
+/* ---------------- 15. the last real warning (0.38) ---------------- */
+async function lastWarning() {
+    const cc = (a, x) => a.cc(ccMsg(x));
+    const lasts = (a) => a.rec.kept.map((k) => (k.last ? k.last.n : null));
+    // once for a real number, with the theme it came in; the same list again: nothing
+    let a = alertsWith();
+    const none = a.last;
+    cc(a, 40); cc(a, 40);
+    ok(none === null && same(a.last, { at: Date.now(), kind: 'cc', n: 40, theme: 'track', shown: true }) && same(lasts(a), [40]), '15: a real number: kept once, with its time and theme; listed again: nothing written', J([none, a.last, lasts(a)]));
+    // at most one write a minute, the last one of the minute when it is over, none by itself after that
+    for (let i = 0; i < 40; i++) { cc(a, i % 2 ? 50 : 51); await settle(1000); }
+    cc(a, 0);
+    const within = a.rec.saves;
+    await settle(25000);
+    const over = lasts(a);
+    await settle(600000);
+    ok(within === 1 && same(over.slice(-1), [50]) && over.length === 2 && a.rec.saves === 2, '15: 40 new ones in 40 s: one write in the minute, the last of them when it is over, then none', J([within, over, a.rec.saves]));
+    // a collision warning and an assistant's: their kind, no number
+    a = alertsWith();
+    a.assist(wbk(2, 11));
+    const col = a.last;
+    a.assist({}); await settle(3100); a.assist({ trafficJamAssist: { steeringWheel: 'LDM_STW_RED' } });
+    ok(col && col.kind === 'collision' && col.n === 0 && a.last.kind === 'assist' && a.last.n === 0, '15: a collision warning and an assistant\'s are kept by their kind', J([col, a.last]));
+    a.stop();
+    // never: a lasting number, the whole demo
+    a = alertsWith({ kept: { names: {}, lasting: [77] } });
+    cc(a, 77);
+    const d = new AlertsDemo(a, carAt(0), a.testLog, {});
+    d.start(); await settle(AlertsDemo.SHOW_MS + 500);
+    ok(a.last === null && a.rec.saves === 0, '15: a lasting number and the whole demo: nothing kept', J([a.last, a.rec.saves]));
+    a.stop();
+    // not shown by us: BMW's own cluster, the setting off, a hud.js without theme(), one that throws
+    const not = [{ theme: () => 'off' }, { enabled: () => false }, { theme: null }, { theme: () => { throw new Error('test'); } },
+        { plate: () => false }, { plate: null }, { plate: () => { throw new Error('test'); } }].map((o) => { const x = alertsWith(o); cc(x, 41); x.stop(); return [x.last && x.last.n, x.last && x.last.shown, x.last && x.last.theme]; });
+    ok(same(not, [[41, false, 'off'], [41, false, 'track'], [41, false, ''], [41, false, ''], [41, false, 'track'], [41, false, 'track'], [41, false, 'track']]),
+        '15: it came, not in our box: BMW\'s own cluster, the setting off, the theme not known, a theme without a box for it', J(not));
+    // a number learnt as lasting (a door once left open): not at the start, where it stands listed; a real one from the first
+    // minute on; BMW's own lasting one (275) never
+    a = alertsWith({ kept: { names: {}, lasting: [77] } });
+    a.cc(ccMsg(275, 77));
+    const early = a.last;
+    cc(a, 275); await settle(61000);
+    a.cc(ccMsg(275, 77));
+    const learnt = a.last;
+    cc(a, 0); cc(a, 275);
+    ok(early === null && learnt && learnt.n === 77 && learnt.shown && a.last.n === 77, '15: a number learnt as lasting: listed at the start nothing, come after the first minute kept; 275 never', J([early, learnt, a.last]));
+    a.stop();
+    // read back; an old file without it (both shapes), a broken one, an odd "last": none, the names as they were
+    const L0 = { at: Date.now() - 86400000, kind: 'cc', n: 9, theme: 'track', shown: true }, N = { 12: { name: 'Знакомое', red: false } };
+    const back = alertsWith({ kept: { names: N, lasting: [88], last: L0 } });
+    const old = [{ names: N, lasting: [88] }, N].map((k) => { const x = alertsWith({ kept: k }); return [x.last, x.names[12] && x.names[12].name]; });
+    const odd = [null, 5, [], { kind: 'demo', at: 1 }, { kind: 'cc', at: 'x' }, { kind: 'cc', at: 1e20 }].map((v) => alertsWith({ kept: { names: N, last: v } })).filter((x) => x.last !== null || !x.names[12]).length;
+    ok(same(back.last, L0) && back.lasting.indexOf(88) >= 0 && same(old, [[null, 'Знакомое'], [null, 'Знакомое']]) && !odd && alertsWith({ kept: 'torn' }).last === null,
+        '15: read back at the start; an old file without it, an odd one: none, the names kept', J([back.last, old, odd]));
+    // the engine: hud.js gives the theme on the cluster; in the data folder's cc_names.json with the names, there after a restart
+    const w = await T.makeWorld({ name: 'last warning', lang: 'ru', values: { c_byMode: false, c_hudLayout: 'track' } });
+    await settle(300);
+    const h = w.engines.find((e) => e.id === 'cluster').hud, file = path.join(w.dir, 'panel', 'cc_names.json');
+    h.alerts.cc(ccMsg(40));
+    let f = null;
+    try { f = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { f = String(e.code || e); }
+    const track = h.alerts.last;
+    w.store.set('c_hudLayout', 'off'); await settle(300);
+    h.alerts.cc(ccMsg(41));
+    const own = h.alerts.last;
+    // our own cluster's name only while it is ours, "shown" only with a box for it: a calibration picture, an own layout
+    // without one, another app on the cluster, cluster-render's loss guard
+    const where = [];
+    const come = async (n) => { h.alerts.cc(ccMsg(0)); h.alerts.cc(ccMsg(n)); where.push([h.alerts.last.n, h.alerts.last.theme, h.alerts.last.shown]); };
+    w.store.set('c_hudLayout', 'grid'); await settle(300); await come(50);
+    w.store.set('c_hudLayout', 'track'); await settle(300); await come(51);
+    const drawn = h.shown;
+    h.shown = drawn.filter((x) => !/alert(Up|Red|Amber)/.test(J(x.showWhen || ''))); await come(52);
+    h.shown = drawn;
+    h.client.emit('target', 'panel', 'parked', 'waze-on-cluster', 'test'); await come(53);
+    h.client.emit('target', 'panel', 'shown', '', ''); await come(54);
+    h.client.quarantined = 'test'; await come(55);
+    h.client.quarantined = false;
+    ok(same(where, [[50, 'grid', false], [51, 'track', true], [52, 'track', false], [53, 'off', false], [54, 'track', true], [55, 'off', false]]),
+        '15: the engine: in our box only under a theme with one, on a cluster that is ours', J(where));
+    // a write cut short (the power gone in the middle): the file as it was, with its names
+    await settle(125000);                   // (the minute's own write, then a minute without one)
+    const before = fs.readFileSync(file, 'utf8'), writes = fs.writeFileSync;
+    let cut = 0;
+    fs.writeFileSync = (f2, d2, o2) => { if (String(f2).indexOf('cc_names') < 0) return writes(f2, d2, o2); cut++; writes(f2, String(d2).slice(0, 20), o2); throw new Error('test: cut short'); };
+    try { h.alerts.cc(ccMsg(0)); h.alerts.cc(ccMsg(56)); } finally { fs.writeFileSync = writes; }
+    const left = fs.readdirSync(path.dirname(file)).filter((x) => /cc_names/.test(x));
+    ok(cut === 1 && h.alerts.last.n === 56 && fs.readFileSync(file, 'utf8') === before && same(left, ['cc_names.json']), '15: the engine: a write cut short leaves the file before it, whole', J([cut, before.length, fs.readFileSync(file, 'utf8').length, left]));
+    fs.writeFileSync(file, J({ names: {}, lasting: [], last: track }));
+    h.alerts.stop();
+    const w2 = await T.makeWorld({ name: 'last warning again', lang: 'ru', dir: w.dir, values: { c_byMode: false } });
+    const again = w2.engines.find((e) => e.id === 'cluster').hud.alerts.last;
+    fs.writeFileSync(file, '{"names":{"12');
+    const w3 = await T.makeWorld({ name: 'last warning torn', lang: 'ru', dir: w.dir, values: { c_byMode: false } });
+    const torn = w3.engines.find((e) => e.id === 'cluster').hud.alerts;
+    ok(track && track.theme === 'track' && track.shown && f && f.last && f.last.n === 40 && f.names && own.n === 41 && own.theme === 'off' && !own.shown && again && again.n === 40 && torn && torn.last === null,
+        '15: the engine: the theme it came in (off: BMW\'s own), in cc_names.json, there after a restart; a torn file: none', J([track, f && f.last, own, again, torn && torn.last]));
 }
 
 /* ---------------- 3. the script ---------------- */
@@ -904,6 +1011,10 @@ async function tyreCard() {
 class FakeRuns {
     constructor() { this.c = null; }
     card() { return this.c; }
+    // (what Drag asks its timer for besides: no run, no best)
+    shown() { return null; }
+    best() { return null; }
+    state() { return ''; }
 }
 FakeRuns.noteRu = Runs.noteRu;
 FakeRuns.hudText = Runs.hudText;
@@ -1271,6 +1382,7 @@ async function main() {
     const t0 = Date.now();
     table();
     await checkControl();
+    await lastWarning();
     script();
     await course();
     await engines();

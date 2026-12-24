@@ -20,14 +20,15 @@ server/           the trip recorder's receiver for the owner's own server (Node 
                   server/README.md, server/API.md). It requires ../shared/rec_format.js, the car's segment format;
                   nothing else of it ships to the car (the Store fetches only the app and mgu-repo.json's paths)
 tools/            bake_fonts.py re-bakes each target's fonts from tools/fonts-src (needs Pillow),
-                  previews.py shoots the centre screen's layout pictures on the bench,
+                  previews.py shoots the centre screen's layout pictures on the bench (`drawn`: the ones drawn by
+                  itself, below),
                   shader_budget.js checks every built-in layout's effect shaders,
                   hud_fit_check.js checks the HUD layouts at 800x480 and 480x240 (docs/F_SERIES_HUD.md),
                   page_check.js checks the centre-screen page in English and Russian (below),
                   alerts_check.js BMW's warnings in the cluster themes and the «Показать уведомления BMW» demo,
                   the trip recorder's checks (below), runs_check.js and sig_check.js (the run timer and the
-                  signal probe, below), map_check.js («Карта» and Maps on cluster's sockets, below) and
-                  es2017_check.js (every file the car runs: ES2017, Node 8)
+                  signal probe, below), map_check.js («Карта» and Maps on cluster's sockets, below),
+                  fallback_check.js (a layout that can't be drawn, below) and es2017_check.js (every file the car runs: ES2017, Node 8)
 scripts/          deploy.sh pushes layout files to the car over SSH
 docs/             DEVELOPING.md (this), F_SERIES_HUD.md (the 480x240 HUD), CONTROL.md (how «Карта» talks to Maps on
                   cluster: its sockets, the exact bytes, what is never sent)
@@ -96,7 +97,8 @@ atlases' own axes and packs them under each size; the existing glyphs stay byte 
 ```sh
 node tools/page_check.js                       # every view, en and ru, 800x480 and 480x240 HUD, both drawing paths
 node tools/page_check.js --png /tmp/page       # and a picture of each
-node tools/alerts_check.js                     # BMW's warnings: the real path, the demo, the block in every cluster theme
+node tools/alerts_check.js                     # BMW's warnings: the real path, the demo, the block in every cluster theme, the last real one kept
+node tools/fallback_check.js                   # a layout broken at each stage: the one drawn instead (see "Layouts")
 node kit/tools/test_hmi_language.js --build   # built as the Store builds it (only mgu-repo.json's paths), then checked
 node kit/tools/test_kit_hooks.js
 EMU_HMI_LANGUAGE=RUSSISCH HUD_CLUSTER_SOCKET=<a fake cluster-render socket> node kit/tools/emu.js cat_clusters
@@ -149,7 +151,8 @@ rec_e2e_check then runs the receiver in a child process of `RECV_NODE` (a Node 2
 
 ## «Карта»: Maps on cluster's map (0.32.0)
 
-Maps on cluster (waze-on-cluster) is GPL and an app of its own: nothing of `idrive-apps/apps/robertn_waze_cluster` or
+Maps on cluster (waze-on-cluster) is GPL and a program of its own; since 0.38 app.json `requires` it, so the Store installs it
+along (it is still built from its own repository, not from this one). Nothing of `idrive-apps/apps/robertn_waze_cluster` or
 `idrive-apps/native/waze-on-cluster` (code, comments, texts, translations, README) comes into this repo. Only the
 facts of its protocol do, in our own words: [CONTROL.md](CONTROL.md) is the protocol as we use it (the paths and
 their owners, every line we send, byte for byte, what we never send, the pair rule, the one owner of `ctl.sock`,
@@ -159,10 +162,11 @@ its fork.
 - `shared/woc_ctl.js` (WocCtl): the sockets (`ctl.sock` only while the view «Карта» is on top and the screen is seen;
   `patch.sock` while «Карта» or «Карта › Ещё» is; a peek from the main screen at most once in 5 min), the activation
   marker with the boot id, the rules for each button (`can(kind)`: the contract's table, plain functions map_check
-  calls too), the car's speed for «parked» (Vehicle2 through the hub, every second while a view is seen) and the
+  calls too; 0.38: `show()` sends nothing while the status does not say both displays), the car's speed for «parked» (Vehicle2 through the hub, every second while a view is seen) and the
   exact bytes. Made once in `apps/cat_clusters/main.js` after the engines (a module that fails to load leaves
   `woc` null; the card then says it has no link), handed to the page as `opts.woc`, closed at the exit.
-- `shared/page_map.js`: the main screen's card and the views `map` and `mapMore`; `shared/page.js` loads it with care
+- `shared/page_map.js`: the main screen's card and the views `map` and `mapMore`, and (0.38) `clusterMap(p)`, whether the phone's
+  map is on for the cluster, true, false or null for not known (`page.js` names the cluster's "off" by it); `shared/page.js` loads it with care
   (the 0.31 «Карта в теме» row stays when it does not load) and tells it the screen is seen (`ctx.ui.onVisible`) and
   that a view is shown again (the `resume` hook). The words are in `shared/page_text.js` (`hudWhy`, `restartCode`,
   `mapWhy`, `mirrorWhy`).
@@ -223,7 +227,8 @@ The layouts are `apps/cat_clusters/<target>/layouts/<name>.json` (`schemaVersion
 - **M theme pieces:** `mdash` (the whole backdrop: cards, the tyre block's car glyph, side gauges and the four setup bars in one shader, nothing uploaded), `mtach` (the bowed glass rev blade with its red marker), `icon` (line icons drawn in `shared/icons.js`), and text `color2` (a chrome fade).
 - **Layout generators:** the GT3, Sport and M layouts are edited as JSON (the scripts they were first drawn with are not in the repository). Track is written by `design/make_track.py`, in this repository (`python3 design/make_track.py` writes `apps/cat_clusters/panel/layouts/track.json`, `--check` says whether the file is what it makes; `--stock --out F` the version for bimmer-lab's engine, without this repo's tokens; it reads upstream's Track with `git show upstream/main:...`); edit the script, not the JSON. `tools/gball_check.js` B9/B9b and `tools/nav_check.js` check that the script says what track.json does.
 - **Calibration:** `grid` (lines every `step` px, brighter every `major` steps) and `gridlabels` (x/y labels every `step` px). Each app ships a `grid.json` layout.
-- **Off:** the layout name `off` draws nothing and releases the screen. With `byMode` on, the `inComfort` / `inSport` / `inEco` settings pick the layout from the car's drive mode (FES `statusFESVehicleDynamicSwitchHMI`). Each engine has its own set, stored with a prefix in the app's one settings file: `c_byMode`, `c_inSport`, ... for the cluster, `h_byMode`, `h_inSport`, ... for the HUD (`shared/settings_view.js`).
+- **A layout that can't be drawn (0.38.0):** a layout that throws while it is loaded, checked, fitted, built or painted for the first time is taken down whole (its layers, atlases, the map's window) and another is drawn in its place: the last built-in one that drew in this run, else the setting's default, else `minimal`, each tried once (`shared/hud.js` `_standIns`, `_tryBuild`, `_layoutBroke`). `hud.fallback` is then `{ from, to, why }`, for the main screen, «О приложении» and the status line; nothing the driver chose changes. The broken one is tried again only when a theme is picked, a file in `data/<target>/layouts/` changes or the HUD says another size, never by a timer. None of the three works, or it was a calibration picture: nothing of ours is drawn and `hud.problem` says why. `node tools/fallback_check.js` breaks a layout at each of these stages on the real engines (a stand-in cluster-render, virtual time, no files of the repo touched) and looks at what is up, what is left behind and what the log says; run it after any change to `_rebuildInner`, `_build` or a widget's make or paint.
+- **Off:** the layout name `off` draws nothing and releases the screen. On the cluster it is a look of its own since 0.38 («BMW с картой» while the phone's map is on for the cluster, else «Штатные приборы BMW»): BMW's own cluster shows and the engine puts the phone's map into its middle. With `byMode` on, the `inComfort` / `inSport` / `inEco` settings pick the layout from the car's drive mode (FES `statusFESVehicleDynamicSwitchHMI`). Each engine has its own set, stored with a prefix in the app's one settings file: `c_byMode`, `c_inSport`, ... for the cluster, `h_byMode`, `h_inSport`, ... for the HUD (`shared/settings_view.js`).
 - **Effect shaders:** cluster-render's `v_uv` has (0,0) at the top-left. The bench draws the same way.
 - **Layer packing:** cluster-render before 0.4.2 allowed 8 layers per client connection (32 across all clients, `CompositorLimits` in its source; confirmed on the car: Nov 5 2026 one connection drew 8, Nov 6 2026 the grid's L1..L16 probe drew all sixteen over three connections on both the cluster and the HUD). Since 0.4.2 it allows 64 per connection and 96 across all clients, shared by both engines and every other app; the engine still keeps to the old budget, so it packs every image widget (text, scale, icon, ...) into a few image "sheets" (one layer each, grouped by class and z, split where widgets overlap or a sheet would grow past a quarter of the target) and keeps effects one layer each; it aims for 8 layers per layout and warns in the log when a layout needs more. Put effect widgets first in a layout's file order and text after, so the text lands in as few sheets as possible. `"own": true` keeps an image widget on its own layer (the calibration probes). The limit is per connection, so `"conn": 1..3` on a widget puts its layer (or its sheet) on a second, third or fourth connection to cluster-render, each with its own 8 layers in the engine's budget; DukeAPenguin's idrive7-EVAHUD saw 28 layers shown over four sockets on his car, and the calibration grids probe it here. The service also has 16 MiB of pixel memory for every app's images together and counts each image twice, so an image layer costs w*h*8 bytes and the layout is refused past that ("the service's pixel memory is full"). The status row shows the layer count, the connections and the pixel memory; the rebuild log line says how many sheets, how many bytes the whole-sheet writes cost and the pixel memory. Text and badge widgets send only the rectangle around the pixels that changed since their last paint.
 - **Any widget:** `toggle: "setting"` shows it only while that setting is on, and `"!setting"` only while it's off. `"setting=value"` shows it only while a choice setting has that value. `themes: [...]` limits it to certain themes.
@@ -250,6 +255,12 @@ uv run --no-project --with pillow python tools/bake_fonts.py [panel] [hud] [hud@
 `--only ru_title,np_title@18` re-bakes only the fonts named (of the targets given, else of all): another Pillow build can move a pixel of the rest, so re-bake only what changed. The song fonts (0.30.0) carry the region's letters: Serbian Latin in every one, Serbian Cyrillic in the Roboto ones, and the rest of Latin-1, Latin Extended-A and Ș ș Ț ț only where the face really has the glyph and its ink fits the cell; `shared/hud_text.js` folds a letter a font lacks to one it has (`fold()`: Ł to L, Đ to D, Љ to Lj, then the other case, then `?`), never to nothing or a space.
 
 `hud@480x240` bakes the F-series HUD's font set (`shared/hud_fit.js` `PALETTE['480x240']`, read with node) from the HUD fonts' specs into `hud/fonts/<base>@<px>.json`; a name whose px is its base's own size is the base itself. Its pictures: `tools/previews.py hud@480x240 <bench port>` (the bench's HUD at 480x240) writes `hud/previews/<name>@480x240.json`, which the page shows on a 480x240 HUD.
+
+The picture of «BMW с картой» (0.38) can't be shot, since we draw nothing then: `tools/previews.py drawn` draws it (two dials with a map between them, our own sketch, no BMW artwork) and writes `panel/previews/bmw_map.json`; no bench and no browser needed:
+
+```sh
+uv run -q --with pillow python -I tools/previews.py drawn
+```
 
 ## Adding an app
 

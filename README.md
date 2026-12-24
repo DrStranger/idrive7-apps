@@ -14,17 +14,22 @@ process, and one simple page on the center screen shows both displays (in Russia
   strip (`WARM-UP · OIL 54° · GEARBOX 22°`, then `WARM` once; since 0.30.0),
   a NOW PLAYING panel (title, artist, progress) or THIS TRIP (km, time, average of this drive: from the car switched
   on or driven to its switch-off, the head unit's sleep or 2 minutes standing, as the trip recorder counts one) when
-  nothing plays, and the Maps on cluster map in the middle ("Show Waze map inside the theme"; the speed moves next to
+  nothing plays, and the phone's map in the middle («Карта» › «Показывать на приборах»; the speed moves next to
   the gear; since 0.28.0 the phone's map scaled so its car shows whole, and the next turn in the window's top-left
-  corner, from BMW's guidance or else Maps on cluster's own turn; since 0.30.0 the arrival in its header while a route
+  corner, from BMW's guidance or else the map engine's own turn; since 0.30.0 the arrival in its header while a route
   runs, `ARRIVE 18:42 · 23 MIN · 12 KM`, and «Карта ночью» dims it at night);
   amber only on the speed and the music, grey headers elsewhere; at night headers and bars dim too;
-- «Карта» (since 0.32.0): Maps on cluster's map set from Cat Clusters, which talks to that app (GPL, installed on its
-  own) only through its sockets and files and takes none of its code (`docs/CONTROL.md`): where the map shows (cluster,
-  HUD, both, nowhere), the HUD map's size and place, the copy of CarPlay in the theme's window, the CarPlay map patch on
-  or off, and «Вернуть карту на HUD» when the phone's map is lost (CarPlay restarted alone; needs Maps on cluster 0.17),
-  each only on your press; whatever restarts CarPlay or iDrive (turning the patch on or off included) only parked and
+- «Карта» (since 0.32.0), and since 0.38.0 **one app for the phone's map**: the Store installs the map engine, Maps on
+  cluster (GPL, a program of its own, a row of the Store's head-unit tools), along with Cat Clusters, which talks to it
+  only through its sockets and files and takes none of its code (`docs/CONTROL.md`). The engine patches CarPlay so that
+  the phone's map goes to the cluster, and asks for one iDrive restart at its first install; «Карта › Ещё» › «Выключить
+  карту» takes the patch out. On the page: the map on the cluster (everywhere, only with BMW's cluster, not at all) and on
+  the HUD, the HUD map's size and place, the copy of CarPlay in the theme's window, and «Вернуть карту на HUD» when the
+  phone's map is lost (CarPlay restarted alone), each only on your press; whatever restarts CarPlay or iDrive (turning
+  the patch on or off included) only parked and
   after a question. Not yet checked on a car;
+- «BMW с картой» (since 0.38.0): BMW's own cluster with the phone's map in its middle, chosen as a theme is, with the
+  arrows, in the gallery or for a drive mode; Cat Clusters draws nothing on the cluster then. Not yet checked on a car;
 - BMW's Check Control messages and collision warnings as the theme's own notifications in every built-in cluster theme
   (since 0.27.0; Track only before; an own `my_*` layout made before 0.27.0 has none), in Russian; «Ещё › Демо ›
   Показать уведомления BMW» shows each kind in a minute, parked with the lever in P. Not yet checked on a car;
@@ -123,7 +128,7 @@ The original README follows, its app sections changed to this fork's one app.
 
 **Speed cameras:** the card «Камеры» warns of fixed and red-light cameras, average-speed sections and enforcement zones ahead, in the cluster theme's warnings box and on the HUD, coloured by how far over the limit you are; since 0.36.0 only from your own server once it has accepted the car (all of Europe), only where the law allows it, and with a route not on the road you are leaving. [More](#speed-cameras-камеры)
 
-**Map:** the card «Карта» says how Maps on cluster's map is, and its view sets where it shows, the HUD map, the copy of CarPlay and the turn card on BMW's own view, turns the CarPlay map patch on or off, brings back a phone's map the HUD lost by restarting CarPlay alone (Maps on cluster 0.17, parked, after a question), and since 0.36.0 updates Maps on cluster through the Store and saves its logs (parked, after a question). [More](apps/cat_clusters/README.md#map-карта)
+**Map:** the phone's map (Waze, Google or Apple Maps over CarPlay) inside a theme, in BMW's own cluster or on the HUD. Its engine, Maps on cluster, comes with the app since 0.38.0: the Store installs it along, it changes CarPlay so that the map goes to the cluster, and it can be switched off. The card «Карта» says how the map is, and its view sets where it shows, the HUD map, the copy of CarPlay and the turn card on BMW's own view, turns the CarPlay map patch on or off, brings back a phone's map the HUD lost by restarting CarPlay alone (parked, after a question), updates the engine through the Store and saves its logs (parked, after a question). [More](apps/cat_clusters/README.md#map-карта)
 
 Pick a theme and a layout on the center screen, or let each follow the SPORT / COMFORT / ECO PRO buttons. [Read more](apps/cat_clusters/README.md)
 
@@ -203,8 +208,8 @@ detector, never reports of mobile police, never a sound. Not yet checked on a ca
 
 ## Install
 
-1. In the Store, add the `DrStranger/idrive7-cluster` source (channel: releases; our fork of `robertnisipeanu/idrive-apps`, same ids): the app draws through its **cluster-render** (0.8.2 or newer), and the Store installs it with the app if it is missing.
-2. In the Store, go to **Settings, Add source**, enter **`DrStranger/idrive7-apps`**, and install **Cat Clusters**. It brings Cat Clusters helper with it.
+1. In the Store, add the `DrStranger/idrive7-cluster` source (channel: releases; our fork of `robertnisipeanu/idrive-apps`, same ids): the app draws through its **cluster-render** (0.8.2 or newer), and since 0.38.0 gets the phone's map from its **waze-on-cluster** (0.20.0 or newer, «Maps on cluster», the map engine). The Store installs both with the app if they are missing.
+2. In the Store, go to **Settings, Add source**, enter **`DrStranger/idrive7-apps`**, and install **Cat Clusters**. It brings Cat Clusters helper and the map engine with it. The engine changes CarPlay so that the phone's map goes to the cluster and asks for one iDrive restart; to have the themes without that, press «Карта › Ещё» › «Выключить карту». With the old app «Карты на приборах» on the car, update Cat Clusters first and remove that one afterwards ([the order](apps/cat_clusters/README.md#moving-from-the-old-map-page)).
 3. Open the app from the apps menu on the center screen to pick a theme and a layout. After that, it starts with the car by itself; you only open it again to change something. To have it wait until you open it, turn off **Start with the car** in More › Car and units.
 4. Nothing to set for the time: the head unit's own clock runs on UTC, so since 0.30.0 the clocks follow the time the car's instrument cluster shows (iDrive's time zone and summer time). Until the car has said it, they show `--:--`. A zone set by hand in an older version is kept until the car's time agrees with it; while they differ, **More › Car and units** offers the car's time («Часы машины 13:57 · взять их»).
 
@@ -215,7 +220,7 @@ The Store builds the app on the car from this repo. No BMW code is in it. The tw
 These are unofficial apps made by hobbyists. They are not made, approved or supported by BMW, and the people who wrote them are not responsible for anything that happens to your car or to you while using them.
 
 - Installing apps that don't come from BMW on your head unit is done at your own risk and may affect your warranty.
-- The apps only read data from the car. They never write to or change any control unit. Since 0.32.0 Cat Clusters can ask Maps on cluster, a separate app, to turn its CarPlay map patch on or off, to restart CarPlay alone or to restart iDrive: only when you press for it, and each of these (turning the patch on or off restarts CarPlay too) only parked and after a question (`docs/CONTROL.md`).
+- The apps only read data from the car. They never write to or change any control unit. Cat Clusters' map engine, Maps on cluster, is another matter: since 0.38.0 the Store installs it with the app, and it changes a program of the head unit, CarPlay, so that the phone's map goes to the cluster (not a control unit of the car; «Карта › Ещё» › «Выключить карту» takes the change out, and so does removing the engine). After that Cat Clusters asks it to turn the patch on or off, to restart CarPlay alone or to restart iDrive only when you press for it, and each of these (turning the patch on or off restarts CarPlay too) only parked and after a question (`docs/CONTROL.md`).
 - A cluster theme or HUD layout draws over BMW's own displays. Readouts are for information only: don't rely on them for safety, and always follow BMW's own warnings. If anything looks wrong, turn that display's switch off on the main screen and BMW's display comes back.
 - The speed camera warnings come from a database of places that is never complete or up to date: follow the road signs and the law of the country you drive in. Where such warnings are banned they are off by default; switching a country on at your server is your own decision. Not legal advice.
 - Don't set up or change the apps while driving. Keep your eyes on the road.

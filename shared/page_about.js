@@ -7,19 +7,25 @@
  *   open(p)            opens «О приложении» (p: the Page, page.js); false when p cannot open views
  *   VIEWS.about        the view: left, the version row «Cat Clusters <version>» (about:version: five presses within 4 s
  *                      are the developer mode's door, page_dev.door) and «ЧТО РАБОТАЕТ»: the cluster, the HUD and
- *                      Cluster renderer in plain words, a fault in amber with its reason in a few words, and «Часть
- *                      данных машины зависла…» while Light or VSM hang; right, «Все настройки списком ›» (about:all, the
+ *                      Cluster renderer in plain words, a fault in amber with its reason in a few words, «Часть
+ *                      данных машины зависла…» while Light or VSM hang, and since 0.38 the map engine and BMW's last
+ *                      real warning; right, «Все настройки списком ›» (about:all, the
  *                      kit's list: ctx.openSettings), «Разработчик ›» (about:dev) and «Выключить режим разработчика»
  *                      (about:devoff) while the mode is on, «ЖУРНАЛ» (where the app's log goes: rec_upload.js sends it
  *                      after a trip, once paired), «ДАННЫЕ» (the licences)
  *   displayLine(p, e)  { text, warn } of one display (the cluster's or the HUD's engine entry of page.js)
  *   rendererLine(p)    { text, warn } of Cluster renderer
+ *   engineLine(p, v)   { text, warn } of the map engine (Maps on cluster), its version when the Store's updater said it to
+ *                      this view (store_link.js status: asked once as the view opens; v.engine)
+ *   warningLines(p)    [{ text, warn, red }]: the last real BMW warning (bmw_alerts.js last), or that none has come and how
+ *                      to test it; with BMW's warnings off in the themes a red line says so instead of the test
  *   problemText(s)     a layout's error (hud.js problem: an exception's message) in a few of the page's words
  *   hung(p)            Light or VSM hung now (sig_probe.js newState): engine values, navigation and warnings wait
  *   logLine(p)         { text, warn } of where the app's log goes
  *
  * Reads only: the engines' own fields (activeName, problem, client, vehHeld, claimBy, wocHeld), the recorder's view()
- * (up.host, up.paired: never the host itself), the probe's newState(). Writes nothing but what page_dev.js writes.
+ * (up.host, up.paired: never the host itself), the probe's newState(), the Store's list. Writes nothing but what
+ * page_dev.js writes.
  * Plain Node 8 (the car's 8.16.2).
  */
 const fs = require('fs');
@@ -59,6 +65,9 @@ function displayLine(p, e) {
     const say = (cl, hu, a) => L(isHud ? hu : cl, a);
     if (!h) return { text: say('Cluster: did not start', 'HUD: did not start'), warn: true };
     if (h.problem) return { text: say('Cluster: error, {0}', 'HUD: error, {0}', problemText(h.problem)), warn: true };
+    // 0.38: another theme drawn instead of the picked one (hud.js fallback: { from, to, why }), with the reason
+    const fb = h.fallback;
+    if (fb && fb.from && fb.to) return { text: L(isHud ? 'HUD: {0} instead of {1}, {2}' : 'Cluster: {0} instead of {1}, {2}', p.themeName(e, fb.to), p.themeName(e, fb.from), problemText(fb.why)), warn: true };
     if (h.client && h.client.quarantined) return { text: say('Cluster: Cluster renderer shut the app out', 'HUD: Cluster renderer shut the app out'), warn: true };
     if (p.get(e, 'on') === false) return { text: say('Cluster: off, BMW\'s own shows', 'HUD: off, BMW\'s own shows'), warn: false };
     const active = h.activeName;
@@ -79,6 +88,29 @@ function rendererLine(p) {
     let there = true;
     try { there = !sock || fs.existsSync(sock); } catch (e) { there = true; }
     return there ? { text: L('Cluster renderer: connecting…'), warn: false } : { text: L('Cluster renderer: not found, install it from the Store'), warn: true };
+}
+/** The map engine: { text, warn }; v.engine: the Store's row of it ({ installed }), null: not heard. */
+function engineLine(p, v) {
+    const r = v && v.engine;
+    if (r && !r.installed) return { text: L('Map engine: not installed, update the app in the Store'), warn: true };
+    if (r) return { text: L('Map engine: Maps on cluster {0}, in the Store it is a row of Head-unit tools', r.installed), warn: false };
+    // the Store silent: not there by the page's own look either (as the main line and the map's card have it)
+    let gone = false;
+    try { gone = !!p.woc && !p.woc.W() && p.woc.installed() === false; } catch (e) { gone = false; }
+    if (gone) return { text: L('Map engine: not installed, update the app in the Store'), warn: true };
+    return { text: L('Map engine: Maps on cluster, in the Store it is a row of Head-unit tools'), warn: false };
+}
+/** When, in the car's local time ("today at 14:05": page_recorder.js when, loaded with care); '' when it can't be said. */
+function whenText(p, ms) { try { return require('./page_recorder').when(p, ms) || ''; } catch (e) { return ''; } }
+/** BMW's last real warning, how to test it, or that the themes don't show them: [{ text, warn, red }]. */
+function warningLines(p) {
+    const c = p.E.cluster, a = c && c.hud && c.hud.alerts;
+    if (!a) return [];
+    const l = a.last, off = typeof a.enabled === 'function' && a.enabled() === false;
+    const out = [{ text: l ? L('BMW\'s warning: came {0}, theme {1}', whenText(p, l.at) || '–', l.theme ? p.themeName(c, l.theme) : '–') : L('BMW\'s warning: none has come yet'), warn: false }];
+    if (off) out.push({ text: L('BMW\'s warnings are off in the themes: they are not seen under a theme'), warn: true, red: true });
+    else if (!l) out.push({ text: L('To test: engine on, lever in P, open a door'), warn: false, dim: true });
+    return out;
 }
 /** Light or VSM hung now (the probe's lazy group): engine values, navigation and warnings wait for a restart. */
 function hung(p) {
@@ -101,7 +133,13 @@ function logLine(p) {
 const about = {
     title: () => L('About'),
     hint: () => L('What runs, where the log goes, every setting as a list.'),
-    draw(p, cv) {
+    /** The map engine's version from the Store's list, asked once; no Store, no answer: the line goes without it. */
+    open(p, v) {
+        v.engine = null;
+        const sl = p.updater;
+        if (sl && typeof sl.status === 'function') sl.status((r) => { v.engine = r ? { installed: r.installed } : null; p.kick(); });
+    },
+    draw(p, cv, v) {
         const on = Dev.devOn(p);
         // left: the version (the developer mode's door) and what runs
         S.row(cv, X, 64, CW, S.ROW);
@@ -111,9 +149,9 @@ const about = {
         cv.target(X, 64, CW, S.ROW, () => Dev.door(p), 'about:version', 14);
         p.label(cv, X, 178, L('WHAT RUNS'), CW);
         let y = 216;
-        const lines = p.order.map((id) => displayLine(p, p.E[id])).concat([rendererLine(p)]);
+        const lines = p.order.map((id) => displayLine(p, p.E[id])).concat([rendererLine(p), engineLine(p, v)], warningLines(p));
         if (hung(p)) lines.push({ text: L('Part of the car\'s data is stuck: it comes back after an iDrive restart'), warn: true });
-        lines.forEach((l) => { y = p.note(cv, X, y, l.text, CW, { color: l.warn ? C.amber : C.text, size: S.SZ.note, lines: 2 }) + 8; });
+        lines.forEach((l) => { y = p.note(cv, X, y, l.text, CW, { color: l.red ? C.red : l.warn ? C.amber : l.dim ? C.dim : C.text, size: S.SZ.note, lines: 2 }) + 8; });
         // right: the settings list, the developer's rows, the log, the data
         let ry = p.pickRow(cv, XR, 64, CW, L('All settings as a list'), '', () => { if (p.ctx.openSettings) p.ctx.openSettings(); }, 'about:all');
         if (on) {
@@ -130,4 +168,4 @@ const about = {
 };
 
 const VIEWS = { about };
-module.exports = { open, displayLine, rendererLine, problemText, hung, logLine, VIEWS };
+module.exports = { open, displayLine, rendererLine, engineLine, warningLines, problemText, hung, logLine, VIEWS };

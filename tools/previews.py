@@ -15,6 +15,8 @@ previews.js inflates them.
     # only the layouts named (ids, comma-separated): only their pictures are shot and written, the rest stay as they are
     python3 -I tools/previews.py hud 8078 auto
     python3 -I tools/previews.py hud@480x240 8078 auto
+    # the drawn pictures (DRAWN: nothing of ours to shoot): no bench, no Chrome
+    uv run -q --with pillow python -I tools/previews.py drawn
 
 hud@480x240 (docs/F_SERIES_HUD.md 13): the F-series HUD of an F40 (480x240): the same HUD engine and h_ settings, with
 the bench's HUD at 480x240 (BENCH_HUD=480x240, or the tool switches it with POST /api/bench/hud and back afterwards).
@@ -29,9 +31,14 @@ with the common values gets its own (STATE): the HUD's Auto (0.34.0) shows its o
 an empty picture. Every picture is shot in km/h, °C and bar (0.36.0: UNITS, put back afterwards; till then they were in
 whatever the bench was set to, mostly mph and °F), and its file says so ("units": "metric"). The raw shots are kept in
 ../design/previews-src/cat_clusters/<target>/ (PREVIEWS_RAW=<folder> puts them elsewhere).
+
+Drawn (0.38.0): bmw_map, the picture of «BMW with the map» (the cluster's choice "off" while the phone's map is on it).
+We draw nothing then, so there is nothing to shoot: bmw_map() below is our own sketch of any cluster with two dials and a
+map between them (no BMW artwork, no photo), saved as the others are, with the same demo values and units.
 """
 import base64
 import json
+import math
 import os
 import subprocess
 import sys
@@ -39,7 +46,7 @@ import time
 import urllib.request
 import zlib
 
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 APP = 'cat_clusters'
@@ -120,14 +127,140 @@ def shot(port, size, target, out):
     raise SystemExit('no good picture in three tries: ' + out)
 
 
-def pack(img, size):
-    im = img.resize(size, Image.LANCZOS).convert('RGBA')
+def pack(img, size, step=1):
+    # step: the colours in steps of it (a drawn picture's smooth edges: 8 is not seen and halves the file)
+    im = img.resize(size, Image.LANCZOS)
+    if step > 1:
+        im = im.point(lambda v: min(255, (v + step // 2) // step * step))
+    im = im.convert('RGBA')
     return {'w': size[0], 'h': size[1], 'z': base64.b64encode(zlib.compress(im.tobytes(), 9)).decode()}
 
 
+def write(engine, out):
+    """{ picture: { units, big, small[, full] } } into the engine's previews/ folder, a file each."""
+    dst = os.path.join(ROOT, 'apps', APP, engine, 'previews')
+    os.makedirs(dst, exist_ok=True)
+    for name, v in out.items():
+        with open(os.path.join(dst, name + '.json'), 'w') as f:
+            json.dump(v, f, separators=(',', ':'))
+    print('%d previews -> %s' % (len(out), os.path.relpath(dst, ROOT)))
+
+
+def bmw_map():
+    """«BMW with the map»: two round dials (the speed, the revs and the gear of SIGNALS) and a night map with a route
+    between them, on black, 1920x720. Few flat colours and thick lines: it is seen at 280x105 too."""
+    k = 3                            # drawn at three times the size, then made smaller (smooth edges)
+    w, h = SIZES['panel']['src']
+    fonts = os.path.join(ROOT, 'tools', 'fonts-src')
+
+    def at(v):
+        return int(round(v * k))
+
+    def face(name, px):
+        return ImageFont.truetype(os.path.join(fonts, name + '.ttf'), at(px))
+
+    def text(d, x, y, s, name, px, fill):
+        d.text((at(x), at(y)), s, font=face(name, px), fill=fill, anchor='mm')
+
+    def path(d, pts, width, fill):
+        pts = [(at(x), at(y)) for x, y in pts]
+        d.line(pts, fill=fill, width=at(width), joint='curve')
+        r = at(width) / 2
+        for x, y in (pts[0], pts[-1]):                      # round ends
+            d.ellipse((x - r, y - r, x + r, y + r), fill=fill)
+
+    def bend(pts, r=70, n=10):
+        """A line with its corners rounded (each corner a curve that starts and ends r before and after it)."""
+        out = [pts[0]]
+        for a, b, c in zip(pts, pts[1:], pts[2:]):
+            la, lc = math.hypot(a[0] - b[0], a[1] - b[1]), math.hypot(c[0] - b[0], c[1] - b[1])
+            p = [b[i] + (a[i] - b[i]) * min(r, la / 2) / la for i in (0, 1)]
+            q = [b[i] + (c[i] - b[i]) * min(r, lc / 2) / lc for i in (0, 1)]
+            for j in range(n + 1):
+                t = j / n
+                out.append(tuple((1 - t) ** 2 * p[i] + 2 * t * (1 - t) * b[i] + t * t * q[i] for i in (0, 1)))
+        return out + [pts[-1]]
+
+    dials = ((310, 356), (1610, 356))
+    radius = 262
+    img = Image.new('RGB', (at(w), at(h)), '#000000')
+
+    # the map: land, water, a park, streets, the route and where the car is; cut round the dials
+    m = Image.new('RGB', img.size, '#17212d')
+    d = ImageDraw.Draw(m)
+    d.polygon([(at(x), at(y)) for x, y in ((1500, 470), (1370, 520), (1290, 600), (1250, 720), (1500, 720))], fill='#173a55')
+    d.polygon([(at(x), at(y)) for x, y in ((560, 60), (790, 60), (760, 236), (560, 200))], fill='#1a3a2c')
+    for pts in (((420, 330), (760, 236), (1080, 190), (1230, 130), (1340, 20)), ((420, 560), (700, 470), (900, 420)),
+                ((620, 720), (560, 400), (520, 60)), ((760, 720), (700, 470), (620, 60)), ((420, 660), (890, 580), (1300, 590)),
+                ((1190, 720), (1150, 448), (1080, 190), (1040, 40)), ((1350, 600), (1290, 330), (1230, 130), (1200, 20)), ((860, 270), (1120, 320), (1500, 330))):
+        path(d, pts, 12, '#334354')
+    for pts in (((850, 720), (900, 420), (820, 60)), ((420, 470), (900, 420), (1150, 448), (1500, 440))):
+        path(d, pts, 26, '#4a5b6e')
+    route = bend([(868, 612), (900, 420), (1150, 448), (1080, 190), (1230, 130), (1340, 20)])
+    path(d, route, 40, '#0f3f8a')
+    path(d, route, 26, '#4a9bff')
+    mask = Image.new('L', img.size, 0)
+    ImageDraw.Draw(mask).rounded_rectangle((at(480), at(64), at(1440), at(648)), radius=at(36), fill=255)
+    for x, y in dials:
+        r = radius + 26
+        ImageDraw.Draw(mask).ellipse((at(x - r), at(y - r), at(x + r), at(y + r)), fill=0)
+    img.paste(m, (0, 0), mask)
+    d = ImageDraw.Draw(img)
+
+    # the dials: a ring with marks and numbers, the part up to the value lit, the value in the middle
+    def dial(cx, cy, top, step, small, value, label, unit, red=None):
+        r0, r1 = 135, 405            # degrees, clockwise from three o'clock: open at the bottom
+
+        def ring(r, width, a, b, fill):
+            d.arc((at(cx - r), at(cy - r), at(cx + r), at(cy + r)), a, b, fill=fill, width=at(width))
+
+        def ang(v):
+            return r0 + (r1 - r0) * v / top
+
+        ring(radius, 26, r0, r1, '#2a323d')
+        if red is not None:
+            ring(radius, 26, ang(red), r1, '#8f2320')
+        ring(radius, 26, r0, ang(value), '#e9eef6')
+        n = int(round(top / small))
+        for i in range(n + 1):
+            v = i * small
+            a = math.radians(ang(v))
+            main = i % int(round(step / small)) == 0
+            ra, rb = radius - 40, radius - (62 if main else 52)
+            d.line([(at(cx + math.cos(a) * r), at(cy + math.sin(a) * r)) for r in (ra, rb)], fill='#c3cad6' if main else '#5b6675', width=at(6 if main else 4))
+            if main:
+                text(d, cx + math.cos(a) * (radius - 102), cy + math.sin(a) * (radius - 92), '%g' % v, 'BarlowSemiCondensed-Medium', 38, '#aab4c2')
+        a = math.radians(ang(value))
+        d.line([(at(cx + math.cos(a) * r), at(cy + math.sin(a) * r)) for r in (radius + 8, radius - 66)], fill='#ff8a2a', width=at(14))
+        text(d, cx, cy, label, 'BarlowSemiCondensed-SemiBold', 168, '#ffffff')
+        text(d, cx, cy + 104, unit, 'BarlowSemiCondensed-Medium', 44, '#8a96a8')
+
+    dial(dials[0][0], dials[0][1], 240, 40, 20, SIGNALS['speed'], str(SIGNALS['speed']), 'km/h')
+    dial(dials[1][0], dials[1][1], 7, 1, 0.5, SIGNALS['rpm'] / 1000, 'D%d' % SIGNALS['gear'], 'x 1000', red=6.5)
+
+    # the car on the route: an arrow in a disc
+    x, y = 868, 612 - 24
+    d.ellipse((at(x - 44), at(y - 44), at(x + 44), at(y + 44)), fill='#ffffff')
+    d.polygon([(at(x + a), at(y + b)) for a, b in ((0, -30), (24, 26), (0, 13), (-24, 26))], fill='#1f6fe0')
+    return img
+
+
+# picture -> (its target, the function that draws it)
+DRAWN = {'bmw_map': ('panel', bmw_map)}
+
+
+def drawn():
+    """The drawn pictures, written beside the shot ones."""
+    for name, (target, draw) in DRAWN.items():
+        img, sz = draw(), SIZES[target]
+        write(target, {name: {'units': UNITS['units'], 'big': pack(img, sz['big'], 8), 'small': pack(img, sz['small'], 8)}})
+
+
 def main():
+    if sys.argv[1:] == ['drawn']:
+        return drawn()
     if len(sys.argv) not in (3, 4) or sys.argv[1] not in PREFIX:
-        raise SystemExit('usage: previews.py <%s> <bench port> [layout,layout,...]' % '|'.join(sorted(PREFIX)))
+        raise SystemExit('usage: previews.py <%s> <bench port> [layout,layout,...], or previews.py drawn' % '|'.join(sorted(PREFIX)))
     target, port = sys.argv[1], int(sys.argv[2])
     p, engine, suffix = PREFIX[target], ENGINE[target], SUFFIX.get(target, '')
     spec = json.load(open(os.path.join(ROOT, 'apps', APP, 'app.json')))
@@ -183,12 +316,7 @@ def main():
                 continue
             post(port, '/setting', {'key': k, 'value': saved.get(k, defaults.get(k))})
         post(port, '/signals', {'mode': 'demo', 'values': {}})
-    dst = os.path.join(ROOT, 'apps', APP, engine, 'previews')
-    os.makedirs(dst, exist_ok=True)
-    for name, v in out.items():
-        with open(os.path.join(dst, name + '.json'), 'w') as f:
-            json.dump(v, f, separators=(',', ':'))
-    print('%d previews -> %s' % (len(out), os.path.relpath(dst, ROOT)))
+    write(engine, out)
 
 
 if __name__ == '__main__':

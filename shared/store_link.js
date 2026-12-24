@@ -3,13 +3,18 @@
  * store_link.js - Cat Clusters' link to the Store's updater (mgu-updater: a program of its own; we talk to it only
  * through its socket, in our own code: docs/CONTROL.md §8) for one thing: updating Maps on cluster (the tool
  * waze-on-cluster) from «Карта › Ещё», on the owner's press, parked, after a question. Nothing else is ever asked of it:
- * no install of a tool that is not there (0.37 at the earliest), no reading of the sources, no removal, no restart of
- * the head unit (those take the Store's own secret and stay in the Store).
+ * no install of a tool that is not there (Cat Clusters requires it since 0.38: the Store brings it), no reading of the
+ * sources, no removal, no restart of the head unit (those take the Store's own secret and stay in the Store).
+ * 0.38: the old map page (the app robertn_waze_cluster, not needed any more) is only looked at in the state the updater
+ * sends to everybody: is it still installed. Its id is in no line we send: _write() refuses one that has it.
  *
  *   const sl = new StoreLink({ log, parked: () => woc.parked(), app: { id, version } }, onChange);
  *   sl.want(on)        hold the socket while «Карта › Ещё» is seen (connect, say hello, read the state the updater sends
  *                      at once and at each change); off: closed. Applied on the next turn.
- *   sl.status(cb)      cb(row): Maps on cluster's row of the last state (connects for it when not held; null: none)
+ *   sl.status(cb, id)  cb(row, known): Maps on cluster's row of the last state (connects for it when not held; null: none).
+ *                      id StoreLink.OLD_PAGE: the old map page's row instead, with alone: [the tools the Store offers to
+ *                      remove together with it] or null; only looked at. known: the row (or its absence) is from a state
+ *                      heard on this connection that has Maps on cluster in it as installed; false: nothing is known
  *   sl.row()           the same, now, without connecting: { installed, version, status, blocked, queued, pendingReboot,
  *                      problem, error, busy: { phase, progress, total } | null } or null
  *   sl.can()           { ok, why, n } for «Обновить «Карты на приборах»»; why a code the page says in its words
@@ -36,6 +41,7 @@
 const net = require('net');
 
 const ID = 'waze-on-cluster';
+const OLD_PAGE = 'robertn_waze_cluster';     // looked at in the states only; no request may name it (_write)
 const PATH = '/dev/shm/mgu-updater/updater.sock';
 const T = {
     ANSWER_MS: 10000,        // the install request's direct answer within this, else "no answer" (never asked again)
@@ -65,19 +71,28 @@ function refusalCode(s) {
     return 'refused';
 }
 
-/** Maps on cluster's row of a state: the one with its own id (the source that installed it), as kept. */
-function rowOf(st) {
+/** The component's row of a state (id left out: Maps on cluster's): the one of the source that installed it, as kept. */
+function rowOf(st, id) {
+    const want = id || ID;
     const list = st && Array.isArray(st.components) ? st.components : [];
-    const rows = list.filter((c) => c && typeof c === 'object' && c.id === ID);
+    const rows = list.filter((c) => c && typeof c === 'object' && c.id === want);
     const c = rows.find((x) => typeof x.installed === 'string' && x.installed) || rows[0];
     if (!c) return null;
-    const b = st.busy && typeof st.busy === 'object' && st.busy.id === ID ? st.busy : null;
+    const b = st.busy && typeof st.busy === 'object' && st.busy.id === want ? st.busy : null;
     return {
         installed: str(c.installed, 32) || null, version: str(c.version, 32) || null, status: str(c.status, 16),
         blocked: str(c.blocked, 200) || null, queued: c.queued === true, pendingReboot: c.pendingReboot === true,
         problem: str(c.problem, 200) || null, error: str(c.error, 200) || null,
         busy: b ? { phase: str(b.phase, 16), progress: num(b.progress), total: num(b.total) } : null,
     };
+}
+/** The old map page's row, with the tools the Store would offer to remove along with it (null: this updater says none). */
+function oldRowOf(st) {
+    const r = rowOf(st, OLD_PAGE);
+    if (!r) return null;
+    const c = st.components.find((x) => x && typeof x === 'object' && x.id === OLD_PAGE && Array.isArray(x.requiredAlone) && (!r.installed || x.installed));
+    r.alone = c ? c.requiredAlone.filter((x) => typeof x === 'string').map((x) => x.slice(0, 64)) : null;
+    return r;
 }
 
 class StoreLink {
@@ -96,6 +111,7 @@ class StoreLink {
         this.up = false;             // connected, and the updater said its state at least once on this connection
         this.state = null;           // the last state's parts we read: { busy, rebooting, at }
         this.r = null;               // Maps on cluster's row of the last state (rowOf)
+        this.old = null;             // the old map page's row of the last state (oldRowOf), looked at only
         this.err = null;             // why there is no state: 'noUpdater' | 'lost' | null
         this.timer = null;
         this.waiters = [];           // status(cb) callers waiting for a state
@@ -176,6 +192,8 @@ class StoreLink {
     }
     _write(s) {
         if (!this.sock) return false;
+        // whatever a later change does here: nothing sent may name the old map page
+        if (String(s).indexOf(OLD_PAGE) >= 0) { this.log.error('store: a line naming the old map page not sent'); return false; }
         try { this.sock.write(s); } catch (e) { return false; }
         if (this.counts.sent.length < 100) this.counts.sent.push(s.trim());
         return true;
@@ -199,6 +217,7 @@ class StoreLink {
         if (j.type !== 'state') return;
         this.state = { busy: j.busy && typeof j.busy === 'object' ? { id: str(j.busy.id, 64), phase: str(j.busy.phase, 16) } : null, rebooting: j.rebooting === true, at: Date.now() };
         this.r = rowOf(j);
+        this.old = oldRowOf(j);
         this.err = null;
         this.up = true;
         if (mine) this._taken();
@@ -248,17 +267,28 @@ class StoreLink {
     }
     _answerWaiters() {
         const w = this.waiters; this.waiters = [];
-        w.forEach((x) => { clearTimeout(x.t); try { x.cb(this.r); } catch (e) { /* the caller's */ } });
+        w.forEach((x) => { clearTimeout(x.t); try { this._tell(x.cb, x.id); } catch (e) { /* the caller's */ } });
+    }
+    /** One caller's answer. The old page's row only from a state that can be believed: never one kept from before. */
+    _tell(cb, id) {
+        const known = this.up && !!(this.r && this.r.installed);
+        if (id === OLD_PAGE) cb(known ? this.old : null, known); else cb(this.r, known);
     }
 
     /* ---------------- what the page asks ---------------- */
     row() { return this.r; }
-    /** cb(row) from the state the updater sends (connects for it when not held; null after 3 s without one). */
-    status(cb) {
+    /** Is the old map page installed, by the last state, without connecting: true | false | null (not known, as status()'s known). */
+    oldThere() { return this.up && this.r && this.r.installed ? !!(this.old && this.old.installed) : null; }
+    /**
+     * cb(row, known) from the state the updater sends (connects for it when not held; null, false after 3 s without one).
+     * id: Maps on cluster (left out) or OLD_PAGE; any other: null, false. No request goes out for it but the hello.
+     */
+    status(cb, id) {
         if (typeof cb !== 'function' || this.closed) return;
-        if (this.sock && this.up) { cb(this.r); return; }
-        const x = { cb, t: null };
-        x.t = setTimeout(() => { const i = this.waiters.indexOf(x); if (i >= 0) this.waiters.splice(i, 1); try { cb(null); } catch (e) { /* the caller's */ } if (!this.wanted && this.sock && !this.waiters.length) this._close(); }, T.STATUS_MS);
+        if (id !== undefined && id !== ID && id !== OLD_PAGE) { cb(null, false); return; }
+        if (this.sock && this.up) { this._tell(cb, id); return; }
+        const x = { cb, id, t: null };
+        x.t = setTimeout(() => { const i = this.waiters.indexOf(x); if (i >= 0) this.waiters.splice(i, 1); try { cb(null, false); } catch (e) { /* the caller's */ } if (!this.wanted && this.sock && !this.waiters.length) this._close(); }, T.STATUS_MS);
         this.waiters.push(x);
         if (!this.sock) this._open();
     }
@@ -323,6 +353,7 @@ class StoreLink {
 }
 
 StoreLink.ID = ID;
+StoreLink.OLD_PAGE = OLD_PAGE;
 StoreLink.PATH = PATH;
 StoreLink.T = T;
 StoreLink.refusalCode = refusalCode;

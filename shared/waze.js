@@ -153,6 +153,9 @@ class Waze {
         return this._stateInfo(s);
     }
 
+    /** 0.38: the map's own state as info() gives it, also while no theme wants the map (it is on BMW's own cluster); null: no status. */
+    stateInfo() { return this.st ? this._stateInfo(this.st) : null; }
+
     /** Hosting: what the page says while wanted. */
     _hostInfo(s) {
         if (this.up) return { text: 'Map showing in the theme', up: true, ok: true, code: 'showing' };
@@ -221,14 +224,16 @@ class Waze {
      * The map's fields of a status line (the file's, or the control socket's), strings cut short, numbers and 0 / 1 checked,
      * anything else null: cluster, hud (where the map shows: 0 | 1), hud_width_pct (the size in effect), hud_max_pct (the
      * widest that HUD shows), hud_x, hud_y (where it is), hud_width_asked, hud_x_asked, hud_y_asked (the settings),
-     * hud_keep_shown, hud_turn_card, hide_bmw_guidance (0 | 1), hud_why, hud_card, hud_others (strings); hud_cam (0.33.0,
+     * hud_keep_shown, hud_turn_card, hide_bmw_guidance (0 | 1), hud_why, hud_card, hud_others (strings); hud_why is '?' (0.38)
+     * while the HUD map is on and the line does not say how it does (an engine without the field): not known, never taken for
+     * "shown", which is '' (also '' while the HUD map is not on and nothing is said); hud_cam (0.33.0,
      * woc 0.18's word on the speed camera under its HUD arrow: on, none, stale, absent, bad, no_map, no_room; null when the
      * line has no such field: an older Maps on cluster, shared/cams_show.js); hud_map_when (0.34.0, Maps on cluster 0.19's HUD map
      * "always" or only with a "route": the «Карта на HUD» row and the HUD engine's smart mode; '' without it); turn_card,
      * turn_card_blocked (0.36: the turn card on BMW's own cluster view, off | bottom | top, and why the car gives it no
-     * turns; '' without them: «Карта» › «Карточка поворота»); mirror: only when
-     * the line has "mirror" (a render that can copy CarPlay's screen): { mode, state, why, screen, crop, crop_now, zoom,
-     * dx, dy, fps, rate, source }, else null.
+     * turns; '' without them: «Карта» › «Карточка поворота»; 0.38: phone, the phone's own card there, which an engine tells
+     * as "carplay_card" 1 beside its own card off); mirror: only when the line has "mirror" (a render that can copy
+     * CarPlay's screen): { mode, state, why, screen, crop, crop_now, zoom, dx, dy, fps, rate, source }, else null.
      */
     static _mapOf(j) {
         const str = (v, n) => (typeof v === 'string' ? v.slice(0, n) : '');
@@ -237,11 +242,12 @@ class Waze {
         const m = {
             cluster: bit(j.cluster), hud: bit(j.hud), hud_width_pct: num(j.hud_width_pct), hud_max_pct: num(j.hud_max_pct), hud_x: num(j.hud_x), hud_y: num(j.hud_y),
             hud_width_asked: num(j.hud_width_asked), hud_x_asked: num(j.hud_x_asked), hud_y_asked: num(j.hud_y_asked), hud_keep_shown: bit(j.hud_keep_shown),
-            hud_turn_card: bit(j.hud_turn_card), hide_bmw_guidance: bit(j.hide_bmw_guidance), hud_why: str(j.hud_why, 24), hud_card: str(j.hud_card, 16),
+            hud_turn_card: bit(j.hud_turn_card), hide_bmw_guidance: bit(j.hide_bmw_guidance),
+            hud_why: typeof j.hud_why === 'string' ? j.hud_why.slice(0, 24) : j.hud === 1 ? '?' : '', hud_card: str(j.hud_card, 16),
             hud_others: str(j.hud_others, 80), hud_cam: typeof j.hud_cam === 'string' ? j.hud_cam.slice(0, 16) : null, hud_map_when: str(j.hud_map_when, 8), mirror: null,
-            // 0.36: where the turn card sits on BMW's own cluster view (off, bottom, top; '' without the field) and why
-            // the car gives it no turns ('' none)
-            turn_card: str(j.turn_card, 8), turn_card_blocked: str(j.turn_card_blocked, 24),
+            // 0.36: where the turn card sits on BMW's own cluster view (off, bottom, top, phone; '' without the field) and
+            // why the car gives it no turns ('' none)
+            turn_card: j.carplay_card === 1 ? 'phone' : str(j.turn_card, 8), turn_card_blocked: str(j.turn_card_blocked, 24),
         };
         if (typeof j.mirror === 'string') {
             m.mirror = { mode: str(j.mirror, 12), state: str(j.mirror_state, 12), why: str(j.mirror_why, 16), screen: str(j.mirror_screen, 12), crop: str(j.mirror_crop, 24),
