@@ -249,7 +249,7 @@ function checkParts() {
     const long = paper(Object.assign({}, service, { title: 'т'.repeat(60), seller: 'п'.repeat(60), unclear: 'н'.repeat(200), items: Array.from({ length: 60 }, () => ({ name: 'я'.repeat(120), type: 'work', sum: 1000 })) }));
     const sizes = [1, 2, 5, 10].map((n) => t.paperMessage(Array.from({ length: n }, () => v(long)), {}));
     ok(sizes.every((s) => s.length <= 4000 && s.endsWith(TAIL)) && sizes[1].split('🔧').length === 3 && sizes[2].split('🔧').length === 6 && /…\n\nНе так/.test(sizes[3]), '1 ... at most 4000 characters, the lines go first, the end stays', sizes.map((s) => s.length));
-    is(X.HELP.split('; ').slice(-2), ['пришлите фото чека или заказ-наряда — прочитаю и запишу', 'ответом на мой ответ можно поправить'], '1 /help tells of the photos');
+    is(X.HELP.split('; ').slice(-2), ['пришлите фото чека или заказ-наряда — прочитаю и запишу', 'ответом на мой ответ можно поправить или добавить фото и PDF'], '1 /help tells of the photos');
     ok(RS.QUEUE_RE.test('paper-1797442200000.json') && !RS.PAGE_RE.test('../1-1.jpg') && !RS.PAGE_RE.test('1-1.jpg\n') && !RS.PAGE_RE.test('1-1.svg'), '1 the names of the queue and of the pages');
 }
 
@@ -580,6 +580,41 @@ async function checkMany() {
     const n8 = await send(wash);
     is([index().papers.length, index().papers[0].id, !!recOf(n8), index().gone, exists(file('papers', 'files', '1-1.jpg')), exists(file('papers', 'files', '2-1.jpg'))], [Papers.KEEP, '2-1', true, [1], false, true], '4 the oldest record goes with its photo');
     await checkCut();
+}
+
+/** A photo or a file sent as a reply to a paper (0.41.1): its pages join that record, no second one. */
+async function checkAdded() {
+    await begin();
+    await two();
+    const work = (o) => paper(Object.assign({ kind: 'service', title: 'Заказ-наряд', date: '2026-12-15', currency: 'RSD', total: 9000 }, o || {}));
+    /** The job of a reply with files, as the bridge writes it: named after the paper, counted on. */
+    const add = (n, from, exts, result, o) => {
+        const l = exts.map((ext, i) => {
+            const name = n + '-' + (from + i) + '.' + ext, buf = ext === 'pdf' ? PDF : JPG;
+            fs.writeFileSync(file('tg', 'out', 'papers', name), buf);
+            return { f: 'made-up-file-id', kind: ext === 'pdf' ? 'doc' : 'photo', mid: 90 + i, name, size: buf.length };
+        });
+        return job(Object.assign({ of: n, pages: l, result }, o || {}));
+    };
+    const n = await send(work({ pages: [1, 2] }), { files: ['jpg', 'jpg'], note: 'первый' });
+    const a = add(n, 3, ['pdf'], [work({ pages: [1, 2, 3], total: 9100 })]);
+    await look();
+    const x = recOf(n), v = await one(n);
+    is([index().papers.length, x.last, x.files, x.paper.total, x.note, pages()], [1, a, [n + '-1.jpg', n + '-2.jpg', n + '-3.pdf'], 9100, 'первый', [n + '-1.jpg', n + '-2.jpg', n + '-3.pdf']], '4 a PDF sent as a reply to a paper: one record, all its pages');
+    is(v.pages.map((p) => p.pdf), [false, false, true], '4 ... the page shows the photos and the PDF');
+    ok(told(a).split('\n')[0] === '📎 Добавил к тому же документу' && told(n).indexOf('📎') < 0, '4 ... the answer says that it was added', told(a));
+    const c = await send(work({ pages: [1, 2, 3], total: 9200 }), { of: n, note: 'итог 9200' });
+    is([recOf(n).files.length, recOf(n).last, recOf(n).paper.total, told(c).indexOf('📎')], [3, c, 9200, -1], '4 ... a text correction after it keeps them all, and says nothing of adding');
+    // two of them while the receiver was away; the first could not be read: its page is not taken
+    const bad = add(n, 4, ['pdf'], null, { state: 'failed', why: 'answer' });
+    const b = add(n, 4, ['jpg'], [work({ pages: [1, 2, 3, 4] })]), d = add(n, 5, ['jpg'], [work({ pages: [1, 2, 3, 4, 5] }), fuel({ pages: [5] })]);
+    await look();
+    is([bad < b, index().papers.map((y) => [y.id, y.last, y.files.length]), pages().length, prices().map((y) => y.doc)], [true, [[n + '-1', d, 5], [n + '-2', d, 1]], 5, [n + '-2']], '4 two more at once, with a receipt among them: that is a paper of its own under the same message, with its refuel');
+    await again(); await look();
+    is([index().papers.length, queue(/^paper-/).length], [2, 5], '4 ... and nothing of it twice after a restart');
+    const del = job({ of: n, del: true });
+    await look();
+    is([told(del), index().papers.length, pages()], ['Удалил', 0, []], '4 «удали» takes the added pages along');
 }
 
 /** Papers of a photo deleted on the site one by one, then a correction: the bridge has the whole photo read again. */
@@ -948,7 +983,7 @@ async function main() {
     const t0 = Date.now(), want = (n) => !ONLY || ONLY.has(n);
     setTimeout(() => { console.log('FAIL papers_check did not finish in 170 s'); process.exit(1); }, 170000).unref();
     try {
-        const parts = [checkParts, checkRefuel, checkPrice, checkMany, checkCrashes, checkHostile, checkRoute, checkPage, checkService, checkNone];
+        const parts = [checkParts, checkRefuel, checkPrice, async () => { await checkMany(); await checkAdded(); }, checkCrashes, checkHostile, checkRoute, checkPage, checkService, checkNone];
         for (let i = 0; i < parts.length; i++) if (want(i + 1)) await parts[i]();
         if (!ONLY) checkLogs();
         if (srv) await srv.close();

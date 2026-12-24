@@ -36,6 +36,9 @@ const LONG = 64 * 1024;                           // ... of any value
 const SERVICES_MAX = 16 * 1024, SERVICES_LOOK = 40;
 const DTC_LOOK = 512;
 const STREAM_LOOK = 200;                          // entries of one stream message
+const HEARD_RE = /^vehicle(\.[A-Za-z0-9]{1,48}){1,10}$/;      // the name of a key of BMW's, as heard.json may hold it
+const PLACE_RE = /location|destination|position\.|latitude|longitude/i;      // where the car is: not even the name is noted
+const FORM_RE = /^[A-Za-z_]{1,24}$/, FORM_LOOK = 24;
 const MILE = 1.609344, PSI = 0.0689476;
 
 const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -298,6 +301,28 @@ function knownForm(obj) {
     return Array.isArray(data) ? data.slice(0, STREAM_LOOK).some(entry) : plain(data) && (Object.keys(data).some(key) || entry(data));
 }
 
+/** May heard.json hold this name. */
+const heardName = (n) => typeof n === 'string' && n.length <= 200 && HEARD_RE.test(n) && !PLACE_RE.test(n);
+
+/**
+ * What a message is made of, for out/heard.json: NAMES only, never a value, a unit or a time of BMW's.
+ *   names: the BMW keys in it, ours or not ('vehicle.' and letters, digits, dots), each once, of the first 200 entries; none about the car's place
+ *   form:  its own members and their kinds, and those of its first entry ('data:map vin:text / timestamp:text value:number'). A member whose name has a digit is only 'other': a VIN or
+ *          an account's number could stand there
+ */
+function names(obj) {
+    const kind = (v) => (v === null ? 'null' : Array.isArray(v) ? 'list' : typeof v === 'object' ? 'map' : typeof v === 'string' ? 'text' : typeof v);
+    const formOf = (o) => Object.keys(o).slice(0, FORM_LOOK).map((n) => (HEARD_RE.test(n) ? 'key:' : FORM_RE.test(n) ? n + ':' : 'other:') + kind(o[n])).sort()
+        .filter((x, i, l) => x !== l[i - 1]).join(' ');
+    const out = [], add = (n) => { if (heardName(n) && out.indexOf(n) < 0) out.push(n); };
+    const list = (l) => l.slice(0, STREAM_LOOK).forEach((e) => { if (plain(e) && own(e, 'name')) add(e.name); });
+    const data = plain(obj) && own(obj, 'data') ? obj.data : obj;
+    if (Array.isArray(data)) list(data);
+    else if (plain(data)) { Object.keys(data).slice(0, STREAM_LOOK).forEach(add); if (own(data, 'name')) add(data.name); }
+    const first = Array.isArray(data) ? data[0] : plain(data) && data !== obj ? data[Object.keys(data)[0]] : null;
+    return { names: out, form: (Array.isArray(obj) ? 'list' : plain(obj) ? formOf(obj) : kind(obj)) + (plain(first) ? ' / ' + formOf(first) : '') };
+}
+
 /**
  * Since when the car stands not locked or with something open, by BMW's own times: the newest time among the lock (when it is
  * 'unlocked' or 'partly') and the parts that are 'open', and not before the times of CLOCKS (he drove on with a window down, or
@@ -315,4 +340,4 @@ function badSince(f) {
     return T;
 }
 
-module.exports = { KEYS_V, LIST, FIELDS, WATCH, PARTS, CLOCKS, knownForm, take, merge, fromApi, fromStream, valid, badSince, timeOf, T2020 };
+module.exports = { KEYS_V, LIST, FIELDS, WATCH, PARTS, CLOCKS, heardName, knownForm, names, take, merge, fromApi, fromStream, valid, badSince, timeOf, T2020 };

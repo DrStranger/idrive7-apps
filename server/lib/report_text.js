@@ -28,7 +28,7 @@ const MAX_CHARS = 1000;
 const PAPER_CHARS = 4000;         // Telegram takes 4096
 const PAPER_ITEMS = [12, 6, 3, 0];      // lines of a paper in its message, the fewer the more papers there are
 const HELP = '/status — запас, пробег и шины на последнем выключении; /last — последняя поездка; на сообщение о заправке можно ответить ценой: суммой или за литр; ' +
-    'пришлите фото чека или заказ-наряда — прочитаю и запишу; ответом на мой ответ можно поправить';
+    'пришлите фото чека или заказ-наряда — прочитаю и запишу; ответом на мой ответ можно поправить или добавить фото и PDF';
 const NONE = 'Пока нет поездок';
 const KIND_RU = { '0-100': '0–100', '80-120': '80–120' };
 const CAR_WORD = 'машина';        // a run the car timed itself (Cat Clusters 0.31 and later), not the server's search

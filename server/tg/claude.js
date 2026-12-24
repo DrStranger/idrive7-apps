@@ -7,7 +7,7 @@
  *   const Claude = require('./claude');
  *   const set = Claude.settings(env);       // { key, keyOk, model, usd, currency, warn: [names of the settings not understood] }
  *   const api = Claude.make({ key, model, currency, base, allowLocal, ua, timeoutMs });
- *   const q = { pages: [{ file, size, ext }], note, fix, former, today: 'YYYY-MM-DD' };
+ *   const q = { pages: [{ file, size, ext }], note, fix, former, added, today: 'YYYY-MM-DD' };       added: how many of the pages, the last ones, came later
  *   await api.read(q)                       // the request that is billed: POST /v1/messages
  *   await api.count(q), await api.probe()   // free: POST /v1/messages/count_tokens with the same content; with a few words only
  *   // -> { status (0: no answer), json, type, code, about, req, retryAfter (s | null), again (x-should-retry: true | false | null), net, sent, ms }
@@ -110,12 +110,17 @@ function instructions(q, currency) {
     const l = ['Read the paper or papers in the ' + (q.pages.length > 1 ? q.pages.length + ' images' : 'image') + ' above. Today is ' + q.today + '.'];
     if (currency) l.push('A paper that does not name its currency is in ' + currency + '.');
     if (q.note) l.push('The owner wrote with them:', '<owner_note>', quoted(q.note), '</owner_note>');
-    if (q.fix) {
+    if (q.fix || q.added) {
+        const n = q.pages.length, first = n - (q.added || 0) + 1;
         if (q.former) {
-            l.push('These images were read before, with this result:', '<former_result>', JSON.stringify({ papers: q.former.map(asAsked) }).replace(/</g, '\\u003c'), '</former_result>');
+            l.push(q.added ? 'The images before image ' + first + ' were read before, with this result:' : 'These images were read before, with this result:', '<former_result>', JSON.stringify({ papers: q.former.map(asAsked) }).replace(/</g, '\\u003c'), '</former_result>');
         }
-        l.push('The owner now corrects what was read:', '<owner_correction>', quoted(q.fix), '</owner_correction>',
-            'Read the images again with his correction in mind and give the whole result anew, not only what changes. The former result can hold facts from him that are not on the paper: keep them.');
+        if (q.added) {
+            l.push((first === n ? 'Image ' + n + ' came later: the owner sent it' : 'Images ' + first + ' to ' + n + ' came later: the owner sent them') + ' as an answer to that result. As a rule this is the same paper once more (its PDF, a better photo) ' +
+                'or a page that was missing: then it stays one entry, with all its images in "pages" and every fact taken from where it reads best. Only what is clearly another purchase or another order is an entry of its own.');
+        }
+        if (q.fix) l.push(q.added ? 'He wrote with it:' : 'The owner now corrects what was read:', '<owner_correction>', quoted(q.fix), '</owner_correction>');
+        l.push((q.fix ? 'Read the images again with his correction in mind' : 'Read all the images again') + ' and give the whole result anew, not only what changes. The former result can hold facts from him that are not on the paper: keep them.');
     }
     return l.join('\n');
 }

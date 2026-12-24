@@ -141,6 +141,7 @@ data/cardata/                 the receiver's folder, mounted into cardata
   in/control.json             R  { v, at, connect_n, disconnect_n, refresh_n }: how often each button was pressed. in/ is mounted read-only
   out/status.json             C  { v, at, state, why, code, lost_n, applied, api, stream: { state, proved, since, msg, odd, next } }: at every change and every 5 minutes, also when off
   out/state.json              C  { v, at, polled, f: { <field>: { v, t } } }: t is BMW's time, polled when the last poll left
+  out/heard.json              C  { v, since, at, msgs, more, forms: { <form>: n }, keys: { <BMW's key>: { n, first, last } } }: which keys the stream brings
   tmp-c/                      C  its tmp
 data/reports/bmw_said.json    R  what Telegram was told last of each kind, and at which odometer the car was last seen locked, or with nothing open
 bmw-keys/                     mounted into cardata alone, as /keys; not under data/: neither the receiver nor the backup has it
@@ -153,6 +154,9 @@ R: the receiver writes; C: the helper. Every write is atomic (tmp, fsync, rename
 - **A button** makes its counter one more; the helper does it once and says so in `applied`. The receiver takes no second press while one is not applied. A first start without `keep.json` takes the counters as history.
 - **`status.json`** is refused as a whole when its version, state, `why`, times or counters do not fit; older than 15 minutes it is «Модуль BMW не отвечает»: the values are dimmed, no button works, no warning is decided.
 - **`state.json`** is looked up by our 30 names, each with its type and range; what does not fit is dropped alone. 8 KiB and 16 KiB at most, no link is followed.
+- **`heard.json`** (0.41.1) is for choosing what to show next: the names of the keys that came by the stream, ours or not, how often, first and last by our clock, and what a message is made of
+  (`data:map vin:text / timestamp:text value:text`). Never a value; a key about the car's place is not even named; a member whose name has a digit is only `other`. There after the first message, written once a minute at most and at a stop, 400 names
+  at most (the rest is counted in `more`), gone with «Отключить BMW». The receiver does not read it. To look: `docker compose exec cardata cat /data/cardata/out/heard.json`.
 - **`keep.json`** that cannot be read now is never written over and no login is started meanwhile. The Client ID itself is in no file: only the first 16 hex digits of its SHA-256, to notice another one.
 
 ## The warnings
@@ -234,7 +238,7 @@ Nobody has seen these yet. The log answers most of them in the first days.
 
 1. Whether a parked car reports a lock, a door or a window at all, and how fast: `cardata_seen`, its `via` and `lag_s`. One look through the API found only the values of the moment the car was shut.
 2. Whether it reports anything while it is driven (the odometer, the ignition). If it reports the unlocking and then nothing, only `blind` keeps «Машина не закрыта» from coming ten minutes into a drive: `bmw_warn`.
-3. The stream: the message's JSON (`cardata_stream` `drop`, `why` `shape`), which keys this car streams, what BMW answers when it is not set up (`unauthorized`, `refused`).
+3. The stream: the message's JSON and which keys this car streams (`heard.json`; `cardata_stream` `drop`, `why` `shape`), what BMW answers when it is not set up (`unauthorized`, `refused`).
 4. The words of the lock and the windows beyond the shut ones: `cardata_value`.
 5. When BMW's day turns and what counts against the 50; whether a repeated refresh with the old token is forgiven; the form of the link and of a Client ID; the wording of BMW's portal.
 

@@ -16,6 +16,8 @@
  * Files (one writer each):
  *   <CARDATA_DATA>/out/status.json   how the connection is: written at every change and every 5 minutes, also when off
  *   <CARDATA_DATA>/out/state.json    the car's values with BMW's own times, and nothing else
+ *   <CARDATA_DATA>/out/heard.json    the names of the keys that the stream has brought, ours or not, and how often; never a value.
+ *                                    There only once a message has come, gone with «Отключить BMW»
  *   <CARDATA_DATA>/in/control.json   the receiver's: three counters, the owner's buttons. Read here, never written (the mount is read-only)
  *   <CARDATA_KEYS>/keep.json         0600, ours alone and outside the receiver's data: the tokens, the VIN, the id of our container of
  *                                    keys at BMW, and the ledger of every request of the last 24 hours
@@ -38,7 +40,7 @@ const B = require('./bmw');
 const K = require('./keys');
 const P = require('./plan');
 
-const VERSION = '0.41.0';
+const VERSION = '0.41.1';
 const UA = 'catrec-cardata/' + VERSION;
 const STREAM_HOST = 'customer.streaming-cardata.bmwgroup.com', STREAM_PORT = 9000;
 const SCOPE = 'authenticate_user openid cardata:api:read cardata:streaming:read';
@@ -50,6 +52,7 @@ const MIN = P.MIN, HOUR = P.HOUR, DAY = P.DAY;
 const T2020 = K.T2020;
 const N_MAX = 2147483647, LOST_MAX = 1000000;
 const KEEP_MAX = 65536, STATE_MAX = 16384, CONTROL_MAX = 4096;
+const HEARD_MAX = 262144, HEARD_N = 400, FORMS_N = 8, HEARD_EVERY = MIN;
 const CODE_LIFE_S = 1800, TOKEN_LIFE_S = 3600;
 const TOKEN_MARGIN = MIN;                         // an API request needs a token good for this long
 const STREAM_AGE = 45 * MIN, STREAM_MARGIN = 2 * MIN, STREAM_FIRST = 30000, STREAM_GAP = 10000, STREAM_LONG = 10 * MIN, STREAM_SHORTS = 6;
@@ -139,6 +142,7 @@ function start(opts) {
     const keys = path.resolve(env.CARDATA_KEYS ? String(env.CARDATA_KEYS) : '/keys');
     const out = path.join(data, 'out'), tmpC = path.join(data, 'tmp-c'), inDir = path.join(data, 'in'), keysTmp = path.join(keys, 'tmp');
     const keepFile = path.join(keys, 'keep.json'), statusFile = path.join(out, 'status.json'), stateFile = path.join(out, 'state.json');
+    const heardFile = path.join(out, 'heard.json');
     const clientId = String(env.RECV_BMW_CLIENT_ID === undefined || env.RECV_BMW_CLIENT_ID === null ? '' : env.RECV_BMW_CLIENT_ID).trim();
     const cid = sha256(clientId).toString('hex').slice(0, 16);          // what keep.json remembers of it: never the Client ID itself
 
@@ -159,7 +163,7 @@ function start(opts) {
 
     const st = {
         state: 'off', why: null, ready: false, closed: false, killed: false, dataOk: false,
-        keep: emptyKeep(), f: {}, polled: null, stateDirty: false,
+        keep: emptyKeep(), f: {}, polled: null, stateDirty: false, heard: null, heardDirty: false, heardAt: -Infinity,
         stream: { state: 'off', since: null, msg: null, odd: null, next: null },
         set: { host, port }, sess: null, leaving: false, manual: false, kick: false, make: false, old: [], nextAsk: 0,
         dirty: false, dirtyAt: 0, refreshFails: 0, refreshNet: false, quietOff: null, delFor: null, t0: now()
@@ -328,10 +332,66 @@ function start(opts) {
         stateChain = p.then(() => true, () => true);
         return p;
     }
-    function emptyState() {
+    async function emptyState() {
         st.f = {};
         st.polled = null;
+        st.heard = null;
+        await writeHeard();
         return writeState();
+    }
+
+    /* ---------------- which keys the stream brings: names and counts, for choosing what to show next ---------------- */
+
+    let heardChain = Promise.resolve(true);
+    /** heard.json as it stands when its turn comes; with nothing heard there is no such file. One write at a time. */
+    function writeHeard() {
+        st.heardDirty = false;
+        st.heardAt = st.heard ? now() : -Infinity;                         // the first message is written with the next pass
+        const p = heardChain.then(async () => {
+            if (st.killed || !st.dataOk) return false;
+            try {
+                if (st.heard) await IO.writeJson(heardFile, st.heard, tmpC); else await IO.removeFile(out, 'heard.json');
+                return true;
+            } catch (e) {
+                st.heardDirty = true;
+                if (seldom('file:heard', MIN)) log.warn('cardata_file', { name: 'heard', reason: errName(e) });
+                return false;
+            }
+        });
+        heardChain = p.then(() => true, () => true);
+        return p;
+    }
+
+    /** heard.json read back: the counts go on after a restart. What does not fit is left out alone. */
+    async function readHeard() {
+        const r = await IO.readJsonEx(heardFile, HEARD_MAX), v = r.value, t = now();
+        st.heard = null;
+        const time = (x) => isInt(x) && x >= T2020 && x <= t + 10 * MIN, count = (x) => isInt(x) && x >= 1 && x <= N_MAX;
+        if (!plain(v) || v.v !== 1 || !time(v.since) || !count(v.msgs) || !plain(v.keys) || !plain(v.forms)) return;
+        const h = { v: 1, since: v.since, at: time(v.at) ? v.at : v.since, msgs: v.msgs, more: isInt(v.more) && v.more >= 0 && v.more <= N_MAX ? v.more : 0, forms: {}, keys: {} };
+        Object.keys(v.forms).slice(0, FORMS_N).forEach((n) => { if (/^[A-Za-z_: \/]{1,900}$/.test(n) && count(v.forms[n])) h.forms[n] = v.forms[n]; });
+        Object.keys(v.keys).slice(0, HEARD_N).forEach((n) => {
+            const x = v.keys[n];
+            if (K.heardName(n) && plain(x) && count(x.n) && time(x.first) && time(x.last)) h.keys[n] = { n: x.n, first: x.first, last: x.last };
+        });
+        st.heard = h;
+    }
+
+    /** The names in one message of our car. Its values are not looked at. */
+    function hear(obj, t) {
+        const got = K.names(obj);
+        if (!st.heard) st.heard = { v: 1, since: t, at: t, msgs: 0, more: 0, forms: {}, keys: {} };
+        const h = st.heard, up = (n) => Math.min(N_MAX, n + 1);
+        h.msgs = up(h.msgs);
+        h.at = t;
+        if (own(h.forms, got.form)) h.forms[got.form] = up(h.forms[got.form]);
+        else if (Object.keys(h.forms).length < FORMS_N) h.forms[got.form] = 1;
+        got.names.forEach((n) => {
+            if (own(h.keys, n)) { h.keys[n].n = up(h.keys[n].n); h.keys[n].last = t; }
+            else if (Object.keys(h.keys).length < HEARD_N) h.keys[n] = { n: 1, first: t, last: t };
+            else h.more = up(h.more);
+        });
+        st.heardDirty = true;
     }
 
     /** state.json read back: the baseline of «the newest time wins», so a restart neither blanks the page nor needs a poll. */
@@ -999,6 +1059,7 @@ function start(opts) {
         if (st.state !== 'on') return;
         if (st.stateDirty) writeState();                                   // what the stream changed besides the lock and the doors
         const t = now();
+        if (st.heardDirty && (t < st.heardAt || t - st.heardAt >= HEARD_EVERY)) writeHeard();
         if (k.rest !== null && t < k.rest) { st.manual = false; return; }
         if (!k.tok || !k.tok.api) { st.manual = false; return; }
         if (needSetup()) {
@@ -1047,6 +1108,7 @@ function start(opts) {
             if (!plain(obj) && !Array.isArray(obj)) { odd('json'); return; }
             const t = now(), got = K.fromStream(obj, vin, t, note);
             if (got === null) { dropped('car'); return; }
+            hear(obj, t);
             if (!got.length && !K.knownForm(obj)) { odd('shape'); return; }
             st.stream.msg = t;                                             // the car speaks, though perhaps not of what we ask
             if (!got.length) { dropped('shape'); return; }
@@ -1247,7 +1309,7 @@ function start(opts) {
         else if (k.pend) { k.pend = null; if (!(await saveKeep())) later(); setState(k.lost ? 'lost' : 'ready', k.lost ? null : 'expired'); }
         else if (k.lost) setState('lost', null);
         else setState('ready', null);
-        if (k.tok || k.lost) { await readState(); confirmLook(); } else await emptyState();
+        if (k.tok || k.lost) { await readState(); await readHeard(); confirmLook(); } else await emptyState();
         st.t0 = now();
         log.info('cardata_start', { version: VERSION, result: st.state, why: st.state === 'on' ? whyOn(now()) : st.why });
         await sync(true);
@@ -1275,6 +1337,8 @@ function start(opts) {
             if (await within(closeMs)) { client.kill(); await within(Math.max(1000, closeMs / 4)); }
             await stateChain;
             if (st.stateDirty && !st.killed) await writeState();
+            await heardChain;
+            if (st.heardDirty && !st.killed) await writeHeard();
             if (st.dirty && !st.killed) await saveKeep();                  // tokens that so far are only in memory
             await keepChain;
             await sync(true);

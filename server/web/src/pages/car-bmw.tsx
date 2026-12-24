@@ -80,7 +80,7 @@ function CarNow({ c, live }: { c: BmwCar; live: boolean }) {
       <div className={cn('mt-8', !live && '[&_.fig]:!text-[var(--muted-foreground)]')}>
         <div className="grid grid-cols-2 gap-x-8 gap-y-8 md:grid-cols-4">
           {isNum(c.fuel_l) ? (
-            <Figure label="В баке" unit={'л' + (isNum(c.fuel_pct) ? ' (' + num(c.fuel_pct) + '\u00a0%)' : '')}>
+            <Figure label="В баке" unit="л">
               {num(c.fuel_l)}
             </Figure>
           ) : (

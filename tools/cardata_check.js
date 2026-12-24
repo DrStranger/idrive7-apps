@@ -744,7 +744,7 @@ async function checkOff() {
     ok(ats.size === 289 && s.status().at === T0 + DAY, '3 a day of virtual time: the pulse every 5 minutes (' + ats.size + ' times)', ats.size);
     ok(s.f.reqs.length === 0 && s.S.calls.length === 0, '3 ... not one request, the stream never asked for', [s.f.reqs.length, s.S.calls.length]);
     ok(!fs.existsSync(path.join(s.keys, 'tmp')) && !fs.existsSync(path.join(s.keys, 'keep.json')) && mode(s.keys) === 0o755, '3 ... and the keys folder is not touched: BMW is not wanted');
-    is(s.lines('cardata_start').map((l) => [l.result, l.why, l.version]), [['off', 'no_id', '0.41.0']], '3 ... one start line: off, no_id');
+    is(s.lines('cardata_start').map((l) => [l.result, l.why, l.version]), [['off', 'no_id', '0.41.1']], '3 ... one start line: off, no_id');
     ok(!s.loud().length, '3 ... and no warning: nothing is wrong', s.loud());
     s.press('connect');
     await s.run(5 * MIN);
@@ -844,7 +844,7 @@ async function checkOff() {
 
 /* ---------------- 4. «Подключить BMW» ---------------- */
 
-const UA = 'catrec-cardata/0.41.0';
+const UA = 'catrec-cardata/0.41.1';
 const oauth = (status, error) => ({ status, json: { error, error_description: CN.secret + ' ' + error } });
 const codeAnswer = (more) => ({ status: 200, json: Object.assign({ device_code: 'DEVICE-canary-0009', user_code: 'CNRY-0009', verification_uri: F.LINK, verification_uri_complete: F.LINK + '?user_code=CNRY-0009', expires_in: 300, interval: 5 }, more || {}) });
 const tokenAnswer = (more) => ({ status: 200, json: Object.assign({ access_token: 'ACCESS-canary-g9-xxxxxxxx', refresh_token: 'REFRESH-canary-g9-xxxxxxxx', id_token: 'IDTOKEN-canary-g9-xxxxxxxx', gcid: GCID, token_type: 'Bearer', expires_in: 3600, scope: F.SCOPE }, more || {}) });
@@ -1919,6 +1919,7 @@ async function checkStream() {
     ok(s.f1('lock') === 'unlocked' && s.state().f.lock.t === t1 - 5000 && s.state().at === t1, '9 a message, form (a), with the lock: state.json at once, with BMW\'s time', s.state().f.lock);
     await s.run(2000);
     st = s.status();
+    await until(() => s.keep().proved === true, 20000);                    // its write is on its way: real time on a busy machine
     ok(st.stream.proved === true && st.stream.msg === t1 && st.api.every_s === 10800 && s.keep().proved === true && s.lines('cardata_stream', { result: 'proved' }).length === 1, '9 ... the stream is proved (it does bring the lock): the regular poll is now one in 3 hours', st);
     is(s.lines('cardata_seen').slice(-1).map((l) => [l.name, l.via, l.lag_s]), [['lock', 'stream', 5]], '9 ... the log says which field came, how, and how long after BMW\'s time: no value');
     sess.msg(TOPIC, [entry(KEY.door_fd, 'OPEN', t1 - 1000), entry(KEY.fuel_l, '31', t1 - 1000, 'l'), entry(CN.place, CN.lat, t1 - 1000)]);
@@ -2222,6 +2223,59 @@ async function checkStream() {
     await s.end();
 
     ok(STREAMS.reduce((a, S) => a + S.calls.length, 0) >= 40 && STREAMS.every((S) => S.double === 0 && S.maxOpen <= 1), '9 over every scenario of this run: never a second session while one was open (' + STREAMS.reduce((a, S) => a + S.calls.length, 0) + ' sessions)', STREAMS.map((S) => S.double + '/' + S.maxOpen).filter((x) => x !== '0/1' && x !== '0/0'));
+    // which keys the stream brings (0.41.1): names and counts, never a value, a place or a VIN
+    s = await scene();
+    await s.start();
+    const heard = () => readJ(path.join(s.out, 'heard.json')), there = () => fs.existsSync(path.join(s.out, 'heard.json'));
+    await s.connect();
+    await s.up();
+    await s.run(4000);
+    ok(!there(), '9 heard.json: not there before the first message');
+    const h0 = s.clk.now();
+    s.S.live.msg(TOPIC, { vin: VIN, data: { 'vehicle.alien.word': { value: CN.secret, unit: 'canary', timestamp: iso(h0 - 1000) }, [KEY.fuel_l]: { value: 31, unit: 'l', timestamp: iso(h0 - 1000) }, [CN.place]: { value: CN.lat, timestamp: iso(h0) }, 'nothing of theirs': 1, ['vehicle.' + VIN + '/x']: 1 } });
+    await s.run(2000);
+    await until(there, 20000);
+    const h1 = heard();
+    is([h1.v, h1.since, h1.at, h1.msgs, h1.more, Object.keys(h1.keys).sort(), h1.keys['vehicle.alien.word'], h1.forms], [1, h0, h0, 1, 0, ['vehicle.alien.word', KEY.fuel_l].sort(), { n: 1, first: h0, last: h0 }, { 'data:map vin:text / timestamp:text unit:text value:text': 1 }],
+        '9 ... then the names of its keys, ours or not, how often and when, and the message\'s form; no value, nothing about the place, no name that is not a key\'s');
+    s.S.live.msg(TOPIC, entry('vehicle.alien.word', 'x', s.clk.now()));
+    s.S.live.msg(TOPIC, { [VIN]: { a: 1 }, entityId: 'z' });              // a form that we do not know, the VIN as a member's name
+    s.S.live.msg(GCID + '/WBA0CANARY0000025', formA({ 'vehicle.other.car': 1 }, s.clk.now()));
+    s.S.live.msg(TOPIC, Object.assign(formA({ 'vehicle.other.car': 1 }, s.clk.now()), { vin: 'WBA0CANARY0000025' }));
+    s.S.live.msg(TOPIC, '{"data":');
+    const h2t = s.clk.now();
+    await s.run(20000);
+    ok(heard().msgs === 1, '9 ... written once a minute at most');
+    await s.run(MIN);
+    await until(() => heard().msgs === 3, 20000);                         // the write is real time: a busy machine
+    const h2 = heard();
+    is([h2.msgs, h2.keys['vehicle.alien.word'], Object.keys(h2.keys).length, Object.keys(h2.forms).sort()], [3, { n: 2, first: h0, last: h2t }, 2, ['data:map vin:text / timestamp:text unit:text value:text', 'entityId:text other:map', 'name:text timestamp:text value:text']],
+        '9 ... counted on; another car\'s and what is not JSON do not count; a member named like a VIN is «other»');
+    for (let i = 0; i < 3; i++) s.S.live.msg(TOPIC, Array.from({ length: 200 }, (x, j) => entry('vehicle.many.k' + (i * 200 + j), 'x', s.clk.now())));
+    const h3t = s.clk.now();
+    await s.stop();                                                        // what is only in memory is written at the end
+    const h3 = heard();
+    ok(Object.keys(h3.keys).length === 400 && h3.more === 202 && h3.msgs === 6 && h3.at === h3t, '9 ... at most 400 names, the rest is counted as `more`; the last minute is not lost when the container stops', [Object.keys(h3.keys).length, h3.more, h3.msgs]);
+    await s.start();
+    await s.up();
+    s.S.live.msg(TOPIC, entry('vehicle.alien.word', 'x', s.clk.now()));
+    await s.run(4000);
+    await until(() => heard().msgs === 7, 20000);
+    ok(heard().msgs === 7 && heard().since === h0 && heard().keys['vehicle.alien.word'].n === 3, '9 ... a restart goes on counting');
+    await s.stop();
+    const bad = Object.assign({}, h2, { forms: { ['data:' + VIN]: 1, 'x:text': 2 }, more: -1, keys: { 'vehicle.alien.word': { n: 2, first: h0, last: h0, value: CN.secret }, [CN.place]: { n: 1, first: h0, last: h0 }, 'vehicle.a': { n: 'x', first: h0, last: h0 }, 'vehicle.b': null, '../x': { n: 1, first: h0, last: h0 } } });
+    fs.writeFileSync(path.join(s.out, 'heard.json'), JSON.stringify(bad));
+    await s.start();
+    await s.up();
+    s.S.live.msg(TOPIC, entry('vehicle.c', 'x', s.clk.now()));
+    await s.run(4000);
+    await until(() => heard().msgs === 4, 20000);
+    is([Object.keys(heard().keys).sort(), heard().keys['vehicle.alien.word'], heard().more, heard().forms], [['vehicle.alien.word', 'vehicle.c'], { n: 2, first: h0, last: h0 }, 0, { 'x:text': 2, 'name:text timestamp:text value:text': 1 }], '9 ... of a file that somebody spoiled only what fits is taken');
+    s.press('disconnect');
+    await s.till((v) => v.state === 'ready', MIN);
+    await until(() => !there(), 20000);
+    ok(!there(), '9 ... and «Отключить BMW» takes it away');
+    await s.end();
     const top = fs.readFileSync(path.join(SRV, 'cardata', 'main.js'), 'utf8').split('\nfunction start(')[0];
     ok(!/require\(['"]\.\/mqtt/.test(top) && /require\('\.\/mqtt'\)/.test(fs.readFileSync(path.join(SRV, 'cardata', 'main.js'), 'utf8')), '9 the real MQTT module is asked for inside start() only: main.js loads without it');
 }
@@ -2609,7 +2663,7 @@ async function checkSecrets() {
     const lines = LOGS.map((l) => JSON.stringify(Object.assign(JSON.parse(l), { t: null })));
     const inAny = (list, word) => list.filter((x) => (typeof x === 'string' ? x : x.text).indexOf(word) >= 0);
     // a file's name; one that was on its way through a tmp folder when it was copied counts as what it was becoming
-    const kind = (x) => (/\.tmp$/.test(x.file) ? (/"state":/.test(x.text) ? 'status.json' : /"polled":/.test(x.text) ? 'state.json' : /"applied":/.test(x.text) ? 'keep.json' : 'tmp') : path.basename(x.file));
+    const kind = (x) => (/\.tmp$/.test(x.file) ? (/"state":/.test(x.text) ? 'status.json' : /"polled":/.test(x.text) ? 'state.json' : /"applied":/.test(x.text) ? 'keep.json' : /"forms":/.test(x.text) ? 'heard.json' : 'tmp') : path.basename(x.file));
     const names = (list) => Array.from(new Set(list.map(kind))).sort().join();
     const floor = !ONLY;
     if (floor) ok(lines.length > 2000 && SNAP.data.length > 300 && SNAP.keys.length > 150 && SEEN.reqs > 1500, '12 the sample: ' + lines.length + ' log lines, ' + SNAP.data.length + ' files of the data folders and ' + SNAP.keys.length + ' of the keys folders as they stood, ' + SEEN.reqs + ' requests', [lines.length, SNAP.data.length, SNAP.keys.length, SEEN.reqs]);
@@ -2617,9 +2671,9 @@ async function checkSecrets() {
     const login = ['canary-g', 'ACCESS-canary', 'REFRESH-canary', 'IDTOKEN-canary', GCID, 'gcid-canary', VIN, 'WBA0CANARY', 'BOX-canary', 'DEVICE-canary'].concat(verifiers);
     const inLines = login.concat([CLIENT, 'client-canary', 'CNRY-', 'oneid', 'user_code', CN.secret, CN.lat, 'currentLocation', 'DescriptionCanary', 'EcuCanary', 'bmwgroup', '127.0.0.1', 'localhost', 'http', 'vehicle.']).filter((w) => inAny(lines, w).length);
     ok(inLines.length === 0 && verifiers.length > 0, '12 in no log line: a token, the account id, the VIN, the container\'s id, the device code, the verifier, the Client ID, the code for the owner, BMW\'s link, a host, a key of BMW\'s, an error\'s text, a place', inLines.map((w) => w + ': ' + inAny(lines, w)[0]).slice(0, 3));
-    const inData = login.concat([CLIENT, 'client-canary', CN.secret, CN.lat, 'currentLocation', 'DescriptionCanary', 'EcuCanary', '127.0.0.1', 'vehicle.', 'error']).filter((w) => inAny(SNAP.data, w).length);
+    const inData = login.concat([CLIENT, 'client-canary', CN.secret, CN.lat, 'currentLocation', 'DescriptionCanary', 'EcuCanary', '127.0.0.1', 'vehicle.', 'error']).filter((w) => inAny(w === 'vehicle.' ? SNAP.data.filter((x) => kind(x) !== 'heard.json') : SNAP.data, w).length);      // the names of the keys are what heard.json is for
     ok(inData.length === 0, '12 in no file under a data folder: a token, the account id, the VIN, the container\'s id, the device code, the verifier, the Client ID, an error\'s text, a place, a key of BMW\'s', inData.map((w) => w + ' in ' + names(inAny(SNAP.data, w))));
-    is([names(inAny(SNAP.data, 'CNRY-')), names(inAny(SNAP.data, 'bmwgroup')), names(SNAP.data.filter((x) => ['notes.txt', '.probe.json', 'tmp'].indexOf(kind(x)) < 0))], ['status.json', 'status.json', 'control.json,state.json,status.json'], '12 the code for the owner and BMW\'s link: in status.json alone (while he is asked), of the three files there are');
+    is([names(inAny(SNAP.data, 'CNRY-')), names(inAny(SNAP.data, 'bmwgroup')), names(SNAP.data.filter((x) => ['notes.txt', '.probe.json', 'tmp'].indexOf(kind(x)) < 0))], ['status.json', 'status.json', 'control.json,heard.json,state.json,status.json'], '12 the code for the owner and BMW\'s link: in status.json alone (while he is asked), of the four files there are');
     const waiting = SNAP.data.filter((x) => path.basename(x.file) === 'status.json' && x.text.indexOf('CNRY-') >= 0);
     ok(waiting.length > 0 && waiting.every((x) => JSON.parse(x.text).state === 'wait'), '12 ... and only in the state «wait»', waiting.length);
     const holders = login.slice(0, 10).map((w) => names(inAny(SNAP.keys, w)));
@@ -2658,7 +2712,7 @@ async function checkSecrets() {
     is(wants, [], '12 no package: the four files need core modules and files of this repository only');
     ok(own4.every((f) => !/console\.|process\.stdout|process\.stderr/.test(read(f))) && !/\.message\b/.test(read('cardata/main.js') + read('cardata/bmw.js')), '12 they write to the log through lib/log.js only, and never an error\'s own message');
     ok(!/error_description|exveErrorMsg|exveNote|exveErrorRef/.test(read('cardata/main.js') + read('cardata/keys.js') + read('cardata/plan.js')), '12 ... the texts of BMW\'s errors are not even named outside the client, which drops them');
-    ok(!/location|latitude|longitude/i.test(read('cardata/keys.js').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')), '12 no key of a place anywhere in keys.js');
+    ok(/^const PLACE_RE = /m.test(read('cardata/keys.js')) && !/location|latitude|longitude/i.test(read('cardata/keys.js').replace(/^const PLACE_RE = .*$/m, '').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')), '12 no key of a place anywhere in keys.js, but for the rule that keeps their names out of heard.json');
     ok(!SEEN.late.length && !SEEN.early.length && STREAMS.every((S) => S.double === 0 && S.maxOpen <= 1), '12 over the whole run: every request was counted on the disk before it left, no token was used before it was saved, never two stream sessions', SEEN.late.concat(SEEN.early).slice(0, 3));
     // the fuse itself: a raw socket to another host is stopped and counted (the made-up tries are taken out of the list again)
     const fuseAt = NET_BAD.length, tries = [() => net.connect({ host: 'broker.example.invalid', port: 9000 }), () => net.createConnection(9000, 'broker.example.invalid'), () => new net.Socket().connect(9000, 'broker.example.invalid'),

@@ -16,7 +16,8 @@
  * are ours alone; in/papers.json { v, seen, gone } is the receiver's. A job: { n, u: [update_id], mg, at, note, re, of, del?, up?, pages: [{ f, kind,
  * mid, name, size }], state: 'new' | 'read' | 'failed', tries, bills, next, why, told, knows?, result, model, usd, done }. lost: papers.json could
  * not be read at a start and was begun anew (the old one is papers.json.bad), and he is still to be told.
- *   - n only grows; `of`: the job a text reply corrects (its pages, his words in `note`); `del`: he wrote «удали»;
+ *   - n only grows; `of`: the job a reply belongs to: a text corrects it (his words in `note`), a photo or a file is added to it (`pages`, named
+ *     after that job and counted on: <of>-<i>.<ext>); `del`: he wrote «удали»;
  *   - why: what a new job waits for, or how it failed ('del': he took it back before it was read); told: the last of these that he was told;
  *     knows: all the reasons to wait that he was told of for this one: each is said once.
  *
@@ -78,6 +79,9 @@ const TEXTS = {
     answer: 'Так и не вышло прочитать. Пришлите фото ещё раз',
     tries: 'Так и не вышло прочитать. Пришлите фото ещё раз',
     fix: 'Поправку не вышло прочитать, напишите её ещё раз ответом на то же сообщение',
+    add: 'Этот файл не вышло прочитать, документ остался как был',
+    again: 'Другой файл к этому документу пришлите тоже ответом, иначе будет вторая запись',
+    whole: 'В этом документе уже ' + PAGES + ' страниц, больше к нему не добавлю',
     lost: 'Список фото, которые ждали чтения, на сервере повреждён. Если я на какое-то не ответил, пришлите его ещё раз',
     busy: 'Claude сейчас не отвечает. Фото у меня, прочитаю, как только оживёт',
     telegram: 'Telegram сейчас не отдаёт файл. Попробую ещё, присылать заново не нужно',
@@ -169,6 +173,12 @@ function make(o) {
     const byN = (n) => jobs.find((j) => j.n === n);
     /** The jobs of one paper: the photo's own and the corrections, by the photo's n. */
     const paperOf = (j) => j.of || j.n;
+    /** Something of this paper was read. */
+    const stands = (n) => jobs.some((x) => x.state === 'read' && !x.del && paperOf(x) === n);
+    /** How many pages it has, with those on their way. */
+    const pagesIn = (n) => jobs.filter((x) => paperOf(x) === n && (x.n === n || x.state !== 'failed')).reduce((a, x) => a + x.pages.length, 0);
+    /** The jobs whose pages are read for this one, in the order of the pages: the first photo's, what was added to it since and read, its own. */
+    const leavesOf = (j) => jobs.filter((x) => x.pages.length && (x === j || (!!j.of && (x.n === j.of || (x.of === j.of && x.n < j.n && x.state === 'read')))));
     /** He wrote «удали» after it. */
     const dropped = (j) => jobs.some((x) => x.del && x.of === paperOf(j) && x.n > j.n);
     const month = (t) => new Date(t).toISOString().slice(0, 7).replace('-', '');
@@ -197,15 +207,25 @@ function make(o) {
         return d && typeof d.file_id === 'string' ? { f: d.file_id, kind: 'doc', mid, name: null, size: isInt(d.file_size) ? d.file_size : null } : null;
     }
 
-    /** The first job of the paper that a text replies to: our message about it, or his own photo; null: neither. */
-    function rootOf(m) {
+    /** The first job of the paper that a message replies to: our message about it, or his own photo; null: neither. */
+    function paperAt(m) {
         const mid = m.reply_to_message && m.reply_to_message.message_id;
-        if (!isInt(mid) || typeof m.text !== 'string' || /^\s*\//.test(m.text)) return null;
+        if (!isInt(mid)) return null;
         const x = o.sent().filter((s) => s.mid === mid).pop(), id = x && /^paper-(\d{1,15})$/.exec(x.id);
         const own = id ? null : jobs.find((j) => j.pages.some((p) => p.mid === mid));
         if (!id && !own) return null;
         const j = own || byN(Number(id[1]));
         return j ? paperOf(j) : Number(id[1]);
+    }
+    const rootOf = (m) => (typeof m.text !== 'string' || /^\s*\//.test(m.text) ? null : paperAt(m));
+
+    /**
+     * The paper that a photo or a file sent as a reply is added to. null: it begins one of its own, as any other; so does one whose paper he
+     * deleted, or of which nothing could be read, or whose pages are gone here.
+     */
+    function homeOf(m) {
+        const n = paperAt(m), root = n === null ? null : byN(n);
+        return root && !dropped(root) && (root.state === 'new' || (stands(n) && root.pages.some((p) => p.name))) ? n : null;
     }
 
     /** Ours to deal with. With Claude off a reply is a correction no more, only «удали» still works. */
@@ -246,7 +266,7 @@ function make(o) {
         const note = Paper.line(m.caption, 500);
         const j = mg && waiting.find((x) => x.mg === mg && !x.tries && x !== busy && !unsaved.has(x));
         if (j) {
-            if (j.pages.length >= PAGES) return once(TEXTS.many);
+            if (pagesIn(paperOf(j)) >= PAGES) return once(j.of ? TEXTS.whole : TEXTS.many);
             const was = { u: j.u, pages: j.pages, note: j.note, next: j.next };
             Object.assign(j, { u: j.u.concat(u), pages: j.pages.concat(file), note: note && j.note ? Paper.line(j.note + ' ' + note, 500) : j.note || note, next: now() + ALBUM_MS });
             if (await save()) return { say: null };
@@ -254,8 +274,9 @@ function make(o) {
             return null;
         }
         if (waiting.length >= KEEP_MAX) return once(TEXTS.full);
-        const re = o.repliedTo(m);
-        return add(m, u, { mg, note, re: re && re !== o.noRefuel ? re : null, pages: [file], next: mg ? now() + ALBUM_MS : 0 });
+        const re = o.repliedTo(m), of = homeOf(m);
+        if (of !== null && pagesIn(of) >= PAGES) return once(TEXTS.whole);
+        return add(m, u, { mg, note, of, re: of === null && re && re !== o.noRefuel ? re : null, pages: [file], next: mg ? now() + ALBUM_MS : 0 });
     }
 
     /* ---------------- from the app ---------------- */
@@ -329,8 +350,8 @@ function make(o) {
         try { await fh.writeFile(b); await fh.sync(); } finally { await fh.close().catch(() => {}); }
     }
 
-    /** One page into out/papers. -> null, or { fail: code } | { wait: seconds, why? } (Telegram's trouble, or the disk's (why): again later) */
-    async function fetchPage(j, i) {
+    /** One page into out/papers, the paper's page `no`. -> null, or { fail: code } | { wait: seconds, why? } (Telegram's trouble, or the disk's (why): again later) */
+    async function fetchPage(j, i, no) {
         const p = j.pages[i];
         const file = path.join(tmp, process.pid + '.' + Date.now() + '.' + crypto.randomBytes(4).toString('hex') + '.tmp');       // clearTmp knows it
         let d;
@@ -348,7 +369,7 @@ function make(o) {
             if (!is) return { fail: 'type' };
             if (is.ext !== 'pdf' && (d.bytes > IMG_MAX || is.side > SIDE_MAX)) return { fail: 'pixels' };
             if (is.ext !== 'pdf') await noPlace(file);
-            const name = j.n + '-' + (i + 1) + '.' + is.ext;
+            const name = paperOf(j) + '-' + no + '.' + is.ext;
             await IO.ensureDir(folder);
             await fsp.rename(file, path.join(folder, name));
             await Files.fsyncDir(folder);
@@ -360,13 +381,15 @@ function make(o) {
     /** The pages of a job on the disk, downloaded when missing. -> { list: [{ file, size, ext }] } | { fail } | { wait } */
     async function pagesOf(j) {
         const list = [];
-        for (let i = 0; i < j.pages.length; i++) {
-            const p = j.pages[i], size = () => (p.name ? fsp.lstat(path.join(folder, p.name)).then((s) => (s.isFile() ? s.size : 0), () => 0) : 0);
-            if (!(await size())) {
-                const bad = await fetchPage(j, i);
-                if (bad) return bad;
+        for (const x of leavesOf(j)) {
+            for (let i = 0; i < x.pages.length; i++) {
+                const p = x.pages[i], size = () => (p.name ? fsp.lstat(path.join(folder, p.name)).then((s) => (s.isFile() ? s.size : 0), () => 0) : 0);
+                if (!(await size())) {
+                    const bad = await fetchPage(x, i, list.length + 1);
+                    if (bad) return bad;
+                }
+                list.push({ file: path.join(folder, p.name), size: await size(), ext: p.name.split('.').pop() });
             }
-            list.push({ file: path.join(folder, p.name), size: await size(), ext: p.name.split('.').pop() });
         }
         return list.reduce((a, p) => a + p.size, 0) > ALL_MAX ? { fail: 'long' } : { list };
     }
@@ -376,7 +399,7 @@ function make(o) {
     /** What the log says of a job: never its words, its result or its cost. r: the answer it is about. */
     function logJob(j, result, why, r) {
         const x = r || {};
-        log.info('tg_paper', { kind: j.of ? 'fix' : j.up ? 'app' : 'photo', result, why, status: x.status, type: x.type, code: x.code || x.about || x.net, req: x.req, ms: x.ms, pages: j.pages.length, tries: j.tries });
+        log.info('tg_paper', { kind: j.of ? (j.pages.length ? 'add' : 'fix') : j.up ? 'app' : 'photo', result, why, status: x.status, type: x.type, code: x.code || x.about || x.net, req: x.req, ms: x.ms, pages: j.pages.length, tries: j.tries });
     }
 
     async function end(j, fields, r) {
@@ -452,17 +475,25 @@ function make(o) {
         return x ? x.result : null;
     }
 
+    /** Nothing was read of the paper that these pages were to be added to: they are one of their own, and what he wrote to them goes along. */
+    function alone(j) {
+        const was = j.of;
+        jobs.forEach((x) => { if (x.of === was && x.n > j.n && x.state === 'new') x.of = j.n; });
+        j.of = null;
+    }
+
     async function work(j) {
+        if (j.of && j.pages.length && !stands(j.of)) alone(j);
         const root = j.of ? byN(j.of) : j;
         if (!root) return fail(j, 'gone');
         if (j.tries >= TRIES || j.bills >= BILLS) return fail(j, 'tries');
         j.tries++;
         if (!(await save())) { j.tries--; return sleep(MIN); }
-        const got = await pagesOf(root);
+        const got = await pagesOf(j);
         if (o.closed()) return null;
         if (got.fail) return fail(j, got.fail);
         if (!got.list) return later(j, got.why || 'telegram', null, got.wait);
-        const q = { pages: got.list, note: root.note, fix: j.of ? j.note : null, former: j.of ? formerOf(j) : null, today: new Date(j.at).toISOString().slice(0, 10) };
+        const q = { pages: got.list, note: root.note, fix: j.of ? j.note : null, former: j.of ? formerOf(j) : null, added: j.of ? j.pages.length : 0, today: new Date(j.at).toISOString().slice(0, 10) };
         if (!j.bills && q.pages.some((p) => p.ext === 'pdf')) {           // a PDF of a few hundred kB can have a hundred pages
             const c = await api.count(q);
             if (o.closed()) return null;
@@ -507,7 +538,6 @@ function make(o) {
      * it gets words of its own, and with no chat bound it is not waited for, whatever stands before it: the app shows its row.
      */
     async function tellFailed() {
-        const stands = (j) => jobs.some((x) => x.state === 'read' && !x.del && paperOf(x) === j.of);
         const untold = () => jobs.filter((x) => x.state === 'failed' && x.told !== x.why);
         const mute = o.can() ? [] : untold().filter((x) => x.up);
         mute.forEach((j) => { j.told = j.why; });
@@ -516,7 +546,7 @@ function make(o) {
             if (now() - j.done <= DAY) {
                 if (now() < tellAt) return;
                 const text = j.up ? 'Документ из приложения не прочитан: ' + (Paper.WHY_RU[j.why] || Paper.WHY_RU.answer)
-                    : TEXTS[j.of && ['tries', 'answer', 'file'].indexOf(j.why) >= 0 && stands(j) ? 'fix' : j.why];
+                    : !j.of || !stands(j.of) ? TEXTS[j.why] : (TEXTS[['tries', 'answer', 'file'].indexOf(j.why) < 0 ? j.why : j.pages.length ? 'add' : 'fix']) + (j.pages.length ? '. ' + TEXTS.again : '');
                 if (!(await o.say(text))) { tellAt = now() + MIN; return; }
             }
             j.told = j.why;

@@ -4,6 +4,13 @@ Newest first. Dates are when the build was pushed.
 
 ## Dec 24 2026
 
+- **Receiver 0.41.1: a file sent as a reply joins its paper; which of BMW's keys the stream brings.** Server side only (`server/`, `tools/`). Nothing to do after the update.
+  - **No second paper for a file sent as a reply.** The PDF of a work order, a better photo or a missing page, sent in Telegram as a reply to the bot's answer or to his own photo, is added to that paper: Claude reads
+    all its pages together, the record stays one, the answer begins «📎 Добавил к тому же документу». Up to ten pages a paper. Until now any file began a paper of its own (`server/PAPERS.md` «Taking them down»).
+  - **«По данным BMW» shows the fuel in litres alone.** BMW's percent is not of the tank's litres (9 l and 23 % at one moment, of 50); it is shown only when no litres came.
+  - `cardata` counts the names of the keys that come by the stream, also of those it does not use yet, in `data/cardata/out/heard.json` (`server/CARDATA.md` «The files»): names, how often, first and last.
+    Never a value; keys about the car's place are not even named. It is there to choose the next figures by what the car really sends, not by BMW's list of 245.
+  - Checks, 0 failed: `cardata_check` 430, `papers_check` 195, `papers_bridge_check` 367, `papers_e2e_check` 193; the others as in 0.41.0.
 - **Receiver 0.41.0: the car's state from BMW CarData.** Server side only (`server/`, `tools/`). Off until you set the Client ID of a CarData client of your own
   (`RECV_BMW_CLIENT_ID`, README «Данные BMW») and press «Подключить BMW». **Every server needs two new folders before the update**, also without BMW:
   `mkdir -p data/cams/in data/tg data/cardata/in bmw-keys && sudo chown -R 1000:1000 data bmw-keys`.

@@ -28,7 +28,7 @@ const B = require('./bot');
 const Claude = require('./claude');
 const Papers = require('./papers');
 
-const VERSION = '0.41.0';
+const VERSION = '0.41.1';
 const UA = 'catrec-tg/' + VERSION;
 const API = 'https://api.telegram.org';
 const TOKEN_RE = /^\d{1,20}:[A-Za-z0-9_-]{20,100}$/;
@@ -49,7 +49,7 @@ const TEXTS = {
     other: 'Видео и голос не читаю. Чек пришлите фото, поправку напишите текстом',
     nofile: 'Не получилось записать, попробуйте ещё раз',
     help: '/status — запас, пробег и шины на последнем выключении; /last — последняя поездка; на сообщение о заправке можно ответить ценой: суммой или за литр; ' +
-        'пришлите фото чека или заказ-наряда — прочитаю и запишу; ответом на мой ответ можно поправить'
+        'пришлите фото чека или заказ-наряда — прочитаю и запишу; ответом на мой ответ можно поправить или добавить фото и PDF'
 };
 const LOG_FIELDS = ['method', 'sent_n', 'failed_n', 'wait_s', 'updates', 'type', 'req', 'pages', 'tries'];
 const REFUSED = Log.allow(LOG_FIELDS);

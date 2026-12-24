@@ -157,7 +157,8 @@ function make(o) {
 
     /** The car's figures as a table of two columns. */
     function figures(c) {
-        const fuel = isNum(c.fuel_l) ? X.num(c.fuel_l, 0) + ' л' + (isNum(c.fuel_pct) ? ' (' + X.num(c.fuel_pct, 0) + ' %)' : '') : figure(c.fuel_pct, 0, '%');
+        // BMW's percent is not of the tank's litres (9 l and 23 % at one moment, of 50): with the litres known it only confuses
+        const fuel = isNum(c.fuel_l) ? X.num(c.fuel_l, 0) + ' л' : figure(c.fuel_pct, 0, '%');
         const tyres = ['fl', 'fr', 'rl', 'rr'].map((w) => X.WHEEL_RU[w] + ' ' + X.num(c.tyres[w].bar, 1) + ' ' + L.target + ' ' + X.num(c.tyres[w].target, 1)).join(' · ');
         const service = c.service ? (c.service.late ? '<span class="warn">' + esc(c.service.text) + '</span>' : esc(c.service.text)) : '—';
         const row = (label, value) => '<tr><td>' + esc(label) + '</td><td>' + value + '</td></tr>';

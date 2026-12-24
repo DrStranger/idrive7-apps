@@ -58,7 +58,7 @@ Times are ms, UTC. `bar` is at 20 °C, `raw` the car's own last reading. All of 
 except `bmw`, BMW's own last word with BMW's time (`at`). No places in it: a widget may show it on a locked phone.
 
 `bmw` (since 0.41.0; `BmwCar` of `types.ts`, CARDATA.md) is absent (a receiver before 0.41), null (BMW not connected, or nothing heard yet), or an object: `at`, `nums_at` ms or null; `head`
-(«Машина закрыта»), `tone` (`ok`, `warn`, `dim`) strings; `sub` a string or null; `old` null or `{ tone, title, text }`, `title` a string or null; `fuel_l`, `fuel_pct`, `range_km`, `odo_km`, `volt`,
+(«Машина закрыта»), `tone` (`ok`, `warn`, `dim`) strings; `sub` a string or null; `old` null or `{ tone, title, text }`, `title` a string or null; `fuel_pct` is BMW's own and not of the tank's litres (9 l and 23 % at one moment, of 50): show it only without `fuel_l`; `fuel_l`, `fuel_pct`, `range_km`, `odo_km`, `volt`,
 `faults` numbers or null; `tyres` `fl`, `fr`, `rl`, `rr`, each `{ bar, target }`, numbers or null, as the car shows them (not at 20 °C); `service` null or `{ text, late }`, a string and a boolean. New
 members may come. How the connection is, BMW's code and the buttons are not in it. The app 0.2.0 shows nothing of it yet.
 

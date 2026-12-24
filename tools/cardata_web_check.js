@@ -1251,7 +1251,7 @@ async function checkAnswers() {
         tyres: { fl: { bar: 2.4, target: 2.5 }, fr: { bar: 2.4, target: 2.5 }, rl: { bar: 2.5, target: 2.6 }, rr: { bar: 2.5, target: 2.6 } }, volt: 12.43, service: { text: 'через 9 000 км или в июне 2027', late: false }, faults: 4 }, '7 ... that object, key by key');
     const m = main(x);
     ok(noScript(x) && x.old.text.indexOf(REFRESH) < 0 && m.indexOf('<h2>По данным BMW</h2><p class="muted">Данные на 24.12.2026 18:27</p><div class="box"><b>Машина закрыта</b><br>Двери, окна, багажник и капот закрыты</div>') > 0 &&
-        m.indexOf('<tr><td>В баке</td><td>27 л (54 %)</td></tr><tr><td>Запас хода</td><td>380 км</td></tr><tr><td>Пробег</td><td>61 480 км</td></tr><tr><td>Бортовая сеть</td><td>12,4 В</td></tr>') > 0 &&
+        m.indexOf('<tr><td>В баке</td><td>27 л</td></tr><tr><td>Запас хода</td><td>380 км</td></tr><tr><td>Пробег</td><td>61 480 км</td></tr><tr><td>Бортовая сеть</td><td>12,4 В</td></tr>') > 0 &&
         m.indexOf('<tr><td>Шины, бар</td><td>ПЛ 2,4 норма 2,5 · ПП 2,4 норма 2,5 · ЗЛ 2,5 норма 2,6 · ЗП 2,5 норма 2,6<br><span class="muted">Как показывает машина; норма задана в ней самой</span></td></tr>') > 0 &&
         m.indexOf('<tr><td>Следующее ТО по BMW</td><td>через 9 000 км или в июне 2027</td></tr><tr><td>Сохранённых ошибок</td><td>4<br><span class="muted">Записи в памяти блоков машины, не обязательно неисправности</span></td></tr></table></div><p class="muted">Числа: на 24.12 16:27</p>') > 0,
     '7 the old page: when the data are of, the lock in words, the figures (litres and percent, thousands split, tyres to a tenth with their target, 12 V to a tenth), the time of the figures when it is another', m.slice(0, 1500));

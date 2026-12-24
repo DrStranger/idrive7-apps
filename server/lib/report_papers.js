@@ -57,6 +57,7 @@ const ODO_DAYS = 3;             // before the first and after the last trip: its
 const ODD_KM = 300, ODD_KM_DAY = 200;       // further from the nearest trip's odometer than this: another car, or misread
 const N_MAX = 1e15;
 const FROM_APP = '📱 Из приложения';
+const ADDED = '📎 Добавил к тому же документу';        // a photo or a file sent as a reply to a paper (tg/papers.js homeOf)
 const isNum = (v) => typeof v === 'number' && isFinite(v);
 const isN = (v) => Number.isSafeInteger(v) && v > 0 && v < N_MAX;
 
@@ -69,7 +70,7 @@ function jobsOf(file, now) {
         out.set(j.n, {
             up: typeof j.up === 'string' && UP_RE.test(j.up) ? j.up : null, why: typeof j.why === 'string' && /^[a-z]{1,12}$/.test(j.why) ? j.why : null,
             named: raw.length > 0 && raw.every((p) => !!p && typeof p.name === 'string' && PAGE_RE.test(p.name)), count: raw.length,
-            n: j.n, root: of === null ? j.n : of, fix: of !== null, del, state: j.state, at: j.at, done: isNum(j.done) ? j.done : j.at,
+            n: j.n, root: of === null ? j.n : of, fix: of !== null, more: of !== null && raw.length > 0, del, state: j.state, at: j.at, done: isNum(j.done) ? j.done : j.at,
             note: Paper.line(j.note, 500), re: typeof j.re === 'string' && Pay.RE_RE.test(j.re) ? j.re : null,
             pages: raw.map((p) => p && p.name).filter((f) => typeof f === 'string' && PAGE_RE.test(f)),
             result: list(j.result, Paper.MAX.papers).map((p) => Paper.again(p, now)).filter(Boolean)
@@ -281,9 +282,10 @@ function make(o) {
     /** The records of a job, in the place of its photo's former ones, each fuel paper with its refuel. */
     async function record(j, jobs, mine) {
         const first = mine[0] || jobs.find((x) => x.n === j.root) || j, own = (f) => parseInt(f, 10) === j.root, have = new Map();
-        let names = (first.pages || []).filter(own);
-        if (!names.length) names = (await rs.pageNames()).filter(own);
-        for (const f of names.sort((a, b) => pageNo(a) - pageNo(b))) {
+        // the photo's own pages, those added to it since, and what is here of them already
+        const theirs = jobs.filter((x) => x.root === j.root && (x.n === j.root || (x.n <= j.n && x.state === 'read')));
+        const names = new Set([].concat(...theirs.map((x) => x.pages), await rs.pageNames()).filter(own));
+        for (const f of Array.from(names).sort((a, b) => pageNo(a) - pageNo(b))) {
             const why = await rs.takePage(f);
             if (why) log.warn('report_papers', { n: j.n, kind: 'page', result: 'skip', why });
             else have.set(pageNo(f), f);
@@ -330,9 +332,9 @@ function make(o) {
         }
         if (words !== null && !(lost && now - j.done > DAY) && !(await rs.inQueue(id)) && !(await o.sent()).some((x) => x.id === id)) {
             // (a paper from the phone app was never in the chat: its answer says where it came from; a correction is his own reply)
-            await rs.enqueue({ id, kind: 'paper', text: (j.up && !j.fix ? FROM_APP + '\n' : '') + words, silent: false, created: now });
+            await rs.enqueue({ id, kind: 'paper', text: (j.up && !j.fix ? FROM_APP + '\n' : j.more && result === 'saved' ? ADDED + '\n' : '') + words, silent: false, created: now });
         }
-        log.info('report_papers', { n: j.n, result, kind: j.fix ? 'correction' : 'photo' });
+        log.info('report_papers', { n: j.n, result, kind: j.more ? 'added' : j.fix ? 'correction' : 'photo' });
     }
 
     /** Nothing is left to do about this job. */

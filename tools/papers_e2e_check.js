@@ -148,6 +148,7 @@ function fakeClaude() {
         if (s.mode === 'hold') return undefined;
         const [name, i] = names[0].split('-');
         let papers = name === 'shot' ? [page({ kind: 'other', title: 'Снимок ' + i, total: 1000 + Number(i) })] : READS[name]();
+        if (name === 'work' && names.length === 3) papers[0].pages = [1, 2, 3];               // the PDF of the same work order
         // a correction: the former result with the numbers of his words
         if (q.fix) papers = q.former.papers.map((p) => Object.assign({}, p, /^пробег/.test(q.fix) ? { odometer_km: Number(/\d+/.exec(q.fix)[0]) } : { total: Number(/\d+/.exec(q.fix)[0]), unclear: '' }));
         return setTimeout(() => send(200, {
@@ -412,6 +413,13 @@ async function checkWork(w) {
     is((await w.get('/ui/api/car')).json.service.oil.ago, '60 км и 34 дня назад', '1 ... «Состояние» counts from his mileage');
     await checkTypes(w, 'corrected');
 
+    // the PDF of the same work order, sent later as a reply: the same paper, not a second one
+    const file = pdf('work-3'), c3 = await w.done(w.tg.doc(file, { reply_to_message: c2.msg })), q3 = w.cl.reads()[3], whole = await w.one(n);
+    is([c3.n > c2.n, q3.names, q3.fix, q3.former.papers[0].total, whole.pages, (await w.papers()).papers.length, w.index().papers.map((x) => [x.id, x.last])],
+        [true, ['work-1', 'work-2', 'work-3'], null, 40000, href.concat({ href: '/ui/papers/' + n + '-3.pdf', pdf: true }), 1, [[n + '-1', c3.n]]], '1 a PDF as a reply to the answer joins that paper: one record, the photos and the PDF');
+    ok(c3.text.indexOf('📎 Добавил к тому же документу\n' + card) === 0, '1 ... the bot says that it was added', c3.text);
+    ok((await w.get('/ui/papers/' + n + '-3.pdf')).buf.equals(file), '1 ... the PDF on the site is the one he sent');
+
     // «удали» to the answer of a correction; both start anew
     const d = await w.done(w.tg.reply('Удали.', c1.msg)), gone = () => [w.index().papers.length, w.index().gone, list(w.file('papers', 'files'))];
     is([d.text, gone(), (await w.papers()).papers, (await w.papers()).totals, (await w.get(href[0].href)).status, (await w.get('/ui/api/car')).json.service], ['Удалил', [0, [n], []], [], [], 404, null], '1 «удали»: gone from the records, the photos, the page and «Состояние»');
@@ -422,7 +430,7 @@ async function checkWork(w) {
     await w.again();
     await w.sweep();
     await sleep(300);
-    is([gone(), w.said(), w.cl.reads().length], [[0, [n], []], said, 3], '1 ... nothing comes back after a restart of both, nothing is said or asked twice');
+    is([gone(), w.said(), w.cl.reads().length], [[0, [n], []], said, 4], '1 ... nothing comes back after a restart of both, nothing is said or asked twice');
     const late = w.tg.reply('пробег 5', a.msg);
     await w.toldOf(Told.gone);
     ok(!w.jobs().length && late.message_id > 0, '1 a correction of a deleted paper: said so, no request');
@@ -494,7 +502,7 @@ async function checkPump(w) {
     is([w.prices().map((p) => p.doc).sort(), (await w.papers()).totals[0].rows], [[n + '-1', l.n + '-1'].sort(), [{ kind: 'fuel', label: 'Заправка', sums: ['10 760 дин'], n: 2 }]], '2 ... both have their prices, the sum of the year');
     // a PDF
     const file = pdf('policy-1'), p = await w.done(w.tg.doc(file)), one = await w.one(p.n), href = '/ui/papers/' + p.n + '-1.pdf', got = await w.get(href);
-    is([p.text.split('\n').slice(0, 3), one.pages, one.time, got.buf.equals(file), got.headers['content-disposition'], w.cl.reqs.filter((q) => q.count).length], [['📄 Полис · 15.12.2026', 'Пробег тогда ≈900 км', 'Итого 120,50 €'], [{ href, pdf: true }], '09:30', true, 'attachment; filename="' + p.n + '-1.pdf"', 1], '2 a PDF: counted first, read, on the site for saving');
+    is([p.text.split('\n').slice(0, 3), one.pages, one.time, got.buf.equals(file), got.headers['content-disposition'], w.cl.reqs.filter((q) => q.count && q.names[0] === 'policy-1').length], [['📄 Полис · 15.12.2026', 'Пробег тогда ≈900 км', 'Итого 120,50 €'], [{ href, pdf: true }], '09:30', true, 'attachment; filename="' + p.n + '-1.pdf"', 1], '2 a PDF: counted first, read, on the site for saving');
     await checkTypes(w, 'a PDF and receipts');
 
     // the button on the site, with the token of the session, as lib/api.ts posts it

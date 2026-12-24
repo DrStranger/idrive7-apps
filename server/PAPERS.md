@@ -110,6 +110,12 @@ known: no photo is lost and none is read twice. Only the `file_id` is kept then;
 - **A correction** is a text reply to our answer (`paper-<n>` in `sent.json`) or to his own photo: a new job with `of`, the first job of that paper, and his words in
   `note`. It goes before the price path: «6450» there corrects the receipt and is not a price typed by hand. Corrections of one paper run in the order they came, after the photo
   itself; each gets the pages, the former result and his words, and answers with the whole result anew. Pages that are gone (60 days): «Этого фото уже нет, пришлите его ещё раз».
+- **A file as a reply** (0.41.1): a photo, an album or a document sent as a reply to our answer or to his own photo is added to that paper and begins none of its own: a job with `of` and `pages`, his
+  caption in `note` (`homeOf`). Its pages are named after the paper and counted on, `<of>-<i>.<ext>`: after the first photo's and those added before it that were read (`leavesOf`), so a file that failed leaves no
+  gap and an image's number in the request is its page's number. Claude gets all the pages, the former result and which of them came later: as a rule the same paper once more or a page that was missing, one entry;
+  another purchase among them is an entry of its own under the same message. The receiver takes the new pages to the old ones and puts the result in the place of the former records; the answer begins
+  «📎 Добавил к тому же документу». Later corrections get all the pages. Ten pages a paper: «В этом документе уже 10 страниц, больше к нему не добавлю». One that cannot be read leaves the paper as it was, and he is
+  told to send the next one as a reply too. It is a paper of its own after all when the one replied to was deleted, when nothing of it could be read (`alone`), or when its pages are gone here (60 days, or over 60 papers ago).
 - **«удали»** («удалить», «убери», «delete»; any case, in quotation marks, with a full stop or «!», and with это, его, фото, пожалуйста after it: «Удали!», «удали, пожалуйста»): a job with `del`, no
   request. All papers of that photo go, and what of it is still waiting. It works without a key too. With any other word after it («удали строку про щётки», «удали чек») it is a correction.
 - At most 200 jobs wait; past that «Уже много фото ждут чтения, пока больше не беру».
@@ -292,7 +298,7 @@ the date: «осталось 14 650 км и 2 дня», «срок сегодн�
 ```
 data/tg/out/papers.json          T  { v: 1, spent: { '202612': 1.24 }, papers: [job], lost? }   the newest 60 jobs, up to 200 the receiver has not taken; lost: begun anew, he is still to be told
 data/tg/out/papers.json.bad      T  the last one that could not be read at a start («A broken list»)
-data/tg/out/papers/<n>-<i>.<ext> T  the pages, i from 1, ext by the bytes: jpg png webp gif pdf; gone 60 days after they came
+data/tg/out/papers/<n>-<i>.<ext> T  the pages, n the paper's first job, i from 1, ext by the bytes: jpg png webp gif pdf; gone 60 days after they came
 data/tg/in/papers.json           R  { v: 1, seen: n, gone: [n] }                            taken over; deleted by the owner
 data/tg/in/up/<id>-<i>.<jpg|pdf> R  a page of a paper from the phone app, as the phone sent it (0600; the folder 0700); the bridge only reads here
 data/tg/in/up/<id>.json          R  { v: 1, id, at, note, pages: [{ ext, size }] }           the manifest, written last: the hand-over. Removed by the receiver, the manifest first
@@ -332,11 +338,11 @@ Behind the login like the rest (API.md):
 
 ## Logs
 
-- Bridge: `tg_paper` (kind `photo`, `fix`, or `app` for a paper from the phone app; result `read`, `failed`, `again`, `rest`; why: what it waits for or how it failed, `money`, `request` and the others above, `busy`: no answer or a passing error, `telegram`: no file, `disk`: a page of the app's
+- Bridge: `tg_paper` (kind `photo`, `fix`, `add` for a file added to a paper, or `app` for a paper from the phone app; result `read`, `failed`, `again`, `rest`; why: what it waits for or how it failed, `money`, `request` and the others above, `busy`: no answer or a passing error, `telegram`: no file, `disk`: a page of the app's
   paper cannot be read now, `gone`: it is not there, `file` also for a manifest that cannot be used; status, type: the API's error; code: the API's own, else for a 400 the word of ours («The
   answer»), else the network's; req: its request id, for Anthropic's support; ms, pages, tries), once at the start for a setting that was not understood (why `setting`, name), `tg_cmd` with kind `paper`, or `other` for a video or a voice.
   An error's own text is never logged: it can quote the request.
-- Receiver: `report_papers` (n, kind `photo`, `correction`, `site` or `page`, result `saved`, `deleted`, `gone`, `late`, `empty`, `skip` or `error`, why, reason); for the hand-overs of the app's papers
+- Receiver: `report_papers` (n, kind `photo`, `correction`, `added`, `site` or `page`, result `saved`, `deleted`, `gone`, `late`, `empty`, `skip` or `error`, why, reason); for the hand-overs of the app's papers
   kind `upload` with result `handed` (the bridge has them), `old` (a manifest the bridge never took, removed after 14 days) or `error` (reason); and `app_upload`, a line a request of the app (APP.md «Never logged»).
   Never an upload's id, its note or a file's name, on either side.
 

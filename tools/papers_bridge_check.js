@@ -1142,6 +1142,94 @@ async function checkFix() {
     await s.end();
 }
 
+/** A photo or a file sent as a reply to a paper (0.41.1): added to that paper, no second one. */
+async function checkAdded() {
+    const s = await scene();
+    await s.start();
+    const two = ['r1', 'r2'].map((n) => jpg(700, 500, n === 'r1' ? 4000 : 4100)), names = (j) => j.pages.map((p) => p.name).join();
+    const docTo = (data, to, more) => s.send(Object.assign({ document: { file_id: s.file(data, 'documents/added_' + upd + '.bin'), file_name: 'FileNameCanary.pdf', file_size: data.length }, reply_to_message: to }, more || {}));
+    s.photo({ media_group_id: 'g1', caption: 'подпись' }, two[0]);
+    s.photo({ media_group_id: 'g1' }, two[1]);
+    await until(() => s.jobs().length === 1 && s.jobs()[0].pages.length === 2);
+    NOW += 5000;
+    await s.settled(1);
+    const n = s.last().n, m = await s.sent('paper-' + n), file = pdf(5000), dl = s.tg.of('getFile').length;
+    s.cl.read.push(msg([Object.assign({}, FUEL, { title: 'Вместе', pages: [1, 2, 3] })]));
+    docTo(file, m, { caption: 'вот он же в pdf' });
+    await s.settled(2);
+    let j = s.last(), q = s.cl.of('read').pop().body.messages[0].content, w = q[q.length - 1].text;
+    ok(j.of === n && j.state === 'read' && j.note === 'вот он же в pdf' && names(j) === n + '-3.pdf' && names(s.jobs()[0]) === n + '-1.jpg,' + n + '-2.jpg' && j.result[0].title === 'Вместе', '11 a PDF as a reply to the paper\'s message: a job of that paper, its page counted on', j);
+    ok(fs.readFileSync(path.join(s.out, 'papers', n + '-3.pdf')).equals(file) && s.tg.of('getFile').length === dl + 1, '11 ... only the new file is downloaded');
+    ok(q.length === 7 && [1, 3].every((i, k) => Buffer.from(q[i].source.data, 'base64').equals(two[k])) && q[5].type === 'document' && Buffer.from(q[5].source.data, 'base64').equals(file), '11 ... Claude gets all the pages, the new one last', q.map((x) => x.type));
+    ok(/The images before image 3 were read before/.test(w) && /<former_result>\n\{"papers"/.test(w) && /Image 3 came later/.test(w) && /it stays one entry/.test(w) && /He wrote with it:\n<owner_correction>\nвот он же в pdf\n/.test(w) && /<owner_note>\nподпись\n/.test(w) &&
+        /Read the images again with his correction in mind and give the whole result anew/.test(w), '11 ... is told what was read, which page is new and that it is one paper as a rule', w);
+    // a text correction after it: all three pages; a reply to that file: the same paper; an album without words
+    s.text('пробег 42310', { message_id: s.jobs()[1].pages[0].mid });
+    await s.settled(3);
+    q = s.cl.of('read').pop().body.messages[0].content;
+    ok(s.last().of === n && !s.last().pages.length && q.length === 7 && /"title":"Вместе"/.test(q[6].text) && /The owner now corrects what was read:/.test(q[6].text) && !/came later/.test(q[6].text), '11 a correction by a reply to the added file: the same paper, all its pages', q.length);
+    s.photo({ media_group_id: 'g2', reply_to_message: m });
+    s.photo({ media_group_id: 'g2', reply_to_message: m });
+    await until(() => s.jobs().length === 4 && s.last().pages.length === 2);
+    NOW += 5000;
+    await s.settled(4);
+    q = s.cl.of('read').pop().body.messages[0].content; w = q[q.length - 1].text;
+    ok(s.last().of === n && names(s.last()) === n + '-4.jpg,' + n + '-5.jpg' && q.length === 11 && /Images 4 to 5 came later: the owner sent them/.test(w) && !/owner_correction/.test(w) && /Read all the images again and give the whole result anew/.test(w), '11 an album as a reply, without words', [names(s.last()), w]);
+    // one that cannot be read: the paper stands, its number is free again
+    docTo(fill(Buffer.from('PK\x03\x04'), 900), m);
+    await s.settled(5);
+    await until(() => s.last().told);
+    ok(s.last().why === 'type' && s.tg.said().slice(-1)[0] === T.type + '. ' + T.again, '11 a file of a kind we do not read: said, and that the next one goes as a reply too', s.tg.said().slice(-1));
+    s.cl.read.push(msg([FUEL], { stop_reason: 'max_tokens' }), msg('нет'), msg('нет'));
+    s.photo({ reply_to_message: m });
+    await s.settled(6);
+    s.photo({ reply_to_message: m });
+    await s.settled(7);
+    await until(() => s.last().told);
+    ok(s.jobs()[5].why === 'long' && s.last().why === 'answer' && s.tg.said().slice(-1)[0] === T.add + '. ' + T.again, '11 ... one that Claude cannot read: the paper stays as it was', [s.last(), s.tg.said().slice(-2)]);
+    s.photo({ reply_to_message: m });
+    await s.settled(8);
+    ok(s.last().state === 'read' && names(s.last()) === n + '-6.jpg' && s.cl.of('read').pop().body.messages[0].content.length === 13, '11 ... the next one has the number of the first that failed', names(s.last()));
+    // not more than ten pages
+    for (let i = 0; i < 4; i++) { s.photo({ reply_to_message: m }); await s.settled(9 + i); }
+    const before = s.jobs().length;
+    s.photo({ reply_to_message: m });
+    await until(() => s.tg.said().slice(-1)[0] === T.whole);
+    ok(s.jobs().length === before && names(s.last()) === n + '-10.jpg' && s.last().state === 'read', '11 ten pages is all that a paper has: said so, no second paper', [names(s.last()), s.tg.said().slice(-1)]);
+    // a restart in between keeps the numbers
+    await s.b.close();
+    await s.start();
+    s.text('итог 100', m);
+    await s.settled(before + 1);
+    ok(s.last().of === n && s.cl.of('read').pop().body.messages[0].content.length === 21, '11 ... a correction after a restart has all ten');
+    // its paper is gone, or nothing was read of it: a paper of its own
+    s.text('удали', m);
+    s.photo({ reply_to_message: m });
+    await s.settled(before + 3);
+    ok(s.last().of === null && names(s.last()) === s.last().n + '-1.jpg', '11 a photo as a reply to a deleted paper is a new one', s.last());
+    s.cl.read.push(msg([]));
+    const p = s.photo(), at = s.jobs().length;
+    await s.settled(at + 1);
+    s.photo({ reply_to_message: p.message });
+    await s.settled(at + 2);
+    ok(s.jobs()[at].why === 'nothing' && s.last().of === null && s.last().state === 'read', '11 ... and as a reply to a photo that could not be read', s.jobs().slice(-2));
+    await s.b.close();
+    s.cl.read.push(msg([]));
+    const p2 = s.photo();
+    s.photo({ reply_to_message: p2.message, caption: 'почётче' });
+    s.text('пробег 7', p2);
+    await s.start();
+    await s.settled(at + 5);
+    const l = s.jobs().slice(-3);
+    ok(l[0].why === 'nothing' && l[1].of === null && l[1].state === 'read' && names(l[1]) === l[1].n + '-1.jpg' && l[2].of === l[1].n && l[2].state === 'read', '11 ... also when both came before the first was read: what he wrote goes with the one that was', l);
+    // a refuel's message still gets the receipt, a stranger's message changes nothing
+    s.photo({ reply_to_message: { message_id: 1, text: 'старое', date: 1 } });
+    await s.settled(at + 6);
+    ok(s.last().of === null && s.last().re === null && s.last().state === 'read', '11 a reply to any other message: a paper of its own, as before', s.last());
+    ok(LOGS.map((x) => JSON.parse(x)).some((x) => x.ev === 'tg_paper' && x.kind === 'add'), '11 ... the log tells an added file from a correction');
+    await s.end();
+}
+
 /* ---------------- 12. what is kept ---------------- */
 
 async function checkKeep() {
@@ -1803,7 +1891,7 @@ async function main() {
     const t0 = Date.now();
     const watchdog = setTimeout(() => { console.log('FAIL papers_bridge_check did not finish in 170 s'); process.exit(1); }, 170000);
     watchdog.unref();
-    const all = [checkParts, checkOff, checkPhoto, checkAlbum, checkFiles, checkChat, checkCrash, checkHttp, checkAnswers, checkLimit, checkFix, checkKeep, checkSecrets, checkPlace, checkLocal];
+    const all = [checkParts, checkOff, checkPhoto, checkAlbum, checkFiles, checkChat, checkCrash, checkHttp, checkAnswers, checkLimit, async () => { await checkFix(); await checkAdded(); }, checkKeep, checkSecrets, checkPlace, checkLocal];
     try { for (let i = 0; i < all.length; i++) if (want(i + 1)) { NOW = T0; await all[i](); } } finally { rmAll(); }
     ok(!NET_BAD.length, 'the network fuse: nothing but 127.0.0.1', NET_BAD);
     console.log((failed ? 'FAIL' : 'ok') + ' papers_bridge_check: ' + passed + ' passed, ' + failed + ' failed (' + ((Date.now() - t0) / 1000).toFixed(1) + ' s)');
