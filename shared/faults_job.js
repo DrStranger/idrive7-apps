@@ -25,7 +25,6 @@
  */
 const fs = require('fs');
 const path = require('path');
-const { CLOCK_FLOOR_MS } = require('./rec_format');
 const { writeFileAtomic } = require('./rec_store');
 
 const BASE = '/dev/shm', OUT_DIR = 'cat-faults', IN_DIR = 'cat-clusters-faults';
@@ -36,7 +35,8 @@ const NEVER = [400, 409, 411, 413, 415, 422];
 const CODE = /^[0-9A-F]{6}$/, HOW = ['ok', 'refused', 'silent'];
 
 const isInt = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
-const isTime = (v) => isInt(v, CLOCK_FLOOR_MS, 253402300800000);
+/** What a car's clock may say, as the server takes it: 2020 to 2100. It is a name for the read; the server finds the true time (a cold start is in 2023 until GPS comes). */
+const isTime = (v) => isInt(v, 1577836800000, 4102444800000);
 const plain = (o) => !!o && typeof o === 'object' && !Array.isArray(o);
 const row = (x, n) => Array.isArray(x) && x.length === n;
 const mono = () => { const t = process.hrtime(); return t[0] * 1000 + t[1] / 1e6; };

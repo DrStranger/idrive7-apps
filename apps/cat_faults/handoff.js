@@ -22,6 +22,7 @@ const { writeSafe, readJson } = require('./files');
 const BASE = '/dev/shm', OUT_DIR = 'cat-faults', IN_DIR = 'cat-clusters-faults';
 const MAX_OUT = 64 * 1024, MAX_IN = 256 * 1024, MAX_KEPT = 2048 * 1024;
 const MAX_TEXTS = 1500, MAX_RU = 300;
+const CLEAR_MS = 400 * 86400000;
 const KEY = /^(\d{1,3}):([0-9A-F]{6})$/;
 const TEXTS = 'texts.json';
 
@@ -64,13 +65,17 @@ class Handoff {
     /** The server's texts, by '<address>:<CODE>'. */
     texts() { return this._texts; }
 
-    /** Put a complete read (never a demo) where Cat Clusters finds it. cleared: the last clear this app knows, or null. */
+    /**
+     * Put a complete read (never a demo) where Cat Clusters finds it. cleared: the last clear this app knows, or null.
+     * A clear that the clock puts after this read, or years before it, was made while the clock was wrong: it is left
+     * out (the server keeps the one it was told), for a list that contradicts itself is refused as a whole.
+     */
     publish(read, cleared) {
         if (!read || read.complete !== true || read.over) return false;
         const body = JSON.stringify({
             v: 1, at: read.at, scope: read.scope,
             units: read.units.map((u) => [u.a, u.type, u.how]), list: read.list.map((x) => [x.a, x.code, x.st]),
-            cleared: cleared && cleared.units.length ? { at: cleared.at, units: cleared.units } : null,
+            cleared: cleared && cleared.units.length && cleared.at <= read.at && read.at - cleared.at <= CLEAR_MS ? { at: cleared.at, units: cleared.units } : null,
         });
         if (body.length > MAX_OUT) return false;
         try {

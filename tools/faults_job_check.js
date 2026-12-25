@@ -86,7 +86,7 @@ function shapes() {
     more.cleared.extra = 1;
     ok(same(L(more), LIST()), 'members nobody asked for are left out', L(more));
     const wrong = {
-        v: [0, 2, '1', null, undefined], at: [0, -1, 1.5, '5', null, T0 / 1000, 1e300, 1767225599999, undefined], scope: ['x', 1, null, undefined, 'ALL'],
+        v: [0, 2, '1', null, undefined], at: [0, -1, 1.5, '5', null, T0 / 1000, 1e300, 1577836799999, 4102444800001, undefined], scope: ['x', 1, null, undefined, 'ALL'],
         units: [null, {}, [], 'x', [[18]], [[18, null, 'ok', 1]], [[256, null, 'ok']], [[-1, null, 'ok']], [['18', null, 'ok']], [[18, 'abc', 'ok']], [[18, '0f26e8', 'ok']], [[18, null, 'fine']], [[18, null, 'ok'], [18, null, 'ok']],
             Array.from({ length: 129 }, (_, i) => [i, null, 'ok']), [[18, null, 'constructor']], [null]],
         list: [null, {}, 'x', [[18, '140110']], [[41, '140110', 9]], [[7, '140110', 9]], [[18, '14011', 9]], [[18, '14011g', 9]], [[18, 140110, 9]], [[18, '140110', 256]], [[18, '140110', -1]], [[18, '140110', '9']],
@@ -297,7 +297,7 @@ async function wire() {
 function walls() {
     const text = fs.readFileSync(path.join(SHARED, 'faults_job.js'), 'utf8'), hand = fs.readFileSync(path.join(APP, 'handoff.js'), 'utf8');
     const req = (t) => (t.match(/require\('([^']+)'\)/g) || []).map((x) => x.slice(9, -2)).sort();
-    ok(same(req(text), ['./rec_format', './rec_store', 'fs', 'path']), 'the carrier requires files and the recorder\'s formats, no transport', req(text));
+    ok(same(req(text), ['./rec_store', 'fs', 'path']), 'the carrier requires files and the recorder\'s formats, no transport', req(text));
     ok(same(req(hand), ['./files', 'fs', 'path']), 'nor does the other side', req(hand));
     ok(!/child_process|eval\(|new Function|InternalTasu|UDS|\b14 ?FF/i.test(text.replace(/\/\*[\s\S]*?\*\//g, '')), 'and nothing in it runs or sends to the car');
     const spec = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps', 'cat_clusters', 'app.json'), 'utf8')), main = fs.readFileSync(path.join(ROOT, 'apps', 'cat_clusters', 'main.js'), 'utf8');
