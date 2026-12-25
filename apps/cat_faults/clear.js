@@ -24,8 +24,8 @@
  *   token      no confirmation, one already used, given for another target, or older than 10 s at the first request
  * As soon as one of them says no, nothing more is sent but 10 01 to a unit that was asked into 10 03.
  *
- * The confirmation (confirmation()): held for 2 s with a finger, or chosen and then pressed twice with the controller. It
- * gives a token that run() takes once. There is no other way to a token, no timer here, and no caller but the page of
+ * The confirmation (hold.js): held for 2 s with a finger, or chosen and then pressed twice with the controller. It gives
+ * a token that run() takes once. There is no other way to a token, no timer here, and no caller but the page of
  * this app: main.js makes this object and hands it to page.js, nothing that comes in from outside knows it.
  *
  * "All": the engine and the brakes refuse a clear sent to them alone with the engine off but take the one sent to every
@@ -33,6 +33,7 @@
  * So first once to every unit, then to each unit with entries that has not confirmed.
  */
 const mono = require('./mono');
+const { hold } = require('./hold');
 const { ALL, hex } = require('./uds');
 const { isUnit } = require('./link');
 
@@ -41,9 +42,7 @@ const EXTENDED = 0x03, NORMAL = 0x01;
 /** Refusals that the extended session may help with: conditions not correct, not in this session (two kinds). */
 const SESSION_HELPS = [0x22, 0x7E, 0x7F];
 const UNIT_BUSY = 0x21;
-const READ_MS = 5 * 60000, TOKEN_MS = 10000, HOLD_MS = 2000;
-/** The controller's two presses: not one bounce, not one now and one a minute later. */
-const PRESS_MIN_MS = 400, PRESS_MAX_MS = 10000;
+const READ_MS = 5 * 60000, TOKEN_MS = 10000;
 const ALL_IDLE_MS = 5000, ALL_MAX_MS = 30000, UNIT_MS = 8000, SESSION_MS = 3000;
 const GAP_MS = 200, AGAIN_MS = 1000, AGAIN = 2;
 /** Every reason the gate can give (the page has words for each: text.js; tools/faults_clear_check.js). */
@@ -123,32 +122,12 @@ class Clear {
     /** For the page: why target ('all' or an address) cannot be cleared now, or null. Sends nothing. */
     why(target) { return this._run ? 'stopped' : this._why(target, null); }
 
-    /**
-     * One confirmation sheet for one target. A finger: down() on the button, up() when it leaves or slides off, level()
-     * 0..1 while it is held; the controller: press() twice. take() gives the token once it is confirmed, else null.
-     */
+    /** One confirmation of one target ('all' or an address): hold.js, whose token run() takes. */
     confirmation(target) {
-        let since = null, first = null, sure = false, given = false;
-        const held = () => (since === null ? 0 : mono() - since);
-        return Object.freeze({
-            target,
-            down: () => { first = null; if (since === null) since = mono(); },
-            up: () => { if (held() >= HOLD_MS) sure = true; since = null; },
-            level: () => Math.max(0, Math.min(1, held() / HOLD_MS)),
-            press: () => {
-                const t = mono();
-                if (first !== null && t - first >= PRESS_MIN_MS && t - first <= PRESS_MAX_MS) sure = true;
-                else if (first === null || t - first > PRESS_MAX_MS) first = t;
-            },
-            armed: () => first !== null && mono() - first <= PRESS_MAX_MS,
-            take: () => {
-                if (held() >= HOLD_MS) sure = true;
-                if (!sure || given) return null;
-                given = true;
-                const token = Object.freeze({});
-                this._tokens.set(token, { target, at: mono(), used: false });
-                return token;
-            },
+        return hold(target, () => {
+            const token = Object.freeze({});
+            this._tokens.set(token, { target, at: mono(), used: false });
+            return token;
         });
     }
 
@@ -255,4 +234,4 @@ class Clear {
     }
 }
 
-module.exports = { Clear, allowed, REASONS, HOLD_MS, TOKEN_MS, READ_MS };
+module.exports = { Clear, allowed, REASONS, TOKEN_MS, READ_MS };

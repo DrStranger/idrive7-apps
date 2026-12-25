@@ -83,7 +83,7 @@ const three = (code) => { const n = parseInt(code, 16); return [(n >> 16) & 255,
 
 const TASU = 'com.harman.infotainment.systemfunctions.tasu.tasu.InternalTasu';
 const SPEED = 'de.bmw.infotainment.vehicle.Vehicle2', RPM = 'de.bmw.infotainment.vehicle.CDS';
-const STATE = 'de.bmw.infrastructure.VehicleCondition', POWER = 'de.bmw.infotainment.lifecycle.lifecycle.Lifecycle';
+const STATE = 'de.bmw.infrastructure.VehicleCondition', POWER = 'de.bmw.infotainment.lifecycle.lifecycle.Lifecycle', KOMBI = 'de.bmw.infotainment.KombiIF';
 
 class FakeCar {
     constructor(o) {
@@ -96,6 +96,7 @@ class FakeCar {
         this.busyFor = 0;                     // so many requests are turned away as "busy" first
         this.refuse = null;                   // the transport's verdict for every request, when set
         this.noLink = !!o.noLink;
+        this.zone = o.zone === undefined ? null : o.zone;     // minutes east of UTC the cluster shows; null: it shows no time
         this.getters = o.getters !== false;   // the car answers when asked for speed and rpm
         this.onSend = null;                   // fn(text, n): the test's own doing as a request leaves
         this._speed = o.speed === undefined ? 0 : o.speed;
@@ -127,6 +128,10 @@ class FakeCar {
         if (iface === RPM) return { actualValueRPMEngineCrankshaft: this._rpm === null ? 65535 : Math.round(this._rpm * 4) };
         if (iface === STATE) return { statusConditionVehicle: this._copies[f] === null ? 15 : this._copies[f] };
         if (iface === POWER) return this._power;
+        if (iface === KOMBI && this.zone !== null) {
+            const d = new Date(Date.now() + this.zone * 60000);
+            return { displayHour: d.getUTCHours(), displayMinute: d.getUTCMinutes(), displaySecond: d.getUTCSeconds(), displayDateDay: d.getUTCDate(), displayDateWeekDay: d.getUTCDay(), displayDateMonth: d.getUTCMonth() + 1, displayDateYear: d.getUTCFullYear(), statusDisplayClockTimeDate: 1 };
+        }
         return undefined;
     }
     /** Tell every watch of iface its values. */

@@ -108,7 +108,7 @@ class Link {
      * Read every unit once. o: { scope: 'stored' | 'all', known: { address: type | null } (units that answered this car
      * before), onUnit(n) }. Resolves (never rejects) with
      *   { ok: true, read }   read: { id, visit, at, mono, scope, units: [{ a, type, how: 'ok'|'refused'|'silent' }],
-     *                        list: [{ a, code, st }], complete: true }, frozen, also last() from now on
+     *                        list: [{ a, code, st }], complete: true, over: more than a list holds }, frozen, also last() from now on
      *   { ok: false, why }   why() above, 'busy' (one is running), 'nobody' (no unit answered), 'cut' (it broke off)
      */
     async read(o) {
@@ -143,11 +143,12 @@ class Link {
         if (!Array.from(units.values()).some((u) => u.how === 'ok')) return { ok: false, why: 'nobody' };
         // known from an earlier read, or said "wait" and then nothing: silent, never "nothing found"
         Object.keys(known).map(Number).concat(r.waiting).forEach((a) => { if (isUnit(a) && !units.has(a)) units.set(a, { a, type: known[a] || null, how: 'silent' }); });
-        if (units.size > MAX_UNITS || list.length > MAX_LIST) this.log.warn('read: ' + units.size + ' units, ' + list.length + ' entries: more than a list holds');
+        const over = units.size > MAX_UNITS || list.length > MAX_LIST;
+        if (over) this.log.warn('read: ' + units.size + ' units, ' + list.length + ' entries: more than a list holds');
         await this._types(units, list, visit);
         const order = Array.from(units.values()).sort((x, y) => x.a - y.a).slice(0, MAX_UNITS);
         const read = {
-            id: nextId++, visit, at: Date.now(), mono: mono(), scope, complete: true,
+            id: nextId++, visit, at: Date.now(), mono: mono(), scope, complete: true, over,
             units: Object.freeze(order.map(Object.freeze)),
             list: Object.freeze(list.filter((x) => order.some((u) => u.a === x.a)).sort((x, y) => x.a - y.a || (x.code < y.code ? -1 : 1)).slice(0, MAX_LIST).map(Object.freeze)),
         };
