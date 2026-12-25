@@ -41,7 +41,8 @@ const CAR = path.join(WEB, 'src', 'dash', 'car');
 const PANEL = path.join(ROOT, 'apps', 'cat_clusters', 'panel');
 const VERBOSE = process.argv.indexOf('--verbose') >= 0;
 /** Calibration pictures: no dashboards. */
-const NOT_THEMES = ['grid', 'mapcal', 'wincal', 'bmwdials'];
+// (stockmap: BMW's own dials with the phone's map between them, nothing of ours to play without a car's cluster under it: stock_map_check.js)
+const NOT_THEMES = ['grid', 'mapcal', 'wincal', 'bmwdials', 'stockmap'];
 const START = Date.UTC(2026, 5, 15, 12, 8, 0);
 const PART = 10000;                     // a hash for each ten seconds, so a difference has a place
 
