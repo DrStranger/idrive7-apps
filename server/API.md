@@ -8,6 +8,7 @@ The owner's phone app has paths of its own with keys of its own (`/api/app/v1/*`
 0.40.0 it can send a paper there (two POSTs, their words and bounds: APP.md «Sending a paper»); the rules of this
 page about errors, bodies and addresses hold for them too.
 Receiver 0.44.0 adds the owner's own dashboards (`/api/v1/dash*`, server/DASH.md); the car reads them from Cat Clusters 0.40.0 on.
+Receiver 0.46.0 adds what the car reads out of its own fault memory (`/api/v1/faults`, server/CARDATA.md «What the car reads itself»).
 
 ## Common rules
 
@@ -233,6 +234,31 @@ One of them: the bytes that were checked when it was sent.
 - 404 `none_yet` (later, 3600): this car has no such dashboard, or its file is damaged on the server.
 - 422 / 401 / 403 `pending` / 429 / 405 (Allow: GET) as above.
 
+## POST /api/v1/faults (Bearer)
+
+What the car's app «Ошибки» read out of the control units (since 0.46.0; `server/lib/faults_car.js`). Data comes in and words go back: no answer of the server can make the car read or clear anything. Counts against the car's limits like an upload.
+
+Headers: `X-Car-Id` as for a segment; `Content-Type: application/json`; `Content-Length` 1 to 65536; `X-Car-Now` (optional), the car's clock in ms when this is sent. One object, all of these members and no others:
+
+```json
+{"v":1,"at":1766692800000,"scope":"stored","units":[[18,"0A0B0C","ok"],[41,null,"refused"],[99,null,"silent"]],"list":[[18,"ABC001",9]],
+ "cleared":{"at":1766692700000,"units":[18]}}
+```
+
+- `at`: the car's clock when the reading ended; the name of the reading. `scope`: `stored`, or `all` with the entries that were never stored.
+- `units`: 1 to 128, each address (0-255) once: `[address, type, how]`. `type`: six hex digits in capitals (the unit's answer to `22 F1 50`) or null. `how`: `ok` answered (perhaps with nothing in it), `refused`, `silent`; at least one is `ok`.
+- `list`: at most 1000, `[address, code, status]`, the address one of the `ok` units, the code six hex digits in capitals, each pair once; `status` the standard status byte. An entry of the memory is one that is there now, pending or confirmed (bits 0, 2, 3); of the others the car only gets the words.
+- `cleared`: null, or the last clear that the car remembers: when (not after `at`), and the units that confirmed it. Told again it is the same one.
+
+- 200 `{"ok":true,"v":1,"stored":"new","texts":{"18:ABC001":{"ru":"…","sure":"known","care":"show","by":"table"}}}`. `stored`: `new`; `same`, this `at` is known; `older`, a later one is here: nothing was written then. `texts`: what the codes sent mean, only those that somebody has explained:
+  `ru` one line of 300 characters at most, `sure` `known` or `likely`, `care` `soon`, `show` or null, `by` as in APP.md. The answer is at most 60 KiB: the entries that are there now go first, and `cut` says how many were left out.
+- 400 `bad_header` (never) with `detail`; 411, 413 `too_large` (64 KiB), 415 as above. 422 `bad_faults` (never): `detail` names the member that does not fit (`json`, `keys`, `v`, `at`, `scope`, `units`, `list`, `cleared`); a list that is wrong in one place is refused whole.
+- 403 `wrong_car` (later, 1800): `X-Car-Id` is not the key's car. 401 / 403 `pending` / 405 (Allow: POST) as above.
+- 404 `none_yet` (later, 3600): it cannot be written now. Not a 5xx, which would hold the car's trips back too.
+- 429 `rate_limited` (backoff): the car's limits, or 30 new readings in 10 minutes.
+
+**The car's clock may be wrong.** With `X-Car-Now` the time of the reading is ours less what lay between the two; without it `at` is taken when it can be true (not before 2026, not after now). When neither can be, the reading counts from the moment it came and never overrules BMW's list.
+
 ## GET /healthz (no auth)
 
 `{"ok":true}`, or 503 `{"ok":false}` when the data folder cannot be written or the disk has less than
@@ -253,8 +279,9 @@ while it has a lease, a server and an open trip, whatever its upload state. It i
 | what | default |
 |---|---|
 | body | 1 MiB (`RECV_MAX_BODY`); unpacked 16 MiB; 36000 rows, 128 columns, lines ≤ 8 KiB (rec_format) |
-| per car | 4 uploads in flight; 20 requests/s, burst 200 (`rate_limited`); the camera routes and the dashboards count too |
+| per car | 4 uploads in flight; 20 requests/s, burst 200 (`rate_limited`); the camera routes, the dashboards and the fault memory count too |
 | camera marks | 16 KiB and 50 marks a request; 2 000 waiting for the owner (`marks_full`) |
+| the car's fault memory | 64 KiB, 128 units and 1000 entries a reading; 30 new readings in 10 minutes a car; 1500 entries kept |
 | all cars | 32 uploads in flight |
 | dashboards | 30 a car, 12 of them sent, 20 older versions each; a document 64 KiB, its form 96 KiB (server/DASH.md) |
 | pairing | 30 pending, one per address (IPv6: per /64), 10 new codes per address per 10 min, a code lives 10 min, the window 10 min |
@@ -294,6 +321,8 @@ RECV_DATA/papers/marks.json                            what he marked himself in
 RECV_DATA/papers/cards.json                            what he said of the car itself: make, model, gearbox, … (0.45.0, server/HEALTH.md)
 RECV_DATA/papers/uploads.json                          the ids of the app's papers that were handed to the bridge, 60 days: one sent again is known
 RECV_DATA/dash/<car>/                                  the receiver's: the dashboards the owner drew (drafts, what was sent, older versions, what the car said of them; 0.44.0, server/DASH.md)
+RECV_DATA/faults/<car>.json                            the receiver's: what the car read out of its own fault memory, which units answered, and its last clear (0.46.0, server/CARDATA.md)
+RECV_DATA/dtc/in/, dtc/ru.idx                          the owner's own files with BMW's texts for the codes, when he has put them there, and our index of them (0.46.0, server/CARDATA.md); never in git, an image or a log
 RECV_DATA/papers/me.json                               how the owner is talked to and at most 12 short lines that are remembered of him (0.43.0, server/VOICE.md)
 ```
 

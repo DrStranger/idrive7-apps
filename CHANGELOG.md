@@ -4,6 +4,14 @@ Newest first. Dates are when the build was pushed.
 
 ## Dec 25 2026
 
+- **Receiver 0.46.0: what the car itself says of its faults.** Not released yet. Nothing to set up on the server; the car's half is the Store's app «Ошибки» with Cat Clusters.
+  - **Which faults are there now.** The car reads its fault memory itself and Cat Clusters brings the list: «Состояние» and the phone app tell «есть сейчас» from what a unit only remembers. BMW never said that.
+  - **One list of two.** BMW's and the car's are joined, entry by entry, by which is later. Cleared in the car, an entry is gone here at once, though BMW's list still has it; one of a unit that did not answer stays.
+  - **After a clear**: when it was, how many units, how many entries came back. Only the car can clear, by hand: there is no button, request or answer for it on the server.
+  - **Works without BMW**, and for a second car.
+  - **BMW's own words for the codes**, for an owner who has the files: `data/dtc/in`, found by itself (`server/CARDATA.md` «The owner's own texts»). They are never in this repository, an image or a log.
+  - `POST /api/v1/faults` (`server/API.md`); `/api/app/v1/faults` got new members only, an older app goes on as before. Going back to 0.45.1 loses nothing: it does not open the new files.
+  - Not tried: a real car's list, and what BMW sends after a clear.
 - **Receiver 0.45.1: one line of a work order, several oils.** «Замена масла и фильтра: задний редуктор и муфта» was read as the coupling alone, and «Масло в редукторе» said that there is no record. A list now counts for each place that it names: gearbox, transfer case, axle, coupling, and the engine beside them. Papers that are here already are read anew by themselves; nothing to do.
 - **Receiver 0.45.0: service intervals for your very car.** «Техсостояние» no longer says «обычно» where it can know better: it finds out what car it is and counts for that engine, that gearbox and the way it is driven. Nothing to set up; every car, not only BMW.
   - **The car's card**: make, model, engine, year, fuel, turbo, gearbox, all-wheel drive, power. A connected BMW tells most of it by itself (one request, then twice a year); the rest comes from the papers, from the names, or from you, one question at a time («Какая коробка?»). Your word beats all.
