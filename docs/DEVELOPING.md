@@ -35,7 +35,7 @@ tools/            bake_fonts.py re-bakes each target's fonts from tools/fonts-sr
                   the same lines before and after a change of the engine mean no theme changed; both on
                   dash_engine.js, the real cluster engine on a virtual clock,
                   user_dash_check.js the own dashboards in the car (below; its last step runs user_dash_e2e.js),
-                  faults_clear_check.js, faults_app_check.js and faults_job_check.js the app Faults (below),
+                  faults_clear_check.js, faults_app_check.js, faults_job_check.js and faults_e2e_check.js the app Faults (below),
                   fallback_check.js (a layout that can't be drawn, below) and es2017_check.js (every file the car runs: ES2017, Node 8)
 scripts/          deploy.sh pushes layout files to the car over SSH
 docs/             DEVELOPING.md (this), F_SERIES_HUD.md (the 480x240 HUD), CONTROL.md (how «Карта» talks to Maps on
@@ -340,6 +340,7 @@ An app of its own because it writes to the car: Cat Clusters keeps the kit's rea
 node tools/faults_clear_check.js              # every condition of the gate, the bytes sent, who can reach the clear
 node tools/faults_app_check.js --png DIR      # the app's own main.js on a made-up car (tools/lib/fake_car.js), every page in two languages
 node tools/faults_job_check.js                # the hand-off, both sides, over a real TLS connection
+node tools/faults_e2e_check.js                # the app, the hand-off, the uploader, a real receiver, what the phone gets (Receiver 0.46.0; --receiver TREE for another tree's)
 python3 tools/icons/cat_faults_icon.py        # draws the icon
 ```
 
