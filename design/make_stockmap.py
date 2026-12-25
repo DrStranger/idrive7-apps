@@ -32,8 +32,9 @@ THE WORDS stand where BMW has its own, in their sizes: the digital speed (on the
 their right end at about x 480, "km/h" after them, a thin line under both from x 345 to 640 at y 430), the song at the
 right (its middle at x 1470, the title at y 433, the artist at y 475). The next turn over the speed and a camera's limit
 under it keep the same left edge. The car's arrow of the phone's picture stands at 946,525: nothing is there.
-They are white and a phone's map by day is white too, so each has a soft halo (SHADOW) and the map a thin veil round them (SHADE),
-both of the colour of a map by night and never black, only while the words are there and with no edge to see: 4.5 : 1 at least for the small ones on a white map (stock_map_check).
+By day they are dark on the phone's white map (DAY). By night, and while the time is not known, they are white, each with a soft halo (SHADOW)
+and the map with a thin veil round them (SHADE), both of the colour of a map by night and never black, only while the words are there and with no
+edge to see. Which map the phone shows nobody tells, so both kinds read on a white and on a dark one: 4.5 : 1 at least for the small ones (stock_map_check).
 """
 import json
 import math
@@ -56,8 +57,9 @@ CLEAR = {'outline': [[664, 156], [402, 186], [286, 267], [174, 369], [235, 478],
 SCALE = 1.5625
 PART = [0, 94, 1088, 336]
 MAP = [110, 125, round(PART[2] * SCALE), round(PART[3] * SCALE)]
-# BMW's message plate at the bottom (x 700 to 1220, y 572 to 700, a little wider) and how softly the map ends at it
-PLATE, PLATE_FEATHER = [690, 572, 540, 140], 36
+# BMW's message plate at the bottom (x 705 to 1220, y 604 to 700 on a straightened photo), a little wider and as much higher as a car's picture may sit
+# elsewhere, and how softly the map ends at it: more of either is a black slab over the message
+PLATE, PLATE_FEATHER = [690, 592, 540, 120], 14
 MOVES = {'as': 0, 'near': 8, 'far': -10, 'clear': 0}      # shared/stock_map.js EDGE
 
 # what BMW has inside its line: numbers (x0, y0, x1, y1; every car's of the four), and points of the glow's inner edge (left half)
@@ -79,7 +81,9 @@ DIGIT, WHITE, DARK = 30, 240, (31, 42, 56)      # a digit's width, BMW's white, 
 
 SLATE = [28, 36, 48]                # a phone's map by night, about: what is dark round our words is this, never black (the shader has it too)
 SHADOW = {'r': 10, 'a': 0.54, 'rgb': SLATE}      # under every word: a soft halo, no ground
-SHADE = [0.54, 0.68]                # how much of that veil lies on the map in the middle of the words by day, by night (their white is greyer then)
+SHADE = [0.54, 0.68]                # how much of that veil lies on the map in the middle of the words, white and by night (their white is greyer then)
+# with the sun up a phone's map is white: the words are dark on it, as its own names are, with no veil; their halo is light, seen on a dark map alone
+DAY = {'color': SLATE + [255], 'shadow': {'r': SHADOW['r'], 'a': 0.76, 'rgb': [246, 248, 252]}}
 PAD = 2 * SHADOW['r']
 
 
@@ -203,7 +207,7 @@ def build():
          'hole': MAP, 'holeWhen': 'mapUp', 'holeInset': 0, 'holePart': PART,
          'outline': full(OUTLINE), 'round': ROUND, 'feather': FEATHER, 'under': UNDER, 'cover': COVER, 'light': LIGHT,
          'clear': dict(CLEAR, outline=full(CLEAR['outline'])), 'plate': PLATE, 'holeFeather': PLATE_FEATHER, 'rule': rule,
-         'shade': SHADE, 'shades': [
+         'shade': SHADE, 'day': DAY, 'shades': [
              # the speed, with the turn and the camera; the song
              [{'at': [336, 364, 224, 70]}, {'at': [346, 268, 150, 56], 'showWhen': 'navUp'}, {'at': [350, 462, 156, 42], 'showWhen': 'camSign'}],
              [{'at': [1300, 418, 340, 70], 'hug': ['song', 'artist']}]]},

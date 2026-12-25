@@ -198,7 +198,7 @@ const RULES = { as: { edge: 0.44, tube: 0.05, white: 3, dark: 4.5 }, near: { edg
 const SIGN = [541, 613];            // the first row of the digits in BMW's road sign
 const DAY = [255, 255, 255], DARK = [42, 42, 42], INK = 240;       // a phone's map by day, by night; BMW's white
 const ELSEWHERE = 12;               // px a car's picture of the dials may sit elsewhere
-const PLATE = [[702, 574], [960, 574], [1218, 574], [702, 640], [960, 640], [1218, 640], [960, 698]];
+const PLATE = [[702, 594], [960, 594], [1218, 594], [702, 640], [960, 640], [1218, 640], [960, 698]];
 const MIDDLE = [960, 380];
 
 const mirrored = (pts) => pts.concat(pts.map((p) => [1920 - p[0], p[1]]));
@@ -439,11 +439,12 @@ const why = (D, more) => J([D.g.bad, D.errors().slice(0, 2), thrown.slice(0, 1),
  * Our words as they are now: { on: { id: { white, dark } }, at(x, y) }. at: how much of the map the veil of our own layer takes there (from its
  * uniforms, a second hand of shaders.js CONTOUR), black: the same of the night's black. on: each word's contrast (WCAG) on a map all white and
  * on a dark one: the pixels that were sent over that map with our layer on it, the lower of the two ways the cluster may lay us (lay()); the
- * middle of the ink against the ring 2 to 8 px round it, the brightest (on white) tenth of the ring left out.
+ * middle of the ink against the ring 2 to 8 px round it, the tenth of the ring nearest to the ink's own light left out. By day the ink is dark.
  */
-const VEIL = [28, 36, 48];
+const VEIL = [28, 36, 48], PALE = [246, 248, 252];
 function words(D) {
     const h = D.h, l = D.g.layers((q) => q.fs === shaders.contour)[0], u = l.u, s = u.u_shade || [], ex = (v) => Math.exp(-0.7 * v), m = D.g.map();
+    const day = u.u_day[0] === 1, veil = day ? PALE : VEIL;
     const thin = (x, y) => over(m, x, y).cover;             // ours is as thin at the rim as the map is
     const at = (x, y) => {
         let light = 1;
@@ -457,20 +458,20 @@ function words(D) {
         const w = x.w, px = x.px;
         if (!w.shadow || !px) return;
         const room = 2 * w.shadow.r, W = w.type === 'nav' ? x.cv.w + 2 * room : w.w, H = px.length / 4 / W, ink = new Uint8Array(W * H), ring = [], inks = [];
-        let top = 0, n = 0;
-        for (let i = 0; i < W * H; i++) if (px[i * 4 + 3] > 250) top = Math.max(top, px[i * 4 + 1]);
-        for (let i = 0; i < W * H; i++) if (px[i * 4 + 3] > 250 && px[i * 4 + 1] >= top * 0.97) { ink[i] = 1; n++; }
-        if (top < 100 || n < 20) return;
+        let top = day ? 255 : 0, n = 0;
+        for (let i = 0; i < W * H; i++) if (px[i * 4 + 3] > 250) top = day ? Math.min(top, px[i * 4 + 1]) : Math.max(top, px[i * 4 + 1]);
+        for (let i = 0; i < W * H; i++) if (px[i * 4 + 3] > 250 && (day ? px[i * 4 + 1] <= top + 4 : px[i * 4 + 1] >= top * 0.97)) { ink[i] = 1; n++; }
+        if ((day ? top > 60 : top < 100) || n < 20) return;
         const near = (X, Y, r) => { for (let j = Math.max(0, Y - r); j <= Math.min(H - 1, Y + r); j++) for (let i = Math.max(0, X - r); i <= Math.min(W - 1, X + r); i++) if (ink[j * W + i]) return true; return false; };
         const seen = (i, map, straight) => {
             const X = i % W, Y = (i - X) / W, gx = w.x + (X + 0.5) * w.w / W, gy = w.y + (Y + 0.5) * w.h / H, a = px[i * 4 + 3] / 255, v = at(gx, gy), k = black(gx, gy);
-            const p = put({ rgb: VEIL.map((c) => c * v), a: v }, put({ rgb: [0, 0, 0], a: k }, mapAt(m, gx, gy, map)));
+            const p = put({ rgb: veil.map((c) => c * v), a: v }, put({ rgb: [0, 0, 0], a: k }, mapAt(m, gx, gy, map)));
             return lum(lay(put({ rgb: [0, 1, 2].map((c) => px[i * 4 + c] * a), a }, p), [0, 0, 0], straight));
         };
         for (let i = 0; i < W * H; i++) { const X = i % W, Y = (i - X) / W; if (ink[i]) inks.push(i); else if (near(X, Y, 8) && !near(X, Y, 2)) ring.push(i); }
         const got = (map) => Math.min.apply(null, [false, true].map((straight) => {
             const a = inks.map((i) => seen(i, map, straight)).sort((p, q) => p - q), b = ring.map((i) => seen(i, map, straight)).sort((p, q) => p - q);
-            return (a[a.length >> 1] + 0.05) / (b[Math.floor(b.length * 0.9)] + 0.05);
+            return day ? (b[Math.floor(b.length * 0.1)] + 0.05) / (a[a.length >> 1] + 0.05) : (a[a.length >> 1] + 0.05) / (b[Math.floor(b.length * 0.9)] + 0.05);
         }));
         on[id] = { white: got([255, 255, 255]), dark: got([60, 77, 99]) };
         // the halo ends inside its picture: no straight edge of it
@@ -478,7 +479,7 @@ function words(D) {
         for (let i = 0; i < W * H; i++) { const X = i % W, Y = (i - X) / W; if (X === 0 || Y === 0 || X === W - 1 || Y === H - 1) rim = Math.max(rim, px[i * 4 + 3]); }
         on[id].rim = rim;
     });
-    return { on, at, black };
+    return { on, at, black, day };
 }
 
 async function main() {
@@ -742,8 +743,9 @@ async function main() {
     }
 
     /* ---------------- 11. white words, and a phone's map that is white by day ---------------- */
-    for (const night of [false, true]) {
-        const D = await drive();
+    for (const sky of ['by day', 'by night', 'with the time not known']) {
+        const D = await drive(), night = sky === 'by night', day = sky === 'by day';
+        D.h._sunPlace = () => (day || night ? [44.8, 20.5] : null);
         D.h._sunNight = () => night;
         D.h._limitNow = () => ({ lim: 60, dist: '350 m' });
         D.g.phone = true; D.kmh = 88;
@@ -759,15 +761,23 @@ async function main() {
         const all = [none].concat(Object.keys(seen).map((k) => seen[k])), low = [];
         all.forEach((q) => Object.keys(q.on).forEach((id) => { const need = id === 'speed' ? 3 : 4.5, w = q.on[id]; if (!(w.white >= need && w.dark >= need && w.rim === 0)) low.push([id, w]); }));
         const ids = ['speed', 'speed_unit', 'cam_dist', 'nav'];
-        ok(ids.every((id) => none.on[id]) && !none.on.song && ['song', 'artist'].every((id) => all.slice(1).every((q) => q.on[id])) && !low.length && clean(D),
-            '11 ' + (night ? 'by night' : 'by day') + ': every word at least 4.5 : 1 (the speed 3 : 1) on a white map and on a dark one, a tenth of what is round it left out, its halo whole: least '
-            + Math.min.apply(null, [].concat.apply([], all.map((q) => Object.keys(q.on).filter((id) => id !== 'speed').map((id) => q.on[id].white)))).toFixed(1), why(D, [low, none]));
+        ok(none.day === day && ids.every((id) => none.on[id]) && !none.on.song && ['song', 'artist'].every((id) => all.slice(1).every((q) => q.on[id])) && !low.length && clean(D),
+            '11 ' + sky + ': ' + (day ? 'dark words, ' : 'white words, ') + 'every one at least 4.5 : 1 (the speed 3 : 1) on a white map and on a dark one, a tenth of what is round it left out, its halo whole: least '
+            + Math.min.apply(null, [].concat.apply([], all.map((q) => Object.keys(q.on).filter((id) => id !== 'speed').map((id) => Math.min(q.on[id].white, q.on[id].dark))))).toFixed(1), why(D, [low, none]));
         // ... with nothing to see where there is no word: no shade on the right without a song, nowhere a step
         const left = none.at(456, 400), right = none.at(1470, 450), sung = seen['Дорог'].at(1470, 450);
         let step = 0; for (let x = 160; x < 1760; x += 4) for (let y = 150; y < 640; y += 4) step = Math.max(step, Math.abs(seen['Дорог'].at(x + 4, y) - seen['Дорог'].at(x, y)), Math.abs(seen['Дорог'].at(x, y + 4) - seen['Дорог'].at(x, y)));
         const rims = Math.max.apply(null, beside(-8).map((p) => seen['Дорог'].at(p[0], p[1])));
-        ok(left > 0.4 && right < 0.02 && sung > 0.4 && step < 0.07 && none.at(960, 380) < 0.02 && none.at(960, 520) < 0.02 && rims < 0.2 && none.black(960, 380) === 0,
-            '11 ... the veil is there with its words alone, has no edge (4 px on: at most ' + (step * 100).toFixed(1) + ' % more of it), none in the middle and at the phone\'s arrow, little at the rim (' + rims.toFixed(2) + ')', J([left, right, sung, step, none.at(960, 380), rims]));
+        ok((day ? left === 0 && sung === 0 : left > 0.4 && sung > 0.4) && right < 0.02 && step < 0.07 && none.at(960, 380) < 0.02 && none.at(960, 520) < 0.02 && rims < 0.2 && none.black(960, 380) === 0,
+            '11 ... ' + (day ? 'no veil at all' : 'the veil is there with its words alone') + ', has no edge (4 px on: at most ' + (step * 100).toFixed(1) + ' % more of it), none in the middle and at the phone\'s arrow, little at the rim (' + rims.toFixed(2) + ')', J([left, right, sung, step, none.at(960, 380), rims]));
+        if (day) {
+            // the sun goes down on the move: the words turn white where they are, no layer is made anew, the map stays
+            D.g.log.length = 0; D.h._sunNight = () => true;
+            await D.on(62000);
+            const then = words(D);
+            ok(then.day === false && Object.keys(then.on).length >= 6 && Object.keys(then.on).every((id) => then.on[id].white >= (id === 'speed' ? 3 : 4.5)) && !D.g.log.some((l) => /^(layer|drop|host|unhost)/.test(l)) && clean(D),
+                '11 ... sunset on the move: within a minute the words are white and the veil is there, with no layer made anew and no gap in the map', why(D, [then, D.g.log]));
+        }
         D.stop();
     }
 
@@ -794,6 +804,10 @@ function mutants() {
         ['a map darker at the rim than on the photos', L, '"light": 0.46', '"light": 0.2'],
         ['the map on the digits of the road sign', L, '628,\n          620\n        ],\n        [\n          1292,\n          620', '628,\n          640\n        ],\n        [\n          1292,\n          640'],
         ['"up to the numbers" is the shape that lies under them', S, "return this._edge() === 'clear' ? this.w.clear : this.w;", 'return this.w;'],
+        ['dark words by night too', S, '!h._sunNight() && this.w.day', 'this.w.day'],
+        ['dark words while the time is not known', S, 'h._sunPlace() && !h._sunNight()', '!h._sunNight()'],
+        ['dark words with their dark halo', H, 'day ? day.shadow : w.shadow) : buf', 'w.shadow) : buf'],
+        ['the words are not painted anew at sunset', H, "(day ? '|day' : '')", "''"],
         ['the halo of our words cut off', H, 'const haloRoom = (w) => (w.shadow ? 2 * w.shadow.r : 0);', 'const haloRoom = (w) => (w.shadow ? w.shadow.r : 0);'],
         ['our words without their halo', 'shared/hud_text.js', '(1 - Math.exp(-halo[i] / 12)) * o.a', '0'],
         ['the host goes without its outline', S, "contour: this._points().map((p) => p.join(',')).join(' '), ", ''],

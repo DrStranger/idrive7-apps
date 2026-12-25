@@ -267,8 +267,9 @@
  *             numbers (cluster-render's contour_under), "clear" { outline, round, feather } the shape that ends in front of
  *             them ("stockEdge" clear), "plate" [x, y, w, h] BMW's message place, "holeFeather" its soft edge, "rule" [x0, x1, y,
  *             px] the line under the speed; with "hole", "holeWhen" "mapUp" and "holePart" as every map window. "shades": for
- *             our words left and right [{ at: [x, y, w, h], showWhen, hug: [ids of "hugged" texts] }], "shade" [by day, by
- *             night] how much of the map a slate veil round the ones shown now takes at most: no edge, never black.
+ *             our words left and right [{ at: [x, y, w, h], showWhen, hug: [ids of "hugged" texts] }], "shade" [white, at
+ *             night] how much of the map a slate veil round the ones shown now takes at most: no edge, never black; "day"
+ *             { color, shadow } those words with the sun up: dark on a white map, no veil.
  * "shadow" { r, a, rgb } on a text or a nav (0.41.0): a soft dark halo r px wide, for words on a map with no ground of theirs;
  * the widget is 2 r larger on every side than what it says.
  * Any widget: "toggle": "<bool setting>" hides it when that setting is off, "!<setting>" when it is on,
@@ -4924,7 +4925,8 @@ class HudApp {
             if (w.warnFlash !== false && this._warning(w) && Math.floor(now / WARN_FLASH_MS) % 2 === 0) role = 'hot';
             // 0.33.0: the speed camera's limit sign inside the title's own picture (cam_draw.js signInto: no widget more)
             const sign = s && this.alerts && /\{\{alertTitle\}\}/.test(String(w.text || '')) ? this._camSign() : 0;
-            const key = s + '|' + role + (sign ? '|' + sign + '|' + (this.nightOn ? 1 : 0) : '');
+            const day = w.shadow && this.stock ? this.stock.day : null;      // 0.41.0: dark words on a light halo, on a map by day
+            const key = s + '|' + role + (sign ? '|' + sign + '|' + (this.nightOn ? 1 : 0) : '') + (day ? '|day' : '');
             if (!force && key === x.last) return;
             x.last = key; x.lastPaint = now;
             if (sign) { this._blitDiff(x, this._camTitle(w, s, role, sign)); return; }
@@ -4949,11 +4951,11 @@ class HudApp {
             }
             if (w.hugged) x.inkW = Math.ceil(Math.min(w.w, this.text.measure(s, font, w.spacing)));      // a ground follows it (_groundOf)
             const buf = this.text.drawText(w.w, w.h, s, {
-                font, offsetY: offsetY + pad, x: w.align === 'right' ? -pad : w.align === 'center' ? 0 : pad, color: color(this.theme, role), align: w.align, spacing: w.spacing,
+                font, offsetY: offsetY + pad, x: w.align === 'right' ? -pad : w.align === 'center' ? 0 : pad, color: day && role === (w.color || 'fg') ? day.color : color(this.theme, role), align: w.align, spacing: w.spacing,
                 color2: w.color2 && role !== 'hot' ? color(this.theme, w.color2) : null,
                 glow: w.glow ? this.theme.glow : 0,
             });
-            this._blitDiff(x, pad ? hudText.shade(buf, w.w, w.h, w.shadow) : buf);
+            this._blitDiff(x, pad ? hudText.shade(buf, w.w, w.h, day ? day.shadow : w.shadow) : buf);
         } else if (w.type === 'icon') {
             const gone = this._iconGone(x);
             if (gone !== (x.gone || false)) {
@@ -5275,7 +5277,8 @@ class HudApp {
             if (p.from === 'woc' || this.navFrom === 'woc') this.log.info('directions: ' + (p.from === 'woc' ? 'BMW\'s guidance lists no turn, Maps on cluster\'s own (' + (m.via || '?') + '): ' + M.Nav.describe(m).replace(/ [\d.,]+ (km|m|mi|yd|ft)\b/, '') : p.from === 'bmw' ? 'from BMW\'s guidance again' : 'none'));
             this.navFrom = p.from;
         }
-        const opts = { color: color(this.theme, x.w.color || 'fg'), align: x.w.align === 'left' ? 'left' : 'right',
+        const day = x.w.shadow && this.stock ? this.stock.day : null;
+        const opts = { color: day ? day.color : color(this.theme, x.w.color || 'fg'), align: x.w.align === 'left' ? 'left' : 'right',
             plate: x.w.plate === true ? color(this.theme, 'bg').slice(0, 3).concat([217]) : null, unitPx: x.w.unitPx };
         // 0.33.0: the speed camera in our own HUD's window (cams_show.js pill: only while its route is 'own'): a turn closer
         // than 300 m first, then a camera ahead within 300 m, then a turn, then the camera
@@ -5303,7 +5306,7 @@ class HudApp {
             const px = buf;
             buf = Buffer.alloc(W * H * 4);
             for (let y = 0; y < M.Pic.NH; y++) px.copy(buf, ((y + pad) * W + pad) * 4, y * M.Pic.NW * 4, (y + 1) * M.Pic.NW * 4);
-            buf = hudText.shade(buf, W, H, x.w.shadow);
+            buf = hudText.shade(buf, W, H, day ? day.shadow : x.w.shadow);
         }
         x.px = buf;
         if (!was) { x.c.pixels(x.ref, null, buf); return; }

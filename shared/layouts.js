@@ -244,6 +244,8 @@ class Layouts {
                 if (!(Array.isArray(w.plate) && w.plate.length === 4 && w.plate.every((v) => px(v, 1920)))) bad(at + ' "plate" must be [x, y, w, h]');
                 if (w.shades !== undefined && !(Array.isArray(w.shades) && w.shades.length <= SHADES && w.shades.every((l) => Array.isArray(l) && l.every((g) => g && Array.isArray(g.at) && g.at.length === 4 && g.at.every((v) => px(v, 1920)))))) bad(at + ' "shades" must be up to ' + SHADES + ' lists of { at: [x, y, w, h] }');
                 if (w.shades !== undefined && !(Array.isArray(w.shade) && w.shade.length === 2 && w.shade.every(part))) bad(at + ' "shades" need "shade": [by day, by night], 0 to 1');
+                const d = w.day, col = (c, n) => Array.isArray(c) && c.length === n && c.every((v) => px(v, 255));
+                if (d !== undefined && !(d && col(d.color, 4) && d.shadow && px(d.shadow.r, 40) && part(d.shadow.a) && col(d.shadow.rgb, 3))) bad(at + ' "day" must be { color, shadow: { r, a, rgb } }');
             }
             TYPES[w.type].forEach((k) => { if (w[k] === undefined) bad(at + ' (' + w.type + ') needs "' + k + '"'); });
         });

@@ -129,6 +129,7 @@ class StockMap {
     }
     _forget() {
         this.w = null; this.x = null;   // the widget "contour" of the layout up, and as hud.js made it
+        this.day = null;                // our words by day (_byDay)
         this.wanted = false;            // the map is wanted in the theme (the setting)
         this.up = false;                // our layer was drawn: the host may go
         this.drawn = false;             // ... is drawn now
@@ -196,6 +197,7 @@ class StockMap {
         if (!w) return;
         if (!this.able) throw new Error('this cluster-render can\'t lay the map under BMW\'s numbers');
         this.w = w;
+        this.day = this._byDay();
         this.aliveAt = mono();
     }
 
@@ -257,12 +259,20 @@ class StockMap {
     /** "stockEdge" changed: the outline moves where it is, nothing is made anew. */
     moved() { this.no = null; this.sync(); }
 
-    /** The night's share of black over the map ("mapNight"), inside the outline alone, and how dark it is under our words: their white is
-     *  a little grey at night. */
+    /**
+     * With the sun up a phone's map is white, and our words are dark on it, as its own names are, with a light halo that is seen on a dark
+     * map alone: the layout's "day" { color, shadow }. By night, and while the time is not known: null, white words as BMW's, their
+     * halo dark. Nobody tells us what map the phone shows: either kind of words can be read on either.
+     */
+    _byDay() { const h = this.h; return (h._sunPlace() && !h._sunNight() && this.w.day) || null; }
+
+    /** The night's share of black over the map ("mapNight"), inside the outline alone, the words by day or by night (hud.js paints them anew
+     *  by itself), and how much of the map goes under them: their white is a little grey at night. */
     look() {
         const x = this.x;
         if (!x) return;
-        const a = this.h._mapNight(), dark = (x.w.shade || [0, 0])[this.h.nightOn ? 1 : 0];
+        const day = this.day = this._byDay(), a = this.h._mapNight(), dark = day ? 0 : (x.w.shade || [0, 0])[this.h.nightOn ? 1 : 0];
+        if (!!day !== x.day) { x.day = !!day; x.c.uniform(x.ref, 'u_day', [day ? 1 : 0]); }
         if (dark !== x.dark) { x.dark = dark; x.c.uniform(x.ref, 'u_dark', [dark]); }
         if (a === x.dimA) return;
         x.dimA = a;

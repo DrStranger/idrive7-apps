@@ -1971,7 +1971,8 @@ const CONTOUR = `// Our own layer under the map of "BMW + map" (GLSL ES 1.00; sh
 // the map itself (the same outline with its corners rounded by arcs; the hole u_cut); while the map shows (u_on) a thin
 // slate veil round our words, left and right, going out with no edge to see (u_shade, u_dark): the colour of a phone's map by
 // night, so a dark map stays as it is and a white one gets a calm grey, never black (the words' own halo does the rest:
-// hud_text.js shade()); and the thin line under the speed. Nothing outside the outline, ever.
+// hud_text.js shade()); and the thin line under the speed. By day (u_day 1) the words and the line are dark on a white
+// map, with no veil. Nothing outside the outline, ever.
 //   u_size px, u_side[i] a side of the outline moved in by the corners' radius: where it begins and which way it goes
 //   (clockwise on the screen), u_n how many, u_soft (the corners' radius, the feather, the hole's feather, px), u_cut
 //   x, y, w, h (w 0: none), u_rule x from, x to, y, half its thickness (0: none), u_shade[i] the words of one side: their
@@ -1991,6 +1992,7 @@ uniform vec4 u_cut;
 uniform vec4 u_rule;
 uniform float u_dim;
 uniform float u_on;
+uniform float u_day;
 
 void main() {
     vec2 p = v_uv * u_size;
@@ -2024,7 +2026,8 @@ void main() {
         veil = 1.0 - (1.0 - veil) * (1.0 - 0.42 * exp(-y * y / 60.0) * along * u_on);
     }
     float o = 1.0 - (1.0 - u_dim * map) * (1.0 - veil) * (1.0 - l);
-    gl_FragColor = vec4((vec3(0.110, 0.141, 0.188) * veil * (1.0 - l) + vec3(0.965, 0.973, 0.988) * l) / max(o, 0.004), o);
+    vec3 dark = vec3(0.110, 0.141, 0.188), pale = vec3(0.965, 0.973, 0.988);
+    gl_FragColor = vec4((mix(dark, pale, u_day) * veil * (1.0 - l) + mix(pale, dark, u_day) * l) / max(o, 0.004), o);
 }
 `;
 

@@ -102,7 +102,7 @@ Every theme fills the cluster and shows its own clock, range and outside tempera
 - the next turn and the metres to it, over the speed, while there is a route;
 - the song and the artist on the right («Музыка на карте» in More › «Вид приборов» turns them off; BMW's own media block does not show while the map is there).
 
-The words are white with a soft halo, and a thin veil lies on the map round them, with no edge: both of the slate colour of a map by night, not black. They read on a white map, and on a dark one nothing of it is seen.
+With the sun up the words are dark, as the street names of a phone's white map are; a light halo is seen only when the phone shows a dark map by day. After sunset, and until the car has told the time, they are white with a soft halo and a thin veil on the map round them, with no edge: both of the slate colour of a map by night, not black, so nothing of it is seen on one.
 
 **When anything is missing, BMW's cluster is simply there, whole:** no phone, no map, the map lost, no speed from the car, an older cluster-render, one that refuses the outline, the app gone. The map shows only while the car's speed is known, and goes when a moving car's speed has not come for 1.5 seconds.
 
