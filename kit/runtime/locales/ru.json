@@ -1842,8 +1842,8 @@
   "BMW + map": "BMW + карта",
   "Cluster: BMW + map: the map's edge": "Приборы: BMW + карта: край карты",
   "under BMW's numbers": "под цифрами BMW",
-  "under them, a little wider": "под цифрами, чуть шире",
-  "under them, a little narrower": "под цифрами, чуть уже",
+  "under them, a little wider": "край чуть больше",
+  "under them, a little narrower": "край чуть меньше",
   "up to the numbers": "до цифр",
   "Cluster: BMW + map: the song": "Приборы: BMW + карта: музыка"
 }

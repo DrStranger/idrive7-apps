@@ -1280,7 +1280,7 @@ function mainChecks(w, s, state) {
 const EXPECT = {
     // 0.41: the newest notes: the theme between BMW's dials, what stands on the map, what a warning does, what comes when a part is missing; what to do
     news: [/^ЧТО ДЕЛАТЬ$/, /^Тема «BMW \+ карта»: приборы BMW остаются как есть, карта телефона лежит под их цифрами$/, /^На карточке приборов: стрелки или картинка\. Для режима езды: «Ещё» › «Темы по режимам»$/,
-        /^На карте: скорость, поворот, ограничение перед камерой и песня$/, /^Песню можно убрать: «Ещё» › «Вид приборов»$/, /^Появилось сообщение BMW — карта сама освобождает место$/,
+        /^На карте: скорость, поворот, ограничение перед камерой и песня$/, /^Музыку можно убрать: «Ещё» › «Вид приборов»$/, /^Появилось сообщение BMW — карта сама освобождает место$/,
         /остаётся приборка BMW$/, /^Сначала обновите в Store Cluster renderer/, /^На стоянке: цифры BMW на карте видно хорошо\? Если нет, смените край: «Ещё» › «Вид приборов»$/, /Эта страница всегда в «Ещё»/],
     more: [/^Что нового$/, /Темы по режимам/, /Датчики в темах/, /Вид приборов/, /Вид HUD/, /HUD: положение/, /Предупреждения и лампы/, /G-метр/, /Машина и единицы/, /(^| )Демо( |$)/, /Самописец/, /^Сервер$/, /^О приложении$/],
     p1: [/Менять тему с режимом езды/, /COMFORT/, /SPORT/, /ECO PRO/],
@@ -5598,7 +5598,7 @@ async function stockLook(lang) {
     s = await pressKey(w, s, 'pick:near');
     const near = w.store.get('c_stockEdge');
     s = await pressKey(w, s, 'set:stockMusic');
-    ok(was && picks === 'pick:as pick:near pick:far pick:clear pick:close' && near === 'near' && w.store.get('c_stockMusic') === false && s.label(s.keys.indexOf('set:stockEdge')).indexOf(R ? 'под цифрами, чуть шире' : 'under them, a little wider') >= 0,
+    ok(was && picks === 'pick:as pick:near pick:far pick:clear pick:close' && near === 'near' && w.store.get('c_stockMusic') === false && s.label(s.keys.indexOf('set:stockEdge')).indexOf(R ? 'край чуть больше' : 'under them, a little wider') >= 0,
         T + ': Cluster look: «' + EDGE + '» (under the numbers, a little wider, a little narrower, up to them) and «' + SONG + '», written as c_stockEdge and c_stockMusic', J([was, picks, near, w.store.get('c_stockMusic')]));
     // 4. the map comes: the theme is up and the card says its own line; the mask refused, the map off in the themes: the main line says why
     const h = eng(w, 'cluster'), feed = (j) => { h.waze._poll = () => {}; h.waze._update(h.waze.constructor._statusOf(j)); };

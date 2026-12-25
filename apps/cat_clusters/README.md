@@ -95,7 +95,7 @@ Every theme fills the cluster and shows its own clock, range and outside tempera
 
 ### BMW + map
 
-«BMW + карта», since 0.41.0: BMW's own cluster stays as it is, its scales, pointers, glow, fuel and temperature, bottom row and lamps, and the phone's map fills all of the space between the dials, up to their glow: BMW's numbers stand on the map and nothing round it is black. There is no frame and no plate. cluster-render cuts the map out along a soft outline, and in a band along it the map is a little dimmer and lets BMW's own picture through, so its numbers and pointers read on a map that is white by day too. On the map stand only:
+«BMW + карта», since 0.41.0: BMW's own cluster stays as it is, its scales, pointers, glow, fuel and temperature, bottom row and lamps, and the phone's map fills all of the space between the dials, up to their glow: BMW's numbers stand on the map and nothing round it is black. There is no frame and no plate. cluster-render cuts the map out along a soft outline, and in a band along it the map is a little dimmer and lets BMW's own picture through (at night a little more of it), so its numbers and pointers read on a map that is white by day too. On the map stand only:
 
 - the speed in figures on the left with a thin line under it, where BMW has its own (that one lies under the map);
 - before a speed camera its limit and how far it is, under the speed;
@@ -108,7 +108,7 @@ With the sun up the words are dark, as the street names of a phone's white map a
 
 **BMW's warnings come first.** At a Check Control message (a door, a lamp...) the map leaves its place at the bottom at once, at a collision or assistant warning it goes altogether; both come back 1.5 seconds after. A pop-up of BMW's that does not reach apps (a phone call, for one) can't be seen by us.
 
-**«Край карты»** (Edge of the map) in More › «Вид приборов»: under BMW's numbers (the default), under them a little wider or a little narrower, or up to the numbers. The outline was measured on photos of four cars; on another the dials may sit some pixels elsewhere. Look at it parked: a black gap between the map and the glow asks for «чуть шире», a map that lies on the glow for «чуть уже». «До цифр» ends the map in front of the numbers and leaves BMW's own quite alone, with black between them: for a car on which the numbers read badly on the map.
+**«Край карты»** (Edge of the map) in More › «Вид приборов»: under BMW's numbers (the default), under them a little wider or a little narrower, or up to the numbers. The outline was measured on photos of four cars; on another the dials may sit some pixels elsewhere. Look at it parked: a black gap between the map and the glow asks for «край чуть больше», a map that lies on the glow for «край чуть меньше». «До цифр» ends the map in front of the numbers and leaves BMW's own quite alone, with black between them: for a car on which the numbers read badly on the map.
 
 It needs a cluster-render whose hello says `host_contour` 2 (0.9.9; see [Requirements](#requirements)), the map engine, and the map on for the themes. When day turns to night the theme is made anew and BMW's own cluster shows for a second or two.
 
