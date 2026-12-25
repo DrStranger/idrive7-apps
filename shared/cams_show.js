@@ -14,7 +14,12 @@
  *                                      drive's line, the file gone (the app's exit)
  *   show.note(t, peek)                 the cluster's box: the camera's notification, the «КАМЕРЫ НЕ РАБОТАЮТ» card, or
  *                                      null; { kind: 'cam', red, tone, head, title, sub, sign, bar, code, ahead,
- *                                      dist (Latin: «350 m», the theme's sign), id (one target) }.
+ *                                      dist (Latin: «350 m», the theme's sign), id (one target), block (0.41.0) }.
+ *                                      block: the same in few words, for a theme that draws the camera large (cam_block.js):
+ *                                      { icon: 'camera' | 'light' | 'section' (the sign without a limit), form: 'dist' (how far,
+ *                                      what it is) | 'avg' (inside a section: our average, what is left) | 'words' (inside a zone:
+ *                                      what it is, what is left) | 'fault', big, unit, line, sub, byAvg (the tone is the average's,
+ *                                      not the speed's) }
  *                                      peek: asked only (bmw_alerts.js camAhead), the card is not started by it
  *   show.mapHead()                     Track's map head while a camera is up (Latin, capitals), or null
  *   show.pill()                        our own HUD's picture (route 'own'): cam_draw.js pill()'s p plus urgent, or null
@@ -123,6 +128,7 @@ const W = {
         noLimit: (v) => 'Лимит неизвестен · скорость ' + v, noSpeed: 'Скорость неизвестна', speed: (v) => 'Скорость ' + v + ' км/ч',
         unofficial: ' · неофициально', estimate: ' · оценка',
         fault: 'КАМЕРЫ НЕ РАБОТАЮТ', noPos: 'нет позиции', noBase: 'нет базы', faultSub: 'Подробно: «Камеры» в Cat Clusters',
+        short: { fixed: 'Камера', red_light: 'Светофор', avg: 'Средняя скорость', mobile: 'Мобильная', zone: 'Зона контроля' },
     },
     en: {
         fixed: 'SPEED CAMERA', red_light: 'RED LIGHT CAMERA', avg: 'AVERAGE SPEED', mobile: 'MOBILE CAMERAS', zone: 'ENFORCEMENT ZONE',
@@ -131,14 +137,28 @@ const W = {
         noLimit: (v) => 'Limit unknown · speed ' + v, noSpeed: 'Speed unknown', speed: (v) => 'Speed ' + v + ' km/h',
         unofficial: ' · unofficial', estimate: ' · estimate',
         fault: 'CAMERAS NOT WORKING', noPos: 'no position', noBase: 'no base', faultSub: 'Details: Cameras in Cat Clusters',
+        short: { fixed: 'Speed camera', red_light: 'Red light', avg: 'Average speed', mobile: 'Mobile camera', zone: 'Enforcement zone' },
     },
 };
 
-/** The box's head for target g. */
+/** The box's head for target g (w: the words, or their short ones). */
 function headOf(g, w) {
     if (g.kind === 'point') return g.type === 'red_light' ? w.red_light : w.fixed;
     if (g.kind === 'avg') return w.avg;
     return g.type === 'mobile_zone' ? w.mobile : w.zone;
+}
+/** The sign of what it is, without a limit: never a camera in a zone (France, Monaco). */
+const iconOf = (g) => (g.type === 'red_light' ? 'light' : g.type === 'zone' ? 'section' : 'camera');
+/** «350 м» in two: the number, its unit. */
+function parts(s) { const i = s.lastIndexOf(' '); return [s.slice(0, i), s.slice(i + 1)]; }
+/** What a note says large (the top: block); tail: «· оценка», «· неофициально» or ''. */
+function blockOf(g, w, lang, tail) {
+    const b = { icon: iconOf(g), form: 'dist', big: '', unit: '', line: '', sub: '', byAvg: g.kind === 'avg' && g.phase === 'inside' };
+    const what = headOf(g, w.short), left = isNum(g.shown) ? w.left(dist(g.shown, lang)) : '';
+    if (g.phase === 'ahead' && isNum(g.shown)) { const p = parts(dist(g.shown, lang)); b.big = p[0]; b.unit = p[1]; b.line = what + tail; } else if (b.byAvg) {
+        b.form = 'avg'; b.big = isNum(g.avg) ? String(Math.round(g.avg)) : '--'; b.line = g.ticket ? w.ticket : (left || what) + tail;
+    } else { b.form = 'words'; b.big = what; b.line = g.type === 'mobile_zone' ? w.mobileIn + tail : left ? left + tail : tail.replace(/^ · /, ''); }
+    return b;
 }
 /** The box's notification for target g (shown distance, tone, speed) in lang. */
 function noteOf(g, lang) {
@@ -156,12 +176,13 @@ function noteOf(g, lang) {
     else if (v === null) sub = w.noSpeed;
     else if (g.code !== 'n') sub = w.speed(v) + ' · +' + Math.max(0, v - g.lim);
     else sub = w.speed(v);
-    if (tail) sub += g.unofficial ? w.unofficial : g.dr >= 3 ? w.estimate : '';
+    const more = tail ? g.unofficial ? w.unofficial : g.dr >= 3 ? w.estimate : '' : '';
+    sub += more;
     let bar = 0;
     if (g.phase === 'ahead' && g.warn > 0 && isNum(g.m)) bar = clamp01(g.m / g.warn);
     else if (g.phase === 'inside' && g.len > 0 && isNum(g.m)) bar = clamp01(g.m / g.len);
     return { kind: 'cam', red: g.code === 'r', tone: g.code === 'n' ? 'cam' : '', head: headOf(g, w), title, sub, sign: g.lim > 0 ? g.lim : 0,
-        bar: Math.round(bar * 50) / 50, code: g.code, ahead: g.phase === 'ahead', dist: isNum(g.shown) ? dist(g.shown, 'en') : '', id: g.id || 0 };
+        bar: Math.round(bar * 50) / 50, code: g.code, ahead: g.phase === 'ahead', dist: isNum(g.shown) ? dist(g.shown, 'en') : '', id: g.id || 0, block: blockOf(g, w, lang, more) };
 }
 /** The map head (Track): Latin capitals, the head font's characters only. */
 function headLine(g) {
@@ -178,10 +199,9 @@ function headLine(g) {
 }
 /** Our own HUD's picture (cam_draw.js pill()). */
 function pillOf(g) {
-    const sp = (v) => { const s = dist(v, 'en'); const i = s.lastIndexOf(' '); return [s.slice(0, i), s.slice(i + 1)]; };
+    const sp = (v) => parts(dist(v, 'en'));
     const over = g.code !== 'n' && g.lim > 0 && isNum(g.v) ? '+' + Math.max(0, Math.round(g.v) - g.lim) : '';
-    const icon = g.type === 'red_light' ? 'light' : g.type === 'zone' ? 'section' : 'camera';
-    const p = { lim: g.lim > 0 ? g.lim : 0, icon, l1: '', u1: '', l2: '', over: '', code: g.code, urgent: g.phase === 'ahead' && isNum(g.shown) && g.shown <= URGENT_M };
+    const p = { lim: g.lim > 0 ? g.lim : 0, icon: iconOf(g), l1: '', u1: '', l2: '', over: '', code: g.code, urgent: g.phase === 'ahead' && isNum(g.shown) && g.shown <= URGENT_M };
     if (g.kind === 'avg' && g.phase === 'inside') {
         p.l1 = isNum(g.avg) ? String(Math.round(g.avg)) : '--'; p.u1 = 'km/h';
         p.l2 = g.ticket || !isNum(g.shown) ? 'AVG' : 'AVG ' + dist(g.shown, 'en');
@@ -523,7 +543,9 @@ class CamsShow {
     }
     _faultNote(what) {
         const w = W[this.lang()] || W.en;
-        return { kind: 'cam', red: false, tone: '', head: w.fault, title: what === 'base' ? w.noBase : w.noPos, sub: w.faultSub, sign: 0, bar: 0, code: 'a', ahead: false, fault: true };
+        const title = what === 'base' ? w.noBase : w.noPos;
+        return { kind: 'cam', red: false, tone: '', head: w.fault, title, sub: w.faultSub, sign: 0, bar: 0, code: 'a', ahead: false, fault: true,
+            block: { icon: 'camera', form: 'fault', big: w.fault, unit: '', line: title, sub: w.faultSub, byAvg: false } };
     }
 
     /* ---------------- the drive's line ---------------- */
