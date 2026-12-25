@@ -1,0 +1,27 @@
+{
+  "format": "catdash",
+  "v": 1,
+  "need": [],
+  "id": "b_minimal",
+  "rev": 1,
+  "name": "Минимум",
+  "from": "minimal",
+  "for": "panel",
+  "size": [1920,720],
+  "strip": "own",
+  "palette": {"fg":"#F0F3F8","dim":"#808692","accent":"#F0F3F8","track":"#2C3038","line":"#464A52"},
+  "alert": {"x":610,"y":496,"w":700,"h":160},
+  "groups": [],
+  "elements": [
+    {"id":"badge","type":"text","x":810,"y":118,"w":300,"h":36,"text":"{badge}","font":{"face":"label","px":30},"color":"@dim","align":"center"},
+    {"id":"revs","type":"bar","src":"rpm","x":660,"y":196,"w":600,"h":4,"min":0,"max":7000,"segments":70,"gap":0,"zones":[{"from":6000,"color":"@hot"}]},
+    {"id":"speed","type":"text","x":610,"y":228,"w":700,"h":200,"text":"{speed}","font":{"face":"calm","px":260},"align":"center"},
+    {"id":"speed_u","type":"text","x":860,"y":446,"w":200,"h":40,"text":"{speed.unit}","font":{"face":"label","px":34},"color":"@dim","align":"center"},
+    {"id":"gear","type":"text","x":1200,"y":336,"w":180,"h":90,"text":"{gear}","font":{"face":"calmgear","px":110},"shift":"red"},
+    {"id":"mode","type":"text","x":1204,"y":431,"w":190,"h":30,"text":"{mode}","font":{"face":"label","px":24},"color":"@dim","spacing":2},
+    {"id":"oil","type":"text","x":540,"y":545,"w":200,"h":30,"text":"OIL {oil}{oil.unit}","font":{"face":"label","px":24},"color":"@dim","align":"right"},
+    {"id":"fuel_i","type":"icon","x":768,"y":547,"w":22,"h":26,"icon":"fuel","color":"@dim"},
+    {"id":"fuel","type":"bar","src":"fuel","x":810,"y":558,"w":300,"h":4,"min":0,"max":100,"segments":60,"gap":0,"color":"@hot","zones":[{"from":15,"color":"@fg"}]},
+    {"id":"coolant","type":"text","x":1180,"y":545,"w":220,"h":30,"text":"WATER {coolant}{coolant.unit}","font":{"face":"label","px":24},"color":"@dim"}
+  ]
+}

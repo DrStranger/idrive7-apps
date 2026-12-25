@@ -51,6 +51,8 @@
  *            no answer, 5xx, 429: the backoff); a 404, 422, 400 or any other 'later' or 'never' is the job's alone (a
  *            'later' block would stop the segments). A run that asks nothing is not run again for 5 s at least.
  *            With no job added none of this runs: the loop is 0.32.0's.
+ *            low: true (0.40.0, the own dashboards' small questions): every other job due goes first, whoever was added first, and
+ *            while segments wait it takes a turn after LOW_AFTER of them, not after each: the trips and the packs lose nothing to it.
  *
  * Node 8 rules kept here: our own timers abort a request (the 'timeout' option does not), every answer is read to its
  * end (else the one kept-alive socket never comes back), an 'error' listener on every emitter, try/catch in every
@@ -103,6 +105,7 @@ const JOB_WAIT_MAX_MS = 3600000;    // the loop wakes for a job's time at most t
 const JOB_RUN_MS = 600000;          // a job's run that has not settled by then no longer holds the loop
 const JOB_DEADLINE_MAX_MS = 300000; // a job's own deadline for its request, at most (under JOB_RUN_MS)
 const JOB_MAX_BYTES = 16777216;     // a job's raw answer, at most
+const LOW_AFTER = 4;                // segments (or steps of the budget) before a low job's turn
 const JOB_NAME_RE = /^[a-z]{2,12}$/;
 const JOB_PATH_RE = /^\/[\x21-\x7e]{0,199}$/;
 const ETAG_RE = /^[\x21-\x7e]{1,100}$/;
@@ -423,6 +426,7 @@ class Uploader {
         this._unsubQ = null;
         this._jobs = [];            // addJob (0.33.0): none, the loop is 0.32.0's
         this._jobTurn = false;      // segments wait and a job is due: it goes next, then a segment
+        this._lowSteps = 0;         // the segments' steps since a low job is due and waits (LOW_AFTER)
     }
 
     /* ---------------- public ---------------- */
@@ -721,9 +725,10 @@ class Uploader {
         if (!ip) return LEASE_MS;
         if (!this._cfg.paired) return this._pairStep(gen, ip);
         // a job due: now when no segment waits, else every other step (segment, job, segment...)
-        const j = this._dueJob();
-        if (j && (this._jobTurn || !this._list().length)) { this._jobTurn = false; return this._jobStep(j, gen, ip); }
-        this._jobTurn = !!j;
+        const j = this._dueJob(), low = !!j && j.low === true;
+        if (j && ((low ? this._lowSteps >= LOW_AFTER : this._jobTurn) || !this._list().length)) { this._jobTurn = false; if (low) this._lowSteps = 0; return this._jobStep(j, gen, ip); }
+        this._jobTurn = !!j && !low;
+        if (low) this._lowSteps++;
         return this._sendStep(gen, ip);
     }
 
@@ -745,13 +750,16 @@ class Uploader {
         } catch (e) { this._oops('job ' + j.name, e); return null; }
     }
 
-    /** The first job due now (dueIn <= 0), or null. */
+    /** The first job due now (dueIn <= 0), the low ones after the others; or null. */
     _dueJob() {
+        let low = null;
         for (let i = 0; i < this._jobs.length; i++) {
             const d = this._dueOf(this._jobs[i]);
-            if (d !== null && d <= 0) return this._jobs[i];
+            if (d === null || d > 0) continue;
+            if (this._jobs[i].low !== true) return this._jobs[i];
+            if (!low) low = this._jobs[i];
         }
-        return null;
+        return low;
     }
 
     /** ms to the next job's time (at most an hour), or null: none ahead (no job: always null, as before). */

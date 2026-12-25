@@ -1,0 +1,31 @@
+{
+  "format": "catdash",
+  "v": 1,
+  "need": ["rim"],
+  "id": "b_map",
+  "rev": 1,
+  "name": "Карта",
+  "from": "map",
+  "for": "panel",
+  "size": [1920,720],
+  "strip": "own",
+  "palette": {"fg":"#F4F7FC","dim":"#96AACD","accent":"#3CD7FF","track":"#28303C","line":"#46506480"},
+  "alert": {"x":610,"y":470,"w":700,"h":160},
+  "groups": [],
+  "elements": [
+    {"id":"rim","type":"rim","color":"@accent","glow":"#1E5AFF","numbers":"@fg","speed":260,"rpm":7000,"gauges":true,"map":true},
+    {"id":"lights","type":"lights","x":780,"y":74,"w":360,"h":22,"count":12,"from":5800,"round":true,"idle":false},
+    {"id":"speed","type":"text","x":262,"y":424,"w":250,"h":130,"text":"{speed}","font":{"face":"calm","px":150},"align":"right"},
+    {"id":"speed_u","type":"text","x":404,"y":579,"w":90,"h":36,"text":"{speed.unit}","font":{"face":"label","px":30},"color":"@dim"},
+    {"id":"gear","type":"text","x":1416,"y":535,"w":100,"h":46,"text":"{gear}","font":{"face":"calmgear","px":42},"align":"right","shift":"red"},
+    {"id":"rpm_u","type":"text","x":1416,"y":579,"w":100,"h":36,"text":"x1000","font":{"face":"label","px":30},"color":"@dim","align":"right"},
+    {"id":"song","type":"text","x":1200,"y":238,"w":400,"h":46,"text":"{title}","font":{"face":"text","px":32},"align":"right","fit":"ellipsis","when":[{"is":"media"}]},
+    {"id":"artist","type":"text","x":1200,"y":284,"w":400,"h":36,"text":"{artist}","font":{"face":"text","px":26},"color":"@dim","align":"right","fit":"ellipsis","when":[{"is":"media"}]},
+    {"id":"nomap","type":"text","x":610,"y":330,"w":700,"h":52,"text":"Карта ждёт телефон","font":{"face":"text","px":38},"color":"@dim","align":"center","when":[{"is":"map","not":true}]},
+    {"id":"fuel_1","type":"text","x":34,"y":408,"w":22,"h":30,"text":"1","font":{"face":"label","px":24},"color":"@dim","align":"center"},
+    {"id":"fuel_0","type":"text","x":200,"y":626,"w":22,"h":30,"text":"0","font":{"face":"label","px":24},"color":"@dim","align":"center"},
+    {"id":"oil_i","type":"icon","x":1776,"y":601,"w":38,"h":26,"icon":"oilcan","color":"@dim"},
+    {"id":"oil","type":"text","x":1822,"y":596,"w":96,"h":36,"text":"{oil}{oil.unit}","font":{"face":"label","px":30}},
+    {"id":"turn","type":"turn","x":356,"y":332,"w":200,"h":76,"brief":true,"plate":false,"color":"@fg","when":[{"is":"map"}]}
+  ]
+}

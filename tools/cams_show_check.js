@@ -1141,7 +1141,7 @@ async function trips() {
     }
     // main.js: onDrive for each engine with the probe or the cameras' display; a probe that fails to start leaves it (K-14)
     const src = fs.readFileSync(path.join(ROOT, 'apps', 'cat_clusters', 'main.js'), 'utf8');
-    const on = /engines\.forEach\(\(en\) => \{ if \(\(probe \|\| camsShow\) && en\.hud\) en\.hud\.onDrive = \(ev\) => \{ if \(probe\) probe\.drive\(ev\); if \(camsShow\) camsShow\.drive\(ev\); \}; \}\);/.test(src);
+    const on = /engines\.forEach\(\(en\) => \{\s*if \(\(probe \|\| camsShow \|\| dash\) && en\.hud\) en\.hud\.onDrive = \(ev\) => \{ if \(probe\) probe\.drive\(ev\); if \(camsShow\) camsShow\.drive\(ev\); if \(dashJob && [^{}]*\) dashJob\.kick\('drive'\); \};\s*\}\);/.test(src);
     const fail = src.slice(src.indexOf('probe.start()'), src.indexOf('probe.start()') + 600);
     ok(on && !/onDrive = null/.test(fail) && /probe = null;/.test(fail), '12 main.js: onDrive with the probe or the cameras\' display; the probe\'s failed start drops only the probe (K-14, SV14)');
     // and as main.js wires it: a probe that throws at its start, the drive still reaches the cameras

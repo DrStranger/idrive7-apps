@@ -629,13 +629,15 @@ def build(app_id, language='en'):
     fetch_assets(adir, spec.get('assets', []))
     # bimmer-lab addition: app.json "shared" names .js files in the repo's shared/ folder (code more
     # than one app uses, e.g. the cluster-render drawing engine); they ship next to the app's own .js.
-    # An app's own file of the same name wins.
+    # An app's own file of the same name wins. "<folder>/<file>.js" (one level) keeps its folder.
     for f in spec.get('shared', []):
         sp = os.path.join(ROOT, 'shared', f)
-        if not f.endswith('.js') or os.path.basename(f) != f or not os.path.isfile(sp):
+        if not re.match(r'^([a-z0-9_]+/)?[A-Za-z0-9_]+\.js$', f) or not os.path.isfile(sp):
             raise SystemExit('%s: app.json "shared" lists %r, which is not a .js file in shared/' % (app_id, f))
         if not os.path.exists(os.path.join(adir, f)):
-            shutil.copy(sp, os.path.join(src, 'javascript', f))
+            to = os.path.join(src, 'javascript', *f.split('/'))
+            os.makedirs(os.path.dirname(to), exist_ok=True)
+            shutil.copy(sp, to)
     for f in os.listdir(adir):
         if f.endswith('.js'):
             shutil.copy(os.path.join(adir, f), os.path.join(src, 'javascript', 'app.js' if f == 'main.js' else f))

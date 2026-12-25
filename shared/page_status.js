@@ -454,12 +454,20 @@ class PageStatus {
             const t = L('{0} instead of {1}: the theme did not open', p.themeName(other, other.hud.fallback.to), p.themeName(other, other.hud.fallback.from));
             return { tone: 'fault', text: isHud(other) ? L('HUD: {0}', t) : t };
         }
+        // 1a''. 0.40: an own dashboard that can't be up, a trial running (its drive is no demo of ours: before 3), page_dash.js
+        const dash = p.dashPage && p.dash && p.E.cluster && p.E.cluster.hud ? p.dashPage : null;
+        const own = (what) => { if (!dash) return null; try { return dash[what](p); } catch (e) { return null; } };
+        const ownNow = own('fault') || own('trial');
+        if (ownNow) return ownNow;
         // 1b. «Что нового» after an update (page_news.js): only where the page can be pressed, never over a demo playing
         //     (the drive's, BMW's warnings', the cameras' «Показать на приборке»: the same set as the header's DEMO chip)
         if (o.tasks !== false && !demoNow && typeof p.newsPhrase === 'function') {
             const n = p.newsPhrase();
             if (n) return n;
         }
+        // 1c. 0.40: a dashboard came from the site
+        const ownNew = o.tasks !== false && !demoNow ? own('news') : null;
+        if (ownNew) return ownNew;
         // 2. tasks (only where the page can be pressed)
         if (o.tasks !== false) {
             const t = this.tasks();

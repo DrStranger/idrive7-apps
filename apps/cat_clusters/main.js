@@ -54,6 +54,10 @@
  * the HUD engine's window), given to both engines (hud.cams) and the page (page.cams); its timer only while «Камеры:
  * предупреждать» is on; both engines' drives go to it as to the probe (one line «cams trip:» a drive); at the exit the
  * file goes.
+ *
+ * One store of the owner's own dashboards for the process (shared/user_dash.js, 0.40.0): read before the engines are made, handed to the
+ * cluster's engine (ctx.ownDash) and the page; the job that fetches them from his server (shared/dash_job.js) goes on the
+ * recorder's link after the cameras' (docs/DEVELOPING.md «Own dashboards»).
  */
 const fs = require('fs');
 const path = require('path');
@@ -126,11 +130,11 @@ function mkdirOne(dir, log) {
 /**
  * The ctx an engine gets: hud.js reads only log, settings, signals, spec (config, id), dataDir, clock (the process's
  * car_clock.js, or null) and runs (the process's shared/runs.js, or null) from it, so the screens (ui, display, loop)
- * stay out and the same works from background() and start(). spec.id is the engine's hello name (hud.js _clientAt and
+ * stay out and the same works from background() and start(). ownDash (0.40.0): the cluster's own dashboards, or null. spec.id is the engine's hello name (hud.js _clientAt and
  * the layer status match in _stallsFromStatus read it from here); spec.config is the shared config with the engine's
  * own block (config.cluster or config.hud) laid over it.
  */
-function engineCtx(base, id, settings, signals, clock, runs) {
+function engineCtx(base, id, settings, signals, clock, runs, ownDash) {
     const e = ENGINES[id];
     const all = (base.spec && base.spec.config) || {};
     const config = {};
@@ -144,6 +148,7 @@ function engineCtx(base, id, settings, signals, clock, runs) {
         dataDir: path.join(base.dataDir, e.dir),
         clock: clock || null,
         runs: runs || null,
+        ownDash: id === 'cluster' ? ownDash || null : null,      // 0.40.0: the own dashboards (shared/user_dash.js), the cluster's alone
     };
 }
 
@@ -169,6 +174,9 @@ let runs = null;
 let woc = null;
 /** 0.36: the Store's updater link (shared/store_link.js) for «Карта › Ещё»'s update of Maps on cluster; null: none. */
 let updater = null;
+/** 0.40.0: the owner's own dashboards (shared/user_dash.js) and the job that fetches them (shared/dash_job.js); null: none. */
+let dash = null;
+let dashJob = null;
 /** 0.38: the watch for "the phone's map has shown in this version" (page_status.js MapSeen); null when it did not start. */
 let mapSeen = null;
 /**
@@ -183,6 +191,8 @@ function startEngines(base) {
     // pass, and the hub subscribes once for all the fields they asked for (shared/signal_hub.js)
     const hub = new SignalHub(base.signals, base.log);
     mkdirOne(base.dataDir, base.log);
+    // each part below ends with the process by its own 'exit' listener: Node takes the 11th for a leak and says so in the log
+    process.setMaxListeners(Math.max(process.getMaxListeners(), 24));
     // the car's clock first, in this same pass (its KombiIF field joins the engines' subscription); required here, not
     // at the top: a broken clock module must never stop the engines (they show --:-- without it). It reads the raw
     // store (the "timeZone" an owner set by hand before 0.30.0 is no setting any more) and keeps data/clock.json.
@@ -205,10 +215,24 @@ function startEngines(base) {
         base.log.error('[runs] the run timer failed to start: ' + (err && err.stack || err));
         runs = null;
     }
+    // the own dashboards (shared/user_dash.js, 0.40.0): what is on the card, read before the engines draw anything (a file under which the
+    // app died last time is refused here). Required here, not at the top: a broken module never stops the engines (then an
+    // own dashboard is an unknown theme, and the setting's default shows)
+    try {
+        const UserDash = require('./user_dash');
+        dash = new UserDash({ dataDir: base.dataDir, version: (base.spec && base.spec.version) || '', log: base.log });
+        dash.open();
+        const ud = dash;
+        // a clean end takes the mark off the card; an exit after an uncaught error (kit mgu.js: exit(1)) leaves it
+        process.on('exit', (code) => { try { ud.stop(code); } catch (err) { /* exiting anyway */ } });
+    } catch (err) {
+        base.log.error('dash: the own dashboards failed to start: ' + (err && err.stack || err));
+        dash = null;
+    }
     engines = ORDER.map((id) => {
         const e = ENGINES[id];
         const settings = new SettingsView(base.settings, { prefix: e.prefix, own: e.own, shared: SHARED });
-        const ctx = engineCtx(base, id, settings, hub, clock, runs);
+        const ctx = engineCtx(base, id, settings, hub, clock, runs, dash);
         let hud = null;
         try {
             mkdirOne(ctx.dataDir, ctx.log);
@@ -218,6 +242,7 @@ function startEngines(base) {
         }
         return { id, name: e.name, hud, settings, cfg: Object.assign({ title: base.spec.title }, CFG[id]) };
     });
+    if (dash) dash.attach(engines[0].hud);
     // the trip recorder (shared/recorder.js): made in this same synchronous pass, so its fields join the engines' one
     // subscription per interface (signal_hub.js: the real watch starts on setImmediate). Required here, not at the
     // top: a broken recorder module must never stop the engines. Its engine-unit values come through the hooks of
@@ -345,14 +370,18 @@ function startEngines(base) {
     if (cluster && hud) cluster.demoPeers = [hud];
     // each engine's drives (hud.js _trip, DriveSpan) to the probe and to the cameras' display: each keeps one trip open,
     // the other engine's same event is the same trip (0.33.0: also without the probe)
-    engines.forEach((en) => { if ((probe || camsShow) && en.hud) en.hud.onDrive = (ev) => { if (probe) probe.drive(ev); if (camsShow) camsShow.drive(ev); }; });
+    // (0.40.0: the start of the cluster's also asks the server for own dashboards)
+    engines.forEach((en) => {
+        if ((probe || camsShow || dash) && en.hud) en.hud.onDrive = (ev) => { if (probe) probe.drive(ev); if (camsShow) camsShow.drive(ev); if (dashJob && ev === 'start' && en.id === 'cluster') dashJob.kick('drive'); };
+    });
     // Maps on cluster's own next turn (its status file, read by the cluster's waze.js) for the HUD's nav widget too,
     // while BMW's guidance lists none (hud.js _wocTurn)
     if (cluster && hud) hud.wocPeer = cluster;
     // 0.34 smart HUD: Maps on cluster's status (the cluster's waze.js) tells the HUD engine at once when its HUD map comes or
-    // goes (hud.js _wocCheck); the signal probe's full-load stabs for the HUD's Auto layout (hud.js loadPeer)
+    // goes (hud.js _wocCheck); the signal probe's full-load stabs for the HUD's Auto layout (hud.js loadPeer), and (0.40.0) for
+    // the cluster's own dashboards, whose parts may show at full throttle only
     if (cluster && hud && cluster.waze) cluster.waze.onHud = () => { if (hud.wocPeer) hud._guard('smart HUD', () => hud._wocCheck()); };
-    if (hud && probe) hud.loadPeer = probe;
+    engines.forEach((en) => { if (en.hud && probe) en.hud.loadPeer = probe; });
     // the run timer: the drive at a start from the cluster's engine (else the HUD's; the drive demo's mode is not the
     // car's: its kept one), every finished run to the trip recorder's meta, its timer gone at the exit
     if (runs) {
@@ -396,7 +425,7 @@ function startEngines(base) {
             base.log.error('[sig] signal probe failed to start: ' + (err && err.stack || err));
             // onDrive stays (the cameras' display): its call to the probe goes quiet by itself
             probe = null;
-            if (engines[1].hud) engines[1].hud.loadPeer = null;       // 0.34: the Auto layout's lights without the probe: none
+            engines.forEach((en) => { if (en.hud) en.hud.loadPeer = null; });       // 0.34: the Auto layout's lights without the probe: none
         }
     }
     // Maps on cluster's link for the page's «Карта» (shared/woc_ctl.js, 0.32): made once here, idle until the page shows the
@@ -492,6 +521,17 @@ function startEngines(base) {
             cams = null;
         }
     }
+    // the own dashboards' job, after the cameras' (a low one: rec_upload.js jobs)
+    if (dash && link && link.up) {
+        try {
+            const DashJob = require('./dash_job');
+            dashJob = new DashJob({ dash, up: link.up, log: base.log });
+            dashJob.start();
+        } catch (err) {
+            base.log.error('dash: the job failed to start: ' + (err && err.stack || err));
+            dashJob = null;
+        }
+    }
     // the cameras' display after the service: its timer while camsOn, the drive's line and the file at the exit
     if (camsShow) {
         try {
@@ -522,11 +562,13 @@ mgu.run({
         // cluster's sockets, null: the card says it has no link); cams: the speed cameras' display (cams_show.js: the
         // card «Камеры», its views, «Подробности»; null: «не запустились»), set before start(); updater (0.36): «Карта ›
         // Ещё»'s update of Maps on cluster through the Store (null: the row is not there), set before start() as well, and so
-        // is mapSeen (0.38: the map has shown in this version; null: the page looks by itself while it is open)
+        // is mapSeen (0.38: the map has shown in this version; null: the page looks by itself while it is open), and dash, dashJob
         const page = new Page(ctx, list, { recorder, clock, sig: probe, woc });
         page.cams = camsShow;
         page.updater = updater;
         page.mapSeen = mapSeen;
+        page.dash = dash;                // 0.40.0: the own dashboards and their job (page_dash.js); null: the gallery has none
+        page.dashJob = dashJob;
         page.start();
     },
 });

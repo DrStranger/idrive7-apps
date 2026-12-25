@@ -8,6 +8,8 @@ apps/<id>/        one folder per app: app.json, main.js (entry), NOTICE, README
                   target, panel/ (the cluster) and hud/ (the HUD), each with fonts, layouts, previews
 shared/           the cluster-render drawing engine (cat_clusters runs two of it, one per target); an app
                   lists the files it needs in app.json "shared" and the build copies them in
+                  dash/ is the own dashboards' format, one set of files for the car, the server and the site
+                  (docs/DASH_FORMAT.md); user_dash.js, dash_job.js and page_dash.js are the car's half (below)
 kit/              cauliflowermossgrape's MGU App Kit (MIT, kit/LICENSE): runtime/ ships inside each app,
                   tools/ builds it. Changes from upstream: kit/tools/build.py copies the app.json "shared"
                   files (marked "bimmer-lab addition"); the head unit's language (upstream d54fb2c, below);
@@ -28,6 +30,11 @@ tools/            bake_fonts.py re-bakes each target's fonts from tools/fonts-sr
                   alerts_check.js BMW's warnings in the cluster themes and the «Показать уведомления BMW» demo,
                   the trip recorder's checks (below), runs_check.js and sig_check.js (the run timer and the
                   signal probe, below), map_check.js («Карта» and Maps on cluster's sockets, below),
+                  dash_check.js the own dashboards' format, its rules, the compiler and the templates (`--write` after
+                  a change of a font or a shader), drive_hash.js what every theme sends in one played drive, hashed:
+                  the same lines before and after a change of the engine mean no theme changed; both on
+                  dash_engine.js, the real cluster engine on a virtual clock,
+                  user_dash_check.js the own dashboards in the car (below; its last step runs user_dash_e2e.js),
                   fallback_check.js (a layout that can't be drawn, below) and es2017_check.js (every file the car runs: ES2017, Node 8)
 scripts/          deploy.sh pushes layout files to the car over SSH
 docs/             DEVELOPING.md (this), F_SERIES_HUD.md (the 480x240 HUD), CONTROL.md (how «Карта» talks to Maps on
@@ -55,6 +62,7 @@ Cat Clusters' page is the kit's canvas screen (`kit/runtime/display.js`), drawn 
 (`drawConfirm`) over any of them. `shared/page_views.js` has More's sub-pages, `shared/page_server.js` «Сервер»,
 `shared/page_about.js` «О приложении» (what runs, where the log goes, every setting as a list, the door to the
 developer mode), `shared/page_dev.js` the developer mode and its view «Разработчик» (details, signals, calibration),
+`shared/page_dash.js` the owner's own dashboards (the gallery's tab «Свои», the trial's view, what they are),
 `shared/page_status.js` the main screen's line and its tasks (and `<data>/panel/checks.json`), `shared/pick_sheet.js`
 the kit's scrolling list for long choices. Every place to press is a `cv.target` in drawing order, which is also the
 controller's order; the kit calls `ctx.onBack` when the controller is pushed left with nothing there (the page closes
@@ -99,6 +107,7 @@ node tools/page_check.js                       # every view, en and ru, 800x480 
 node tools/page_check.js --png /tmp/page       # and a picture of each
 node tools/alerts_check.js                     # BMW's warnings: the real path, the demo, the block in every cluster theme, the last real one kept
 node tools/fallback_check.js                   # a layout broken at each stage: the one drawn instead (see "Layouts")
+node tools/page_check.js --own                 # only the own dashboards' part of the page, a tenth of the time
 node kit/tools/test_hmi_language.js --build   # built as the Store builds it (only mgu-repo.json's paths), then checked
 node kit/tools/test_kit_hooks.js
 EMU_HMI_LANGUAGE=RUSSISCH HUD_CLUSTER_SOCKET=<a fake cluster-render socket> node kit/tools/emu.js cat_clusters
@@ -115,6 +124,44 @@ the arrows push) the stub head unit answers `HMIContext` with `EMU_HMI_LANGUAGE`
 at `HUD_CLUSTER_SOCKET` (the bench's, or a stand-in), else the main screen's line and «О приложении» say Cluster
 renderer is not found. Note that `emu.js` and the bench both build into `dist/`: don't run them on the same checkout
 at once.
+
+## Own dashboards in the car (0.40.0)
+
+A dashboard is drawn on the owner's own server («Приборы», `server/DASH.md`), in the format of `docs/DASH_FORMAT.md`. The car's half:
+
+- `shared/user_dash.js` the files on the card (`<data>/dash/`), which of them may be drawn, the trial. `main.js` opens it before the engines
+  and gives it to the cluster's engine as `ctx.ownDash`, never to the HUD's. If it does not start, there are no own dashboards, and nothing else changes.
+- `shared/dash_job.js` fetches them: a job on the recorder's link (`rec_upload.js` `addJob`), so there is one host, one key, one connection. It is
+  a `low` job: every other job goes first, and while trips wait to be sent it takes one turn in five.
+- `shared/page_dash.js` the page. `shared/hud.js` what is drawn (`ownDash`, `_ownLost`, `_ownSpeed`).
+
+What a file goes through: **fetched** (sum, check, compile; refused ones leave only their sum and the reason) > **new** (nothing draws it by
+itself) > **on trial** (60 s seen on the real cluster, begun only with the lever in P and standing) > **good** (a theme like the others: while driving, by the
+arrows, by drive mode), or **refused** at any step.
+
+What must stay so:
+
+- **A trial's seconds count only while the dashboard is seen** (`hud.js` `ownShown`): our target up, every layer with its pixels. Not seen for 60 s, or not seen while driving:
+  the trial ends without a verdict. So does a loss of the renderer that does not count against the file (the car switching off); that version is not tried again by itself in this run.
+- **`.checking` is on the card while an unknown file is checked**, with its sum: a checker that never comes back, or dies, refuses that file at the next start unread (`died`), instead
+  of taking the app down every time. A power cut in those 30 ms looks the same: «Попробовать ещё» looks at the file once more.
+- **A refusal is not forgotten** while its file is on the card: the list keeps the last four sums a dashboard, and always the ones of the files that are there.
+- **The choice is not touched during a trial.** The engine draws the trial's dashboard over the choice, so whatever ends it (a fault, the app
+  dying, «Вернуть», the car switching off) the theme from before is simply there.
+- **`.loading` is on the card before the first draw**, with the file's sum. Found at the start, it means the app died under that file: refused before anything is drawn. It goes
+  10 s after the first draw of a good one, at the end of a trial, and at a clean exit.
+- **One loss of the renderer refuses the file** that is up, also a good one: the second loss in ten minutes shuts the app out until the next
+  ignition. A loss while the car switches off or in the 10 s after it changed its state does not count. The blame may be wrong, so «Попробовать ещё» stands beside it.
+- **No speed for 3 s at 3 km/h or more**: BMW's own cluster instead of an own dashboard, until the speed has come for 10 s.
+- **The document is hostile** also when it comes from the owner's own server. Its little picture is a PNG from outside too: `page_dash.js` unpacks it
+  itself, piece by piece, with a limit. Closing a zlib stream that is still unpacking kills Node 8 in a callback that no guard reaches.
+- The log says events, counts and codes, never a dashboard's name.
+
+```sh
+node tools/user_dash_check.js                 # all of it on a virtual clock: 1,000 random files, a power cut at every write, the app killed at each
+                                              # step, the renderer gone, a speed that stops; last a real receiver on 127.0.0.1 (Node 20 or later)
+node tools/user_dash_check.js --only=4,6      # some of its parts; --verbose
+```
 
 ## The trip recorder («Самописец», 0.29.0)
 
@@ -140,6 +187,9 @@ node tools/health_web_check.js   # the same in the real receiver: the app's requ
 node tools/cardata_check.js      # BMW's helper (server/CARDATA.md) with a fake BMW on 127.0.0.1: the login, the day's requests, crashes at chosen moments
 node tools/cardata_mqtt_check.js # its MQTT client against a fake broker, byte by byte, and over TLS with a certificate made at run time
 node tools/cardata_web_check.js  # the receiver's half: hostile files of the helper, the block «По данным BMW», the buttons, when Telegram is told
+node tools/dash_web_check.js     # the receiver's half of the owner's own dashboards (server/DASH.md): two tabs, two cars, a full disk, the power cut after each write
+node tools/dash_stage_check.js   # the site's live picture (server/web/src/dash): the car's engine in the page's bundle sends what it sends in Node, message for message
+node tools/dash_edit_check.js    # the site's editor (server/web/src/dash/edit): moving, sizing, colours, «Исправить», hostile files, saving with two windows and no connection
 node tools/cardata_e2e_check.js  # all of it together: the button, the code, the stream, a car left unlocked, one message in a fake Telegram
 node tools/rec_e2e_check.js      # a 3-minute drive from the car's signals to the receiver's CSV and GPX, and the page
 node tools/es2017_check.js       # every file the car runs: compiles, ES2017 syntax only, no call newer than Node 8
@@ -276,4 +326,4 @@ The Map theme's picture (0.39.0) is shot like the others, with the map up: the b
 
 ## Crash safety
 
-The kit turns an uncaught exception into an app exit, and on the car a second unexpected exit uninstalls the app. Both engines run in one process, so such an exit takes the cluster and the HUD down together. Every timer, event and widget in the engine runs inside a guard that logs the error and carries on.
+The kit turns an uncaught exception into an app exit, and on the car a second unexpected exit uninstalls the app. Both engines run in one process, so such an exit takes the cluster and the HUD down together. Every timer, event and widget in the engine runs inside a guard that logs the error and carries on. A dashboard of the owner's own has one more stop: the mark `.loading` (see "Own dashboards in the car"), so the same file never takes the app down twice.

@@ -593,7 +593,7 @@ async function wazeHook() {
     const src = fs.readFileSync(path.join(APP, 'main.js'), 'utf8');
     const at = (s) => src.indexOf(s);
     ok(at('cluster.waze.onHud = () => { if (hud.wocPeer) hud._guard(\'smart HUD\', () => hud._wocCheck()); };') > at('hud.wocPeer = cluster;') && at('hud.wocPeer = cluster;') > 0 &&
-        at('if (hud && probe) hud.loadPeer = probe;') > 0 && at('if (engines[1].hud) engines[1].hud.loadPeer = null;') > at('probe = null;\n            if (engines[1].hud)') - 1 &&
+        at('engines.forEach((en) => { if (en.hud && probe) en.hud.loadPeer = probe; });') > 0 && at('engines.forEach((en) => { if (en.hud) en.hud.loadPeer = null; });') > at('probe = null;\n            engines.forEach(') - 1 &&
         /auto: 'cold oil · lights at full throttle · runs · tyres'/.test(src), 'main.js: onHud on the cluster\'s waze.js after wocPeer, loadPeer, loadPeer null when the probe fails, look.tags.auto');
 }
 

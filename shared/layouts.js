@@ -16,6 +16,9 @@
  *   loadSized(name, size)     the <name>@WxH layout checked for that size, null when there is none
  *   sizedFile(name, size)     { where: 'data' | 'builtin', file: '<name>@WxH.json' } or null (not read)
  * Optional layout keys: "size" [W, H] (must be the size it is checked for) and "k" (0.25..2, the shaders' px scale).
+ *
+ * Own dashboards (0.40.0, the cluster; docs/DASH_FORMAT.md): the names isOwn() takes, "u_" + 6 and "b_...", are never files here. They
+ * come from the hook `own` (hud.js ctx.ownDash) as compile()'s layouts, whose "theme" is the colour table itself.
  */
 const fs = require('fs');
 const path = require('path');
@@ -63,14 +66,18 @@ const MAP_FRAME = [1088, 480];      // the phone's picture (hud.js MAP_SLOT's si
 const CLASSES = ['ambient', 'content', 'overlay', 'alert'];
 // a layout's name: never an "@" (a sized file's suffix is ours, not part of the name)
 const NAME = /^[a-z0-9_-]+$/i;
+const OWN = /^(u_[a-z0-9]{6}|b_[a-z0-9_]{1,22})$/;      // shared/dash/elements.js DASH_ID
+const ROLES = ['bg', 'panel', 'well', 'fg', 'dim', 'accent', 'hot', 'track', 'line', 'ink', 'arc', 'head'];      // what a colour table must have
+const isRgb = (c) => Array.isArray(c) && (c.length === 3 || c.length === 4) && c.every((n) => Number.isInteger(n) && n >= 0 && n <= 255);
 const sameSize = (a, b) => Array.isArray(a) && Array.isArray(b) && a[0] === b[0] && a[1] === b[1];
 
 class Layouts {
     /**
      * size: the target's [w, h] (800x480 HUD, 1920x720 cluster); widgets must fit on it. target: 'panel' or 'hud',
-     * whose built-in layouts these are (by the size when not given).
+     * whose built-in layouts these are (by the size when not given). own: { has(id), load(id) } of the own dashboards, or null.
      */
-    constructor(dataDir, log, size, target) {
+    constructor(dataDir, log, size, target, own) {
+        this.own = own || null;
         this.size = size || [800, 480];
         this.target = target || (this.size[0] === 1920 ? 'panel' : 'hud');
         this.data = hudData.of(this.target);
@@ -83,6 +90,12 @@ class Layouts {
     /** The layout called `name`, checked for the design size; throws with the reason when it can't be used. */
     load(name) {
         if (!NAME.test(String(name))) throw new Error('bad layout name "' + name + '"');
+        if (OWN.test(String(name))) {
+            const made = this.own ? this.own.load(name) : null;
+            if (!made || !made.layout) throw new Error('there is no dashboard "' + name + '"');
+            this._validate(made.layout, name);
+            return made.layout;             // what the driver can't see in it was told in the editor (shared/dash/check.js)
+        }
         const own = path.join(this.dir, name + '.json');
         let raw;
         if (fs.existsSync(own)) {
@@ -112,7 +125,7 @@ class Layouts {
 
     /** Whether the data folder has its own <name>.json (an override of the design-size layout). */
     ownFile(name) {
-        return NAME.test(String(name)) && fs.existsSync(path.join(this.dir, name + '.json'));
+        return !OWN.test(String(name)) && NAME.test(String(name)) && fs.existsSync(path.join(this.dir, name + '.json'));
     }
 
     /** '<name>@WxH.json' and where it is (the data folder's first), or null when neither has one. Not read. */
@@ -164,6 +177,14 @@ class Layouts {
         if (!p || typeof p !== 'object') bad('not an object');
         if (p.schemaVersion !== 2) bad('schemaVersion must be 2 (got ' + p.schemaVersion + ')');
         if (!Array.isArray(p.widgets)) bad('missing widgets array');
+        if (p.theme && typeof p.theme === 'object') {
+            const T = p.theme, z = T.bar || {};
+            if (!NAME.test(String(T.name))) bad('"theme" has no name');
+            const no = ROLES.find((k) => !isRgb(T[k])) || Object.keys(T).find((k) => Array.isArray(T[k]) && !isRgb(T[k]));
+            if (no) bad('"theme": ' + no + ' is not a colour');
+            if (!isRgb(z.low) || !isRgb(z.mid) || !isRgb(z.high) || !T.rev || !isRgb(T.rev.from) || !isRgb(T.rev.to)) bad('"theme" needs "bar" and "rev"');
+            if (T.nightDim !== undefined && !(T.nightDim > 0 && T.nightDim <= 1)) bad('"theme": nightDim must be 0..1');
+        }
         if (p.size !== undefined) {
             if (!(Array.isArray(p.size) && p.size.length === 2 && p.size.every((n) => Number.isInteger(n) && n > 0))) bad('"size" must be [width, height] in px');
             if (!sameSize(p.size, sz)) bad('this layout is for ' + p.size[0] + 'x' + p.size[1] + ', not the ' + sz[0] + 'x' + sz[1] + ' display');
@@ -231,5 +252,8 @@ class Layouts {
         }
     }
 }
+
+/** Whether `name` is an own dashboard's id. */
+Layouts.isOwn = (name) => typeof name === 'string' && OWN.test(name);
 
 module.exports = Layouts;

@@ -289,7 +289,7 @@
  *   (a speed camera with a limit is ahead), "navUp" (the nav widget shows a turn), "gBall" / "!gBall" (0.34.0: the setting gBall, sport / always / never, and the
  *   drive mode; 0.36.0 sportplus, the default: SPORT and SPORT+ but not SPORT INDIVIDUAL; shared/g_ball.js): empty otherwise, without a rebuild. "cold" / "!cold" and "fullLoad" / "!fullLoad"
  *   (0.34.0 HUD Auto, any widget: the oil or the gearbox still cold; a full-throttle stab now or under 6 s ago: hud_auto.js
- *   autoState, _autoNow). Text "ellipsis": true: a text wider than
+ *   autoState, _autoNow). "mode:sport,individual" / "!mode:..." (0.40.0, any widget): in these drive modes (_modeId). Text "ellipsis": true: a text wider than
  *   the box is cut to fit, ending in "..."; with "fit" too, only after the smallest fit font is still too wide (a long
  *   Check Control name shows whole in a smaller font first). Text "dropTail": " · " (0.30.0): a text wider than the box
  *   in its own font loses its last part after that separator, then the next, never the first (HUD Daily's arrival:
@@ -419,6 +419,7 @@ const visible = require('./visible');
 const sun = require('./sun');
 const hudText = require('./hud_text');            // per target: this.text = hudText.of(this.target)
 const { paintIcon } = require('./icons');
+const { RIM_POINTS, rimLine, rimAt, rimScale } = require('./dash/rim');      // the Map theme's line (widget "rim"), shared with the own dashboards' format
 const shaders = require('./shaders');
 const calibration = require('./calibration');
 const Car = require('./kit/car');
@@ -508,6 +509,16 @@ const LAYOUT_KEYS = ['hudLayout', 'on', 'byMode', 'inComfort', 'inSport', 'inSpo
 // a plug-in hybrid's eDrive mode (issue #31; the idea from FDX100's KurdBimmer Themes): its own theme when the driver
 // picked one ("In Hybrid" / "In Electric", Cluster Themes), else the drive mode's
 const PHEV_KEY = { hybrid: 'inHybrid', electric: 'inElectric' };
+// 0.40.0: the settings that may name an own dashboard (setting()): the themes', not the switches
+const THEME_KEYS = LAYOUT_KEYS.filter((k) => k !== 'on' && k !== 'byMode');
+// own dashboards (0.40.0): no valid speed for OWN_BLIND_MS while moving: BMW's cluster; back after OWN_SEES_MS of good speed (each sample
+// at most OWN_FRESH_MS old); a loss of the renderer within OWN_HOLD_MS of the car switching off or on says nothing against a file
+const OWN_FRESH_MS = 1000, OWN_BLIND_MS = 3000, OWN_SEES_MS = 10000, OWN_HOLD_MS = 10000;
+// signs that the car drives although its last speed was a standstill (_ownDrives): the third gear or a higher one, or this many
+// revolutions in the second (in the first and in R they are launch control, or the car held on a slope), from samples at most OWN_SIGN_MS old
+const OWN_GEAR = 3, OWN_RPM = 1500, OWN_SIGN_MS = 2000;
+// one loss of the renderer closes every connection, one after another: within this long it is the same loss (_ownLost)
+const OWN_LOSS_MS = 5000;
 const TYRE_CORNERS = ['FL', 'FR', 'RL', 'RR'];
 // the HUD's place (the page's Position tab): settings that move / scale the layers already there, no rebuild
 const PLACE_KEYS = ['hudX', 'hudY', 'hudScale'];
@@ -578,7 +589,6 @@ const TILE_MAX = 14;       // half a flash: red, then the normal colour
 const MVIEW_RPM = 8000;            // the M view theme's rev scale: 0..8
 const MVIEW_SPEED = { us: 200, metric: 330 };
 const VDASH_RPM = 8000;            // the Vector theme's rev counter: 0..8
-const RIM_POINTS = 8;              // the Map theme's line (shaders.js rim): its points at most (7 pieces)
 const RIM_GLIDE_MS = 70;           // its pointers: the time constant they follow the car's values with
 const RIM_OIL = [50, 150];         // its oil gauge, C
 const RIM_NIGHT = 0.75;            // its glow at night (the pointers keep theirs; its whites: the theme's nightDim)
@@ -699,51 +709,6 @@ const HV_EVERY_MS = 5000, HV_RETRY_MS = 60000, HV_STALE_MS = 20000;
 const POLL_TICK_MS = 400, REV_COLD_MS = 10000;
 // BMW's speed scale: even steps to 120 mph (180 km/h), then wider ones to 200 mph (320 km/h)
 const SPEED_SCALE = { us: [0, 20, 40, 60, 80, 100, 120, 160, 200], metric: [0, 30, 60, 90, 120, 150, 180, 250, 320] };
-/**
- * The Map theme's line (widget "rim") from its corners [[x, y], [x, y, r], ...]: the ends as they are, every corner
- * between them rounded with radius r. { pts: the points where its pieces meet, arcs: piece i's [centre x, y, r, sweep] or
- * null for a straight one, cum: the arc length at each point, len }. Throws when it has too many corners or a rounding
- * does not fit between its neighbours.
- */
-function rimLine(corners) {
-    const pts = [corners[0].slice(0, 2)], arcs = [];
-    for (let i = 1; i < corners.length - 1; i++) {
-        const P = corners[i], A = corners[i - 1], B = corners[i + 1];
-        const la = Math.hypot(P[0] - A[0], P[1] - A[1]), lb = Math.hypot(B[0] - P[0], B[1] - P[1]);
-        const a = [(P[0] - A[0]) / la, (P[1] - A[1]) / la], b = [(B[0] - P[0]) / lb, (B[1] - P[1]) / lb];
-        const turn = Math.atan2(a[0] * b[1] - a[1] * b[0], a[0] * b[0] + a[1] * b[1]), r = P[2], side = turn < 0 ? -1 : 1;
-        const cut = r * Math.tan(Math.abs(turn) / 2), from = [P[0] - a[0] * cut, P[1] - a[1] * cut], was = pts[pts.length - 1];
-        if (!(r > 0) || !((from[0] - was[0]) * a[0] + (from[1] - was[1]) * a[1] > 0) || cut >= lb) throw new Error('rim: corner ' + i + ' does not fit');
-        pts.push(from, [P[0] + b[0] * cut, P[1] + b[1] * cut]);
-        arcs.push(null, [from[0] - a[1] * r * side, from[1] + a[0] * r * side, r, turn]);
-    }
-    pts.push(corners[corners.length - 1].slice(0, 2));
-    arcs.push(null);
-    if (pts.length > RIM_POINTS) throw new Error('rim: more than ' + (RIM_POINTS / 2 - 1) + ' corners');
-    const cum = [0];
-    for (let i = 1; i < pts.length; i++) {
-        const g = arcs[i - 1];
-        cum.push(cum[i - 1] + (g ? Math.abs(g[2] * g[3]) : Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1])));
-    }
-    return { pts, arcs, cum, len: cum[cum.length - 1] };
-}
-/** The point at arc length s of a rimLine, inset px to its inner side: [x, y]. */
-function rimAt(L, s, inset) {
-    let i = 0;
-    while (i < L.arcs.length - 1 && s > L.cum[i + 1]) i++;
-    const a = L.pts[i], b = L.pts[i + 1], g = L.arcs[i], h = (s - L.cum[i]) / (L.cum[i + 1] - L.cum[i]);
-    if (g) {
-        const ang = Math.atan2(a[1] - g[1], a[0] - g[0]) + g[3] * h, r = g[2] + (g[3] > 0 ? -1 : 1) * inset;
-        return [g[0] + Math.cos(ang) * r, g[1] + Math.sin(ang) * r];
-    }
-    const l = L.cum[i + 1] - L.cum[i], t = [(b[0] - a[0]) / l, (b[1] - a[1]) / l];
-    return [a[0] + (b[0] - a[0]) * h - t[1] * inset, a[1] + (b[1] - a[1]) * h + t[0] * inset];
-}
-/** Arc length at the scales' 0 and top mark: "zero" and "top", their x on the line's first and last straight piece. */
-function rimScale(w, L) {
-    const n = L.pts.length, a = L.pts[0], b = L.pts[n - 2], z = L.pts[n - 1];
-    return [Math.abs(a[0] - w.zero), L.cum[n - 2] + (w.top - b[0]) / (z[0] - b[0]) * (L.len - L.cum[n - 2])];
-}
 /** speed (display unit) -> 0..1 along a scale of evenly spaced labels */
 function scaleFrac(v, marks) {
     if (!(v > 0)) return 0;
@@ -916,7 +881,20 @@ class HudApp {
         this.text = hudText.of(this.target);
         this.label = this.config.statusName || 'HUD';
         this.layoutTheme = null;         // the active layout's own theme, if it has one
-        this.layouts = new Layouts(ctx.dataDir, this.log, this.design, this.target);
+        // 0.40.0 own dashboards (cluster only): ctx.ownDash = { has(id) -> a good file is there, load(id) -> { layout } (shared/dash
+        // compile()'s), title(id) -> its name for the page }, for ids Layouts.OWN alone; without it there are none. What the
+        // process's user_dash.js has over that (each may be missing): trialId() -> the one on trial, drawn in place of the choice;
+        // broke(id, code) -> true when that trial ended by it; same(id); picked(key); quiet
+        this.ownDash = this.target === 'panel' && ctx.ownDash ? ctx.ownDash : null;
+        this.ownUp = false;              // the layout drawn is one of them
+        this.ownBlind = false;           // the car moves and its speed stopped coming: no own dashboard, BMW's cluster (_ownSpeed)
+        this.ownSpeedAt = 0;             // mono ms of the last good speed, and since when it has been good without a gap
+        this.ownSpeedFrom = null;
+        this.ownLookAt = -Infinity;      // mono ms of the last look at it: the first one of a dashboard gives the speed its time to come
+        this.ownHoldAt = -Infinity;      // mono ms of the last change of the switch-off guard (_ownLost)
+        this.ownLostAt = -Infinity;      // mono ms of the last loss of the renderer that refused one, and
+        this.ownLostOf = new Set();      // the connections there were then: not made again since (_ownLost)
+        this.layouts = new Layouts(ctx.dataDir, this.log, this.design, this.target, this.ownDash);
         // BMW's own warnings as the theme's notifications (cluster only, bmw_alerts.js): the cluster's names for its
         // Check Control messages are read for a few seconds when a number is new, and kept in the data folder
         const ccNames = path.join(ctx.dataDir || '.', 'cc_names.json');
@@ -1057,6 +1035,11 @@ class HudApp {
             if (['hudLayout', 'inComfort', 'inSport', 'inSportInd', 'inEco', 'inHybrid', 'inElectric', 'byMode'].indexOf(key) >= 0 && this.screen.yielded) this.screen.release();
             if (LAYOUT_KEYS.indexOf(key) >= 0 && this.dials) this.dials.stop('a theme was picked');
             if (LAYOUT_KEYS.indexOf(key) >= 0) { this.calDropped = false; this._brokenForget(); }   // 0.36.0: picked again (still dropped while moving: _layoutName)
+            // 0.40.0: a passed trial writes its choice itself, and what is up stays (ownPassed); any other pick ends the trial
+            if (this.ownDash && LAYOUT_KEYS.indexOf(key) >= 0) {
+                if (this.ownDash.quiet) return;
+                if (typeof this.ownDash.picked === 'function') this._guard('own dashboard', () => this.ownDash.picked(key));
+            }
             if (PLACE_KEYS.indexOf(key) >= 0) { if (!this.placeHold) this._guard('place', () => this._place()); }
             else if (LIVE_KEYS.indexOf(key) >= 0) this.widgets.forEach((x) => { x.last = null; });
             else if (key === 'autoStart') { /* read by main.js at the next start only */ }
@@ -1235,11 +1218,17 @@ class HudApp {
         const s = this.ctx.settings.item(key);
         const v = this.ctx.settings.get(key);
         if (!s) return v;
+        if (this.ownDash && THEME_KEYS.indexOf(key) >= 0 && this._isOwn(v)) return v;      // 0.40.0: an own dashboard, while its file is good
         if (key === 'hudLayout' && (CAL_OF[this.target] || []).indexOf(v) >= 0) return v;   // 0.36.0: a calibration (CAL_OF)
         const ok = s.type === 'bool' ? typeof v === 'boolean'
             : s.type === 'choice' ? (s.options || []).some((o) => o[0] === v)
                 : s.type === 'number' ? isNum(v) && (!s.steps || s.steps.indexOf(v) >= 0) : true;
         return ok ? v : s.default;
+    }
+
+    /** 0.40.0: `v` names an own dashboard whose file is there and good (ctx.ownDash). Never throws. */
+    _isOwn(v) {
+        try { return !!this.ownDash && Layouts.isOwn(v) && this.ownDash.has(v) === true; } catch (e) { return false; }
     }
 
     _setupVehicleData() {
@@ -1424,6 +1413,7 @@ class HudApp {
     _wireClientEvents(c, ci) {
         const tag = ci ? ' [connection ' + (ci + 1) + ']' : '';
         c.on('ready', () => {
+            this.ownLostOf.delete(ci);
             this.log.info('cluster-render ready' + tag + ' (backend=' + c.backend + (c.hostLayers ? ', hosts from layers' : '') + ')');
             if (ci === 0 && this.waze && this.target === 'panel') this.waze.hosting(c.hostLayers === true);
             if (ci === 0) this._rebuild(); else this._status();
@@ -1434,12 +1424,14 @@ class HudApp {
         // it is drawn until the next ignition, and BMW's own cluster shows
         c.on('quarantine', (reason) => {
             this.log.warn('cluster-render quarantined the app until the next ignition' + tag + (reason ? ': ' + reason : ''));
+            this._guard('own dashboard', () => this._ownLost('cluster-render shut the app out', ci));
             this._status();
         });
         c.on('disconnected', () => {
             this.log.warn('cluster-render disconnected' + tag + ', client will retry');
             if (ci === this.hostCi && this.waze) this.waze.hostState(null);
             if (this.dials) this.dials.stop('cluster-render is gone');
+            this._guard('own dashboard', () => this._ownLost('cluster-render went away', ci));
             this._status();
         });
         // the Waze map hosted in the theme's window (_mapHost): our host's state, and where the map is
@@ -1460,7 +1452,7 @@ class HudApp {
             this.layerStates.set(key, st);
             const name = () => { const w = this._widgetOf(ci, ref); return 'layer ' + ref + tag + (w ? ' (' + w + ')' : ''); };
             if (state === 'error' || (state === 'waiting' && !same)) this.log.warn(name() + ' ' + state + (reason ? ': ' + reason : ''));
-            if (state === 'error' && this._vitalGone(ci, ref, reason)) return;
+            if (state === 'error' && (this._ownLayer(ci, ref, reason) || this._vitalGone(ci, ref, reason))) return;
             if (state === 'stalled' && !same) {
                 // normal for a moment after a rebuild (pixels on their way); a problem only if it lasts
                 clearTimeout(this.stallTimers.get(key));
@@ -1487,6 +1479,7 @@ class HudApp {
             if (op === 'hud_probe') return;     // a HUD slot probe's refusal (the probe is gone in 0.36): nothing of ours
             const w = this._widgetOf(ci, ref);
             this.log.warn('refused ' + op + ' on ' + ref + tag + (w ? ' (' + w + ')' : '') + ': ' + reason);
+            if (this._ownLayer(ci, ref, reason)) return;
             if (op === 'effect' && this._vitalGone(ci, ref, reason)) return;
             if (!this.refused) this.refused = (w || op) + ': ' + reason;   // the first one, until the next rebuild
             this._statusSoon();
@@ -2030,6 +2023,7 @@ class HudApp {
         if (this.dials && this.dials.on) return calibration.DIALS;      // 0.39.0: over the choice, which stays as it is
         const name = this._chosenName();
         if (CAL_LAYOUTS[name] && this._calHeld()) return 'off';   // 0.36.0: a calibration picture only when parked
+        if (this.ownBlind && Layouts.isOwn(name)) return 'off';   // 0.40.0: no speed from the car (_ownSpeed)
         return name;
     }
     /** 0.36.0: a calibration layout may not show now: dropped on the move (until picked again), or the car's own speed is
@@ -2052,27 +2046,147 @@ class HudApp {
      *  against c_inSport's (setting() asks here); anything else is "same". */
     _sportIndTheme() {
         const v = this.ctx.settings.get(SPORT_IND_KEY), sport = this.ctx.settings.item('inSport');
+        if (this._isOwn(v)) return v;
         return v && v !== 'same' && sport && (sport.options || []).some((o) => o[0] === v) ? v : 'same';
     }
     /** The layout the driver picked for now, before anything that makes us step aside; for own = { mode, variant, phev }:
-     *  for that drive mode instead of the one now (the car's own while the drive demo plays). */
-    _chosenName(own) {
+     *  for that drive mode instead of the one now (the car's own while the drive demo plays). raw: an own dashboard by its
+     *  saved id also when it has no good file (ownWanted). */
+    _chosenName(own, raw) {
+        const trial = this.ownDash && !raw && typeof this.ownDash.trialId === 'function' ? this.ownDash.trialId() : null;
+        if (trial) return trial;                            // 0.40.0: over the choice, which stays as it is until the trial is passed
+        const get = (k) => { const v = raw ? this.ctx.settings.get(k) : null; return raw && Layouts.isOwn(v) ? v : this.setting(k); };
         if (this.setting('on') === false) return 'off';     // the page's on / off switch (c_on / h_on), the choice kept
         const mode = own ? own.mode : this.driveMode, phev = own ? own.phev : this.drivePhev, variant = own ? own.variant : this.driveVariant;
         if (this.setting('byMode') === true && phev) {
-            const v = this.setting(PHEV_KEY[phev]);
+            const v = get(PHEV_KEY[phev]);
             if (v && v !== 'same') return v;
         }
         // 0.36.0: SPORT INDIVIDUAL's own theme ("same": SPORT's below); the HUD engine has no such setting
         if (this.setting('byMode') === true && mode === 'sport' && variant === 'individual') {
-            const v = this.setting(SPORT_IND_KEY);
+            const v = get(SPORT_IND_KEY);
             if (v && v !== 'same') return v;
         }
         if (this.setting('byMode') === true && mode && MODE_KEY[mode]) {
-            const v = this.setting(MODE_KEY[mode]);
+            const v = get(MODE_KEY[mode]);
             if (v) return v;
         }
-        return this.setting('hudLayout');
+        return get('hudLayout');
+    }
+
+    /* ---------------- own dashboards (0.40.0, user_dash.js) ---------------- */
+
+    /** The own dashboard he chose for now, by its saved id: also when it has no good file (yet, or any more). Null: a theme. */
+    ownWanted() { const v = this.ownDash ? this._chosenName(null, true) : null; return Layouts.isOwn(v) ? v : null; }
+    /** Someone else has the cluster ('held'), or nothing of ours can be drawn now ('notready'); else null. */
+    ownHeld() {
+        const ts = this.targetState, away = !!ts && ts.state !== 'shown' && ts.state !== 'lingering';
+        if (this.claimBy || (away && ts.holder)) return 'held';
+        return !this.client.ready || this.client.quarantined || this.vstate.hold() ? 'notready' : null;
+    }
+    /** Why a dashboard may not be shown for the first time now, else null: 'moving', 'notP' (alerts_demo.js parkedWhy: the car's own
+     *  speed and lever), 'held', 'notready'. */
+    ownAway() { return (this.alertsDemo ? this.alertsDemo.parkedWhy() : 'notP') || this.ownHeld(); }
+    ownMoving() { return this._moving(); }
+    /** The dashboard is really on the glass now, all of it: the renderer there on each connection it uses, the target ours, no layer
+     *  waiting or without its pixels for STALL_WARN_MS. A trial's seconds count only then (user_dash.js). */
+    ownShown() {
+        const ts = this.targetState;
+        if (!this.ownUp || !this.widgets.size || this.vstate.hold() || (ts && ts.state !== 'shown' && ts.state !== 'lingering')) return false;
+        return this._layerRefs().every((r) => {
+            const st = this.layerStates.get(r.key);
+            return r.c.ready && !r.c.quarantined && (!st || st.state === 'shown' || st.state === 'hidden' || (st.state === 'stalled' && !st.long));
+        });
+    }
+    /** The choice drawn anew: a trial began or ended. A screen given to our other engine comes back, as at a pick. */
+    ownAgain() {
+        if (this.screen && this.screen.yielded) this.screen.release();
+        if (this.dials) this.dials.stop('an own dashboard');
+        this._brokenForget();
+        this._rebuild();
+    }
+    /** A trial was passed and its choice is saved: what is up stays when it is that choice; else (it was picked for another
+     *  drive mode) the theme due now is built, while driving only at the next stop: a rebuild takes the speed away for a second. */
+    ownPassed() {
+        if (this._ownStays()) { this.askedName = this.activeName; this._status(); }
+        else if (this.ownUp && this._moving()) { this.rebuildAtStop = true; this._status(); }
+        else this._rebuild();
+    }
+    _ownStays() {
+        return this.ownUp && !this.unproven && this.widgets.size > 0 && this._layoutName() === this.activeName &&
+            typeof this.ownDash.same === 'function' && this.ownDash.same(this.activeName) === true;
+    }
+    /** Own dashboard `id` could not be drawn (its layers are down): to user_dash.js, which refuses the file. -> true: it was its
+     *  trial, and the choice from before is to be drawn. */
+    _ownBroke(id, code) {
+        this.ownUp = false;
+        try { return typeof this.ownDash.broke === 'function' && this.ownDash.broke(id, code) === true; } catch (e) { this.log.error('own dashboard: ' + (e && e.stack || e)); return false; }
+    }
+    /**
+     * The renderer went away while an own dashboard was up: refused at the first loss (at the second within ten minutes cluster-render
+     * shuts the app out, and the cluster is dark each time), and its layers go now, before the client sends them again to the
+     * renderer that comes back. Not when the car is switching off or came on within 10 s: the cluster's display service itself goes and
+     * comes then (vehicle_state.js); but a trial is over even so, without a verdict: a file that may have done it does not get another
+     * 60 s to pass, and none of its layers is sent again. The other connections (ci) of the same loss close a moment later: what stands in its place by then
+     * may be an own dashboard too, and is not refused for it.
+     */
+    _ownLost(what, ci) {
+        const now = this._mono();
+        if (!this.ownUp || !this.started) return;
+        if (this.vstate.hold() || now - this.ownHoldAt < OWN_HOLD_MS) {
+            if (typeof this.ownDash.trialId !== 'function' || !this.ownDash.trialId() || typeof this.ownDash.lost !== 'function') return;
+            this._takeDown();
+            this.ownUp = false;
+            this.ownDash.lost();
+            return;
+        }
+        if (now - this.ownLostAt < OWN_LOSS_MS && this.ownLostOf.has(ci)) return;
+        this.ownLostAt = now;
+        this.ownLostOf = new Set(this.clients.map((c, i) => i));
+        this._layoutBroke(this.activeName, new Error(what), 'link');
+        this._rebuild();                 // at once on what is still connected; else 'ready' does it
+    }
+    /** cluster-render can't draw or refused a layer of the dashboard on trial: that is a verdict (a theme only logs it, but what stands on
+     *  VITAL). A layer no longer ours (the ones just dropped) is none of its business. */
+    _ownLayer(ci, ref, reason) {
+        if (!this.ownUp || !this.ownDash.trialId || !this.ownDash.trialId() || !this._widgetOf(ci, ref)) return false;
+        this._guard('own dashboard', () => {
+            this._layoutBroke(this.activeName, new Error('cluster-render can\'t draw its "' + this._widgetOf(ci, ref) + '"' + (reason ? ': ' + reason : '')), 'draw');
+            this._rebuild();
+        });
+        return true;
+    }
+    _mono() { const t = process.hrtime(); return t[0] * 1000 + t[1] / 1e6; }
+    /** The speed's samples stopped at a standstill, and the car says in another way that it drives (OWN_GEAR, OWN_RPM). A car that says
+     *  neither (an electric one, or in R) can't be told from one that stands: docs/DASH_FORMAT.md. */
+    _ownDrives(car, now) {
+        const live = car.live || {}, fresh = isNum(car.rpmSampleAt) && now - car.rpmSampleAt < OWN_SIGN_MS, gear = isNum(live.gear) ? live.gear : 2;
+        return live.stage === 'D' && fresh && (gear >= OWN_GEAR || (gear === 2 && isNum(live.rpm) && live.rpm >= OWN_RPM));
+    }
+    /**
+     * An own dashboard never stands there without a speed: when the car was moving (3 km/h or more) and no valid speed has come for
+     * OWN_BLIND_MS, BMW's own cluster shows; back after OWN_SEES_MS of speed without a gap. Standing, nothing happens: some cars send
+     * no speed then; but when the gear or the engine says that it drives (_ownDrives), a speed that stood still is no speed, and only a
+     * new sample is one, or the lever in P. The car's own samples, never the demo's. -> true: the layout was made again.
+     */
+    _ownSpeed() {
+        const car = this.demo && this.demo.real, info = car && typeof car.speedInfo === 'function' ? car.speedInfo() : null, now = this._mono();
+        const v = car && car.live ? car.live.speed : null, old = !!info && info.age >= (this.ownBlind ? now - this.ownBlindAt : OWN_BLIND_MS);
+        const drives = !!car && (info ? old && isNum(v) && v < 3 : !isNum(v)) && this._ownDrives(car, now), stands = isNum(v) && v < 3 && !drives && !(this.ownBlind && old && car.live.stage !== 'P');
+        const good = isNum(v) && (stands || (!!info && info.age < OWN_FRESH_MS));
+        if (now - this.ownLookAt > OWN_FRESH_MS) this.ownSpeedAt = now;      // the app starts on the move, or it was picked there
+        this.ownLookAt = now;
+        if (good) { this.ownSpeedAt = stands || !info ? now : now - info.age; if (this.ownSpeedFrom === null) this.ownSpeedFrom = now; } else this.ownSpeedFrom = null;
+        // samples that stopped: the last one said it moves; samples marked invalid leave no last one (car.js speedInfo): car.moving()
+        const was = this.ownBlind, moves = drives || (info ? info.v >= 3 : !!car && typeof car.moving === 'function' && car.moving(3));
+        if (!was) this.ownBlind = this.ownUp && !good && moves && now - this.ownSpeedAt >= OWN_BLIND_MS;
+        else if (good && now - this.ownSpeedFrom >= OWN_SEES_MS) this.ownBlind = false;
+        if (this.ownBlind === was) return false;
+        if (this.ownBlind) this.ownBlindAt = now;
+        this.log.info(this.ownBlind ? 'own dashboard: the speed stopped coming, BMW\'s own cluster shows' : 'own dashboard: the speed is back');
+        if (this._layoutName() === this.askedName) return false;
+        this._rebuild();
+        return true;
     }
 
     /**
@@ -2168,12 +2282,18 @@ class HudApp {
     }
     /** The vehicle state changed: drop at switch-off, build again once it is back to normal. */
     _vehicleState() {
+        this.ownHoldAt = this._mono();
         if (this.vstate.drop()) this._rebuild();
         else if (!this.vstate.hold() && (this.vehHeld || this.vehPending)) this._rebuild();
         else this._status();
     }
 
     _layoutLabel(name) {
+        if (this.ownDash && Layouts.isOwn(name)) {          // its name is for the page; the log has its id
+            let t = null;
+            try { t = this.ownDash.title ? this.ownDash.title(name) : null; } catch (e) { t = null; }
+            return typeof t === 'string' && t ? t.slice(0, 24) : name;
+        }
         const lay = this.ctx.settings.item('hudLayout');
         const o = lay && (lay.options || []).find((x) => x[0] === name);
         return o ? o[1] : CAL_NAMES[name] || name;
@@ -2388,6 +2508,7 @@ class HudApp {
     /** The holiday whose light string (garland.js) this layout gets, or null: not on a calibration layout, nor on a
      *  theme with holiday editions of its own (Ribbon hangs its own bulbs). */
     _garlandHoliday(name, shown) {
+        if (this.ownUp) return null;                        // an own dashboard shows what its file says, and costs what it was checked for
         if (CAL_LAYOUTS[name] || shown.some((w) => ['grid', 'gridlabels', 'swatch', 'swatchimg'].indexOf(w.type) >= 0)) return null;
         const base = this.layoutTheme && THEMES[this.layoutTheme];
         if (base && base.holidays) return null;
@@ -3491,8 +3612,12 @@ class HudApp {
             this.log.info('off: nothing drawn, BMW\'s own ' + (this.target === 'panel' ? 'cluster' : 'HUD') + ' shows');
             return;
         }
+        // 0.40.0: an own dashboard that failed its trial just now: the choice from before, not a stand-in (once more at most a trial:
+        // _ownBroke refused that file)
+        const built = this._tryBuild(name);
+        if (!built && Layouts.isOwn(name) && !this.broken.has(name)) return this._rebuildInner();
         // the one asked for, else the first of its stand-ins that can be drawn
-        const to = [name].concat(CAL_LAYOUTS[name] ? [] : this._standIns(name)).find((n) => this._tryBuild(n));
+        const to = built ? name : CAL_LAYOUTS[name] ? undefined : this._standIns(name).find((n) => this._tryBuild(n));
         if (to) {
             this.problem = null;
             this.fallback = to === name ? null : { from: name, to, why: this.broken.get(name) };
@@ -3538,6 +3663,7 @@ class HudApp {
         this.mapLayout = false;
         this.mapStrict = false;
         this.limitUp = false; this.camPlate = null; this.lightsOn = false;
+        this.ownUp = false;
         this.mapRect = null;
         this.mapShown = this.setting('mapUp');
         this.resolved = null;
@@ -3561,8 +3687,9 @@ class HudApp {
     }
     /** The layouts that broke are tried again at the next rebuild (a theme picked, a file or the size changed). */
     _brokenForget() { this.broken.clear(); }
-    /** Layout `name` threw e (loading, building, its first tick): remembered with the reason, every layer and asset of it down. */
-    _layoutBroke(name, e) {
+    /** Layout `name` threw e (loading, building, its first tick): remembered with the reason, every layer and asset of it down. code
+     *  (0.40.0): what an own dashboard is refused for ('throw' when not given; the file's own reason first). */
+    _layoutBroke(name, e, code) {
         const why = String((e && e.message) || e);
         this.broken.set(name, why);
         if (this.resolved) this.log.error('hud layout "' + name + '" broke: ' + ((e && e.stack) || e));      // a layout that loads: the place in the code
@@ -3571,6 +3698,7 @@ class HudApp {
         this.assetsMade.forEach((a) => { a.map.delete(a.key); a.c.drop(a.ref); });      // after the layers: none samples them now
         this.assetsMade = [];
         this.unproven = false;
+        if (this.ownDash && Layouts.isOwn(name) && this._ownBroke(name, (e && e.dash) || code || 'throw')) this.broken.delete(name);
     }
     /** cluster-render can't draw layer ref: true when the theme stands on it (VITAL), and another one is drawn in its place now. */
     _vitalGone(ci, ref, reason) {
@@ -3579,7 +3707,7 @@ class HudApp {
         if (!id) return false;
         this._guard('fallback', () => {
             if (this.lastGood === this.activeName) this.lastGood = this.goodBefore;       // it drew by our side: the one before it stands in
-            this._layoutBroke(this.activeName, new Error('cluster-render can\'t draw its "' + id + '"' + (reason ? ': ' + reason : '')));
+            this._layoutBroke(this.activeName, new Error('cluster-render can\'t draw its "' + id + '"' + (reason ? ': ' + reason : '')), 'draw');
             this._rebuild();
         });
         return true;
@@ -3605,6 +3733,7 @@ class HudApp {
     }
     /** Whether `name` comes from the data folder at the size now (an override, a layout that is not built in). */
     _ownLayout(name) {
+        if (Layouts.isOwn(name)) return true;
         const sized = this.fitPlan ? this.layouts.sizedFile(name, this.size) : null;
         return sized ? sized.where === 'data' : this.layouts.ownFile(name);
     }
@@ -3625,9 +3754,12 @@ class HudApp {
         this._wazeWant();
         this.mapShown = this.setting('mapUp');       // a strict window is closed again until the map is in it
         this.layoutSlots = layout.slots || [];
-        this.layoutTheme = layout.theme && THEMES[layout.theme] ? layout.theme : null;
+        // the colours: a theme's by its name, or (0.40.0, own dashboards) the table the layout brings itself
+        const table = layout.theme && typeof layout.theme === 'object' ? layout.theme : null;
+        this.ownUp = layout.own === true;
+        this.layoutTheme = table ? table.name : layout.theme && THEMES[layout.theme] ? layout.theme : null;
         this.themeName = this._themeName();
-        this.theme = THEMES[this.themeName] || THEMES.classic;
+        this.theme = table || THEMES[this.themeName] || THEMES.classic;
         this.hudHoliday = this._hudHoliday();      // the HUD's holiday colours (hud_holiday.js), null for none
         if (this.hudHoliday) this.theme = hudHoliday.theme(this.theme, this.hudHoliday);
         this.nightOn = this._nightDim();
@@ -3928,7 +4060,10 @@ class HudApp {
         } else if (w.type === 'gridlabels') this._paintGridLabels(x);
         else if (w.type === 'nav') this._navCreate(x);
         else if (w.type === 'garland') { x.tw = new Garland.Twinkle(w); this._blit(x, null, Garland.paint(w, x.tw.lvl, null)); }
-        else if (w.type === 'icon') this._blit(x, null, paintIcon(w.icon, w.w, w.h, color(t, w.color || 'fg')));
+        else if (w.type === 'icon') {
+            x.gone = this._iconGone(x);
+            if (!x.gone) this._blit(x, null, paintIcon(w.icon, w.w, w.h, color(t, w.color || 'fg')));
+        }
         else if (w.type === 'sdash') {
             c.uniform(ref, 'u_size', [w.w, w.h]);
             c.uniform(ref, 'u_geo', w.geo);
@@ -4454,7 +4589,8 @@ class HudApp {
         return Math.min(m.total, m.elapsed + run);
     }
 
-    /** "showWhen": "media" / "!media", "mapUp" / "!mapUp", "runCard", "gBall" (0.34.0 G-ball), "cold" / "fullLoad" (0.34.0 HUD Auto): empty otherwise. */
+    /** "showWhen": "media" / "!media", "mapUp" / "!mapUp", "runCard", "gBall" (0.34.0 G-ball), "cold" / "fullLoad" (0.34.0 HUD Auto),
+     *  "mode:sport,individual" / "!mode:..." (0.40.0): empty otherwise. One this app does not know holds, but not in an own dashboard. */
     _shownNow(w) {
         const sw = w.showWhen;
         if (Array.isArray(sw)) return sw.every((one) => this._shownNow({ showWhen: one }));   // every one holds
@@ -4479,7 +4615,18 @@ class HudApp {
             const on = !!(a && (sw === 'cold' || sw === '!cold' ? a.cold : a.full));
             return sw.charAt(0) === '!' ? !on : on;
         }
-        return true;
+        const m = typeof sw === 'string' ? /^(!?)mode:([a-z,]+)$/.exec(sw) : null;
+        if (m) return (m[2].split(',').indexOf(this._modeId()) >= 0) !== (m[1] === '!');
+        return sw === undefined || !this.ownUp;
+    }
+    /** 0.40.0: an icon in a sheet whose "showWhen" does not hold: painted empty (its sheet stays up). One with a layer of its own hides with it. */
+    _iconGone(x) { return !!x.sheet && x.w.showWhen !== undefined && !this._shownNow(x.w); }
+    /** 0.40.0: the drive mode now as "showWhen" "mode:" names it (shared/dash/sources.js MODES): comfort, comfortplus, adaptive,
+     *  sport, sportplus, individual (any of the three), eco, ecoplus; null while the car has not said. */
+    _modeId() {
+        const v = this.driveVariant;
+        if (!this.driveMode) return null;
+        return v === 'adaptive' || v === 'individual' ? v : this.driveMode + (v === 'plus' ? 'plus' : '');
     }
 
     /**
@@ -4502,6 +4649,7 @@ class HudApp {
         if (this.rebuildAtStop && !this._moving()) { this.rebuildAtStop = false; this._rebuild(); return; }
         if (this._calCheck()) return;      // 0.36.0: a calibration picture dropped on the move (the layout made again)
         if (this.dials && this.dials.check()) return;
+        if ((this.ownUp || this.ownBlind) && this._ownSpeed()) return;      // 0.40.0: no own dashboard without a speed
         this._gTick(now);
         const b = this._boost();
         if (isNum(b) && (!isNum(this.boostPeak) || b > this.boostPeak)) this.boostPeak = b;
@@ -4523,7 +4671,10 @@ class HudApp {
         this._gBallTogether();             // 0.34.0: the G-ball and the music / trip words in the same tick
         if (this.unproven) { this._firstTick(now); return; }      // 0.38.0: just built: a throw now is the layout's
         // one closure per tick, not a closure and a label string per widget (20 Hz): the label only when one throws
-        this.widgets.forEach((x) => { try { this._update(x, now, false); } catch (e) { this.log.error('hud widget ' + x.w.id + ': ' + (e && e.stack || e)); } });
+        let bad = null;
+        this.widgets.forEach((x) => { try { this._update(x, now, false); } catch (e) { if (this.ownUp) bad = bad || e; else this.log.error('hud widget ' + x.w.id + ': ' + (e && e.stack || e)); } });
+        // 0.40.0: a theme goes on without that widget; an own dashboard is refused: nobody looked at its drawing but its owner
+        if (bad) { this._layoutBroke(this.activeName, bad); this._rebuild(); }
     }
 
     /** The car's own data says it is moving (3 km/h or more; a speed marked invalid right after driving still counts,
@@ -4742,6 +4893,11 @@ class HudApp {
             });
             this._blitDiff(x, buf);
         } else if (w.type === 'icon') {
+            const gone = this._iconGone(x);
+            if (gone !== (x.gone || false)) {
+                x.gone = gone;
+                this._blit(x, null, gone ? Buffer.alloc(w.w * w.h * 4, 0) : paintIcon(w.icon, w.w, w.h, color(this.theme, w.color || 'fg')));
+            }
             if (!isNum(w.fuelLow) || (!force && now - x.lastPaint < TEXT_CHECK_MS)) return;      // the others never change
             x.lastPaint = now;
             const low = this._fuelLow(w);

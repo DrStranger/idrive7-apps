@@ -45,6 +45,20 @@ function menu() {
 // 0.38: they never speak of removing the old map app: only the card on the main screen does, once it is safe (page_status.js)
 const NEWS = [
     {
+        v: '0.40',
+        head: () => L('your own dashboards: drawn on your site, shown by the car'),
+        items: () => [
+            [L('Draw a dashboard yourself in the browser and send it to the car'), L('On your server\'s site: {0}', menu('Dashboards'))],
+            [L('The first time it is shown for 60 seconds, parked: keep it or put the old one back'), L('The picture on the cluster card, then {0}', menu('Your own dashboards'))],
+            [L('After that it is a theme like the others: by the arrows and for each drive mode'), menu('More', 'Themes by mode')],
+            [L('If it fails or the speed stops coming, a ready theme or BMW\'s cluster comes by itself'), L('The reason is on the main screen')],
+        ],
+        todo: () => [
+            L('Update your server first: the dashboards are drawn on it'),
+            L('Parked, look from the driver\'s seat: is the speed seen well, are the edges whole? Take a photo'),
+        ],
+    },
+    {
         v: '0.39',
         head: () => L('a new theme: the map across the whole cluster'),
         items: () => [
@@ -71,19 +85,6 @@ const NEWS = [
         todo: () => [
             L('With the arrows on the cluster card find {0}', L('BMW with the map')),
             L('No map in the middle? In BMW\'s cluster settings choose Map for the centre'),
-        ],
-    },
-    {
-        v: '0.37',
-        head: () => L('finds your Wi-Fi when parked'),
-        items: () => [
-            [L('Parked after a drive with Recorder on, the car looks for your saved Wi-Fi at once and sends the trips'), L('How it is now: {0}', menu('More', 'Server'))],
-            [L('Turned the phone\'s hotspot on? A button looks for it at once'), L('Parked: {0}', menu('More', 'Server', 'Find a network now'))],
-            [L('After every trip the app\'s log goes to your server and is erased in the car; a copy of the map\'s log goes too'), menu('More', 'About')],
-        ],
-        todo: () => [
-            L('Store › Wi-Fi: turn it on, join your garage\'s network once and leave Wi-Fi on'),
-            L('On the iPhone, in Personal Hotspot, turn on Maximize Compatibility'),
         ],
     },
 ];

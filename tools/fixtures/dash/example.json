@@ -1,0 +1,28 @@
+{
+  "format": "catdash",
+  "v": 1,
+  "need": [],
+  "id": "b_example",
+  "rev": 1,
+  "name": "Карта",
+  "from": "blank",
+  "for": "panel",
+  "size": [1920,720],
+  "strip": "own",
+  "palette": {"fg":"#F4F7FC","dim":"#96AACD","accent":"#3CD7FF","track":"#28303C","line":"#46506480"},
+  "alert": {"x":610,"y":470,"w":700,"h":160},
+  "groups": [{"id":"ind","name":"Только в SPORT INDIVIDUAL и SPORT+","when":[{"mode":["individual","sportplus"]}]}],
+  "elements": [
+    {"id":"map","type":"map","shape":"wide","x":144,"y":76,"radius":90},
+    {"id":"spd_bg","type":"shape","x":168,"y":340,"w":372,"h":206,"fill":"#000000B8","line":"@line","border":2,"radius":18},
+    {"id":"speed","type":"text","x":184,"y":356,"w":340,"h":116,"text":"{speed}","font":{"face":"calm","px":150},"align":"center"},
+    {"id":"speed_u","type":"text","x":254,"y":490,"w":200,"h":36,"text":"{speed.unit}","font":{"face":"label","px":34},"color":"@dim","align":"center"},
+    {"id":"gear_bg","type":"shape","x":1560,"y":420,"w":192,"h":126,"fill":"#000000B8","line":"@line","border":2,"radius":18},
+    {"id":"gear","type":"text","x":1572,"y":440,"w":168,"h":86,"text":"{gear}","font":{"face":"calmgear","px":110},"align":"center","shift":"red"},
+    {"id":"rev","type":"bar","src":"rpm","x":480,"y":640,"w":960,"h":12,"min":0,"max":7000,"segments":70,"gap":2,"color":"@fg","zones":[{"from":5500,"color":"@accent"},{"from":6200,"color":"@hot"}]},
+    {"id":"oil","type":"text","x":150,"y":588,"w":300,"h":34,"text":"OIL {oil}{oil.unit}","font":{"face":"label","px":24},"color":"@dim"},
+    {"id":"boost","type":"text","x":1470,"y":588,"w":300,"h":34,"text":"BOOST {boost}","font":{"face":"label","px":24},"color":"@dim","align":"right","group":"ind"},
+    {"id":"trip","type":"text","x":660,"y":582,"w":600,"h":34,"text":"{tripDist} {tripDist.unit} · {tripTime}","font":{"face":"text","px":26},"color":"@dim","align":"center"},
+    {"id":"nomap","type":"text","x":560,"y":280,"w":800,"h":52,"text":"Карта ждёт телефон","font":{"face":"text","px":38},"color":"@dim","align":"center","when":[{"is":"map","not":true}]}
+  ]
+}

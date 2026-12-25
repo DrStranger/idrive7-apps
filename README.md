@@ -122,6 +122,8 @@ The original README follows, its app sections changed to this fork's one app.
 
 **On the cluster:** redraws the whole instrument cluster in a theme of your choice: Map, the phone's map across the whole cluster with the scales round it, a GT3 race dash, an M-style cluster, an M view like the newer M cars, Vector with a music panel, a Sport view, Minimal, Track, Drag with a 0-100 timer, Rally with a G-meter, Retro 80s, Cruise, Dyno, a tile dash in BMW M colours, or Ribbon, with holiday editions.
 
+**Your own dashboards** (since 0.40.0): draw the cluster yourself in the browser, on your own server's site, and send it to the car. The first time it runs for 60 seconds, parked, and you keep it or put the old one back; then it is a theme like the others. No file can hide the speed or BMW's warnings, and one that fails gives way to a ready theme by itself. [More](apps/cat_clusters/README.md#your-own-dashboards-свои-приборы)
+
 **On the HUD:** puts your own readouts on the windshield HUD: gear, shift lights, boost, oil, coolant and intake temperatures, a G-meter, trip figures and turn-by-turn directions. Twelve layouts, in Classic, M and Night colours (Cruise and Retro bring their own).
 
 **Runs:** every drive's 0-100 and 80-120 km/h are timed by themselves, on the car's own speed signal; a quick one shows its time for 6 s in the cluster theme's warnings box (with BMW's warnings in the theme on) and on the HUD's Daily (480x240), with your best in that drive mode.
@@ -168,7 +170,7 @@ iDrive has internet (the Store's Wi-Fi, for example the phone's hotspot). The se
 runs on any small VPS with Docker and a domain ([server/README.md](server/README.md), quick start in Russian). Set it
 up once, parked: «Сервер» → type the site's name in iDrive's keyboard → open pairing on the server's `/cars` page →
 «Принять» next to the code the car shows. After a trip the app's own log goes to that
-server too, and a copy of Maps on cluster's log with names, addresses and positions cut out. Nothing else leaves the car, except the server's name asked from public DNS
+server too, and a copy of Maps on cluster's log with names, addresses and positions cut out. It is also the server that hears which of your own dashboards the car has. Nothing else leaves the car, except the server's name asked from public DNS
 (1.1.1.1 / 9.9.9.9) when the hotspot's DNS does not answer (app.json `config.recorder.publicDns` false turns that
 off); the position and the server's key never go into the app's log. [More in the app's page](apps/cat_clusters/README.md#trip-recorder-самописец)
 

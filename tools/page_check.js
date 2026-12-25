@@ -124,6 +124,11 @@
  * once. «Карта»'s two rows: every value of both displays and each link, the exact lines sent, neither changing the
  * other's display; an engine that is not ours never told green about its HUD map.
  *
+ * 0.40 (ownDash): the owner's own dashboards (page_dash.js) over a real shared/user_dash.js in the world's folder (makeWorld o.dash): without one
+ * the gallery has nothing new but a quiet «Свои приборы ›» and the view behind it; with some, the tabs «Готовые» | «Свои», up to twelve
+ * cards with what is with each, every answer of the server under them, every «why not» of a press, the trial's view in each state, the
+ * main screen's lines; from every own dashboard the arrows, the gallery and the switch lead out. --own runs this part alone.
+ *
  * It loads shared/ as the car does ("./kit/<x>" from shared/ is kit/runtime/<x>.js; shared/panel and shared/hud are
  * apps/cat_clusters/panel and hud), like tools/hud_fit_check.js. Data goes to a temporary folder; nothing of the repo
  * is written. Node 8 or later.
@@ -484,6 +489,7 @@ async function makeWorld(o) {
     const HudApp = require(path.join(SHARED, 'hud.js'));
     const SettingsView = require(path.join(SHARED, 'settings_view.js'));
     try { fs.mkdirSync(path.join(w.dir)); } catch (e) { /* there */ }
+    w.dash = o.dash ? await dashWorld(w, o.dash) : null;
     w.engines = ORDER.map((id) => {
         const e = ENGINES[id];
         const settings = new SettingsView(w.store, { prefix: e.prefix, own: e.own, shared: SHARED_KEYS });
@@ -494,7 +500,8 @@ async function makeWorld(o) {
             Object.assign(config, all[id]);
             const dataDir = path.join(w.dir, e.dir);
             try { fs.mkdirSync(dataDir); } catch (x) { /* there */ }
-            hud = new HudApp({ log: logger(w, e.tag || id), settings, signals: w.signals, spec: Object.assign({}, APP_JSON, { id: e.hello, config }), dataDir, clock: w.clock });
+            hud = new HudApp({ log: logger(w, e.tag || id), settings, signals: w.signals, spec: Object.assign({}, APP_JSON, { id: e.hello, config }), dataDir, clock: w.clock, ownDash: id === 'cluster' && w.dash ? w.dash.ud : null });
+            if (id === 'cluster' && w.dash) w.dash.ud.attach(hud);
         }
         return { id, name: e.name, hud, settings, cfg: Object.assign({ title: APP_JSON.title }, CFG[id] || {}) };
     });
@@ -535,6 +542,7 @@ async function makeWorld(o) {
         w.cams = o.cams === null ? null : camsWorld(w, o.cams);
         w.engines.forEach((e) => { if (e.hud) e.hud.cams = w.cams ? w.cams.show : null; });
         w.page = new Page(w.ctx, o.pageEngines ? w.engines.filter((e) => o.pageEngines.indexOf(e.id) >= 0) : w.engines, { recorder: w.rec, clock: w.clock, woc: w.woc, cams: w.cams ? w.cams.show : null, sig: o.sig || null, updater: w.upd });
+        if (w.dash) { w.page.dash = w.dash.ud; w.page.dashJob = w.dash.job; }
         await Promise.resolve(w.page.start());
     } catch (e) { problem('page start [' + w.name + ']', e && e.stack || e); w.page = null; }
     await flush();
@@ -752,6 +760,46 @@ function camsWorld(w, set) {
     return out;
 }
 
+/**
+ * 0.40: the owner's own dashboards for a world: a real shared/user_dash.js on its folder, files as the job would bring them, and a stand-in job.
+ * o: { items: [{ id, name, is: 'good' | 'new' | 'refused', code, newer: 'new' | 'refused', thumb: a theme's name }], job: over its view(),
+ * full, set(ud, job) }.
+ */
+async function dashWorld(w, o) {
+    const UserDash = require(path.join(SHARED, 'user_dash.js')), D = require(path.join(SHARED, 'dash'));
+    const ud = new UserDash({ dataDir: w.dir, version: APP_JSON.version, log: logger(w, 'dash') });
+    ud.open();
+    const take = async (it, rev) => {
+        const d = D.blank(it.id); d.rev = rev; d.name = it.name;
+        d.elements.push({ id: 'rev', type: 'bar', src: 'rpm', x: 480, y: 440, w: 960, h: 12, min: 0, max: 7000 });
+        if (it.thumb) d.thumb = 'data:image/png;base64,' + themePng(it.thumb).toString('base64');
+        const body = Buffer.from(JSON.stringify(d));
+        const r = await ud.take({ id: it.id, rev, sha: require('crypto').createHash('sha256').update(body).digest('hex'), bytes: body.length, name: it.name, need: [] }, body);
+        if (r) problem('own dashboard ' + it.id, r);
+        return ud.items.get(it.id);
+    };
+    for (const it of o.items || []) {
+        const x = await take(it, 1);
+        if (it.is === 'good') { x.good = x.fresh; x.fresh = null; if (it.newer) await take(it, 2); }
+        if (it.is === 'refused' || it.newer === 'refused') { x.seen = x.fresh.sha; ud._bad(x, x.fresh, it.code || 'throw'); }
+    }
+    ud.full = o.full === true;
+    const job = { kicks: [], v: Object.assign({ ready: true, host: true, busy: false, why: null, at: Date.now() - 5 * 60000 }, o.job), view() { return Object.assign({}, job.v); }, kick(x) { job.kicks.push(x); }, onChange() { return () => {}; } };
+    await ud.io;
+    return { ud, job };
+}
+/** An 8-bit PNG of RGB rows (what a browser's canvas gives), from a theme's own little picture. */
+const PNGS_OF = {};
+function themePng(name) {
+    if (PNGS_OF[name]) return PNGS_OF[name];
+    const zlib = require('zlib'), p = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps', 'cat_clusters', 'panel', 'previews', name + '.json'), 'utf8')).small, px = zlib.inflateSync(Buffer.from(p.z, 'base64'));
+    const raw = Buffer.alloc((p.w * 3 + 1) * p.h);
+    for (let y = 0; y < p.h; y++) for (let x = 0; x < p.w; x++) px.copy(raw, y * (p.w * 3 + 1) + 1 + x * 3, (y * p.w + x) * 4, (y * p.w + x) * 4 + 3);
+    const part = (t, d) => { const b = Buffer.alloc(12 + d.length); b.writeUInt32BE(d.length, 0); b.write(t, 4, 'latin1'); d.copy(b, 8); return b; };       // no sum: our reader does not ask for it
+    const head = Buffer.alloc(13); head.writeUInt32BE(p.w, 0); head.writeUInt32BE(p.h, 4); head[8] = 8; head[9] = 2;
+    return (PNGS_OF[name] = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10]), part('IHDR', head), part('IDAT', zlib.deflateSync(raw)), part('IEND', Buffer.alloc(0))]));
+}
+
 /* ---------------- drawing a frame, reading it ---------------- */
 
 /** Draw one frame (the page's loop function, as the kit calls it) and read it: texts, targets, images. */
@@ -851,6 +899,8 @@ function checkFrame(s, meta) {
     const mapRaw = (s.w && s.w.page && s.w.page._mapRaw) || [];
     // 0.33.0: the sources of the cameras' base as the pack names them (Latin, folded to the page's letters: page_cams.js raw())
     const camsRaw = meta.view === 'camsCountries' ? (s.w && s.w.page && s.w.page._camsRaw) || [] : [];
+    // 0.40: the names the owner gave his dashboards: his words, in any letters
+    const dashRaw = (s.w && s.w.dash && s.w.dash.ud.view().items.map((x) => x.name).filter(Boolean)) || [];
     const isDev = (t) => meta.dev || mapRaw.indexOf(t.s) >= 0 || camsRaw.indexOf(t.s) >= 0;
     s.texts.forEach((t, idx) => {
         if (t.frame) return;
@@ -878,11 +928,11 @@ function checkFrame(s, meta) {
         if (s.lang === 'ru' && !isDev(t)) {
             // («Cluster renderer» broken over two lines is that name still)
             const nx = s.texts[idx + 1], pv = s.texts[idx - 1], own = nx && /Cluster$/.test(t.s) && /^renderer/.test(nx.s) ? t.s.slice(0, -7) : pv && /^renderer/.test(t.s) && /Cluster$/.test(pv.s) ? t.s.slice(8) : t.s;
-            const left = latinLeft(own);
+            const left = latinLeft(dashRaw.reduce((a, n) => a.split(n).join(' '), own));
             if (left) issue('latin', where, '"' + clip(t.s) + '": Latin "' + left + '"');
         }
         if (s.lang === 'en') {
-            const cyr = t.s.replace(/Русский/g, '');
+            const cyr = dashRaw.reduce((a, n) => a.split(n).join(' '), t.s.replace(/Русский/g, ''));
             if (/[Ѐ-ӿ]/.test(cyr)) issue('cyrillic', where, '"' + clip(t.s) + '"');
         }
         // 4. cut: past the page's sides, wider than its button, or ended with "…" that is no phrase of the dictionary
@@ -1227,9 +1277,10 @@ function mainChecks(w, s, state) {
 
 /** What the spec says a view shows (Russian words, checked on the Russian run). */
 const EXPECT = {
-    // 0.39: the newest notes: the Map theme, what lies over the map, its limit; what to do
-    news: [/^ЧТО ДЕЛАТЬ$/, /^Тема «Карта»: карта телефона на весь экран, скорость и обороты по краям$/, /^Поворот, музыка и предупреждения BMW — поверх карты$/, /^Стрелками у картинки приборов найдите тему «Карта»$/, /^Перед камерой рядом со скоростью стоит её лимит$/, /^Знака самой дороги нет: BMW не отдаёт его приложениям$/,
-        /^Это увеличенная картинка телефона: мелкие названия улиц чуть размыты$/, /^Яркость карты ночью: плитка «Карта» › «Карта ночью»$/, /Эта страница всегда в «Ещё»/],
+    // 0.40: the newest notes: his own dashboards, where they are drawn and where they are here, the trial, what comes when one fails; what to do
+    news: [/^ЧТО ДЕЛАТЬ$/, /^Нарисуйте приборы сами в браузере и отправьте в машину$/, /^На сайте вашего сервера: «Приборы»$/, /^Первый показ — проба на 60 секунд, на стоянке: оставить или вернуть прежние$/,
+        /^Картинка на карточке приборов, затем «Свои приборы»$/, /^Дальше это обычная тема: стрелками и для каждого режима езды$/, /^Сбой или нет скорости — сами встанут готовая тема или приборы BMW$/,
+        /^Сначала обновите свой сервер: рисуют на нём$/, /хорошо ли видна скорость, целы ли края\? Сделайте фото$/, /Эта страница всегда в «Ещё»/],
     more: [/^Что нового$/, /Темы по режимам/, /Датчики в темах/, /Вид приборов/, /Вид HUD/, /HUD: положение/, /Предупреждения и лампы/, /G-метр/, /Машина и единицы/, /(^| )Демо( |$)/, /Самописец/, /^Сервер$/, /^О приложении$/],
     p1: [/Менять тему с режимом езды/, /COMFORT/, /SPORT/, /ECO PRO/],
     p3: [/Шильдик/, /Сама карта — в карточке «Карта» на главном экране\./, /Ночью темнее/, /Показывать наддув/, /Предупреждения BMW внутри темы/, /Не закрывать нижнюю полосу BMW/, /Праздничное оформление/],
@@ -2024,7 +2075,7 @@ function appJson() {
     ok(ul && ul.type === 'choice' && ul.default === 'auto' && JSON.stringify((ul.options || []).map((o) => o[0])) === '["auto","ru","en"]', 'app.json: uiLanguage (auto, ru, en; auto)', JSON.stringify(ul));
     const main = (APP_JSON.screens || []).find((x) => x.name === 'MAIN');
     ok(main && JSON.stringify(main.buttons) === JSON.stringify([['BTN_SETTINGS', 'All settings']]), 'app.json: the MAIN screen has only BTN_SETTINGS "All settings"', JSON.stringify(main && main.buttons));
-    ok(APP_JSON.version === '0.39.0', 'app.json: version 0.39.0', APP_JSON.version);
+    ok(APP_JSON.version === '0.40.0', 'app.json: version 0.40.0', APP_JSON.version);
     const shared = APP_JSON.shared || [];
     const want = ['page_text.js', 'page_status.js', 'page_views.js', 'pick_sheet.js', 'alerts_demo.js', 'page_recorder.js',
         'rec_format.js', 'rec_store.js', 'rec_signals.js', 'recorder.js', 'rec_upload.js', 'rec_roots.js', 'woc_ctl.js', 'page_map.js',
@@ -3996,14 +4047,17 @@ async function newsChecks() {
         i18n.forceLanguage(lang);
         try { return NW.NEWS.map((n) => ({ v: n.v, head: n.head(), items: n.items(), todo: n.todo() })); } finally { i18n.forceLanguage('en'); }
     };
-    // N9a the notes: newest first, the newest is app.json's version, KEEP 3 (0.39, 0.38, 0.37), each 1-5 lines and at most 2 to do
-    await sub('the notes newest first, the newest of app.json\'s version, KEEP 3 (0.39, 0.38, 0.37; no 0.36), 1-5 lines and 0-2 to do each, in en and ru', (name) => {
+    // N9a the notes: newest first, the newest is app.json's version (or the next one's, written before app.json is raised),
+    // KEEP 3 (0.40, 0.39, 0.38), each 1-5 lines and at most 2 to do
+    await sub('the notes newest first, the newest of app.json\'s version, KEEP 3 (0.40, 0.39, 0.38; no 0.37), 1-5 lines and 0-2 to do each, in en and ru', (name) => {
         const bad = [];
         NW.NEWS.forEach((n, i) => { if (i && NW.cmp(NW.NEWS[i - 1].v, n.v) <= 0) bad.push('order ' + NW.NEWS[i - 1].v + ' ' + n.v); });
         const mm = (v) => String(v).split('.').slice(0, 2).join('.');
-        if (mm(latest) !== mm(APP_JSON.version)) bad.push('newest ' + latest + ' for app.json ' + APP_JSON.version);
+        const next = mm(APP_JSON.version).split('.').map((x, i) => Number(x) + i).join('.');
+        if (mm(latest) === next) info('«Что нового»', latest + ' is written, app.json is still ' + APP_JSON.version + ': raise it with the release');
+        else if (mm(latest) !== mm(APP_JSON.version)) bad.push('newest ' + latest + ' for app.json ' + APP_JSON.version);
         if (NW.KEEP !== 3 || NW.NEWS.length > NW.KEEP) bad.push(NW.NEWS.length + ' versions, KEEP ' + NW.KEEP + ' (3: this one and the 2 before it)');
-        if (J(NW.NEWS.map((n) => n.v)) !== J(['0.39', '0.38', '0.37'])) bad.push('the versions ' + NW.NEWS.map((n) => n.v).join(' ') + ' (0.39 0.38 0.37)');
+        if (J(NW.NEWS.map((n) => n.v)) !== J(['0.40', '0.39', '0.38'])) bad.push('the versions ' + NW.NEWS.map((n) => n.v).join(' ') + ' (0.40 0.39 0.38)');
         ['ru', 'en'].forEach((lang) => {
             notesIn(lang).forEach((n) => {
                 if (!(n.items.length >= 1 && n.items.length <= 5)) bad.push(lang + ' ' + n.v + ' ' + n.items.length + ' lines');
@@ -4055,6 +4109,13 @@ async function newsChecks() {
             if (!n.items.some((it) => /увеличенная картинка телефона/.test(it[0]))) bad.push('its limit is not said');
             if (!n.items.some((it) => /^Знака самой дороги нет/.test(it[1]))) bad.push('the road\'s own limit: not said that it is not there');
             if (n.todo[0] !== 'Стрелками у картинки приборов найдите тему «Карта»') bad.push('to do 1: ' + n.todo[0]);
+        }
+        // 0.40: his own dashboards: where they are drawn, where they are here, that the first show is a trial, parked, and what is there when one fails
+        const o = ru.find((x) => x.v === '0.40');
+        if (!o || o.items.length !== 4 || o.todo.length !== 2) bad.push('0.40: ' + (o ? o.items.length + ' lines, ' + o.todo.length + ' to do' : 'none'));
+        else {
+            if (!/«Приборы»/.test(o.items[0][1]) || !/«Свои приборы»/.test(o.items[1][1]) || o.items[2][1].indexOf(mModes) < 0) bad.push('0.40, where: ' + o.items.map((it) => it[1]).join(' / '));
+            if (!/60 секунд, на стоянке/.test(o.items[1][0]) || !/приборы BMW/.test(o.items[3][0]) || !/^Сначала обновите свой сервер/.test(o.todo[0])) bad.push('0.40, what: ' + o.items.map((it) => it[0]).join(' / '));
         }
         ok(!bad.length, name, bad.join(' | '));
     });
@@ -4979,6 +5040,107 @@ async function lookChecks() {
     }
 }
 
+/* ---------------- 0.40: the owner's own dashboards ---------------- */
+
+const OWN3 = [{ id: 'u_aaaaaa', name: 'Ночная', is: 'good', thumb: 'gt3' }, { id: 'u_bbbbbb', name: 'Track 2', is: 'new', thumb: 'track' }, { id: 'u_cccccc', name: 'Проба с картой', is: 'refused', code: 'link', thumb: 'm' }];
+const OWN12 = ['bigmap', 'gt3', 'm', 'mview', 'minimal', 'cruise', 'rally', 'retro80s', 'sport', 'track', 'gt3', 'm'].map((t, i) => ({
+    id: 'u_x' + (10000 + i), name: ['Карта и скорость', 'Ночная', 'М', 'Утро', 'Тихая', 'Круиз на юг', 'Зима', 'Ретро 80-х', 'Трасса', 'Очень длинное имя 24 зн.', 'Город', 'Двенадцатая'][i], thumb: t,
+    is: i < 5 ? 'good' : i < 7 ? 'new' : 'refused', newer: i === 1 ? 'new' : i === 2 ? 'refused' : undefined, code: ['shader', 'throw', 'need', 'died', 'draw'][i - 7] || 'link',
+}));
+async function ownDash(lang) {
+    const L = lang === 'ru', T = lang + ' 0.40 ';
+    const world = (name, o) => makeWorld(Object.assign({ name: lang + ' own ' + name, lang, hud: '480x240' }, o));
+    // a theme that breaks is a line in the log: ours, asked for here
+    const broken = (w, code) => { const np = problems.length; eng(w, 'cluster')._layoutBroke('u_bbbbbb', new Error('asked for'), code); const got = problems.splice(np); if (got.length !== 1 || !/asked for/.test(got[0])) problems.push.apply(problems, got.concat('not one line')); eng(w, 'cluster')._rebuild(); };
+    const own = async (w) => { let s = await goMain(w); s = await pressKey(w, s, 'gallery:cluster'); if (s.keys.indexOf('tab:own') >= 0) s = await pressKey(w, s, 'tab:own'); await clock.tick(50); await new Promise((r) => REAL.setTimeout(r, 30)); return frame(w); };
+    const has = (s, re, where) => { if (L && !s.has(re)) issue('words', lang + ' own ' + where, 'no ' + re + ' (shows: ' + clip(s.all.join(' / '), 400) + ')'); };
+    const look = (s, state, view) => checkFrame(s, { view: view || 'own', state });
+
+    // nobody without own dashboards sees more than one quiet way to them
+    let w = await world('none', { dash: {} });
+    let s = await goMain(w); const mainSig = s.sig;
+    s = await pressKey(w, s, 'gallery:cluster'); look(s, 'none, the gallery', 'gallery');
+    ok(s.keys.indexOf('tab:own') < 0 && s.keys.filter((k) => /^own:/.test(k)).join() === 'own:about' && s.keys[s.keys.length - 1] === 'own:about', T + 'without own dashboards the gallery has one quiet place more, the last one', s.keys.join(' '));
+    s = await pressKey(w, s, 'own:about'); look(s, 'what they are', 'ownAbout');
+    has(s, /^Свои приборы$/, 'about'); has(s, /Отправить в машину/, 'about'); has(s, /^проверено сегодня в /, 'about');
+    const kicks = w.dash.job.kicks.slice(); s = await pressKey(w, s, 'own:check');
+    ok(kicks.join() === 'page' && w.dash.job.kicks.join() === 'page,now', T + 'the page opening asks the server, «Проверить сейчас» asks at once', w.dash.job.kicks.join());
+    const w0 = await world('no store'); s = await goMain(w0);
+    ok(s.sig === mainSig, T + 'the main screen is the same without a store and without a dashboard');
+    s = await pressKey(w0, s, 'gallery:cluster'); ok(!s.keys.some((k) => /^own:|^tab:/.test(k)), T + 'the store did not start: the gallery is 0.39\'s', s.keys.join(' '));
+
+    // the server's answers
+    for (const [state, job, re, key] of [
+        ['no server', { ready: false, host: false, at: null }, /^Сервер не задан$/, 'own:server'], ['not accepted yet', { ready: false, at: null }, /^Сервер ещё не принял машину$/, 'own:server'],
+        ['asking', { busy: true }, /^Проверя[юе]/, null], ['no answer', { why: 'net' }, /^Сервер не отвечает · проверено сегодня в /, 'own:check'], ['refused', { why: 'refused' }, /^Сервер не принял машину · /, 'own:check'],
+        ['an older server', { why: 'old', at: null }, /^Обновите сервер: на нём ещё нет приборов$/, 'own:check'], ['later', { why: 'later' }, /машина спросит ещё раз сама/, 'own:check'], ['never', { at: null }, /^ещё не проверено$/, 'own:check'],
+    ]) {
+        w = await world(state, { dash: { items: OWN3, job } }); s = await own(w); look(s, state); has(s, re, state);
+        if (key && s.keys.indexOf(key) < 0) issue('views', lang + ' own ' + state, 'no target ' + key);
+        s = await goMain(w); s = await pressKey(w, s, 'gallery:cluster');
+        if (s.keys[0] !== 'back' || s.keys[1] !== 'tab:ready' || s.keys[2] !== 'tab:own') issue('views', lang + ' own ' + state, 'the tabs are not after «Назад»: ' + s.keys.slice(0, 4).join(' '));
+    }
+    w = await world('no job', { dash: { items: OWN3 } }); w.page.dashJob = null; s = await own(w); look(s, 'no job'); has(s, /^Связь с сервером не запустилась$/, 'no job');
+    w = await world('full', { dash: { items: OWN3, full: true } }); s = await own(w); look(s, 'no room'); has(s, /В машине нет места: новые приборы не сохранились/, 'no room');
+
+    // twelve of them, every line of a card
+    w = await world('twelve', { dash: { items: OWN12 }, values: { c_byMode: false, c_hudLayout: 'u_x10000' } });
+    ok(w.store.display('c_hudLayout') === 'Карта и скорость' && w.store.display('c_byMode') !== 'Карта и скорость', T + 'the kit\'s list of all settings says its name, not its id', w.store.display('c_hudLayout'));
+    s = await goMain(w); look(s, 'one of them chosen', 'main'); has(s, /^свои приборы/, 'main card'); has(s, /^Карта и скорость$/, 'main card');
+    s = await pressKey(w, s, 'gallery:cluster'); await new Promise((r) => REAL.setTimeout(r, 60)); s = await frame(w); look(s, 'twelve');
+    ok(s.keys.filter((k) => /^own:u_/.test(k)).length === 12 && s.targets.length <= 30, T + 'twelve cards and their tab opened at once when one of them is chosen', s.keys.join(' '));
+    [/^новая версия ждёт$/, /^новая версия не подошла$/, /^новая$/, /^нажмите для пробы$/, /^слишком тяжёлая:/, /^не подошла: не открылась$/, /^Нужна новая версия$/].forEach((re) => has(s, re, 'twelve'));
+    // from each good one the arrows, the gallery and the switch lead out; the ring: BMW, the themes, the good ones, round
+    const ring = [w.store.get('c_hudLayout')];
+    for (let i = 0; i < 20; i++) { s = await goMain(w); s = await pressKey(w, s, 'next:cluster'); ring.push(w.store.get('c_hudLayout')); }
+    ok(ring.filter((x) => /^u_/.test(x)).length === 6 && ring[20] === 'u_x10000' && ring.indexOf('off') > 0 && ring.indexOf('u_x10005') < 0 && ring.indexOf('u_x10007') < 0 && new Set(ring).size === 20, T + '› goes round BMW\'s cluster, the 14 themes and the five good ones; a new or a refused one is not among them', ring.join(' '));
+    s = await goMain(w); s = await pressKey(w, s, 'on:cluster'); const off = w.store.get('c_on'); s = await pressKey(w, s, 'on:cluster');
+    ok(off === false && w.store.get('c_on') === true, T + 'the switch works on an own dashboard');
+    s = await pressKey(w, s, 'gallery:cluster'); s = await pressKey(w, s, 'tab:ready'); look(s, 'with own ones, «Готовые»', 'gallery'); s = await pressKey(w, s, 'look:gt3');
+    ok(w.store.get('c_hudLayout') === 'gt3', T + 'the gallery leads from an own one to a theme', w.store.get('c_hudLayout'));
+    // by drive mode
+    w = await world('modes', { dash: { items: OWN12 }, values: { c_byMode: true, c_inSport: 'u_x10001' } });
+    s = await open(w, 'p1'); look(s, 'an own one for SPORT', 'p1'); has(s, /^Ночная$/, 'the modes');
+    s = await pressKey(w, s, 'mode:inEco'); s = await pressKey(w, s, 'tab:own'); look(s, 'for ECO PRO'); has(s, /ECO PRO/, 'for ECO PRO'); s = await pressKey(w, s, 'own:u_x10003');
+    ok(w.store.get('c_inEco') === 'u_x10003' && w.store.get('c_inSport') === 'u_x10001', T + 'a good one chosen for a drive mode', w.store.get('c_inEco'));
+    // the other views with an own dashboard up
+    w = await world('up', { dash: { items: OWN12 }, values: { c_byMode: false, c_hudLayout: 'u_x10000', c_mapInTheme: true } }); eng(w, 'cluster')._rebuild(); await clock.tick(1100);
+    for (const v of ['more', 'map', 'cams'].concat(TILES.map((t) => t[0]))) { try { look(await open(w, v), 'an own one up', v); } catch (e) { issue('views', lang + ' own up', v + ': ' + e.message.split('\n')[0]); } }
+
+    // a press on a new one: why not, then its trial
+    const card = async (name, o, id) => { const x = await world(name, Object.assign({ dash: { items: OWN3 }, values: { c_byMode: false, c_hudLayout: 'track' } }, o)); eng(x, 'cluster')._rebuild(); if (!o || o.kmh !== null) eng(x, 'cluster').demo.real.live.speed = (o && o.kmh) || 0; if (o && o.set) o.set(x); let f = await own(x); f = await pressKey(x, f, 'own:' + (id || 'u_bbbbbb')); await clock.tick(300); return { w: x, s: await frame(x) }; };
+    for (const [state, o, re] of [
+        ['moving', { kmh: 40 }, /^Остановитесь, чтобы показать в первый раз$/], ['the lever in D', { lever: 'D' }, /^Поставьте рычаг в P, чтобы показать в первый раз$/],
+        ['taken by another app', { set: (x) => { eng(x, 'cluster').ownHeld = () => 'held'; } }, /^Приборы сейчас заняты другим приложением$/], ['not ready', { set: (x) => { eng(x, 'cluster').ownHeld = () => 'notready'; } }, /^Приборы ещё не готовы/],
+        ['no room for the trial', { set: (x) => { x.dash.ud._markOn = () => new Error('full'); } }, /^В машине нет места$/],
+    ]) { const r = await card(state, o); look(r.s, state); has(r.s, re, state); if (r.w.store.get('c_hudLayout') !== 'track' || r.w.dash.ud.trial) issue('views', lang + ' own ' + state, 'something changed'); }
+    let r = await card('trial'); w = r.w; look(r.s, 'the demo drive', 'ownTrial');
+    [/^Проба: 60$|^Проба: 60 секунд$/, /^ещё (60|59) с$/, /^Оставить$/, /^Вернуть$/, /демо-поездка/].forEach((re) => has(r.s, re, 'the trial'));
+    ok(r.s.keys.join() === 'back,trial:keep,trial:back' && eng(w, 'cluster').activeName === 'u_bbbbbb' && w.store.get('c_hudLayout') === 'track', T + 'parked: a press begins the trial, «Оставить» and «Вернуть»', r.s.keys.join(' ') + ' ' + eng(w, 'cluster').activeName);
+    s = await goMain(w); look(s, 'a trial running', 'main'); has(s, /^Проба «Track 2» · ещё \d+ с: оставить или вернуть$/, 'main, a trial');
+    { const live = eng(w, 'cluster').demo.real.live, was = live.speed; eng(w, 'cluster').stopDemo(); live.speed = 40; s = await goMain(w); look(s, 'a trial while driving', 'main'); has(s, /^Проба «Track 2»: останется сама, нажимать не нужно$/, 'main, a trial while driving'); live.speed = was; }
+    s = await own(w); look(s, 'a trial running'); has(s, /^идёт проба$/, 'the card on trial'); s = await pressKey(w, s, 'own:u_bbbbbb');
+    ok(s.keys.indexOf('trial:keep') > 0, T + 'its card and the main line open the trial again'); s = await pressKey(w, s, 'trial:keep');
+    ok(w.store.get('c_hudLayout') === 'u_bbbbbb' && classifyMain(s, w).more >= 0, T + '«Оставить»: chosen, back on the main screen', w.store.get('c_hudLayout'));
+    r = await card('trial, turned down'); s = await pressKey(r.w, r.s, 'trial:back');
+    ok(r.w.store.get('c_hudLayout') === 'track' && eng(r.w, 'cluster').activeName === 'track' && s.keys.indexOf('tab:own') > 0, T + '«Вернуть»: the theme before, the list again', eng(r.w, 'cluster').activeName);
+    r = await card('trial, driving'); w = r.w; eng(w, 'cluster').stopDemo(); s = await frame(w); look(s, 'the car\'s own data', 'ownTrial'); has(s, /^На приборах данные самой машины$/, 'the trial, driving');
+    w.dash.ud._pass('60 s'); s = await frame(w); look(s, 'passed', 'ownTrial'); has(s, /^Проба пройдена: приборы остаются$/, 'the trial passed'); s = await pressKey(w, s, 'trial:done'); ok(classifyMain(s, w).more >= 0, T + 'passed by itself: «Готово» leads to the main screen');
+    r = await card('trial, failed'); w = r.w; broken(w, 'throw'); s = await frame(w); look(s, 'failed', 'ownTrial'); has(s, /^Не подошла: не открылась$/, 'the trial failed');
+    ok(s.keys.join() === 'back,trial:again,trial:done' && eng(w, 'cluster').activeName === 'track', T + 'failed: why, «Попробовать ещё», «Готово»', s.keys.join(' ')); s = await pressKey(w, s, 'trial:again'); ok(!!w.dash.ud.trial && s.keys.indexOf('trial:keep') > 0, T + '«Попробовать ещё» begins it again');
+    r = await card('trial, failed unseen'); w = r.w; await back(w); await back(w); broken(w, 'link'); s = await goMain(w); look(s, 'a trial failed unseen', 'main'); has(s, /^Проба «Track 2» — не подошла: погасли приборы$/, 'main, failed unseen');
+    s = await own(w); s = await goMain(w); if (s.has(/^Проба «Track 2»/)) issue('words', lang + ' own', 'the line of a failed trial stays after the list was seen');
+    r = await card('trial, interrupted'); w = r.w; w.dash.ud._left('x', true); s = await frame(w); look(s, 'interrupted', 'ownTrial'); has(s, /^Проба прервана$/, 'the trial interrupted');
+    // a refused one asked about
+    r = await card('refused', {}, 'u_cccccc'); look(r.s, 'refused, the question'); has(r.s, /^Не подошла: погасли приборы\.$/, 'refused'); s = await pressKey(r.w, r.s, 'confirm:yes'); ok(!!r.w.dash.ud.trial, T + 'a refused one: the reason and «Попробовать ещё»');
+    r = await card('refused by the check', { dash: { items: [Object.assign({}, OWN3[2], { code: 'area' })] } }, 'u_cccccc'); look(r.s, 'refused by the check'); has(r.s, /«Проба с картой» — слишком тяжёлая: много закрашено/, 'refused by the check');
+    // the main screen's lines
+    w = await world('news', { dash: { items: OWN3 } }); s = await goMain(w); look(s, 'news', 'main'); has(s, /^Новые приборы: «Track 2»$/, 'main, news'); await own(w); s = await goMain(w); if (s.has(/^Новые приборы/)) issue('words', lang + ' own', 'the news stay after the list was seen');
+    w = await world('chosen, refused', { dash: { items: [Object.assign({}, OWN3[0], { is: 'refused', code: 'link' })] }, values: { c_byMode: false, c_hudLayout: 'u_aaaaaa' } }); w.dash.ud.items.get('u_aaaaaa').good = w.dash.ud.items.get('u_aaaaaa').fresh; eng(w, 'cluster')._rebuild();
+    s = await goMain(w); look(s, 'the chosen one refused', 'main'); has(s, /^Track вместо «Ночная»: погасли приборы$/, 'main, refused'); ok(eng(w, 'cluster').activeName === 'track', T + 'a refused one that is chosen: the default theme', eng(w, 'cluster').activeName);
+    w = await world('no speed', { dash: { items: OWN3 }, values: { c_byMode: false, c_hudLayout: 'u_aaaaaa' } }); eng(w, 'cluster').ownBlind = true; eng(w, 'cluster')._rebuild(); s = await goMain(w); look(s, 'no speed', 'main'); has(s, /^Машина не даёт скорость: показаны приборы BMW$/, 'main, no speed');
+}
+
 async function main() {
     const t0 = REAL.hrtime();
     const files = ['page.js', 'page_text.js', 'page_views.js', 'page_status.js', 'pick_sheet.js', 'page_recorder.js', 'page_about.js', 'page_dev.js'];
@@ -4991,6 +5153,7 @@ async function main() {
     kitCatalog();
     atlasBoxes(PT);
     dictionary(PT);
+    if (ARGS.indexOf('--own') >= 0) { await ownDashes(); return finish(t0); }
     // the Russian run first: it finds the targets by the spec's words and keeps their keys for the English one
     for (const run of [['ru', '800x480'], ['ru', '480x240'], ['en', '800x480'], ['en', '480x240']]) {
         try { await traverse(run[0], run[1]); } catch (e) { fail('views ' + run.join(' '), e.stack.split('\n').slice(0, 3).join(' | ')); }
@@ -5047,7 +5210,12 @@ async function main() {
     }
     try { await oneAppCards(); } catch (e) { fail('0.38 the two cards', e.stack.split('\n').slice(0, 3).join(' | ')); }
     try { await mapRows(); } catch (e) { fail('0.38 «Карта»\'s rows', e.stack.split('\n').slice(0, 3).join(' | ')); }
+    await ownDashes();
     return finish(t0);
+}
+
+async function ownDashes() {
+    for (const lang of ['ru', 'en']) { try { await ownDash(lang); } catch (e) { fail('0.40 own dashboards ' + lang, e.stack.split('\n').slice(0, 3).join(' | ')); } }
 }
 
 let PAGE_TEXT = null;
@@ -5096,7 +5264,9 @@ function finish(t0) {
         let cl = '';
         try { cl = fs.readFileSync(path.join(ROOT, 'CHANGELOG.md'), 'utf8'); } catch (e) { cl = ''; }
         const at = cl.search(/^- \*\*Cat Clusters \d+\.\d+\.\d+:/m), head = at >= 0 ? cl.slice(at, at + 60).match(/Cat Clusters (\d+\.\d+\.\d+):/) : null;
-        if (head && head[1] === APP_JSON.version) {
+        const NW = newsMod(), ahead = !!NW && NW.cmp(NW.NEWS[0].v, APP_JSON.version.split('.').slice(0, 2).join('.')) > 0;
+        if (ahead) info('PK5 CHANGELOG count', 'the next version is in the works (its «Что нового» is written, app.json is ' + APP_JSON.version + '): this run\'s count is ' + (passed + skipped + 1));
+        else if (head && head[1] === APP_JSON.version) {
             const next = cl.slice(at + 2).search(/^- \*\*/m), entry = cl.slice(at, next >= 0 ? at + 2 + next : cl.length), m = entry.match(/page_check (\d+)/);
             const want = passed + skipped + 1;
             ok(!!m && Number(m[1]) === want, 'PK5 (PKG-4): CHANGELOG.md\'s ' + head[1] + ' entry says page_check ' + want + ' (this run\'s count, Node 8\'s skips included)', m ? m[0] : 'no page_check count');

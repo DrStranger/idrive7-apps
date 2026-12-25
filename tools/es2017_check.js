@@ -533,7 +533,8 @@ function requiresShipped() {
         while ((m = re.exec(src))) {
             if (/^kit\//.test(m[1])) continue;
             n++;
-            const f = /\.js$/.test(m[1]) ? m[1] : m[1] + '.js';
+            // from the file's own folder: shared/dash/check.js's './cost' is "dash/cost.js"
+            const dir = path.relative(path.join(ROOT, 'shared'), path.dirname(file)), f = (/^\.\./.test(dir) || !dir ? '' : dir.split(path.sep).join('/') + '/') + (/\.js$/.test(m[1]) ? m[1] : m[1] + '.js');
             if (shared.indexOf(f) < 0) missing.push(path.relative(ROOT, file) + ' -> ' + f);
         }
     });

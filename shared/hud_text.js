@@ -148,6 +148,7 @@ function blur(src, w, h, r, passes) {
 
 const SIZED = /^([a-z0-9_]+)@(\d{1,3})$/i;
 const MIN_PX = 6, MAX_PX = 200;
+const PANEL_MAX_PX = 330;       // the cluster's: a speed over half its height (0.40.0, own dashboards: shared/dash/faces.js PX_MAX)
 
 /** { base, px } of a font name: px a Number for "<base>@<px>", null for a plain name. */
 function parseName(name) {
@@ -225,6 +226,7 @@ function deriveFont(base, px) {
  */
 function make(dir, data) {
     const loadedFonts = new Map();
+    const maxPx = dir === 'panel' ? PANEL_MAX_PX : MAX_PX;
     const warnedMissing = new Set();
 
     /** A baked font file, decoded; null when there is no such file. */
@@ -241,11 +243,11 @@ function make(dir, data) {
         const p = parseName(name);
         let font;
         if (p.px === null) {
-            if (String(name).indexOf('@') >= 0) throw new Error('font "' + name + '": a sized font is <base>@<px> with px ' + MIN_PX + '..' + MAX_PX);
+            if (String(name).indexOf('@') >= 0) throw new Error('font "' + name + '": a sized font is <base>@<px> with px ' + MIN_PX + '..' + maxPx);
             font = readFile(name);
             if (!font) throw new Error('font "' + name + '" is missing from ' + dir + '/fonts');
         } else {
-            if (p.px < MIN_PX || p.px > MAX_PX) throw new Error('font "' + name + '": px must be ' + MIN_PX + '..' + MAX_PX);
+            if (p.px < MIN_PX || p.px > maxPx) throw new Error('font "' + name + '": px must be ' + MIN_PX + '..' + maxPx);
             font = readFile(name);                       // a baked one wins
             if (!font) {
                 const base = loadFont(p.base);

@@ -177,6 +177,11 @@ class Page {
         this.devPage = extraPage('page_dev', ctx.log);
         this.aboutPage = extraPage('page_about', ctx.log);
         this.serverPage = extraPage('page_server', ctx.log);
+        // 0.40.0: the owner's own dashboards (shared/user_dash.js) and the job that fetches them (shared/dash_job.js): main.js sets
+        // both before start(), a test's world gives them as opts.dash, opts.dashJob; null: none
+        this.dashPage = extraPage('page_dash', ctx.log);
+        this.dash = (opts && opts.dash) || null;
+        this.dashJob = (opts && opts.dashJob) || null;
         this.news = null;
         if (this.newsPage) { try { this.news = this.newsPage.load(ctx); } catch (e) { ctx.log.warn('page: news: ' + e); } }
         this.seen = true;                // the screen is seen (ctx.ui.onVisible 'MAIN'): «Карта» holds its sockets only then
@@ -225,6 +230,7 @@ class Page {
         if (this.woc && typeof this.woc.listen === 'function') {
             try { this.woc.listen(() => this.kick()); } catch (e) { ctx.log.warn('page: map link: ' + e); }
         }
+        if (this.dashPage) this.dashPage.start(this);
         if (ctx.ui && typeof ctx.ui.isVisible === 'function') { try { this.seen = ctx.ui.isVisible('MAIN') !== false; } catch (e) { this.seen = true; } }
         // the screen closed (the app left, another screen over it): the view on top hears it (the recorder's polls the
         // server faster only while its view is seen)
@@ -235,9 +241,11 @@ class Page {
             const top = this.top(), def = VIEWS[top.v];
             if (def && def.shown) { try { def.shown(this, top, !!v); } catch (e) { this.ctx.log.warn('page shown ' + top.v + ': ' + e); } }
             if (v && top.v === 'main') this._mapPeek();
+            if (v && this.dashPage) this.dashPage.opened(this);
         });
         this.status.start();
         if (this.seen) this._mapPeek();
+        if (this.seen && this.dashPage) this.dashPage.opened(this);
         this.render();
     }
     kick() { if (this.loop && this.loop.kick) this.loop.kick(); }
@@ -341,6 +349,7 @@ class Page {
     layoutLabel(e, v) { const s = this.item(e, 'hudLayout'), o = s && (s.options || []).find((x) => x[0] === v); return o ? L(o[1]) : CAL_NAMES[v] ? L(CAL_NAMES[v]) : String(v); }
     themeName(e, v) {
         if (v === 'off') return this.offCard(e).name;
+        if (this.isOwn(v)) return this.dashPage.title(this, v);
         const known = v === 'same' || (PT.NAMES && PT.NAMES[e.id === 'hud' ? 'hud' : 'cluster'][v]);
         return known ? PT.themeName(e.id, v) : PT.themeName(e.id, v, this.layoutLabel(e, v));
     }
@@ -387,6 +396,14 @@ class Page {
     looks(e) {
         const own = ((this.item(e, 'inSport') || {}).options || []).map((o) => o[0]).filter((v) => v !== 'off');
         return e.id === 'cluster' && own.length ? ['off'].concat(own) : own;
+    }
+    /** 0.40.0: v names a dashboard the owner drew (page_dash.js); never while that file did not load. */
+    isOwn(v) { return !!this.dashPage && this.dashPage.isOwn(v); }
+    /** The arrows' ring: looks(), then his own good dashboards (0.40.0). A new one is not in it: its first show is asked for in the gallery. */
+    ring(e) {
+        const looks = this.looks(e);
+        if (e.id !== 'cluster' || !looks.length || !this.dashPage) return looks;
+        try { return looks.concat(this.dashPage.good(this)); } catch (err) { return looks; }
     }
     /** 0.38.0: the phone's map is meant for the cluster now (page_map.js clusterMap()): true | false | null (not known: no
      *  fresh status, or page_map.js did not load). */
@@ -481,7 +498,7 @@ class Page {
     /** The arrows: the next or the previous look, round (from a calibration kept on the page: the theme from before it). */
     step(e, d) {
         if (this.uncal(e)) { if (this.get(e, 'on') === false) this.set(e, 'on', true); return; }
-        const looks = this.looks(e), key = this.lookKey(e), cur = this.themeOf(e, key);
+        const looks = this.ring(e), key = this.lookKey(e), cur = this.themeOf(e, key);
         if (!looks.length) return;
         let i = looks.indexOf(cur);
         // a choice not among them (a calibration set elsewhere): one of our themes, not BMW's own
@@ -627,7 +644,7 @@ class Page {
         if (bmw) { name = bmw.name; line = bmw.tag; }
         else if (!on) { name = PT.themeName(e.id, 'off'); line = isHud ? L('Turn on to show a layout') : L('Turn on to show a theme'); }
         else if (shownOff) { name = PT.themeName(e.id, 'off'); line = mode ? L('in {0} mode, as set in Themes by mode', mode) : PT.themeTag(e.id, 'off'); }
-        else { name = this.themeName(e, v); line = PT.themeTag(e.id, v); }
+        else { name = this.themeName(e, v); line = this.isOwn(v) ? L('your own dashboard') : PT.themeTag(e.id, v); }
         // 0.36.0: SPORT INDIVIDUAL always (the arrows change its theme alone, not SPORT's)
         if (on && (bmw || !shownOff) && mode && (this.byModeDiffers(e) || key === SPORT_IND[0])) line = (line ? line + ' ' : '') + L('· for {0} mode', mode);
         if (hud.screen && hud.screen.yielded) {
@@ -708,6 +725,12 @@ class Page {
      */
     picture(cv, e, name, size, x, y, w, h, dim) {
         cv.roundRect(x, y, w, h, 10, '#000000');
+        if (this.isOwn(name)) {
+            this.dashPage.picture(this, cv, name, size, x, y, w, h);
+            if (dim) cv.roundRect(x, y, w, h, 10, A('#000000', 1 - dim));
+            cv.strokeRoundRect(x, y, w, h, 10, 1, '#ffffff14');
+            return;
+        }
         const hud = e.hud, sz = hud && hud.size, ds = hud && hud.design;
         const other = !!(sz && ds && (sz[0] !== ds[0] || sz[1] !== ds[1])) && name !== 'off' && name !== 'same';
         const target = hud ? hud.target : e.id === 'cluster' ? 'panel' : 'hud';
@@ -741,7 +764,11 @@ class Page {
         // "for SPORT mode" from Themes by mode, or from the main screen while the modes have themes of their own
         const isHud = e.id === 'hud', mode = v.key !== 'hudLayout' && (v.from === 'modes' || this.byModeDiffers(e) || v.key === SPORT_IND[0]) ? this.modeName(v.key) : '';
         const title = isHud ? (mode ? L('HUD LAYOUT: FOR {0} MODE', mode) : L('HUD LAYOUT')) : (mode ? L('CLUSTER THEME: FOR {0} MODE', mode) : L('CLUSTER THEME'));
-        this.tx(cv, title, 240, 86, SZ.head, '#ffffff', { font: 'bold', maxW: X1 - 240, spacing: 1 });
+        // 0.40.0: the cluster's has two tabs once there are own dashboards, «Готовые» and «Свои» (page_dash.js), and opens on the one chosen
+        const own = e.id === 'cluster' && this.dashPage && this.dash ? this.dashPage : null;
+        if (own && v.tab === undefined) v.tab = own.isOwn(this.themeOf(e, v.key)) ? 'own' : 'ready';
+        this.tx(cv, title, 240, 86, SZ.head, '#ffffff', { font: 'bold', maxW: (own ? own.head(this, cv, v) : X1) - 240, spacing: 1 });
+        if (own && v.tab === 'own') { own.gallery(this, cv, v, e, v.from === 'modes' ? this.get(e, v.key) : this.themeOf(e, v.key)); return; }
         // the cluster's looks have BMW's own already (0.38.0); the HUD's has it only for a mode
         let list = this.looks(e);
         if (v.from === 'modes') list = (SAME_KEYS[v.key] ? ['same'] : []).concat(list.indexOf('off') < 0 ? ['off'] : [], list);
@@ -762,6 +789,7 @@ class Page {
                 this.chooseLayout(e, v.key, name);
             }, 'look:' + name, 16);
         });
+        if (own && !own.any(this)) own.entry(this, cv);
     }
 
     /* ---------- More (ui_spec 3.4): 12 tiles, the 4 x 3 grid full ---------- */
