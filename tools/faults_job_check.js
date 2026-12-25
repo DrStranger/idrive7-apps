@@ -97,8 +97,9 @@ function shapes() {
     [null, 5, 'x', [], [LIST()]].forEach((v) => ok(L(v) === null, 'refused whole: ' + JSON.stringify(v).slice(0, 40)));
 
     const X = FaultsJob.textsOf, list = LIST().list, t = (x, v) => X({ v: v === undefined ? 1 : v, texts: x }, list);
-    ok(same(t({ '18:140110': { ru: 'Проба', sure: 'known', care: 'soon', by: 'table' } }), { '18:140110': { ru: 'Проба', sure: 'known', care: 'soon' } }), 'a text for a code of the list');
-    ok(same(t({ '18:140110': { ru: 'Проба', sure: 'certain', care: 'run' } }), { '18:140110': { ru: 'Проба', sure: 'likely', care: null } }), 'words we do not know become the careful ones');
+    ok(same(t({ '18:140110': { ru: 'Проба', sure: 'known', care: 'soon', by: 'table' } }), { '18:140110': { ru: 'Проба', sure: 'known', care: 'soon', by: 'table' } }), 'a text for a code of the list');
+    ok(['bmw', 'claude'].every((by) => t({ '18:140110': { ru: 'Проба', sure: 'likely', care: null, by } })['18:140110'].by === by), 'and whose words they are: a guess says so on the page');
+    ok(same(t({ '18:140110': { ru: 'Проба', sure: 'certain', care: 'run', by: 'me' } }), { '18:140110': { ru: 'Проба', sure: 'likely', care: null, by: null } }), 'words we do not know become the careful ones');
     ok(same(t({ '19:140110': { ru: 'Проба' }, '18:999999': { ru: 'Проба' }, __proto__: { ru: 'x' } }), {}), 'a text for a code nobody asked about is dropped');
     [{ ru: '' }, { ru: '  ' }, { ru: 5 }, { ru: 'x'.repeat(301) }, 'Проба', null, []].forEach((v) => ok(same(t({ '18:140110': v }), {}), 'not a text: ' + JSON.stringify(v).slice(0, 30)));
     ok(same(t({ '18:140110': { ru: 'Проба' } }, 2), {}) && same(X(null, list), {}) && same(X({ v: 1, texts: [] }, list), {}), 'another version, no answer, no texts: none');
@@ -150,11 +151,11 @@ async function rules() {
     ok(w.other.publish(READ(T0), { at: T0 - 5000, units: [18] }), 'Faults hands a read on');
     w.job._look();
     ok(w.nudged === 1 && w.jobs[0].dueIn() === 0, 'seen: due at once');
-    w.answers.push(OK({ '18:140110': { ru: 'Проба пера', sure: 'known', care: 'show' } }));
+    w.answers.push(OK({ '18:140110': { ru: 'Проба пера', sure: 'known', care: 'show', by: 'claude' } }));
     await w.turn();
     ok(w.sent.length === 1 && w.sent[0].path === '/api/v1/faults' && w.sent[0].max === 262144 &&
         w.sent[0].body === '{"v":1,"at":' + T0 + ',"scope":"stored","units":[[18,"0F26E8","ok"],[41,null,"refused"]],"list":[[18,"140110",9]],"cleared":{"at":' + (T0 - 5000) + ',"units":[18]}}', 'the body, byte for byte', w.sent);
-    ok(w.other.take((k) => k === '18:140110') && same(w.other.texts(), { '18:140110': { ru: 'Проба пера', sure: 'known', care: 'show' } }), 'the text is in the other app', w.other.texts());
+    ok(w.other.take((k) => k === '18:140110') && same(w.other.texts(), { '18:140110': { ru: 'Проба пера', sure: 'known', care: 'show', by: 'claude' } }), 'the text is in the other app', w.other.texts());
     ok(!w.other.take(() => true), 'and is taken once');
     w.job._look(); w.job.stamp = null; w.job._look();
     ok(!(await w.turn()) && w.sent.length === 1, 'the same list is not sent again');

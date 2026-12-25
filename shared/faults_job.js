@@ -6,7 +6,7 @@
  *
  *   /dev/shm/cat-faults/out.json            Faults writes, we read:   { v, at, scope, units, list, cleared }   (its handoff.js)
  *   POST /api/v1/faults                     the same members, made anew from what was checked here (server/API.md)
- *   /dev/shm/cat-clusters-faults/in.json    we write, Faults reads:   { v, at, texts: { '<address>:<CODE>': { ru, sure, care } } }
+ *   /dev/shm/cat-clusters-faults/in.json    we write, Faults reads:   { v, at, texts: { '<address>:<CODE>': { ru, sure, care, by } } }
  *
  *   const job = new FaultsJob({ up, dataDir, log });  job.start();  job.stop()
  *
@@ -63,6 +63,7 @@ function listOf(j) {
 }
 
 /** The answer's texts for codes of this list: plain lines of at most 300 characters, two words of ours beside each. */
+const BY = ['table', 'bmw', 'claude'];       // whose words: the server's own table, BMW's description, Claude's search
 function textsOf(j, list) {
     const out = {};
     let room = MAX_TEXTS;
@@ -70,7 +71,7 @@ function textsOf(j, list) {
     list.forEach((x) => {
         const k = x[0] + ':' + x[1], t = Object.prototype.hasOwnProperty.call(j.texts, k) ? j.texts[k] : null;
         if (!plain(t) || typeof t.ru !== 'string' || !t.ru.trim() || t.ru.length > 300) return;
-        const text = { ru: t.ru, sure: t.sure === 'known' ? 'known' : 'likely', care: t.care === 'soon' || t.care === 'show' ? t.care : null };
+        const text = { ru: t.ru, sure: t.sure === 'known' ? 'known' : 'likely', care: t.care === 'soon' || t.care === 'show' ? t.care : null, by: BY.indexOf(t.by) >= 0 ? t.by : null };
         room -= Buffer.byteLength(JSON.stringify(text)) + k.length + 4;
         if (room > 0) out[k] = text;
     });

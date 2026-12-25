@@ -13,6 +13,7 @@
   "loggingId": "OACF",
   "maxDiskUsage": 4194304,
   "iconGlyph": "engine",
+  "localeRows": "used",
   "shared": ["page_style.js", "car_clock.js", "tz.js"],
   "signals": {
     "de.bmw.infotainment.vehicle.Vehicle2": {
