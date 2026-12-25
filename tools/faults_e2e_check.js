@@ -4,10 +4,10 @@
  * process of its own) -> out.json -> Cat Clusters' carrier (shared/faults_job.js on shared/rec_upload.js) -> HTTPS -> the real receiver -> what the phone asks it
  * for; and back: its answer -> in.json -> the page in the car. Everything on 127.0.0.1, in temporary folders; codes of our own public table or invented.
  *
- *   node tools/faults_e2e_check.js [--verbose] [--receiver TREE] [--older TREE] [--keep DIR]
+ *   node tools/faults_e2e_check.js [--verbose] [--receiver TREE] [--older TREE] [--keep FILE]
  *     --receiver   a tree whose server/ is to be used (this one when not given; it needs Receiver 0.46.0)
  *     --older      a tree with an older receiver for part 8; when not given the same one answers as if it did not know the address
- *     --keep       what the phone was told in each part, as DIR/<part>.json (the phone's own test reads such files)
+ *     --keep       what the phone was told in each part, as { faults: { <part>: the answer } }: the phone's own test reads such a file (Shots/faults_chain.json)
  *
  *   1. the first read                                    2. clear all: three units refuse, in two the fault is back at once
  *   3. BMW's older list comes after that clear           4. the car's clock is years wrong, or put right in the middle
@@ -62,7 +62,7 @@ async function main() {
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const until = async (fn, ms) => { const t = Date.now(); for (;;) { const v = await fn(); if (v) return v; if (Date.now() - t > (ms || 15000)) return null; await sleep(20); } };
     const near = (a, b, ms) => typeof a === 'number' && Math.abs(a - b) <= ms;
-    const keep = (name, x) => { if (KEEP) { fs.mkdirSync(KEEP, { recursive: true }); fs.writeFileSync(path.join(KEEP, name + '.json'), JSON.stringify(x, null, 1) + '\n'); } };
+    const kept = {}, keep = (name, x) => { kept[name] = x; };
     process.on('unhandledRejection', (e) => { ok(false, 'unhandled: ' + (e && e.stack || e)); });
     if (!ok(pki, 'a test certificate', testPki.why)) process.exit(1);
     // the carrier's and the link's own time, moved on by hand for their long waits
@@ -225,6 +225,7 @@ async function main() {
         keep('first', f);
         eq(ids(f.items), ALL7, '1 the phone: every entry');
         eq(f.items.filter((i) => i.now).map((i) => i.id).sort(), ['18:1D2008', '41:480A12'], '1 ... two are there now');
+        eq(f.items.filter((i) => i.by === 'bmw').map((i) => [i.id, i.title, i.sure, i.exact]), [['99:E1A2B3', TEXT, 'likely', true]], '1 ... with the words of the owner\'s files, never as «known»');
         ok(f.items.every((i) => i.from === 'car' && i.seen_car === f.car_at) && near(f.car_at, t, 60000) && f.at === null && f.cleared === null, '1 ... by the car itself, at the time of the read', [f.car_at - t, f.at]);
         eq([f.car_units, f.n, f.whole], [{ ok: 8, refused: 0, silent: 0 }, 8, true], '1 ... eight units answered');
         await x.car.page();
@@ -459,6 +460,7 @@ async function main() {
     const secrets = /ABC001|ABC009|E1A2B3|1D2008|480A12|80402F|801A55|802A1E|140210|0A0B\d\d|Выдуман|Invented/, lines = LOGS.filter((l) => secrets.test(l));
     ok(LOGS.length > 10 && !lines.length, 'no code, type or text in a line of Cat Clusters\' log', lines);
     part('9. the log');
+    if (KEEP) fs.writeFileSync(KEEP, JSON.stringify({ about: 'Written by tools/faults_e2e_check.js --keep: a real receiver, a made-up car', faults: kept }, null, 1) + '\n');
     kids.forEach((k) => k.kill());
     testPki.cleanup(pki);
     try { cp.execFileSync('chmod', ['-R', 'u+rwx', TMP]); fs.rmSync(TMP, { recursive: true, force: true }); } catch (e) { /* left */ }
