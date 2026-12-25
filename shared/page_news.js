@@ -45,6 +45,19 @@ function menu() {
 // 0.38: they never speak of removing the old map app: only the card on the main screen does, once it is safe (page_status.js)
 const NEWS = [
     {
+        v: '0.41',
+        head: () => L('a new theme: BMW\'s own dials, the map between them'),
+        items: () => [
+            [L('The {0} theme: BMW\'s own dials stay as they are, the phone\'s map melts into them', L('BMW + map')), L('On the cluster card: its arrows or its picture. For a drive mode: {0}', menu('More', 'Themes by mode'))],
+            [L('On the map: the speed, the turn, a camera\'s limit and the song'), L('The song goes off here: {0}', menu('More', 'Cluster look'))],
+            [L('A warning of BMW comes up: the map makes room for it by itself'), L('No phone, no map, a fault: BMW\'s own cluster stays')],
+        ],
+        todo: () => [
+            L('Update Cluster renderer in the Store first: without it the theme is not in the list'),
+            L('Parked: does the map lie on BMW\'s numbers? Move its edge: {0}', menu('More', 'Cluster look')),
+        ],
+    },
+    {
         v: '0.40',
         head: () => L('your own dashboards: drawn on your site, shown by the car'),
         items: () => [
@@ -70,21 +83,6 @@ const NEWS = [
         todo: () => [
             L('With the arrows beside the cluster\'s picture find the theme {0}', L('Map')),
             L('Parked, look from the driver\'s seat: are the scales and the edges seen whole? Take a photo'),
-        ],
-    },
-    {
-        v: '0.38',
-        head: () => L('BMW\'s cluster with the phone\'s map, one app for the map'),
-        items: () => [
-            [L('A new choice among the themes: {0}', L('BMW with the map')), L('On the cluster card: its arrows or its picture. For a drive mode: {0}', menu('More', 'Themes by mode'))],
-            [L('The map on the cluster and on the HUD: two rows, each by itself'), menu('Map')],
-            [L('The map engine comes with the app: the Store installs it along'), L('In the Store it is a row of Head-unit tools; its update: {0}', menu('Map', 'More'))],
-            [L('A theme that does not open leaves no empty screen: another one shows, and the reason is said'), menu('More', 'About')],
-            [L('The app remembers when BMW\'s last warning came, and in which theme'), menu('More', 'About')],
-        ],
-        todo: () => [
-            L('With the arrows on the cluster card find {0}', L('BMW with the map')),
-            L('No map in the middle? In BMW\'s cluster settings choose Map for the centre'),
         ],
     },
 ];

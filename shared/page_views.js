@@ -59,7 +59,7 @@ function layoutsWith(p, e, what) {
     const h = e.hud;
     if (!h || !h.layouts) return [];
     const cache = p._withCache || (p._withCache = {});
-    const key = e.id + ':' + what + ':' + (h.size ? h.size.join('x') : '');
+    const key = e.id + ':' + what + ':' + (h.size ? h.size.join('x') : '') + ':' + p.looks(e).length;
     if (cache[key]) return cache[key];
     const out = p.looks(e).filter((v) => {
         if (v === 'off') return false;
@@ -287,7 +287,17 @@ const clusterLook = {
         // 0.36: the map's rows («Карта в теме», «Карта ночью», «Карта ›») live in «Карта» alone (page_map.js), the main
         // screen's card opens it; here only where its window is
         y = p.note(cv, X, y + 10, L('The map window is in themes: {0}.', names(p, e, layoutsWith(p, e, 'map'))), cw);
-        p.note(cv, X, y + 6, L('The map itself: the Map card on the main screen.'), cw);
+        y = p.note(cv, X, y + 6, L('The map itself: the Map card on the main screen.'), cw);
+        // 0.41.0: "BMW + map": where its map ends, the song on it; without a cluster-render for it, what to update
+        const need = p.updateNote(e);
+        if (need) p.note(cv, X, y + 6, need, cw);
+        else if (p.stockMap(e) === true && p.item(e, 'stockEdge')) {
+            const EDGE = [['near', L('closer to the scales')], ['as', L('as is')], ['far', L('further from the scales')]], v = p.get(e, 'stockEdge');
+            y = p.note(cv, X, y + 22, L('The theme {0}:', p.themeName(e, 'stockmap')), cw) + 4;
+            y = p.pickRow(cv, X, y, cw, L('Edge of the map'), (EDGE.find((o) => o[0] === v) || EDGE[1])[1], () => p.pick({ title: L('Edge of the map'), options: EDGE, value: v, set: (x) => p.set(e, 'stockEdge', x) }), 'set:stockEdge');
+            const on = p.get(e, 'stockMusic') !== false;
+            p.toggleRow(cv, X, y, cw, L('Song on the map'), on, () => p.set(e, 'stockMusic', !on), 'set:stockMusic');
+        }
         // right: what else the theme draws
         let ry = 56;
         const tog = (key, text, val, set) => { ry = p.toggleRow(cv, rx, ry, cw, text, val, set, 'set:' + key); };

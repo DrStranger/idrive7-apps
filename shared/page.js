@@ -394,9 +394,19 @@ class Page {
     /** The looks the arrows go round and the gallery shows (no calibrations): the cluster's begin with BMW's own ("off",
      *  0.38.0: offCard()), then the themes; the HUD's are its layouts alone (its Off is the switch, and a mode's choice). */
     looks(e) {
-        const own = ((this.item(e, 'inSport') || {}).options || []).map((o) => o[0]).filter((v) => v !== 'off');
+        const cut = this.stockMap(e) === true;
+        const own = ((this.item(e, 'inSport') || {}).options || []).map((o) => o[0]).filter((v) => v !== 'off' && (v !== 'stockmap' || cut));
         return e.id === 'cluster' && own.length ? ['off'].concat(own) : own;
     }
+    /** 0.41.0: "BMW + map" can be offered: true, false (this cluster-render does not cut the map out: updateNote()), null (not connected yet). */
+    stockMap(e) {
+        const s = e.id === 'cluster' && e.hud && e.hud.stock;
+        return s ? s.able : null;
+    }
+    /** "BMW + map" is the chosen one and has no layer up: BMW's own cluster shows (no map of the phone yet, or stock_map.js trouble()). */
+    stockWaits(e) { return this.stockMap(e) !== null && this.chosen(e) === 'stockmap' && e.hud.activeName === 'off'; }
+    /** What to update for "BMW + map", or '' (it is offered, or not known yet). */
+    updateNote(e) { return this.stockMap(e) === false ? L('For the theme {0} update Cluster renderer in the Store', this.themeName(e, 'stockmap')) : ''; }
     /** 0.40.0: v names a dashboard the owner drew (page_dash.js); never while that file did not load. */
     isOwn(v) { return !!this.dashPage && this.dashPage.isOwn(v); }
     /** The arrows' ring: looks(), then his own good dashboards (0.40.0). A new one is not in it: its first show is asked for in the gallery. */
@@ -510,7 +520,9 @@ class Page {
     mapInfo() {
         const e = this.E.cluster, h = e && e.hud;
         if (!h) return { ok: false, up: false, code: 'notRunning', text: PT.wazeText('notRunning') };
-        const info = h.waze ? h.waze.info() : { up: false, ok: false, code: 'notRunning', text: '' };
+        let info = h.waze ? h.waze.info() : { up: false, ok: false, code: 'notRunning', text: '' };
+        // "BMW + map" without a layer up wants no map yet: the map's own state then
+        if (info.code === 'off' && this.get(e, 'mapInTheme') === true && this.stockWaits(e)) { const s = h.waze.stateInfo(); info = s && !s.up ? s : Object.assign({}, info, { code: 'waitMap' }); }
         if (this.get(e, 'mapInTheme') === true && h.activeName && h.activeName !== 'off' && !h.mapLayout) {
             return { ok: false, up: false, code: 'noWindow', text: PT.wazeText('noWindow', this.themeName(e, h.activeName)) };
         }
@@ -644,6 +656,7 @@ class Page {
         if (bmw) { name = bmw.name; line = bmw.tag; }
         else if (!on) { name = PT.themeName(e.id, 'off'); line = isHud ? L('Turn on to show a layout') : L('Turn on to show a theme'); }
         else if (shownOff) { name = PT.themeName(e.id, 'off'); line = mode ? L('in {0} mode, as set in Themes by mode', mode) : PT.themeTag(e.id, 'off'); }
+        else if (this.stockWaits(e)) { name = this.themeName(e, v); line = L('BMW\'s own cluster until the phone\'s map is there'); }
         else { name = this.themeName(e, v); line = this.isOwn(v) ? L('your own dashboard') : PT.themeTag(e.id, v); }
         // 0.36.0: SPORT INDIVIDUAL always (the arrows change its theme alone, not SPORT's)
         if (on && (bmw || !shownOff) && mode && (this.byModeDiffers(e) || key === SPORT_IND[0])) line = (line ? line + ' ' : '') + L('· for {0} mode', mode);
@@ -755,7 +768,7 @@ class Page {
     }
 
     /* ---------- the gallery (ui_spec 3.3): 5 x 3 cards, over the main screen or Themes by mode; 0.39.0: more than 15
-     * looks (the cluster's 14 themes with «Как в SPORT» and BMW's own) take 6 x 3, narrower cards with the same picture
+     * looks (the cluster's 15 themes with «Как в SPORT» and BMW's own) take 6 x 3, narrower cards with the same picture
      * ---------- */
     galleryView(cv, v, bottom) {
         const e = this.E[v.eng];
@@ -781,8 +794,10 @@ class Page {
             glass(cv, x, y, cw, ch, sel);
             this.picture(cv, e, name, 'small', x + (cw - 224) / 2, y + 8, 224, 84);
             const label = name === 'off' ? (stock.pic ? stock.name : L('Stock BMW')) : name === 'same' ? this.sameLabel(v.key) : this.themeName(e, name);
-            this.tx(cv, label, x + cw / 2, y + 120, 22, sel ? '#ffffff' : C.text, { align: 'center', font: 'bold', maxW: cw - (sel ? 56 : 20) });
-            if (sel) check(cv, x + cw - 22, y + 110, C.blueHi);
+            // 0.41.0: a long name chosen in a narrow card («Как в обычном режиме») is whole, its mark goes up to the picture's corner
+            const wide = sel && cv.textWidth(label, 20, { font: 'bold', literal: true }) > cw - 56;
+            this.tx(cv, label, x + cw / 2, y + 120, 22, sel ? '#ffffff' : C.text, { align: 'center', font: 'bold', maxW: cw - (sel && !wide ? 56 : 20) });
+            if (sel) check(cv, x + cw - 22, wide ? y + 24 : y + 110, C.blueHi);
             cv.target(x, y, cw, ch, () => {
                 // back where it was opened first: the question an older cluster-render needs goes over that
                 this.back();
@@ -790,6 +805,9 @@ class Page {
             }, 'look:' + name, 16);
         });
         if (own && !own.any(this)) own.entry(this, cv);
+        // 0.41.0: "BMW + map" is not among them: what it needs
+        const need = this.updateNote(e);
+        if (need && bottom >= 550) this.tx(cv, need, 24, 110 + Math.ceil(Math.min(list.length, cols * 3) / cols) * 138 + 20, SZ.note, C.dim, { maxW: X1 - 24 });
     }
 
     /* ---------- More (ui_spec 3.4): 12 tiles, the 4 x 3 grid full ---------- */

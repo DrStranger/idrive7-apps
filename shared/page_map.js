@@ -385,8 +385,9 @@ function flipHud(p, v) {
 function windowThemes(p) {
     const e = p.E.cluster, h = e && e.hud;
     if (!h || !h.layouts) return '';
-    if (!p._mapThemes) p._mapThemes = p.looks(e).filter((n) => n !== 'off' && safe(() => h.layouts.load(n).widgets.some((w) => w.holeWhen === 'mapUp'), false));
-    return p._mapThemes.map((n) => p.themeName(e, n)).join(', ');
+    const list = p.looks(e), key = list.join();        // the looks change with what cluster-render can ("BMW + map")
+    if (!p._mapThemes || p._mapThemes.key !== key) p._mapThemes = { key, list: list.filter((n) => n !== 'off' && safe(() => h.layouts.load(n).widgets.some((w) => w.holeWhen === 'mapUp'), false)) };
+    return p._mapThemes.list.map((n) => p.themeName(e, n)).join(', ');
 }
 const CROP = () => [['map', L('Only the map (auto)')], ['map_cards', L('With Google\'s cards')], ['full', L('The whole screen')]];
 

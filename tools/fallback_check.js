@@ -263,7 +263,7 @@ const STAGES = {
 (async () => {
     /* ---------------- 1. nothing changes for a layout that can be drawn ---------------- */
     {
-        const names = (e) => (e.store.item(e.h.target === 'panel' ? 'c_hudLayout' : 'h_hudLayout').options || []).map((x) => x[0]).filter((n) => n !== 'off');
+        const names = (e) => (e.store.item(e.h.target === 'panel' ? 'c_hudLayout' : 'h_hudLayout').options || []).map((x) => x[0]).filter((n) => n !== 'off' && n !== 'stockmap');      // (stockmap: BMW's own cluster until the map is there, tools/stock_map_check.js)
         const E = await engine({ values: { c_mapNight: 80 } }), bad = [];
         for (const n of names(E)) { E.builds.length = 0; await E.pick(n); if (!drawn(E.h, n) || E.h.fallback || J(E.builds) !== J([n]) || E.h.lastGood !== n) bad.push(n + ' ' + J([E.h.activeName, E.h.fallback, E.builds, leftover(E.h)])); }
         ok(names(E).length === 14 && names(E)[0] === 'bigmap' && !bad.length && !errorsOf(E).length, '1 the cluster\'s 14 themes, Map first: each built once, drawn as itself, no fallback, no error', bad.concat(errorsOf(E)).join('; ').slice(0, 400));

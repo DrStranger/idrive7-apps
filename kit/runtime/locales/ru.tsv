@@ -1856,3 +1856,10 @@ In SPORT and SPORT+	В SPORT и SPORT+
 In any SPORT	В любом SPORT
 Cluster: In Sport Individual	Приборы: в режиме SPORT INDIVIDUAL
 Same as SPORT	Как в SPORT
+# 0.41.0: the theme "BMW + map" (app.json "stockmap") and its two settings
+BMW + map	BMW + карта
+Cluster: BMW + map: the map's edge	Приборы: BMW + карта: край карты
+closer to the scales	ближе к шкалам
+as is	как есть
+further from the scales	дальше от шкал
+Cluster: BMW + map: the song	Приборы: BMW + карта: музыка

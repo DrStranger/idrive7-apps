@@ -69,10 +69,13 @@ SIGNALS = {'rpm': 4200, 'speed': 98, 'gear': 3, 'oil': 95, 'coolant': 90, 'boost
 # a layout's own values over SIGNALS, where the common ones show nothing of it: Auto (0.34.0) draws its cold-oil row (the
 # oil can, the bar, the figure) only under 80 C; one light row, so its picture stays small (the package's size)
 # Map without a song: its texts would lie on the made-up map's route
-STATE = {'auto': {'oil': 45, 'coolant': 60}, 'bigmap': {'mediaTitle': '', 'mediaArtist': ''}}
+STATE = {'auto': {'oil': 45, 'coolant': 60}, 'bigmap': {'mediaTitle': '', 'mediaArtist': ''}, 'stockmap': {'mediaTitle': '', 'mediaArtist': ''}}
 # a theme that is mostly the phone's map: shot with the bench's made-up street map (page.html ?phone=), its picture's
 # colours in steps of 16 (a map packs badly: a quarter of the size, and the steps are not seen at the gallery's size)
-PHONE = {'bigmap': 'night'}
+PHONE = {'bigmap': 'night', 'stockmap': 'night'}
+# "BMW + map" (0.41.0) draws no dials: BMW's own stay. In its picture our own scales stand for them: the theme Map without
+# a phone, the texts in its middle painted out (left, top, right, bottom)
+UNDER = {'stockmap': ('bigmap', ((350, 420, 520, 550), (1410, 440, 1540, 535), (780, 330, 1140, 385)))}
 # picture sizes in device px (the page is drawn at logical px and scaled about 1.165 on the car's screen)
 SIZES = {
     'panel': {'src': (1920, 720), 'crop': (0, 0, 1920, 720), 'big': (888, 333), 'small': (280, 105)},
@@ -110,7 +113,7 @@ def hud_size(port, want):
     raise SystemExit('the bench\'s HUD did not come back at ' + want)
 
 
-def shot(port, size, target, out, phone=None):
+def shot(port, size, target, out, phone=None, under=None):
     # headless Chrome sometimes hangs on a cluster page (Nov 7 2026: twice in one run), and once shot GT3 before
     # anything had drawn (a black 1 KB picture); three tries, 60 s each, and a picture with almost nothing lit is a miss
     for attempt in range(3):
@@ -119,7 +122,7 @@ def shot(port, size, target, out, phone=None):
         try:
             subprocess.run([CHROME, '--headless=new', '--use-angle=swiftshader', '--enable-unsafe-swiftshader',
                             '--virtual-time-budget=20000', '--hide-scrollbars', '--window-size=%d,%d' % size,
-                            '--screenshot=' + out, 'http://localhost:%d/?only=1&backdrop=0&clean=1&car=0&view=%s%s' % (port, target, '&phone=' + phone if phone else '')],
+                            '--screenshot=' + out, 'http://localhost:%d/?only=1&backdrop=0&clean=1&car=0&view=%s%s' % (port, target, ('&phone=' + phone if phone else '') + ('&under=' + under if under else ''))],
                            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
             lit = sum(Image.open(out).convert('L').point(lambda v: 255 if v > 40 else 0).histogram()[255:])
             if lit >= 400:
@@ -303,13 +306,26 @@ def main():
         for name in layouts:
             post(port, '/signals', {'mode': 'manual', 'values': dict(SIGNALS, **STATE.get(name, {}))})
             post(port, '/setting', {'key': p + 'hudLayout', 'value': name})
-            phone = PHONE.get(name)
+            phone, under = PHONE.get(name), None
+            if name in UNDER:            # what it lies on, first: a picture for the bench page (?under=)
+                scales, blank = UNDER[name]
+                under = 'under_' + name
+                file = os.path.join(ROOT, 'bench', '.data', under + '.png')
+                post(port, '/api/toggles', {'map': False})
+                post(port, '/setting', {'key': p + 'hudLayout', 'value': scales})
+                time.sleep(4)
+                shot(port, sz['src'], engine, file)
+                pic = Image.open(file).convert('RGB')
+                for box in blank:
+                    ImageDraw.Draw(pic).rectangle(box, fill='#000000')
+                pic.save(file)
+                post(port, '/setting', {'key': p + 'hudLayout', 'value': name})
             if phone:                    # the phone's map up for this one only
                 post(port, '/setting', {'key': 'c_mapInTheme', 'value': True})
                 post(port, '/api/toggles', {'map': True})
-            time.sleep(4)
+            time.sleep(6 if under else 4)
             png = os.path.join(raw, name + '.png')
-            shot(port, sz['src'], engine, png, phone)
+            shot(port, sz['src'], engine, png, phone, under)
             if phone:
                 post(port, '/api/toggles', {'map': False})
             whole = Image.open(png).convert('RGB')

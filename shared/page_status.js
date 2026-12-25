@@ -404,7 +404,7 @@ class PageStatus {
     _alertsOff() {
         const c = this.p.E.cluster, h = c && c.hud, a = h && h.alerts;
         if (!a || typeof a.enabled !== 'function' || this.p.get(c, 'on') === false || !h.activeName || h.activeName === 'off') return null;
-        if (a.enabled() !== false) return null;
+        if (a.enabled() !== false || (h.stock && h.stock.w)) return null;      // 0.41.0: under "BMW + map" BMW shows its own
         // red: page.js's phraseRow
         return { tone: 'fault', red: true, text: L('BMW\'s warnings are off in the themes: they are not seen under a theme'), run: () => this.p.open({ v: 'clusterLook' }), key: 'alertsOff' };
     }
@@ -502,6 +502,11 @@ class PageStatus {
         //    for it: his choices, no fault, nor on a car Maps on cluster does not support: nothing to repair, and mapInTheme
         //    is on by default now; the map's card says all three, in grey)
         const c = p.E.cluster, wst = c && c.hud && c.hud.waze && c.hud.waze.st;
+        // 0.41.0: "BMW + map" chosen, and why BMW's own cluster stands there without it
+        const cut = c && c.hud && c.hud.stock && p.get(c, 'on') !== false && p.chosen(c) === 'stockmap' ? c.hud.stock.trouble() : null;
+        if (cut === 'old') return { tone: 'map', text: p.updateNote(c) };
+        if (cut === 'refused') return { tone: 'map', text: L('{0}: Cluster renderer did not take the map\'s outline, BMW\'s own cluster shows', p.themeName(c, 'stockmap')) };
+        if (cut === 'off') return { tone: 'map', text: L('{0}: the map in the themes is off: turn it on in {1}', p.themeName(c, 'stockmap'), PT.lang() === 'ru' ? '«' + L('Map') + '»' : L('Map')) };
         const noMap = !!(wst && wst.map && wst.map.cluster === 0);
         if (c && c.hud && p.get(c, 'mapInTheme') === true && p.get(c, 'on') !== false && !noMap) {
             const m = p.mapInfo();
@@ -522,9 +527,11 @@ class PageStatus {
         // 6. all well (0.34: a HUD engine stepped aside for Maps on cluster's map, up or coming, counts as shown: «HUD: карта»)
         const toMap = (e) => e.hud.activeName === 'off' && e.hud.wocHeld === true;
         // 0.38: BMW's own cluster with the map on it (bmwMap) counts as shown too, by its card's name
-        const shown = live.filter((e) => (e.hud.activeName && e.hud.activeName !== 'off') || toMap(e) || bmwMap(e));
+        // 0.41.0: and "BMW + map" that waits for the phone's map (BMW's cluster whole, as it should be)
+        const waits = (e) => e.id === 'cluster' && p.get(e, 'on') !== false && p.stockWaits(e);
+        const shown = live.filter((e) => (e.hud.activeName && e.hud.activeName !== 'off') || toMap(e) || bmwMap(e) || waits(e));
         if (!shown.length) return { tone: 'off', text: L('Showing BMW\'s own cluster and HUD') };
-        const name = (e) => (toMap(e) ? L('the map') : p.themeName(e, e.hud.activeName));
+        const name = (e) => (toMap(e) ? L('the map') : p.themeName(e, waits(e) ? 'stockmap' : e.hud.activeName));
         const sc = shown.find((e) => e.id === 'cluster'), sh = shown.find((e) => e.id === 'hud');
         const tail = sc && sh ? L('· cluster: {0} · HUD: {1}', name(sc), name(sh)) : sc ? L('· cluster: {0}', name(sc)) : L('· HUD: {0}', name(sh));
         return { tone: 'ok', text: L('Everything works'), tail };

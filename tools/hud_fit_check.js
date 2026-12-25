@@ -564,11 +564,13 @@ const swOf = (w) => [].concat(w.showWhen === undefined ? [] : w.showWhen);
 const mapSw = (w) => swOf(w).filter((s) => s === 'mapUp' || s === '!mapUp' || s === 'mapWait').map((s) => (s === 'mapWait' ? '!mapUp' : s));   // mapWait: !mapUp, 4 s later
 // the themes that open their window without a rebuild, and the one that builds again
 const LIVE = ['bigmap', 'gt3', 'mview', 'sport', 'track', 'vector'], REBUILT = ['m'];
+// 0.41.0, "BMW + map": the window is cut out by cluster-render along a line; shared/stock_map.js opens it (tools/stock_map_check.js)
+const CUT = ['stockmap'];
 
 function mapWindows() {
     console.log('# 5. (0.36.0) the cluster themes\' map windows');
     const windows = panelNames().filter((n) => n !== 'mapcal' && readPanel(n).widgets.some((w) => w.holeWhen === 'mapUp'));
-    ok(J(windows) === J(LIVE.concat(REBUILT).sort()), 'the themes with a map window: ' + LIVE.join(', ') + ' without a rebuild, ' + REBUILT.join(', ') + ' built again', J(windows));
+    ok(J(windows) === J(LIVE.concat(REBUILT, CUT).sort()), 'the themes with a map window: ' + LIVE.join(', ') + ' without a rebuild, ' + REBUILT.join(', ') + ' built again, ' + CUT.join(', ') + ' cut out along a line', J(windows));
     LIVE.forEach((name) => {
         const L = readPanel(name), bad = [];
         if (L.mapLive !== true) bad.push('"mapLive" is not true');

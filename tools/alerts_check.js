@@ -697,6 +697,9 @@ async function engines() {
 }
 
 /* ---------------- 9. every cluster theme ---------------- */
+// not themes with a box of ours: the calibrations, BMW's own cluster, and "BMW + map" (0.41.0), where BMW's own messages show and the map
+// makes room for them (tools/stock_map_check.js 6)
+const NO_BOX = ['off', 'grid', 'mapcal', 'wincal', 'stockmap'];
 function textsShown() {
     const titles = Object.keys(BmwAlerts.WBK_TEXT).map((k) => BmwAlerts.WBK_TEXT[k]).concat(['Опасность впереди', 'Возьмите руль', 'Помощь при уклонении', 'Возьмите управление', 'Сообщение BMW №65533']);
     AlertsDemo.STEPS.forEach((s) => titles.push(s.note.title));
@@ -831,7 +834,7 @@ function blockProblems(c, tx) {
 }
 async function themes() {
     const opts = (APP_JSON.settings.find((s) => s.key === 'c_hudLayout') || {}).options || [];
-    const names = opts.map((o) => o[0]).filter((n) => ['off', 'grid', 'mapcal', 'wincal'].indexOf(n) < 0);
+    const names = opts.map((o) => o[0]).filter((n) => NO_BOX.indexOf(n) < 0);
     ok(names.length >= 13, '9: the cluster themes', names.join(' '));
     const tx = textsShown();
     const w = await T.makeWorld({ name: 'alerts themes', lang: 'ru', values: { c_byMode: false, mapInTheme: true } });
@@ -881,7 +884,7 @@ async function themes() {
 /* ---------------- 11. "Map at night" in every theme ---------------- */
 async function mapDimThemes() {
     const opts = (APP_JSON.settings.find((s) => s.key === 'c_hudLayout') || {}).options || [];
-    const names = opts.map((o) => o[0]).filter((n) => ['off', 'grid', 'mapcal', 'wincal'].indexOf(n) < 0);
+    const names = opts.map((o) => o[0]).filter((n) => NO_BOX.indexOf(n) < 0);
     const w = await T.makeWorld({ name: 'map at night', lang: 'ru', values: { c_byMode: false, c_mapInTheme: true, c_mapNight: 80 } });
     await settle(1100);
     const c = engOf(w, 'cluster');
@@ -1150,7 +1153,7 @@ async function runCard() {
     // every cluster theme: green for a new best, the theme's line and a neutral light header for another run (never the
     // green nor the box's amber), the literal colours after
     const opts = (APP_JSON.settings.find((x) => x.key === 'c_hudLayout') || {}).options || [];
-    const names = opts.map((o) => o[0]).filter((n) => ['off', 'grid', 'mapcal', 'wincal'].indexOf(n) < 0);
+    const names = opts.map((o) => o[0]).filter((n) => NO_BOX.indexOf(n) < 0);
     const bad = [];
     for (const name of names) {
         w.store.set('c_hudLayout', name);

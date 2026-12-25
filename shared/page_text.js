@@ -692,7 +692,7 @@ const WHERE_SHORT = { 'top row': 'верх', 'second row': 'ряд 2', 'third ro
 const tgt = (target) => (target === 'hud' || target === 'HUD' ? 'hud' : 'cluster');
 const NAMES = {
     cluster: {
-        bigmap: 'Map', gt3: 'GT3', m: 'M', mview: 'M view', vector: 'Vector', sport: 'Sport', minimal: 'Minimal', track: 'Track',
+        stockmap: 'BMW + map', bigmap: 'Map', gt3: 'GT3', m: 'M', mview: 'M view', vector: 'Vector', sport: 'Sport', minimal: 'Minimal', track: 'Track',
         drag: 'Drag', rally: 'Rally', retro80s: 'Retro 80s', cruise: 'Cruise', dyno: 'Dyno', ribbon: 'Ribbon',
     },
     hud: {
@@ -703,7 +703,7 @@ const NAMES = {
 // English descriptions (the keys); Russian in RU below
 const TAGS = {
     cluster: {
-        off: 'as from the factory', bigmap: 'the map across the screen, scales round it', gt3: 'race dash', m: 'M8 style', mview: 'M3 / M5 look', vector: 'music panel',
+        off: 'as from the factory', stockmap: 'BMW\'s own dials, the map between them', bigmap: 'the map across the screen, scales round it', gt3: 'race dash', m: 'M8 style', mview: 'M3 / M5 look', vector: 'music panel',
         sport: 'Live Cockpit look', minimal: 'just the speed', track: 'tyres and temperatures', drag: '0-60 timer',
         rally: 'rev arc and G-meter', retro80s: '80s digits', cruise: 'calm, trip', dyno: 'readouts as tiles',
         ribbon: 'calm, holidays',
@@ -752,6 +752,7 @@ function themeName(target, v, fallback) {
     if (v === 'off') return L(t === 'hud' ? 'Stock BMW HUD' : 'Stock BMW cluster');
     if (v === 'same') return L('Same as the drive mode');
     if (t === 'hud' && v === 'auto') return L('Auto');          // 0.34.0: the HUD's Auto layout, a word (as off), «Авто»
+    if (t === 'cluster' && v === 'stockmap') return L('BMW + map');      // 0.41.0: BMW's own dials with the map between them
     if (t === 'cluster' && v === 'bigmap') return L('Map');     // 0.39.0: the map across the cluster, a word too, «Карта»
     return NAMES[t][v] || (fallback != null ? String(fallback) : String(v));
 }
@@ -932,6 +933,29 @@ const MIRROR_WHY = {
     too_many: 'the picture taking crashed too often',
     resources: 'out of resources',
 };
+// 0.41.0: the theme "BMW + map"
+Object.assign(RU, {
+    'BMW + map': 'BMW + карта',
+    'BMW\'s own dials, the map between them': 'приборы BMW, между ними карта',
+    'For the theme {0} update Cluster renderer in the Store': 'Для темы «{0}» обновите Cluster renderer в Store',
+    '{0}: Cluster renderer did not take the map\'s outline, BMW\'s own cluster shows': '{0}: Cluster renderer не принял контур карты, показываем приборку BMW',
+    '{0}: the map in the themes is off: turn it on in {1}': '{0}: карта в темах выключена — включите в {1}',
+    'The theme {0}:': 'Тема «{0}»:',
+    'BMW\'s own cluster until the phone\'s map is there': 'пока нет карты телефона — приборка BMW',
+    'Edge of the map': 'Край карты',
+    'closer to the scales': 'ближе к шкалам',
+    'as is': 'как есть',
+    'further from the scales': 'дальше от шкал',
+    'Song on the map': 'Музыка на карте',
+    'a new theme: BMW\'s own dials, the map between them': 'новая тема: приборы BMW, между ними карта',
+    'The {0} theme: BMW\'s own dials stay as they are, the phone\'s map melts into them': 'Тема «{0}»: приборы BMW остаются как есть, карта телефона мягко переходит в них',
+    'On the map: the speed, the turn, a camera\'s limit and the song': 'На карте: скорость, поворот, ограничение перед камерой и песня',
+    'The song goes off here: {0}': 'Песню можно убрать: {0}',
+    'A warning of BMW comes up: the map makes room for it by itself': 'Появилось сообщение BMW — карта сама освобождает место',
+    'No phone, no map, a fault: BMW\'s own cluster stays': 'Нет телефона, карты или что-то сломалось — остаётся приборка BMW',
+    'Update Cluster renderer in the Store first: without it the theme is not in the list': 'Сначала обновите в Store Cluster renderer: без него темы в списке нет',
+    'Parked: does the map lie on BMW\'s numbers? Move its edge: {0}': 'На стоянке: карта не лезет на цифры BMW? Сдвиньте край: {0}',
+});
 Object.assign(RU, {
     'Map': 'Карта',
     'Map › More': 'Карта › Ещё',
@@ -1651,16 +1675,8 @@ Object.assign(RU, {
     'BMW\'s warning: none has come yet': 'Предупреждение BMW: ещё не приходило',
     'BMW\'s warning: came {0}, theme {1}': 'Предупреждение BMW: пришло {0}, тема {1}',
     'To test: engine on, lever in P, open a door': 'Проверка: двигатель работает, рычаг в P, откройте дверь',
-    // «Что нового» 0.38
-    'BMW\'s cluster with the phone\'s map, one app for the map': 'приборы BMW с картой телефона, вся карта в одном приложении',
-    'A new choice among the themes: {0}': 'Новый выбор среди тем: {0}',
+    // «Что нового» 0.39, 0.41
     'On the cluster card: its arrows or its picture. For a drive mode: {0}': 'На карточке приборов: стрелки или картинка. Для режима езды: {0}',
-    'The map on the cluster and on the HUD: two rows, each by itself': 'Карта на приборах и карта на HUD — две строки, каждая сама по себе',
-    'The map engine comes with the app: the Store installs it along': 'Движок карты идёт вместе с приложением: Store ставит его сам',
-    'In the Store it is a row of Head-unit tools; its update: {0}': 'В Store это строка в «Системных утилитах»; обновить: {0}',
-    'A theme that does not open leaves no empty screen: another one shows, and the reason is said': 'Тема не открылась — экран не пустой: встанет другая, а причина будет названа',
-    'The app remembers when BMW\'s last warning came, and in which theme': 'Приложение помнит, когда пришло последнее предупреждение BMW и в какой теме',
-    'With the arrows on the cluster card find {0}': 'Стрелками на карточке приборов найдите «{0}»',
     // «Что нового» 0.39
     'a new theme: the map across the whole cluster': 'новая тема: карта на весь экран приборов',
     'The {0} theme: the phone\'s map fills the screen, speed and revs run round its edge': 'Тема «{0}»: карта телефона на весь экран, скорость и обороты по краям',

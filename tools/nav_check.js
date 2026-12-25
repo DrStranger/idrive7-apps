@@ -374,7 +374,7 @@ const CAR = [535, 350];
     ok(Math.abs(tr.w / tr.h - tr.src_w / tr.src_h) / (tr.w / tr.h) < 0.005 && Math.abs(tr.w / tr.src_w - 0.785) < 0.001, 'Track: the part has the window\'s shape, at 0.785 (one scale both ways)', (tr.w / tr.src_w).toFixed(4) + ' / ' + (tr.h / tr.src_h).toFixed(4));
     const files = fs.readdirSync(PANEL).filter((f) => /\.json$/.test(f));
     const withMap = files.map((f) => ({ f, l: JSON.parse(fs.readFileSync(path.join(PANEL, f), 'utf8')) })).filter((o) => o.l.widgets.some((w) => w.holeWhen === 'mapUp' && Array.isArray(w.hole)));
-    ok(withMap.length === 7, 'seven panel layouts have a map window (GT3, M, M view, Map, Sport, Track, Vector)', withMap.map((o) => o.f).join(' '));
+    ok(withMap.length === 8, 'eight panel layouts have a map window (BMW + map, GT3, M, M view, Map, Sport, Track, Vector)', withMap.map((o) => o.f).join(' '));
     withMap.forEach((o) => {
         const r = hostRect(o.l), was = oldRect(o.l);
         const inside = r.src_x >= 0 && r.src_y >= 0 && r.src_x + r.src_w <= MAP_SLOT[2] && r.src_y + r.src_h <= MAP_SLOT[3];
@@ -384,6 +384,7 @@ const CAR = [535, 350];
         ok(carIn, o.f + ': the phone\'s car (its arrow about y 322..375) whole in the window', S(r));
         if (['gt3.json', 'mview.json', 'sport.json', 'vector.json'].indexOf(o.f) >= 0) ok(S(r) === S(was) && r.x === was.x && r.w === was.w, o.f + ': as before 0.28.0 (' + S(was) + ')', S(r));
         else if (o.f === 'bigmap.json') ok(S(r) === '0,62,1088,364' && Math.abs(r.w / r.src_w - 1.5) < 0.001 && r.w >= 1632 && r.h >= 486, o.f + ': the part its "holePart" names, 1.5 times enlarged, ' + r.w + 'x' + r.h, S(r));
+        else if (o.f === 'stockmap.json') ok(S(r) === '4,96,1080,332' && Math.abs(r.w / r.src_w - 1.5) < 0.001 && Math.abs(r.h / r.src_h - 1.5) < 0.001, o.f + ': the part its "holePart" names, 1.5 times enlarged, ' + r.w + 'x' + r.h, S(r));
         else ok(S(r) !== S(was), o.f + ': a low window: the frame scaled now (was ' + S(was) + ')', S(r));
     });
     // a window wider than the frame's at 0.785, as low: as wide as the frame, the car still at 75 %
