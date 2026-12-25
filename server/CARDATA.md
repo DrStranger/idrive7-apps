@@ -193,7 +193,7 @@ Client ID, which only the helper has, for a key: the same for the same car, of n
 
 1. `lib/fault_table.js`: our own words for the codes that public pages explain, with the pages and how sure it is (`known`: two agree, `likely`: one), and for some `care` (`show`, `soon`: our judgement). `soon` only where the pages' own conclusion bears it; a code that BMW's bulletins call
    a false record says so in its words, and the low oil pressure (`1C0102`), which may be either, is `likely` and `show`. By unit **and** code. Made in December 2026; a wrong line is corrected there.
-2. BMW's own words, where the owner has put his files on his server («The owner's own texts», `by: 'bmw'`): `known` for this very unit, `likely` by the code alone. They say what, never how urgent: no `care`, but `show` for the units of 3.
+2. BMW's own words, where the owner has put his files on his server («The owner's own texts», `by: 'bmw'`): always `likely` for the apps before 0.46.0, with `exact` true for this very unit and false by the code alone. They say what, never how urgent: no `care`, but `show` for the units of 3.
 3. The bridge's dictionary, `data/tg/out/faults.json` (`tg/faults.js`, PAPERS.md «The codes of faults»): what Claude found on the web, asked twice a year at most. It is only ever `likely`, never `soon`, always `show` for the airbags, the brakes, the steering and the engine
    (units 1, 41, 48, 18, 19), and needs an https page to show for it. Its words are strangers': one with a telephone number, an @name, any address of the web, a verdict («исправны», «бояться нечего») or a call («проверьте») is no meaning
    (`faults.js odd`). Every member is checked again here.
@@ -214,7 +214,7 @@ A list that did not come whole says so on both pages, in the app and in the copi
 Since 0.46.0 (`lib/faults_car.js`). The Store's app «Ошибки» asks the control units over the car's own network, on the owner's tap; Cat Clusters brings the list here (`POST /api/v1/faults`, API.md) and takes back what the codes mean. It knows what BMW's list does not: **whether an entry is
 there now** (bit 0 of its status), which units answered, and what was cleared. The way is one-way for data: there is no request, button or answer here that could make the car read or clear.
 
-`data/faults/<car>.json`, one a car: per unit its type and the time of its last answer, per entry `first`, `last`, `gone`, `back` as in BMW's ledger and `now`, the last clear, and the names of the last 20 readings (one sent again changes nothing). 30 days, 1500 entries.
+`data/faults/<car>.json`, one a car: per unit its type, the time of its last answer and which reading that was, per entry `first`, `last`, `gone`, `back` as in BMW's ledger and `now`, the last clear, the units that did not answer the last reading, and the names of the last 20 readings (one sent again changes nothing). 30 days, 1500 entries.
 
 **The two lists are one** (`faults.js join`), decided entry by entry, by what is later:
 
@@ -226,7 +226,10 @@ there now** (bit 0 of its status), which units answered, and what was cleared. T
 | dropped it in a later whole list | had it | gone |
 | has it | has it | there, `now` by the car |
 
-- **A unit that did not answer proves nothing**: its entries stay, and the page says «Не ответили: 2 блока. Что в них, неизвестно».
+- **A unit that did not answer proves nothing**: its entries stay, but no longer as «есть сейчас»: «видели в машине 24 декабря». The page names it: «Не ответил: Тормоза и стабилизация. Что в нём, неизвестно.»
+- **«Есть сейчас» holds for a week** after the reading; then nobody can say it any more.
+- **What a unit names is there**, whatever its status byte says; gone is only what it no longer names.
+- **The airbags, the brakes, the steering**: an entry that is there now is `care` `soon`, whatever is known of its code.
 - **A clear takes nothing away by itself**; the reading after it does. «Вернулось» counts what the car itself has seen again, not what BMW goes on naming.
 - Once the car's reading is the later one, «Сохранённых ошибок» is the length of this list and not BMW's number.
 - **The car's clock** may be wrong: API.md. A reading whose time nobody can tell never overrules BMW.
@@ -240,7 +243,7 @@ BMW's own words for some 87 000 fault texts are in files that others have publis
 (reads both through first, 0600, its folders 0700, prints numbers alone, no network); `--check` says whether what lies there is whole. The image does not have the tool.
 
 - **By itself**: the receiver looks once a minute. A new or changed file: it makes `data/dtc/ru.idx` (where in the Russian file each text stands; atomic, with a check sum) and goes on answering meanwhile. The file itself is never read whole into memory.
-- **Which text**: that of the unit's own type (the car tells the type; BMW's list does not), else the one of its address: `known`. Else by the code alone: `likely`, with a word that it is another unit's. A code with several and nothing to choose by gets no title, and is asked of Claude as before.
+- **Which text**: that of the unit's own type (the car tells the type; BMW's list does not), else the one of its address: `exact` true. Else by the code alone: `exact` false, with a word that it is another unit's. A code with several and nothing to choose by gets no title, and is asked of Claude as before.
 - No Russian for a text: BMW's English. Only the first 300 characters of a text are used.
 - **Half a file, another file, a link**: the texts are off, `dtc_texts` in the log says why, nothing else suffers; put right, they are back within a minute.
 - To be rid of them: remove `data/dtc`. `RECV_DTC=off` leaves them unread. Leave the folder out of a backup that others can see.

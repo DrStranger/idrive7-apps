@@ -10,16 +10,21 @@
  *   cleanMemory(value, car, now)  our own data/faults/<car>.json -> the memory of that car as the car told it (an empty one for anything else)
  *   take(M, r, o)                 the memory after a reading, a new object; o: { t: whenOf() | null, got: the clock here }
  *   inMemory(status)              is it an entry of the memory: there now, pending or confirmed (bits 0, 2, 3)
+ *   stands(status)                has the unit something against this code at all (bits 0-3, 5, 7): what take() keeps
  *   With files:
  *   make({ cfg, log, rs, ctx, texts })  -> { api: { '/api/v1/faults': { POST } }, read(car), cars() }; texts(keys, typeOf): what each code means (faults.js words)
  *
  * data/faults/<car>.json, ours, a car each:
- *   { v, car, last: { at, t, got, scope, ok, refused, silent } | null, ats: [the last 20 `at`], units: { '<unit>': { type, at, sure } },
- *     seen: { '<unit>:<CODE>': { first, last, gone, now, old?, back?, backs? } }, cleared: { at, t, units, was: ['<unit>:<CODE>'], known } | null }
+ *   { v, car, last: { at, t, got, scope, ok, refused, silent, deaf: [units that refused or were silent] } | null, ats: [the last 20 `at`],
+ *     units: { '<unit>': { type, at, sure, read: the `at` of the reading that it answered last } },
+ *     seen: { '<unit>:<CODE>': { first, last, gone, now, weak?, old?, back?, backs? } }, cleared: { at, t, units, was: ['<unit>:<CODE>'], known } | null }
  *   `at` is the car's own clock, a name and no time; every other time is ours: whenOf(), or the clock here when that cannot tell.
  *
  * The rules, those of BMW's ledger (faults.js) with one difference, that the car says which units answered:
- *   - an entry is gone only by a reading in which its unit answered; a unit that refused or was silent changes nothing of its entries;
+ *   - an entry is gone only by a reading in which its unit answered and does not name it; one that it names is there, whatever its status says. A unit that refused or was silent changes
+ *     nothing of its entries;
+ *   - `weak`: neither pending nor confirmed, so only a reading of everything (scope all) can name it: one of the stored ones, where it is missing, says nothing of it;
+ *   - what `now` says is of the reading that its unit answered last: faults.js join() believes it only when that is the last one and not long ago;
  *   - `old`: it was there at the first reading of its unit, so nobody knows since when;
  *   - sure: the time of a unit's last answer can be trusted. When not (the car's clock was wrong), its answer still counts for the car's own entries, one after the other as they
  *     came, but it never overrules BMW (faults.js join);
@@ -54,6 +59,8 @@ const clock = (v) => int(v) && v >= T2020 && v <= T2100;        // of the car's:
 const keysAre = (o, names) => { const k = Object.keys(o); return k.length === names.length && names.every((n) => own(o, n)); };
 const keyOk = (k) => typeof k === 'string' && KEY_RE.test(k) && Number(k.split(':')[0]) <= 255;
 const inMemory = (status) => (status & 0x0d) !== 0;
+const stands = (status) => (status & 0xaf) !== 0;
+const isWeak = (status) => (status & 0x0c) === 0;
 
 /* ---------------- what comes in ---------------- */
 
@@ -110,17 +117,17 @@ function cleanMemory(x, car, now) {
     const M = empty(car);
     if (!plain(x) || x.v !== 1 || x.car !== car || !plain(x.last) || !clock(x.last.at) || !time(x.last.got, now) || !(x.last.t === null || time(x.last.t, now)) || !plain(x.units) || !plain(x.seen)) return M;
     const n = (v) => (int(v) && v >= 0 && v <= UNITS_MAX ? v : 0);
-    M.last = { at: x.last.at, t: x.last.t, got: x.last.got, scope: x.last.scope === 'all' ? 'all' : 'stored', ok: n(x.last.ok), refused: n(x.last.refused), silent: n(x.last.silent) };
+    M.last = { at: x.last.at, t: x.last.t, got: x.last.got, scope: x.last.scope === 'all' ? 'all' : 'stored', ok: n(x.last.ok), refused: n(x.last.refused), silent: n(x.last.silent), deaf: (Array.isArray(x.last.deaf) ? x.last.deaf : []).filter(isUnit).slice(0, UNITS_MAX) };
     M.ats = (Array.isArray(x.ats) ? x.ats : []).filter(clock).slice(-ATS);
     Object.keys(x.units).slice(0, 256).forEach((k) => {
         const u = x.units[k];
-        if (UNIT_RE.test(k) && Number(k) <= 255 && plain(u) && (u.at === null || time(u.at, now))) M.units[k] = { type: typeof u.type === 'string' && TYPE_RE.test(u.type) ? u.type : null, at: u.at, sure: u.sure === true };
+        if (UNIT_RE.test(k) && Number(k) <= 255 && plain(u) && (u.at === null || time(u.at, now))) M.units[k] = { type: typeof u.type === 'string' && TYPE_RE.test(u.type) ? u.type : null, at: u.at, sure: u.sure === true, read: clock(u.read) ? u.read : null };
     });
     Object.keys(x.seen).slice(0, SEEN_MAX).forEach((k) => {
         const e = x.seen[k];
         if (!keyOk(k) || !plain(e) || !time(e.first, now) || !time(e.last, now) || !(e.gone === null || time(e.gone, now))) return;
         M.seen[k] = Object.assign({ first: e.first, last: e.last, gone: e.gone, now: e.now === true }, e.old === true ? { old: true } : {},
-            time(e.back, now) ? { back: e.back, backs: int(e.backs) && e.backs > 0 && e.backs < 10000 ? e.backs : 1 } : {});
+            time(e.back, now) ? { back: e.back, backs: int(e.backs) && e.backs > 0 && e.backs < 10000 ? e.backs : 1 } : {}, e.weak === true ? { weak: true } : {});
     });
     const c = x.cleared;
     if (plain(c) && clock(c.at) && time(c.t, now) && Array.isArray(c.units) && Array.isArray(c.was)) M.cleared = { at: c.at, t: c.t, units: c.units.filter(isUnit).slice(0, UNITS_MAX), was: c.was.filter(keyOk).slice(0, SEEN_MAX), known: c.known === true };
@@ -136,7 +143,7 @@ function take(M0, r, o) {
     const M = Object.assign({}, M0, { units: Object.assign({}, M0.units), seen: Object.assign({}, M0.seen) }), last = M0.last;
     // it came later, so it is the later one, however long the other was on its way: our times never go back
     const mine = o.t === null ? o.got : o.t, at = Math.max(mine, last ? (last.t === null ? last.got : last.t) : 0), sure = o.t !== null && (at === mine || last.t !== null);
-    const count = { ok: 0, refused: 0, silent: 0 }, entries = Array.from(r.list.keys()).filter((k) => inMemory(r.list.get(k)));
+    const count = { ok: 0, refused: 0, silent: 0 }, deaf = [], entries = Array.from(r.list.keys()).filter((k) => stands(r.list.get(k)));
     const unitOf = (k) => Number(k.split(':')[0]);
     if (r.cleared && !(M0.cleared && M0.cleared.at === r.cleared.at)) {
         const of = new Set(r.cleared.units), then = Math.max(T2020, at - (r.at - r.cleared.at));
@@ -149,22 +156,24 @@ function take(M0, r, o) {
     }
     r.units.forEach((u, unit) => {
         count[u.how]++;
-        const was = own(M0.units, String(unit)) ? M0.units[unit] : { type: null, at: null, sure: false };
-        M.units[unit] = u.how === 'ok' ? { type: u.type || was.type, at, sure } : { type: u.type || was.type, at: was.at, sure: was.sure };
-        if (u.how !== 'ok') return;
+        const was = own(M0.units, String(unit)) ? M0.units[unit] : { type: null, at: null, sure: false, read: null };
+        M.units[unit] = u.how === 'ok' ? { type: u.type || was.type, at, sure, read: r.at } : Object.assign({}, was, { type: u.type || was.type });
+        if (u.how !== 'ok') { deaf.push(unit); return; }
         const here = new Set(entries.filter((k) => unitOf(k) === unit));
         here.forEach((k) => {
             const e = own(M0.seen, k) ? M0.seen[k] : null, now = (r.list.get(k) & 1) === 1;
-            M.seen[k] = !e ? Object.assign({ first: at, last: at, gone: null, now }, was.at === null ? { old: true } : {})
+            const x = !e ? Object.assign({ first: at, last: at, gone: null, now }, was.at === null ? { old: true } : {})
                 : Object.assign({}, e, { last: at, gone: null, now }, e.gone === null ? {} : { back: at, backs: (e.backs || 0) + 1 });
+            delete x.weak;
+            M.seen[k] = isWeak(r.list.get(k)) ? Object.assign(x, { weak: true }) : x;
         });
-        Object.keys(M0.seen).forEach((k) => { if (unitOf(k) === unit && M0.seen[k].gone === null && !here.has(k)) M.seen[k] = Object.assign({}, M0.seen[k], { gone: at, now: false }); });
+        Object.keys(M0.seen).forEach((k) => { if (unitOf(k) === unit && M0.seen[k].gone === null && !here.has(k) && !(M0.seen[k].weak && r.scope === 'stored')) M.seen[k] = Object.assign({}, M0.seen[k], { gone: at, now: false }); });
     });
     Object.keys(M.seen).forEach((k) => { if (M.seen[k].gone !== null && o.got - M.seen[k].gone > GONE_MS) delete M.seen[k]; });
     // those that are gone make room, the ones gone longest first; then the ones that were seen last the longest ago
     const over = Object.keys(M.seen).length - SEEN_MAX, rank = (e) => (e.gone !== null ? e.gone - T2100 : e.last);
     if (over > 0) Object.keys(M.seen).sort((a, b) => rank(M.seen[a]) - rank(M.seen[b])).slice(0, over).forEach((k) => { delete M.seen[k]; });
-    M.last = Object.assign({ at: r.at, t: sure ? at : null, got: o.got, scope: r.scope }, count);
+    M.last = Object.assign({ at: r.at, t: sure ? at : null, got: o.got, scope: r.scope }, count, { deaf });
     M.ats = M0.ats.filter((x) => x !== r.at).concat(r.at).slice(-ATS);
     return M;
 }
@@ -279,4 +288,4 @@ function make(o) {
     return { api: { '/api/v1/faults': { POST: post } }, read, cars, close: () => Promise.all(Array.from(tails.values())) };
 }
 
-module.exports = { cleanBody, whenOf, cleanMemory, take, isOlder, inMemory, make, SEEN_MAX, GONE_MS, ANSWER_MAX, NEW_MAX, NEW_MS };
+module.exports = { cleanBody, whenOf, cleanMemory, take, isOlder, inMemory, stands, make, SEEN_MAX, GONE_MS, ANSWER_MAX, NEW_MAX, NEW_MS };

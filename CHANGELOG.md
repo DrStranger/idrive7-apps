@@ -6,8 +6,9 @@ Newest first. Dates are when the build was pushed.
 
 - **Receiver 0.46.0: what the car itself says of its faults.** Not released yet. Nothing to set up on the server; the car's half is the Store's app «Ошибки» with Cat Clusters.
   - **Which faults are there now.** The car reads its fault memory itself and Cat Clusters brings the list: «Состояние» and the phone app tell «есть сейчас» from what a unit only remembers. BMW never said that.
-  - **One list of two.** BMW's and the car's are joined, entry by entry, by which is later. Cleared in the car, an entry is gone here at once, though BMW's list still has it; one of a unit that did not answer stays.
-  - **After a clear**: when it was, how many units, how many entries came back. Only the car can clear, by hand: there is no button, request or answer for it on the server.
+  - **One list of two.** BMW's and the car's are joined, entry by entry, by which is later. Cleared in the car, an entry is gone here at once, though BMW's list still has it; one of a unit that did not answer stays, with the day when it was last seen and no «есть сейчас». Which units did not answer is said by name.
+  - **A fault of the airbags, the brakes or the steering that is there now** is always «не откладывать».
+  - **After a clear**: when it was, how many entries were there and how many came back. Only the car can clear, by hand: there is no button, request or answer for it on the server.
   - **Works without BMW**, and for a second car.
   - **BMW's own words for the codes**, for an owner who has the files: `data/dtc/in`, found by itself (`server/CARDATA.md` «The owner's own texts»). They are never in this repository, an image or a log.
   - `POST /api/v1/faults` (`server/API.md`); `/api/app/v1/faults` got new members only, an older app goes on as before. Going back to 0.45.1 loses nothing: it does not open the new files.

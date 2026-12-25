@@ -34,15 +34,20 @@ function sourcesOf(d: Faults, date: (ms: number) => string): string {
   return (ownOf(d) ? [car, bmw] : [bmw, car]).filter(Boolean).join('. ');
 }
 /** Not on what the car says «now» of an entry: that is a mark in its line. */
-const toldOf = (d: Faults, x: Fault) => (!isNum(d.car_at) || isNum(x.last) ? null : x.now === false ? 'сейчас нет' : x.now === true ? null : 'только по данным BMW');
-const wipedOf = (d: Faults) =>
-  d.cleared
-    ? 'Сброшено ' + longDate(d.cleared.at) + ': ' + d.cleared.units + ' ' + plural(d.cleared.units, 'блок', 'блока', 'блоков') + ', ' +
-      (d.cleared.back === 0 ? 'ничего не вернулось' : plural(d.cleared.back, 'вернулась', 'вернулось', 'вернулось') + ' ' + d.cleared.back + ' ' + plural(d.cleared.back, 'запись', 'записи', 'записей')) + '.'
-    : null;
+const toldOf = (d: Faults, x: Fault) =>
+  !isNum(d.car_at) || isNum(x.last) || x.now === true ? null : x.now === false ? 'сейчас нет' : x.from !== 'bmw' && isNum(x.seen_car) ? 'видели в машине ' + dayMonth(x.seen_car) : 'только по данным BMW';
+function wipedOf(d: Faults): string | null {
+  const c = d.cleared;
+  if (!c) return null;
+  const what = c.n ? c.n + ' ' + plural(c.n, 'запись', 'записи', 'записей') : c.units + ' ' + plural(c.units, 'блок', 'блока', 'блоков');
+  const back = !c.n || !isNum(c.back) ? '' : c.back === 0 ? ', ничего не вернулось' : ', ' + plural(c.back, 'вернулась', 'вернулось', 'вернулось') + ' ' + c.back;
+  return 'Сброшено ' + longDate(c.at) + ': ' + what + back + '.';
+}
 function deafOf(d: Faults): string | null {
   const n = d.car_units ? d.car_units.refused + d.car_units.silent : 0;
-  return n > 0 ? plural(n, 'Не ответил', 'Не ответили', 'Не ответили') + ' ' + n + ' ' + plural(n, 'блок', 'блока', 'блоков') + '. Что в ' + (n === 1 ? 'нём' : 'них') + ', неизвестно.' : null;
+  if (n <= 0) return null;
+  const names = (d.car_units?.names ?? []).slice(0, 4), who = names.length ? ': ' + names.join(', ') + (n > names.length ? ' и ещё ' + (n - names.length) : '') : ' ' + n + ' ' + plural(n, 'блок', 'блока', 'блоков');
+  return plural(n, 'Не ответил', 'Не ответили', 'Не ответили') + who + '. Что в ' + (n === 1 ? 'нём' : 'них') + ', неизвестно.';
 }
 
 /** By control unit, in the order the server gives. */

@@ -45,7 +45,8 @@
  * Of BMW's list and the car's (join), entry by entry the later word counts:
  *   - BMW still has it, the car read its unit later and did not find it: it is gone. A unit that did not answer, or a reading whose time nobody knows, takes nothing of BMW's away;
  *   - the car has it, and a later whole list of BMW's no longer has it: gone. One that BMW never had is no word against it: BMW does not name everything;
- *   - there now (`now`) is only the car's to say; null: only BMW has it. A clear takes nothing away by itself: the reading after it does.
+ *   - there now (`now`) is only the car's to say, of its last reading and for a week; null: only BMW has it (from: 'bmw'), or its unit did not answer since, or that was too long ago:
+ *     then seen_car says when it was seen. A clear takes nothing away by itself: the reading after it does.
  *     What came back after it (cleared.back) is what the car itself saw again, not what BMW goes on naming.
  * Never logged: a code, a unit. Only how many.
  */
@@ -86,6 +87,8 @@ const OTHER_RU = 'BMW рассказывает о той машине, на ко
 
 /** What Claude found of these units is always for a mechanic, whatever it thought of it. */
 const GRAVE = T.GRAVE;
+const SAFETY = [1, 41, 48], FIRST = [1, 41, 48, 18];        // airbags, brakes, steering; and the engine: named first when they did not answer
+const NOW_MS = 7 * 86400000, NAMES_MAX = 8;
 
 const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const plain = (x) => typeof x === 'object' && x !== null && !Array.isArray(x);
@@ -159,6 +162,10 @@ function join(L, M, now) {
         Object.keys(L.seen).forEach((k) => { seen[k] = Object.assign({}, L.seen[k], { now: null, from: 'bmw', seen_car: null }); });
         return J;
     }
+    const t = M.last.t;
+    J.car_at = t === null ? M.last.got : t;
+    // what a unit said «now» was of that moment: a later reading that it did not answer, or a week, and it is only what was seen then
+    const fresh = now - J.car_at <= NOW_MS, still = (u, e) => fresh && u !== null && u.read === M.last.at && !(e.weak && M.last.scope === 'stored');
     new Set(Object.keys(L.seen).concat(Object.keys(M.seen))).forEach((k) => {
         const b = own(L.seen, k) ? L.seen[k] : null, c = own(M.seen, k) ? M.seen[k] : null, unit = k.slice(0, k.indexOf(':')), u = own(M.units, unit) ? M.units[unit] : null;
         const inB = b !== null && b.gone === null, inC = c !== null && c.gone === null, later = inB && !inC && u !== null && u.sure && u.at !== null && u.at > b.last;
@@ -168,17 +175,18 @@ function join(L, M, now) {
         // the one that has known it longer knows whether it was there before anybody looked
         const a = c === null || (b !== null && b.first <= c.first) ? b : c, r = [b, c].filter((x) => x && x.back).sort((x, y) => y.back - x.back)[0];
         seen[k] = Object.assign({ first: a.first, last: Math.max(b ? b.last : 0, c ? c.last : 0), gone }, a.old ? { old: true } : {}, r ? { back: r.back, backs: Math.max(b && b.backs || 0, c && c.backs || 0) } : {}, {
-            now: has ? (inC ? c.now : null) : c !== null || later ? false : null,
+            now: has ? (inC && still(u, c) ? c.now : null) : c !== null || later ? false : null,
             from: has ? (inB && inC ? 'both' : inC ? 'car' : 'bmw') : b && c ? 'both' : c ? 'car' : 'bmw', seen_car: c ? c.last : null
         });
     });
-    const t = M.last.t, c = M.cleared;
-    J.car_at = t === null ? M.last.got : t;
+    const c = M.cleared;
     // the car has read everything since: what BMW cut off is no gap any more, and its count is of before
     J.own = L.at === null || (t !== null && t >= L.at);
     J.whole = L.whole || J.own;
-    J.cleared = c && { at: c.t, units: c.units.length, back: c.was.filter((k) => own(seen, k) && seen[k].gone === null && own(M.seen, k) && M.seen[k].gone === null && M.seen[k].last >= c.t).length, n: c.known ? c.was.length : null };
-    J.car_units = { ok: M.last.ok, refused: M.last.refused, silent: M.last.silent };
+    // not known what was there before: then not how much of it has come back either
+    J.cleared = c && { at: c.t, units: c.units.length, back: c.known ? c.was.filter((k) => own(seen, k) && seen[k].gone === null && own(M.seen, k) && M.seen[k].gone === null && M.seen[k].last >= c.t).length : null, n: c.known ? c.was.length : null };
+    const rank = (a) => { const i = FIRST.indexOf(a); return i < 0 ? FIRST.length : i; };
+    J.car_units = { ok: M.last.ok, refused: M.last.refused, silent: M.last.silent, names: M.last.deaf.slice().sort((a, b) => rank(a) - rank(b) || a - b).slice(0, NAMES_MAX).map(nameOf) };
     return J;
 }
 
@@ -232,6 +240,7 @@ function family(unit, code) {
     return f ? f.ru : null;
 }
 const hex = (unit) => '0x' + unit.toString(16).toUpperCase().padStart(2, '0');
+const nameOf = (unit) => (own(T.UNITS, String(unit)) ? T.UNITS[unit].ru : 'Блок ' + hex(unit));
 
 /**
  * One entry as it is shown. word: cleanWord() of the dictionary | null. priv: BMW's own words (dtc_texts.js) | null. wait: none of them has a word on it, so nobody has looked yet (or the search did not work).
@@ -245,7 +254,9 @@ function item(k, e, word, now, done, priv) {
         care: done && t.care === 'soon' ? 'show' : t.care, sure: t.sure, by: 'table', src: t.src.slice(0, SRC_MAX)
     } : p && p.ru ? privOf(unit, p) : w ? { title: w.ru, text: w.text, care: GRAVE.indexOf(unit) >= 0 ? 'show' : w.care, sure: 'likely', by: 'claude', src: w.src }
         : { title: null, text: [p ? manyRu(p.many) : null, family(unit, code)].filter(Boolean).join(' ') || null, care: null, sure: null, by: null, src: [] };
-    return Object.assign({ id: k, unit, unit_name: u ? u.ru : 'Блок ' + hex(unit), unit_short: u ? u.short : null, code }, m, {
+    // the airbags, the brakes or the steering have a fault this very moment: not one that can wait, whatever is known of it
+    if (e.now === true && !done && SAFETY.indexOf(unit) >= 0) m.care = 'soon';
+    return Object.assign({ id: k, unit, unit_name: nameOf(unit), unit_short: u ? u.short : null, code }, m, {
         first: e.first, back: e.back || null, backs: e.backs || 0, fresh: e.gone === null && !e.old && now - e.first < FRESH_MS,
         wait: e.gone === null && !t && !(p && p.ru) && (!word || word.part === true), now: e.now, from: e.from, seen_car: e.seen_car
     });

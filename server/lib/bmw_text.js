@@ -51,10 +51,13 @@ const LABEL = Object.freeze({
     faultsCare: Object.freeze({ show: 'показать мастеру', soon: 'не откладывать' }), faultsNew: 'новая', faultsNo: 'Расшифровки нет', faultsWait: 'Ищу, что это значит', faultsBusy: 'Ищу расшифровку новых кодов…',
     faultsSure: Object.freeze({ known: 'по описанию BMW-сообщества', likely: 'похоже на это, точно не подтверждено' }), faultsClaude: 'нашёл Claude',
     faultsCut: (n, of) => 'BMW прислал не все коды' + (n < of ? ': ' + n + ' из ' + of : '') + '. Что в остальных, неизвестно.', faultsBack: 'вернулась ', faultsTimes: (n) => ' (уже ' + n + '-й раз)', faultsSoon: (n) => ', не откладывать: ' + n,
-    faultsOwn: 'Память ошибок', faultsBmw: 'по описанию BMW', faultsCar: 'Прочитано в машине ', faultsOld: 'По данным BMW, ', faultsNow: 'есть сейчас', faultsWas: 'сейчас нет', faultsOnly: 'только по данным BMW',
+    faultsOwn: 'Память ошибок', faultsBmw: 'по описанию BMW', faultsCar: 'Прочитано в машине ', faultsOld: 'По данным BMW, ', faultsNow: 'есть сейчас', faultsWas: 'сейчас нет', faultsOnly: 'только по данным BMW', faultsSeen: 'видели в машине ',
     faultsClear: 'Ошибок в памяти нет.', faultsNone: 'Память ошибок: записей нет', faultsAway: 'Уже не в памяти', faultsNowNote: '«Есть сейчас» значит, что блок видел неисправность, когда память читали. Остальное блоки только помнят.',
-    faultsDeaf: (n) => X.plural(n, 'Не ответил', 'Не ответили', 'Не ответили') + ' ' + n + ' ' + X.plural(n, 'блок', 'блока', 'блоков') + '. Что в ' + (n === 1 ? 'нём' : 'них') + ', неизвестно.',
-    faultsWiped: (day, c) => 'Сброшено ' + day + ': ' + c.units + ' ' + X.plural(c.units, 'блок', 'блока', 'блоков') + ', ' + (c.back === 0 ? 'ничего не вернулось' : X.plural(c.back, 'вернулась', 'вернулось', 'вернулось') + ' ' + c.back + ' ' + X.plural(c.back, 'запись', 'записи', 'записей')) + '.',
+    // names: of those that matter most, never all of a long list
+    faultsDeaf: (n, names) => X.plural(n, 'Не ответил', 'Не ответили', 'Не ответили') + (names && names.length ? ': ' + names.slice(0, 4).join(', ') + (n > Math.min(4, names.length) ? ' и ещё ' + (n - Math.min(4, names.length)) : '')
+        : ' ' + n + ' ' + X.plural(n, 'блок', 'блока', 'блоков')) + '. Что в ' + (n === 1 ? 'нём' : 'них') + ', неизвестно.',
+    faultsWiped: (day, c) => 'Сброшено ' + day + ': ' + (c.n ? c.n + ' ' + X.plural(c.n, 'запись', 'записи', 'записей') : c.units + ' ' + X.plural(c.units, 'блок', 'блока', 'блоков')) +
+        (!c.n ? '' : ', ' + (c.back === 0 ? 'ничего не вернулось' : X.plural(c.back, 'вернулась', 'вернулось', 'вернулось') + ' ' + c.back)) + '.',
     nums: 'Числа: на ', code: (min) => 'Код · ещё ' + min + ' мин',
     refresh: 'Обновить', connect: 'Подключить BMW', disconnect: 'Отключить BMW', cancel: 'Отменить', open: 'Открыть сайт BMW',
     ask: 'Отключить BMW? Сервер забудет вход. Чтобы вернуть, придётся подтверждать на сайте BMW заново.', yes: 'Да, отключить'

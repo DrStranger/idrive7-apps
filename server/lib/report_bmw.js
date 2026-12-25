@@ -320,7 +320,7 @@ function make(o) {
         const row = (x) => {
             const wait = d.busy && x.wait, src = x.src.map((u) => '<a target="_blank" rel="noreferrer noopener" href="' + esc(u) + '">' + esc(new URL(u).hostname.replace(/^www\./, '')) + '</a>').join(', ');
             const sure = x.sure === null ? L.faultsNo : x.by === 'bmw' ? L.faultsBmw : L.faultsSure[x.sure] + (x.by === 'claude' ? ', ' + L.faultsClaude : '');
-            const told = !own || x.last ? null : x.now === false ? L.faultsWas : x.now === null ? L.faultsOnly : null;
+            const told = !own || x.last ? null : x.now === false ? L.faultsWas : x.now === true ? null : x.from !== 'bmw' && x.seen_car ? L.faultsSeen + text.day(x.seen_car) : L.faultsOnly;
             const small = [x.code, told, wait ? null : sure, x.back ? L.faultsBack + text.day(x.back) + (x.backs > 1 ? L.faultsTimes(x.backs) : '') : null, 'впервые увидели ' + text.day(x.first), x.last ? 'последний раз ' + text.day(x.last) : null].filter(Boolean).map(esc).concat(src || []).join(' · ');
             const marks = [x.now === true && !x.last ? L.faultsNow : null, x.care ? L.faultsCare[x.care] : null, x.fresh ? L.faultsNew : null].filter(Boolean).map((m) => ' <b>' + esc(m) + '</b>').join(' ·');
             return '<li>' + (x.title ? esc(x.title) : '<span class="muted">' + esc(wait ? L.faultsWait : x.text || L.faultsNo) + '</span>') + (x.title && x.text ? '<br>' + esc(x.text) : '') +
@@ -336,7 +336,7 @@ function make(o) {
         const at = !own ? L.at + when(d.at) : (newer ? [mine, theirs] : [theirs, mine]).filter(Boolean).join('. ');
         const wiped = d.cleared ? '<p>' + esc(L.faultsWiped(text.day(d.cleared.at), d.cleared)) + '</p>' : '';
         return '<details><summary>' + esc(d.items.length ? L.faultsShow + (soon ? L.faultsSoon(soon) : '') : L.faultsNone) + '</summary><p class="muted">' + esc(at) + '. ' + (d.items.length ? esc(L.faultsNote + (d.items.some((x) => x.now === true) ? ' ' + L.faultsNowNote : '')) : '') + '</p>' + wiped +
-            (d.whole ? '' : '<p><b>' + esc(L.faultsCut(d.items.length, d.n)) + '</b></p>') + (deaf ? '<p>' + esc(L.faultsDeaf(deaf)) + '</p>' : '') + (own && d.whole && !d.items.length ? '<p>' + esc(L.faultsClear) + '</p>' : '') + units(d.items) +
+            (d.whole ? '' : '<p><b>' + esc(L.faultsCut(d.items.length, d.n)) + '</b></p>') + (deaf ? '<p>' + esc(L.faultsDeaf(deaf, d.car_units.names)) + '</p>' : '') + (own && d.whole && !d.items.length ? '<p>' + esc(L.faultsClear) + '</p>' : '') + units(d.items) +
             (d.busy || d.why ? '<p class="muted">' + esc(d.busy ? L.faultsBusy : d.why) + '</p>' : '') +
             (d.gone.length ? '<details><summary>' + esc((own ? L.faultsAway : L.faultsGone) + ': ' + d.gone.length) + '</summary>' + units(d.gone) + '</details>' : '') + '</details>';
     }

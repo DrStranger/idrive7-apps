@@ -393,7 +393,8 @@ export type BmwCar = {
  * An entry of the car's fault memory. unit: the control unit's address. title: what it means, or null; then text may say what kind of
  * entry it is. sure: how far the title can be trusted; by: whose it is, our table's, BMW's own words (the owner's files) or Claude's; last: only of
  * one that is gone. exact: only of BMW's words, whether they are of this very unit. back: when it came back after it was gone (backs: how often), first stays. wait: nobody has looked for its meaning yet.
- * now: whether it is there now, by the car's own reading (receiver 0.46.0); null: only BMW has it. seen_car: when the car saw it last.
+ * now: whether it is there now, by the car's own last reading (receiver 0.46.0); null: only BMW has it (from), or its unit has not answered since, or that was over a week ago. seen_car: when the
+ * car saw it last.
  */
 export type Fault = {
   id: string;
@@ -421,7 +422,7 @@ export type Fault = {
 
 /**
  * The entries as the phone app gets them too (server/APP.md). busy: codes without a meaning are being looked up; why: why they are not. whole: false when BMW cut the list off.
- * at: BMW's list; car_at: the car's own reading; cleared: the last clear in the car: units, how many entries were there (n, null: unknown) and how many are back.
+ * at: BMW's list; car_at: the car's own reading; cleared: the last clear in the car: units, how many entries were there (n, null: unknown) and how many of them are back (null with it).
  */
 export type Faults = {
   v: 1;
@@ -433,9 +434,9 @@ export type Faults = {
   items: Fault[];
   gone: Fault[];
   car_at?: number | null;
-  cleared?: { at: number; units: number; back: number; n: number | null } | null;
-  /** how many control units answered that reading */
-  car_units?: { ok: number; refused: number; silent: number } | null;
+  cleared?: { at: number; units: number; back: number | null; n: number | null } | null;
+  /** how many control units answered that reading, and the names of those that did not: 8 at most, what matters most first */
+  car_units?: { ok: number; refused: number; silent: number; names?: string[] } | null;
 };
 
 /**

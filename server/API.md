@@ -247,7 +247,7 @@ Headers: `X-Car-Id` as for a segment; `Content-Type: application/json`; `Content
 
 - `at`: the car's clock when the reading ended; the name of the reading. `scope`: `stored`, or `all` with the entries that were never stored.
 - `units`: 1 to 128, each address (0-255) once: `[address, type, how]`. `type`: six hex digits in capitals (the unit's answer to `22 F1 50`) or null. `how`: `ok` answered (perhaps with nothing in it), `refused`, `silent`; at least one is `ok`.
-- `list`: at most 1000, `[address, code, status]`, the address one of the `ok` units, the code six hex digits in capitals, each pair once; `status` the standard status byte. An entry of the memory is one that is there now, pending or confirmed (bits 0, 2, 3); of the others the car only gets the words.
+- `list`: at most 1000, `[address, code, status]`, the address one of the `ok` units, the code six hex digits in capitals, each pair once; `status` the standard status byte. An entry named with any of bits 0-3, 5 or 7 stands in the memory, there now by bit 0; one that is only «not tested» (`0x50`) does not. It is gone when its unit answered and does not name it; in a `stored` reading that goes only for those that were pending or confirmed (bits 2, 3) before.
 - `cleared`: null, or the last clear that the car remembers: when (not after `at`), and the units that confirmed it. Told again it is the same one.
 
 - 200 `{"ok":true,"v":1,"stored":"new","texts":{"18:ABC001":{"ru":"…","sure":"known","care":"show","by":"table"}}}`. `stored`: `new`; `same`, this `at` is known; `older`, a later one is here: nothing was written then. `texts`: what the codes sent mean, only those that somebody has explained:

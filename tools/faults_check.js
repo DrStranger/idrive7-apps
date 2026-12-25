@@ -727,7 +727,7 @@ function checkCar() {
 
     // the car's own memory
     let M = told([[t, { 18: ['AB12C1', 'ok'], 24: 'ok' }, { [D]: 9, [A]: 8, [B]: 8 }].slice(0, 2).concat([{ [D]: 9, [A]: 8 }])]);
-    is([M.seen[D], M.seen[A], M.units['18'], M.last.ok], [{ first: t, last: t, gone: null, now: true, old: true }, { first: t, last: t, gone: null, now: false, old: true }, { type: 'AB12C1', at: t, sure: true }, 2], '7 the first reading of a unit: «old», nobody knows since when');
+    is([M.seen[D], M.seen[A], M.units['18'], M.last.ok], [{ first: t, last: t, gone: null, now: true, old: true }, { first: t, last: t, gone: null, now: false, old: true }, { type: 'AB12C1', at: t, sure: true, read: t }, 2], '7 the first reading of a unit: «old», nobody knows since when');
     let M2 = told([[t + HOUR, { 18: 'ok', 24: 'silent' }, { [D]: 8, '18:ABC001': 9 }]], M);
     is([M2.seen[D].now, M2.seen[D].last, M2.seen[A].last, M2.seen[A].gone, M2.seen['18:ABC001'].old, M2.units['18'].type, M2.units['24'].at], [false, t + HOUR, t, null, undefined, 'AB12C1', t], '7 a new one is new; a silent unit keeps its entries and its last answer, a type is kept');
     ok(JSON.stringify(M.seen[D]) === JSON.stringify({ first: t, last: t, gone: null, now: true, old: true }), '7 ... the former memory is not touched');
@@ -739,7 +739,7 @@ function checkCar() {
     is(JSON.stringify(FC.cleanMemory(JSON.parse(JSON.stringify(M3)), CARID, T0)), JSON.stringify(M3), '7 the file read back is what was written');
     is([FC.cleanMemory(M3, OTHERID, T0).last, FC.cleanMemory([1], CARID, T0).last, FC.cleanMemory({ v: 1, car: CARID, last: {}, units: {}, seen: {} }, CARID, T0).last], [null, null, null], '7 another car\'s, or something else: none');
     const spoilt = FC.cleanMemory(Object.assign(JSON.parse(JSON.stringify(M)), { seen: { [D]: { first: 'x' }, x: {}, '300:1B0A20': { first: t, last: t, gone: null }, [A]: { first: t, last: t, gone: null } }, units: { 18: 5, 400: {}, 24: { type: 'zz', at: t } } }), CARID, T0);
-    is([Object.keys(spoilt.seen), spoilt.units], [[A], { 24: { type: null, at: t, sure: false } }], '7 a spoiled entry is dropped alone');
+    is([Object.keys(spoilt.seen), spoilt.units], [[A], { 24: { type: null, at: t, sure: false, read: null } }], '7 a spoiled entry is dropped alone');
     M2 = told([[T0 - 40 * DAY, { 24: 'ok' }, { [A]: 8 }], [T0 - 35 * DAY, { 24: 'ok' }, {}], [t, { 18: 'ok' }, {}]]);
     is(Object.keys(M2.seen), [], '7 gone for 30 days: forgotten');
     M2 = FC.take(FC.cleanMemory(null, CARID, T0), reading(t, { 18: 'ok' }, Object.fromEntries(Array.from({ length: 1000 }, (x, i) => ['18:' + (0xB00000 + i).toString(16).toUpperCase(), 8]))), { t, got: t });
@@ -760,7 +760,7 @@ function checkCar() {
     is([F.join(F.cleanLedger(null, T0), M3, t + 2 * HOUR).cleared, M3.cleared.t], [{ at: t + HOUR - MIN, units: 3, back: 2, n: 3 }, M2.cleared.t], '7 told again in the next reading: the same clear; what came back later counts too');
     is(F.join(F.cleanLedger(null, T0), told([[t + 3 * HOUR, all4, {}]], M3), t + 3 * HOUR).cleared, { at: t + HOUR - MIN, units: 3, back: 0, n: 3 }, '7 ... and is remembered when the car no longer speaks of it');
     is(F.join(F.cleanLedger(null, T0), told([[t + 3 * HOUR, all4, {}, wipe(t + 3 * HOUR - 1, [64])]], M3), t + 3 * HOUR).cleared, { at: t + 3 * HOUR - 1, units: 1, back: 0, n: 0 }, '7 ... until there is another; it had nothing left to clear');
-    is(F.join(F.cleanLedger(null, T0), told([[t, all4, { [D]: 9 }, wipe(t - MIN, [18])]]), t).cleared, { at: t - MIN, units: 1, back: 1, n: null }, '7 a clear before anything was known: how many there were nobody knows, what is there is back');
+    is(F.join(F.cleanLedger(null, T0), told([[t, all4, { [D]: 9 }, wipe(t - MIN, [18])]]), t).cleared, { at: t - MIN, units: 1, back: null, n: null }, '7 a clear before anything was known: how many there were nobody knows, so nor how many are back');
     M3 = told([[t + HOUR, Object.assign({}, all4, { 18: 'silent', 24: 'refused' }), {}, wipe(t + HOUR - MIN, [18, 24])]], M);
     is([M3.seen[D].gone, M3.seen[A].gone, F.join(F.cleanLedger(null, T0), M3, t + HOUR).cleared.back], [null, null, 0], '7 cleared and then silent: nothing is called gone, and nothing back either');
 
@@ -783,17 +783,36 @@ function checkCar() {
     is([J.seen[A].gone, J.seen[A].from, J.seen[A].now, J.cleared.back], [null, 'bmw', null, 0], '7 BMW goes on naming what was cleared: it stands, as BMW\'s word alone, and is not counted as come back');
     const an = (JJ, more) => F.answer(Object.assign({ L: JJ, n: 17, word: () => null, status: null, now: T0 }, more));
     let a = an(J1([[t + HOUR, all, { [A]: 9, [B]: 8, [D]: 9 }]]));
-    is([a.at, a.car_at, a.n, a.whole, a.items.length, a.gone.map((g) => g.id), a.car_units], [t, t + HOUR, 3, true, 3, [C], { ok: 4, refused: 0, silent: 0 }], '7 the answer: both times, and a count that is that of the list; BMW\'s is of before');
+    is([a.at, a.car_at, a.n, a.whole, a.items.length, a.gone.map((g) => g.id), a.car_units], [t, t + HOUR, 3, true, 3, [C], { ok: 4, refused: 0, silent: 0, names: [] }], '7 the answer: both times, and a count that is that of the list; BMW\'s is of before');
     is([an(J1([[t - HOUR, all, { [D]: 9 }]])).n, an(J1([[t + HOUR, all, {}]])).items.length, an(J1([[t + HOUR, all, {}]])).n], [3, 0, 0], '7 ... BMW\'s own where its list is the later; nothing left: 0, not BMW\'s old number');
     a = an(F.join(F.cleanLedger(null, T0), told([[t, all, { [D]: 9 }]]), T0));
     is([a.at, a.car_at, a.why === F.NONE_RU, a.items.map((i) => [i.id, i.now, i.from, i.seen_car])], [null, t, false, [[D, true, 'car', t]]], '7 the car\'s alone, BMW never');
     is(Object.keys(a.items[0]).join(), Object.keys(an(J1(null)).items[0]).join(), '7 ... the same members either way');
 
+    // a status is not a reason to call it gone: one that the unit names is there, in a reading of everything too
+    M = FC.cleanMemory(null, CARID, T0);
+    [[t, { [D]: 9, [A]: 0x2f }, 'all'], [t + HOUR, { [D]: 0x22, [A]: 0x20 }, 'all']].forEach((s) => { M = FC.take(M, reading(s[0], all, s[1], { scope: s[2] }), { t: s[0], got: s[0] }); });
+    is([M.seen[D].gone, M.seen[D].now, M.seen[A].gone, M.seen[A].now], [null, false, null, false], '7 named with a status that is neither «now» nor stored (0x22, 0x20): there, not gone');
+    M2 = FC.take(M, reading(t + 2 * HOUR, all, {}), { t: t + 2 * HOUR, got: t + 2 * HOUR });
+    J = F.join(F.cleanLedger(null, T0), M2, t + 2 * HOUR);
+    is([J.seen[D].gone, J.seen[D].now, J.seen[D].seen_car], [null, null, t + HOUR], '7 ... and a later reading of the stored ones alone says nothing of it');
+    is(FC.take(M2, reading(t + 3 * HOUR, all, {}, { scope: 'all' }), { t: t + 3 * HOUR, got: t + 3 * HOUR }).seen[D].gone, t + 3 * HOUR, '7 ... one of everything that lacks it does: gone');
+    is(JSON.stringify(FC.cleanMemory(JSON.parse(JSON.stringify(M2)), CARID, T0)), JSON.stringify(M2), '7 ... the file keeps it so');
+    // «now» is of the last reading, and for a week
+    const JJ = (steps, now) => F.join(F.cleanLedger(null, T0), told(steps), now), one1 = [t, { 18: 'ok', 24: 'ok' }, { [D]: 9, [A]: 9 }];
+    is(['silent', 'refused'].map((how) => { const x = JJ([one1, [t + HOUR, { 18: how, 24: 'ok' }, { [A]: 9 }]], t + HOUR); return [x.seen[D].now, x.seen[D].seen_car, x.seen[D].from, x.seen[A].now]; }), [[null, t, 'car', true], [null, t, 'car', true]], '7 a unit that did not answer the last reading: «now» of the one before is not said any more, only when it was seen');
+    is(JJ([one1, [t + HOUR, { 24: 'ok' }, { [A]: 9 }]], t + HOUR).seen[D].now, null, '7 ... nor of one that was not in it at all');
+    is([6 * DAY, 8 * DAY].map((d) => JJ([one1], t + d).seen[D].now), [true, null], '7 ... and a reading of over a week ago says «now» of nothing');
+    J = JJ([one1, [t + HOUR, { 18: 'silent', 24: 'ok', 1: 'silent', 41: 'refused', 99: 'silent', 48: 'silent', 7: 'silent' }, { [A]: 9 }, wipe(t + HOUR - MIN, [18, 24])]], t + HOUR);
+    is(J.car_units.names, ['Подушки и ремни безопасности', 'Тормоза и стабилизация', T.UNITS[48].ru, 'Двигатель', 'Блок 0x07', T.UNITS[99].ru], '7 who did not answer, by name: the airbags, the brakes, the steering, the engine first');
+    // an active fault of these is for a mechanic soon, one that is only remembered or of another unit is not
+    is([['41:ABC001', 9], ['41:ABC001', 8], ['1:ABC001', 0x2f], ['48:ABC001', 9], ['42:ABC001', 9]].map((e) => an(JJ([[t, { 1: 'ok', 41: 'ok', 42: 'ok', 48: 'ok' }, { [e[0]]: e[1] }]], T0)).items[0].care), ['soon', null, 'soon', 'soon', null], '7 there now, in the airbags, the brakes or the steering: soon, whatever is known of it');
+
     // whose words
     const p = (k, v, word, m) => F.answer({ L: J1([[t, Object.assign({ 41: 'ok' }, all), { [k]: 9 }]], F.cleanLedger(null, T0)), n: null, word: () => word || null, priv: new Map([[k, v]]), status: null, now: T0 }).items[0][m || 'title'];
     const X = '42:ABC001', long = 'Выдуманный длинный текст '.repeat(10).trim(), got = (k, v, word) => ['title', 'text', 'care', 'sure', 'by', 'wait'].map((m) => p(k, v, word, m)), cl = F.cleanWord(word());
     is(got(X, { ru: 'Выдуманный датчик', sure: 'known' }, cl), ['Выдуманный датчик', null, null, 'likely', 'bmw', false], '7 BMW\'s own words go before Claude\'s; no care of their own');
-    is(got('41:ABC001', { ru: 'Выдуманный датчик', sure: 'known' })[2], 'show', '7 ... of the brakes: for a mechanic all the same');
+    is(got('41:ABC001', { ru: 'Выдуманный датчик', sure: 'known' })[2], 'soon', '7 ... of the brakes and there now: to a mechanic soon, all the same');
     is(p(B, { ru: 'Выдуманный датчик', sure: 'known' }), T.CODES[B].ru, '7 ... and never over our own table');
     a = got(X, { ru: 'Выдуманный датчик', sure: 'likely' });
     ok(a[0] === 'Выдуманный датчик' && a[3] === 'likely' && /другого блока/.test(a[1]), '7 ... by the code alone: «likely», and why', a);
@@ -1017,11 +1036,11 @@ async function checkPost() {
     r = await post(body(NOW - MIN, Object.assign({ 41: 'silent' }, all), { [B]: 9 }, { cleared: { at: wipeAt, units: [18, 24, 64] } }));
     s = await site();
     is([s.bmw.faults.items.map((i) => i.id), s.bmw.faults.gone.map((i) => i.id).sort().filter((k) => k !== X1), s.bmw.car.faults, s.bmw.faults.n, s.bmw.faults.whole, s.bmw.faults.cleared, s.bmw.faults.car_units],
-        [[B], [A, C].sort(), 1, 1, true, { at: wipeAt, units: 3, back: 1, n: 3 }, { ok: 4, refused: 0, silent: 1 }].map((v, i) => (i === 5 ? s.bmw.faults.cleared && Object.assign(v, { n: s.bmw.faults.cleared.n }) : v)), '9 cleared in the car: BMW\'s older list no longer counts, nor does its number');
+        [[B], [A, C].sort(), 1, 1, true, { at: wipeAt, units: 3, back: 1, n: 3 }, { ok: 4, refused: 0, silent: 1, names: ['Тормоза и стабилизация'] }].map((v, i) => (i === 5 ? s.bmw.faults.cleared && Object.assign(v, { n: s.bmw.faults.cleared.n }) : v)), '9 cleared in the car: BMW\'s older list no longer counts, nor does its number');
     f = await app('faults');
     ok(JSON.stringify(f) === JSON.stringify(s.bmw.faults) && (await app('state')).bmw.faults === 1, '9 ... the app and the site alike');
     const page = await old();
-    ok(/Сброшено [^<]*: 3 блока, вернулась 1 запись\./.test(page) && page.indexOf('Не ответил 1 блок.') > 0 && page.indexOf('Прочитано в машине ') > 0 && page.indexOf('Уже не в памяти') > 0, '9 ... in words on the old page');
+    ok(/Сброшено [^<]*: 1 запись, вернулась 1\./.test(page) && page.indexOf('Не ответил: Тормоза и стабилизация. Что в нём, неизвестно.') > 0 && page.indexOf('Прочитано в машине ') > 0 && page.indexOf('Уже не в памяти') > 0, '9 ... in words on the old page');
     put('cardata/out/faults.json', file([A, B, C], NOW, { n: 3 }));
     is((await app('faults')).items.map((i) => i.id).sort(), [A, B, C].sort(), '9 a later list of BMW\'s with them: they are there again');
     put('cardata/out/faults.json', file([A, B, C], NOW - 30 * MIN, { n: 14, whole: false }));
