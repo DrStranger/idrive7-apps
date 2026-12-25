@@ -328,13 +328,18 @@ An app of its own because it writes to the car: Cat Clusters keeps the kit's rea
 `main.js` says which file does what. What must stay so:
 
 - **`clear.js` is the only file that can send a clear.** It runs only on a token that it gives itself after two seconds of holding (`hold.js`), once, and it asks the gate (standing, ignition on,
-  engine off, a read not older than 3 minutes, that read saved, the page open) again right before every request.
+  engine off, a read not older than 5 minutes, that read saved, the page open) again right before every request. The read must have been taken wholly with the ignition on, and the car seen in no other
+  way since (`car_state.js` `mark()`): else units that slept during it would be cleared unread.
+- **Time is held only in steps that were drawn** (`hold.js` `step()`): the difference of two clocks is not a finger on the button.
+- **The start of a clear is on the disk before its first request** (`history.js` `begin()`), and the end takes its place.
 - **`link.js` sends reads only**, by a list of the bytes allowed. `clear.js` has a list of its own. Neither builds a request from anything that came from outside.
 - **Nothing that comes in reaches the clear.** `handoff.js` gives the page texts, and knows neither the reader nor the clear.
-- **A unit that did not answer is never counted as clean**, and nothing is called cleared that the read afterwards did not show.
+- **A unit that did not answer is never counted as clean**, also not one that was never heard (`link.js` `VITAL`: airbags, engine, brakes, steering; `meaning.js` `heard()`), and nothing is called cleared that the read afterwards did not show.
 - **The way to the server** goes through Cat Clusters: `/dev/shm/cat-faults/out.json` there, `/dev/shm/cat-clusters-faults/in.json` back. `shared/faults_job.js` is a `low` job on the
   recorder's link. Each side takes the other's file for a stranger's.
-- `fault_table.js` is a copy of `server/lib/fault_table.js`, byte for byte (the check compares them). No text of BMW's in the app, the repository or a picture.
+- `fault_table.js` is a copy of `server/lib/fault_table.js`, byte for byte (the check compares them). No text out of BMW's fault data in the app, a test or a picture.
+- **`"localeRows": "used"`** in its `app.json` (kit/tools/build.py, bimmer-lab addition): of the kit's catalogs, which are upstream's and hold the words of all its apps, the package takes only the rows whose
+  English stands in this app's spec or code. Cat Clusters carries them whole.
 
 ```sh
 node tools/faults_clear_check.js              # every condition of the gate, the bytes sent, who can reach the clear

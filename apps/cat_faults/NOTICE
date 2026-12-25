@@ -18,7 +18,8 @@ Besides its own code, the app ships with:
    the Ubuntu Font Licence 1.0 (https://ubuntu.com/legal/font-licence), and of Noto Sans SC (cjk.json) under the SIL Open
    Font License 1.1, which is beside them in kit/fonts/OFL-NotoSansSC.txt.
 
-What a code means (fault_table.js, words_en.js) is our own table in our own words. No text of BMW's is in this app.
+What a code means (fault_table.js, words_en.js) is our own table in our own words. Of the kit's translations only the lines
+that this app can show are in the package. No text out of BMW's fault data is in it.
 
 ------------------------------------------------------------------------------------------------------------------------
 MIT License

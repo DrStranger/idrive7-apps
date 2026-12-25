@@ -5,8 +5,8 @@ Newest first. Dates are when the build was pushed.
 ## Dec 25 2026
 
 - **Faults 0.1.0: read the car's fault memory and clear it.** A new app, «Ошибки», on its own page; Cat Clusters stays unable to write anything to the car. Not released and not tried in a car yet.
-  - **Reads by itself** when you open it: every unit that has something stored, each fault in plain words where we know the code, «есть сейчас» or «была, сейчас нет», and which units did not answer. Only while the car stands; closed, it sends nothing.
-  - **Clears** one unit or the whole car: ignition on, engine off, the button held for two seconds. The list from before is saved first. Then it reads again and says what is gone, what came back at once and what was not cleared and why.
+  - **Reads by itself** when you open it: every unit that has something stored, each fault in plain words where we know the code, «есть сейчас» or «была, сейчас нет», and by name which units could not be read. «Ошибок нет» only when everybody answered with the ignition on. Only while the car stands; closed, it sends nothing.
+  - **Clears** one unit or the whole car: ignition on, engine off, the button held for two seconds. The list from before is saved first, and it has to be read wholly with the ignition on. Then it reads again and says what is gone, what came back at once, what was not cleared and why, and what nobody confirmed. A clear that the power cut off is in the history too.
   - **«История»**: the last 20 reads and clears. An example with invented faults, for a look without a car.
   - **With Cat Clusters and your own server** (Receiver 0.46.0) the list goes there by itself, and explanations of codes the app does not know come back. Nothing on a server or a phone can clear.
   - Checks: `faults_clear_check` (every condition of the clear, every byte), `faults_app_check` (the whole app on a made-up car, 57 pages in two languages), `faults_job_check` (the way to the server and back), `faults_e2e_check` (all of it at once: made-up car, app, Cat Clusters, a real receiver, the phone's answer; clocks years off, no server, hostile files).
