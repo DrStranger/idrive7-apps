@@ -45,9 +45,10 @@
  *   and the bench sends the "hosting" and "host" events. With WAZE_STATUS set it writes "hosted" (1 or 0) next to that
  *   status file, so bench/fake-waze.js says "hosted": 1 like waze-on-cluster 0.14.5 does. The pages draw a stand-in
  *   phone map in the hosted rect while the fake shows its map (0.28.0: the scene's bmw.map, phoneMap).
- * - BENCH_HOST_CONTOUR=0: the hello doesn't say host_contour 1, like a cluster-render before contours: such a one ignores
- *   the contour_* fields and draws the picture whole, and so does the bench then. Else the bench checks them and cuts the
- *   stand-in map out by them (bench/studio/contour.js); a host refused for one of them leaves the host in force as it was.
+ * - BENCH_HOST_CONTOUR=0: the hello doesn't say host_contour, like a cluster-render before contours: such a one ignores
+ *   the contour_* fields and draws the picture whole, and so does the bench then. 1: like the first with contours, without
+ *   the band under BMW's own picture (contour_under*, ignored). Else 2: the bench checks them all and draws the stand-in
+ *   map by them (bench/studio/contour.js); a host refused for one of them leaves the host in force as it was.
  *
  * - BENCH_FAKE_ALERT=<name>: one fixed BMW warning in the cluster theme, without the demo (layout screenshots):
  *   collision, prewarning, pedestrian, animal, cross, cross_right, wheel, evade, takeover, cc_amber, cc_red, or a step id
@@ -190,7 +191,8 @@ const layers = new Map();   // key "conn:ref" -> layer
 let nextConn = 1;
 // hosting from layers (BENCH_HOST_LAYERS=1): the map's host { conn, sock, app, m, state, reason }, one at most
 const HOST_LAYERS = process.env.BENCH_HOST_LAYERS === '1';
-const HOST_CONTOUR = HOST_LAYERS && process.env.BENCH_HOST_CONTOUR !== '0';
+const HOST_CONTOUR = !HOST_LAYERS || process.env.BENCH_HOST_CONTOUR === '0' ? 0 : process.env.BENCH_HOST_CONTOUR === '1' ? 1 : 2;
+const CONTOUR = ['contour', 'contour_round', 'contour_feather', 'contour_holes', 'contour_hole_feather'].concat(HOST_CONTOUR > 1 ? ['contour_under', 'contour_under_cover', 'contour_under_light'] : []);
 /** What is wrong with a host's contour fields: the field's name and why, or null. */
 function contourBad(m) {
     const num = (v, lo, hi) => typeof v === 'number' && isFinite(v) && v >= lo && v <= hi;
@@ -201,6 +203,11 @@ function contourBad(m) {
     if (m.contour_round !== undefined && !num(m.contour_round, 0, 400)) return 'contour_round is not 0 to 400';
     if (m.contour_feather !== undefined && !num(m.contour_feather, 0, 240)) return 'contour_feather is not 0 to 240';
     if (m.contour_hole_feather !== undefined && !num(m.contour_hole_feather, 0, 80)) return 'contour_hole_feather is not 0 to 80';
+    if (HOST_CONTOUR > 1) {
+        if (m.contour_under !== undefined && !num(m.contour_under, 0, 240)) return 'contour_under is not 0 to 240';
+        const no = ['contour_under_cover', 'contour_under_light'].find((k) => m[k] !== undefined && !num(m[k], 0, 1));
+        if (no) return no + ' is not 0 to 1';
+    }
     if (m.contour) {
         const p = rows(m.contour, 2);
         if (p.length < 3 || p.length > 16 || p.indexOf(null) >= 0) return 'contour is not 3 to 16 points "x,y"';
@@ -283,7 +290,7 @@ function phoneMap() {
     if (!showing) return null;
     const m = h.m;
     return Object.assign({ into: m.into, x: m.x, y: m.y, w: m.w, h: m.h, src_x: m.src_x || 0, src_y: m.src_y || 0, src_w: m.src_w || 1088, src_h: m.src_h || 480 },
-        HOST_CONTOUR && m.contour ? { contour: m.contour, contour_round: m.contour_round, contour_feather: m.contour_feather, contour_holes: m.contour_holes, contour_hole_feather: m.contour_hole_feather } : null);
+        HOST_CONTOUR && m.contour ? CONTOUR.reduce((o, k) => { o[k] = m[k]; return o; }, {}) : null);
 }
 // the stand-in map comes and goes with the fake's state: the scene again when it changed
 let phoneMapKey = '';
@@ -411,7 +418,7 @@ const renderServer = net.createServer((sock) => {
             if (m.proto !== 1) bad('hello proto ' + m.proto + ', service speaks 1');
             log('info', 'renderer: hello from ' + st.app + ' (proto ' + m.proto + ')');
             // the targets with their sizes, as cluster-render says them (server.cpp): the HUD's is BENCH_HUD's or the live switch's
-            writeEv(sock, Object.assign({ ev: 'hello', backend: 'bench', targets: targetsText() }, HOST_LAYERS ? { host_layers: 1 } : {}, HOST_CONTOUR ? { host_contour: 1 } : {}, CUTOUTS ? { cutout: 1 } : {}, ANIMATE ? { curves: 1 } : {}));
+            writeEv(sock, Object.assign({ ev: 'hello', backend: 'bench', targets: targetsText() }, HOST_LAYERS ? { host_layers: 1 } : {}, HOST_CONTOUR ? { host_contour: HOST_CONTOUR } : {}, CUTOUTS ? { cutout: 1 } : {}, ANIMATE ? { curves: 1 } : {}));
             return;
         }
         if (!st.hello) return bad(m.op + ' before hello');

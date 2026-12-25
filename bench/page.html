@@ -473,11 +473,14 @@
   function drawPhoneMap() {
     const m = bmw && bmw.map;
     if (!m || view !== 'panel' || m.into !== 'panel') return;
-    if (m.contour) { if (contourCut) ctx.drawImage(contourCut(m, phoneFrame()), m.x, m.y); return; }     // cut out, or not at all
+    if (m.contour) { if (contour) contour.lay(ctx, m, phoneFrame()); return; }     // cut out, or not at all
     ctx.drawImage(phoneFrame(), m.src_x, m.src_y, m.src_w, m.src_h, m.x, m.y, m.w, m.h);
   }
-  let contourCut = null;
-  import('/studio/contour.js').then((c) => { contourCut = c.cut; dirty = true; });
+  let contour = null;
+  import('/studio/contour.js').then((c) => { contour = c; dirty = true; });
+  // ?kombi=straight: a cluster that multiplies our picture's colour by its alpha once more when it lays it on BMW's (else it
+  // adds it as it is, "premultiplied"): nobody knows yet which of the two the car does, so a theme is looked at both ways
+  const STRAIGHT = /[?&]kombi=straight/.test(location.search);
 
   // ?under=NAME: a picture of BMW's own cluster under everything (bench/.data/NAME.png, 1920x720; never in git), to judge a
   // theme that leaves BMW's dials alone ("BMW + map")
@@ -512,13 +515,14 @@
     ctx.clearRect(0, 0, VW, VH);
     if (document.getElementById('road').checked) (view === 'panel' ? drawStockCluster : drawRoad)();
     drawUnder();
-    drawPhoneMap();
+    const both = STRAIGHT && contour && view === 'panel';       // the map and our layers as one picture first
+    if (!both) drawPhoneMap();
     // a layer over the layer cap (state waiting) is never drawn, as on the car
     const hud = scene.filter((l) => l.target === view && l.visible && l.state !== 'waiting' && l.kind !== 'asset')
       .sort((a, b) => (CLASS_ORDER[a.class] - CLASS_ORDER[b.class]) || (a.z - b.z));
     let start = 0;
     hud.forEach((l, i) => { if (l.exclusive) start = i; });
-    hud.slice(start).forEach((l) => {
+    const ours = (ctx) => hud.slice(start).forEach((l) => {
       ctx.globalAlpha = l.opacity === undefined ? 1 : l.opacity;
       // cluster-render's scale and rotation about the layer's pivot (px, py from its top-left; default its centre)
       const sx = l.sx === undefined ? 1 : l.sx, sy = l.sy === undefined ? 1 : l.sy, rot = l.rotate || 0;
@@ -531,6 +535,7 @@
       if (sx !== 1 || sy !== 1 || rot) ctx.restore();
       ctx.globalAlpha = 1;
     });
+    if (both) contour.straight(ctx, VW, VH, bmw && bmw.map && bmw.map.into === 'panel' && bmw.map.contour ? bmw.map : null, phoneFrame(), ours); else ours(ctx);
     // cut-outs: no layer draws inside them, BMW's own picture (the backdrop) shows there
     cuts.filter((c) => c.target === view).forEach((c) => {
       ctx.save(); ctx.beginPath(); ctx.rect(c.x, c.y, c.w, c.h); ctx.clip(); ctx.clearRect(c.x, c.y, c.w, c.h);
