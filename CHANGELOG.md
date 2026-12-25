@@ -4,6 +4,12 @@ Newest first. Dates are when the build was pushed.
 
 ## Dec 25 2026
 
+- **Cat Clusters, not released yet: pointers that are quick and move evenly.** Nothing to set up.
+  - **«Карта», Sport, M View, M, Ribbon and the HUD's rev bar**: the pointer or bar of the speed and the revs is played by cluster-render itself, picture by picture, instead of jumping 20 times a second. The revs reach a new value in about a sixth of the time (90 % of a step in 51 ms, before 287 to 337).
+  - The shift lights, the red zone and the bars made of segments read the same quicker revs, so they come on sooner too, together with the pointer.
+  - A value that is gone or comes back shows at once, as before; a steady one sends nothing.
+  - It needs cluster-render 0.8.5 or newer. With an older one the pointers are as quick, in 30 steps a second.
+  - Checks: `smooth_check` (new) 73, on Node 8.16.2 too. The studio and the engineer page play the animations. Not tried on a car yet.
 - **Receiver 0.45.1: one line of a work order, several oils.** «Замена масла и фильтра: задний редуктор и муфта» was read as the coupling alone, and «Масло в редукторе» said that there is no record. A list now counts for each place that it names: gearbox, transfer case, axle, coupling, and the engine beside them. Papers that are here already are read anew by themselves; nothing to do.
 - **Receiver 0.45.0: service intervals for your very car.** «Техсостояние» no longer says «обычно» where it can know better: it finds out what car it is and counts for that engine, that gearbox and the way it is driven. Nothing to set up; every car, not only BMW.
   - **The car's card**: make, model, engine, year, fuel, turbo, gearbox, all-wheel drive, power. A connected BMW tells most of it by itself (one request, then twice a year); the rest comes from the papers, from the names, or from you, one question at a time («Какая коробка?»). Your word beats all.
