@@ -5,9 +5,9 @@
  */
 const UNITS = Object.freeze({
     1: 'Airbags and seat belts', 6: 'Surround view cameras', 13: 'Tailgate drive', 16: 'Central gateway (links the units)', 18: 'Engine',
-    19: 'Engine, second unit', 23: 'Fuel pump', 24: 'Gearbox', 25: 'All-wheel drive (transfer box)', 28: 'Chassis control',
+    19: 'Engine (second unit)', 23: 'Fuel pump', 24: 'Gearbox', 25: 'All-wheel drive (transfer box)', 28: 'Chassis control',
     33: 'Front radar (cruise control)', 34: 'Driver assistance', 41: 'Brakes and stability', 44: 'Parking sensors and parking assistant', 48: 'Steering',
-    55: 'Audio amplifier', 63: 'Engine sound in the cabin', 64: 'Body electronics', 67: 'Headlight, one of two units', 68: 'Headlight, one of two units',
+    55: 'Audio amplifier', 63: 'Engine sound in the cabin', 64: 'Body electronics', 67: 'Headlight (one of two units)', 68: 'Headlight (one of two units)',
     86: 'Roof (sunroof, lights, alarm)', 93: 'Camera behind the windscreen', 94: 'Gear selector', 96: 'Instrument cluster', 97: 'Telephone link and emergency call',
     99: 'Head unit (iDrive)', 103: 'iDrive controller', 109: 'Driver\'s seat', 110: 'Passenger seat', 114: 'Rear body electronics', 118: 'Suspension', 120: 'Climate control',
 });

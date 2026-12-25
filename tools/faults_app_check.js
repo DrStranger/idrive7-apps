@@ -109,6 +109,8 @@ function look(w, name, o) {
         eq(Object.keys(E.UNITS).sort(), Object.keys(F.UNITS).sort(), 'English: every unit of the table and no other');
         eq(Object.keys(E.CODES).sort(), Object.keys(F.CODES).sort(), 'English: every code of the table and no other');
         ok(Object.keys(E.CODES).every((k) => !/[Ѐ-ӿ]/.test(JSON.stringify(E.CODES[k]))), 'and it is English');
+        eq(Object.keys(F.UNITS).map((a) => F.UNITS[a].ru).concat(Object.keys(E.UNITS).map((a) => E.UNITS[a])).filter((n) => n.replace(/\(.*?\)/g, '').indexOf(',') >= 0), [],
+            'no name of a unit has a comma outside brackets: names stand in lists');
         const bad = [];
         const slots = (s) => (s.match(/\{\d\}/g) || []).sort().join();
         Object.keys(X.WORDS).forEach((k) => { const v = X.WORDS[k]; if (v.length !== 2 || !v[0] || !v[1] || slots(v[0]) !== slots(v[1]) || /[Ѐ-ӿ]/.test(v[0])) bad.push(k); });
