@@ -779,7 +779,7 @@ async function checkSaid(w) {
     const t1 = await tell('масло и фильтра каждые 4 тысячи, коробка и раздатка каждые 40 тысяч');
     await over(t1);
     const r1 = await until(async () => { const x = await row(t1); return x.state === 'failed' && x; }, 'its row');
-    is([r1.state, r1.kind, r1.written, r1.text, await iv()], ['failed', 'interval', true, 'Записал: масло, воздушный и салонный фильтр каждые 4 000 км; коробка, раздатка каждые 40 000 км', ['air_filter 4000', 'cabin_filter 4000', 'gearbox_oil 40000', 'oil 4000', 'transfer_oil 40000']], '7 intervals that he said: marks of his own, and the row says so and is no failure');
+    is([r1.state, r1.kind, r1.written, r1.text, await iv()], ['failed', 'interval', true, 'Записал: масло, воздушный и салонный фильтр каждые 4 000 км; масло в коробке и раздатке каждые 40 000 км', ['air_filter 4000', 'cabin_filter 4000', 'gearbox_oil 40000', 'oil 4000', 'transfer_oil 40000']], '7 intervals that he said: marks of his own, and the row says so and is no failure');
     // the receiver was killed after the marks and before the hand-over went: the same marks again change nothing
     const kept1 = JSON.stringify(files()), man = w.file(hand(t1)), ups = w.file('papers', 'uploads.json');
     await w.srv.close();
@@ -1092,7 +1092,7 @@ async function checkWay() {
     const words = 'МояФразаКанарейка масло и фильтра каждые 4 тысячи, коробка и раздатка и редуктор каждые 40 тысяч', said = upId();
     await app('POST', 'say', { id: said, text: words, at: now(), tz: 'Europe/Belgrade' });
     const r = await until(async () => { const x = (await app('GET', 'papers')).waiting.find((y) => y.id === said); return x && x.state === 'failed' && x; }, 'the answer to what he said') || {};
-    is([r.kind, r.written, r.text], ['interval', true, 'Записал: масло, воздушный и салонный фильтр каждые 4 000 км; коробка, раздатка, редуктор каждые 40 000 км'], '8 by voice: he is told what was written');
+    is([r.kind, r.written, r.text], ['interval', true, 'Записал: масло, воздушный и салонный фильтр каждые 4 000 км; масло в коробке, раздатке и редукторе каждые 40 000 км'], '8 by voice: he is told what was written');
     const T = await app('GET', 'health');
     is(['oil', 'air_filter', 'cabin_filter', 'gearbox_oil', 'transfer_oil', 'axle_oil'].map((id) => { const i = T.rows.find((x) => x.id === id).interval; return [i.km, i.by]; }), [4000, 4000, 4000, 40000, 40000, 40000].map((k) => [k, 'owner']), '8 ... and the table has it, the site\'s 7 000 is replaced');
     await sleep(1000);
