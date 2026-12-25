@@ -261,6 +261,12 @@
  *             12 framed boxes "boxes": [{ id, x, y, w, h (target px), head (header strip px), border (2), radius
  *             (0), headColor "accent" (else the "head" role), toggle }]. Roles "fill" (panel), "line", "head",
  *             "accent" for all of them; the labels are text widgets on top. Sent as array uniforms (vec4 x 12).
+ *   contour   (0.41.0, "BMW + map" alone: stock_map.js) our see-through layer under a map that cluster-render cuts out:
+ *             "outline" up to 16 corners [x, y] of a convex shape on the panel, "round" their radius, "feather" how far in
+ *             the map is whole, "plate" [x, y, w, h] BMW's message place, "holeFeather" its soft edge, "rule" [x0, x1, y,
+ *             px] the line under the speed; with "hole", "holeWhen" "mapUp" and "holePart" as every map window.
+ * "shadow" { r, a } on a text or a nav (0.41.0): a soft dark halo r px wide, for words on a map with no ground of theirs;
+ * the widget is 2 r larger on every side than what it says.
  * Any widget: "toggle": "<bool setting>" hides it when that setting is off, "!<setting>" when it is on,
  * "<choice setting>=<value>" shows it only while that choice is picked (also with "!");
  * "mapUp" (toggle or holeWhen) is not a saved setting: on while the Waze map shows inside the theme (waze.js; the
@@ -424,6 +430,7 @@ const shaders = require('./shaders');
 const calibration = require('./calibration');
 const Car = require('./kit/car');
 const Waze = require('./waze');
+const StockMap = require('./stock_map');            // 0.41.0: the theme "BMW + map": the map cut out, BMW's own dials round it
 const Screen = require('./screen');
 const badges = require('./badges');
 const holidays = require('./holidays');
@@ -463,7 +470,7 @@ const BOOST_SCALE = { factor: 0.01, offset: 0, invalid: 255 }; // see header com
 // the widget types drawn as pixels (image layers, packed into sheets unless "own": true); the rest are shaders
 const IMAGE_TYPES = { text: true, scale: true, stripe: true, badge: true, gridlabels: true, icon: true, swatchimg: true, nav: true, garland: true, limit: true };
 // 0.39.0: a widget the whole theme stands on: cluster-render refusing it (a shader that does not compile) is a layout that can't be drawn
-const VITAL = { rim: true };
+const VITAL = { rim: true, contour: true };
 const CAM_PLATE_MS = 6000;         // 0.39.0: a theme with a "limit" sign: how long a new camera under the limit is in the warnings box too
 const STATUS_ASK_MS = 2000;      // after a rebuild: ask cluster-render for its own status text
 // an image layer is "stalled" until its first pixels reach cluster-render, which after a rebuild takes a second or two
@@ -1007,13 +1014,14 @@ class HudApp {
         this.mapLayout = false;          // the active layout has a map window (a widget with holeWhen "mapUp")
         // the Waze map inside the theme (Cluster Themes, config.waze; waze.js): "mapUp" is on while it shows
         this.waze = this.config.waze ? new Waze(Object.assign({ dataDir: ctx.dataDir }, this.config.waze), this.log, () => this._guard('waze', () => {
-            if (this.mapLayout && this.setting('mapUp') !== this.mapShown) { if (this.mapLive) this._mapLive(); else this._rebuild(); } else this._status();
+            if (this.stock && this.stock.w) { this.stock.sync(); this._status(); } else if (this.mapLayout && this.setting('mapUp') !== this.mapShown) { if (this.mapLive) this._mapLive(); else this._rebuild(); } else this._status();
         })) : null;
         this.mapShown = false;           // "mapUp" when the layout was built (or last opened / closed, mapLive)
         this.mapLive = false;            // the active layout opens and closes its map window without a rebuild
         this.mapRect = null;             // where the active layout hosts the map (_mapHostRect), null: no window
         this.hostKey = '';               // the map host sent (_mapHost), '' none
         this.hostCi = null;              // the connection it went on
+        this.stock = this.waze && this.target === 'panel' ? new StockMap(this) : null;      // 0.41.0: "BMW + map" (stock_map.js)
         // the screen shared with the other engine (screen.js): stepping aside while the driver gave it to the other one
         this.screen = new Screen(this.target === 'panel' ? 'cluster' : 'hud', ctx.dataDir, this.log,
             () => !!(this.started && this.activeName && this.activeName !== 'off'), () => this._guard('screen', () => this._rebuild()),
@@ -1044,6 +1052,7 @@ class HudApp {
             else if (LIVE_KEYS.indexOf(key) >= 0) this.widgets.forEach((x) => { x.last = null; });
             else if (key === 'autoStart') { /* read by main.js at the next start only */ }
             else if (typeof key === 'string' && key.indexOf('cams') === 0) { /* 0.33.0: the cameras' model reads them (cams_show.js): no rebuild */ }
+            else if (key === 'stockEdge') { if (this.stock) this.stock.moved(); }      // 0.41.0: the outline moves, nothing is made anew
             else if (key === 'gBall') this._gBallSetting();          // 0.34.0: a rebuild only into or out of "never" (at a stop while moving)
             else if (key !== 'demo') this._rebuild(); else this._status();
         });
@@ -1202,6 +1211,7 @@ class HudApp {
     /** A setting's value, or its default when the saved value isn't one the schema allows. */
     setting(key) {
         // "mapUp": not saved, the Waze map is showing inside the theme now (the setting on, waze.js says so)
+        if (key === 'mapUp' && this.stock && this.stock.w) return this.stock.open;
         if (key === 'mapUp') return !!(this.waze && this.waze.up && this.ctx.settings.get('mapInTheme') === true);
         // "alertUp" / "alertRed" / "alertAmber": not saved, a BMW warning shows as the theme's notification now (bmw_alerts.js)
         if (key === 'alertUp' || key === 'alertRed' || key === 'alertAmber') {
@@ -1331,8 +1341,9 @@ class HudApp {
         // the Check Control message the cluster pops up for (listed while it pops up), and what BMW's HUD shows, for its
         // collision and take-over warnings (optional in app.json)
         if (this.alerts) {
-            extra['de.bmw.infotainment.KombiIF'].statusMenuCCMessage = (v) => this.alerts.cc(v);
-            extra['de.bmw.infotainment.displaydataserver.DisplayDataServer'] = { functionalLibraryData: (v) => this.alerts.assist(v) };
+            const now = () => { if (this.stock) this.stock.sync(); };      // 0.41.0: the map makes room at once, not at the next tick
+            extra['de.bmw.infotainment.KombiIF'].statusMenuCCMessage = (v) => { this.alerts.cc(v); now(); };
+            extra['de.bmw.infotainment.displaydataserver.DisplayDataServer'] = { functionalLibraryData: (v) => { this.alerts.assist(v); now(); } };
         }
         // the car's own values the head unit has without diagnostics (the 0.27.0 readouts, _sensor): the gearbox oil and
         // the xDrive split (BasicDataSet, optional in app.json: some cars never fill it), the engine's allowed maximum
@@ -1416,6 +1427,7 @@ class HudApp {
             this.ownLostOf.delete(ci);
             this.log.info('cluster-render ready' + tag + ' (backend=' + c.backend + (c.hostLayers ? ', hosts from layers' : '') + ')');
             if (ci === 0 && this.waze && this.target === 'panel') this.waze.hosting(c.hostLayers === true);
+            if (ci === 0 && this.stock) this.stock.hello(c);
             if (ci === 0) this._rebuild(); else this._status();
         });
         // the targets' sizes, before 'ready' and before the client sends any pixels again (_sizeFrom)
@@ -1429,6 +1441,7 @@ class HudApp {
         });
         c.on('disconnected', () => {
             this.log.warn('cluster-render disconnected' + tag + ', client will retry');
+            if (this.stock) this._guard('BMW + map', () => this.stock.lost(ci));
             if (ci === this.hostCi && this.waze) this.waze.hostState(null);
             if (this.dials) this.dials.stop('cluster-render is gone');
             this._guard('own dashboard', () => this._ownLost('cluster-render went away', ci));
@@ -1438,6 +1451,7 @@ class HudApp {
         c.on('hosting', (target, ev) => {
             if (target !== 'map' || ci !== this.hostCi || !this.waze) return;
             this.waze.hostState(ev.state, (ev.reason || '') + (ev.by ? ' (' + ev.by + ')' : ''));
+            if (this.stock) this._guard('BMW + map', () => this.stock.sync());
         });
         c.on('host', (target, ev) => {
             if (target !== 'map' || ci !== 0) return;
@@ -1450,6 +1464,7 @@ class HudApp {
             const same = old && old.state === state;
             const st = { state, reason, since: same ? old.since : Date.now(), long: same ? old.long : false };
             this.layerStates.set(key, st);
+            if (this.stock) this._guard('BMW + map', () => this.stock.layer(ci, ref, state));
             const name = () => { const w = this._widgetOf(ci, ref); return 'layer ' + ref + tag + (w ? ' (' + w + ')' : ''); };
             if (state === 'error' || (state === 'waiting' && !same)) this.log.warn(name() + ' ' + state + (reason ? ': ' + reason : ''));
             if (state === 'error' && (this._ownLayer(ci, ref, reason) || this._vitalGone(ci, ref, reason))) return;
@@ -1477,6 +1492,7 @@ class HudApp {
         });
         c.on('refused', (op, ref, reason) => {
             if (op === 'hud_probe') return;     // a HUD slot probe's refusal (the probe is gone in 0.36): nothing of ours
+            if (this.stock) this._guard('BMW + map', () => this.stock.refused(ci, op, reason));
             const w = this._widgetOf(ci, ref);
             this.log.warn('refused ' + op + ' on ' + ref + tag + (w ? ' (' + w + ')' : '') + ': ' + reason);
             if (this._ownLayer(ci, ref, reason)) return;
@@ -1679,6 +1695,7 @@ class HudApp {
         const on = !!(this.started && this.setting('mapInTheme') === true && this.mapLayout);
         this.waze.strict(on && this.mapStrict === true);
         this.waze.want(on);
+        if (this.stock && this.stock.w) { if (this.hostKey !== StockMap.NAME) this._mapHost(null); this.stock.want(on); return; }      // 0.41.0: cut out, once our layer is drawn
         this._mapHost(on ? this.mapRect : null);
     }
 
@@ -1918,6 +1935,7 @@ class HudApp {
         if (this.alertsDemo) this._guard('alerts demo stop', () => this.alertsDemo.stop('app stop', 'app'));
         if (this.camsDemo) this._guard('cams demo stop', () => this.camsDemo.stop('app stop', 'app'));
         clearInterval(this.tickTimer);
+        if (this.stock) this.stock.stop();
         clearInterval(this.themeTimer);
         clearInterval(this.statusTimer);
         clearInterval(this.dmeTimer);
@@ -2024,6 +2042,7 @@ class HudApp {
         const name = this._chosenName();
         if (CAL_LAYOUTS[name] && this._calHeld()) return 'off';   // 0.36.0: a calibration picture only when parked
         if (this.ownBlind && Layouts.isOwn(name)) return 'off';   // 0.40.0: no speed from the car (_ownSpeed)
+        if (this.stock ? !this.stock.may(name) : name === StockMap.NAME) return 'off';      // 0.41.0: "BMW + map" with no map, no speed or no mask for it: BMW's own
         return name;
     }
     /** 0.36.0: a calibration layout may not show now: dropped on the move (until picked again), or the car's own speed is
@@ -2508,7 +2527,7 @@ class HudApp {
     /** The holiday whose light string (garland.js) this layout gets, or null: not on a calibration layout, nor on a
      *  theme with holiday editions of its own (Ribbon hangs its own bulbs). */
     _garlandHoliday(name, shown) {
-        if (this.ownUp) return null;                        // an own dashboard shows what its file says, and costs what it was checked for
+        if (this.ownUp || (this.stock && this.stock.w)) return null;      // nothing over BMW's own dials (0.41.0); an own dashboard shows what its file says, and costs what it was checked for
         if (CAL_LAYOUTS[name] || shown.some((w) => ['grid', 'gridlabels', 'swatch', 'swatchimg'].indexOf(w.type) >= 0)) return null;
         const base = this.layoutTheme && THEMES[this.layoutTheme];
         if (base && base.holidays) return null;
@@ -2555,6 +2574,7 @@ class HudApp {
     }
     /** The minute timer: the dark layer over the map (map_dim) follows sunset and sunrise by its uniform, no rebuild. */
     _mapDimTick() {
+        if (this.stock) this.stock.look();
         const x = this.widgets.get('map_dim');
         if (!x || !x.c || !x.ref) return;
         const a = this._mapNight();
@@ -3638,6 +3658,7 @@ class HudApp {
 
     /** Every layer up goes, on every connection, with what was kept of it (a rebuild's start, a layout that broke). */
     _takeDown() {
+        if (this.stock) this.stock.end();      // 0.41.0: the map's host first, then the layer under it
         this._layerRefs().forEach((r) => r.c.drop(r.ref));
         this._cutsOpen([]);
         this.placed = [];
@@ -3676,8 +3697,9 @@ class HudApp {
 
     /** What is drawn in place of `name`, in this order: the last built-in that drew in this run, the setting's default, "minimal". */
     _standIns(name) {
+        if (name === StockMap.NAME) return [];      // 0.41.0: BMW's own cluster stands in for "BMW + map"
         const s = this.ctx.settings.item('hudLayout');
-        return [this.lastGood, s && s.default, 'minimal'].filter((n, i, all) => n && n !== name && n !== 'off' && !CAL_LAYOUTS[n] && all.indexOf(n) === i);
+        return [this.lastGood, s && s.default, 'minimal'].filter((n, i, all) => n && n !== name && n !== 'off' && n !== StockMap.NAME && !CAL_LAYOUTS[n] && all.indexOf(n) === i);
     }
     /** Layout `name` built; false when it can't be drawn: found now, or before (this.broken: not tried again). */
     _tryBuild(name) {
@@ -3751,6 +3773,7 @@ class HudApp {
         // "mapLive" holds only while nothing else changes with the map (a widget toggled on mapUp needs the rebuild)
         this.mapLive = layout.mapLive === true && !layout.widgets.some((w) => typeof w.toggle === 'string' && w.toggle.indexOf('mapUp') >= 0);
         this.mapStrict = this.mapLayout && layout.mapStrict === true;
+        if (this.stock) this.stock.begin(layout);
         this._wazeWant();
         this.mapShown = this.setting('mapUp');       // a strict window is closed again until the map is in it
         this.layoutSlots = layout.slots || [];
@@ -3792,7 +3815,7 @@ class HudApp {
         // so the hosted map (drawn right under the lowest layer of that connection over it, cluster-render's hosting from
         // layers) shows through it; its alpha by night and day (_mapNight, _mapDimTick). Without hosting from layers the
         // order is not promised: it may end up under the map (no harm).
-        const holeW = this.target === 'panel' && this.mapLayout && this.setting('mapInTheme') === true && this._mapNightPct() < 100
+        const holeW = this.target === 'panel' && this.mapLayout && !(this.stock && this.stock.w) && this.setting('mapInTheme') === true && this._mapNightPct() < 100
             ? shown.find((w) => w.holeWhen === 'mapUp' && Array.isArray(w.hole) && w.hole.length === 4) : null;
         if (holeW) {
             shown.unshift({ id: 'map_dim', type: 'fill', class: holeW.class || 'content', z: (isNum(holeW.z) ? holeW.z : 0) - 1, conn: this._connOf(holeW),
@@ -3842,7 +3865,7 @@ class HudApp {
         // the demo show's DEMO tag (demo_script.js), after the light string (an empty tag must not take its place), at a free spot that costs the fewest layers and pixels. It is in every
         // layout (drawn empty until the show plays), so pressing Play changes one small image and rebuilds nothing;
         // the calibration layouts only get it while the show plays (there it would cost a layer)
-        if (this.demo && (this._demoTagOn() || !CAL_LAYOUTS[name])) {
+        if (this.demo && (this._demoTagOn() || !CAL_LAYOUTS[name]) && !shown.some((w) => w.tone === 'demo')) {      // 0.41.0: a layout may place it itself
             const tag = DemoShow.tagWidget(this.target, shown, (l) => { const p = this._plan(l, Math.floor(area / SHEET_AREA_FRAC), waste); return { over: over(p), layers: p.length, px: p.reduce((a, e) => a + (e.kind === 'sheet' ? e.w * e.h : 0), 0) }; }, this.geo);
             if (tag) shown.push(tag);
         }
@@ -3972,7 +3995,7 @@ class HudApp {
     /** One image layer for a sheet: every member painted into a local buffer, then sent whole once. */
     _createSheet(s) {
         const c = this._clientAt(s.conn);
-        const ref = c.image({ target: this.target, klass: s.klass, z: s.z, x: s.x, y: s.y, w: s.w, h: s.h, iw: s.w, ih: s.h });
+        const ref = c.image(Object.assign({ target: this.target, klass: s.klass, z: s.z, x: s.x, y: s.y, w: s.w, h: s.h, iw: s.w, ih: s.h }, this.stock && this.stock.w ? { visible: false } : null));
         if (!ref) { this.log.warn('sheet ' + s.klass + '/' + s.z + ' at ' + s.x + ',' + s.y + ' ' + s.w + 'x' + s.h + ': layer refused'); return; }
         s.ref = ref; s.c = c; s.ci = s.conn;
         this.placed.push({ c, ref, x: s.x, y: s.y, w: s.w, h: s.h });
@@ -4036,6 +4059,7 @@ class HudApp {
             // an effect with "navHide" (a gauge under the nav on a small HUD) is hidden while the nav shows a turn
             const navFx = w.navHide === true && !IMAGE_TYPES[w.type] && w.type !== 'atext';
             if ((w.showWhen || navFx) && w.type !== 'text') base.visible = this._shownNow(w) && !(navFx && this.navShown);   // shown or hidden from the start
+            if (this.stock && this.stock.w && w.type !== 'contour') base.visible = false;      // 0.41.0: until the map is there
             if (IMAGE_TYPES[w.type]) ref = c.image(Object.assign({ iw: w.w, ih: w.h }, w.type === 'nav' ? this._navImage(w) : null, base));
             else ref = c.effect(Object.assign({ fs: w.type === 'swatch' ? calibration.SWATCH : w.type === 'probe' ? calibration.PROBE : shaders[w.type] }, w.type === 'probe' ? w.look : null, base));
             if (!ref) { this.log.warn('widget "' + w.id + '": layer refused'); return; }
@@ -4058,6 +4082,7 @@ class HudApp {
                     ' px; the glyphs keep their shape at w ' + x.cells * a.cellW + ', h ' + a.cellH);
             }
         } else if (w.type === 'gridlabels') this._paintGridLabels(x);
+        else if (w.type === 'contour') this.stock.make(x);
         else if (w.type === 'nav') this._navCreate(x);
         else if (w.type === 'garland') { x.tw = new Garland.Twinkle(w); this._blit(x, null, Garland.paint(w, x.tw.lvl, null)); }
         else if (w.type === 'icon') {
@@ -4805,6 +4830,7 @@ class HudApp {
 
     _update(x, now, force) {
         const w = x.w;
+        if (w.type === 'contour') { this.stock.sync(); return; }
         // "showWhen" on a widget with a layer of its own (a box, a fill), or "navHide" on an effect while the nav shows a
         // turn: the layer shown or hidden, without a rebuild
         const navFx = w.navHide === true && !IMAGE_TYPES[w.type] && w.type !== 'atext';
@@ -4871,27 +4897,28 @@ class HudApp {
             // longer value than its default, a long Check Control name) or has a character the font lacks (Retro's
             // seven-segment digits have no letters, + or °), on the same baseline
             let font = w.font, offsetY = 0;
+            const pad = w.shadow ? w.shadow.r * 2 : 0, room = w.w - 2 * pad;      // 0.41.0: "shadow" { r, a }: words on a map, no ground
             if (w.dropTail) s = dropTail(s, w, (t) => this.text.measure(t, font, w.spacing));
             const has = (n) => { const g = this.text.loadFont(n).metrics.glyphs; return s.split('').every((ch) => ch === ' ' || g[ch]); };
-            if (w.fit && (this.text.measure(s, font, w.spacing) > w.w || !has(font))) {
-                const f = w.fit.find((n) => has(n) && this.text.measure(s, n, w.spacing) <= w.w) || w.fit[w.fit.length - 1];
+            if (w.fit && (this.text.measure(s, font, w.spacing) > room || !has(font))) {
+                const f = w.fit.find((n) => has(n) && this.text.measure(s, n, w.spacing) <= room) || w.fit[w.fit.length - 1];
                 offsetY = this.text.loadFont(w.font).metrics.baseline - this.text.loadFont(f).metrics.baseline;
                 font = f;
             }
             // "ellipsis": a text still too long in the font it ends up with (after "fit": the whole name in a smaller
             // font before any of it is cut; a song title) is cut to fit, ending in ...
-            if (w.ellipsis && this.text.measure(s, font, w.spacing) > w.w) {
+            if (w.ellipsis && this.text.measure(s, font, w.spacing) > room) {
                 let t = s;
-                while (t.length > 1 && this.text.measure(t.replace(/\s+$/, '') + '...', font, w.spacing) > w.w) t = t.slice(0, -1);
+                while (t.length > 1 && this.text.measure(t.replace(/\s+$/, '') + '...', font, w.spacing) > room) t = t.slice(0, -1);
                 s = t.replace(/\s+$/, '') + '...';
             }
             if (w.hugged) x.inkW = Math.ceil(Math.min(w.w, this.text.measure(s, font, w.spacing)));      // a ground follows it (_groundOf)
             const buf = this.text.drawText(w.w, w.h, s, {
-                font, offsetY, color: color(this.theme, role), align: w.align, spacing: w.spacing,
+                font, offsetY: offsetY + pad, x: w.align === 'right' ? -pad : w.align === 'center' ? 0 : pad, color: color(this.theme, role), align: w.align, spacing: w.spacing,
                 color2: w.color2 && role !== 'hot' ? color(this.theme, w.color2) : null,
                 glow: w.glow ? this.theme.glow : 0,
             });
-            this._blitDiff(x, buf);
+            this._blitDiff(x, pad ? hudText.shade(buf, w.w, w.h, w.shadow) : buf);
         } else if (w.type === 'icon') {
             const gone = this._iconGone(x);
             if (gone !== (x.gone || false)) {
@@ -5265,7 +5292,7 @@ class HudApp {
             x.last = key;
             M.Pic.drawNav(x.cv, d || null, opts);
         }
-        const buf = Buffer.from(x.cv.d), was = x.px;
+        const buf = x.w.shadow ? hudText.shade(x.cv.d, M.Pic.NW, M.Pic.NH, x.w.shadow) : Buffer.from(x.cv.d), was = x.px;
         x.px = buf;
         if (!was) { x.c.pixels(x.ref, null, buf); return; }
         const c = changes(was, buf, M.Pic.NW, M.Pic.NH);

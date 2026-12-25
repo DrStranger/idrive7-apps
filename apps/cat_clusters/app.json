@@ -8,9 +8,9 @@
       "description": "Вместе с приложением Store ставит движок карты (Maps on cluster): он меняет CarPlay, чтобы карта телефона шла на приборы. При первой установке нужен один перезапуск iDrive, выключается в «Карте». Темы приборной панели и раскладки HUD в одном приложении. Приборы: Карта (карта телефона, шкалы вокруг неё), GT3, M, M view, Vector (с панелью музыки), Sport, Minimal, Track (шар перегрузок в SPORT и SPORT+), Drag, Rally, Retro 80s, Cruise, Dyno, Ribbon или свои, нарисованные на сайте вашего сервера; HUD: Daily, Auto, Sport, Redline, Minimal, Shift only, Boost, Warm-up, Track, Cruise, Retro, M view или Vector, с подсказками поворотов. Лампы переключения, наддув, температуры, шины, G-метр, замеры 0-100 и 80-120 в каждой поездке. Камеры на приборах и HUD по базе мест камер, которую даёт только ваш собственный сервер и только после привязки машины; где закон их запрещает, они выключены; с маршрутом — не на дороге, с которой вы сворачиваете. Заменяет Cluster Themes RU и HUD Widgets RU"
     }
   },
-  "version": "0.40.0",
+  "version": "0.41.0",
   "requires": {
-    "cluster-render": "0.8.2",
+    "cluster-render": "0.9.9",
     "cat-clusters-mirror": "0.5.0",
     "waze-on-cluster": "0.20.0"
   },
@@ -41,6 +41,7 @@
     "page_status.js",
     "pick_sheet.js",
     "waze.js",
+    "stock_map.js",
     "previews.js",
     "sensors.js",
     "badges.js",
@@ -279,6 +280,10 @@
           "Off (BMW's own cluster)"
         ],
         [
+          "stockmap",
+          "BMW + map"
+        ],
+        [
           "bigmap",
           "Map"
         ],
@@ -353,6 +358,10 @@
           "Off (BMW's own cluster)"
         ],
         [
+          "stockmap",
+          "BMW + map"
+        ],
+        [
           "bigmap",
           "Map"
         ],
@@ -421,6 +430,10 @@
           "Off (BMW's own cluster)"
         ],
         [
+          "stockmap",
+          "BMW + map"
+        ],
+        [
           "bigmap",
           "Map"
         ],
@@ -487,6 +500,10 @@
         [
           "off",
           "Off (BMW's own cluster)"
+        ],
+        [
+          "stockmap",
+          "BMW + map"
         ],
         [
           "bigmap",
@@ -562,6 +579,10 @@
           "Off (BMW's own cluster)"
         ],
         [
+          "stockmap",
+          "BMW + map"
+        ],
+        [
           "bigmap",
           "Map"
         ],
@@ -633,6 +654,10 @@
         [
           "off",
           "Off (BMW's own cluster)"
+        ],
+        [
+          "stockmap",
+          "BMW + map"
         ],
         [
           "bigmap",
@@ -736,6 +761,34 @@
           "60 %"
         ]
       ]
+    },
+    {
+      "key": "c_stockEdge",
+      "label": "Cluster: BMW + map: the map's edge",
+      "type": "choice",
+      "default": "as",
+      "options": [
+        [
+          "near",
+          "closer to the scales"
+        ],
+        [
+          "as",
+          "as is"
+        ],
+        [
+          "far",
+          "further from the scales"
+        ]
+      ],
+      "hidden": true
+    },
+    {
+      "key": "c_stockMusic",
+      "label": "Cluster: BMW + map: the song",
+      "type": "bool",
+      "default": true,
+      "hidden": true
     },
     {
       "key": "c_bmwAlerts",

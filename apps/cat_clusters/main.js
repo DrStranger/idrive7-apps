@@ -79,7 +79,8 @@ const ENGINES = {
         name: 'Cluster', prefix: 'c_', dir: 'panel', hello: 'cat_clusters', tag: '[cluster]',
         own: ['on', 'hudLayout', 'byMode', 'inComfort', 'inSport', 'inEco', 'inHybrid', 'inElectric', 'showBoost', 'mapInTheme',
             'bmwAlerts', 'keepStrip', 'cameraNotch', 'nightDim', 'badge', 'badgeBMW', 'mapNight', 'gBall',   // gBall: 0.34.0, Track's G-ball (c_gBall)
-            'inSportInd'],                 // 0.36.0: SPORT INDIVIDUAL's own theme (c_inSportInd, "same": SPORT's)
+            'inSportInd',                  // 0.36.0: SPORT INDIVIDUAL's own theme (c_inSportInd, "same": SPORT's)
+            'stockEdge', 'stockMusic'],    // 0.41.0: the theme "BMW + map": where the map ends, the song on it
     },
     hud: {
         name: 'HUD', prefix: 'h_', dir: 'hud', hello: 'cat_clusters_hud', tag: '[hud]',

@@ -140,6 +140,8 @@ CLUSTER_FONTS = [
     ('k_scale', 'Barlow-Medium.ttf', 42, DIGITS + 'PRNDSM-', 1),
     ('k_val', 'BarlowSemiCondensed-Medium.ttf', 40, DIGITS + ':+-.°'),
     ('k_label', 'BarlowSemiCondensed-Medium.ttf', 30, UPPER + 'kmhpiax' + DIGITS + ' °/+-.'),   # km/h, mph, mi, am, pm, x1000
+    # BMW + map (0.41.0): the speed on the phone's map where BMW's own digits stand, as tall and as heavy as they are
+    ('k_speed', 'Barlow-Medium.ttf', 84, DIGITS + '-', 2),
     # Now playing with Cyrillic (own Track, layouts/make_track.py): Barlow has no Cyrillic, so the whole music block
     # is Roboto Condensed (SIL OFL), printable ASCII + Russian/Ukrainian/Belarusian letters + Serbian Latin and
     # Cyrillic, and the region's letters where they fit (hud.js mediaText keeps them)

@@ -25,6 +25,7 @@ const path = require('path');
 const hudData = require('./hud_data');
 const visible = require('./visible');
 const sensors = require('./sensors');
+const { convex, roundable, SIDES } = require('./stock_map');
 
 const TYPES = {
     text: ['text', 'font'],
@@ -61,6 +62,7 @@ const TYPES = {
     deco: [],
     nav: [],
     limit: [],
+    contour: ['outline', 'round', 'feather', 'hole', 'plate'],
 };
 const MAP_FRAME = [1088, 480];      // the phone's picture (hud.js MAP_SLOT's size)
 const CLASSES = ['ambient', 'content', 'overlay', 'alert'];
@@ -228,6 +230,13 @@ class Layouts {
                 const sp = w.speed || {};
                 if (!['metric', 'us'].every((k) => sp[k] && Array.isArray(sp[k].marks) && sp[k].marks.length > 2 && sp[k].marks.every((v, j, a) => typeof v === 'number' && (!j || v > a[j - 1])) && whole(sp[k].steps, 3))) bad(at + ' "speed" must have metric and us: rising "marks" and "steps"');
                 if (w.shades !== undefined && !(Array.isArray(w.shades) && w.shades.length <= 6 && w.shades.every((g) => g && Array.isArray(g.at) && g.at.length === 4 && g.at.every((v) => typeof v === 'number')))) bad(at + ' "shades" must be up to 6 { at: [x, y, w, h] }');
+            }
+            if (w.type === 'contour') {      // stock_map.js: what cluster-render would refuse, and what our shader can't tell
+                const px = (v, hi) => Number.isInteger(v) && v >= 0 && v <= hi, o = w.outline;
+                if (!(Array.isArray(o) && o.length <= SIDES && o.every((q) => Array.isArray(q) && q.length === 2 && px(q[0], sz[0]) && px(q[1], sz[1])) && convex(o))) bad(at + ' "outline" must be 3 to ' + SIDES + ' corners [x, y] of a convex shape');
+                if (!px(w.round, 400) || !px(w.feather, 240) || (w.holeFeather !== undefined && !px(w.holeFeather, 80))) bad(at + ' "round" 0..400, "feather" 0..240, "holeFeather" 0..80, whole px');
+                if (w.round && !roundable(o, w.round)) bad(at + ' "round" leaves nothing of a side of the "outline"');
+                if (!(Array.isArray(w.plate) && w.plate.length === 4 && w.plate.every((v) => px(v, 1920)))) bad(at + ' "plate" must be [x, y, w, h]');
             }
             TYPES[w.type].forEach((k) => { if (w[k] === undefined) bad(at + ' (' + w.type + ') needs "' + k + '"'); });
         });

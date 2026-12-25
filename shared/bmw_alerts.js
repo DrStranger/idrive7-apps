@@ -191,6 +191,13 @@ class BmwAlerts {
     /** The car's own notification now (never the demo's), or null. */
     realNow() { return this._on() ? this._real() : null; }
 
+    /**
+     * What BMW itself has up now, whatever the setting here (0.41.0, "BMW + map" clears the place for it: stock_map.js). plate: a
+     * Check Control message, for as long as the car lists it (one learnt as lasting too: its plate may stand as well, only
+     * LASTING's is known to be gone); red: a collision or assistant warning, while it is on.
+     */
+    raised() { return { plate: this.ccShow.length > 0 || this.listed.some((n) => LASTING.indexOf(n) < 0), red: !!this.assistOn }; }
+
     _real() {
         if (this.assistShow) return Object.assign({ red: true }, this.assistShow);
         // a red message first (brakes, oil...), else the newest

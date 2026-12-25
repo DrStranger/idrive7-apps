@@ -1,0 +1,687 @@
+'use strict';
+/**
+ * stock_map_check.js - the theme "BMW + map" (0.41.0: shared/stock_map.js, layout stockmap.json, design/make_stockmap.py):
+ *
+ *   node tools/stock_map_check.js [--verbose]
+ *   node tools/stock_map_check.js --mutants     the same against copies of the app with one safety rule broken in each: every one must fail
+ *
+ * The real engine and the real client (cluster_render_client.js) against a small cluster-render of this file (Glass) that reads what the
+ * client sends and works out what the driver sees: whether the phone's map is on the panel, how much of it at a point, which of our texts
+ * show. After every single message two rules are held, whatever a test does:
+ *   - never the map without its outline while this theme is there (the other themes draw their own ground and scales round their windows);
+ *   - with the outline: nothing of the map on BMW's numbers, on the glow's edge, or outside.
+ * And after every 20 ms of a virtual clock, while the theme is up: our texts only over the map (never on BMW's cluster), the map only with
+ * the car's speed known, no map at all while BMW warns of a collision, none on BMW's message plate while a message is up.
+ * The tests: an older cluster-render (1), nothing to show (2), the order of coming up and going (3), the map lost (4), the speed lost (5),
+ * BMW's warnings (6), the mask refused, the layer refused, the connection gone (7), the edge setting (8), other themes (9), the layout (10).
+ * One line per check ("ok", "FAIL"), exit 1 on any failure. Plain Node 8 (the car's 8.16.2), no dependencies.
+ */
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const vm = require('vm');
+const Module = require('module');
+const { spawnSync } = require('child_process');
+
+const HERE = path.resolve(__dirname, '..');
+const ROOT = process.env.ROOT || HERE;
+const SHARED = path.join(ROOT, 'shared');
+const APP = path.join(ROOT, 'apps', 'cat_clusters');
+const KIT = path.join(ROOT, 'kit', 'runtime');
+const VERBOSE = process.argv.indexOf('--verbose') >= 0;
+const J = JSON.stringify;
+if (process.argv.indexOf('--mutants') >= 0) { mutants(); return; }
+
+/* ---------------- a virtual clock (tools/fallback_check.js) ---------------- */
+
+const hr0 = process.hrtime, START = hr0()[0];
+let now = Date.UTC(2027, 1, 10, 11, 0);          // an ordinary winter noon: no holiday, day in central Europe
+const NOON = now;
+const thrown = [];
+function flush() { return new Promise((res) => setImmediate(() => setImmediate(res))); }
+const clock = (() => {
+    let seq = 0;
+    const q = new Map();
+    class Handle {
+        constructor(id) { this.id = id; }
+        ref() { return this; }
+        unref() { return this; }
+        hasRef() { return false; }
+        [Symbol.toPrimitive]() { return this.id; }
+    }
+    const add = (fn, ms, args, every) => {
+        if (typeof fn !== 'function') return new Handle(0);
+        const id = ++seq, d = Math.max(1, Number(ms) || 0);
+        q.set(id, { at: now + d, ms: d, fn, args, every });
+        return new Handle(id);
+    };
+    const clear = (h) => { if (h !== null && h !== undefined) q.delete(typeof h === 'object' ? h.id : Number(h)); };
+    global.setTimeout = (fn, ms, ...a) => add(fn, ms, a, false);
+    global.setInterval = (fn, ms, ...a) => add(fn, ms, a, true);
+    global.clearTimeout = clear;
+    global.clearInterval = clear;
+    Date.now = () => now;
+    process.hrtime = (prev) => {
+        const ms = now - NOON + 1e6, s = Math.floor(ms / 1000), ns = Math.round((ms - s * 1000) * 1e6);
+        if (!prev) return [s, ns];
+        let ds = s - prev[0], dns = ns - prev[1];
+        if (dns < 0) { ds--; dns += 1e9; }
+        return [ds, dns];
+    };
+    process.hrtime.bigint = hr0.bigint;
+    return {
+        async tick(ms) {
+            const end = now + (ms || 0);
+            for (let guard = 0; guard < 400000; guard++) {
+                let best = null, bestId = 0;
+                q.forEach((t, id) => { if (t.at <= end && (!best || t.at < best.at || (t.at === best.at && id < bestId))) { best = t; bestId = id; } });
+                if (!best) break;
+                now = Math.max(now, best.at);
+                if (best.every) best.at = now + best.ms; else q.delete(bestId);
+                try { best.fn.apply(null, best.args); } catch (e) { thrown.push('timer: ' + (e && e.stack || e)); }
+                await flush();
+            }
+            now = end;
+            await flush();
+        },
+    };
+})();
+
+/* ---------------- the car's module layout, a temporary data folder, Maps on cluster's status file in memory ---------------- */
+
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'stock_map_check-'));
+['claims', 'screen', 'share', 'data'].forEach((d) => fs.mkdirSync(path.join(TMP, d)));
+const STATUS = path.join(TMP, 'waze.json');
+Object.assign(process.env, {
+    HUD_CLUSTER_SOCKET: path.join(TMP, 'render.sock'), MGU_RENDERD_SOCKET: path.join(TMP, 'no-renderd.sock'),
+    WAZE_STATUS: STATUS, WAZE_CTL: path.join(TMP, 'waze.sock'), MIRROR_STATUS: path.join(TMP, 'mirror.json'), MIRROR_CTL: path.join(TMP, 'mirror.sock'),
+    MGU_HUD_CLAIMS: path.join(TMP, 'claims'), SCREEN_DIR: path.join(TMP, 'screen'), REDLINE_SHARE_DIR: path.join(TMP, 'share'),
+});
+fs.watch = () => ({ on() { return this; }, close() {} });
+function rmTree(p) {
+    let st;
+    try { st = fs.lstatSync(p); } catch (e) { return; }
+    if (st.isDirectory()) { fs.readdirSync(p).forEach((f) => rmTree(path.join(p, f))); fs.rmdirSync(p); } else fs.unlinkSync(p);
+}
+process.on('exit', () => { try { rmTree(TMP); } catch (e) { /* gone */ } });
+let line = null;                 // the status line now: { text, at } or null (no file)
+const stat0 = fs.stat, read0 = fs.readFile;
+const none = () => Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+fs.stat = function (p, cb) { if (p !== STATUS) return stat0.apply(fs, arguments); const l = line; setImmediate(() => (l ? cb(null, { mtime: new Date(l.at) }) : cb(none()))); };
+fs.readFile = function (p, o, cb) { if (p !== STATUS) return read0.apply(fs, arguments); const l = line, f = cb || o; setImmediate(() => (l ? f(null, l.text) : f(none()))); };
+
+const realResolve = Module._resolveFilename;
+Module._resolveFilename = function (req, parent, isMain, opts) {
+    const m = /^\.\/kit\/(.+)$/.exec(req);
+    if (m && parent && parent.filename && path.dirname(parent.filename) === SHARED) return realResolve.call(this, path.join(KIT, m[1]), parent, isMain, opts);
+    return realResolve.call(this, req, parent, isMain, opts);
+};
+const pack = require(path.join(KIT, 'pack.js'));
+const packOpen = pack.open;
+pack.open = (dir) => packOpen(path.dirname(dir) === SHARED ? path.join(APP, path.basename(dir)) : dir);
+
+let failed = 0, passed = 0;
+function ok(cond, what, why) {
+    if (cond) { passed++; console.log('ok   ' + what + (VERBOSE && why ? ': ' + why : '')); } else { failed++; console.log('FAIL ' + what + (why ? ': ' + why : '')); }
+    return !!cond;
+}
+
+/* ---------------- the kit's stand-ins: settings, signals ---------------- */
+
+const HudApp = require(path.join(SHARED, 'hud.js'));
+const StockMap = require(path.join(SHARED, 'stock_map.js'));
+const Layouts = require(path.join(SHARED, 'layouts.js'));
+const shaders = require(path.join(SHARED, 'shaders.js'));
+const SettingsView = require(path.join(SHARED, 'settings_view.js'));
+const crc = require(path.join(SHARED, 'cluster_render_client.js')), ClusterRender = crc.ClusterRender || crc;
+function fromMain(name) {
+    const src = fs.readFileSync(path.join(APP, 'main.js'), 'utf8'), at = src.indexOf('const ' + name + ' =');
+    let j = src.indexOf('=', at) + 1;
+    while (/\s/.test(src[j])) j++;
+    const open = src[j], close = open === '{' ? '}' : ']';
+    let depth = 0, k = j;
+    for (; k < src.length; k++) {
+        if (src[k] === '/' && src[k + 1] === '/') { k = src.indexOf('\n', k); continue; }
+        if (src[k] === open) depth++; else if (src[k] === close && --depth === 0) break;
+    }
+    return vm.runInNewContext('(' + src.slice(j, k + 1) + ')');
+}
+const APP_JSON = JSON.parse(fs.readFileSync(path.join(APP, 'app.json'), 'utf8'));
+const LAYOUT = JSON.parse(fs.readFileSync(path.join(APP, 'panel', 'layouts', 'stockmap.json'), 'utf8'));
+const UNDER = LAYOUT.widgets.find((w) => w.type === 'contour');
+const ENGINES = fromMain('ENGINES'), SHARED_KEYS = fromMain('SHARED');
+class Store {
+    constructor(schema, values) {
+        this.byKey = new Map();
+        schema.forEach((s) => { if (!this.byKey.has(s.key)) this.byKey.set(s.key, s); });
+        this.values = {};
+        schema.forEach((s) => { this.values[s.key] = s.default; });
+        Object.assign(this.values, values || {});
+        this.listeners = [];
+    }
+    get(k) { return this.values[k]; }
+    set(k, v) { this.values[k] = v; this.listeners.forEach((fn) => fn(k, v)); }
+    onChange(fn) { this.listeners.push(fn); }
+    item(k) { return this.byKey.get(k); }
+    display(k) { return String(this.values[k]); }
+}
+function fakeSignals() {
+    const h = {};
+    return {
+        watch(iface, inst, handlers) {
+            Object.keys(handlers || {}).forEach((f) => { (h[iface + '.' + f] = h[iface + '.' + f] || []).push(handlers[f]); });
+            return Promise.resolve({ iface, available: true, proxy: null, error: null, shutdown: () => Promise.resolve() });
+        },
+        feed(iface, field, v) { (h[iface + '.' + field] || []).forEach((fn) => fn(v)); },
+        proxy() { return Promise.reject(new Error('none')); }, call() { return Promise.reject(new Error('none')); }, set() { return Promise.reject(new Error('none')); },
+        on() { return Promise.resolve(); }, onAvailable() { return Promise.resolve(); }, loadConfig() { throw new Error('none'); }, hasNative() { return false; },
+    };
+}
+const V2 = 'de.bmw.infotainment.vehicle.Vehicle2', CDS = 'de.bmw.infotainment.vehicle.CDS', VI = 'de.bmw.infrastructure.VehicleInformation';
+const KOMBI = 'de.bmw.infotainment.KombiIF', DDS = 'de.bmw.infotainment.displaydataserver.DisplayDataServer';
+
+/* ---------------- BMW's own places on the panel, as measured (design/make_stockmap.py BMW, GLOW; written out here again on purpose) ---------------- */
+
+const NUMBERS = [[363, 582, 408, 625], [243, 560, 310, 603], [161, 467, 231, 509], [123, 358, 184, 388], [193, 242, 284, 281], [313, 158, 403, 201], [471, 124, 566, 167],
+    [647, 112, 753, 167], [1504, 575, 1559, 629], [1671, 495, 1722, 552], [1750, 335, 1798, 393], [1670, 220, 1725, 279], [1541, 144, 1589, 199], [1370, 120, 1421, 179],
+    [1206, 105, 1246, 154], [1612, 542, 1662, 598], [1692, 444, 1748, 502], [1664, 220, 1718, 282], [1543, 150, 1597, 204], [1373, 114, 1425, 168], [1203, 103, 1247, 158]];
+const GLOW = [[705, 143], [515, 157], [392, 178], [318, 202], [232, 264], [146, 346], [137, 366], [158, 410], [208, 484], [288, 580]];
+const FAINT = { near: 0.1, as: 0.01, far: 0.001 };
+const PLATE = [[702, 574], [960, 574], [1218, 574], [702, 640], [960, 640], [1218, 640], [960, 698]];
+const MIDDLE = [960, 380];
+
+/** How much of the hosted picture shows at x, y (0..1), from the message alone: a second hand, not shared/stock_map.js's. */
+function shown(m, x, y) {
+    if (x < m.x || y < m.y || x >= m.x + m.w || y >= m.y + m.h) return 0;
+    if (!m.contour) return 1;
+    const s = (v) => { v = Math.max(0, Math.min(1, v)); return v * v * (3 - 2 * v); };
+    const p = m.contour.split(' ').map((q) => q.split(',').map(Number)), way = p.reduce((a, q, i) => { const r = p[(i + 1) % p.length]; return a + q[0] * r[1] - r[0] * q[1]; }, 0) > 0 ? 1 : -1;
+    const d = p.map((q, i) => { const r = p[(i + 1) % p.length]; return way * ((r[0] - q[0]) * (y - q[1]) - (r[1] - q[1]) * (x - q[0])) / Math.hypot(r[0] - q[0], r[1] - q[1]); });
+    // the depth: the way to the nearest side, but in a rounded corner's wedge what is left of its arc's radius
+    const R = m.contour_round || 0, n = p.length;
+    let depth = Math.min.apply(null, d);
+    p.forEach((q, i) => {
+        const a = p[(i + n - 1) % n], b = p[(i + 1) % n], la = Math.hypot(q[0] - a[0], q[1] - a[1]), lb = Math.hypot(b[0] - q[0], b[1] - q[1]);
+        const u = [(q[0] - a[0]) / la, (q[1] - a[1]) / la], v = [(b[0] - q[0]) / lb, (b[1] - q[1]) / lb], half = Math.acos(Math.max(-1, Math.min(1, u[0] * v[0] + u[1] * v[1]))) / 2;
+        const back = R / Math.cos(half), e = [v[0] - u[0], v[1] - u[1]], le = Math.hypot(e[0], e[1]), c = [q[0] + e[0] / le * back, q[1] + e[1] / le * back];
+        const at = [x - c[0], y - c[1]];
+        if (R > 0 && at[0] * u[0] + at[1] * u[1] > 0 && at[0] * v[0] + at[1] * v[1] < 0) depth = R - Math.hypot(at[0], at[1]);
+    });
+    let a = s(depth / Math.max(m.contour_feather || 0, 1));
+    if (m.contour_holes) {
+        m.contour_holes.split(' ').forEach((h) => {
+            const q = h.split(',').map(Number), dx = Math.max(q[0] - x, 0, x - q[0] - q[2]), dy = Math.max(q[1] - y, 0, y - q[1] - q[3]);
+            a *= dx || dy ? s(Math.hypot(dx, dy) / Math.max(m.contour_hole_feather || 0, 1)) : 0;
+        });
+    }
+    return a;
+}
+/** What cluster-render refuses in a contour (its PROTOCOL.md): '' for a good one. */
+function wrong(m) {
+    const nums = (t, n, name) => { const l = String(t || '').split(' ').filter(Boolean).map((q) => q.split(',')); return l.every((q) => q.length === n && q.every((v) => /^-?\d+(\.\d+)?$/.test(v) && v >= -4096 && v <= 8192)) ? l.map((q) => q.map(Number)) : name; };
+    const p = nums(m.contour, 2, 'contour'), h = nums(m.contour_holes, 4, 'contour_holes'), range = (k, hi) => (typeof m[k] === 'number' && m[k] >= 0 && m[k] <= hi ? '' : k);
+    if (typeof p === 'string' || (p.length && (p.length < 3 || p.length > 16))) return 'contour';
+    const turn = p.map((a, i) => { const b = p[(i + 1) % p.length], c = p[(i + 2) % p.length]; return Math.sign((b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0])); }).filter(Boolean);
+    if (turn.some((t) => t !== turn[0])) return 'contour';
+    if (typeof h === 'string' || h.length > 4 || h.some((q) => q[2] <= 0 || q[3] <= 0)) return 'contour_holes';
+    return range('contour_round', 400) || range('contour_feather', 240) || range('contour_hole_feather', 80);
+}
+const corners = (b) => [[b[0], b[1]], [b[2], b[1]], [b[0], b[3]], [b[2], b[3]]];
+
+/* ---------------- the small cluster-render ---------------- */
+
+const DRAW_MS = 40;              // a layer's first frame after it was asked for
+const FLAGS = { repeat: 1, host_layers: 1, host_hide: 1, canvas: 1, values: 1, text: 1, cutout: 1, render_state: 1, host_contour: 1 };
+class Glass {
+    constructor(o) {
+        this.flags = Object.assign({}, FLAGS, o && o.flags);
+        this.conns = new Map();         // client -> { layers: Map(ref -> layer), host }
+        this.log = [];                  // the messages that matter: 'host open', 'unhost', 'show 2:5'...
+        this.bad = [];                  // broken rules, each once
+        this.phone = false;             // the phone's picture comes
+        this.refuse = null;             // (message) -> a reason: that op is refused
+        this.last = undefined;          // the last "host" event's word
+        this.edge = 'as';
+    }
+    broken(what) { if (this.bad.indexOf(what) < 0) this.bad.push(what); }
+    hello(c) {
+        this.conns.set(c, { layers: new Map(), host: null });
+        c._event(Object.assign({ ev: 'hello', proto: 1, backend: 'id7', targets: 'map:1088x480,panel:1920x720,hud:480x240' }, this.flags));
+    }
+    /** The connection closed: what it had is gone, and its host first of all. */
+    cut(c) {
+        this.conns.delete(c);
+        const sock = c.sock;
+        if (sock) { const f = sock.closes; c.sock.closes = []; f.forEach((fn) => fn()); }
+        this.look();
+    }
+    take(c, m) {
+        const n = this.conns.get(c);
+        if (!n) return;
+        if (m.op === 'layer') n.layers.set(m.ref, { ref: m.ref, target: m.target, kind: m.kind, x: m.x, y: m.y, w: m.w, h: m.h, z: m.z || 0, visible: m.visible !== 0, state: '', fs: m.fs || '', u: {} });
+        const no = this.refuse ? this.refuse(m) : null;
+        if (no) {
+            if (m.op === 'layer') n.layers.delete(m.ref);
+            setImmediate(() => c._event({ ev: 'error', op: m.op === 'layer' ? m.kind : m.op, ref: m.ref || 0, reason: no, target: m.target, into: m.into }));
+            this.log.push('no ' + m.op);
+            return;
+        }
+        const l = n.layers.get(m.ref);
+        if (m.op === 'layer') {
+            if (l.fs === shaders.contour) this.log.push('layer');
+            setTimeout(() => { const k = n.layers.get(m.ref); if (k && this.conns.get(c) === n) { k.state = 'shown'; this.look(); c._event({ ev: 'layer', ref: m.ref, state: 'shown', reason: '' }); this.look(); } }, DRAW_MS);
+        } else if (m.op === 'set' && l) {
+            ['x', 'y', 'w', 'h', 'z'].forEach((k) => { if (m[k] !== undefined) l[k] = m[k]; });
+            if (m.visible !== undefined && l.visible !== (m.visible !== 0)) { l.visible = m.visible !== 0; if (this.over(n)) this.log.push(l.visible ? 'texts' : 'no texts'); }
+        } else if (m.op === 'uniform' && l) l.u[m.name] = m.v.split(' ').map(Number);
+        else if (m.op === 'drop') { if (l && l.fs === shaders.contour) this.log.push('drop'); n.layers.delete(m.ref); }
+        else if (m.op === 'host' && m.into) {
+            if (m.contour && this.flags.host_contour !== 1) { this.broken('a contour sent to a service without host_contour'); m = Object.assign({}, m, { contour: '' }); }
+            n.host = Object.assign({ live: n.host ? n.host.live : null }, { m });
+            this.log.push('host ' + (!m.contour ? 'whole' : shown(m, MIDDLE[0], MIDDLE[1]) === 0 ? 'shut' : m.contour_holes ? 'plate' : 'open'));
+        } else if (m.op === 'unhost' && n.host) { n.host = null; this.log.push('unhost'); }
+        this.look();
+    }
+    over(n) { return Array.from(n.layers.values()).some((l) => l.fs === shaders.contour); }
+    /** After every message: the hosts' states, then the two rules. */
+    look() {
+        let into = '';
+        this.conns.forEach((n, c) => {
+            const m = n.host && n.host.m;
+            if (!m) return;
+            const live = Array.from(n.layers.values()).some((l) => l.target === m.into && l.visible && l.state === 'shown' && l.x < m.x + m.w && l.x + l.w > m.x && l.y < m.y + m.h && l.y + l.h > m.y);
+            if (live) into = m.into;
+            if (live !== n.host.live) { n.host.live = live; setImmediate(() => c._event({ ev: 'hosting', target: 'map', into: m.into, state: live ? 'live' : 'waiting', reason: live ? '' : 'no layer of the client is drawn over its rect', by: '' })); }
+        });
+        if (into !== this.last) { this.last = into; setImmediate(() => this.conns.forEach((n, c) => c._event({ ev: 'host', target: 'map', into, shown: into ? 1 : 0 }))); }
+        const m = this.map();
+        if (!m) return;
+        if (!m.contour) { if (Array.from(this.conns.values()).some((n) => this.over(n))) this.broken('the map without its outline over BMW\'s own dials'); return; }
+        const most = (pts) => Math.max.apply(null, pts.map((p) => shown(m, p[0], p[1])));
+        const num = most([].concat.apply([], NUMBERS.map(corners))), glow = most(GLOW.concat(GLOW.map((p) => [1920 - p[0], p[1]])));
+        if (num > FAINT[this.edge]) this.broken('the map on BMW\'s numbers (' + num.toFixed(3) + ')');
+        if (glow > 0.02) this.broken('the map on the glow\'s edge (' + glow.toFixed(3) + ')');
+    }
+    /** The host drawn on the panel now, or null. */
+    map() { let m = null; if (this.phone) this.conns.forEach((n) => { if (n.host && n.host.live && n.host.m.into === 'panel') m = n.host.m; }); return m; }
+    layers(fn) { let out = []; this.conns.forEach((n) => { out = out.concat(Array.from(n.layers.values()).filter((l) => l.target === 'panel' && l.visible && l.state === 'shown' && (!fn || fn(l)))); }); return out; }
+    at(x, y) { const m = this.map(); return m ? shown(m, x, y) : 0; }
+    /** What the driver sees: is there a map, our texts, the most of the map on the plate, how many layers of ours. */
+    see() {
+        const under = (l) => l.fs === shaders.contour;
+        return { map: this.at(MIDDLE[0], MIDDLE[1]) > 0.5, texts: this.layers((l) => !under(l)).length, plate: Math.max.apply(null, PLATE.map((p) => this.at(p[0], p[1]))), layers: this.count() };
+    }
+    count() { let k = 0; this.conns.forEach((n) => n.layers.forEach((l) => { if (l.target === 'panel') k++; })); return k; }
+}
+let glass = null;
+ClusterRender.prototype._open = function () {
+    if (this.closed || this.sock) return;
+    const sock = { closes: [], write() { return true; }, destroy() {}, end() {}, once() {}, removeAllListeners() {}, setNoDelay() {}, on() {} };
+    this.sock = sock;
+    this.connected = true;
+    // what the client does when its socket closes (cluster_render_client.js _open)
+    sock.closes.push(() => {
+        const was = this.ready;
+        this.sock = null; this.ready = false; this.connected = false;
+        if (was) this.emit('disconnected');
+        if (!this.closed) setTimeout(() => this._open(), 500);
+    });
+    const g = glass;
+    setImmediate(() => { if (this.sock === sock) g.hello(this); });
+};
+ClusterRender.prototype._write = function (buf) {
+    if (!this.connected || buf[4] !== 74) return;       // only the JSON messages
+    glass.take(this, JSON.parse(buf.slice(5).toString('utf8')));
+};
+
+/* ---------------- a drive ---------------- */
+
+/** The cluster's engine as main.js makes it, on a glass of its own. o: { flags, values }. */
+async function drive(o) {
+    o = o || {};
+    const e = ENGINES.cluster, g = glass = new Glass(o);
+    line = null;
+    const store = new Store(APP_JSON.settings, Object.assign({ demo: 'off', holiday: 'off', c_hudLayout: 'stockmap', c_on: true, c_byMode: false, c_mapInTheme: true }, o.values || {}));
+    const settings = new SettingsView(store, { prefix: 'c_', own: e.own, shared: SHARED_KEYS });
+    const all = APP_JSON.config || {}, config = {};
+    Object.keys(all).forEach((k) => { if (!ENGINES[k]) config[k] = all[k]; });
+    Object.assign(config, all.cluster);
+    const signals = fakeSignals(), logs = [], log = {};
+    ['info', 'warn', 'error', 'debug'].forEach((l) => { log[l] = (...a) => logs.push(l + ' ' + a.join(' ')); });
+    const h = new HudApp({ log, settings, signals, spec: Object.assign({}, APP_JSON, { id: e.hello, config }), dataDir: fs.mkdtempSync(path.join(TMP, 'data', 'e')), clock: null, runs: null });
+    if (h.drive) h.drive.uptime = () => (now - NOON) / 1000 + 1000;
+    const D = { h, g, store, signals, logs, kmh: null, line: true, plate: false, red: false, quiet: false, since: {} };
+    const speed = () => { if (D.kmh === null) return; signals.feed(V2, 'statusCarSpeed2', { speedVehicleCentreOfGravity: Math.round(D.kmh / 0.015625) }); D.spokeAt = now; };
+    const revs = () => { if (!D.quiet) signals.feed(CDS, 'statusEngineSpeed2', { actualValueRPMEngineCrankshaft: 1500 * 4 }); };
+    let frames = 0, sayAt = -Infinity, feedAt = -Infinity;
+    /** ms on, in steps of 20: the car's samples each 100 ms, the map engine's line each second; the rules after every step. */
+    D.on = async (ms) => {
+        for (let t = 0; t < ms; t += 20) {
+            if (now - feedAt >= 100) { feedAt = now; revs(); speed(); }
+            if (now - sayAt >= 1000 && D.line) { sayAt = now; D.say(); }
+            await clock.tick(20);
+            D.look();
+        }
+    };
+    D.say = (over) => { line = { at: now, text: J(Object.assign({ app: 'waze-on-cluster', state: g.phone ? 'showing' : 'idle', target: 'map', cluster: 1, page: 'frame ' + (++frames) }, g.phone && g.map() ? { hosted: 1 } : null, over)) }; };
+    D.look = () => {
+        const s = g.see(), long = (k) => D[k] && now - D.since[k] > 150;
+        if (h.activeName !== 'stockmap' && h.activeName !== 'off') return;
+        // the phone's picture ending is told by a line of the map engine: 0.34 s; all else we know ourselves
+        const going = !g.phone || !line;
+        if (!going) D.wentAt = now;
+        if (s.texts && !s.map && !(going && now - D.wentAt <= 360)) g.broken('our texts on BMW\'s cluster without the map');
+        if (s.map && !(D.spokeAt !== undefined && now - D.spokeAt <= 1700)) g.broken('the map over BMW\'s speed, and no speed of ours known');
+        if (s.map && long('red')) g.broken('the map stays under a collision warning');
+        if (s.plate > 0.001 && (long('plate') || long('red'))) g.broken('the map on the place of BMW\'s message');
+    };
+    D.until = async (fn, max) => { const from = now; while (now - from < max && !fn()) await D.on(20); return fn() ? now - from : null; };
+    D.cc = (n) => { if (!!n !== D.plate) { D.plate = !!n && n !== 275; D.since.plate = now; } signals.feed(KOMBI, 'statusMenuCCMessage', { numberCheckControlMessage1: n, numberCheckControlMessage2: 0, numberCheckControlMessage3: 0 }); };
+    D.collision = (on) => { D.red = on; D.since.red = now; signals.feed(DDS, 'functionalLibraryData', { warnBrakeCoordinator: { modeWBK: on ? 2 : 0, symbolWBK: on ? 'COLLISION_WARNING_VEHICLE' : 'LDM_WBK_OFF' } }); };
+    D.stop = () => { h.stop(); return g.bad; };
+    D.shows = () => g.see().map;
+    D.errors = () => logs.filter((l) => /^error /.test(l));
+    h.start();
+    await clock.tick(400);
+    return D;
+}
+/** A drive with the map showing in the theme. */
+async function showing(o) {
+    const D = await drive(o);
+    D.g.phone = true; D.kmh = 60;
+    await D.until(D.shows, 12000);
+    return D;
+}
+const whole = (s) => !s.map && !s.texts;                 // BMW's cluster as it is, over it an invisible layer at most
+const nothing = (s) => whole(s) && s.layers === 0;       // not even that
+const clean = (D) => !D.g.bad.length && !D.errors().length && !thrown.length;
+const why = (D, more) => J([D.g.bad, D.errors().slice(0, 2), thrown.slice(0, 1), more]).slice(0, 700);
+
+async function main() {
+    /* ---------------- 1. an older cluster-render ---------------- */
+    for (const f of [{ host_contour: undefined }, { host_contour: 0 }, { host_contour: undefined, host_layers: undefined }]) {
+        const D = await showing({ flags: f }), s = D.g.see();
+        ok(nothing(s) && D.h.activeName === 'off' && D.g.log.indexOf('layer') < 0 && !D.g.log.some((l) => /^host/.test(l)) && D.h.stock.trouble() === 'old' && clean(D),
+            '1 a cluster-render whose hello says ' + J(f) + ': no layer, no host, BMW\'s own cluster; the page knows why', why(D, [s, D.g.log, D.h.activeName]));
+        D.stop();
+    }
+    {
+        // the client by itself: a host with a contour is kept, and sent only to a service that cuts it out
+        const sent = [], c = new ClusterRender({ app: 'x', path: 'none' }), g = glass = new Glass({ flags: { host_contour: 0 } }), take = g.take;
+        g.take = function (cl, m) { if (m.op === 'host') sent.push([this.flags.host_contour, !!m.contour, m.contour_holes]); return take.call(this, cl, m); };
+        const o = { target: 'map', x: 100, y: 100, w: 400, h: 200, contour: '100,100 500,100 300,300', contour_feather: 20 };
+        c.connect();
+        await clock.tick(50);
+        const kept = c.host('panel', o); await clock.tick(50);
+        const old = sent.length;
+        g.flags.host_contour = 1; g.cut(c); await clock.tick(1000);
+        const now1 = sent.length;
+        g.flags.host_contour = 0; g.cut(c); await clock.tick(1000);
+        ok(kept && old === 0 && now1 === 1 && sent.length === 1 && J(sent[0]) === J([1, true, '']) && !g.bad.length, '1 the client: a contour never to a service without the flag, not on a reconnect either; with it, sent once connected', J([kept, old, now1, sent, g.bad]));
+        const plain = c._hostMsg({ op: 'host', into: 'panel' }, { target: 'map', x: 0, y: 0, w: 1920, h: 720 });
+        const holes = c._hostMsg({ op: 'host', into: 'panel' }, { target: 'map', x: 0, y: 0, w: 1920, h: 720, contour_holes: '10,10,20,20' });
+        ok(holes.contour_holes === '10,10,20,20' && c._mayHost(holes) === false && c._mayHost(plain) === true, '1 a host with holes alone: the same rule', J(holes));
+        ok(!Object.keys(plain).some((k) => /contour/.test(k)), '1 a host without a contour goes as it did: no field more', J(plain));
+        c.close();
+    }
+
+    /* ---------------- 2. nothing to show: no layer of ours at all (BMW's media block stays) ---------------- */
+    {
+        const D = await drive();
+        await D.on(3000); const a = D.g.see();                       // no phone, no speed
+        D.kmh = 50; await D.on(3000); const b = D.g.see();           // a speed, no phone
+        const name = D.h.activeName; D.stop();
+        const E = await drive(); E.g.phone = true; await E.on(4000); const c = E.g.see();      // a phone, no speed
+        ok([a, b, c].every(nothing) && name === 'off' && E.h.activeName === 'off' && clean(D) && clean(E), '2 no phone, no speed, or neither: not one layer of ours on the panel', why(D, [a, b, c, name, E.h.activeName, E.g.bad, E.errors()]));
+        E.kmh = 40; const t = await E.until(E.shows, 9000);
+        ok(t !== null && t <= 5000 && clean(E), '2 the speed comes: the map up by itself', why(E, [t, E.g.see()]));
+        // the map switched off in the themes
+        E.store.set('c_mapInTheme', false); await E.on(400); const f = E.g.see();
+        ok(nothing(f) && E.h.stock.trouble() === 'off' && clean(E), '2 «Карта в темах» off: BMW\'s own cluster, and the page knows why', why(E, f));
+        E.stop();
+    }
+
+    /* ---------------- 3. coming up and going: the order ---------------- */
+    {
+        const D = await showing(), g = D.g, texts = g.see().texts, up = g.log.slice();
+        const first = (what) => up.indexOf(what);
+        ok(up[0] === 'layer' && first('host shut') === 1 && up.indexOf('host open') > 1 && up.indexOf('texts') > up.indexOf('host open') && !up.some((l) => l === 'host whole') && clean(D),
+            '3 up: our layer, then the host shut, open once the map is in it, our texts after it', why(D, up));
+        ok(texts >= 1 && g.at(960, 380) === 1 && g.at(946, 540) > 0.95 && g.at(150, 200) === 0 && g.at(960, 60) === 0, '3 ... whole in the middle and round the phone\'s arrow, none outside', J([texts, g.at(960, 380), g.at(946, 540)]));
+        g.log.length = 0;
+        D.store.set('c_hudLayout', 'off'); await D.on(200);
+        const down = g.log.slice();
+        ok(down.indexOf('no texts') === 0 && down.indexOf('unhost') > 0 && down.indexOf('drop') > down.indexOf('unhost') && nothing(g.see()) && clean(D), '3 going: our texts, the host, then our layer; nothing of ours left', why(D, down));
+        // the app stops: every connection ends, and nothing is sent on the way that would show the map
+        const E = await showing(); E.h.stop(); E.g.look();
+        ok(clean(E), '3 the app stops: no unmasked frame', why(E));
+        D.stop();
+    }
+
+    /* ---------------- 4. the map lost ---------------- */
+    {
+        const D = await showing(), g = D.g, took = {}, back = {};
+        const lose = async (what, off, on, max) => {
+            if (!D.shows()) took['before ' + what] = 'no map';
+            off(); took[what] = await D.until(() => whole(g.see()), 14000);
+            await D.on(300); on(); back[what] = await D.until(D.shows, 12000);
+            if (!(took[what] !== null && took[what] <= max)) took[what] = 'late ' + took[what];
+        };
+        await lose('the phone away (a line says so)', () => { g.phone = false; D.say(); }, () => { g.phone = true; D.say(); }, 340);
+        await lose('the engine\'s file gone', () => { D.line = false; line = null; }, () => { D.line = true; }, 340);
+        await lose('another app takes the map', () => { g.conns.forEach((n, c) => { if (n.host) c._event({ ev: 'hosting', target: 'map', into: 'panel', state: 'waiting', reason: 'another client', by: 'x' }); }); }, () => { g.conns.forEach((n, c) => { if (n.host) c._event({ ev: 'hosting', target: 'map', into: 'panel', state: 'live', reason: '', by: '' }); }); }, 40);
+        ok(!J(took).match(/late|no map/) && Object.keys(back).every((k) => back[k] !== null) && clean(D), '4 the map lost: BMW\'s cluster whole within 0.34 s of the word, the map back by itself after', why(D, [took, back]));
+        // for good: our layer goes too
+        g.phone = false; D.say(); await D.on(9000); const held = g.count(); await D.on(2500);
+        ok(held > 0 && nothing(g.see()) && D.h.activeName === 'off' && clean(D), '4 ... for 10 s: our layers gone as well', why(D, [held, g.see()]));
+        g.phone = true; const t = await D.until(D.shows, 8000);
+        ok(t !== null && clean(D), '4 ... and back with the phone', why(D, t));
+        D.stop();
+        // a map that is said to show and never comes into the theme: not tried without end
+        const E = await drive(), G = E.g; G.phone = true; E.kmh = 30; E.say = () => { line = { at: now, text: J({ app: 'waze-on-cluster', state: 'showing', target: 'map', cluster: 1 }) }; };
+        await E.on(75000);
+        const tries = G.log.filter((l) => l === 'layer').length;
+        ok(tries === 2 && clean(E) && whole(G.see()), '4 a map that never comes into the theme: given up after 10 s, tried again a minute later', why(E, [tries, G.log.slice(0, 12)]));
+        E.stop();
+    }
+
+    /* ---------------- 5. the speed lost ---------------- */
+    {
+        const D = await showing(), g = D.g;
+        const gone = async (what, quiet) => {
+            const speed = D.kmh; D.kmh = null; D.quiet = quiet; const t = await D.until(() => whole(g.see()), 4000);
+            await D.on(1000); D.kmh = speed; D.quiet = false; const from = now, b = await D.until(D.shows, 6000);
+            ok(t !== null && t <= 1700 && b !== null && b >= 1400 && clean(D), '5 ' + what + ': the map gone with the last sample 1.7 s old, back 1.5 s after a new one', why(D, [t, b, now - from]));
+        };
+        await gone('the speed stops coming on the move, the revs come', false);
+        await gone('nothing comes from the car any more, on the move', true);
+        // standing, some cars send no speed: a map under a red light stays
+        D.kmh = 0; await D.on(400); D.kmh = null; D.spokeAt = Infinity; await D.on(5000);
+        ok(D.shows() && !D.g.bad.length, '5 standing, with no new sample: the map stays', why(D));
+        // ... until the gear and the revs say that it drives
+        D.spokeAt = now;
+        D.signals.feed(VI, 'statusGearboxDrive', { statusActualGearDrive: 'G3', statusActualStageDrive: 'D' });
+        const t = await D.until(() => whole(g.see()), 1000);
+        ok(t !== null, '5 ... in third gear with a speed that stood at 0: it is no speed, no map', why(D, t));
+        D.stop();
+    }
+
+    /* ---------------- 6. BMW's warnings ---------------- */
+    {
+        const D = await showing(), g = D.g;
+        for (const alertsOn of [true, false]) {
+            D.store.set('c_bmwAlerts', alertsOn); await D.until(D.shows, 8000);
+            const tag = alertsOn ? '' : ' (the theme\'s own warnings switched off)';
+            const rest = g.see().plate, layers = g.count(); g.log.length = 0;
+            D.cc(40); const at0 = g.see();
+            await D.on(4000); const during = g.see();
+            D.cc(0); const from = now; await D.on(1300); const after = g.see(); const t = await D.until(() => g.see().plate > 0.05, 2000);
+            ok(rest > 0.05 && at0.plate === 0 && at0.map && at0.texts && during.plate === 0 && during.map && after.plate === 0 && t !== null && now - from <= 1600 && g.count() === layers && g.log.indexOf('layer') < 0 && clean(D),
+                '6 a Check Control message: its place clear in the same moment, the rest of the map stays, back 1.5 s after' + tag, why(D, [rest, at0, during, after, now - from]));
+            D.collision(true); const c0 = g.see(); await D.on(1000); const c1 = g.see();
+            D.collision(false); const f2 = now; await D.on(1300); const c2 = g.see(); const b = await D.until(D.shows, 2000);
+            ok([c0, c1, c2].every(whole) && b !== null && now - f2 <= 1600 && g.log.indexOf('layer') < 0 && clean(D),
+                '6 a collision warning: the map and our texts gone in the same moment, back 1.5 s after' + tag, why(D, [c0, c1, c2, now - f2]));
+        }
+        // a message that stands for hours without a plate (the seat belt's 275) keeps the map; one more beside it does not
+        D.cc(275); await D.on(400); const belt0 = g.see().plate, b2 = await D.until(() => g.see().plate > 0.05, 20000);
+        ok(belt0 === 0 && b2 !== null && clean(D), '6 a lasting message (275): its place clear while BMW shows it, then the map as it was, with the message still listed', why(D, [belt0, b2]));
+        // a message while the map is not up yet: it comes up with the place clear
+        D.cc(40); D.store.set('c_stockMusic', false); await D.on(20); const b = await D.until(D.shows, 8000);
+        ok(b !== null && g.see().plate === 0 && clean(D), '6 the theme made again under a message: up with its place clear', why(D, g.see()));
+        D.stop();
+    }
+
+    /* ---------------- 7. refused, gone ---------------- */
+    {
+        const D = await drive(), g = D.g; g.refuse = (m) => (m.op === 'host' ? 'contour: not supported here' : null);
+        g.phone = true; D.kmh = 60; await D.on(6000);
+        const hosts = g.log.filter((l) => l === 'no host').length;
+        ok(hosts === 1 && nothing(g.see()) && D.h.stock.trouble() === 'refused' && D.h.activeName === 'off' && clean(D), '7 the mask refused: asked once, no layer of ours, the page knows', why(D, [hosts, g.see(), D.h.stock.trouble()]));
+        D.stop();
+        // refused later, while the map shows (the plate's hole): the host in force would stay as it was, so it ends
+        const E = await showing(); E.g.refuse = (m) => (m.op === 'host' && m.contour_holes ? 'contour_holes: bad' : null);
+        E.collision(true); await E.on(200); const s = E.g.see();
+        ok(whole(s) && E.g.log.indexOf('unhost') > 0 && clean(E), '7 ... while it shows (a hole refused): the host ended, BMW\'s cluster whole', why(E, [s, E.g.log.slice(-4)]));
+        E.stop();
+        const F = await drive(); F.g.refuse = (m) => (m.op === 'layer' && m.fs === shaders.contour ? 'the shader does not compile' : null);
+        F.g.phone = true; F.kmh = 60; await F.on(4000);
+        ok(whole(F.g.see()) && !F.g.log.some((l) => /^host/.test(l)) && !F.g.bad.length, '7 our layer refused: no host is sent, nothing shows', why(F, F.g.log));
+        F.stop();
+        // cluster-render restarts, also as an older one
+        const G = await showing(), H = G.g; H.log.length = 0;
+        Array.from(H.conns.keys()).forEach((c) => H.cut(c)); const at = H.see();
+        const t = await G.until(G.shows, 12000);
+        ok(whole(at) && t !== null && H.log.indexOf('host shut') > H.log.indexOf('layer') && H.log.indexOf('host whole') < 0 && clean(G), '7 cluster-render gone and back: the same order again', why(G, [at, t, H.log]));
+        H.flags.host_contour = 0; Array.from(H.conns.keys()).forEach((c) => H.cut(c)); H.log.length = 0; await G.on(5000);
+        ok(nothing(H.see()) && !H.log.some((l) => /^host/.test(l)) && clean(G), '7 ... back as an older one: BMW\'s own cluster, no host', why(G, [H.see(), H.log]));
+        H.flags.host_contour = 1; Array.from(H.conns.keys()).forEach((c) => H.cut(c)); const u = await G.until(G.shows, 12000);
+        ok(u !== null && clean(G), '7 ... updated: the map again', why(G, u));
+        G.stop();
+    }
+
+    /* ---------------- 8. «Край карты» ---------------- */
+    {
+        const D = await showing(), g = D.g, at = {}, row = [250, 470], n = g.count();
+        g.log.length = 0;
+        for (const edge of ['near', 'as', 'far', 'as']) { g.edge = edge === 'as' ? 'as' : 'near'; D.store.set('c_stockEdge', edge); await D.on(60); g.edge = edge; g.look(); at[edge] = [g.at(row[0], row[1]), D.shows()]; }
+        ok(at.near[0] > at.as[0] && at.as[0] > at.far[0] && ['near', 'as', 'far'].every((k) => at[k][1]) && g.log.filter((l) => l !== 'host open').length === 0 && g.count() === n && clean(D),
+            '8 the edge moves by the setting: closer, as it is, further; no layer made, the map never gone', why(D, [at, g.log]));
+        D.stop();
+        const o = UNDER.outline;
+        ok(Object.keys(StockMap.EDGE).every((k) => { const p = StockMap.grow(o, StockMap.EDGE[k]); return p.length === o.length && StockMap.convex(p) && p.every((q) => q.every(Number.isInteger) && q[0] >= UNDER.x && q[0] <= UNDER.x + UNDER.w && q[1] >= UNDER.y - 4 && q[1] <= UNDER.y + UNDER.h); }),
+            '8 every edge: still convex, whole px, inside the picture that is sent', J(Object.keys(StockMap.EDGE).map((k) => StockMap.grow(o, StockMap.EDGE[k]))).slice(0, 400));
+        // the shape said twice (the message, our own module) is the same one
+        const c = { points: o, round: UNDER.round, feather: UNDER.feather, holes: [UNDER.plate], holeFeather: UNDER.holeFeather };
+        const m = { x: UNDER.x, y: UNDER.y, w: UNDER.w, h: UNDER.h, contour: o.map((p) => p.join(',')).join(' '), contour_round: c.round, contour_feather: c.feather, contour_holes: UNDER.plate.join(','), contour_hole_feather: c.holeFeather };
+        let off = 0; for (let x = 160; x < 1760; x += 23) for (let y = 150; y < 640; y += 17) off = Math.max(off, Math.abs(shown(m, x, y) - StockMap.shows(c, x, y)));
+        ok(off < 1e-6, '8 our module and the message say one shape', off);
+    }
+
+    /* ---------------- 9. from and to other themes ---------------- */
+    {
+        for (const other of ['bigmap', 'gt3', 'ribbon']) {
+            const D = await showing({ values: { c_hudLayout: other } }), g = D.g;
+            await D.on(3000);
+            const had = !!g.map();
+            g.log.length = 0;
+            D.store.set('c_hudLayout', 'stockmap'); const t = await D.until(() => D.h.activeName === 'stockmap' && D.shows(), 12000), up = g.log.slice();
+            await D.on(500);
+            D.store.set('c_hudLayout', other); await D.on(4000);
+            const m = g.map();
+            ok(t !== null && had === (other !== 'ribbon') && (!had || up.indexOf('unhost') >= 0 && up.indexOf('unhost') < up.indexOf('layer')) && (!had || (m && !m.contour)) && !D.h.widgets.has('under') && clean(D),
+                '9 ' + other + ' to BMW + map and back: the old window ended before our layer is made; ' + other + '\'s window as it was', why(D, [had, t, up, m]));
+            D.stop();
+        }
+        const D = await showing({ values: { c_nightDim: 'auto', c_mapNight: 60, holiday: 'xmas' } });
+        ok(!D.h.widgets.has('map_dim') && !D.h.widgets.has('garland') && D.g.layers((l) => l.w >= 1900).length === 0 && clean(D), '9 no layer across BMW\'s dials: the night\'s black lies in the outline, no light string', why(D, Array.from(D.h.widgets.keys())));
+        D.stop();
+    }
+
+    /* ---------------- 10. the layout ---------------- */
+    {
+        const py = spawnSync('python3', [path.join(HERE, 'design', 'make_stockmap.py'), '--check'], { encoding: 'utf8', env: Object.assign({}, process.env, { PYTHONDONTWRITEBYTECODE: '1' }) });
+        if (py.error) console.log('skip 10 design/make_stockmap.py: no python3');
+        else ok(py.status === 0, '10 stockmap.json is what design/make_stockmap.py makes, and its outline stays clear of BMW\'s own', (py.stdout + py.stderr).trim().slice(-300));
+        const bad = {
+            'an outline with a dent': (w) => { w.outline = [[200, 200], [900, 400], [1700, 200], [1700, 600], [200, 600]]; }, 'two corners': (w) => { w.outline = [[200, 200], [900, 400]]; },
+            '17 corners': (w) => { w.outline = Array.from({ length: 17 }, (q, i) => [Math.round(960 + 600 * Math.cos(i * 0.3696)), Math.round(360 + 200 * Math.sin(i * 0.3696))]); }, 'a corner off the panel': (w) => { w.outline = [[-20, 200], [1700, 200], [900, 600]]; },
+            'a feather of 300': (w) => { w.feather = 300; }, 'no feather': (w) => { delete w.feather; }, 'corners rounder than a side is long': (w) => { w.round = 160; }, 'a plate of three numbers': (w) => { w.plate = [1, 2, 3]; },
+        };
+        const dir = fs.mkdtempSync(path.join(TMP, 'data', 'l')); fs.mkdirSync(path.join(dir, 'layouts'));
+        const got = Object.keys(bad).filter((k) => {
+            const l = JSON.parse(J(LAYOUT)); bad[k](l.widgets.find((w) => w.type === 'contour'));
+            fs.writeFileSync(path.join(dir, 'layouts', 'stockmap.json'), J(l));
+            const made = new Layouts(dir, { info() {}, warn() {}, error() {}, debug() {} }, 'panel');
+            try { made.load('stockmap'); return true; } catch (e) { return !/outline|feather|plate/.test(e.message); }
+        });
+        ok(!got.length, '10 a layout cluster-render would refuse is refused here, by name', J(got));
+        // the words stand on the map, clear of BMW's numbers, of the phone's arrow and of one another
+        const box = (w) => { const p = w.shadow ? 2 * w.shadow.r : 0; return [w.x + p, w.y + p, w.x + w.w - p, w.y + w.h - p]; }, hit = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+        const words = LAYOUT.widgets.filter((w) => w.type !== 'contour'), arrow = [896, 478, 996, 568], c = { points: UNDER.outline, round: UNDER.round, feather: UNDER.feather };
+        const on = words.filter((w) => NUMBERS.concat([arrow]).some((b) => hit(box(w), b))).map((w) => w.id);
+        const pairs = []; words.forEach((a, i) => words.slice(i + 1).forEach((b) => { if (hit(box(a), box(b))) pairs.push(a.id + '+' + b.id); }));
+        const faint = words.filter((w) => { const b = box(w); return StockMap.shows(c, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2) < (w.type === 'text' ? 0.9 : 0.6); }).map((w) => w.id);
+        ok(!on.length && !pairs.length && !faint.length, '10 our words: none on BMW\'s numbers or the phone\'s arrow, none on another, each on the map', J([on, pairs, faint]));
+    }
+
+    console.log(passed + ' ok, ' + failed + ' failed (' + (hr0()[0] - START) + ' s)');
+    process.exit(failed ? 1 : 0);
+}
+main().catch((e) => { console.log('FAIL the check itself: ' + (e && e.stack || e)); process.exit(1); });
+
+/* ---------------- --mutants: a safety rule broken on purpose, each in a copy ---------------- */
+
+function mutants() {
+    const S = 'shared/stock_map.js', C = 'shared/cluster_render_client.js', H = 'shared/hud.js', B = 'shared/bmw_alerts.js', L = 'apps/cat_clusters/panel/layouts/stockmap.json';
+    // [what is broken, file, the text, what it becomes]
+    const list = [
+        ['the client sends a contour to any service', C, '_mayHost(m) { return m.contour === undefined || this.hostContour === true; }', '_mayHost(m) { return true; }'],
+        ['the theme does not ask what the hello says', S, 'const able = c.hostLayers === true && c.hostContour === true;', 'const able = true;'],
+        ['the host goes without its outline', S, "contour: this._points().map((p) => p.join(',')).join(' '), ", ''],
+        ['the host goes before our layer is drawn, open', S, 'const may = this.wanted && !this.no && this.up;', 'const may = this.wanted && !this.no; if (may && !this.up) { this._host(true, false); return; }'],
+        ['the first host is open', S, 'holes = !open ? [[r.x, r.y, r.w, r.h]] : plate ? [cut] : []', 'holes = !open && this.open ? [[r.x, r.y, r.w, r.h]] : plate ? [cut] : []'],
+        ['our texts stay when the map goes', S, 'if (why) this._show(false, why);', ''],
+        ['our texts come before the map', S, "if (!why && this.sent) { this._show(true, ''); this.aliveAt = now; }", "if (this.wanted) { this._show(true, ''); this.aliveAt = now; }"],
+        ['the map without a speed', S, ": !speed ? 'no speed'", ": false ? 'no speed'", [[S, 'bmw.red || (!speed && this.spoke)', 'bmw.red']]],
+        ['a frozen speed counts as one', S, 'return !info || info.age < BLIND_MS ||', 'return true ||'],
+        ['a collision warning is not looked at', B, 'red: !!this.assistOn', 'red: false'],
+        ['a message of BMW is not looked at', B, 'plate: this.ccShow.length > 0 || this.listed.some((n) => LASTING.indexOf(n) < 0)', 'plate: false'],
+        ['the messages follow the theme\'s own warnings setting', B, 'raised() { return {', 'raised() { if (!this.enabled()) return { plate: false, red: false }; return {'],
+        ['the plate is cut beside its place', L, '"plate": [\n        690,\n        572,', '"plate": [\n        690,\n        630,'],
+        ['no pause after a warning', S, 'const BACK_MS = 1500;', 'const BACK_MS = 0;'],
+        ['the host stays when the layers go', S, 'if (this.sent) this._unhost();\n        this._forget();', 'this._forget();'],
+        ['a host kept from another theme stays', H, "if (this.hostKey !== StockMap.NAME) this._mapHost(null); this.stock.want(on); return;", 'this.stock.want(on); return;'],
+        ['a refused mask is not heard', S, "if (op !== 'host' || !this.w || !this.x || ci !== this.x.ci || !this.sent) return;", 'return;'],
+        ['after a lost connection the host is sent again by itself', S, "if (this.sent) this._unhost();\n        this.up = false; this.drawn = false;", ''],
+        ['an outline over BMW\'s numbers', L, '"outline": [\n        [\n          664,\n          162\n        ],\n        [\n          404,\n          192', '"outline": [\n        [\n          664,\n          132\n        ],\n        [\n          384,\n          160'],
+        ['our layers stay for good without a map', S, 'return this.w ? mono() - this.aliveAt < IDLE_MS : ', 'return this.w ? true : '],
+        ['the theme comes up without a map', S, "return !!s && s.state === 'showing' &&", 'return true || '],
+    ];
+    // a warning that waits for a slow tick: the alerts feed does not call us, and the tick comes each 400 ms
+    list.push(['a warning is heard 400 ms late', H, 'const now = () => { if (this.stock) this.stock.sync(); };', 'const now = () => {};', [[S, '    sync() {\n        if (!this.w || !this.x) return;', '    sync() {\n        if (!this.w || !this.x) return;\n        if (this.open && mono() - (this.lateAt || 0) < 400) return;\n        this.lateAt = mono();']]]);
+    const tmp = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'stock_map_mutants-'));     // the real path: modules are found by it
+    const copy = (rel) => {
+        const from = path.join(HERE, rel), to = path.join(tmp, rel);
+        if (fs.statSync(from).isDirectory()) { fs.mkdirSync(to); fs.readdirSync(from).forEach((f) => copy(path.join(rel, f))); } else fs.writeFileSync(to, fs.readFileSync(from));
+    };
+    ['kit', 'apps'].forEach((d) => fs.mkdirSync(path.join(tmp, d)));
+    ['shared', path.join('kit', 'runtime'), path.join('apps', 'cat_clusters')].forEach(copy);
+    const run = () => spawnSync(process.execPath, [__filename], { encoding: 'utf8', env: Object.assign({}, process.env, { ROOT: tmp }), maxBuffer: 1 << 26 });
+    let bad = 0;
+    const base = run();
+    if (base.status !== 0) { console.log('FAIL the copy as it is does not pass:\n' + (base.stdout + base.stderr).split('\n').filter((l) => /FAIL|Error/.test(l)).slice(0, 5).join('\n')); process.exit(1); }
+    list.forEach((m) => {
+        const edits = [[m[1], m[2], m[3]]].concat(m[4] || []), was = edits.map((e) => fs.readFileSync(path.join(tmp, e[0]), 'utf8'));
+        const there = edits.every((e, i) => was[i].split(e[1]).length === 2);
+        if (!there) { bad++; console.log('FAIL ' + m[0] + ': its text is not in ' + m[1] + ' once (bring --mutants in step)'); return; }
+        edits.forEach((e, i) => fs.writeFileSync(path.join(tmp, e[0]), was[i].split(e[1]).join(e[2])));
+        const r = run(), hit = r.stdout.split('\n').filter((l) => /^FAIL/.test(l) && !/^FAIL 10 stockmap\.json/.test(l));
+        edits.forEach((e, i) => fs.writeFileSync(path.join(tmp, e[0]), was[i]));
+        if (hit.length) console.log('ok   caught: ' + m[0] + ' (' + hit.length + ': ' + hit[0].slice(5, 105) + ')'); else { bad++; console.log('FAIL not caught: ' + m[0]); }
+    });
+    const rm = (p) => { if (fs.lstatSync(p).isDirectory()) { fs.readdirSync(p).forEach((f) => rm(path.join(p, f))); fs.rmdirSync(p); } else fs.unlinkSync(p); };
+    rm(tmp);
+    console.log((list.length - bad) + ' of ' + list.length + ' caught');
+    process.exit(bad ? 1 : 0);
+}

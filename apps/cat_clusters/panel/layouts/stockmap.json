@@ -1,0 +1,246 @@
+{
+  "schemaVersion": 2,
+  "name": "BMW + карта",
+  "theme": "stockmap",
+  "mapLive": true,
+  "mapStrict": true,
+  "packWaste": 6,
+  "_about": "BMW's own dials with the phone's map between them. Made by design/make_stockmap.py: edit the script, not this file.",
+  "widgets": [
+    {
+      "id": "under",
+      "type": "contour",
+      "z": 1,
+      "x": 150,
+      "y": 144,
+      "w": 1620,
+      "h": 498,
+      "hole": [
+        150,
+        144,
+        1620,
+        498
+      ],
+      "holeWhen": "mapUp",
+      "holeInset": 0,
+      "holePart": [
+        4,
+        96,
+        1080,
+        332
+      ],
+      "outline": [
+        [
+          664,
+          162
+        ],
+        [
+          404,
+          192
+        ],
+        [
+          290,
+          272
+        ],
+        [
+          182,
+          370
+        ],
+        [
+          240,
+          474
+        ],
+        [
+          312,
+          532
+        ],
+        [
+          494,
+          574
+        ],
+        [
+          760,
+          628
+        ],
+        [
+          1160,
+          628
+        ],
+        [
+          1426,
+          574
+        ],
+        [
+          1608,
+          532
+        ],
+        [
+          1680,
+          474
+        ],
+        [
+          1738,
+          370
+        ],
+        [
+          1630,
+          272
+        ],
+        [
+          1516,
+          192
+        ],
+        [
+          1256,
+          162
+        ]
+      ],
+      "round": 96,
+      "feather": 96,
+      "plate": [
+        690,
+        572,
+        540,
+        140
+      ],
+      "holeFeather": 36,
+      "rule": [
+        340,
+        640,
+        433,
+        3
+      ]
+    },
+    {
+      "id": "speed",
+      "type": "text",
+      "z": 5,
+      "x": 314,
+      "y": 341,
+      "w": 184,
+      "h": 98,
+      "text": "{{speed}}",
+      "font": "k_speed",
+      "color": "fg",
+      "align": "right",
+      "shadow": {
+        "r": 7,
+        "a": 0.66
+      }
+    },
+    {
+      "id": "speed_unit",
+      "type": "text",
+      "z": 5,
+      "x": 484,
+      "y": 378,
+      "w": 102,
+      "h": 64,
+      "text": "{{u:speedLc}}",
+      "font": "k_label",
+      "color": "fg",
+      "align": "left",
+      "shadow": {
+        "r": 7,
+        "a": 0.66
+      }
+    },
+    {
+      "id": "cam_limit",
+      "type": "limit",
+      "z": 5,
+      "x": 346,
+      "y": 454,
+      "w": 58,
+      "h": 58
+    },
+    {
+      "id": "cam_dist",
+      "type": "text",
+      "z": 5,
+      "x": 404,
+      "y": 451,
+      "w": 138,
+      "h": 64,
+      "text": "{{camDist}}",
+      "font": "k_label",
+      "color": "fg",
+      "align": "left",
+      "shadow": {
+        "r": 7,
+        "a": 0.66
+      },
+      "showWhen": "camSign"
+    },
+    {
+      "id": "song",
+      "type": "text",
+      "z": 5,
+      "x": 1286,
+      "y": 400,
+      "w": 368,
+      "h": 66,
+      "text": "{{mediaTitle}}",
+      "font": "ru_title@30",
+      "color": "fg",
+      "align": "center",
+      "shadow": {
+        "r": 7,
+        "a": 0.66
+      },
+      "ellipsis": true,
+      "showWhen": "media",
+      "toggle": "stockMusic"
+    },
+    {
+      "id": "artist",
+      "type": "text",
+      "z": 5,
+      "x": 1286,
+      "y": 444,
+      "w": 368,
+      "h": 60,
+      "text": "{{mediaArtist}}",
+      "font": "ru_artist@24",
+      "color": "dim",
+      "align": "center",
+      "shadow": {
+        "r": 7,
+        "a": 0.66
+      },
+      "ellipsis": true,
+      "showWhen": "media",
+      "toggle": "stockMusic"
+    },
+    {
+      "id": "nav",
+      "type": "nav",
+      "z": 6,
+      "x": 338,
+      "y": 258,
+      "w": 200,
+      "h": 76,
+      "showWhen": "mapUp",
+      "align": "left",
+      "brief": true,
+      "unitPx": 26,
+      "shadow": {
+        "r": 7,
+        "a": 0.66
+      }
+    },
+    {
+      "id": "demo_tag",
+      "type": "badge",
+      "tone": "demo",
+      "z": 5,
+      "x": 904,
+      "y": 214,
+      "w": 112,
+      "h": 36,
+      "text": "DEMO",
+      "font": "head",
+      "spacing": 2
+    }
+  ]
+}

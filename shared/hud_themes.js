@@ -175,6 +175,18 @@ const THEMES = {
         ink: [12, 12, 14, 255], accent: [255, 116, 30, 255], well: [0, 0, 0, 255], faint: [112, 122, 138, 255],
         warm: [255, 194, 26, 255], nightDim: 0.86,
     },
+    // BMW + map (layout stockmap.json, 0.41.0): a few words on the phone's map between BMW's own dials, in the white of
+    // BMW's digits; no ground, no accent of ours. See shared/stock_map.js.
+    stockmap: {
+        name: 'BMW + map',
+        fg: [246, 248, 252, 255], dim: [224, 228, 236, 255], track: [255, 255, 255, 30], arc: [246, 248, 252, 255],
+        glow: 0, stripe: false,
+        bar: { low: [246, 248, 252], mid: [255, 176, 64], high: [255, 42, 42], midAt: 'shift' },
+        rev: { from: [246, 248, 252], to: [246, 248, 252] },
+        bg: [0, 0, 0, 0], panel: [0, 0, 0, 0], line: [232, 236, 244, 255], head: [226, 228, 232, 255],
+        ink: [12, 12, 14, 255], accent: [246, 248, 252, 255], well: [0, 0, 0, 0], faint: [150, 158, 172, 255],
+        warm: [255, 194, 26, 255], nightDim: 0.86,
+    },
     // Ribbon (layout ribbon.json, Nov 13 2026): calm and premium. One ribbon of light under the hood line fills with the
     // revs (cool white, warming to amber, red at the top), a huge thin speed, thin side columns. Extra roles: gear (the
     // gear number), ribbon (the line's gradient), greeting (the {{holiday}} text). holidays: true = the holiday
