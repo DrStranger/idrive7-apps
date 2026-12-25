@@ -792,7 +792,7 @@ function checkCar() {
     // whose words
     const p = (k, v, word, m) => F.answer({ L: J1([[t, Object.assign({ 41: 'ok' }, all), { [k]: 9 }]], F.cleanLedger(null, T0)), n: null, word: () => word || null, priv: new Map([[k, v]]), status: null, now: T0 }).items[0][m || 'title'];
     const X = '42:ABC001', long = 'Выдуманный длинный текст '.repeat(10).trim(), got = (k, v, word) => ['title', 'text', 'care', 'sure', 'by', 'wait'].map((m) => p(k, v, word, m)), cl = F.cleanWord(word());
-    is(got(X, { ru: 'Выдуманный датчик', sure: 'known' }, cl), ['Выдуманный датчик', null, null, 'known', 'bmw', false], '7 BMW\'s own words go before Claude\'s; no care of their own');
+    is(got(X, { ru: 'Выдуманный датчик', sure: 'known' }, cl), ['Выдуманный датчик', null, null, 'likely', 'bmw', false], '7 BMW\'s own words go before Claude\'s; no care of their own');
     is(got('41:ABC001', { ru: 'Выдуманный датчик', sure: 'known' })[2], 'show', '7 ... of the brakes: for a mechanic all the same');
     is(p(B, { ru: 'Выдуманный датчик', sure: 'known' }), T.CODES[B].ru, '7 ... and never over our own table');
     a = got(X, { ru: 'Выдуманный датчик', sure: 'likely' });
@@ -1045,7 +1045,7 @@ async function checkPost() {
     r = await post(body(NOW + 2, all, { [X1]: 9, [X4]: 8, [C]: 9 }));
     is([r.json.texts[X1], r.json.texts[X4].sure, r.json.texts[C].by], [{ ru: RUS[EN.t1], sure: 'known', care: 'show', by: 'bmw' }, 'likely', 'claude'], '9 with the owner\'s files: BMW\'s words for this very type');
     f = await app('faults');
-    is(f.items.map((i) => [i.id, i.by]).sort(), [[X1, 'bmw'], [X4, 'bmw'], [C, 'claude']].sort(), '9 ... in the app');
+    is(f.items.map((i) => [i.id, i.by, i.sure, i.exact]).sort(), [[X1, 'bmw', 'likely', true], [X4, 'bmw', 'likely', false], [C, 'claude', 'likely', undefined]].sort(), '9 ... in the app, never as «known»: an older app would call that nothing to do');
     ok((await old()).indexOf('по описанию BMW ') > 0 || (await old()).indexOf('по описанию BMW<') > 0 || (await old()).indexOf('по описанию BMW ·') > 0, '9 ... and on the page');
     await hook.sweep();
     is(readJ(at('tg/in/faults.json')).ask, [C], '9 ... what they explain is not asked, of the other car neither');

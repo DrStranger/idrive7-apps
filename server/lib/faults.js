@@ -250,10 +250,13 @@ function item(k, e, word, now, done, priv) {
         wait: e.gone === null && !t && !(p && p.ru) && (!word || word.part === true), now: e.now, from: e.from, seen_car: e.seen_car
     });
 }
-/** BMW's own words as a meaning: a long one is cut for the title and stands whole below it. What to do is not theirs to say. */
+/**
+ * BMW's own words as a meaning: a long one is cut for the title and stands whole below it. What to do is not theirs to say. exact: they are of this very unit. `sure` is not
+ * 'known' even then: the phone apps before 0.46.0 take that together with no care for «Делать ничего не нужно», and nobody has said so.
+ */
 function privOf(unit, p) {
     const title = Paper.line(p.ru, 160), text = [p.sure === 'known' ? null : PRIV_OTHER_RU, title === p.ru ? null : p.ru].filter(Boolean).join(' ');
-    return { title, text: text ? Paper.line(text, 300) : null, care: GRAVE.indexOf(unit) >= 0 ? 'show' : null, sure: p.sure, by: 'bmw', src: [] };
+    return { title, text: text ? Paper.line(text, 300) : null, care: GRAVE.indexOf(unit) >= 0 ? 'show' : null, sure: 'likely', exact: p.sure === 'known', by: 'bmw', src: [] };
 }
 
 function why(st, now) {
@@ -351,7 +354,7 @@ function make(o) {
         keys.forEach((k) => {
             const x = item(k, { gone: null }, known(k) ? null : word(k), 0, null, priv.get(k)), p = priv.get(k);
             // (BMW's own words whole: the car has room for them)
-            if (x.title !== null) out.set(k, { ru: x.by === 'bmw' ? p.ru : x.title, sure: x.sure, care: x.care, by: x.by });
+            if (x.title !== null) out.set(k, { ru: x.by === 'bmw' ? p.ru : x.title, sure: x.exact ? 'known' : x.sure, care: x.care, by: x.by });
         });
         return out;
     }

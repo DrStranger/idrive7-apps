@@ -392,7 +392,7 @@ export type BmwCar = {
 /**
  * An entry of the car's fault memory. unit: the control unit's address. title: what it means, or null; then text may say what kind of
  * entry it is. sure: how far the title can be trusted; by: whose it is, our table's, BMW's own words (the owner's files) or Claude's; last: only of
- * one that is gone. back: when it came back after it was gone (backs: how often), first stays. wait: nobody has looked for its meaning yet.
+ * one that is gone. exact: only of BMW's words, whether they are of this very unit. back: when it came back after it was gone (backs: how often), first stays. wait: nobody has looked for its meaning yet.
  * now: whether it is there now, by the car's own reading (receiver 0.46.0); null: only BMW has it. seen_car: when the car saw it last.
  */
 export type Fault = {
@@ -405,6 +405,7 @@ export type Fault = {
   text: string | null;
   care: 'show' | 'soon' | null;
   sure: 'known' | 'likely' | null;
+  exact?: boolean;
   by: 'table' | 'bmw' | 'claude' | null;
   src: string[];
   first: number;
