@@ -11,9 +11,15 @@
  * cookies without Secure, cc_sid / cc_pre, since this is plain http) and a pairing request waiting on /cars, the page
  * from server/web/dist (npm run build; RECV_WEB_DIR elsewhere). --fresh empties DIR first.
  *
- * --reader plays the Telegram bridge's status (DIR/tg/out/status.json, now and every 5 minutes): the receiver then takes papers from
- * the phone app (server/APP.md «Sending a paper»). Nothing reads them here, they stay «waiting». Without it they are refused
- * (reading_off), once a status left by an earlier run with --reader is 15 minutes old or DIR was emptied by --fresh.
+ * «Документы» has six made-up papers (DIR/tg/out/papers.json, written once; a DIR from before 0.42.0: --fresh): a refuel with questions, one
+ * whose numbers do not agree, a work order of 14 lines, one with something not read, a policy and a parking slip without anything to ask. The
+ * phone app corrects and confirms them (server/APP.md «Looking a paper over»).
+ *
+ * --reader plays the Telegram bridge's status (DIR/tg/out/status.json, now and every 5 minutes) and its reading: the receiver then takes papers
+ * from the phone app (server/APP.md «Sending a paper»), and 6 s later each is «read»: a made-up parking slip with a question. His words about
+ * a paper: a number in them becomes its total («итог 4300»), with «не» in them they fail, else the paper comes back as it stands; so it does
+ * with a page more. Nothing is asked of Claude. Without --reader all that is refused (reading_off), once a status left by an earlier run with
+ * it is 15 minutes old or DIR was emptied by --fresh.
  *
  * --bmw plays the BMW container (server/cardata) by its two files, DIR/cardata/out/status.json and state.json, with made-up values, now,
  * at every change and every 5 minutes: «Состояние» then shows «По данным BMW». The page's buttons work against it: «Подключить BMW»
@@ -35,6 +41,7 @@ const zlib = require('zlib');
 const crypto = require('crypto');
 const F = require('../../../shared/rec_format');
 const R = require('../../receiver');
+const Paper = require('../../lib/paper');
 
 const args = process.argv.slice(2);
 const arg = (name, def) => { const i = args.indexOf(name); return i >= 0 && args[i + 1] ? args[i + 1] : def; };
@@ -386,6 +393,108 @@ function seedHealth() {
     }));
 }
 
+/* ---------------- papers: the bridge, played ---------------- */
+
+/** A picture of a receipt that is none: a white sheet with grey bars, different for each seed. */
+function sheet(seed) {
+    const w = 360, h = 520, rnd = (i) => crypto.createHash('sha256').update(seed + ':' + i).digest()[0] / 255, raw = Buffer.alloc((w + 1) * h, 250);
+    for (let y = 0; y < h; y++) raw[y * (w + 1)] = 0;
+    for (let i = 0; i < 17; i++) {
+        const y0 = 30 + i * 28, x1 = 40 + Math.round(90 + rnd(i) * 120);
+        for (let y = y0; y < y0 + (i ? 9 : 16); y++) { raw.fill(i ? 150 : 90, y * (w + 1) + 41, y * (w + 1) + 1 + x1); if (i) raw.fill(120, y * (w + 1) + 270, y * (w + 1) + 321); }
+    }
+    const part = (type, data) => {
+        const b = Buffer.concat([Buffer.from(type, 'latin1'), data]), o = Buffer.alloc(b.length + 8);
+        o.writeUInt32BE(data.length, 0); b.copy(o, 4); o.writeUInt32BE(zlib.crc32 ? zlib.crc32(b) : crc(b), b.length + 4);
+        return o;
+    };
+    const head = Buffer.alloc(13);
+    head.writeUInt32BE(w, 0); head.writeUInt32BE(h, 4); head[8] = 8;
+    return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), part('IHDR', head), part('IDAT', zlib.deflateSync(raw)), part('IEND', Buffer.alloc(0))]);
+}
+/** The PNG's checksum (zlib has one from Node 22 on). */
+function crc(b) {
+    let c = 0xffffffff;
+    for (const x of b) { c ^= x; for (let k = 0; k < 8; k++) c = c & 1 ? (c >>> 1) ^ 0xedb88320 : c >>> 1; }
+    return (c ^ 0xffffffff) >>> 0;
+}
+
+const TG_OUT = path.join(DATA, 'tg', 'out'), TG_IN = path.join(DATA, 'tg', 'in'), readOr = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { return d; } };
+/** As the bridge writes: a new file renamed into place. */
+function tgOut(name, o) {
+    fs.mkdirSync(path.join(TG_OUT, 'papers'), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(path.join(TG_OUT, name + '.new'), JSON.stringify(o));
+    fs.renameSync(path.join(TG_OUT, name + '.new'), path.join(TG_OUT, name));
+}
+const paperJob = (n, o) => Object.assign({
+    n, u: [], mg: null, at: n, note: null, re: null, of: null, pages: [], state: 'read', tries: 1, bills: 1, next: 0, why: null, told: null, result: null, model: 'claude-opus-5-6', usd: 0.03, done: n + 15000
+}, o);
+
+function seedPapers() {
+    if (fs.existsSync(path.join(TG_OUT, 'papers.json'))) return;
+    fs.mkdirSync(path.join(TG_OUT, 'papers'), { recursive: true, mode: 0o700 });
+    const iso = (ms) => { const d = new Date(ms), p = (v) => String(v).padStart(2, '0'); return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()); };
+    const L = (name, orig, type, qty, sum) => ({ name, orig, type, qty, sum }), fuelOf = (litres, per, sum) => ({ litres, per_litre: per, sum, type: 'BMB 98' });
+    const list = [
+        // the refuel before the motorway: what Claude was not sure of, and a mileage that is not the car's
+        [at(1, 17, 20), 1, { kind: 'fuel', title: 'Чек с заправки', date: iso(at(1, 0, 0)), time: '16:50', seller: 'Primer Petrol', total: 7295, odometer_km: 14790, fuel: fuelOf(36.75, 198.5, 7295),
+            doubts: [{ field: 'total', values: ['7295', '7795'] }], unclear: 'название топлива размыто' }],
+        [at(4, 18, 0), 1, { kind: 'fuel', title: 'Чек с заправки', date: iso(at(4, 0, 0)), time: '17:40', seller: 'Primer Petrol', total: 4300, fuel: fuelOf(18.3, 198.5, 4300) }],
+        [at(6, 15, 0), 2, { kind: 'service', title: 'Замена масла и тормозов', date: iso(at(6, 0, 0)), seller: 'Primer Servis', total: 74900, odometer_km: 24610, pages: [1, 2],
+            services: ['oil', 'oil_filter', 'cabin_filter', 'brake_pads', 'brake_discs', 'brake_fluid', 'wipers'], next_service: { km: 39600, date: iso(now + 359 * DAY) }, items: [
+                L('Замена масла и фильтра', 'Zamena ulja i filtera', 'work', 1, 3500), L('Масло 5W-30', 'Motorno ulje 5W-30', 'fluid', 5.5, 13200), L('Фильтр масляный', 'Filter ulja', 'part', 1, 2400), L('Фильтр салона', 'Filter kabine', 'part', 1, 3900),
+                L('Замена фильтра салона', 'Zamena filtera kabine', 'work', 1, 1200), L('Колодки тормозные передние', 'Disk pločice prednje', 'part', 1, 9800), L('Диски тормозные передние', 'Diskovi prednji', 'part', 2, 24600), L('Замена дисков и колодок', 'Zamena diskova i pločica', 'work', 1, 6500),
+                L('Жидкость тормозная DOT 4', 'Kočiona tečnost DOT 4', 'fluid', 1, 1700), L('Замена тормозной жидкости', 'Zamena kočione tečnosti', 'work', 1, 2100), L('Щётки стеклоочистителя', 'Metlice brisača', 'part', 1, 3600), L('Омыватель', 'Tečnost za vetrobran', 'fluid', 2, 600),
+                L('Диагностика', 'Dijagnostika', 'work', 1, 1500), L('Утилизация', 'Odlaganje otpada', 'other', 1, 300)] }],
+        [at(9, 12, 0), 1, { kind: 'other', title: 'Коврики', date: iso(at(9, 0, 0)), seller: 'Primer Delovi', total: 5400, items: [L('Коврики в салон', 'Patosnice', 'part', 1, 5400)], unclear: 'срок гарантии не попал на фото' }],
+        [at(20, 10, 0), 1, { kind: 'insurance', title: 'Полис', date: iso(at(20, 0, 0)), seller: 'Primer Osiguranje', total: 31500 }],
+        [at(24, 19, 0), 1, { kind: 'road', title: 'Парковка', date: iso(at(24, 0, 0)), time: '18:20', seller: 'Primer Parking', currency: 'EUR', total: 3.5 }]
+    ].sort((a, b) => a[0] - b[0]);
+    tgOut('papers.json', { v: 1, spent: {}, papers: list.map(([n, k, p]) => paperJob(n, {
+        pages: Array.from({ length: k }, (v, i) => {
+            const name = n + '-' + (i + 1) + '.png', data = sheet(name);
+            fs.writeFileSync(path.join(TG_OUT, 'papers', name), data);
+            return { f: null, kind: 'photo', mid: null, name, size: data.length };
+        }),
+        result: Paper.clean({ papers: [Object.assign({ pages: [1], currency: 'RSD' }, p)] }, now).papers
+    })) });
+}
+
+/** The bridge's reading, played each second: what is handed over becomes a job at once and is «read» 6 s later. -> its timer */
+function playReader() {
+    const status = () => tgOut('status.json', { on: true, why: null, at: Date.now(), chat: false, papers: { on: true, why: null, month_usd: 0, limit_usd: 10, month_n: 0 } });
+    let told = 0;
+    const step = () => {
+        if (Date.now() - told >= 5 * 60000) { status(); told = Date.now(); }
+        const file = readOr(path.join(TG_OUT, 'papers.json'), { v: 1, spent: {}, papers: [] }), jobs = file.papers, up = path.join(TG_IN, 'up'), was = JSON.stringify(jobs), known = readOr(path.join(TG_IN, 'papers.json'), {});
+        const manifests = (() => { try { return fs.readdirSync(up).filter((f) => /^[0-9a-f]{32}\.json$/.test(f)); } catch (e) { return []; } })();
+        const pagesOf = (root) => jobs.filter((j) => j.n === root || j.of === root).reduce((a, j) => a + j.pages.length, 0);
+        for (const m of manifests.map((f) => readOr(path.join(up, f), null)).filter((x) => x && !jobs.some((j) => j.up === x.id)).sort((a, b) => a.at - b.at)) {
+            const n = Math.max(Date.now(), known.seen || 0, m.of || 0, ...jobs.map((j) => j.n)) + 1, root = m.of || n, had = pagesOf(root);
+            const pages = m.pages.map((p, i) => {
+                const name = root + '-' + (had + i + 1) + '.' + p.ext;
+                fs.copyFileSync(path.join(up, m.id + '-' + (i + 1) + '.' + p.ext), path.join(TG_OUT, 'papers', name));
+                return { f: null, kind: p.ext === 'pdf' ? 'doc' : 'photo', mid: null, name, size: p.size };
+            });
+            jobs.push(paperJob(n, Object.assign({ up: m.id, at: m.at, note: m.note, pages, state: 'new', tries: 0, bills: 0, usd: 0, done: null }, m.of ? { of: m.of, k: m.k } : {})));
+        }
+        for (const j of jobs.filter((x) => x.state === 'new' && Date.now() - x.n >= 6000)) {
+            if (j.of && (known.gone || []).indexOf(j.of) >= 0) { Object.assign(j, { state: 'failed', why: 'del', done: Date.now() }); continue; }
+            const now1 = readOr(path.join(TG_IN, 'now.json'), { papers: [] }).papers.find((x) => x.n === j.of), last = jobs.filter((x) => (x.n === j.of || x.of === j.of) && x.n < j.n && x.state === 'read').pop();
+            const former = j.of ? (now1 && (!last || now1.last >= last.n) ? now1.list.map((x) => x.paper) : last ? last.result : null) : null, sum = /\d+(?:[.,]\d+)?/.exec((j.of && j.note) || '');
+            if (j.of && (!former || /(^|\s)не(\s|$)/i.test(j.note || ''))) { Object.assign(j, { state: 'failed', why: 'answer', told: 'answer', bills: 1, done: Date.now() }); continue; }
+            const at0 = former && former[j.k - 1] ? j.k - 1 : 0, total = sum && Number(sum[0].replace(',', '.'));
+            const result = former ? former.map((p, i) => Object.assign({}, p, { said: total && i === at0 ? ['total'] : [] }, total && i === at0 ? { total } : {}, { pages: j.pages.length ? Array.from({ length: Math.min(10, pagesOf(j.of)) }, (v, x) => x + 1) : p.pages }))
+                : Paper.clean({ papers: [{ kind: 'road', title: 'Парковка', pages: j.pages.map((p, i) => i + 1), seller: 'Primer Parking', currency: 'RSD', total: 240, doubts: [{ field: 'total', values: ['240', '340'] }] }] }, Date.now()).papers;
+            Object.assign(j, { state: 'read', tries: 1, bills: 1, done: Date.now(), result });
+        }
+        if (JSON.stringify(jobs) !== was) tgOut('papers.json', file);
+    };
+    const run = () => { try { step(); } catch (e) { process.stderr.write('seed: --reader: ' + (e.code || e.message) + '\n'); } };
+    run();
+    return setInterval(run, 1000);
+}
+
 /* ---------------- BMW: the cardata container, played ---------------- */
 
 // a state of the container and the reasons it may give with it (its status.json; null: none)
@@ -504,6 +613,7 @@ async function main() {
     fs.mkdirSync(DATA, { recursive: true });
     seedCams();
     if (!seeded) seedHealth();
+    seedPapers();
     const env = {
         RECV_DATA: DATA, RECV_UI_USER: USER, RECV_UI_PASS: PASS, PORT: String(PORT), RECV_HOST: '127.0.0.1', RECV_DOMAIN: '127.0.0.1:' + PORT,
         RECV_TOKENS: CAR + ':' + TOKEN, RECV_TZ: process.env.RECV_TZ || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
@@ -514,20 +624,12 @@ async function main() {
     for (const k of ['RECV_TILES', 'RECV_TILES_URL', 'RECV_TILES_CONTACT', 'RECV_TILES_MAX_MB']) if (process.env[k]) env[k] = process.env[k];
     // cookies without Secure (cc_sid, cc_pre): a browser on plain http would drop __Host- ones (tests and this seed only)
     // the reports at once, not two minutes after the start
-    const srv = await R.start({ env, over: { cookieInsecure: true, reportFirstMs: 2000, reportSweepMs: 5000, reportBatch: 6 }, sink: (line) => { if (/"lvl":"(warn|error)"/.test(line)) process.stderr.write(line + '\n'); } });
+    const srv = await R.start({ env, over: { cookieInsecure: true, reportFirstMs: 2000, reportSweepMs: 5000, reportPriceMs: 1000, reportBatch: 6 }, sink: (line) => { if (/"lvl":"(warn|error)"/.test(line)) process.stderr.write(line + '\n'); } });
     let reader = null;
     if (args.includes('--reader')) {
-        // as the bridge writes it (tg/main.js): a new file renamed into place; no chat is bound, the month's limit untouched
-        const out = path.join(DATA, 'tg', 'out'), play = () => {
-            try {
-                fs.mkdirSync(out, { recursive: true, mode: 0o700 });
-                fs.writeFileSync(path.join(out, 'status.json.new'), JSON.stringify({ on: true, why: null, at: Date.now(), chat: false, papers: { on: true, why: null, month_usd: 0, limit_usd: 10, month_n: 0 } }));
-                fs.renameSync(path.join(out, 'status.json.new'), path.join(out, 'status.json'));
-            } catch (e) { process.stderr.write('seed: --reader: ' + (e.code || e.message) + '\n'); }
-        };
-        play();
-        reader = setInterval(play, 5 * 60000);
-        process.stdout.write('playing the bridge: papers from the phone app are taken (and stay waiting)\n');
+        // (no chat is bound, the month's limit is untouched)
+        reader = playReader();
+        process.stdout.write('playing the bridge: papers from the phone app and words about them are «read» 6 s later\n');
     }
     const bmw = bmwPlan ? playBmw(bmwPlan) : null;
     if (bmw) process.stdout.write('playing the BMW container (' + bmwPlan.scene + '): «По данным BMW» on /car, its buttons work\n');

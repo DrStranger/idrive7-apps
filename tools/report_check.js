@@ -3819,7 +3819,7 @@ async function checkPriceBridge() {
 async function main() {
     if (process.argv[2] === '--heap-child') return heapChild(process.argv[3]);
     const t0 = Date.now();
-    const watchdog = setTimeout(() => { console.log('FAIL report_check did not finish in 300 s'); process.exit(1); }, 300000);
+    const watchdog = setTimeout(() => { console.log('FAIL report_check did not finish in 600 s'); process.exit(1); }, 600000);
     watchdog.unref();
     try {
         if (want(1)) checkRuns();

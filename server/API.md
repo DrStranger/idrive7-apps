@@ -260,7 +260,7 @@ RECV_DATA/reports/<car>/                               the receiver's: a report 
 RECV_DATA/reports/tmp/                                 tmp of what the receiver writes in reports/ and tg/
 RECV_DATA/phones.json                                  the phones of the app: sha256 of each key, a name, times (0600; 0.39.0, server/APP.md)
 RECV_DATA/tg/in/, tg/queue/                            the receiver's: the binding code's hash, /status and /last texts, messages to send
-RECV_DATA/tg/in/up/                                    the receiver's: the papers sent from the phone app, until the bridge has its copies (0.40.0); the bridge only reads here
+RECV_DATA/tg/in/up/                                    the receiver's: the papers sent from the phone app, and what is said of them there (0.42.0), until the bridge has it (0.40.0); the bridge only reads here
 RECV_DATA/tg/out/                                      the Telegram bridge's (tg container): status, the bound chat, what was sent, what was read of the owner's papers
 RECV_DATA/papers/index.json, papers/files/             the owner's receipts and work orders: what was read, and the photos (0.38.0, server/PAPERS.md)
 RECV_DATA/reports/bmw_said.json                        the receiver's: what Telegram was told last of the car left open (0.41.0, server/CARDATA.md)

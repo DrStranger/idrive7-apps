@@ -29,6 +29,8 @@
  *  15. Papers from the phone app (tg/in/up, the receiver's half played by hand): one job a manifest, read with nothing of Telegram, in/ and
  *      in/up read-only; what a page or a manifest can be; crashes at each step; what is kept while a manifest stands; the bounds (no key, 200
  *      and 20 waiting, four fifths of the month); no chat, no token, a refused token; the id and the note in no log line.
+ *  16. A paper looked over in the app: his words and more pages for a paper that is there, how it stands by in/now.json, a paper or pages that are
+ *      forgotten or deleted here; what Telegram says of the app's papers and what not.
  * Node 20 or later (the server runs Node 24).
  */
 const fs = require('fs');
@@ -206,11 +208,11 @@ function fakeClaude() {
 
 const FUEL = {
     kind: 'fuel', title: 'Чек с заправки', pages: [1], date: '2026-12-20', time: '18:40', seller: 'SellerCanary Petrol', currency: 'RSD', total: 9195, odometer_km: null,
-    fuel: { litres: 46.32, per_litre: 198.5, sum: 9195, type: 'BMB 95' }, items: [], services: [], next_service: null, unclear: ''
+    fuel: { litres: 46.32, per_litre: 198.5, sum: 9195, type: 'BMB 95' }, items: [], services: [], next_service: null, unclear: '', doubts: [], said: []
 };
 const WORK = {
     kind: 'service', title: 'Замена масла', pages: [1], date: '2026-11-12', time: '', seller: 'Garage Example', currency: 'EUR', total: 120.5, odometer_km: 42310, fuel: null,
-    items: [{ name: 'Масло 5W-30', orig: 'Ulje 5W-30', type: 'fluid', qty: 5, sum: 60 }], services: ['oil', 'oil_filter'], next_service: { km: 57310, date: '' }, unclear: ''
+    items: [{ name: 'Масло 5W-30', orig: 'Ulje 5W-30', type: 'fluid', qty: 5, sum: 60 }], services: ['oil', 'oil_filter'], next_service: { km: 57310, date: '' }, unclear: '', doubts: [], said: []
 };
 
 /* ---------------- one bridge with its two servers ---------------- */
@@ -831,7 +833,7 @@ async function checkHttp() {
         s.cl.read.push(answer, answer);
         s.photo();
         s.photo();
-        await until(() => s.tg.said().length === 1);
+        await until(() => s.tg.said().length === 1 && (s.status() || {}).why === why);       // (status.json comes a moment after the word)
         await s.quiet();
         ok(s.cl.of('read').length === 1 && s.tg.said().join() === T[why] && s.jobs().every((j) => j.state === 'new' && !j.tries && !j.bills) && s.status().why === why && !s.cl.of('count').length, '8 ' + name + ': every job rests, no try is used, told once', { said: s.tg.said(), st: s.status() });
         s.photo();
@@ -1608,11 +1610,11 @@ async function localChecks() {
         ways.push((byUp(s, ide).next - NOW) / 1000);
         if (k < 3) NOW = byUp(s, ide).next;
     }
-    await until(() => s.tg.said().length > said);
+    await until(() => byUp(s, ide).told === 'disk');
     await s.quiet();
     j = byUp(s, ide);
-    ok(ways.join() === '10,30,120' && j.state === 'new' && j.why === 'disk' && !j.bills && j.pages[0].name === null && s.cl.reqs.length === reqs && s.tg.said().slice(said).join('|') === T.disk && /на сервере/.test(T.disk) && !/Telegram/.test(T.disk),
-        '15 a page that cannot be read now: again later, said once, and Telegram is not blamed', { ways, j, said: s.tg.said().slice(said) });
+    ok(ways.join() === '10,30,120' && j.state === 'new' && j.why === 'disk' && !j.bills && j.pages[0].name === null && s.cl.reqs.length === reqs && s.tg.said().length === said,
+        '15 a page that cannot be read now: again later; the app shows it, Telegram says nothing', { ways, j, said: s.tg.said().slice(said) });
     ok(appLines(w0).length === 3 && appLines(w0).every((x) => x.result === 'again' && x.why === 'disk') && await clean(s), '15 ... the log says «again», «disk»', appLines(w0));
     fs.chmodSync(path.join(upOf(s), ide + '-1.jpg'), 0o600);
     NOW = j.next;
@@ -1747,9 +1749,9 @@ async function localChecks() {
     ok(!s.jobs().length && !s.tg.said().length && !s.cl.reqs.length && fs.existsSync(path.join(upOf(s), idk + '.json')), '15 no key: the manifest is left where it is, nothing is said, not one request', s.jobs());
     await s.b.close();
     await s.start({ RECV_CLAUDE_KEY: 'not a key\r\nx: y' });
-    await until(() => s.tg.said().indexOf(T.key) >= 0);
+    await until(() => byUp(s, idk).told === 'key');
     await s.quiet();
-    ok(count(s.tg.said(), T.key) === 1 && s.tg.said().length === 1 && byUp(s, idk).state === 'new' && !byUp(s, idk).tries && !s.cl.reqs.length, '15 a malformed key: taken and kept, said once, not one request', s.tg.said());
+    ok(!s.tg.said().length && byUp(s, idk).state === 'new' && !byUp(s, idk).tries && !s.cl.reqs.length, '15 a malformed key: taken and kept, not one request, the app shows it', s.tg.said());
     await s.b.close();
     const rests = (k) => Array.from({ length: k }, (x, i) => jobOf(NOW - 1000 + i, { state: 'new', tries: 0, bills: 0, next: NOW + 30 * DAY, result: null, done: null, pages: [{ f: 'f', kind: 'photo', mid: 7000 + i, name: null, size: null }] }));
     fs.writeFileSync(path.join(s.out, 'papers.json'), JSON.stringify({ v: 1, spent: {}, papers: rests(200) }));
@@ -1762,25 +1764,32 @@ async function localChecks() {
     ok(await until(() => byUp(s, idk).state === 'read') && s.jobs().length === 200 && s.cl.of('read').length === 1, '15 ... one less: taken and read');
     await endLocal(s);
 
-    /* --- the month's share and the twenty --- */
+    /* --- the month's limit and the twenty --- */
     s = await scene();
     fs.writeFileSync(path.join(s.out, 'papers.json'), JSON.stringify({ v: 1, spent: { 202612: 0.39 }, papers: [] }));
     await s.start({ RECV_CLAUDE_USD: '0.5' });
     const a1 = hand(s, [jpg(640, 480)]);
-    ok(await until(() => byUp(s, a1).state === 'read'), '15 the month just under four fifths of its limit: an app paper is read', s.disk().spent);
+    ok(await until(() => byUp(s, a1).state === 'read'), '15 four fifths of the month\'s limit used up: an app paper is read', s.disk().spent);
+    const a2 = hand(s, [jpg(640, 480)]);
+    ok(await until(() => byUp(s, a2).state === 'read') && s.disk().spent['202612'] > 0.4, '15 ... past them too: the limit is one for the app and the chat', s.disk().spent);
+    s.cl.read.push(msg([FUEL], { usage: { input_tokens: 40000, output_tokens: 4000 } }));
+    const a3 = hand(s, [jpg(640, 480)]);
+    ok(await until(() => byUp(s, a3).state === 'read' && s.status().why === 'limit'), '15 ... to its end', s.status());
     const more = Array.from({ length: 21 }, () => hand(s, [jpg(640, 480)]));
     await until(() => s.jobs().length === 21);
-    s.photo();
-    await until(() => s.jobs().length === 22 && s.last().state === 'read');
+    await until(() => s.jobs().length === 23);
     await s.quiet();
-    await until(() => s.status().month_n === 2);
+    ok(!s.tg.said().length, '15 the month\'s limit used up, only papers from the app wait: the app says it, the chat hears nothing', s.tg.said());
+    s.photo();
+    await until(() => s.jobs().length === 24 && s.tg.said().length > 0);
+    await s.quiet();
     const held = s.jobs().filter((x) => x.up && x.state === 'new');
-    ok(held.length === 20 && held.every((x) => !x.tries && !x.bills && x.why === null && x.told === null) && s.cl.of('read').length === 2 && !s.tg.said().length && s.status().why === null && s.status().month_usd === 0.434,
-        '15 at four fifths: the app\'s papers wait and nothing is said; a photo from Telegram is read', { n: held.length, st: s.status(), said: s.tg.said() });
+    ok(held.length === 20 && held.every((x) => !x.tries && !x.bills) && s.cl.of('read').length === 3 && s.tg.said().join('|') === T.limit && s.status().why === 'limit',
+        '15 ... a photo from the chat waits as they do, and is told so once', { n: held.length, st: s.status(), said: s.tg.said() });
     ok(!upsOf(s, more[20]) && (s.last().u || []).length === 1, '15 twenty app papers wait: the 21st is left where it is, a photo from Telegram is still taken');
-    s.cl.read.push(...Array(21).fill(msg([FUEL], { usage: { input_tokens: 10, output_tokens: 10 } })));
+    s.cl.read.push(...Array(22).fill(msg([FUEL], { usage: { input_tokens: 10, output_tokens: 10 } })));
     NOW += 10 * DAY;
-    ok(await until(() => s.jobs().length === 23 && s.jobs().every((x) => x.state === 'read'), 15000) && s.cl.of('read').length === 23 && more.every((x) => upsOf(s, x) === 1), '15 the next month: all of them are read, the 21st too', s.jobs().filter((x) => x.state !== 'read').length);
+    ok(await until(() => s.jobs().length === 25 && s.jobs().every((x) => x.state === 'read'), 15000) && s.cl.of('read').length === 25 && more.every((x) => upsOf(s, x) === 1), '15 the next month: all of them are read, the 21st too', s.jobs().filter((x) => x.state !== 'read').length);
     await endLocal(s);
 
     /* --- no chat bound --- */
@@ -1887,11 +1896,113 @@ async function localChecks() {
     ok(files.length > 100 && [KEY, TOKEN, 'keyCanary', 'tokenCanary'].every((x) => !inAny(files, x) && !inAny(lines, x) && !inAny(told, x)) && !TG.REFUSED.length, '15 the key and the token: in no log line, file or message; no log field refused (' + files.length + ' files)');
 }
 
+/* ---------------- 16. a paper looked over in the app: his words, more pages (0.42.0) ---------------- */
+
+async function checkLooked() {
+    const d0 = DIRS.length;
+    try { await lookedChecks(); } finally { DIRS.slice(d0).forEach(unlock); }
+}
+
+async function lookedChecks() {
+    const byUp = (s, id) => s.jobs().find((j) => j.up === id) || {}, done = (s, id) => until(() => ['read', 'failed'].indexOf(byUp(s, id).state) >= 0);
+    const words = (s, n, k, note, more) => hand(s, [], { manifest: Object.assign({ of: n, k, note }, more) });
+    const parts = (q) => { const c = q.body.messages[0].content; return { labels: c.slice(0, -1).filter((x) => x.type === 'text').map((x) => x.text), text: c[c.length - 1].text, n: c.filter((x) => x.source).length }; };
+    const former = (t) => JSON.parse(/<former_result>\n(.*)\n<\/former_result>/.exec(t)[1]).papers, last = (s) => parts(s.cl.of('read').pop());
+    const clean1 = (o) => Paper.clean({ papers: [Object.assign({}, FUEL, o)] }, NOW).papers[0], tell = (s, name, o) => recv(inOf(s), () => { fs.writeFileSync(path.join(inOf(s), name + '.n'), JSON.stringify(o)); fs.renameSync(path.join(inOf(s), name + '.n'), path.join(inOf(s), name)); });
+
+    let s = await scene();
+    const id1 = hand(s, [jpg(700, 500, 4000), jpg(700, 500, 4100)], { manifest: { note: 'подпись' } });
+    await s.start();
+    await done(s, id1);
+    const n = byUp(s, id1).n;
+    // his words in the app
+    s.cl.read.push(msg([Object.assign({}, FUEL, { total: 9000, said: ['total'] })]));
+    const w1 = words(s, n, 1, 'итог 9000');
+    ok(await done(s, w1), '16 his words from the app are read');
+    let j = byUp(s, w1), p = last(s);
+    ok(j.of === n && j.k === 1 && j.n > n && !j.pages.length && j.state === 'read' && j.result[0].total === 9000 && j.result[0].said.join() === 'total' && j.bills === 1, '16 ... a job of that paper, which keeps which fields he spoke of', j);
+    ok(p.n === 2 && p.labels.join() === 'Image 1:,Image 2:' && former(p.text)[0].total === 9195 && /<owner_correction>\nитог 9000\n<\/owner_correction>/.test(p.text) && /<owner_note>\nподпись\n/.test(p.text) && !/typed some fields/.test(p.text), '16 ... with the pages of the paper, what was read before and his words', p);
+    // the receiver has it as he typed it over since
+    tell(s, 'now.json', { v: 1, papers: [{ n, last: j.n, pages: 2, note: 'подпись', list: [{ k: 1, paper: clean1({ total: 8800 }), typed: ['total', 'odo', '<b>', 7] }, { k: 2, paper: clean1({ title: 'Второй' }), typed: [] }, { k: 3, paper: { kind: 'x' }, typed: [] }] }] });
+    const w2 = words(s, n, 2, 'масло было в муфте');
+    await done(s, w2);
+    p = last(s);
+    ok(former(p.text).map((x) => x.total).join() === '8800,9195' && /entry 1: total, odometer_km\)/.test(p.text) && !/<b>/.test(p.text) && /about entry 2 of that result/.test(p.text), '16 what he typed is the former result, named as his; the entry he looked at', p.text);
+    // read here since: newer than what the receiver told
+    s.cl.read.push(msg([Object.assign({}, FUEL, { total: 7000 })]));
+    await done(s, words(s, n, 1, 'раз'));
+    await done(s, words(s, n, 1, 'два'));
+    p = last(s);
+    ok(former(p.text)[0].total === 7000 && former(p.text).length === 1 && !/typed some fields/.test(p.text), '16 ... a later reading that the receiver has not taken over yet counts more', p.text);
+
+    // a page more
+    const add = hand(s, [jpg(640, 480, 3300)], { manifest: { of: n, k: 1 } });
+    await done(s, add);
+    j = byUp(s, add); p = last(s);
+    ok(j.of === n && j.pages[0].name === n + '-3.jpg' && p.labels.join() === 'Image 1:,Image 2:,Image 3:' && /Image 3 came later/.test(p.text) && !/owner_correction/.test(p.text), '16 a page added in the app: the third of its paper, as a file sent as a reply', [j, p.text]);
+    await s.quiet();
+    ok(!s.tg.said().length && !s.tg.of('sendChatAction').length, '16 nothing is said in Telegram of any of it, nor «печатает»', s.tg.said());
+
+    // corrections that fail are not said either; a new paper that cannot be read is
+    s.cl.read.push(msg([]));
+    const bad = words(s, n, 1, 'ничего');
+    await done(s, bad);
+    s.cl.read.push(msg([]));
+    const idb = hand(s, [jpg(640, 480, 3400)]);
+    await until(() => s.tg.said().length > 0);
+    await s.quiet();
+    ok(byUp(s, bad).why === 'nothing' && byUp(s, bad).told === 'nothing' && byUp(s, idb).why === 'nothing' && s.tg.said().join('|') === 'Документ из приложения не прочитан: ' + Paper.WHY_RU.nothing, '16 a correction that failed: the app says it; a new paper that could not be read: Telegram too', s.tg.said());
+
+    // he deleted that one paper, others of the photo are left: his words and pages are about none of those
+    tell(s, 'now.json', { v: 1, papers: [{ n, last: s.last().n, pages: 3, note: 'подпись', list: [{ k: 1, paper: clean1({ total: 8800 }), typed: ['total'] }] }] });
+    const reads0 = s.cl.of('read').length, counts0 = s.cl.of('count').length, lone = [words(s, n, 2, 'итог 1'), hand(s, [jpg(640, 480, 3450)], { manifest: { of: n, k: 2 } })];
+    for (const x of lone) await done(s, x);
+    ok(lone.every((x) => byUp(s, x).state === 'failed' && byUp(s, x).why === 'del' && !byUp(s, x).bills && !byUp(s, x).tries) && s.cl.of('read').length === reads0 && s.cl.of('count').length === counts0, '16 words and a page for a paper that he deleted: over, not one request, whatever is left of its photo', lone.map((x) => byUp(s, x)));
+
+    // manifests that are no such thing
+    const why = [], reads = s.cl.of('read').length;
+    for (const m of [{ of: 'x', k: 1, note: 'a' }, { of: n, k: 0, note: 'a' }, { of: n, note: 'a' }, { of: n, k: 1, note: null }, { of: n, k: 1, note: ' \n' }, { note: 'a' }, { of: -5, k: 1, note: 'a' }, { of: 1e17, k: 1, note: 'a' }]) { const x = hand(s, [], { manifest: m }); await done(s, x); why.push(byUp(s, x).why); }
+    ok(why.length === 8 && why.every((x) => x === 'file') && s.cl.of('read').length === reads, '16 words of no paper, no words, no entry: refused, not one request', why);
+
+    // the paper is deleted: nothing is paid for it
+    tell(s, 'papers.json', { v: 1, seen: s.last().n, gone: [n] });
+    const w3 = words(s, n, 1, 'поздно');
+    await done(s, w3);
+    ok(byUp(s, w3).state === 'failed' && byUp(s, w3).why === 'del' && s.cl.of('read').length === reads, '16 a deleted paper: not one request for it', byUp(s, w3));
+    await endLocal(s);
+
+    /* --- the bridge has forgotten the paper, or its pages --- */
+    s = await scene();
+    const old = NOW - 90 * DAY, stand = { v: 1, papers: [{ n: old, last: old, pages: 2, note: 'подпись', list: [{ k: 1, paper: clean1({ total: 8800 }), typed: ['total'] }] }] };
+    tell(s, 'now.json', stand);
+    const w4 = words(s, old, 1, 'пробег 42310'), a4 = hand(s, [jpg(640, 480, 3500)], { manifest: { of: old, k: 1 } }), w5 = words(s, old - 5, 1, 'нет такого');
+    await s.start();
+    for (const x of [w4, a4, w5]) await done(s, x);
+    const r = s.cl.of('read').map(parts);
+    ok(r.length === 2 && r[0].n === 0 && /There is no image here/.test(r[0].text) && former(r[0].text)[0].total === 8800 && /<owner_correction>\nпробег 42310/.test(r[0].text) && /<owner_note>\nподпись/.test(r[0].text) && byUp(s, w4).state === 'read', '16 a paper that the bridge has forgotten: his words and the result as the receiver told it, no image', r[0]);
+    ok(r[1].n === 1 && r[1].labels.join() === 'Image 3:' && /not here any more/.test(r[1].text) && byUp(s, a4).pages[0].name === old + '-3.jpg' && byUp(s, a4).state === 'read', '16 ... a page more: its number goes on after those that are gone', [r[1], byUp(s, a4)]);
+    ok(byUp(s, w5).why === 'gone' && s.cl.of('read').length === 2 && !s.tg.said().length, '16 ... one that nobody knows: failed, no request, nothing said', byUp(s, w5));
+    await endLocal(s);
+
+    /* --- a wait that stops them all is said for a photo from the chat, not for the app's --- */
+    s = await scene();
+    await s.start({ RECV_CLAUDE_KEY: 'not a key\r\nx: y' });
+    const id6 = hand(s, [jpg(640, 480, 3600)]);
+    await until(() => byUp(s, id6).told === 'key');
+    await s.quiet();
+    const quiet = s.tg.said().length;
+    s.photo();
+    await until(() => s.tg.said().length > 0);
+    await s.quiet();
+    ok(!quiet && s.tg.said().join('|') === T.key, '16 the key does not fit: silent for the app\'s paper alone, said once a photo of the chat waits too', s.tg.said());
+    await endLocal(s);
+}
+
 async function main() {
     const t0 = Date.now();
     const watchdog = setTimeout(() => { console.log('FAIL papers_bridge_check did not finish in 170 s'); process.exit(1); }, 170000);
     watchdog.unref();
-    const all = [checkParts, checkOff, checkPhoto, checkAlbum, checkFiles, checkChat, checkCrash, checkHttp, checkAnswers, checkLimit, async () => { await checkFix(); await checkAdded(); }, checkKeep, checkSecrets, checkPlace, checkLocal];
+    const all = [checkParts, checkOff, checkPhoto, checkAlbum, checkFiles, checkChat, checkCrash, checkHttp, checkAnswers, checkLimit, async () => { await checkFix(); await checkAdded(); }, checkKeep, checkSecrets, checkPlace, checkLocal, checkLooked];
     try { for (let i = 0; i < all.length; i++) if (want(i + 1)) { NOW = T0; await all[i](); } } finally { rmAll(); }
     ok(!NET_BAD.length, 'the network fuse: nothing but 127.0.0.1', NET_BAD);
     console.log((failed ? 'FAIL' : 'ok') + ' papers_bridge_check: ' + passed + ' passed, ' + failed + ' failed (' + ((Date.now() - t0) / 1000).toFixed(1) + ' s)');

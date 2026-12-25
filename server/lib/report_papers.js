@@ -5,19 +5,25 @@
  * papers/files, a record per paper into papers/index.json, a fuel paper to its refuel and its price into
  * reports/<car>/prices.json, the answer paper-<n> into the queue. A paper's shape is paper.js's, the texts are report_text.js's.
  * A paper sent from the phone app (APP.md «Sending a paper», report_uploads.js) is a job like a photo's, with `up`: the id the phone gave
- * it; its answer begins «📱 Из приложения», so that a paper nobody sent in the chat is seen there.
+ * it; nothing is said of it in the chat: he looks it over, corrects and confirms it in the app (APP.md «Looking a paper over»).
  *
  *   const Papers = require('./report_papers');
  *   Papers.jobsOf(file, now)       the usable jobs of a tg/out/papers.json (another process wrote it), by n; of an app paper also up, why
  *                                  (the bridge's code of what it waits for or why it failed), named (every page has its name: the
- *                                  bridge has its own copies), count (its pages)
+ *                                  bridge has its own copies, or needs none), count (its pages), k (which of the photo's papers the words are about)
  *   Papers.odoAt(dots, t)          the odometer at a time, by the ends of the trips around it ([[ms, km]] by time), or null
- *   const papers = Papers.make({ cfg, log, rs, text, pay, multi, sent, newestCar, ready, unsettled, handed, old });
- *                                    unsettled: report_web.js's; handed(jobs), old(): report_uploads.js's, at every look and every sweep
+ *   const papers = Papers.make({ cfg, log, rs, text, pay, multi, sent, newestCar, ready, unsettled, handed, old, roots, forget });
+ *                                    unsettled: report_web.js's; handed(jobs), old(): report_uploads.js's, at every look and every sweep; so are
+ *                                    roots(), forget({ n, k }) (k: of the photo's papers that one alone)
  *   await papers.changed()         a cheap look (lstat): is there a papers.json that was not looked at yet
  *   await papers.step()            its new jobs, one by one. Never rejects. In the queue of report_web.js, as pay.step(); so are:
  *   await papers.sweep()             step(), then the fuel papers without a refuel once more. Never rejects
  *   await papers.remove(id)          the owner's «Удалить» -> 'deleted' | 'nopaper' | 'error'
+ *   await papers.edit(id, rev, set)  what he typed over a paper in the app (paper.js typed) -> 'saved' | 'changed' (another rev) | { bad: field } |
+ *                                    'nopaper'. The same set once more is 'saved', whatever the rev. Rejects when it could not be written
+ *   await papers.confirm(ids, revs)  «Всё верно»: what is asked and warned of these papers now is not said again. revs: { id: rev } as he saw them: one that is
+ *                                    another by now is passed over (its questions are not those he answered). Rejects likewise
+ *   await papers.paperAt(id)         { n, k, pages: how many } or null;   await papers.tell()   the bridge's in/papers.json and in/now.json
  *   await papers.paid(car, trip, r)  what a paper says of a refuel, for the refuel's message: { fuel, rec, cost } or null
  *   await papers.looks()             every record as the page shows it, with what the car's history says of it
  *   await papers.service(car)        what was done to the car last
@@ -26,7 +32,17 @@
  *   await papers.settled(j)          nothing is left to do about this job
  *
  * A record: { id: '<n>-<k>', n: the photo's job, k: 1.., last: the job it comes from (a correction's is later), car, at, note, files, paper,
- * re: the message it was a reply to, refuel: { odo, lo, t } | null, cut?: the faces of the photo's papers that he deleted one by one }.
+ * re: the message it was a reply to, refuel: { odo, lo, t } | null, cut?: the faces of the photo's papers that he deleted one by one, top?: the
+ * highest k that the photo's papers ever had, when none has it any more (an id is never given to another paper),
+ * up?: the phone's id of the upload it came by, rev?: a number that grows with every change of its values (none: `last`),
+ * mine?: { field: what he typed }, mineAt?: { field: when }, asRead?: [the fields of mine that he left as they were read: an answer to a question],
+ * read?: the paper as Claude read it (with mine only), from?: { items | services | next: what his own list stands over, when that is not read's },
+ * ok?: { at, keys: [what was asked and warned of when he confirmed] } }.
+ * `paper` is what counts everywhere: read with mine in its place (paper.js withMine). So a receiver from before 0.42.0 shows his values too.
+ *
+ * What he typed wins over every later reading. One thing takes it away: words of his that are newer than it and about that very field. Claude
+ * names those fields (paper.js `said`), and only of a job with words is that believed (heard()); in doubt what he typed stays. Of a list (the lines,
+ * the works, the next service) only what he did to it is his: the rest is as it is read now (paper.js merge).
  *
  * Nothing twice, nothing lost: the pages are copied first, then the records are saved with their refuels, then the prices, then the
  * answer goes into the queue, and the job counts as done last. After a crash in between the same job finds its records (last), its
@@ -40,6 +56,7 @@
 const Price = require('./fuel_price');
 const Paper = require('./paper');
 const Pay = require('./report_price');
+const X = require('./report_text');
 const { PAGE_RE, UP_RE } = require('./report_store');
 
 const HOUR = 3600000, DAY = 86400000;
@@ -56,7 +73,9 @@ const GAUGE_L = 3;              // ... and up to here the difference says nothin
 const ODO_DAYS = 3;             // before the first and after the last trip: its odometer stands for this long
 const ODD_KM = 300, ODD_KM_DAY = 200;       // further from the nearest trip's odometer than this: another car, or misread
 const N_MAX = 1e15;
-const FROM_APP = '📱 Из приложения';
+const NOW_KEEP = 100, NOW_MAX = 3 * 1024 * 1024;        // the photos in tg/in/now.json, and its size (the bridge reads 4 MiB)
+const OK_KEYS = 60, K_MAX = 99;
+const TRIO = ['total', 'litres', 'perL'];
 const ADDED = '📎 Добавил к тому же документу';        // a photo or a file sent as a reply to a paper (tg/papers.js homeOf)
 const isNum = (v) => typeof v === 'number' && isFinite(v);
 const isN = (v) => Number.isSafeInteger(v) && v > 0 && v < N_MAX;
@@ -69,7 +88,8 @@ function jobsOf(file, now) {
         if (of === null ? del : !(isN(of) && of < j.n)) return;
         out.set(j.n, {
             up: typeof j.up === 'string' && UP_RE.test(j.up) ? j.up : null, why: typeof j.why === 'string' && /^[a-z]{1,12}$/.test(j.why) ? j.why : null,
-            named: raw.length > 0 && raw.every((p) => !!p && typeof p.name === 'string' && PAGE_RE.test(p.name)), count: raw.length,
+            named: (raw.length > 0 || of !== null) && raw.every((p) => !!p && typeof p.name === 'string' && PAGE_RE.test(p.name)), count: raw.length,
+            k: Number.isInteger(j.k) && j.k >= 1 && j.k <= 99 ? j.k : null,
             n: j.n, root: of === null ? j.n : of, fix: of !== null, more: of !== null && raw.length > 0, del, state: j.state, at: j.at, done: isNum(j.done) ? j.done : j.at,
             note: Paper.line(j.note, 500), re: typeof j.re === 'string' && Pay.RE_RE.test(j.re) ? j.re : null,
             pages: raw.map((p) => p && p.name).filter((f) => typeof f === 'string' && PAGE_RE.test(f)),
@@ -98,6 +118,48 @@ function litresOff(p, r) {
 
 /** What two readings of one paper have in common. */
 const faceOf = (p) => JSON.stringify([p.kind, p.date, p.time, p.total, p.cur]);
+/** As it was read, without what he typed. */
+const readOf = (x) => x.read || x.paper;
+const revOf = (x) => (isNum(x.rev) ? x.rev : isNum(x.last) ? x.last : 0);
+/** He has said something about it since the photo: it is placed as a correction. */
+const corrected = (x) => x.last !== x.n || !!x.mine;
+/** When he typed what the price of a litre comes from, as a number to hold against an answer's n; the job otherwise. */
+const saidAt = (x) => TRIO.reduce((a, k) => Math.max(a, (x.mine && Paper.has(x.mine, k) && x.mineAt && x.mineAt[k]) || 0), x.last);
+
+/** A record with what he typed (own: { mine, mineAt, asRead, from }) over what was read. */
+function wear(x, read, own) {
+    const y = Object.assign({}, x, { paper: read });
+    ['read', 'mine', 'mineAt', 'asRead', 'from'].forEach((k) => { delete y[k]; });
+    if (!own || !Object.keys(own.mine).length) return y;
+    return Object.assign(y, { paper: Paper.withMine(read, own.mine), read, mine: own.mine, mineAt: own.mineAt, asRead: own.asRead }, own.from && Object.keys(own.from).length ? { from: own.from } : {});
+}
+/** The value of a field that his own stands over: as it was read, of a list without what he did to it. */
+const under = (x, k) => (Paper.has(x.from, k) ? x.from[k] : Paper.valueOf(readOf(x), k));
+
+/**
+ * What of his typed values stands after a job is read: all of it, but for the fields that newer words of his are about (read.said; words from the
+ * app are about the paper he looked at, j.k, alone). Of a receipt's litres, price and total those he just said are kept as typed when others of the
+ * three are: else his older ones would outweigh them. His lists take in what is read now, line by line.
+ */
+function heard(old, read, j) {
+    if (!old.mine) return null;
+    const at = old.mineAt || {}, said = j.fix && j.note !== null && (j.k === null || j.k === old.k) ? (read.said || []).filter((k) => !((at[k] || 0) > j.at)) : [];
+    const own = { mine: Object.assign({}, old.mine), mineAt: Object.assign({}, at), asRead: (old.asRead || []).slice(), from: {} };
+    const drop = (k) => { delete own.mine[k]; delete own.mineAt[k]; own.asRead = own.asRead.filter((x) => x !== k); };
+    said.filter((k) => Paper.LISTS.indexOf(k) < 0).forEach(drop);
+    Paper.LISTS.filter((k) => Paper.has(own.mine, k)).forEach((k) => {
+        const r = Paper.merge(k, under(old, k), own.mine[k], read[k], said.indexOf(k) >= 0);
+        if (Paper.same(r.mine, r.from)) { drop(k); return; }
+        own.mine[k] = r.mine;
+        if (!Paper.same(r.from, read[k])) own.from[k] = r.from;
+    });
+    if (read.fuel && TRIO.some((k) => Paper.has(own.mine, k))) {
+        said.filter((k) => TRIO.indexOf(k) >= 0 && Paper.valueOf(read, k) !== null).forEach((k) => { own.mine[k] = Paper.valueOf(read, k); own.mineAt[k] = j.at; own.asRead.push(k); });
+    }
+    return own;
+}
+/** The highest place that a paper of this photo ever had. */
+const topOf = (recs) => recs.reduce((a, x) => Math.max(a, x.k, isNum(x.top) ? x.top : 0), 0);
 const pageNo = (f) => Number(/-(\d+)\./.exec(f)[1]);
 const note = (x) => Object.assign({ x }, x.refuel);
 /** A fuel paper that can be put to a refuel. */
@@ -109,7 +171,7 @@ function make(o) {
     let open = false;                   // ... and something in it could not be done: the next sweep tries again
     let begun = false, lost = false;    // lost: index.json was not there: the old jobs in the file are no news
     let stale = true;                   // the prices are to be looked over
-    let told = null;                    // tg/in/papers.json as written last
+    let told = null, toldNow = null;    // tg/in/papers.json and tg/in/now.json as written last
     let memo = null;                    // jobs(): { key, v } of the papers.json read last
 
     /* ---------------- the car's history ---------------- */
@@ -177,7 +239,7 @@ function make(o) {
             const f = h.get(hit.f.car).pool.find((y) => y.trip === hit.f.trip && y.odo === hit.f.odo && y.lo === hit.f.lo && y.t === hit.f.t), by = held.get(f);
             if (f && (!by || (by.n !== x.n && by.last < x.last))) said = { f, from: by || null, busy: false };
         }
-        if (said && (x.last === x.n || t === null)) return said;
+        if (said && (!corrected(x) || t === null)) return said;
         for (const f of [].concat(...Array.from(h.values(), (c) => c.pool))) {
             const off = litresOff(p, f.r);
             if (off === null) continue;
@@ -223,7 +285,7 @@ function make(o) {
         // the price of a photo that nobody knows any more (index.json was lost, the bridge has forgotten it) stays: it is all that is left of it
         const alone = (p) => { const n = parseInt(p.doc, 10); return !!p.doc && gone.indexOf(n) < 0 && !papers.some((x) => x.n === n); };
         for (const [car, { pool }] of h) {
-            const mine = papers.filter((x) => x.refuel && x.car === car).sort((a, b) => a.last - b.last);
+            const mine = papers.filter((x) => x.refuel && x.car === car).sort((a, b) => saidAt(a) - saidAt(b));
             if (!mine.length && !(await rs.prices(car)).some((p) => p.doc)) continue;
             const was = await rs.pricesToChange(car), by = holders(papers, h);
             let next = was.map((p) => (p.doc && !alone(p) ? p.typed : p)).filter(Boolean);
@@ -231,7 +293,7 @@ function make(o) {
                 const j = litreOf(x.paper), f = pool.find((y) => by.get(y) === x), old = was.find((p) => p.doc === x.id), r = f ? f.r : old || {};
                 if (!j) continue;
                 const typed = Pay.match(next.filter((p) => !p.doc || alone(p)), f ? pool : [x.refuel]).get(f || x.refuel);
-                if (typed && (typed.n || 0) > x.last) continue;
+                if (typed && (typed.n || 0) > saidAt(x)) continue;
                 const rec = { id: 'paper-' + x.last, odo: x.refuel.odo, lo: x.refuel.lo, t: x.refuel.t, litres: isNum(r.litres) ? r.litres : null, more: !!r.more, value: j.value, per: j.per, cur: j.cur, at: x.at, doc: x.id };
                 next = next.filter((p) => p !== typed).concat([typed ? Object.assign(rec, { typed }) : rec]);
             }
@@ -243,12 +305,12 @@ function make(o) {
 
     /* ---------------- the records ---------------- */
 
-    /** Saves the records, the newest KEEP; roots: photos whose last record went. */
-    async function save(papers, roots) {
+    /** Saves the records, the newest KEEP; roots: photos whose last record went; edit: by his hand (report_store.js savePapers). */
+    async function save(papers, roots, edit1) {
         const all = await rs.papers(), list = papers.slice().sort((a, b) => a.n - b.n || a.k - b.k), kept = list.slice(-KEEP);
         const cut = list.slice(0, -KEEP).map((x) => x.n).filter((n, i, a) => a.indexOf(n) === i && !kept.some((x) => x.n === n));
         stale = true;
-        await rs.savePapers(Object.assign({}, all, { papers: kept, gone: all.gone.concat(roots || [], cut).slice(-GONE_KEEP) }));
+        await rs.savePapers(Object.assign({}, all, { papers: kept, gone: all.gone.concat(roots || [], cut).slice(-GONE_KEEP) }), edit1);
         if (cut.length) await tidy();
     }
 
@@ -258,25 +320,49 @@ function make(o) {
         if (gone.length) for (const f of await rs.pageNames()) if (gone.indexOf(parseInt(f, 10)) >= 0) await rs.dropPage(f);
     }
 
-    /** The bridge learns what was taken over and what was deleted; nothing is written while there was never a paper. */
+    /**
+     * The bridge learns what was taken over and what was deleted; nothing is written while there was never a paper. And how the papers stand
+     * that he changed by hand (while the bridge knows them), or that a correction from the app is under way for: the former result of the next reading.
+     */
     async function tell() {
-        const { seen, gone } = await rs.papers(), s = JSON.stringify([seen, gone]);
-        if (s === told || (!seen && !gone.length)) return;
-        await rs.tellPapers({ v: 1, seen, gone });
-        told = s;
+        const { seen, gone, papers } = await rs.papers(), s = JSON.stringify([seen, gone]);
+        if (s !== told && (seen || gone.length)) {
+            await rs.tellPapers({ v: 1, seen, gone });
+            told = s;
+        }
+        const theirs = await jobs(), list = theirs.list, known = new Set(list.map((j) => j.root)), due = new Set(list.filter((j) => j.fix && j.up && j.state === 'new').map((j) => j.root).concat(o.roots ? o.roots() : []));
+        if (!theirs.ok) return;                                  // it says nothing now: what was told stays
+        const by = new Map();
+        papers.forEach((x) => { if (due.has(x.n) || (known.has(x.n) && papers.some((y) => y.n === x.n && y.mine))) by.set(x.n, (by.get(x.n) || []).concat(x)); });
+        const pages = by.size ? await rs.pageNames() : [];
+        const next = Array.from(by, ([n, l]) => ({
+            n, last: l.reduce((a, x) => Math.max(a, x.last), 0), pages: pages.filter((f) => parseInt(f, 10) === n).reduce((a, f) => Math.max(a, pageNo(f)), 0), note: l[0].note,
+            list: l.map((x) => ({ k: x.k, paper: Object.assign({}, x.paper, { said: [], doubts: (x.paper.doubts || []).filter((d) => !Paper.has(x.mine, d.field)) }), typed: Object.keys(x.mine || {}) }))
+        })).sort((a, b) => due.has(b.n) - due.has(a.n) || b.n - a.n).slice(0, NOW_KEEP);
+        while (JSON.stringify(next).length > NOW_MAX) next.pop();
+        const t = JSON.stringify(next);
+        if (t === toldNow || (!next.length && toldNow === null && !(await rs.toldNow()))) return;
+        await rs.tellNow({ v: 1, papers: next });
+        toldNow = t;
     }
 
     /**
-     * The papers of a photo read again without those he deleted one by one (cut). What he kept (mine) is found first, so of two alike the
-     * kept one stays, also when they come back as one (a receipt and its card slip). All of them when nothing would be left.
+     * The papers of a photo read again, each with the record it was before (mine): { rec, old: the record or null }, without those he deleted one by
+     * one (cut). By their faces first, as they were read or with what he typed, of two alike the one of the same place: so what he kept stays, also
+     * when two come back as one (a receipt and its card slip). Then each of cut takes out one of the rest (all stay when nothing would be left),
+     * and what is left on both sides goes together by its place, then by its kind: a correction may have changed the face.
      */
-    function uncut(recs, mine) {
-        const free = recs.slice();
-        const take = (face, k) => { const same = free.filter((x) => faceOf(x.paper) === face), x = same.find((y) => y.k === k) || same[0]; if (x) free.splice(free.indexOf(x), 1); return x; };
-        mine.forEach((x) => take(faceOf(x.paper), x.k));
-        const out = new Set((mine.length && mine[0].cut || []).map((c) => take(c)));
-        const left = recs.filter((x) => !out.has(x));
-        return left.length ? left : recs;
+    function paired(recs, mine) {
+        const free = recs.slice(), left = mine.slice(), to = new Map();
+        const take = (fits, k) => { const same = free.filter(fits), x = same.find((y) => y.k === k) || same[0]; if (x) free.splice(free.indexOf(x), 1); return x; };
+        const join = (fits) => left.slice().forEach((m) => { const x = take((y) => fits(y, m), m.k); if (x) { to.set(x, m); left.splice(left.indexOf(m), 1); } });
+        join((y, m) => faceOf(y.paper) === faceOf(readOf(m)));
+        join((y, m) => faceOf(y.paper) === faceOf(m.paper));
+        const out = new Set((mine.length && mine[0].cut || []).map((c) => take((y) => faceOf(y.paper) === c)));
+        join((y, m) => y.k === m.k);
+        join((y, m) => y.paper.kind === m.paper.kind || (free.length === 1 && left.length === 1));
+        const rest = recs.filter((x) => !out.has(x));
+        return (rest.length ? rest : recs).map((rec) => ({ rec, old: to.get(rec) || null }));
     }
 
     /** The records of a job, in the place of its photo's former ones, each fuel paper with its refuel. */
@@ -291,9 +377,24 @@ function make(o) {
             else have.set(pageNo(f), f);
         }
         const files = (p) => { const l = p.pages.map((i) => have.get(i)).filter(Boolean); return l.length ? l : Array.from(have.values()); };
-        const recs = uncut(j.result.map((paper, i) => ({
-            id: j.root + '-' + (i + 1), n: j.root, k: i + 1, last: j.n, car: mine.length ? mine[0].car : null, at: first.at, note: first.note, files: files(paper), paper, re: first.re, refuel: null, cut: mine.length ? mine[0].cut : undefined
+        const list = paired(j.result.map((paper, i) => ({
+            id: null, n: j.root, k: i + 1, last: j.n, car: mine.length ? mine[0].car : null, at: first.at, note: first.note, files: files(paper), paper, re: first.re, refuel: null, cut: mine.length ? mine[0].cut : undefined,
+            up: first.up || undefined, rev: mine.reduce((a, x) => Math.max(a, revOf(x) + 1), cfg.now())
         })), mine);
+        // a paper keeps its id through a reading: the app is looking at it. And no other one ever gets it: a phone may still show the one that is gone
+        const used = new Set(list.map((x) => x.old && x.old.k));
+        let top = topOf(mine);
+        const recs = list.map(({ rec, old }) => {
+            let k = old ? old.k : ++top;
+            if (k > K_MAX) for (k = 1; used.has(k) && k < K_MAX;) k++;
+            used.add(k);
+            const x = Object.assign(rec, { k, id: j.root + '-' + k }), own = old && heard(old, x.paper, j);
+            if (old && old.ok) x.ok = old.ok;
+            // (what his words have just settled is not asked)
+            const told1 = j.fix && j.note !== null ? x.paper.said : [];
+            return wear(x, Object.assign({}, x.paper, { said: [], doubts: (x.paper.doubts || []).filter((d) => told1.indexOf(d.field) < 0) }), own);
+        });
+        recs.forEach((x) => { if (top > Math.max(...recs.map((y) => y.k))) x.top = Math.min(top, K_MAX); });
         const h = await history();
         let papers = (await rs.papers()).papers.filter((x) => x.n !== j.root).concat(recs);
         for (const x of recs.filter(able)) papers = await attach(x, papers, h, mine);
@@ -321,7 +422,8 @@ function make(o) {
         } else if (gone) {
             words = 'Этот документ уже удалён. Если он нужен, пришлите фото ещё раз';
             result = 'gone';
-        } else if (mine.some((x) => x.last > j.n)) result = 'late';                    // a later correction is here already
+        } else if (j.fix && j.k !== null && mine.length && !mine.some((x) => x.k === j.k)) result = 'gone';      // the paper of these words or pages is deleted: they are about no other one
+        else if (mine.some((x) => x.last > j.n)) result = 'late';                     // a later correction is here already
         else if (!j.result.length) result = 'empty';
         else {
             if (!mine.some((x) => x.last === j.n)) await record(j, jobs, mine);
@@ -330,9 +432,9 @@ function make(o) {
             for (const v of await looks(j.root)) list.push(v.refuel && v.f ? Object.assign(v, { tz: await tzOf(v.h, v.f) }) : v);
             if (list.length) words = text.paperMessage(list, { multi: o.multi() });
         }
-        if (words !== null && !(lost && now - j.done > DAY) && !(await rs.inQueue(id)) && !(await o.sent()).some((x) => x.id === id)) {
-            // (a paper from the phone app was never in the chat: its answer says where it came from; a correction is his own reply)
-            await rs.enqueue({ id, kind: 'paper', text: (j.up && !j.fix ? FROM_APP + '\n' : j.more && result === 'saved' ? ADDED + '\n' : '') + words, silent: false, created: now });
+        // (what came from the phone app, a paper or a correction, is looked over there: the chat hears nothing of it)
+        if (words !== null && !j.up && !(lost && now - j.done > DAY) && !(await rs.inQueue(id)) && !(await o.sent()).some((x) => x.id === id)) {
+            await rs.enqueue({ id, kind: 'paper', text: (j.more && result === 'saved' ? ADDED + '\n' : '') + words, silent: false, created: now });
         }
         log.info('report_papers', { n: j.n, result, kind: j.more ? 'added' : j.fix ? 'correction' : 'photo' });
     }
@@ -409,24 +511,76 @@ function make(o) {
     }
 
     async function remove(id) {
+        let one = null;
         try {
             const all = await rs.papers(), x = all.papers.find((y) => y.id === id);
             if (!x) return 'nopaper';
             // the bridge has the whole photo read again for a correction: the others of the photo remember this one
-            const rest = all.papers.filter((y) => y !== x).map((y) => (y.n === x.n ? Object.assign({}, y, { cut: (y.cut || []).concat(faceOf(x.paper)) }) : y));
-            await save(rest, rest.some((y) => y.n === x.n) ? [] : [x.n]);
+            const rest = all.papers.filter((y) => y !== x).map((y) => (y.n === x.n ? Object.assign({}, y, { cut: (y.cut || []).concat(faceOf(readOf(x))), top: Math.max(topOf([y]), topOf([x])) }) : y)), last = !rest.some((y) => y.n === x.n);
+            await save(rest, last ? [x.n] : []);
+            one = { n: x.n, k: last ? null : x.k };
             log.info('report_papers', { n: x.n, kind: 'site', result: 'deleted' });
         } catch (e) { failure(e); return 'error'; }
         // it is deleted; what is left of this a sweep or the next start does
+        await uploads(o.forget, one);
         try { await follow(); await tidy(); await tell(); } catch (e) { failure(e); }
         return 'deleted';
+    }
+
+    /* ---------------- looked over in the app ---------------- */
+
+    async function paperAt(id) {
+        const x = (await rs.papers()).papers.find((y) => y.id === id);
+        return x ? { n: x.n, k: x.k, pages: (await rs.pageNames()).filter((f) => parseInt(f, 10) === x.n).length } : null;
+    }
+
+    async function edit(id, rev, set) {
+        const all = await rs.papers(), now = cfg.now(), x = all.papers.find((y) => y.id === id);
+        if (!x) return 'nopaper';
+        const got = Paper.typed(set, x.paper, now), keys = Object.keys(got.set || {});
+        // the answer to this very request got lost: it is done
+        if (got.set && x.mine && keys.every((k) => Paper.has(x.mine, k) && Paper.same(x.mine[k], got.set[k]))) return 'saved';
+        if (rev !== revOf(x)) return 'changed';
+        if (!got.set) return got;
+        const own = { mine: Object.assign({}, x.mine, got.set), mineAt: Object.assign({}, x.mineAt), asRead: (x.asRead || []).slice(), from: x.from };
+        keys.forEach((k) => {
+            own.mineAt[k] = now;
+            // (a later reading repeats what he typed: a value that he leaves alone stays what it was)
+            if (Paper.has(x.mine, k) && Paper.same(x.mine[k], got.set[k])) return;
+            const was = k === 'cur' ? readOf(x).cur || cfg.currency : under(x, k);
+            own.asRead = own.asRead.filter((y) => y !== k).concat(Paper.same(was, got.set[k]) ? k : []);
+        });
+        let y = Object.assign(wear(x, readOf(x), own), { rev: Math.max(now, revOf(x) + 1) }), papers = all.papers.map((z) => (z === x ? y : z));
+        // what a refuel is found by has changed: it is looked for anew, as after a correction
+        const place1 = (p) => JSON.stringify([p.kind, p.date, p.time, p.fuel && [p.fuel.litres, p.fuel.perL === null]]);
+        if (place1(x.paper) !== place1(y.paper)) {
+            y = Object.assign(y, { refuel: null });
+            if (able(y)) papers = await attach(y, papers, await history(), [x]);
+        }
+        await save(papers, null, true);
+        log.info('report_papers', { n: x.n, kind: 'edit', result: 'saved' });
+        // it is saved; what is left of this a sweep does
+        try { await follow(); await tell(); } catch (e) { failure(e); }
+        return 'saved';
+    }
+
+    async function confirm(ids, revs) {
+        const now = cfg.now(), want = new Set(ids), same = (x) => !Paper.has(revs, x.id) || revs[x.id] === revOf(x);
+        const list = (await looks()).filter((v) => want.has(v.x.id) && same(v.x)), all = await rs.papers(), keys = new Map();
+        list.forEach((v) => {
+            const had = X.confirmed(v.x), here = [].concat(...text.concerns(v).map((c) => c.keys));
+            keys.set(v.x.id, had.filter((k) => here.indexOf(k) < 0).concat(here).slice(-OK_KEYS));
+        });
+        if (!keys.size) return;
+        await rs.savePapers(Object.assign({}, all, { papers: all.papers.map((x) => (keys.has(x.id) ? Object.assign({}, x, { ok: { at: now, keys: keys.get(x.id) } }) : x)) }));
+        log.info('report_papers', { n: keys.size, kind: 'ok', result: 'saved' });
     }
 
     /* ---------------- what the message and the pages show ---------------- */
 
     /**
      * The records (of one photo: n) with what the car's history says of them: { x: the record, cur, when: ms (its own time, else when it
-     * was sent), odo: { km, est: not from the paper } | null, misfit: the odometer the car had then, when the paper's is no such one, twin:
+     * was sent), odo: { km, est: not from the paper } | null, misfit: the odometer the car had then, when the paper's is no such one, byTrips: the trips tell the car's then, twin:
      * one just like it is there, refuel: { t } | null, h, f: that refuel in the history or null, price: its record while the paper's price
      * counts, typed: an answer counts, cost: report_price.js tankCost() of the tank that ended there, waiting: the refuel may still come,
      * busy: it has a paper already (one without a date waits all the same: it may be of the next refuel) }.
@@ -442,11 +596,12 @@ function make(o) {
         for (const x of papers.filter((y) => n === undefined || y.n === n)) {
             const p = x.paper, t = momentOf(p), c = h.get(x.car), dots = c && t !== null ? c.dots : [], f = on.get(x.id) || null, list = prices.get(x.car) || [];
             const near = dots.reduce((a, d) => (a && Math.abs(a[0] - t) <= Math.abs(d[0] - t) ? a : d), null), was = odoAt(dots, t);
-            const odd = p.odo !== null && near !== null && Math.abs(p.odo - near[1]) > ODD_KM + ODD_KM_DAY * Math.abs(near[0] - t) / DAY;
+            // (a mileage that he confirmed counts like one he typed: here, in the questions and in «Обслуживание»)
+            const odd = p.odo !== null && !Paper.has(x.mine, 'odo') && X.confirmed(x).indexOf(X.odoKey(p.odo)) < 0 && near !== null && Math.abs(p.odo - near[1]) > ODD_KM + ODD_KM_DAY * Math.abs(near[0] - t) / DAY;
             const price = (x.refuel && list.find((y) => y.doc === x.id)) || null, busy = able(x) && !x.refuel && (await place(x, papers, h)).busy;
             out.push({
                 x, cur: p.cur || cfg.currency, when: t === null ? x.at : t, odo: p.odo !== null ? { km: p.odo, est: false } : was !== null ? { km: was, est: true } : null,
-                misfit: odd ? (was === null ? near[1] : was) : null, twin: first.has(faceOf(p)) && first.get(faceOf(p)) !== x.id,
+                misfit: odd ? (was === null ? near[1] : was) : null, byTrips: was !== null, twin: first.has(faceOf(p)) && first.get(faceOf(p)) !== x.id,
                 refuel: x.refuel ? { t: f ? f.t : x.refuel.t } : null, h, f, price, typed: !price && !!f && Pay.match(list, c.pool).has(f),
                 cost: f && price ? Pay.tankCost(f.r.tank, Price.perLitre(price)) : null, waiting: (!busy || t === null) && waits(x, now), busy
             });
@@ -490,7 +645,7 @@ function make(o) {
         return key !== null && key !== tried;
     }
 
-    return { changed, step, sweep, remove, paid, looks, service, jobs, settled: async (j) => { const all = await rs.papers(); return settled(all, all.done, j); } };
+    return { changed, step, sweep, remove, edit, confirm, paperAt, tell, paid, looks, service, jobs, settled: async (j) => { const all = await rs.papers(); return settled(all, all.done, j); } };
 }
 
-module.exports = { make, jobsOf, odoAt, KEEP, FROM_APP };
+module.exports = { make, jobsOf, odoAt, KEEP, revOf };

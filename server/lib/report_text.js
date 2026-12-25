@@ -116,17 +116,85 @@ const totalOf = (p) => (p.total === null && p.fuel ? p.fuel.sum : p.total);
 const nextText = (n) => (n ? [n.km === null ? null : thousands(n.km) + ' км', n.date && dateRu(n.date)].filter(Boolean).join(' или ') : null);
 /** '42 310 км'; one by the trips to ten kilometres. */
 const odoText = (odo) => thousands(odo.est ? Math.round(odo.km / 10) * 10 : odo.km) + ' км';
-/** What the owner should look at in a paper (v: one of report_papers.js looks()), as sentences without a dot. */
-function paperWarnings(v) {
-    const p = v.x.paper, f = p.fuel;
-    return [
-        f && f.odd ? 'Числа на чеке не сходятся, проверьте' : null,
-        v.refuel && f.perL !== null && !v.price && !v.typed ? 'Цена литра не похожа на настоящую: к заправке не записал' : null,
-        v.misfit === null ? null : 'Пробег на бумаге не похож на машину: тогда было ≈' + odoText({ km: v.misfit, est: true }),
-        v.twin ? 'Похоже, такой документ уже есть' : null,
-        p.unclear ? 'Не разобрал: ' + p.unclear : null
-    ].filter(Boolean);
+/** A value of a field in words, as an answer to a question. */
+function valueText(field, v, cur) {
+    if (v === null) return 'нет на бумаге';
+    if (field === 'kind') return Paper.KIND_RU[v];
+    if (field === 'date') return dateRu(v);
+    if (field === 'odo') return thousands(v) + ' км';
+    if (field === 'litres') return num(v, 2) + ' л';
+    // (with its cents, which the paper's line leaves out from a thousand on: two answers may differ by them alone)
+    return field === 'total' ? (v < 1000 || Number.isInteger(v) ? Price.exact(v, cur) : thousands(Math.trunc(v)) + num(v % 1, 2).slice(1) + ' ' + Price.exact(1, cur).slice(2)) : field === 'perL' ? Price.litre(v, cur) : String(v);
 }
+/** The keys of what he has confirmed («Всё верно»). */
+const confirmed = (x) => (x.ok && Array.isArray(x.ok.keys) ? x.ok.keys : []);
+const odoKey = (odo) => 'odo ' + odo;
+/** How a field is called in a question, and what is asked when nothing can be made out. */
+const ASK_RU = {
+    kind: ['Вид документа', 'что это за документ'], date: ['Дата', 'какая дата'], cur: ['Валюта', 'какая валюта'], total: ['Итог', 'сколько всего'], odo: ['Пробег', 'какой пробег'],
+    litres: ['Литры', 'сколько литров'], perL: ['Цена литра', 'сколько стоит литр']
+};
+/** The question about a field that Claude was not sure of: our own words round the values. What is printed on a paper never speaks to him as the app. */
+function askText(field, values) {
+    const [name, what] = ASK_RU[field], n = values.length, unit = values.map((v) => (/\d(\s\D+)$/.exec(v) || [])[1]);
+    // (the unit once: «Итог: 5 240,40 или 5 940,40 дин?»)
+    const bare = values.map((v, i) => (unit[0] && unit.every((u) => u === unit[0]) && i < n - 1 ? v.slice(0, -unit[0].length) : v));
+    return n > 1 ? name + ': ' + bare.slice(0, -1).join(', ') + ' или ' + bare[n - 1] + '?' : n ? name + ' ' + values[0] + ', верно?' : 'Не разобрать, ' + what + '. Посмотрите на бумаге';
+}
+/**
+ * What the owner should look at in a paper (v: one of report_papers.js looks()): [{ key, keys, text, ask: { id, field, text, options } | null, quiet }]. text: a
+ * sentence without a dot; ask: the same as a question for the app, its answers are sets (paper.js typed); null: nothing to choose from. key: the
+ * same again while what it is about is the same: what he has confirmed is known by it (keys: with those of what it stands for). Of a field that he
+ * typed nothing is asked. quiet: said once, and it asks for nothing: no mark, no count.
+ */
+function concerns(v) {
+    const p = v.x.paper, f = p.fuel, cur = v.cur, his = (k) => Paper.has(v.x.mine, k), out = [];
+    const add = (key, text, ask, also) => out.push({ key, keys: [key].concat(also || []), text, ask: ask || null, quiet: false });
+    const doubts = (p.doubts || []).filter((d) => !his(d.field) && (Paper.FUEL.indexOf(d.field) < 0 || p.kind === 'fuel'));
+    // (one of these numbers is asked about already: its answer may settle the rest)
+    const known = confirmed(v.x), keyOf = (d) => 'doubt ' + d.field + ' ' + Paper.valueOf(p, d.field);
+    const sums = doubts.some((d) => ['total', 'litres', 'perL'].indexOf(d.field) >= 0 && known.indexOf(keyOf(d)) < 0), wide = v.misfit === null ? null : doubts.find((d) => d.field === 'odo');
+    doubts.filter((d) => d !== wide).forEach((d) => {
+        const is = Paper.valueOf(p, d.field), values = (is === null ? [] : [is]).concat(d.values).filter((x, i, a) => a.indexOf(x) === i).slice(0, Paper.MAX.values);
+        const options = values.map((x) => ({ label: valueText(d.field, x, cur), set: { [d.field]: x } })), text = askText(d.field, options.map((x) => x.label));
+        add(keyOf(d), text, { id: 'doubt-' + d.field, field: d.field, text, options });
+    });
+    if (f && f.odd) {
+        const l = f.litres, u = f.perL, s = f.sum, all = Paper.whole(p), r3 = (x) => Math.round(x * 1000) / 1000, r2 = (x) => Math.round(x * 100) / 100;
+        const w = { l: valueText('litres', l), u: Price.litre(u, cur), s: valueText('total', s, cur) }, set = (a, b, c) => Object.assign({ litres: a, perL: b }, all ? { total: c } : {});
+        const ask = sums || ['litres', 'perL'].concat(all ? 'total' : []).every(his) ? null : {
+            id: 'sums', field: 'total', text: 'Числа на чеке не сходятся: ' + w.l + ' × ' + w.u + ' — это не ' + w.s + '. Что верно?',
+            options: [
+                { label: w.l + ' и ' + w.s, set: set(l, r3(s / l), s) },
+                { label: w.u + ' и ' + w.s, set: set(r2(s / u), u, s) },
+                { label: w.l + ' и ' + w.u, set: set(l, u, r2(l * u)) }
+            ].filter((x) => !Paper.typed(x.set, p, Date.now()).bad)
+        };
+        add('sums ' + [l, u, s].join(' '), 'Числа на чеке не сходятся, проверьте', ask);
+    }
+    if (v.refuel && f.perL !== null && !v.price && !v.typed) add('price ' + f.perL + ' ' + cur, 'Цена литра не похожа на настоящую: к заправке не записал');
+    if (v.misfit !== null) {
+        const then = odoText({ km: v.misfit, est: true }), others = (wide ? wide.values : []).filter((x) => x !== p.odo).slice(0, 1);
+        add(odoKey(p.odo), 'Пробег на бумаге не похож на машину: тогда было ≈' + then, {
+            id: 'odo', field: 'odo', text: 'Пробег ' + thousands(p.odo) + ' км не похож на машину: по поездкам тогда было ≈' + then + '. Какой верный?',
+            options: [p.odo].concat(others).map((x) => ({ label: valueText('odo', x), set: { odo: x } })).concat(v.byTrips ? { label: 'По поездкам, ≈' + then, set: { odo: null } } : [])
+        }, wide ? [keyOf(wide)] : []);
+    }
+    if (v.twin) add('twin ' + [p.kind, p.date, p.time, p.total, p.cur].join(' '), 'Похоже, такой документ уже есть');
+    // (worded anew at every reading: known by the fact alone. Once he has corrected anything since that reading, he has looked at the paper)
+    if (p.unclear && !Object.values(v.x.mineAt || {}).some((t) => t > v.x.last)) {
+        add('unclear', 'Не разобрал: ' + p.unclear);
+        out[out.length - 1].quiet = true;
+    }
+    return out;
+}
+/** The same without what he has confirmed («Всё верно»). */
+function openConcerns(v) {
+    const known = confirmed(v.x);
+    return concerns(v).filter((c) => known.indexOf(c.key) < 0);
+}
+/** ... as the message and the pages say them. */
+const paperWarnings = (v) => openConcerns(v).map((c) => c.text);
 /** How long ago and how far: «12 400 км и 7 мес. назад»; km: null when not known. */
 function agoRu(ms, km) {
     const days = Math.floor(ms / 86400000), months = Math.round(days / 30.44);
@@ -372,7 +440,7 @@ function make(opts) {
         return out.length ? out.join('\n') : NONE;
     }
 
-    return { message, fuelMessage, priceMessage, paperMessage, summaryMessage, status, dayTime, shortTime, hm, day, utc, runText, link, parts, HELP, NONE };
+    return { message, fuelMessage, priceMessage, paperMessage, concerns, summaryMessage, status, dayTime, shortTime, hm, day, utc, runText, link, parts, HELP, NONE };
 }
 
-module.exports = { make, warnText, refuelText, refuelsOf, plural, num, thousands, dateRu, short, pumpText, totalOf, nextText, odoText, paperWarnings, agoRu, hmm, WHEEL_RU, KIND_RU, CAR_WORD, HELP, NONE, NO_TYRES, NO_FUEL, GAP, COUNTING, MAX_CHARS };
+module.exports = { make, warnText, refuelText, refuelsOf, plural, num, thousands, dateRu, short, pumpText, totalOf, nextText, odoText, paperWarnings, openConcerns, confirmed, odoKey, agoRu, hmm, WHEEL_RU, KIND_RU, CAR_WORD, HELP, NONE, NO_TYRES, NO_FUEL, GAP, COUNTING, MAX_CHARS };

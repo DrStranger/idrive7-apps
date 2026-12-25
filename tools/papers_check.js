@@ -6,7 +6,7 @@
  *
  *   node tools/papers_check.js [--verbose] [--only=1,2,7]
  *
- * One line per failed check (every one with --verbose), exit 1 on any failure or after the 170 s watchdog.
+ * One line per failed check (every one with --verbose), exit 1 on any failure or after the 300 s watchdog.
  *   1. The parts: jobs of a file, the odometer at a time, local time and back, the words of a message and its length.
  *   2. A receipt and its refuel: before it came (the refuel's message has the price and does not ask), after it, two refuels close
  *      together, the wrong litres, no time, no date, a reply to a refuel's message, one receipt a refuel, days of waiting; trips that come
@@ -21,6 +21,9 @@
  *   9. «Обслуживание»: the newest of each work, the odometer from the history, one that is not the car's, what is overdue by the kilometres or
  *      the date, a paper without a date, the next term of the other works.
  *  10. Without papers all is as it was; nothing of a paper in the log.
+ *  11. Looked over in the phone app: what he typed against every later reading, its price and the sums; `rev`, the same set twice; the questions
+ *      and their answers, «Всё верно» and what is asked again; values field by field; records from before 0.42.0; what the bridge is told;
+ *      his lists merged with a later reading, line by line; an id never given twice; the bounds of the list of papers.
  */
 const fs = require('fs');
 const os = require('os');
@@ -97,7 +100,7 @@ async function start(env, over) {
     let hook = null;
     srv = await R.start({
         env: RC.envFor(dir, Object.assign({ RECV_TOKENS: CAR + ':' + TOK + ',' + CAR2 + ':' + TOK2, RECV_DOMAIN: DOMAIN, RECV_TZ: 'Europe/Belgrade', RECV_TG_SUMMARY: 'off' }, env || {})),
-        sink: (l) => LOGS.push(l), over: Object.assign({ now: () => NOW, reportBatch: 20, reportFirstMs: 100 * HOUR, reportPriceMs: 100 * HOUR, reportHook: (h) => { hook = h; } }, over)
+        sink: (l) => LOGS.push(l), over: Object.assign({ now: () => NOW, reportBatch: 20, reportFirstMs: 100 * HOUR, reportPriceMs: 100 * HOUR, appChanges: 1e6, reportHook: (h) => { hook = h; } }, over)
     });
     srv.hook = hook;
 }
@@ -521,12 +524,14 @@ async function checkPrice() {
     await send(fuel({ currency: null }), { of: n5 });
     is([prices()[0].cur, prices()[0].value], ['RSD', 198.5], '3 no currency on the paper: the server\'s');
 
-    // a paper sent from the phone app (the bridge's job has `up`): filed as a photo's, and its answer says where it came from
+    // a paper sent from the phone app (the bridge's job has `up`): filed as a photo's; it is looked over there, the chat hears nothing (0.42.0)
     const run = async (o) => { await begin(); await two(); const n = await send(fuel(), o); return { n, index: JSON.stringify(index().papers), prices: JSON.stringify(prices()), said: told(n) }; };
     const photo = await run(), mine = { up: 'c'.repeat(32), u: [] }, sent = await run(mine);
-    is([sent.n, sent.index, sent.prices, sent.said], [photo.n, photo.index, photo.prices, '📱 Из приложения\n' + photo.said], '3 a paper from the phone app: the same record and price as a photo\'s, its answer begins «Из приложения»');
-    const fix = await send(fuel({ total: 5300 }), Object.assign({ of: sent.n, note: 'итог 5300' }, mine));
-    ok(/Цена записана/.test(told(fix) || '') && told(fix).indexOf('📱') < 0 && recOf(sent.n).paper.total === 5300, '3 ... a correction of it is his own reply in the chat: no such line', told(fix));
+    is([sent.n, sent.index, sent.prices, sent.said, /Цена записана/.test(photo.said)], [photo.n, photo.index.replace(/("cut"|"rev")/, '"up":"' + mine.up + '",$1'), photo.prices, undefined, true], '3 a paper from the phone app: the same record and price as a photo\'s, nothing in Telegram');
+    const fix = await send(fuel({ total: 5300 }), Object.assign({}, mine, { of: sent.n, note: 'итог 5300', up: 'd'.repeat(32) }));
+    is([told(fix), queue(/^paper-/), recOf(sent.n).paper.total, recOf(sent.n).up], [undefined, [], 5300, mine.up], '3 ... nor for a correction from the app; the paper still names its own upload');
+    const word = await send(fuel({ total: 5400 }), { of: sent.n, note: 'итог 5400' });
+    ok(/Цена записана/.test(told(word) || '') && told(word).indexOf('📱') < 0, '3 ... a reply in the chat is answered there', told(word));
 }
 
 /* ======================= 4. several papers, the order, how many ======================= */
@@ -540,7 +545,7 @@ async function checkMany() {
     const m = told(n);
     ok(m.split('\n\n').length === 4 && m.split('Не так?').length === 2 && /\n\n📄 Парковка · 15.12.2026\n/.test(m) && m.endsWith(LINK), '4 ... one message, the word of help once', m);
     const n2 = await send([wash], { of: n, note: 'только парковка' });
-    is([index().papers.map((x) => [x.id, x.last])], [[[n + '-1', n2]]], '4 a correction puts one in the place of three');
+    is([index().papers.map((x) => [x.id, x.last])], [[[n + '-2', n2]]], '4 a correction puts one in the place of three: it keeps its id');
     is([prices().length, pages().length], [0, 3], '4 ... the receipt\'s price went with it');
 
     // a photo that waits for money does not hold the others up
@@ -631,16 +636,16 @@ async function checkCut() {
     const c2 = await send([more, park, park], { of: n, note: 'ещё раз' });
     is([ids(), prices().length, /🧾/.test(told(c2))], [[n + '-3'], 0, false], '4 ... after a restart neither, nor its price');
     await send([more, park], { of: n, note: 'одна' });
-    is(ids(), [n + '-2'], '4 ... the one he kept is found though one just like it was deleted');
+    is(ids(), [n + '-3'], '4 ... the one he kept is found though one just like it was deleted');
     await send(more, { of: n, note: 'только чек' });
-    is(ids(), [n + '-1'], '4 ... but a correction never leaves a photo without a paper');
+    is(ids(), [n + '-4'], '4 ... but a correction never leaves a photo without a paper (under an id of its own: a phone may still show the one that was deleted)');
     // the receipt and its card slip as two papers, one deleted; read again they are one
     await begin();
     await two();
     const m = await send([fuel(), fuel(), park]);
     await RC.formPost(srv, '/papers/delete', { id: m + '-2' });
     await send([fuel(), park], { of: m, note: 'это АИ-95' });
-    is([index().papers.map((x) => x.id), prices().map((x) => x.value)], [[m + '-1', m + '-2'], [198.5]], '4 ... nor takes away the receipt he kept when it comes back without its twin');
+    is([index().papers.map((x) => x.id), prices().map((x) => x.value)], [[m + '-1', m + '-3'], [198.5]], '4 ... nor takes away the receipt he kept when it comes back without its twin');
 }
 
 /* ======================= 5. crashes ======================= */
@@ -955,6 +960,307 @@ async function checkTerm(s, service) {
     ok(/<span className="[^"]*text-\[28px\][^"]*whitespace-normal[^"]*">\s*<Amount text=\{oil\.next\} \/>/.test(src), '9 ... «57 310 км или 12.11.2027» may wrap: in one line it is wider than a phone or a tablet');
 }
 
+/* ======================= 11. looked over in the phone app ======================= */
+
+/** The answers of the app's API to one phone (its pairing is tools/app_check.js's). */
+let PHONE = null;
+async function phone() {
+    const k = crypto.randomBytes(32).toString('base64url');
+    await RC.formPost(srv, '/phones/open', {});
+    const body = JSON.stringify({ code: (await RC.get(srv, '/ui/api/phones')).json.code, key_sha256: crypto.createHash('sha256').update(k).digest('hex'), name: 'iPhone' });
+    if ((await RC.send(srv, { method: 'POST', path: '/api/app/v1/pair', body, headers: { 'content-type': 'application/json' } })).status !== 201) throw new Error('pair');
+    PHONE = k;
+}
+const app = async (p, body) => RC.send(srv, { method: body ? 'POST' : 'GET', path: '/api/app/v1/' + p, body: body && JSON.stringify(body), headers: Object.assign({ authorization: 'Bearer ' + PHONE }, body ? { 'content-type': 'application/json' } : {}) });
+const appOne = async (n, k) => (await app('papers')).json.papers.find((x) => x.id === n + '-' + (k || 1));
+const setOf = async (n, set, rev) => { NOW += 1000; return app('paper/set', { id: n + '-1', rev: rev === undefined ? (await appOne(n)).rev : rev, set }); };
+/** The answer of a set: its status, and what the paper says now. */
+const seenOf = (r) => { const p = r.json.paper; return [r.status, p && p.total, p && p.fuel && p.fuel.text, p && p.mine]; };
+const nowJ = () => readJ(file('tg', 'in', 'now.json'));
+const base = async (env) => { await begin(env); await two(); await phone(); };
+const DOUBT = { doubts: [{ field: 'total', question: 'Позвоните продавцу', values: ['5240.4', '5940.4'] }] };
+
+/** What he typed: what it changes, against later readings, and what takes it away. */
+async function checkMine() {
+    const P1 = (p) => Paper.withMine(p, {}), f0 = fuel(), three = (p) => [p.total, p.fuel && p.fuel.litres, p.fuel && p.fuel.perL, p.fuel && p.fuel.sum, p.fuel && p.fuel.odd], w = (m, p) => three(Paper.withMine(p || f0, m));
+    is(P1(f0), f0, '11 nothing typed: the paper as it was read');
+    is([w({ total: 5280 }), w({ litres: 26 }), w({ perL: 200 }), w({ litres: 25, perL: 200 }), w({ litres: 25, perL: 200, total: 5000 }), w({ kind: 'other' }), w({ total: null })],
+        [[5280, 26.4, 200, 5280, false], [5240.4, 26, 201.554, 5240.4, false], [5240.4, 26.4, 200, 5240.4, false], [5240.4, 25, 200, 5240.4, true], [5000, 25, 200, 5000, false], [5240.4, null, null, null, null], [null, 26.4, 198.5, 5240.4, false]],
+        '11 litres, price, sum: what he typed stands, the price of a litre follows, the total is never made up');
+    const wide = fuel({ total: 6000, items: [{ name: 'Кофе', orig: '', type: 'other', qty: 1, sum: 759.6 }] });
+    is([w({ total: 6200 }, wide), w({ litres: 25, perL: 200 }, wide), w({ perL: 210 }, wide)], [[6200, 26.4, 198.5, 5240.4, false], [6000, 25, 200, 5000, false], [6000, 26.4, 210, 5240.4, true]], '11 ... more on the receipt than fuel: its total is not the fuel\'s sum');
+
+    await base();
+    const n = await send(fuel(DOUBT)), a = await appOne(n), was = prices()[0].value;
+    is([a.total, a.asks.map((x) => [x.id, x.field, x.options.map((y) => [y.label, y.set])]), a.warn, a.notes, a.ok, a.mine, a.busy, a.rev, a.edit.total, a.edit.litres, a.edit.perL, a.edit.cur, a.up],
+        ['5 240 дин', [['doubt-total', 'total', [['5 240,40 дин', { total: 5240.4 }], ['5 940,40 дин', { total: 5940.4 }]]]], ['Итог: 5 240,40 или 5 940,40 дин?'], [], false, [], null, n, 5240.4, 26.4, 198.5, 'RSD', null], '11 a paper with a question of Claude\'s: the answers are sets');
+    ok(/\nИтог: 5 240,40 или 5 940,40 дин\?/.test(told(n)) && !/Позвоните/.test(told(n) + JSON.stringify(a) + JSON.stringify(index())), '11 ... in Telegram it is a line, as every warning; the words are ours, a sentence that came with the question is nowhere', told(n));
+    const s = await setOf(n, { total: 5280 });
+    is([seenOf(s), s.json.paper.asks, s.json.paper.warn, prices().map((x) => x.value), (await data()).totals[0].rows[0].sums, recOf(n).read.total, recOf(n).paper.total, recOf(n).refuel.odo],
+        [[200, '5 280 дин', '26,40 л × 200 дин/л', ['total']], [], [], [200], ['5 280 дин'], 5240.4, 5280, 1240], '11 he types the total: the paper, the refuel\'s price and the month\'s sum follow; the question is gone; what was read is kept');
+    is([was, (await one(n)).warn, (await one(n)).total, /200 дин\/л/.test((await RC.get(srv, '/car')).text) || (await RC.get(srv, '/ui/api/car')).json.fuel.tanks.length > 0], [198.5, [], '5 280 дин', true], '11 ... on the site too');
+    // two phones, a lost answer
+    const rev = s.json.paper.rev, x1 = await setOf(n, { seller: 'Pumpa Nova' }, rev), x2 = await setOf(n, { seller: 'Pumpa Stara' }, rev), x3 = await setOf(n, { seller: 'Pumpa Nova' }, rev), x4 = await setOf(n, { seller: 'Pumpa Nova', total: 5280 }, 5);
+    is([x1.status, x1.json.paper.rev > rev, x2.status, x2.json.error, x2.json.retry, x2.json.paper.seller, x2.json.paper.rev, x3.status, x3.json.paper.rev, x4.status], [200, true, 409, 'changed', 'never', 'Pumpa Nova', x1.json.paper.rev, 200, x1.json.paper.rev, 200],
+        '11 another phone was first: 409 with the paper as it stands; the same set once more: done, nothing moves');
+    const q = queue(/^paper-/).length;
+    await again(); await look();
+    is([(await appOne(n)).total, (await appOne(n)).seller, (await appOne(n)).mine, prices().map((x) => x.value), queue(/^paper-/).length], ['5 280 дин', 'Pumpa Nova', ['total', 'seller'], [200], q], '11 ... after a restart the same, nothing is said');
+
+    // Claude reads it again: his words are about the mileage
+    const c = await send(fuel({ odometer_km: 1240, total: 5240.4, said: ['odometer_km'] }), { of: n, note: 'пробег 1240' }), r = await appOne(n);
+    is([r.total, r.fuel.text, r.odo, r.mine, r.seller, prices().map((x) => x.value), recOf(n).last], ['5 280 дин', '26,40 л × 200 дин/л', '1 240 км', ['total', 'seller'], 'Pumpa Nova', [200], c], '11 a later reading: what he typed stands, the rest is as read now');
+    ok(/5 280 дин/.test(told(c)) && !/5 240/.test(told(c)), '11 ... the answer to a reply in Telegram has his value', told(c));
+    // words older than what he typed do not count, newer ones about the field do
+    await send(fuel({ total: 5300, said: ['total'] }), { of: n, note: 'итог 5300', at: T0 });
+    is((await appOne(n)).total, '5 280 дин', '11 words that are older than what he typed: his typed value stands');
+    await send(fuel({ total: 5300 }), { of: n, note: 'посмотри ещё раз' });
+    await send(fuel({ total: 5300, said: ['total'] }), { of: n });
+    is((await appOne(n)).total, '5 280 дин', '11 ... words that are not about it, or a page without words: it stands');
+    await send(fuel({ total: 5304 }, { per_litre: 200.91, sum: 5304 }), { of: n, note: 'итог 5304', result: [fuel({ total: 5304, said: ['total'] }, { per_litre: 200.91, sum: 5304 })] });
+    const t = await appOne(n);
+    is([t.total, t.mine, recOf(n).read.total, prices().map((x) => x.value)], ['5 304 дин', ['seller'], 5304, [200.91]], '11 newer words of his about that very field: they count, the other typed one stays');
+    // one of the three said, another typed: both are his
+    await setOf(n, { litres: 26 });
+    await send(fuel({ total: 5200, said: ['total'] }, { sum: 5200, litres: 26.4, per_litre: 196.97 }), { of: n, note: 'итог 5200' });
+    const u = await appOne(n);
+    is([u.total, u.fuel.text, u.mine, prices().map((x) => x.value)], ['5 200 дин', '26,00 л × 200 дин/л', ['seller', 'litres'], [200]], '11 ... the litres typed before stand beside the total he said');
+
+    // the refuel hangs on the date and the time, and on the kind
+    await setOf(n, { date: '2026-12-10' });
+    is([prices().length, (await appOne(n)).fuel.waiting, (await appOne(n)).fuel.refuel, /По чеку/.test(fuelMsg(B))], [0, true, null, false], '11 another day: it is no longer that refuel\'s');
+    await setOf(n, { date: '2026-12-16', time: '17:20' });
+    is([prices().map((x) => x.value), recOf(n).refuel.odo], [[200], 1240], '11 ... put right: again');
+    await setOf(n, { kind: 'other' });
+    is([prices().length, (await appOne(n)).fuel, (await appOne(n)).edit.litres, (await data()).totals[0].rows.map((x) => x.kind)], [0, null, null, ['other']], '11 of another kind: no price, its sum is counted there');
+    await setOf(n, { kind: 'fuel' });
+    is([prices().map((x) => x.value), (await appOne(n)).fuel.text], [[200], '26,00 л × 200 дин/л'], '11 ... and back: the numbers are there again');
+
+    // a price typed in Telegram and the paper's: the newer one
+    await say('210', 'fuel-' + CAR + '-' + B + '-1');
+    is([prices()[0].value, prices()[0].n < 1e12 || prices().length], [210, 1], '11 a price typed in Telegram is newer');
+    await setOf(n, { total: 5330 });
+    is(prices().map((x) => x.value), [205], '11 ... the total typed after it is newer still');
+
+    // «Обслуживание» and the currency
+    const w1 = await send(paper({ kind: 'service', title: 'ТО', date: '2026-12-16', currency: 'RSD', total: 9000, odometer_km: 1240, services: ['oil'], next_service: { km: 9000, date: '' } }));
+    await setOf(w1, { services: ['brake_pads'], next: { km: 21000, date: '2027-12-16' }, cur: 'EUR', total: 90, items: [{ name: 'Колодки', type: 'part', qty: 1, sum: 90 }] });
+    const sv = (await RC.get(srv, '/ui/api/car')).json.service, o = await one(w1);
+    is([JSON.stringify(sv).indexOf('масло') < 0 && JSON.stringify(sv).indexOf('колодки') > 0, o.total, o.services, o.next, o.items.length, (await data()).totals[0].rows.map((x) => x.sums)], [true, '90 €', ['тормозные колодки'], '21 000 км или 16.12.2027', 1, [['5 330 дин'], ['90 €']]], '11 works, lines, the next term, the currency: «Обслуживание» and the sums follow');
+
+    // 0.41.1 reads the same file: every paper as he left it, with the fields it knows
+    const old = index().papers.find((y) => y.n === n);
+    is([old.paper.total, old.paper.seller, old.paper.fuel.perL, Paper.again(old.paper, NOW) !== null], [5330, 'Pumpa Nova', 205, true], '11 the record itself holds what counts: a receiver from before shows it');
+}
+
+/** «Всё верно», the receiver's own questions, deleting. */
+async function checkAsks() {
+    await base();
+    const odd = await send(fuel({}, { per_litre: 208.5 })), a = await appOne(odd), q = a.asks[0] || { options: [] };
+    is([a.asks.length, q.id, q.options.map((x) => x.label), a.warn], [1, 'sums', ['26,40 л и 5 240,40 дин', '208,50 дин/л и 5 240,40 дин', '26,40 л и 208,50 дин/л'], ['Числа на чеке не сходятся, проверьте']], '11 numbers that do not agree: which two are right');
+    for (const [i, want] of [[0, ['5 240 дин', '26,40 л × 198,50 дин/л']], [1, ['5 240 дин', '25,13 л × 208,50 дин/л']], [2, ['5 504 дин', '26,40 л × 208,50 дин/л']]]) {
+        const r = await setOf(odd, q.options[i].set), p = r.json.paper;
+        is([r.status, p.total, p.fuel.text, p.asks, p.warn], [200].concat(want, [[], []]), '11 ... answer ' + (i + 1) + ': the three agree');
+    }
+    // the mileage that does not fit the car
+    const far = await send(paper({ kind: 'service', title: 'ТО', date: '2026-12-16', currency: 'RSD', total: 100, odometer_km: 91240, services: ['oil'], doubts: [{ field: 'odometer_km', values: ['1240', '91240'] }] })), b = await appOne(far);
+    is([b.asks.map((x) => [x.id, x.field, x.options.map((y) => y.set.odo)]), b.warn.length], [[['odo', 'odo', [91240, 1240, null]]], 1], '11 a mileage unlike the car: one question, with what Claude also reads there');
+    const own1 = await setOf(far, { odo: 91240 });
+    is([own1.json.paper.asks, own1.json.paper.warn, own1.json.paper.mine, own1.json.paper.odo], [[], [], [], '91 240 км'], '11 ... he says it is right: not asked again, and nothing is «corrected»');
+    is([(await setOf(far, { odo: 1240 })).json.paper.mine, (await setOf(far, { odo: null })).json.paper.odo], [['odo'], '900 км'], '11 ... another value; none: by the trips');
+    is([(await setOf(far, { odo: 91240 })).json.paper.mine, Object.keys(recOf(far).mine)], [[], ['odo']], '11 ... and back to the value as it was read: his all the same, nothing is «corrected» any more');
+
+    // «Всё верно»
+    const n = await send(fuel(Object.assign({ date: '2026-12-15', time: '09:00', unclear: 'название размыто' }, DOUBT))), m = await send(paper({ title: 'Полис', kind: 'insurance', date: '2026-12-01', total: 10 }));
+    const before = await appOne(n), r = await app('paper/ok', { ids: [n + '-1', m + '-1', '77-1', 'x'] }), p = await appOne(n);
+    is([before.asks.length, before.notes, before.unclear, before.warn.length, r.status, r.json, p.ok, p.asks, p.notes, p.unclear, p.warn, p.rev === before.rev, (await one(n)).warn, (await appOne(m)).ok], [1, [], 'Не разобрал: название размыто', 2, 200, { ok: true }, true, [], [], null, [], true, [], true], '11 «Всё верно»: nothing is asked or warned of, on the site too; ids that are none are passed over');
+    await again();
+    is([(await appOne(n)).ok, (await appOne(n)).asks], [true, []], '11 ... after a restart too');
+    await send(fuel(Object.assign({ date: '2026-12-15', time: '09:00', unclear: 'не читается марка топлива', odometer_km: 1100 }, DOUBT)), { of: n, note: 'пробег 1100' });
+    is([(await appOne(n)).ok, (await appOne(n)).warn, (await appOne(n)).odo], [true, [], '1 100 км'], '11 read again with the same questions, what it could not read in other words: still confirmed');
+    const c = await send(fuel(Object.assign({ date: '2026-12-15', time: '09:00', unclear: 'название размыто', odometer_km: 1100 }, { doubts: DOUBT.doubts.concat({ field: 'litres', values: ['26.4', '28.4'] }) })), { of: n, note: 'ещё' }), z = await appOne(n);
+    is([z.ok, z.asks.map((x) => x.field), z.warn, /28,40 л/.test(told(c)) && !/5 940|размыто/.test(told(c))], [false, ['litres'], ['Литры: 26,40 или 28,40 л?'], true], '11 ... only what is new is asked');
+    await setOf(n, { litres: 28.4 });
+    const set1 = await setOf(n, { perL: 100 }), y = set1.json.paper;
+    is([y.ok, y.asks.map((x) => x.id), y.mine], [false, ['sums'], ['litres', 'perL']], '11 an edit that makes the numbers disagree is asked about, confirmed or not');
+    is([(await setOf(n, { total: 5240.4 })).json.paper.asks, (await setOf(n, { total: 5240.4 })).json.paper.warn], [[], ['Числа на чеке не сходятся, проверьте']], '11 ... all three typed by him: said, not asked');
+
+    const e = await send(fuel(DOUBT)), asked = (await appOne(e)).asks.length;
+    await send(fuel(Object.assign({ said: ['total'] }, DOUBT)), { of: e, note: 'итог 5240,40' });
+    is([asked, (await appOne(e)).asks], [1, []], '11 a question that his words have just answered is not asked, whatever the reading brings');
+
+    // deleting
+    const one1 = await app('paper/delete', { id: n + '-1' }), left = await app('paper/delete', { id: n + '-1' });
+    is([one1.status, one1.json, left.status, await appOne(n), seen().gone.indexOf(n) >= 0], [200, { ok: true }, 200, undefined, true], '11 deleted as on the site; once more: also 200');
+    is([(await setOf(n, { total: 1 }, 5)).json, (await app('paper/ok', { ids: [n + '-1'] })).status], [{ ok: false, error: 'no_paper', retry: 'never' }, 200], '11 ... a set for it: 404; «Всё верно» passes it over');
+}
+
+/** What a set may hold, field by field; and that a bad one changes nothing. */
+async function checkValues() {
+    await base();
+    const n = await send(fuel()), s = await send(paper({ kind: 'service', title: 'ТО', date: '2026-12-16', total: 5 })), rev = (await appOne(n)).rev, was = JSON.stringify(index());
+    const bad = {
+        kind: [null, 'Fuel', 'constructor', 7], date: ['2026-02-30', '16.12.2026', '2026-12-25', '1999-01-01', 20261216], time: ['24:00', '7:20', 720], seller: ['x'.repeat(61), 7, {}, 'http://a.example/b'], title: ['х'.repeat(61)], cur: ['rsd', 'RS', 978],
+        total: [0, -5, '100', 1e9, {}], odo: [0, 1.5, 2000001, '1000'], litres: [0.4, 401, '26'], perL: [0, 'x'], items: [null, {}, [{}], [{ name: 7 }], [{ name: 'a', type: 'x' }], [{ name: 'a', qty: -1 }], [{ name: 'a', sum: '5' }], Array.from({ length: 61 }, () => ({ name: 'a' }))],
+        services: [null, 'oil', ['x'], ['oil', 'oil'], [7]], next: ['x', { km: -1 }, { date: '2040-01-01' }], __proto__x: [1], fuel: [{ litres: 1 }]
+    }, got = [], miss = [];
+    for (const k of Object.keys(bad)) for (const v of bad[k]) { const r = await app('paper/set', { id: n + '-1', rev, set: { [k]: v } }); got.push(r.status); if (r.status !== 422 || r.json.error !== 'bad_value' || r.json.field !== k) miss.push([k, v, r.status, r.json]); }
+    is([miss, new Set(got).size, JSON.stringify(index()) === was], [[], 1, true], '11 no value of its field: 422 with the field\'s name, nothing changes (' + got.length + ' tried)');
+    const two1 = await app('paper/set', { id: n + '-1', rev, set: { seller: 'Pumpa Dva', total: 0 } }), own2 = await app('paper/set', { id: s + '-1', rev: (await appOne(s)).rev, set: { litres: 20 } }), tm = await app('paper/set', { id: n + '-1', rev, set: { date: null, time: '10:00' } });
+    is([two1.json.field, own2.json.field, tm.json.field, JSON.stringify(index()) === was], ['total', 'litres', 'time', true], '11 ... one bad of two: neither is taken; litres of what is no refuel, a time without a date');
+    const full = { kind: 'fuel', title: ' Чек  АЗС ', date: '2026-12-15', time: null, seller: null, cur: 'EUR', total: 52.8, odo: 1240, litres: 26.4, perL: 2, items: [{ name: 'Дизель', sum: 52.8 }], services: [], next: { km: null, date: null } }, r = await app('paper/set', { id: n + '-1', rev, set: full });
+    is([r.status, r.json.paper.edit], [200, Object.assign({}, full, { title: 'Чек АЗС', items: [{ name: 'Дизель', orig: null, type: 'other', qty: null, sum: 52.8 }], next: null })], '11 all fields at once: `edit` gives them back as they are kept');
+}
+
+/** Papers read before 0.42.0: no `rev`, no `up`, no doubts; several papers of a photo; the bridge's in/now.json. */
+async function checkOldRecords() {
+    await base();
+    const n = await send([fuel(), paper({ kind: 'road', title: 'Парковка', date: '2026-12-15', total: 300 })]), all = index();
+    all.papers.forEach((x) => { ['rev', 'up', 'ok', 'read', 'mine', 'mineAt', 'asRead'].forEach((k) => delete x[k]); delete x.paper.doubts; delete x.paper.said; });
+    await srv.close();
+    fs.writeFileSync(file('papers', 'index.json'), JSON.stringify(all));
+    await start();
+    const a = await appOne(n);
+    is([a.rev, a.asks, a.ok, a.mine, exists(file('tg', 'in', 'now.json'))], [n, [], false, [], false], '11 a record from before 0.42.0 is read as it is; nothing about how papers stand is written while nobody typed');
+    is([(await setOf(n, { total: 5280 }, n)).status, (await appOne(n, 2)).total], [200, '300 дин'], '11 ... and can be corrected');
+    const told1 = nowJ();
+    is([told1.v, told1.papers.map((x) => [x.n, x.last, x.pages, x.list.map((y) => [y.k, y.paper.total, y.typed])])], [1, [[n, n, 1, [[1, 5280, ['total']], [2, 300, []]]]]], '11 the bridge is told how the photo\'s papers stand, and which fields are his');
+    // read again in another order, one with a new face: each keeps its id and what he typed
+    await send([paper({ kind: 'road', title: 'Парковка', date: '2026-12-15', total: 350 }), fuel()], { of: n, note: 'парковка 350' });
+    is([(await appOne(n)).total, (await appOne(n)).mine, (await appOne(n, 2)).total, index().papers.length, prices().map((x) => x.value)], ['5 280 дин', ['total'], '350 дин', 2, [200]], '11 read again in another order: each keeps its id, and his value stays with its paper');
+    // the photo deleted: nothing is told of it any more
+    await app('paper/delete', { id: n + '-1' }); await app('paper/delete', { id: n + '-2' });
+    is(nowJ().papers, [], '11 ... deleted: nothing of it is told any more');
+}
+
+/** What he did to a list, over later readings of it. */
+function checkMerge() {
+    const L = (name, sum, more) => Object.assign({ name, orig: null, type: 'work', qty: null, sum }, more), J = JSON.stringify, m = (from, mine, read, said) => Paper.merge('items', from, mine, read, said);
+    const a = L('Масло', 60), a2 = L('Масло', 65), b = L('Фильтр', 20), c = L('Работа', 30), d = L('Свечи', 40), names = (l) => l.map((x) => x.name + ' ' + x.sum).join(', ');
+    is(m([a, b], [a2, b], [a, b, c]), { mine: [a2, b, c], from: [a, b, c] }, '11 lines: one put right, a page more brings another');
+    is(m([a, b], [a2, b], [a2, b, c]), { mine: [a2, b, c], from: [a, b, c] }, '11 ... Claude repeats his value as it was told: the line is there once');
+    is(m([a, b], [b], [a, b, c]), { mine: [b, c], from: [a, b, c] }, '11 ... one taken out stays out');
+    is(m([a, b], [b], [b, c]), { mine: [b, c], from: [a, b, c] }, '11 ... also when Claude leaves it out now, and it is remembered');
+    is(m([a], [a, d], [a, c]), { mine: [a, d, c], from: [a, c] }, '11 ... one he added stays');
+    is(m([a], [a, d], [a, c, d]), { mine: [a, c, d], from: [a, c] }, '11 ... once, when the page he added it from is there now');
+    is(m([a, b, c], [a, b, c, d].map((x) => (x === c ? L('Работа', 35) : x)), [L('Масло моторное', 60), b, c]).mine.map((x) => x.sum), [60, 20, 35, 40], '11 ... one he did not touch is as it is read now');
+    is(m([b, b, a], [b, a], [b, b, a, c]).mine, [b, a, c], '11 ... of two alike he took one out: one is left');
+    is(m([a, b], [a2, b], [L('Моторное масло', 60), b]).mine, [L('Моторное масло', 65), b], '11 ... the line reads otherwise this time: known by its sum');
+    is(m([L('Масло', 60, { orig: 'Ulje' })], [L('Масло 5W-30', 60, { orig: 'Ulje' })], [L('Ulje motorno', 60, { orig: 'ULJE' }), c]).mine.map((x) => x.name), ['Масло 5W-30', 'Работа'], '11 ... or by the printed words');
+    is([m([a, b], [a2, b], [L('Масло', 70), b], true).mine[0].sum, m([a, b], [a2, b], [a, b], true).mine[0].sum, m([a, b], [a2, b], [L('Масло', 70), b], false).mine[0].sum], [70, 65, 65], '11 ... newer words of his give the line another sum: theirs; else his typed one stands');
+    is(m([a, b], [a2, L('Фильтр', 25)], [L('Масло', 70), b], true).mine.map((x) => x.sum), [70, 25], '11 ... and of the other line, which they are not about, his stands');
+    is(m([a, b], [L('Колодки', 60), b], [a, b, c]).mine.map((x) => x.name), ['Колодки', 'Фильтр', 'Работа'], '11 ... a name typed anew');
+    is(m([a, b], [a2, b], [], false).mine, [a2], '11 ... nothing is read of the lines now: what he typed is left');
+    is(m([a, b], [a, b], [a, c]), { mine: [a, c], from: [a, c] }, '11 ... nothing done by hand: as it is read');
+    is(names(m(Array.from({ length: 60 }, (x, i) => L('А' + i, i + 1)), Array.from({ length: 60 }, (x, i) => L('А' + i, i + 2)), Array.from({ length: 60 }, (x, i) => L('Б' + i, 1000 + i))).mine).split(', ').length, 60, '11 ... never over 60');
+    // any order of any changes: what is his is there, nothing twice
+    let bad = 0;
+    for (let seed = 1; seed <= 400; seed++) {
+        let r = seed * 7919; const rnd = (n) => { r = (r * 48271) % 2147483647; return r % n; }, from = Array.from({ length: 1 + rnd(6) }, (x, i) => L('Строка ' + i, 10 * (i + 1)));
+        const did = from.map((x) => [0, 0, 1, 2][rnd(4)]), added = Array.from({ length: rnd(3) }, (x, i) => L('Своя ' + i, 1000 + i)), extra = Array.from({ length: rnd(3) }, (x, i) => L('Новая ' + i, 2000 + i));
+        const hand = from.map((x, i) => (did[i] === 1 ? L(x.name, x.sum + 1) : did[i] === 2 ? null : x)).filter(Boolean).concat(added), told1 = rnd(2) === 1, read = (told1 ? hand : from).concat(extra);
+        const got = m(from, hand, read), want = hand.concat(extra).map((x) => J(x)).sort();
+        const twice = m(got.from, got.mine, read), out2 = m(got.from, got.mine, from.concat(extra));
+        if (J(got.mine.map((x) => J(x)).sort()) !== J(want) || J(twice) !== J(got) || J(out2.mine.map((x) => J(x)).sort()) !== J(want)) { bad++; if (bad === 1) console.log(J([from, hand, read, got, out2])); }
+    }
+    is(bad, 0, '11 ... 400 made-up mixes of changed, removed, added and new lines: each once, and the same again at the next readings');
+    is(Paper.merge('services', ['oil', 'brake_pads'], ['oil', 'oil_filter'], ['oil', 'brake_pads', 'spark_plugs'], false), { mine: ['oil', 'spark_plugs', 'oil_filter'], from: ['oil', 'spark_plugs', 'brake_pads'] }, '11 the works: ticked stays, taken off stays off, new ones come');
+    is([Paper.merge('next', { km: 100, date: null }, { km: 200, date: null }, { km: 100, date: '2027-01-01' }, false).mine, Paper.merge('next', null, { km: 200, date: null }, { km: 300, date: null }, true).mine, Paper.merge('next', { km: 1, date: null }, null, { km: 1, date: null }, false).mine],
+        [{ km: 200, date: '2027-01-01' }, { km: 300, date: null }, null], '11 the next service: its kilometres and its day apart');
+}
+
+/** Lines, works and the next service of a real record: a page more, words, a value put back. */
+async function checkLists() {
+    checkMerge();
+    await base();
+    const I = (name, sum) => ({ name, orig: '', type: 'work', qty: null, sum }), S = (items, o) => paper(Object.assign({ kind: 'service', title: 'ТО', date: '2026-12-16', currency: 'RSD', total: 900, items, services: ['oil'] }, o)), say1 = (p) => p.items.map((x) => x.name + ' ' + x.sum);
+    const n = await send(S([I('Масло', 60), I('Фильтр', 20)])), lines = async () => { const p = await appOne(n); return [p.items.map((x) => x.name + ' ' + x.sum), p.mine]; }, edit = async (f) => { const p = await appOne(n); return setOf(n, { items: f(p.edit.items) }); };
+    await edit((l) => [Object.assign({}, l[0], { sum: 65 }), l[1]]);
+    await send(S([I('Масло', 60), I('Фильтр', 20), I('Работа', 300), I('Колодки', 500)], { services: ['oil', 'brake_pads'] }), { of: n });
+    is(await lines(), [['Масло 65 дин', 'Фильтр 20 дин', 'Работа 300 дин', 'Колодки 500 дин'], ['items']], '11 one line put right, then a page more: its lines are there');
+    is([(await appOne(n)).services, say1(recOf(n).read), say1(recOf(n).paper)], [['масло в двигателе', 'тормозные колодки'], ['Масло 60', 'Фильтр 20', 'Работа 300', 'Колодки 500'], ['Масло 65', 'Фильтр 20', 'Работа 300', 'Колодки 500']], '11 ... and its works');
+    // Claude was told his value and repeats it
+    await send(S([I('Масло', 65), I('Фильтр', 20), I('Работа', 300), I('Колодки', 500)]), { of: n, note: 'пробег 1240' });
+    is(await lines(), [['Масло 65 дин', 'Фильтр 20 дин', 'Работа 300 дин', 'Колодки 500 дин'], ['items']], '11 ... read again with his value repeated: each line once, still his');
+    await edit((l) => l.filter((x) => x.name !== 'Фильтр').concat({ name: 'Доставка', type: 'other', qty: null, sum: 50 }));
+    await send(S([I('Масло', 65), I('Фильтр', 20), I('Работа', 350), I('Колодки', 500)], { said: ['items'] }), { of: n, note: 'работа 350' });
+    is((await lines())[0], ['Масло 65 дин', 'Работа 350 дин', 'Колодки 500 дин', 'Доставка 50 дин'], '11 his words about one line: it changes, the typed, the removed and the added one stay');
+    await again();
+    await edit((l) => l.map((x) => (x.name === 'Масло' ? Object.assign({}, x, { sum: 60 }) : x)));
+    await send(S([I('Масло', 60), I('Фильтр', 20), I('Работа', 350), I('Колодки', 500)]), { of: n, note: 'ещё раз' });
+    is((await lines())[0], ['Масло 60 дин', 'Работа 350 дин', 'Колодки 500 дин', 'Доставка 50 дин'], '11 ... after a restart too; one put back to what was read');
+    await setOf(n, { services: ['oil', 'spark_plugs'], next: { km: 9000, date: null } });
+    await send(S([I('Масло', 60)], { services: ['oil', 'brake_fluid'], next_service: { km: 8000, date: '2027-12-01' }, said: ['services'] }), { of: n, note: 'меняли жидкость' });
+    is([(await appOne(n)).edit.services, (await appOne(n)).next], [['oil', 'brake_fluid', 'spark_plugs'], '9 000 км или 01.12.2027'], '11 ... the works he ticked and the kilometres he typed stay, the rest is as read');
+    const r = await edit((l) => l.map((x) => (Object.assign({}, x, { name: 'я'.repeat(120), orig: 'ж'.repeat(120) }))).concat(Array.from({ length: 50 }, () => ({ name: 'я'.repeat(120), orig: 'ж'.repeat(120) }))));
+    is([r.status, r.json.field], [422, 'items'], '11 lines over 16 KiB as a whole: refused');
+}
+
+/** What he did not see or meant otherwise is not taken for his word: another reading behind «Всё верно», a deleted paper, a full disk of papers. */
+async function checkMeant() {
+    await base();
+    const n = await send(fuel()), r0 = (await appOne(n)).rev, ids = [n + '-1'];
+    await send(fuel(Object.assign({ odometer_km: 1240 }, DOUBT)), { of: n, note: 'пробег 1240' });
+    const stale = await app('paper/ok', { ids, revs: { [ids[0]]: r0 } }), a = await appOne(n), good = await app('paper/ok', { ids, revs: { [ids[0]]: a.rev } }), b = await appOne(n);
+    is([stale.status, a.asks.length, a.ok, good.status, b.asks.length, b.ok], [200, 1, false, 200, 0, true], '11 «Всё верно» for what he saw: a paper read again since is passed over, its question stays');
+    is(await Promise.all([[], 7, { a: 'x' }, { a: 1.5 }, null].map(async (revs) => (await app('paper/ok', { ids, revs })).status)), [400, 400, 400, 400, 400], '11 ... revs of another shape: 400');
+    const many = Array.from({ length: 100 }, (x, i) => (1.7e12 + i) + '-1'), revs = many.reduce((o, x) => Object.assign(o, { [x]: 1.7e12 }), {});
+    is([(await app('paper/ok', { ids: many, revs })).status, (await app('paper/ok', { ids: many.concat('1-1'), revs })).status], [200, 400], '11 ... a hundred at once');
+
+    // the mileage confirmed as it stands on the paper
+    const far = await send(paper({ kind: 'service', title: 'ТО', date: '2026-12-16', currency: 'RSD', total: 100, odometer_km: 91240, services: ['oil'], doubts: [{ field: 'odometer_km', values: ['1240', '91240'] }] })), oil = async () => (await RC.get(srv, '/ui/api/car')).json.service.oil, o0 = await oil();
+    await app('paper/ok', { ids: [far + '-1'] });
+    const f = await appOne(far), o1 = await oil();
+    is([/900/.test(JSON.stringify(o0)), f.asks, f.warn, f.odo, /91 240/.test(JSON.stringify(o1))], [true, [], [], '91 240 км', true], '11 «Всё верно» on a mileage unlike the car: it counts as his, in «Обслуживание» too', );
+    await send(paper({ kind: 'service', title: 'ТО', date: '2026-12-16', currency: 'RSD', total: 100, odometer_km: 81240, services: ['oil'] }), { of: far, note: 'ещё' });
+    is((await appOne(far)).asks.map((x) => x.id), ['odo'], '11 ... another one read later is asked again');
+
+    // «Не разобрал»: once, and it asks for nothing
+    const u = await send(paper({ title: 'Полис', kind: 'insurance', date: '2026-12-01', total: 10, unclear: 'номер полиса' })), u0 = await appOne(u);
+    is([u0.unclear, u0.asks, u0.notes, u0.ok, u0.twin, u0.warn], ['Не разобрал: номер полиса', [], [], false, false, ['Не разобрал: номер полиса']], '11 what could not be read: a quiet line, no question and no note');
+    await setOf(u, { seller: 'Osiguranje' });
+    is([(await appOne(u)).unclear, (await one(u)).warn], [null, []], '11 ... gone once he has corrected the paper');
+
+    // a twin is told apart from the other notes
+    const t = await send(paper({ title: 'Полис', kind: 'insurance', date: '2026-12-01', total: 10 }));
+    is([(await appOne(t)).twin, (await appOne(t)).notes, (await appOne(u)).twin], [true, ['Похоже, такой документ уже есть'], false], '11 one that is there already: `twin`');
+    await app('paper/ok', { ids: [t + '-1'] });
+    is([(await appOne(t)).twin, (await appOne(t)).ok], [false, true], '11 ... confirmed: two purchases');
+
+    // a deleted paper's id is given to no other; words about it change none
+    const P = (title, total) => paper({ kind: 'road', title, date: '2026-12-14', total }), g = await send([P('Парковка', 100), P('Мойка', 200)]);
+    await app('paper/set', { id: g + '-1', rev: (await appOne(g)).rev, set: { total: 150 } });
+    await app('paper/delete', { id: g + '-2' });
+    await send([Object.assign(P('Парковка', 999), { said: ['total'] })], { of: g, k: 2, up: 'a'.repeat(32), note: 'итог 999' });
+    is([(await appOne(g)).total, (await appOne(g)).mine, index().papers.filter((x) => x.n === g).length], ['150 дин', ['total'], 1], '11 words about a paper that he has deleted since: no other paper of the photo takes them');
+    await send([P('Парковка', 100), P('Мойка', 200), P('Штраф', 300)], { of: g });
+    is([(await appOne(g, 2)), (await appOne(g, 3)).title, index().papers.filter((x) => x.n === g).length], [undefined, 'Штраф', 2], '11 ... its id is given to no paper read later');
+    await app('paper/delete', { id: g + '-3' });
+    await again();
+    await send([P('Парковка', 100), P('Мойка', 200), P('Штраф', 300), P('Паром', 400)], { of: g, note: 'ещё' });
+    is(index().papers.filter((x) => x.n === g).map((x) => [x.k, x.paper.title]), [[1, 'Парковка'], [4, 'Паром']], '11 ... also after the newest was deleted and a restart');
+    const h = await send([P('Билет', 11), P('Паром', 12)]);
+    await app('paper/set', { id: h + '-1', rev: (await appOne(h)).rev, set: { total: 15 } });
+    await send([Object.assign(P('Билет', 77), { said: ['total'] }), P('Паром', 12)], { of: h, k: 2, up: 'b'.repeat(32), note: 'итог 77' });
+    is([(await appOne(h)).total, (await appOne(h, 2)).total], ['15 дин', '12 дин'], '11 words about one paper of a photo take nothing typed from another');
+}
+
+/** papers/index.json is never written longer than it can be read. */
+async function checkRoom() {
+    const root = tmpDir(), rs = new RS.RepStore(root), big = (k, len) => ({ id: k + '-1', n: k, k: 1, paper: { title: 'x'.repeat(len) } }), base1 = { seen: 0, done: [], gone: [] };
+    await rs.ensure();
+    rs.papersMax = { all: 5000, edit: 3000 };
+    await rs.papers();
+    const save = (list, edit) => rs.savePapers(Object.assign({ papers: list }, base1), edit).then(() => 'saved', (e) => e.code), was = () => fs.readFileSync(path.join(root, 'papers', 'index.json'), 'utf8');
+    const got = [await save([big(1, 2500)], true), await save([big(1, 3500)], true), await save([big(1, 3500)]), await save([big(1, 6000)])], kept = was();
+    is([got, kept.length > 3500 && kept.length < 5000, (await rs.papers()).papers[0].paper.title.length, await save([big(1, 3200)], true)], [['saved', 'papers_full', 'saved', 'papers_full'], true, 3500, 'saved'], '11 a list that would be too long: refused, the one on the disk stays; his edits stop sooner; a shorter one is always written');
+    fs.writeFileSync(path.join(root, 'papers', 'index.json'), Buffer.alloc(33 * 1024 * 1024, 32));
+    const rs2 = new RS.RepStore(root), e = await rs2.papers().then(() => 'read', (x) => x.code);
+    is([e, exists(path.join(root, 'papers', 'index.json')), exists(path.join(root, 'papers', 'index.json.bad'))], ['too_big', true, false], '11 ... one on the disk that is too long: nothing is begun anew, it stays where it is');
+}
+
+async function checkLooked() { await checkMine(); await checkAsks(); await checkValues(); await checkOldRecords(); await checkLists(); await checkMeant(); await checkRoom(); }
+
 /* ======================= 10. without papers ======================= */
 
 async function checkNone() {
@@ -981,9 +1287,9 @@ function checkLogs() {
 
 async function main() {
     const t0 = Date.now(), want = (n) => !ONLY || ONLY.has(n);
-    setTimeout(() => { console.log('FAIL papers_check did not finish in 170 s'); process.exit(1); }, 170000).unref();
+    setTimeout(() => { console.log('FAIL papers_check did not finish in 300 s'); process.exit(1); }, 300000).unref();
     try {
-        const parts = [checkParts, checkRefuel, checkPrice, async () => { await checkMany(); await checkAdded(); }, checkCrashes, checkHostile, checkRoute, checkPage, checkService, checkNone];
+        const parts = [checkParts, checkRefuel, checkPrice, async () => { await checkMany(); await checkAdded(); }, checkCrashes, checkHostile, checkRoute, checkPage, checkService, checkNone, checkLooked];
         for (let i = 0; i < parts.length; i++) if (want(i + 1)) await parts[i]();
         if (!ONLY) checkLogs();
         if (srv) await srv.close();

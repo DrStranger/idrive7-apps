@@ -102,7 +102,7 @@ const when = (ms) => new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Belgra
 /** A JPEG by its headers, 1200 x 900, with its name inside: the fake Claude reads that. */
 const jpg = (name) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, 900 >> 8, 900 & 255, 1200 >> 8, 1200 & 255, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]), Buffer.from('<' + name + '>'), crypto.randomBytes(5000)]);
 const pdf = (name) => Buffer.concat([Buffer.from('%PDF-1.7\n<' + name + '>'), crypto.randomBytes(3000)]);
-const page = (o) => Object.assign({ title: '', pages: [1], date: '', time: '', seller: '', currency: 'RSD', total: null, odometer_km: null, fuel: null, items: [], services: [], next_service: null, unclear: '' }, o);
+const page = (o) => Object.assign({ title: '', pages: [1], date: '', time: '', seller: '', currency: 'RSD', total: null, odometer_km: null, fuel: null, items: [], services: [], next_service: null, unclear: '', doubts: [], said: [] }, o);
 const item = (name, type, qty, sum, orig) => ({ name, orig: orig || '', type, qty, sum });
 const fuelPaper = (litres, per, o) => page(Object.assign({ kind: 'fuel', title: 'Чек с заправки', seller: 'SellerCanary Petrol', total: Math.round(litres * per * 100) / 100, fuel: { litres, per_litre: per, sum: Math.round(litres * per * 100) / 100, type: 'Evro 95' } }, o));
 /** By the name in the first picture. fix: what a correction makes of it. */
@@ -140,7 +140,7 @@ function fakeClaude() {
         const blocks = b.messages[0].content, files = blocks.filter((x) => x.type === 'image' || x.type === 'document').map((x) => Buffer.from(x.source.data, 'base64'));
         const words = blocks[blocks.length - 1].text || '', names = files.map((f) => (/<([a-z]+-?\d*)>/.exec(f.toString('latin1')) || [])[1]);
         const part = (tag) => (new RegExp('<' + tag + '>\\n([\\s\\S]*?)\\n</' + tag + '>').exec(words) || [])[1] || null;
-        const q = { count, names, files, note: part('owner_note'), fix: part('owner_correction'), former: JSON.parse(part('former_result') || 'null'), model: b.model };
+        const q = { count, names, files, note: part('owner_note'), fix: part('owner_correction'), former: JSON.parse(part('former_result') || 'null'), typed: (/typed some fields himself \((.*?)\)\. /.exec(words) || [])[1] || null, model: b.model };
         s.reqs.push(q);
         if (h['x-api-key'] !== KEY || !h['anthropic-version'] || s.mode === 'key') return no(401, 'authentication_error');
         if (Number(h['content-length']) !== raw.length || (!count && (!b.max_tokens || !b.output_config || b.temperature !== undefined)) || names.some((x) => !x)) return no(400, 'invalid_request_error');
@@ -150,7 +150,7 @@ function fakeClaude() {
         let papers = name === 'shot' ? [page({ kind: 'other', title: 'Снимок ' + i, total: 1000 + Number(i) })] : READS[name]();
         if (name === 'work' && names.length === 3) papers[0].pages = [1, 2, 3];               // the PDF of the same work order
         // a correction: the former result with the numbers of his words
-        if (q.fix) papers = q.former.papers.map((p) => Object.assign({}, p, /^пробег/.test(q.fix) ? { odometer_km: Number(/\d+/.exec(q.fix)[0]) } : { total: Number(/\d+/.exec(q.fix)[0]), unclear: '' }));
+        if (q.fix) papers = q.former.papers.map((p) => Object.assign({}, p, /заново$/.test(q.fix) ? Object.assign(READS[name]()[0], { odometer_km: Number(/\d+/.exec(q.fix)[0]), said: ['odometer_km'] }) : /^сумма/.test(q.fix) ? { total: Number(/\d+/.exec(q.fix)[0]), said: ['total'] } : /^пробег/.test(q.fix) ? { odometer_km: Number(/\d+/.exec(q.fix)[0]) } : { total: Number(/\d+/.exec(q.fix)[0]), unclear: '' }));
         return setTimeout(() => send(200, {
             id: 'msg_e2e', type: 'message', role: 'assistant', model: b.model, content: [{ type: 'text', text: JSON.stringify({ papers }) }], stop_reason: 'end_turn', usage: { input_tokens: 5000, output_tokens: 1000 }
         }, s.answers++), s.delay);
@@ -241,7 +241,8 @@ async function world() {
     };
     /** His message with a photo, a reply, or the id of a paper from the app, once the receiver has told the bridge that it is done: -> { n, text, msg: the bot's answer }. */
     w.done = async (m) => {
-        const j = await w.jobOf(m), a = await w.answer('paper-' + j.n);
+        // (of a paper from the app nothing is said: APP.md «Looking a paper over»)
+        const j = await w.jobOf(m), a = typeof m === 'string' ? { text: null } : await w.answer('paper-' + j.n);
         await until(() => (readJ(file('tg', 'in', 'papers.json')) || {}).seen >= j.n, 'the bridge is told of ' + j.n);
         return { n: j.n, text: a.text, msg: a };
     };
@@ -251,7 +252,9 @@ async function world() {
     /** The app: what it reads, one page, «send»; a whole paper of these pages -> its id. */
     w.app = async (p) => (await appReq(w.srv.port, w.key, 'GET', p)).json;
     w.page = (id, i, data) => appReq(w.srv.port, w.key, 'POST', pageOf(id, i), data, isPdf(data) ? 'application/pdf' : 'image/jpeg');
-    w.send = (id, pages, note) => appReq(w.srv.port, w.key, 'POST', 'upload/send', JSON.stringify(Object.assign({ id, pages }, note === undefined ? {} : { note })), 'application/json');
+    w.send = (id, pages, note, of) => appReq(w.srv.port, w.key, 'POST', 'upload/send', JSON.stringify(Object.assign({ id, pages }, note === undefined ? {} : { note }, of ? { of } : {})), 'application/json');
+    /** What the app changes of a paper: ok, set, say, delete. */
+    w.post = (what, body) => appReq(w.srv.port, w.key, 'POST', 'paper/' + what, JSON.stringify(body), 'application/json');
     w.upload = async (pages, note) => {
         const id = upId(), st = [];
         for (let i = 0; i < pages.length; i++) st.push((await w.page(id, i + 1, pages[i])).status);
@@ -554,10 +557,10 @@ async function checkApp(w) {
     is([twice.map((r) => [r.status, r.json]), jobsOf(id).length, up()], [[[200, { ok: true, id, known: true }], [200, { ok: true, known: true }]], 1, []], '6 ... «send» and a page once more: known, nothing new');
     w.cl.mode = null;
     await w.again();
-    const a = await w.done(id), n = a.n, q = w.cl.reads()[reads + 1], names = [n + '-1.jpg', n + '-2.jpg'], card = '📄 Платная дорога · 10.12.2026 · SellerCanary Putevi\n';
+    const a = await w.done(id), n = a.n, q = w.cl.reads()[reads + 1], names = [n + '-1.jpg', n + '-2.jpg'], card = 'SellerCanary Putevi';
     is([w.cl.reads().length - reads, q.names, q.files.map((f, i) => f.equals([p1, p2][i])), q.note, q.fix, jobsOf(id).map((x) => [x.n, x.state, x.bills])], [2, ['toll-1', 'toll-2'], [true, true], 'NoteCanary из приложения и вторая строка', null, [[n, 'read', 2]]],
         '6 both stopped while Claude read: asked again with both pages and his words, still one job, both requests counted');
-    ok(a.text.indexOf('📱 Из приложения\n' + card) === 0 && a.text.slice(-TAIL.length) === TAIL && w.tg.said.filter((x) => x.text === a.text).length === 1, '6 the answer in the chat says where the paper came from, once', a.text);
+    ok(!w.tg.said.some((x) => x.text.indexOf(card) >= 0) && !list(w.file('tg', 'queue')).some((x) => x.indexOf('paper-' + n) === 0), '6 nothing is said of it in the chat: it is looked over in the app');
     const rec = await w.one(n), mine = await w.app('papers'), got = await appReq(w.srv.port, w.key, 'GET', 'paper?f=' + names[1]);
     is([rec.title, rec.total, rec.note, rec.sentText, rec.pages, names.map((x, i) => fs.readFileSync(w.file('papers', 'files', x)).equals([p1, p2][i])), got.status, got.buf.equals(p2)],
         ['Платная дорога', '61 700 дин', 'NoteCanary из приложения и вторая строка', when(at), names.map((x) => ({ href: '/ui/papers/' + x, pdf: false })), [true, true], 200, true], '6 one record with its own two pictures, his words and the time of «send»; the app gets the picture back');
@@ -583,18 +586,45 @@ async function checkApp(w) {
     w.cl.delay = 0;
     const turns = seen.filter((x, i) => x !== seen[i - 1]).join(' ');           // (for one answer there may be neither)
     ok(seen.indexOf('rp') < 0 && (turns === 'r- -p' || turns === 'r- -- -p'), '6 a PDF: the app has its row until the paper is there, never both', turns);
-    is([counts() - counted, last.names, last.files[0].equals(doc), last.note, b.text.split('\n').slice(0, 2), one.note, one.pages, fs.readFileSync(w.file('papers', 'files', b.n + '-1.pdf')).equals(doc), jobsOf(id2)[0].pages.map((p) => [p.f, p.mid, p.kind])],
-        [1, ['parts-1'], true, null, ['📱 Из приложения', '📄 Запчасти · 11.12.2026'], null, [{ href: '/ui/papers/' + b.n + '-1.pdf', pdf: true }], true, [[null, null, 'doc']]], '6 ... counted first, read as it is, filed with its file');
+    is([counts() - counted, last.names, last.files[0].equals(doc), last.note, b.text, one.note, one.pages, fs.readFileSync(w.file('papers', 'files', b.n + '-1.pdf')).equals(doc), jobsOf(id2)[0].pages.map((p) => [p.f, p.mid, p.kind])],
+        [1, ['parts-1'], true, null, null, null, [{ href: '/ui/papers/' + b.n + '-1.pdf', pdf: true }], true, [[null, null, 'doc']]], '6 ... counted first, read as it is, filed with its file');
     is([told(), pile(), up(), w.ups().sort()], [{ v: 1, seen: b.n, gone: gone0 }, pile0.concat(names, b.n + '-1.pdf').sort(), [], [id, id2].sort()], '6 ... the bridge is told, its folder is exact, the hand-over is gone');
     await checkTypes(w, 'papers from the app');
 
-    // a reply in Telegram to the answer corrects it; «удали» deletes it
-    const c = await w.done(w.tg.reply('итого 62000', a.msg)), qc = w.cl.reads().pop();
-    is([qc.fix, qc.names, qc.note, qc.former.papers[0].total, c.n > b.n, c.text.indexOf(card), (await w.one(n)).total, w.index().papers.filter((x) => x.n === n).map((x) => x.last), (await w.app('papers')).waiting],
-        ['итого 62000', ['toll-1', 'toll-2'], 'NoteCanary из приложения и вторая строка', 61700, true, 0, '62 000 дин', [c.n], []], '6 a reply in Telegram to the answer corrects the app\'s paper: the pages again, one record; that answer is his own chat\'s');
-    const d = await w.done(w.tg.reply('удали', b.msg)), left = await w.app('papers');
-    is([d.text, await w.one(b.n), list(w.file('papers', 'files')).filter((x) => x.indexOf(b.n + '-') === 0), left.waiting, left.papers.some((x) => x.id === b.n + '-1'), told().gone.indexOf(b.n) >= 0], ['Удалил', undefined, [], [], false, true],
-        '6 «удали» as a reply: the app\'s paper goes from the records, the files and the app');
+    // looked over in the app: he types the total, then says something else in words, and Claude reads the pages again with the old total
+    const pid = n + '-1', of = async () => (await w.app('papers')).papers.find((x) => x.id === pid), said0 = w.tg.said.length;
+    const set1 = await w.post('set', { id: pid, rev: (await of()).rev, set: { total: 61500, seller: 'SellerCanary Novi' } });
+    is([set1.status, set1.json.paper.total, set1.json.paper.mine, (await w.one(n)).total, (await w.one(n)).seller], [200, '61 500 дин', ['total', 'seller'], '61 500 дин', 'SellerCanary Novi'], '6 he types the total and the seller in the app: the paper has them, on the site too');
+    w.cl.mode = 'hold';
+    const reads1 = w.cl.reads().length, say1 = upId(), r1 = await w.post('say', { id: pid, say: say1, text: 'пробег 9000 заново' });
+    await until(() => w.cl.reads().length === reads1 + 1, 'the request of his words');
+    await until(() => !up().length, 'the hand-over of his words goes too');
+    const hold = await of();
+    is([r1.status, r1.json, hold.busy, (await w.app('papers')).waiting, up()], [201, { ok: true }, 'Перечитываю', [], []], '6 his words: taken, the paper says that it is being read again');
+    w.cl.mode = null;
+    await w.again();
+    const c = await w.done(say1), qc = w.cl.reads().pop(), now1 = await of();
+    is([qc.fix, qc.names, qc.note, qc.former.papers[0].total, qc.former.papers[0].seller, qc.typed], ['пробег 9000 заново', ['toll-1', 'toll-2'], 'NoteCanary из приложения и вторая строка', 61500, 'SellerCanary Novi', 'entry 1: total, seller'], '6 ... Claude gets the pages, the paper as it stands and which fields are his');
+    is([now1.total, now1.seller, now1.odo, now1.mine, now1.busy, now1.up, w.index().papers.filter((x) => x.n === n).map((x) => [x.id, x.last, x.read.total])], ['61 500 дин', 'SellerCanary Novi', '9 000 км', ['total', 'seller'], null, id, [[pid, c.n, 61700]]],
+        '6 ... it read 61 700 once more: what he typed stands, the mileage is new, one record');
+    const say2 = upId();
+    await w.post('say', { id: pid, say: say2, text: 'сумма 62000' });
+    await w.done(say2);
+    is([(await of()).total, (await of()).mine, (await w.post('say', { id: pid, say: say2, text: 'сумма 62000' })).json], ['62 000 дин', ['seller'], { ok: true, known: true }], '6 words about the total itself: they are newer; the same «say» again is known');
+
+    // a page more, «Всё верно», the restart of both
+    const add = upId(), p3 = jpg('toll-3');
+    await w.page(add, 1, p3);
+    const r3 = await w.send(add, 1, undefined, pid);
+    await w.done(add);
+    const q3 = w.cl.reads().pop(), third = n + '-3.jpg';
+    is([r3.status, q3.names, fs.readFileSync(w.file('papers', 'files', third)).equals(p3), (await w.app('papers')).papers.filter((x) => x.id.indexOf(n + '-') === 0).length, (await w.app('papers')).waiting], [201, ['toll-1', 'toll-2', 'toll-3'], true, 1, []], '6 a page added in the app: read with those before, one paper still');
+    is([(await w.post('ok', { ids: [pid, b.n + '-1'] })).json, (await of()).ok, (await of()).warn, w.tg.said.slice(said0).filter((x) => !/^Вход на сайт/.test(x.text)).map((x) => x.text)], [{ ok: true }, true, [], []], '6 «Всё верно»; of all this not a word in Telegram');
+    await checkTypes(w, 'papers corrected in the app');
+    names.push(third);
+    const gone1 = await w.post('delete', { id: b.n + '-1' }), left = await w.app('papers');
+    is([gone1.status, await w.one(b.n), list(w.file('papers', 'files')).filter((x) => x.indexOf(b.n + '-') === 0), left.waiting, left.papers.some((x) => x.id === b.n + '-1'), told().gone.indexOf(b.n) >= 0], [200, undefined, [], [], false, true],
+        '6 deleted in the app: the paper goes from the records, the files and the app, and the bridge is told');
     NOW += 2 * MIN;
     await until(() => !jobsOf(id2).length && pile().indexOf(b.n + '-1.pdf') < 0, 'the bridge forgets the deleted paper of the app');
     const late = await w.send(id2, 1, null);
@@ -744,7 +774,7 @@ async function checkKills() {
     is(inUp().filter((x) => x.indexOf(k11.id) === 0), [k11.id + '-1.jpg', k11.id + '.json'], '4 K11 the bridge has its copy and took nothing of the hand-over away');
     up('receiver');
     const M = sheets.length;
-    const all = () => jobs().length >= N + M && jobs().every((j) => (j.state === 'read' ? index().some((x) => x.n === j.n) && sent().indexOf('paper-' + j.n) >= 0 : j.state === 'failed' && j.told === j.why));
+    const all = () => jobs().length >= N + M && jobs().every((j) => (j.state === 'read' ? index().some((x) => x.n === j.n) && (!!j.up || sent().indexOf('paper-' + j.n) >= 0) : j.state === 'failed' && j.told === j.why));
     await until(all, 'every photo is read and answered', 40000);
     await sleep(300);
     const by = msgs.map((m) => jobs().filter((j) => j.pages[0].mid === m.message_id)), done = by.filter((l) => l.length === 1 && l[0].state === 'read').map((l) => l[0]);
@@ -760,8 +790,8 @@ async function checkKills() {
         '4 ... a paper of the app with its own sum and its own pages, whatever died on its way; nothing is left of the hand-overs, their ids are kept');
     const asked = photos.map((p) => cl.reads().filter((q) => q.files[0].equals(p)).length);
     ok(asked.every((x) => x >= 1 && x <= 3) && jobs().every((j) => j.bills >= 1 && j.bills <= 3), '4 ... at most three billed requests each', asked);
-    const asked2 = sheets.map((x) => cl.reads().filter((q) => q.files.length === x.data.length && q.files.every((f, i) => f.equals(x.data[i]))).length), said2 = sheets.map((x) => tg.said.filter((y) => y.text.indexOf('📱 Из приложения\n📄 Снимок ' + x.k + ' ·') === 0).length);
-    ok(asked2.every((x) => x >= 1 && x <= 3) && cl.reads().every((q) => q.files.length <= 2) && filed.every((x) => said2[sheets.indexOf(x)] >= 1), '4 ... the same for the app\'s papers: every request with all its pages, an answer that says where it came from', [asked2, said2]);
+    const asked2 = sheets.map((x) => cl.reads().filter((q) => q.files.length === x.data.length && q.files.every((f, i) => f.equals(x.data[i]))).length), said2 = sheets.map((x) => tg.said.filter((y) => y.text.indexOf('Снимок ' + x.k + ' ·') >= 0).length);
+    ok(asked2.every((x) => x >= 1 && x <= 3) && cl.reads().every((q) => q.files.length <= 2) && said2.every((x) => x === 0), '4 ... the same for the app\'s papers: every request with all its pages, and not a word of them in the chat', [asked2, said2]);
     const words = msgs.map((m, i) => tg.said.filter((x) => x.text.indexOf('📄 Снимок ' + i + ' ·') === 0).length), twice = words.reduce((a, x) => a + Math.max(0, x - 1), 0);
     ok(done.every((j) => words[msgs.findIndex((m) => m.message_id === j.pages[0].mid)] >= 1) && twice <= kills, '4 ... an answer in the chat; twice only when the bridge died between sending and writing it down (' + twice + ' of ' + kills + ' kills)', words);
     if (VERBOSE) console.log('info 4 killed at (jobs/records): ' + at.join(' ') + '; requests ' + asked.join('') + ', of the app\'s ' + asked2.join('') + '; the month ' + JSON.stringify((readJ(file('tg', 'out', 'papers.json')) || {}).spent));

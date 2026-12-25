@@ -40,7 +40,7 @@ const B = require('./bmw');
 const K = require('./keys');
 const P = require('./plan');
 
-const VERSION = '0.41.1';
+const VERSION = '0.42.0';
 const UA = 'catrec-cardata/' + VERSION;
 const STREAM_HOST = 'customer.streaming-cardata.bmwgroup.com', STREAM_PORT = 9000;
 const SCOPE = 'authenticate_user openid cardata:api:read cardata:streaming:read';
@@ -1111,7 +1111,7 @@ function start(opts) {
             hear(obj, t);
             if (!got.length && !K.knownForm(obj)) { odd('shape'); return; }
             st.stream.msg = t;                                             // the car speaks, though perhaps not of what we ask
-            if (!got.length) { dropped('shape'); return; }
+            if (!got.length) return;                                        // only keys we do not use, or none with a value: heard.json has their names, the log needs no word
             let any = false, watch = false, look = false, said = false;
             got.forEach((x) => {
                 if (!K.merge(st.f, x)) return;

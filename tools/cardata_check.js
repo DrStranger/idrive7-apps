@@ -494,6 +494,14 @@ async function checkKeys() {
     [33, 33.3, 33.2, 33.5, 61, 61, 410, 161, 58210, 1609, 12.61, 12.6, 8200, -300, 161], '1 litres, percent, kilometres (miles turned), volts: taken, rounded as the contract says');
     is([v(KEY.tyre_fl, '230', 'kPa'), v(KEY.tyre_fr, '2.3', 'bar'), v(KEY.tyre_rl, '35', 'psi'), v(KEY.tyre_rr, '250'), v(KEY.tyre_fl_t, '2.4'), v(KEY.tyre_fr_t, '240', 'kPa'), v(KEY.tyre_rl_t, '20'), v(KEY.tyre_rr_t, '0.4', 'bar'), v(KEY.tyre_fl, '600', 'kPa'), v(KEY.tyre_fl, '500', 'kPa'), v(KEY.tyre_fl, '50', 'kPa')],
         [2.3, 2.3, 2.41, 2.5, 2.4, 2.4, 'none', 'none', 'none', 5, 0.5], '1 a tyre: kPa, bar, psi; without a unit by its size; what is neither is nothing');
+    is([v(KEY.tyre_fl, 230, 'KPA'), v(KEY.tyre_fl, '230', 'kpa'), v(KEY.tyre_fl, '230', ' kPa '), v(KEY.tyre_fl, '2.3', 'BAR'), v(KEY.tyre_fl_t, '240', 'kilopascal'), v(KEY.fuel_pct, '61', 'percent'), v(KEY.fuel_pct, '61', 'PERCENT'),
+        v(KEY.range_km, '100', 'miles'), v(KEY.odo_km, '58210', 'kilometers'), v(KEY.fuel_l, '33', 'liters'), v(KEY.volt, '12.6', 'volt')], [2.3, 2.3, 2.3, 2.3, 2.4, 61, 61, 161, 58210, 33, 12.6],
+    '1 a unit in other letters or as a word, as the stream has it: taken');
+    {
+        const told = [], hear1 = (f, why, detail) => told.push([f, why, detail]);
+        K.take(KEY.tyre_fl, { value: '2.3', unit: 'Atm', timestamp: iso(t) }, t, hear1); K.take(KEY.tyre_fl, { value: '2.3', unit: 'WBA0 7', timestamp: iso(t) }, t, hear1);
+        is(told, [['tyre_fl', 'unit', 'atm'], ['tyre_fl', 'unit', null]], '1 a unit that is not taken is told by its name when it is only letters');
+    }
     is([v(KEY.fuel_l, '33', 'gal'), v(KEY.tyre_fl, '2.3', 'atm'), v(KEY.volt, '12600', 'mV'), v(KEY.odo_km, '5', 'constructor'), v(KEY.fuel_pct, '61', 5), v(KEY.range_km, '410', 'KM '.repeat(9))], ['none', 'none', 'none', 'none', 'none', 'none'],
         '1 a unit that is not taken: nothing');
     is([v(KEY.fuel_l, '201'), v(KEY.fuel_l, '-1'), v(KEY.fuel_pct, '101'), v(KEY.range_km, '3001'), v(KEY.odo_km, '2000001'), v(KEY.volt, '4.9'), v(KEY.volt, '20.1'), v(KEY.service_km, '100001'), v(KEY.service_km, '-100001')],
@@ -535,7 +543,7 @@ async function checkKeys() {
     const say = (f, why, detail) => said.push([f, why, detail].join(':'));
     K.take(KEY.lock, e('DOUBLE_LOCKED'), now, say); K.take(KEY.door_fd, e('Wba0canary0000017'), now, say); K.take(KEY.fuel_l, e('33', 'gal'), now, say); K.take(KEY.fuel_l, e('999'), now, say);
     K.take(KEY.volt, e('12.6', 'V', 'soon'), now, say); K.take(KEY.lock, e('A'.repeat(65)), now, say); K.take(KEY.odo_km, e('1e3'), now, say); K.take(KEY.hood, e('WBA0CANARY0000017'), now, say);
-    is(said, ['lock:word:DOUBLE_LOCKED', 'door_fd:word:', 'fuel_l:unit:', 'fuel_l:range:', 'volt:time:', 'lock:long:', 'odo_km:word:', 'hood:word:'], '1 what was not understood is told with its reason; BMW\'s word only when it is one (capitals), never an identifier');
+    is(said, ['lock:word:DOUBLE_LOCKED', 'door_fd:word:', 'fuel_l:unit:gal', 'fuel_l:range:', 'volt:time:', 'lock:long:', 'odo_km:word:', 'hood:word:'], '1 what was not understood is told with its reason; BMW\'s word only when it is one (capitals), never an identifier');
     said.length = 0;
     K.take(KEY.lock, e('SECURED'), now, say); K.take(KEY.lock, e(null), now, say); K.take(KEY.fuel_l, e(null, null, null), now, say); K.take(KEY.fuel_l, {}, now, say); K.take(CN.place, e(CN.lat), now, say);
     is(said, [], '1 ... and nothing is told of a value that was understood, of one BMW does not have, of a key that is not ours');
@@ -744,7 +752,7 @@ async function checkOff() {
     ok(ats.size === 289 && s.status().at === T0 + DAY, '3 a day of virtual time: the pulse every 5 minutes (' + ats.size + ' times)', ats.size);
     ok(s.f.reqs.length === 0 && s.S.calls.length === 0, '3 ... not one request, the stream never asked for', [s.f.reqs.length, s.S.calls.length]);
     ok(!fs.existsSync(path.join(s.keys, 'tmp')) && !fs.existsSync(path.join(s.keys, 'keep.json')) && mode(s.keys) === 0o755, '3 ... and the keys folder is not touched: BMW is not wanted');
-    is(s.lines('cardata_start').map((l) => [l.result, l.why, l.version]), [['off', 'no_id', '0.41.1']], '3 ... one start line: off, no_id');
+    is(s.lines('cardata_start').map((l) => [l.result, l.why, l.version]), [['off', 'no_id', '0.42.0']], '3 ... one start line: off, no_id');
     ok(!s.loud().length, '3 ... and no warning: nothing is wrong', s.loud());
     s.press('connect');
     await s.run(5 * MIN);
@@ -844,7 +852,7 @@ async function checkOff() {
 
 /* ---------------- 4. «Подключить BMW» ---------------- */
 
-const UA = 'catrec-cardata/0.41.1';
+const UA = 'catrec-cardata/0.42.0';
 const oauth = (status, error) => ({ status, json: { error, error_description: CN.secret + ' ' + error } });
 const codeAnswer = (more) => ({ status: 200, json: Object.assign({ device_code: 'DEVICE-canary-0009', user_code: 'CNRY-0009', verification_uri: F.LINK, verification_uri_complete: F.LINK + '?user_code=CNRY-0009', expires_in: 300, interval: 5 }, more || {}) });
 const tokenAnswer = (more) => ({ status: 200, json: Object.assign({ access_token: 'ACCESS-canary-g9-xxxxxxxx', refresh_token: 'REFRESH-canary-g9-xxxxxxxx', id_token: 'IDTOKEN-canary-g9-xxxxxxxx', gcid: GCID, token_type: 'Bearer', expires_in: 3600, scope: F.SCOPE }, more || {}) });

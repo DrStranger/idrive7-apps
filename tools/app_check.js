@@ -17,6 +17,8 @@
  *      http.js saveBody alone, the key, a bridge that does not read, a page and «send» and both again, what is refused, pages in flight, the day's count, those
  *      waiting, the folder's room, the disk, the month's share, the hand-over to the bridge's job and its rows, what a sweep removes,
  *      crashes between the steps, folders and a list that cannot be used, the log.
+ *   8. A paper looked over on the phone (0.42.0): the four requests' key, shapes and pace, two phones at once, words and added pages with their
+ *      bounds, `busy` and the rows with `of`, a paper deleted meanwhile.
  */
 const fs = require('fs');
 const os = require('os');
@@ -301,8 +303,13 @@ async function checkReview() {
     gc();
     const m0 = process.memoryUsage().arrayBuffers, big = Buffer.alloc((1 << 20) - 1, 120), fat = held(60, '/api/app/v1/pair', () => ({ 'content-type': 'text/plain' }), () => big);
     await wait(700);
-    gc();
-    const grown = (process.memoryUsage().arrayBuffers - m0) / (1 << 20);
+    let grown = 0;
+    for (let i = 0; i < 10; i++) {                                  // what is just being read goes with the next look; what is kept stays
+        gc();
+        grown = (process.memoryUsage().arrayBuffers - m0) / (1 << 20);
+        if (grown < 75) break;
+        await wait(300);
+    }
     is(Array.from(new Set(await fat.go())), [415], '6 sixty bodies of 1 MiB of the wrong kind: refused');
     ok(grown < 75, '6 ... and not kept (60 MiB of them are this check\'s own copies)', grown.toFixed(1) + ' MiB');
     // a file that cannot be read: the phones wait, the car does not
@@ -470,9 +477,9 @@ async function checkUpReading() {
     fs.unlinkSync(file('tg', 'out', 'status.json'));
     is(await off(), want('чтение документов на сервере не настроено'), '7 no bridge was ever here: a page and «send» are refused, the app is told why');
     reader(null, { on: false, why: 'no_token' });
-    is(await off(), want('Telegram выключен'), '7 ... Telegram off');
+    is(await off(), want('чтение документов на сервере не настроено'), '7 ... Telegram off');
     reader({ on: false, why: 'no_key' });
-    is(await off(), want('не задан ключ Claude (RECV_CLAUDE_KEY)'), '7 ... no Claude key');
+    is(await off(), want('не задан ключ Claude'), '7 ... no Claude key');
     outFile('status.json', { on: true, why: null, at: NOW, chat: false });
     is(await off(), want('чтение документов на сервере не настроено'), '7 ... a bridge that knows no papers');
     is(lines() - l0, 1, '7 ... eight refusals within a minute are one line of the log');
@@ -480,7 +487,7 @@ async function checkUpReading() {
     NOW += 15 * MIN;
     const fresh = (await appPapers(a.k)).send.on;
     NOW += 1000;
-    is([fresh, await off(), lines() - l0], [true, want('мост Telegram не отвечает'), 2], '7 ... a bridge silent for over 15 minutes; a refusal a minute later is logged again');
+    is([fresh, await off(), lines() - l0], [true, want('чтение временно не работает, документ прочитается сам'), 2], '7 ... a bridge silent for over 15 minutes; a refusal a minute later is logged again');
     is([upDir(), tmpFiles(), (await appPapers(a.k)).waiting], [[], [], []], '7 ... nothing of it is kept');
     reader({ why: 'money' });
     const p = await upPage(a.k, id, 1, jpg('money')), g = await appPapers(a.k);
@@ -499,7 +506,7 @@ async function checkUpTake() {
     is([s.status, s.json, readJ(upFile(id + '.json'))], [201, { ok: true, id }, { v: 1, id, at: NOW, note: NOTE, pages: [{ ext: 'jpg', size: one.length }, { ext: 'jpg', size: two.length }] }], '7 «send»: 201, the manifest');
     const g = await appPapers(a.k), site = (await RC.get(srv, '/ui/api/papers')).json;
     is(g.waiting, [{ id, state: 'waiting', text: null, sentText: '16.12.2026 18:31', pages: 2 }], '7 ... one row that waits');
-    is([Object.keys(site).filter((x) => x === 'send' || x === 'waiting'), Object.keys(g).sort()], [[], Object.keys(site).concat(['send', 'waiting']).sort()], '7 ... the site\'s own answer has neither field');
+    is([Object.keys(site).filter((x) => x === 'send' || x === 'waiting'), Object.keys(g).sort()], [[], Object.keys(site).concat(['choices', 'send', 'waiting']).sort()], '7 ... the site\'s own answer has neither field');
     // again
     const was = fs.readFileSync(upFile(id + '.json'), 'utf8');
     NOW += MIN;
@@ -585,7 +592,8 @@ async function checkUpGone() {
     const full = [429, 'too_many_waiting', 'backoff', '3600'];
     await goneAfterHeaders(a.k, upId());
     await goneAfterHeaders(b.k, upId());
-    await wait(300);
+    // both slots back within 5 s: a busy machine needs a quarter of a second for it, and two taken ones never come back
+    for (let i = 0; i < 100; i++) { await wait(50); if (no(await upPage(a.k, upId(), 1, jpg('look')))[1] !== 'busy' && no(await upPage(b.k, upId(), 1, jpg('look')))[1] !== 'busy') break; }
     is([no(await upPage(a.k, upId(), 1, jpg('after'))), no(await upPage(b.k, upId(), 1, jpg('after'))), no(await upPage(c.k, upId(), 1, jpg('after')))], [full, full, full],
         '7 a refused page whose phone went right behind its headers: the slot is free again, for that phone and for the others');
 }
@@ -705,21 +713,23 @@ async function checkUpBounds() {
     is([no(full), upDir(), tmpFiles(), (await appPapers(a.k)).send], [[507, 'storage_full', 'later', '3600'], [], [], { on: false, why: 'на сервере мало места', max: SEND_MAX }], '7 a disk with less free than RECV_MIN_FREE + 512 MiB: 507');
 }
 
+const MONTH = 'лимит на чтение в этом месяце исчерпан, прочитаю с 1-го числа';
+
 async function checkUpMonth() {
     const a = await world();
-    reader({ month_usd: 7.99 });
+    reader({ month_usd: 9.99 });
     const id = upId(), mine = upId(), p0 = await upPage(a.k, id, 1, jpg('under')), s0 = await upSend(a.k, { id, pages: 1 });
-    is([p0.status, s0.status, (await appPapers(a.k)).send.on, upDir().length], [201, 201, true, 2], '7 the month under 80 % of the limit: taken');
-    reader({ month_usd: 8 });
+    is([p0.status, s0.status, (await appPapers(a.k)).send.on, upDir().length], [201, 201, true, 2], '7 the month under its limit, to the last cent: taken');
+    reader({ month_usd: 10 });
     const p = await upPage(a.k, mine, 1, jpg('month')), s = await upSend(a.k, { id: mine, pages: 1 });
     is([no(p), no(s), (await appPapers(a.k)).send, upDir().length], [[409, 'month_limit', 'later', '3600'], [409, 'month_limit', 'later', '3600'],
-        { on: false, why: 'из приложения в этом месяце больше не читаю: остаток лимита оставлен для фото в Telegram (RECV_CLAUDE_USD)', max: SEND_MAX }, 2], '7 at 80 %: nothing new from the app, the rest is Telegram\'s');
+        { on: false, why: MONTH, max: SEND_MAX }, 2], '7 the month\'s limit used up: nothing new is taken, and the words name no setting and no Telegram');
     bjob(id);
     await bridge();
-    is((await rowsOf(a.k)).map((x) => [x.id, x.state, x.text]), [[id, 'waiting', 'лимит на этот месяц исчерпан']], '7 ... the one taken before waits for the next month, and says so');
+    is((await rowsOf(a.k)).map((x) => [x.id, x.state, x.text]), [[id, 'waiting', MONTH]], '7 ... the one taken before waits for the next month, and says so');
     is([(await upSend(a.k, { id, pages: 1 })).status, (await upPage(a.k, id, 1, jpg('again'))).status], [200, 200], '7 ... and a known one is never refused');
     reader({ month_usd: 10, why: 'limit' });
-    is((await appPapers(a.k)).send.why, 'лимит на этот месяц исчерпан (RECV_CLAUDE_USD)', '7 at 100 %: the month\'s limit');
+    is([(await appPapers(a.k)).send.why, (await appPapers(a.k)).state.why, /RECV_CLAUDE_USD/.test((await RC.get(srv, '/ui/api/papers')).json.state.why)], [MONTH, MONTH, true], '7 ... also in `state`; the site goes on naming the setting');
 }
 
 async function checkUpBridge() {
@@ -768,9 +778,9 @@ async function checkUpBridge() {
     bridgeFile();
     const before = await appPapers(a.k);
     await start.hook.priceLook();
-    const after = await appPapers(a.k), said = (readJ(file('tg', 'queue', 'paper-' + r.n + '.json')) || {}).text || '';
+    const after = await appPapers(a.k), said = fs.readdirSync(file('tg', 'queue')).filter((f) => /^paper-/.test(f));
     is([before.papers.length, before.waiting.map((x) => [x.id, x.state, x.text]), after.papers.map((x) => x.id), after.waiting, upDir()], [0, [[id2, 'waiting', null]], [r.n + '-1'], [], []], '7 a job that is read: a row until it is filed, then the paper and no row, in one answer');
-    ok(said.indexOf('📱 Из приложения\n') === 0 && /Справка/.test(said), '7 ... its answer in Telegram begins «Из приложения»', said);
+    is([said, after.papers[0].up], [[], id2], '7 ... nothing is said of it in Telegram, and the paper names its upload');
     const del = await RC.formPost(srv, '/papers/delete', { id: r.n + '-1' }), gone = await appPapers(a.k);
     is([del.headers.location, gone.papers, gone.waiting], ['/papers?m=deleted', [], []], '7 ... he deletes that paper on the site: its job is done with, no row comes back');
 }
@@ -915,6 +925,161 @@ async function checkUpDisk() {
     is([no(await upSend(a.k, { id: known, pages: 1 })), fs.existsSync(list + '.bad'), ups()], [[409, 'no_pages', 'never', null], true, [fresh]], '7 uploads.json broken: set aside, begun anew');
 }
 
+/* ---------------- 8. a paper looked over on the phone (0.42.0; the values themselves: tools/papers_check.js 11) ---------------- */
+
+const sayId = upId;
+const pp = (k, p, body, o) => RC.send(srv, Object.assign({ method: 'POST', path: '/api/app/v1/' + p, body: typeof body === 'string' ? body : JSON.stringify(body), headers: bearer(k, 'application/json') }, o));
+const sendOf = (k, id, pages, of) => upSend(k, { id, pages, of });
+/** A paper from the phone that is read. -> its id */
+async function filed(k, more, n) {
+    const id = await paper(k, n), j = bjob(id, { state: 'read', tries: 1, bills: 1, done: NOW, model: 'claude-opus-5-6', usd: 0.03 }, true, n);
+    j.result = PaperLib.clean({ papers: [].concat(more || {}).map((x) => Object.assign({ kind: 'other', title: 'Полис', pages: [1], date: '2026-12-01', total: 100, currency: 'RSD' }, x)) }, NOW).papers;
+    fs.mkdirSync(file('tg', 'out', 'papers'), { recursive: true });
+    j.pages.forEach((p) => fs.writeFileSync(file('tg', 'out', 'papers', p.name), jpg('read')));
+    await bridge();
+    return j.n + '-1';
+}
+const onePaper = async (k, id) => (await appPapers(k)).papers.find((x) => x.id === id);
+const NOTE2 = 'NoteCanary скидка учтена';
+
+async function checkLookKey() {
+    const a = await world(), id = await filed(a.k), cookie = (await RC.login(srv)).cookie, was = fs.readFileSync(file('papers', 'index.json'), 'utf8');
+    const four = { ok: { ids: [id] }, set: { id, rev: (await onePaper(a.k, id)).rev, set: { total: 1 } }, say: { id, say: sayId(), text: NOTE2 }, delete: { id } }, st = {};
+    for (const p of Object.keys(four)) {
+        st[p] = [(await pp(null, 'paper/' + p, four[p])).status, (await pp('x'.repeat(43), 'paper/' + p, four[p])).status, (await pp(TOK, 'paper/' + p, four[p])).status, (await pp(null, 'paper/' + p, four[p], { headers: { 'content-type': 'application/json', cookie } })).status,
+            (await api('paper/' + p, a.k)).status, (await pp(a.k, 'paper/' + p, four[p], { headers: bearer(a.k, 'text/plain') })).status, (await pp(a.k, 'paper/' + p, '{')).json.error, (await pp(a.k, 'paper/' + p, 'null')).status, (await pp(a.k, 'paper/' + p, {})).json.error,
+            (await pp(a.k, 'paper/' + p, JSON.stringify(four[p]) + ' '.repeat(300 * 1024))).status];
+    }
+    const want = [401, 401, 401, 401, 405, 415, 'bad_request', 400, 'bad_request', 413];
+    is([st, fs.readFileSync(file('papers', 'index.json'), 'utf8') === was, upDir()], [{ ok: want, set: want, say: want, delete: want }, true, []], '8 each of the four: nothing without the key, with a stranger\'s, the car\'s, the site\'s session; no GET, no other type, no other body; nothing changes');
+    const bad = [['ok', { ids: [] }], ['ok', { ids: Array(101).fill(id) }], ['ok', { ids: [7] }], ['set', { id, rev: '1', set: { total: 1 } }], ['set', { id, rev: 1, set: {} }], ['set', { id, rev: 1, set: [1] }], ['set', { id: '../x', rev: 1, set: { total: 1 } }], ['say', { id, say: 'x', text: 'a' }], ['say', { id, say: sayId() }], ['delete', { id: 7 }]], l = [];
+    for (const [p, b] of bad) l.push((await pp(a.k, 'paper/' + p, b)).json.error);
+    is(new Set(l).size === 1 && l[0], 'bad_request', '8 ... bodies of another shape');
+    NOW += MIN;
+    // a phone that was disconnected
+    const p = (await phones()).phones[0];
+    await RC.formPost(srv, '/phones/revoke', { id: p.id });
+    is((await pp(a.k, 'paper/ok', four.ok)).status, 401, '8 ... a disconnected phone changes nothing');
+}
+
+/** 60 changes a minute a phone; two of them at once on one paper. */
+async function checkLookPace() {
+    const a = await world(), id = await filed(a.k), b = key();
+    await pair(await code(), b);
+    const rev = (await onePaper(a.k, id)).rev, both = await Promise.all([pp(a.k, 'paper/set', { id, rev, set: { total: 101 } }), pp(b.k, 'paper/set', { id, rev, set: { total: 102 } })]), st = both.map((r) => r.status).sort(), won = both.find((r) => r.status === 200), lost = both.find((r) => r.status === 409);
+    is([st, won.json.paper.edit.total === lost.json.paper.edit.total, (await onePaper(a.k, id)).edit.total === won.json.paper.edit.total, won.json.paper.pages[0].href.indexOf('/api/app/v1/paper?f='), Object.keys(won.json.paper).indexOf('at')], [[200, 409], true, true, 0, -1], '8 two phones at once: one is first, the other gets the paper as it is now');
+    const l = [];
+    for (let i = 0; i < 60; i++) l.push((await pp(a.k, 'paper/ok', { ids: [id] })).status);
+    const r = await pp(a.k, 'paper/set', { id, rev: 1, set: { total: 5 } });
+    is([l.filter((x) => x === 200).length, no(r), (await pp(b.k, 'paper/ok', { ids: [id] })).status], [59, [429, 'too_many_changes', 'backoff', '60'], 200], '8 the 61st change of a phone within a minute: later; another phone may');
+    NOW += MIN;
+    is((await pp(a.k, 'paper/ok', { ids: [id] })).status, 200, '8 ... a minute later again');
+}
+
+/** His words and more pages: the bounds of «send», one count for all. */
+async function checkSay() {
+    const a = await world(), id = await filed(a.k), n = Number(id.split('-')[0]), say = sayId(), r = await pp(a.k, 'paper/say', { id, say, text: '  скидка NoteCanary\n учтена ' }), g = await appPapers(a.k);
+    is([r.status, r.json, readJ(upFile(say + '.json')), upDir()], [201, { ok: true }, { v: 1, id: say, at: NOW, note: 'скидка NoteCanary учтена', pages: [], of: n, k: 1 }, [say + '.json']], '8 «say»: a manifest without pages, which names the paper');
+    is([g.papers[0].busy, g.waiting, readJ(file('tg', 'in', 'now.json')).papers.map((x) => [x.n, x.last, x.list.length])], ['Перечитываю', [], [[n, n, 1]]], '8 ... the paper is being read again, no row; the bridge is told how it stands');
+    is([(await pp(a.k, 'paper/say', { id, say, text: 'x' })).json, no(await pp(a.k, 'paper/say', { id: '5-1', say: sayId(), text: 'x' })), [' ', 'x'.repeat(501), 'http://a.example/b'].length], [{ ok: true, known: true }, [404, 'no_paper', 'never', null], 3], '8 ... the same one again: known; of no paper: 404');
+    const wrong = [];
+    for (const t of [' \n ', 'я'.repeat(501)]) { const w = await pp(a.k, 'paper/say', { id, say: sayId(), text: t }); wrong.push([w.status, w.json.error, w.json.field]); }
+    is([wrong, (await pp(a.k, 'paper/say', { id, say: sayId(), text: 'я'.repeat(500) })).status, upDir().length], [[[422, 'bad_value', 'text'], [422, 'bad_value', 'text']], 201, 2], '8 ... no words, over 500 characters: bad_value; 500 are taken');
+    // the bridge has it: waits, fails
+    const j = bjob(say, { of: n, k: 1, note: 'x', pages: [] });
+    await bridge();
+    is([upFile(say + '.json') && upDir().indexOf(say + '.json'), ups().indexOf(say) >= 0, (await onePaper(a.k, id)).busy], [-1, true, 'Перечитываю'], '8 the bridge has the job, which needs no pages: the hand-over goes, its id is kept');
+    JOBS = JOBS.filter((x) => x.up !== upDir()[0]);
+    j.why = 'busy';
+    await bridge();
+    is((await onePaper(a.k, id)).busy, 'Жду: Claude сейчас не отвечает', '8 ... what it waits for');
+    fs.unlinkSync(upFile(upDir()[0]));
+    await srv.close(); await start();
+    NOW += 1000;
+    Object.assign(j, { state: 'failed', why: 'answer', done: NOW });
+    await bridge();
+    const f = await appPapers(a.k);
+    is([f.papers[0].busy, f.waiting], [null, [{ id: say, state: 'failed', text: 'Claude не справился, попробуйте ещё раз или исправьте руками', sentText: WHEN, pages: 0, of: id, note: 'x' }]], '8 ... it failed: the paper stands, a row of that paper says why and has his words');
+    ok(!fs.readdirSync(file('tg', 'queue')).some((x) => /^paper-/.test(x)), '8 ... nothing in Telegram');
+    NOW += 1000;
+    await pp(a.k, 'paper/ok', { ids: [id] });
+    is((await rowsOf(a.k)).length, 0, '8 ... «Всё верно» takes that row away');
+    // read: the paper is another
+    const s2 = sayId();
+    await pp(a.k, 'paper/say', { id, say: s2, text: 'итог 90' });
+    const j2 = bjob(s2, { of: n, k: 1, note: 'итог 90', pages: [], state: 'read', bills: 1, done: NOW });
+    j2.result = PaperLib.clean({ papers: [{ kind: 'other', title: 'Полис', pages: [1], date: '2026-12-01', total: 90, currency: 'RSD', said: ['total'] }] }, NOW).papers;
+    await bridge();
+    const p = await onePaper(a.k, id);
+    is([p.total, p.busy, p.up !== null && p.up !== s2, (await rowsOf(a.k)).length, fs.readdirSync(file('tg', 'queue')).filter((x) => /^paper-/.test(x))], ['90 дин', null, true, 0, []], '8 read again: the paper has what he said, and still names its own upload; nothing in Telegram');
+
+    // two corrections right after one another: the second has failed before the first one's reading is filed
+    const s4 = sayId(), s5 = sayId();
+    NOW += 1000;
+    await pp(a.k, 'paper/say', { id, say: s4, text: 'итог 80' });
+    await pp(a.k, 'paper/say', { id, say: s5, text: 'ещё' });
+    const j4 = bjob(s4, { of: n, k: 1, note: 'итог 80', pages: [], state: 'read', bills: 1, done: NOW }), j5 = bjob(s5, { of: n, k: 1, note: 'ещё', pages: [], state: 'failed', why: 'answer', bills: 1, done: NOW });
+    j4.result = PaperLib.clean({ papers: [{ kind: 'other', title: 'Полис', pages: [1], date: '2026-12-01', total: 80, currency: 'RSD', said: ['total'] }] }, NOW).papers;
+    NOW += 2000;
+    await bridge();
+    is([j4.n < j5.n, (await onePaper(a.k, id)).total, (await rowsOf(a.k)).map((x) => [x.id, x.state, x.of])], [true, '80 дин', [[s5, 'failed', id]]], '8 two corrections, the second failed before the first was filed: its row is there all the same');
+    NOW += 1000;
+    await pp(a.k, 'paper/set', { id, rev: (await onePaper(a.k, id)).rev, set: { total: 81 } });
+    is((await rowsOf(a.k)).length, 0, '8 ... a change by hand takes it away');
+
+    // one paper of two deleted while words and a page wait for it: they go with it, those for the other stay
+    const two = await filed(a.k, [{ title: 'Парковка', total: 5 }, { title: 'Мойка', total: 6 }]), n2 = two.split('-')[0], w1 = sayId(), w2 = sayId(), p2 = upId();
+    await pp(a.k, 'paper/say', { id: n2 + '-2', say: w2, text: 'итог 7' });
+    await upPage(a.k, p2, 1, jpg('gone'));
+    await sendOf(a.k, p2, 1, n2 + '-2');
+    await pp(a.k, 'paper/say', { id: n2 + '-1', say: w1, text: 'итог 8' });
+    await pp(a.k, 'paper/delete', { id: n2 + '-2' });
+    is([upDir(), (await rowsOf(a.k)).length, (await onePaper(a.k, n2 + '-1')).busy, readJ(file('tg', 'in', 'now.json')).papers.find((x) => x.n === Number(n2)).list.map((x) => x.k)], [[w1 + '.json'], 0, 'Перечитываю', [1]], '8 one paper of a photo deleted: the words and the page that wait for it go too, those about the other stay; the bridge is told which are left');
+    await pp(a.k, 'paper/delete', { id: n2 + '-1' });
+
+    // the paper deleted while words wait
+    const s3 = sayId();
+    await pp(a.k, 'paper/say', { id, say: s3, text: 'ещё' });
+    const del = [(await pp(a.k, 'paper/delete', { id })).status, (await pp(a.k, 'paper/delete', { id })).status];
+    is([del, (await appPapers(a.k)).papers, upDir(), await rowsOf(a.k)], [[200, 200], [], [], []], '8 the paper deleted while his words wait: they go with it; deleting it again: also 200');
+    is((await pp(a.k, 'paper/say', { id, say: s3, text: 'ещё' })).json, { ok: true, known: true }, '8 ... and that «say» again is known, not a new one');
+}
+
+async function checkSayBounds() {
+    const over = { upWaitMax: 3 }, a = await world(null, over), id = await filed(a.k), words = () => pp(a.k, 'paper/say', { id, say: sayId(), text: NOTE2 });
+    reader({ on: false, why: 'no_key' });
+    const off = [no(await words()), (await appPapers(a.k)).send.why, (await appPapers(a.k)).state.why];
+    is(off, [[409, 'reading_off', 'later', '600'], 'не задан ключ Claude', 'не задан ключ Claude'], '8 nothing reads: «say» is refused as «send» is; the app\'s words name no setting of the server');
+    reader({ month_usd: 10 });
+    is(no(await words()), [409, 'month_limit', 'later', '3600'], '8 ... the month\'s limit');
+    reader();
+    is([(await words()).status, (await words()).status, (await words()).status, no(await words())], [201, 201, 201, [429, 'too_many_waiting', 'backoff', '3600']], '8 ... those waiting are counted with the papers');
+    const b = await world(null, { upDayMax: 2 }), id2 = await filed(b.k), say = (t) => pp(b.k, 'paper/say', { id: id2, say: sayId(), text: t });
+    is([(await say('раз')).status, no(await say('два')), no(await upSend(b.k, { id: upId(), pages: 1 }))[1]], [201, [429, 'day_limit', 'backoff', '86400'], 'day_limit'], '8 ... one count a day for papers and words');
+}
+
+/** «Добавить страницу»: a «send» with `of`. */
+async function checkAddPage() {
+    const a = await world(), id = await filed(a.k, null, 2), n = Number(id.split('-')[0]), up = upId();
+    await upPage(a.k, up, 1, jpg('add'));
+    is([no(await sendOf(a.k, up, 1, '7-1')), no(await sendOf(a.k, up, 1, 'x')), upDir()], [[404, 'no_paper', 'never', null], [400, 'bad_upload', 'never', null], [up + '-1.jpg']], '8 a page for no paper: refused, the page stays');
+    const r = await sendOf(a.k, up, 1, id), g = await appPapers(a.k);
+    is([r.status, r.json, readJ(upFile(up + '.json')).of, g.papers[0].busy, g.waiting], [201, { ok: true, id: up }, n, 'Перечитываю', [{ id: up, state: 'waiting', text: null, sentText: WHEN, pages: 1, of: id }]], '8 a page for a paper: its manifest names it, the row says whose it is');
+    await srv.close(); await start();
+    is([(await appPapers(a.k)).papers[0].busy, (await rowsOf(a.k))[0].of], ['Перечитываю', id], '8 ... after a restart too');
+    const big = upId();
+    for (let i = 1; i <= 8; i++) await upPage(a.k, big, i, jpg('b' + i));
+    is([no(await sendOf(a.k, big, 8, id)), (await sendOf(a.k, big, 7, id)).status], [[409, 'paper_full', 'never', null], 201], '8 more than 10 pages with those that are there and those on their way: refused');
+    // the bridge took it and read it: one paper with three pages
+    const j = bjob(up, { of: n, k: 1, state: 'read', bills: 1, done: NOW }, true, 1);
+    j.pages[0].name = n + '-3.jpg';
+    fs.writeFileSync(file('tg', 'out', 'papers', j.pages[0].name), jpg('add'));
+    j.result = PaperLib.clean({ papers: [{ kind: 'other', title: 'Полис', pages: [1, 2, 3], date: '2026-12-01', total: 120, currency: 'RSD' }] }, NOW).papers;
+    await bridge();
+    const p = await onePaper(a.k, id);
+    is([p.total, p.pages.length, (await rowsOf(a.k)).map((x) => x.id), fs.readdirSync(file('tg', 'queue')).filter((x) => /^paper-/.test(x))], ['120 дин', 3, [big], []], '8 ... read: the paper has three pages, its row is gone, nothing in Telegram');
+}
+
 function checkUpLogs() {
     const log = LOGS.join(''), lines = LOGS.filter((l) => /"ev":"app_upload"/.test(l)), has = (re) => lines.some((l) => re.test(l));
     ok(has(/"kind":"page","n":1,"bytes":\d+,"result":"ok"/) && has(/"kind":"send","n":2,"result":"ok"/) && has(/"result":"known"/) && has(/"result":"refused","reason":"day_limit"/) && has(/"result":"refused","reason":"busy"/) && has(/"result":"error"/),
@@ -922,6 +1087,9 @@ function checkUpLogs() {
     ok(UPS.length > 50 && UPS.every((id) => log.indexOf(id) < 0), '7 ... no upload\'s id in it', UPS.find((id) => log.indexOf(id) >= 0));
     ok(!/NoteCanary|42 310|NameCanary/.test(log) && KEYS.every((k) => log.indexOf(k) < 0), '7 ... no note, no phone\'s name, no key');
     ok(!/\.jpg|\.pdf|jpeg/.test(log) && !/"name"/.test(lines.join('')), '7 ... no file\'s name or type', LOGS.find((l) => /\.jpg|\.pdf|jpeg/.test(l)));
+    const looked = LOGS.filter((l) => /"ev":"app_paper"/.test(l));
+    ok(['ok', 'set', 'say', 'delete'].every((k) => looked.some((l) => l.indexOf('"kind":"' + k + '"') > 0 && /"result":"ok"/.test(l))) && looked.some((l) => /"reason":"changed"/.test(l)) && !/скидк|Полис|итог|"total"|"id"/.test(looked.join('')),
+        '8 the log of what is changed on the phone: the kind and how it ended, no word, no field, no id', looked.slice(0, 4).join(''));
     ok(!/refused log fields/.test(log), '7 ... every field is one the log takes');
 }
 
@@ -929,7 +1097,7 @@ function checkUpLogs() {
     const t0 = Date.now();
     setTimeout(() => { console.log('FAIL app_check did not finish in 120 s'); process.exit(1); }, 120000).unref();
     const parts = [checkCode, checkKey, checkData, checkRevoke, checkQuiet, checkReview, checkSaveBody, checkUpKey, checkUpReading, checkUpTake, checkUpRefuse, checkUpSlots, checkUpGone, checkUpIdle, checkUpSends, checkUpDay, checkUpBounds, checkUpMonth, checkUpBridge, checkUpKnownCut, checkUpOld,
-        checkUpCrash, checkUpDisk, async () => checkUpLogs()];
+        checkUpCrash, checkUpDisk, checkLookKey, checkLookPace, checkSay, checkSayBounds, checkAddPage, async () => checkUpLogs()];
     for (const f of parts) await f().catch((e) => ok(false, f.name + ' threw', e.stack));
     await srv.close();
     TMP.forEach((d) => { try { fs.chmodSync(d, 0o700); } catch (e) { /* gone */ } fs.rmSync(d, { recursive: true, force: true }); });

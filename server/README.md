@@ -146,6 +146,8 @@ docker compose up -d --build
 При переходе на 0.41.0 выполните вторую строку: появились папки `data/cardata` и `bmw-keys`. Без неё сервер работает как раньше, но данных BMW
 не будет: их модуль не сможет писать в свои папки.
 
+При переходе на 0.42.0 ничего делать не нужно: достаточно обновить контейнеры.
+
 При переходе на 0.40.0 выполните ещё `docker compose restart caddy`. В `Caddyfile` появилось правило для PDF из
 приложения, а Caddy читает этот файл только при запуске. Без перезапуска PDF больше 2 МБ с телефона не пройдёт; фото
 проходят и так.
@@ -581,17 +583,19 @@ VIN сервер просит не переписывать, но на само�
 
 Как это выглядит:
 - Пока документ не прочитан, в приложении он стоит строкой «Ждёт чтения». Прочитан — становится обычным документом.
-- Если чат привязан, бот пришлёт такой же ответ, как на фото, с первой строкой «📱 Из приложения». Ответьте на него
-  словами, чтобы поправить, или «удали». Без чата поправить нельзя: удалите документ на сайте и отправьте заново.
-- Не прочитался — в приложении строка «Не прочитан» с причиной (видна 7 дней), а бот напишет «Документ из приложения
-  не прочитан: …».
+- Проверить и поправить документ можно прямо в приложении (сервер с 0.42.0, приложение новее 0.2.0): ответить на вопросы,
+  исправить любое поле, сказать словами, что не так, добавить страницу, удалить. «Всё верно» убирает вопросы разом.
+  Исправленное руками сильнее всего, что Claude прочитает потом. Правка руками бесплатна; «сказать словами» и новая
+  страница читаются в Claude заново и стоят столько же, сколько ещё один документ.
+- Бот о таких документах молчит. Он напишет, только если документ совсем не прочитался: «Документ из приложения не
+  прочитан: …». В приложении тогда строка «Не прочитан» с причиной (видна 7 дней).
 - Место съёмки приложение убирает из фото ещё на телефоне. PDF уходит как есть. В Telegram такой документ не попадает:
   только на ваш сервер и в Claude.
 
 Ограничения. Они на случай, если ключ телефона попадёт в чужие руки:
-- 30 документов в сутки со всех телефонов вместе.
+- 30 документов в сутки со всех телефонов вместе; «сказать словами» и добавленные страницы считаются так же.
 - Не больше 20 документов ждут чтения.
-- На документы из приложения идёт не больше 80 % месячного лимита `RECV_CLAUDE_USD`. Остаток оставлен для фото боту.
+- Месячный лимит `RECV_CLAUDE_USD` один на приложение и бота. Когда он исчерпан, документы ждут 1-го числа.
 - Сервер берёт документ, только когда может его прочитать: есть ключ Claude, часть с Telegram работает, на диске есть
   место. Иначе документ остаётся в телефоне, и приложение отправит его само, когда сервер будет готов.
 - «Отключить» на странице «Машины» закрывает телефону доступ сразу. То, что он уже отправил, сервер дочитает.
@@ -792,9 +796,9 @@ Never a TLS-1.3-only ("modern") profile: the car's Node 8 has OpenSSL 1.0.2.
   `bmwgroup.com`). The place of the car is never asked, and thrown away if BMW sends it. The app's key reads the block too, with BMW's code while you connect; that code opens nothing without your login at BMW.
 - The phone app (APP.md): each phone has a key of its own, made on the phone and let in by a code from «Машины» (10 minutes, one phone); the server keeps
   only its SHA-256, and «Отключить» ends it at once. The key reads what the site shows and opens nothing else: not the site, not a car's API. Since 0.40.0 it
-  can also add papers (and with them a fuel price and service history), and nothing more: it changes and deletes nothing and chooses no file name. A page is
+  can also add papers (and with them a fuel price and service history), since 0.42.0 correct and delete them, and nothing more: it chooses no file name. A page is
   streamed to the disk with a cap, taken by its first bytes only, and what a stolen key could do is bounded: 30 papers a day for all phones, 20 not read yet,
-  256 MiB waiting, 80 % of the month's Claude limit; each such paper is answered in Telegram with «📱 Из приложения» when a chat is bound.
+  256 MiB waiting, the month's Claude limit, 60 changes of papers a minute. A paper that it deletes is gone with its photos, but for your backup of `data/`.
 - Papers (PAPERS.md): what is sent to Anthropic is the photo or PDF, your words with it, the date and the currency, nothing of the trips;
   the place of the shot is taken out of a JPEG, PNG or WebP first, a PDF goes as it is. A photo is a stranger's file: its type is
   told by its bytes, its size is bounded, it is shown behind the login only, with `nosniff` and

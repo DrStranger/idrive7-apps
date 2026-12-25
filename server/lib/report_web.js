@@ -220,9 +220,9 @@ async function make(ctx) {
     const papers = Papers.make({
         cfg, log, rs, text, pay, multi: manyCars, sent: sentList, newestCar, ready: () => dirs.rep && dirs.tg,
         unsettled: async (car) => unsettled(car, await rs.index(car), store.list().filter((v) => v.car === car)),
-        handed: (jobs) => ups.handed(jobs), old: () => ups.old()
+        handed: (jobs) => ups.handed(jobs), old: () => ups.old(), roots: () => ups.roots(), forget: (x) => ups.forget(x)
     });
-    ups = Ups.make({ cfg, log, rs, store, text, ready: () => dirs.rep && dirs.tg, serial, jobs: () => papers.jobs(), settled: (j) => papers.settled(j) });
+    ups = Ups.make({ cfg, log, rs, store, text, ready: () => dirs.rep && dirs.tg, serial, jobs: () => papers.jobs(), settled: (j) => papers.settled(j), paperAt: (id) => papers.paperAt(id), tell: () => papers.tell() });
     // the car between the trips, by BMW CarData: the helper's files as «Состояние» shows them, its buttons, the two warnings
     const bmw = Bmw.make({ cfg, log, env, rs, store, text, newestCar, sent: sentList, dirs: () => dirs, ensureDirs });
 
@@ -842,6 +842,32 @@ async function make(ctx) {
         return d.rep && d.tg ? back(await serial(() => papers.remove(id))) : back('norep');
     }
 
+    /**
+     * What the phone app changes of a paper (app_web.js), each in the one queue: { status: 200, paper? } or { status, error, retry, after, field?, paper? }.
+     * A paper is as data.appPaper has it.
+     */
+    const change = (fn) => async (...a) => {
+        const d = await ensureDirs();
+        if (!d.rep || !d.tg) return Ups.no('not_ready');
+        return serial(async () => {
+            try { return await fn(...a); } catch (e) {
+                log.warn('report_papers', { result: 'error', reason: e.code || 'error' });
+                return Ups.no(e.code === 'papers_full' ? 'storage_full' : 'internal');
+            }
+        });
+    };
+    const appChange = {
+        ok: change(async (ids, revs) => { await papers.confirm(ids, revs); return { status: 200 }; }),
+        set: change(async (id, rev, set) => {
+            const r = await papers.edit(id, rev, set);
+            if (r === 'nopaper') return Ups.no('no_paper');
+            if (r.bad !== undefined) return Ups.no('bad_value', { field: r.bad });
+            const paper = await pages.data.appPaper(id);
+            return r === 'saved' ? { status: 200, paper } : Ups.no('changed', { paper });
+        }),
+        remove: change(async (id) => ((await papers.remove(id)) === 'error' ? Ups.no('internal') : { status: 200 }))
+    };
+
     /** GET /ui/papers/<file>: a page of a paper as he sent it. A stranger's file: nothing in it may run, a PDF is only for saving. */
     async function paperPage(req, res, name) {
         const f = await rs.openPage(name);
@@ -912,7 +938,7 @@ async function make(ctx) {
         return ctx.ui.notFound(res);
     }
 
-    const pages = P.make({ cfg, store, rs, text, ui: ctx.ui, waitH, readiness, basisOf, sameBasis, sameSegs, waiting, sortsOf, newestCar, papers, code, control, dirsOk: () => dirs, bmw });
+    const pages = P.make({ cfg, store, rs, text, ui: ctx.ui, waitH, readiness, basisOf, sameBasis, sameSegs, waiting, sortsOf, newestCar, papers, ups, code, control, dirsOk: () => dirs, bmw });
 
     if (typeof cfg.reportHook === 'function') cfg.reportHook({ sweep, priceLook, compute, rs, readiness, basisOf, code: () => mem, writeAnswers, bmw });
 
@@ -937,7 +963,7 @@ async function make(ctx) {
         nav: [{ href: '/car', label: 'Состояние' }, { href: '/papers', label: 'Документы' }, { href: '/records', label: 'Рекорды' }, { href: '/tg', label: 'Telegram' }],
         tripBox: (car, trip, view) => pages.tripBox(car, trip, view),
         // the same as data for the new page (lib/ui_web.js), and for the phone app (lib/app_web.js); up: the app's alone
-        data: Object.assign({}, pages.data, { page: paperPage, odo, up: { known: ups.known, state: ups.state, page: ups.page, send: ups.send, rows: ups.rows } }),
+        data: Object.assign({}, pages.data, { page: paperPage, odo, up: { known: ups.known, state: ups.state, page: ups.page, send: ups.send, say: ups.say, rows: ups.rows }, change: appChange }),
         async start() { schedule(firstMs); schedulePrices(); },
         async close() {
             closed = true;

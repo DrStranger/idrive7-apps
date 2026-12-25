@@ -25,8 +25,10 @@
  *   tg/in/control.json              { bind: { code_sha256, exp, n }, unbind_n, test_n }     the receiver writes ...
  *   tg/in/answers.json              { status, last, help, at }
  *   tg/in/papers.json               { v, seen, gone }: the photos taken over, and those the owner deleted
+ *   tg/in/now.json                  { v, papers: [{ n, last, pages, note, list: [{ k, paper, typed }] }] }: how the papers stand that he changed by hand
+ *                                   in the app or that a correction from there is under way for (report_papers.js tell): the bridge's former result
  *   tg/in/up/<id>-<i>.<jpg|pdf>     a page of a paper sent from the phone app (APP.md), as the phone sent it, 0600; the bridge only reads here
- *   tg/in/up/<id>.json              { v, id, at, note, pages: [{ ext, size }] }: written last, it is the hand-over; the receiver removes
+ *   tg/in/up/<id>.json              { v, id, at, note, pages: [{ ext, size }], of?, k? }: written last, it is the hand-over; the receiver removes
  *                                   both once the bridge's job has the pages, the manifest first
  *   tg/queue/<id>.json              { id, kind, text, silent, created }   ... creates; the bridge deletes after sending
  *   tg/out/*.json                   the bridge's: status, chat, sent, state, prices, papers (read here, never written)
@@ -53,6 +55,8 @@ const Price = require('./fuel_price');
 const QUEUE_MAX = 50;
 const QUEUE_RE = /^(trip|fuel|price|paper|sum|test|auth|bmw)-[A-Za-z0-9-]{1,110}\.json$/;
 const OWN_MAX = 32 * 1024 * 1024;        // our own files (reports/): generous, they are ours
+/** papers/index.json: nothing may be written that would be too long to read again. What he types stops sooner: a new paper always has room. */
+const LIST_MAX = 28 * 1024 * 1024, EDITS_MAX = 20 * 1024 * 1024;
 const CANNOT = /^(E[A-Z0-9]+|error)$/;   // readJsonEx's why: the file may be there, it just could not be read
 const PAPERS_MAX = 4 * 1024 * 1024;     // the bridge's papers.json
 const PAGE_MAX = 15 * 1024 * 1024;
@@ -85,6 +89,8 @@ class RepStore {
         this.tgUp = path.join(this.tgIn, 'up');
         this.upSeq = 0;
         this.paps = null;               // papers/index.json (cached; written through)
+        this.papSize = 0;               // its bytes, once written or read
+        this.papersMax = { all: LIST_MAX, edit: EDITS_MAX };
         this.idx = new Map();           // car -> index object (cached; written through)
         this.cleared = false;
     }
@@ -222,19 +228,24 @@ class RepStore {
     async papers() {
         if (this.paps) return this.paps;
         const f = path.join(this.pap, 'index.json'), r = await IO.readJsonEx(f, OWN_MAX), v = r.value;
-        if (r.why && CANNOT.test(r.why)) throw Object.assign(new Error('papers: ' + r.why), { code: r.why });
+        // (too long is no broken list: it is all there, and somebody has to look at it)
+        if (r.why && (CANNOT.test(r.why) || r.why === 'too_big')) throw Object.assign(new Error('papers: ' + r.why), { code: r.why });
         const good = !!v && v.v === 1 && Array.isArray(v.papers), ns = (l) => (good && Array.isArray(l) ? l.filter(isN) : []);
         if (!good && r.why !== 'missing') await fsp.rename(f, f + '.bad').catch(() => {});
+        this.papSize = good ? Buffer.byteLength(JSON.stringify(v)) : 0;
         this.paps = Object.assign({
             seen: good && isN(v.seen) ? v.seen : 0, done: ns(good && v.done), gone: ns(good && v.gone),
             papers: good ? v.papers.filter((x) => x && typeof x === 'object' && typeof x.id === 'string' && isN(x.n) && x.paper && typeof x.paper === 'object') : []
         }, good ? {} : { lost: true });
         return this.paps;
     }
-    async savePapers(p) {
-        const next = { seen: p.seen, done: p.done, gone: p.gone, papers: p.papers };
-        await this.write(path.join(this.pap, 'index.json'), Object.assign({ v: 1 }, next));
+    /** edit: a change by his hand. Rejects 'papers_full' when the list would be too long (one that gets shorter is written always). */
+    async savePapers(p, edit) {
+        const next = { seen: p.seen, done: p.done, gone: p.gone, papers: p.papers }, all = Object.assign({ v: 1 }, next), size = Buffer.byteLength(JSON.stringify(all));
+        if (size > (edit ? this.papersMax.edit : this.papersMax.all) && size >= this.papSize) throw Object.assign(new Error('papers: full'), { code: 'papers_full' });
+        await this.write(path.join(this.pap, 'index.json'), all);
         this.paps = next;
+        this.papSize = size;
     }
 
     /** A page of the bridge's into papers/files. -> null, or why there is none ('missing', 'link', 'type', ...). Rejects when it may work later. */
@@ -362,6 +373,8 @@ class RepStore {
         return (await IO.realDir(this.tgOut)) ? IO.readJsonEx(path.join(this.tgOut, 'papers.json'), PAPERS_MAX) : { value: null, why: 'missing' };
     }
     tellPapers(o) { return IO.writeJson(path.join(this.tgIn, 'papers.json'), o, this.tmp); }
+    tellNow(o) { return IO.writeJson(path.join(this.tgIn, 'now.json'), o, this.tmp); }
+    toldNow() { return IO.has(this.tgIn, 'now.json'); }
     async readControl() {
         if (!(await IO.realDir(this.tgIn))) return null;
         return IO.readJson(path.join(this.tgIn, 'control.json'));

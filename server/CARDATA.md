@@ -213,7 +213,7 @@ One JSON line an event. The helper (`docker compose logs cardata`):
 | `cardata_api` | `kind` (`mappings`, `containers`, `create`, `delete`, `poll`), `result` (`ok`, `token`, `limit`, `denied`, `again`, `skip`), `status`, `code` (`CU-nnn` or an errno), `why` (the class; for `skip` the reason), `n` (fields changed), `used` (of the 24 hours), `ms`, `wait_s` |
 | `cardata_stream` | `result` (`up`, `proved`, `deaf`, `drop`, `renew`, `stop`, `unauthorized`, `refused`, `closed`, `net`, `timeout`, `proto`, `flood`, `bad_arg`), `status` (CONNACK's code), `code`, `n`, `ms`, `wait_s`; `drop`: `why` (`car`, `json`, `shape`, `big`, `rate`) |
 | `cardata_seen` | the lock or a part changed: `name`, `via` (`stream`, `poll`), `lag_s` (how long after BMW's time it came) |
-| `cardata_value` | something not understood: `name` (our field), `why` (`word`, `unit`, `range`, `time`, `long`), `detail` (BMW's word, capitals only); once a day each |
+| `cardata_value` | something not understood: `name` (our field), `why` (`word`, `unit`, `range`, `time`, `long`), `detail` (BMW's word, capitals only; a unit, letters only); once a day each |
 | `cardata_main` | `name`, `msg` (a code): something that should not happen |
 
 The receiver: `bmw_action` (`kind`, `n`, `result`, `reason`), `bmw_warn` (`kind`, `result` `queued`, `found`, `skip`, `error`, `why` above; only when it changes), `bmw_file` (`name`, `why`; once in 10 minutes).

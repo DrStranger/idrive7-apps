@@ -2,6 +2,24 @@
 
 Newest first. Dates are when the build was pushed.
 
+## Dec 25 2026
+
+- **Receiver 0.42.0: papers are looked over, corrected and confirmed in the phone app.** Server side only (`server/`, `tools/`). Nothing to do after the update; the app 0.2.0 goes on working, its next version has the buttons.
+  - **What came from the app is finished in the app** (`server/APP.md` «Looking a paper over»): each paper brings its questions with answers to choose from, the values to correct, and whether it is being read again. Four requests: confirm
+    (one paper or up to 100), correct fields, say in words what is wrong, delete; and pages can be added to a paper that is there.
+  - **Questions instead of guesses**: Claude writes the likeliest reading and asks, at most three questions a paper and only when the answer changes a number, a date or the kind. The words of a question are the receiver's, never the model's. The receiver asks when a receipt's numbers do not agree or the mileage
+    does not fit the trips. «Всё верно» silences what is asked and warned of a paper; only something new is asked again.
+  - **What you typed wins** over whatever Claude reads later, also after a reply in Telegram, unless your newer words are about that very field (`server/PAPERS.md` «What the owner typed»). Of a list only the lines you touched are yours: a page added later still brings its own. The refuel and its price, the sums and «Обслуживание» follow.
+  - **Telegram is silent about papers from the app** (until now each was answered with «📱 Из приложения»), but for a new one that could not be read at all. Papers sent to the bot are answered there as before and can be looked over in the app too.
+  - **What a phone's key can do now**: also correct and delete papers, 60 changes a minute. Words and added pages count with the 30 papers a day. The month's limit is one for the app and the bot: the app's papers no longer stop at 80 % of `RECV_CLAUDE_USD`.
+  - A paper keeps its id through every reading. The app's words no longer name the server's settings. The site shows what was typed and confirmed; it corrects nothing itself.
+  - Going back to 0.41.1 needs no step: the typed values stand there (PAPERS.md «Questions»). Look at the fuel prices then: one that you had typed in Telegram before correcting the receipt in the app may count again.
+  - **BMW's stream now brings the tyres and the tank's percent too** (`server/cardata/keys.js`): it writes the units in other letters than BMW's
+    catalogue, and they were refused for it until the next poll. A unit that is still not known is told in the log by its name. The log no longer
+    counts messages with only keys we do not use as dropped.
+  - The demo server (`server/web/dev/seed.cjs`) has papers with questions, and with `--reader` a played bridge that «reads» papers, pages and words.
+  - Checks, 0 failed: `app_check` 195, `papers_check` 285, `papers_bridge_check` 385, `papers_e2e_check` 211, `report_check` 593, `receiver_check` 724, `ui_check` 262, `cardata_check` 430; the others as in 0.41.1.
+
 ## Dec 24 2026
 
 - **Cat Clusters 0.38.0: BMW's own cluster with the phone's map, and one app for the map.** **Every install now brings the map

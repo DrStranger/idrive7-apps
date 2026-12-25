@@ -9,16 +9,22 @@
  *   papers/uploads.json             the ids whose hand-over was removed, for 60 days: a «send» that comes again is answered «known»
  *
  *   const Ups = require('./report_uploads');
- *   const ups = Ups.make({ cfg, log, rs, store, text, ready, serial, jobs, settled });      jobs, settled: report_papers.js's
+ *   const ups = Ups.make({ cfg, log, rs, store, text, ready, serial, jobs, settled, paperAt, tell });      jobs, settled, paperAt, tell: report_papers.js's
  *   await ups.known(id)                         a manifest, the list or a job of the bridge has this id: never a refusal, never a second job
  *   await ups.state()                           null: a «send» of a new paper would be taken now; else the refusal { status, error, retry,
  *                                               after, full? } (full: nothing at all is left of the month)
  *   await ups.page(id, i, ext, bytes, read)     one page: read(file) puts the body into the file (http.js saveBody). -> { status: 201 } |
  *                                               { status: 200, known } | a refusal; unread: the body was not read; cut: nobody to answer
- *   await ups.send(id, pages, note)             the manifest. -> { status: 201 } | { status: 200, known } | a refusal (no_pages: missing)
+ *   await ups.send(id, pages, note, of)         the manifest. -> { status: 201 } | { status: 200, known } | a refusal (no_pages: missing); of: the
+ *                                               paper these pages are to be added to, null: a new one
+ *   await ups.say(id, note, of)                 his words about a paper, by the same way: a manifest without pages, under the same bounds
+ *   ups.roots()                                 the papers (their n) with such a manifest that the bridge has not taken yet
+ *   await ups.busy()                            Map(n -> words): the papers that are read again now, by these or by a reply in Telegram
+ *   await ups.forget({ n, k })                  that paper is deleted (k null: the last one of its photo): the words and pages that wait for it go
  *   await ups.handed(jobs)                      at every look at the bridge's jobs: the hand-overs it has copies of go
  *   await ups.old()                             at every sweep: what a crash or a phone left behind, what the bridge never took
- *   await ups.rows(ids)                         the app's rows of what is handed over and no paper yet; ids: the papers of the same answer
+ *   await ups.rows(papers)                      the app's rows of what is handed over and no paper yet, and of the corrections that failed (of);
+ *                                               papers: those of the same answer: [{ id, at: when he changed or confirmed it last, last: the job it comes from }]
  *
  * Nothing twice, nothing lost: a manifest is removed only after its id is in uploads.json on the disk (drop), and only when the bridge's
  * job has its own copies of the pages (named) or is over; the bridge keeps a job while its manifest stands. So a manifest without a job
@@ -29,7 +35,7 @@
  * The bounds against a phone's key in the wrong hands (APP.md): 30 «send» in any 24 hours for all phones together, counted from the
  * manifests and uploads.json (so a restart or a broken list of the bridge resets nothing); 20 papers not read yet; tg/in/up at most 256 MiB
  * and 400 files; nothing new while the disk has less than RECV_MIN_FREE + 512 MiB, while the bridge is not reading, or once the month's
- * Claude money is at 80 % (paper.js APP_SHARE). cfg.upDayMax, upWaitMax, upRoomBytes, upRoomFiles, upSpare, upKnownMax: the tests' own numbers.
+ * Claude money is used up. cfg.upDayMax, upWaitMax, upRoomBytes, upRoomFiles, upSpare, upKnownMax: the tests' own numbers.
  *
  * Logged: report_papers { kind: 'upload', result: 'handed' | 'old' | 'error', reason }. Never an id, a note or a file's name.
  */
@@ -46,11 +52,12 @@ const NEVER_MS = 14 * DAY;          // a manifest the bridge never made a job of
 const FAILED_MS = 7 * DAY;          // a row of a paper that could not be read
 const KNOWN_MS = 60 * DAY;
 const ROWS_MAX = 40;
+const AGAIN = 'Перечитываю';
 /** A refusal: its status, the retry hint and the seconds of Retry-After (http.js apiError). */
 const NO = Object.freeze({
     not_ready: [503, 'backoff', 300], reading_off: [409, 'later', 600], month_limit: [409, 'later', 3600], day_limit: [429, 'backoff', 3600],
     too_many_waiting: [429, 'backoff', 3600], storage_full: [507, 'later', 3600], too_large: [413, 'never', 0], bad_page: [422, 'never', 0],
-    bad_upload: [400, 'never', 0], no_pages: [409, 'never', 0], internal: [500, 'backoff', 30]
+    bad_upload: [400, 'never', 0], no_paper: [404, 'never', 0], changed: [409, 'never', 0], bad_value: [422, 'never', 0], paper_full: [409, 'never', 0], no_pages: [409, 'never', 0], internal: [500, 'backoff', 30]
 });
 /** What a page begins with: the bridge is the judge of the rest (tg/papers.js looksLike). */
 const MAGIC = {
@@ -66,14 +73,14 @@ function make(o) {
     const { cfg, log, rs, store, text } = o;
     const L = {};
     Object.keys(LIMITS).forEach((k) => { L[k] = isNum(cfg[k]) ? cfg[k] : LIMITS[k]; });
-    let open = new Map();               // id -> { at, n }: the manifests on the disk (at: its «send», n: its pages)
+    let open = new Map();               // id -> { at, n, of, k }: the manifests on the disk (at: its «send», n: its pages, of: the paper it is for, k: which of that photo's)
     let done = new Map();               // id -> at: uploads.json
     let loaded = false, loading = null, warnAt = -Infinity;
 
     /** What a manifest says of its paper; one that cannot be read counts by its file's time (the bridge makes a failed job of it). */
     async function entry(m, pages) {
         const v = (await rs.upRead(m.id)).value, good = !!v && typeof v === 'object' && isNum(v.at) && v.at > 0 && Array.isArray(v.pages);
-        return good ? { at: v.at, n: Math.min(v.pages.length, MAX.pages) } : { at: Math.round(m.mtime), n: Math.min(pages.filter((p) => p.id === m.id).length, MAX.pages) };
+        return good ? { at: v.at, n: Math.min(v.pages.length, MAX.pages), of: Number.isSafeInteger(v.of) ? v.of : null, k: v.k } : { at: Math.round(m.mtime), n: Math.min(pages.filter((p) => p.id === m.id).length, MAX.pages), of: null };
     }
 
     /** Both lists as the disk has them. -> false while the folders or uploads.json cannot be used (said at most once a minute). */
@@ -112,12 +119,11 @@ function make(o) {
         return open.has(id) || done.has(id) || (await byUp()).map.has(id);
     }
 
-    /** Why an upload would not be read now (APP.md «Reading»): null, or { word, full }. */
+    /** Why an upload would not be read now (APP.md «Reading»): null, or the word. */
     async function reading() {
         const st = await rs.readTgStatus(), p = st && st.papers && typeof st.papers === 'object' ? st.papers : null;
-        if (!st || st.on !== true || !(cfg.now() - st.at <= PULSE_STALE_MS) || !p || p.on !== true) return { word: 'reading_off', full: false };
-        const at = (share) => isNum(p.month_usd) && isNum(p.limit_usd) && p.month_usd >= share * p.limit_usd;
-        return at(Paper.APP_SHARE) ? { word: 'month_limit', full: at(1) } : null;
+        if (!st || st.on !== true || !(cfg.now() - st.at <= PULSE_STALE_MS) || !p || p.on !== true) return 'reading_off';
+        return isNum(p.month_usd) && isNum(p.limit_usd) && p.month_usd >= p.limit_usd ? 'month_limit' : null;
     }
 
     /** Seconds until one more «send» is taken, 0: now. Each counts by its own time, whatever became of the paper. */
@@ -143,7 +149,7 @@ function make(o) {
     async function shut() {
         if (!o.ready() || !(await load())) return no('not_ready');
         const r = await reading();
-        return r ? no(r.word, { full: r.full }) : null;
+        return r ? no(r) : null;
     }
     /** What refuses one more paper: the day's count, those still waiting. */
     async function enough() {
@@ -190,13 +196,24 @@ function make(o) {
         });
     }
 
-    function send(id, n, note) {
+    /** The pages that wait to be added to a paper already. */
+    async function adding(n) {
+        let sum = 0;
+        open.forEach((v) => { if (v.of === n) sum += v.n; });
+        (await byUp()).map.forEach((j, id) => { if (j.fix && j.root === n && j.state === 'new' && !open.has(id)) sum += j.count; });
+        return sum;
+    }
+
+    function hand(id, n, note, of) {
         return o.serial(async () => {
             try {
                 if (await known(id)) return { status: 200, known: true };
+                const to = of === null ? null : o.ready() ? await o.paperAt(of) : null;
+                if (of !== null && !to && o.ready()) return no('no_paper');
                 const why = (await shut()) || (await enough());
                 if (why) return why;
-                const files = await rs.upList().catch(() => null), pages = [], missing = [];
+                if (n && to && to.pages + (await adding(to.n)) + n > MAX.pages) return no('paper_full');
+                const files = n ? await rs.upList().catch(() => null) : { pages: [] }, pages = [], missing = [];
                 if (!files) return no('not_ready');
                 for (let i = 1; i <= n; i++) {
                     // (two types of one page: a crash between the new one and the old one's removal; the new one counts)
@@ -205,12 +222,24 @@ function make(o) {
                 }
                 if (missing.length) return no('no_pages', { missing });
                 if (n > 1 && pages.some((p) => p.ext === 'pdf')) return no('bad_upload');
-                const at = cfg.now();
-                await rs.upSend(id, { v: 1, id, at, note, pages });
-                open.set(id, { at, n });
+                const at = cfg.now(), was = open.get(id);
+                open.set(id, { at, n, of: to && to.n, k: to && to.k });
+                try {
+                    // (the bridge reads how the paper stands when it comes to the job: that is there first)
+                    if (to) await o.tell();
+                    await rs.upSend(id, Object.assign({ v: 1, id, at, note, pages }, to ? { of: to.n, k: to.k } : {}));
+                } catch (e) { if (was) open.set(id, was); else open.delete(id); throw e; }
                 return { status: 201 };
             } catch (e) { return no('internal', { reason: codeOf(e) }); }
         });
+    }
+    const send = (id, n, note, of) => hand(id, n, note, of || null), say = (id, note, of) => hand(id, 0, note, of);
+
+    const roots = () => Array.from(open.values(), (v) => v.of).filter((n, i, a) => n && a.indexOf(n) === i);
+
+    async function forgetPaper({ n, k }) {
+        const ids = Array.from(open.keys()).filter((id) => open.get(id).of === n && (k === null || open.get(id).k === k));
+        if (ids.length) await drop(ids, 'old');
     }
 
     /** The list as it goes to the disk: the newest upKnownMax. must: ids that stay whatever their age (their hand-over is about to be removed). */
@@ -270,29 +299,60 @@ function make(o) {
         }
     }
 
-    async function rows(ids) {
+    async function busy() {
+        const out = new Map();
+        if (!(await load())) return out;
+        const { list } = await o.jobs().catch(() => ({ list: [] })), taken = new Set(list.map((j) => j.up));
+        open.forEach((v, id) => { if (v.of && !taken.has(id)) out.set(v.of, AGAIN); });
+        let month = null;
+        for (const j of list) {
+            if (!j.fix || j.del || j.state === 'failed' || (j.state === 'read' && await o.settled(j).catch(() => false))) continue;
+            if (j.up && j.state === 'new' && j.why === null && month === null) month = (await reading()) || '';
+            const why = j.state !== 'new' ? null : wordOf(Paper.WAIT_RU, j.why) || (j.up && j.why === null && month === 'month_limit' ? Paper.WAIT_RU.limit : null);
+            if (!out.has(j.root) || why) out.set(j.root, why ? 'Жду: ' + why : AGAIN);
+        }
+        return out;
+    }
+
+    async function rows(papers) {
         if (!(await load())) return [];
-        const { map } = await byUp(), out = new Map(), now = cfg.now(), filed = new Set((ids || []).map((x) => String(x).split('-')[0]));
-        const row = (id, kind, words, at, pages) => out.set(id, { id, state: kind, text: words, sentText: text.day(at) + ' ' + text.hm(at), pages, at });
-        open.forEach((v, id) => row(id, 'waiting', null, v.at, v.n));
+        const { map } = await byUp(), out = new Map(), now = cfg.now(), byN = new Map(), list = papers || [];
+        const rootOf = (x) => Number(String(x.id).split('-')[0]);
+        list.forEach((x) => { if (!byN.has(rootOf(x))) byN.set(rootOf(x), []); byN.get(rootOf(x)).push(x); });
+        const row = (id, kind, words, at, pages, of) => out.set(id, Object.assign({ id, state: kind, text: words, sentText: text.day(at) + ' ' + text.hm(at), pages, at }, of ? { of } : {}));
+        /** The paper a correction is about: the one he looked at; null: there is none any more, and nothing will come of it. */
+        const about = (n, k) => (byN.get(n) || []).find((x) => x.id === n + '-' + k) || null;
+        // (words on their way have no row: their paper is `busy`)
+        open.forEach((v, id) => { const p = v.of ? about(v.of, v.k) : null; if (v.of ? p && v.n : true) row(id, 'waiting', null, v.at, v.n, p && p.id); });
         let month = null;
         for (const [id, j] of map) {
             const mine = open.get(id), at = mine ? mine.at : j.at, n = mine ? mine.n : j.count;
             out.delete(id);
+            if (j.fix) {
+                const p = about(j.root, j.k);
+                if (!p || j.state === 'read' || j.why === 'del') continue;
+                if (j.state === 'new') { if (n) row(id, 'waiting', wordOf(Paper.WAIT_RU, j.why), at, n, p.id); continue; }
+                // (gone once he has changed or confirmed the paper, or a later correction was read; one before it may be filed after it failed)
+                if (now - j.done <= FAILED_MS && !(p.at >= j.done || p.last > j.n)) {
+                    row(id, 'failed', wordOf(Paper.FIX_RU, j.why) || wordOf(Paper.WHY_RU, j.why) || Paper.FIX_RU.answer, at, n, p.id);
+                    if (j.note !== null) out.get(id).note = j.note;            // his words: «Повторить» sends them again
+                }
+                continue;
+            }
             if (j.state === 'new') {
-                // (the job has no reason of its own, and the month is past the app's share: that is what it waits for)
-                if (j.why === null && month === null) month = (await reading()) || {};
-                row(id, 'waiting', j.why === null ? (month.word === 'month_limit' ? Paper.WAIT_RU.limit : null) : wordOf(Paper.WAIT_RU, j.why), at, n);
+                // (the bridge has not said yet that the month's money is used up: that is what it waits for)
+                if (j.why === null && month === null) month = (await reading()) || '';
+                row(id, 'waiting', j.why === null ? (month === 'month_limit' ? Paper.WAIT_RU.limit : null) : wordOf(Paper.WAIT_RU, j.why), at, n);
             } else if (j.state === 'read') {
                 // (the paper itself is in the same answer, or nothing will come of it: no row)
-                if (!filed.has(String(j.n)) && !(await o.settled(j).catch(() => false))) row(id, 'waiting', null, at, n);
+                if (!byN.has(j.n) && !(await o.settled(j).catch(() => false))) row(id, 'waiting', null, at, n);
             } else if (j.why !== 'del' && now - j.done <= FAILED_MS) row(id, 'failed', wordOf(Paper.WHY_RU, j.why) || Paper.WHY_RU.answer, at, n);
         }
         return Array.from(out.values()).sort((a, b) => b.at - a.at || (a.id < b.id ? -1 : 1)).slice(0, ROWS_MAX)
-            .map((x) => ({ id: x.id, state: x.state, text: x.text, sentText: x.sentText, pages: x.pages }));
+            .map((x) => Object.assign({ id: x.id, state: x.state, text: x.text, sentText: x.sentText, pages: x.pages }, x.of ? { of: x.of } : {}, x.note ? { note: x.note } : {}));
     }
 
-    return { known, state, page, send, handed, old, rows };
+    return { known, state, page, send, say, handed, old, rows, busy, roots, forget: forgetPaper };
 }
 
-module.exports = { make, MAX, LIMITS };
+module.exports = { make, MAX, LIMITS, no };

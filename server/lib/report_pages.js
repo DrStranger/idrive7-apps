@@ -24,6 +24,7 @@ const Health = require('./car_health');
 const Pay = require('./report_price');
 const Price = require('./fuel_price');
 const Paper = require('./paper');
+const Papers = require('./report_papers');
 const BmwText = require('./bmw_text');
 
 const esc = S.esc;
@@ -146,6 +147,10 @@ const PAPER_MSG = {
 const READ_WHY = {
     no_key: 'не задан ключ Claude (RECV_CLAUDE_KEY)', key: 'ключ Claude не подошёл, проверьте RECV_CLAUDE_KEY на сервере', model: 'модель Claude недоступна этому ключу',
     money: 'на счёте Claude кончились деньги или упёрлись в лимит', limit: 'лимит на этот месяц исчерпан (RECV_CLAUDE_USD)'
+};
+/** ... for the phone app, where they stand after a colon: who holds the phone knows of no bridge and may have no Telegram. */
+const APP_WHY = {
+    off: 'чтение документов на сервере не настроено', quiet: 'чтение временно не работает, документ прочитается сам', limit: Paper.WAIT_RU.limit
 };
 const msgOf = (list, m) => (Object.prototype.hasOwnProperty.call(list, m) ? list[m] : null);
 
@@ -373,12 +378,13 @@ function make(o) {
 
     /* ---------------- /papers ---------------- */
 
-    /** Whether photos are read, by the bridge's status.json: { on, why: words | null, month: '1,24 $ из 10 $' | null, seen: the bridge ran }; on with a why: they wait. */
-    async function readingData() {
+    /** Whether photos are read (app: in the phone app's words), by the bridge's status.json: { on, why: words | null, month: '1,24 $ из 10 $' | null, seen: the bridge ran }; on with a why: they wait. */
+    async function readingData(app) {
         const st = await rs.readTgStatus(), p = st && st.papers && typeof st.papers === 'object' ? st.papers : null, on = !!(p && st.on === true && p.on === true);
         const quiet = !!st && !(cfg.now() - st.at <= PULSE_STALE_MS);             // (no time in it: the same)
+        const words = app ? APP_WHY : { off: 'Telegram выключен', quiet: 'мост Telegram не отвечает' };
         const usd = (v) => (isNum(v) && v >= 0 && v < 1e6 ? Price.exact(v, 'USD') : null), spent = p && usd(p.month_usd), limit = p && usd(p.limit_usd);
-        return { on, why: st && st.on !== true ? 'Telegram выключен' : quiet ? 'мост Telegram не отвечает' : p ? msgOf(READ_WHY, p.why) : null, month: on && spent && limit ? spent + ' из ' + limit : null, seen: !!st };
+        return { on, why: st && st.on !== true ? words.off : quiet ? words.quiet : p ? msgOf(app ? APP_WHY : READ_WHY, p.why) || msgOf(READ_WHY, p.why) : null, month: on && spent && limit ? spent + ' из ' + limit : null, seen: !!st };
     }
 
     function paperData(v) {
@@ -392,6 +398,31 @@ function make(o) {
             pages: x.files.map((f) => ({ href: '/ui/papers/' + f, pdf: /\.pdf$/.test(f) }))
         };
     }
+
+    /**
+     * The same for the phone app (APP.md «Looking a paper over»): what is asked, the raw values that he may change, which are his. at: when he changed
+     * or confirmed it last, last: the job it comes from (app_web.js takes both out again); unclear: what Claude could not read, a line that asks for
+     * nothing; twin: one of the notes is that this paper is there already; up: by a job's n the phone's id of its upload, for a record from before 0.42.0.
+     */
+    function paperApp(v, busy, up) {
+        const x = v.x, p = x.paper, all = X.openConcerns(v), open = all.filter((c) => !c.quiet), quiet = all.find((c) => c.quiet), rev = Papers.revOf(x);
+        return Object.assign(paperData(v), {
+            up: x.up || up.get(x.n) || null, rev, at: Math.max(0, x.ok ? x.ok.at : 0, ...Object.values(x.mineAt || {})), last: x.last, ok: !!x.ok && !open.length,
+            asks: open.map((c) => c.ask).filter(Boolean).slice(0, 3), notes: open.filter((c) => !c.ask).map((c) => c.text),
+            unclear: quiet ? quiet.text : null, twin: open.some((c) => /^twin /.test(c.key)),
+            edit: {
+                kind: p.kind, title: p.title, date: p.date, time: p.time, seller: p.seller, cur: v.cur, total: X.totalOf(p), odo: p.odo, litres: Paper.valueOf(p, 'litres'), perL: Paper.valueOf(p, 'perL'),
+                items: p.items, services: p.services, next: p.next
+            },
+            mine: Object.keys(x.mine || {}).filter((k) => (x.asRead || []).indexOf(k) < 0), busy: busy.get(x.n) || null
+        });
+    }
+    const coded = (o1) => Object.keys(o1).map((code) => ({ code, label: o1[code] }));
+    /** The codes of `edit` in words. */
+    const CHOICES = {
+        kinds: coded(Paper.KIND_RU), services: coded(Paper.SERVICE_RU),
+        currencies: Price.CURRENCIES.map((code) => ({ code, label: Price.exact(1, code).slice(2) }))
+    };
 
     /** What the papers of each year come to, by kind and currency, the newest year first; one without a date is of the day it was sent. */
     function totalsOf(list) {
@@ -411,11 +442,25 @@ function make(o) {
         }));
     }
 
+    const sorted = (list) => list.sort((a, b) => b.when - a.when || b.x.n - a.x.n || a.x.k - b.x.k);
+
     /** «Документы» as data; m: ?m=. */
     async function papersData(m) {
-        const list = (await o.papers.looks()).sort((a, b) => b.when - a.when || b.x.n - a.x.n || a.x.k - b.x.k);
+        const list = sorted(await o.papers.looks());
         return { state: await readingData(), totals: totalsOf(list), papers: list.map(paperData), message: msgOf(PAPER_MSG, m) };
     }
+
+    /** «Документы» for the app: the same list with paperApp's members. */
+    async function appPapers() {
+        const list = sorted(await o.papers.looks()), busy = await o.ups.busy(), up = await uploadsOf();
+        return { state: await readingData(true), totals: totalsOf(list), papers: list.map((v) => paperApp(v, busy, up)), message: null, choices: CHOICES };
+    }
+    /** One of them, or null. */
+    async function appPaper(id) {
+        const v = (await o.papers.looks(parseInt(id, 10))).find((y) => y.x.id === id);
+        return v ? paperApp(v, await o.ups.busy(), await uploadsOf()) : null;
+    }
+    const uploadsOf = async () => new Map((await o.papers.jobs()).list.filter((j) => j.up && !j.fix).map((j) => [j.n, j.up]));
 
     async function papers(req, res, url) {
         const d = await papersData(url.searchParams.get('m')), s = d.state;
@@ -672,7 +717,7 @@ function make(o) {
         return out;
     }
 
-    return { tripBox, car, papers, records, tg, data: { trip: tripData, car: carData, papers: papersData, records: recordsData, tg: tgData } };
+    return { tripBox, car, papers, records, tg, data: { trip: tripData, car: carData, papers: papersData, appPapers, appPaper, records: recordsData, tg: tgData } };
 }
 
 module.exports = { make, SKIP_RU, FAIL_RU, MSG, CAR_MSG, PAPER_MSG, MODE_RU, PULSE_STALE_MS, EMPTY, CAR_NOTE, TEMP_NOTE, modeName, modeShares };

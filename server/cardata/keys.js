@@ -121,15 +121,17 @@ const WORDS = Object.freeze({
 });
 /** A unit as BMW writes it -> what the number is multiplied by; '' is «no unit». Any other unit: the value is not taken. */
 const UNITS = Object.freeze({
-    l: Object.freeze({ '': 1, l: 1, L: 1 }),
-    pct: Object.freeze({ '': 1, '%': 1 }),
-    km: Object.freeze({ '': 1, km: 1, mi: MILE }),
-    bar: Object.freeze({ kPa: 0.01, bar: 1, psi: PSI }),             // without a unit: by the size of the number (toBar)
-    v: Object.freeze({ '': 1, V: 1 })
+    // small letters: the stream spells units in its own way, not as the catalogue does (seen 24.12.2026: tyres and the tank's percent refused for it)
+    l: Object.freeze({ '': 1, l: 1, liter: 1, liters: 1, litre: 1, litres: 1 }),
+    pct: Object.freeze({ '': 1, '%': 1, percent: 1, percentage: 1, pct: 1 }),
+    km: Object.freeze({ '': 1, km: 1, kilometer: 1, kilometers: 1, kilometre: 1, kilometres: 1, mi: MILE, mile: MILE, miles: MILE }),
+    bar: Object.freeze({ kpa: 0.01, kilopascal: 0.01, kilopascals: 0.01, bar: 1, psi: PSI }),             // without a unit: by the size of the number (toBar)
+    v: Object.freeze({ '': 1, v: 1, volt: 1, volts: 1 })
 });
 const TIME_RE = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(?:\.(\d{1,9}))?(?:Z|([+-])(\d\d):?(\d\d))$/;
 const NUM_RE = /^-?\d{1,7}(\.\d{1,6})?$/;
 const WORD_RE = /^[A-Z_]{2,24}$/;
+const UNIT_RE = /^[a-z%/_]{1,16}$/;                               // a unit we do not know may be told: letters only
 const YM_RE = /^20\d\d-(0[1-9]|1[0-2])$/;
 const DTC_RE = /^\s*<dtcData\b[^>]{0,400}?\bdtcCount="(\d{1,3})"/;
 
@@ -212,8 +214,8 @@ function take(key, entry, now, say) {
         else if (text !== null && NUM_RE.test(text)) x = Number(text);
         else { tell('word'); return null; }
         const u = own(entry, 'unit') ? entry.unit : undefined;
-        const unit = u === undefined || u === null ? '' : typeof u === 'string' && u.length <= 16 ? u.trim() : null;
-        if (unit === null || (unit !== '' && !own(UNITS[row.unit], unit)) || (unit === '' && row.unit !== 'bar' && !own(UNITS[row.unit], ''))) { tell('unit'); return null; }
+        const unit = u === undefined || u === null ? '' : typeof u === 'string' && u.length <= 16 ? u.trim().toLowerCase() : null;
+        if (unit === null || (unit !== '' && !own(UNITS[row.unit], unit)) || (unit === '' && row.unit !== 'bar' && !own(UNITS[row.unit], ''))) { tell('unit', unit !== null && UNIT_RE.test(unit) ? unit : null); return null; }
         x = row.unit === 'bar' ? toBar(x, unit) : x * UNITS[row.unit][unit];
         const p = Math.pow(10, row.dec);
         x = Math.round(x * p) / p + 0;

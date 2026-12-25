@@ -1,7 +1,7 @@
 'use strict';
 /**
  * app_web.js - the owner's phone app (Receiver 0.39.0, server/APP.md): its keys, its pairing, the data it reads, and from 0.40.0 the
- * papers it sends.
+ * papers it sends, from 0.42.0 what is changed of them there.
  *
  * RECV_DATA/phones.json (atomic writes, one at a time): { "v": 1, "phones": [{ id, sha, name, app, added, used }] }
  *   sha: the sha256 of the phone's key, hex. The phone makes the key itself (32 random bytes, base64url) and keeps it in its
@@ -23,9 +23,12 @@
  *   POST /api/app/v1/upload/page?id=<32 hex>&i=<1..10>   one page as the raw body: image/jpeg up to 4 MiB, or one application/pdf up to
  *                                                        15 MiB. Streamed to the disk, never held in memory; one in flight a phone, two in all
  *   POST /api/app/v1/upload/send                         JSON { id, pages, note }: from its 201 on the paper is the server's
+ *                                                        (of: the id of a paper that is there: the pages are added to it)
  *   and /api/app/v1/papers also says whether a paper would be taken now (send) and which are not read yet (waiting).
- * So a phone's key reads, and it adds papers: with them a fuel price and service history, and Claude money within those bounds. It
- * changes and deletes nothing, opens nothing of the site or of a car, and chooses no file name.
+ * A paper looked over on the phone (APP.md «Looking a paper over»; report_papers.js edit, confirm, remove; report_uploads.js say):
+ *   POST /api/app/v1/paper/ok { ids }     /paper/set { id, rev, set }     /paper/say { id, say, text }     /paper/delete { id }
+ * So a phone's key reads, it adds papers, and it corrects and deletes them: with them fuel prices and the service history, and Claude money
+ * within those bounds. It reaches nothing else of the site or of a car, and chooses no file name.
  *
  * For the site: GET /ui/api/phones, POST /phones/open, /phones/close, /phones/revoke (id).
  * Never logged: the code, a key, a phone's name (it may be a person's), a paper's id, its note, a file's name or type.
@@ -50,14 +53,20 @@ const BODY_MAX = 4096;
 const SHA_RE = /^[0-9a-f]{64}$/, ID_RE = /^[0-9a-f]{16}$/, APP_RE = /^[0-9.]{1,16}$/;
 const UP_RE = /^[0-9a-f]{32}$/, UP_I_RE = /^([1-9]|10)$/;      // a paper's id, made by the phone; its page
 const UP_TYPES = { 'image/jpeg': 'jpg', 'application/pdf': 'pdf' };
+const PAPER_RE = /^\d{1,15}-\d{1,2}$/;                           // a paper's id
+const IDS_MAX = 100, SAY_MAX = 500;
+const OK_BODY = 16 * 1024;                                       // 100 ids with their `rev`
+const SET_BODY = 256 * 1024;                                    // 60 lines of two names each, every letter written as \uXXXX
+const CHANGES = 60, CHANGES_MS = 60000;                         // of papers by hand, a phone (cfg.appChanges: a test's)
 const FLY_PHONE = 1, FLY_ALL = 2;                               // pages in flight: a phone sends them one by one
 const UP_IDLE_MS = 60000;                                       // a page whose body stops coming: its socket goes after a minute of silence (cfg.upIdleMs: a test's)
 const REFUSED_LOG_MS = 60000;
+/** The site's words without the names of the server's settings: who holds the phone may run no server. */
+const plain = (s) => s && s.replace(/ \(RECV_[A-Z_]+\)/g, '').replace(/, проверьте RECV_[A-Z_]+ на сервере/g, ' на сервере');
 /** Why a paper would not be taken now, for the app, to stand after a colon (APP.md; reading_off: the words of `state`). */
 const SEND_WHY = {
     reading_off: 'чтение документов на сервере не настроено',
-    month_limit: 'из приложения в этом месяце больше не читаю: остаток лимита оставлен для фото в Telegram (RECV_CLAUDE_USD)',
-    month_full: 'лимит на этот месяц исчерпан (RECV_CLAUDE_USD)',
+    month_limit: Paper.WAIT_RU.limit,
     day_limit: 'на сегодня достаточно: сервер берёт 30 документов в сутки',
     too_many_waiting: 'на сервере уже много документов ждут чтения',
     storage_full: 'на сервере мало места',
@@ -87,7 +96,8 @@ async function make(ctx) {
     let open = null, turn = 0;                              // { code, exp }: the one waiting code; turn: how often he opened or closed one
     const flying = new Map(), refusedAt = new Map();        // phone id -> its pages in flight; a refusal's word -> when it was logged last
     let flight = 0;                                         // pages in flight in all
-    const sending = new Set();                              // the phones with a «send» in the reports' queue
+    const sending = new Set();                              // the phones with a «send» or a «say» in the reports' queue
+    const changes = new Map();                              // phone id -> the times of its last changes of papers
 
     const index = () => { bySha = new Map(phones.map((p) => [p.sha, p])); };
     /** The list as it is when its turn comes. A write that fails is tried again until one succeeds: a key taken away must not come back after a restart. */
@@ -246,12 +256,18 @@ async function make(ctx) {
      * handed over that are no paper yet (asked after the papers, with their ids: one is never both a row and a paper).
      */
     async function papers(d) {
-        const p = await d.papers(null), no = await d.up.state();
-        const why = !no ? null : no.error === 'reading_off' ? p.state.why || SEND_WHY.reading_off : no.error === 'month_limit' && no.full ? SEND_WHY.month_full : SEND_WHY[no.error] || null;
-        return Object.assign({}, p, {
-            papers: p.papers.map((x) => Object.assign({}, x, { pages: x.pages.map((g) => ({ href: '/api/app/v1/paper?f=' + encodeURIComponent(g.href.split('/').pop()), pdf: g.pdf })) })),
-            send: { on: !no, why, max: Ups.MAX }, waiting: await d.up.rows(p.papers.map((x) => x.id))
-        });
+        const p = await d.appPapers();
+        p.state = Object.assign({}, p.state, { why: plain(p.state.why) });
+        const no = await d.up.state();
+        const why = !no ? null : no.error === 'reading_off' ? p.state.why || SEND_WHY.reading_off : SEND_WHY[no.error] || null;
+        return Object.assign({}, p, { papers: p.papers.map(shape), send: { on: !no, why, max: Ups.MAX }, waiting: await d.up.rows(p.papers) });
+    }
+    /** A paper as the app gets it: its photos under the app's own address, without what is only for us. */
+    function shape(x) {
+        const y = Object.assign({}, x, { pages: x.pages.map((g) => ({ href: '/api/app/v1/paper?f=' + encodeURIComponent(g.href.split('/').pop()), pdf: g.pdf })) });
+        delete y.at;
+        delete y.last;
+        return y;
     }
 
     /* ---------------- a paper from the phone ---------------- */
@@ -333,18 +349,80 @@ async function make(ctx) {
         let out = null;
         if (!j || typeof j !== 'object' || typeof j.id !== 'string' || !UP_RE.test(j.id)) out = { status: 400, error: 'bad_upload', retry: 'never', after: 0 };
         else if (await up.known(j.id)) out = { status: 200, known: true };          // before anything else: what a repeated «send» gets, whatever came after it
-        else if (!n || !(j.note === undefined || j.note === null || typeof j.note === 'string')) out = { status: 400, error: 'bad_upload', retry: 'never', after: 0 };
+        else if (!n || !(j.note === undefined || j.note === null || typeof j.note === 'string') || !(j.of === undefined || j.of === null || (typeof j.of === 'string' && PAPER_RE.test(j.of)))) out = { status: 400, error: 'bad_upload', retry: 'never', after: 0 };
         // one in flight a phone, two in all, as for a page (a phone sends them one by one): each takes a turn in the reports' one queue, which the
         // trips' messages and the hand-overs share, and nothing there refuses it sooner. No await between this look and the count
         else if (sending.size >= FLY_ALL || sending.has(p.id)) out = { status: 429, error: 'busy', retry: 'backoff', after: 5 };
         else {
             sending.add(p.id);
-            try { out = await up.send(j.id, n, Paper.line(j.note, Ups.MAX.note)); } finally { sending.delete(p.id); }
+            try { out = await up.send(j.id, n, Paper.line(j.note, Ups.MAX.note), j.of || null); } finally { sending.delete(p.id); }
         }
         said(ip, 'send', out, n || null, null);
         if (out.status < 300) return H.sendJson(res, out.status, Object.assign({ ok: true, id: j.id }, out.known ? { known: true } : {}));
         return H.apiError(res, out.status, out.error, out.retry, out.after, out.missing ? { missing: out.missing } : null);
     }
+
+    /* ---------------- a paper looked over on the phone ---------------- */
+
+    /** One line a change: which kind, how many papers, or the refusal's word (at most once a minute a word). */
+    function noted(ip, kind, out, n) {
+        const f = Object.assign({ ip, kind }, n ? { n } : {});
+        if (out.status < 300) return log.info('app_paper', Object.assign(f, { result: out.known ? 'known' : 'ok' }));
+        const word = kind + ' ' + out.error;
+        if (cfg.now() - (refusedAt.has(word) ? refusedAt.get(word) : -Infinity) < REFUSED_LOG_MS) return undefined;
+        refusedAt.set(word, cfg.now());
+        return log[out.status >= 500 ? 'error' : 'warn']('app_paper', Object.assign(f, { result: out.status >= 500 ? 'error' : 'refused', reason: out.error }));
+    }
+    /** Seconds until this phone may change one more paper, 0: now, and this one is counted. */
+    function pace(id) {
+        const now = cfg.now(), max = isNum(cfg.appChanges) ? cfg.appChanges : CHANGES, list = (changes.get(id) || []).filter((t) => now - t < CHANGES_MS && t <= now);
+        if (list.length < max) list.push(now);
+        else return Math.max(1, Math.ceil((list[0] + CHANGES_MS - now) / 1000));
+        changes.set(id, list);
+        return 0;
+    }
+
+    /**
+     * A POST of paper/*: the phone, its pace, the JSON; run(data, body, phone) -> { status, error, retry, after, known, n, more: members of the answer }.
+     * check(body): it is a request of this kind at all.
+     */
+    const paperPost = (kind, cap, check, run) => async (req, res, ip) => {
+        const p = await who(req, res, ip);
+        if (!p) return undefined;
+        const up = await ups(req, res);
+        if (!up) return undefined;
+        if (Ingest.mediaType(req) !== 'application/json') return early(req, res, 415, 'bad_content_type', 'never', 0);
+        const b = await H.readBody(req, cap, null);
+        if (!b.buf) { if (b.over) H.apiError(res, 413, 'too_large', 'never', 0, null, H.closeAfter(req, res)); return undefined; }
+        let j = null;
+        try { j = JSON.parse(b.buf.toString('utf8')); } catch (e) { j = null; }
+        const wait = pace(p.id);
+        const out = wait ? { status: 429, error: 'too_many_changes', retry: 'backoff', after: wait }
+            : !j || typeof j !== 'object' || Array.isArray(j) || !check(j) ? { status: 400, error: 'bad_request', retry: 'never', after: 0 } : await run(mod('reports').data, j, p);
+        noted(ip, kind, out, out.n);
+        if (out.status < 300) return H.sendJson(res, out.status, Object.assign({ ok: true }, out.known ? { known: true } : {}, out.more));
+        return H.apiError(res, out.status, out.error, out.retry, out.after, out.more);
+    };
+    const isPaper = (v) => typeof v === 'string' && PAPER_RE.test(v);
+
+    /** revs (an app from before it sends none): the `rev` of each paper as he saw it; a paper that is another by now is passed over. */
+    const isRevs = (v) => v === undefined || (!!v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length <= IDS_MAX && Object.values(v).every((x) => Number.isSafeInteger(x)));
+    const paperOk = paperPost('ok', OK_BODY, (j) => Array.isArray(j.ids) && j.ids.length >= 1 && j.ids.length <= IDS_MAX && j.ids.every((x) => typeof x === 'string' && x.length <= 40) && isRevs(j.revs),
+        async (d, j) => Object.assign({ n: j.ids.length }, await d.change.ok(j.ids, j.revs || {})));
+    const paperSet = paperPost('set', SET_BODY, (j) => isPaper(j.id) && Number.isSafeInteger(j.rev) && !!j.set && typeof j.set === 'object' && !Array.isArray(j.set) && Object.keys(j.set).length > 0, async (d, j) => {
+        const r = await d.change.set(j.id, j.rev, j.set);
+        return Object.assign({}, r, { more: Object.assign({}, r.field === undefined ? {} : { field: r.field }, r.paper ? { paper: shape(r.paper) } : {}) });
+    });
+    const paperDelete = paperPost('delete', BODY_MAX, (j) => isPaper(j.id), (d, j) => d.change.remove(j.id));
+    /** His words about a paper: Claude reads it again. The bounds are those of a «send», and so is the turn: one in flight a phone, two in all. */
+    const paperSay = paperPost('say', BODY_MAX * 2, (j) => isPaper(j.id) && typeof j.say === 'string' && UP_RE.test(j.say) && typeof j.text === 'string', async (d, j, p) => {
+        if (await d.up.known(j.say)) return { status: 200, known: true };
+        const said = Array.from(j.text.trim()).length <= SAY_MAX ? Paper.line(j.text, SAY_MAX) : null;
+        if (said === null) return Ups.no('bad_value', { more: { field: 'text' } });
+        if (sending.size >= FLY_ALL || sending.has(p.id)) return { status: 429, error: 'busy', retry: 'backoff', after: 5 };
+        sending.add(p.id);
+        try { return await d.up.say(j.say, said, j.id); } finally { sending.delete(p.id); }
+    });
 
     /* ---------------- the site's side ---------------- */
 
@@ -387,6 +465,10 @@ async function make(ctx) {
             '/api/app/v1/records': reports((d) => d.records()),
             '/api/app/v1/papers': reports((d) => papers(d)),
             '/api/app/v1/paper': reports((d, url, req, res) => d.page(req, res, String(url.searchParams.get('f') || ''))),
+            '/api/app/v1/paper/ok': { POST: paperOk },
+            '/api/app/v1/paper/set': { POST: paperSet },
+            '/api/app/v1/paper/say': { POST: paperSay },
+            '/api/app/v1/paper/delete': { POST: paperDelete },
             '/api/app/v1/upload/page': { POST: upPage },
             '/api/app/v1/upload/send': { POST: upSend }
         },

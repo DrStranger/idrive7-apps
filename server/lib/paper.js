@@ -8,11 +8,19 @@
  *   P.SCHEMA                     output_config.format.schema: { papers: [...] }, [] when the photo shows no paper
  *   P.clean(answer, now)         { papers: [paper, ...] } or null (not an answer at all): the API's names -> ours
  *   P.again(paper, now)          a cleaned paper out of another process's file, by the same rules, or null
+ *   P.typed(set, paper, now)     what the owner typed over a paper in the app, checked: { set } or { bad: the field that is no such thing | null }
+ *   P.valueOf(paper, field)      a paper's value under the name that a set has for it;   P.whole(paper): its total is the fuel's amount
+ *   P.withMine(paper, mine)      the paper as it was read with the owner's values (mine: a set, or several one over the other) in their places
+ *   P.merge(field, from, mine, read, said)      what he did to a list (P.LISTS) on top of a later reading of it -> { mine, from }
  *   P.KIND_RU, P.SERVICE_RU      the kinds and the works in Russian
  *
  * A paper: { kind, title, pages: [1..], date: 'YYYY-MM-DD' | null, time: 'HH:MM' | null, seller, cur, total, odo,
  *   fuel: { litres, perL, sum, type, odd } | null       (kind 'fuel' only; the third number by the other two; odd: they do not agree)
- *   items: [{ name, orig, type, qty, sum }], services: [code], next: { km, date } | null, unclear }
+ *   items: [{ name, orig, type, qty, sum }], services: [code], next: { km, date } | null, unclear,
+ *   doubts: [{ field, values }]                         (what Claude is not sure of: at most 3 fields, with at most 3 values each may have; the question's
+ *                                                       words are ours, report_text.js: a sentence of Claude's could be one that a stranger's paper put there)
+ *   said: [field] }                                     (after the owner's words: the fields they were about)
+ * A field here is a key of a set: { kind, title, date, time, seller, cur, total, odo, litres, perL, items, services, next }.
  * Strings are short, of one line, with no control characters and no links that have a scheme, www. or t.me (a bare shop.eu can stay: a
  * seller may be called so); numbers are plausible, else null.
  */
@@ -26,8 +34,6 @@ const SERVICE_RU = Object.freeze({
     battery: 'аккумулятор', wipers: 'щётки', aircon: 'кондиционер', inspection: 'техосмотр', diagnostics: 'диагностика', software: 'обновление ПО',
     suspension: 'подвеска', body: 'кузов', wash: 'мойка'
 });
-/** A paper sent from the phone app (APP.md «Sending a paper») is read only while the month is under this share of RECV_CLAUDE_USD: the rest stays for Telegram's photos. */
-const APP_SHARE = 0.8;
 /** Why an app paper could not be read, by the job's `why`: for the app's row and the bridge's word in Telegram. Lower case, to stand after a colon. */
 const WHY_RU = Object.freeze({
     type: 'такой файл не читаю, нужны фото или PDF', size: 'слишком большой файл', pixels: 'слишком большая картинка',
@@ -39,10 +45,23 @@ const WHY_RU = Object.freeze({
 const WAIT_RU = Object.freeze({
     busy: 'Claude сейчас не отвечает', request: 'Claude не принял запрос сервера, попробую ещё', disk: 'сервер пока не может прочитать файл',
     money: 'на счёте Claude кончились деньги или упёрлись в лимит', account: 'на счёте Claude кончились деньги или упёрлись в лимит',
-    key: 'ключ Claude не подошёл, проверьте RECV_CLAUDE_KEY на сервере', model: 'модель Claude недоступна этому ключу', limit: 'лимит на этот месяц исчерпан'
+    key: 'ключ Claude на сервере не подошёл', model: 'модель Claude недоступна этому ключу', limit: 'лимит на чтение в этом месяце исчерпан, прочитаю с 1-го числа'
+});
+/** The same for a paper that is there already, when his words or a page added in the app could not be read; else WHY_RU. */
+const FIX_RU = Object.freeze({
+    answer: 'Claude не справился, попробуйте ещё раз или исправьте руками', tries: 'Claude не справился, попробуйте ещё раз или исправьте руками', file: 'Claude не справился, попробуйте ещё раз или исправьте руками',
+    nothing: 'Claude не справился, попробуйте ещё раз или исправьте руками', gone: 'страниц этого документа на сервере больше нет, исправьте его руками'
 });
 const TYPES = ['work', 'part', 'fluid', 'other'];
-const MAX = Object.freeze({ papers: 10, items: 60, pages: 10, title: 60, seller: 60, name: 120, unclear: 200, fuelType: 30 });
+const MAX = Object.freeze({ papers: 10, items: 60, pages: 10, title: 60, seller: 60, name: 120, unclear: 200, fuelType: 30, doubts: 3, values: 3 });
+/** What a list of lines typed by him may come to, bytes of its JSON; a longer one that was read may still be corrected, and grow by ITEMS_MORE. */
+const ITEMS_BYTES = 16384, ITEMS_MORE = 1024;
+/** The names of the fields: the API's -> ours. */
+const FIELD = Object.freeze({
+    kind: 'kind', title: 'title', date: 'date', time: 'time', seller: 'seller', currency: 'cur', total: 'total', odometer_km: 'odo', litres: 'litres', per_litre: 'perL', items: 'items', services: 'services', next_service: 'next'
+});
+/** What may be asked about: only what changes a number, a date or the kind. */
+const DOUBT = ['kind', 'date', 'currency', 'total', 'odometer_km', 'litres', 'per_litre'];
 const DAY = 86400000;
 const isNum = (v) => typeof v === 'number' && isFinite(v);
 
@@ -78,7 +97,15 @@ const SCHEMA = Object.freeze(obj({
             },
             services: { type: 'array', items: { type: 'string', enum: Object.keys(SERVICE_RU) }, description: 'What was done or replaced; empty when none of these' },
             next_service: orNull(obj({ km: num('At which mileage, km'), date: str('YYYY-MM-DD') }), 'When the paper says when the next service is due'),
-            unclear: str('What could not be read or is doubtful, one short sentence in Russian; null when all is clear')
+            unclear: str('What could not be read and is not asked in doubts, one short sentence in Russian; null when all is clear'),
+            doubts: {
+                type: 'array', description: 'At most 3 fields that can be read in more than one way, to be asked of the owner; as a rule empty',
+                items: obj({
+                    field: { type: 'string', enum: DOUBT },
+                    values: { type: 'array', items: { type: 'string' }, description: 'The 2 or 3 values it may have, the likeliest first, each written as in its own field: 9195.5, 2026-11-05, fuel; empty when there are none' }
+                })
+            },
+            said: { type: 'array', items: { type: 'string', enum: Object.keys(FIELD) }, description: 'Only with an owner_correction: the fields of this entry that his words give a value for; else empty' }
         })
     }
 }));
@@ -119,6 +146,224 @@ function fuelOf(f, total) {
 /** A code of ours as it is written here: models up to 5.5 (Haiku, the fallback ones) may begin it with a capital. */
 const code = (v) => (typeof v === 'string' ? v.trim().toLowerCase() : null);
 
+/* ---------------- a field by itself: a doubt's value, and what the owner typed ---------------- */
+
+const has = (o, k) => !!o && Object.prototype.hasOwnProperty.call(o, k);
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const bytes = (v) => Buffer.byteLength(JSON.stringify(v));
+const round = (v, n) => Math.round(v * Math.pow(10, n)) / Math.pow(10, n);
+/** A line of his: null for an empty one, undefined when it is too long or holds what line() takes out. */
+function words(v, max) {
+    if (v === null) return null;
+    if (typeof v !== 'string' || v.length > max * 8) return undefined;
+    const s = v.replace(/[\p{C}\p{Z}\s]+/gu, ' ').trim();
+    return !s ? null : Array.from(s).length <= max && line(s, max) === s ? s : undefined;
+}
+/** null stands for «not on the paper»; else fn's value, undefined for one that is none. */
+const orNone = (fn) => (v, now) => { if (v === null) return null; const x = fn(v, now); return x === null ? undefined : x; };
+function itemOf(x) {
+    if (!x || typeof x !== 'object') return undefined;
+    const opt = (k, fn) => (x[k] === undefined ? null : orNone(fn)(x[k]));
+    const type = x.type === undefined || x.type === null ? 'other' : TYPES.indexOf(x.type) >= 0 ? x.type : undefined, name = words(x.name === undefined ? null : x.name, MAX.name);
+    const y = { name: name === null ? undefined : name, orig: words(x.orig === undefined ? null : x.orig, MAX.name), type, qty: opt('qty', (v) => within(v, 0.001, 100000)), sum: opt('sum', money) };
+    return Object.keys(y).some((k) => y[k] === undefined) ? undefined : y;
+}
+/** What each field may be: (value, now) -> the value as it is kept, undefined: no such thing. As strict as paperOf. */
+const CHECK = {
+    kind: (v) => (typeof v === 'string' && has(KIND_RU, v) ? v : undefined),
+    title: (v) => words(v, MAX.title),
+    date: orNone((v, now) => day(v, now + 2 * DAY)),
+    time: orNone((v) => (typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : null)),
+    seller: (v) => words(v, MAX.seller),
+    cur: orNone((v) => (typeof v === 'string' && /^[A-Z]{3}$/.test(v) ? v : null)),
+    total: orNone(money),
+    odo: orNone((v) => (Number.isInteger(v) ? odo(v) : null)),
+    litres: orNone((v) => { const x = within(v, 0.5, 400); return x === null ? null : round(x, 3); }),
+    perL: orNone(money),
+    items: (v) => {
+        const l = Array.isArray(v) && v.length <= MAX.items ? v.map(itemOf) : null;
+        return l && l.indexOf(undefined) < 0 ? l : undefined;
+    },
+    services: (v) => (Array.isArray(v) && v.every((c, i) => typeof c === 'string' && has(SERVICE_RU, c) && v.indexOf(c) === i) ? v.slice() : undefined),
+    next: (v, now) => {
+        if (v === null) return null;
+        if (!v || typeof v !== 'object') return undefined;
+        const km = v.km === undefined ? null : CHECK.odo(v.km), date = v.date === undefined ? null : orNone((x) => day(x, now + 6 * 366 * DAY))(v.date);
+        return km === undefined || date === undefined ? undefined : km === null && date === null ? null : { km, date };
+    }
+};
+const FUEL = ['litres', 'perL'];
+
+function typed(set, paper, now) {
+    const keys = set && typeof set === 'object' && !Array.isArray(set) ? Object.keys(set) : [], out = {};
+    if (!keys.length) return { bad: null };
+    for (const k of keys) {
+        const v = has(CHECK, k) ? CHECK[k](set[k], now) : undefined;
+        if (v === undefined || (k === 'items' && bytes(v) > Math.max(ITEMS_BYTES, bytes(paper.items || []) + ITEMS_MORE))) return { bad: /^[A-Za-z_]{1,20}$/.test(k) ? k : null };
+        out[k] = v;
+    }
+    const after = (k) => (has(out, k) ? out[k] : paper[k]);
+    if (has(out, 'time') && out.time !== null && after('date') === null) return { bad: 'time' };
+    const f = after('kind') === 'fuel' ? null : FUEL.find((k) => has(out, k));
+    return f ? { bad: f } : { set: out };
+}
+
+function valueOf(p, field) {
+    if (FUEL.indexOf(field) >= 0) return p.fuel ? p.fuel[field] : null;
+    return field === 'total' && p.total === null && p.fuel ? p.fuel.sum : p[field];
+}
+
+/** The total stands for the fuel's amount only when nothing else is on the receipt. */
+const whole = (p) => p.items.every((x) => x.sum === p.total);
+
+/** litres * perL is the sum, as near as the figures of a pump are written. */
+const agree = (l, p, s) => Math.abs(l * p - s) <= 0.01 * p + 0.005 * l + (Number.isInteger(s) ? 0.51 : 0.006);
+
+/**
+ * The fuel after the owner's values: what he typed stands. When the three no longer agree, the price of a litre follows from the litres and
+ * the sum, unless he typed it: then nothing else is changed (a number read right must not go wrong unseen), and `odd` asks him. The total is
+ * what was paid, it is never worked out from the other two.
+ */
+function fuelWith(read, p, mine) {
+    if (p.kind !== 'fuel') return null;
+    const f = read.fuel || { litres: null, perL: null, sum: null, type: null, odd: false }, all = whole(read) || whole(p), paid = has(mine, 'total') && all;
+    const l = has(mine, 'litres'), u = has(mine, 'perL');
+    if (!l && !u && !paid) return read.fuel;
+    let litres = l ? mine.litres : f.litres, perL = u ? mine.perL : f.perL, sum = paid ? p.total : f.sum === null && all ? p.total : f.sum;
+    if (litres !== null && perL !== null && sum !== null && !agree(litres, perL, sum)) {
+        if (!u) perL = null; else if (l && !all) sum = null;
+    }
+    if (sum === null && litres !== null && perL !== null) sum = round(litres * perL, 2);
+    if (perL === null && litres !== null && sum !== null && !(u && mine.perL === null)) perL = round(sum / litres, 3);
+    if (litres === null && perL !== null && sum !== null && !(l && mine.litres === null)) litres = within(round(sum / perL, 2), 0.5, 400);
+    if (perL === null && litres === null) return null;
+    return { litres, perL, sum, type: f.type, odd: litres !== null && perL !== null && sum !== null && Math.abs(litres * perL - sum) > Math.max(0.02 * sum, 0.02) };
+}
+
+function withMine(read, mine) {
+    const p = Object.assign({}, read);
+    ['kind', 'title', 'date', 'time', 'seller', 'cur', 'total', 'odo', 'items', 'services', 'next'].forEach((k) => { if (has(mine, k)) p[k] = mine[k]; });
+    if (p.date === null) p.time = null;
+    p.fuel = fuelWith(read, p, mine);
+    return p;
+}
+
+/* ---------------- what he did to a list, over a later reading of it ---------------- */
+
+/** The fields that are made of parts: he changes a line, not «the lines», so a later reading brings its other lines. */
+const LISTS = Object.freeze(['items', 'services', 'next']);
+const LINE = ['name', 'orig', 'type', 'qty', 'sum'];
+/** A name without what two readings of one line may write otherwise. */
+const plain = (s) => (s === null || s === undefined ? '' : String(s).toLowerCase().replace(/ё/g, 'е').replace(/[^\p{L}\p{N}]+/gu, ' ').trim());
+const alike = (k, a, b) => (k === 'name' || k === 'orig' ? plain(a) === plain(b) : a === b);
+const sameOrig = (a, b) => plain(a.orig) !== '' && plain(a.orig) === plain(b.orig), sameName = (a, b) => plain(a.name) === plain(b.name);
+
+/** Which line of `mine` each line of `from` became (its place, -1: he took it out): the same one, by the printed words, by the name, by its place between two known ones. */
+function became(from, mine) {
+    const to = from.map(() => -1), free = mine.map(() => true);
+    const join = (i, j) => { if (j >= 0) { to[i] = j; free[j] = false; } };
+    from.forEach((l, i) => { if (mine[i] && same(l, mine[i])) join(i, i); });
+    [same, sameOrig, sameName].forEach((fits) => from.forEach((l, i) => { if (to[i] < 0) join(i, mine.findIndex((m, j) => free[j] && fits(l, m))); }));
+    from.forEach((l, i) => {
+        if (to[i] >= 0) return;
+        const lo = i ? to.slice(0, i).reduce((a, j) => Math.max(a, j), -1) : -1, after = to.slice(i + 1).filter((j) => j > lo), hi = after.length ? Math.min(...after) : mine.length;
+        join(i, mine.findIndex((m, j) => free[j] && j > lo && j < hi));
+    });
+    return to;
+}
+
+/**
+ * The lines: from: as they were read, without his doing; mine: as he left them; read: a later reading; said: his words of that reading are about the lines. Each
+ * line he changed, took out or added stays so in the new reading, what he did not touch is as it is read now, and lines not known before (a page more) come
+ * in. Claude is told his values and repeats them as a rule, so a line is known by either of its two forms. His later words change a line of his only
+ * when they give it a third value: the one he typed is what Claude was told, the one read before is what the photo still shows.
+ */
+function mergeItems(from, mine, read, said) {
+    const to = became(from, mine), out = read.map((l) => ({ line: l, base: l, free: true })), still = [], did = [];
+    from.forEach((l, i) => { if (to[i] >= 0 && same(l, mine[to[i]])) still.push(l); else did.push({ was: l, now: to[i] < 0 ? null : mine[to[i]], at: to[i] < 0 ? i : to[i] }); });
+    mine.forEach((l, j) => { if (to.indexOf(j) < 0) did.push({ was: null, now: l, at: j }); });
+    const find = (fits) => { const x = out.find((y) => y.free && fits(y.line)); if (x) x.free = false; return x || null; };
+    const settle = (fits) => did.forEach((d) => { if (!d.x) d.x = find((l) => fits(d, l)); });
+    // what he left alone takes its own line first: of two alike he took out one, the other is not it
+    const left = still.filter((l) => !find((y) => same(y, l)));
+    settle((d, l) => d.now && same(d.now, l));
+    settle((d, l) => d.was && same(d.was, l));
+    left.forEach((l) => find((y) => sameOrig(y, l) || sameName(y, l)));
+    settle((d, l) => {
+        const known = [d.was, d.now].filter((y) => y && (sameOrig(y, l) || sameName(y, l)));
+        // (a line taken out, or added, is this one only with its amount: else it may be another of that name, and is shown)
+        return d.was && d.now ? known.length > 0 : known.some((y) => y.sum === l.sum || (!d.was && (y.sum === null || l.sum === null)));
+    });
+    // named otherwise this time: by its amount, when only one line has it
+    settle((d, l) => d.was && d.now && l.sum !== null && (l.sum === d.was.sum || l.sum === d.now.sum) && out.filter((y) => y.free && y.line.sum === l.sum).length === 1);
+    did.forEach((d) => {
+        const x = d.x;
+        if (d.was && d.now) {
+            if (!x) { if (!said) d.add = { line: d.now, base: d.was }; return; }                    // (his words took it out)
+            const l = Object.assign({}, x.line), b = Object.assign({}, x.line);
+            LINE.filter((k) => !same(d.was[k], d.now[k])).forEach((k) => {
+                if (said && !alike(k, x.line[k], d.was[k]) && !alike(k, x.line[k], d.now[k])) return;
+                l[k] = d.now[k];
+                if (alike(k, x.line[k], d.now[k])) b[k] = d.was[k];
+            });
+            x.line = l;
+            x.base = b;
+        } else if (d.was) {
+            if (x) x.line = null; else d.add = { line: null, base: d.was };
+        } else if (!x) d.add = { line: d.now, base: null };
+        else if (d.now.sum !== null || x.line.sum === null) { x.line = d.now; x.base = null; }       // (else the paper has the amount that he left open)
+    });
+    // at its place among the lines that are shown (one taken out: among all)
+    did.filter((d) => d.add).sort((a, b) => a.at - b.at).forEach((d) => {
+        let i = 0, n = 0;
+        while (i < out.length && n < d.at) { if (!d.add.line || out[i].line) n++; i++; }
+        out.splice(i, 0, d.add);
+    });
+    return { mine: out.map((x) => x.line).filter(Boolean).slice(0, MAX.items), from: out.map((x) => x.base).filter(Boolean).slice(0, MAX.items) };
+}
+
+/** The same for a list of works: what he ticked stays, what he took off stays off. */
+function mergeServices(from, mine, read) {
+    const on = mine.filter((c) => from.indexOf(c) < 0), off = from.filter((c) => mine.indexOf(c) < 0);
+    return { mine: read.filter((c) => off.indexOf(c) < 0 && on.indexOf(c) < 0).concat(on), from: read.filter((c) => on.indexOf(c) < 0 && off.indexOf(c) < 0).concat(off) };
+}
+
+/** ... and for the next service: its kilometres and its day apart. */
+function mergeNext(from, mine, read, said) {
+    const none = { km: null, date: null }, f = from || none, m = mine || none, t = read || none, a = {}, b = {};
+    ['km', 'date'].forEach((k) => {
+        const his = f[k] !== m[k] && !(said && t[k] !== f[k] && t[k] !== m[k]);
+        a[k] = his ? m[k] : t[k];
+        b[k] = his && t[k] === m[k] ? f[k] : t[k];
+    });
+    const whole1 = (x) => (x.km === null && x.date === null ? null : x);
+    return { mine: whole1(a), from: whole1(b) };
+}
+
+/** from equal to mine in the answer: nothing of his is left. */
+const merge = (field, from, mine, read, said) => (field === 'items' ? mergeItems : field === 'services' ? mergeServices : mergeNext)(from, mine, read, said);
+
+/** What Claude is not sure of (or our own list of it, looked at again): only fields that the paper has, with values that can be ones. */
+function doubtsOf(list, fuel, now) {
+    const out = [];
+    (Array.isArray(list) ? list : []).slice(0, 20).forEach((d) => {
+        const name = d && typeof d === 'object' ? code(d.field) : null, field = DOUBT.map((k) => FIELD[k]).find((k) => k.toLowerCase() === name) || (DOUBT.indexOf(name) >= 0 ? FIELD[name] : null);
+        if (!field || out.length >= MAX.doubts || out.some((x) => x.field === field) || (FUEL.indexOf(field) >= 0 && !fuel)) return;
+        const num = ['total', 'odo', 'litres', 'perL'].indexOf(field) >= 0;
+        const values = (Array.isArray(d.values) ? d.values : []).slice(0, 10).map((v) => {
+            const s = typeof v === 'string' ? v.trim() : v;
+            const x = typeof s !== 'string' ? s : num ? (/^\d{1,9}([.,]\d{1,3})?$/.test(s) ? Number(s.replace(',', '.')) : null) : field === 'cur' ? s.toUpperCase() : field === 'kind' ? code(s) : s;
+            return x === null || x === undefined ? undefined : CHECK[field](x, now);
+        }).filter((v, i, a) => v !== undefined && a.indexOf(v) === i).slice(0, MAX.values);
+        out.push({ field, values });
+    });
+    return out;
+}
+const saidOf = (list) => (Array.isArray(list) ? list : []).slice(0, 40).map((v) => (has(FIELD, code(v)) ? FIELD[code(v)] : Object.keys(FIELD).map((k) => FIELD[k]).find((k) => k === v) || null))
+    .filter((v, i, a) => v !== null && a.indexOf(v) === i);
+
+/* ---------------- the whole of it ---------------- */
+
 function paperOf(p, now) {
     const kind = p && typeof p === 'object' ? code(p.kind) : null;
     if (kind === null || !Object.prototype.hasOwnProperty.call(KIND_RU, kind)) return null;
@@ -132,14 +377,15 @@ function paperOf(p, now) {
     }).filter(Boolean);
     const n = p.next_service && typeof p.next_service === 'object' ? { km: odo(p.next_service.km), date: day(p.next_service.date, now + 6 * 366 * DAY) } : null;
     // the total stands for the fuel's amount only when nothing else is on the receipt
-    const whole = items.every((x) => x.sum === total) ? total : null;
+    const fuel = kind === 'fuel' ? fuelOf(p.fuel, whole({ items, total }) ? total : null) : null;
     return {
         kind, title: line(p.title, MAX.title),
         pages: list(p.pages, MAX.pages).filter((v, i, a) => Number.isInteger(v) && v >= 1 && v <= MAX.pages && a.indexOf(v) === i),
         date, time: date && time ? time[0] : null, seller: line(p.seller, MAX.seller), cur, total,
-        odo: odo(p.odometer_km), fuel: kind === 'fuel' ? fuelOf(p.fuel, whole) : null, items,
+        odo: odo(p.odometer_km), fuel, items,
         services: list(p.services, 40).map(code).filter((v, i, a) => Object.prototype.hasOwnProperty.call(SERVICE_RU, v) && a.indexOf(v) === i),
-        next: n && (n.km !== null || n.date !== null) ? n : null, unclear: line(p.unclear, MAX.unclear)
+        next: n && (n.km !== null || n.date !== null) ? n : null, unclear: line(p.unclear, MAX.unclear),
+        doubts: doubtsOf(p.doubts, kind === 'fuel', now), said: saidOf(p.said)
     };
 }
 
@@ -160,4 +406,4 @@ function again(p, now) {
     return paperOf(Object.assign({}, p, { currency: p.cur, odometer_km: p.odo, next_service: p.next, fuel: f }), now);
 }
 
-module.exports = { SCHEMA, KIND_RU, SERVICE_RU, TYPES, MAX, APP_SHARE, WHY_RU, WAIT_RU, clean, again, line };
+module.exports = { SCHEMA, KIND_RU, SERVICE_RU, TYPES, MAX, WHY_RU, FIX_RU, WAIT_RU, FIELD, FUEL, LISTS, clean, again, line, typed, valueOf, whole, withMine, merge, has, same };
