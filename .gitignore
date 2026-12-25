@@ -15,3 +15,8 @@ server/data/
 server/bmw-keys/
 server/data-dev/
 server/web/node_modules/
+
+# BMW's texts for fault codes are the owner's own (server/CARDATA.md «The owner's own texts»): never in here, wherever a copy lies
+dtc_db.pack
+diagnostic-full*.json
+ru.idx
