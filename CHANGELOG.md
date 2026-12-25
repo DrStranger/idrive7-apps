@@ -4,6 +4,7 @@ Newest first. Dates are when the build was pushed.
 
 ## Dec 25 2026
 
+- **Receiver 0.45.1: one line of a work order, several oils.** «Замена масла и фильтра: задний редуктор и муфта» was read as the coupling alone, and «Масло в редукторе» said that there is no record. A list now counts for each place that it names: gearbox, transfer case, axle, coupling, and the engine beside them. Papers that are here already are read anew by themselves; nothing to do.
 - **Receiver 0.45.0: service intervals for your very car.** «Техсостояние» no longer says «обычно» where it can know better: it finds out what car it is and counts for that engine, that gearbox and the way it is driven. Nothing to set up; every car, not only BMW.
   - **The car's card**: make, model, engine, year, fuel, turbo, gearbox, all-wheel drive, power. A connected BMW tells most of it by itself (one request, then twice a year); the rest comes from the papers, from the names, or from you, one question at a time («Какая коробка?»). Your word beats all.
   - **The intervals**: oil 10 000 km for an ordinary engine, 7 000 with a turbo, 5 000 for a sporty one, and one step less when you drive hard or mostly under 5 km, down to 4 000. Gearbox, transfer case and axle 60 000 or 40 000. Each row says why. `server/HEALTH.md` has the table with the makers' documents behind it and says which numbers are ours.

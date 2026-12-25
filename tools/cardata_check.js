@@ -777,7 +777,7 @@ async function checkOff() {
     ok(ats.size === 289 && s.status().at === T0 + DAY, '3 a day of virtual time: the pulse every 5 minutes (' + ats.size + ' times)', ats.size);
     ok(s.f.reqs.length === 0 && s.S.calls.length === 0, '3 ... not one request, the stream never asked for', [s.f.reqs.length, s.S.calls.length]);
     ok(!fs.existsSync(path.join(s.keys, 'tmp')) && !fs.existsSync(path.join(s.keys, 'keep.json')) && mode(s.keys) === 0o755, '3 ... and the keys folder is not touched: BMW is not wanted');
-    is(s.lines('cardata_start').map((l) => [l.result, l.why, l.version]), [['off', 'no_id', '0.45.0']], '3 ... one start line: off, no_id');
+    is(s.lines('cardata_start').map((l) => [l.result, l.why, l.version]), [['off', 'no_id', '0.45.1']], '3 ... one start line: off, no_id');
     ok(!s.loud().length, '3 ... and no warning: nothing is wrong', s.loud());
     s.press('connect');
     await s.run(5 * MIN);
@@ -877,7 +877,7 @@ async function checkOff() {
 
 /* ---------------- 4. «Подключить BMW» ---------------- */
 
-const UA = 'catrec-cardata/0.45.0';
+const UA = 'catrec-cardata/0.45.1';
 const oauth = (status, error) => ({ status, json: { error, error_description: CN.secret + ' ' + error } });
 const codeAnswer = (more) => ({ status: 200, json: Object.assign({ device_code: 'DEVICE-canary-0009', user_code: 'CNRY-0009', verification_uri: F.LINK, verification_uri_complete: F.LINK + '?user_code=CNRY-0009', expires_in: 300, interval: 5 }, more || {}) });
 const tokenAnswer = (more) => ({ status: 200, json: Object.assign({ access_token: 'ACCESS-canary-g9-xxxxxxxx', refresh_token: 'REFRESH-canary-g9-xxxxxxxx', id_token: 'IDTOKEN-canary-g9-xxxxxxxx', gcid: GCID, token_type: 'Bearer', expires_in: 3600, scope: F.SCOPE }, more || {}) });

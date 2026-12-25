@@ -207,6 +207,17 @@ part(1, () => {
     eq('the oil of the gearbox is not the engine own', W('Замена масла в коробке', ['gearbox_oil']), ['done:gearbox_oil']);
     eq('the oil of the coupling, by the words', W(['Замена масла в муфте'], ['drive_oil']), ['done:coupling_oil']);
     eq('... not said where', said({ services: ['drive_oil'] }), ['done:coupling_oil+transfer_oil+axle_oil?']);
+    // one line, several places: the first that was looked for took the whole list, and the others had no record
+    [
+        ['Замена масла и фильтра: задний редуктор и муфта', ['done:axle_oil', 'done:coupling_oil']], ['Замена масла и фильтра: муфта Haldex и задний редуктор', ['done:axle_oil', 'done:coupling_oil']],
+        ['Замена масла и фильтра заднего моста и Haldex', ['done:axle_oil', 'done:coupling_oil']], ['Замена масла АКПП/раздатки/редуктора', ['done:axle_oil', 'done:gearbox_oil', 'done:transfer_oil']],
+        ['Замена масла двигателя и коробки', ['done:gearbox_oil', 'done:oil']], ['Рекомендуется замена масла: редуктор и муфта', ['advised:axle_oil', 'advised:coupling_oil']],
+        ['Проверка уровня масла: редуктор и раздатка', ['checked:axle_oil', 'checked:transfer_oil']],
+        // one place in two words is no list, nor are two of the same kind, nor a filter
+        ['Замена масла в муфте заднего моста', ['done:coupling_oil']], ['Замена масла муфты заднего редуктора', ['done:coupling_oil']], ['Замена масла в переднем и заднем редукторах', ['done:axle_oil']],
+        ['Замена масла и масляного фильтра', ['done:oil']], ['Замена масла, проверка редуктора', ['done:oil']]
+    ].forEach(([name, want]) => eq('a list of places: ' + name, W(name).slice().sort(), want));
+    eq('... with the drive said in one word, and the print beside it', said({ items: [line('Замена масла и фильтра: задний редуктор и муфта', 'work', 60, 'Mehanika: задний мост и Haldex'), line('Масло муфты', 'fluid', 20)], services: ['drive_oil'] }).slice().sort(), ['done:axle_oil', 'done:coupling_oil']);
     eq('two oils in one line', W('Масло моторное и масло коробки', ['oil', 'gearbox_oil']), ['done:gearbox_oil', 'done:oil']);
     eq('a top-up is no change', W('Долив масла 1 л', ['oil']), ['part:oil']);
     eq('the filter alone is no change', W([line('Масляный фильтр', 'part', 9), 'Работа'], ['oil_filter']), ['part:oil']);

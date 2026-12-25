@@ -253,8 +253,12 @@ const bare = (text) => text.toLowerCase().split(/[^\p{L}\d\u0002]+/u).filter((w)
 const HEADS = re('^\\P{L}*(рекоменд|совет|требует|требуют|необходим|нужн|надо|предлож|предлаг|empfohl|recommend|preporu)'), TOLD = re('замен[её]н|заменил|поменял|установлен|залит|выполнен|сделан|ersetzt|gewechselt|erneuert|replaced|zamenjen');
 const PLACED = ['pads', 'discs', 'tyres'];
 
-/** «масла в муфте, раздатке и редукторе»: the oil is of each of them. */
-const OILS = /(?<=масл\p{L}* в [^.;:]*(?:,|\sи)\s+)(?:в\s+)?(?=(?:муфт|раздат|редуктор|дифференц|мост(?!ик)|короб|акпп))/giu;
+/**
+ * The oil is of each place of a list: «масла в муфте, раздатке и редукторе», «масла и фильтра: задний редуктор и муфта», «масла АКПП/раздатки». Behind a place that was
+ * named, or behind «масла в». «Муфты заднего моста» is one place, «в переднем и заднем редукторах» are one row.
+ */
+const SPOT = '(?:муфт|haldex|халдекс|раздат|редуктор|дифференц|мост(?!ик)|короб|[ам]?кпп)';
+const OILS = new RegExp(('(?<=масл(?!ян)\\p{L}*[^.;]*(?:~двигател|~мотор|' + SPOT + ')[^.;]*(?:,|\\sи|\\/|\\+)\\s*)(?:в\\s+)?(?=(?:(?:передн|задн|центральн|межосев)\\p{L}*\\s+)?' + SPOT + ')|(?<=масл\\p{L}* в [^.;:]*(?:,|\\sи)\\s+)(?:в\\s+)?(?=' + SPOT + ')').replace(/~/g, B), 'giu');
 const ALSO = /^\s*(?:,|\/|и|und|and|i)\s*$/iu;
 /** Takes the occasions out of a text: «перед заменой колодок и дисков», up to the next word on a work. -> { text, names: the things that were only named so }. */
 function occasions(text) {
