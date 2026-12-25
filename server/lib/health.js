@@ -5,26 +5,33 @@
  * kept (papers/marks.json). So a corrected or deleted paper takes its work back by itself. Pure: no file, no clock (today comes in), no log.
  *
  *   const H = require('./health');
- *   const T = H.count({ today, car, papers, marks, bmw, faults, dots, currency })
- *       today: 'YYYY-MM-DD' in RECV_TZ;  car: { id, power, awd } (health_rows.js);  papers: this car's records of papers/index.json: { id, paper, chosen?, sure?, src? }
+ *   const T = H.count({ today, car, papers, marks, bmw, faults, dots, currency, card, cardRev, cardSkip, use, said })
+ *       today: 'YYYY-MM-DD' in RECV_TZ;  car: { id, power, awd, coupling } (health_rows.js);  papers: this car's records of papers/index.json: { id, paper, chosen?, sure?, src? }
  *       (chosen: the owner typed the works himself; sure: he typed the mileage or said that it is right; src 'say': by voice);  marks: H.cleanMarks();  bmw: { <field>: { v, t } } of bmw_state.js cleanState().f, also
  *       cbs: { v: Rows.cbsOf(), t } and batt: { v: 200 | 140 | 110 | 80, t }, or null;  dots: [[ms, km]] by time, the odometer at the ends of the trips
  *       faults: what the car's fault memory says that the table must know (faults.js entriesOf), or none
+ *       card: car_card.js make(), cardRev, cardSkip: its number and the questions put away;  use: how it is driven (intervals.js use());  said: Claude's
+ *       intervals for the card (intervals.js cleanSaid()); each may be left out: counted as before 0.45.0
  *   T.done                          { <row>: 'YYYY-MM-DD' }: an entry of the memory asks for this work, and it was done on that day, after the entry came
  *                                   (or not long before the first list that BMW gave: nobody knows since when the entries of that one are there)
  *   T.answer                        the body of GET /api/app/v1/health
  *   T.due                           [{ row, level: 'soon' | 'due', km, day, by, last, which, soft, mute, text }] for remind(); last: the day of the work that the term is counted from
+ *   T.from                          what it was counted from: the same table with other marks is count() of it with those
  *   H.changed(before, after)        what a paper or a mark changed, two T's of the same day: «Обновил: масло. Дальше: масло через 9 800 км», or null
  *   H.remind(T, marks, { hour, now })    -> { text, marks, no } the one message that is due now and the marks with it noted; no: its number, by which it is known; text null: nothing
  *   H.undelivered(marks, (no) => bool)   the marks after some messages never arrived: what they told counts as not told; the same object when there was none
  *   H.mark(marks, body, { now, T, again })    POST .../mark -> { status, body, marks (new, or null: nothing to write) }; again(marks): count() with these marks
+ *   H.intervals(marks, { id, list: [{ rows, km, months }] }, c)      several intervals said at once: all or nothing
  *   H.cleanMarks(value)             papers/marks.json of one car as parsed -> { v, n, list, seen, gone, told }
  *   H.sheet(T, { sums })            the history as plain text, for a workshop or a buyer
  *
  * Who is believed, the first that says something: the owner; a paper; BMW; our default («обычно»), which alone never makes «пора» when BMW says
- * there is time. The odometer is counted on one line that only grows (scale): a cluster that was changed makes the trips' numbers fall.
+ * there is time. With an interval counted for this very car (intervals.js) the earliest of it, the paper and BMW stands, and the others are quoted. The odometer is counted on one line that only grows (scale): a cluster that was changed makes the trips' numbers fall.
  */
+const crypto = require('crypto');
 const Rows = require('./health_rows');
+const Intervals = require('./intervals');
+const Card = require('./car_card');
 const Price = require('./fuel_price');
 const { thousands, plural, dateRu } = require('./report_text');
 
@@ -40,6 +47,7 @@ const TH = Object.freeze({
     odoDays: 3,                           // report_papers.js ODO_DAYS
     rateDays: 180, rateMin: 14,           // the kilometres a month: over the last half a year, at least two weeks
     resetKm: 1000, resetDays: 45,         // BMW's term this near the last change is of the time before it: its counter was not reset
+    holdMs: 20 * 3600000,                 // what only our count for the car says waits this long after any message
     renewDays: 60,                        // a policy bought so long before the end of the last one is the next one
     newDays: 180,                         // an entry of the fault memory with no known beginning, this soon after the work: rather left over than new
     history: 40, asks: 3, askDays: 1100, marks: 1000, ids: 500, told: 200
@@ -79,6 +87,8 @@ function agoRu(ago, est) {
     return l.length ? l.join(' и ') + ' назад' : null;
 }
 const everyRu = (x) => [x.km === null ? null : kmRu(x.km), x.months === null ? null : x.months % 12 ? x.months + ' мес.' : x.months === 12 ? 'год' : x.months / 12 + ' ' + plural(x.months / 12, 'год', 'года', 'лет')].filter(Boolean).join(' или ');
+/** «Каждые 7 000 км или год», «Раз в 2 года». */
+const eachRu = (x) => (x.km === null ? 'Раз в ' : 'Каждые ') + everyRu(x);
 const upper = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /* ---------------- the odometer ---------------- */
@@ -198,8 +208,22 @@ function eventsOf(o, S, today) {
     const visit = visits.sort((a, b) => b.day - a.day)[0] || null;
     return { byRow, asks, visit: visit && !(byRow.get('oil') || []).some((e) => e.kind === 'done' && e.day !== null && e.day > visit.day) ? visit : null };
 }
-/** At most three questions, the newest first. */
-const asksOf = (asks) => asks.sort((a, z) => (z.day || 0) - (a.day || 0)).slice(0, TH.asks).map((a) => ({ id: a.id, paper: a.paper, kind: a.kind, text: a.text, options: a.options }));
+/** At most three questions: those of the papers, the newest first, then those of works without a record, the weightiest first. */
+const asksOf = (asks, never) => asks.sort((a, z) => (z.day || 0) - (a.day || 0)).concat(never.sort((a, z) => a.rank - z.rank)).slice(0, TH.asks).map((a) => ({ id: a.id, paper: a.paper, kind: a.kind, text: a.text, options: a.options }));
+
+/**
+ * The question of a work without a record. Its answers are marks of the kind «do not ask again», which a receiver before 0.45.0 keeps and an app before
+ * 0.6.0 can send: PUT_AWAY says only that, NEVER is his word that it was not done since the car was new. `open`: a newer app shows its «сделано» instead of
+ * sending CHANGED; an older one sends it and is told where the date is typed: nothing is known yet, so nothing is kept and the question stays.
+ */
+const PUT_AWAY = '0-1:', NEVER = '0-2:', CHANGED = '0-3:', FIRST = ['oil', 'gearbox_oil', 'transfer_oil', 'axle_oil', 'coupling_oil'];
+function neverAsk(row, place) {
+    const away = () => ({ do: 'hide', ask: PUT_AWAY + row.id }), first = FIRST.indexOf(row.id);
+    return {
+        rank: first >= 0 ? first : FIRST.length + place, id: PUT_AWAY + row.id, paper: null, kind: 'never', text: row.name + ': записей о замене нет. Меняли?',
+        options: [{ label: 'Менял', open: 'done', row: row.id, mark: { do: 'hide', ask: CHANGED + row.id } }, { label: 'Не менял', mark: { do: 'hide', ask: NEVER + row.id } }, { label: 'Не знаю', mark: away() }]
+    };
+}
 
 /** Two events are of one visit. */
 const oneVisit = (a, b) => (a.day !== null && b.day !== null ? Math.abs(a.day - b.day) <= TH.visitDays && (a.at === null || b.at === null || a.est || b.est || Math.abs(a.at - b.at) <= TH.visitKm)
@@ -308,12 +332,23 @@ function termRu(n, S, today, est, month) {
     return [km !== null && !blind(n, S) ? 'через ' + about(km, est) : n.at !== null ? 'на ' + kmRu(S.show(n.at)) : null, n.day === null ? null : month ? 'в ' + monthRu(n.day) : 'до ' + dateRu(dayStr(n.day))].filter(Boolean).join(' или ');
 }
 
+/** When an end comes, as a day: by the date, or by the kilometres at his pace; the earlier of the two. */
+function whenOf(n, last, S, today) {
+    const pace = (S.rate || 1000) / MONTH, km = n.at === null ? Infinity : S.now !== null ? today + (n.at - S.now) / pace : last && last.at !== null && last.day !== null ? last.day + (n.at - last.at) / pace : Infinity;
+    return Math.min(km, n.day === null ? Infinity : n.day);
+}
+/** Two ends say something else: another state, over 1 000 km or 30 days apart, or one names what the other does not. */
+const differs = (a, b) => a.state !== b.state || (a.n.at !== null && b.n.at !== null && Math.abs(a.n.at - b.n.at) > TH.soonKm) || (a.n.day !== null && b.n.day !== null && Math.abs(a.n.day - b.n.day) > TH.soonDays) || (a.n.at === null) !== (b.n.at === null) && (a.n.day === null) !== (b.n.day === null);
+const QUOTE = { paper: 'Сервис написал: ', bmw: 'BMW считает: ', car: 'По расчёту для вашей машины: ', owner: 'По вашему сроку: ' };
+const ITSELF = 'Машина сама просит это сделать';
+
 /**
- * When a row is due and by whom: { n: { at, day }, by: 'owner' | 'paper' | 'bmw' | 'usual', state, soft, also, note, iv } or null.
- * last: the last visit's event or null; iv: the owner's interval or null.
+ * When a row is due and by whom: { n: { at, day }, by: 'owner' | 'paper' | 'bmw' | 'car' | 'usual', state, soft, also, note, iv, fromNew } or null.
+ * last: the last visit's event or null; iv: the owner's interval or null; c: { own: intervals.js of() for this row or null, never: he said that it was
+ * not done since the car was new, year: of the car or null }.
  */
-function termOf(row, last, iv, o, S, today, rest) {
-    const usual = Rows.usual(row, o.car), B = row.bmw ? bmwOf(row, o.bmw, S) : null;
+function termOf(row, last, iv, o, S, today, rest, c) {
+    const usual = Rows.usual(row, o.car), B = row.bmw ? bmwOf(row, o.bmw, S) : null, car = c.own;
     const after = (x) => { const n = { at: x.km !== null && last.at !== null ? last.at + x.km : null, day: x.months !== null && last.day !== null ? addMonths(last.day, x.months) : null }; return n.at === null && n.day === null ? null : n; };
     // a term that lies before the work itself or years beyond it was misread
     const named = (x) => {
@@ -325,17 +360,55 @@ function termOf(row, last, iv, o, S, today, rest) {
     // BMW's word of before the last change, or of a counter that nobody has reset since
     const fresh = B && (!last || last.day === null || B.t > last.day), stuck = fresh && last && (B.at !== null || B.day !== null) &&
         !(B.at !== null && (last.at === null || B.at > last.at + TH.resetKm)) && !(B.day !== null && (last.day === null || B.day > last.day + TH.resetDays));
-    const word = fresh && !stuck ? B : null, bGrade = word && (word.at !== null || word.day !== null) ? grade(word, S, today, limits(row, null)) : null;
+    const word = fresh && !stuck ? B : null, dated = word && (word.at !== null || word.day !== null), bGrade = dated ? grade(word, S, today, limits(row, null)) : null;
+    const wordState = !dated ? null : word.status === 'OVERDUE' ? 'due' : word.status === 'PENDING' && LEVEL[bGrade] !== 2 ? 'soon' : bGrade;
+    const blindNote = () => (S.now === null ? 'Пробег неизвестен' : 'Пробег неизвестен с ' + dateRu(dayStr(S.day))) + (n.day === null ? ': сколько осталось, не посчитать' : ': считаю только по дате');
+    // «OVERDUE» with neither a month nor kilometres: only that it is to be done now. Soon after the work it is the counter that nobody has reset
+    const cry = fresh && B.status === 'OVERDUE' && !dated && B.at === null && B.day === null, span = iv || car || usual, half = (passed, of) => of === null || passed === null || passed < of / 2;
+    const gone = last ? { km: last.at !== null && S.now !== null ? S.now - last.at : null, days: last.day !== null ? today - last.day : null } : null;
+    const young = cry && last && (gone.km !== null || gone.days !== null) && (span ? half(gone.km, span.km) && half(gone.days, span.months === null ? null : span.months * MONTH) : (gone.days === null || gone.days <= TH.resetDays) && (gone.km === null || gone.km <= TH.resetKm));
+    const now1 = cry && !young ? { n: { at: null, day: null }, by: 'bmw', state: 'due', soft: false, also: null, note: ITSELF, iv: null } : null;
+    /** An interval of his in kilometres alone: he meant how far, and the years count too. Over by them: «скоро», no reminder, and why. */
+    const years = car && car.months !== null ? car : usual && usual.months !== null ? usual : null;
+    const aged = (t) => {
+        const from = last ? last.day : c.year === null ? null : dayNo(c.year + '-12-31'), end = t && t.by === 'owner' && iv && iv.months === null && !(last && ownTerm(last)) && years && from !== null ? addMonths(from, years.months) : null;
+        if (end === null || end >= today || (t.state !== 'ok' && t.state !== 'age')) return t;
+        const own1 = termRu(t.n, S, today, last ? last.est : false);
+        return Object.assign({}, t, { n: { at: null, day: end }, by: years === car ? 'car' : 'usual', state: 'soon', soft: true, also: [own1 ? QUOTE.owner + own1 : null, t.also].filter(Boolean).join('. ') || null, note: 'Ваш срок только по пробегу, а по времени уже пора: ' + eachRu({ km: null, months: years.months }).toLowerCase() + (last ? '' : '. Записей о замене нет, считаю с завода'), iv: years, over: !last && !c.never });
+    };
+    const unreset = 'BMW считает, что срок подошёл: похоже, счётчик в машине после замены не сбросили', late = () => young || (stuck && LEVEL[grade(B, S, today, limits(row, null))] > 0);
+
+    // the interval of this car: the earliest of it, of the paper's next service and of BMW's word on this very work; the others are quoted
+    const reckon = last && car && !ownTerm(last) && !(iv && after(iv)) ? after(car) : null, x = iv || car;
+    const anew = !last && x && !row.until ? { at: x.km !== null && S.now !== null ? x.km : null, day: x.months !== null && c.year !== null ? addMonths(dayNo(c.year + '-12-31'), x.months) : null } : null;
+    if (reckon || (anew && (anew.at !== null || anew.day !== null))) {
+        const list = [], put = (who, e, l, st) => { if (e) list.push({ by: who, n: e, state: st || grade(e, S, today, l) }); };
+        if (last && last.next) put('paper', named(last.next), limits(row, null));
+        if (dated) put('bmw', word, null, wordState); else if (now1 && (last || !c.never)) return now1;
+        // no record at all: counted from new, which for a car that was bought used proves nothing. So it is never over by that, and nothing is sent, until he says that it was not done
+        if (reckon) put('car', reckon, limits(row, car)); else put(iv ? 'owner' : 'car', anew, limits(row, x));
+        const guess = !reckon && !c.never, over = !reckon && list[list.length - 1].state === 'due';
+        if (guess && over) list[list.length - 1].state = 'soon';
+        const level = (e) => LEVEL[e.state] || 0, first = list.map((e, i) => ({ e, i, w: whenOf(e.n, last, S, today) })).sort((a, b) => level(b.e) - level(a.e) || (guess && level(a.e) > 0 ? (a.e.by === 'bmw' ? -1 : b.e.by === 'bmw' ? 1 : 0) : 0) || a.w - b.w || a.i - b.i)[0].e, mine = first.by === 'car' || first.by === 'owner';
+        const quotes = list.filter((e) => e !== first && differs(e, first)).map((e) => { const s = termRu(e.n, S, today, last ? last.est && e.by === 'car' : false, e.by === 'bmw'); return QUOTE[e.by] && s && !(guess && e.by === 'car' && over) ? QUOTE[e.by] + s : null; }).concat(late() ? [unreset] : []).filter(Boolean);
+        n = first.n;
+        if (!reckon && mine) note = c.never ? 'С завода не меняли: так вы сказали' : 'Записей о замене нет, считаю с завода';
+        else if (n.at !== null && first.state !== 'due' && blind(n, S)) note = blindNote();
+        return aged({ n, by: first.by, state: first.state, soft: guess && mine, also: quotes.length ? quotes.join('. ') : null, note, iv: mine ? (reckon ? car : x) : null, fromNew: !reckon && mine, over: guess && mine && over });
+    }
+
     if (last && ownTerm(last) && (n = named(last.next))) by = 'owner';
     else if (last && iv && (n = after(iv))) { by = 'owner'; lim = limits(row, iv); }
     else if (last && last.next && (n = named(last.next))) by = 'paper';
-    if (n === null && word && (word.at !== null || word.day !== null)) { n = word; by = 'bmw'; }
+    if (n === null && dated) { n = word; by = 'bmw'; }
     const soonest = last && usual ? after(usual) : null;
     if (n === null && soonest) { n = soonest; by = 'usual'; lim = limits(row, usual); }
-    if (n === null) return word && word.status === 'OVERDUE' ? { n: { at: null, day: null }, by: 'bmw', state: 'due', soft: false, also: null, note: 'Машина сама просит это сделать', iv: null } : null;
+    if (n === null) return now1;
     state = grade(n, S, today, lim);
+    // (his own term stands against the car's; it is quoted)
+    if (now1 && state !== 'due' && by !== 'owner') return now1;
     if (by === 'bmw') {
-        if (word.status === 'OVERDUE') state = 'due'; else if (word.status === 'PENDING' && state === 'ok') state = 'soon';
+        state = wordState;
         // our default alone never says «пора» against BMW
         if ((state === 'ok' || state === 'age') && soonest && grade(soonest, S, today, limits(row, usual)) === 'due') { state = 'soon'; soft = true; note = 'По обычному сроку уже пора (' + everyRu(usual) + '), BMW ждёт: ' + termRu(word, S, today, false, true); }
     } else if (by === 'usual' && state === 'due' && row.bmw && rest) {
@@ -350,9 +423,9 @@ function termOf(row, last, iv, o, S, today, rest) {
     } else if (by !== 'usual' && bGrade !== null && (bGrade !== state || (n.at !== null && word.at !== null && Math.abs(n.at - word.at) > TH.soonKm) || (n.day !== null && word.day !== null && Math.abs(n.day - word.day) > TH.soonDays))) {
         also = 'BMW считает: ' + termRu(word, S, today, false, true);
     }
-    if (n.at !== null && note === null && state !== 'due' && blind(n, S)) note = (S.now === null ? 'Пробег неизвестен' : 'Пробег неизвестен с ' + dateRu(dayStr(S.day))) + (n.day === null ? ': сколько осталось, не посчитать' : ': считаю только по дате');
-    if (stuck && LEVEL[grade(B, S, today, limits(row, null))] > 0) also = 'BMW считает, что срок подошёл: похоже, счётчик в машине после замены не сбросили';
-    return { n, by, state, soft, also, note, iv: by === 'owner' && !(last && ownTerm(last)) ? iv : by === 'usual' ? usual : null };
+    if (n.at !== null && note === null && state !== 'due' && blind(n, S)) note = blindNote();
+    if (late()) also = unreset; else if (now1 && by === 'owner') also = ITSELF;
+    return aged({ n, by, state, soft, also, note, iv: by === 'owner' && !(last && ownTerm(last)) ? iv : by === 'usual' ? usual : null });
 }
 
 /* ---------------- the table ---------------- */
@@ -360,7 +433,7 @@ function termOf(row, last, iv, o, S, today, rest) {
 const STATE_RU = { due: 'пора', soon: 'скоро', ok: 'в норме', none: 'нет данных', age: null };
 const ORDER = { due: 0, soon: 1, ok: 2, age: 2, none: 3 };
 const KIND_RU = { done: 'сделано', part: 'частично', bought: 'куплено', advised: 'совет сервиса', checked: 'проверено', unsure: 'не ясно, сделано ли' };
-const BY_RU = { owner: 'по вашему сроку', paper: 'так написал сервис', bmw: 'по счёту BMW', usual: 'обычный срок, не указание BMW' };
+const BY_RU = { owner: 'по вашему сроку', paper: 'так написал сервис', bmw: 'по счёту BMW', car: 'по расчёту для вашей машины', usual: 'обычный срок, не указание BMW' };
 const SEASON = { summer: 'летние', winter: 'зимние', all: 'всесезонные' };
 
 function count(o) {
@@ -368,22 +441,25 @@ function count(o) {
     const lastMark = (what, id) => marks.list.filter((m) => m.do === what && m.rows && m.rows.indexOf(id) >= 0).pop() || null, on = (what, id) => { const m = lastMark(what, id); return !!m && m.on; };
     const km = (at) => (at === null ? null : Math.round(S.show(at)));
     const rows = [], hidden = [], due = [], memory = o.faults || [], heard = new Set(), done = {};
+    // (o: for the same table with other marks: report_health.js)
+    const card = Card.known(o.card) ? o.card : null, never = [], off = (id) => marks.list.some((m) => m.do === 'hide' && m.ask === id);
     const swap = tyresOn(byRow), balance = (byRow.get('balance') || []).filter((e) => e.day !== null).sort(newer)[0] || null;
     Rows.ROWS.forEach((row, place) => {
         const events = byRow.get(row.id) || [], { visits, rest: alone } = visitsOf(events), last = visits.length ? visits[0].e : null, typed = events.some((e) => e.src === 'owner') || lastMark('interval', row.id);
-        const fit = Rows.fits(row, o.car), B = row.bmw ? bmwOf(row, o.bmw, S) : null;
-        // (what the paper of another car says of an electric one's oil is not shown; what the owner typed is)
-        if (fit === false && !typed) return;
+        const claude = card ? Intervals.has(row, card, o.said) : null, able = Rows.fits(row, o.car), fit = able === false ? false : claude === null ? able : claude && !(row.group === 'drive' && o.car.awd === false && row.id !== 'gearbox_oil') ? true : null, B = row.bmw ? bmwOf(row, o.bmw, S) : null;
+        // (what the paper of another car says of an electric one's oil is not shown; what the owner typed is. A card puts no work away that a paper has: it may be wrong)
+        if (fit === false && !typed && !(card && events.some((e) => e.kind === 'done'))) return;
         if (fit === null && !B && !typed && !events.some((e) => e.kind !== 'unsure' || !e.where)) return;
         if (on('hide', row.id)) { hidden.push({ id: row.id, name: row.name }); return; }
         const im = lastMark('interval', row.id), iv = im && (im.km !== null || im.months !== null) ? { km: im.km, months: im.months } : null;
-        const from = row.until ? running(events, today, row) || last : last;
-        let t = termOf(row, from, iv, o, S, today, rest);
+        const from = row.until ? running(events, today, row) || last : last, own1 = Intervals.of(row, card, o.use || null, o.said);
+        let t = termOf(row, from, iv, o, S, today, rest, { own: own1, never: off(NEVER + row.id), year: o.card ? o.card.values.year : null });
         // what is over for good (a vignette of a journey) asks for nothing any more
         if (t && row.gone !== undefined && t.n.day !== null && today - t.n.day > row.gone) t = null;
         const notes = [], facts = [], batt = row.id === 'battery' ? battOf(o.bmw, last, today) : null;
-        let advice = null, state = t ? t.state : last ? 'age' : 'none', by = t ? t.by : null, soft = !!t && t.soft;
+        let raised = false, advice = null, state = t ? t.state : last ? 'age' : 'none', by = t ? t.by : null, soft = !!t && t.soft;
         if (t && t.note) notes.push(t.note);
+        if (t && t.over && !off(PUT_AWAY + row.id)) never.push(neverAsk(row, place));
         if (batt) { facts.push({ label: 'По данным BMW', text: batt.text }); if (!t) { state = batt.state; by = 'bmw'; } }
         const fresh = (e) => e.day !== null && (!last || last.day === null || e.day > last.day);
         const of = (kind) => alone.filter((e) => e.kind === kind && fresh(e)).sort(newer)[0];
@@ -397,9 +473,10 @@ function count(o) {
         if (advised) {
             // a look since then that found it good ends the advice, and so does the time
             const on = !(good && good.day > advised.day), late = today - advised.day > TH.adviceDays;
-            notes.push(on ? 'Сервис советовал заменить: ' + dateRu(dayStr(advised.day)) : 'Проверено ' + dateRu(dayStr(good.day)) + ', а ' + dateRu(dayStr(advised.day)) + ' сервис советовал заменить');
+            const s = on ? 'Сервис советовал заменить: ' + dateRu(dayStr(advised.day)) : 'Проверено ' + dateRu(dayStr(good.day)) + ', а ' + dateRu(dayStr(advised.day)) + ' сервис советовал заменить';
             if (on && !late) advice = dayStr(advised.day);
-            if (advice && (LEVEL[state] === undefined || state === 'ok')) { state = 'soon'; soft = true; by = by || 'paper'; }
+            // (what makes it «скоро» is said first)
+            if (advice && (LEVEL[state] === undefined || state === 'ok')) { state = 'soon'; soft = true; by = by || 'paper'; raised = true; notes.unshift(s); } else notes.push(s);
         }
         if (unsure && unsure.where) notes.push('В документе от ' + dateRu(dayStr(unsure.day)) + ' не сказано, ' + (row.group === 'drive' ? 'где меняли масло' : row.group === 'wheels' ? 'какие шины' : row.group === 'engine' ? 'какой ремень' : 'передние или задние'));
         else if (unsure) { notes.push('В документе от ' + dateRu(dayStr(unsure.day)) + ' не ясно, сделано ли это'); ask(unsure, 'done', 'В документе от ' + dateRu(dayStr(unsure.day)) + ' есть «' + row.name + '». Это сделали?', 'Нет'); }
@@ -418,16 +495,17 @@ function count(o) {
             else {
                 // the car asks for it itself: at least «скоро», but no term, so nothing is sent (a workshop's advice is the same)
                 notes.unshift('В памяти машины запись: ' + entry1.ru.charAt(0).toLowerCase() + entry1.ru.slice(1).replace(/\.$/, '') + ' (увидели ' + dateRu(dayStr(seen)) + (entry1.old && last ? ', а с какого времени она там, неизвестно' : '') + (entry1.sure === 'known' ? '' : '; точно не подтверждено') + ')');
-                if (LEVEL[state] === undefined || state === 'ok') { state = 'soon'; soft = true; by = by || 'bmw'; }
+                if (LEVEL[state] === undefined || state === 'ok') { state = 'soon'; soft = true; by = by || 'bmw'; raised = true; }
             }
         }
         const ago = last ? { km: last.at !== null && S.now !== null && S.now >= last.at ? Math.round(S.now - last.at) : null, days: last.day === null ? null : Math.max(0, today - last.day) } : null;
         const est = !!last && last.est && !!t && t.n !== null && t.by !== 'bmw' && t.n.at !== null && !(t.by === 'paper');
-        const left = t && t.n.at !== null && S.now !== null && !blind(t.n, S) ? Math.round(t.n.at - S.now) : null, days = t && t.n.day !== null ? t.n.day - today : null;
+        // (counted from new and over by that: by how much is nobody's to say)
+        const left = t && !t.over && t.n.at !== null && S.now !== null && !blind(t.n, S) ? Math.round(t.n.at - S.now) : null, days = t && !t.over && t.n.day !== null ? t.n.day - today : null;
         const guess = left !== null && left > 0 && S.rate !== null ? today + Math.round(left / S.rate * MONTH) : null, sooner = guess !== null && guess - today <= 5 * 366 && (t.n.day === null || guess < t.n.day) ? guess : null;
-        const text = t && (t.n.at !== null || t.n.day !== null) ? termRu(t.n, S, today, est, t.by === 'bmw') : null;
-        const usual = Rows.usual(row, o.car), mute = on('mute', row.id);
-        const say = iv ? 'Ваш срок: ' + everyRu(iv) : t && t.by === 'paper' && !(row.until && last && last.src === 'owner') ? 'Срок написан в документе' : t && t.by === 'bmw' ? 'Срок считает сама машина' + (usual ? '; обычно ' + everyRu(usual) : '') : usual ? 'Обычно ' + everyRu(usual) : row.none || null;
+        const text = t && (t.n.at !== null || t.n.day !== null) ? (t.over ? newRu(t.n, S) : termRu(t.n, S, today, est, t.by === 'bmw')) : null;
+        const usual = own1 || Rows.usual(row, o.car), mute = on('mute', row.id), every = t && t.by !== 'paper' && t.by !== 'bmw' ? t.iv : null;
+        const say = iv ? 'Ваш срок: ' + everyRu(iv) : own1 ? eachRu(own1) + ': посчитали для вашей машины' : t && t.by === 'paper' && !(row.until && last && last.src === 'owner') ? 'Срок написан в документе' : t && t.by === 'bmw' ? 'Срок считает сама машина' + (usual ? '; обычно ' + everyRu(usual) : '') : usual ? 'Обычно ' + everyRu(usual) : row.none || null;
         rows.push({
             place, urge: Math.min(days === null ? Infinity : days, left === null ? Infinity : left / (S.rate || 1000) * MONTH),
             v: {
@@ -437,17 +515,22 @@ function count(o) {
                     text: [last.day === null ? 'дата не видна' : (last.dayEst ? '≈' : '') + dateRu(dayStr(last.day)), last.at === null ? null : about(km(last.at), last.est)].filter(Boolean).join(' · '),
                     agoText: agoRu(ago, last.est)
                 } : null,
-                next: text === null ? null : {
+                // («скоро» for another reason than the term: «через 15 000 км» beside it would say that there is time)
+                next: text === null || raised ? null : {
                     km: t.n.at === null ? null : km(t.n.at), date: t.n.day === null ? null : dayStr(t.n.day), leftKm: left, leftDays: days, est, by: t.by, byText: t.by === 'paper' && row.until ? 'так написано в документе' : BY_RU[t.by], text,
                     about: sooner === null ? null : dayStr(sooner).slice(0, 7), aboutText: sooner === null ? null : 'при вашей езде примерно в ' + monthRu(sooner)
                 },
-                also: t ? t.also : null, notes, facts,
-                interval: { km: iv ? iv.km : usual ? usual.km : null, months: iv ? iv.months : usual ? usual.months : null, by: iv ? 'owner' : usual ? 'usual' : null, text: say, why: iv || !usual || (row.until && t && t.by !== 'usual') ? null : upper(usual.why), can: !row.until, usual: usual ? { km: usual.km, months: usual.months } : null },
-                until: !!row.until, seasons: row.id === 'wheel_swap', mute, soft, advice,
+                also: [raised && text !== null ? (QUOTE[t.by] || 'По обычному сроку: ') + text : null, t ? t.also : null].filter(Boolean).join('. ') || null, notes, facts,
+                interval: {
+                    km: iv ? iv.km : usual ? usual.km : null, months: iv ? iv.months : usual ? usual.months : null, by: iv ? 'owner' : own1 ? 'car' : usual ? 'usual' : null, text: say, why: iv || !usual || (row.until && t && t.by !== 'usual') ? null : upper(usual.why),
+                    parts: iv || !own1 ? [] : own1.parts.slice(), can: !row.until, usual: usual ? { km: usual.km, months: usual.months, by: own1 ? 'car' : 'usual' } : null
+                },
+                until: !!row.until, fromNew: !!t && !!t.fromNew, seasons: row.id === 'wheel_swap', mute, soft, advice,
                 history: visits.map((v) => entry(v.e, v.all, km)).concat(alone.map((e) => entry(e, [e], km))).sort((a, b) => (a.date === null) - (b.date === null) || (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)).slice(0, TH.history)
             }
         });
-        if (t && LEVEL[t.state] > 0) due.push({ row: row.id, level: t.state, km: t.n.at, day: t.n.day, by: t.by, last: from ? from.day : null, which: from && from.which && from.which.length ? from.which.join('+') : null, until: !!row.until, slackKm: iv && iv.km !== null ? Math.min(3000, iv.km / 2) : 3000, slackDays: row.until ? (row.soonDays || 20) : iv && iv.months !== null ? Math.min(90, iv.months * 15) : 90, soft, mute, short: row.short, text });
+        const span = iv || own1;
+        if (t && LEVEL[t.state] > 0) due.push({ row: row.id, level: t.state, km: t.n.at, day: t.n.day, by: t.by, last: from ? from.day : null, which: from && from.which && from.which.length ? from.which.join('+') : null, until: !!row.until, slackKm: span && span.km !== null ? Math.min(3000, span.km / 2) : 3000, slackDays: row.until ? (row.soonDays || 20) : span && span.months !== null ? Math.min(90, span.months * 15) : 90, every: every ? (every.km || 0) + '/' + (every.months || 0) : null, soft, mute, short: row.short, text });
     });
     rows.sort((a, b) => ORDER[a.v.state] - ORDER[b.v.state] || (ORDER[a.v.state] < 2 ? a.urge - b.urge : 0) || a.place - b.place);
     // the workshop's own next visit: nobody knows for what, so it is said above and belongs to no row; for two months after its day
@@ -456,16 +539,19 @@ function count(o) {
     const head = [n.due.length ? 'Пора: ' + some(n.due) : null, n.soon.length ? (n.due.length ? 'скоро: ' : 'Скоро: ') + some(n.soon) : null].filter(Boolean).join('; ') ||
         (list.some((r) => r.state === 'ok') ? (memory.some((e) => e.care === 'soon' && !heard.has(e)) ? 'По срокам порядок, но есть ошибки, которые не стоит откладывать' : 'Ничего не просрочено') : list.some((r) => r.last) ? 'Сроков пока не знаю' : 'Пока пусто: пришлите чек или заказ-наряд, или отметьте сами');
     return {
+        from: o,
         answer: {
             v: 1, car: o.car.id, rev: marks.n, today: o.today, head, counts: { due: n.due.length, soon: n.soon.length },
             odo: S.now === null ? null : { km: km(S.now), date: dayStr(S.day), src: S.src }, monthKm: S.rate === null ? null : Math.round(S.rate / 10) * 10,
             bmw: rest || own(o.bmw, 'service_km') || own(o.bmw, 'service_ym') ? { text: 'Ближайшее обслуживание по BMW: ' + bmwLine(o.bmw, S, today) } : null,
             visit: seen ? { text: 'Сервис ждёт на следующее обслуживание: ' + termRu(V, S, today, false), km: V.at === null ? null : km(V.at), date: V.day === null ? null : dayStr(V.day), paper: visit.x.id } : null,
-            groups: Rows.GROUPS.map((g) => ({ id: g.id, name: g.name })), rows: list, hidden, asks: asksOf(asks)
+            groups: Rows.GROUPS.map((g) => ({ id: g.id, name: g.name })), rows: list, hidden, asks: asksOf(asks, never), card: o.car.id === null || !o.card ? null : Card.shape(o.card, o.cardRev || 0, o.cardSkip)
         },
         due, done, S
     };
 }
+/** Counted from new and over by that: when it would have been, and no word on being late. */
+const newRu = (n, S) => [n.at !== null && S.now >= n.at ? 'с завода срок был на ' + kmRu(S.show(n.at)) : null, n.day !== null && !(n.at !== null && S.now >= n.at) ? 'с завода срок был ' + dateRu(dayStr(n.day)) : null].filter(Boolean).join('');
 const some = (l) => l.slice(0, 3).join(', ') + (l.length > 3 ? ' и ещё ' + (l.length - 3) : '');
 
 function bmwLine(bmw, S, today) {
@@ -520,7 +606,7 @@ function changed(before, after) {
     // (our default says so here too: it is nobody's prescription)
     const usual = n && n.r.next.by === 'usual';
     if (n) lines.push(n.r.state === 'due' ? 'Пора: ' + n.name + ', ' + (usual ? 'по обычному сроку ' : '') + n.r.next.text : 'Дальше: ' + n.name + (usual ? ' обычно ' : ' ') + n.r.next.text);
-    const asked = after.answer.asks.filter((a) => !before.answer.asks.some((b) => b.id === a.id)).map((a) => a.kind);
+    const asked = after.answer.asks.filter((a) => a.kind !== 'never' && !before.answer.asks.some((b) => b.id === a.id)).map((a) => a.kind);
     if (asked.length) lines.push(asked.indexOf('where') >= 0 ? 'Не сказано, что именно меняли: ответьте в таблице' : asked.indexOf('done') >= 0 ? 'Не ясно, сделано ли это: ответьте в таблице' : 'Когда поставите, отметьте в таблице');
     return lines.length ? lines.join('. ') : null;
 }
@@ -536,6 +622,8 @@ function wasTold(t, d) {
     const km = isNum(t.km) && isNum(d.km) ? d.km > t.km + d.slackKm : null, day = isNum(t.day) && isNum(d.day) ? d.day > t.day + d.slackDays : null;
     // (a car that is driven little comes to its end by the date, one that is driven much by the kilometres)
     if (km || day) return false;
+    // the interval became another one and moved the end on: «пора» was withdrawn with it, so it is said once more when the new end is there. «Скоро» is not
+    if (d.level === 'due' && t.every && d.every && t.every !== d.every && ((isNum(t.km) && isNum(d.km) && d.km > t.km) || (isNum(t.day) && isNum(d.day) && d.day > t.day))) return false;
     // (a paper of before the message that came after it counts too when there is nothing to compare; the same work twice is no news: a paper of today is told of today)
     const on = Math.floor(t.at / DAY), blank = km === null && day === null;
     return !(d.last !== null && (t.last === null || d.last > t.last) && (d.last > on || (blank && d.last > (t.last === null ? on - TH.resetDays : t.last + TH.visitDays))));
@@ -543,19 +631,21 @@ function wasTold(t, d) {
 
 /** Our own interval is nobody's prescription, and the end of a policy that no paper names is a guess: said so here too. */
 function lineOf(d) {
-    const due = d.level === 'due', usual = d.by === 'usual';
+    const due = d.level === 'due', usual = d.by === 'usual', car = d.by === 'car';
     if (usual && d.until) return upper(d.short) + (due ? ': прошёл год' : ': скоро год') + ', проверьте дату полиса';
-    return upper(d.short) + (due ? ': пора' : ': скоро') + (usual ? ' по обычному сроку' : '') + (d.text ? ', ' + d.text : '');
+    return upper(d.short) + (due ? ': пора' : ': скоро') + (usual ? ' по обычному сроку' : car ? ' по нашему расчёту для вашей машины' : '') + (d.text ? ', ' + d.text : '');
 }
 
 function remind(T, marks, at) {
     const none = { text: null, marks: null };
     if (!(at.hour >= 9 && at.hour < 21)) return none;
-    const list = T.due.filter((d) => !d.soft && !d.mute && !marks.told.some((t) => wasTold(t, d)));
+    // our count for the car changes when the card does (BMW answers, he names the gearbox): what it brings goes with the next day's message, not one by one
+    const held = marks.told.some((t) => !t.lost && at.now >= t.at && at.now - t.at < TH.holdMs);
+    const list = T.due.filter((d) => !d.soft && !d.mute && !(held && d.by === 'car') && !marks.told.some((t) => wasTold(t, d)));
     if (!list.length) return none;
     list.sort((a, b) => LEVEL[b.level] - LEVEL[a.level]);
     const no = marks.told.reduce((a, t) => Math.max(a, t.at), 0), text = list.slice(0, 8).map(lineOf).concat(list.length > 8 ? ['и ещё ' + (list.length - 8)] : []).join('\n');
-    return { text, no, marks: Object.assign({}, marks, { told: marks.told.concat(list.map((d) => ({ row: d.row, level: d.level, km: d.km, day: d.day, last: d.last, which: d.which, at: at.now, no }))).slice(-TH.told) }) };
+    return { text, no, marks: Object.assign({}, marks, { told: marks.told.concat(list.map((d) => Object.assign({ row: d.row, level: d.level, km: d.km, day: d.day, last: d.last, which: d.which, at: at.now, no }, d.every ? { every: d.every } : {}))).slice(-TH.told) }) };
 }
 
 /** What a message that never arrived told is kept (its time makes the next number another one) and counts no more. */
@@ -571,7 +661,26 @@ const DO = ['done', 'checked', 'interval', 'hide', 'mute'];
 /** A list with one id in it, or an object, is none: a regular expression alone takes both. */
 const like = (re, v) => typeof v === 'string' && re.test(v);
 const whole = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
-const rowsOk = (l) => Array.isArray(l) && l.length > 0 && l.length <= 4 && l.every((r, i) => Rows.row(r) !== null && l.indexOf(r) === i);
+const rowsOk = (l, max) => Array.isArray(l) && l.length > 0 && l.length <= (max || 4) && l.every((r, i) => Rows.row(r) !== null && l.indexOf(r) === i);
+/**
+ * One request makes one mark, but for intervals: more than four rows (a receiver before 0.45.0 drops a mark of more), or rows that keep each its own
+ * years, are several. They have one `n`, which no other mark has, so they are undone together by the id of the first.
+ */
+const partId = (id, i) => (i === 0 ? id : crypto.createHash('sha256').update(id + '/' + i).digest('hex').slice(0, 32));
+const together = (list, m) => (m.do === 'interval' ? list.filter((x) => x.do === 'interval' && x.n === m.n) : [m]);
+/** «масло, воздушный фильтр каждые 4 000 км; масло в коробке, раздатке, редукторе каждые 40 000 км» */
+const DRIVEN = 'масло в ';
+function namesRu(rows) {
+    let on = false;
+    return rows.map((id) => { const s = Rows.row(id).short, x = s.indexOf(DRIVEN) === 0, t = x && on ? s.slice(DRIVEN.length) : s; on = x; return t; }).join(', ');
+}
+const everySay = (x) => (x.km === null ? 'раз в ' : 'каждые ') + everyRu(x);
+const setRu = (x) => namesRu(x.rows) + ' ' + everySay(x);
+/** What one row's interval is now and when that ends. «Обновил: масло» would read as if the oil had been changed. */
+function termSaid(head, id, T) {
+    const r = T.answer.rows.find((x) => x.id === id), iv = r && r.interval, s = Rows.row(id).short, n = r && r.next && r.next.text;
+    return head + s + (iv && (iv.km !== null || iv.months !== null) ? ' ' + everySay(iv) : '') + (n ? (r.state === 'due' ? '. Пора: ' : '. Дальше: ') + n : '');
+}
 
 /** One mark as it is kept, or null. */
 function markOf(m) {
@@ -581,7 +690,7 @@ function markOf(m) {
     if (what === 'hide' && x.rows === null) return like(ASK_RE, own(m, 'ask')) ? Object.assign(x, { ask: m.ask, on: true }) : null;
     if (x.rows === null) return null;
     if (what === 'hide' || what === 'mute') return Object.assign(x, { on: own(m, 'on') !== false });
-    if (what === 'interval') return Object.assign(x, { km: whole(get('km'), 500, 300000) ? m.km : null, months: whole(get('months'), 1, 240) ? m.months : null });
+    if (what === 'interval') return Object.assign(x, { km: whole(get('km'), 500, 300000) ? m.km : null, months: whole(get('months'), 1, 240) ? m.months : null }, isNum(get('said')) ? { said: m.said } : {});
     const t = own(m, 'next'), next = t ? { km: whole(own(t, 'km'), 1, 2000000) ? t.km : null, date: dayNo(own(t, 'date')) === null ? null : t.date } : null;
     Object.assign(x, { date: dayNo(get('date')) === null ? null : m.date, km: whole(get('km'), 0, 2000000) ? m.km : null, paper: like(PAPER_RE, get('paper')) ? m.paper : null, set: own(SEASON, get('set')) ? m.set : null, next: what === 'done' && next && (next.km !== null || next.date !== null) ? next : null });
     return x.date === null && x.paper === null ? null : x;
@@ -590,7 +699,7 @@ function markOf(m) {
 function cleanMarks(v) {
     const list = (k, max) => { const l = own(v, k); return Array.isArray(l) ? l.slice(-max) : []; }, ids = (k) => list(k, TH.ids).filter((x) => like(ID_RE, x));
     const out = { v: 1, n: whole(own(v, 'n'), 0, 1e9) ? v.n : 0, list: list('list', TH.marks).map(markOf).filter(Boolean), seen: ids('seen'), gone: ids('gone') };
-    out.told = list('told', TH.told).filter((t) => t && Rows.row(own(t, 'row')) && ['soon', 'due'].indexOf(own(t, 'level')) >= 0 && isNum(own(t, 'at'))).map((t) => Object.assign({ row: t.row, level: t.level, km: isNum(own(t, 'km')) ? t.km : null, day: isNum(own(t, 'day')) ? t.day : null, last: isNum(own(t, 'last')) ? t.last : null, which: like(/^[a-z+]{1,60}$/, own(t, 'which')) ? t.which : null, at: t.at, no: isNum(own(t, 'no')) ? t.no : null }, own(t, 'lost') === true ? { lost: true } : {}));
+    out.told = list('told', TH.told).filter((t) => t && Rows.row(own(t, 'row')) && ['soon', 'due'].indexOf(own(t, 'level')) >= 0 && isNum(own(t, 'at'))).map((t) => Object.assign({ row: t.row, level: t.level, km: isNum(own(t, 'km')) ? t.km : null, day: isNum(own(t, 'day')) ? t.day : null, last: isNum(own(t, 'last')) ? t.last : null, which: like(/^[a-z+]{1,60}$/, own(t, 'which')) ? t.which : null, at: t.at, no: isNum(own(t, 'no')) ? t.no : null }, like(/^\d{1,6}\/\d{1,3}$/, own(t, 'every')) ? { every: t.every } : {}, own(t, 'lost') === true ? { lost: true } : {}));
     out.n = out.list.reduce((a, m) => Math.max(a, m.n), out.n);
     return out;
 }
@@ -612,12 +721,16 @@ function mark(marks, body, c) {
     if (what === 'undo') {
         const of = get('of'), m = marks.list.find((x) => x.id === of);
         if (!m) return marks.gone.indexOf(of) >= 0 ? fine(200, null, null, { known: true }) : no(404, 'no_mark');
-        const next = seen(Object.assign({}, marks, { list: marks.list.filter((x) => x !== m), gone: marks.gone.concat([of]).slice(-TH.ids) })), T = c.again(next);
-        return fine(201, next, changed(c.T, T) || 'Отменил');
+        const both = together(marks.list, m).map((x) => x.id);
+        const next = seen(Object.assign({}, marks, { list: marks.list.filter((x) => both.indexOf(x.id) < 0), gone: marks.gone.concat(both).slice(-TH.ids) })), T = c.again(next);
+        const all = [].concat(...marks.list.filter((x) => both.indexOf(x.id) >= 0).map((x) => x.rows || []));
+        return fine(201, next, m.do !== 'interval' ? changed(c.T, T) || 'Отменил' : all.length === 1 ? termSaid('Отменил. Теперь ', all[0], T) : 'Отменил: ' + namesRu(all));
     }
     const one = get('row'), rows = one !== null ? [one] : get('rows'), x = { id: body.id, n: marks.n + 1, at: c.now, do: what };
-    if (what === 'hide' && rows === null && like(ASK_RE, get('ask'))) return fine(201, seen(Object.assign({}, marks, { list: marks.list.concat([markOf(Object.assign(x, { ask: body.ask }))]).slice(-TH.marks) })), 'Больше не спрошу');
-    if (!rowsOk(rows)) return no(404, 'no_row');
+    let keep = null;
+    if (what === 'hide' && rows === null && like(ASK_RE, get('ask')) && body.ask.indexOf(CHANGED) === 0) return fine(201, null, 'Когда меняли? Откройте строку в таблице и отметьте «сделано» с датой');
+    if (what === 'hide' && rows === null && like(ASK_RE, get('ask'))) return fine(201, seen(Object.assign({}, marks, { list: marks.list.concat([markOf(Object.assign(x, { ask: body.ask }))]).slice(-TH.marks) })), body.ask.indexOf(NEVER) === 0 ? 'Записал: не меняли' : 'Больше не спрошу', { mark: body.id });
+    if (!rowsOk(rows, what === 'interval' ? 8 : 4)) return no(404, 'no_row');
     if (stale(rows)) return no(409, 'changed', { health: c.T.answer });
     x.rows = rows.slice();
     if (what === 'hide' || what === 'mute') {
@@ -629,6 +742,10 @@ function mark(marks, body, c) {
         if (rows.some((r) => Rows.row(r).until)) return bad('row', 'Здесь нужна дата, а не срок');
         x.km = get('km');
         x.months = get('months');
+        // keep: the one of the two that he left alone while the rows differ in it: each keeps what it has now
+        keep = get('keep');
+        if (keep !== null && !((keep === 'km' || keep === 'months') && x[keep] === null && x[keep === 'km' ? 'months' : 'km'] !== null)) return no(400, 'bad_mark');
+        if (isNum(c.said)) x.said = c.said;
     } else {
         const date = get('date'), day = dayNo(date), next = get('next'), odo = c.T.answer.odo;
         x.paper = get('paper');
@@ -647,11 +764,48 @@ function mark(marks, body, c) {
         x.set = what === 'done' ? get('set') : null;
     }
     // of what replaces its former one a few are kept, for «отменить»
-    const same = marks.list.filter((m) => what !== 'done' && what !== 'checked' && m.do === what && m.rows && m.rows.join() === x.rows.join()).slice(0, -4);
-    const next = seen(Object.assign({}, marks, { list: marks.list.filter((m) => same.indexOf(m) < 0).concat([markOf(x)]).slice(-TH.marks) })), name = rows.map((r) => Rows.row(r).short).join(', ');
+    const sets = [];
+    x.rows.forEach((r) => {
+        const t = keep === null ? null : c.T.answer.rows.find((y) => y.id === r), v = keep === null ? null : (t && t.interval && t.interval[keep]) || null, s = sets.find((y) => keep === null || y[keep] === v);
+        if (s) s.rows.push(r); else sets.push(Object.assign({}, x, { rows: [r] }, keep === null ? {} : { [keep]: v }));
+    });
+    const put = [];
+    sets.forEach((s) => { for (let i = 0; i < s.rows.length; i += 4) put.push(Object.assign({}, s, { id: partId(x.id, put.length), rows: s.rows.slice(i, i + 4) })); });
+    const same = [].concat(...put.map((y) => marks.list.filter((m) => what !== 'done' && what !== 'checked' && m.do === what && m.rows && m.rows.join() === y.rows.join()).slice(0, -4)));
+    const next = seen(Object.assign({}, marks, { list: marks.list.filter((m) => same.indexOf(m) < 0).concat(put.map(markOf)).slice(-TH.marks) })), name = rows.map((r) => Rows.row(r).short).join(', ');
     const said = what === 'hide' ? (x.on ? 'Убрал из таблицы: ' : 'Вернул в таблицу: ') + name : what === 'mute' ? (x.on ? 'Не буду напоминать: ' : 'Буду напоминать: ') + name : what === 'checked' ? 'Записал, проверено: ' + name : null;
     if (said) return fine(201, next, said, { mark: x.id });
+    if (what === 'interval') return fine(201, next, rows.length === 1 ? termSaid(x.km === null && x.months === null ? 'Вернул как было: ' : 'Записал: ', rows[0], c.again(next)) : x.km === null && x.months === null ? 'Вернул как было: ' + namesRu(rows) : 'Записал: ' + setRu(x) + (sets.length > 1 ? keep === 'km' ? ', по пробегу как было' : ', по времени как было' : ''), { mark: x.id });
     return fine(201, next, changed(c.T, c.again(next)) || 'Записал: ' + name, { mark: x.id });
+}
+
+/**
+ * Several intervals said at once (VOICE.md): o: { id: 32 hex, list: [{ rows, km, months }], at? (when he said it, kept as `said` of the marks) }, checked already as far as the words go. Both numbers null: his own
+ * is put away, there rows null means every row that has one. All or nothing. c as in mark().
+ * -> { ok: true, known, said, rows: [...], marks: the ids for «undo», next: marks to save or null } | { ok: false, error, field? }. The same id again changes nothing.
+ */
+function intervals(marks, o, c) {
+    const id = own(o, 'id'), list = own(o, 'list'), idOf = (i) => (i === 0 ? id : crypto.createHash('sha256').update(id + ':' + i).digest('hex').slice(0, 32));
+    if (!like(ID_RE, id) || !Array.isArray(list) || !list.length || list.length > 8) return { ok: false, error: 'bad_mark' };
+    if (marks.seen.indexOf(id) >= 0) return { ok: true, known: true, said: null, rows: [], marks: [], next: null };
+    const jobs = [];
+    for (const x of list) {
+        const km = own(x, 'km') === undefined ? null : x.km, months = own(x, 'months') === undefined ? null : x.months, back = km === null && months === null;
+        let rows = own(x, 'rows');
+        if (back && (rows === null || rows === undefined)) rows = Rows.ROWS.map((r) => r.id).filter((r) => { const m = marks.list.filter((y) => y.do === 'interval' && y.rows.indexOf(r) >= 0).reduce((a, y) => (a && a.n > y.n ? a : y), null); return m && (m.km !== null || m.months !== null); });
+        else if (!rowsOk(rows, 8)) return { ok: false, error: 'no_row' };
+        for (let i = 0; i < rows.length; i += 8) jobs.push({ rows: rows.slice(i, i + 8), km, months });
+    }
+    if (!jobs.length) return { ok: true, known: false, said: 'Своих сроков у вас и не было', rows: [], marks: [], next: null };
+    if (jobs.some((x, i) => x.rows.some((r) => jobs.some((y, j) => j !== i && y.rows.indexOf(r) >= 0)))) return { ok: false, error: 'twice' };
+    let now = marks;
+    for (let i = 0; i < jobs.length; i++) {
+        const r = mark(now, Object.assign({ id: idOf(i), rev: now.n, do: 'interval' }, jobs[i]), Object.assign({}, c, { again: () => c.T, said: own(o, 'at') }));
+        if (!r.marks) return { ok: false, error: r.body.error || 'known', field: r.body.field || null };
+        now = r.marks;
+    }
+    const put = jobs.filter((x) => x.km !== null || x.months !== null), back = [].concat(...jobs.filter((x) => x.km === null && x.months === null).map((x) => x.rows));
+    return { ok: true, known: false, said: [put.length ? 'Записал: ' + put.map(setRu).join('; ') : null, back.length ? 'Вернул как было: ' + namesRu(back) : null].filter(Boolean).join('. '), rows: [].concat(...jobs.map((x) => x.rows)), marks: jobs.map((x, i) => idOf(i)), next: now };
 }
 
 /* ---------------- for a workshop, for a buyer ---------------- */
@@ -669,4 +823,4 @@ function sheet(T, o) {
     return out.length > 1 ? out.join('\n') : null;
 }
 
-module.exports = { count, changed, remind, undelivered, mark, cleanMarks, sheet, TH, dayNo, dayStr, addMonths, agoRu };
+module.exports = { count, changed, remind, undelivered, mark, intervals, together, cleanMarks, sheet, TH, dayNo, dayStr, addMonths, agoRu };

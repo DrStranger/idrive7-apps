@@ -19,6 +19,8 @@
  *   9. The log: no word, row, sum or shop; what is counted is counted once; the time it takes.
  *  10. All of 0.43.0 together: something said changes the table and its line stands in the answer; the saved faults and the table say the same, before and
  *      after the work; the changes of papers, of the table and of «me» are one count a minute.
+ *  11. The car's card: papers/cards.json written, broken, not readable; BMW's basic.json, whose car it is; the app's and the site's requests with every
+ *      refusal; Claude's two files and the switch; the first sweep after the update; back to 0.44.0 and forward again; intervals by voice.
  */
 const fs = require('fs');
 const os = require('os');
@@ -696,11 +698,283 @@ async function checkTogether() {
     is([all.map((x) => x.status < 300), (await table(CAR)).rev - v0, (await app('me')).json.tone, (await app('me')).json.adapt, (await paperOf(q + '-1')).edit.total], [[true, true, true, true, true], 2, 'calm', true, 7], '10 five changes at once: none is lost');
 }
 
+/* ======================= 11. the car's card ======================= */
+
+const MADE = { make: 'BMW', model: 'M240i xDrive', series: 'G42', engine: 'B58', year: 2022, power: 'petrol', turbo: true, gear: null, awd: true, kw: null };
+const basic = (card, more) => put(Object.assign({ v: 1, at: NOW - HOUR, next: NOW + 100 * DAY, car: 'ab'.repeat(8), card: Object.assign({}, MADE, card) }, more), 'cardata', 'out', 'basic.json');
+const setCard = async (set, car, more) => app('car/card' + (car ? '?car=' + car : ''), Object.assign({ id: hex(), rev: (await table(car)).card.rev, set }, more));
+const cardsOf = () => readJ(file('papers', 'cards.json'));
+/** A POST of the site's page, as its script sends it. */
+const site = (p, body, o) => RC.request(srv, Object.assign({ method: 'POST', path: p, body: typeof body === 'string' ? body : JSON.stringify(body) }, o, { headers: Object.assign({ authorization: RC.SESSION, 'content-type': 'application/json', origin: 'https://' + DOMAIN }, (o || {}).headers) }));
+/** What 0.44.0 leaves of marks.json when it saves a mark: those of over four rows are not of its kind. */
+const by044 = () => { const f = readJ(file('papers', 'marks.json')); Object.keys(f.cars).forEach((c) => { f.cars[c].list = f.cars[c].list.filter((m) => m.rows === null || m.rows.length <= 4); f.cars[c].told.forEach((t) => { delete t.every; }); }); put(f, 'papers', 'marks.json'); };
+
+async function checkCard() {
+    await begin();
+    await phone();
+    is([(await table()).card, (await app('car/card', { id: hex(), rev: 0, set: { gear: 'auto' } })).status], [null, 404], '11 no car yet: no card, and none to change');
+    await two();
+    const t0 = await table();
+    is([t0.card.title, t0.card.by, t0.card.rev, t0.card.askField, exists(file('papers', 'cards.json')), t0.rows.every((x) => x.interval === null || x.interval.by !== 'car')], [null, null, 0, 'power', false, true], '11 a car nothing is known of: an empty card, not one interval of its own, no file');
+    basic({});
+    const t1 = await table();
+    is([t1.card.title, t1.card.byText, t1.card.askField, rowOf(t1, 'oil').interval.by, rowOf(t1, 'oil').interval.km, !!rowOf(t1, 'transfer_oil'), !!rowOf(t1, 'coupling_oil')], ['BMW M240i xDrive', 'по данным BMW', 'gear', 'car', 5000, true, false], '11 BMW\'s card: the table counts by it at once');
+    ok(/посчитали для вашей машины|по расчёту для вашей машины/.test((await RC.get(srv, '/car/health')).text), '11 ... on the old page too');
+
+    // his word
+    const id = hex(), b1 = { id, rev: 0, set: { gear: 'auto', kw: 285 } }, a = await app('car/card', b1);
+    is([a.status, a.json.ok, a.json.rev, a.json.said, a.json.health.card.values.gear, a.json.health.card.own.kw, rowOf(a.json.health, 'gearbox_oil').interval.km], [201, true, 1, 'Записал: автомат, 387 л. с. Сроки пересчитал', 'auto', 285, 40000], '11 his word: 201 with the table as it is now');
+    is([cardsOf().cars[CAR].set, JSON.stringify(cardsOf()).indexOf('M240i')], [{ gear: 'auto', kw: 285 }, -1], '11 ... on the disk only what he said, nothing of BMW\'s');
+    const b = await app('car/card', b1);
+    is([b.status, b.json.known, b.json.rev, b.json.said], [200, true, 1, null], '11 ... the same once more: 200, nothing twice');
+    is([JSON.stringify((await table()).card) === JSON.stringify(a.json.health.card), JSON.stringify((await table()).rows) === JSON.stringify(a.json.health.rows)], [true, true], '11 ... and GET says the same as the answer did');
+    const c = await app('car/card', { id: hex(), rev: 0, set: { gear: 'dct' } });
+    is([c.status, c.json.error, c.json.retry, c.json.health.card.values.gear, (await setCard({ gear: 'dct' })).status, (await setCard({ gear: null })).json.health.card.values.gear], [409, 'changed', 'never', 'auto', 201, null], '11 changed since: 409 with the table; null takes his word back');
+    const no = async (o, h) => { const x = await app('car/card', o, h); return [x.status, x.json.error, x.json.retry]; }, was = fs.readFileSync(file('papers', 'cards.json'), 'utf8'), rev = (await table()).card.rev;
+    is([await no('{'), await no('null'), await no([]), await no({ id: hex(), rev, set: {} }), await no({ id: hex(), rev, set: { vin: 'x' } }), await no({ id: hex(), rev, set: { year: 1900 } })], new Array(5).fill([400, 'bad_card', 'never']).concat([[422, 'bad_value', 'never']]), '11 what is no card: 400, a value that cannot be: 422');
+    is([await no({ id: hex(), rev, set: { make: 'x'.repeat(5000) } }), await no('id=1', { 'content-type': 'application/x-www-form-urlencoded' }), (await app('car/card?car=nobody', { id: hex(), rev, set: { gear: 'auto' } })).status, (await app('car/card', { id: hex() }, { authorization: 'Bearer x' })).status, (await app('car/card')).status], [[413, 'too_large', 'never'], [415, 'bad_content_type', 'never'], 404, 401, 405], '11 ... too long, no JSON, another car, no key, another method');
+    is(fs.readFileSync(file('papers', 'cards.json'), 'utf8') === was, true, '11 ... none of them changed the file');
+    is([(await setCard(undefined, null, { skip: 'gear' })).json.health.card.ask, (await setCard({ gear: 'auto' })).status], [null, 201], '11 «не знаю»: the question goes, he may still say it');
+    await again();
+    is([(await table()).card.values.gear, (await table()).card.values.kw, (await table()).card.rev], ['auto', 285, rev + 2], '11 all there after a restart');
+
+    // eight rows at once, undone at once, and what 0.44.0 leaves of them
+    const four = ['oil', 'air_filter', 'cabin_filter', 'gearbox_oil', 'transfer_oil', 'axle_oil', 'spark_plugs', 'brake_fluid'], kms = async () => { const t = await table(); return four.map((x) => rowOf(t, x).interval.by === 'owner' ? rowOf(t, x).interval.km : 0); };
+    const m = await mark({ do: 'interval', rows: four, km: 40000 });
+    is([m.status, await kms()], [201, new Array(8).fill(40000)], '11 an interval of eight rows in one mark');
+    await srv.close();
+    by044();
+    const cards = fs.readFileSync(file('papers', 'cards.json'), 'utf8');
+    await start();
+    is([await kms(), (await table()).card.values.gear, fs.readFileSync(file('papers', 'cards.json'), 'utf8') === cards], [new Array(8).fill(40000), 'auto', true], '11 back to 0.44.0 and forward again: all eight and the card are still there');
+    is([(await mark({ do: 'undo', of: m.json.mark })).status, await kms()], [201, new Array(8).fill(0)], '11 ... and one «undo» takes all eight back');
+
+    // by voice
+    const T = srv.hook.table, vid = hex(), said = { id: vid, list: [{ rows: ['oil', 'air_filter', 'cabin_filter'], km: 4000, months: null }, { rows: ['gearbox_oil', 'transfer_oil', 'axle_oil'], km: 40000, months: null }] }, v = await T.intervals(CAR, said), w = await T.intervals(CAR, said);
+    is([v.ok, v.known, v.said, w.known, w.said, (await kms()).slice(0, 6), 'next' in v], [true, false, 'Записал: масло, воздушный фильтр, фильтр салона каждые 4 000 км; масло в коробке, раздатке, редукторе каждые 40 000 км', true, null, [4000, 4000, 4000, 40000, 40000, 40000], false], '11 intervals said by voice are his marks, once');
+    await again();
+    is([(await srv.hook.table.intervals(CAR, said)).known, (await kms())[0], (await srv.hook.table.intervals(CAR, { id: hex(), list: [{ rows: null, km: null, months: null }] })).ok, (await kms())[0]], [true, 4000, true, 0], '11 ... also after a restart; «верни как было»');
+
+    // the file: broken, of another version, not readable
+    await srv.close();
+    for (const [name, text] of [['not JSON', '{"v":1,'], ['of another version', '{"v":2,"cars":{}}'], ['a list', '[]']]) {
+        fs.rmSync(file('papers', 'cards.json.bad'), { force: true });
+        fs.writeFileSync(file('papers', 'cards.json'), text);
+        await start();
+        is([(await table()).card.own.gear, (await table()).card.title, fs.readFileSync(file('papers', 'cards.json.bad'), 'utf8')], [null, 'BMW M240i xDrive', text], '11 cards.json ' + name + ': begun anew, the old one kept as cards.json.bad');
+        await srv.close();
+    }
+    if (!ROOT_USER) {
+        fs.writeFileSync(file('papers', 'cards.json'), cards);
+        fs.chmodSync(file('papers', 'cards.json'), 0);
+        await start();
+        const x = [(await app('health')).status >= 500, (await app('car/card', { id: hex(), rev: 0, set: { gear: 'cvt' } })).status >= 500, (await RC.get(srv, '/ui/api/car')).status];
+        fs.chmodSync(file('papers', 'cards.json'), 0o600);
+        is([x, (await table()).card.own.gear], [[true, true, 200], 'auto'], '11 one that cannot be opened: an error to try again, nothing is written over it, «Состояние» opens');
+        await srv.close();
+    }
+    await start();
+
+    // BMW's file
+    const title = async (car) => (await table(car)).card.title;
+    fs.writeFileSync(file('cardata', 'out', 'basic.json'), '{"v":1');
+    const odd = [await title()];
+    basic({}, { card: null });
+    odd.push(await title());
+    basic({ make: '<b>', model: 'WBA00000000000017', year: 3000, power: 'steam' });
+    odd.push(await title());
+    is([odd, (await app('health')).status], [[null, null, null], 200], '11 BMW\'s file broken, empty, with nonsense: no card from it, the table as before');
+    basic({});
+    bmwSays({ odo_km: 41050 });
+    is(await title(), 'BMW M240i xDrive', '11 its odometer is this car\'s');
+    is(link(), { v: 1, mark: 'ab'.repeat(8), car: CAR }, '11 ... and that it is is kept');
+    basic({}, { car: 'cd'.repeat(8) });
+    bmwSays({ odo_km: 9000 });
+    is(await title(), null, '11 the odometer of another car, which BMW tells of now: its card is not used');
+    basic({});
+    bmwSays({ odo_km: 41050 });
+    await drive(NOW - 20 * MIN, [500, 520], { car: CARB });
+    await sweep(0);
+    is([await title(CARB), await title(CAR)], [null, 'BMW M240i xDrive'], '11 another car drives last: BMW\'s card stays with its own');
+    is([(await setCard({ make: 'Lada', model: 'Нива 4x4', power: 'petrol' }, CARB)).json.health.card.title, (await table(CAR)).card.own.make, Object.keys(cardsOf().cars).sort()], ['Lada Нива 4x4', null, [CAR, CARB]], '11 ... each car its own card');
+}
+const link = () => readJ(file('reports', 'bmw_car.json'));
+
+/** BMW's card stays with its car: the odometer far behind, another car that drives, a start anew; and who it goes to when nothing is kept. */
+async function checkWhose() {
+    const see = async (car) => { const t = await table(car), o = rowOf(t, 'oil'); return [t.card.title, o.state, o.interval.by, !!rowOf(t, 'transfer_oil')]; }, MINE = ['BMW M240i xDrive', 'due', 'car', true], ODO = (km, at) => { NOW -= at || 0; bmwSays({ odo_km: km }); NOW += at || 0; };
+    const fresh = async () => { await begin(); await phone(); await two(); await send(oilOf('2026-06-01', 34500)); await sweep(); };
+    await fresh();
+    basic({});
+    ODO(41000);
+    is(await see(), MINE, '11 BMW and the trips agree: the oil is due by the car\'s interval');
+    ODO(41000, HOUR);
+    NOW += 9 * DAY;
+    await drive(NOW - HOUR, [42400, 42500]);
+    await sweep(0);
+    is(await see(), MINE, '11 BMW is silent for nine days and 1 500 km: still this car, still due');
+    await drive(NOW - 20 * MIN, [500, 520], { car: CARB });
+    await sweep(0);
+    is([await see(CAR), (await table(CARB)).card.title, (await table(CARB)).odo.km], [MINE, null, 520], '11 ... another car drives last: the first keeps card, state and rows, and the other gets nothing of BMW\'s');
+    await again();
+    is(await see(CAR), MINE, '11 ... also after a restart');
+    fs.rmSync(file('reports', 'bmw_car.json'));
+    await again();
+    is([await see(CAR), link() && link().car], [MINE, CAR], '11 ... and without the kept word: BMW\'s odometer is compared at BMW\'s own time');
+    fs.writeFileSync(file('reports', 'bmw_car.json'), '{"v":1,');
+    await again();
+    is(await see(CAR), MINE, '11 ... nor does a broken one matter');
+
+    await fresh();
+    basic({});
+    ODO(40600, 5 * DAY);
+    is(await see(), MINE, '11 the first word of BMW is five days old and 400 km behind: one car, it is that one');
+    await fresh();
+    basic({});
+    await drive(NOW - 20 * MIN, [500, 520], { car: CARB });
+    await sweep(0);
+    is([(await table(CAR)).card.title, (await table(CARB)).card.title, link()], [null, null, null], '11 two cars and no odometer of BMW: nobody\'s, and nothing is kept');
+    ODO(40995);
+    is([(await table(CAR)).card.title, (await table(CARB)).card.title], ['BMW M240i xDrive', null], '11 ... with it: the car that it fits, though the other drove last');
+    // the same car paired anew: another id, the odometer goes on there
+    NOW += 5 * DAY;
+    await drive(NOW - HOUR, [44500, 44600], { car: CARB });
+    ODO(44610);
+    await sweep(0);
+    is([(await table(CARB)).card.title, (await table(CAR)).card.title, link().car], ['BMW M240i xDrive', null, CARB], '11 ... paired anew: it goes over to the id whose trips BMW\'s odometer fits');
+}
+
+/** «Каждые 10 тысяч», then «каждые 5 тысяч», and the bridge is ready with the second one first. */
+async function checkLater() {
+    const Spoken = lib('report_terms.js'), T = lib('terms.js'), take = (s, id, at, km, rows) => s.take(id, at, { car: CAR, list: [{ rows: rows || ['oil'], km, months: null }] }), km = async (id) => rowOf(await table(), id || 'oil').interval.km;
+    await begin();
+    await two();
+    const s = Spoken.make({ log: { info: () => {}, warn: () => {} }, rs: srv.hook.rs, names: async () => [], newestCar: async () => CAR, intervals: (car, x) => srv.hook.table.intervals(car, x) }), a = 'a'.repeat(32), b = 'b'.repeat(32);
+    await phone();
+    NOW += HOUR;
+    is([await take(s, b, NOW - 30000, 5000), await km()], [true, 5000], '11 the later word comes first');
+    is([await take(s, a, NOW - 60000, 10000, ['oil', 'air_filter']), await km(), await km('air_filter')], [true, 5000, 10000], '11 ... the earlier one does not write over it, and counts for what the later did not name');
+    is([await take(s, b, NOW - 30000, 5000), await take(s, a, NOW - 60000, 10000), await km()], [true, true, 5000], '11 ... each once more: nothing changes');
+    await again();
+    is([readJ(file('papers', 'marks.json')).cars[CAR].list.map((m) => typeof m.said), T.isSaid(T.idOf(b))], [['number', 'number'], true], '11 ... when it was said is kept');
+}
+
+/** One car is one question to Claude, however its papers come in. */
+async function checkOnce() {
+    const ask = async () => { await sweep(); return readJ(file('tg', 'in', 'cars.json')).ask; }, out = (cars) => put({ v: 1, cars }, 'tg', 'out', 'cars.json'), belt = async () => { const r = rowOf(await table(), 'belt'); return r && r.interval.km; };
+    await begin({ RECV_CLAUDE_CARS: 'on' });
+    await phone();
+    await two();
+    await setCard({ make: 'Skoda', model: 'Octavia', year: 2015 });
+    const q = await ask();
+    await send(paper({ kind: 'fuel', date: '2026-12-10', fuel: { litres: 30, per_litre: 1.5, type: 'Бензин 95' }, total: 45 }));
+    const q2 = await ask();
+    await setCard({ gear: 'auto' });
+    const q3 = await ask();
+    is([q.length, q2.length, q3.length, q2[0].key === q[0].key, q3[0].key === q[0].key, q3[0].card.gear], [1, 1, 1, true, true, 'auto'], '11 a petrol receipt and the gearbox come later: the same question, with what is known by then');
+    out({ [q[0].key]: { at: NOW, of: { power: q3[0].card.power, gear: 'auto', awd: null }, rows: { belt: { km: 80000, months: 60 } } } });
+    await setCard({ awd: false });
+    is([await ask(), await belt()], [[], 80000], '11 ... and once it is answered, another value of the car asks nothing more');
+    await setCard({ gear: 'manual' });
+    const q4 = await ask();
+    is([q4.length, q4[0].key === q[0].key, await belt()], [1, false, 80000], '11 ... a gearbox that is another than the one asked with: asked anew, the former answer serves till then');
+    out({ [q[0].key]: { at: NOW, of: { gear: 'auto' }, rows: { belt: { km: 80000, months: 60 } } }, [q4[0].key]: { at: NOW, of: { gear: 'manual' }, rows: { belt: { km: 70000, months: 60 } } } });
+    is([await ask(), await belt()], [[], 70000], '11 ... then the new one');
+}
+
+async function checkSite() {
+    await begin();
+    await two();
+    const csrf = (await RC.sessionOf(srv)).csrf, m = () => ({ id: hex(), rev: 1000, do: 'mute', row: 'oil', on: true }), c = (set) => ({ id: hex(), rev: 1000, set });
+    const a = await site('/ui/api/health/mark', { id: hex(), rev: 0, do: 'interval', rows: ['oil', 'air_filter', 'cabin_filter', 'spark_plugs', 'belt'], km: 40000 }), b = await site('/ui/api/car/card', c({ gear: 'auto' }));
+    is([a.status, a.json.ok, a.json.health.cars, rowOf(a.json.health, 'belt').interval.km, b.status, b.json.health.cars, b.json.health.card.values.gear], [201, true, [CAR], 40000, 201, [CAR], 'auto'], '11 the site\'s page changes both: the app\'s answers, with the cars as its GET');
+    is(JSON.stringify(b.json.health) === JSON.stringify((await RC.get(srv, '/ui/api/health')).json), true, '11 ... `health` is what GET /ui/api/health says');
+    ok(csrf && csrf.length > 20, '11 (the session has a token)');
+    const st = async (p, body, o) => { const x = await site(p, body, o); return [x.status, x.json && x.json.error]; };
+    for (const [p, body] of [['/ui/api/health/mark', m], ['/ui/api/car/card', () => c({ gear: 'cvt' })]]) {
+        is([await st(p, body(), { headers: { 'x-csrf-token': null } }), await st(p, body(), { headers: { 'x-csrf-token': 'x'.repeat(43) } }), await st(p, body(), { headers: { origin: 'https://evil.example' } }), await st(p, body(), { headers: { 'content-type': 'text/plain' } }), await st(p, 'x'.repeat(20000)), (await st(p, '{'))[0]],
+            [[403, 'csrf'], [403, 'csrf'], [403, 'csrf'], [415, 'bad_content_type'], [413, 'too_large'], 400], '11 ' + p + ': without the token, with a wrong one, from another page, no JSON, too long, broken');
+        const out = await RC.send(srv, { method: 'POST', path: p, body: JSON.stringify(body()), headers: { 'content-type': 'application/json', origin: 'https://' + DOMAIN } });
+        is([out.status, (await RC.get(srv, p)).status], [401, (await RC.get(srv, '/ui/api/nothing')).status], '11 ' + p + ': without a login 401; GET is not there');
+    }
+    is([(await RC.get(srv, '/ui/api/health')).json.card.values.gear, rowOf((await RC.get(srv, '/ui/api/health')).json, 'oil').mute], ['auto', false], '11 ... none of them changed anything');
+    is([await st('/ui/api/car/card?car=nobody', c({ gear: 'cvt' })), await st('/ui/api/car/card', c({ year: 1 })), await st('/ui/api/health/mark', { id: hex(), rev: 0, do: 'interval', rows: ['oil', 'oil'], km: 5000 })], [[404, 'no_reports'], [422, 'bad_value'], [404, 'no_row']], '11 ... its refusals are the app\'s');
+}
+
+async function checkClaude() {
+    const inF = () => readJ(file('tg', 'in', 'cars.json')), out = (cars) => put({ v: 1, next: 5, cars }, 'tg', 'out', 'cars.json'), belt = async () => { const r = rowOf(await table(), 'belt'); return r && r.interval && [r.interval.by, r.interval.km, r.interval.months]; };
+    await begin();
+    await two();
+    await phone();
+    basic({});
+    await sweep();
+    is([exists(file('tg', 'in', 'cars.json')), await belt()], [false, null], '11 Claude\'s intervals are off by default: nothing is asked');
+    await again({ RECV_CLAUDE_CARS: 'True' });
+    await sweep();
+    ok(inF().ask.length === 1, '11 «true» is «on» here too, as in the bridge');
+    await again({ RECV_CLAUDE_CARS: 'on' });
+    await sweep();
+    const q = inF();
+    is([q.v, q.ask.length, /^[0-9a-f]{16}$/.test(q.ask[0].key), q.ask[0].card], [1, 1, true, MADE], '11 RECV_CLAUDE_CARS=on: the card is asked about, by its key; no car, mileage or number plate in it');
+    const at = fs.statSync(file('tg', 'in', 'cars.json')).mtimeMs, ino = fs.statSync(file('tg', 'in', 'cars.json')).ino;
+    await sweep(); await sweep(HOUR);
+    is([fs.statSync(file('tg', 'in', 'cars.json')).mtimeMs === at, fs.statSync(file('tg', 'in', 'cars.json')).ino === ino], [true, true], '11 ... written once');
+    out({ [q.ask[0].key]: { at: NOW, rows: { belt: { km: 80000, months: 60, none: false, why: 'engine' }, oil: { km: 15000, months: 24, none: false }, fuel_filter: { none: true }, transfer_oil: { none: true }, wings: { km: 5 }, coolant: { km: 1, months: 999 } } } });
+    const t = await table();
+    is([await belt(), rowOf(t, 'oil').interval.km, rowOf(t, 'fuel_filter'), !!rowOf(t, 'transfer_oil'), rowOf(t, 'coolant').interval.by], [['car', 80000, 60], 5000, null, true, 'usual'], '11 its answer: a row and a term of its own, never a looser one, a part that the car has not, but none that our rules know it has; what is out of bounds is nothing');
+    await sweep();
+    is(inF().ask, [], '11 ... and it is asked no more');
+    await setCard({ engine: 'B47' });
+    await sweep();
+    is([inF().ask.length, await belt()], [1, null], '11 another card: asked anew, the old answer is not its');
+    await setCard({ model: 'машина Ивана', engine: null });
+    await sweep();
+    is(inF().ask, [], '11 ... words that are no car\'s name go nowhere');
+    await setCard({ model: null });
+    await sweep();
+    is([inF().ask, (await belt())[0]], [[], 'car'], '11 ... back to the first card: its answer is still there');
+    for (const bad of ['{"v":1,', '[]', '{"v":1,"cars":[]}', '{"v":1,"cars":{"' + q.ask[0].key + '":7}}']) {
+        fs.writeFileSync(file('tg', 'out', 'cars.json.new'), bad);
+        fs.renameSync(file('tg', 'out', 'cars.json.new'), file('tg', 'out', 'cars.json'));
+        is([(await app('health')).status, await belt()], [200, null], '11 ... an odd file of the bridge: the table without it');
+    }
+    out({ [q.ask[0].key]: { at: NOW, rows: { belt: { km: 80000, months: 60 } } } });
+    await again();
+    await sweep();
+    is([await belt(), inF().ask], [null, []], '11 switched off again: its words are not used, and nothing is asked');
+    const e = await R.start({ env: RC.envFor(tmpDir(), { RECV_CLAUDE_CARS: 'maybe' }), sink: () => {}, over: {} }).then(async (s) => { await s.close(); return null; }, (x) => x);
+    ok(e && /RECV_CLAUDE_CARS/.test(e.message), '11 ... another word: the receiver does not start and says why', e && e.message);
+}
+
+/** A car with thirty papers whose card comes with the update: at most one message, then quiet. */
+async function checkFirstDay() {
+    await begin();
+    await two();
+    await phone();
+    await send(oilOf('2026-03-01', 34500));
+    for (let i = 0; i < 29; i++) await send(paper({ title: 'Работа', date: '2026-0' + (3 + i % 6) + '-1' + (i % 9), odometer_km: 35000 + (i % 6) * 500, services: [['brake_fluid', 'air_filter', 'cabin_filter', 'diagnostics'][i % 4]], items: [work(['Замена тормозной жидкости', 'Замена воздушного фильтра', 'Замена фильтра салона', 'Диагностика'][i % 4])] }));
+    await sweep();
+    is([inBox(), rowOf(await table(), 'oil').state], [[], 'ok'], '11 thirty papers and no card: nothing is told');
+    basic({});
+    for (let i = 0; i < 8; i++) await sweep(20 * MIN);
+    const box = inBox(), text = (readJ(file('tg', 'queue', box[0])) || {}).text || '';
+    ok(box.length === 1 && /Масло: пора по нашему расчёту для вашей машины/.test(text) && !/Масло в коробке/.test(text), '11 ... BMW names the car: one message, without what is only counted from new', [box, text]);
+    for (let i = 0; i < 12; i++) await sweep(6 * HOUR);
+    await again();
+    await sweep(20 * HOUR);
+    is(inBox().length, 1, '11 ... and no other in the days after it');
+    await srv.close();
+    by044();
+    await start();
+    for (let i = 0; i < 6; i++) await sweep(6 * HOUR);
+    is(inBox().length, 1, '11 ... nor after 0.44.0 stood in between');
+}
+
 function checkLogs() {
-    const all = LOGS.join('\n'), LEAK = /SellerCanary|TitleCanary|Evil|Drugi|Полис|Заказ|Масло|масло|brake_fluid|brake_pads|pads_rear|wipers|battery|71[.,]23|2026-12-0|0{20}/;
+    const all = LOGS.join('\n'), LEAK = /M240i|Lada|Нива|Ивана|G42|B58|SellerCanary|TitleCanary|Evil|Drugi|Полис|Заказ|Масло|масло|brake_fluid|brake_pads|pads_rear|wipers|battery|71[.,]23|2026-12-0|0{20}/;
     ok(/"ev":"app_health"/.test(all) && /"ev":"health_remind"/.test(all) && !LEAK.test(all), '9 the log has what was done and how it went: no row, word, date, shop or sum, no id of a mark', (new RegExp('.{0,120}(' + LEAK.source + ').{0,40}').exec(all) || [''])[0]);
     const f = (ev) => Array.from(new Set([].concat(...LOGS.map((l) => JSON.parse(l)).filter((l) => l.ev === ev).map((l) => Object.keys(l))))).sort().join();
-    is([f('app_health'), f('health_remind')], ['ev,ip,kind,lvl,reason,result,t', 'ev,lvl,n,result,t,why'], '9 ... these members and no other');
+    is([f('app_health'), f('health_remind'), f('ui_health')], ['ev,ip,kind,lvl,reason,result,t', 'ev,lvl,n,result,t,why', 'ev,kind,lvl,reason,result,t'], '9 ... these members and no other');
     ok(!/refused log fields/.test(all), '9 ... every field is one the log takes');
     is(NET_BAD, [], '9 nothing but 127.0.0.1');
 }
@@ -709,7 +983,7 @@ async function main() {
     const t0 = Date.now(), want = (n) => !ONLY || ONLY.has(n);
     setTimeout(() => { console.log('FAIL health_web_check did not finish in 200 s'); process.exit(1); }, 200000).unref();
     try {
-        const parts = [checkParts, checkStore, checkApi, checkLine, checkSame, checkPages, checkRemind, async () => { await checkOld(); await checkBack(); }, checkSpeed, checkTogether];
+        const parts = [checkParts, checkStore, checkApi, checkLine, checkSame, checkPages, checkRemind, async () => { await checkOld(); await checkBack(); }, checkSpeed, checkTogether, async () => { await checkCard(); await checkWhose(); await checkLater(); await checkSite(); await checkClaude(); await checkOnce(); await checkFirstDay(); }];
         for (let i = 0; i < parts.length; i++) if (want(i + 1)) await parts[i]();
         if (!ONLY) checkLogs();
         if (srv) await srv.close();

@@ -201,6 +201,26 @@ Since 0.43.0 the bridge has a second use for the key (`tg/faults.js`): what the 
   **1.20 $ with Opus, 0.64 $ with Sonnet, 0.11 $ with Haiku** (whose least is the setting's own, 0.50 $) can never pay for a code: nothing is asked and `why` is `small`, not `limit`.
 - **Troubles**: a request that was not billed again after 1 and 10 minutes, 1 and 6 hours (or `Retry-After`); the key, the money, the model after an hour; a 400 after a day (web search can be switched off for an organization, in the Console). Paid for and of no use: after an hour, a day, a week, each time with half as many codes.
 
+### Intervals for a car
+
+Since 0.45.0 the key has a third use (`tg/cars.js`): how often the oils, the filters, the plugs, the belt and the coolant are due on this very car, where the server's own rules know nothing or are not as strict (HEALTH.md).
+
+- **Off until `RECV_CLAUDE_CARS=on`**, for the receiver and for the `tg` container (compose hands it to both): it is paid. Without the switch, the key or the money the rules alone count, and nothing waits for Claude. Turned off again, the answers stay in their file and nobody uses them.
+- **What goes out**: make, model, chassis, engine, year, fuel, turbo, gearbox, all-wheel drive and power, as far as the car's card has them, and our list of works. Never the VIN, the mileage, a place, a date or anything of a person. The receiver lets only known makes and plain Latin words into `in/cars.json`; the bridge looks at each value once more.
+- **When**: one question for each different car (make, model, chassis, engine, year; the rest only when it contradicts the former answer), once it has stood there for 10 minutes (while he fills the card in, each step of it is another card), after the papers and the codes, one request at a time. The answer stays in `out/cars.json` for good; only another card is asked about again.
+  To ask anew: stop `tg`, remove `data/tg/out/cars.json`.
+- **The request**: no search on the web and no tools; effort `medium`, at most 8000 tokens, the fallback of the papers. The answer is JSON by a schema: for each work `km`, `months` or that this car has no such part, whether Claude knows it for this engine and gearbox or only guesses, and a few words of its reason.
+- **What is believed**: only what it says it knows, for a work that was asked, within the bounds of `lib/intervals.js ASK`; «this car has none» only for a belt, a transfer case, an axle, a coupling, plugs and a fuel filter. Two answers for one work say nothing. The reason is not kept.
+  The receiver then takes a number only where it is stricter than ours or where we have none, and never «none» against a paper or a mark. So a silly answer can but make him change something too early, never too late.
+- **The money** is the month's `spent` of the papers, and a question about a car or a code goes only while less than **half** of `RECV_CLAUDE_USD` is used up. The most it can cost is on the disk before it goes. Worked out from the lengths, not measured (about 1 100 tokens go in, some 1 500 to 3 500 come out, the thinking with them):
+
+  | model | about, a car | kept back before the answer |
+  |---|---|---|
+  | `claude-opus-5-6` (default) | $0.03 to 0.08 | $0.17 |
+  | `claude-sonnet-5-6` | $0.015 to 0.04 | $0.09 |
+  | `claude-haiku-5-5` | under $0.01 | under $0.01 |
+- **Troubles**: not billed: as the codes. Paid for and of no use: after an hour, a day and a week; the third time ends it for this card, as a refusal does at once: `rows` stays empty and the rules count.
+
 ### The answer
 
 By the status, `error.type`, `error.details.error_code`, `x-should-retry`, `retry-after` and `stop_reason`. By a message's words only for a 400, which has no code for its reasons: they are
@@ -360,13 +380,16 @@ data/tg/out/papers/<n>-<i>.<ext> T  the pages, n the paper's first job, i from 1
 data/tg/in/papers.json           R  { v: 1, seen: n, gone: [n] }                            taken over; deleted by the owner
 data/tg/in/up/<id>-<i>.<jpg|pdf> R  a page of a paper from the phone app, as the phone sent it (0600; the folder 0700); the bridge only reads here
 data/tg/in/now.json              R  { v: 1, papers: [{ n, last, pages, note, list: [{ k, paper, typed: [field] }] }] }     how the papers stand that he changed by hand, or that a correction from the app is under way for; at most 100 photos, 3 MiB
-data/tg/in/up/<id>.json          R  { v: 1, id, at, note, pages: [{ ext, size }], of?, k?, said?, say? }  the manifest, written last: the hand-over. Removed by the receiver, the manifest first. say: { text, at, tz, me, recent }, the only place of his words; said: a correction of a record that was said (then v: 2)
-data/papers/uploads.json         R  { v: 1, ups: [{ id, at, say? }] }                        the ids whose hand-over was removed: 60 days, at most 2000 (say: true, something said: counted apart); uploads.json.bad: the last broken one
+data/tg/in/up/<id>.json          R  { v: 1, id, at, note, pages: [{ ext, size }], of?, k?, said?, say? }  the manifest, written last: the hand-over. Removed by the receiver, the manifest first. say: { text, at, tz, me, recent, cars, mine }, the only place of his words; said: a correction of a record that was said (then v: 2)
+data/papers/uploads.json         R  { v: 1, ups: [{ id, at, say?, bad?, set? }] }                  the ids whose hand-over was removed: 60 days, at most 2000 (say: true, something said: counted apart); uploads.json.bad: the last broken one
 data/papers/me.json              R  { v, tone, adapt, asked, loose, lines, grown, ids, salt, seen }     how he is talked to and what is remembered of him (VOICE.md); me.json.bad: the last broken one
 data/tg/out/status.json          T  papers: { on, why: null | 'no_key' | 'key' | 'model' | 'money' | 'limit', month_usd, limit_usd, month_n, say: true }     say: this bridge knows what to do with something said; the receiver takes none without it
 data/tg/in/faults.json           R  { v: 1, series: 'F40' | null, ask: ['<address>:<CODE>'] }: the codes to explain, 60 at most
 data/tg/out/faults.json          T  { v: 1, dict: { '<address>:<CODE>': { at, ru: '…' | null, text, care, src, part?, next? } }, bills, tries, next, why }: 1000 at most, the oldest go
                                     status.json also has faults: { why: null | 'no_key' | 'key' | 'money' | 'model' | 'limit' | 'small' | 'again', known: n }
+data/tg/in/cars.json             R  { v: 1, ask: [{ key: '<16 hex>', card: { make, model, series, engine, year, power, turbo, gear, awd, kw } }] }: the cards to ask about; only with RECV_CLAUDE_CARS=on
+data/tg/out/cars.json            T  { v: 1, cars: { <key>: { at, of: { power, gear, awd }, rows: { <row>: { km, months, none, why: 'engine' | 'drive' } } } }, bills, tries, next, why, bad: { <key>: n } }: 500 at most, the oldest go. rows {}: asked, nothing to be believed
+                                    status.json also has cars: as faults
 data/papers/index.json           R  { v: 1, seen, done: [n], gone: [n], papers: [record] }  the receiver's alone; index.json.bad: the last broken one
 data/papers/marks.json           R  { v: 1, cars: { <car>: marks } }                       his marks in the table of the car's state (HEALTH.md); marks.json.bad: the last broken one
 data/papers/files/<n>-<i>.<ext>  R  its copies of the pages, until the paper is deleted
@@ -421,6 +444,7 @@ Offline, with made-up papers, a fake Telegram and a fake Claude API on 127.0.0.1
 - `node tools/papers_bridge_check.js`: the settings, the exact request, albums, files, crashes and what a restart costs, a broken `papers.json`, every status and `stop_reason`, the waits, the limits, corrections, what is kept, secrets, the place of the shot;
   the papers handed over from the app (`tg/in/up` read-only all the while): the job, the copy, manifests that cannot be used, crashes, the job kept while its manifest stands, no chat, no token, the month's limit; his words and more pages from the app, a paper the bridge has forgotten, what Telegram is not told; things said (part 17): the request, the money, the order, where the words are and when they go, corrections of such a record.
 - `node tools/papers_check.js`: refuels (late trips, two in one trip, receipts without a date), prices, several papers, crashes, a hostile bridge, the photos' route, the pages, «Обслуживание» and its terms; an app paper's job; what he typed against later readings, the questions and «Всё верно», values field by field, records from before 0.42.0; records that were said (part 12).
+- `node tools/cars_check.js`: Claude's question about a car's intervals: what goes out, what is believed, one question for a card, the money, troubles, the switch.
 - `node tools/faults_check.js` §6: the codes of faults: the exact request, the money, what is believed, pauses and troubles.
 - `node tools/papers_e2e_check.js`: the real receiver and the real bridge on one data folder, a fake Telegram and a fake Claude: a work order, a receipt at the pump, corrections, deletion, both killed at chosen moments, the page's answers against `web/src/lib/types.ts`;
   a phone paired by the site's code that sends two pages and a PDF through the app's requests, corrects one by hand and in words, adds a page, confirms and deletes, a picture that fails, the chat unbound, and such papers among the kills;

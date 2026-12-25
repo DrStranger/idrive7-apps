@@ -29,6 +29,7 @@
  * codes that our table does not know: with --reader too they are being looked for (on a server only with RECV_CLAUDE_FAULTS=on, it is paid), and a minute after the start one has a made-up meaning and the other none (--fresh again to see it again).
  * SCENE is where it starts (BMW_SCENES below): on (the default: shut and locked), open, old, empty, wait, nolink, ready, lost, off, stale,
  * or a state with its reason as the container names them, e.g. on:limit, on:net, on:setup, ready:expired, off:bad_id.
+ * It also says what car this is (BMW_CARD, basic.json): the terms of «Техсостояние» are then worked out for it, and its gearbox is asked for.
  * Without --bmw the page says «Модуль BMW ещё не отвечал», or, after an earlier run with it, «не отвечает с ...».
  *
  * «Приборы» has its own dashboards in every state a card can have (seedDash, once a DIR; a DIR from before 0.44.0: --fresh): a draft, one with
@@ -565,6 +566,8 @@ function bmwCar(t, over) {
 
 /** The made-up fault memory: known ones, one that is only likely, rear pads that are worn, two that nobody has explained. As many as dtc_n in bmwCar(). */
 const BMW_FAULTS = [[64, '804081'], [109, '802A1E'], [18, '213601'], [64, '804070'], [24, 'CF3999'], [42, '0A1234'], [41, '480A12']];
+/** The made-up car's card. */
+const BMW_CARD = { make: 'BMW', model: 'M240i xDrive', series: 'G42', engine: 'B58B', year: 2022, power: 'petrol', turbo: true, gear: null, awd: true, kw: null };
 
 /**
  * --bmw: the BMW container played by its files, written as it writes them (a new file in cardata/tmp-c renamed into cardata/out).
@@ -616,6 +619,10 @@ function playBmw(plan) {
             const d = m.f.dtc_n, faults = path.join(out, 'faults.json');
             if (d) fs.writeFileSync(faults, JSON.stringify({ v: 1, at: d.t, n: d.v, whole: true, car: '00000000000000de', list: BMW_FAULTS }), { mode: 0o600 });
             else fs.rmSync(faults, { force: true });
+            // what car it is, asked once after the login: the gearbox is not in BMW's answer, so «Техсостояние» asks for it
+            const basic = path.join(out, 'basic.json');
+            if (Object.keys(m.f).length) fs.writeFileSync(basic, JSON.stringify({ v: 1, at: t0, next: t0 + 180 * DAY, car: '00000000000000de', card: BMW_CARD }), { mode: 0o600 });
+            else fs.rmSync(basic, { force: true });
             m.wrote = now;
         } catch (e) { process.stderr.write('seed: --bmw: ' + (e.code || e.message) + '\n'); }
     };

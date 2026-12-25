@@ -103,6 +103,7 @@ services:
       RECV_CLAUDE_MODEL: ${RECV_CLAUDE_MODEL:-}
       RECV_CLAUDE_USD: ${RECV_CLAUDE_USD:-}
       RECV_CLAUDE_FAULTS: ${RECV_CLAUDE_FAULTS:-}
+      RECV_CLAUDE_CARS: ${RECV_CLAUDE_CARS:-}
       RECV_CURRENCY: ${RECV_CURRENCY:-}
     volumes:
       - ./data/tg:/data/tg

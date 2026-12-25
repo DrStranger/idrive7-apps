@@ -20,6 +20,8 @@
  *                                    There only once a message has come, gone with «Отключить BMW»
  *   <CARDATA_DATA>/out/faults.json   the entries of the fault memory: control units' addresses and codes, with BMW's own time. There only once
  *                                    BMW has given them, gone with «Отключить BMW» and with another car
+ *   <CARDATA_DATA>/out/basic.json    what car it is (basicData, asked once after the login and again after 180 days): the ten values of lib/car_card.js and
+ *                                    nothing else of that answer. Gone with «Отключить BMW» and with another car
  *   <CARDATA_DATA>/in/control.json   the receiver's: three counters, the owner's buttons. Read here, never written (the mount is read-only)
  *   <CARDATA_KEYS>/keep.json         0600, ours alone and outside the receiver's data: the tokens, the VIN, the id of our container of
  *                                    keys at BMW, and the ledger of every request of the last 24 hours
@@ -38,11 +40,12 @@ const crypto = require('crypto');
 const tls = require('tls');
 const Log = require('../lib/log');
 const IO = require('../lib/report_io');
+const Card = require('../lib/car_card');
 const B = require('./bmw');
 const K = require('./keys');
 const P = require('./plan');
 
-const VERSION = '0.44.0';
+const VERSION = '0.45.0';
 const UA = 'catrec-cardata/' + VERSION;
 const STREAM_HOST = 'customer.streaming-cardata.bmwgroup.com', STREAM_PORT = 9000;
 const SCOPE = 'authenticate_user openid cardata:api:read cardata:streaming:read';
@@ -55,6 +58,8 @@ const T2020 = K.T2020;
 const N_MAX = 2147483647, LOST_MAX = 1000000;
 const KEEP_MAX = 65536, STATE_MAX = 16384, CONTROL_MAX = 4096;
 const FAULTS_FILE = 32768;
+const BASIC_FILE = 4096, BASIC_AGE = 180 * DAY, BASIC_FIRST = 2 * MIN, BASIC_SKIP = 30 * MIN;      // after the first poll that brought something; after a request that was not made
+const BASIC_NO = 30 * DAY, BASIC_AGAIN = DAY;                    // BMW refused, or its answer says nothing of the car; no verdict
 const HEARD_MAX = 262144, HEARD_N = 400, FORMS_N = 8, HEARD_EVERY = MIN;
 const CODE_LIFE_S = 1800, TOKEN_LIFE_S = 3600;
 const TOKEN_MARGIN = MIN;                         // an API request needs a token good for this long
@@ -146,7 +151,7 @@ function start(opts) {
     const keys = path.resolve(env.CARDATA_KEYS ? String(env.CARDATA_KEYS) : '/keys');
     const out = path.join(data, 'out'), tmpC = path.join(data, 'tmp-c'), inDir = path.join(data, 'in'), keysTmp = path.join(keys, 'tmp');
     const keepFile = path.join(keys, 'keep.json'), statusFile = path.join(out, 'status.json'), stateFile = path.join(out, 'state.json');
-    const heardFile = path.join(out, 'heard.json'), faultsFile = path.join(out, 'faults.json');
+    const heardFile = path.join(out, 'heard.json'), faultsFile = path.join(out, 'faults.json'), basicFile = path.join(out, 'basic.json');
     const clientId = String(env.RECV_BMW_CLIENT_ID === undefined || env.RECV_BMW_CLIENT_ID === null ? '' : env.RECV_BMW_CLIENT_ID).trim();
     const cid = sha256(clientId).toString('hex').slice(0, 16);          // what keep.json remembers of it: never the Client ID itself
 
@@ -167,7 +172,7 @@ function start(opts) {
 
     const st = {
         state: 'off', why: null, ready: false, closed: false, killed: false, dataOk: false,
-        keep: emptyKeep(), f: {}, polled: null, stateDirty: false, heard: null, heardDirty: false, heardAt: -Infinity, faults: null, faultsDirty: false,
+        keep: emptyKeep(), f: {}, polled: null, stateDirty: false, heard: null, heardDirty: false, heardAt: -Infinity, faults: null, faultsDirty: false, basic: null, basicSkip: 0,
         stream: { state: 'off', since: null, msg: null, odd: null, next: null },
         set: { host, port }, sess: null, leaving: false, manual: false, kick: false, make: false, old: [], nextAsk: 0,
         dirty: false, dirtyAt: 0, refreshFails: 0, refreshNet: false, quietOff: null, delFor: null, t0: now()
@@ -341,8 +346,10 @@ function start(opts) {
         st.polled = null;
         st.heard = null;
         st.faults = null;
+        st.basic = null;
         await writeHeard();
         await writeFaults();
+        await writeBasic();
         return writeState();
     }
 
@@ -393,6 +400,52 @@ function start(opts) {
         if (!v.list.every((e) => Array.isArray(e) && e.length === 2 && isInt(e[0]) && e[0] >= 0 && e[0] <= 255 && /^[0-9A-F]{6}$/.test(e[1]))) return;
         st.faultsDirty = false;
         st.faults = { v: 1, at: v.at, n: v.n, whole: v.whole === true, car: v.car, list: v.list };
+    }
+
+    /* ---------------- what car it is ---------------- */
+
+    /** basic.json as it stands: { v, at: when it was answered last, next: not asked again before, car, card | null }; never asked: no such file. Only the work loop writes it. -> false when it could not be done */
+    async function writeBasic() {
+        if (st.killed || !st.dataOk) return false;
+        try {
+            if (st.basic) await IO.writeJson(basicFile, st.basic, tmpC); else await IO.removeFile(out, 'basic.json');
+            return true;
+        } catch (e) {
+            if (seldom('file:basic', MIN)) log.warn('cardata_file', { name: 'basic', reason: errName(e) });
+            return false;
+        }
+    }
+
+    /** basic.json read back. Of another car, or not as we write it: taken away, and asked again. */
+    async function readBasic() {
+        const r = await IO.readJsonEx(basicFile, BASIC_FILE), v = r.value, t = now();
+        st.basic = null;
+        if (r.why === 'missing') return;
+        if (plain(v) && v.v === 1 && isInt(v.at) && v.at >= T2020 && v.at <= t + 10 * MIN && (v.card === null || plain(v.card)) && st.keep.car && v.car === carMark()) {
+            st.basic = { v: 1, at: v.at, next: isInt(v.next) && v.next >= v.at ? Math.min(v.next, v.at + BASIC_AGE) : v.at + BASIC_AGE, car: v.car, card: v.card === null ? null : Card.clean(v.card, new Date(t).getUTCFullYear()) };
+        } else await writeBasic();
+    }
+
+    /** When it is to be asked: some time after the first poll, then 180 days after the answer; a refusal has its own wait. */
+    function basicAt() {
+        const k = st.keep;
+        return k.poll.ok === null || k.poll.fails > 0 ? Infinity : Math.max(st.basicSkip, st.basic ? st.basic.next : k.poll.ok + BASIC_FIRST);
+    }
+
+    /**
+     * One request, only when nothing else is due, and whatever comes of it stays here: no wait of the polls, no reason on the page. It takes no new token
+     * for itself (bare). The answer has much more in it (options, colour, country): it is dropped with the answer.
+     */
+    async function basic() {
+        const k = st.keep, vin = k.car.vin, a = await ask('s', 'basic', 'GET', '/customers/vehicles/' + encodeURIComponent(vin) + '/basicData', null, { bare: true, fits: (j) => plain(j) });
+        const t = now();
+        if (a.skip) { st.basicSkip = t + BASIC_SKIP; return; }
+        if (cutShort(a) || !k.car || k.car.vin !== vin) return;
+        const card = a.v === 'ok' ? Card.ofBasic(a.r.json, new Date(t).getUTCFullYear()) : null;
+        // (what was known of the car stays when there is no better answer; in memory in any case, so that a full disk makes no second request)
+        st.basic = { v: 1, at: t, next: t + (card ? BASIC_AGE : a.v === 'ok' || a.v === 'denied' ? BASIC_NO : BASIC_AGAIN), car: carMark(), card: card || (st.basic ? st.basic.card : null) };
+        await writeBasic();
+        apiLog('basic', 's', a, a.v === 'ok' ? { n: card ? Card.MEMBERS.filter((m) => card[m] !== null).length : 0 } : {});
     }
 
     /* ---------------- which keys the stream brings: names and counts, for choosing what to show next ---------------- */
@@ -543,6 +596,7 @@ function start(opts) {
         if (k.setup.next > t + 6 * HOUR) k.setup.next = t + 6 * HOUR;
         if (k.refresh.next > t + 6 * HOUR) k.refresh.next = t + 6 * HOUR;
         if (k.rest !== null && k.rest > t + DAY) k.rest = t + DAY;
+        if (st.basicSkip > t + BASIC_SKIP) st.basicSkip = t + BASIC_SKIP;
         if (k.pend && k.pend.exp > t + CODE_LIFE_S * 1000) k.pend.exp = t + CODE_LIFE_S * 1000;
         if (k.tok) {
             if (k.tok.got > t) k.tok.got = t;
@@ -1141,6 +1195,7 @@ function start(opts) {
         }
         const d = P.due(dueIn(), t);
         if (t >= d.at) await poll(d.cls, d.why);
+        else if (t >= basicAt()) await basic();
     }
 
     async function workLoop() {
@@ -1379,7 +1434,7 @@ function start(opts) {
         else if (k.pend) { k.pend = null; if (!(await saveKeep())) later(); setState(k.lost ? 'lost' : 'ready', k.lost ? null : 'expired'); }
         else if (k.lost) setState('lost', null);
         else setState('ready', null);
-        if (k.tok || k.lost) { await readState(); await readHeard(); await readFaults(); confirmLook(); } else await emptyState();
+        if (k.tok || k.lost) { await readState(); await readHeard(); await readFaults(); await readBasic(); confirmLook(); } else await emptyState();
         st.t0 = now();
         log.info('cardata_start', { version: VERSION, result: st.state, why: st.state === 'on' ? whyOn(now()) : st.why });
         await sync(true);

@@ -34,9 +34,6 @@
 .dash-versions li { display: grid; grid-template-columns: 34px 1fr auto auto; gap: 12px; align-items: center; padding: 9px 0; border-top: 1px solid var(--border); font-size: 13px; }
 .dash-versions .fig { font-size: 20px; }
 
-.dash-dialog { position: fixed; z-index: 50; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(520px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; line-height: 1.5; box-shadow: 0 20px 60px #000a; }
-.dash-dialog-x { position: absolute; right: 14px; top: 14px; padding: 8px; cursor: pointer; }
-
 /* ---------- the frame of the editor ---------- */
 .de { display: flex; flex-direction: column; height: 100dvh; overflow: hidden; font-size: 13px; }
 .de button, .de select, .de-narrow button, .de-pop button { cursor: pointer; }

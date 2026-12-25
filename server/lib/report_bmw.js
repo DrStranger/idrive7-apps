@@ -9,6 +9,8 @@
  *                                   than the one that drove last. Never rejects: any trouble reads «Модуль BMW ещё не отвечал»
  *   await bmw.values(car)           what state.json holds of that car, { <field>: { v, t } } (bmw_state.js cleanState), for the table of its state
  *                                   (report_health.js); null for another car or without a value. Never rejects
+ *   await bmw.card(car)             the card of basic.json (car_card.js clean) as an object that stays the same while the file says the same, null for another car or without the file. Never rejects.
+ *                                   Which car here is BMW's: whose(), below
  *   await bmw.holds()               why no message of ours may go now ('no_dir', 'bridge_off', 'no_chat'), or null
  *   await bmw.faults(car)           what the saved faults are, as GET /api/app/v1/faults has it (faults.js answer). Never rejects
  *   await bmw.memory(car)           what the table of the car's state must know of them (faults.js entriesOf), [] for another car or on any trouble. Never rejects
@@ -19,9 +21,11 @@
  * Files (data/, as the receiver has it; server/CARDATA.md «The files»):
  *   cardata/out/status.json   the helper's: how the connection is, a pulse every 5 minutes. Read here, never written
  *   cardata/out/state.json    the helper's: the newest value of each field with BMW's own time. Read here, never written
+ *   cardata/out/basic.json    the helper's: { v, at, next, car, card: ten values | null }, what BMW says of the car itself (CARDATA.md). Read here, never written
  *   cardata/in/control.json   ours: { v, at, connect_n, disconnect_n, refresh_n }, counters that only grow; the helper has in/ read-only.
  *                             Written at a button, through reports/tmp (the helper can write in data/cardata: no tmp of ours there)
  *   cardata/out/faults.json, reports/bmw_faults.json, tg/in/faults.json, tg/out/faults.json: the saved faults, lib/faults.js
+ *   reports/bmw_car.json      ours: { v, mark, car }: which car here the one of basic.json is, once its odometer has proved it (whose())
  *   reports/bmw_said.json     ours: what Telegram was told last (bmw_state.js cleanSaid), written after the queue's file
  *
  * Nothing of BMW's is kept in memory between two looks: every view and every step reads the files anew, as another process's: the
@@ -43,11 +47,14 @@ const IO = require('./report_io');
 const State = require('./bmw_state');
 const Words = require('./bmw_text');
 const Faults = require('./faults');
+const Card = require('./car_card');
 
-const MAX = { status: 8192, state: 16384, control: 4096, said: 16384 };         // bytes read of each file
+const MAX = { basic: 4096, status: 8192, state: 16384, control: 4096, said: 16384 };         // bytes read of each file
 const CANNOT = /^(E[A-Z0-9]+|error)$/;          // report_io.js: the file may be there, it could not be read now
 const FILE_LOG_MS = 10 * 60000;
 const DAY = 86400000, MIN = 60000;
+const NEAR_BACK = 300, NEAR_ON = 3000;         // km between BMW's odometer and the trips' for the same car: rounded, and driven without us
+const MARK_RE = /^[0-9a-f]{16}$/;
 const FITS = { connect: ['ready', 'lost'], disconnect: ['wait', 'on', 'lost'], refresh: ['on'] };      // the states a button works in
 const esc = S.esc;
 const isNum = (v) => typeof v === 'number' && isFinite(v);
@@ -63,7 +70,7 @@ function make(o) {
     const series = String(env.RECV_BMW_SERIES || '').trim().toUpperCase();         // for the question about unknown codes (faults.js): all that goes out of the car
     if (series && !Faults.SERIES_RE.test(series)) throw Config.cfgError('RECV_BMW_SERIES must be a BMW series like F40 or G20, or empty');
     const W = Words.make({ shortTime: (ms) => text.shortTime(ms), domain: cfg.domain }), L = Words.LABEL;
-    const inDir = path.join(rs.root, 'cardata', 'in'), outDir = path.join(rs.root, 'cardata', 'out'), saidFile = path.join(rs.rep, 'bmw_said.json');
+    const inDir = path.join(rs.root, 'cardata', 'in'), outDir = path.join(rs.root, 'cardata', 'out'), saidFile = path.join(rs.rep, 'bmw_said.json'), carFile = path.join(rs.rep, 'bmw_car.json');
     const fileAt = new Map();                   // a file's name -> when its trouble was logged last
     const lastSaid = new Map();                 // a warning's kind -> its last log line
 
@@ -100,6 +107,79 @@ function make(o) {
         const r = await readOut('state.json', MAX.state);
         if (r.why ? ran || r.why !== 'missing' : !State.fits(r.value)) trouble('state', r.why || 'refused');
         return { F: State.cleanState(r.why ? null : r.value, now), cannot: !!r.why && CANNOT.test(r.why) };
+    }
+
+    /** basic.json as parsed, or null. */
+    async function readBasic() {
+        const r = await readOut('basic.json', MAX.basic), v = r.value, fits = !r.why && v && v.v === 1 && typeof v.card === 'object' && !Array.isArray(v.card);
+        if (r.why ? r.why !== 'missing' : !fits) trouble('basic', r.why || 'refused');
+        return fits ? v : null;
+    }
+
+    /**
+     * How well BMW's odometer (odo: { v, t }) fits a car's trips, at BMW's own time and not today: 3 near a trip of then, 2 it may have driven that without us,
+     * 1 nothing to say, 0 it is another car's.
+     */
+    async function fitOf(car, odo) {
+        const rows = (await rs.health(car)).rows, dots = [].concat(...rows.map((r) => [[r.start, r.odo0], [r.end, r.odo1]])).filter((d) => isNum(d[0]) && isNum(d[1])).sort((a, b) => a[0] - b[0]);
+        const z = dots.find((d) => d[0] > odo.t), a = dots.filter((d) => d[0] <= odo.t).pop(), up = a ? odo.v - a[1] : null, on = z ? z[1] - odo.v : null;
+        if ((a && up < -NEAR_BACK) || (z && on < -NEAR_BACK)) return 0;
+        const near = (km) => (a && up <= km) || (z && on <= km);
+        return near(NEAR_BACK) ? 3 : near(NEAR_ON) ? 2 : 1;
+    }
+
+    /**
+     * Which car here BMW's is: { car: its id | null, known }. BMW names none, and who drove last says nothing of it. The odometer proves it once; that is kept beside the
+     * mark that the helper gives the car, and holds when BMW is silent, late, or another car drives. It goes over to another only when that one fits a trip
+     * and the kept one does not (the car was paired anew). One car alone is taken for BMW's until something speaks against it. known: false: no basic.json.
+     */
+    let linkWas = null;                         // bmw_car.json as last read or written: { mark, car }
+    let whoseWas = { key: null, is: null };
+    async function whose() {
+        const b = await readBasic(), cars = await rs.cars();
+        if (!b) return { car: null, known: false };
+        const mark = typeof b.car === 'string' && MARK_RE.test(b.car) ? b.car : null, f = (await readState(cfg.now(), false)).F.f, odo = f.odo_km && isNum(f.odo_km.v) && isNum(f.odo_km.t) ? f.odo_km : null;
+        const key = JSON.stringify([mark, odo, await Promise.all(cars.map(async (c) => [c, await rs.lookHealth(c)]))]);
+        if (whoseWas.key === key) return whoseWas.is;
+        if (linkWas === null) {
+            const r = await IO.readJsonEx(carFile, MAX.control), v = r.value;
+            if (r.why && r.why !== 'missing') trouble('bmw_car', r.why);
+            linkWas = v && v.v === 1 && MARK_RE.test(v.mark) && typeof v.car === 'string' ? { mark: v.mark, car: v.car } : { mark: null, car: null };
+        }
+        const mine = mark !== null && linkWas.mark === mark && cars.indexOf(linkWas.car) >= 0 ? linkWas.car : null, fits = new Map();
+        let sure = true;                        // (a history that cannot be read now says nothing, and what was decided without it is not kept)
+        for (const c of odo && (mine === null || cars.length > 1) ? cars : []) { try { fits.set(c, await fitOf(c, odo)); } catch (e) { fits.set(c, 1); sure = false; } }
+        const best = Math.max(0, ...fits.values()), firsts = cars.filter((c) => fits.get(c) === best);
+        let car = mine;
+        if (mine !== null) { if (best === 3 && fits.get(mine) < 3 && firsts.length === 1) car = firsts[0]; }
+        else if (best >= 2) { const last = await o.newestCar(); car = firsts.length === 1 ? firsts[0] : firsts.indexOf(last) >= 0 ? last : null; }
+        else if (cars.length === 1 && (!odo || best === 1)) car = cars[0];
+        if (!sure) return { car, known: true };
+        if (car !== null && car !== mine && mark !== null && best >= 2 && firsts.length === 1) {
+            linkWas = { mark, car };
+            // (not written: decided anew after the next start)
+            try { await rs.write(carFile, { v: 1, mark, car }); } catch (e) { trouble('bmw_car', e.code || 'error'); }
+        }
+        whoseWas = { key, is: { car, known: true } };
+        return whoseWas.is;
+    }
+    /** Is what the helper has of BMW said of this car? By whose(); while nothing tells, of the one that drove last, as before 0.45.0. */
+    async function isIts(car) {
+        const w = await whose();
+        return typeof car === 'string' && car === (w.car === null ? await o.newestCar() : w.car);
+    }
+
+    /** What the car is by BMW. The same object for the same words: the table is kept by it. */
+    let basicWas = { text: null, card: null };
+    async function card(car) {
+        try {
+            if (typeof car !== 'string' || car !== (await whose()).car) return null;
+            const v = await readBasic();
+            if (!v || !v.card) return null;                                // (asked, and BMW had nothing to say)
+            const c = Card.clean(v.card, new Date(cfg.now()).getUTCFullYear()), text = JSON.stringify(c);
+            if (basicWas.text !== text) basicWas = { text, card: c };
+            return basicWas.card;
+        } catch (e) { trouble('basic', e.code || 'error'); return null; }
     }
 
     /** Our own control.json: the counters as they stand, each 0 without a usable file. */
@@ -167,7 +247,7 @@ function make(o) {
 
     async function values(car) {
         try {
-            if (typeof car !== 'string' || car !== await o.newestCar()) return null;
+            if (!(await isIts(car))) return null;
             const f = (await readState(cfg.now(), false)).F.f;
             return Object.keys(f).length ? f : null;
         } catch (e) {
@@ -181,7 +261,7 @@ function make(o) {
     }
 
     async function memory(car) {
-        try { return typeof car === 'string' && car === await o.newestCar() ? await faultList.entries() : []; } catch (e) { trouble('faults', e.code || 'error'); return []; }
+        try { return await isIts(car) ? await faultList.entries() : []; } catch (e) { trouble('faults', e.code || 'error'); return []; }
     }
 
     async function faults(car) {
@@ -375,7 +455,7 @@ function make(o) {
         try { await faultList.step(); } catch (e) { trouble('faults', e.code || 'error'); }
     }
 
-    return { view, values, faults, memory, holds: () => holds(cfg.now()), html, action, step };
+    return { view, values, card, faults, memory, holds: () => holds(cfg.now()), html, action, step };
 }
 
 module.exports = { make, MAX };

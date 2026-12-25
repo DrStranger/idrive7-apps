@@ -44,6 +44,11 @@ name of our container of keys, and the 31 names below. Never a trip, a place, th
 **Never asked: where the car is.** No key under `currentLocation` is in the list; one that comes all the same, by an answer or by the stream, is dropped unseen, because only our own 31 names are
 looked up. Nor are the texts of the services or BMW's picture of the car kept. Of the fault memory the addresses of the control units and the codes are (since 0.43.0, «The saved faults»), and nothing else of its text.
 
+**What car it is** (since 0.45.0): one request more to `GET /customers/vehicles/{vin}/basicData`, two minutes after the first good poll, when no poll is due; again after 180 days, after 30 when BMW refused or knew nothing, after a day when nothing came of it. It counts against the quota and stands in the ledger like every
+other. Of the answer the brand, the model's name, the body's and the engine's code, the drive train and the year of building are read (`lib/car_card.js` `ofBasic`), never the VIN, the options, the colour or the country. `out/basic.json`: `{ v, at, next, car, card }`, `car` the first 16 digits of a hash as in `faults.json`,
+`card` the ten values of HEALTH.md «The car» or null. Which of the cars here it is, the receiver finds out by the odometer (HEALTH.md «Whose card is BMW's?»), and keeps in `reports/bmw_car.json`. Another VIN, or «Отключить BMW»: the file goes. The gearbox and the power are not in BMW's answer, `propulsionType` says nothing (`BE` on petrol cars), `driveTrain` is not the driven wheels but `CONV`, `PHEV` or `BEV`. A refusal or an odd answer changes nothing else: the
+polls, the stream and the login go on.
+
 ## Authorization
 
 OAuth's device flow with PKCE. «Подключить BMW» asks `customer.bmwgroup.com` for a code (`/gcdm/oauth/device/code`, scope `authenticate_user openid cardata:api:read cardata:streaming:read`); the page shows
@@ -146,6 +151,7 @@ data/cardata/                 the receiver's folder, mounted into cardata
   out/faults.json             C  { v, at, n, whole, car, list: [[<address>, '<CODE>'], ...] }: the entries of the fault memory («The saved faults»)
   tmp-c/                      C  its tmp
 data/reports/bmw_said.json    R  what Telegram was told last of each kind, and at which odometer the car was last seen locked, or with nothing open
+data/reports/bmw_car.json     R  { v, mark, car }: which of the cars here is the one that BMW tells of (HEALTH.md «Whose card is BMW's?»)
 data/reports/bmw_faults.json  R  { v, car, at, n, whole, base, seen: { '<address>:<CODE>': { first, last, gone, old?, back?, backs? } } }: since when each entry is there
 bmw-keys/                     mounted into cardata alone, as /keys; not under data/: neither the receiver nor the backup has it
   keep.json                   C  0600: the tokens, the account's number, the VIN, our container's id, the pending code, the ledgers. keep.json.bad: the last broken one
@@ -251,7 +257,7 @@ One JSON line an event. The helper (`docker compose logs cardata`):
 | `cardata_dir`, `cardata_file` | `name`, `reason`, `msg` (the owner's command); once a minute at most |
 | `cardata_ctl` | a button: `kind`, `n`, `result` (`ok`, `skip`), `why` |
 | `cardata_auth` | `kind` (`code`, `token`, `refresh`), `result`, `status`, `why` (OAuth's word, `shape`, `no_link`), `code` (an errno), `ms` |
-| `cardata_api` | `kind` (`mappings`, `containers`, `create`, `delete`, `poll`), `result` (`ok`, `token`, `limit`, `denied`, `again`, `skip`), `status`, `code` (`CU-nnn` or an errno), `why` (the class; for `skip` the reason), `n` (fields changed), `used` (of the 24 hours), `ms`, `wait_s` |
+| `cardata_api` | `kind` (`mappings`, `containers`, `create`, `delete`, `poll`, `basic`), `result` (`ok`, `token`, `limit`, `denied`, `again`, `skip`), `status`, `code` (`CU-nnn` or an errno), `why` (the class; for `skip` the reason), `n` (fields changed), `used` (of the 24 hours), `ms`, `wait_s` |
 | `cardata_stream` | `result` (`up`, `proved`, `deaf`, `drop`, `renew`, `stop`, `unauthorized`, `refused`, `closed`, `net`, `timeout`, `proto`, `flood`, `bad_arg`), `status` (CONNACK's code), `code`, `n`, `ms`, `wait_s`; `drop`: `why` (`car`, `json`, `shape`, `big`, `rate`) |
 | `cardata_seen` | the lock or a part changed: `name`, `via` (`stream`, `poll`), `lag_s` (how long after BMW's time it came). `name` `cbs`: BMW's list has services that we have no row for, `detail`: their numbers and nothing else, once |
 | `cardata_faults` | a new list of the fault memory: `n` entries, `result` (`ok`, or `cut`: it did not come whole) |
@@ -286,5 +292,6 @@ Nobody has seen these yet. The log answers most of them in the first days.
 5. When BMW's day turns and what counts against the 50; whether a repeated refresh with the old token is forgiven; the form of the link and of a Client ID; the wording of BMW's portal.
 
 6. The saved faults: whether an entry goes away by itself, how often BMW reads them, whether the list is ever cut (`cardata_faults`, `result`); how good Claude's search for these codes is and what it costs (`tg_faults`; no request was ever made).
+7. `basicData` of this account: which members come, and what BMW answers for a car it knows nothing of (`cardata_api`, `kind` `basic`).
 
 Left out of this version: several BMW cars or accounts, a history of the values, warnings by the numbers (a tyre, the 12 V), quiet hours, an «all clear», a line in the phone app.

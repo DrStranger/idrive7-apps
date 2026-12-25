@@ -1483,7 +1483,7 @@ const HELPERS = {
     },
     tg: {
         command: '["node", "server/tg/main.js"]', mem: '192m', volume: ['- ./data/tg:/data/tg'],
-        env: ['TG_DATA: /data/tg', 'RECV_TG_TOKEN: ${RECV_TG_TOKEN:-}', 'RECV_CLAUDE_KEY: ${RECV_CLAUDE_KEY:-}', 'RECV_CLAUDE_MODEL: ${RECV_CLAUDE_MODEL:-}', 'RECV_CLAUDE_USD: ${RECV_CLAUDE_USD:-}', 'RECV_CLAUDE_FAULTS: ${RECV_CLAUDE_FAULTS:-}',
+        env: ['TG_DATA: /data/tg', 'RECV_TG_TOKEN: ${RECV_TG_TOKEN:-}', 'RECV_CLAUDE_KEY: ${RECV_CLAUDE_KEY:-}', 'RECV_CLAUDE_MODEL: ${RECV_CLAUDE_MODEL:-}', 'RECV_CLAUDE_USD: ${RECV_CLAUDE_USD:-}', 'RECV_CLAUDE_FAULTS: ${RECV_CLAUDE_FAULTS:-}', 'RECV_CLAUDE_CARS: ${RECV_CLAUDE_CARS:-}',
             'RECV_CURRENCY: ${RECV_CURRENCY:-}'],
     },
     cardata: {
@@ -1496,7 +1496,7 @@ const HELPERS = {
 /** What each helper is said to get, in the names of its cases. */
 const HELPER_SAYS = {
     cams: ['CAMS_DATA, RECV_TZ, RECV_CAMS, RECV_CAMS_OVERPASS', './data/cams only (its in/, the receiver\'s, read-only: review S-2)'],
-    tg: ['TG_DATA, RECV_TG_TOKEN, RECV_CLAUDE_KEY, _MODEL, _USD and _FAULTS, RECV_CURRENCY', './data/tg only'],
+    tg: ['TG_DATA, RECV_TG_TOKEN, RECV_CLAUDE_KEY, _MODEL, _USD, _FAULTS and _CARS, RECV_CURRENCY', './data/tg only'],
     cardata: ['CARDATA_DATA, CARDATA_KEYS, RECV_BMW_CLIENT_ID, RECV_BMW_STREAM_HOST and _PORT', './data/cardata (its in/, the receiver\'s, read-only) and ./bmw-keys only'],
 };
 /** The binds of a helper as `docker compose config` tells them, by target: [target, the end of the source on the host, read-only]. */
@@ -1793,7 +1793,7 @@ function checkDocker() {
         if (Number(s.mem_limit) !== parseInt(HELPERS[h].mem, 10) * 1024 * 1024) bad.push('mem_limit ' + s.mem_limit);
         return bad;
     };
-    const camsEnv = { CAMS_DATA: '/data/cams', RECV_TZ: 'Europe/Moscow', RECV_CAMS: 'on', RECV_CAMS_OVERPASS: '' }, tgEnv = { TG_DATA: '/data/tg', RECV_TG_TOKEN: TOKEN, RECV_CLAUDE_KEY: KEY, RECV_CLAUDE_MODEL: '', RECV_CLAUDE_USD: '5', RECV_CLAUDE_FAULTS: '', RECV_CURRENCY: 'RSD' };
+    const camsEnv = { CAMS_DATA: '/data/cams', RECV_TZ: 'Europe/Moscow', RECV_CAMS: 'on', RECV_CAMS_OVERPASS: '' }, tgEnv = { TG_DATA: '/data/tg', RECV_TG_TOKEN: TOKEN, RECV_CLAUDE_KEY: KEY, RECV_CLAUDE_MODEL: '', RECV_CLAUDE_USD: '5', RECV_CLAUDE_FAULTS: '', RECV_CLAUDE_CARS: '', RECV_CURRENCY: 'RSD' };
     const cardataEnv = { CARDATA_DATA: '/data/cardata', CARDATA_KEYS: '/keys', RECV_BMW_CLIENT_ID: CLIENT, RECV_BMW_STREAM_HOST: '', RECV_BMW_STREAM_PORT: '' };
     if (cfg) {
         const ce = cfg.services.caddy.environment || {}, re = cfg.services.receiver.environment || {};

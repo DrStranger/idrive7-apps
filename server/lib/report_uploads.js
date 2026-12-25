@@ -9,7 +9,7 @@
  *   papers/uploads.json             the ids whose hand-over was removed, for 60 days: a «send» that comes again is answered «known»
  *
  *   const Ups = require('./report_uploads');
- *   const ups = Ups.make({ cfg, log, rs, store, text, ready, serial, jobs, settled, paperAt, tell, recent });      from jobs on: report_papers.js's
+ *   const ups = Ups.make({ cfg, log, rs, store, text, ready, serial, jobs, settled, paperAt, tell, recent, terms });      from jobs on: report_papers.js's; terms: report_terms.js's
  *   await ups.known(id)                         a manifest, the list or a job of the bridge has this id: never a refusal, never a second job
  *   await ups.state()                           null: a «send» of a new paper would be taken now; else the refusal { status, error, retry,
  *                                               after, full? } (full: nothing at all is left of the month)
@@ -24,7 +24,8 @@
  *   await ups.busy()                            Map(n -> words): the papers that are read again now, by these or by a reply in Telegram
  *   await ups.forget({ n, k })                  that paper is deleted (k null: the last one of its photo): the words and pages that wait for it go
  *   await ups.handed(jobs)                      at every look at the bridge's jobs: the hand-overs it has copies of go; of something said, once it is over and
- *                                               what may be learnt of it is in papers/me.json (a crash in between: me.js knows the id, nothing is learnt twice)
+ *                                               what may be learnt of it is in papers/me.json and its service intervals are marks of the car (a crash in
+ *                                               between: both know the id, nothing is learnt or written twice)
  *   await ups.old()                             at every sweep: what a crash or a phone left behind, what the bridge never took
  *   await ups.rows(papers)                      the app's rows of what is handed over and no paper yet, and of the corrections that failed (of);
  *                                               papers: those of the same answer: [{ id, at: when he changed or confirmed it last, last: the job it comes from }]
@@ -61,7 +62,8 @@ const KNOWN_MS = 60 * DAY;
 const ROWS_MAX = 40;
 const AGAIN = 'Перечитываю';
 /** What he said was understood and answered, only it is no record: the app does not call that a failure (say.js VERDICTS). */
-const ANSWERED = ['memory', 'question', 'other', 'harm'];
+const ANSWERED = ['interval', 'memory', 'question', 'other', 'harm'];
+const UNSET = 'Срок записать не вышло. Поставьте его в «Состоянии»';         // understood, and then there was no such car any more
 const UNSAID = 'Так и не вышло записать. Скажите ещё раз';           // something said that failed without words of the bridge's
 /** A refusal: its status, the retry hint and the seconds of Retry-After (http.js apiError). */
 const NO = Object.freeze({
@@ -83,16 +85,16 @@ function make(o) {
     const { cfg, log, rs, store, text } = o;
     const L = {};
     Object.keys(LIMITS).forEach((k) => { L[k] = isNum(cfg[k]) ? cfg[k] : LIMITS[k]; });
-    let open = new Map();               // id -> { at, n, of, k, say }: the manifests on the disk (at: its «send», n: its pages, of: the paper it is for, k: which of that photo's, say: something said)
-    let done = new Map();               // id -> { at, say }: uploads.json
+    let open = new Map();               // id -> { at, n, of, k, say }: the manifests on the disk (at: its «send», n: its pages, of: the paper it is for, k: which of that photo's, say: something said, told: when he said it)
+    let done = new Map();               // id -> { at, say, bad }: uploads.json
     let loaded = false, loading = null, warnAt = -Infinity;
 
-    const mapOf = (list) => new Map(list.map((x) => [x.id, { at: x.at, say: x.say === true }]));
+    const mapOf = (list) => new Map(list.map((x) => [x.id, { at: x.at, say: x.say === true, bad: x.bad === true, set: x.set === true }]));
 
     /** What a manifest says of its paper; one that cannot be read counts by its file's time (the bridge makes a failed job of it). */
     async function entry(m, pages) {
         const v = (await rs.upRead(m.id)).value, good = !!v && typeof v === 'object' && isNum(v.at) && v.at > 0 && Array.isArray(v.pages);
-        return good ? { at: v.at, n: Math.min(v.pages.length, MAX.pages), of: Number.isSafeInteger(v.of) ? v.of : null, k: v.k, say: !!v.say } : { at: Math.round(m.mtime), n: Math.min(pages.filter((p) => p.id === m.id).length, MAX.pages), of: null };
+        return good ? { at: v.at, n: Math.min(v.pages.length, MAX.pages), of: Number.isSafeInteger(v.of) ? v.of : null, k: v.k, say: !!v.say, told: v.say && isNum(v.say.at) ? v.say.at : null } : { at: Math.round(m.mtime), n: Math.min(pages.filter((p) => p.id === m.id).length, MAX.pages), of: null };
     }
 
     /** Both lists as the disk has them. -> false while the folders or uploads.json cannot be used (said at most once a minute). */
@@ -256,10 +258,10 @@ function make(o) {
                 if (await known(s.id)) return { status: 200, known: true };
                 const why = (await shut(true)) || (await enough(true)) || ((await low(true)) ? no('storage_full') : null);
                 if (why) return why;
-                const at = cfg.now(), me = await rs.readMe(at, true), recent = await o.recent();
-                open.set(s.id, { at, n: 0, of: null, say: true });
+                const at = cfg.now(), me = await rs.readMe(at, true), recent = await o.recent(), { cars, mine } = await o.terms.told();
+                open.set(s.id, { at, n: 0, of: null, say: true, told: s.at });
                 try {
-                    await rs.upSend(s.id, { v: 1, id: s.id, at, note: null, pages: [], say: { text: s.text, at: s.at, tz: s.tz, me, recent } });
+                    await rs.upSend(s.id, { v: 1, id: s.id, at, note: null, pages: [], say: { text: s.text, at: s.at, tz: s.tz, me, recent, cars, mine } });
                 } catch (e) { open.delete(s.id); throw e; }
                 return { status: 201 };
             } catch (e) { return no('internal', { reason: codeOf(e) }); }
@@ -282,7 +284,7 @@ function make(o) {
 
     /** The list as it goes to the disk: the newest upKnownMax. must: ids that stay whatever their age (their hand-over is about to be removed). */
     const listOf = (map, must) => {
-        const all = Array.from(map, ([id, x]) => Object.assign({ id, at: x.at }, x.say ? { say: true } : {})).sort((a, b) => a.at - b.at);
+        const all = Array.from(map, ([id, x]) => Object.assign({ id, at: x.at }, x.say ? { say: true } : {}, x.bad ? { bad: true } : {}, x.set ? { set: true } : {})).sort((a, b) => a.at - b.at);
         let over = all.length - L.upKnownMax;
         return over > 0 ? all.filter((x) => (must && must.indexOf(x.id) >= 0) || over-- <= 0) : all;
     };
@@ -311,6 +313,10 @@ function make(o) {
         if (rest.length) await drop(rest, 'handed');
         if (!told.length) return;
         await learn(told.map((id) => over.get(id)).filter((j) => j.say));
+        for (const id of told) {
+            const j = over.get(id);
+            if (j.say && j.terms !== null) open.get(id)[j.terms && await o.terms.take(id, open.get(id).told, j.terms) ? 'set' : 'bad'] = true;
+        }
         await drop(told, 'handed');
     }
 
@@ -389,12 +395,15 @@ function make(o) {
                 // (the paper itself is in the same answer, or nothing will come of it: no row)
                 if (!byN.has(j.n) && !(await o.settled(j).catch(() => false))) row(id, 'waiting', null, at, n);
             } else if (j.why !== 'del' && now - j.done <= FAILED_MS) {
-                row(id, 'failed', j.say ? j.text || UNSAID : wordOf(Paper.WHY_RU, j.why) || Paper.WHY_RU.answer, at, n);
-                if (j.say && j.text && ANSWERED.indexOf(j.why) >= 0) out.get(id).kind = j.why;
+                // (an interval is written when its hand-over goes: only then «Записал» is true)
+                if (j.say && j.terms !== null && mine) { row(id, 'waiting', null, at, n); continue; }
+                const over = done.get(id) || {}, bad = over.bad === true;
+                row(id, 'failed', bad ? UNSET : j.say ? j.text || UNSAID : wordOf(Paper.WHY_RU, j.why) || Paper.WHY_RU.answer, at, n);
+                if (!bad && j.say && j.text && ANSWERED.indexOf(j.why) >= 0) Object.assign(out.get(id), { kind: j.why }, j.why === 'interval' && over.set ? { written: true } : {});
             }
         }
         return Array.from(out.values()).sort((a, b) => b.at - a.at || (a.id < b.id ? -1 : 1)).slice(0, ROWS_MAX)
-            .map((x) => Object.assign({ id: x.id, state: x.state, text: x.text, sentText: x.sentText, pages: x.pages }, x.of ? { of: x.of } : {}, x.note ? { note: x.note } : {}, x.kind ? { kind: x.kind } : {}));
+            .map((x) => Object.assign({ id: x.id, state: x.state, text: x.text, sentText: x.sentText, pages: x.pages }, x.of ? { of: x.of } : {}, x.note ? { note: x.note } : {}, x.kind ? { kind: x.kind } : {}, x.written ? { written: true } : {}));
     }
 
     return { known, state: () => state(false), sayState: () => state(true), page, send, say, said, handed, old, rows, busy, roots, forget: forgetPaper };

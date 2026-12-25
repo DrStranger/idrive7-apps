@@ -149,6 +149,26 @@
   .tag-dim {
     color: var(--muted-foreground);
   }
+  /* components/ui/dialog.tsx */
+  .dash-dialog {
+    position: fixed;
+    z-index: 50;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: min(520px, calc(100vw - 32px));
+    max-height: calc(100dvh - 32px);
+    overflow: auto;
+    line-height: 1.5;
+    box-shadow: 0 20px 60px #000a;
+  }
+  .dash-dialog-x {
+    position: absolute;
+    right: 14px;
+    top: 14px;
+    padding: 8px;
+    cursor: pointer;
+  }
   .rise {
     animation: rise 0.35s ease-out both;
   }

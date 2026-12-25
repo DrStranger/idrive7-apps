@@ -12,7 +12,7 @@
  *                                  (the bridge's code of what it waits for or why it failed), named (every page has its name: the
  *                                  bridge has its own copies, or needs none), count (its pages), k (which of the photo's papers the words are about);
  *                                  worded: he wrote something with it (the bridge empties the note of a correction of a record that was said);
- *                                  of something said (VOICE.md) say, text, line, notes, heard, day: tg/papers.js
+ *                                  of something said (VOICE.md) say, text, line, notes, heard, terms, day: tg/papers.js
  *   Papers.odoAt(dots, t)          the odometer at a time, by the ends of the trips around it ([[ms, km]] by time), or null
  *   Papers.dotsIn(rows)            [[ms, km]]: the odometer at the ends of a car's trips (its history: rs.health), by time
  *   Papers.recordsOf(list, car)    a car's records as the table of its state reads them (health.js): { id, paper, chosen: he ticked the works himself,
@@ -66,8 +66,10 @@
  */
 const Price = require('./fuel_price');
 const Paper = require('./paper');
+const Terms = require('./terms');
 const Pay = require('./report_price');
 const X = require('./report_text');
+const F = require('./format');
 const { PAGE_RE, UP_RE } = require('./report_store');
 
 const HOUR = 3600000, DAY = 86400000;
@@ -95,6 +97,11 @@ const sureOdo = (x) => x.paper.odo !== null && (Paper.has(x.mine, 'odo') || X.co
 const recordsOf = (list, car) => list.filter((x) => x.car === car).map((x) => ({ id: x.id, paper: x.paper, chosen: !!x.mine && Paper.has(x.mine, 'services'), sure: sureOdo(x), src: x.src }));
 const isN = (v) => Number.isSafeInteger(v) && v > 0 && v < N_MAX;
 
+function termsOf(v) {
+    const list = typeof v === 'object' && typeof v.car === 'string' && F.CAR_RE.test(v.car) ? Terms.clean(v.list) : null;
+    return list ? { car: v.car, list } : false;
+}
+
 function jobsOf(file, now) {
     const out = new Map(), list = (v, max) => (Array.isArray(v) ? v.slice(0, max) : []);
     list(file && file.papers, Infinity).slice(-FILE_KEEP).forEach((j) => {
@@ -108,6 +115,8 @@ function jobsOf(file, now) {
             n: j.n, root: of === null ? j.n : of, fix: of !== null, more: of !== null && raw.length > 0, del, state: j.state, at: j.at, done: isNum(j.done) ? j.done : j.at,
             note: Paper.line(j.note, 500), worded: Paper.line(j.note, 500) !== null || j.words === true,
             say: j.say === true && of === null && !raw.length, text: Paper.line(j.text, 200), line: Paper.line(j.line, 120), notes: list(j.notes, Paper.MAX.papers).map((x) => Paper.line(x, 80)),
+            // the intervals that he said: null: none; false: what the bridge gives cannot be believed
+            terms: j.say !== true || j.intervals === undefined || j.intervals === null ? null : termsOf(j.intervals),
             heard: j.heard && typeof j.heard === 'object' ? j.heard : null, day: typeof j.day === 'string' && /^\d{4}-\d\d-\d\d$/.test(j.day) ? j.day : null, re: typeof j.re === 'string' && Pay.RE_RE.test(j.re) ? j.re : null,
             pages: raw.map((p) => p && p.name).filter((f) => typeof f === 'string' && PAGE_RE.test(f)),
             result: list(j.result, Paper.MAX.papers).map((p) => Paper.again(p, now)).filter(Boolean)

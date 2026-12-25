@@ -41,7 +41,7 @@ const L = require('./lib/login');
 const T = require('./lib/trips');
 const { RepStore } = require('./lib/report_store');
 
-const VERSION = '0.44.0';
+const VERSION = '0.45.0';
 const TRIP_PATH = /^\/t\/([a-z0-9][a-z0-9-]{0,31})\/([A-Za-z0-9][A-Za-z0-9-]{5,63})(\.csv|\.gpx)?$/;
 const LOG_PATH = /^\/cars\/([a-z0-9][a-z0-9-]{0,31})\/logs\/([A-Za-z0-9._-]{1,100})$/;
 const API = {
@@ -245,6 +245,23 @@ async function start(opts) {
         return null;
     }
 
+    /** A JSON POST of the new page (a module's `posts`). -> run(req, res, value) or null. */
+    function findPost(p) {
+        for (const mod of ctx.mods) if (mod.posts && Object.prototype.hasOwnProperty.call(mod.posts, p)) return mod.posts[p];
+        return null;
+    }
+    /** The gate of it: this page's own (Origin), with the session's token in a header, and JSON, which no form of another page can send. */
+    async function jsonPost(req, res, s, run) {
+        const no = (status, error) => H.sendJson(res, status, { ok: false, error });
+        if (!H.sameOrigin(req, cfg.domain) || !auth.csrfOk(s, req.headers, null)) { await H.drain(req, cfg.formBodyMax); return no(403, 'csrf'); }
+        if (String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase() !== 'application/json') { await H.drain(req, cfg.formBodyMax); return no(415, 'bad_content_type'); }
+        const b = await H.readBody(req, cfg.formBodyMax, null);
+        if (!b.buf) { if (b.over) H.sendJson(res, 413, { ok: false, error: 'too_large' }, H.closeAfter(req, res)); return undefined; }
+        let j = null;
+        try { j = JSON.parse(b.buf.toString('utf8')); } catch (e) { j = null; }
+        return run(req, res, j);
+    }
+
     async function route(req, res) {
         if (cfg.hooks && cfg.hooks.beforeRoute) await cfg.hooks.beforeRoute(req);
         const ip = H.clientIp(req, cfg.trustProxy);
@@ -306,6 +323,8 @@ async function start(opts) {
                 beforeFile: (fields) => byHeader || auth.csrfOk(s, {}, { get: (k) => (fields && typeof fields[k] === 'string' ? fields[k] : null) })
             });
         }
+        const post = m === 'POST' ? findPost(p) : null;
+        if (post) return jsonPost(req, res, s, post);
         if (act) {
             if (!H.sameOrigin(req, cfg.domain)) {
                 await H.drain(req, cfg.formBodyMax);

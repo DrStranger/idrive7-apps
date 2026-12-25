@@ -16,6 +16,7 @@
  *   f.car({ vin, data })   the car: data is { '<BMW's key>': { value, unit, timestamp } }; f.put(key, value, unit, ms) sets one value
  *   f.extra                keys that are in every telematic answer whether they were asked for or not (a place, for the canary)
  *   f.mappings             null (a list with the car as PRIMARY), or what GET .../mappings is to answer
+ *   f.basic                what GET .../basicData answers: the car itself, with members that nobody may keep (options, colour, country, the VIN)
  *   f.containers           the containers of keys: [{ containerId, name, purpose, state, created, technicalDescriptors }]
  *   f.deleted              the ids that were deleted
  *   f.next(route, ...answers)     scripted answers, used before the default one, in their order:
@@ -29,7 +30,7 @@
  *   await f.stop()
  *
  * Routes: code (POST /gcdm/oauth/device/code), token (POST /gcdm/oauth/token, the device grant), refresh (the same address, the refresh
- * grant), mappings, containers, create, delete, poll (GET .../telematicData).
+ * grant), mappings, containers, create, delete, poll (GET .../telematicData), basic (GET .../basicData).
  * By default it is a working BMW: a device code, authorization_pending until f.approve(), tokens in generations
  * (ACCESS-canary-g<n>-xxxxxxxx ...), a refresh that rotates the refresh token (with `grace` the one before works once more), and the
  * API's routes, which want `Authorization: Bearer <an access token that was issued and has not run out>` and `x-version: v1`.
@@ -58,6 +59,11 @@ function start(opts) {
         clientId: o.clientId || CANARY.client, gcid: CANARY.gcid, vin: CANARY.vin, data: {}, extra: {}, mappings: null,
         containers: [], deleted: [], boxes: 0, codes: 0, pending: null,
         gen: 0, tokens: null, prev: null, grace: 0, access: new Map(), scope: SCOPE, expiresIn: 3600, codeLife: 300, interval: 5,
+        basic: {
+            brand: 'BMW', modelName: 'M240i xDrive', modelKey: 'KEYC', modelRange: '2', series: '2', seriesDevt: 'G42', bodyType: 'Coupe', engine: 'B58B', driveTrain: 'CONV', propulsionType: 'BE',
+            constructionDate: '2022-05-04T00:00:00.000+0000', vin: CANARY.vin, colourCode: 'ColourCanary', colourDescription: 'ColourCanary blue', countryCode: 'CountryCanary', countryCodeISO: 'CountryCanary',
+            fullSAList: 'OptionCanary1, OptionCanary2', headUnit: 'HeadCanary', simStatus: 'SimCanary', steering: 'LL', numberOfDoors: 2, hasNavi: true, chargingModes: []
+        },
         limitAfter: o.limitAfter === undefined ? null : o.limitAfter, day: []
     };
     const oauth = (status, error) => ({ status, json: { error, error_description: CANARY.secret + ' ' + error + ' for the request' } });
@@ -138,6 +144,7 @@ function start(opts) {
             Object.keys(f.extra).forEach((k) => { td[k] = f.extra[k]; });
             return { status: 200, json: { telematicData: td } };
         }
+        if (e.route === 'basic') return decodeURIComponent(u.pathname.split('/')[3]) === f.vin ? { status: 200, json: f.basic } : exve(403, 'CU-104');
         return exve(404, 'CU-400');
     }
 
@@ -154,6 +161,7 @@ function start(opts) {
             if (method === 'POST' && p === '/customers/containers') return 'create';
             if (method === 'DELETE' && /^\/customers\/containers\/[^/]+$/.test(p)) return 'delete';
             if (method === 'GET' && /^\/customers\/vehicles\/[^/]+\/telematicData$/.test(p)) return 'poll';
+            if (method === 'GET' && /^\/customers\/vehicles\/[^/]+\/basicData$/.test(p)) return 'basic';
             return 'none';
         }
         return 'other';

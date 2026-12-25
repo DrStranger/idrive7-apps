@@ -281,17 +281,68 @@ export type CarRow = {
   state: 'due' | 'soon' | 'ok' | 'none' | 'age';
   stateText: string | null;
   last: { text: string; agoText: string | null } | null;
-  next: { by: 'owner' | 'paper' | 'bmw' | 'usual'; byText: string; text: string; aboutText: string | null } | null;
+  next: { by: 'owner' | 'paper' | 'bmw' | 'car' | 'usual'; byText: string; text: string; aboutText: string | null } | null;
   also: string | null;
   notes: string[];
   facts: { label: string; text: string }[];
-  interval: { text: string | null; why: string | null } | null;
+  interval: CarInterval | null;
+  /** nothing is known of the last time: counted from the car's first day (0.45.0) */
+  fromNew?: boolean;
   mute: boolean;
   history: { kind: string; kindText: string; dateText: string; kmText: string | null; part: string | null; sumText: string | null; seller: string | null; set: string | null; src: 'owner' | 'paper'; papers: string[] }[];
+};
+/**
+ * How often. by: owner his own, car counted for this very car, usual what is usual for any (null: no number); usual: what stands when his own is put
+ * away. can: false for what ends on a day. parts: the reasons one by one. A receiver before 0.45.0 has neither `car` nor parts.
+ */
+export type CarInterval = {
+  km: number | null;
+  months: number | null;
+  by: 'owner' | 'car' | 'usual' | null;
+  text: string | null;
+  why: string | null;
+  parts?: string[];
+  can: boolean;
+  usual: { km: number | null; months: number | null; by?: 'car' | 'usual' } | null;
+};
+/** What car it is, each value or null (receiver 0.45.0). */
+export type CardValues = {
+  make: string | null;
+  model: string | null;
+  series: string | null;
+  engine: string | null;
+  year: number | null;
+  power: 'petrol' | 'diesel' | 'hybrid' | 'electric' | null;
+  turbo: boolean | null;
+  gear: 'auto' | 'dct' | 'cvt' | 'manual' | 'none' | null;
+  awd: boolean | null;
+  kw: number | null;
+};
+/**
+ * values: what counts; own: only what the owner said; from: whose each value is (owner with no own: it follows from his words). ask: the one value
+ * that would change the intervals most, as a question; askOptions: its answers, set to be sent as it is.
+ */
+export type CarCard = {
+  title: string | null;
+  facts: string[];
+  by: 'owner' | 'bmw' | 'papers' | null;
+  byText: string | null;
+  values: CardValues;
+  own: CardValues;
+  from: Record<keyof CardValues, 'owner' | 'bmw' | 'papers' | null>;
+  ask: string | null;
+  askField: keyof CardValues | null;
+  askOptions: { label: string; set: Partial<CardValues> }[];
+  rev: number;
 };
 export type CarTable = {
   cars: string[];
   car: string | null;
+  rev: number;
+  /** the server's day, YYYY-MM-DD */
+  today: string;
+  /** a receiver before 0.45.0 has no such member; null: a table of the papers alone */
+  card?: CarCard | null;
   head: string;
   counts: { due: number; soon: number };
   bmw: { text: string } | null;
@@ -299,7 +350,8 @@ export type CarTable = {
   groups: { id: string; name: string }[];
   /** due first, then soon, then the rest by group */
   rows: CarRow[];
-  asks: { id: string; text: string }[];
+  /** mark: what a tap sends, with an id and the rev; open done: «сделано» of that row is to be filled in, its date first */
+  asks: { id: string; text: string; options: { label: string; mark: Record<string, unknown>; open?: 'done'; row?: string }[] }[];
 };
 
 /** A note of the BMW block, its words made by the server (server/lib/report_bmw.js): of the connection, or of how old BMW's word is. */

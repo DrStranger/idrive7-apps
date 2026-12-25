@@ -171,6 +171,11 @@ async function checkData() {
     const pic = await RC.send(srv, { path: href, headers: { authorization: 'Bearer ' + a.k } });
     is([pic.status, pic.headers['content-type'], pic.buf.equals(jpg), (await RC.send(srv, { path: href })).status], [200, 'image/jpeg', true, 401], '3 ... the photo itself, with the key alone');
     is([(await api('paper?f=..%2Findex.json', a.k)).status, (await api('paper', a.k)).status, (await api('paper?f=' + n + '-9.jpg', a.k)).status], [404, 404, 404], '3 ... no other file');
+    // 0.45.0: what he says of the car itself (all of it: tools/health_web_check.js, part 11)
+    const say = async (k, set, rev) => { const x = await RC.send(srv, { method: 'POST', path: '/api/app/v1/car/card?car=' + CAR, body: JSON.stringify({ id: crypto.randomBytes(16).toString('hex'), rev, set }), headers: Object.assign({ 'content-type': 'application/json' }, k ? { authorization: 'Bearer ' + k } : {}) }); return [x.status, x.json && (x.json.error || x.json.health.card.title)]; };
+    is([await say(a.k, { make: 'Kia', model: 'Ceed', power: 'petrol', turbo: true }, 0), (await api('health', a.k)).json.card.title, (await say(a.k, { gear: 'x' }, 1))[0], (await say('x'.repeat(43), { gear: 'auto' }, 1))[0], (await say(null, { gear: 'auto' }, 1))[0], (await api('car/card', a.k)).status],
+        [[201, 'Kia Ceed'], 'Kia Ceed', 422, 401, 401, 405], '3 the car\'s card: said on the phone, there in the table; a wrong value, a wrong key, none, another method');
+    ok(LOGS.some((l) => /"ev":"app_health"/.test(l) && /"kind":"card"/.test(l) && /"result":"ok"/.test(l)) && !LOGS.some((l) => /Ceed/.test(l)), '3 ... the log has the kind and the result, no car');
     // 0.41.0: the car between the trips, by BMW CarData; the helper is played by its two files (made-up values; the receiver's half is tools/cardata_web_check.js)
     const t = NOW - 20 * MIN, fv = (v) => ({ v, t }), f = { lock: fv('locked'), fuel_l: fv(27), fuel_pct: fv(54), range_km: fv(380), odo_km: fv(61480), volt: fv(12.43), tyre_fl: fv(2.4), tyre_fl_t: fv(2.5), service_km: fv(9000), dtc_n: fv(4), lat: fv(44.123456) };
     ['door_fd', 'door_fp', 'door_rd', 'door_rp', 'win_fd', 'win_fp', 'win_rd', 'win_rp', 'boot', 'hood'].forEach((k) => { f[k] = fv('closed'); });
@@ -1113,7 +1118,7 @@ async function checkSaid() {
 
     // taken: his words are in one file
     const r = await pp(a.k, 'say', b), m = readJ(upFile(b.id + '.json'));
-    is([r.status, r.json, m, withWords()], [201, { ok: true, id: b.id }, { v: 1, id: b.id, at: NOW, note: null, pages: [], say: { text: WORDS, at: b.at, tz: ZONE, me: meFile(), recent: [] } }, ['tg/in/up/' + b.id + '.json']], '9 taken: a manifest with his words, when and where he said it, and how to talk to him; no other file has a word of it');
+    is([r.status, r.json, m, withWords()], [201, { ok: true, id: b.id }, { v: 1, id: b.id, at: NOW, note: null, pages: [], say: { text: WORDS, at: b.at, tz: ZONE, me: meFile(), recent: [], cars: [], mine: { all: [], last: [] } } }, ['tg/in/up/' + b.id + '.json']], '9 taken: a manifest with his words, when and where he said it, and how to talk to him; no other file has a word of it');
     is([(await fs.promises.stat(upFile(b.id + '.json'))).mode & 0o777, (await fs.promises.stat(file('papers', 'me.json'))).mode & 0o777, await rowsOf(a.k)], [0o600, 0o600, [{ id: b.id, state: 'waiting', text: null, sentText: WHEN, pages: 0 }]], '9 ... for this server alone; the app has a row');
     reader({ on: false, why: 'no_key', say: true });
     const again = await pp(a.k, 'say', b), other = await pp(a.k, 'say', { id: b.id, text: 7 });

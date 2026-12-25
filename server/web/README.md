@@ -19,11 +19,24 @@ npm run dev                # optional: Vite on :5173, /ui/api proxied to the see
 `dev/seed.cjs` writes only `server/data-dev/` (ignored by git); its trips are synthetic, around 10N 10E. For «Состояние»
 (`src/pages/car.tsx`) it also writes a made-up `reports/<car>/health.json` for three cars: `car-demo` (five weeks, the rear
 left losing air, refuels), `car-fresh` (one trip yet) and `car-partly` (a wheel without a sensor, an unknown odometer).
-`--bmw[=SCENE]` plays BMW's helper for the block «По данным BMW» (`src/pages/car-bmw.tsx`); the scenes are at the top of `dev/seed.cjs`.
+`--bmw[=SCENE]` plays BMW's helper for the block «По данным BMW» (`src/pages/car-bmw.tsx`) and says what car it is, for «Машина и сроки»; the scenes are at the top of `dev/seed.cjs`.
 For «Приборы» it draws eight dashboards for `car-demo`, one in every state a card can have (`seedDash`), one of them with a mistake in it;
 `--car` also plays that car: every 5 s it asks for the list, takes what was sent and reports it, so «Отправить в машину» ends in «В машине».
 «Документы» (`src/pages/papers.tsx`) has no made-up papers there yet: it shows how to switch it on.
 Its trip pages fetch map tiles from OpenStreetMap through the receiver; `RECV_TILES=off node dev/seed.cjs` keeps it offline.
+
+## «Машина и сроки»
+
+`/car/health?view=intervals` (`&row=<id>` opens a row, `&edit=1` the card's form), a second view of «Техсостояние» (`src/pages/car-health.tsx`):
+the car's card, each value with where it is from, and how often what is changed (server/HEALTH.md). His own numbers are white with a blue «ваш»,
+the others grey. With a server that does not send `card` the page is the table alone, as before 0.45.0.
+
+- `src/lib/car-set.ts` the words, what is read out of what he types, what is sent and how an answer is understood; no React and no page.
+- `src/lib/use-car-save.ts` one change on its way: sent with the same id until it is answered, by itself once the connection is back; «Отменить».
+- `src/pages/car-intervals.tsx` the card, its question, the list and «Выбрать несколько»; `src/components/saved.tsx` «Записал» and what stands in the way.
+- What is typed lies in this browser's `localStorage` (`cc_car:<car>`) until the server has it, a week at most: it outlives a reload, a login in between and a closed window.
+
+Check: `node tools/car_set_check.js`.
 
 ## The live picture of a dashboard
 

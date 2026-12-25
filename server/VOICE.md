@@ -6,6 +6,8 @@ A person tells the app what happened, the way he would tell a friend: «деся
 |---|---|
 | `tg/say.js` | what is asked of Claude, what of the answer is believed, the words for him |
 | `tg/say_sum.js` | the numbers and currencies in his words, every reading of them |
+| `tg/say_terms.js`, `lib/terms.js` | the service intervals in what he said («Intervals»): what is asked and believed of them; their rows, bounds and words, for both processes |
+| `lib/report_terms.js` | the receiver's half of them: which cars there are, and what was understood handed on to the table of the car's state |
 | `lib/me.js` | the tone, «Подстраиваться под меня», the question asked once, the remembered lines; checks the bodies of `say` and `me` |
 | `tg/say_tone.json` | examples of the tone `own`, and the rude word lists of the checks |
 | `tg/claude.js` | the request itself (`ask`), its errors and its price: the same client as for papers |
@@ -15,27 +17,27 @@ A person tells the app what happened, the way he would tell a friend: «деся
 | tests | `node tools/say_check.js` (the core), part 17 of `papers_bridge_check.js`, 12 of `papers_check.js`, 9 of `app_check.js`, 7 of `papers_e2e_check.js` (both processes, then every file and log is searched for his words); offline, Claude is played |
 
 ## The way of a thing said
-1. The app sends `{ id, text, at, tz }`. The receiver writes one manifest, `tg/in/up/<id>.json`: `{ v: 1, id, at, note: null, pages: [], say: { text, at, tz, me, recent } }`. `at` outside is the time of the hand-over, inside that of the saying (a phone without a connection sends later: up to 31 days back count).
-   `me`: the state of `papers/me.json`; `recent`: the currencies of his last 5 records.
+1. The app sends `{ id, text, at, tz }`. The receiver writes one manifest, `tg/in/up/<id>.json`: `{ v: 1, id, at, note: null, pages: [], say: { text, at, tz, me, recent, cars, mine } }`. `at` outside is the time of the hand-over, inside that of the saying (a phone without a connection sends later: up to 31 days back count).
+   `me`: the state of `papers/me.json`; `recent`: the currencies of his last 5 records; `cars`, `mine`: which cars there are and which intervals are his own («Intervals»), for the bridge alone and not for Claude.
 2. The bridge makes a job of it, `{ up, say: true, pages: [] }`, without his words, and reads them out of the manifest when it asks. What was said goes before the photos that wait: he is looking at the screen. Two things said one after the other: what the first one taught counts for the second already, though the receiver has not written it down yet.
-3. The job ends with `result`, `notes`, `line` or with `why` and `text`, and with `heard`, what may be learnt (checked values, not a sentence).
-4. The receiver files the records (`src: 'say'`, `said: <id>`, each with its own `note`, the first with `line`), learns from `heard` into `papers/me.json`, writes the id into `papers/uploads.json` and removes the manifest, in this order. A crash in between repeats a step and doubles nothing: me.js knows the ids it has learnt from. A tone that he has changed meanwhile stands.
+3. The job ends with `result`, `notes`, `line` or with `why` and `text`, and with `heard`, what may be learnt (checked values, not a sentence), and `intervals`, when he said how often something is to be changed.
+4. The receiver files the records (`src: 'say'`, `said: <id>`, each with its own `note`, the first with `line`), learns from `heard` into `papers/me.json`, writes `intervals` down as marks of the car, writes the id into `papers/uploads.json` and removes the manifest, in this order. A crash in between repeats a step and doubles nothing: me.js knows the ids it has learnt from. A tone that he has changed meanwhile stands.
 5. The app finds the records by `said`, or a row that failed with the words for it, in the next `GET papers`.
 
 ## What is asked
-One request without files: the rules and the tone as the system prompt; as his turn the day and the time where he is, the 14 days before it with their weekdays, the remembered lines, his words between `<said>` marks. Effort `medium`, at most 6000 tokens, the fallback of the papers (none for Haiku), no `thinking` member: it cannot be off on Opus and Sonnet 5.6, and is adaptive when nothing is said of it. The answer is JSON by a schema with 7 fields of two types (models up to 5.5 take 16). An answer that ended as `schema_enforcement_failed` is asked for once more, like a paper's.
+One request without files: the rules and the tone as the system prompt; as his turn the day and the time where he is, the 14 days before it with their weekdays, the remembered lines, his words between `<said>` marks. Effort `medium`, at most 6000 tokens, the fallback of the papers (none for Haiku), no `thinking` member: it cannot be off on Opus and Sonnet 5.6, and is adaptive when nothing is said of it. The answer is JSON by a schema with 9 fields of two types (models up to 5.5 take 16). An answer that ended as `schema_enforcement_failed` is asked for once more, like a paper's.
 The model is that of the papers, `RECV_CLAUDE_MODEL`. The money comes out of the same month (`RECV_CLAUDE_USD`): before a request goes out a full answer is counted (`Say.lost`), afterwards what it really cost.
 
 | model | about, a thing said | kept back before the answer |
 |---|---|---|
-| `claude-opus-5-6` (default) | $0.03 | $0.12 |
+| `claude-opus-5-6` (default) | $0.035 | $0.12 |
 | `claude-sonnet-5-6` | $0.015 | $0.06 |
 | `claude-haiku-5-5` | under $0.01 | $0.003 |
 
-The middle column is an estimate from the lengths, not measured. The right one is the output alone, as for the papers; what goes in (about $0.02 with Opus) is not in it. Three requests that may be billed at most.
+The middle column is an estimate from the lengths, not measured. The right one is the output alone, as for the papers; what goes in (about $0.02 with Opus) is not in it. The intervals have made the question some 750 tokens longer: 0.3 cents a thing said with Opus, 0.15 with Sonnet. Three requests that may be billed at most.
 
 ## What is believed
-- **Verdict**: `record`, `question`, `memory`, `other`, `harm`. Only `record` writes something down.
+- **Verdict**: `record`, `interval`, `question`, `memory`, `other`, `harm`. Only `record` writes a record, only `record` and `interval` a service interval (the next part).
 - **A record** goes through `Paper.clean`, as one from a photo: `pages: []`. The total has to stand in his words (`total_words`), read in the full length in which he said it («десять» of «десять тысяч» is 10 000), in one way only, and not taken back after («ой, нет, за девятьсот»); else it is written down
   with a question. So is a sum with its money that the answer left out. A mileage, litres, a price of a litre, a number of things and the sum of an item that he did not say are dropped.
 - **What was not done**: a top-up, a check, advice, a refusal in the title («Долив масла») takes the work out of `services`, whatever Claude put there (`health_rows.js weak()`).
@@ -45,6 +47,20 @@ The middle column is an estimate from the lengths, not measured. The right one i
 - **Questions** (`doubts`, at most 3) have words of ours; of Claude's only the field and the values count.
 - **The line**: the fact is made by us from the cleaned records, then what became of a thing to remember, then Claude's joke when the tone has jokes, it fits into 120 characters and has no figure in it.
 - A question about the car, a thing about the memory, harm, a refusal: words of ours. Only for small talk Claude's own sentence is shown, after the same checks.
+
+## Intervals
+
+«Масло и фильтра каждые 4 тысячи, коробка, раздатка и так далее раз в 40» sets intervals of his own in the table of the car's state (HEALTH.md), the same marks that the app makes by hand: he sees them there and undoes them there. The row of the thing said has `kind: "interval"` and the answer: «Записал: масло, воздушный и салонный фильтр каждые 4 000 км; коробка, раздатка, редуктор, муфта каждые 40 000 км». With a work or an expense in the same breath both are written, and the line tells of both.
+
+Two have to agree on every number, Claude and the reading of his words by code (`say_terms.js read`, on the numbers of `say_sum.js`):
+- **How often**: «каждые 4 тысячи», «раз в 4к», «раз в 40» (a bare number is thousands of kilometres), miles (by 1.609, to a hundred), «раз в два года», «раз в полгода», «два раза в год», «ежегодно», both kinds together. He has to speak of how often at all: «масло 4к» can be a price, a mileage or an interval, and is asked about. So can a number beside a time: «масло раз в год 4 тысячи», «каждый год на масло 8 тысяч уходит»; it is kilometres only behind «каждые» or «раз в», with «км» or behind «или».
+- **What is none**: a number with its money («раз в 4 тысячи рублей»), where the car stood («на 40 тысячах»), a range, weeks, hours, a number that he took back, a number that only one of the two has read. A number that a record took as its sum is no interval, and «каждые 4 тысячи» is neither a sum nor a mileage of a record.
+- **What for**: only what he named. «Фильтра» are the air and the cabin filter, «масляный фильтр» the oil; «масло в редукторе» is no engine oil; «и так далее» after one of the drive's oils is all four. The same work with two numbers is a question.
+- **Bounds** for each work (`lib/terms.js`), narrower than those of the app's own form: a number that was only heard has to be believable.
+- **The car**: the one that drove last, unless he names another («на иксе»): by the names of its card, or by the name that is remembered when there is one car. A name that fits none or two of them: nothing is written, and he is told to do it in «Состоянии».
+- **«Верни как было»**: the works that he names; without any those of the last time he set some; «все» all of them.
+
+In doubt nothing of it is written, not a part either, and he is asked in our words. A record beside it stands, and its line says that the interval was not written. A work whose interval he changed after he said this, by hand or by saying something else, stays as he left it, whichever the bridge has ready first. The mark's id follows from the id of the thing said, so a crash writes nothing twice; the row says «Записал» only once the marks are on the disk.
 
 ## Whose business it is
 - Everything that Claude writes freely (title, seller, a work's name, note, joke, answer) is dropped, with plain words of ours in its place, when it has: a first name of the list, a word that he said with a capital, another person, love life, health, politics, religion, an address, swearing (but for the joke in «Кореш»), a word hidden with asterisks, or six words in a row out of what he said.
@@ -57,7 +73,7 @@ The middle column is an estimate from the lengths, not measured. The right one i
 
 ## Where his words are
 - **In the manifest alone**, `tg/in/up/<id>.json`, from the request until the job is over, whatever its end; one that the bridge never took goes after 14 days. Not in the list of jobs, a record, `uploads.json`, a log, an error or the answer to the app; how long they were is not logged either. The one exception is a word he asks to remember («косарь»).
-- What is read out of them (checked values, plain words) is in the bridge's list like a paper's result. `heard` leaves it once the manifest is gone, `line` and `text` 8 days after the end. `line` leaves the record when he confirms, corrects or deletes any record of that thing, else after a day.
+- What is read out of them (checked values, plain words) is in the bridge's list like a paper's result. `heard` and `intervals` leave it once the manifest is gone, `line` and `text` 8 days after the end. `line` leaves the record when he confirms, corrects or deletes any record of that thing, else after a day.
 - **A correction in words of a record that was said** («нет, за девятьсот»: `POST paper/say`; the chat has no message of it to reply to) can tell a story too. Its manifest has `said: true` and `v: 2`, its words are in the job as `note` only while it is read, and are emptied when it is over (`words: true` stays: there were some).
   The answer's texts go through the same checks (`Say.corrected`): one that holds a sentence of his, a person or the like is not taken. The former text stays when there are as many records as before, else a plain word of ours stands there. With pages added to it what is printed there passes, unless it holds one of his words.
   A paper that came as a photo keeps the correction's words as `note`, as always.

@@ -4,6 +4,17 @@ Newest first. Dates are when the build was pushed.
 
 ## Dec 25 2026
 
+- **Receiver 0.45.0: service intervals for your very car.** «Техсостояние» no longer says «обычно» where it can know better: it finds out what car it is and counts for that engine, that gearbox and the way it is driven. Nothing to set up; every car, not only BMW.
+  - **The car's card**: make, model, engine, year, fuel, turbo, gearbox, all-wheel drive, power. A connected BMW tells most of it by itself (one request, then twice a year); the rest comes from the papers, from the names, or from you, one question at a time («Какая коробка?»). Your word beats all.
+  - **The intervals**: oil 10 000 km for an ordinary engine, 7 000 with a turbo, 5 000 for a sporty one, and one step less when you drive hard or mostly under 5 km, down to 4 000. Gearbox, transfer case and axle 60 000 or 40 000. Each row says why. `server/HEALTH.md` has the table with the makers' documents behind it and says which numbers are ours.
+  - **The earliest counts**: of the paper, BMW and our count; the others are quoted beside it. A workshop's «следующее через 15 000» no longer hides that a turbo wants its oil sooner. Your own interval still beats everything.
+  - **Works with no record** are counted from the factory, as a question («Меняли?»), never as an alarm: «Менял», «Не менял», «Не знаю».
+  - **Your own interval for up to eight works at once**, on the site too, where the table can now be changed: «Машина и сроки» on «Техсостояние». Set only the kilometres, and each work keeps its own years; a term of kilometres alone still says «скоро» when the years are over.
+  - **By voice** in the app: «масло и фильтра каждые 4 тысячи, коробку, раздатку и редуктор раз в 40». What was not clear is asked and not guessed; «верни как было» puts it back.
+  - **After the update** at most one message a day about what became due by the new count; nothing that was told is told again.
+  - **Off by default**: `RECV_CLAUDE_CARS=on` also asks Claude, once for each different car and for money, about what no rule of ours knows (the belt, the coolant).
+  - A car of which nothing is known has the same table as before. Going back to 0.44.0 loses nothing.
+  - Not tried: BMW's answer about a real account's car (built by its description and by answers others published).
 - **Receiver 0.44.0: draw your own dashboards on the site.** «Приборы» (`/dash`) in the menu; on a phone a button on «Машины». Nothing to set up: update the server, then Cat Clusters in the car to 0.40.0.
   - **From a template to the car**: take one of seven templates (or an empty sheet), change it, press «Отправить в машину», and the page says what to do in the car. Each card shows where the dashboard is now: «Черновик», «Отправлено, ждёт машину», «В машине», «На приборах», «Машина отказалась» and why, in the editor with what to do about it.
   - **The picture is alive.** The site draws with the car's own code: a minute's drive plays in it, with a slider, and with buttons for the map, a warning, the camera, night and BMW's lamps; a dashboard with conditions gets a drive mode, music, a cold engine, full throttle and the run timer too. Not in it: the real map, BMW's own lamps and messages, the brightness of the screen.

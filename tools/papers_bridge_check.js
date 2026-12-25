@@ -2090,6 +2090,31 @@ async function saidChecks() {
     await until(() => !byUp(s, id).line);
     ok(!('line' in byUp(s, id)) && byUp(s, id).result.length === 1, '17 ... and is gone 8 days after, once the receiver has it');
 
+    /* --- how often something is to be changed --- */
+    const CAR = '0123456789abcdef', every = { rows: ['oil'], words: 'каждые 4 тысячи', km: 4000, months: null, car: '', action: 'set' }, cars = [{ car: CAR, here: true, names: ['X3'] }];
+    const often = async (o, list, records) => {
+        s.cl.read.push(told(records || [], { verdict: records ? 'record' : 'interval', intervals: list || [every] }));
+        const one = say(s, records ? 'химчистка 10к, масло каждые 4 тысячи' : 'масло каждые 4 тысячи', o);
+        await over(s, one);
+        return byUp(s, one);
+    };
+    let t = await often({ cars, mine: { all: [], last: [] } });
+    ok(t.state === 'failed' && t.why === 'interval' && t.text === 'Записал: масло каждые 4 000 км' && JSON.stringify(t.intervals) === JSON.stringify({ car: CAR, list: [{ rows: ['oil'], km: 4000, months: null }] }), '17 an interval: the job has it for the receiver', t);
+    ok(s.cl.of('read').pop().body.messages[0].content.indexOf(CAR) < 0 && s.cl.of('read').pop().body.messages[0].content.indexOf('X3') < 0, '17 ... and Claude is told of no car');
+    await until(() => byUp(s, t.up).told === 'interval');
+    drop(s, t.up);
+    NOW += 2 * MIN;
+    await until(() => !byUp(s, t.up).intervals);
+    ok(!('intervals' in byUp(s, t.up)) && !!byUp(s, t.up).text, '17 ... gone with the hand-over, the words for his row stay');
+    t = await often({ cars, mine: null }, [every], [REC]);
+    ok(t.state === 'read' && t.intervals.list[0].km === 4000 && t.line === 'Записал: химчистка салона, 10 000 дин. Масло каждые 4 000 км', '17 beside a record: both', t);
+    drop(s, t.up);
+    for (const [name, bad] of [['no word of cars (an older receiver)', {}], ['cars that are none', { cars: 'x', mine: 5 }], ['cars with a hostile id', { cars: [{ car: '../../x', here: true }, null, { car: 5 }], mine: { all: 'x' } }]]) {
+        t = await often(bad);
+        ok(t.state === 'failed' && t.why === 'interval' && !t.intervals && [Say.TEXT.terms[0], Say.TEXT.nocar[0]].indexOf(t.text) >= 0, '17 ' + name + ': nothing to write, and he is told so', t);
+        drop(s, t.up);
+    }
+
     /* --- the ends without a record --- */
     const failed = async (name, script, why, text, more) => {
         script.forEach((x) => s.cl.read.push(x));

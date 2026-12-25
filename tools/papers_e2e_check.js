@@ -7,7 +7,7 @@
  *
  *   node tools/papers_e2e_check.js [--verbose] [--only=1,2,3]
  *
- * One line per failed check (every one with --verbose), exit 1 on any failure or after the 170 s watchdog.
+ * One line per failed check (every one with --verbose), exit 1 on any failure or after the 240 s watchdog.
  *   1. The first start without a key, the binding by the code of the page; then the key: a work order of two photos: job -> read -> record
  *      -> the bot's answer -> the page and its photos behind the login -> «Состояние»; the owner's replies correct it; «удали» takes it
  *      from everywhere, the bridge's files too; a work order whose date cannot be read.
@@ -17,6 +17,9 @@
  *      each field of the papers' types was there with a value and, where it may be, as null.
  *   4. Both processes killed (SIGKILL) again and again while photos come: each photo is one record with its own picture, at most three
  *      billed requests, an answer in the chat.
+ *   8. The way of an interval (HEALTH.md «Intervals for the car»), receiver, bridge and BMW's helper as three processes on one clock that jumps: what
+ *      car it is by BMW -> the intervals counted for it -> what Claude knows of it -> the gearbox and one interval of his on the site -> the rest
+ *      by voice -> a paper with the oil change -> one reminder, once, also a day later and after all three were killed. Then every file and log.
  *   5. The logs of both: no word, shop, sum, chat, key or token, no id of a paper sent from the app.
  *   6. A paper from the phone app (server/APP.md «Sending a paper»): a phone paired by the code of the site sends two pages with his words, then a
  *      PDF, through the app's two requests: job -> read -> record -> the answer «📱 Из приложения» -> the app's row becomes the paper; a reply in
@@ -61,6 +64,7 @@ const ROOT = path.resolve(__dirname, '..');
 const F = require(path.join(ROOT, 'shared', 'rec_format.js'));
 const R = require(path.join(ROOT, 'server', 'receiver.js'));
 const TG = require(path.join(ROOT, 'server', 'tg', 'main.js'));
+const BMW = require(path.join(__dirname, 'lib', 'fake_bmw.js'));
 const Told = require(path.join(ROOT, 'server', 'tg', 'papers.js')).TEXTS;
 const RC = require(path.join(__dirname, 'receiver_check.js'));
 const VERBOSE = process.argv.indexOf('--verbose') >= 0;
@@ -120,6 +124,7 @@ const READS = {
     blur: () => [page({ kind: 'service', services: ['oil', 'wipers'] })],                 // no date, no mileage, no term
     fluid: () => [page({ kind: 'service', date: '2026-12-15', services: ['brake_fluid'], next_service: { km: 16000, date: '2026-12-20' } })],
     policy: () => [page({ kind: 'insurance', title: 'Полис', date: '2026-12-15', time: '09:30', currency: 'EUR', total: 120.5, valid_until: '2027-12-14' })],
+    oilwork: () => [page({ kind: 'service', title: 'Замена масла', date: '2026-11-12', seller: 'SellerCanary Servis', total: 8800, odometer_km: 53000, services: ['oil', 'oil_filter'], items: [item('замена масла и фильтра', 'work', 1, 8800)] })],
     toll: () => [page({ kind: 'road', title: 'Платная дорога', pages: [1, 2], date: '2026-12-10', seller: 'SellerCanary Putevi', total: 61700 })],          // the app's
     parts: () => [page({ kind: 'other', title: 'Запчасти', date: '2026-12-11', total: 23450, items: [item('свечи', 'part', 4, 23450)] })]
 };
@@ -139,6 +144,7 @@ function fakeClaude() {
         const count = req.url === '/v1/messages/count_tokens', h = req.headers;
         let b = null;
         try { b = JSON.parse(raw.toString('utf8')); } catch (e) { return no(400, 'invalid_request_error'); }
+        if (/^The car:/.test(b.messages[0].content)) return s.car(b, send);
         if (typeof b.messages[0].content === 'string') return s.heard(b, send);
         const blocks = b.messages[0].content, files = blocks.filter((x) => x.type === 'image' || x.type === 'document').map((x) => Buffer.from(x.source.data, 'base64'));
         const words = blocks[blocks.length - 1].text || '', names = files.map((f) => (/<([a-z]+-?\d*)>/.exec(f.toString('latin1')) || [])[1]);
@@ -160,16 +166,26 @@ function fakeClaude() {
     }), { reqs: [], answers: 0, mode: null, delay: 0 });
     /**
      * Something said (server/VOICE.md). It gives his words back in every field that has room for them, the worst that it could do. By them: «откажи»: a refusal;
-     * «сломай»: no JSON, his words; «запомни»: the euro; «колодки»: a work of the table; else a record with the first number said.
+     * «сломай»: no JSON, his words; «запомни»: the euro; «каждые», «верни»: service intervals; «колодки»: a work of the table; else a record with the first number said.
      */
     s.heard = (b, send) => {
         const t = /<said>\n([\s\S]*?)\n<\/said>/.exec(b.messages[0].content)[1], sum = /\d+/.exec(t), none = { action: 'none', kind: 'none', manner: 'none', subject: 'none', word: '', currency: '', amount: null, lines: [] };
         s.reqs.push({ count: false, names: [], files: [], said: t, asked: b.messages[0].content, model: b.model });
         if (s.mode === 'hold') return undefined;
         const w = t.slice(0, 60), rec = { kind: 'service', title: /химчистка/.test(t) ? 'Химчистка салона' : /колодки/.test(t) ? 'Передние колодки' : w, date: '', time: '', seller: w, total: sum && Number(sum[0]), total_words: sum ? sum[0] : '', currency: '', odometer_km: null, litres: null, per_litre: null, fuel_type: w, items: [{ name: w, type: 'work', qty: null, sum: null }], services: /колодки/.test(t) ? ['brake_pads'] : [], done: true, note: t, doubts: [] };
-        const a = /запомни/.test(t) ? { verdict: 'memory', records: [], memory: Object.assign({}, none, { action: 'add', kind: 'currency', currency: 'EUR', word: w }) } : { verdict: 'record', records: [rec], memory: Object.assign({}, none, { action: 'add', kind: 'place', subject: 'wash', word: w }) };
-        const text = /сломай/.test(t) ? 'Вот: ' + t : JSON.stringify(Object.assign({ joke: t, reply: t, style: 'rough' }, a));
+        const PART = { масло: ['oil'], фильтра: ['air_filter', 'cabin_filter'], коробка: ['gearbox_oil'], раздатка: ['transfer_oil'], редуктор: ['axle_oil'], муфта: ['coupling_oil'] }, rows = (s) => [].concat(...Object.keys(PART).filter((k) => s.indexOf(k) >= 0).map((k) => PART[k]));
+        const terms = t.split(', ').filter((s) => /каждые/.test(s)).map((s) => ({ rows: rows(s), words: s.slice(s.indexOf('каждые')).slice(0, 25), km: Number(/каждые (\d+)/.exec(s)[1]) * 1000, months: null, car: '', action: 'set' })).concat(/верни/.test(t) ? [{ rows: [], words: '', km: null, months: null, car: '', action: 'back' }] : []);
+        const a = terms.length ? { verdict: /химчистка/.test(t) ? 'record' : 'interval', records: /химчистка/.test(t) ? [rec] : [], intervals: terms, memory: none } : /запомни/.test(t) ? { verdict: 'memory', records: [], memory: Object.assign({}, none, { action: 'add', kind: 'currency', currency: 'EUR', word: w }) } : { verdict: 'record', records: [rec], memory: Object.assign({}, none, { action: 'add', kind: 'place', subject: 'wash', word: w }) };
+        const text = /сломай/.test(t) ? 'Вот: ' + t : JSON.stringify(Object.assign({ joke: t, reply: t, style: 'rough', intervals: [] }, a));
         return setTimeout(() => send(200, Object.assign({ id: 'msg_e2e', type: 'message', role: 'assistant', model: b.model, content: [{ type: 'text', text }], stop_reason: 'end_turn', usage: { input_tokens: 5000, output_tokens: 500 } }, /откажи/.test(t) ? { stop_reason: 'refusal', content: [] } : {}), s.answers++), s.delay);
+    };
+    /** A car's intervals (tg/cars.js): it knows the coolant and that there is no belt, guesses the plugs, and says the rest as nobody would. */
+    s.car = (b, send) => {
+        const asked = b.messages[0].content, ids = Array.from(asked.matchAll(/^- ([a-z_]+): /gm), (m) => m[1]).filter((x) => b.output_config.format.schema.properties.works.items.properties.work.enum.indexOf(x) >= 0);
+        s.reqs.push({ count: false, names: [], files: [], car: asked, model: b.model });
+        const know = { coolant: { has: true, km: 100000, months: 60, sure: 'known' }, belt: { has: false, km: null, months: null, sure: 'known' }, spark_plugs: { has: true, km: 30000, months: null, sure: 'guess' }, oil: { has: true, km: 15000, months: 24, sure: 'known' } };
+        const works = ids.map((work) => Object.assign({ work, reason: 'ReasonCanary' }, know[work] || { has: true, km: 1, months: null, sure: 'known' }));
+        return send(200, { id: 'msg_e2e', type: 'message', role: 'assistant', model: b.model, content: [{ type: 'text', text: JSON.stringify({ works }) }], stop_reason: 'end_turn', usage: { input_tokens: 900, output_tokens: 900 } });
     };
     s.reads = () => s.reqs.filter((q) => !q.count);
     return s;
@@ -314,7 +330,7 @@ const first = async (w) => { await drive(w, trip(Z, T0 - 5 * HOUR, [30, 20], [90
 
 /* ---------------- 3. the types of the page ---------------- */
 
-/** The types of lib/types.ts: a reader of as much TypeScript as that file has. -> { Name: type }; a type: { is }, { name }, { or }, { and }, { list }, { tuple }, { record }, { props } */
+/** The types of lib/types.ts: a reader of as much TypeScript as that file has. -> { Name: type }; a type: { is }, { name }, { or }, { and }, { list }, { tuple }, { record }, { props }, { keyof }, { partial } */
 function readTypes(src) {
     const tok = src.replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, ' ').match(/'[^']*'|[A-Za-z_$][\w$]*|\d+|[^\s\w]/g), out = {};
     let i = 0;
@@ -333,6 +349,8 @@ function readTypes(src) {
             return { props };
         }
         if (t === 'Record') { eat('<'); const k = type(); eat(','); const v = type(); eat('>'); return { record: v, keys: k }; }
+        if (t === 'keyof') return { keyof: tok[i++] };
+        if (t === 'Partial') { eat('<'); const v = type(); eat('>'); return { partial: v }; }
         return /^['\d]/.test(t) ? { is: t[0] === "'" ? t.slice(1, -1) : Number(t) } : t === 'true' || t === 'false' || t === 'null' ? { is: JSON.parse(t) } : { name: t };
     }
     while (i < tok.length) { eat('export'); eat('type'); const name = tok[i++]; eat('='); out[name] = type(); eat(';'); }
@@ -346,6 +364,7 @@ const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 function propsOf(t) {
     if (t.props) return t.props;
     if (t.name && own(TYPES, t.name)) return propsOf(TYPES[t.name]);
+    if (t.partial) { const p = propsOf(t.partial); return Object.fromEntries(Object.keys(p).map((k) => [k, { opt: true, type: p[k].type }])); }
     return t.and ? Object.assign.apply(null, [{}].concat(t.and.map(propsOf))) : null;
 }
 /** What of v is not as t says: ['Paper.time: number'], [] when all is. seen: the places met. */
@@ -358,7 +377,9 @@ function misfits(v, t, at, seen) {
     }
     seen.add(at + (v === null ? '=null' : '=some'));
     if (own(t, 'is')) return v === t.is ? [] : bad('not ' + t.is);
+    if (t.keyof) return typeof v === 'string' && own(propsOf({ name: t.keyof }), v) ? [] : bad('no key of ' + t.keyof);
     if (t.name && own(TYPES, t.name)) return misfits(v, TYPES[t.name], t.name, seen);
+    if (t.name === 'unknown') return [];
     if (t.name) return typeof v === t.name && (t.name !== 'number' || isFinite(v)) ? [] : bad('not a ' + t.name);
     if (t.list) return Array.isArray(v) ? walk(v.map((x) => [x, t.list, at + '[]'])) : bad('no list');
     if (t.tuple) return Array.isArray(v) && v.length === t.tuple.length ? walk(v.map((x, i) => [x, t.tuple[i], at + '[' + i + ']'])) : bad('not ' + t.tuple.length + ' long');
@@ -752,6 +773,57 @@ async function checkSaid(w) {
     await over(late);
     is([(await mine(late))[0].total, w.cl.reads().length - asked, oddIn(w.dir), oddLogs()], ['7 000 дин', 1, [], []], '7 ... read once there is some, and nothing of it is left');
 
+    // how often something is to be changed: his own intervals in the table, the very marks that the app makes
+    const iv = async () => (await w.app('health')).rows.filter((x) => x.interval && x.interval.by === 'owner').map((x) => x.id + ' ' + x.interval.km).sort(), files = () => readJ(w.file('papers', 'marks.json'));
+    is(await iv(), [], '7 no interval of his own yet');
+    const t1 = await tell('масло и фильтра каждые 4 тысячи, коробка и раздатка каждые 40 тысяч');
+    await over(t1);
+    const r1 = await until(async () => { const x = await row(t1); return x.state === 'failed' && x; }, 'its row');
+    is([r1.state, r1.kind, r1.written, r1.text, await iv()], ['failed', 'interval', true, 'Записал: масло, воздушный и салонный фильтр каждые 4 000 км; коробка, раздатка каждые 40 000 км', ['air_filter 4000', 'cabin_filter 4000', 'gearbox_oil 40000', 'oil 4000', 'transfer_oil 40000']], '7 intervals that he said: marks of his own, and the row says so and is no failure');
+    // the receiver was killed after the marks and before the hand-over went: the same marks again change nothing
+    const kept1 = JSON.stringify(files()), man = w.file(hand(t1)), ups = w.file('papers', 'uploads.json');
+    await w.srv.close();
+    const u = readJ(ups);
+    fs.writeFileSync(ups, JSON.stringify(Object.assign({}, u, { ups: u.ups.filter((x) => x.id !== t1) })));
+    fs.writeFileSync(man, JSON.stringify({ v: 1, id: t1, at: NOW, note: null, pages: [], say: { text: 'x', at: NOW, tz: 'Europe/Belgrade' } }));
+    await w.recvUp();
+    await until(() => !fs.existsSync(man), 'the hand-over goes again');
+    is([JSON.stringify(files()) === kept1, jobsOf(t1).length], [true, 1], '7 ... killed between the marks and the end of the hand-over: nothing is written twice');
+    const t2 = await tell('химчистка 9000, масло каждые 5 тысяч');
+    await over(t2);
+    const [p2] = await mine(t2);
+    is([p2.total, p2.line, (await iv())[3]], ['9 000 дин', 'Записал: химчистка салона, 9 000 дин. Масло каждые 5 000 км', 'oil 5000'], '7 a record and an interval in one breath: both are there, and the line tells of both');
+    const t3 = await tell('верни как было');
+    await over(t3);
+    await until(async () => (await row(t3)).state === 'failed', 'its row');
+    is([(await row(t3)).text, (await row(t3)).written, (await iv()).length], ['Вернул расчёт: масло', true, 4], '7 «верни как было»: his last one is put away, the others stay');
+    // by hand in the app, after he said it and before the answer: that stays
+    const H1 = await w.app('health'), hid = upId(), m1 = await w.post2('health/mark', { id: hid, rev: H1.rev, do: 'interval', row: 'oil', km: 7000, months: null });
+    const t4 = await tell('масло каждые 6 тысяч', { at: NOW - 60000 });
+    await over(t4);
+    is([m1.status, (await iv())[3]], [201, 'oil 7000'], '7 what he has set by hand since then stays as he left it');
+    is([(await w.post2('health/mark', { id: upId(), rev: (await w.app('health')).rev, do: 'undo', of: files().cars[H1.car].list.filter((x) => x.do === 'interval' && x.rows[0] === 'gearbox_oil')[0].id })).status, (await iv()).indexOf('gearbox_oil 40000')], [201, -1], '7 one that was said is undone in the app like any other mark');
+    // a car that is not there any more when the answer comes
+    await w.b.close();
+    const t5 = await tell('масло каждые 9 тысяч'), m5 = readJ(w.file(hand(t5)));
+    is([m5.say.cars.length > 0, m5.say.cars.some((x) => x.here), m5.say.mine.all.indexOf('oil') >= 0], [true, true, true], '7 the hand-over tells the bridge which cars there are, and what is his own');
+    m5.say.cars = [{ car: 'fedcba9876543210', here: true, names: [] }];
+    fs.writeFileSync(w.file(hand(t5)), JSON.stringify(m5));
+    await w.bridgeUp();
+    await over(t5);
+    const r5 = await until(async () => { const x = await row(t5); return x.state === 'failed' && x; }, 'its row');
+    is([r5.kind, r5.text, (await iv())[2]], [undefined, 'Срок записать не вышло. Поставьте его в «Состоянии»', 'oil 7000'], '7 no such car: nothing is written, and he is not told that it was');
+    // six works with one interval are two marks (health.js mark()), and one thing said: the words undo both
+    await over(await tell('фильтра и коробка и раздатка и редуктор и муфта каждые 30 тысяч'));
+    const six = await iv();
+    await over(await tell('верни как было'));
+    is([six, files().cars[H1.car].list.filter((x) => x.do === 'interval').slice(-4).map((x) => x.rows.length), await iv()], [['air_filter', 'axle_oil', 'cabin_filter', 'coupling_oil', 'gearbox_oil'].map((x) => x + ' 30000').concat('oil 7000', 'transfer_oil 30000'), [4, 2, 4, 2], ['oil 7000']], '7 six works at once and «верни как было»: all six are back');
+    const q1 = await tell('масло каждые 0 тысяч');
+    await over(q1);
+    is([(await row(q1)).kind, (await row(q1)).written, await iv()], ['interval', undefined, ['oil 7000']], '7 a question about an interval: the row does not say that something was written');
+    is(LOGS.filter((x) => /"said"/.test(x) && /oil|4000|40000/.test(x)).length, 0, '7 ... and no row and no number of it in the logs');
+    await checkTypes(w, 'intervals that were said');
+
     // his words about a record that was said go the way of the papers, and are kept no longer
     w.cl.mode = 'hold';
     const fix = upId(), r = await w.post('say', { id: p.id, say: fix, text: 'итог 12000: ' + ODD }), before = w.cl.reads().length;
@@ -793,9 +865,24 @@ function checkPlaces() {
 const KIDS = new Set();
 process.on('exit', () => KIDS.forEach((k) => { try { k.kill('SIGKILL'); } catch (e) { /* gone */ } }));
 
-/** One of the two as a process of its own, on the real clock. */
-async function child(what, dir, tg, cl) {
-    const sink = (l) => fs.appendFileSync(path.join(dir, what + '.log'), l);
+/** One of the two as a process of its own, on the real clock. way-...: one of the three of section 8, on the clock whose distance from the real one is in the file `clock`. */
+async function child(what, dir, tg, cl, auth, api) {
+    const sink = (l) => fs.appendFileSync(path.join(dir, what + '.log'), l), late = path.join(dir, '..', 'clock');
+    let off = 0;
+    const now = () => { const v = fs.existsSync(late) ? Number(fs.readFileSync(late, 'utf8')) : NaN; if (v) off = v; return Date.now() + off; };
+    if (what === 'way-bridge') return TG.start({ env: Object.assign(bridgeEnv(dir), { RECV_CLAUDE_CARS: 'on' }), sink, over: Object.assign({ now }, bridgeOver(tg, cl)) });
+    if (what === 'way-helper') {
+        const line = await require(path.join(__dirname, 'lib', 'mqtt_broker.js')).start();
+        return require(path.join(ROOT, 'server', 'cardata', 'main.js')).start({
+            env: { CARDATA_DATA: path.join(dir, 'cardata'), CARDATA_KEYS: path.join(dir, '..', 'keys'), RECV_BMW_CLIENT_ID: BMW.CANARY.client }, sink,
+            over: { now, sleep: (ms) => sleep(Math.min(50, Math.max(5, ms / 200))), auth, api, connect: () => line.connect(), timeoutMs: 5000, closeMs: 3000 }
+        });
+    }
+    if (what === 'way-receiver') {
+        const srv = await R.start({ env: Object.assign(recvEnv(dir), { RECV_CLAUDE_CARS: 'on' }), sink, over: { now, scrypt: RC.SCRYPT_FAST, reportFirstMs: 50, reportSweepMs: 300, reportPriceMs: 20 } });
+        fs.writeFileSync(path.join(dir, '..', 'port'), String(srv.port));
+        return srv;
+    }
     if (what === 'bridge') return TG.start({ env: bridgeEnv(dir), sink, over: bridgeOver(tg, cl) });
     const srv = await R.start({ env: recvEnv(dir), sink, over: { scrypt: RC.SCRYPT_FAST, reportFirstMs: 50, reportSweepMs: 300, reportPriceMs: 20 } });
     fs.writeFileSync(path.join(dir, 'port'), String(srv.port));
@@ -939,6 +1026,111 @@ async function checkKills() {
     await cl.stop();
 }
 
+/* ======================= 8. the way of an interval ======================= */
+
+async function checkWay() {
+    const root = tmpDir(), dir = path.join(root, 'data'), file = (...a) => path.join(dir, ...a), kids = {}, CN = BMW.CANARY;
+    const noon = Date.UTC(2026, 11, 10, 11, 0, 0);                      // Thu 10.12.2026 12:00 in Belgrade
+    let off = noon - Date.now();
+    const now = () => Date.now() + off, jump = (ms) => { off += ms; fs.writeFileSync(path.join(root, 'clock.new'), String(off)); fs.renameSync(path.join(root, 'clock.new'), path.join(root, 'clock')); };
+    ['keys', 'data', 'data/tg', 'data/tg/out', 'data/cardata', 'data/cardata/in'].forEach((d) => fs.mkdirSync(path.join(root, d)));
+    jump(0);
+    const tg = await fakeTelegram().start(), cl = await fakeClaude().start(), f = await BMW.start({ now }), K = require(path.join(ROOT, 'server', 'cardata', 'keys.js'));
+    const put = (name, value, unit) => K.LIST.filter((key) => { const x = K.take(key, { value, timestamp: new Date(now() - HOUR).toISOString() }, now()); return x && x.f === name; }).slice(0, 1).forEach((key) => f.put(key, value, unit, now() - HOUR));
+    put('lock', 'SECURED', null); put('odo_km', '58210', 'km'); put('fuel_l', '33', 'l'); put('range_km', '410', 'km');
+    fs.writeFileSync(file('tg', 'out', 'chat.json'), JSON.stringify({ chat_id: CHAT, bound_at: now(), bind_n: 1 }));
+    const ALL = ['way-receiver', 'way-bridge', 'way-helper'], port = path.join(root, 'port');
+    let srv = null;
+    const up = async () => {
+        fs.rmSync(port, { force: true });
+        ALL.forEach((what) => { const k = childProcess.spawn(process.execPath, [__filename, '--child', what, dir, tg.base, cl.base, f.auth, f.api], { stdio: ['ignore', 'inherit', 'inherit'] }); k.gone = new Promise((r) => k.on('exit', r)); k.gone.then(() => KIDS.delete(k)); KIDS.add(k); kids[what] = k; });
+        await until(() => fs.existsSync(port) && Number(fs.readFileSync(port, 'utf8')), 'the receiver is up', 15000);
+        srv = { port: Number(fs.readFileSync(port, 'utf8')) };
+        await until(async () => { try { return (await RC.get(srv, '/ui/api/app')).json.csrf; } catch (e) { return false; } }, 'the site answers');
+    };
+    const down = () => Promise.all(ALL.map((what) => { kids[what].kill('SIGKILL'); return kids[what].gone; }));
+    await up();
+    const table = async () => (await RC.get(srv, '/ui/api/health')).json, row = async (id) => (await table()).rows.find((x) => x.id === id) || { interval: {} }, term = async (id) => { const i = (await row(id)).interval; return [i.km, i.by]; };
+    const site = async (p, body) => { const s = await RC.sessionOf(srv); return RC.send(srv, { method: 'POST', path: '/ui/api/' + p, body: JSON.stringify(body), headers: { cookie: s.cookie, 'x-csrf-token': s.csrf, origin: 'http://127.0.0.1:' + srv.port, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' } }); };
+    /** Every message but those of a sign-in and of the trip itself. */
+    const told = () => tg.said.filter((x) => !/^Вход на сайт|^Подключён телефон|\/t\/car-/.test(x.text)).map((x) => x.text);
+
+    // the car drives, BMW is connected, and says what car it is
+    for (const s of trip('20261210-0900-ff0001', now() - 2 * HOUR, [40, 30], [58000, 58200], 1)) is((await RC.upload(srv, TOK, s)).status, 201, '8 a trip of the car');
+    await until(async () => { const t = await table(); return t.odo && t.odo.km >= 58000; }, 'the trip is in the table');
+    is([(await table()).card.title, await term('oil')], [null, [10000, 'usual']], '8 before BMW: nothing is known of the car, the usual interval');
+    await RC.formPost(srv, '/bmw/connect', {});
+    await until(() => f.pending, 'BMW is asked for a code');
+    f.approve();
+    await until(() => f.count('poll') >= 1, 'the first poll');
+    is(f.count('basic'), 0, '8 what car it is waits until the poll brought something');
+    jump(3 * MIN);
+    await until(async () => (await table()).card.title, 'the card by BMW');
+    const basic = fs.readFileSync(file('cardata', 'out', 'basic.json'), 'utf8'), card = (await table()).card;
+    is([f.count('basic'), card.by, card.title, card.values.engine && card.values.engine.slice(0, 3), card.values.awd, card.askField, /Canary|canary/.test(basic)], [1, 'bmw', 'BMW M240i xDrive', 'B58', true, 'gear', false], '8 BMW was asked once: the card, and one question for what BMW does not tell; nothing else of the answer is kept');
+    is([await term('oil'), await term('axle_oil'), await term('gearbox_oil')], [[5000, 'car'], [40000, 'car'], [80000, 'usual']], '8 ... the intervals are counted for it, the gearbox is not known');
+
+    // on the site: the gearbox, then one interval of his
+    const c1 = await site('car/card', { id: upId(), rev: card.rev, set: card.askOptions[0].set }), m1 = await site('health/mark', { id: upId(), rev: (await table()).rev, do: 'interval', rows: ['oil'], km: 7000, months: null });
+    is([c1.status, m1.status, c1.json.health.card.own.gear, await term('gearbox_oil'), await term('oil')], [201, 201, 'auto', [40000, 'car'], [7000, 'owner']], '8 the site: he names the gearbox and sets one interval');
+
+    // Claude, once the card has stood for a while
+    await until(() => ((readJ(file('tg', 'in', 'cars.json')) || { ask: [] }).ask[0] || { card: {} }).card.gear === 'auto', 'the card is put to the bridge');
+    is(cl.reqs.filter((x) => x.car).length, 0, '8 Claude is not asked while he may still be filling the card in');
+    await until(() => (readJ(file('tg', 'out', 'status.json')) || {}).cars, 'the bridge has looked');
+    await sleep(500);
+    for (let i = 0; i < 6 && !cl.reqs.some((x) => x.car); i++) { jump(11 * MIN); await sleep(700); }
+    await until(async () => (await row('coolant')).interval.by === 'car', 'what Claude knows is in the table');
+    const cars = cl.reqs.filter((x) => x.car), cool = (await row('coolant')).interval;
+    is([cars.length, cool.km, cool.parts, await term('oil'), (await row('oil')).interval.usual.km, (await table()).rows.some((x) => x.id === 'belt')], [1, 100000, ['по данным Claude о моторе'], [7000, 'owner'], 5000, false], '8 Claude was asked once: the coolant is filled in, a looser oil is not believed, the car has no belt');
+    ok(/M240i/.test(cars[0].car) && !new RegExp([CN.vin, CN.gcid, 'Canary', '582', CAR].join('|')).test(cars[0].car), '8 ... and the question has the card alone', cars[0].car);
+
+    // by voice
+    is([].concat(misfits(await table(), { name: 'CarTable' }, 'CarTable', new Set()), misfits(c1.json.health, { name: 'CarTable' }, 'CarTable', new Set())).filter((x) => !/: not in types\.ts$/.test(x)), [], '8 the table has every field that types.ts names, each of its type');
+    const key = await phone(srv), app = async (method, p, body, type) => (await appReq(srv.port, key, method, p, type ? body : body && JSON.stringify(body), type || (body && 'application/json'))).json;
+    await until(async () => (await app('GET', 'papers')).send.say, 'the app may send what is said');
+    const words = 'МояФразаКанарейка масло и фильтра каждые 4 тысячи, коробка и раздатка и редуктор каждые 40 тысяч', said = upId();
+    await app('POST', 'say', { id: said, text: words, at: now(), tz: 'Europe/Belgrade' });
+    const r = await until(async () => { const x = (await app('GET', 'papers')).waiting.find((y) => y.id === said); return x && x.state === 'failed' && x; }, 'the answer to what he said') || {};
+    is([r.kind, r.written, r.text], ['interval', true, 'Записал: масло, воздушный и салонный фильтр каждые 4 000 км; коробка, раздатка, редуктор каждые 40 000 км'], '8 by voice: he is told what was written');
+    const T = await app('GET', 'health');
+    is(['oil', 'air_filter', 'cabin_filter', 'gearbox_oil', 'transfer_oil', 'axle_oil'].map((id) => { const i = T.rows.find((x) => x.id === id).interval; return [i.km, i.by]; }), [4000, 4000, 4000, 40000, 40000, 40000].map((k) => [k, 'owner']), '8 ... and the table has it, the site\'s 7 000 is replaced');
+    await sleep(1000);
+    is(told(), [], '8 no record of any work yet: questions in the table, not one message');
+
+    // the paper with the oil change, 5 200 km ago
+    const up1 = upId();
+    await app('POST', pageOf(up1, 1), jpg('oilwork'), 'image/jpeg');
+    await app('POST', 'upload/send', { id: up1, pages: 1 });
+    await until(() => told().length, 'the reminder', 15000);
+    const oil = await row('oil');
+    is([oil.state, oil.last.km, oil.next.km, oil.next.by], ['due', 53000, 57000, 'owner'], '8 a paper with an oil change: due 4 000 km after it');
+    ok(told().length === 1 && /Масло: пора/.test(told()[0]), '8 ... one message', told());
+    await sleep(1000);
+    jump(DAY);
+    await sleep(1500);
+    await down();
+    await up();
+    await sleep(1500);
+    jump(3 * DAY);
+    await sleep(1500);
+    is([told().length, list(file('tg', 'queue')), (await row('oil')).state, await term('oil')], [1, [], 'due', [4000, 'owner']], '8 ... exactly one, also days later and after all three were killed and started');
+    is([f.count('basic'), cl.reqs.filter((x) => x.car).length, f.count('mappings')], [1, 1, 1], '8 ... and neither BMW nor Claude was asked twice');
+    await down();
+
+    // every file, every log
+    const logs = ALL.map((x) => fs.readFileSync(file(x + '.log'), 'utf8')), walk = (d) => [].concat(...fs.readdirSync(d, { withFileTypes: true }).map((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)])));
+    const has = (words1) => walk(dir).filter((p) => { const t = fs.readFileSync(p, 'utf8'); return words1.some((x) => t.indexOf(x) >= 0); }).map((p) => path.relative(dir, p)).sort();
+    is([has(['МояФраза', 'фильтра каждые', '4 тысячи']), has([CN.vin, CN.gcid, 'ColourCanary', 'CountryCanary', 'OptionCanary', 'ReasonCanary'])], [[], []], '8 in no file under data/: his words, the VIN, the account, the colour, the country, the options, Claude\'s own words');
+    is(has(['M240i']), ['cardata/out/basic.json', 'tg/in/cars.json'].filter((x) => has(['M240i']).indexOf(x) >= 0), '8 ... the model only where the card is kept');
+    const lines = logs.join('').split('\n').filter(Boolean).map((l) => { const x = JSON.parse(l); delete x.t; delete x.ms; delete x.port; return x; }), all = lines.map((x) => JSON.stringify(x)).join('\n');
+    is(['M240i', 'xDrive', 'G42', 'B58', CN.vin, CN.gcid, 'Канарейка', 'масло', 'oil', 'gearbox', 'auto"', '4000', '40000', '53000', '58200', '8800', 'Canary', CAR + '"}', said, up1, key].filter((x) => all.indexOf(x) >= 0 && x !== CAR + '"}'), [], '8 ... and no log has the car\'s model, a VIN, a row, a number or a word');
+    is(lines.filter((x) => x.lvl === 'error').map((x) => x.ev), [], '8 ... or an error');
+    ok(/"ev":"tg_cars"/.test(all) && /"kind":"said"/.test(all) && /"ev":"health_remind"/.test(all), '8 ... and they are the logs of all that');
+    LOGS.push(...logs);
+    await Promise.all([tg.stop(), cl.stop(), f.stop()]);
+}
+
 /* ======================= 5. the logs ======================= */
 
 function checkLogs() {
@@ -948,7 +1140,7 @@ function checkLogs() {
     const bad = ['Canary', 'NOT-A-KEY', TOKEN, String(CHAT), '41300', '40000', '5240', '198.5', '26.4', '120.5', '1180', 'Полис', 'Снимок', 'Заказ', 'масло', 'пробег', 'file-', '.jpg', '.pdf', '61700', '62000', '23450', 'Платная', 'Запчасти', 'свечи', 'строка']
         .concat(KEYS, KEYS.map(sha), UPS).filter((x) => all.indexOf(x) >= 0);
     ok(/"ev":"report_papers"/.test(all) && /"ev":"tg_paper"/.test(all) && !bad.length, '5 the logs of both have no word, shop, sum, chat, key or file of his', bad);
-    ok(/"ev":"app_upload"/.test(all) && /"kind":"app"/.test(all) && /"kind":"upload"/.test(all) && UPS.length > 10 && KEYS.length === 2, '5 ... and they are the logs of the app\'s papers too: none of their ids, no key of a phone (' + UPS.length + ' ids)');
+    ok(/"ev":"app_upload"/.test(all) && /"kind":"app"/.test(all) && /"kind":"upload"/.test(all) && UPS.length > 10 && KEYS.length === 3, '5 ... and they are the logs of the app\'s papers too: none of their ids, no key of a phone (' + UPS.length + ' ids)');
     ok(!/refused log fields/.test(all) && !/"lvl":"error"/.test(all), '5 ... no refused field, no error', (all.split('\n').filter((l) => /refused log fields|"lvl":"error"/.test(l)))[0]);
     ok(!SAID.some((x) => /Canary-|undefined|null|NaN|\[object/.test(x)), '5 no key and no broken word in a message', SAID.filter((x) => /Canary-|undefined|null|NaN|\[object/.test(x))[0]);
     is(NET_BAD, [], '5 nothing but 127.0.0.1');
@@ -958,7 +1150,7 @@ async function main() {
     const c = process.argv.indexOf('--child');
     if (c > 0) return child.apply(null, process.argv.slice(c + 1));
     const t0 = Date.now(), want = (n) => !ONLY || ONLY.has(n);
-    setTimeout(() => { console.log('FAIL papers_e2e_check did not finish in 170 s'); process.exit(1); }, 170000).unref();
+    setTimeout(() => { console.log('FAIL papers_e2e_check did not finish in 240 s'); process.exit(1); }, 240000).unref();
     try {
         const w = await world();
         if (want(1)) await checkWork(w);
@@ -966,6 +1158,7 @@ async function main() {
         if (want(6)) await checkApp(w);
         if (want(7)) await checkSaid(w);
         if (w.b) await w.end(); else await w.srv.close();
+        if (want(8)) await checkWay();
         if (want(4)) await checkKills();
         if (!ONLY) { checkPlaces(); checkLogs(); }
     } finally { TMP.forEach((d) => fs.rmSync(d, { recursive: true, force: true })); }

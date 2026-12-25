@@ -59,6 +59,7 @@ const Papers = require('./report_papers');
 const Ups = require('./report_uploads');
 const Bmw = require('./report_bmw');
 const Table = require('./report_health');
+const Terms = require('./report_terms');
 const { RepStore } = require('./report_store');
 
 const LOG_FIELDS = ['complete', 'runs', 'warn_n', 'queued', 'silent', 'left', 'removed_n', 'dir', 'runs_car'];
@@ -153,7 +154,7 @@ async function make(ctx) {
     const sweepMs = isNum(cfg.reportSweepMs) ? cfg.reportSweepMs : 60000;
     const batch = isNum(cfg.reportBatch) ? cfg.reportBatch : 3;
     const priceMs = isNum(cfg.reportPriceMs) ? cfg.reportPriceMs : 3000;
-    const rs = new RepStore(cfg.data);
+    const rs = new RepStore(cfg.data, cfg.now);
     const text = X.make({ tz: cfg.tz, domain: cfg.domain });
     const sum = Sum.make(cfg.tz), sums = cfg.tgSummary === 'off' ? [] : cfg.tgSummary.split(',');
     const failed = new Map();               // 'car/trip' -> { basis, at, n } of a report that failed, n times in a row
@@ -225,12 +226,12 @@ async function make(ctx) {
         cfg, log, rs, text, pay, multi: manyCars, sent: sentList, newestCar, ready: () => dirs.rep && dirs.tg,
         unsettled: async (car) => unsettled(car, await rs.index(car), store.list().filter((v) => v.car === car)),
         handed: (jobs) => ups.handed(jobs), old: () => ups.old(), roots: () => ups.roots(), forget: (x) => ups.forget(x),
-        table: (before, after) => table.line(before, after), oil: (car) => table.oil(car)
+        table: (before, after) => table.line(before, after), oil: (car) => table.oil(car), intervals: (car, x) => table.intervals(car, x)
     });
-    ups = Ups.make({ cfg, log, rs, store, text, ready: () => dirs.rep && dirs.tg, serial, jobs: () => papers.jobs(), settled: (j) => papers.settled(j), paperAt: (id) => papers.paperAt(id), tell: () => papers.tell(), recent: () => papers.recent() });
+    ups = Ups.make({ cfg, log, rs, store, text, ready: () => dirs.rep && dirs.tg, serial, jobs: () => papers.jobs(), settled: (j) => papers.settled(j), paperAt: (id) => papers.paperAt(id), tell: () => papers.tell(), recent: () => papers.recent(), terms: { told: () => spoken.told(), take: (id, at, x) => spoken.take(id, at, x) } });
     // the car between the trips, by BMW CarData: the helper's files as «Состояние» shows them, its buttons, the two warnings
     const bmw = Bmw.make({ cfg, log, env, rs, store, text, newestCar, sent: sentList, dirs: () => dirs, ensureDirs, done: (car) => table.done(car) });
-    table = Table.make({ cfg, log, env, rs, text, newestCar, multi: manyCars, bmw, sent: sentList });
+    table = Table.make({ cfg, log, env, rs, text, newestCar, multi: manyCars, bmw, sent: sentList, dirs: () => dirs });
 
     /**
      * Queues the trip's message when every condition holds (REPORTS.md "The queue"). -> { queued: { at, id } | null,
@@ -882,24 +883,36 @@ async function make(ctx) {
         })
     };
 
+    /* ---------------- what he says aloud of the intervals ---------------- */
+
+    // the intervals that he says aloud, and what the cars are called for that: by the card
+    const spoken = Terms.make({
+        log, rs, newestCar, intervals: (car, x) => table.intervals(car, x),
+        names: async (car) => { const c = (await table.count(car)).answer.card; return c ? [c.title].concat(c.values ? [c.values.make, c.values.model, c.values.series] : []) : []; }
+    });
+
     /* ---------------- the table of the car's state ---------------- */
 
     /** GET .../health: the car asked for, else the one that drove last. */
     async function health(want) {
         return (await table.count((await rs.cars()).indexOf(want) >= 0 ? want : await newestCar())).answer;
     }
-    /** POST .../health/mark -> { status, body } or a refusal as Ups.no. A car that is named and is not there gets no other one's marks. */
-    async function healthMark(want, body) {
+    /**
+     * POST .../health/mark (kind 'mark') and .../car/card ('card') -> { status, body } or a refusal as Ups.no. A car that is named and is not there gets no
+     * other one's marks. (What he says aloud of the intervals comes with the bridge's jobs: report_terms.js.)
+     */
+    const change1 = (kind, fn) => async function (want, body) {
         if (!(await ensureDirs()).rep) return Ups.no('not_ready');
         return serial(async () => {
             const car = want ? ((await rs.cars()).indexOf(want) >= 0 ? want : null) : await newestCar();
             if (car === null) return { status: 404, error: 'no_reports', retry: 'later', after: 3600 };
-            try { return await table.mark(car, body); } catch (e) {
-                log.warn('health', { kind: 'mark', result: 'error', reason: e.code || 'error' });
+            try { return await fn(car, body); } catch (e) {
+                log.warn('health', { kind, result: 'error', reason: e.code || 'error' });
                 return Ups.no('internal');
             }
         });
-    }
+    };
+    const healthMark = change1('mark', (car, body) => table.mark(car, body)), carCard = change1('card', (car, body) => table.card(car, body));
 
     /** GET /ui/papers/<file>: a page of a paper as he sent it. A stranger's file: nothing in it may run, a PDF is only for saving. */
     async function paperPage(req, res, name) {
@@ -997,7 +1010,7 @@ async function make(ctx) {
         nav: [{ href: '/car', label: 'Состояние' }, { href: '/papers', label: 'Документы' }, { href: '/records', label: 'Рекорды' }, { href: '/tg', label: 'Telegram' }],
         tripBox: (car, trip, view) => pages.tripBox(car, trip, view),
         // the same as data for the new page (lib/ui_web.js), and for the phone app (lib/app_web.js); up: the app's alone
-        data: Object.assign({}, pages.data, { page: paperPage, odo, health, healthMark, faults: (car) => bmw.faults(car), up: { known: ups.known, state: ups.state, page: ups.page, send: ups.send, say: ups.say, said: ups.said, sayState: ups.sayState, rows: ups.rows }, change: appChange }),
+        data: Object.assign({}, pages.data, { page: paperPage, odo, health, healthMark, carCard, carIds: () => rs.cars(), faults: (car) => bmw.faults(car), up: { known: ups.known, state: ups.state, page: ups.page, send: ups.send, say: ups.say, said: ups.said, sayState: ups.sayState, rows: ups.rows }, change: appChange }),
         async start() { schedule(firstMs); schedulePrices(); },
         async close() {
             closed = true;

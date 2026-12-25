@@ -37,9 +37,10 @@
  *   - in/now.json { v, papers: [{ n, last, pages, note, list: [{ k, paper, typed: [field] }] }] } is the receiver's too: how the papers stand that he
  *     changed by hand in the app, or that a correction from there is under way for. It is the former result of a correction, unless a later one
  *     was read here that the receiver has not taken yet (last).
- *   - A manifest with `say` { text, at, tz, me, recent } is something said: a job with `say`, no pages and no `of`. His words stay in the manifest, which goes
+ *   - A manifest with `say` { text, at, tz, me, recent, cars, mine } is something said: a job with `say`, no pages and no `of`. His words stay in the manifest, which goes
  *     when the job is over: never in the job, a log or an error. Read: result, notes (one for each paper), line (the answer for him); failed: text (the words for its
- *     row); both: heard (what may be learnt, for the receiver: gone here once the manifest is), day (his own), model.
+ *     row); both: heard (what may be learnt, for the receiver: gone here once the manifest is), intervals ({ car, list }: service intervals that
+ *     the receiver writes down; gone as heard is), day (his own), model.
  *   - A manifest with `of` and `said` (its v is 2: an older bridge refuses it): a correction of a record that was said. It is asked and paid like any other, but its words are gone from the job when
  *     that is over (`words`: there were some), and no text of the answer is taken unseen (say.js corrected).
  *   - In the chat nothing is said of a job from the app while it waits, nor when it was read, nor of a correction that failed: the app shows all
@@ -61,8 +62,10 @@ const path = require('path');
 const crypto = require('crypto');
 const IO = require('../lib/report_io');
 const Files = require('../lib/files');
+const F = require('../lib/format');
 const Paper = require('../lib/paper');
 const Me = require('../lib/me');
+const Terms = require('../lib/terms');
 const Claude = require('./claude');
 const Say = require('./say');
 const Exif = require('./exif');
@@ -145,6 +148,11 @@ async function looksLike(file) {
         return { ext: 'jpg', side: 0 };
     } finally { await fh.close().catch(() => {}); }
 }
+
+/** The cars and the intervals of his own out of a manifest, looked at again; null: a receiver from before the intervals. */
+const carsOf = (v) => (!Array.isArray(v) ? null : v.slice(0, 20).filter((x) => x && typeof x === 'object' && typeof x.car === 'string' && F.CAR_RE.test(x.car))
+    .map((x) => ({ car: x.car, here: x.here === true, names: (Array.isArray(x.names) ? x.names : []).filter((s) => typeof s === 'string').slice(0, 6).map((s) => s.slice(0, 40)) })));
+const mineOf = (v) => { const rows = (l) => (Array.isArray(l) ? Terms.IDS.filter((r) => l.indexOf(r) >= 0) : []); return { all: rows(v && v.all), last: rows(v && v.last) }; };
 
 function make(o) {
     const { now, sleep, log, set, api } = o;
@@ -373,7 +381,7 @@ function make(o) {
         if (got.why && ['missing', 'link', 'not_file', 'too_big', 'broken'].indexOf(got.why) < 0) return { wait: true };
         const x = !got.why && f && typeof f === 'object' && f.id === j.up && f.say && typeof f.say === 'object' ? f.say : null;
         const s = x && Me.sayOf({ id: j.up, text: x.text, at: x.at, tz: x.tz }, j.at).say;
-        return s ? { text: s.text, at: s.at, tz: s.tz, me: Me.clean(x.me, now()), recent: x.recent } : { fail: got.why ? 'gone' : 'file' };
+        return s ? { text: s.text, at: s.at, tz: s.tz, me: Me.clean(x.me, now()), recent: x.recent, cars: carsOf(x.cars), mine: mineOf(x.mine) } : { fail: got.why ? 'gone' : 'file' };
     }
 
     /**
@@ -607,14 +615,14 @@ function make(o) {
         if (w.wait) return later(j, 'disk');
         // (what he said just before may not be learnt over there yet: with it «Запомнил» is true here too)
         const me = jobs.reduce((a, x) => (x.say && x.heard ? Me.learn(a, x.heard, { now: now(), day: x.day, id: x.up }).state : a), w.me);
-        const q = { text: w.text, at: w.at, tz: w.tz, me, currency: Say.usual(me, set.currency, w.recent) };
+        const q = { text: w.text, at: w.at, tz: w.tz, me, currency: Say.usual(me, set.currency, w.recent), cars: w.cars, mine: w.mine };
         const r = await asked(j, Say.lost(set.model), () => Say.ask(api, q));
         if (!r) return null;
         if (Claude.verdict(r) !== 'answer') return trouble(j, r, null, false);
         const x = Say.answered(r.json, q, now()), day = Say.localOf(q.at, q.tz).day;
         if (x.again) return again(j, r);
-        return end(j, x.state === 'read' ? { state: 'read', result: x.papers, notes: x.notes, line: x.line, heard: x.heard, day, model: modelOf(r.json) }
-            : { state: 'failed', why: x.why, text: x.text, heard: x.heard, day }, r);
+        const more = Object.assign({ heard: x.heard, day }, x.intervals ? { intervals: x.intervals } : {});
+        return end(j, Object.assign(x.state === 'read' ? { state: 'read', result: x.papers, notes: x.notes, line: x.line, model: modelOf(r.json) } : { state: 'failed', why: x.why, text: x.text }, more), r);
     }
 
     async function work(j) {
@@ -713,7 +721,7 @@ function make(o) {
         });
         // of something said: what the receiver has learnt goes with the manifest, the words for him once nobody shows them any more
         jobs.forEach((j) => {
-            const over = !j.say || kept(j) ? [] : ['heard'].concat(j.n <= seen && now() - j.done > SHOWN_DAYS * DAY ? ['line', 'text'] : []);
+            const over = !j.say || kept(j) ? [] : ['heard', 'intervals'].concat(j.n <= seen && now() - j.done > SHOWN_DAYS * DAY ? ['line', 'text'] : []);
             over.filter((k) => j[k]).forEach((k) => { delete j[k]; changed = true; });
         });
         if (changed && !(await save())) return;

@@ -129,7 +129,7 @@ echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
 прежний вид. Страница собирается при `docker compose up -d --build` (первый раз — около минуты и ~400 МБ памяти
 сверх работающих контейнеров); в образ попадает только готовая страница (~12 МБ, почти всё — шрифты для «Приборов»).
 
-**Резервная копия.** Поездки, отчёты, свои камеры, чеки с фотографиями (`data/papers`, с 0.38.0), свои приборы (`data/dash`, с 0.44.0), привязка Telegram и пароль
+**Резервная копия.** Поездки, отчёты, свои камеры, чеки с фотографиями, ваши отметки и карточка машины (`data/papers`, с 0.38.0; карточка — `cards.json`, с 0.45.0), свои приборы (`data/dash`, с 0.44.0), привязка Telegram и пароль
 страницы (`data/auth`, с 0.34.0) — это папка `data/`, токен бота и ключ Claude — файл `.env`. Копируйте их, например:
 ```sh
 sudo tar czf ~/catrec-$(date +%F).tgz --exclude=data/tg/in/up -C ~/dash/server data .env
@@ -154,8 +154,9 @@ docker compose up -d --build
 При переходе на 0.41.0 выполните вторую строку: появились папки `data/cardata` и `bmw-keys`. Без неё сервер работает как раньше, но данных BMW
 не будет: их модуль не сможет писать в свои папки.
 
-При переходе на 0.42.0, 0.43.0 и 0.44.0 ничего делать не нужно: достаточно обновить контейнеры. Папку для своих приборов (`data/dash`) сервер 0.44.0 создаёт сам.
-Если вернуться на 0.43.0, приборы останутся на диске и в машине, просто страницы «Приборы» не будет.
+При переходе на 0.42.0, 0.43.0, 0.44.0 и 0.45.0 ничего делать не нужно: достаточно обновить контейнеры. Папку для своих приборов (`data/dash`) сервер 0.44.0 создаёт сам.
+Если вернуться на 0.43.0, приборы останутся на диске и в машине, просто страницы «Приборы» не будет. Если вернуться с 0.45.0 на 0.44.0, карточка машины и ваши сроки
+останутся на диске: 0.44.0 читает сроки как раньше, карточку не трогает.
 
 При переходе на 0.40.0 выполните ещё `docker compose restart caddy`. В `Caddyfile` появилось правило для PDF из
 приложения, а Caddy читает этот файл только при запуске. Без перезапуска PDF больше 2 МБ с телефона не пройдёт; фото
@@ -740,6 +741,7 @@ VIN сервер просит не переписывать, но на само�
 | `RECV_BMW_WARN_LOCK` | `on` | `off`: no «Машина не закрыта» in Telegram. Read by the receiver |
 | `RECV_BMW_WARN_OPEN` | `on` | `off`: no «Открыто: …» in Telegram. Read by the receiver |
 | `RECV_CLAUDE_FAULTS` | (empty) | `on`: fault codes that the server's own table does not know are looked up on the web by Claude, for money (PAPERS.md «The codes of faults»). Anything else: off, not one request |
+| `RECV_CLAUDE_CARS` | (empty) | `on`: how often a work is due on your very car is asked of Claude too, once for each different car, for money (PAPERS.md «Intervals for a car»); needs `RECV_CLAUDE_KEY`. Empty or `off`: not one request, the server's own rules count. Read by the receiver and the `tg` container |
 | `RECV_BMW_SERIES` | (empty) | the car's series, `F40`: helps Claude to look up fault codes that the server's own table does not know (needs `RECV_CLAUDE_KEY`). Anything else than such a word: the receiver does not start and says why. Read by the receiver |
 | `RECV_TOKENS` | (none) | tests only: static keys `car:token,...` for curl; the car always pairs |
 | `RECV_MAX_BODY` | `1048576` | the largest upload |

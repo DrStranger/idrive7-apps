@@ -6,10 +6,12 @@
  *   const Sum = require('./say_sum');
  *   Sum.sumOf('полтора косаря')      1500; null when it cannot be read, or in more than one way («двадцатка»)
  *   const t = Sum.scan(text)         { words, runs, all, named }
- *     runs: [{ from, to, can, cur, unit, big, back }], the numbers one after another, each as long as it was said: its words, what it can mean (one value, two,
+ *     runs: [{ from, to, can, cur, unit, big, back, every }], the numbers one after another, each as long as it was said: its words, what it can mean (one value, two,
  *           or none: this cannot tell), the currency beside it, 'litre' | 'km' | 'other' | null, whether it has a word for a thousand, and
- *           the number that he put in its place («восемьсот, ой, нет, девятьсот»)
+ *           the number that he put in its place («восемьсот, ой, нет, девятьсот»), and whether it says how often («каждые 4 тысячи», «раз в 40»): no money and no mileage
  *     all: every value that a number of it can have; named: the currencies that he names
+ *   Sum.at(t, words)                 where that piece of his words stands in t.words: [[from, to]], [] when he did not say it
+ *   Sum.everyAt(words, i)            «каждые», «раз в» stands before the word at i
  *   Sum.find(t, words)               the run that a piece of his words belongs to, in its full length: «десять» of «десять тысяч» is ten thousand. undefined: he
  *                                    did not say that; null: he did, and there is no number in it
  *   Sum.has(t, value)                did he say this number
@@ -17,7 +19,9 @@
 const NUMBER = {
     ноль: 0, один: 1, одна: 1, одну: 1, два: 2, две: 2, три: 3, четыре: 4, пять: 5, шесть: 6, семь: 7, восемь: 8, девять: 9, десять: 10, одиннадцать: 11, двенадцать: 12, тринадцать: 13, четырнадцать: 14,
     пятнадцать: 15, шестнадцать: 16, семнадцать: 17, восемнадцать: 18, девятнадцать: 19, двадцать: 20, тридцать: 30, сорок: 40, пятьдесят: 50, шестьдесят: 60, семьдесят: 70, восемьдесят: 80, девяносто: 90,
-    сто: 100, двести: 200, триста: 300, четыреста: 400, пятьсот: 500, шестьсот: 600, семьсот: 700, восемьсот: 800, девятьсот: 900, полтора: 1.5, полторы: 1.5, пара: 2, пару: 2
+    сто: 100, двести: 200, триста: 300, четыреста: 400, пятьсот: 500, шестьсот: 600, семьсот: 700, восемьсот: 800, девятьсот: 900, полтора: 1.5, полторы: 1.5, пара: 2, пару: 2,
+    // «на сорока пяти тысячах», «около восьми тысяч»
+    двух: 2, трех: 3, четырех: 4, пяти: 5, шести: 6, семи: 7, восьми: 8, девяти: 9, десяти: 10, двенадцати: 12, пятнадцати: 15, двадцати: 20, тридцати: 30, сорока: 40, пятидесяти: 50, шестидесяти: 60, семидесяти: 70, восьмидесяти: 80, девяноста: 90, ста: 100
 };
 /** One word for a sum; two values: units or thousands, nobody can tell. */
 const WHOLE = {
@@ -40,10 +44,17 @@ const ONLY_BESIDE = ['BAM', 'BGN', 'CZK', 'ALL', 'RON', 'GBP', 'TRY', 'HUF'];
 const LITRE = /^(?:л|литр(?:а|ы|ов|ик[а-я]*)?)$/, KM = /^(?:км|километр(?:а|ы|ов)?)$/;
 const OTHER = /^(?:числа|январ[ья]|феврал[ья]|марта|апрел[ья]|мая|июн[ья]|июл[ья]|августа|сентябр[ья]|октябр[ья]|ноябр[ья]|декабр[ья]|год[а]?|лет|месяц(?:а|ев)?|недел[иья]|дн(?:я|ей)|день|час(?:а|ов)?|минут[аы]?|раз[а]?|процент(?:а|ов)?|мм|см|м|бар[а]?|атмосфер[ыа]?|градус(?:а|ов)?|колес[ао]?|колодк[иу]|свеч[иу]|шт|кг|кило|литров[а-я]*)$/;
 const BACK = /^(?:ой|нет|точнее|вернее|верней|стоп|погоди(?:те)?|ошиб(?:ся|лась)|пардон|тьфу|есть)$/;
-const FILLER = /^(?:за|на|в|и|а|ой|нет|не|то|есть|точнее|вернее|верней|стоп|погоди|погодите|там|ну|это|все|уже|было|вышло|всего|блин)$/;
+const FILLER = /^(?:за|на|в|и|а|ой|нет|не|то|есть|точнее|вернее|верней|стоп|погоди|погодите|там|ну|это|все|уже|было|вышло|всего|блин|раз|каждые|каждый)$/;
 /** Between a number and nothing: these stand around a sum. */
 const AROUND = /^(?:за|на|в|и|всего|где|то|примерно|около|вышло|отдал|заплатил)$/;
 const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+const NEARLY = /^(?:примерно|где|то|около|этак|ну|так|эти)$/;
+/** «каждые», «раз в», «раз на» before the word at i. */
+function everyAt(w, i) {
+    let k = i - 1;
+    while (k >= 0 && NEARLY.test(w[k])) k--;
+    return k >= 0 && (/^кажд(?:ые|ый|ую|ых|ое|ая)$/.test(w[k]) || (/^(?:в|на)$/.test(w[k]) && w[k - 1] === 'раз'));
+}
 const curOf = (w) => { const x = CURRENCY.find((c) => c[1].test(w)); return x ? x[0] : null; };
 
 /** The words with the numbers made one: «9 500», «10.000», «1,5», «10к». '' stands for a stop between two of them. */
@@ -101,7 +112,7 @@ function scan(text) {
         let j = i + 1;
         while (j < w.length && w[j] && !own(WHOLE, w[j]) && (valueOf(w[j]) !== null || ((THOUSAND.test(w[j]) || MILLION.test(w[j])) && !(MANY.test(w[j]) && MANY.test(w[i]))) || (w[j] === 'с' && w[j + 1] === 'половиной') || (w[j] === 'половиной' && w[j - 1] === 'с'))) j++;
         const piece = w.slice(i, j), after = w[j] || '', can = read(piece);
-        const r = { from: i, to: j, can, cur: curOf(after) || (i && w[i - 1] && ['евро', 'долларов', 'рублей'].indexOf(w[i - 1]) >= 0 ? curOf(w[i - 1]) : null), unit: LITRE.test(after) ? 'litre' : KM.test(after) ? 'km' : OTHER.test(after) ? 'other' : null, big: piece.some((x) => THOUSAND.test(x) || MILLION.test(x)), back: null };
+        const r = { from: i, to: j, can, cur: curOf(after) || (i && w[i - 1] && ['евро', 'долларов', 'рублей'].indexOf(w[i - 1]) >= 0 ? curOf(w[i - 1]) : null), unit: LITRE.test(after) ? 'litre' : KM.test(after) ? 'km' : OTHER.test(after) ? 'other' : null, big: piece.some((x) => THOUSAND.test(x) || MILLION.test(x)), back: null, every: everyAt(w, i) };
         runs.push(r);
         can.forEach((v) => all.add(v));
         // «четыре штуки» are four things as well; of a number that cannot be read, its pieces
@@ -119,12 +130,16 @@ function scan(text) {
     return { words: w, runs, all, named };
 }
 
-function find(t, words) {
-    const w = split(words).filter(Boolean), at = [], pos = [];
+function at(t, words) {
+    const w = split(words).filter(Boolean), out = [], pos = [];
     t.words.forEach((x, i) => { if (x) pos.push(i); });
-    for (let i = 0; w.length && i + w.length <= pos.length; i++) if (w.every((x, k) => t.words[pos[i + k]] === x)) at.push([pos[i], pos[i + w.length - 1] + 1]);
-    if (!at.length) return undefined;
-    const hit = at.map((a) => t.runs.filter((r) => r.from < a[1] && r.to > a[0])).filter((l) => l.length === 1).map((l) => l[0]);
+    for (let i = 0; w.length && i + w.length <= pos.length; i++) if (w.every((x, k) => t.words[pos[i + k]] === x)) out.push([pos[i], pos[i + w.length - 1] + 1]);
+    return out;
+}
+function find(t, words) {
+    const l = at(t, words);
+    if (!l.length) return undefined;
+    const hit = l.map((a) => t.runs.filter((r) => r.from < a[1] && r.to > a[0])).filter((l) => l.length === 1).map((l) => l[0]);
     // the last one that is no litres and no kilometres
     return hit.filter((r) => !r.unit).pop() || hit.pop() || null;
 }
@@ -136,4 +151,4 @@ function sumOf(words) {
     return can.length === 1 ? can[0] : null;
 }
 
-module.exports = { scan, find, has, sumOf, curOf };
+module.exports = { scan, at, everyAt, find, has, sumOf, curOf };

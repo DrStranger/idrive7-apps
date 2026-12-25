@@ -1,6 +1,6 @@
 # The phone app's API
 
-Receiver 0.44.0, `server/lib/app_web.js`. A phone's key reads; since 0.40.0 it adds papers («Sending a paper») and since 0.42.0 it corrects, confirms and
+Receiver 0.45.0, `server/lib/app_web.js`. A phone's key reads; since 0.40.0 it adds papers («Sending a paper») and since 0.42.0 it corrects, confirms and
 deletes them («Looking a paper over»), since 0.43.0 it says things that become records and sets how it is talked to («Saying it»): with them fuel prices and the service history, and Claude money within the bounds below. It changes nothing else,
 opens nothing of the site, reaches no car and chooses no file name.
 
@@ -152,7 +152,7 @@ Two fields that the site's `/ui/api/papers` does not have:
 
 ```
 send:    { on: true | false, why: '<words>' | null, max: { pages: 10, jpeg: 4194304, pdf: 15728640, note: 500 }, say: true | false }
-waiting: [{ id: '<id>', state: 'waiting' | 'failed', text: '<words>' | null, sentText: '24.12.2026 14:05', pages: 3, of?: '<paper id>', note?: '<his words>', kind?: 'memory' }]      newest first, at most 40
+waiting: [{ id: '<id>', state: 'waiting' | 'failed', text: '<words>' | null, sentText: '24.12.2026 14:05', pages: 3, of?: '<paper id>', note?: '<his words>', kind?: 'memory', written?: true }]      newest first, at most 40
 ```
 
 - `send.on`: a «send» of a new paper would be taken now; the app asks before every run. `why` when it would not, in lower-case Russian to stand after
@@ -167,7 +167,7 @@ waiting: [{ id: '<id>', state: 'waiting' | 'failed', text: '<words>' | null, sen
 - A row with `of` (0.42.0) belongs to that paper and is no document of its own: pages that are to be added to it (`waiting`), or pages or words that could not be read
   (`failed`; for words `pages` is 0, and `note` has them, to be said once more). The words are `FIX_RU`. A row whose paper he has deleted is not there. Such a failed row goes with the paper's next change, with «Всё верно», or after 7 days.
 - A row without `of` and with `pages: 0` (0.43.0) is something said. Its `text`, when it failed, is a whole sentence for him, to be shown as it is; his own words are never there.
-  `kind` stands beside it when he was understood and answered, only it is no record: `memory` (something remembered, forgotten, or not taken), `question`, `other` (nothing about the car in it), `harm`.
+  `kind` stands beside it when he was understood and answered, only it is no record: `interval` (service intervals: written down, the text says which; or a question about them; since 0.45.0. `written: true` stands beside it when they are in the table: look at `GET health` again), `memory` (something remembered, forgotten, or not taken), `question`, `other` (nothing about the car in it), `harm`.
   Those are no failure: the `text` is the answer. Without `kind` it could not be read: an offer to say it once more is right there.
 
 ## Looking a paper over
@@ -291,7 +291,7 @@ only reads there. The receiver removes both once the bridge's job has its own co
 ## The table of the car's state
 
 Since 0.43.0 («Техсостояние»; how it is counted: HEALTH.md). An older receiver answers 404 `not_found`: show no table. The words are the server's and ready to show. Made-up answers with every state:
-`node tools/health_check.js --answers=FILE` (`get.<car>`, `mark.<case>`).
+`node tools/health_check.js --answers=FILE` (`get.<car>`, `mark.<case>`); with the car's card, `node tools/intervals_check.js --answers=FILE` (`get`, `card`, `mark`).
 
 ### `GET /api/app/v1/health?car=`
 
@@ -309,19 +309,27 @@ As «Reading»; without `car`, or with one that is not there, the car that drove
 | `groups` | `[{ id, name }]` in order; a row names its `group` |
 | `rows` | **already sorted**: due, soon, the rest by group, `none` last. Fold those with `state: 'none'` («Нет данных · 7») |
 | `hidden` | `[{ id, name }]`: rows he put away; «Вернуть» = `hide` with `on: false` |
-| `asks` | at most 3 `{ id, paper, kind: 'where'\|'fitted'\|'done', text, options: [{ label, mark }] }`: a question the paper left open («Какие колодки?», «Куплено … Уже поставили?», «Это сделали?»). A tap sends `mark` as it is plus `id` and `rev` |
+| `card` | since 0.45.0: what car it is, below; null before the first trip |
+| `asks` | at most 3 `{ id, paper, kind: 'where'\|'fitted'\|'done'\|'never', text, options: [{ label, mark }] }`: a question the paper left open («Какие колодки?», «Куплено … Уже поставили?», «Это сделали?»). A tap sends `mark` as it is plus `id` and `rev`. `never` (0.45.0, `paper` null): «Масло в коробке: записей о замене нет. Меняли?»; an option with `open: "done"` and `row` opens your own «сделано» for that row instead, and its `mark` is not sent (an app that does not know `open` may send it: the question goes) |
+
+#### The car's card (`card`, since 0.45.0)
+`{ title|null, facts: [string], by: 'owner'|'bmw'|'papers'|null, byText|null, values, own, from, ask|null, askField|null, askOptions: [{ label, set }], rev }`
+- `title` null: the car is not known («Какая у вас машина?»). `facts`: ready words for beside it («полный привод», «автомат», «2022»); `byText`: «по данным BMW».
+- `values`, `own` (only what he said himself) and `from` (whose word each value is, as `by`) have all ten members: `make`, `model`, `series`, `engine` (strings), `year`, `kw` (integers), `power` `petrol|diesel|hybrid|electric`, `gear` `auto|dct|cvt|manual|none`, `turbo`, `awd` (booleans); null: not known.
+- `ask`: one question that would make a term better («Какая коробка?»), `askField` the member it is about; a tap on one of `askOptions` sends its `set` as it is; «не знаю» is `skip: askField`.
 
 #### A row
 - `state`: `due` «пора», `soon` «скоро», `ok` «в норме», `none` «нет данных», `age`: done once, and no term is known (discs, tyres): `stateText` is null, show no word and no
   colour, only how long ago. Treat an unknown state as `age`.
 - `last`: null or `{ date|null, dateEst, km|null, kmEst, agoKm|null, agoDays|null, text, agoText|null }`. `text` and `agoText` are ready to show; «≈» is in them already.
 - `next`: null or `{ km|null, date|null, leftKm|null, leftDays|null, est, by, byText, text, about|null, aboutText|null }`. `km` is the odometer at which it is due, `left…` below 0: overdue.
-  `by`: `owner`, `paper`, `bmw`, `usual`; show `byText` in the opened row. `usual` is our default and never BMW's word. `about` (`YYYY-MM`): when the kilometres will be driven, only
+  `by`: `owner`, `paper`, `bmw`, `car` (0.45.0: counted for this very car), `usual`; show `byText` in the opened row. `usual` is our default and never BMW's word. `about` (`YYYY-MM`): when the kilometres will be driven, only
   when that comes before the date.
   With `usual` write «обычно до …», never «просрочено», and not in the warning colour. `leftKm` is null with a `km` when the odometer is unknown or older than 60 days: the first of `notes` says so; with no date either the state is `age`.
-- `also`: null or what a less trusted source says («BMW считает: через 6 400 км или в октябре 2027»): small and grey.
+- `fromNew` (0.45.0): true: no record of it, counted from the factory; `last` is null, `next` is there and the first of `notes` says it. When that is over: `state` `soon`, `soft`, `leftKm` and `leftDays` null, `next.text` «с завода срок был на 60 000 км».
+- `also`: null or what the others say, one or two sentences («BMW считает: через 6 400 км или в октябре 2027»): small and grey.
 - `notes`: `[string]`, sentences to show in the opened row (the first may stand in the list). `facts`: `[{ label, text }]`, little lines («Сейчас» «стоят на машине с 14.11.2026»).
-- `interval`: `{ km|null, months|null, by: 'owner'|'usual'|null, text, why|null, can, usual: { km, months }|null }`: `text` and `why` explain where the term comes from. `can: false`: no
+- `interval`: `{ km|null, months|null, by: 'owner'|'car'|'usual'|null, text, why|null, parts: [string], can, usual: { km, months, by: 'car'|'usual' }|null }`: `text` and `why` explain where the term comes from; `parts` (0.45.0): the reasons one by one, for `car`; `usual`: what stands once his own is put away. `can: false`: no
   interval here, it ends on a day (`until: true`): «Отметить: сделано» then also offers «Действует до».
 - `seasons: true` (the row «Смена колёс»): «сделано» offers «летние / зимние / всесезонные» (`set`).
 - `mute`: reminders are off for this row. `soft: true`: said by less than a real term (our default against BMW or against a paper with kilometres alone, a workshop's advice, an entry of the car's fault memory): no reminder comes; draw it the same, with the first of `notes` under the name.
@@ -336,13 +344,13 @@ As «Reading»; without `car`, or with one that is not there, the car that drove
 
 `Authorization: Bearer <key>`, `Content-Type: application/json`, at most 4096 bytes. What he marks himself; it is on the server's disk before the answer.
 
-`id`: 32 lower-case hex, made before the first try and the same in every try. `rev`: of the answer he was looking at. One of `row: "oil"` or `rows: ["pads_front", "pads_rear"]` (at most 4).
+`id`: 32 lower-case hex, made before the first try and the same in every try. `rev`: of the answer he was looking at. One of `row: "oil"` or `rows: ["pads_front", "pads_rear"]` (at most 4; since 0.45.0 at most 8 for `interval`).
 
 | `do` | members | |
 |---|---|---|
 | `done` | `date` (`YYYY-MM-DD`, needed without `paper`), `km` or null (then it is taken from the trips), `next: { km, date }` optional («Действует до»), `set` optional: `summer` `winter` `all`, `paper` optional | with `paper`: «this paper was about this row», date and km are the paper's unless given; also turns a `bought` into done |
 | `checked` | `date` | looked at and still good: ends a workshop's advice before that day; moves nothing else |
-| `interval` | `km` (500-300 000) or null, `months` (1-240) or null | both null: back to the default. Only km given means only km: no months |
+| `interval` | `km` (500-300 000) or null, `months` (1-240) or null | both null: his own is put away, what we count stands again. Only km given means only km: no months. `keep: "months"` (or `"km"`) beside the other number: for several rows that differ in it, each keeps what it has now |
 | `hide` | `on: true\|false`; or `ask: "<id of asks>"` | puts a row away / brings it back; an ask: do not ask again |
 | `mute` | `on: true\|false` | |
 | `undo` | `of: "<id of a mark>"` | takes back any mark; `mark` in the answer to it is the id to keep for «Отменить» |
@@ -351,7 +359,7 @@ Answers:
 
 | status | body |
 |---|---|
-| 201 | `{ ok, rev, said, mark, health }`: `said` is a ready line for the toast; `health` is the whole new table: replace yours. No `mark` after `undo` and a put-away ask |
+| 201 | `{ ok, rev, said, mark, health }`: `said` is a ready line for the toast; `health` is the whole new table: replace yours. No `mark` after `undo`, nor after «Менял» without a date, which keeps nothing |
 | 200 | the same with `known: true`, `said: null`: this `id` was taken before, or the mark was undone already. Treat as success |
 | 400 `bad_mark` / 404 `no_row`, `no_paper`, `no_mark` | our bug, or an app newer than the server; `retry: never` |
 | 409 `changed` | with `health`: the same row was marked elsewhere since `rev`. Show the new table, let him look, send again with a **new** `id` |
@@ -359,6 +367,21 @@ Answers:
 
 And the usual ones: 401, 404 `no_reports` (later: no trips yet, or `?car=` names a car that is not there: a mark never goes to another one), 413 `too_large`, 415 `bad_content_type`, 429 `busy` (backoff; one count with the changes of papers, 60 a minute a phone), 503 `not_ready`, 500 `internal`. A mark needs
 a connection; a try that got no answer is repeated with the same `id`.
+
+### `POST /api/app/v1/car/card?car=`
+
+Since 0.45.0; an older receiver answers 404 `not_found` and has no `card`. What he says of the car itself. Headers, size, pace and the usual answers as for a mark.
+
+`{ id, rev, set: { <member>: value|null }, skip? }`: `id` as for a mark, `rev` of `card` (not the table's), `set` only the members that change; null: back to what we find out ourselves. `skip: "power"|"turbo"|"gear"|"awd"`: that question is not asked again; then `set` may be missing.
+Bounds: `make` 24 and `model` 40 characters, `series` 16, `engine` 24, no VIN in any, `year` 1950 to next year, `kw` 10 to 1500.
+
+| status | body |
+|---|---|
+| 201 | `{ ok, rev, said, health }`: `said` «Записал: автомат, 285 кВт. Сроки пересчитал»; `health` is the whole new table |
+| 200 | the same with `known: true`, `said: null`: this `id` was taken before |
+| 400 `bad_card` | no `id` or `rev`, no such member, nothing to change |
+| 409 `changed` | with `health`: one of these members was changed elsewhere since `rev` |
+| 422 `bad_value` | `field` (the member) and `text` in Russian to show at the field |
 
 ### On a paper
 
@@ -368,7 +391,7 @@ The 200 of `paper/set` and `paper/delete` has `health`: that sentence for this v
 
 ## Never logged
 
-The code, a key, a phone's name; of a paper its id, its note, a file's name or type, anything read from it or typed over it; of something said the words, their length, its id, the tone, a line that is remembered. A change's line (`app_paper`) has `kind` (`ok`, `set`, `say`, `delete`, `me`), `result` and `reason`, and for `ok` how many papers. A mark's (`app_health`) has `kind` (`done`, `hide`, …), `result` and `reason`: never of which row, nor what was typed or answered. An upload's line (`app_upload`) has the address,
+The code, a key, a phone's name; of a paper its id, its note, a file's name or type, anything read from it or typed over it; of something said the words, their length, its id, the tone, a line that is remembered. A change's line (`app_paper`) has `kind` (`ok`, `set`, `say`, `delete`, `me`), `result` and `reason`, and for `ok` how many papers. A mark's (`app_health`) has `kind` (`done`, `hide`, …, `card`), `result` and `reason`: never of which row, which car, nor what was typed or answered. An upload's line (`app_upload`) has the address,
 `kind` (`page`, `send`, or `say`: something said), `result` (`ok`, `known`, `refused`, `error`), the refusal's word in `reason`, the page's number or the count in `n`, and `bytes`; a refusal
 is logged at most once a minute a word.
 

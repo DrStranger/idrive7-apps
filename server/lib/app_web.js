@@ -36,6 +36,7 @@
  *
  * The table of the car's state (APP.md «Техсостояние», HEALTH.md; report_health.js):
  *   GET /api/app/v1/health?car=     POST /api/app/v1/health/mark?car= { id, rev, do, ... }   what he marks himself
+ *   POST /api/app/v1/car/card?car=  { id, rev, set: { <member>: value | null }, skip }   what he says of the car itself (car_card.js)
  *
  * For the site: GET /ui/api/phones, POST /phones/open, /phones/close, /phones/revoke (id).
  * Never logged: the code, a key, a phone's name (it may be a person's), a paper's id, its note, a file's name or type, what was said or its length.
@@ -469,10 +470,10 @@ async function make(ctx) {
     /* ---------------- the table of the car's state ---------------- */
 
     /**
-     * POST health/mark: one change of the table (health.js mark: its answers are sent as they are). Of the log: what he did and how it went, never of which
+     * POST health/mark and car/card: one change of the table (health.js mark, car_card.js change: their answers are sent as they are). Of the log: what he did and how it went, never of which
      * row, what was said or typed. Its pace is the papers' (pace): both write files that the whole server waits for.
      */
-    async function healthMark(req, res, ip) {
+    const tablePost = (fn) => async function (req, res, ip) {
         const p = await who(req, res, ip);
         if (!p) return undefined;
         const r = mod('reports');
@@ -482,8 +483,8 @@ async function make(ctx) {
         if (!b.buf) { if (b.over) H.apiError(res, 413, 'too_large', 'never', 0, null, H.closeAfter(req, res)); return undefined; }
         let j = null;
         try { j = JSON.parse(b.buf.toString('utf8')); } catch (e) { j = null; }
-        const wait = pace(p.id), what = j && typeof j === 'object' && MARKS.indexOf(j.do) >= 0 ? j.do : null;
-        const out = wait ? { status: 429, error: 'busy', retry: 'backoff', after: wait } : await r.data.healthMark(new URL(req.url, 'http://receiver').searchParams.get('car'), j);
+        const wait = pace(p.id), what = fn === 'carCard' ? 'card' : j && typeof j === 'object' && MARKS.indexOf(j.do) >= 0 ? j.do : null;
+        const out = wait ? { status: 429, error: 'busy', retry: 'backoff', after: wait } : await r.data[fn](new URL(req.url, 'http://receiver').searchParams.get('car'), j);
         const error = out.error || (out.body && out.body.error) || null, f = Object.assign({ ip }, what ? { kind: what } : {});
         if (!error) log.info('app_health', Object.assign(f, { result: out.body.known ? 'known' : 'ok' }));
         else {
@@ -494,7 +495,7 @@ async function make(ctx) {
             }
         }
         return out.body ? H.sendJson(res, out.status, out.body) : H.apiError(res, out.status, out.error, out.retry, out.after, null);
-    }
+    };
 
     /** How he is talked to and what is remembered of him (me.js). A change is answered with the whole of it anew. */
     const me = get(async (req, res) => {
@@ -548,7 +549,8 @@ async function make(ctx) {
             '/api/app/v1/faults': reports((d, url) => d.faults(url.searchParams.get('car'))),
             '/api/app/v1/records': reports((d) => d.records()),
             '/api/app/v1/health': reports((d, url) => d.health(url.searchParams.get('car'))),
-            '/api/app/v1/health/mark': { POST: healthMark },
+            '/api/app/v1/health/mark': { POST: tablePost('healthMark') },
+            '/api/app/v1/car/card': { POST: tablePost('carCard') },
             '/api/app/v1/papers': reports((d) => papers(d)),
             '/api/app/v1/paper': reports((d, url, req, res) => d.page(req, res, String(url.searchParams.get('f') || ''))),
             '/api/app/v1/paper/ok': { POST: paperOk },

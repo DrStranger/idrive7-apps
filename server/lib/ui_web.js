@@ -26,6 +26,7 @@
  *   /ui/api/cars?m=        pairing and the cars' keys; m: the message after a button, as /cars?m=
  *   /ui/api/car[?car=<id>][&m=]   «Состояние»: the tyres at 20 °C against their own habit, the fuel per tank (car_health.js: its shape);
  *                          service: what was done to the car last, by the owner's papers
+ *   POST /ui/api/health/mark, /ui/api/car/card [?car=]   what he changes there: JSON, the app's bodies and answers; receiver.js jsonPost() guards them
  *   /ui/api/health[?car=]  «Техсостояние»: what was done to the car and what is due (server/HEALTH.md): the answer of GET /api/app/v1/health with `cars`
  *   /ui/api/papers[?m=]    «Документы»: { state, totals, papers, message } (report_pages.js papersData; server/PAPERS.md); a paper's photo is
  *                          /ui/papers/<file> (lib/report_web.js)
@@ -520,6 +521,16 @@ function make(ctx) {
         '/ui/api/racebox/file': raceboxFile
     };
 
+    /** A change of the table: the app's bodies and answers (APP.md «Техсостояние»), `health` with `cars` as GET /ui/api/health has it. */
+    const tablePost = (fn) => async (req, res, j) => {
+        const r = mod('reports');
+        if (!r || !r.data) return H.sendJson(res, 404, { ok: false, error: 'no_reports' });
+        const out = await r.data[fn](new URL(req.url, 'http://receiver').searchParams.get('car'), j), error = out.error || (out.body && out.body.error) || null;
+        ctx.log[out.status >= 500 ? 'error' : error ? 'warn' : 'info']('ui_health', Object.assign({ kind: fn === 'carCard' ? 'card' : 'mark', result: error ? (out.status >= 500 ? 'error' : 'refused') : out.body.known ? 'known' : 'ok' }, error ? { reason: error } : {}));
+        if (!out.body) return H.sendJson(res, out.status, { ok: false, error: out.error, retry: out.retry });
+        return H.sendJson(res, out.status, out.body.health ? Object.assign({}, out.body, { health: Object.assign({ cars: await r.data.carIds() }, out.body.health) }) : out.body);
+    };
+
     async function tile(req, res, z, x, y) {
         if (!tiles) return ctx.ui.notFound(res);
         const r = await tiles.get(z, x, y);
@@ -551,6 +562,7 @@ function make(ctx) {
 
     return {
         name: 'ui', api: {}, page, nav: [],
+        posts: { '/ui/api/health/mark': tablePost('healthMark'), '/ui/api/car/card': tablePost('carCard') },
         data: { trips, trip, thumbs },          // (req, res, url): the same answers for the phone app (lib/app_web.js)
         async start() { if (tiles) await tiles.start(); },
         async close() { if (tiles) tiles.close(); }

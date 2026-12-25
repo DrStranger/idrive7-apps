@@ -35,6 +35,8 @@
  *      control.json can be; keep.json's mode, unreadable, broken.
  *  12. Secrets and logs: the canaries in no log line and in no file but where they belong; the log's fields; who reads the Client ID
  *      and who names BMW's hosts. It looks at everything the sections before it made, so its floors hold for a whole run only.
+ *  13. What car it is (basic.json): asked once after the login, what is kept of the answer and what is not, 180 days, every refusal and odd
+ *      answer, no room in the ledger, another car; the polls go on as if it were not there.
  * Forty deliberate breakages of the code, each made in a copy of the tree (the twenty that the specification names and twenty more),
  * were each seen to fail the section that is about them.
  * Node 20 or later (the server runs Node 24).
@@ -775,7 +777,7 @@ async function checkOff() {
     ok(ats.size === 289 && s.status().at === T0 + DAY, '3 a day of virtual time: the pulse every 5 minutes (' + ats.size + ' times)', ats.size);
     ok(s.f.reqs.length === 0 && s.S.calls.length === 0, '3 ... not one request, the stream never asked for', [s.f.reqs.length, s.S.calls.length]);
     ok(!fs.existsSync(path.join(s.keys, 'tmp')) && !fs.existsSync(path.join(s.keys, 'keep.json')) && mode(s.keys) === 0o755, '3 ... and the keys folder is not touched: BMW is not wanted');
-    is(s.lines('cardata_start').map((l) => [l.result, l.why, l.version]), [['off', 'no_id', '0.44.0']], '3 ... one start line: off, no_id');
+    is(s.lines('cardata_start').map((l) => [l.result, l.why, l.version]), [['off', 'no_id', '0.45.0']], '3 ... one start line: off, no_id');
     ok(!s.loud().length, '3 ... and no warning: nothing is wrong', s.loud());
     s.press('connect');
     await s.run(5 * MIN);
@@ -875,7 +877,7 @@ async function checkOff() {
 
 /* ---------------- 4. «Подключить BMW» ---------------- */
 
-const UA = 'catrec-cardata/0.44.0';
+const UA = 'catrec-cardata/0.45.0';
 const oauth = (status, error) => ({ status, json: { error, error_description: CN.secret + ' ' + error } });
 const codeAnswer = (more) => ({ status: 200, json: Object.assign({ device_code: 'DEVICE-canary-0009', user_code: 'CNRY-0009', verification_uri: F.LINK, verification_uri_complete: F.LINK + '?user_code=CNRY-0009', expires_in: 300, interval: 5 }, more || {}) });
 const tokenAnswer = (more) => ({ status: 200, json: Object.assign({ access_token: 'ACCESS-canary-g9-xxxxxxxx', refresh_token: 'REFRESH-canary-g9-xxxxxxxx', id_token: 'IDTOKEN-canary-g9-xxxxxxxx', gcid: GCID, token_type: 'Bearer', expires_in: 3600, scope: F.SCOPE }, more || {}) });
@@ -1102,7 +1104,8 @@ async function checkConnect() {
 
 /* ---------------- 5. the start-up calls ---------------- */
 
-const apiOf = (s) => s.f.reqs.filter((r) => r.on === 'api').map((r) => r.route);
+/** Of the API; the one question of what car it is has its own section (13). */
+const apiOf = (s) => s.f.reqs.filter((r) => r.on === 'api' && r.route !== 'basic').map((r) => r.route);
 const box = (id, name, state) => ({ containerId: id, name, purpose: 'made up', state: state || 'ACTIVE', created: iso(T0 - DAY), technicalDescriptors: K.LIST.slice() });
 const exve = (status, id) => ({ status, json: { exveErrorId: id, exveErrorRef: 'ref', exveErrorMsg: CN.secret + ' quotes the request', exveNote: CN.secret } });
 
@@ -1535,7 +1538,7 @@ async function checkAnswers() {
     const two = pollsOf(s).slice(n);
     ok(two.length === 2 && s.f.count('refresh') === 1 && two[0].headers.authorization === 'Bearer ACCESS-canary-g1-xxxxxxxx' && two[1].headers.authorization === 'Bearer ACCESS-canary-g2-xxxxxxxx' && two[1].at === two[0].at,
         '7 a 401: one refresh, then the same request once more with the new token', [two.length, s.f.count('refresh')]);
-    ok(s.keep().calls.length === calls0 + 2 && s.f1('lock') === 'unlocked' && s.status().why === null && s.status().api.ok === two[1].at, '7 ... both are counted, and the answer is taken', [s.keep().calls.length - calls0, s.status()]);
+    ok(s.keep().calls.length === calls0 + 2 + s.f.count('basic') && s.f1('lock') === 'unlocked' && s.status().why === null && s.status().api.ok === two[1].at, '7 ... both are counted, and the answer is taken', [s.keep().calls.length - calls0, s.status()]);
     is(s.lines('cardata_api', { kind: 'poll', result: 'token' }).map((l) => [l.status, l.code]), [[401, 'CU-102']], '7 ... the log names the 401 once');
     const fBefore = JSON.stringify(s.state().f);
     s.f.next('poll', exve(401, 'CU-102'), exve(401, 'CU-101'), exve(401, 'CU-101'), exve(401, 'CU-101'), exve(401, 'CU-101'), exve(401, 'CU-101'));
@@ -2754,7 +2757,7 @@ async function checkSecrets() {
     ok(inLines.length === 0 && verifiers.length > 0, '12 in no log line: a token, the account id, the VIN, the container\'s id, the device code, the verifier, the Client ID, the code for the owner, BMW\'s link, a host, a key of BMW\'s, an error\'s text, a place', inLines.map((w) => w + ': ' + inAny(lines, w)[0]).slice(0, 3));
     const inData = login.concat([CLIENT, 'client-canary', CN.secret, CN.lat, 'currentLocation', 'DescriptionCanary', 'TitleCanary', 'TextCanary', 'EcuCanary', '127.0.0.1', 'vehicle.', 'error']).filter((w) => inAny(w === 'vehicle.' ? SNAP.data.filter((x) => kind(x) !== 'heard.json') : SNAP.data, w).length);      // the names of the keys are what heard.json is for
     ok(inData.length === 0, '12 in no file under a data folder: a token, the account id, the VIN, the container\'s id, the device code, the verifier, the Client ID, an error\'s text, a place, a key of BMW\'s', inData.map((w) => w + ' in ' + names(inAny(SNAP.data, w))));
-    is([names(inAny(SNAP.data, 'CNRY-')), names(inAny(SNAP.data, 'bmwgroup')), names(SNAP.data.filter((x) => ['notes.txt', '.probe.json', 'tmp'].indexOf(kind(x)) < 0))], ['status.json', 'status.json', 'control.json,faults.json,heard.json,state.json,status.json'], '12 the code for the owner and BMW\'s link: in status.json alone (while he is asked), of the five files there are');
+    is([names(inAny(SNAP.data, 'CNRY-')), names(inAny(SNAP.data, 'bmwgroup')), names(SNAP.data.filter((x) => ['notes.txt', '.probe.json', 'tmp'].indexOf(kind(x)) < 0))], ['status.json', 'status.json', 'basic.json,control.json,faults.json,heard.json,state.json,status.json'], '12 the code for the owner and BMW\'s link: in status.json alone (while he is asked), of the six files there are');
     const waiting = SNAP.data.filter((x) => path.basename(x.file) === 'status.json' && x.text.indexOf('CNRY-') >= 0);
     ok(waiting.length > 0 && waiting.every((x) => JSON.parse(x.text).state === 'wait'), '12 ... and only in the state «wait»', waiting.length);
     const holders = login.slice(0, 10).map((w) => names(inAny(SNAP.keys, w)));
@@ -2803,12 +2806,98 @@ async function checkSecrets() {
     NET_BAD.length = fuseAt;
     is([stopped, counted], [tries.map(() => 'EFUSE'), tries.length], '12 the fuse of this check does stop a raw socket, a TLS socket and a request to any host but 127.0.0.1');
     const hookBad = FAKES.reduce((a, x) => a.concat(x.hookErrors), []), strays = FAKES.reduce((a, x) => a + x.reqs.filter((r) => r.on === 'other' || r.route === 'none').length, 0);
-    ok(!hookBad.length && strays === 0, '12 ... and BMW was never asked anything but its eight routes; the redirect\'s target never saw a request', hookBad.slice(0, 2).concat([strays]));
+    ok(!hookBad.length && strays === 0, '12 ... and BMW was never asked anything but its nine routes; the redirect\'s target never saw a request', hookBad.slice(0, 2).concat([strays]));
+}
+
+async function checkBasic() {
+    const file = (s) => path.join(s.out, 'basic.json'), asks = (s) => s.f.of('basic');
+    let s = await scene();
+    await s.start();
+    await s.connect();
+    const p0 = pollsOf(s)[0].at;
+    ok(asks(s).length === 0 && !fs.existsSync(file(s)), '13 not asked before the car has answered a poll, and there is no file');
+    await s.run(5 * MIN);
+    const a = asks(s)[0] || { headers: {} };
+    is([asks(s).length, a.method, a.path, a.body, a.headers['x-version'], a.cls, a.at >= p0 + 2 * MIN && a.at < p0 + 2 * MIN + 5000], [1, 'GET', '/customers/vehicles/' + VIN + '/basicData', '', 'v1', 's', true], '13 one request, two minutes after the first poll, counted as every other one');
+    const b = readJ(file(s)) || {};
+    is([Object.keys(b).sort().join(), b.v, b.at, b.next, /^[0-9a-f]{16}$/.test(b.car)], ['at,car,card,next,v', 1, a.at, a.at + 180 * DAY, true], '13 the file: its members and no other');
+    is(b.card, { make: 'BMW', model: 'M240i xDrive', series: 'G42', engine: 'B58B', year: 2022, power: 'petrol', turbo: true, gear: null, awd: true, kw: null }, '13 ... the ten values, the gearbox and the power left open');
+    is([mode(file(s)), s.status().api.used, s.status().why], [0o600, 5, null], '13 ... 0600, one more in the count, nothing on the page');
+    ok(!/canary|WBA0|Colour|Country|Option/i.test(fs.readFileSync(file(s), 'utf8')) && !/M240i|G42|B58|WBA0|Colour|Country|Option/i.test(JSON.stringify(s.logs)) && !/M240i|G42|Colour|Option/i.test(fs.readFileSync(path.join(s.keys, 'keep.json'), 'utf8')), '13 no VIN, colour, country or option in it; not a word of it in a log line or in keep.json');
+    is(s.lines('cardata_api', { kind: 'basic' }).map((l) => [l.lvl, l.result, l.status, l.why, l.n]), [['info', 'ok', 200, 's', 8]], '13 the log: how it went and how many values');
+    await s.stop();
+    await s.start();
+    await s.run(3 * HOUR);
+    ok(asks(s).length === 1 && fs.existsSync(file(s)), '13 a restart and three hours: not again');
+    is(pollsOf(s).slice(0, 4).map((r, i, l) => (i ? Math.round((r.at - l[i - 1].at) / 1000) : 0)).slice(1).every((x) => x <= 2164), true, '13 ... the polls keep their pace');
+
+    // 180 days later; the file of a later or earlier clock
+    await s.stop();
+    fs.writeFileSync(file(s), JSON.stringify(Object.assign({}, b, { at: b.at - 181 * DAY, next: b.at - DAY })));
+    s.f.basic = Object.assign({}, s.f.basic, { modelName: 'M240i', engine: 'N20B' });
+    await s.start();
+    await s.run(40 * MIN);
+    is([asks(s).length, (readJ(file(s)).card || {}).model, readJ(file(s)).card.engine], [2, 'M240i', 'N20B'], '13 after 180 days: once more, and what is new stands');
+
+    // another car's file
+    await s.stop();
+    fs.writeFileSync(file(s), JSON.stringify(Object.assign({}, b, { car: '0123456789abcdef' })));
+    await s.start();
+    await s.run(40 * MIN);
+    ok(asks(s).length === 3 && readJ(file(s)).car === b.car, '13 the file of another car is not taken: asked anew', [asks(s).length]);
+    s.press('disconnect');
+    await s.till((v) => v.state === 'ready', MIN);
+    ok(!fs.existsSync(file(s)), '13 «Отключить BMW»: the file is gone');
+    await s.end();
+
+    // what is no answer
+    const cases = [
+        ['403', exve(403, 'CU-104'), 30 * DAY, 'denied'], ['404', exve(404, 'CU-120'), 30 * DAY, 'denied'], ['401', exve(401, 'CU-102'), 30 * DAY, 'denied'], ['500', exve(500, 'CU-500'), DAY, 'again'], ['a page', 'html', DAY, 'again'], ['a list', { status: 200, json: [1] }, DAY, 'again'],
+        ['nothing in it', { status: 200, json: {} }, 30 * DAY, 'ok'], ['other types', { status: 200, json: { brand: 5, modelName: { x: 1 }, engine: [], constructionDate: 7, seriesDevt: null, driveTrain: 'WARP' } }, 30 * DAY, 'ok'], ['a motorcycle', { status: 200, json: { brand: 'BMW Motorrad', modelName: 'R 1250 GS' } }, 30 * DAY, 'ok'], ['the line cut', 'drop', DAY, 'again']
+    ];
+    for (const [name, answer, wait, result] of cases) {
+        s = await scene();
+        s.f.next('basic', answer);
+        await s.start();
+        await s.connect();
+        await s.run(3 * MIN);
+        const x = readJ(file(s)) || {}, at = asks(s).length && asks(s)[0].at, polls = pollsOf(s).length;
+        await s.run(75 * MIN);
+        const l = s.lines('cardata_api', { kind: 'basic' });
+        ok(asks(s).length === 1 && x.card === null && x.next - at >= wait && x.next - at < wait + 60000 && l.length === 1 && l[0].result === result && s.status().why === null && s.status().state === 'on' && s.f.count('refresh') <= 1 && s.keep().setup.why === null && pollsOf(s).length === polls + 2,
+            '13 ' + name + ': said in the log, asked again after a long wait, and nothing else changes', [asks(s).length, x, l.map((y) => y.result), s.status().why, pollsOf(s).length - polls, s.keep().setup]);
+        await s.end();
+    }
+    // BMW's day is used up: that is so for every request
+    s = await scene();
+    s.f.next('basic', exve(429, 'CU-429'));
+    await s.start();
+    await s.connect();
+    await s.run(3 * MIN);
+    ok(s.status().why === 'limit' && s.keep().rest > s.clk.now(), '13 429: the rest of the day, as for every request');
+    await s.end();
+
+    // a full ledger: the polls first
+    s = await scene();
+    await s.start();
+    await s.connect();
+    await s.stop();
+    const k = s.keep(), base = s.clk.now();
+    k.calls = Array.from({ length: 49 }, (x, i) => [base - 20 * HOUR + i * 10 * MIN, i < 40 ? 'p' : 's']);
+    k.poll.try = base;
+    k.poll.ok = base;
+    fs.writeFileSync(path.join(s.keys, 'keep.json'), JSON.stringify(k));
+    await s.start();
+    await s.run(20 * MIN);
+    ok(asks(s).length === 0 && !fs.existsSync(file(s)) && s.loud().length === 0, '13 no room in the 24 hours: not asked, no warning', [asks(s).length, s.loud()]);
+    await s.run(5 * HOUR);
+    ok(asks(s).length === 1 && !!readJ(file(s)).card, '13 ... and asked once there is', [asks(s).length]);
+    await s.end();
 }
 
 /* ---------------- the sections ---------------- */
 
-const ALL = [checkKeys, checkPlan, checkOff, checkConnect, checkSetup, checkPolls, checkAnswers, checkRefresh, checkStream, checkDisconnect, checkFiles, checkSecrets];
+const ALL = [checkKeys, checkPlan, checkOff, checkConnect, checkSetup, checkPolls, checkAnswers, checkRefresh, checkStream, checkDisconnect, checkFiles, checkSecrets, checkBasic];
 
 async function main() {
     const t0 = Date.now();

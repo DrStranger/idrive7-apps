@@ -242,7 +242,7 @@ part(2, () => {
     const stray = [oil('1700000000001-1', '2026-02-01', 31000)], o = { car: { id: 'x', power: 'electric', awd: false }, papers: stray };
     ok('a paper about the oil of an electric car is another car own', !has(ids(o.car, o), 'oil'));
     ok('... what the owner typed is shown', has(ids(o.car, { marks: marked(o, [{ do: 'done', row: 'oil', date: '2026-02-01' }]) }), 'oil'));
-    ok('the coupling of a car with two driven wheels', !has(ids({ power: 'petrol', awd: false }, { papers: [rec(null, { date: '2026-05-01', items: [line('Замена масла в муфте')], services: ['drive_oil'] })] }), 'coupling_oil'));
+    ok('the coupling of a car with two driven wheels: the paper says that there is one', has(ids({ power: 'petrol', awd: false }, { papers: [rec(null, { date: '2026-05-01', items: [line('Замена масла в муфте')], services: ['drive_oil'] })] }), 'coupling_oil'));
 });
 
 part(3, () => {
@@ -575,7 +575,7 @@ part(11, () => {
         eq(k + ': counted twice it is the same', count1(all1[k]).answer, a);
     });
     const full = count1(all1.full), states = new Set(full.answer.rows.map((r) => r.state));
-    ok('the full car has 25 rows in every state', full.answer.rows.length === 25 && ['due', 'soon', 'ok', 'age', 'none'].every((s) => states.has(s)), [full.answer.rows.length, Array.from(states)]);
+    ok('the full car has 27 rows in every state', full.answer.rows.length === 27 && ['due', 'soon', 'ok', 'age', 'none'].every((s) => states.has(s)), [full.answer.rows.length, Array.from(states)]);
     eq('its first line', full.answer.head, 'Пора: масло; скоро: виньетка, страховка, регистрация и ещё 2');
     const s = H.sheet(full, { sums: false }), m = H.sheet(full, { sums: true });
     ok('the sheet: no sums unless he wants them', !/€/.test(s) && /133 €/.test(m) && /20\.02\.2026 · 31 700 км/.test(s) && /со слов владельца/.test(s));
@@ -666,8 +666,10 @@ part(13, () => {
     const see = (T, id) => { const r = row(T, id || 'oil'); return [r.state, r.next && r.next.leftKm, r.soft, r.notes[0] || null]; };
     // kilometres that nobody knows
     const own = { papers: [oil('1700000000001-1', '2023-01-01', 12000)], dots: [] }, iv = marked(own, [{ do: 'interval', row: 'oil', km: 7500 }]);
-    eq('only kilometres and no odometer: no «в норме»', see(cars1(own.papers, { dots: [], marks: iv })), ['age', null, false, 'Пробег неизвестен: сколько осталось, не посчитать']);
-    eq('... the first line says so too', cars1(own.papers, { dots: [], marks: iv }).answer.head, 'Сроков пока не знаю');
+    eq('only kilometres and no odometer: no «в норме», but the years are over', see(cars1(own.papers, { dots: [], marks: iv })), ['soon', null, true, 'Ваш срок только по пробегу, а по времени уже пора: раз в год']);
+    const late = { papers: [oil('1700000000001-1', '2026-11-01', 12000)], dots: [] };
+    eq('... and when they are not', see(cars1(late.papers, { dots: [], marks: iv })), ['age', null, false, 'Пробег неизвестен: сколько осталось, не посчитать']);
+    eq('... the first line says so too', cars1(late.papers, { dots: [], marks: iv }).answer.head, 'Сроков пока не знаю');
     eq('... plugs of 2018', see(cars1([plug('2018-01-01', 12000)], { dots: [] }), 'spark_plugs').slice(0, 2), ['age', null]);
     const dots = (last) => [[ms('2026-01-01'), 30000], [ms(last), 36000]];
     eq('an odometer 60 days old counts, one of 61 does not', ['2026-10-25', '2026-10-24'].map((d) => see(cars1([plug('2026-01-01', 30000)], { dots: dots(d) }), 'spark_plugs').slice(0, 2)), [['ok', 54000], ['age', null]]);
@@ -678,7 +680,9 @@ part(13, () => {
     eq('kilometres alone, and the years are over: «скоро» with both', see(cars1(next('2025-06-01', 28000, 44500), { dots: [[ms('2025-06-01'), 28000], [ms('2026-12-23'), 41500]] })), ['soon', 3000, true, 'Сервис написал только пробег, а по обычному сроку уже пора: год']);
     eq('... not before they are over', see(cars1(next('2026-06-01', 35000, 50000)))[0], 'ok');
     eq('... no reminder comes of it', H.remind(cars1(next('2025-06-01', 28000, 44500)), NONE, { hour: 12, now: NOW }).text, null);
-    eq('... the owner own kilometres stay as he said them', row(cars1([oil('1700000000001-1', '2025-06-01', 28000)], { marks: marked(own, [{ do: 'interval', row: 'oil', km: 20000 }]) }), 'oil').state, 'ok');
+    const his = (date) => cars1([oil('1700000000001-1', date, 28000)], { marks: marked(own, [{ do: 'interval', row: 'oil', km: 20000 }]) });
+    eq('the owner own kilometres alone, and the years are over: the same', [see(his('2025-06-01')), row(his('2025-06-01'), 'oil').next.text, row(his('2025-06-01'), 'oil').also], [['soon', null, true, 'Ваш срок только по пробегу, а по времени уже пора: раз в год'], 'срок вышел 01.06.2026', 'По вашему сроку: через 6 000 км']);
+    eq('... not before they are over, and no reminder', [row(his('2026-06-01'), 'oil').state, H.remind(his('2025-06-01'), NONE, { hour: 12, now: NOW }).text], ['ok', null]);
     // the workshop's next visit
     const visit = (items, services, n, more) => [rec('1700000000009-1', Object.assign({ date: '2026-11-20', odo: 41300, items: items.map((x) => line(x)), services, next: n }, more || {}))], by = (T, id) => { const x = row(T, id); return x && x.next && x.next.by; };
     const two = cars1(visit(['Замена тормозной жидкости', 'Замена фильтра салона'], ['brake_fluid', 'cabin_filter'], { km: null, date: '2026-12-20' }));

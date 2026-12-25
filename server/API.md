@@ -289,8 +289,9 @@ RECV_DATA/tg/out/                                      the Telegram bridge's (tg
 RECV_DATA/papers/index.json, papers/files/             the owner's receipts and work orders: what was read, and the photos (0.38.0, server/PAPERS.md)
 RECV_DATA/reports/bmw_said.json                        the receiver's: what Telegram was told last of the car left open (0.41.0, server/CARDATA.md)
 RECV_DATA/cardata/in/                                  the receiver's: how often each of the owner's three BMW buttons was pressed; the helper only reads here
-RECV_DATA/cardata/out/, cardata/tmp-c/                 BMW's helper's (cardata container): how the connection is, the car's values with BMW's times, the codes of its fault memory; no VIN, no token
+RECV_DATA/cardata/out/, cardata/tmp-c/                 BMW's helper's (cardata container): how the connection is, the car's values with BMW's times, the codes of its fault memory, what car it is (basic.json, 0.45.0); no VIN, no token
 RECV_DATA/papers/marks.json                            what he marked himself in the table of the car's state, and the reminders told (0.43.0, server/HEALTH.md)
+RECV_DATA/papers/cards.json                            what he said of the car itself: make, model, gearbox, … (0.45.0, server/HEALTH.md)
 RECV_DATA/papers/uploads.json                          the ids of the app's papers that were handed to the bridge, 60 days: one sent again is known
 RECV_DATA/dash/<car>/                                  the receiver's: the dashboards the owner drew (drafts, what was sent, older versions, what the car said of them; 0.44.0, server/DASH.md)
 RECV_DATA/papers/me.json                               how the owner is talked to and at most 12 short lines that are remembered of him (0.43.0, server/VOICE.md)
@@ -337,7 +338,8 @@ and the fuel (0.35.0), `/papers` the receipts and work orders (0.38.0; a page of
 `sources`, `refresh`, `accept_held`, `manual_add`, `manual_del`, `mark_accept`, `mark_reject`, `unhide`; `/car/wheels` (`car`, `before`), `/car/wheels-undo` (`car`, `set`), `/bmw/connect`, `/bmw/disconnect`, `/bmw/refresh` (no field; back to `/car`), `/papers/delete` (`id`), `/dash/send`, `copy`, `rename`, `delete` (`id`; DASH.md), `/tg/code`,
 `unbind`, `test`) must come from the page itself: `Sec-Fetch-Site: same-origin`, or an `Origin` naming this host,
 else 403; a module's form is `application/x-www-form-urlencoded` of at most 4096 bytes (`/dash/save`, a draft from the page: `multipart/form-data` of at most 96 KiB, answered with JSON, DASH.md). Every one also carries the
-session's CSRF token (below), else 403 and nothing is done. The merged CSV's header is `utc_ms,time,mono_ms,fresh,` then every format-1 column in order, then
+session's CSRF token (below), else 403 and nothing is done. Two take and answer JSON alone, at most 4096 bytes, with the token in `x-csrf-token`: `/ui/api/health/mark` and `/ui/api/car/card` (0.45.0), the app's bodies and
+answers (APP.md), `health` with `cars` as its GET has it; another type 415, too long 413, no login 401. The merged CSV's header is `utc_ms,time,mono_ms,fresh,` then every format-1 column in order, then
 later columns sorted by name; `fresh` is re-numbered for that header.
 
 ### Login

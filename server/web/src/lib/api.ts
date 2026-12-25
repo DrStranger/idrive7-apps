@@ -48,9 +48,10 @@ export async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> 
  * A POST with the session's token. A 403 may be a token from before a new login in another tab: the token is fetched
  * again and the POST sent once more. A 401: the login page.
  */
-export async function post(path: string, body: URLSearchParams | FormData): Promise<Response> {
+export async function post(path: string, body: URLSearchParams | FormData | string): Promise<Response> {
   const send = (tok: string | null) => {
-    const headers: Record<string, string> = body instanceof FormData ? {} : { 'content-type': 'application/x-www-form-urlencoded' };
+    // (a string is a JSON, for /ui/api/...)
+    const headers: Record<string, string> = body instanceof FormData ? {} : { 'content-type': typeof body === 'string' ? 'application/json' : 'application/x-www-form-urlencoded' };
     if (tok) headers['x-csrf-token'] = tok;
     return fetch(path, { method: 'POST', credentials: 'same-origin', headers, body: body instanceof FormData ? body : body.toString() });
   };

@@ -7,7 +7,7 @@
  *   const Rows = require('./health_rows');
  *   Rows.GROUPS                    [{ id, name }] in the table's order;   Rows.ROWS: [row] in the table's order;   Rows.row(id) -> row or null
  *   Rows.fits(row, car)            has such a car this row: true | false | null (not known: the row is there only when something is known of it)
- *   Rows.usual(row, car)           { km, months, why } | null: the default interval. Advice for ordinary cars, never BMW's
+ *   Rows.usual(row, car)           { km, months, why } | null: the default interval. Advice for ordinary cars, never BMW's; the one for this very car: intervals.js
  *   Rows.reads(paper, opts)        { work, facts, balance, works }: what a cleaned paper says was done to which rows
  *   Rows.weak(title, code)         'part' | 'checked' | 'advised' when a title says so of this work of paper.js («Долив масла», oil), else null
  *   Rows.which(id, paper)          of the things that can run side by side which one it is: ['casco'], ['liability', 'casco'], ['at']; [] when its words do not say; null: there is one of this row
@@ -32,6 +32,8 @@ const BURNS = ['petrol', 'diesel', 'hybrid', 'fuel'];
 const burns = (car) => (car.power === null ? null : BURNS.indexOf(car.power) >= 0);
 /** Some cars have it and some not, and nothing we are told says which. */
 const maybe = () => null;
+/** The oils of all-wheel drive by shafts (a hybrid may turn its rear wheels by a motor): there when the car is known to have it; else only a paper or the owner brings them. */
+const driven = (car) => (car.awd === true && ['petrol', 'diesel', 'fuel'].indexOf(car.power) >= 0 ? true : null);
 
 /**
  * The defaults: cautious, from public advice for ordinary cars (HEALTH.md «Where the defaults come from»), `why` is the owner's word on it. A
@@ -55,11 +57,11 @@ const ROWS = Object.freeze([
 
     { id: 'gearbox_oil', group: 'drive', name: 'Масло в коробке', short: 'масло в коробке', codes: ['gearbox_oil'], fits: (car) => (car.power === 'electric' ? null : true),
         usual: { km: 80000, months: 96, why: 'обычный совет сервисов по автоматам; в книжке бывает «на весь срок»' } },
-    { id: 'transfer_oil', group: 'drive', name: 'Масло в раздатке', short: 'масло в раздатке', codes: ['transfer_oil'], fits: (car) => (car.awd === false ? false : null),
+    { id: 'transfer_oil', group: 'drive', name: 'Масло в раздатке', short: 'масло в раздатке', codes: ['transfer_oil'], fits: driven,
         none: 'У разных машин срок разный: спросите сервис или поставьте свой' },
-    { id: 'axle_oil', group: 'drive', name: 'Масло в редукторе', short: 'масло в редукторе', codes: ['axle_oil'], fits: maybe,
+    { id: 'axle_oil', group: 'drive', name: 'Масло в редукторе', short: 'масло в редукторе', codes: ['axle_oil'], fits: driven,
         none: 'У разных машин срок разный: спросите сервис или поставьте свой' },
-    { id: 'coupling_oil', group: 'drive', name: 'Масло в муфте полного привода', short: 'масло в муфте', codes: ['coupling_oil'], fits: (car) => (car.awd === false ? false : null),
+    { id: 'coupling_oil', group: 'drive', name: 'Масло в муфте полного привода', short: 'масло в муфте', codes: ['coupling_oil'], fits: (car) => (car.coupling === false ? null : driven(car)),
         none: 'У разных машин срок разный: спросите сервис или поставьте свой' },
 
     { id: 'pads_front', group: 'brakes', name: 'Передние колодки', short: 'передние колодки', codes: [], bmw: true, fits: () => true,

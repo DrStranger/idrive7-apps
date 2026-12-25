@@ -16,6 +16,7 @@
  *   reports/<car>/prices.json       what the owner paid for the refuels (fuel_price.js: a record); a broken one is kept as prices.json.bad
  *   reports/prices_seen.json        { v, n }: the last answer of tg/out/prices.json that was done (report_price.js)
  *   reports/bmw_said.json           what Telegram was told of the car by BMW's data (report_bmw.js): a file, a folder here would be taken for a car
+ *   reports/bmw_car.json            { v, mark, car }: which of the cars is the one that BMW's data is of (report_bmw.js whose())
  *   reports/bmw_faults.json         since when each entry of the car's fault memory is there (faults.js)
  *   reports/tmp/                    tmp of everything the receiver writes here, in data/papers AND in data/tg (see below)
  *   papers/index.json               { v, seen, done, gone, papers }: the owner's receipts and work orders (report_papers.js); a broken one is
@@ -23,8 +24,10 @@
  *   papers/files/<n>-<i>.<ext>      our copies of their pages
  *   papers/marks.json               { v, cars: { <car>: marks } }: what the owner marked in the table of the car's state himself and the reminders
  *                                   that went (health.js cleanMarks); nobody can make it again: a broken one is kept as marks.json.bad
+ *   papers/cards.json               { v, cars: { <car>: { n, set, revs, skip, seen } } }: what the owner said of the car himself (car_card.js cleanState);
+ *                                   nobody can make it again: a broken one is kept as cards.json.bad
  *   papers/uploads.json             { v, ups: [{ id, at, say? }] }: the papers of the phone app whose hand-over was removed (report_uploads.js),
- *                                   60 days, 2000 at most; a broken one is kept as uploads.json.bad. say: it was something said (VOICE.md)
+ *                                   60 days, 2000 at most; a broken one is kept as uploads.json.bad. say: it was something said, set: intervals of it were written, bad: they could not be (VOICE.md)
  *   papers/me.json                  how to talk to the person and the lines that are remembered (me.js, VOICE.md); a broken one is kept as me.json.bad
  *   tg/in/control.json              { bind: { code_sha256, exp, n }, unbind_n, test_n }     the receiver writes ...
  *   tg/in/answers.json              { status, last, help, at }
@@ -32,12 +35,13 @@
  *   tg/in/now.json                  { v, papers: [{ n, last, pages, note, list: [{ k, paper, typed }] }] }: how the papers stand that he changed by hand
  *                                   in the app or that a correction from there is under way for (report_papers.js tell): the bridge's former result
  *   tg/in/faults.json               { v, series, ask }: fault codes to be explained (faults.js)
+ *   tg/in/cars.json                 { v, ask: [{ key, card }] }: cars whose intervals are to be asked of Claude (report_health.js; only with RECV_CLAUDE_CARS=on)
  *   tg/in/up/<id>-<i>.<jpg|pdf>     a page of a paper sent from the phone app (APP.md), as the phone sent it, 0600; the bridge only reads here
  *   tg/in/up/<id>.json              { v, id, at, note, pages: [{ ext, size }], of?, k?, said? } (v: 2 with said): written last, it is the hand-over; the receiver removes
  *                                   both once the bridge's job has the pages, the manifest first. Or something said: { v, id, at, note: null, pages: [], say:
  *                                   { text, at, tz, me, recent } }, the only file that has his words; it goes when the job is over
  *   tg/queue/<id>.json              { id, kind, text, silent, created }   ... creates; the bridge deletes after sending
- *   tg/out/*.json                   the bridge's: status, chat, sent, state, prices, papers, faults (read here, never written)
+ *   tg/out/*.json                   the bridge's: status, chat, sent, state, prices, papers, faults, cars (read here, never written)
  *   tg/out/papers/<n>-<i>.<ext>     the bridge's: the pages of the papers
  *
  * Why the tmp of tg/in and tg/queue is reports/tmp and not a folder in data/tg: the bridge's container has data/tg
@@ -58,6 +62,7 @@ const F = require('./format');
 const Health = require('./car_health');
 const Me = require('./me');
 const Price = require('./fuel_price');
+const Card = require('./car_card');
 const Table = require('./health');
 const Paper = require('./paper');
 
@@ -72,6 +77,7 @@ const PAGE_MAX = 15 * 1024 * 1024;
 const PAGE_RE = /^(\d{1,15})-\d{1,2}\.(jpg|png|webp|gif|pdf)$/;
 const UP_RE = /^[0-9a-f]{32}$/;          // a paper of the phone app: the id the phone made
 const UP_PAGE_RE = /^([0-9a-f]{32})-(\d{1,2})\.(jpg|pdf)$/, UP_SEND_RE = /^([0-9a-f]{32})\.json$/;
+const CARS_MAX = 1024 * 1024;
 const UP_SEND_MAX = 64 * 1024;
 /** What the bytes of a page begin with. */
 const MAGIC = {
@@ -85,7 +91,9 @@ const isNum = (v) => typeof v === 'number' && isFinite(v);
 const isN = (v) => Number.isSafeInteger(v) && v >= 0;
 
 class RepStore {
-    constructor(dataRoot) {
+    /** now: the clock (ms), for the years that a car can have. */
+    constructor(dataRoot, now) {
+        this.now = now || Date.now;
         this.root = path.resolve(dataRoot);
         this.rep = path.join(this.root, 'reports');
         this.tmp = path.join(this.rep, 'tmp');
@@ -100,6 +108,7 @@ class RepStore {
         this.paps = null;               // papers/index.json (cached; written through)
         this.papSize = 0;               // its bytes, once written or read
         this.mrk = null;                // papers/marks.json: Map(car -> marks) (cached; written through)
+        this.crd = null;                // papers/cards.json: Map(car -> his values) (cached; written through)
         this.papersMax = { all: LIST_MAX, edit: EDITS_MAX };
         this.idx = new Map();           // car -> index object (cached; written through)
         this.cleared = false;
@@ -286,6 +295,30 @@ class RepStore {
         this.mrk = next;
     }
 
+    /** Map(car -> { n, set, revs, skip, seen }), cached, as allMarks(). Rejects as that does. */
+    async allCards() {
+        if (this.crd) return this.crd;
+        const f = path.join(this.pap, 'cards.json'), r = await IO.readJsonEx(f, OWN_MAX), v = r.value;
+        if (r.why && (CANNOT.test(r.why) || r.why === 'too_big')) throw Object.assign(new Error('cards: ' + r.why), { code: r.why });
+        const good = !!v && v.v === 1 && !!v.cars && typeof v.cars === 'object' && !Array.isArray(v.cars), year = this.year();
+        if (!good && r.why !== 'missing') await fsp.rename(f, f + '.bad').catch(() => {});
+        this.crd = new Map(good ? Object.keys(v.cars).filter((car) => F.CAR_RE.test(car)).map((car) => [car, Card.cleanState(v.cars[car], year)]) : []);
+        return this.crd;
+    }
+    /** What the owner said of a car (car_card.js); nothing yet: an empty one, the same object as long as it is. */
+    async card(car) {
+        const all = await this.allCards();
+        if (!all.has(car)) all.set(car, Card.cleanState(null, this.year()));
+        return all.get(car);
+    }
+    async saveCard(car, state) {
+        const next = new Map(await this.allCards()).set(car, state), cars = {};
+        next.forEach((m, c) => { if (m.n) cars[c] = m; });
+        await this.write(path.join(this.pap, 'cards.json'), { v: 1, cars });
+        this.crd = next;
+    }
+    year() { return new Date(this.now()).getUTCFullYear(); }
+
     /** A page of the bridge's into papers/files. -> null, or why there is none ('missing', 'link', 'type', ...). Rejects when it may work later. */
     async takePage(name) {
         const m = PAGE_RE.exec(name), dir = path.join(this.tgOut, 'papers');
@@ -322,7 +355,7 @@ class RepStore {
         if (r.why && CANNOT.test(r.why)) throw Object.assign(new Error('uploads: ' + r.why), { code: r.why });
         const good = !!v && v.v === 1 && Array.isArray(v.ups);
         if (!good && r.why !== 'missing') await fsp.rename(f, f + '.bad').catch(() => {});
-        return good ? v.ups.filter((x) => x && typeof x === 'object' && typeof x.id === 'string' && UP_RE.test(x.id) && isN(x.at)).map((x) => Object.assign({ id: x.id, at: x.at }, x.say === true ? { say: true } : {})) : [];
+        return good ? v.ups.filter((x) => x && typeof x === 'object' && typeof x.id === 'string' && UP_RE.test(x.id) && isN(x.at)).map((x) => Object.assign({ id: x.id, at: x.at }, x.say === true ? { say: true } : {}, x.bad === true ? { bad: true } : {}, x.set === true ? { set: true } : {})) : [];
     }
     saveUps(list) { return this.write(path.join(this.pap, 'uploads.json'), { v: 1, ups: list }); }
 
@@ -418,6 +451,13 @@ class RepStore {
         const st = await fsp.lstat(path.join(this.tgOut, name)).catch(() => null);
         return st && st.isFile() ? [st.ino, st.size, st.mtimeMs].join() : null;
     }
+    /** Claude's intervals by car card (HEALTH.md): which file it is, and the file; and what is to be asked. */
+    lookTgCars() { return this.lookOut('cars.json'); }
+    async readTgCars() {
+        return (await IO.realDir(this.tgOut)) ? IO.readJsonEx(path.join(this.tgOut, 'cars.json'), CARS_MAX) : { value: null, why: 'missing' };
+    }
+    tellCars(o) { return IO.writeJson(path.join(this.tgIn, 'cars.json'), o, this.tmp); }
+    hasTgCars() { return IO.has(this.tgIn, 'cars.json'); }
     lookTgPrices() { return this.lookOut('prices.json'); }
     lookTgPapers() { return this.lookOut('papers.json'); }
     /** The bridge's photos: { value, why } (report_io.js readJsonEx). */
