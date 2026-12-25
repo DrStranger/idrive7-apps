@@ -701,6 +701,25 @@ function look(w, name, o) {
         ok(w.has(/^Сброшены и те, кого не прочитал/), 'the history too', w.all());
     }
     {
+        /* where the line of those not read stands: above a long list, or below it, and the controller comes to both */
+        const w = await start();
+        w.car.units.get(BAG).read = 'silent';
+        await w.openPage(9000);
+        const says = () => w.has(/^Не прочитаны: .*Что в них, неизвестно\.$/);
+        ok(says(), 'the airbags silent: above the list', w.all());
+        await w.knobTo('e:109:802A1E'); await w.run(300);
+        ok(!says(), 'scrolled down it is out of sight', w.all());
+        await w.knobTo('e:18:140110'); await w.run(300);
+        ok(says(), '... on the first entry in view again', w.all());
+        await w.knobTo('e:109:802A1E'); await w.run(300); await w.tap('read', 9000);
+        ok(says(), '... and a new list is shown from its top', w.all());
+        w.car.units.get(BAG).read = 'ok'; w.car.units.get(96).read = 'silent';
+        await w.tap('read', 9000);
+        ok(!says(), 'the instruments silent: below the list', w.all());
+        await w.knobTo('read'); await w.knobTo('e:109:802A1E'); await w.run(300);
+        ok(says(), '... in view on the last entry', w.all());
+    }
+    {
         /* the hold: the head unit stands still, an "up" is not told */
         const w = await opened();
         await w.tap('clear', 500);

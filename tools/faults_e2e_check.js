@@ -73,8 +73,9 @@ async function main() {
 
     /* ---------------- the car's app ---------------- */
     // Names of our own table; types that no car has; three codes that nobody's table has.
-    const DME = 18, EGS = 24, DSC = 41, BDC = 64, FZD = 86, KOMBI = 96, HU = 99, SEAT = 109;
+    const BAG = 1, EPS = 48, DME = 18, EGS = 24, DSC = 41, BDC = 64, FZD = 86, KOMBI = 96, HU = 99, SEAT = 109;
     const UNITS = () => [
+        { a: BAG, dtcs: {} }, { a: EPS, dtcs: {} },
         { a: DME, type: '0A0B12', dtcs: { '1D2008': 0x2F, 140210: 0x28 }, clear: 0x22, back: { '1D2008': 0x2F } },                          // alone it refuses, with all of them it does not
         { a: EGS, type: '0A0B18', dtcs: { ABC001: 0x28 }, clearAll: 0x33, clear: 0x33 },                                                      // refuses: locked
         { a: DSC, type: '0A0B29', dtcs: { '480A12': 0xAF }, back: { '480A12': 0x2F } },
@@ -227,7 +228,7 @@ async function main() {
         eq(f.items.filter((i) => i.now).map((i) => i.id).sort(), ['18:1D2008', '41:480A12'], '1 ... two are there now');
         eq(f.items.filter((i) => i.by === 'bmw').map((i) => [i.id, i.title, i.sure, i.exact]), [['99:E1A2B3', TEXT, 'likely', true]], '1 ... with the words of the owner\'s files, never as «known»');
         ok(f.items.every((i) => i.from === 'car' && i.seen_car === f.car_at) && near(f.car_at, t, 60000) && f.at === null && f.cleared === null, '1 ... by the car itself, at the time of the read', [f.car_at - t, f.at]);
-        eq([f.car_units, f.n, f.whole], [{ ok: 8, refused: 0, silent: 0 }, 8, true], '1 ... eight units answered');
+        eq([f.car_units, f.n, f.whole], [{ ok: 10, refused: 0, silent: 0, names: [] }, 8, true], '1 ... ten units answered, none was silent');
         await x.car.page();
         const back = await x.car.act(async (ctx) => { await ctx.w.knobTo('e:99:E1A2B3'); await ctx.w.run(300); return ctx.w.all(); });
         ok(back.indexOf(TEXT) >= 0 && back.indexOf('Не тот текст') < 0, '1 the server\'s words for this very type of unit are on the page in the car', back);
@@ -248,14 +249,14 @@ async function main() {
         eq(sent, ['DF 14 FF FF FF', '18 14 FF FF FF', '56 14 FF FF FF', '56 10 03', '56 14 FF FF FF', '56 10 01', '63 14 FF FF FF', '63 10 03', READ], '2 the bytes: one clear to all, then each of the three that did not confirm; then one read');
         eq([r.stop, r.out.gone.map((e) => e.a + ':' + e.code), r.out.back.map((e) => e.a + ':' + e.code), r.out.kept.map((k) => [k.a, k.why, k.nrc])],
             [null, ['18:140210', '64:80402F', '109:802A1E'], ['18:1D2008', '41:480A12'], [[EGS, 'refused', 0x33], [FZD, 'refused', 0x22], [HU, 'refused', 0x22]]], '2 the result: three gone, two back at once, three units refused');
-        ok(/3 \| Стёрто/.test(r.page) && /2 \| Вернулись сразу/.test(r.page) && /3 \| Не сбросилось/.test(r.page), '2 ... in words on the page', r.page);
+        ok(/3 \| Стёрто/.test(r.page) && /2 \| Вернулось сразу/.test(r.page) && /3 \| Не сбросилось/.test(r.page), '2 ... in words on the page', r.page);
         ok(await x.c.carried(), '2 carried');
         const b = JSON.parse(x.s.posts[x.s.posts.length - 1].body);
-        eq([b.cleared.units, b.list.map((e) => e[0] + ':' + e[1])], [[DME, DSC, BDC, KOMBI, SEAT], ['18:1D2008', '24:ABC001', '41:480A12', '86:801A55', '99:E1A2B3']], '2 told: who confirmed, and what the new read has');
+        eq([b.cleared.units, b.list.map((e) => e[0] + ':' + e[1])], [[BAG, DME, DSC, EPS, BDC, KOMBI, SEAT], ['18:1D2008', '24:ABC001', '41:480A12', '86:801A55', '99:E1A2B3']], '2 told: who confirmed, and what the new read has');
         const f = await x.s.app('faults');
         keep('cleared', f);
         clearedAt = f.cleared && f.cleared.at;
-        eq(f.cleared && [f.cleared.units, f.cleared.back, f.cleared.n], [5, 2, 5], '2 the phone: five units cleared, two of five entries are back', f.cleared);
+        eq(f.cleared && [f.cleared.units, f.cleared.back, f.cleared.n], [7, 2, 5], '2 the phone: seven units cleared, two of five entries are back', f.cleared);
         ok(clearedAt > readAt && clearedAt < f.car_at, '2 ... between the two reads', [readAt, clearedAt, f.car_at]);
         eq(nows(f.items), ['18:1D2008 true car', '24:ABC001 false car', '41:480A12 true car', '86:801A55 false car', '99:E1A2B3 false car'], '2 ... what is left');
         eq(nows(f.gone), ['109:802A1E false car', '18:140210 false car', '64:80402F false car'], '2 ... and what is gone');
@@ -275,13 +276,20 @@ async function main() {
         eq([f.at, f.car_at > f.at, f.cleared && f.cleared.back, f.n, (await x.s.app('state')).bmw.faults], [readAt + 1000, true, 2, 6, 6], '3 both times; the count is the list\'s, not BMW\'s nine');
         ok(await x.car.act(async (ctx) => { await ctx.w.tap('read', 12000); return true; }) && await x.c.carried(), '3 the car reads once more');
         f = await x.s.app('faults');
-        eq([ids(f.items).length, f.cleared && [f.cleared.at, f.cleared.units, f.cleared.back]], [6, [clearedAt, 5, 2]], '3 ... the same clear, told again, is no new one');
+        eq([ids(f.items).length, f.cleared && [f.cleared.at, f.cleared.units, f.cleared.back]], [6, [clearedAt, 7, 2]], '3 ... the same clear, told again, is no new one');
         // and a list that BMW made later
         bmwSays(x.s, Date.now() - 5000, ['41:480A12', '64:80402F']);
         await x.s.hook.sweep();
         f = await x.s.app('faults');
         keep('bmw_newer', f);
         eq(f.items.filter((i) => i.id === '64:80402F').map((i) => [i.now, i.from]), [[null, 'bmw']], '3 a later list that has a cleared entry: it is there again, as BMW\'s word alone', nows(f.items));
+        // the brakes are silent at the next read: what was «there now» is not said any more, and they are named
+        await x.car.act(async (ctx) => { ctx.w.car.units.get(41).read = 'silent'; await ctx.w.tap('read', 12000); return true; });
+        ok(await x.c.carried(), '3 the brakes silent: carried');
+        f = await x.s.app('faults');
+        keep('silent', f);
+        eq([f.items.filter((i) => i.id === '41:480A12').map((i) => [i.now, i.from, i.seen_car < f.car_at]), f.car_units.names], [[[null, 'both', true]], ['Тормоза и стабилизация']], '3 ... their entry stays, as seen then, and the phone hears who was silent');
+        ok(/Не прочитаны: Тормоза и стабилизация/.test(await x.car.page()), '3 ... as on the page in the car', await x.car.page());
         eq(await x.car.errors(), [], '3 no error in the app');
     }
     part('3. BMW\'s older list after the clear');
@@ -305,7 +313,7 @@ async function main() {
                 await x.car.read();
                 ok(await x.c.carried() && x.s.posts.length === 3 && x.s.posts[2].status === 200, '4 put right after a clear: the next list goes', x.s.posts.slice(2).map((p) => [p.status, p.answer]));
                 const g = await x.s.app('faults');
-                ok(near(g.car_at, Date.now(), 2 * 60000) && g.cleared && g.cleared.units === 5 && ids(g.items).length === 5, '4 ... with its true time, and the clear is not forgotten', [g.car_at - Date.now(), g.cleared]);
+                ok(near(g.car_at, Date.now(), 2 * 60000) && g.cleared && g.cleared.units === 7 && ids(g.items).length === 5, '4 ... with its true time, and the clear is not forgotten', [g.car_at - Date.now(), g.cleared]);
             }
             await x.end();
         }
@@ -318,7 +326,7 @@ async function main() {
         ok(await x.c.carried() && x.s.posts.length === 1 && x.s.posts[0].status === 200, '4 ... then it goes', x.s.posts.map((p) => [p.status, p.answer]));
         let f = await x.s.app('faults');
         keep('clock_cold', f);
-        ok(near(f.car_at, Date.now(), 60000) && ids(f.items).length === 5 && f.cleared && f.cleared.units === 5 && near(f.cleared.at, Date.now(), 3 * 60000), '4 ... nobody knows when it was: the time it came', [f.car_at - Date.now(), f.cleared]);
+        ok(near(f.car_at, Date.now(), 60000) && ids(f.items).length === 5 && f.cleared && f.cleared.units === 7 && near(f.cleared.at, Date.now(), 3 * 60000), '4 ... nobody knows when it was: the time it came', [f.car_at - Date.now(), f.cleared]);
         bmwSays(x.s, Date.now() - DAY, ALL7);
         f = await x.s.app('faults');
         ok(f.items.some((i) => i.id === '64:80402F' && i.from === 'bmw' && i.now === null), '4 ... so it does not overrule BMW', nows(f.items));
@@ -327,7 +335,7 @@ async function main() {
         await x.car.read();
         ok(await x.c.carried() && x.s.posts.length === 2 && x.s.posts[1].status === 200, '4 the next read, with the right time and the clear of 2023', x.s.posts.slice(1).map((p) => [p.status, p.answer]));
         f = await x.s.app('faults');
-        ok(near(f.car_at, Date.now(), 60000) && !f.items.some((i) => i.id === '64:80402F') && f.cleared && f.cleared.units === 5, '4 ... overrules it, and is one and the same clear', [nows(f.items), f.cleared]);
+        ok(near(f.car_at, Date.now(), 60000) && !f.items.some((i) => i.id === '64:80402F') && f.cleared && f.cleared.units === 7, '4 ... overrules it, and is one and the same clear', [nows(f.items), f.cleared]);
         await x.end();
     }
     part('4. the car\'s clock');
@@ -373,7 +381,7 @@ async function main() {
         x.s.mode = 'up'; x.c.up.kick();
         ok(await until(() => x.s.posts.length === 2 && x.c.job.out === null), '6 two lists while it was down: only the newest goes', x.s.posts.length);
         const f = await x.s.app('faults');
-        eq([ids(f.items).length, f.cleared && [f.cleared.units, f.cleared.back]], [5, [5, 2]], '6 ... with the clear in it');
+        eq([ids(f.items).length, f.cleared && [f.cleared.units, f.cleared.back]], [5, [7, 2]], '6 ... with the clear in it');
         await sleep(300);
         eq(x.s.posts.length, 2, '6 and nothing after it');
         // the disk of the server is full: the trips are not to feel it

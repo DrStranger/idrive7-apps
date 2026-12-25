@@ -35,6 +35,7 @@ class Page {
         this.version = (o && o.version) || '';
         this.stack = [{ v: 'main' }];
         this.scroll = {};                 // by view: px scrolled
+        this.listed = null;               // the time of the list that is on the first page
         this.area = null;                 // the list on the page now: { key, y0, y1, max }
         this.button2s = null;             // where the button to hold is, while it is there: { x, y, w, h, hold }
         this.finger = null;               // the finger on the page: { x, y, on: on that button, drag }
@@ -248,6 +249,8 @@ class Page {
             this.nothing(cv, bottom + (y - TOP), r);
             return;
         }
+        // a new list is shown from its top: that is where it says who was not read
+        if (this.listed !== r.at) { this.listed = r.at; this.scroll.main = 0; }
         this.list(cv, 'main', y, bottom, this.rows(cv, r, true));
     }
     /** A line over the list: what happens, or what is in the way. */
@@ -386,8 +389,10 @@ class Page {
         this.focusWas = key;
         const r = a && key && (this.places || []).find((p) => 'tgt:' + p.key === key);
         if (!r) return;
-        if (r.y < a.y0) this.scrollBy(r.y - a.y0 - 46);
-        else if (r.y + r.h > a.y1) this.scrollBy(r.y + r.h - a.y1 + 20);
+        // the first and the last one with all that stands above and below: the controller comes to nothing beyond them
+        const first = r === this.places[0], last = r === this.places[this.places.length - 1];
+        if (r.y < a.y0) this.scrollBy(first ? -a.max : r.y - a.y0 - 46);
+        else if (r.y + r.h > a.y1 || last) this.scrollBy(last ? a.max : r.y + r.h - a.y1 + 20);
     }
 
     /* ---------------- one entry ---------------- */
