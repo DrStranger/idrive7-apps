@@ -1568,7 +1568,7 @@ const WEB_COPIES = [
 const IGNORE_LIST = ['*', '!server/receiver.js', '!server/lib', '!server/cams', '!server/tg', '!server/cardata', '!shared', '!server/web', '!kit/runtime',
     '!apps/cat_clusters/app.json', '!apps/cat_clusters/NOTICE', '!apps/cat_clusters/panel/fonts',
     'shared/cluster_render_client.js',
-    'server/.env', 'server/.env.*', 'server/data', '**/node_modules', 'server/web/dist', 'server/web/dev', 'server/web/*.md'];
+    'server/.env', 'server/.env.*', 'server/data', '**/dtc_db.pack', '**/diagnostic-full*.json', '**/ru.idx', '**/node_modules', 'server/web/dist', 'server/web/dev', 'server/web/*.md'];
 
 function checkDeployFiles() {
     const SRV = path.join(ROOT, 'server');
@@ -1590,7 +1590,7 @@ function checkDeployFiles() {
     const di = listOf(read('Dockerfile.dockerignore'));
     let rootDi = null;
     try { rootDi = listOf(fs.readFileSync(path.join(ROOT, '.dockerignore'), 'utf8')); } catch (e) { rootDi = null; }
-    ok(di.join('\n') === IGNORE_LIST.join('\n'), '15 Dockerfile.dockerignore: everything out, then server/receiver.js, server/lib, server/cams, server/tg, server/cardata, shared (without the renderer\'s client), server/web, and of the car\'s drawing code kit/runtime, app.json, NOTICE and the font sheets in; .env, data, node_modules, the page\'s dist/ and dev/ out', di.join(' '));
+    ok(di.join('\n') === IGNORE_LIST.join('\n'), '15 Dockerfile.dockerignore: everything out, then server/receiver.js, server/lib, server/cams, server/tg, server/cardata, shared (without the renderer\'s client), server/web, and of the car\'s drawing code kit/runtime, app.json, NOTICE and the font sheets in; .env, data, BMW\'s texts of the owner\'s own, node_modules, the page\'s dist/ and dev/ out', di.join(' '));
     // the image's files alone are enough: every module loads with only what the COPY lines take (a shared file that
     // starts to require another one, say shared/runs.js, would break the image's start, not the repo's tests)
     const img = tmpDir();
