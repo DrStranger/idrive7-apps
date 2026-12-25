@@ -12,7 +12,7 @@
  *      app's answers -> the stream -> «locked» and «unlocked» come by it -> the poll ten and a half minutes later -> one message in Telegram, the
  *      queue empty, «Telegram» lists it; nothing twice; he drives on and leaves a window open: one more; the token's hour: a new connection
  *      with a new token; «Отключить BMW»: no token left, the keys' container deleted at BMW, the page as before.
- *   2. The helper's table of the 30 fields and the receiver's: the same kinds and ranges; what the helper makes at both ends of every range passes
+ *   2. The helper's table of the 31 fields and the receiver's: the same kinds and ranges; what the helper makes at both ends of every range passes
  *      the receiver, and what lies beyond passes neither.
  *   3. The queue's names: the receiver's pattern and the bridge's are one.
  *   4. One writer a folder, all through section 1: the receiver works with the helper's out/ at 0500 and the helper with in/ at 0500, and none of
@@ -378,7 +378,7 @@ async function checkAll() {
 function checkTables() {
     const row = (r) => (r ? { kind: r.kind, min: r.min, max: r.max, whole: !!r.whole, ym: !!r.ym } : null), names = Object.keys(K.FIELDS);
     is(names, Object.keys(St.FIELDS), '2 the helper and the receiver name the same ' + names.length + ' fields');
-    ok(names.length === 30, '2 ... 30 of them', names.length);
+    ok(names.length === 31, '2 ... 31 of them', names.length);
     names.forEach((n) => is(row(K.FIELDS[n]), row(St.FIELDS[n]), '2 ' + n + ': the same kind and range on both sides'));
     is(K.WATCH, St.WATCH, '2 the lock and the ten things that can stand open: the same on both sides');
     const stamp = new Date(T0).toISOString();
@@ -395,6 +395,9 @@ function checkTables() {
         ok(ends.every((e, i) => e.took && e.took.f === n && e.took.v === [r.min, r.max][i] && e.kept && e.kept.v === e.took.v && e.kept.t === T0), '2 ' + n + ': ' + r.min + ' and ' + r.max + ' of BMW\'s come through both', ends);
         ok(beyond.every((x) => x[0] === null && x[1] === null), '2 ' + n + ': a step beyond either end passes neither', beyond);
     });
+    const said = JSON.stringify([{ id: 1, title: 'Engine oil', status: 'OK', date: '2027-09', unitOfLengthRemaining: '200000 km' }, { id: 9999, title: 'TitleCanary', status: 'OVERDUE', date: '2099-12', unitOfLengthRemaining: '-100000 km' }].concat(new Array(50).fill({ id: 0 })));
+    const cbs = K.services({ value: said, timestamp: stamp }, T0);
+    ok(cbs && cbs.v.length === 40 && K.valid('cbs', cbs.v) && JSON.stringify(known('cbs', cbs.v)) === JSON.stringify({ v: cbs.v, t: T0 }), '2 cbs: what the helper makes of BMW\'s services, forty and the ends of every range, comes through whole', [cbs, known('cbs', cbs && cbs.v)]);
     [['lock', ['SECURED', 'UNLOCKED', 'SELECTIVE_LOCKED', 'NEVER_HEARD']], ['door_fd', ['CLOSED', 'OPEN', 'NEVER_HEARD']], ['moving', ['true', 'false', 'NEVER_HEARD']]].forEach(([f, words]) => {
         const got = words.map((v) => pass(f, v));
         ok(got.every((x) => x.took && x.kept && x.kept.v === x.took.v) && new Set(got.map((x) => x.took.v)).size === words.length && got[words.length - 1].took.v === null, '2 ' + f + ': every word the helper writes, «unknown» too, the receiver takes', got);
@@ -407,7 +410,7 @@ function checkQueue() {
     const line = (f) => (/^const QUEUE_RE = (.+);$/m.exec(fs.readFileSync(path.join(ROOT, 'server', f), 'utf8')) || [])[1];
     const a = line('lib/report_store.js'), b = line('tg/main.js');
     ok(!!a && a === b, '3 the queue\'s names: the receiver and the bridge have the same pattern', [a, b]);
-    ok(/\|bmw\)/.test(a || ''), '3 ... with bmw in it', a);
+    ok(/\|bmw\|health\)/.test(a || ''), '3 ... with bmw and health in it', a);
 }
 
 /* ======================= 4. one writer ======================= */

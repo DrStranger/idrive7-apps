@@ -26,6 +26,7 @@
  *   /ui/api/cars?m=        pairing and the cars' keys; m: the message after a button, as /cars?m=
  *   /ui/api/car[?car=<id>][&m=]   «Состояние»: the tyres at 20 °C against their own habit, the fuel per tank (car_health.js: its shape);
  *                          service: what was done to the car last, by the owner's papers
+ *   /ui/api/health[?car=]  «Техсостояние»: what was done to the car and what is due (server/HEALTH.md): the answer of GET /api/app/v1/health with `cars`
  *   /ui/api/papers[?m=]    «Документы»: { state, totals, papers, message } (report_pages.js papersData; server/PAPERS.md); a paper's photo is
  *                          /ui/papers/<file> (lib/report_web.js)
  *   /ui/api/records        «Рекорды»;   /ui/api/tg?m=   «Telegram» (both from the reports module, lib/report_web.js)
@@ -58,7 +59,7 @@ const TYPES = {
 };
 const FILE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 // the page's screens: the same paths as the old pages (not their downloads: .csv, .gpx, .vbo)
-const SCREENS = '(t\\/[a-z0-9][a-z0-9-]{0,31}\\/[A-Za-z0-9][A-Za-z0-9-]{5,63}|car|cars|papers|records|tg|cams|racebox|racebox\\/[a-z0-9][a-z0-9-]{0,31}\\/rb\\d{8}T\\d{6}-[0-9a-f]{6})';
+const SCREENS = '(t\\/[a-z0-9][a-z0-9-]{0,31}\\/[A-Za-z0-9][A-Za-z0-9-]{5,63}|car|car\\/health|cars|papers|records|tg|cams|racebox|racebox\\/[a-z0-9][a-z0-9-]{0,31}\\/rb\\d{8}T\\d{6}-[0-9a-f]{6})';
 const ROOT_RE = new RegExp('^\\/(' + SCREENS + ')?$');
 const UI_RE = new RegExp('^\\/ui(\\/(' + SCREENS + ')?)?\\/?$');
 const OLD_COOKIE = 'cc_view';
@@ -505,6 +506,7 @@ function make(ctx) {
         '/ui/api/thumbs': thumbs,
         '/ui/api/cars': cars,
         '/ui/api/car': (req, res, url) => fromReports(res, 'car', url.searchParams.get('car'), url.searchParams.get('m')),
+        '/ui/api/health': (req, res, url) => fromReports(res, 'table', url.searchParams.get('car')),
         '/ui/api/papers': (req, res, url) => fromReports(res, 'papers', url.searchParams.get('m')),
         '/ui/api/records': (req, res) => fromReports(res, 'records'),
         '/ui/api/tg': (req, res, url) => fromReports(res, 'tg', url.searchParams.get('m')),

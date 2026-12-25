@@ -1,7 +1,7 @@
 # The phone app's API
 
-Receiver 0.42.0, `server/lib/app_web.js`. A phone's key reads; since 0.40.0 it adds papers («Sending a paper») and since 0.42.0 it corrects, confirms and
-deletes them («Looking a paper over»): with them fuel prices and the service history, and Claude money within the bounds below. It changes nothing else,
+Receiver 0.43.0, `server/lib/app_web.js`. A phone's key reads; since 0.40.0 it adds papers («Sending a paper») and since 0.42.0 it corrects, confirms and
+deletes them («Looking a paper over»), since 0.43.0 it says things that become records and sets how it is talked to («Saying it»): with them fuel prices and the service history, and Claude money within the bounds below. It changes nothing else,
 opens nothing of the site, reaches no car and chooses no file name.
 
 ## A phone comes in
@@ -41,7 +41,9 @@ the very answers of the site; new fields may come, none goes away within v1.
 | `/api/app/v1/trip?car=&trip=` (`&more=1`) | `Trip`: the numbers, the charts' columns, the track |
 | `/api/app/v1/thumbs?car=&trips=a,b` | the list's little pictures |
 | `/api/app/v1/car?car=` | `CarHealth`: «Состояние» |
+| `/api/app/v1/faults?car=` | `Faults`: what BMW's saved faults are, below; without `car` the one that drove last (since 0.43.0) |
 | `/api/app/v1/records` | `Records` |
+| `/api/app/v1/health?car=` | «Техсостояние» (0.43.0), below: «The table of the car's state» |
 | `/api/app/v1/papers` | `Papers`; a page's `href` is `/api/app/v1/paper?f=<file>`. The app's answer alone also has `send` and `waiting` («Sending a paper»), and since 0.42.0 what «Looking a paper over» needs |
 | `/api/app/v1/paper?f=` | that photo or PDF |
 
@@ -51,7 +53,8 @@ the very answers of the site; new fields may come, none goes away within v1.
   tyres: { enough, seen, verdict, wheels: { fl: { bar, raw, level }, fr, rl, rr } },
   oil: { ago, next, left, leftDays } | null,
   last: { car, trip, start, duration_ms, km } | null,
-  bmw: { at, head, tone, sub, old, nums_at, fuel_l, fuel_pct, range_km, odo_km, tyres, volt, service, faults } | null }
+  bmw: { at, head, tone, sub, old, nums_at, fuel_l, fuel_pct, range_km, odo_km, tyres, volt, service, faults,
+         faults_more, faults_care, lock, open: ['<part>'], times: { fuel_l, range_km, odo_km, tyres, volt } } | null }
 ```
 
 Times are ms, UTC. `bar` is at 20 °C, `raw` the car's own last reading. All of it is as of the end of the last trip that reached the server (`fuel.at`), not of now,
@@ -60,7 +63,32 @@ except `bmw`, BMW's own last word with BMW's time (`at`). No places in it: a wid
 `bmw` (since 0.41.0; `BmwCar` of `types.ts`, CARDATA.md) is absent (a receiver before 0.41), null (BMW not connected, or nothing heard yet), or an object: `at`, `nums_at` ms or null; `head`
 («Машина закрыта»), `tone` (`ok`, `warn`, `dim`) strings; `sub` a string or null; `old` null or `{ tone, title, text }`, `title` a string or null; `fuel_pct` is BMW's own and not of the tank's litres (9 l and 23 % at one moment, of 50): show it only without `fuel_l`; `fuel_l`, `fuel_pct`, `range_km`, `odo_km`, `volt`,
 `faults` numbers or null; `tyres` `fl`, `fr`, `rl`, `rr`, each `{ bar, target }`, numbers or null, as the car shows them (not at 20 °C); `service` null or `{ text, late }`, a string and a boolean. New
-members may come. How the connection is, BMW's code and the buttons are not in it. The app 0.2.0 shows nothing of it yet.
+members may come. Since 0.43.0: `faults_more` a boolean, true when `/api/app/v1/faults` has a list to open; `faults_care` `soon`, `show` or null, the most that an entry of that list asks for (`care` below): with `soon` say so already here; `lock` `locked`, `partly`, `unlocked` or null (BMW did not say); `open` the parts that stand open, in words
+(«окно водителя»), empty for none; `times` BMW's own time of each figure, ms or null. How the connection is, BMW's code and the buttons are not in it. The app 0.2.0 shows nothing of it yet.
+
+### `GET /api/app/v1/faults?car=`
+
+The entries of the car's fault memory as BMW gave them last (CARDATA.md «The saved faults»). 404 `not_found`: a receiver before 0.43.0.
+
+```
+{ v: 1, at: ms | null, n: 17 | null, whole: bool, busy: bool, why: '<words>' | null,
+  items: [{ id: '24:CF3862', unit: 24, unit_name: 'Коробка передач', unit_short: 'EGS' | null, code: 'CF3862', title: '…' | null, text: '…' | null, care: null | 'show' | 'soon',
+            sure: 'known' | 'likely' | null, by: 'table' | 'claude' | null, src: ['https://…'], first: ms, back: ms | null, backs: 0, fresh: bool, wait: bool }],
+  gone: [the same with last: ms] }
+```
+
+- `at` BMW's time of the list. `n` the count of its first tag. `whole` false: BMW cut the list off, `items` lacks some (or has them from an earlier reading) and nobody knows what they are: say that where the reader looks first,
+  and never «nothing urgent» over such a list. By `n` alone it cannot be told: BMW can name one entry twice. No list (yet, or BMW tells about another car): `at` null, `items` empty, `why` in words.
+- `unit` the control unit's address; `unit_name` ours, «Блок 0x2A» when it is not known; `unit_short` BMW's.
+- `title` what the entry means, 160 characters at most; null: nobody has explained this code. Then `sure` and `by` are null too, and `text` may say what **kind** of entry it is: never show that as the meaning. With a `title`, `text` (300 at most) says more about it, also that by his papers or marks the work was done since and the entry may be left over: show it under the title.
+  A `title` null is not «harmless»: units 1 (airbags), 41 (brakes) and 48 (steering) deserve a word of their own then.
+- `sure`: `known`, two public pages agree; `likely`, one, or Claude's find, or an entry that may well be a false record: say so beside it, and say nothing on how urgent it is. `by`: our table's or Claude's words. `src`: the pages, https, 3 at most.
+- `care`: `show`, to a mechanic when he is there; `soon`, not to put off; null, nothing said, which is not «nothing to do». Our judgement, never BMW's. Claude's finds are never `soon` (that is caution, not «it can wait») and, for units 1, 18, 19, 41 and 48, always `show`.
+- `first` BMW's time of the reading that brought it first; `back`, when it came back after it was gone, that reading's time (else null), and `backs` how often it has: worth telling a mechanic. `last` (of a gone one) of the last that had it; `fresh` for 7 days, never for the entries of the first reading. `gone`: no longer in the memory, for 30 days.
+- `items` stand in the order to show: a unit's together, units with something to look at first. `busy`: codes without a meaning are being looked up; `why`, when they are not, the reason in words. With both false and null everything was looked up. `wait`: nobody has looked for this one's meaning yet, or the search did not work; a `title` null
+  without it: looked for and not found.
+
+An entry is a note in a unit's memory, perhaps an old one (a flat battery, a lost message), not a fault of now: BMW does not say which, so say it above the list. Nothing here can clear the memory.
 
 ## Sending a paper
 
@@ -123,20 +151,24 @@ absent; it is kept as one line of at most 500 characters. `of` (since 0.42.0; a 
 Two fields that the site's `/ui/api/papers` does not have:
 
 ```
-send:    { on: true | false, why: '<words>' | null, max: { pages: 10, jpeg: 4194304, pdf: 15728640, note: 500 } }
-waiting: [{ id: '<id>', state: 'waiting' | 'failed', text: '<words>' | null, sentText: '24.12.2026 14:05', pages: 3, of?: '<paper id>', note?: '<his words>' }]      newest first, at most 40
+send:    { on: true | false, why: '<words>' | null, max: { pages: 10, jpeg: 4194304, pdf: 15728640, note: 500 }, say: true | false }
+waiting: [{ id: '<id>', state: 'waiting' | 'failed', text: '<words>' | null, sentText: '24.12.2026 14:05', pages: 3, of?: '<paper id>', note?: '<his words>', kind?: 'memory' }]      newest first, at most 40
 ```
 
 - `send.on`: a «send» of a new paper would be taken now; the app asks before every run. `why` when it would not, in lower-case Russian to stand after
   a colon: for `reading_off` the words of `state.why` («чтение документов на сервере не настроено», «чтение временно не работает, документ прочитается сам», «не задан ключ Claude»); for the others
   «лимит на чтение в этом месяце исчерпан, прочитаю с 1-го числа»,
   «на сегодня достаточно: сервер берёт 30 документов в сутки», «на сервере уже много документов ждут чтения», «на сервере мало места», «сервер не может записать файлы». Since 0.42.0 none of the app's words names a setting of the server, its bridge or Telegram, those of `state.why` neither (the site's still do).
+- `send.say` (0.43.0): something said would be taken now («Saying it»). No such member: an older server, show no microphone. It can be false while `on` is true, and the other way round: each has its own count of the day.
 - `waiting`: what was handed over and is no paper yet. `waiting`: not filed yet, `text` says what it waits for when the bridge said so («Claude сейчас
   не отвечает», …); `failed`: it could not be read, `text` says why («не вижу здесь чека или документа», …), shown for 7 days. The words are `lib/paper.js`
   `WAIT_RU` and `WHY_RU`. A row goes when the paper itself is in `papers` of the same answer: never both, for one answer there may be neither. A state the
   app does not know is drawn as `waiting`.
 - A row with `of` (0.42.0) belongs to that paper and is no document of its own: pages that are to be added to it (`waiting`), or pages or words that could not be read
   (`failed`; for words `pages` is 0, and `note` has them, to be said once more). The words are `FIX_RU`. A row whose paper he has deleted is not there. Such a failed row goes with the paper's next change, with «Всё верно», or after 7 days.
+- A row without `of` and with `pages: 0` (0.43.0) is something said. Its `text`, when it failed, is a whole sentence for him, to be shown as it is; his own words are never there.
+  `kind` stands beside it when he was understood and answered, only it is no record: `memory` (something remembered, forgotten, or not taken), `question`, `other` (nothing about the car in it), `harm`.
+  Those are no failure: the `text` is the answer. Without `kind` it could not be read: an offer to say it once more is right there.
 
 ## Looking a paper over
 
@@ -156,10 +188,15 @@ asks:  [{ id, field, text, options: [{ label, set }] }]        at most 3; 0 to 3
 notes: ['…']                        what he should know and cannot answer (the same document twice, a price that was not recorded)
 unclear: 'Не разобрал: …' | null    a quiet line: no mark, no count; gone once he has corrected or confirmed the paper
 twin:  true | false                 one of the notes is «Похоже, такой документ уже есть»: offer to delete this one
-edit:  { kind, title, date, time, seller, cur, total, odo, litres, perL, items: [{ name, orig, type, qty, sum }], services: ['oil'], next: { km, date } | null }
+edit:  { kind, title, date, time, seller, cur, total, odo, litres, perL, items: [{ name, orig, type, qty, sum }], services: ['oil'], next: { km, date } | null, until }      until: since 0.43.0
+table: '<a sentence>' | null        since 0.43.0: what it changed in the table of the car's state
 mine:  ['total']                    the fields whose value he typed and that was read otherwise
 busy:  'Перечитываю' | 'Жду: Claude сейчас не отвечает' | null
+said:  '<32 hex>' | null            (0.43.0) the `id` of the «say» it came by; one thing said may be several records
+line:  'Записал: химчистка, 10 000 дин' | null      the answer to it, at one of its records; gone once he has confirmed, corrected or deleted one of them, or after a day
 ```
+
+A record that was said has `src: 'say'` as well (a paper has no such member) and no pages.
 
 Beside `papers`: `choices: { kinds, services, currencies }`, each `[{ code, label }]`: the codes of `edit` in words.
 
@@ -173,9 +210,9 @@ the trips). A paper read before 0.42.0 has only the latter.
 | request | body | answer |
 |---|---|---|
 | `/api/app/v1/paper/ok` | `{"ids":["…"],"revs":{"…":n}}`, 1 to 100 | 200 `{"ok":true}`. «Всё верно»: what is asked and noted of these papers now is not said again, only what is new; a mileage unlike the car's counts from then on. `revs` (may be left out): the `rev` of each as he saw it. A paper that is another by now keeps its questions; ids that are no paper are passed over |
-| `/api/app/v1/paper/set` | `{"id":"…","rev":n,"set":{…}}` | 200 `{"ok":true,"paper":{…}}`; 409 `changed`, never, with `"paper"` as it is now: the `rev` is an old one; 422 `bad_value`, never, with `"field"` (null: not even a field); 404 `no_paper`, never; 507 `storage_full`, later: the list of papers has reached its bound |
+| `/api/app/v1/paper/set` | `{"id":"…","rev":n,"set":{…}}` | 200 `{"ok":true,"paper":{…},"health":…}` (`health` since 0.43.0: «On a paper»); 409 `changed`, never, with `"paper"` as it is now: the `rev` is an old one; 422 `bad_value`, never, with `"field"` (null: not even a field); 404 `no_paper`, never; 507 `storage_full`, later: the list of papers has reached its bound |
 | `/api/app/v1/paper/say` | `{"id":"…","say":"<32 hex>","text":"…"}` | 201 `{"ok":true}`, 200 `{"ok":true,"known":true}`; 422 `bad_value` with `"field":"text"` (nothing in it, over 500 characters); 404 `no_paper`; and those of «send»: 409 `reading_off`, `month_limit`, 429 `day_limit`, `too_many_waiting`, `busy` |
-| `/api/app/v1/paper/delete` | `{"id":"…"}` | 200 `{"ok":true}`, also when it is gone already |
+| `/api/app/v1/paper/delete` | `{"id":"…"}` | 200 `{"ok":true,"health":…}`, also when it is gone already |
 
 All of them: 400 `bad_request` (not that JSON), 413 `too_large` (`delete` 4 KiB, `say` 8 KiB, `ok` 16 KiB, `set` 256 KiB), 415 `bad_content_type`, 429 `too_many_changes` (over 60 a minute a phone; backoff), 500 `internal`, 503 `not_ready`.
 
@@ -190,6 +227,30 @@ All of them: 400 `bad_request` (not that JSON), 413 `too_large` (`delete` 4 KiB,
 ### More pages
 
 A «send» with `of` adds its pages to that paper, as a file sent to the bot as a reply does: Claude reads all of them together, and it stays one paper. Up to 10 pages a paper.
+
+## Saying it
+
+Since 0.43.0 (VOICE.md: what becomes of the words, the tones, the memory). An older receiver answers 404, and has no `send.say`.
+
+### `POST /api/app/v1/say`
+
+`Content-Type: application/json`, at most 16 KiB: `{"id":"<32 hex>","text":"…","at":1798113600000,"tz":"Europe/Belgrade"}`. `id`: the phone's own, as an upload's; `text`: up to 1000 characters with a letter or a digit in them; `at`: when he said it (a time to come or over 31 days ago counts as now); `tz`: the phone's zone, «вчера» is counted in it.
+
+| status | body | meaning |
+|---|---|---|
+| 201 | `{"ok":true,"id":"<id>"}` | the words are the server's: the phone may forget them |
+| 200 | `{"ok":true,"id":"<id>","known":true}` | taken before: the answer to every retry, looked at before anything else |
+| 422 / 413 / 415 | `bad_say` / `too_large` / `bad_content_type`, never | no such body. Which member it was is not told: an answer never quotes him |
+| 429 | `day_limit`, backoff, Retry-After | 60 things said in 24 hours, all phones together, counted apart from the papers |
+| 409 / 429 / 507 / 503 / 500 | `reading_off`, `month_limit` / `busy`, `too_many_waiting` / `storage_full` / `not_ready` / `internal` | as for «send» |
+
+Then `GET papers`: a row in `waiting`, a few seconds later the records with `said: <id>`, the `line` and, when it changed the table of the car's state, that as a sentence in `table` (both on the first of several records: show them one under the other), or the row as `failed` with its `text`. A question, small talk, a thing to remember, harm: they end as such a `failed` row too, its `text` is the answer and its `kind` says so.
+
+### `GET` and `POST /api/app/v1/me`
+
+`{ "tone": "calm" | "own" | "mate", "adapt": true, "may": "ask" | null, "lines": [{ "id": "<12 hex>", "text": "Обычная валюта: RSD" }] }`. `may: "ask"`: the time to ask once whether he may be talked to more simply; any `POST` of a `tone` ends it for good, the calm one too.
+
+`POST` with one or more of `{"tone":"own"}`, `{"adapt":false}`, `{"forget":["<id>"]}`, `{"forget":"all"}`: 200, the same object as it is now, with `ok`. 422 `bad_value`, never, with `field`; 400 `bad_request` for an empty body; 429 `too_many_changes`; 503 `not_ready`. Forgetting what is not there is no error.
 
 ### Known, and reading
 
@@ -207,10 +268,11 @@ paper **is** taken and waits like a photo.
 |---|---|
 | a JPEG / a PDF / pages / the note / the «send» body | 4 MiB / 15 MiB / 10, a PDF only alone / 500 characters / 4096 bytes; the bridge checks again (7 MB a picture, 8000 pixels a side, 60 000 tokens a PDF) |
 | pages in flight | one a phone, two in all; a body is streamed to the disk, never held in memory. One whose body stops coming for 60 s is cut off (nothing kept, the slot free): a phone's path may die without a word |
-| «send» and «say» in flight | one a phone, two in all: each takes a turn in the one queue that also makes the trips' messages |
-| «send» and «say» | 30 in any 24 hours, all phones together; counted from the server's own files, so a restart resets nothing |
+| «send», `paper/say` and `say` in flight | one a phone, two in all: each takes a turn in the one queue that also makes the trips' messages |
+| «send» and `paper/say` | 30 in any 24 hours, all phones together; counted from the server's own files, so a restart resets nothing |
+| `say` | 60 in any 24 hours, counted the same way and apart; 1000 characters, 16 KiB |
 | not read yet | 20 papers, words among them |
-| changes by hand (`paper/ok`, `set`, `say`, `delete`) | 60 a minute a phone; in memory |
+| changes by hand (`paper/ok`, `set`, `say`, `delete`, `me`, `health/mark`) | 60 a minute a phone; in memory |
 | `tg/in/up` | 256 MiB and 400 files |
 | free disk | `RECV_MIN_FREE` + 512 MiB |
 | pages that no «send» followed / a manifest the bridge never took | removed after 24 hours / after 14 days |
@@ -219,17 +281,95 @@ paper **is** taken and waits like a photo.
 | a known id / a failed row | 60 days / 7 days |
 | the proxy | 16 MB for `/api/app/v1/upload/page` (`Caddyfile`; an own nginx: README), 2 MB for every other path; 120 s a request |
 
-So a phone's key in the wrong hands can at most: change and delete the papers (the photos with them; only the server's backup brings those back), add 30 a day (to be deleted in the app or on the
-site; nothing in Telegram tells of them), use up the month's limit (a receipt is 3 to 7 cents), fill 256 MiB, and keep the owner's own phone from sending until that phone is taken away on «Машины».
+So a phone's key in the wrong hands can at most: change and delete the papers (the photos with them; only the server's backup brings those back), add 30 a day and 60 things said (to be deleted in the app or on the
+site; nothing in Telegram tells of them), read what is remembered of him and change it, use up the month's limit (a receipt is 3 to 7 cents), fill 256 MiB, and keep the owner's own phone from sending until that phone is taken away on «Машины».
 «Отключить» ends the key at once; what the phone handed over before is still read.
 
 On the disk (`lib/report_uploads.js`, `lib/report_store.js`): `tg/in/up/<id>-<i>.<jpg|pdf>` and, written last by «send», the manifest `tg/in/up/<id>.json`; the bridge
 only reads there. The receiver removes both once the bridge's job has its own copies or has ended, after it wrote the id into `papers/uploads.json`. More: PAPERS.md «From the app».
 
+## The table of the car's state
+
+Since 0.43.0 («Техсостояние»; how it is counted: HEALTH.md). An older receiver answers 404 `not_found`: show no table. The words are the server's and ready to show. Made-up answers with every state:
+`node tools/health_check.js --answers=FILE` (`get.<car>`, `mark.<case>`).
+
+### `GET /api/app/v1/health?car=`
+
+As «Reading»; without `car`, or with one that is not there, the car that drove last. Before the first trip the table is empty and `car` is null. Members may be added, none goes away or changes its type.
+
+| member | |
+|---|---|
+| `rev` | send it back with a mark |
+| `today` | the server's day, `YYYY-MM-DD`. For «Отметить: сделано» fill in `today` and `odo.km` |
+| `head` | one ready sentence for the top and for «Машина»: «Пора: масло; скоро: страховка и ещё 1», «Ничего не просрочено»; it knows of the saved faults and says nothing calm beside one that should not be put off |
+| `counts` | `{ due, soon }`: the badge is `due` (or both, your choice). Muted rows are counted |
+| `odo` | `{ km, date, src: 'trips'\|'bmw' }` or null; `monthKm`: km a month or null |
+| `bmw` | `{ text }` or null: BMW's nearest service of any kind (BMW does not say which work) |
+| `visit` | `{ text, km\|null, date\|null, paper }` or null: the workshop's own next visit when it is the term of no row («Сервис ждёт на следующее обслуживание: …»): small, beside `bmw` |
+| `groups` | `[{ id, name }]` in order; a row names its `group` |
+| `rows` | **already sorted**: due, soon, the rest by group, `none` last. Fold those with `state: 'none'` («Нет данных · 7») |
+| `hidden` | `[{ id, name }]`: rows he put away; «Вернуть» = `hide` with `on: false` |
+| `asks` | at most 3 `{ id, paper, kind: 'where'\|'fitted'\|'done', text, options: [{ label, mark }] }`: a question the paper left open («Какие колодки?», «Куплено … Уже поставили?», «Это сделали?»). A tap sends `mark` as it is plus `id` and `rev` |
+
+#### A row
+- `state`: `due` «пора», `soon` «скоро», `ok` «в норме», `none` «нет данных», `age`: done once, and no term is known (discs, tyres): `stateText` is null, show no word and no
+  colour, only how long ago. Treat an unknown state as `age`.
+- `last`: null or `{ date|null, dateEst, km|null, kmEst, agoKm|null, agoDays|null, text, agoText|null }`. `text` and `agoText` are ready to show; «≈» is in them already.
+- `next`: null or `{ km|null, date|null, leftKm|null, leftDays|null, est, by, byText, text, about|null, aboutText|null }`. `km` is the odometer at which it is due, `left…` below 0: overdue.
+  `by`: `owner`, `paper`, `bmw`, `usual`; show `byText` in the opened row. `usual` is our default and never BMW's word. `about` (`YYYY-MM`): when the kilometres will be driven, only
+  when that comes before the date.
+  With `usual` write «обычно до …», never «просрочено», and not in the warning colour. `leftKm` is null with a `km` when the odometer is unknown or older than 60 days: the first of `notes` says so; with no date either the state is `age`.
+- `also`: null or what a less trusted source says («BMW считает: через 6 400 км или в октябре 2027»): small and grey.
+- `notes`: `[string]`, sentences to show in the opened row (the first may stand in the list). `facts`: `[{ label, text }]`, little lines («Сейчас» «стоят на машине с 14.11.2026»).
+- `interval`: `{ km|null, months|null, by: 'owner'|'usual'|null, text, why|null, can, usual: { km, months }|null }`: `text` and `why` explain where the term comes from. `can: false`: no
+  interval here, it ends on a day (`until: true`): «Отметить: сделано» then also offers «Действует до».
+- `seasons: true` (the row «Смена колёс»): «сделано» offers «летние / зимние / всесезонные» (`set`).
+- `mute`: reminders are off for this row. `soft: true`: said by less than a real term (our default against BMW or against a paper with kilometres alone, a workshop's advice, an entry of the car's fault memory): no reminder comes; draw it the same, with the first of `notes` under the name.
+- `advice`: `YYYY-MM-DD` or null: a workshop's advice that still stands: offer «Проверили, ещё ходит» (`checked`).
+- `history`: newest first, at most 40: `{ kind, kindText, date|null, dateEst, dateText, km|null, kmEst, kmText|null, part|null, sum|null, cur|null, sumText|null, seller|null, set|null, src, papers: [id], mark|null }`.
+  - `kind`: `done`, `part` (a top-up, the filter alone), `bought` (**not** fitted as far as we know), `advised`, `checked`, `unsure`. Only `done` is «сделано»; show `kindText` for every other.
+  - `papers`: ids of `GET /api/app/v1/papers`, the pages are there. Two ids: two papers of one visit, or the receipt for the part and the work.
+  - `mark`: the id of his own mark when this line came from it: offer «Отменить» (`undo`). `src`: `owner` or `paper`.
+  - `sum`: of this work's lines only, not of the whole paper; null when the paper does not split it.
+
+### `POST /api/app/v1/health/mark?car=`
+
+`Authorization: Bearer <key>`, `Content-Type: application/json`, at most 4096 bytes. What he marks himself; it is on the server's disk before the answer.
+
+`id`: 32 lower-case hex, made before the first try and the same in every try. `rev`: of the answer he was looking at. One of `row: "oil"` or `rows: ["pads_front", "pads_rear"]` (at most 4).
+
+| `do` | members | |
+|---|---|---|
+| `done` | `date` (`YYYY-MM-DD`, needed without `paper`), `km` or null (then it is taken from the trips), `next: { km, date }` optional («Действует до»), `set` optional: `summer` `winter` `all`, `paper` optional | with `paper`: «this paper was about this row», date and km are the paper's unless given; also turns a `bought` into done |
+| `checked` | `date` | looked at and still good: ends a workshop's advice before that day; moves nothing else |
+| `interval` | `km` (500-300 000) or null, `months` (1-240) or null | both null: back to the default. Only km given means only km: no months |
+| `hide` | `on: true\|false`; or `ask: "<id of asks>"` | puts a row away / brings it back; an ask: do not ask again |
+| `mute` | `on: true\|false` | |
+| `undo` | `of: "<id of a mark>"` | takes back any mark; `mark` in the answer to it is the id to keep for «Отменить» |
+
+Answers:
+
+| status | body |
+|---|---|
+| 201 | `{ ok, rev, said, mark, health }`: `said` is a ready line for the toast; `health` is the whole new table: replace yours. No `mark` after `undo` and a put-away ask |
+| 200 | the same with `known: true`, `said: null`: this `id` was taken before, or the mark was undone already. Treat as success |
+| 400 `bad_mark` / 404 `no_row`, `no_paper`, `no_mark` | our bug, or an app newer than the server; `retry: never` |
+| 409 `changed` | with `health`: the same row was marked elsewhere since `rev`. Show the new table, let him look, send again with a **new** `id` |
+| 422 `bad_value` | `field` (`date`, `km`, `months`, `next`, `set`, `on`, `row`) and `text` in Russian to show at the field |
+
+And the usual ones: 401, 404 `no_reports` (later: no trips yet, or `?car=` names a car that is not there: a mark never goes to another one), 413 `too_large`, 415 `bad_content_type`, 429 `busy` (backoff; one count with the changes of papers, 60 a minute a phone), 503 `not_ready`, 500 `internal`. A mark needs
+a connection; a try that got no answer is repeated with the same `id`.
+
+### On a paper
+
+`GET /api/app/v1/papers`: each paper has `table`, what it (or his last change of it) changed in the table, as a sentence («Обновил: масло. Дальше: масло обычно через 9 000 км или до 01.12.2027») or null: for its card; of a photo with several papers the first has it. It also has `until`, the
+last day of an insurance, an inspection or a vignette in words («09.01.2027») or null, and the same in `edit` as `YYYY-MM-DD`: a field of `paper/set` like the others, null: it is not on the paper.
+The 200 of `paper/set` and `paper/delete` has `health`: that sentence for this very change, or null.
+
 ## Never logged
 
-The code, a key, a phone's name; of a paper its id, its note, a file's name or type, anything read from it or typed over it. A change's line (`app_paper`) has `kind` (`ok`, `set`, `say`, `delete`), `result` and `reason`, and for `ok` how many papers. An upload's line (`app_upload`) has the address,
-`kind` (`page` or `send`), `result` (`ok`, `known`, `refused`, `error`), the refusal's word in `reason`, the page's number or the count in `n`, and `bytes`; a refusal
+The code, a key, a phone's name; of a paper its id, its note, a file's name or type, anything read from it or typed over it; of something said the words, their length, its id, the tone, a line that is remembered. A change's line (`app_paper`) has `kind` (`ok`, `set`, `say`, `delete`, `me`), `result` and `reason`, and for `ok` how many papers. A mark's (`app_health`) has `kind` (`done`, `hide`, …), `result` and `reason`: never of which row, nor what was typed or answered. An upload's line (`app_upload`) has the address,
+`kind` (`page`, `send`, or `say`: something said), `result` (`ok`, `known`, `refused`, `error`), the refusal's word in `reason`, the page's number or the count in `n`, and `bytes`; a refusal
 is logged at most once a minute a word.
 
 This is about the lines of the receiver and the bridge. A proxy in front keeps a log of its own, and a page's address carries the paper's id (`?id=`), as a photo's

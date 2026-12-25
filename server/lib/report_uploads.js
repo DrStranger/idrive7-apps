@@ -9,7 +9,7 @@
  *   papers/uploads.json             the ids whose hand-over was removed, for 60 days: a «send» that comes again is answered «known»
  *
  *   const Ups = require('./report_uploads');
- *   const ups = Ups.make({ cfg, log, rs, store, text, ready, serial, jobs, settled, paperAt, tell });      jobs, settled, paperAt, tell: report_papers.js's
+ *   const ups = Ups.make({ cfg, log, rs, store, text, ready, serial, jobs, settled, paperAt, tell, recent });      from jobs on: report_papers.js's
  *   await ups.known(id)                         a manifest, the list or a job of the bridge has this id: never a refusal, never a second job
  *   await ups.state()                           null: a «send» of a new paper would be taken now; else the refusal { status, error, retry,
  *                                               after, full? } (full: nothing at all is left of the month)
@@ -18,10 +18,13 @@
  *   await ups.send(id, pages, note, of)         the manifest. -> { status: 201 } | { status: 200, known } | a refusal (no_pages: missing); of: the
  *                                               paper these pages are to be added to, null: a new one
  *   await ups.say(id, note, of)                 his words about a paper, by the same way: a manifest without pages, under the same bounds
+ *   await ups.said(say)                         something said (VOICE.md; say: me.js sayOf): a manifest without pages and without a paper. As «send»
+ *   await ups.sayState()                        as state(), for something said
  *   ups.roots()                                 the papers (their n) with such a manifest that the bridge has not taken yet
  *   await ups.busy()                            Map(n -> words): the papers that are read again now, by these or by a reply in Telegram
  *   await ups.forget({ n, k })                  that paper is deleted (k null: the last one of its photo): the words and pages that wait for it go
- *   await ups.handed(jobs)                      at every look at the bridge's jobs: the hand-overs it has copies of go
+ *   await ups.handed(jobs)                      at every look at the bridge's jobs: the hand-overs it has copies of go; of something said, once it is over and
+ *                                               what may be learnt of it is in papers/me.json (a crash in between: me.js knows the id, nothing is learnt twice)
  *   await ups.old()                             at every sweep: what a crash or a phone left behind, what the bridge never took
  *   await ups.rows(papers)                      the app's rows of what is handed over and no paper yet, and of the corrections that failed (of);
  *                                               papers: those of the same answer: [{ id, at: when he changed or confirmed it last, last: the job it comes from }]
@@ -32,32 +35,39 @@
  * the next look or sweep removes. Both lists are in memory, read at the first use; every change of a file runs in report_web.js's queue
  * (serial), a body is read outside it.
  *
- * The bounds against a phone's key in the wrong hands (APP.md): 30 «send» in any 24 hours for all phones together, counted from the
+ * What was said has words that belong to nobody else: they are in the manifest alone (tg/in/up/<id>.json), from the request to the end of the job. No other
+ * file, no log and no error has them; what the bridge gives back is made of checked values (say.js).
+ *
+ * The bounds against a phone's key in the wrong hands (APP.md): 30 «send» and, counted apart, 60 things said in any 24 hours for all phones together, counted from the
  * manifests and uploads.json (so a restart or a broken list of the bridge resets nothing); 20 papers not read yet; tg/in/up at most 256 MiB
  * and 400 files; nothing new while the disk has less than RECV_MIN_FREE + 512 MiB, while the bridge is not reading, or once the month's
- * Claude money is used up. cfg.upDayMax, upWaitMax, upRoomBytes, upRoomFiles, upSpare, upKnownMax: the tests' own numbers.
+ * Claude money is used up. cfg.upDayMax, saidDayMax, upWaitMax, upRoomBytes, upRoomFiles, upSpare, upKnownMax: the tests' own numbers.
  *
  * Logged: report_papers { kind: 'upload', result: 'handed' | 'old' | 'error', reason }. Never an id, a note or a file's name.
  */
 const fsp = require('fs').promises;
+const Me = require('./me');
 const Paper = require('./paper');
 const { PULSE_STALE_MS } = require('./report_pages');
 
 const MiB = 1024 * 1024, DAY = 86400000;
 /** What one paper may be (the app is told them: `send.max`). */
 const MAX = Object.freeze({ pages: 10, jpeg: 4 * MiB, pdf: 15 * MiB, note: 500 });
-const LIMITS = Object.freeze({ upDayMax: 30, upWaitMax: 20, upRoomBytes: 256 * MiB, upRoomFiles: 400, upSpare: 512 * MiB, upKnownMax: 2000 });
+const LIMITS = Object.freeze({ upDayMax: 30, saidDayMax: 60, upWaitMax: 20, upRoomBytes: 256 * MiB, upRoomFiles: 400, upSpare: 512 * MiB, upKnownMax: 2000 });
 const ORPHAN_MS = DAY;              // pages that no «send» followed
 const NEVER_MS = 14 * DAY;          // a manifest the bridge never made a job of
 const FAILED_MS = 7 * DAY;          // a row of a paper that could not be read
 const KNOWN_MS = 60 * DAY;
 const ROWS_MAX = 40;
 const AGAIN = 'Перечитываю';
+/** What he said was understood and answered, only it is no record: the app does not call that a failure (say.js VERDICTS). */
+const ANSWERED = ['memory', 'question', 'other', 'harm'];
+const UNSAID = 'Так и не вышло записать. Скажите ещё раз';           // something said that failed without words of the bridge's
 /** A refusal: its status, the retry hint and the seconds of Retry-After (http.js apiError). */
 const NO = Object.freeze({
     not_ready: [503, 'backoff', 300], reading_off: [409, 'later', 600], month_limit: [409, 'later', 3600], day_limit: [429, 'backoff', 3600],
     too_many_waiting: [429, 'backoff', 3600], storage_full: [507, 'later', 3600], too_large: [413, 'never', 0], bad_page: [422, 'never', 0],
-    bad_upload: [400, 'never', 0], no_paper: [404, 'never', 0], changed: [409, 'never', 0], bad_value: [422, 'never', 0], paper_full: [409, 'never', 0], no_pages: [409, 'never', 0], internal: [500, 'backoff', 30]
+    bad_upload: [400, 'never', 0], bad_say: [422, 'never', 0], no_paper: [404, 'never', 0], changed: [409, 'never', 0], bad_value: [422, 'never', 0], paper_full: [409, 'never', 0], no_pages: [409, 'never', 0], internal: [500, 'backoff', 30]
 });
 /** What a page begins with: the bridge is the judge of the rest (tg/papers.js looksLike). */
 const MAGIC = {
@@ -73,14 +83,16 @@ function make(o) {
     const { cfg, log, rs, store, text } = o;
     const L = {};
     Object.keys(LIMITS).forEach((k) => { L[k] = isNum(cfg[k]) ? cfg[k] : LIMITS[k]; });
-    let open = new Map();               // id -> { at, n, of, k }: the manifests on the disk (at: its «send», n: its pages, of: the paper it is for, k: which of that photo's)
-    let done = new Map();               // id -> at: uploads.json
+    let open = new Map();               // id -> { at, n, of, k, say }: the manifests on the disk (at: its «send», n: its pages, of: the paper it is for, k: which of that photo's, say: something said)
+    let done = new Map();               // id -> { at, say }: uploads.json
     let loaded = false, loading = null, warnAt = -Infinity;
+
+    const mapOf = (list) => new Map(list.map((x) => [x.id, { at: x.at, say: x.say === true }]));
 
     /** What a manifest says of its paper; one that cannot be read counts by its file's time (the bridge makes a failed job of it). */
     async function entry(m, pages) {
         const v = (await rs.upRead(m.id)).value, good = !!v && typeof v === 'object' && isNum(v.at) && v.at > 0 && Array.isArray(v.pages);
-        return good ? { at: v.at, n: Math.min(v.pages.length, MAX.pages), of: Number.isSafeInteger(v.of) ? v.of : null, k: v.k } : { at: Math.round(m.mtime), n: Math.min(pages.filter((p) => p.id === m.id).length, MAX.pages), of: null };
+        return good ? { at: v.at, n: Math.min(v.pages.length, MAX.pages), of: Number.isSafeInteger(v.of) ? v.of : null, k: v.k, say: !!v.say } : { at: Math.round(m.mtime), n: Math.min(pages.filter((p) => p.id === m.id).length, MAX.pages), of: null };
     }
 
     /** Both lists as the disk has them. -> false while the folders or uploads.json cannot be used (said at most once a minute). */
@@ -92,7 +104,7 @@ function make(o) {
                 try {
                     const ups = await rs.readUps(), files = await rs.upList(), op = new Map();
                     for (const m of files.sends) op.set(m.id, await entry(m, files.pages));
-                    done = new Map(ups.map((x) => [x.id, x.at]));
+                    done = mapOf(ups);
                     open = op;
                     loaded = true;
                 } catch (e) {
@@ -119,17 +131,18 @@ function make(o) {
         return open.has(id) || done.has(id) || (await byUp()).map.has(id);
     }
 
-    /** Why an upload would not be read now (APP.md «Reading»): null, or the word. */
-    async function reading() {
+    /** Why an upload would not be read now (APP.md «Reading»): null, or the word. say: something said, which a bridge from before 0.43.0 does not know. */
+    async function reading(say) {
         const st = await rs.readTgStatus(), p = st && st.papers && typeof st.papers === 'object' ? st.papers : null;
-        if (!st || st.on !== true || !(cfg.now() - st.at <= PULSE_STALE_MS) || !p || p.on !== true) return 'reading_off';
+        if (!st || st.on !== true || !(cfg.now() - st.at <= PULSE_STALE_MS) || !p || p.on !== true || (say && p.say !== true)) return 'reading_off';
         return isNum(p.month_usd) && isNum(p.limit_usd) && p.month_usd >= p.limit_usd ? 'month_limit' : null;
     }
 
-    /** Seconds until one more «send» is taken, 0: now. Each counts by its own time, whatever became of the paper. */
-    function dayWait() {
-        const now = cfg.now(), ats = Array.from(open.values(), (x) => x.at).concat(Array.from(done.values())).filter((t) => now - t < DAY).sort((a, b) => b - a);
-        return ats.length < L.upDayMax ? 0 : Math.max(1, Math.ceil((ats[L.upDayMax - 1] + DAY - now) / 1000));
+    /** Seconds until one more «send» is taken, 0: now. Each counts by its own time, whatever became of the paper; what was said counts apart: a talkative day keeps no paper out. */
+    function dayWait(say) {
+        const now = cfg.now(), max = say ? L.saidDayMax : L.upDayMax;
+        const ats = Array.from(open.values()).concat(Array.from(done.values())).filter((x) => !!x.say === !!say && now - x.at < DAY).map((x) => x.at).sort((a, b) => b - a);
+        return ats.length < max ? 0 : Math.max(1, Math.ceil((ats[max - 1] + DAY - now) / 1000));
     }
 
     /** The papers handed over and not read yet: the manifests, and the bridge's new jobs whose manifest is gone. */
@@ -146,19 +159,19 @@ function make(o) {
     }
 
     /** What refuses a page and a «send» alike: the files cannot be used, nothing is being read. */
-    async function shut() {
+    async function shut(say) {
         if (!o.ready() || !(await load())) return no('not_ready');
-        const r = await reading();
+        const r = await reading(say);
         return r ? no(r) : null;
     }
     /** What refuses one more paper: the day's count, those still waiting. */
-    async function enough() {
-        const wait = dayWait();
+    async function enough(say) {
+        const wait = dayWait(say);
         return wait ? no('day_limit', { after: wait }) : (await unread()) >= L.upWaitMax ? no('too_many_waiting') : null;
     }
     /** The app asks before it begins: all of it, the disk as it was looked at last. */
-    async function state() {
-        return (await shut()) || (await enough()) || ((await low(false)) ? no('storage_full') : null);
+    async function state(say) {
+        return (await shut(say)) || (await enough(say)) || ((await low(false)) ? no('storage_full') : null);
     }
 
     /** tg/in/up with this page, in the place of the one it replaces, would be over its room. */
@@ -227,13 +240,38 @@ function make(o) {
                 try {
                     // (the bridge reads how the paper stands when it comes to the job: that is there first)
                     if (to) await o.tell();
-                    await rs.upSend(id, Object.assign({ v: 1, id, at, note, pages }, to ? { of: to.n, k: to.k } : {}));
+                    // (2: a bridge from before 0.43.0 would keep the words of a correction of something said; it refuses this one)
+                    await rs.upSend(id, Object.assign({ v: to && to.said ? 2 : 1, id, at, note, pages }, to ? { of: to.n, k: to.k } : {}, to && to.said ? { said: true } : {}));
                 } catch (e) { if (was) open.set(id, was); else open.delete(id); throw e; }
                 return { status: 201 };
             } catch (e) { return no('internal', { reason: codeOf(e) }); }
         });
     }
     const send = (id, n, note, of) => hand(id, n, note, of || null), say = (id, note, of) => hand(id, 0, note, of);
+
+    /** s: me.js sayOf(). at is the hand-over's, by which the day and the waiting are counted; when he said it (it may have waited in the phone for weeks) is say.at. */
+    function said(s) {
+        return o.serial(async () => {
+            try {
+                if (await known(s.id)) return { status: 200, known: true };
+                const why = (await shut(true)) || (await enough(true)) || ((await low(true)) ? no('storage_full') : null);
+                if (why) return why;
+                const at = cfg.now(), me = await rs.readMe(at, true), recent = await o.recent();
+                open.set(s.id, { at, n: 0, of: null, say: true });
+                try {
+                    await rs.upSend(s.id, { v: 1, id: s.id, at, note: null, pages: [], say: { text: s.text, at: s.at, tz: s.tz, me, recent } });
+                } catch (e) { open.delete(s.id); throw e; }
+                return { status: 201 };
+            } catch (e) { return no('internal', { reason: codeOf(e) }); }
+        });
+    }
+
+    /** What may be learnt of the things said that are over goes into the person's own file: into it as it is now, whatever he changed in the app meanwhile. */
+    async function learn(list) {
+        const now = cfg.now(), was = await rs.readMe(now);
+        const me = list.reduce((a, j) => (j.heard ? Me.learn(a, j.heard, { now, day: j.day || new Date(now).toISOString().slice(0, 10), id: j.up }).state : a), was);
+        if (me !== was) await rs.saveMe(me);
+    }
 
     const roots = () => Array.from(open.values(), (v) => v.of).filter((n, i, a) => n && a.indexOf(n) === i);
 
@@ -244,7 +282,7 @@ function make(o) {
 
     /** The list as it goes to the disk: the newest upKnownMax. must: ids that stay whatever their age (their hand-over is about to be removed). */
     const listOf = (map, must) => {
-        const all = Array.from(map, ([id, at]) => ({ id, at })).sort((a, b) => a.at - b.at);
+        const all = Array.from(map, ([id, x]) => Object.assign({ id, at: x.at }, x.say ? { say: true } : {})).sort((a, b) => a.at - b.at);
         let over = all.length - L.upKnownMax;
         return over > 0 ? all.filter((x) => (must && must.indexOf(x.id) >= 0) || over-- <= 0) : all;
     };
@@ -253,11 +291,11 @@ function make(o) {
     async function drop(ids, result) {
         if (ids.some((id) => !done.has(id))) {
             const next = new Map(done);
-            ids.forEach((id) => { if (!next.has(id)) next.set(id, (open.get(id) || { at: cfg.now() }).at); });
+            ids.forEach((id) => { if (!next.has(id)) next.set(id, open.get(id) || { at: cfg.now() }); });
             // (an id enters with the time of its «send», which may be older than all the list holds: the cut must not be the one being added)
             const keep = listOf(next, ids);
             await rs.saveUps(keep);
-            done = new Map(keep.map((x) => [x.id, x.at]));
+            done = mapOf(keep);
         }
         // only what the list on the disk really holds goes
         for (const id of ids) if (done.has(id)) { await rs.upDrop(id); open.delete(id); }
@@ -266,10 +304,14 @@ function make(o) {
 
     async function handed(jobs) {
         if (!(await load())) return;
-        const ids = [];
-        // named: the bridge has its own copies of the pages; not new: it is over. A new job without them still needs ours
-        jobs.forEach((j) => { if (j.up && open.has(j.up) && (j.named || j.state !== 'new') && ids.indexOf(j.up) < 0) ids.push(j.up); });
-        if (ids.length) await drop(ids, 'handed');
+        const over = new Map();
+        // named: the bridge has its own copies of the pages; not new: it is over. A new job without them still needs ours, as something said does till it is over
+        jobs.forEach((j) => { if (j.up && open.has(j.up) && (j.named || j.state !== 'new') && !over.has(j.up)) over.set(j.up, j); });
+        const ids = Array.from(over.keys()), told = ids.filter((id) => open.get(id).say), rest = ids.filter((id) => told.indexOf(id) < 0);
+        if (rest.length) await drop(rest, 'handed');
+        if (!told.length) return;
+        await learn(told.map((id) => over.get(id)).filter((j) => j.say));
+        await drop(told, 'handed');
     }
 
     async function old() {
@@ -295,7 +337,7 @@ function make(o) {
         const keep = listOf(done).filter((x) => now - x.at <= KNOWN_MS);
         if (keep.length !== done.size) {
             await rs.saveUps(keep);
-            done = new Map(keep.map((x) => [x.id, x.at]));
+            done = mapOf(keep);
         }
     }
 
@@ -346,13 +388,16 @@ function make(o) {
             } else if (j.state === 'read') {
                 // (the paper itself is in the same answer, or nothing will come of it: no row)
                 if (!byN.has(j.n) && !(await o.settled(j).catch(() => false))) row(id, 'waiting', null, at, n);
-            } else if (j.why !== 'del' && now - j.done <= FAILED_MS) row(id, 'failed', wordOf(Paper.WHY_RU, j.why) || Paper.WHY_RU.answer, at, n);
+            } else if (j.why !== 'del' && now - j.done <= FAILED_MS) {
+                row(id, 'failed', j.say ? j.text || UNSAID : wordOf(Paper.WHY_RU, j.why) || Paper.WHY_RU.answer, at, n);
+                if (j.say && j.text && ANSWERED.indexOf(j.why) >= 0) out.get(id).kind = j.why;
+            }
         }
         return Array.from(out.values()).sort((a, b) => b.at - a.at || (a.id < b.id ? -1 : 1)).slice(0, ROWS_MAX)
-            .map((x) => Object.assign({ id: x.id, state: x.state, text: x.text, sentText: x.sentText, pages: x.pages }, x.of ? { of: x.of } : {}, x.note ? { note: x.note } : {}));
+            .map((x) => Object.assign({ id: x.id, state: x.state, text: x.text, sentText: x.sentText, pages: x.pages }, x.of ? { of: x.of } : {}, x.note ? { note: x.note } : {}, x.kind ? { kind: x.kind } : {}));
     }
 
-    return { known, state, page, send, say, handed, old, rows, busy, roots, forget: forgetPaper };
+    return { known, state: () => state(false), sayState: () => state(true), page, send, say, said, handed, old, rows, busy, roots, forget: forgetPaper };
 }
 
 module.exports = { make, MAX, LIMITS, no };

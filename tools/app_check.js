@@ -19,6 +19,8 @@
  *      crashes between the steps, folders and a list that cannot be used, the log.
  *   8. A paper looked over on the phone (0.42.0): the four requests' key, shapes and pace, two phones at once, words and added pages with their
  *      bounds, `busy` and the rows with `of`, a paper deleted meanwhile.
+ *   9. Something said (server/VOICE.md): a bridge that does not know it, the key, the shapes, the one file that has his words, its own day's count,
+ *      the end of the job and what is learnt then (once, also after a crash in between), its rows; `me`: read, changed, broken, not readable.
  */
 const fs = require('fs');
 const os = require('os');
@@ -179,7 +181,8 @@ async function checkData() {
     fs.writeFileSync(file('cardata', 'out', 'state.json'), JSON.stringify({ v: 1, at: NOW, polled: NOW - MIN, f }));
     const b = (await api('state', a.k)).json, appCar = await api('car', a.k), siteCar = await RC.get(srv, '/ui/api/car');
     is(b.bmw, { at: t, head: 'Машина закрыта', tone: 'ok', sub: 'Двери, окна, багажник и капот закрыты', old: null, nums_at: t, fuel_l: 27, fuel_pct: 54, range_km: 380, odo_km: 61480,
-        tyres: { fl: { bar: 2.4, target: 2.5 }, fr: { bar: null, target: null }, rl: { bar: null, target: null }, rr: { bar: null, target: null } }, volt: 12.43, service: { text: 'через 9 000 км', late: false }, faults: 4 },
+        tyres: { fl: { bar: 2.4, target: 2.5 }, fr: { bar: null, target: null }, rl: { bar: null, target: null }, rr: { bar: null, target: null } }, volt: 12.43, service: { text: 'через 9 000 км', late: false }, faults: 4,
+        faults_more: false, faults_care: null, lock: 'locked', open: [], times: { fuel_l: t, range_km: t, odo_km: t, tyres: t, volt: t } },
     '3 BMW\'s data on the first screen (0.41.0): `bmw` is the car as BMW last told it, with BMW\'s own time');
     ok(siteCar.json && siteCar.json.bmw && JSON.stringify(b.bmw) === JSON.stringify(siteCar.json.bmw.car) && appCar.status === 200 && appCar.text === siteCar.text && appCar.text.indexOf('"bmw":{"state":"on"') > 0,
         '3 ... the very `car` object of the site\'s answer; /api/app/v1/car is still the site\'s text', [appCar.status, appCar.text.length, siteCar.text.length]);
@@ -473,7 +476,7 @@ async function checkUpKey() {
 async function checkUpReading() {
     const a = await world(), id = upId(), lines = () => LOGS.filter((l) => /"ev":"app_upload"/.test(l) && /"reason":"reading_off"/.test(l)).length, l0 = lines();
     const off = async () => { const p = await upPage(a.k, id, 1, jpg('off')), s = await upSend(a.k, { id, pages: 1 }); return [no(p), no(s), (await appPapers(a.k)).send]; };
-    const want = (why) => [[409, 'reading_off', 'later', '600'], [409, 'reading_off', 'later', '600'], { on: false, why, max: SEND_MAX }];
+    const want = (why) => [[409, 'reading_off', 'later', '600'], [409, 'reading_off', 'later', '600'], { on: false, why, max: SEND_MAX, say: false }];
     fs.unlinkSync(file('tg', 'out', 'status.json'));
     is(await off(), want('чтение документов на сервере не настроено'), '7 no bridge was ever here: a page and «send» are refused, the app is told why');
     reader(null, { on: false, why: 'no_token' });
@@ -499,7 +502,7 @@ async function checkUpTake() {
     const p1 = await upPage(a.k, id, 1, one), p2 = await upPage(a.k, id, 2, two);
     is([p1.status, p1.json, p2.status], [201, { ok: true }, 201], '7 a page: 201');
     is([upDir(), fs.readFileSync(upFile(id + '-1.jpg')).equals(one), mode(upFile(id + '-1.jpg')), mode(file('tg', 'in', 'up')), tmpFiles()], [[id + '-1.jpg', id + '-2.jpg'], true, '600', '700', []], '7 ... in tg/in/up byte for byte, the server\'s own to read, no tmp left');
-    is([(await rowsOf(a.k)), (await appPapers(a.k)).send], [[], { on: true, why: null, max: SEND_MAX }], '7 ... pages alone are no paper yet; the app is told that one would be taken, and how large');
+    is([(await rowsOf(a.k)), (await appPapers(a.k)).send], [[], { on: true, why: null, max: SEND_MAX, say: false }], '7 ... pages alone are no paper yet; the app is told that one would be taken, and how large');
     NOW += MIN;
     reader();
     const s = await upSend(a.k, { id, pages: 2, note: NOTE });
@@ -678,7 +681,7 @@ async function checkUpDay() {
     reader();
     const id = upId(), p = await upPage(a.k, id, 1, jpg('31')), r = await upSend(a.k, { id, pages: 1 }), g = await appPapers(a.k);
     is([ups().length, upDir().filter((f) => /json$/.test(f)).length, p.status, no(r)], [10, 20, 201, [429, 'day_limit', 'backoff', String(24 * 3600 - 30 * 60)]], '7 the 31st «send» within 24 hours: refused until the oldest of the 30 is a day old');
-    is(g.send, { on: false, why: 'на сегодня достаточно: сервер берёт 30 документов в сутки', max: SEND_MAX }, '7 ... the app is told before it sends');
+    is(g.send, { on: false, why: 'на сегодня достаточно: сервер берёт 30 документов в сутки', max: SEND_MAX, say: false }, '7 ... the app is told before it sends');
     await srv.close();
     await start(null, over);
     is(no(await upSend(a.k, { id, pages: 1 })), [429, 'day_limit', 'backoff', String(24 * 3600 - 30 * 60)], '7 ... a restart forgets none of them');
@@ -710,7 +713,7 @@ async function checkUpBounds() {
     // the disk
     a = await world({ RECV_MIN_FREE: String(Number.MAX_SAFE_INTEGER) });
     const z = upId(), full = await upPage(a.k, z, 1, jpg('full'));
-    is([no(full), upDir(), tmpFiles(), (await appPapers(a.k)).send], [[507, 'storage_full', 'later', '3600'], [], [], { on: false, why: 'на сервере мало места', max: SEND_MAX }], '7 a disk with less free than RECV_MIN_FREE + 512 MiB: 507');
+    is([no(full), upDir(), tmpFiles(), (await appPapers(a.k)).send], [[507, 'storage_full', 'later', '3600'], [], [], { on: false, why: 'на сервере мало места', max: SEND_MAX, say: false }], '7 a disk with less free than RECV_MIN_FREE + 512 MiB: 507');
 }
 
 const MONTH = 'лимит на чтение в этом месяце исчерпан, прочитаю с 1-го числа';
@@ -723,7 +726,7 @@ async function checkUpMonth() {
     reader({ month_usd: 10 });
     const p = await upPage(a.k, mine, 1, jpg('month')), s = await upSend(a.k, { id: mine, pages: 1 });
     is([no(p), no(s), (await appPapers(a.k)).send, upDir().length], [[409, 'month_limit', 'later', '3600'], [409, 'month_limit', 'later', '3600'],
-        { on: false, why: MONTH, max: SEND_MAX }, 2], '7 the month\'s limit used up: nothing new is taken, and the words name no setting and no Telegram');
+        { on: false, why: MONTH, max: SEND_MAX, say: false }, 2], '7 the month\'s limit used up: nothing new is taken, and the words name no setting and no Telegram');
     bjob(id);
     await bridge();
     is((await rowsOf(a.k)).map((x) => [x.id, x.state, x.text]), [[id, 'waiting', MONTH]], '7 ... the one taken before waits for the next month, and says so');
@@ -913,7 +916,7 @@ async function checkUpDisk() {
     await start();
     const np = await upPage(a.k, upId(), 1, body), ns = await upSend(a.k, { id: known, pages: 1 }), g = await appPapers(a.k);
     try { fs.chmodSync(list, 0o600); } catch (e) { /* gone: the check says so */ }
-    is([no(np), no(ns), g.send, g.waiting, upDir(), fs.existsSync(list) && fs.readFileSync(list).equals(was)], [[503, 'not_ready', 'backoff', '300'], [503, 'not_ready', 'backoff', '300'], { on: false, why: 'сервер не может записать файлы', max: SEND_MAX }, [], [], true],
+    is([no(np), no(ns), g.send, g.waiting, upDir(), fs.existsSync(list) && fs.readFileSync(list).equals(was)], [[503, 'not_ready', 'backoff', '300'], [503, 'not_ready', 'backoff', '300'], { on: false, why: 'сервер не может записать файлы', max: SEND_MAX, say: false }, [], [], true],
         '7 uploads.json not readable: 503, nothing is taken and nothing is written over it');
     is((await upSend(a.k, { id: known, pages: 1 })).json, { ok: true, id: known, known: true }, '7 ... readable again: its ids are known');
     await srv.close();
@@ -1080,6 +1083,142 @@ async function checkAddPage() {
     is([p.total, p.pages.length, (await rowsOf(a.k)).map((x) => x.id), fs.readdirSync(file('tg', 'queue')).filter((x) => /^paper-/.test(x))], ['120 дин', 3, [big], []], '8 ... read: the paper has three pages, its row is gone, nothing in Telegram');
 }
 
+/* ---------------- 9. something said (server/VOICE.md; what Claude makes of it: tools/say_check.js) ---------------- */
+
+const WORDS = 'WordCanary подвёз Гургена, химчистка вышла в 10к', ZONE = 'Europe/Belgrade';
+const thing = (o) => Object.assign({ id: upId(), text: WORDS, at: NOW - 3 * DAY, tz: ZONE }, o);
+const tell = (k, o, more) => pp(k, 'say', thing(o), more);
+const meFile = () => readJ(file('papers', 'me.json'));
+/** The files of the whole data folder that have a word of his. */
+function withWords() {
+    const l = [];
+    (function walk(d) { fs.readdirSync(d, { withFileTypes: true }).forEach((x) => { const f = path.join(d, x.name); if (x.isDirectory()) walk(f); else if (/wordcanary|гурген/i.test(x.name + fs.readFileSync(f, 'utf8'))) l.push(path.relative(dir, f)); }); })(dir);
+    return l;
+}
+/** The bridge's job of something said, and its end: `o` over it. */
+const sjob = (id, o) => bjob(id, Object.assign({ say: true, pages: [] }, o));
+const EURO = { asked: true, style: 'plain', drop: null, add: { kind: 'currency', manner: 'none', subject: 'none', word: '', currency: 'EUR', amount: null } };
+
+async function checkSaid() {
+    const a = await world(), can = async () => (await appPapers(a.k)).send.say;
+    is([no(await tell(a.k)), await can(), (await appPapers(a.k)).send.on], [[409, 'reading_off', 'later', '600'], false, true], '9 a bridge from before does not know what is said: refused, papers are taken as ever');
+    reader({ say: true });
+    const cookie = (await RC.login(srv)).cookie, b = thing(), type = { headers: bearer(a.k, 'text/plain') };
+    is([await can(), (await pp(null, 'say', b)).status, (await pp('x'.repeat(43), 'say', b)).status, (await pp(TOK, 'say', b)).status, (await pp(null, 'say', b, { headers: { 'content-type': 'application/json', cookie } })).status, (await api('say', a.k)).status, (await pp(a.k, 'say', b, type)).status, upDir()],
+        [true, 401, 401, 401, 401, 405, 415, []], '9 a bridge that does: the phone\'s key alone, a POST, JSON');
+    const bad = [];
+    for (const x of ['{"id":"' + upId() + '","text":"' + WORDS, 'null', '[]', '{}', thing({ id: 'x' }), thing({ id: '../../me' }), thing({ text: 5 }), thing({ text: ' \n' }), thing({ text: 'я'.repeat(1001) }), thing({ at: '1' }), thing({ tz: 'Mars/Base' }), thing({ tz: undefined })]) { const r = await pp(a.k, 'say', x); bad.push([r.status, r.text]); }
+    ok(bad.every(([st, t]) => st === 422 && t === '{"ok":false,"error":"bad_say","retry":"never"}') && !upDir().length, '9 another shape: one answer for all, never again, and nothing of what was sent in it', bad);
+    is([no(await pp(a.k, 'say', JSON.stringify(b) + ' '.repeat(17 * 1024))), upDir()], [[413, 'too_large', 'never', null], []], '9 ... over 16 KiB');
+
+    // taken: his words are in one file
+    const r = await pp(a.k, 'say', b), m = readJ(upFile(b.id + '.json'));
+    is([r.status, r.json, m, withWords()], [201, { ok: true, id: b.id }, { v: 1, id: b.id, at: NOW, note: null, pages: [], say: { text: WORDS, at: b.at, tz: ZONE, me: meFile(), recent: [] } }, ['tg/in/up/' + b.id + '.json']], '9 taken: a manifest with his words, when and where he said it, and how to talk to him; no other file has a word of it');
+    is([(await fs.promises.stat(upFile(b.id + '.json'))).mode & 0o777, (await fs.promises.stat(file('papers', 'me.json'))).mode & 0o777, await rowsOf(a.k)], [0o600, 0o600, [{ id: b.id, state: 'waiting', text: null, sentText: WHEN, pages: 0 }]], '9 ... for this server alone; the app has a row');
+    reader({ on: false, why: 'no_key', say: true });
+    const again = await pp(a.k, 'say', b), other = await pp(a.k, 'say', { id: b.id, text: 7 });
+    is([again.status, again.json, other.status, no(await tell(a.k)), await can()], [200, { ok: true, id: b.id, known: true }, 200, [409, 'reading_off', 'later', '600'], false], '9 the same one again is known, before anything else is looked at; a new one is refused while nothing is read');
+    reader({ say: true, month_usd: 10 });
+    is([no(await tell(a.k)), await can()], [[409, 'month_limit', 'later', '3600'], false], '9 ... and when the month\'s money is used up');
+    reader({ say: true });
+    is([(await tell(a.k, { text: 'я'.repeat(1000) })).status, (await pp(a.k, 'say', JSON.stringify(thing({ text: '\u0001' + 'я'.repeat(999) })).replace(/я/g, '\\u044f'))).status], [201, 201], '9 1000 characters, however they are written');
+
+    // the bridge has the job: his words are needed until it is over
+    const j = sjob(b.id);
+    await bridge();
+    is([fs.existsSync(upFile(b.id + '.json')), ups(), (await rowsOf(a.k))[0].state], [true, [], 'waiting'], '9 the bridge has the job: the hand-over stays, for the words are read out of it');
+    // meanwhile he changes the tone; then it is over, with something to learn
+    is((await pp(a.k, 'me', { tone: 'mate' })).json, { ok: true, tone: 'mate', adapt: true, may: null, lines: [] }, '9 «me»: the tone');
+    const was = fs.readFileSync(upFile(b.id + '.json'));
+    Object.assign(j, { state: 'read', bills: 1, done: NOW, model: 'claude-opus-5-6', notes: ['пятно на сиденье'], line: 'Записал: химчистка салона, 10 000 дин', heard: EURO, day: '2026-12-13' });
+    j.result = PaperLib.clean({ papers: [{ kind: 'service', title: 'Химчистка салона', pages: [], date: '2026-12-13', total: 10000, currency: 'RSD' }] }, NOW).papers;
+    await bridge();
+    const g = await appPapers(a.k), p = g.papers[0];
+    is([g.papers.length, p.said, p.line, p.note, p.src, p.up, p.title, p.total, p.pages, g.waiting.some((x) => x.id === b.id)], [1, b.id, 'Записал: химчистка салона, 10 000 дин', 'пятно на сиденье', 'say', b.id, 'Химчистка салона', '10 000 дин', [], false], '9 over: a record that names what was said, with the line for him');
+    is([fs.existsSync(upFile(b.id + '.json')), withWords(), readJ(file('papers', 'uploads.json')).ups], [false, [], [{ id: b.id, at: NOW, say: true }]], '9 ... his words are nowhere any more; the id is kept');
+    const s1 = meFile();
+    is([s1.tone, s1.lines.map((x) => [x.kind, x.currency]), (await api('me', a.k)).json.lines.map((x) => x.id)], ['mate', [['currency', 'EUR']], [s1.lines[0].id]], '9 ... what he asked to remember is there, and the tone that he changed meanwhile stands');
+    // it died after that was learnt and before the hand-over went: the next one does it once more
+    await srv.close();
+    fs.writeFileSync(upFile(b.id + '.json'), was, { mode: 0o600 });
+    fs.rmSync(file('papers', 'uploads.json'));
+    await start();
+    await bridge();
+    is([meFile(), fs.existsSync(upFile(b.id + '.json')), ups(), (await appPapers(a.k)).papers.length], [s1, false, [b.id], 1], '9 a crash between the two: nothing is learnt twice, the hand-over goes');
+
+    // its ends without a record
+    const [w1, w2, w3] = [upId(), upId(), upId()], ends = { memory: upId(), question: upId(), harm: upId(), refused: upId(), long: upId(), answer: upId() };
+    for (const id of [w1, w2, w3].concat(Object.values(ends))) await tell(a.k, { id });
+    is(meFile(), s1, '9 (nothing is learnt before it is over)');
+    sjob(w1, { state: 'failed', why: 'other', text: 'Не вижу здесь записи о машине. Скажи, что сделали и сколько вышло', heard: { style: 'plain', asked: false, drop: null, add: null }, day: '2026-12-13', done: NOW });
+    sjob(w2, { state: 'failed', why: 'tries', done: NOW });
+    sjob(w3, { why: 'limit' });
+    Object.keys(ends).forEach((why) => sjob(ends[why], { state: 'failed', why, text: 'Слова моста', heard: null, day: '2026-12-13', done: NOW }));
+    await bridge();
+    const all = await rowsOf(a.k), rows = [w1, w2, w3].map((id) => all.find((x) => x.id === id) || {}).map((x) => [x.id, x.state, x.text]);
+    is([rows, fs.existsSync(upFile(w1 + '.json')), fs.existsSync(upFile(w2 + '.json')), fs.existsSync(upFile(w3 + '.json'))],
+        [[[w1, 'failed', 'Не вижу здесь записи о машине. Скажи, что сделали и сколько вышло'], [w2, 'failed', 'Так и не вышло записать. Скажите ещё раз'], [w3, 'waiting', 'лимит на чтение в этом месяце исчерпан, прочитаю с 1-го числа']], false, false, true], '9 no record: a row with the bridge\'s words, or ours, or what it waits for');
+    is(Object.keys(ends).map((why) => ends[why]).concat(w1, w2, w3).map((id) => (all.find((x) => x.id === id) || {}).kind || null), ['memory', 'question', 'harm', null, null, null, 'other', null, null], '9 ... what was understood and answered says so (`kind`), what could not be read or waits has none');
+    ok(all.every((x) => 'kind' in x === (x.kind !== undefined)) && all.filter((x) => x.pages).every((x) => !('kind' in x)), '9 ... and a document never has one');
+    ok(!fs.readdirSync(file('tg', 'queue')).some((x) => /^paper-/.test(x)), '9 ... of all this nothing in Telegram');
+
+    // words about it, in the app: a correction, whose manifest says that no paper is behind it
+    const c = sayId();
+    is([(await pp(a.k, 'paper/say', { id: p.id, say: c, text: 'WordCanary не 10, а 12' })).status, [readJ(upFile(c + '.json'))].map((m) => [m.v, m.said])[0], (await onePaper(a.k, p.id)).busy], [201, [2, true], 'Перечитываю'], '9 a correction of it: marked, for the bridge keeps no word of that one either');
+    const j2 = bjob(c, { of: j.n, k: 1, said: true, note: null, words: true, pages: [], state: 'read', bills: 1, done: NOW });
+    j2.result = PaperLib.clean({ papers: [{ kind: 'service', title: 'Химчистка салона', pages: [], date: '2026-12-13', total: 12000, currency: 'RSD', said: ['total'] }] }, NOW).papers;
+    await bridge();
+    const p2 = await onePaper(a.k, p.id);
+    is([p2.total, p2.said, p2.note, p2.busy, p2.line, withWords().filter((f) => f.indexOf(w3) < 0 && !/up\//.test(f))], ['12 000 дин', b.id, 'пятно на сиденье', null, null, []], '9 ... corrected: it still names what was said and has its note, the line of the first reading is gone');
+
+    // a paper is no thing said, and the other way round
+    const id = await filed(a.k), f = await onePaper(a.k, id);
+    is([f.said, f.line, 'src' in f], [null, null, false], '9 a paper that was read says nothing of the kind');
+}
+
+/** What is said has a day's count of its own. */
+async function checkSaidDay() {
+    const over = { upDayMax: 1, saidDayMax: 2 }, a = await world(null, over), day = [429, 'day_limit', 'backoff', '86400'];
+    reader({ say: true });
+    const st = [(await tell(a.k)).status, (await tell(a.k)).status, no(await tell(a.k)), (await appPapers(a.k)).send.say, (await appPapers(a.k)).send.on];
+    await paper(a.k);
+    is([st, no(await upSend(a.k, { id: upId(), pages: 1 }))], [[201, 201, day, false, true], day], '9 so many a day, and as many papers as before beside them');
+    upDir().filter((x) => /json$/.test(x)).map((x) => readJ(upFile(x))).filter((m) => m.say).forEach((m) => sjob(m.id, { state: 'failed', why: 'other', text: 'x', done: NOW }));
+    await bridge();
+    await srv.close(); await start(null, over);
+    is([ups().length, no(await tell(a.k))], [2, day], '9 ... also when they are over, and after a restart');
+    NOW += DAY;
+    reader({ say: true });
+    is((await tell(a.k)).status, 201, '9 ... a day later again');
+}
+
+/** GET and POST me: how he is talked to, and what is remembered. */
+async function checkMe() {
+    const a = await world(), get = async () => (await api('me', a.k)).json, set = async (b) => { const r = await pp(a.k, 'me', b); return [r.status, r.json]; }, calm = { tone: 'calm', adapt: true, may: null, lines: [] };
+    is([(await api('me')).status, (await api('me', TOK)).status, (await pp(null, 'me', { tone: 'own' })).status, await get(), meFile()], [401, 401, 401, calm, null], '9 «me»: the phone\'s key alone; looking writes nothing');
+    is([await set({ tone: 'own' }), await set({ adapt: false }), (await get()).adapt, meFile().tone], [[200, Object.assign({ ok: true }, calm, { tone: 'own' })], [200, Object.assign({ ok: true }, calm, { tone: 'own', adapt: false })], false, 'own'], '9 ... the tone, the switch');
+    const l = [];
+    for (const b of [{ tone: 'boss' }, { adapt: 1 }, { forget: 'x' }, { lines: [] }, { tone: 'calm', adapt: 'x' }]) { const [st, j] = await set(b); l.push([st, j.error, JSON.stringify(j).indexOf('boss') < 0]); }
+    is([l, (await set({}))[0], (await set('['))[0], (await pp(a.k, 'me', { tone: 'calm' }, { headers: bearer(a.k, 'text/plain') })).status, (await get()).tone], [Array(5).fill([422, 'bad_value', true]), 400, 400, 415, 'own'], '9 ... another shape: refused, nothing changes');
+    // lines: one goes, then all
+    const st = Object.assign(meFile(), { adapt: true, lines: [{ id: 'a'.repeat(12), at: NOW, kind: 'currency', currency: 'EUR' }, { id: 'b'.repeat(12), at: NOW, kind: 'car', word: 'Ласточка' }] });
+    fs.writeFileSync(file('papers', 'me.json'), JSON.stringify(st));
+    const two = (await get()).lines, left = (await set({ forget: ['a'.repeat(12)] }))[1].lines.map((x) => x.id), none = (await set({ forget: 'all' }))[1].lines;
+    is([two.length, two.every((x) => typeof x.text === 'string' && x.text && Object.keys(x).join() === 'id,text'), left, none, (await get()).lines], [2, true, ['b'.repeat(12)], [], []], '9 ... the lines in words; one forgotten, then all');
+    // a file that cannot be read is not written over; a broken one is set aside
+    const f = file('papers', 'me.json'), text = fs.readFileSync(f, 'utf8');
+    fs.chmodSync(f, 0);
+    reader({ say: true });
+    const shut = [(await api('me', a.k)).status, (await set({ tone: 'calm' }))[0], (await tell(a.k)).status, upDir().length];
+    fs.chmodSync(f, 0o600);
+    is([shut.map((x) => x >= 500 || x === 0), fs.readFileSync(f, 'utf8') === text], [[true, true, true, true], true], '9 «me» cannot be read: said so, nothing is taken and nothing is written over it');
+    fs.writeFileSync(f, '{"v":1,"to');
+    is([await get(), fs.existsSync(f + '.bad'), (await set({ tone: 'mate' }))[1].tone, meFile().tone], [calm, true, 'mate', 'mate'], '9 ... broken: set aside, begun anew');
+    let n = 0;
+    for (let i = 0; i < 61; i++) if ((await set({ tone: 'calm' }))[0] === 429) n++;
+    ok(n > 0, '9 ... changes have the pace of the papers\'', n);
+}
+
 function checkUpLogs() {
     const log = LOGS.join(''), lines = LOGS.filter((l) => /"ev":"app_upload"/.test(l)), has = (re) => lines.some((l) => re.test(l));
     ok(has(/"kind":"page","n":1,"bytes":\d+,"result":"ok"/) && has(/"kind":"send","n":2,"result":"ok"/) && has(/"result":"known"/) && has(/"result":"refused","reason":"day_limit"/) && has(/"result":"refused","reason":"busy"/) && has(/"result":"error"/),
@@ -1090,6 +1229,9 @@ function checkUpLogs() {
     const looked = LOGS.filter((l) => /"ev":"app_paper"/.test(l));
     ok(['ok', 'set', 'say', 'delete'].every((k) => looked.some((l) => l.indexOf('"kind":"' + k + '"') > 0 && /"result":"ok"/.test(l))) && looked.some((l) => /"reason":"changed"/.test(l)) && !/скидк|Полис|итог|"total"|"id"/.test(looked.join('')),
         '8 the log of what is changed on the phone: the kind and how it ended, no word, no field, no id', looked.slice(0, 4).join(''));
+    const spoken = lines.filter((l) => /"kind":"say"/.test(l));
+    ok(spoken.some((l) => /"result":"ok"/.test(l)) && spoken.some((l) => /"result":"known"/.test(l)) && spoken.some((l) => /"reason":"bad_say"/.test(l)) && !/WordCanary|Гурген/i.test(log) && !/"(?:n|bytes|len|chars)":/.test(spoken.join('')),
+        '9 the log of what is said: that it was and how it ended, no word and not how long it was', spoken.slice(0, 4).join(''));
     ok(!/refused log fields/.test(log), '7 ... every field is one the log takes');
 }
 
@@ -1097,7 +1239,7 @@ function checkUpLogs() {
     const t0 = Date.now();
     setTimeout(() => { console.log('FAIL app_check did not finish in 120 s'); process.exit(1); }, 120000).unref();
     const parts = [checkCode, checkKey, checkData, checkRevoke, checkQuiet, checkReview, checkSaveBody, checkUpKey, checkUpReading, checkUpTake, checkUpRefuse, checkUpSlots, checkUpGone, checkUpIdle, checkUpSends, checkUpDay, checkUpBounds, checkUpMonth, checkUpBridge, checkUpKnownCut, checkUpOld,
-        checkUpCrash, checkUpDisk, checkLookKey, checkLookPace, checkSay, checkSayBounds, checkAddPage, async () => checkUpLogs()];
+        checkUpCrash, checkUpDisk, checkLookKey, checkLookPace, checkSay, checkSayBounds, checkAddPage, checkSaid, checkSaidDay, checkMe, async () => checkUpLogs()];
     for (const f of parts) await f().catch((e) => ok(false, f.name + ' threw', e.stack));
     await srv.close();
     TMP.forEach((d) => { try { fs.chmodSync(d, 0o700); } catch (e) { /* gone */ } fs.rmSync(d, { recursive: true, force: true }); });

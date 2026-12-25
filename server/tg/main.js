@@ -13,9 +13,12 @@
  *     over: now, sleep(ms) (a virtual clock), api ('http://127.0.0.1:<port>', a fake Bot API), pollTimeoutS,
  *           queueEveryMs (5000), pulseMs (300000), claude ('http://127.0.0.1:<port>', a fake Claude API)
  *
+ * What an entry of the car's fault memory means is tg/faults.js's (server/PAPERS.md «The codes of faults»): codes in, a dictionary out.
+ *
  * Files (one writer each, CONTRACT §3.3): it writes only tg/out/* (through its tmp tg/tmp-n) and deletes the files of
- * tg/queue/ it sent or refused; it reads tg/in/control.json, tg/in/answers.json, tg/in/papers.json, the queue, and the papers
+ * tg/queue/ it sent or refused; it reads tg/in/control.json, tg/in/answers.json, tg/in/papers.json, tg/in/faults.json, the queue, and the papers
  * sent from the phone app, which the receiver hands over in tg/in/up/ (read, never changed or removed here: tg/papers.js).
+ * tg/say_mate.json, when the server's owner has put one there: his own examples of the tone with swearing (server/VOICE.md), read at the start.
  * The token and the Claude key live in this process's memory only: never in a log line, a file, an error text or a message.
  * The chat id is in tg/out/chat.json only. The binding code is never seen here, only its sha256 (tg/in/control.json).
  */
@@ -27,14 +30,16 @@ const Price = require('../lib/fuel_price');
 const B = require('./bot');
 const Claude = require('./claude');
 const Papers = require('./papers');
+const Say = require('./say');
+const Faults = require('./faults');
 
-const VERSION = '0.42.0';
+const VERSION = '0.43.0';
 const UA = 'catrec-tg/' + VERSION;
 const API = 'https://api.telegram.org';
 const TOKEN_RE = /^\d{1,20}:[A-Za-z0-9_-]{20,100}$/;
 /** «Машина не закрыта» and «Открыто»: an hour later they are more likely wrong than of use. */
 const BRIEF_RE = /^bmw-(lock|open)-/;
-const QUEUE_RE = /^(trip|fuel|price|paper|sum|test|auth|bmw)-[A-Za-z0-9-]{1,110}\.json$/;
+const QUEUE_RE = /^(trip|fuel|price|paper|sum|test|auth|bmw|health)-[A-Za-z0-9-]{1,110}\.json$/;
 const DAY = 86400000, HOUR = 3600000, MIN = 60000;
 const SENT_KEEP = 200;
 const PRICES_KEEP = 50;
@@ -51,7 +56,7 @@ const TEXTS = {
     help: '/status — запас, пробег и шины на последнем выключении; /last — последняя поездка; на сообщение о заправке можно ответить ценой: суммой или за литр; ' +
         'пришлите фото чека или заказ-наряда — прочитаю и запишу; ответом на мой ответ можно поправить или добавить фото и PDF'
 };
-const LOG_FIELDS = ['method', 'sent_n', 'failed_n', 'wait_s', 'updates', 'type', 'req', 'pages', 'tries'];
+const LOG_FIELDS = ['method', 'sent_n', 'failed_n', 'wait_s', 'updates', 'type', 'req', 'pages', 'tries', 'left'];
 const REFUSED = Log.allow(LOG_FIELDS);
 const isNum = (v) => typeof v === 'number' && isFinite(v);
 const isInt = (v) => typeof v === 'number' && Math.floor(v) === v;
@@ -109,6 +114,7 @@ function start(opts) {
         st.status.at = now();
         st.status.chat = st.chat.chat_id !== null;
         st.status.papers = papers.status();
+        st.status.faults = faults.status();
         return save('status.json', st.status);
     };
     const writeChat = () => save('chat.json', st.chat);
@@ -330,8 +336,11 @@ function start(opts) {
         sent: () => st.sent, prices: () => st.prices, closed: () => st.closed, ready: () => !st.needMe && !bad(), changed: writeStatus,
         say: (text) => (st.chat.chat_id === null ? false : reply(st.chat.chat_id, text)),
         can: () => st.chat.chat_id !== null,                               // a chat is bound: a failure can be said at all
+        idle: () => faults.step(),
         typing: async () => st.chat.chat_id !== null && (await bot.call('sendChatAction', { chat_id: st.chat.chat_id, action: 'typing' }, 10000)).ok
     });
+
+    const faults = Faults.make({ dir, now, log, set: claude, api: claudeApi, look: /^(on|1|true|yes)$/i.test(String(env.RECV_CLAUDE_FAULTS || '').trim()), papers, closed: () => st.closed, changed: writeStatus });
 
     /**
      * The bound owner's papers and prices of a batch, before its offset is saved: a command may be lost by a crash, these may not.
@@ -498,6 +507,9 @@ function start(opts) {
         if (!(await dirsReady())) return;
         await load();
         await papers.load();
+        await faults.load();
+        const jokes = Say.examples(await IO.readJson(path.join(dir, 'say_mate.json')));
+        if (jokes) log.info('tg_tone', { n: jokes });
         claude.warn.forEach((name) => log.warn('tg_paper', { why: 'setting', name }));
         if (!token || !TOKEN_RE.test(token) || !bot.usable) {
             st.status.on = false;

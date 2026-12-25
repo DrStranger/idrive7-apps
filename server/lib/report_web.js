@@ -30,7 +30,9 @@
  *   - the car between the trips, by BMW CarData (report_bmw.js; server/CARDATA.md): the block «По данным BMW» on «Состояние» from the files of
  *     the cardata helper, its three buttons, and at the end of every sweep the two warnings («Машина не закрыта», «Открыто: …») and the note
  *     of a lost access, in the same queue (serial).
- *   - the pages: /car («Состояние»), /papers («Документы»), /records («Рекорды»), /tg («Telegram»), the «Отчёт» box on the trip page, a
+ *   - the table of the car's state (report_health.js, health.js; server/HEALTH.md): counted from the papers, the owner's marks, BMW's word and
+ *     the trips; what a paper changed in it goes into the paper's answer; at the end of a sweep, after BMW's, what is due is told once.
+ *   - the pages: /car («Состояние»), /car/health («Техсостояние»), /papers («Документы»), /records («Рекорды»), /tg («Telegram»), the «Отчёт» box on the trip page, a
  *     paper's photo /ui/papers/<file>; the actions /tg/code, /tg/unbind, /tg/test, /car/wheels, /car/wheels-undo, /papers/delete,
  *     /bmw/connect, /bmw/disconnect, /bmw/refresh (same-origin checked by receiver.js).
  *
@@ -43,6 +45,7 @@ const crypto = require('crypto');
 const { pipeline } = require('stream/promises');
 const Config = require('./config');
 const Log = require('./log');
+const Me = require('./me');
 const H = require('./http');
 const T = require('./trips');
 const C = require('./report_calc');
@@ -55,6 +58,7 @@ const Pay = require('./report_price');
 const Papers = require('./report_papers');
 const Ups = require('./report_uploads');
 const Bmw = require('./report_bmw');
+const Table = require('./report_health');
 const { RepStore } = require('./report_store');
 
 const LOG_FIELDS = ['complete', 'runs', 'warn_n', 'queued', 'silent', 'left', 'removed_n', 'dir', 'runs_car'];
@@ -216,15 +220,17 @@ async function make(ctx) {
     }
 
     // (each needs the other: the papers tell the uploads which jobs the bridge has, the uploads ask the papers for them)
-    let ups = null;
+    let ups = null, table = null;
     const papers = Papers.make({
         cfg, log, rs, text, pay, multi: manyCars, sent: sentList, newestCar, ready: () => dirs.rep && dirs.tg,
         unsettled: async (car) => unsettled(car, await rs.index(car), store.list().filter((v) => v.car === car)),
-        handed: (jobs) => ups.handed(jobs), old: () => ups.old(), roots: () => ups.roots(), forget: (x) => ups.forget(x)
+        handed: (jobs) => ups.handed(jobs), old: () => ups.old(), roots: () => ups.roots(), forget: (x) => ups.forget(x),
+        table: (before, after) => table.line(before, after), oil: (car) => table.oil(car)
     });
-    ups = Ups.make({ cfg, log, rs, store, text, ready: () => dirs.rep && dirs.tg, serial, jobs: () => papers.jobs(), settled: (j) => papers.settled(j), paperAt: (id) => papers.paperAt(id), tell: () => papers.tell() });
+    ups = Ups.make({ cfg, log, rs, store, text, ready: () => dirs.rep && dirs.tg, serial, jobs: () => papers.jobs(), settled: (j) => papers.settled(j), paperAt: (id) => papers.paperAt(id), tell: () => papers.tell(), recent: () => papers.recent() });
     // the car between the trips, by BMW CarData: the helper's files as «Состояние» shows them, its buttons, the two warnings
-    const bmw = Bmw.make({ cfg, log, env, rs, store, text, newestCar, sent: sentList, dirs: () => dirs, ensureDirs });
+    const bmw = Bmw.make({ cfg, log, env, rs, store, text, newestCar, sent: sentList, dirs: () => dirs, ensureDirs, done: (car) => table.done(car) });
+    table = Table.make({ cfg, log, env, rs, text, newestCar, multi: manyCars, bmw, sent: sentList });
 
     /**
      * Queues the trip's message when every condition holds (REPORTS.md "The queue"). -> { queued: { at, id } | null,
@@ -761,6 +767,7 @@ async function make(ctx) {
         if (!closed) await serial(() => pay.refresh()).catch((e) => log.warn('report_price', { result: 'error', reason: e.code || 'error' }));
         await serial(() => summaries(store.list()));
         if (!closed) await serial(() => bmw.step()).catch((e) => log.warn('bmw_warn', { result: 'error', reason: e.code || 'error' }));
+        if (!closed) await serial(() => table.step());
         if (!answersDone && d.tg) { try { await writeAnswers(); } catch (e) { /* the next pass */ } }
         const left = all.length - todo.length;
         if (left) log.info('report_sweep', { n: done, left });
@@ -839,7 +846,7 @@ async function make(ctx) {
     async function papersAction(req, res, name, form) {
         const back = (m) => H.redirect(res, '/papers?m=' + m), id = String(form.get('id') || '');
         const d = await ensureDirs();
-        return d.rep && d.tg ? back(await serial(() => papers.remove(id))) : back('norep');
+        return d.rep && d.tg ? back((await serial(() => papers.remove(id))).code) : back('norep');
     }
 
     /**
@@ -863,10 +870,36 @@ async function make(ctx) {
             if (r === 'nopaper') return Ups.no('no_paper');
             if (r.bad !== undefined) return Ups.no('bad_value', { field: r.bad });
             const paper = await pages.data.appPaper(id);
-            return r === 'saved' ? { status: 200, paper } : Ups.no('changed', { paper });
+            return r === 'saved' ? { status: 200, paper, health: paper.table } : Ups.no('changed', { paper });
         }),
-        remove: change(async (id) => ((await papers.remove(id)) === 'error' ? Ups.no('internal') : { status: 200 }))
+        remove: change(async (id) => { const r = await papers.remove(id); return r.code === 'error' ? Ups.no('internal') : { status: 200, health: r.table }; }),
+        // how to talk to him and what is remembered (me.js), in the same queue as what is learnt of a thing said; body: undefined to look only
+        me: change(async (body) => {
+            const now = cfg.now(), was = await rs.readMe(now), r = body === undefined ? { state: was } : Me.change(was, body, now);
+            if (!r.state) return Ups.no('bad_value', r.bad ? { field: r.bad } : {});
+            if (r.state !== was) await rs.saveMe(r.state);
+            return { status: 200, me: Me.shape(r.state) };
+        })
     };
+
+    /* ---------------- the table of the car's state ---------------- */
+
+    /** GET .../health: the car asked for, else the one that drove last. */
+    async function health(want) {
+        return (await table.count((await rs.cars()).indexOf(want) >= 0 ? want : await newestCar())).answer;
+    }
+    /** POST .../health/mark -> { status, body } or a refusal as Ups.no. A car that is named and is not there gets no other one's marks. */
+    async function healthMark(want, body) {
+        if (!(await ensureDirs()).rep) return Ups.no('not_ready');
+        return serial(async () => {
+            const car = want ? ((await rs.cars()).indexOf(want) >= 0 ? want : null) : await newestCar();
+            if (car === null) return { status: 404, error: 'no_reports', retry: 'later', after: 3600 };
+            try { return await table.mark(car, body); } catch (e) {
+                log.warn('health', { kind: 'mark', result: 'error', reason: e.code || 'error' });
+                return Ups.no('internal');
+            }
+        });
+    }
 
     /** GET /ui/papers/<file>: a page of a paper as he sent it. A stranger's file: nothing in it may run, a PDF is only for saving. */
     async function paperPage(req, res, name) {
@@ -938,15 +971,16 @@ async function make(ctx) {
         return ctx.ui.notFound(res);
     }
 
-    const pages = P.make({ cfg, store, rs, text, ui: ctx.ui, waitH, readiness, basisOf, sameBasis, sameSegs, waiting, sortsOf, newestCar, papers, ups, code, control, dirsOk: () => dirs, bmw });
+    const pages = P.make({ cfg, store, rs, text, ui: ctx.ui, waitH, readiness, basisOf, sameBasis, sameSegs, waiting, sortsOf, newestCar, papers, ups, code, control, dirsOk: () => dirs, bmw, health });
 
-    if (typeof cfg.reportHook === 'function') cfg.reportHook({ sweep, priceLook, compute, rs, readiness, basisOf, code: () => mem, writeAnswers, bmw });
+    if (typeof cfg.reportHook === 'function') cfg.reportHook({ sweep, priceLook, table, compute, rs, readiness, basisOf, code: () => mem, writeAnswers, bmw });
 
     return {
         name: 'reports',
         api: {},
         page(p) {
             if (p === '/car') return pages.car;
+            if (p === '/car/health') return pages.health;
             if (p === '/papers') return pages.papers;
             if (p === '/records') return pages.records;
             if (p === '/tg') return pages.tg;
@@ -963,7 +997,7 @@ async function make(ctx) {
         nav: [{ href: '/car', label: 'Состояние' }, { href: '/papers', label: 'Документы' }, { href: '/records', label: 'Рекорды' }, { href: '/tg', label: 'Telegram' }],
         tripBox: (car, trip, view) => pages.tripBox(car, trip, view),
         // the same as data for the new page (lib/ui_web.js), and for the phone app (lib/app_web.js); up: the app's alone
-        data: Object.assign({}, pages.data, { page: paperPage, odo, up: { known: ups.known, state: ups.state, page: ups.page, send: ups.send, say: ups.say, rows: ups.rows }, change: appChange }),
+        data: Object.assign({}, pages.data, { page: paperPage, odo, health, healthMark, faults: (car) => bmw.faults(car), up: { known: ups.known, state: ups.state, page: ups.page, send: ups.send, say: ups.say, said: ups.said, sayState: ups.sayState, rows: ups.rows }, change: appChange }),
         async start() { schedule(firstMs); schedulePrices(); },
         async close() {
             closed = true;

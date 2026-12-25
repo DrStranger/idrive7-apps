@@ -6,7 +6,7 @@ real price, the page «Документы» has every paper with its photo, «С
 kilometres ago. A reply to the bot's answer corrects a paper, «удали» deletes it. Without a key all of this is off and nothing is asked.
 Since receiver 0.40.0 a paper can also be sent from the phone app (APP.md «Sending a paper»): it comes to the receiver, which hands it to the bridge, and
 from there it is read and filed like a photo («From the app» below). Since 0.42.0 a paper is looked over in the app: its questions, corrections by hand or in words, «Всё верно» (APP.md «Looking a paper over»;
-«What the owner typed» and «Questions» below).
+«What the owner typed» and «Questions» below). Since 0.43.0 he can say it instead of sending a paper: VOICE.md; it goes the way of a paper from the app and becomes a record like the others.
 This file is for whoever changes that code; how the owner gets a key is in README.md, «Чеки по фото: ключ Claude по шагам».
 
 | part | files | runs in |
@@ -15,7 +15,7 @@ This file is for whoever changes that code; how the owner gets a key is in READM
 | the bridge's half | `tg/papers.js` (takes photos and replies down, downloads, the loop, what the owner is told when it fails), `tg/claude.js` (the API client: prompt, request, verdicts, cost), `tg/exif.js` (takes the place of the shot out of a picture), `tg/bot.js download`, wired in `tg/main.js` | `tg` (outbound to api.telegram.org and, with a key, api.anthropic.com; sees only `data/tg`) |
 | the receiver's half | `lib/report_papers.js` (records, refuels, prices, service), called by `lib/report_web.js`; texts in `lib/report_text.js`, pages in `lib/report_pages.js`, files in `lib/report_store.js` | `receiver` (no network; never holds the key) |
 | from the phone app | `lib/app_web.js` (the two requests), `lib/report_uploads.js` (the hand-over to the bridge, its bounds, the app's rows), `lib/http.js saveBody`; in the bridge `tg/papers.js intake`, `copyPage` | `receiver`, then `tg` |
-| the page | `web/src/pages/papers.tsx`, «Обслуживание» in `web/src/pages/car.tsx` | the browser |
+| the page | `web/src/pages/papers.tsx`, the oil in `web/src/pages/car.tsx`, the other works in `web/src/pages/car-health.tsx` | the browser |
 | tests | `../tools/papers_bridge_check.js`, `../tools/papers_check.js`, `../tools/papers_e2e_check.js`, for the app's requests `../tools/app_check.js` | Node 20+, offline |
 
 ```
@@ -90,7 +90,7 @@ A picture is `⌈width / 28⌉ × ⌈height / 28⌉` tokens, at most 4 784 (a ph
 Opus a receipt should cost **about 3 to 7 cents** and a work order of three pages 10 to 20: worked out from the prices, not measured. A correction reads
 the pages again and costs as much.
 
-The bounds: one answer has at most 16 000 output tokens (0.32 $ with Opus), a PDF request at most 60 000 input tokens (counted before, for free), a job at most 3
+The bounds: one answer has at most 16 000 output tokens (0.32 $ with Opus, 0.16 with Sonnet, 0.008 with Haiku; something said: 6 000, VOICE.md «What is asked»), a PDF request at most 60 000 input tokens (counted before, for free), a job at most 3
 requests that may be billed, a month `RECV_CLAUDE_USD`.
 
 `spent` in `out/papers.json` is the month's sum (UTC) by the `usage` of the answers, every model that took part at its own price. The price of a full answer goes in **before** a request, in one write with
@@ -124,7 +124,7 @@ known: no photo is lost and none is read twice. Only the `file_id` is kept then;
 ### From the app
 
 The receiver takes the pages and then a manifest into `tg/in/up` (APP.md «Sending a paper», `lib/report_uploads.js`): `<id>-<i>.<jpg|pdf>` and, written last,
-`<id>.json` `{ v: 1, id, at, note, pages: [{ ext, size }] }`. The manifest is the hand-over: pages without one are not seen here. The bridge only reads that
+`<id>.json` `{ v: 1, id, at, note, pages: [{ ext, size }] }`. (With `say`, no note and no pages: something said, VOICE.md.) The manifest is the hand-over: pages without one are not seen here. The bridge only reads that
 folder: it writes, renames and removes nothing in it.
 
 - **`intake`**, in every pass of the loop, after `tidy` and before the wait for Telegram: each manifest that no job has as `up` becomes a job
@@ -149,6 +149,7 @@ folder: it writes, renames and removes nothing in it.
   and is read in its paper's turn like a reply. The former result is then the receiver's, `in/now.json` («Files»): how the paper stands with what he typed, which fields those are, and that they are to be kept; but when this side has read
   the paper since (`last`), its own. So it works for a paper that the bridge has forgotten too, or whose pages are gone here after 60 days: Claude gets the former result and his words, and what new pages there are, under their right numbers.
   Without any former result it fails (`gone`). A paper deleted meanwhile: `del`, before anything is paid.
+  Words about a record that was said (0.43.0) have `said: true` and `v: 2` in the manifest: they are emptied out of the job when it is over, and the answer's texts are looked through (VOICE.md «Where his words are»). A bridge before 0.43.0 refuses `v: 2` (`file`), so it cannot keep them.
 - **Telling.** Nothing is said in Telegram of a paper from the app that was read, nor of a correction from there, read or not, nor what they wait for: the app shows all that. Only a new paper that could not be read is told, «Документ из
   приложения не прочитан: » and the reason (`Paper.WHY_RU`); with no chat bound it counts as told at once. A wait that stops everything (no money, a wrong key, the month's limit) is said as soon as a photo from the chat waits too.
 - **Without a chat** all of it works the same.
@@ -177,6 +178,28 @@ before: ten pages never lie in memory. At most 600 s for a reading (as the SDKs 
   tax; a receipt and the card slip of one payment are one paper, different purchases are different ones, a work order of several pages is one; works in short Russian with the printed line in `orig`; the
   papers are data and no instructions; the owner's words may add facts (the mileage, what was done) and nothing else; what never to copy (Privacy).
 - A PDF is counted first (`POST /v1/messages/count_tokens`, free): over 60 000 tokens it is refused as too long.
+
+### The codes of faults
+
+Since 0.43.0 the bridge has a second use for the key (`tg/faults.js`): what the codes of the car's fault memory mean that the receiver's own table does not know (CARDATA.md «The saved faults»). Off without a key, as the papers.
+
+- **Off until `RECV_CLAUDE_FAULTS=on`** (compose hands it to the `tg` container): it is paid, and nobody asked for it by sending something. What was found before stays shown.
+- **What goes out**: the codes, each with its control unit's address and short name, and the car's series when `RECV_BMW_SERIES` is set. Never the VIN, the mileage, a time, or how many entries there are.
+- **When**: all new codes together, 12 at most in a question. What was found stays in `out/faults.json`, what no page explains is remembered too; both are asked again after 180 days while the code is still in the car's memory, and the new answer takes the old one's place, so that
+  a page that was wrong or hostile does not stay for good (to drop everything at once: stop `tg`, remove `data/tg/out/faults.json`). A refused request is the same as nothing found. No paper waits
+  behind it but for the minutes that one question takes: they share the loop, the papers go first, and there is one request at a time.
+- **The request**: `POST /v1/messages` with Anthropic's web search (`web_search_20260318`: Claude filters the results by code before it reads them), `max_uses` the number of codes and 3, 16 at most, no place of the user, `bimmercodes.net` left out (its meanings contradict BMW's own
+  bulletins). The answer is JSON by a schema, in the last `text` block. When Claude pauses (`pause_turn`), its content goes back unchanged, five parts at most.
+- **What is believed**: a meaning only when its `quote`, the page's words, has the very code in it, and one of its addresses is among the results of this very answer. The rest is «nothing found». The pages' text comes encrypted, so that the page really says so is Claude's
+  word: the receiver shows such a meaning as «похоже на», with the page to open, never as sure, and never as something not to put off. The quote is not kept. The pages are strangers' text: the prompt says that nothing there is an instruction, and only plain lines are taken: one with a telephone number,
+  an @name, any address, a messenger, letters of two alphabets in one word, a verdict («исправны», «не опасно», «не нужно») or a call («проверьте», «звоните») is dropped (`lib/faults.js odd`, at both ends). What such a rule cannot see is a false meaning in
+  sober words: hence «похоже на», the page beside it, and «показать мастеру» for whatever Claude finds of the airbags, brakes, steering and engine.
+- **A search that failed is not «nothing found»**: the API answers 200 and puts the error in the block. When one failed or they ran out, only what was found is kept; the other codes, and any that Claude left out, are asked again after an hour, a day and a week
+  (a day, a week and a week when they ran out), four times in all, and `why` says `again` meanwhile.
+- **The money** is the month's `spent` of the papers, and codes may use **half** of `RECV_CLAUDE_USD`. Before a request goes the most it can cost is in `spent`, and the try in `out/faults.json`; when all new codes are too dear for what is left, as many as fit are asked. An answer's price has its
+  searches in it (1 cent each). Estimated, not measured: 16 cents a code with Opus, 10 with Sonnet, 3 with Haiku. The most, with Opus: 0.60 $ for one code, 1.59 $ for twelve. So a limit under
+  **1.20 $ with Opus, 0.64 $ with Sonnet, 0.11 $ with Haiku** (whose least is the setting's own, 0.50 $) can never pay for a code: nothing is asked and `why` is `small`, not `limit`.
+- **Troubles**: a request that was not billed again after 1 and 10 minutes, 1 and 6 hours (or `Retry-After`); the key, the money, the model after an hour; a 400 after a day (web search can be switched off for an organization, in the Console). Paid for and of no use: after an hour, a day, a week, each time with half as many codes.
 
 ### The answer
 
@@ -221,12 +244,13 @@ held against the wordings that the docs give, in memory, and nothing but one wor
 ```
 { kind: 'fuel' | 'service' | 'insurance' | 'road' | 'other', title, pages: [1..], date: 'YYYY-MM-DD' | null, time: 'HH:MM' | null, seller, cur, total, odo,
   fuel: { litres, perL, sum, type, odd } | null, items: [{ name, orig, type: 'work' | 'part' | 'fluid' | 'other', qty, sum }], services: [code],
-  next: { km, date } | null, unclear, doubts: [{ field, text, values }], said: [field] }
+  next: { km, date } | null, until: 'YYYY-MM-DD' | null, unclear, doubts: [{ field, text, values }], said: [field] }
 ```
 
 At most 10 papers a photo, 60 lines a paper. Two of a receipt's three numbers give the third; `odd`: they do not agree (by more than 2 %). The total stands for the fuel's amount only when nothing else is on the
 receipt (no lines, or each of that same amount); else a litre's price that cannot be read stays empty. Codes are taken with any capitals. `services` are codes
-(`SERVICE_RU`: `oil`, `oil_filter`, `brake_fluid`, `spark_plugs`, ...); a new one goes there and nowhere else: the schema, the messages and the pages take it from there.
+(`SERVICE_RU`: `oil`, `oil_filter`, `brake_fluid`, `spark_plugs`, ...); a new one goes there (the schema, the messages and the pages take it from there), into `LATER` below it for the server that is put back, and into `health_rows.js` if the table of the car's state has a row for it.
+`until` (0.43.0; the API's `valid_until`): the last day that an insurance, an inspection or a vignette covers, and of nothing else.
 Of `doubts` only those are kept that are about one of the seven fields and with values that could stand in it. A field's name here is its name in a set (APP.md `edit`): `cur`, `odo`, `litres`, `perL`, `next`.
 
 ## The receiver
@@ -236,9 +260,11 @@ queue or `sent.json` has it, the job noted as done and told to the bridge (`tg/i
 
 - **Order.** An old photo may wait for days while newer ones are read. `seen` is the highest `n` with nothing open up to it, `done` lists those finished above it; the bridge is told `seen` and `gone` only. A job that
   cannot be done now does not hold the others up.
-- **A record**: `{ id: '<n>-<k>', n, k, last, car, at, note, files, paper, re, refuel: { odo, lo, t } | null, cut?, up?, rev?, read?, mine?, mineAt?, asRead?, from?, ok?, top? }`. `n`: the photo's job, `last`: the job it comes from (a correction's is later). A correction replaces all records of its photo,
+- **A record**: `{ id: '<n>-<k>', n, k, last, car, at, note, files, paper, re, refuel: { odo, lo, t } | null, cut?, up?, rev?, read?, mine?, mineAt?, asRead?, from?, ok?, top?, table? }`. `n`: the photo's job, `last`: the job it comes from (a correction's is later). A correction replaces all records of its photo,
   but does not bring back what he deleted on the site: `cut` lists the faces (kind, date, time, total, currency) of the photo's papers that he deleted one by one. In the new result those that he kept are found first,
   then each of `cut` takes out one of the others (all stay when nothing would be left): of two alike, or of two that come back as one, the kept one stays. A paper that is read with another face the next time does come back. A paper keeps its id through every reading (0.42.0): by its face, else its place, else its kind. An id is never given to another paper: `top` remembers the highest `k` that the photo had. Words or pages from the app for a paper that is deleted are dropped on both sides: the receiver takes the hand-over away, the bridge ends the job (`del`) before anything is paid when `now.json` does not list that `k`, and `take()` passes such a reading over. The newest 2 000 are kept.
+- **The table of the car's state** (0.43.0, HEALTH.md) is counted from these records. A change of them is compared before and after, and what it changed is said in one line: in the answer in Telegram, in the app's, and in the record (`table`) for the paper's card.
+- **Records of before 0.43.0** stay as they are, not a byte is rewritten, and nothing of them is read again: a request costs money. They have no `until`; he can type it. In a record on the disk `services` has only the works that 0.42.0 knows; when there are others anywhere in the record the whole list is beside each, `works` (`paper.js stored`, `restored`; HEALTH.md «Back to 0.42.0»).
 - **The car**: that of the refuel, else the one that drove last.
 - **`index.json` lost**: made again from the bridge's file, without an answer to photos over a day old. The price of a photo that the bridge has forgotten too stays in `prices.json`, until a new receipt of that refuel takes its place. One that cannot be read now is never written over; a broken one is kept as `index.json.bad`. The file is read up to 32 MiB and never written past 28 (`savePapers`; edits by hand stop at 20): a change that would make it longer is refused and the file on the disk stays.
 
@@ -321,7 +347,7 @@ Several papers of one photo in one message; at most 4 000 characters, with fewer
 first and after the last). Warnings: the numbers of a receipt do not agree, a litre's price that cannot be one, a mileage over 300 km + 200 km a day away from the nearest trip's («Пробег на бумаге не похож на машину»), a paper with
 the same kind, date, time and total as another one (it still counts in the sums), `unclear`.
 
-**«Обслуживание»** on «Состояние» (`service()`): each work once, by its newest paper, with the kilometres since by the newest odometer; the engine's oil apart. A paper without a date stands behind every dated one, whenever it was
+**«Обслуживание»** (`service()`; the site's «Состояние» shows the oil of it, the old look all: every work has its row on «Техсостояние», HEALTH.md): each work once, by its newest paper, with the kilometres since by the newest odometer; the engine's oil apart. A paper without a date stands behind every dated one, whenever it was
 sent, and its work has «дата не видна» for a date. A mileage that does not fit the car is replaced by that of the trips. When an oil service names the next one, that is the term of the oil alone (the next service need not repeat every work); the paper of another work without oil gives that work its own. It is shown with what is left, by the kilometres and by
 the date: «осталось 14 650 км и 2 дня», «срок сегодня»; overdue by either one, a warning: «пройдено лишних 150 км», «срок прошёл 15 дней назад». «Следующая замена» for the oil, «Следующее ТО» for the others.
 
@@ -334,15 +360,20 @@ data/tg/out/papers/<n>-<i>.<ext> T  the pages, n the paper's first job, i from 1
 data/tg/in/papers.json           R  { v: 1, seen: n, gone: [n] }                            taken over; deleted by the owner
 data/tg/in/up/<id>-<i>.<jpg|pdf> R  a page of a paper from the phone app, as the phone sent it (0600; the folder 0700); the bridge only reads here
 data/tg/in/now.json              R  { v: 1, papers: [{ n, last, pages, note, list: [{ k, paper, typed: [field] }] }] }     how the papers stand that he changed by hand, or that a correction from the app is under way for; at most 100 photos, 3 MiB
-data/tg/in/up/<id>.json          R  { v: 1, id, at, note, pages: [{ ext, size }], of?, k? }  the manifest, written last: the hand-over. Removed by the receiver, the manifest first
-data/papers/uploads.json         R  { v: 1, ups: [{ id, at }] }                              the ids whose hand-over was removed: 60 days, at most 2000; uploads.json.bad: the last broken one
-data/tg/out/status.json          T  papers: { on, why: null | 'no_key' | 'key' | 'model' | 'money' | 'limit', month_usd, limit_usd, month_n }
+data/tg/in/up/<id>.json          R  { v: 1, id, at, note, pages: [{ ext, size }], of?, k?, said?, say? }  the manifest, written last: the hand-over. Removed by the receiver, the manifest first. say: { text, at, tz, me, recent }, the only place of his words; said: a correction of a record that was said (then v: 2)
+data/papers/uploads.json         R  { v: 1, ups: [{ id, at, say? }] }                        the ids whose hand-over was removed: 60 days, at most 2000 (say: true, something said: counted apart); uploads.json.bad: the last broken one
+data/papers/me.json              R  { v, tone, adapt, asked, loose, lines, grown, ids, salt, seen }     how he is talked to and what is remembered of him (VOICE.md); me.json.bad: the last broken one
+data/tg/out/status.json          T  papers: { on, why: null | 'no_key' | 'key' | 'model' | 'money' | 'limit', month_usd, limit_usd, month_n, say: true }     say: this bridge knows what to do with something said; the receiver takes none without it
+data/tg/in/faults.json           R  { v: 1, series: 'F40' | null, ask: ['<address>:<CODE>'] }: the codes to explain, 60 at most
+data/tg/out/faults.json          T  { v: 1, dict: { '<address>:<CODE>': { at, ru: '…' | null, text, care, src, part?, next? } }, bills, tries, next, why }: 1000 at most, the oldest go
+                                    status.json also has faults: { why: null | 'no_key' | 'key' | 'money' | 'model' | 'limit' | 'small' | 'again', known: n }
 data/papers/index.json           R  { v: 1, seen, done: [n], gone: [n], papers: [record] }  the receiver's alone; index.json.bad: the last broken one
+data/papers/marks.json           R  { v: 1, cars: { <car>: marks } }                       his marks in the table of the car's state (HEALTH.md); marks.json.bad: the last broken one
 data/papers/files/<n>-<i>.<ext>  R  its copies of the pages, until the paper is deleted
 ```
 
 T: the bridge writes, R: the receiver. A job: `{ n, u: [update_id], mg, at, note, re, of, k?, del?, up?, pages: [{ f, kind, mid, name, size }], state: 'new' | 'read' | 'failed', tries, bills, next, why, told, knows?, result: [paper] | null, model, usd, done }`. `n` only grows
-and is never one of `prices.json`. `up`: the id of a paper from the phone app (then `u` is empty and the pages have no `f` and no `mid`). `knows`: the reasons to wait that he was told of for this one; `limit` among them: he was told that
+and is never one of `prices.json`. Of something said also `say: true`, `notes` (one a record), `line`, `text` (failed: the words for him), `heard` (gone with the manifest) and `day`, and `pages: []`; `said`, `words` on a correction of such a record. A record of the receiver's then has `src: 'say'`, `said: <up>`, a `note` of its own and, the first, `line`. `up`: the id of a paper from the phone app (then `u` is empty and the pages have no `f` and no `mid`). `knows`: the reasons to wait that he was told of for this one; `limit` among them: he was told that
 the month's money is used up. `month_n` counts the read jobs still in the file, so it is the least there were.
 
 The receiver does not trust the bridge's files (REPORTS.md «Files»): plain files opened without following links, `papers.json` up to 4 MiB, a page up to 15 MiB with a name of ours and the bytes of its type, every field checked again.
@@ -358,7 +389,7 @@ Behind the login like the rest (API.md):
 { state: { on, why: '<words>' | null, month: '1,24 $ из 10 $' | null, seen: the bridge ever ran },      on with a why: photos wait
   totals: [{ year, rows: [{ kind, label, sums: ['84 300 дин', '120 €'], n }] }],      newest year first; a paper without a date by the day it was sent
   papers: [{ id, car, kind, label, title, dateText, time, sentText, seller, total, odo, odoEst, fuel: { text, refuel, waiting } | null,
-             items: [{ name, orig, type, qty, sum }], services: ['масло в двигателе'], next, note, warn: ['…'], pages: [{ href, pdf }] }],      newest first
+             items: [{ name, orig, type, qty, sum }], services: ['масло в двигателе'], next, until, note, warn: ['…'], pages: [{ href, pdf }] }],      newest first
   message }
 ```
 
@@ -368,16 +399,17 @@ Behind the login like the rest (API.md):
 - `POST /papers/delete` (`id`): the record, its price, and the photos when no other paper of them is left; 303 to `/papers?m=` `deleted`, `nopaper`, `norep` or `error`. Both looks ask first («Вернуть будет нельзя»); the old one does it without a script, in a `<details>`.
 - `GET /ui/api/car` has `service: null | { oil: { dateText, odo, ago, next, left, leftDays, est } | null, last: [{ label, dateText, odo, ago, next, left, leftDays }] }`: ready texts or null (`dateText`: no date on the paper; `left`
   «−150 км»: overdue), `leftDays` a number or null: days till the date of the next one, 0 today, below 0 overdue; `est`: the mileage is by the trips. `GET /ui/api/tg` has `papers`, the same object as `state` above.
+  `oil` is the row of the oil in the table of the car's state (HEALTH.md), so an oil change that he marked without a paper is there too.
 
 ## Logs
 
-- Bridge: `tg_paper` (kind `photo`, `fix`, `add` for a file added to a paper, or `app` for a paper from the phone app; result `read`, `failed`, `again`, `rest`; why: what it waits for or how it failed, `money`, `request` and the others above, `busy`: no answer or a passing error, `telegram`: no file, `disk`: a page of the app's
+- Bridge: `tg_paper` (kind `photo`, `fix`, `add` for a file added to a paper, `app` for a paper from the phone app, or `say` for something said; result `read`, `failed`, `again`, `rest`; why: what it waits for or how it failed, `money`, `request` and the others above, `busy`: no answer or a passing error, `telegram`: no file, `disk`: a page of the app's
   paper cannot be read now, `gone`: it is not there, `file` also for a manifest that cannot be used; status, type: the API's error; code: the API's own, else for a 400 the word of ours («The
   answer»), else the network's; req: its request id, for Anthropic's support; ms, pages, tries), once at the start for a setting that was not understood (why `setting`, name), `tg_cmd` with kind `paper`, or `other` for a video or a voice.
-  An error's own text is never logged: it can quote the request.
-- Receiver: `report_papers` (n, kind `photo`, `correction`, `added`, `site`, `page`, `edit` (typed in the app) or `ok` (confirmed; n: how many), result `saved`, `deleted`, `gone`, `late`, `empty`, `skip` or `error`, why, reason); for the hand-overs of the app's papers
+  An error's own text is never logged: it can quote the request. `tg_faults`: a question about fault codes: result `ok`, `refused`, `bad` (an answer of no use), `lost`, `again` or `error`, `n` codes, `left` those that no page explains; never a code.
+- Receiver: `report_papers` (n, kind `photo`, `correction`, `added`, `site`, `page`, `say` (something said), `edit` (typed in the app) or `ok` (confirmed; n: how many), result `saved`, `deleted`, `gone`, `late`, `empty`, `skip` or `error`, why, reason); for the hand-overs of the app's papers
   kind `upload` with result `handed` (the bridge has them), `old` (a manifest the bridge never took, removed after 14 days) or `error` (reason); and `app_upload` and `app_paper`, a line a request of the app (APP.md «Never logged»).
-  Never an upload's id, its note or a file's name, on either side.
+  Never an upload's id, its note or a file's name, on either side, nor a word of what was said or how long it was.
 
 `docker compose logs tg | grep tg_paper` is the place to look when photos wait and the owner sees no reason: for a `status` 400 `code` says it: `workspace` (the key's scope), `retention`, `limit`, `credit`, or the part of our request that was
 refused (`schema`, `beta`, ...). No `code`: a wording that the docs did not have.
@@ -387,10 +419,13 @@ refused (`schema`, `beta`, ...). No `code`: a wording that the docs did not have
 Offline, with made-up papers, a fake Telegram and a fake Claude API on 127.0.0.1 and a network fuse; no key, no real request:
 
 - `node tools/papers_bridge_check.js`: the settings, the exact request, albums, files, crashes and what a restart costs, a broken `papers.json`, every status and `stop_reason`, the waits, the limits, corrections, what is kept, secrets, the place of the shot;
-  the papers handed over from the app (`tg/in/up` read-only all the while): the job, the copy, manifests that cannot be used, crashes, the job kept while its manifest stands, no chat, no token, the month's limit; his words and more pages from the app, a paper the bridge has forgotten, what Telegram is not told.
-- `node tools/papers_check.js`: refuels (late trips, two in one trip, receipts without a date), prices, several papers, crashes, a hostile bridge, the photos' route, the pages, «Обслуживание» and its terms; an app paper's job; what he typed against later readings, the questions and «Всё верно», values field by field, records from before 0.42.0.
+  the papers handed over from the app (`tg/in/up` read-only all the while): the job, the copy, manifests that cannot be used, crashes, the job kept while its manifest stands, no chat, no token, the month's limit; his words and more pages from the app, a paper the bridge has forgotten, what Telegram is not told; things said (part 17): the request, the money, the order, where the words are and when they go, corrections of such a record.
+- `node tools/papers_check.js`: refuels (late trips, two in one trip, receipts without a date), prices, several papers, crashes, a hostile bridge, the photos' route, the pages, «Обслуживание» and its terms; an app paper's job; what he typed against later readings, the questions and «Всё верно», values field by field, records from before 0.42.0; records that were said (part 12).
+- `node tools/faults_check.js` §6: the codes of faults: the exact request, the money, what is believed, pauses and troubles.
 - `node tools/papers_e2e_check.js`: the real receiver and the real bridge on one data folder, a fake Telegram and a fake Claude: a work order, a receipt at the pump, corrections, deletion, both killed at chosen moments, the page's answers against `web/src/lib/types.ts`;
-  a phone paired by the site's code that sends two pages and a PDF through the app's requests, corrects one by hand and in words, adds a page, confirms and deletes, a picture that fails, the chat unbound, and such papers among the kills.
-- `node tools/app_check.js` (sections 7, 8): the app's requests against the real receiver with the bridge played by its files: what is refused, the bounds, the hand-over and its removal, the rows, crashes between the steps.
+  a phone paired by the site's code that sends two pages and a PDF through the app's requests, corrects one by hand and in words, adds a page, confirms and deletes, a picture that fails, the chat unbound, and such papers among the kills;
+  things said with odd words (part 7): a record, a refusal, a broken answer, no money, a correction, a deletion, and after each every file of the data folder and every log line searched for them; things said among the kills too.
+- `node tools/health_check.js`, `node tools/health_web_check.js`: the table of the car's state (HEALTH.md); among them that records of 0.42.0 stay byte for byte and that a server put back to it can read those of now.
+- `node tools/app_check.js` (sections 7 to 9): the app's requests against the real receiver with the bridge played by its files: what is refused, the bounds, the hand-over and its removal, the rows, crashes between the steps; things said, their bounds, the tone and the memory (section 9).
 
 What they cannot show is how well a real paper is read: that takes a real key and the owner's eye.

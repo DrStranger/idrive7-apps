@@ -16,6 +16,7 @@
  * GET (Bearer), JSON: the site's own shapes (server/web/src/lib/types.ts), so there is one truth for both:
  *   /api/app/v1/state?car=   the car at a glance: fuel, range, odometer, tyres, oil, the last trip
  *   /api/app/v1/trips?p=     /api/app/v1/trip?car=&trip=[&more=1]     /api/app/v1/thumbs?car=&trips=
+ *   /api/app/v1/faults?car=  what BMW's saved faults are (faults.js)
  *   /api/app/v1/car?car=     /api/app/v1/records     /api/app/v1/papers     /api/app/v1/paper?f=<file>  (a photo or a PDF)
  * POST /api/app/v1/unpair   the phone gives its key back
  *
@@ -27,11 +28,17 @@
  *   and /api/app/v1/papers also says whether a paper would be taken now (send) and which are not read yet (waiting).
  * A paper looked over on the phone (APP.md «Looking a paper over»; report_papers.js edit, confirm, remove; report_uploads.js say):
  *   POST /api/app/v1/paper/ok { ids }     /paper/set { id, rev, set }     /paper/say { id, say, text }     /paper/delete { id }
+ * Something said, and how he is talked to (VOICE.md; me.js, report_uploads.js said):
+ *   POST /api/app/v1/say { id, text, at, tz }            his words: for the bridge, and nowhere else
+ *   GET  /api/app/v1/me     POST /api/app/v1/me { tone | adapt | forget }     -> { tone, adapt, may, lines: [{ id, text }] }
  * So a phone's key reads, it adds papers, and it corrects and deletes them: with them fuel prices and the service history, and Claude money
  * within those bounds. It reaches nothing else of the site or of a car, and chooses no file name.
  *
+ * The table of the car's state (APP.md «Техсостояние», HEALTH.md; report_health.js):
+ *   GET /api/app/v1/health?car=     POST /api/app/v1/health/mark?car= { id, rev, do, ... }   what he marks himself
+ *
  * For the site: GET /ui/api/phones, POST /phones/open, /phones/close, /phones/revoke (id).
- * Never logged: the code, a key, a phone's name (it may be a person's), a paper's id, its note, a file's name or type.
+ * Never logged: the code, a key, a phone's name (it may be a person's), a paper's id, its note, a file's name or type, what was said or its length.
  */
 const crypto = require('crypto');
 const fsp = require('fs').promises;
@@ -39,6 +46,7 @@ const path = require('path');
 const A = require('./auth');
 const H = require('./http');
 const Ingest = require('./ingest');
+const Me = require('./me');
 const Paper = require('./paper');
 const Ups = require('./report_uploads');
 const { addrBucket } = require('./keys');
@@ -56,8 +64,10 @@ const UP_TYPES = { 'image/jpeg': 'jpg', 'application/pdf': 'pdf' };
 const PAPER_RE = /^\d{1,15}-\d{1,2}$/;                           // a paper's id
 const IDS_MAX = 100, SAY_MAX = 500;
 const OK_BODY = 16 * 1024;                                       // 100 ids with their `rev`
+const SAY_BODY = 16 * 1024;                                      // 1000 characters, every one written as \uXXXX
 const SET_BODY = 256 * 1024;                                    // 60 lines of two names each, every letter written as \uXXXX
 const CHANGES = 60, CHANGES_MS = 60000;                         // of papers by hand, a phone (cfg.appChanges: a test's)
+const MARKS = ['done', 'checked', 'interval', 'hide', 'mute', 'undo'];     // of the table of the car's state (health.js), for the log
 const FLY_PHONE = 1, FLY_ALL = 2;                               // pages in flight: a phone sends them one by one
 const UP_IDLE_MS = 60000;                                       // a page whose body stops coming: its socket goes after a minute of silence (cfg.upIdleMs: a test's)
 const REFUSED_LOG_MS = 60000;
@@ -252,7 +262,7 @@ async function make(ctx) {
     }
 
     /**
-     * «Документы» with the photos' addresses of the app, and what only the app has: send: would a new paper be taken now; waiting: those
+     * «Документы» with the photos' addresses of the app, and what only the app has: send: would a new paper be taken now (say: something said); waiting: those
      * handed over that are no paper yet (asked after the papers, with their ids: one is never both a row and a paper).
      */
     async function papers(d) {
@@ -260,7 +270,7 @@ async function make(ctx) {
         p.state = Object.assign({}, p.state, { why: plain(p.state.why) });
         const no = await d.up.state();
         const why = !no ? null : no.error === 'reading_off' ? p.state.why || SEND_WHY.reading_off : SEND_WHY[no.error] || null;
-        return Object.assign({}, p, { papers: p.papers.map(shape), send: { on: !no, why, max: Ups.MAX }, waiting: await d.up.rows(p.papers) });
+        return Object.assign({}, p, { papers: p.papers.map(shape), send: { on: !no, why, max: Ups.MAX, say: !(await d.up.sayState()) }, waiting: await d.up.rows(p.papers) });
     }
     /** A paper as the app gets it: its photos under the app's own address, without what is only for us. */
     function shape(x) {
@@ -362,6 +372,38 @@ async function make(ctx) {
         return H.apiError(res, out.status, out.error, out.retry, out.after, out.missing ? { missing: out.missing } : null);
     }
 
+    /**
+     * POST say {id, text, at, tz}: something said (VOICE.md). From the 201 on it is the server's; the same id again is answered «known», before anything else. His
+     * words are in this body and then in the hand-over alone: no log, no error and no answer has them, nor how many there were.
+     */
+    async function sayIn(req, res, ip) {
+        const p = await who(req, res, ip);
+        if (!p) return undefined;
+        const up = await ups(req, res);
+        if (!up) return undefined;
+        if (Ingest.mediaType(req) !== 'application/json') return early(req, res, 415, 'bad_content_type', 'never', 0);
+        const b = await H.readBody(req, SAY_BODY, null);
+        if (!b.buf) { if (b.over) H.apiError(res, 413, 'too_large', 'never', 0, null, H.closeAfter(req, res)); return undefined; }
+        let j = null;
+        try { j = JSON.parse(b.buf.toString('utf8')); } catch (e) { j = null; }       // (its message quotes the text)
+        const id = j && typeof j === 'object' && typeof j.id === 'string' && UP_RE.test(j.id) ? j.id : null;
+        let out = null;
+        if (id === null) out = Ups.no('bad_say');
+        else if (await up.known(id)) out = { status: 200, known: true };
+        else {
+            const s = Me.sayOf(j, cfg.now()).say;
+            if (!s) out = Ups.no('bad_say');
+            else if (sending.size >= FLY_ALL || sending.has(p.id)) out = { status: 429, error: 'busy', retry: 'backoff', after: 5 };
+            else {
+                sending.add(p.id);
+                try { out = await up.said(s); } finally { sending.delete(p.id); }
+            }
+        }
+        said(ip, 'say', out, null, null);
+        if (out.status < 300) return H.sendJson(res, out.status, Object.assign({ ok: true, id }, out.known ? { known: true } : {}));
+        return H.apiError(res, out.status, out.error, out.retry, out.after, null);
+    }
+
     /* ---------------- a paper looked over on the phone ---------------- */
 
     /** One line a change: which kind, how many papers, or the refusal's word (at most once a minute a word). */
@@ -411,9 +453,9 @@ async function make(ctx) {
         async (d, j) => Object.assign({ n: j.ids.length }, await d.change.ok(j.ids, j.revs || {})));
     const paperSet = paperPost('set', SET_BODY, (j) => isPaper(j.id) && Number.isSafeInteger(j.rev) && !!j.set && typeof j.set === 'object' && !Array.isArray(j.set) && Object.keys(j.set).length > 0, async (d, j) => {
         const r = await d.change.set(j.id, j.rev, j.set);
-        return Object.assign({}, r, { more: Object.assign({}, r.field === undefined ? {} : { field: r.field }, r.paper ? { paper: shape(r.paper) } : {}) });
+        return Object.assign({}, r, { more: Object.assign({}, r.field === undefined ? {} : { field: r.field }, r.paper ? { paper: shape(r.paper) } : {}, r.status === 200 ? { health: r.health } : {}) });
     });
-    const paperDelete = paperPost('delete', BODY_MAX, (j) => isPaper(j.id), (d, j) => d.change.remove(j.id));
+    const paperDelete = paperPost('delete', BODY_MAX, (j) => isPaper(j.id), async (d, j) => { const r = await d.change.remove(j.id); return Object.assign({}, r, r.status === 200 ? { more: { health: r.health } } : {}); });
     /** His words about a paper: Claude reads it again. The bounds are those of a «send», and so is the turn: one in flight a phone, two in all. */
     const paperSay = paperPost('say', BODY_MAX * 2, (j) => isPaper(j.id) && typeof j.say === 'string' && UP_RE.test(j.say) && typeof j.text === 'string', async (d, j, p) => {
         if (await d.up.known(j.say)) return { status: 200, known: true };
@@ -422,6 +464,47 @@ async function make(ctx) {
         if (sending.size >= FLY_ALL || sending.has(p.id)) return { status: 429, error: 'busy', retry: 'backoff', after: 5 };
         sending.add(p.id);
         try { return await d.up.say(j.say, said, j.id); } finally { sending.delete(p.id); }
+    });
+
+    /* ---------------- the table of the car's state ---------------- */
+
+    /**
+     * POST health/mark: one change of the table (health.js mark: its answers are sent as they are). Of the log: what he did and how it went, never of which
+     * row, what was said or typed. Its pace is the papers' (pace): both write files that the whole server waits for.
+     */
+    async function healthMark(req, res, ip) {
+        const p = await who(req, res, ip);
+        if (!p) return undefined;
+        const r = mod('reports');
+        if (!r || !r.data) return early(req, res, 404, 'no_reports', 'later', 3600);
+        if (Ingest.mediaType(req) !== 'application/json') return early(req, res, 415, 'bad_content_type', 'never', 0);
+        const b = await H.readBody(req, BODY_MAX, null);
+        if (!b.buf) { if (b.over) H.apiError(res, 413, 'too_large', 'never', 0, null, H.closeAfter(req, res)); return undefined; }
+        let j = null;
+        try { j = JSON.parse(b.buf.toString('utf8')); } catch (e) { j = null; }
+        const wait = pace(p.id), what = j && typeof j === 'object' && MARKS.indexOf(j.do) >= 0 ? j.do : null;
+        const out = wait ? { status: 429, error: 'busy', retry: 'backoff', after: wait } : await r.data.healthMark(new URL(req.url, 'http://receiver').searchParams.get('car'), j);
+        const error = out.error || (out.body && out.body.error) || null, f = Object.assign({ ip }, what ? { kind: what } : {});
+        if (!error) log.info('app_health', Object.assign(f, { result: out.body.known ? 'known' : 'ok' }));
+        else {
+            const word = 'health ' + error;
+            if (!(cfg.now() - (refusedAt.has(word) ? refusedAt.get(word) : -Infinity) < REFUSED_LOG_MS)) {
+                refusedAt.set(word, cfg.now());
+                log[out.status >= 500 ? 'error' : 'warn']('app_health', Object.assign(f, { result: out.status >= 500 ? 'error' : 'refused', reason: error }));
+            }
+        }
+        return out.body ? H.sendJson(res, out.status, out.body) : H.apiError(res, out.status, out.error, out.retry, out.after, null);
+    }
+
+    /** How he is talked to and what is remembered of him (me.js). A change is answered with the whole of it anew. */
+    const me = get(async (req, res) => {
+        const r = mod('reports'), out = r && r.data && r.data.change ? await r.data.change.me() : null;
+        if (!out) return H.apiError(res, 404, 'no_reports', 'later', 3600);
+        return out.me ? H.sendJson(res, 200, out.me) : H.apiError(res, out.status, out.error, out.retry, out.after);
+    });
+    const meSet = paperPost('me', BODY_MAX, (j) => Object.keys(j).length > 0, async (d, j) => {
+        const r = await d.change.me(j);
+        return Object.assign({}, r, { more: r.me || (r.field ? { field: r.field } : null) });
     });
 
     /* ---------------- the site's side ---------------- */
@@ -462,13 +545,18 @@ async function make(ctx) {
             '/api/app/v1/trip': ui('trip'),
             '/api/app/v1/thumbs': ui('thumbs'),
             '/api/app/v1/car': reports((d, url) => d.car(url.searchParams.get('car'), null)),
+            '/api/app/v1/faults': reports((d, url) => d.faults(url.searchParams.get('car'))),
             '/api/app/v1/records': reports((d) => d.records()),
+            '/api/app/v1/health': reports((d, url) => d.health(url.searchParams.get('car'))),
+            '/api/app/v1/health/mark': { POST: healthMark },
             '/api/app/v1/papers': reports((d) => papers(d)),
             '/api/app/v1/paper': reports((d, url, req, res) => d.page(req, res, String(url.searchParams.get('f') || ''))),
             '/api/app/v1/paper/ok': { POST: paperOk },
             '/api/app/v1/paper/set': { POST: paperSet },
             '/api/app/v1/paper/say': { POST: paperSay },
             '/api/app/v1/paper/delete': { POST: paperDelete },
+            '/api/app/v1/say': { POST: sayIn },
+            '/api/app/v1/me': { GET: me.GET, POST: meSet },
             '/api/app/v1/upload/page': { POST: upPage },
             '/api/app/v1/upload/send': { POST: upSend }
         },

@@ -135,6 +135,8 @@ node tools/app_check.js          # the receiver's side of the phone app (server/
 node tools/papers_check.js       # the receiver's half of the receipts by a photo (server/PAPERS.md), made-up papers
 node tools/papers_e2e_check.js   # both halves together, with a fake Telegram and a fake Claude on 127.0.0.1, killed at chosen moments; papers from the phone app too
 node tools/papers_bridge_check.js # the bridge's half: a fake Telegram and a fake Claude API on 127.0.0.1, no key; the papers handed over by the receiver
+node tools/health_check.js       # the table of the car's state (server/HEALTH.md): how it is counted, made-up papers
+node tools/health_web_check.js   # the same in the real receiver: the app's requests, the marks, the pages, the reminders, papers of the version before
 node tools/cardata_check.js      # BMW's helper (server/CARDATA.md) with a fake BMW on 127.0.0.1: the login, the day's requests, crashes at chosen moments
 node tools/cardata_mqtt_check.js # its MQTT client against a fake broker, byte by byte, and over TLS with a certificate made at run time
 node tools/cardata_web_check.js  # the receiver's half: hostile files of the helper, the block «По данным BMW», the buttons, when Telegram is told

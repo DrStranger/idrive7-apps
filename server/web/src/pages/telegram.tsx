@@ -16,6 +16,7 @@ const SENT_RU: Record<string, string> = {
   price: 'цена',
   sum: 'итоги',
   paper: 'документ',
+  health: 'техсостояние',
   test: 'проверка',
   login: 'вход на сайт',
   storm: 'попытки входа',

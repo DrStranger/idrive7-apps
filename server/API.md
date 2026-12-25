@@ -260,13 +260,15 @@ RECV_DATA/reports/<car>/                               the receiver's: a report 
 RECV_DATA/reports/tmp/                                 tmp of what the receiver writes in reports/ and tg/
 RECV_DATA/phones.json                                  the phones of the app: sha256 of each key, a name, times (0600; 0.39.0, server/APP.md)
 RECV_DATA/tg/in/, tg/queue/                            the receiver's: the binding code's hash, /status and /last texts, messages to send
-RECV_DATA/tg/in/up/                                    the receiver's: the papers sent from the phone app, and what is said of them there (0.42.0), until the bridge has it (0.40.0); the bridge only reads here
+RECV_DATA/tg/in/up/                                    the receiver's: the papers sent from the phone app, and what is said of them there (0.42.0), until the bridge has it (0.40.0); what is said instead of a paper (0.43.0, server/VOICE.md), until it is read; the bridge only reads here
 RECV_DATA/tg/out/                                      the Telegram bridge's (tg container): status, the bound chat, what was sent, what was read of the owner's papers
 RECV_DATA/papers/index.json, papers/files/             the owner's receipts and work orders: what was read, and the photos (0.38.0, server/PAPERS.md)
 RECV_DATA/reports/bmw_said.json                        the receiver's: what Telegram was told last of the car left open (0.41.0, server/CARDATA.md)
 RECV_DATA/cardata/in/                                  the receiver's: how often each of the owner's three BMW buttons was pressed; the helper only reads here
-RECV_DATA/cardata/out/, cardata/tmp-c/                 BMW's helper's (cardata container): how the connection is, the car's values with BMW's times; no VIN, no token
+RECV_DATA/cardata/out/, cardata/tmp-c/                 BMW's helper's (cardata container): how the connection is, the car's values with BMW's times, the codes of its fault memory; no VIN, no token
+RECV_DATA/papers/marks.json                            what he marked himself in the table of the car's state, and the reminders told (0.43.0, server/HEALTH.md)
 RECV_DATA/papers/uploads.json                          the ids of the app's papers that were handed to the bridge, 60 days: one sent again is known
+RECV_DATA/papers/me.json                               how the owner is talked to and at most 12 short lines that are remembered of him (0.43.0, server/VOICE.md)
 ```
 
 Every file is written tmp (`wx`, 0600) → fsync → rename → fsync of the folder; folders are 0700. The trip pages read
@@ -283,15 +285,18 @@ one. Derived views use each seq's first version; variants are kept and counted.
   `tyres.json` (the last 20 trips), `state.json` (odometer, range, fuel, tyres at the last switch-off). A report is
   made again from the segments whenever they change.
 - `papers/` — the receiver's alone (server/PAPERS.md): `index.json` (the records: kind, date, seller, sums, works, the refuel a receipt belongs to) and
-  `files/<n>-<i>.<ext>`, the photos and PDFs, until the owner deletes the paper. `uploads.json`: ids and times only, of the papers that came from the phone app.
+  `files/<n>-<i>.<ext>`, the photos and PDFs, until the owner deletes the paper. `uploads.json`: ids and times only, of the papers that came from the phone app and of what was said there. `me.json` (server/VOICE.md): the tone,
+  the remembered lines, salted hashes of what was said once; none of his sentences.
+  `marks.json`: the owner's own marks in «Техсостояние» per car; the table itself is counted anew each time and kept nowhere (server/HEALTH.md).
 - `tg/` — the Telegram bridge's exchange with the receiver: `in/control.json` (the SHA-256 of the binding code, never
   the code), `in/answers.json` (the texts of /status and /last), `queue/` (messages waiting, deleted once sent or
   refused), `out/` (written by the bridge: its status, the bound chat's id, the last 200 sends without their text, `papers.json` and `papers/` with the
   owner's photos and what Claude read there, 60 days). The bot's token and the Claude key are in no file. `in/up/` (written by the receiver): the pages and
   the manifest of a paper sent from the phone app (server/APP.md), as the phone sent them, from «send» until the bridge's job has its own copies or has
   ended; the bridge reads it and deletes nothing there. Pages that no «send» followed go after 24 hours, a paper the bridge never took after 14 days.
+  Something said is there too, in his own words and nowhere else, until it is read (server/VOICE.md): leave `tg/in/up` out of a backup.
 - `cardata/` — BMW's helper's exchange with the receiver (server/CARDATA.md): `in/control.json` (three counters), `out/status.json` (the state of the connection, its times, BMW's
-  code for the owner while he is asked to approve), `out/state.json` (30 values at most, each with BMW's time; never a place). BMW's tokens are in `bmw-keys/`, outside `RECV_DATA`: the receiver cannot read them.
+  code for the owner while he is asked to approve), `out/state.json` (31 values at most, each with BMW's time; never a place). BMW's tokens are in `bmw-keys/`, outside `RECV_DATA`: the receiver cannot read them.
 
 **utc back-fill:** a segment written before the car's clock was set (meta `clock` `unset`) takes `off_ms` from the
 nearest segment (by seq) of the same trip and boot whose clock was set; with none, the trip's time is unknown.
@@ -359,7 +364,7 @@ cookie, a session id, a token or `next`.
 ### The new look (same login)
 
 The page in `server/web` (React, Tailwind, shadcn/ui), built into `server/web/dist` and served by `lib/ui_web.js` on
-the old pages' paths: `/`, `/t/<car>/<trip>`, `/car`, `/papers`, `/cars`, `/records`, `/tg`, `/cams`, `/racebox`, `/racebox/<car>/<id>`
+the old pages' paths: `/`, `/t/<car>/<trip>`, `/car`, `/papers`, `/cars`, `/records`, `/tg`, `/cams`, `/racebox`, `/racebox/<car>/<id>`, `/car/health`
 answer its `index.html` with its own CSP (scripts, fonts and `fetch` from this site only, no inline script, never
 framed); `/ui/assets/<file>` are its hashed files, cached for a year; `/ui/<screen>` redirects to `/<screen>`. The old
 pages answer instead with `?old=1` (a cookie `cc_view=old` keeps the wish until `?old=0`) and whenever there is no
@@ -376,6 +381,7 @@ It reads JSON, GET only:
 | `/ui/api/thumbs?car=&trips=a,b` | the list's pictures, up to 50 trips: 48 speeds and the track's shape in 0..100 (no coordinates) |
 | `/ui/api/cars?m=`, `/ui/api/tg?m=` | pairing and keys; Telegram (`papers`: whether photos are read, as `state` of `/ui/api/papers`); `m`: the message code a button's redirect carries |
 | `/ui/api/car[?car=][&m=]` | «Состояние»: the tyres at 20 °C against their own habit, the trips' pressures, the fuel level, the current and the closed tanks, `counting`: the old trips still to be counted after an update, `service`: the last works by the papers and when the next are due, or null (its shape: PAPERS.md «Pages and API»; the rest: the top of `lib/car_health.js`), `bmw`: the block «По данным BMW», null on the page of another car than the one that drove last (its shape: CARDATA.md «Pages and API»); without `car`, or with one that has no reports, the car that drove last |
+| `/ui/api/health[?car=]` | «Техсостояние» (0.43.0): what was done to the car and what is due: the app's `GET /api/app/v1/health` (APP.md «The table of the car's state») and `cars`, the cars to choose from. It is only read here; he marks in the phone app. 404 `no_reports`: the reports module is not there |
 | `/ui/api/papers[?m=]` | «Документы»: `state` (is it on, why not, the month's cost), `totals` per year and kind, `papers` newest first with their pages' links, `message` (the shape: PAPERS.md «Pages and API») |
 | `/ui/papers/<n>-<i>.<ext>` | a photo or PDF of a paper: `nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `private, max-age=86400`, a PDF as an attachment; 404 for any other name |
 | `/ui/api/records` | the records |

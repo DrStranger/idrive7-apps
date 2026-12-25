@@ -10,20 +10,28 @@
  *   const Papers = require('./report_papers');
  *   Papers.jobsOf(file, now)       the usable jobs of a tg/out/papers.json (another process wrote it), by n; of an app paper also up, why
  *                                  (the bridge's code of what it waits for or why it failed), named (every page has its name: the
- *                                  bridge has its own copies, or needs none), count (its pages), k (which of the photo's papers the words are about)
+ *                                  bridge has its own copies, or needs none), count (its pages), k (which of the photo's papers the words are about);
+ *                                  worded: he wrote something with it (the bridge empties the note of a correction of a record that was said);
+ *                                  of something said (VOICE.md) say, text, line, notes, heard, day: tg/papers.js
  *   Papers.odoAt(dots, t)          the odometer at a time, by the ends of the trips around it ([[ms, km]] by time), or null
- *   const papers = Papers.make({ cfg, log, rs, text, pay, multi, sent, newestCar, ready, unsettled, handed, old, roots, forget });
+ *   Papers.dotsIn(rows)            [[ms, km]]: the odometer at the ends of a car's trips (its history: rs.health), by time
+ *   Papers.recordsOf(list, car)    a car's records as the table of its state reads them (health.js): { id, paper, chosen: he ticked the works himself,
+ *                                  sure: he typed the mileage or confirmed it, src }
+ *   const papers = Papers.make({ cfg, log, rs, text, pay, multi, sent, newestCar, ready, unsettled, handed, old, roots, forget, table, oil });
+ *                                    table(before, after), oil(car): report_health.js line() and oil(): what a change of the records changed in the table
+ *                                    of the car's state, as a sentence; its row of the oil
  *                                    unsettled: report_web.js's; handed(jobs), old(): report_uploads.js's, at every look and every sweep; so are
  *                                    roots(), forget({ n, k }) (k: of the photo's papers that one alone)
  *   await papers.changed()         a cheap look (lstat): is there a papers.json that was not looked at yet
  *   await papers.step()            its new jobs, one by one. Never rejects. In the queue of report_web.js, as pay.step(); so are:
  *   await papers.sweep()             step(), then the fuel papers without a refuel once more. Never rejects
- *   await papers.remove(id)          the owner's «Удалить» -> 'deleted' | 'nopaper' | 'error'
+ *   await papers.remove(id)          the owner's «Удалить» -> { code: 'deleted' | 'nopaper' | 'error', table: what it changed there | null }
  *   await papers.edit(id, rev, set)  what he typed over a paper in the app (paper.js typed) -> 'saved' | 'changed' (another rev) | { bad: field } |
  *                                    'nopaper'. The same set once more is 'saved', whatever the rev. Rejects when it could not be written
  *   await papers.confirm(ids, revs)  «Всё верно»: what is asked and warned of these papers now is not said again. revs: { id: rev } as he saw them: one that is
  *                                    another by now is passed over (its questions are not those he answered). Rejects likewise
- *   await papers.paperAt(id)         { n, k, pages: how many } or null;   await papers.tell()   the bridge's in/papers.json and in/now.json
+ *   await papers.recent()            the currencies of the last 5 records that have one, the newest first
+ *   await papers.paperAt(id)         { n, k, pages: how many, said } or null;   await papers.tell()   the bridge's in/papers.json and in/now.json
  *   await papers.paid(car, trip, r)  what a paper says of a refuel, for the refuel's message: { fuel, rec, cost } or null
  *   await papers.looks()             every record as the page shows it, with what the car's history says of it
  *   await papers.service(car)        what was done to the car last
@@ -36,8 +44,11 @@
  * highest k that the photo's papers ever had, when none has it any more (an id is never given to another paper),
  * up?: the phone's id of the upload it came by, rev?: a number that grows with every change of its values (none: `last`),
  * mine?: { field: what he typed }, mineAt?: { field: when }, asRead?: [the fields of mine that he left as they were read: an answer to a question],
+ * table?: what this paper, or his last change of it, changed in the table of the car's state, in words (of a photo with several papers: the first has it),
  * read?: the paper as Claude read it (with mine only), from?: { items | services | next: what his own list stands over, when that is not read's },
- * ok?: { at, keys: [what was asked and warned of when he confirmed] } }.
+ * ok?: { at, keys: [what was asked and warned of when he confirmed] },
+ * src?: 'say': it was said and not read from a paper, said?: the phone's id of what was said, note is then what was said of the car itself, line?: the
+ * answer for him, on the first record of what was said: no part of the record, gone when he confirms it, changes or deletes any of them, and after a day }.
  * `paper` is what counts everywhere: read with mine in its place (paper.js withMine). So a receiver from before 0.42.0 shows his values too.
  *
  * What he typed wins over every later reading. One thing takes it away: words of his that are newer than it and about that very field. Claude
@@ -78,6 +89,10 @@ const OK_KEYS = 60, K_MAX = 99;
 const TRIO = ['total', 'litres', 'perL'];
 const ADDED = '📎 Добавил к тому же документу';        // a photo or a file sent as a reply to a paper (tg/papers.js homeOf)
 const isNum = (v) => typeof v === 'number' && isFinite(v);
+const dotsIn = (rows) => [].concat(...rows.map((r) => [[r.start, r.odo0], [r.end, r.odo1]])).filter((d) => isNum(d[0]) && isNum(d[1])).sort((a, b) => a[0] - b[0]);
+/** The mileage of a paper is his word: he typed it, or confirmed the one that was read. */
+const sureOdo = (x) => x.paper.odo !== null && (Paper.has(x.mine, 'odo') || X.confirmed(x).indexOf(X.odoKey(x.paper.odo)) >= 0);
+const recordsOf = (list, car) => list.filter((x) => x.car === car).map((x) => ({ id: x.id, paper: x.paper, chosen: !!x.mine && Paper.has(x.mine, 'services'), sure: sureOdo(x), src: x.src }));
 const isN = (v) => Number.isSafeInteger(v) && v > 0 && v < N_MAX;
 
 function jobsOf(file, now) {
@@ -91,7 +106,9 @@ function jobsOf(file, now) {
             named: (raw.length > 0 || of !== null) && raw.every((p) => !!p && typeof p.name === 'string' && PAGE_RE.test(p.name)), count: raw.length,
             k: Number.isInteger(j.k) && j.k >= 1 && j.k <= 99 ? j.k : null,
             n: j.n, root: of === null ? j.n : of, fix: of !== null, more: of !== null && raw.length > 0, del, state: j.state, at: j.at, done: isNum(j.done) ? j.done : j.at,
-            note: Paper.line(j.note, 500), re: typeof j.re === 'string' && Pay.RE_RE.test(j.re) ? j.re : null,
+            note: Paper.line(j.note, 500), worded: Paper.line(j.note, 500) !== null || j.words === true,
+            say: j.say === true && of === null && !raw.length, text: Paper.line(j.text, 200), line: Paper.line(j.line, 120), notes: list(j.notes, Paper.MAX.papers).map((x) => Paper.line(x, 80)),
+            heard: j.heard && typeof j.heard === 'object' ? j.heard : null, day: typeof j.day === 'string' && /^\d{4}-\d\d-\d\d$/.test(j.day) ? j.day : null, re: typeof j.re === 'string' && Pay.RE_RE.test(j.re) ? j.re : null,
             pages: raw.map((p) => p && p.name).filter((f) => typeof f === 'string' && PAGE_RE.test(f)),
             result: list(j.result, Paper.MAX.papers).map((p) => Paper.again(p, now)).filter(Boolean)
         });
@@ -143,7 +160,7 @@ const under = (x, k) => (Paper.has(x.from, k) ? x.from[k] : Paper.valueOf(readOf
  */
 function heard(old, read, j) {
     if (!old.mine) return null;
-    const at = old.mineAt || {}, said = j.fix && j.note !== null && (j.k === null || j.k === old.k) ? (read.said || []).filter((k) => !((at[k] || 0) > j.at)) : [];
+    const at = old.mineAt || {}, said = j.fix && j.worded && (j.k === null || j.k === old.k) ? (read.said || []).filter((k) => !((at[k] || 0) > j.at)) : [];
     const own = { mine: Object.assign({}, old.mine), mineAt: Object.assign({}, at), asRead: (old.asRead || []).slice(), from: {} };
     const drop = (k) => { delete own.mine[k]; delete own.mineAt[k]; own.asRead = own.asRead.filter((x) => x !== k); };
     said.filter((k) => Paper.LISTS.indexOf(k) < 0).forEach(drop);
@@ -157,6 +174,13 @@ function heard(old, read, j) {
         said.filter((k) => TRIO.indexOf(k) >= 0 && Paper.valueOf(read, k) !== null).forEach((k) => { own.mine[k] = Paper.valueOf(read, k); own.mineAt[k] = j.at; own.asRead.push(k); });
     }
     return own;
+}
+/** A record without the answer that came with it. */
+function mute(x) {
+    if (x.line === undefined) return x;
+    const y = Object.assign({}, x);
+    delete y.line;
+    return y;
 }
 /** The highest place that a paper of this photo ever had. */
 const topOf = (recs) => recs.reduce((a, x) => Math.max(a, x.k, isNum(x.top) ? x.top : 0), 0);
@@ -200,8 +224,7 @@ function make(o) {
 
     /** [[ms, km]]: the odometer at the ends of a car's trips, by time. A history that cannot be read now: none. */
     async function dotsOf(car) {
-        const { rows } = await rs.health(car).catch(() => ({ rows: [] }));
-        return [].concat(...rows.map((r) => [[r.start, r.odo0], [r.end, r.odo1]])).filter((d) => isNum(d[0]) && isNum(d[1])).sort((a, b) => a[0] - b[0]);
+        return dotsIn((await rs.health(car).catch(() => ({ rows: [] }))).rows);
     }
 
     /** The time zone of a trip, minutes, or null. */
@@ -367,7 +390,7 @@ function make(o) {
 
     /** The records of a job, in the place of its photo's former ones, each fuel paper with its refuel. */
     async function record(j, jobs, mine) {
-        const first = mine[0] || jobs.find((x) => x.n === j.root) || j, own = (f) => parseInt(f, 10) === j.root, have = new Map();
+        const root = jobs.find((x) => x.n === j.root) || j, first = mine[0] || root, aloud = mine.length ? first.src === 'say' : root.say, own = (f) => parseInt(f, 10) === j.root, have = new Map();
         // the photo's own pages, those added to it since, and what is here of them already
         const theirs = jobs.filter((x) => x.root === j.root && (x.n === j.root || (x.n <= j.n && x.state === 'read')));
         const names = new Set([].concat(...theirs.map((x) => x.pages), await rs.pageNames()).filter(own));
@@ -378,8 +401,8 @@ function make(o) {
         }
         const files = (p) => { const l = p.pages.map((i) => have.get(i)).filter(Boolean); return l.length ? l : Array.from(have.values()); };
         const list = paired(j.result.map((paper, i) => ({
-            id: null, n: j.root, k: i + 1, last: j.n, car: mine.length ? mine[0].car : null, at: first.at, note: first.note, files: files(paper), paper, re: first.re, refuel: null, cut: mine.length ? mine[0].cut : undefined,
-            up: first.up || undefined, rev: mine.reduce((a, x) => Math.max(a, revOf(x) + 1), cfg.now())
+            id: null, n: j.root, k: i + 1, last: j.n, car: mine.length ? mine[0].car : null, at: first.at, note: !aloud ? first.note : mine.length ? null : root.notes[i] || null, files: files(paper), paper, re: first.re, refuel: null, cut: mine.length ? mine[0].cut : undefined,
+            up: first.up || undefined, src: aloud ? 'say' : undefined, said: aloud ? (mine.length ? first.said : root.up) || undefined : undefined, line: (j.say && !mine.length && !i && j.line) || undefined, rev: mine.reduce((a, x) => Math.max(a, revOf(x) + 1), cfg.now())
         })), mine);
         // a paper keeps its id through a reading: the app is looking at it. And no other one ever gets it: a phone may still show the one that is gone
         const used = new Set(list.map((x) => x.old && x.old.k));
@@ -390,15 +413,18 @@ function make(o) {
             used.add(k);
             const x = Object.assign(rec, { k, id: j.root + '-' + k }), own = old && heard(old, x.paper, j);
             if (old && old.ok) x.ok = old.ok;
+            if (old && aloud) x.note = old.note;                      // (each has its own; that of a photo is one for all)
             // (what his words have just settled is not asked)
-            const told1 = j.fix && j.note !== null ? x.paper.said : [];
+            const told1 = j.fix && j.worded ? x.paper.said : [];
             return wear(x, Object.assign({}, x.paper, { said: [], doubts: (x.paper.doubts || []).filter((d) => told1.indexOf(d.field) < 0) }), own);
         });
         recs.forEach((x) => { if (top > Math.max(...recs.map((y) => y.k))) x.top = Math.min(top, K_MAX); });
-        const h = await history();
-        let papers = (await rs.papers()).papers.filter((x) => x.n !== j.root).concat(recs);
+        const h = await history(), was = (await rs.papers()).papers;
+        let papers = was.filter((x) => x.n !== j.root).concat(recs);
         for (const x of recs.filter(able)) papers = await attach(x, papers, h, mine);
-        await save(await withCar(papers));
+        papers = await withCar(papers);
+        const line = await o.table(was, papers), first1 = papers.find((x) => x.n === j.root);
+        await save(line ? papers.map((x) => (x === first1 ? Object.assign({}, x, { table: line }) : x)) : papers);
     }
 
     /** A paper that belongs to no refuel is about the car that drove last; without a car yet, about the first that comes. */
@@ -413,11 +439,12 @@ function make(o) {
         let words = null, result = 'saved';
         if (j.del) {
             // (the bridge may have forgotten the job of a correction whose answer he replied to, and give its n for the photo's)
-            const of = mine.length ? null : all.papers.find((x) => x.last === j.root), root = of ? of.n : j.root;
-            if (!gone) await save(all.papers.filter((x) => x.n !== root), [root]);
+            const of = mine.length ? null : all.papers.find((x) => x.last === j.root), root = of ? of.n : j.root, rest = all.papers.filter((x) => x.n !== root);
+            const line = gone ? null : await o.table(all.papers, rest);
+            if (!gone) await save(rest, [root]);
             await follow();
             await tidy();
-            words = 'Удалил';
+            words = 'Удалил' + (line ? '\n' + line : '');
             result = 'deleted';
         } else if (gone) {
             words = 'Этот документ уже удалён. Если он нужен, пришлите фото ещё раз';
@@ -430,13 +457,14 @@ function make(o) {
             await follow();
             const list = [];
             for (const v of await looks(j.root)) list.push(v.refuel && v.f ? Object.assign(v, { tz: await tzOf(v.h, v.f) }) : v);
-            if (list.length) words = text.paperMessage(list, { multi: o.multi() });
+            const line = list.map((v) => v.x.table).find((x) => typeof x === 'string');
+            if (list.length) words = text.paperMessage(list, { multi: o.multi(), table: line });
         }
         // (what came from the phone app, a paper or a correction, is looked over there: the chat hears nothing of it)
         if (words !== null && !j.up && !(lost && now - j.done > DAY) && !(await rs.inQueue(id)) && !(await o.sent()).some((x) => x.id === id)) {
             await rs.enqueue({ id, kind: 'paper', text: (j.more && result === 'saved' ? ADDED + '\n' : '') + words, silent: false, created: now });
         }
-        log.info('report_papers', { n: j.n, result, kind: j.more ? 'added' : j.fix ? 'correction' : 'photo' });
+        log.info('report_papers', { n: j.n, result, kind: j.say ? 'say' : j.more ? 'added' : j.fix ? 'correction' : 'photo' });
     }
 
     /** Nothing is left to do about this job. */
@@ -505,33 +533,39 @@ function make(o) {
                 for (const x of open1) papers = await attach(x, papers, h);
             }
             papers = await withCar(papers);
+            if (papers.some((x) => x.line && now - revOf(x) > DAY)) papers = papers.map((x) => (now - revOf(x) > DAY ? mute(x) : x));
             if (papers !== all.papers) await save(papers);
             if (stale || papers.some((x) => x.refuel)) await follow();
         } catch (e) { failure(e); }
     }
 
     async function remove(id) {
-        let one = null;
+        let one = null, table = null;
         try {
             const all = await rs.papers(), x = all.papers.find((y) => y.id === id);
-            if (!x) return 'nopaper';
+            if (!x) return { code: 'nopaper', table };
             // the bridge has the whole photo read again for a correction: the others of the photo remember this one
-            const rest = all.papers.filter((y) => y !== x).map((y) => (y.n === x.n ? Object.assign({}, y, { cut: (y.cut || []).concat(faceOf(readOf(x))), top: Math.max(topOf([y]), topOf([x])) }) : y)), last = !rest.some((y) => y.n === x.n);
+            const rest = all.papers.filter((y) => y !== x).map((y) => (y.n === x.n ? Object.assign({}, mute(y), { cut: (y.cut || []).concat(faceOf(readOf(x))), top: Math.max(topOf([y]), topOf([x])) }) : y)), last = !rest.some((y) => y.n === x.n);
+            table = await o.table(all.papers, rest);
             await save(rest, last ? [x.n] : []);
             one = { n: x.n, k: last ? null : x.k };
             log.info('report_papers', { n: x.n, kind: 'site', result: 'deleted' });
-        } catch (e) { failure(e); return 'error'; }
+        } catch (e) { failure(e); return { code: 'error', table: null }; }
         // it is deleted; what is left of this a sweep or the next start does
         await uploads(o.forget, one);
         try { await follow(); await tidy(); await tell(); } catch (e) { failure(e); }
-        return 'deleted';
+        return { code: 'deleted', table };
     }
 
     /* ---------------- looked over in the app ---------------- */
 
+    async function recent() {
+        return (await rs.papers()).papers.filter((x) => typeof x.paper.cur === 'string').sort((a, b) => b.at - a.at || b.n - a.n || b.k - a.k).slice(0, 5).map((x) => x.paper.cur);
+    }
+
     async function paperAt(id) {
         const x = (await rs.papers()).papers.find((y) => y.id === id);
-        return x ? { n: x.n, k: x.k, pages: (await rs.pageNames()).filter((f) => parseInt(f, 10) === x.n).length } : null;
+        return x ? { n: x.n, k: x.k, said: x.src === 'say', pages: (await rs.pageNames()).filter((f) => parseInt(f, 10) === x.n).length } : null;
     }
 
     async function edit(id, rev, set) {
@@ -550,14 +584,15 @@ function make(o) {
             const was = k === 'cur' ? readOf(x).cur || cfg.currency : under(x, k);
             own.asRead = own.asRead.filter((y) => y !== k).concat(Paper.same(was, got.set[k]) ? k : []);
         });
-        let y = Object.assign(wear(x, readOf(x), own), { rev: Math.max(now, revOf(x) + 1) }), papers = all.papers.map((z) => (z === x ? y : z));
+        let y = Object.assign(wear(mute(x), readOf(x), own), { rev: Math.max(now, revOf(x) + 1) }), papers = all.papers.map((z) => (z === x ? y : z.n === x.n ? mute(z) : z));
         // what a refuel is found by has changed: it is looked for anew, as after a correction
         const place1 = (p) => JSON.stringify([p.kind, p.date, p.time, p.fuel && [p.fuel.litres, p.fuel.perL === null]]);
         if (place1(x.paper) !== place1(y.paper)) {
             y = Object.assign(y, { refuel: null });
             if (able(y)) papers = await attach(y, papers, await history(), [x]);
         }
-        await save(papers, null, true);
+        const line = await o.table(all.papers, papers);
+        await save(papers.map((z) => (z.id === id && (line || z.table) ? Object.assign({}, z, { table: line || undefined }) : z)), null, true);
         log.info('report_papers', { n: x.n, kind: 'edit', result: 'saved' });
         // it is saved; what is left of this a sweep does
         try { await follow(); await tell(); } catch (e) { failure(e); }
@@ -572,7 +607,7 @@ function make(o) {
             keys.set(v.x.id, had.filter((k) => here.indexOf(k) < 0).concat(here).slice(-OK_KEYS));
         });
         if (!keys.size) return;
-        await rs.savePapers(Object.assign({}, all, { papers: all.papers.map((x) => (keys.has(x.id) ? Object.assign({}, x, { ok: { at: now, keys: keys.get(x.id) } }) : x)) }));
+        await rs.savePapers(Object.assign({}, all, { papers: all.papers.map((x) => (keys.has(x.id) ? Object.assign({}, mute(x), { ok: { at: now, keys: keys.get(x.id) } }) : x)) }));
         log.info('report_papers', { n: keys.size, kind: 'ok', result: 'saved' });
     }
 
@@ -597,7 +632,7 @@ function make(o) {
             const p = x.paper, t = momentOf(p), c = h.get(x.car), dots = c && t !== null ? c.dots : [], f = on.get(x.id) || null, list = prices.get(x.car) || [];
             const near = dots.reduce((a, d) => (a && Math.abs(a[0] - t) <= Math.abs(d[0] - t) ? a : d), null), was = odoAt(dots, t);
             // (a mileage that he confirmed counts like one he typed: here, in the questions and in «Обслуживание»)
-            const odd = p.odo !== null && !Paper.has(x.mine, 'odo') && X.confirmed(x).indexOf(X.odoKey(p.odo)) < 0 && near !== null && Math.abs(p.odo - near[1]) > ODD_KM + ODD_KM_DAY * Math.abs(near[0] - t) / DAY;
+            const odd = p.odo !== null && !sureOdo(x) && near !== null && Math.abs(p.odo - near[1]) > ODD_KM + ODD_KM_DAY * Math.abs(near[0] - t) / DAY;
             const price = (x.refuel && list.find((y) => y.doc === x.id)) || null, busy = able(x) && !x.refuel && (await place(x, papers, h)).busy;
             out.push({
                 x, cur: p.cur || cfg.currency, when: t === null ? x.at : t, odo: p.odo !== null ? { km: p.odo, est: false } : was !== null ? { km: was, est: true } : null,
@@ -620,12 +655,14 @@ function make(o) {
     /**
      * What was done to the car, by its papers: null, or { oil, last: [...] }: each work once, by its newest paper: { code, when, odo:
      * { km, est } | null, km: driven since or null, next: { km, date } | null, left: km or null, days: till that date or null; both negative when
-     * overdue }, the newest first; the engine's oil apart. The term on an oil service is that of the next service, not of each work: only the
-     * oil has it. A paper without a date stands behind every dated one (when: null), whenever it was sent.
+     * overdue }, the newest first; the engine's oil apart: it is the row of the table of the car's state (report_health.js oil()), so that the two never
+     * differ. The term on an oil service is that of the next service, not of each work: only the oil has it. A paper without a date stands
+     * behind every dated one (when: null), whenever it was sent.
      */
     async function service(car) {
         const mine = (await looks()).filter((v) => v.x.car === car && v.x.paper.services.length).sort((a, b) => (a.x.paper.date === null) - (b.x.paper.date === null) || b.when - a.when);
-        if (!mine.length) return null;
+        const oil = await o.oil(car);
+        if (!mine.length) return oil && { oil, last: [] };
         const dots = mine[0].h.has(car) ? mine[0].h.get(car).dots : [], top = dots.length ? dots[dots.length - 1][1] : null, by = new Map();
         mine.forEach((v) => v.x.paper.services.forEach((code) => {
             if (by.has(code)) return;
@@ -635,7 +672,6 @@ function make(o) {
                 days: next && next.date !== null ? Math.floor((text.utc(next.date, '23:59') - cfg.now()) / DAY) : null
             });
         }));
-        const oil = by.get('oil') || null;
         by.delete('oil');
         return { oil, last: Array.from(by.values()) };
     }
@@ -645,7 +681,7 @@ function make(o) {
         return key !== null && key !== tried;
     }
 
-    return { changed, step, sweep, remove, edit, confirm, paperAt, tell, paid, looks, service, jobs, settled: async (j) => { const all = await rs.papers(); return settled(all, all.done, j); } };
+    return { changed, step, sweep, remove, edit, confirm, recent, paperAt, tell, paid, looks, service, jobs, settled: async (j) => { const all = await rs.papers(); return settled(all, all.done, j); } };
 }
 
-module.exports = { make, jobsOf, odoAt, KEEP, revOf };
+module.exports = { make, jobsOf, odoAt, dotsIn, recordsOf, KEEP, revOf };

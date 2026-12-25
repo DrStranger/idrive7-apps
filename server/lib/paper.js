@@ -16,11 +16,12 @@
  *
  * A paper: { kind, title, pages: [1..], date: 'YYYY-MM-DD' | null, time: 'HH:MM' | null, seller, cur, total, odo,
  *   fuel: { litres, perL, sum, type, odd } | null       (kind 'fuel' only; the third number by the other two; odd: they do not agree)
- *   items: [{ name, orig, type, qty, sum }], services: [code], next: { km, date } | null, unclear,
+ *   items: [{ name, orig, type, qty, sum }], services: [code], next: { km, date } | null, until: 'YYYY-MM-DD' | null, unclear,
+ *                                                       (until: the last day of an insurance and the like; a paper read before 0.43.0 has no such member)
  *   doubts: [{ field, values }]                         (what Claude is not sure of: at most 3 fields, with at most 3 values each may have; the question's
  *                                                       words are ours, report_text.js: a sentence of Claude's could be one that a stranger's paper put there)
  *   said: [field] }                                     (after the owner's words: the fields they were about)
- * A field here is a key of a set: { kind, title, date, time, seller, cur, total, odo, litres, perL, items, services, next }.
+ * A field here is a key of a set: { kind, title, date, time, seller, cur, total, odo, litres, perL, items, services, next, until }.
  * Strings are short, of one line, with no control characters and no links that have a scheme, www. or t.me (a bare shop.eu can stay: a
  * seller may be called so); numbers are plausible, else null.
  */
@@ -32,7 +33,10 @@ const SERVICE_RU = Object.freeze({
     spark_plugs: 'свечи', gearbox_oil: 'масло в коробке', drive_oil: 'масло в муфте или редукторе', coolant: 'антифриз', brake_fluid: 'тормозная жидкость',
     brake_pads: 'тормозные колодки', brake_discs: 'тормозные диски', tyres: 'новые шины', wheel_swap: 'смена колёс', alignment: 'развал-схождение',
     battery: 'аккумулятор', wipers: 'щётки', aircon: 'кондиционер', inspection: 'техосмотр', diagnostics: 'диагностика', software: 'обновление ПО',
-    suspension: 'подвеска', body: 'кузов', wash: 'мойка'
+    suspension: 'подвеска', body: 'кузов', wash: 'мойка',
+    // (0.43.0, for the table of the car's state, health_rows.js: drive_oil stays for the papers that do not say which one, and for the old ones)
+    belt: 'ремень', transfer_oil: 'масло в раздатке', axle_oil: 'масло в редукторе', coupling_oil: 'масло в муфте',
+    registration: 'регистрация', vignette: 'виньетка', insurance: 'страховка'
 });
 /** Why an app paper could not be read, by the job's `why`: for the app's row and the bridge's word in Telegram. Lower case, to stand after a colon. */
 const WHY_RU = Object.freeze({
@@ -58,11 +62,13 @@ const MAX = Object.freeze({ papers: 10, items: 60, pages: 10, title: 60, seller:
 const ITEMS_BYTES = 16384, ITEMS_MORE = 1024;
 /** The names of the fields: the API's -> ours. */
 const FIELD = Object.freeze({
-    kind: 'kind', title: 'title', date: 'date', time: 'time', seller: 'seller', currency: 'cur', total: 'total', odometer_km: 'odo', litres: 'litres', per_litre: 'perL', items: 'items', services: 'services', next_service: 'next'
+    kind: 'kind', title: 'title', date: 'date', time: 'time', seller: 'seller', currency: 'cur', total: 'total', odometer_km: 'odo', litres: 'litres', per_litre: 'perL', items: 'items', services: 'services', next_service: 'next', valid_until: 'until'
 });
 /** What may be asked about: only what changes a number, a date or the kind. */
 const DOUBT = ['kind', 'date', 'currency', 'total', 'odometer_km', 'litres', 'per_litre'];
 const DAY = 86400000;
+/** How far ahead a paper may be good: a driving licence or a registration of many years; what is later was misread. */
+const UNTIL = 20 * 366 * DAY;
 const isNum = (v) => typeof v === 'number' && isFinite(v);
 
 const str = (d) => ({ type: ['string', 'null'], description: d });
@@ -95,8 +101,9 @@ const SCHEMA = Object.freeze(obj({
                     type: { type: 'string', enum: TYPES }, qty: num('How many'), sum: num('The amount of the line')
                 })
             },
-            services: { type: 'array', items: { type: 'string', enum: Object.keys(SERVICE_RU) }, description: 'What was done or replaced; empty when none of these' },
+            services: { type: 'array', items: { type: 'string', enum: Object.keys(SERVICE_RU) }, description: 'What was done or replaced; empty when none of these. drive_oil only when the paper does not say which of the three' },
             next_service: orNull(obj({ km: num('At which mileage, km'), date: str('YYYY-MM-DD') }), 'When the paper says when the next service is due'),
+            valid_until: str('The last day of an insurance, a registration, an inspection, a vignette, YYYY-MM-DD'),
             unclear: str('What could not be read and is not asked in doubts, one short sentence in Russian; null when all is clear'),
             doubts: {
                 type: 'array', description: 'At most 3 fields that can be read in more than one way, to be asked of the owner; as a rule empty',
@@ -190,7 +197,8 @@ const CHECK = {
         if (!v || typeof v !== 'object') return undefined;
         const km = v.km === undefined ? null : CHECK.odo(v.km), date = v.date === undefined ? null : orNone((x) => day(x, now + 6 * 366 * DAY))(v.date);
         return km === undefined || date === undefined ? undefined : km === null && date === null ? null : { km, date };
-    }
+    },
+    until: orNone((v, now) => day(v, now + UNTIL))
 };
 const FUEL = ['litres', 'perL'];
 
@@ -210,7 +218,7 @@ function typed(set, paper, now) {
 
 function valueOf(p, field) {
     if (FUEL.indexOf(field) >= 0) return p.fuel ? p.fuel[field] : null;
-    return field === 'total' && p.total === null && p.fuel ? p.fuel.sum : p[field];
+    return field === 'total' && p.total === null && p.fuel ? p.fuel.sum : p[field] === undefined ? null : p[field];     // (until: not there in an old record)
 }
 
 /** The total stands for the fuel's amount only when nothing else is on the receipt. */
@@ -242,7 +250,7 @@ function fuelWith(read, p, mine) {
 
 function withMine(read, mine) {
     const p = Object.assign({}, read);
-    ['kind', 'title', 'date', 'time', 'seller', 'cur', 'total', 'odo', 'items', 'services', 'next'].forEach((k) => { if (has(mine, k)) p[k] = mine[k]; });
+    ['kind', 'title', 'date', 'time', 'seller', 'cur', 'total', 'odo', 'items', 'services', 'next', 'until'].forEach((k) => { if (has(mine, k)) p[k] = mine[k]; });
     if (p.date === null) p.time = null;
     p.fuel = fuelWith(read, p, mine);
     return p;
@@ -384,7 +392,7 @@ function paperOf(p, now) {
         date, time: date && time ? time[0] : null, seller: line(p.seller, MAX.seller), cur, total,
         odo: odo(p.odometer_km), fuel, items,
         services: list(p.services, 40).map(code).filter((v, i, a) => Object.prototype.hasOwnProperty.call(SERVICE_RU, v) && a.indexOf(v) === i),
-        next: n && (n.km !== null || n.date !== null) ? n : null, unclear: line(p.unclear, MAX.unclear),
+        next: n && (n.km !== null || n.date !== null) ? n : null, until: day(p.valid_until, now + UNTIL), unclear: line(p.unclear, MAX.unclear),
         doubts: doubtsOf(p.doubts, kind === 'fuel', now), said: saidOf(p.said)
     };
 }
@@ -403,7 +411,38 @@ function clean(answer, now) {
 function again(p, now) {
     if (!p || typeof p !== 'object') return null;
     const f = p.fuel && typeof p.fuel === 'object' ? { litres: p.fuel.litres, per_litre: p.fuel.perL, sum: p.fuel.sum, type: p.fuel.type } : null;
-    return paperOf(Object.assign({}, p, { currency: p.cur, odometer_km: p.odo, next_service: p.next, fuel: f }), now);
+    return paperOf(Object.assign({}, p, { currency: p.cur, odometer_km: p.odo, next_service: p.next, valid_until: p.until, fuel: f }), now);
 }
 
-module.exports = { SCHEMA, KIND_RU, SERVICE_RU, TYPES, MAX, WHY_RU, FIX_RU, WAIT_RU, FIELD, FUEL, LISTS, clean, again, line, typed, valueOf, whole, withMine, merge, has, same };
+/* ---------------- on the disk ---------------- */
+
+/** The works that came with 0.43.0. 0.42.0 has no words for them: its answer of the papers would break the phone app, so a server put back to it must not meet them. */
+const LATER = ['belt', 'transfer_oil', 'axle_oil', 'coupling_oil', 'registration', 'vignette', 'insurance'], late = (c) => LATER.indexOf(c) >= 0;
+const KEPT = ['paper', 'read', 'mine'];
+const listed = (x) => KEPT.filter((k) => x[k] && typeof x[k] === 'object' && Array.isArray(x[k].services));
+/**
+ * A record of papers/index.json as it is written: `services` has the works that 0.42.0 knows. When there are others anywhere in the record, the whole list stands
+ * beside each of its lists as `works`, also beside one that needs none: his choice without them must not look like one made where he could not see them.
+ */
+function stored(x) {
+    const at = listed(x);
+    return at.some((k) => x[k].services.some(late)) ? Object.assign({}, x, ...at.map((k) => ({ [k]: Object.assign({}, x[k], { services: x[k].services.filter((c) => !late(c)), works: x[k].services }) }))) : x;
+}
+/**
+ * ... and read again. Under 0.42.0 he may have changed the works that he saw there: `services` is right about those, `works` about the others. What 0.42.0 makes
+ * of a record that he corrects there is the reading with the values that it knows: his own last day and works are put back into their places.
+ */
+function restored(x) {
+    if (!listed(x).some((k) => has(x[k], 'works'))) return lastDay(x);
+    const y = Object.assign({}, x), join = (all, seen) => all.filter((c) => late(c) || seen.indexOf(c) >= 0).concat(seen.filter((c) => all.indexOf(c) < 0));
+    listed(x).forEach((k) => {
+        const p = y[k] = Object.assign({}, x[k]), own = k === 'mine' && !has(p, 'works') ? (y.read || {}).services : p.works;     // (the first works that he ticked, and there)
+        delete p.works;
+        p.services = join(Array.isArray(own) ? own.filter((c) => typeof c === 'string' && has(SERVICE_RU, c)) : [], p.services);
+    });
+    if (y.mine && Array.isArray(y.mine.services)) y.paper = Object.assign({}, y.paper, { services: y.mine.services });
+    return lastDay(y);
+}
+const lastDay = (x) => (x.mine && has(x.mine, 'until') && x.paper.until !== x.mine.until ? Object.assign({}, x, { paper: Object.assign({}, x.paper, { until: x.mine.until }) }) : x);
+
+module.exports = { stored, restored, SCHEMA, KIND_RU, SERVICE_RU, TYPES, MAX, WHY_RU, FIX_RU, WAIT_RU, FIELD, FUEL, LISTS, clean, again, line, typed, valueOf, whole, withMine, merge, has, same };

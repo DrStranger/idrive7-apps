@@ -269,6 +269,39 @@ export type CarService = {
   last: { label: string; dateText: string | null; odo: string | null; ago: string; next: string | null; left: string | null; leftDays: number | null }[];
 };
 
+/**
+ * «Техсостояние» (receiver 0.43.0; server/HEALTH.md, the answer of the app's GET /api/app/v1/health): what was done to the car and when the next time
+ * is. The texts are ready. state: due «пора», soon «скоро», ok, none: nothing is known, age: done once and no term is known (no word, no colour). by usual: our
+ * default, never BMW's word and never a warning.
+ */
+export type CarRow = {
+  id: string;
+  group: string;
+  name: string;
+  state: 'due' | 'soon' | 'ok' | 'none' | 'age';
+  stateText: string | null;
+  last: { text: string; agoText: string | null } | null;
+  next: { by: 'owner' | 'paper' | 'bmw' | 'usual'; byText: string; text: string; aboutText: string | null } | null;
+  also: string | null;
+  notes: string[];
+  facts: { label: string; text: string }[];
+  interval: { text: string | null; why: string | null } | null;
+  mute: boolean;
+  history: { kind: string; kindText: string; dateText: string; kmText: string | null; part: string | null; sumText: string | null; seller: string | null; set: string | null; src: 'owner' | 'paper'; papers: string[] }[];
+};
+export type CarTable = {
+  cars: string[];
+  car: string | null;
+  head: string;
+  counts: { due: number; soon: number };
+  bmw: { text: string } | null;
+  visit: { text: string } | null;
+  groups: { id: string; name: string }[];
+  /** due first, then soon, then the rest by group */
+  rows: CarRow[];
+  asks: { id: string; text: string }[];
+};
+
 /** A note of the BMW block, its words made by the server (server/lib/report_bmw.js): of the connection, or of how old BMW's word is. */
 export type BmwNote = { tone: 'info' | 'warn' | 'ok'; title: string | null; text: string };
 
@@ -276,7 +309,9 @@ export type BmwNote = { tone: 'info' | 'warn' | 'ok'; title: string | null; text
  * The car as BMW last heard of it. at: BMW's own time of the lock, the doors, the windows and the lids (ms); head and sub: that in words;
  * tone dim: nothing to rely on now (the lock is not known, the server lost touch with BMW, or a trip ended after BMW's word); old: that
  * said in words, or that the car has been silent for days. nums_at: BMW's time of the figures. The pressures are the car's own readings,
- * target: the pressure the car itself wants for that wheel. faults: codes kept in the car's memory.
+ * target: the pressure the car itself wants for that wheel. faults: codes kept in the car's memory; faults_more: Bmw.faults has their list;
+ * faults_care: the most that one of them asks for.
+ * lock, open (the parts in words) and times (BMW's time of each figure) are for the phone app.
  */
 export type BmwCar = {
   at: number | null;
@@ -293,7 +328,40 @@ export type BmwCar = {
   volt: number | null;
   service: { text: string; late: boolean } | null;
   faults: number | null;
+  faults_more: boolean;
+  faults_care: 'soon' | 'show' | null;
+  lock: 'locked' | 'partly' | 'unlocked' | null;
+  open: string[];
+  times: { fuel_l: number | null; range_km: number | null; odo_km: number | null; tyres: number | null; volt: number | null };
 };
+
+/**
+ * An entry of the car's fault memory. unit: the control unit's address. title: what it means, or null; then text may say what kind of
+ * entry it is. sure: how far the title can be trusted; by: whose it is, our table's or Claude's; last: only of one that is gone. back: when it
+ * came back after it was gone (backs: how often), first stays. wait: nobody has looked for its meaning yet.
+ */
+export type Fault = {
+  id: string;
+  unit: number;
+  unit_name: string;
+  unit_short: string | null;
+  code: string;
+  title: string | null;
+  text: string | null;
+  care: 'show' | 'soon' | null;
+  sure: 'known' | 'likely' | null;
+  by: 'table' | 'claude' | null;
+  src: string[];
+  first: number;
+  back: number | null;
+  backs: number;
+  fresh: boolean;
+  wait: boolean;
+  last?: number;
+};
+
+/** The entries as the phone app gets them too (server/APP.md). busy: codes without a meaning are being looked up; why: why they are not. whole: false when BMW cut the list off. */
+export type Faults = { v: 1; at: number | null; n: number | null; whole: boolean; busy: boolean; why: string | null; items: Fault[]; gone: Fault[] };
 
 /**
  * «По данным BMW» of /ui/api/car. state none: the BMW container has not answered yet. first: the block stands above the tyres, else it
@@ -308,6 +376,8 @@ export type Bmw = {
   code: { code: string; link: string | null; left_min: number } | null;
   can: { connect: boolean; disconnect: boolean; refresh: boolean };
   car: BmwCar | null;
+  /** null: BMW is not in use, or its files cannot be read */
+  faults: Faults | null;
   foot: string[];
 };
 
@@ -336,9 +406,13 @@ export type Paper = {
   items: { name: string; orig: string | null; type: string; qty: string | null; sum: string | null }[];
   services: string[];
   next: string | null;
-  /** what he wrote under the photo */
+  /** the last day of an insurance, a vignette, an inspection: 14.01.2027 (receiver 0.43.0) */
+  until?: string | null;
+  /** what he wrote under the photo; of a record that was said, what was said of the car itself */
   note: string | null;
   warn: string[];
+  /** he said it in the phone app: there is no paper behind it */
+  src?: 'say';
   pages: { href: string; pdf: boolean }[];
 };
 
@@ -364,7 +438,7 @@ export type Tg = {
   code?: { code: string; left_min: number; link: string | null } | null;
   burned?: boolean;
   blocked?: boolean;
-  sent?: { at: number | null; kind: 'test' | 'trip' | 'fuel' | 'price' | 'sum' | 'paper' | 'login' | 'storm' | 'lock' | 'open' | 'bmw'; ok: boolean; why: string | null }[];
+  sent?: { at: number | null; kind: 'test' | 'trip' | 'fuel' | 'price' | 'sum' | 'health' | 'paper' | 'login' | 'storm' | 'lock' | 'open' | 'bmw'; ok: boolean; why: string | null }[];
   /** the state of /ui/api/papers (receiver 0.38.0) */
   papers?: PapersState | null;
 };

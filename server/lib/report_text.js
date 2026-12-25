@@ -12,6 +12,7 @@
  *   X.summaryMessage(car, sum.numbers(...), { multi, price }) -> '...'      the week's or the month's (car_sum.js)
  *   X.priceMessage(car, { r, rec, cur, cost }, { multi }) -> '...'     (the answer to a price, report_price.js)
  *   X.paperMessage(papers.looks(n), { multi }) -> '...'                (what was read from a photo, report_papers.js)
+ *   X.healthMessage(car, said, { multi }) -> '...'                     (what is due, report_health.js)
  *   X.status([{ car, state }], multi) -> '...'
  */
 const T = require('./trips');
@@ -134,21 +135,23 @@ const ASK_RU = {
     kind: ['Вид документа', 'что это за документ'], date: ['Дата', 'какая дата'], cur: ['Валюта', 'какая валюта'], total: ['Итог', 'сколько всего'], odo: ['Пробег', 'какой пробег'],
     litres: ['Литры', 'сколько литров'], perL: ['Цена литра', 'сколько стоит литр']
 };
+/** ... in a record that was said: there is no paper to look at. */
+const ASK_SAID = Object.assign({}, ASK_RU, { kind: ['Вид', 'что это было'] });
 /** The question about a field that Claude was not sure of: our own words round the values. What is printed on a paper never speaks to him as the app. */
-function askText(field, values) {
-    const [name, what] = ASK_RU[field], n = values.length, unit = values.map((v) => (/\d(\s\D+)$/.exec(v) || [])[1]);
+function askText(field, values, aloud) {
+    const [name, what] = (aloud ? ASK_SAID : ASK_RU)[field], n = values.length, unit = values.map((v) => (/\d(\s\D+)$/.exec(v) || [])[1]);
     // (the unit once: «Итог: 5 240,40 или 5 940,40 дин?»)
     const bare = values.map((v, i) => (unit[0] && unit.every((u) => u === unit[0]) && i < n - 1 ? v.slice(0, -unit[0].length) : v));
-    return n > 1 ? name + ': ' + bare.slice(0, -1).join(', ') + ' или ' + bare[n - 1] + '?' : n ? name + ' ' + values[0] + ', верно?' : 'Не разобрать, ' + what + '. Посмотрите на бумаге';
+    return n > 1 ? name + ': ' + bare.slice(0, -1).join(', ') + ' или ' + bare[n - 1] + '?' : n ? name + ' ' + values[0] + ', верно?' : aloud ? 'Не разобрал, ' + what : 'Не разобрать, ' + what + '. Посмотрите на бумаге';
 }
 /**
  * What the owner should look at in a paper (v: one of report_papers.js looks()): [{ key, keys, text, ask: { id, field, text, options } | null, quiet }]. text: a
  * sentence without a dot; ask: the same as a question for the app, its answers are sets (paper.js typed); null: nothing to choose from. key: the
  * same again while what it is about is the same: what he has confirmed is known by it (keys: with those of what it stands for). Of a field that he
- * typed nothing is asked. quiet: said once, and it asks for nothing: no mark, no count.
+ * typed nothing is asked. quiet: said once, and it asks for nothing: no mark, no count. A record that was said and has no pages has words without a paper.
  */
 function concerns(v) {
-    const p = v.x.paper, f = p.fuel, cur = v.cur, his = (k) => Paper.has(v.x.mine, k), out = [];
+    const p = v.x.paper, f = p.fuel, cur = v.cur, his = (k) => Paper.has(v.x.mine, k), aloud = v.x.src === 'say' && !(v.x.files || []).length, out = [];
     const add = (key, text, ask, also) => out.push({ key, keys: [key].concat(also || []), text, ask: ask || null, quiet: false });
     const doubts = (p.doubts || []).filter((d) => !his(d.field) && (Paper.FUEL.indexOf(d.field) < 0 || p.kind === 'fuel'));
     // (one of these numbers is asked about already: its answer may settle the rest)
@@ -156,31 +159,31 @@ function concerns(v) {
     const sums = doubts.some((d) => ['total', 'litres', 'perL'].indexOf(d.field) >= 0 && known.indexOf(keyOf(d)) < 0), wide = v.misfit === null ? null : doubts.find((d) => d.field === 'odo');
     doubts.filter((d) => d !== wide).forEach((d) => {
         const is = Paper.valueOf(p, d.field), values = (is === null ? [] : [is]).concat(d.values).filter((x, i, a) => a.indexOf(x) === i).slice(0, Paper.MAX.values);
-        const options = values.map((x) => ({ label: valueText(d.field, x, cur), set: { [d.field]: x } })), text = askText(d.field, options.map((x) => x.label));
+        const options = values.map((x) => ({ label: valueText(d.field, x, cur), set: { [d.field]: x } })), text = askText(d.field, options.map((x) => x.label), aloud);
         add(keyOf(d), text, { id: 'doubt-' + d.field, field: d.field, text, options });
     });
     if (f && f.odd) {
         const l = f.litres, u = f.perL, s = f.sum, all = Paper.whole(p), r3 = (x) => Math.round(x * 1000) / 1000, r2 = (x) => Math.round(x * 100) / 100;
-        const w = { l: valueText('litres', l), u: Price.litre(u, cur), s: valueText('total', s, cur) }, set = (a, b, c) => Object.assign({ litres: a, perL: b }, all ? { total: c } : {});
+        const odd1 = aloud ? 'Числа не сходятся' : 'Числа на чеке не сходятся', w = { l: valueText('litres', l), u: Price.litre(u, cur), s: valueText('total', s, cur) }, set = (a, b, c) => Object.assign({ litres: a, perL: b }, all ? { total: c } : {});
         const ask = sums || ['litres', 'perL'].concat(all ? 'total' : []).every(his) ? null : {
-            id: 'sums', field: 'total', text: 'Числа на чеке не сходятся: ' + w.l + ' × ' + w.u + ' — это не ' + w.s + '. Что верно?',
+            id: 'sums', field: 'total', text: odd1 + ': ' + w.l + ' × ' + w.u + ' — это не ' + w.s + '. Что верно?',
             options: [
                 { label: w.l + ' и ' + w.s, set: set(l, r3(s / l), s) },
                 { label: w.u + ' и ' + w.s, set: set(r2(s / u), u, s) },
                 { label: w.l + ' и ' + w.u, set: set(l, u, r2(l * u)) }
             ].filter((x) => !Paper.typed(x.set, p, Date.now()).bad)
         };
-        add('sums ' + [l, u, s].join(' '), 'Числа на чеке не сходятся, проверьте', ask);
+        add('sums ' + [l, u, s].join(' '), odd1 + ', проверьте', ask);
     }
     if (v.refuel && f.perL !== null && !v.price && !v.typed) add('price ' + f.perL + ' ' + cur, 'Цена литра не похожа на настоящую: к заправке не записал');
     if (v.misfit !== null) {
         const then = odoText({ km: v.misfit, est: true }), others = (wide ? wide.values : []).filter((x) => x !== p.odo).slice(0, 1);
-        add(odoKey(p.odo), 'Пробег на бумаге не похож на машину: тогда было ≈' + then, {
+        add(odoKey(p.odo), (aloud ? 'Пробег' : 'Пробег на бумаге') + ' не похож на машину: тогда было ≈' + then, {
             id: 'odo', field: 'odo', text: 'Пробег ' + thousands(p.odo) + ' км не похож на машину: по поездкам тогда было ≈' + then + '. Какой верный?',
             options: [p.odo].concat(others).map((x) => ({ label: valueText('odo', x), set: { odo: x } })).concat(v.byTrips ? { label: 'По поездкам, ≈' + then, set: { odo: null } } : [])
         }, wide ? [keyOf(wide)] : []);
     }
-    if (v.twin) add('twin ' + [p.kind, p.date, p.time, p.total, p.cur].join(' '), 'Похоже, такой документ уже есть');
+    if (v.twin) add('twin ' + [p.kind, p.date, p.time, p.total, p.cur].join(' '), aloud ? 'Похоже, такая запись уже есть' : 'Похоже, такой документ уже есть');
     // (worded anew at every reading: known by the fact alone. Once he has corrected anything since that reading, he has looked at the paper)
     if (p.unclear && !Object.values(v.x.mineAt || {}).some((t) => t > v.x.last)) {
         add('unclear', 'Не разобрал: ' + p.unclear);
@@ -195,7 +198,7 @@ function openConcerns(v) {
 }
 /** ... as the message and the pages say them. */
 const paperWarnings = (v) => openConcerns(v).map((c) => c.text);
-/** How long ago and how far: «12 400 км и 7 мес. назад»; km: null when not known. */
+/** How long ago and how far: «12 400 км и 7 мес. назад»; km: null when not known. health.js agoRu() counts the same: two pages say it of one work. */
 function agoRu(ms, km) {
     const days = Math.floor(ms / 86400000), months = Math.round(days / 30.44);
     const t = days < 1 ? null : days < 60 ? daysRu(days) : months < 24 ? months + ' мес.' : Math.floor(months / 12) + ' ' + plural(Math.floor(months / 12), 'год', 'года', 'лет');
@@ -375,15 +378,22 @@ function make(opts) {
         if (!p.items.length && p.services.length) lines.push('Сделано: ' + p.services.map((c) => Paper.SERVICE_RU[c]).join(', '));
         if (total !== null && (sum === null || Math.abs(total - sum) >= 0.01)) lines.push('Итого ' + Price.exact(total, cur));
         if (p.next) lines.push('Следующее ТО: ' + nextText(p.next));
+        if (p.until) lines.push('Действует до ' + dateRu(p.until));
         return lines.concat(fuel ? refuelLines(v) : [], paperWarnings(v));
     }
 
-    /** What was read from a photo (list: report_papers.js looks() of its papers, a refuel's with the tz_min of its trip as tz): at most 4000 characters. */
+    /** What was read from a photo (list: report_papers.js looks() of its papers, a refuel's with the tz_min of its trip as tz): at most 4000 characters. o2.table: what it changed in the table of the car's state. */
     function paperMessage(list, o2) {
-        const tail = '\n\nНе так? Ответьте на это сообщение, что исправить, или «удали»' + (o.domain ? '\nhttps://' + o.domain + '/papers' : ''), room = PAPER_CHARS - tail.length;
+        const tail = '\n\nНе так? Ответьте на это сообщение, что исправить, или «удали»' + (o.domain ? '\nhttps://' + o.domain + '/papers' : ''), said = o2 && o2.table ? '\n\n' + o2.table : '', room = PAPER_CHARS - tail.length - said.length;
         const all = PAPER_ITEMS.map((max) => list.map((v) => paperLines(v, max, !!(o2 && o2.multi)).join('\n')).join('\n\n'));
         const body = all.find((x) => x.length <= room) || all.pop().slice(0, room - 1).replace(/[\ud800-\udbff]$/, '') + '…';
-        return body + tail;
+        return body + said + tail;
+    }
+
+    /** What is due of the car's work (said: health.js remind, a line each), for Telegram; the table itself behind the link. */
+    function healthMessage(car, said, o2) {
+        const many = !!(o2 && o2.multi);
+        return '🔧 ' + (many ? car + ' · ' : '') + 'Техсостояние\n' + said + (o.domain ? '\nhttps://' + o.domain + '/car/health' + (many ? '?car=' + car : '') : '');
     }
 
     /** The trip's message (REPORTS.md "The message"): at most 1000 characters, plain text. o2.multi: the car's id first; o2.fuel false: without its refuels, which have messages of their own. */
@@ -440,7 +450,7 @@ function make(opts) {
         return out.length ? out.join('\n') : NONE;
     }
 
-    return { message, fuelMessage, priceMessage, paperMessage, concerns, summaryMessage, status, dayTime, shortTime, hm, day, utc, runText, link, parts, HELP, NONE };
+    return { message, fuelMessage, priceMessage, paperMessage, healthMessage, concerns, summaryMessage, status, dayTime, shortTime, hm, day, utc, runText, link, parts, HELP, NONE };
 }
 
 module.exports = { make, warnText, refuelText, refuelsOf, plural, num, thousands, dateRu, short, pumpText, totalOf, nextText, odoText, paperWarnings, openConcerns, confirmed, odoKey, agoRu, hmm, WHEEL_RU, KIND_RU, CAR_WORD, HELP, NONE, NO_TYRES, NO_FUEL, GAP, COUNTING, MAX_CHARS };

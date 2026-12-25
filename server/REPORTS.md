@@ -5,7 +5,7 @@ car's own times since Cat Clusters 0.31, else found in the rows), temperatures, 
 wrong. The owner sees it on the trip page and on
 «Рекорды», and gets one Telegram message per trip and one per refuel; answered with a price, that one says what the last
 tank and a kilometre cost. A summary of every week and month comes too (0.37.0). A photo of
-a receipt or a work order is read by Claude and filed (0.38.0): PAPERS.md; here only what it touches. «Состояние» (0.35.0) shows the tyres against their own habit and the
+a receipt or a work order is read by Claude and filed (0.38.0): PAPERS.md; here only what it touches. «Техсостояние» (0.43.0), what was done to the car and what is due, with its reminders (`health-<car>-…`, at the end of a sweep): HEALTH.md. «Состояние» (0.35.0) shows the tyres against their own habit and the
 fuel from one refuel to the next. This file is for whoever changes that code.
 
 | part | files | runs in |
@@ -606,7 +606,7 @@ One JSON line per event (`lib/log.js`), the modules' own field names added with 
 `report_runs` (a warning: car, trip, seq of the first segment whose meta.runs was refused, n of them, why
 `meta_runs`), `report_health` (a warning: car, why, n of the rows made again), `report_queue` (car, trip, kind: `fuel`, `sum-week`, `sum-month`, none for a trip's; result, why, silent, removed_n), `report_price` (car, trip, n, result `saved`, `not_a_price`, `no_refuel` or `error`; never the money), `report_sweep`, `report_dir` (with «на сервере: sudo chown -R 1000:1000 data»),
 `report_papers` (PAPERS.md «Logs»), `bmw_action`, `bmw_warn`, `bmw_file` (CARDATA.md «Logs»), `tg_action` (kind, n), `wheels` (car, kind `now`, `before` or `undo`, result, n of the marks). Bridge: `tg_start`, `tg_on`, `tg_api` (method, status, code, ms), `tg_bind` (result, n),
-`tg_unbind`, `tg_cmd` (kind; `price`, `paper`: one came, not which; `other`: a video or a voice), `tg_paper` (PAPERS.md «Logs»), `tg_send` (kind, result, status), `tg_dir`, `tg_file`.
+`tg_unbind`, `tg_cmd` (kind; `price`, `paper`: one came, not which; `other`: a video or a voice), `tg_paper` (PAPERS.md «Logs»), `tg_send` (kind, result, status), `tg_dir`, `tg_file`, `tg_tone` (n: the server's own examples of a tone, VOICE.md).
 
 ## Tests
 

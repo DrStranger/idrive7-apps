@@ -16,10 +16,10 @@ records.
 - `receiver.js`, `lib/`: the server (Node 24, only Node's own modules). It uses `../shared/rec_format.js`, the same
   segment format file the car runs, and `../shared/runs.js`, the car's own run timer (the trip report takes the car's
   0-100 and 80-120 from the segments and times older apps' trips with that same file). `lib/cams_*.js` (the page
-  «Камеры» and the cameras' API), `lib/report_*.js` with `lib/car_health.js` (trip reports, «Состояние», «Рекорды», «Telegram», «Документы»), `lib/report_bmw.js` with `lib/bmw_*.js` (the block «По данным BMW») and `lib/racebox*.js` (the
+  «Камеры» and the cameras' API), `lib/report_*.js` with `lib/car_health.js` (trip reports, «Состояние», «Рекорды», «Telegram», «Документы»; with `lib/health.js` «Техсостояние», `HEALTH.md`), `lib/report_bmw.js` with `lib/bmw_*.js` (the block «По данным BMW») and `lib/racebox*.js` (the
   page «RaceBox»: a RaceBox session lined up with the car's trip, `RACEBOX.md`) are modules it loads by itself.
 - `cams/`: the camera builder (`CAMS.md`); `../shared/cams_pack.js` is the pack format the car will read.
-- `tg/`: the Telegram bridge (`REPORTS.md`) and the reading of papers by Claude (`PAPERS.md`).
+- `tg/`: the Telegram bridge (`REPORTS.md`) and the reading of papers by Claude (`PAPERS.md`) and of what is said to the app (`VOICE.md`).
 - `cardata/`: BMW's helper: the login at BMW, the requests, the stream (`CARDATA.md`).
 - `replay/`: the trips on the server through the car's camera matcher, run by hand in a one-off container («Прогон
   поездок» below, `CAMS.md` «Replay»); not in the image, it runs from the repo checkout.
@@ -32,8 +32,8 @@ records.
   builder runs.
 - `NOTICE`: the licences of the camera data and whose it is.
 - Tests: `node tools/receiver_check.js`, `node tools/cams_check.js`, `node tools/report_check.js`,
-  `node tools/papers_check.js`, `node tools/papers_bridge_check.js`, `node tools/papers_e2e_check.js`, `node tools/cardata_check.js`,
-  `node tools/cardata_mqtt_check.js`, `node tools/cardata_web_check.js`, `node tools/cardata_e2e_check.js` and `node tools/replay_check.js` from the repo root (Node 20 or later, offline).
+  `node tools/papers_check.js`, `node tools/papers_bridge_check.js`, `node tools/papers_e2e_check.js`, `node tools/health_check.js`, `node tools/health_web_check.js`, `node tools/cardata_check.js`,
+  `node tools/cardata_mqtt_check.js`, `node tools/cardata_web_check.js`, `node tools/faults_check.js`, `node tools/cardata_e2e_check.js` and `node tools/replay_check.js` from the repo root (Node 20 or later, offline).
 
 ## Быстрый старт
 
@@ -126,9 +126,11 @@ echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
 **Резервная копия.** Поездки, отчёты, свои камеры, чеки с фотографиями (`data/papers`, с 0.38.0), привязка Telegram и пароль
 страницы (`data/auth`, с 0.34.0) — это папка `data/`, токен бота и ключ Claude — файл `.env`. Копируйте их, например:
 ```sh
-sudo tar czf ~/catrec-$(date +%F).tgz -C ~/dash/server data .env
+sudo tar czf ~/catrec-$(date +%F).tgz --exclude=data/tg/in/up -C ~/dash/server data .env
 ```
-или `sudo rsync -a ~/dash/server/data/ backup-host:catrec/`. Сегменты после записи не меняются, так что копировать
+или `sudo rsync -a --exclude=/tg/in/up ~/dash/server/data/ backup-host:catrec/`. В `data/tg/in/up` минуту-другую лежит то, что вы сказали
+приложению, вашими словами; потом они удаляются, а из копии не удалились бы. Там же документы из приложения, которые ещё не прочитаны: они
+попадут в копию, когда станут записями. Сегменты после записи не меняются, так что копировать
 можно на ходу. Папку `bmw-keys` (вход в BMW) копировать не нужно: после восстановления создайте её командой из шага 4 «Быстрого старта» и нажмите
 «Подключить BMW» заново.
 
@@ -146,7 +148,7 @@ docker compose up -d --build
 При переходе на 0.41.0 выполните вторую строку: появились папки `data/cardata` и `bmw-keys`. Без неё сервер работает как раньше, но данных BMW
 не будет: их модуль не сможет писать в свои папки.
 
-При переходе на 0.42.0 ничего делать не нужно: достаточно обновить контейнеры.
+При переходе на 0.42.0 и 0.43.0 ничего делать не нужно: достаточно обновить контейнеры.
 
 При переходе на 0.40.0 выполните ещё `docker compose restart caddy`. В `Caddyfile` появилось правило для PDF из
 приложения, а Caddy читает этот файл только при запуске. Без перезапуска PDF больше 2 МБ с телефона не пройдёт; фото
@@ -428,6 +430,14 @@ Telegram не было, скажет сообщение следующей. По
 Литры на стоянке — оценка (0,8–1,2 л в час), а не замер. Деньги появляются, когда известна цена хотя бы одной заправки. Чего сервер не
 знает, того в сообщении нет. Оставить только неделю, только месяц или выключить: `RECV_TG_SUMMARY` в `.env`.
 
+**«Техсостояние»** (с 0.43.0) — вкладка рядом с «Состоянием»: что и когда делали с машиной, что скоро и что пора. Масло, фильтры, жидкости, колодки, свечи, шины, техосмотр, страховка — по строке на каждое:
+когда было, на каком пробеге, сколько прошло и до какого срока. Заполняется сама из документов, которые вы прислали, из данных BMW (если подключены) и пробега поездок. Строка раскрывается: там история и бумаги.
+- Срок берётся с бумаги или от BMW. Если его никто не назвал, сервер подставит обычный и так и напишет: «обычно». Это не предписание BMW, такая строка не краснеет.
+- Нет бумаги, ошибка, свой интервал — отмечайте в приложении на телефоне. Сайт таблицу только показывает.
+- Бумага изменила таблицу — бот скажет в ответе: «Обновил: масло. Дальше: масло обычно через 9 000 км или до 01.12.2027».
+- Напоминания в Telegram: один раз «скоро» и один раз «пора», с 9 до 21. По обычным срокам, с которыми BMW не согласна, не напоминает. Совсем выключить: `RECV_HEALTH_REMIND=off` в `.env`.
+- Старые документы сервер заново не читает (это стоит денег), а берёт из них то, что уже прочитано. Срок старой страховки можно вписать в приложении.
+
 **«Сменил колёса»** (с 0.37.0) — кнопка на «Состоянии», справа от «Шины». Поставили другой комплект — нажмите, и сервер не будет сравнивать новые
 колёса с привычным давлением старых: обычное давление посчитает заново за три поездки. Забыли нажать вовремя — выберите поездку, перед которой
 меняли. Нажали зря — «Отменить» рядом, семь дней. На графике смена отмечена чертой.
@@ -445,8 +455,8 @@ PDF). Claude прочитает, сервер запишет, бот ответ�
 
 - **Чек с заправки** сервер сам привязывает к заправке по времени и литрам, писать цену руками не нужно. Обычно чек приходит раньше, чем
   машина пришлёт поездку: тогда бот скажет «Заправка ещё не пришла с машины: привяжу сам», а цена будет уже в сообщении о заправке.
-- **Заказ-наряд**: работы, запчасти, суммы, пробег и следующее ТО. На «Состоянии» появится «Обслуживание»: когда и на каком
-  пробеге меняли масло и остальное и сколько км прошло. Если в документе написан срок следующего раза, там же видно, сколько до него осталось
+- **Заказ-наряд**: работы, запчасти, суммы, пробег и следующее ТО. На «Техсостоянии» (вкладка рядом с «Состоянием») появится,
+  когда и на каком пробеге меняли масло и остальное и сколько км прошло; масло видно и на «Состоянии». Если в документе написан срок следующего раза, там же видно, сколько до него осталось
   километров и дней, а когда он прошёл — предупреждение. Если даты на бумаге не разобрать, будет «дата не видна».
 - **Несколько страниц** — одним альбомом, до 10. Подпись к фото помогает: «пробег 42310», «это тормоза».
 - **Не так прочитал** — ответьте на сообщение бота словами: «пробег 42310», «это не масло, а антифриз».
@@ -608,6 +618,20 @@ VIN сервер просит не переписывать, но на само�
   `docker compose restart caddy`. Если у вас свой nginx — добавьте блок `location = /api/app/v1/upload/page` из примера ниже.
 - Документ долго «Ждёт чтения» — причины те же, что у фото боту (список выше). Сервер пробует сам до 14 дней.
 
+### Сказать вместо чека
+
+С 0.43.0 запись можно не снимать, а сказать: «десять тысяч за химчистку», «поменял масло на сорока двух тысячах, четырнадцать пятьсот».
+Нужно приложение с кнопкой микрофона; на сервере — то же, что для документов из приложения (раздел выше), больше ничего включать не надо.
+
+- Речь в текст переводит сам телефон, на сервер приходит только текст. Сервер отдаёт его Claude, проверяет ответ и кладёт запись в «Документы»,
+  с пометкой «Сказано». Если сумма или день не ясны, запись будет с вопросом.
+- Ваши слова не хранятся: они лежат в одном файле, пока сервер не сделает запись, и удаляются. В журнале их нет. Чужие имена и всё, что не про машину,
+  в запись не попадает; редкое имя может проскочить в название, его видно на карточке и можно исправить. Claude хранит присланное столько же, сколько и
+  фото чеков («Куда уходят фото»).
+- Тон ответов и то, что сервер о вас помнит, — в приложении: «Ещё». Там же можно всё забыть.
+- Сколько стоит, по расчёту (не замер): с Opus — около 3 центов за фразу, с Sonnet — вдвое меньше. Месячный лимит общий, `RECV_CLAUDE_USD`.
+- 60 фраз в сутки, отдельно от 30 документов.
+
 ### Данные BMW
 
 С 0.41.0 сервер может сам узнавать у BMW, что с машиной, пока она стоит: закрыта ли, не открыто ли окно, сколько топлива, какое давление в шинах.
@@ -650,6 +674,10 @@ VIN сервер просит не переписывать, но на само�
 - Рядом ли вы. Если сидеть в незакрытой машине 10 минут с выключенным зажиганием и ничего не трогать, сообщение придёт. Не нравится: `RECV_BMW_WARN_LOCK=off`, `RECV_BMW_WARN_OPEN=off` в `.env`.
 - Стоите ли вы на заправке. Пока BMW не присылает зажигание (шаг 3), короткая остановка в незакрытой машине выглядит как стоянка. Страница об этом предупреждает.
 - Что было там, где у машины нет связи. Если её открыли, а закрыли в подземном гараже, BMW об этом не узнает, и сообщение может прийти зря. Смотрите на время в сообщении.
+
+**Сохранённые ошибки.** Под числом «Сохранённых ошибок» открывается список: блок, код, что он значит и насколько это точно. Это записи в памяти блоков, часто старые (севший аккумулятор, рывок связи): BMW не говорит, есть ли ошибка сейчас.
+Если запись касается тормозов, подушек безопасности или руля и не расшифрована, это не значит, что она безобидная: пусть код прочтёт мастер.
+Коды, которых сервер не знает, ищет в интернете Claude (не чаще двух раз в год каждый), если задан `RECV_CLAUDE_KEY`, настроен Telegram и включено `RECV_CLAUDE_FAULTS=on` (поиск платный, по нашей оценке 10–16 центов за код, поэтому сам не включается): уходят только сами коды, блок и серия машины (`RECV_BMW_SERIES`, можно не задавать). Тратится не больше половины месячного лимита `RECV_CLAUDE_USD`; лимита меньше 1,20 $ (с Opus) или 0,64 $ (с Sonnet) не хватит ни на один код, и сервер так и скажет. Стереть ошибки сервер не может.
 
 **Что где хранится.** Client ID лежит только в `.env`. Вход в BMW лежит в папке `bmw-keys` рядом с `data`: её видит только та часть сервера, что ходит в BMW, сайт до неё не дотягивается.
 В резервную копию её класть не нужно: после восстановления просто нажмите «Подключить BMW». В журнале и на страницах нет VIN, номера учётной записи BMW и ключей входа.
@@ -697,11 +725,14 @@ VIN сервер просит не переписывать, но на само�
 | `RECV_CLAUDE_KEY` | (empty) | your Claude API key from platform.claude.com, scoped to one workspace: the bot reads photos of receipts and work orders (PAPERS.md). Empty: off, no request to Anthropic. Read by the `tg` container only |
 | `RECV_CLAUDE_MODEL` | `claude-opus-5-6` | the model that reads: `claude-opus-5-6`, `claude-sonnet-5-6` or `claude-haiku-5-5`; anything else is the default, with a warning in the log of `tg` |
 | `RECV_CLAUDE_USD` | `10` | how many US dollars a month (UTC) the reading may cost, 0.5-500, by the server's own estimate; a decimal comma or a dollar sign is fine, anything else is the default, with a warning in the log of `tg`. Looked at before each request, so the last one can go over it. Then the photos wait for the next month (35 days at most) |
+| `RECV_HEALTH_REMIND` | `on` | `off`: no reminders of «Техсостояние» in Telegram («Скоро: страховка до 09.01.2027»). The table itself stays. Read by the receiver |
 | `RECV_BMW_CLIENT_ID` | (empty) | the Client ID of your BMW CarData client («Данные BMW»): 8-64 letters, digits and hyphens. Empty: BMW off, not one request to it. Read by the `cardata` container only, never logged, written to no file |
 | `RECV_BMW_STREAM_HOST` | `customer.streaming-cardata.bmwgroup.com` | the host of BMW's stream, when BMW's portal shows you another one; it must end in `.bmwgroup.com`, anything else is the default, with a warning in the log of `cardata` |
 | `RECV_BMW_STREAM_PORT` | `9000` | its port |
 | `RECV_BMW_WARN_LOCK` | `on` | `off`: no «Машина не закрыта» in Telegram. Read by the receiver |
 | `RECV_BMW_WARN_OPEN` | `on` | `off`: no «Открыто: …» in Telegram. Read by the receiver |
+| `RECV_CLAUDE_FAULTS` | (empty) | `on`: fault codes that the server's own table does not know are looked up on the web by Claude, for money (PAPERS.md «The codes of faults»). Anything else: off, not one request |
+| `RECV_BMW_SERIES` | (empty) | the car's series, `F40`: helps Claude to look up fault codes that the server's own table does not know (needs `RECV_CLAUDE_KEY`). Anything else than such a word: the receiver does not start and says why. Read by the receiver |
 | `RECV_TOKENS` | (none) | tests only: static keys `car:token,...` for curl; the car always pairs |
 | `RECV_MAX_BODY` | `1048576` | the largest upload |
 | `RECV_TRUST_PROXY` | `1` in compose | take the client address from the proxy's X-Forwarded-For (rightmost entry) |
@@ -804,3 +835,5 @@ Never a TLS-1.3-only ("modern") profile: the car's Node 8 has OpenSSL 1.0.2.
   told by its bytes, its size is bounded, it is shown behind the login only, with `nosniff` and
   `Content-Security-Policy: default-src 'none'; sandbox`, a PDF as a download. The words on it are data: Claude is told to follow nothing printed there,
   has no tools, and can answer only in a fixed form that both sides check again.
+- What is said to the app instead (VOICE.md, since 0.43.0): the words go to Anthropic with the day, the usual currency and the remembered lines; here they are in one file
+  until the record is made, in no other file and in no log. A stolen key can say 60 things a day and read what is remembered of you.

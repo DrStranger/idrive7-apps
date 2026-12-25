@@ -18,6 +18,8 @@
  *   <CARDATA_DATA>/out/state.json    the car's values with BMW's own times, and nothing else
  *   <CARDATA_DATA>/out/heard.json    the names of the keys that the stream has brought, ours or not, and how often; never a value.
  *                                    There only once a message has come, gone with «Отключить BMW»
+ *   <CARDATA_DATA>/out/faults.json   the entries of the fault memory: control units' addresses and codes, with BMW's own time. There only once
+ *                                    BMW has given them, gone with «Отключить BMW» and with another car
  *   <CARDATA_DATA>/in/control.json   the receiver's: three counters, the owner's buttons. Read here, never written (the mount is read-only)
  *   <CARDATA_KEYS>/keep.json         0600, ours alone and outside the receiver's data: the tokens, the VIN, the id of our container of
  *                                    keys at BMW, and the ledger of every request of the last 24 hours
@@ -40,7 +42,7 @@ const B = require('./bmw');
 const K = require('./keys');
 const P = require('./plan');
 
-const VERSION = '0.42.0';
+const VERSION = '0.43.0';
 const UA = 'catrec-cardata/' + VERSION;
 const STREAM_HOST = 'customer.streaming-cardata.bmwgroup.com', STREAM_PORT = 9000;
 const SCOPE = 'authenticate_user openid cardata:api:read cardata:streaming:read';
@@ -52,6 +54,7 @@ const MIN = P.MIN, HOUR = P.HOUR, DAY = P.DAY;
 const T2020 = K.T2020;
 const N_MAX = 2147483647, LOST_MAX = 1000000;
 const KEEP_MAX = 65536, STATE_MAX = 16384, CONTROL_MAX = 4096;
+const FAULTS_FILE = 32768;
 const HEARD_MAX = 262144, HEARD_N = 400, FORMS_N = 8, HEARD_EVERY = MIN;
 const CODE_LIFE_S = 1800, TOKEN_LIFE_S = 3600;
 const TOKEN_MARGIN = MIN;                         // an API request needs a token good for this long
@@ -78,6 +81,7 @@ const VERIFIER_RE = /^[A-Za-z0-9_-]{43}$/;
 const VIN_RE = /^[A-HJ-NPR-Z0-9]{17}$/;
 const BOX_RE = /^[A-Za-z0-9_-]{1,80}$/;
 const CID_RE = /^[0-9a-f]{16}$/;
+const MARK_RE = /^[0-9a-f]{16}$/;
 const LOG_FIELDS = ['wait_s', 'via', 'lag_s'];
 const REFUSED = Log.allow(LOG_FIELDS);
 const KILLED = { killed: true };                  // thrown through whatever kill() has ended
@@ -142,7 +146,7 @@ function start(opts) {
     const keys = path.resolve(env.CARDATA_KEYS ? String(env.CARDATA_KEYS) : '/keys');
     const out = path.join(data, 'out'), tmpC = path.join(data, 'tmp-c'), inDir = path.join(data, 'in'), keysTmp = path.join(keys, 'tmp');
     const keepFile = path.join(keys, 'keep.json'), statusFile = path.join(out, 'status.json'), stateFile = path.join(out, 'state.json');
-    const heardFile = path.join(out, 'heard.json');
+    const heardFile = path.join(out, 'heard.json'), faultsFile = path.join(out, 'faults.json');
     const clientId = String(env.RECV_BMW_CLIENT_ID === undefined || env.RECV_BMW_CLIENT_ID === null ? '' : env.RECV_BMW_CLIENT_ID).trim();
     const cid = sha256(clientId).toString('hex').slice(0, 16);          // what keep.json remembers of it: never the Client ID itself
 
@@ -163,7 +167,7 @@ function start(opts) {
 
     const st = {
         state: 'off', why: null, ready: false, closed: false, killed: false, dataOk: false,
-        keep: emptyKeep(), f: {}, polled: null, stateDirty: false, heard: null, heardDirty: false, heardAt: -Infinity,
+        keep: emptyKeep(), f: {}, polled: null, stateDirty: false, heard: null, heardDirty: false, heardAt: -Infinity, faults: null, faultsDirty: false,
         stream: { state: 'off', since: null, msg: null, odd: null, next: null },
         set: { host, port }, sess: null, leaving: false, manual: false, kick: false, make: false, old: [], nextAsk: 0,
         dirty: false, dirtyAt: 0, refreshFails: 0, refreshNet: false, quietOff: null, delFor: null, t0: now()
@@ -336,8 +340,59 @@ function start(opts) {
         st.f = {};
         st.polled = null;
         st.heard = null;
+        st.faults = null;
         await writeHeard();
+        await writeFaults();
         return writeState();
+    }
+
+    /* ---------------- the entries of the fault memory ---------------- */
+
+    let faultsChain = Promise.resolve(true);
+    /** faults.json as it stands when its turn comes; with none known there is no such file. One write at a time. */
+    function writeFaults() {
+        st.faultsDirty = false;
+        const p = faultsChain.then(async () => {
+            if (st.killed || !st.dataOk) return false;
+            try {
+                if (st.faults) await IO.writeJson(faultsFile, st.faults, tmpC); else await IO.removeFile(out, 'faults.json');
+                return true;
+            } catch (e) {
+                st.faultsDirty = true;
+                if (seldom('file:faults', MIN)) log.warn('cardata_file', { name: 'faults', reason: errName(e) });
+                return false;
+            }
+        });
+        faultsChain = p.then(() => true, () => true);
+        return p;
+    }
+
+    /**
+     * A mark of the car for faults.json: the same for the same car, so that the receiver never mixes two histories, and of no use to anybody
+     * else: its key is the Client ID, which only this process has. Nothing of it is kept in keep.json: 0.42.0 would drop it there, and after
+     * a way back and forth the history of the faults would begin anew.
+     */
+    const carMark = () => crypto.createHmac('sha256', clientId).update(st.keep.car.vin).digest('hex').slice(0, 16);
+
+    /** What a value of BMW's says of the fault memory. The newest wins; at the same time a list that came whole over one that did not. */
+    function holdFaults(x) {
+        const cur = st.faults;
+        if (x.f !== 'dtc_n' || !st.keep.car || (cur && !(x.t > cur.at || (x.t === cur.at && x.whole && !cur.whole)))) return;
+        st.faults = { v: 1, at: x.t, n: x.v, whole: x.whole, car: carMark(), list: x.list };
+        st.faultsDirty = true;
+        log.info('cardata_faults', { n: x.list.length, result: x.whole ? 'ok' : 'cut' });
+    }
+
+    /** faults.json read back. Of another car, or not as we write it: as none. */
+    async function readFaults() {
+        const r = await IO.readJsonEx(faultsFile, FAULTS_FILE), v = r.value, t = now();
+        st.faults = null;
+        st.faultsDirty = r.why !== 'missing';                              // what is not taken here goes from the disk too
+        if (!plain(v) || v.v !== 1 || !isInt(v.at) || v.at < T2020 || v.at > t + 10 * MIN || !K.valid('dtc_n', v.n) || !Array.isArray(v.list) || v.list.length > K.FAULTS_MAX) return;
+        if (!st.keep.car || typeof v.car !== 'string' || !MARK_RE.test(v.car) || v.car !== carMark()) return;
+        if (!v.list.every((e) => Array.isArray(e) && e.length === 2 && isInt(e[0]) && e[0] >= 0 && e[0] <= 255 && /^[0-9A-F]{6}$/.test(e[1]))) return;
+        st.faultsDirty = false;
+        st.faults = { v: 1, at: v.at, n: v.n, whole: v.whole === true, car: v.car, list: v.list };
     }
 
     /* ---------------- which keys the stream brings: names and counts, for choosing what to show next ---------------- */
@@ -513,6 +568,15 @@ function start(opts) {
         if (seenAt.length >= 60) return;
         seenAt.push(t);
         log.info('cardata_seen', { name: x.f, via, lag_s: Math.max(0, Math.round((t - x.t) / 1000)) });
+    }
+
+    let strangers = '';
+    /** Services of BMW's that no row of the table is for (lib/health_rows.js BMW_TITLES, BMW_IDS): their numbers alone, said once, so that it can learn them. */
+    function strange(list) {
+        const ids = list.filter((x) => x.code === null).map((x) => x.id).sort((a, b) => a - b).join(' ');
+        if (!ids || ids === strangers) return;
+        strangers = ids;
+        log.info('cardata_seen', { name: 'cbs', detail: ids });
     }
 
     const drops = { car: 0, json: 0, shape: 0, big: 0, rate: 0 };
@@ -947,11 +1011,13 @@ function start(opts) {
             // the stream was up and had its time, and yet the poll is the one that brings it
             const missed = (x, cur) => k.proved && S.state === 'up' && S.since !== null && x.t >= S.since + DEAF_AFTER && t - x.t >= DEAF_AFTER && (!cur || x.t > cur.t);
             K.fromApi(a.r.json, t, note).forEach((x) => {
+                holdFaults(x);                                             // before the merge: the time may be one we have, from before there was a list
                 const watch = K.WATCH.indexOf(x.f) >= 0, cur = own(st.f, x.f) ? st.f[x.f] : null;
                 if (watch && missed(x, cur) && (!cur || cur.v !== x.v)) deaf = true;
                 // or the car was driven, and the stream has said nothing since the poll before this one
                 if (x.f === 'odo_km' && cur && x.v > cur.v && missed(x, cur) && (S.msg === null || (before !== null && S.msg < before))) deaf = true;
                 if (!K.merge(st.f, x)) return;
+                if (x.f === 'cbs') { strange(x.v); return; }                  // (the same value of BMW's as service_ym: counted once)
                 n++;
                 if (watch) seen(x, 'poll', t);
             });
@@ -964,6 +1030,7 @@ function start(opts) {
             confirmLook();
             await writeState();
             if (!(await saveKeep())) later();
+            if (st.faultsDirty) await writeFaults();
             apiLog('poll', cls, a, { n });
             return;
         }
@@ -1058,6 +1125,7 @@ function start(opts) {
         if (st.state === 'wait') { await askToken(); return; }
         if (st.state !== 'on') return;
         if (st.stateDirty) writeState();                                   // what the stream changed besides the lock and the doors
+        if (st.faultsDirty && !st.dirty) writeFaults();
         const t = now();
         if (st.heardDirty && (t < st.heardAt || t - st.heardAt >= HEARD_EVERY)) writeHeard();
         if (k.rest !== null && t < k.rest) { st.manual = false; return; }
@@ -1114,8 +1182,10 @@ function start(opts) {
             if (!got.length) return;                                        // only keys we do not use, or none with a value: heard.json has their names, the log needs no word
             let any = false, watch = false, look = false, said = false;
             got.forEach((x) => {
+                holdFaults(x);
                 if (!K.merge(st.f, x)) return;
                 any = true;
+                if (x.f === 'cbs') strange(x.v);
                 if (K.WATCH.indexOf(x.f) >= 0) { watch = true; look = true; if (x.v !== null) said = true; seen(x, 'stream', t); } else if (K.CLOCKS.indexOf(x.f) >= 0) look = true;
             });
             if (!any) return;
@@ -1309,7 +1379,7 @@ function start(opts) {
         else if (k.pend) { k.pend = null; if (!(await saveKeep())) later(); setState(k.lost ? 'lost' : 'ready', k.lost ? null : 'expired'); }
         else if (k.lost) setState('lost', null);
         else setState('ready', null);
-        if (k.tok || k.lost) { await readState(); await readHeard(); confirmLook(); } else await emptyState();
+        if (k.tok || k.lost) { await readState(); await readHeard(); await readFaults(); confirmLook(); } else await emptyState();
         st.t0 = now();
         log.info('cardata_start', { version: VERSION, result: st.state, why: st.state === 'on' ? whyOn(now()) : st.why });
         await sync(true);
@@ -1339,8 +1409,10 @@ function start(opts) {
             if (st.stateDirty && !st.killed) await writeState();
             await heardChain;
             if (st.heardDirty && !st.killed) await writeHeard();
+            await faultsChain;
             if (st.dirty && !st.killed) await saveKeep();                  // tokens that so far are only in memory
             await keepChain;
+            if (st.faultsDirty && !st.killed) await writeFaults();
             await sync(true);
             log.info('cardata_stop', {});
         })();

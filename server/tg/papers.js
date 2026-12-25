@@ -2,7 +2,8 @@
 /**
  * papers.js - the owner's photos of receipts and work orders in the bridge (server/PAPERS.md): takes them down, downloads them, has Claude
  * read them (tg/claude.js) and leaves what was read to the receiver (lib/report_papers.js), which files it and answers. A paper sent from the
- * phone app comes the other way: the receiver hands it over in in/up, and from its job on it is read like a photo.
+ * phone app comes the other way: the receiver hands it over in in/up, and from its job on it is read like a photo. What he said there in his own
+ * words (server/VOICE.md) comes that way too: talk().
  *
  *   const papers = Papers.make({ dir, now, sleep, log, bot, call, say, can, repliedTo, sent, prices, ready, closed, changed, set, api });
  *   await papers.load();
@@ -11,6 +12,9 @@
  *   papers.loop()                            downloads, asks, tells the failures; one job at a time, until closed()
  *   await papers.tidy()                      what is gone or old: the loop does it; without a loop (Telegram is off) the caller, no request
  *   papers.status()                          status.json's `papers`
+ *   papers.free(share)                       dollars left of that share of the month's limit; papers.resting() why nothing may be asked, or null
+ *   await papers.buy(usd, ask)               another question to Claude (tg/faults.js, o.idle) out of the same month's money: usd, the most it can cost, is
+ *                                            on the disk before ask() goes; its { usd } replaces it. -> what ask() gave, or null: nothing was asked
  *
  * Files under dir (data/tg): out/papers.json { v, spent: { 'YYYYMM': dollars }, papers: [job, ...], lost? } and the pages out/papers/<n>-<i>.<ext>
  * are ours alone; in/papers.json { v, seen, gone } is the receiver's. A job: { n, u: [update_id], mg, at, note, re, of, k?, del?, up?, pages: [{ f, kind,
@@ -33,6 +37,11 @@
  *   - in/now.json { v, papers: [{ n, last, pages, note, list: [{ k, paper, typed: [field] }] }] } is the receiver's too: how the papers stand that he
  *     changed by hand in the app, or that a correction from there is under way for. It is the former result of a correction, unless a later one
  *     was read here that the receiver has not taken yet (last).
+ *   - A manifest with `say` { text, at, tz, me, recent } is something said: a job with `say`, no pages and no `of`. His words stay in the manifest, which goes
+ *     when the job is over: never in the job, a log or an error. Read: result, notes (one for each paper), line (the answer for him); failed: text (the words for its
+ *     row); both: heard (what may be learnt, for the receiver: gone here once the manifest is), day (his own), model.
+ *   - A manifest with `of` and `said` (its v is 2: an older bridge refuses it): a correction of a record that was said. It is asked and paid like any other, but its words are gone from the job when
+ *     that is over (`words`: there were some), and no text of the answer is taken unseen (say.js corrected).
  *   - In the chat nothing is said of a job from the app while it waits, nor when it was read, nor of a correction that failed: the app shows all
  *     that. Only a new paper that could not be read is told (tellFailed).
  * The one exception to «taken once» is a list begun anew (load(): papers.json lost or not readable at a start): it knows no job, so every manifest that still
@@ -45,7 +54,7 @@
  * How long a job waits (later()): a try that cost nothing never ends it, the next one comes after 10 s, 30 s, ... an hour, then every hour, for
  * WAIT_DAYS. One whose answer was lost may be billed: again after 10 min, then an hour, and the third is the last. `tries` is counted before
  * a try too and held at the last wait by every try that comes back: only a crash in each of them brings it to TRIES, the end.
- * Never logged: the words, the result, the money, a file's name, an upload's id.
+ * Never logged: the words, their length, the result, the money, a file's name, an upload's id.
  */
 const fsp = require('fs').promises;
 const path = require('path');
@@ -53,7 +62,9 @@ const crypto = require('crypto');
 const IO = require('../lib/report_io');
 const Files = require('../lib/files');
 const Paper = require('../lib/paper');
+const Me = require('../lib/me');
 const Claude = require('./claude');
+const Say = require('./say');
 const Exif = require('./exif');
 
 const MIN = 60000, HOUR = 60 * MIN, DAY = 24 * HOUR, MB = 1024 * 1024;
@@ -67,6 +78,7 @@ const SIDE_MAX = 8000;
 const PDF_TOKENS = 60000;
 const KEEP = 60, KEEP_MAX = 200;        // jobs; the second one for those the receiver has not taken yet
 const FILES_DAYS = 60, WAIT_DAYS = 14, LIMIT_DAYS = 35;       // the last one for a photo that waits for the next month
+const SHOWN_DAYS = 8;                   // the words for him in a job of something said: the app shows them for a week at most
 const FILE_MAX = 16 * MB;
 const UP_RE = /^([0-9a-f]{32})\.json$/;                              // a paper from the app, handed over: in/up/<id>.json
 const NOW_MAX = 4 * MB;                                             // in/now.json
@@ -197,12 +209,28 @@ function make(o) {
     /** Why nothing may be asked now, or null. */
     const resting = () => (!set.key ? 'no_key' : now() < rest.until ? rest.why : used() >= set.usd ? 'limit' : null);
 
+    const free = (share) => Math.max(0, set.usd * share - used());
+    async function buy(usd, ask) {
+        const m = month(now()), before = spent[m] || 0;
+        const pay = (x) => { spent[m] = before + x; if (!spent[m]) delete spent[m]; };
+        held = { m, usd };
+        pay(usd);
+        if (!(await save())) { pay(0); held = null; return null; }
+        const r = await ask();
+        if (o.closed()) return null;                                      // counted already
+        held = null;
+        pay(r.usd);
+        await save();
+        return r;
+    }
+
     function status() {
         const m = month(now()), why = resting();
         return {
             on: !!set.key, why: why === 'account' ? 'money' : why,       // the receiver has words for money only
             month_usd: Math.round(used() * 10000) / 10000, limit_usd: set.usd,
-            month_n: jobs.filter((j) => j.state === 'read' && !j.del && month(j.done) === m).length
+            month_n: jobs.filter((j) => j.state === 'read' && !j.del && month(j.done) === m).length,
+            say: true                                                     // this bridge takes what is said: the receiver hands it to no older one
         };
     }
 
@@ -301,14 +329,16 @@ function make(o) {
 
     /** What a manifest says, as a job's fields; null when it is not one of ours. */
     function fieldsOf(f, up) {
-        if (!f || typeof f !== 'object' || f.v !== 1 || f.id !== up || !isNum(f.at) || !(f.at > 0) || !Array.isArray(f.pages) || f.pages.length > PAGES) return null;
+        if (!f || typeof f !== 'object' || f.v !== (f.said === true ? 2 : 1) || f.id !== up || !isNum(f.at) || !(f.at > 0) || !Array.isArray(f.pages) || f.pages.length > PAGES) return null;
         // words or pages for a paper that is there
         const of = f.of === undefined ? null : f.of, note = Paper.line(f.note, 500);
+        // something said: the words are looked at when it is read, and are never copied from here
+        if (f.say !== undefined) return of === null && !f.pages.length && f.say && typeof f.say === 'object' ? { u: [], up, at: Math.min(now(), f.at), note: null, say: true, pages: [] } : null;
         if (of !== null && !(Number.isSafeInteger(of) && of > 0 && of < N_MAX && isInt(f.k) && f.k >= 1 && f.k <= 99)) return null;
         if (!f.pages.length && (of === null || note === null)) return null;
         const fine = (p) => !!p && typeof p === 'object' && (p.ext === 'jpg' || p.ext === 'pdf') && isInt(p.size) && p.size >= 1 && p.size <= (p.ext === 'jpg' ? IMG_MAX : PDF_MAX);
         if (!f.pages.every(fine) || (f.pages.length > 1 && f.pages.some((p) => p.ext === 'pdf'))) return null;
-        return Object.assign(of === null ? {} : { of, k: f.k }, {
+        return Object.assign(of === null ? {} : { of, k: f.k }, of !== null && f.said === true ? { said: true } : {}, {
             u: [], up, at: Math.min(now(), f.at), note,
             pages: f.pages.map((p) => ({ f: null, kind: p.ext === 'jpg' ? 'photo' : 'doc', mid: null, name: null, size: p.size }))
         });
@@ -331,6 +361,19 @@ function make(o) {
             if (!(await add({}, null, fields || { u: [], up, state: 'failed', why: 'file', done: now() }, fields && fields.of))) return;
             if (!fields) logJob(jobs.find((j) => j.up === up), 'failed', 'file');
         }
+    }
+
+    /**
+     * What was said, out of its manifest for this one try, every field looked at again: { text, at, tz, me, recent }; { fail } when it is not there or cannot
+     * be used, { wait: true }: the disk's trouble. (at is held against the moment of the hand-over: the job may have waited for days since)
+     */
+    async function wordsOf(j) {
+        if (!(await IO.realDir(inDir)) || !(await IO.realDir(upDir))) return { wait: true };
+        const got = await IO.readJsonEx(path.join(upDir, j.up + '.json'), UP_FILE_MAX), f = got.value;
+        if (got.why && ['missing', 'link', 'not_file', 'too_big', 'broken'].indexOf(got.why) < 0) return { wait: true };
+        const x = !got.why && f && typeof f === 'object' && f.id === j.up && f.say && typeof f.say === 'object' ? f.say : null;
+        const s = x && Me.sayOf({ id: j.up, text: x.text, at: x.at, tz: x.tz }, j.at).say;
+        return s ? { text: s.text, at: s.at, tz: s.tz, me: Me.clean(x.me, now()), recent: x.recent } : { fail: got.why ? 'gone' : 'file' };
     }
 
     /**
@@ -437,16 +480,19 @@ function make(o) {
     /** What the log says of a job: never its words, its result or its cost. r: the answer it is about. */
     function logJob(j, result, why, r) {
         const x = r || {};
-        log.info('tg_paper', { kind: j.of ? (j.pages.length ? 'add' : 'fix') : j.up ? 'app' : 'photo', result, why, status: x.status, type: x.type, code: x.code || x.about || x.net, req: x.req, ms: x.ms, pages: j.pages.length, tries: j.tries });
+        log.info('tg_paper', { kind: j.say ? 'say' : j.of ? (j.pages.length ? 'add' : 'fix') : j.up ? 'app' : 'photo', result, why, status: x.status, type: x.type, code: x.code || x.about || x.net, req: x.req, ms: x.ms, pages: j.pages.length, tries: j.tries });
     }
 
     async function end(j, fields, r) {
         Object.assign(j, { why: null, done: now() }, dropped(j) ? { state: 'failed', why: 'del' } : fields);
         if (j.why) j.told = j.why === 'del' ? 'del' : null;
+        // his words about a record that was said are kept no longer than the job needs them
+        if (j.said && j.note !== null) Object.assign(j, { note: null, words: true });
         logJob(j, j.state, j.why, r);
         await save();
     }
-    const fail = (j, why, r) => end(j, { state: 'failed', why }, r);
+    /** Something said has no words of ours to choose from in the chat: they are in its job. */
+    const fail = async (j, why, r) => end(j, Object.assign({ state: 'failed', why }, j.say ? { text: Say.failed(why, (await wordsOf(j)).me || Me.clean(null, now())).text } : {}), r);
 
     /**
      * Again after a while, longer each time and at least as long as we are asked to wait. paid: this try may be billed; the last of BILLS ends the
@@ -466,7 +512,8 @@ function make(o) {
     async function trouble(j, r0, q, counted) {
         const good = (c) => c.status === 200 && c.json && isNum(c.json.input_tokens);
         let r = r0, v = Claude.verdict(r);
-        if (v === 'body') {
+        if (v === 'body' && j.say) v = 'request';                        // (there is no file, and every request of this kind is alike)
+        else if (v === 'body') {
             // the file, or something of ours around it that the API does not take (the schema, a beta)? Counting is free: it takes the same file
             // without the rest, then a few words alone. When even those are refused it is the account or the key
             if (!counted) r = await api.count(q);
@@ -490,21 +537,24 @@ function make(o) {
         return tellWaiting(j, v);
     }
 
-    async function answered(j, m, r) {
-        const again = () => {
-            if (j.why === 'json' || j.bills >= BILLS) return fail(j, 'answer', r);
-            Object.assign(j, { why: 'json', next: now() });
-            logJob(j, 'again', 'json', r);
-            return save();
-        };
-        if (m.stop_reason === 'schema_enforcement_failed') return again();
+    /** The answer broke its form: once more, at once. */
+    function again(j, r) {
+        if (j.why === 'json' || j.bills >= BILLS) return fail(j, 'answer', r);
+        Object.assign(j, { why: 'json', next: now() });
+        logJob(j, 'again', 'json', r);
+        return save();
+    }
+    const modelOf = (m) => (typeof m.model === 'string' && /^claude-[a-z0-9.-]{1,60}$/.test(m.model) ? m.model : set.model);
+
+    async function answered(j, m, r, q) {
+        if (m.stop_reason === 'schema_enforcement_failed') return again(j, r);
         if (m.stop_reason === 'refusal') return fail(j, 'refused', r);
         if (m.stop_reason === 'max_tokens' || m.stop_reason === 'model_context_window_exceeded') return fail(j, 'long', r);
         if (m.stop_reason !== 'end_turn') return fail(j, 'answer', r);
         const got = Claude.papersOf(m, now());
-        if (!got) return again();
+        if (!got) return again(j, r);
         if (!got.papers.length) return fail(j, 'nothing', r);
-        return end(j, { state: 'read', result: got.papers, model: typeof m.model === 'string' && /^claude-[a-z0-9.-]{1,60}$/.test(m.model) ? m.model : set.model }, r);
+        return end(j, { state: 'read', result: j.said ? Say.corrected(got.papers, q.former, j.note, q.pages.length > 0) : got.papers, model: modelOf(m) }, r);
     }
 
     /** How the paper stands, for a correction: { former, typed, entry }: as the receiver has it with what he typed, or what was read here since. */
@@ -525,9 +575,52 @@ function make(o) {
     /** He deleted the paper that these words or pages from the app are for, and others of its photo are left: they are about none of those. */
     const lonely = (j, here) => !!j.up && !!here && here.all.indexOf(j.k) < 0;
 
+    /**
+     * The request that is billed. From now on it counts as usd dollars (a full answer), in the month it is asked in; what comes back puts its own price
+     * there, or none. -> the answer; null: it was not asked (the disk), or we are closing: counted already, it is asked again after the start.
+     */
+    async function asked(j, usd, ask) {
+        const m = month(now()), before = spent[m] || 0, usd0 = j.usd;
+        const pay = (x) => { j.usd = usd0 + x; spent[m] = before + x; if (!spent[m]) delete spent[m]; };
+        held = { m, usd };
+        j.bills++;
+        pay(usd);
+        if (!(await save())) { j.bills--; j.tries--; pay(0); held = null; await sleep(MIN); return null; }
+        const r = await ask();
+        if (o.closed()) return null;
+        held = null;
+        if (!billed(r)) { j.bills--; pay(0); } else {
+            if (Claude.verdict(r) === 'answer') pay(Claude.cost(r.json));
+            Object.keys(spent).sort().slice(0, -12).forEach((k) => { delete spent[k]; });
+        }
+        return r;
+    }
+
+    /** Something said: no pages, no earlier reading, and his words only here. */
+    async function talk(j) {
+        if (j.tries >= TRIES || j.bills >= BILLS) return fail(j, 'tries');
+        j.tries++;
+        if (!(await save())) { j.tries--; return sleep(MIN); }
+        const w = await wordsOf(j);
+        if (o.closed()) return null;
+        if (w.fail) return fail(j, w.fail);
+        if (w.wait) return later(j, 'disk');
+        // (what he said just before may not be learnt over there yet: with it «Запомнил» is true here too)
+        const me = jobs.reduce((a, x) => (x.say && x.heard ? Me.learn(a, x.heard, { now: now(), day: x.day, id: x.up }).state : a), w.me);
+        const q = { text: w.text, at: w.at, tz: w.tz, me, currency: Say.usual(me, set.currency, w.recent) };
+        const r = await asked(j, Say.lost(set.model), () => Say.ask(api, q));
+        if (!r) return null;
+        if (Claude.verdict(r) !== 'answer') return trouble(j, r, null, false);
+        const x = Say.answered(r.json, q, now()), day = Say.localOf(q.at, q.tz).day;
+        if (x.again) return again(j, r);
+        return end(j, x.state === 'read' ? { state: 'read', result: x.papers, notes: x.notes, line: x.line, heard: x.heard, day, model: modelOf(r.json) }
+            : { state: 'failed', why: x.why, text: x.text, heard: x.heard, day }, r);
+    }
+
     async function work(j) {
         await heed();
         if (dropped(j)) return fail(j, 'del');
+        if (j.say) return talk(j);
         if (j.of && j.pages.length && !j.up && !stands(j.of)) alone(j);
         const root = j.of ? byN(j.of) : j, here = j.of ? await standing(j.of) : null;
         if (lonely(j, here)) return fail(j, 'del');
@@ -541,7 +634,7 @@ function make(o) {
         if (o.closed()) return null;
         if (got.fail) return fail(j, got.fail);
         if (!got.list) return later(j, got.why || 'telegram', null, got.wait);
-        const q = { pages: got.list, note: (root || here).note, fix: j.of ? j.note : null, former: was.former, typed: was.typed, entry: was.entry, added: j.of ? j.pages.length : 0, lost: got.lost, today: new Date(j.at).toISOString().slice(0, 10) };
+        const q = { pages: got.list, note: (root || here).note, fix: j.of ? j.note : null, former: was.former, typed: was.typed, entry: was.entry, added: j.of ? j.pages.length : 0, lost: got.lost, said: j.said === true, today: new Date(j.at).toISOString().slice(0, 10) };
         if (!j.bills && q.pages.some((p) => p.ext === 'pdf')) {           // a PDF of a few hundred kB can have a hundred pages
             const c = await api.count(q);
             if (o.closed()) return null;
@@ -550,22 +643,9 @@ function make(o) {
         }
         await heed();
         if (dropped(j) || (j.of && lonely(j, await standing(j.of)))) return fail(j, 'del');
-        // from now on it counts as a full answer, in the month it is asked in; what comes back puts its own price there, or none
-        const m = month(now()), before = spent[m] || 0, usd0 = j.usd;
-        const pay = (usd) => { j.usd = usd0 + usd; spent[m] = before + usd; if (!spent[m]) delete spent[m]; };
-        held = { m, usd: Claude.lost(set.model) };
-        j.bills++;
-        pay(held.usd);
-        if (!(await save())) { j.bills--; j.tries--; pay(0); held = null; return sleep(MIN); }
-        const r = await api.read(q);
-        if (o.closed()) return null;                                      // counted already; asked again after the start
-        held = null;
-        const v = Claude.verdict(r);
-        if (!billed(r)) { j.bills--; pay(0); } else {
-            if (v === 'answer') pay(Claude.cost(r.json));
-            Object.keys(spent).sort().slice(0, -12).forEach((k) => { delete spent[k]; });
-        }
-        return v === 'answer' ? answered(j, r.json, r) : trouble(j, r, q, false);
+        const r = await asked(j, Claude.lost(set.model), () => api.read(q));
+        if (!r) return null;
+        return Claude.verdict(r) === 'answer' ? answered(j, r.json, r, q) : trouble(j, r, q, false);
     }
 
     /* ---------------- telling him ---------------- */
@@ -593,11 +673,11 @@ function make(o) {
      * The failures he was not told yet; a day later it is too late, as for the queue. A photo sent again for a correction of a paper that was
      * read would be a second paper; when nothing of that photo was read, only a better photo helps. A paper from the app was never in the chat:
      * it gets words of its own, and with no chat bound it is not waited for, whatever stands before it: the app shows its row. A correction from the
-     * app that failed is not said here at all: the paper stands, and the app shows it.
+     * app that failed, and something said, are not said here at all: the app shows them.
      */
     async function tellFailed() {
         const untold = () => jobs.filter((x) => x.state === 'failed' && x.told !== x.why);
-        const mute = untold().filter((x) => x.up && (x.of || !o.can()));
+        const mute = untold().filter((x) => x.up && (x.of || x.say || !o.can()));
         mute.forEach((j) => { j.told = j.why; });
         if (mute.length) await save();
         for (const j of untold()) {
@@ -631,6 +711,11 @@ function make(o) {
         jobs.forEach((j) => {
             if (j.n <= seen && now() - j.at > FILES_DAYS * DAY && idle(j)) j.pages.forEach((p) => { if (p.name) { p.name = null; changed = true; } });
         });
+        // of something said: what the receiver has learnt goes with the manifest, the words for him once nobody shows them any more
+        jobs.forEach((j) => {
+            const over = !j.say || kept(j) ? [] : ['heard'].concat(j.n <= seen && now() - j.done > SHOWN_DAYS * DAY ? ['line', 'text'] : []);
+            over.filter((k) => j[k]).forEach((k) => { delete j[k]; changed = true; });
+        });
         if (changed && !(await save())) return;
         const names = new Set([].concat(...jobs.map((j) => j.pages.map((p) => p.name))));
         // after a broken list a page of no job may be all there is of a photo: it goes with its paper or by its age
@@ -662,16 +747,16 @@ function make(o) {
                 const waiting = jobs.filter((j) => j.state === 'new' && !unsaved.has(j));
                 for (const j of waiting) if (dropped(j) || now() - j.at > (limited(j) ? LIMIT_DAYS : WAIT_DAYS) * DAY) await fail(j, 'tries');
                 // a correction waits for the photo itself and for the corrections before it; one that was refused for money goes last: should
-                // the refusal be its own after all, it must not keep the others waiting
+                // the refusal be its own after all, it must not keep the others waiting. Something said goes first: he is looking at the screen
                 const due = waiting.filter((j) => j.state === 'new' && j.next <= now() && !jobs.some((x) => x.state === 'new' && x.n < j.n && paperOf(x) === paperOf(j)))
-                    .sort((a, b) => (a.why === 'money') - (b.why === 'money'));
+                    .sort((a, b) => (a.why === 'money') - (b.why === 'money') || !!b.say - !!a.say);
                 const why = resting();
                 if (due.length && why) { if (why !== 'no_key') await tellWaiting(due.find((j) => !knows(j, why)) || due[0], why); }
                 else if (due.length) {
                     busy = due[0];
                     const stop = busy.up ? () => {} : typing();
                     try { await work(busy); } finally { busy = null; stop(); }
-                }
+                } else if (o.idle) await o.idle();                         // no paper is due: one request to Claude at a time, his papers first
                 await tellFailed();
                 const is = JSON.stringify(status());
                 if (is !== was) { was = is; await o.changed(); }
@@ -679,7 +764,7 @@ function make(o) {
         }
     }
 
-    return { load, about, take, loop, tidy, status, get jobs() { return jobs; } };
+    return { load, about, take, loop, tidy, status, free, resting, buy, get jobs() { return jobs; } };
 }
 
 module.exports = { make, TEXTS, looksLike };

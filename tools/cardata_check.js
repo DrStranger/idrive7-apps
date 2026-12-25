@@ -163,6 +163,12 @@ const KEY = {
     dtc_n: 'vehicle.electronicControlUnit.diagnosticTroubleCodes.raw'
 };
 const SERVICES = JSON.stringify([{ date: '2027-09', description: 'DescriptionCanary oil' }, { date: '2027-04', description: 'DescriptionCanary brake fluid' }]);
+/** The same as BMW's catalogue shows it, and what is kept of it. */
+const CBS = JSON.stringify([
+    { id: 1, title: 'TitleCanary engine oil', description: 'DescriptionCanary', status: 'OK', date: '2027-09', unitOfLengthRemaining: '8200 km' }, { id: 4711, title: 'TitleCanary unheard', status: 'pending', date: '2027-04' },
+    { id: 2, title: 'Front brakes', status: 'OVERDUE', unitOfLengthRemaining: -300, text: 'TextCanary' }
+]);
+const CBS_KEPT = [{ id: 1, code: 'oil', ym: 202709, km: 8200, status: 'OK' }, { id: 4711, code: null, ym: 202704, km: null, status: 'PENDING' }, { id: 2, code: 'pads_front', ym: null, km: -300, status: 'OVERDUE' }];
 const DTC = '<dtcData dtcCount="3" version="1"><dtc ecu="EcuCanary" code="0x1234"/></dtcData>';
 /** A parked and locked car, as BMW would say it at time t. */
 function parked(f, t) {
@@ -174,7 +180,7 @@ function parked(f, t) {
     ['tyre_rl', 'tyre_rr'].forEach((k) => f.put(KEY[k], '250', 'kPa', t));
     ['tyre_fl_t', 'tyre_fr_t'].forEach((k) => f.put(KEY[k], '240', 'kPa', t));
     ['tyre_rl_t', 'tyre_rr_t'].forEach((k) => f.put(KEY[k], '260', 'kPa', t));
-    f.put(KEY.volt, '12.61', 'V', t); f.put(KEY.service_km, '8200', null, t); f.put(KEY.service_ym, SERVICES, null, t); f.put(KEY.dtc_n, DTC, null, t);
+    f.put(KEY.volt, '12.61', 'V', t); f.put(KEY.service_km, '8200', null, t); f.put(KEY.service_ym, CBS, null, t); f.put(KEY.dtc_n, DTC, null, t);
 }
 
 /* ---------------- everything the run made: for section 12 ---------------- */
@@ -323,8 +329,14 @@ const RANGE = {
 ['fl', 'fr', 'rl', 'rr'].forEach((w) => { RANGE['tyre_' + w] = [0.5, 5, 2]; RANGE['tyre_' + w + '_t'] = [0.5, 5, 2]; });
 const PARTS = ['door_fd', 'door_fp', 'door_rd', 'door_rp', 'win_fd', 'win_fp', 'win_rd', 'win_rp', 'boot', 'hood'];
 const FLAGS = ['moving', 'ignition', 'engine'];
-const FIELD_NAMES = ['lock'].concat(PARTS, FLAGS, ['fuel_l', 'fuel_pct', 'range_km', 'odo_km', 'tyre_fl', 'tyre_fr', 'tyre_rl', 'tyre_rr', 'tyre_fl_t', 'tyre_fr_t', 'tyre_rl_t', 'tyre_rr_t', 'volt', 'service_km', 'service_ym', 'dtc_n']);
+const FIELD_NAMES = ['lock'].concat(PARTS, FLAGS, ['fuel_l', 'fuel_pct', 'range_km', 'odo_km', 'tyre_fl', 'tyre_fr', 'tyre_rl', 'tyre_rr', 'tyre_fl_t', 'tyre_fr_t', 'tyre_rl_t', 'tyre_rr_t', 'volt', 'service_km', 'service_ym', 'dtc_n', 'cbs']);
+/** The rows of the table of the car's state that BMW counts too: what `code` of a service may be. */
+const CBS_ROWS = ['oil', 'pads_front', 'pads_rear', 'brake_fluid', 'inspection', 'vehicle_check'];
 function valueFault(name, v) {
+    if (name === 'cbs') {
+        const num = (x, lo, hi) => x === null || (isInt(x) && x >= lo && x <= hi);
+        return !Array.isArray(v) || v.length > 40 || v.some((x) => !plain(x) || keysOf(x) !== 'code,id,km,status,ym' || !num(x.id, 0, 9999) || !num(x.km, -100000, 200000) || !num(x.ym, 202001, 209912) || (x.code !== null && CBS_ROWS.indexOf(x.code) < 0) || [null, 'OK', 'PENDING', 'OVERDUE'].indexOf(x.status) < 0);
+    }
     if (name === 'lock') return [null, 'locked', 'unlocked', 'partly'].indexOf(v) < 0;
     if (PARTS.indexOf(name) >= 0) return [null, 'closed', 'open'].indexOf(v) < 0;
     if (FLAGS.indexOf(name) >= 0) return [null, true, false].indexOf(v) < 0;
@@ -469,10 +481,10 @@ async function checkKeys() {
     const safe = (fn) => { try { return fn(); } catch (x) { return 'THREW ' + ((x && x.message) || x); } };
     const take = (key, value, unit, stamp) => safe(() => K.take(key, e(value, unit, stamp), now));
     const v = (key, value, unit, stamp) => { const r = take(key, value, unit, stamp); return r && typeof r === 'object' ? r.v : r === null ? 'none' : r; };
-    ok(K.KEYS_V === 1 && K.LIST.length === 31 && new Set(K.LIST).size === 31 && Object.keys(K.FIELDS).length === 30 && K.WATCH.length === 11 && K.WATCH[0] === 'lock',
-        '1 the list has 31 names of BMW, the table 30 fields, 11 of them are watched', [K.LIST.length, Object.keys(K.FIELDS).length]);
+    ok(K.KEYS_V === 1 && K.LIST.length === 31 && new Set(K.LIST).size === 31 && Object.keys(K.FIELDS).length === 31 && K.WATCH.length === 11 && K.WATCH[0] === 'lock',
+        '1 the list has 31 names of BMW, the table 31 fields, 11 of them are watched', [K.LIST.length, Object.keys(K.FIELDS).length]);
     ok(!K.LIST.some((k) => /location|latitude|longitude|heading|altitude/i.test(k)), '1 ... and none of the 31 is a place', K.LIST.filter((k) => /location|latitude|longitude|heading|altitude/i.test(k)));
-    is(Object.keys(K.FIELDS), FIELD_NAMES, '1 the fields are the 30 of the contract, in its order');
+    is(Object.keys(K.FIELDS), FIELD_NAMES, '1 the fields are the 31 of the contract, in its order');
     const fieldOf = (key) => { const r = take(key, key === KEY.service_ym ? SERVICES : key === KEY.dtc_n ? DTC : /wheel/.test(key) ? '2.4' : /battery/.test(key) ? '12' : '1', undefined); return r && r.f; };
     is(K.LIST.map(fieldOf), ['lock', 'door_fd', 'door_fp', 'door_rd', 'door_rp', 'win_fd', 'win_fp', 'win_rd', 'win_rp', 'boot', 'boot', 'hood', 'moving', 'ignition', 'engine', 'fuel_l', 'fuel_pct', 'range_km', 'odo_km',
         'tyre_fl', 'tyre_fr', 'tyre_rl', 'tyre_rr', 'tyre_fl_t', 'tyre_fr_t', 'tyre_rl_t', 'tyre_rr_t', 'volt', 'service_km', 'service_ym', 'dtc_n'], '1 each of BMW\'s names feeds its field (the boot has two)');
@@ -527,12 +539,20 @@ async function checkKeys() {
     [202704, 'none', 202801, 202701, 'none', 'none', 202706, 'none', 'none', 'none', 'none', 'none', 'none'],
     '1 the services: the earliest month of at most 40 entries; broken, without a date, not a list, with __proto__, over 16 KiB: as the contract says');
     ok(JSON.stringify(take(KEY.service_ym, SERVICES)).indexOf('Canary') < 0, '1 ... and no description is taken');
+    // ... and one by one, for the table of the car's state
+    const cbs = (value, stamp) => { const r = safe(() => K.services(e(value, undefined, stamp), now)); return r && typeof r === 'object' ? r.v : r === null ? 'none' : r; };
+    is([K.services(e(CBS), now), cbs('[]'), cbs(' [ ] ')], [{ f: 'cbs', v: CBS_KEPT, t }, [], []], '1 the services one by one: the number, our row, the month, the kilometres left and the state; an empty list is an answer too');
+    is([cbs('[{'), cbs('{"id":1}'), cbs('[{"description":"DescriptionCanary"}]'), cbs('[7,null,"x",[]]'), cbs('[' + ' '.repeat(17000) + ']'), cbs(7), cbs(CBS, iso(now + DAY)), cbs(CBS, '2026-12-24')], new Array(8).fill('none'), '1 ... broken, no list, nothing of ours in it, over 16 KiB, without a time: what we had stays');
+    is([cbs(JSON.stringify(Array.from({ length: 41 }, (x, i) => ({ id: i })))).length, cbs('[{"__proto__":{"id":1,"title":"Oil"}},{"id":1,"status":"BROKEN","date":"2027-13","unitOfLengthRemaining":"soon"}]').map((x) => [x.id, x.ym, x.km, x.status])], [40, [[1, null, null, null]]], '1 ... at most 40; a member that is no value is null, an inherited one is not looked at');
+    ok(JSON.stringify(K.services(e(CBS), now)).indexOf('Canary') < 0 && !valueFault('cbs', K.services(e(CBS), now).v), '1 ... and no title, no description, no text');
+    const two = [{ f: 'service_ym', v: 202704, t }, { f: 'cbs', v: CBS_KEPT, t }], sk = KEY.service_ym;
+    is([K.fromApi({ telematicData: { [sk]: e(CBS) } }, now), K.fromStream({ vin: VIN, data: { [sk]: e(CBS) } }, VIN, now), K.fromStream({ name: sk, value: CBS, timestamp: ts }, VIN, now), K.fromStream([{ name: sk, value: CBS, timestamp: ts }], VIN, now)], [two, two, two, two], '1 ... from an answer and from both forms of a message');
     // the fault memory
     const xml = (n) => DTC + '<x>' + 'y'.repeat(n) + '</x>';
     is([v(KEY.dtc_n, DTC), v(KEY.dtc_n, '<dtcData version="1"><dtc/></dtcData>'), v(KEY.dtc_n, '<dtcData dtcCount="1234">'), v(KEY.dtc_n, xml(1024 * 1024)), v(KEY.dtc_n, xml(60000)), v(KEY.dtc_n, '  \n<dtcData dtcCount="0"/>'),
         v(KEY.dtc_n, '<dtcData a="' + 'b'.repeat(500) + '" dtcCount="7">'), v(KEY.dtc_n, '<other dtcCount="7">'), v(KEY.dtc_n, '<dtcData><x dtcCount="7">'), v(KEY.dtc_n, 3), v(KEY.dtc_n, '<dtcData dtcCount="999">')],
     [3, 'none', 'none', 'none', 3, 0, 'none', 'none', 'none', 'none', 999], '1 the fault memory: only its count, from the first 512 characters; no attribute, four digits, 1 MiB: nothing');
-    ok(JSON.stringify(take(KEY.dtc_n, DTC)).indexOf('Canary') < 0 && Object.keys(take(KEY.dtc_n, DTC)).join() === 'f,v,t', '1 ... and the text is never kept');
+    ok(JSON.stringify(take(KEY.dtc_n, DTC)).indexOf('Canary') < 0 && Object.keys(take(KEY.dtc_n, DTC)).join() === 'f,v,t,list,whole', '1 ... and the text is never kept');
     // not ours
     const strangers = [CN.place, 'vehicle.cabin.infotainment.navigation.currentLocation.longitude', '__proto__', 'constructor', 'toString', 'hasOwnProperty', 'valueOf', '', 'lock', 'vehicle.cabin.door.lock.status ', 5, null];
     is(strangers.map((k) => safe(() => K.take(k, e(CN.lat), now))), strangers.map(() => null), '1 a key that is not ours (a place, a name of every object) is nothing, and nothing throws');
@@ -586,12 +606,15 @@ async function checkKeys() {
     is([K.fromStream('text', VIN, now), K.fromStream(7, VIN, now), K.fromStream(null, VIN, now), K.fromStream({}, VIN, now), K.fromStream({ data: 'x' }, VIN, now), K.fromStream([[ent(KEY.lock, 'UNLOCKED')]], VIN, now)], [[], [], [], [], [], []], '1 what is neither form: nothing');
     // what state.json may hold
     const good = { lock: [null, 'locked', 'unlocked', 'partly'], door_fd: [null, 'closed', 'open'], boot: ['open'], moving: [null, true, false], fuel_l: [0, 200, 33.3], fuel_pct: [0, 100], range_km: [3000], odo_km: [2000000], tyre_fl: [0.5, 5, 2.41], tyre_rr_t: [2.4], volt: [5, 20, 12.61],
-        service_km: [-100000, 100000], service_ym: [202001, 209912, 202704], dtc_n: [0, 999] };
+        service_km: [-100000, 100000], service_ym: [202001, 209912, 202704], dtc_n: [0, 999],
+        cbs: [[], CBS_KEPT, [{ id: 0, code: null, ym: null, km: null, status: null }], new Array(40).fill(CBS_KEPT[0])] };
+    const S1 = (more) => [Object.assign({}, CBS_KEPT[0], more)];
     const wrong = { lock: ['open', 'LOCKED', true, 1, undefined], door_fd: ['locked', false, 'OPEN'], moving: ['true', 0, 1], fuel_l: [-0.1, 200.1, 33.33, null, '33', NaN], fuel_pct: [61.5, 101], range_km: [3001, 1.5], odo_km: [-1, 2000001], tyre_fl: [0.49, 5.01, 2.415],
-        volt: [4.99, 12.615], service_km: [100001, 0.5], service_ym: [202613, 202700, 201912, 209913, 202704.5], dtc_n: [1000, -1, 1.5], nope: [1], __proto__: [1], constructor: [null] };
+        volt: [4.99, 12.615], service_km: [100001, 0.5], service_ym: [202613, 202700, 201912, 209913, 202704.5], dtc_n: [1000, -1, 1.5],
+        cbs: [null, {}, 'x', [null], new Array(41).fill(CBS_KEPT[0]), S1({ text: 'x' }), [{ id: 1 }], S1({ id: -1 }), S1({ id: 10000 }), S1({ code: 'toString' }), S1({ code: 'Oil' }), S1({ ym: 202713 }), S1({ ym: 201912 }), S1({ km: 0.5 }), S1({ km: 200001 }), S1({ status: 'ok' })], nope: [1], __proto__: [1], constructor: [null] };
     ok(Object.keys(good).every((n) => good[n].every((x) => K.valid(n, x) === true)) && Object.keys(wrong).every((n) => wrong[n].every((x) => K.valid(n, x) === false)) && K.valid('toString', null) === false,
         '1 valid(): what state.json may hold for a field, at the ends of every range and beyond them', Object.keys(good).filter((n) => !good[n].every((x) => K.valid(n, x))).concat(Object.keys(wrong).filter((n) => !wrong[n].every((x) => !K.valid(n, x)))));
-    ok(Object.keys(K.FIELDS).every((n) => !valueFault(n, K.FIELDS[n].kind === 'number' ? K.FIELDS[n].min : null) && (K.FIELDS[n].kind !== 'number' || (!valueFault(n, K.FIELDS[n].max) && RANGE[n][0] === K.FIELDS[n].min && RANGE[n][1] === K.FIELDS[n].max && RANGE[n][2] === K.FIELDS[n].dec))),
+    ok(Object.keys(K.FIELDS).every((n) => !valueFault(n, K.FIELDS[n].kind === 'number' ? K.FIELDS[n].min : K.FIELDS[n].kind === 'list' ? [] : null) && (K.FIELDS[n].kind !== 'number' || (!valueFault(n, K.FIELDS[n].max) && RANGE[n][0] === K.FIELDS[n].min && RANGE[n][1] === K.FIELDS[n].max && RANGE[n][2] === K.FIELDS[n].dec))),
         '1 the table\'s kinds and ranges are the contract\'s');
     // since when the car is not as it should be
     const F0 = (o) => { const f = {}; Object.keys(o).forEach((n) => { f[n] = { v: o[n][0], t: o[n][1] }; }); return f; };
@@ -752,7 +775,7 @@ async function checkOff() {
     ok(ats.size === 289 && s.status().at === T0 + DAY, '3 a day of virtual time: the pulse every 5 minutes (' + ats.size + ' times)', ats.size);
     ok(s.f.reqs.length === 0 && s.S.calls.length === 0, '3 ... not one request, the stream never asked for', [s.f.reqs.length, s.S.calls.length]);
     ok(!fs.existsSync(path.join(s.keys, 'tmp')) && !fs.existsSync(path.join(s.keys, 'keep.json')) && mode(s.keys) === 0o755, '3 ... and the keys folder is not touched: BMW is not wanted');
-    is(s.lines('cardata_start').map((l) => [l.result, l.why, l.version]), [['off', 'no_id', '0.42.0']], '3 ... one start line: off, no_id');
+    is(s.lines('cardata_start').map((l) => [l.result, l.why, l.version]), [['off', 'no_id', '0.43.0']], '3 ... one start line: off, no_id');
     ok(!s.loud().length, '3 ... and no warning: nothing is wrong', s.loud());
     s.press('connect');
     await s.run(5 * MIN);
@@ -852,7 +875,7 @@ async function checkOff() {
 
 /* ---------------- 4. «Подключить BMW» ---------------- */
 
-const UA = 'catrec-cardata/0.42.0';
+const UA = 'catrec-cardata/0.43.0';
 const oauth = (status, error) => ({ status, json: { error, error_description: CN.secret + ' ' + error } });
 const codeAnswer = (more) => ({ status: 200, json: Object.assign({ device_code: 'DEVICE-canary-0009', user_code: 'CNRY-0009', verification_uri: F.LINK, verification_uri_complete: F.LINK + '?user_code=CNRY-0009', expires_in: 300, interval: 5 }, more || {}) });
 const tokenAnswer = (more) => ({ status: 200, json: Object.assign({ access_token: 'ACCESS-canary-g9-xxxxxxxx', refresh_token: 'REFRESH-canary-g9-xxxxxxxx', id_token: 'IDTOKEN-canary-g9-xxxxxxxx', gcid: GCID, token_type: 'Bearer', expires_in: 3600, scope: F.SCOPE }, more || {}) });
@@ -1260,9 +1283,10 @@ async function checkPolls() {
         ['GET', '/customers/vehicles/' + VIN + '/telematicData?containerId=BOX-canary-0001', '', 'Bearer ACCESS-canary-g1-xxxxxxxx', 'v1', 'application/json', 'identity', UA, undefined, undefined, undefined, undefined],
         '6 the poll, word for word: the path, the access token, x-version v1, no body');
     const st0 = s.state(), val = (n) => (st0.f[n] ? st0.f[n].v : undefined);
-    is([st0.v, st0.polled, Object.keys(st0.f).length, Object.keys(st0.f).every((n) => st0.f[n].t === tCar)], [1, p0.at, 27, true], '6 what it brought is state.json: the time the request left, 27 fields (this car says nothing of moving, ignition, engine), each with BMW\'s time');
+    is([st0.v, st0.polled, Object.keys(st0.f).length, Object.keys(st0.f).every((n) => st0.f[n].t === tCar)], [1, p0.at, 28, true], '6 what it brought is state.json: the time the request left, 28 fields (this car says nothing of moving, ignition, engine), each with BMW\'s time');
     is(['lock', 'door_fd', 'win_rp', 'boot', 'hood', 'fuel_l', 'fuel_pct', 'range_km', 'odo_km', 'tyre_fl', 'tyre_rr', 'tyre_fl_t', 'tyre_rr_t', 'volt', 'service_km', 'service_ym', 'dtc_n', 'moving'].map(val),
         ['locked', 'closed', 'closed', 'closed', 'closed', 33, 61, 410, 58210, 2.3, 2.5, 2.4, 2.6, 12.61, 8200, 202704, 3, undefined], '6 ... the values, in our units');
+    is([val('cbs'), s.lines('cardata_seen').filter((l) => l.name === 'cbs').map((l) => [l.name, l.via, l.detail])], [CBS_KEPT, [['cbs', undefined, '4711']]], '6 ... BMW\'s services one by one; a service no row is for: its number in the log, no word of it');
     let st = s.status();
     is([st.state, st.why, st.api.ok, st.api.try, st.api.next, st.api.every_s, st.api.used, st.api.hand, st.api.rest], ['on', null, p0.at, p0.at, p0.at + 36 * MIN, 2160, 4, 3, null], '6 the status: when it was asked and answered, the next one in 36 minutes, four requests so far');
     is([classes(s), s.keep().poll.ok, s.keep().poll.try, s.keep().poll.fails], ['sssp', p0.at, p0.at, 0], '6 the ledger: three start-up calls and a poll');
@@ -2284,8 +2308,57 @@ async function checkStream() {
     await until(() => !there(), 20000);
     ok(!there(), '9 ... and «Отключить BMW» takes it away');
     await s.end();
+    await checkFaults();
     const top = fs.readFileSync(path.join(SRV, 'cardata', 'main.js'), 'utf8').split('\nfunction start(')[0];
     ok(!/require\(['"]\.\/mqtt/.test(top) && /require\('\.\/mqtt'\)/.test(fs.readFileSync(path.join(SRV, 'cardata', 'main.js'), 'utf8')), '9 the real MQTT module is asked for inside start() only: main.js loads without it');
+}
+
+/** The entries of the fault memory (0.43.0): out/faults.json, addresses and codes alone. How a text is read: tools/faults_check.js. */
+async function checkFaults() {
+    const xml = (n, list, cut) => '<dtcData dtcCount="' + n + '" countEcuWithErrors="24">' + list.map((e) => '<dtc ecuAddress="' + e[0] + '" ecu="EcuCanary">' + e[1] + '</dtc>').join('') + (cut ? '' : '</dtcData>');
+    let s = await scene();
+    const file = path.join(s.out, 'faults.json'), got = () => readJ(file), t0 = s.clk.now() - 2 * HOUR, A = [24, 'CF3999'], B = [42, '0A1234'];
+    s.f.put(KEY.dtc_n, xml(2, [A, B]), null, t0);
+    await s.start();
+    await s.connect();
+    await until(got, 20000);
+    const g1 = got();
+    is([Object.keys(g1), g1.v, g1.at, g1.n, g1.whole, g1.list], [['v', 'at', 'n', 'whole', 'car', 'list'], 1, t0, 2, true, [A, B]], '9 faults.json: the first poll\'s entries with BMW\'s own time');
+    ok(/^[0-9a-f]{16}$/.test(g1.car) && g1.car !== crypto.createHash('sha256').update(VIN).digest('hex').slice(0, 16) && JSON.stringify(s.state()).indexOf('CF3999') < 0 && s.f1('dtc_n') === 2, '9 ... a mark that says nothing of the VIN; state.json has the count alone, as before', g1.car);
+    ok(s.lines('cardata_faults').length === 1 && s.logs.every((l) => !/CF3999|0A1234/.test(JSON.stringify(l))), '9 ... the log: how many, never a code', s.lines('cardata_faults'));
+    await s.up();
+    const t1 = s.clk.now() - 1000;
+    s.S.live.msg(GCID + '/' + VIN, { vin: VIN, data: { [KEY.dtc_n]: { value: xml(3, [A, B], true), timestamp: iso(t1) } } });
+    await s.run(4000);
+    await until(() => got().at === t1, 20000);
+    is([got().n, got().whole, got().list, got().car === g1.car], [3, false, [A, B], true], '9 ... by the stream too; one that was cut off says so');
+    await s.stop();
+    await s.start();
+    ok(got() && got().at === t1, '9 ... a restart keeps it');
+    is(Object.keys(s.keep()).sort(), ['applied', 'box', 'calls', 'car', 'cid', 'codes', 'lost', 'lost_n', 'pend', 'poll', 'proved', 'refresh', 'refreshes', 'rest', 'setup', 'tok', 'v'], '9 ... keep.json has not a member more than 0.42.0 reads: put back to it and brought forward again, the car has the same mark and the faults their history');
+    s.f.put(KEY.dtc_n, xml(1, [A]), null, t1);
+    await s.run(4 * HOUR, () => got().whole === true);
+    is([got().at, got().whole, got().list, got().car === g1.car], [t1, true, [A], true], '9 ... the same time, now whole: taken');
+    // as 0.41.1 left it: the count is known at this very time and there is no list yet
+    await s.stop();
+    fs.unlinkSync(file);
+    await s.start();
+    await s.run(4 * HOUR, () => !!got());
+    is(got() && [got().at, got().list], [t1, [A]], '9 ... after an update from 0.41.1: the next poll brings the list, though its time is an old one');
+    // a file that somebody spoiled, or another car's
+    for (const bad of ['{', JSON.stringify(Object.assign({}, got(), { car: '0123456789abcdef' })), JSON.stringify(Object.assign({}, got(), { list: [[24, '<b>']] }))]) {
+        await s.stop();
+        fs.writeFileSync(file, bad);
+        await s.start();
+        await s.run(4 * HOUR, () => !!got() && got().list && got().list.length === 1 && got().list[0][1] === 'CF3999' && got().car === g1.car);
+        is(got() && [got().car === g1.car, got().list], [true, [A]], '9 ... spoiled (' + bad.slice(0, 1) + bad.length + '): not believed, written anew by a poll');
+    }
+    await until(() => (s.status() || {}).state === 'on', 5000);
+    s.press('disconnect');
+    await s.till((v) => v.state === 'ready', MIN);
+    await until(() => !fs.existsSync(file), 20000);
+    ok(!fs.existsSync(file), '9 ... «Отключить BMW» takes it away');
+    await s.end();
 }
 
 /* ---------------- 10. «Отключить BMW» ---------------- */
@@ -2677,23 +2750,23 @@ async function checkSecrets() {
     if (floor) ok(lines.length > 2000 && SNAP.data.length > 300 && SNAP.keys.length > 150 && SEEN.reqs > 1500, '12 the sample: ' + lines.length + ' log lines, ' + SNAP.data.length + ' files of the data folders and ' + SNAP.keys.length + ' of the keys folders as they stood, ' + SEEN.reqs + ' requests', [lines.length, SNAP.data.length, SNAP.keys.length, SEEN.reqs]);
     else info('12 run alone: ' + lines.length + ' log lines, ' + SNAP.data.length + ' + ' + SNAP.keys.length + ' files (the floors are for the whole run)');
     const login = ['canary-g', 'ACCESS-canary', 'REFRESH-canary', 'IDTOKEN-canary', GCID, 'gcid-canary', VIN, 'WBA0CANARY', 'BOX-canary', 'DEVICE-canary'].concat(verifiers);
-    const inLines = login.concat([CLIENT, 'client-canary', 'CNRY-', 'oneid', 'user_code', CN.secret, CN.lat, 'currentLocation', 'DescriptionCanary', 'EcuCanary', 'bmwgroup', '127.0.0.1', 'localhost', 'http', 'vehicle.']).filter((w) => inAny(lines, w).length);
+    const inLines = login.concat([CLIENT, 'client-canary', 'CNRY-', 'oneid', 'user_code', CN.secret, CN.lat, 'currentLocation', 'DescriptionCanary', 'TitleCanary', 'TextCanary', 'EcuCanary', 'bmwgroup', '127.0.0.1', 'localhost', 'http', 'vehicle.']).filter((w) => inAny(lines, w).length);
     ok(inLines.length === 0 && verifiers.length > 0, '12 in no log line: a token, the account id, the VIN, the container\'s id, the device code, the verifier, the Client ID, the code for the owner, BMW\'s link, a host, a key of BMW\'s, an error\'s text, a place', inLines.map((w) => w + ': ' + inAny(lines, w)[0]).slice(0, 3));
-    const inData = login.concat([CLIENT, 'client-canary', CN.secret, CN.lat, 'currentLocation', 'DescriptionCanary', 'EcuCanary', '127.0.0.1', 'vehicle.', 'error']).filter((w) => inAny(w === 'vehicle.' ? SNAP.data.filter((x) => kind(x) !== 'heard.json') : SNAP.data, w).length);      // the names of the keys are what heard.json is for
+    const inData = login.concat([CLIENT, 'client-canary', CN.secret, CN.lat, 'currentLocation', 'DescriptionCanary', 'TitleCanary', 'TextCanary', 'EcuCanary', '127.0.0.1', 'vehicle.', 'error']).filter((w) => inAny(w === 'vehicle.' ? SNAP.data.filter((x) => kind(x) !== 'heard.json') : SNAP.data, w).length);      // the names of the keys are what heard.json is for
     ok(inData.length === 0, '12 in no file under a data folder: a token, the account id, the VIN, the container\'s id, the device code, the verifier, the Client ID, an error\'s text, a place, a key of BMW\'s', inData.map((w) => w + ' in ' + names(inAny(SNAP.data, w))));
-    is([names(inAny(SNAP.data, 'CNRY-')), names(inAny(SNAP.data, 'bmwgroup')), names(SNAP.data.filter((x) => ['notes.txt', '.probe.json', 'tmp'].indexOf(kind(x)) < 0))], ['status.json', 'status.json', 'control.json,heard.json,state.json,status.json'], '12 the code for the owner and BMW\'s link: in status.json alone (while he is asked), of the four files there are');
+    is([names(inAny(SNAP.data, 'CNRY-')), names(inAny(SNAP.data, 'bmwgroup')), names(SNAP.data.filter((x) => ['notes.txt', '.probe.json', 'tmp'].indexOf(kind(x)) < 0))], ['status.json', 'status.json', 'control.json,faults.json,heard.json,state.json,status.json'], '12 the code for the owner and BMW\'s link: in status.json alone (while he is asked), of the five files there are');
     const waiting = SNAP.data.filter((x) => path.basename(x.file) === 'status.json' && x.text.indexOf('CNRY-') >= 0);
     ok(waiting.length > 0 && waiting.every((x) => JSON.parse(x.text).state === 'wait'), '12 ... and only in the state «wait»', waiting.length);
     const holders = login.slice(0, 10).map((w) => names(inAny(SNAP.keys, w)));
     ok(holders.every((n) => n === 'keep.json' || n === 'keep.json,keep.json.bad') && inAny(SNAP.keys, 'canary-g').length > (floor ? 50 : 0), '12 the tokens, the account id, the VIN, the container\'s id and the device code are in keep.json, where they belong', holders);
-    const inKeys = [CLIENT, 'client-canary', CN.lat, 'currentLocation', 'DescriptionCanary', 'EcuCanary', '127.0.0.1', 'vehicle.'].filter((w) => inAny(SNAP.keys, w).length);
+    const inKeys = [CLIENT, 'client-canary', CN.lat, 'currentLocation', 'DescriptionCanary', 'TitleCanary', 'TextCanary', 'EcuCanary', '127.0.0.1', 'vehicle.'].filter((w) => inAny(SNAP.keys, w).length);
     ok(inKeys.length === 0 && inAny(SNAP.keys, CN.secret).length === 0, '12 the Client ID is in no file at all; no error\'s text, no place and no key of BMW\'s in the keys folder either', inKeys.concat(names(inAny(SNAP.keys, CN.secret))));
     // the log's own rules
     ok(C.REFUSED.length === 0 && C.LOG_FIELDS.join() === 'wait_s,via,lag_s' && C.LOG_FIELDS.every((n) => !Log.NEVER.has(n)), '12 the log: no field refused, none of the names that could carry a secret', C.REFUSED);
     const FIELDS_OF = {
         cardata_start: ['version', 'result', 'why'], cardata_setting: ['name'], cardata_dir: ['name', 'reason', 'msg'], cardata_file: ['name', 'reason'], cardata_ctl: ['kind', 'n', 'result', 'why'],
         cardata_auth: ['kind', 'result', 'status', 'why', 'code', 'ms'], cardata_api: ['kind', 'result', 'status', 'code', 'why', 'n', 'used', 'ms', 'wait_s'],
-        cardata_stream: ['result', 'status', 'code', 'n', 'ms', 'wait_s', 'why'], cardata_seen: ['name', 'via', 'lag_s'], cardata_value: ['name', 'why', 'detail'], cardata_stop: [], cardata_main: ['name', 'msg']
+        cardata_stream: ['result', 'status', 'code', 'n', 'ms', 'wait_s', 'why'], cardata_seen: ['name', 'via', 'lag_s', 'detail'], cardata_faults: ['n', 'result'], cardata_value: ['name', 'why', 'detail'], cardata_stop: [], cardata_main: ['name', 'msg']
     };
     const odd = [], events = {};
     LOGS.forEach((l) => {

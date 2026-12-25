@@ -1,15 +1,17 @@
 'use strict';
 /**
  * cardata/keys.js - BMW's keys and our fields (server/CARDATA.md "The keys and fields"): the 31 names the cardata container asks BMW for,
- * and how a value of BMW's becomes one of the 30 fields of data/cardata/out/state.json. Pure: no file, no clock, no log line; the caller
+ * and how a value of BMW's becomes one of the 31 fields of data/cardata/out/state.json. Pure: no file, no clock, no log line; the caller
  * (cardata/main.js) hands in the time and takes the notes.
  *
  *   const K = require('./keys');
  *   K.KEYS_V                      1: the version of LIST. Another list is another container of keys at BMW (catrec-state-<KEYS_V>)
  *   K.LIST                        BMW's 31 descriptors, in their order. None of them is a place
- *   K.FIELDS                      our 30 fields: { kind: 'lock' | 'part' | 'flag' | 'number', and for a number min, max, dec, whole, ym }
+ *   K.FIELDS                      our 31 fields: { kind: 'lock' | 'part' | 'flag' | 'number' | 'list', and for a number min, max, dec, whole, ym }
  *   K.WATCH                       the lock and the ten things that can stand open: what the two warnings are about
  *   K.take(key, entry, now, say)  one value of BMW's -> { f, v, t } or null; the same for an API answer and a stream message
+ *   K.services(entry, now)        BMW's list of services -> { f: 'cbs', v: [{ id, code, ym, km, status }], t } or null: beside the one value take() has of it
+ *                                 (dtc_n has two more members: list: [[address, 'CODE'], ...] and whole, see faultsOf)
  *   K.merge(f, x)                 x into the fields f when it is newer than what f holds -> true when taken
  *   K.fromApi(json, now, say)     the answer of .../telematicData -> [{ f, v, t }]
  *   K.fromStream(obj, vin, now, say)    a stream message as parsed -> [{ f, v, t }], or null when it names another car
@@ -25,8 +27,11 @@
  *   - the newest time of a field wins, whichever way it came (merge).
  * say(field, why, detail) is told what was not understood: why is 'word', 'unit', 'range', 'time' or 'long'; detail is BMW's word, and only
  * when it is one (capitals and underscores): the caller logs it, an identifier cannot pass.
- * Never kept: a description, a unit, the text of the fault memory (it names control units), anything of a key that is not ours.
+ * Never kept: a description, a title or a text of a service, a unit, the text of the fault memory, anything of a key that is not ours. Of the fault memory's entries only a
+ * control unit's address (0..255) and a code (six hex digits) are taken, by a pattern, 300 at most: faultsOf(), for out/faults.json.
  */
+
+const Rows = require('../lib/health_rows');
 
 const KEYS_V = 1;
 const T2020 = 1577836800000;                      // 1.1.2020 UTC: nothing of BMW's is older
@@ -54,7 +59,7 @@ const PART = Object.freeze({ kind: 'part' }), FLAG = Object.freeze({ kind: 'flag
 /** dec: decimals kept; unit: which row of UNITS. */
 const num = (min, max, dec, unit, more) => Object.freeze(Object.assign({ kind: 'number', min, max, dec, whole: dec === 0, unit: unit || null }, more || {}));
 const TYRE = num(0.5, 5, 2, 'bar');
-/** The 30 fields of state.json and no other name (the receiver has the same table: lib/bmw_state.js; a check holds the two together). */
+/** The 31 fields of state.json and no other name (the receiver has the same table: lib/bmw_state.js; a check holds the two together). */
 const FIELDS = Object.freeze({
     lock: Object.freeze({ kind: 'lock' }),
     door_fd: PART, door_fp: PART, door_rd: PART, door_rp: PART,
@@ -67,7 +72,9 @@ const FIELDS = Object.freeze({
     volt: num(5, 20, 2, 'v'),
     service_km: num(-100000, 100000, 0, 'km'),
     service_ym: num(202001, 209912, 0, null, { ym: true }),          // YYYYMM, MM 01..12
-    dtc_n: num(0, 999, 0, null)
+    dtc_n: num(0, 999, 0, null),
+    // the same list of BMW's as service_ym has its month from, an entry a service: for the table of the car's state (server/HEALTH.md)
+    cbs: Object.freeze({ kind: 'list' })
 });
 
 /* ---------------- BMW's keys ---------------- */
@@ -108,6 +115,7 @@ const ROWS = [
     ['vehicle.electronicControlUnit.diagnosticTroubleCodes.raw', 'dtc_n']
 ];
 const LIST = Object.freeze(ROWS.map((r) => r[0]));
+const SERVICES = 'vehicle.status.conditionBasedServices';
 const TABLE = Object.freeze(ROWS.reduce((o, r) => { o[r[0]] = r[1]; return o; }, {}));
 
 /** The words of BMW that we know, capitals and letters only ('PARTIALLY_LOCKED' and 'PartiallyLocked' are one word). */
@@ -133,6 +141,9 @@ const NUM_RE = /^-?\d{1,7}(\.\d{1,6})?$/;
 const WORD_RE = /^[A-Z_]{2,24}$/;
 const UNIT_RE = /^[a-z%/_]{1,16}$/;                               // a unit we do not know may be told: letters only
 const YM_RE = /^20\d\d-(0[1-9]|1[0-2])$/;
+/** An entry of the fault memory, whatever other attributes it has; how many there are, also of those that do not fit. */
+const FAULT_RE = /<dtc\b([^<>]{0,200})>\s{0,20}([0-9A-Fa-f]{6})\s{0,20}<\/dtc>/g, FAULT_TAG = /<dtc\b/g, FAULT_AT = /(?:^|\s)ecuAddress="(\d{1,3})"/;
+const FAULTS_MAX = 300;
 const DTC_RE = /^\s*<dtcData\b[^>]{0,400}?\bdtcCount="(\d{1,3})"/;
 
 /* ---------------- one value ---------------- */
@@ -170,6 +181,26 @@ function monthOf(text) {
         if (best === null || ym < best) best = ym;
     }
     return best;
+}
+
+/**
+ * The entries of the fault memory. n: the count its first tag gives. whole: it was not cut off and every entry of it was read, as many as n:
+ * only then does an entry that is not there mean that it is gone. The same entry twice counts twice and is listed once.
+ */
+function faultsOf(text, n) {
+    const list = [], had = new Set();
+    let read = 0, over = false;
+    for (const m of text.matchAll(FAULT_RE)) {
+        const at = FAULT_AT.exec(m[1]), unit = at ? Number(at[1]) : 256, code = m[2].toUpperCase();
+        if (unit > 255) continue;
+        read++;
+        if (had.has(unit + ':' + code)) continue;
+        if (list.length >= FAULTS_MAX) { over = true; continue; }
+        had.add(unit + ':' + code);
+        list.push([unit, code]);
+    }
+    const tags = (text.match(FAULT_TAG) || []).length, closed = /<\/dtcData>\s*$/.test(text) || (n === 0 && /^\s*<dtcData\b[^<>]*\/>\s*$/.test(text));
+    return { list, whole: closed && read === n && tags === n && !over };
 }
 
 /**
@@ -221,7 +252,30 @@ function take(key, entry, now, say) {
         x = Math.round(x * p) / p + 0;
     }
     if (!(x >= row.min && x <= row.max)) { tell('range'); return null; }
-    return { f, v: x, t };
+    return f === 'dtc_n' ? Object.assign({ f, v: x, t }, faultsOf(text, x)) : { f, v: x, t };
+}
+
+/**
+ * BMW's list of services: of each its number, our word for it, the month, the kilometres left and OK, PENDING or OVERDUE (health_rows.js cbsOf).
+ * An empty list is an answer too; what is no list, or has nothing that we know, leaves what we had.
+ */
+function services(entry, now) {
+    const text = plain(entry) && own(entry, 'value') && typeof entry.value === 'string' ? entry.value.trim() : '', t = text ? timeOf(own(entry, 'timestamp') ? entry.timestamp : undefined, now) : null;
+    if (t === null || text.length > SERVICES_MAX) return null;
+    const v = Rows.cbsOf(text);
+    return v.length || /^\[\s*\]$/.test(text) ? { f: 'cbs', v, t } : null;
+}
+
+/** One key of an answer or a message, by its own name: what it is for us, one field or two. */
+function each(key, entry, now, say) {
+    return [take(key, entry, now, say), key === SERVICES ? services(entry, now) : null].filter(Boolean);
+}
+
+/** An entry of `cbs` as state.json may hold it: these five members and no other. */
+function service(x) {
+    const has = (k, lo, hi) => x[k] === null || (Number.isSafeInteger(x[k]) && x[k] >= lo && x[k] <= hi);
+    return plain(x) && Object.keys(x).sort().join() === 'code,id,km,status,ym' && has('id', 0, 9999) && has('km', -100000, 200000) && has('ym', 202001, 209912) && (x.ym === null || (x.ym % 100 >= 1 && x.ym % 100 <= 12)) &&
+        (x.code === null || (typeof x.code === 'string' && Rows.row(x.code) !== null)) && (x.status === null || ['OK', 'PENDING', 'OVERDUE'].indexOf(x.status) >= 0);
 }
 
 /** x ({ f, v, t }) into the fields f: taken only when f holds nothing of that field or something older. An equal time changes nothing. */
@@ -236,6 +290,7 @@ function merge(f, x) {
 function valid(field, v) {
     if (typeof field !== 'string' || !own(FIELDS, field)) return false;
     const row = FIELDS[field];
+    if (row.kind === 'list') return Array.isArray(v) && v.length <= SERVICES_LOOK && v.every(service);
     if (row.kind === 'lock') return v === null || v === 'locked' || v === 'unlocked' || v === 'partly';
     if (row.kind === 'part') return v === null || v === 'closed' || v === 'open';
     if (row.kind === 'flag') return v === null || v === true || v === false;
@@ -253,9 +308,7 @@ function fromApi(json, now, say) {
     const td = plain(json) && own(json, 'telematicData') ? json.telematicData : null;
     if (!plain(td)) return out;
     LIST.forEach((key) => {
-        if (!own(td, key)) return;
-        const x = take(key, td[key], now, say);
-        if (x) out.push(x);
+        if (own(td, key)) out.push(...each(key, td[key], now, say));
     });
     return out;
 }
@@ -271,8 +324,7 @@ function fromStream(obj, vin, now, say) {
     const other = (o) => plain(o) && own(o, 'vin') && typeof o.vin === 'string' && o.vin !== vin;
     const one = (e) => {
         if (!plain(e) || !own(e, 'name') || typeof e.name !== 'string') return;
-        const x = take(e.name, e, now, say);
-        if (x) out.push(x);
+        out.push(...each(e.name, e, now, say));
     };
     const list = (l) => {
         const n = Math.min(l.length, STREAM_LOOK);
@@ -286,9 +338,7 @@ function fromStream(obj, vin, now, say) {
     const data = own(obj, 'data') ? obj.data : undefined;
     if (plain(data)) {
         LIST.forEach((key) => {
-            if (!own(data, key)) return;
-            const x = take(key, data[key], now, say);
-            if (x) out.push(x);
+            if (own(data, key)) out.push(...each(key, data[key], now, say));
         });
     } else if (Array.isArray(data)) {
         if (!list(data)) return null;
@@ -342,4 +392,4 @@ function badSince(f) {
     return T;
 }
 
-module.exports = { KEYS_V, LIST, FIELDS, WATCH, PARTS, CLOCKS, heardName, knownForm, names, take, merge, fromApi, fromStream, valid, badSince, timeOf, T2020 };
+module.exports = { FAULTS_MAX, faultsOf, KEYS_V, LIST, FIELDS, WATCH, PARTS, CLOCKS, heardName, knownForm, names, take, services, merge, fromApi, fromStream, valid, badSince, timeOf, T2020 };

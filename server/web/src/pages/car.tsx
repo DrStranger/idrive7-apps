@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { ChevronDown } from 'lucide-react';
 import { postForm, useData } from '@/lib/api';
-import type { CarHealth, CarService, Tank, Wheel, WheelHealth } from '@/lib/types';
+import type { CarHealth, CarService, CarTable, Tank, Wheel, WheelHealth } from '@/lib/types';
 import { approx, dateTime, dayMonth, dayShort, hm, isNum, longDate, num, plural, WHEEL, WHEEL_WORDS } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { Amount, Empty, Failed, Figure, Loading, Note, PageHeader, Section } from '@/components/common';
@@ -11,6 +11,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { cutsOf, LineKey, PressureChart, WHEELS } from './car-chart';
 import { BmwBlock } from './car-bmw';
+import { CarTabs, urlOf } from './car-health';
 
 type State = { word: string; tone: 'ok' | 'warn' | 'dim'; low?: boolean };
 
@@ -396,64 +397,36 @@ function leftOf({ left, leftDays: d }: { left: string | null; leftDays: number |
   return { late: false, text: [rest && 'Осталось ' + rest, d === 0 && 'Срок сегодня'].filter(Boolean).join('. ') };
 }
 
-/** What was done to the car and how long ago, by the papers he sent to the bot. */
-function Service({ s: { oil, last } }: { s: CarService }) {
-  const due = oil && leftOf(oil);
+/** The oil alone, what is asked for most. Every other work with its term and its history is the table's: «Техсостояние», one tap away. */
+function Oil({ oil, car }: { oil: NonNullable<CarService['oil']>; car: string | null }) {
+  const due = leftOf(oil);
   return (
     <Section
-      title="Обслуживание"
+      title="Масло в двигателе"
       sub={
         <>
-          По чекам и заказ-нарядам со страницы{' '}
-          <Link to="/papers" className="text-muted-foreground hover:text-foreground underline underline-offset-4">
-            «Документы»
+          Остальные работы и история на странице{' '}
+          <Link to={urlOf('/car/health', car)} className="text-muted-foreground hover:text-foreground underline underline-offset-4">
+            «Техсостояние»
           </Link>
         </>
       }
     >
-      {oil && (
-        <div className="grid gap-x-8 gap-y-8 sm:grid-cols-2">
-          <div className="min-w-0">
-            <div className="label mb-3">Масло в двигателе</div>
-            <div className="fig text-[28px] !leading-[1.05] sm:text-[32px]">{oil.ago}</div>
-            <div className="text-muted-foreground mt-2 text-xs first-letter:uppercase">
-              {oil.dateText && 'Замена '}
-              {placeOf(oil.dateText, oil.ago, oil.odo && approx(oil.odo, oil.est))}
-            </div>
-          </div>
-          {oil.next && (
-            <Figure label="Следующая замена" tone={due?.late ? 'warn' : undefined} hint={due?.text}>
-              {/* a mileage and a date do not fit one line of a phone or a tablet: as large as the figure beside it, and it may wrap */}
-              <span className="block text-[28px] !leading-[1.05] whitespace-normal sm:text-[32px]">
-                <Amount text={oil.next} />
-              </span>
-            </Figure>
-          )}
+      <div className="grid gap-x-8 gap-y-8 sm:grid-cols-2">
+        <div className="min-w-0">
+          <div className="label mb-3">Последняя замена</div>
+          <div className="fig text-[28px] !leading-[1.05] sm:text-[32px]">{oil.ago}</div>
+          <div className="text-muted-foreground mt-2 text-xs first-letter:uppercase">{placeOf(oil.dateText, oil.ago, oil.odo && approx(oil.odo, oil.est))}</div>
         </div>
-      )}
-      {last.length > 0 && (
-        <ul className={oil ? 'border-hair mt-8 border-t' : ''}>
-          {last.map((x) => {
-            const far = leftOf(x);
-            return (
-              <li key={x.label} className="border-hair flex flex-wrap items-baseline justify-between gap-x-4 border-b py-3 text-sm">
-                <span className="min-w-0 flex-1">
-                  <span className="block text-white first-letter:uppercase">{x.label}</span>
-                  <span className="text-faint mt-1 block text-xs first-letter:uppercase empty:hidden">{placeOf(x.dateText, x.ago, x.odo)}</span>
-                </span>
-                <span className="text-muted-foreground max-w-[55%] shrink-0 text-right">{x.ago}</span>
-                {x.next && (
-                  <span className="text-faint mt-1 basis-full text-xs">
-                    Следующее ТО: {x.next}
-                    {far.text && '. '}
-                    <span className={far.late ? 'text-warn' : undefined}>{far.text}</span>
-                  </span>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      )}
+        {oil.next && (
+          <Figure label="Следующая замена" tone={due.late ? 'warn' : undefined} hint={due.text}>
+            {/* a mileage and a date do not fit one line of a phone or a tablet: as large as the figure beside it, and it may wrap */}
+            <span className="block text-[28px] !leading-[1.05] whitespace-normal sm:text-[32px]">
+              <Amount text={oil.next} />
+            </span>
+          </Figure>
+        )}
+      </div>
     </Section>
   );
 }
@@ -470,6 +443,8 @@ export default function CarPage() {
   // (a button's work, the code, the first values), once a minute while BMW is connected, else never
   const [every, setEvery] = useState<number | undefined>(undefined);
   const { data, error, loading, reload } = useData<CarHealth>('/ui/api/car' + (q ? '?' + q : ''), every);
+  // how many works are due: beside the way to them. Without an answer the way alone
+  const table = useData<CarTable>('/ui/api/health' + (want ? '?car=' + encodeURIComponent(want) : '')).data;
   const [busy, setBusy] = useState(false);
   const [fail, setFail] = useState<string | null>(null);
   const onWay = !!data?.bmw?.busy;
@@ -518,6 +493,7 @@ export default function CarPage() {
             : undefined
         }
       />
+      <CarTabs car={data.car} at="car" due={table?.counts.due} />
       <div className="space-y-2.5 empty:hidden">
         {/* a change that went through has its own line at the tyres */}
         {data.message && m !== 'wheels' && <Note tone={m !== null && DONE.includes(m) ? 'ok' : 'warn'}>{data.message}</Note>}
@@ -535,7 +511,7 @@ export default function CarPage() {
       ) : (
         <Empty title="Поездок пока нет">Давление и расход появятся после первых поездок.</Empty>
       )}
-      {data.service && <Service s={data.service} />}
+      {data.service?.oil && <Oil oil={data.service.oil} car={data.car} />}
       {data.bmw && !data.bmw.first && <BmwBlock b={data.bmw} busy={busy} act={act} />}
     </div>
   );

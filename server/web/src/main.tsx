@@ -9,6 +9,7 @@ import { AppCtx, AppShell } from '@/components/app-shell';
 import { Loading } from '@/components/common';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import TripsPage from '@/pages/trips';
+import CarHealthPage from '@/pages/car-health';
 import CarsPage from '@/pages/cars';
 import PapersPage from '@/pages/papers';
 import RecordsPage from '@/pages/records';
@@ -50,6 +51,7 @@ function App() {
                   <Route path="/" element={<TripsPage />} />
                   <Route path="/t/:car/:trip" element={<TripPage />} />
                   <Route path="/car" element={<CarPage />} />
+                  <Route path="/car/health" element={<CarHealthPage />} />
                   <Route path="/papers" element={<PapersPage />} />
                   <Route path="/cars" element={<CarsPage />} />
                   <Route path="/records" element={<RecordsPage />} />

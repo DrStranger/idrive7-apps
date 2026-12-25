@@ -22,6 +22,8 @@
  *      PDF, through the app's two requests: job -> read -> record -> the answer «📱 Из приложения» -> the app's row becomes the paper; a reply in
  *      Telegram corrects it, «удали» deletes it; a picture that cannot be read; the chat unbound. And in 4: such papers among the photos, and
  *      a kill between the last page and «send», between the bridge's job and its copy, between the named job and the hand-over's removal.
+ *   7. Something said (server/VOICE.md), an odd story round a sum, which Claude gives back in every field: a record, a refusal, a broken answer, a month without
+ *      money, a correction, a record deleted meanwhile; after each a look through every file of the data folder and the logs of both. The same in 4.
  */
 const fs = require('fs');
 const os = require('os');
@@ -102,7 +104,7 @@ const when = (ms) => new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Belgra
 /** A JPEG by its headers, 1200 x 900, with its name inside: the fake Claude reads that. */
 const jpg = (name) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, 900 >> 8, 900 & 255, 1200 >> 8, 1200 & 255, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]), Buffer.from('<' + name + '>'), crypto.randomBytes(5000)]);
 const pdf = (name) => Buffer.concat([Buffer.from('%PDF-1.7\n<' + name + '>'), crypto.randomBytes(3000)]);
-const page = (o) => Object.assign({ title: '', pages: [1], date: '', time: '', seller: '', currency: 'RSD', total: null, odometer_km: null, fuel: null, items: [], services: [], next_service: null, unclear: '', doubts: [], said: [] }, o);
+const page = (o) => Object.assign({ title: '', pages: [1], date: '', time: '', seller: '', currency: 'RSD', total: null, odometer_km: null, fuel: null, items: [], services: [], next_service: null, valid_until: '', unclear: '', doubts: [], said: [] }, o);
 const item = (name, type, qty, sum, orig) => ({ name, orig: orig || '', type, qty, sum });
 const fuelPaper = (litres, per, o) => page(Object.assign({ kind: 'fuel', title: 'Чек с заправки', seller: 'SellerCanary Petrol', total: Math.round(litres * per * 100) / 100, fuel: { litres, per_litre: per, sum: Math.round(litres * per * 100) / 100, type: 'Evro 95' } }, o));
 /** By the name in the first picture. fix: what a correction makes of it. */
@@ -117,7 +119,7 @@ const READS = {
     bare: () => [page({ kind: 'other' }), page({ kind: 'service', date: '2026-12-16', services: ['oil'] })],
     blur: () => [page({ kind: 'service', services: ['oil', 'wipers'] })],                 // no date, no mileage, no term
     fluid: () => [page({ kind: 'service', date: '2026-12-15', services: ['brake_fluid'], next_service: { km: 16000, date: '2026-12-20' } })],
-    policy: () => [page({ kind: 'insurance', title: 'Полис', date: '2026-12-15', time: '09:30', currency: 'EUR', total: 120.5 })],
+    policy: () => [page({ kind: 'insurance', title: 'Полис', date: '2026-12-15', time: '09:30', currency: 'EUR', total: 120.5, valid_until: '2027-12-14' })],
     toll: () => [page({ kind: 'road', title: 'Платная дорога', pages: [1, 2], date: '2026-12-10', seller: 'SellerCanary Putevi', total: 61700 })],          // the app's
     parts: () => [page({ kind: 'other', title: 'Запчасти', date: '2026-12-11', total: 23450, items: [item('свечи', 'part', 4, 23450)] })]
 };
@@ -137,6 +139,7 @@ function fakeClaude() {
         const count = req.url === '/v1/messages/count_tokens', h = req.headers;
         let b = null;
         try { b = JSON.parse(raw.toString('utf8')); } catch (e) { return no(400, 'invalid_request_error'); }
+        if (typeof b.messages[0].content === 'string') return s.heard(b, send);
         const blocks = b.messages[0].content, files = blocks.filter((x) => x.type === 'image' || x.type === 'document').map((x) => Buffer.from(x.source.data, 'base64'));
         const words = blocks[blocks.length - 1].text || '', names = files.map((f) => (/<([a-z]+-?\d*)>/.exec(f.toString('latin1')) || [])[1]);
         const part = (tag) => (new RegExp('<' + tag + '>\\n([\\s\\S]*?)\\n</' + tag + '>').exec(words) || [])[1] || null;
@@ -146,15 +149,28 @@ function fakeClaude() {
         if (Number(h['content-length']) !== raw.length || (!count && (!b.max_tokens || !b.output_config || b.temperature !== undefined)) || names.some((x) => !x)) return no(400, 'invalid_request_error');
         if (count) return send(200, { input_tokens: 2000 });
         if (s.mode === 'hold') return undefined;
-        const [name, i] = names[0].split('-');
-        let papers = name === 'shot' ? [page({ kind: 'other', title: 'Снимок ' + i, total: 1000 + Number(i) })] : READS[name]();
+        const [name, i] = (names[0] || '').split('-');                // (none: a correction of something said)
+        let papers = name === 'shot' ? [page({ kind: 'other', title: 'Снимок ' + i, total: 1000 + Number(i) })] : name ? READS[name]() : [];
         if (name === 'work' && names.length === 3) papers[0].pages = [1, 2, 3];               // the PDF of the same work order
         // a correction: the former result with the numbers of his words
-        if (q.fix) papers = q.former.papers.map((p) => Object.assign({}, p, /заново$/.test(q.fix) ? Object.assign(READS[name]()[0], { odometer_km: Number(/\d+/.exec(q.fix)[0]), said: ['odometer_km'] }) : /^сумма/.test(q.fix) ? { total: Number(/\d+/.exec(q.fix)[0]), said: ['total'] } : /^пробег/.test(q.fix) ? { odometer_km: Number(/\d+/.exec(q.fix)[0]) } : { total: Number(/\d+/.exec(q.fix)[0]), unclear: '' }));
+        if (q.fix) papers = q.former.papers.map((p) => Object.assign({}, p, /ShoutCanary/.test(q.fix) ? { title: q.fix.slice(0, 60), seller: q.fix.slice(0, 60), unclear: q.fix, total: Number(/\d+/.exec(q.fix)[0]), said: ['total'], items: [item(q.fix.slice(0, 60), 'work', 1, null, q.fix)] } : /заново$/.test(q.fix) ? Object.assign(READS[name]()[0], { odometer_km: Number(/\d+/.exec(q.fix)[0]), said: ['odometer_km'] }) : /^сумма/.test(q.fix) ? { total: Number(/\d+/.exec(q.fix)[0]), said: ['total'] } : /^пробег/.test(q.fix) ? { odometer_km: Number(/\d+/.exec(q.fix)[0]) } : { total: Number(/\d+/.exec(q.fix)[0]), unclear: '' }));
         return setTimeout(() => send(200, {
             id: 'msg_e2e', type: 'message', role: 'assistant', model: b.model, content: [{ type: 'text', text: JSON.stringify({ papers }) }], stop_reason: 'end_turn', usage: { input_tokens: 5000, output_tokens: 1000 }
         }, s.answers++), s.delay);
     }), { reqs: [], answers: 0, mode: null, delay: 0 });
+    /**
+     * Something said (server/VOICE.md). It gives his words back in every field that has room for them, the worst that it could do. By them: «откажи»: a refusal;
+     * «сломай»: no JSON, his words; «запомни»: the euro; «колодки»: a work of the table; else a record with the first number said.
+     */
+    s.heard = (b, send) => {
+        const t = /<said>\n([\s\S]*?)\n<\/said>/.exec(b.messages[0].content)[1], sum = /\d+/.exec(t), none = { action: 'none', kind: 'none', manner: 'none', subject: 'none', word: '', currency: '', amount: null, lines: [] };
+        s.reqs.push({ count: false, names: [], files: [], said: t, asked: b.messages[0].content, model: b.model });
+        if (s.mode === 'hold') return undefined;
+        const w = t.slice(0, 60), rec = { kind: 'service', title: /химчистка/.test(t) ? 'Химчистка салона' : /колодки/.test(t) ? 'Передние колодки' : w, date: '', time: '', seller: w, total: sum && Number(sum[0]), total_words: sum ? sum[0] : '', currency: '', odometer_km: null, litres: null, per_litre: null, fuel_type: w, items: [{ name: w, type: 'work', qty: null, sum: null }], services: /колодки/.test(t) ? ['brake_pads'] : [], done: true, note: t, doubts: [] };
+        const a = /запомни/.test(t) ? { verdict: 'memory', records: [], memory: Object.assign({}, none, { action: 'add', kind: 'currency', currency: 'EUR', word: w }) } : { verdict: 'record', records: [rec], memory: Object.assign({}, none, { action: 'add', kind: 'place', subject: 'wash', word: w }) };
+        const text = /сломай/.test(t) ? 'Вот: ' + t : JSON.stringify(Object.assign({ joke: t, reply: t, style: 'rough' }, a));
+        return setTimeout(() => send(200, Object.assign({ id: 'msg_e2e', type: 'message', role: 'assistant', model: b.model, content: [{ type: 'text', text }], stop_reason: 'end_turn', usage: { input_tokens: 5000, output_tokens: 500 } }, /откажи/.test(t) ? { stop_reason: 'refusal', content: [] } : {}), s.answers++), s.delay);
+    };
     s.reads = () => s.reqs.filter((q) => !q.count);
     return s;
 }
@@ -255,6 +271,8 @@ async function world() {
     w.send = (id, pages, note, of) => appReq(w.srv.port, w.key, 'POST', 'upload/send', JSON.stringify(Object.assign({ id, pages }, note === undefined ? {} : { note }, of ? { of } : {})), 'application/json');
     /** What the app changes of a paper: ok, set, say, delete. */
     w.post = (what, body) => appReq(w.srv.port, w.key, 'POST', 'paper/' + what, JSON.stringify(body), 'application/json');
+    /** Something said, and how he is talked to: say, me. */
+    w.post2 = (what, body) => appReq(w.srv.port, w.key, 'POST', what, JSON.stringify(body), 'application/json');
     w.upload = async (pages, note) => {
         const id = upId(), st = [];
         for (let i = 0; i < pages.length; i++) st.push((await w.page(id, i + 1, pages[i])).status);
@@ -390,12 +408,12 @@ async function checkWork(w) {
     NOW += 4000;
     const a = await w.done(m1), n = a.n, q = w.cl.reads()[0], card = '🔧 Заказ-наряд · 12.11.2026 · SellerCanary Servis\n';
     is([w.cl.reads().length, q.names, q.files.map((f, i) => f.equals([p1, p2][i])), q.note, q.fix, w.jobs().length, j.n], [1, ['work-1', 'work-2'], [true, true], 'NoteCanary, сделали масло', null, 1, n], '1 an album of two is one request with both photos and his words');
-    is(a.text, card + '· замена масла и фильтра — 9 000 дин\n· масло 5W-30 × 5,25 — 9 450 дин\n· проверка подвески\nИтого 41 300 дин\nСледующее ТО: 16 000 км или 12.11.2027\nНе разобрал: номер детали во второй строке' + TAIL, '1 the bot\'s answer in the chat');
+    is(a.text, card + '· замена масла и фильтра — 9 000 дин\n· масло 5W-30 × 5,25 — 9 450 дин\n· проверка подвески\nИтого 41 300 дин\nСледующее ТО: 16 000 км или 12.11.2027\nНе разобрал: номер детали во второй строке\n\nОбновил: масло. Дальше: масло через 14 760 км или до 12.11.2027' + TAIL, '1 the bot\'s answer in the chat');
     const names = [n + '-1.jpg', n + '-2.jpg'], href = names.map((x) => ({ href: '/ui/papers/' + x, pdf: false }));
     is(await w.one(n), {
         id: n + '-1', car: CAR, kind: 'service', label: 'Сервис', title: 'Заказ-наряд', dateText: '12.11.2026', time: null, sentText: '16.12.2026 18:31', seller: 'SellerCanary Servis', total: '41 300 дин', odo: null, odoEst: false, fuel: null,
         items: [{ name: 'замена масла и фильтра', orig: 'Zamena ulja i filtera', type: 'work', qty: null, sum: '9 000 дин' }, { name: 'масло 5W-30', orig: null, type: 'fluid', qty: '5,25', sum: '9 450 дин' }, { name: 'проверка подвески', orig: null, type: 'work', qty: null, sum: null }],
-        services: ['масло в двигателе', 'масляный фильтр'], next: '16 000 км или 12.11.2027', note: 'NoteCanary, сделали масло', warn: ['Не разобрал: номер детали во второй строке'], pages: href
+        services: ['масло в двигателе', 'масляный фильтр'], next: '16 000 км или 12.11.2027', until: null, note: 'NoteCanary, сделали масло', warn: ['Не разобрал: номер детали во второй строке'], pages: href
     }, '1 the page has it');
     is([list(w.file('papers', 'files')), list(w.file('tg', 'out', 'papers')), readJ(w.file('tg', 'in', 'papers.json'))], [names, names, { v: 1, seen: n, gone: [] }], '1 the photos on both sides, the bridge is told');
     const pic = await w.get(href[1].href), bare = await RC.send(w.srv, { path: href[1].href });
@@ -425,7 +443,7 @@ async function checkWork(w) {
 
     // «удали» to the answer of a correction; both start anew
     const d = await w.done(w.tg.reply('Удали.', c1.msg)), gone = () => [w.index().papers.length, w.index().gone, list(w.file('papers', 'files'))];
-    is([d.text, gone(), (await w.papers()).papers, (await w.papers()).totals, (await w.get(href[0].href)).status, (await w.get('/ui/api/car')).json.service], ['Удалил', [0, [n], []], [], [], 404, null], '1 «удали»: gone from the records, the photos, the page and «Состояние»');
+    is([d.text, gone(), (await w.papers()).papers, (await w.papers()).totals, (await w.get(href[0].href)).status, (await w.get('/ui/api/car')).json.service], ['Удалил\nПересчитал: масло (больше нет данных)', [0, [n], []], [], [], 404, null], '1 «удали»: gone from the records, the photos, the page and «Состояние»');
     NOW += 2 * MIN;
     await until(() => !w.jobs().length && !list(w.file('tg', 'out', 'papers')).length, 'the bridge forgets the deleted paper');
     is([w.jobs(), list(w.file('tg', 'out', 'papers'))], [[], []], '1 ... and from the bridge\'s files');
@@ -440,7 +458,7 @@ async function checkWork(w) {
 
     // a work order whose date cannot be read
     const u = await w.done(w.tg.photo(jpg('blur-1'))), blank = { dateText: null, odo: null, ago: 'дата не видна', next: null, left: null, leftDays: null };
-    is([u.text, (await w.get('/ui/api/car')).json.service], ['🔧 Сервис · дата не видна\nСделано: масло в двигателе, щётки' + TAIL, { oil: Object.assign({ est: false }, blank), last: [Object.assign({ label: 'щётки' }, blank)] }], '1 a work order without a date: «Состояние» does not make one up');
+    is([u.text, (await w.get('/ui/api/car')).json.service], ['🔧 Сервис · дата не видна\nСделано: масло в двигателе, щётки\n\nОбновил: масло, щётки' + TAIL, { oil: Object.assign({ est: false }, blank), last: [Object.assign({ label: 'щётки' }, blank)] }], '1 a work order without a date: «Состояние» does not make one up');
     await checkTypes(w, 'without a date');
     await w.done(w.tg.reply('удали', u.msg));
     NOW += 2 * MIN;
@@ -527,7 +545,7 @@ async function checkPump(w) {
     ok(/^🔧 Заказ-наряд/.test((await w.done(m3)).text) && (await w.papers()).state.why === null, '2 ... the photo was kept, and is read after a restart');
     // two papers in one photo, with next to nothing on them
     const x = await w.done(w.tg.photo(jpg('bare-1')));
-    is([x.text, (await w.get('/ui/api/car')).json.service.oil], ['📄 Другое · дата не видна\n\n🔧 Сервис · 16.12.2026\nПробег тогда ≈900 км\nСделано: масло в двигателе' + TAIL, { dateText: '16.12.2026', odo: '900 км', est: true, ago: '350 км назад', next: null, left: null, leftDays: null }], '2 two papers in one photo, one answer; the oil by the newest');
+    is([x.text, (await w.get('/ui/api/car')).json.service.oil], ['📄 Другое · дата не видна\n\n🔧 Сервис · 16.12.2026\nПробег тогда ≈900 км\nСделано: масло в двигателе\n\nОбновил: масло. Дальше: масло обычно через ≈9 650 км или до 16.12.2027' + TAIL, { dateText: '16.12.2026', odo: '900 км', est: true, ago: 'сегодня', next: null, left: null, leftDays: null }], '2 two papers in one photo, one answer; the oil by the newest');
     await checkTypes(w, 'the end');
 }
 
@@ -542,7 +560,7 @@ async function checkApp(w) {
     const jobsOf = (id) => w.jobs().filter((j) => j.up === id), counts = () => w.cl.reqs.filter((q) => q.count).length;
     const pile0 = pile(), gone0 = told().gone, before = await w.app('papers');
     await until(async () => (await w.app('papers')).send.on, 'the bridge reads');
-    is([(await w.app('papers')).send, before.waiting, Object.keys(await w.papers()).filter((k) => k === 'send' || k === 'waiting')], [{ on: true, why: null, max: { pages: 10, jpeg: 4194304, pdf: 15728640, note: 500 } }, [], []],
+    is([(await w.app('papers')).send, before.waiting, Object.keys(await w.papers()).filter((k) => k === 'send' || k === 'waiting')], [{ on: true, why: null, max: { pages: 10, jpeg: 4194304, pdf: 15728640, note: 500 }, say: true }, [], []],
         '6 the app is told that a paper would be taken now; the site\'s own answer has neither field');
 
     // two pages and his words; Claude is asked, both stop before the answer
@@ -653,6 +671,112 @@ async function checkApp(w) {
         [[id3], ['Снимок 77'], true, ['read'], 0], '6 the chat unbound: the app\'s paper is read all the same, its row becomes the paper, nothing is said');
 }
 
+/* ======================= 7. something said (server/VOICE.md) ======================= */
+
+/** His words: nobody else's business, and in no file once the job is over. As beginnings, in small letters. */
+const ODD = 'Подвёз Зоренку с любовником, ShoutCanary, зюзюкнули рассолу на обшивку, химчистка салона вышла в 10000 динаров';
+const MARKS = ['shoutcanary', 'зоренк', 'любовник', 'зюзюк', 'рассол', 'обшивк', 'подвёз', 'подвез', 'откажи', 'сломай'];
+/** Which files of a data folder have a word of his, in their name or inside, plain or as \\uXXXX. */
+function oddIn(dir) {
+    const l = [], esc = (m) => m.replace(/[^ -~]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+    (function walk(d) { list(d).forEach((x) => {
+        const f = path.join(d, x), st = fs.lstatSync(f);
+        if (st.isDirectory()) return walk(f);
+        if (!st.isFile()) return undefined;
+        const t = (x + '\n' + fs.readFileSync(f, 'utf8')).toLowerCase();
+        return MARKS.some((m) => t.indexOf(m) >= 0 || t.indexOf(esc(m)) >= 0) ? l.push(path.relative(dir, f)) : undefined;
+    }); })(dir);
+    return l.sort();
+}
+const oddLogs = () => { const t = LOGS.concat(SAID).join('\n').toLowerCase(); return MARKS.filter((m) => t.indexOf(m) >= 0); };
+
+async function checkSaid(w) {
+    if (!w.b) await w.bridgeUp();
+    const tell = async (text, o) => { const id = upId(), r = await w.post2('say', Object.assign({ id, text, at: NOW - 60000, tz: 'Europe/Belgrade' }, o)); if (r.status !== 201) throw new Error('say ' + r.status + ' ' + r.text); return id; };
+    const hand = (id) => path.join('tg', 'in', 'up', id + '.json'), jobsOf = (id) => w.jobs().filter((j) => j.up === id), mine = async (id) => (await w.app('papers')).papers.filter((x) => x.said === id);
+    /** Its job, once it is over, the hand-over gone and the record there (the look at the jobs does them one after the other). */
+    const over = (id) => until(async () => { const j = jobsOf(id)[0]; return j && j.state !== 'new' && !fs.existsSync(w.file(hand(id))) && (j.state === 'failed' || (await mine(id)).length) && j; }, 'the end of something said');
+    const row = async (id) => (await w.app('papers')).waiting.find((x) => x.id === id);
+    await until(async () => (await w.app('papers')).send.say, 'the app is told that it may send what is said');
+    const chat = w.said();
+    await w.post2('me', { tone: 'mate' });
+
+    // Claude is asked, both stop before the answer
+    const reads = w.cl.reads().length;
+    w.cl.mode = 'hold';
+    const id = await tell(ODD), again = await w.post2('say', { id, text: ODD, at: NOW, tz: 'Europe/Belgrade' });
+    await until(() => w.cl.reads().length === reads + 1, 'the request of something said');
+    is([oddIn(w.dir), again.json, (await row(id)).state, jobsOf(id).length], [[hand(id)], { ok: true, id, known: true }, 'waiting', 1], '7 while Claude thinks his words are in the hand-over, and in no other file of the whole folder; the same one again is known');
+    await w.again();
+    await until(() => w.cl.reads().length === reads + 2, 'the request after the start');
+    is(oddIn(w.dir), [hand(id)], '7 ... also after both were stopped and started');
+    w.cl.mode = null;
+    await w.again();
+    const j = await over(id), [p] = await mine(id);
+    is([j.state, j.bills, jobsOf(id).length, p.title, p.total, p.seller, p.note, p.items.map((x) => x.name), p.pages, p.src, await row(id)], ['read', 3, 1, 'Химчистка салона', '10 000 дин', null, null, [], [], 'say', undefined], '7 one record of the car alone, though Claude gave all of it back');
+    ok(/^Записал: химчистка салона, 10 000 дин$/.test(p.line), '7 ... and the line for him', p.line);
+    is([oddIn(w.dir), oddLogs(), w.said()], [[], [], chat], '7 it is over: not a word of it in any file, in the logs or in the chat');
+    await checkTypes(w, 'something said');
+
+    // no record: a refusal, an answer that breaks its form (twice), and what is remembered
+    const no = {};
+    for (const [k, t] of [['refused', 'откажи: ' + ODD], ['answer', 'сломай: ' + ODD]]) { const x = await tell(t); const e = await over(x); no[k] = [e.state, e.why, e.bills, (await row(x)).text, (await mine(x)).length]; }
+    is(no, { refused: ['failed', 'refused', 1, 'Не вышло это разобрать. Скажи проще: что сделал и сколько вышло', 0], answer: ['failed', 'answer', 2, 'Так и не вышло записать. Скажи ещё раз', 0] }, '7 a refusal, a broken answer: a row in his own tone, no record');
+    is([oddIn(w.dir), oddLogs()], [[], []], '7 ... and not a word of it left');
+    const m = await tell('запомни, считаю в евро'), e1 = await over(m), said1 = (await row(m)).text, me = await w.app('me');
+    is([e1.why, said1, me.tone, me.lines.map((x) => x.text).length], ['memory', 'Запомнил: Обычная валюта: EUR', 'mate', 1], '7 «запомни»: a row that says so, and a line of its own');
+    const x2 = await tell('химчистка 120'), e2 = await over(x2);
+    ok(/Обычная валюта/.test(w.cl.reads().pop().asked), '7 ... which Claude is told of from then on');
+    is([(await mine(x2))[0].total, e2.state, (await w.post2('me', { forget: 'all' })).json.lines], ['120 €', 'read', []], '7 ... the next sum is in euros; forgotten when he says so');
+
+    // a work: the table of the car's state has it, and the answer both lines
+    const padsRow = async () => (await w.app('health')).rows.find((x) => x.id === 'pads_front'), was = await padsRow(), work = await tell('поменял передние колодки 9000');
+    await over(work);
+    const [wp] = await mine(work), now1 = await padsRow();
+    is([was.last, /9 000/.test(wp.line), /^Обновил: передние колодки/.test(wp.table), now1.last && now1.history[0].papers, now1.history[0].src], [null, true, true, [wp.id], 'paper'], '7 a work that was said: its record has the line for him and the line of the table, and the table has the work');
+    const gone = await w.post('delete', { id: wp.id });
+    is([gone.status, /больше нет данных/.test(gone.json.health), (await padsRow()).last], [200, true, null], '7 ... deleted: the table takes it back and says so');
+
+    // a day without money: his words wait in their one file, and go when the month is another
+    const spend = (usd) => { const f = w.file('tg', 'out', 'papers.json'), d = readJ(f); d.spent['202612'] += usd; fs.writeFileSync(f, JSON.stringify(d)); };
+    await w.b.close();
+    const late = await tell('ещё химчистка 7000, ' + ODD);
+    spend(10);
+    await w.bridgeUp();
+    await until(async () => ((await row(late)) || {}).text, 'why it waits');
+    const asked = w.cl.reads().length;
+    is([oddIn(w.dir), (await row(late)).text, (await w.app('papers')).send.say, jobsOf(late)[0].bills], [[hand(late)], 'лимит на чтение в этом месяце исчерпан, прочитаю с 1-го числа', false, 0], '7 no money left: it waits in the hand-over, the app says why and takes no new one');
+    await w.b.close();
+    spend(-10);
+    await w.bridgeUp();
+    await over(late);
+    is([(await mine(late))[0].total, w.cl.reads().length - asked, oddIn(w.dir), oddLogs()], ['7 000 дин', 1, [], []], '7 ... read once there is some, and nothing of it is left');
+
+    // his words about a record that was said go the way of the papers, and are kept no longer
+    w.cl.mode = 'hold';
+    const fix = upId(), r = await w.post('say', { id: p.id, say: fix, text: 'итог 12000: ' + ODD }), before = w.cl.reads().length;
+    await until(() => w.cl.reads().length === before + 1, 'the request of the correction');
+    await until(() => !fs.existsSync(w.file(hand(fix))), 'the hand-over of the correction');
+    is([r.status, oddIn(w.dir)], [201, [path.join('tg', 'out', 'papers.json')]], '7 words about it: while they are read they are in the bridge\'s job, and nowhere else');
+    w.cl.mode = null;
+    await w.again();
+    await until(async () => { const y = (await mine(id))[0]; return y && !y.busy && w.jobs().find((z) => z.up === fix).state !== 'new'; }, 'the correction is filed');
+    const [c] = await mine(id);
+    is([c.id === p.id, c.total, c.title, c.seller, c.items.map((x) => x.name), c.unclear, c.line, oddIn(w.dir), oddLogs()], [true, '12 000 дин', 'Химчистка салона', null, ['Работа'], null, null, [], []], '7 ... over: the record is corrected, and of his words there is nothing in any file or log');
+    // two more of them, and the record deleted meanwhile
+    w.cl.mode = 'hold';
+    const fix2 = upId();
+    await w.post('say', { id: p.id, say: fix2, text: ODD });
+    await until(() => w.jobs().some((z) => z.up === fix2 && z.bills), 'the job of the second correction');
+    await w.post('delete', { id: p.id });
+    w.cl.mode = null;
+    await w.again();
+    NOW += 2 * MIN;
+    await until(() => !oddIn(w.dir).length, 'the words of a deleted record go');
+    is([(await mine(id)).length, oddIn(w.dir), oddLogs(), w.said()], [0, [], [], chat], '7 ... deleted while his words were read: they go with it');
+    await checkTypes(w, 'the end of something said');
+}
+
 /** Each field of the papers' types came by. */
 function checkPlaces() {
     const want = [].concat(places(TYPES.Papers, 'Papers'), places(TYPES.Paper, 'Paper'), places(TYPES.PapersState, 'PapersState'), places(TYPES.CarService, 'CarService'), places(TYPES.CarHealth.props.service.type, 'CarHealth.service'), ['Tg.papers=some', 'Tg.sent[].kind=some']);
@@ -731,12 +855,20 @@ async function checkKills() {
         sheets.push(x);
         return x;
     };
+    /** Something said: one job, one record with its own sum, whatever dies, and no word of it left. */
+    const things = [], thing = async () => {
+        const x = { id: upId(), k: 7001 + things.length };
+        things.push(x);
+        const body = JSON.stringify({ id: x.id, text: 'химчистка ' + x.k + ' динаров, ' + ODD.replace(' вышла в 10000 динаров', ''), at: Date.now(), tz: 'Europe/Belgrade' });
+        await ask('POST', 'say', body, 'application/json');
+    };
     const going = [];
     up('receiver'); up('bridge');
     for (let i = 0; i < ROUNDS; i++) {
         const [look, how, ms, who] = ends[i % ends.length], was = look(), t0 = Date.now();
         if (i < N) { NOW = Date.now(); msgs.push(tg.photo(photos[i])); }
         if (i % 3 === 1) going.push(sheet().whole());              // a paper from the app on its way while they die
+        if (i % 3 === 2) going.push(thing());                      // ... and something said
         while (Date.now() - t0 < 1500 && !(how === 'is' ? look() : look() > was)) await sleep(1);
         await sleep(ms + 2 * i);
         at.push(jobs().map((j) => j.state[0]).join('') + '/' + index().length);
@@ -773,22 +905,24 @@ async function checkKills() {
     await until(() => { const j = jobOf(k11); return j && j.pages.every((p) => p.name); }, 'K11 the bridge has its copy of the page');
     is(inUp().filter((x) => x.indexOf(k11.id) === 0), [k11.id + '-1.jpg', k11.id + '.json'], '4 K11 the bridge has its copy and took nothing of the hand-over away');
     up('receiver');
-    const M = sheets.length;
-    const all = () => jobs().length >= N + M && jobs().every((j) => (j.state === 'read' ? index().some((x) => x.n === j.n) && (!!j.up || sent().indexOf('paper-' + j.n) >= 0) : j.state === 'failed' && j.told === j.why));
+    const M = sheets.length, S = things.length;
+    const all = () => jobs().length >= N + M + S && !things.some((x) => inUp().indexOf(x.id + '.json') >= 0) && jobs().every((j) => (j.state === 'read' ? index().some((x) => x.n === j.n) && (!!j.up || sent().indexOf('paper-' + j.n) >= 0) : j.state === 'failed' && j.told === j.why));
     await until(all, 'every photo is read and answered', 40000);
     await sleep(300);
-    const by = msgs.map((m) => jobs().filter((j) => j.pages[0].mid === m.message_id)), done = by.filter((l) => l.length === 1 && l[0].state === 'read').map((l) => l[0]);
+    const by = msgs.map((m) => jobs().filter((j) => j.pages.length && j.pages[0].mid === m.message_id)), done = by.filter((l) => l.length === 1 && l[0].state === 'read').map((l) => l[0]);
     const mine = sheets.map((x) => jobs().filter((j) => j.up === x.id)), filed = sheets.filter((x, i) => mine[i].length === 1 && mine[i][0].state === 'read');
-    is([by.map((l) => l.length).join(''), mine.map((l) => l.length).join(''), jobs().length, new Set(jobs().map((j) => j.n)).size], ['1'.repeat(N), '1'.repeat(M), N + M, N + M], '4 each photo is one job, each paper of the app too');
+    const spoken = things.map((x) => jobs().filter((j) => j.up === x.id)), heard = things.filter((x, i) => spoken[i].length === 1 && spoken[i][0].state === 'read');
+    is([spoken.map((l) => l.length).join(''), heard.map((x) => index().filter((y) => y.said === x.id).map((y) => y.paper.total).join()), oddIn(dir)], ['1'.repeat(S), heard.map((x) => String(x.k)), []], '4 each thing said is one job and one record with its own sum; no file has a word of it');
+    is([by.map((l) => l.length).join(''), mine.map((l) => l.length).join(''), jobs().length, new Set(jobs().map((j) => j.n)).size], ['1'.repeat(N), '1'.repeat(M), N + M + S, N + M + S], '4 each photo is one job, each paper of the app too');
     ok(jobs().every((j) => j.state === 'read' || (j.state === 'failed' && j.why === 'tries' && j.bills === 3)), '4 ... read, or given up after three requests and told so', jobs().map((j) => [j.state, j.why, j.bills]));
-    is(index().map((x) => x.id).sort(), done.concat(filed.map(jobOf)).map((j) => j.n + '-1').sort(), '4 each photo that was read is one record, each paper of the app too');
+    is(index().map((x) => x.id).sort(), done.concat(filed.concat(heard).map(jobOf)).map((j) => j.n + '-1').sort(), '4 each photo that was read is one record, each paper of the app too');
     const mixed = done.filter((j) => { const i = msgs.findIndex((m) => m.message_id === j.pages[0].mid), x = index().find((y) => y.n === j.n); return !x || x.paper.total !== 1000 + i || !fs.readFileSync(file('papers', 'files', x.files[0])).equals(photos[i]); });
     const pagesOf = (l) => l.reduce((a, x) => a + x.data.length, 0);
     is([mixed.length, list(file('papers', 'files')).length, list(file('tg', 'out', 'papers')).length], [0, done.length + pagesOf(filed), N + pagesOf(sheets)], '4 ... with its own sum and its own picture');
     const wrong = filed.filter((x) => { const y = index().find((z) => z.n === jobOf(x).n); return !y || y.paper.total !== 1000 + x.k || !x.data.every((d, i) => { try { return fs.readFileSync(file('papers', 'files', y.n + '-' + (i + 1) + '.jpg')).equals(d); } catch (e) { return false; } }); });
-    is([wrong.map((x) => x.k), M >= 8, inUp(), (readJ(file('papers', 'uploads.json')) || { ups: [] }).ups.map((x) => x.id).sort()], [[], true, [], sheets.map((x) => x.id).sort()],
+    is([wrong.map((x) => x.k), M >= 8, inUp(), (readJ(file('papers', 'uploads.json')) || { ups: [] }).ups.map((x) => x.id).sort()], [[], true, [], sheets.concat(things).map((x) => x.id).sort()],
         '4 ... a paper of the app with its own sum and its own pages, whatever died on its way; nothing is left of the hand-overs, their ids are kept');
-    const asked = photos.map((p) => cl.reads().filter((q) => q.files[0].equals(p)).length);
+    const asked = photos.map((p) => cl.reads().filter((q) => q.files.length && q.files[0].equals(p)).length);
     ok(asked.every((x) => x >= 1 && x <= 3) && jobs().every((j) => j.bills >= 1 && j.bills <= 3), '4 ... at most three billed requests each', asked);
     const asked2 = sheets.map((x) => cl.reads().filter((q) => q.files.length === x.data.length && q.files.every((f, i) => f.equals(x.data[i]))).length), said2 = sheets.map((x) => tg.said.filter((y) => y.text.indexOf('Снимок ' + x.k + ' ·') >= 0).length);
     ok(asked2.every((x) => x >= 1 && x <= 3) && cl.reads().every((q) => q.files.length <= 2) && said2.every((x) => x === 0), '4 ... the same for the app\'s papers: every request with all its pages, and not a word of them in the chat', [asked2, said2]);
@@ -797,7 +931,7 @@ async function checkKills() {
     if (VERBOSE) console.log('info 4 killed at (jobs/records): ' + at.join(' ') + '; requests ' + asked.join('') + ', of the app\'s ' + asked2.join('') + '; the month ' + JSON.stringify((readJ(file('tg', 'out', 'papers.json')) || {}).spent));
     await Promise.all(Object.keys(kids).map(down));
     const port = await R.start({ env: recvEnv(dir), sink: (l) => LOGS.push(l), over: { scrypt: RC.SCRYPT_FAST } }), d = (await RC.get(port, '/ui/api/papers')).json;
-    is([d.papers.length, misfits(d, { name: 'Papers' }, 'Papers', SEEN)], [done.length + filed.length, []], '4 the page has them all');
+    is([d.papers.length, misfits(d, { name: 'Papers' }, 'Papers', SEEN)], [done.length + filed.length + heard.length, []], '4 the page has them all');
     ok(d.papers.every((p) => p.car === null), '4 ... of no car: none has driven yet');
     await port.close();
     ['bridge', 'receiver'].forEach((x) => LOGS.push(fs.readFileSync(file(x + '.log'), 'utf8')));
@@ -808,8 +942,9 @@ async function checkKills() {
 /* ======================= 5. the logs ======================= */
 
 function checkLogs() {
-    // (the times and the numbers of the jobs have any digits in them)
-    const all = LOGS.join('').split('\n').filter(Boolean).map((l) => { const x = JSON.parse(l); delete x.t; delete x.n; delete x.ms; return JSON.stringify(x); }).join('\n');
+    is(oddLogs(), [], '5 not a word of what was said in the logs of any part of this run, or in the chat');
+    // (the times, the port and the numbers of the jobs have any digits in them)
+    const all = LOGS.join('').split('\n').filter(Boolean).map((l) => { const x = JSON.parse(l); delete x.t; delete x.n; delete x.ms; delete x.port; return JSON.stringify(x); }).join('\n');
     const bad = ['Canary', 'NOT-A-KEY', TOKEN, String(CHAT), '41300', '40000', '5240', '198.5', '26.4', '120.5', '1180', 'Полис', 'Снимок', 'Заказ', 'масло', 'пробег', 'file-', '.jpg', '.pdf', '61700', '62000', '23450', 'Платная', 'Запчасти', 'свечи', 'строка']
         .concat(KEYS, KEYS.map(sha), UPS).filter((x) => all.indexOf(x) >= 0);
     ok(/"ev":"report_papers"/.test(all) && /"ev":"tg_paper"/.test(all) && !bad.length, '5 the logs of both have no word, shop, sum, chat, key or file of his', bad);
@@ -829,6 +964,7 @@ async function main() {
         if (want(1)) await checkWork(w);
         if (want(2)) await checkPump(w);
         if (want(6)) await checkApp(w);
+        if (want(7)) await checkSaid(w);
         if (w.b) await w.end(); else await w.srv.close();
         if (want(4)) await checkKills();
         if (!ONLY) { checkPlaces(); checkLogs(); }

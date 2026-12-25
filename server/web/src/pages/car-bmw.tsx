@@ -7,6 +7,7 @@ import { Figure, Note, Section } from '@/components/common';
 import { Code } from '@/components/viz';
 import { Button } from '@/components/ui/button';
 import { WHEELS } from './car-chart';
+import { FaultList } from './car-faults';
 
 // «По данным BMW» of «Состояние»: what BMW says of the car between the trips (server/lib/report_bmw.js). The sentences
 // come ready from the server, the same on the old page; written here are only the labels of the figures and the buttons.
@@ -181,7 +182,12 @@ export function BmwBlock({ b, busy, act }: { b: Bmw; busy: boolean; act: Act }) 
             {b.code && <CodeBox code={b.code} busy={busy} cancel={cancel} />}
           </div>
         )}
-        {c && <CarNow c={c} live={live} />}
+        {c && (
+          <div>
+            <CarNow c={c} live={live} />
+            {c.faults_more && b.faults && <FaultList d={b.faults} />}
+          </div>
+        )}
         {b.foot.length > 0 && (
           <div className="text-muted-foreground max-w-3xl space-y-1.5 text-xs">
             {b.foot.map((line, i) => (

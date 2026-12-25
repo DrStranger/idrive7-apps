@@ -259,14 +259,15 @@ const num = (v) => v === null || (typeof v === 'number' && isFinite(v));
 const noteOk = (n) => n === null || (Object.keys(n).join() === 'tone,title,text' && ['info', 'warn', 'ok'].indexOf(n.tone) >= 0 && (n.title === null || (typeof n.title === 'string' && !!n.title)) && typeof n.text === 'string' && !!n.text);
 /** null when `b` is a whole `bmw` object; else what is wrong with it. */
 function misfit(b) {
-    if (!b || typeof b !== 'object' || Object.keys(b).join() !== 'state,first,busy,note,code,can,car,foot') return 'keys: ' + (b && Object.keys(b).join());
+    if (!b || typeof b !== 'object' || Object.keys(b).join() !== 'state,first,busy,note,code,can,faults,car,foot') return 'keys: ' + (b && Object.keys(b).join());
     if (['none', 'off', 'ready', 'wait', 'on', 'lost'].indexOf(b.state) < 0 || typeof b.first !== 'boolean' || typeof b.busy !== 'boolean' || !noteOk(b.note)) return 'state, first, busy or note';
     if (!(b.code === null || (Object.keys(b.code).join() === 'code,link,left_min' && /^[A-Za-z0-9-]{4,20}$/.test(b.code.code) && (b.code.link === null || St.LINK_RE.test(b.code.link)) && Number.isInteger(b.code.left_min) && b.code.left_min >= 1))) return 'code';
     if (Object.keys(b.can).join() !== 'connect,disconnect,refresh' || !Object.values(b.can).every((v) => typeof v === 'boolean')) return 'can';
     if (!Array.isArray(b.foot) || !b.foot.every((l) => typeof l === 'string' && !!l)) return 'foot';
     const c = b.car;
     if (c === null) return null;
-    if (Object.keys(c).join() !== 'at,head,tone,sub,old,nums_at,fuel_l,fuel_pct,range_km,odo_km,tyres,volt,service,faults') return 'car keys: ' + Object.keys(c).join();
+    if (Object.keys(c).join() !== 'at,head,tone,sub,old,nums_at,fuel_l,fuel_pct,range_km,odo_km,tyres,volt,service,faults,faults_more,faults_care,lock,open,times') return 'car keys: ' + Object.keys(c).join();
+    if (c.faults_more !== !!(b.faults && b.faults.items.length + b.faults.gone.length) || [null, 'show', 'soon'].indexOf(c.faults_care) < 0 || [null, 'locked', 'partly', 'unlocked'].indexOf(c.lock) < 0 || !Array.isArray(c.open) || Object.keys(c.times).join() !== 'fuel_l,range_km,odo_km,tyres,volt' || !Object.values(c.times).every(num)) return 'the app\'s members';
     if (!num(c.at) || !num(c.nums_at) || typeof c.head !== 'string' || ['ok', 'warn', 'dim'].indexOf(c.tone) < 0 || !(c.sub === null || typeof c.sub === 'string') || !noteOk(c.old)) return 'car words';
     if (![c.fuel_l, c.fuel_pct, c.range_km, c.odo_km, c.volt, c.faults].every(num)) return 'car numbers';
     if (Object.keys(c.tyres).join() !== 'fl,fr,rl,rr' || !Object.values(c.tyres).every((w) => Object.keys(w).join() === 'bar,target' && num(w.bar) && num(w.target))) return 'tyres';
@@ -276,7 +277,7 @@ function misfit(b) {
 const NONE = {
     state: 'none', first: false, busy: false,
     note: { tone: 'info', title: 'Модуль BMW ещё не отвечал', text: 'На сервере: docker compose ps cardata; docker compose logs cardata. Если папок нет: mkdir -p data/cams/in data/tg data/cardata/in bmw-keys && sudo chown -R 1000:1000 data bmw-keys' },
-    code: null, can: { connect: false, disconnect: false, refresh: false }, car: null, foot: []
+    code: null, can: { connect: false, disconnect: false, refresh: false }, faults: null, car: null, foot: []
 };
 const CAN = (c, d, r) => ({ connect: !!c, disconnect: !!d, refresh: !!r });
 
@@ -339,7 +340,7 @@ function checkPure() {
     const t = now - 20 * MIN, fields = () => Object.assign(shut(t), { moving: fv(false, t), ignition: fv(false, t), engine: fv(null, t) }, FIGURES(t));
     const whole = St.cleanState({ v: 1, at: now, polled: now - MIN, f: fields() }, now);
     const src = fields();
-    ok(Object.keys(whole.f).length === 30 && whole.polled === now - MIN && Object.keys(whole).join() === 'polled,f' && St.NAMES.every((n) => JSON.stringify(whole.f[n]) === JSON.stringify(src[n])), '1 cleanState: the 30 fields as the helper writes them, each { v, t }', whole);
+    ok(Object.keys(whole.f).length === 30 && Object.keys(St.FIELDS).length === 31 && whole.polled === now - MIN && Object.keys(whole).join() === 'polled,f' && St.NAMES.every((n) => JSON.stringify(whole.f[n]) === JSON.stringify(src[n])), '1 cleanState: the 30 fields that the car as shown is made of, as the helper writes them, each { v, t }', whole);
     is([St.NAMES.length, St.NAMES.join(), St.PARTS.join(), St.WATCH.join(), St.NAMES.filter((n) => /lat|lon|place|where|locat|head|alt|pos|gps|^vin/.test(n))], [30,
         'lock,door_fd,door_fp,door_rd,door_rp,win_fd,win_fp,win_rd,win_rp,boot,hood,moving,ignition,engine,fuel_l,fuel_pct,range_km,odo_km,tyre_fl,tyre_fr,tyre_rl,tyre_rr,tyre_fl_t,tyre_fr_t,tyre_rl_t,tyre_rr_t,volt,service_km,service_ym,dtc_n',
         PARTS.join(), 'lock,' + PARTS.join(), []], '1 ... 30 names and no other; the ten parts in their order; none that could be a place');
@@ -363,6 +364,11 @@ function checkPure() {
         if (JSON.stringify(one(n, { v: goodV, t, unit: 'kPa', key: 'vehicle.x', vin: VIN })) !== JSON.stringify({ v: goodV, t })) wrong.push(n + ' extra members');
     });
     ok(!wrong.length, '1 cleanState, field by field: BMW\'s time from 2020 to ten minutes ahead; a value of its row (both ends, one step beyond, null only for the lock, a part and a flag, whole where it must be, a month 01..12); else the field is not there', wrong.slice(0, 12));
+    // BMW's services one by one: a list, for the table of the car's state
+    const S1 = { id: 1, code: 'oil', ym: 202709, km: 8200, status: 'OK' }, none = { id: null, code: null, ym: null, km: null, status: null }, list = (v) => { const e = one('cbs', { v, t }); return e && e.v; };
+    is([list([]), list([S1]), list([Object.assign({ title: 'TitleCanary', vin: VIN }, S1)]), list([null, 7, 'x', [], {}, { ym: 202709 }]), list(new Array(40).fill(S1)).length], [[], [S1], [S1], [], 40], '1 ... the services: made anew, member by member; an entry with neither a number nor a row of ours goes');
+    is(list([{ id: 1, code: 'toString', ym: 202713, km: 200001, status: 'ok' }, { id: 1.5, code: 'oil', ym: '202709', km: '1', status: 'PENDING' }, Object.create(S1)]), [Object.assign({}, none, { id: 1 }), Object.assign({}, none, { code: 'oil', status: 'PENDING' })], '1 ... of a member that does not fit nothing is left');
+    is([null, {}, 'x', 7, new Array(41).fill(S1)].map(list), new Array(5).fill(undefined), '1 ... no list, or one of 41: no such field');
     const ranges = St.NAMES.filter((n) => St.FIELDS[n].kind === 'number').map((n) => n + ' ' + St.FIELDS[n].min + '..' + St.FIELDS[n].max + (St.FIELDS[n].whole ? ' whole' : '')).join('; ');
     ok(ranges === 'fuel_l 0..200; fuel_pct 0..100 whole; range_km 0..3000 whole; odo_km 0..2000000 whole; tyre_fl 0.5..5; tyre_fr 0.5..5; tyre_rl 0.5..5; tyre_rr 0.5..5; tyre_fl_t 0.5..5; tyre_fr_t 0.5..5; tyre_rl_t 0.5..5; tyre_rr_t 0.5..5; ' +
         'volt 5..20; service_km -100000..100000 whole; service_ym 202001..209912 whole; dtc_n 0..999 whole', '1 ... the ranges are the contract\'s', ranges);
@@ -400,7 +406,7 @@ async function checkHostile() {
         return { a, b, old, bmw: a.json && a.json.bmw, lines: logs(n0, 'bmw_file').map((l) => l.lvl + ' ' + l.name + ' ' + l.why) };
     };
     const none = (r, why, name) => {
-        ok(r.a.status === 200 && r.b.status === 200 && r.old.status === 200 && JSON.stringify(r.bmw) === JSON.stringify(Object.assign({}, NONE, { car: r.bmw && r.bmw.car })) && misfit(r.bmw) === null &&
+        ok(r.a.status === 200 && r.b.status === 200 && r.old.status === 200 && JSON.stringify(r.bmw) === JSON.stringify(Object.assign({}, NONE, { car: r.bmw && r.bmw.car, faults: r.bmw && r.bmw.faults })) && misfit(r.bmw) === null &&
             JSON.stringify(r.lines) === JSON.stringify(['warn status ' + why]) && [r.a.text, r.old.text].every((x) => x.indexOf(WORD) < 0 && x.indexOf(VIN) < 0),
         '2 status.json ' + name + ': 200, the whole shape, «Модуль BMW ещё не отвечал», nothing of the file, one bmw_file line (' + why + ')', [r.a.status, r.lines, r.bmw && r.bmw.state, misfit(r.bmw)]);
     };
@@ -1217,7 +1223,7 @@ async function checkAnswers() {
     ok(x.same && JSON.stringify(x.bmw) === JSON.stringify(NONE) && x.st.json.bmw === null && 'bmw' in x.st.json && quiet(x), '7 before the helper ever ran: `bmw` whole in /ui/api/car, /api/app/v1/car the same text, `state.bmw` null', [x.same, x.st.json.bmw]);
     ok(Object.keys(x.site.json).join() === 'message,cars,car,counting,tyres,fuel,service,bmw' && /"service":null,"bmw":\{/.test(x.site.text), '7 ... `bmw` is the last key, after `service`', Object.keys(x.site.json).join());
     const tail = x.old.text.slice(x.old.text.indexOf('<main>'));
-    ok(/<p>Поездок пока нет[^<]*<\/p><p class="muted">По данным BMW<br>Модуль BMW ещё не отвечал\. На сервере: docker compose ps cardata; docker compose logs cardata\. Если папок нет: mkdir -p data\/cams\/in data\/tg data\/cardata\/in bmw-keys &amp;&amp; sudo chown -R 1000:1000 data bmw-keys<\/p><\/main>/.test(tail) &&
+    ok(/<p>Поездок пока нет[^<]*<\/p><p><a href="\/car\/health">Техсостояние<\/a>: [^<]*<\/p><p class="muted">По данным BMW<br>Модуль BMW ещё не отвечал\. На сервере: docker compose ps cardata; docker compose logs cardata\. Если папок нет: mkdir -p data\/cams\/in data\/tg data\/cardata\/in bmw-keys &amp;&amp; sudo chown -R 1000:1000 data bmw-keys<\/p><\/main>/.test(tail) &&
         tail.indexOf('<form') < 0 && tail.indexOf('<h2') < 0 && x.old.text.indexOf(REFRESH) < 0 && noScript(x), '7 the old page then: «По данным BMW» as one quiet line at the very bottom, no heading, escaped, no button, no refresh', tail.slice(0, 600));
     // off, never set up
     s.play(status({ state: 'off', why: 'no_id' }), state({}));
@@ -1248,7 +1254,8 @@ async function checkAnswers() {
     ok(x.same && x.bmw.state === 'on' && car && JSON.stringify(x.st.json.bmw) === JSON.stringify(car) && quiet(x) && Object.keys(x.st.json).join() === 'v,now,tz,version,car,cars,counting,fuel,odo,tyres,oil,last,bmw' &&
         JSON.stringify(x.st.json.fuel) === JSON.stringify({ level_l: null, range_km: null, at: null, l100: null, tank_km: null }), '7 connected: `state.bmw` is the very `car` object of /ui/api/car, after `last`; the trip\'s own fuel stays the trip\'s', [x.st.json.bmw, car]);
     is(car, { at: t, head: 'Машина закрыта', tone: 'ok', sub: 'Двери, окна, багажник и капот закрыты', old: null, nums_at: t - 2 * HOUR, fuel_l: 27, fuel_pct: 54, range_km: 380, odo_km: 61480,
-        tyres: { fl: { bar: 2.4, target: 2.5 }, fr: { bar: 2.4, target: 2.5 }, rl: { bar: 2.5, target: 2.6 }, rr: { bar: 2.5, target: 2.6 } }, volt: 12.43, service: { text: 'через 9 000 км или в июне 2027', late: false }, faults: 4 }, '7 ... that object, key by key');
+        tyres: { fl: { bar: 2.4, target: 2.5 }, fr: { bar: 2.4, target: 2.5 }, rl: { bar: 2.5, target: 2.6 }, rr: { bar: 2.5, target: 2.6 } }, volt: 12.43, service: { text: 'через 9 000 км или в июне 2027', late: false }, faults: 4,
+        faults_more: false, faults_care: null, lock: 'locked', open: [], times: { fuel_l: t - 3 * HOUR, range_km: t - 3 * HOUR, odo_km: t - 3 * HOUR, tyres: t - 3 * HOUR, volt: t - 3 * HOUR } }, '7 ... that object, key by key');
     const m = main(x);
     ok(noScript(x) && x.old.text.indexOf(REFRESH) < 0 && m.indexOf('<h2>По данным BMW</h2><p class="muted">Данные на 24.12.2026 18:27</p><div class="box"><b>Машина закрыта</b><br>Двери, окна, багажник и капот закрыты</div>') > 0 &&
         m.indexOf('<tr><td>В баке</td><td>27 л</td></tr><tr><td>Запас хода</td><td>380 км</td></tr><tr><td>Пробег</td><td>61 480 км</td></tr><tr><td>Бортовая сеть</td><td>12,4 В</td></tr>') > 0 &&

@@ -31,6 +31,8 @@
  *      and 20 waiting, four fifths of the month); no chat, no token, a refused token; the id and the note in no log line.
  *  16. A paper looked over in the app: his words and more pages for a paper that is there, how it stands by in/now.json, a paper or pages that are
  *      forgotten or deleted here; what Telegram says of the app's papers and what not.
+ *  17. Something said (server/VOICE.md): a job without pages and without its words, the request, the money, every end it can have, a crash and a lost
+ *      answer; two in a row; a correction of a record that was said; what goes from the job, and when; his words in no file of the bridge.
  * Node 20 or later (the server runs Node 24).
  */
 const fs = require('fs');
@@ -67,6 +69,8 @@ const TG = require(path.join(ROOT, 'server', 'tg', 'main.js'));
 const Claude = require(path.join(ROOT, 'server', 'tg', 'claude.js'));
 const Papers = require(path.join(ROOT, 'server', 'tg', 'papers.js'));
 const Exif = require(path.join(ROOT, 'server', 'tg', 'exif.js'));
+const Say = require(path.join(ROOT, 'server', 'tg', 'say.js'));
+const Me = require(path.join(ROOT, 'server', 'lib', 'me.js'));
 const Paper = require(path.join(ROOT, 'server', 'lib', 'paper.js'));
 const Log = require(path.join(ROOT, 'server', 'lib', 'log.js'));
 const VERBOSE = process.argv.indexOf('--verbose') >= 0;
@@ -208,11 +212,11 @@ function fakeClaude() {
 
 const FUEL = {
     kind: 'fuel', title: 'Чек с заправки', pages: [1], date: '2026-12-20', time: '18:40', seller: 'SellerCanary Petrol', currency: 'RSD', total: 9195, odometer_km: null,
-    fuel: { litres: 46.32, per_litre: 198.5, sum: 9195, type: 'BMB 95' }, items: [], services: [], next_service: null, unclear: '', doubts: [], said: []
+    fuel: { litres: 46.32, per_litre: 198.5, sum: 9195, type: 'BMB 95' }, items: [], services: [], next_service: null, valid_until: '', unclear: '', doubts: [], said: []
 };
 const WORK = {
     kind: 'service', title: 'Замена масла', pages: [1], date: '2026-11-12', time: '', seller: 'Garage Example', currency: 'EUR', total: 120.5, odometer_km: 42310, fuel: null,
-    items: [{ name: 'Масло 5W-30', orig: 'Ulje 5W-30', type: 'fluid', qty: 5, sum: 60 }], services: ['oil', 'oil_filter'], next_service: { km: 57310, date: '' }, unclear: '', doubts: [], said: []
+    items: [{ name: 'Масло 5W-30', orig: 'Ulje 5W-30', type: 'fluid', qty: 5, sum: 60 }], services: ['oil', 'oil_filter'], next_service: { km: 57310, date: '' }, valid_until: '', unclear: '', doubts: [], said: []
 };
 
 /* ---------------- one bridge with its two servers ---------------- */
@@ -356,7 +360,7 @@ async function checkOff() {
     await s.quiet();
     ok(s.tg.said().join('|') === [T.off, T.off, T.off].join('|') && /RECV_CLAUDE_KEY/.test(T.off), '2 no key: said so for a photo, once for an album, for a file', s.tg.said());
     ok(!s.jobs().length && !s.tg.of('getFile').length && !s.cl.reqs.length, '2 ... no job, no download, not one request to Claude');
-    ok(JSON.stringify(s.status()) === JSON.stringify({ on: false, why: 'no_key', month_usd: 0, limit_usd: 10, month_n: 0 }), '2 ... status.json says no_key', s.status());
+    ok(JSON.stringify(s.status()) === JSON.stringify({ on: false, why: 'no_key', month_usd: 0, limit_usd: 10, month_n: 0, say: true }), '2 ... status.json says no_key', s.status());
     const m = await s.sent('paper-1700000000000');
     s.text('9500', m);
     s.text('Удали.', m);
@@ -407,7 +411,7 @@ async function checkPhoto() {
     ok(s.tg.of('getFile').length === 1 && s.tg.gets.length === 1 && s.tg.of('sendChatAction').length >= 1 && s.tg.of('sendChatAction')[0].body.action === 'typing', '3 the largest size is fetched, «печатает» meanwhile');
     ok(!s.tg.said().length, '3 a success is told by the receiver, not here', s.tg.said());
     await until(() => s.status().month_n === 1);
-    ok(JSON.stringify(s.status()) === JSON.stringify({ on: true, why: null, month_usd: 0.022, limit_usd: 10, month_n: 1 }) && Math.abs(s.disk().spent['202612'] - 0.022) < 1e-9 && Math.abs(j.usd - 0.022) < 1e-9, '3 the money of the month', s.status());
+    ok(JSON.stringify(s.status()) === JSON.stringify({ on: true, why: null, month_usd: 0.022, limit_usd: 10, month_n: 1, say: true }) && Math.abs(s.disk().spent['202612'] - 0.022) < 1e-9 && Math.abs(j.usd - 0.022) < 1e-9, '3 the money of the month', s.status());
     const line = LOGS.slice(n0).map((x) => JSON.parse(x)).find((x) => x.ev === 'tg_paper');
     ok(line && line.kind === 'photo' && line.result === 'read' && line.status === 200 && line.req === 'req_test1' && line.pages === 1 && line.tries === 1 && line.ms >= 0, '3 the log line', line);
     // as a reply to a refuel's message, with another model
@@ -486,7 +490,8 @@ async function checkFiles() {
     const refuse = async (name, text, why, send, reads) => {
         const n = s.jobs().length, r = s.cl.of('read').length, m = s.tg.said().length;
         send();
-        await until(() => s.tg.said().length > m);
+        // (the words are with Telegram a moment before the bridge has its answer and notes them)
+        await until(() => s.tg.said().length > m && (why === null || (s.last() || {}).told === why));
         await s.quiet();
         const j = s.last();
         ok(s.tg.said().slice(m).join('|') === text && s.cl.of('read').length === r + (reads || 0) && (why === null ? s.jobs().length === n : j.state === 'failed' && j.why === why && j.told === why && j.pages.every((x) => x.name === null || why === 'pages')),
@@ -866,10 +871,11 @@ async function checkHttp() {
         s.cl.read.push(answer);
         s.cl.count.push(...counts);
         s.photo();
-        await until(() => s.last().why === why);
+        const shown = { account: 'money', key: 'key' }[why] || null;
+        await until(() => s.last().why === why && s.status().why === shown);        // (status.json comes after the job)
         await s.quiet();
         const j = s.last(), c = s.cl.of('count');
-        ok(j.state === state && j.why === why && !j.bills && s.status().why === ({ account: 'money', key: 'key' }[why] || null) && s.cl.of('read').length === 1 && c.length === asked && s.tg.said().join() === (why === 'busy' ? '' : T[why]), '8 ' + name + ': ' + why, { j, said: s.tg.said(), c: c.length });
+        ok(j.state === state && j.why === why && !j.bills && s.status().why === shown && s.cl.of('read').length === 1 && c.length === asked && s.tg.said().join() === (why === 'busy' ? '' : T[why]), '8 ' + name + ': ' + why, { j, said: s.tg.said(), c: c.length });
         if (asked === 2) ok(c[0].body.messages[0].content.length === 3 && c[1].bytes < 300 && c[1].body.messages[0].content === 'Hello', '8 ... first the same content, then a few words alone');
         await s.end();
     }
@@ -1143,6 +1149,35 @@ async function checkFix() {
     ok(s.jobs().length === before + 1, '11 prices for refuels go as before');
     await s.end();
 }
+
+/** Papers that were read before the format had a last day and the new works (0.42.0): kept as they are and never sent to Claude again, that is money. */
+async function checkBefore() {
+    const s = await scene();
+    await s.start();
+    s.photo({}, jpg(700, 500, 4000));
+    s.cl.read.push(msg([WORK]));
+    await s.settled(1);
+    s.photo({}, jpg(700, 500, 4100));
+    s.cl.read.push(msg([FUEL]));
+    await s.settled(2);
+    await s.quiet();
+    await s.b.close();
+    const f = path.join(s.out, 'papers.json'), d = s.disk(), sent = s.cl.reqs.length;
+    d.papers.forEach((x) => { (x.result || []).forEach((p) => { delete p.until; }); });
+    d.papers[0].result[0].services = ['drive_oil', 'oil'];
+    fs.writeFileSync(f, JSON.stringify(d));
+    const was = JSON.stringify(d.papers);
+    for (let i = 0; i < 2; i++) { await s.start(); NOW += 3600000; await s.quiet(); await s.quiet(); if (!i) await s.b.close(); }
+    ok(sent >= 2 && s.cl.reqs.length === sent && JSON.stringify(s.jobs()) === was, '11 papers of the format before: after the update and one more start nothing is asked of Claude, not one byte of what was read changes', [sent, s.cl.reqs.length]);
+    // only when he corrects one: then the former result goes along under the names of now
+    s.cl.read.push(msg([Object.assign({}, WORK, { valid_until: '' })]));
+    s.text('пробег 42311', { message_id: s.jobs()[0].pages[0].mid });
+    await s.settled(3);
+    const w = s.cl.of('read').pop().body.messages[0].content.pop().text, old = JSON.parse(/<former_result>\n(.*)\n<\/former_result>/.exec(w)[1]).papers[0];
+    ok(old.valid_until === '' && old.services.join() === 'drive_oil,oil' && JSON.stringify(s.jobs().slice(0, 2)) === was, '11 ... his correction alone is a request; a last day that was never looked for goes as «nothing»', old);
+    await s.end();
+}
+
 
 /** A photo or a file sent as a reply to a paper (0.41.1): added to that paper, no second one. */
 async function checkAdded() {
@@ -1557,7 +1592,7 @@ async function localChecks() {
     ok(bytes(pageOf(s, nameOf(j, 0))).equals(scrubbed(p1)) && bytes(pageOf(s, nameOf(j, 1))).equals(p2) && j.pages.every((p) => mode(pageOf(s, p.name)) === 0o600) && await clean(s), '15 ... the pages in out/papers, 0600, nothing left in tmp-n');
     ok(!s.tg.said().length, '15 ... a success is told by the receiver, not here', s.tg.said());
     await until(() => s.status().month_n === 1);
-    ok(JSON.stringify(s.status()) === JSON.stringify({ on: true, why: null, month_usd: 0.022, limit_usd: 10, month_n: 1 }), '15 ... status.json\'s papers: the same five fields', s.status());
+    ok(JSON.stringify(s.status()) === JSON.stringify({ on: true, why: null, month_usd: 0.022, limit_usd: 10, month_n: 1, say: true }), '15 ... status.json\'s papers: the same fields', s.status());
     const l1 = appLines(n0);
     ok(l1.length === 1 && l1[0].result === 'read' && l1[0].pages === 2 && l1[0].tries === 1 && l1[0].status === 200, '15 ... the log line says «app»', l1);
     // a reply to the receiver's answer corrects it, as any paper: by sent.json, with the pages it has
@@ -1998,11 +2033,168 @@ async function lookedChecks() {
     await endLocal(s);
 }
 
+/* ---------------- 17. something said ---------------- */
+
+async function checkSaid() {
+    const d0 = DIRS.length;
+    try { await saidChecks(); } finally { DIRS.slice(d0).forEach(unlock); }
+}
+
+async function saidChecks() {
+    const NONE = { action: 'none', kind: 'none', manner: 'none', subject: 'none', word: '', currency: '', amount: null, lines: [] };
+    const REC = { kind: 'service', title: 'Химчистка салона', date: '', time: '', seller: '', total: 10000, total_words: '10к', currency: '', odometer_km: null, litres: null, per_litre: null, fuel_type: '', items: [], services: [], done: true, note: '', doubts: [] };
+    const told = (records, o, more) => { const m = msg([], more); m.json.content = [{ type: 'text', text: JSON.stringify(Object.assign({ verdict: records.length ? 'record' : 'other', records, joke: '', reply: '', style: 'plain', memory: NONE }, o || {})) }]; return m; };
+    const me = (o) => Me.clean(Object.assign({ v: 1, salt: '0123456789abcdef', lines: [] }, o || {}), NOW);
+    const TEXT = 'Подвёз Гургена с любовницей, зюзюкнули рассолу на обшивку, химчистка салона вышла в 10к', marks = ['гурген', 'любовниц', 'зюзюк', 'рассол', 'обшивк', 'подвез', 'подвёз'];
+    const say = (s, text, o, more) => hand(s, [], { manifest: Object.assign({ say: Object.assign({ text: text || TEXT, at: NOW - 60000, tz: 'Europe/Belgrade', me: me(), recent: ['RSD', 'RSD'] }, o || {}) }, more || {}) });
+    const byUp = (s, id) => s.jobs().find((j) => j.up === id) || {}, over = (s, id) => until(() => ['read', 'failed'].indexOf(byUp(s, id).state) >= 0);
+    /** His words in what the bridge keeps: every file of the data folder but the receiver's in/. */
+    const kept = (s) => { const l = []; (function walk(d) { fs.readdirSync(d, { withFileTypes: true }).forEach((x) => { const f = path.join(d, x.name); if (x.isDirectory()) { if (f !== inOf(s)) walk(f); } else l.push(x.name + ' ' + fs.readFileSync(f, 'utf8')); }); })(s.dir); const t = l.join('\n').toLowerCase(); return marks.filter((m) => t.indexOf(m) >= 0); };
+    const seen = (s, n) => recv(inOf(s), () => fs.writeFileSync(path.join(inOf(s), 'papers.json'), JSON.stringify({ v: 1, seen: n, gone: [] })));
+    const usd = (s) => Math.round((Object.values(s.disk().spent)[0] || 0) * 1e6) / 1e6;
+
+    /* --- one of them, from the hand-over to the last trace --- */
+    let s = await scene();
+    s.cl.read.push('hold');
+    const id = say(s);
+    await s.start();
+    await until(() => s.cl.of('read').length === 1);
+    let j = byUp(s, id), b = s.cl.of('read')[0].body;
+    ok(s.status().say === true, '17 the status says that this bridge takes what is said');
+    ok(j.say === true && !('of' in j && j.of) && !j.pages.length && j.note === null && j.state === 'new' && j.bills === 1 && usd(s) === Say.lost('claude-opus-5-6') && s.status().month_usd === 0, '17 a job with no page and no word of his; the whole price is kept back before the request goes out, and is not said', [j, usd(s), s.status()]);
+    ok(typeof b.messages[0].content === 'string' && b.messages[0].content.indexOf(TEXT) >= 0 && b.max_tokens === Say.MAX_TOKENS && b.output_config.effort === Say.EFFORT && !s.cl.of('count').length, '17 the request has his words and nothing else is asked first');
+    ok(!kept(s).length, '17 ... while Claude thinks his words are in the hand-over alone', kept(s));
+    // killed before the answer
+    await s.b.close();
+    const echo = Object.assign({}, REC, { note: TEXT, seller: 'Гурген', items: [{ name: 'рассол Гургена', type: 'work', qty: null, sum: 10000 }] });
+    s.cl.read.push(told([echo], { joke: TEXT, style: 'rough', memory: Object.assign({}, NONE, { action: 'add', kind: 'price', subject: 'cleaning', amount: 10000 }) }));
+    await s.start();
+    ok(await over(s, id), '17 closed before the answer: asked again after the start');
+    j = byUp(s, id);
+    ok(j.state === 'read' && j.bills === 2 && j.result.length === 1 && j.result[0].title === 'Химчистка салона' && j.result[0].total === 10000 && j.result[0].cur === 'RSD' && j.notes.length === 1 && /^Записал: химчистка салона, 10 000 дин/.test(j.line) && j.day === '2026-12-23' && j.heard && j.model === 'claude-opus-5-6', '17 read: the record in the usual currency, the line for him, what may be learnt, his day', j);
+    ok(usd(s) === Math.round((Say.lost('claude-opus-5-6') + (3000 * 4 + 500 * 20) / 1e6) * 1e6) / 1e6, '17 the lost answer is counted in full, the other one at its price', usd(s));
+    ok(!kept(s).length, '17 ... Claude gave his words back in every field: none of them is kept', [kept(s), j]);
+    await s.quiet();
+    ok(!s.tg.said().length, '17 ... and nothing is said in the chat', s.tg.said());
+    ok(byUp(s, id).heard, '17 what may be learnt stays while the hand-over does');
+    drop(s, id);
+    NOW += 2 * MIN;
+    await until(() => !byUp(s, id).heard);
+    j = byUp(s, id);
+    ok(!('heard' in j) && !!j.line && j.state === 'read', '17 ... and goes with it; the line stays', j);
+    NOW += 9 * DAY;
+    await s.quiet();
+    ok(!!byUp(s, id).line, '17 a line that the receiver has not taken is not thrown away');
+    seen(s, j.n);
+    NOW += 2 * MIN;
+    await until(() => !byUp(s, id).line);
+    ok(!('line' in byUp(s, id)) && byUp(s, id).result.length === 1, '17 ... and is gone 8 days after, once the receiver has it');
+
+    /* --- the ends without a record --- */
+    const failed = async (name, script, why, text, more) => {
+        script.forEach((x) => s.cl.read.push(x));
+        const n0 = s.cl.of('read').length, one = say(s, ...(more || []));
+        if (name === 'three answers lost') for (let i = 1; i < 3; i++) { await until(() => byUp(s, one).bills === i && byUp(s, one).next > NOW); NOW = byUp(s, one).next; }
+        await over(s, one);
+        const x = byUp(s, one);
+        ok(x.state === 'failed' && x.why === why && (text === null || x.text === text) && !kept(s).length && s.cl.of('read').length - n0 === script.length, '17 ' + name + ': over, with words of ours', [x, kept(s), s.cl.of('read').length - n0]);
+        await until(() => byUp(s, one).told === why);
+        drop(s, one);
+        return x;
+    };
+    const T17 = Say.TEXT, cut = Object.assign({}, REC, { title: TEXT });
+    await failed('nothing about the car', [told([], { reply: TEXT, joke: TEXT })], 'other', T17.other[0]);
+    await failed('harm', [told([cut], { verdict: 'harm', reply: TEXT })], 'harm', T17.harm[0]);
+    await failed('a refusal', [msg([], { stop_reason: 'refusal', content: [] })], 'refused', T17.refused[0]);
+    await failed('an answer cut short', [msg([], { stop_reason: 'max_tokens', content: [{ type: 'text', text: '{"verdict":"' + TEXT }] })], 'long', T17.long[0]);
+    await failed('a broken answer, twice', [msg([], { content: [{ type: 'text', text: TEXT }] }), msg([], { stop_reason: 'schema_enforcement_failed', content: [{ type: 'text', text: '{"verdict":"' + TEXT }] })], 'answer', T17.answer[0]);
+    await failed('three answers lost', ['drop', 'drop', 'drop'], 'tries', T17.answer[0]);
+    await failed('words to «ты»', [msg([], { stop_reason: 'refusal', content: [] })], 'refused', T17.refused[1], [TEXT, { me: me({ tone: 'mate' }) }]);
+    const none = s.cl.of('read').length;
+    await failed('a manifest that is not right', [], 'file', T17.answer[0], [TEXT, { text: 5 }]);
+    await failed('no such place on Earth', [], 'file', T17.answer[0], [TEXT, { tz: 'Mars/Base' }]);
+    ok(s.cl.of('read').length === none && !s.tg.said().length, '17 ... those ask nothing; of all this not a word in the chat', s.tg.said());
+
+    // the API refuses the request itself: it is no file of his that is wrong, so nothing is counted and it waits
+    s.cl.read.push(no('messages.0: ' + TEXT));
+    const w = say(s);
+    await until(() => byUp(s, w).why === 'request');
+    ok(byUp(s, w).state === 'new' && !byUp(s, w).bills && !s.cl.of('count').length && byUp(s, w).next - NOW >= 10000 && !kept(s).length, '17 a 400: it waits, not billed, no counting', byUp(s, w));
+    // ... and when the hand-over is gone by then, there is nothing to ask
+    drop(s, w);
+    NOW = byUp(s, w).next;
+    await over(s, w);
+    ok(byUp(s, w).why === 'gone' && !!byUp(s, w).text, '17 ... its hand-over is gone meanwhile: over', byUp(s, w));
+
+    /* --- two in a row: what the first one asked to remember holds for the second, before the receiver has learnt it --- */
+    s.cl.read.push(told([], { verdict: 'memory', memory: Object.assign({}, NONE, { action: 'add', kind: 'currency', currency: 'EUR' }) }), told([Object.assign({}, REC, { title: 'Мойка', total: 12, total_words: '12' })]));
+    const m1 = say(s, 'запомни, считаю в евро'), m2 = say(s, 'мойка 12');
+    await over(s, m2);
+    const q2 = s.cl.of('read').pop().body.messages[0].content;
+    ok(byUp(s, m1).why === 'memory' && /^Запомнил/.test(byUp(s, m1).text) && byUp(s, m1).heard.asked === true && byUp(s, m2).result[0].cur === 'EUR' && /EUR/.test(q2), '17 «запомни, считаю в евро», and the next sum is in euros', [byUp(s, m1), byUp(s, m2)]);
+
+    /* --- before a photo that waits too --- */
+    await s.b.close();
+    const ph = hand(s, [jpg(640, 480, 3300)]), sd = say(s, 'мойка 800 динаров');
+    s.cl.read.push(told([Object.assign({}, REC, { title: 'Мойка', total: 800, total_words: '800 динаров' })]));
+    const before = s.cl.of('read').length;
+    await s.start();
+    await over(s, sd);
+    await over(s, ph);
+    ok(typeof s.cl.of('read')[before].body.messages[0].content === 'string' && byUp(s, ph).state === 'read', '17 what was said goes before a photo that waits');
+
+    /* --- a correction of a record that was said --- */
+    const n = byUp(s, sd).n, fix = 'это не мойка, а химчистка, Гурген зюзюкнул рассолу на обшивку, и 900', paper = (o) => Object.assign({}, WORK, { title: 'Мойка', pages: [], date: '2026-12-23', seller: '', currency: 'RSD', total: 800, odometer_km: null, items: [], services: [], next_service: null }, o);
+    const words = (o) => hand(s, [], { manifest: Object.assign({ v: 2, of: n, k: 1, note: fix, said: true }, o) });
+    const asked = s.cl.of('read').length;
+    s.cl.read.push('hold');
+    const c1 = words();
+    await until(() => byUp(s, c1).bills === 1 && s.cl.of('read').length === asked + 1);
+    ok(byUp(s, c1).note === fix && byUp(s, c1).said === true, '17 his words about a record that was said are in the job while it is read');
+    await s.b.close();
+    s.cl.read.push(msg([paper({ title: 'Гурген и рассол', seller: 'Гурген', total: 900, items: [{ name: 'рассол Гургена', orig: 'зюзюкнул', type: 'work', qty: null, sum: null }], unclear: 'что за Гурген', said: ['total'] })]));
+    await s.start();
+    await over(s, c1);
+    const x = byUp(s, c1), text = s.cl.of('read').pop().body.messages[0].content;
+    ok(x.state === 'read' && x.note === null && x.words === true && x.result[0].total === 900 && x.result[0].said.join() === 'total' && x.result[0].title === 'Мойка' && x.result[0].items[0].name === 'Работа' && !kept(s).length, '17 ... and gone when it is over; the sum is corrected, his story is in no field', [x, kept(s)]);
+    ok(/the owner told it aloud/.test(text[text.length - 1].text), '17 ... Claude is told that it was no paper');
+    s.cl.read.push(msg([], { stop_reason: 'refusal', content: [] }));
+    const c2 = words();
+    await over(s, c2);
+    ok(byUp(s, c2).state === 'failed' && byUp(s, c2).note === null && byUp(s, c2).words === true && !kept(s).length, '17 ... the same when it failed', byUp(s, c2));
+    s.cl.read.push(msg([paper({ title: 'Химчистка', total: 900 })]));
+    const c3 = words({ v: 1, said: undefined }), c4 = words({ v: 1 });
+    await over(s, c3);
+    ok(byUp(s, c3).note === fix && byUp(s, c3).words === undefined, '17 words about a photo stay with it, as before', byUp(s, c3));
+    ok(byUp(s, c4).why === 'file' && !byUp(s, c4).note, '17 ... the two kinds of a manifest are not mixed up', byUp(s, c4));
+    await endLocal(s);
+
+    /* --- the month's money is used up --- */
+    NOW = T0;
+    s = await scene();
+    s.cl.read.push(msg([FUEL], { usage: { input_tokens: 100000, output_tokens: 5000 } }));               // 0.5
+    await s.start({ RECV_CLAUDE_USD: '0.5' });
+    s.photo();
+    await s.settled(1);
+    const late = say(s);
+    await until(() => byUp(s, late).state === 'new');
+    await s.quiet();
+    ok(s.cl.of('read').length === 1 && !byUp(s, late).bills && !kept(s).length, '17 no money left this month: not asked, it waits', byUp(s, late));
+    NOW = Date.UTC(2027, 0, 1, 0, 0, 1);
+    s.cl.read.push(told([REC]));
+    await over(s, late);
+    ok(byUp(s, late).state === 'read' && byUp(s, late).result[0].date === '2026-12-23', '17 ... until the next month, and it is still of the day when he said it', byUp(s, late));
+    await endLocal(s);
+
+    const logs = LOGS.join('').toLowerCase();
+    ok(/"kind":"say"/.test(logs) && !marks.some((m) => logs.indexOf(m) >= 0) && !SAID.some((t) => marks.some((m) => t.toLowerCase().indexOf(m) >= 0)), '17 his words are in no log line and no message', marks.filter((m) => logs.indexOf(m) >= 0));
+}
+
 async function main() {
     const t0 = Date.now();
-    const watchdog = setTimeout(() => { console.log('FAIL papers_bridge_check did not finish in 170 s'); process.exit(1); }, 170000);
+    const watchdog = setTimeout(() => { console.log('FAIL papers_bridge_check did not finish in 300 s'); process.exit(1); }, 300000);
     watchdog.unref();
-    const all = [checkParts, checkOff, checkPhoto, checkAlbum, checkFiles, checkChat, checkCrash, checkHttp, checkAnswers, checkLimit, async () => { await checkFix(); await checkAdded(); }, checkKeep, checkSecrets, checkPlace, checkLocal, checkLooked];
+    const all = [checkParts, checkOff, checkPhoto, checkAlbum, checkFiles, checkChat, checkCrash, checkHttp, checkAnswers, checkLimit, async () => { await checkFix(); await checkBefore(); await checkAdded(); }, checkKeep, checkSecrets, checkPlace, checkLocal, checkLooked, checkSaid];
     try { for (let i = 0; i < all.length; i++) if (want(i + 1)) { NOW = T0; await all[i](); } } finally { rmAll(); }
     ok(!NET_BAD.length, 'the network fuse: nothing but 127.0.0.1', NET_BAD);
     console.log((failed ? 'FAIL' : 'ok') + ' papers_bridge_check: ' + passed + ' passed, ' + failed + ' failed (' + ((Date.now() - t0) / 1000).toFixed(1) + ' s)');

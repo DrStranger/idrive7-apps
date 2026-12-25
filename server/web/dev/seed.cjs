@@ -11,22 +11,25 @@
  * cookies without Secure, cc_sid / cc_pre, since this is plain http) and a pairing request waiting on /cars, the page
  * from server/web/dist (npm run build; RECV_WEB_DIR elsewhere). --fresh empties DIR first.
  *
- * «Документы» has six made-up papers (DIR/tg/out/papers.json, written once; a DIR from before 0.42.0: --fresh): a refuel with questions, one
- * whose numbers do not agree, a work order of 14 lines, one with something not read, a policy and a parking slip without anything to ask. The
- * phone app corrects and confirms them (server/APP.md «Looking a paper over»).
+ * «Документы» has ten made-up papers (DIR/tg/out/papers.json, written once; a DIR from before 0.42.0: --fresh): a refuel with questions, one
+ * whose numbers do not agree, a work order of 14 lines, one with something not read, a policy and a parking slip without anything to ask, and four older ones
+ * that fill «Техсостояние» (server/HEALTH.md) with every state and its questions. The phone app corrects and confirms them (server/APP.md «Looking a paper over»).
  *
  * --reader plays the Telegram bridge's status (DIR/tg/out/status.json, now and every 5 minutes) and its reading: the receiver then takes papers
  * from the phone app (server/APP.md «Sending a paper»), and 6 s later each is «read»: a made-up parking slip with a question. His words about
  * a paper: a number in them becomes its total («итог 4300»), with «не» in them they fail, else the paper comes back as it stands; so it does
- * with a page more. Nothing is asked of Claude. Without --reader all that is refused (reading_off), once a status left by an earlier run with
+ * with a page more. What is said in the app (server/VOICE.md) is «read» as well: a sum is its first number, «масло» and «колодки» (передние, задние) are works of
+ * «Техсостояние», «запомни» is no record. Nothing is asked of Claude. Without --reader all that is refused (reading_off), once a status left by an earlier run with
  * it is 15 minutes old or DIR was emptied by --fresh.
  *
  * --bmw plays the BMW container (server/cardata) by its two files, DIR/cardata/out/status.json and state.json, with made-up values, now,
  * at every change and every 5 minutes: «Состояние» then shows «По данным BMW». The page's buttons work against it: «Подключить BMW»
  * gets a code that «is confirmed at BMW» by itself 20 s later, «Обновить» is a poll (three a day), «Отключить BMW» forgets the car.
- * Nothing is asked of BMW. SCENE is where it starts (BMW_SCENES below): on (the default: shut and locked), open, old, empty, wait,
- * nolink, ready, lost, off, stale, or a state with its reason as the container names them, e.g. on:limit, on:net, on:setup,
- * ready:expired, off:bad_id. Without --bmw the page says «Модуль BMW ещё не отвечал», or, after an earlier run with it, «не отвечает с ...».
+ * Nothing is asked of BMW. Its fault memory (BMW_FAULTS) asks for new rear pads: «Техсостояние» says so too, until they are said or marked as changed. It has two
+ * codes that our table does not know: with --reader too they are being looked for (on a server only with RECV_CLAUDE_FAULTS=on, it is paid), and a minute after the start one has a made-up meaning and the other none (--fresh again to see it again).
+ * SCENE is where it starts (BMW_SCENES below): on (the default: shut and locked), open, old, empty, wait, nolink, ready, lost, off, stale,
+ * or a state with its reason as the container names them, e.g. on:limit, on:net, on:setup, ready:expired, off:bad_id.
+ * Without --bmw the page says «Модуль BMW ещё не отвечал», or, after an earlier run with it, «не отвечает с ...».
  *
  * For «Состояние» the six trips tell one story (the rear left loses air, a refuel before the motorway) after five weeks of
  * history whose trips are no longer there: reports/<car>/health.json written before the first start (seedHealth). Two
@@ -448,7 +451,14 @@ function seedPapers() {
                 L('Диагностика', 'Dijagnostika', 'work', 1, 1500), L('Утилизация', 'Odlaganje otpada', 'other', 1, 300)] }],
         [at(9, 12, 0), 1, { kind: 'other', title: 'Коврики', date: iso(at(9, 0, 0)), seller: 'Primer Delovi', total: 5400, items: [L('Коврики в салон', 'Patosnice', 'part', 1, 5400)], unclear: 'срок гарантии не попал на фото' }],
         [at(20, 10, 0), 1, { kind: 'insurance', title: 'Полис', date: iso(at(20, 0, 0)), seller: 'Primer Osiguranje', total: 31500 }],
-        [at(24, 19, 0), 1, { kind: 'road', title: 'Парковка', date: iso(at(24, 0, 0)), time: '18:20', seller: 'Primer Parking', currency: 'EUR', total: 3.5 }]
+        [at(24, 19, 0), 1, { kind: 'road', title: 'Парковка', date: iso(at(24, 0, 0)), time: '18:20', seller: 'Primer Parking', currency: 'EUR', total: 3.5 }],
+        // older ones, for «Техсостояние»: a work whose term is over, one that ends soon, a part that was only bought, a work that does not say where, an advice
+        [at(5, 13, 0), 1, { kind: 'insurance', title: 'Страховка на год', date: iso(at(345, 0, 0)), seller: 'Primer Osiguranje', total: 29800, valid_until: iso(now + 20 * DAY) }],
+        [at(5, 13, 5), 1, { kind: 'other', title: 'Чек магазина запчастей', date: iso(at(12, 0, 0)), seller: 'Primer Delovi', total: 6100, items: [L('Воздушный фильтр', 'Filter vazduha', 'part', 1, 6100)] }],
+        [at(5, 13, 10), 1, { kind: 'service', title: 'Заказ-наряд', date: iso(at(410, 0, 0)), seller: 'Primer Servis', total: 21900, odometer_km: 12900, services: ['oil', 'oil_filter', 'transfer_oil'],
+            items: [L('Замена масла и фильтра', 'Zamena ulja i filtera', 'work', 1, 3500), L('Масло 5W-30', 'Motorno ulje 5W-30', 'fluid', 5.5, 12400), L('Замена масла в раздатке', 'Zamena ulja u razvodniku', 'work', 1, 6000)] }],
+        [at(5, 13, 15), 1, { kind: 'service', title: 'Заказ-наряд', date: iso(at(60, 0, 0)), seller: 'Primer Gume', total: 9200, services: ['wheel_swap', 'brake_pads'],
+            items: [L('Сезонная смена колёс, зимние', 'Sezonska zamena točkova', 'work', 1, 4200), L('Замена тормозных колодок', 'Zamena pločica', 'work', 1, 5000), L('Рекомендуется замена свечей зажигания', 'Preporuka: svećice', 'other', 1, null)] }]
     ].sort((a, b) => a[0] - b[0]);
     tgOut('papers.json', { v: 1, spent: {}, papers: list.map(([n, k, p]) => paperJob(n, {
         pages: Array.from({ length: k }, (v, i) => {
@@ -460,9 +470,18 @@ function seedPapers() {
     })) });
 }
 
+/** What the played bridge makes of something said: the fields of its job. Of his words nothing is kept, as the real one does it (tg/say.js). */
+function heardAs(text) {
+    const d = new Date(), day = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'), sum = /\d+/.exec(text), total = sum ? Number(sum[0]) : null;
+    if (/запомни/i.test(text)) return { state: 'failed', why: 'memory', text: 'Это демо: здесь ничего не запоминается', heard: null, day };
+    const [title, services] = /масл/i.test(text) ? ['Масло', ['oil', 'oil_filter']] : /колод/i.test(text) ? (/задн/i.test(text) ? ['Задние колодки', ['brake_pads']] : ['Передние колодки', ['brake_pads']]) : ['Расход на машину', []];
+    const paper = Paper.clean({ papers: [{ kind: services.length ? 'service' : 'other', title, pages: [], date: day, currency: 'RSD', total, services, items: [] }] }, Date.now()).papers;
+    return { state: 'read', result: paper, notes: [], line: 'Записал: ' + title.toLowerCase() + (total === null ? '' : ', ' + total + ' дин'), heard: null, day };
+}
+
 /** The bridge's reading, played each second: what is handed over becomes a job at once and is «read» 6 s later. -> its timer */
 function playReader() {
-    const status = () => tgOut('status.json', { on: true, why: null, at: Date.now(), chat: false, papers: { on: true, why: null, month_usd: 0, limit_usd: 10, month_n: 0 } });
+    const status = () => tgOut('status.json', { on: true, why: null, at: Date.now(), chat: false, papers: { on: true, why: null, month_usd: 0, limit_usd: 10, month_n: 0, say: true }, faults: { why: null, known: 0 } });
     let told = 0;
     const step = () => {
         if (Date.now() - told >= 5 * 60000) { status(); told = Date.now(); }
@@ -471,6 +490,7 @@ function playReader() {
         const pagesOf = (root) => jobs.filter((j) => j.n === root || j.of === root).reduce((a, j) => a + j.pages.length, 0);
         for (const m of manifests.map((f) => readOr(path.join(up, f), null)).filter((x) => x && !jobs.some((j) => j.up === x.id)).sort((a, b) => a.at - b.at)) {
             const n = Math.max(Date.now(), known.seen || 0, m.of || 0, ...jobs.map((j) => j.n)) + 1, root = m.of || n, had = pagesOf(root);
+            if (m.say) { jobs.push(paperJob(n, { up: m.id, at: m.at, say: true, state: 'new', tries: 0, bills: 0, usd: 0, done: null })); continue; }
             const pages = m.pages.map((p, i) => {
                 const name = root + '-' + (had + i + 1) + '.' + p.ext;
                 fs.copyFileSync(path.join(up, m.id + '-' + (i + 1) + '.' + p.ext), path.join(TG_OUT, 'papers', name));
@@ -479,6 +499,7 @@ function playReader() {
             jobs.push(paperJob(n, Object.assign({ up: m.id, at: m.at, note: m.note, pages, state: 'new', tries: 0, bills: 0, usd: 0, done: null }, m.of ? { of: m.of, k: m.k } : {})));
         }
         for (const j of jobs.filter((x) => x.state === 'new' && Date.now() - x.n >= 6000)) {
+            if (j.say) { Object.assign(j, { tries: 1, bills: 1, done: Date.now() }, heardAs((readOr(path.join(up, j.up + '.json'), {}).say || {}).text || '')); continue; }
             if (j.of && (known.gone || []).indexOf(j.of) >= 0) { Object.assign(j, { state: 'failed', why: 'del', done: Date.now() }); continue; }
             const now1 = readOr(path.join(TG_IN, 'now.json'), { papers: [] }).papers.find((x) => x.n === j.of), last = jobs.filter((x) => (x.n === j.of || x.of === j.of) && x.n < j.n && x.state === 'read').pop();
             const former = j.of ? (now1 && (!last || now1.last >= last.n) ? now1.list.map((x) => x.paper) : last ? last.result : null) : null, sum = /\d+(?:[.,]\d+)?/.exec((j.of && j.note) || '');
@@ -529,12 +550,15 @@ function bmwCar(t, over) {
     const v = Object.assign({
         lock: 'locked', moving: false, ignition: false, engine: false, fuel_l: 38, fuel_pct: 73, range_km: 340, odo_km: 24929,
         tyre_fl: 2.5, tyre_fr: 2.5, tyre_rl: 2.2, tyre_rr: 2.5, tyre_fl_t: 2.5, tyre_fr_t: 2.5, tyre_rl_t: 2.6, tyre_rr_t: 2.6,
-        volt: 12.6, service_km: 7400, service_ym: due.getFullYear() * 100 + due.getMonth() + 1, dtc_n: 2
+        volt: 12.6, service_km: 7400, service_ym: due.getFullYear() * 100 + due.getMonth() + 1, dtc_n: BMW_FAULTS.length
     }, over || {});
     const f = {};
     BMW_PARTS.concat(Object.keys(v)).forEach((k) => { f[k] = { v: k in v ? v[k] : 'closed', t }; });
     return f;
 }
+
+/** The made-up fault memory: known ones, one that is only likely, rear pads that are worn, two that nobody has explained. As many as dtc_n in bmwCar(). */
+const BMW_FAULTS = [[64, '804081'], [109, '802A1E'], [18, '213601'], [64, '804070'], [24, 'CF3999'], [42, '0A1234'], [41, '480A12']];
 
 /**
  * --bmw: the BMW container played by its files, written as it writes them (a new file in cardata/tmp-c renamed into cardata/out).
@@ -582,6 +606,10 @@ function playBmw(plan) {
                 fs.writeFileSync(path.join(tmp, name), JSON.stringify(o), { mode: 0o600 });
                 fs.renameSync(path.join(tmp, name), path.join(out, name));
             });
+            // the list of the fault memory, as long as the car is known
+            const d = m.f.dtc_n, faults = path.join(out, 'faults.json');
+            if (d) fs.writeFileSync(faults, JSON.stringify({ v: 1, at: d.t, n: d.v, whole: true, car: '00000000000000de', list: BMW_FAULTS }), { mode: 0o600 });
+            else fs.rmSync(faults, { force: true });
             m.wrote = now;
         } catch (e) { process.stderr.write('seed: --bmw: ' + (e.code || e.message) + '\n'); }
     };
@@ -603,6 +631,19 @@ function playBmw(plan) {
     };
     write();
     return setInterval(step, 1000);
+}
+
+/** --bmw --reader: the bridge's dictionary of fault codes (tg/faults.js), a minute later: one that «was found», one that was not. */
+function playWords() {
+    const out = path.join(DATA, 'tg', 'out');
+    const word = { at: now, ru: 'Выдуманный пример: блок не дождался ответа датчика', text: 'Это придумано для проверки страницы, про настоящую машину здесь ничего нет.', care: 'show', src: ['https://example.com/bmw/0a1234'] };
+    return setTimeout(() => {
+        try {
+            fs.mkdirSync(out, { recursive: true, mode: 0o700 });
+            fs.writeFileSync(path.join(out, 'faults.json.new'), JSON.stringify({ v: 1, dict: { '42:0A1234': word, '24:CF3999': { at: now, ru: null } } }));
+            fs.renameSync(path.join(out, 'faults.json.new'), path.join(out, 'faults.json'));
+        } catch (e) { process.stderr.write('seed: --reader: ' + (e.code || e.message) + '\n'); }
+    }, 60000);
 }
 
 async function main() {
@@ -632,6 +673,7 @@ async function main() {
         process.stdout.write('playing the bridge: papers from the phone app and words about them are «read» 6 s later\n');
     }
     const bmw = bmwPlan ? playBmw(bmwPlan) : null;
+    const words = bmwPlan && args.includes('--reader') ? playWords() : null;
     if (bmw) process.stdout.write('playing the BMW container (' + bmwPlan.scene + '): «По данным BMW» on /car, its buttons work\n');
     if (!seeded) {
         let n = 0;
@@ -657,7 +699,7 @@ async function main() {
     const pair = JSON.stringify({ car: 'car-guest', key_sha256: crypto.createHash('sha256').update(os.hostname() + Date.now()).digest('hex'), app: '0.34.0' });
     await req(srv.port, { method: 'POST', path: '/api/v1/pair', body: pair, headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(pair) } });
     process.stdout.write('serving http://127.0.0.1:' + srv.port + '/  login ' + USER + ' / ' + PASS + '\n');
-    const stop = () => { clearInterval(reader); clearInterval(bmw); return srv.close().then(() => process.exit(0)); };
+    const stop = () => { clearInterval(reader); clearTimeout(words); clearInterval(bmw); return srv.close().then(() => process.exit(0)); };
     process.on('SIGTERM', stop);
     process.on('SIGINT', stop);
 }

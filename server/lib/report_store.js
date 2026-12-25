@@ -16,29 +16,35 @@
  *   reports/<car>/prices.json       what the owner paid for the refuels (fuel_price.js: a record); a broken one is kept as prices.json.bad
  *   reports/prices_seen.json        { v, n }: the last answer of tg/out/prices.json that was done (report_price.js)
  *   reports/bmw_said.json           what Telegram was told of the car by BMW's data (report_bmw.js): a file, a folder here would be taken for a car
+ *   reports/bmw_faults.json         since when each entry of the car's fault memory is there (faults.js)
  *   reports/tmp/                    tmp of everything the receiver writes here, in data/papers AND in data/tg (see below)
  *   papers/index.json               { v, seen, done, gone, papers }: the owner's receipts and work orders (report_papers.js); a broken one is
  *                                   kept as index.json.bad. Not under reports/ or cars/: no listing takes this folder for a car
  *   papers/files/<n>-<i>.<ext>      our copies of their pages
- *   papers/uploads.json             { v, ups: [{ id, at }] }: the papers of the phone app whose hand-over was removed (report_uploads.js),
- *                                   60 days, 2000 at most; a broken one is kept as uploads.json.bad
+ *   papers/marks.json               { v, cars: { <car>: marks } }: what the owner marked in the table of the car's state himself and the reminders
+ *                                   that went (health.js cleanMarks); nobody can make it again: a broken one is kept as marks.json.bad
+ *   papers/uploads.json             { v, ups: [{ id, at, say? }] }: the papers of the phone app whose hand-over was removed (report_uploads.js),
+ *                                   60 days, 2000 at most; a broken one is kept as uploads.json.bad. say: it was something said (VOICE.md)
+ *   papers/me.json                  how to talk to the person and the lines that are remembered (me.js, VOICE.md); a broken one is kept as me.json.bad
  *   tg/in/control.json              { bind: { code_sha256, exp, n }, unbind_n, test_n }     the receiver writes ...
  *   tg/in/answers.json              { status, last, help, at }
  *   tg/in/papers.json               { v, seen, gone }: the photos taken over, and those the owner deleted
  *   tg/in/now.json                  { v, papers: [{ n, last, pages, note, list: [{ k, paper, typed }] }] }: how the papers stand that he changed by hand
  *                                   in the app or that a correction from there is under way for (report_papers.js tell): the bridge's former result
+ *   tg/in/faults.json               { v, series, ask }: fault codes to be explained (faults.js)
  *   tg/in/up/<id>-<i>.<jpg|pdf>     a page of a paper sent from the phone app (APP.md), as the phone sent it, 0600; the bridge only reads here
- *   tg/in/up/<id>.json              { v, id, at, note, pages: [{ ext, size }], of?, k? }: written last, it is the hand-over; the receiver removes
- *                                   both once the bridge's job has the pages, the manifest first
+ *   tg/in/up/<id>.json              { v, id, at, note, pages: [{ ext, size }], of?, k?, said? } (v: 2 with said): written last, it is the hand-over; the receiver removes
+ *                                   both once the bridge's job has the pages, the manifest first. Or something said: { v, id, at, note: null, pages: [], say:
+ *                                   { text, at, tz, me, recent } }, the only file that has his words; it goes when the job is over
  *   tg/queue/<id>.json              { id, kind, text, silent, created }   ... creates; the bridge deletes after sending
- *   tg/out/*.json                   the bridge's: status, chat, sent, state, prices, papers (read here, never written)
+ *   tg/out/*.json                   the bridge's: status, chat, sent, state, prices, papers, faults (read here, never written)
  *   tg/out/papers/<n>-<i>.<ext>     the bridge's: the pages of the papers
  *
  * Why the tmp of tg/in and tg/queue is reports/tmp and not a folder in data/tg: the bridge's container has data/tg
  * mounted read-write, so a tmp folder there could be swapped for a link; reports/ is the receiver's alone. The
  * receiver sees the whole data/ as one mount, so the rename stays on one file system. Every folder written into is
  * checked to be a real folder first (tg/in and tg/in/up before every rename and unlink there); files of tg/out are read
- * without following links, at most 1 MiB (papers.json 4 MiB, a page 15 MiB).
+ * without following links, at most 1 MiB (papers.json and faults.json 4 MiB, a page 15 MiB).
  *
  * One writer per file (CONTRACT §3.3): nothing here opens a file of tg/out for writing. Reads never throw.
  */
@@ -50,10 +56,13 @@ const IO = require('./report_io');
 const Files = require('./files');
 const F = require('./format');
 const Health = require('./car_health');
+const Me = require('./me');
 const Price = require('./fuel_price');
+const Table = require('./health');
+const Paper = require('./paper');
 
 const QUEUE_MAX = 50;
-const QUEUE_RE = /^(trip|fuel|price|paper|sum|test|auth|bmw)-[A-Za-z0-9-]{1,110}\.json$/;
+const QUEUE_RE = /^(trip|fuel|price|paper|sum|test|auth|bmw|health)-[A-Za-z0-9-]{1,110}\.json$/;
 const OWN_MAX = 32 * 1024 * 1024;        // our own files (reports/): generous, they are ours
 /** papers/index.json: nothing may be written that would be too long to read again. What he types stops sooner: a new paper always has room. */
 const LIST_MAX = 28 * 1024 * 1024, EDITS_MAX = 20 * 1024 * 1024;
@@ -90,6 +99,7 @@ class RepStore {
         this.upSeq = 0;
         this.paps = null;               // papers/index.json (cached; written through)
         this.papSize = 0;               // its bytes, once written or read
+        this.mrk = null;                // papers/marks.json: Map(car -> marks) (cached; written through)
         this.papersMax = { all: LIST_MAX, edit: EDITS_MAX };
         this.idx = new Map();           // car -> index object (cached; written through)
         this.cleared = false;
@@ -175,6 +185,11 @@ class RepStore {
         }
         return { rows: Health.clean(rows), why: why === 'missing' && !ids.length ? null : why };
     }
+    /** Which health.json it is, without opening it, as lookOut(); null: none, or no plain file. */
+    async lookHealth(car) {
+        const st = await fsp.lstat(path.join(this.carDir(car), 'health.json')).catch(() => null);
+        return st && st.isFile() ? [st.ino, st.size, st.mtimeMs].join() : null;
+    }
     saveHealth(car, rows) { return this.write(path.join(this.carDir(car), 'health.json'), { v: 1, trips: rows }); }
     /** Keeps a broken health.json aside (one, the last). Never rejects. */
     async setHealthAside(car) {
@@ -235,17 +250,40 @@ class RepStore {
         this.papSize = good ? Buffer.byteLength(JSON.stringify(v)) : 0;
         this.paps = Object.assign({
             seen: good && isN(v.seen) ? v.seen : 0, done: ns(good && v.done), gone: ns(good && v.gone),
-            papers: good ? v.papers.filter((x) => x && typeof x === 'object' && typeof x.id === 'string' && isN(x.n) && x.paper && typeof x.paper === 'object') : []
+            papers: good ? v.papers.filter((x) => x && typeof x === 'object' && typeof x.id === 'string' && isN(x.n) && x.paper && typeof x.paper === 'object').map(Paper.restored) : []
         }, good ? {} : { lost: true });
         return this.paps;
     }
     /** edit: a change by his hand. Rejects 'papers_full' when the list would be too long (one that gets shorter is written always). */
     async savePapers(p, edit) {
-        const next = { seen: p.seen, done: p.done, gone: p.gone, papers: p.papers }, all = Object.assign({ v: 1 }, next), size = Buffer.byteLength(JSON.stringify(all));
+        const next = { seen: p.seen, done: p.done, gone: p.gone, papers: p.papers }, all = Object.assign({ v: 1 }, next, { papers: p.papers.map(Paper.stored) }), size = Buffer.byteLength(JSON.stringify(all));
         if (size > (edit ? this.papersMax.edit : this.papersMax.all) && size >= this.papSize) throw Object.assign(new Error('papers: full'), { code: 'papers_full' });
         await this.write(path.join(this.pap, 'index.json'), all);
         this.paps = next;
         this.papSize = size;
+    }
+
+    /** Map(car -> marks), cached: a car's value is never changed in place. Rejects when the file is there but cannot be read now: a mark written then would be the only one left. */
+    async allMarks() {
+        if (this.mrk) return this.mrk;
+        const f = path.join(this.pap, 'marks.json'), r = await IO.readJsonEx(f, OWN_MAX), v = r.value;
+        if (r.why && (CANNOT.test(r.why) || r.why === 'too_big')) throw Object.assign(new Error('marks: ' + r.why), { code: r.why });
+        const good = !!v && v.v === 1 && !!v.cars && typeof v.cars === 'object' && !Array.isArray(v.cars);
+        if (!good && r.why !== 'missing') await fsp.rename(f, f + '.bad').catch(() => {});
+        this.mrk = new Map(good ? Object.keys(v.cars).filter((car) => F.CAR_RE.test(car)).map((car) => [car, Table.cleanMarks(v.cars[car])]) : []);
+        return this.mrk;
+    }
+    /** The owner's marks of a car (health.js); none yet: empty ones. */
+    async marks(car) {
+        const all = await this.allMarks();
+        if (!all.has(car)) all.set(car, Table.cleanMarks(null));             // (one object as long as nothing is marked: the table is cached by it)
+        return all.get(car);
+    }
+    async saveMarks(car, marks) {
+        const next = new Map(await this.allMarks()).set(car, marks), cars = {};
+        next.forEach((m, c) => { if (m.n || m.told.length) cars[c] = m; });
+        await this.write(path.join(this.pap, 'marks.json'), { v: 1, cars });
+        this.mrk = next;
     }
 
     /** A page of the bridge's into papers/files. -> null, or why there is none ('missing', 'link', 'type', ...). Rejects when it may work later. */
@@ -284,9 +322,23 @@ class RepStore {
         if (r.why && CANNOT.test(r.why)) throw Object.assign(new Error('uploads: ' + r.why), { code: r.why });
         const good = !!v && v.v === 1 && Array.isArray(v.ups);
         if (!good && r.why !== 'missing') await fsp.rename(f, f + '.bad').catch(() => {});
-        return good ? v.ups.filter((x) => x && typeof x === 'object' && typeof x.id === 'string' && UP_RE.test(x.id) && isN(x.at)).map((x) => ({ id: x.id, at: x.at })) : [];
+        return good ? v.ups.filter((x) => x && typeof x === 'object' && typeof x.id === 'string' && UP_RE.test(x.id) && isN(x.at)).map((x) => Object.assign({ id: x.id, at: x.at }, x.say === true ? { say: true } : {})) : [];
     }
     saveUps(list) { return this.write(path.join(this.pap, 'uploads.json'), { v: 1, ups: list }); }
+
+    /**
+     * The person's state (me.js), a new one when there is none. A broken file is set aside; rejects when it is there but cannot be read now, as papers(): it must not be written over.
+     * keep: a new one is saved at once (the bridge answers by a copy of it, and what is learnt goes into this one).
+     */
+    async readMe(now, keep) {
+        const f = path.join(this.pap, 'me.json'), r = await IO.readJsonEx(f), v = r.value;
+        if (r.why && CANNOT.test(r.why)) throw Object.assign(new Error('me: ' + r.why), { code: r.why });
+        const good = !!v && v.v === 1, me = Me.clean(v, now);
+        if (!good && r.why !== 'missing') await fsp.rename(f, f + '.bad').catch(() => {});
+        if (!good && keep) await this.saveMe(me);
+        return me;
+    }
+    saveMe(state) { return this.write(path.join(this.pap, 'me.json'), state); }
 
     /** tg/in and tg/in/up are real folders: asked before every rename and unlink there. Rejects 'unsafe_dir'. */
     async upDir() {

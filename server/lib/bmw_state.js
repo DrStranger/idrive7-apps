@@ -4,7 +4,7 @@
  * container). Pure: nothing here reads a file, a setting or the clock; report_bmw.js does that and hands the results in.
  *
  *   cleanStatus(value, now)   data/cardata/out/status.json as parsed -> the status, or null: the whole file is refused
- *   cleanState(value, now)    data/cardata/out/state.json as parsed -> { polled, f }: of the 30 fields of FIELDS those that fit, { v, t } each
+ *   cleanState(value, now)    data/cardata/out/state.json as parsed -> { polled, f }: of the 31 fields of FIELDS those that fit, { v, t } each
  *   cleanControl(value)       the receiver's own data/cardata/in/control.json -> { at, connect_n, disconnect_n, refresh_n }
  *   cleanSaid(value)          the receiver's own data/reports/bmw_said.json -> what Telegram was told last
  *   fresh(S, now), pend(S, C, isFresh)      the status is not older than three pulses; the press the helper has not applied yet
@@ -18,6 +18,8 @@
  *
  * Times are ms. A value's `t` is BMW's own time of that value, never the receiver's clock.
  */
+const Rows = require('./health_rows');
+
 const T2020 = 1577836800000;                      // 1.1.2020 UTC: nothing of BMW's is older
 const MIN = 60000, HOUR = 60 * MIN, DAY = 24 * HOUR;
 const AHEAD = 10 * MIN;                           // a time may lie this far ahead of our clock (two clocks)
@@ -48,8 +50,9 @@ const LOCKS = ['locked', 'unlocked', 'partly'];
 const PART = Object.freeze({ kind: 'part' }), FLAG = Object.freeze({ kind: 'flag' });
 const num = (min, max, whole) => Object.freeze({ kind: 'number', min, max, whole: !!whole });
 /**
- * The 30 fields and no other name. lock: 'locked' | 'unlocked' | 'partly' | null; part: 'closed' | 'open' | null; flag: true | false |
- * null (null: BMW said a word we do not know, at that time); number: finite, min..max, whole where it says so, never null.
+ * The 31 fields and no other name. lock: 'locked' | 'unlocked' | 'partly' | null; part: 'closed' | 'open' | null; flag: true | false |
+ * null (null: BMW said a word we do not know, at that time); number: finite, min..max, whole where it says so, never null; list: BMW's services one
+ * by one, for the table of the car's state alone (server/HEALTH.md): the car as shown and the two warnings do not know it (NAMES).
  * The helper has the same table for what it writes (cardata/keys.js); a check holds the two together.
  */
 const FIELDS = Object.freeze({
@@ -64,9 +67,10 @@ const FIELDS = Object.freeze({
     volt: num(5, 20),
     service_km: num(-100000, 100000, true),
     service_ym: Object.freeze({ kind: 'number', min: 202001, max: 209912, whole: true, ym: true }),      // YYYYMM, MM 01..12
-    dtc_n: num(0, 999, true)
+    dtc_n: num(0, 999, true),
+    cbs: Object.freeze({ kind: 'list', most: 40 })
 });
-const NAMES = Object.freeze(Object.keys(FIELDS));
+const NAMES = Object.freeze(Object.keys(FIELDS).filter((n) => FIELDS[n].kind !== 'list'));
 /** The ten things that can stand open, in the order they are named in (front and rear, the driver's and the passenger's side). */
 const PARTS = Object.freeze(['door_fd', 'door_fp', 'door_rd', 'door_rp', 'win_fd', 'win_fp', 'win_rd', 'win_rp', 'boot', 'hood']);
 const WATCH = Object.freeze(['lock'].concat(PARTS));
@@ -134,10 +138,23 @@ function cleanStatus(x, now) {
     };
 }
 
+/** BMW's list of services made anew, member by member: { id, code: a row of ours, ym, km, status }, each null when it is none; an entry with neither an id nor a row goes. */
+function services(v) {
+    const month = (x) => (between(x, 202001, 209912) !== null && x % 100 >= 1 && x % 100 <= 12 ? x : null);
+    return v.filter(plain).map((e) => {
+        const code = at(e, 'code'), status = at(e, 'status');
+        return {
+            id: between(at(e, 'id'), 0, 9999), code: typeof code === 'string' && Rows.row(code) !== null ? code : null, ym: month(at(e, 'ym')), km: between(at(e, 'km'), -100000, 200000),
+            status: ['OK', 'PENDING', 'OVERDUE'].indexOf(status) >= 0 ? status : null
+        };
+    }).filter((e) => e.id !== null || e.code !== null);
+}
+
 /** v is what the field's row of FIELDS allows. */
 function valid(name, v) {
     const r = own(FIELDS, name) ? FIELDS[name] : null;
     if (r === null) return false;
+    if (r.kind === 'list') return Array.isArray(v) && v.length <= r.most;
     if (r.kind === 'lock') return v === null || LOCKS.indexOf(v) >= 0;
     if (r.kind === 'part') return v === null || v === 'closed' || v === 'open';
     if (r.kind === 'flag') return v === null || v === true || v === false;
@@ -146,7 +163,7 @@ function valid(name, v) {
 }
 
 /**
- * state.json -> { polled, f }. polled: when the request of the last poll that was answered left, or null. f: of our 30 names those
+ * state.json -> { polled, f }. polled: when the request of the last poll that was answered left, or null. f: of our 31 names those
  * that are a member of the file's own, with a time BMW could have said and a value of their row; anything else is not there.
  */
 function cleanState(x, now) {
@@ -155,11 +172,11 @@ function cleanState(x, now) {
     out.polled = between(at(x, 'polled'), T2020, now + AHEAD);
     const f = at(x, 'f');
     if (!plain(f)) return out;
-    for (const name of NAMES) {
+    for (const name of Object.keys(FIELDS)) {
         const e = at(f, name);
         if (!plain(e)) continue;
         const t = between(at(e, 't'), T2020, now + AHEAD), v = at(e, 'v');
-        if (t !== null && valid(name, v)) out.f[name] = { v, t };
+        if (t !== null && valid(name, v)) out.f[name] = { v: FIELDS[name].kind === 'list' ? services(v) : v, t };
     }
     return out;
 }
@@ -226,10 +243,13 @@ function carOf(f, o, words) {
     const tyres = {};
     WHEELS.forEach((w) => { tyres[w] = { bar: val('tyre_' + w), target: val('tyre_' + w + '_t') }; });
     const km = val('service_km'), ym = val('service_ym');
+    const t = (n) => (own(f, n) ? f[n].t : null);
     return {
         at: watched !== null ? watched : heard, head: words.head(lock), tone, sub: words.sub(p), old,
         nums_at: newest(f, NUMBERS), fuel_l: val('fuel_l'), fuel_pct: val('fuel_pct'), range_km: val('range_km'), odo_km: val('odo_km'),
-        tyres, volt: val('volt'), service: km === null && ym === null ? null : words.service(km, ym, o.ymNow), faults: val('dtc_n')
+        tyres, volt: val('volt'), service: km === null && ym === null ? null : words.service(km, ym, o.ymNow), faults: val('dtc_n'), faults_more: false, faults_care: null,       // report_bmw.js puts these two
+        lock, open: p.open.map((n) => words.part(n)),
+        times: { fuel_l: t('fuel_l'), range_km: t('range_km'), odo_km: t('odo_km'), tyres: newest(f, WHEELS.map((w) => 'tyre_' + w)), volt: t('volt') }
     };
 }
 
@@ -271,6 +291,7 @@ function view(o, words) {
             disconnect: idle && (state === 'wait' || state === 'on' || state === 'lost'),
             refresh: idle && state === 'on' && S.why !== 'limit' && S.why !== 'setup' && S.api.hand > 0 && !(S.api.rest > now)
         },
+        faults: null,                               // the list behind the number: report_bmw.js puts it
         car: has ? carOf(o.F.f, { now, live: on, asked, tripEnd: o.tripEnd, ymNow: o.ymNow }, words) : null,
         foot
     };

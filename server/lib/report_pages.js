@@ -8,6 +8,7 @@
  *                                        «Сменил колёса» and «Отменить» (POST /car/wheels, /car/wheels-undo: report_web.js); what was done
  *                                        to the car last, by the owner's papers (report_papers.js service()); the block «По данным BMW»
  *                                        (report_bmw.js): first once BMW is set up, one quiet line at the bottom until then
+ *   /car/health «Техсостояние»            the table of the car's state (report_health.js; server/HEALTH.md), to read: he marks in the phone app
  *   /papers «Документы»                   his receipts and work orders (report_papers.js looks()): the sums of the years, each paper, its
  *                                        photos (/ui/papers/<file>), «Удалить» (POST /papers/delete)
  *   /records «Рекорды»                    best 0-100 and 80-120, the tens, the latest 20, other records, tyres
@@ -55,7 +56,7 @@ const MODES_SHOWN = 8;
 /**
  * The kind of a message the bridge sent, by its queue id: 'trip-' a trip's report, 'fuel-' a refuel, 'price-' the answer to
  * what the owner paid for one, 'paper-' to a photo of his, 'sum-' a week's or a month's summary, 'test-' «Проверить», 'auth-login-' and 'auth-storm-'
- * the receiver's notes of a login (receiver.js noteMaker), 'bmw-lock-' and 'bmw-open-' the two warnings by BMW's data, any other 'bmw-' the note
+ * the receiver's notes of a login (receiver.js noteMaker), 'health-' what is due by the table of the car's state, 'bmw-lock-' and 'bmw-open-' the two warnings by BMW's data, any other 'bmw-' the note
  * of a lost access to BMW (report_bmw.js). Anything else counts as a trip.
  */
 function sentKind(id) {
@@ -65,6 +66,7 @@ function sentKind(id) {
     if (id.indexOf('price-') === 0) return 'price';
     if (id.indexOf('paper-') === 0) return 'paper';
     if (id.indexOf('sum-') === 0) return 'sum';
+    if (id.indexOf('health-') === 0) return 'health';
     if (id.indexOf('auth-storm-') === 0) return 'storm';
     if (id.indexOf('auth-') === 0) return 'login';
     if (id.indexOf('bmw-lock-') === 0) return 'lock';
@@ -74,7 +76,7 @@ function sentKind(id) {
 }
 const TEMP_NOTE = 'Давление приведено к 20 °C, чтобы мороз и нагрев не мешали сравнивать.';
 const SENT_RU = {
-    trip: 'поездка', fuel: 'заправка', price: 'цена', paper: 'документ', sum: 'итоги', test: 'проверка', login: 'вход на сайт', storm: 'попытки входа',
+    trip: 'поездка', fuel: 'заправка', price: 'цена', paper: 'документ', sum: 'итоги', health: 'техсостояние', test: 'проверка', login: 'вход на сайт', storm: 'попытки входа',
     lock: 'машина не закрыта', open: 'что-то открыто', bmw: 'доступ к BMW'
 };
 
@@ -269,9 +271,11 @@ function make(o) {
     async function serviceData(car) {
         const s = car === null ? null : await o.papers.service(car), now = cfg.now();
         if (!s) return null;
-        const base = (x) => ({
+        // whole days by the calendar, as the table of the car's state counts them; the oil comes from there with its words
+        const dayOf = (ms) => { const p = text.parts(ms); return Date.UTC(p.y, p.mo - 1, p.d); };
+        const daysOf = (x) => (dayOf(now) - dayOf(x.when)), base = (x) => ({
             dateText: x.when === null ? null : text.day(x.when), odo: x.odo && X.odoText(x.odo),
-            ago: x.when !== null ? X.agoRu(now - x.when, x.km) : x.km >= 1 ? X.agoRu(0, x.km) : 'дата не видна',
+            ago: x.ago ? x.ago : x.when !== null ? (daysOf(x) <= 0 ? 'сегодня' : X.agoRu(daysOf(x), x.km)) : x.km >= 1 ? X.agoRu(0, x.km) : 'дата не видна',
             next: X.nextText(x.next), left: x.left === null ? null : X.thousands(x.left) + ' км', leftDays: x.days
         });
         return {
@@ -373,7 +377,41 @@ function make(o) {
         b += (first ? bmw : '') + (d.car === null ? '<p>Поездок пока нет: давление и расход появятся после первых поездок.</p>' :
             d.counting ? '<p>' + X.COUNTING + d.counting + '.</p>' : tyresHtml(d) + fuelHtml(d));
         // while a button is being done or BMW's code waits, the page reads itself again
-        H.sendHtml(res, 200, ui.page('Состояние', b + serviceHtml(d.service) + (first ? '' : bmw), d.bmw && d.bmw.busy ? '<meta http-equiv="refresh" content="5">' : ''));
+        H.sendHtml(res, 200, ui.page('Состояние', b + (await headHtml(d.car)) + serviceHtml(d.service) + (first ? '' : bmw), d.bmw && d.bmw.busy ? '<meta http-equiv="refresh" content="5">' : ''));
+    }
+
+    /* ---------------- /car/health ---------------- */
+
+    /** The way there from «Состояние», with what is due; nothing when it cannot be counted now. */
+    async function headHtml(car) {
+        const t = await o.health(car).catch(() => null);
+        return t ? '<p><a href="/car/health' + (car === null ? '' : '?car=' + esc(car)) + '">Техсостояние</a>: ' + esc(t.head) + '</p>' : '';
+    }
+
+    /** «Техсостояние» for the page: the app's answer, and the cars to choose from. */
+    async function tableData(want) {
+        return Object.assign({ cars: await rs.cars() }, await o.health(want));
+    }
+
+    /** The old page: every row with its last time and its next one, the history folded. The words are all health.js's. */
+    async function health(req, res, url) {
+        const d = await tableData(url.searchParams.get('car')), small = (l) => l.map((s) => '<br><span class="muted">' + esc(s) + '</span>').join('');
+        let b = '<h1>Техсостояние</h1><p><b>' + esc(d.head) + '</b></p>';
+        if (d.cars.length > 1) b += '<p>' + d.cars.map((c) => (c === d.car ? '<b>' + esc(c) + '</b>' : '<a href="/car/health?car=' + esc(c) + '">' + esc(c) + '</a>')).join(' · ') + '</p>';
+        [d.odo && 'Пробег ' + X.odoText(d.odo) + ' на ' + X.dateRu(d.odo.date), d.bmw && d.bmw.text, d.visit && d.visit.text].filter(Boolean).forEach((s) => { b += '<p class="muted">' + esc(s) + '</p>'; });
+        d.asks.forEach((a) => { b += '<p class="box">' + esc(a.text) + ' <span class="muted">Ответить можно в приложении</span></p>'; });
+        const list = d.rows.filter((r) => r.state !== 'none'), none = d.rows.filter((r) => r.state === 'none');
+        if (list.length) {
+            b += '<div class="wrap"><table><tr><th>Что</th><th>Когда</th><th>Дальше</th><th></th></tr>' + list.map((r) => '<tr><td>' + esc(r.name) + small(r.notes.slice(0, 1)) + '</td><td>' + (r.last ? esc(r.last.text) + small([r.last.agoText].filter(Boolean)) : '—') + '</td><td>' +
+                (r.next ? esc((r.next.by !== 'usual' ? '' : r.state === 'due' ? 'по обычному сроку ' : 'обычно ') + r.next.text) + small([r.next.byText, r.also].filter(Boolean)) : '—') + '</td><td>' + (r.state === 'due' && !(r.next && r.next.by === 'usual') ? '<span class="warn">' + esc(r.stateText) + '</span>' : esc(r.stateText || '')) + '</td></tr>').join('') + '</table></div>';
+        }
+        if (none.length) b += '<p class="muted">Нет данных: ' + esc(none.map((r) => r.name).join(', ')) + '.</p>';
+        const past = d.rows.filter((r) => r.history.length);
+        if (past.length) {
+            b += '<h2>История</h2>' + past.map((r) => '<details><summary>' + esc(r.name) + ' (' + r.history.length + ')</summary><ul>' +
+                r.history.map((h) => '<li>' + esc([h.dateText, h.kind === 'done' ? null : h.kindText, h.kmText, h.set, h.part, h.sumText, h.seller].filter(Boolean).join(' · ')) + '</li>').join('') + '</ul></details>').join('');
+        }
+        H.sendHtml(res, 200, ui.page('Техсостояние', b + '<p class="muted">По вашим <a href="/papers">документам</a>, вашим отметкам и данным BMW. Отметить сделанное можно в приложении.</p>'));
     }
 
     /* ---------------- /papers ---------------- */
@@ -394,15 +432,16 @@ function make(o) {
             total: sum(total), odo: v.odo && X.odoText(v.odo), odoEst: !!v.odo && v.odo.est,
             fuel: p.fuel && { text: X.pumpText(p.fuel, v.cur), refuel: v.refuel && text.shortTime(v.refuel.t), waiting: v.waiting },
             items: p.items.map((i) => ({ name: i.name, orig: i.orig, type: i.type, qty: i.qty === null || i.qty === 1 ? null : X.short(i.qty), sum: sum(i.sum) })),
-            services: p.services.map((c) => Paper.SERVICE_RU[c]), next: X.nextText(p.next), note: x.note, warn: X.paperWarnings(v),
-            pages: x.files.map((f) => ({ href: '/ui/papers/' + f, pdf: /\.pdf$/.test(f) }))
+            services: p.services.map((c) => Paper.SERVICE_RU[c]), next: X.nextText(p.next), until: p.until ? X.dateRu(p.until) : null, note: x.note, warn: X.paperWarnings(v),
+            pages: x.files.map((f) => ({ href: '/ui/papers/' + f, pdf: /\.pdf$/.test(f) })), ...(x.src === 'say' ? { src: 'say' } : {})
         };
     }
 
     /**
      * The same for the phone app (APP.md «Looking a paper over»): what is asked, the raw values that he may change, which are his. at: when he changed
      * or confirmed it last, last: the job it comes from (app_web.js takes both out again); unclear: what Claude could not read, a line that asks for
-     * nothing; twin: one of the notes is that this paper is there already; up: by a job's n the phone's id of its upload, for a record from before 0.42.0.
+     * nothing; table: what it changed in the table of the car's state; twin: one of the notes is that this paper is there already; up: by a job's n the phone's id of its upload, for a record from before 0.42.0.
+     * Of something said (VOICE.md): said: the phone's id of it, line: the answer for him, on one of its records.
      */
     function paperApp(v, busy, up) {
         const x = v.x, p = x.paper, all = X.openConcerns(v), open = all.filter((c) => !c.quiet), quiet = all.find((c) => c.quiet), rev = Papers.revOf(x);
@@ -412,9 +451,11 @@ function make(o) {
             unclear: quiet ? quiet.text : null, twin: open.some((c) => /^twin /.test(c.key)),
             edit: {
                 kind: p.kind, title: p.title, date: p.date, time: p.time, seller: p.seller, cur: v.cur, total: X.totalOf(p), odo: p.odo, litres: Paper.valueOf(p, 'litres'), perL: Paper.valueOf(p, 'perL'),
-                items: p.items, services: p.services, next: p.next
+                items: p.items, services: p.services, next: p.next, until: p.until || null
             },
-            mine: Object.keys(x.mine || {}).filter((k) => (x.asRead || []).indexOf(k) < 0), busy: busy.get(x.n) || null
+            table: typeof x.table === 'string' ? x.table : null,
+            mine: Object.keys(x.mine || {}).filter((k) => (x.asRead || []).indexOf(k) < 0), busy: busy.get(x.n) || null,
+            said: x.said || null, line: x.line || null
         });
     }
     const coded = (o1) => Object.keys(o1).map((code) => ({ code, label: o1[code] }));
@@ -477,9 +518,9 @@ function make(o) {
                 line('Итого', p.total) + (p.fuel ? line('Топливо', p.fuel.text) + line('Заправка', p.fuel.refuel || (p.fuel.waiting ? 'ещё не пришла с машины' : 'такой в журнале нет')) : '') +
                 line('Пробег', p.odo && (p.odoEst ? '≈' : '') + p.odo) +
                 (p.items.length ? '<ul>' + p.items.map((i) => '<li>' + esc(i.name + (i.qty ? ' × ' + i.qty : '') + (i.sum ? ' — ' + i.sum : '')) + '</li>').join('') + '</ul>' : '') +
-                line('Сделано', p.services.join(', ')) + line('Следующее ТО', p.next) + line('Вы написали', p.note) + p.warn.map((w) => '<p class="warn">⚠ ' + esc(w) + '</p>').join('') +
+                line('Сделано', p.services.join(', ')) + line('Следующее ТО', p.next) + line('Действует до', p.until) + line(p.src === 'say' ? 'Заметка' : 'Вы написали', p.note) + p.warn.map((w) => '<p class="warn">⚠ ' + esc(w) + '</p>').join('') +
                 '<p>' + p.pages.map((x, i) => '<a href="' + esc(x.href) + '">' + (x.pdf ? 'PDF' : 'Фото') + (p.pages.length > 1 ? ' ' + (i + 1) : '') + '</a>').join(' · ') + '</p>' +
-                '<details><summary>Удалить</summary><p>Удалить этот документ? Вернуть будет нельзя.</p>' +
+                '<details><summary>Удалить</summary><p>' + (p.src === 'say' ? 'Удалить эту запись?' : 'Удалить этот документ?') + ' Вернуть будет нельзя.</p>' +
                 '<form method="post" action="/papers/delete"><input type="hidden" name="id" value="' + esc(p.id) + '"><button>Да, удалить</button></form></details></div>';
         });
         H.sendHtml(res, 200, ui.page('Документы', b));
@@ -717,7 +758,7 @@ function make(o) {
         return out;
     }
 
-    return { tripBox, car, papers, records, tg, data: { trip: tripData, car: carData, papers: papersData, appPapers, appPaper, records: recordsData, tg: tgData } };
+    return { tripBox, car, health, papers, records, tg, data: { trip: tripData, car: carData, table: tableData, papers: papersData, appPapers, appPaper, records: recordsData, tg: tgData } };
 }
 
 module.exports = { make, SKIP_RU, FAIL_RU, MSG, CAR_MSG, PAPER_MSG, MODE_RU, PULSE_STALE_MS, EMPTY, CAR_NOTE, TEMP_NOTE, modeName, modeShares };

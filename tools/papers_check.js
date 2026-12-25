@@ -24,6 +24,8 @@
  *  11. Looked over in the phone app: what he typed against every later reading, its price and the sums; `rev`, the same set twice; the questions
  *      and their answers, «Всё верно» and what is asked again; values field by field; records from before 0.42.0; what the bridge is told;
  *      his lists merged with a later reading, line by line; an id never given twice; the bounds of the list of papers.
+ *  12. Something said (server/VOICE.md): its records with a note each and the one line for him, until when that line stands; the questions without a paper
+ *      to look at; a correction whose words are gone from the job; a page that comes to it; its price at a refuel; a hostile job.
  */
 const fs = require('fs');
 const os = require('os');
@@ -252,6 +254,8 @@ function checkParts() {
     const long = paper(Object.assign({}, service, { title: 'т'.repeat(60), seller: 'п'.repeat(60), unclear: 'н'.repeat(200), items: Array.from({ length: 60 }, () => ({ name: 'я'.repeat(120), type: 'work', sum: 1000 })) }));
     const sizes = [1, 2, 5, 10].map((n) => t.paperMessage(Array.from({ length: n }, () => v(long)), {}));
     ok(sizes.every((s) => s.length <= 4000 && s.endsWith(TAIL)) && sizes[1].split('🔧').length === 3 && sizes[2].split('🔧').length === 6 && /…\n\nНе так/.test(sizes[3]), '1 ... at most 4000 characters, the lines go first, the end stays', sizes.map((s) => s.length));
+    const said = 'Обновил: ' + 'масло, '.repeat(40), lined = [1, 2, 3, 5, 10].map((n) => t.paperMessage(Array.from({ length: n }, () => v(long)), { table: said }));
+    ok(lined.every((s) => s.length <= 4000 && s.endsWith('\n\n' + said + TAIL)), '1 ... with the line of what it changed in the table of the car\'s state: the line stays whole above the end, still 4000 at most', lined.map((s) => s.length));
     is(X.HELP.split('; ').slice(-2), ['пришлите фото чека или заказ-наряда — прочитаю и запишу', 'ответом на мой ответ можно поправить или добавить фото и PDF'], '1 /help tells of the photos');
     ok(RS.QUEUE_RE.test('paper-1797442200000.json') && !RS.PAGE_RE.test('../1-1.jpg') && !RS.PAGE_RE.test('1-1.jpg\n') && !RS.PAGE_RE.test('1-1.svg'), '1 the names of the queue and of the pages');
 }
@@ -830,7 +834,7 @@ async function checkPage() {
     is(d.papers[2], {
         id: s + '-1', car: CAR, kind: 'service', label: 'Сервис', title: 'Заказ-наряд', dateText: '12.11.2026', time: null, sentText: '16.12.2026 18:31', seller: 'Servis Primer', total: '41 300 дин', odo: '700 км', odoEst: false, fuel: null,
         items: [{ name: 'колодки передние', orig: 'Pločice prednje', type: 'part', qty: '2', sum: '9 000 дин' }, { name: 'работа', orig: null, type: 'work', qty: null, sum: '4 000 дин' }],
-        services: ['тормозные колодки'], next: '57 310 км', note: 'сделали тормоза', warn: [], pages: [{ href: '/ui/papers/' + s + '-1.jpg', pdf: false }]
+        services: ['тормозные колодки'], next: '57 310 км', until: null, note: 'сделали тормоза', warn: [], pages: [{ href: '/ui/papers/' + s + '-1.jpg', pdf: false }]
     }, '8 a paper as the page gets it');
     is([d.papers[0].title, d.papers[0].dateText, d.papers[0].label, d.papers[1].odo, d.papers[1].odoEst, d.papers[1].time], [null, null, 'Другое', '1 240 км', true, '17:20'], '8 what is not known is null, the mileage of a receipt is by the trips');
     const old = (await RC.get(srv, '/papers')).text, main = old.slice(old.indexOf('<h1>'));
@@ -895,18 +899,18 @@ async function checkService() {
     is(d.oil, { dateText: '10.05.2026', odo: '800 км', ago: '450 км и 7 мес. назад', next: '1 100 км или 10.05.2027', left: '−150 км', leftDays: 145, est: false }, '9 the newest oil change: how long ago, how far, overdue');
     const none = { next: null, left: null, leftDays: null };
     is(d.last, [
-        Object.assign({ label: 'тормозные колодки', dateText: '16.12.2026', odo: '≈900 км', ago: '350 км назад' }, none),
+        Object.assign({ label: 'тормозные колодки', dateText: '16.12.2026', odo: '≈900 км', ago: 'сегодня' }, none),
         Object.assign({ label: 'масляный фильтр', dateText: '10.05.2026', odo: '800 км', ago: '450 км и 7 мес. назад' }, none),
         Object.assign({ label: 'воздушный фильтр', dateText: '10.05.2025', odo: '500 км', ago: '750 км и 19 мес. назад' }, none)
     ], '9 the last of each other work, the newest first; a mileage the paper does not have by the trips; the term of an oil service is the oil\'s alone');
     let old = (await RC.get(srv, '/car')).text;
-    ok(old.indexOf('Следующая замена масла: 1 100 км или 10.05.2027 <span class="warn">⚠ пройдено лишних 150 км</span>') > 0 && old.indexOf('<td>тормозные колодки</td><td>350 км назад</td><td>16.12.2026</td><td>≈900 км</td>') > 0 && old.indexOf('<td>масляный фильтр</td>') > 0, '9 the old page; what was done along with the oil does not say its term again', old.slice(old.indexOf('Обслуживание') - 10, old.indexOf('Обслуживание') + 900));
+    ok(old.indexOf('Следующая замена масла: 1 100 км или 10.05.2027 <span class="warn">⚠ пройдено лишних 150 км</span>') > 0 && old.indexOf('<td>тормозные колодки</td><td>сегодня</td><td>16.12.2026</td><td>≈900 км</td>') > 0 && old.indexOf('<td>масляный фильтр</td>') > 0, '9 the old page; what was done along with the oil does not say its term again', old.slice(old.indexOf('Обслуживание') - 10, old.indexOf('Обслуживание') + 900));
     // a newer paper with a mileage of another car, or misread
     const n = await send(s({ date: '2026-12-16', odometer_km: 112400, services: ['oil'], next_service: { km: 9000, date: null } }));
     ok(/Пробег на бумаге не похож на машину: тогда было ≈900 км/.test(told(n)), '9 a mileage that is not the car\'s: said so', told(n));
     is([(await one(n)).warn, (await one(n)).odo], [['Пробег на бумаге не похож на машину: тогда было ≈900 км'], '112 400 км'], '9 ... on the page, with what the paper has');
     const o = (await service()).oil;
-    is([o.odo, o.est, o.ago, o.next, o.left], ['900 км', true, '350 км назад', '9 000 км', '7 750 км'], '9 ... the section goes by the trips');
+    is([o.odo, o.est, o.ago, o.next, o.left], ['900 км', true, 'сегодня', '9 000 км', '7 750 км'], '9 ... the section goes by the trips');
     old = (await RC.get(srv, '/car')).text;
     ok(old.indexOf('Следующая замена масла: 9 000 км, осталось 7 750 км') > 0, '9 ... how far it is to the next');
     const near = await send(s({ date: '2026-12-10', odometer_km: 2200, services: ['wipers'] }));
@@ -956,7 +960,8 @@ async function checkTerm(s, service) {
 
     // (the new page is not run here: what its source must have)
     const src = fs.readFileSync(path.join(ROOT, 'server', 'web', 'src', 'pages', 'car.tsx'), 'utf8');
-    ok(/'дата не видна'/.test(src) && /'Пора: срок прошёл ' \+ days\(-d\) \+ ' назад'/.test(src) && /Следующее ТО: \{x\.next\}/.test(src), '9 the new page has the words for no date, a term that is over and the next one of each work');
+    ok(/'дата не видна'/.test(src) && /'Пора: срок прошёл ' \+ days\(-d\) \+ ' назад'/.test(src), '9 the new page has the words for no date and a term that is over');
+    ok(!/last\.map|service\.last/.test(src) && /urlOf\('\/car\/health', car\)/.test(src), '9 ... the oil alone: the other works stand on «Техсостояние», where it leads, and not on both');
     ok(/<span className="[^"]*text-\[28px\][^"]*whitespace-normal[^"]*">\s*<Amount text=\{oil\.next\} \/>/.test(src), '9 ... «57 310 км или 12.11.2027» may wrap: in one line it is wider than a phone or a tablet');
 }
 
@@ -1091,7 +1096,7 @@ async function checkAsks() {
 
     // deleting
     const one1 = await app('paper/delete', { id: n + '-1' }), left = await app('paper/delete', { id: n + '-1' });
-    is([one1.status, one1.json, left.status, await appOne(n), seen().gone.indexOf(n) >= 0], [200, { ok: true }, 200, undefined, true], '11 deleted as on the site; once more: also 200');
+    is([one1.status, one1.json, left.status, await appOne(n), seen().gone.indexOf(n) >= 0], [200, { ok: true, health: null }, 200, undefined, true], '11 deleted as on the site; once more: also 200');
     is([(await setOf(n, { total: 1 }, 5)).json, (await app('paper/ok', { ids: [n + '-1'] })).status], [{ ok: false, error: 'no_paper', retry: 'never' }, 200], '11 ... a set for it: 404; «Всё верно» passes it over');
 }
 
@@ -1102,14 +1107,14 @@ async function checkValues() {
     const bad = {
         kind: [null, 'Fuel', 'constructor', 7], date: ['2026-02-30', '16.12.2026', '2026-12-25', '1999-01-01', 20261216], time: ['24:00', '7:20', 720], seller: ['x'.repeat(61), 7, {}, 'http://a.example/b'], title: ['х'.repeat(61)], cur: ['rsd', 'RS', 978],
         total: [0, -5, '100', 1e9, {}], odo: [0, 1.5, 2000001, '1000'], litres: [0.4, 401, '26'], perL: [0, 'x'], items: [null, {}, [{}], [{ name: 7 }], [{ name: 'a', type: 'x' }], [{ name: 'a', qty: -1 }], [{ name: 'a', sum: '5' }], Array.from({ length: 61 }, () => ({ name: 'a' }))],
-        services: [null, 'oil', ['x'], ['oil', 'oil'], [7]], next: ['x', { km: -1 }, { date: '2040-01-01' }], __proto__x: [1], fuel: [{ litres: 1 }]
+        services: [null, 'oil', ['x'], ['oil', 'oil'], [7]], next: ['x', { km: -1 }, { date: '2040-01-01' }], until: ['x', 7, '2027-02-30', '2060-01-01'], __proto__x: [1], fuel: [{ litres: 1 }]
     }, got = [], miss = [];
     for (const k of Object.keys(bad)) for (const v of bad[k]) { const r = await app('paper/set', { id: n + '-1', rev, set: { [k]: v } }); got.push(r.status); if (r.status !== 422 || r.json.error !== 'bad_value' || r.json.field !== k) miss.push([k, v, r.status, r.json]); }
     is([miss, new Set(got).size, JSON.stringify(index()) === was], [[], 1, true], '11 no value of its field: 422 with the field\'s name, nothing changes (' + got.length + ' tried)');
     const two1 = await app('paper/set', { id: n + '-1', rev, set: { seller: 'Pumpa Dva', total: 0 } }), own2 = await app('paper/set', { id: s + '-1', rev: (await appOne(s)).rev, set: { litres: 20 } }), tm = await app('paper/set', { id: n + '-1', rev, set: { date: null, time: '10:00' } });
     is([two1.json.field, own2.json.field, tm.json.field, JSON.stringify(index()) === was], ['total', 'litres', 'time', true], '11 ... one bad of two: neither is taken; litres of what is no refuel, a time without a date');
-    const full = { kind: 'fuel', title: ' Чек  АЗС ', date: '2026-12-15', time: null, seller: null, cur: 'EUR', total: 52.8, odo: 1240, litres: 26.4, perL: 2, items: [{ name: 'Дизель', sum: 52.8 }], services: [], next: { km: null, date: null } }, r = await app('paper/set', { id: n + '-1', rev, set: full });
-    is([r.status, r.json.paper.edit], [200, Object.assign({}, full, { title: 'Чек АЗС', items: [{ name: 'Дизель', orig: null, type: 'other', qty: null, sum: 52.8 }], next: null })], '11 all fields at once: `edit` gives them back as they are kept');
+    const full = { kind: 'fuel', title: ' Чек  АЗС ', date: '2026-12-15', time: null, seller: null, cur: 'EUR', total: 52.8, odo: 1240, litres: 26.4, perL: 2, items: [{ name: 'Дизель', sum: 52.8 }], services: [], next: { km: null, date: null }, until: '2027-12-15' }, r = await app('paper/set', { id: n + '-1', rev, set: full });
+    is([r.status, r.json.paper.edit], [200, Object.assign({}, full, { title: 'Чек АЗС', items: [{ name: 'Дизель', orig: null, type: 'other', qty: null, sum: 52.8 }], next: null, until: '2027-12-15' })], '11 all fields at once: `edit` gives them back as they are kept');
 }
 
 /** Papers read before 0.42.0: no `rev`, no `up`, no doubts; several papers of a photo; the bridge's in/now.json. */
@@ -1261,6 +1266,73 @@ async function checkRoom() {
 
 async function checkLooked() { await checkMine(); await checkAsks(); await checkValues(); await checkOldRecords(); await checkLists(); await checkMeant(); await checkRoom(); }
 
+/* ======================= 12. something said ======================= */
+
+const hex = (i) => String(i).padStart(32, 'e');
+/** Something said that was read: these records, a note for each, the line for him. -> n */
+let things = 0;
+const thing = (result, o) => send(result, Object.assign({ u: [], up: hex(++things), say: true, files: [], notes: [], line: 'Записал: мойка, 800 дин', heard: null, day: '2026-12-16' }, o));
+const wash = (o) => paper(Object.assign({ kind: 'service', title: 'Мойка', pages: [], date: '2026-12-16', currency: 'RSD', total: 800 }, o));
+const lines = async (n) => (await app('papers')).json.papers.filter((x) => x.id.indexOf(n + '-') === 0).sort((a, b) => (a.id < b.id ? -1 : 1)).map((x) => x.line);
+
+async function checkSpoken() {
+    await base();
+    const q0 = queue(/^paper-/).length, n = await thing([wash(), wash({ kind: 'road', title: 'Парковка', total: 200 })], { notes: ['пятно на сиденье', null] }), a = await appOne(n), b = await appOne(n, 2);
+    is([[a, b].map((x) => [x.title, x.total, x.note, x.src, x.said, x.up, x.line, x.pages, x.asks, x.notes]), queue(/^paper-/).length - q0],
+        [[['Мойка', '800 дин', 'пятно на сиденье', 'say', hex(1), hex(1), 'Записал: мойка, 800 дин', [], [], []], ['Парковка', '200 дин', null, 'say', hex(1), hex(1), null, [], [], []]], 0], '12 two things in one breath: two records, each with its own note, one line for him; nothing in Telegram');
+    const page1 = (await RC.get(srv, '/papers')).text, d = await one(n);
+    ok(d.src === 'say' && !('line' in d) && !('said' in d) && /Заметка: пятно на сиденье/.test(page1) && !/Вы написали/.test(page1) && /Удалить эту запись\?/.test(page1), '12 ... the site calls it what it is', d);
+    // the line is no part of the record: it goes with whatever he does to one of them
+    await app('paper/ok', { ids: [n + '-1'] });
+    is([await lines(n), recOf(n).line, (await appOne(n)).ok], [[null, null], undefined, true], '12 «Всё верно»: the line is gone');
+    const m = await thing([wash({ total: 801 }), wash({ title: 'Воск', total: 301 })]);
+    await app('paper/set', { id: m + '-2', rev: (await appOne(m, 2)).rev, set: { total: 302 } });
+    is([await lines(m), (await appOne(m, 2)).total], [[null, null], '302 дин'], '12 ... one of them changed: a sum in that line may be wrong now');
+    const x = await thing([wash({ total: 803 }), wash({ title: 'Воск', total: 303 })]);
+    await app('paper/delete', { id: x + '-2' });
+    is([await lines(x), recOf(x).line], [[null], undefined], '12 ... one of them deleted');
+    const y = await thing(wash({ total: 804 }));
+    await sweep(DAY - 5000);
+    const still = await lines(y);
+    await sweep(10000);
+    is([still, await lines(y), recOf(y).line], [['Записал: мойка, 800 дин'], [null], undefined], '12 ... and after a day by itself');
+
+    // the questions: there is no paper to look at
+    const asks = async (k) => { const p = await appOne(k); return p.asks.map((z) => z.text).concat(p.notes, p.unclear || []); }, no = /бумаг|чек|документ|снимите/i;
+    const q1 = await thing(wash({ title: 'Шиномонтаж', total: null, doubts: [{ field: 'total', values: ['900', '9000'] }] }), { line: 'Записал: шиномонтаж' });
+    is([(await asks(q1)), (await appOne(q1)).asks[0].options.map((o) => o.set), (await appOne(q1)).total], [['Итог: 900 или 9 000 дин?'], [{ total: 900 }, { total: 9000 }], null], '12 a sum that was heard two ways: no sum, a question');
+    await app('paper/set', { id: q1 + '-1', rev: (await appOne(q1)).rev, set: { total: 9000 } });
+    is([(await appOne(q1)).total, (await appOne(q1)).asks], ['9 000 дин', []], '12 ... answered');
+    const q2 = await thing(wash({ total: 9000, title: 'Шиномонтаж' })), q3 = await thing(wash({ title: 'Замена масла', total: 5555, odometer_km: 90000 })), q4 = await thing(paper({ kind: 'fuel', title: 'Заправка', pages: [], date: '2026-12-01', currency: 'RSD', total: 9000, fuel: { litres: 40, per_litre: 100, sum: 9000, type: '' } }));
+    const all = [await asks(q2), await asks(q3), await asks(q4)];
+    ok(all.every((l) => l.length > 0) && !no.test(JSON.stringify(all)) && /такая запись уже есть/.test(all[0].join()) && /^Пробег 90 000 км не похож на машину/.test(all[1].join()) && /^Числа не сходятся/.test(all[2].join()), '12 one that is there already, a mileage that is not the car\'s, numbers that do not fit: said without a paper', all);
+
+    // words about it: the bridge has emptied the note, the flag says that there were some
+    const c = await thing([wash({ total: 810 }), wash({ title: 'Воск', total: 310 })], { notes: ['первая', 'вторая'] }), fix = (list, o) => send(list, Object.assign({ of: c, k: 1, u: [], up: hex(++things), said: true, note: null, words: true }, o));
+    await setOf(c, { total: 811 });
+    await fix([wash({ total: 850 }), wash({ title: 'Воск', total: 310 })]);
+    is([(await appOne(c)).total, (await appOne(c)).mine], ['811 дин', ['total']], '12 words about something else: the sum that he typed stands');
+    await fix([wash({ total: 820, said: ['total'] }), wash({ title: 'Воск', total: 310 })]);
+    const e = [await appOne(c), await appOne(c, 2)];
+    is([e.map((z) => [z.total, z.note, z.said, z.src, z.line, z.mine, z.busy])], [[['820 дин', 'первая', hex(things - 2), 'say', null, [], null], ['310 дин', 'вторая', hex(things - 2), 'say', null, [], null]]], '12 newer words about the sum itself count, though the job has them no more; each keeps its note and what it came from');
+    // a page comes to it: now there is a paper to look at
+    const g = await thing(wash({ title: 'Шины', total: 830 })), name = g + '-1.jpg';
+    fs.writeFileSync(file('tg', 'out', 'papers', name), JPG);
+    await send(wash({ title: 'Шины', total: 830, pages: [1], doubts: [{ field: 'odo', values: [] }] }), { of: g, k: 1, u: [], up: hex(++things), said: true, pages: [{ f: null, kind: 'photo', mid: null, name, size: JPG.length }] });
+    const w = await appOne(g);
+    is([w.pages.length, w.src, w.asks.concat(w.notes).length > 0 && /бумаге/.test(JSON.stringify([w.asks, w.notes]))], [1, 'say', true], '12 a photo added to it: it has a page, and the question is about the paper');
+
+    // what was said at the pump has its price there
+    await begin(); await two(); await phone();
+    const f = await thing(paper({ kind: 'fuel', title: 'Заправка', pages: [], date: '2026-12-16', time: '17:20', currency: 'RSD', total: 5240.4, fuel: { litres: 26.4, per_litre: 198.5, sum: 5240.4, type: '' } }));
+    is([prices().map((z) => [z.value, z.doc]), (await one(f)).fuel.waiting], [[[198.5, f + '-1']], false], '12 a refuel that he told of: its price is at the car\'s refuel');
+
+    // a job that is not as it should be
+    const h = await thing(wash(), { notes: 'x', line: ['<b>'], heard: 'все', day: 5, up: 'x' }), i = await thing([wash({ total: 805 })], { notes: [7, {}], line: 'я'.repeat(5000), text: {}, heard: [] });
+    is([[(await appOne(h)).note, (await appOne(h)).line, (await appOne(h)).said], [(await appOne(i)).note, ((await appOne(i)).line || '').length <= 120], (await RC.get(srv, '/ui/api/papers')).status], [[null, null, null], [null, true], 200], '12 a hostile job: records without what cannot be used');
+    ok(!/refused log fields/.test(LOGS.join('')) && LOGS.some((l) => /"kind":"say"/.test(l)), '12 the log says what kind it was');
+}
+
 /* ======================= 10. without papers ======================= */
 
 async function checkNone() {
@@ -1289,7 +1361,7 @@ async function main() {
     const t0 = Date.now(), want = (n) => !ONLY || ONLY.has(n);
     setTimeout(() => { console.log('FAIL papers_check did not finish in 300 s'); process.exit(1); }, 300000).unref();
     try {
-        const parts = [checkParts, checkRefuel, checkPrice, async () => { await checkMany(); await checkAdded(); }, checkCrashes, checkHostile, checkRoute, checkPage, checkService, checkNone, checkLooked];
+        const parts = [checkParts, checkRefuel, checkPrice, async () => { await checkMany(); await checkAdded(); }, checkCrashes, checkHostile, checkRoute, checkPage, checkService, checkNone, checkLooked, checkSpoken];
         for (let i = 0; i < parts.length; i++) if (want(i + 1)) await parts[i]();
         if (!ONLY) checkLogs();
         if (srv) await srv.close();

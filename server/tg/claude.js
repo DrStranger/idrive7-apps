@@ -7,13 +7,14 @@
  *   const Claude = require('./claude');
  *   const set = Claude.settings(env);       // { key, keyOk, model, usd, currency, warn: [names of the settings not understood] }
  *   const api = Claude.make({ key, model, currency, base, allowLocal, ua, timeoutMs });
- *   const q = { pages: [{ file, size, ext, no? }], note, fix, former, typed, entry, added, lost, today: 'YYYY-MM-DD' };
+ *   const q = { pages: [{ file, size, ext, no? }], note, fix, former, typed, entry, added, lost, said, today: 'YYYY-MM-DD' };
  *       no: the page's number in its paper (its place in the list without it); added: how many of the pages, the last ones, came later; lost: some of the
  *       earlier ones are not here any more (there may be none at all); typed: for each paper of `former` the fields that the owner typed himself;
- *       entry: the one of them (from 1) that his words are about, null: not known
+ *       entry: the one of them (from 1) that his words are about, null: not known; said: `former` was told aloud and not read from a paper (say.js)
  *   await api.read(q)                       // the request that is billed: POST /v1/messages
  *   await api.count(q), await api.probe()   // free: POST /v1/messages/count_tokens with the same content; with a few words only
  *   // -> { status (0: no answer), json, type, code, about, req, retryAfter (s | null), again (x-should-retry: true | false | null), net, sent, ms }
+ *   await api.ask(body, max)                // billed too: any other question, words alone (say.js, faults.js): body without the model; max: the longest answer taken, bytes
  *   Claude.verdict(r)     'answer' | 'again' | 'money' | 'key' | 'model' | 'body' (400, 413: the file, or the request around it) | 'other'
  *   Claude.cost(message)  dollars, by usage;   Claude.lost(model)  what an answer that never came may have cost at most, about
  *   Claude.papersOf(message, now)  { papers } or null (not the JSON asked for)
@@ -38,6 +39,7 @@ const MIME = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'im
 const MAX_TOKENS = 16000;
 const USD = { dflt: 10, min: 0.5, max: 500 };
 const TIMEOUT_MS = 600000;                                     // as the SDKs have it: a new schema alone may take minutes to compile
+const SEARCH_USD = 0.01;                                       // a web search
 const COUNT_MS = 120000;                                       // a free request must not hold the others up as long
 /** What a 400 is about, by the beginnings and the words that the docs give for it (12.2026); else the part of our request that it names. */
 const ABOUT = [
@@ -56,7 +58,7 @@ const isNum = (v) => typeof v === 'number' && isFinite(v);
 
 /**
  * The schema as sent: Paper.SCHEMA with two changes. A text that is not there is an empty string (Paper.clean takes it for null) and not
- * a null: models up to 5.5, Haiku and the fallback ones, refuse a schema with over 16 fields of two types, and it has 19 (sent like this: 10). And `pages`
+ * a null: models up to 5.5, Haiku and the fallback ones, refuse a schema with over 16 fields of two types, and it has 20 (sent like this: 10). And `pages`
  * goes last in a paper: a list may stop after its first entry when an entry ends with a free text.
  */
 function schemaOf(s) {
@@ -83,8 +85,10 @@ What to write
 - Dates are written day first: 05.11.2026 is 5 November 2026.
 - Amounts are with tax included. "total" is what was paid or is to be paid.
 - "odometer_km" is the car's mileage only when the paper gives it as such.
+- "services" is only what was done or replaced. A check, a measurement, a top-up, advice, an offer (Kostenvoranschlag, смета) and what was refused or put off are none of these; a receipt for parts alone has none.
+- "next_service" is only the next service that is written there, also when the paper has other works than the oil.
 - "doubts" are what the owner will be asked. Name a field only when the kind, a date, the currency or one of the numbers (the total, the mileage, the litres, the price of a litre) can be read in more than one way and the answer changes it: write the likeliest reading into the field itself and the readings into "values". Never name one for names, wording or what is merely unusual, never ask what the other numbers of the paper already settle, at most 3 fields, as a rule none.
-- Names of works, parts and titles: short, in Russian, as a mechanic would say them. "orig" keeps the printed line when it is not in Russian.
+- Names of works, parts and titles: short, in Russian, as a mechanic would say them. Keep in the names of lines whether it is front or rear, summer or winter, and which oil. "orig" keeps the printed line when it is not in Russian.
 
 How many entries
 - A receipt and the card slip of the same payment are one entry. A work order or an invoice of several pages is one entry.
@@ -108,7 +112,7 @@ function asAsked(p) {
         kind: p.kind, title: s(p.title), date: s(p.date), time: s(p.time), seller: s(p.seller), currency: s(p.cur), total: p.total, odometer_km: p.odo,
         fuel: p.fuel ? { litres: p.fuel.litres, per_litre: p.fuel.perL, sum: p.fuel.sum, type: s(p.fuel.type) } : null,
         items: p.items.map((x) => ({ name: x.name, orig: s(x.orig), type: x.type, qty: x.qty, sum: x.sum })), services: p.services,
-        next_service: p.next ? { km: p.next.km, date: s(p.next.date) } : null, unclear: s(p.unclear),
+        next_service: p.next ? { km: p.next.km, date: s(p.next.date) } : null, valid_until: s(p.until), unclear: s(p.unclear),
         doubts: p.doubts.map((d) => ({ field: API_NAME[d.field], values: d.values.map(String) })), said: [], pages: p.pages
     };
 }
@@ -116,20 +120,20 @@ function asAsked(p) {
 /** The words after the images. */
 function instructions(q, currency) {
     const n = q.pages.length, no = (i) => q.pages[i].no || i + 1;
-    const l = [(n ? 'Read the paper or papers in the ' + (n > 1 ? n + ' images' : 'image') + ' above.' : 'There is no image here: the paper was read before, and only the result of that is left.') + ' Today is ' + q.today + '.'];
+    const l = [(n ? 'Read the paper or papers in the ' + (n > 1 ? n + ' images' : 'image') + ' above.' : q.said ? 'There is no image here: the owner told it aloud, and only what was written down of that is left.' : 'There is no image here: the paper was read before, and only the result of that is left.') + ' Today is ' + q.today + '.'];
     if (currency) l.push('A paper that does not name its currency is in ' + currency + '.');
     if (q.note) l.push('The owner wrote with them:', '<owner_note>', quoted(q.note), '</owner_note>');
     if (q.fix || q.added) {
         const added = q.added || 0, first = added ? no(n - added) : 0, last = n ? no(n - 1) : 0;
         if (q.former) {
             l.push(q.lost ? (n > added ? 'The paper was read before, also from images that are not here any more, with this result:' : 'The images that were read before are not here any more. This was the result:')
-                : added ? 'The images before image ' + first + ' were read before, with this result:' : 'These images were read before, with this result:',
+                : q.said && n === added ? 'This was written down before:' : added ? 'The images before image ' + first + ' were read before, with this result:' : 'These images were read before, with this result:',
             '<former_result>', JSON.stringify({ papers: q.former.map(asAsked) }).replace(/</g, '\\u003c'), '</former_result>');
             const own = (q.typed || []).map((f, i) => (f.length ? 'entry ' + (i + 1) + ': ' + f.map((k) => API_NAME[k]).join(', ') : null)).filter(Boolean);
             if (own.length) l.push('In that result the owner typed some fields himself (' + own.join('; ') + '). They stand over what the images show: repeat them as they are, unless his words now give another value for them. Of items, services and next_service that means the entries he changed: what an image adds to them goes in as well.');
         }
         if (added) {
-            l.push((added === 1 ? 'Image ' + last + ' came later: the owner sent it' : 'Images ' + first + ' to ' + last + ' came later: the owner sent them') + ' as an answer to that result. As a rule this is the same paper once more (its PDF, a better photo) ' +
+            l.push((added === 1 ? 'Image ' + last + ' came later: the owner sent it' : 'Images ' + first + ' to ' + last + ' came later: the owner sent them') + ' as an answer to that result. As a rule this is ' + (q.said ? 'the paper of what was written down ' : 'the same paper once more (its PDF, a better photo) ') +
                 'or a page that was missing: then it stays one entry, with all its images in "pages" and every fact taken from where it reads best. Only what is clearly another purchase or another order is an entry of its own.');
         }
         if (q.fix) {
@@ -138,6 +142,10 @@ function instructions(q, currency) {
         }
         l.push((!n ? 'Apply his correction to that result' : q.fix ? 'Read the images again with his correction in mind' : 'Read all the images again') + ' and give the whole result anew, not only what changes. The former result can hold facts from him that are not on the paper: keep them.' +
             (q.lost ? ' What was read from the images that are not here stays as it is, with their numbers in "pages".' : ''));
+        if (q.said) {
+            l.push('That result was not read from a paper: the owner told it aloud' + (n ? ', and the images came to it later' : '') + ". His words may hold more than the matter of the car. Names of people, who they are to him, what anybody did or said, " +
+                "love life, health and swearing go into no field. A title, a work or a part is named as a workshop's bill would name it, in 1 to 4 neutral words, and never why it was needed.");
+        }
     }
     return l.join('\n');
 }
@@ -179,8 +187,11 @@ function rate(model, input) {
     return [10, 50];
 }
 
-/** What an answer cost: every attempt in usage.iterations (a fallback has several) at its own model's price, else the usage itself. */
-function cost(m) {
+/** What an answer cost: its tokens and the web searches ($10 a thousand; one that failed is not counted there). */
+const cost = (m) => { const s = m && m.usage && m.usage.server_tool_use, n = s && s.web_search_requests; return tokensCost(m) + (isNum(n) && n > 0 ? n * SEARCH_USD : 0); };
+
+/** Every attempt in usage.iterations (a fallback has several) at its own model's price, else the usage itself. */
+function tokensCost(m) {
     const u = m && m.usage && typeof m.usage === 'object' ? m.usage : {}, n = (v) => (isNum(v) && v > 0 ? v : 0);
     const list = Array.isArray(u.iterations) && u.iterations.length ? u.iterations : [u];
     return list.reduce((sum, x) => {
@@ -226,7 +237,7 @@ function make(o) {
     let closed = false;
 
     /** pieces: Buffers and { file, size }; ms: the longest it may take in all. */
-    function post(route, pieces, beta, ms) {
+    function post(route, pieces, beta, ms, max) {
         const t0 = Date.now();
         return new Promise((resolve) => {
             let done = false, got = null, sent = false, req = null, wake = null;
@@ -289,7 +300,7 @@ function make(o) {
                     got = res;
                     if (wake) wake();
                     let n = 0;
-                    res.on('data', (d) => { n += d.length; if (n > MAX_ANSWER) finish('too_big', false); else parts.push(d); });
+                    res.on('data', (d) => { n += d.length; if (n > (max || MAX_ANSWER)) finish('too_big', false); else parts.push(d); });
                     res.on('end', () => finish(res.complete ? null : 'cut', res.complete));
                     res.on('error', () => finish('cut', false));
                     res.on('close', () => finish('cut', false));
@@ -314,6 +325,7 @@ function make(o) {
     const read = (q) => post('/v1/messages', body(Object.assign({
         model: o.model, max_tokens: MAX_TOKENS, output_config: { effort: 'medium', format: { type: 'json_schema', schema: SCHEMA } }, system: SYSTEM
     }, fallback ? { fallbacks: 'default' } : {}), messagesOf(q, o.currency)), fallback ? FALLBACK : null, TIMEOUT_MS);
+    const ask = (b, max) => post('/v1/messages', [Buffer.from(JSON.stringify(Object.assign({ model: o.model }, b, fallback ? { fallbacks: 'default' } : {})))], fallback ? FALLBACK : null, TIMEOUT_MS, max);
     const count = (q) => post('/v1/messages/count_tokens', body({ model: o.model, system: SYSTEM }, messagesOf(q, o.currency)), null, COUNT_MS);
     const probe = () => post('/v1/messages/count_tokens', [Buffer.from(JSON.stringify({ model: o.model, messages: [{ role: 'user', content: 'Hello' }] }))], null, COUNT_MS);
 
@@ -323,7 +335,7 @@ function make(o) {
         inflight.clear();
     }
 
-    return { read, count, probe, close };
+    return { read, ask, count, probe, close };
 }
 
-module.exports = { settings, make, verdict, cost, lost, papersOf, instructions, SCHEMA, SYSTEM, MODELS, MAX_TOKENS, TIMEOUT_MS, COUNT_MS, VERSION, FALLBACK };
+module.exports = { settings, make, verdict, rate, cost, lost, SEARCH_USD, papersOf, instructions, SCHEMA, SYSTEM, MODELS, MAX_TOKENS, TIMEOUT_MS, COUNT_MS, VERSION, FALLBACK };

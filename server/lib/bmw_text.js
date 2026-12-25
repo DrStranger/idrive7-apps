@@ -7,6 +7,7 @@
  *   const W = require('./bmw_text').make({ shortTime, domain });      shortTime(ms) -> '24.12 18:42' in RECV_TZ (report_text.js); domain: RECV_DOMAIN
  *   W.note(key, t)                       a row of the connection's table: { tone: 'info' | 'warn' | 'ok', title: '...' | null, text: '...' }
  *   W.stream(st), W.poll(api), W.warns(lock, open, bound)      the lines under the block (st, api: of bmw_state.js cleanStatus)
+ *   W.part(name)                         one of the ten parts
  *   W.head(lock), W.sub({ open, shut, unknown }), W.behind(heard, tripEnd), W.silent(days), W.service(km, ym, ymNow)     the car
  *   W.lockMessage(lock, at), W.openMessage(parts, at), W.lostMessage()                 Telegram: plain text, the last line only with a domain
  *   MSG       after a button (/car?m=<code>)
@@ -46,6 +47,10 @@ const LABEL = Object.freeze({
     title: 'По данным BMW', at: 'Данные на ', fuel: 'В баке', range: 'Запас хода', odo: 'Пробег', volt: 'Бортовая сеть',
     tyres: 'Шины, бар', target: 'норма', tyresHint: 'Как показывает машина; норма задана в ней самой',
     service: 'Следующее ТО по BMW', faults: 'Сохранённых ошибок', faultsHint: 'Записи в памяти блоков машины, не обязательно неисправности',
+    faultsShow: 'Показать, что это за ошибки', faultsNote: 'Запись в памяти ещё не поломка: блоки помнят и старое, например разряженный аккумулятор или рывок связи.', faultsGone: 'Больше не сообщает',
+    faultsCare: Object.freeze({ show: 'показать мастеру', soon: 'не откладывать' }), faultsNew: 'новая', faultsNo: 'Расшифровки нет', faultsWait: 'Ищу, что это значит', faultsBusy: 'Ищу расшифровку новых кодов…',
+    faultsSure: Object.freeze({ known: 'по описанию BMW-сообщества', likely: 'похоже на это, точно не подтверждено' }), faultsClaude: 'нашёл Claude',
+    faultsCut: (n, of) => 'BMW прислал не все коды' + (n < of ? ': ' + n + ' из ' + of : '') + '. Что в остальных, неизвестно.', faultsBack: 'вернулась ', faultsTimes: (n) => ' (уже ' + n + '-й раз)', faultsSoon: (n) => ', не откладывать: ' + n,
     nums: 'Числа: на ', code: (min) => 'Код · ещё ' + min + ' мин',
     refresh: 'Обновить', connect: 'Подключить BMW', disconnect: 'Отключить BMW', cancel: 'Отменить', open: 'Открыть сайт BMW',
     ask: 'Отключить BMW? Сервер забудет вход. Чтобы вернуть, придётся подтверждать на сайте BMW заново.', yes: 'Да, отключить'
@@ -167,7 +172,7 @@ function make(opts) {
     const openMessage = (parts, when) => '⚠ Открыто: ' + names(parts) + '\nТак BMW сообщил ' + atIn(when) + ', новее данных об этом нет.' + link;
     const lostMessage = () => '⚠ Сервер потерял доступ к BMW\nДанные о машине не обновляются, предупреждений «не закрыта» и «открыто» пока не будет. Подключите BMW заново на странице «Состояние».' + link;
 
-    return { note, stream, poll, warns, head, sub, behind, silent, service, lockMessage, openMessage, lostMessage };
+    return { part: (p) => PART_RU[p], note, stream, poll, warns, head, sub, behind, silent, service, lockMessage, openMessage, lostMessage };
 }
 
 module.exports = { make, MSG, PART_RU, LABEL };

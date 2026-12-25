@@ -83,7 +83,11 @@
  *       nums_at,                   ms: BMW's time of the newest of the figures below
  *       fuel_l, fuel_pct, range_km, odo_km, volt, faults,     numbers or null; faults: the entries in the control units' memory
  *       tyres: { fl, fr, rl, rr: { bar, target } },     as the car shows them, not brought to 20 °C; target: the car's own
+ *       faults_more: bool,         (0.43.0) faults below has a list
+ *       faults_care: 'soon' | 'show' | null,       the most that an entry of it asks for
+ *       lock: 'locked' | 'partly' | 'unlocked' | null, open: ['окно водителя'], times: { fuel_l, range_km, odo_km, tyres, volt: ms | null },     for the app
  *       service: { text, late: bool } | null },         the next service as BMW counts it: «через 9 000 км или в июне 2027»
+ *     faults: null | {...},        (0.43.0) what the saved faults are (faults.js answer(), server/APP.md)
  *     foot: ['...', ...] }         the lines under the block: the stream, the polling, what Telegram will be told
  *
  * and in /ui/api/trip: report.warnings has the new texts among the others, and

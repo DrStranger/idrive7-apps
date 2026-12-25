@@ -114,7 +114,8 @@ function Delete({ p, done }: { p: Paper; done: (code: string | null) => void }) 
   return (
     <div role="group" aria-label="Удалить документ" className="border-destructive border-l-2 pl-3.5">
       <p className="text-sm">
-        Удалить этот документ?{p.fuel?.refuel ? ' Его цена у заправки тоже пропадёт.' : ''} Вернуть будет нельзя.
+        {p.src === 'say' ? 'Удалить эту запись?' : 'Удалить этот документ?'}
+        {p.fuel?.refuel ? ' Его цена у заправки тоже пропадёт.' : ''} Вернуть будет нельзя.
       </p>
       {fail && (
         <p role="alert" className="text-warn mt-1.5 text-sm">
@@ -135,6 +136,7 @@ function Delete({ p, done }: { p: Paper; done: (code: string | null) => void }) 
 
 function PaperRow({ p, many, done }: { p: Paper; many: boolean; done: (code: string | null) => void }) {
   const [open, setOpen] = useState(false);
+  const said = p.src === 'say';
   const name = p.seller || p.title || p.label;
   const more = p.fuel ? p.fuel.text : p.title !== name ? p.title : null;
   return (
@@ -172,8 +174,8 @@ function PaperRow({ p, many, done }: { p: Paper; many: boolean; done: (code: str
             )}
             <dl className="space-y-2 text-sm">
               {p.seller && <Fact label="Продавец">{p.seller}</Fact>}
-              {p.title && <Fact label="Документ">{p.title}</Fact>}
-              <Fact label="Дата">{p.dateText ? p.dateText + (p.time ? ' ' + p.time : '') : 'на бумаге не видно'}</Fact>
+              {p.title && <Fact label={said ? 'Запись' : 'Документ'}>{p.title}</Fact>}
+              <Fact label="Дата">{p.dateText ? p.dateText + (p.time ? ' ' + p.time : '') : said ? 'не названа' : 'на бумаге не видно'}</Fact>
               {p.fuel && (
                 <>
                   <Fact label="Топливо">{p.fuel.text}</Fact>
@@ -183,8 +185,9 @@ function PaperRow({ p, many, done }: { p: Paper; many: boolean; done: (code: str
               {p.odo && <Fact label="Пробег">{approx(p.odo, p.odoEst) + (p.odoEst ? ', по поездкам' : '')}</Fact>}
               {p.services.length > 0 && <Fact label="Сделано">{p.services.join(', ')}</Fact>}
               {p.next && <Fact label="Следующее ТО">{p.next}</Fact>}
-              {p.note && <Fact label="Вы написали">{p.note}</Fact>}
-              <Fact label="Прислан">{p.sentText}</Fact>
+              {p.until && <Fact label="Действует до">{p.until}</Fact>}
+              {p.note && <Fact label={said ? 'Заметка' : 'Вы написали'}>{p.note}</Fact>}
+              <Fact label={said ? 'Сказано' : 'Прислан'}>{p.sentText}</Fact>
             </dl>
             {p.items.length > 0 && <Items items={p.items} />}
             {p.pages.length > 0 && <Pages pages={p.pages} />}
