@@ -243,7 +243,7 @@ class StockMap {
         // the outline moved in by the corners' radius (depth()), clockwise
         const x = this.x, w = x.w, s = this._shape(), v = [], q = moved(this._points(), -s.round);
         x.c.uniform(x.ref, 'u_soft', [s.round, s.feather, w.holeFeather || 0]);
-        x.c.uniform(x.ref, 'u_band', s.under ? [s.under, s.cover] : [0, 1]);
+        x.c.uniform(x.ref, 'u_band', s.under ? [s.under, this._cover(s)] : [0, 1]);
         if (!clockwise(q)) q.reverse();
         q.forEach((a, i) => { const b = q[(i + 1) % q.length]; v.push(a[0] - w.x, a[1] - w.y, b[0] - a[0], b[1] - a[1]); });
         const n = v.length / 4;
@@ -256,6 +256,9 @@ class StockMap {
     _points() { return grow(this._shape().outline, EDGE[this._edge()]); }
     _edge() { const v = this.h.setting('stockEdge'); return EDGE[v] === undefined ? 'as' : v; }
 
+    /** How much of BMW's picture the map takes at the outline: a dark map needs less to be seen, and leaves BMW's numbers whiter. */
+    _cover(s) { return s.under ? s.cover[this.day ? 0 : 1] : 1; }
+
     /** "stockEdge" changed: the outline moves where it is, nothing is made anew. */
     moved() { this.no = null; this.sync(); }
 
@@ -266,12 +269,13 @@ class StockMap {
      */
     _byDay() { const h = this.h; return (h._sunPlace() && !h._sunNight() && this.w.day) || null; }
 
-    /** The night's share of black over the map ("mapNight"), inside the outline alone, the words by day or by night (hud.js paints them anew
-     *  by itself), and how much of the map goes under them: their white is a little grey at night. */
+    /** The night's share of black over the map ("mapNight"), inside the outline alone and only while the map is there (else it lay on BMW's
+     *  dials), the words by day or by night (hud.js paints them anew by itself), and how much of the map goes under them: their white is a
+     *  little grey at night. The band's cover follows with the next sync(). */
     look() {
         const x = this.x;
         if (!x) return;
-        const day = this.day = this._byDay(), a = this.h._mapNight(), dark = day ? 0 : (x.w.shade || [0, 0])[this.h.nightOn ? 1 : 0];
+        const day = this.day = this._byDay(), a = this.open ? this.h._mapNight() : 0, dark = day ? 0 : (x.w.shade || [0, 0])[this.h.nightOn ? 1 : 0];
         if (!!day !== x.day) { x.day = !!day; x.c.uniform(x.ref, 'u_day', [day ? 1 : 0]); }
         if (dark !== x.dark) { x.dark = dark; x.c.uniform(x.ref, 'u_dark', [dark]); }
         if (a === x.dimA) return;
@@ -344,19 +348,20 @@ class StockMap {
 
     /** The host as it should be now; sent only when that changed. */
     _host(open, plate) {
-        const w = this.w, x = this.x, h = this.h, s = this._shape(), r = h.mapRect, edge = this._edge(), key = (open ? plate ? 'plate' : 'open' : 'shut') + ' ' + edge;
+        const w = this.w, x = this.x, h = this.h, s = this._shape(), r = h.mapRect, cover = this._cover(s), edge = this._edge() + ' ' + cover;
+        const key = (open ? plate ? 'plate' : 'open' : 'shut') + ' ' + edge;
         if (!r || key === this.sent) return;
         if (!this.sent) { h.hostKey = NAME; h.hostCi = x.ci; h.waze.hostState(null); }
         const cut = w.plate, holes = !open ? [[r.x, r.y, r.w, r.h]] : plate ? [cut] : [], was = this.sent;
         this.sent = key;
         const ok = x.c.host('panel', { target: 'map', x: r.x, y: r.y, w: r.w, h: r.h, src_x: r.src_x, src_y: r.src_y, src_w: r.src_w, src_h: r.src_h,
             contour: this._points().map((p) => p.join(',')).join(' '), contour_round: s.round, contour_feather: s.feather,
-            contour_under: s.under || 0, contour_under_cover: s.cover, contour_under_light: s.light,
+            contour_under: s.under || 0, contour_under_cover: cover, contour_under_light: s.light,
             contour_holes: holes.map((q) => q.join(',')).join(' '), contour_hole_feather: w.holeFeather || 0 });
         if (!ok) { this.refused(x.ci, 'host', 'the client did not take it'); return; }
         if (!was) h.log.info('BMW + map: the map asked for at ' + r.x + ',' + r.y + ' ' + r.w + 'x' + r.h + ', cut out, shut until it is there');
         x.c.uniform(x.ref, 'u_cut', plate ? [cut[0] - w.x, cut[1] - w.y, cut[2], cut[3]] : [0, 0, 0, 0]);
-        if (was && was.split(' ')[1] !== edge) this._sides();
+        if (was && was.slice(was.indexOf(' ') + 1) !== edge) this._sides();
     }
     _unhost() {
         const h = this.h;
@@ -376,6 +381,7 @@ class StockMap {
         const x = this.x;
         this.h.placed.forEach((p) => { if (p.ref !== x.ref || p.c !== x.c) p.c.set(p.ref, { visible: on }); });
         x.c.uniform(x.ref, 'u_on', [on ? 1 : 0]);
+        this.look();
     }
 
     /** For the page, while this theme is the chosen one: 'old' (cluster-render has no mask), 'refused', 'off' (the map is off in the themes), or null. */

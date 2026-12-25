@@ -263,8 +263,8 @@
  *             "accent" for all of them; the labels are text widgets on top. Sent as array uniforms (vec4 x 12).
  *   contour   (0.41.0, "BMW + map" alone: stock_map.js) our see-through layer under a map that cluster-render cuts out:
  *             "outline" up to 16 corners [x, y] of a convex shape on the panel, "round" their radius, "feather" how far in
- *             all its colour is there, "under" px, "cover", "light" (0 to 1) the band inside it where it lies under BMW's
- *             numbers (cluster-render's contour_under), "clear" { outline, round, feather } the shape that ends in front of
+ *             all its colour is there, "under" px, "cover" [by day, by night], "light" (0 to 1) the band inside it where it lies
+ *             under BMW's numbers (cluster-render's contour_under), "clear" { outline, round, feather } the shape that ends in front of
  *             them ("stockEdge" clear), "plate" [x, y, w, h] BMW's message place, "holeFeather" its soft edge, "rule" [x0, x1, y,
  *             px] the line under the speed; with "hole", "holeWhen" "mapUp" and "holePart" as every map window. "shades": for
  *             our words left and right [{ at: [x, y, w, h], showWhen, hug: [ids of "hugged" texts] }], "shade" [white, at
