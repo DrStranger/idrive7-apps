@@ -110,7 +110,7 @@ node tools/page_check.js --png /tmp/page       # and a picture of each
 node tools/alerts_check.js                     # BMW's warnings: the real path, the demo, the block in every cluster theme, the last real one kept
 node tools/fallback_check.js                   # a layout broken at each stage: the one drawn instead (see "Layouts")
 node tools/stock_map_check.js                  # BMW + map: what the driver sees after every message and every 20 ms: never the map without its outline, never on BMW's glow, BMW's numbers readable on it
-node tools/stock_map_check.js --mutants        # the same against 41 copies with one rule broken in each: every one must fail (5 minutes)
+node tools/stock_map_check.js --mutants        # the same against 52 copies with one rule broken in each: every one must fail (5 minutes)
 node tools/page_check.js --own                 # only the own dashboards' part of the page, a tenth of the time
 node kit/tools/test_hmi_language.js --build   # built as the Store builds it (only mgu-repo.json's paths), then checked
 node kit/tools/test_kit_hooks.js

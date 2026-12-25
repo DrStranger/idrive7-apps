@@ -19,7 +19,8 @@
  * BMW's warnings (6), the mask refused, the layer refused, the connection gone (7), the edge setting, and no black between the map and the
  * glow (8), other themes (9), the layout (10),
  * our white words read on a white map as on a dark one, measured on the pixels that are sent (11).
- * One line per check ("ok", "FAIL"), exit 1 on any failure. Plain Node 8 (the car's 8.16.2), no dependencies.
+ * One line per check ("ok", "FAIL"), exit 1 on any failure. Plain Node 8 (the car's 8.16.2), no dependencies. In an ARM image of Node 8 (docker on a Mac)
+ * give --no-opt: V8's ARM assembler stops there on this file's pixel loops ("Check failed: is_int19"); the car is x64 and has another assembler.
  */
 const fs = require('fs');
 const os = require('os');
