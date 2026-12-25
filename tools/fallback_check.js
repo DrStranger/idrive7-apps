@@ -7,8 +7,12 @@
  * The real engines (the cluster, the HUD), a stand-in cluster-render and a virtual clock, as tools/speed_check.js. The
  * broken layouts are files in the engine's own <data>/layouts/, one per stage: loading (not JSON, not there), checking
  * (an unknown widget), fitting to another HUD size, building (a throw in a sheet and on another connection), painting a
- * text, the first tick of an effect. BMW's own cluster ("off") is not rebuilt by the minute timer either. One line per
- * check ("ok", "FAIL"), exit 1 on any failure. Node 8 or later.
+ * text, the first tick of an effect. BMW's own cluster ("off") is not rebuilt by the minute timer either.
+ * 0.39.0: the Map theme with a part of it missing or broken (9), and without a map (10: no map engine, no phone, the map
+ * off in the themes); the developer's test over BMW's dials (11, calibration.js DialsTest): what is sent, by what
+ * cluster-render says it takes, and every way it ends; Map's window open only while the map is in it (10b, waze.js strict());
+ * its one big layer refused (10c); the driver camera (10d). One line per check ("ok", "FAIL"), exit 1 on any failure. Node 8
+ * or later.
  */
 const fs = require('fs');
 const os = require('os');
@@ -160,7 +164,8 @@ function fakeSignals() {
 const crc = require(path.join(SHARED, 'cluster_render_client.js')), ClusterRender = crc.ClusterRender || crc;
 const fakeSock = { write() { return true; }, destroy() {}, end() {}, on() {}, once() {}, removeAllListeners() {}, setNoDelay() {} };
 let HUD_SIZE = '480x240';
-const hello = (c) => c._event({ ev: 'hello', proto: 1, backend: 'id7', targets: 'map:1088x480,panel:1920x720,hud:' + HUD_SIZE, repeat: 1, host_layers: 1, host_hide: 1, canvas: 1, values: 1, text: 1, cutout: 1 });
+let HELLO = {};                   // over the hello of a new cluster-render: an older one's { cutout: 0, render_state: 0 }
+const hello = (c) => c._event(Object.assign({ ev: 'hello', proto: 1, backend: 'id7', targets: 'map:1088x480,panel:1920x720,hud:' + HUD_SIZE, repeat: 1, host_layers: 1, host_hide: 1, canvas: 1, values: 1, text: 1, cutout: 1, render_state: 1 }, HELLO));
 ClusterRender.prototype._open = function () {
     if (this.closed || this.sock) return;
     this.sock = fakeSock;
@@ -261,7 +266,7 @@ const STAGES = {
         const names = (e) => (e.store.item(e.h.target === 'panel' ? 'c_hudLayout' : 'h_hudLayout').options || []).map((x) => x[0]).filter((n) => n !== 'off');
         const E = await engine({ values: { c_mapNight: 80 } }), bad = [];
         for (const n of names(E)) { E.builds.length = 0; await E.pick(n); if (!drawn(E.h, n) || E.h.fallback || J(E.builds) !== J([n]) || E.h.lastGood !== n) bad.push(n + ' ' + J([E.h.activeName, E.h.fallback, E.builds, leftover(E.h)])); }
-        ok(names(E).length === 13 && !bad.length && !errorsOf(E).length, '1 the cluster\'s 13 themes: each built once, drawn as itself, no fallback, no error', bad.concat(errorsOf(E)).join('; ').slice(0, 400));
+        ok(names(E).length === 14 && names(E)[0] === 'bigmap' && !bad.length && !errorsOf(E).length, '1 the cluster\'s 14 themes, Map first: each built once, drawn as itself, no fallback, no error', bad.concat(errorsOf(E)).join('; ').slice(0, 400));
         await E.pick('off');
         ok(E.h.activeName === 'off' && !E.h.fallback && !E.h.problem && empty(E.h), '1 "off": nothing up, no fallback, no problem', J([E.h.activeName, E.h.problem, leftover(E.h)]));
         ok(E.h.alerts.o.theme() === 'off', '1 bmw_alerts\' theme(): "off"');
@@ -512,6 +517,268 @@ const STAGES = {
         await E.pick('gt3'); await E.pick('track');
         ok(drawn(h, 'track') && !h.fallback && E.logs.some((l) => /hud widget demo_tag: Error: outside/.test(l)), '8 the directions and the DEMO tag throwing: the theme stays', J([h.activeName, h.fallback]));
         E.stop();
+    }
+
+    /* ---------------- 9. the Map theme with a part missing or broken (0.39.0) ---------------- */
+    {
+        const own = JSON.parse(fs.readFileSync(path.join(APP, 'panel', 'layouts', 'bigmap.json'), 'utf8'));
+        const other = (fn) => { const l = JSON.parse(J(own)); fn(l, l.widgets.find((w) => w.type === 'rim')); return l; };
+        const parts = {
+            'the file cut short': ['{ "schemaVersion": 2, "name"', /bigmap\.json is not valid JSON/],
+            'the line round the map gone': [other((l, r) => { delete r.line; }), /needs "line"/],
+            'the line with a corner that does not fit': [other((l, r) => { r.line[1][2] = 5000; }), /rim: corner 1 does not fit/],
+            'the speed scale gone': [other((l, r) => { r.speed = {}; }), /./],
+            'the map\'s window outside the phone\'s picture': [other((l, r) => { r.holePart = [0, 200, 1088, 364]; }), /"holePart" must be/],
+        };
+        // each of the three fonts made for it, missing
+        ['k_scale', 'k_label', 'k_val'].forEach((f) => { parts['its font ' + f + ' missing'] = [other((l) => { l.widgets.filter((w) => w.font === f).forEach((w) => { w.font = f + '_gone'; }); }), new RegExp('font "' + f + '_gone"')]; });
+        for (const what of Object.keys(parts)) {
+            // no other theme can stand in: Minimal; then with one that drew before: that one
+            const E = await engine({ values: { c_hudLayout: 'bigmap' }, files: { 'bigmap.json': parts[what][0], 'track.json': '{' } }), h = E.h, first = h.fallback;
+            await clock.tick(300);
+            const min = [drawn(h, 'minimal'), first && first.from, first && first.to, J(E.builds), E.store.values.c_hudLayout];
+            const why = first ? first.why : '';
+            await E.pick('gt3'); await E.pick('bigmap');
+            ok(J(min) === J([true, 'bigmap', 'minimal', J(['bigmap', 'track', 'minimal']), 'bigmap']) && parts[what][1].test(why) && drawn(h, 'gt3') && h.fallback.from === 'bigmap' && E.left.every((l) => l === ''),
+                '9 Map, ' + what + ': Minimal at once (Track broken too), the last that drew when there is one; the choice stays', J([min, why, h.activeName, E.left]).slice(0, 300));
+            E.stop();
+        }
+    }
+
+    /* ---------------- 10. the Map theme without a map ---------------- */
+    {
+        // no status file: the map engine is not installed (or too old to write one); then an engine with no phone; then a map
+        const file = process.env.WAZE_STATUS, say = async (o) => { if (o) fs.writeFileSync(file, J(o)); else try { fs.unlinkSync(file); } catch (e) { /* none */ } await clock.tick(8000); };
+        const words = (h) => { const x = h.widgets.get('no_map'); return !!x && h._shownNow(x.w); };
+        const hole = (h) => { const x = h.widgets.get('rim'), u = x && x.c.layers.get(x.ref).uniforms['0:u_hole']; return u ? Number(u.v.split(' ')[2]) : null; };
+        const E = await engine({ values: { c_hudLayout: 'bigmap' } }), h = E.h, seen = [];
+        await say(null); seen.push([drawn(h, 'bigmap'), h.setting('mapUp'), words(h), hole(h)]);
+        await say({ app: 'waze-on-cluster', state: 'idle' }); seen.push([drawn(h, 'bigmap'), h.setting('mapUp'), words(h), hole(h)]);
+        await say({}); seen.push([drawn(h, 'bigmap'), h.setting('mapUp'), words(h), hole(h)]);
+        ok(J(seen) === J([[true, false, true, 0], [true, false, true, 0], [true, false, true, 0]]) && !h.fallback && !h.problem && !errorsOf(E).length,
+            '10 Map with no map engine, with one that has no phone, with a status of another version: the scales, a dark middle and its words; no error', J([seen, errorsOf(E)]).slice(0, 300));
+        E.store.set('c_mapInTheme', false); await clock.tick(300);
+        ok(drawn(h, 'bigmap') && !h.widgets.has('no_map') && hostsOf(h) === 0 && !h.waze.wanted && hole(h) === 0, '10 ... the map off in the themes: the same without the words, no window asked for', J([h.widgets.has('no_map'), hostsOf(h), h.waze.wanted, hole(h)]));
+        const offWords = ['map_off', 'map_off2'].map((id) => { const x = h.widgets.get(id); return x ? x.w.text : ''; });
+        ok(offWords[0] === 'Карта в темах выключена' && /плитка «Карта»/.test(offWords[1]), '10 ... and says that it is off, and where to turn it on', J(offWords));
+        await say(null);
+        E.stop();
+    }
+
+    /* ---------------- 10b. Map's window is most of the cluster: open only while the map is really in it (waze.js strict()) ---------------- */
+    {
+        const file = process.env.WAZE_STATUS, SHOWS = { app: 'waze-on-cluster', state: 'showing', target: 'map', cluster: 1 };
+        let frames = 0;
+        const line = (o) => { fs.writeFileSync(file, J(Object.assign({ page: 'frame ' + (++frames) }, SHOWS, o))); fs.utimesSync(file, Date.now() / 1000, Date.now() / 1000); };
+        const gone = () => { try { fs.unlinkSync(file); } catch (e) { /* none */ } };
+        const hosting = (h, state) => h.clients[h.hostCi]._event({ ev: 'hosting', target: 'map', into: 'panel', state, reason: state === 'live' ? '' : 'its layers are hidden', by: '' });
+        const hosted = (h, into) => h.client._event({ ev: 'host', target: 'map', into, shown: 1, x: 0, y: 0, w: 1, h: 1 });
+        const hole = (h) => { const w = h.shown.find((x) => x.holeWhen === 'mapUp' && Array.isArray(x.hole)), x = w && h.widgets.get(w.id), u = x && x.c.layers.get(x.ref) && x.c.layers.get(x.ref).uniforms['0:u_hole']; return u ? Number(u.v.split(' ')[2]) : null; };
+        // the clock is made up, the disk is not: its three reads in a row (waze.js quick, _poll) are waited for at every step
+        const disk = async () => { for (let i = 0; i < 4; i++) await new Promise((r) => fs.stat(file, () => fs.readFile(file, () => setImmediate(r)))); };
+        const until = async (fn, max) => { let t = 0; while (t < max && !fn()) { await clock.tick(20); await disk(); t += 20; } return fn() ? t : null; };
+        /** The map in the window of h's theme: our host live, the render's line says so, a new line each second for 4 s. */
+        const up = async (h) => { hosting(h, 'live'); hosted(h, 'panel'); for (let i = 0; i < 4; i++) { line({ hosted: 1 }); await clock.tick(1000); } return hole(h) > 0; };
+        gone();
+        const E = await engine({ values: { c_hudLayout: 'bigmap' } }), h = E.h, t = {}, was = [];
+        const lost = async (what, fn, max) => { if (!(await up(h))) was.push(what); await fn(); t[what] = await until(() => hole(h) === 0, max || 12000); };
+        await lost('our host not live', async () => hosting(h, 'waiting'));
+        await lost('the map on its own slot', async () => hosted(h, ''));
+        await lost('a line without "hosted"', async () => line({}));
+        await lost('a line "idle"', async () => line({ state: 'idle' }));
+        await lost('the render ended', async () => gone());
+        ok(!was.length && t['our host not live'] <= 100 && t['the map on its own slot'] <= 100 && t['a line without "hosted"'] <= 340 && t['a line "idle"'] <= 340 && t['the render ended'] <= 340,
+            '10b Map, the map lost: the window shut within 100 ms of cluster-render\'s word, 0.34 s of the render\'s', J([was, t]));
+        // a phone's picture that stands still (at a light): its line stays as it is, the window too; a render that hangs: 10 s, as anywhere
+        await up(h); await clock.tick(7000);
+        const still = hole(h) > 0, hung = await until(() => hole(h) === 0, 6000);
+        ok(still && hung !== null && hung <= 3200, '10b ... a line that stands: still open after 7 s, shut 10 s after it', J([still, hung]));
+        // redrawn with the map in it: shut in the first frame, open again without a new line, no words in between
+        await up(h);
+        const said = []; h._rebuild(); const first = hole(h);
+        hosting(h, 'live'); hosted(h, 'panel');
+        const back = await until(() => { const x = h.widgets.get('no_map'); if (x && h._shownNow(x.w)) said.push(1); return hole(h) > 0; }, 8000);
+        ok(first === 0 && back !== null && back > 500 && back <= 3600 && !said.length, '10b ... redrawn: shut at once, open again by itself on the same line, «Карта ждёт телефон» not said', J([first, back, said.length]));
+        // from another theme with its window open: nothing through Map's window before the map is in it
+        for (const from of ['mview', 'gt3']) {
+            await E.pick(from); await up(h);
+            const open0 = hole(h) > 0, seen = [];
+            E.store.set('c_hudLayout', 'bigmap');
+            const n = 60;
+            for (let i = 0; i < n; i++) { await clock.tick(20); if (h.activeName === 'bigmap') seen.push(hole(h)); }
+            line({ hosted: 1 }); hosted(h, ''); await clock.tick(60); seen.push(hole(h));             // the old window's last line and its end
+            await clock.tick(400); seen.push(hole(h));
+            hosting(h, 'live'); await clock.tick(200); seen.push(hole(h));                                // our host live, the map not told to be there
+            line({}); await clock.tick(1100); seen.push(hole(h));
+            const shut = seen.length > 40 && seen.every((q) => q === 0);
+            ok(open0 && shut && await up(h), '10b ' + from + ' to Map with the map up: shut until a line of now says the map is in it', J([open0, seen.filter((q) => q !== 0).length, seen.length]));
+        }
+        // the other themes' small windows keep their 8 s
+        await E.pick('gt3'); await up(h);
+        const keep = []; for (let i = 0; i < 10; i++) { line({}); await clock.tick(1000); keep.push(hole(h) > 0 ? 1 : 0); }
+        ok(keep.slice(0, 7).every((q) => q === 1) && keep[9] === 0, '10b GT3\'s window: open for 8 s after the map left it, as before', J(keep));
+        // the speed and the gear with the map and without it
+        await E.pick('bigmap');
+        const figures = () => ['speed', 'gear'].every((id) => { const x = h.widgets.get(id); return !!x && x.w.showWhen === undefined && h._shownNow(x.w) && (!x.c || !x.c.layers.get(x.ref) || x.c.layers.get(x.ref).hidden !== true); });
+        const f0 = figures(), f1 = await up(h) && figures();
+        ok(f0 && f1 && !errorsOf(E).length, '10b the speed and the gear drawn with the map and without it', J([f0, f1, errorsOf(E)]));
+        gone(); E.stop();
+    }
+
+    /* ---------------- 10c. cluster-render can't draw Map's one big layer ---------------- */
+    {
+        for (const how of ['refused', 'error']) {
+            const E = await engine({ values: { c_hudLayout: 'gt3' } }), h = E.h;
+            await E.pick('bigmap');
+            const x = h.widgets.get('rim'), c = h.clients[x.ci];
+            if (how === 'refused') c._event({ ev: 'error', op: 'effect', ref: x.ref, reason: 'the shader does not compile' });
+            else c._event({ ev: 'layer', ref: x.ref, state: 'error', reason: 'the shader does not compile' });
+            await clock.tick(200);
+            const st = h.fallback;
+            ok(drawn(h, 'gt3') && st && st.from === 'bigmap' && /can't draw its "rim"/.test(st.why) && E.store.values.c_hudLayout === 'bigmap' && E.builds.filter((n) => n === 'bigmap').length === 1,
+                '10c Map\'s ring ' + how + ' by cluster-render: the last theme that drew, not a map without scales; the choice stays', J([h.activeName, st, E.builds]).slice(0, 300));
+            // a small part refused: as before, only said
+            const g = h.widgets.get(Array.from(h.widgets.keys()).find((id) => h.widgets.get(id).w.type !== 'rim'));
+            h.clients[g.ci]._event({ ev: 'error', op: 'effect', ref: g.ref, reason: 'x' }); await clock.tick(200);
+            ok(drawn(h, 'gt3'), '10c ... another layer refused (' + how + '): the theme stays', h.activeName);
+            E.stop();
+        }
+    }
+
+    /* ---------------- 10d. Map on a car with the driver camera (visible.js CAMERA) ---------------- */
+    {
+        const C = require(path.join(SHARED, 'visible.js')).CAMERA;
+        const under = (h) => h.shown.filter((w) => w.type !== 'rim' && w.x < C[2] && C[0] < w.x + w.w && w.y < C[3]).map((w) => w.id);
+        const E = await engine({ values: { c_hudLayout: 'bigmap', c_cameraNotch: true } }), h = E.h, L = h.shown.find((w) => w.id === 'lights');
+        const F = await engine({ values: { c_hudLayout: 'bigmap' } }), l = F.h.shown.find((w) => w.id === 'lights');
+        ok(!under(h).length && L.y >= C[3] && J(under(F.h)) === J(['lights']) && l.y < L.y && J(h._wings(L)) === J(F.h._wings(l)),
+            '10d Map with the room for the driver camera: the shift lights under it, all of them seen; without: at the top', J([under(h), under(F.h), L.y, l.y]));
+        E.stop(); F.stop();
+    }
+
+    /* ---------------- 11. the test over BMW's dials (calibration.js DialsTest) ---------------- */
+    {
+        const park = async (E) => {
+            E.signals.feed(VI, 'statusGearboxDrive', { statusActualGearDrive: 'G0', statusActualStageDrive: 'P' });
+            E.signals.feed(V2, 'statusCarSpeed2', { speedVehicleCentreOfGravity: 0 });
+            E.signals.feed(CDS, 'statusEngineSpeed2', { actualValueRPMEngineCrankshaft: 800 * 4 });
+            await clock.tick(100);
+        };
+        /** ms on, parked with the engine on: the revs keep coming. */
+        const idle = async (E, ms, rpm) => { for (let t = 0; t < ms; t += 500) { E.signals.feed(CDS, 'statusEngineSpeed2', { actualValueRPMEngineCrankshaft: (rpm || 800) * 4 }); await clock.tick(500); } };
+        const CC = 'de.bmw.infotainment.KombiIF', cc = (n) => ({ numberCheckControlMessage1: n, numberCheckControlMessage2: 0, numberCheckControlMessage3: 0 });
+        const sentCuts = (h) => J(Array.from(h.client.cutouts.values()).map((m) => [m.target, m.id, m.x, m.y, m.w, m.h]));
+        const look = (h, id) => { const x = h.widgets.get(id), l = x && x.c.layers.get(x.ref); return l ? l.opts || l.msg || l : null; };
+        const gone = (h, theme) => !h.dials.on && drawn(h, theme) && h.client.cutouts.size === 0 && !h.widgets.has('b_mask');
+        const DIALS = 'bmwdials';
+        const fresh = async (o) => { const E = await engine(Object.assign({ values: { c_hudLayout: 'gt3' } }, o)); await park(E); E.store.sets.length = 0; return E; };
+
+        const E = await fresh(), h = E.h, saved = J(E.store.values), before = fs.readdirSync(E.dir).sort().join();
+        const sent = [], raw = h.client._send;
+        h.client._send = function (m) { if (m.op === 'cutout') sent.push([m.id, m.w || 0]); return raw.apply(this, arguments); };
+        const on = h.dials.start(); await clock.tick(200);
+        const kinds = Array.from(h.widgets.values()).map((x) => x.w.id).sort();
+        ok(on && drawn(h, DIALS) && layerCount(h) === 8 && J(kinds) === J(['a', 'a_name', 'b', 'b_mask', 'b_name', 'c', 'c_alpha', 'c_mask', 'c_name', 'd', 'd_name']) && hostsOf(h) === 0 && !h.widgets.has('demo_tag'),
+            '11 parked: four stripes, three masks and one sheet of letters on one connection, no DEMO tag, no fill over the cluster', J([on, h.activeName, layerCount(h), kinds]));
+        ok(sentCuts(h) === J([['panel', 0, 40, 490, 200, 120], ['panel', 1, 240, 490, 100, 60]]) && J(sent) === J([[0, 200], [1, 100]]), '11 ... stripe D\'s two cut-outs, once each', J([sentCuts(h), sent]));
+        const m = look(h, 'b_mask'), a = look(h, 'c_alpha'), plain = look(h, 'b');
+        ok(m && m.blend_src === 'zero' && m.blend_dst === 'src_alpha' && m.blend_src_alpha === 'zero' && m.blend_dst_alpha === 'src_alpha' && a.blend_dst === 'one' && a.blend_dst_alpha === 'src_alpha' && plain.blend_src === undefined && !m.exclusive,
+            '11 ... the masks multiply what is under them by their alpha (C\'s lower half: the alpha only), the stripes blend as any layer', J([m, a]).slice(0, 300));
+        ok(J(E.store.values) === saved && !E.store.sets.length && fs.readdirSync(E.dir).sort().join() === before, '11 ... nothing saved: no setting touched, no file in data/', J([E.store.sets, fs.readdirSync(E.dir)]));
+        await idle(E, 130000);
+        ok(h.dials.on && drawn(h, DIALS), '11 ... two minutes on, parked: still there');
+        h.dials.stop('the view closed'); await clock.tick(120);
+        ok(gone(h, 'gt3') && J(sent.slice(2)) === J([[0, 0], [1, 0]]) && E.logs.some((l) => /dials test: on \(cluster-render id7, render_state 1, cutout 1\)/.test(l)) && E.logs.some((l) => /dials test: off \(the view closed\)/.test(l)),
+            '11 the view closed: its layers and both cut-outs gone, GT3 again; the log says when and what the renderer takes', J([h.activeName, sent, E.logs.filter((l) => /dials/.test(l))]));
+
+        // every other way it ends
+        const ends = {
+            '5 km/h': async () => { E.signals.feed(V2, 'statusCarSpeed2', { speedVehicleCentreOfGravity: 5 * 64 }); },
+            'the lever out of P': async () => { E.signals.feed(VI, 'statusGearboxDrive', { statusActualGearDrive: 'G1', statusActualStageDrive: 'D' }); },
+            'another app takes the screen': async () => { h.claimBy = 'other'; },
+            'the car switching off': async () => { h.vstate.hold = () => true; },
+            'a warning of BMW': async () => { h.alerts.ccShow.push(15); },
+            'an open door, as the car sends it': async () => { E.signals.feed(CC, 'statusMenuCCMessage', cc(0)); await clock.tick(50); E.signals.feed(CC, 'statusMenuCCMessage', cc(15)); },
+            'the revs of a car being driven': async () => { E.signals.feed(CDS, 'statusEngineSpeed2', { actualValueRPMEngineCrankshaft: 3000 * 4 }); },
+            'a warning with BMW\'s warnings off in the themes': async () => { E.store.set('c_bmwAlerts', false); await clock.tick(100); h.dials.start(); await clock.tick(100); if (!h.dials.on) throw new Error('not on'); h.alerts.ccShow.push(15); },
+        };
+        const hold = h.vstate.hold, bad = [];
+        for (const what of Object.keys(ends)) {
+            await park(E); await clock.tick(1000);
+            const ok1 = h.dials.start(); await clock.tick(100);
+            const up = h.activeName;
+            await ends[what](); await clock.tick(120);
+            const down = [h.dials.on, h.client.cutouts.size, h.widgets.has('b_mask'), h.activeName];
+            const again = h.dials.start();
+            h.claimBy = null; h.vstate.hold = hold; if (/door/.test(what)) E.signals.feed(CC, 'statusMenuCCMessage', cc(0)); h.alerts.ccShow.length = 0;
+            await park(E); await clock.tick(300);
+            if (h.vehPending || h.vehHeld) { h._vehicleState(); await clock.tick(200); }
+            h._rebuild(); await clock.tick(100);
+            if (!ok1 || up !== DIALS || down[0] || down[1] || down[2] || down[3] === DIALS || again || !gone(h, 'gt3')) bad.push(what + ' ' + J([ok1, up, down, again, h.activeName, h.dials.last]));
+        }
+        ok(!bad.length, '11 it ends within 0.12 s and does not start again at 5 km/h, out of P, when another app takes the screen, as the car switches off, on a warning of BMW (their setting off too); then GT3', bad.join('; ').slice(0, 500));
+        E.store.set('c_bmwAlerts', true); await clock.tick(100);
+        h.dials.start(); await clock.tick(100);
+        const was = h.activeName;
+        await E.pick('dyno');
+        ok(was === DIALS && gone(h, 'dyno'), '11 a theme picked: that theme', J([was, h.activeName, h.dials.last]));
+
+        // the connection to cluster-render lost, on it and on another one of ours
+        h.dials.start(); await clock.tick(100);
+        h.client.ready = false; h.client.emit('disconnected');
+        const cut = [h.dials.on, h.client.cutouts.size, layerCount(h)];
+        hello(h.client); h.client.ready = true; h.client.emit('ready'); await clock.tick(200);
+        ok(J(cut) === J([false, 0, 0]) && gone(h, 'dyno'), '11 the link lost: over at once, nothing kept to be sent at the next hello; back on the link: the theme', J([cut, h.activeName]));
+        E.stop();
+
+        // forgotten, or the car's signals gone (the last lever P and 0 km/h say nothing of now)
+        {
+            const T = await fresh(), k = T.h, on1 = k.dials.start(); await idle(T, 290000);
+            const at290 = k.dials.on; await idle(T, 11000);
+            const a = [on1, at290, k.dials.on, k.dials.last];
+            const on2 = k.dials.start(); await clock.tick(4000);
+            const at4 = k.dials.on; await clock.tick(1500);
+            a.push(on2, at4, k.dials.on, k.dials.last, k.dials.start(), k.dials.last);
+            await park(T); a.push(k.dials.start()); k.dials.stop('x'); await clock.tick(100);
+            ok(J(a) === J([true, true, false, 'time', true, true, false, 'silent', false, 'silent', true]) && gone(k, 'gt3'), '11 over by itself after 5 minutes; 5 s after the last speed and revs from the car, and not on again until they come', J(a));
+            T.stop();
+        }
+
+        // not parked, no data from the car, no link: refused
+        const F = await engine({ values: { c_hudLayout: 'gt3' } }), f = F.h;
+        const no = [f.dials.start(), f.dials.last];
+        F.signals.feed(VI, 'statusGearboxDrive', { statusActualGearDrive: 'G1', statusActualStageDrive: 'D' }); await clock.tick(50);
+        no.push(f.dials.start(), f.dials.last);
+        await park(F); f.client.ready = false; no.push(f.dials.start(), f.dials.last); f.client.ready = true;
+        ok(J(no) === J([false, 'notP', false, 'notP', false, 'off']) && drawn(f, 'gt3'), '11 refused with nothing from the car, in D, without the link', J(no));
+        // over a calibration, the switch off, BMW's own: the test shows, and what was there comes back
+        const back = [];
+        for (const v of ['grid', 'off']) { await F.pick(v); await park(F); const s1 = f.dials.start(); await clock.tick(100); const up = f.activeName; f.dials.stop('x'); await clock.tick(100); back.push([v, s1, up, f.activeName]); }
+        ok(J(back) === J([['grid', true, DIALS, 'grid'], ['off', true, DIALS, 'off']]), '11 over a calibration and over BMW\'s own cluster: each comes back', J(back));
+        F.stop();
+        // a saved or hand-written name does not start it
+        const S = await engine({ values: { c_hudLayout: DIALS } });
+        ok(S.h.activeName === 'track' && !S.h.dials.on && !S.builds.some((n) => n === DIALS), '11 its name in the settings file: no value there, the default theme, at the start too', J([S.h.activeName, S.builds]));
+        S.stop();
+        // broken: nothing in its place
+        const B = await fresh({ files: { 'bmwdials.json': '{' } }), b = B.h, r = b.dials.start(); await clock.tick(100);
+        ok(r === false && b.dials.last === 'broken' && gone(b, 'gt3') && !b.fallback, '11 its file broken: refused, the theme again', J([r, b.dials.last, b.activeName, b.problem]));
+        B.stop();
+
+        // an older cluster-render: what it can't take is not sent, the letter says so
+        for (const old of [{ cutout: 0, render_state: 0 }, { render_state: 0 }, { cutout: 0 }]) {
+            HELLO = old;
+            const O = await fresh(), q = O.h, s2 = q.dials.start(); await clock.tick(100);
+            const ids = Array.from(q.widgets.keys()), masks = ids.filter((x) => /_(mask|alpha)$/.test(x)).length, not = ids.filter((x) => /_no$/.test(x)).join();
+            const wantMasks = old.render_state === 0 ? 0 : 3, wantNo = (old.render_state === 0 ? ['b_no', 'c_no'] : []).concat(old.cutout === 0 ? ['d_no'] : []).join();
+            ok(s2 && masks === wantMasks && not === wantNo && q.client.cutouts.size === (old.cutout === 0 ? 0 : 2), '11 a cluster-render without ' + Object.keys(old).join(' and ') + ': not sent, "no" beside ' + wantNo, J([s2, ids]));
+            O.stop();
+        }
+        HELLO = {};
+        // the HUD's engine has none
+        const H = await engine({ hud: true });
+        ok(H.h.dials === null, '11 the HUD: no such test');
+        H.stop();
     }
 
     ok(!thrown.length, 'no timer threw', thrown.slice(0, 2).join(' | '));

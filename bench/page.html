@@ -371,9 +371,72 @@
   // a stand-in for the phone's map (Google Maps over CarPlay on an F40, Dec 2026 photos: blue, white streets, a cyan route,
   // the phone's own arrow at about 535,350 of its 1088x480 frame), drawn where cluster-render hosts it: the scene's
   // bmw.map (server.js phoneMap) gives the rect and the frame's part, stretched over it as on the car. Bench only.
+  // ?phone=day / ?phone=night (0.39.0): a street map instead, for a theme that is mostly map (streets and names made up,
+  // the same every time); tools/previews.py shoots «Карта» with the night one. ?phone=white: a plain white picture, to see
+  // how much of the map a theme leaves clear.
+  function streetFrame(night) {
+    const P = night
+      ? { land: '#1f2a38', block: '#263445', park: '#1f3b38', water: '#12233f', cas: '#17202c', st: '#3c4d63', mid: '#4a5d76', main: '#6b7f9b', hwy: '#8a7a4c', text: '#c5d0de', halo: '#1a2430', route: '#5aa2ff', rcas: '#1d4e9e', poi: '#8fa3bb', sky: '#0e1724' }
+      : { land: '#eef0f2', block: '#e2e5ea', park: '#c5e8cb', water: '#a6d8f2', cas: '#c9ced6', st: '#ffffff', mid: '#ffffff', main: '#ffffff', hwy: '#fbdf8f', text: '#4c5866', halo: '#ffffff', route: '#1f6fff', rcas: '#0c46b8', poi: '#7a8796', sky: '#dfeaf5' };
+    const c = document.createElement('canvas'); c.width = 1088; c.height = 480;
+    const g = c.getContext('2d');
+    let seed = 7; const R = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    // world (metres-ish, the car at 0,0, up = ahead) to the picture: a tilted view like a phone's driving view
+    const pr = (x, y) => { const k = 520 / (520 + y * 0.72); return [535 + x * k * 1.05, 350 - y * k * 0.82]; };
+    const ok = (y) => y > -400;
+    const line = (pts, w, col) => {
+      const q = []; pts.forEach((p, i) => { if (!i) { q.push(p); return; } const a = pts[i - 1], n = Math.max(1, Math.ceil(Math.hypot(p[0] - a[0], p[1] - a[1]) / 40)); for (let j = 1; j <= n; j++) q.push([a[0] + (p[0] - a[0]) * j / n, a[1] + (p[1] - a[1]) * j / n]); });
+      g.strokeStyle = col; g.lineCap = 'round'; g.lineJoin = 'round';
+      for (let i = 1; i < q.length; i++) { const a = q[i - 1], b = q[i]; if (!ok(a[1]) || !ok(b[1])) continue; const A = pr(a[0], a[1]), B = pr(b[0], b[1]); const k = 520 / (520 + (a[1] + b[1]) / 2 * 0.72); g.lineWidth = Math.max(0.7, w * Math.min(2.2, k)); g.beginPath(); g.moveTo(A[0], A[1]); g.lineTo(B[0], B[1]); g.stroke(); }
+    };
+    const poly = (pts, col) => { g.fillStyle = col; g.beginPath(); pts.forEach((p, i) => { const q = pr(p[0], Math.max(-390, p[1])); if (i) g.lineTo(q[0], q[1]); else g.moveTo(q[0], q[1]); }); g.closePath(); g.fill(); };
+    g.fillStyle = P.land; g.fillRect(0, 0, 1088, 480);
+    // blocks of a turned street grid
+    const t = 0.16, rot = (x, y) => [x * Math.cos(t) - y * Math.sin(t), x * Math.sin(t) + y * Math.cos(t)];
+    const xs = [], ys = [];
+    for (let x = -2600; x < 2600; x += 95 + R() * 70) xs.push(x);
+    for (let y = -520; y < 2600; y += 80 + R() * 70) ys.push(y);
+    for (let i = 0; i < xs.length - 1; i++) for (let j = 0; j < ys.length - 1; j++) {
+      const u = R(), a = xs[i], b = xs[i + 1], d = ys[j], e = ys[j + 1];
+      if (u < 0.09) poly([rot(a, d), rot(b, d), rot(b, e), rot(a, e)], P.park);
+      else for (let n = 0; n < 4; n++) { const px = a + 14 + R() * (b - a - 60), py = d + 14 + R() * (e - d - 50), w = 18 + R() * 34, h = 14 + R() * 26; if (py < 1300) poly([rot(px, py), rot(px + w, py), rot(px + w, py + h), rot(px, py + h)], P.block); }
+    }
+    poly([[-900, -420], [-520, -60], [-420, 300], [-640, 700], [-760, 1400], [-1500, 1500], [-1500, -420]], P.water);
+    poly([[420, 420], [760, 460], [820, 760], [520, 800]], P.park);
+    const roads = [];
+    xs.forEach((x, i) => roads.push([[rot(x, -700), rot(x, 2600)], i % 4 === 1 ? 9 : 5, i % 4 === 1 ? P.mid : P.st]));
+    ys.forEach((y, i) => roads.push([[rot(-2600, y), rot(2600, y)], i % 4 === 2 ? 9 : 5, i % 4 === 2 ? P.mid : P.st]));
+    roads.push([[[-2200, -300], [-300, 210], [600, 250], [2200, 900]], 15, P.main], [[[900, -500], [640, 200], [980, 1000], [900, 2400]], 15, P.main]);
+    const hw = [[-1700, 900], [-700, 640], [200, 760], [1200, 520], [2400, 700]];
+    roads.push([hw, 20, P.hwy]);
+    const mine = [[0, -400], [0, 60], [30, 240], [40, 560], [120, 760], [300, 1100], [260, 2200]];
+    roads.push([mine, 17, P.main]);
+    roads.forEach((r) => line(r[0], r[1] + 3, P.cas));
+    roads.forEach((r) => line(r[0], r[1], r[2]));
+    const route = [[0, 0], [0, 60], [30, 240], [200, 246], [600, 250], [980, 420], [1500, 640]];
+    line(route, 17, P.rcas); line(route, 12, P.route);
+    if (night) { const s = g.createLinearGradient(0, 0, 0, 90); s.addColorStop(0, 'rgba(14,23,36,.75)'); s.addColorStop(1, 'rgba(14,23,36,0)'); g.fillStyle = s; g.fillRect(0, 0, 1088, 90); }
+    // names
+    const lab = (s, x, y, a, px, col) => { const q = pr(x, y); g.save(); g.translate(q[0], q[1]); g.rotate(a); g.font = '600 ' + px + 'px "Helvetica Neue", Arial'; g.textAlign = 'center'; g.lineWidth = 4; g.strokeStyle = P.halo; g.lineJoin = 'round'; g.strokeText(s, 0, 0); g.fillStyle = col || P.text; g.fillText(s, 0, 0); g.restore(); };
+    lab('Sample Street', -290, 215, -0.1, 14); lab('Long Avenue', 420, 262, -0.02, 15); lab('Ring Road', -260, 700, 0.03, 14); lab('North Park', 610, 600, 0, 14, night ? '#8fd0a4' : '#2f7d46');
+    lab('Lake', -760, 480, 0, 15, night ? '#7fb2e6' : '#2c7fb0'); lab('Mill Lane', 150, 60, -0.08, 12); lab('Oak Street', -170, 20, -0.08, 12); lab('Station', 250, 430, 0, 13, P.poi); lab('Museum', -330, 380, 0, 13, P.poi); lab('Market', 330, 90, 0, 13, P.poi); lab('School No. 5', -260, -110, 0, 13, P.poi); lab('Cafe', 220, -70, 0, 13, P.poi);
+    [[250, 455], [-330, 405], [330, 112], [-260, -92], [220, -50]].forEach((p, i) => { const q = pr(p[0], p[1]); g.fillStyle = ['#e8710a', '#12a4af', '#4285f4', '#7b61c9', '#e8710a'][i]; g.beginPath(); g.arc(q[0], q[1] - 22, 8, 0, 7); g.fill(); g.fillStyle = '#fff'; g.beginPath(); g.arc(q[0], q[1] - 22, 3, 0, 7); g.fill(); });
+    // the phone's own arrow
+    g.fillStyle = 'rgba(0,0,0,.25)'; g.beginPath(); g.ellipse(535, 356, 27, 20, 0, 0, 7); g.fill();
+    g.fillStyle = '#ffffff'; g.beginPath(); g.moveTo(535, 318); g.lineTo(563, 374); g.lineTo(535, 360); g.lineTo(507, 374); g.closePath(); g.fill();
+    g.fillStyle = '#1a73e8'; g.beginPath(); g.moveTo(535, 326); g.lineTo(556, 368); g.lineTo(535, 356); g.lineTo(514, 368); g.closePath(); g.fill();
+    return c;
+  }
   let phoneCanvas = null;
   function phoneFrame() {
     if (phoneCanvas) return phoneCanvas;
+    const street = location.search.match(/[?&]phone=(day|night|white)/);
+    if (street && street[1] === 'white') {
+      phoneCanvas = document.createElement('canvas'); phoneCanvas.width = 1088; phoneCanvas.height = 480;
+      const w = phoneCanvas.getContext('2d'); w.fillStyle = '#ffffff'; w.fillRect(0, 0, 1088, 480);
+      return phoneCanvas;
+    }
+    if (street) return (phoneCanvas = streetFrame(street[1] === 'night'));
     const c = document.createElement('canvas'); c.width = 1088; c.height = 480;
     const g = c.getContext('2d');
     g.fillStyle = '#1b8fc0'; g.fillRect(0, 0, 1088, 480);

@@ -4,7 +4,7 @@
  *
  *   signInto(buf, W, H, x0, d, lim, opts)   the speed limit sign inside the cluster's warnings box: into the RGBA
  *       picture of the box's title text (buf, W x H, straight alpha), its left edge at x0, d px across, centred on H / 2:
- *       a red rim [220, 30, 40] max(4, round(0.09 d)) wide, a white disc [244, 244, 244] (x 0.6 at night: opts.night),
+ *       a red rim [220, 30, 40] max(4, round(0.09 d)) wide, a white disc [244, 244, 244] (x 0.6 at night: opts.night; a number: x that),
  *       the limit in the theme's ink [12, 12, 14] in ru_title at the largest px from 12 to 40 whose number's ink (its
  *       pixels, not the glyphs' advance: «130» on a 44 px sign was 12 px tall by the advance) is at most 0.8 of the disc
  *       across and 0.55 of it high, its corners inside the disc (found once per d and number of digits). opts: { text:
@@ -79,7 +79,7 @@ function signPx(text, d, digits) {
 /** The sign into buf (see the top). */
 function signInto(buf, W, H, x0, d, lim, opts) {
     const o = opts || {};
-    const dim = o.night ? NIGHT_DIM : 1;
+    const dim = o.night === true ? NIGHT_DIM : o.night > 0 ? o.night : 1;
     const disc = DISC.map((v) => Math.round(v * dim));
     const ink = Array.isArray(o.ink) ? o.ink : INK;
     const R = d / 2, cx = x0 + R, cy = H / 2;

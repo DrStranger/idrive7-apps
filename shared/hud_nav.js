@@ -512,9 +512,9 @@ function drawNav(cv, m, opts) {
     if (!m) return null;
     // dim: a solid dark shade, not a see-through one (overlapping strokes of a see-through colour add up at every bend)
     const col = colorOf(opts), dim = mix('#000000', col, 0.42);
-    const textMax = NW - AW - GAP - 2;
-    const unit = m.unit || '', dist = m.dist ? fit(cv, String(m.dist), DIST, textMax - 4 - cv.textWidth(unit, UNIT, UOPTS), DOPTS) : '';
-    const distW = dist ? cv.textWidth(dist, DIST, DOPTS) + 4 + cv.textWidth(unit, UNIT, UOPTS) : 0;
+    const textMax = NW - AW - GAP - 2, unitPx = (opts && opts.unitPx) || UNIT;      // opts.unitPx: the unit's size (Map)
+    const unit = m.unit || '', dist = m.dist ? fit(cv, String(m.dist), DIST, textMax - 4 - cv.textWidth(unit, unitPx, UOPTS), DOPTS) : '';
+    const distW = dist ? cv.textWidth(dist, DIST, DOPTS) + 4 + cv.textWidth(unit, unitPx, UOPTS) : 0;
     const nL = m.lanes ? laneWindow(m.lanes).lanes.length : 0, lw = nL ? laneW(nL, textMax) : 0;
     // the street only without lanes or "then" (they don't all fit)
     // "then" (the turn close behind): the second line, in the street's place; with lanes there, a small arrow after
@@ -548,7 +548,7 @@ function drawNav(cv, m, opts) {
     const two = roadLines.length > 1, dy = under ? (two ? 29 : 32) : 50;
     if (dist) {
         const dw = cv.text(dist, x, dy, DIST, col, DOPTS);
-        dEnd = x + dw + 4 + cv.text(unit, x + dw + 4, dy, UNIT, col, UOPTS);
+        dEnd = x + dw + 4 + cv.text(unit, x + dw + 4, dy, unitPx, col, UOPTS);
     }
     if (two) roadLines.forEach((l, i) => cv.text(l, x, (dist ? 50 : 36) + i * 17, ROAD2, withAlpha(col, 0.85), ROPTS));
     else if (road) cv.text(road, x, dist ? 60 : 46, roadSize, withAlpha(col, 0.85), ROPTS);

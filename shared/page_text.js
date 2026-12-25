@@ -14,7 +14,8 @@
  *   int(n)                 a whole number with thousands: 7,000 / 7 000
  *   where(s, short)        a layout slot's place ("right, top"), word by word; short: for a narrow cell
  *   themeName(target, v, fallback)  the theme's name as the page shows it: Latin names stay (GT3, Track, ...),
- *                          'off' and 'same' are words; target 'cluster' (or 'panel') or 'hud'
+ *                          'off' and 'same' are words, and so are the HUD's Auto and the cluster's Map; target 'cluster'
+ *                          (or 'panel') or 'hud'
  *   themeTag(target, v)    the theme's one-line description
  *   sensorName(s), catName(cat)     a sensor (shared/sensors.js, its id or entry) and a sensor group
  *   sensorShort(s)         the sensor's short name, for a narrow cell (Dyno's 13 cells in two columns)
@@ -379,6 +380,13 @@ const RU = {
     'Grid on the HUD': 'Сетка на HUD',
     'HUD window': 'Окно HUD',
     'Remove calibration': 'Убрать калибровку',
+    // 0.39.0: the test over BMW's dials
+    'Test over BMW\'s dials': 'Проба поверх шкал BMW',
+    'Four green stripes on the left of the cluster, A to D: in which of them do you see BMW\'s scale and numbers through the left half? Engine on, doors closed. Photograph the whole cluster.':
+        'Слева на приборах четыре зелёные полосы с буквами: в каких сквозь левую половину видны шкала и цифры BMW? Двигатель работает, двери закрыты. Снимите все приборы.',
+    'BMW has a warning up: the test shows only without one': 'BMW показывает предупреждение: проба идёт только без него',
+    'Start the engine: the test shows only while the car sends its revs': 'Заведите двигатель: проба идёт, только пока машина присылает обороты',
+    'The test did not show: the reason is in the log': 'Проба не показалась: причина в журнале',
     // the developer details' two tabs (0.31.0); Signals: the signal probe's rows (sig_probe.js), the interfaces' names
     // stay Latin ({0}: FES, DSC, CDS2, Vehicle2, ACC)
     'General': 'Общее',
@@ -680,11 +688,11 @@ function where(s, short) {
 }
 const WHERE_SHORT = { 'top row': 'верх', 'second row': 'ряд 2', 'third row': 'ряд 3', 'bottom row': 'низ', middle: 'центр', centre: 'центр' };
 
-/* ---- themes: names stay Latin; 'off' and 'same' are words; a description each (3.9) ---- */
+/* ---- themes: names stay Latin; 'off', 'same', Auto and Map are words; a description each (3.9) ---- */
 const tgt = (target) => (target === 'hud' || target === 'HUD' ? 'hud' : 'cluster');
 const NAMES = {
     cluster: {
-        gt3: 'GT3', m: 'M', mview: 'M view', vector: 'Vector', sport: 'Sport', minimal: 'Minimal', track: 'Track',
+        bigmap: 'Map', gt3: 'GT3', m: 'M', mview: 'M view', vector: 'Vector', sport: 'Sport', minimal: 'Minimal', track: 'Track',
         drag: 'Drag', rally: 'Rally', retro80s: 'Retro 80s', cruise: 'Cruise', dyno: 'Dyno', ribbon: 'Ribbon',
     },
     hud: {
@@ -695,7 +703,7 @@ const NAMES = {
 // English descriptions (the keys); Russian in RU below
 const TAGS = {
     cluster: {
-        off: 'as from the factory', gt3: 'race dash', m: 'M8 style', mview: 'M3 / M5 look', vector: 'music panel',
+        off: 'as from the factory', bigmap: 'the map across the screen, scales round it', gt3: 'race dash', m: 'M8 style', mview: 'M3 / M5 look', vector: 'music panel',
         sport: 'Live Cockpit look', minimal: 'just the speed', track: 'tyres and temperatures', drag: '0-60 timer',
         rally: 'rev arc and G-meter', retro80s: '80s digits', cruise: 'calm, trip', dyno: 'readouts as tiles',
         ribbon: 'calm, holidays',
@@ -710,6 +718,7 @@ const TAGS = {
 };
 Object.assign(RU, {
     'as from the factory': 'как с завода',
+    'the map across the screen, scales round it': 'карта на весь экран, шкалы по краям',
     'race dash': 'гоночная панель',
     'M8 style': 'в стиле M8',
     'M3 / M5 look': 'как в M3 / M5',
@@ -743,6 +752,7 @@ function themeName(target, v, fallback) {
     if (v === 'off') return L(t === 'hud' ? 'Stock BMW HUD' : 'Stock BMW cluster');
     if (v === 'same') return L('Same as the drive mode');
     if (t === 'hud' && v === 'auto') return L('Auto');          // 0.34.0: the HUD's Auto layout, a word (as off), «Авто»
+    if (t === 'cluster' && v === 'bigmap') return L('Map');     // 0.39.0: the map across the cluster, a word too, «Карта»
     return NAMES[t][v] || (fallback != null ? String(fallback) : String(v));
 }
 /** The theme's one-line description ('' for one it does not know: a layout of the data folder's own). */
@@ -1660,6 +1670,17 @@ Object.assign(RU, {
     'A theme that does not open leaves no empty screen: another one shows, and the reason is said': 'Тема не открылась — экран не пустой: встанет другая, а причина будет названа',
     'The app remembers when BMW\'s last warning came, and in which theme': 'Приложение помнит, когда пришло последнее предупреждение BMW и в какой теме',
     'With the arrows on the cluster card find {0}': 'Стрелками на карточке приборов найдите «{0}»',
+    // «Что нового» 0.39
+    'a new theme: the map across the whole cluster': 'новая тема: карта на весь экран приборов',
+    'The {0} theme: the phone\'s map fills the screen, speed and revs run round its edge': 'Тема «{0}»: карта телефона на весь экран, скорость и обороты по краям',
+    'The turn, the music and BMW\'s warnings show over the map': 'Поворот, музыка и предупреждения BMW — поверх карты',
+    'Without the phone\'s map the scales stay and the middle is dark': 'Нет карты телефона — шкалы остаются, середина тёмная',
+    'Before a speed camera its limit stands by the speed': 'Перед камерой рядом со скоростью стоит её лимит',
+    'The road\'s own limit does not reach us: BMW does not give it to apps': 'Знака самой дороги нет: BMW не отдаёт его приложениям',
+    'It is the phone\'s picture enlarged: small street names are a little soft': 'Это увеличенная картинка телефона: мелкие названия улиц чуть размыты',
+    'How bright the map is at night: the tile {0}': 'Яркость карты ночью: плитка {0}',
+    'With the arrows beside the cluster\'s picture find the theme {0}': 'Стрелками у картинки приборов найдите тему «{0}»',
+    'Parked, look from the driver\'s seat: are the scales and the edges seen whole? Take a photo': 'На стоянке посмотрите с водительского места: шкалы и края видны целиком? Сделайте фото',
 });
 
 module.exports = {

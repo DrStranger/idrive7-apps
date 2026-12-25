@@ -65,7 +65,7 @@ const MODE_KEY = { comfort: 'inComfort', sport: 'inSport', eco: 'inEco' };
 const PHEV_KEY = { hybrid: 'inHybrid', electric: 'inElectric' };
 const CALS = ['grid', 'mapcal', 'wincal'];      // the calibration pictures (About > Developer > Calibration)
 // 0.36.0: their names (no longer app.json options: not in the kit's list or BMW's, only the developer's «Калибровка»)
-const CAL_NAMES = { grid: 'Calibration grid', mapcal: 'Map calibration', wincal: 'Window calibration' };
+const CAL_NAMES = { grid: 'Calibration grid', mapcal: 'Map calibration', wincal: 'Window calibration', bmwdials: 'Test over BMW\'s dials' };
 const MODE_NAME = { inComfort: 'COMFORT', inSport: 'SPORT', inSportInd: 'SPORT INDIVIDUAL', inEco: 'ECO PRO', inHybrid: 'HYBRID', inElectric: 'ELECTRIC' };
 const TONE = { fault: C.amber, news: C.blueHi, task: C.amber, demo: C.blueHi, wait: C.blueHi, map: C.amber, ok: C.green, off: C.dim };
 
@@ -731,7 +731,9 @@ class Page {
         cv.strokeRoundRect(x, y, w, h, 10, 1, '#ffffff14');
     }
 
-    /* ---------- the gallery (ui_spec 3.3): 5 x 3 cards, over the main screen or Themes by mode ---------- */
+    /* ---------- the gallery (ui_spec 3.3): 5 x 3 cards, over the main screen or Themes by mode; 0.39.0: more than 15
+     * looks (the cluster's 14 themes with «Как в SPORT» and BMW's own) take 6 x 3, narrower cards with the same picture
+     * ---------- */
     galleryView(cv, v, bottom) {
         const e = this.E[v.eng];
         if (!e || !e.hud) { this.stack.pop(); return; }
@@ -745,9 +747,10 @@ class Page {
         if (v.from === 'modes') list = (SAME_KEYS[v.key] ? ['same'] : []).concat(list.indexOf('off') < 0 ? ['off'] : [], list);
         const stock = this.offCard(e);
         // from the main screen (no «Как в SPORT» there): SPORT INDIVIDUAL's «Как в SPORT» marks SPORT's theme (0.36.0)
-        const cur = v.from === 'modes' ? this.get(e, v.key) : this.themeOf(e, v.key), x0 = 16 + (1568 - (5 * 316 - 16)) / 2;
-        list.slice(0, 15).forEach((name, i) => {
-            const x = x0 + (i % 5) * 316, y = 110 + Math.floor(i / 5) * 138, cw = 300, ch = 128, sel = name === cur;
+        const cur = v.from === 'modes' ? this.get(e, v.key) : this.themeOf(e, v.key), cols = list.length > 15 ? 6 : 5;
+        const cw = cols > 5 ? 248 : 300, x0 = 16 + (1568 - (cols * (cw + 16) - 16)) / 2;
+        list.slice(0, cols * 3).forEach((name, i) => {
+            const x = x0 + (i % cols) * (cw + 16), y = 110 + Math.floor(i / cols) * 138, ch = 128, sel = name === cur;
             glass(cv, x, y, cw, ch, sel);
             this.picture(cv, e, name, 'small', x + (cw - 224) / 2, y + 8, 224, 84);
             const label = name === 'off' ? (stock.pic ? stock.name : L('Stock BMW')) : name === 'same' ? this.sameLabel(v.key) : this.themeName(e, name);

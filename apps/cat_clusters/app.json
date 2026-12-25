@@ -1,14 +1,14 @@
 {
   "id": "cat_clusters",
   "title": "Cat Clusters",
-  "description": "Includes the phone's map: the Store also installs Maps on cluster, the map engine, which changes CarPlay so that the map goes to the cluster (one iDrive restart at the first install; can be turned off in Map). Cluster themes and HUD layouts in one app. The instrument cluster in GT3, M, M view, Vector (with a music panel), Sport, Minimal, Track (a G-ball in SPORT and SPORT+), Drag, Rally, Retro 80s, Cruise, Dyno or Ribbon; the windshield HUD in Daily, Auto, Sport, Redline, Minimal, Shift only, Boost, Warm-up, Track, Cruise, Retro, M view or Vector, with directions. Shift lights, boost, temps, tyres, a G-meter, 0-100 and 80-120 timed on every drive. Speed cameras on the cluster and the HUD from a database of camera places that only your own server gives, once it has accepted the car, off where the law bans them; with a route, not on the road you turn off. After each update the page says in plain words what changed and what to do. Replaces Cluster Themes RU and HUD Widgets RU",
+  "description": "Includes the phone's map: the Store also installs Maps on cluster, the map engine, which changes CarPlay so that the map goes to the cluster (one iDrive restart at the first install; can be turned off in Map). Cluster themes and HUD layouts in one app. The instrument cluster in Map (the phone's map across the whole of it, the scales round it), GT3, M, M view, Vector (with a music panel), Sport, Minimal, Track (a G-ball in SPORT and SPORT+), Drag, Rally, Retro 80s, Cruise, Dyno or Ribbon; the windshield HUD in Daily, Auto, Sport, Redline, Minimal, Shift only, Boost, Warm-up, Track, Cruise, Retro, M view or Vector, with directions. Shift lights, boost, temps, tyres, a G-meter, 0-100 and 80-120 timed on every drive. Speed cameras on the cluster and the HUD from a database of camera places that only your own server gives, once it has accepted the car, off where the law bans them; with a route, not on the road you turn off. Replaces Cluster Themes RU and HUD Widgets RU",
   "texts": {
     "ru": {
       "title": "Cat Clusters",
-      "description": "Вместе с приложением Store ставит движок карты (Maps on cluster): он меняет CarPlay, чтобы карта телефона шла на приборы. При первой установке нужен один перезапуск iDrive, выключается в «Карте». Темы приборной панели и раскладки HUD в одном приложении. Приборы: GT3, M, M view, Vector (с панелью музыки), Sport, Minimal, Track (шар перегрузок в SPORT и SPORT+), Drag, Rally, Retro 80s, Cruise, Dyno или Ribbon; HUD: Daily, Auto, Sport, Redline, Minimal, Shift only, Boost, Warm-up, Track, Cruise, Retro, M view или Vector, с подсказками поворотов. Лампы переключения, наддув, температуры, шины, G-метр, замеры 0-100 и 80-120 в каждой поездке. Камеры на приборах и HUD по базе мест камер, которую даёт только ваш собственный сервер и только после привязки машины; где закон их запрещает, они выключены; с маршрутом — не на дороге, с которой вы сворачиваете. После каждого обновления страница простыми словами говорит, что изменилось и что сделать. Заменяет Cluster Themes RU и HUD Widgets RU"
+      "description": "Вместе с приложением Store ставит движок карты (Maps on cluster): он меняет CarPlay, чтобы карта телефона шла на приборы. При первой установке нужен один перезапуск iDrive, выключается в «Карте». Темы приборной панели и раскладки HUD в одном приложении. Приборы: Карта (карта телефона на весь экран, шкалы вокруг неё), GT3, M, M view, Vector (с панелью музыки), Sport, Minimal, Track (шар перегрузок в SPORT и SPORT+), Drag, Rally, Retro 80s, Cruise, Dyno или Ribbon; HUD: Daily, Auto, Sport, Redline, Minimal, Shift only, Boost, Warm-up, Track, Cruise, Retro, M view или Vector, с подсказками поворотов. Лампы переключения, наддув, температуры, шины, G-метр, замеры 0-100 и 80-120 в каждой поездке. Камеры на приборах и HUD по базе мест камер, которую даёт только ваш собственный сервер и только после привязки машины; где закон их запрещает, они выключены; с маршрутом — не на дороге, с которой вы сворачиваете. Заменяет Cluster Themes RU и HUD Widgets RU"
     }
   },
-  "version": "0.38.0",
+  "version": "0.39.0",
   "requires": {
     "cluster-render": "0.8.2",
     "cat-clusters-mirror": "0.5.0",
@@ -267,6 +267,10 @@
           "Off (BMW's own cluster)"
         ],
         [
+          "bigmap",
+          "Map"
+        ],
+        [
           "gt3",
           "GT3"
         ],
@@ -337,6 +341,10 @@
           "Off (BMW's own cluster)"
         ],
         [
+          "bigmap",
+          "Map"
+        ],
+        [
           "gt3",
           "GT3"
         ],
@@ -401,6 +409,10 @@
           "Off (BMW's own cluster)"
         ],
         [
+          "bigmap",
+          "Map"
+        ],
+        [
           "gt3",
           "GT3"
         ],
@@ -463,6 +475,10 @@
         [
           "off",
           "Off (BMW's own cluster)"
+        ],
+        [
+          "bigmap",
+          "Map"
         ],
         [
           "gt3",
@@ -534,6 +550,10 @@
           "Off (BMW's own cluster)"
         ],
         [
+          "bigmap",
+          "Map"
+        ],
+        [
           "gt3",
           "GT3"
         ],
@@ -601,6 +621,10 @@
         [
           "off",
           "Off (BMW's own cluster)"
+        ],
+        [
+          "bigmap",
+          "Map"
         ],
         [
           "gt3",

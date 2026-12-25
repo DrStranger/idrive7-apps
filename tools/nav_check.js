@@ -21,7 +21,8 @@
  *      (wocPeer), one log line per change of source.
  *   5. hud.js _mapHostRect: Track's window shows the frame's 864x367 at 112,75 (the car at 49 % / 75 %); GT3, M view,
  *      Sport and Vector exactly as before 0.28.0; M (the other low window) the car whole too; every part inside the
- *      frame and of its window's shape.
+ *      frame and of its window's shape. (0.39.0) Map: the part its "holePart" names, 1.5 times enlarged, the car in the
+ *      lower middle and clear of everything the theme draws there; layouts.js refuses a wrong "holePart".
  *   6. Track's nav widget: in the map window's top-left (inside its rounded inner rect), clear of the car, on the
  *      window's connection over the hosted map, shown by "showWhen" (mapLive kept), "brief" (BMW's own turn drawn
  *      with the arrow and the distance alone: no street, lanes or "then", the plate as narrow as Maps on cluster's),
@@ -373,7 +374,7 @@ const CAR = [535, 350];
     ok(Math.abs(tr.w / tr.h - tr.src_w / tr.src_h) / (tr.w / tr.h) < 0.005 && Math.abs(tr.w / tr.src_w - 0.785) < 0.001, 'Track: the part has the window\'s shape, at 0.785 (one scale both ways)', (tr.w / tr.src_w).toFixed(4) + ' / ' + (tr.h / tr.src_h).toFixed(4));
     const files = fs.readdirSync(PANEL).filter((f) => /\.json$/.test(f));
     const withMap = files.map((f) => ({ f, l: JSON.parse(fs.readFileSync(path.join(PANEL, f), 'utf8')) })).filter((o) => o.l.widgets.some((w) => w.holeWhen === 'mapUp' && Array.isArray(w.hole)));
-    ok(withMap.length === 6, 'six panel layouts have a map window (GT3, M, M view, Sport, Track, Vector)', withMap.map((o) => o.f).join(' '));
+    ok(withMap.length === 7, 'seven panel layouts have a map window (GT3, M, M view, Map, Sport, Track, Vector)', withMap.map((o) => o.f).join(' '));
     withMap.forEach((o) => {
         const r = hostRect(o.l), was = oldRect(o.l);
         const inside = r.src_x >= 0 && r.src_y >= 0 && r.src_x + r.src_w <= MAP_SLOT[2] && r.src_y + r.src_h <= MAP_SLOT[3];
@@ -382,12 +383,32 @@ const CAR = [535, 350];
         const carIn = CAR[0] > r.src_x && CAR[0] < r.src_x + r.src_w && CAR[1] + 25 <= r.src_y + r.src_h && CAR[1] - 28 >= r.src_y;
         ok(carIn, o.f + ': the phone\'s car (its arrow about y 322..375) whole in the window', S(r));
         if (['gt3.json', 'mview.json', 'sport.json', 'vector.json'].indexOf(o.f) >= 0) ok(S(r) === S(was) && r.x === was.x && r.w === was.w, o.f + ': as before 0.28.0 (' + S(was) + ')', S(r));
+        else if (o.f === 'bigmap.json') ok(S(r) === '0,62,1088,364' && Math.abs(r.w / r.src_w - 1.5) < 0.001 && r.w >= 1632 && r.h >= 486, o.f + ': the part its "holePart" names, 1.5 times enlarged, ' + r.w + 'x' + r.h, S(r));
         else ok(S(r) !== S(was), o.f + ': a low window: the frame scaled now (was ' + S(was) + ')', S(r));
     });
     // a window wider than the frame's at 0.785, as low: as wide as the frame, the car still at 75 %
     const wide = hostRect({ widgets: [{ holeWhen: 'mapUp', hole: [400, 200, 912, 312], holeInset: 6 }] });
     ok(wide.src_w === 1088 && wide.src_x === 0 && Math.abs((CAR[1] - wide.src_y) / wide.src_h - 0.75) < 0.01, 'a low window wider than 854 px: the frame\'s whole width, the car at 75 %', S(wide));
     ok(hostRect({ widgets: [{ holeWhen: 'mapUp', hole: [0, 0, 60, 30] }] }) === null, 'a window under 64x32: no host');
+
+    // 0.39.0 Map: where the car stands, and what of ours is there; a "holePart" layouts.js takes and refuses
+    const L = JSON.parse(fs.readFileSync(path.join(PANEL, 'bigmap.json'), 'utf8')), b = hostRect(L);
+    const cx = b.x + (CAR[0] - b.src_x) * b.w / b.src_w, cy = b.y + (CAR[1] - b.src_y) * b.h / b.src_h, half = 32 * b.w / b.src_w;
+    const box = { x: cx - half, y: cy - half * 0.86, w: 2 * half, h: 2 * half * 0.86 };
+    const over = L.widgets.filter((w) => w.type !== 'rim' && w.x < box.x + box.w && box.x < w.x + w.w && w.y < box.y + box.h && box.y < w.y + w.h).map((w) => w.id);
+    const rim = L.widgets.find((w) => w.type === 'rim'), hidden = (rim.shades || []).filter((g) => g.showWhen !== 'camLights' && g.at[0] - 62 < box.x + box.w && box.x < g.at[0] + g.at[2] + 62 && g.at[1] - 62 < box.y + box.h);
+    // the middle, where nothing may keep the road from sight: 190 px of it each side of the car, up to the top
+    const road = L.widgets.filter((w) => w.type !== 'rim' && !(w.class === 'overlay' && w.conn === 2) && !/^no_map|^map_off/.test(w.id) && w.type !== 'lights' && w.x < cx + 190 && cx - 190 < w.x + w.w && w.y < 640 && w.y + w.h > 110).map((w) => w.id);
+    ok(Math.abs(cx - 960) < 40 && cy > 460 && cy < 560 && !over.length && !hidden.length && !road.length,
+        'Map: the car at ' + Math.round(cx) + ',' + Math.round(cy) + ' (the lower middle), nothing of ours over it, no dark ground at it, the road ahead free', over.concat(road).join(' '));
+    const Layouts = require(path.join(SHARED, 'layouts.js')), val = Layouts.prototype._validate;
+    const says = (part, more) => {
+        const l = { schemaVersion: 2, widgets: [Object.assign({ id: 'w', type: 'fill', x: 0, y: 0, w: 1920, h: 660, hole: [144, 90, 1632, 546], holeInset: 0, holeWhen: 'mapUp', holePart: part }, more)] };
+        try { val.call({ size: [1920, 720], target: 'panel' }, l, 't', [1920, 720]); return ''; } catch (e) { return e.message; }
+    };
+    ok(says([0, 62, 1088, 364]) === '' && says([100, 50, 816, 273]) === '', 'layouts.js: a "holePart" inside the picture and of the window\'s shape is taken', says([0, 62, 1088, 364]) || says([100, 50, 816, 273]));
+    const wrong = [[0, 120, 1088, 364], [-1, 62, 1088, 364], [0, 62.5, 1088, 364], [0, 62, 1088], [0, 0, 1088, 480], [0, 0, 60, 20], 'all'].filter((q) => !/holePart/.test(says(q)));
+    ok(!wrong.length && /without a "hole"/.test(says([0, 62, 1088, 364], { hole: undefined })), 'layouts.js: one outside the picture, not whole numbers, too small, of another shape or without a hole is refused', JSON.stringify(wrong));
 })();
 
 /* ---------------- 6. Track's nav widget ---------------- */
@@ -678,7 +699,7 @@ async function mapNight() {
     const schema = JSON.parse(fs.readFileSync(path.join(APP, 'app.json'), 'utf8')).settings;
     const store = { schema, get: (k) => { const it = schema.find((x) => x.key === k); return it ? it.default : undefined; },
         item: (k) => schema.find((x) => x.key === k), onChange() {} };
-    const STATES = ['mapUp', 'alertUp', 'alertRed', 'alertAmber', 'ribScale'];   // hud.js setting() answers them itself
+    const STATES = ['mapUp', 'alertUp', 'alertRed', 'alertAmber', 'ribScale', 'canMask', 'canCut'];   // hud.js setting() answers them itself
     [['cluster', 'panel'], ['hud', 'hud']].forEach((e) => {
         const view = new SettingsView(store, { prefix: ENGINES[e[0]].prefix, own: ENGINES[e[0]].own, shared: SHARED_KEYS });
         const dir = path.join(APP, e[1], 'layouts'), bad = [];

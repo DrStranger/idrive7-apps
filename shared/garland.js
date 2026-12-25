@@ -107,6 +107,7 @@ function obstaclesOf(G, shown, camera) {
             // M view: its scale line (left, and mirrored right) with the red / orange rev marks just outside it
             pathPoints(w.path, w.arcs, 6).forEach((pt) => { col(w.x + pt[0], w.y + pt[1] - 22); col(1920 - (w.x + pt[0]), w.y + pt[1] - 22); });
         }
+        if (w.type === 'rim') add(0, 0, 1920, w.y + w.h);        // Map: its line runs too near the hood line for a whole string (as Track: none)
         if (w.type === 'vdash') {
             // Vector: its bracket lines, the rev counter's ring, the gauge rings and the music panel
             (w.segs || []).forEach((g) => {

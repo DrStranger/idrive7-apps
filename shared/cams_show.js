@@ -13,7 +13,8 @@
  *   show.start() / show.stop()         the 250 ms timer only while «Камеры: предупреждать» is on; stop(): the open
  *                                      drive's line, the file gone (the app's exit)
  *   show.note(t, peek)                 the cluster's box: the camera's notification, the «КАМЕРЫ НЕ РАБОТАЮТ» card, or
- *                                      null; { kind: 'cam', red, tone, head, title, sub, sign, bar, code, ahead }.
+ *                                      null; { kind: 'cam', red, tone, head, title, sub, sign, bar, code, ahead,
+ *                                      dist (Latin: «350 m», the theme's sign), id (one target) }.
  *                                      peek: asked only (bmw_alerts.js camAhead), the card is not started by it
  *   show.mapHead()                     Track's map head while a camera is up (Latin, capitals), or null
  *   show.pill()                        our own HUD's picture (route 'own'): cam_draw.js pill()'s p plus urgent, or null
@@ -160,7 +161,7 @@ function noteOf(g, lang) {
     if (g.phase === 'ahead' && g.warn > 0 && isNum(g.m)) bar = clamp01(g.m / g.warn);
     else if (g.phase === 'inside' && g.len > 0 && isNum(g.m)) bar = clamp01(g.m / g.len);
     return { kind: 'cam', red: g.code === 'r', tone: g.code === 'n' ? 'cam' : '', head: headOf(g, w), title, sub, sign: g.lim > 0 ? g.lim : 0,
-        bar: Math.round(bar * 50) / 50, code: g.code, ahead: g.phase === 'ahead' };
+        bar: Math.round(bar * 50) / 50, code: g.code, ahead: g.phase === 'ahead', dist: isNum(g.shown) ? dist(g.shown, 'en') : '', id: g.id || 0 };
 }
 /** The map head (Track): Latin capitals, the head font's characters only. */
 function headLine(g) {

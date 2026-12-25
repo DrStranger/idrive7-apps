@@ -1,0 +1,1042 @@
+{
+  "schemaVersion": 2,
+  "name": "Карта",
+  "theme": "bigmap",
+  "mapLive": true,
+  "mapStrict": true,
+  "packWaste": 6,
+  "_about": "The phone's map across the cluster. Made by design/make_bigmap.py: edit the script, not this file.",
+  "widgets": [
+    {
+      "id": "rim",
+      "type": "rim",
+      "z": 1,
+      "x": 0,
+      "y": 0,
+      "w": 1920,
+      "h": 660,
+      "line": [
+        [
+          960,
+          648
+        ],
+        [
+          262,
+          648,
+          140
+        ],
+        [
+          30,
+          364,
+          140
+        ],
+        [
+          330,
+          104,
+          320
+        ],
+        [
+          960,
+          52
+        ]
+      ],
+      "zero": 384,
+      "top": 700,
+      "glow": 58,
+      "digit": 26,
+      "speed": {
+        "metric": {
+          "marks": [
+            0,
+            20,
+            40,
+            60,
+            100,
+            140,
+            200,
+            260
+          ],
+          "steps": [
+            10,
+            4,
+            3,
+            6,
+            5
+          ]
+        },
+        "us": {
+          "marks": [
+            0,
+            10,
+            20,
+            30,
+            40,
+            60,
+            80,
+            120,
+            160
+          ],
+          "steps": [
+            10,
+            4,
+            4,
+            8,
+            6
+          ]
+        }
+      },
+      "rpmMax": 7000,
+      "rpmSteps": [
+        10,
+        10,
+        0
+      ],
+      "gauges": [
+        752,
+        968,
+        44,
+        0.125
+      ],
+      "hole": [
+        144,
+        90,
+        1632,
+        546
+      ],
+      "holeWhen": "mapUp",
+      "holeInset": 0,
+      "holePart": [
+        0,
+        62,
+        1088,
+        364
+      ],
+      "melt": [
+        50,
+        40,
+        22,
+        60
+      ],
+      "shades": [
+        {
+          "at": [
+            262,
+            450,
+            250,
+            84
+          ],
+          "hug": [
+            "speed"
+          ]
+        },
+        {
+          "at": [
+            1452,
+            548,
+            60,
+            44
+          ]
+        },
+        {
+          "at": [
+            1200,
+            256,
+            400,
+            60
+          ],
+          "showWhen": "media",
+          "hug": [
+            "song",
+            "artist"
+          ]
+        },
+        {
+          "at": [
+            376,
+            350,
+            150,
+            40
+          ],
+          "showWhen": "navUp"
+        },
+        {
+          "at": [
+            548,
+            590,
+            110,
+            20
+          ],
+          "showWhen": "camSign"
+        },
+        {
+          "at": [
+            790,
+            124,
+            340,
+            10
+          ],
+          "showWhen": "camLights"
+        }
+      ],
+      "progress": [
+        1200,
+        334,
+        400
+      ]
+    },
+    {
+      "id": "lights",
+      "type": "lights",
+      "z": 4,
+      "x": 780,
+      "y": 74,
+      "w": 360,
+      "h": 22,
+      "count": 12,
+      "split": [
+        173,
+        187
+      ],
+      "tail": 0,
+      "round": true,
+      "colors": [
+        "fg",
+        "arc",
+        "hot"
+      ],
+      "off": 0.12,
+      "idle": false,
+      "from": 5800,
+      "cameraY": 118
+    },
+    {
+      "id": "spd_km0",
+      "type": "text",
+      "z": 5,
+      "x": 366,
+      "y": 583,
+      "w": 36,
+      "h": 36,
+      "text": "0",
+      "font": "k_scale",
+      "color": "fg",
+      "align": "center",
+      "toggle": "!units=us"
+    },
+    {
+      "id": "spd_km1",
+      "type": "text",
+      "z": 5,
+      "x": 240,
+      "y": 544,
+      "w": 62,
+      "h": 36,
+      "text": "20",
+      "font": "k_scale",
+      "color": "fg",
+      "align": "center",
+      "toggle": "!units=us"
+    },
+    {
+      "id": "spd_km2",
+      "type": "text",
+      "z": 5,
+      "x": 136,
+      "y": 416,
+      "w": 62,
+      "h": 36,
+      "text": "40",
+      "font": "k_scale",
+      "color": "fg",
+      "align": "center",
+      "toggle": "!units=us"
+    },
+    {
+      "id": "spd_km3",
+      "type": "text",
+      "z": 5,
+      "x": 124,
+      "y": 326,
+      "w": 62,
+      "h": 36,
+      "text": "60",
+      "font": "k_scale",
+      "color": "fg",
+      "align": "center",
+      "toggle": "!units=us"
+    },
+    {
+      "id": "spd_km4",
+      "type": "text",
+      "z": 5,
+      "x": 223,
+      "y": 232,
+      "w": 88,
+      "h": 36,
+      "text": "100",
+      "font": "k_scale",
+      "color": "fg",
+      "align": "center",
+      "toggle": "!units=us"
+    },
+    {
+      "id": "spd_km5",
+      "type": "text",
+      "z": 5,
+      "x": 337,
+      "y": 147,
+      "w": 88,
+      "h": 36,
+      "text": "140",
+      "font": "k_scale",
+      "color": "fg",
+      "align": "center",
+      "toggle": "!units=us"
+    },
+    {
+      "id": "spd_km6",
+      "type": "text",
+      "z": 5,
+      "x": 491,
+      "y": 119,
+      "w": 88,
+      "h": 36,
+      "text": "200",
+      "font": "k_scale",
+      "color": "fg",
+      "align": "center",
+      "toggle": "!units=us"
+    },
+    {
+      "id": "spd_km7",
+      "type": "text",
+      "z": 5,
+      "x": 660,
+      "y": 105,
+      "w": 88,
+      "h": 36,
+      "text": "260",
+      "font": "k_scale",
+      "color": "fg",
+      "align": "center",
+      "toggle": "!units=us"
+    },
+    {
+      "id": "spd_us0",
+      "type": "text",
+      "z": 5,
+      "x": 366,
+      "y": 583,
+      "w": 36,
+      "h": 36,
+      "text": "0",
+      "font": "k_scale",
+      "color": "fg",
+      "align": "center",
+      "toggle": "units=us"
+    },
+    {
+      "id": "spd_us1",
+      "type": "text",
+      "z": 5,
+      "x": 248,
+      "y": 553,
+      "w": 62,
+      "h": 36,
+      "text": "10",
+      "font": "k_scale",
+      "color": "fg",
+      "align": "center",
+      "toggle": "units=us"
+    },
+    {
+      "id": "spd_us2",
+      "type": "text",
+      "z": 5,
+      "x": 163,
+      "y": 449,
+      "w": 62,
+      "h": 36,
+      "text": "20",
+      "font": "k_scale",
+      "color": "fg",
+      "align": "center",
+      "toggle": "units=us"
+    },
+    {
+      "id": "spd_us3",
+      "type": "text",
+      "z": 5,
+      "x": 112,
+      "y": 360,
+      "w": 62,
+      "h": 36,
+      "text": "30",
+      "font": "k_scale",
+      "color": "fg",
+      "align": "center",
+      "toggle": "units=us"
+    },
+    {
+      "id": "spd_us4",
+      "type": "text",
+      "z": 5,
+      "x": 166,
+      "y": 281,
+      "w": 62,
+      "h": 36,
+      "text": "40",
+      "font": "k_scale",
+      "color": "fg",
+      "align": "center",
+      "toggle": "units=us"
+    },
+    {
+      "id": "spd_us5",
+      "type": "text",
+      "z": 5,
+      "x": 274,
+      "y": 187,
+      "w": 62,
+      "h": 36,
+      "text": "60",
+      "font": "k_scale",
+      "color": "fg",
+      "align": "center",
+      "toggle": "units=us"
+    },
+    {
+      "id": "spd_us6",
+      "type": "text",
+      "z": 5,
+      "x": 383,
+      "y": 132,
+      "w": 62,
+      "h": 36,
+      "text": "80",
+      "font": "k_scale",
+      "color": "fg",
+      "align": "center",
+      "toggle": "units=us"
+    },
+    {
+      "id": "spd_us7",
+      "type": "text",
+      "z": 5,
+      "x": 512,
+      "y": 118,
+      "w": 88,
+      "h": 36,
+      "text": "120",
+      "font": "k_scale",
+      "color": "fg",
+      "align": "center",
+      "toggle": "units=us"
+    },
+    {
+      "id": "spd_us8",
+      "type": "text",
+      "z": 5,
+      "x": 660,
+      "y": 105,
+      "w": 88,
+      "h": 36,
+      "text": "160",
+      "font": "k_scale",
+      "color": "fg",
+      "align": "center",
+      "toggle": "units=us"
+    },
+    {
+      "id": "rpm0",
+      "type": "text",
+      "z": 5,
+      "x": 1518,
+      "y": 583,
+      "w": 36,
+      "h": 36,
+      "text": "0",
+      "font": "k_scale",
+      "color": "fg",
+      "align": "center"
+    },
+    {
+      "id": "rpm1",
+      "type": "text",
+      "z": 5,
+      "x": 1638,
+      "y": 551,
+      "w": 36,
+      "h": 36,
+      "text": "1",
+      "font": "k_scale",
+      "color": "fg",
+      "align": "center"
+    },
+    {
+      "id": "rpm2",
+      "type": "text",
+      "z": 5,
+      "x": 1743,
+      "y": 423,
+      "w": 36,
+      "h": 36,
+      "text": "2",
+      "font": "k_scale",
+      "color": "fg",
+      "align": "center"
+    },
+    {
+      "id": "rpm3",
+      "type": "text",
+      "z": 5,
+      "x": 1757,
+      "y": 321,
+      "w": 36,
+      "h": 36,
+      "text": "3",
+      "font": "k_scale",
+      "color": "fg",
+      "align": "center"
+    },
+    {
+      "id": "rpm4",
+      "type": "text",
+      "z": 5,
+      "x": 1647,
+      "y": 219,
+      "w": 36,
+      "h": 36,
+      "text": "4",
+      "font": "k_scale",
+      "color": "fg",
+      "align": "center"
+    },
+    {
+      "id": "rpm5",
+      "type": "text",
+      "z": 5,
+      "x": 1523,
+      "y": 139,
+      "w": 36,
+      "h": 36,
+      "text": "5",
+      "font": "k_scale",
+      "color": "fg",
+      "align": "center"
+    },
+    {
+      "id": "rpm6",
+      "type": "text",
+      "z": 5,
+      "x": 1367,
+      "y": 117,
+      "w": 36,
+      "h": 36,
+      "text": "6",
+      "font": "k_scale",
+      "color": "fg",
+      "align": "center"
+    },
+    {
+      "id": "rpm7",
+      "type": "text",
+      "z": 5,
+      "x": 1198,
+      "y": 103,
+      "w": 36,
+      "h": 36,
+      "text": "7",
+      "font": "k_scale",
+      "color": "fg",
+      "align": "center"
+    },
+    {
+      "id": "speed",
+      "type": "text",
+      "z": 5,
+      "x": 262,
+      "y": 430,
+      "w": 250,
+      "h": 112,
+      "text": "{{speed}}",
+      "font": "c_speed",
+      "color": "fg",
+      "align": "right",
+      "conn": 1,
+      "hugged": true
+    },
+    {
+      "id": "speed_unit",
+      "type": "text",
+      "z": 5,
+      "x": 404,
+      "y": 579,
+      "w": 90,
+      "h": 36,
+      "text": "{{u:speedLc}}",
+      "font": "k_label",
+      "color": "dim",
+      "align": "left"
+    },
+    {
+      "id": "gear",
+      "type": "text",
+      "z": 5,
+      "x": 1436,
+      "y": 541,
+      "w": 80,
+      "h": 36,
+      "text": "{{gear}}",
+      "font": "k_scale",
+      "color": "fg",
+      "align": "right",
+      "hotWhen": "now",
+      "coldWhen": "cold"
+    },
+    {
+      "id": "rpm_unit",
+      "type": "text",
+      "z": 5,
+      "x": 1416,
+      "y": 579,
+      "w": 100,
+      "h": 36,
+      "text": "x1000",
+      "font": "k_label",
+      "color": "dim",
+      "align": "right"
+    },
+    {
+      "id": "song",
+      "type": "text",
+      "z": 5,
+      "x": 1200,
+      "y": 238,
+      "w": 400,
+      "h": 44,
+      "text": "{{mediaTitle}}",
+      "font": "ru_title@32",
+      "color": "fg",
+      "align": "right",
+      "ellipsis": true,
+      "showWhen": "media",
+      "conn": 1,
+      "hugged": true
+    },
+    {
+      "id": "artist",
+      "type": "text",
+      "z": 5,
+      "x": 1200,
+      "y": 284,
+      "w": 400,
+      "h": 35,
+      "text": "{{mediaArtist}}",
+      "font": "ru_artist",
+      "color": "dim",
+      "align": "right",
+      "ellipsis": true,
+      "showWhen": "media",
+      "conn": 1,
+      "hugged": true
+    },
+    {
+      "id": "no_map",
+      "type": "text",
+      "z": 5,
+      "x": 610,
+      "y": 330,
+      "w": 700,
+      "h": 48,
+      "text": "Карта ждёт телефон",
+      "font": "ru_title",
+      "color": "faint",
+      "align": "center",
+      "showWhen": "mapWait",
+      "toggle": "mapInTheme",
+      "conn": 1
+    },
+    {
+      "id": "map_off",
+      "type": "text",
+      "z": 5,
+      "x": 610,
+      "y": 316,
+      "w": 700,
+      "h": 48,
+      "text": "Карта в темах выключена",
+      "font": "ru_title",
+      "color": "faint",
+      "align": "center",
+      "toggle": "!mapInTheme",
+      "conn": 1
+    },
+    {
+      "id": "map_off2",
+      "type": "text",
+      "z": 5,
+      "x": 610,
+      "y": 366,
+      "w": 700,
+      "h": 35,
+      "text": "Включить: Cat Clusters, плитка «Карта»",
+      "font": "ru_artist",
+      "color": "faint",
+      "align": "center",
+      "toggle": "!mapInTheme",
+      "conn": 1
+    },
+    {
+      "id": "cam_limit",
+      "type": "limit",
+      "z": 5,
+      "x": 524,
+      "y": 564,
+      "w": 70,
+      "h": 70
+    },
+    {
+      "id": "cam_dist",
+      "type": "text",
+      "z": 5,
+      "x": 604,
+      "y": 581,
+      "w": 74,
+      "h": 36,
+      "text": "{{camDist}}",
+      "font": "k_label",
+      "color": "fg",
+      "align": "left",
+      "showWhen": [
+        "camSign",
+        "!alertUp"
+      ]
+    },
+    {
+      "id": "fuel_full",
+      "type": "text",
+      "z": 5,
+      "x": 34,
+      "y": 408,
+      "w": 22,
+      "h": 29,
+      "text": "1",
+      "font": "r_label",
+      "color": "dim",
+      "align": "center"
+    },
+    {
+      "id": "fuel_empty",
+      "type": "text",
+      "z": 5,
+      "x": 200,
+      "y": 626,
+      "w": 22,
+      "h": 29,
+      "text": "0",
+      "font": "r_label",
+      "color": "dim",
+      "align": "center"
+    },
+    {
+      "id": "oil_value",
+      "type": "text",
+      "z": 5,
+      "x": 1822,
+      "y": 596,
+      "w": 80,
+      "h": 36,
+      "text": "{{oil}}°",
+      "font": "k_label",
+      "color": "fg",
+      "align": "left"
+    },
+    {
+      "id": "oil_icon",
+      "type": "icon",
+      "icon": "oilcan",
+      "z": 5,
+      "x": 1776,
+      "y": 601,
+      "w": 38,
+      "h": 26,
+      "color": "dim"
+    },
+    {
+      "id": "strip_cover_l",
+      "type": "fill",
+      "class": "content",
+      "z": 0,
+      "x": 0,
+      "y": 660,
+      "w": 1380,
+      "h": 60,
+      "color": "bg",
+      "stripRow": "l"
+    },
+    {
+      "id": "strip_cover_r",
+      "type": "fill",
+      "class": "content",
+      "z": 0,
+      "x": 1460,
+      "y": 660,
+      "w": 460,
+      "h": 60,
+      "color": "bg",
+      "stripRow": "r"
+    },
+    {
+      "id": "strip_fuel",
+      "type": "icon",
+      "icon": "fuel",
+      "x": 118,
+      "y": 672,
+      "w": 30,
+      "h": 34,
+      "color": "dim",
+      "fuelLow": 0.125,
+      "stripRow": "l",
+      "z": 3
+    },
+    {
+      "id": "strip_range",
+      "type": "text",
+      "z": 3,
+      "x": 150,
+      "y": 670,
+      "w": 90,
+      "h": 37,
+      "text": "{{range}}",
+      "font": "k_val",
+      "color": "fg",
+      "align": "right",
+      "stripRow": "l",
+      "fuelLow": 0.125
+    },
+    {
+      "id": "strip_range_u",
+      "type": "text",
+      "z": 3,
+      "x": 248,
+      "y": 675,
+      "w": 50,
+      "h": 36,
+      "text": "{{u:distLc}}",
+      "font": "k_label",
+      "color": "dim",
+      "align": "left",
+      "stripRow": "l"
+    },
+    {
+      "id": "strip_time",
+      "type": "text",
+      "z": 3,
+      "x": 336,
+      "y": 670,
+      "w": 110,
+      "h": 37,
+      "text": "{{time}}",
+      "font": "k_val",
+      "color": "fg",
+      "align": "center",
+      "stripRow": "l"
+    },
+    {
+      "id": "strip_ampm",
+      "type": "text",
+      "z": 3,
+      "x": 450,
+      "y": 675,
+      "w": 50,
+      "h": 36,
+      "text": "{{ampmLc}}",
+      "font": "k_label",
+      "color": "dim",
+      "align": "left",
+      "stripRow": "l"
+    },
+    {
+      "id": "strip_mode",
+      "type": "text",
+      "z": 3,
+      "x": 1242,
+      "y": 675,
+      "w": 130,
+      "h": 36,
+      "text": "{{modeS}}",
+      "font": "k_label",
+      "color": "dim",
+      "align": "right",
+      "stripRow": "l",
+      "fit": [
+        "r_label"
+      ]
+    },
+    {
+      "id": "strip_out",
+      "type": "text",
+      "z": 3,
+      "x": 1500,
+      "y": 670,
+      "w": 90,
+      "h": 37,
+      "text": "{{ambient}}",
+      "font": "k_val",
+      "color": "fg",
+      "align": "right",
+      "stripRow": "r"
+    },
+    {
+      "id": "strip_out_u",
+      "type": "text",
+      "z": 3,
+      "x": 1598,
+      "y": 675,
+      "w": 50,
+      "h": 36,
+      "text": "{{u:temp}}",
+      "font": "k_label",
+      "color": "dim",
+      "align": "left",
+      "stripRow": "r"
+    },
+    {
+      "type": "box",
+      "class": "overlay",
+      "z": 7,
+      "conn": 2,
+      "x": 680,
+      "y": 594,
+      "w": 560,
+      "h": 118,
+      "head": 30,
+      "radius": 6,
+      "cut": [
+        38,
+        30
+      ],
+      "border": 2,
+      "fill": [
+        6,
+        7,
+        9,
+        255
+      ],
+      "id": "alert_amber",
+      "headColor": [
+        255,
+        176,
+        0,
+        255
+      ],
+      "line": [
+        255,
+        176,
+        0,
+        255
+      ],
+      "showWhen": "alertAmber"
+    },
+    {
+      "type": "box",
+      "class": "overlay",
+      "z": 7,
+      "conn": 2,
+      "x": 680,
+      "y": 594,
+      "w": 560,
+      "h": 118,
+      "head": 30,
+      "radius": 6,
+      "cut": [
+        38,
+        30
+      ],
+      "border": 2,
+      "fill": [
+        6,
+        7,
+        9,
+        255
+      ],
+      "id": "alert_red",
+      "headColor": "hot",
+      "line": "hot",
+      "showWhen": "alertRed"
+    },
+    {
+      "id": "alert_head",
+      "type": "text",
+      "z": 8,
+      "x": 724,
+      "y": 594,
+      "w": 472,
+      "h": 31,
+      "text": "{{alertHead}}",
+      "font": "ru_artist@22",
+      "color": "ink",
+      "align": "center",
+      "class": "overlay",
+      "conn": 2,
+      "showWhen": "alertUp"
+    },
+    {
+      "id": "alert_title",
+      "type": "text",
+      "z": 8,
+      "x": 694,
+      "y": 625,
+      "w": 532,
+      "h": 46,
+      "text": "{{alertTitle}}",
+      "font": "ru_title",
+      "color": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "align": "center",
+      "ellipsis": true,
+      "fit": [
+        "ru_title@32"
+      ],
+      "class": "overlay",
+      "conn": 2,
+      "showWhen": "alertUp"
+    },
+    {
+      "id": "alert_sub",
+      "type": "text",
+      "z": 8,
+      "x": 694,
+      "y": 668,
+      "w": 532,
+      "h": 34,
+      "text": "{{alertSub}}",
+      "font": "ru_artist",
+      "color": "dim",
+      "align": "center",
+      "ellipsis": true,
+      "class": "overlay",
+      "conn": 2,
+      "showWhen": "alertUp"
+    },
+    {
+      "id": "nav",
+      "type": "nav",
+      "class": "overlay",
+      "z": 20,
+      "x": 356,
+      "y": 332,
+      "w": 200,
+      "h": 76,
+      "showWhen": "mapUp",
+      "align": "left",
+      "brief": true,
+      "unitPx": 26
+    }
+  ]
+}

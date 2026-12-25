@@ -119,7 +119,7 @@ function camHook() {
 }
 setInterval(() => { try { camHook(); } catch (e) { /* the app not up yet */ } }, 1000);
 // the widget types drawn as pixels: a copy of hud.js IMAGE_TYPES (shared/hud.js, "const IMAGE_TYPES"); keep the two in step
-const IMAGE_TYPES = { text: true, scale: true, stripe: true, badge: true, gridlabels: true, icon: true, swatchimg: true, nav: true, garland: true };
+const IMAGE_TYPES = { text: true, scale: true, stripe: true, badge: true, gridlabels: true, icon: true, swatchimg: true, nav: true, garland: true, limit: true };
 const MODE_KEY = { comfort: 'inComfort', sport: 'inSport', eco: 'inEco' };
 const PHEV_KEY = { hybrid: 'inHybrid', electric: 'inElectric' };
 const engineMade = (id) => id === 'demo_tag' || /^garland_/.test(String(id));

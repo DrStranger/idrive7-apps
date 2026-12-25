@@ -54,7 +54,7 @@ export function hideReason(w) {
   const sw = Array.isArray(w.showWhen) ? w.showWhen : (w.showWhen ? [w.showWhen] : []);
   const say = {
     media: 'видно, когда играет музыка', '!media': 'видно, когда музыки нет', mapUp: 'видно, когда открыта карта Waze',
-    '!mapUp': 'прячется, когда открыта карта Waze', alertUp: 'видно при предупреждении BMW', alertRed: 'видно при красном предупреждении',
+    '!mapUp': 'прячется, когда открыта карта Waze', mapWait: 'видно, когда карты нет дольше четырёх секунд', camSign: 'видно перед камерой с лимитом', alertUp: 'видно при предупреждении BMW', alertRed: 'видно при красном предупреждении',
     alertAmber: 'видно при жёлтом предупреждении', '!alertUp': 'прячется при предупреждении BMW',
   };
   const out = sw.map((s) => say[s]).filter(Boolean);

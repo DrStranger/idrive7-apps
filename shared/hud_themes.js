@@ -162,6 +162,19 @@ const THEMES = {
         ink: [12, 12, 14, 255], accent: [0, 150, 224, 255], well: [0, 0, 0, 255],
         bar1: [0, 150, 224, 255], bar2: [40, 92, 200, 255], warn: [226, 39, 46, 255],
     },
+    // Map (layout bigmap.json, design/make_bigmap.py): the phone's map across the cluster, white scales round it on black,
+    // an ember glow behind the numbers. arc: the glow and the pointers; line: the outline and the marks.
+    // nightDim: its whites at night (hud.js NIGHT_DIM 0.6 elsewhere): at 0.6 the numbers sank into the glow and the map.
+    bigmap: {
+        name: 'Map',
+        fg: [246, 248, 252, 255], dim: [170, 178, 192, 255], track: [255, 255, 255, 30], arc: [255, 116, 30, 255],
+        glow: 0, stripe: false,
+        bar: { low: [246, 248, 252], mid: [255, 176, 64], high: [255, 42, 42], midAt: 'shift' },
+        rev: { from: [246, 248, 252], to: [255, 116, 30] },
+        bg: [0, 0, 0, 255], panel: [0, 0, 0, 255], line: [232, 236, 244, 255], head: [226, 228, 232, 255],
+        ink: [12, 12, 14, 255], accent: [255, 116, 30, 255], well: [0, 0, 0, 255], faint: [112, 122, 138, 255],
+        warm: [255, 194, 26, 255], nightDim: 0.86,
+    },
     // Ribbon (layout ribbon.json, Nov 13 2026): calm and premium. One ribbon of light under the hood line fills with the
     // revs (cool white, warming to amber, red at the top), a huge thin speed, thin side columns. Extra roles: gear (the
     // gear number), ribbon (the line's gradient), greeting (the {{holiday}} text). holidays: true = the holiday

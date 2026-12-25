@@ -41,10 +41,12 @@ const TYPES = {
     sdash: ['geo', 'k', 'band', 'ticks', 'fuelSeg', 'oilSeg', 'strip', 'topEnd'],
     mview: ['path', 'scale', 'dial', 'dialAng', 'line'],
     vdash: ['tach', 'segs'],
+    rim: ['line', 'zero', 'top', 'glow', 'speed', 'rpmMax'],
     mtach: ['side', 'y0', 'y8', 'ym', 'xm', 'kTop', 'kBot', 'wBot', 'wTop'],
     icon: ['icon'],
     swatch: [],
     swatchimg: [],
+    probe: ['color', 'ends'],
     boxes: ['boxes'],
     atext: ['text', 'font'],
     dial: ['measure'],
@@ -55,7 +57,9 @@ const TYPES = {
     ribbon: ['curve', 'span'],
     deco: [],
     nav: [],
+    limit: [],
 };
+const MAP_FRAME = [1088, 480];      // the phone's picture (hud.js MAP_SLOT's size)
 const CLASSES = ['ambient', 'content', 'overlay', 'alert'];
 // a layout's name: never an "@" (a sized file's suffix is ours, not part of the name)
 const NAME = /^[a-z0-9_-]+$/i;
@@ -172,6 +176,9 @@ class Layouts {
                 if (!sensors.get(sl.default)) bad('slot "' + sl.id + '": default "' + sl.default + '" is not a sensor (shared/sensors.js)');
             });
         }
+        // windows through every app's layers (0.39.0, a calibration's only: hud.js _cutsOpen); cluster-render takes 8 a target
+        if (p.cutouts !== undefined && !(Array.isArray(p.cutouts) && p.cutouts.length <= 8 && p.cutouts.every((r) => Array.isArray(r) && r.length === 4 && r.every((n) => Number.isInteger(n) && n >= 0)
+            && r[2] > 0 && r[3] > 0 && r[0] + r[2] <= sz[0] && r[1] + r[3] <= sz[1]))) bad('"cutouts" must be up to 8 [x, y, w, h] on the display');
         const ids = {};
         p.widgets.forEach((w, i) => {
             const at = 'widgets[' + i + '] ("' + w.id + '")';
@@ -186,6 +193,21 @@ class Layouts {
             if (w.conn !== undefined && !(Number.isInteger(w.conn) && w.conn >= 0 && w.conn <= 3)) bad(at + ' "conn" must be 0..3 (the connection to cluster-render)');
             if (w.toggle !== undefined && !/^!?[a-zA-Z0-9_]+(=[a-zA-Z0-9_]+)?$/.test(String(w.toggle))) bad(at + ' has a bad toggle "' + w.toggle + '"');
             if (w.hole !== undefined && !(Array.isArray(w.hole) && w.hole.length === 4 && w.hole.every((n) => typeof n === 'number'))) bad(at + ' "hole" must be [x, y, w, h]');
+            // the part of the phone's picture a map window shows: inside the picture, of the window's shape (1 % off at most)
+            if (w.holePart !== undefined) {
+                const q = w.holePart, inset = typeof w.holeInset === 'number' ? w.holeInset : 6;
+                if (!Array.isArray(w.hole)) bad(at + ' has "holePart" without a "hole"');
+                if (!(Array.isArray(q) && q.length === 4 && q.every((n) => Number.isInteger(n) && n >= 0) && q[2] >= 64 && q[3] >= 32
+                    && q[0] + q[2] <= MAP_FRAME[0] && q[1] + q[3] <= MAP_FRAME[1])) bad(at + ' "holePart" must be [x, y, w, h] inside the phone\'s ' + MAP_FRAME.join('x') + ' picture');
+                const shape = (w.hole[2] - 2 * inset) / (w.hole[3] - 2 * inset), part = q[2] / q[3];
+                if (!(Math.abs(shape / part - 1) < 0.01)) bad(at + ' "holePart" is not of the window\'s shape (' + part.toFixed(3) + ', the window ' + shape.toFixed(3) + ')');
+            }
+            if (w.type === 'rim') {      // hud.js RIM_SHADES; what the shader can't tell
+                const whole = (st, n) => Array.isArray(st) && st.length >= n && st.length <= 5 && st.every((v) => Number.isInteger(v) && v >= 0) && st[0] > 0;
+                const sp = w.speed || {};
+                if (!['metric', 'us'].every((k) => sp[k] && Array.isArray(sp[k].marks) && sp[k].marks.length > 2 && sp[k].marks.every((v, j, a) => typeof v === 'number' && (!j || v > a[j - 1])) && whole(sp[k].steps, 3))) bad(at + ' "speed" must have metric and us: rising "marks" and "steps"');
+                if (w.shades !== undefined && !(Array.isArray(w.shades) && w.shades.length <= 6 && w.shades.every((g) => g && Array.isArray(g.at) && g.at.length === 4 && g.at.every((v) => typeof v === 'number')))) bad(at + ' "shades" must be up to 6 { at: [x, y, w, h] }');
+            }
             TYPES[w.type].forEach((k) => { if (w[k] === undefined) bad(at + ' (' + w.type + ') needs "' + k + '"'); });
         });
     }

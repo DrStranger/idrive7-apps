@@ -145,7 +145,8 @@ function cardLine(p) {
     const th = themeNow(p) || '', hudUp = m.hud === 1 && (m.hud_why === '' || m.hud_why === 'shared');
     const clusterUp = m.cluster === 1 && W.state === 'showing' && (W.hosted ? !!th : !th);
     if (clusterUp) {
-        let t = !W.hosted ? L('on BMW\'s cluster') : m.mirror && m.mirror.source === 'mirror' ? L('a copy of CarPlay in the {0} theme', th) : L('in the {0} theme', th);
+        const q = /[^ -~]/.test(th) ? '«' + th + '»' : th;       // 0.39.0: a theme whose name is a word: «в теме «Карта»», on the card «Карта»
+        let t = !W.hosted ? L('on BMW\'s cluster') : m.mirror && m.mirror.source === 'mirror' ? L('a copy of CarPlay in the {0} theme', q) : L('in the {0} theme', q);
         // '?': the engine does not say how the HUD's does, so nothing of it in a green line («Карта» has it, in grey)
         if (m.hud === 1 && m.hud_why !== '?') t = hudUp ? L('{0} and on the HUD', t) : L('{0} · on the HUD: {1}', t, PT.hudWhy(m.hud_why, m.hud_others));
         return { text: t, tone: 'green' };

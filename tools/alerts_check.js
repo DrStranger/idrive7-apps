@@ -720,9 +720,9 @@ function runNotes() {
     return out;
 }
 // the rev scales a block must leave clear: drawn in their whole rect, or along an arc / a blade (sampled below); the
-// composite dashboards (M, Sport, Vector, M view) draw theirs inside one full-screen layer: those are seen on screenshots
+// composite dashboards (M, Sport, Vector, M view, Map) draw theirs inside one full-screen layer: those are seen on screenshots
 const REV_RECT = { shiftbar: true, revbar: true, lights: true, segbar: true, ribbon: true };
-const COMPOSITE = { mdash: true, sdash: true, vdash: true, mview: true };
+const COMPOSITE = { mdash: true, sdash: true, vdash: true, mview: true, rim: true };
 const hit = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 const inRect = (px, py, r) => px >= r.x && px < r.x + r.w && py >= r.y && py < r.y + r.h;
 /** Where a rev scale x is under the box r ('' when clear). */
@@ -913,8 +913,9 @@ async function mapDimThemes() {
         }
     }
     c.setting = own;
-    ok(!bad.length && windows.slice().sort().join(' ') === 'gt3 m mview sport track vector',
-        '11: "Map at night" 80 %: map_dim in the six themes with a window only, on its connection, under its frame, over its hole; 8 layers a connection at most with the DEMO tag',
+    const windowed = ['bigmap', 'gt3', 'm', 'mview', 'sport', 'track', 'vector'].filter((n) => names.indexOf(n) >= 0);
+    ok(!bad.length && windowed.length >= 6 && windows.slice().sort().join(' ') === windowed.join(' '),
+        '11: "Map at night" 80 %: map_dim in the ' + windowed.length + ' themes with a window only, on its connection, under its frame, over its hole; 8 layers a connection at most with the DEMO tag',
         bad.join('; ') + ' | ' + windows.join(' ') + ' | ' + most.join(', '));
     if (VERBOSE) info('11: layers with map_dim', most.join(', '));
 }

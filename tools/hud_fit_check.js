@@ -39,6 +39,12 @@
  *      On the engine (cluster-render faked): GT3 and Sport built with the map down, the map up and down again: no
  *      rebuild, the same layers, the hole cut and closed, the no-map parts hidden and the map parts shown and back; at
  *      most 8 layers a connection with the DEMO tag and "Map at night" 80 %, at most 10 MiB of pixel memory.
+ *      (0.39.0) Map (bigmap.json) as well.
+ *   5c. (0.39.0) Map's scales (widget "rim"): the line's pieces meet and run on in one direction, a corner that does not
+ *      fit or a fourth one is refused; the line on the glass (under the hood line, over the bottom row); every number, in
+ *      both units and on the rev scale, stands at its own mark, beside the line and off the others; the numbers are the
+ *      ones the pointer counts by; the pointers glide (first value at once, then without overshoot, there in 0.4 s); a
+ *      dark ground only while its text shows; design/make_bigmap.py makes the shipped file byte for byte.
  *   6. (0.36.0) The drive mode in every {{mode}} / {{modeS}} text box, both targets: the longest name fits its box in
  *      the font it is drawn in ("fit" as the engine picks it, never cut by "ellipsis"), every character in that font;
  *      {{modeS}} (SPORT+, SPORT IND, ECO PRO IND...) only where the full name does not fit. The names are the engine's
@@ -555,9 +561,9 @@ const readPanel = (name) => readJson(path.join(PANEL_DIR, name + '.json'));
 const panelNames = () => fs.readdirSync(PANEL_DIR).filter((f) => /^[a-z0-9_-]+\.json$/.test(f)).map((f) => f.replace(/\.json$/, '')).sort();
 const J = (x) => JSON.stringify(x);
 const swOf = (w) => [].concat(w.showWhen === undefined ? [] : w.showWhen);
-const mapSw = (w) => swOf(w).filter((s) => s === 'mapUp' || s === '!mapUp');
+const mapSw = (w) => swOf(w).filter((s) => s === 'mapUp' || s === '!mapUp' || s === 'mapWait').map((s) => (s === 'mapWait' ? '!mapUp' : s));   // mapWait: !mapUp, 4 s later
 // the themes that open their window without a rebuild, and the one that builds again
-const LIVE = ['gt3', 'mview', 'sport', 'track', 'vector'], REBUILT = ['m'];
+const LIVE = ['bigmap', 'gt3', 'mview', 'sport', 'track', 'vector'], REBUILT = ['m'];
 
 function mapWindows() {
     console.log('# 5. (0.36.0) the cluster themes\' map windows');
@@ -649,7 +655,7 @@ function rmTree(p) {
 }
 
 async function mapLiveEngine() {
-    console.log('# 5b. (0.36.0) GT3 and Sport on the engine: the map up and down without a rebuild');
+    console.log('# 5b. (0.36.0) GT3, Sport and Map on the engine: the map up and down without a rebuild');
     const crc = require(path.join(SHARED, 'cluster_render_client.js')), CR = crc.ClusterRender || crc;
     const open0 = CR.prototype._open, write0 = CR.prototype._write;
     CR.prototype._open = function () {
@@ -661,7 +667,7 @@ async function mapLiveEngine() {
     CR.prototype._write = function () {};
     const made = [];
     try {
-        for (const name of ['gt3', 'sport']) {
+        for (const name of ['gt3', 'sport', 'bigmap']) {
             const E = await clusterEngine({ c_hudLayout: name, c_mapNight: 80 }, made), h = E.h;
             if (!ok(h.activeName === name && !h.problem && !!h.waze && h.mapLayout === true && h.mapLive === true, name + ': built on the engine, its map window "mapLive"',
                 J([h.activeName, h.problem, !!h.waze, h.mapLayout, h.mapLive]))) continue;
@@ -672,6 +678,7 @@ async function mapLiveEngine() {
             const hw = h.shown.find((w) => w.holeWhen === 'mapUp' && Array.isArray(w.hole)), hx = h.widgets.get(hw.id);
             const u0 = hx.c.uniform;
             hx.c.uniform = function (ref, n, v, o) { if (ref === hx.ref && n === 'u_hole') holes.push(v[2]); return u0.call(this, ref, n, v, o); };
+            h.waze.waited = () => true;      // 4 s without the map are over (fallback_check 10 has the wait itself)
             h.driveMode = 'comfort';         // a drive mode for the mode texts to show (an empty text reads as hidden below)
             const refs0 = h._layerRefs().map((r) => r.key).join(' ');
             const paint = () => h.widgets.forEach((x) => { try { h._update(x, Date.now(), true); } catch (e) { E.lines.push('E paint ' + x.w.id + ': ' + e.message); } });
@@ -679,7 +686,8 @@ async function mapLiveEngine() {
             const shownNow = (x) => (x.sheet || x.w.type === 'text' ? String(x.last || '').split('|')[0] !== '' : x.vis !== false);
             const swapped = h.shown.filter((w) => mapSw(w).length);
             // texts that are legitimately empty (no shift yet, no verdict) say nothing either way
-            const judged = swapped.filter((w) => !(w.type === 'text' && /lastGears|lastShift|verdict/.test(String(w.text))));
+            // (nor does a nav: no route here)
+            const judged = swapped.filter((w) => w.type !== 'nav' && !(w.type === 'text' && /lastGears|lastShift|verdict/.test(String(w.text))));
             const state = (up) => judged.filter((w) => { const x = h.widgets.get(w.id); return !x || shownNow(x) !== (mapSw(w)[0] === (up ? 'mapUp' : '!mapUp')); }).map((w) => w.id);
             paint();
             const down0 = state(false);
@@ -689,7 +697,7 @@ async function mapLiveEngine() {
             const down = state(false), holeDown = holes.slice(-1)[0];
             ok(rebuilds === 0 && h._layerRefs().map((r) => r.key).join(' ') === refs0 && holeUp > 0 && holeDown === 0 && holes.length === 2,
                 name + ': the map up and down: no rebuild, the same ' + refs0.split(' ').length + ' layers, the hole cut (' + holeUp + ' px wide) and closed', J({ rebuilds, holes }));
-            ok(!down0.length && !up.length && !down.length && judged.length >= 10,
+            ok(!down0.length && !up.length && !down.length && judged.length >= (name === 'bigmap' ? 1 : 10),
                 name + ': the ' + judged.length + ' parts that swap with the map: the no-map ones shown and the map ones hidden with it down, the other way round with it up, and back',
                 J({ down0, up, down }));
             const counts = {};
@@ -705,6 +713,130 @@ async function mapLiveEngine() {
         made.forEach((m) => { try { m.h.stop(); } catch (e) { /* stopped */ } rmTree(m.dataDir); });
         CR.prototype._open = open0; CR.prototype._write = write0;
     }
+}
+
+/* ---------------- 5c. the Map theme's scales (0.39.0) ---------------- */
+
+function mapScales() {
+    console.log('# 5c. (0.39.0) Map: the scales on its line');
+    const L = readPanel('bigmap'), rim = L.widgets.find((w) => w.type === 'rim'), R = HudApp.rim, line = R.line(rim.line), sc = R.scale(rim, line);
+    // the pieces: each starts where the last ended and in its direction
+    const kinks = [];
+    for (let i = 1; i < line.arcs.length; i++) {
+        const s = line.cum[i], a = R.at(line, s - 0.5, 0), b = R.at(line, s, 0), c = R.at(line, s + 0.5, 0);
+        const t = Math.atan2(c[1] - b[1], c[0] - b[0]) - Math.atan2(b[1] - a[1], b[0] - a[0]);
+        if (Math.abs(Math.atan2(Math.sin(t), Math.cos(t))) > 0.02 || Math.hypot(c[0] - a[0], c[1] - a[1]) > 1.05) kinks.push(i);
+    }
+    const no = (l) => { try { R.line(l); return false; } catch (e) { return true; } };
+    ok(!kinks.length && line.arcs.length === 7 && no([[0, 0], [10, 0, 400], [10, 10]]) && no([[0, 0], [100, 0, 5], [100, 100, 5], [0, 100, 5], [0, 50, 5], [50, 50]]),
+        'the line: 7 pieces, no kink where they meet; a rounding that does not fit and a fourth corner are refused', J(kinks));
+    const hidden = [];
+    for (let s = 0; s <= line.len; s += 4) {
+        const p = R.at(line, s, 0);
+        if (p[1] < visible.hoodY(p[0]) + 8 || p[1] > 654 || p[0] < 20) hidden.push(p.map(Math.round).join(','));
+    }
+    ok(!hidden.length, 'the line on the glass: 8 px under the hood line or more, over the bottom row', hidden.slice(0, 3).join(' '));
+    ok(sc[0] > 0 && sc[1] < line.len && sc[1] - sc[0] > 1000, 'the scales from ' + Math.round(sc[0]) + ' to ' + Math.round(sc[1]) + ' px along it (' + Math.round(line.len) + ')');
+    // the numbers: at their marks, near the line, off each other, off the big speed and the gear
+    const near = (x, y) => { let best = [1e9, 0]; for (let s = 0; s <= line.len; s += 1) { const p = R.at(line, s, 0), d = Math.hypot(p[0] - x, p[1] - y); if (d < best[0]) best = [d, s]; } return best; };
+    const sets = [['spd_km', rim.speed.metric.marks, false], ['spd_us', rim.speed.us.marks, false], ['rpm', Array.from({ length: rim.rpmMax / 1000 + 1 }, (v, i) => i), true]];
+    const TR = require(path.join(SHARED, 'hud_text.js')).of('panel');
+    const ink = (w) => { const m = TR.measure(w.text, w.font, 0); return { x: w.x + (w.w - m) / 2, y: w.y + 3, w: m, h: w.h - 6 }; };
+    sets.forEach((q) => {
+        const ws = L.widgets.filter((w) => new RegExp('^' + q[0] + '\\d+$').test(w.id)), bad = [], n = q[1].length - 1;
+        if (J(ws.map((w) => Number(w.text))) !== J(q[1])) bad.push('numbers ' + ws.map((w) => w.text) + ', marks ' + q[1]);
+        ws.forEach((w, i) => {
+            const cx = w.x + w.w / 2, cy = w.y + w.h / 2, at = near(q[2] ? 1920 - cx : cx, cy), want = sc[0] + (sc[1] - sc[0]) * i / n;
+            if (Math.abs(at[1] - want) > 6) bad.push(w.id + ' ' + Math.round(at[1] - want) + ' px off its mark');
+            if (at[0] < 44 || at[0] > 90) bad.push(w.id + ' ' + Math.round(at[0]) + ' px from the line');
+            if (w.w < TR.measure(w.text, w.font, 0)) bad.push(w.id + ' wider than its box');
+            const mine = ink(w);
+            L.widgets.filter((v) => v !== w && v.type === 'text' && v.class !== 'overlay' && !/^no_map|^map_off/.test(v.id) && !/^spd_/.test(v.id)).concat(ws.filter((v) => v !== w))
+                .forEach((v) => { const r = /^(spd_|rpm)\S*\d$/.test(v.id) ? ink(v) : v; if (hit(mine, [r.x, r.y, r.x + r.w, r.y + r.h])) bad.push(w.id + ' over ' + v.id); });
+        });
+        ok(ws.length === n + 1 && !bad.length, q[0] + ': ' + q[1].join(' ') + ': each at its own mark, beside the line, off the other texts', bad.slice(0, 4).join('; '));
+        if (!q[2]) {
+            const off = q[1].filter((v, i) => Math.abs(HudApp.scaleFrac(v, q[1]) - i / n) > 1e-9);
+            ok(!off.length && HudApp.scaleFrac(1e4, q[1]) === 1 && HudApp.scaleFrac((q[1][3] + q[1][4]) / 2, q[1]) > 3 / n && HudApp.scaleFrac((q[1][3] + q[1][4]) / 2, q[1]) < 4 / n, q[0] + ': the pointer counts by the same numbers, and stops at the top one', J(off));
+        }
+    });
+    ok(L.widgets.filter((w) => /^spd_km/.test(w.id)).every((w) => w.toggle === '!units=us') && L.widgets.filter((w) => /^spd_us/.test(w.id)).every((w) => w.toggle === 'units=us'), 'km/h or mph by the driver\'s unit');
+    // the pointers: 0 to 100 km/h in one step of the car's, at the engine's 50 ms; the grounds
+    const sent = [], raw = { speed: 0, rpm: 1000, fuel: 0.5, oil: 100 };
+    let media = false;
+    let stale = false, note = null, unit = 'metric', camera = false;
+    const eng = Object.assign(Object.create(HudApp.prototype), { flash: false, setting: (k) => (k === 'units' ? unit : k === 'shiftCue' ? 'countin' : undefined), _raw: (k) => raw[k], _shift: () => ({ now: false }), _countIn: () => true, cue: { now: { shift: false }, blink: () => true }, _mediaOn: () => media,
+        car: { data: () => ({ speed: raw.speed }), speedStale: () => stale }, widgets: new Map(), limitUp: true, alerts: { now: () => note, camPeek: () => null }, _cameraOn: () => camera });
+    raw.mediaPct = 40;
+    const x = { w: rim, ref: 1, c: { uniform: (r, name, v) => sent.push([name, v.slice()]) }, marks: rim.speed.metric.marks, red: [0.9, 0.8] };
+    const vals = () => sent.filter((q) => q[0] === 'u_val').map((q) => q[1][0]);
+    eng._update(x, 1000, true);
+    raw.speed = 100;
+    const want = HudApp.scaleFrac(100, x.marks), t0 = sent.length;
+    for (let i = 1; i <= 8; i++) eng._update(x, 1000 + i * 50, false);
+    const v = vals(), up = v.every((q, i) => !i || q > v[i - 1]);
+    for (let i = 9; i <= 30; i++) eng._update(x, 1000 + i * 50, false);
+    const n1 = sent.length;
+    ok(v[0] === 0 && up && v.length >= 5 && v[v.length - 1] <= want && want - v[v.length - 1] < 0.01 && Math.abs(vals().pop() - want) < 0.001 && n1 - t0 <= 12,
+        'the pointer: the first value at once, then in ' + (v.length - 1) + ' steps up to 100 km/h, no overshoot, there in 0.4 s; nothing sent once it stands', J(v));
+    const ground = () => sent.filter((q) => q[0] === 'u_shade').pop()[1];
+    const g0 = ground(); media = true; eng._update(x, 3000, false);
+    const g1 = ground(), prog = sent.filter((q) => q[0] === 'u_prog').map((q) => q[1]);
+    const lit = (g) => rim.shades.map((q, i) => (g[i * 4 + 2] > 0 ? 1 : 0)).join('');
+    ok(rim.shades.length === 6 && lit(g0) === '110000' && lit(g1) === '111000' && prog.length === 2 && prog[0][2] === 0 && prog[1][2] === rim.progress[2] && Math.abs(prog[1][3] - 0.4) < 0.01,
+        'the dark grounds: the speed\'s and the gear\'s always, the music\'s and its progress line only while something plays', J([g0, g1, prog]));
+    eng.navShown = true; note = { kind: 'cam', sign: 60, code: 'a', dist: '350 m' }; camera = true; eng.lightsOn = true; eng._update(x, 3010, false);
+    const g2 = lit(ground()); eng.navShown = false; note = null; eng.lightsOn = false; media = false; eng._update(x, 3020, false);
+    ok(g2 === '111111' && lit(ground()) === '110000', '... a turn\'s, a camera\'s limit\'s and (under the driver camera) the shift lights\' only while those show', J([g2, lit(ground())]));
+    // as wide as the text on it, from its right edge
+    const wide = () => { const g = ground(); return [Math.round(g[0] + g[2]), Math.round(g[2] * 2)]; };
+    const w3 = wide(); eng.widgets.set('speed', { inkW: 70 }); eng._update(x, 3030, false);
+    const w1 = wide(); eng.widgets.set('speed', { inkW: 400 }); eng._update(x, 3040, false);
+    ok(w3[0] === w1[0] && w1[1] === 70 && w3[1] === rim.shades[0].at[2] && wide()[1] === w3[1], '... the speed\'s is as wide as its digits, its right edge still, never wider than its place', J([w3, w1, wide()]));
+    eng.widgets.clear();
+    // what the car does not give, or gave too long ago: no pointer, nothing lit, never a zero
+    const last = () => sent.filter((q) => q[0] === 'u_val').pop()[1], got = {};
+    const settle = (t) => { for (let i = 0; i < 40; i++) eng._update(x, t + i * 50, false); return last(); };
+    got.fine = settle(4000); stale = true; got.stale = settle(8000); stale = false; got.back = settle(12000);
+    raw.speed = null; got.none = settle(16000); raw.speed = 100; raw.rpm = undefined; raw.fuel = null; raw.oil = NaN; got.rest = settle(20000);
+    raw.rpm = 1000; raw.fuel = 0; raw.oil = 40; got.low = settle(24000);
+    ok(Math.abs(got.fine[0] - want) < 0.001 && got.stale[0] < 0 && got.stale[1] >= 0 && Math.abs(got.back[0] - want) < 0.001 && got.none[0] < 0 && Math.abs(got.rest[0] - want) < 0.001 && got.rest.slice(1).every((q) => q < 0) && got.low[2] === 0 && got.low[3] === 0,
+        'a speed too old or none, revs, fuel or oil not known: below 0 (no pointer, nothing lit), an empty tank and cold oil: 0; back at once with the car\'s next one', J(got));
+    raw.fuel = 0.5; raw.oil = 100; eng._update(x, 27000, false);
+    // mph: the pointer on the mph numbers
+    unit = 'us'; const xu = Object.assign({}, x, { marks: rim.speed.us.marks }); raw.speed = 100 / 0.621371; eng._update(xu, 28000, true);
+    const mph = last()[0], wantU = HudApp.scaleFrac(100, rim.speed.us.marks);
+    unit = 'metric'; raw.speed = 100; eng._update(x, 29000, true);
+    ok(Math.abs(mph - wantU) < 0.001 && Math.abs(last()[0] - want) < 0.001, 'with mph the pointer stands at 100 on the mph numbers for 160.9 km/h, with km/h at 100 for 100', J([mph, wantU]));
+    // the marks between the numbers: whole tens of km/h over 60 (2 below), 5 and 10 mph over 40 (1 below)
+    const odd = [];
+    [['metric', (v) => (v <= 60 ? 2 : 10)], ['us', (v) => (v <= 40 ? 1 : v <= 80 ? 5 : 5)]].forEach((q) => {
+        const sp = rim.speed[q[0]], st = sp.steps;
+        sp.marks.slice(0, -1).forEach((from, k) => {
+            const n = k < st[2] ? st[0] : st.length > 3 && k >= st[4] ? st[3] : st[1], to = sp.marks[k + 1];
+            if (Math.abs((to - from) / n - q[1](to)) > 1e-9) odd.push(q[0] + ' ' + from + '-' + to + ': every ' + (to - from) / n);
+        });
+    });
+    ok(!odd.length, 'the marks between the numbers: every 2 km/h to 60, then every 10; every mph to 40, then every 5', odd.join('; '));
+    // the shader: the left half counts the speed, the right one the revs, each with its own marks
+    const src = require(path.join(SHARED, 'shaders.js')).rim;
+    ok(/bool right = p\.x > u_size\.x \* 0\.5;/.test(src) && /float v = right \? u_val\.y : u_val\.x;/.test(src) && /vec4 tk = right \? u_tickR : u_tickL;/.test(src) && /float o = [^;]*, gv = right \? u_val\.w : u_val\.z;/.test(src),
+        'in the shader: the speed (u_val x) and its marks on the left, the revs (y) and theirs on the right; the fuel (z) left, the oil (w) right');
+    // the speed and the gear: there whatever else shows
+    const need = ['{{speed}}', '{{gear}}'].map((q) => L.widgets.filter((w) => w.type === 'text' && w.text === q));
+    const free = (w) => w && ['showWhen', 'toggle', 'navHide', 'themes', 'nearOnly'].every((k) => w[k] === undefined) && w.color === 'fg' && (w.class === undefined || w.class === 'content');
+    const TR2 = require(path.join(SHARED, 'hud_text.js')).of('panel');
+    ok(need.every((q) => q.length === 1 && free(q[0])) && TR2.measure('260', need[0][0].font, 0) <= need[0][0].w && TR2.measure('260', need[0][0].font, 0) >= 180 && TR2.measure('D8', need[1][0].font, 0) <= need[1][0].w,
+        'the speed in figures (260 at least 180 px wide) and the gear: one of each, under no condition', J(need));
+    const redNow = () => sent.filter((q) => q[0] === 'u_red').pop()[1][2];
+    const r0 = redNow(); eng.cue.now.shift = true; eng._update(x, 30050, false);
+    const r1 = redNow(); eng.cue.blink = () => false; eng._update(x, 30100, false);
+    ok(r0 === 0 && r1 === 1 && redNow() === 0, 'at the shift point the rev side flashes red in step with the lights', J([r0, r1, redNow()]));
+    const cp = require('child_process'), gen = path.join(ROOT, 'design', 'make_bigmap.py');
+    let py = null;
+    try { py = cp.spawnSync('python3', ['-I', gen, '--check'], { cwd: ROOT, encoding: 'utf8', timeout: 60000 }); } catch (e) { py = null; }
+    if (!py || py.error) skip('design/make_bigmap.py --check', 'no python3 here');
+    else ok(py.status === 0 && /^same: /.test(py.stdout), 'design/make_bigmap.py --check: it makes the shipped bigmap.json byte for byte', String(py.stdout + py.stderr).trim().slice(0, 200));
 }
 
 /* ---------------- 6. the drive mode in every box (0.36.0) ---------------- */
@@ -858,7 +990,7 @@ function galleryPictures() {
 
 (async () => {
     // each part on its own: one that throws is a FAIL, and the parts after it still run
-    const parts = [designPath, handMade, etaRow, runCardRow, autoLayout, fitFallback, units, mapWindows, mapLiveEngine,
+    const parts = [designPath, handMade, etaRow, runCardRow, autoLayout, fitFallback, units, mapWindows, mapLiveEngine, mapScales,
         modeBoxes, unitTexts, aboutNotes, clusterFonts, galleryPictures];
     for (const part of parts) {
         try { await part(); } catch (e) { failed++; line('FAIL', 'the check itself (' + part.name + ')', e && e.stack || String(e)); }

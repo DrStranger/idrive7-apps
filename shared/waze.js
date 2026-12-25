@@ -15,6 +15,12 @@
  *    waze-on-cluster nothing at all. The window opens once the map is there (hosted and showing) and stays open
  *    through a rebuild's short gap (DOWN_GRACE_MS: our layers are dropped and made again, so the map goes home for
  *    a moment). The host ends with unhost, when our layers there hide, or when our app exits: the map goes home.
+ *    0.39.0, strict(true) (a layout with "mapStrict": Map, whose window is most of the cluster, so BMW's own dials would
+ *    show through it): no grace. The window opens on "hosted" in a status line written since the theme was drawn, or in
+ *    one that stood STRICT_WAIT_MS (the render writes a line that changed within a second, so the map did not leave; a
+ *    phone's picture that stands still keeps the line, and its time, as it is). It closes as soon as cluster-render says
+ *    the map left (away()) or our host is not live, when a line says so (1 s), and when the file goes (the render ended:
+ *    looked at every STRICT_POLL_MS). A render that hangs leaves its last picture there: 10 s, as anywhere.
  *  - START PANEL (an older service, no host_layers): waze-on-cluster up to 0.10.9 took {"cmd":"start","target":
  *    "panel"} on its control socket (/dev/shm/waze-on-cluster/ctl.sock, group tm_oap_app): its map on "panel" at a
  *    fixed place under our frame. Sent while wanted and the map isn't on "panel", the socket closed again within a
@@ -56,6 +62,10 @@ const LINGER_MS = 800;           // how long we stay connected after the command
 const IGNORED_SENDS = 4;         // "start panel" taken this many times running and the map never moved: not supported
 const IGNORED_RETRY_MS = 600000; // then asked again only this often (Waze on Cluster may have been updated)
 const DOWN_GRACE_MS = 8000;      // hosting: the window stays open this long after the map left it (a rebuild's gap)
+const STRICT_WAIT_MS = 2500;     // strict(): a line still saying "hosted" so long after a redraw is true (written within 1 s, read within 1 s)
+const STRICT_SINCE_MS = 200;     // ... or one written this long after it (not one already on its way then)
+const STRICT_POLL_MS = 250;
+const WAITED_MS = 4000;          // waited(): shut this long is no redraw of ours, the map is really not there
 const OLD_WAZE_MS = 20000;       // hosting: our host live and the map showing this long without "hosted": too old
 const STREAM_LOST = /^Stream lost/;  // the status's "reason" when the phone's stream comes with nothing decoded
 const mono = () => { const t = process.hrtime(); return t[0] * 1000 + t[1] / 1e6; };
@@ -87,6 +97,10 @@ class Waze {
         this.host = null;            // our host's state from cluster-render: { state: 'live'|'waiting', reason } or null
         this.downSince = 0;          // hosting: when the map left the window while it was open (DOWN_GRACE_MS)
         this.unhostedSince = 0;      // hosting: since when our host is live and the map shows, but not hosted
+        this.tight = false;          // strict(): no grace (see the top)
+        this.lineAt = 0;             // the last status line's time (the file's)
+        this.shutAt = mono();        // since when the window is shut (waited())
+        this.since = { at: 0, mono: 0 };      // strict(): the last redraw, or the map's last leaving (the clock the file has, and the steady one)
         try { this.moved = JSON.parse(fs.readFileSync(this.memo, 'utf8')).moved === true; } catch (e) { /* first run */ }
         this.lastText = null;
         this.changePending = false;
@@ -95,12 +109,16 @@ class Waze {
 
     start() {
         this.timer = setInterval(() => this._poll(), POLL_MS);
+        // strict(): the window open and the status file gone or new: read now, not at the next second
+        this.quick = setInterval(() => {
+            if (this.tight && this.up) fs.stat(this.statusPath, (err, st) => { if (err || st.mtime.getTime() !== this.lineAt) this._poll(); });
+        }, STRICT_POLL_MS);
         this._poll();
     }
 
     /** Stop polling; if we moved the map, ask once for it back on "map" (best effort: the process may be exiting). */
     stop() {
-        clearInterval(this.timer);
+        clearInterval(this.timer); clearInterval(this.quick);
         if (this.moved && this.st && this.st.target === 'panel') this._send('map');
     }
 
@@ -112,6 +130,22 @@ class Waze {
         this.nextTry = 0;
         this._refresh();
     }
+
+    /** hud.js, at every layout drawn: whether its window opens only on the map itself (see the top). On: closed until it is there. */
+    strict(on) {
+        this.tight = on === true;
+        if (this.tight) this._expect();
+    }
+    /** hud.js: cluster-render says the map is drawn in no window of ours now (its "host" event). */
+    away() { if (this.tight) this._expect(); }
+    /** The window shut long enough to say so in words. */
+    waited() { return !this.up && mono() - this.shutAt >= WAITED_MS; }
+    _expect() {
+        this.since = { at: Date.now(), mono: mono() };
+        this._refresh();
+    }
+    /** The last line speaks of now, not of before _expect(). */
+    _since() { return this.lineAt > this.since.at + STRICT_SINCE_MS || mono() - this.since.mono >= STRICT_WAIT_MS; }
 
     /** hud.js, after the service's hello: whether it hosts from layers (host_layers 1). */
     hosting(on) {
@@ -196,7 +230,8 @@ class Waze {
     _poll() {
         fs.stat(this.statusPath, (err, st) => {
             if (err) { this.turn = null; return this._update(null); }
-            const old = Date.now() - st.mtime.getTime() > STALE_MS;
+            this.lineAt = st.mtime.getTime();
+            const old = Date.now() - this.lineAt > STALE_MS;
             fs.readFile(this.statusPath, 'utf8', (e, txt) => {
                 let s = null;
                 try { if (!e) { const j = JSON.parse(txt); s = Waze._statusOf(j); this.turn = old ? null : Waze._turnOf(j, st.mtime.getTime()); } } catch (x) { s = null; }
@@ -299,7 +334,8 @@ class Waze {
             const there = !!(this.wanted && s && live && s.hosted && s.state === 'showing');
             const showing = !!(this.wanted && s && live && s.state === 'showing');
             this.unhostedSince = showing && !s.hosted ? (this.unhostedSince || now) : 0;
-            if (there) { up = true; this.downSince = 0; }
+            if (this.tight) { up = there && this._since(); this.downSince = 0; }
+            else if (there) { up = true; this.downSince = 0; }
             else if (this.up && this.wanted && s && s.state === 'showing') {
                 // still showing, only not in our window: a rebuild drops our layers, so the map goes home and comes
                 // back; open a moment longer. The map itself gone (idle, frozen) closes it at once, as before.
@@ -309,6 +345,7 @@ class Waze {
             if (!up) this.downSince = 0;
         } else up = !!(this.hostMode === false && this.wanted && s && s.target === 'panel' && s.state === 'showing');
         const was = this.up;
+        if (up !== was && !up) this.shutAt = mono();
         if (up !== was && this.hostMode) this.log.info('waze: the map ' + (up ? 'is in the theme' : 'left the theme') + (s ? ' (' + s.state + (s.hosted ? ', hosted' : '') + ')' : ''));
         this.up = up;
         const text = this.info().text;

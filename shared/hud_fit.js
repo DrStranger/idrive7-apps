@@ -34,7 +34,7 @@ const PALETTE = {
 };
 
 // the widget types drawn as pixels (a copy of hud.js IMAGE_TYPES without the engine's own garland)
-const IMAGE_TYPES = { text: true, scale: true, stripe: true, badge: true, gridlabels: true, icon: true, swatchimg: true, nav: true };
+const IMAGE_TYPES = { text: true, scale: true, stripe: true, badge: true, gridlabels: true, icon: true, swatchimg: true, nav: true, limit: true };
 // px parameters per type: [key, the engine's default (null: none, left out when absent), the least value]
 const PX_KEYS = {
     text: [['spacing', null, 0]],

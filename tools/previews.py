@@ -58,7 +58,7 @@ HUD_SIZE = {'hud': '800x480', 'hud@480x240': '480x240'}
 # a picture's name in the engine's previews/ folder: <layout> at the design size, <layout>@WxH at another
 SUFFIX = {'hud@480x240': '@480x240'}
 CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
-SKIP = {'off', 'grid', 'mapcal', 'wincal'}           # calibration layouts get no picture
+SKIP = {'off', 'grid', 'mapcal', 'wincal', 'bmwdials'}           # calibration layouts get no picture
 # the units every picture shows (the app's shared settings, no engine prefix): km/h, °C and bar, as the car is set
 UNITS = {'units': 'metric', 'tempUnits': 'speed', 'pressureUnits': 'speed', 'powerUnits': 'speed'}
 # the values every picture shows: 3rd gear at 4200 rpm, 98 km/h, warm engine, a little boost, braking into a left turn
@@ -68,7 +68,11 @@ SIGNALS = {'rpm': 4200, 'speed': 98, 'gear': 3, 'oil': 95, 'coolant': 90, 'boost
            'mediaTitle': 'Demo Song', 'mediaArtist': 'Artist Name', 'mediaElapsed': 83, 'mediaTotal': 250}
 # a layout's own values over SIGNALS, where the common ones show nothing of it: Auto (0.34.0) draws its cold-oil row (the
 # oil can, the bar, the figure) only under 80 C; one light row, so its picture stays small (the package's size)
-STATE = {'auto': {'oil': 45, 'coolant': 60}}
+# Map without a song: its texts would lie on the made-up map's route
+STATE = {'auto': {'oil': 45, 'coolant': 60}, 'bigmap': {'mediaTitle': '', 'mediaArtist': ''}}
+# a theme that is mostly the phone's map: shot with the bench's made-up street map (page.html ?phone=), its picture's
+# colours in steps of 16 (a map packs badly: a quarter of the size, and the steps are not seen at the gallery's size)
+PHONE = {'bigmap': 'night'}
 # picture sizes in device px (the page is drawn at logical px and scaled about 1.165 on the car's screen)
 SIZES = {
     'panel': {'src': (1920, 720), 'crop': (0, 0, 1920, 720), 'big': (888, 333), 'small': (280, 105)},
@@ -106,7 +110,7 @@ def hud_size(port, want):
     raise SystemExit('the bench\'s HUD did not come back at ' + want)
 
 
-def shot(port, size, target, out):
+def shot(port, size, target, out, phone=None):
     # headless Chrome sometimes hangs on a cluster page (Nov 7 2026: twice in one run), and once shot GT3 before
     # anything had drawn (a black 1 KB picture); three tries, 60 s each, and a picture with almost nothing lit is a miss
     for attempt in range(3):
@@ -115,7 +119,7 @@ def shot(port, size, target, out):
         try:
             subprocess.run([CHROME, '--headless=new', '--use-angle=swiftshader', '--enable-unsafe-swiftshader',
                             '--virtual-time-budget=20000', '--hide-scrollbars', '--window-size=%d,%d' % size,
-                            '--screenshot=' + out, 'http://localhost:%d/?only=1&backdrop=0&clean=1&car=0&view=%s' % (port, target)],
+                            '--screenshot=' + out, 'http://localhost:%d/?only=1&backdrop=0&clean=1&car=0&view=%s%s' % (port, target, '&phone=' + phone if phone else '')],
                            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
             lit = sum(Image.open(out).convert('L').point(lambda v: 255 if v > 40 else 0).histogram()[255:])
             if lit >= 400:
@@ -299,19 +303,25 @@ def main():
         for name in layouts:
             post(port, '/signals', {'mode': 'manual', 'values': dict(SIGNALS, **STATE.get(name, {}))})
             post(port, '/setting', {'key': p + 'hudLayout', 'value': name})
+            phone = PHONE.get(name)
+            if phone:                    # the phone's map up for this one only
+                post(port, '/setting', {'key': 'c_mapInTheme', 'value': True})
+                post(port, '/api/toggles', {'map': True})
             time.sleep(4)
             png = os.path.join(raw, name + '.png')
-            shot(port, sz['src'], engine, png)
+            shot(port, sz['src'], engine, png, phone)
+            if phone:
+                post(port, '/api/toggles', {'map': False})
             whole = Image.open(png).convert('RGB')
             img = whole.crop(sz['crop'])
-            out[name + suffix] = {'units': UNITS['units'], 'big': pack(img, sz['big']), 'small': pack(img, sz['small'])}
+            out[name + suffix] = {'units': UNITS['units'], 'big': pack(img, sz['big'], 16 if phone else 1), 'small': pack(img, sz['small'], 16 if phone else 1)}
             if 'full' in sz:         # the whole HUD, the layout unmoved (the page's Position tab)
                 out[name + suffix]['full'] = pack(whole, sz['full'])
             print('  %s: %s' % (name + suffix, ', '.join('%s %d KB' % (k, len(v['z']) // 1024) for k, v in out[name + suffix].items() if k != 'units')))
     finally:
         if was:
             hud_size(port, was)
-        for k in (p + 'hudLayout', p + 'byMode', 'c_nightDim' if target == 'panel' else 'h_hudTheme') + tuple(UNITS):
+        for k in (p + 'hudLayout', p + 'byMode', 'c_nightDim' if target == 'panel' else 'h_hudTheme') + (('c_mapInTheme',) if target == 'panel' else ()) + tuple(UNITS):
             if k not in defaults:
                 continue
             post(port, '/setting', {'key': k, 'value': saved.get(k, defaults.get(k))})

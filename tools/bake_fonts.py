@@ -135,6 +135,11 @@ CLUSTER_FONTS = [
     ('b_unit', 'Outfit[wght].ttf', 26, UPPER + LOWER + '/+ ', 0, 'Medium'),   # + and space: Ribbon's short drive mode in its smaller font (COMFORT IND)
     ('b_gear', 'Outfit[wght].ttf', 32, DIGITS + 'PRNDSM-', 0, 'SemiBold'),
     ('b_scale', 'Outfit[wght].ttf', 20, DIGITS, 0, 'Medium'),
+    # Map: the scales' numbers and the small gear (wide and heavy: they stand on a glow over a map), the bottom row's
+    # values and their units
+    ('k_scale', 'Barlow-Medium.ttf', 42, DIGITS + 'PRNDSM-', 1),
+    ('k_val', 'BarlowSemiCondensed-Medium.ttf', 40, DIGITS + ':+-.°'),
+    ('k_label', 'BarlowSemiCondensed-Medium.ttf', 30, UPPER + 'kmhpiax' + DIGITS + ' °/+-.'),   # km/h, mph, mi, am, pm, x1000
     # Now playing with Cyrillic (own Track, layouts/make_track.py): Barlow has no Cyrillic, so the whole music block
     # is Roboto Condensed (SIL OFL), printable ASCII + Russian/Ukrainian/Belarusian letters + Serbian Latin and
     # Cyrillic, and the region's letters where they fit (hud.js mediaText keeps them)

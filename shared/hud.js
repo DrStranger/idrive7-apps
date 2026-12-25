@@ -29,7 +29,8 @@
  * statusFESVehicleDynamicSwitchHMI), the "inComfort" / "inSport" / "inEco" setting; otherwise "hudLayout". 0.36.0: in
  * SPORT INDIVIDUAL the cluster's "inSportInd" when it is not "same" (as SPORT); SPORT+ is SPORT's. A calibration
  * layout (CAL_LAYOUTS) never shows while the car's own speed is 5 km/h or more: it is dropped ("off", BMW's own) and
- * stays dropped, also at the next stop, until a theme or layout is picked again (_calCheck, calDropped).
+ * stays dropped, also at the next stop, until a theme or layout is picked again (_calCheck, calDropped). 0.39.0: the
+ * cluster's "bmwdials" is no setting: calibration.js DialsTest puts it up while parked (this.dials) and takes it down.
  * The layout name "off" draws nothing, so BMW's own HUD or cluster shows (and the other engine can have the
  * shared scene: cluster-render before 0.5.1 never shows the HUD and the cluster panel at once). The two engines
  * tell each other what they show (screen.js): when the driver gives the screen to the other one (page.js asks
@@ -81,7 +82,10 @@
  *   revbar    effect layer; shaders.js revbar, the G20-style slanted rev bar (Redline layout):
  *             "barH" bar height, "top" room for the marks above it, "slant" px, "over" rpm past the
  *             redline's thousand the scale runs to (1000: a 7000 redline gives 0..8)
- *   lights    effect layer; shaders.js lights, shift lights filling from "from" rpm (3000) up to the shift point
+ *   lights    effect layer; shaders.js lights, shift lights filling from "from" rpm (3000) up to the shift point. 0.39.0:
+ *             "split" [s, e] (px from its left): two wings filling towards that empty middle, as at the driver camera;
+ *             "colors" three roles, low to high; "idle": false: no dark row before the first light; "cameraY": its y while
+ *             "cameraNotch" is on
  *   badge     image layer; a rounded tag with text: "tone" verdict (the last shift's grade colour) or cold
  *   fill      effect layer; a solid colour (role "color", default "bg") over the whole widget, with an
  *             optional see-through "hole": [x, y, w, h] in target px, cut only while the bool setting
@@ -89,7 +93,8 @@
  *             "holeRadius" px corners (28), so BMW's own cluster doesn't peek out at the window's corners.
  *             Opaque fill hides BMW's gauges under it.
  *   box       effect layer; a framed box: "fill" and "line" roles, "border" px, "radius" px, and a
- *             header strip "head" px tall in role "headColor" (its label is a text widget on top)
+ *             header strip "head" px tall in role "headColor" (its label is a text widget on top); "cut" [w, h]: its upper
+ *             corners cut on a slant that many px wide and high (0.39.0)
  *   mdash     effect layer; the M theme's whole backdrop (shaders.js mdash): "card" [x, yBottom, rBottom, rTop] (the
  *             left card, traced off the M8 photo: outer edge x, bottom y, the big round at the bottom outer corner, the
  *             rounding where the top curve meets the outer edge; the right card is its mirror), "cardTop" [a, b, c] (the
@@ -110,13 +115,35 @@
  *             0..MVIEW_RPM; the map window as fill ("hole", "holeWhen"), an oval feathered over "holeOval" px if set;
  *             "panel" [[top x, y], [middle x, y], [bottom x, y], inset]: the dark panel inside the left scale (from
  *             inset px inside the line to that chevron edge; mirrored right) and BMW's red glow by the needle. A layout with "mapLive": true and no widget
- *             toggled on mapUp opens and closes the window by u_hole alone, without a rebuild
+ *             toggled on mapUp opens and closes the window by u_hole alone, without a rebuild. "mapStrict": true with it
+ *             (0.39.0, Map: a window over most of the cluster): the window is open only while the map is really in it
+ *             (waze.js strict(): no grace, closed at every rebuild until the map is there again)
  *   vdash     effect layer; the whole Vector theme (shaders.js vdash, layout made by design/gen_vector.py): "tach" [cx, cy,
  *             inner r, outer r, start deg, sweep deg, segments] (revs 0..VDASH_RPM), "segs" (the bracket lines, at most
  *             20: [x0, y0, x1, y1, width, brightness 0..1]), "rings" (at most 4: {cx, cy, r, signal, min, max, color
  *             [r, g, b] 0..1}), "bars" (at most 3, gone while the map shows: {x, y, w, signal, min, max}), "panel" [x, y,
  *             w, h] (the music panel's plate), "vinyl" [cx, cy, r] (red label while something plays), "prog" [x, y, w]
  *             (the track's progress); the map window as fill ("hole", "holeWhen") with its corners cut "holeCut" px
+ *   rim       effect layer; the Map theme's frame round a map that fills the cluster (shaders.js rim, layout made by
+ *             design/make_bigmap.py; 0.39.0). "line" [[x, y], [x, y, radius], ... [x, y]] (target px): the left half of the
+ *             outline from the middle of the bottom to the middle of the top by its corners, at most 3 of them; the right
+ *             half is its mirror. On it the speed (left) and the revs (right), both from "zero" (x on the bottom piece) to
+ *             "top" (x on the top piece): "speed" { metric, us: { marks: the numbers, evenly spaced, steps: [marks between
+ *             two numbers, the same from span n on, n, the speed's: the same from span m on, m] } }, "rpmMax", "rpmSteps" (as
+ *             steps). "glow": how many px inside the line the lit tube runs, giving way round each number ("digit": the px
+ *             one of its digits takes); "gauges" [from, to (arc length), px outside the line, the fuel's red part 0..1]: fuel
+ *             left, oil 50..150 C right; "shades" (at most 6) [{ at: [x, y, w, h], showWhen, hug: [text ids] }]: soft dark
+ *             grounds under texts on the map, with "hug" only as wide as the widest of those texts now (each "hugged": true);
+ *             "progress" [x, y, w]: the song's, while one plays; the map window as fill ("hole", "holeWhen"), melting into
+ *             black over "melt" [sides, top, bottom, under the numbers] px. A speed, revs, fuel or oil the car does not give
+ *             (or a speed too old to show): no pointer and nothing lit, never a zero. The numbers are text widgets.
+ *             cluster-render refusing this layer: a layout that can't be drawn (_vitalGone), another one shows
+ *             With "mapLive" the map comes and goes by u_hole alone
+ *   limit     image layer; the round sign of the speed camera ahead (cam_draw.js), as wide as the widget; empty without a
+ *             camera that has a limit. A layout with one shows a camera under its limit in the warnings box for its first
+ *             CAM_PLATE_MS only (_boxNote), then the sign and {{camDist}} alone (0.39.0)
+ *   probe     effect layer; a coloured rectangle for the test over BMW's dials (calibration.js DialsTest) only: its alpha
+ *             slopes from ends[0] to ends[1] at edge, look = the layer's own blend factors
  *   sdash     effect layer; the whole Sport theme (shaders.js sdash), optional "road" [horizonY, scale] (a road in the
  *             middle while no map shows, its dashes running with the speed): "geo" [yTop, yBend, yBottom, xBend] and
  *             "k" [above, below, round] for the left bracket's outer line (the right one is mirrored), "band"
@@ -125,7 +152,8 @@
  *             emptyX, emptyY], "strip" [left end x, y, h, slant], "topEnd" x; the middle is black, and the map
  *             window is cut see-through while "holeWhen" is on ("hole", "holeInset", "holeRadius" as fill)
  *   segbar    effect layer; "max" segments, the first round(signal) lit (e.g. "setupLevel:engine"), "slant" px
- *   icon      image layer; a line icon from icons.js ("icon": gauge, shock, wheel, cog, stack, therm, oilcan, fuel)
+ *   icon      image layer; a line icon from icons.js ("icon": gauge, shock, wheel, cog, stack, therm, oilcan, fuel);
+ *             "fuelLow" (0..1; on a text too): amber while the tank is known to hold that share or less (0.39.0)
  *   arc also takes "start" and "sweep" in degrees (clockwise from 12 o'clock; negative = anticlockwise)
  *   grid      calibration: effect layer of lines every "step" px (brighter every "major" steps)
  *   gridlabels  calibration: image layer, "x/y" at every "step" px (only the labels are uploaded)
@@ -209,6 +237,7 @@
  *             "plate": true: a dark rounded plate (role "bg", 85 %) under what it draws, for a turn over a map.
  *             "brief": true: the arrow and the distance alone (a roundabout's exit kept), never the street, the lanes
  *             or "then", from either source: a small plate in a small window (Track's map window).
+ *             "unitPx": the size of the distance's unit, on hud_nav.js's 480x240 design (0.39.0, Map).
  *             Any text or badge with "navHide": true is drawn empty while the nav widget shows a turn (a layout with no
  *             free corner puts the directions over something less needed then); an effect widget with "navHide": true
  *             (a gauge under the nav on the F-series 480x240 HUD) has its layer hidden then, without a rebuild.
@@ -241,6 +270,8 @@
  * see-through in the window while mapUp. With an older service (Waze on Cluster's "start panel") the map is a content
  * z 0 layer at MAP_SLOT instead, so a frame meant to sit over it is content z 1 or more. Which part of the phone's
  * map shows in the window: _mapHostRect (a low window, Track's, shows more of it, scaled, the car whole; 0.28.0).
+ * "holePart" [x, y, w, h] beside the hole (0.39.0, Map) says it outright: px of the phone's 1088x480 picture, of the
+ * window's shape (layouts.js refuses another), so a wide window can show it enlarged with the car where the layout wants it.
  * "themes": [...] shows it only in those themes. Text "color2": a second role, the colour at the bottom
  * of the box (a top-to-bottom gradient, the chrome look). Text: "hotWhen": "now" turns it the shift red
  * at the shift point; "coldWhen": "cold" turns it blue while the cold guard lowers the shift point.
@@ -254,7 +285,8 @@
  *   normal and the setting "smartTemps" is on; temperature values take their band's colour, outside blue at 3 C and
  *   under (smart_temps.js).
  * Text "showWhen": "media" / "!media" (something with a title is playing, HmiMediaState, or not) and "mapUp" / "!mapUp"
- *   (the Waze map shows inside the theme), "gBall" / "!gBall" (0.34.0: the setting gBall, sport / always / never, and the
+ *   (the Waze map shows inside the theme), "mapWait" (it does not, and has not for 4 s: a redraw's gap is over), "camSign"
+ *   (a speed camera with a limit is ahead), "navUp" (the nav widget shows a turn), "gBall" / "!gBall" (0.34.0: the setting gBall, sport / always / never, and the
  *   drive mode; 0.36.0 sportplus, the default: SPORT and SPORT+ but not SPORT INDIVIDUAL; shared/g_ball.js): empty otherwise, without a rebuild. "cold" / "!cold" and "fullLoad" / "!fullLoad"
  *   (0.34.0 HUD Auto, any widget: the oil or the gearbox still cold; a full-throttle stab now or under 6 s ago: hud_auto.js
  *   autoState, _autoNow). Text "ellipsis": true: a text wider than
@@ -412,11 +444,11 @@ let hudAuto = null;                                 // 0.34.0 HUD Auto: shared/h
 function hudAutoMod() { if (hudAuto === null) { try { hudAuto = require('./hud_auto'); } catch (e) { hudAuto = false; } } return hudAuto || null; }
 const tyres = require('./tyres');                   // 0.30.0: the tyres against BMW's target (colours, the morning card)
 const DEMO_AMBER = [255, 176, 40];      // the DEMO tag's colour
-const CAL_LAYOUTS = { grid: true, wincal: true, mapcal: true };
+const CAL_LAYOUTS = { grid: true, wincal: true, mapcal: true, bmwdials: true };
 // 0.36.0: the calibration pictures each display has. They are not in app.json's hudLayout options (no row in the kit's
 // list or BMW's: only «О приложении › Разработчик › Калибровка» sets them), yet a good value of hudLayout here; their names
 const CAL_OF = { panel: ['grid', 'mapcal'], hud: ['grid', 'wincal'] };
-const CAL_NAMES = { grid: 'Calibration grid', mapcal: 'Map calibration', wincal: 'Window calibration' };
+const CAL_NAMES = { grid: 'Calibration grid', mapcal: 'Map calibration', wincal: 'Window calibration', bmwdials: 'Test over BMW\'s dials' };
 const CAL_DROP_KMH = 5;                  // 0.36.0: a calibration layout is dropped at this speed (the car's own) or more
 // sharing the HUD with other kit apps (Redline, issue #4): kit/runtime/hud_claim.js, from cauliflowermossgrape's kit
 // (MIT). The HUD engine is a "standing" app, like Cluster functions: it gives way while another app holds a fresh
@@ -428,7 +460,10 @@ const CLAIM_MS = 1000;
 
 const BOOST_SCALE = { factor: 0.01, offset: 0, invalid: 255 }; // see header comment
 // the widget types drawn as pixels (image layers, packed into sheets unless "own": true); the rest are shaders
-const IMAGE_TYPES = { text: true, scale: true, stripe: true, badge: true, gridlabels: true, icon: true, swatchimg: true, nav: true, garland: true };
+const IMAGE_TYPES = { text: true, scale: true, stripe: true, badge: true, gridlabels: true, icon: true, swatchimg: true, nav: true, garland: true, limit: true };
+// 0.39.0: a widget the whole theme stands on: cluster-render refusing it (a shader that does not compile) is a layout that can't be drawn
+const VITAL = { rim: true };
+const CAM_PLATE_MS = 6000;         // 0.39.0: a theme with a "limit" sign: how long a new camera under the limit is in the warnings box too
 const STATUS_ASK_MS = 2000;      // after a rebuild: ask cluster-render for its own status text
 // an image layer is "stalled" until its first pixels reach cluster-render, which after a rebuild takes a second or two
 // through the upload budget: normal. Only one still stalled this long is logged as a problem (and its recovery)
@@ -543,6 +578,11 @@ const TILE_MAX = 14;       // half a flash: red, then the normal colour
 const MVIEW_RPM = 8000;            // the M view theme's rev scale: 0..8
 const MVIEW_SPEED = { us: 200, metric: 330 };
 const VDASH_RPM = 8000;            // the Vector theme's rev counter: 0..8
+const RIM_POINTS = 8;              // the Map theme's line (shaders.js rim): its points at most (7 pieces)
+const RIM_GLIDE_MS = 70;           // its pointers: the time constant they follow the car's values with
+const RIM_OIL = [50, 150];         // its oil gauge, C
+const RIM_NIGHT = 0.75;            // its glow at night (the pointers keep theirs; its whites: the theme's nightDim)
+const RIM_SHADES = 6;              // its dark grounds at most (shaders.js rim u_shade)
 const MEDIA_IF = 'de.bmw.infotainment.hmi.hmimediastate.HmiMediaState';   // the head unit's now playing (front)
 const MEDIA_TYPES = { 1: 'ARTIST', 2: 'ALBUM', 3: 'TITLE' };
 // CarPlay's player (its own item: the song's title, artist, album): HmiMediaState carries only the artist and the album
@@ -659,6 +699,51 @@ const HV_EVERY_MS = 5000, HV_RETRY_MS = 60000, HV_STALE_MS = 20000;
 const POLL_TICK_MS = 400, REV_COLD_MS = 10000;
 // BMW's speed scale: even steps to 120 mph (180 km/h), then wider ones to 200 mph (320 km/h)
 const SPEED_SCALE = { us: [0, 20, 40, 60, 80, 100, 120, 160, 200], metric: [0, 30, 60, 90, 120, 150, 180, 250, 320] };
+/**
+ * The Map theme's line (widget "rim") from its corners [[x, y], [x, y, r], ...]: the ends as they are, every corner
+ * between them rounded with radius r. { pts: the points where its pieces meet, arcs: piece i's [centre x, y, r, sweep] or
+ * null for a straight one, cum: the arc length at each point, len }. Throws when it has too many corners or a rounding
+ * does not fit between its neighbours.
+ */
+function rimLine(corners) {
+    const pts = [corners[0].slice(0, 2)], arcs = [];
+    for (let i = 1; i < corners.length - 1; i++) {
+        const P = corners[i], A = corners[i - 1], B = corners[i + 1];
+        const la = Math.hypot(P[0] - A[0], P[1] - A[1]), lb = Math.hypot(B[0] - P[0], B[1] - P[1]);
+        const a = [(P[0] - A[0]) / la, (P[1] - A[1]) / la], b = [(B[0] - P[0]) / lb, (B[1] - P[1]) / lb];
+        const turn = Math.atan2(a[0] * b[1] - a[1] * b[0], a[0] * b[0] + a[1] * b[1]), r = P[2], side = turn < 0 ? -1 : 1;
+        const cut = r * Math.tan(Math.abs(turn) / 2), from = [P[0] - a[0] * cut, P[1] - a[1] * cut], was = pts[pts.length - 1];
+        if (!(r > 0) || !((from[0] - was[0]) * a[0] + (from[1] - was[1]) * a[1] > 0) || cut >= lb) throw new Error('rim: corner ' + i + ' does not fit');
+        pts.push(from, [P[0] + b[0] * cut, P[1] + b[1] * cut]);
+        arcs.push(null, [from[0] - a[1] * r * side, from[1] + a[0] * r * side, r, turn]);
+    }
+    pts.push(corners[corners.length - 1].slice(0, 2));
+    arcs.push(null);
+    if (pts.length > RIM_POINTS) throw new Error('rim: more than ' + (RIM_POINTS / 2 - 1) + ' corners');
+    const cum = [0];
+    for (let i = 1; i < pts.length; i++) {
+        const g = arcs[i - 1];
+        cum.push(cum[i - 1] + (g ? Math.abs(g[2] * g[3]) : Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1])));
+    }
+    return { pts, arcs, cum, len: cum[cum.length - 1] };
+}
+/** The point at arc length s of a rimLine, inset px to its inner side: [x, y]. */
+function rimAt(L, s, inset) {
+    let i = 0;
+    while (i < L.arcs.length - 1 && s > L.cum[i + 1]) i++;
+    const a = L.pts[i], b = L.pts[i + 1], g = L.arcs[i], h = (s - L.cum[i]) / (L.cum[i + 1] - L.cum[i]);
+    if (g) {
+        const ang = Math.atan2(a[1] - g[1], a[0] - g[0]) + g[3] * h, r = g[2] + (g[3] > 0 ? -1 : 1) * inset;
+        return [g[0] + Math.cos(ang) * r, g[1] + Math.sin(ang) * r];
+    }
+    const l = L.cum[i + 1] - L.cum[i], t = [(b[0] - a[0]) / l, (b[1] - a[1]) / l];
+    return [a[0] + (b[0] - a[0]) * h - t[1] * inset, a[1] + (b[1] - a[1]) * h + t[0] * inset];
+}
+/** Arc length at the scales' 0 and top mark: "zero" and "top", their x on the line's first and last straight piece. */
+function rimScale(w, L) {
+    const n = L.pts.length, a = L.pts[0], b = L.pts[n - 2], z = L.pts[n - 1];
+    return [Math.abs(a[0] - w.zero), L.cum[n - 2] + (w.top - b[0]) / (z[0] - b[0]) * (L.len - L.cum[n - 2])];
+}
 /** speed (display unit) -> 0..1 along a scale of evenly spaced labels */
 function scaleFrac(v, marks) {
     if (!(v > 0)) return 0;
@@ -905,6 +990,7 @@ class HudApp {
         this.fallback = null;            // 0.38.0: { from, to, why } while `to` is drawn because `from` can't be, else null
         this.broken = new Map();         // ... layout name -> why it can't be drawn: not tried again until _brokenForget
         this.lastGood = null;            // ... the last built-in layout whose first tick went well in this run
+        this.goodBefore = null;          // ... and the one before it (_vitalGone)
         this.unproven = false;           // ... the layout up has not had its first tick yet
         this.assetsMade = [];            // ... { map, key, c, ref }: the atlases and envelopes made for the layout up
         this.statusListeners = [];
@@ -969,6 +1055,7 @@ class HudApp {
         ctx.settings.onChange((key) => {
             // a theme or layout picked anywhere (the page asks first, the kit's All settings list doesn't): no longer stepping aside
             if (['hudLayout', 'inComfort', 'inSport', 'inSportInd', 'inEco', 'inHybrid', 'inElectric', 'byMode'].indexOf(key) >= 0 && this.screen.yielded) this.screen.release();
+            if (LAYOUT_KEYS.indexOf(key) >= 0 && this.dials) this.dials.stop('a theme was picked');
             if (LAYOUT_KEYS.indexOf(key) >= 0) { this.calDropped = false; this._brokenForget(); }   // 0.36.0: picked again (still dropped while moving: _layoutName)
             if (PLACE_KEYS.indexOf(key) >= 0) { if (!this.placeHold) this._guard('place', () => this._place()); }
             else if (LIVE_KEYS.indexOf(key) >= 0) this.widgets.forEach((x) => { x.last = null; });
@@ -1067,10 +1154,11 @@ class HudApp {
      * "Leave room for the driver camera" (cluster): a row of shift lights or rev segments that crosses the camera's spot
      * on newer cars (visible.CAMERA) becomes two mirrored wings either side of it, filling from the outer ends in
      * towards the camera. The empty middle as { s, e } px from the widget's left; null when off or not crossing it.
+     * "split" [s, e] on the widget (0.39.0, Map's lights): such wings always, with that middle.
      */
     _wings(w) {
         const C = visible.CAMERA;
-        if (!this._cameraOn() || !(w.y < C[3] && w.x < C[0] && w.x + w.w > C[2])) return null;
+        if (!this._cameraOn() || !(w.y < C[3] && w.x < C[0] && w.x + w.w > C[2])) return Array.isArray(w.split) ? { s: w.split[0], e: w.split[1] } : null;
         return { s: C[0] - w.x, e: C[2] - w.x };
     }
     /** The same for an arc (Rally's revarc, symmetric about 12 o'clock): half the empty middle in radians, 0 = none. */
@@ -1134,9 +1222,12 @@ class HudApp {
         if (key === 'mapUp') return !!(this.waze && this.waze.up && this.ctx.settings.get('mapInTheme') === true);
         // "alertUp" / "alertRed" / "alertAmber": not saved, a BMW warning shows as the theme's notification now (bmw_alerts.js)
         if (key === 'alertUp' || key === 'alertRed' || key === 'alertAmber') {
-            const n = this.alerts && this.alerts.now();
+            const n = this._boxNote();
             return !!n && (key === 'alertUp' || (key === 'alertRed') === n.red);
         }
+        // "canMask" / "canCut": not saved, what cluster-render's hello says it takes (0.39.0, the "bmwdials" test)
+        if (key === 'canMask') return this.client.renderState === true;
+        if (key === 'canCut') return this.client.cuts === true;
         // "ribScale": not saved, the Ribbon's scale numbers to show: thousands on the bar, "c" while the camera dip is on
         if (key === 'ribScale') return String(this._barMax() / 1000) + (this._cameraOn() ? 'c' : '');
         // 0.36.0: SPORT INDIVIDUAL's theme, checked against SPORT's themes (_sportIndTheme); the HUD engine has no such key
@@ -1289,6 +1380,7 @@ class HudApp {
             name: 'cams demo', showMs: CAMS_SHOW_MS, ownSwitch: true,
             steps: () => (this.cams && typeof this.cams.demoNotes === 'function' ? this.cams.demoNotes() : []),
         }) : null;
+        this.dials = this.alerts ? new calibration.DialsTest(this) : null;     // 0.39.0: the cluster's only (it has the warnings)
         this.car.setRedline(this.setting('redline'));
         this.gBuf = [];                  // [t, lat, long] of the last G_AVG_MS
         this.gSm = null;                 // { lat, long, at }: their average
@@ -1347,6 +1439,7 @@ class HudApp {
         c.on('disconnected', () => {
             this.log.warn('cluster-render disconnected' + tag + ', client will retry');
             if (ci === this.hostCi && this.waze) this.waze.hostState(null);
+            if (this.dials) this.dials.stop('cluster-render is gone');
             this._status();
         });
         // the Waze map hosted in the theme's window (_mapHost): our host's state, and where the map is
@@ -1356,6 +1449,7 @@ class HudApp {
         });
         c.on('host', (target, ev) => {
             if (target !== 'map' || ci !== 0) return;
+            if (this.waze && ev.into !== this.target) this.waze.away();
             this.log.info('cluster-render: the map ' + (ev.into ? 'hosted on ' + ev.into + ' at ' + ev.x + ',' + ev.y + ' ' + ev.w + 'x' + ev.h + (ev.shown === 0 ? ', shown nowhere' : '') : 'on its own slot'));
         });
         c.on('layer', (ref, state, reason) => {
@@ -1366,6 +1460,7 @@ class HudApp {
             this.layerStates.set(key, st);
             const name = () => { const w = this._widgetOf(ci, ref); return 'layer ' + ref + tag + (w ? ' (' + w + ')' : ''); };
             if (state === 'error' || (state === 'waiting' && !same)) this.log.warn(name() + ' ' + state + (reason ? ': ' + reason : ''));
+            if (state === 'error' && this._vitalGone(ci, ref, reason)) return;
             if (state === 'stalled' && !same) {
                 // normal for a moment after a rebuild (pixels on their way); a problem only if it lasts
                 clearTimeout(this.stallTimers.get(key));
@@ -1392,6 +1487,7 @@ class HudApp {
             if (op === 'hud_probe') return;     // a HUD slot probe's refusal (the probe is gone in 0.36): nothing of ours
             const w = this._widgetOf(ci, ref);
             this.log.warn('refused ' + op + ' on ' + ref + tag + (w ? ' (' + w + ')' : '') + ': ' + reason);
+            if (op === 'effect' && this._vitalGone(ci, ref, reason)) return;
             if (!this.refused) this.refused = (w || op) + ': ' + reason;   // the first one, until the next rebuild
             this._statusSoon();
         });
@@ -1588,6 +1684,7 @@ class HudApp {
     _wazeWant() {
         if (!this.waze) return;
         const on = !!(this.started && this.setting('mapInTheme') === true && this.mapLayout);
+        this.waze.strict(on && this.mapStrict === true);
         this.waze.want(on);
         this._mapHost(on ? this.mapRect : null);
     }
@@ -1599,7 +1696,8 @@ class HudApp {
      * A low window (its height at MAP_SMALL_K fits the frame: Track, M) shows a part of the window's shape instead,
      * MAP_SMALL_K (or as much as fits the frame's width) to the window, centred across the frame, the car at MAP_CAR_AT
      * of its height: 1:1 it cut the car (0.28.0). The others (GT3, M view, Sport, Vector) are as before. The copy of the
-     * centre screen ignores the part (Maps on cluster fits its whole crop into the window).
+     * centre screen ignores the part (Maps on cluster fits its whole crop into the window). "holePart" [x, y, w, h] on the
+     * widget (0.39.0, Map: a wide window) names the part itself, in the frame's px, of the window's shape.
      */
     _mapHostRect(layout) {
         const w = layout.widgets.find((x) => x.holeWhen === 'mapUp' && Array.isArray(x.hole) && x.hole.length === 4 && x.hole.every(isNum));
@@ -1608,6 +1706,10 @@ class HudApp {
         const r = { conn: this._connOf(w), x: Math.round(w.hole[0] + inset), y: Math.round(w.hole[1] + inset),
             w: Math.round(w.hole[2] - 2 * inset), h: Math.round(w.hole[3] - 2 * inset) };
         if (r.w < 64 || r.h < 32) return null;
+        if (Array.isArray(w.holePart)) {          // 0.39.0: the layout says which part (layouts.js checked it)
+            r.src_x = w.holePart[0]; r.src_y = w.holePart[1]; r.src_w = w.holePart[2]; r.src_h = w.holePart[3];
+            return r;
+        }
         const clamp = (v, hi) => Math.max(0, Math.min(hi, Math.round(v)));
         if (r.h / MAP_SMALL_K <= MAP_SLOT[3]) {
             const k = Math.max(MAP_SMALL_K, r.w / MAP_SLOT[2]);
@@ -1925,6 +2027,7 @@ class HudApp {
         if (this.claimBy) return 'off';
         if (this.wocHeld) return 'off';                 // 0.34 smart HUD: Maps on cluster's map has the HUD for a route (_wocCheck)
         if (this.vstate.hold()) return 'off';           // the switch-off guard (_vehKeep keeps what is up at 8)
+        if (this.dials && this.dials.on) return calibration.DIALS;      // 0.39.0: over the choice, which stays as it is
         const name = this._chosenName();
         if (CAL_LAYOUTS[name] && this._calHeld()) return 'off';   // 0.36.0: a calibration picture only when parked
         return name;
@@ -2285,7 +2388,7 @@ class HudApp {
     /** The holiday whose light string (garland.js) this layout gets, or null: not on a calibration layout, nor on a
      *  theme with holiday editions of its own (Ribbon hangs its own bulbs). */
     _garlandHoliday(name, shown) {
-        if (['grid', 'wincal', 'mapcal'].indexOf(name) >= 0 || shown.some((w) => ['grid', 'gridlabels', 'swatch', 'swatchimg'].indexOf(w.type) >= 0)) return null;
+        if (CAL_LAYOUTS[name] || shown.some((w) => ['grid', 'gridlabels', 'swatch', 'swatchimg'].indexOf(w.type) >= 0)) return null;
         const base = this.layoutTheme && THEMES[this.layoutTheme];
         if (base && base.holidays) return null;
         return this.holidayAt || null;
@@ -2531,7 +2634,7 @@ class HudApp {
      * and a real warning's box would carry the demo's words for as long.
      */
     _alertsTogether() {
-        const n = this.alerts ? this.alerts.now() : null;
+        const n = this._boxNote();
         this._alertTone(n);
         const key = (this._demoTagOn() ? 'demo' : '') + (n ? '|' + n.red + '|' + n.head + '|' + n.title + '|' + n.sub + '|' + (n.tone || '') + (n.sign ? '|' + n.sign : '') : '');
         if (key === this.alertKey) return;
@@ -2573,7 +2676,7 @@ class HudApp {
             if (!x.toneBox || !x.c || !x.ref || (x.tone || '') === tone) return;
             x.tone = tone;
             const t = this.theme, w = x.w, green = VERDICT['SPOT ON'];
-            const night = (c) => [Math.round(c[0] * NIGHT_DIM), Math.round(c[1] * NIGHT_DIM), Math.round(c[2] * NIGHT_DIM), c[3] === undefined ? 255 : c[3]];
+            const nk = this.nightK || NIGHT_DIM, night = (c) => [Math.round(c[0] * nk), Math.round(c[1] * nk), Math.round(c[2] * nk), c[3] === undefined ? 255 : c[3]];
             let line, head;
             if (tone === 'cam' || tone === 'camN') {
                 const tl = color(this.themeDay || t, 'line');
@@ -2593,9 +2696,30 @@ class HudApp {
         });
     }
 
+    /**
+     * The note in the theme's warnings box now, or null: alerts.now(). In a theme with a limit sign of its own (widget
+     * "limit", 0.39.0 Map) a speed camera under its limit is in the box for its first CAM_PLATE_MS only, then the sign and
+     * the distance beside the speed say it alone; over the limit, without a limit, and any other note: as everywhere.
+     */
+    _boxNote() {
+        const n = this.alerts ? this.alerts.now() : null;
+        if (!this.limitUp || !n || n.kind !== 'cam') return n;
+        const now = Date.now(), key = [n.head, n.sign, n.ahead, n.id].join('|'), p = this.camPlate;
+        if (!p || p.key !== key || now < p.at) this.camPlate = { key, at: now };
+        return n.code === 'n' && n.sign > 0 && !n.fault && now - this.camPlate.at >= CAM_PLATE_MS ? null : n;
+    }
+    /** The camera's limit for the widget "limit": { lim, dist } ({{camDist}}: how far), or null: no camera with a limit, or a warning of BMW's (first, as in the box). */
+    _limitNow() {
+        if (!this.limitUp || !this.alerts) return null;
+        let n = this.alerts.now();                              // the cameras' own show comes this way
+        if (!n || n.kind !== 'cam') n = this.alerts.camPeek();
+        return n && n.sign > 0 ? { lim: n.sign, dist: typeof n.dist === 'string' ? n.dist : '' } : null;
+    }
+
     /** The limit on the box's camera note now (0.33.0, cams_show.js sign), 0: none (another note, no limit). */
     _camSign() {
-        const n = this.alerts && this.alerts.now();
+        if (this.limitUp) return 0;          // the theme's own sign says it
+        const n = this._boxNote();
         return n && n.kind === 'cam' && typeof n.sign === 'number' && n.sign > 0 ? n.sign : 0;
     }
     /**
@@ -3155,9 +3279,10 @@ class HudApp {
             case 'holiday': return this.theme.greeting || '';
             // the theme's notification for a BMW warning (bmw_alerts.js): its header, title and line under it
             case 'alertHead': case 'alertTitle': case 'alertSub': {
-                const n = this.alerts && this.alerts.now();
+                const n = this._boxNote();
                 return n ? n[tok === 'alertHead' ? 'head' : tok === 'alertTitle' ? 'title' : 'sub'] : '';
             }
+            case 'camDist': { const l = this._limitNow(); return l ? l.dist : ''; }      // 0.39.0: beside the "limit" sign
             case 'greeting': {                  // the HUD's holiday greeting (hud_holiday.js), only while the car stands
                 const sp = this.car.data().speed;
                 return this.theme.hudGreeting && isNum(sp) && sp < 3 ? this.theme.hudGreeting : '';
@@ -3389,6 +3514,7 @@ class HudApp {
     /** Every layer up goes, on every connection, with what was kept of it (a rebuild's start, a layout that broke). */
     _takeDown() {
         this._layerRefs().forEach((r) => r.c.drop(r.ref));
+        this._cutsOpen([]);
         this.placed = [];
         this.widgets.clear();
         this.navShown = false;           // the nav widget shows a turn ("navHide" texts are empty then)
@@ -3398,10 +3524,20 @@ class HudApp {
         this.stallTimers.forEach((t) => clearTimeout(t)); this.stallTimers.clear();
     }
 
+    /** The layout's windows through every app's layers (0.39.0: a calibration's only) opened, the ones open before closed. */
+    _cutsOpen(list) {
+        const n = this.cutsUp || 0;
+        for (let i = list.length; i < n; i++) this.client.cutout(this.target, null, i);
+        list.forEach((r, i) => this.client.cutout(this.target, { x: r[0], y: r[1], w: r[2], h: r[3] }, i));
+        this.cutsUp = list.length;
+    }
+
     /** `name` is the layout from here on, nothing of it known yet. */
     _layoutReset(name) {
         this.activeName = name;
         this.mapLayout = false;
+        this.mapStrict = false;
+        this.limitUp = false; this.camPlate = null; this.lightsOn = false;
         this.mapRect = null;
         this.mapShown = this.setting('mapUp');
         this.resolved = null;
@@ -3436,6 +3572,18 @@ class HudApp {
         this.assetsMade = [];
         this.unproven = false;
     }
+    /** cluster-render can't draw layer ref: true when the theme stands on it (VITAL), and another one is drawn in its place now. */
+    _vitalGone(ci, ref, reason) {
+        let id = null;
+        this.widgets.forEach((x) => { if (x.ci === ci && x.ref === ref && VITAL[x.w.type]) id = x.w.id; });
+        if (!id) return false;
+        this._guard('fallback', () => {
+            if (this.lastGood === this.activeName) this.lastGood = this.goodBefore;       // it drew by our side: the one before it stands in
+            this._layoutBroke(this.activeName, new Error('cluster-render can\'t draw its "' + id + '"' + (reason ? ': ' + reason : '')));
+            this._rebuild();
+        });
+        return true;
+    }
     /** Work on widget w while its layout is not proven yet: a throw goes up (_layoutBroke), but one of a part the layout
      *  can't be blamed for (outsidePart) is logged and the rest goes on. */
     _part(w, fn) {
@@ -3453,7 +3601,7 @@ class HudApp {
             return;
         }
         this.unproven = false;
-        if (!CAL_LAYOUTS[name] && !this._ownLayout(name)) this.lastGood = name;
+        if (!CAL_LAYOUTS[name] && !this._ownLayout(name) && this.lastGood !== name) { this.goodBefore = this.lastGood; this.lastGood = name; }
     }
     /** Whether `name` comes from the data folder at the size now (an override, a layout that is not built in). */
     _ownLayout(name) {
@@ -3473,7 +3621,9 @@ class HudApp {
         this.mapRect = this.mapLayout ? this._mapHostRect(layout) : null;
         // "mapLive" holds only while nothing else changes with the map (a widget toggled on mapUp needs the rebuild)
         this.mapLive = layout.mapLive === true && !layout.widgets.some((w) => typeof w.toggle === 'string' && w.toggle.indexOf('mapUp') >= 0);
+        this.mapStrict = this.mapLayout && layout.mapStrict === true;
         this._wazeWant();
+        this.mapShown = this.setting('mapUp');       // a strict window is closed again until the map is in it
         this.layoutSlots = layout.slots || [];
         this.layoutTheme = layout.theme && THEMES[layout.theme] ? layout.theme : null;
         this.themeName = this._themeName();
@@ -3482,7 +3632,8 @@ class HudApp {
         if (this.hudHoliday) this.theme = hudHoliday.theme(this.theme, this.hudHoliday);
         this.nightOn = this._nightDim();
         this.themeDay = this.theme;              // before the night's dim (a camera sign's disc dims only with its title)
-        if (this.nightOn) this.theme = dimTheme(this.theme, NIGHT_DIM);
+        this.nightK = this.nightOn ? this.theme.nightDim || NIGHT_DIM : 1;      // 0.39.0: a theme over a bright map keeps more
+        if (this.nightOn) this.theme = dimTheme(this.theme, this.nightK);
         this.log.info('layout "' + layout.name + '"' + this._sourceNote() + ', theme ' + this.theme.name + (this.layoutTheme ? '' : ' (' + this.setting('hudTheme') + ')'));
         // full screen (Nov 14 2026): the layout's strip widgets (design/genlib.py full_screen) cover BMW's strip except a
         // window over its gear letter, and the theme's own strip row ("stripRow" l / r) shows the clock, range and outside
@@ -3494,7 +3645,8 @@ class HudApp {
         const keepStrip = this.setting('keepStrip') === true;
         const shown = layout.widgets.filter((w) => !(w.toggle && !this._toggleOn(w.toggle)) && !(w.themes && w.themes.indexOf(this.themeName) < 0)
             && !(keepStrip && w.stripRow))
-            .map((w) => (w.stripRow ? Object.assign({}, w) : w));
+            .map((w) => (this._cameraOn() && isNum(w.cameraY) ? Object.assign({}, w, { y: w.cameraY }) : w.stripRow ? Object.assign({}, w) : w));
+        this.limitUp = shown.some((w) => w.type === 'limit');
         this.shown = shown;              // for a scale to find its rev bar (driver camera wings)
         this._setNeeds(shown);
         // a fitted layout's grown text boxes overlap, and overlapping image widgets never share a sheet: spread over more
@@ -3572,6 +3724,7 @@ class HudApp {
                 this._part(e.w, () => this._create(e.w, null));
             }
         });
+        if (CAL_LAYOUTS[name] && Array.isArray(layout.cutouts) && this.setting('canCut')) this._cutsOpen(layout.cutouts);
         if (this._offset().x || this._offset().y || this._scale() !== 1) this._place();
         const atlasBytes = this._atlasBytes();
         px += atlasBytes;
@@ -3752,7 +3905,7 @@ class HudApp {
             const navFx = w.navHide === true && !IMAGE_TYPES[w.type] && w.type !== 'atext';
             if ((w.showWhen || navFx) && w.type !== 'text') base.visible = this._shownNow(w) && !(navFx && this.navShown);   // shown or hidden from the start
             if (IMAGE_TYPES[w.type]) ref = c.image(Object.assign({ iw: w.w, ih: w.h }, w.type === 'nav' ? this._navImage(w) : null, base));
-            else ref = c.effect(Object.assign({ fs: w.type === 'swatch' ? calibration.SWATCH : shaders[w.type] }, base));
+            else ref = c.effect(Object.assign({ fs: w.type === 'swatch' ? calibration.SWATCH : w.type === 'probe' ? calibration.PROBE : shaders[w.type] }, w.type === 'probe' ? w.look : null, base));
             if (!ref) { this.log.warn('widget "' + w.id + '": layer refused'); return; }
             this.placed.push({ c, ref, x: w.x, y: w.y, w: w.w, h: w.h });
         }
@@ -3832,6 +3985,36 @@ class HudApp {
             c.uniform(ref, 'u_panel', pn ? [pn[0][0] - w.x, pn[0][1] - w.y, pn[1][0] - w.x, pn[1][1] - w.y] : [0, 0, 0, 1]);
             c.uniform(ref, 'u_panelB', pn ? [pn[2][0] - w.x, pn[2][1] - w.y, pn[3], 0] : [0, 2, 0, 0]);
             c.uniform(ref, 'u_oval', [isNum(w.holeOval) ? w.holeOval : 0]);
+        } else if (w.type === 'rim') {
+            const L = rimLine(w.line), sc = rimScale(w, L), us = this.setting('units') === 'us';
+            const pts = [], arc = [], cum = L.cum.slice(0, RIM_POINTS);
+            for (let i = 0; i < RIM_POINTS; i++) {
+                const q = L.pts[Math.min(i, L.pts.length - 1)], g = L.arcs[i];
+                pts.push(q[0] - w.x, q[1] - w.y);
+                arc.push(g ? g[0] - w.x : 0, g ? g[1] - w.y : 0, g ? g[2] : 0, g ? g[3] : 0);
+                if (cum[i] === undefined) cum.push(L.len);
+            }
+            c.uniform(ref, 'u_size', [w.w, w.h]);
+            c.uniform(ref, 'u_path', pts, { type: 'vec2' });
+            c.uniform(ref, 'u_arc', arc, { type: 'vec4' });
+            c.uniform(ref, 'u_cum', cum, { type: 'float' });
+            c.uniform(ref, 'u_scale', [sc[0], sc[1], L.len, w.glow]);
+            const sp = us ? w.speed.us : w.speed.metric, st = sp.steps, n = sp.marks.length - 1;
+            const wide = sp.marks.findIndex((v) => v >= 100);
+            c.uniform(ref, 'u_tickL', [n].concat(st.slice(0, 3)));
+            c.uniform(ref, 'u_tickM', [st.length > 4 ? st[3] : 1, st.length > 4 ? st[4] : n + 1, (w.digit || 24) / 2, wide < 0 ? n + 1 : wide]);
+            c.uniform(ref, 'u_tickR', [w.rpmMax / 1000].concat(w.rpmSteps || [5, 5, 0]));
+            x.glowK = this.nightOn ? RIM_NIGHT : 1;
+            x.marks = sp.marks;
+            x.red = this._redMarks(w.rpmMax);
+            const g = w.gauges || [0, 0, 40, 0];
+            c.uniform(ref, 'u_side', g);
+            c.uniform(ref, 'u_hole', this._hole(w));
+            c.uniform(ref, 'u_melt', w.melt || [60, 40, 46, 90]);
+            c.uniform(ref, 'u_line', rgb(color(t, w.lineColor || 'line')));
+            c.uniform(ref, 'u_glow', rgb(color(t, w.glowColor || 'arc')));
+            c.uniform(ref, 'u_hot', rgb(t.hot));
+            c.uniform(ref, 'u_cold', rgb(VERDICT.COLD));
         } else if (w.type === 'vdash') {
             // the bracket lines (target px): [x0, y0, x1, y1, width, brightness 0..1]
             const seg = [], segW = [];
@@ -4004,11 +4187,12 @@ class HudApp {
             // those colours in turn, through the same four colour uniforms
             const B = t.lightBulbs;
             c.uniform(ref, 'u_round', [B ? 2 : w.round ? 1 : 0]);
-            c.uniform(ref, 'u_green', rgb(B ? B[1] : LIGHTS.green));
-            c.uniform(ref, 'u_yellow', rgb(B ? B[2] : LIGHTS.yellow));
-            c.uniform(ref, 'u_red', rgb(B ? B[0] : LIGHTS.red));
+            const own = Array.isArray(w.colors) ? w.colors.map((k) => color(t, k)) : null;      // "colors": three roles, low to high
+            c.uniform(ref, 'u_green', rgb(B ? B[1] : own ? own[0] : LIGHTS.green));
+            c.uniform(ref, 'u_yellow', rgb(B ? B[2] : own ? own[1] : LIGHTS.yellow));
+            c.uniform(ref, 'u_red', rgb(B ? B[0] : own ? own[2] : LIGHTS.red));
             c.uniform(ref, 'u_blue', rgb(B ? B[3] : LIGHTS.blue));
-            c.uniform(ref, 'u_off', [w.off === undefined ? 0.14 : w.off]);
+            c.uniform(ref, 'u_off', [w.idle === false ? 0 : w.off === undefined ? 0.14 : w.off]);
             this._uk(c, ref);
         } else if (w.type === 'ribbon') {
             const R = t.ribbon || { stops: [t.fg, t.fg, t.fg, t.hot, t.hot], at: [0.5, 0.8, 0.9, 1] };
@@ -4054,6 +4238,11 @@ class HudApp {
             c.uniform(ref, 'u_headH', [w.head || 0]);
             c.uniform(ref, 'u_border', [w.border === undefined ? 2 : w.border]);
             c.uniform(ref, 'u_radius', [w.radius || 0]);
+            if (Array.isArray(w.cut)) c.uniform(ref, 'u_cut', w.cut);
+        } else if (w.type === 'probe') {
+            c.uniform(ref, 'u_color', rgba(color(t, w.color)));
+            c.uniform(ref, 'u_ends', w.ends);
+            c.uniform(ref, 'u_edge', w.edge || [0, 1]);
         } else if (w.type === 'swatch') {
             c.uniform(ref, 'u_size', [w.w, w.h]);
             c.uniform(ref, 'u_n', [w.steps || 11]);
@@ -4112,6 +4301,13 @@ class HudApp {
     _tiles(w) {
         return (Array.isArray(w.tiles) ? w.tiles : []).filter((b) => b && isNum(b.x) && isNum(b.y) && isNum(b.w) && isNum(b.h)
             && !(b.toggle && !this._toggleOn(b.toggle))).slice(0, TILE_MAX);
+    }
+
+    /** A "rim" ground's [x, y, w, h] now: with "hug" [text ids] only as wide as the widest of them drawn, from their right edge. */
+    _groundOf(g) {
+        if (!Array.isArray(g.hug)) return g.at;
+        const wide = Math.max.apply(null, g.hug.map((id) => { const x = this.widgets && this.widgets.get(id); return (x && x.inkW) || 0; }));
+        return wide > 0 && wide < g.at[2] ? [g.at[0] + g.at[2] - wide, g.at[1], wide, g.at[3]] : g.at;
     }
 
     /** A widget's map hole in layer px, inset by "holeInset" (6) a side, while "holeWhen" is on; else no hole. */
@@ -4264,10 +4460,14 @@ class HudApp {
         if (Array.isArray(sw)) return sw.every((one) => this._shownNow({ showWhen: one }));   // every one holds
         if (sw === 'alertUp' || sw === 'alertRed' || sw === 'alertAmber') return this.setting(sw) === true;
         if (sw === '!alertUp') return this.setting('alertUp') !== true;
+        if (sw === 'camSign') return !!this._limitNow();             // 0.39.0: a speed camera with a limit (widget "limit")
+        if (sw === 'navUp') return this.navShown === true;           // ... the nav widget shows a turn
+        if (sw === 'camLights') return this._cameraOn() && this.lightsOn === true;      // ... the shift lights, moved under the driver camera
         if (sw === 'media') return this._mediaOn();
         if (sw === '!media') return !this._mediaOn();
         if (sw === 'mapUp') return this.setting('mapUp') === true;
         if (sw === '!mapUp') return this.setting('mapUp') !== true;
+        if (sw === 'mapWait') return this.setting('mapUp') !== true && (!this.waze || this.waze.waited());      // 0.39.0: for longer than a redraw takes
         if (sw === 'runCard' || sw === '!runCard') {        // 0.31.0: the run card (shared/runs.js card())
             let on = false;
             try { on = !!(this.runs && this.runs.card()); } catch (e) { on = false; }
@@ -4301,6 +4501,7 @@ class HudApp {
         this._trip(now);
         if (this.rebuildAtStop && !this._moving()) { this.rebuildAtStop = false; this._rebuild(); return; }
         if (this._calCheck()) return;      // 0.36.0: a calibration picture dropped on the move (the layout made again)
+        if (this.dials && this.dials.check()) return;
         this._gTick(now);
         const b = this._boost();
         if (isNum(b) && (!isNum(this.boostPeak) || b > this.boostPeak)) this.boostPeak = b;
@@ -4357,6 +4558,11 @@ class HudApp {
         this.tripKm += d.speed * dt / 3600000;
         this.tripMs += dt;
     }
+
+    /** "fuelLow" on a widget: the tank is known and down to that share (0..1) or less. */
+    _fuelLow(w) { const v = isNum(w.fuelLow) ? this._raw('fuel') : null; return isNum(v) && v <= w.fuelLow; }
+    /** The amber of a lasting reading (a soft tyre, little fuel), not a passing warning: at night it dims as the theme's warm does. */
+    _amber() { return this.nightOn ? tyres.AMBER.map((v, i) => (i < 3 ? Math.round(v * Math.max(this.nightK, WARM_DIM)) : v)) : tyres.AMBER; }
 
     /** km/h: the average moving speed this drive (THIS TRIP, _trip), from its first minute on (null before it, 54 on the demo). */
     _avgSpeed() {
@@ -4470,7 +4676,7 @@ class HudApp {
             // can flash a warning at each flash phase too. A speed readout: at each car sample, at its own pace (_speedMs)
             if (x.instant === undefined) {
                 x.speedish = this._speedish(w);
-                x.instant = x.speedish || !!(w.hotWhen || w.coldWhen || w.near || w.colorBy || /alert/.test(String(w.showWhen || ''))) || /runCard/.test(String(w.showWhen || ''));   // a BMW warning, a run card: at once
+                x.instant = x.speedish || !!(w.hotWhen || w.coldWhen || w.near || w.colorBy || /alert|camSign/.test(String(w.showWhen || ''))) || /runCard/.test(String(w.showWhen || ''));   // a BMW warning, a run card: at once
                 x.warnish = /\{\{(oil|coolant|boost|slot:)/.test(String(w.text || ''));
             }
             if (!force && now - x.lastPaint < (x.speedish ? this._speedMs(x) : (w.rate || TEXT_MS))) return;
@@ -4490,10 +4696,11 @@ class HudApp {
             }
             role = smartTemps.role(this, w, role);       // temperature bands (cold, warming, hot), outside ice
             if (w.warmFrom && this.warmCold && role === (w.color || 'fg')) role = smartTemps.warmRole(this, role);   // 0.30.0: the warm-up line in the oil number's colour
+            if (this._fuelLow(w)) role = this._amber();
             if (w.tyreTone && this.tyreWatch) {
                 role = this.tyreWatch.tone(w.tyreTone, this.tyres.tgt[w.tyreTone], this.tyres.p[w.tyreTone], this.tyres.t[w.tyreTone], role);   // tyres.js
                 // a soft tyre is a lasting reading, not a passing warning: its amber dims at night as the theme's warm does
-                if (role === tyres.AMBER && this.nightOn) role = tyres.AMBER.map((v, i) => (i < 3 ? Math.round(v * Math.max(NIGHT_DIM, WARM_DIM)) : v));
+                if (role === tyres.AMBER) role = this._amber();
             }
             if (w.runTone && this.runs) {           // 0.31.0: a new best's literal green while its run card shows
                 let c = null;
@@ -4527,11 +4734,27 @@ class HudApp {
                 while (t.length > 1 && this.text.measure(t.replace(/\s+$/, '') + '...', font, w.spacing) > w.w) t = t.slice(0, -1);
                 s = t.replace(/\s+$/, '') + '...';
             }
+            if (w.hugged) x.inkW = Math.ceil(Math.min(w.w, this.text.measure(s, font, w.spacing)));      // a ground follows it (_groundOf)
             const buf = this.text.drawText(w.w, w.h, s, {
                 font, offsetY, color: color(this.theme, role), align: w.align, spacing: w.spacing,
                 color2: w.color2 && role !== 'hot' ? color(this.theme, w.color2) : null,
                 glow: w.glow ? this.theme.glow : 0,
             });
+            this._blitDiff(x, buf);
+        } else if (w.type === 'icon') {
+            if (!isNum(w.fuelLow) || (!force && now - x.lastPaint < TEXT_CHECK_MS)) return;      // the others never change
+            x.lastPaint = now;
+            const low = this._fuelLow(w);
+            if (!force && low === (x.low || false)) return;
+            x.low = low;
+            this._blit(x, null, paintIcon(w.icon, w.w, w.h, low ? this._amber() : color(this.theme, w.color || 'fg')));
+        } else if (w.type === 'limit') {
+            // the camera's limit as a round sign (cam_draw.js), as wide as the widget; nothing without one
+            const l = this._limitNow(), key = l ? l.lim + '|' + (this.nightK || 1) : '', D = l ? camDrawMod() : null;
+            if (!force && key === x.last) return;
+            x.last = key;
+            const buf = Buffer.alloc(w.w * w.h * 4, 0);
+            if (D) D.signInto(buf, w.w, w.h, 0, Math.min(w.w, w.h), l.lim, { text: this.text, night: this.nightOn ? this.nightK : 0 });
             this._blitDiff(x, buf);
         } else if (w.type === 'badge') {
             if (!force && now - x.lastPaint < TEXT_MS) return;
@@ -4709,6 +4932,38 @@ class HudApp {
             x.c.uniform(x.ref, 'u_rpm', [vals[1]]);
             x.c.uniform(x.ref, 'u_fuel', [vals[2]]);
             x.c.uniform(x.ref, 'u_oil', [vals[3]]);
+        } else if (w.type === 'rim') {
+            const us = this.setting('units') === 'us';
+            // the speed as the digits show it: none while it is invalid or has stopped coming (_speedKmh). A value not known
+            // is -1: no pointer and nothing lit, never the last one or an empty tank
+            const sp = this._speedKmh(), rpm = this._raw('rpm'), fuel = this._raw('fuel'), oil = this._raw('oil');
+            const part = (v) => Math.min(1, Math.max(0, v)), q = (v) => Math.round(v * 2000) / 2000;
+            const to = [isNum(sp) ? scaleFrac(us ? sp * 0.621371 : sp, x.marks) : -1, isNum(rpm) ? part(rpm / w.rpmMax) : -1];
+            // the pointers glide to a new value over a few ticks (the car's speed comes about every 100 ms): RIM_GLIDE_MS;
+            // they come and go at once
+            const k = x.rimAt ? 1 - Math.exp(-Math.max(0, Math.min(1000, now - x.rimT)) / RIM_GLIDE_MS) : 1;
+            x.rimT = now;
+            x.rimAt = to.map((v, i) => { const was = x.rimAt ? x.rimAt[i] : v; return v < 0 || was < 0 || Math.abs(v - was) < 0.001 ? v : was + (v - was) * k; });
+            const vals = [q(x.rimAt[0]), q(x.rimAt[1]), isNum(fuel) ? q(part(fuel)) : -1, isNum(oil) ? q(part((oil - RIM_OIL[0]) / (RIM_OIL[1] - RIM_OIL[0]))) : -1];
+            // the shift point: the rev side's tube red, in step with the "lights" (the count-in's 5 Hz, else steady)
+            const red = (this._countIn() ? this.cue.now.shift && this.cue.blink(now) : this._shift().now) ? 1 : 0;
+            // the soft dark grounds: each only while what lies on it shows
+            const sh = (w.shades || []).slice(0, RIM_SHADES).map((g) => (this._shownNow(g) ? this._groundOf(g) : null));
+            const on = sh.map((g) => (g ? g[0] + ',' + g[2] : '-')).join('|');
+            const key = vals.join('|') + '|' + red;
+            if (force || key !== x.last) {
+                x.last = key;
+                x.c.uniform(x.ref, 'u_val', vals);
+                if (force || red !== x.redOn) { x.redOn = red; x.c.uniform(x.ref, 'u_red', [x.red[0], x.red[1], red, x.glowK || 1]); }
+            }
+            const pct = w.progress && this._mediaOn() ? this._raw('mediaPct') : null, pq = isNum(pct) ? Math.round(part(pct / 100) * w.progress[2]) / w.progress[2] : -1;
+            if (force || pq !== x.prog) { x.prog = pq; x.c.uniform(x.ref, 'u_prog', pq < 0 ? [0, 0, 0, 0] : [w.progress[0] - w.x, w.progress[1] - w.y, w.progress[2], pq]); }
+            if (force || on !== x.shadeOn) {
+                x.shadeOn = on;
+                const u = [];
+                for (let i = 0; i < RIM_SHADES; i++) { const g = sh[i]; u.push(g ? g[0] + g[2] / 2 - w.x : 0, g ? g[1] + g[3] / 2 - w.y : 0, g ? g[2] / 2 : 0, g ? g[3] / 2 : 0); }
+                x.c.uniform(x.ref, 'u_shade', u, { type: 'vec4' });
+            }
         } else if (w.type === 'mdash') {
             const vals = x.gauges.map(([u, G]) => {
                 const v = G.signal ? this._raw(G.signal) : null;
@@ -4766,6 +5021,9 @@ class HudApp {
             const key = lit + '|' + strobe;
             if (!force && key === x.last) return;
             x.last = key;
+            this.lightsOn = lit > 0 || strobe > 0;
+            // "idle": false: no row of dark dots until the first light is on
+            if (w.idle === false && this.lightsOn !== x.awake) { x.awake = this.lightsOn; x.c.uniform(x.ref, 'u_off', [x.awake ? (w.off === undefined ? 0.14 : w.off) : 0]); }
             x.c.uniform(x.ref, 'u_lit', [lit]);
             x.c.uniform(x.ref, 'u_strobe', [strobe]);
         }
@@ -4830,7 +5088,7 @@ class HudApp {
             this.navFrom = p.from;
         }
         const opts = { color: color(this.theme, x.w.color || 'fg'), align: x.w.align === 'left' ? 'left' : 'right',
-            plate: x.w.plate === true ? color(this.theme, 'bg').slice(0, 3).concat([217]) : null };
+            plate: x.w.plate === true ? color(this.theme, 'bg').slice(0, 3).concat([217]) : null, unitPx: x.w.unitPx };
         // 0.33.0: the speed camera in our own HUD's window (cams_show.js pill: only while its route is 'own'): a turn closer
         // than 300 m first, then a camera ahead within 300 m, then a turn, then the camera
         const cam = this.target === 'hud' && up && this.cams && typeof this.cams.pill === 'function' ? this.cams.pill() : null;
@@ -4991,6 +5249,9 @@ HudApp.IMAGE_TYPES = IMAGE_TYPES;
 HudApp.TARGET_SIZES = TARGET_SIZES;
 HudApp.speedLead = speedLead;
 HudApp.dropTail = dropTail;
+HudApp.rim = { line: rimLine, at: rimAt, scale: rimScale };      // 0.39.0: the Map theme's line, for the checks
+HudApp.scaleFrac = scaleFrac;
+HudApp.MAP_SLOT = MAP_SLOT;
 HudApp.modeText = modeText;              // 0.36.0: the page's and the signal probe's mode names
 HudApp.driveModeLabel = driveModeLabel;
 HudApp.CAL_DROP_KMH = CAL_DROP_KMH;

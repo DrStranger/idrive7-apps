@@ -28,7 +28,9 @@
  *      «Калибровка»  the test pictures (grid, map window; grid, HUD window) on either display, turned on only while
  *                    parked (looked at again at the press: a calibration has no speed on it); turning one on keeps the
  *                    display's own theme keys in checks.json (calPrev), «Убрать калибровку» (cal:off, any time) puts
- *                    them back, and so does leaving it on the page another way (page.js uncal()).
+ *                    them back, and so does leaving it on the page another way (page.js uncal()). Under them (0.39.0)
+ *                    the test over BMW's dials (cal:dials, calibration.js DialsTest): no setting, nothing kept; on only
+ *                    while this tab is on the screen, and it ends by itself (the car moves, a warning, the link lost)
  *      «Записать в журнал»  every line of «Общее» and «Сигналы» into the app's log once, as "dev dump: …" (the next
  *                    upload carries it); at most once in 5 s. 18 px and Latin are fine on this view; never a key, an
  *                    address or a position (the lines carry none).
@@ -105,11 +107,14 @@ const dev = {
             try { p.sig.onChange(() => p.kick()); } catch (e) { p.ctx.log.warn('page: signal probe onChange: ' + e); }
         }
     },
+    // the test over BMW's dials lives only while its tab is on the screen
+    leave(p) { dialsOff(p, 'the view closed'); },
+    shown(p, v, on) { if (!on) dialsOff(p, 'the screen closed'); },
     draw(p, cv, v, bottom) {
         const tab = v.tab === 'sig' ? 'sig' : v.tab === 'cal' ? 'cal' : 'gen';
         p.chips(cv, X, 64, [
-            { text: L('General'), on: tab === 'gen', run: () => { v.tab = 'gen'; p.kick(); }, key: 'details:tab:gen' },
-            { text: L('Signals'), on: tab === 'sig', run: () => { v.tab = 'sig'; p.kick(); }, key: 'details:tab:sig' },
+            { text: L('General'), on: tab === 'gen', run: () => { v.tab = 'gen'; dialsOff(p, 'another tab'); p.kick(); }, key: 'details:tab:gen' },
+            { text: L('Signals'), on: tab === 'sig', run: () => { v.tab = 'sig'; dialsOff(p, 'another tab'); p.kick(); }, key: 'details:tab:sig' },
             { text: L('Calibration'), on: tab === 'cal', run: () => { v.tab = 'cal'; p.kick(); }, key: 'details:tab:cal' },
         ]);
         const dw = 300;
@@ -346,9 +351,21 @@ function calTab(p, cv) {
     let by = y + 52 + 28;
     if (!parked) { p.tx(cv, L('Only parked: put the lever in P and stop'), X, y + 52 + 40, 22, C.amber, { maxW: BW }); by = y + 52 + 64; }
     const prev = p.status.get('calPrev') || {};
-    p.button(cv, X, by, 360, 64, L('Remove calibration'), () => calOff(p), 'cal:off', { disabled: !Object.keys(prev).length && !items.some((i) => i.on) });
+    const t = dials(p), testing = !!t && t.on;
+    p.button(cv, X, by, 360, 64, L('Remove calibration'), () => calOff(p), 'cal:off', { disabled: !testing && !Object.keys(prev).length && !items.some((i) => i.on) });
     p.note(cv, X + 384, by + 26, L('Test pictures for the photos on the car. They show no speed, so only parked.'), BW - 384, { lines: 2 });
+    if (!t) return;
+    // 0.39.0: the test over BMW's dials: its name, and one line on what to look at and photograph
+    const ty = by + 64 + 28;
+    p.chips(cv, X, ty, [{ text: L('Test over BMW\'s dials'), on: testing, run: testing ? () => { t.stop('the button'); p.kick(); } : parked ? () => { if (parkedWhy(p) === null) t.start(); p.kick(); } : null, key: 'cal:dials' }]);
+    const said = testing || !parked || !t.last ? '' : t.last === 'real' ? L('BMW has a warning up: the test shows only without one') : t.last === 'silent' ? L('Start the engine: the test shows only while the car sends its revs') : NOT_SHOWN.indexOf(t.last) >= 0 ? L('The test did not show: the reason is in the log') : '';
+    if (said) p.tx(cv, said, X, ty + 52 + 32, 22, C.amber, { maxW: BW });
+    p.note(cv, X, ty + 52 + (said ? 64 : 32), L('Four green stripes on the left of the cluster, A to D: in which of them do you see BMW\'s scale and numbers through the left half? Engine on, doors closed. Photograph the whole cluster.'), BW, { lines: 2 });
 }
+const NOT_SHOWN = ['off', 'held', 'broken', 'cluster-render is gone'];
+/** The cluster engine's test over BMW's dials (calibration.js DialsTest), or null. */
+function dials(p) { const h = p && p.E && p.E.cluster && p.E.cluster.hud; return (h && h.dials) || null; }
+function dialsOff(p, why) { const t = dials(p); if (t) t.stop(why); }
 // 0.36.0: the calibrations are not hudLayout's options any more (no row in the kit's list or BMW's): CAL names each
 // display's two; a display without hudLayout has none
 function hasLayout(p, e) { return !!p.item(e, 'hudLayout'); }
@@ -356,6 +373,7 @@ const inCal = (p, e) => CALS.indexOf(p.get(e, 'hudLayout')) >= 0;
 /** One calibration on: the display's own theme keys kept (once for a run of calibrations; afresh when it is not in one
  *  now, it was left another way), then its picture alone. */
 function calOn(p, e, name) {
+    dialsOff(p, 'another picture');
     const prev = Object.assign({}, p.status.get('calPrev') || {});
     if (!prev[e.id] || !inCal(p, e) || p.get(e, 'byMode') === true) {
         const lay = p.get(e, 'hudLayout');
@@ -369,6 +387,7 @@ function calOn(p, e, name) {
 /** All calibrations off: each display still in one gets its theme keys back as they were (one left another way keeps
  *  what was chosen since: page.js uncal() put them back then). */
 function calOff(p) {
+    dialsOff(p, 'the calibration was removed');
     const prev = p.status.get('calPrev') || {};
     Object.keys(prev).forEach((id) => {
         const e = p.E[id], k = prev[id];

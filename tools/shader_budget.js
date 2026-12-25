@@ -32,7 +32,8 @@
  *   node tools/shader_budget.js --uniforms   also a table of every shader's uniform vectors, declared and packed
  *   require('./tools/shader_budget').layer(fs, w, h, target)   one effect layer: { level, text } (the bench uses it;
  *                                      target 'hud' applies the HUD's 20 uniform vector rule)
- * glslangValidator (brew install glslang), when installed, also compiles each shader as GLSL ES 1.00.
+ * glslangValidator (brew install glslang), when installed, also compiles each shader as GLSL ES 1.00; without it the last
+ * line says that nothing was compiled (0.39.0: it was easy to miss), and only names no shader declares are found (undeclared).
  *
  * ---
  * Ported from https://github.com/james10424/idrive7-custom (tools/shader_budget.js, f4fa569) under the MIT License:
@@ -204,7 +205,35 @@ function compile(src) {
     return { ok: run.status === 0, errors };
 }
 
-module.exports = { measure, layer, compile, uniformVectors, READS_GOOD, READS_CRASH, TOKENS_GOOD, HUD_UNIFORMS };
+const GLSL_TYPE = /^(float|int|bool|[bi]?vec[234]|mat[234]|sampler2D|samplerCube)$/;
+const GLSL_WORDS = {};
+('void const uniform varying attribute in out inout highp mediump lowp precision if else for while do return break continue discard true false struct invariant ' +
+    'radians degrees sin cos tan asin acos atan pow exp log exp2 log2 sqrt inversesqrt abs sign floor ceil fract mod min max clamp mix step smoothstep length distance dot cross normalize ' +
+    'faceforward reflect refract matrixCompMult lessThan lessThanEqual greaterThan greaterThanEqual equal notEqual any all not texture2D texture2DProj textureCube dFdx dFdy fwidth defined')
+    .split(' ').forEach((k) => { GLSL_WORDS[k] = true; });
+/**
+ * The names a shader uses and declares nowhere (a compiler's most likely complaint; no scopes: one declared in another
+ * function passes). Not a compiler.
+ */
+function undeclared(src) {
+    const defs = {}, code = String(src).replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/\/\/.*$/gm, ' ')
+        .replace(/^[ \t]*#[ \t]*define[ \t]+(\w+)(\([^)]*\))?(.*)$/gm, (m, name, args, rest) => { defs[name] = true; return args ? ' ' : rest + ' '; }).replace(/^[ \t]*#.*$/gm, ' ');
+    const t = code.match(/[A-Za-z_]\w*|\d[\w.]*|\.\d\w*|[^\s\w]/g) || [], word = (x) => /^[A-Za-z_]/.test(x || '');
+    for (let i = 0; i < t.length; i++) {
+        if (!GLSL_TYPE.test(t[i]) && t[i] !== 'void' || !word(t[i + 1])) continue;
+        defs[t[i + 1]] = true;
+        if (t[i + 2] === '(') continue;
+        for (let j = i + 2, d = 0; j < t.length && d >= 0 && !(d === 0 && t[j] === ';'); j++) {
+            if (t[j] === '(' || t[j] === '[') d++; else if (t[j] === ')' || t[j] === ']') d--;
+            else if (d === 0 && t[j] === ',' && word(t[j + 1]) && !GLSL_TYPE.test(t[j + 1])) defs[t[j + 1]] = true;
+        }
+    }
+    const bad = {};
+    t.forEach((x, i) => { if (word(x) && t[i - 1] !== '.' && !defs[x] && !GLSL_WORDS[x] && !GLSL_TYPE.test(x) && !/^gl_/.test(x)) bad[x] = true; });
+    return Object.keys(bad);
+}
+
+module.exports = { measure, layer, compile, undeclared, uniformVectors, READS_GOOD, READS_CRASH, TOKENS_GOOD, HUD_UNIFORMS };
 
 if (require.main === module) {
     // every effect layer of every built-in layout, at its real size (layouts are plain JSON). An app keeps one data
@@ -215,7 +244,11 @@ if (require.main === module) {
     const root = path.join(__dirname, '..', 'apps');
     let worst = 'ok', found = 0;
     const compiled = {}, used = {};
-    let compiler = true;
+    let compiler = true, unknown = 0;
+    Object.keys(shaders).forEach((k) => {
+        const names = typeof shaders[k] === 'string' && /gl_FragColor/.test(shaders[k]) ? undeclared(shaders[k]) : [];
+        if (names.length) { unknown++; worst = 'crash'; console.log('X ' + k + ': used and declared nowhere: ' + names.join(', ')); }
+    });
     fs.readdirSync(root).forEach((app) => ['panel', 'hud'].forEach((target) => {
         const dir = path.join(root, app, target, 'layouts');
         if (!fs.existsSync(dir)) return;
@@ -253,6 +286,7 @@ if (require.main === module) {
             console.log(flag + k.padEnd(10) + String(m.uniforms).padStart(4) + ' / ' + String(m.packed).padEnd(4) + where);
         });
     }
-    console.log(found + ' layouts. ' + (worst === 'crash' ? 'some layers reach a crash mark or do not compile' : 'no layer reaches a crash mark' + (process.argv.includes('--all') ? '' : ' (--all lists every layer)')));
+    console.log(found + ' layouts. ' + (worst === 'crash' ? 'some layers reach a crash mark or do not compile' : 'no layer reaches a crash mark' + (process.argv.includes('--all') ? '' : ' (--all lists every layer)')) +
+        (compiler ? '; ' + Object.keys(compiled).length + ' shaders compiled' : '; SKIPPED: the shaders were not compiled (no glslangValidator), compile them on a real GL before a release'));
     process.exit(worst === 'crash' ? 1 : 0);
 }

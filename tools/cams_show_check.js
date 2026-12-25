@@ -22,6 +22,7 @@
  *      the camera away; the setting off without BMW: the camera; the run card over a camera for its 6 s, then the camera;
  *      the tyres' card waits only for a camera ahead (a section, a zone: it shows); none in P, during the drive demo, with
  *      the cameras off, with «Показывать на» HUD.
+ *  19. (0.39.0) Map: the limit's sign and the metres by the speed, the plate for the first 6 s of a camera or over the limit.
  *   3. The cluster: Track and five more themes (GT3, M with the map and without, Minimal, Rally: centred, Retro 80s: the
  *      smallest sign): the box, the words, the sign's pixels (the red rim, the white disc, dark digits; the text after
  *      it or the two centred), no sign without a limit, the tone of the box (n: RUN_HEAD; a: the literal amber; r: the red
@@ -1314,7 +1315,61 @@ function rmTree(p) {
         if (st.isDirectory()) { fs.readdirSync(p).forEach((f) => rmTree(path.join(p, f))); fs.rmdirSync(p); } else fs.unlinkSync(p);
     } catch (e) { /* gone */ }
 }
-const PARTS = [['1 model', modelChecks], ['2 precedence', precedence], ['3 cluster', cluster], ['4 map head', mapHead], ['5 own HUD', ownHud], ['6 route', route],
+
+/* ---------------- 19. Map (0.39.0): the limit's sign beside the speed, the plate only at first or over the limit ---------------- */
+async function mapSign() {
+    const w = await T.makeWorld({ name: 'cams Map', lang: 'ru', lever: 'D', values: { c_byMode: false, mapInTheme: true, c_hudLayout: 'bigmap' } });
+    const c = w.engines[0].hud;
+    await settle(1200);
+    c._nightDim = () => false; c._rebuild(); await settle(300);
+    const g = (id) => c.widgets.get(id);
+    const words = (id) => String((g(id) || {}).last || '').split('|')[0];
+    const plate = () => (g('alert_amber').vis ? 'a' : '') + (g('alert_red').vis ? 'r' : '');
+    /** The sign's pixels: '' with none, else its rim, disc and digits. */
+    const sign = () => {
+        const x = g('cam_limit'), b = x.px, at = (px, py) => { const o = (py * x.w.w + px) * 4; return [b[o], b[o + 1], b[o + 2], b[o + 3]]; };
+        if (!b || !b.some((v) => v)) return '';
+        let ink = 0;
+        for (let i = 0; i < b.length; i += 4) if (b[i + 3] > 200 && b[i] < 90 && b[i + 1] < 90) ink++;
+        return { rim: at(5, 35), disc: at(35, 14), ink };
+    };
+    const drive = async (o, ms) => { for (let t = 0; t < ms; t += 250) { w.cams.svc.st = camSt(o); await settle(250); paint(c); } };
+    const got = {};
+    await drive({ cam: null, speed: 50 }, 500); got.none = [plate(), sign() === '', words('cam_dist')];
+    // a new camera, under its limit: the plate for 6 s with no second sign in it, then the sign and the metres alone
+    await drive({ cam: { m: 480, lim: 60, id: 7 }, speed: 55 }, 1000);
+    const s1 = sign(), tp = titlePixels(g('alert_title'), 0, 'center');
+    got.first = [plate(), words('alert_title'), words('cam_dist'), !!s1 && s1.rim[0] > 180 && s1.rim[1] < 80 && s1.disc[0] > 235 && s1.ink > 60, !!tp && !(tp.rim[0] > 180 && tp.rim[1] < 80)];
+    await drive({ cam: { m: 420, lim: 60, id: 7 }, speed: 55 }, 4500); got.at55 = [plate()];
+    await drive({ cam: { m: 350, lim: 60, id: 7 }, speed: 55 }, 1500); got.later = [plate(), sign() !== '', words('cam_dist'), c.setting('alertUp')];
+    // over it: the plate at once, for as long as it lasts; under it again: gone
+    await drive({ cam: { m: 300, lim: 60, id: 7 }, speed: 64 }, 500); got.over = [plate(), sign() !== '', words('cam_dist')];
+    await drive({ cam: { m: 250, lim: 60, id: 7 }, speed: 80 }, 500); got.wellOver = [plate()];
+    await drive({ cam: { m: 200, lim: 60, id: 7 }, speed: 64 }, 8000); got.stillOver = [plate()];
+    await drive({ cam: { m: 150, lim: 60, id: 7 }, speed: 55 }, 500); got.under = [plate(), sign() !== '', words('cam_dist')];
+    // the next camera: the plate again; one without a limit: the plate for good, no sign
+    await drive({ cam: { m: 480, lim: 90, id: 8 }, speed: 55 }, 500); got.next = [plate(), sign() !== ''];
+    await drive({ cam: { kind: 'red', m: 300, lim: 0, id: 9 }, speed: 30 }, 8000); got.noLimit = [plate(), sign() === ''];
+    await drive({ cam: null, speed: 50 }, 500); got.gone = [plate(), sign() === '', words('cam_dist')];
+    // BMW's own warning first: its words, no sign; BMW's gone: the sign again
+    await drive({ cam: { m: 480, lim: 60, id: 10 }, speed: 55 }, 7000);
+    c.alerts.ccShow.push(15); await settle(200); paint(c); got.bmw = [plate() !== '', words('alert_head'), sign() === ''];
+    c.alerts.ccShow.length = 0; await settle(200); paint(c); got.after = [plate(), sign() !== ''];
+    ok(J(got) === J({ none: ['', true, ''], first: ['a', '480 м', '', true, true], at55: ['a'], later: ['', true, '350 m', false], over: ['a', true, ''], wellOver: ['r'], stillOver: ['a'], under: ['', true, '150 m'],
+        next: ['a', true], noLimit: ['a', true], gone: ['', true, ''], bmw: [true, 'CHECK CONTROL', true], after: ['', true] }),
+    '19 Map: a camera under its limit in the plate for 6 s, then only its sign and the metres by the speed; the plate at once over the limit, for each new camera, for one without a limit; BMW\'s warning over all of it', J(got));
+    // the night: the whites at the theme's own 0.86, the plate's title white
+    await drive({ cam: { m: 480, lim: 60, id: 11 }, speed: 55 }, 500);
+    const day = sign();
+    c._nightDim = () => true; c._rebuild(); await settle(300); await drive({ cam: { m: 470, lim: 60, id: 11 }, speed: 55 }, 500);
+    const night = sign(), fg = c.theme.fg;
+    ok(day.disc[0] === 244 && Math.abs(night.disc[0] - 244 * 0.86) <= 2 && fg[0] >= 205 && fg[0] <= 220 && J(g('alert_title').w.color) === J([255, 255, 255, 255]), '19 Map at night: the figures and the sign at 0.86 of the day\'s, a warning\'s title full white', J([day.disc, night.disc, fg]));
+    // a theme without the sign keeps its plate for as long as the camera is ahead
+    c._nightDim = () => false; w.store.set('c_hudLayout', 'track'); await settle(500);
+    await drive({ cam: { m: 480, lim: 60, id: 12 }, speed: 55 }, 9000);
+    ok(g('alert_amber').vis && c._camSign() === 60, '19 Track, no sign of its own: a camera under its limit in the box all the way, with the sign in it', J([plate(), c._camSign()]));
+}
+const PARTS = [['1 model', modelChecks], ['2 precedence', precedence], ['3 cluster', cluster], ['19 Map', mapSign], ['4 map head', mapHead], ['5 own HUD', ownHud], ['6 route', route],
     ['7 file', file], ['8 budgets', budgets], ['9 demo', camsDemo], ['11 countries', countries], ['12 trips', trips], ['13 fold', fold], ['14 fault', fault], ['15 R3', pageR3],
     ['17 review', review], ['18 smart HUD', smartHud], ['10 log', logCheck], ['16 previews', previews]];
 (async () => {

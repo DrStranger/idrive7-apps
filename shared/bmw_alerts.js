@@ -42,7 +42,7 @@
  * it), asked only while there is nothing else, and also with the setting off (the cameras have their own switch). A
  * real BMW notification keeps it away even where the setting hides that one: BMW first, always. It is never real: it
  * stops no demo and never shows in realNow(). The cameras' own show (alerts_demo.js with opts.ownSwitch) plays with the
- * setting off too. camNow(): the camera's note unless a real one is there; camAhead(): that note is a camera ahead (the
+ * setting off too. camNow(), camPeek(): the camera's note unless a real one is there; camAhead(): that note is a camera ahead (the
  * tyres' card waits for one, hud.js _tyreTick), asked without starting anything.
  * BmwAlerts.ccNote(n, nm, more): a Check Control notification (the real path's and the demo's).
  */
@@ -183,6 +183,8 @@ class BmwAlerts {
     _cam(peek) { try { return typeof this.cam === 'function' ? this.cam(!!peek) || null : null; } catch (e) { return null; } }
     /** The camera's note unless a real BMW one is there (the setting either way). */
     camNow() { return this._real() ? null : this._cam(false); }
+    /** ... the same, asked only (0.39.0, the sign beside the speed: the box may hold another note). */
+    camPeek() { return this._real() ? null : this._cam(true); }
     /** A camera ahead is in the box now (not a section, a zone or a mobile spot inside): the tyres' card waits for it. */
     camAhead() { if (this._real()) return false; const n = this._cam(true); return !!(n && n.ahead); }
 

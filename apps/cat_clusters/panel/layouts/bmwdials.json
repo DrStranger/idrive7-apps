@@ -1,0 +1,311 @@
+{
+  "schemaVersion": 2,
+  "name": "Test over BMW's dials",
+  "_about": "About > Developer > Calibration, only while parked (shared/calibration.js DialsTest): four green stripes over BMW's left dial, the left half of each made see-through another way. A: alpha 0 in the shader. B: a mask layer (alpha 0). C: mask layers with a slope, colour and alpha above, alpha only below. D: cut-outs. No black fill: BMW's own cluster stays round them. Photograph the whole cluster. The file is edited by hand.",
+  "cutouts": [
+    [
+      40,
+      490,
+      200,
+      120
+    ],
+    [
+      240,
+      490,
+      100,
+      60
+    ]
+  ],
+  "widgets": [
+    {
+      "id": "a",
+      "type": "probe",
+      "z": 1,
+      "x": 40,
+      "y": 70,
+      "w": 600,
+      "h": 120,
+      "color": [
+        0,
+        204,
+        77,
+        255
+      ],
+      "ends": [
+        0,
+        1
+      ],
+      "edge": [
+        0.5,
+        0.5
+      ]
+    },
+    {
+      "id": "b",
+      "type": "probe",
+      "z": 1,
+      "x": 40,
+      "y": 210,
+      "w": 600,
+      "h": 120,
+      "color": [
+        0,
+        204,
+        77,
+        255
+      ],
+      "ends": [
+        1,
+        1
+      ]
+    },
+    {
+      "id": "c",
+      "type": "probe",
+      "z": 1,
+      "x": 40,
+      "y": 350,
+      "w": 600,
+      "h": 120,
+      "color": [
+        0,
+        204,
+        77,
+        255
+      ],
+      "ends": [
+        1,
+        1
+      ]
+    },
+    {
+      "id": "d",
+      "type": "probe",
+      "z": 1,
+      "x": 40,
+      "y": 490,
+      "w": 600,
+      "h": 120,
+      "color": [
+        0,
+        204,
+        77,
+        255
+      ],
+      "ends": [
+        1,
+        1
+      ]
+    },
+    {
+      "id": "b_mask",
+      "type": "probe",
+      "z": 2,
+      "x": 40,
+      "y": 210,
+      "w": 300,
+      "h": 120,
+      "color": [
+        0,
+        0,
+        0,
+        255
+      ],
+      "ends": [
+        0,
+        0
+      ],
+      "look": {
+        "blend_src": "zero",
+        "blend_dst": "src_alpha",
+        "blend_src_alpha": "zero",
+        "blend_dst_alpha": "src_alpha"
+      },
+      "toggle": "canMask"
+    },
+    {
+      "id": "c_mask",
+      "type": "probe",
+      "z": 2,
+      "x": 40,
+      "y": 350,
+      "w": 300,
+      "h": 60,
+      "color": [
+        0,
+        0,
+        0,
+        255
+      ],
+      "ends": [
+        0,
+        1
+      ],
+      "look": {
+        "blend_src": "zero",
+        "blend_dst": "src_alpha",
+        "blend_src_alpha": "zero",
+        "blend_dst_alpha": "src_alpha"
+      },
+      "toggle": "canMask"
+    },
+    {
+      "id": "c_alpha",
+      "type": "probe",
+      "z": 2,
+      "x": 40,
+      "y": 410,
+      "w": 300,
+      "h": 60,
+      "color": [
+        0,
+        0,
+        0,
+        255
+      ],
+      "ends": [
+        0,
+        1
+      ],
+      "look": {
+        "blend_src": "zero",
+        "blend_dst": "one",
+        "blend_src_alpha": "zero",
+        "blend_dst_alpha": "src_alpha"
+      },
+      "toggle": "canMask"
+    },
+    {
+      "id": "a_name",
+      "type": "text",
+      "z": 3,
+      "x": 440,
+      "y": 106,
+      "w": 180,
+      "h": 48,
+      "text": "A",
+      "font": "ru_title",
+      "color": [
+        0,
+        0,
+        0,
+        255
+      ],
+      "align": "center"
+    },
+    {
+      "id": "b_name",
+      "type": "text",
+      "z": 3,
+      "x": 440,
+      "y": 246,
+      "w": 180,
+      "h": 48,
+      "text": "B",
+      "font": "ru_title",
+      "color": [
+        0,
+        0,
+        0,
+        255
+      ],
+      "align": "center",
+      "toggle": "canMask"
+    },
+    {
+      "id": "b_no",
+      "type": "text",
+      "z": 3,
+      "x": 440,
+      "y": 246,
+      "w": 180,
+      "h": 48,
+      "text": "B: no",
+      "font": "ru_title",
+      "color": [
+        0,
+        0,
+        0,
+        255
+      ],
+      "align": "center",
+      "toggle": "!canMask"
+    },
+    {
+      "id": "c_name",
+      "type": "text",
+      "z": 3,
+      "x": 440,
+      "y": 386,
+      "w": 180,
+      "h": 48,
+      "text": "C",
+      "font": "ru_title",
+      "color": [
+        0,
+        0,
+        0,
+        255
+      ],
+      "align": "center",
+      "toggle": "canMask"
+    },
+    {
+      "id": "c_no",
+      "type": "text",
+      "z": 3,
+      "x": 440,
+      "y": 386,
+      "w": 180,
+      "h": 48,
+      "text": "C: no",
+      "font": "ru_title",
+      "color": [
+        0,
+        0,
+        0,
+        255
+      ],
+      "align": "center",
+      "toggle": "!canMask"
+    },
+    {
+      "id": "d_name",
+      "type": "text",
+      "z": 3,
+      "x": 440,
+      "y": 526,
+      "w": 180,
+      "h": 48,
+      "text": "D",
+      "font": "ru_title",
+      "color": [
+        0,
+        0,
+        0,
+        255
+      ],
+      "align": "center",
+      "toggle": "canCut"
+    },
+    {
+      "id": "d_no",
+      "type": "text",
+      "z": 3,
+      "x": 440,
+      "y": 526,
+      "w": 180,
+      "h": 48,
+      "text": "D: no",
+      "font": "ru_title",
+      "color": [
+        0,
+        0,
+        0,
+        255
+      ],
+      "align": "center",
+      "toggle": "!canCut"
+    }
+  ]
+}

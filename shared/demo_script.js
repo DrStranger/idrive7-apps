@@ -253,7 +253,7 @@ function tagWidget(target, shown, cost, geo) {
 }
 const TAG_TRIES = 48;
 // the widget types drawn as pixels (hud.js IMAGE_TYPES): the tag shouldn't cover their text
-const IMAGE = { text: true, scale: true, stripe: true, badge: true, gridlabels: true, icon: true, swatchimg: true, atext: true };
+const IMAGE = { text: true, scale: true, stripe: true, badge: true, gridlabels: true, icon: true, swatchimg: true, atext: true, limit: true };
 
 class DemoShow {
     constructor(car, hooks, log) {

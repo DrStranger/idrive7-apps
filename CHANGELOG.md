@@ -4,6 +4,45 @@ Newest first. Dates are when the build was pushed.
 
 ## Dec 25 2026
 
+- **Cat Clusters 0.39.0: «Карта», a theme that is the phone's map across the whole cluster.** The map from edge to edge, our own
+  scales round it: speed on the left, revs on the right. It stands right after «BMW с картой», which stays as it was, and so
+  do the other themes. Nothing is switched over: pick it with the arrows, in the gallery or for a drive mode.
+  - **What it shows** (`design/make_bigmap.py`, the widget `rim` in `shared/shaders.js`): one line with cut corners, the scales
+    on it with a glow up to the pointer, the map melting into black at them. On the map, each on a dark ground no wider than
+    itself, the speed with the next turn over it, the gear, the music; BMW's warnings in a low plate at the bottom; outside the
+    line fuel, oil temperature and the bottom row. On a white map 67 % of what lies inside the line stays clear, 62 % with
+    music on. At night its whites keep 0.86 of the day's light, not 0.6 as in the other themes.
+  - **A speed camera's limit is a round sign beside the speed** with the metres to it. The plate says the camera only for its
+    first 6 seconds and for as long as you are over the limit. The road's own limit is not there: BMW does not give it to apps.
+  - **Nothing old, nothing guessed**: a speed the car stopped sending has no pointer and no light on the scale, as its figures
+    are «--»; the same for revs, fuel and oil temperature.
+  - **The window opens only on the map itself** (`shared/waze.js` `strict()`): it is most of the cluster, so BMW's own dials would
+    show through it. It shuts within 0.1 s of cluster-render's word that the map left (0.34 s of the map engine's), and after
+    a change of theme it stays shut until the map is in it. The other themes keep their 8 s.
+  - **The map is the phone's own 1088x480 picture**, of which 1088x364 is enlarged one and a half times: small street names are
+    a little soft. More pixels would need another map engine. No album cover: the app does not get it.
+  - **Without a map** (no phone, no map engine or an old one) the scales stay, the middle is dark and says «Карта ждёт телефон»;
+    with the map off in the themes it says that, and where to turn it on. A part of the theme missing or broken, or its ring
+    refused by cluster-render: another theme shows at once, as since 0.38.0.
+  - **The gallery** takes 6 x 3 cards where there are more than 15 looks (HYBRID, ELECTRIC and SPORT INDIVIDUAL have «Как в …» too).
+  - **For the developer: «Проба поверх шкал BMW»** («Разработчик» › «Калибровка», `shared/calibration.js` `DialsTest`): four
+    green stripes over BMW's left dial, the left half of each made see-through another way (alpha 0, a mask layer that
+    multiplies, the same with a slope, cluster-render's cut-outs). A photo of the car says whether the phone's map could one day
+    lie over BMW's own dials; the bench can't, and it may well turn out that it can't. Parked with the engine on and the doors
+    closed; it goes when the car moves, the lever leaves P, a warning of BMW comes (an open door is one), the link is lost, the
+    car falls silent for 5 s, the view closes or 5 minutes are over, and it is never saved.
+  - The bench's phone map can be a made-up street map (`?phone=day`, `?phone=night`), used for the theme's picture, or plain white
+    (`?phone=white`).
+  - `tools/shader_budget.js` finds names a shader does not declare, and says in its last line when no shader was compiled.
+  - **Not tried in the car**: all of the above. Above all: whether the enlarged map is sharp enough at a glance, what the hood
+    hides of its corners, sunlight and night, how smooth it is on the road, a real BMW warning over it, and the test itself.
+  - «Что нового» 0.39 (0.36's notes go).
+  - Checks, 0 failed: page_check 533, rec_check 388, cams_car_check 299, map_check 281, ui_check 262, upload_check 252,
+    nav_check 228, alerts_check 201, hud_fit_check 199, sensor_poll_check 185, app_check 164, sig_check 150, fallback_check 145,
+    cams_show_check 113, hud_auto_check 79, speed_check 66, wifi_check 63, media_check 61, rec_e2e_check 59, gball_check 55,
+    page_style_check 51, es2017_check 356. The car's suites also on Node 8.16.2, the car's; not app_check and
+    ui_check (the receiver's) nor rec_e2e_check, whose receiver needs Node 20. Every effect shader compiles and
+    links on a real GPU (the Mac's). Not tried against the real Store.
 - **Receiver 0.42.0: papers are looked over, corrected and confirmed in the phone app.** Server side only (`server/`, `tools/`). Nothing to do after the update; the app 0.2.0 goes on working, its next version has the buttons.
   - **What came from the app is finished in the app** (`server/APP.md` «Looking a paper over»): each paper brings its questions with answers to choose from, the values to correct, and whether it is being read again. Four requests: confirm
     (one paper or up to 100), correct fields, say in words what is wrong, delete; and pages can be added to a paper that is there.

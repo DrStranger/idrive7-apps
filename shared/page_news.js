@@ -45,6 +45,20 @@ function menu() {
 // 0.38: they never speak of removing the old map app: only the card on the main screen does, once it is safe (page_status.js)
 const NEWS = [
     {
+        v: '0.39',
+        head: () => L('a new theme: the map across the whole cluster'),
+        items: () => [
+            [L('The {0} theme: the phone\'s map fills the screen, speed and revs run round its edge', L('Map')), L('On the cluster card: its arrows or its picture. For a drive mode: {0}', menu('More', 'Themes by mode'))],
+            [L('The turn, the music and BMW\'s warnings show over the map'), L('Without the phone\'s map the scales stay and the middle is dark')],
+            [L('Before a speed camera its limit stands by the speed'), L('The road\'s own limit does not reach us: BMW does not give it to apps')],
+            [L('It is the phone\'s picture enlarged: small street names are a little soft'), L('How bright the map is at night: the tile {0}', menu('Map', 'Map at night'))],
+        ],
+        todo: () => [
+            L('With the arrows beside the cluster\'s picture find the theme {0}', L('Map')),
+            L('Parked, look from the driver\'s seat: are the scales and the edges seen whole? Take a photo'),
+        ],
+    },
+    {
         v: '0.38',
         head: () => L('BMW\'s cluster with the phone\'s map, one app for the map'),
         items: () => [
@@ -70,21 +84,6 @@ const NEWS = [
         todo: () => [
             L('Store › Wi-Fi: turn it on, join your garage\'s network once and leave Wi-Fi on'),
             L('On the iPhone, in Personal Hotspot, turn on Maximize Compatibility'),
-        ],
-    },
-    {
-        v: '0.36',
-        head: () => L('no G-ball in SPORT INDIVIDUAL, cameras after pairing'),
-        items: () => [
-            [L('Track: the G-ball only in SPORT and SPORT+; in SPORT INDIVIDUAL the music or the trip'), L('A theme of its own for SPORT INDIVIDUAL: {0} (the cell shows once the car has reported that mode)', menu('More', 'Themes by mode'))],
-            [L('Speed cameras only from your own server, once it has accepted the car'), L('In {0} it should say paired; no server, no cameras', menu('More', 'Server'))],
-            [L('With a route, a camera on the road you are leaving at the next turn is not shown'), L('Google or Apple Maps over CarPlay, or BMW\'s navigation, with Maps on cluster')],
-            [L('Everything for the map in one place: update Maps on cluster, save its logs, the turn card'), L('{0}; the update and the logs: {1}', menu('Map'), menu('Map', 'More'))],
-            [L('Instead of Checks: About, with the versions, faults, the log and all settings'), menu('More', 'About')],
-        ],
-        todo: () => [
-            L('Check that {0} says paired: without it there are no cameras', menu('More', 'Server')),
-            L('Had picked always or never for the G-ball? Pick it again: {0}', menu('More', 'G-meter', 'G-ball')),
         ],
     },
 ];

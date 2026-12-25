@@ -322,7 +322,8 @@ const BOX = `// Framed box for a cluster-render "effect" layer (GLSL ES 1.00), t
 // frame u_border px wide in u_line, filled u_fill, with a header strip u_headH px tall in u_head across the
 // top (0 = none). Colours rgba, straight alpha. u_size, u_border, u_headH, u_radius in px. u_bar (0.33.0, the
 // warnings box's speed camera): 0..1 of a 6 px bar in u_line along the inner bottom, 4 px above it (<= 0: none;
-// a uniform never set is 0, so every other box draws as before).
+// a uniform never set is 0, so every other box draws as before). u_cut (0.39.0, Map's warnings plate): the two top corners
+// cut on a slant, px across and down (0: none).
 precision mediump float;
 varying vec2 v_uv;
 uniform vec2 u_size;
@@ -333,12 +334,14 @@ uniform float u_headH;
 uniform float u_border;
 uniform float u_radius;
 uniform float u_bar;
+uniform vec2 u_cut;
 
 void main() {
     vec2 p = vec2(v_uv.x * u_size.x, v_uv.y * u_size.y);
     vec2 hs = u_size * 0.5;
     vec2 q = abs(p - hs) - (hs - vec2(u_radius));
     float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - u_radius;   // < 0 inside
+    if (u_cut.x > 0.0) d = max(d, (1.0 - min(p.x, u_size.x - p.x) / u_cut.x - p.y / u_cut.y) / length(1.0 / u_cut));
     float outer = clamp(0.5 - d, 0.0, 1.0);
     if (outer <= 0.0) { gl_FragColor = vec4(0.0); return; }
     vec4 c = p.y < u_headH ? u_head : u_fill;
@@ -1784,4 +1787,183 @@ void main() {
 }
 `;
 
-module.exports = { shiftbar: SHIFTBAR, arc: ARC, revbar: REVBAR, lights: LIGHTS, fill: FILL, box: BOX, grid: GRID, segbar: SEGBAR, mdash: MDASH, mtach: MTACH, sdash: SDASH, boxes: BOXES, atext: ATEXT, meter: METER, gmeter: GMETER, revarc: REVARC, tiles: TILES, ribbon: RIBBON, deco: DECO, mview: MVIEW, vdash: VDASH };
+const RIM = `// The Map theme in one cluster-render "effect" layer (GLSL ES 1.00): the phone's map fills the cluster, and one
+// closed line with cut corners runs round it (u_path, its left half from the middle of the bottom to the middle of the
+// top; the right half is its mirror). Along the line, inside it: the speed scale on the left and the rev scale on the
+// right (marks, a glow behind the numbers that is lit up to the value, a pointer, the red strip from the redline on);
+// outside it, along the lower cut corners, two small gauges: fuel left, oil temperature right. Outside the line all is
+// black (it covers BMW's own dials). Inside, the map shows while u_hole is set and melts into black towards the line,
+// just deep enough under the numbers to read them over a bright map; u_shade are soft dark grounds for what lies on the
+// map, flowing into that black where they come near it. The glow gives way round each number, so none is struck through.
+// Without a map the inside is black ("mapLive": only u_hole changes). v_uv (0,0) is the top-left.
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+varying vec2 v_uv;
+uniform vec2 u_size;
+uniform vec2 u_path[8];    // the left half's line, layer px: the points where its straight pieces and arcs meet
+uniform vec4 u_arc[8];     // piece i (point i to i + 1): arc centre x, y, radius, sweep (radians); radius 0 = straight
+uniform float u_cum[8];    // arc length at each point
+uniform vec4 u_scale;      // arc length at 0, at the top mark, the half line's whole length; px in from the line: the glow
+uniform vec4 u_tickL;      // speed marks: numbered spans, steps a span, steps a span from span w on, w
+uniform vec4 u_tickR;      // rev marks: the same
+uniform vec4 u_tickM;      // speed marks: steps a span from span y on, y; the numbers: half a digit's width, 3 digits from mark w on
+uniform vec4 u_val;        // 0..1: speed, revs, fuel, oil temperature; below 0: not known (no pointer, nothing lit)
+uniform vec4 u_red;        // 0..1 of the rev scale: red from, amber from; the shift flash 0 / 1; the glow's strength (night)
+uniform vec4 u_side;       // the small gauges: arc length from, to; px out from the line; the red (fuel) part 0..1
+uniform vec4 u_hole;       // the map window x, y, w, h (w 0 = none)
+uniform vec4 u_melt;       // px the map takes to come out of black: at the window's sides, top, bottom; under the numbers
+uniform vec4 u_shade[6];   // soft dark grounds over the map, round ended: centre x, y, half width, half height (0 = none)
+uniform vec4 u_prog;       // the song's progress line: left end x, y, width (0 = none), 0..1
+uniform vec3 u_line;       // the line and the marks
+uniform vec3 u_glow;       // the glow and the pointers
+uniform vec3 u_hot;        // the red strip, the shift flash
+uniform vec3 u_cold;       // the cold end of the oil gauge
+
+float cov(float d) { return clamp(0.5 - d, 0.0, 1.0); }
+
+void main() {
+    vec2 p = v_uv * u_size;
+    bool right = p.x > u_size.x * 0.5;
+    vec2 q = right ? vec2(u_size.x - p.x, p.y) : p;
+    vec3 c = vec3(0.0);        // colour, already times its coverage
+
+    // the nearest point of the line: its arc length s and the distance sd (+ inside)
+    float best = 1e6, s = 0.0, sd = 0.0;
+    vec2 dir = vec2(1.0, 0.0);
+    for (int i = 0; i < 7; i++) {
+        vec2 a = u_path[i], b = u_path[i + 1];
+        vec4 ar = u_arc[i];
+        vec2 n, t;
+        float along;
+        if (ar.z > 0.5) {
+            vec2 ca = a - ar.xy, cq = q - ar.xy;
+            float h = clamp(atan(ca.x * cq.y - ca.y * cq.x, dot(ca, cq)) / ar.w, 0.0, 1.0);
+            float ang = atan(ca.y, ca.x) + ar.w * h;
+            vec2 u = vec2(cos(ang), sin(ang));
+            n = ar.xy + u * ar.z;
+            t = vec2(-u.y, u.x) * sign(ar.w);
+            along = abs(ar.w) * ar.z * h;
+        } else {
+            vec2 ba = b - a;
+            float L = max(length(ba), 0.001);
+            float h = clamp(dot(q - a, ba) / (L * L), 0.0, 1.0);
+            n = a + ba * h; t = ba / L; along = h * L;
+        }
+        vec2 d = q - n;
+        float dist = length(d);
+        if (dist < best) { best = dist; s = u_cum[i] + along; dir = t; sd = t.x * d.y - t.y * d.x < 0.0 ? -dist : dist; }
+    }
+    float s0 = u_scale.x, s1 = u_scale.y, G = u_scale.w;
+    float v = right ? u_val.y : u_val.x;
+    float sv = mix(s0, s1, v), f = (s - s0) / (s1 - s0);
+    float on = smoothstep(s0 - 60.0, s0, s) * (1.0 - smoothstep(s1, s1 + 60.0, s));      // along the scale, soft past its ends
+
+    // how much black lies over the map: all of it outside the line and round the window's edge, less and less inwards
+    float dark = 1.0;
+    if (u_hole.z > 0.0) {
+        vec2 lo = p - u_hole.xy, hi = u_hole.xy + u_hole.zw - p;
+        float open = smoothstep(0.0, u_melt.x, min(lo.x, hi.x)) * smoothstep(0.0, u_melt.y, lo.y) * smoothstep(0.0, u_melt.z, hi.y);
+        float under = smoothstep(s0 - 200.0, s0 - 20.0, s) * (1.0 - smoothstep(s1 - 20.0, s1 + 240.0, s));
+        float edge = (sd - mix(0.2, 0.8, under) * G) / (mix(0.7, 0.2, under) * G + u_melt.w * under);      // 0 black .. 1 clear
+        open *= smoothstep(0.0, 1.0, edge);
+        dark = 1.0 - open;
+        edge = max(edge, 0.0);
+        for (int i = 0; i < 6; i++) {
+            vec4 sh = u_shade[i];
+            if (sh.z > 0.0) {
+                // the ground and the black at the line as one shape: a gap between them narrower than their slopes closes
+                float r = min(sh.z, sh.w);
+                float g = max(length(max(abs(p - sh.xy) - sh.zw + r, 0.0)) - r, 0.0) / 58.0, h = max(1.3 - abs(g - edge), 0.0);
+                g = min(g, edge) - h * h * 0.1923;
+                dark = 1.0 - (1.0 - dark) * (1.0 - 0.94 * (1.0 - smoothstep(0.0, 1.0, g)));
+            }
+        }
+    }
+    float a = dark;
+
+    if (sd > -4.0 && sd < 190.0) {
+        // the glow: a tube at G behind the whole scale, dark red, sharp to the map and soft to the line; from 0 up to the
+        // value it is lit, hotter towards the pointer, and behind the pointer its light falls over the map
+        float d = sd - G, back = sv - s;
+        float ramp = d < 0.0 ? exp(d / 15.0) : exp(-d / 2.2);
+        float core = exp(-abs(d) / 1.6);
+        // round a number (at mark m0; as wide along the line as the digits are across it) the tube nearly goes out
+        float m0 = clamp(floor(f * (right ? u_tickR.x : u_tickL.x) + 0.5), 0.0, right ? u_tickR.x : u_tickL.x);
+        float wide = u_tickM.z * (right || m0 < 0.5 ? 1.0 : m0 < u_tickM.w - 0.5 ? 2.0 : 3.0);
+        float at = abs(f * (right ? u_tickR.x : u_tickL.x) - m0) * (s1 - s0) / (right ? u_tickR.x : u_tickL.x);
+        wide = abs(dir.x) * wide + abs(dir.y) * 15.0;
+        float gap = mix(0.16, 1.0, smoothstep(wide - 2.0, wide + 26.0, at)) * u_red.w;
+        ramp *= gap; core *= gap;
+        c += u_glow * vec3(0.62, 0.1, 0.06) * (ramp * 0.6 + core * 0.35) * on;
+        float past = smoothstep(-1.0, 1.0, back), toward = exp(-max(back, 0.0) / 210.0);
+        vec3 lit = mix(u_glow * vec3(1.0, 0.36, 0.16), u_glow, toward);
+        c += lit * (ramp * (0.5 + 0.5 * toward) + core * 0.6) * past * on;
+        float fan = exp(-max(back, 0.0) / 62.0) * past * smoothstep(-8.0, 26.0, sd) * (1.0 - smoothstep(G - 10.0, G + 104.0, sd));
+        c += u_glow * vec3(1.0, 0.72, 0.5) * fan * 0.62 * u_red.w;
+        // at the shift point the rev side's tube goes red
+        if (right) c = mix(c, u_hot * min(1.0, (ramp + core) / u_red.w), u_red.z * on);
+        a = max(a, min(1.0, max(c.r, max(c.g, c.b))));
+
+        // the marks: long at a number, a middle one between two, short ones between
+        vec4 tk = right ? u_tickR : u_tickL;
+        float t = f * tk.x, k = floor(t);
+        float n = k < tk.w - 0.5 ? tk.y : !right && k > u_tickM.y - 0.5 ? u_tickM.x : tk.z, u = (t - k) * n, m = floor(u + 0.5);
+        float off = abs(u - m) * (s1 - s0) / (tk.x * n);
+        bool major = m < 0.5 || m > n - 0.5;
+        float len = major ? 24.0 : abs(m * 2.0 - n) < 0.5 ? 16.0 : 10.0;
+        if (f > -0.002 && f < 1.002) {
+            float mk = cov(off - (major ? 1.9 : 0.8)) * cov(sd - 5.0 - len) * smoothstep(4.0, 5.0, sd);
+            vec3 mc = u_line * (major ? 1.0 : s < sv ? 0.9 : 0.62);
+            c = mix(c, mc, mk); a = max(a, mk);
+            // the rev scale from the redline on: a red strip under the marks, amber before it
+            if (right && f >= u_red.y) {
+                float st = cov(abs(sd - 10.0) - 3.6) * (major ? smoothstep(1.8, 3.4, off) : 1.0);
+                c = mix(c, f >= u_red.x ? u_hot : vec3(0.75, 0.5, 0.08), st); a = max(a, st);
+            }
+        }
+        // the pointer across the scale, thinner inwards, on a dark edge (gone before its tip) so it stands on any map
+        float w = mix(3.4, 1.7, clamp(sd / (G + 60.0), 0.0, 1.0));
+        float along = abs(s - sv);
+        float reach = smoothstep(1.0, 3.0, sd) * (1.0 - smoothstep(G + 56.0, G + 60.0, sd));
+        float sh = (1.0 - smoothstep(w, w + 7.0, along)) * reach * 0.55 * (1.0 - smoothstep(G + 4.0, G + 52.0, sd));
+        c *= 1.0 - sh * 0.6; a = max(a, sh);
+        float pn = cov(along - w) * reach;
+        c = mix(c, mix(u_glow, vec3(1.0, 0.93, 0.8), 0.35 * cov(along - w + 1.6)), pn); a = max(a, pn);
+    }
+
+    // the line itself with a soft bloom, quieter past the scale's top end and in the middle
+    float run = 1.0 - smoothstep(s1 + 4.0, s1 + 190.0, s);
+    run *= 1.0 - 0.75 * (1.0 - smoothstep(120.0, 330.0, s));
+    float ln = cov(abs(sd) - 2.3) * run;
+    c += u_line * exp(-abs(sd) / 7.0) * 0.2 * run;
+    c = mix(c, u_line, ln); a = max(a, ln);
+
+    // the song's progress
+    if (u_prog.z > 0.0) {
+        float px = p.x - u_prog.x, pl = cov(abs(p.y - u_prog.y) - 1.5) * cov(-px) * cov(px - u_prog.z);
+        c = mix(c, px < u_prog.z * u_prog.w ? u_glow : u_line * 0.34, pl); a = max(a, pl);
+    }
+
+    // the small gauges outside the line: a thin rail, the part in use lit, a pointer
+    float gf = (s - u_side.x) / (u_side.y - u_side.x), gl = u_side.y - u_side.x;
+    if (sd < -14.0 && gf > -0.1 && gf < 1.1) {
+        float o = -sd - u_side.z, gv = right ? u_val.w : u_val.z;
+        float in1 = smoothstep(-0.012, 0.0, gf) * (1.0 - smoothstep(1.0, 1.012, gf));
+        vec3 rail = u_line * 0.8, bar = u_line * mix(0.2, 0.62, clamp(gf / max(gv, 0.01), 0.0, 1.0));
+        if (right) { if (gf < u_side.w * 1.6) { rail = u_cold; bar = u_cold * 0.6; } else if (gf > 0.84) rail = u_hot; }
+        else if (gf < u_side.w) { rail = u_hot; bar = u_hot * 0.7; }
+        c = mix(c, rail, cov(abs(o - 12.0) - 1.4) * in1);
+        c = mix(c, bar, cov(abs(o) - 8.0) * in1 * step(gf, gv));
+        c = mix(c, u_line * 0.16, cov(abs(o) - 8.0) * in1 * step(gv, gf));
+        float g2 = min(abs(gf), min(abs(gf - 0.5), abs(gf - 1.0))) * gl;
+        c = mix(c, rail, cov(g2 - 1.3) * cov(abs(o - 2.0) - 10.0));
+        c = mix(c, u_glow, cov(abs(gf - gv) * gl - 2.4) * cov(abs(o + 1.0) - 14.0));
+    }
+    gl_FragColor = vec4(min(c / max(a, 0.004), vec3(1.0)), a);
+}
+`;
+
+module.exports = { shiftbar: SHIFTBAR, arc: ARC, revbar: REVBAR, lights: LIGHTS, fill: FILL, box: BOX, grid: GRID, segbar: SEGBAR, mdash: MDASH, mtach: MTACH, sdash: SDASH, boxes: BOXES, atext: ATEXT, meter: METER, gmeter: GMETER, revarc: REVARC, tiles: TILES, ribbon: RIBBON, deco: DECO, mview: MVIEW, vdash: VDASH, rim: RIM };
