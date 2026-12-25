@@ -768,17 +768,19 @@ function mapScales() {
     const eng = Object.assign(Object.create(HudApp.prototype), { flash: false, setting: (k) => (k === 'units' ? unit : k === 'shiftCue' ? 'countin' : undefined), _raw: (k) => raw[k], _shift: () => ({ now: false }), _countIn: () => true, cue: { now: { shift: false }, blink: () => true }, _mediaOn: () => media,
         car: { data: () => ({ speed: raw.speed }), speedStale: () => stale }, widgets: new Map(), limitUp: true, alerts: { now: () => note, camPeek: () => null }, _cameraOn: () => camera });
     raw.mediaPct = 40;
-    const x = { w: rim, ref: 1, c: { uniform: (r, name, v) => sent.push([name, v.slice()]) }, marks: rim.speed.metric.marks, red: [0.9, 0.8] };
+    const Glide = require(path.join(SHARED, 'glide.js')), runs = [];      // the pointers' way to a value (tools/smooth_check.js has the motion itself)
+    eng.glide = new Glide(eng);
+    const x = { w: rim, ref: 1, c: { curves: true, uniform: (r, name, v) => sent.push([name, v.slice()]), animate: (r, o) => { runs.push(o.keys); sent.push([o.name, o.rest]); return 1; }, stop: () => {} }, marks: rim.speed.metric.marks, red: [0.9, 0.8] };
     const vals = () => sent.filter((q) => q[0] === 'u_val').map((q) => q[1][0]);
     eng._update(x, 1000, true);
     raw.speed = 100;
     const want = HudApp.scaleFrac(100, x.marks), t0 = sent.length;
     for (let i = 1; i <= 8; i++) eng._update(x, 1000 + i * 50, false);
-    const v = vals(), up = v.every((q, i) => !i || q > v[i - 1]);
+    const v = vals(), keys = (runs[0] || '').split(' ').map((k) => [parseFloat(k), Number(k.split(':')[1].split(',')[0])]);
     for (let i = 9; i <= 30; i++) eng._update(x, 1000 + i * 50, false);
     const n1 = sent.length;
-    ok(v[0] === 0 && up && v.length >= 5 && v[v.length - 1] <= want && want - v[v.length - 1] < 0.01 && Math.abs(vals().pop() - want) < 0.001 && n1 - t0 <= 12,
-        'the pointer: the first value at once, then in ' + (v.length - 1) + ' steps up to 100 km/h, no overshoot, there in 0.4 s; nothing sent once it stands', J(v));
+    ok(v[0] === 0 && v.length === 2 && Math.abs(v[1] - want) < 0.001 && n1 - t0 === 1 && keys.length === 2 && keys[0][0] === 0 && keys[0][1] === 0 && keys[1][0] <= 100 && Math.abs(keys[1][1] - want) < 0.001,
+        'the pointer: the first value at once, then one run up to 100 km/h, ' + keys[1][0] + ' ms long, that ends there; nothing sent once it stands', J([v, runs]));
     const ground = () => sent.filter((q) => q[0] === 'u_shade').pop()[1];
     const g0 = ground(); media = true; eng._update(x, 3000, false);
     const g1 = ground(), prog = sent.filter((q) => q[0] === 'u_prog').map((q) => q[1]);

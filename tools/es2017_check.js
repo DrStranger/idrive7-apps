@@ -9,7 +9,7 @@
  * apps/cat_clusters/main.js; then the car-side checks that are meant to run under node:8.16.2 too (tools/rec_check.js,
  * tools/upload_check.js, tools/rec_e2e_check.js, tools/lib/test_pki.js; 0.31.0: tools/runs_check.js, tools/sig_check.js,
  * kit/tools/test_settings.js; 0.32: tools/map_check.js; 0.33: tools/cams_car_check.js, tools/cams_show_check.js; 0.34: tools/gball_check.js, tools/hud_auto_check.js;
- * 0.36: tools/page_style_check.js, tools/mirror_helper_check.js), and the root helper's files (tools/carplay-mirror, its component.json
+ * 0.36: tools/page_style_check.js, tools/mirror_helper_check.js; tools/smooth_check.js), and the root helper's files (tools/carplay-mirror, its component.json
  * list: probe.js alone). The receiver (server/) is Node 24 and not read, but for shared/rec_format.js, which both
  * run.
  *
@@ -478,7 +478,7 @@ function carFiles() {
 }
 const TESTS = ['tools/rec_check.js', 'tools/upload_check.js', 'tools/rec_e2e_check.js', 'tools/lib/test_pki.js', 'tools/es2017_check.js',
     'tools/runs_check.js', 'tools/sig_check.js', 'kit/tools/test_settings.js', 'tools/map_check.js', 'tools/cams_car_check.js', 'tools/cams_show_check.js',
-    'tools/gball_check.js', 'tools/hud_auto_check.js', 'tools/page_style_check.js', 'tools/mirror_helper_check.js'].map((f) => path.join(ROOT, f));
+    'tools/gball_check.js', 'tools/hud_auto_check.js', 'tools/page_style_check.js', 'tools/mirror_helper_check.js', 'tools/smooth_check.js'].map((f) => path.join(ROOT, f));
 /** 0.35: the root helper's files (Store tool cat-clusters-mirror, run by the car's /usr/bin/node): its component.json list. */
 function helperFiles() {
     const dir = path.join(ROOT, 'tools', 'carplay-mirror');

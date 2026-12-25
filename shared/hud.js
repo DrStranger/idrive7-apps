@@ -311,8 +311,10 @@
  * Text "colorBy": "verdict" colours it by the last shift's grade. Text "near": ["speed" | "rpm", i] turns it
  * "nearColor" (fg) while scale label i is the one nearest the value (BMW lights up the label by the needle).
  *
- * rpm is smoothed (a 120 ms filter, and the readout moves in 50 rpm steps only when it changes by 40 or
- * more), so idle wobble doesn't show, as on BMW's own tach. Shift scoring uses the raw rpm.
+ * rpm has one light filter (glide.js: small changes slowly, 80 rpm and more at once), and the readout moves in 50 rpm steps only
+ * when it changes by 40 or more, so idle wobble doesn't show, as on BMW's own tach. Shift scoring uses the raw rpm.
+ * The pointers and running bars of rim, sdash, mview, mtach, ribbon, revbar and arc go through glide.js: a run to each new
+ * value, played by cluster-render itself. What goes by segments (meter, vdash, shiftbar, revarc, lights, tiles) does not.
  * Boost: FES displayBoostPressure while it's valid, else (app.json config.dme) the engine unit over
  * read-only UDS, absolute pressure minus outside air pressure, as cauliflowermossgrape's car_vitals does.
  *
@@ -432,6 +434,7 @@ const ShiftCue = require('./shift_cue');            // the count-in shift lights
 const smartTemps = require('./smart_temps');        // "showWhen": "abnormal", temperature colours, slot bumping
 const hudHoliday = require('./hud_holiday');
 const DemoShow = require('./demo_script');
+const Glide = require('./glide');                   // the pointers and running bars: quick and even, played by cluster-render
 const Garland = require('./garland');               // the holiday light string (widget type "garland")
 const BmwAlerts = require('./bmw_alerts');          // BMW's Check Control messages and collision warnings as the theme's notifications
 const AlertsDemo = require('./alerts_demo');        // "Show BMW warnings": the cluster's notifications, scripted, while parked
@@ -589,7 +592,6 @@ const TILE_MAX = 14;       // half a flash: red, then the normal colour
 const MVIEW_RPM = 8000;            // the M view theme's rev scale: 0..8
 const MVIEW_SPEED = { us: 200, metric: 330 };
 const VDASH_RPM = 8000;            // the Vector theme's rev counter: 0..8
-const RIM_GLIDE_MS = 70;           // its pointers: the time constant they follow the car's values with
 const RIM_OIL = [50, 150];         // its oil gauge, C
 const RIM_NIGHT = 0.75;            // its glow at night (the pointers keep theirs; its whites: the theme's nightDim)
 const RIM_SHADES = 6;              // its dark grounds at most (shaders.js rim u_shade)
@@ -961,7 +963,8 @@ class HudApp {
         this.pixelBytes = 0;             // what the layout's image layers and glyph atlases cost of cluster-render's pixel memory
         this.atlases = new Map();        // "<conn>:<font>" -> { ref, c, ci, cols, rows, cellW, cellH, chars, bytes }: R8 assets, kept across rebuilds
         this.targetState = null;         // { state, holder, reason } of our target
-        this.rpmF = null; this.rpmShown = null; this.lastTickT = 0;
+        this.rpmF = null; this.rpmShown = null;
+        this.glide = new Glide(this);
         this.themeName = null;
         this.flash = false;
         this.problem = null;             // why nothing shows (a bad layout), for the status line
@@ -1380,6 +1383,8 @@ class HudApp {
             this.speedSeen = d.speed;
             if (!this.speedKick) this.speedKick = setImmediate(() => { this.speedKick = null; this._guard('speed', () => this._speedNow()); });
         });
+        // the pointers and running bars too (glide.js): at the sample, not on the next tick
+        this.car.onSample((d) => this.glide.sample(d, Date.now()));
         this.speedHeld = {};             // _speedHold: per readout unit, the whole number shown and how it last moved
         this.resetG();
         this.score = new ShiftScore(this.car, () => ({
@@ -1479,6 +1484,7 @@ class HudApp {
             if (op === 'hud_probe') return;     // a HUD slot probe's refusal (the probe is gone in 0.36): nothing of ours
             const w = this._widgetOf(ci, ref);
             this.log.warn('refused ' + op + ' on ' + ref + tag + (w ? ' (' + w + ')' : '') + ': ' + reason);
+            if (op === 'animate' && w) { this.glide.refused(c); return; }      // the pointers go on without: no harm to the theme
             if (this._ownLayer(ci, ref, reason)) return;
             if (op === 'effect' && this._vitalGone(ci, ref, reason)) return;
             if (!this.refused) this.refused = (w || op) + ': ' + reason;   // the first one, until the next rebuild
@@ -1923,6 +1929,7 @@ class HudApp {
         clearInterval(this.dmeTimer);
         clearInterval(this.claimTimer);
         if (this.speedKick) { clearImmediate(this.speedKick); this.speedKick = null; }
+        this.glide.stop();
         clearTimeout(this.statusAskT);
         clearTimeout(this.diagTimer); this.diagTimer = null;
         this.vstate.stop();
@@ -4792,14 +4799,37 @@ class HudApp {
         this.widgets.forEach((x) => { if (x.speedish && x.w.type === 'text') this._update(x, now, false); });
     }
 
-    /** BMW-like tach: a 120 ms filter, and a readout that moves in 50 rpm steps, only by 40 rpm or more. */
+    /** A new sample of the speed or the revs (glide.js): the pointers and running bars now, not at the next tick. */
+    _pointersNow() {
+        if (!this.started || !this.client.ready || this.activeName === 'off' || this.unproven) return;
+        const now = Date.now();
+        this._smoothRpm(now);
+        this.glide.each((x) => this._pointers(x, now, false));
+    }
+
+    /** Where a widget's pointers or its running bar should be now (glide.js moves them there): each on its own scale. */
+    _pointers(x, now, force) {
+        const w = x.w, rpm = this._raw('rpm'), hasRpm = isNum(rpm), put = (name, v, gone, span) => this.glide.put(x, name, v, now, force, gone, span);
+        const part = (v) => Math.min(1, Math.max(0, v)), mph = (v) => (this.setting('units') === 'us' ? v * 0.621371 : v);
+        if (w.type === 'rim') {
+            // the speed as the digits show it: none while it is invalid or has stopped coming (_speedKmh). A value not known
+            // is -1: no pointer and nothing lit, never the last one or an empty tank. x.side: fuel and oil, by the tick
+            const sp = this._speedKmh();
+            put('u_val', [isNum(sp) ? scaleFrac(mph(sp), x.marks) : -1, hasRpm ? part(rpm / w.rpmMax) : -1, x.side[0], x.side[1]]);
+        } else if (w.type === 'sdash' || w.type === 'mview') {
+            const sp = this.car.data().speed, m = w.type === 'mview', unit = this.setting('units') === 'us' ? 'us' : 'metric';
+            put('u_speed', [isNum(sp) ? part(m ? mph(sp) / MVIEW_SPEED[unit] : scaleFrac(mph(sp), SPEED_SCALE[unit])) : 0], !isNum(sp));
+            put('u_rpm', [hasRpm ? part(rpm / (m ? MVIEW_RPM : w.rpmMax || 8000)) : 0], !hasRpm);
+        } else if (w.type === 'mtach') put('u_value', [hasRpm ? part(rpm / (w.max || 8000)) : 0], !hasRpm);
+        else if (w.type === 'ribbon') put('u_value', [hasRpm ? part(rpm / this._barMax()) : 0], !hasRpm);
+        else if (w.type === 'revbar') put('u_value', [hasRpm ? Math.max(0, rpm) : 0], !hasRpm, this._barMax(w));
+    }
+
+    /** The revs everything here reads (glide.js: one light filter), and a readout that moves in 50 rpm steps, only by 40 rpm or more. */
     _smoothRpm(now) {
         const test = this._testRpm(now);
-        const raw = isNum(test) ? test : this.car.data().rpm;
-        const dt = this.lastTickT ? Math.min(500, now - this.lastTickT) : 0;
-        this.lastTickT = now;
-        if (!isNum(raw)) { this.rpmF = null; this.rpmShown = null; return; }
-        this.rpmF = isNum(this.rpmF) ? this.rpmF + (raw - this.rpmF) * (1 - Math.exp(-dt / 120)) : raw;
+        this.rpmF = this.glide.rpm(isNum(test) ? test : this.car.data().rpm, now);
+        if (this.rpmF === null) { this.rpmShown = null; return; }
         if (!isNum(this.rpmShown) || Math.abs(this.rpmF - this.rpmShown) >= 40) this.rpmShown = Math.max(0, Math.round(this.rpmF / 50) * 50);
     }
 
@@ -4984,13 +5014,10 @@ class HudApp {
                 x.c.uniform(x.ref, 'u_trail', pts, { type: 'vec4' });
             }
         } else if (w.type === 'ribbon') {
-            const rpm = this._raw('rpm');
-            const v = isNum(rpm) ? Math.min(1, Math.max(0, rpm / this._barMax())) : 0;
-            const q = Math.round(v * 400) / 400;                    // 400 steps along the line: smooth, few messages
-            const key = q + (this.flash ? 'f' : '');
+            if (force || !this.glide.fresh(now)) this._pointers(x, now, force);
+            const key = this.flash ? 'f' : '';
             if (!force && key === x.last) return;
             x.last = key;
-            x.c.uniform(x.ref, 'u_value', [q]);
             x.c.uniform(x.ref, 'u_flash', [this.flash ? 1 : 0]);
         } else if (w.type === 'shiftbar' || w.type === 'revarc') {
             // the red zone starts at the live shift point: lower while the cold guard holds it down, else redline - 500
@@ -5025,35 +5052,28 @@ class HudApp {
             const q = Math.round(v * 200) / 200;
             const pk = w.peak ? this._peakHold(x, q, now, w.peak) : -1;
             const key = q + '|' + pk;
+            if (w.type === 'arc') this.glide.put(x, 'u_value', [v], now, force, !isNum(raw));      // a meter goes by its segments
             if (!force && key === x.last) return;
             x.last = key;
-            x.c.uniform(x.ref, 'u_value', [q]);
+            if (w.type === 'meter') x.c.uniform(x.ref, 'u_value', [q]);
             if (w.peak) x.c.uniform(x.ref, 'u_peak', [pk > q ? pk : -1]);
         } else if (w.type === 'sdash') {
-            const us = this.setting('units') === 'us';
-            const sp = this._raw('speed'), rpm = this._raw('rpm'), fuel = this._raw('fuel'), oil = this._raw('oil');
+            const sp = this._raw('speed'), fuel = this._raw('fuel'), oil = this._raw('oil');
             const q = (v) => Math.round(Math.min(1, Math.max(0, v)) * 500) / 500;
-            const vals = [
-                q(isNum(sp) ? scaleFrac(us ? sp * 0.621371 : sp, SPEED_SCALE[us ? 'us' : 'metric']) : 0),
-                q(isNum(rpm) ? rpm / (w.rpmMax || 8000) : 0),
-                q(isNum(fuel) ? fuel : 0),
-                q(isNum(oil) ? (oil - 50) / 100 : 0),
-            ];
+            if (force || !this.glide.fresh(now)) this._pointers(x, now, force);
             // the road's dashes: one dash and gap per ROAD_DASH_M metres driven, 1/64 steps (so standing still writes nothing)
             if (w.road) {
-                const now = Date.now(), dt = x.roadT ? Math.min(1, (now - x.roadT) / 1000) : 0;
+                const dt = x.roadT ? Math.min(1, (now - x.roadT) / 1000) : 0;
                 x.roadT = now;
                 x.roadPhase = ((x.roadPhase || 0) + (isNum(sp) ? Math.max(0, sp) / 3.6 : 0) * dt / ROAD_DASH_M) % 1;
-                vals.push(Math.round(x.roadPhase * 64) / 64);
+                const ph = Math.round(x.roadPhase * 64) / 64;
+                if (force || ph !== x.roadSent) { x.roadSent = ph; x.c.uniform(x.ref, 'u_road', [w.road[0], w.road[1], ph, 1]); }
             }
-            const key = vals.join('|');
+            const vals = [q(isNum(fuel) ? fuel : 0), q(isNum(oil) ? (oil - 50) / 100 : 0)], key = vals.join('|');
             if (!force && key === x.last) return;
             x.last = key;
-            if (w.road) x.c.uniform(x.ref, 'u_road', [w.road[0], w.road[1], vals[4], 1]);
-            x.c.uniform(x.ref, 'u_speed', [vals[0]]);
-            x.c.uniform(x.ref, 'u_rpm', [vals[1]]);
-            x.c.uniform(x.ref, 'u_fuel', [vals[2]]);
-            x.c.uniform(x.ref, 'u_oil', [vals[3]]);
+            x.c.uniform(x.ref, 'u_fuel', [vals[0]]);
+            x.c.uniform(x.ref, 'u_oil', [vals[1]]);
         } else if (w.type === 'vdash') {
             const T = w.tach, q = (v) => Math.round(Math.min(1, Math.max(0, v)) * 400) / 400;
             const frac = (g) => { const v = g && g.signal ? this._raw(g.signal) : null; return isNum(v) ? q((v - g.min) / (g.max - g.min)) : 0; };
@@ -5076,42 +5096,25 @@ class HudApp {
             x.c.uniform(x.ref, 'u_vinyl', x.vinyl.concat([on]));
             x.c.uniform(x.ref, 'u_prog', x.prog.concat([pv]));
         } else if (w.type === 'mview') {
-            const us = this.setting('units') === 'us';
-            const sp = this._raw('speed'), rpm = this._raw('rpm'), fuel = this._raw('fuel'), oil = this._raw('oil');
-            const q = (v) => Math.round(Math.min(1, Math.max(0, v)) * 1000) / 1000;
-            const vals = [q(isNum(sp) ? (us ? sp * 0.621371 : sp) / MVIEW_SPEED[us ? 'us' : 'metric'] : 0),
-                q(isNum(rpm) ? rpm / MVIEW_RPM : 0), q(isNum(fuel) ? fuel : 0), q(isNum(oil) ? (oil - 50) / 100 : 0)];
+            const fuel = this._raw('fuel'), oil = this._raw('oil'), q = (v) => Math.round(Math.min(1, Math.max(0, v)) * 1000) / 1000;
+            if (force || !this.glide.fresh(now)) this._pointers(x, now, force);
+            const vals = [q(isNum(fuel) ? fuel : 0), q(isNum(oil) ? (oil - 50) / 100 : 0)];
             const key = vals.join('|');
             if (!force && key === x.last) return;
             x.last = key;
-            x.c.uniform(x.ref, 'u_speed', [vals[0]]);
-            x.c.uniform(x.ref, 'u_rpm', [vals[1]]);
-            x.c.uniform(x.ref, 'u_fuel', [vals[2]]);
-            x.c.uniform(x.ref, 'u_oil', [vals[3]]);
+            x.c.uniform(x.ref, 'u_fuel', [vals[0]]);
+            x.c.uniform(x.ref, 'u_oil', [vals[1]]);
         } else if (w.type === 'rim') {
-            const us = this.setting('units') === 'us';
-            // the speed as the digits show it: none while it is invalid or has stopped coming (_speedKmh). A value not known
-            // is -1: no pointer and nothing lit, never the last one or an empty tank
-            const sp = this._speedKmh(), rpm = this._raw('rpm'), fuel = this._raw('fuel'), oil = this._raw('oil');
-            const part = (v) => Math.min(1, Math.max(0, v)), q = (v) => Math.round(v * 2000) / 2000;
-            const to = [isNum(sp) ? scaleFrac(us ? sp * 0.621371 : sp, x.marks) : -1, isNum(rpm) ? part(rpm / w.rpmMax) : -1];
-            // the pointers glide to a new value over a few ticks (the car's speed comes about every 100 ms): RIM_GLIDE_MS;
-            // they come and go at once
-            const k = x.rimAt ? 1 - Math.exp(-Math.max(0, Math.min(1000, now - x.rimT)) / RIM_GLIDE_MS) : 1;
-            x.rimT = now;
-            x.rimAt = to.map((v, i) => { const was = x.rimAt ? x.rimAt[i] : v; return v < 0 || was < 0 || Math.abs(v - was) < 0.001 ? v : was + (v - was) * k; });
-            const vals = [q(x.rimAt[0]), q(x.rimAt[1]), isNum(fuel) ? q(part(fuel)) : -1, isNum(oil) ? q(part((oil - RIM_OIL[0]) / (RIM_OIL[1] - RIM_OIL[0]))) : -1];
+            const part = (v) => Math.min(1, Math.max(0, v)), q = (v) => Math.round(part(v) * 2000) / 2000;
+            const fuel = this._raw('fuel'), oil = this._raw('oil');
+            x.side = [isNum(fuel) ? q(fuel) : -1, isNum(oil) ? q((oil - RIM_OIL[0]) / (RIM_OIL[1] - RIM_OIL[0])) : -1];
+            if (force || !this.glide.fresh(now)) this._pointers(x, now, force);
             // the shift point: the rev side's tube red, in step with the "lights" (the count-in's 5 Hz, else steady)
             const red = (this._countIn() ? this.cue.now.shift && this.cue.blink(now) : this._shift().now) ? 1 : 0;
             // the soft dark grounds: each only while what lies on it shows
             const sh = (w.shades || []).slice(0, RIM_SHADES).map((g) => (this._shownNow(g) ? this._groundOf(g) : null));
             const on = sh.map((g) => (g ? g[0] + ',' + g[2] : '-')).join('|');
-            const key = vals.join('|') + '|' + red;
-            if (force || key !== x.last) {
-                x.last = key;
-                x.c.uniform(x.ref, 'u_val', vals);
-                if (force || red !== x.redOn) { x.redOn = red; x.c.uniform(x.ref, 'u_red', [x.red[0], x.red[1], red, x.glowK || 1]); }
-            }
+            if (force || red !== x.redOn) { x.redOn = red; x.c.uniform(x.ref, 'u_red', [x.red[0], x.red[1], red, x.glowK || 1]); }
             const pct = w.progress && this._mediaOn() ? this._raw('mediaPct') : null, pq = isNum(pct) ? Math.round(part(pct / 100) * w.progress[2]) / w.progress[2] : -1;
             if (force || pq !== x.prog) { x.prog = pq; x.c.uniform(x.ref, 'u_prog', pq < 0 ? [0, 0, 0, 0] : [w.progress[0] - w.x, w.progress[1] - w.y, w.progress[2], pq]); }
             if (force || on !== x.shadeOn) {
@@ -5136,12 +5139,10 @@ class HudApp {
             vals.forEach(([u, G, v]) => x.c.uniform(x.ref, u, [G.cx || 0, G.cy || 0, G.r || 0, v]));
             x.c.uniform(x.ref, 'u_segLit', lit);
         } else if (w.type === 'mtach') {
-            const rpm = this._raw('rpm'), sp = this._shift();
-            const v = isNum(rpm) ? Math.min(1, Math.max(0, rpm / (w.max || 8000))) : 0;
-            const key = Math.round(v * 600) + '|' + sp.now;
+            const sp = this._shift(), key = String(sp.now);
+            if (force || !this.glide.fresh(now)) this._pointers(x, now, force);
             if (!force && key === x.last) return;
             x.last = key;
-            x.c.uniform(x.ref, 'u_value', [v]);
             x.c.uniform(x.ref, 'u_shiftNow', [sp.now ? 1 : 0]);
         } else if (w.type === 'segbar') {
             const v = this._raw(w.signal);
@@ -5150,13 +5151,12 @@ class HudApp {
             x.last = lit;
             x.c.uniform(x.ref, 'u_lit', [lit]);
         } else if (w.type === 'revbar') {
-            const rpm = this._raw('rpm'), sp = this._shift();
-            const v = isNum(rpm) ? Math.round(Math.max(0, rpm) / 10) * 10 : 0;
+            const sp = this._shift();
+            if (force || !this.glide.fresh(now)) this._pointers(x, now, force);
             const peak = Math.round(this.score.peak / 10) * 10;
-            const key = v + '|' + sp.rpm + '|' + peak + '|' + sp.now;
+            const key = sp.rpm + '|' + peak + '|' + sp.now;
             if (!force && key === x.last) return;
             x.last = key;
-            x.c.uniform(x.ref, 'u_value', [v]);
             x.c.uniform(x.ref, 'u_shift', [sp.rpm]);
             x.c.uniform(x.ref, 'u_peak', [peak]);
             x.c.uniform(x.ref, 'u_shiftNow', [sp.now ? 1 : 0]);
