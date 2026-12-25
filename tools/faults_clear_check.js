@@ -62,6 +62,7 @@ async function world(o) {
     w.link = new Link({ uds: w.uds, car: w.state, screen: w.screen, log: w.log });
     w.clear = new Clear({ uds: w.uds, car: w.state, link: w.link, history: w.history, screen: w.screen, log: w.log });
     await T.flush();
+    if (o.late !== undefined) { w.car.state = null; w.car.onSend = () => { w.car.onSend = null; w.car.state = o.late; }; }
     if (o.read !== false) {
         const r = await T.until(w.link.read({ scope: 'stored', known: {} }));
         if (!r.ok) throw new Error('the fake car was not read: ' + r.why + '\n' + w.log.lines.join('\n'));
@@ -71,11 +72,13 @@ async function world(o) {
     }
     return w;
 }
+/** ms pass while the page draws every 50 ms. */
+async function held(c, ms) { for (let t = 0; t < ms; t += 50) { await T.tick(50); c.step(); } }
 /** A token for target, held for the two seconds. */
 async function token(w, target) {
     const c = w.clear.confirmation(target);
     c.down();
-    await T.tick(2000);
+    await held(c, 2000);
     return c.take();
 }
 /** Confirm and clear: { r: run()'s result, sent: the bytes that left }. */
@@ -133,6 +136,13 @@ const TABLE = [
     ['page', 'the page is not in front', (w) => { w.front = false; }],
     ['no_read', 'the page was closed and opened again since the read', (w) => { w.visit++; }],
     ['no_read', 'nothing has been read', null, { read: false }],
+    ['no_read', 'the ignition was off while it was read, and is on now', (w) => { w.car.state = 7; }, { state: 5 }],
+    ['no_read', 'the engine ran while it was read, and is off now', (w) => { w.car.state = 7; w.car.rpm = 0; }, { state: 10, rpm: 700 }],
+    ['no_read', 'the state came only during the read', null, { late: 7 }],
+    ['no_read', 'the ignition was off for a moment since the read', (w) => { w.car.state = 5; w.car.state = 7; }],
+    ['no_read', 'the engine turned for a moment since the read', (w) => { w.car.rpm = 300; w.car.rpm = 0; }],
+    ['no_read', 'the state was unknown for a moment since the read', (w) => { w.car.state = null; w.car.state = 7; }],
+    ['state', 'the state service went away and came back, and has not said anything new', (w) => { w.car.service(STATE, false); w.car.service(STATE, true); }],
     ['read_old', 'the read is 5 minutes old', () => T.tick(5 * 60000 + 1)],
     ['not_saved', 'the list is not saved', null, { save: false }],
     ['nothing', 'the unit has no entries', null, { target: HU }],
@@ -178,8 +188,35 @@ async function alone() {
         ok(!x.r.stop && x.sent.length === 1, 'and it goes (' + target + ')', x);
     }
     const w = await world({ units: [{ a: HU, dtcs: {} }] });
+    await T.until(w.state.refresh());
     eq(w.clear.why('all'), 'nothing', 'a car without entries: nothing to clear');
     ok(REASONS.every((r) => seen.has(r) || ['stopped', 'token'].indexOf(r) >= 0), 'every reason of the gate is in this table (stopped and token: below)', REASONS.filter((r) => !seen.has(r)).join(' '));
+    // on the disk means: fsync, before saveBefore says yes and before the first request leaves
+    const f = await world({ save: false }), sync = fs.fsyncSync, steps = [];
+    fs.fsyncSync = function (fd) { steps.push(fs.fstatSync(fd).isDirectory() ? 'folder' : 'file'); return sync.apply(fs, arguments); };
+    const yes = f.history.saveBefore(f.read);
+    const first = steps.slice();
+    steps.length = 0;
+    f.car.onSend = (text) => steps.push(text);
+    await go(f, 'all');
+    fs.fsyncSync = sync;
+    ok(yes && first.indexOf('file') >= 0, 'the list before the clear is synced to the disk before it counts as saved', first);
+    ok(steps.indexOf('file') >= 0 && steps.indexOf('file') < steps.indexOf(CLEAR_ALL), 'and so is the line that a clear has begun, before its first request', steps);
+    const line = async (w, why) => { const h = new History(w.dir, w.log).items[0]; return [h.k, h.open === true, why]; };
+    const cutw = await world({ units: hardUnits() });
+    cutw.car.onSend = (text, k) => { if (k === 3) cutw.left = new History(cutw.dir, cutw.log).items.slice(0, 2); };
+    await go(cutw, 'all');
+    ok(cutw.left[0].k === 'clear' && cutw.left[0].open === true && cutw.left[0].t === 'all' && cutw.left[1].k === 'before', 'the power gone in the middle: the disk says that a clear had begun, and the list before it', cutw.left);
+    const nb = await world();
+    nb.history.begin = () => false;
+    const nx = await go(nb, 'all');
+    ok(nx.r.stop === 'not_saved' && !nx.sent.length, 'that line cannot be written: not cleared', nx);
+    const moved = await world(), held2 = await token(moved, 'all');
+    let asks = 0;
+    const ask2 = moved.state.refresh.bind(moved.state);
+    moved.state.refresh = (ms) => { if (++asks === 2) moved.car.speed = 5; return ask2(ms); };
+    const no = await T.until(moved.clear.run(held2, 'all'));
+    ok(no.stop === 'moving' && !no.sent && same(await line(moved, ''), ['before', false, '']), 'nothing was sent after all: no line of a clear is left', [no, moved.history.items[0]]);
     // the disk full: the list before the clear cannot be written
     const d = await world({ save: false });
     fs.chmodSync(d.dir, 0o500);
@@ -302,30 +339,45 @@ async function tokens() {
     // the hold
     w = await world();
     let c = w.clear.confirmation('all');
-    c.down(); await T.tick(1900);
+    c.down(); await held(c, 1900);
     ok(c.take() === null && c.level() > 0.9 && c.level() < 1, 'held for 1.9 s: nothing');
-    c.up(); await T.tick(500); c.down(); await T.tick(1900);
+    c.up(); await held(c, 500); c.down(); await held(c, 1900);
     ok(c.take() === null, 'let go and pressed again: the two seconds start anew');
     c.up();
     ok(c.take() === null && c.level() === 0, 'let go: nothing, the bar is empty');
     c.down(); c.up(); c.down(); c.up();
     ok(c.take() === null, 'two short taps with a finger are no confirmation');
-    c.down(); await T.tick(2000);
+    c.down(); await held(c, 2000);
     ok(c.take() !== null && c.take() === null, 'held for 2 s: one token, once');
+    // the app stood still: what it did not see does not count
+    c = w.clear.confirmation('all');
+    c.down(); await held(c, 100); await T.tick(2100); c.up();
+    ok(c.take() === null, 'a short tap whose "up" waits behind a stall of 2 s: nothing');
+    c.down(); await held(c, 100); await T.tick(2100); c.step();
+    ok(c.take() === null && c.level() === 0, 'the same with a frame drawn before the "up" is heard: the time starts anew');
+    await held(c, 1900);
+    ok(c.take() === null, 'and what was held before the stall does not count');
+    c.up(); c.down();
+    for (let i = 0; i < 8; i++) { await T.tick(250); c.step(); }
+    ok(c.take() === null && c.level() > 0.5 && c.level() < 0.7, 'a frame every 250 ms counts as 150 each', c.level());
+    c.up();
     c = w.clear.confirmation('all');
     c.press();
     ok(c.take() === null && c.armed(), 'the controller: one press only arms it');
-    await T.tick(100); c.press();
+    await held(c, 100); c.press();
     ok(c.take() === null, 'a bounce 0.1 s later is not the second press');
-    await T.tick(400); c.press();
+    await held(c, 400); c.press();
     ok(c.take() !== null, 'a second press confirms');
     c = w.clear.confirmation('all');
-    c.press(); await T.tick(10100);
+    c.press(); await T.tick(2000); c.press();
+    ok(c.take() === null, 'a bounce that waited behind a stall of 2 s is not the second press either');
+    c = w.clear.confirmation('all');
+    c.press(); await held(c, 10100);
     ok(!c.armed(), 'after 10 s the first press is forgotten');
     c.press();
     ok(c.take() === null && c.armed(), 'and the next one is a first press again');
     c = w.clear.confirmation('all');
-    c.press(); await T.tick(500); c.down(); await T.tick(100); c.up(); await T.tick(500); c.press();
+    c.press(); await held(c, 500); c.down(); await held(c, 100); c.up(); await held(c, 500); c.press();
     ok(c.take() === null, 'a finger in between: the controller starts anew');
     await T.tick(60000);
     ok(!w.car.sent.length && !w.clear.running(), 'a confirmation alone sends nothing, however long it is there');
@@ -361,6 +413,29 @@ async function answers() {
     for (const nrc of [0x10, 0x11, 0x13, 0x31, 0x33, 0x72]) await one('refused with ' + nrc.toString(16) + ': no session for that', { clear: nrc }, DME, [C], ['refused', nrc]);
     await one('busy once (21), then yes', { clear: 'busy1' }, DME, [C, C], ['ok', null]);
     await one('busy (21) all the time: three times and enough', { clear: 'busy' }, DME, [C, C, C], ['refused', 0x21]);
+    // back to the normal session: asked again until it says so
+    const back = await one('10 01 is not heard the first time', { clear: 0x22, leave: 'late1' }, DME, [C, E, C, N, N], ['ok', null]);
+    eq(back.r.stuck, [], 'and the second time it is: nothing to say');
+    for (const leave of ['silent', 0x21, 0x22]) {
+        const w = await world({ units: [{ a: DME, dtcs: { 140110: 0x08 }, clear: 0x22, leave }] }), x = await go(w, DME);
+        ok(same(x.sent, [C, E, C, N, N, N]) && same(x.r.stuck, [DME]) && x.r.units[DME].how === 'ok' && w.log.lines.some((l) => /^warn .*normal session/.test(l)), '10 01 ' + (leave === 'silent' ? 'never answered' : 'refused with ' + leave.toString(16)) + ': three times, then it is said', x);
+    }
+    const end = await world({ units: [{ a: DME, dtcs: { 140110: 0x08 }, clear: 0x22, inSession: 'silent' }] });
+    end.car.onSend = (text, k) => { if (k === 3) { setTimeout(() => end.clear.leave(), 10); setTimeout(() => { end.at = end.car.sent.slice(); }, 110); } };
+    await go(end, DME);
+    eq(end.at, [C, E, C, N], 'the app is told to end while a unit is in the extended session: 10 01 leaves within 0.1 s, not behind the wait for an answer');
+    // a refusal of the transport that carries the unit's own address and its yes
+    const turned = await world({ units: [{ a: DSC, dtcs: { '480A12': 8 }, clear: 'ok', delay: 900 }] });
+    turned.car.onSend = () => turned.car.frames.forEach((fn) => fn({ udsResponse: Buffer.from([0, 0, 0x7F, 0, 0x21, 0, DSC, 0, 0, 0x54]), errorCode: 'NO_ERROR' }));
+    const answered = T.until(turned.state.refresh()).then(() => go(turned, DSC, { on: (p) => { if (p.step === 'heard') turned.heard = Date.now(); } }));
+    ok(!(await answered).r.stop && turned.heard - turned.car.log[turned.car.log.length - 1][0] >= 900, 'a frame that the transport turned away is no yes, also with the unit\'s own address and 54 in it', [turned.heard, turned.car.log]);
+    // an answer that was on its way before the request left
+    const early = await world({ units: [{ a: DME, dtcs: { 140110: 8 }, clear: 'ok' }] });
+    const asked = early.state.refresh.bind(early.state);
+    let turn = 0;
+    early.state.refresh = (ms) => { if (++turn === 2) early.car.frame(DME, [0x7F, 0x14, 0x33]); return asked(ms); };
+    const e1 = await go(early, DME);
+    ok(turn >= 2 && !e1.r.stop && same(e1.r.done, [DME]) && e1.r.units[DME].how === 'ok', 'a late refusal of somebody else\'s 14, heard while the gate still looks, is no answer to ours', e1);
     // every unit
     await one('every unit: confirmed at once, nobody is asked alone', {}, 'all', [CLEAR_ALL], ['ok', null]);
     await one('every unit: quiet, then alone', { clearAll: 'silent' }, 'all', [CLEAR_ALL, C], ['ok', null]);
@@ -401,6 +476,21 @@ async function answers() {
     rf.car.refuse = 'APP_REQUEST_REJECTED';
     const h = await go(rf, 'all');
     ok(h.r.stop === 'link' && !h.sent.length && h.r.units[DME].how === 'not_tried', 'the transport refuses: stopped, nothing said to be done', h);
+    // no word at all: it may have gone out
+    const mu = await world();
+    mu.car.units.forEach((u) => { u.delay = 9000; });
+    mu.car.mute = (text) => / 14 /.test(text);
+    const mr = await go(mu, 'all');
+    ok(mr.r.stop === 'unsure' && same(mr.sent, [CLEAR_ALL]) && same(mr.r.done, [DME, DSC, BDC, HU]), 'the transport gives no word, the units took it: their late yes is heard, nothing more is sent', mr);
+    const mv = await world({ units: fourUnits().map((u) => Object.assign(u, { clearAll: 'silent' })) });
+    mv.car.mute = (text) => / 14 /.test(text);
+    const mq = await go(mv, 'all');
+    ok(mq.r.stop === 'unsure' && [DME, DSC, BDC].every((a) => mq.r.units[a].how === 'silent'), 'no word and no yes: asked and silent, not "never asked"', mq.r);
+    const mw = await world({ units: fourUnits() });
+    mw.car.mute = (text) => text === '12 14 FF FF FF';
+    mw.car.units.forEach((u) => { u.clearAll = 'silent'; u.clear = 'silent'; });
+    const mz = await go(mw, 'all');
+    ok(mz.r.stop === 'unsure' && mz.r.units[DME].how === 'silent' && same(mz.sent, [CLEAR_ALL, '12 14 FF FF FF']), 'no word about one unit: nobody after it is asked', mz);
     const st = await world({ units: fourUnits().map((u) => Object.assign(u, { clearAll: 'silent' })) });
     st.car.onSend = (text) => { if (text === CLEAR_ALL) st.clear.stop(); };
     const q = await go(st, 'all');
@@ -430,22 +520,34 @@ async function results() {
     const after = await T.until(w.link.read({ scope: 'stored', known: w.history.known() }));
     const o = outcome(w.read, x.r, after.read);
     ok(same(o.gone.map((e) => e.code), ['140110', '80402F']) && same(o.back.map((e) => [e.code, e.st]), [['118001', 0x0F]]), 'gone: confirmed and not in the new read; back: confirmed and there again', o);
-    ok(same(o.kept, [{ a: DSC, why: 'refused', nrc: 0x33, n: 1 }, { a: FZD, why: 'silent', nrc: null, n: 1 }]), 'not cleared: which unit and why', o.kept);
+    ok(same(o.kept, [{ a: DSC, why: 'refused', nrc: 0x33, n: 1 }, { a: FZD, why: 'silent', nrc: null, n: 1 }]) && !o.unsure.length, 'not cleared: which unit and why', o);
+    eq(o.unread, [], 'everybody who confirmed had been read');
     // no new read, or a unit that confirmed and then kept quiet: never "gone"
     const none = outcome(w.read, x.r, null);
-    ok(!none.gone.length && !none.back.length && !none.checked && none.kept.length === 4 && none.kept.filter((k) => k.why === 'unseen').length === 2, 'no read afterwards: nothing is called cleared', none);
+    ok(!none.gone.length && !none.back.length && !none.checked && same(none.unsure.map((k) => [k.a, k.why]), [[DME, 'unseen'], [BDC, 'unseen'], [FZD, 'silent']]) && same(none.kept.map((k) => k.a), [DSC]), 'no read afterwards: nothing is called cleared, and only the one that refused is said to be left', none);
     w.car.units.get(DME).read = 'silent';
     w.car.units.get(BDC).read = 'refused';
     const half = await T.until(w.link.read({ scope: 'stored', known: { 18: null, 64: null } }));
     const h = outcome(w.read, x.r, half.read);
-    ok(!h.gone.length && same(h.kept.map((k) => k.why), ['unseen', 'refused', 'unseen', 'silent']), 'a unit that confirmed but did not answer the new read is not called cleared', h);
+    ok(!h.gone.length && same(h.kept.map((k) => k.why), ['refused', 'silent']) && same(h.unsure.map((k) => k.why), ['unseen', 'unseen']), 'a unit that confirmed but did not answer the new read is neither cleared nor left: nobody knows', h);
     // quiet to the clear, and yet empty afterwards
     w.car.units.get(FZD).dtcs = {};
     const odd = outcome(w.read, x.r, (await T.until(w.link.read({ scope: 'stored', known: {} }))).read);
-    ok(odd.kept.some((k) => k.a === FZD && k.why === 'gone_anyway') && !odd.gone.some((e) => e.a === FZD), 'did not confirm, but the entries are gone: said so, not called cleared', odd);
+    ok(odd.unsure.some((k) => k.a === FZD && k.why === 'gone_anyway') && !odd.gone.some((e) => e.a === FZD), 'did not confirm, but the entries are gone: said so, not called cleared', odd);
     // stopped before it came to a unit
     const s = outcome(w.read, { done: [DME], units: { 18: { how: 'ok', nrc: null }, 41: { how: 'not_tried', nrc: null } } }, after.read);
     ok(s.kept.length === 1 && s.kept[0].why === 'not_tried', 'a unit it did not come to is "not tried"', s);
+    // units that the read before the clear has not heard: silent, late, "wait" and nothing, cut off, refused
+    for (const how of ['silent', 'late', 'wait', 'refused', 'cut']) {
+        const cut = (r, reply) => { if (r[0] === 0x19) { reply([0x59, 0x02, 0xFF, 0x14, 0x01, 0x10, 0x08, 0x11, 0x80]); return true; } return false; };
+        const u = await world({ units: fourUnits().map((q) => (q.a === DME ? Object.assign(q, how === 'cut' ? { on: cut } : { read: how }) : q)) });
+        const mine = u.read.units.find((q) => q.a === DME);
+        ok(mine && mine.how === (how === 'refused' || how === 'cut' ? 'refused' : 'silent') && !u.read.list.some((q) => q.a === DME), 'the engine unit, ' + how + ' at the first read of a car: on the list, and not as read', u.read.units);
+        const y = await go(u, 'all');
+        eq(outcome(u.read, y.r, (await T.until(u.link.read({ scope: 'stored', known: {} }))).read).unread, [DME], 'and that it confirmed the clear is told apart (' + how + ')');
+    }
+    const known = await world({ read: false, units: fourUnits().concat({ a: FZD, dtcs: {}, read: 'wait' }) });
+    ok((await T.until(known.link.read({}))).read.units.some((q) => q.a === FZD && q.how === 'silent'), 'a unit never heard before that says "wait" and then nothing is silent, not missing');
     part('6. what is called cleared', at);
 }
 

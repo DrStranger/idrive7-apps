@@ -5,10 +5,11 @@
  * whole and safely (files.js), at most 512 KiB.
  *
  *   { v: 1, units: { address: [type | null, last answered (ms)] }, cleared: { at, units } | null, items: [newest first] }
- *   an item: { k: 'read' | 'before' (kept because a clear was asked for), at, scope, u: [[address, type, how]],
- *              l: [[address, code, status]] }
- *            { k: 'clear', at, t: 'all' | address, stop, gone: [[address, code]], back: [[...]],
- *              kept: [[address, why, nrc | null, entries]] }
+ *   an item: { k: 'read' | 'before' (kept because a clear was asked for), at, scope, s: the car's state (link.js),
+ *              u: [[address, type, how]], l: [[address, code, status]] }
+ *            { k: 'clear', at, t: 'all' | address, open: true (begun, and its end was never written: the app or the
+ *              power ended first), stop, gone: [[address, code, status]], back: [[...]],
+ *              kept and unsure: [[address, why, nrc | null, entries]], unread: [address] (outcome.js) }
  *
  * savedBefore(read) is one of the clear's conditions (clear.js): true only for a read that saveBefore() has written to
  * the disk, fsync and all, in this run of the app.
@@ -34,18 +35,18 @@ function cleanItem(x) {
     if (!x || typeof x !== 'object' || !isMs(x.at)) return null;
     if (x.k === 'read' || x.k === 'before') {
         return {
-            k: x.k, at: x.at, scope: x.scope === 'all' ? 'all' : 'stored',
+            k: x.k, at: x.at, scope: x.scope === 'all' ? 'all' : 'stored', s: isStatus(x.s) && x.s >= 1 && x.s <= 12 ? x.s : null,
             u: listOf(x.u, 256, (u) => Array.isArray(u) && isUnit(u[0]) && isType(u[1]) && HOW.indexOf(u[2]) >= 0).map((u) => u.slice(0, 3)),
             l: listOf(x.l, 1000, (e) => Array.isArray(e) && isUnit(e[0]) && isCode(e[1]) && isStatus(e[2])).map((e) => e.slice(0, 3)),
         };
     }
     if (x.k === 'clear' && isTarget(x.t)) {
-        const pair = (e) => Array.isArray(e) && isUnit(e[0]) && isCode(e[1]);
-        return {
-            k: 'clear', at: x.at, t: x.t, stop: typeof x.stop === 'string' ? x.stop.slice(0, 20) : null, checked: x.checked === true,
-            gone: listOf(x.gone, 1000, pair).map((e) => e.slice(0, 2)), back: listOf(x.back, 1000, pair).map((e) => e.slice(0, 2)),
-            kept: listOf(x.kept, 256, (e) => Array.isArray(e) && isUnit(e[0]) && typeof e[1] === 'string').map((e) => [e[0], e[1].slice(0, 20), isStatus(e[2]) ? e[2] : null, isMs(e[3]) ? e[3] : 0]),
-        };
+        const codes = (l) => listOf(l, 1000, (e) => Array.isArray(e) && isUnit(e[0]) && isCode(e[1]) && isStatus(e[2])).map((e) => e.slice(0, 3));
+        const units = (l) => listOf(l, 256, (e) => Array.isArray(e) && isUnit(e[0]) && typeof e[1] === 'string').map((e) => [e[0], e[1].slice(0, 20), isStatus(e[2]) ? e[2] : null, isMs(e[3]) ? e[3] : 0]);
+        return Object.assign({ k: 'clear', at: x.at, t: x.t }, x.open === true ? { open: true } : {}, {
+            stop: typeof x.stop === 'string' ? x.stop.slice(0, 20) : null, checked: x.checked === true,
+            gone: codes(x.gone), back: codes(x.back), kept: units(x.kept), unsure: units(x.unsure), unread: listOf(x.unread, 128, isUnit),
+        });
     }
     return null;
 }
@@ -84,7 +85,7 @@ class History {
         this.items.length = Math.min(this.items.length, MAX_ITEMS);
     }
     static _of(read, k) {
-        return { k, at: read.at, scope: read.scope, u: read.units.map((u) => [u.a, u.type, u.how]), l: read.list.map((x) => [x.a, x.code, x.st]) };
+        return { k, at: read.at, scope: read.scope, s: read.state, u: read.units.map((u) => [u.a, u.type, u.how]), l: read.list.map((x) => [x.a, x.code, x.st]) };
     }
 
     /**
@@ -95,7 +96,7 @@ class History {
         read.units.forEach((u) => { if (u.how === 'ok') this.units[u.a] = [u.type, read.at]; else if (u.how === 'refused' && !this.units[u.a]) this.units[u.a] = [u.type, read.at]; });
         Object.keys(this.units).forEach((a) => { if (read.at - this.units[a][1] > FORGET_MS) delete this.units[a]; });
         const item = History._of(read, 'read'), last = this.items[0];
-        const what = (x) => JSON.stringify([x.scope, x.u.map((u) => [u[0], u[2]]), x.l]);
+        const what = (x) => JSON.stringify([x.scope, x.s, x.u.map((u) => [u[0], u[2]]), x.l]);
         if (last && last.k === 'read' && what(last) === what(item)) this.items.shift();
         this._add(item);
         return this._try('read');
@@ -114,12 +115,31 @@ class History {
     }
     savedBefore(read) { return !!read && this._before.has(read); }
 
-    /** A clear and what came of it (outcome.js). */
+    /** A clear begins (clear.js, before its first request): its line is on the disk when this returns true. */
+    begin(run) {
+        const kept = this.items.slice();
+        this._add({ k: 'clear', at: run.at, t: run.target, open: true, stop: null, checked: false, gone: [], back: [], kept: [], unsure: [], unread: [] });
+        if (this._try('the start of a clear')) return true;
+        this.items = kept;
+        return false;
+    }
+    /** The line that begin() wrote for this clear is taken out: true when it was there. */
+    _begun(run) {
+        const x = this.items[0], is = !!x && x.k === 'clear' && x.open === true && x.at === run.at;
+        if (is) this.items.shift();
+        return is;
+    }
+    /** Nothing of it was sent after all. */
+    drop(run) { if (this._begun(run)) this._try('the end of a clear'); }
+
+    /** A clear and what came of it (outcome.js), in the place of the line that it began with. */
     addClear(run, out) {
+        const codes = (l) => l.map((x) => [x.a, x.code, x.st]), units = (l) => l.map((x) => [x.a, x.why, x.nrc, x.n]);
         if (run.done.length) this.cleared = { at: run.at, units: run.done.slice(0, 128) };
+        this._begun(run);
         this._add({
             k: 'clear', at: run.at, t: run.target, stop: run.stop, checked: out.checked,
-            gone: out.gone.map((x) => [x.a, x.code]), back: out.back.map((x) => [x.a, x.code]), kept: out.kept.map((x) => [x.a, x.why, x.nrc, x.n]),
+            gone: codes(out.gone), back: codes(out.back), kept: units(out.kept), unsure: units(out.unsure), unread: out.unread.slice(0, 128),
         });
         return this._try('the clear');
     }

@@ -25,6 +25,11 @@ const ANY_FAULT = 0xAF;
 const IDLE_MS = 4000, MAX_MS = 25000, TYPE_MS = 1500, RECORD_MS = 3000;
 const MAX_UNITS = 128, MAX_LIST = 1000;
 const NO_RECORD = [0x12, 0x31];                        // "not this way", "out of range": the unit numbers its records
+/**
+ * Airbags, engine, brakes, steering: every car this app is for has them. When one of them does not answer, it is on the
+ * list as silent also when it was never heard before: a first read with the ignition off must not look like a whole one.
+ */
+const VITAL = Object.freeze([1, 18, 41, 48]);
 
 /** A control unit's own address: not every unit at once, not a tester. */
 const isUnit = (a) => typeof a === 'number' && Math.floor(a) === a && a >= 0 && a < ALL;
@@ -46,9 +51,9 @@ const codeBytes = (code) => { const n = parseInt(code, 16); return [(n >> 16) & 
 const isCode = (c) => typeof c === 'string' && /^[0-9A-F]{6}$/.test(c);
 const codeAt = (u, i) => hex(((u[i] << 16) | (u[i + 1] << 8) | u[i + 2]) >>> 0, 6);
 
-/** 59 02 <mask> [<code(3)> <status>]...: the entries, or null when it is not such an answer. */
+/** 59 02 <mask> [<code(3)> <status>]...: the entries, or null when it is not such an answer or was cut off in the middle of an entry. */
 function parseList(uds) {
-    if (!uds || uds[0] !== 0x59 || uds[1] !== 0x02 || uds.length < 3) return null;
+    if (!uds || uds[0] !== 0x59 || uds[1] !== 0x02 || uds.length < 3 || (uds.length - 3) % 4) return null;
     const out = [];
     for (let i = 3; i + 4 <= uds.length; i += 4) out.push({ code: codeAt(uds, i), st: uds[i + 3] });
     return out;
@@ -84,6 +89,8 @@ class Link {
 
     /** The last complete read of this run of the app, or null. */
     last() { return this._last; }
+    /** The car is left alone (uds.js, the sleep guard). */
+    asleep() { return this.port.asleep(); }
 
     /** Why nothing can be read now: 'page' | 'asleep' | 'moving' | 'speed' (unknown) | 'link' | null (it can). */
     why() {
@@ -108,7 +115,10 @@ class Link {
      * Read every unit once. o: { scope: 'stored' | 'all', known: { address: type | null } (units that answered this car
      * before), onUnit(n) }. Resolves (never rejects) with
      *   { ok: true, read }   read: { id, visit, at, mono, scope, units: [{ a, type, how: 'ok'|'refused'|'silent' }],
-     *                        list: [{ a, code, st }], complete: true, over: more than a list holds }, frozen, also last() from now on
+     *                        list: [{ a, code, st }], complete: true, over: more than a list holds, state: the car's state
+     *                        (condition.js) when it was the same from before the read to its end, else null, mark: the
+     *                        car's mark() before it (car_state.js) }, frozen, also last() from now on
+     *                        ('refused' also: its answer was cut off, so nobody knows what is missing in it)
      *   { ok: false, why }   why() above, 'busy' (one is running), 'nobody' (no unit answered), 'cut' (it broke off)
      */
     async read(o) {
@@ -124,31 +134,34 @@ class Link {
         const scope = o.scope === 'all' ? 'all' : 'stored', mask = SCOPES[scope], known = o.known || {}, visit = this.screen.visit();
         const first = this.why();
         if (first && first !== 'speed') return { ok: false, why: first };
+        const state = this.car.state(), mark = this.car.mark(), turns = this.car.turns();
         const r = await this.port.all(READ, [0x02, mask], { idleMs: IDLE_MS, maxMs: MAX_MS, before: this._before(), onReply: (a, n) => { if (o.onUnit) o.onUnit(n); }, accept: (u) => u[1] === 0x02 });
         if (r.cut || !this.screen.front() || this.screen.visit() !== visit) return { ok: false, why: 'cut' };
         const units = new Map(), list = [];
         r.replies.forEach((answers, a) => {
             if (!isUnit(a)) return;
             const entries = new Map();
-            let ok = false;
+            let ok = false, cut = false;
             answers.forEach((u) => {
                 const got = parseList(u);
-                if (!got) return;
+                if (!got) { if (u[0] !== 0x7F) cut = true; return; }
                 ok = true;
                 got.forEach((x) => { if (x.st & (scope === 'all' ? ANY_FAULT : mask)) entries.set(x.code, x.st); });
             });
+            if (cut) { ok = false; this.log.warn('read: the answer of unit ' + hex(a) + ' was cut off: not taken'); }
             units.set(a, { a, type: known[a] || null, how: ok ? 'ok' : 'refused' });
-            entries.forEach((st, code) => list.push({ a, code, st }));
+            if (ok) entries.forEach((st, code) => list.push({ a, code, st }));
         });
         if (!Array.from(units.values()).some((u) => u.how === 'ok')) return { ok: false, why: 'nobody' };
-        // known from an earlier read, or said "wait" and then nothing: silent, never "nothing found"
-        Object.keys(known).map(Number).concat(r.waiting).forEach((a) => { if (isUnit(a) && !units.has(a)) units.set(a, { a, type: known[a] || null, how: 'silent' }); });
+        // known from an earlier read, in every car, or said "wait" and then nothing: silent, never "nothing found"
+        Object.keys(known).map(Number).concat(r.waiting, VITAL).forEach((a) => { if (isUnit(a) && !units.has(a)) units.set(a, { a, type: known[a] || null, how: 'silent' }); });
         const over = units.size > MAX_UNITS || list.length > MAX_LIST;
         if (over) this.log.warn('read: ' + units.size + ' units, ' + list.length + ' entries: more than a list holds');
         await this._types(units, list, visit);
         const order = Array.from(units.values()).sort((x, y) => x.a - y.a).slice(0, MAX_UNITS);
         const read = {
             id: nextId++, visit, at: Date.now(), mono: mono(), scope, complete: true, over,
+            state: this.car.turns() === turns ? state : null, mark,
             units: Object.freeze(order.map(Object.freeze)),
             list: Object.freeze(list.filter((x) => order.some((u) => u.a === x.a)).sort((x, y) => x.a - y.a || (x.code < y.code ? -1 : 1)).slice(0, MAX_LIST).map(Object.freeze)),
         };
@@ -188,4 +201,4 @@ class Link {
     }
 }
 
-module.exports = { Link, allowed, parseList, parseType, parseRecord, statusWord, isUnit, isCode, SCOPES };
+module.exports = { Link, allowed, parseList, parseType, parseRecord, statusWord, isUnit, isCode, SCOPES, VITAL };

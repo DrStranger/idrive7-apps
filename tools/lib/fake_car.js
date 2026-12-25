@@ -15,6 +15,7 @@
  *   ident:   'ok' | 'refused' | 'silent'
  *   clearAll, clear:  'ok' | 'silent' | 'late' | a refusal's number (0x22, 0x7E, 0x7F, 0x33 ...) | 'pending' | 'wait'
  *            (78 and nothing more) | 'busy' (21 every time) | 'busy1' (21 once, then ok)
+ *   leave:   how it takes 10 01: 'ok' | 'silent' | a refusal's number | 'late1' (nothing the first time, then ok)
  *   session: 'ok' | 'silent' | a refusal's number;     in the extended session the clear is taken unless inSession says
  *            otherwise (the same words)
  *   back:    { code: status } entries that are there again at once after a clear
@@ -48,6 +49,8 @@ function clock() {
         /** the head unit's time set by GPS: only Date.now jumps */
         setWall(ms) { wall = ms; },
         timers: () => q.size,
+        /** the event loop stands still for ms: time passes, no timer and no event is served */
+        stall(ms) { now += ms; },
         async tick(ms) {
             const end = now + ms;
             await flush();
@@ -99,6 +102,7 @@ class FakeCar {
         this.zone = o.zone === undefined ? null : o.zone;     // minutes east of UTC the cluster shows; null: it shows no time
         this.getters = o.getters !== false;   // the car answers when asked for speed and rpm
         this.onSend = null;                   // fn(text, n): the test's own doing as a request leaves
+        this.mute = null;                     // fn(text): true: the request goes out, but the transport's word never comes (its call fails after 8 s)
         this._speed = o.speed === undefined ? 0 : o.speed;
         this._rpm = o.rpm === undefined ? 0 : o.rpm;
         this._copies = { VehicleCondition: o.state === undefined ? 7 : o.state, vehicleConditionNoCrc: o.state === undefined ? 7 : o.state };
@@ -142,8 +146,14 @@ class FakeCar {
     /** one copy of the state alone */
     copy(name, v) { this._copies[name] = v; this.tell(STATE); }
     set power(v) { this._power = v; this.tell(POWER); }
-    /** a service of the car gone (or there again) */
-    service(iface, on) { this.watches.forEach((w) => { if (w.iface === iface) w.sub.available = !!on; }); }
+    /** a service of the car gone, or there again: then the kit asks for the fields that can be asked (speed, rpm), and only for them */
+    service(iface, on) {
+        this.watches.forEach((w) => {
+            if (w.iface !== iface) return;
+            w.sub.available = !!on;
+            if (on && this.getters && (iface === SPEED || iface === RPM)) Object.keys(w.handlers).forEach((f) => w.handlers[f](this._value(iface, f)));
+        });
+    }
     /** the car says nothing more by itself and answers no question about iface: its last value gets old */
     quiet() { this.getters = false; }
 
@@ -160,6 +170,7 @@ class FakeCar {
         if (this.onSend) this.onSend(text, n);
         const uds = [x.serviceID].concat(Array.from(x.udsData));
         (x.targetAddress === 0xDF ? Array.from(this.units.values()) : [this.units.get(x.targetAddress)]).filter(Boolean).forEach((u) => this._unit(u, uds, x.targetAddress === 0xDF));
+        if (this.mute && this.mute(text)) return new Promise((res, rej) => setTimeout(() => rej(new Error('timeout')), 8000));
         return Promise.resolve({ TasuErrorEnum: 'NO_ERROR' });
     }
     /** A frame of unit a, ms from now, for every app that listens. */
@@ -195,7 +206,8 @@ class FakeCar {
             if (how === 'busy1') { how = 0x21; u.clear = 'ok'; }
             say(how, (ms) => setTimeout(() => { u.dtcs = Object.assign({}, u.back); this.frame(u.a, [0x54]); }, ms));
         } else if (r[0] === 0x10) {
-            const how = r[1] === 0x03 ? u.session : 'ok';
+            let how = r[1] === 0x03 ? u.session : u.leave;
+            if (how === 'late1') { how = 'silent'; u.leave = 'ok'; }
             say(how, (ms) => { if (r[1] === 0x03) this.inSession.add(u.a); else this.inSession.delete(u.a); reply([0x50, r[1], 0, 0x32, 1, 0xF4], ms); });
         } else no(0x11);
     }

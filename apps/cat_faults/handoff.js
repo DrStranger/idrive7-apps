@@ -9,7 +9,8 @@
  *     { v: 1, at, scope, units: [[address, type | null, 'ok' | 'refused' | 'silent']], list: [[address, code, status]],
  *       cleared: { at, units } | null }
  *   /dev/shm/cat-clusters-faults/in.json    Cat Clusters writes, this app reads
- *     { v: 1, at, texts: { '<address>:<CODE>': { ru, sure: 'known' | 'likely', care: 'soon' | 'show' | null } } }
+ *     { v: 1, at, texts: { '<address>:<CODE>': { ru, sure: 'known' | 'likely', care: 'soon' | 'show' | null, by } } }
+ *       by: whose words they are, 'table' (the server's own) | 'bmw' | 'claude' | null
  *
  * One way each. What comes in is taken for anybody's: a folder that is no link and that only its owner can write to, a
  * file of that owner, at most 256 KiB, only texts for codes this app has asked about, only as plain text on the page.
@@ -25,16 +26,17 @@ const MAX_TEXTS = 1500, MAX_RU = 300;
 const CLEAR_MS = 400 * 86400000;
 const KEY = /^(\d{1,3}):([0-9A-F]{6})$/;
 const TEXTS = 'texts.json';
+const BY = ['table', 'bmw', 'claude'];
 
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const plain = (o) => !!o && typeof o === 'object' && !Array.isArray(o);
 
-/** One text of the server, or null: a line of 1 to 300 characters and two words of ours, nothing else is taken over. */
+/** One text of the server, or null: a line of 1 to 300 characters and three words of ours, nothing else is taken over. */
 function cleanText(t) {
     if (!plain(t) || typeof t.ru !== 'string') return null;
     const ru = t.ru.trim();
     if (!ru || ru.length > MAX_RU || /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066-\u2069]/.test(ru)) return null;
-    return { ru, sure: t.sure === 'known' ? 'known' : 'likely', care: t.care === 'soon' || t.care === 'show' ? t.care : null };
+    return { ru, sure: t.sure === 'known' ? 'known' : 'likely', care: t.care === 'soon' || t.care === 'show' ? t.care : null, by: BY.indexOf(t.by) >= 0 ? t.by : null };
 }
 /** The texts of x that are texts, by key; wanted(key): false leaves one out. */
 function cleanTexts(x, wanted) {

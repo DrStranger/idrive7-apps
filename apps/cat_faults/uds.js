@@ -47,8 +47,8 @@ function toBytes(b) {
 /** An answer (or a refusal) of service sid. */
 const answers = (uds, sid) => uds[0] === sid + 0x40 || (uds[0] === 0x7F && uds[1] === sid);
 const isPending = (uds, sid) => uds[0] === 0x7F && uds[1] === sid && uds[2] === 0x78;
-/** The transport did not take the request: err.code 'link'. */
-function linkError(text) { const e = new Error(text); e.code = 'link'; return e; }
+/** The transport did not take the request: err.code 'link'. unsure: it gave no word at all, so the request may have gone out. */
+function linkError(text, unsure) { const e = new Error(text); e.code = 'link'; if (unsure) e.unsure = true; return e; }
 
 class Uds {
     constructor(signals, log) {
@@ -130,6 +130,8 @@ class Uds {
             one: (target, sid, data, o) => this._queued(() => this._one(check, target, sid, data, o || {})),
             /** every unit: { replies: Map(unit -> [answers]), cut }. o: { idleMs, maxMs, before, onReply } */
             all: (sid, data, o) => this._queued(() => this._all(check, sid, data, o || {})),
+            /** one unit, at once and without waiting for an answer or for a turn: for the moment the app is told to end */
+            tell: (target, sid, data) => this._attempt(check, target, sid, Array.prototype.map.call(data || [], (x) => x & 0xFF), null),
         });
     }
 
@@ -146,10 +148,13 @@ class Uds {
         if (this.asleep()) throw linkError('the car sleeps');
         check(target, sid, bytes.slice());
         this.log.info('UDS -> ' + hex(target) + ': ' + hex(sid) + ' ' + hexOf(bytes));
-        const r = await this.signals.call(this.p, 'sendTasuRequest', {
-            sourceAddress: TESTER, targetAddress: target, serviceID: sid, subroutineID: 0,
-            udsDataLength: bytes.length, udsData: Buffer.from(bytes), deadlockTime: 0,
-        }, CALL_MS);
+        let r;
+        try {
+            r = await this.signals.call(this.p, 'sendTasuRequest', {
+                sourceAddress: TESTER, targetAddress: target, serviceID: sid, subroutineID: 0,
+                udsDataLength: bytes.length, udsData: Buffer.from(bytes), deadlockTime: 0,
+            }, CALL_MS);
+        } catch (e) { throw linkError('no word of the transport: ' + (e && e.message || e), true); }
         const v = r && typeof r === 'object' ? (r.TasuErrorEnum || Object.keys(r).map((k) => r[k]).find((x) => typeof x === 'string')) : r;
         return v === undefined || v === null ? 'NO_ERROR' : String(v);
     }

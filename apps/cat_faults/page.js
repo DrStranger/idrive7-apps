@@ -80,6 +80,8 @@ class Page {
     touch(phase, x, y, kit) {
         const b = this.button2s, on = !!b && x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h;
         if (phase === 1) {
+            // a new finger, also when the last one's "up" was never told: whatever was held so far is over
+            if (b) b.hold.cancel();
             this.finger = { x, y, last: y, on, drag: false };
             if (on) { b.hold.down(); this.beat(); }
         } else if (phase === 2 && this.finger) {
@@ -94,7 +96,7 @@ class Page {
             this.finger = null;
             if (f.on && b) {
                 b.hold.up();
-                if (!this.settle()) { this.tapped = Date.now(); this.kick(); setTimeout(() => this.kick(), 3100); }
+                this.tapped = Date.now(); this.kick(); setTimeout(() => this.kick(), 3100);
             }
             if (f.drag) return true;
         }
@@ -102,11 +104,21 @@ class Page {
     }
     /** Something came between: the button is let go, as if never pressed. */
     letGo() { if (this.button2s) this.button2s.hold.cancel(); this.finger = null; }
-    /** While the button is held the page draws every 33 ms, so that its bar fills. */
+    /**
+     * While the button is held, or the controller's second press is waited for, the page draws every 33 ms: its bar fills,
+     * and only these steps count as time (hold.js). Nothing else but the controller's second press ends in settle().
+     */
     beat() {
         if (this.beating) return;
         this.beating = true;
-        const go = () => { if (this.finger && this.finger.on && this.top().v === 'confirm') { this.settle(); this.kick(); setTimeout(go, 33); } else this.beating = false; };
+        const go = () => {
+            const b = this.button2s, down = !!this.finger && this.finger.on;
+            if (!b || this.top().v !== 'confirm' || !(down || b.hold.armed())) { this.beating = false; return; }
+            b.hold.step();
+            if (down) this.settle();
+            this.kick();
+            setTimeout(go, 33);
+        };
         go();
     }
     /** Held long enough: the clear starts and its page opens. */
@@ -132,7 +144,13 @@ class Page {
         return true;
     }
     home() { this.m.result = null; this.stack.length = 1; this.kick(); }
-    ask(target) { this.open({ v: 'confirm', target }); this.m.ask(target); }
+    /** The question. The controller, if it is somewhere, stands on "Do not clear": never on the red button from the last time. */
+    ask(target) {
+        const d = this.ctx.display;
+        if (d && d.focusKey) d.focusKey = 'tgt:keep';
+        this.open({ v: 'confirm', target });
+        this.m.ask(target);
+    }
 
     time(ms) {
         let off = null;
@@ -170,7 +188,7 @@ class Page {
         const now = r ? r.list.filter((x) => x.st & 1).length : 0;
         let y = 92;
         if (r) {
-            this.tx(cv, r.list.length ? N('faults', r.list.length) : L(r.units.some((u) => u.how !== 'ok') ? 'notAll' : 'noFaults'), LX, y, 34, '#ffffff', { font: 'bold', maxW: LW, min: 26 });
+            this.tx(cv, r.list.length ? N('faults', r.list.length) : L(this.none(r)), LX, y, 34, '#ffffff', { font: 'bold', maxW: LW, min: 26 });
             y += 34;
             if (r.list.length) { this.tx(cv, N('inUnits', new Set(r.list.map((x) => x.a)).size), LX, y, SZ.note, C.dim, { maxW: LW }); y += 30; this.tx(cv, now ? L('thereNow', now) : L('noneNow'), LX, y, SZ.note, now ? C.red : C.dim, { font: now ? 'bold' : 'label', maxW: LW }); y += 30; }
             const quiet = r.units.filter((u) => u.how === 'silent').length, refused = r.units.filter((u) => u.how === 'refused').length;
@@ -219,6 +237,7 @@ class Page {
         if (reading) y = this.banner(cv, y, L('reading'), m.heard ? N('heard', m.heard) : L('askingAll'), C.blueHi);
         else if (t && r) y = this.banner(cv, y, t[0], (r.old ? L('oldList', this.time(r.at)) + ' ' : '') + t[2], C.amber);
         else if (r && r.old) y = this.banner(cv, y, L('oldList', this.time(r.at)), '', C.amber);
+        else if (r && r.list.length && M.heard(r).asleep) y = this.banner(cv, y, L('wasOff'), L('wasOffNote'), C.amber);
         if (!r) {
             if (reading) return;
             const w = t || [L('waiting'), L('waitingNote')];
@@ -239,10 +258,19 @@ class Page {
         if (note) this.tx(cv, note, X + 34 + w + 16, y + 36, SZ.note, C.dim, { maxW: BW - 34 - w - 16 - 20, min: 20 });
         return y + 66;
     }
-    /** A list with nothing in it. When a unit did not answer that is not "no faults". */
+    /** What a list with nothing in it is called: "no faults" only when nobody was silent and no unit slept. */
+    none(r) { const h = M.heard(r); return h.whole ? 'noFaults' : h.unread.length ? 'notAll' : 'noneSeen'; }
+    /** The units by name, max of them, and how many more. */
+    names(list, max) {
+        const all = list.map((a) => { const u = M.unit(a, T.lang()); return u.name || L('unitOf', u.hex); });
+        return all.slice(0, max).join(', ') + (all.length > max ? ' ' + L('more', all.length - max) : '');
+    }
+    /** A list with nothing in it. When a unit did not answer, or some may have slept, that is not "no faults". */
     nothing(cv, bottom, r) {
-        const ok = r.units.filter((u) => u.how === 'ok').length, quiet = r.units.length - ok;
-        this.middle(cv, bottom, L(quiet ? 'notAll' : 'noFaults'), N('noneFound', ok) + (quiet ? ' ' + N('notKnown', quiet) : ''), quiet ? 'engine' : 'tick', null);
+        const h = M.heard(r), say = [N('noneFound', h.ok)];
+        if (h.unread.length) say.push(L('unread', this.names(h.unread, 5)));
+        if (h.asleep) say.push(L('sleepNote')); else if (!h.awake) say.push(L('stateNote'));
+        this.middle(cv, bottom, L(this.none(r)), say.join(' '), h.whole ? 'tick' : 'engine', null);
     }
     /** Nothing to list: a drawing, a title, a few words, a button. */
     middle(cv, bottom, title, note, icon, act) {
@@ -261,6 +289,10 @@ class Page {
         const m = this.m, lang = T.lang(), by = new Map(), out = [];
         r.list.forEach((x) => { if (!by.has(x.a)) by.set(x.a, []); by.get(x.a).push(x); });
         const now = (l) => (l.some((x) => x.st & 1) ? 0 : 1);
+        // who did not answer, by name: above the list when it is the airbags, the brakes, the steering or the engine, else below it
+        const quiet = M.heard(r).unread, deaf = quiet.length ? this.wrap(cv, L('unread', this.names(quiet, 6)), SZ.note, BW - 60) : [], first = quiet.length > 0 && M.SAFETY.concat(M.ENGINE).indexOf(quiet[0]) >= 0;
+        const line = { h: deaf.length * 29 + 30, draw: (y) => { cv.roundRect(X + 4, y + 8, 5, deaf.length * 29, 2.5, C.amber); deaf.forEach((s, i) => this.tx(cv, s, X + 24, y + 30 + i * 29, SZ.note, C.amber, { maxW: BW - 50 })); } };
+        if (first) out.push(line);
         Array.from(by.keys()).sort((a, b) => now(by.get(a)) - now(by.get(b)) || a - b).forEach((a) => {
             const u = M.unit(a, lang), l = by.get(a).slice().sort((x, y) => (y.st & 1) - (x.st & 1) || (x.code < y.code ? -1 : 1));
             out.push({ h: 46, draw: (y) => {
@@ -270,7 +302,7 @@ class Page {
             } });
             l.forEach((x) => {
                 const mean = M.meaning(x, lang, m.handoff.texts()), tag = statusWord(x.st), rw = 236;
-                const lines = this.wrap(cv, mean.text || L('noText'), SZ.note, BW - 20 - rw - 36), h = Math.max(74, 28 + lines.length * 29);
+                const lines = this.wrap(cv, !mean.text ? L('noText') : mean.sure === 'likely' ? L('maybe', mean.text) : mean.text, SZ.note, BW - 20 - rw - 36), h = Math.max(74, 28 + lines.length * 29);
                 out.push({
                     h: h + 8, key: (live ? 'e:' : 'p:') + a + ':' + x.code, run: live && this.own ? () => this.open({ v: 'entry', a, code: x.code }) : null,
                     draw: (y) => {
@@ -284,6 +316,7 @@ class Page {
                 });
             });
         });
+        if (deaf.length && !first) out.push(line);
         return out;
     }
 
@@ -367,7 +400,7 @@ class Page {
         // what it means
         const lines = this.wrap(cv, mean.text || L('noText'), 28, BW - 260), more = [];
         if (!mean.text) more.push([L('noTextNote'), C.dim]);
-        if (mean.sure === 'likely') more.push([L('guess'), C.dim]);
+        if (mean.sure === 'likely') more.push([L(mean.of === 'bmw' ? 'guessOther' : mean.of === 'claude' ? 'guessClaude' : 'guess'), C.dim]);
         if (mean.by === 'server') more.push([L('fromServer'), C.dim]);
         if (mean.care) more.push([L(mean.care === 'soon' ? 'careSoon' : 'careShow'), C.amber]);
         const h1 = 40 + lines.length * 36 + more.length * 30;
@@ -408,26 +441,36 @@ class Page {
     confirm(cv, bottom, v) {
         const m = this.m, q = m.asked;
         if (!q) { this.stack.pop(); this.main(cv, bottom); return; }
-        if (this.settle()) { this.progress(cv, bottom); return; }
         const lang = T.lang(), all = q.target === 'all', r = m.shown, list = r ? r.list.filter((x) => all || x.a === q.target) : [];
         const units = new Set(list.map((x) => x.a)), u = all ? null : M.unit(q.target, lang);
         this.side(cv, L(all ? 'askAll' : 'askUnit'), all ? '' : u.name || L('unitOf', u.hex));
         this.tx(cv, [all ? N('units', units.size) : u.short || u.hex, N('faults', list.length)].join(', '), X, 90, 30, '#ffffff', { font: 'bold', maxW: BW });
         const why = m.cannotClear(), active = M.SAFETY.filter((a) => list.some((x) => x.a === a && x.st & 1));
-        let y = 138;
-        const say = (s, c, bold) => { cv.circle(X + 8, y - 8, 4, c || C.dim); this.wrap(cv, s, SZ.row, BW - 40, bold ? 'bold' : 'label').forEach((t) => { this.tx(cv, t, X + 28, y, SZ.row, c || C.text, { font: bold ? 'bold' : 'label', maxW: BW - 36 }); y += 34; }); y += 6; };
+        const all1 = [], say = (s, c, bold) => all1.push({ l: this.wrap(cv, s, SZ.row, BW - 40, bold ? 'bold' : 'label'), c, bold });
         if (active.length) say(L('danger', active.map((a) => L(a === 1 ? 'ofAirbags' : a === 41 ? 'ofBrakes' : 'ofSteering')).reduce((s, x) => L('and', s, x))), C.red, true);
         if (all) say(L('everyUnit'));
-        if (q.hold && !m.demo) say(L('saved'));
+        // the clear goes to them too, and nobody has seen what they have stored
+        const quiet = all && r ? M.heard(r).unread : [];
+        if (quiet.length && !r.old) say(L('unreadToo', this.names(quiet, 4)), C.amber);
+        if (q.saved) say(L('saved'));
         say(L('noCure'));
         say(L('notBeforeService'));
         if (M.ENGINE.some((a) => units.has(a))) say(L('notBeforeTest'));
         const bh = 84, by = bottom - bh - 14, bw = 620, bx = X1 - bw;
+        const lines = all1.reduce((s, x) => s + x.l.length, 0), pitch = Math.min(34, (by - 26 - 138 - 6 * (all1.length - 1)) / Math.max(1, lines - 1));
+        let y = 138;
+        all1.forEach((x) => {
+            cv.circle(X + 8, y - 8, 4, x.c || C.dim);
+            x.l.forEach((t) => { this.tx(cv, t, X + 28, y, SZ.row, x.c || C.text, { font: x.bold ? 'bold' : 'label', maxW: BW - 36 }); y += pitch; });
+            y += 6;
+        });
         this.button(cv, X, by, 340, bh, L('keep'), () => this.back(), 'keep', { size: 24 });
         if (m.busy) { this.tx(cv, L('preparing') + (m.heard ? ' ' + N('heard', m.heard) + '.' : ''), bx, by + bh / 2 + 8, SZ.note, C.dim, { maxW: bw }); return; }
         if (why) {
             // what is in the way, instead of the button; it comes back by itself when it is gone
-            this.wrap(cv, L('no_' + why), SZ.note, why === 'read_old' || why === 'no_read' ? bw - 280 : bw - 40).slice(0, 3).forEach((s, i, l) => this.tx(cv, s, bx + 20, by + bh / 2 + 8 + (i - (l.length - 1) / 2) * 28, SZ.note, C.amber, { maxW: bw - 40 }));
+            const words = this.wrap(cv, L('no_' + why), SZ.note, why === 'read_old' || why === 'no_read' ? bw - 280 : bw - 40);
+            if (words.length > 3) { this.cuts++; this.cutList.push(L('no_' + why)); }
+            words.slice(0, 3).forEach((s, i, l) => this.tx(cv, s, bx + 20, by + bh / 2 + 8 + (i - (l.length - 1) / 2) * 28, SZ.note, C.amber, { maxW: bw - 40 }));
             if (why === 'read_old' || why === 'no_read') this.button(cv, X1 - 250, by, 250, bh, L('readAgain'), () => m.ask(q.target), 'again', { size: 22 });
             return;
         }
@@ -443,7 +486,7 @@ class Page {
         this.tx(cv, L(level > 0 ? 'holding' : armed ? 'pressAgain' : tap ? 'tapHint' : 'hold'), x + w / 2, y + h / 2 + 9, 26, level > 0.45 ? '#ffffff' : C.red, { align: 'center', font: 'bold', maxW: w - 40 });
         this.button2s = { x, y, w, h, hold };
         // the kit calls this for a tap too: only the controller's press counts, a finger has to hold (touch())
-        cv.target(x, y, w, h, () => { if (!this.inTouch) { hold.press(); this.settle(); this.kick(); } }, 'hold', 18);
+        cv.target(x, y, w, h, () => { if (!this.inTouch) { hold.press(); if (!this.settle()) this.beat(); this.kick(); } }, 'hold', 18);
     }
 
     /* ---------------- while it clears, and what came of it ---------------- */
@@ -463,7 +506,7 @@ class Page {
     /** run: { target, stop }, out: outcome.js's or null (nothing was sent); past: an item of the history. */
     result(cv, bottom, run, out, after, past) {
         const lang = T.lang(), unit = (a) => { const u = M.unit(a, lang); return u.name || L('unitOf', u.hex); };
-        const title = run.stop && out ? L('halted') : out && !out.checked ? L('notChecked') : !out || !(out.gone.length + out.back.length) ? L('nothingDone') : L('done');
+        const title = run.stop && out ? L('halted') : out && !out.checked ? L('notChecked') : out && out.gone.length + out.back.length ? L('done') : out && out.unsure.length && !out.kept.length ? L('unsure') : L('nothingDone');
         if (past) this.side(cv, run.target === 'all' ? L('hClear') : L('hClearUnit', unit(run.target)), this.time(past.at));
         else {
             this.tx(cv, title, LX, 92, 34, '#ffffff', { font: 'bold', maxW: LW, min: 22 });
@@ -471,23 +514,27 @@ class Page {
         }
         let y = TOP;
         if (run.stop) y = this.banner(cv, y, T.WORDS['no_' + run.stop] ? L('no_' + run.stop) : L('halted'), '', C.amber);
+        if (past && past.open) { this.banner(cv, y, L('cutOff'), L('cutOffNote'), C.amber); return; }
         if (!out) return;
         if (!out.checked) y = this.banner(cv, y, L('unchecked'), '', C.amber);
-        const w = Math.floor((BW - 32) / 3), h = bottom - 10 - y;
+        if (run.stuck && run.stuck.length) y = this.banner(cv, y, L('stuck', this.names(run.stuck, 2)), L('stuckNote'), C.amber);
+        if (out.unread.length) y = this.banner(cv, y, L('unreadCleared', this.names(out.unread, 2)), L('unreadClearedNote'), C.amber);
         const count = (list) => { const by = new Map(); list.forEach((x) => by.set(x.a, (by.get(x.a) || 0) + 1)); return Array.from(by.keys()).map((a) => [unit(a), String(by.get(a))]); };
+        const active = out.back.filter((x) => x.st & 1).length, why = (l) => l.map((k) => [unit(k.a), String(k.n), T.keptWhy(k)]), sum = (l) => l.reduce((s, k) => s + k.n, 0);
         const groups = [
             { n: out.gone.length, name: 'gone', note: 'goneNote', color: C.green, rows: count(out.gone) },
-            { n: out.back.length, name: 'cameBack', note: 'backNote', color: C.red, rows: out.back.map((x) => [M.meaning({ a: x.a, code: x.code, st: 1 }, lang, this.m.handoff.texts()).text || unit(x.a), x.code]) },
-            { n: out.kept.reduce((s, k) => s + k.n, 0), name: 'kept', note: 'keptNote', color: C.amber, rows: out.kept.map((k) => [unit(k.a), String(k.n), T.keptWhy(k)]) },
-        ];
+            { n: out.back.length, name: 'cameBack', note: !active ? 'backWasNote' : active < out.back.length ? 'backSomeNote' : 'backNote', arg: active, color: active ? C.red : C.amber, rows: out.back.map((x) => [M.meaning(x, lang, this.m.handoff.texts()).text || unit(x.a), x.code, x.st & 1 ? '' : L('backWas')]) },
+            { n: sum(out.kept), name: 'kept', note: 'keptNote', color: C.amber, rows: why(out.kept) },
+        ].concat(out.unsure.length ? [{ n: sum(out.unsure), name: 'unsure', note: 'unsureNote', color: C.amber, rows: why(out.unsure) }] : []);
+        const w = Math.floor((BW - 16 * (groups.length - 1)) / groups.length), h = bottom - 10 - y;
         groups.forEach((g, i) => {
             const x = X + i * (w + 16);
             S.card(cv, x, y, w, h);
             const nw = this.tx(cv, String(g.n), x + 22, y + 58, 44, g.n ? g.color : C.dim, { font: 'bold', maxW: 120 });
-            this.tx(cv, L(g.name), x + 22 + nw + 14, y + 56, SZ.head, C.text, { font: 'bold', maxW: w - 60 - nw });
+            this.tx(cv, L(g.name), x + 22 + nw + 14, y + 56, SZ.head, C.text, { font: 'bold', maxW: w - 50 - nw, min: 20 });
             let ry = y + 96;
             if (!g.n) return;
-            ry = this.note(cv, x + 22, ry, L(g.note), w - 44, { size: 20, lines: 3 }) + 14;
+            ry = this.note(cv, x + 22, ry, L(g.note, g.arg), w - 44, { size: 20, lines: 4 }) + 14;
             const wrapped = g.rows.map((r) => ({ t: this.wrap(cv, r[0], 20, w - 44 - 90), k: r[1], sub: r[2] ? this.wrap(cv, r[2], 20, w - 44) : [] }));
             let left = wrapped.length;
             for (const r of wrapped) {
@@ -503,7 +550,7 @@ class Page {
 
     /* ---------------- the history ---------------- */
     history(cv, bottom) {
-        const items = this.m.history.items, lang = T.lang();
+        const m = this.m, items = m.history.items, lang = T.lang();
         this.side(cv, L('history'), L('historyHint'));
         if (!items.length) { this.middle(cv, bottom, L('historyEmpty'), '', 'list', null); return; }
         const rows = items.map((x, i) => ({
@@ -513,8 +560,9 @@ class Page {
                 const u = x.k === 'clear' && x.t !== 'all' ? M.unit(x.t, lang) : null;
                 const name = x.k === 'read' ? L('hRead') : x.k === 'before' ? L('hBefore') : u ? L('hClearUnit', u.name || L('unitOf', u.hex)) : L('hClear');
                 this.tx(cv, name, X + 20, y + 32, SZ.row, C.text, { font: 'bold', maxW: 820 });
-                const sum = x.k === 'clear' ? L('hSums', x.gone.length, x.back.length, x.kept.reduce((s, k) => s + k[3], 0)) + (x.stop ? ' · ' + L('hStopped') : '')
-                    : x.l.length ? N('faults', x.l.length) + ' ' + N('inUnits', new Set(x.l.map((e) => e[0])).size) : L(x.u.some((u) => u[2] !== 'ok') ? 'notAll' : 'noFaults');
+                const total = (l) => l.reduce((s, k) => s + k[3], 0), open = total(x.unsure || []);
+                const sum = x.open ? L('cutOff') : x.k === 'clear' ? L('hSums', x.gone.length, x.back.length, total(x.kept)) + (open ? ' · ' + L('hUnsure', open) : '') + (x.stop ? ' · ' + L('hStopped') : '')
+                    : x.l.length ? N('faults', x.l.length) + ' ' + N('inUnits', new Set(x.l.map((e) => e[0])).size) : L(this.none(m.constructor.ofItem(x)));
                 this.tx(cv, sum, X + 20, y + 60, 20, C.dim, { maxW: 820 });
                 this.tx(cv, this.time(x.at), X1 - 58, y + 46, SZ.note, C.text, { align: 'right', maxW: 340 });
                 S.chevronSmall(cv, X1 - 34, y + 37, C.dim);
@@ -525,8 +573,8 @@ class Page {
     /** One line of the history, whole. */
     past(cv, bottom, x) {
         if (x.k === 'clear') {
-            const e = (l) => l.map((y) => ({ a: y[0], code: y[1] }));
-            this.result(cv, bottom, { target: x.t, stop: x.stop }, { gone: e(x.gone), back: e(x.back), kept: x.kept.map((k) => ({ a: k[0], why: k[1], nrc: k[2], n: k[3] })), checked: x.checked }, null, x);
+            const e = (l) => l.map((y) => ({ a: y[0], code: y[1], st: y[2] })), u = (l) => l.map((k) => ({ a: k[0], why: k[1], nrc: k[2], n: k[3] }));
+            this.result(cv, bottom, { target: x.t, stop: x.stop }, { gone: e(x.gone), back: e(x.back), kept: u(x.kept), unsure: u(x.unsure), unread: x.unread, checked: x.checked }, null, x);
             return;
         }
         const r = this.m.constructor.ofItem(x);

@@ -32,6 +32,8 @@ mgu.run({
         const clear = new Clear({ uds, car, link, history, screen, log });
         let clock = null;
         try { clock = new (require('./car_clock'))({ hub: signals, settings, dataDir, log }); } catch (e) { log.warn('clock: ' + e); }
+        // told to end in the middle of a clear: a unit in its extended session is told to leave it (the kit gives 200 ms)
+        if (ctx.app && typeof ctx.app.on === 'function') ctx.app.on('shutdown', () => clear.leave());
         model = new Model({ link, clear, history, handoff, car, screen, settings, log, changed: () => { if (page) page.kick(); } });
         page = new Page(ctx, model, { clock, version: ctx.spec.version });
         page.start();

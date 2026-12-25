@@ -7,12 +7,13 @@
  *   shown      the list on the page: a read, or the last one of the history (old: true) until there is a new one
  *   busy       null | 'reading' | 'preparing' (the read before a clear) | 'clearing' | 'checking' (the read after it)
  *   trouble    why the last try gave no list, or null: link.js why(), 'nobody', 'cut'. A good list stays where it is.
- *   asked      the confirmation that is open: { target, hold: hold.js | null, trouble }, or null
+ *   asked      the confirmation that is open: { target, hold: hold.js | null, saved: its list is on the disk, trouble }, or null
  *   progress   { step, a, n, of, stopping } while it clears;   result { target, run, out, after } afterwards
  */
 const mono = require('./mono');
 const { outcome } = require('./outcome');
 const { Demo } = require('./demo');
+const { ON } = require('./car_state');
 
 const TICK_MS = 1000;
 /** A list older than this is read again before a clear is asked for, and an open question goes stale at the second. */
@@ -39,12 +40,13 @@ class Model {
         this.entries = new Map();
         this.timer = null;
         this.beat = 0;
+        this.since = 0;                          // the beat at which the page was opened
         const old = this.history.items.find((x) => x.k !== 'clear');
         this.shown = old ? Model.ofItem(old) : null;
     }
     /** A list of the history as the page shows one. */
     static ofItem(x) {
-        return { at: x.at, scope: x.scope, old: true, units: x.u.map((u) => ({ a: u[0], type: u[1], how: u[2] })), list: x.l.map((e) => ({ a: e[0], code: e[1], st: e[2] })) };
+        return { at: x.at, scope: x.scope, state: x.s, old: true, units: x.u.map((u) => ({ a: u[0], type: u[1], how: u[2] })), list: x.l.map((e) => ({ a: e[0], code: e[1], st: e[2] })) };
     }
     engine() { return this.demo || this.real; }
 
@@ -52,6 +54,7 @@ class Model {
     opened() {
         this.want = true;
         this.trouble = null;
+        this.since = this.beat;
         if (this.timer === null) this.timer = setInterval(() => this.tick(), TICK_MS);
         this.tick();
     }
@@ -61,11 +64,15 @@ class Model {
         this.asked = null;
         if (!this.busy) this.endDemo();
     }
-    /** Once a second while the page is open: the car's speed and rpm (no request to a unit), new texts, the first read. */
+    /**
+     * Once a second while the page is open: the car's speed and rpm (no request to a unit), new texts, the first read (it
+     * waits a moment for the car's state, which a read keeps). A car that was locked and left is not asked anything.
+     */
     tick() {
         this.beat++;
-        this.car.refresh().then(() => {
-            if (this.want && !this.demo && !this.busy && this.screen.front() && this.car.standing() === true) this.read();
+        if (this.link.asleep()) this.changed();
+        else this.car.refresh().then(() => {
+            if (this.want && !this.demo && !this.busy && this.screen.front() && this.car.standing() === true && (this.car.state() !== null || this.beat - this.since > 3)) this.read();
             this.changed();
         });
         if (this.beat % 3 === 1 && this.handoff.take((k) => this._asked(k))) this.changed();
@@ -115,17 +122,21 @@ class Model {
     }
 
     /* ---------------- clearing ---------------- */
-    /** The confirmation for target ('all' or an address) is open: a fresh list first, and it is saved. */
+    /**
+     * The confirmation for target ('all' or an address) is open: a fresh list first, and it is saved. A list read with the
+     * ignition off is not: nothing can be cleared by it, and the gate asks for another one when the ignition is on.
+     */
     async ask(target) {
         if (this.busy) return;
-        const asked = this.asked = { target, hold: null, trouble: null }, e = this.engine(), last = e.last(), why = e.clear.why(target);
+        const asked = this.asked = { target, hold: null, saved: false, trouble: null }, e = this.engine(), last = e.last(), why = e.clear.why(target);
         if (why === 'no_read' || why === 'read_old' || !last || mono() - last.mono > ASK_FRESH_MS) {
             const good = await this.read('preparing');
             if (this.asked !== asked) return;
             if (!good) { asked.trouble = this.trouble === 'moving' || this.trouble === 'asleep' || this.trouble === 'speed' || this.trouble === 'link' ? this.trouble : 'no_read'; this.changed(); return; }
         }
-        if (!this.demo && !this.history.saveBefore(e.last())) asked.trouble = 'not_saved';
-        else asked.hold = e.clear.confirmation(target);
+        const fit = this.demo || e.last().state === ON;
+        if (fit && !this.demo && !this.history.saveBefore(e.last())) asked.trouble = 'not_saved';
+        else { asked.saved = fit && !this.demo; asked.hold = e.clear.confirmation(target); }
         this.changed();
     }
     /** Why the open question cannot be answered with yes now (a reason of clear.js), or null. */

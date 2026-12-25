@@ -14,6 +14,7 @@
  *   6. the example sends nothing and keeps nothing
  *   7. the hand-off: what is written, what is believed of what comes back, and that none of it can send anything
  *   8. every page in both languages: sizes, glyphs, nothing cut, nothing over another, targets
+ *   9. app.json      10. a car that is not awake, units that were not heard, a head unit that stands still
  * The gate and the bytes of a clear, condition by condition: tools/faults_clear_check.js. Exit 1 on any failure.
  */
 const fs = require('fs');
@@ -37,15 +38,17 @@ const mark = () => [passed, failed];
 function part(name, b) { console.log((failed === b[1] ? 'ok   ' : 'FAIL ') + name + ' (' + (passed - b[0]) + ' checks)'); }
 
 /* a made-up car: units of our own public table, types that no car has, one code that does not exist */
-const DME = 18, DSC = 41, BDC = 64, HU = 99, SEAT = 109;
+const BAG = 1, DME = 18, DSC = 41, EPS = 48, BDC = 64, HU = 99, SEAT = 109;
 const units = () => [
     { a: DME, type: '0A0B12', dtcs: { 140110: 0x2F, 118001: 0x28 }, clear: 0x22, records: { 140110: { counters: [1, 7, 2, 0x28], record: [1, 2, 0x40, 0x0A, 0x3C], at: 1 } } },
     { a: DSC, type: '0A0B29', dtcs: { '480A12': 0xAF }, back: { '480A12': 0x2F } },
     { a: BDC, type: '0A0B40', dtcs: { '80402F': 0x28 } },
     { a: HU, type: '0A0B63', dtcs: { E1A2B3: 0x28 }, clearAll: 'silent', clear: 0x22, session: 0x12 },
     { a: SEAT, type: '0A0B6D', dtcs: { '802A1E': 0x04 } },
-    { a: 96, dtcs: {} },
+    { a: 96, dtcs: {} }, { a: BAG, dtcs: {} }, { a: EPS, dtcs: {} },
 ];
+/** A car with nothing stored; what every car has, and more. */
+const clean = (more) => [BAG, DME, DSC, EPS].map((a) => ({ a, dtcs: {} })).concat(more || []);
 const READ = ['DF 19 02 0C'], IDENT = ['12 22 F1 50', '29 22 F1 50', '40 22 F1 50', '63 22 F1 50', '6D 22 F1 50'];
 const CLEAR_ALL = 'DF 14 FF FF FF';
 const writes = (sent) => sent.filter((s) => !/^.. (19|22) /.test(s));
@@ -188,8 +191,8 @@ function look(w, name, o) {
         const w3 = await opened({ speed: 30 });
         eq(w3.car.log, [], 'opened on the move: nothing is sent');
         ok(w3.has(/^На ходу не читаю$/) && !w3.target('read'), 'and it says so', w3.all());
-        const w4 = await opened({ units: [{ a: DME, dtcs: {} }, { a: DSC, dtcs: {} }] });
-        ok(w4.has(/^Ошибок нет$/) && w4.has(/Ответили 2 блока, записей в них нет/) && !w4.target('clear'), 'two units answered with nothing: no faults, nothing to clear', w4.all());
+        const w4 = await opened({ units: clean() });
+        ok(w4.has(/^Ошибок нет$/) && w4.has(/Ответили 4 блока, записей в них нет/) && !w4.target('clear'), 'everybody answered with nothing: no faults, nothing to clear', w4.all());
         const w5 = await opened({ scope: 'all' });
         eq(w5.car.sent[0], 'DF 19 02 FF', 'the setting «Показывать и старые» asks for all of them');
         const w6 = await start();
@@ -269,7 +272,7 @@ function look(w, name, o) {
         await w.run(60000);
         eq(writes(w.car.sent), ALL_SENT, 'the bytes: all at once, then only the unit that did not confirm');
         eq(w.car.sent.slice(ALL_SENT.length), READ, 'then one read to check');
-        ok(w.has(/^Готово$/) && w.has(/^Стёрто$/) && w.has(/^Вернулись сразу$/) && w.has(/^Не сбросилось$/), 'the result in three groups', w.all());
+        ok(w.has(/^Готово$/) && w.has(/^Стёрто$/) && w.has(/^Вернулось сразу$/) && w.has(/^Не сбросилось$/), 'the result in three groups', w.all());
         eq(w.model.result.out.gone.length + ' ' + w.model.result.out.back.length + ' ' + w.model.result.out.kept.map((k) => k.n).join(), '4 1 1', 'four gone, one back, one kept');
         ok(w.has(/отказал: сейчас не те условия/), 'why the last one did not, in words', w.all());
         await w.tap('tolist');
@@ -330,15 +333,20 @@ function look(w, name, o) {
         const w = await opened();
         await w.tap('clear', 500);
         w.car.sent.length = 0;
-        const rows = [[() => { w.car.rpm = 700; }, () => { w.car.rpm = 0; }, /Мотор работает/], [() => { w.car.speed = 3; }, () => { w.car.speed = 0; }, /Машина едет/],
+        const rows = [[() => { w.car.rpm = 700; }, () => { w.car.rpm = 0; }, /Машина ещё показывает обороты/], [() => { w.car.speed = 3; }, () => { w.car.speed = 0; }, /Машина едет/],
             [() => { w.car.state = 10; }, () => { w.car.state = 7; }, /Машина готова ехать/], [() => { w.car.state = 5; }, () => { w.car.state = 7; }, /Включи зажигание, мотор не заводи/],
             [() => { w.car.state = null; }, () => { w.car.state = 7; }, /Состояние машины неизвестно/]];
         for (const r of rows) {
             r[0](); await w.run(1100);
             ok(!w.target('hold') && w.has(r[2]), 'no button, but ' + r[2], w.all());
             r[1](); await w.run(1100);
-            ok(!!w.target('hold'), 'and it is back when that is gone', w.all());
+            if (/едет/.test(r[2].source)) { ok(!!w.target('hold'), 'and it is back when that is gone', w.all()); continue; }
+            ok(!w.target('hold') && w.has(/Сначала прочитай заново/), 'gone again: units may have woken up or stored something, so it wants a new list', w.all());
+            await w.tap('again', 9000);
+            ok(!!w.target('hold'), 'and with that the button is back', w.all());
         }
+        eq(writes(w.car.sent), [], 'none of it sent anything that writes');
+        w.car.sent.length = 0;
         /* changed while it is held */
         const t = w.target('hold');
         await w.finger(1, t.x + 50, t.y + 40, 1000); w.car.rpm = 700; await w.run(3000); await w.finger(3, t.x + 50, t.y + 40, 1000);
@@ -413,7 +421,7 @@ function look(w, name, o) {
         ok(w.has(/^Датчик износа/) || w.has(/480A12/), 'the list before the clear, whole', w.all());
         ok(!w.targets().some((t) => /^e:/.test(t.key)) && !w.target('clear'), 'to read, not to press');
         await w.tap('back'); await w.tap('h:1');
-        ok(w.has(/^Стёрто$/) && w.has(/^Вернулись сразу$/), 'the clear, as it was said then', w.all());
+        ok(w.has(/^Стёрто$/) && w.has(/^Вернулось сразу$/), 'the clear, as it was said then', w.all());
         const file = fs.readFileSync(path.join(d.dir, 'faults.json'), 'utf8');
         ok(!/[Ѐ-ӿ]/.test(file) && file.length < 512 * 1024 && (fs.statSync(path.join(d.dir, 'faults.json')).mode & 0o077) === 0, 'on the disk: codes and times only, for this app only');
         /* a new start of the app: the old list, said to be old */
@@ -425,7 +433,7 @@ function look(w, name, o) {
         ok(w.car.sent.every((s) => /^DF 19/.test(s)), 'only a read');
         await w2.tap('clear', 9000);
         ok(!w2.target('hold') && writes(w.car.sent).length === 0, 'an old list cannot be cleared from', w2.all());
-        for (let i = 0; i < 30; i++) w2.model.history.addClear({ at: Date.now(), target: 'all', sent: 1, stop: null, done: [DME], units: {} }, { gone: [], back: [], kept: [], checked: true });
+        for (let i = 0; i < 30; i++) w2.model.history.addClear({ at: Date.now(), target: 'all', sent: 1, stop: null, done: [DME], units: {} }, { gone: [], back: [], kept: [], unsure: [], unread: [], checked: true });
         eq(w2.model.history.items.length, 20, 'the last 20');
         await w2.tap('back'); await w2.tap('settings');
         await w2.tap('old');
@@ -479,14 +487,14 @@ function look(w, name, o) {
         const o = JSON.parse(fs.readFileSync(out, 'utf8'));
         eq(Object.keys(o), ['v', 'at', 'scope', 'units', 'list', 'cleared'], 'out.json: these members');
         eq([o.v, o.scope, o.cleared], [1, 'stored', null], 'its version and scope');
-        eq(o.units, [[18, '0A0B12', 'ok'], [41, '0A0B29', 'ok'], [64, '0A0B40', 'ok'], [96, null, 'ok'], [99, '0A0B63', 'ok'], [109, '0A0B6D', 'ok']], 'the units');
+        eq(o.units, [[1, null, 'ok'], [18, '0A0B12', 'ok'], [41, '0A0B29', 'ok'], [48, null, 'ok'], [64, '0A0B40', 'ok'], [96, null, 'ok'], [99, '0A0B63', 'ok'], [109, '0A0B6D', 'ok']], 'the units');
         eq(o.list, [[18, '118001', 0x28], [18, '140110', 0x2F], [41, '480A12', 0xAF], [64, '80402F', 0x28], [99, 'E1A2B3', 0x28], [109, '802A1E', 0x04]], 'the entries');
         eq([fs.statSync(out).mode & 0o777, fs.statSync(path.dirname(out)).mode & 0o777], [0o644, 0o755], 'another app can read it and not write it');
         eq(fs.readdirSync(path.dirname(out)), ['out.json'], 'and there is nothing else');
         await w.tap('clear', 500); await hold(w, 2100, 60000);
         const o2 = JSON.parse(fs.readFileSync(out, 'utf8'));
         ok(o2.at > o.at && o2.list.length === 2, 'after a clear: the new list');
-        eq(o2.cleared.units, [18, 41, 64, 96, 109], 'and which units confirmed it');
+        eq(o2.cleared.units, [1, 18, 41, 48, 64, 96, 109], 'and which units confirmed it');
         /* a clear made while the clock was wrong */
         const { Handoff } = require(path.join(APP, 'handoff.js')), h9 = new Handoff({ dataDir: d.dir, log: w.log, base: path.join(d.shm, 'clock') }), DAY = 86400000;
         fs.mkdirSync(path.join(d.shm, 'clock'));
@@ -532,13 +540,13 @@ function look(w, name, o) {
         eq(w.car.log, [], 'whatever lies there: not one byte is sent');
         eq(errors(w), [], 'and no errors');
         put(good); await w.run(4000);
-        ok(w.has(/^Другой текст$/), 'the next good one is taken', w.all());
+        ok(w.has(/^Предположительно: Другой текст$/), 'the next good one is taken', w.all());
         await w.closePage();
         put(evil({ ru: 'Третий текст' })); await w.run(20 * 60000);
         ok(JSON.stringify(w.model.handoff.texts()).indexOf('Третий') < 0, 'with the page closed nobody looks');
         const w2 = await world(Object.assign({ lang: 'ru', car: w.car }, d, { shm: path.join(d.shm, 'none') }));
         await w2.openPage(6000);
-        ok(w2.has(/^Другой текст$/) && w2.has(/^2 ошибки$/) && !errors(w2).length, 'after a start the texts are still there; without shared memory all goes on', w2.all());
+        ok(w2.has(/^Предположительно: Другой текст$/) && w2.has(/^2 ошибки$/) && !errors(w2).length, 'after a start the texts are still there; without shared memory all goes on', w2.all());
         /* what can be reached from the file that reads it */
         const src = fs.readFileSync(path.join(APP, 'handoff.js'), 'utf8');
         eq((src.match(/require\('[^']+'\)/g) || []).sort(), ["require('./files')", "require('fs')", "require('path')"], 'handoff.js knows neither the reads nor the clear');
@@ -603,9 +611,9 @@ function look(w, name, o) {
         {
             const w = await opened({ lang, speed: 60 }); look(w, 'moving_first', L);
             await w.tap('history'); look(w, 'history_empty', L);
-            const w2 = await opened({ lang, units: [{ a: 18, dtcs: {} }, { a: 41, dtcs: {} }, { a: 64, dtcs: {}, read: 'ok' }] }); look(w2, 'empty', L);
+            const w2 = await opened({ lang, units: clean([{ a: BDC, dtcs: {} }]) }); look(w2, 'empty', L);
             ok(w2.has(/^(Ошибок нет|No faults)$/) && !w2.has(/^(Прочитано не всё|Read in part)$/), 'everybody answered and has nothing: no faults (' + lang + ')', w2.all());
-            const w8 = await opened({ lang, units: [{ a: 18, dtcs: {} }, { a: 41, dtcs: {} }, { a: 64, dtcs: {}, read: 'ok' }] }); w8.car.units.get(64).read = 'silent'; await w8.tap('read', 12000); look(w8, 'empty_part', L);
+            const w8 = await opened({ lang, units: clean([{ a: BDC, dtcs: {} }]) }); w8.car.units.get(64).read = 'silent'; await w8.tap('read', 12000); look(w8, 'empty_part', L);
             if (w8.model.shown.units.some((u) => u.how !== 'ok')) ok(!w8.has(/^(Ошибок нет|No faults)$/) && w8.has(/^(Прочитано не всё|Read in part)$/), 'one that did not answer: not "no faults" (' + lang + ')', w8.all());
             else ok(false, 'a unit that is silent is on the list (' + lang + ')', w8.model.shown.units);
             const w3 = await opened({ lang, noLink: true }); look(w3, 'no_link', L);
@@ -642,6 +650,150 @@ function look(w, name, o) {
     b = mark();
     ok(SPEC.id === 'cat_faults' && SPEC.version === '0.1.0' && SPEC.loggingId === 'OACF' && !SPEC.autostart && !SPEC.internet, 'app.json: id, version, no autostart, no internet');
     part('9. app.json', b);
+
+    /* ---------------- 10. not awake, not heard, standing still ---------------- */
+    b = mark();
+    const ASLEEP = (u) => (u.a === HU || u.a === BDC ? u : Object.assign(u, { read: 'silent' }));
+    {
+        /* first read ever with the ignition off: only what is always awake answers */
+        const w = await opened({ units: units().map((u) => (u.a === HU ? { a: HU, dtcs: {} } : Object.assign(u, { read: 'silent' }))), state: 5 });
+        ok(!w.has(/Ошибок нет/) && w.has(/^Прочитано не всё$/) && w.has(/Подушки и ремни безопасности, Тормоза и стабилизация/) && w.has(/Зажигание было выключено/) && w.has(/три раза быстро/), 'the ignition off, one unit answers with nothing: never "no faults", who was not heard, what to do', w.all());
+        eq(JSON.parse(fs.readFileSync(path.join(w.shm, 'cat-faults', 'out.json'), 'utf8')).units, [[1, null, 'silent'], [18, null, 'silent'], [41, null, 'silent'], [48, null, 'silent'], [99, null, 'ok']], 'the server hears it too');
+        await w.tap('history');
+        ok(w.has(/^Прочитано не всё$/) && !w.has(/Ошибок нет/), 'and the history', w.all());
+        const w2 = await opened({ units: clean(), state: 5 });
+        ok(!w2.has(/Ошибок нет/) && w2.has(/^Записей не видно$/), 'the ignition off and these four answered: still not "no faults"', w2.all());
+        const w3 = await opened({ units: clean(), state: null });
+        ok(!w3.has(/Ошибок нет/) && w3.has(/Машина не сказала, было ли включено зажигание/), 'the state unknown: the same, and why', w3.all());
+        const w4 = await opened({ units: clean(), state: 10, rpm: 700 });
+        ok(w4.has(/^Ошибок нет$/), 'the engine running, standing: every unit is awake, so "no faults" is true', w4.all());
+        const w5 = await start({ units: units().map((u) => (u.a === DME ? { a: DME, dtcs: {}, on(r, reply) { if (r[0] === 0x19) { reply([0x59, 0x02, 0xFF, 0x14, 0x01, 0x10]); return true; } return false; } } : { a: u.a, dtcs: {} })) });
+        await w5.openPage(9000);
+        ok(!w5.has(/Ошибок нет/) && w5.has(/Не прочитаны: Двигатель\./), 'an answer cut off in the middle of an entry: not read, never empty', w5.all());
+    }
+    {
+        /* ... and then the clear: what nobody has read is not cleared by the way */
+        const w = await opened({ units: units().map(ASLEEP), state: 5 });
+        ok(w.has(/Зажигание было выключено/) && w.has(/Не прочитаны: /), 'a list read with the ignition off says so', w.all());
+        await w.tap('clear', 500);
+        ok(!w.target('hold') && w.has(/Включи зажигание, мотор не заводи/) && w.has(/три раза быстро/) && !w.has(/Список сохранён/), 'the question says how to switch it on', w.all());
+        eq(w.model.history.items.map((i) => i.k), ['read'], 'and saves no list that no clear can go by');
+        w.car.units.forEach((u) => { u.read = 'ok'; }); w.car.state = 7; await w.run(2500);
+        ok(!w.target('hold') && w.target('again') && w.has(/Сначала прочитай заново/), 'the ignition on: a new read first, no red button', w.all());
+        w.car.sent.length = 0;
+        await w.tap('again', 9000);
+        ok(!!w.target('hold') && w.has(/5 блоков, 6 ошибок/) && w.has(/Список сохранён/), 'then all of them are on the list', w.all());
+        await hold(w, 2100, 60000);
+        const before = w.model.history.items.find((i) => i.k === 'before');
+        eq([before.s, before.l.length, writes(w.car.sent)[0]], [7, 6, CLEAR_ALL], 'and what is cleared was saved before');
+    }
+    {
+        /* units that did not answer the read with the ignition on */
+        const w = await start();
+        w.car.units.get(DME).read = 'late'; w.car.units.get(DSC).read = 'silent';
+        await w.openPage(9000);
+        ok(w.has(/Не прочитаны: Тормоза и стабилизация, Двигатель\./), 'never heard before and late: named on the list', w.all());
+        await w.tap('clear', 500);
+        ok(w.has(/Не прочитаны: Тормоза и стабилизация, Двигатель\. Их записи не сохранены, а сброс получат и они\./) && w.target('hold'), 'the question says whose entries are not saved', w.all());
+        await hold(w, 2100, 60000);
+        ok(w.has(/^Сброшены и те, кого не прочитал: Двигатель, Тормоза и стабилизация$/), 'and the result, who was cleared all the same', w.all());
+        await w.tap('tolist'); await w.tap('history'); await w.tap('h:1');
+        ok(w.has(/^Сброшены и те, кого не прочитал/), 'the history too', w.all());
+    }
+    {
+        /* the hold: the head unit stands still, an "up" is not told */
+        const w = await opened();
+        await w.tap('clear', 500);
+        w.car.sent.length = 0;
+        const t = w.target('hold'), x = t.x + 50, y = t.y + 40;
+        await w.finger(1, x, y, 60); T.stall(2100); w.display._touch(3, x, y); await w.run(20000);
+        eq(writes(w.car.sent), [], 'a tap of 0.06 s, then nothing is served for 2.1 s: nothing');
+        await w.finger(1, x, y, 60); T.stall(2100); await w.run(40); w.display._touch(3, x, y); await w.run(20000);
+        eq(writes(w.car.sent), [], 'the same with a frame before the "up": nothing');
+        await w.finger(1, x, y, 60); await w.finger(1, 700, 200, 60); await w.finger(3, 700, 200, 20000);
+        eq(writes(w.car.sent), [], 'down on it, and the next down somewhere else (the "up" was lost): nothing');
+        await w.finger(1, x, y, 1500); await w.finger(1, x, y, 1500); await w.finger(3, x, y, 5000);
+        eq(writes(w.car.sent), [], 'two downs on it, 1.5 s each: nothing');
+        await w.knobTo('hold');
+        await w.press(50); T.stall(2000); await w.press(20000);
+        eq(writes(w.car.sent), [], 'a bounce of the controller behind a stall: nothing');
+        await w.run(11000);
+        await w.tap('keep', 500);
+        await w.tap('clear', 9000);
+        eq(w.display.focusKey === 'tgt:hold', false, 'asked again with the finger: the controller does not stand on the red button from the last time', w.display.focusKey);
+        await w.press(500);
+        ok(w.model.asked === null, 'a press then is "Do not clear"', w.all());
+        eq(writes(w.car.sent), [], 'and nothing was sent');
+    }
+    {
+        /* the car's service away and back; the car left with the page open */
+        const { STATE } = require('./lib/fake_car'), w = await opened();
+        await w.tap('clear', 500);
+        w.car.sent.length = 0;
+        w.car.service(STATE, false); await w.run(1500);
+        w.car._copies = { VehicleCondition: 10, vehicleConditionNoCrc: 10 };
+        w.car.service(STATE, true); await w.run(1500);
+        ok(!w.target('hold') && w.has(/Состояние машины неизвестно/), 'the state\'s service was away and has said nothing since: unknown, not the old "ignition on"', w.all());
+        let asked = 0;
+        w.car.watches.forEach((q) => { const g = q.sub.proxy.getValue; q.sub.proxy.getValue = (f) => { asked++; return g(f); }; });
+        w.car.state = 3; w.car.power = 'SLEEPDELAY_MODE_USER_OFF'; await w.run(61000); asked = 0;
+        await w.run(10 * 60000);
+        eq([asked, w.car.sent], [0, []], 'locked and left with the page open: after a minute the car is asked nothing at all');
+    }
+    {
+        /* a unit that does not leave its extended session; no word of the transport */
+        const w = await opened();
+        w.car.units.get(DME).leave = 'silent';
+        await w.tap('e:18:140110', 2000); await w.tap('clear', 500); await hold(w, 2100, 60000);
+        ok(w.has(/^Мог остаться в сервисном режиме: Двигатель$/) && w.has(/Выключи и снова включи зажигание/), 'a unit that never confirmed 10 01: said, and what to do', w.all());
+        const w2 = await opened();
+        w2.car.units.forEach((u) => { u.on = (r) => { if (r[0] === 0x14) { u.dtcs = {}; return true; } return false; }; });
+        w2.car.mute = (s) => / 14 /.test(s);
+        await w2.tap('clear', 500); await hold(w2, 2100, 60000);
+        ok(!w2.has(/не спрашивал/) && w2.has(/^Не подтверждено$/) && w2.has(/не подтвердил, но записей больше нет/) && w2.has(/не сказало, ушёл ли сброс/), 'the request may have gone out: never "not asked"', w2.all());
+    }
+    {
+        /* back, but not there now; confirmed, but silent afterwards */
+        const w = await opened();
+        w.car.units.get(DSC).back = { '480A12': 0x28 }; w.car.units.get(DSC).dtcs = { '480A12': 0x28 };
+        w.car.onSend = (s) => { if (/ 14 /.test(s)) w.car.units.get(BDC).read = 'silent'; };
+        await w.tap('clear', 500); await hold(w, 2100, 60000);
+        ok(w.has(/Записаны снова, но сейчас неисправности нет\./) && !w.has(/Неисправность есть сейчас/), 'written down again, but not there now: said so', w.all());
+        ok(w.has(/^Не подтверждено$/) && w.has(/подтвердил, но на проверку не ответил/), 'a unit that was silent afterwards has a group of its own', w.all());
+        await w.tap('tolist'); await w.tap('history');
+        ok(w.has(/^стёрто 3 · вернулось 1 · осталось 1 · не подтверждено 1$/), 'the history counts it apart', w.all());
+        /* the power goes in the middle of a clear */
+        const d = dirs(), w2 = await opened(d);
+        w2.car.units.forEach((u) => { u.clearAll = 'silent'; });
+        await w2.tap('clear', 500); await hold(w2, 2100, 9000);
+        const text = fs.readFileSync(path.join(d.dir, 'faults.json'), 'utf8'), d2 = dirs();
+        fs.writeFileSync(path.join(d2.dir, 'faults.json'), text);
+        const w3 = await opened(Object.assign({ units: [] }, d2));
+        await w3.tap('history');
+        ok(w3.has(/^Сброс прервался$/) && w3.has(/^Список перед сбросом$/), 'the power went in the middle of a clear: the history says so after the next start', w3.all());
+        await w3.tap('h:0');
+        ok(w3.has(/Что успело стереться, неизвестно/) && !w3.has(/^Стёрто$/), 'and claims nothing', w3.all());
+    }
+    {
+        /* what it means: airbags, brakes, steering that are there now; whose words a guess is */
+        const M = require(path.join(APP, 'meaning.js')), { cleanText } = require(path.join(APP, 'handoff.js'));
+        eq([[1, 0x2F], [41, 0xAF], [48, 0x2F], [41, 0x28], [64, 0x2F]].map((q) => M.meaning({ a: q[0], code: 'FFFFF1', st: q[1] }, 'ru', {}).care), ['soon', 'soon', 'soon', null, null], 'an active fault of the airbags, the brakes, the steering: to a workshop soon');
+        const w = await opened();
+        await w.tap('e:41:480A12', 2000);
+        ok(w.has(/^Лучше скорее показать мастеру\.$/) && !w.has(/когда будешь в сервисе/), 'and its page does not say that it can wait', w.all());
+        await w.tap('back');
+        const texts = w.model.handoff.texts(), t = (by) => cleanText({ ru: 'Обрыв провода', sure: 'likely', care: null, by });
+        texts['99:E1A2B3'] = t('bmw'); w.page.scrollBy(2000); await w.run(300);
+        ok(w.has(/^Предположительно: Обрыв провода$/), 'a guess is marked in the list', w.all());
+        for (const q of [['bmw', /^Так BMW описывает этот код у другого блока/], ['claude', /^Это нашёл Claude в интернете/], ['table', /^Это предположение: источник нашёлся только один/], ['hacker', /^Это предположение/]]) {
+            texts['99:E1A2B3'] = t(q[0]);
+            await w.tap('e:99:E1A2B3', 2000);
+            ok(w.has(q[1]), 'and its page says why it is one: ' + q[0], w.all());
+            await w.tap('back');
+        }
+        eq(errors(w), [], 'no errors in the log');
+    }
+    part('10. not awake, not heard, standing still', b);
     console.log(passed + ' ok, ' + failed + ' failed');
     process.exit(failed ? 1 : 0);
 })().catch((e) => { console.log('FAIL the check itself: ' + (e && e.stack || e)); process.exit(1); });

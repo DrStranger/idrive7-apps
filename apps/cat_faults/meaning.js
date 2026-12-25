@@ -10,7 +10,7 @@ const EN = require('./words_en');
 
 const hex = (n) => n.toString(16).toUpperCase().padStart(2, '0');
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
-/** Airbags, brakes, steering: an entry here that is there now is worth a workshop whatever it says. */
+/** Airbags, brakes, steering: an entry here that is there now is for a workshop, and soon, whatever it says. */
 const SAFETY = Object.freeze([1, 41, 48]);
 /** The engine units: their clear also forgets the checks of the exhaust system. */
 const ENGINE = Object.freeze([18, 19]);
@@ -30,14 +30,28 @@ function keyOf(a, code) {
 
 /**
  * What { a, code, st } means: { text | null, sure: 'known' | 'likely' | null, care: 'soon' | 'show' | null, by: 'table' |
- * 'server' | null }. texts: the receiver's, by '<address>:<CODE>' (Russian only: its texts are).
+ * 'server' | null, of: whose words the server sent: 'bmw' | 'claude' | 'table' | null }. texts: the receiver's, by
+ * '<address>:<CODE>' (Russian only: its texts are).
  */
 function meaning(e, lang, texts) {
-    const k = keyOf(e.a, e.code), now = !!(e.st & 0x01), worry = now && SAFETY.indexOf(e.a) >= 0 ? 'show' : null;
-    if (k) { const c = T.CODES[k]; return { text: lang === 'ru' ? c.ru : EN.CODES[k], sure: c.sure, care: c.care || worry, by: 'table' }; }
+    const k = keyOf(e.a, e.code), now = !!(e.st & 0x01), worry = now && SAFETY.indexOf(e.a) >= 0 ? 'soon' : null;
+    if (k) { const c = T.CODES[k]; return { text: lang === 'ru' ? c.ru : EN.CODES[k], sure: c.sure, care: worry || c.care, by: 'table', of: null }; }
     const id = e.a + ':' + e.code, s = texts && has(texts, id) ? texts[id] : null;
-    if (s) return { text: s.ru, sure: s.sure, care: s.care || worry, by: 'server' };
-    return { text: null, sure: null, care: worry, by: null };
+    if (s) return { text: s.ru, sure: s.sure, care: worry || s.care, by: 'server', of: s.by || null };
+    return { text: null, sure: null, care: worry, by: null, of: null };
 }
 
-module.exports = { unit, meaning, SAFETY, ENGINE };
+/**
+ * How much of the car a read has heard: { ok: units that answered, unread: [addresses that did not, the airbags, the
+ * brakes, the steering and the engine first], awake: the ignition was on (7) or the car ready to drive (10) all the time,
+ * so no unit slept; asleep: the ignition was off, whole: awake and everybody answered: only then "nothing found" means
+ * that there is nothing }.
+ */
+function heard(r) {
+    const ok = r.units.filter((u) => u.how === 'ok').length, rank = (a) => { const i = SAFETY.concat(ENGINE).indexOf(a); return i < 0 ? 9 : i; };
+    const unread = r.units.filter((u) => u.how !== 'ok').map((u) => u.a).sort((a, b) => rank(a) - rank(b) || a - b);
+    const awake = r.state === 7 || r.state === 10;
+    return { ok, unread, awake, asleep: [1, 2, 3, 5].indexOf(r.state) >= 0, whole: awake && !unread.length };
+}
+
+module.exports = { unit, meaning, heard, SAFETY, ENGINE };

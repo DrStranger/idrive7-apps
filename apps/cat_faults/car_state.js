@@ -10,7 +10,12 @@
  *
  * A car that stands sends no new speed, so refresh() asks for speed and rpm again (the fields' getters): the page does
  * it once a second while it is open, and the clear before every single request. The state has no getter: its last
- * value counts while the car's service is there.
+ * value counts while the car's service is there. When a service goes away, what it said is forgotten at that moment:
+ * when it is back, the value is unknown until the car says it anew.
+ *
+ * mark() goes up whenever the car is seen in any other way than "ignition on, engine off": another state, an unknown
+ * one, any engine speed. A clear wants the mark of the read that it goes by (clear.js): what the units stored may have
+ * changed, and units that slept have woken up. turns() goes up with every change of the state.
  */
 const mono = require('./mono');
 const { IFACE, FIELDS, stateOf } = require('./condition');
@@ -20,6 +25,8 @@ const RPM = { iface: 'de.bmw.infotainment.vehicle.CDS', field: 'statusEngineSpee
 /** A speed or rpm older than this is unknown. */
 const FRESH_MS = 3000;
 const UNFILLED = 65535;
+/** The ignition on, the engine neither running nor starting: the state that a clear asks for. */
+const ON = 7;
 
 class CarState {
     constructor(signals, log) {
@@ -28,19 +35,41 @@ class CarState {
         this.v = { speed: null, rpm: null };      // { raw, at } of the last value; raw null: not filled in
         this.copies = {};                         // the car's state, by copy: 1..12 or null
         this.subs = {};
+        this.marks = 0;
+        this.turned = 0;
+        this.was = null;                          // the state as it was last seen
+    }
+    mark() { return this.marks; }
+    turns() { return this.turned; }
+    _seen() {
+        const s = this.state();
+        if (s !== ON) this.marks++;
+        if (s !== this.was) { this.was = s; this.turned++; }
+    }
+    /** A value of the car: { raw, at }. */
+    _take(name, src, v) {
+        const raw = v ? v[src.part] : undefined;
+        const good = typeof raw === 'number' && isFinite(raw) && raw >= 0 && raw < UNFILLED;
+        this.v[name] = { raw: good ? raw : null, at: mono() };
+        if (name === 'rpm' && good && raw > 0) this.marks++;
+    }
+    /** The kit keeps in sub.available whether the car's service is there: at the moment it goes, its values are forgotten. */
+    _watchGone(name, sub) {
+        let there = sub.available;
+        Object.defineProperty(sub, 'available', { configurable: true, enumerable: true, get: () => there, set: (v) => {
+            there = v;
+            if (v !== false) return;
+            if (name === 'state') { this.copies = {}; this._seen(); } else this.v[name] = null;
+        } });
     }
 
     /** Watch the three; never throws. */
     start() {
-        const take = (name, src) => (v) => {
-            const raw = v ? v[src.part] : undefined;
-            const good = typeof raw === 'number' && isFinite(raw) && raw >= 0 && raw < UNFILLED;
-            this.v[name] = { raw: good ? raw : null, at: mono() };
-        };
+        const take = (name, src) => (v) => this._take(name, src, v);
         const watch = (name, iface, handlers) => Promise.resolve().then(() => this.signals.watch(iface, '1', handlers, this.log))
-            .then((s) => { this.subs[name] = s || null; }).catch((e) => { this.log.warn('car: ' + name + ': ' + (e && e.message || e)); });
+            .then((s) => { this.subs[name] = s || null; if (s) this._watchGone(name, s); if (name === 'state') this._seen(); }).catch((e) => { this.log.warn('car: ' + name + ': ' + (e && e.message || e)); });
         const states = {};
-        FIELDS.forEach((f) => { states[f] = (v) => { this.copies[f] = stateOf(v); }; });
+        FIELDS.forEach((f) => { states[f] = (v) => { this.copies[f] = stateOf(v); this._seen(); }; });
         return Promise.all([
             watch('speed', SPEED.iface, { [SPEED.field]: take('speed', SPEED) }),
             watch('rpm', RPM.iface, { [RPM.field]: take('rpm', RPM) }),
@@ -60,11 +89,7 @@ class CarState {
                 setImmediate(() => {
                     let r;
                     try { r = Promise.resolve(p.getValue(src.field, limit)); } catch (e) { end(); return; }
-                    r.then((v) => {
-                        const raw = v ? v[src.part] : undefined;
-                        const good = typeof raw === 'number' && isFinite(raw) && raw >= 0 && raw < UNFILLED;
-                        this.v[name] = { raw: good ? raw : null, at: mono() };
-                    }).catch(() => {}).then(end);
+                    r.then((v) => this._take(name, src, v)).catch(() => {}).then(end);
                 });
             });
         };
@@ -103,4 +128,4 @@ class CarState {
     }
 }
 
-module.exports = { CarState, FRESH_MS, SPEED, RPM };
+module.exports = { CarState, FRESH_MS, SPEED, RPM, ON };

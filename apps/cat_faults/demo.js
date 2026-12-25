@@ -44,7 +44,7 @@ class Demo {
         for (let n = 1; n <= UNITS.length; n++) { await this._wait(120); if (o && o.onUnit) o.onUnit(n); }
         await this._wait(400);
         this._last = Object.freeze({
-            id: 0, visit: this.screen.visit(), at: Date.now(), mono: mono(), scope: 'stored', complete: true, over: false, example: true,
+            id: 0, visit: this.screen.visit(), at: Date.now(), mono: mono(), scope: 'stored', complete: true, over: false, state: 7, example: true,
             units: freeze(UNITS.map((a) => ({ a, type: null, how: 'ok' })).concat(SILENT.map((a) => ({ a, type: null, how: 'silent' }))).sort((x, y) => x.a - y.a)),
             list: freeze(this.faults.map((f) => ({ a: f[0], code: f[1], st: f[2] })).sort((x, y) => x.a - y.a || (x.code < y.code ? -1 : 1))),
         });
@@ -75,7 +75,7 @@ class Demo {
             if (a === REFUSES) units[a] = { how: 'refused', nrc: 0x22 }; else yes(a);
         }
         this.faults = this.faults.filter((f) => done.indexOf(f[0]) < 0 || BACK.indexOf(f[0] + ':' + f[1]) >= 0);
-        return { at: Date.now(), target, sent: 1, stop: this._stop ? 'stopped' : null, done: done.sort((x, y) => x - y), units };
+        return { at: Date.now(), target, sent: 1, stop: this._stop ? 'stopped' : null, done: done.sort((x, y) => x - y), units, stuck: [] };
     }
 }
 
