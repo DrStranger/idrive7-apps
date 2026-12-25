@@ -218,7 +218,7 @@ class ClusterRender extends EventEmitter {
         this.fpsCap = 0;        /* another app's others_fps holding this one's videos (fps_cap); 0: none */
         this.fpsCapApp = '';
         this.hostLayers = false;
-        this.hostContour = false;   /* Cat Clusters change */
+        this.hostContour = 0;   /* Cat Clusters change */
         this.layerHosts = new Map();   /* hosts from this app's layers: hosted target -> { into, msg } */
         this.cutouts = new Map();   /* Cluster Themes RU change (from upstream 0.8.19+): this app's cut-outs: target and id -> message */
         this.sizes = {};   /* Cat Clusters change: the targets' sizes from the last hello (parseTargets) */
@@ -358,7 +358,8 @@ class ClusterRender extends EventEmitter {
             this.renderState = ev.render_state === 1;   /* takes blend factors, depth_func, color_mask */
             this.samplers = ev.samplers === 1;   /* takes mipmapped sampling, mirror, wrap_u/v, anisotropy */
             this.hostLayers = ev.host_layers === 1;   /* takes a host from layers (host('panel', ...)) */
-            this.hostContour = ev.host_contour === 1;   /* Cat Clusters change: takes a host's contour_* */
+            /* Cat Clusters change: 1 takes a host's contour_*, 2 its contour_under* too, 0 neither */
+            this.hostContour = typeof ev.host_contour === 'number' && ev.host_contour > 0 ? ev.host_contour : 0;
             this.canvases = ev.canvas === 1;   /* takes canvases and layers drawn in them */
             this.curves = ev.curves === 1;   /* takes interp ease_in, ease_out, ease_in_out, smooth */
             this.nodes = ev.nodes === 1;   /* takes pivot parts and parents */
@@ -801,7 +802,10 @@ class ClusterRender extends EventEmitter {
      * Cat Clusters change: contour ("x,y x,y ...", 3 to 16 points of a convex outline in the target's pixels), contour_round,
      * contour_feather, contour_holes ("x,y,w,h ...", up to 4), contour_hole_feather: the hosted picture shows inside the
      * outline alone, soft at its edge, and not in the holes. Sent, all five, when contour or holes are set, and then only to a
-     * service whose hello has host_contour 1 (this.hostContour): an older one would draw the picture whole. */
+     * service whose hello has host_contour 1 or more (this.hostContour): an older one would draw the picture whole.
+     * contour_under (px), contour_under_cover, contour_under_light (0 to 1): in a band inside the outline the picture lies
+     * under what the display has there as far as blending can do it. Sent with contour_under above 0, and then the host goes
+     * only to a service whose hello has host_contour 2: one without the band would cover what is to be seen through it. */
     host(ref, opts) {
         if (typeof ref === 'string') return this._hostFromLayers(ref, opts);
         const l = this.layers.get(ref);
@@ -814,8 +818,9 @@ class ClusterRender extends EventEmitter {
         return true;
     }
 
-    /* Cat Clusters change: never a host with a contour to a service that does not say it cuts it out. */
-    _mayHost(m) { return m.contour === undefined || this.hostContour === true; }
+    /* Cat Clusters change: never a host with a contour to a service that does not say it cuts it out, nor one with a band
+     * under the display's own picture to one that does not say it knows it. */
+    _mayHost(m) { return m.contour === undefined || this.hostContour >= (m.contour_under === undefined ? 1 : 2); }
 
     _hostFromLayers(into, opts) {
         if (!into || !opts.target || opts.target === into) return false;
@@ -872,6 +877,11 @@ class ClusterRender extends EventEmitter {
             m.contour = opts.contour || '';
             m.contour_holes = opts.contour_holes || '';
             ['contour_round', 'contour_feather', 'contour_hole_feather'].forEach((k) => { m[k] = opts[k] || 0; });
+            if (opts.contour_under > 0) {
+                m.contour_under = opts.contour_under;
+                m.contour_under_cover = opts.contour_under_cover || 0;
+                m.contour_under_light = opts.contour_under_light === undefined ? 1 : opts.contour_under_light;
+            }
         }
         return m;
     }

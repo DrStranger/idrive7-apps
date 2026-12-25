@@ -384,7 +384,7 @@ const CAR = [535, 350];
         ok(carIn, o.f + ': the phone\'s car (its arrow about y 322..375) whole in the window', S(r));
         if (['gt3.json', 'mview.json', 'sport.json', 'vector.json'].indexOf(o.f) >= 0) ok(S(r) === S(was) && r.x === was.x && r.w === was.w, o.f + ': as before 0.28.0 (' + S(was) + ')', S(r));
         else if (o.f === 'bigmap.json') ok(S(r) === '0,62,1088,364' && Math.abs(r.w / r.src_w - 1.5) < 0.001 && r.w >= 1632 && r.h >= 486, o.f + ': the part its "holePart" names, 1.5 times enlarged, ' + r.w + 'x' + r.h, S(r));
-        else if (o.f === 'stockmap.json') ok(S(r) === '4,96,1080,332' && Math.abs(r.w / r.src_w - 1.5) < 0.001 && Math.abs(r.h / r.src_h - 1.5) < 0.001, o.f + ': the part its "holePart" names, 1.5 times enlarged, ' + r.w + 'x' + r.h, S(r));
+        else if (o.f === 'stockmap.json') ok(S(r) === '0,94,1088,336' && Math.abs(r.w / r.src_w - 1.5625) < 0.001 && Math.abs(r.h / r.src_h - 1.5625) < 0.001, o.f + ': the part its "holePart" names, 1.56 times enlarged, ' + r.w + 'x' + r.h, S(r));
         else ok(S(r) !== S(was), o.f + ': a low window: the frame scaled now (was ' + S(was) + ')', S(r));
     });
     // a window wider than the frame's at 0.785, as low: as wide as the frame, the car still at 75 %

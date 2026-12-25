@@ -13,7 +13,7 @@
  * align: 'left' | 'center' | 'right' within the box; x shifts the start (px). The text's cell top sits at
  * the box top (y = 0). spacing: extra px between characters. glow: 0..1, a soft
  * halo in the same colour under the text (the HUD look); 0 = none.
- *   shade(rgba, w, h, { r, a })   a picture with a soft black shadow under what it draws (0.41.0: words on a map, no ground)
+ *   shade(rgba, w, h, { r, a, rgb })   a picture with a soft dark halo under what it draws (0.41.0: words on a map, no ground)
  * Output is straight (non-premultiplied) RGBA, as cluster-render image layers take it.
  *
  * Sized fonts (the F-series 480x240 HUD, docs/F_SERIES_HUD.md 7): a font name "<base>@<px>" (px 6..200) is the base
@@ -148,18 +148,18 @@ function blur(src, w, h, r, passes) {
 }
 
 /**
- * A straight-RGBA picture (w x h) with a soft shadow of its own ink under it: black, `r` px wide, `a` (0..1) at its darkest
- * (a thin line of small text gets nearly as much of it as the wide strokes of large digits). The ink stays as it is. The picture leaves
+ * A straight-RGBA picture (w x h) with a soft halo of its own ink under it: of the colour `rgb` (black without one), `r` px wide,
+ * `a` (0..1) at its darkest (a thin line of small text gets nearly as much of it as the wide strokes of large digits). The ink stays as it is. The picture leaves
  * r * 2 px round the ink, or the shadow ends at its edge.
  */
 function shade(px, w, h, o) {
     const ink = Buffer.alloc(w * h), out = Buffer.alloc(w * h * 4);
     for (let i = 0; i < ink.length; i++) ink[i] = px[i * 4 + 3];
-    const halo = blur(ink, w, h, o.r, 2);
+    const halo = blur(ink, w, h, o.r, 2), under = o.rgb || [0, 0, 0];
     for (let i = 0; i < ink.length; i++) {
-        const a = ink[i] / 255, s = (1 - Math.exp(-halo[i] / 45)) * o.a, t = a + (1 - a) * s, k = i * 4;
+        const a = ink[i] / 255, s = (1 - Math.exp(-halo[i] / 12)) * o.a, t = a + (1 - a) * s, k = i * 4;
         if (t <= 0) continue;
-        for (let j = 0; j < 3; j++) out[k + j] = Math.round(px[k + j] * a / t);
+        for (let j = 0; j < 3; j++) out[k + j] = Math.round((px[k + j] * a + under[j] * (1 - a) * s) / t);
         out[k + 3] = Math.round(t * 255);
     }
     return out;

@@ -62,7 +62,7 @@ const TYPES = {
     deco: [],
     nav: [],
     limit: [],
-    contour: ['outline', 'round', 'feather', 'hole', 'plate'],
+    contour: ['outline', 'round', 'feather', 'under', 'cover', 'light', 'clear', 'hole', 'plate'],
 };
 const MAP_FRAME = [1088, 480];      // the phone's picture (hud.js MAP_SLOT's size)
 const CLASSES = ['ambient', 'content', 'overlay', 'alert'];
@@ -232,13 +232,18 @@ class Layouts {
                 if (w.shades !== undefined && !(Array.isArray(w.shades) && w.shades.length <= 6 && w.shades.every((g) => g && Array.isArray(g.at) && g.at.length === 4 && g.at.every((v) => typeof v === 'number')))) bad(at + ' "shades" must be up to 6 { at: [x, y, w, h] }');
             }
             if (w.type === 'contour') {      // stock_map.js: what cluster-render would refuse, and what our shader can't tell
-                const px = (v, hi) => Number.isInteger(v) && v >= 0 && v <= hi, o = w.outline;
-                if (!(Array.isArray(o) && o.length <= SIDES && o.every((q) => Array.isArray(q) && q.length === 2 && px(q[0], sz[0]) && px(q[1], sz[1])) && convex(o))) bad(at + ' "outline" must be 3 to ' + SIDES + ' corners [x, y] of a convex shape');
-                if (!px(w.round, 400) || !px(w.feather, 240) || (w.holeFeather !== undefined && !px(w.holeFeather, 80))) bad(at + ' "round" 0..400, "feather" 0..240, "holeFeather" 0..80, whole px');
-                if (w.round && !roundable(o, w.round)) bad(at + ' "round" leaves nothing of a side of the "outline"');
+                const px = (v, hi) => Number.isInteger(v) && v >= 0 && v <= hi, part = (v) => typeof v === 'number' && v >= 0 && v <= 1;
+                [w, w.clear || {}].forEach((s, i) => {      // the shape, and the one of "stockEdge" clear
+                    const o = s.outline, of = i ? at + ' "clear":' : at;
+                    if (!(Array.isArray(o) && o.length <= SIDES && o.every((q) => Array.isArray(q) && q.length === 2 && px(q[0], sz[0]) && px(q[1], sz[1])) && convex(o))) bad(of + ' "outline" must be 3 to ' + SIDES + ' corners [x, y] of a convex shape');
+                    if (!px(s.round, 400) || !px(s.feather, 240)) bad(of + ' "round" 0..400, "feather" 0..240, whole px');
+                    if (s.round && !roundable(o, s.round)) bad(of + ' "round" leaves nothing of a side of the "outline"');
+                });
+                if (w.holeFeather !== undefined && !px(w.holeFeather, 80)) bad(at + ' "holeFeather" 0..80, whole px');
+                if (!px(w.under, 240) || !['cover', 'light'].every((k) => part(w[k]))) bad(at + ' "under" 0..240, whole px, "cover" and "light" 0 to 1');
                 if (!(Array.isArray(w.plate) && w.plate.length === 4 && w.plate.every((v) => px(v, 1920)))) bad(at + ' "plate" must be [x, y, w, h]');
                 if (w.shades !== undefined && !(Array.isArray(w.shades) && w.shades.length <= SHADES && w.shades.every((l) => Array.isArray(l) && l.every((g) => g && Array.isArray(g.at) && g.at.length === 4 && g.at.every((v) => px(v, 1920)))))) bad(at + ' "shades" must be up to ' + SHADES + ' lists of { at: [x, y, w, h] }');
-                if (w.shades !== undefined && !(Array.isArray(w.shade) && w.shade.length === 2 && w.shade.every((v) => typeof v === 'number' && v >= 0 && v <= 1))) bad(at + ' "shades" need "shade": [by day, by night], 0 to 1');
+                if (w.shades !== undefined && !(Array.isArray(w.shade) && w.shade.length === 2 && w.shade.every(part))) bad(at + ' "shades" need "shade": [by day, by night], 0 to 1');
             }
             TYPES[w.type].forEach((k) => { if (w[k] === undefined) bad(at + ' (' + w.type + ') needs "' + k + '"'); });
         });

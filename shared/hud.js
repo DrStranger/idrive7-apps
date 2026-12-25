@@ -263,11 +263,13 @@
  *             "accent" for all of them; the labels are text widgets on top. Sent as array uniforms (vec4 x 12).
  *   contour   (0.41.0, "BMW + map" alone: stock_map.js) our see-through layer under a map that cluster-render cuts out:
  *             "outline" up to 16 corners [x, y] of a convex shape on the panel, "round" their radius, "feather" how far in
- *             the map is whole, "plate" [x, y, w, h] BMW's message place, "holeFeather" its soft edge, "rule" [x0, x1, y,
+ *             all its colour is there, "under" px, "cover", "light" (0 to 1) the band inside it where it lies under BMW's
+ *             numbers (cluster-render's contour_under), "clear" { outline, round, feather } the shape that ends in front of
+ *             them ("stockEdge" clear), "plate" [x, y, w, h] BMW's message place, "holeFeather" its soft edge, "rule" [x0, x1, y,
  *             px] the line under the speed; with "hole", "holeWhen" "mapUp" and "holePart" as every map window. "shades": for
  *             our words left and right [{ at: [x, y, w, h], showWhen, hug: [ids of "hugged" texts] }], "shade" [by day, by
- *             night] how much darker the map is under them at most: a soft patch round the ones shown now, no edge.
- * "shadow" { r, a } on a text or a nav (0.41.0): a soft dark halo r px wide, for words on a map with no ground of theirs;
+ *             night] how much of the map a slate veil round the ones shown now takes at most: no edge, never black.
+ * "shadow" { r, a, rgb } on a text or a nav (0.41.0): a soft dark halo r px wide, for words on a map with no ground of theirs;
  * the widget is 2 r larger on every side than what it says.
  * Any widget: "toggle": "<bool setting>" hides it when that setting is off, "!<setting>" when it is on,
  * "<choice setting>=<value>" shows it only while that choice is picked (also with "!");
@@ -483,6 +485,7 @@ const STATUS_ASK_MS = 2000;      // after a rebuild: ask cluster-render for its 
 const STALL_WARN_MS = 5000;
 const LAYER_BUDGET = 8;          // cluster-render's limit per client connection (CompositorLimits.per_client; confirmed on the car Nov 5 2026)
 const NAV_PIC = [200, 76];       // the nav widget's picture, whatever its box (hud_nav.js NW x NH)
+const haloRoom = (w) => (w.shadow ? 2 * w.shadow.r : 0);      // 0.41.0: "shadow": the widget is that much larger on every side
 const MAX_CONN = 4;              // connections a layout may ask for ("conn"): 4 x 8 layers an engine (the service takes 96 in all)
 // The map (Waze on Cluster, 1088x480) where "start panel" put it on the panel, BMW's own map view (the calibration
 // theme's window): the themes' windows were drawn around it, so a hosted map shows that same part, 1:1 where it fits.
@@ -3930,7 +3933,7 @@ class HudApp {
         let imageBytes = 0;
         plan.forEach((e) => {
             if (e.kind === 'sheet') imageBytes += e.w * e.h * 8;
-            else if (e.w.type === 'nav') imageBytes += NAV_PIC[0] * NAV_PIC[1] * 8;
+            else if (e.w.type === 'nav') imageBytes += (NAV_PIC[0] + 2 * haloRoom(e.w)) * (NAV_PIC[1] + 2 * haloRoom(e.w)) * 8;
             else if (IMAGE_TYPES[e.w.type]) imageBytes += e.w.w * e.w.h * 8;
         });
         return { plan, counts: countsOf(plan), maxPx, waste, imageBytes };
@@ -4929,7 +4932,7 @@ class HudApp {
             // longer value than its default, a long Check Control name) or has a character the font lacks (Retro's
             // seven-segment digits have no letters, + or °), on the same baseline
             let font = w.font, offsetY = 0;
-            const pad = w.shadow ? w.shadow.r * 2 : 0, room = w.w - 2 * pad;      // 0.41.0: "shadow" { r, a }: words on a map, no ground
+            const pad = haloRoom(w), room = w.w - 2 * pad;
             if (w.dropTail) s = dropTail(s, w, (t) => this.text.measure(t, font, w.spacing));
             const has = (n) => { const g = this.text.loadFont(n).metrics.glyphs; return s.split('').every((ch) => ch === ' ' || g[ch]); };
             if (w.fit && (this.text.measure(s, font, w.spacing) > room || !has(font))) {
@@ -5245,8 +5248,8 @@ class HudApp {
     _navMode() { const m = this.setting('navDirections'); return m === 'off' || m === 'near' ? m : 'route'; }
     /** The nav widget's image: the picture's own size, scaled into the widget's box when that is another size. */
     _navImage(w) {
-        const P = this._navMods().Pic;
-        return { iw: P.NW, ih: P.NH, sampling: w.w === P.NW && w.h === P.NH ? 'nearest' : 'bilinear' };
+        const P = this._navMods().Pic, iw = P.NW + 2 * haloRoom(w), ih = P.NH + 2 * haloRoom(w);
+        return { iw, ih, sampling: w.w === iw && w.h === ih ? 'nearest' : 'bilinear' };
     }
     _navCreate(x) {
         const M = this._navMods();
@@ -5294,10 +5297,17 @@ class HudApp {
             x.last = key;
             M.Pic.drawNav(x.cv, d || null, opts);
         }
-        const buf = x.w.shadow ? hudText.shade(x.cv.d, M.Pic.NW, M.Pic.NH, x.w.shadow) : Buffer.from(x.cv.d), was = x.px;
+        const pad = haloRoom(x.w), W = M.Pic.NW + 2 * pad, H = M.Pic.NH + 2 * pad, was = x.px;
+        let buf = Buffer.from(x.cv.d);
+        if (pad) {
+            const px = buf;
+            buf = Buffer.alloc(W * H * 4);
+            for (let y = 0; y < M.Pic.NH; y++) px.copy(buf, ((y + pad) * W + pad) * 4, y * M.Pic.NW * 4, (y + 1) * M.Pic.NW * 4);
+            buf = hudText.shade(buf, W, H, x.w.shadow);
+        }
         x.px = buf;
         if (!was) { x.c.pixels(x.ref, null, buf); return; }
-        const c = changes(was, buf, M.Pic.NW, M.Pic.NH);
+        const c = changes(was, buf, W, H);
         if (c) x.c.pixels(x.ref, [c.rect], c.px);
     }
 

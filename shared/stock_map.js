@@ -2,8 +2,9 @@
 /**
  * stock_map.js - the theme "BMW + map" (0.41.0, layout stockmap.json, made by design/make_stockmap.py): BMW's own dials,
  * pointers, glow, bottom row and lamps stay as they are, and the phone's map fills the space between them and melts into
- * them. We draw nothing over BMW's own: the map is cut out by cluster-render itself (its hello says host_contour 1), and
- * on the map only stand the speed, a camera's limit, the next turn and the song.
+ * them, up to the glow, BMW's numbers standing on it. We draw nothing over BMW's own: the map is cut out by cluster-render
+ * itself, and in a band inside the outline laid as if it were under BMW's picture (its hello says host_contour 2); on the
+ * map only stand the speed, a camera's limit, the next turn and the song.
  *
  * The rule the whole file is about: WHEN ANYTHING IS MISSING, BMW'S CLUSTER IS SIMPLY THERE, WHOLE.
  *   - The map is asked for only from a cluster-render that cuts it out (hello(), able; anything else: the layout's name is
@@ -20,8 +21,9 @@
  *     again when it has stood shut for IDLE_MS; one that did not open in that time is tried again after REST_MS.
  * Opening and shutting change the host's own numbers and our layers' "visible": no layer is made, no gap, no other frame.
  *
- * The outline is ours, measured on photos of the dials (design/make_stockmap.py), and "stockEdge" moves it, for a car whose
- * picture sits a little elsewhere: near (closer to the scales), as, far.
+ * The outline is ours, measured on photos of the dials (design/make_stockmap.py). "stockEdge": "as" (the map runs under BMW's
+ * numbers to the glow), "near" and "far" (the same, the outline a little further out or in, for a car whose picture sits a
+ * little elsewhere), "clear" (it ends in front of the numbers: the layout's second shape, with no band).
  *
  * hud.js has the hooks only: hello(), may() (from _layoutName), stop(), begin() before a layer is made, make() for the widget, end() first in _takeDown(),
  * layer(), refused(), lost(), want() (from _wazeWant), look() (the night), sync() on every tick and warning.
@@ -32,10 +34,10 @@ const IDLE_MS = 10000;                  // shut for so long: our layers go, BMW'
 const REST_MS = 60000;                  // a map that is there but did not come into the theme: tried again after this
 const BLIND_MS = 1500;                  // no sample of a moving car's speed for so long: the speed is not known
 const LOOK_MS = 250;                    // how often may()'s answer is looked at again while the theme is the chosen one
-const EDGE = { near: 5, as: 0, far: -18 };        // "stockEdge": px the outline moves out
+const EDGE = { as: 0, near: 8, far: -10, clear: 0 };      // "stockEdge": px the outline moves out; clear: the layout's other shape
 const SIDES = 16;                       // the outline's corners at most (cluster-render's and the shader's)
 const SHADES = 2;                       // the sides with words of ours, each with the map darker round them (the shader's)
-const SHADE_OUT = 34;                   // ... that much further than the words
+const SHADE_OUT = 42;                   // ... that much further than the words
 const isNum = (v) => typeof v === 'number' && isFinite(v);
 const mono = () => { const t = process.hrtime(); return t[0] * 1000 + t[1] / 1e6; };
 
@@ -85,28 +87,34 @@ function roundable(pts, r) {
 
 const smooth = (t) => { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); };
 /**
- * How much of the map shows at x, y (0..1), as cluster-render works it out (its PROTOCOL.md, a host's contour): 0 on the outline and
- * outside, 1 feather px inside, smooth between; the corners arcs of the radius round; 0 in a hole. c: { points, round, feather, holes,
- * holeFeather }. For the checks and the pictures; the shader of our own layer (shaders.js CONTOUR) says the same.
- *   Rounded, the outline is all that lies within round px of the outline moved in by as much: inside that one the depth is round and the
- *   way to its nearest side, outside it round less the way to it.
+ * How far inside the outline x, y lies, px. c: { points, round }. Rounded, the outline is all that lies within round px of the outline moved
+ * in by as much: inside that one the depth is round and the way to its nearest side, outside it round less the way to it.
  */
-function shows(c, x, y) {
+function depth(c, x, y) {
     const r = c.round || 0, q = moved(c.points, -r);
-    let depth = Math.min.apply(null, sidesOf(c.points).map((e) => e[0] * x + e[1] * y + e[2]));
-    if (depth < r) {
-        depth = r - Math.min.apply(null, q.map((a, i) => {
-            const b = q[(i + 1) % q.length], ex = b[0] - a[0], ey = b[1] - a[1], k = Math.max(0, Math.min(1, ((x - a[0]) * ex + (y - a[1]) * ey) / (ex * ex + ey * ey)));
-            return Math.hypot(x - a[0] - k * ex, y - a[1] - k * ey);
-        }));
-    }
-    let a = smooth(depth / Math.max(c.feather, 1));
+    const d = Math.min.apply(null, sidesOf(c.points).map((e) => e[0] * x + e[1] * y + e[2]));
+    return d >= r ? d : r - Math.min.apply(null, q.map((a, i) => {
+        const b = q[(i + 1) % q.length], ex = b[0] - a[0], ey = b[1] - a[1], k = Math.max(0, Math.min(1, ((x - a[0]) * ex + (y - a[1]) * ey) / (ex * ex + ey * ey)));
+        return Math.hypot(x - a[0] - k * ex, y - a[1] - k * ey);
+    }));
+}
+/**
+ * The map at x, y as cluster-render lays it (its PROTOCOL.md, a host's contour), { show, cover, light }: show, how much of its colour is there
+ * (0..1): 0 on the outline and outside, 1 feather px inside, smooth between, 0 in a hole; cover, how much it takes away of BMW's own picture:
+ * as much as shows, but in the band under px wide inside the outline only c.cover of it at the outline, rising to all; light, the most the
+ * brightest channel of its colour may have there, from c.light to 1. c: { points, round, feather, under, cover, light, holes, holeFeather }.
+ * For the checks and the pictures; the shader of our own layer (shaders.js CONTOUR) says the same.
+ */
+function laid(c, x, y) {
+    const d = depth(c, x, y), t = c.under ? smooth(d / c.under) : 1, part = (v) => v + (1 - v) * t;
+    let show = smooth(d / Math.max(c.feather, 1));
     (c.holes || []).forEach((h) => {
         const dx = Math.max(h[0] - x, x - h[0] - h[2], 0), dy = Math.max(h[1] - y, y - h[1] - h[3], 0);
-        a *= dx || dy ? smooth(Math.hypot(dx, dy) / Math.max(c.holeFeather || 0, 1)) : 0;
+        show *= dx || dy ? smooth(Math.hypot(dx, dy) / Math.max(c.holeFeather || 0, 1)) : 0;
     });
-    return a;
+    return { show, cover: show * part(c.under ? c.cover : 1), light: part(c.under ? c.light : 1) };
 }
+const shows = (c, x, y) => laid(c, x, y).show;
 
 class StockMap {
     /** h: the cluster's engine (hud.js). */
@@ -134,8 +142,8 @@ class StockMap {
 
     /** hud.js 'ready': what this cluster-render can. */
     hello(c) {
-        const able = c.hostLayers === true && c.hostContour === true;
-        if (able !== this.able) this.h.log.info('BMW + map: cluster-render ' + (able ? 'cuts the map out' : 'can\'t cut the map out: BMW\'s own cluster shows instead'));
+        const able = c.hostLayers === true && c.hostContour >= 2;
+        if (able !== this.able) this.h.log.info('BMW + map: cluster-render ' + (able ? 'lays the map under BMW\'s numbers' : 'can\'t lay the map under BMW\'s numbers: BMW\'s own cluster shows instead'));
         this.able = able;
         this.no = null;
         this.rest = -Infinity;
@@ -186,7 +194,7 @@ class StockMap {
         this._forget();
         const w = layout.widgets.find((x) => x.type === 'contour');
         if (!w) return;
-        if (!this.able) throw new Error('this cluster-render can\'t cut the map out');
+        if (!this.able) throw new Error('this cluster-render can\'t lay the map under BMW\'s numbers');
         this.w = w;
         this.aliveAt = mono();
     }
@@ -196,7 +204,6 @@ class StockMap {
         this.x = x;
         const w = x.w, c = x.c, r = w.rule || [0, 0, 0, 0];
         c.uniform(x.ref, 'u_size', [w.w, w.h]);
-        c.uniform(x.ref, 'u_soft', [w.round, w.feather, w.holeFeather || 0]);
         c.uniform(x.ref, 'u_rule', [r[0] - w.x, r[1] - w.x, r[2] - w.y, r[3] / 2]);
         c.uniform(x.ref, 'u_on', [0]);
         c.uniform(x.ref, 'u_cut', [0, 0, 0, 0]);
@@ -231,8 +238,10 @@ class StockMap {
         x.c.uniform(x.ref, 'u_shade', u, { type: 'vec4' });
     }
     _sides() {
-        // the outline moved in by the corners' radius (shows()), clockwise
-        const x = this.x, w = x.w, v = [], q = moved(this._points(), -w.round);
+        // the outline moved in by the corners' radius (depth()), clockwise
+        const x = this.x, w = x.w, s = this._shape(), v = [], q = moved(this._points(), -s.round);
+        x.c.uniform(x.ref, 'u_soft', [s.round, s.feather, w.holeFeather || 0]);
+        x.c.uniform(x.ref, 'u_band', s.under ? [s.under, s.cover] : [0, 1]);
         if (!clockwise(q)) q.reverse();
         q.forEach((a, i) => { const b = q[(i + 1) % q.length]; v.push(a[0] - w.x, a[1] - w.y, b[0] - a[0], b[1] - a[1]); });
         const n = v.length / 4;
@@ -240,8 +249,9 @@ class StockMap {
         x.c.uniform(x.ref, 'u_side', v, { type: 'vec4' });
         x.c.uniform(x.ref, 'u_n', [n]);
     }
-    /** The outline where the setting puts it. */
-    _points() { return grow(this.w.outline, EDGE[this._edge()]); }
+    /** The outline the setting asks for, and where it puts it. */
+    _shape() { return this._edge() === 'clear' ? this.w.clear : this.w; }
+    _points() { return grow(this._shape().outline, EDGE[this._edge()]); }
     _edge() { const v = this.h.setting('stockEdge'); return EDGE[v] === undefined ? 'as' : v; }
 
     /** "stockEdge" changed: the outline moves where it is, nothing is made anew. */
@@ -324,13 +334,14 @@ class StockMap {
 
     /** The host as it should be now; sent only when that changed. */
     _host(open, plate) {
-        const w = this.w, x = this.x, h = this.h, r = h.mapRect, edge = this._edge(), key = (open ? plate ? 'plate' : 'open' : 'shut') + ' ' + edge;
+        const w = this.w, x = this.x, h = this.h, s = this._shape(), r = h.mapRect, edge = this._edge(), key = (open ? plate ? 'plate' : 'open' : 'shut') + ' ' + edge;
         if (!r || key === this.sent) return;
         if (!this.sent) { h.hostKey = NAME; h.hostCi = x.ci; h.waze.hostState(null); }
         const cut = w.plate, holes = !open ? [[r.x, r.y, r.w, r.h]] : plate ? [cut] : [], was = this.sent;
         this.sent = key;
         const ok = x.c.host('panel', { target: 'map', x: r.x, y: r.y, w: r.w, h: r.h, src_x: r.src_x, src_y: r.src_y, src_w: r.src_w, src_h: r.src_h,
-            contour: this._points().map((p) => p.join(',')).join(' '), contour_round: w.round, contour_feather: w.feather,
+            contour: this._points().map((p) => p.join(',')).join(' '), contour_round: s.round, contour_feather: s.feather,
+            contour_under: s.under || 0, contour_under_cover: s.cover, contour_under_light: s.light,
             contour_holes: holes.map((q) => q.join(',')).join(' '), contour_hole_feather: w.holeFeather || 0 });
         if (!ok) { this.refused(x.ci, 'host', 'the client did not take it'); return; }
         if (!was) h.log.info('BMW + map: the map asked for at ' + r.x + ',' + r.y + ' ' + r.w + 'x' + r.h + ', cut out, shut until it is there');
@@ -361,4 +372,4 @@ class StockMap {
     trouble() { return this.able === false ? 'old' : this.no ? 'refused' : this.h.setting('mapInTheme') !== true ? 'off' : null; }
 }
 
-module.exports = Object.assign(StockMap, { NAME, BACK_MS, IDLE_MS, REST_MS, EDGE, SIDES, SHADES, convex, roundable, grow, shows });
+module.exports = Object.assign(StockMap, { NAME, BACK_MS, IDLE_MS, REST_MS, EDGE, SIDES, SHADES, convex, roundable, grow, laid, shows });
