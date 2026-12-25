@@ -4,22 +4,29 @@
 #   docker compose -f server/compose.yaml up -d --build
 # Only what runs is copied (server/receiver.js, server/lib/, server/cams/, server/tg/, server/cardata/, shared/rec_format.js,
 # the segment format the car itself runs, shared/runs.js, the car's run timer that the trip reports search old apps' rows
-# with, and shared/cams_pack.js, the camera pack format the car will read), never the whole server/ folder: whichever builder
-# runs, the image never holds .env, data/, bmw-keys/ or the docs. The context is cut down to the same eight by
-# server/Dockerfile.dockerignore (BuildKit) and by the repo root's .dockerignore (the classic builder: DOCKER_BUILDKIT=0,
-# docker-compose v1, a Docker without buildx, which reads only that one).
+# with, shared/cams_pack.js, the camera pack format the car will read, and shared/dash/, the checker of the owner's own dashboards, the
+# file the car itself runs), never the whole server/ folder: whichever builder
+# runs, the image never holds .env, data/, bmw-keys/ or the docs. The context is cut down to the same nine, and to what the
+# web page is built from, by server/Dockerfile.dockerignore (BuildKit) and by the repo root's .dockerignore (the classic
+# builder: DOCKER_BUILDKIT=0, docker-compose v1, a Docker without buildx, which reads only that one).
 # NODE_IMAGE: node:24-alpine on the server; a local build with what is already pulled, e.g.
 #   docker build --pull=false --build-arg NODE_IMAGE=node:22-bookworm-slim -f server/Dockerfile .
 ARG NODE_IMAGE=node:24-alpine
 
-# The owner's web page (server/web: React, Tailwind, shadcn/ui), built here: only its dist/ goes into the image.
+# The owner's web page (server/web: React, Tailwind, shadcn/ui), built here: only its dist/ goes into the image. The folders lie
+# as in the repo, for the page's live picture of the dashboards runs the car's own drawing code from beside it (server/web/vite-car.js).
 FROM ${NODE_IMAGE} AS web
-WORKDIR /web
+WORKDIR /src/server/web
 COPY server/web/package.json server/web/package-lock.json ./
 RUN npm ci --no-audit --no-fund --loglevel=error
-COPY server/web/index.html server/web/login.html server/web/vite.config.ts server/web/tsconfig.json server/web/components.json ./
+COPY server/web/index.html server/web/login.html server/web/vite.config.ts server/web/vite-car.js server/web/tsconfig.json server/web/components.json ./
 COPY server/web/public/ ./public/
 COPY server/web/src/ ./src/
+# that drawing code, its settings' defaults and its font sheets with their notice
+COPY shared/ /src/shared/
+COPY kit/runtime/ /src/kit/runtime/
+COPY apps/cat_clusters/app.json apps/cat_clusters/NOTICE /src/apps/cat_clusters/
+COPY apps/cat_clusters/panel/fonts/ /src/apps/cat_clusters/panel/fonts/
 # the droplet has 2 GB and no swap, with the other containers running: keep the build's heap small
 RUN NODE_OPTIONS=--max-old-space-size=512 npm run build
 
@@ -35,7 +42,8 @@ COPY --chown=root:root server/cardata/ /app/server/cardata/
 COPY --chown=root:root shared/rec_format.js /app/shared/rec_format.js
 COPY --chown=root:root shared/runs.js /app/shared/runs.js
 COPY --chown=root:root shared/cams_pack.js /app/shared/cams_pack.js
-COPY --from=web --chown=root:root /web/dist /app/server/web/dist
+COPY --chown=root:root shared/dash/ /app/shared/dash/
+COPY --from=web --chown=root:root /src/server/web/dist /app/server/web/dist
 
 # the image's own "node" user (uid 1000); the data folder on the host must belong to it (README: chown -R 1000:1000 data)
 USER node

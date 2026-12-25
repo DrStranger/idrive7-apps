@@ -595,7 +595,7 @@ async function checkPages() {
         /Наибольшая скорость/.test(r.text) && /Шины за последние поездки/.test(r.text) && /Последние разгоны/.test(r.text),
     '5 /records: the best, the tens, the latest runs, other records, tyres', r.status);
     const head = (/<header>[\s\S]*?<\/header>/.exec(r.text) || [''])[0];
-    ok(/href="\/records">Рекорды<\/a><a href="\/tg">Telegram<\/a><a href="\/cars">/.test(head), '5 the header: Рекорды and Telegram before Машины и сопряжение', head);
+    ok(/href="\/records">Рекорды<\/a><a href="\/tg">Telegram<\/a><a href="\/dash">Приборы<\/a><a href="\/cars">/.test(head), '5 the header: Рекорды, Telegram and Приборы before Машины и сопряжение', head);
     r = await get(srv, '/t/' + CAR + '/' + tripA);
     ok(r.status === 200 && /<h2>Отчёт<\/h2>/.test(r.text) && /0–100/.test(r.text) && /<b>рекорд<\/b>/.test(r.text) && /Шины, бар/.test(r.text) &&
         /Разница с соседним колесом оси/.test(r.text) && /Сообщение в Telegram: не отправлялось \(Telegram был выключен\)/.test(r.text),

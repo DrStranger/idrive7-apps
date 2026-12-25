@@ -1,6 +1,8 @@
-# Only what the image runs goes into the build: server/receiver.js, server/lib/, server/cams/ (the camera builder),
-# server/tg/ (the Telegram bridge), server/cardata/ (BMW CarData's helper), the shared segment format, the car's run timer
-# (the trip reports' search) and the shared camera pack format, and the web page's sources (server/web: built in the image, its dist/ never copied in).
+# What goes into the build. What the image runs: server/receiver.js, server/lib/, server/cams/ (the camera builder),
+# server/tg/ (the Telegram bridge), server/cardata/ (BMW CarData's helper), and of shared/ the segment format, the car's run timer
+# (the trip reports' search), the camera pack format and the checker of the owner's dashboards (shared/dash/). What its web page is
+# built from: server/web (its dist/ is never copied in) and the car's own drawing code with its fonts, which the page's live picture
+# runs (server/web/vite-car.js: shared/, kit/runtime, three things of apps/cat_clusters). The Dockerfile copies the first by name.
 # (BuildKit reads <Dockerfile>.dockerignore next to the Dockerfile; the build context is the repo root. The classic
 # builder reads only the repo root's .dockerignore, which holds the same list.)
 *
@@ -9,10 +11,14 @@
 !server/cams
 !server/tg
 !server/cardata
-!shared/rec_format.js
-!shared/runs.js
-!shared/cams_pack.js
+!shared
 !server/web
+!kit/runtime
+!apps/cat_clusters/app.json
+!apps/cat_clusters/NOTICE
+!apps/cat_clusters/panel/fonts
+# the renderer's client, under a licence of its own (MPL-2.0): not for the page
+shared/cluster_render_client.js
 # never the secrets, the data or anything local
 server/.env
 server/.env.*

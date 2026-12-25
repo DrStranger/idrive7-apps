@@ -25,6 +25,7 @@ services:
       RECV_CLAUDE_KEY: ""
       RECV_BMW_CLIENT_ID: ""
     volumes:
+      # all it keeps: trips, reports, papers, the owner's own dashboards (data/dash; RECV_DASH in .env, server/DASH.md)
       - ./data:/data
     expose:
       - "8080"

@@ -1,6 +1,8 @@
 # The repo root as a Docker build context (server/Dockerfile: the trip recorder's receiver, the camera builder, the
-# Telegram bridge and BMW CarData's helper): only what the image runs, server/receiver.js, server/lib/, server/cams/, server/tg/,
-# server/cardata/, the shared segment format, the car's run timer and the shared camera pack format. The classic builder
+# Telegram bridge and BMW CarData's helper): what the image runs, server/receiver.js, server/lib/, server/cams/, server/tg/,
+# server/cardata/ and four things of shared/ (the segment format, the car's run timer, the camera pack format, the owner's own
+# dashboards); and what the web page is built from, server/web and the car's own drawing code with its fonts (shared/, kit/runtime,
+# three things of apps/cat_clusters: server/web/vite-car.js), of which the image gets the built page only. The classic builder
 # (DOCKER_BUILDKIT=0, docker-compose v1) reads only this file; BuildKit prefers server/Dockerfile.dockerignore, which holds the same list.
 *
 !server/receiver.js
@@ -8,10 +10,14 @@
 !server/cams
 !server/tg
 !server/cardata
-!shared/rec_format.js
-!shared/runs.js
-!shared/cams_pack.js
+!shared
 !server/web
+!kit/runtime
+!apps/cat_clusters/app.json
+!apps/cat_clusters/NOTICE
+!apps/cat_clusters/panel/fonts
+# the renderer's client, under a licence of its own (MPL-2.0): not for the page
+shared/cluster_render_client.js
 # never the secrets, the data or anything local
 server/.env
 server/.env.*

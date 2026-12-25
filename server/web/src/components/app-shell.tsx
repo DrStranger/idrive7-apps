@@ -1,13 +1,13 @@
 import { createContext, useContext, type ReactNode } from 'react';
 import { NavLink, useLocation } from 'react-router';
-import { CarFront, Camera, Gauge, LogOut, ReceiptText, Route, Send, Timer, Trophy } from 'lucide-react';
+import { CarFront, Camera, Gauge, LayoutDashboard, LogOut, ReceiptText, Route, Send, Timer, Trophy } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { AppInfo } from '@/lib/types';
 
 export const AppCtx = createContext<{ app: AppInfo | null; refreshApp: () => void }>({ app: null, refreshApp: () => {} });
 export const useApp = () => useContext(AppCtx);
 
-type Item = { to: string; label: string; icon: typeof Route; end?: boolean; badge?: number; need?: 'cams' | 'reports' | 'racebox' };
+type Item = { to: string; label: string; icon: typeof Route; end?: boolean; badge?: number; need?: 'cams' | 'reports' | 'racebox' | 'dash'; wide?: boolean };
 
 function items(app: AppInfo | null): Item[] {
   const all: Item[] = [
@@ -17,6 +17,8 @@ function items(app: AppInfo | null): Item[] {
     { to: '/records', label: 'Рекорды', icon: Trophy, need: 'reports' },
     { to: '/cams', label: 'Камеры', icon: Camera, need: 'cams' },
     { to: '/racebox', label: 'RaceBox', icon: Timer, need: 'racebox' },
+    // wide: the eight tabs of a phone are full; there it is a row on «Машины»
+    { to: '/dash', label: 'Приборы', icon: LayoutDashboard, need: 'dash', wide: true },
     { to: '/tg', label: 'Telegram', icon: Send, need: 'reports' },
     { to: '/cars', label: 'Машины', icon: CarFront, badge: app?.pending || 0 },
   ];
@@ -53,11 +55,14 @@ export function AppShell({ children }: { children: ReactNode }) {
   const { app } = useApp();
   const nav = items(app);
   const loc = useLocation();
+  const tabs = nav.filter((i) => !i.wide);
   const on = (i: Item, isActive: boolean) => isActive || (i.to === '/' && loc.pathname.startsWith('/t/'));
+  // the dashboards' editor takes the whole window of a laptop
+  const full = loc.pathname.startsWith('/dash/');
   return (
     <div className="min-h-dvh">
       {/* laptop: a narrow column on the left */}
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-56 flex-col border-r lg:flex">
+      <aside className={cn('fixed inset-y-0 left-0 z-30 hidden w-56 flex-col border-r', !full && 'lg:flex')}>
         <div className="px-6 pt-7 pb-10">
           <Brand />
         </div>
@@ -92,20 +97,20 @@ export function AppShell({ children }: { children: ReactNode }) {
         <Logout app={app} className="text-faint ml-4 flex h-12 text-xs" />
       </header>
 
-      <main className="pb-24 lg:pb-14 lg:pl-56">
-        <div key={loc.pathname} className="rise mx-auto w-full max-w-[1180px] px-4 pt-6 sm:px-6 lg:px-12 lg:pt-9">
+      <main className={full ? 'pb-24 lg:pb-0' : 'pb-24 lg:pb-14 lg:pl-56'}>
+        <div key={loc.pathname} className={full ? 'px-4 sm:px-6 lg:px-0' : 'rise mx-auto w-full max-w-[1180px] px-4 pt-6 sm:px-6 lg:px-12 lg:pt-9'}>
           {children}
         </div>
       </main>
 
       {/* phone and tablet: the tabs at the bottom; the narrow face lets eight of them stand side by side on 360 px */}
       <nav className="bg-background pb-safe fixed inset-x-0 bottom-0 z-30 border-t lg:hidden">
-        <div className="mx-auto grid max-w-xl" style={{ gridTemplateColumns: `repeat(${nav.length}, minmax(0, 1fr))` }}>
-          {nav.map((i) => (
+        <div className="mx-auto grid max-w-xl" style={{ gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))` }}>
+          {tabs.map((i) => (
             <NavLink key={i.to} to={i.to} end={i.end} aria-label={i.label}>
               {({ isActive }) => (
-                <span className={cn('relative flex flex-col items-center gap-1 pt-2.5 pb-2 whitespace-nowrap', nav.length > 7 ? 'font-narrow text-[11px]' : 'text-[10px]', on(i, isActive) ? 'text-white' : 'text-faint')}>
-                  {on(i, isActive) && <span className="bg-primary absolute top-0 left-1/2 h-[2px] w-6 -translate-x-1/2" />}
+                <span className={cn('relative flex flex-col items-center gap-1 pt-2.5 pb-2 whitespace-nowrap', tabs.length > 7 ? 'font-narrow text-[11px]' : 'text-[10px]', on(i, isActive || (i.to === '/cars' && loc.pathname.startsWith('/dash'))) ? 'text-white' : 'text-faint')}>
+                  {on(i, isActive || (i.to === '/cars' && loc.pathname.startsWith('/dash'))) && <span className="bg-primary absolute top-0 left-1/2 h-[2px] w-6 -translate-x-1/2" />}
                   <i.icon className="size-[20px]" strokeWidth={1.6} />
                   {i.label}
                   {i.badge ? <span className="bg-warn absolute top-2 left-1/2 ml-2.5 size-[6px]" /> : null}

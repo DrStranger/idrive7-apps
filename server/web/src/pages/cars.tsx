@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router';
-import { Check, FileDown, Link2, Link2Off, X } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router';
+import { Check, FileDown, LayoutDashboard, Link2, Link2Off, X } from 'lucide-react';
 import { postForm, useData } from '@/lib/api';
 import type { Cars } from '@/lib/types';
 import { bytes, dateTime } from '@/lib/format';
@@ -26,7 +26,7 @@ function useCountdown(ms: number) {
 export default function CarsPage() {
   const [sp, setSp] = useSearchParams();
   const m = sp.get('m');
-  const { refreshApp } = useApp();
+  const { app, refreshApp } = useApp();
   const [busy, setBusy] = useState<string | null>(null);
   const [fail, setFail] = useState<string | null>(null);
   const first = useData<Cars>('/ui/api/cars' + (m ? '?m=' + encodeURIComponent(m) : ''));
@@ -60,7 +60,8 @@ export default function CarsPage() {
     ss = Math.floor((left % 60000) / 1000);
   return (
     <>
-      <PageHeader kicker="Гараж" title="Машины и сопряжение" sub="Подключение машины к серверу и её ключи" />
+      <PageHeader kicker="Гараж" title="Машины и сопряжение" sub="Подключение машины к серверу и её ключи"
+        actions={app?.modules.dash && <Button asChild variant="outline" className="h-11 w-full lg:hidden"><Link to="/dash"><LayoutDashboard /> Приборы: свои и шаблоны</Link></Button>} />
       <div className="mb-6 space-y-2.5 empty:hidden">
         {message && <Note tone="ok">{message}</Note>}
         {fail && <Note tone="warn">{fail}</Note>}

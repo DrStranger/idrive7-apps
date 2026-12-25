@@ -7,6 +7,7 @@ reads them from Cat Clusters 0.33 on.
 The owner's phone app has paths of its own with keys of its own (`/api/app/v1/*`, receiver 0.39.0): server/APP.md. Since
 0.40.0 it can send a paper there (two POSTs, their words and bounds: APP.md «Sending a paper»); the rules of this
 page about errors, bodies and addresses hold for them too.
+Receiver 0.44.0 adds the owner's own dashboards (`/api/v1/dash*`, server/DASH.md); the car reads them from Cat Clusters 0.40.0 on.
 
 ## Common rules
 
@@ -210,6 +211,28 @@ degrees (kept to 6 decimals); `hdg` 0..359 or null; `kmh` 0..400; `kind` `camera
 - 404 `none_yet` (later, 3600) with `RECV_CAMS=off`.
 - 401 / 403 `pending` / 429 `too_many_failures` / `rate_limited` / 405 (Allow: POST) as above.
 
+## GET /api/v1/dash/index?f=1&h=<state>&e=<fault> (Bearer)
+
+The dashboards the owner drew and sent to this car (server/DASH.md, since 0.44.0). Counts against the car's limits like an upload.
+
+- 200 `{"ok":true,"format":1,"items":[{"id":"u_7k2m9q","rev":3,"sha":"<64 hex>","bytes":2006,"need":[],"name":"Ночная"}]}`, at most 12. The list is whole: what is
+  not in it was deleted, and leaves the car at its next stop.
+- `h` (optional): what the car has, `<6 characters of the id><o|s|r><rev>` joined by dots, at most 12 (`o` in the car, `s` chosen and past the trial, `r` refused); empty:
+  none; missing: the last report stands. `e` (optional): the latest refusal, `<id>.<code>`. Neither changes the answer; a malformed one is dropped.
+- 404 `none_yet` (later, 3600): the list cannot be given whole now; the car keeps what it has. 404 `not_found` (later, 3600): `RECV_DASH=off` or an older receiver.
+- 400 `bad_request` (never): `f` is not a number; 422 `format_unsupported` (later, 86400): it is newer than 1.
+- 401 / 403 `pending` / 429 / 405 (Allow: GET) as above.
+
+## GET /api/v1/dash?id=u_xxxxxx (Bearer)
+
+One of them: the bytes that were checked when it was sent.
+
+- 200: `Content-Type: application/json`, `ETag: "<sha>"`, `X-Sha256` (the `sha` of the list: check it before you keep the file), `Content-Length` (at most 64 KiB).
+- 304 with the same `ETag`: `If-None-Match` names it.
+- 400 `bad_id` (never): not `u_` and 6 of `a-z0-9`.
+- 404 `none_yet` (later, 3600): this car has no such dashboard, or its file is damaged on the server.
+- 422 / 401 / 403 `pending` / 429 / 405 (Allow: GET) as above.
+
 ## GET /healthz (no auth)
 
 `{"ok":true}`, or 503 `{"ok":false}` when the data folder cannot be written or the disk has less than
@@ -230,9 +253,10 @@ while it has a lease, a server and an open trip, whatever its upload state. It i
 | what | default |
 |---|---|
 | body | 1 MiB (`RECV_MAX_BODY`); unpacked 16 MiB; 36000 rows, 128 columns, lines ≤ 8 KiB (rec_format) |
-| per car | 4 uploads in flight; 20 requests/s, burst 200 (`rate_limited`); the camera routes count too |
+| per car | 4 uploads in flight; 20 requests/s, burst 200 (`rate_limited`); the camera routes and the dashboards count too |
 | camera marks | 16 KiB and 50 marks a request; 2 000 waiting for the owner (`marks_full`) |
 | all cars | 32 uploads in flight |
+| dashboards | 30 a car, 12 of them sent, 20 older versions each; a document 64 KiB, its form 96 KiB (server/DASH.md) |
 | pairing | 30 pending, one per address (IPv6: per /64), 10 new codes per address per 10 min, a code lives 10 min, the window 10 min |
 | variants | 3 per seq |
 | the phone app (APP.md) | its key reads without a rate limit of its own; 20 different wrong keys from an address block it there for 15 min (kind `app`) |
@@ -268,6 +292,7 @@ RECV_DATA/cardata/in/                                  the receiver's: how often
 RECV_DATA/cardata/out/, cardata/tmp-c/                 BMW's helper's (cardata container): how the connection is, the car's values with BMW's times, the codes of its fault memory; no VIN, no token
 RECV_DATA/papers/marks.json                            what he marked himself in the table of the car's state, and the reminders told (0.43.0, server/HEALTH.md)
 RECV_DATA/papers/uploads.json                          the ids of the app's papers that were handed to the bridge, 60 days: one sent again is known
+RECV_DATA/dash/<car>/                                  the receiver's: the dashboards the owner drew (drafts, what was sent, older versions, what the car said of them; 0.44.0, server/DASH.md)
 RECV_DATA/papers/me.json                               how the owner is talked to and at most 12 short lines that are remembered of him (0.43.0, server/VOICE.md)
 ```
 
@@ -288,6 +313,8 @@ one. Derived views use each seq's first version; variants are kept and counted.
   `files/<n>-<i>.<ext>`, the photos and PDFs, until the owner deletes the paper. `uploads.json`: ids and times only, of the papers that came from the phone app and of what was said there. `me.json` (server/VOICE.md): the tone,
   the remembered lines, salted hashes of what was said once; none of his sentences.
   `marks.json`: the owner's own marks in «Техсостояние» per car; the table itself is counted anew each time and kept nowhere (server/HEALTH.md).
+- `dash/` — the receiver's alone (server/DASH.md): per car the drafts, the sent files byte for byte as the car gets them, up to 20 older versions of each, and `index.json` with
+  what the car said last (ids, revs, a code of a refusal). Only what the owner drew and named himself.
 - `tg/` — the Telegram bridge's exchange with the receiver: `in/control.json` (the SHA-256 of the binding code, never
   the code), `in/answers.json` (the texts of /status and /last), `queue/` (messages waiting, deleted once sent or
   refused), `out/` (written by the bridge: its status, the bound chat's id, the last 200 sends without their text, `papers.json` and `papers/` with the
@@ -306,10 +333,10 @@ nearest segment (by seq) of the same trip and boot whose clock was set; with non
 `/` trips, `/t/<car>/<trip>` a trip, `/t/<car>/<trip>.csv` (`?excel=1`: `;`, decimal commas, BOM, CRLF, and
 `fresh` as `0x<hex>`: bare, Excel would read a mask like `00000000000000e5` as a number and lose its bits),
 `/t/<car>/<trip>.gpx`, `/cars` pairing and keys, `/cars/<car>/logs/<file>`, `/cams` the camera base, `/car` the tyres
-and the fuel (0.35.0), `/papers` the receipts and work orders (0.38.0; a page of one: `/ui/papers/<file>`), `/records` the records, `/tg` Telegram. Its POSTs (`/cars/open`, `close`, `approve`, `reject`, `revoke`; `/cams/modes`,
-`sources`, `refresh`, `accept_held`, `manual_add`, `manual_del`, `mark_accept`, `mark_reject`, `unhide`; `/car/wheels` (`car`, `before`), `/car/wheels-undo` (`car`, `set`), `/bmw/connect`, `/bmw/disconnect`, `/bmw/refresh` (no field; back to `/car`), `/papers/delete` (`id`), `/tg/code`,
+and the fuel (0.35.0), `/papers` the receipts and work orders (0.38.0; a page of one: `/ui/papers/<file>`), `/records` the records, `/tg` Telegram, `/dash` the owner's own dashboards (0.44.0). Its POSTs (`/cars/open`, `close`, `approve`, `reject`, `revoke`; `/cams/modes`,
+`sources`, `refresh`, `accept_held`, `manual_add`, `manual_del`, `mark_accept`, `mark_reject`, `unhide`; `/car/wheels` (`car`, `before`), `/car/wheels-undo` (`car`, `set`), `/bmw/connect`, `/bmw/disconnect`, `/bmw/refresh` (no field; back to `/car`), `/papers/delete` (`id`), `/dash/send`, `copy`, `rename`, `delete` (`id`; DASH.md), `/tg/code`,
 `unbind`, `test`) must come from the page itself: `Sec-Fetch-Site: same-origin`, or an `Origin` naming this host,
-else 403; a module's form is `application/x-www-form-urlencoded` of at most 4096 bytes. Every one also carries the
+else 403; a module's form is `application/x-www-form-urlencoded` of at most 4096 bytes (`/dash/save`, a draft from the page: `multipart/form-data` of at most 96 KiB, answered with JSON, DASH.md). Every one also carries the
 session's CSRF token (below), else 403 and nothing is done. The merged CSV's header is `utc_ms,time,mono_ms,fresh,` then every format-1 column in order, then
 later columns sorted by name; `fresh` is re-numbered for that header.
 
@@ -345,7 +372,7 @@ after 90 days a new login. A new password (or `passwd.js --logout-all`) ends eve
 | `GET /ui/api/*` | 401 `{"error":"login"}` (the new page then goes to `/login?next=`) |
 | a link from another site (`Sec-Fetch-Site: cross-site`, no cookie sent by `SameSite=Strict`) | 200, a one-hop page that opens the same address from this site, so a live session's cookie goes along |
 | `POST` of a form | 401, the page «Нужен вход» with a link to log in and come back |
-| `POST /racebox/upload` | 401 at once, `Connection: close`, the file never read |
+| `POST /racebox/upload`, `POST /dash/save` | 401 at once, `Connection: close`, the file never read |
 
 **CSRF.** Every POST behind the login carries the session's token: the `x-csrf-token` header (the new page; it reads
 the token from `/ui/api/app` and, on a 403, reads it again and retries once) or the form's `_csrf` field (the old
@@ -364,7 +391,7 @@ cookie, a session id, a token or `next`.
 ### The new look (same login)
 
 The page in `server/web` (React, Tailwind, shadcn/ui), built into `server/web/dist` and served by `lib/ui_web.js` on
-the old pages' paths: `/`, `/t/<car>/<trip>`, `/car`, `/papers`, `/cars`, `/records`, `/tg`, `/cams`, `/racebox`, `/racebox/<car>/<id>`, `/car/health`
+the old pages' paths: `/`, `/t/<car>/<trip>`, `/car`, `/papers`, `/cars`, `/records`, `/tg`, `/cams`, `/racebox`, `/racebox/<car>/<id>`, `/car/health`, `/dash`, `/dash/<id>`
 answer its `index.html` with its own CSP (scripts, fonts and `fetch` from this site only, no inline script, never
 framed); `/ui/assets/<file>` are its hashed files, cached for a year; `/ui/<screen>` redirects to `/<screen>`. The old
 pages answer instead with `?old=1` (a cookie `cc_view=old` keeps the wish until `?old=0`) and whenever there is no
@@ -386,6 +413,7 @@ It reads JSON, GET only:
 | `/ui/papers/<n>-<i>.<ext>` | a photo or PDF of a paper: `nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `private, max-age=86400`, a PDF as an attachment; 404 for any other name |
 | `/ui/api/records` | the records |
 | `/ui/api/cams?m=` | «Камеры»: the old page's words (state, «Внимание», the file lines, the footer), every country and source, the marks with what their form offers, the owner's records, the hidden cameras, the packs |
+| `/ui/api/dash[?car=][&m=]`, `/ui/api/dash/<id>[?rev=][&m=]` | «Приборы» (0.44.0): the cars to choose from and the dashboards of one with the state of each; one of them with its document and the checker's answer (DASH.md). 404 with `RECV_DASH=off` |
 | `/ui/api/racebox?m=`, `/ui/api/racebox/file?car=&id=&m=` | «RaceBox»: the files; one file: its figures, the match in words, the charts' columns, its track in metres |
 | `/ui/tiles/<z>/<x>/<y>.png` | the map's tiles (OpenStreetMap, `RECV_TILES_URL`) through the receiver and its cache in `data/tiles` (`RECV_TILES_MAX_MB`): the provider asked with `catrec-tiles/<version> (+RECV_TILES_CONTACT or the site)` and the site's Referer, its cache headers honoured (7 days when none, an hour at least), an expired tile with `If-None-Match`; a 403/418/429 stops the asking for an hour. 404 for a tile that does not exist or `RECV_TILES=off`, 502/503 when the provider fails and nothing is cached (the page then draws the track alone) |
 

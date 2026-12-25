@@ -128,14 +128,16 @@ class Keys {
 
     /**
      * The key from a Bearer header -> { state: 'ok', car, fp, static } | { state: 'pending', car } | { state: 'unknown' }.
-     * 'ok' also marks the key used.
+     * 'ok' also marks the key used. app: the version of Cat Clusters that asks (ingest.js reads it off the User-Agent): the
+     * one a key was paired with is soon an old one, and «Приборы» has to know what this car can draw.
      */
-    lookup(key) {
+    lookup(key, app) {
         if (typeof key !== 'string' || !key) return { state: 'unknown' };
         const sha = sha256hex(key);
         const hit = this.byHash.get(sha);
         if (hit && crypto.timingSafeEqual(Buffer.from(hit.entry.sha, 'hex'), Buffer.from(sha, 'hex'))) {
             if (!hit.static) { hit.entry.used = this.cfg.now(); this.dirtyUse = true; }
+            if (typeof app === 'string' && APP_RE.test(app)) hit.entry.app = app;
             return { state: 'ok', car: hit.car, fp: sha.slice(0, 8), static: hit.static };
         }
         this.expire();
@@ -274,7 +276,7 @@ class Keys {
         this.byHash.forEach((h, sha) => {
             if (!h.static) return;
             if (!map.has(h.car)) map.set(h.car, { car: h.car, added: 0, keys: [] });
-            map.get(h.car).keys.push({ fp: sha.slice(0, 8), added: 0, used: null, app: null, static: true });
+            map.get(h.car).keys.push({ fp: sha.slice(0, 8), added: 0, used: null, app: h.entry.app, static: true });
         });
         return Array.from(map.values()).sort((a, b) => (a.car < b.car ? -1 : 1));
     }

@@ -41,7 +41,7 @@ const L = require('./lib/login');
 const T = require('./lib/trips');
 const { RepStore } = require('./lib/report_store');
 
-const VERSION = '0.43.0';
+const VERSION = '0.44.0';
 const TRIP_PATH = /^\/t\/([a-z0-9][a-z0-9-]{0,31})\/([A-Za-z0-9][A-Za-z0-9-]{5,63})(\.csv|\.gpx)?$/;
 const LOG_PATH = /^\/cars\/([a-z0-9][a-z0-9-]{0,31})\/logs\/([A-Za-z0-9._-]{1,100})$/;
 const API = {
@@ -55,8 +55,9 @@ const ACTIONS = new Set(['open', 'close', 'approve', 'reject', 'revoke']);
 /**
  * The receiver's modules (server/CONTRACT, base B1): the camera base (lib/cams_web.js), RaceBox files lined up with
  * the trips (lib/racebox_web.js, server/RACEBOX.md), the trip reports with Telegram (lib/report_web.js), and the new
- * web page under /ui/ (lib/ui_web.js, server/web), the phone app (lib/app_web.js, server/APP.md). Each file, when it is there, exports make(ctx) -> (a Promise of) a spec:
- *   name        'cams' | 'racebox' | 'reports' | 'ui'
+ * web page under /ui/ (lib/ui_web.js, server/web), the phone app (lib/app_web.js, server/APP.md), the owner's own
+ * dashboards (lib/dash_web.js, server/DASH.md). Each file, when it is there, exports make(ctx) -> (a Promise of) a spec:
+ *   name        'cams' | 'racebox' | 'reports' | 'dash' | 'ui' | 'app'
  *   api         { '/api/v1/...': { GET | POST: (req, res, ip) => Promise } }   the car's routes (Bearer: ctx.api.authCar)
  *   page(p)     -> handler(req, res, url) | null                               GET pages behind the owner's login
  *   actions     { prefix: '/x/', names: ['a', ...], run(req, res, name, form) } POSTs of its pages: same-origin and
@@ -74,7 +75,7 @@ const ACTIONS = new Set(['open', 'close', 'approve', 'reject', 'revoke']);
  *   start(), close() -> Promise                                                after listening / before stopping
  * A file that is not there is skipped (a worktree that builds one of them); one that is there and throws stops the start.
  */
-const MODULE_FILES = ['lib/cams_web.js', 'lib/racebox_web.js', 'lib/report_web.js', 'lib/ui_web.js', 'lib/app_web.js'];
+const MODULE_FILES = ['lib/cams_web.js', 'lib/racebox_web.js', 'lib/report_web.js', 'lib/dash_web.js', 'lib/ui_web.js', 'lib/app_web.js'];
 
 async function loadModules(ctx) {
     for (const f of MODULE_FILES) {

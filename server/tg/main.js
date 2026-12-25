@@ -33,7 +33,7 @@ const Papers = require('./papers');
 const Say = require('./say');
 const Faults = require('./faults');
 
-const VERSION = '0.43.0';
+const VERSION = '0.44.0';
 const UA = 'catrec-tg/' + VERSION;
 const API = 'https://api.telegram.org';
 const TOKEN_RE = /^\d{1,20}:[A-Za-z0-9_-]{20,100}$/;

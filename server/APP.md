@@ -1,6 +1,6 @@
 # The phone app's API
 
-Receiver 0.43.0, `server/lib/app_web.js`. A phone's key reads; since 0.40.0 it adds papers («Sending a paper») and since 0.42.0 it corrects, confirms and
+Receiver 0.44.0, `server/lib/app_web.js`. A phone's key reads; since 0.40.0 it adds papers («Sending a paper») and since 0.42.0 it corrects, confirms and
 deletes them («Looking a paper over»), since 0.43.0 it says things that become records and sets how it is talked to («Saying it»): with them fuel prices and the service history, and Claude money within the bounds below. It changes nothing else,
 opens nothing of the site, reaches no car and chooses no file name.
 

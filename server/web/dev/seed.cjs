@@ -4,7 +4,7 @@
  * runs on the server. The trips are synthetic: a car "car-demo", positions around 10N 10E (open land, not a real route),
  * a city drive, a motorway run, a track day with launches, a short hop, one still on the way and one with a gap.
  *
- *   node server/web/dev/seed.cjs [--data DIR] [--port 8091] [--fresh] [--reader] [--bmw[=SCENE]]
+ *   node server/web/dev/seed.cjs [--data DIR] [--port 8091] [--fresh] [--reader] [--car] [--bmw[=SCENE]]
  *
  * It fills DIR (default server/data-dev, ignored by git) once, then keeps serving it on 127.0.0.1:PORT with the owner's
  * login dev / dev-password-12 (the login page: RECV_UI_PASS migrated into DIR/auth/owner.json at the first start, the
@@ -31,6 +31,11 @@
  * or a state with its reason as the container names them, e.g. on:limit, on:net, on:setup, ready:expired, off:bad_id.
  * Without --bmw the page says «Модуль BMW ещё не отвечал», or, after an earlier run with it, «не отвечает с ...».
  *
+ * «Приборы» has its own dashboards in every state a card can have (seedDash, once a DIR; a DIR from before 0.44.0: --fresh): a draft, one with
+ * something wrong in it, on its way, in the car, on the cluster, an older one there, a refused one; and a second car, car-older, whose
+ * Cat Clusters cannot draw them yet. --car plays the car after that: every 5 s it asks for its list and fetches what is new, as the app does, so
+ * «Отправить в машину» becomes «В машине» by itself.
+ *
  * For «Состояние» the six trips tell one story (the rear left loses air, a refuel before the motorway) after five weeks of
  * history whose trips are no longer there: reports/<car>/health.json written before the first start (seedHealth). Two
  * more cars have only such a file: car-fresh (one trip yet) and car-partly (a wheel without a sensor, no odometer lately). A
@@ -52,6 +57,7 @@ const DATA = path.resolve(arg('--data', path.join(__dirname, '..', '..', 'data-d
 const PORT = Number(arg('--port', '8091'));
 const CAR = 'car-demo';
 const TOKEN = 'dev-' + 'x'.repeat(40);
+const OLDER = 'car-older', OLDER_TOKEN = 'dev-' + 'y'.repeat(40);      // a second paired car, for «Приборы» alone
 const USER = 'dev', PASS = 'dev-password-12';
 const LAT0 = 10.0, LON0 = 10.0;
 const NC = F.KEYS.length;
@@ -646,6 +652,80 @@ function playWords() {
     }, 60000);
 }
 
+/* ---------------- own dashboards ---------------- */
+
+const TEMPLATES = path.join(__dirname, '..', 'src', 'dash', 'templates');
+const template = (name) => JSON.parse(fs.readFileSync(path.join(TEMPLATES, 't_' + name + '.json'), 'utf8'));
+/** The car's own two questions: its list with what it has (h) and refused (e), and a file. */
+const ask = (port, tok, app, p) => req(port, { method: 'GET', path: p, headers: { authorization: 'Bearer ' + tok, 'user-agent': 'cat-clusters/' + app + ' node/v8.16.2' } });
+
+/** «Сохранить» as the page does it. -> its answer */
+async function saveDash(port, car, doc, id, base) {
+    const s = await login(port), b = '----seed' + crypto.randomBytes(8).toString('hex');
+    const field = (k, v) => '--' + b + '\r\nContent-Disposition: form-data; name="' + k + '"\r\n\r\n' + v + '\r\n';
+    const body = Buffer.from(field('id', id || '') + field('base', String(base || 0)) + field('car', car) +
+        '--' + b + '\r\nContent-Disposition: form-data; name="file"; filename="dash.json"\r\nContent-Type: application/json\r\n\r\n' + JSON.stringify(doc) + '\r\n--' + b + '--\r\n');
+    const r = await req(port, { method: 'POST', path: '/dash/save', body, headers: Object.assign({ cookie: s.cookie, 'x-csrf-token': s.csrf, 'content-type': 'multipart/form-data; boundary=' + b, 'content-length': body.length }, s.same) });
+    const j = JSON.parse(r.text);
+    if (!j.ok) throw new Error('dash save: ' + r.status + ' ' + r.text.slice(0, 200));
+    return j;
+}
+async function sendDash(port, id) {
+    const s = await login(port), body = 'id=' + id;
+    const r = await req(port, { method: 'POST', path: '/dash/send', body, headers: Object.assign({ cookie: s.cookie, 'x-csrf-token': s.csrf, 'content-type': 'application/x-www-form-urlencoded', 'content-length': body.length }, s.same) });
+    if (!/m=(sent|same)$/.test(r.headers.location || '')) throw new Error('dash send: ' + r.status + ' ' + r.headers.location);
+}
+async function seedDash(port) {
+    const l = JSON.parse((await req(port, { method: 'GET', path: '/ui/api/dash?car=' + CAR, headers: { cookie: (await login(port)).cookie } })).text);
+    if (l.items && l.items.length) return;
+    const named = (t, name, change) => { const d = Object.assign(template(t), { name, from: 'b_' + t }); if (change) change(d); return d; };
+    const paint = (d, colors) => { Object.assign(d.palette, colors); };
+    const older = await saveDash(port, OLDER, named('minimal', 'Для второй машины'));
+    await sendDash(port, older.id);
+    await ask(port, OLDER_TOKEN, '0.39.0', '/api/v1/dash/index?f=1&h=');
+    const bad = await saveDash(port, CAR, named('cruise', 'Недорисованная', (d) => {
+        d.elements.find((e) => e.id === 'speed').y = 4;                                            // under the hood
+        d.elements.push({ id: 'song', type: 'text', x: 200, y: 560, w: 300, h: 60, text: 'Музыка: {title}', font: { face: 'calm', px: 38 } });       // a face without letters
+    }));
+    const draft = await saveDash(port, CAR, named('tour', 'Дальняя дорога'));
+    const refused = await saveDash(port, CAR, named('rally', 'Трек', (d) => paint(d, { accent: '#FF5C93', track: '#3A1B28' })));
+    const old = await saveDash(port, CAR, named('retro80s', 'Табло'));
+    const inCar = await saveDash(port, CAR, named('minimal', 'Тихая', (d) => paint(d, { accent: '#2BE39B', fg: '#EFFBF5' })));
+    const on = await saveDash(port, CAR, named('map', 'Ночная карта'));
+    for (const d of [refused, old, inCar, on]) await sendDash(port, d.id);
+    const h = [[refused, 'r'], [old, 'o'], [inCar, 'o'], [on, 's']].map(([d, s]) => d.id.slice(2) + s + '1').join('.');
+    await ask(port, TOKEN, '0.40.0', '/api/v1/dash/index?f=1&h=' + h + '&e=' + refused.id + '.heavy');
+    const next = template('retro80s');
+    paint(next, { accent: '#3CD7FF' });
+    await saveDash(port, CAR, Object.assign(next, { name: 'Табло', from: 'b_retro80s' }), old.id, old.n);
+    await sendDash(port, old.id);
+    const sent = await saveDash(port, CAR, named('route', 'На работу'));
+    await sendDash(port, sent.id);
+    process.stdout.write('own dashboards in every state: ' + [bad, draft, refused, old, inCar, on, sent, older].length + '\n');
+}
+/** --car: the car's half of server/DASH.md in small: what is new in the list is fetched and from then on said to be there. */
+function playCar(port) {
+    const have = {};
+    let busy = false;
+    const step = async () => {
+        if (busy) return;
+        busy = true;
+        try {
+            const state = () => Object.keys(have).map((k) => k + 'o' + have[k]).join('.');
+            const l = JSON.parse((await ask(port, TOKEN, '0.40.0', '/api/v1/dash/index?f=1&h=' + state())).text);
+            let news = 0;
+            for (const x of l.items || []) {
+                if (have[x.id.slice(2)] === x.rev) continue;
+                const f = await ask(port, TOKEN, '0.40.0', '/api/v1/dash?id=' + x.id);
+                if (f.status === 200 && crypto.createHash('sha256').update(f.text).digest('hex') === x.sha) { have[x.id.slice(2)] = x.rev; news++; }
+            }
+            if (news) await ask(port, TOKEN, '0.40.0', '/api/v1/dash/index?f=1&h=' + state());
+        } catch (e) { process.stderr.write('seed: --car: ' + (e.code || e.message) + '\n'); }
+        busy = false;
+    };
+    return setInterval(step, 5000);
+}
+
 async function main() {
     const bmwArg = args.find((a) => a === '--bmw' || a.indexOf('--bmw=') === 0);
     const bmwPlan = bmwArg ? bmwScene(bmwArg.slice(6) || 'on') : null;         // a wrong scene stops the start here
@@ -657,7 +737,7 @@ async function main() {
     seedPapers();
     const env = {
         RECV_DATA: DATA, RECV_UI_USER: USER, RECV_UI_PASS: PASS, PORT: String(PORT), RECV_HOST: '127.0.0.1', RECV_DOMAIN: '127.0.0.1:' + PORT,
-        RECV_TOKENS: CAR + ':' + TOKEN, RECV_TZ: process.env.RECV_TZ || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+        RECV_TOKENS: CAR + ':' + TOKEN + ',' + OLDER + ':' + OLDER_TOKEN, RECV_TZ: process.env.RECV_TZ || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
     };
     // the page this checkout built (npm run build): the receiver serves it on the old pages' paths
     env.RECV_WEB_DIR = process.env.RECV_WEB_DIR || path.join(__dirname, '..', 'dist');
@@ -694,12 +774,15 @@ async function main() {
         fs.writeFileSync(path.join(DATA, '.seeded'), new Date().toISOString() + '\n');
         process.stdout.write('seeded ' + DRIVES.length + ' trips, ' + n + ' segments into ' + DATA + '\n');
     }
+    await seedDash(srv.port);
+    const car = args.includes('--car') ? playCar(srv.port) : null;
+    if (car) process.stdout.write('playing the car: it fetches the dashboards that are sent to it\n');
     // a pairing request waiting on /cars: the window open and one car asking
     await form(srv.port, '/cars/open');
     const pair = JSON.stringify({ car: 'car-guest', key_sha256: crypto.createHash('sha256').update(os.hostname() + Date.now()).digest('hex'), app: '0.34.0' });
     await req(srv.port, { method: 'POST', path: '/api/v1/pair', body: pair, headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(pair) } });
     process.stdout.write('serving http://127.0.0.1:' + srv.port + '/  login ' + USER + ' / ' + PASS + '\n');
-    const stop = () => { clearInterval(reader); clearTimeout(words); clearInterval(bmw); return srv.close().then(() => process.exit(0)); };
+    const stop = () => { clearInterval(reader); clearTimeout(words); clearInterval(bmw); clearInterval(car); return srv.close().then(() => process.exit(0)); };
     process.on('SIGTERM', stop);
     process.on('SIGINT', stop);
 }

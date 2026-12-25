@@ -7,10 +7,12 @@ import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
+import car from './vite-car.js';
 
 export default defineConfig({
   base: '/ui/',
-  plugins: [react(), tailwindcss()],
+  // car(): the car's own drawing code and its font sheets, for the live picture of the dashboards (vite-car.js)
+  plugins: [car(), react(), tailwindcss()],
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
   // no file inlined as data: (the page's CSP takes fonts and scripts from this site only)
   build: {

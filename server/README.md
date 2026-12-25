@@ -21,6 +21,7 @@ records.
 - `cams/`: the camera builder (`CAMS.md`); `../shared/cams_pack.js` is the pack format the car will read.
 - `tg/`: the Telegram bridge (`REPORTS.md`) and the reading of papers by Claude (`PAPERS.md`) and of what is said to the app (`VOICE.md`).
 - `cardata/`: BMW's helper: the login at BMW, the requests, the stream (`CARDATA.md`).
+- `DASH.md`: the owner's own dashboards, drawn on «Приборы» and taken by the car (`lib/dash_web.js`, `lib/dash_store.js`, `../shared/dash/`).
 - `replay/`: the trips on the server through the car's camera matcher, run by hand in a one-off container («Прогон
   поездок» below, `CAMS.md` «Replay»); not in the image, it runs from the repo checkout.
 - `API.md`: what the car and the server say to each other.
@@ -28,12 +29,13 @@ records.
 - `compose.proxy.yaml`: the same without Caddy, the receiver on 127.0.0.1:8080, for a host that already runs a proxy.
 - `Dockerfile` (+ `Dockerfile.dockerignore`, and the repo root's `.dockerignore` for Docker's classic builder):
   built from the repo root; it copies `receiver.js`, `lib/`, `cams/`, `tg/`, `cardata/`, `shared/rec_format.js`,
-  `shared/runs.js` and `shared/cams_pack.js` only, so the image never holds `.env`, `data/`, `bmw-keys/` or the docs, whichever
-  builder runs.
+  `shared/runs.js`, `shared/cams_pack.js` and `shared/dash/` only, so the image never holds `.env`, `data/`, `bmw-keys/` or the docs, whichever
+  builder runs. The page is built in a stage of its own, of which the image gets `web/dist/`; that stage has the car's own
+  drawing code beside `web/` (`shared/`, `kit/runtime/`, the cluster's fonts), for the live picture of the dashboards runs it.
 - `NOTICE`: the licences of the camera data and whose it is.
 - Tests: `node tools/receiver_check.js`, `node tools/cams_check.js`, `node tools/report_check.js`,
   `node tools/papers_check.js`, `node tools/papers_bridge_check.js`, `node tools/papers_e2e_check.js`, `node tools/health_check.js`, `node tools/health_web_check.js`, `node tools/cardata_check.js`,
-  `node tools/cardata_mqtt_check.js`, `node tools/cardata_web_check.js`, `node tools/faults_check.js`, `node tools/cardata_e2e_check.js` and `node tools/replay_check.js` from the repo root (Node 20 or later, offline).
+  `node tools/cardata_mqtt_check.js`, `node tools/cardata_web_check.js`, `node tools/dash_web_check.js`, `node tools/faults_check.js`, `node tools/cardata_e2e_check.js` and `node tools/replay_check.js` from the repo root (Node 20 or later, offline).
 
 ## Быстрый старт
 
@@ -117,13 +119,17 @@ echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
 сам сервер просит у OSM только тайлы, которых ещё нет в кэше. Подпись «© участники OpenStreetMap» на карте обязательна.
 Выключить — `RECV_TILES=off` (останется трек без подложки).
 
+**Свои приборы** (с 0.44.0): на странице «Приборы» можно нарисовать приборы для машины и отправить их кнопкой «Отправить в машину». Машина заберёт их
+сама, когда выйдет на связь; нужно приложение Cat Clusters 0.40.0 или новее. Сервер хранит до 30 приборов на машину и 20 прежних версий каждых, в машину помещается 12.
+Выключить — `RECV_DASH=off`: страницы не будет, то, что нарисовано, останется на сервере, а то, что уже в машине, — в машине.
+
 **Вид страниц.** С 0.33.0 сайт показывает новый вид («Приборка»): поездки, рекорды, камеры, RaceBox, машины и Telegram
 на телефоне, планшете и ноутбуке. Адреса прежние. Прежний вид — ссылка «Прежний вид» внизу меню (или `?old=1` в адресе):
 сайт запомнит выбор, вернуться — «Новый вид» в шапке (`?old=0`). Если образ собран без страницы, сайт сам показывает
 прежний вид. Страница собирается при `docker compose up -d --build` (первый раз — около минуты и ~400 МБ памяти
-сверх работающих контейнеров); в образ попадает только готовая страница (~1 МБ).
+сверх работающих контейнеров); в образ попадает только готовая страница (~12 МБ, почти всё — шрифты для «Приборов»).
 
-**Резервная копия.** Поездки, отчёты, свои камеры, чеки с фотографиями (`data/papers`, с 0.38.0), привязка Telegram и пароль
+**Резервная копия.** Поездки, отчёты, свои камеры, чеки с фотографиями (`data/papers`, с 0.38.0), свои приборы (`data/dash`, с 0.44.0), привязка Telegram и пароль
 страницы (`data/auth`, с 0.34.0) — это папка `data/`, токен бота и ключ Claude — файл `.env`. Копируйте их, например:
 ```sh
 sudo tar czf ~/catrec-$(date +%F).tgz --exclude=data/tg/in/up -C ~/dash/server data .env
@@ -148,7 +154,8 @@ docker compose up -d --build
 При переходе на 0.41.0 выполните вторую строку: появились папки `data/cardata` и `bmw-keys`. Без неё сервер работает как раньше, но данных BMW
 не будет: их модуль не сможет писать в свои папки.
 
-При переходе на 0.42.0 и 0.43.0 ничего делать не нужно: достаточно обновить контейнеры.
+При переходе на 0.42.0, 0.43.0 и 0.44.0 ничего делать не нужно: достаточно обновить контейнеры. Папку для своих приборов (`data/dash`) сервер 0.44.0 создаёт сам.
+Если вернуться на 0.43.0, приборы останутся на диске и в машине, просто страницы «Приборы» не будет.
 
 При переходе на 0.40.0 выполните ещё `docker compose restart caddy`. В `Caddyfile` появилось правило для PDF из
 приложения, а Caddy читает этот файл только при запуске. Без перезапуска PDF больше 2 МБ с телефона не пройдёт; фото
@@ -720,6 +727,7 @@ VIN сервер просит не переписывать, но на само�
 | `RECV_TILES_CONTACT` | (the site's address) | an e-mail or https address in the tile requests' User-Agent, so the provider can reach you (its policy asks for one) |
 | `RECV_TILES_MAX_MB` | `200` | the tiles' cache on disk (`data/tiles`), MB (10-10000); past it the least recently used go |
 | `RECV_TILES_URL` | `https://tile.openstreetmap.org/{z}/{x}/{y}.png` | another raster tile provider (https, with `{z}`, `{x}`, `{y}`); mind its terms and attribution |
+| `RECV_DASH` | `on` | «Приборы», your own dashboards for the car (DASH.md); `off`: no page, and the car's requests for them are 404; what was drawn stays in `data/dash`. Read by the receiver |
 | `RECV_TG_TOKEN` | (empty) | the Telegram bot's token from @BotFather; empty: Telegram off. Read by the `tg` container only |
 | `RECV_TG_SUMMARY` | `week,month` | the summaries in Telegram: `week` (on Monday, the last week), `month` (on the 1st, the last month), both, or `off` |
 | `RECV_CLAUDE_KEY` | (empty) | your Claude API key from platform.claude.com, scoped to one workspace: the bot reads photos of receipts and work orders (PAPERS.md). Empty: off, no request to Anthropic. Read by the `tg` container only |
@@ -799,6 +807,8 @@ Never a TLS-1.3-only ("modern") profile: the car's Node 8 has OpenSSL 1.0.2.
   the log never names a tile. The old pages (`?old=1`) have no script at all.
 - The car: a key made on the car, approved by you on /cars with a 6-digit code while you have opened pairing. The
   server stores only the key's SHA-256.
+- Your own dashboards (DASH.md): a document from the page is read as a stranger's all the same (64 KB, a bounded depth, only the elements and values `shared/dash/` knows; there is no
+  place in it for code, an address or a file), and the car checks the same file again with the same checker. A car gets only what was sent to it.
 - Ids from the car must match strict patterns, so a path never leaves `data/`; every value shown is escaped.
 - The container runs as uid 1000, read-only, without capabilities, with 256 MB of memory; a 3-hour trip's page and
   downloads need about 20 MB.

@@ -62,7 +62,8 @@ function make(ctx) {
         if (blocked) { await early(req, res, 429, 'too_many_failures', 'backoff', blocked); return null; }
         const key = A.bearer(req);
         if (key === null) { await early(req, res, 401, 'no_token', 'later', 1800); return null; }
-        const r = keys.lookup(key);
+        const ua = /^cat-clusters\/([0-9.]{1,16})(?: |$)/.exec(String(req.headers['user-agent'] || ''));
+        const r = keys.lookup(key, ua ? ua[1] : null);
         if (r.state === 'unknown') {
             if (limiter.fail('bearer', ip, key || String(req.headers.authorization))) log.warn('blocked', { ip, kind: 'bearer' });
             log.warn('auth_failed', { ip, kind: 'bearer' });

@@ -4,7 +4,7 @@
  * MODULE_FILES). Behind the same login as the old pages (lib/login.js: a live session, else /login), but for the
  * built files the login page itself needs (publicFile below):
  *
- *   /, /t/<car>/<trip>, /car, /papers, /cars, /records, /tg, /cams, /racebox, /racebox/<car>/<id>
+ *   /, /t/<car>/<trip>, /car, /papers, /cars, /records, /tg, /cams, /racebox, /racebox/<car>/<id>, /dash, /dash/<id>
  *                          the page (dist/index.html) when it is built; ?old=1 gives the old pages instead (kept in a
  *                          cookie until ?old=0), and without dist/ the old pages are all there is. The downloads (.csv,
  *                          .gpx, .vbo, logs) and every POST stay the old pages' (receiver.js asks screen() first).
@@ -31,6 +31,8 @@
  *                          /ui/papers/<file> (lib/report_web.js)
  *   /ui/api/records        «Рекорды»;   /ui/api/tg?m=   «Telegram» (both from the reports module, lib/report_web.js)
  *   /ui/api/cams?m=        «Камеры» (lib/cams_web.js, cams_page.js data(): the old page's words and fields)
+ *   /ui/api/dash?car=&m=, /ui/api/dash/<id>?rev=&m=   «Приборы»: the owner's own dashboards, one with its document (lib/dash_web.js,
+ *                          server/DASH.md). RECV_DASH=off: neither these nor the pages exist
  *   /ui/api/racebox?m=, /ui/api/racebox/file?car=&id=&m=   «RaceBox» (lib/racebox_web.js): the files, one file
  *
  * GET only. The page's buttons post the very forms of the old pages (/cars/*, /car/*, /papers/*, /tg/*, /cams/*, /racebox/*), checked
@@ -59,7 +61,7 @@ const TYPES = {
 };
 const FILE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 // the page's screens: the same paths as the old pages (not their downloads: .csv, .gpx, .vbo)
-const SCREENS = '(t\\/[a-z0-9][a-z0-9-]{0,31}\\/[A-Za-z0-9][A-Za-z0-9-]{5,63}|car|car\\/health|cars|papers|records|tg|cams|racebox|racebox\\/[a-z0-9][a-z0-9-]{0,31}\\/rb\\d{8}T\\d{6}-[0-9a-f]{6})';
+const SCREENS = '(t\\/[a-z0-9][a-z0-9-]{0,31}\\/[A-Za-z0-9][A-Za-z0-9-]{5,63}|car|car\\/health|cars|papers|records|tg|cams|dash|dash\\/[a-z0-9_]{1,32}|racebox|racebox\\/[a-z0-9][a-z0-9-]{0,31}\\/rb\\d{8}T\\d{6}-[0-9a-f]{6})';
 const ROOT_RE = new RegExp('^\\/(' + SCREENS + ')?$');
 const UI_RE = new RegExp('^\\/ui(\\/(' + SCREENS + ')?)?\\/?$');
 const OLD_COOKIE = 'cc_view';
@@ -118,6 +120,9 @@ function make(ctx) {
     const built = () => !!dist && fs.existsSync(path.join(dist, 'index.html'));
     ctx.uiLink = built();          // the old pages' header: «Новый вид» (/?old=0) only when there is one
     const mod = (name) => (ctx.mods || []).find((m) => m.name === name) || null;
+    /** «Приборы» (lib/dash_web.js), or null: RECV_DASH=off, and then its pages do not exist either. */
+    const dash = () => { const m = mod('dash'); return m && m.data ? m.data : null; };
+    const noDash = (p) => /^\/(ui\/)?dash(\/|$)/.test(p) && !dash();
     const clock = T.tzClock(cfg.tz);
 
     // the map's tiles (lib/tiles.js): on unless RECV_TILES=off; the provider OpenStreetMap unless RECV_TILES_URL
@@ -231,7 +236,7 @@ function make(ctx) {
         const s = ctx.sessionOf ? ctx.sessionOf(req) : null;
         json(res, {
             version: ctx.version || null, tz: cfg.tz, built: built(),
-            modules: { cams: !!(mod('cams') && mod('cams').data), reports: !!mod('reports'), racebox: !!mod('racebox') },
+            modules: { cams: !!(mod('cams') && mod('cams').data), reports: !!mod('reports'), racebox: !!mod('racebox'), dash: !!dash() },
             tiles: !!tiles,
             pending: keys.pendingList().length, pairOpen: keys.windowLeft() > 0,
             csrf: s && s.csrf ? s.csrf : null, user: ctx.ownerName ? ctx.ownerName() : null
@@ -480,7 +485,7 @@ function make(ctx) {
     }
 
     function screen(req, res, url) {
-        if (!built() || !ROOT_RE.test(url.pathname)) return null;
+        if (!built() || !ROOT_RE.test(url.pathname) || noDash(url.pathname)) return null;
         const q = url.searchParams.get('old');
         // appended, never set: the same answer may carry the session's rotated id (receiver.js)
         if (q === '1') {
@@ -525,6 +530,14 @@ function make(ctx) {
     function page(p) {
         if (p.indexOf('/ui') !== 0) return null;
         if (API[p]) return API[p];
+        if (dash() && p === '/ui/api/dash') return async (req, res, url) => json(res, await dash().list(url.searchParams.get('car'), url.searchParams.get('m')));
+        const dm = dash() && /^\/ui\/api\/dash\/([a-z0-9_]{1,32})$/.exec(p);
+        if (dm) {
+            return async (req, res, url) => {
+                const d = await dash().one(dm[1], url.searchParams.get('rev'), url.searchParams.get('m'));
+                return d ? json(res, d) : H.sendJson(res, 404, { error: 'not_found' });
+            };
+        }
         const tm = /^\/ui\/tiles\/(\d{1,2})\/(\d{1,7})\/(\d{1,7})\.png$/.exec(p);
         if (tm) return (req, res) => tile(req, res, Number(tm[1]), Number(tm[2]), Number(tm[3]));
         let m = /^\/ui\/assets\/([^/]+)$/.exec(p);
@@ -532,7 +545,7 @@ function make(ctx) {
         m = /^\/ui\/([^/]+\.(svg|png|ico|webmanifest|txt))$/.exec(p);
         if (m) return (req, res) => asset(req, res, m[1], '');
         // the page lives on the old pages' paths now: /ui/<screen> is a bookmark of step A
-        if (UI_RE.test(p)) return (req, res) => (built() ? H.redirect(res, '/' + p.replace(/^\/ui\/?/, '').replace(/\/$/, '')) : index(req, res));
+        if (UI_RE.test(p) && !noDash(p)) return (req, res) => (built() ? H.redirect(res, '/' + p.replace(/^\/ui\/?/, '').replace(/\/$/, '')) : index(req, res));
         return null;
     }
 

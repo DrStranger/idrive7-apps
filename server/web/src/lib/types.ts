@@ -4,7 +4,7 @@ export type AppInfo = {
   version: string | null;
   tz: string;
   built: boolean;
-  modules: { cams: boolean; reports: boolean; racebox: boolean };
+  modules: { cams: boolean; reports: boolean; racebox: boolean; dash?: boolean };
   pending: number;
   pairOpen: boolean;
   tiles: boolean;

@@ -8,8 +8,13 @@ export class HttpError extends Error {
   }
 }
 
+// a page with work in it (the dashboards' editor) is not left by itself when the session ends: it says so, and he goes when he is ready
+let hold: (() => void) | null = null;
+export const holdLogin = (fn: (() => void) | null): void => { hold = fn; };
+
 /** The login page with this page as where to come back to (the session ran out, or there was none). */
-export function toLogin(): void {
+export function toLogin(now?: boolean): void {
+  if (hold && !now) return hold();
   const back = window.location.pathname + window.location.search;
   window.location.assign('/login?next=' + encodeURIComponent(back));
 }
@@ -43,7 +48,7 @@ export async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> 
  * A POST with the session's token. A 403 may be a token from before a new login in another tab: the token is fetched
  * again and the POST sent once more. A 401: the login page.
  */
-async function post(path: string, body: URLSearchParams | FormData): Promise<Response> {
+export async function post(path: string, body: URLSearchParams | FormData): Promise<Response> {
   const send = (tok: string | null) => {
     const headers: Record<string, string> = body instanceof FormData ? {} : { 'content-type': 'application/x-www-form-urlencoded' };
     if (tok) headers['x-csrf-token'] = tok;
