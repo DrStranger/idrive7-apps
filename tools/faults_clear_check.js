@@ -433,9 +433,9 @@ async function answers() {
     const early = await world({ units: [{ a: DME, dtcs: { 140110: 8 }, clear: 'ok' }] });
     const asked = early.state.refresh.bind(early.state);
     let turn = 0;
-    early.state.refresh = (ms) => { if (++turn === 2) early.car.frame(DME, [0x7F, 0x14, 0x33]); return asked(ms); };
+    early.state.refresh = (ms) => { turn++; early.car.frame(DME, [0x7F, 0x14, 0x22]); return asked(ms); };
     const e1 = await go(early, DME);
-    ok(turn >= 2 && !e1.r.stop && same(e1.r.done, [DME]) && e1.r.units[DME].how === 'ok', 'a late refusal of somebody else\'s 14, heard while the gate still looks, is no answer to ours', e1);
+    ok(turn >= 2 && !e1.r.stop && same(e1.r.done, [DME]) && e1.r.units[DME].how === 'ok' && e1.r.sent === 1, 'a late refusal of somebody else\'s 14, heard while the gate still looks, is no answer to ours: no session is asked for', e1);
     // every unit
     await one('every unit: confirmed at once, nobody is asked alone', {}, 'all', [CLEAR_ALL], ['ok', null]);
     await one('every unit: quiet, then alone', { clearAll: 'silent' }, 'all', [CLEAR_ALL, C], ['ok', null]);

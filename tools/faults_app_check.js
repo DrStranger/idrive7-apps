@@ -665,6 +665,10 @@ function look(w, name, o) {
         ok(!w2.has(/Ошибок нет/) && w2.has(/^Записей не видно$/), 'the ignition off and these four answered: still not "no faults"', w2.all());
         const w3 = await opened({ units: clean(), state: null });
         ok(!w3.has(/Ошибок нет/) && w3.has(/Машина не сказала, было ли включено зажигание/), 'the state unknown: the same, and why', w3.all());
+        const wx = await start({ units: clean() });
+        wx.car.onSend = () => { wx.car.onSend = null; wx.car.state = 5; };
+        await wx.openPage(9000);
+        ok(!wx.has(/Ошибок нет/) && wx.has(/^Записей не видно$/), 'the ignition switched off while it was read: not "no faults"', wx.all());
         const w4 = await opened({ units: clean(), state: 10, rpm: 700 });
         ok(w4.has(/^Ошибок нет$/), 'the engine running, standing: every unit is awake, so "no faults" is true', w4.all());
         const w5 = await start({ units: units().map((u) => (u.a === DME ? { a: DME, dtcs: {}, on(r, reply) { if (r[0] === 0x19) { reply([0x59, 0x02, 0xFF, 0x14, 0x01, 0x10]); return true; } return false; } } : { a: u.a, dtcs: {} })) });
