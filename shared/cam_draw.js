@@ -8,8 +8,11 @@
  *       the limit in the theme's ink [12, 12, 14] in ru_title at the largest px from 12 to 40 whose number's ink (its
  *       pixels, not the glyphs' advance: «130» on a 44 px sign was 12 px tall by the advance) is at most 0.8 of the disc
  *       across and 0.55 of it high, its corners inside the disc (found once per d and number of digits). opts: { text:
- *       hud_text.of('panel'), night, ink }. Edges smoothed by the distance to the circle (as icons.js ring / disc).
- *   signPx(text, d, digits)                 that px (the tests)
+ *       hud_text.of('panel'), night, ink, font, max (0.41.0, a large sign: another font than ru_title, and its largest px
+ *       than 40) }. No limit: the disc alone. Edges smoothed by the distance to the circle (as icons.js ring / disc).
+ *   signPx(text, d, digits, font, max)      that px (the tests)
+ *   icon(cv, kind, cx, cy, s, col)          a white sign's picture (below), s px across: 40 on the HUD, its strokes as thick
+ *       as that asks for
  *   pill(cv, p, opts)                       the camera on our own HUD's directions picture (a kit Canvas, 200 x 76,
  *       hud_nav.js NW x NH): right-aligned as hud_nav.js drawNav (opts.align 'left': from the left edge), a 68 px field
  *       with a red ring [232, 36, 36] (radius 30, 6 wide) and the limit in it (bold 26 px for up to 2 digits, 22 px for
@@ -48,15 +51,15 @@ function inkOf(text, s, name) {
     return x1 < 0 ? { w: 0, h: 0 } : { w: x1 - x0 + 1, h: y1 - y0 + 1 };
 }
 
-/** The ru_title px for a number of `digits` in a sign `d` across (see the top); text: hud_text.of('panel'). */
-function signPx(text, d, digits) {
-    const k = d + '|' + digits;
+/** The px for a number of `digits` in a sign `d` across (see the top; font: ru_title, max: 40); text: hud_text.of('panel'). */
+function signPx(text, d, digits, font, max) {
+    const face = font || 'ru_title', most = max || 40, k = d + '|' + digits + (font || max ? '|' + face + '|' + most : '');
     if (pxCache[k] !== undefined) return pxCache[k];
     const rim = Math.max(4, Math.round(0.09 * d)), inner = d - 2 * rim;
     const sample = '8888'.slice(0, Math.max(1, digits));
     const fits = (px) => {
         try {
-            const ink = inkOf(text, sample, 'ru_title@' + px), cap = text.capHeight('ru_title@' + px);
+            const ink = inkOf(text, sample, face + '@' + px), cap = text.capHeight(face + '@' + px);
             // its corners inside the disc too (with a pixel to spare)
             return ink.w <= 0.8 * inner && cap <= 0.55 * inner && Math.hypot(ink.w / 2, cap / 2) <= inner / 2 - 1;
         } catch (e) { return false; }
@@ -65,13 +68,13 @@ function signPx(text, d, digits) {
     // once per process: a few, never all 29)
     let best = 12;
     try {
-        const base = text.loadFont('ru_title').metrics.size;
-        const w0 = text.measure(sample, 'ru_title'), h0 = text.capHeight('ru_title');
+        const base = text.loadFont(face).metrics.size;
+        const w0 = text.measure(sample, face), h0 = text.capHeight(face);
         best = Math.floor(Math.min(0.8 * inner / Math.max(1, w0), 0.55 * inner / Math.max(1, h0)) * base);
     } catch (e) { best = 12; }
-    best = Math.max(12, Math.min(40, best));
+    best = Math.max(12, Math.min(most, best));
     while (best > 12 && !fits(best)) best--;
-    while (best < 40 && fits(best + 1)) best++;
+    while (best < most && fits(best + 1)) best++;
     pxCache[k] = best;
     return best;
 }
@@ -102,7 +105,7 @@ function signInto(buf, W, H, x0, d, lim, opts) {
     const s = String(Math.max(0, Math.round(Number(lim) || 0)));
     const T = o.text;
     if (!T || !s || s === '0') return buf;
-    const px = signPx(T, d, s.length), name = 'ru_title@' + px;
+    const px = signPx(T, d, s.length, o.font, o.max), name = (o.font || 'ru_title') + '@' + px;
     let m, font;
     try {
         font = T.loadFont(name);
@@ -135,19 +138,20 @@ function pillKey(p, opts) {
         rgbOf(o.hot, [255, 72, 56, 255]).join(','), o.align || '', Array.isArray(o.plate) ? o.plate.join(',') : ''].join('|');
 }
 
-/** The sign without a limit: white strokes in a box of 0..1 at (cx, cy), s px across. */
+/** The sign without a limit: strokes in a box of 0..1 at (cx, cy), s px across. */
 function icon(cv, kind, cx, cy, s, col) {
+    const k = s / 40;
     if (kind === 'light') {
-        cv.strokeRoundRect(cx - 0.22 * s, cy - 0.46 * s, 0.44 * s, 0.92 * s, 0.12 * s, 2, col);
+        cv.strokeRoundRect(cx - 0.22 * s, cy - 0.46 * s, 0.44 * s, 0.92 * s, 0.12 * s, 2 * k, col);
         [-0.28, 0, 0.28].forEach((dy) => cv.arc(cx, cy + dy * s, 0.08 * s, 0.13 * s, 0, 360, col));
     } else if (kind === 'section') {
-        // a stretch of road: two uprights 3 x 18 and a bar 3 px between them
-        cv.fillRect(Math.round(cx - 13), Math.round(cy - 9), 3, 18, col);
-        cv.fillRect(Math.round(cx + 10), Math.round(cy - 9), 3, 18, col);
-        cv.fillRect(Math.round(cx - 10), Math.round(cy - 1.5), 20, 3, col);
+        // a stretch of road: two uprights 3 x 18 and a bar 3 px between them (at 40 px)
+        cv.fillRect(Math.round(cx - 13 * k), Math.round(cy - 9 * k), 3 * k, 18 * k, col);
+        cv.fillRect(Math.round(cx + 10 * k), Math.round(cy - 9 * k), 3 * k, 18 * k, col);
+        cv.fillRect(Math.round(cx - 10 * k), Math.round(cy - 1.5 * k), 20 * k, 3 * k, col);
     } else {
         // a camera: its body and its lens
-        cv.strokeRoundRect(cx - 0.36 * s, cy - 0.22 * s, 0.6 * s, 0.44 * s, 0.06 * s, 2, col);
+        cv.strokeRoundRect(cx - 0.36 * s, cy - 0.22 * s, 0.6 * s, 0.44 * s, 0.06 * s, 2 * k, col);
         cv.arc(cx - 0.06 * s, cy, 0.1 * s, 0.15 * s, 0, 360, col);
         cv.convex([[cx + 0.24 * s, cy - 0.08 * s], [cx + 0.38 * s, cy - 0.18 * s], [cx + 0.38 * s, cy + 0.18 * s], [cx + 0.24 * s, cy + 0.08 * s]], col);
     }
@@ -195,4 +199,4 @@ function pill(cv, p, opts) {
     return out;
 }
 
-module.exports = { signInto, signPx, pill, pillKey, inkOf, RIM, DISC, INK, RING, AMBER, NEUTRAL, NW, NH };
+module.exports = { signInto, signPx, icon, pill, pillKey, inkOf, RIM, DISC, INK, RING, AMBER, NEUTRAL, NW, NH };

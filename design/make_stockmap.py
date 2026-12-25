@@ -30,8 +30,8 @@ It is there for a car on which the first one looks wrong; there a number gets no
 
 THE WORDS stand where BMW has its own, in their sizes: the digital speed (on the photos the digits are 60 to 70 px tall,
 their right end at about x 480, "km/h" after them, a thin line under both from x 345 to 640 at y 430), the song at the
-right (its middle at x 1470, the title at y 433, the artist at y 475). The next turn over the speed and a camera's limit
-under it keep the same left edge. The car's arrow of the phone's picture stands at 946,525: nothing is there.
+right (its middle at x 1470, the title at y 433, the artist at y 475). The next turn over the speed and a speed camera
+under it (CAM, shared/cam_block.js) keep the same left edge. The car's arrow of the phone's picture stands at 946,525: nothing is there.
 By day they are dark on the phone's white map (DAY). By night, and while the time is not known, they are white, each with a soft halo (SHADOW)
 and the map with a thin veil round them (SHADE), both of the colour of a map by night and never black, only while the words are there and with no
 edge to see. Which map the phone shows nobody tells, so both kinds read on a white and on a dark one: 4.5 : 1 at least for the small ones (stock_map_check).
@@ -85,6 +85,13 @@ SHADE = [0.54, 0.68]                # how much of that veil lies on the map in t
 # with the sun up a phone's map is white: the words are dark on it, as its own names are, with no veil; their halo is light, seen on a dark map alone
 DAY = {'color': SLATE + [255], 'shadow': {'r': SHADOW['r'], 'a': 0.76, 'rgb': [246, 248, 252]}}
 PAD = 2 * SHADOW['r']
+# a speed camera, large under the line: the sign (its middle, how wide), the words beside it (their left edge, the room they have; the lines they
+# stand on, by what they say), the bar between them, all of it over BMW's own number at y 582: FOOT is where the veil on the map begins to go and is gone,
+# SOFT how wide it goes out elsewhere. The words' halo is a narrow one: a wide one is a pale plate where the map ends at the bottom
+CAM = {'sign': [391, 499, 100], 'text': [460, 340], 'bar': [461, 508, 216, 5], 'foot': [532, 577], 'soft': 84,
+       'lines': {'dist': [494, 543], 'avg': [494, 543], 'words': [497, 534], 'fault': [483, 514, 543], 'lone': 512},
+       'fonts': {'sign': 'k_speed', 'big': ['k_cam'], 'unit': 'ru_title@30', 'words': ['ru_title@40', 'ru_title@34', 'ru_title@30'],
+                 'fault': ['ru_title@34', 'ru_title@30'], 'line': ['ru_title@25', 'ru_artist@22'], 'sub': ['ru_artist@22', 'ru_artist@20']}}
 
 
 def font(name):
@@ -208,14 +215,15 @@ def build():
          'outline': full(OUTLINE), 'round': ROUND, 'feather': FEATHER, 'under': UNDER, 'cover': COVER, 'light': LIGHT,
          'clear': dict(CLEAR, outline=full(CLEAR['outline'])), 'plate': PLATE, 'holeFeather': PLATE_FEATHER, 'rule': rule,
          'shade': SHADE, 'day': DAY, 'shades': [
-             # the speed, with the turn and the camera; the song
-             [{'at': [336, 364, 224, 70]}, {'at': [346, 268, 150, 56], 'showWhen': 'navUp'}, {'at': [350, 462, 156, 42], 'showWhen': 'camSign'}],
+             # the speed, with the turn; the song
+             [{'at': [336, 364, 224, 70]}, {'at': [346, 268, 150, 56], 'showWhen': 'navUp'}],
              [{'at': [1300, 418, 340, 70], 'hug': ['song', 'artist']}]]},
-        T('speed', right - 3 * big['digit'], y, 3 * big['digit'], big['cell'], '{{speed}}', 'k_speed', 'fg', 'right'),
+        T('speed', right - 3 * big['digit'], y, 3 * big['digit'], big['cell'], '{{speed}}', 'k_speed', 'fg', 'right', camTone=True),
         T('speed_unit', right + 14, base - small['base'], 74, small['cell'], '{{u:speedLc}}', 'k_label', 'fg'),
-        # a camera's limit and how far it is, under the line
-        {'id': 'cam_limit', 'type': 'limit', 'z': 5, 'x': 346, 'y': 454, 'w': 58, 'h': 58},
-        T('cam_dist', 418, 483 - round(small['cell'] / 2), 110, small['cell'], '{{camDist}}', 'k_label', 'fg', showWhen='camSign'),
+        # a speed camera, under the line: what lies under it, then its sign and its words
+        {'id': 'cam_glow', 'type': 'camglow', 'z': 4, 'x': 270, 'y': 380, 'w': 630, 'h': 198, 'sign': CAM['sign'], 'bar': CAM['bar'], 'foot': CAM['foot'], 'soft': CAM['soft'], 'shade': SHADE},
+        {'id': 'cam', 'type': 'camblock', 'own': True, 'z': 5, 'x': 334, 'y': 440, 'w': 486, 'h': 136, 'sign': CAM['sign'], 'text': CAM['text'], 'lines': CAM['lines'],
+         'fonts': CAM['fonts'], 'shadow': dict(SHADOW, r=6)},
         # the song, where BMW has its own; off with the setting
         T('song', 1300, 414, 340, font('ru_title@30')['cell'], '{{mediaTitle}}', 'ru_title@30', 'fg', 'center', ellipsis=True, showWhen='media', toggle='stockMusic', hugged=True),
         T('artist', 1300, 458, 340, font('ru_artist@24')['cell'], '{{mediaArtist}}', 'ru_artist@24', 'fg', 'center', ellipsis=True, showWhen='media', toggle='stockMusic', hugged=True),

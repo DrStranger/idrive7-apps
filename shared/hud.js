@@ -270,6 +270,12 @@
  *             our words left and right [{ at: [x, y, w, h], showWhen, hug: [ids of "hugged" texts] }], "shade" [white, at
  *             night] how much of the map a slate veil round the ones shown now takes at most: no edge, never black; "day"
  *             { color, shadow } those words with the sun up: dark on a white map, no veil.
+ *   camblock  (0.41.0, "BMW + map" alone: cam_block.js) image layer; a speed camera, large: "sign" [middle x, y, px], "text" [left
+ *             edge, room], "lines" { dist, avg, words, fault: what each line stands on (y), lone }, "fonts" { sign, big, unit,
+ *             words, fault, line, sub } (a list: the first that fits)
+ *   camglow   (with it) effect layer under it: the veil round the words ("foot" [y0, y1] its lower end, "soft" px, "shade" as
+ *             contour's), the "bar" [x, y, w, h], the red halo of the "sign". A text with "camTone": true (the speed) takes
+ *             the camera's colour over the limit
  * "shadow" { r, a, rgb } on a text or a nav (0.41.0): a soft dark halo r px wide, for words on a map with no ground of theirs;
  * the widget is 2 r larger on every side than what it says.
  * Any widget: "toggle": "<bool setting>" hides it when that setting is off, "!<setting>" when it is on,
@@ -437,6 +443,7 @@ const shaders = require('./shaders');
 const calibration = require('./calibration');
 const Car = require('./kit/car');
 const Waze = require('./waze');
+const CamBlock = require('./cam_block');            // 0.41.0: a camera large under the speed ("BMW + map")
 const StockMap = require('./stock_map');            // 0.41.0: the theme "BMW + map": the map cut out, BMW's own dials round it
 const Screen = require('./screen');
 const badges = require('./badges');
@@ -476,7 +483,7 @@ const CLAIM_MS = 1000;
 
 const BOOST_SCALE = { factor: 0.01, offset: 0, invalid: 255 }; // see header comment
 // the widget types drawn as pixels (image layers, packed into sheets unless "own": true); the rest are shaders
-const IMAGE_TYPES = { text: true, scale: true, stripe: true, badge: true, gridlabels: true, icon: true, swatchimg: true, nav: true, garland: true, limit: true };
+const IMAGE_TYPES = { text: true, scale: true, stripe: true, badge: true, gridlabels: true, icon: true, swatchimg: true, nav: true, garland: true, limit: true, camblock: true };
 // 0.39.0: a widget the whole theme stands on: cluster-render refusing it (a shader that does not compile) is a layout that can't be drawn
 const VITAL = { rim: true, contour: true };
 const CAM_PLATE_MS = 6000;         // 0.39.0: a theme with a "limit" sign: how long a new camera under the limit is in the warnings box too
@@ -2681,7 +2688,7 @@ class HudApp {
         if (this.camsDemo.playing()) return null;
         const parked = this.camsDemo.parkedWhy();
         if (parked) return parked;
-        const why = this._alertsDemoWhy();
+        const why = this._alertsDemoWhy(!!this.camBlock);
         if (why === 'off' || why === 'held' || why === 'notready') return why;
         const cw = this._camsWhy();
         if (cw) return cw;
@@ -2711,7 +2718,7 @@ class HudApp {
         return null;
     }
     /** As _alertsDemoWhy for the cameras' show (its tick stops it by these): the cluster, then the cameras' switches. */
-    _camsDemoWhy() { return this._alertsDemoWhy() || this._camsWhy(); }
+    _camsDemoWhy() { return this._alertsDemoWhy(!!this.camBlock) || this._camsWhy(); }
     /**
      * The HUD engine's directions window can carry the camera now (cams_show.js route 'own'): { ok, why, name, id }: why
      * 'cluster' (this is the cluster's engine), 'wocHeld' (0.34 smart HUD: stepped aside for Maps on cluster's HUD map),
@@ -2749,15 +2756,16 @@ class HudApp {
      * 'noWidgets' (the theme drawn has no alert block: a calibration picture, an own my_* layout made without one),
      * 'notag' (the DEMO tag can't be on the cluster: no room for it, its layer refused, in error, waiting or stalled,
      * its connection down). A demo warning must never be up where the driver can't see it marked as one.
+     * camOwn: asked for the cameras' show in a theme that draws the camera itself (cam_block.js): it needs no alert block.
      */
-    _alertsDemoWhy() {
+    _alertsDemoWhy(camOwn) {
         // while the drive demo plays (it stops first) its drive mode stands in for the car's: judge by the car's own
         const keep = this.demo && this.demo.playing() && this.demoKeep;
         if (this._chosenName(keep ? { mode: keep.mode, variant: keep.variant || null, phev: keep.phev || null } : null) === 'off') return 'off';
         const ts = this.targetState, away = !!ts && ts.state !== 'shown' && ts.state !== 'lingering';
         if ((this.screen && this.screen.yielded) || this.claimBy || (away && ts.holder)) return 'held';
         if (!this.client.ready || this.vstate.hold() || away || !this.activeName || this.activeName === 'off') return 'notready';
-        if (!this._alertWidgets()) return 'noWidgets';
+        if (!camOwn && !this._alertWidgets()) return 'noWidgets';
         if (this._demoTagWhy()) return 'notag';
         return null;
     }
@@ -3696,7 +3704,7 @@ class HudApp {
         this.activeName = name;
         this.mapLayout = false;
         this.mapStrict = false;
-        this.limitUp = false; this.camPlate = null; this.lightsOn = false;
+        this.limitUp = false; this.camBlock = null; this.camPlate = null; this.lightsOn = false;
         this.ownUp = false;
         this.mapRect = null;
         this.mapShown = this.setting('mapUp');
@@ -3815,6 +3823,7 @@ class HudApp {
             && !(keepStrip && w.stripRow))
             .map((w) => (this._cameraOn() && isNum(w.cameraY) ? Object.assign({}, w, { y: w.cameraY }) : w.stripRow ? Object.assign({}, w) : w));
         this.limitUp = shown.some((w) => w.type === 'limit');
+        this.camBlock = shown.some((w) => w.type === 'camblock') ? new CamBlock(this) : null;
         this.shown = shown;              // for a scale to find its rev bar (driver camera wings)
         this._setNeeds(shown);
         // a fitted layout's grown text boxes overlap, and overlapping image widgets never share a sheet: spread over more
@@ -4867,6 +4876,7 @@ class HudApp {
     _update(x, now, force) {
         const w = x.w;
         if (w.type === 'contour') { this.stock.sync(); return; }
+        if (w.type === 'camblock' || w.type === 'camglow') { if (this.camBlock) this.camBlock.update(x, now, force); return; }
         // "showWhen" on a widget with a layer of its own (a box, a fill), or "navHide" on an effect while the nav shows a
         // turn: the layer shown or hidden, without a rebuild
         const navFx = w.navHide === true && !IMAGE_TYPES[w.type] && w.type !== 'atext';
@@ -4926,6 +4936,7 @@ class HudApp {
             // 0.33.0: the speed camera's limit sign inside the title's own picture (cam_draw.js signInto: no widget more)
             const sign = s && this.alerts && /\{\{alertTitle\}\}/.test(String(w.text || '')) ? this._camSign() : 0;
             const day = w.shadow && this.stock ? this.stock.day : null;      // 0.41.0: dark words on a light halo, on a map by day
+            if (w.camTone && this.camBlock) role = this.camBlock.tone(role);      // the speed over a camera's limit
             const key = s + '|' + role + (sign ? '|' + sign + '|' + (this.nightOn ? 1 : 0) : '') + (day ? '|day' : '');
             if (!force && key === x.last) return;
             x.last = key; x.lastPaint = now;
@@ -4955,7 +4966,7 @@ class HudApp {
                 color2: w.color2 && role !== 'hot' ? color(this.theme, w.color2) : null,
                 glow: w.glow ? this.theme.glow : 0,
             });
-            this._blitDiff(x, pad ? hudText.shade(buf, w.w, w.h, day ? day.shadow : w.shadow) : buf);
+            this._blitDiff(x, pad ? hudText.shade(buf, w.w, w.h, day ? day.shadow : w.camTone && this.camBlock ? this.camBlock.halo(w.shadow, role) : w.shadow) : buf);
         } else if (w.type === 'icon') {
             const gone = this._iconGone(x);
             if (gone !== (x.gone || false)) {

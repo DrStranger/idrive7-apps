@@ -145,7 +145,7 @@ const isNum = (v) => typeof v === 'number' && isFinite(v);
 const rectsOf = (w) => (Array.isArray(w.boxes) ? w.boxes : Array.isArray(w.tiles) ? w.tiles : [w])
     .filter((b) => b && isNum(b.x) && isNum(b.y) && isNum(b.w) && isNum(b.h))
     .map((b) => ({ id: b === w ? String(w.id) : w.id + '.' + b.id, x: b.x, y: b.y, w: b.w, h: b.h }));
-const fontsOfW = (w) => [w.font].concat(Array.isArray(w.fit) ? w.fit : []).filter((f) => typeof f === 'string');
+const fontsOfW = (w) => [w.font].concat(Array.isArray(w.fit) ? w.fit : [], ...Object.keys(w.fonts || {}).map((k) => w.fonts[k])).filter((f) => typeof f === 'string');
 const hit = (a, b) => a.x < b[2] && a.x + a.w > b[0] && a.y < b[3] && a.y + a.h > b[1];
 
 /**

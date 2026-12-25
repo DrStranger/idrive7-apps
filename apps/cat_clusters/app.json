@@ -42,6 +42,7 @@
     "pick_sheet.js",
     "waze.js",
     "stock_map.js",
+    "cam_block.js",
     "previews.js",
     "sensors.js",
     "badges.js",

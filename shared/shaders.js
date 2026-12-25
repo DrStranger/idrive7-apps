@@ -2031,4 +2031,50 @@ void main() {
 }
 `;
 
-module.exports = { shiftbar: SHIFTBAR, arc: ARC, revbar: REVBAR, lights: LIGHTS, fill: FILL, box: BOX, grid: GRID, segbar: SEGBAR, mdash: MDASH, mtach: MTACH, sdash: SDASH, boxes: BOXES, atext: ATEXT, meter: METER, gmeter: GMETER, revarc: REVARC, tiles: TILES, ribbon: RIBBON, deco: DECO, mview: MVIEW, vdash: VDASH, rim: RIM, contour: CONTOUR };
+const CAMGLOW = `// What lies under a speed camera's sign and words on the theme "BMW + map" (GLSL ES 1.00; shared/cam_block.js). From below:
+// a slate veil on the map round them (white words on a map that may be white; the colour of a phone's map by night, so a
+// dark one stays as it is, and none by day), with no edge to see and gone before BMW's numbers (u_foot); a red halo round the
+// sign, well over the limit; the bar that empties towards the camera, on a soft halo of its own.
+//   u_size px, u_words x0, y0, x1, y1 the sign and the words, u_dark how much of the map the veil takes there, u_soft px it
+//   goes out over, u_foot y from which the veil and the halo go and where they are gone, u_sign its middle and radius, u_halo 0..1 the red halo, u_breath
+//   what it is times (it breathes), u_bar x, y, w, h, u_val 0..1 how much of it is left, u_ink the words' colour (the bar's
+//   track, thin) and whether there is a bar, u_tone the bar's, u_under the halo's colour and strength
+precision highp float;
+varying vec2 v_uv;
+uniform vec2 u_size;
+uniform vec4 u_words;
+uniform float u_dark;
+uniform float u_soft;
+uniform vec2 u_foot;
+uniform vec3 u_sign;
+uniform float u_halo;
+uniform float u_breath;
+uniform vec4 u_bar;
+uniform float u_val;
+uniform vec4 u_ink;
+uniform vec3 u_tone;
+uniform vec4 u_under;
+
+vec4 lay(vec4 low, vec3 c, float a) { return vec4(low.rgb * (1.0 - a) + c * a, 1.0 - (1.0 - low.a) * (1.0 - a)); }
+
+void main() {
+    vec2 p = v_uv * u_size;
+    float foot = 1.0 - smoothstep(u_foot.x, u_foot.y, p.y);
+    vec4 o = vec4(0.0);
+    float veil = 1.0 - smoothstep(0.0, u_soft, length(max(max(u_words.xy - p, p - u_words.zw), 0.0)));
+    o = lay(o, vec3(0.110, 0.141, 0.188), u_dark * veil * foot);
+    float r = max(length(p - u_sign.xy) - u_sign.z, 0.0);
+    o = lay(o, vec3(1.0, 0.16, 0.13), 0.9 * u_halo * u_breath * exp(-r / 9.0) * (1.0 - smoothstep(16.0, 34.0, r)) * foot);
+    float h = u_bar.w * 0.5;
+    vec2 q = p - vec2(u_bar.x + h, u_bar.y + h);
+    float len = u_bar.z - u_bar.w, d = length(vec2(q.x - clamp(q.x, 0.0, len), q.y)) - h;
+    float on = clamp(0.5 - d, 0.0, 1.0);
+    o = lay(o, u_under.rgb, u_under.a * u_ink.a * (1.0 - smoothstep(2.0, 11.0, d)));
+    o = lay(o, u_ink.rgb, 0.3 * u_ink.a * on);
+    float full = length(vec2(q.x - clamp(q.x, 0.0, len * u_val), q.y)) - h;
+    o = lay(o, u_tone, u_ink.a * clamp(0.5 - full, 0.0, 1.0) * step(0.002, u_val));
+    gl_FragColor = vec4(o.rgb / max(o.a, 0.004), o.a);
+}
+`;
+
+module.exports = { shiftbar: SHIFTBAR, arc: ARC, revbar: REVBAR, lights: LIGHTS, fill: FILL, box: BOX, grid: GRID, segbar: SEGBAR, mdash: MDASH, mtach: MTACH, sdash: SDASH, boxes: BOXES, atext: ATEXT, meter: METER, gmeter: GMETER, revarc: REVARC, tiles: TILES, ribbon: RIBBON, deco: DECO, mview: MVIEW, vdash: VDASH, rim: RIM, contour: CONTOUR, camglow: CAMGLOW };

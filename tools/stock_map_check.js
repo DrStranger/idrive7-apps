@@ -735,7 +735,7 @@ async function main() {
         ok(!got.length, '10 a layout cluster-render would refuse is refused here, by name', J(got));
         // the words stand on the map, clear of BMW's numbers, of the phone's arrow and of one another
         const box = (w) => { const p = w.shadow ? 2 * w.shadow.r : 0; return [w.x + p, w.y + p, w.x + w.w - p, w.y + w.h - p]; }, hit = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
-        const words = LAYOUT.widgets.filter((w) => w.type !== 'contour'), arrow = [896, 478, 996, 568], c = { points: UNDER.clear.outline, round: UNDER.clear.round, feather: UNDER.clear.feather };      // the smaller of the two shapes
+        const words = LAYOUT.widgets.filter((w) => w.type !== 'contour' && w.type !== 'camglow'), arrow = [896, 478, 996, 568], c = { points: UNDER.clear.outline, round: UNDER.clear.round, feather: UNDER.clear.feather };      // the smaller of the two shapes
         const on = words.filter((w) => NUMBERS.concat([arrow]).some((b) => hit(box(w), b))).map((w) => w.id);
         const pairs = []; words.forEach((a, i) => words.slice(i + 1).forEach((b) => { if (hit(box(a), box(b))) pairs.push(a.id + '+' + b.id); }));
         const faint = words.filter((w) => { const b = box(w); return StockMap.shows(c, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2) < (w.type === 'text' ? 0.9 : 0.6); }).map((w) => w.id);
@@ -747,7 +747,6 @@ async function main() {
         const D = await drive(), night = sky === 'by night', day = sky === 'by day';
         D.h._sunPlace = () => (day || night ? [44.8, 20.5] : null);
         D.h._sunNight = () => night;
-        D.h._limitNow = () => ({ lim: 60, dist: '350 m' });
         D.g.phone = true; D.kmh = 88;
         const said = { turn: 'right', turn_exit_deg: 0, turn_dist: '400 m', turn_src: 'carplay', turn_age_ms: 300 }, say = D.say;
         D.say = () => say(said);
@@ -760,7 +759,7 @@ async function main() {
         for (const t of [['Дорога на юг', 'Ночной экспресс'], ['Очень длинное название песни', 'Ансамбль песни и пляски'], ['Ї', 'Я']]) { D.song = t; await D.on(1500); seen[t[0].slice(0, 5)] = words(D); }
         const all = [none].concat(Object.keys(seen).map((k) => seen[k])), low = [];
         all.forEach((q) => Object.keys(q.on).forEach((id) => { const need = id === 'speed' ? 3 : 4.5, w = q.on[id]; if (!(w.white >= need && w.dark >= need && w.rim === 0)) low.push([id, w]); }));
-        const ids = ['speed', 'speed_unit', 'cam_dist', 'nav'];
+        const ids = ['speed', 'speed_unit', 'nav'];
         ok(none.day === day && ids.every((id) => none.on[id]) && !none.on.song && ['song', 'artist'].every((id) => all.slice(1).every((q) => q.on[id])) && !low.length && clean(D),
             '11 ' + sky + ': ' + (day ? 'dark words, ' : 'white words, ') + 'every one at least 4.5 : 1 (the speed 3 : 1) on a white map and on a dark one, a tenth of what is round it left out, its halo whole: least '
             + Math.min.apply(null, [].concat.apply([], all.map((q) => Object.keys(q.on).filter((id) => id !== 'speed').map((id) => Math.min(q.on[id].white, q.on[id].dark))))).toFixed(1), why(D, [low, none]));
@@ -775,7 +774,7 @@ async function main() {
             D.g.log.length = 0; D.h._sunNight = () => true;
             await D.on(62000);
             const then = words(D);
-            ok(then.day === false && Object.keys(then.on).length >= 6 && Object.keys(then.on).every((id) => then.on[id].white >= (id === 'speed' ? 3 : 4.5)) && !D.g.log.some((l) => /^(layer|drop|host|unhost)/.test(l)) && clean(D),
+            ok(then.day === false && Object.keys(then.on).length >= 5 && Object.keys(then.on).every((id) => then.on[id].white >= (id === 'speed' ? 3 : 4.5)) && !D.g.log.some((l) => /^(layer|drop|host|unhost)/.test(l)) && clean(D),
                 '11 ... sunset on the move: within a minute the words are white and the veil is there, with no layer made anew and no gap in the map', why(D, [then, D.g.log]));
         }
         D.stop();
@@ -784,7 +783,8 @@ async function main() {
     console.log(passed + ' ok, ' + failed + ' failed (' + (hr0()[0] - START) + ' s)');
     process.exit(failed ? 1 : 0);
 }
-main().catch((e) => { console.log('FAIL the check itself: ' + (e && e.stack || e)); process.exit(1); });
+if (require.main === module) main().catch((e) => { console.log('FAIL the check itself: ' + (e && e.stack || e)); process.exit(1); });
+else module.exports = { drive, clock, clean, why, ok, words, contrast, lum, lay, mapAt, over, shaders, LAYOUT, UNDER, NUMBERS, SIGN, SHARED, KIT, APP, HERE, counts: () => ({ passed, failed }) };      // tools/cams_map_check.js
 
 /* ---------------- --mutants: a safety rule broken on purpose, each in a copy ---------------- */
 
@@ -806,7 +806,7 @@ function mutants() {
         ['"up to the numbers" is the shape that lies under them', S, "return this._edge() === 'clear' ? this.w.clear : this.w;", 'return this.w;'],
         ['dark words by night too', S, '!h._sunNight() && this.w.day', 'this.w.day'],
         ['dark words while the time is not known', S, 'h._sunPlace() && !h._sunNight()', '!h._sunNight()'],
-        ['dark words with their dark halo', H, 'day ? day.shadow : w.shadow) : buf', 'w.shadow) : buf'],
+        ['dark words with their dark halo', H, 'day ? day.shadow : w.camTone', 'w.camTone'],
         ['the words are not painted anew at sunset', H, "(day ? '|day' : '')", "''"],
         ['the halo of our words cut off', H, 'const haloRoom = (w) => (w.shadow ? 2 * w.shadow.r : 0);', 'const haloRoom = (w) => (w.shadow ? w.shadow.r : 0);'],
         ['our words without their halo', 'shared/hud_text.js', '(1 - Math.exp(-halo[i] / 12)) * o.a', '0'],

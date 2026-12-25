@@ -62,6 +62,8 @@ const TYPES = {
     deco: [],
     nav: [],
     limit: [],
+    camblock: ['sign', 'text', 'lines', 'fonts', 'shadow'],
+    camglow: ['sign', 'bar', 'foot', 'soft', 'shade'],
     contour: ['outline', 'round', 'feather', 'under', 'cover', 'light', 'clear', 'hole', 'plate'],
 };
 const MAP_FRAME = [1088, 480];      // the phone's picture (hud.js MAP_SLOT's size)

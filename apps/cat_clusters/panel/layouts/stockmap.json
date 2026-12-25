@@ -222,15 +222,6 @@
               56
             ],
             "showWhen": "navUp"
-          },
-          {
-            "at": [
-              350,
-              462,
-              156,
-              42
-            ],
-            "showWhen": "camSign"
           }
         ],
         [
@@ -269,7 +260,8 @@
           36,
           48
         ]
-      }
+      },
+      "camTone": true
     },
     {
       "id": "speed_unit",
@@ -294,36 +286,105 @@
       }
     },
     {
-      "id": "cam_limit",
-      "type": "limit",
-      "z": 5,
-      "x": 346,
-      "y": 454,
-      "w": 58,
-      "h": 58
+      "id": "cam_glow",
+      "type": "camglow",
+      "z": 4,
+      "x": 270,
+      "y": 380,
+      "w": 630,
+      "h": 198,
+      "sign": [
+        391,
+        499,
+        100
+      ],
+      "bar": [
+        461,
+        508,
+        216,
+        5
+      ],
+      "foot": [
+        532,
+        577
+      ],
+      "soft": 84,
+      "shade": [
+        0.54,
+        0.68
+      ]
     },
     {
-      "id": "cam_dist",
-      "type": "text",
+      "id": "cam",
+      "type": "camblock",
+      "own": true,
       "z": 5,
-      "x": 398,
-      "y": 445,
-      "w": 150,
-      "h": 76,
-      "text": "{{camDist}}",
-      "font": "k_label",
-      "color": "fg",
-      "align": "left",
+      "x": 334,
+      "y": 440,
+      "w": 486,
+      "h": 136,
+      "sign": [
+        391,
+        499,
+        100
+      ],
+      "text": [
+        460,
+        340
+      ],
+      "lines": {
+        "dist": [
+          494,
+          543
+        ],
+        "avg": [
+          494,
+          543
+        ],
+        "words": [
+          497,
+          534
+        ],
+        "fault": [
+          483,
+          514,
+          543
+        ],
+        "lone": 512
+      },
+      "fonts": {
+        "sign": "k_speed",
+        "big": [
+          "k_cam"
+        ],
+        "unit": "ru_title@30",
+        "words": [
+          "ru_title@40",
+          "ru_title@34",
+          "ru_title@30"
+        ],
+        "fault": [
+          "ru_title@34",
+          "ru_title@30"
+        ],
+        "line": [
+          "ru_title@25",
+          "ru_artist@22"
+        ],
+        "sub": [
+          "ru_artist@22",
+          "ru_artist@20"
+        ]
+      },
       "shadow": {
-        "r": 10,
+        "r": 6,
         "a": 0.54,
         "rgb": [
           28,
           36,
           48
         ]
-      },
-      "showWhen": "camSign"
+      }
     },
     {
       "id": "song",
