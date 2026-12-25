@@ -254,6 +254,8 @@ export type CarHealth = {
   };
   /** what the owner's papers say was done (receiver 0.38.0); null: no such paper */
   service?: CarService | null;
+  /** what the car read out of its own fault memory, where `bmw` has no list to hold it (receiver 0.46.0) */
+  faults?: Faults | null;
   /** what BMW says of the car between the trips (receiver 0.41.0); null: the page is of another car than the one that drove last */
   bmw?: Bmw | null;
 };
@@ -389,8 +391,9 @@ export type BmwCar = {
 
 /**
  * An entry of the car's fault memory. unit: the control unit's address. title: what it means, or null; then text may say what kind of
- * entry it is. sure: how far the title can be trusted; by: whose it is, our table's or Claude's; last: only of one that is gone. back: when it
- * came back after it was gone (backs: how often), first stays. wait: nobody has looked for its meaning yet.
+ * entry it is. sure: how far the title can be trusted; by: whose it is, our table's, BMW's own words (the owner's files) or Claude's; last: only of
+ * one that is gone. back: when it came back after it was gone (backs: how often), first stays. wait: nobody has looked for its meaning yet.
+ * now: whether it is there now, by the car's own reading (receiver 0.46.0); null: only BMW has it. seen_car: when the car saw it last.
  */
 export type Fault = {
   id: string;
@@ -402,18 +405,37 @@ export type Fault = {
   text: string | null;
   care: 'show' | 'soon' | null;
   sure: 'known' | 'likely' | null;
-  by: 'table' | 'claude' | null;
+  by: 'table' | 'bmw' | 'claude' | null;
   src: string[];
   first: number;
   back: number | null;
   backs: number;
   fresh: boolean;
   wait: boolean;
+  now?: boolean | null;
+  from?: 'car' | 'bmw' | 'both';
+  seen_car?: number | null;
   last?: number;
 };
 
-/** The entries as the phone app gets them too (server/APP.md). busy: codes without a meaning are being looked up; why: why they are not. whole: false when BMW cut the list off. */
-export type Faults = { v: 1; at: number | null; n: number | null; whole: boolean; busy: boolean; why: string | null; items: Fault[]; gone: Fault[] };
+/**
+ * The entries as the phone app gets them too (server/APP.md). busy: codes without a meaning are being looked up; why: why they are not. whole: false when BMW cut the list off.
+ * at: BMW's list; car_at: the car's own reading; cleared: the last clear in the car: units, how many entries were there (n, null: unknown) and how many are back.
+ */
+export type Faults = {
+  v: 1;
+  at: number | null;
+  n: number | null;
+  whole: boolean;
+  busy: boolean;
+  why: string | null;
+  items: Fault[];
+  gone: Fault[];
+  car_at?: number | null;
+  cleared?: { at: number; units: number; back: number; n: number | null } | null;
+  /** how many control units answered that reading */
+  car_units?: { ok: number; refused: number; silent: number } | null;
+};
 
 /**
  * «По данным BMW» of /ui/api/car. state none: the BMW container has not answered yet. first: the block stands above the tyres, else it

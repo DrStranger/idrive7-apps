@@ -4,7 +4,7 @@
  * runs on the server. The trips are synthetic: a car "car-demo", positions around 10N 10E (open land, not a real route),
  * a city drive, a motorway run, a track day with launches, a short hop, one still on the way and one with a gap.
  *
- *   node server/web/dev/seed.cjs [--data DIR] [--port 8091] [--fresh] [--reader] [--car] [--bmw[=SCENE]]
+ *   node server/web/dev/seed.cjs [--data DIR] [--port 8091] [--fresh] [--reader] [--car] [--read] [--bmw[=SCENE]]
  *
  * It fills DIR (default server/data-dev, ignored by git) once, then keeps serving it on 127.0.0.1:PORT with the owner's
  * login dev / dev-password-12 (the login page: RECV_UI_PASS migrated into DIR/auth/owner.json at the first start, the
@@ -31,6 +31,9 @@
  * or a state with its reason as the container names them, e.g. on:limit, on:net, on:setup, ready:expired, off:bad_id.
  * It also says what car this is (BMW_CARD, basic.json): the terms of «Техсостояние» are then worked out for it, and its gearbox is asked for.
  * Without --bmw the page says «Модуль BMW ещё не отвечал», or, after an earlier run with it, «не отвечает с ...».
+ *
+ * --read plays the car's app «Ошибки» (POST /api/v1/faults): a reading of yesterday, and one of just now, after a clear in three units: some entries are gone, one is back,
+ * one unit was silent. With --bmw its list and BMW's are one, without it the list stands by itself on «Состояние».
  *
  * «Приборы» has its own dashboards in every state a card can have (seedDash, once a DIR; a DIR from before 0.44.0: --fresh): a draft, one with
  * something wrong in it, on its way, in the car, on the cluster, an older one there, a refused one; and a second car, car-older, whose
@@ -646,6 +649,18 @@ function playBmw(plan) {
     return setInterval(step, 1000);
 }
 
+/** --read: what the car read out of its fault memory itself, twice, as Cat Clusters sends it. The codes are those of BMW_FAULTS and one more. */
+async function playRead(port) {
+    const HOUR = 3600000, send = (o) => {
+        const b = JSON.stringify(Object.assign({ v: 1, scope: 'stored', cleared: null }, o));
+        return req(port, { method: 'POST', path: '/api/v1/faults', body: b, headers: { authorization: 'Bearer ' + TOKEN, 'x-car-id': CAR, 'x-car-now': String(Date.now()), 'content-type': 'application/json', 'content-length': Buffer.byteLength(b) } });
+    };
+    const ok = [[18, null, 'ok'], [24, null, 'ok'], [41, null, 'ok'], [42, null, 'ok'], [64, null, 'ok'], [109, null, 'ok']], t = Date.now();
+    await send({ at: t - 26 * HOUR, units: ok, list: [[64, '804081', 8], [109, '802A1E', 8], [18, '213601', 9], [64, '804070', 8], [24, 'CF3999', 8], [42, '0A1234', 9], [41, '480A12', 9]] });
+    const r = await send({ at: t - 30000, units: ok.map((u) => (u[0] === 109 ? [109, null, 'silent'] : u)), list: [[18, '213601', 9], [42, '0A1234', 8], [41, '480A12', 9]], cleared: { at: t - 70000, units: [18, 24, 64] } });
+    process.stdout.write('the car read its fault memory: ' + r.status + '\n');
+}
+
 /** --bmw --reader: the bridge's dictionary of fault codes (tg/faults.js), a minute later: one that «was found», one that was not. */
 function playWords() {
     const out = path.join(DATA, 'tg', 'out');
@@ -783,6 +798,7 @@ async function main() {
     }
     await seedDash(srv.port);
     const car = args.includes('--car') ? playCar(srv.port) : null;
+    if (args.includes('--read')) await playRead(srv.port);
     if (car) process.stdout.write('playing the car: it fetches the dashboards that are sent to it\n');
     // a pairing request waiting on /cars: the window open and one car asking
     await form(srv.port, '/cars/open');
