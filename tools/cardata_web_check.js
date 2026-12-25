@@ -1221,7 +1221,7 @@ async function checkAnswers() {
     const REFRESH = '<meta http-equiv="refresh" content="5">';
     let x = await all();
     ok(x.same && JSON.stringify(x.bmw) === JSON.stringify(NONE) && x.st.json.bmw === null && 'bmw' in x.st.json && quiet(x), '7 before the helper ever ran: `bmw` whole in /ui/api/car, /api/app/v1/car the same text, `state.bmw` null', [x.same, x.st.json.bmw]);
-    ok(Object.keys(x.site.json).join() === 'message,cars,car,counting,tyres,fuel,service,bmw' && /"service":null,"bmw":\{/.test(x.site.text), '7 ... `bmw` is the last key, after `service`', Object.keys(x.site.json).join());
+    ok(Object.keys(x.site.json).join() === 'message,cars,car,counting,tyres,fuel,service,faults,bmw' && /"service":null,"faults":null,"bmw":\{/.test(x.site.text), '7 ... `bmw` is the last key, after `service`', Object.keys(x.site.json).join());
     const tail = x.old.text.slice(x.old.text.indexOf('<main>'));
     ok(/<p>Поездок пока нет[^<]*<\/p><p><a href="\/car\/health">Техсостояние<\/a>: [^<]*<\/p><p class="muted">По данным BMW<br>Модуль BMW ещё не отвечал\. На сервере: docker compose ps cardata; docker compose logs cardata\. Если папок нет: mkdir -p data\/cams\/in data\/tg data\/cardata\/in bmw-keys &amp;&amp; sudo chown -R 1000:1000 data bmw-keys<\/p><\/main>/.test(tail) &&
         tail.indexOf('<form') < 0 && tail.indexOf('<h2') < 0 && x.old.text.indexOf(REFRESH) < 0 && noScript(x), '7 the old page then: «По данным BMW» as one quiet line at the very bottom, no heading, escaped, no button, no refresh', tail.slice(0, 600));

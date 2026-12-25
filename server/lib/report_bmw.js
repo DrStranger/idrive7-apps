@@ -12,7 +12,9 @@
  *   await bmw.card(car)             the card of basic.json (car_card.js clean) as an object that stays the same while the file says the same, null for another car or without the file. Never rejects.
  *                                   Which car here is BMW's: whose(), below
  *   await bmw.holds()               why no message of ours may go now ('no_dir', 'bridge_off', 'no_chat'), or null
- *   await bmw.faults(car)           what the saved faults are, as GET /api/app/v1/faults has it (faults.js answer). Never rejects
+ *   await bmw.faults(car)           what the saved faults are, as GET /api/app/v1/faults has it (faults.js answer): by BMW and by the car itself. Never rejects
+ *   await bmw.carOwn(car)           the same by the car itself alone, for a page whose block of BMW's has no list; null: the car never read it. Never rejects
+ *   bmw.words(keys, typeOf)         what these codes mean, for the car (faults.js words)
  *   await bmw.memory(car)           what the table of the car's state must know of them (faults.js entriesOf), [] for another car or on any trouble. Never rejects
  *   bmw.html(b)                     the same as the old page's block «По данным BMW» (no script; every string escaped)
  *   await bmw.action(req, res, name)   POST /bmw/connect | disconnect | refresh: a 303 to /car?m=<code>, a counter in control.json
@@ -197,7 +199,10 @@ function make(o) {
         return r.why && CANNOT.test(r.why) ? null : State.cleanSaid(r.value);
     }
 
-    const faultList = Faults.make({ cfg, log, rs, readOut, trouble, dirs: () => o.dirs(), series: series || null });
+    const faultList = Faults.make({
+        cfg, log, rs, readOut, trouble, dirs: () => o.dirs(), series: series || null, car: o.carFaults || null, dtc: o.dtc || null,
+        itsCar: async () => { const w = await whose(); return w.car === null ? o.newestCar() : w.car; }
+    });
 
     /** Of a car's trips: the end of the latest one with a known clock (ms | null), and whether one is coming in right now. */
     function tripsOf(car, now) {
@@ -235,8 +240,11 @@ function make(o) {
                 warn: { lock: warn.lock, open: warn.open, bound: on && await bound() }
             }, W);
             if (v.car) {
-                v.faults = await listOf(v.car.faults, car);
-                v.car.faults_more = v.faults !== null && v.faults.items.length + v.faults.gone.length > 0;
+                v.faults = await listOf(v.car.faults, car, true);
+                // the car has read its memory since BMW counted: the number is that of the list, or one that was cleared would go on being counted for days
+                const n = F.f.dtc_n, was = Math.max(n ? n.t : 0, v.faults && v.faults.at || 0);
+                if (v.faults && v.faults.car_at !== null && v.faults.car_at > was) v.car.faults = v.faults.items.length;
+                v.car.faults_more = v.faults !== null && (v.faults.items.length + v.faults.gone.length > 0 || v.faults.car_at !== null);
                 v.car.faults_care = Faults.careOf(v.faults);
             }
             return v;
@@ -255,18 +263,36 @@ function make(o) {
         }
     }
 
-    /** The saved faults, or null: any trouble with them takes nothing else of the block along. */
-    async function listOf(n, car) {
-        try { return await faultList.view(n, async () => o.done(typeof car === 'string' ? car : await o.newestCar())); } catch (e) { trouble('faults', e.code || 'error'); return null; }
+    /** The car that is asked for, else the one that drove last; before the first trip the only one that read its memory. */
+    async function idOf(car) {
+        if (typeof car === 'string') return car;
+        const last = await o.newestCar(), told = last === null && o.carFaults ? await o.carFaults.cars() : [];
+        return last === null && told.length === 1 ? told[0] : last;
+    }
+
+    /** The saved faults, or null: any trouble with them takes nothing else of the block along. its: with BMW's list. */
+    async function listOf(n, car, its) {
+        try {
+            const id = await idOf(car);
+            return await faultList.view(n, async () => o.done(id), id, its);
+        } catch (e) { trouble('faults', e.code || 'error'); return null; }
     }
 
     async function memory(car) {
-        try { return await isIts(car) ? await faultList.entries() : []; } catch (e) { trouble('faults', e.code || 'error'); return []; }
+        try { return await faultList.entries(car, await isIts(car)); } catch (e) { trouble('faults', e.code || 'error'); return []; }
+    }
+
+    /** What the car itself read, where BMW's block has no room for it (BMW is not connected, or tells of another car); null: it never told. Never rejects. */
+    async function carOwn(car) {
+        try {
+            const id = await idOf(car);
+            return id !== null && o.carFaults && await o.carFaults.read(id) !== null ? await listOf(null, id, false) : null;
+        } catch (e) { trouble('faults', e.code || 'error'); return null; }
     }
 
     async function faults(car) {
         const b = await view(car);
-        return b === null ? Faults.none(null, Faults.OTHER_RU) : b.faults || Faults.none(b.car ? b.car.faults : null, Faults.NONE_RU);
+        return (b !== null && b.faults) || await carOwn(car) || (b === null ? Faults.none(null, Faults.OTHER_RU) : Faults.none(b.car ? b.car.faults : null, Faults.NONE_RU));
     }
 
     const figure = (v, dec, unit) => (isNum(v) ? X.num(v, dec) + ' ' + unit : '—');
@@ -290,23 +316,29 @@ function make(o) {
 
     /** The list behind «Сохранённых ошибок», folded: by control unit, what is gone below. */
     function faultsHtml(d) {
+        const own = d.car_at !== null, newer = own && (d.at === null || d.car_at >= d.at);
         const row = (x) => {
             const wait = d.busy && x.wait, src = x.src.map((u) => '<a target="_blank" rel="noreferrer noopener" href="' + esc(u) + '">' + esc(new URL(u).hostname.replace(/^www\./, '')) + '</a>').join(', ');
-            const sure = x.sure === null ? L.faultsNo : L.faultsSure[x.sure] + (x.by === 'claude' ? ', ' + L.faultsClaude : '');
-            const small = [x.code, wait ? null : sure, x.back ? L.faultsBack + text.day(x.back) + (x.backs > 1 ? L.faultsTimes(x.backs) : '') : null, 'впервые увидели ' + text.day(x.first), x.last ? 'последний раз ' + text.day(x.last) : null].filter(Boolean).map(esc).concat(src || []).join(' · ');
+            const sure = x.sure === null ? L.faultsNo : x.by === 'bmw' ? L.faultsBmw : L.faultsSure[x.sure] + (x.by === 'claude' ? ', ' + L.faultsClaude : '');
+            const told = !own || x.last ? null : x.now === false ? L.faultsWas : x.now === null ? L.faultsOnly : null;
+            const small = [x.code, told, wait ? null : sure, x.back ? L.faultsBack + text.day(x.back) + (x.backs > 1 ? L.faultsTimes(x.backs) : '') : null, 'впервые увидели ' + text.day(x.first), x.last ? 'последний раз ' + text.day(x.last) : null].filter(Boolean).map(esc).concat(src || []).join(' · ');
+            const marks = [x.now === true && !x.last ? L.faultsNow : null, x.care ? L.faultsCare[x.care] : null, x.fresh ? L.faultsNew : null].filter(Boolean).map((m) => ' <b>' + esc(m) + '</b>').join(' ·');
             return '<li>' + (x.title ? esc(x.title) : '<span class="muted">' + esc(wait ? L.faultsWait : x.text || L.faultsNo) + '</span>') + (x.title && x.text ? '<br>' + esc(x.text) : '') +
-                (x.care ? ' <b>' + esc(L.faultsCare[x.care]) + '</b>' : '') + (x.fresh ? ' <b>' + esc(L.faultsNew) + '</b>' : '') + '<br><span class="muted">' + small + '</span></li>';
+                marks + '<br><span class="muted">' + small + '</span></li>';
         };
         const units = (list) => {
             const by = new Map();
             list.forEach((x) => { by.set(x.unit, (by.get(x.unit) || []).concat(x)); });
             return Array.from(by.values(), (l) => '<p><b>' + esc(l[0].unit_name) + '</b>' + (l[0].unit_short ? ' <span class="muted">' + esc(l[0].unit_short) + '</span>' : '') + '</p><ul>' + l.map(row).join('') + '</ul>').join('');
         };
-        const soon = d.items.filter((x) => x.care === 'soon').length;
-        return '<details><summary>' + esc(L.faultsShow + (soon ? L.faultsSoon(soon) : '')) + '</summary><p class="muted">' + esc(L.at + when(d.at)) + '. ' + esc(L.faultsNote) + '</p>' +
-            (d.whole ? '' : '<p><b>' + esc(L.faultsCut(d.items.length, d.n)) + '</b></p>') + units(d.items) +
+        const soon = d.items.filter((x) => x.care === 'soon').length, deaf = d.car_units ? d.car_units.refused + d.car_units.silent : 0;
+        const theirs = d.at !== null && (!newer || d.items.some((x) => x.from === 'bmw')) ? L.faultsOld + when(d.at) : null, mine = own ? L.faultsCar + when(d.car_at) : null;
+        const at = !own ? L.at + when(d.at) : (newer ? [mine, theirs] : [theirs, mine]).filter(Boolean).join('. ');
+        const wiped = d.cleared ? '<p>' + esc(L.faultsWiped(text.day(d.cleared.at), d.cleared)) + '</p>' : '';
+        return '<details><summary>' + esc(d.items.length ? L.faultsShow + (soon ? L.faultsSoon(soon) : '') : L.faultsNone) + '</summary><p class="muted">' + esc(at) + '. ' + (d.items.length ? esc(L.faultsNote + (d.items.some((x) => x.now === true) ? ' ' + L.faultsNowNote : '')) : '') + '</p>' + wiped +
+            (d.whole ? '' : '<p><b>' + esc(L.faultsCut(d.items.length, d.n)) + '</b></p>') + (deaf ? '<p>' + esc(L.faultsDeaf(deaf)) + '</p>' : '') + (own && d.whole && !d.items.length ? '<p>' + esc(L.faultsClear) + '</p>' : '') + units(d.items) +
             (d.busy || d.why ? '<p class="muted">' + esc(d.busy ? L.faultsBusy : d.why) + '</p>' : '') +
-            (d.gone.length ? '<details><summary>' + esc(L.faultsGone + ': ' + d.gone.length) + '</summary>' + units(d.gone) + '</details>' : '') + '</details>';
+            (d.gone.length ? '<details><summary>' + esc((own ? L.faultsAway : L.faultsGone) + ': ' + d.gone.length) + '</summary>' + units(d.gone) + '</details>' : '') + '</details>';
     }
 
     /**
@@ -455,7 +487,7 @@ function make(o) {
         try { await faultList.step(); } catch (e) { trouble('faults', e.code || 'error'); }
     }
 
-    return { view, values, card, faults, memory, holds: () => holds(cfg.now()), html, action, step };
+    return { view, values, card, faults, carOwn, words: (keys, typeOf) => faultList.words(keys, typeOf), faultsHtml, memory, holds: () => holds(cfg.now()), html, action, step };
 }
 
 module.exports = { make, MAX };
