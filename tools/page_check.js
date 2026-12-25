@@ -4122,7 +4122,7 @@ async function newsChecks() {
         }
         // 0.41: BMW's dials with the map between them: what to update first, where the edge is moved, what is there without a map
         const b = ru.find((x) => x.v === '0.41');
-        if (!b || b.items.length !== 3 || b.todo.length !== 2) bad.push('0.41: ' + (b ? b.items.length + ' lines, ' + b.todo.length + ' to do' : 'none'));
+        if (!b || b.items.length !== 4 || b.todo.length !== 2) bad.push('0.41: ' + (b ? b.items.length + ' lines, ' + b.todo.length + ' to do' : 'none'));
         else if (!/^Тема «BMW \+ карта»/.test(b.items[0][0]) || b.items[0][1].indexOf(mModes) < 0 || !/остаётся приборка BMW$/.test(b.items[2][1]) || !/Cluster renderer/.test(b.todo[0]) || !/^На стоянке/.test(b.todo[1]) || !/«Вид приборов»/.test(b.todo[1])) bad.push('0.41, what: ' + all(b).join(' / '));
         ok(!bad.length, name, bad.join(' | '));
     });

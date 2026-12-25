@@ -953,6 +953,8 @@ Object.assign(RU, {
     'The song goes off here: {0}': 'Песню можно убрать: {0}',
     'A warning of BMW comes up: the map makes room for it by itself': 'Появилось сообщение BMW — карта сама освобождает место',
     'No phone, no map, a fault: BMW\'s own cluster stays': 'Нет телефона, карты или что-то сломалось — остаётся приборка BMW',
+    'The other themes: the pointers of the speed and the revs move quicker and evenly': 'В других темах стрелки скорости и оборотов идут быстрее и ровнее',
+    'Nothing to set up': 'Настраивать ничего не нужно',
     'Update Cluster renderer in the Store first: without it the theme is not in the list': 'Сначала обновите в Store Cluster renderer: без него темы в списке нет',
     'Parked: does the map lie on BMW\'s numbers? Move its edge: {0}': 'На стоянке: карта не лезет на цифры BMW? Сдвиньте край: {0}',
 });

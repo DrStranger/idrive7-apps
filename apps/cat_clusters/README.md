@@ -95,18 +95,20 @@ Every theme fills the cluster and shows its own clock, range and outside tempera
 
 ### BMW + map
 
-«BMW + карта», since 0.41.0: BMW's own cluster stays as it is, its scales, pointers, glow, fuel and temperature, bottom row and lamps, and the phone's map fills the space between the dials and melts into them. There is no frame, no line and no dark patch: cluster-render cuts the map out along a soft outline, and we draw nothing over BMW's own. On the map stand only:
+«BMW + карта», since 0.41.0: BMW's own cluster stays as it is, its scales, pointers, glow, fuel and temperature, bottom row and lamps, and the phone's map fills the space between the dials and melts into them. There is no frame and no plate: cluster-render cuts the map out along a soft outline, and we draw nothing over BMW's own. On the map stand only:
 
 - the speed in figures on the left with a thin line under it, where BMW has its own (that one lies under the map);
 - before a speed camera its limit and how far it is, under the speed;
 - the next turn and the metres to it, over the speed, while there is a route;
 - the song and the artist on the right («Музыка на карте» in More › «Вид приборов» turns them off; BMW's own media block does not show while the map is there).
 
+The words are white with a soft halo, and the map gets a little darker under them, with no edge, so they read on a map that is white by day too.
+
 **When anything is missing, BMW's cluster is simply there, whole:** no phone, no map, the map lost, no speed from the car, an older cluster-render, one that refuses the outline, the app gone. The map shows only while the car's speed is known, and goes when a moving car's speed has not come for 1.5 seconds.
 
 **BMW's warnings come first.** At a Check Control message (a door, a lamp...) the map leaves its place at the bottom at once, at a collision or assistant warning it goes altogether; both come back 1.5 seconds after. A pop-up of BMW's that does not reach apps (a phone call, for one) can't be seen by us.
 
-**«Край карты»** (Edge of the map) in More › «Вид приборов»: closer to the scales, as is, further from the scales. The outline was measured on photos of four cars; on another the dials may sit some pixels elsewhere. Look at it parked: BMW's numbers should be clear of the map.
+**«Край карты»** (Edge of the map) in More › «Вид приборов»: closer to the scales, as is, further from the scales. The outline was measured on photos of four cars; on another the dials may sit some pixels elsewhere. Look at it parked: BMW's numbers should be clear of the map. Further from the scales leaves them clear even where the dials sit 12 pixels elsewhere.
 
 It needs a cluster-render whose hello says `host_contour` 1 (0.9.9; see [Requirements](#requirements)), the map engine, and the map on for the themes. When day turns to night the theme is made anew and BMW's own cluster shows for a second or two.
 
@@ -509,6 +511,8 @@ Cluster Themes RU and HUD Widgets RU were tested on a 2020 X3 M40i: GT3 and Dyno
 - the other themes and layouts on the real screens, including M since its 0.10.0 rework, and the HUD's colours in sunlight;
 - whether BMW's warning lights still show over the dash (start the car with a seat belt off and look);
 - the fuel % from the engine unit, and the Hybrid battery readout on a plug-in hybrid;
+- 0.41.0, **BMW + map**: whether the map's edge lies between this car's dials (a photo parked, by day and by night, with each «Край карты»), whether the speed, the turn and the song read in the sun; how soon BMW's media block goes and comes back; what BMW shows at the bottom middle and whether all of it is in the place kept clear (a door opened); a phone call while the map is there;
+- 0.41.0, **the pointers**: whether they run evenly on the road in Карта, Sport and M View, with no lag behind BMW's own;
 - 0.40.0, **your own dashboards**: the first trial of one on the real cluster (60 seconds, lever in P, both sample warnings, «Вернуть» and «Оставить»), then a drive with it; whether BMW's lamps stay above it (ignition on, a photo of the first seconds); how long the cluster and the HUD stay dark if the renderer goes away under one; how heavy one may be there: the limits come from the themes that drive today, not from a measurement;
 - 0.39.0, **Map**: the whole of it: whether the enlarged map is sharp enough to read at a glance, whether the hood or the edges hide any of it, how it looks in sunlight and at night, whether the phone's arrow is clear of our figures, how smooth the map is on the road, and that a real BMW warning shows in its plate (photos, parked);
 - 0.39.0, **the test over BMW's dials**: engine on, lever in P, doors closed, a photo of the whole cluster with the four stripes: through which left halves BMW's scale is seen; then a door opened: whether BMW's own message shows and the stripes go at once;
