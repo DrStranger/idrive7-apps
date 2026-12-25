@@ -390,7 +390,7 @@
   // bmw.map (server.js phoneMap) gives the rect and the frame's part, stretched over it as on the car. Bench only.
   // ?phone=day / ?phone=night (0.39.0): a street map instead, for a theme that is mostly map (streets and names made up,
   // the same every time); tools/previews.py shoots «Карта» with the night one. ?phone=white: a plain white picture, to see
-  // how much of the map a theme leaves clear.
+  // how much of the map a theme leaves clear. &route=0: the street map with no route on it (a drive without one).
   function streetFrame(night) {
     const P = night
       ? { land: '#1f2a38', block: '#263445', park: '#1f3b38', water: '#12233f', cas: '#17202c', st: '#3c4d63', mid: '#4a5d76', main: '#6b7f9b', hwy: '#8a7a4c', text: '#c5d0de', halo: '#1a2430', route: '#5aa2ff', rcas: '#1d4e9e', poi: '#8fa3bb', sky: '#0e1724' }
@@ -431,7 +431,7 @@
     roads.forEach((r) => line(r[0], r[1] + 3, P.cas));
     roads.forEach((r) => line(r[0], r[1], r[2]));
     const route = [[0, 0], [0, 60], [30, 240], [200, 246], [600, 250], [980, 420], [1500, 640]];
-    line(route, 17, P.rcas); line(route, 12, P.route);
+    if (!/[?&]route=0/.test(location.search)) { line(route, 17, P.rcas); line(route, 12, P.route); }
     if (night) { const s = g.createLinearGradient(0, 0, 0, 90); s.addColorStop(0, 'rgba(14,23,36,.75)'); s.addColorStop(1, 'rgba(14,23,36,0)'); g.fillStyle = s; g.fillRect(0, 0, 1088, 90); }
     // names
     const lab = (s, x, y, a, px, col) => { const q = pr(x, y); g.save(); g.translate(q[0], q[1]); g.rotate(a); g.font = '600 ' + px + 'px "Helvetica Neue", Arial'; g.textAlign = 'center'; g.lineWidth = 4; g.strokeStyle = P.halo; g.lineJoin = 'round'; g.strokeText(s, 0, 0); g.fillStyle = col || P.text; g.fillText(s, 0, 0); g.restore(); };

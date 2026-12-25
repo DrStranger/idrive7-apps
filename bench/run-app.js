@@ -386,6 +386,7 @@ const pressedTo = {};
 function press(key, value) {
     const s = settings.item(key);
     if (!s) return log.warn('bench: no setting ' + key);
+    if (s.hidden) return settings.set(key, value);       // the page's own: no component of the head unit's screen to press
     const comp = ui.comp('SET_' + key.toUpperCase());
     if (s.type === 'bool') {
         const now = pressedTo[key] !== undefined ? pressedTo[key] : !!settings.get(key);
