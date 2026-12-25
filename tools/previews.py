@@ -75,7 +75,7 @@ STATE = {'auto': {'oil': 45, 'coolant': 60}, 'bigmap': {'mediaTitle': '', 'media
 PHONE = {'bigmap': 'night', 'stockmap': 'night'}
 # "BMW + map" (0.41.0) draws no dials: BMW's own stay. In its picture our own scales stand for them: the theme Map without
 # a phone, the texts in its middle painted out (left, top, right, bottom)
-UNDER = {'stockmap': ('bigmap', ((350, 420, 520, 550), (1410, 440, 1540, 535), (780, 330, 1140, 385)))}
+UNDER = {'stockmap': ('bigmap', ((350, 420, 520, 550), (1410, 440, 1540, 582), (780, 330, 1140, 385)))}
 # picture sizes in device px (the page is drawn at logical px and scaled about 1.165 on the car's screen)
 SIZES = {
     'panel': {'src': (1920, 720), 'crop': (0, 0, 1920, 720), 'big': (888, 333), 'small': (280, 105)},
