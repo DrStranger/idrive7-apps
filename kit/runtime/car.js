@@ -174,7 +174,7 @@ class Car {
         const speedSample = (v) => {
             const now = mono();
             if (this.speedSampleAt) { this.speedGaps.push(now - this.speedSampleAt); if (this.speedGaps.length > 21) this.speedGaps.shift(); }
-            this.speedSampleAt = now;
+            this.speedSampleAt = now; this.speedGaps.mid = undefined;
             sampled('speed');
             putRaw('speed', 'speed', v && v.speedVehicleCentreOfGravity, true);
         };
@@ -273,8 +273,11 @@ class Car {
             const dt = last[0] - h[i][0];
             if (dt >= SLOPE_MS) { if (dt <= 3 * SLOPE_MS) a = (last[1] - h[i][1]) / (dt / 1000); break; }
         }
-        const g = (this.speedGaps || []).slice().sort((x, y) => x - y);
-        return { v: last[1], age: mono() - (this.speedSampleAt || last[0]), a, gapMs: g.length >= 5 ? g[g.length >> 1] : null };
+        // sorted once a sample: this is asked for several times in between (the digits, the pointer, every tick). Kept with the
+        // gaps, not on "this": demo_script.js asks through an object of its own over this one
+        const g = this.speedGaps || [];
+        if (g.mid === undefined) g.mid = g.length >= 5 ? g.slice().sort((x, y) => x - y)[g.length >> 1] : null;
+        return { v: last[1], age: mono() - (this.speedSampleAt || last[0]), a, gapMs: g.mid };
     }
 
     /** The speed stopped coming while the car moved and its rpm still comes (see the top). */
@@ -297,7 +300,8 @@ class Car {
 
     data() {
         const src = this.demoActive ? this.simData : this.live;
-        const d = Object.assign({}, src, { demo: this.demoActive });
+        const d = Object.assign({}, src);
+        d.demo = this.demoActive;
         if (d.gear === undefined && !this.demoActive) { d.gear = this.guessed; d.gearGuessed = true; }
         return d;
     }

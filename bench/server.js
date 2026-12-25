@@ -37,6 +37,9 @@
  *   (480x240, slot 0x373; docs/F_SERIES_HUD.md). POST /api/bench/hud {size} switches it live: like cluster-render when
  *   it moves the HUD, the bench closes every client with anything on hud (or with nothing yet after its hello), and
  *   they connect again with the new size in their hello. The value lives until the server stops.
+ * - An "animate" of an effect layer's uniform (float, vec3 or vec4; linear or step, looped or not) is played by the pages
+ *   at their own frame rate from the moment it came, and "stop" gives the uniform its own value back. The hello says
+ *   curves 1 with it (cluster-render 0.8.5: one is replaced cheaply; shared/glide.js asks); BENCH_ANIMATE=0: an older one.
  * - BENCH_HOST_LAYERS=1: the hello says host_layers 1 and the bench takes "host" with "into" and "unhost" (PROTOCOL.md
  *   "Hosting from layers", cluster-render 0.8.2): a host is live while a layer of its connection is drawn over its rect,
  *   and the bench sends the "hosting" and "host" events. With WAZE_STATUS set it writes "hosted" (1 or 0) next to that
@@ -116,6 +119,15 @@ const PIXEL_BYTES = (process.env.BENCH_PIXEL_MIB === undefined ? 16 : Math.max(0
 // the service's accounting: an image or asset costs its bytes twice (compositor.cpp: the pixels and a rectangle scratch)
 function pixelBytes() { let n = 0; layers.forEach((l) => { if (l.image) n += l.iw * l.ih * (l.bpp || 4) * 2; }); return n; }
 function layerCount() { let n = 0; layers.forEach((l) => { if (l.kind !== 'asset') n++; }); return n; }
+const ANIMATE = process.env.BENCH_ANIMATE !== '0', LAYER_ANIMS = 16, ANIM_KEYS = 256;      // the service's limits
+/** "t:v[,v,v[,v]] ..." -> [[t, v, ...], ...], or why not (a string). */
+function animKeys(text) {
+    const keys = String(text).trim().split(/\s+/).map((k) => { const i = k.indexOf(':'); return [i > 0 ? Number(k.slice(0, i)) : NaN].concat(k.slice(i + 1).split(',').map(Number)); });
+    if (keys.length > ANIM_KEYS) return 'over ' + ANIM_KEYS + ' keys';
+    if (keys.some((k) => k.some((n) => !isFinite(n)) || k[0] < 0)) return 'keys do not parse';
+    if ([2, 4, 5].indexOf(keys[0].length) < 0 || keys.some((k) => k.length !== keys[0].length)) return 'a key is 1, 3 or 4 numbers, all alike';
+    return keys.some((k, i) => i && k[0] <= keys[i - 1][0]) ? 'the times do not ascend' : keys;
+}
 const TOTAL_ASSETS = 32, ASSETS_PER_CLIENT = 16;   // CompositorLimits assets / assets_per_client
 const mib = (b) => (b / 1048576).toFixed(1) + ' MiB';
 const SOCK = path.join(os.tmpdir(), 'hud-bench-' + process.pid + '.sock');
@@ -283,6 +295,7 @@ function sceneMeta() {
         class: l.class, z: l.z, x: l.x, y: l.y, w: l.w, h: l.h, visible: l.visible, opacity: l.opacity,
         sx: l.sx, sy: l.sy, px: l.px, py: l.py, rotate: l.rotate,
         exclusive: l.exclusive, iw: l.iw, ih: l.ih, fs: l.fs, time: l.time, uniforms: l.uniforms, binds: l.binds, format: l.format,
+        anims: l.anims ? Array.from(l.anims.values()).map((a) => ({ name: a.name, keys: a.keys, loop: a.loop, step: a.step, age: Date.now() - a.at })) : undefined,
         state: l.state, reason: l.reason, warnings: l.kind === 'asset' ? [] : layerWarnings(l),
     }));
 }
@@ -398,7 +411,7 @@ const renderServer = net.createServer((sock) => {
             if (m.proto !== 1) bad('hello proto ' + m.proto + ', service speaks 1');
             log('info', 'renderer: hello from ' + st.app + ' (proto ' + m.proto + ')');
             // the targets with their sizes, as cluster-render says them (server.cpp): the HUD's is BENCH_HUD's or the live switch's
-            writeEv(sock, Object.assign({ ev: 'hello', backend: 'bench', targets: targetsText() }, HOST_LAYERS ? { host_layers: 1 } : {}, HOST_CONTOUR ? { host_contour: 1 } : {}, CUTOUTS ? { cutout: 1 } : {}));
+            writeEv(sock, Object.assign({ ev: 'hello', backend: 'bench', targets: targetsText() }, HOST_LAYERS ? { host_layers: 1 } : {}, HOST_CONTOUR ? { host_contour: 1 } : {}, CUTOUTS ? { cutout: 1 } : {}, ANIMATE ? { curves: 1 } : {}));
             return;
         }
         if (!st.hello) return bad(m.op + ' before hello');
@@ -445,7 +458,7 @@ const renderServer = net.createServer((sock) => {
                     nl.image = Buffer.alloc(m.iw * m.ih * 4);
                 } else if (m.kind === 'effect') {
                     if (!m.fs) return refuse('layer', m.ref, 'effect without fs');
-                    nl.fs = m.fs; nl.time = !!m.time; nl.binds = {};
+                    nl.fs = m.fs; nl.time = !!m.time; nl.binds = {}; nl.anims = new Map();
                     try {
                         const b = shaderBudget.layer(m.fs, nl.w, nl.h, m.target);
                         if (b.level !== 'ok') log('warn', 'layer ' + m.ref + ' (effect ' + nl.w + 'x' + nl.h + ') shader budget: ' + b.text);
@@ -524,6 +537,23 @@ const renderServer = net.createServer((sock) => {
                 } else if (v.length > 4) return refuse('uniform', m.ref, 'uniform ' + m.name + ': ' + v.length + ' numbers without a type (max 4)');
                 l.uniforms[m.name] = { v, type: m.type || null };
                 sceneChanged();
+                return;
+            }
+            case 'animate': {
+                if (!l) return refuse('animate', m.ref, 'no such layer');
+                if (m.property !== 'uniform' || l.kind !== 'effect' || !m.name) return refuse('animate', m.ref, "the bench plays an effect layer's uniforms only");
+                if (!(m.anim > 0)) return refuse('animate', m.ref, 'no animation number');
+                if (!l.anims.has(m.anim) && l.anims.size >= LAYER_ANIMS) return refuse('animate', m.ref, 'too many animations');
+                const keys = animKeys(m.keys);
+                if (typeof keys === 'string') return refuse('animate', m.ref, keys);
+                if (['linear', 'step', undefined].indexOf(m.interp) < 0) log('warn', 'layer ' + m.ref + ': interp ' + m.interp + ' is played as linear by the bench');
+                l.anims.set(m.anim, { name: m.name, keys, loop: !!m.loop, step: m.interp === 'step', at: Date.now() });
+                sceneChanged();
+                return;
+            }
+            case 'stop': {
+                if (!l) return refuse('stop', m.ref, 'no such layer');
+                if (l.anims && l.anims.delete(m.anim)) sceneChanged();
                 return;
             }
             case 'status':

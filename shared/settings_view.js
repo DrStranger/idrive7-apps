@@ -33,6 +33,10 @@ class SettingsView {
         this.prefix = o.prefix || '';
         this.own = new Set(o.own || []);
         this.shared = new Set(o.shared || []);
+        // this engine's key -> the store's: get() is asked many times at every tick, so the names are put together once
+        this.names = new Map();
+        this.shared.forEach((k) => this.names.set(k, k));
+        this.own.forEach((k) => this.names.set(k, this.prefix + k));
         // item(key) is asked many times a second (every text's tokens): copies made once, a lookup after that
         this.items = new Map();
         this.schema = [];            // this engine's entries in the store's (app.json) order, as items
@@ -50,9 +54,8 @@ class SettingsView {
 
     /** The store's key for this engine's key k, or null when k is not this engine's. */
     _toStore(k) {
-        if (this.own.has(k)) return this.prefix + k;
-        if (this.shared.has(k)) return k;
-        return null;
+        const sk = this.names.get(k);
+        return sk === undefined ? null : sk;
     }
     /** This engine's key for the store's key sk, or null when sk belongs to the other engine (or to no one). */
     _fromStore(sk) {

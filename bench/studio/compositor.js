@@ -73,6 +73,23 @@ function noteUniform(l, name, why) {
   console.warn('bench: layer ' + l.ref + ' uniform ' + name + ': ' + why);
 }
 
+// what the layer's "animate" of a uniform has it at now, null without one: from its first key at the moment it came (at),
+// straight from key to key (or by steps), then its last key held or the whole again
+function animatedUniform(l, name, t) {
+  let v = null;
+  (l.anims || []).forEach((a) => {
+    if (a.name !== name) return;
+    const k = a.keys, end = k[k.length - 1][0], ms = Math.max(0, t - a.at), x = a.loop && end > 0 ? ms % end : ms;
+    let i = 0;
+    while (i + 1 < k.length && k[i + 1][0] <= x) i++;
+    const p = k[i], q = k[i + 1], f = !q || a.step ? 0 : (x - p[0]) / (q[0] - p[0]);
+    v = p.slice(1).map((n, j) => (f > 0 ? n + (q[j + 1] - n) * f : n));
+  });
+  return v;
+}
+/** Its animations still move something at t. */
+const moves = (l, t) => (l.anims || []).some((a) => a.loop || t < a.at + a.keys[a.keys.length - 1][0] + 50);
+
 /** Runs an effect layer's fragment shader at the layer's size; returns the GL canvas (valid until the next call). */
 export function drawEffect(l, t, w, h) {
   if (!gl) return null;
@@ -109,6 +126,7 @@ export function drawEffect(l, t, w, h) {
     const entry = uniforms[base] || uniforms[info.name];
     let v = entry ? entry.v : null;
     if (info.name === 'u_time' && l.time) v = [t / 1000];
+    v = animatedUniform(l, base, t) || v;
     if (!v || !u) continue;
     const width = { [gl.FLOAT]: 1, [gl.FLOAT_VEC2]: 2, [gl.FLOAT_VEC3]: 3, [gl.FLOAT_VEC4]: 4, [gl.FLOAT_MAT4]: 16 }[info.type];
     if (!width) continue;
@@ -317,9 +335,10 @@ export function drawView(ctx, target, W, H, t, opt) {
   if (car) drawCarView(ctx, target, W, H);
 }
 
-/** Whether a redraw is needed every frame (an effect animated by u_time). */
+/** Whether a redraw is needed every frame (an effect animated by u_time, or an "animate" still on its way). */
 export function animated() {
-  return bench.scene.some((l) => l.kind === 'effect' && l.time && l.visible);
+  const t = performance.now();
+  return bench.scene.some((l) => l.kind === 'effect' && l.visible && (l.time || moves(l, t)));
 }
 
 /* ---------- the event stream's drawing messages ---------- */
@@ -343,6 +362,7 @@ export function hudSize() {
 }
 export function onScene(m) {
   bench.scene = m.layers || [];
+  bench.scene.forEach((l) => (l.anims || []).forEach((a) => { a.at = performance.now() - a.age; }));
   bench.cuts = m.cuts || [];
   bench.bmw = m.bmw || {};
   if (m.pixels !== undefined) bench.pixels = m.pixels;

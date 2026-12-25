@@ -323,7 +323,10 @@ class ClusterRender extends EventEmitter {
         this.layers.forEach((l) => Object.keys(l.links).forEach((k) => {
             if (ClusterRender._late(l) === canvases) this._send(l.links[k].msg);
         }));
-        this.layers.forEach((l) => { if (ClusterRender._late(l) === canvases) l.anims.forEach((m) => this._send(m)); });
+        this.layers.forEach((l) => { if (ClusterRender._late(l) === canvases) l.anims.forEach((m, anim) => {
+            /* Cat Clusters change: null, one with rest: its value went with the uniforms, the new service has no such animation */
+            if (m) this._send(m); else l.anims.delete(anim);
+        }); });
     }
 
     _data(d) {
@@ -1060,7 +1063,9 @@ class ClusterRender extends EventEmitter {
      * ms), loop, interp ('linear', 'step'; to a service whose hello has curves:
      * 'ease_in', 'ease_out', 'ease_in_out', 'smooth'), anim (a number this returned:
      * that animation replaced). Returns the animation's number, 0 when
-     * refused here. */
+     * refused here.
+     * Cat Clusters change: rest (a uniform's animation, not looped): the numbers it ends at. After a reconnect it is not
+     * played again: the uniform is sent with these. */
     animate(ref, opts) {
         const l = this.layers.get(ref);
         if (!l || !opts.property || !opts.keys) return 0;
@@ -1074,7 +1079,12 @@ class ClusterRender extends EventEmitter {
             loop: flag(opts.loop), interp: opts.interp || 'linear' };
         if (opts.part) m.part = opts.part;
         if (opts.name) m.name = opts.name;
-        l.anims.set(anim, m);
+        /* Cat Clusters change: rest: kept as the uniform's own value, not sent now (the animation shows it) */
+        if (opts.rest) {
+            const u = l.uniforms[(opts.part || 0) + ':' + opts.name] = this._uniformMsg(ref, opts.name, opts.rest);
+            if (opts.part) u.part = opts.part;
+        }
+        l.anims.set(anim, opts.rest ? null : m);
         this._send(m);
         return anim;
     }
