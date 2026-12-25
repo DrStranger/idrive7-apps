@@ -1,0 +1,106 @@
+'use strict';
+/**
+ * car_state.js - is the car standing, is its engine off, is the ignition on: what the reads (link.js) and above all the
+ * clear (clear.js) ask before anything is sent. Every value keeps the moment it came from the car, and a value that is
+ * not there, not filled in or old is "unknown", never "fine" (kit/parked.js takes unknown for parked: not used here).
+ *
+ *   speed   Vehicle2.statusCarSpeed2.speedVehicleCentreOfGravity (1/64 km/h; 65535: not filled in)
+ *   rpm     CDS.statusEngineSpeed2.actualValueRPMEngineCrankshaft (1/4 rpm; 65535: not filled in)
+ *   state   VehicleCondition, both copies (condition.js): 7 = ignition on, engine neither running nor starting
+ *
+ * A car that stands sends no new speed, so refresh() asks for speed and rpm again (the fields' getters): the page does
+ * it once a second while it is open, and the clear before every single request. The state has no getter: its last
+ * value counts while the car's service is there.
+ */
+const mono = require('./mono');
+const { IFACE, FIELDS, stateOf } = require('./condition');
+
+const SPEED = { iface: 'de.bmw.infotainment.vehicle.Vehicle2', field: 'statusCarSpeed2', part: 'speedVehicleCentreOfGravity' };
+const RPM = { iface: 'de.bmw.infotainment.vehicle.CDS', field: 'statusEngineSpeed2', part: 'actualValueRPMEngineCrankshaft' };
+/** A speed or rpm older than this is unknown. */
+const FRESH_MS = 3000;
+const UNFILLED = 65535;
+
+class CarState {
+    constructor(signals, log) {
+        this.signals = signals;
+        this.log = log;
+        this.v = { speed: null, rpm: null };      // { raw, at } of the last value; raw null: not filled in
+        this.copies = {};                         // the car's state, by copy: 1..12 or null
+        this.subs = {};
+    }
+
+    /** Watch the three; never throws. */
+    start() {
+        const take = (name, src) => (v) => {
+            const raw = v ? v[src.part] : undefined;
+            const good = typeof raw === 'number' && isFinite(raw) && raw >= 0 && raw < UNFILLED;
+            this.v[name] = { raw: good ? raw : null, at: mono() };
+        };
+        const watch = (name, iface, handlers) => Promise.resolve().then(() => this.signals.watch(iface, '1', handlers, this.log))
+            .then((s) => { this.subs[name] = s || null; }).catch((e) => { this.log.warn('car: ' + name + ': ' + (e && e.message || e)); });
+        const states = {};
+        FIELDS.forEach((f) => { states[f] = (v) => { this.copies[f] = stateOf(v); }; });
+        return Promise.all([
+            watch('speed', SPEED.iface, { [SPEED.field]: take('speed', SPEED) }),
+            watch('rpm', RPM.iface, { [RPM.field]: take('rpm', RPM) }),
+            watch('state', IFACE, states),
+        ]).then(() => this);
+    }
+
+    /** Ask the car for speed and rpm now; resolves when both answered or after ms. Never throws. */
+    refresh(ms) {
+        const limit = ms || 1200;
+        const ask = (name, src) => {
+            const s = this.subs[name], p = s && s.proxy;
+            if (!p || typeof p.getValue !== 'function') return Promise.resolve();
+            return new Promise((resolve) => {
+                const t = setTimeout(resolve, limit);
+                const end = () => { clearTimeout(t); resolve(); };
+                setImmediate(() => {
+                    let r;
+                    try { r = Promise.resolve(p.getValue(src.field, limit)); } catch (e) { end(); return; }
+                    r.then((v) => {
+                        const raw = v ? v[src.part] : undefined;
+                        const good = typeof raw === 'number' && isFinite(raw) && raw >= 0 && raw < UNFILLED;
+                        this.v[name] = { raw: good ? raw : null, at: mono() };
+                    }).catch(() => {}).then(end);
+                });
+            });
+        };
+        return Promise.all([ask('speed', SPEED), ask('rpm', RPM)]).then(() => {});
+    }
+
+    _there(name) { const s = this.subs[name]; return !!s && s.available !== false; }
+    /** The value's raw number read within maxMs, else null. */
+    _fresh(name, maxMs) {
+        const x = this.v[name];
+        if (!x || x.raw === null || !this._there(name)) return null;
+        const age = mono() - x.at;
+        return age >= 0 && age <= maxMs ? x.raw : null;
+    }
+    /** Speed in km/h as read in the last 3 s, or null. */
+    speed() { const r = this._fresh('speed', FRESH_MS); return r === null ? null : r / 64; }
+    /** Engine speed in rpm as read in the last 3 s, or null. */
+    rpm() { const r = this._fresh('rpm', FRESH_MS); return r === null ? null : r / 4; }
+    /**
+     * The car's state 1..12, or null when unknown: no copy known, the service gone, or the two copies not agreeing
+     * (then nobody can say what the car is doing).
+     */
+    state() {
+        if (!this._there('state')) return null;
+        const known = FIELDS.map((f) => this.copies[f]).filter((n) => typeof n === 'number');
+        return known.length && known.every((n) => n === known[0]) ? known[0] : null;
+    }
+    /**
+     * For a read, which changes nothing: true (the last speed the car gave is 0, and its service is there), false (it
+     * moves), null (no speed known). A standing car may keep quiet about its speed, so its age does not count here.
+     */
+    standing() {
+        const x = this.v.speed;
+        if (!x || x.raw === null || !this._there('speed')) return null;
+        return x.raw === 0;
+    }
+}
+
+module.exports = { CarState, FRESH_MS, SPEED, RPM };
