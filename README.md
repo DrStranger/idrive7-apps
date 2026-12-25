@@ -134,6 +134,12 @@ The original README follows, its app sections changed to this fork's one app.
 
 Pick a theme and a layout on the center screen, or let each follow the SPORT / COMFORT / ECO PRO buttons. [Read more](apps/cat_clusters/README.md)
 
+## Faults («Ошибки»)
+
+<img src="apps/cat_faults/icon.png" width="72" align="left" alt="Faults icon">
+
+An app of its own (`apps/cat_faults`, not released yet): reads what the car's control units have stored in their fault memory, says in plain words what it means, and can clear it, one unit or the whole car. It reads only while the car stands, and clears only with the ignition on, the engine off and the button held for two seconds. It needs neither Cat Clusters nor a server; with both, the list goes to your own server. [Read more](apps/cat_faults/README.md)
+
 <p align="center"><img src="docs/images/cluster-gt3-shift.png" width="900" alt="GT3 theme at the shift point"></p>
 <p align="center"><img src="docs/images/cluster-m.png" width="900" alt="M theme"></p>
 <p align="center"><img src="docs/images/cluster-sport.png" width="900" alt="Sport theme"></p>
@@ -222,7 +228,7 @@ The Store builds the app on the car from this repo. No BMW code is in it. The tw
 These are unofficial apps made by hobbyists. They are not made, approved or supported by BMW, and the people who wrote them are not responsible for anything that happens to your car or to you while using them.
 
 - Installing apps that don't come from BMW on your head unit is done at your own risk and may affect your warranty.
-- The apps only read data from the car. They never write to or change any control unit. Cat Clusters' map engine, Maps on cluster, is another matter: since 0.38.0 the Store installs it with the app, and it changes a program of the head unit, CarPlay, so that the phone's map goes to the cluster (not a control unit of the car; «Карта › Ещё» › «Выключить карту» takes the change out, and so does removing the engine). After that Cat Clusters asks it to turn the patch on or off, to restart CarPlay alone or to restart iDrive only when you press for it, and each of these (turning the patch on or off restarts CarPlay too) only parked and after a question (`docs/CONTROL.md`).
+- Cat Clusters only reads data from the car. It never writes to or changes any control unit. The app Faults does one thing more, and only when you hold its button: it erases the stored faults of a control unit; it changes no setting and no coding. Cat Clusters' map engine, Maps on cluster, is another matter: since 0.38.0 the Store installs it with the app, and it changes a program of the head unit, CarPlay, so that the phone's map goes to the cluster (not a control unit of the car; «Карта › Ещё» › «Выключить карту» takes the change out, and so does removing the engine). After that Cat Clusters asks it to turn the patch on or off, to restart CarPlay alone or to restart iDrive only when you press for it, and each of these (turning the patch on or off restarts CarPlay too) only parked and after a question (`docs/CONTROL.md`).
 - A cluster theme or HUD layout draws over BMW's own displays. Readouts are for information only: don't rely on them for safety, and always follow BMW's own warnings. If anything looks wrong, turn that display's switch off on the main screen and BMW's display comes back.
 - The speed camera warnings come from a database of places that is never complete or up to date: follow the road signs and the law of the country you drive in. Where such warnings are banned they are off by default; switching a country on at your server is your own decision. Not legal advice.
 - Don't set up or change the apps while driving. Keep your eyes on the road.
@@ -237,4 +243,4 @@ These are unofficial apps made by hobbyists. They are not made, approved or supp
 
 ## Licence
 
-MIT. Third-party parts are listed in the app's `NOTICE` (`apps/cat_clusters/NOTICE`). The built-in camera base is a database derived from OpenStreetMap and is available under the ODbL 1.0 (NOTICE item 11); the code stays MIT. To work on the apps, see [docs/DEVELOPING.md](docs/DEVELOPING.md).
+MIT. Third-party parts are listed in each app's `NOTICE` (`apps/cat_clusters/NOTICE`, `apps/cat_faults/NOTICE`). The built-in camera base is a database derived from OpenStreetMap and is available under the ODbL 1.0 (NOTICE item 11); the code stays MIT. To work on the apps, see [docs/DEVELOPING.md](docs/DEVELOPING.md).

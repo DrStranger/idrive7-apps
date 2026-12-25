@@ -32,6 +32,8 @@ Module._resolveFilename = function (req, parent, isMain, opts) {
     if (dir === APP || dir === SHARED) {
         const m = /^\.\/kit\/(.+)$/.exec(req), s = /^\.\/([a-z_]+)$/.exec(req);
         if (m) return resolve.call(this, path.join(KIT, m[1]), parent, isMain, opts);
+        // a shared file finds beside it only what the package has (app.json "shared")
+        if (dir === SHARED && s && SPEC.shared.indexOf(s[1] + '.js') < 0) { const e = new Error('not in the package: ' + req); e.code = 'MODULE_NOT_FOUND'; throw e; }
         if (dir === APP && s && SPEC.shared.indexOf(s[1] + '.js') >= 0) return resolve.call(this, path.join(SHARED, s[1]), parent, isMain, opts);
     }
     return resolve.call(this, req, parent, isMain, opts);

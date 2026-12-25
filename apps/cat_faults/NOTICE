@@ -14,8 +14,9 @@ Besides its own code, the app ships with:
                     through the extended session
    Each file says what was changed. The licence is reproduced below.
 
-2. The kit's letters are pre-rendered glyphs of the Ubuntu typeface, Copyright 2010-2023 Canonical Ltd., under the
-   Ubuntu Font Licence 1.0 (https://ubuntu.com/legal/font-licence).
+2. The kit's letters (kit/fonts) are pre-rendered glyphs of the Ubuntu typeface, Copyright 2010-2023 Canonical Ltd., under
+   the Ubuntu Font Licence 1.0 (https://ubuntu.com/legal/font-licence), and of Noto Sans SC (cjk.json) under the SIL Open
+   Font License 1.1, which is beside them in kit/fonts/OFL-NotoSansSC.txt.
 
 What a code means (fault_table.js, words_en.js) is our own table in our own words. No text of BMW's is in this app.
 
@@ -23,6 +24,7 @@ What a code means (fault_table.js, words_en.js) is our own table in our own word
 MIT License
 
 Copyright (c) 2026 cauliflowermossgrape
+Copyright (c) 2026 小白151 (GitHub: JackieZ123430), Chinese translation
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
