@@ -1841,8 +1841,9 @@
   "Same as SPORT": "Как в SPORT",
   "BMW + map": "BMW + карта",
   "Cluster: BMW + map: the map's edge": "Приборы: BMW + карта: край карты",
-  "closer to the scales": "ближе к шкалам",
-  "as is": "как есть",
-  "further from the scales": "дальше от шкал",
+  "under BMW's numbers": "под цифрами BMW",
+  "under them, a little wider": "под цифрами, чуть шире",
+  "under them, a little narrower": "под цифрами, чуть уже",
+  "up to the numbers": "до цифр",
   "Cluster: BMW + map: the song": "Приборы: BMW + карта: музыка"
 }

@@ -48,14 +48,14 @@ const NEWS = [
         v: '0.41',
         head: () => L('a new theme: BMW\'s own dials, the map between them'),
         items: () => [
-            [L('The {0} theme: BMW\'s own dials stay as they are, the phone\'s map melts into them', L('BMW + map')), L('On the cluster card: its arrows or its picture. For a drive mode: {0}', menu('More', 'Themes by mode'))],
+            [L('The {0} theme: BMW\'s own dials stay as they are, the phone\'s map lies under their numbers', L('BMW + map')), L('On the cluster card: its arrows or its picture. For a drive mode: {0}', menu('More', 'Themes by mode'))],
             [L('On the map: the speed, the turn, a camera\'s limit and the song'), L('The song goes off here: {0}', menu('More', 'Cluster look'))],
             [L('A warning of BMW comes up: the map makes room for it by itself'), L('No phone, no map, a fault: BMW\'s own cluster stays')],
             [L('The other themes: the pointers of the speed and the revs move quicker and evenly'), L('Nothing to set up')],
         ],
         todo: () => [
             L('Update Cluster renderer in the Store first: without it the theme is not in the list'),
-            L('Parked: does the map lie on BMW\'s numbers? Move its edge: {0}', menu('More', 'Cluster look')),
+            L('Parked: are BMW\'s numbers easy to read on the map? If not, change its edge: {0}', menu('More', 'Cluster look')),
         ],
     },
     {

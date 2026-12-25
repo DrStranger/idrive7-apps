@@ -1279,9 +1279,9 @@ function mainChecks(w, s, state) {
 /** What the spec says a view shows (Russian words, checked on the Russian run). */
 const EXPECT = {
     // 0.41: the newest notes: the theme between BMW's dials, what stands on the map, what a warning does, what comes when a part is missing; what to do
-    news: [/^ЧТО ДЕЛАТЬ$/, /^Тема «BMW \+ карта»: приборы BMW остаются как есть, карта телефона мягко переходит в них$/, /^На карточке приборов: стрелки или картинка\. Для режима езды: «Ещё» › «Темы по режимам»$/,
+    news: [/^ЧТО ДЕЛАТЬ$/, /^Тема «BMW \+ карта»: приборы BMW остаются как есть, карта телефона лежит под их цифрами$/, /^На карточке приборов: стрелки или картинка\. Для режима езды: «Ещё» › «Темы по режимам»$/,
         /^На карте: скорость, поворот, ограничение перед камерой и песня$/, /^Песню можно убрать: «Ещё» › «Вид приборов»$/, /^Появилось сообщение BMW — карта сама освобождает место$/,
-        /остаётся приборка BMW$/, /^Сначала обновите в Store Cluster renderer/, /^На стоянке: карта не лезет на цифры BMW\? Сдвиньте край: «Ещё» › «Вид приборов»$/, /Эта страница всегда в «Ещё»/],
+        /остаётся приборка BMW$/, /^Сначала обновите в Store Cluster renderer/, /^На стоянке: цифры BMW на карте видно хорошо\? Если нет, смените край: «Ещё» › «Вид приборов»$/, /Эта страница всегда в «Ещё»/],
     more: [/^Что нового$/, /Темы по режимам/, /Датчики в темах/, /Вид приборов/, /Вид HUD/, /HUD: положение/, /Предупреждения и лампы/, /G-метр/, /Машина и единицы/, /(^| )Демо( |$)/, /Самописец/, /^Сервер$/, /^О приложении$/],
     p1: [/Менять тему с режимом езды/, /COMFORT/, /SPORT/, /ECO PRO/],
     p3: [/Шильдик/, /Сама карта — в карточке «Карта» на главном экране\./, /Ночью темнее/, /Показывать наддув/, /Предупреждения BMW внутри темы/, /Не закрывать нижнюю полосу BMW/, /Праздничное оформление/],
@@ -5536,7 +5536,7 @@ async function oneWorld(name, o) {
 
 /**
  * 0.41.0, the theme "BMW + map" (shared/stock_map.js; what it draws and when: tools/stock_map_check.js): offered only by a cluster-render that
- * cuts the map out, else the page says what to update; its card while no map is there; its two rows; the lines when it can't be there.
+ * lays the map under BMW's numbers, else the page says what to update; its card while no map is there; its two rows; the lines when it can't be there.
  */
 async function stockLook(lang) {
     const R = lang === 'ru', T = lang + ' 0.41 BMW + map', J = JSON.stringify;
@@ -5545,8 +5545,9 @@ async function stockLook(lang) {
     const WAIT = R ? 'пока нет карты телефона — приборка BMW' : 'BMW\'s own cluster until the phone\'s map is there';
     const EDGE = R ? 'Край карты' : 'Edge of the map', SONG = R ? 'Музыка на карте' : 'Song on the map';
     const looks = (s) => s.keys.filter((k) => /^look:/.test(k)).map((k) => k.slice(5));
-    // 1. an older cluster-render (no host_contour, or 0): not in the galleries, not on the arrows; the note, in the gallery and in Cluster look
-    for (const contour of [undefined, 0]) {
+    // 1. an older cluster-render (no host_contour, 0, or 1: it can't lay the map under BMW's numbers): not in the galleries, not on the arrows; the note, in
+    // the gallery and in Cluster look
+    for (const contour of [undefined, 0, 1]) {
         const w = await oneWorld(T + ' old', { lang, contour, values: { c_hudLayout: 'off', c_byMode: false } });
         let s = await pressKey(w, await frame(w), 'next:cluster');
         const next = w.store.get('c_hudLayout');
@@ -5569,7 +5570,7 @@ async function stockLook(lang) {
         dispose(w);
     }
     // 2. one that can: after BMW's own on the arrows, a card with its name, line and picture; for a mode too; no note
-    let w = await oneWorld(T, { lang, contour: 1, values: { c_hudLayout: 'off', c_mapInTheme: true } });
+    let w = await oneWorld(T, { lang, contour: 2, values: { c_hudLayout: 'off', c_mapInTheme: true } });
     let s = await pressKey(w, await frame(w), 'next:cluster');
     const next = w.store.get('c_hudLayout');
     checkFrame(s, { view: 'main', state: 'BMW + map waits for the phone' });
@@ -5587,18 +5588,18 @@ async function stockLook(lang) {
     s = await pressKey(w, s, 'look:stockmap');
     ok(g2.length === 17 && inside && w.store.get('c_inHybrid') === 'stockmap', T + ': a drive mode\'s gallery has it too: 17 cards, all on the page', J([g2.length, inside, w.store.get('c_inHybrid')]));
     w.store.set('c_byMode', false);
-    // 3. Cluster look: the edge as a list of three, the song's switch; both saved at once
+    // 3. Cluster look: the edge as a list of four, the song's switch; both saved at once
     s = await open(w, 'p3');
     checkFrame(s, { view: 'p3', state: 'BMW + map\'s rows' });
-    const e0 = s.keys.indexOf('set:stockEdge'), m0 = s.keys.indexOf('set:stockMusic'), was = e0 >= 0 && m0 >= 0 && s.label(e0).indexOf(EDGE) >= 0 && s.label(e0).indexOf(R ? 'как есть' : 'as is') >= 0 && s.label(m0).indexOf(SONG) >= 0;
+    const e0 = s.keys.indexOf('set:stockEdge'), m0 = s.keys.indexOf('set:stockMusic'), was = e0 >= 0 && m0 >= 0 && s.label(e0).indexOf(EDGE) >= 0 && s.label(e0).indexOf(R ? 'под цифрами BMW' : 'under BMW\'s numbers') >= 0 && s.label(m0).indexOf(SONG) >= 0;
     s = await pressKey(w, s, 'set:stockEdge');
     const picks = s.keys.filter((k) => /^pick:/.test(k)).join(' ');
     checkFrame(s, { view: 'p3', state: 'the edge\'s list' });
     s = await pressKey(w, s, 'pick:near');
     const near = w.store.get('c_stockEdge');
     s = await pressKey(w, s, 'set:stockMusic');
-    ok(was && picks === 'pick:near pick:as pick:far pick:close' && near === 'near' && w.store.get('c_stockMusic') === false && s.label(s.keys.indexOf('set:stockEdge')).indexOf(R ? 'ближе к шкалам' : 'closer to the scales') >= 0,
-        T + ': Cluster look: «' + EDGE + '» (closer, as is, further) and «' + SONG + '», written as c_stockEdge and c_stockMusic', J([was, picks, near, w.store.get('c_stockMusic')]));
+    ok(was && picks === 'pick:as pick:near pick:far pick:clear pick:close' && near === 'near' && w.store.get('c_stockMusic') === false && s.label(s.keys.indexOf('set:stockEdge')).indexOf(R ? 'под цифрами, чуть шире' : 'under them, a little wider') >= 0,
+        T + ': Cluster look: «' + EDGE + '» (under the numbers, a little wider, a little narrower, up to them) and «' + SONG + '», written as c_stockEdge and c_stockMusic', J([was, picks, near, w.store.get('c_stockMusic')]));
     // 4. the map comes: the theme is up and the card says its own line; the mask refused, the map off in the themes: the main line says why
     const h = eng(w, 'cluster'), feed = (j) => { h.waze._poll = () => {}; h.waze._update(h.waze.constructor._statusOf(j)); };
     h.stock._speed = () => true;

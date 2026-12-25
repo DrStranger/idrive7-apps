@@ -292,9 +292,9 @@ const clusterLook = {
         const need = p.updateNote(e);
         if (need) p.note(cv, X, y + 6, need, cw);
         else if (p.stockMap(e) === true && p.item(e, 'stockEdge')) {
-            const EDGE = [['near', L('closer to the scales')], ['as', L('as is')], ['far', L('further from the scales')]], v = p.get(e, 'stockEdge');
+            const EDGE = [['as', L('under BMW\'s numbers')], ['near', L('under them, a little wider')], ['far', L('under them, a little narrower')], ['clear', L('up to the numbers')]], v = p.get(e, 'stockEdge');
             y = p.note(cv, X, y + 22, L('The theme {0}:', p.themeName(e, 'stockmap')), cw) + 4;
-            y = p.pickRow(cv, X, y, cw, L('Edge of the map'), (EDGE.find((o) => o[0] === v) || EDGE[1])[1], () => p.pick({ title: L('Edge of the map'), options: EDGE, value: v, set: (x) => p.set(e, 'stockEdge', x) }), 'set:stockEdge');
+            y = p.pickRow(cv, X, y, cw, L('Edge of the map'), (EDGE.find((o) => o[0] === v) || EDGE[0])[1], () => p.pick({ title: L('Edge of the map'), options: EDGE, value: v, set: (x) => p.set(e, 'stockEdge', x) }), 'set:stockEdge');
             const on = p.get(e, 'stockMusic') !== false;
             p.toggleRow(cv, X, y, cw, L('Song on the map'), on, () => p.set(e, 'stockMusic', !on), 'set:stockMusic');
         }

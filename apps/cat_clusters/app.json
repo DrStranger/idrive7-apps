@@ -770,16 +770,20 @@
       "default": "as",
       "options": [
         [
-          "near",
-          "closer to the scales"
+          "as",
+          "under BMW's numbers"
         ],
         [
-          "as",
-          "as is"
+          "near",
+          "under them, a little wider"
         ],
         [
           "far",
-          "further from the scales"
+          "under them, a little narrower"
+        ],
+        [
+          "clear",
+          "up to the numbers"
         ]
       ],
       "hidden": true
