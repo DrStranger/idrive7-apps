@@ -820,7 +820,7 @@ function mutants() {
         ['a collision warning is not looked at', B, 'red: !!this.assistOn', 'red: false'],
         ['a message of BMW is not looked at', B, 'plate: this.ccShow.length > 0 || this.listed.some((n) => LASTING.indexOf(n) < 0)', 'plate: false'],
         ['the messages follow the theme\'s own warnings setting', B, 'raised() { return {', 'raised() { if (!this.enabled()) return { plate: false, red: false }; return {'],
-        ['the plate is cut beside its place', L, '"plate": [\n        690,\n        572,', '"plate": [\n        690,\n        630,'],
+        ['the plate is cut beside its place', L, '"plate": [\n        690,\n        592,', '"plate": [\n        690,\n        630,'],
         ['no pause after a warning', S, 'const BACK_MS = 1500;', 'const BACK_MS = 0;'],
         ['the host stays when the layers go', S, 'if (this.sent) this._unhost();\n        this._forget();', 'this._forget();'],
         ['a host kept from another theme stays', H, "if (this.hostKey !== StockMap.NAME) this._mapHost(null); this.stock.want(on); return;", 'this.stock.want(on); return;'],
