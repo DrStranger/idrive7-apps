@@ -32,8 +32,10 @@ const IDLE_MS = 10000;                  // shut for so long: our layers go, BMW'
 const REST_MS = 60000;                  // a map that is there but did not come into the theme: tried again after this
 const BLIND_MS = 1500;                  // no sample of a moving car's speed for so long: the speed is not known
 const LOOK_MS = 250;                    // how often may()'s answer is looked at again while the theme is the chosen one
-const EDGE = { near: 12, as: 0, far: -22 };       // "stockEdge": px the outline moves out
+const EDGE = { near: 5, as: 0, far: -18 };        // "stockEdge": px the outline moves out
 const SIDES = 16;                       // the outline's corners at most (cluster-render's and the shader's)
+const SHADES = 2;                       // the sides with words of ours, each with the map darker round them (the shader's)
+const SHADE_OUT = 34;                   // ... that much further than the words
 const isNum = (v) => typeof v === 'number' && isFinite(v);
 const mono = () => { const t = process.hrtime(); return t[0] * 1000 + t[1] / 1e6; };
 
@@ -200,6 +202,33 @@ class StockMap {
         c.uniform(x.ref, 'u_cut', [0, 0, 0, 0]);
         this._sides();
         this.look();
+        this._shades();
+    }
+    /**
+     * The map is a little darker round our words (the layout's "shades": a side each, its texts' places), only while they are there and
+     * as wide as they are: a phone's map by day is white, and so are the words; nobody tells us which of the two it is.
+     */
+    _shades() {
+        const x = this.x, h = this.h, w = x.w, u = [];
+        (w.shades || []).forEach((side) => {
+            const b = [Infinity, Infinity, -Infinity, -Infinity];
+            side.forEach((g) => {
+                if (g.showWhen && !h._shownNow(g)) return;
+                let px = g.at[2];
+                if (g.hug) {
+                    px = Math.min(px, Math.max.apply(null, g.hug.map((id) => { const t = h.widgets.get(id); return (t && t.inkW) || 0; })));
+                    if (!(px > 0)) return;
+                }
+                const x0 = g.at[0] + (g.at[2] - px) / 2;        // what hugs its texts has them in its middle
+                b[0] = Math.min(b[0], x0); b[1] = Math.min(b[1], g.at[1]); b[2] = Math.max(b[2], x0 + px); b[3] = Math.max(b[3], g.at[1] + g.at[3]);
+            });
+            if (b[2] > b[0]) u.push((b[0] + b[2]) / 2 - w.x, (b[1] + b[3]) / 2 - w.y, 1 / ((b[2] - b[0]) / 2 + SHADE_OUT), 1 / ((b[3] - b[1]) / 2 + SHADE_OUT));
+        });
+        while (u.length < SHADES * 4) u.push(0);
+        const key = u.join(' ');
+        if (key === x.shadesAt) return;
+        x.shadesAt = key;
+        x.c.uniform(x.ref, 'u_shade', u, { type: 'vec4' });
     }
     _sides() {
         // the outline moved in by the corners' radius (shows()), clockwise
@@ -218,11 +247,13 @@ class StockMap {
     /** "stockEdge" changed: the outline moves where it is, nothing is made anew. */
     moved() { this.no = null; this.sync(); }
 
-    /** The night's share of black over the map ("mapNight"), inside the outline alone. */
+    /** The night's share of black over the map ("mapNight"), inside the outline alone, and how dark it is under our words: their white is
+     *  a little grey at night. */
     look() {
         const x = this.x;
         if (!x) return;
-        const a = this.h._mapNight();
+        const a = this.h._mapNight(), dark = (x.w.shade || [0, 0])[this.h.nightOn ? 1 : 0];
+        if (dark !== x.dark) { x.dark = dark; x.c.uniform(x.ref, 'u_dark', [dark]); }
         if (a === x.dimA) return;
         x.dimA = a;
         x.c.uniform(x.ref, 'u_dim', [a]);
@@ -288,7 +319,7 @@ class StockMap {
         if (why) this._show(false, why);            // ours goes first, then the map; back the other way round
         if (may) this._host(!why, plate);
         else if (this.sent) this._unhost();
-        if (!why && this.sent) { this._show(true, ''); this.aliveAt = now; }
+        if (!why && this.sent) { this._shades(); this._show(true, ''); this.aliveAt = now; }
     }
 
     /** The host as it should be now; sent only when that changed. */
@@ -330,4 +361,4 @@ class StockMap {
     trouble() { return this.able === false ? 'old' : this.no ? 'refused' : this.h.setting('mapInTheme') !== true ? 'off' : null; }
 }
 
-module.exports = Object.assign(StockMap, { NAME, BACK_MS, IDLE_MS, REST_MS, EDGE, SIDES, convex, roundable, grow, shows });
+module.exports = Object.assign(StockMap, { NAME, BACK_MS, IDLE_MS, REST_MS, EDGE, SIDES, SHADES, convex, roundable, grow, shows });

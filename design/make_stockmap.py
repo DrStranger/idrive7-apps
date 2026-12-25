@@ -16,12 +16,15 @@ straightened to the panel by the dial's line and numbers; the four agree within 
 10 to 15 px elsewhere on the panel: the setting "stockEdge" moves the outline. What must stay clear is in BMW: the boxes of
 BMW's numbers, and the glow's crisp inner edge, about 48 px inside the white line at the top and 58 at the sides. The map
 starts at nothing on the outline and is whole FEATHER px inside it, so it seems to run under the numbers and out into the
-glow. main() refuses an outline under which a number or the glow would get more of the map than FAINT.
+glow: close to them, with no wide dark band between (the owner's word). main() refuses an outline under which a number gets
+more of the map than FAINT, or, with the picture ELSEWHERE, the glow any of it or ("far") a number more than a trace.
 
 THE WORDS stand where BMW has its own, in their sizes: the digital speed (on the photos the digits are 60 to 70 px tall,
 their right end at about x 480, "km/h" after them, a thin line under both from x 345 to 640 at y 430), the song at the
 right (its middle at x 1470, the title at y 433, the artist at y 475). The next turn over the speed and a camera's limit
 under it keep the same left edge. The car's arrow of the phone's picture (535,350 of it) stands at 946,525: nothing is there.
+They are white and a phone's map by day is white too, so the map is a little darker round them (SHADE), only while they are
+there, and goes out with no edge to see: 4.5 : 1 at least for the small ones on a white map (stock_map_check).
 """
 import json
 import math
@@ -35,8 +38,8 @@ BUILTIN = os.path.join(PANEL, 'layouts', 'stockmap.json')
 W, H = 1920, 720
 
 # the left half from the top middle down to the bottom middle; the right one is its mirror
-OUTLINE = [[664, 162], [404, 192], [290, 272], [182, 370], [240, 474], [312, 532], [494, 574], [760, 628]]
-ROUND, FEATHER = 96, 96
+OUTLINE = [[664, 156], [402, 186], [286, 267], [174, 369], [235, 478], [309, 538], [493, 580], [759, 634]]
+ROUND, FEATHER = 70, 52
 # the phone's 1088x480 picture enlarged 1.5 times stands at 144,0; of it goes only what the outline can show, wherever the
 # setting puts it (a smaller picture to draw every frame)
 SCALE, AT = 1.5, (144, 0)
@@ -44,7 +47,7 @@ PART = [4, 96, 1080, 332]
 MAP = [round(AT[0] + PART[0] * SCALE), round(AT[1] + PART[1] * SCALE), round(PART[2] * SCALE), round(PART[3] * SCALE)]
 # BMW's message plate at the bottom (x 700 to 1220, y 572 to 700, a little wider) and how softly the map ends at it
 PLATE, PLATE_FEATHER = [690, 572, 540, 140], 36
-MOVES = {'near': 12, 'as': 0, 'far': -22}      # shared/stock_map.js EDGE
+MOVES = {'near': 5, 'as': 0, 'far': -18}       # shared/stock_map.js EDGE
 
 # what BMW has inside its line: numbers (x0, y0, x1, y1; every car's of the four), and points of the glow's inner edge (left half)
 BMW = {
@@ -56,9 +59,11 @@ BMW = {
 }
 GLOW = [(705, 143), (610, 148), (515, 157), (450, 166), (392, 178), (318, 202), (268, 232), (232, 264), (184, 310), (146, 346), (137, 366), (140, 384), (158, 410), (180, 440), (208, 484),
         (246, 530), (288, 580)]
-FAINT = {'near': 0.10, 'as': 0.01, 'far': 0.0}      # how much of the map may lie on a number's nearest corner
+FAINT = {'near': 0.26, 'as': 0.14, 'far': 0.0}      # how much of the map may lie on the nearest corner of a number's box (the digits are within)
+ELSEWHERE, TRACE, NONE = 12, 0.05, 0.02             # a car's picture so many px elsewhere: this much of the map on a number ("far"), on the glow's edge
 
-SHADOW = {'r': 7, 'a': 0.66}        # under every word: soft, no ground
+SHADOW = {'r': 4, 'a': 0.4}         # under every word: soft, no ground
+SHADE = [0.6, 0.7]                  # how much darker the map is in the middle of the words by day, by night (their white is greyer then)
 PAD = 2 * SHADOW['r']
 
 
@@ -105,9 +110,9 @@ def shows(sd, x, y):
     return t * t * (3 - 2 * t)
 
 
-def measure(move):
-    """The most of the map on a number (its worst corner) and on the glow's edge, with the outline moved."""
-    sd = sides(full(OUTLINE), MOVES[move])
+def measure(px):
+    """The most of the map on a number (its worst corner) and on the glow's edge, with the outline px further out."""
+    sd = sides(full(OUTLINE), px)
     numbers = max(shows(sd, x, y) for g in BMW.values() for b in g for x in (b[0], b[2]) for y in (b[1], b[3]))
     glow = max(shows(sd, x, y) for p in GLOW for x, y in (p, (W - p[0], p[1])))
     return numbers, glow
@@ -126,15 +131,19 @@ def build():
     w = [
         {'id': 'under', 'type': 'contour', 'z': 1, 'x': MAP[0], 'y': MAP[1], 'w': MAP[2], 'h': MAP[3],
          'hole': MAP, 'holeWhen': 'mapUp', 'holeInset': 0, 'holePart': PART,
-         'outline': full(OUTLINE), 'round': ROUND, 'feather': FEATHER, 'plate': PLATE, 'holeFeather': PLATE_FEATHER, 'rule': rule},
+         'outline': full(OUTLINE), 'round': ROUND, 'feather': FEATHER, 'plate': PLATE, 'holeFeather': PLATE_FEATHER, 'rule': rule,
+         'shade': SHADE, 'shades': [
+             # the speed, with the turn and the camera; the song
+             [{'at': [336, 364, 224, 70]}, {'at': [346, 268, 150, 56], 'showWhen': 'navUp'}, {'at': [350, 462, 156, 42], 'showWhen': 'camSign'}],
+             [{'at': [1300, 418, 340, 70], 'hug': ['song', 'artist']}]]},
         T('speed', right - 3 * big['digit'], y, 3 * big['digit'], big['cell'], '{{speed}}', 'k_speed', 'fg', 'right'),
         T('speed_unit', right + 14, base - small['base'], 74, small['cell'], '{{u:speedLc}}', 'k_label', 'fg'),
         # a camera's limit and how far it is, under the line
         {'id': 'cam_limit', 'type': 'limit', 'z': 5, 'x': 346, 'y': 454, 'w': 58, 'h': 58},
         T('cam_dist', 418, 483 - round(small['cell'] / 2), 110, small['cell'], '{{camDist}}', 'k_label', 'fg', showWhen='camSign'),
         # the song, where BMW has its own; off with the setting
-        T('song', 1300, 414, 340, font('ru_title@30')['cell'], '{{mediaTitle}}', 'ru_title@30', 'fg', 'center', ellipsis=True, showWhen='media', toggle='stockMusic'),
-        T('artist', 1300, 458, 340, font('ru_artist@24')['cell'], '{{mediaArtist}}', 'ru_artist@24', 'dim', 'center', ellipsis=True, showWhen='media', toggle='stockMusic'),
+        T('song', 1300, 414, 340, font('ru_title@30')['cell'], '{{mediaTitle}}', 'ru_title@30', 'fg', 'center', ellipsis=True, showWhen='media', toggle='stockMusic', hugged=True),
+        T('artist', 1300, 458, 340, font('ru_artist@24')['cell'], '{{mediaArtist}}', 'ru_artist@24', 'fg', 'center', ellipsis=True, showWhen='media', toggle='stockMusic', hugged=True),
         # the next turn: the arrow and the distance, over the speed
         {'id': 'nav', 'type': 'nav', 'z': 6, 'x': 338, 'y': 258, 'w': 200, 'h': 76, 'showWhen': 'mapUp', 'align': 'left', 'brief': True, 'unitPx': 26, 'shadow': SHADOW},
         # the tag of the demo drive: on the map as well, never on BMW's own
@@ -151,9 +160,10 @@ ABOUT = 'BMW\'s own dials with the phone\'s map between them. Made by design/mak
 
 def main():
     for move in MOVES:
-        numbers, glow = measure(move)
-        print('%-4s the map on BMW\'s numbers %.3f, on the glow\'s edge %.3f' % (move, numbers, glow))
-        if numbers > FAINT[move] or glow > 0.02:
+        numbers, glow = measure(MOVES[move])
+        far_numbers, far_glow = measure(MOVES[move] + ELSEWHERE)
+        print('%-4s the map on BMW\'s numbers %.3f, on the glow\'s edge %.3f; the picture %d px elsewhere: %.3f, %.3f' % (move, numbers, glow, ELSEWHERE, far_numbers, far_glow))
+        if numbers > FAINT[move] or far_glow > NONE or (move == 'far' and far_numbers > TRACE):
             sys.exit('the outline ("%s") runs into BMW\'s own' % move)
     text, n = build()
     if '--check' in sys.argv:

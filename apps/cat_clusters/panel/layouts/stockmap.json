@@ -32,71 +32,71 @@
       "outline": [
         [
           664,
-          162
+          156
         ],
         [
-          404,
-          192
+          402,
+          186
         ],
         [
-          290,
-          272
+          286,
+          267
         ],
         [
-          182,
-          370
+          174,
+          369
         ],
         [
-          240,
-          474
+          235,
+          478
         ],
         [
-          312,
-          532
+          309,
+          538
         ],
         [
-          494,
-          574
+          493,
+          580
         ],
         [
-          760,
-          628
+          759,
+          634
         ],
         [
-          1160,
-          628
+          1161,
+          634
         ],
         [
-          1426,
-          574
+          1427,
+          580
         ],
         [
-          1608,
-          532
+          1611,
+          538
         ],
         [
-          1680,
-          474
+          1685,
+          478
         ],
         [
-          1738,
-          370
+          1746,
+          369
         ],
         [
-          1630,
-          272
+          1634,
+          267
         ],
         [
-          1516,
-          192
+          1518,
+          186
         ],
         [
           1256,
-          162
+          156
         ]
       ],
-      "round": 96,
-      "feather": 96,
+      "round": 70,
+      "feather": 52,
       "plate": [
         690,
         572,
@@ -109,40 +109,88 @@
         640,
         433,
         3
+      ],
+      "shade": [
+        0.6,
+        0.7
+      ],
+      "shades": [
+        [
+          {
+            "at": [
+              336,
+              364,
+              224,
+              70
+            ]
+          },
+          {
+            "at": [
+              346,
+              268,
+              150,
+              56
+            ],
+            "showWhen": "navUp"
+          },
+          {
+            "at": [
+              350,
+              462,
+              156,
+              42
+            ],
+            "showWhen": "camSign"
+          }
+        ],
+        [
+          {
+            "at": [
+              1300,
+              418,
+              340,
+              70
+            ],
+            "hug": [
+              "song",
+              "artist"
+            ]
+          }
+        ]
       ]
     },
     {
       "id": "speed",
       "type": "text",
       "z": 5,
-      "x": 314,
-      "y": 341,
-      "w": 184,
-      "h": 98,
+      "x": 320,
+      "y": 347,
+      "w": 172,
+      "h": 86,
       "text": "{{speed}}",
       "font": "k_speed",
       "color": "fg",
       "align": "right",
       "shadow": {
-        "r": 7,
-        "a": 0.66
+        "r": 4,
+        "a": 0.4
       }
     },
     {
       "id": "speed_unit",
       "type": "text",
       "z": 5,
-      "x": 484,
-      "y": 378,
-      "w": 102,
-      "h": 64,
+      "x": 490,
+      "y": 384,
+      "w": 90,
+      "h": 52,
       "text": "{{u:speedLc}}",
       "font": "k_label",
       "color": "fg",
       "align": "left",
       "shadow": {
-        "r": 7,
-        "a": 0.66
+        "r": 4,
+        "a": 0.4
       }
     },
     {
@@ -158,17 +206,17 @@
       "id": "cam_dist",
       "type": "text",
       "z": 5,
-      "x": 404,
-      "y": 451,
-      "w": 138,
-      "h": 64,
+      "x": 410,
+      "y": 457,
+      "w": 126,
+      "h": 52,
       "text": "{{camDist}}",
       "font": "k_label",
       "color": "fg",
       "align": "left",
       "shadow": {
-        "r": 7,
-        "a": 0.66
+        "r": 4,
+        "a": 0.4
       },
       "showWhen": "camSign"
     },
@@ -176,41 +224,43 @@
       "id": "song",
       "type": "text",
       "z": 5,
-      "x": 1286,
-      "y": 400,
-      "w": 368,
-      "h": 66,
+      "x": 1292,
+      "y": 406,
+      "w": 356,
+      "h": 54,
       "text": "{{mediaTitle}}",
       "font": "ru_title@30",
       "color": "fg",
       "align": "center",
       "shadow": {
-        "r": 7,
-        "a": 0.66
+        "r": 4,
+        "a": 0.4
       },
       "ellipsis": true,
       "showWhen": "media",
-      "toggle": "stockMusic"
+      "toggle": "stockMusic",
+      "hugged": true
     },
     {
       "id": "artist",
       "type": "text",
       "z": 5,
-      "x": 1286,
-      "y": 444,
-      "w": 368,
-      "h": 60,
+      "x": 1292,
+      "y": 450,
+      "w": 356,
+      "h": 48,
       "text": "{{mediaArtist}}",
       "font": "ru_artist@24",
-      "color": "dim",
+      "color": "fg",
       "align": "center",
       "shadow": {
-        "r": 7,
-        "a": 0.66
+        "r": 4,
+        "a": 0.4
       },
       "ellipsis": true,
       "showWhen": "media",
-      "toggle": "stockMusic"
+      "toggle": "stockMusic",
+      "hugged": true
     },
     {
       "id": "nav",
@@ -225,8 +275,8 @@
       "brief": true,
       "unitPx": 26,
       "shadow": {
-        "r": 7,
-        "a": 0.66
+        "r": 4,
+        "a": 0.4
       }
     },
     {

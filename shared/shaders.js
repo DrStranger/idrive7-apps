@@ -1968,15 +1968,19 @@ void main() {
 
 const CONTOUR = `// Our own layer under the map of "BMW + map" (GLSL ES 1.00; shared/stock_map.js): see-through, it only stands where the
 // map does, so that the map has a layer of ours to be drawn under. On it: the night's black (u_dim), as wide and as soft as
-// the map itself (the same outline with its corners rounded by arcs; the hole u_cut), and while the map shows (u_on) the
-// thin line under the speed with its soft shadow. Nothing outside the outline, ever.
+// the map itself (the same outline with its corners rounded by arcs; the hole u_cut); while the map shows (u_on) the map a
+// little darker round our words, left and right, going out with no edge to see (u_shade, u_dark), so that white words can be
+// read on a white map as on a dark one; and the thin line under the speed. Nothing outside the outline, ever.
 //   u_size px, u_side[i] a side of the outline moved in by the corners' radius: where it begins and which way it goes
 //   (clockwise on the screen), u_n how many, u_soft (the corners' radius, the feather, the hole's feather, px), u_cut
-//   x, y, w, h (w 0: none), u_rule x from, x to, y, half its thickness (0: none)
+//   x, y, w, h (w 0: none), u_rule x from, x to, y, half its thickness (0: none), u_shade[i] the words of one side: their
+//   middle, and 1 / half the size of the shade round them (0: none), u_dark how dark it is in the middle of it (1: black)
 precision highp float;
 varying vec2 v_uv;
 uniform vec2 u_size;
 uniform vec4 u_side[16];
+uniform vec4 u_shade[2];
+uniform float u_dark;
 uniform float u_n;
 uniform vec3 u_soft;
 uniform vec4 u_cut;
@@ -1986,8 +1990,15 @@ uniform float u_on;
 
 void main() {
     vec2 p = v_uv * u_size;
-    float map = 0.0;
-    if (u_dim > 0.0) {
+    float map = 0.0, light = 1.0;
+    for (int i = 0; i < 2; i++) {
+        vec2 q = (p - u_shade[i].xy) * u_shade[i].zw;
+        q *= q;
+        float g = 1.0 - exp(-0.7 * length(q));
+        if (u_shade[i].z > 0.0) light *= g * g;
+    }
+    float dark = mix(u_dim, max(u_dim, u_dark), (1.0 - light) * u_on);
+    if (dark > 0.002) {
         float into = 1.0e5, away = 1.0e10;
         for (int i = 0; i < 16; i++) {
             if (float(i) >= u_n) break;
@@ -2000,7 +2011,7 @@ void main() {
         map = smoothstep(0.0, max(u_soft.y, 1.0), u_soft.x + (into > 0.0 ? into : -sqrt(away)));
         if (u_cut.z > 0.0) map *= smoothstep(0.0, max(u_soft.z, 1.0), length(max(max(u_cut.xy - p, p - u_cut.xy - u_cut.zw), 0.0)));
     }
-    float a = u_dim * map, l = 0.0;
+    float a = dark * map, l = 0.0;
     if (u_rule.w > 0.0) {
         float along = smoothstep(u_rule.x - 1.0, u_rule.x + 10.0, p.x) * (1.0 - smoothstep(u_rule.y - 46.0, u_rule.y, p.x)), y = abs(p.y - u_rule.z);
         l = clamp(u_rule.w + 0.5 - y, 0.0, 1.0) * along * u_on;

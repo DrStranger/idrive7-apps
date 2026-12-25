@@ -264,7 +264,9 @@
  *   contour   (0.41.0, "BMW + map" alone: stock_map.js) our see-through layer under a map that cluster-render cuts out:
  *             "outline" up to 16 corners [x, y] of a convex shape on the panel, "round" their radius, "feather" how far in
  *             the map is whole, "plate" [x, y, w, h] BMW's message place, "holeFeather" its soft edge, "rule" [x0, x1, y,
- *             px] the line under the speed; with "hole", "holeWhen" "mapUp" and "holePart" as every map window.
+ *             px] the line under the speed; with "hole", "holeWhen" "mapUp" and "holePart" as every map window. "shades": for
+ *             our words left and right [{ at: [x, y, w, h], showWhen, hug: [ids of "hugged" texts] }], "shade" [by day, by
+ *             night] how much darker the map is under them at most: a soft patch round the ones shown now, no edge.
  * "shadow" { r, a } on a text or a nav (0.41.0): a soft dark halo r px wide, for words on a map with no ground of theirs;
  * the widget is 2 r larger on every side than what it says.
  * Any widget: "toggle": "<bool setting>" hides it when that setting is off, "!<setting>" when it is on,

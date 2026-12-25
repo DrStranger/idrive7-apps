@@ -25,7 +25,7 @@ const path = require('path');
 const hudData = require('./hud_data');
 const visible = require('./visible');
 const sensors = require('./sensors');
-const { convex, roundable, SIDES } = require('./stock_map');
+const { convex, roundable, SIDES, SHADES } = require('./stock_map');
 
 const TYPES = {
     text: ['text', 'font'],
@@ -237,6 +237,8 @@ class Layouts {
                 if (!px(w.round, 400) || !px(w.feather, 240) || (w.holeFeather !== undefined && !px(w.holeFeather, 80))) bad(at + ' "round" 0..400, "feather" 0..240, "holeFeather" 0..80, whole px');
                 if (w.round && !roundable(o, w.round)) bad(at + ' "round" leaves nothing of a side of the "outline"');
                 if (!(Array.isArray(w.plate) && w.plate.length === 4 && w.plate.every((v) => px(v, 1920)))) bad(at + ' "plate" must be [x, y, w, h]');
+                if (w.shades !== undefined && !(Array.isArray(w.shades) && w.shades.length <= SHADES && w.shades.every((l) => Array.isArray(l) && l.every((g) => g && Array.isArray(g.at) && g.at.length === 4 && g.at.every((v) => px(v, 1920)))))) bad(at + ' "shades" must be up to ' + SHADES + ' lists of { at: [x, y, w, h] }');
+                if (w.shades !== undefined && !(Array.isArray(w.shade) && w.shade.length === 2 && w.shade.every((v) => typeof v === 'number' && v >= 0 && v <= 1))) bad(at + ' "shades" need "shade": [by day, by night], 0 to 1');
             }
             TYPES[w.type].forEach((k) => { if (w[k] === undefined) bad(at + ' (' + w.type + ') needs "' + k + '"'); });
         });
