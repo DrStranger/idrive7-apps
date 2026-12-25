@@ -1280,7 +1280,7 @@ function mainChecks(w, s, state) {
 const EXPECT = {
     // 0.41: the newest notes: the theme between BMW's dials, what stands on the map, what a warning does, what comes when a part is missing; what to do
     news: [/^ЧТО ДЕЛАТЬ$/, /^Тема «BMW \+ карта»: приборы BMW остаются как есть, карта телефона лежит под их цифрами$/, /^На карточке приборов: стрелки или картинка\. Для режима езды: «Ещё» › «Темы по режимам»$/,
-        /^На карте: скорость, поворот, ограничение перед камерой и песня$/, /^Песню можно убрать: «Ещё» › «Вид приборов»$/, /^Появилось сообщение BMW — карта сама освобождает место$/,
+        /^На карте: скорость, поворот и песня$/, /^Камера там крупно, под скоростью: знак и сколько до неё$/, /^Едете слишком быстро — скорость желтеет, потом краснеет$/, /^Песню можно убрать: «Ещё» › «Вид приборов»$/, /^Появилось сообщение BMW — карта сама освобождает место$/,
         /остаётся приборка BMW$/, /^Сначала обновите в Store Cluster renderer/, /^На стоянке: цифры BMW на карте видно хорошо\? Если нет, смените край: «Ещё» › «Вид приборов»$/, /Эта страница всегда в «Ещё»/],
     more: [/^Что нового$/, /Темы по режимам/, /Датчики в темах/, /Вид приборов/, /Вид HUD/, /HUD: положение/, /Предупреждения и лампы/, /G-метр/, /Машина и единицы/, /(^| )Демо( |$)/, /Самописец/, /^Сервер$/, /^О приложении$/],
     p1: [/Менять тему с режимом езды/, /COMFORT/, /SPORT/, /ECO PRO/],
@@ -4122,8 +4122,8 @@ async function newsChecks() {
         }
         // 0.41: BMW's dials with the map between them: what to update first, where the edge is moved, what is there without a map
         const b = ru.find((x) => x.v === '0.41');
-        if (!b || b.items.length !== 4 || b.todo.length !== 2) bad.push('0.41: ' + (b ? b.items.length + ' lines, ' + b.todo.length + ' to do' : 'none'));
-        else if (!/^Тема «BMW \+ карта»/.test(b.items[0][0]) || b.items[0][1].indexOf(mModes) < 0 || !/остаётся приборка BMW$/.test(b.items[2][1]) || !/Cluster renderer/.test(b.todo[0]) || !/^На стоянке/.test(b.todo[1]) || !/«Вид приборов»/.test(b.todo[1])) bad.push('0.41, what: ' + all(b).join(' / '));
+        if (!b || b.items.length !== 5 || b.todo.length !== 2) bad.push('0.41: ' + (b ? b.items.length + ' lines, ' + b.todo.length + ' to do' : 'none'));
+        else if (!/^Тема «BMW \+ карта»/.test(b.items[0][0]) || b.items[0][1].indexOf(mModes) < 0 || !/^Камера там крупно/.test(b.items[2][0]) || !/остаётся приборка BMW$/.test(b.items[3][1]) || !/Cluster renderer/.test(b.todo[0]) || !/^На стоянке/.test(b.todo[1]) || !/«Вид приборов»/.test(b.todo[1])) bad.push('0.41, what: ' + all(b).join(' / '));
         ok(!bad.length, name, bad.join(' | '));
     });
     // N10 never on the cluster or the HUD: only page.js loads page_news.js; the engines' files name none of it

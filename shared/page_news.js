@@ -49,7 +49,8 @@ const NEWS = [
         head: () => L('a new theme: BMW\'s own dials, the map between them'),
         items: () => [
             [L('The {0} theme: BMW\'s own dials stay as they are, the phone\'s map lies under their numbers', L('BMW + map')), L('On the cluster card: its arrows or its picture. For a drive mode: {0}', menu('More', 'Themes by mode'))],
-            [L('On the map: the speed, the turn, a camera\'s limit and the song'), L('The song goes off here: {0}', menu('More', 'Cluster look'))],
+            [L('On the map: the speed, the turn and the song'), L('The song goes off here: {0}', menu('More', 'Cluster look'))],
+            [L('A speed camera is large there, under the speed: its sign and how far'), L('Too fast: the speed turns amber, then red')],
             [L('A warning of BMW comes up: the map makes room for it by itself'), L('No phone, no map, a fault: BMW\'s own cluster stays')],
             [L('The other themes: the pointers of the speed and the revs move quicker and evenly'), L('Nothing to set up')],
         ],
