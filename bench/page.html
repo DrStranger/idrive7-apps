@@ -163,6 +163,22 @@
     if (uniformNotes.has(k)) return;
     uniformNotes.add(k); addLog({ level: 'warn', text: 'bench: layer ' + l.ref + ' uniform ' + name + ': ' + why });
   }
+  // what the layer's "animate" of a uniform has it at now, null without one: from its first key at the moment it came (at),
+  // straight from key to key (or by steps), then its last key held or the whole again
+  function animatedUniform(l, name, t) {
+    let v = null;
+    (l.anims || []).forEach((a) => {
+      if (a.name !== name) return;
+      const k = a.keys, end = k[k.length - 1][0], ms = Math.max(0, t - a.at), x = a.loop && end > 0 ? ms % end : ms;
+      let i = 0;
+      while (i + 1 < k.length && k[i + 1][0] <= x) i++;
+      const p = k[i], q = k[i + 1], f = !q || a.step ? 0 : (x - p[0]) / (q[0] - p[0]);
+      v = p.slice(1).map((n, j) => (f > 0 ? n + (q[j + 1] - n) * f : n));
+    });
+    return v;
+  }
+  /** Its animations still move something at t. */
+  const moves = (l, t) => (l.anims || []).some((a) => a.loop || t < a.at + a.keys[a.keys.length - 1][0] + 50);
   function drawEffect(l, t) {
     const e = compile(l.fs);
     if (e.err) {
@@ -197,6 +213,7 @@
       let entry = l.uniforms[base] || l.uniforms[info.name];
       let v = entry ? entry.v : null;
       if (info.name === 'u_time' && l.time) v = [t / 1000];
+      v = animatedUniform(l, base, t) || v;
       if (!v || !u) continue;
       const width = { [gl.FLOAT]: 1, [gl.FLOAT_VEC2]: 2, [gl.FLOAT_VEC3]: 3, [gl.FLOAT_VEC4]: 4, [gl.FLOAT_MAT4]: 16 }[info.type];
       if (!width) continue;
@@ -471,7 +488,7 @@
   let frames = 0, lastFpsT = performance.now();
   let cuts = [], bmw = {};     // the scene's cut-outs, and what BMW itself shows under them (manual signals)
   function frame(t) {
-    const animated = scene.some((l) => l.kind === 'effect' && l.time);
+    const animated = scene.some((l) => l.kind === 'effect' && (l.time || moves(l, t)));
     if (dirty || animated) {
       dirty = false;
       shown.forEach((v, i) => { ctx = ctxs[i]; view = v; VW = targets[v][0]; VH = targets[v][1]; drawView(t); });
@@ -595,6 +612,7 @@
     }
     else if (m.t === 'scene') {
       scene = m.layers;
+      scene.forEach((l) => (l.anims || []).forEach((a) => { a.at = performance.now() - a.age; }));
       cuts = m.cuts || []; bmw = m.bmw || {};
       document.getElementById('layerCount').textContent = 'layers: ' + scene.filter((l) => l.kind !== 'asset').length + ' of ' + layerTotal;
       if (m.pixels !== undefined) document.getElementById('pixels').textContent = 'pixels: ' + (m.pixels / 1048576).toFixed(1) + ' of ' + (pixelCap ? (pixelCap / 1048576).toFixed(0) + ' MiB' : 'unlimited');
