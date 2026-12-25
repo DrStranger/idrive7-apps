@@ -42,6 +42,9 @@
  *   and the bench sends the "hosting" and "host" events. With WAZE_STATUS set it writes "hosted" (1 or 0) next to that
  *   status file, so bench/fake-waze.js says "hosted": 1 like waze-on-cluster 0.14.5 does. The pages draw a stand-in
  *   phone map in the hosted rect while the fake shows its map (0.28.0: the scene's bmw.map, phoneMap).
+ * - BENCH_HOST_CONTOUR=0: the hello doesn't say host_contour 1, like a cluster-render before contours: such a one ignores
+ *   the contour_* fields and draws the picture whole, and so does the bench then. Else the bench checks them and cuts the
+ *   stand-in map out by them (bench/studio/contour.js); a host refused for one of them leaves the host in force as it was.
  *
  * - BENCH_FAKE_ALERT=<name>: one fixed BMW warning in the cluster theme, without the demo (layout screenshots):
  *   collision, prewarning, pedestrian, animal, cross, cross_right, wheel, evade, takeover, cc_amber, cc_red, or a step id
@@ -175,6 +178,32 @@ const layers = new Map();   // key "conn:ref" -> layer
 let nextConn = 1;
 // hosting from layers (BENCH_HOST_LAYERS=1): the map's host { conn, sock, app, m, state, reason }, one at most
 const HOST_LAYERS = process.env.BENCH_HOST_LAYERS === '1';
+const HOST_CONTOUR = HOST_LAYERS && process.env.BENCH_HOST_CONTOUR !== '0';
+/** What is wrong with a host's contour fields: the field's name and why, or null. */
+function contourBad(m) {
+    const num = (v, lo, hi) => typeof v === 'number' && isFinite(v) && v >= lo && v <= hi;
+    const rows = (s, n) => s.trim().split(/\s+/).filter(Boolean).map((p) => p.split(',')).map((p) => (p.length === n && p.every((v) => /^-?\d+(\.\d+)?$/.test(v)) ? p.map(Number) : null));
+    const text = (k) => m[k] === undefined || typeof m[k] === 'string';
+    if (!text('contour')) return 'contour is not a text';
+    if (!text('contour_holes')) return 'contour_holes is not a text';
+    if (m.contour_round !== undefined && !num(m.contour_round, 0, 400)) return 'contour_round is not 0 to 400';
+    if (m.contour_feather !== undefined && !num(m.contour_feather, 0, 240)) return 'contour_feather is not 0 to 240';
+    if (m.contour_hole_feather !== undefined && !num(m.contour_hole_feather, 0, 80)) return 'contour_hole_feather is not 0 to 80';
+    if (m.contour) {
+        const p = rows(m.contour, 2);
+        if (p.length < 3 || p.length > 16 || p.indexOf(null) >= 0) return 'contour is not 3 to 16 points "x,y"';
+        let way = 0;
+        for (let i = 0; i < p.length; i++) {
+            const a = p[i], b = p[(i + 1) % p.length], c = p[(i + 2) % p.length], t = Math.sign((b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]));
+            if (t && way && t !== way) return 'contour is not convex';
+            way = way || t;
+        }
+        if (!way) return 'contour has no area';
+    }
+    const h = rows(m.contour_holes || '', 4);
+    if (h.length > 4 || h.indexOf(null) >= 0 || h.some((r) => !(r[2] > 0 && r[3] > 0))) return 'contour_holes is not up to 4 "x,y,w,h"';
+    return null;
+}
 const renderSocks = new Map();   // conn -> socket, for the "host" event every client gets
 const renderSt = new Map();      // conn -> { conn, app, hello, closing }: who it is (closing the HUD's clients on a size switch)
 let mapHost = null;
@@ -241,7 +270,8 @@ function phoneMap() {
     try { showing = JSON.parse(fs.readFileSync(process.env.WAZE_STATUS, 'utf8')).state === 'showing'; } catch (e) { showing = false; }
     if (!showing) return null;
     const m = h.m;
-    return { into: m.into, x: m.x, y: m.y, w: m.w, h: m.h, src_x: m.src_x || 0, src_y: m.src_y || 0, src_w: m.src_w || 1088, src_h: m.src_h || 480 };
+    return Object.assign({ into: m.into, x: m.x, y: m.y, w: m.w, h: m.h, src_x: m.src_x || 0, src_y: m.src_y || 0, src_w: m.src_w || 1088, src_h: m.src_h || 480 },
+        HOST_CONTOUR && m.contour ? { contour: m.contour, contour_round: m.contour_round, contour_feather: m.contour_feather, contour_holes: m.contour_holes, contour_hole_feather: m.contour_hole_feather } : null);
 }
 // the stand-in map comes and goes with the fake's state: the scene again when it changed
 let phoneMapKey = '';
@@ -368,7 +398,7 @@ const renderServer = net.createServer((sock) => {
             if (m.proto !== 1) bad('hello proto ' + m.proto + ', service speaks 1');
             log('info', 'renderer: hello from ' + st.app + ' (proto ' + m.proto + ')');
             // the targets with their sizes, as cluster-render says them (server.cpp): the HUD's is BENCH_HUD's or the live switch's
-            writeEv(sock, Object.assign({ ev: 'hello', backend: 'bench', targets: targetsText() }, HOST_LAYERS ? { host_layers: 1 } : {}, CUTOUTS ? { cutout: 1 } : {}));
+            writeEv(sock, Object.assign({ ev: 'hello', backend: 'bench', targets: targetsText() }, HOST_LAYERS ? { host_layers: 1 } : {}, HOST_CONTOUR ? { host_contour: 1 } : {}, CUTOUTS ? { cutout: 1 } : {}));
             return;
         }
         if (!st.hello) return bad(m.op + ' before hello');
@@ -514,6 +544,11 @@ const renderServer = net.createServer((sock) => {
                 const [tw, th] = TARGETS[m.into], [mw, mh] = TARGETS.map;
                 if (m.x < 0 || m.y < 0 || m.x + m.w > tw || m.y + m.h > th) return fail('the rect is not inside ' + m.into);
                 if (m.src_w !== undefined && (m.src_x < 0 || m.src_y < 0 || m.src_x + m.src_w > mw || m.src_y + m.src_h > mh)) return fail('the part is not inside map');
+                const wrong = HOST_CONTOUR ? contourBad(m) : null;
+                if (wrong) { bad('host: ' + wrong); return writeEv(sock, { ev: 'error', op: 'host', ref: 0, reason: wrong, target: m.target, into: m.into }); }
+                if (mapHost && mapHost.conn === conn && mapHost.m.into === m.into && ['x', 'y', 'w', 'h', 'src_x', 'src_y', 'src_w', 'src_h'].every((k) => mapHost.m[k] === m[k])) {
+                    mapHost.m = m; sceneChanged(); return;       // only the contour changed: no gap, no event
+                }
                 if (mapHost && mapHost.conn !== conn) log('warn', 'renderer: a second app hosts map; the bench keeps only the newest');
                 const prev = mapHost && mapHost.conn === conn && mapHost.state === 'live';
                 mapHost = { conn, sock, app: st.app, m, state: null, reason: null };
@@ -893,6 +928,13 @@ async function handleWeb(req, res) {
         return pages.index(res);
     }
     if (req.method === 'GET' && url === '/engineer') return pages.engineer(res);
+    const under = req.method === 'GET' && /^\/under\/([a-z0-9_-]+)\.png$/.exec(url);
+    if (under) {        // page.html ?under=NAME: a picture of BMW's own cluster to put a theme over (yours, bench/.data is not in git)
+        let png = null;
+        try { png = fs.readFileSync(path.join(__dirname, '.data', under[1] + '.png')); } catch (e) { /* none */ }
+        res.writeHead(png ? 200 : 404, { 'Content-Type': png ? 'image/png' : 'text/plain' });
+        return res.end(png || 'no such picture');
+    }
     if (req.method === 'GET' && url.indexOf('/studio/') === 0) return pages.file(res, url.slice('/studio/'.length));
     if (req.method === 'POST' && url === '/api/bench/hud') {
         const [status, out] = switchHud(body);

@@ -456,8 +456,18 @@
   function drawPhoneMap() {
     const m = bmw && bmw.map;
     if (!m || view !== 'panel' || m.into !== 'panel') return;
+    if (m.contour) { if (contourCut) ctx.drawImage(contourCut(m, phoneFrame()), m.x, m.y); return; }     // cut out, or not at all
     ctx.drawImage(phoneFrame(), m.src_x, m.src_y, m.src_w, m.src_h, m.x, m.y, m.w, m.h);
   }
+  let contourCut = null;
+  import('/studio/contour.js').then((c) => { contourCut = c.cut; dirty = true; });
+
+  // ?under=NAME: a picture of BMW's own cluster under everything (bench/.data/NAME.png, 1920x720; never in git), to judge a
+  // theme that leaves BMW's dials alone ("BMW + map")
+  const underName = (/[?&]under=([a-z0-9_-]+)/.exec(location.search) || [])[1];
+  let underPic = null;
+  if (underName) { const i = new Image(); i.onload = () => { underPic = i; dirty = true; }; i.src = '/under/' + underName + '.png'; }
+  function drawUnder() { if (underPic && view === 'panel') ctx.drawImage(underPic, 0, 0, VW, VH); }
 
   // ?clean=1: no outlines, for screenshots
   // ?only=1: just the target at 1:1 (800x480 HUD, 1920x720 cluster), nothing else
@@ -484,6 +494,7 @@
   function drawView(t) {
     ctx.clearRect(0, 0, VW, VH);
     if (document.getElementById('road').checked) (view === 'panel' ? drawStockCluster : drawRoad)();
+    drawUnder();
     drawPhoneMap();
     // a layer over the layer cap (state waiting) is never drawn, as on the car
     const hud = scene.filter((l) => l.target === view && l.visible && l.state !== 'waiting' && l.kind !== 'asset')

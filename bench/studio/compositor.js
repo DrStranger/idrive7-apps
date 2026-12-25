@@ -3,6 +3,8 @@
 // Copied from bench/page.html (compositing 375-412, WebGL 120-214, car view 226-279, backdrops 311-351, events
 // 470-500), with its globals turned into parameters: drawView(ctx, target, W, H, t, opt).
 
+import { cut } from './contour.js';
+
 export const CLASS_ORDER = { ambient: 0, content: 1, overlay: 2, alert: 3 };
 
 /** What the bench shows now, from the event stream. */
@@ -270,6 +272,7 @@ function phoneFrame() {
 function drawPhoneMap(ctx, target) {
   const m = bench.bmw && bench.bmw.map;
   if (!m || target !== 'panel' || m.into !== 'panel') return;
+  if (m.contour) { ctx.drawImage(cut(m, phoneFrame()), m.x, m.y); return; }
   ctx.drawImage(phoneFrame(), m.src_x, m.src_y, m.src_w, m.src_h, m.x, m.y, m.w, m.h);
 }
 
