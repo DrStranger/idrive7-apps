@@ -14,7 +14,7 @@ const LIMIT = 8, BOTH_LIMIT = 96, CAP_MIB = 16;
 const EXCLUDE_TYPES = {};
 'fill box boxes tiles sdash mdash mview vdash mtach ribbon deco revarc segbar grid gridlabels swatch swatchimg'.split(' ').forEach((t) => { EXCLUDE_TYPES[t] = true; });
 // the widget types drawn as pixels (hud.js IMAGE_TYPES): the rest are effect layers with a shader
-const IMAGE_TYPES = { text: true, scale: true, stripe: true, badge: true, gridlabels: true, icon: true, swatchimg: true, nav: true, garland: true, limit: true };
+const IMAGE_TYPES = { text: true, scale: true, stripe: true, badge: true, gridlabels: true, icon: true, swatchimg: true, nav: true, garland: true, limit: true, camblock: true };
 
 const mibOf = (b) => Math.round((b || 0) / 1048576 * 10) / 10;
 const ru = (n) => String(n).replace('.', ',');       // 11.4 -> 11,4

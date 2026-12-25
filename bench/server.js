@@ -56,7 +56,7 @@
  *   run-app.js puts it behind the car's own warnings and the demo; nothing of it is in the app.
  * - BENCH_FAKE_CAM=<preset> (0.33.0): one speed camera in the app's camera service (run-app.js CAM_PRESETS: point_n,
  *   point_a, point_r, nolimit, red_light, avg_ahead, avg_n, avg_r, zone_ahead, zone, circle, mobile, unofficial,
- *   estimate, ticket). POST /api/bench/cam {cam: '<preset>' | ''} changes it live (kept for app restarts).
+ *   estimate, ticket, point_fast, point_ten, avg_a, fault). POST /api/bench/cam {cam: '<preset>' | ''} changes it live (kept for app restarts).
  * - POST /alerts-demo {play, at: s, step: index | id} (and the studio's POST /api/alerts-demo): the page's "Show BMW
  *   warnings" demo (shared/alerts_demo.js) on the cluster, at a step or second for screenshots. It starts only parked
  *   with the lever in P: the studio's route parks the car for it (speed 0, gear 0 = P); this one takes the signals as
@@ -908,7 +908,7 @@ function fakeAlertControl(b) {
 }
 
 /** POST /api/bench/cam {cam: '<preset>' | '' | null}: the fake speed camera (BENCH_FAKE_CAM), live. Returns [status, body]. */
-const CAM_NAMES = ['point_n', 'point_a', 'point_r', 'nolimit', 'red_light', 'avg_ahead', 'avg_n', 'avg_r', 'zone_ahead', 'zone', 'circle', 'mobile', 'unofficial', 'estimate', 'ticket'];
+const CAM_NAMES = ['point_n', 'point_a', 'point_r', 'nolimit', 'red_light', 'avg_ahead', 'avg_n', 'avg_r', 'zone_ahead', 'zone', 'circle', 'mobile', 'unofficial', 'estimate', 'ticket', 'point_fast', 'point_ten', 'avg_a', 'fault'];
 function fakeCamControl(b) {
     const raw = b && typeof b === 'object' && !Array.isArray(b) ? b.cam : undefined;
     if (raw !== null && raw !== undefined && typeof raw !== 'string') return [400, { error: 'bad_request', message: 'cam: a preset or ""' }];
