@@ -398,7 +398,7 @@ class Page {
         const own = ((this.item(e, 'inSport') || {}).options || []).map((o) => o[0]).filter((v) => v !== 'off' && (v !== 'stockmap' || cut));
         return e.id === 'cluster' && own.length ? ['off'].concat(own) : own;
     }
-    /** 0.41.0: "BMW + map" can be offered: true, false (this cluster-render does not cut the map out: updateNote()), null (not connected yet). */
+    /** 0.41.0: "BMW + map" can be offered: true, false (this cluster-render can't lay the map under BMW's numbers: updateNote()), null (not connected yet). */
     stockMap(e) {
         const s = e.id === 'cluster' && e.hud && e.hud.stock;
         return s ? s.able : null;

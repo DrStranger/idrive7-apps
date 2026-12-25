@@ -120,7 +120,7 @@ class StockMap {
     /** h: the cluster's engine (hud.js). */
     constructor(h) {
         this.h = h;
-        this.able = null;               // what the last hello said: the renderer cuts the map out
+        this.able = null;               // what the last hello said: the renderer lays the map under BMW's numbers
         this.no = null;                 // the mask was refused: the reason (until the next hello)
         this.timer = null;              // while the theme is the chosen one
         this.rest = -Infinity;          // not before this time again

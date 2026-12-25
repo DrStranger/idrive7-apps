@@ -792,7 +792,7 @@ function mutants() {
         ['a white map as bright under BMW\'s numbers as elsewhere', L, '"light": 0.46', '"light": 1'],
         ['the map fades out before the glow: black round it', L, '"feather": 16,', '"feather": 60,'],
         ['a map darker at the rim than on the photos', L, '"light": 0.46', '"light": 0.2'],
-        ['the map on the digits of the road sign', L, '628,\n          620', '628,\n          640', [[L, '1292,\n          620', '1292,\n          640']]],
+        ['the map on the digits of the road sign', L, '628,\n          620\n        ],\n        [\n          1292,\n          620', '628,\n          640\n        ],\n        [\n          1292,\n          640'],
         ['"up to the numbers" is the shape that lies under them', S, "return this._edge() === 'clear' ? this.w.clear : this.w;", 'return this.w;'],
         ['the halo of our words cut off', H, 'const haloRoom = (w) => (w.shadow ? 2 * w.shadow.r : 0);', 'const haloRoom = (w) => (w.shadow ? w.shadow.r : 0);'],
         ['our words without their halo', 'shared/hud_text.js', '(1 - Math.exp(-halo[i] / 12)) * o.a', '0'],
