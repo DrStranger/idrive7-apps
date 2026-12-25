@@ -200,14 +200,14 @@ class Page {
     trouble() {
         const m = this.m;
         if (m.busy) return null;
-        if (!m.demo && m.car.standing() === false) return [L('notMoving'), L('movingNote'), L('movingNote')];
+        if (!m.demo && m.car.standing() === false) return [L('notMoving'), L(m.want ? 'movingNote' : 'movingShort'), L(m.want ? 'movingNote' : 'movingShort')];
         const t = m.trouble;
         if (t === 'nobody') return [L('ignition'), L('ignitionNote'), L('ignitionShort')];
         if (t === 'speed') return [L('ignition'), L('speedNote'), L('ignitionShort')];
         if (t === 'asleep') return [L('asleep'), L('asleepNote'), L('ignitionShort')];
         if (t === 'link') return [L('noLink'), L('noLinkNote'), L('noLinkShort')];
         if (t === 'cut' || t === 'page' || t === 'busy') return [L('broke'), L('brokeNote'), L('brokeNote')];
-        if (t === 'moving') return [L('broke'), L('movingNote'), L('movingNote')];
+        if (t === 'moving') return [L('broke'), L('movingShort'), L('movingShort')];
         // the page has just been opened, or the car does not say its speed: with the ignition off it never does
         if (m.want && !m.demo) return m.beat > 4 ? [L('ignition'), L('speedNote'), L('ignitionShort')] : [L('waiting'), L('waitingNote'), L('waitingNote')];
         return null;
@@ -377,7 +377,7 @@ class Page {
         const say = [[L(tag === 'now' ? 'whatNow' : tag === 'seen' ? 'whatSeen' : 'whatWas'), TAG[tag], 'bold']];
         if (x.st & 0x80) say.push([L('lamp'), C.amber]);
         if (tag !== 'now' && (x.st & 0x02)) say.push([L('bitDrive'), C.dim]);
-        if (x.st & 0x10) say.push([L('bitUntested'), C.dim]); else if (x.st & 0x20) say.push([L('bitSince'), C.dim]);
+        if (x.st & 0x10) say.push([L('bitUntested'), C.dim]); else if (tag === 'was' && (x.st & 0x20)) say.push([L('bitSince'), C.dim]);
         const h2 = 26 + say.length * 30;
         S.card(cv, X, y, BW, h2);
         say.forEach((s, i) => this.tx(cv, s[0], X + 24, y + 36 + i * 30, SZ.note, s[1], { font: s[2] || 'label', maxW: BW - 48 }));
@@ -459,14 +459,14 @@ class Page {
     /** run: { target, stop }, out: outcome.js's or null (nothing was sent); past: an item of the history. */
     result(cv, bottom, run, out, after, past) {
         const lang = T.lang(), unit = (a) => { const u = M.unit(a, lang); return u.name || L('unitOf', u.hex); };
-        const title = !out ? L('nothingDone') : run.stop ? L('halted') : L('done');
+        const title = run.stop && out ? L('halted') : out && !out.checked ? L('notChecked') : !out || !(out.gone.length + out.back.length) ? L('nothingDone') : L('done');
         if (past) this.side(cv, run.target === 'all' ? L('hClear') : L('hClearUnit', unit(run.target)), this.time(past.at));
         else {
             this.tx(cv, title, LX, 92, 34, '#ffffff', { font: 'bold', maxW: LW, min: 22 });
             this.button(cv, LX, bottom - 82, LW, 72, L('toList'), () => this.home(), 'tolist', { primary: true });
         }
         let y = TOP;
-        if (run.stop) y = this.banner(cv, y, L('halted'), T.WORDS['no_' + run.stop] ? L('no_' + run.stop) : '', C.amber);
+        if (run.stop) y = this.banner(cv, y, T.WORDS['no_' + run.stop] ? L('no_' + run.stop) : L('halted'), '', C.amber);
         if (!out) return;
         if (!out.checked) y = this.banner(cv, y, L('unchecked'), '', C.amber);
         const w = Math.floor((BW - 32) / 3), h = bottom - 10 - y;
@@ -474,7 +474,7 @@ class Page {
         const groups = [
             { n: out.gone.length, name: 'gone', note: 'goneNote', color: C.green, rows: count(out.gone) },
             { n: out.back.length, name: 'cameBack', note: 'backNote', color: C.red, rows: out.back.map((x) => [M.meaning({ a: x.a, code: x.code, st: 1 }, lang, this.m.handoff.texts()).text || unit(x.a), x.code]) },
-            { n: out.kept.reduce((s, k) => s + k.n, 0), name: 'kept', note: 'keptNote', color: C.amber, rows: out.kept.map((k) => [unit(k.a) + ': ' + T.keptWhy(k), String(k.n)]) },
+            { n: out.kept.reduce((s, k) => s + k.n, 0), name: 'kept', note: 'keptNote', color: C.amber, rows: out.kept.map((k) => [unit(k.a), String(k.n), T.keptWhy(k)]) },
         ];
         groups.forEach((g, i) => {
             const x = X + i * (w + 16);
@@ -484,12 +484,13 @@ class Page {
             let ry = y + 96;
             if (!g.n) return;
             ry = this.note(cv, x + 22, ry, L(g.note), w - 44, { size: 20, lines: 3 }) + 14;
-            const wrapped = g.rows.map((r) => ({ t: this.wrap(cv, r[0], 20, w - 44 - 90), k: r[1] }));
+            const wrapped = g.rows.map((r) => ({ t: this.wrap(cv, r[0], 20, w - 44 - 90), k: r[1], sub: r[2] ? this.wrap(cv, r[2], 20, w - 44) : [] }));
             let left = wrapped.length;
             for (const r of wrapped) {
-                const rh = r.t.length * 25 + 10;
+                const rh = (r.t.length + r.sub.length) * 25 + 10;
                 if (ry + rh > y + h - (left > 1 ? 34 : 4)) { this.tx(cv, L('more', left), x + 22, ry + 12, 20, C.dim, { maxW: w - 44 }); break; }
                 r.t.forEach((s, j) => this.tx(cv, s, x + 22, ry + 12 + j * 25, 20, C.text, { maxW: w - 44 - 84 }));
+                r.sub.forEach((s, j) => this.tx(cv, s, x + 22, ry + 12 + (r.t.length + j) * 25, 20, C.amber, { maxW: w - 44 }));
                 this.tx(cv, r.k, x + w - 22, ry + 12, 20, C.label, { align: 'right', font: 'bold', maxW: 84 });
                 ry += rh; left--;
             }

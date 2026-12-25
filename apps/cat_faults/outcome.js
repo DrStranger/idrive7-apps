@@ -8,7 +8,7 @@
  *   kept   [{ a, why, nrc, n }] units with entries where neither can be said, and why:
  *            'refused'    the unit refused (nrc: its reason)
  *            'silent'     it did not answer the clear
- *            'not_tried'  the clear was stopped before it came to this unit
+ *            'not_tried'  the clear was stopped before this unit was asked
  *            'unseen'     it confirmed, but did not answer the new read (or there was none)
  *            'gone_anyway' it did not confirm, and yet the new read shows none of them
  */

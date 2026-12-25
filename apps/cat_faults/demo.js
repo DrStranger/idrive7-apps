@@ -65,6 +65,7 @@ class Demo {
         const yes = (a) => { done.push(a); units[a] = { how: 'ok', nrc: null }; tell('heard', a); };
         if (target === 'all') {
             tell('all', null);
+            todo.forEach((a) => { units[a] = { how: 'silent', nrc: null }; });
             for (const a of todo.filter((x) => x !== REFUSES)) { await this._wait(500); yes(a); }
         }
         for (const a of todo.filter((x) => done.indexOf(x) < 0)) {

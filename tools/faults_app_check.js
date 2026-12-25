@@ -323,7 +323,7 @@ function look(w, name, o) {
         ok(w2.has(/^Теперь отдельно: /), 'which unit it is at', w2.all());
         await w2.tap('stop', 60000);
         eq(writes(w2.car.sent).length, 3, 'Stop: nothing more that writes');
-        ok(w2.has(/^Остановлено$/) && w2.has(/Ты сам остановил/) && w2.has(/до него не дошло|не ответил/), 'and it says what was not done', w2.all());
+        ok(w2.has(/^Остановлено$/) && w2.has(/Ты сам остановил/) && w2.has(/не ответил/), 'and it says what was not done', w2.all());
     }
     {
         /* what is in the way stands instead of the button */

@@ -162,7 +162,8 @@ class Clear {
                 tell('all', null);
                 const r = await this._port.all(CLEAR, [0xFF, 0xFF, 0xFF], { idleMs: ALL_IDLE_MS, maxMs: ALL_MAX_MS, before: this._gate(run) });
                 run.taken = true;
-                r.replies.forEach((list, a) => { const no = list.find((u) => u[0] === 0x7F); if (no && result.units[a] && !run.done.has(a)) result.units[a] = { how: 'refused', nrc: no[2] }; });
+                // from here on every one of them has been asked: who did not confirm has refused or not answered
+                todo.forEach((a) => { const no = (r.replies.get(a) || []).find((u) => u[0] === 0x7F); result.units[a] = no ? { how: 'refused', nrc: no[2] } : { how: 'silent', nrc: null }; });
                 await wait(GAP_MS);
             }
             for (const a of todo) {

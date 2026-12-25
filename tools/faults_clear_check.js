@@ -401,6 +401,10 @@ async function answers() {
     rf.car.refuse = 'APP_REQUEST_REJECTED';
     const h = await go(rf, 'all');
     ok(h.r.stop === 'link' && !h.sent.length && h.r.units[DME].how === 'not_tried', 'the transport refuses: stopped, nothing said to be done', h);
+    const st = await world({ units: fourUnits().map((u) => Object.assign(u, { clearAll: 'silent' })) });
+    st.car.onSend = (text) => { if (text === CLEAR_ALL) st.clear.stop(); };
+    const q = await go(st, 'all');
+    ok(q.r.stop === 'stopped' && same(q.sent, [CLEAR_ALL]) && q.r.units[DME].how === 'silent', 'stopped after the request to all: who did not confirm was asked and did not answer', q);
     const nl = await world({ noLink: true, read: false });
     ok((await T.until(nl.link.read({}))).why === 'link', 'a head unit without the transport: no read, no throw');
 
