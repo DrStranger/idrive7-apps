@@ -63,7 +63,7 @@ function world(o) {
     w.job = new FaultsJob({ up, dataDir: path.join(dir, 'data'), log, base: w.shm });
     w.out = path.join(w.shm, 'cat-faults', 'out.json');
     w.in = path.join(w.shm, 'cat-clusters-faults', 'in.json');
-    w.put = (j, opts) => { try { fs.mkdirSync(path.dirname(w.out), 0o755); } catch (e) { /* there */ } try { fs.unlinkSync(w.out); } catch (e) { /* none */ } fs.writeFileSync(w.out, typeof j === 'string' ? j : JSON.stringify(j), opts); };
+    w.put = (j) => { try { fs.mkdirSync(path.dirname(w.out), 0o755); } catch (e) { /* there */ } fs.writeFileSync(w.out + '.tmp', typeof j === 'string' ? j : JSON.stringify(j)); fs.renameSync(w.out + '.tmp', w.out); };
     /** The link's turn: runs the job when it is due. -> was it? */
     w.turn = async () => {
         const j = w.jobs[0], due = j ? j.dueIn() : null;
