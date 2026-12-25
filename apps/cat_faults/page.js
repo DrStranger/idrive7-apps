@@ -170,7 +170,7 @@ class Page {
         const now = r ? r.list.filter((x) => x.st & 1).length : 0;
         let y = 92;
         if (r) {
-            this.tx(cv, r.list.length ? N('faults', r.list.length) : L('noFaults'), LX, y, 34, '#ffffff', { font: 'bold', maxW: LW, min: 26 });
+            this.tx(cv, r.list.length ? N('faults', r.list.length) : L(r.units.some((u) => u.how !== 'ok') ? 'notAll' : 'noFaults'), LX, y, 34, '#ffffff', { font: 'bold', maxW: LW, min: 26 });
             y += 34;
             if (r.list.length) { this.tx(cv, N('inUnits', new Set(r.list.map((x) => x.a)).size), LX, y, SZ.note, C.dim, { maxW: LW }); y += 30; this.tx(cv, now ? L('thereNow', now) : L('noneNow'), LX, y, SZ.note, now ? C.red : C.dim, { font: now ? 'bold' : 'label', maxW: LW }); y += 30; }
             const quiet = r.units.filter((u) => u.how === 'silent').length, refused = r.units.filter((u) => u.how === 'refused').length;
@@ -216,7 +216,7 @@ class Page {
     body(cv, bottom, r, reading) {
         const m = this.m, t = this.trouble();
         let y = TOP;
-        if (reading) y = this.banner(cv, y, L('reading'), m.heard ? N('heard', m.heard) : L('asking'), C.blueHi);
+        if (reading) y = this.banner(cv, y, L('reading'), m.heard ? N('heard', m.heard) : L('askingAll'), C.blueHi);
         else if (t && r) y = this.banner(cv, y, t[0], (r.old ? L('oldList', this.time(r.at)) + ' ' : '') + t[2], C.amber);
         else if (r && r.old) y = this.banner(cv, y, L('oldList', this.time(r.at)), '', C.amber);
         if (!r) {
@@ -226,8 +226,7 @@ class Page {
             return;
         }
         if (!r.list.length) {
-            const ok = r.units.filter((u) => u.how === 'ok').length, quiet = r.units.length - ok;
-            this.middle(cv, bottom + (y - TOP), L('noFaults'), N('noneFound', ok) + (quiet ? ' ' + N('notKnown', quiet) : ''), 'tick', null);
+            this.nothing(cv, bottom + (y - TOP), r);
             return;
         }
         this.list(cv, 'main', y, bottom, this.rows(cv, r, true));
@@ -240,11 +239,16 @@ class Page {
         if (note) this.tx(cv, note, X + 34 + w + 16, y + 36, SZ.note, C.dim, { maxW: BW - 34 - w - 16 - 20, min: 20 });
         return y + 66;
     }
-    /** Nothing to list: an icon, a title, a few words, a button. */
+    /** A list with nothing in it. When a unit did not answer that is not "no faults". */
+    nothing(cv, bottom, r) {
+        const ok = r.units.filter((u) => u.how === 'ok').length, quiet = r.units.length - ok;
+        this.middle(cv, bottom, L(quiet ? 'notAll' : 'noFaults'), N('noneFound', ok) + (quiet ? ' ' + N('notKnown', quiet) : ''), quiet ? 'engine' : 'tick', null);
+    }
+    /** Nothing to list: a drawing, a title, a few words, a button. */
     middle(cv, bottom, title, note, icon, act) {
         const cx = X + BW / 2, lines = this.wrap(cv, note, SZ.row, 860), h = 60 + 44 + lines.length * 32 + (act ? 96 : 0);
         let y = Math.max(TOP + 20, (TOP + bottom - h) / 2);
-        if (icon === 'engine') engine(cv, cx, y + 22, 1, C.dim); else S.icon(cv, icon, cx, y + 22, icon === 'tick' ? C.green : C.dim);
+        DRAWN[icon](cv, cx, y + 22, icon === 'tick' ? C.green : C.dim);
         y += 92;
         this.tx(cv, title, cx, y, 32, '#ffffff', { align: 'center', font: 'bold', maxW: 1000 });
         y += 44;
@@ -447,7 +451,7 @@ class Page {
         const m = this.m, p = m.progress || { step: 'all', a: null, n: 0, of: 0, stopping: false }, check = m.busy === 'checking';
         this.tx(cv, L(check ? 'checking' : 'clearing'), X, 150, 40, '#ffffff', { font: 'bold', maxW: BW });
         const u = p.a === null ? null : M.unit(p.a, T.lang());
-        this.tx(cv, check ? (m.heard ? N('heard', m.heard) : L('asking')) : u ? L('toUnit', u.name || L('unitOf', u.hex)) : L('toAll'), X, 200, 26, C.dim, { maxW: BW });
+        this.tx(cv, check ? (m.heard ? N('heard', m.heard) : L('askingAll')) : u ? L('toUnit', u.name || L('unitOf', u.hex)) : L('toAll'), X, 200, 26, C.dim, { maxW: BW });
         cv.roundRect(X, 240, BW, 18, 9, C.field);
         const k = check ? 1 : p.of ? p.n / p.of : 0;
         if (k > 0) cv.roundRect(X, 240, Math.max(18, BW * k), 18, 9, C.blue);
@@ -510,7 +514,7 @@ class Page {
                 const name = x.k === 'read' ? L('hRead') : x.k === 'before' ? L('hBefore') : u ? L('hClearUnit', u.name || L('unitOf', u.hex)) : L('hClear');
                 this.tx(cv, name, X + 20, y + 32, SZ.row, C.text, { font: 'bold', maxW: 820 });
                 const sum = x.k === 'clear' ? L('hSums', x.gone.length, x.back.length, x.kept.reduce((s, k) => s + k[3], 0)) + (x.stop ? ' · ' + L('hStopped') : '')
-                    : x.l.length ? N('faults', x.l.length) + ' ' + N('inUnits', new Set(x.l.map((e) => e[0])).size) : L('noFaults');
+                    : x.l.length ? N('faults', x.l.length) + ' ' + N('inUnits', new Set(x.l.map((e) => e[0])).size) : L(x.u.some((u) => u[2] !== 'ok') ? 'notAll' : 'noFaults');
                 this.tx(cv, sum, X + 20, y + 60, 20, C.dim, { maxW: 820 });
                 this.tx(cv, this.time(x.at), X1 - 58, y + 46, SZ.note, C.text, { align: 'right', maxW: 340 });
                 S.chevronSmall(cv, X1 - 34, y + 37, C.dim);
@@ -527,7 +531,7 @@ class Page {
         }
         const r = this.m.constructor.ofItem(x);
         this.side(cv, L(x.k === 'before' ? 'hBefore' : 'hRead'), this.time(x.at));
-        if (!r.list.length) { this.middle(cv, bottom, L('noFaults'), N('noneFound', r.units.filter((u) => u.how === 'ok').length), 'tick', null); return; }
+        if (!r.list.length) { this.nothing(cv, bottom, r); return; }
         this.list(cv, 'past', TOP, bottom, this.rows(cv, r, false));
     }
 
@@ -628,6 +632,20 @@ function engine(cv, x, y, k, c) {
     cv.line(x - 2 * k, y - 16 * k, x - 2 * k, y - 23 * k, 3 * k, c);
     cv.line(x - 11 * k, y - 23 * k, x + 7 * k, y - 23 * k, 3 * k, c);
 }
+/** The drawings of a page with nothing on it, about as large as the engine. */
+const DRAWN = {
+    engine: (cv, x, y, c) => engine(cv, x, y, 1, c),
+    tick(cv, x, y, c) {
+        cv.arc(x, y, 25, 28, 0, 360, c);
+        cv.polyline([[x - 12, y + 1], [x - 3, y + 10], [x + 13, y - 9]], 3.6, c);
+    },
+    car(cv, x, y, c) {
+        cv.polyline([[x - 21, y + 12], [x - 35, y + 12], [x - 35, y - 2], [x - 21, y - 6], [x - 12, y - 21], [x + 14, y - 21], [x + 24, y - 6], [x + 35, y - 2], [x + 35, y + 12], [x + 23, y + 12]], 3, c);
+        cv.line(x - 5, y + 12, x + 7, y + 12, 3, c);
+        [-13, 15].forEach((d) => cv.arc(x + d, y + 13, 5, 8, 0, 360, c));
+    },
+    list: (cv, x, y, c) => { [-15, 0, 15].forEach((d) => { cv.circle(x - 25, y + d, 2.6, c); cv.line(x - 13, y + d, x + 27, y + d, 3, c); }); },
+};
 const bytes = (b) => { const s = b.slice(0, 24).map((x) => x.toString(16).toUpperCase().padStart(2, '0')).join(' '); return b.length > 24 ? s + ' …' : s; };
 
 module.exports = { Page, engine };

@@ -487,6 +487,12 @@ function look(w, name, o) {
         const o2 = JSON.parse(fs.readFileSync(out, 'utf8'));
         ok(o2.at > o.at && o2.list.length === 2, 'after a clear: the new list');
         eq(o2.cleared.units, [18, 41, 64, 96, 109], 'and which units confirmed it');
+        /* a clear made while the clock was wrong */
+        const { Handoff } = require(path.join(APP, 'handoff.js')), h9 = new Handoff({ dataDir: d.dir, log: w.log, base: path.join(d.shm, 'clock') }), DAY = 86400000;
+        fs.mkdirSync(path.join(d.shm, 'clock'));
+        const told = (off) => { h9.publish(w.model.shown, { at: w.model.shown.at + off, units: [18] }); return JSON.parse(fs.readFileSync(path.join(d.shm, 'clock', 'cat-faults', 'out.json'), 'utf8')).cleared; };
+        eq([-1000, -399 * DAY, 0].map((x) => told(x) && told(x).units), [[18], [18], [18]], 'a clear before the read is told');
+        eq([1, 3 * 365 * DAY, -1200 * DAY].map(told), [null, null, null], 'one that lies after it, or years before it (the clock was wrong), is left out, the list still goes');
         await w.tap('tolist');
 
         /* what comes back */
@@ -598,6 +604,10 @@ function look(w, name, o) {
             const w = await opened({ lang, speed: 60 }); look(w, 'moving_first', L);
             await w.tap('history'); look(w, 'history_empty', L);
             const w2 = await opened({ lang, units: [{ a: 18, dtcs: {} }, { a: 41, dtcs: {} }, { a: 64, dtcs: {}, read: 'ok' }] }); look(w2, 'empty', L);
+            ok(w2.has(/^(Ошибок нет|No faults)$/) && !w2.has(/^(Прочитано не всё|Read in part)$/), 'everybody answered and has nothing: no faults (' + lang + ')', w2.all());
+            const w8 = await opened({ lang, units: [{ a: 18, dtcs: {} }, { a: 41, dtcs: {} }, { a: 64, dtcs: {}, read: 'ok' }] }); w8.car.units.get(64).read = 'silent'; await w8.tap('read', 12000); look(w8, 'empty_part', L);
+            if (w8.model.shown.units.some((u) => u.how !== 'ok')) ok(!w8.has(/^(Ошибок нет|No faults)$/) && w8.has(/^(Прочитано не всё|Read in part)$/), 'one that did not answer: not "no faults" (' + lang + ')', w8.all());
+            else ok(false, 'a unit that is silent is on the list (' + lang + ')', w8.model.shown.units);
             const w3 = await opened({ lang, noLink: true }); look(w3, 'no_link', L);
             const w4 = await opened({ lang });
             [DME, DSC, BDC, SEAT, HU].forEach((a) => { Object.assign(w4.car.units.get(a), { clearAll: 'silent', clear: 'silent' }); });
