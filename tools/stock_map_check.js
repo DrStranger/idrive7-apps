@@ -128,8 +128,9 @@ const packOpen = pack.open;
 pack.open = (dir) => packOpen(path.dirname(dir) === SHARED ? path.join(APP, path.basename(dir)) : dir);
 
 let failed = 0, passed = 0;
+const LISTED = /^10 stockmap\.json/;           // --mutants (FIRST): a broken copy is done with at its first failure, but that the layout is not the script's does not count
 function ok(cond, what, why) {
-    if (cond) { passed++; console.log('ok   ' + what + (VERBOSE && why ? ': ' + why : '')); } else { failed++; console.log('FAIL ' + what + (why ? ': ' + why : '')); }
+    if (cond) { passed++; console.log('ok   ' + what + (VERBOSE && why ? ': ' + why : '')); } else { failed++; console.log('FAIL ' + what + (why ? ': ' + why : '')); if (process.env.FIRST && !LISTED.test(what)) process.exit(1); }
     return !!cond;
 }
 
@@ -984,7 +985,7 @@ function mutants() {
     };
     ['kit', 'apps'].forEach((d) => fs.mkdirSync(path.join(tmp, d)));
     ['shared', path.join('kit', 'runtime'), path.join('apps', 'cat_clusters')].forEach(copy);
-    const run = () => spawnSync(process.execPath, [__filename], { encoding: 'utf8', env: Object.assign({}, process.env, { ROOT: tmp }), maxBuffer: 1 << 26 });
+    const run = (first) => spawnSync(process.execPath, [__filename], { encoding: 'utf8', env: Object.assign({}, process.env, { ROOT: tmp }, first ? { FIRST: '1' } : {}), maxBuffer: 1 << 26 });
     let bad = 0;
     const base = run();
     if (base.status !== 0) { console.log('FAIL the copy as it is does not pass:\n' + (base.stdout + base.stderr).split('\n').filter((l) => /FAIL|Error/.test(l)).slice(0, 5).join('\n')); process.exit(1); }
@@ -993,9 +994,9 @@ function mutants() {
         const there = edits.every((e, i) => was[i].split(e[1]).length === 2);
         if (!there) { bad++; console.log('FAIL ' + m[0] + ': its text is not in ' + m[1] + ' once (bring --mutants in step)'); return; }
         edits.forEach((e, i) => fs.writeFileSync(path.join(tmp, e[0]), was[i].split(e[1]).join(e[2])));
-        const r = run(), hit = r.stdout.split('\n').filter((l) => /^FAIL/.test(l) && !/^FAIL 10 stockmap\.json/.test(l));
+        const r = run(true), hit = r.stdout.split('\n').filter((l) => /^FAIL/.test(l) && !/^FAIL 10 stockmap\.json/.test(l));
         edits.forEach((e, i) => fs.writeFileSync(path.join(tmp, e[0]), was[i]));
-        if (hit.length) console.log('ok   caught: ' + m[0] + ' (' + hit.length + ': ' + hit[0].slice(5, 105) + ')'); else { bad++; console.log('FAIL not caught: ' + m[0]); }
+        if (hit.length) console.log('ok   caught: ' + m[0] + ' (' + hit[0].slice(5, 105) + ')'); else { bad++; console.log('FAIL not caught: ' + m[0]); }
     });
     const rm = (p) => { if (fs.lstatSync(p).isDirectory()) { fs.readdirSync(p).forEach((f) => rm(path.join(p, f))); fs.rmdirSync(p); } else fs.unlinkSync(p); };
     rm(tmp);
