@@ -24,8 +24,9 @@
  * The outline is ours, measured on photos of the dials (design/make_stockmap.py). "stockEdge": "as" (the map runs under BMW's
  * numbers to the glow), "near" and "far" (the same, the outline a little further out or in, for a car whose picture sits a
  * little elsewhere), "clear" (it ends in front of the numbers: the layout's second shape, with no band).
- * Two holes (_cuts()): the layout's "badge", always, where a car's lettering stands at the top (0.44.0: a wide soft one, above the outline: the
- * map's own edge gives way a little there, and there is no patch to see on a car without letters), and "plate", BMW's message, while one is up.
+ * Two holes (_cuts()): the layout's "foot", always, which ends the map at the bottom (0.44.0: the outline itself goes on below it, out of sight. BMW's
+ * own map lies under ours, with an arrow at the place of the phone's, and is seen through the band: so the band is kept away from there), and
+ * "plate", BMW's message, while one is up.
  *
  * hud.js has the hooks only: hello(), may() (from _layoutName), stop(), begin() before a layer is made, make() for the widget, end() first in _takeDown(),
  * layer(), refused(), lost(), want() (from _wazeWant), look() (the night), sync() on every tick and warning.
@@ -39,7 +40,7 @@ const LOOK_MS = 250;                    // how often may()'s answer is looked at
 const EDGE = { as: 0, near: 8, far: -12, clear: 0 };      // "stockEdge": px the outline moves out; clear: the layout's other shape
 const SIDES = 16;                       // the outline's corners at most (cluster-render's and the shader's)
 const SHADES = 2;                       // the sides with words of ours, each with the map darker round them (the shader's)
-const CUTS = 2;                         // the holes in the map: the lettering's place, BMW's message (the shader's; cluster-render takes 4)
+const CUTS = 2;                         // the holes in the map: what is under its end at the bottom, BMW's message (the shader's; cluster-render takes 4)
 const SHADE_OUT = 42;                   // ... that much further than the words
 const isNum = (v) => typeof v === 'number' && isFinite(v);
 const mono = () => { const t = process.hrtime(); return t[0] * 1000 + t[1] / 1e6; };
@@ -249,7 +250,7 @@ class StockMap {
     _sides() {
         // the outline moved in by the corners' radius (depth()), clockwise
         const x = this.x, w = x.w, s = this._shape(), v = [], q = moved(this._points(), -s.round);
-        x.c.uniform(x.ref, 'u_soft', [s.round, s.feather]);
+        x.c.uniform(x.ref, 'u_soft', [s.round, s.feather, w.holeFeather || 0]);
         x.c.uniform(x.ref, 'u_band', s.under ? [s.under, this._cover(s)] : [0, 1]);
         if (!clockwise(q)) q.reverse();
         q.forEach((a, i) => { const b = q[(i + 1) % q.length]; v.push(a[0] - w.x, a[1] - w.y, b[0] - a[0], b[1] - a[1]); });
@@ -258,19 +259,17 @@ class StockMap {
         x.c.uniform(x.ref, 'u_side', v, { type: 'vec4' });
         x.c.uniform(x.ref, 'u_n', [n]);
     }
-    /** What is left clear of the map while it shows, { holes, soft }: the lettering's place always, BMW's message's while one is up. The host
-     *  has one softness for all its holes: the message's is a short one (a long one is a black slab over it), and then the first hole,
-     *  above the outline, reaches nothing: the letters stand on the map as BMW's numbers do, until the message is over. */
+    /** The holes while the map shows: its end at the bottom always, as far out as the outline is (none for "clear", which ends by itself), BMW's message's
+     *  place while one is up. One softness for both, the layout's "holeFeather": the host has no other, and a longer one is a black slab over the message. */
     _cuts(plate) {
-        const w = this.w, holes = w.badge ? [w.badge] : [];
-        return plate ? { holes: holes.concat([w.plate]), soft: w.holeFeather || 0 } : { holes, soft: w.badgeFeather || 0 };
+        const w = this.w, f = this._shape() === w && w.foot, holes = f ? [[f[0], f[1] + EDGE[this._edge()], f[2], f[3]]] : [];
+        return plate ? holes.concat([w.plate]) : holes;
     }
     /** The same for our own layer: what lies on the map (the night's black, the veil) goes where the map goes. */
     _cut(plate) {
         const x = this.x, w = x.w, q = this._cuts(plate), v = [];
-        for (let i = 0; i < CUTS; i++) { const h = q.holes[i]; if (h) v.push(h[0] - w.x, h[1] - w.y, h[2], h[3]); else v.push(0, 0, 0, 0); }
+        for (let i = 0; i < CUTS; i++) { const h = q[i]; if (h) v.push(h[0] - w.x, h[1] - w.y, h[2], h[3]); else v.push(0, 0, 0, 0); }
         x.c.uniform(x.ref, 'u_cut', v, { type: 'vec4' });
-        x.c.uniform(x.ref, 'u_rim', [q.soft]);
     }
     /** The outline the setting asks for, and where it puts it. */
     _shape() { return this._edge() === 'clear' ? this.w.clear : this.w; }
@@ -369,16 +368,16 @@ class StockMap {
 
     /** The host as it should be now; sent only when that changed. */
     _host(open, plate) {
-        const x = this.x, h = this.h, s = this._shape(), r = h.mapRect, cover = this._cover(s), edge = this._edge() + ' ' + cover;
+        const w = this.w, x = this.x, h = this.h, s = this._shape(), r = h.mapRect, cover = this._cover(s), edge = this._edge() + ' ' + cover;
         const fine = this._fine(), key = (open ? plate ? 'plate' : 'open' : 'shut') + ' ' + edge + (fine ? ' smooth' : '');
         if (!r || key === this.sent) return;
         if (!this.sent) { h.hostKey = NAME; h.hostCi = x.ci; h.waze.hostState(null); }
-        const cut = this._cuts(plate), holes = !open ? [[r.x, r.y, r.w, r.h]] : cut.holes, was = this.sent;
+        const holes = !open ? [[r.x, r.y, r.w, r.h]] : this._cuts(plate), was = this.sent;
         this.sent = key;
         const ok = x.c.host('panel', { target: 'map', x: r.x, y: r.y, w: r.w, h: r.h, src_x: r.src_x, src_y: r.src_y, src_w: r.src_w, src_h: r.src_h,
             contour: this._points().map((p) => p.join(',')).join(' '), contour_round: s.round, contour_feather: s.feather,
             contour_under: s.under || 0, contour_under_cover: cover, contour_under_light: s.light,
-            contour_holes: holes.map((q) => q.join(',')).join(' '), contour_hole_feather: cut.soft, contour_filter: fine });
+            contour_holes: holes.map((q) => q.join(',')).join(' '), contour_hole_feather: w.holeFeather || 0, contour_filter: fine });
         if (!ok) { this.refused(x.ci, 'host', 'the client did not take it'); return; }
         if (!was) h.log.info('BMW + map: the map asked for at ' + r.x + ',' + r.y + ' ' + r.w + 'x' + r.h + ', cut out, shut until it is there');
         this._cut(plate);

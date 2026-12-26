@@ -485,7 +485,7 @@ function mutants() {
         ['the tones of the night by day', 4, B, 't = day ? TONES.day : TONES.night', 't = TONES.night'],
         ['the tones of the day by night', 4, B, 't = day ? TONES.day : TONES.night', 't = TONES.day'],
         ['no veil under the words', 4, B, 'part(halo.rgb).concat([veil])', 'part(halo.rgb).concat([0])'],
-        ['no veil by day: the map\'s names run into our words', 4, L, '0.68,\n        0.5\n', '0.68,\n        0\n'],
+        ['no veil by day: the map\'s names run into our words', 4, L, '0.69,\n        0.5\n', '0.69,\n        0\n'],
         ['a dark veil by day', 4, B, "'u_veil', part(halo.rgb)", "'u_veil', part(x.w.shadow.rgb)"],
         ['a thin halo under a tone', 4, B, 'day: 0.92, night: 0.85 }', 'day: 0.2, night: 0.2 }'],
         ['the bar without its halo', 4, B, "part(halo.rgb).concat([this.halo(halo, n.code !== 'n' ? tone : '').a])", 'part(halo.rgb).concat([0])'],

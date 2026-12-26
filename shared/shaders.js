@@ -1974,8 +1974,8 @@ const CONTOUR = `// Our own layer under the map of "BMW + map" (GLSL ES 1.00; sh
 // hud_text.js shade()); and the thin line under the speed. By day (u_day 1) the words and the line are dark on a white
 // map, with no veil. Nothing outside the outline, ever.
 //   u_size px, u_side[i] a side of the outline moved in by the corners' radius: where it begins and which way it goes
-//   (clockwise on the screen), u_n how many, u_soft (the corners' radius, the feather, px), u_cut[i] a hole's
-//   x, y, w, h (w 0: none), u_rim how softly the map ends at them, px, u_rule x from, x to, y, half its thickness (0: none), u_shade[i] the words of one side: their
+//   (clockwise on the screen), u_n how many, u_soft (the corners' radius, the feather, the holes' feather, px), u_cut[i] a
+//   hole's x, y, w, h (w 0: none), u_rule x from, x to, y, half its thickness (0: none), u_shade[i] the words of one side: their
 //   middle, and 1 / half the size of the veil round them (0: none), u_dark how much of the map it takes in the middle of it,
 //   u_band the band inside the outline where the map lies under BMW's picture: how wide, and how much it covers at the
 //   outline (0, 1: none). Our black takes away of BMW's no more than the map does: it is as thin there as the map is
@@ -1986,10 +1986,9 @@ uniform vec4 u_side[16];
 uniform vec4 u_shade[2];
 uniform float u_dark;
 uniform float u_n;
-uniform vec2 u_soft;
+uniform vec3 u_soft;
 uniform vec2 u_band;
 uniform vec4 u_cut[2];
-uniform float u_rim;
 uniform vec4 u_rule;
 uniform float u_dim;
 uniform float u_on;
@@ -2019,7 +2018,7 @@ void main() {
         map = smoothstep(0.0, max(u_soft.y, 1.0), deep) * mix(u_band.y, 1.0, smoothstep(0.0, max(u_band.x, 1.0), deep));
         for (int i = 0; i < 2; i++) {
             vec4 c = u_cut[i];
-            if (c.z > 0.0) map *= smoothstep(0.0, max(u_rim, 1.0), length(max(max(c.xy - p, p - c.xy - c.zw), 0.0)));
+            if (c.z > 0.0) map *= smoothstep(0.0, max(u_soft.z, 1.0), length(max(max(c.xy - p, p - c.xy - c.zw), 0.0)));
         }
     }
     float l = 0.0;

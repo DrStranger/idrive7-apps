@@ -265,8 +265,8 @@
  *             "outline" up to 16 corners [x, y] of a convex shape on the panel, "round" their radius, "feather" how far in
  *             all its colour is there, "under" px, "cover" [by day, by night], "light" (0 to 1) the band inside it where it lies
  *             under BMW's numbers (cluster-render's contour_under), "clear" { outline, round, feather } the shape that ends in front of
- *             them ("stockEdge" clear), "plate" [x, y, w, h] BMW's message place, "holeFeather" its soft edge, "badge" [x, y, w, h]
- *             what the map leaves clear at the top for a car's lettering, "badgeFeather" its soft edge (0.44.0; both may be left out), "rule" [x0, x1, y,
+ *             them ("stockEdge" clear), "plate" [x, y, w, h] BMW's message place, "holeFeather" its soft edge, "foot" [x, y, w, h]
+ *             the hole that ends the map at the bottom, as soft (0.44.0; it may be left out), "rule" [x0, x1, y,
  *             px] the line under the speed; with "hole", "holeWhen" "mapUp" and "holePart" as every map window. "shades": for
  *             our words left and right [{ at: [x, y, w, h], showWhen, hug: [ids of "hugged" texts] }], "shade" [white, at
  *             night] how much of the map a slate veil round the ones shown now takes at most: no edge, never black; "day"
