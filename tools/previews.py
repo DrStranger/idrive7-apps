@@ -74,8 +74,9 @@ STATE = {'auto': {'oil': 45, 'coolant': 60}, 'bigmap': {'mediaTitle': '', 'media
 # colours in steps of 16 (a map packs badly: a quarter of the size, and the steps are not seen at the gallery's size)
 PHONE = {'bigmap': 'night', 'stockmap': 'night'}
 # "BMW + map" (0.41.0) draws no dials: BMW's own stay. In its picture our own scales stand for them: the theme Map without
-# a phone, the texts in its middle painted out (left, top, right, bottom)
-UNDER = {'stockmap': ('bigmap', ((350, 420, 520, 550), (1410, 440, 1540, 582), (780, 330, 1140, 385)))}
+# a phone, the texts in its middle painted out (left, top, right, bottom), and what is above the first number drawn that much taller:
+# BMW's dials reach further up than ours (0.44.0)
+UNDER = {'stockmap': ('bigmap', ((350, 420, 520, 550), (1410, 440, 1540, 582), (780, 330, 1140, 385)), (343, 1.14))}
 # picture sizes in device px (the page is drawn at logical px and scaled about 1.165 on the car's screen)
 SIZES = {
     'panel': {'src': (1920, 720), 'crop': (0, 0, 1920, 720), 'big': (888, 333), 'small': (280, 105)},
@@ -308,7 +309,7 @@ def main():
             post(port, '/setting', {'key': p + 'hudLayout', 'value': name})
             phone, under = PHONE.get(name), None
             if name in UNDER:            # what it lies on, first: a picture for the bench page (?under=)
-                scales, blank = UNDER[name]
+                scales, blank, (row, tall) = UNDER[name]
                 under = 'under_' + name
                 file = os.path.join(ROOT, 'bench', '.data', under + '.png')
                 post(port, '/api/toggles', {'map': False})
@@ -318,6 +319,7 @@ def main():
                 pic = Image.open(file).convert('RGB')
                 for box in blank:
                     ImageDraw.Draw(pic).rectangle(box, fill='#000000')
+                pic.paste(pic.resize((pic.width, row), Image.LANCZOS, (0, row - row / tall, pic.width, row)), (0, 0))
                 pic.save(file)
                 post(port, '/setting', {'key': p + 'hudLayout', 'value': name})
             if phone:                    # the phone's map up for this one only
