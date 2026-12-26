@@ -950,16 +950,7 @@ Object.assign(RU, {
     'Song on the map': 'Музыка на карте',
     'Smooth the map': 'Сглаживать карту',
     'Cluster renderer can\'t smooth it just now': 'Cluster renderer сейчас не может её сгладить',
-    'a new theme: BMW\'s own dials, the map between them': 'новая тема: приборы BMW, между ними карта',
-    'The {0} theme: BMW\'s own dials stay as they are, the phone\'s map lies under their numbers': 'Тема «{0}»: приборы BMW остаются как есть, карта телефона лежит под их цифрами',
-    'On the map: the speed, the turn, a camera\'s limit and the song': 'На карте: скорость, поворот, ограничение перед камерой и песня',
-    'The song goes off here: {0}': 'Музыку можно убрать: {0}',
-    'A warning of BMW comes up: the map makes room for it by itself': 'Появилось сообщение BMW — карта сама освобождает место',
-    'No phone, no map, a fault: BMW\'s own cluster stays': 'Нет телефона, карты или что-то сломалось — остаётся приборка BMW',
-    'The other themes: the pointers of the speed and the revs move quicker and evenly': 'В других темах стрелки скорости и оборотов идут быстрее и ровнее',
     'Nothing to set up': 'Настраивать ничего не нужно',
-    'Update Cluster renderer in the Store first: without it the theme is not in the list': 'Сначала обновите в Store Cluster renderer: без него темы в списке нет',
-    'Parked: are BMW\'s numbers easy to read on the map? If not, change its edge: {0}': 'На стоянке: цифры BMW на карте видно хорошо? Если нет, смените край: {0}',
     // «Что нового» 0.42
     'speed cameras large on {0}': 'камеры крупно на теме «{0}»',
     'The {0} theme: a speed camera stands large under the speed, its sign and how far': 'Тема «{0}»: камера крупно под скоростью — знак и сколько до неё',
@@ -974,6 +965,15 @@ Object.assign(RU, {
     'A new Cluster renderer smooths the map: streets and letters without steps': 'С новым Cluster renderer карта сглажена: улицы и буквы без ступенек',
     'It goes off here: {0}': 'Выключить можно здесь: {0}',
     'Parked: does the map reach the scales all round, with nothing black between? If not, change its edge: {0}': 'На стоянке: карта доходит до шкал со всех сторон, без черноты между ними? Если нет, смените край: {0}',
+    // «Что нового» 0.43
+    'a new app, Faults: read the car\'s errors and clear them': 'новое приложение «Ошибки»: прочитать и сбросить',
+    'The app Faults reads what the control units have stored and says it in plain words': 'Приложение «Ошибки» читает память блоков и простыми словами говорит, что это',
+    'It is in the Store': 'Оно в Store',
+    'It clears too, parked only: hold the red button for two seconds and let go': 'Оно же сбрасывает, только на стоянке: держите красную кнопку две секунды и отпустите',
+    'Cat Clusters itself clears nothing': 'Сам Cat Clusters ничего не сбрасывает',
+    'With your own server the same list is on its site and in the phone app': 'Если есть свой сервер, этот же список на его сайте и в приложении на телефоне',
+    'Cat Clusters passes it on by itself': 'Cat Clusters передаёт его сам',
+    'Install Faults in the Store. The first time only read, parked': 'Поставьте «Ошибки» в Store. Первый раз только прочитайте, на стоянке',
 });
 Object.assign(RU, {
     'Map': 'Карта',
@@ -1694,8 +1694,6 @@ Object.assign(RU, {
     'BMW\'s warning: none has come yet': 'Предупреждение BMW: ещё не приходило',
     'BMW\'s warning: came {0}, theme {1}': 'Предупреждение BMW: пришло {0}, тема {1}',
     'To test: engine on, lever in P, open a door': 'Проверка: двигатель работает, рычаг в P, откройте дверь',
-    // «Что нового» 0.41
-    'On the cluster card: its arrows or its picture. For a drive mode: {0}': 'На карточке приборов: стрелки или картинка. Для режима езды: {0}',
     // 0.40: «Свои приборы» (page_dash.js)
     'Ready-made': 'Готовые',
     'Your own': 'Свои',

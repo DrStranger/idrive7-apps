@@ -56,6 +56,18 @@ const NEWS = [
         ],
     },
     {
+        v: '0.43',
+        head: () => L('a new app, Faults: read the car\'s errors and clear them'),
+        items: () => [
+            [L('The app Faults reads what the control units have stored and says it in plain words'), L('It is in the Store')],
+            [L('It clears too, parked only: hold the red button for two seconds and let go'), L('Cat Clusters itself clears nothing')],
+            [L('With your own server the same list is on its site and in the phone app'), L('Cat Clusters passes it on by itself')],
+        ],
+        todo: () => [
+            L('Install Faults in the Store. The first time only read, parked'),
+        ],
+    },
+    {
         v: '0.42',
         head: () => L('speed cameras large on {0}', L('BMW + map')),
         items: () => [
@@ -65,20 +77,6 @@ const NEWS = [
         ],
         todo: () => [
             L('Parked, press {0}: at night is the sign too bright, in the sun is the amber seen?', menu('Cameras', 'Show on the cluster')),
-        ],
-    },
-    {
-        v: '0.41',
-        head: () => L('a new theme: BMW\'s own dials, the map between them'),
-        items: () => [
-            [L('The {0} theme: BMW\'s own dials stay as they are, the phone\'s map lies under their numbers', L('BMW + map')), L('On the cluster card: its arrows or its picture. For a drive mode: {0}', menu('More', 'Themes by mode'))],
-            [L('On the map: the speed, the turn, a camera\'s limit and the song'), L('The song goes off here: {0}', menu('More', 'Cluster look'))],
-            [L('A warning of BMW comes up: the map makes room for it by itself'), L('No phone, no map, a fault: BMW\'s own cluster stays')],
-            [L('The other themes: the pointers of the speed and the revs move quicker and evenly'), L('Nothing to set up')],
-        ],
-        todo: () => [
-            L('Update Cluster renderer in the Store first: without it the theme is not in the list'),
-            L('Parked: are BMW\'s numbers easy to read on the map? If not, change its edge: {0}', menu('More', 'Cluster look')),
         ],
     },
 ];

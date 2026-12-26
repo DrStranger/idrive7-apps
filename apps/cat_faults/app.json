@@ -1,0 +1,47 @@
+{
+  "id": "cat_faults",
+  "title": "Faults",
+  "description": "Reads what the car's control units have stored (their fault memory), says in plain words what we know about each entry, and can clear it: one unit or the whole car. Reads only while the car stands; clears only with the ignition on, the engine off and the button held for two seconds, and keeps the list as it was before. Needs no internet",
+  "texts": {
+    "ru": {
+      "title": "Ошибки",
+      "description": "Читает, что записали блоки машины в свою память ошибок, простыми словами говорит, что мы об этом знаем, и умеет сбрасывать: один блок или всю машину. Читает только на стоянке. Сбрасывает только при включённом зажигании и заглушенном моторе, если держать кнопку две секунды; список до сброса сохраняет. Интернет не нужен"
+    }
+  },
+  "version": "0.1.0",
+  "vendor": "custom",
+  "loggingId": "OACF",
+  "maxDiskUsage": 4194304,
+  "iconGlyph": "engine",
+  "localeRows": "used",
+  "shared": ["page_style.js", "car_clock.js", "tz.js"],
+  "signals": {
+    "de.bmw.infotainment.vehicle.Vehicle2": {
+      "statusCarSpeed2": "rs"
+    },
+    "de.bmw.infotainment.vehicle.CDS": {
+      "statusEngineSpeed2": "rs"
+    },
+    "de.bmw.infrastructure.VehicleCondition": {
+      "VehicleCondition": "s",
+      "vehicleConditionNoCrc": "s",
+      "_optional": "the ignition on and the engine off, which a clear needs to know (without it nothing is cleared), and the car locked and left: then nothing is sent, so it can sleep"
+    },
+    "com.harman.infotainment.systemfunctions.tasu.tasu.InternalTasu": {
+      "_instances": "SystemFunctionsInternalTasuInst1",
+      "_methods": ["sendTasuRequest"],
+      "_broadcasts": ["sendTasuResponse"]
+    },
+    "de.bmw.infotainment.KombiIF": {
+      "_optional": "the local time as the instrument cluster shows it, for the times of the reads (car_clock.js)",
+      "statusShowTimeDate": "rs"
+    }
+  },
+  "screens": [
+    { "name": "MAIN", "kind": "canvas", "title": "Faults", "buttons": [["BTN_READ", "Read again"], ["BTN_PAGE", "Next page"], ["BTN_SETTINGS", "All settings"]] }
+  ],
+  "settings": [
+    { "key": "scope", "label": "Faults to read", "type": "choice", "default": "stored", "options": [["stored", "Current"], ["all", "Incl. history"]] },
+    { "key": "uiLanguage", "label": "Page language", "type": "choice", "default": "auto", "options": [["auto", "As in iDrive"], ["ru", "Русский"], ["en", "English"]] }
+  ]
+}

@@ -53,6 +53,8 @@
  *            With no job added none of this runs: the loop is 0.32.0's.
  *            low: true (0.40.0, the own dashboards' small questions): every other job due goes first, whoever was added first, and
  *            while segments wait it takes a turn after LOW_AFTER of them, not after each: the trips and the packs lose nothing to it.
+ *            get(path, { post: Buffer }) (shared/faults_job.js): the same one request as a POST of a small JSON, with the car's id
+ *            and its clock (X-Car-Id, X-Car-Now); everything else, what its answer means too, as for a GET.
  *
  * Node 8 rules kept here: our own timers abort a request (the 'timeout' option does not), every answer is read to its
  * end (else the one kept-alive socket never comes back), an 'error' listener on every emitter, try/catch in every
@@ -105,6 +107,7 @@ const JOB_WAIT_MAX_MS = 3600000;    // the loop wakes for a job's time at most t
 const JOB_RUN_MS = 600000;          // a job's run that has not settled by then no longer holds the loop
 const JOB_DEADLINE_MAX_MS = 300000; // a job's own deadline for its request, at most (under JOB_RUN_MS)
 const JOB_MAX_BYTES = 16777216;     // a job's raw answer, at most
+const JOB_POST_MAX = 65536;         // a job's own body, at most
 const LOW_AFTER = 4;                // segments (or steps of the budget) before a low job's turn
 const JOB_NAME_RE = /^[a-z]{2,12}$/;
 const JOB_PATH_RE = /^\/[\x21-\x7e]{0,199}$/;
@@ -785,12 +788,15 @@ class Uploader {
                 asked = true;
                 const o = opts && typeof opts === 'object' ? opts : {};
                 if (typeof p !== 'string' || !JOB_PATH_RE.test(p)) return Promise.resolve(jobAnswer(null, 'EINVAL'));
+                const post = Buffer.isBuffer(o.post) ? o.post : null, car = post ? this._car() : null;
+                if (o.post !== undefined && (!post || !post.length || post.length > JOB_POST_MAX || !car)) return Promise.resolve(jobAnswer(null, 'EINVAL'));
                 const headers = { 'User-Agent': this._ua() };
                 if (typeof o.etag === 'string' && ETAG_RE.test(o.etag)) headers['If-None-Match'] = o.etag;
+                if (post) Object.assign(headers, { 'Content-Type': 'application/json', 'Content-Length': String(post.length), 'X-Car-Id': car, 'X-Car-Now': String(Math.round(this.now())) });
                 const max = posInt(o.max) ? Math.min(posInt(o.max), JOB_MAX_BYTES) : 0;
                 const deadline = posInt(o.deadlineMs) ? clamp(posInt(o.deadlineMs), 1000, JOB_DEADLINE_MAX_MS) : 0;
                 sent = true;
-                return this._send({ method: 'GET', path: p, headers: this._auth(headers), ip, raw: max, deadline }, gen).then((r) => {
+                return this._send({ method: post ? 'POST' : 'GET', path: p, body: post, headers: this._auth(headers), ip, raw: max, deadline }, gen).then((r) => {
                     if (gen !== this._gen) return jobAnswer(null, 'ESTOPPED');
                     this._jobAfter(r);
                     return jobAnswer(r, null, this.now());

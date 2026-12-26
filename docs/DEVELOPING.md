@@ -37,6 +37,7 @@ tools/            bake_fonts.py re-bakes each target's fonts from tools/fonts-sr
                   smooth_check.js how soon and how evenly the pointers follow a made-up drive (`--table`: the numbers,
                   `--tree`: of another checkout),
                   user_dash_check.js the own dashboards in the car (below; its last step runs user_dash_e2e.js),
+                  faults_clear_check.js, faults_app_check.js, faults_job_check.js and faults_e2e_check.js the app Faults (below),
                   fallback_check.js (a layout that can't be drawn, below) and es2017_check.js (every file the car runs: ES2017, Node 8)
 scripts/          deploy.sh pushes layout files to the car over SSH
 docs/             DEVELOPING.md (this), F_SERIES_HUD.md (the 480x240 HUD), CONTROL.md (how «Карта» talks to Maps on
@@ -330,6 +331,35 @@ uv run -q --with pillow python -I tools/previews.py drawn
 ```
 
 The Map theme's picture (0.39.0) is shot like the others, with the map up: the bench page's `?phone=night` (`day`) draws a made-up street map in the phone's picture instead of the plain stand-in (`bench/page.html` `streetFrame`; no real streets), and its colours are kept in steps of 16, which makes the file a quarter of the size.
+
+## The app Faults (`apps/cat_faults`)
+
+An app of its own because it writes to the car: Cat Clusters keeps the kit's read-only diagnostics (`kit/runtime/readonly-diag.js`) as they are.
+`main.js` says which file does what. What must stay so:
+
+- **`clear.js` is the only file that can send a clear.** It runs only on a token that it gives itself after two seconds of holding and the finger's "up" (`hold.js`), once, and it asks the gate (standing, ignition on,
+  engine off, a read not older than 5 minutes, that read saved, the page open) again before every request, and looks at the answers and their ages once more with nothing between that and the transport's call (`uds.js` `_attempt()`: no log line, no await). The read must have been taken wholly with the ignition on, and the car seen in no other
+  way since (`car_state.js` `mark()`): else units that slept during it would be cleared unread.
+- **Time is held only in steps that were drawn** (`hold.js` `step()`): the difference of two clocks is not a finger on the button. And a finger that stays is no yes: an "up" that was lost looks the same.
+- **`10 01` goes to every unit that `10 03` went to**, also after a refusal (it may have been said to another tester) and also when the sleep guard is on: it is the one request that the guard lets through.
+- **A list or a result speaks in the present only while it is known** (`model.js` `_age()`; the words `…Then` in `text.js`).
+- **The start of a clear is on the disk before its first request** (`history.js` `begin()`), and the end takes its place.
+- **`link.js` sends reads only**, by a list of the bytes allowed. `clear.js` has a list of its own. Neither builds a request from anything that came from outside.
+- **Nothing that comes in reaches the clear.** `handoff.js` gives the page texts, and knows neither the reader nor the clear.
+- **A unit that did not answer is never counted as clean**, also not one that was never heard (`link.js` `VITAL`: airbags, engine, brakes, steering; `meaning.js` `heard()`), nor one that this car had long ago: time alone does not make the app forget a unit (`history.js` `MISSES`). Nothing is called cleared that the read afterwards did not show.
+- **The way to the server** goes through Cat Clusters: `/dev/shm/cat-faults/out.json` there, `/dev/shm/cat-clusters-faults/in.json` back. `shared/faults_job.js` is a `low` job on the
+  recorder's link. Each side takes the other's file for a stranger's.
+- `fault_table.js` is a copy of `server/lib/fault_table.js`, byte for byte (the check compares them). No text out of BMW's fault data in the app, a test or a picture.
+- **`"localeRows": "used"`** in its `app.json` (kit/tools/build.py, bimmer-lab addition): of the kit's catalogs, which are upstream's and hold the words of all its apps, the package takes only the rows whose
+  English stands in this app's spec or code. Cat Clusters carries them whole.
+
+```sh
+node tools/faults_clear_check.js              # every condition of the gate, the bytes sent, who can reach the clear
+node tools/faults_app_check.js --png DIR      # the app's own main.js on a made-up car (tools/lib/fake_car.js), every page in two languages
+node tools/faults_job_check.js                # the hand-off, both sides, over a real TLS connection
+node tools/faults_e2e_check.js                # the app, the hand-off, the uploader, a real receiver, what the phone gets (Receiver 0.46.0; --receiver TREE for another tree's)
+python3 tools/icons/cat_faults_icon.py        # draws the icon
+```
 
 ## Adding an app
 

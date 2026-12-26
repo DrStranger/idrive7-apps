@@ -47,6 +47,13 @@ def load_locale(language):
     return {} if language == 'en' else json.loads((LOCALES / (language + '.json')).read_text(encoding='utf-8'))
 
 
+def used_rows(words, texts):
+    """The rows of a catalog whose English stands somewhere in texts (the app's spec, its code and the kit's): app.json
+    "localeRows": "used", for an app that is not to carry the words of all the others. A plural's row needs both forms."""
+    said = '\n'.join(texts).replace("\\'", "'").replace('\\"', '"')
+    return {key: value for key, value in words.items() if all(part in said for part in key.split('|'))}
+
+
 # "50 L", "-20 px": a number and a unit the catalog translates (as t() in kit/runtime/i18n.js)
 NUMBER_UNIT = re.compile(r'^(\s*[-+]?\d+(?:[.,]\d+)?\s)(\S+)(\s*)$')
 

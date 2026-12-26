@@ -17,7 +17,7 @@ import base64, gzip, json, os, re, shutil, sys, tarfile, tempfile, uuid, zlib
 from xml.sax.saxutils import escape
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pack_data  # noqa: E402
-from localize import unicode_resources, localize_spec, load_locale, languages, credit, credit_name, discover_hmi_locales, text as localize_text
+from localize import unicode_resources, localize_spec, load_locale, used_rows, languages, credit, credit_name, discover_hmi_locales, text as localize_text
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
@@ -707,6 +707,17 @@ def build(app_id, language='en'):
         locale['hmiLanguages'] = {
             name: tag for tag, resources in hmi_locales.items() for name in resources['hmiLanguages']
         }
+    if spec.get('localeRows') == 'used':
+        # only the words this app can show (localize.py used_rows); the catalogs' source files stay out too
+        texts = [json.dumps(spec, ensure_ascii=False)]
+        for folder, _, files in os.walk(os.path.join(src, 'javascript')):
+            texts += [open(os.path.join(folder, f), encoding='utf-8').read() for f in sorted(files) if f.endswith('.js')]
+        every = locale.get('hmiStrings', {}).get('ru') or locale['strings']
+        locale['strings'] = used_rows(locale['strings'], texts)
+        for tag in locale.get('hmiStrings', {}):
+            locale['hmiStrings'][tag] = used_rows(locale['hmiStrings'][tag], texts)
+        shutil.rmtree(os.path.join(src, 'javascript', 'kit', 'locales'), ignore_errors=True)
+        print('  kit words: %d of %d rows' % (len(locale.get('hmiStrings', {}).get('ru') or locale['strings']), len(every)))
     if credit(language):
         locale['credit'] = credit(language)['corner']
     json.dump(locale, open(os.path.join(src, 'javascript', 'kit', 'locale.json'), 'w', encoding='utf-8', newline='\n'), ensure_ascii=False)
