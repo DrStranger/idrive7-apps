@@ -949,7 +949,7 @@ Object.assign(RU, {
     'up to the numbers': 'до цифр',
     'Song on the map': 'Музыка на карте',
     'Smooth the map': 'Сглаживать карту',
-    'Cluster renderer can\'t smooth it on this display now': 'Cluster renderer сейчас не может сгладить её на этом экране',
+    'Cluster renderer can\'t smooth it just now': 'Cluster renderer сейчас не может её сгладить',
     'a new theme: BMW\'s own dials, the map between them': 'новая тема: приборы BMW, между ними карта',
     'The {0} theme: BMW\'s own dials stay as they are, the phone\'s map lies under their numbers': 'Тема «{0}»: приборы BMW остаются как есть, карта телефона лежит под их цифрами',
     'On the map: the speed, the turn, a camera\'s limit and the song': 'На карте: скорость, поворот, ограничение перед камерой и песня',
@@ -968,6 +968,12 @@ Object.assign(RU, {
     'Inside a section: your average and what is left of it': 'На участке — ваша средняя скорость и сколько осталось',
     'See all of it parked: {0}': 'Посмотреть всё на стоянке: {0}',
     'Parked, press {0}: at night is the sign too bright, in the sun is the amber seen?': 'На стоянке нажмите {0}: ночью знак не слепит? На солнце жёлтый видно?',
+    // «Что нового» 0.44
+    'a larger map on {0}, nothing black at the top': 'на теме «{0}» карта больше, сверху без черноты',
+    'The {0} theme: the map reaches the numbers at the top as well': 'Тема «{0}»: карта доходит и до верхних цифр',
+    'A new Cluster renderer smooths the map: streets and letters without steps': 'С новым Cluster renderer карта сглажена: улицы и буквы без ступенек',
+    'It goes off here: {0}': 'Выключить можно здесь: {0}',
+    'Parked: does the map reach the scales all round, with nothing black between? If not, change its edge: {0}': 'На стоянке: карта доходит до шкал со всех сторон, без черноты между ними? Если нет, смените край: {0}',
 });
 Object.assign(RU, {
     'Map': 'Карта',
@@ -1761,17 +1767,6 @@ Object.assign(RU, {
     '{0} instead of {1}: {2}': '{0} вместо «{1}»: {2}',
     'many large numbers': 'много крупных чисел',
     'New dashboard: {0}': 'Новые приборы: «{0}»',
-    // «Что нового» 0.40
-    'your own dashboards: drawn on your site, shown by the car': 'свои приборы: рисуете на сайте, показывает машина',
-    'Draw a dashboard yourself in the browser and send it to the car': 'Нарисуйте приборы сами в браузере и отправьте в машину',
-    'On your server\'s site: {0}': 'На сайте вашего сервера: {0}',
-    'The first time it is shown for 60 seconds, parked: keep it or put the old one back': 'Первый показ — проба на 60 секунд, на стоянке: оставить или вернуть прежние',
-    'The picture on the cluster card, then {0}': 'Картинка на карточке приборов, затем {0}',
-    'After that it is a theme like the others: by the arrows and for each drive mode': 'Дальше это обычная тема: стрелками и для каждого режима езды',
-    'If it fails or the speed stops coming, a ready theme or BMW\'s cluster comes by itself': 'Сбой или нет скорости — сами встанут готовая тема или приборы BMW',
-    'The reason is on the main screen': 'Причина — на главном экране',
-    'Update your server first: the dashboards are drawn on it': 'Сначала обновите свой сервер: рисуют на нём',
-    'Parked, look from the driver\'s seat: is the speed seen well, are the edges whole? Take a photo': 'На стоянке посмотрите с водительского места: хорошо ли видна скорость, целы ли края? Сделайте фото',
 });
 
 module.exports = {

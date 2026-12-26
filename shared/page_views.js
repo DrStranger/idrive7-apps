@@ -300,7 +300,7 @@ const clusterLook = {
             // 0.44.0: only with a cluster-render that has the thing at all; one whose display does not take it now says so under the row
             const fine = p.stockFine(e), soft = p.get(e, 'stockSmooth') !== false;
             if (fine !== null && p.item(e, 'stockSmooth')) y = p.toggleRow(cv, X, y, cw, L('Smooth the map'), soft, () => p.set(e, 'stockSmooth', !soft), 'set:stockSmooth');
-            if (fine === false && soft) p.note(cv, X, y + 16, L('Cluster renderer can\'t smooth it on this display now'), cw);
+            if (fine === false && soft) p.note(cv, X, y + 16, L('Cluster renderer can\'t smooth it just now'), cw);
         }
         // right: what else the theme draws
         let ry = 56;

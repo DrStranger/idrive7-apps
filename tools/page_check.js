@@ -82,7 +82,7 @@
  * и SPORT+ · шкала 1,2 g»; app.json c_gBall after c_badgeBMW ("reset": 1), "gBall" the cluster's own in main.js, the
  * kit's catalog in Russian (and the cameras' still).
  * 0.34 (newsChecks, «Что нового», shared/page_news.js): the notes newest first, the newest of app.json's version, 3
- * kept (0.42: 0.42, 0.41, 0.40), 1-5 lines and 0-2 to do each in en and ru, every menu name in them a name the page
+ * kept (0.44: 0.44, 0.42, 0.41), 1-5 lines and 0-2 to do each in en and ru, every menu name in them a name the page
  * draws; the Russian words of the review (the layout «Авто», no «огни»); the notes for the driver only (no menu path
  * into a developer's view in any version's notes); only page.js loads the file; a new data folder shows no line; an update shows «Обновлено до <v> · Что нового» first (12
  * places, the controller's order with «Камеры»), it opens the view and goes, also at the next start; a visit counts
@@ -478,6 +478,7 @@ async function makeWorld(o) {
         const ev = { ev: 'hello', proto: 1, backend: 'id7', targets: 'map:1088x480,panel:1920x720,hud:' + w.hudSize, repeat: 1, always_packed: 1, host_edge: 1,
             preload: 1, others_fps: 1, render_state: 1, samplers: 1, host_layers: 1, host_hide: 1, fresh_ms: 1, canvas: 1, curves: 1, nodes: 1, draw: 1,
             instances: 1, cube: 1, values: 1, text: 1, over_order: 1, cutout: 1 };
+        if (o.filter !== undefined) ev.host_filter = o.filter;         // 0.44.0: ... and enlarges it smoothly (0: not on this display now)
         if (o.contour !== undefined) ev.host_contour = o.contour;      // 0.41.0: a cluster-render that cuts a map out along a line of ours
         if (w.probe !== undefined) { ev.hud_probe = w.probe; ev.hud_probe_range = w.probe ? (w.hudSize === '480x240' ? '0x350-0x37f' : '0x300-0x33f') : ''; }
         return ev;
@@ -1278,9 +1279,9 @@ function mainChecks(w, s, state) {
 
 /** What the spec says a view shows (Russian words, checked on the Russian run). */
 const EXPECT = {
-    // 0.42: the newest notes: a camera large on BMW + map, too fast, inside a section, where it is played parked; what to do
-    news: [/^ЧТО ДЕЛАТЬ$/, /^Тема «BMW \+ карта»: камера крупно под скоростью — знак и сколько до неё$/, /^Настраивать ничего не нужно$/, /^Едете слишком быстро — скорость желтеет, потом краснеет$/, /^С какого превышения красный: «Камеры» › «Красный при превышении на»$/,
-        /^На участке — ваша средняя скорость и сколько осталось$/, /^Посмотреть всё на стоянке: «Камеры» › «Показать на приборке»$/, /^На стоянке нажмите «Камеры» › «Показать на приборке»: ночью знак не слепит\? На солнце жёлтый видно\?$/, /Эта страница всегда в «Ещё»/],
+    // 0.44: the newest notes: a larger map on BMW + map, smooth with a new cluster-render and where that goes off; what to look at parked
+    news: [/^ЧТО ДЕЛАТЬ$/, /^Тема «BMW \+ карта»: карта доходит и до верхних цифр$/, /^Настраивать ничего не нужно$/, /^С новым Cluster renderer карта сглажена: улицы и буквы без ступенек$/, /^Выключить можно здесь: «Ещё» › «Вид приборов»$/,
+        /^На стоянке: карта доходит до шкал со всех сторон, без черноты между ними\? Если нет, смените край: «Ещё» › «Вид приборов»$/, /Эта страница всегда в «Ещё»/],
     more: [/^Что нового$/, /Темы по режимам/, /Датчики в темах/, /Вид приборов/, /Вид HUD/, /HUD: положение/, /Предупреждения и лампы/, /G-метр/, /Машина и единицы/, /(^| )Демо( |$)/, /Самописец/, /^Сервер$/, /^О приложении$/],
     p1: [/Менять тему с режимом езды/, /COMFORT/, /SPORT/, /ECO PRO/],
     p3: [/Шильдик/, /Сама карта — в карточке «Карта» на главном экране\./, /Ночью темнее/, /Показывать наддув/, /Предупреждения BMW внутри темы/, /Не закрывать нижнюю полосу BMW/, /Праздничное оформление/],
@@ -2077,7 +2078,7 @@ function appJson() {
     ok(ul && ul.type === 'choice' && ul.default === 'auto' && JSON.stringify((ul.options || []).map((o) => o[0])) === '["auto","ru","en"]', 'app.json: uiLanguage (auto, ru, en; auto)', JSON.stringify(ul));
     const main = (APP_JSON.screens || []).find((x) => x.name === 'MAIN');
     ok(main && JSON.stringify(main.buttons) === JSON.stringify([['BTN_SETTINGS', 'All settings']]), 'app.json: the MAIN screen has only BTN_SETTINGS "All settings"', JSON.stringify(main && main.buttons));
-    ok(APP_JSON.version === '0.42.0', 'app.json: version 0.42.0', APP_JSON.version);
+    ok(APP_JSON.version === '0.44.0', 'app.json: version 0.44.0', APP_JSON.version);
     const shared = APP_JSON.shared || [];
     const want = ['page_text.js', 'page_status.js', 'page_views.js', 'pick_sheet.js', 'alerts_demo.js', 'page_recorder.js',
         'rec_format.js', 'rec_store.js', 'rec_signals.js', 'recorder.js', 'rec_upload.js', 'rec_roots.js', 'woc_ctl.js', 'page_map.js',
@@ -4050,8 +4051,8 @@ async function newsChecks() {
         try { return NW.NEWS.map((n) => ({ v: n.v, head: n.head(), items: n.items(), todo: n.todo() })); } finally { i18n.forceLanguage('en'); }
     };
     // N9a the notes: newest first, the newest is app.json's version (or the next one's, written before app.json is raised),
-    // KEEP 3 (0.42, 0.41, 0.40), each 1-5 lines and at most 2 to do
-    await sub('the notes newest first, the newest of app.json\'s version, KEEP 3 (0.42, 0.41, 0.40; no 0.39), 1-5 lines and 0-2 to do each, in en and ru', (name) => {
+    // KEEP 3 (0.44, 0.42, 0.41), each 1-5 lines and at most 2 to do
+    await sub('the notes newest first, the newest of app.json\'s version, KEEP 3 (0.44, 0.42, 0.41; no 0.40), 1-5 lines and 0-2 to do each, in en and ru', (name) => {
         const bad = [];
         NW.NEWS.forEach((n, i) => { if (i && NW.cmp(NW.NEWS[i - 1].v, n.v) <= 0) bad.push('order ' + NW.NEWS[i - 1].v + ' ' + n.v); });
         const mm = (v) => String(v).split('.').slice(0, 2).join('.');
@@ -4059,7 +4060,7 @@ async function newsChecks() {
         if (mm(latest) === next) info('«Что нового»', latest + ' is written, app.json is still ' + APP_JSON.version + ': raise it with the release');
         else if (mm(latest) !== mm(APP_JSON.version)) bad.push('newest ' + latest + ' for app.json ' + APP_JSON.version);
         if (NW.KEEP !== 3 || NW.NEWS.length > NW.KEEP) bad.push(NW.NEWS.length + ' versions, KEEP ' + NW.KEEP + ' (3: this one and the 2 before it)');
-        if (J(NW.NEWS.map((n) => n.v)) !== J(['0.42', '0.41', '0.40'])) bad.push('the versions ' + NW.NEWS.map((n) => n.v).join(' ') + ' (0.42 0.41 0.40)');
+        if (J(NW.NEWS.map((n) => n.v)) !== J(['0.44', '0.42', '0.41'])) bad.push('the versions ' + NW.NEWS.map((n) => n.v).join(' ') + ' (0.44 0.42 0.41)');
         ['ru', 'en'].forEach((lang) => {
             notesIn(lang).forEach((n) => {
                 if (!(n.items.length >= 1 && n.items.length <= 5)) bad.push(lang + ' ' + n.v + ' ' + n.items.length + ' lines');
@@ -4103,13 +4104,6 @@ async function newsChecks() {
         } finally { i18n.forceLanguage('en'); }
         const ru = notesIn('ru'), all = (n) => [n.head].concat(...n.items, n.todo);
         ru.forEach((n) => all(n).forEach((t) => { if (/«(Проверки|Подробности для разработчика|Разработчик|Общее|Сигналы|Калибровка)»|сфотографируйте/.test(t)) bad.push(n.v + ': ' + t); }));
-        // 0.40: his own dashboards: where they are drawn, where they are here, that the first show is a trial, parked, and what is there when one fails
-        const o = ru.find((x) => x.v === '0.40');
-        if (!o || o.items.length !== 4 || o.todo.length !== 2) bad.push('0.40: ' + (o ? o.items.length + ' lines, ' + o.todo.length + ' to do' : 'none'));
-        else {
-            if (!/«Приборы»/.test(o.items[0][1]) || !/«Свои приборы»/.test(o.items[1][1]) || o.items[2][1].indexOf(mModes) < 0) bad.push('0.40, where: ' + o.items.map((it) => it[1]).join(' / '));
-            if (!/60 секунд, на стоянке/.test(o.items[1][0]) || !/приборы BMW/.test(o.items[3][0]) || !/^Сначала обновите свой сервер/.test(o.todo[0])) bad.push('0.40, what: ' + o.items.map((it) => it[0]).join(' / '));
-        }
         // 0.41: BMW's dials with the map between them: what to update first, where the edge is moved, what is there without a map
         const b = ru.find((x) => x.v === '0.41');
         if (!b || b.items.length !== 4 || b.todo.length !== 2) bad.push('0.41: ' + (b ? b.items.length + ' lines, ' + b.todo.length + ' to do' : 'none'));
@@ -4118,6 +4112,10 @@ async function newsChecks() {
         const c = ru.find((x) => x.v === '0.42');
         if (!c || c.items.length !== 3 || c.todo.length !== 1) bad.push('0.42: ' + (c ? c.items.length + ' lines, ' + c.todo.length + ' to do' : 'none'));
         else if (!/^Тема «BMW \+ карта»: камера крупно/.test(c.items[0][0]) || !/краснеет$/.test(c.items[1][0]) || !/средняя/.test(c.items[2][0]) || !/^На стоянке нажмите «Камеры» › «Показать на приборке»/.test(c.todo[0])) bad.push('0.42, what: ' + all(c).join(' / '));
+        // 0.44: the map larger on that theme, smooth with a new cluster-render: where it goes off, where the edge is moved
+        const d = ru.find((x) => x.v === '0.44');
+        if (!d || d.items.length !== 2 || d.todo.length !== 1) bad.push('0.44: ' + (d ? d.items.length + ' lines, ' + d.todo.length + ' to do' : 'none'));
+        else if (!/^Тема «BMW \+ карта»: карта доходит/.test(d.items[0][0]) || !/^С новым Cluster renderer/.test(d.items[1][0]) || !/«Вид приборов»$/.test(d.items[1][1]) || !/^На стоянке.*«Вид приборов»$/.test(d.todo[0])) bad.push('0.44, what: ' + d.items.map((it) => it.join(' ')).concat(d.todo).join(' / '));
         ok(!bad.length, name, bad.join(' | '));
     });
     // N10 never on the cluster or the HUD: only page.js loads page_news.js; the engines' files name none of it
@@ -5570,7 +5568,7 @@ async function stockLook(lang) {
         const m = looks(s);
         s = await open(w, 'p3');
         checkFrame(s, { view: 'p3', state: 'the note of BMW + map' });
-        ok(next === 'bigmap' && g.length === 15 && g.indexOf('stockmap') < 0 && m.indexOf('stockmap') < 0 && note && said(s).indexOf(NOTE) >= 0 && s.keys.indexOf('set:stockEdge') < 0 && s.keys.indexOf('set:stockMusic') < 0,
+        ok(next === 'bigmap' && g.length === 15 && g.indexOf('stockmap') < 0 && m.indexOf('stockmap') < 0 && note && said(s).indexOf(NOTE) >= 0 && s.keys.indexOf('set:stockEdge') < 0 && s.keys.indexOf('set:stockMusic') < 0 && s.keys.indexOf('set:stockSmooth') < 0,
             T + ': a cluster-render with host_contour ' + contour + ': the theme is on no arrow and in no gallery, «' + NOTE + '» in the gallery and in Cluster look', J([next, g, note, s.keys]));
         // chosen before (a Store that went back to an older one): the line of state says it, amber as the map's faults
         w.store.set('c_byMode', false); w.store.set('c_hudLayout', 'stockmap'); await clock.tick(1100);
@@ -5608,8 +5606,8 @@ async function stockLook(lang) {
     s = await pressKey(w, s, 'pick:near');
     const near = w.store.get('c_stockEdge');
     s = await pressKey(w, s, 'set:stockMusic');
-    ok(was && picks === 'pick:as pick:near pick:far pick:clear pick:close' && near === 'near' && w.store.get('c_stockMusic') === false && s.label(s.keys.indexOf('set:stockEdge')).indexOf(R ? 'край чуть больше' : 'under them, a little wider') >= 0,
-        T + ': Cluster look: «' + EDGE + '» (under the numbers, a little wider, a little narrower, up to them) and «' + SONG + '», written as c_stockEdge and c_stockMusic', J([was, picks, near, w.store.get('c_stockMusic')]));
+    ok(was && s.keys.indexOf('set:stockSmooth') < 0 && picks === 'pick:as pick:near pick:far pick:clear pick:close' && near === 'near' && w.store.get('c_stockMusic') === false && s.label(s.keys.indexOf('set:stockEdge')).indexOf(R ? 'край чуть больше' : 'under them, a little wider') >= 0,
+        T + ': Cluster look: «' + EDGE + '» (under the numbers, a little wider, a little narrower, up to them) and «' + SONG + '», written as c_stockEdge and c_stockMusic; no switch for smoothing with a cluster-render that knows nothing of it', J([was, picks, near, w.store.get('c_stockMusic')]));
     // 4. the map comes: the theme is up and the card says its own line; the mask refused, the map off in the themes: the main line says why
     const h = eng(w, 'cluster'), feed = (j) => { h.waze._poll = () => {}; h.waze._update(h.waze.constructor._statusOf(j)); };
     h.stock._speed = () => true;
@@ -5628,6 +5626,20 @@ async function stockLook(lang) {
     ok(refused.indexOf(R ? 'Cluster renderer не принял контур карты' : 'Cluster renderer did not take the map\'s outline') >= 0 && statusOf(s).indexOf(R ? 'карта в темах выключена' : 'the map in the themes is off') >= 0,
         T + ': the outline refused, the map off in the themes: each said in the main line', J([refused, statusOf(s)]));
     dispose(w);
+    // 5. 0.44.0: the switch of the smooth map, with a cluster-render that has it; one whose display does not take it now: said under the row while it is on
+    const SMOOTH = R ? 'Сглаживать карту' : 'Smooth the map', NOW = R ? 'Cluster renderer сейчас не может её сгладить' : 'Cluster renderer can\'t smooth it just now';
+    for (const filter of [1, 0]) {
+        const q = await oneWorld(T + ' smooth ' + filter, { lang, contour: 2, filter, values: { c_hudLayout: 'stockmap', c_mapInTheme: true } });
+        let v = await open(q, 'p3');
+        checkFrame(v, { view: 'p3', state: 'BMW + map\'s rows, the smooth map ' + filter });
+        const k = v.keys.indexOf('set:stockSmooth'), at = v.targets[k], last = v.targets.every((x) => x.y + x.h <= 600), on = said(v).indexOf(NOW) >= 0, label = k >= 0 && v.label(k).indexOf(SMOOTH) >= 0;
+        v = await pressKey(q, v, 'set:stockSmooth');
+        const off = q.store.get('c_stockSmooth'), quiet = said(v).indexOf(NOW) < 0;
+        v = await pressKey(q, v, 'set:stockSmooth');
+        ok(label && k === v.keys.indexOf('set:stockMusic') + 1 && last && on === (filter === 0) && off === false && quiet && q.store.get('c_stockSmooth') === true,
+            T + ': Cluster look, a cluster-render with host_filter ' + filter + ': «' + SMOOTH + '» under the song\'s switch, written as c_stockSmooth' + (filter ? '' : '; that it can\'t be done now is said while it is on'), J([k, at && [at.y, at.h], label, last, on, off, quiet]));
+        dispose(q);
+    }
 }
 
 /** BMW's own cluster as a look: ‹ ›, the galleries, its name and picture by the phone's map, the hint, the switch. */

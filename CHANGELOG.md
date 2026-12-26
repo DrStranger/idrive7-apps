@@ -4,6 +4,15 @@ Newest first. Dates are when the build was pushed.
 
 ## Dec 26 2026
 
+- **Cat Clusters 0.44.0: «BMW + карта», the map up to the dials all round, and smooth.** The map ended 47 px too low at the top, with a black strip under BMW's upper numbers. Nothing to set up.
+  - **Larger**: the outline was measured anew, beside a grid of pixels that we drew on a car's panel and photographed with BMW's dials round it, and on photos of seven cars' dials in COMFORT, SPORT, SPORT PLUS and ECO PRO. The shape of BMW's dials is the same in all of them. The map meets the glow at the top, at the tips and at the sides; the scale to 330 and the power scale are clear of it too. The place kept clear for BMW's messages begins 11 px higher, with the triangle beside it.
+  - **Nothing black at the top**: many cars have their name between the two scales («M135i»). The map does not leave a box for it: its upper edge is a little softer there, from the last number of one scale to the last of the other, and is all there again under the letters. On a car without letters nothing is seen of it.
+  - **Smooth**: a cluster-render that can do it (one newer than 0.9.9) enlarges the phone's picture without steps along streets and letters. It is the same picture of 1088 points, smoother and not sharper. «Сглаживать карту» in «Ещё» › «Вид приборов» turns it off; with an older cluster-render the row is not there and the map is as it was.
+  - «край чуть меньше» moves the edge 12 px in (10 before). A layout of your own made of this theme stays as it is.
+  - The phone's picture that is drawn is 7 % larger (360 of its rows instead of 336). No new layer, and the other themes and the HUD are as they were.
+  - Not checked on a car yet: how the new edge lies on the glow, how the letters read on a white map in the sun, and whether the smooth map runs as evenly as the plain one.
+  - Checks: `stock_map_check` 72, and 63 copies with one rule broken in each, all caught; `cams_map_check` 38, and 45; `nav_check` 231; page_check 600. What every other theme and the HUD send in a played drive is the same to the byte (`tools/drive_hash.js`). The edge that the shader draws in a browser is within 4 of 255 of the one the check measures by.
+
 - **Cat Clusters 0.42.0: speed cameras large and clear on «BMW + карта».** There a camera was a small sign and thin metres, and nothing said «too fast». Nothing to set up; cluster-render stays 0.9.9.
   - **The camera under the speed, large**, from the first warning on: the road sign with its limit, the largest thing after the speed, beside it how far in big digits, a thin bar that empties towards the camera, and in a word what it is («Камера», «Светофор», «Мобильная»). Inside a section your average, «Ø 134», and what is left of it; in France «Зона контроля», never a camera. No position or no camera base: «КАМЕРЫ НЕ РАБОТАЮТ» in its place, once a drive, and it waits until the map is there to be seen.
   - **Too fast**: the speed itself turns amber, then red, and a red glow round the sign breathes slowly. Inside a section it is the average that is coloured.
