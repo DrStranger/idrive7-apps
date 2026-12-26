@@ -18,6 +18,7 @@
  *   reports/bmw_said.json           what Telegram was told of the car by BMW's data (report_bmw.js): a file, a folder here would be taken for a car
  *   reports/bmw_car.json            { v, mark, car }: which of the cars is the one that BMW's data is of (report_bmw.js whose())
  *   reports/bmw_faults.json         since when each entry of the car's fault memory is there (faults.js)
+ *   faults/<car>.json               the same as the car itself read it, and what it cleared (faults_car.js); not under reports/: a file there would do, a folder is taken for a car
  *   reports/tmp/                    tmp of everything the receiver writes here, in data/papers AND in data/tg (see below)
  *   papers/index.json               { v, seen, done, gone, papers }: the owner's receipts and work orders (report_papers.js); a broken one is
  *                                   kept as index.json.bad. Not under reports/ or cars/: no listing takes this folder for a car

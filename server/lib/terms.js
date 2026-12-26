@@ -9,7 +9,7 @@
  *   Terms.sane(rows, km, months)    are these numbers believable for every one of the rows (null: not said)
  *   Terms.clean(value)              another process's list -> [{ rows, km, months }] or null: anything odd in it, and nothing of it is believed.
  *                                   km and months both null: his own interval is put away
- *   Terms.textOf(list, bare)        «Записал: масло, воздушный и салонный фильтр каждые 4 000 км; коробка каждые 40 000 км»; bare: without «Записал:»
+ *   Terms.textOf(list, bare)        «Записал: масло, воздушный и салонный фильтр каждые 4 000 км; масло в коробке каждые 40 000 км»; bare: without «Записал:»
  *   Terms.idOf(up)                  the id under which what was said as `up` is written down: the same each time, so a second try changes nothing
  *   Terms.isSaid(id)                is it such an id, and not one of the app's
  *   Terms.split(list)               the same with at most MAX rows an entry, as a mark takes them
@@ -45,9 +45,13 @@ function clean(v) {
 }
 const split = (list) => [].concat(...list.map((x) => { const out = []; for (let i = 0; i < x.rows.length; i += MAX) out.push(Object.assign({}, x, { rows: x.rows.slice(i, i + MAX) })); return out; }));
 
-/** The names of the parts of the drive as people say them; the others as the table has them. */
-const SHORT = { cabin_filter: 'салонный фильтр', gearbox_oil: 'коробка', transfer_oil: 'раздатка', axle_oil: 'редуктор', coupling_oil: 'муфта' };
-const names = (rows) => rows.map((r) => own(SHORT, r) || Rows.row(r).short).join(', ').replace('воздушный фильтр, салонный фильтр', 'воздушный и салонный фильтр');
+/** The oils of the drive are one thing in several places: «масло в коробке, раздатке и редукторе», never «коробка» alone, that would be a new gearbox. The others as the table has them. */
+const SHORT = { cabin_filter: 'салонный фильтр' }, PLACE = { gearbox_oil: 'коробке', transfer_oil: 'раздатке', axle_oil: 'редукторе', coupling_oil: 'муфте' };
+const oilIn = (places) => 'масло в ' + (places.length > 1 ? places.slice(0, -1).join(', ') + ' и ' : '') + places[places.length - 1];
+function names(rows) {
+    const drive = rows.some((r) => own(PLACE, r)), at = (r) => (r === 'oil' && drive ? 'двигателе' : own(PLACE, r)), places = rows.filter(at);
+    return rows.filter((r) => r === places[0] || !at(r)).map((r) => (at(r) ? oilIn(places.map(at)) : own(SHORT, r) || Rows.row(r).short)).join(', ').replace('воздушный фильтр, салонный фильтр', 'воздушный и салонный фильтр');
+}
 const plural = (n) => (n % 10 === 1 && n % 100 !== 11 ? 'год' : n % 10 >= 2 && n % 10 <= 4 && !(n % 100 >= 12 && n % 100 <= 14) ? 'года' : 'лет');
 const everyKm = (km) => 'каждые ' + String(km).replace(/\B(?=(\d{3})+$)/g, ' ') + ' км';
 const everyMonths = (m) => (m === 1 ? 'раз в месяц' : m === 6 ? 'раз в полгода' : m === 12 ? 'раз в год' : m === 18 ? 'раз в полтора года' : m % 12 ? 'раз в ' + m + ' мес.' : 'раз в ' + m / 12 + ' ' + plural(m / 12));

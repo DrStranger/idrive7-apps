@@ -22,6 +22,10 @@ shared/cluster_render_client.js
 server/.env
 server/.env.*
 server/data
+# BMW's texts of the owner's own (server/CARDATA.md), wherever a copy may lie
+**/dtc_db.pack
+**/diagnostic-full*.json
+**/ru.idx
 **/node_modules
 server/web/dist
 server/web/dev

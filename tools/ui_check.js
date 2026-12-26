@@ -670,9 +670,12 @@ async function main() {
         ok(posts.length >= 3 && posts.every((x) => /^'\/bmw\/(connect|disconnect|refresh)'$/.test(x)) && ['connect', 'disconnect', 'refresh'].every((n) => srcBmw.indexOf("act('/bmw/" + n + "', {})") > 0) &&
             /<a href=\{link\} target="_blank" rel="noreferrer noopener">/.test(srcBmw) && (srcBmw.match(/<a\b/g) || []).length === 1 && !/dangerouslySetInnerHTML|innerHTML/.test(srcBmw),
         '13 ... its buttons post the three forms and nothing else; BMW\'s link is its one link, in a new tab, without a referrer; no HTML put in as it came', posts.join(' '));
-        ok(/\{data\.bmw\?\.first && <BmwBlock b=\{data\.bmw\} busy=\{busy\} act=\{act\} \/>\}\s*\{data\.car && data\.counting > 0 \?/.test(srcCar) && /\{data\.service\?\.oil && <Oil oil=\{data\.service\.oil\} car=\{data\.car\} \/>\}\s*\{data\.bmw && !data\.bmw\.first && <BmwBlock /.test(srcCar) &&
+        const LB = require(path.join(ROOT, 'server', 'lib', 'bmw_text.js')).LABEL, srcFaults = fs.readFileSync(path.join(ROOT, 'server', 'web', 'src', 'pages', 'car-faults.tsx'), 'utf8');
+        const lostF = ['faultsNote', 'faultsGone', 'faultsAway', 'faultsNo', 'faultsWait', 'faultsBusy', 'faultsBmw', 'faultsCar', 'faultsOld', 'faultsNow', 'faultsWas', 'faultsOnly', 'faultsSeen', 'faultsClear', 'faultsNone', 'faultsPart', 'faultsPartToo', 'faultsHeard', 'faultsNowNote', 'faultsClaude'].filter((k) => srcFaults.indexOf(LB[k]) < 0);
+        ok(!lostF.length && srcCar.indexOf(LB.faultsOwn) > 0 && !/dangerouslySetInnerHTML|innerHTML|method: 'POST'|postForm|act\(/.test(srcFaults), '13 the list of the saved faults says what the old page says, word for word, and has no button that sends anything', lostF.join(' | '));
+        ok(/\{data\.bmw\?\.first && <BmwBlock b=\{data\.bmw\} busy=\{busy\} act=\{act\} \/>\}\s*\{data\.car && data\.counting > 0 \?/.test(srcCar) && /\{data\.service\?\.oil && <Oil oil=\{data\.service\.oil\} car=\{data\.car\} \/>\}\s*(?:\{\/\*[^*]*\*\/\}\s*)?\{data\.faults && \(\s*<Section title="Память ошибок">\s*<FaultList d=\{data\.faults\} \/>\s*<\/Section>\s*\)\}\s*\{data\.bmw && !data\.bmw\.first && <BmwBlock /.test(srcCar) &&
             /data\?\.bmw\?\.busy/.test(srcCar) && /onWay \? 2000 : data\?\.bmw\?\.state === 'on' \? 60000 : undefined/.test(srcCar) && /const DONE = \['undo', 'bmw_connect', 'bmw_disconnect', 'bmw_cancel', 'bmw_refresh', 'bmw_fresh'\];/.test(srcCar),
-        '13 «Состояние» puts the block first when bmw.first, else after the oil; reads itself again every 2 s while bmw.busy, every 60 s while connected; the five codes of a press that went through are good news');
+        '13 «Состояние» puts the block first when bmw.first, else after the oil and the car\'s own list; reads itself again every 2 s while bmw.busy, every 60 s while connected; the five codes of a press that went through are good news');
 
         /* 6. the old pages */
         r = await get(srv, '/?old=1');

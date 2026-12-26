@@ -85,6 +85,7 @@
  *       tyres: { fl, fr, rl, rr: { bar, target } },     as the car shows them, not brought to 20 °C; target: the car's own
  *       faults_more: bool,         (0.43.0) faults below has a list
  *       faults_care: 'soon' | 'show' | null,       the most that an entry of it asks for
+ *       faults_part: bool,         (0.46.0) control units did not answer when the car read its memory: the number is not all of it
  *       lock: 'locked' | 'partly' | 'unlocked' | null, open: ['окно водителя'], times: { fuel_l, range_km, odo_km, tyres, volt: ms | null },     for the app
  *       service: { text, late: bool } | null },         the next service as BMW counts it: «через 9 000 км или в июне 2027»
  *     faults: null | {...},        (0.43.0) what the saved faults are (faults.js answer(), server/APP.md)

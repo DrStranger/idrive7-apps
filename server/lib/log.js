@@ -31,8 +31,20 @@ function clean(s) {
     return s.replace(/-?\d+\.\d{3,}/g, '#').replace(/[A-Za-z0-9_+/=-]{20,}/g, '*');
 }
 
+let guarded = false;
+/**
+ * Whoever reads the log can go away while the program lives. Every line then fails, not in write() but later, as an 'error' of the stream; unheard it is an uncaught exception, which is
+ * logged, which fails: one core at 100 % until the program is ended.
+ */
+function guard() {
+    if (guarded) return;
+    guarded = true;
+    [process.stdout, process.stderr].forEach((s) => { if (s && typeof s.on === 'function') s.on('error', () => { /* nobody reads it */ }); });
+}
+
 /** make(sink?) -> { info(ev, fields), warn(ev, fields), error(ev, fields) }. sink(line) defaults to stdout. */
 function make(sink) {
+    if (typeof sink !== 'function') guard();
     const out = typeof sink === 'function' ? sink : (line) => { try { process.stdout.write(line); } catch (e) { /* stdout gone */ } };
     function write(lvl, ev, fields) {
         try {

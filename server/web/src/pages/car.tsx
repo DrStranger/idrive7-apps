@@ -11,6 +11,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { cutsOf, LineKey, PressureChart, WHEELS } from './car-chart';
 import { BmwBlock } from './car-bmw';
+import { FaultList } from './car-faults';
 import { CarTabs, urlOf } from './car-health';
 
 type State = { word: string; tone: 'ok' | 'warn' | 'dim'; low?: boolean };
@@ -512,6 +513,12 @@ export default function CarPage() {
         <Empty title="Поездок пока нет">Давление и расход появятся после первых поездок.</Empty>
       )}
       {data.service?.oil && <Oil oil={data.service.oil} car={data.car} />}
+      {/* what the car read itself, where BMW's block has no list */}
+      {data.faults && (
+        <Section title="Память ошибок">
+          <FaultList d={data.faults} />
+        </Section>
+      )}
       {data.bmw && !data.bmw.first && <BmwBlock b={data.bmw} busy={busy} act={act} />}
     </div>
   );

@@ -31,6 +31,7 @@ All in `.env`.
 | `RECV_BMW_STREAM_HOST` | `customer.streaming-cardata.bmwgroup.com` | `cardata` | the stream's host as BMW's portal shows it. It must end in `.bmwgroup.com`: the ID token goes there. Anything else: the default, and `cardata_setting` in the log |
 | `RECV_BMW_STREAM_PORT` | `9000` | `cardata` | its port, the same rule |
 | `RECV_BMW_SERIES` | (empty) | the receiver | the car's series, `F40`, `G20`: goes with the question about codes that our table does not know («The saved faults»). Of another form: the receiver does not start and says so |
+| `RECV_DTC` | (empty) | the receiver | the folder with the owner's own files of BMW's texts («The owner's own texts»). Empty: `data/dtc`; without the files nothing changes. `off`: not looked at. Anything else must be a whole path as the container sees it, or the receiver does not start |
 | `RECV_BMW_WARN_LOCK`, `RECV_BMW_WARN_OPEN` | `on` | the receiver | `off`: no «Машина не закрыта», no «Открыто: …» |
 | `CARDATA_DATA`, `CARDATA_KEYS` | `/data/cardata`, `/keys` | `cardata` | set by compose |
 
@@ -153,12 +154,14 @@ data/cardata/                 the receiver's folder, mounted into cardata
 data/reports/bmw_said.json    R  what Telegram was told last of each kind, and at which odometer the car was last seen locked, or with nothing open
 data/reports/bmw_car.json     R  { v, mark, car }: which of the cars here is the one that BMW tells of (HEALTH.md «Whose card is BMW's?»)
 data/reports/bmw_faults.json  R  { v, car, at, n, whole, base, seen: { '<address>:<CODE>': { first, last, gone, old?, back?, backs? } } }: since when each entry is there
+data/faults/<car>.json        R  the same as the car read it itself, with the units that answered and the last clear («What the car reads itself»)
+data/dtc/in/                  O  the owner's: dtc_db.pack, diagnostic-full.ru.json («The owner's own texts»); data/dtc/ru.idx is ours, made from them
 bmw-keys/                     mounted into cardata alone, as /keys; not under data/: neither the receiver nor the backup has it
   keep.json                   C  0600: the tokens, the account's number, the VIN, our container's id, the pending code, the ledgers. keep.json.bad: the last broken one
   tmp/                        C
 ```
 
-R: the receiver writes; C: the helper. Every write is atomic (tmp, fsync, rename, fsync of the folder), and nobody writes in the other's folder (`cardata_e2e_check` §4 runs each with the other's at 0500).
+R: the receiver writes; C: the helper; O: the owner. Every write is atomic (tmp, fsync, rename, fsync of the folder), and nobody writes in the other's folder (`cardata_e2e_check` §4 runs each with the other's at 0500).
 
 - **A button** makes its counter one more; the helper does it once and says so in `applied`. The receiver takes no second press while one is not applied. A first start without `keep.json` takes the counters as history.
 - **`status.json`** is refused as a whole when its version, state, `why`, times or counters do not fit; older than 15 minutes it is «Модуль BMW не отвечает»: the values are dimmed, no button works, no warning is decided.
@@ -171,7 +174,7 @@ R: the receiver writes; C: the helper. Every write is atomic (tmp, fsync, rename
 ## The saved faults
 
 Since 0.43.0 «Сохранённых ошибок» has the list behind the number. BMW gives, in one text of up to 64 KiB, `<dtcData dtcCount="17" countEcuWithErrors="24">` and then `<dtc ecuAddress="24">CF3862</dtc>` for each entry: the control
-unit's address (decimal), a code of six hex digits, and nothing more. **No text, no date, no word on whether it is there now**: so nothing of ours says «active», and the times are those of BMW's readings.
+unit's address (decimal), a code of six hex digits, and nothing more. **No text, no date, no word on whether it is there now**: so nothing of ours says «active» by it, and the times are those of BMW's readings. Whether an entry is there now is what the car itself can say (below).
 `countEcuWithErrors` is not the number of units with entries: it is not used.
 
 **The helper** (`keys.js faultsOf`) takes by a pattern the address (0..255) and the code, 300 at most, each once, and writes `out/faults.json`: `at` BMW's time, `n` the first tag's count, `whole` when the text was closed and as many entries were
@@ -190,20 +193,64 @@ Client ID, which only the helper has, for a key: the same for the same car, of n
 
 1. `lib/fault_table.js`: our own words for the codes that public pages explain, with the pages and how sure it is (`known`: two agree, `likely`: one), and for some `care` (`show`, `soon`: our judgement). `soon` only where the pages' own conclusion bears it; a code that BMW's bulletins call
    a false record says so in its words, and the low oil pressure (`1C0102`), which may be either, is `likely` and `show`. By unit **and** code. Made in December 2026; a wrong line is corrected there.
-2. The bridge's dictionary, `data/tg/out/faults.json` (`tg/faults.js`, PAPERS.md «The codes of faults»): what Claude found on the web, asked twice a year at most. It is only ever `likely`, never `soon`, always `show` for the airbags, the brakes, the steering and the engine
+2. BMW's own words, where the owner has put his files on his server («The owner's own texts», `by: 'bmw'`): always `likely` for the apps before 0.46.0, with `exact` true for this very unit and false by the code alone. They say what, never how urgent: no `care`, but `show` for the units of 3.
+3. The bridge's dictionary, `data/tg/out/faults.json` (`tg/faults.js`, PAPERS.md «The codes of faults»): what Claude found on the web, asked twice a year at most. It is only ever `likely`, never `soon`, always `show` for the airbags, the brakes, the steering and the engine
    (units 1, 41, 48, 18, 19), and needs an https page to show for it. Its words are strangers': one with a telephone number, an @name, any address of the web, a verdict («исправны», «бояться нечего») or a call («проверьте») is no meaning
    (`faults.js odd`). Every member is checked again here.
    An entry that is about a work of «Техсостояние» (the pads' wear sensors, the battery) has its `row` in our table: HEALTH.md «The car's fault memory». Once the work was done after it, `text` says so and `soon` becomes `show`.
-3. Nothing: `title` null. For some families of codes there is a line of what kind of entry it is (a message that did not come over the bus, ...): that is `text`, never a title. It plays nothing down, and for the
+4. Nothing: `title` null. For some families of codes there is a line of what kind of entry it is (a message that did not come over the bus, ...): that is `text`, never a title. It plays nothing down, and for the
    airbags, the brakes, the steering, the engine, the all-wheel drive and the chassis (units 1, 41, 48, 18, 19, 25, 28, 118) a lost message is for a mechanic to read.
 
-The receiver asks by `data/tg/in/faults.json`: the codes that are there now and not in our table, 60 at most (those nobody has looked at first), and `RECV_BMW_SERIES`. Without a Claude key, a Telegram token or money the list is there all the same, with the reason in `why`.
+The receiver asks by `data/tg/in/faults.json`: the codes that are there now, by BMW or by any car's own reading, and that neither our table nor BMW's own words explain, 60 at most (those nobody has looked at first), and `RECV_BMW_SERIES`. Without a Claude key, a Telegram token or money the list is there all the same, with the reason in `why`.
 
 A list that did not come whole says so on both pages, in the app and in the copied text, with the numbers. `bmw.car.faults_care` is the most that an entry asks for: the closed list and the app's first screen say «не откладывать» before anything is opened.
 
 `GET /api/app/v1/faults` is in APP.md; `/ui/api/car` has the same object as `bmw.faults`, and the old page shows it folded.
 
 **Going back to 0.42.0** needs nothing: it opens none of the three new files and finds the count where it was. After a new update the history goes on: `keep.json` holds nothing of it that an older helper would drop.
+
+## What the car reads itself
+
+Since 0.46.0 (`lib/faults_car.js`). The Store's app «Ошибки» asks the control units over the car's own network, on the owner's tap; Cat Clusters brings the list here (`POST /api/v1/faults`, API.md) and takes back what the codes mean. It knows what BMW's list does not: **whether an entry is
+there now** (bit 0 of its status), which units answered, and what was cleared. The way is one-way for data: there is no request, button or answer here that could make the car read or clear.
+
+`data/faults/<car>.json`, one a car: per unit its type, the time of its last answer and which reading that was, per entry `first`, `last`, `gone`, `back` as in BMW's ledger and `now`, the last clear, the units that did not answer the last reading, and the names of the last 20 readings (one sent again changes nothing). 30 days, 1500 entries.
+
+**The two lists are one** (`faults.js join`), decided entry by entry, by what is later:
+
+| BMW's list | the car | shown |
+|---|---|---|
+| has it | read its unit later: not there | not there (`gone`): BMW's list is of before. So a memory that was cleared is empty at once and not when BMW gets round to it |
+| has it | read earlier, or that unit was silent, refused or was not asked | there, as BMW's word (`now` null) |
+| does not name it | has it | there, by the car. BMW does not name everything, so that alone is no word against it |
+| dropped it in a later whole list | had it | gone |
+| has it | has it | there, `now` by the car |
+
+- **A unit that did not answer proves nothing**: its entries stay, but no longer as «есть сейчас»: «видели в машине 24 декабря». The page names it: «Не ответил: Тормоза и стабилизация. Что в нём, неизвестно.»
+  With one of them, whichever it is, the memory is never said to be empty: «прочитано не всё», also beside the number; the airbags, the brakes and the steering (`car_units.grave`) are named in the closed line already.
+- **«Есть сейчас» holds for a week** after the reading; then nobody can say it any more.
+- **What a unit names is there**, whatever its status byte says; gone is only what it no longer names.
+- **The airbags, the brakes, the steering**: an entry that is there now is `care` `soon`, whatever is known of its code.
+- **A clear takes nothing away by itself**; the reading after it does. «Вернулось» counts what the car itself has seen again, not what BMW goes on naming.
+- Once the car's reading is the later one, «Сохранённых ошибок» is the length of this list and not BMW's number.
+- **The car's clock** may be wrong: API.md. A reading whose time nobody can tell never overrules BMW.
+- Without BMW, or for another car than BMW's, the list stands by itself on «Состояние» («Память ошибок»), and `/api/app/v1/faults` has it with `at` null. «Отключить BMW» takes BMW's part away and leaves the car's.
+
+## The owner's own texts
+
+BMW's own words for some 87 000 fault texts are in files that others have published. They are BMW's, so none of them is in this repository, the image, the documentation or a test. An owner who has them may put them on his own server for himself; without them nothing changes.
+
+`data/dtc/in/dtc_db.pack` and `data/dtc/in/diagnostic-full.ru.json` (`apps/dtc_scanner/` and `kit/localization/` of idrive7-apps), readable for user 1000. Either copy them there, or let `server/tools/dtc_private.js` do it, where Node is: `node server/tools/dtc_private.js <the clone or a folder with both> [<data>]`
+(reads both through first, 0600, its folders 0700, prints numbers alone, no network); `--check` says whether what lies there is whole. The image does not have the tool.
+
+- **By itself**: the receiver looks once a minute. A new or changed file: it makes `data/dtc/ru.idx` (where in the Russian file each text stands; atomic, with a check sum) and goes on answering meanwhile. The file itself is never read whole into memory.
+- **Which text**: that of the unit's own type (the car tells the type; BMW's list does not), else the one of its address: `exact` true. Else by the code alone: `exact` false, with a word that it is another unit's. A code with several and nothing to choose by gets no title, and is asked of Claude as before.
+- No Russian for a text: BMW's English. Only the first 300 characters of a text are used.
+- **They stay his**: the pages and the app are behind his login; to a car its key gives them only for its own entries, 500 different codes in a day at most (API.md), so that a key in the wrong hands does not read the files out.
+- **Half a file, another file, a link**: the texts are off, `dtc_texts` in the log says why, nothing else suffers; put right, they are back within a minute.
+- To be rid of them: remove `data/dtc`. `RECV_DTC=off` leaves them unread. Leave the folder out of a backup that others can see.
+
+Measured on a Mac with the real files (3.5 MB, 13.6 MB, 58 887 texts in Russian): the index 0.25 s, once, 17 MB of memory more at the peak, nothing waits longer than 21 ms; a start with it 12 ms; one entry 3 to 6 ms, 300 entries of 29 units up to 0.23 s the first time and nothing after. A small server is slower, by how much is not known.
 
 ## The warnings
 
@@ -264,9 +311,11 @@ One JSON line an event. The helper (`docker compose logs cardata`):
 | `cardata_value` | something not understood: `name` (our field), `why` (`word`, `unit`, `range`, `time`, `long`), `detail` (BMW's word, capitals only; a unit, letters only); once a day each |
 | `cardata_main` | `name`, `msg` (a code): something that should not happen |
 
-The receiver: `bmw_action` (`kind`, `n`, `result`, `reason`), `bmw_warn` (`kind`, `result` `queued`, `found`, `skip`, `error`, `why` above; only when it changes), `bmw_file` (`name`, `why`; once in 10 minutes), `bmw_faults` (`n` there now, `left` gone, `result` `ok` or `cut`; when the ledger is written).
+The receiver: `bmw_action` (`kind`, `n`, `result`, `reason`), `bmw_warn` (`kind`, `result` `queued`, `found`, `skip`, `error`, `why` above; only when it changes), `bmw_file` (`name`, `why`; once in 10 minutes), `bmw_faults` (`n` there now, `left` gone, `result` `ok` or `cut`; when the ledger is written),
+`car_faults` (a reading of the car: `car`, `result` `new`, `same`, `older`, `bad`, `often`, `later`, `file`; `n` entries sent, `used` units that answered, `kind` `cleared`, `why` `clock`: its time cannot be told, `detail` the member that did not fit, `reason` an errno),
+`dtc_texts` (`result` `ok`, `n` texts in Russian, `why` `made`, `kept`, `no_ru`; or `off`: `name` `pack`, `ru`, `index`, `why` `cut`, `shape`, `link`, `too_big`, `changed`, an errno; one line in 10 minutes a reason).
 
-Never in a line of either: the VIN, the account's number, the Client ID, a token, a code, a link, a host, a container's id, BMW's error text, a value of the car, a fault code or its unit.
+Never in a line of either: the VIN, the account's number, the Client ID, a token, a code, a link, a host, a container's id, BMW's error text, a value of the car, a fault code, its unit, the unit's type, or a word of BMW's texts.
 
 ## Tests
 
@@ -275,9 +324,9 @@ From the repo root, offline (a network fuse), Node 20 or later; every value is m
 - `node tools/cardata_check.js`: the helper with a fake BMW (`tools/lib/fake_bmw.js`), a virtual clock (ten days) and a scripted stream: the login, the quota, every answer, kills at chosen moments, the secrets.
 - `node tools/cardata_mqtt_check.js`: `mqtt.js` against a fake broker (`tools/lib/mqtt_broker.js`), and over TLS where `openssl` is there.
 - `node tools/cardata_web_check.js`: the receiver with made files: hostile ones, every state of the block, the buttons, each clause of the warnings.
-- `node tools/faults_check.js`: the saved faults: BMW's text, the table, the ledger, the receiver with made files, the bridge with a fake Claude.
+- `node tools/faults_check.js`: the saved faults: BMW's text, the table, the ledger, the receiver with made files, the bridge with a fake Claude; the car's own readings and both lists as one; the owner's texts with a small pack of invented ones.
 - `node tools/cardata_e2e_check.js`: the real three processes together, from «Подключить BMW» to one message in Telegram and «Отключить BMW».
-- `node server/web/dev/seed.cjs --bmw[=SCENE]`: a demo server with the block in one of its states, to look at the page.
+- `node server/web/dev/seed.cjs --bmw[=SCENE]`: a demo server with the block in one of its states, to look at the page; `--read`: the car has read its memory too, and cleared it.
 
 ## Not known yet
 
@@ -293,5 +342,7 @@ Nobody has seen these yet. The log answers most of them in the first days.
 
 6. The saved faults: whether an entry goes away by itself, how often BMW reads them, whether the list is ever cut (`cardata_faults`, `result`); how good Claude's search for these codes is and what it costs (`tg_faults`; no request was ever made).
 7. `basicData` of this account: which members come, and what BMW answers for a car it knows nothing of (`cardata_api`, `kind` `basic`).
+
+8. The car's own reading: whether BMW's list drops what was cleared in the car, and when; whether a later list of BMW's may still be the old memory (then an entry stands again, «только по данным BMW»).
 
 Left out of this version: several BMW cars or accounts, a history of the values, warnings by the numbers (a tyre, the 12 V), quiet hours, an «all clear», a line in the phone app.

@@ -123,6 +123,7 @@ function CarNow({ c, live }: { c: BmwCar; live: boolean }) {
           </Figure>
           <Figure label="Сохранённых ошибок" size="sm" hint="Записи в памяти блоков машины, не обязательно неисправности">
             {val(c.faults)}
+            {c.faults_part && isNum(c.faults) && <span className="text-muted-foreground ml-2 text-sm">прочитано не всё</span>}
           </Figure>
         </div>
       </div>

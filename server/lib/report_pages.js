@@ -260,8 +260,10 @@ function make(o) {
         Pay.costs(v.fuel, car === null ? [] : await rs.prices(car));
         const said = v.tyres.verdict.map((w) => X.warnText(w));
         v.tyres.verdict = said.length ? said.join('. ') : null;
-        // bmw: the car between the trips as BMW tells it, with BMW's own times; null for another car than the one that drove last
-        return Object.assign({ message: msgOf(CAR_MSG, m), cars, car, counting: car === null ? 0 : o.waiting(await rs.index(car), car, 0).length }, v, { service: await serviceData(car).catch(() => null), bmw: await o.bmw.view(car) });
+        // bmw: the car between the trips as BMW tells it, with BMW's own times; null for another car than the one that drove last. faults: what the car read
+        // out of its own memory, where the block has no list to hold it
+        const bmw = await o.bmw.view(car);
+        return Object.assign({ message: msgOf(CAR_MSG, m), cars, car, counting: car === null ? 0 : o.waiting(await rs.index(car), car, 0).length }, v, { service: await serviceData(car).catch(() => null), faults: bmw && bmw.faults ? null : await o.bmw.carOwn(car), bmw });
     }
 
     /**
@@ -377,7 +379,7 @@ function make(o) {
         b += (first ? bmw : '') + (d.car === null ? '<p>Поездок пока нет: давление и расход появятся после первых поездок.</p>' :
             d.counting ? '<p>' + X.COUNTING + d.counting + '.</p>' : tyresHtml(d) + fuelHtml(d));
         // while a button is being done or BMW's code waits, the page reads itself again
-        H.sendHtml(res, 200, ui.page('Состояние', b + (await headHtml(d.car)) + serviceHtml(d.service) + (first ? '' : bmw), d.bmw && d.bmw.busy ? '<meta http-equiv="refresh" content="5">' : ''));
+        H.sendHtml(res, 200, ui.page('Состояние', b + (await headHtml(d.car)) + serviceHtml(d.service) + (d.faults ? '<h2>' + esc(BmwText.LABEL.faultsOwn) + '</h2>' + o.bmw.faultsHtml(d.faults) : '') + (first ? '' : bmw), d.bmw && d.bmw.busy ? '<meta http-equiv="refresh" content="5">' : ''));
     }
 
     /* ---------------- /car/health ---------------- */

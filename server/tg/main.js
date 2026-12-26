@@ -35,7 +35,7 @@ const Say = require('./say');
 const Faults = require('./faults');
 const Cars = require('./cars');
 
-const VERSION = '0.45.1';
+const VERSION = '0.46.0';
 const UA = 'catrec-tg/' + VERSION;
 const API = 'https://api.telegram.org';
 const TOKEN_RE = /^\d{1,20}:[A-Za-z0-9_-]{20,100}$/;

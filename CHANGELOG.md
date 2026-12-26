@@ -2,6 +2,19 @@
 
 Newest first. Dates are when the build was pushed.
 
+## Dec 26 2026
+
+- **Receiver 0.46.0: what the car itself says of its faults.** Nothing to set up on the server; the car's half is the Store's app «Ошибки» with Cat Clusters.
+  - **Which faults are there now.** The car reads its fault memory itself and Cat Clusters brings the list: «Состояние» and the phone app tell «есть сейчас» from what a unit only remembers. BMW never said that.
+  - **One list of two.** BMW's and the car's are joined, entry by entry, by which is later. Cleared in the car, an entry is gone here at once, though BMW's list still has it; one of a unit that did not answer stays, with the day when it was last seen and no «есть сейчас». Which units did not answer is said by name, and then never «ошибок нет» but «прочитано не всё», with the airbags, the brakes and the steering in the heading.
+  - **A fault of the airbags, the brakes or the steering that is there now** is always «не откладывать».
+  - **After a clear**: when it was, how many entries were there and how many came back. Only the car can clear, by hand: there is no button, request or answer for it on the server.
+  - **Works without BMW**, and for a second car.
+  - **BMW's own words for the codes**, for an owner who has the files: `data/dtc/in`, found by itself (`server/CARDATA.md` «The owner's own texts»). They are never in this repository, an image or a log, and a car's key gets them for its own entries alone, 500 different codes in a day at most.
+  - **The program no longer runs hot when nobody reads its log**: a log that could not be written was an error that was logged. With `docker compose` it was never seen.
+  - `POST /api/v1/faults` (`server/API.md`); `/api/app/v1/faults` got new members only, an older app goes on as before. Going back to 0.45.1 loses nothing: it does not open the new files.
+  - Not tried: a real car's list, and what BMW sends after a clear.
+
 ## Dec 25 2026
 
 - **Cat Clusters 0.41.0: «BMW + карта», and pointers that move evenly.** A theme that leaves BMW's cluster alone: its scales, pointers, glow, fuel, temperature, bottom row and lamps stay, and the phone's map fills all of the space between the dials, up to their glow. BMW's numbers stand on the map, and nothing round it is black. **Update cluster-render first** (0.9.9, the first that can lay a map under BMW's numbers): without it the theme is not in the list, and the gallery says so.

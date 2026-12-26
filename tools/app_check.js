@@ -187,7 +187,7 @@ async function checkData() {
     const b = (await api('state', a.k)).json, appCar = await api('car', a.k), siteCar = await RC.get(srv, '/ui/api/car');
     is(b.bmw, { at: t, head: 'Машина закрыта', tone: 'ok', sub: 'Двери, окна, багажник и капот закрыты', old: null, nums_at: t, fuel_l: 27, fuel_pct: 54, range_km: 380, odo_km: 61480,
         tyres: { fl: { bar: 2.4, target: 2.5 }, fr: { bar: null, target: null }, rl: { bar: null, target: null }, rr: { bar: null, target: null } }, volt: 12.43, service: { text: 'через 9 000 км', late: false }, faults: 4,
-        faults_more: false, faults_care: null, lock: 'locked', open: [], times: { fuel_l: t, range_km: t, odo_km: t, tyres: t, volt: t } },
+        faults_more: false, faults_care: null, faults_part: false, lock: 'locked', open: [], times: { fuel_l: t, range_km: t, odo_km: t, tyres: t, volt: t } },
     '3 BMW\'s data on the first screen (0.41.0): `bmw` is the car as BMW last told it, with BMW\'s own time');
     ok(siteCar.json && siteCar.json.bmw && JSON.stringify(b.bmw) === JSON.stringify(siteCar.json.bmw.car) && appCar.status === 200 && appCar.text === siteCar.text && appCar.text.indexOf('"bmw":{"state":"on"') > 0,
         '3 ... the very `car` object of the site\'s answer; /api/app/v1/car is still the site\'s text', [appCar.status, appCar.text.length, siteCar.text.length]);

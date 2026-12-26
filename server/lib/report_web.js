@@ -30,6 +30,8 @@
  *   - the car between the trips, by BMW CarData (report_bmw.js; server/CARDATA.md): the block «По данным BMW» on «Состояние» from the files of
  *     the cardata helper, its three buttons, and at the end of every sweep the two warnings («Машина не закрыта», «Открыто: …») and the note
  *     of a lost access, in the same queue (serial).
+ *   - what the car reads itself out of its fault memory (faults_car.js): POST /api/v1/faults, the car's route here, and BMW's own words for the codes where the
+ *     owner has put them (dtc_texts.js); both go into the block's list, or stand alone on «Состояние» where there is no block.
  *   - the table of the car's state (report_health.js, health.js; server/HEALTH.md): counted from the papers, the owner's marks, BMW's word and
  *     the trips; what a paper changed in it goes into the paper's answer; at the end of a sweep, after BMW's, what is due is told once.
  *   - the pages: /car («Состояние»), /car/health («Техсостояние»), /papers («Документы»), /records («Рекорды»), /tg («Telegram»), the «Отчёт» box on the trip page, a
@@ -58,6 +60,8 @@ const Pay = require('./report_price');
 const Papers = require('./report_papers');
 const Ups = require('./report_uploads');
 const Bmw = require('./report_bmw');
+const CarFaults = require('./faults_car');
+const Dtc = require('./dtc_texts');
 const Table = require('./report_health');
 const Terms = require('./report_terms');
 const { RepStore } = require('./report_store');
@@ -230,7 +234,9 @@ async function make(ctx) {
     });
     ups = Ups.make({ cfg, log, rs, store, text, ready: () => dirs.rep && dirs.tg, serial, jobs: () => papers.jobs(), settled: (j) => papers.settled(j), paperAt: (id) => papers.paperAt(id), tell: () => papers.tell(), recent: () => papers.recent(), terms: { told: () => spoken.told(), take: (id, at, x) => spoken.take(id, at, x) } });
     // the car between the trips, by BMW CarData: the helper's files as «Состояние» shows them, its buttons, the two warnings
-    const bmw = Bmw.make({ cfg, log, env, rs, store, text, newestCar, sent: sentList, dirs: () => dirs, ensureDirs, done: (car) => table.done(car) });
+    const dtc = Dtc.make({ dir: Dtc.dirOf(env, cfg.data), log, now: cfg.now });
+    const carFaults = CarFaults.make({ cfg, log, rs, ctx, texts: (keys, typeOf) => bmw.words(keys, typeOf) });
+    const bmw = Bmw.make({ cfg, log, env, rs, store, text, newestCar, sent: sentList, dirs: () => dirs, ensureDirs, done: (car) => table.done(car), carFaults, dtc });
     table = Table.make({ cfg, log, env, rs, text, newestCar, multi: manyCars, bmw, sent: sentList, dirs: () => dirs });
 
     /**
@@ -767,6 +773,7 @@ async function make(ctx) {
         if (!closed) await serial(() => pay.step());
         if (!closed) await serial(() => pay.refresh()).catch((e) => log.warn('report_price', { result: 'error', reason: e.code || 'error' }));
         await serial(() => summaries(store.list()));
+        if (!closed) dtc.refresh();          // (not waited for: only looks, or makes its index beside the sweep)
         if (!closed) await serial(() => bmw.step()).catch((e) => log.warn('bmw_warn', { result: 'error', reason: e.code || 'error' }));
         if (!closed) await serial(() => table.step());
         if (!answersDone && d.tg) { try { await writeAnswers(); } catch (e) { /* the next pass */ } }
@@ -986,11 +993,11 @@ async function make(ctx) {
 
     const pages = P.make({ cfg, store, rs, text, ui: ctx.ui, waitH, readiness, basisOf, sameBasis, sameSegs, waiting, sortsOf, newestCar, papers, ups, code, control, dirsOk: () => dirs, bmw, health });
 
-    if (typeof cfg.reportHook === 'function') cfg.reportHook({ sweep, priceLook, table, compute, rs, readiness, basisOf, code: () => mem, writeAnswers, bmw });
+    if (typeof cfg.reportHook === 'function') cfg.reportHook({ sweep, priceLook, table, compute, rs, readiness, basisOf, code: () => mem, writeAnswers, bmw, dtc, carFaults });
 
     return {
         name: 'reports',
-        api: {},
+        api: carFaults.api,
         page(p) {
             if (p === '/car') return pages.car;
             if (p === '/car/health') return pages.health;
@@ -1011,13 +1018,15 @@ async function make(ctx) {
         tripBox: (car, trip, view) => pages.tripBox(car, trip, view),
         // the same as data for the new page (lib/ui_web.js), and for the phone app (lib/app_web.js); up: the app's alone
         data: Object.assign({}, pages.data, { page: paperPage, odo, health, healthMark, carCard, carIds: () => rs.cars(), faults: (car) => bmw.faults(car), up: { known: ups.known, state: ups.state, page: ups.page, send: ups.send, say: ups.say, said: ups.said, sayState: ups.sayState, rows: ups.rows }, change: appChange }),
-        async start() { schedule(firstMs); schedulePrices(); },
+        async start() { schedule(firstMs); schedulePrices(); dtc.refresh(); },
         async close() {
             closed = true;
             if (timer) { clearTimeout(timer); timer = null; }
             if (priceTimer) { clearTimeout(priceTimer); priceTimer = null; }
             if (running) await running;
             await tail;                      // a button's work, a price's
+            await carFaults.close();
+            await dtc.close();
         }
     };
 }
