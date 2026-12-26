@@ -85,6 +85,12 @@ class Link {
         this.log = o.log;
         this.reading = false;
         this._last = null;                       // the last complete read (frozen)
+        /**
+         * Units that have said anything about stored entries since the app was started, also too late for the read that
+         * asked: when one of them does not answer the next read, it is missing there, and that is said.
+         */
+        this.seen = new Set();
+        this.port.listen((f) => { if (isUnit(f.ecu) && (f.uds[0] === READ + 0x40 || (f.uds[0] === 0x7F && f.uds[1] === READ))) this.seen.add(f.ecu); });
     }
 
     /** The last complete read of this run of the app, or null. */
@@ -118,7 +124,8 @@ class Link {
      *                        list: [{ a, code, st }], complete: true, over: more than a list holds, state: the car's state
      *                        (condition.js) when it was the same from before the read to its end, else null, mark: the
      *                        car's mark() before it (car_state.js) }, frozen, also last() from now on
-     *                        ('refused' also: its answer was cut off, so nobody knows what is missing in it)
+     *                        ('refused' also: its answer was cut off, or there was a refusal beside a list. That list may be
+ *                        the answer to another tester's narrower question, so nobody knows what is missing in it)
      *   { ok: false, why }   why() above, 'busy' (one is running), 'nobody' (no unit answered), 'cut' (it broke off)
      */
     async read(o) {
@@ -144,17 +151,18 @@ class Link {
             let ok = false, cut = false;
             answers.forEach((u) => {
                 const got = parseList(u);
-                if (!got) { if (u[0] !== 0x7F) cut = true; return; }
+                if (!got) { cut = true; return; }
                 ok = true;
                 got.forEach((x) => { if (x.st & (scope === 'all' ? ANY_FAULT : mask)) entries.set(x.code, x.st); });
             });
-            if (cut) { ok = false; this.log.warn('read: the answer of unit ' + hex(a) + ' was cut off: not taken'); }
+            if (cut && answers.some((u) => u[0] !== 0x7F)) this.log.warn('read: the list of unit ' + hex(a) + ' was cut off, or stood beside a refusal: not taken');
+            if (cut) ok = false;
             units.set(a, { a, type: known[a] || null, how: ok ? 'ok' : 'refused' });
             if (ok) entries.forEach((st, code) => list.push({ a, code, st }));
         });
         if (!Array.from(units.values()).some((u) => u.how === 'ok')) return { ok: false, why: 'nobody' };
-        // known from an earlier read, in every car, or said "wait" and then nothing: silent, never "nothing found"
-        Object.keys(known).map(Number).concat(r.waiting, VITAL).forEach((a) => { if (isUnit(a) && !units.has(a)) units.set(a, { a, type: known[a] || null, how: 'silent' }); });
+        // known from an earlier read, heard since then, in every car, or said "wait" and then nothing: silent, never "nothing found"
+        Object.keys(known).map(Number).concat(Array.from(this.seen), r.waiting, VITAL).forEach((a) => { if (isUnit(a) && !units.has(a)) units.set(a, { a, type: known[a] || null, how: 'silent' }); });
         const over = units.size > MAX_UNITS || list.length > MAX_LIST;
         if (over) this.log.warn('read: ' + units.size + ' units, ' + list.length + ' entries: more than a list holds');
         await this._types(units, list, visit);

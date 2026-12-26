@@ -4,7 +4,8 @@
  * addresses and times only: no VIN, no kilometres, no place. One file, faults.json in the app's data folder, written
  * whole and safely (files.js), at most 512 KiB.
  *
- *   { v: 1, units: { address: [type | null, last answered (ms)] }, cleared: { at, units } | null, items: [newest first] }
+ *   { v: 1, units: { address: [type | null, last answered (ms)], and of a unit that has kept quiet since: how often, and
+ *     when that was last counted (ms) }, cleared: { at, units } | null, items: [newest first] }
  *   an item: { k: 'read' | 'before' (kept because a clear was asked for), at, scope, s: the car's state (link.js),
  *              u: [[address, type, how]], l: [[address, code, status]] }
  *            { k: 'clear', at, t: 'all' | address, open: true (begun, and its end was never written: the app or the
@@ -20,8 +21,12 @@ const { isUnit, isCode } = require('./link');
 
 const FILE = 'faults.json';
 const MAX_ITEMS = 20, MAX_BYTES = 512 * 1024;
-/** A unit that has not answered for so long is not of this car any more. */
-const FORGET_MS = 60 * 86400000;
+/**
+ * A unit is not of this car any more when it kept quiet in so many reads that a unit answers when it is there (whole, the
+ * car awake all the time), each so long after the one before: never by the time alone, for then the first read after a
+ * long pause would lose it and say «Ошибок нет». The clock may jump (it is wrong until GPS comes): one jump is one of five.
+ */
+const MISSES = 5, MISS_MS = 10 * 86400000;
 const HOW = ['ok', 'refused', 'silent'];
 
 const isMs = (n) => typeof n === 'number' && isFinite(n) && n > 0 && n < 1e14;
@@ -63,7 +68,7 @@ class History {
         if (x && x.v === 1) {
             Object.keys(x.units && typeof x.units === 'object' ? x.units : {}).slice(0, 256).forEach((a) => {
                 const u = x.units[a];
-                if (isUnit(Number(a)) && Array.isArray(u) && isType(u[0]) && isMs(u[1])) this.units[Number(a)] = [u[0], u[1]];
+                if (isUnit(Number(a)) && Array.isArray(u) && isType(u[0]) && isMs(u[1])) this.units[Number(a)] = [u[0], u[1]].concat(isStatus(u[2]) && u[2] > 0 && isMs(u[3]) ? [u[2], u[3]] : []);
             });
             if (x.cleared && isMs(x.cleared.at)) { const units = listOf(x.cleared.units, 128, isUnit); if (units.length) this.cleared = { at: x.cleared.at, units }; }
             this.items = listOf(x.items, MAX_ITEMS, () => true).map(cleanItem).filter(Boolean);
@@ -93,13 +98,23 @@ class History {
      * before it takes that one's place (twenty openings of the page are not twenty lines). False: not written.
      */
     addRead(read) {
-        read.units.forEach((u) => { if (u.how === 'ok') this.units[u.a] = [u.type, read.at]; else if (u.how === 'refused' && !this.units[u.a]) this.units[u.a] = [u.type, read.at]; });
-        Object.keys(this.units).forEach((a) => { if (read.at - this.units[a][1] > FORGET_MS) delete this.units[a]; });
+        read.units.forEach((u) => {
+            const have = this.units[u.a];
+            // a refusal is an answer: the unit is there
+            if (u.how !== 'silent') this.units[u.a] = [u.type || (have ? have[0] : null), read.at];
+            else if (have && (read.state === 7 || read.state === 10)) this._missed(u.a, have, read.at);
+        });
         const item = History._of(read, 'read'), last = this.items[0];
         const what = (x) => JSON.stringify([x.scope, x.s, x.u.map((u) => [u[0], u[2]]), x.l]);
         if (last && last.k === 'read' && what(last) === what(item)) this.items.shift();
         this._add(item);
         return this._try('read');
+    }
+    /** A unit that this car had kept quiet in a read of an awake car: counted, and forgotten at the fifth time. */
+    _missed(a, u, at) {
+        const n = u[2] || 0;
+        if (n && at - u[3] < MISS_MS) return;
+        if (n + 1 >= MISSES) delete this.units[a]; else this.units[a] = [u[0], u[1], n + 1, at];
     }
     _try(what) { try { this._write(); return true; } catch (e) { this.log.warn('history: ' + what + ' not written: ' + (e && e.message || e)); return false; } }
 

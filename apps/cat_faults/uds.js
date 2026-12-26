@@ -7,7 +7,8 @@
  * From the MGU App Kit (kit/runtime/diag.js, newer than this repository's kit), MIT, Copyright (c) 2026
  * cauliflowermossgrape (NOTICE): the frame's shape, the waits, the busy verdicts and the sleep guard. Changed here: no
  * request without a port, a check and a "before" step in front of every single attempt (also a retry of a busy
- * transport), a functional request keeps every answer of a unit, only this request's own service counts as an answer.
+ * transport), which may leave a last look for the very moment before the bytes go, a functional request keeps every answer
+ * of a unit, only this request's own service counts as an answer, and none that came before it left.
  *
  *   request : sendTasuRequest{ sourceAddress 0xF2, targetAddress (0xDF = all units), serviceID, subroutineID 0,
  *             udsData = the bytes after the service }
@@ -15,7 +16,8 @@
  *             transport, [6] the unit that answered), then the UDS answer. Every app gets every frame.
  *
  * The sleep guard: a minute after the car said it is locked and left, or the head unit went off, nothing is sent any
- * more, so the car can sleep.
+ * more, so the car can sleep. One request goes all the same: 10 01, "back to your normal session". It leaves only at the
+ * very end of a clear, to a unit that this app has asked out of that session (clear.js), a few times at most.
  */
 const EventEmitter = require('events');
 const mono = require('./mono');
@@ -47,6 +49,7 @@ function toBytes(b) {
 /** An answer (or a refusal) of service sid. */
 const answers = (uds, sid) => uds[0] === sid + 0x40 || (uds[0] === 0x7F && uds[1] === sid);
 const isPending = (uds, sid) => uds[0] === 0x7F && uds[1] === sid && uds[2] === 0x78;
+const isBack = (sid, bytes) => sid === 0x10 && bytes.length === 1 && bytes[0] === 0x01;
 /** The transport did not take the request: err.code 'link'. unsure: it gave no word at all, so the request may have gone out. */
 function linkError(text, unsure) { const e = new Error(text); e.code = 'link'; if (unsure) e.unsure = true; return e; }
 
@@ -126,7 +129,10 @@ class Uds {
             error: () => this.error,
             /** frames of every unit, also late ones: returns the function that ends it */
             listen: (fn) => { this.bus.on('frame', fn); return () => this.bus.removeListener('frame', fn); },
-            /** one unit: its answer (bytes) or null when it kept quiet. o: { timeoutMs, accept, before } */
+            /**
+             * one unit: its answer (bytes) or null when it kept quiet. o: { timeoutMs, accept, before: in front of every
+             * attempt, throws when it must not go; what it returns, when that is a function, is called right before the bytes leave }
+             */
             one: (target, sid, data, o) => this._queued(() => this._one(check, target, sid, data, o || {})),
             /** every unit: { replies: Map(unit -> [answers]), cut }. o: { idleMs, maxMs, before, onReply } */
             all: (sid, data, o) => this._queued(() => this._all(check, sid, data, o || {})),
@@ -141,13 +147,19 @@ class Uds {
         return p;
     }
 
-    /** One attempt: before(), the check, the bytes. Returns the transport's word. */
+    /**
+     * One attempt: its line in the log, before(), the check, the last look, the bytes. Returns the transport's word. The
+     * line comes first, for a log may stand still on its disk: nothing that takes time lies between the last look and the call.
+     */
     async _attempt(check, target, sid, bytes, before) {
         if (!this.p) throw linkError(this.error || 'no diagnostic link');
-        if (before) await before();
-        if (this.asleep()) throw linkError('the car sleeps');
-        check(target, sid, bytes.slice());
         this.log.info('UDS -> ' + hex(target) + ': ' + hex(sid) + ' ' + hexOf(bytes));
+        try {
+            const last = before ? await before() : null;
+            if (this.asleep() && !isBack(sid, bytes)) throw linkError('the car sleeps');
+            check(target, sid, bytes.slice());
+            if (typeof last === 'function') last();
+        } catch (e) { this.log.info('UDS: not sent: ' + (e && e.message || e)); throw e; }
         let r;
         try {
             r = await this.signals.call(this.p, 'sendTasuRequest', {
@@ -174,14 +186,13 @@ class Uds {
         let end, t = null, t0 = null, over = false, sent = false;
         const got = new Promise((resolve) => { end = (v) => { if (over) return; over = true; clearTimeout(t); clearTimeout(t0); this.bus.removeListener('frame', on); resolve(v); }; });
         const on = (f) => {
-            if (f.ecu !== target || !answers(f.uds, sid)) return;
+            if (!sent || f.ecu !== target || !answers(f.uds, sid)) return;         // (not sent: from before this request)
             if (isPending(f.uds, sid)) { clearTimeout(t); t = setTimeout(() => end(null), PENDING_MS); return; }
             if (f.uds[0] !== 0x7F && o.accept && !o.accept(f.uds)) return;        // another app's answer of this service
-            if (!sent) return;                                                     // from before this request
             end(f.uds);
         };
         this.bus.on('frame', on);
-        const before = () => { sent = false; return o.before ? o.before() : undefined; };
+        const before = () => { sent = false; clearTimeout(t); t = null; return o.before ? o.before() : undefined; };
         // the answer may come before the transport's own word: count from the moment the bytes go
         const mark = (tg, s, b) => { check(tg, s, b); sent = true; };
         try { await this._send(mark, target, sid, data, before); } catch (e) { end(null); throw e; }
@@ -209,7 +220,7 @@ class Uds {
             kick(waiting.size ? PENDING_MS : idle);
         };
         this.bus.on('frame', on);
-        const before = () => { sent = false; return o.before ? o.before() : undefined; };
+        const before = () => { sent = false; clearTimeout(t); t = null; return o.before ? o.before() : undefined; };
         const mark = (tg, s, b) => { check(tg, s, b); sent = true; };
         try { await this._send(mark, ALL, sid, data, before); } catch (e) { end(true); throw e; }
         if (!over) {

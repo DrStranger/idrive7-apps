@@ -228,7 +228,7 @@ async function main() {
         eq(f.items.filter((i) => i.now).map((i) => i.id).sort(), ['18:1D2008', '41:480A12'], '1 ... two are there now');
         eq(f.items.filter((i) => i.by === 'bmw').map((i) => [i.id, i.title, i.sure, i.exact]), [['99:E1A2B3', TEXT, 'likely', true]], '1 ... with the words of the owner\'s files, never as «known»');
         ok(f.items.every((i) => i.from === 'car' && i.seen_car === f.car_at) && near(f.car_at, t, 60000) && f.at === null && f.cleared === null, '1 ... by the car itself, at the time of the read', [f.car_at - t, f.at]);
-        eq([f.car_units, f.n, f.whole], [{ ok: 10, refused: 0, silent: 0, names: [] }, 8, true], '1 ... ten units answered, none was silent');
+        eq([f.car_units, f.n, f.whole], [{ ok: 10, refused: 0, silent: 0, grave: [], names: [] }, 8, true], '1 ... ten units answered, none was silent');
         await x.car.page();
         const back = await x.car.act(async (ctx) => { await ctx.w.knobTo('e:99:E1A2B3'); await ctx.w.run(300); return ctx.w.all(); });
         ok(back.indexOf(TEXT) >= 0 && back.indexOf('Не тот текст') < 0, '1 the server\'s words for this very type of unit are on the page in the car', back);
@@ -246,7 +246,7 @@ async function main() {
         const f0 = await x.s.app('faults'), n = (await x.car.sent()).length;
         readAt = f0.car_at;
         const r = await x.car.clearAll(), sent = (await x.car.sent()).slice(n);
-        eq(sent, ['DF 14 FF FF FF', '18 14 FF FF FF', '56 14 FF FF FF', '56 10 03', '56 14 FF FF FF', '56 10 01', '63 14 FF FF FF', '63 10 03', READ], '2 the bytes: one clear to all, then each of the three that did not confirm; then one read');
+        eq(sent, ['DF 14 FF FF FF', '18 14 FF FF FF', '56 14 FF FF FF', '56 10 03', '56 14 FF FF FF', '56 10 01', '63 14 FF FF FF', '63 10 03', '63 10 01', READ], '2 the bytes: one clear to all, then each of the three that did not confirm; then one read');
         eq([r.stop, r.out.gone.map((e) => e.a + ':' + e.code), r.out.back.map((e) => e.a + ':' + e.code), r.out.kept.map((k) => [k.a, k.why, k.nrc])],
             [null, ['18:140210', '64:80402F', '109:802A1E'], ['18:1D2008', '41:480A12'], [[EGS, 'refused', 0x33], [FZD, 'refused', 0x22], [HU, 'refused', 0x22]]], '2 the result: three gone, two back at once, three units refused');
         ok(/3 \| Стёрто/.test(r.page) && /2 \| Вернулось сразу/.test(r.page) && /3 \| Не сбросилось/.test(r.page), '2 ... in words on the page', r.page);
@@ -288,8 +288,8 @@ async function main() {
         ok(await x.c.carried(), '3 the brakes silent: carried');
         f = await x.s.app('faults');
         keep('silent', f);
-        eq([f.items.filter((i) => i.id === '41:480A12').map((i) => [i.now, i.from, i.seen_car < f.car_at]), f.car_units.names], [[[null, 'both', true]], ['Тормоза и стабилизация']], '3 ... their entry stays, as seen then, and the phone hears who was silent');
-        ok(/Не прочитаны: Тормоза и стабилизация/.test(await x.car.page()), '3 ... as on the page in the car', await x.car.page());
+        eq([f.items.filter((i) => i.id === '41:480A12').map((i) => [i.now, i.from, i.seen_car < f.car_at]), f.car_units.names, f.car_units.grave], [[[null, 'both', true]], ['Тормоза и стабилизация'], [41]], '3 ... their entry stays, as seen then, and the phone hears who was silent');
+        ok(/Не прочитан: Тормоза и стабилизация/.test(await x.car.page()), '3 ... as on the page in the car', await x.car.page());
         eq(await x.car.errors(), [], '3 no error in the app');
     }
     part('3. BMW\'s older list after the clear');

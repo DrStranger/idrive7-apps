@@ -106,6 +106,8 @@ function checkTable() {
     ok(Object.keys(T.CODES).every((k) => T.CODES[k].sure !== 'known' || T.CODES[k].src.length >= 2), '2 «known» only with two pages');
     ok(T.FAMILIES.every((f) => f.ru.length <= 300 && f.match.source[0] === '^' && (f.units === null || f.units.every(Number.isInteger))), '2 every family: a pattern from the start, units as numbers');
     ok(Object.isFrozen(T.CODES) && Object.isFrozen(T.UNITS), '2 nobody changes it');
+    // a bulletin of 2013 is true of another gateway (16:801C20), and called a defect of the steering a blip at the start (48:4823E1); BMW's own words would have stood behind ours
+    is(['16:801C20', '48:4823E1'].filter((k) => k in T.CODES), [], '2 two that were wrong for this car stay out');
     is(Object.keys(T.CODES).filter((k) => T.CODES[k].row !== undefined).map((k) => [k, T.CODES[k].row, !!Rows.row(T.CODES[k].row)]), [['18:213B01', 'battery', true], ['41:480A11', 'pads_front', true], ['41:480A12', 'pads_rear', true]], '2 the entries that ask for a work of the table of the car\'s state name its row');
     const ru = Object.values(T.CODES).map((c) => c.ru).concat(T.FAMILIES.map((f) => f.ru), Object.values(F.WHY_RU));
     ok(!ru.some((x) => /активн|сейчас неисправ|срочно/i.test(x)), '2 nothing claims that a fault is active now: BMW does not say it');

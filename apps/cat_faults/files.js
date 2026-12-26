@@ -1,11 +1,14 @@
 'use strict';
 /**
  * files.js - small JSON files, written so that a power cut leaves either the old one or the new one: a temporary file
- * beside it, fsync, rename, fsync of the folder. And read as something anybody may have written: a regular file, no
- * link, not bigger than expected.
+ * beside it, fsync, rename, fsync of the folder (a file system that has no such thing for a folder is let be; a disk that
+ * fails at it is not). And read as something anybody may have written: a regular file, no link, not bigger than expected.
  */
 const fs = require('fs');
 const path = require('path');
+
+/** "There is no fsync of a folder here", in the words of one file system or another. */
+const NO_SYNC = ['EINVAL', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EISDIR'];
 
 /** Write bytes to file; throws when it did not get to the disk. mode: 0600 unless given. */
 function writeSafe(file, text, mode) {
@@ -24,7 +27,8 @@ function writeSafe(file, text, mode) {
     }
     fs.closeSync(fd);
     fs.renameSync(tmp, file);
-    try { const d = fs.openSync(path.dirname(file), 'r'); try { fs.fsyncSync(d); } finally { fs.closeSync(d); } } catch (e) { /* a file system without it */ }
+    const dir = fs.openSync(path.dirname(file), 'r');
+    try { fs.fsyncSync(dir); } catch (e) { if (NO_SYNC.indexOf(e && e.code) < 0) throw e; } finally { fs.closeSync(dir); }
 }
 
 /** The JSON in file, or null: not there, not a plain file, a link, over max bytes, not JSON. owner: only that uid's. */

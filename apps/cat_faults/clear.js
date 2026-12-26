@@ -8,7 +8,7 @@
  *   10 01         to that same unit afterwards: back to its normal session
  *
  * The gate (_why): looked at before EVERY attempt of a request that writes, each time after asking the car for its speed
- * and rpm again. Unknown is always a refusal. In the order it is looked at:
+ * and rpm again, and once more in the moment before the bytes go. Unknown is always a refusal. In the order it is looked at:
  *   page       the page is not open and in front
  *   stopped    the driver pressed Stop
  *   no_read    no complete read of this very visit of the page, or one that a clear has already used
@@ -26,8 +26,8 @@
  *   token      no confirmation, one already used, given for another target, or older than 10 s at the first request
  * As soon as one of them says no, nothing more is sent but 10 01 to a unit that was asked into 10 03.
  *
- * The confirmation (hold.js): held for 2 s with a finger, or chosen and then pressed twice with the controller. It gives
- * a token that run() takes once. There is no other way to a token, no timer here, and no caller but the page of
+ * The confirmation (hold.js): held for 2 s with a finger and let go, or chosen and then pressed twice with the controller.
+ * It gives a token that run() takes once. There is no other way to a token, no timer here, and no caller but the page of
  * this app: main.js makes this object and hands it to page.js, nothing that comes in from outside knows it.
  *
  * "All": the engine and the brakes refuse a clear sent to them alone with the engine off but take the one sent to every
@@ -36,8 +36,9 @@
  * units that did not answer the read: the page says so before (page.js confirm()), and which of them confirmed afterwards.
  *
  * A unit in the extended session goes back by itself after 5 s without a request; but any request to it, also another
- * app's (Cat Clusters asks some units again and again), may keep it there. So 10 01 is repeated until it answers 50 01,
- * and when it never does the page says to switch the ignition off and on.
+ * app's (Cat Clusters asks some units again and again), may keep it there. So 10 01 goes to every unit that 10 03 went to,
+ * also when "no" was heard (that may have been said to another tester), and is repeated until it answers 50 01; when it
+ * never does the page says to switch the ignition off and on.
  */
 const mono = require('./mono');
 const { hold } = require('./hold');
@@ -218,14 +219,18 @@ class Clear {
 
     /**
      * What stands in front of every attempt of a request that writes: the car asked again, the gate, and until the first
-     * request was taken the token's 10 seconds. Throws stopError; counts the attempts.
+     * request was taken the token's 10 seconds. Throws stopError. What it returns looks at all of it once more, right
+     * before the bytes go (uds.js): the ages too, should the app have stood still in between. It counts the attempts.
      */
     _gate(run) {
-        return async () => {
-            await this._car.refresh();
+        const look = () => {
             const why = this._why(run.target, run) || (!run.taken && !(mono() - run.grant.at <= TOKEN_MS) ? 'token' : null);
             if (why) throw stopError(why);
-            run.sent++;
+        };
+        return async () => {
+            await this._car.refresh();
+            look();
+            return () => { look(); run.sent++; };
         };
     }
     async _ask(run, a, sid, data, timeoutMs, accept) {
@@ -248,10 +253,10 @@ class Clear {
         note(first);
         if (run.done.has(a) || !first || first[0] !== 0x7F || SESSION_HELPS.indexOf(first[2]) < 0) return;
         try {
-            const before = this._gate(run);
-            const s = await this._port.one(a, SESSION, [EXTENDED], { timeoutMs: SESSION_MS, accept: (u) => u[1] === EXTENDED, before: async () => { await before(); this._sessions.add(a); } });
-            if (s && s[0] === 0x7F) { this._sessions.delete(a); return; }        // not let in: nothing to leave
-            if (!s) return;
+            const gate = this._gate(run);
+            const s = await this._port.one(a, SESSION, [EXTENDED], { timeoutMs: SESSION_MS, accept: (u) => u[1] === EXTENDED, before: async () => { const last = await gate(); return () => { last(); this._sessions.add(a); }; } });
+            // not let in, as it seems: a "no" may also be the answer to another tester, so 10 01 goes all the same
+            if (!s || s[0] === 0x7F) return;
             await wait(GAP_MS);
             note(await clear());
         } finally { await this._back(a); }

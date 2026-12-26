@@ -63,7 +63,7 @@ function clock() {
                 best.fn.apply(null, best.args);
                 await flush();
             }
-            now = end;
+            now = Math.max(now, end);                    // (a stall inside a timer has moved it further)
             await flush();
         },
         /** Move on until p is settled (or ms are over: then it throws). Returns p's value. */

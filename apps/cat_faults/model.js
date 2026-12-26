@@ -4,11 +4,14 @@
  * after it, the example. It draws nothing (page.js) and decides nothing about what may be sent (link.js, clear.js): a
  * button that they refuse gives a reason to show.
  *
- *   shown      the list on the page: a read, or the last one of the history (old: true) until there is a new one
+ *   shown      the list on the page: a read, or the last one of the history until there is a new one. old: true: it is of
+ *              before, and nobody knows what is there now (_age())
  *   busy       null | 'reading' | 'preparing' (the read before a clear) | 'clearing' | 'checking' (the read after it)
  *   trouble    why the last try gave no list, or null: link.js why(), 'nobody', 'cut'. A good list stays where it is.
  *   asked      the confirmation that is open: { target, hold: hold.js | null, saved: its list is on the disk, trouble }, or null
- *   progress   { step, a, n, of, stopping } while it clears;   result { target, run, out, after } afterwards
+ *   progress   { step, a, n, of, stopping } while it clears
+ *   result     { target, run, out, after, mono, old } afterwards, until the page is closed; one that came while it was
+ *              closed waits for it
  */
 const mono = require('./mono');
 const { outcome } = require('./outcome');
@@ -18,6 +21,8 @@ const { ON } = require('./car_state');
 const TICK_MS = 1000;
 /** A list older than this is read again before a clear is asked for, and an open question goes stale at the second. */
 const ASK_FRESH_MS = 120000, ASK_STALE_MS = 180000;
+/** A list or a result on the page speaks of now for so long (clear.js trusts a read for the same time). */
+const NOW_MS = 5 * 60000;
 /** After a clear the units get a moment before they are read again. */
 const SETTLE_MS = 1500;
 /** Reasons of link.js that pass by themselves: nothing was sent. */
@@ -55,6 +60,7 @@ class Model {
         this.want = true;
         this.trouble = null;
         this.since = this.beat;
+        this._age(true);
         if (this.timer === null) this.timer = setInterval(() => this.tick(), TICK_MS);
         this.tick();
     }
@@ -62,7 +68,17 @@ class Model {
         if (this.timer !== null) { clearInterval(this.timer); this.timer = null; }
         this.want = false;
         this.asked = null;
-        if (!this.busy) this.endDemo();
+        if (!this.busy) { this.result = null; this.endDemo(); }
+    }
+    /**
+     * What the page shows was so when it was read. It is not known any more, and is not said in the present, once the car
+     * has moved, five minutes are over, the page was closed in between or a new read did not come through (of: sure).
+     */
+    _age(sure) {
+        if (this.demo) return;
+        const old = (x) => !!x && !x.old && (sure || this.car.standing() === false || mono() - x.mono > NOW_MS);
+        if (old(this.shown)) this.shown = Object.assign({}, this.shown, { old: true });
+        if (old(this.result)) this.result = Object.assign({}, this.result, { old: true });
     }
     /**
      * Once a second while the page is open: the car's speed and rpm (no request to a unit), new texts, the first read (it
@@ -70,6 +86,7 @@ class Model {
      */
     tick() {
         this.beat++;
+        if (!this.busy) this._age(false);
         if (this.link.asleep()) this.changed();
         else this.car.refresh().then(() => {
             if (this.want && !this.demo && !this.busy && this.screen.front() && this.car.standing() === true && (this.car.state() !== null || this.beat - this.since > 3)) this.read();
@@ -97,7 +114,7 @@ class Model {
         const r = await this.engine().read({ scope: this.settings.get('scope'), known: this.history.known(), onUnit: (n) => { this.heard = n; this.changed(); } });
         this.busy = null;
         if (this.demo !== demo) { this.changed(); return false; }
-        if (r.ok) this._good(r.read); else this.trouble = r.why;
+        if (r.ok) this._good(r.read); else { this.trouble = r.why; this._age(true); }
         this.changed();
         return r.ok;
     }
@@ -116,7 +133,6 @@ class Model {
         if (have && !(have.r && LATER.indexOf(have.r.why) >= 0 && this.link.why() === null && !this.busy)) return have;
         const x = { state: 'asking', r: null };
         this.entries.set(k, x);
-        if (this.shown && this.shown.old) { x.state = 'done'; x.r = { ok: false, why: 'nothing' }; return x; }
         this.engine().entry(a, code).then((r) => { x.state = 'done'; x.r = r; this.changed(); });
         return x;
     }
@@ -129,7 +145,7 @@ class Model {
     async ask(target) {
         if (this.busy) return;
         const asked = this.asked = { target, hold: null, saved: false, trouble: null }, e = this.engine(), last = e.last(), why = e.clear.why(target);
-        if (why === 'no_read' || why === 'read_old' || !last || mono() - last.mono > ASK_FRESH_MS) {
+        if (why === 'no_read' || why === 'read_old' || !last || mono() - last.mono > ASK_FRESH_MS || !this.shown || this.shown.old) {
             const good = await this.read('preparing');
             if (this.asked !== asked) return;
             if (!good) { asked.trouble = this.trouble === 'moving' || this.trouble === 'asleep' || this.trouble === 'speed' || this.trouble === 'link' ? this.trouble : 'no_read'; this.changed(); return; }
@@ -185,9 +201,10 @@ class Model {
             after = r.ok ? r.read : null;
             out = outcome(before, run, after);
             if (!demo) this.history.addClear(run, out);
-            if (after) this._good(after);
+            // no new list: the one on the page is of before the clear
+            if (after) this._good(after); else this._age(true);
         }
-        this.result = { target, run, out, after };
+        this.result = { target, run, out, after, mono: mono(), old: false };
         this.progress = null;
         this.busy = null;
         if (demo && !this.screen.front()) this.endDemo();

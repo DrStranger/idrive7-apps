@@ -10,8 +10,8 @@
  *
  * A car that stands sends no new speed, so refresh() asks for speed and rpm again (the fields' getters): the page does
  * it once a second while it is open, and the clear before every single request. The state has no getter: its last
- * value counts while the car's service is there. When a service goes away, what it said is forgotten at that moment:
- * when it is back, the value is unknown until the car says it anew.
+ * value counts while the car's service is there. When a service goes away, what it said is forgotten at that moment, and
+ * once more when it is back (a value from before may be served late): it is unknown until the car says it anew.
  *
  * mark() goes up whenever the car is seen in any other way than "ignition on, engine off": another state, an unknown
  * one, any engine speed. A clear wants the mark of the read that it goes by (clear.js): what the units stored may have
@@ -53,12 +53,16 @@ class CarState {
         this.v[name] = { raw: good ? raw : null, at: mono() };
         if (name === 'rpm' && good && raw > 0) this.marks++;
     }
-    /** The kit keeps in sub.available whether the car's service is there: at the moment it goes, its values are forgotten. */
+    /**
+     * The kit keeps in sub.available whether the car's service is there: at the moment it goes, and when it comes, its
+     * values are forgotten. (The kit says that it is there before it asks for the values, and before the car sends any.)
+     */
     _watchGone(name, sub) {
         let there = sub.available;
         Object.defineProperty(sub, 'available', { configurable: true, enumerable: true, get: () => there, set: (v) => {
+            const was = there !== false;
             there = v;
-            if (v !== false) return;
+            if (v !== false && was) return;
             if (name === 'state') { this.copies = {}; this._seen(); } else this.v[name] = null;
         } });
     }

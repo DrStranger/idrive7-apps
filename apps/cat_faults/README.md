@@ -19,15 +19,19 @@
 | **замечена раз** | мелькнула и не подтвердилась |
 | **Расшифровки нет** | этого кода мы не знаем. Покажи код мастеру |
 | **Предположительно: …** | это догадка. На странице ошибки написано, чья |
+| **была при чтении** | список уже старый: машина ехала, прошло пять минут или новый прочитать не вышло. Что сейчас, неизвестно |
 | **Не прочитаны: …** | эти блоки не ответили. Может быть, ошибки там есть |
-| **Ошибок нет** | ответили все: подушки, двигатель, тормоза, руль и остальные, и зажигание было включено |
+| **Ошибок нет** | ответили все: подушки, двигатель, тормоза, руль и остальные, кого прилага знает по этой машине, и зажигание было включено |
+| **Ошибок не было** | то же самое, но список уже старый |
 | **Записей не видно** | кто ответил, у того пусто, но часть блоков могла спать |
+
+Блок, который раньше отвечал, а теперь молчит, прилага помнит и называет. Блок, который молчит с самого первого чтения, она знает, только если это подушки, двигатель, тормоза или руль.
 
 На ходу прилага не читает. Когда она закрыта, она ничего не отправляет.
 
 ## Как сбросить
 
-«Сбросить всё» на первой странице или «Сбросить в этом блоке» на странице ошибки. Потом держи красную кнопку две секунды. С контроллером: выбери её и нажми два раза.
+«Сбросить всё» на первой странице или «Сбросить в этом блоке» на странице ошибки. Потом держи красную кнопку две секунды, пока она не заполнится, и отпусти: сбросит, когда отпустишь. Передумал: уведи палец с кнопки, не отпуская. С контроллером: выбери её и нажми два раза.
 
 **Сброс не чинит.** Он стирает запись. Если неисправность есть, ошибка вернётся, часто сразу, и прилага это покажет.
 
@@ -48,12 +52,12 @@
 - **Не сбросилось**: записи остались, и почему;
 - **Не подтверждено**: блок не ответил, осталось ли там что-то, неизвестно.
 
-Редко блок после сброса может остаться в сервисном режиме. Тогда прилага попросит выключить и снова включить зажигание.
+Редко блок после сброса может остаться в сервисном режиме. Тогда прилага попросит выключить и снова включить зажигание. У прерванного сброса это написано в истории.
 
 ## Ещё
 
 - **История**: последние 20 чтений и сбросов. Список перед сбросом тоже там. Если сброс прервался, например пропало питание, это тоже записано.
-- **Настройки**: «Показывать и старые» (всё, что блоки помнят), язык, пример с выдуманными ошибками.
+- **Настройки**: «Показывать и старые» (ещё и то, что блок замечал после прошлого сброса, но уже не считает ошибкой), язык, пример с выдуманными ошибками.
 - **Свой сервер.** Если стоит Cat Clusters и он связан с твоим сервером, список уходит туда сам, а обратно приходят расшифровки. В нём только коды, состояния, время и типы блоков: без VIN и без места. Сбросить с сервера или с телефона нельзя: такой команды нет.
 
 ## Чего мы ещё не знаем
@@ -66,19 +70,17 @@
 
 Reads what the car's control units have stored in their fault memory, says in plain words what it means, and can clear it. An app of its own for iDrive 7 (MGU). Needs no internet and no server.
 
-**To read:** stand still, switch the ignition on (Start without the brake pedal; if the units stay silent, press it three times quickly, again without the brake), open **Faults** in the apps menu. It reads by itself. Press a line to see more. «there now»: the defect is there this minute. «was, not now»: it was there before. «seen once»: not confirmed. «No explanation»: we do not know this code. «Probably: …»: a guess, and the fault's page says whose. A unit that did not answer is named, never counted as clean, and «No faults» needs all of them, the airbags, the engine, the brakes and the steering among them, with the ignition on. Explanations that come from your server are in Russian only. It does not read while driving, and sends nothing while it is closed.
+**To read:** stand still, switch the ignition on (Start without the brake pedal; if the units stay silent, press it three times quickly, again without the brake), open **Faults** in the apps menu. It reads by itself. Press a line to see more. «there now»: the defect is there this minute. «was, not now»: it was there before. «seen once»: not confirmed. «there at the read», «There were none»: the list is of before (the car has driven, five minutes are over, or a new one could not be read), and what is there now is not known. «No explanation»: we do not know this code. «Probably: …»: a guess, and the fault's page says whose. A unit that did not answer is named, never counted as clean, and «No faults» needs all of them that the app knows of, the airbags, the engine, the brakes and the steering in every car, with the ignition on. (Another unit that has never answered this app is not known to it.) Explanations that come from your server are in Russian only. It does not read while driving, and sends nothing while it is closed.
 
-**To clear:** «Clear everything», or «Clear this unit» on a fault's page; then hold the red button for two seconds (with the controller: choose it and press twice). Clearing does not repair: it erases the entry, and if the defect is there the fault comes back. Better not before a workshop visit (they need the entries), before an inspection (the car needs time to check its exhaust again), or with an active fault of the brakes, airbags or steering.
+**To clear:** «Clear everything», or «Clear this unit» on a fault's page; then hold the red button for two seconds, until it is full, and let go: it clears when you let go (changed your mind: slide the finger off the button). With the controller: choose it and press twice. Clearing does not repair: it erases the entry, and if the defect is there the fault comes back. Better not before a workshop visit (they need the entries), before an inspection (the car needs time to check its exhaust again), or with an active fault of the brakes, airbags or steering.
 
 It clears only while the car stands, the ignition is on, the engine is off, the page is open, and the list was read just now, all of it with the ignition on, and is saved. If one of these changes half way, it stops and says what was done. «Clear everything» also reaches units that could not be read, and their entries are not saved: they are named before and after. Then it reads again and shows what is cleared, what came back at once (and whether the defect is there now), what was not cleared and why, and what nobody confirmed.
 
-**Not known yet:** it has not been in a car. Which units take a clear, how long it takes, and whether one press of Start is enough or three are needed, only the car can show.
-
-**What leaves the app**, and nothing else can: reads `19 02 0C` (or `FF`) to every unit, `22 F1 50` once for a unit with entries, `19 06` and `19 04` for the entry you open; for a clear `14 FF FF FF`, and `10 03` / `10 01` to a unit that asks for it. The lists are in `link.js` and `clear.js`, looked at before every request.
+**What leaves the app**, and nothing else can: reads `19 02 0C` (or `FF`) to every unit, `22 F1 50` once for a unit with entries, `19 06` and `19 04` for the entry you open; for a clear `14 FF FF FF`, and `10 03` / `10 01` to a unit that asks for it. The lists are in `link.js` and `clear.js`, looked at before every request. `10 01` (back to the normal session) goes to every unit that `10 03` went to, whatever has changed since.
 
 **Your own server:** with Cat Clusters paired to it, the list goes there and explanations come back, through two small files in the car's memory (`handoff.js`). Codes, states, times and unit types only. There is no command from outside: nothing on a server or a phone can clear.
 
-**Not yet known:** the app has not been on a car. Which units take the clear, how long it takes and whether the two apps can share a file is for the car to show.
+**Not yet known:** the app has not been on a car. Which units take the clear, how long it takes, whether one press of Start is enough or three are needed, and whether the two apps can share a file is for the car to show.
 
 ### For developers
 

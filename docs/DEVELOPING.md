@@ -327,14 +327,16 @@ The Map theme's picture (0.39.0) is shot like the others, with the map up: the b
 An app of its own because it writes to the car: Cat Clusters keeps the kit's read-only diagnostics (`kit/runtime/readonly-diag.js`) as they are.
 `main.js` says which file does what. What must stay so:
 
-- **`clear.js` is the only file that can send a clear.** It runs only on a token that it gives itself after two seconds of holding (`hold.js`), once, and it asks the gate (standing, ignition on,
-  engine off, a read not older than 5 minutes, that read saved, the page open) again right before every request. The read must have been taken wholly with the ignition on, and the car seen in no other
+- **`clear.js` is the only file that can send a clear.** It runs only on a token that it gives itself after two seconds of holding and the finger's "up" (`hold.js`), once, and it asks the gate (standing, ignition on,
+  engine off, a read not older than 5 minutes, that read saved, the page open) again before every request, and looks at the answers and their ages once more with nothing between that and the transport's call (`uds.js` `_attempt()`: no log line, no await). The read must have been taken wholly with the ignition on, and the car seen in no other
   way since (`car_state.js` `mark()`): else units that slept during it would be cleared unread.
-- **Time is held only in steps that were drawn** (`hold.js` `step()`): the difference of two clocks is not a finger on the button.
+- **Time is held only in steps that were drawn** (`hold.js` `step()`): the difference of two clocks is not a finger on the button. And a finger that stays is no yes: an "up" that was lost looks the same.
+- **`10 01` goes to every unit that `10 03` went to**, also after a refusal (it may have been said to another tester) and also when the sleep guard is on: it is the one request that the guard lets through.
+- **A list or a result speaks in the present only while it is known** (`model.js` `_age()`; the words `…Then` in `text.js`).
 - **The start of a clear is on the disk before its first request** (`history.js` `begin()`), and the end takes its place.
 - **`link.js` sends reads only**, by a list of the bytes allowed. `clear.js` has a list of its own. Neither builds a request from anything that came from outside.
 - **Nothing that comes in reaches the clear.** `handoff.js` gives the page texts, and knows neither the reader nor the clear.
-- **A unit that did not answer is never counted as clean**, also not one that was never heard (`link.js` `VITAL`: airbags, engine, brakes, steering; `meaning.js` `heard()`), and nothing is called cleared that the read afterwards did not show.
+- **A unit that did not answer is never counted as clean**, also not one that was never heard (`link.js` `VITAL`: airbags, engine, brakes, steering; `meaning.js` `heard()`), nor one that this car had long ago: time alone does not make the app forget a unit (`history.js` `MISSES`). Nothing is called cleared that the read afterwards did not show.
 - **The way to the server** goes through Cat Clusters: `/dev/shm/cat-faults/out.json` there, `/dev/shm/cat-clusters-faults/in.json` back. `shared/faults_job.js` is a `low` job on the
   recorder's link. Each side takes the other's file for a stranger's.
 - `fault_table.js` is a copy of `server/lib/fault_table.js`, byte for byte (the check compares them). No text out of BMW's fault data in the app, a test or a picture.
