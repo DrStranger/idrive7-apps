@@ -403,6 +403,8 @@ class Page {
         const s = e.id === 'cluster' && e.hud && e.hud.stock;
         return s ? s.able : null;
     }
+    /** 0.44.0: whether this cluster-render can enlarge its map smoothly: true, false (not on this display now), null (it knows nothing of it: no row). */
+    stockFine(e) { return this.stockMap(e) === true ? e.hud.stock.fine : null; }
     /** "BMW + map" is the chosen one and has no layer up: BMW's own cluster shows (no map of the phone yet, or stock_map.js trouble()). */
     stockWaits(e) { return this.stockMap(e) !== null && this.chosen(e) === 'stockmap' && e.hud.activeName === 'off'; }
     /** What to update for "BMW + map", or '' (it is offered, or not known yet). */

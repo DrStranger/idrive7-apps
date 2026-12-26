@@ -948,6 +948,8 @@ Object.assign(RU, {
     'under them, a little narrower': 'край чуть меньше',
     'up to the numbers': 'до цифр',
     'Song on the map': 'Музыка на карте',
+    'Smooth the map': 'Сглаживать карту',
+    'Cluster renderer can\'t smooth it on this display now': 'Cluster renderer сейчас не может сгладить её на этом экране',
     'a new theme: BMW\'s own dials, the map between them': 'новая тема: приборы BMW, между ними карта',
     'The {0} theme: BMW\'s own dials stay as they are, the phone\'s map lies under their numbers': 'Тема «{0}»: приборы BMW остаются как есть, карта телефона лежит под их цифрами',
     'On the map: the speed, the turn, a camera\'s limit and the song': 'На карте: скорость, поворот, ограничение перед камерой и песня',

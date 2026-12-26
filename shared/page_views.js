@@ -296,7 +296,11 @@ const clusterLook = {
             y = p.note(cv, X, y + 22, L('The theme {0}:', p.themeName(e, 'stockmap')), cw) + 4;
             y = p.pickRow(cv, X, y, cw, L('Edge of the map'), (EDGE.find((o) => o[0] === v) || EDGE[0])[1], () => p.pick({ title: L('Edge of the map'), options: EDGE, value: v, set: (x) => p.set(e, 'stockEdge', x) }), 'set:stockEdge');
             const on = p.get(e, 'stockMusic') !== false;
-            p.toggleRow(cv, X, y, cw, L('Song on the map'), on, () => p.set(e, 'stockMusic', !on), 'set:stockMusic');
+            y = p.toggleRow(cv, X, y, cw, L('Song on the map'), on, () => p.set(e, 'stockMusic', !on), 'set:stockMusic');
+            // 0.44.0: only with a cluster-render that has the thing at all; one whose display does not take it now says so under the row
+            const fine = p.stockFine(e), soft = p.get(e, 'stockSmooth') !== false;
+            if (fine !== null && p.item(e, 'stockSmooth')) y = p.toggleRow(cv, X, y, cw, L('Smooth the map'), soft, () => p.set(e, 'stockSmooth', !soft), 'set:stockSmooth');
+            if (fine === false && soft) p.note(cv, X, y + 16, L('Cluster renderer can\'t smooth it on this display now'), cw);
         }
         // right: what else the theme draws
         let ry = 56;
