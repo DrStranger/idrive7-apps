@@ -11,13 +11,16 @@ JSON by hand (tools/stock_map_check.js checks that the two agree, byte for byte,
 The panel is 1920x720. BMW draws the dials; cluster-render cuts the map out along OUTLINE and we draw a few words on it
 (shared/stock_map.js has the rules, the shader is shaders.js CONTOUR).
 
-THE OUTLINE is our own, measured on photos of four cars' dials (G and F4x models, Dec 2026; the photos are not here), each
-straightened to the panel by the dial's line and numbers; the four agree within some 4 px, and the whole picture may sit
-10 to 15 px elsewhere on the panel: the setting "stockEdge" moves the outline.
+THE OUTLINE is our own, measured on photos of seven cars' dials (G and F4x models, Dec 2026; the photos are not here), in every drive
+mode. The ruler is a grid of the panel's own pixels that we drew on a car's panel and that was photographed with BMW's dials round it
+(0.44.0): each other photo was straightened until BMW's line and numbers lay where they do beside that grid. Up to 0.43.0 the ruler was the
+dial's line alone, and all of it stood too low: 47 px at the top, 33 in the middle, 7 to 11 at the bottom. The dials' line, glow and free space
+are the same in every mode; what changes is colour, and BMW draws that. The cars agree within some 5 px (the right half's glow lies up to
+8 px further in at the bottom than the left one's), and a picture may sit 10 px or so elsewhere: the setting "stockEdge" moves the outline.
 
-NOTHING IS BLACK between the map and BMW's glow: the map runs up to the glow's crisp inner edge (about 48 px inside the white line at
-the top, 58 at the sides) and BMW's numbers stand on it. At the bottom it ends where BMW's own map does, at y 631 in the middle, and higher at
-the sides: above the digits of BMW's road sign. Our picture lies over BMW's, so in
+NOTHING IS BLACK between the map and BMW's glow: the map runs up to the glow's crisp inner edge (GLOW) and BMW's numbers stand on
+it. At the bottom it ends where BMW's own map does, about y 615 in the middle, and higher at the sides: above the digits of BMW's road sign.
+At the top, between the ends of the two scales, a car may have its lettering (an "M135i"), many have nothing: see BADGE. Our picture lies over BMW's, so in
 a band inside the outline, UNDER px wide, it is laid as if it were under BMW's: its colour is there, but it takes away only COVER
 of what BMW draws (cluster-render's contour_under), and no colour of it is brighter there than LIGHT, or white numbers would be
 lost on a white map. COVER is [by day, by night]: a dark map needs less of it, and BMW's numbers stay whiter. Nobody knows yet how the cluster lays our picture on its own, so everything here is worked out both ways
@@ -25,7 +28,8 @@ lost on a white map. COVER is [by day, by night]: a dark map needs less of it, a
   - the glow loses more than a trace of its light, or more than half of it with the picture ELSEWHERE;
   - a gap is left: NEAR px inside the glow's edge the map must be there with all its colour, and no darker than GREY on a white map;
   - a number of BMW's can't be read: its digit nearest to the middle at least 3 : 1 on a white map, 4.5 : 1 on a dark one;
-  - the digits of BMW's road sign are under the map (their first row under more than a trace of it).
+  - the digits of BMW's road sign are under the map (their first row under more than a trace of it);
+  - the lettering at the top can't be read, or what is cut out for it is seen as a dark patch: under its foot the map is there again.
 CLEAR is the other shape, the setting's "up to the numbers": the map ends in front of them and fades to nothing, all of it ours.
 It is there for a car on which the first one looks wrong; there a number gets no more of the map than FAINT and the glow none.
 
@@ -49,35 +53,46 @@ BUILTIN = os.path.join(PANEL, 'layouts', 'stockmap.json')
 W, H = 1920, 720
 
 # the left half from the top middle down to the bottom middle; the right one is its mirror
-OUTLINE = [[760, 129], [443, 156], [318, 191], [251, 233], [118, 363], [202, 491], [301, 607], [760, 631]]
-ROUND, FEATHER = 30, 15
-UNDER, COVER, LIGHT = 120, [0.42, 0.36], 0.44
-CLEAR = {'outline': [[664, 156], [402, 186], [286, 267], [174, 369], [235, 478], [309, 538], [493, 580], [759, 634]], 'round': 70, 'feather': 52}
+OUTLINE = [[760, 81], [435, 106], [308, 151], [164, 281], [141, 371], [215, 504], [307, 611], [760, 614]]
+ROUND, FEATHER = 44, 15
+UNDER, COVER, LIGHT = 155, [0.42, 0.36], 0.46
+CLEAR = {'outline': [[664, 112], [408, 148], [300, 231], [218, 341], [248, 459], [309, 524], [493, 569], [759, 627]], 'round': 70, 'feather': 52}
 # the phone's 1088x480 picture enlarged SCALE times; of it goes only what the outline can show, wherever the setting puts it (a
 # smaller picture to draw every frame). The phone's own arrow (535,350 of it) stands at 946,525
 SCALE = 1.5625
-PART = [0, 94, 1088, 336]
-MAP = [110, 125, round(PART[2] * SCALE), round(PART[3] * SCALE)]
-# BMW's message plate at the bottom (x 705 to 1220, y 604 to 700 on a straightened photo) and the triangle at its right (x 1243 to 1288, y 593 to 628), a
-# little wider, and how softly the map ends at it: on the photo BMW's own map ends at y 590 there; more of either is a black slab over the message
-PLATE, PLATE_FEATHER = [690, 599, 610, 121], 14
-MOVES = {'as': 0, 'near': 8, 'far': -10, 'clear': 0}      # shared/stock_map.js EDGE
+PART = [0, 62, 1088, 360]
+MAP = [110, 75, round(PART[2] * SCALE), round(PART[3] * SCALE)]
+# BMW's message plate at the bottom (x 702 to 1212, y 597 to 700 on a straightened photo) and the triangle at its right (x 1234 to 1276, y 588 to 624), a
+# little wider, and how softly the map ends at it: on the photo BMW's own map ends at y 588 there; more of either is a black slab over the message
+PLATE, PLATE_FEATHER = [690, 588, 610, 132], 14
+# The car's lettering at the top, between the two scales (BADGE_AT: an F40's "M135i"; others have an "M" in its middle, many cars nothing at all), and how
+# the map gives way to it: a place cut out ABOVE the outline, of which only the soft edge comes down. So the map's own upper edge is a
+# little softer there, all the way from one scale's last number to the other's, and full again below the letters: nothing with a shape, also on a car that
+# has no letters (a narrower place is seen there as a bite), and as high as BMW's own map begins on the photos. THIS LINE is the one to change; None, 0: nothing cut out, the letters stand on the map as BMW's numbers do. (A notch cut round the
+# letters, 826,40 268x82 and 14 px soft, was tried: they read best there, and by day it is a black box. check() refuses such a one)
+BADGE, BADGE_FEATHER = [760, 0, 400, 54], 80
+BADGE_AT = (838, 88, 1086, 120)
+MOVES = {'as': 0, 'near': 8, 'far': -12, 'clear': 0}      # shared/stock_map.js EDGE
 
-# what BMW has inside its line: numbers (x0, y0, x1, y1; every car's of the four), and points of the glow's inner edge (left half)
+# what BMW has inside its line: numbers (x0, y0, x1, y1; every car's), and points of the glow's inner edge (left half)
 BMW = {
-    'speed': [(363, 582, 408, 625), (243, 560, 310, 603), (161, 467, 231, 509), (123, 358, 184, 388), (193, 242, 284, 281), (313, 158, 403, 201), (471, 124, 566, 167),
-              (647, 112, 753, 167), (402, 596, 479, 623)],
-    'revs to 6': [(1504, 575, 1559, 629), (1671, 495, 1722, 552), (1750, 335, 1798, 393), (1670, 220, 1725, 279), (1541, 144, 1589, 199), (1370, 120, 1421, 179), (1206, 105, 1246, 154),
-                  (1423, 571, 1512, 633)],
-    'revs to 7': [(1612, 542, 1662, 598), (1692, 444, 1748, 502), (1737, 334, 1798, 396), (1664, 220, 1718, 282), (1543, 150, 1597, 204), (1373, 114, 1425, 168), (1203, 103, 1247, 158)],
+    'speed': [(363, 571, 408, 618), (243, 548, 310, 594), (161, 447, 231, 492), (123, 329, 184, 362), (193, 204, 284, 246), (313, 113, 403, 160), (471, 77, 566, 123),
+              (647, 64, 753, 123), (402, 586, 479, 616)],
+    'revs to 6': [(1504, 564, 1559, 622), (1671, 477, 1722, 539), (1750, 305, 1798, 367), (1670, 180, 1725, 244), (1541, 98, 1589, 158), (1370, 72, 1421, 136), (1206, 56, 1246, 109),
+                  (1423, 559, 1512, 626)],
+    'revs to 7': [(1612, 528, 1662, 589), (1692, 422, 1748, 485), (1737, 303, 1798, 370), (1664, 180, 1718, 247), (1543, 105, 1597, 163), (1373, 66, 1425, 124), (1203, 54, 1247, 113)],
+    # the right scale of a car that shows its power in per cent, and the left one to 330 with it
+    'power, 330': [(645, 74, 740, 106), (478, 86, 570, 118), (325, 122, 412, 154), (212, 212, 296, 244), (122, 326, 212, 358), (170, 440, 238, 472), (1182, 73, 1270, 105),
+                   (1334, 80, 1396, 112), (1468, 102, 1534, 134), (1576, 151, 1642, 183), (1674, 227, 1740, 259), (1745, 324, 1790, 362), (1470, 586, 1606, 612)],
 }
-GLOW = [(705, 143), (610, 148), (515, 157), (450, 166), (392, 178), (318, 202), (268, 232), (232, 264), (184, 310), (146, 346), (137, 366), (140, 384), (158, 410), (180, 440), (208, 484),
-        (246, 530), (288, 580)]
-SIGN = (541, 613)                   # the first row of the digits in BMW's road sign (a round one, 82 px, its middle at 541,630)
+GLOW = [(705, 94), (610, 99), (546, 104), (482, 113), (420, 124), (390, 130), (332, 152), (293, 177), (257, 206), (208, 253), (184, 278), (166, 306), (156, 338), (154, 358),
+        (161, 384), (177, 419), (203, 468), (222, 494), (240, 519), (262, 546), (287, 570), (302, 587), (322, 599), (345, 602), (400, 604), (470, 605)]
+SIGN = (541, 605)                   # the first row of the digits in BMW's road sign (a round one, 82 px, its middle at 541,623)
 FAINT, NONE = 0.14, 0.02            # CLEAR: how much of the map may lie on the nearest corner of a number's box, on the glow's edge
 ELSEWHERE = 12                      # a car's picture of the dials may sit so many px elsewhere
 TUBE = 10                           # the glow's body begins so far outside its crisp inner edge
 NEAR, GREY = 8, 50                  # ... and so far inside of it the map is all there, no darker than this on a white map (of 255)
+FOOT = 6                            # so far under the lettering at the top nothing is to be seen of what is cut out for it
 DIGIT, WHITE, DARK = 30, 240, (31, 42, 56)      # a digit's width, BMW's white, a phone's map by night
 
 SLATE = [28, 36, 48]                # a phone's map by night, about: what is dark round our words is this, never black (the shader has it too)
@@ -87,9 +102,9 @@ SHADE = [0.54, 0.68]                # how much of that veil lies on the map in t
 DAY = {'color': SLATE + [255], 'shadow': {'r': SHADOW['r'], 'a': 0.76, 'rgb': [246, 248, 252]}}
 PAD = 2 * SHADOW['r']
 # a speed camera, large under the line: the sign (its middle, how wide), the words beside it (their left edge, the room they have; the lines they
-# stand on, by what they say), the bar between them, all of it over BMW's own number at y 582: FOOT is where the veil on the map begins to go and is gone,
+# stand on, by what they say), the bar between them, all of it over BMW's own number at y 571: FOOT is where the veil on the map begins to go and is gone,
 # SOFT how wide it goes out elsewhere. The words' halo is a narrow one: a wide one is a pale plate where the map ends at the bottom
-CAM = {'sign': [391, 499, 100], 'text': [460, 340], 'bar': [461, 508, 216, 5], 'foot': [532, 577], 'soft': 84, 'shade': SHADE + [0.5],
+CAM = {'sign': [391, 499, 100], 'text': [460, 340], 'bar': [461, 508, 216, 5], 'foot': [526, 571], 'soft': 84, 'shade': SHADE + [0.5],
        'lines': {'dist': [494, 543], 'avg': [494, 543], 'words': [497, 534], 'fault': [483, 514, 543], 'lone': 512},
        'fonts': {'sign': ['k_speed', 'ru_title'], 'big': ['k_cam'], 'unit': 'ru_title@30', 'words': ['ru_title@40', 'ru_title@34', 'ru_title@30'],
                  'fault': ['ru_title@34', 'ru_title@30'], 'line': ['ru_title@25', 'ru_artist@22'], 'sub': ['ru_artist@22', 'ru_artist@20']}}
@@ -153,16 +168,25 @@ def laid(d, cover=COVER[0]):
     return w, w * (cover + (1 - cover) * t), LIGHT + (1 - LIGHT) * t
 
 
-def on(d, grey, bmw, straight, cover=COVER[0]):
-    """What the driver sees there, 0 to 255: a map of this grey over BMW's own picture."""
+def left(x, y):
+    """How much of the map BADGE leaves there."""
+    if not BADGE:
+        return 1
+    x0, y0, w, h = BADGE
+    return smooth(math.hypot(max(x0 - x, 0, x - x0 - w), max(y0 - y, 0, y - y0 - h)) / max(BADGE_FEATHER, 1))
+
+
+def on(d, grey, bmw, straight, cover=COVER[0], show=1):
+    """What the driver sees there, 0 to 255: a map of this grey over BMW's own picture; show: how much of the map a hole leaves."""
     w, a, most = laid(d, cover)
+    w, a = w * show, a * show
     ours = min(grey, 255 * most) * w
     return min(255, ours * (a if straight else 1) + bmw * (1 - a))
 
 
-def reads(d, grey, straight):
+def reads(d, grey, straight, show=1):
     """The contrast of a white digit of BMW's with the map round it, by day or by night: the lower one."""
-    return min((lum(on(d, grey, WHITE, straight, c)) + 0.05) / (lum(on(d, grey, 0, straight, c)) + 0.05) for c in COVER)
+    return min((lum(on(d, grey, WHITE, straight, c, show)) + 0.05) / (lum(on(d, grey, 0, straight, c, show)) + 0.05) for c in COVER)
 
 
 def inner(b):
@@ -192,6 +216,18 @@ def check(move, px):
     return bad, n
 
 
+def check_badge():
+    """The lettering at the top: its contrast by day in the middle of its height, with what BADGE cuts out and without (while a message of BMW's is up, see
+    shared/stock_map.js); and FOOT px under it how much of the map is there again: a hole that is seen is a dark patch."""
+    sd = sides(full(OUTLINE))
+    x0, y0, x1, y1 = BADGE_AT
+    at = [(x, (y0 + y1) / 2) for x in (x0, (x0 + x1) / 2, x1)]
+    white = [min(reads(depth(sd, ROUND, x, y), 255, c, s) for x, y in at for c in (0, 1) for s in (left(x, y) if cut else 1,)) for cut in (1, 0)]
+    foot = min(left(x, y1 + FOOT) for x, _ in at)
+    bad = ['the lettering at the top can\'t be read'] if min(white) < 3 else []
+    return bad + (['a dark patch at the lettering'] if foot < 0.85 else []), white, foot
+
+
 def check_clear():
     sd = sides(full(CLEAR['outline']))
     m = lambda x, y, out=0: smooth((depth(sides(full(CLEAR['outline']), out) if out else sd, CLEAR['round'], x, y)) / CLEAR['feather'])
@@ -214,7 +250,7 @@ def build():
         {'id': 'under', 'type': 'contour', 'z': 1, 'x': MAP[0], 'y': MAP[1], 'w': MAP[2], 'h': MAP[3],
          'hole': MAP, 'holeWhen': 'mapUp', 'holeInset': 0, 'holePart': PART,
          'outline': full(OUTLINE), 'round': ROUND, 'feather': FEATHER, 'under': UNDER, 'cover': COVER, 'light': LIGHT,
-         'clear': dict(CLEAR, outline=full(CLEAR['outline'])), 'plate': PLATE, 'holeFeather': PLATE_FEATHER, 'rule': rule,
+         'clear': dict(CLEAR, outline=full(CLEAR['outline'])), 'plate': PLATE, 'holeFeather': PLATE_FEATHER, **({'badge': BADGE, 'badgeFeather': BADGE_FEATHER} if BADGE else {}), 'rule': rule,
          'shade': SHADE, 'day': DAY, 'shades': [
              # the speed, with the turn; the song
              [{'at': [336, 364, 224, 70]}, {'at': [346, 268, 150, 56], 'showWhen': 'navUp'}],
@@ -252,8 +288,11 @@ def main():
         wrong += ['%s: %s' % (move, q) for q in bad]
     bad, numbers, glow = check_clear()
     print('clear the map on BMW\'s numbers %.3f, on the glow\'s edge %.3f with the picture %d px elsewhere' % (numbers, glow, ELSEWHERE))
-    if wrong + bad:
-        sys.exit('\n'.join(wrong + bad))
+    none, white, foot = check_badge()
+    print('top   the lettering on a white map %.1f : 1 (%.1f : 1 with nothing cut out); %d px under it %.2f of the map is there' % (white[0], white[1], FOOT, foot))
+    wrong += bad + none
+    if wrong:
+        sys.exit('\n'.join(wrong))
     text, n = build()
     if '--check' in sys.argv:
         try:

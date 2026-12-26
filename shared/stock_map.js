@@ -24,6 +24,8 @@
  * The outline is ours, measured on photos of the dials (design/make_stockmap.py). "stockEdge": "as" (the map runs under BMW's
  * numbers to the glow), "near" and "far" (the same, the outline a little further out or in, for a car whose picture sits a
  * little elsewhere), "clear" (it ends in front of the numbers: the layout's second shape, with no band).
+ * Two holes (_cuts()): the layout's "badge", always, where a car's lettering stands at the top (0.44.0: a wide soft one, above the outline: the
+ * map's own edge gives way a little there, and there is no patch to see on a car without letters), and "plate", BMW's message, while one is up.
  *
  * hud.js has the hooks only: hello(), may() (from _layoutName), stop(), begin() before a layer is made, make() for the widget, end() first in _takeDown(),
  * layer(), refused(), lost(), want() (from _wazeWant), look() (the night), sync() on every tick and warning.
@@ -34,9 +36,10 @@ const IDLE_MS = 10000;                  // shut for so long: our layers go, BMW'
 const REST_MS = 60000;                  // a map that is there but did not come into the theme: tried again after this
 const BLIND_MS = 1500;                  // no sample of a moving car's speed for so long: the speed is not known
 const LOOK_MS = 250;                    // how often may()'s answer is looked at again while the theme is the chosen one
-const EDGE = { as: 0, near: 8, far: -10, clear: 0 };      // "stockEdge": px the outline moves out; clear: the layout's other shape
+const EDGE = { as: 0, near: 8, far: -12, clear: 0 };      // "stockEdge": px the outline moves out; clear: the layout's other shape
 const SIDES = 16;                       // the outline's corners at most (cluster-render's and the shader's)
 const SHADES = 2;                       // the sides with words of ours, each with the map darker round them (the shader's)
+const CUTS = 2;                         // the holes in the map: the lettering's place, BMW's message (the shader's; cluster-render takes 4)
 const SHADE_OUT = 42;                   // ... that much further than the words
 const isNum = (v) => typeof v === 'number' && isFinite(v);
 const mono = () => { const t = process.hrtime(); return t[0] * 1000 + t[1] / 1e6; };
@@ -122,6 +125,7 @@ class StockMap {
         this.h = h;
         this.able = null;               // what the last hello said: the renderer lays the map under BMW's numbers
         this.no = null;                 // the mask was refused: the reason (until the next hello)
+        this.fine = null;               // whether the renderer enlarges the map smoothly: true, false (it can't now), null (it knows no such thing)
         this.timer = null;              // while the theme is the chosen one
         this.rest = -Infinity;          // not before this time again
         this.aliveAt = -Infinity;       // when the layout came up, or was open last
@@ -146,6 +150,7 @@ class StockMap {
         const able = c.hostLayers === true && c.hostContour >= 2;
         if (able !== this.able) this.h.log.info('BMW + map: cluster-render ' + (able ? 'lays the map under BMW\'s numbers' : 'can\'t lay the map under BMW\'s numbers: BMW\'s own cluster shows instead'));
         this.able = able;
+        this.fine = c.hostFilterKnown ? c.hostFilter : null;
         this.no = null;
         this.rest = -Infinity;
     }
@@ -210,7 +215,7 @@ class StockMap {
         c.uniform(x.ref, 'u_size', [w.w, w.h]);
         c.uniform(x.ref, 'u_rule', [r[0] - w.x, r[1] - w.x, r[2] - w.y, r[3] / 2]);
         c.uniform(x.ref, 'u_on', [0]);
-        c.uniform(x.ref, 'u_cut', [0, 0, 0, 0]);
+        this._cut(false);
         this._sides();
         this.look();
         this._shades();
@@ -244,7 +249,7 @@ class StockMap {
     _sides() {
         // the outline moved in by the corners' radius (depth()), clockwise
         const x = this.x, w = x.w, s = this._shape(), v = [], q = moved(this._points(), -s.round);
-        x.c.uniform(x.ref, 'u_soft', [s.round, s.feather, w.holeFeather || 0]);
+        x.c.uniform(x.ref, 'u_soft', [s.round, s.feather]);
         x.c.uniform(x.ref, 'u_band', s.under ? [s.under, this._cover(s)] : [0, 1]);
         if (!clockwise(q)) q.reverse();
         q.forEach((a, i) => { const b = q[(i + 1) % q.length]; v.push(a[0] - w.x, a[1] - w.y, b[0] - a[0], b[1] - a[1]); });
@@ -252,6 +257,20 @@ class StockMap {
         while (v.length < SIDES * 4) v.push(0, 0, 1, 0);
         x.c.uniform(x.ref, 'u_side', v, { type: 'vec4' });
         x.c.uniform(x.ref, 'u_n', [n]);
+    }
+    /** What is left clear of the map while it shows, { holes, soft }: the lettering's place always, BMW's message's while one is up. The host
+     *  has one softness for all its holes: the message's is a short one (a long one is a black slab over it), and then the first hole,
+     *  above the outline, reaches nothing: the letters stand on the map as BMW's numbers do, until the message is over. */
+    _cuts(plate) {
+        const w = this.w, holes = w.badge ? [w.badge] : [];
+        return plate ? { holes: holes.concat([w.plate]), soft: w.holeFeather || 0 } : { holes, soft: w.badgeFeather || 0 };
+    }
+    /** The same for our own layer: what lies on the map (the night's black, the veil) goes where the map goes. */
+    _cut(plate) {
+        const x = this.x, w = x.w, q = this._cuts(plate), v = [];
+        for (let i = 0; i < CUTS; i++) { const h = q.holes[i]; if (h) v.push(h[0] - w.x, h[1] - w.y, h[2], h[3]); else v.push(0, 0, 0, 0); }
+        x.c.uniform(x.ref, 'u_cut', v, { type: 'vec4' });
+        x.c.uniform(x.ref, 'u_rim', [q.soft]);
     }
     /** The outline the setting asks for, and where it puts it. */
     _shape() { return this._edge() === 'clear' ? this.w.clear : this.w; }
@@ -261,7 +280,7 @@ class StockMap {
     /** How much of BMW's picture the map takes at the outline: a dark map needs less to be seen, and leaves BMW's numbers whiter. */
     _cover(s) { return s.under ? s.cover[this.day ? 0 : 1] : 1; }
 
-    /** "stockEdge" changed: the outline moves where it is, nothing is made anew. */
+    /** "stockEdge" or "stockSmooth" changed: the host's numbers change where it is, nothing is made anew. */
     moved() { this.no = null; this.sync(); }
 
     /**
@@ -350,21 +369,24 @@ class StockMap {
 
     /** The host as it should be now; sent only when that changed. */
     _host(open, plate) {
-        const w = this.w, x = this.x, h = this.h, s = this._shape(), r = h.mapRect, cover = this._cover(s), edge = this._edge() + ' ' + cover;
-        const key = (open ? plate ? 'plate' : 'open' : 'shut') + ' ' + edge;
+        const x = this.x, h = this.h, s = this._shape(), r = h.mapRect, cover = this._cover(s), edge = this._edge() + ' ' + cover;
+        const fine = this._fine(), key = (open ? plate ? 'plate' : 'open' : 'shut') + ' ' + edge + (fine ? ' smooth' : '');
         if (!r || key === this.sent) return;
         if (!this.sent) { h.hostKey = NAME; h.hostCi = x.ci; h.waze.hostState(null); }
-        const cut = w.plate, holes = !open ? [[r.x, r.y, r.w, r.h]] : plate ? [cut] : [], was = this.sent;
+        const cut = this._cuts(plate), holes = !open ? [[r.x, r.y, r.w, r.h]] : cut.holes, was = this.sent;
         this.sent = key;
         const ok = x.c.host('panel', { target: 'map', x: r.x, y: r.y, w: r.w, h: r.h, src_x: r.src_x, src_y: r.src_y, src_w: r.src_w, src_h: r.src_h,
             contour: this._points().map((p) => p.join(',')).join(' '), contour_round: s.round, contour_feather: s.feather,
             contour_under: s.under || 0, contour_under_cover: cover, contour_under_light: s.light,
-            contour_holes: holes.map((q) => q.join(',')).join(' '), contour_hole_feather: w.holeFeather || 0 });
+            contour_holes: holes.map((q) => q.join(',')).join(' '), contour_hole_feather: cut.soft, contour_filter: fine });
         if (!ok) { this.refused(x.ci, 'host', 'the client did not take it'); return; }
         if (!was) h.log.info('BMW + map: the map asked for at ' + r.x + ',' + r.y + ' ' + r.w + 'x' + r.h + ', cut out, shut until it is there');
-        x.c.uniform(x.ref, 'u_cut', plate ? [cut[0] - w.x, cut[1] - w.y, cut[2], cut[3]] : [0, 0, 0, 0]);
-        if (was && was.slice(was.indexOf(' ') + 1) !== edge) this._sides();
+        this._cut(plate);
+        if (was && was.slice(was.indexOf(' ') + 1) !== key.slice(key.indexOf(' ') + 1)) this._sides();
     }
+    /** 1: cluster-render enlarges the phone's picture smoothly ("stockSmooth", on by itself): asked for only where its hello has host_filter 1,
+     *  and it says 0 when its display does not take that or went dark under it once. Everything else is the same without it. */
+    _fine() { return this.h.setting('stockSmooth') !== false && this.x.c.hostFilter === true ? 1 : 0; }
     _unhost() {
         const h = this.h;
         this.x.c.unhost('map');

@@ -242,6 +242,8 @@ class Layouts {
                     if (s.round && !roundable(o, s.round)) bad(of + ' "round" leaves nothing of a side of the "outline"');
                 });
                 if (w.holeFeather !== undefined && !px(w.holeFeather, 80)) bad(at + ' "holeFeather" 0..80, whole px');
+                if (w.badge !== undefined && !(Array.isArray(w.badge) && w.badge.length === 4 && w.badge.every((v) => px(v, 1920)) && w.badge[2] && w.badge[3])) bad(at + ' "badge" must be [x, y, w, h], whole px');
+                if (w.badgeFeather !== undefined && !px(w.badgeFeather, 80)) bad(at + ' "badgeFeather" 0..80, whole px');
                 if (!px(w.under, 240) || !part(w.light) || !Array.isArray(w.cover) || w.cover.length !== 2 || !w.cover.every(part)) bad(at + ' "under" 0..240, whole px, "light" and "cover" [by day, by night] 0 to 1');
                 if (!(Array.isArray(w.plate) && w.plate.length === 4 && w.plate.every((v) => px(v, 1920)))) bad(at + ' "plate" must be [x, y, w, h]');
                 if (w.shades !== undefined && !(Array.isArray(w.shades) && w.shades.length <= SHADES && w.shades.every((l) => Array.isArray(l) && l.every((g) => g && Array.isArray(g.at) && g.at.length === 4 && g.at.every((v) => px(v, 1920)))))) bad(at + ' "shades" must be up to ' + SHADES + ' lists of { at: [x, y, w, h] }');

@@ -18,7 +18,8 @@
  * The tests: an older cluster-render (1), nothing to show (2), the order of coming up and going (3), the map lost (4), the speed lost (5),
  * BMW's warnings (6), the mask refused, the layer refused, the connection gone (7), the edge setting, and no black between the map and the
  * glow (8), other themes (9), the layout (10),
- * our white words read on a white map as on a dark one, measured on the pixels that are sent (11).
+ * our white words read on a white map as on a dark one, measured on the pixels that are sent (11), a car's lettering at the top, with no patch
+ * to see where there is none (12), the smooth map by its switch and the hello alone (13).
  * One line per check ("ok", "FAIL"), exit 1 on any failure. Plain Node 8 (the car's 8.16.2), no dependencies. In an ARM image of Node 8 (docker on a Mac)
  * give --no-opt: V8's ARM assembler stops there on this file's pixel loops ("Check failed: is_int19"); the car is x64 and has another assembler.
  */
@@ -188,19 +189,26 @@ const KOMBI = 'de.bmw.infotainment.KombiIF', DDS = 'de.bmw.infotainment.displayd
 
 /* ---------------- BMW's own places on the panel, as measured (design/make_stockmap.py BMW, GLOW; written out here again on purpose) ---------------- */
 
-const NUMBERS = [[363, 582, 408, 625], [243, 560, 310, 603], [161, 467, 231, 509], [123, 358, 184, 388], [193, 242, 284, 281], [313, 158, 403, 201], [471, 124, 566, 167],
-    [647, 112, 753, 167], [1504, 575, 1559, 629], [1671, 495, 1722, 552], [1750, 335, 1798, 393], [1670, 220, 1725, 279], [1541, 144, 1589, 199], [1370, 120, 1421, 179],
-    [1206, 105, 1246, 154], [1612, 542, 1662, 598], [1692, 444, 1748, 502], [1664, 220, 1718, 282], [1543, 150, 1597, 204], [1373, 114, 1425, 168], [1203, 103, 1247, 158]];
-const GLOW = [[705, 143], [515, 157], [392, 178], [318, 202], [232, 264], [146, 346], [137, 366], [158, 410], [208, 484], [288, 580]];
+// 0.44.0: found on the straightened photos themselves (each number's own ink, the middle of seven cars' glows along lines across it), beside a grid of
+// the panel's pixels: the speed to 260, the revs to 6 and to 7, and the scale to 330 with its power in per cent at the right
+const NUMBERS = [[363, 568, 408, 617], [242, 542, 317, 582], [163, 436, 244, 482], [117, 317, 184, 365], [189, 203, 295, 249], [309, 117, 411, 161], [463, 82, 570, 125], [642, 68, 740, 111],
+    [1502, 571, 1562, 612], [1672, 488, 1724, 535], [1762, 315, 1801, 362], [1676, 196, 1720, 243], [1534, 110, 1588, 154], [1374, 80, 1425, 124], [1205, 64, 1250, 109],
+    [1618, 542, 1655, 589], [1694, 444, 1739, 483], [1745, 328, 1796, 370], [1666, 202, 1719, 245], [1532, 115, 1589, 162], [1388, 85, 1424, 124], [1206, 70, 1242, 110],
+    [649, 73, 741, 109], [475, 86, 571, 122], [325, 122, 411, 158], [212, 210, 295, 246], [127, 326, 212, 359], [169, 435, 251, 474], [281, 542, 313, 578], [356, 580, 410, 612],
+    [1184, 65, 1235, 105], [1366, 80, 1395, 112], [1470, 113, 1498, 133], [1612, 149, 1645, 183], [1671, 225, 1702, 258], [1744, 328, 1780, 367], [1469, 580, 1530, 619]];
+const GLOW = [[641, 98], [578, 102], [466, 116], [405, 128], [345, 145], [318, 160], [270, 195], [195, 265], [174, 293], [160, 322], [154, 355], [156, 369], [168, 403], [185, 436],
+    [214, 480], [239, 520], [261, 547], [273, 559], [335, 604], [450, 605]];
 // "stockEdge": how much of the glow's light the map may take at the glow's edge and TUBE px into it, and the contrast that is left to BMW's
 // numbers on a white map and on a dark one; "clear": how much of the map may lie on the nearest corner of a number's box. null: it is moving
 const TUBE = 10, SIDE = 40;        // the glow's body begins so far outside its edge; BMW's scale stands SIDE px outside
 const RULES = { as: { edge: 0.42, tube: 0.05, white: 3, dark: 4.5 }, near: { edge: 0.5, tube: 0.36, white: 2.6, dark: 4 }, far: { edge: 0.02, tube: 0.001, white: 3.4, dark: 5 },
     clear: { edge: 0.02, tube: 0.001, faint: 0.14 }, null: { edge: 0.5, tube: 0.36, white: 2.6, dark: 4 } };
-const SIGN = [541, 613];            // the first row of the digits in BMW's road sign
+const SIGN = [541, 605];            // the first row of the digits in BMW's road sign
 const DAY = [255, 255, 255], DARK = [42, 42, 42], INK = 240;       // a phone's map by day, by night; BMW's white
 const ELSEWHERE = 12;               // px a car's picture of the dials may sit elsewhere
-const PLATE = [[702, 602], [960, 602], [1218, 602], [702, 640], [960, 640], [1218, 640], [960, 698], [1265, 602], [1290, 626]];      // BMW's message, and the triangle at its right
+const PLATE = [[960, 597], [760, 597], [1160, 597], [702, 616], [1212, 616], [702, 650], [960, 650], [1212, 650], [960, 699], [1234, 588], [1276, 622]];      // BMW's message, and the triangle at its right
+const LETTERS = [836, 90, 1086, 120];       // the lettering at the top of an M135i; other cars have an "M" in the middle of it, many nothing at all
+const PHONE = { arrow: [535, 350], at: [946, 525] };      // the arrow in the phone's own picture, and where it stands on the panel, between our words
 const MIDDLE = [960, 380];
 
 const mirrored = (pts) => pts.concat(pts.map((p) => [1920 - p[0], p[1]]));
@@ -259,14 +267,15 @@ function wrong(m) {
     if (turn.some((t) => t !== turn[0])) return 'contour';
     if (typeof h === 'string' || h.length > 4 || h.some((q) => q[2] <= 0 || q[3] <= 0)) return 'contour_holes';
     return range('contour_round', 400) || range('contour_feather', 240) || range('contour_hole_feather', 80)
-        || (m.contour_under === undefined ? '' : range('contour_under', 240) || range('contour_under_cover', 1) || range('contour_under_light', 1));
+        || (m.contour_under === undefined ? '' : range('contour_under', 240) || range('contour_under_cover', 1) || range('contour_under_light', 1))
+        || (m.contour_filter === undefined || m.contour_filter === 0 || m.contour_filter === 1 ? '' : 'contour_filter');
 }
 const corners = (b) => [[b[0], b[1]], [b[2], b[1]], [b[0], b[3]], [b[2], b[3]]];
 
 /* ---------------- the small cluster-render ---------------- */
 
 const DRAW_MS = 40;              // a layer's first frame after it was asked for
-const FLAGS = { repeat: 1, host_layers: 1, host_hide: 1, canvas: 1, values: 1, text: 1, cutout: 1, render_state: 1, host_contour: 2 };
+const FLAGS = { repeat: 1, host_layers: 1, host_hide: 1, canvas: 1, values: 1, text: 1, cutout: 1, render_state: 1, host_contour: 2, host_filter: 1 };
 class Glass {
     constructor(o) {
         this.flags = Object.assign({}, FLAGS, o && o.flags);
@@ -276,7 +285,7 @@ class Glass {
         this.phone = false;             // the phone's picture comes
         this.refuse = null;             // (message) -> a reason: that op is refused
         this.last = undefined;          // the last "host" event's word
-        this.edge = 'as';
+        this.edge = o && o.layout ? 'old' : 'as';
     }
     broken(what) { if (this.bad.indexOf(what) < 0) this.bad.push(what); }
     hello(c) {
@@ -314,8 +323,9 @@ class Glass {
             const can = this.flags.host_contour || 0;
             if (m.contour && !(can >= 1)) { this.broken('a contour sent to a service without host_contour'); m = Object.assign({}, m, { contour: '' }); }
             else if (m.contour_under && !(can >= 2)) { this.broken('a contour to lie under BMW\'s numbers sent to a service that knows no such one'); m = Object.assign({}, m, { contour_under: 0 }); }
+            if (m.contour_filter !== undefined && this.flags.host_filter !== 1) this.broken('contour_filter sent to a service whose hello does not say host_filter 1');
             n.host = Object.assign({ live: n.host ? n.host.live : null }, { m });
-            this.log.push('host ' + (!m.contour ? 'whole' : shown(m, MIDDLE[0], MIDDLE[1]) === 0 ? 'shut' : m.contour_holes ? 'plate' : 'open'));
+            this.log.push('host ' + (!m.contour ? 'whole' : shown(m, MIDDLE[0], MIDDLE[1]) === 0 ? 'shut' : shown(m, PLATE[0][0], PLATE[0][1]) === 0 ? 'plate' : 'open'));
         } else if (m.op === 'unhost' && n.host) { n.host = null; this.log.push('unhost'); }
         this.look();
     }
@@ -334,6 +344,7 @@ class Glass {
         const m = this.map();
         if (!m) return;
         if (!m.contour) { if (Array.from(this.conns.values()).some((n) => this.over(n))) this.broken('the map without its outline over BMW\'s own dials'); return; }
+        if (this.edge === 'old') return;            // a layout of the user's own, made of an older theme
         const R = RULES[this.edge], most = (pts, k) => Math.max.apply(null, pts.map((p) => over(m, p[0], p[1])[k]));
         const edge = most(beside(0), 'cover'), tube = most(beside(TUBE), 'cover'), out = most(beside(SIDE), 'show');
         if (edge > R.edge || tube > R.tube) this.broken('the map on the glow (' + this.edge + ': at its edge ' + edge.toFixed(3) + ', in it ' + tube.toFixed(3) + ')');
@@ -378,7 +389,7 @@ ClusterRender.prototype._write = function (buf) {
 
 /* ---------------- a drive ---------------- */
 
-/** The cluster's engine as main.js makes it, on a glass of its own. o: { flags, values }. */
+/** The cluster's engine as main.js makes it, on a glass of its own. o: { flags, values, layout: a user's own stockmap.json }. */
 async function drive(o) {
     o = o || {};
     const e = ENGINES.cluster, g = glass = new Glass(o);
@@ -390,7 +401,9 @@ async function drive(o) {
     Object.assign(config, all.cluster);
     const signals = fakeSignals(), logs = [], log = {};
     ['info', 'warn', 'error', 'debug'].forEach((l) => { log[l] = (...a) => logs.push(l + ' ' + a.join(' ')); });
-    const h = new HudApp({ log, settings, signals, spec: Object.assign({}, APP_JSON, { id: e.hello, config }), dataDir: fs.mkdtempSync(path.join(TMP, 'data', 'e')), clock: null, runs: null });
+    const dataDir = fs.mkdtempSync(path.join(TMP, 'data', 'e'));
+    if (o.layout) { fs.mkdirSync(path.join(dataDir, 'layouts')); fs.writeFileSync(path.join(dataDir, 'layouts', 'stockmap.json'), J(o.layout)); }
+    const h = new HudApp({ log, settings, signals, spec: Object.assign({}, APP_JSON, { id: e.hello, config }), dataDir, clock: null, runs: null });
     if (h.drive) h.drive.uptime = () => (now - NOON) / 1000 + 1000;
     const D = { h, g, store, signals, logs, kmh: null, line: true, plate: false, red: false, quiet: false, since: {} };
     const speed = () => { if (D.kmh === null) return; signals.feed(V2, 'statusCarSpeed2', { speedVehicleCentreOfGravity: Math.round(D.kmh / 0.015625) }); D.spokeAt = now; };
@@ -557,6 +570,8 @@ async function main() {
         ok(up[0] === 'layer' && first('host shut') === 1 && up.indexOf('host open') > 1 && up.indexOf('texts') > up.indexOf('host open') && !up.some((l) => l === 'host whole') && clean(D),
             '3 up: our layer, then the host shut, open once the map is in it, our texts after it', why(D, up));
         ok(texts >= 1 && g.at(960, 380) === 1 && g.at(946, 540) > 0.95 && g.at(150, 200) === 0 && g.at(960, 60) === 0, '3 ... whole in the middle and round the phone\'s arrow, none outside', J([texts, g.at(960, 380), g.at(946, 540)]));
+        const m = g.map(), k = m.w / m.src_w, arrow = [m.x + (PHONE.arrow[0] - m.src_x) * k, m.y + (PHONE.arrow[1] - m.src_y) * m.h / m.src_h];
+        ok(Math.hypot(arrow[0] - PHONE.at[0], arrow[1] - PHONE.at[1]) < 2 && Math.abs(m.h / m.src_h / k - 1) < 0.003 && m.src_w * m.src_h <= 1088 * 336 * 1.08, '3 ... the phone\'s arrow where our words leave it room, the picture not stretched, and at most 8 % more of it sent than before 0.44.0', J([arrow, k, m.h / m.src_h, m.src_h]));
         g.log.length = 0;
         D.store.set('c_hudLayout', 'off'); await D.on(200);
         const down = g.log.slice();
@@ -638,13 +653,14 @@ async function main() {
         ok(Object.keys(kinds).every((k) => seen[k]) && clean(D), '6 a red warning of an assistant (' + Object.keys(kinds).join(', ') + '): the same', why(D, seen));
         // at night the map has our black on it (the setting's 60 %): it goes with the map, and it is cut out at the message as the map is
         D.sun(true); D.store.set('c_mapNight', 60); await D.until(D.shows, 8000); await D.on(62000);
-        const dim = () => { const l = D.own(); return l.u.u_dim[0]; }, cut = () => { const l = D.own(), c = l.u.u_cut; return c[2] > 0 ? [c[0] + l.x, c[1] + l.y, c[2], c[3]].join(',') : ''; };
-        const d0 = [dim(), cut()];
-        D.cc(40); await D.on(200); const d1 = [dim(), cut(), g.map().contour_holes]; D.cc(0); await D.on(2000); const d2 = [dim(), cut(), g.map().contour_holes || ''];
+        const dim = () => { const l = D.own(); return l.u.u_dim[0]; }, cut = () => { const l = D.own(), c = l.u.u_cut; return [0, 4].filter((i) => c[i + 2] > 0).map((i) => [c[i] + l.x, c[i + 1] + l.y, c[i + 2], c[i + 3]].join(',')).join(' ') + ' soft ' + l.u.u_rim[0]; };
+        const holes = () => { const m = g.map(); return m.contour_holes + ' soft ' + m.contour_hole_feather; }, TOP = UNDER.badge.join(',');
+        const d0 = [dim(), cut(), holes()];
+        D.cc(40); await D.on(200); const d1 = [dim(), cut(), holes()]; D.cc(0); await D.on(2000); const d2 = [dim(), cut(), holes()];
         D.collision(true); const d3 = [dim(), D.own().u.u_on[0]]; await D.on(400); D.collision(false); await D.until(D.shows, 3000);
         const kmh = D.kmh; D.kmh = null; await D.until(() => !D.shows(), 4000); const d4 = [dim(), D.own().u.u_on[0]]; D.kmh = kmh; await D.until(D.shows, 6000);
-        ok(J(d0) === J([0.4, '']) && d1[0] === 0.4 && d1[1] === d1[2] && d1[1] === UNDER.plate.join(',') && J(d2) === J([0.4, '', '']) && J([d3, d4]) === J([[0, 0], [0, 0]]) && dim() === 0.4 && clean(D),
-            '6 at night, the map at 60 %: our black goes in the same moment as the map (a collision warning, the speed lost), and is cut out at a message', why(D, [d0, d1, d2, d3, d4, dim()]));
+        ok([d0, d1, d2].every((d) => d[0] === 0.4 && d[1] === d[2]) && d0[1] === TOP + ' soft ' + UNDER.badgeFeather && d1[1] === TOP + ' ' + UNDER.plate.join(',') + ' soft ' + UNDER.holeFeather && d2[1] === d0[1] && J([d3, d4]) === J([[0, 0], [0, 0]]) && dim() === 0.4 && clean(D),
+            '6 at night, the map at 60 %: our black goes in the same moment as the map (a collision warning, the speed lost), and is cut out where the map is, at the top and at a message', why(D, [d0, d1, d2, d3, d4, dim()]));
         D.store.set('c_mapNight', 100); await D.until(D.shows, 8000);
         // a message that stands for hours without a plate (the seat belt's 275) keeps the map; one more beside it does not
         D.cc(275); await D.on(400); const belt0 = g.see().plate, b2 = await D.until(() => g.see().plate > 0.05, 20000);
@@ -667,7 +683,7 @@ async function main() {
         E.collision(true); await E.on(200); const s = E.g.see();
         ok(whole(s) && E.g.log.indexOf('unhost') > 0 && clean(E), '7 ... while it shows (a hole refused): the host ended, BMW\'s cluster whole', why(E, [s, E.g.log.slice(-4)]));
         E.stop();
-        for (const no of [['a message\'s place', (m) => m.contour_holes === UNDER.plate.join(',')], ['the open map', (m) => !m.contour_holes]]) {
+        for (const no of [['a message\'s place', (m) => m.contour_holes.indexOf(UNDER.plate.join(',')) >= 0], ['the open map', (m) => m.contour_holes === UNDER.badge.join(',')]]) {
             const R = no[0] === 'the open map' ? await drive() : await showing(), g2 = R.g; g2.refuse = (m) => (m.op === 'host' && no[1](m) ? 'contour_holes: bad' : null);
             g2.phone = true; R.kmh = 60; if (no[0] !== 'the open map') R.cc(40);
             await R.on(6000); const r = g2.see();
@@ -693,7 +709,7 @@ async function main() {
     /* ---------------- 8. «Край карты» ---------------- */
     {
         const D = await showing(); D.sun(false); await D.on(62000);        // by day: the phone's map is white
-        const g = D.g, at = {}, row = [158, 410], n = g.count(), EDGES = ['near', 'as', 'far', 'clear'], shapes = [];
+        const g = D.g, at = {}, row = [172, 410], n = g.count(), EDGES = ['near', 'as', 'far', 'clear'], shapes = [];
         g.log.length = 0;
         // the uniforms of our own layer say the host's shape: the corners' radius and feather, the band
         const same = () => { const u = g.layers((l) => l.fs === shaders.contour)[0].u, m = g.map(); return u.u_soft[0] === m.contour_round && u.u_soft[1] === m.contour_feather && (m.contour_under ? u.u_band[0] === m.contour_under && u.u_band[1] === m.contour_under_cover : u.u_band[1] === 1); };
@@ -720,11 +736,12 @@ async function main() {
         ok(lit.as <= 0.5 && lit.far <= 0.45 && lit.clear <= 0.02 && told.as >= 2.4 && told.far >= 2.8 && told.clear >= 10, '8 the dials ' + ELSEWHERE + ' px elsewhere: of the glow\'s light at most ' + lit.as.toFixed(2) + ' taken, BMW\'s numbers ' + told.as.toFixed(1) + ' : 1 at least; "up to the numbers" touches neither', J([lit, told]));
         // the shape said twice (the message, our own module) is the same one
         let off = 0;
-        ['as', 'clear'].forEach((k) => {
-            const q = shape(k), thin = q.under ? q.cover[0] : undefined, c = { points: q.outline, round: q.round, feather: q.feather, under: q.under, cover: thin, light: q.light, holes: [UNDER.plate], holeFeather: UNDER.holeFeather };
+        [['as'], ['clear'], ['as', true], ['clear', true]].forEach((say) => {
+            const k = say[0], rest = say[1], q = shape(k), thin = q.under ? q.cover[0] : undefined, c = { points: q.outline, round: q.round, feather: q.feather, under: q.under, cover: thin, light: q.light, holes: [UNDER.plate], holeFeather: UNDER.holeFeather };
             const m = { x: UNDER.x, y: UNDER.y, w: UNDER.w, h: UNDER.h, contour: q.outline.map((p) => p.join(',')).join(' '), contour_round: q.round, contour_feather: q.feather, contour_holes: UNDER.plate.join(','), contour_hole_feather: c.holeFeather };
             if (q.under) Object.assign(m, { contour_under: q.under, contour_under_cover: thin, contour_under_light: q.light });
-            for (let x = 120; x < 1800; x += 23) for (let y = 130; y < 640; y += 17) { const a = over(m, x, y), b = StockMap.laid(c, x, y); off = Math.max(off, Math.abs(a.show - b.show), Math.abs(a.cover - b.cover), a.show ? Math.abs(a.light - b.light) : 0); }
+            if (rest) { c.holes = [UNDER.badge]; c.holeFeather = UNDER.badgeFeather; m.contour_holes = UNDER.badge.join(','); m.contour_hole_feather = c.holeFeather; }
+            for (let x = 120; x < 1800; x += 23) for (let y = 78; y < 640; y += 17) { const a = over(m, x, y), b = StockMap.laid(c, x, y); off = Math.max(off, Math.abs(a.show - b.show), Math.abs(a.cover - b.cover), a.show ? Math.abs(a.light - b.light) : 0); }
         });
         ok(off < 1e-6, '8 our module and the message say one shape', off);
     }
@@ -763,6 +780,7 @@ async function main() {
             'a feather of 300': (w) => { w.feather = 300; }, 'no feather': (w) => { delete w.feather; }, 'corners rounder than a side is long': (w) => { w.round = 160; }, 'a plate of three numbers': (w) => { w.plate = [1, 2, 3]; },
             'words on three sides': (w) => { w.shades = [[], [], []]; }, 'a shade over black': (w) => { w.shade = [1.2, 0.7]; }, 'a shade without its place': (w) => { w.shades = [[{ showWhen: 'media' }]]; },
             'a band of 300': (w) => { w.under = 300; }, 'a cover of 2': (w) => { w.cover = [0.4, 2]; }, 'one cover for day and night': (w) => { w.cover = 0.4; }, 'no light': (w) => { delete w.light; }, 'no other shape': (w) => { delete w.clear; },
+            'a place at the top of three numbers': (w) => { w.badge = [800, 0, 320]; }, 'one with no height': (w) => { w.badge[3] = 0; }, 'one half a pixel off': (w) => { w.badge[0] = 800.5; }, 'its edge of 300': (w) => { w.badgeFeather = 300; },
             'a dent in the other shape': (w) => { w.clear.outline = [[200, 200], [900, 400], [1700, 200], [1700, 600], [200, 600]]; },
         };
         const dir = fs.mkdtempSync(path.join(TMP, 'data', 'l')); fs.mkdirSync(path.join(dir, 'layouts'));
@@ -770,9 +788,17 @@ async function main() {
             const l = JSON.parse(J(LAYOUT)); bad[k](l.widgets.find((w) => w.type === 'contour'));
             fs.writeFileSync(path.join(dir, 'layouts', 'stockmap.json'), J(l));
             const made = new Layouts(dir, { info() {}, warn() {}, error() {}, debug() {} }, 'panel');
-            try { made.load('stockmap'); return true; } catch (e) { return !/outline|feather|plate|shade|under|cover|light|clear/.test(e.message); }
+            try { made.load('stockmap'); return true; } catch (e) { return !/outline|feather|plate|badge|shade|under|cover|light|clear/i.test(e.message); }
         });
         ok(!got.length, '10 a layout cluster-render would refuse is refused here, by name', J(got));
+        // one a user made of the 0.41.0 to 0.43.0 theme: no place at the top, the old outline, the old part of the phone's picture
+        const old = JSON.parse(J(LAYOUT)), u = old.widgets.find((w) => w.type === 'contour');
+        delete u.badge; delete u.badgeFeather;
+        Object.assign(u, { y: 125, h: 525, hole: [110, 125, 1700, 525], holePart: [0, 94, 1088, 336], round: 30, under: 120, light: 0.44, plate: [690, 599, 610, 121],
+            outline: [[760, 129], [443, 156], [318, 191], [251, 233], [118, 363], [202, 491], [301, 607], [760, 631], [1160, 631], [1619, 607], [1718, 491], [1802, 363], [1669, 233], [1602, 191], [1477, 156], [1160, 129]] });
+        const O = await showing({ layout: old }), t = O.shows(), m0 = O.g.map() || {}; O.cc(40); await O.on(100); const m1 = O.g.map() || {};
+        ok(t && m0.contour_holes === '' && m1.contour_holes === '690,599,610,121' && m1.contour_hole_feather === 14 && m0.src_y === 94 && clean(O), '10 a layout of a user made of the old theme still loads and is drawn as it was, with nothing cut out at the top', why(O, [t, m0, m1.contour_holes]));
+        O.stop();
         // the words stand on the map, clear of BMW's numbers, of the phone's arrow and of one another
         const box = (w) => { const p = w.shadow ? 2 * w.shadow.r : 0; return [w.x + p, w.y + p, w.x + w.w - p, w.y + w.h - p]; }, hit = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
         const words = LAYOUT.widgets.filter((w) => w.type !== 'contour' && w.type !== 'camglow'), arrow = [896, 478, 996, 568], c = { points: UNDER.clear.outline, round: UNDER.clear.round, feather: UNDER.clear.feather };      // the smaller of the two shapes
@@ -821,6 +847,59 @@ async function main() {
         D.stop();
     }
 
+    /* ---------------- 12. the top, between the two scales ---------------- */
+    {
+        const D = await showing(); D.sun(false); await D.on(62000);
+        const g = D.g, row = (LETTERS[1] + LETTERS[3]) / 2, xs = [LETTERS[0], (LETTERS[0] + LETTERS[2]) / 2, LETTERS[2]], rest = g.map(), bare = Object.assign({}, rest, { contour_holes: '' });
+        const least = (m) => Math.min.apply(null, [].concat.apply([], xs.map((x) => [reads(m, x, row, DAY), reads(m, x, row, DARK)]))), grey = (x, y, w) => lay(mapAt(rest, x, y, DAY), [0, 0, 0], w)[0];
+        const open = least(rest), none = least(bare);
+        ok(open >= 6 && open > none * 1.5, '12 a car\'s lettering at the top reads ' + open.toFixed(1) + ' : 1 at least (' + none.toFixed(1) + ' : 1 if the map ran over it)', J([open, none]));
+        // no box and no patch, also on a car without letters: across the letters and down through them the white map changes little by little, and under them it is there
+        let step = 0;
+        [false, true].forEach((w) => {
+            for (let y = 90; y <= 180; y += 6) for (let x = 660; x < 960; x += 4) step = Math.max(step, Math.abs(grey(x + 4, y, w) - grey(x, y, w)));
+            for (let x = 800; x <= 960; x += 20) for (let y = 70; y < 200; y += 4) step = Math.max(step, Math.abs(grey(x, y + 4, w) - grey(x, y, w)));
+        });
+        const foot = Math.min.apply(null, xs.map((x) => shown(rest, x, LETTERS[3] + 7) / shown(bare, x, LETTERS[3] + 7)));
+        ok(step <= 32 && foot >= 0.85, '12 ... and nothing dark with a shape is there: 4 px on a white map changes by ' + step.toFixed(0) + ' of 255 at most, and 7 px under the letters ' + foot.toFixed(2) + ' of it is there', J([step, foot]));
+        D.cc(40); await D.on(100); const busy = least(g.map());
+        ok(busy >= 3 && g.see().plate === 0 && clean(D), '12 ... while BMW shows a message, whose place has a short edge, the letters stand on the map as the numbers do: ' + busy.toFixed(1) + ' : 1', why(D, busy));
+        D.stop();
+    }
+
+    /* ---------------- 13. the map enlarged smoothly ---------------- */
+    {
+        const D = await showing(), g = D.g, sent = [], take = g.take;
+        g.take = function (c, m) { if (m.op === 'host') sent.push(m); return take.call(this, c, m); };
+        const first = g.map(), n = g.count(), but = (m) => { const o = Object.assign({}, m); delete o.contour_filter; return J(o); };
+        g.log.length = 0;
+        D.store.set('c_stockSmooth', false); const off = g.map(); await D.on(1000);
+        D.store.set('c_stockSmooth', true); const on = g.map(); await D.on(1000);
+        ok(first.contour_filter === 1 && !('contour_filter' in off) && on.contour_filter === 1 && sent.length === 2 && but(first) === but(off) && but(off) === but(on) && J(g.log) === J(['host open', 'host open']) && g.count() === n && clean(D),
+            '13 «Сглаживать карту»: on by itself, off and on again in the same moment: one host each, all else in it the same, no layer made, the map never gone', why(D, [sent.length, first.contour_filter, off.contour_filter, on.contour_filter, g.log]));
+        D.cc(40); await D.on(100); const plate = g.map().contour_filter; D.collision(true); await D.on(100); const shut = sent[sent.length - 1].contour_filter;
+        ok(plate === 1 && shut === 1 && clean(D), '13 ... with a message and shut as well: the display changes its shaders for the switch alone', why(D, [plate, shut]));
+        D.collision(false); D.cc(0); await D.until(D.shows, 4000);
+        // the display does not take it (0), or the service knows nothing of it: the same host without the word, by itself after a reconnect as well
+        for (const flag of [0, undefined, 1]) {
+            g.flags.host_filter = flag; Array.from(g.conns.keys()).forEach((c) => g.cut(c)); sent.length = 0;
+            const t = await D.until(D.shows, 12000), m = g.map() || {};
+            ok(t !== null && sent.length > 0 && sent.every((q) => (flag === 1 ? q.contour_filter === 1 : !('contour_filter' in q))) && but(m) === but(first) && D.h.stock.fine === (flag === undefined ? null : flag === 1) && clean(D),
+                '13 a hello with host_filter ' + flag + ': the map ' + (flag === 1 ? 'smooth' : 'as it was, the word not sent') + ', the page knows', why(D, [t, sent.length, m.contour_filter, D.h.stock.fine]));
+        }
+        D.stop();
+        // the client by itself: the word is kept for a service that takes it, and says nothing without a contour
+        const got = [], c = new ClusterRender('x', 'none'), G = glass = new Glass({ flags: { host_filter: undefined } }), was = G.take;
+        G.take = function (cl, m) { if (m.op === 'host') got.push(m.contour_filter); return was.call(this, cl, m); };
+        c.connect(); await clock.tick(50);
+        c.host('panel', { target: 'map', x: 100, y: 100, w: 400, h: 200, contour: '100,100 500,100 300,300', contour_filter: 1 }); await clock.tick(50);
+        G.flags.host_filter = 1; G.cut(c); await clock.tick(1000);
+        G.flags.host_filter = 0; G.cut(c); await clock.tick(1000);
+        const plain = c._hostMsg({ op: 'host', into: 'panel' }, { target: 'map', x: 0, y: 0, w: 1920, h: 720, contour_filter: 1 });
+        ok(got.length === 3 && got[0] === undefined && got[1] === 1 && got[2] === undefined && !('contour_filter' in plain) && !G.bad.length, '13 the client: contour_filter to a service whose hello says host_filter 1 and to no other, the host itself to all', J([got, plain, G.bad]));
+        c.close();
+    }
+
     console.log(passed + ' ok, ' + failed + ' failed (' + (hr0()[0] - START) + ' s)');
     process.exit(failed ? 1 : 0);
 }
@@ -842,10 +921,10 @@ function mutants() {
         ['the map covers BMW\'s numbers', L, '"cover": [\n        0.42,\n        0.36', '"cover": [\n        0.8,\n        0.8'],
         ['a dark map takes as much of BMW\'s numbers as a white one', S, 's.cover[this.day ? 0 : 1]', 's.cover[0]'],
         ['the band stays as it was at sunset', S, "edge = this._edge() + ' ' + cover;", 'edge = this._edge();'],
-        ['a white map as bright under BMW\'s numbers as elsewhere', L, '"light": 0.44', '"light": 1'],
+        ['a white map as bright under BMW\'s numbers as elsewhere', L, '"light": 0.46', '"light": 1'],
         ['the map fades out before the glow: black round it', L, '"feather": 15,', '"feather": 60,'],
-        ['a map darker at the rim than on the photos', L, '"light": 0.44', '"light": 0.2'],
-        ['the map on the digits of the road sign', L, '760,\n          631\n        ],\n        [\n          1160,\n          631', '760,\n          645\n        ],\n        [\n          1160,\n          645'],
+        ['a map darker at the rim than on the photos', L, '"light": 0.46', '"light": 0.2'],
+        ['the map on the digits of the road sign', L, '760,\n          614\n        ],\n        [\n          1160,\n          614', '760,\n          630\n        ],\n        [\n          1160,\n          630'],
         ['"up to the numbers" is the shape that lies under them', S, "return this._edge() === 'clear' ? this.w.clear : this.w;", 'return this.w;'],
         ['dark words by night too', S, '!h._sunNight() && this.w.day', 'this.w.day'],
         ['dark words while the time is not known', S, 'h._sunPlace() && !h._sunNight()', '!h._sunNight()'],
@@ -855,7 +934,7 @@ function mutants() {
         ['our words without their halo', 'shared/hud_text.js', '(1 - Math.exp(-halo[i] / 12)) * o.a', '0'],
         ['the host goes without its outline', S, "contour: this._points().map((p) => p.join(',')).join(' '), ", ''],
         ['the host goes before our layer is drawn, open', S, 'const may = this.wanted && !this.no && this.up;', 'const may = this.wanted && !this.no; if (may && !this.up) { this._host(true, false); return; }'],
-        ['the first host is open', S, 'holes = !open ? [[r.x, r.y, r.w, r.h]] : plate ? [cut] : []', 'holes = !open && this.open ? [[r.x, r.y, r.w, r.h]] : plate ? [cut] : []'],
+        ['the first host is open', S, 'holes = !open ? [[r.x, r.y, r.w, r.h]] : cut.holes', 'holes = !open && this.open ? [[r.x, r.y, r.w, r.h]] : cut.holes'],
         ['our texts stay when the map goes', S, 'if (why) this._show(false, why);', ''],
         ['our texts come before the map', S, "if (!why && this.sent) { this._shades(); this._show(true, ''); this.aliveAt = now; }", "if (this.wanted) { this._show(true, ''); this.aliveAt = now; }"],
         ['the map without a speed', S, ": !speed ? 'no speed'", ": false ? 'no speed'", [[S, 'bmw.red || (!speed && this.spoke)', 'bmw.red']]],
@@ -863,22 +942,33 @@ function mutants() {
         ['a collision warning is not looked at', B, 'red: !!this.assistOn', 'red: false'],
         ['a message of BMW is not looked at', B, 'plate: this.ccShow.length > 0 || this.listed.some((n) => LASTING.indexOf(n) < 0)', 'plate: false'],
         ['the messages follow the theme\'s own warnings setting', B, 'raised() { return {', 'raised() { if (!this.enabled()) return { plate: false, red: false }; return {'],
-        ['the plate is cut beside its place', L, '"plate": [\n        690,\n        599,', '"plate": [\n        690,\n        630,'],
-        ['the triangle beside BMW\'s message is under the map', L, '599,\n        610,', '599,\n        540,'],
+        ['the plate is cut beside its place', L, '"plate": [\n        690,\n        588,', '"plate": [\n        690,\n        630,'],
+        ['the triangle beside BMW\'s message is under the map', L, '588,\n        610,', '588,\n        540,'],
         ['no pause after a warning', S, 'const BACK_MS = 1500;', 'const BACK_MS = 0;'],
         ['the host stays when the layers go', S, 'if (this.sent) this._unhost();\n        this._forget();', 'this._forget();'],
         ['a host kept from another theme stays', H, "if (this.hostKey !== StockMap.NAME) this._mapHost(null); this.stock.want(on); return;", 'this.stock.want(on); return;'],
         ['a refused mask is not heard', S, "if (op !== 'host' || !this.w || !this.x || ci !== this.x.ci || !this.sent) return;", 'return;'],
         ['after a lost connection the host is sent again by itself', S, "if (this.sent) this._unhost();\n        this.up = false; this.drawn = false;", ''],
-        ['an outline over BMW\'s glow', L, '"outline": [\n        [\n          760,\n          129\n        ],\n        [\n          443,\n          156', '"outline": [\n        [\n          760,\n          116\n        ],\n        [\n          443,\n          143'],
+        ['an outline over BMW\'s glow', L, '"outline": [\n        [\n          760,\n          81\n        ],\n        [\n          435,\n          106', '"outline": [\n        [\n          760,\n          68\n        ],\n        [\n          435,\n          93'],
         ['the words without the veil round them', S, "'u_dark', [dark]", "'u_dark', [0]"],
         ['the veil stays without its words', S, 'if (g.hug) {', 'if (false) {'],
-        ['the edge "a little narrower" is a little wider', S, 'far: -10', 'far: 8'],
+        ['the edge "a little narrower" is a little wider', S, 'far: -12', 'far: 8'],
         ['our layers stay for good without a map', S, 'return this.w ? mono() - this.aliveAt < IDLE_MS : ', 'return this.w ? true : '],
         ['a map that is not meant for the cluster counts', S, ' && !(s.map && s.map.cluster === 0)', ''],
         ['the night\'s black stays on BMW\'s dials without the map', S, 'this.open ? this.h._mapNight() : 0', 'this.h._mapNight()'],
         ['the veil and the line stay on BMW\'s dials without the map', S, "'u_on', [on ? 1 : 0]", "'u_on', [1]"],
-        ['the night\'s black lies on BMW\'s message', S, "'u_cut', plate ?", "'u_cut', false ?"],
+        ['the night\'s black lies on BMW\'s message', S, 'this._cut(plate);\n', 'this._cut(false);\n'],
+        ['the night\'s black ends as sharply at the letters as at a message', S, "x.c.uniform(x.ref, 'u_rim', [q.soft]);", "x.c.uniform(x.ref, 'u_rim', [w.holeFeather]);"],
+        ['nothing is left clear for the letters at the top', S, 'holes = w.badge ? [w.badge] : [];', 'holes = [];'],
+        ['the place at the top is gone with a message', S, 'holes: holes.concat([w.plate])', 'holes: [w.plate]'],
+        ['a box is cut out round the letters', L, '"badge": [\n        760,\n        0,\n        400,\n        54\n      ],\n      "badgeFeather": 80', '"badge": [\n        826,\n        40,\n        268,\n        82\n      ],\n      "badgeFeather": 14'],
+        ['a message\'s place with the soft edge of the top', S, 'soft: w.holeFeather || 0 }', 'soft: w.badgeFeather || 0 }'],
+        ['the phone\'s picture is taken 32 px too low', L, '"holePart": [\n        0,\n        62,', '"holePart": [\n        0,\n        94,'],
+        ['the client sends contour_filter to any service', C, 'if (m.contour_filter === undefined || this.hostFilter) return m;', 'return m;'],
+        ['the host waits for a service that enlarges smoothly', C, 'const plain = Object.assign({}, m);', 'return {};\n        const plain = Object.assign({}, m);'],
+        ['the switch of the smooth map is not looked at', S, "this.h.setting('stockSmooth') !== false && ", ''],
+        ['the switch of the smooth map is heard with the next change alone', S, "(fine ? ' smooth' : '')", "''"],
+        ['the switch of the smooth map makes the theme anew', H, "key === 'stockEdge' || key === 'stockSmooth'", "key === 'stockEdge'"],
         ['only a collision shuts the map, no other red warning', B, 'red: !!this.assistOn };', "red: !!(this.assistOn && this.assistOn.kind === 'collision') };"],
         ['a refusal is heard for the first host alone', S, "ci !== this.x.ci || !this.sent) return;\n        this.no", "ci !== this.x.ci || !this.sent || !/^shut/.test(this.sent)) return;\n        this.no"],
         ['the light string across BMW\'s dials', H, 'if (this.ownUp || (this.stock && this.stock.w)) return null;', 'if (this.ownUp) return null;'],

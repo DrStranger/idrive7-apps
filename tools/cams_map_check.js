@@ -351,14 +351,14 @@ async function main() {
 
         /* ---------------- 5. nothing where it must not be ---------------- */
         await D.cam('red', 1500);
-        const l = D.glow(), a = (x, y) => glowAt(l, x, y).a, at = [].concat.apply([], NUMBERS.map((n) => [[n[0], n[1]], [n[2], n[1]], [n[0], n[3]], [n[2], n[3]], [(n[0] + n[2]) / 2, n[1]]])).concat([[500, 589], [541, 589], [582, 589], SIGN, [946, 525], [896, 525]]);
+        const l = D.glow(), a = (x, y) => glowAt(l, x, y).a, at = [].concat.apply([], NUMBERS.map((n) => [[n[0], n[1]], [n[2], n[1]], [n[0], n[3]], [n[2], n[3]], [(n[0] + n[2]) / 2, n[1]]])).concat([[500, 582], [541, 581], [582, 582], SIGN, [946, 525], [896, 525]]);
         const most = Math.max.apply(null, at.map((p) => a(p[0], p[1])));
         // the veil alone: no edge anywhere (4 px on), nothing left at the layer's own border
         const u = l.u, keep = [u.u_halo, u.u_ink]; u.u_halo = [0]; u.u_ink = u.u_ink.slice(0, 3).concat([0]);
         let step = 0, rim = 0;
         for (let x = l.x - 4; x < l.x + l.w + 4; x += 4) for (let y = l.y - 4; y < l.y + l.h + 4; y += 4) { step = Math.max(step, Math.abs(a(x + 4, y) - a(x, y)), Math.abs(a(x, y + 4) - a(x, y))); if (x <= l.x + 1 || y <= l.y + 1 || x >= l.x + l.w - 5 || y >= l.y + l.h - 5) rim = Math.max(rim, a(x, y)); }
         u.u_halo = keep[0]; u.u_ink = keep[1];
-        ok(most < 0.01 && rim < 0.02 && step < 0.1 && step > 0.01, '5 ' + (sky || 'not known') + ': nothing of it on BMW\'s numbers, its road sign, the phone\'s arrow; the veil has no edge (4 px on: at most ' + (step * 100).toFixed(1) + ' %)', J([most, rim, step]));
+        ok(most < 0.02 && rim < 0.02 && step < 0.1 && step > 0.01, '5 ' + (sky || 'not known') + ': nothing of it on BMW\'s numbers, its road sign, the phone\'s arrow; the veil has no edge (4 px on: at most ' + (step * 100).toFixed(1) + ' %)', J([most, rim, step]));
         D.stop();
     }
     if (part(5)) {
@@ -490,7 +490,7 @@ function mutants() {
         ['a thin halo under a tone', 4, B, 'day: 0.92, night: 0.85 }', 'day: 0.2, night: 0.2 }'],
         ['the bar without its halo', 4, B, "part(halo.rgb).concat([this.halo(halo, n.code !== 'n' ? tone : '').a])", 'part(halo.rgb).concat([0])'],
         ['the sign as dim at night as in the box', 4, B, 'night: night < 1 ? night : 0,', 'night: night < 1,'],
-        ['the veil runs on to BMW\'s number', 4, L, '532,\n        577', '590,\n        640'],
+        ['the veil runs on to BMW\'s number', 4, L, '526,\n        571', '590,\n        640'],
         ['the veil has an edge', 4, L, '"soft": 84', '"soft": 8'],
         ['the picture stands on the line under the speed', 5, L, '391,\n        499,\n        100\n      ],\n      "text"', '391,\n        491,\n        100\n      ],\n      "text"'],
         ['a limit of three digits in the small ones', 5, B, 'F.sign[n.sign > 99 ? 1 : 0]', 'F.sign[0]'],

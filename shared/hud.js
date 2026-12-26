@@ -265,7 +265,8 @@
  *             "outline" up to 16 corners [x, y] of a convex shape on the panel, "round" their radius, "feather" how far in
  *             all its colour is there, "under" px, "cover" [by day, by night], "light" (0 to 1) the band inside it where it lies
  *             under BMW's numbers (cluster-render's contour_under), "clear" { outline, round, feather } the shape that ends in front of
- *             them ("stockEdge" clear), "plate" [x, y, w, h] BMW's message place, "holeFeather" its soft edge, "rule" [x0, x1, y,
+ *             them ("stockEdge" clear), "plate" [x, y, w, h] BMW's message place, "holeFeather" its soft edge, "badge" [x, y, w, h]
+ *             what the map leaves clear at the top for a car's lettering, "badgeFeather" its soft edge (0.44.0; both may be left out), "rule" [x0, x1, y,
  *             px] the line under the speed; with "hole", "holeWhen" "mapUp" and "holePart" as every map window. "shades": for
  *             our words left and right [{ at: [x, y, w, h], showWhen, hug: [ids of "hugged" texts] }], "shade" [white, at
  *             night] how much of the map a slate veil round the ones shown now takes at most: no edge, never black; "day"
@@ -1068,7 +1069,7 @@ class HudApp {
             else if (LIVE_KEYS.indexOf(key) >= 0) this.widgets.forEach((x) => { x.last = null; });
             else if (key === 'autoStart') { /* read by main.js at the next start only */ }
             else if (typeof key === 'string' && key.indexOf('cams') === 0) { /* 0.33.0: the cameras' model reads them (cams_show.js): no rebuild */ }
-            else if (key === 'stockEdge') { if (this.stock) this.stock.moved(); }      // 0.41.0: the outline moves, nothing is made anew
+            else if (key === 'stockEdge' || key === 'stockSmooth') { if (this.stock) this.stock.moved(); }      // 0.41.0: the outline moves (0.44.0: the map is enlarged smoothly or not), nothing is made anew
             else if (key === 'gBall') this._gBallSetting();          // 0.34.0: a rebuild only into or out of "never" (at a stop while moving)
             else if (key !== 'demo') this._rebuild(); else this._status();
         });
