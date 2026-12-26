@@ -208,8 +208,8 @@ async function pixels() {
         document.getElementById('o').textContent = out.join('\n');
     }) + ')()</script>');
     let r = null;
-    for (let i = 0; i < 3 && !(r && /PX /.test(r.stdout)); i++) r = spawnSync(chrome, [      // now and then it hangs (tools/previews.py)
-        '--headless=new', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--no-first-run', '--disable-background-networking', '--user-data-dir=' + path.join(dir, 'c'), '--virtual-time-budget=5000', '--dump-dom', 'file://' + page], { encoding: 'utf8', maxBuffer: 1 << 28, timeout: 40000 });
+    for (let i = 0; i < 2 && !(r && /PX /.test(r.stdout)); i++) r = spawnSync(chrome, [      // now and then it hangs (tools/previews.py); drawn without a GPU, on a busy Mac it takes over 40 s
+        '--headless=new', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--no-first-run', '--disable-background-networking', '--user-data-dir=' + path.join(dir, 'c'), '--virtual-time-budget=5000', '--dump-dom', 'file://' + page], { encoding: 'utf8', maxBuffer: 1 << 28, timeout: 200000 });
     try { rmAll(dir); } catch (e) { /* Chrome's folder: the system's to clear */ }
     const got = String(r.stdout).split('\n').map((q) => q.replace(/^.*<pre id="o">|<\/pre>.*$/g, '')), errors = got.filter((q) => /^ERROR/.test(q)), px = got.filter((q) => /^PX /.test(q)).map((q) => Buffer.from(q.slice(3), 'base64'));
     ok(px.length === scenes.length && !errors.length, 'the shader compiles and draws in Chrome\'s WebGL, ' + scenes.length + ' pictures', errors.join(' ') || px.length + ' pictures ' + (r.error || ''));
