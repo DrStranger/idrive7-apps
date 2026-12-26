@@ -4,6 +4,8 @@ Newest first. Dates are when the build was pushed.
 
 ## Dec 26 2026
 
+- **Cat Clusters 0.43.0: the list of the app «Ошибки» goes to your own server.** Install «Ошибки» in the Store; nothing to set up. Cat Clusters takes the list that app has read there and brings back what the server knows about the codes (Receiver 0.46.0). It asks the control units nothing about it and can clear nothing. Without that app or without a server nothing changes. cluster-render stays 0.9.9.
+  - Checks, 0 failed: page_check 596, `faults_job_check` 189, `faults_e2e_check` 93, `es2017_check` 484.
 - **Faults 0.1.0: read the car's fault memory and clear it.** A new app, «Ошибки», on its own page; Cat Clusters stays unable to write anything to the car. Not tried in a car yet.
   - **Reads by itself** when you open it: every unit that has something stored, each fault in plain words where we know the code, «есть сейчас» or «была, сейчас нет», and by name which units could not be read. «Ошибок нет» only when everybody answered with the ignition on. Only while the car stands; closed, it sends nothing.
   - **Speaks of now only while it knows.** After a drive, five minutes, a closed page or a read that did not come through the list says «была при чтении» and its time, and an empty one «Ошибок не было», not «Ошибок нет».

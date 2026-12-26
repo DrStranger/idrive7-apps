@@ -45,6 +45,18 @@ function menu() {
 // 0.38: they never speak of removing the old map app: only the card on the main screen does, once it is safe (page_status.js)
 const NEWS = [
     {
+        v: '0.43',
+        head: () => L('a new app, Faults: read the car\'s errors and clear them'),
+        items: () => [
+            [L('The app Faults reads what the control units have stored and says it in plain words'), L('It is in the Store')],
+            [L('It clears too, parked only: hold the red button for two seconds and let go'), L('Cat Clusters itself clears nothing')],
+            [L('With your own server the same list is on its site and in the phone app'), L('Cat Clusters passes it on by itself')],
+        ],
+        todo: () => [
+            L('Install Faults in the Store. The first time only read, parked'),
+        ],
+    },
+    {
         v: '0.42',
         head: () => L('speed cameras large on {0}', L('BMW + map')),
         items: () => [
@@ -68,20 +80,6 @@ const NEWS = [
         todo: () => [
             L('Update Cluster renderer in the Store first: without it the theme is not in the list'),
             L('Parked: are BMW\'s numbers easy to read on the map? If not, change its edge: {0}', menu('More', 'Cluster look')),
-        ],
-    },
-    {
-        v: '0.40',
-        head: () => L('your own dashboards: drawn on your site, shown by the car'),
-        items: () => [
-            [L('Draw a dashboard yourself in the browser and send it to the car'), L('On your server\'s site: {0}', menu('Dashboards'))],
-            [L('The first time it is shown for 60 seconds, parked: keep it or put the old one back'), L('The picture on the cluster card, then {0}', menu('Your own dashboards'))],
-            [L('After that it is a theme like the others: by the arrows and for each drive mode'), menu('More', 'Themes by mode')],
-            [L('If it fails or the speed stops coming, a ready theme or BMW\'s cluster comes by itself'), L('The reason is on the main screen')],
-        ],
-        todo: () => [
-            L('Update your server first: the dashboards are drawn on it'),
-            L('Parked, look from the driver\'s seat: is the speed seen well, are the edges whole? Take a photo'),
         ],
     },
 ];

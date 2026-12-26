@@ -492,7 +492,7 @@ The Store's Internet uplink joins saved networks by itself, but looks for them o
 - An iPhone's hotspot is found while its «Режим модема» (Personal Hotspot) screen is open, with «Максимальная совместимость» (Maximize Compatibility) on: the car needs 2.4 GHz.
 - Never while driving, never within 150 seconds of the car's start or wake (a scan while the car starts its own Wi-Fi can break wireless CarPlay), and not when there is nothing to send.
 
-**The faults, if you have the app [Faults](../cat_faults/README.md) («Ошибки»)** (next version): when that app has read what the control units have stored and the car is paired with your server, Cat Clusters takes the list there (codes, states, times and unit types; no VIN, no place) and brings back what the server knows about the codes. Cat Clusters itself asks the units nothing about it and can clear nothing. Without that app or without a server nothing happens.
+**The faults, if you have the app [Faults](../cat_faults/README.md) («Ошибки»)** (since 0.43.0): when that app has read what the control units have stored and the car is paired with your server, Cat Clusters takes the list there (codes, states, times and unit types; no VIN, no place) and brings back what the server knows about the codes. Cat Clusters itself asks the units nothing about it and can clear nothing. Without that app or without a server nothing happens.
 
 ## The helper
 
