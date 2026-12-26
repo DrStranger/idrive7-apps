@@ -97,6 +97,7 @@
     "store_link.js",
     "user_dash.js",
     "dash_job.js",
+    "faults_job.js",
     "page_dash.js",
     "dash/index.js",
     "dash/sources.js",

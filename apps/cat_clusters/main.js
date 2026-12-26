@@ -533,6 +533,10 @@ function startEngines(base) {
             dashJob = null;
         }
     }
+    // the list of the car's fault memory, when the app Faults has read it, to the same server (shared/faults_job.js)
+    if (link && link.up) {
+        try { new (require('./faults_job'))({ up: link.up, dataDir: base.dataDir, log: base.log }).start(); } catch (err) { base.log.error('faults: the job failed to start: ' + (err && err.stack || err)); }
+    }
     // the cameras' display after the service: its timer while camsOn, the drive's line and the file at the exit
     if (camsShow) {
         try {
