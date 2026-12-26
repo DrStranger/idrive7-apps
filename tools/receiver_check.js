@@ -1314,7 +1314,7 @@ async function checkNeverCrash() {
 
 /* ======================= 13. privacy ======================= */
 
-function checkPrivacy() {
+async function checkPrivacy() {
     const all = LOGS.join('');
     ok(LOGS.length > 100 && LOGS.every((l) => { try { const o = JSON.parse(l); return o.t && o.lvl && o.ev; } catch (e) { return false; } }), '13 the log: one JSON object per line ({t, lvl, ev, ...})', LOGS.length);
     const keyHit = SECRETS.keys.filter((k) => all.indexOf(k) >= 0 || all.indexOf(shaHex(k)) >= 0);
@@ -1333,6 +1333,15 @@ function checkPrivacy() {
     const o = JSON.parse(out[0]);
     ok(o.msg.indexOf('55.751') < 0 && o.msg.indexOf('37.618') < 0 && !/[A-Za-z0-9_-]{40}/.test(o.msg) && !('headers' in o) && !('body' in o) && o.car === 'car-1',
         '13 the log keeps only known fields, and free text loses coordinates and key-like runs', out[0]);
+    // whoever reads the log goes away while the program lives: each line that cannot be written is lost, and no exception of its own
+    const child = childProcess.spawn(process.execPath, ['-e', 'const log = require(process.argv[1]).make(); let n = 0; process.on("uncaughtException", (e) => { n++; log.error("uncaught", { msg: String(e.code) }); });' +
+        'process.on("message", () => { log.info("a"); process.stderr.write("b"); setTimeout(() => { process.send(n, () => process.exit(0)); }, 300); }); log.info("up");', path.join(ROOT, 'server', 'lib', 'log.js')], { stdio: ['ignore', 'pipe', 'pipe', 'ipc'] });
+    const n = await new Promise((resolve) => {
+        const late = setTimeout(() => { child.kill('SIGKILL'); resolve('no answer'); }, 10000);
+        child.stdout.once('data', () => { child.stdout.destroy(); child.stderr.destroy(); setTimeout(() => child.send('go'), 100); });
+        child.once('message', (m) => { clearTimeout(late); resolve(m); });
+    });
+    ok(n === 0, '13 nobody reads the log any more: the program goes on in peace', n);
 }
 
 /* ======================= 14. memory: a 3 h trip ======================= */
@@ -4096,7 +4105,7 @@ async function main() {
         const pg = await checkPages();
         await checkDownloads(pg);
         await checkNeverCrash();
-        checkPrivacy();
+        await checkPrivacy();
         await checkMemory();
         checkDeployFiles();
         checkDocker();
