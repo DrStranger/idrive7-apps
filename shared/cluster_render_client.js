@@ -219,6 +219,8 @@ class ClusterRender extends EventEmitter {
         this.fpsCapApp = '';
         this.hostLayers = false;
         this.hostContour = 0;   /* Cat Clusters change */
+        this.hostFilter = false;        /* Cat Clusters change */
+        this.hostFilterKnown = false;   /* Cat Clusters change */
         this.layerHosts = new Map();   /* hosts from this app's layers: hosted target -> { into, msg } */
         this.cutouts = new Map();   /* Cluster Themes RU change (from upstream 0.8.19+): this app's cut-outs: target and id -> message */
         this.sizes = {};   /* Cat Clusters change: the targets' sizes from the last hello (parseTargets) */
@@ -360,6 +362,10 @@ class ClusterRender extends EventEmitter {
             this.hostLayers = ev.host_layers === 1;   /* takes a host from layers (host('panel', ...)) */
             /* Cat Clusters change: 1 takes a host's contour_*, 2 its contour_under* too, 0 neither */
             this.hostContour = typeof ev.host_contour === 'number' && ev.host_contour > 0 ? ev.host_contour : 0;
+            /* Cat Clusters change: enlarges a host with a contour smoothly when asked (contour_filter); false: it does not know the
+             * field, or its display does not take it now (it says 0). hostFilterKnown: it knows the field */
+            this.hostFilter = ev.host_filter === 1;
+            this.hostFilterKnown = ev.host_filter !== undefined;
             this.canvases = ev.canvas === 1;   /* takes canvases and layers drawn in them */
             this.curves = ev.curves === 1;   /* takes interp ease_in, ease_out, ease_in_out, smooth */
             this.nodes = ev.nodes === 1;   /* takes pivot parts and parents */
@@ -382,7 +388,7 @@ class ClusterRender extends EventEmitter {
             this.emit('hello', this.sizes);
             /* after the layers, which went at connect */
             /* Cat Clusters change: one with a contour only to a service that cuts it out (_mayHost) */
-            if (this.hostLayers) this.layerHosts.forEach((h) => { if (this._mayHost(h.msg)) this._send(h.msg); });
+            if (this.hostLayers) this.layerHosts.forEach((h) => { if (this._mayHost(h.msg)) this._send(this._hostFor(h.msg)); });
             if (this.cuts) this.cutouts.forEach((m) => this._send(m));   /* Cluster Themes RU change (from upstream) */
             if (this.canvases || this.texts) this._replay(true);
             this._pump();
@@ -805,7 +811,9 @@ class ClusterRender extends EventEmitter {
      * service whose hello has host_contour 1 or more (this.hostContour): an older one would draw the picture whole.
      * contour_under (px), contour_under_cover, contour_under_light (0 to 1): in a band inside the outline the picture lies
      * under what the display has there as far as blending can do it. Sent with contour_under above 0, and then the host goes
-     * only to a service whose hello has host_contour 2: one without the band would cover what is to be seen through it. */
+     * only to a service whose hello has host_contour 2: one without the band would cover what is to be seen through it.
+     * contour_filter 1: the picture is enlarged smoothly. Sent only with an outline or holes and when it is 1, and only to a service
+     * whose hello has host_filter 1 (this.hostFilter): to another the host goes without it. */
     host(ref, opts) {
         if (typeof ref === 'string') return this._hostFromLayers(ref, opts);
         const l = this.layers.get(ref);
@@ -822,12 +830,21 @@ class ClusterRender extends EventEmitter {
      * under the display's own picture to one that does not say it knows it. */
     _mayHost(m) { return m.contour === undefined || this.hostContour >= (m.contour_under === undefined ? 1 : 2); }
 
+    /* Cat Clusters change: the host as this service takes it: contour_filter only to one whose hello has host_filter 1; to any
+     * other the same host goes without the field (kept here with it, for the next service). */
+    _hostFor(m) {
+        if (m.contour_filter === undefined || this.hostFilter) return m;
+        const plain = Object.assign({}, m);
+        delete plain.contour_filter;
+        return plain;
+    }
+
     _hostFromLayers(into, opts) {
         if (!into || !opts.target || opts.target === into) return false;
         const m = this._hostMsg({ op: 'host', into: into }, opts);
         this.layerHosts.set(opts.target, { into: into, msg: m });   /* into another target: the service moves it */
         /* to an older service nothing: it would refuse it (no such scene) */
-        if (this.ready && this.hostLayers && this._mayHost(m)) this._send(m);   /* Cat Clusters change: _mayHost */
+        if (this.ready && this.hostLayers && this._mayHost(m)) this._send(this._hostFor(m));   /* Cat Clusters change: _mayHost, _hostFor */
         return true;
     }
 
@@ -882,6 +899,7 @@ class ClusterRender extends EventEmitter {
                 m.contour_under_cover = opts.contour_under_cover || 0;
                 m.contour_under_light = opts.contour_under_light === undefined ? 1 : opts.contour_under_light;
             }
+            if (opts.contour_filter === 1) m.contour_filter = 1;
         }
         return m;
     }
