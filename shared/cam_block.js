@@ -1,6 +1,6 @@
 'use strict';
 /**
- * cam_block.js - a speed camera large under the speed (0.41.0, the theme "BMW + map", layout stockmap.json): read in half a
+ * cam_block.js - a speed camera large under the speed (0.42.0, the theme "BMW + map", layout stockmap.json): read in half a
  * second at arm's length. The sign of its limit is the largest thing there after the speed; beside it how far, a bar that
  * empties towards the camera, and in one or two words what it is. No plate and no frame: it stands on the map, as BMW's
  * own numbers do.
@@ -17,8 +17,8 @@
  *
  * Two layers of its own (design/make_stockmap.py has their places):
  *   widget "camblock"  an image: the sign and the words, painted anew only when one of them changes
- *   widget "camglow"   an effect under it (shaders.js CAMGLOW): what the map loses round the words (never by day), the red
- *                      halo, the bar
+ *   widget "camglow"   an effect under it (shaders.js CAMGLOW): what the map loses round the words, so that no street name of the
+ *                      phone's runs into them (slate by night, white by day), the red halo, the bar
  * They come and go by their opacity, FADE_MS long, and nothing else moves for them. "visible" stays stock_map.js's: under a
  * warning of BMW, or with no map, all of ours goes at once, this too.
  *
@@ -33,8 +33,8 @@ const { Canvas } = require('./kit/canvas');
 const FADE_MS = 250, STEP_MS = 25;
 const BREATH_MS = 2400, BREATH = [1, 0.4];      // the red halo: once in so long, between these; under one in a second it does not flash
 // over the limit, well over. On a map by day (white: dark ink), else (dark, or not known: light ink); at night dimmed as the theme is
-const TONES = { day: { a: [172, 70, 0], r: [200, 16, 24] }, night: { a: [255, 176, 0], r: [255, 96, 80] } };
-const HALO_A = 0.85;                            // light amber and red need more of the dark halo than white does
+const TONES = { day: { a: [196, 98, 0], r: [200, 16, 24] }, night: { a: [255, 176, 0], r: [255, 96, 80] } };
+const HALO_A = { day: 0.92, night: 0.85 };      // amber and red need more of a halo than dark or white words do, on a map that is not of their hour
 const isNum = (v) => typeof v === 'number' && isFinite(v);
 const mono = () => { const t = process.hrtime(); return t[0] * 1000 + t[1] / 1e6; };
 const part = (c) => [c[0] / 255, c[1] / 255, c[2] / 255];
@@ -60,10 +60,10 @@ class CamBlock {
 
     /**
      * The camera now, or null. Behind a message of BMW at the bottom (a door) it stays, as the speed and the song do; while a
-     * warning is up there is nothing of ours at all. alerts.now() comes first: the fault's card is counted from there.
+     * warning is up there is nothing of ours at all. alerts.now() comes first: the fault's card is counted from there, once it can be seen.
      */
     _note() {
-        const a = this.h.alerts, up = a ? a.now() : null;
+        const h = this.h, a = h.alerts, up = a ? a.now(!!(h.stock && h.stock.unseen())) : null;
         const n = !a ? null : up && up.kind === 'cam' ? up : a.raised().red ? null : a._cam(true);
         return n && n.block ? n : null;
     }
@@ -77,8 +77,8 @@ class CamBlock {
         const n = this.on ? this.n : null;
         return n && !n.fault && !n.block.byAvg && n.code !== 'n' ? this._tones()[n.code] : role;
     }
-    /** The halo under a word in the colour `role`: o, denser under a tone's light one. */
-    halo(o, role) { return Array.isArray(role) && !this._day() ? Object.assign({}, o, { a: Math.max(o.a, HALO_A) }) : o; }
+    /** The halo under a word in the colour `role`: o, denser under a tone's. */
+    halo(o, role) { return Array.isArray(role) ? Object.assign({}, o, { a: Math.max(o.a, HALO_A[this._day() ? 'day' : 'night']) }) : o; }
 
     /** hud.js _update, for either widget. */
     update(x, now, force) {
@@ -118,12 +118,12 @@ class CamBlock {
         const look = [mood, bar, wide].join('|');
         if (force || look !== this.look) {
             this.look = look;
-            const s = g.w.sign, dark = day ? 0 : (g.w.shade || [0, 0])[h.nightOn ? 1 : 0], halo = day ? day.shadow : x.w.shadow;
+            const s = g.w.sign, veil = g.w.shade[day ? 2 : h.nightOn ? 1 : 0], halo = day ? day.shadow : x.w.shadow;
             g.c.uniform(g.ref, 'u_ink', part(ink).concat([bar]));
             g.c.uniform(g.ref, 'u_tone', part(tone));
             g.c.uniform(g.ref, 'u_under', part(halo.rgb).concat([this.halo(halo, n.code !== 'n' ? tone : '').a]));
             g.c.uniform(g.ref, 'u_words', [s[0] - g.w.x, s[1] - s[2] * 0.35 - g.w.y, wide - s[2] * 0.15 - g.w.x, s[1] + s[2] * 0.35 - g.w.y]);
-            g.c.uniform(g.ref, 'u_dark', [dark]);
+            g.c.uniform(g.ref, 'u_veil', part(halo.rgb).concat([veil]));
         }
         h.glide.put(g, 'u_val', [isNum(n.bar) ? Math.max(0, Math.min(1, n.bar)) : 0], now, force);
     }
@@ -157,7 +157,7 @@ class CamBlock {
         const out = shade(buf, W, H, Object.assign({}, this.halo(day ? day.shadow : w.shadow, big === ink ? '' : big), { r: w.shadow.r }));
         const d = w.sign[2], sx = w.sign[0] - d / 2 - w.x, cy = w.sign[1] - w.y;
         const sign = Buffer.alloc(W * d * 4, 0);
-        camDraw.signInto(sign, W, d, sx, d, n.sign, { text: T, night: night < 1 ? night : 0, font: F.sign, max: 72 });
+        camDraw.signInto(sign, W, d, sx, d, n.sign, { text: T, night: night < 1 ? night : 0, font: F.sign[n.sign > 99 ? 1 : 0], max: 72 });
         if (!(n.sign > 0)) {
             const cv = new Canvas(W, d), c = camDraw.INK.concat([255]), mid = sx + d / 2;
             cv.d = sign;

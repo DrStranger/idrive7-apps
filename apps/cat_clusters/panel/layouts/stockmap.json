@@ -311,7 +311,8 @@
       "soft": 84,
       "shade": [
         0.54,
-        0.68
+        0.68,
+        0.5
       ]
     },
     {
@@ -353,7 +354,10 @@
         "lone": 512
       },
       "fonts": {
-        "sign": "k_speed",
+        "sign": [
+          "k_speed",
+          "ru_title"
+        ],
         "big": [
           "k_cam"
         ],

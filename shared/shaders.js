@@ -2032,18 +2032,18 @@ void main() {
 `;
 
 const CAMGLOW = `// What lies under a speed camera's sign and words on the theme "BMW + map" (GLSL ES 1.00; shared/cam_block.js). From below:
-// a slate veil on the map round them (white words on a map that may be white; the colour of a phone's map by night, so a
-// dark one stays as it is, and none by day), with no edge to see and gone before BMW's numbers (u_foot); a red halo round the
-// sign, well over the limit; the bar that empties towards the camera, on a soft halo of its own.
-//   u_size px, u_words x0, y0, x1, y1 the sign and the words, u_dark how much of the map the veil takes there, u_soft px it
-//   goes out over, u_foot y from which the veil and the halo go and where they are gone, u_sign its middle and radius, u_halo 0..1 the red halo, u_breath
+// a veil on the map round them, in the colour of a phone's map at that hour (slate by night, white by day), so that the map
+// stays as it is and only its names and streets go pale under our words, with no edge to see and gone before BMW's numbers
+// (u_foot); a red halo round the sign, well over the limit; the bar that empties towards the camera, on a soft halo of its own.
+//   u_size px, u_words x0, y0, x1, y1 the sign and the words, u_veil the veil's colour and how much of the map it takes there,
+//   u_soft px it goes out over, u_foot y from which the veil and the halo go and where they are gone, u_sign its middle and radius, u_halo 0..1 the red halo, u_breath
 //   what it is times (it breathes), u_bar x, y, w, h, u_val 0..1 how much of it is left, u_ink the words' colour (the bar's
 //   track, thin) and whether there is a bar, u_tone the bar's, u_under the halo's colour and strength
 precision highp float;
 varying vec2 v_uv;
 uniform vec2 u_size;
 uniform vec4 u_words;
-uniform float u_dark;
+uniform vec4 u_veil;
 uniform float u_soft;
 uniform vec2 u_foot;
 uniform vec3 u_sign;
@@ -2062,7 +2062,7 @@ void main() {
     float foot = 1.0 - smoothstep(u_foot.x, u_foot.y, p.y);
     vec4 o = vec4(0.0);
     float veil = 1.0 - smoothstep(0.0, u_soft, length(max(max(u_words.xy - p, p - u_words.zw), 0.0)));
-    o = lay(o, vec3(0.110, 0.141, 0.188), u_dark * veil * foot);
+    o = lay(o, u_veil.rgb, u_veil.a * veil * foot);
     float r = max(length(p - u_sign.xy) - u_sign.z, 0.0);
     o = lay(o, vec3(1.0, 0.16, 0.13), 0.9 * u_halo * u_breath * exp(-r / 9.0) * (1.0 - smoothstep(16.0, 34.0, r)) * foot);
     float h = u_bar.w * 0.5;

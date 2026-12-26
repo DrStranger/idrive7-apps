@@ -163,6 +163,8 @@ class StockMap {
         return this._due();
     }
     stop() { clearInterval(this.timer); this.timer = null; }
+    /** Ours is the chosen theme and BMW's own cluster is there instead: a note put up now would be seen by nobody. */
+    unseen() { return !!this.timer && !this.open; }
     _look() {
         const h = this.h;
         if (!h.client || !h.client.ready || h.vstate.hold()) return;

@@ -806,7 +806,7 @@ function mutants() {
         ['"up to the numbers" is the shape that lies under them', S, "return this._edge() === 'clear' ? this.w.clear : this.w;", 'return this.w;'],
         ['dark words by night too', S, '!h._sunNight() && this.w.day', 'this.w.day'],
         ['dark words while the time is not known', S, 'h._sunPlace() && !h._sunNight()', '!h._sunNight()'],
-        ['dark words with their dark halo', H, 'day ? day.shadow : w.camTone', 'w.camTone'],
+        ['dark words with their dark halo', H, 'this.camBlock.halo(day ? day.shadow : w.shadow, role) : day ? day.shadow : w.shadow)', 'this.camBlock.halo(w.shadow, role) : w.shadow)'],
         ['the words are not painted anew at sunset', H, "(day ? '|day' : '')", "''"],
         ['the halo of our words cut off', H, 'const haloRoom = (w) => (w.shadow ? 2 * w.shadow.r : 0);', 'const haloRoom = (w) => (w.shadow ? w.shadow.r : 0);'],
         ['our words without their halo', 'shared/hud_text.js', '(1 - Math.exp(-halo[i] / 12)) * o.a', '0'],

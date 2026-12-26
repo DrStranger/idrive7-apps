@@ -1,9 +1,10 @@
 'use strict';
 /**
- * cams_map_check.js - a speed camera on the theme "BMW + map" (0.41.0: shared/cam_block.js, shaders.js CAMGLOW, layout stockmap.json):
+ * cams_map_check.js - a speed camera on the theme "BMW + map" (0.42.0: shared/cam_block.js, shaders.js CAMGLOW, layout stockmap.json):
  *
  *   node tools/cams_map_check.js [--verbose] [--only 3,4]     (--only: these parts alone)
  *   node tools/cams_map_check.js --mutants     the same against copies of the app with one rule broken in each: every one must fail
+ *   node tools/cams_map_check.js --pixels      a Mac with Chrome: CAMGLOW itself, run there, against glowAt() of this file, pixel by pixel
  *
  * The real engine, the real client and the real camera model (cams_show.js) on the small cluster-render and the virtual clock of
  * stock_map_check.js, whose own two rules are held here too. What is sent for the block's two layers is read back:
@@ -13,7 +14,7 @@
  *   4 it is read on a white map and on a dark one, by day, by night and with the time not known (measured on the pixels)
  *   5 nothing of it on BMW's numbers, its road sign, the phone's arrow, the turn; no edge to see
  *   6 BMW's warnings and messages, the settings, the cameras' show from the page, the fault's card
- *   7 the sign and the pill of every other theme and of the HUD: byte for byte as before
+ *   7 the sign and the pill of every other theme and of the HUD: byte for byte as before; CAMGLOW is the text that --pixels compared
  * One line per check ("ok", "FAIL"), exit 1 on any failure. Plain Node 8 (the car's 8.16.2), no dependencies.
  */
 const crypto = require('crypto');
@@ -95,7 +96,7 @@ function glowAt(l, x, y, breath) {
     let o = { rgb: [0, 0, 0], a: 0 };
     const put = (c, a) => { o = { rgb: o.rgb.map((v, i) => v * (1 - a) + c[i] * 255 * a), a: 1 - (1 - o.a) * (1 - a) }; };
     const foot = 1 - step(u.u_foot[0], u.u_foot[1], p[1]), w = u.u_words, b = u.u_bar;
-    put([0.110, 0.141, 0.188], u.u_dark[0] * foot * (1 - step(0, u.u_soft[0], Math.hypot(Math.max(w[0] - p[0], p[0] - w[2], 0), Math.max(w[1] - p[1], p[1] - w[3], 0)))));
+    put(u.u_veil, u.u_veil[3] * foot * (1 - step(0, u.u_soft[0], Math.hypot(Math.max(w[0] - p[0], p[0] - w[2], 0), Math.max(w[1] - p[1], p[1] - w[3], 0)))));
     const r = Math.max(Math.hypot(p[0] - u.u_sign[0], p[1] - u.u_sign[1]) - u.u_sign[2], 0);
     put([1, 0.16, 0.13], 0.9 * u.u_halo[0] * (breath === undefined ? 1 : breath) * Math.exp(-r / 9) * (1 - step(16, 34, r)) * foot);
     const h = b[3] / 2, q = [p[0] - b[0] - h, p[1] - b[1] - h], len = b[2] - b[3], cap = (to) => Math.hypot(q[0] - Math.max(0, Math.min(to, q[0])), q[1]) - h, d = cap(len), bar = u.u_ink[3];
@@ -144,6 +145,15 @@ function read(D, id, box, ink, below) {
     });
     return out;
 }
+/** The contrast of our words with a street's name of the phone's map that runs through their lines, in the lower of the two ways; day: a white map's, dark. */
+function names(D, l, day) {
+    const x = D.h.widgets.get('cam'), w = x.w, m = D.g.map(), ink = inkOf(D, 'cam', [GLOW.bar[0] - 3, GLOW.bar[1] + 9, w.x + w.w, w.y + w.h]), name = day ? [64, 70, 80] : [205, 212, 222], r = l.u.u_words, out = [];
+    for (let X = BLOCK.text[0]; X < l.x + r[2]; X += 4) for (let Y = Math.round(l.y + r[1]); Y < l.y + r[3]; Y += 4) {
+        if (x.px[((Y - w.y) * w.w + X - w.x) * 4 + 3] > 8 || Math.abs(Y - GLOW.bar[1]) < 18) continue;        // beside our letters and the bar, not under their halo
+        [false, true].forEach((st) => { const c = contrast(lay({ rgb: ink, a: 1 }, [0, 0, 0], st), lay(over2(glowAt(l, X, Y), mapAt(m, X, Y, name)), [0, 0, 0], st)); out.push(Math.max(c, 1 / c)); });
+    }
+    return out.length > 20 ? Math.min.apply(null, out) : 0;
+}
 /** The pixels most of a widget's words have: their colour. */
 function inkOf(D, id, box) {
     const x = D.h.widgets.get(id), w = x.w, px = x.px, n = {};
@@ -163,8 +173,63 @@ const said = (D) => D.words.filter((q) => q.W === BLOCK.w && q.H === BLOCK.h).ma
 const ONLY = process.argv.indexOf('--only') >= 0 ? process.argv[process.argv.indexOf('--only') + 1].split(',') : null;
 const part = (n) => !ONLY || ONLY.indexOf(String(n)) >= 0;
 
+/** The text of CAMGLOW as the compiler has it: no comments, no blank lines. */
+const shaderSum = () => crypto.createHash('sha256').update(shaders.camglow.replace(/\/\/[^\n]*/g, '').split('\n').map((l) => l.trim()).filter(Boolean).join('\n')).digest('hex').slice(0, 16);
+
+/**
+ * --pixels: CAMGLOW itself in the WebGL of a headless Chrome ($CHROME, else where a Mac has it), with the numbers of the real block, against glowAt(),
+ * by which everything here is measured. After any change of the shader: this first, then its new sum into SHADER.
+ */
+async function pixels() {
+    const chrome = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', scenes = [], dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'cams_map_pixels-'));
+    for (const sky of ['day', 'night']) {
+        const D = await road(sky);
+        for (const name of ['calm', 'amber', 'red', 'avgR', 'mobile']) {
+            await D.cam(name, 1500);
+            const l = D.glow();
+            [[], [0.2, 1], [0.7, 0.4]].forEach((v) => scenes.push({ what: [sky, name].concat(v).join(' '), x: l.x, y: l.y, w: l.w, h: l.h, u: Object.assign({}, l.u, v.length ? { u_val: [v[0]], u_breath: [v[1]] } : null) }));
+        }
+        D.stop();
+    }
+    const page = path.join(dir, 'p.html');
+    fs.writeFileSync(page, '<!doctype html><pre id="o"></pre><script>const FS = ' + J(shaders.camglow) + ', L = ' + J(scenes) + ';(' + String(() => {
+        const c = document.createElement('canvas'), gl = c.getContext('webgl', { premultipliedAlpha: false, alpha: true, preserveDrawingBuffer: true }), out = [];
+        const mk = (t, s) => { const q = gl.createShader(t); gl.shaderSource(q, s); gl.compileShader(q); if (!gl.getShaderParameter(q, gl.COMPILE_STATUS)) out.push('ERROR ' + gl.getShaderInfoLog(q)); return q; };
+        const p = gl.createProgram(); gl.attachShader(p, mk(gl.VERTEX_SHADER, 'attribute vec2 a; varying vec2 v_uv; void main() { v_uv = vec2(a.x * 0.5 + 0.5, 0.5 - a.y * 0.5); gl_Position = vec4(a, 0.0, 1.0); }')); gl.attachShader(p, mk(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(p); gl.useProgram(p);
+        gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(gl.getAttribLocation(p, 'a'), 2, gl.FLOAT, false, 0, 0);
+        L.forEach((s) => {
+            c.width = s.w; c.height = s.h; gl.viewport(0, 0, s.w, s.h);
+            Object.keys(s.u).forEach((k) => { const at = gl.getUniformLocation(p, k); if (at) gl['uniform' + s.u[k].length + 'fv'](at, s.u[k]); else out.push('ERROR no ' + k); });
+            gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+            const b = new Uint8Array(s.w * s.h * 4); gl.readPixels(0, 0, s.w, s.h, gl.RGBA, gl.UNSIGNED_BYTE, b);
+            let t = ''; for (let i = 0; i < b.length; i += 8190) t += String.fromCharCode.apply(null, b.subarray(i, i + 8190));
+            out.push('PX ' + btoa(t));
+        });
+        document.getElementById('o').textContent = out.join('\n');
+    }) + ')()</script>');
+    let r = null;
+    for (let i = 0; i < 3 && !(r && /PX /.test(r.stdout)); i++) r = spawnSync(chrome, [      // now and then it hangs (tools/previews.py)
+        '--headless=new', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--no-first-run', '--disable-background-networking', '--user-data-dir=' + path.join(dir, 'c'), '--virtual-time-budget=5000', '--dump-dom', 'file://' + page], { encoding: 'utf8', maxBuffer: 1 << 28, timeout: 40000 });
+    try { rmAll(dir); } catch (e) { /* Chrome's folder: the system's to clear */ }
+    const got = String(r.stdout).split('\n').map((q) => q.replace(/^.*<pre id="o">|<\/pre>.*$/g, '')), errors = got.filter((q) => /^ERROR/.test(q)), px = got.filter((q) => /^PX /.test(q)).map((q) => Buffer.from(q.slice(3), 'base64'));
+    ok(px.length === scenes.length && !errors.length, 'the shader compiles and draws in Chrome\'s WebGL, ' + scenes.length + ' pictures', errors.join(' ') || px.length + ' pictures ' + (r.error || ''));
+    px.forEach((b, n) => {
+        const s = scenes[n];
+        let most = 0, where = null, ink = 0;
+        for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) {
+            const i = ((s.h - 1 - y) * s.w + x) * 4, a = b[i + 3], o = glowAt(s, s.x + x + 0.5, s.y + y + 0.5, s.u.u_breath[0]), d = Math.max(Math.abs(a - o.a * 255), Math.abs(b[i] * a / 255 - o.rgb[0]), Math.abs(b[i + 1] * a / 255 - o.rgb[1]), Math.abs(b[i + 2] * a / 255 - o.rgb[2]));
+            if (a > 0) ink++;
+            if (d > most) { most = d; where = [x, y]; }
+        }
+        ok(most <= 2 && ink > 1000, s.what + ': ' + most.toFixed(1) + ' of 255 apart at most over ' + s.w * s.h + ' pixels', J([where, ink]));
+    });
+    console.log('the sum of the shader: ' + shaderSum() + (shaderSum() === SHADER ? '' : ', not the one of this file (SHADER)'));
+}
+function rmAll(p) { if (fs.lstatSync(p).isDirectory()) { fs.readdirSync(p).forEach((f) => rmAll(path.join(p, f))); fs.rmdirSync(p); } else fs.unlinkSync(p); }
+
 async function main() {
     i18n.forceLanguage('ru');
+    if (process.argv.indexOf('--pixels') >= 0) { await pixels(); process.exit(T.counts().failed ? 1 : 0); }
 
     /* ---------------- 1. comes and goes ---------------- */
     if (part(1)) {
@@ -192,7 +257,7 @@ async function main() {
     const W = CamsShow.W;
     for (const lang of part(2) ? ['ru', 'en'] : []) {
         i18n.forceLanguage(lang);
-        const D = await road('day'), s = W[lang].short, km = lang === 'ru' ? ' км' : ' km', m = lang === 'ru' ? 'м' : 'm', dot = lang === 'ru' ? ',' : '.';
+        const D = await road('day'), s = W[lang].short, km = ' km', m = 'm', dot = '.';      // the units as the speed's and the turn's are, in either language
         // [what is on the road, the sign's number (0: a picture of what it is), what is written, large first]
         const want = {
             calm: ['60', '350', m, s.fixed], nolimit: ['', '240', m, s.fixed], light: ['', '120', m, s.red_light], light50: ['50', '120', m, s.red_light], ahead: ['130', '1' + dot + '2', 'k' + m, s.avg],
@@ -200,7 +265,6 @@ async function main() {
             zoneAhead: ['90', '800', m, s.zone], zone: ['', s.zone, W[lang].left('1' + dot + '2' + km)], circle: ['', s.zone], mobile: ['50', s.mobile, W[lang].mobileIn],
             unofficial: ['130', '350', m, s.avg + W[lang].unofficial], estimate: ['60', '350', m, s.fixed + W[lang].estimate],
         };
-        if (lang === 'ru') want.ahead[2] = 'км';
         const bad = [], wide = [], icons = {}, icon0 = camDraw.icon;
         let kind = '';
         camDraw.icon = function (cv, k) { kind = k; return icon0.apply(null, arguments); };
@@ -215,7 +279,7 @@ async function main() {
             });
         }
         camDraw.icon = icon0;
-        ok(!bad.length && !D.camErr && clean(D), '2 ' + lang + ': ' + Object.keys(want).length + ' kinds of camera, each its sign, how far in cams_show.js\'s steps, and its word', why(D, [bad, D.camErr]));
+        ok(!bad.length && !D.camErr && clean(D), '2 ' + lang + ': ' + Object.keys(want).length + ' kinds of camera, each its sign, how far in cams_show.js\'s steps, and its word; its units in the letters of km/h', why(D, [bad, D.camErr]));
         ok(!wide.length, '2 ' + lang + ': every word whole, in letters its font has', J(wide));
         const words = [s.zone].concat(W[lang].left('1' + km));
         ok(icons.zone === 'section' && icons.circle === 'section' && icons.light === 'light' && icons.nolimit === 'camera' && !words.some((q) => /камер|camera|radar|радар/i.test(q)), '2 ' + lang + ': a zone (France) has its own sign and words, no camera in either', J([icons, words]));
@@ -255,7 +319,7 @@ async function main() {
 
     /* ---------------- 4. read on every map ---------------- */
     for (const sky of part(4) ? ['day', 'night', ''] : []) {
-        const D = await road(sky), low = [], least = { speed: 99, large: 99, small: 99, bar: 99, sign: 99 }, b = GLOW.bar, up = [b[0] - 3, BLOCK.y, BLOCK.x + BLOCK.w, b[1] - 5], down = [b[0] - 3, b[1] + 9, BLOCK.x + BLOCK.w, BLOCK.y + BLOCK.h];
+        const D = await road(sky), low = [], least = { speed: 99, large: 99, small: 99, bar: 99, sign: 99, name: 99 }, b = GLOW.bar, up = [b[0] - 3, BLOCK.y, BLOCK.x + BLOCK.w, b[1] - 5], down = [b[0] - 3, b[1] + 9, BLOCK.x + BLOCK.w, BLOCK.y + BLOCK.h];
         const note = (k, name, v, need) => { if (!v || v.white < need || v.dark < need) low.push([name, k, v]); if (v) least[k] = Math.min(least[k], v.white, v.dark); };
         for (const name of ['calm', 'amber', 'red', 'avgA', 'avgR', 'mobile', 'unofficial', 'fault']) {
             if (name === 'fault') { D.st = null; D.show.fault = { at: 0, until: Infinity, what: 'pos' }; D.show._faultNote('pos'); await D.on(1500); } else await D.cam(name, 1500);
@@ -264,6 +328,8 @@ async function main() {
             const box = fault ? [b[0] - 3, BLOCK.y, BLOCK.x + BLOCK.w, b[1] + 60] : words ? [b[0] - 3, BLOCK.y, BLOCK.x + BLOCK.w, b[1]] : up, ink = inkOf(D, 'cam', box);
             note(fault || words ? 'small' : 'large', name, read(D, 'cam', box, ink, l), fault || words ? 4.5 : 3);
             if (!fault) note('small', name, read(D, 'cam', words ? [b[0] - 3, b[1] + 5, BLOCK.x + BLOCK.w, BLOCK.y + BLOCK.h] : down, inkOf(D, 'cam', down), l), 4.5);
+            // a street's name of the phone's in the middle of our words, as dark as they are by day, as light by night: ours stay well over it
+            least.name = Math.min(least.name, names(D, l, sky === 'day'));
             // the bar: its lit part against the map beside it, above and below
             if (l.u.u_ink[3] && l.u.u_val[0] > 0.1) {
                 const m = D.g.map(), v = {}, veil = shadeOf(D);
@@ -279,8 +345,9 @@ async function main() {
             least.sign = Math.min(least.sign, c);
             if (c < 11 || disc[3] !== 255 || disc[0] < 200 || (sky === 'night' && disc[0] > 230)) low.push([name, 'the disc', disc, c]);
         }
+        if (least.name < 4) low.push(['a name of the map', least.name]);
         ok(!low.length && clean(D), '4 ' + (sky === 'day' ? 'by day' : sky === 'night' ? 'by night' : 'with the time not known') + ', on a white map and on a dark one: the speed ' + least.speed.toFixed(1) + ' : 1 in any tone, how far or how fast ' + least.large.toFixed(1)
-            + ', the words ' + least.small.toFixed(1) + ', the bar ' + least.bar.toFixed(1) + ' at least, the sign ' + least.sign.toFixed(0) + '; its disc not glaring at night', why(D, [low, least]));
+            + ', the words ' + least.small.toFixed(1) + ', the bar ' + least.bar.toFixed(1) + ' at least, against a street\'s name of the map under them ' + least.name.toFixed(1) + ', the sign ' + least.sign.toFixed(0) + '; its disc not glaring at night', why(D, [low, least]));
 
         /* ---------------- 5. nothing where it must not be ---------------- */
         await D.cam('red', 1500);
@@ -291,7 +358,7 @@ async function main() {
         let step = 0, rim = 0;
         for (let x = l.x - 4; x < l.x + l.w + 4; x += 4) for (let y = l.y - 4; y < l.y + l.h + 4; y += 4) { step = Math.max(step, Math.abs(a(x + 4, y) - a(x, y)), Math.abs(a(x, y + 4) - a(x, y))); if (x <= l.x + 1 || y <= l.y + 1 || x >= l.x + l.w - 5 || y >= l.y + l.h - 5) rim = Math.max(rim, a(x, y)); }
         u.u_halo = keep[0]; u.u_ink = keep[1];
-        ok(most < 0.01 && rim < 0.02 && step < 0.1 && (sky !== 'day' || step === 0), '5 ' + (sky || 'not known') + ': nothing of it on BMW\'s numbers, its road sign, the phone\'s arrow; the veil has no edge (4 px on: at most ' + (step * 100).toFixed(1) + ' %)' + (sky === 'day' ? ', by day there is none' : ''), J([most, rim, step]));
+        ok(most < 0.01 && rim < 0.02 && step < 0.1 && step > 0.01, '5 ' + (sky || 'not known') + ': nothing of it on BMW\'s numbers, its road sign, the phone\'s arrow; the veil has no edge (4 px on: at most ' + (step * 100).toFixed(1) + ' %)', J([most, rim, step]));
         D.stop();
     }
     if (part(5)) {
@@ -306,6 +373,10 @@ async function main() {
         const nav = D.h.widgets.get('nav'), turn = nav && D.h.navShown;
         ok(turn && D.pic().op === 1 && solid >= 10 && box[0] >= 338 && box[1] >= 437 && box[3] < 575 && box[2] < 890 && nav.w.y + nav.w.h - 40 <= 360 && clean(D), '5 a turn and a camera near: both are there, the turn over the speed, the camera under its line, over BMW\'s own number', why(D, [turn, box, solid]));
         ok(BLOCK.sign[2] >= 96 && BLOCK.sign[2] <= 104 && D.h.text.capHeight(BLOCK.fonts.big[0]) >= 38 && D.h.text.isBaked('k_cam'), '5 the sign is ' + BLOCK.sign[2] + ' px, the metres in digits of ' + D.h.text.capHeight(BLOCK.fonts.big[0]) + ' px drawn for that size');
+        // how tall the limit's digits are, from the picture: the largest thing there after the speed, three of them too
+        const tall = async (name) => { await D.cam(name, 1500); const q = D.px('cam'), rows = []; for (let y = BLOCK.sign[1] - 40; y < BLOCK.sign[1] + 40; y++) for (let x = BLOCK.sign[0] - 30; x < BLOCK.sign[0] + 30; x++) { const o = ((y - BLOCK.y) * BLOCK.w + x - BLOCK.x) * 4; if (q[o] < 60 && q[o + 1] < 60) { rows.push(y); break; } } return rows[rows.length - 1] - rows[0] + 1; };
+        const digits = [await tall('calm'), await tall('avgA')];
+        ok(digits[0] >= 42 && digits[1] >= 32 && clean(D), '5 the limit\'s own digits: ' + digits[0] + ' px tall for 60, ' + digits[1] + ' for 130', why(D, digits));
         D.stop();
     }
 
@@ -331,9 +402,24 @@ async function main() {
         D.show.trip = { base: 0, n: 0, a: 0, r: 0, shown: 0, tickets: 0, fast: 61000, fault: false, faultShown: false };
         D.words = [];
         await D.on(1500);
+        // its sign is a camera struck out: ink all along the diagonal, the disc's white on both sides of it
+        const at = (dx, dy) => { const o = ((BLOCK.sign[1] - BLOCK.y + dy) * BLOCK.w + BLOCK.sign[0] - BLOCK.x + dx) * 4; return D.px('cam')[o + 1]; }, line = [-24, -18, -12, -6, 0, 6, 12, 18, 24];
+        const struck = line.every((k) => at(k, k) < 60) && line.every((k) => at(k + 3, k - 4) > 150 && at(k - 4, k + 3) > 150);
         const w = CamsShow.W.ru, card = last(said(D), 3), seen = D.pic().op, calm = inkOf(D, 'speed'), halo = D.glow().u.u_halo[0], bar = D.glow().u.u_ink[3];
         await D.on(9000);
-        ok(J(card) === J([w.fault, w.noPos, w.faultSub]) && seen === 1 && plain(calm) && halo === 0 && bar === 0 && D.pic().op === 0 && clean(D), '6 no position: «КАМЕРЫ НЕ РАБОТАЮТ» with why and where to read more, for its 8 s, with no bar, and the speed stays calm', why(D, [card, seen, calm, D.pic().op]));
+        ok(J(card) === J([w.fault, w.noPos, w.faultSub]) && struck && seen === 1 && plain(calm) && halo === 0 && bar === 0 && D.pic().op === 0 && clean(D), '6 no position: a camera struck out, «КАМЕРЫ НЕ РАБОТАЮТ» with why and where to read more, for its 8 s, with no bar, and the speed stays calm', why(D, [card, struck, seen, calm, D.pic().op]));
+        // it comes once a drive: due while the phone's map is gone (for a moment, for long) it waits for the map
+        const kept = [];
+        for (const gone of [6000, 30000]) {
+            D.g.phone = false; D.say(); D.show.fault = null; await D.until(() => !D.h.stock.open, 4000);
+            D.show.trip = { base: 0, n: 0, a: 0, r: 0, shown: 0, tickets: 0, fast: 61000, fault: false, faultShown: false };
+            await D.on(gone);
+            const unspent = !D.show.trip.faultShown, name = D.h.activeName;
+            D.g.phone = true; D.say(); await D.until(D.shows, 70000); await D.on(1500);
+            kept.push([unspent, name, D.pic().op, J(last(said(D), 3)) === J(card)]);
+            await D.on(9000); kept[kept.length - 1].push(D.pic().op);
+        }
+        ok(J(kept) === J([[true, 'stockmap', 1, true, 0], [true, 'off', 1, true, 0]]) && clean(D), '6 ... due while the map is not there it is not spent unseen: it comes with the map', why(D, kept));
         D.stop();
     }
     if (part(6)) {
@@ -351,6 +437,7 @@ async function main() {
 
     /* ---------------- 7. everywhere else as before ---------------- */
     if (part(7)) {
+        ok(shaderSum() === SHADER, '7 the shader of the bar, the halo and the veil is the one whose pixels --pixels compared with this file\'s own', shaderSum() + ': run --pixels, then put it into SHADER');
         const text = hudText.of('panel'), sum = crypto.createHash('sha256');
         [[70, 60], [70, 130], [58, 5], [44, 90], [30, 50]].forEach((q) => [0, 0.86, true].forEach((night) => { const b = Buffer.alloc(200 * 76 * 4); sum.update(camDraw.signInto(b, 200, 76, 3, q[0], q[1], { text, night })); }));
         const P = (o) => Object.assign({ lim: 0, icon: 'camera', l1: '350', u1: 'm', l2: 'AVG', over: '', code: 'n' }, o);
@@ -359,14 +446,14 @@ async function main() {
         ok(got === SAME, '7 the limit\'s sign of the other themes and the camera on the HUD: byte for byte as in 0.40', got);
         const n = CamsShow.noteOf({ kind: 'point', type: 'fixed', phase: 'ahead', lim: 60, len: 0, avg: null, ticket: false, unofficial: false, dr: 0, warn: 500, m: 350, shown: 350, speed: 72, v: 72, code: 'r', id: 1 }, 'ru');
         const block = n.block; delete n.block;
-        ok(J(Object.keys(n).sort()) === J(['ahead', 'bar', 'code', 'dist', 'head', 'id', 'kind', 'red', 'sign', 'sub', 'title', 'tone']) && J(block) === J({ icon: 'camera', form: 'dist', big: '350', unit: 'м', line: 'Камера', sub: '', byAvg: false }), '7 the note of the model has one member more, nothing else in it changed', J([n, block]));
+        ok(J(Object.keys(n).sort()) === J(['ahead', 'bar', 'code', 'dist', 'head', 'id', 'kind', 'red', 'sign', 'sub', 'title', 'tone']) && J(block) === J({ icon: 'camera', form: 'dist', big: '350', unit: 'm', line: 'Камера', sub: '', byAvg: false }), '7 the note of the model has one member more, nothing else in it changed', J([n, block]));
     }
 
     const n = T.counts();
     console.log(n.passed + ' ok, ' + n.failed + ' failed');
     process.exit(n.failed ? 1 : 0);
 }
-const SAME = '25071e762d19d380';
+const SAME = '25071e762d19d380', SHADER = 'c6f30014baac968d';
 main().catch((e) => { console.log('FAIL the check itself: ' + (e && e.stack || e)); process.exit(1); });
 
 /* ---------------- --mutants: a rule broken on purpose, each in a copy ---------------- */
@@ -381,7 +468,9 @@ function mutants() {
         ['its two layers do not go together', 1, B, '[g, this.img].forEach((x) => x.c.set(', '[g].forEach((x) => x.c.set('],
         ['a zone is a camera', 2, C, "g.type === 'zone' ? 'section' : 'camera'", "'camera'"],
         ['a zone is called a camera', 2, C, "mobile: 'Мобильная', zone: 'Зона контроля'", "mobile: 'Мобильная', zone: 'Камера'"],
-        ['a distance that is not the model\'s', 2, C, 'const p = parts(dist(g.shown, lang)); b.big', 'const p = parts(Math.round(g.m) + \' m\'); b.big'],
+        ['a distance that is not the model\'s', 2, C, 'const p = parts(dist(g.shown, \'en\')); b.big', 'const p = parts(Math.round(g.m) + \' m\'); b.big'],
+        ['the camera\'s metres in other letters than the speed\'s', 2, C, 'const p = parts(dist(g.shown, \'en\')); b.big', 'const p = parts(dist(g.shown, \'ru\')); b.big'],
+        ['what is left of a section too', 2, C, "w.left(dist(g.shown, 'en')) : '';\n    if (g.phase", "w.left(dist(g.shown, 'ru')) : '';\n    if (g.phase"],
         ['the unit is left out', 2, B, 'if (b.unit) put(b.unit', 'if (false) put(b.unit'],
         ['the words have no room', 2, L, '460,\n        340', '460,\n        150'],
         ['a camera without a limit has an empty sign', 2, B, 'if (!(n.sign > 0)) {', 'if (false) {'],
@@ -395,17 +484,27 @@ function mutants() {
         ['the metres stand still', 3, B, 'b.form, b.big, b.unit,', 'b.form, b.unit,'],
         ['the tones of the night by day', 4, B, 't = day ? TONES.day : TONES.night', 't = TONES.night'],
         ['the tones of the day by night', 4, B, 't = day ? TONES.day : TONES.night', 't = TONES.day'],
-        ['no veil under the words', 4, B, "'u_dark', [dark]", "'u_dark', [0]"],
-        ['a thin halo under a tone', 4, B, 'const HALO_A = 0.85;', 'const HALO_A = 0.2;'],
+        ['no veil under the words', 4, B, 'part(halo.rgb).concat([veil])', 'part(halo.rgb).concat([0])'],
+        ['no veil by day: the map\'s names run into our words', 4, L, '0.68,\n        0.5\n', '0.68,\n        0\n'],
+        ['a dark veil by day', 4, B, "'u_veil', part(halo.rgb)", "'u_veil', part(x.w.shadow.rgb)"],
+        ['a thin halo under a tone', 4, B, 'day: 0.92, night: 0.85 }', 'day: 0.2, night: 0.2 }'],
         ['the bar without its halo', 4, B, "part(halo.rgb).concat([this.halo(halo, n.code !== 'n' ? tone : '').a])", 'part(halo.rgb).concat([0])'],
         ['the sign as dim at night as in the box', 4, B, 'night: night < 1 ? night : 0,', 'night: night < 1,'],
         ['the veil runs on to BMW\'s number', 4, L, '532,\n        577', '590,\n        640'],
         ['the veil has an edge', 4, L, '"soft": 84', '"soft": 8'],
         ['the picture stands on the line under the speed', 5, L, '391,\n        499,\n        100\n      ],\n      "text"', '391,\n        491,\n        100\n      ],\n      "text"'],
+        ['a limit of three digits in the small ones', 5, B, 'F.sign[n.sign > 99 ? 1 : 0]', 'F.sign[0]'],
+        ['the fault\'s camera is not struck out', 6, B, "if (b.form === 'fault') {           //", 'if (false) {           //'],
+        ['the fault\'s card is spent with the map away', 6, B, 'a.now(!!(h.stock && h.stock.unseen()))', 'a.now()'],
+        ['... by the warnings\' box, which this theme has not', 6, H, 'this.alerts.now(!!(this.stock && this.stock.unseen()))', 'this.alerts.now()'],
+        ['... with the theme\'s layers gone', 6, 'shared/stock_map.js', 'return !!this.timer && !this.open;', 'return !!this.w && !this.open;'],
         ['a message of BMW takes the camera away', 6, B, 'a.raised().red ? null : a._cam(true)', 'null'],
         ['the fault makes the speed amber', 6, B, 'return n && !n.fault &&', 'return n &&'],
         ['the cameras\' show is not offered here', 6, H, "if (!camOwn && !this._alertWidgets()) return 'noWidgets';", "if (!this._alertWidgets()) return 'noWidgets';"],
         ['BMW\'s own show is offered here', 6, H, "if (!camOwn && !this._alertWidgets()) return 'noWidgets';", ''],
+        ['the shader\'s bar always full', 7, 'shared/shaders.js', 'len * u_val), q.y)) - h;', 'len), q.y)) - h;'],
+        ['the shader\'s red halo on BMW\'s number', 7, 'shared/shaders.js', '(1.0 - smoothstep(16.0, 34.0, r)) * foot);', '(1.0 - smoothstep(16.0, 34.0, r)));'],
+        ['the shader\'s veil twice as wide', 7, 'shared/shaders.js', 'smoothstep(0.0, u_soft, length(', 'smoothstep(0.0, u_soft * 2.0, length('],
         ['the pictures of the HUD have grown', 7, D, 'const k = s / 40;', 'const k = s / 36;'],
         ['the sign of the other themes in another font', 7, D, "const face = font || 'ru_title'", "const face = font || 'ru_artist'"],
     ];
@@ -428,8 +527,7 @@ function mutants() {
         edits.forEach((e, i) => fs.writeFileSync(path.join(tmp, e[0]), was[i]));
         if (hit.length) console.log('ok   caught: ' + m[0] + ' (' + hit.length + ': ' + hit[0].slice(5, 105) + ')'); else { bad++; console.log('FAIL not caught: ' + m[0]); }
     });
-    const rm = (p) => { if (fs.lstatSync(p).isDirectory()) { fs.readdirSync(p).forEach((f) => rm(path.join(p, f))); fs.rmdirSync(p); } else fs.unlinkSync(p); };
-    rm(tmp);
+    rmAll(tmp);
     console.log((list.length - bad) + ' of ' + list.length + ' caught');
     process.exit(bad ? 1 : 0);
 }

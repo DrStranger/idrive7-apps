@@ -270,11 +270,11 @@
  *             our words left and right [{ at: [x, y, w, h], showWhen, hug: [ids of "hugged" texts] }], "shade" [white, at
  *             night] how much of the map a slate veil round the ones shown now takes at most: no edge, never black; "day"
  *             { color, shadow } those words with the sun up: dark on a white map, no veil.
- *   camblock  (0.41.0, "BMW + map" alone: cam_block.js) image layer; a speed camera, large: "sign" [middle x, y, px], "text" [left
- *             edge, room], "lines" { dist, avg, words, fault: what each line stands on (y), lone }, "fonts" { sign, big, unit,
- *             words, fault, line, sub } (a list: the first that fits)
+ *   camblock  (0.42.0, "BMW + map" alone: cam_block.js) image layer; a speed camera, large: "sign" [middle x, y, px], "text" [left
+ *             edge, room], "lines" { dist, avg, words, fault: what each line stands on (y), lone }, "fonts" { sign [up to 2
+ *             digits, 3], big, unit, words, fault, line, sub } (these a list: the first that fits)
  *   camglow   (with it) effect layer under it: the veil round the words ("foot" [y0, y1] its lower end, "soft" px, "shade" as
- *             contour's), the "bar" [x, y, w, h], the red halo of the "sign". A text with "camTone": true (the speed) takes
+ *             contour's, a third by day), the "bar" [x, y, w, h], the red halo of the "sign". A text with "camTone": true (the speed) takes
  *             the camera's colour over the limit
  * "shadow" { r, a, rgb } on a text or a nav (0.41.0): a soft dark halo r px wide, for words on a map with no ground of theirs;
  * the widget is 2 r larger on every side than what it says.
@@ -443,7 +443,7 @@ const shaders = require('./shaders');
 const calibration = require('./calibration');
 const Car = require('./kit/car');
 const Waze = require('./waze');
-const CamBlock = require('./cam_block');            // 0.41.0: a camera large under the speed ("BMW + map")
+const CamBlock = require('./cam_block');            // 0.42.0: a camera large under the speed ("BMW + map")
 const StockMap = require('./stock_map');            // 0.41.0: the theme "BMW + map": the map cut out, BMW's own dials round it
 const Screen = require('./screen');
 const badges = require('./badges');
@@ -2861,10 +2861,11 @@ class HudApp {
     /**
      * The note in the theme's warnings box now, or null: alerts.now(). In a theme with a limit sign of its own (widget
      * "limit", 0.39.0 Map) a speed camera under its limit is in the box for its first CAM_PLATE_MS only, then the sign and
-     * the distance beside the speed say it alone; over the limit, without a limit, and any other note: as everywhere.
+     * the distance beside the speed say it alone; over the limit, without a limit, and any other note: as everywhere. While "BMW + map"
+     * is shut (0.42.0) it is asked only: a card that comes once a drive waits for the map.
      */
     _boxNote() {
-        const n = this.alerts ? this.alerts.now() : null;
+        const n = this.alerts ? this.alerts.now(!!(this.stock && this.stock.unseen())) : null;
         if (!this.limitUp || !n || n.kind !== 'cam') return n;
         const now = Date.now(), key = [n.head, n.sign, n.ahead, n.id].join('|'), p = this.camPlate;
         if (!p || p.key !== key || now < p.at) this.camPlate = { key, at: now };
@@ -4966,7 +4967,7 @@ class HudApp {
                 color2: w.color2 && role !== 'hot' ? color(this.theme, w.color2) : null,
                 glow: w.glow ? this.theme.glow : 0,
             });
-            this._blitDiff(x, pad ? hudText.shade(buf, w.w, w.h, day ? day.shadow : w.camTone && this.camBlock ? this.camBlock.halo(w.shadow, role) : w.shadow) : buf);
+            this._blitDiff(x, pad ? hudText.shade(buf, w.w, w.h, w.camTone && this.camBlock ? this.camBlock.halo(day ? day.shadow : w.shadow, role) : day ? day.shadow : w.shadow) : buf);
         } else if (w.type === 'icon') {
             const gone = this._iconGone(x);
             if (gone !== (x.gone || false)) {

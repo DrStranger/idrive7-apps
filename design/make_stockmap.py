@@ -82,15 +82,15 @@ DIGIT, WHITE, DARK = 30, 240, (31, 42, 56)      # a digit's width, BMW's white, 
 SLATE = [28, 36, 48]                # a phone's map by night, about: what is dark round our words is this, never black (the shader has it too)
 SHADOW = {'r': 10, 'a': 0.54, 'rgb': SLATE}      # under every word: a soft halo, no ground
 SHADE = [0.54, 0.68]                # how much of that veil lies on the map in the middle of the words, white and by night (their white is greyer then)
-# with the sun up a phone's map is white: the words are dark on it, as its own names are, with no veil; their halo is light, seen on a dark map alone
+# with the sun up a phone's map is white: the words are dark on it, as its own names are, with no veil but a camera's (CAM); their halo is light, seen on a dark map alone
 DAY = {'color': SLATE + [255], 'shadow': {'r': SHADOW['r'], 'a': 0.76, 'rgb': [246, 248, 252]}}
 PAD = 2 * SHADOW['r']
 # a speed camera, large under the line: the sign (its middle, how wide), the words beside it (their left edge, the room they have; the lines they
 # stand on, by what they say), the bar between them, all of it over BMW's own number at y 582: FOOT is where the veil on the map begins to go and is gone,
 # SOFT how wide it goes out elsewhere. The words' halo is a narrow one: a wide one is a pale plate where the map ends at the bottom
-CAM = {'sign': [391, 499, 100], 'text': [460, 340], 'bar': [461, 508, 216, 5], 'foot': [532, 577], 'soft': 84,
+CAM = {'sign': [391, 499, 100], 'text': [460, 340], 'bar': [461, 508, 216, 5], 'foot': [532, 577], 'soft': 84, 'shade': SHADE + [0.5],
        'lines': {'dist': [494, 543], 'avg': [494, 543], 'words': [497, 534], 'fault': [483, 514, 543], 'lone': 512},
-       'fonts': {'sign': 'k_speed', 'big': ['k_cam'], 'unit': 'ru_title@30', 'words': ['ru_title@40', 'ru_title@34', 'ru_title@30'],
+       'fonts': {'sign': ['k_speed', 'ru_title'], 'big': ['k_cam'], 'unit': 'ru_title@30', 'words': ['ru_title@40', 'ru_title@34', 'ru_title@30'],
                  'fault': ['ru_title@34', 'ru_title@30'], 'line': ['ru_title@25', 'ru_artist@22'], 'sub': ['ru_artist@22', 'ru_artist@20']}}
 
 
@@ -221,7 +221,7 @@ def build():
         T('speed', right - 3 * big['digit'], y, 3 * big['digit'], big['cell'], '{{speed}}', 'k_speed', 'fg', 'right', camTone=True),
         T('speed_unit', right + 14, base - small['base'], 74, small['cell'], '{{u:speedLc}}', 'k_label', 'fg'),
         # a speed camera, under the line: what lies under it, then its sign and its words
-        {'id': 'cam_glow', 'type': 'camglow', 'z': 4, 'x': 270, 'y': 380, 'w': 630, 'h': 198, 'sign': CAM['sign'], 'bar': CAM['bar'], 'foot': CAM['foot'], 'soft': CAM['soft'], 'shade': SHADE},
+        {'id': 'cam_glow', 'type': 'camglow', 'z': 4, 'x': 270, 'y': 380, 'w': 630, 'h': 198, 'sign': CAM['sign'], 'bar': CAM['bar'], 'foot': CAM['foot'], 'soft': CAM['soft'], 'shade': CAM['shade']},
         {'id': 'cam', 'type': 'camblock', 'own': True, 'z': 5, 'x': 334, 'y': 440, 'w': 486, 'h': 136, 'sign': CAM['sign'], 'text': CAM['text'], 'lines': CAM['lines'],
          'fonts': CAM['fonts'], 'shadow': dict(SHADOW, r=6)},
         # the song, where BMW has its own; off with the setting

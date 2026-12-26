@@ -165,9 +165,10 @@ class BmwAlerts {
     /**
      * The notification showing now, or null: the car's own first (with the setting off: nothing over it), the demo's
      * (alerts.demo) only while it has none (the cameras' own show also with the setting off), then ours (the run card,
-     * the tyres'), the camera last (with the setting off too).
+     * the tyres'), the camera last (with the setting off too). peek: asked only, the once-a-drive card «КАМЕРЫ НЕ РАБОТАЮТ» is
+     * not started by it (0.42.0: nobody would see it now).
      */
-    now() {
+    now(peek) {
         const on = this._on();
         const r = this._real();
         if (r) return on ? r : null;
@@ -176,7 +177,7 @@ class BmwAlerts {
         if (on) {
             try { const o = typeof this.own === 'function' ? this.own() || null : null; if (o) return o; } catch (e) { /* none */ }
         }
-        return this._cam(false);
+        return this._cam(peek);
     }
 
     /** The camera's note (alerts.cam), null on none or an error; peek: asked only (nothing started by it). */
