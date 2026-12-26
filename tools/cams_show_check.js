@@ -290,15 +290,15 @@ async function modelChecks() {
     }
     i18n.forceLanguage('ru');
     ok(!zb.length, '1 France and Monaco (zones only): no «камера» / «camera» in the box, the map head or the HUD; the distance to the zone, never to the point (SM22)', zb.join('; '));
-    // 0.41.0: the same note in few words, for a theme that draws the camera large (cam_block.js)
+    // 0.42.0: the same note in few words, for a theme that draws the camera large (cam_block.js); its units Latin in both languages, as the speed's there
     const BLOCK = [
-        [{ cam: { m: 350, lim: 60 } }, 'camera dist 350|м|Камера', 'camera dist 350|m|Speed camera'],
-        [{ cam: { m: 1240, lim: 60, drS: 4 } }, 'camera dist 1,2|км|Камера · оценка', 'camera dist 1.2|km|Speed camera · estimate'],
-        [{ cam: { kind: 'red', m: 120, lim: 0 } }, 'light dist 120|м|Светофор', 'light dist 120|m|Red light'],
-        [{ cam: { kind: 'section', m: 350, len: 12500, unofficial: true } }, 'camera dist 350|м|Средняя скорость · неофициально', 'camera dist 350|m|Average speed · unofficial'],
-        [{ cam: null, sec: { phase: 'in', avg: 134.4, lim: 130, left: 4200, len: 7000, unofficial: false, corridor: null, ticket: false, sinceS: 60 } }, 'camera avg 134||ещё 4,2 км (avg)', 'camera avg 134||4.2 km to go (avg)'],
-        [{ cam: { kind: 'zone', m: 820, len: 2000, cc: 'FR' } }, 'section dist 800|м|Зона контроля', 'section dist 800|m|Enforcement zone'],
-        [{ cam: { kind: 'zone', phase: 'in', m: 1210, len: 2000, cc: 'FR' } }, 'section words Зона контроля||ещё 1,2 км', 'section words Enforcement zone||1.2 km to go'],
+        [{ cam: { m: 350, lim: 60 } }, 'camera dist 350|m|Камера', 'camera dist 350|m|Speed camera'],
+        [{ cam: { m: 1240, lim: 60, drS: 4 } }, 'camera dist 1.2|km|Камера · оценка', 'camera dist 1.2|km|Speed camera · estimate'],
+        [{ cam: { kind: 'red', m: 120, lim: 0 } }, 'light dist 120|m|Светофор', 'light dist 120|m|Red light'],
+        [{ cam: { kind: 'section', m: 350, len: 12500, unofficial: true } }, 'camera dist 350|m|Средняя скорость · неофициально', 'camera dist 350|m|Average speed · unofficial'],
+        [{ cam: null, sec: { phase: 'in', avg: 134.4, lim: 130, left: 4200, len: 7000, unofficial: false, corridor: null, ticket: false, sinceS: 60 } }, 'camera avg 134||ещё 4.2 km (avg)', 'camera avg 134||4.2 km to go (avg)'],
+        [{ cam: { kind: 'zone', m: 820, len: 2000, cc: 'FR' } }, 'section dist 800|m|Зона контроля', 'section dist 800|m|Enforcement zone'],
+        [{ cam: { kind: 'zone', phase: 'in', m: 1210, len: 2000, cc: 'FR' } }, 'section words Зона контроля||ещё 1.2 km', 'section words Enforcement zone||1.2 km to go'],
         [{ cam: { kind: 'zone', phase: 'in', m: null, len: 300, cc: 'MC' } }, 'section words Зона контроля||', 'section words Enforcement zone||'],
         [{ cam: { kind: 'mobile', phase: 'in', m: null, len: 1000 } }, 'camera words Мобильная||здесь их часто ставят', 'camera words Mobile camera||often set up here'],
     ];

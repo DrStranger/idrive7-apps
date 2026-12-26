@@ -151,11 +151,11 @@ function headOf(g, w) {
 const iconOf = (g) => (g.type === 'red_light' ? 'light' : g.type === 'zone' ? 'section' : 'camera');
 /** «350 м» in two: the number, its unit. */
 function parts(s) { const i = s.lastIndexOf(' '); return [s.slice(0, i), s.slice(i + 1)]; }
-/** What a note says large (the top: block); tail: «· оценка», «· неофициально» or ''. */
-function blockOf(g, w, lang, tail) {
+/** What a note says large (the top: block); tail: «· оценка», «· неофициально» or ''. Its units are Latin in either language, as the speed's and the turn's beside it are. */
+function blockOf(g, w, tail) {
     const b = { icon: iconOf(g), form: 'dist', big: '', unit: '', line: '', sub: '', byAvg: g.kind === 'avg' && g.phase === 'inside' };
-    const what = headOf(g, w.short), left = isNum(g.shown) ? w.left(dist(g.shown, lang)) : '';
-    if (g.phase === 'ahead' && isNum(g.shown)) { const p = parts(dist(g.shown, lang)); b.big = p[0]; b.unit = p[1]; b.line = what + tail; } else if (b.byAvg) {
+    const what = headOf(g, w.short), left = isNum(g.shown) ? w.left(dist(g.shown, 'en')) : '';
+    if (g.phase === 'ahead' && isNum(g.shown)) { const p = parts(dist(g.shown, 'en')); b.big = p[0]; b.unit = p[1]; b.line = what + tail; } else if (b.byAvg) {
         b.form = 'avg'; b.big = isNum(g.avg) ? String(Math.round(g.avg)) : '--'; b.line = g.ticket ? w.ticket : (left || what) + tail;
     } else { b.form = 'words'; b.big = what; b.line = g.type === 'mobile_zone' ? w.mobileIn + tail : left ? left + tail : tail.replace(/^ · /, ''); }
     return b;
@@ -182,7 +182,7 @@ function noteOf(g, lang) {
     if (g.phase === 'ahead' && g.warn > 0 && isNum(g.m)) bar = clamp01(g.m / g.warn);
     else if (g.phase === 'inside' && g.len > 0 && isNum(g.m)) bar = clamp01(g.m / g.len);
     return { kind: 'cam', red: g.code === 'r', tone: g.code === 'n' ? 'cam' : '', head: headOf(g, w), title, sub, sign: g.lim > 0 ? g.lim : 0,
-        bar: Math.round(bar * 50) / 50, code: g.code, ahead: g.phase === 'ahead', dist: isNum(g.shown) ? dist(g.shown, 'en') : '', id: g.id || 0, block: blockOf(g, w, lang, more) };
+        bar: Math.round(bar * 50) / 50, code: g.code, ahead: g.phase === 'ahead', dist: isNum(g.shown) ? dist(g.shown, 'en') : '', id: g.id || 0, block: blockOf(g, w, more) };
 }
 /** The map head (Track): Latin capitals, the head font's characters only. */
 function headLine(g) {
