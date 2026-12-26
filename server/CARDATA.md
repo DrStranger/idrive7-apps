@@ -227,6 +227,7 @@ there now** (bit 0 of its status), which units answered, and what was cleared. T
 | has it | has it | there, `now` by the car |
 
 - **A unit that did not answer proves nothing**: its entries stay, but no longer as «есть сейчас»: «видели в машине 24 декабря». The page names it: «Не ответил: Тормоза и стабилизация. Что в нём, неизвестно.»
+  With one of them, whichever it is, the memory is never said to be empty: «прочитано не всё», also beside the number; the airbags, the brakes and the steering (`car_units.grave`) are named in the closed line already.
 - **«Есть сейчас» holds for a week** after the reading; then nobody can say it any more.
 - **What a unit names is there**, whatever its status byte says; gone is only what it no longer names.
 - **The airbags, the brakes, the steering**: an entry that is there now is `care` `soon`, whatever is known of its code.
@@ -245,6 +246,7 @@ BMW's own words for some 87 000 fault texts are in files that others have publis
 - **By itself**: the receiver looks once a minute. A new or changed file: it makes `data/dtc/ru.idx` (where in the Russian file each text stands; atomic, with a check sum) and goes on answering meanwhile. The file itself is never read whole into memory.
 - **Which text**: that of the unit's own type (the car tells the type; BMW's list does not), else the one of its address: `exact` true. Else by the code alone: `exact` false, with a word that it is another unit's. A code with several and nothing to choose by gets no title, and is asked of Claude as before.
 - No Russian for a text: BMW's English. Only the first 300 characters of a text are used.
+- **They stay his**: the pages and the app are behind his login; to a car its key gives them only for its own entries, 500 different codes in a day at most (API.md), so that a key in the wrong hands does not read the files out.
 - **Half a file, another file, a link**: the texts are off, `dtc_texts` in the log says why, nothing else suffers; put right, they are back within a minute.
 - To be rid of them: remove `data/dtc`. `RECV_DTC=off` leaves them unread. Leave the folder out of a backup that others can see.
 

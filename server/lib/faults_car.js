@@ -30,6 +30,8 @@
  *     came, but it never overrules BMW (faults.js join);
  *   - a clear is what the car did, told once: units, the ones that confirmed it. It takes no entry away: the reading after it does;
  *   - the same `at` again changes nothing; neither does an older one.
+ * What goes back is for the car's own entries, never a dictionary to ask: a reading that is not taken gets words only for what stands in the memory already, and BMW's own words
+ * (the owner's private files) go out for WORDS_MAX different codes of a car in a day.
  * Never logged: a code, a unit, a type. Only how many.
  */
 const path = require('path');
@@ -47,6 +49,7 @@ const BODY_MAX = 64 * 1024, ANSWER_MAX = 60 * 1024;             // (the car keep
 const UNITS_MAX = 128, LIST_MAX = 1000, SEEN_MAX = 1500, ATS = 20;
 const FILE_MAX = 512 * 1024;
 const NEW_MAX = 30, NEW_MS = 10 * MIN;          // readings of one car
+const WORDS_MAX = 500;                          // BMW's own words: different codes of one car in a day (a car's memory has some tens)
 const CODE_RE = /^[0-9A-F]{6}$/, TYPE_RE = /^[0-9A-F]{6}$/, KEY_RE = /^(0|[1-9]\d{0,2}):[0-9A-F]{6}$/, UNIT_RE = /^(0|[1-9]\d{0,2})$/;
 const HOW = ['ok', 'refused', 'silent'], SCOPES = ['stored', 'all'];
 
@@ -183,6 +186,7 @@ function take(M0, r, o) {
 function make(o) {
     const { cfg, log, rs, ctx } = o, dir = path.join(rs.root, 'faults');
     const fresh = new Map();                    // car -> the times of its new readings (cfg.now)
+    const told = new Map();                     // car -> Map(key and type of the unit -> when BMW's own words for it went out last)
     const tails = new Map();                    // car -> the end of its queue: one reading after the other
     let unreadAt = -Infinity;                   // when a file that cannot be read was said in the log
     const fileOf = (car) => path.join(dir, car + '.json');
@@ -227,18 +231,34 @@ function make(o) {
         return { stored: 'new', loose: t === null };
     }
 
-    /** What the codes that were sent mean, those that are there now first, as many as fit in an answer. */
-    async function words(car, r) {
-        const rank = (s) => (s & 1 ? 0 : inMemory(s) ? 1 : 2), keys = Array.from(r.list.keys()).sort((a, b) => rank(r.list.get(a)) - rank(r.list.get(b)));
-        const M = keys.length ? await read(car) : null, typeOf = (unit) => { const u = r.units.get(unit); return (u && u.type) || (M && own(M.units, String(unit)) ? M.units[unit].type : null); };
+    /** May BMW's own words for this code go out to this car today? One that went out already may again: the car asks with every reading. */
+    function mayTell(car, k, now) {
+        const m = told.get(car) || new Map();
+        told.set(car, m);
+        if (!m.has(k)) m.forEach((at, x) => { if (!(now - at < DAY && at <= now)) m.delete(x); });
+        if (!m.has(k) && m.size >= WORDS_MAX) return false;
+        m.set(k, now);
+        return true;
+    }
+
+    /** What the codes that were sent mean, those that are there now first, as many as fit in an answer. kept: the reading was not taken, so only what the memory has of it. */
+    async function words(car, r, kept) {
+        const M = r.list.size ? await read(car) : null;
+        const rank = (s) => (s & 1 ? 0 : inMemory(s) ? 1 : 2), keys = Array.from(r.list.keys()).filter((k) => !kept || (M !== null && own(M.seen, k))).sort((a, b) => rank(r.list.get(a)) - rank(r.list.get(b)));
+        const typeOf = (unit) => { const u = r.units.get(unit); return (u && u.type) || (M && own(M.units, String(unit)) ? M.units[unit].type : null); };
         const m = keys.length ? await o.texts(keys, typeOf) : new Map(), texts = {};
-        let size = 200, cut = 0;
+        const now = cfg.now();
+        let size = 200, cut = 0, held = 0;
         keys.forEach((k) => {
             const w = m.get(k);
             if (!w) return;
-            size += Buffer.byteLength(JSON.stringify(w)) + k.length + 4;
-            if (size > ANSWER_MAX) cut++; else texts[k] = w;
+            const s = Buffer.byteLength(JSON.stringify(w)) + k.length + 4;
+            if (size + s > ANSWER_MAX) { cut++; return; }
+            if (w.by === 'bmw' && !mayTell(car, k + ' ' + (typeOf(Number(k.split(':')[0])) || ''), now)) { cut++; held++; return; }
+            size += s;
+            texts[k] = w;
         });
+        if (held) log.warn('car_faults', { car, result: 'words', n: held });
         return Object.assign({ texts }, cut ? { cut } : {});
     }
 
@@ -277,7 +297,7 @@ function make(o) {
                 log.warn('car_faults', { car: a.car, result: 'later', reason: out.no });
                 return H.apiError(res, 404, 'none_yet', 'later', 3600);
             }
-            const w = await words(a.car, r);
+            const w = await words(a.car, r, out.stored !== 'new');
             log.info('car_faults', {
                 car: a.car, result: out.stored, n: r.list.size, used: Array.from(r.units.values()).filter((u) => u.how === 'ok').length, why: out.loose ? 'clock' : undefined, kind: r.cleared ? 'cleared' : undefined
             });
@@ -288,4 +308,4 @@ function make(o) {
     return { api: { '/api/v1/faults': { POST: post } }, read, cars, close: () => Promise.all(Array.from(tails.values())) };
 }
 
-module.exports = { cleanBody, whenOf, cleanMemory, take, isOlder, inMemory, stands, make, SEEN_MAX, GONE_MS, ANSWER_MAX, NEW_MAX, NEW_MS };
+module.exports = { cleanBody, whenOf, cleanMemory, take, isOlder, inMemory, stands, make, SEEN_MAX, GONE_MS, ANSWER_MAX, NEW_MAX, NEW_MS, WORDS_MAX };

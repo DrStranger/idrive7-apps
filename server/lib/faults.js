@@ -186,7 +186,7 @@ function join(L, M, now) {
     // not known what was there before: then not how much of it has come back either
     J.cleared = c && { at: c.t, units: c.units.length, back: c.known ? c.was.filter((k) => own(seen, k) && seen[k].gone === null && own(M.seen, k) && M.seen[k].gone === null && M.seen[k].last >= c.t).length : null, n: c.known ? c.was.length : null };
     const rank = (a) => { const i = FIRST.indexOf(a); return i < 0 ? FIRST.length : i; };
-    J.car_units = { ok: M.last.ok, refused: M.last.refused, silent: M.last.silent, names: M.last.deaf.slice().sort((a, b) => rank(a) - rank(b) || a - b).slice(0, NAMES_MAX).map(nameOf) };
+    J.car_units = { ok: M.last.ok, refused: M.last.refused, silent: M.last.silent, grave: SAFETY.filter((a) => M.last.deaf.indexOf(a) >= 0), names: M.last.deaf.slice().sort((a, b) => rank(a) - rank(b) || a - b).slice(0, NAMES_MAX).map(nameOf) };
     return J;
 }
 

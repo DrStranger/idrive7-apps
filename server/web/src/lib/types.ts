@@ -364,7 +364,7 @@ export type BmwNote = { tone: 'info' | 'warn' | 'ok'; title: string | null; text
  * tone dim: nothing to rely on now (the lock is not known, the server lost touch with BMW, or a trip ended after BMW's word); old: that
  * said in words, or that the car has been silent for days. nums_at: BMW's time of the figures. The pressures are the car's own readings,
  * target: the pressure the car itself wants for that wheel. faults: codes kept in the car's memory; faults_more: Bmw.faults has their list;
- * faults_care: the most that one of them asks for.
+ * faults_care: the most that one of them asks for; faults_part: some control units did not answer when the car read its memory, so that is not all.
  * lock, open (the parts in words) and times (BMW's time of each figure) are for the phone app.
  */
 export type BmwCar = {
@@ -384,6 +384,7 @@ export type BmwCar = {
   faults: number | null;
   faults_more: boolean;
   faults_care: 'soon' | 'show' | null;
+  faults_part?: boolean;
   lock: 'locked' | 'partly' | 'unlocked' | null;
   open: string[];
   times: { fuel_l: number | null; range_km: number | null; odo_km: number | null; tyres: number | null; volt: number | null };
@@ -435,8 +436,11 @@ export type Faults = {
   gone: Fault[];
   car_at?: number | null;
   cleared?: { at: number; units: number; back: number | null; n: number | null } | null;
-  /** how many control units answered that reading, and the names of those that did not: 8 at most, what matters most first */
-  car_units?: { ok: number; refused: number; silent: number; names?: string[] } | null;
+  /**
+   * how many control units answered that reading, and the names of those that did not: 8 at most, what matters most first; grave: the addresses of the airbags, the brakes and the
+   * steering among them (so the first of the names are theirs)
+   */
+  car_units?: { ok: number; refused: number; silent: number; grave?: number[]; names?: string[] } | null;
 };
 
 /**

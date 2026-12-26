@@ -43,8 +43,15 @@ function wipedOf(d: Faults): string | null {
   const back = !c.n || !isNum(c.back) ? '' : c.back === 0 ? ', ничего не вернулось' : ', ' + plural(c.back, 'вернулась', 'вернулось', 'вернулось') + ' ' + c.back;
   return 'Сброшено ' + longDate(c.at) + ': ' + what + back + '.';
 }
+/** How many control units did not say what they remember: with one of them it is never «нет». */
+const silentOf = (d: Faults) => (d.car_units ? d.car_units.refused + d.car_units.silent : 0);
+/** The airbags, the brakes, the steering among them: named in the closed line already (the first of the names are theirs). */
+function muteOf(d: Faults): string {
+  const names = (d.car_units?.names ?? []).slice(0, d.car_units?.grave?.length ?? 0);
+  return names.length ? plural(names.length, 'не ответил', 'не ответили', 'не ответили') + ': ' + names.join(', ') : '';
+}
 function deafOf(d: Faults): string | null {
-  const n = d.car_units ? d.car_units.refused + d.car_units.silent : 0;
+  const n = silentOf(d);
   if (n <= 0) return null;
   const names = (d.car_units?.names ?? []).slice(0, 4), who = names.length ? ': ' + names.join(', ') + (n > names.length ? ' и ещё ' + (n - names.length) : '') : ' ' + n + ' ' + plural(n, 'блок', 'блока', 'блоков');
   return plural(n, 'Не ответил', 'Не ответили', 'Не ответили') + who + '. Что в ' + (n === 1 ? 'нём' : 'них') + ', неизвестно.';
@@ -65,7 +72,7 @@ function plain(d: Faults): string {
       ...l.map((x) => '  ' + x.code + ': ' + [x.title ? x.title + ' (' + sureOf(x) + ')' : NONE.toLowerCase(), x.now === true && !isNum(x.last) ? 'есть сейчас' : toldOf(d, x), backOf(x)].filter(Boolean).join('; ')),
     ]);
   const head = isNum(d.car_at) ? ['Память ошибок', sourcesOf(d, longDate)] : ['Память ошибок по данным BMW на ' + longDate(d.at)];
-  return [...head, wipedOf(d), cutOf(d), deafOf(d), ...rows(d.items), ...(d.gone.length ? [awayOf(d) + ':', ...rows(d.gone)] : [])].filter((s) => s !== null).join('\n');
+  return [...head, wipedOf(d), cutOf(d), silentOf(d) > 0 ? 'Прочитано не всё.' : null, deafOf(d), ...rows(d.items), ...(d.gone.length ? [awayOf(d) + ':', ...rows(d.gone)] : [])].filter((s) => s !== null).join('\n');
 }
 
 /** busy: the server is looking for what nobody has explained yet */
@@ -131,15 +138,17 @@ function Fold({ title, children }: { title: React.ReactNode; children: React.Rea
 
 export function FaultList({ d }: { d: Faults }) {
   const [copied, setCopied] = useState(false);
-  const n = d.items.length, soon = d.items.filter((x) => x.care === 'soon').length, cut = cutOf(d);
+  const n = d.items.length, soon = d.items.filter((x) => x.care === 'soon').length, cut = cutOf(d), part = silentOf(d) > 0, mute = muteOf(d);
   const copy = () => navigator.clipboard.writeText(plain(d)).then(() => setCopied(true), () => setCopied(false));
   return (
     <div className="mt-6 max-w-3xl">
       <Fold
         title={
           <span>
-            {n > 0 ? 'Что за ошибки · ' + n + ' ' + plural(n, 'запись', 'записи', 'записей') : 'Память ошибок: записей нет'}
+            {n > 0 ? 'Что за ошибки · ' + n + ' ' + plural(n, 'запись', 'записи', 'записей') : part ? 'Память ошибок: прочитано не всё' : 'Память ошибок: записей нет'}
             {soon > 0 && <span className="text-warn"> · не откладывать: {soon}</span>}
+            {part && n > 0 && ' · прочитано не всё'}
+            {mute && <span className="text-warn"> · {mute}</span>}
           </span>
         }
       >
@@ -148,7 +157,7 @@ export function FaultList({ d }: { d: Faults }) {
           {n > 0 && 'Запись в памяти ещё не поломка: блоки помнят и старое, например разряженный аккумулятор или рывок связи.'}
           {d.items.some((x) => x.now === true) && ' «Есть сейчас» значит, что блок видел неисправность, когда память читали. Остальное блоки только помнят.'}
         </p>
-        {[wipedOf(d), cut, deafOf(d), n === 0 && d.whole && isNum(d.car_at) ? 'Ошибок в памяти нет.' : null].map((s) => s && <p key={s} className="mt-3 text-sm">{s}</p>)}
+        {[wipedOf(d), cut, deafOf(d), n > 0 || !isNum(d.car_at) ? null : part ? 'Блоки, которые ответили, ошибок не помнят.' : d.whole ? 'Ошибок в памяти нет.' : null].map((s) => s && <p key={s} className="mt-3 text-sm">{s}</p>)}
         <Units d={d} list={d.items} busy={d.busy} />
         {(d.busy || d.why) && <p className="text-muted-foreground mt-4 text-sm">{d.busy ? 'Ищу расшифровку новых кодов…' : d.why}</p>}
         {d.gone.length > 0 && (

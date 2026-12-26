@@ -246,6 +246,7 @@ function make(o) {
                 if (v.faults && v.faults.car_at !== null && v.faults.car_at > was) v.car.faults = v.faults.items.length;
                 v.car.faults_more = v.faults !== null && (v.faults.items.length + v.faults.gone.length > 0 || v.faults.car_at !== null);
                 v.car.faults_care = Faults.careOf(v.faults);
+                v.car.faults_part = deafOf(v.faults) > 0;
             }
             return v;
         } catch (e) {
@@ -295,6 +296,8 @@ function make(o) {
         return (b !== null && b.faults) || await carOwn(car) || (b === null ? Faults.none(null, Faults.OTHER_RU) : Faults.none(b.car ? b.car.faults : null, Faults.NONE_RU));
     }
 
+    /** How many control units did not say what they remember, when the car read its memory. */
+    const deafOf = (d) => (d && d.car_units ? d.car_units.refused + d.car_units.silent : 0);
     const figure = (v, dec, unit) => (isNum(v) ? X.num(v, dec) + ' ' + unit : '—');
     const whole = (v, unit) => (isNum(v) ? X.thousands(v) + ' ' + unit : '—');
     const when = (ms) => text.day(ms) + ' ' + text.hm(ms);
@@ -311,7 +314,7 @@ function make(o) {
         const row = (label, value) => '<tr><td>' + esc(label) + '</td><td>' + value + '</td></tr>';
         const hint = (words) => '<br><span class="muted">' + esc(words) + '</span>';
         return '<div class="wrap"><table>' + row(L.fuel, esc(fuel)) + row(L.range, esc(whole(c.range_km, 'км'))) + row(L.odo, esc(whole(c.odo_km, 'км'))) + row(L.volt, esc(figure(c.volt, 1, 'В'))) +
-            row(L.tyres, esc(tyres) + hint(L.tyresHint)) + row(L.service, service) + row(L.faults, esc(isNum(c.faults) ? String(c.faults) : '—') + hint(L.faultsHint)) + '</table></div>';
+            row(L.tyres, esc(tyres) + hint(L.tyresHint)) + row(L.service, service) + row(L.faults, esc(isNum(c.faults) ? c.faults + (c.faults_part ? ', ' + L.faultsPartToo : '') : '—') + hint(L.faultsHint)) + '</table></div>';
     }
 
     /** The list behind «Сохранённых ошибок», folded: by control unit, what is gone below. */
@@ -331,12 +334,14 @@ function make(o) {
             list.forEach((x) => { by.set(x.unit, (by.get(x.unit) || []).concat(x)); });
             return Array.from(by.values(), (l) => '<p><b>' + esc(l[0].unit_name) + '</b>' + (l[0].unit_short ? ' <span class="muted">' + esc(l[0].unit_short) + '</span>' : '') + '</p><ul>' + l.map(row).join('') + '</ul>').join('');
         };
-        const soon = d.items.filter((x) => x.care === 'soon').length, deaf = d.car_units ? d.car_units.refused + d.car_units.silent : 0;
+        const soon = d.items.filter((x) => x.care === 'soon').length, deaf = deafOf(d);
+        // (the first of the names are these)
+        const part = !deaf || !d.car_units.grave.length ? '' : ', ' + L.faultsMute(d.car_units.names.slice(0, d.car_units.grave.length));
         const theirs = d.at !== null && (!newer || d.items.some((x) => x.from === 'bmw')) ? L.faultsOld + when(d.at) : null, mine = own ? L.faultsCar + when(d.car_at) : null;
         const at = !own ? L.at + when(d.at) : (newer ? [mine, theirs] : [theirs, mine]).filter(Boolean).join('. ');
         const wiped = d.cleared ? '<p>' + esc(L.faultsWiped(text.day(d.cleared.at), d.cleared)) + '</p>' : '';
-        return '<details><summary>' + esc(d.items.length ? L.faultsShow + (soon ? L.faultsSoon(soon) : '') : L.faultsNone) + '</summary><p class="muted">' + esc(at) + '. ' + (d.items.length ? esc(L.faultsNote + (d.items.some((x) => x.now === true) ? ' ' + L.faultsNowNote : '')) : '') + '</p>' + wiped +
-            (d.whole ? '' : '<p><b>' + esc(L.faultsCut(d.items.length, d.n)) + '</b></p>') + (deaf ? '<p>' + esc(L.faultsDeaf(deaf, d.car_units.names)) + '</p>' : '') + (own && d.whole && !d.items.length ? '<p>' + esc(L.faultsClear) + '</p>' : '') + units(d.items) +
+        return '<details><summary>' + esc(d.items.length ? L.faultsShow + (soon ? L.faultsSoon(soon) : '') + (deaf ? ', ' + L.faultsPartToo : '') + part : deaf ? L.faultsPart + part : L.faultsNone) + '</summary><p class="muted">' + esc(at) + '. ' + (d.items.length ? esc(L.faultsNote + (d.items.some((x) => x.now === true) ? ' ' + L.faultsNowNote : '')) : '') + '</p>' + wiped +
+            (d.whole ? '' : '<p><b>' + esc(L.faultsCut(d.items.length, d.n)) + '</b></p>') + (deaf ? '<p>' + esc(L.faultsDeaf(deaf, d.car_units.names)) + '</p>' : '') + (own && !d.items.length && (deaf || d.whole) ? '<p>' + esc(deaf ? L.faultsHeard : L.faultsClear) + '</p>' : '') + units(d.items) +
             (d.busy || d.why ? '<p class="muted">' + esc(d.busy ? L.faultsBusy : d.why) + '</p>' : '') +
             (d.gone.length ? '<details><summary>' + esc((own ? L.faultsAway : L.faultsGone) + ': ' + d.gone.length) + '</summary>' + units(d.gone) + '</details>' : '') + '</details>';
     }

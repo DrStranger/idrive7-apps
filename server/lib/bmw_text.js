@@ -53,6 +53,9 @@ const LABEL = Object.freeze({
     faultsCut: (n, of) => 'BMW прислал не все коды' + (n < of ? ': ' + n + ' из ' + of : '') + '. Что в остальных, неизвестно.', faultsBack: 'вернулась ', faultsTimes: (n) => ' (уже ' + n + '-й раз)', faultsSoon: (n) => ', не откладывать: ' + n,
     faultsOwn: 'Память ошибок', faultsBmw: 'по описанию BMW', faultsCar: 'Прочитано в машине ', faultsOld: 'По данным BMW, ', faultsNow: 'есть сейчас', faultsWas: 'сейчас нет', faultsOnly: 'только по данным BMW', faultsSeen: 'видели в машине ',
     faultsClear: 'Ошибок в памяти нет.', faultsNone: 'Память ошибок: записей нет', faultsAway: 'Уже не в памяти', faultsNowNote: '«Есть сейчас» значит, что блок видел неисправность, когда память читали. Остальное блоки только помнят.',
+    // with a unit that did not answer it is never «нет»; the airbags, the brakes, the steering are named in the closed line already
+    faultsPart: 'Память ошибок: прочитано не всё', faultsPartToo: 'прочитано не всё', faultsHeard: 'Блоки, которые ответили, ошибок не помнят.',
+    faultsMute: (names) => X.plural(names.length, 'не ответил', 'не ответили', 'не ответили') + ': ' + names.join(', '),
     // names: of those that matter most, never all of a long list
     faultsDeaf: (n, names) => X.plural(n, 'Не ответил', 'Не ответили', 'Не ответили') + (names && names.length ? ': ' + names.slice(0, 4).join(', ') + (n > Math.min(4, names.length) ? ' и ещё ' + (n - Math.min(4, names.length)) : '')
         : ' ' + n + ' ' + X.plural(n, 'блок', 'блока', 'блоков')) + '. Что в ' + (n === 1 ? 'нём' : 'них') + ', неизвестно.',

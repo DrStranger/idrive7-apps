@@ -266,7 +266,7 @@ function misfit(b) {
     if (!Array.isArray(b.foot) || !b.foot.every((l) => typeof l === 'string' && !!l)) return 'foot';
     const c = b.car;
     if (c === null) return null;
-    if (Object.keys(c).join() !== 'at,head,tone,sub,old,nums_at,fuel_l,fuel_pct,range_km,odo_km,tyres,volt,service,faults,faults_more,faults_care,lock,open,times') return 'car keys: ' + Object.keys(c).join();
+    if (Object.keys(c).join() !== 'at,head,tone,sub,old,nums_at,fuel_l,fuel_pct,range_km,odo_km,tyres,volt,service,faults,faults_more,faults_care,faults_part,lock,open,times') return 'car keys: ' + Object.keys(c).join();
     if (c.faults_more !== !!(b.faults && b.faults.items.length + b.faults.gone.length) || [null, 'show', 'soon'].indexOf(c.faults_care) < 0 || [null, 'locked', 'partly', 'unlocked'].indexOf(c.lock) < 0 || !Array.isArray(c.open) || Object.keys(c.times).join() !== 'fuel_l,range_km,odo_km,tyres,volt' || !Object.values(c.times).every(num)) return 'the app\'s members';
     if (!num(c.at) || !num(c.nums_at) || typeof c.head !== 'string' || ['ok', 'warn', 'dim'].indexOf(c.tone) < 0 || !(c.sub === null || typeof c.sub === 'string') || !noteOk(c.old)) return 'car words';
     if (![c.fuel_l, c.fuel_pct, c.range_km, c.odo_km, c.volt, c.faults].every(num)) return 'car numbers';
@@ -1255,7 +1255,7 @@ async function checkAnswers() {
         JSON.stringify(x.st.json.fuel) === JSON.stringify({ level_l: null, range_km: null, at: null, l100: null, tank_km: null }), '7 connected: `state.bmw` is the very `car` object of /ui/api/car, after `last`; the trip\'s own fuel stays the trip\'s', [x.st.json.bmw, car]);
     is(car, { at: t, head: 'Машина закрыта', tone: 'ok', sub: 'Двери, окна, багажник и капот закрыты', old: null, nums_at: t - 2 * HOUR, fuel_l: 27, fuel_pct: 54, range_km: 380, odo_km: 61480,
         tyres: { fl: { bar: 2.4, target: 2.5 }, fr: { bar: 2.4, target: 2.5 }, rl: { bar: 2.5, target: 2.6 }, rr: { bar: 2.5, target: 2.6 } }, volt: 12.43, service: { text: 'через 9 000 км или в июне 2027', late: false }, faults: 4,
-        faults_more: false, faults_care: null, lock: 'locked', open: [], times: { fuel_l: t - 3 * HOUR, range_km: t - 3 * HOUR, odo_km: t - 3 * HOUR, tyres: t - 3 * HOUR, volt: t - 3 * HOUR } }, '7 ... that object, key by key');
+        faults_more: false, faults_care: null, faults_part: false, lock: 'locked', open: [], times: { fuel_l: t - 3 * HOUR, range_km: t - 3 * HOUR, odo_km: t - 3 * HOUR, tyres: t - 3 * HOUR, volt: t - 3 * HOUR } }, '7 ... that object, key by key');
     const m = main(x);
     ok(noScript(x) && x.old.text.indexOf(REFRESH) < 0 && m.indexOf('<h2>По данным BMW</h2><p class="muted">Данные на 24.12.2026 18:27</p><div class="box"><b>Машина закрыта</b><br>Двери, окна, багажник и капот закрыты</div>') > 0 &&
         m.indexOf('<tr><td>В баке</td><td>27 л</td></tr><tr><td>Запас хода</td><td>380 км</td></tr><tr><td>Пробег</td><td>61 480 км</td></tr><tr><td>Бортовая сеть</td><td>12,4 В</td></tr>') > 0 &&

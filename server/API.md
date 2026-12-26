@@ -252,6 +252,7 @@ Headers: `X-Car-Id` as for a segment; `Content-Type: application/json`; `Content
 
 - 200 `{"ok":true,"v":1,"stored":"new","texts":{"18:ABC001":{"ru":"…","sure":"known","care":"show","by":"table"}}}`. `stored`: `new`; `same`, this `at` is known; `older`, a later one is here: nothing was written then. `texts`: what the codes sent mean, only those that somebody has explained:
   `ru` one line of 300 characters at most, `sure` `known` or `likely`, `care` `soon`, `show` or null, `by` as in APP.md. The answer is at most 60 KiB: the entries that are there now go first, and `cut` says how many were left out.
+  No dictionary to ask: with `same` and `older` there are words only for the codes that the car's memory here has already, and BMW's own words (`by` `bmw`) go out for 500 different codes of a car in a day; what is over that is in `cut`.
 - 400 `bad_header` (never) with `detail`; 411, 413 `too_large` (64 KiB), 415 as above. 422 `bad_faults` (never): `detail` names the member that does not fit (`json`, `keys`, `v`, `at`, `scope`, `units`, `list`, `cleared`); a list that is wrong in one place is refused whole.
 - 403 `wrong_car` (later, 1800): `X-Car-Id` is not the key's car. 401 / 403 `pending` / 405 (Allow: POST) as above.
 - 404 `none_yet` (later, 3600): it cannot be written now. Not a 5xx, which would hold the car's trips back too.

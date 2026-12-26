@@ -247,7 +247,7 @@ function carOf(f, o, words) {
     return {
         at: watched !== null ? watched : heard, head: words.head(lock), tone, sub: words.sub(p), old,
         nums_at: newest(f, NUMBERS), fuel_l: val('fuel_l'), fuel_pct: val('fuel_pct'), range_km: val('range_km'), odo_km: val('odo_km'),
-        tyres, volt: val('volt'), service: km === null && ym === null ? null : words.service(km, ym, o.ymNow), faults: val('dtc_n'), faults_more: false, faults_care: null,       // report_bmw.js puts these two
+        tyres, volt: val('volt'), service: km === null && ym === null ? null : words.service(km, ym, o.ymNow), faults: val('dtc_n'), faults_more: false, faults_care: null, faults_part: false,       // report_bmw.js puts these three
         lock, open: p.open.map((n) => words.part(n)),
         times: { fuel_l: t('fuel_l'), range_km: t('range_km'), odo_km: t('odo_km'), tyres: newest(f, WHEELS.map((w) => 'tyre_' + w)), volt: t('volt') }
     };

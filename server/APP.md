@@ -54,7 +54,7 @@ the very answers of the site; new fields may come, none goes away within v1.
   oil: { ago, next, left, leftDays } | null,
   last: { car, trip, start, duration_ms, km } | null,
   bmw: { at, head, tone, sub, old, nums_at, fuel_l, fuel_pct, range_km, odo_km, tyres, volt, service, faults,
-         faults_more, faults_care, lock, open: ['<part>'], times: { fuel_l, range_km, odo_km, tyres, volt } } | null }
+         faults_more, faults_care, faults_part, lock, open: ['<part>'], times: { fuel_l, range_km, odo_km, tyres, volt } } | null }
 ```
 
 Times are ms, UTC. `bar` is at 20 °C, `raw` the car's own last reading. All of it is as of the end of the last trip that reached the server (`fuel.at`), not of now,
@@ -63,7 +63,7 @@ except `bmw`, BMW's own last word with BMW's time (`at`). No places in it: a wid
 `bmw` (since 0.41.0; `BmwCar` of `types.ts`, CARDATA.md) is absent (a receiver before 0.41), null (BMW not connected, or nothing heard yet), or an object: `at`, `nums_at` ms or null; `head`
 («Машина закрыта»), `tone` (`ok`, `warn`, `dim`) strings; `sub` a string or null; `old` null or `{ tone, title, text }`, `title` a string or null; `fuel_pct` is BMW's own and not of the tank's litres (9 l and 23 % at one moment, of 50): show it only without `fuel_l`; `fuel_l`, `fuel_pct`, `range_km`, `odo_km`, `volt`,
 `faults` numbers or null; `tyres` `fl`, `fr`, `rl`, `rr`, each `{ bar, target }`, numbers or null, as the car shows them (not at 20 °C); `service` null or `{ text, late }`, a string and a boolean. New
-members may come. Since 0.43.0: `faults_more` a boolean, true when `/api/app/v1/faults` has a list to open (`faults` is its length once the car has read the memory after BMW counted, 0.46.0); `faults_care` `soon`, `show` or null, the most that an entry of that list asks for (`care` below): with `soon` say so already here; `lock` `locked`, `partly`, `unlocked` or null (BMW did not say); `open` the parts that stand open, in words
+members may come. Since 0.43.0: `faults_more` a boolean, true when `/api/app/v1/faults` has a list to open (`faults` is its length once the car has read the memory after BMW counted, 0.46.0); `faults_care` `soon`, `show` or null, the most that an entry of that list asks for (`care` below): with `soon` say so already here; `faults_part` (0.46.0) true: control units did not answer when the car read its memory, so never «нет» by `faults` 0; `lock` `locked`, `partly`, `unlocked` or null (BMW did not say); `open` the parts that stand open, in words
 («окно водителя»), empty for none; `times` BMW's own time of each figure, ms or null. How the connection is, BMW's code and the buttons are not in it. The app 0.2.0 shows nothing of it yet.
 
 ### `GET /api/app/v1/faults?car=`
@@ -78,7 +78,7 @@ Everything that 0.46.0 added is a member more: an app that does not know them sh
             now: true | false | null, from: 'car' | 'bmw' | 'both', seen_car: ms | null }],
   gone: [the same with last: ms],
   car_at: ms | null, cleared: { at: ms, units: 14, back: 2 | null, n: 17 | null } | null,
-  car_units: { ok: 38, refused: 1, silent: 0, names: ['Тормоза и стабилизация'] } | null }
+  car_units: { ok: 38, refused: 1, silent: 0, grave: [41], names: ['Тормоза и стабилизация'] } | null }
 ```
 
 - `at` BMW's time of the list. `n` the count of its first tag. `whole` false: BMW cut the list off, `items` lacks some (or has them from an earlier reading) and nobody knows what they are: say that where the reader looks first,
@@ -88,7 +88,7 @@ Everything that 0.46.0 added is a member more: an app that does not know them sh
 - `now` (0.46.0): true, the unit saw the fault when the car read it last; false, it only remembers it; null, nobody can say now: `from` is `bmw` and BMW does not tell, or (`from` `car`, `both`) its unit did not answer the last reading, or that was over 7 days ago: then say «видели в машине» with `seen_car`, not «только по данным BMW».
   `from`: who has it now (of a gone one: who had it). `seen_car`: when the car saw it last. Say «есть сейчас» only with `now` true, and `car_at` beside a count of them.
 - `cleared` (0.46.0): the last time the memory was cleared, **in the car, by its own app**: `at`, `units` how many units confirmed it, `n` how many entries were there before, `back` how many of them the car itself has seen again since; both null when nobody knew what was there. `car_units`: how many units answered the
-  car's last reading, refused, or were silent, and `names` of those that did not answer (8 at most; the airbags, the brakes, the steering and the engine first): with `refused` + `silent` above 0 say so, an empty list is then not «nothing».
+  car's last reading, refused, or were silent, `names` of those that did not answer (8 at most; the airbags, the brakes, the steering and the engine first) and `grave`, the addresses of the airbags (1), the brakes (41) and the steering (48) among them, in the order of the names: with `refused` + `silent` above 0 an empty list is not «нет» and a short one not «ничего срочного»: «прочитано не всё», and with something in `grave` its names in the heading.
 - `unit` the control unit's address; `unit_name` ours, «Блок 0x2A» when it is not known; `unit_short` BMW's.
 - `title` what the entry means, 160 characters at most; null: nobody has explained this code. Then `sure` and `by` are null too, and `text` may say what **kind** of entry it is: never show that as the meaning. With a `title`, `text` (300 at most) says more about it, also that by his papers or marks the work was done since and the entry may be left over: show it under the title.
   A `title` null is not «harmless»: units 1 (airbags), 41 (brakes) and 48 (steering) deserve a word of their own then.
