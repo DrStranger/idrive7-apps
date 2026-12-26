@@ -937,7 +937,7 @@ function mutants() {
         ['the map fades out before the glow: black round it', L, '"feather": 15,', '"feather": 60,'],
         ['a map darker at the rim than on the photos', L, '"light": 0.46', '"light": 0.2'],
         ['the map on the digits of the road sign', L, '"foot": [\n        260,\n        610,', '"foot": [\n        260,\n        624,'],
-        ['the band lies along the bottom, over BMW\'s arrow', L, '760,\n          666\n        ],\n        [\n          1160,\n          666', '760,\n          618\n        ],\n        [\n          1160,\n          618'],
+        ['the band lies along the bottom, over BMW\'s arrow', L, '760,\n          666\n        ],\n        [\n          1160,\n          666', '760,\n          642\n        ],\n        [\n          1160,\n          642'],
         ['a band so wide that BMW\'s own map is seen through it', L, '"under": 155', '"under": 200'],
         ['"up to the numbers" is the shape that lies under them', S, "return this._edge() === 'clear' ? this.w.clear : this.w;", 'return this.w;'],
         ['dark words by night too', S, '!h._sunNight() && this.w.day', 'this.w.day'],
