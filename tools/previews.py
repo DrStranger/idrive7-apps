@@ -137,7 +137,8 @@ def shot(port, size, target, out, phone=None, under=None):
 
 def pack(img, size, step=1):
     # step: the colours in steps of it (a drawn picture's smooth edges: 8 is not seen and halves the file)
-    im = img.resize(size, Image.LANCZOS)
+    # a street map is made smaller by plain averages: they leave no fine waves beside its lines, which pack badly
+    im = img.resize(size, Image.BOX if step >= 16 else Image.LANCZOS)
     if step > 1:
         im = im.point(lambda v: min(255, (v + step // 2) // step * step))
     im = im.convert('RGBA')
