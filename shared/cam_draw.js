@@ -8,7 +8,7 @@
  *       the limit in the theme's ink [12, 12, 14] in ru_title at the largest px from 12 to 40 whose number's ink (its
  *       pixels, not the glyphs' advance: «130» on a 44 px sign was 12 px tall by the advance) is at most 0.8 of the disc
  *       across and 0.55 of it high, its corners inside the disc (found once per d and number of digits). opts: { text:
- *       hud_text.of('panel'), night, ink, font, max (0.41.0, a large sign: another font than ru_title, and its largest px
+ *       hud_text.of('panel'), night, ink, font, max (0.42.0, a large sign: another font than ru_title, and its largest px
  *       than 40) }. No limit: the disc alone. Edges smoothed by the distance to the circle (as icons.js ring / disc).
  *   signPx(text, d, digits, font, max)      that px (the tests)
  *   icon(cv, kind, cx, cy, s, col)          a white sign's picture (below), s px across: 40 on the HUD, its strokes as thick

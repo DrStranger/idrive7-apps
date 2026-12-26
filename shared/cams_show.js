@@ -14,7 +14,7 @@
  *                                      drive's line, the file gone (the app's exit)
  *   show.note(t, peek)                 the cluster's box: the camera's notification, the «КАМЕРЫ НЕ РАБОТАЮТ» card, or
  *                                      null; { kind: 'cam', red, tone, head, title, sub, sign, bar, code, ahead,
- *                                      dist (Latin: «350 m», the theme's sign), id (one target), block (0.41.0) }.
+ *                                      dist (Latin: «350 m», the theme's sign), id (one target), block (0.42.0) }.
  *                                      block: the same in few words, for a theme that draws the camera large (cam_block.js):
  *                                      { icon: 'camera' | 'light' | 'section' (the sign without a limit), form: 'dist' (how far,
  *                                      what it is) | 'avg' (inside a section: our average, what is left) | 'words' (inside a zone:

@@ -950,9 +950,7 @@ Object.assign(RU, {
     'Song on the map': 'Музыка на карте',
     'a new theme: BMW\'s own dials, the map between them': 'новая тема: приборы BMW, между ними карта',
     'The {0} theme: BMW\'s own dials stay as they are, the phone\'s map lies under their numbers': 'Тема «{0}»: приборы BMW остаются как есть, карта телефона лежит под их цифрами',
-    'On the map: the speed, the turn and the song': 'На карте: скорость, поворот и песня',
-    'A speed camera is large there, under the speed: its sign and how far': 'Камера там крупно, под скоростью: знак и сколько до неё',
-    'Too fast: the speed turns amber, then red': 'Едете слишком быстро — скорость желтеет, потом краснеет',
+    'On the map: the speed, the turn, a camera\'s limit and the song': 'На карте: скорость, поворот, ограничение перед камерой и песня',
     'The song goes off here: {0}': 'Песню можно убрать: {0}',
     'A warning of BMW comes up: the map makes room for it by itself': 'Появилось сообщение BMW — карта сама освобождает место',
     'No phone, no map, a fault: BMW\'s own cluster stays': 'Нет телефона, карты или что-то сломалось — остаётся приборка BMW',
@@ -960,6 +958,14 @@ Object.assign(RU, {
     'Nothing to set up': 'Настраивать ничего не нужно',
     'Update Cluster renderer in the Store first: without it the theme is not in the list': 'Сначала обновите в Store Cluster renderer: без него темы в списке нет',
     'Parked: are BMW\'s numbers easy to read on the map? If not, change its edge: {0}': 'На стоянке: цифры BMW на карте видно хорошо? Если нет, смените край: {0}',
+    // «Что нового» 0.42
+    'speed cameras large on {0}': 'камеры крупно на теме «{0}»',
+    'The {0} theme: a speed camera stands large under the speed, its sign and how far': 'Тема «{0}»: камера крупно под скоростью — знак и сколько до неё',
+    'Too fast: the speed turns amber, then red': 'Едете слишком быстро — скорость желтеет, потом краснеет',
+    'From where it is red: {0}': 'С какого превышения красный: {0}',
+    'Inside a section: your average and what is left of it': 'На участке — ваша средняя скорость и сколько осталось',
+    'See all of it parked: {0}': 'Посмотреть всё на стоянке: {0}',
+    'Parked, press {0}: at night is the sign too bright, in the sun is the amber seen?': 'На стоянке нажмите {0}: ночью знак не слепит? На солнце жёлтый видно?',
 });
 Object.assign(RU, {
     'Map': 'Карта',
@@ -1680,19 +1686,8 @@ Object.assign(RU, {
     'BMW\'s warning: none has come yet': 'Предупреждение BMW: ещё не приходило',
     'BMW\'s warning: came {0}, theme {1}': 'Предупреждение BMW: пришло {0}, тема {1}',
     'To test: engine on, lever in P, open a door': 'Проверка: двигатель работает, рычаг в P, откройте дверь',
-    // «Что нового» 0.39, 0.41
+    // «Что нового» 0.41
     'On the cluster card: its arrows or its picture. For a drive mode: {0}': 'На карточке приборов: стрелки или картинка. Для режима езды: {0}',
-    // «Что нового» 0.39
-    'a new theme: the map across the whole cluster': 'новая тема: карта на весь экран приборов',
-    'The {0} theme: the phone\'s map fills the screen, speed and revs run round its edge': 'Тема «{0}»: карта телефона на весь экран, скорость и обороты по краям',
-    'The turn, the music and BMW\'s warnings show over the map': 'Поворот, музыка и предупреждения BMW — поверх карты',
-    'Without the phone\'s map the scales stay and the middle is dark': 'Нет карты телефона — шкалы остаются, середина тёмная',
-    'Before a speed camera its limit stands by the speed': 'Перед камерой рядом со скоростью стоит её лимит',
-    'The road\'s own limit does not reach us: BMW does not give it to apps': 'Знака самой дороги нет: BMW не отдаёт его приложениям',
-    'It is the phone\'s picture enlarged: small street names are a little soft': 'Это увеличенная картинка телефона: мелкие названия улиц чуть размыты',
-    'How bright the map is at night: the tile {0}': 'Яркость карты ночью: плитка {0}',
-    'With the arrows beside the cluster\'s picture find the theme {0}': 'Стрелками у картинки приборов найдите тему «{0}»',
-    'Parked, look from the driver\'s seat: are the scales and the edges seen whole? Take a photo': 'На стоянке посмотрите с водительского места: шкалы и края видны целиком? Сделайте фото',
     // 0.40: «Свои приборы» (page_dash.js)
     'Ready-made': 'Готовые',
     'Your own': 'Свои',

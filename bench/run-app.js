@@ -101,7 +101,7 @@ const CAM_PRESETS = {
     mobile: { cam: CAM({ kind: 'mobile', phase: 'in', m: null, warn: null, len: 1000, lim: 50 }), speed: 54 },
     unofficial: { cam: CAM({ kind: 'section', lim: 130, m: 350, warn: 900, len: 12500, unofficial: true, cc: 'RS' }), speed: 128 },
     estimate: { cam: CAM({ drS: 6 }), speed: 58 }, ticket: { cam: null, sec: SEC({ avg: 137, left: null, len: 0, unofficial: true, corridor: 'A1', ticket: true }), speed: 140 },
-    // 0.41.0, the pictures of "BMW + map": well over, over by 10 (amber with a tolerance of 10), a section's average just over, the fault's card
+    // 0.42.0, the pictures of "BMW + map": well over, over by 10 (amber with a tolerance of 10), a section's average just over, the fault's card
     point_fast: { cam: CAM(), speed: 112 }, point_ten: { cam: CAM({ lim: 80, m: 250 }), speed: 90 }, avg_a: { cam: null, sec: SEC({ avg: 134 }), speed: 128 }, fault: { fault: 'pos', speed: 87 },
 };
 function camPreset(name) {

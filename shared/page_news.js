@@ -45,12 +45,23 @@ function menu() {
 // 0.38: they never speak of removing the old map app: only the card on the main screen does, once it is safe (page_status.js)
 const NEWS = [
     {
+        v: '0.42',
+        head: () => L('speed cameras large on {0}', L('BMW + map')),
+        items: () => [
+            [L('The {0} theme: a speed camera stands large under the speed, its sign and how far', L('BMW + map')), L('Nothing to set up')],
+            [L('Too fast: the speed turns amber, then red'), L('From where it is red: {0}', menu('Cameras', 'Red when over by'))],
+            [L('Inside a section: your average and what is left of it'), L('See all of it parked: {0}', menu('Cameras', 'Show on the cluster'))],
+        ],
+        todo: () => [
+            L('Parked, press {0}: at night is the sign too bright, in the sun is the amber seen?', menu('Cameras', 'Show on the cluster')),
+        ],
+    },
+    {
         v: '0.41',
         head: () => L('a new theme: BMW\'s own dials, the map between them'),
         items: () => [
             [L('The {0} theme: BMW\'s own dials stay as they are, the phone\'s map lies under their numbers', L('BMW + map')), L('On the cluster card: its arrows or its picture. For a drive mode: {0}', menu('More', 'Themes by mode'))],
-            [L('On the map: the speed, the turn and the song'), L('The song goes off here: {0}', menu('More', 'Cluster look'))],
-            [L('A speed camera is large there, under the speed: its sign and how far'), L('Too fast: the speed turns amber, then red')],
+            [L('On the map: the speed, the turn, a camera\'s limit and the song'), L('The song goes off here: {0}', menu('More', 'Cluster look'))],
             [L('A warning of BMW comes up: the map makes room for it by itself'), L('No phone, no map, a fault: BMW\'s own cluster stays')],
             [L('The other themes: the pointers of the speed and the revs move quicker and evenly'), L('Nothing to set up')],
         ],
@@ -71,20 +82,6 @@ const NEWS = [
         todo: () => [
             L('Update your server first: the dashboards are drawn on it'),
             L('Parked, look from the driver\'s seat: is the speed seen well, are the edges whole? Take a photo'),
-        ],
-    },
-    {
-        v: '0.39',
-        head: () => L('a new theme: the map across the whole cluster'),
-        items: () => [
-            [L('The {0} theme: the phone\'s map fills the screen, speed and revs run round its edge', L('Map')), L('On the cluster card: its arrows or its picture. For a drive mode: {0}', menu('More', 'Themes by mode'))],
-            [L('The turn, the music and BMW\'s warnings show over the map'), L('Without the phone\'s map the scales stay and the middle is dark')],
-            [L('Before a speed camera its limit stands by the speed'), L('The road\'s own limit does not reach us: BMW does not give it to apps')],
-            [L('It is the phone\'s picture enlarged: small street names are a little soft'), L('How bright the map is at night: the tile {0}', menu('Map', 'Map at night'))],
-        ],
-        todo: () => [
-            L('With the arrows beside the cluster\'s picture find the theme {0}', L('Map')),
-            L('Parked, look from the driver\'s seat: are the scales and the edges seen whole? Take a photo'),
         ],
     },
 ];
