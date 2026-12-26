@@ -113,7 +113,7 @@
  * (the kit's store), set again it stays.
  * 0.36.0 (packageLists, the last look): PK1 the calibrations in no hudLayout option yet taken by the engine; PK2 app.json
  * texts.ru for the Store; PK3 the package's notes; PK4 no RHMI component of a hidden setting (mgu.js; build.py with
- * python3); PK5 the CHANGELOG entry of this version gives this suite's count (Node 8's skips included).
+ * python3); PK6 the package made here is under its limit (python3); PK5 the CHANGELOG entry of this version gives this suite's count (Node 8's skips included).
  * 0.38 (bmwLook, oneAppLines, hudFaults, camsNowhere, oneAppCards, mapRows): BMW's own cluster as the cluster's first look: ‹ › over it and back,
  * 15 cards in the gallery (16 for a mode with «the same»), «BMW с картой» with its picture only while the phone's map is
  * known to be on for the cluster, the hint and «Вижу карту» (bmwMapSeen), a pick that turns the switch on, the choice
@@ -5494,7 +5494,7 @@ async function packageLists() {
     ok(!werr && hiddenKeys.indexOf('SET_C_INSPORTIND') >= 0 && !boundHidden.length && asked.indexOf('SET_C_HUDLAYOUT') >= 0,
         T + ' PK4 (PKG-5): kit mgu.js binds no RHMI component of a hidden setting (' + hiddenKeys.length + ': c_inSportInd, c_inHybrid…), the others as before', werr || JSON.stringify(boundHidden));
     const py = childProcess.spawnSync('python3', ['--version'], { encoding: 'utf8' });
-    if (py.error || py.status !== 0) { skip(T + ' PK4 (PKG-5): build.py makes no drop-down of a hidden setting', 'no python3'); return; }
+    if (py.error || py.status !== 0) { skip(T + ' PK4 (PKG-5): build.py makes no drop-down of a hidden setting', 'no python3'); skip('PK6 the package\'s size', 'no python3'); return; }
     const script = ['import json, sys, os', 'sys.path.insert(0, os.path.join(sys.argv[1], "kit", "tools"))', 'import build',
         'spec = json.load(open(os.path.join(sys.argv[1], "apps", "cat_clusters", "app.json")))',
         'xml, ui, strings, ids = build.build_ui(spec)',
@@ -5506,6 +5506,22 @@ async function packageLists() {
     const shownKeys = APP_JSON.settings.filter((x) => !x.hidden).map((x) => 'SET_' + x.key.toUpperCase());
     ok(!!names && !names.some((n) => hiddenKeys.indexOf(n) >= 0) && shownKeys.every((n) => names.indexOf(n) >= 0),
         T + ' PK4 (PKG-5): build.py\'s RHMI settings: every shown setting, no hidden one (SET_C_INSPORTIND, SET_C_INHYBRID…)', names ? JSON.stringify(names.filter((n) => hiddenKeys.indexOf(n) >= 0)) : clip(String(r.stderr), 300));
+    // PK6 (0.41.0): the package as the Store makes it, in a folder of its own, with a stand-in of BMW's SDK (it is not in the repository and weighs next to
+    // nothing). The limits are ours: a car downloads this at every update, so what makes it grow is to be seen. 0.40.0 was 5279 and 5236; a picture of a theme
+    // is 60 to 100, a font 20 to 60. Raise them only knowing what for
+    const LIMIT = { mgu: 5400, tgz: 5350 }, tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'page_check-package-'));
+    const make = ['import os, sys', 'sys.dont_write_bytecode = True', 'root, tmp = sys.argv[1], sys.argv[2]', 'sys.path.insert(0, os.path.join(root, "kit", "tools"))', 'import build',
+        'build.DIST, build.SDK = os.path.join(tmp, "dist"), os.path.join(tmp, "sdk")', 'os.makedirs(build.SDK)',
+        'open(os.path.join(build.SDK, "index.js"), "w").write("\\n")', 'open(os.path.join(build.SDK, "package.json"), "w").write("{\\"name\\":\\"oap-sdk\\",\\"version\\":\\"24.0.0\\"}")',
+        'build.build("cat_clusters", "en")',
+        'print(" ".join("%s:%d" % (f.rsplit(".", 1)[1], os.path.getsize(os.path.join(build.DIST, f))) for f in sorted(os.listdir(build.DIST)) if f.endswith((".mgu", ".tgz"))))'].join('\n');
+    const b = childProcess.spawnSync('python3', ['-c', make, ROOT, tmp], { encoding: 'utf8' }), kib = {};
+    String(b.stdout).trim().split('\n').pop().split(' ').forEach((q) => { const m = q.match(/^(mgu|tgz):(\d+)$/); if (m) kib[m[1]] = Number(m[2]) / 1024; });
+    const gone = (p) => { if (fs.lstatSync(p).isDirectory()) { fs.readdirSync(p).forEach((f) => gone(path.join(p, f))); fs.rmdirSync(p); } else fs.unlinkSync(p); };
+    gone(tmp);
+    ok(b.status === 0 && kib.mgu > 1000 && kib.tgz > 1000 && kib.mgu <= LIMIT.mgu && kib.tgz <= LIMIT.tgz, 'PK6 the package is at most ' + LIMIT.mgu + ' KiB (.mgu) and ' + LIMIT.tgz + ' KiB (.tgz)',
+        JSON.stringify(kib) + (b.status ? clip(String(b.stderr), 300) : ''));
+    info('PK6 the package', '.mgu ' + (kib.mgu || 0).toFixed(1) + ' KiB, .tgz ' + (kib.tgz || 0).toFixed(1) + ' KiB');
 }
 
 /* ---------------- 0.38: one app for the phone's map ---------------- */
@@ -5592,7 +5608,7 @@ async function stockLook(lang) {
     s = await pressKey(w, s, 'pick:near');
     const near = w.store.get('c_stockEdge');
     s = await pressKey(w, s, 'set:stockMusic');
-    ok(was && picks === 'pick:as pick:near pick:far pick:clear pick:close' && near === 'near' && w.store.get('c_stockMusic') === false && s.label(s.keys.indexOf('set:stockEdge')).indexOf(R ? 'под цифрами, чуть шире' : 'under them, a little wider') >= 0,
+    ok(was && picks === 'pick:as pick:near pick:far pick:clear pick:close' && near === 'near' && w.store.get('c_stockMusic') === false && s.label(s.keys.indexOf('set:stockEdge')).indexOf(R ? 'край чуть больше' : 'under them, a little wider') >= 0,
         T + ': Cluster look: «' + EDGE + '» (under the numbers, a little wider, a little narrower, up to them) and «' + SONG + '», written as c_stockEdge and c_stockMusic', J([was, picks, near, w.store.get('c_stockMusic')]));
     // 4. the map comes: the theme is up and the card says its own line; the mask refused, the map off in the themes: the main line says why
     const h = eng(w, 'cluster'), feed = (j) => { h.waze._poll = () => {}; h.waze._update(h.waze.constructor._statusOf(j)); };

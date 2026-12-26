@@ -322,12 +322,12 @@ def main():
                 post(port, '/setting', {'key': p + 'hudLayout', 'value': name})
             if phone:                    # the phone's map up for this one only
                 post(port, '/setting', {'key': 'c_mapInTheme', 'value': True})
-                post(port, '/api/toggles', {'map': True})
+                post(port, '/api/toggles', {'map': True, 'night': phone == 'night'})      # our words on it as at that hour
             time.sleep(6 if under else 4)
             png = os.path.join(raw, name + '.png')
             shot(port, sz['src'], engine, png, phone, under)
             if phone:
-                post(port, '/api/toggles', {'map': False})
+                post(port, '/api/toggles', {'map': False, 'night': False})
             whole = Image.open(png).convert('RGB')
             img = whole.crop(sz['crop'])
             out[name + suffix] = {'units': UNITS['units'], 'big': pack(img, sz['big'], 16 if phone else 1), 'small': pack(img, sz['small'], 16 if phone else 1)}

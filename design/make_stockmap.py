@@ -16,10 +16,11 @@ straightened to the panel by the dial's line and numbers; the four agree within 
 10 to 15 px elsewhere on the panel: the setting "stockEdge" moves the outline.
 
 NOTHING IS BLACK between the map and BMW's glow: the map runs up to the glow's crisp inner edge (about 48 px inside the white line at
-the top, 58 at the sides) and BMW's numbers stand on it. At the bottom it ends at y 620, above the digits of BMW's road sign. Our picture lies over BMW's, so in
+the top, 58 at the sides) and BMW's numbers stand on it. At the bottom it ends where BMW's own map does, at y 631 in the middle, and higher at
+the sides: above the digits of BMW's road sign. Our picture lies over BMW's, so in
 a band inside the outline, UNDER px wide, it is laid as if it were under BMW's: its colour is there, but it takes away only COVER
 of what BMW draws (cluster-render's contour_under), and no colour of it is brighter there than LIGHT, or white numbers would be
-lost on a white map. Nobody knows yet how the cluster lays our picture on its own, so everything here is worked out both ways
+lost on a white map. COVER is [by day, by night]: a dark map needs less of it, and BMW's numbers stay whiter. Nobody knows yet how the cluster lays our picture on its own, so everything here is worked out both ways
 ("premultiplied": our colour is added; "straight": it is multiplied by its alpha once more). main() refuses numbers with which
   - the glow loses more than a trace of its light, or more than half of it with the picture ELSEWHERE;
   - a gap is left: NEAR px inside the glow's edge the map must be there with all its colour, and no darker than GREY on a white map;
@@ -48,18 +49,18 @@ BUILTIN = os.path.join(PANEL, 'layouts', 'stockmap.json')
 W, H = 1920, 720
 
 # the left half from the top middle down to the bottom middle; the right one is its mirror
-OUTLINE = [[651, 135], [443, 156], [318, 191], [251, 233], [118, 363], [202, 491], [301, 610], [628, 620]]
-ROUND, FEATHER = 30, 16
-UNDER, COVER, LIGHT = 140, 0.44, 0.46
+OUTLINE = [[760, 129], [443, 156], [318, 191], [251, 233], [118, 363], [202, 491], [301, 607], [760, 631]]
+ROUND, FEATHER = 30, 15
+UNDER, COVER, LIGHT = 120, [0.42, 0.36], 0.44
 CLEAR = {'outline': [[664, 156], [402, 186], [286, 267], [174, 369], [235, 478], [309, 538], [493, 580], [759, 634]], 'round': 70, 'feather': 52}
 # the phone's 1088x480 picture enlarged SCALE times; of it goes only what the outline can show, wherever the setting puts it (a
 # smaller picture to draw every frame). The phone's own arrow (535,350 of it) stands at 946,525
 SCALE = 1.5625
 PART = [0, 94, 1088, 336]
 MAP = [110, 125, round(PART[2] * SCALE), round(PART[3] * SCALE)]
-# BMW's message plate at the bottom (x 705 to 1220, y 604 to 700 on a straightened photo), a little wider and as much higher as a car's picture may sit
-# elsewhere, and how softly the map ends at it: more of either is a black slab over the message
-PLATE, PLATE_FEATHER = [690, 592, 540, 120], 14
+# BMW's message plate at the bottom (x 705 to 1220, y 604 to 700 on a straightened photo) and the triangle at its right (x 1243 to 1288, y 593 to 628), a
+# little wider, and how softly the map ends at it: on the photo BMW's own map ends at y 590 there; more of either is a black slab over the message
+PLATE, PLATE_FEATHER = [690, 599, 610, 121], 14
 MOVES = {'as': 0, 'near': 8, 'far': -10, 'clear': 0}      # shared/stock_map.js EDGE
 
 # what BMW has inside its line: numbers (x0, y0, x1, y1; every car's of the four), and points of the glow's inner edge (left half)
@@ -146,22 +147,22 @@ def lum(c):
     return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
 
 
-def laid(d):
+def laid(d, cover=COVER[0]):
     """The map d px inside OUTLINE: how much of its colour, how much it takes from BMW's picture, the most a colour may have."""
     w, t = smooth(d / FEATHER), smooth(d / UNDER)
-    return w, w * (COVER + (1 - COVER) * t), LIGHT + (1 - LIGHT) * t
+    return w, w * (cover + (1 - cover) * t), LIGHT + (1 - LIGHT) * t
 
 
-def on(d, grey, bmw, straight):
+def on(d, grey, bmw, straight, cover=COVER[0]):
     """What the driver sees there, 0 to 255: a map of this grey over BMW's own picture."""
-    w, a, most = laid(d)
+    w, a, most = laid(d, cover)
     ours = min(grey, 255 * most) * w
     return min(255, ours * (a if straight else 1) + bmw * (1 - a))
 
 
 def reads(d, grey, straight):
-    """The contrast of a white digit of BMW's with the map round it."""
-    return (lum(on(d, grey, WHITE, straight)) + 0.05) / (lum(on(d, grey, 0, straight)) + 0.05)
+    """The contrast of a white digit of BMW's with the map round it, by day or by night: the lower one."""
+    return min((lum(on(d, grey, WHITE, straight, c)) + 0.05) / (lum(on(d, grey, 0, straight, c)) + 0.05) for c in COVER)
 
 
 def inner(b):
@@ -185,7 +186,7 @@ def check(move, px):
     if move == 'as':
         bad += ['a gap at the glow'] if n['near'] < 0.95 or n['grey'] < GREY else []
         bad += ['the road sign covered'] if n['sign'] > 0.25 else []
-        bad += ['the glow covered'] if n['tube'] > 0.05 or n['edge'] > COVER else []
+        bad += ['the glow covered'] if n['tube'] > 0.05 or n['edge'] > COVER[0] else []
     bad += ['the glow covered with the picture elsewhere'] if move != 'near' and n['elsewhere'] > 0.5 else []
     bad += ['a number can\'t be read'] if n['white'] < (3 if move != 'near' else 2.6) or n['dark'] < (4.5 if move != 'near' else 4) else []
     return bad, n
