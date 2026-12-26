@@ -197,7 +197,7 @@ An entry of the memory (CARDATA.md «The saved faults») can be about a work of 
 | at most 180 days before the car's **first** list (nobody knows since when the entries of that one are there) | the same as after it | the same |
 
 An entry that comes back after the work asks again. With nothing due the head says «Ничего не просрочено»; beside an entry that should not be put off and has no row (misfires), or whose row he has put away, it says that the terms are in order but there are faults not to be put off.
-All of it for the car that drove last alone, as everything of BMW's. A list that cannot be read, or BMW disconnected: the table without it.
+BMW's list is of the car that drove last alone, as everything of BMW's; what a car read itself (0.46.0) is of that car, with BMW or without. An entry that was cleared in the car and has not come back asks for nothing any more. A list that cannot be read: the table without it.
 
 ## Reminders
 

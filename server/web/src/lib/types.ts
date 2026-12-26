@@ -254,6 +254,8 @@ export type CarHealth = {
   };
   /** what the owner's papers say was done (receiver 0.38.0); null: no such paper */
   service?: CarService | null;
+  /** what the car read out of its own fault memory, where `bmw` has no list to hold it (receiver 0.46.0) */
+  faults?: Faults | null;
   /** what BMW says of the car between the trips (receiver 0.41.0); null: the page is of another car than the one that drove last */
   bmw?: Bmw | null;
 };
@@ -362,7 +364,7 @@ export type BmwNote = { tone: 'info' | 'warn' | 'ok'; title: string | null; text
  * tone dim: nothing to rely on now (the lock is not known, the server lost touch with BMW, or a trip ended after BMW's word); old: that
  * said in words, or that the car has been silent for days. nums_at: BMW's time of the figures. The pressures are the car's own readings,
  * target: the pressure the car itself wants for that wheel. faults: codes kept in the car's memory; faults_more: Bmw.faults has their list;
- * faults_care: the most that one of them asks for.
+ * faults_care: the most that one of them asks for; faults_part: some control units did not answer when the car read its memory, so that is not all.
  * lock, open (the parts in words) and times (BMW's time of each figure) are for the phone app.
  */
 export type BmwCar = {
@@ -382,6 +384,7 @@ export type BmwCar = {
   faults: number | null;
   faults_more: boolean;
   faults_care: 'soon' | 'show' | null;
+  faults_part?: boolean;
   lock: 'locked' | 'partly' | 'unlocked' | null;
   open: string[];
   times: { fuel_l: number | null; range_km: number | null; odo_km: number | null; tyres: number | null; volt: number | null };
@@ -389,8 +392,10 @@ export type BmwCar = {
 
 /**
  * An entry of the car's fault memory. unit: the control unit's address. title: what it means, or null; then text may say what kind of
- * entry it is. sure: how far the title can be trusted; by: whose it is, our table's or Claude's; last: only of one that is gone. back: when it
- * came back after it was gone (backs: how often), first stays. wait: nobody has looked for its meaning yet.
+ * entry it is. sure: how far the title can be trusted; by: whose it is, our table's, BMW's own words (the owner's files) or Claude's; last: only of
+ * one that is gone. exact: only of BMW's words, whether they are of this very unit. back: when it came back after it was gone (backs: how often), first stays. wait: nobody has looked for its meaning yet.
+ * now: whether it is there now, by the car's own last reading (receiver 0.46.0); null: only BMW has it (from), or its unit has not answered since, or that was over a week ago. seen_car: when the
+ * car saw it last.
  */
 export type Fault = {
   id: string;
@@ -402,18 +407,41 @@ export type Fault = {
   text: string | null;
   care: 'show' | 'soon' | null;
   sure: 'known' | 'likely' | null;
-  by: 'table' | 'claude' | null;
+  exact?: boolean;
+  by: 'table' | 'bmw' | 'claude' | null;
   src: string[];
   first: number;
   back: number | null;
   backs: number;
   fresh: boolean;
   wait: boolean;
+  now?: boolean | null;
+  from?: 'car' | 'bmw' | 'both';
+  seen_car?: number | null;
   last?: number;
 };
 
-/** The entries as the phone app gets them too (server/APP.md). busy: codes without a meaning are being looked up; why: why they are not. whole: false when BMW cut the list off. */
-export type Faults = { v: 1; at: number | null; n: number | null; whole: boolean; busy: boolean; why: string | null; items: Fault[]; gone: Fault[] };
+/**
+ * The entries as the phone app gets them too (server/APP.md). busy: codes without a meaning are being looked up; why: why they are not. whole: false when BMW cut the list off.
+ * at: BMW's list; car_at: the car's own reading; cleared: the last clear in the car: units, how many entries were there (n, null: unknown) and how many of them are back (null with it).
+ */
+export type Faults = {
+  v: 1;
+  at: number | null;
+  n: number | null;
+  whole: boolean;
+  busy: boolean;
+  why: string | null;
+  items: Fault[];
+  gone: Fault[];
+  car_at?: number | null;
+  cleared?: { at: number; units: number; back: number | null; n: number | null } | null;
+  /**
+   * how many control units answered that reading, and the names of those that did not: 8 at most, what matters most first; grave: the addresses of the airbags, the brakes and the
+   * steering among them (so the first of the names are theirs)
+   */
+  car_units?: { ok: number; refused: number; silent: number; grave?: number[]; names?: string[] } | null;
+};
 
 /**
  * «По данным BMW» of /ui/api/car. state none: the BMW container has not answered yet. first: the block stands above the tyres, else it

@@ -1,6 +1,6 @@
 # The phone app's API
 
-Receiver 0.45.1, `server/lib/app_web.js`. A phone's key reads; since 0.40.0 it adds papers («Sending a paper») and since 0.42.0 it corrects, confirms and
+Receiver 0.46.0, `server/lib/app_web.js`. A phone's key reads; since 0.40.0 it adds papers («Sending a paper») and since 0.42.0 it corrects, confirms and
 deletes them («Looking a paper over»), since 0.43.0 it says things that become records and sets how it is talked to («Saying it»): with them fuel prices and the service history, and Claude money within the bounds below. It changes nothing else,
 opens nothing of the site, reaches no car and chooses no file name.
 
@@ -41,7 +41,7 @@ the very answers of the site; new fields may come, none goes away within v1.
 | `/api/app/v1/trip?car=&trip=` (`&more=1`) | `Trip`: the numbers, the charts' columns, the track |
 | `/api/app/v1/thumbs?car=&trips=a,b` | the list's little pictures |
 | `/api/app/v1/car?car=` | `CarHealth`: «Состояние» |
-| `/api/app/v1/faults?car=` | `Faults`: what BMW's saved faults are, below; without `car` the one that drove last (since 0.43.0) |
+| `/api/app/v1/faults?car=` | `Faults`: what is in the car's fault memory, by BMW (since 0.43.0) and by the car itself (0.46.0), below; without `car` the one that drove last |
 | `/api/app/v1/records` | `Records` |
 | `/api/app/v1/health?car=` | «Техсостояние» (0.43.0), below: «The table of the car's state» |
 | `/api/app/v1/papers` | `Papers`; a page's `href` is `/api/app/v1/paper?f=<file>`. The app's answer alone also has `send` and `waiting` («Sending a paper»), and since 0.42.0 what «Looking a paper over» needs |
@@ -54,7 +54,7 @@ the very answers of the site; new fields may come, none goes away within v1.
   oil: { ago, next, left, leftDays } | null,
   last: { car, trip, start, duration_ms, km } | null,
   bmw: { at, head, tone, sub, old, nums_at, fuel_l, fuel_pct, range_km, odo_km, tyres, volt, service, faults,
-         faults_more, faults_care, lock, open: ['<part>'], times: { fuel_l, range_km, odo_km, tyres, volt } } | null }
+         faults_more, faults_care, faults_part, lock, open: ['<part>'], times: { fuel_l, range_km, odo_km, tyres, volt } } | null }
 ```
 
 Times are ms, UTC. `bar` is at 20 °C, `raw` the car's own last reading. All of it is as of the end of the last trip that reached the server (`fuel.at`), not of now,
@@ -63,32 +63,42 @@ except `bmw`, BMW's own last word with BMW's time (`at`). No places in it: a wid
 `bmw` (since 0.41.0; `BmwCar` of `types.ts`, CARDATA.md) is absent (a receiver before 0.41), null (BMW not connected, or nothing heard yet), or an object: `at`, `nums_at` ms or null; `head`
 («Машина закрыта»), `tone` (`ok`, `warn`, `dim`) strings; `sub` a string or null; `old` null or `{ tone, title, text }`, `title` a string or null; `fuel_pct` is BMW's own and not of the tank's litres (9 l and 23 % at one moment, of 50): show it only without `fuel_l`; `fuel_l`, `fuel_pct`, `range_km`, `odo_km`, `volt`,
 `faults` numbers or null; `tyres` `fl`, `fr`, `rl`, `rr`, each `{ bar, target }`, numbers or null, as the car shows them (not at 20 °C); `service` null or `{ text, late }`, a string and a boolean. New
-members may come. Since 0.43.0: `faults_more` a boolean, true when `/api/app/v1/faults` has a list to open; `faults_care` `soon`, `show` or null, the most that an entry of that list asks for (`care` below): with `soon` say so already here; `lock` `locked`, `partly`, `unlocked` or null (BMW did not say); `open` the parts that stand open, in words
+members may come. Since 0.43.0: `faults_more` a boolean, true when `/api/app/v1/faults` has a list to open (`faults` is its length once the car has read the memory after BMW counted, 0.46.0); `faults_care` `soon`, `show` or null, the most that an entry of that list asks for (`care` below): with `soon` say so already here; `faults_part` (0.46.0) true: control units did not answer when the car read its memory, so never «нет» by `faults` 0; `lock` `locked`, `partly`, `unlocked` or null (BMW did not say); `open` the parts that stand open, in words
 («окно водителя»), empty for none; `times` BMW's own time of each figure, ms or null. How the connection is, BMW's code and the buttons are not in it. The app 0.2.0 shows nothing of it yet.
 
 ### `GET /api/app/v1/faults?car=`
 
-The entries of the car's fault memory as BMW gave them last (CARDATA.md «The saved faults»). 404 `not_found`: a receiver before 0.43.0.
+The entries of the car's fault memory as BMW gave them last and, since 0.46.0, as the car read them itself: one list (CARDATA.md «The saved faults», «What the car reads itself»). 404 `not_found`: a receiver before 0.43.0.
+Everything that 0.46.0 added is a member more: an app that does not know them shows a right list all the same.
 
 ```
 { v: 1, at: ms | null, n: 17 | null, whole: bool, busy: bool, why: '<words>' | null,
   items: [{ id: '24:CF3862', unit: 24, unit_name: 'Коробка передач', unit_short: 'EGS' | null, code: 'CF3862', title: '…' | null, text: '…' | null, care: null | 'show' | 'soon',
-            sure: 'known' | 'likely' | null, by: 'table' | 'claude' | null, src: ['https://…'], first: ms, back: ms | null, backs: 0, fresh: bool, wait: bool }],
-  gone: [the same with last: ms] }
+            sure: 'known' | 'likely' | null, exact: bool (only with by: 'bmw'), by: 'table' | 'bmw' | 'claude' | null, src: ['https://…'], first: ms, back: ms | null, backs: 0, fresh: bool, wait: bool,
+            now: true | false | null, from: 'car' | 'bmw' | 'both', seen_car: ms | null }],
+  gone: [the same with last: ms],
+  car_at: ms | null, cleared: { at: ms, units: 14, back: 2 | null, n: 17 | null } | null,
+  car_units: { ok: 38, refused: 1, silent: 0, grave: [41], names: ['Тормоза и стабилизация'] } | null }
 ```
 
 - `at` BMW's time of the list. `n` the count of its first tag. `whole` false: BMW cut the list off, `items` lacks some (or has them from an earlier reading) and nobody knows what they are: say that where the reader looks first,
   and never «nothing urgent» over such a list. By `n` alone it cannot be told: BMW can name one entry twice. No list (yet, or BMW tells about another car): `at` null, `items` empty, `why` in words.
+- `car_at` (0.46.0) when the car last read its memory itself; null: it never told. With it `at` may be null: BMW is not connected, or has no list. When `car_at` is not before `at`, the car's reading counts: `n` is then the number of `items`, `whole` is true, and an entry that only BMW's older
+  list has and whose unit answered the car is not in `items` but in `gone`. An entry of a unit that did not answer stays, as BMW's word.
+- `now` (0.46.0): true, the unit saw the fault when the car read it last; false, it only remembers it; null, nobody can say now: `from` is `bmw` and BMW does not tell, or (`from` `car`, `both`) its unit did not answer the last reading, or that was over 7 days ago: then say «видели в машине» with `seen_car`, not «только по данным BMW».
+  `from`: who has it now (of a gone one: who had it). `seen_car`: when the car saw it last. Say «есть сейчас» only with `now` true, and `car_at` beside a count of them.
+- `cleared` (0.46.0): the last time the memory was cleared, **in the car, by its own app**: `at`, `units` how many units confirmed it, `n` how many entries were there before, `back` how many of them the car itself has seen again since; both null when nobody knew what was there. `car_units`: how many units answered the
+  car's last reading, refused, or were silent, `names` of those that did not answer (8 at most; the airbags, the brakes, the steering and the engine first) and `grave`, the addresses of the airbags (1), the brakes (41) and the steering (48) among them, in the order of the names: with `refused` + `silent` above 0 an empty list is not «нет» and a short one not «ничего срочного»: «прочитано не всё», and with something in `grave` its names in the heading.
 - `unit` the control unit's address; `unit_name` ours, «Блок 0x2A» when it is not known; `unit_short` BMW's.
 - `title` what the entry means, 160 characters at most; null: nobody has explained this code. Then `sure` and `by` are null too, and `text` may say what **kind** of entry it is: never show that as the meaning. With a `title`, `text` (300 at most) says more about it, also that by his papers or marks the work was done since and the entry may be left over: show it under the title.
   A `title` null is not «harmless»: units 1 (airbags), 41 (brakes) and 48 (steering) deserve a word of their own then.
-- `sure`: `known`, two public pages agree; `likely`, one, or Claude's find, or an entry that may well be a false record: say so beside it, and say nothing on how urgent it is. `by`: our table's or Claude's words. `src`: the pages, https, 3 at most.
-- `care`: `show`, to a mechanic when he is there; `soon`, not to put off; null, nothing said, which is not «nothing to do». Our judgement, never BMW's. Claude's finds are never `soon` (that is caution, not «it can wait») and, for units 1, 18, 19, 41 and 48, always `show`.
+- `sure`: `known`, two public pages agree; `likely`, one, or Claude's find, or an entry that may well be a false record: say so beside it, and say nothing on how urgent it is. `by`: whose words, our table's, BMW's own (`bmw`, 0.46.0: only where the owner has put his files on his server, CARDATA.md «The owner's own texts») or Claude's. BMW's are always `likely`, for they do not say how urgent a thing is; `exact` true: they are of this very unit («По описанию BMW»), false: by the code alone, and `text` says so. `src`: the pages, https, 3 at most.
+- `care`: `show`, to a mechanic when he is there; `soon`, not to put off; null, nothing said, which is not «nothing to do». Our judgement, never BMW's. Claude's finds are never `soon` (that is caution, not «it can wait») and, for units 1, 18, 19, 41 and 48, always `show`. The one exception (0.46.0): `now` true in units 1, 41 and 48 is `soon`, explained or not, unless the work it asks for was done since.
 - `first` BMW's time of the reading that brought it first; `back`, when it came back after it was gone, that reading's time (else null), and `backs` how often it has: worth telling a mechanic. `last` (of a gone one) of the last that had it; `fresh` for 7 days, never for the entries of the first reading. `gone`: no longer in the memory, for 30 days.
 - `items` stand in the order to show: a unit's together, units with something to look at first. `busy`: codes without a meaning are being looked up; `why`, when they are not, the reason in words. With both false and null everything was looked up. `wait`: nobody has looked for this one's meaning yet, or the search did not work; a `title` null
   without it: looked for and not found.
 
-An entry is a note in a unit's memory, perhaps an old one (a flat battery, a lost message), not a fault of now: BMW does not say which, so say it above the list. Nothing here can clear the memory.
+An entry is a note in a unit's memory, perhaps an old one (a flat battery, a lost message), not a fault of now: BMW does not say which, only the car does (`now`), so say it above the list. Nothing here can clear the memory: that is done in the car, by hand, in its app «Ошибки».
 
 ## Sending a paper
 

@@ -11,6 +11,16 @@ Newest first. Dates are when the build was pushed.
   - The same settings rule it («Камеры: предупреждать», «Показывать на», «Красный при превышении на»), and «Показать на приборке» plays it here. The other themes and the HUD show cameras as before.
   - Not checked on a car yet: how bright the sign is at night, how its amber reads in the sun, the pale ground under the camera when the phone's map is dark by day, and whether BMW's own sign of the limit ahead comes near its words.
   - Checks: `cams_map_check` (new) 38, and 45 copies with one rule broken in each, all caught; `stock_map_check` 61, and 52; `cams_show_check` 114; page_check 596. The new shader's own pixels, drawn in a browser, were compared with the ones the check measures by: 1 of 255 apart at most.
+- **Receiver 0.46.0: what the car itself says of its faults.** Nothing to set up on the server; the car's half is the Store's app «Ошибки» with Cat Clusters.
+  - **Which faults are there now.** The car reads its fault memory itself and Cat Clusters brings the list: «Состояние» and the phone app tell «есть сейчас» from what a unit only remembers. BMW never said that.
+  - **One list of two.** BMW's and the car's are joined, entry by entry, by which is later. Cleared in the car, an entry is gone here at once, though BMW's list still has it; one of a unit that did not answer stays, with the day when it was last seen and no «есть сейчас». Which units did not answer is said by name, and then never «ошибок нет» but «прочитано не всё», with the airbags, the brakes and the steering in the heading.
+  - **A fault of the airbags, the brakes or the steering that is there now** is always «не откладывать».
+  - **After a clear**: when it was, how many entries were there and how many came back. Only the car can clear, by hand: there is no button, request or answer for it on the server.
+  - **Works without BMW**, and for a second car.
+  - **BMW's own words for the codes**, for an owner who has the files: `data/dtc/in`, found by itself (`server/CARDATA.md` «The owner's own texts»). They are never in this repository, an image or a log, and a car's key gets them for its own entries alone, 500 different codes in a day at most.
+  - **The program no longer runs hot when nobody reads its log**: a log that could not be written was an error that was logged. With `docker compose` it was never seen.
+  - `POST /api/v1/faults` (`server/API.md`); `/api/app/v1/faults` got new members only, an older app goes on as before. Going back to 0.45.1 loses nothing: it does not open the new files.
+  - Not tried: a real car's list, and what BMW sends after a clear.
 
 ## Dec 25 2026
 
