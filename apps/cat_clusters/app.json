@@ -10,7 +10,7 @@
   },
   "version": "0.44.0",
   "requires": {
-    "cluster-render": "0.9.9",
+    "cluster-render": "0.9.10",
     "cat-clusters-mirror": "0.5.0",
     "waze-on-cluster": "0.20.0"
   },
