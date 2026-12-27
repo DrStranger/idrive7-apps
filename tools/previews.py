@@ -57,6 +57,7 @@ ENGINE = {'panel': 'panel', 'hud': 'hud', 'hud@480x240': 'hud'}
 HUD_SIZE = {'hud': '800x480', 'hud@480x240': '480x240'}
 # a picture's name in the engine's previews/ folder: <layout> at the design size, <layout>@WxH at another
 SUFFIX = {'hud@480x240': '@480x240'}
+ELSE_WAIT = 28      # s: hud.js ELSE_AFTER_MS (25) and a little: then the readouts the bench's car never sends show another sensor
 CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 SKIP = {'off', 'grid', 'mapcal', 'wincal', 'bmwdials'}           # calibration layouts get no picture
 # the units every picture shows (the app's shared settings, no engine prefix): km/h, °C and bar, as the car is set
@@ -267,6 +268,15 @@ def drawn():
         write(target, {name: {'units': UNITS['units'], 'big': pack(img, sz['big'], 8), 'small': pack(img, sz['small'], 8)}})
 
 
+def has_else(engine, name):
+    """Whether a readout of the layout gives its place to another sensor when its own never comes (slots[].else)."""
+    try:
+        slots = json.load(open(os.path.join(ROOT, 'apps', APP, engine, 'layouts', name + '.json'), encoding='utf-8')).get('slots') or []
+    except OSError:
+        return False
+    return any(s.get('else') for s in slots)
+
+
 def main():
     if sys.argv[1:] == ['drawn']:
         return drawn()
@@ -305,6 +315,9 @@ def main():
         post(port, '/setting', {'key': 'c_nightDim', 'value': 'off'})
     if 'h_hudTheme' in defaults and engine == 'hud':     # the HUD's day colours too (Auto shot after sunset came out Night)
         post(port, '/setting', {'key': 'h_hudTheme', 'value': defaults.get('h_dayTheme') or 'classic'})
+    # a bench with a fresh data folder is on demo data, whose invented sensors the pictures must not wait for (0.45.0)
+    post(port, '/setting', {'key': 'demo', 'value': 'off'})
+    waited = False
     was = hud_size(port, HUD_SIZE[target]) if target in HUD_SIZE else None
     try:
         for name in layouts:
@@ -329,6 +342,9 @@ def main():
                 post(port, '/setting', {'key': 'c_mapInTheme', 'value': True})
                 post(port, '/api/toggles', {'map': True, 'night': phone == 'night'})      # our words on it as at that hour
             time.sleep(6 if under else 4)
+            if not waited and has_else(engine, name):
+                time.sleep(ELSE_WAIT)
+                waited = True
             png = os.path.join(raw, name + '.png')
             shot(port, sz['src'], engine, png, phone, under)
             if phone:
@@ -343,7 +359,7 @@ def main():
     finally:
         if was:
             hud_size(port, was)
-        for k in (p + 'hudLayout', p + 'byMode', 'c_nightDim' if target == 'panel' else 'h_hudTheme') + (('c_mapInTheme',) if target == 'panel' else ()) + tuple(UNITS) + tuple(LANG):
+        for k in (p + 'hudLayout', p + 'byMode', 'c_nightDim' if target == 'panel' else 'h_hudTheme') + (('c_mapInTheme',) if target == 'panel' else ()) + tuple(UNITS) + tuple(LANG) + ('demo',):
             if k not in defaults:
                 continue
             post(port, '/setting', {'key': k, 'value': saved.get(k, defaults.get(k))})
