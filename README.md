@@ -143,6 +143,7 @@ Pick a theme and a layout on the center screen, or let each follow the SPORT / C
 
 An app of its own (`apps/cat_faults`): reads what the car's control units have stored in their fault memory, says in plain words what it means, and can clear it, one unit or the whole car. It reads only while the car stands, and clears only with the ignition on, the engine off and the button held for two seconds and let go. It needs neither Cat Clusters nor a server; with both, the list goes to your own server. [Read more](apps/cat_faults/README.md)
 
+<p align="center"><img src="docs/images/cluster-modes.png" width="900" alt="Map theme in COMFORT, SPORT, SPORT PLUS and ECO PRO"></p>
 <p align="center"><img src="docs/images/cluster-gt3-shift.png" width="900" alt="GT3 theme at the shift point"></p>
 <p align="center"><img src="docs/images/cluster-m.png" width="900" alt="M theme"></p>
 <p align="center"><img src="docs/images/cluster-sport.png" width="900" alt="Sport theme"></p>

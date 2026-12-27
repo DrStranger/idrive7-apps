@@ -2,6 +2,23 @@
 
 Newest first. Dates are when the build was pushed.
 
+## Dec 27 2026
+
+- **Cat Clusters 0.45.0: the drive modes change the cluster, a new Map, and every theme gone over.** Nothing to set up; cluster-render stays 0.9.10.
+  - **Drive modes.** Until now a theme only wrote another word in SPORT. Now every cluster theme but «BMW + карта» takes the mode's colour: red in SPORT, orange in SPORT PLUS, blue in ECO PRO; COMFORT and ADAPTIVE have the theme's own look, which in M, M View, Vector and Dyno is now white and steel. It changes at once, without a dark moment and without building the theme again. «Цвет по режиму» in «Ещё» › «Темы по режимам» turns it off; «Менять тему с режимом езды» beside it still picks another theme for each mode. «BMW + карта» is BMW's own cluster: its colours are the car's.
+  - **«Карта» is new**: the phone's map goes right up to a bold line, nothing over it is black, and the numbers, the speed, the gear and the song stand on the map with a soft shadow, by day and by night.
+  - **«Круиз» is new**: speed, gear and revs on the left, the phone's map in the middle, fuel, oil, coolant and average speed in large figures on the right. Without the map the middle shows this trip and the song.
+  - **The others**: larger figures and labels and less empty space in Minimal, Rally, Drag, Dyno, Retro 80s and Ribbon; shift lights along the top of Drag; numbers no longer on their marks in M, M View, Sport and Vector; coloured headers and small labels stay readable at night; a BMW warning no longer covers half of a word.
+  - **Russian words** in the themes on a page in Russian: МАСЛО, ОЖ, ПЕРЕДАЧА, СЕЙЧАС ИГРАЕТ. Drive modes and most units stay as they were. Dashboards you drew yourself keep your words.
+  - **No dashes for a whole drive**: a readout the car never sends anything for (intake, gearbox or rear axle temperature in Track, intake in Dyno and Retro 80s) shows power, torque or revs after about 25 seconds with the engine running, and returns if the value comes later. A readout you picked yourself stays.
+  - **«Карта» up close**: the pointer comes out from behind the numbers, by a camera's limit the speed turns amber and then red, and with no map from the phone the middle shows boost, coolant, average speed and the song, as in M View, not black.
+  - **Low fuel** (an eighth of the tank or 50 km) is amber in every theme of ours; Dyno's fuel bar is red at its low end, not at the full one.
+  - **Night**: Ribbon, Retro 80s and Sport dim their coloured figures too. Vector has larger captions and room for three digits.
+  - A layout of an older version in the data folder opens as before. The package is 430 KiB smaller.
+  - Not checked on a car yet: how the colours and the new Map look on the real display, by day in the sun and at night, and how soon the colour follows the button.
+  - Checks, 0 failed: `mode_look_check` (new) @@ML@@, `mode_roles_check` (new) @@MR@@, `dials_check` (new) @@DI@@, `words_check` (new) @@WO@@, `hud_fit_check` @@HF@@, `nav_check` @@NA@@, page_check @@PG@@.
+- **Faults 0.1.1: «Ошибки» can be installed.** 0.1.0 was refused by the car's Store: the app's own limit of disk space was 4 MiB, and an update needs room for two copies. It has the usual limit now, and the build stops at a package too large for its limit (`pack_room_check`, new). Nothing else in the app changed; not tried in a car yet.
+
 ## Dec 26 2026
 
 - **Cat Clusters 0.44.0: «BMW + карта», the map up to the dials all round, and smooth.** The map ended 47 px too low at the top, with a black strip under BMW's upper numbers. Nothing to set up.
