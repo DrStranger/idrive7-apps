@@ -256,6 +256,9 @@ function deriveFont(base, px) {
     return { width, alpha, derived: true, metrics: { size: px, cellHeight: h, baseline: Math.round(bm.baseline * r), glyphs } };
 }
 
+/** Fonts that left the package and what stands in for them, the same face and size: a copy of an older layout in the data folder still opens. */
+const GONE = { b_scale: 'b_label' };      // 0.45.0: the numbers of Ribbon's old scale
+
 /**
  * The text functions over one data folder ('panel' or 'hud', hud_data.js): each has its own fonts under the same
  * names (big, small...), so each keeps its own decoded ones.
@@ -280,7 +283,7 @@ function make(dir, data) {
         let font;
         if (p.px === null) {
             if (String(name).indexOf('@') >= 0) throw new Error('font "' + name + '": a sized font is <base>@<px> with px ' + MIN_PX + '..' + maxPx);
-            font = readFile(name);
+            font = readFile(name) || (GONE[name] ? readFile(GONE[name]) : null);
             if (!font) throw new Error('font "' + name + '" is missing from ' + dir + '/fonts');
         } else {
             if (p.px < MIN_PX || p.px > maxPx) throw new Error('font "' + name + '": px must be ' + MIN_PX + '..' + maxPx);

@@ -1083,6 +1083,11 @@ function clusterFonts() {
     const named = (f) => code.indexOf('\'' + f + '\'') >= 0 || code.indexOf('\'' + f.split('@')[0] + '@\'') >= 0;
     const idle = files.filter((f) => !used[f] && !named(f));
     ok(!idle.length, files.length + ' cluster fonts, each drawn by a layout, by a dashboard\'s face or named by the engine', idle.join(', '));
+    // a copy of 0.44.0's Ribbon in the data folder names a font that is no longer there: it opens, its numbers as wide as they were
+    const old = require(path.join(SHARED, 'hud_text.js')).of('panel');
+    let wide = 0;
+    try { wide = old.measure('0189', 'b_scale', 0); } catch (e) { wide = e.message; }
+    ok(files.indexOf('b_scale') < 0 && wide === old.measure('0189', 'b_label', 0), 'a font that left the package (b_scale) has one of the same size in its place', J(wide));
     const bake = fs.readFileSync(path.join(ROOT, 'tools', 'bake_fonts.py'), 'utf8');
     const list = (/\nCLUSTER_FONTS = \[([\s\S]*?)\n\]/.exec(bake) || [])[1] || '';
     const baked = (list.match(/^\s+\('([a-z0-9_@]+)',/gm) || []).map((s) => /'([a-z0-9_@]+)'/.exec(s)[1]).sort();
