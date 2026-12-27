@@ -97,7 +97,7 @@ CLUSTER_FONTS = [
     ('m_tiny', 'Barlow-Medium.ttf', 26, LOWER + DIGITS + 'CF./ -°'),
     ('m_badge', 'Barlow-Medium.ttf', 26, UPPER + LOWER + DIGITS + ' -'),
     # Sport: BMW Live Cockpit style, the wide numbers in Michroma like BMW's own
-    ('s_scale', 'Michroma-Regular.ttf', 27, DIGITS, 1),
+    ('s_scale', 'Michroma-Regular.ttf', 27, DIGITS + '-', 1),   # -: M view's second speed while the car gives none
     ('s_speed', 'Michroma-Regular.ttf', 74, DIGITS + '-', 3),
     ('s_hero', 'Michroma-Regular.ttf', 132, DIGITS + '-', 3),   # the big speed in the middle while no map shows (Nov 13 2026)
     ('s_gear', 'Michroma-Regular.ttf', 70, DIGITS + 'PRNDSM-', 3),
@@ -137,6 +137,7 @@ CLUSTER_FONTS = [
     ('b_label', 'Outfit[wght].ttf', 20, UPPER + DIGITS + "' .-", 0, 'SemiBold'),
     ('b_unit', 'Outfit[wght].ttf', 26, UPPER + LOWER + '/+ ', 0, 'Medium'),   # + and space: Ribbon's short drive mode in its smaller font (COMFORT IND)
     ('b_gear', 'Outfit[wght].ttf', 32, DIGITS + 'PRNDSM-', 0, 'SemiBold'),
+    ('b_scale', 'Outfit[wght].ttf', 20, DIGITS, 0, 'Medium'),   # Ribbon's scale until 0.44: a copy of that layout in the data folder still asks for it
     # Map: the scales' numbers and the small gear (wide and heavy: they stand on a glow over a map), the bottom row's
     # values and their units
     ('k_scale', 'Barlow-Medium.ttf', 42, DIGITS + 'PRNDSM-', 1),
