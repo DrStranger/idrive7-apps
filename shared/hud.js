@@ -2462,7 +2462,7 @@ class HudApp {
         if (m === this.driveMode && variant === this.driveVariant && phev === this.drivePhev) return;
         this.log.info('drive mode ' + MODE_NAME[m] + (variant ? ' ' + variant : '') + (phev ? ' (' + phev + ')' : '') + ' (' + raw + ')');
         this.driveMode = m; this.driveVariant = variant; this.drivePhev = phev;
-        if (this._layoutName() !== this.askedName) this._rebuild(); else this._status();
+        if (this._layoutName() !== this.askedName) this._rebuild(); else { this._relook(); this._status(); }
     }
 
     /** 0.36.0: a mode the car said: modesSeen (12 at most), sportIndSeen; a new one logged by the cluster's engine (both
@@ -2529,6 +2529,54 @@ class HudApp {
         const t = this.setting('hudTheme');
         if (t !== 'auto') return t;
         return this._sunNight() ? 'night' : this.setting('dayTheme');
+    }
+
+    /**
+     * 0.45.0: the look the drive mode gives the cluster's theme: 'sport', 'sportplus' (SPORT PLUS), 'eco', or null for the
+     * theme's own colours (COMFORT, ADAPTIVE, a car that has not said, "modeLook" off, a theme without "modes"). SPORT
+     * INDIVIDUAL is SPORT here: the car reports no more of it than its name.
+     */
+    _modeLook() {
+        if (this.target !== 'panel' || !this.layoutTheme || (this.ctx.settings.item('modeLook') && this.setting('modeLook') === false)) return null;
+        const t = this.themeTable || THEMES[this.themeName], m = this.driveMode;
+        if (!t || !t.modes || (m !== 'sport' && m !== 'eco')) return null;
+        const k = m === 'sport' && this.driveVariant === 'plus' ? 'sportplus' : m;
+        return t.modes[k] ? k : t.modes[m] ? m : null;
+    }
+
+    /** The theme's colours as of now: its table, the drive mode's own over it, the holiday's, the night's dim. */
+    _themeSet() {
+        const base = this.themeTable || THEMES[this.themeName] || THEMES.classic;
+        this.modeLook = this._modeLook();
+        this.theme = this.modeLook ? Object.assign({}, base, base.modes[this.modeLook]) : base;
+        if (this.hudHoliday) this.theme = hudHoliday.theme(this.theme, this.hudHoliday);
+        this.themeDay = this.theme;              // before the night's dim (a camera sign's disc dims only with its title)
+        this.nightK = this.nightOn ? this.theme.nightDim || NIGHT_DIM : 1;      // 0.39.0: a theme over a bright map keeps more
+        if (this.nightOn) this.theme = dimTheme(this.theme, this.nightK);
+    }
+
+    /**
+     * 0.45.0: the drive mode changed and the theme did not: its layers stay up and only take the mode's colours (a rebuild
+     * would leave the cluster dark for a second or two, at speed). Effects get their uniforms again, texts and icons are
+     * drawn again only where their colour is another one.
+     */
+    _relook() {
+        if (!this.client.ready || !this.widgets.size || this._modeLook() === this.modeLook) return;
+        const was = this.theme;
+        this._themeSet();
+        const t0 = Date.now();
+        let n = 0;
+        this.widgets.forEach((x) => {
+            const w = x.w;
+            if (w.type === 'contour' || w.type === 'garland' || w.type === 'nav' || w.mapDim) return;      // no colour of the theme's in them
+            if (w.type === 'text' || w.type === 'icon') {
+                const roles = [w.color || 'fg', w.color2, w.nearColor, x.role];
+                if (!roles.some((r) => typeof r === 'string' && String(color(was, r)) !== String(color(this.theme, r)))) return;
+            }
+            n++;
+            this._guard('mode look', () => { if (w.type === 'text') this._update(x, Date.now(), true); else this._dress(x); });
+        });
+        this.log.info('mode look ' + (this.modeLook || 'comfort') + ': ' + n + ' of ' + this.widgets.size + ' widgets recoloured in ' + (Date.now() - t0) + ' ms');
     }
 
     /** The holiday the HUD is drawn in now (hud_holiday.js; the "holiday" setting, as Cluster Themes'), or null. */
@@ -2947,7 +2995,7 @@ class HudApp {
                 if (m) { this.driveMode = m; this.driveVariant = null; this.drivePhev = null; }
                 else if (this.demoKeep) { this.driveMode = this.demoKeep.mode; this.driveVariant = this.demoKeep.variant; this.drivePhev = this.demoKeep.phev || null; this.demoKeep = null; }
                 // a calibration layout carries the DEMO tag only while the show plays (CAL_LAYOUTS): Play and Stop rebuild it
-                if (force || this._layoutName() !== this.askedName || CAL_LAYOUTS[this.activeName]) this._rebuild(); else this._status();
+                if (force || this._layoutName() !== this.askedName || CAL_LAYOUTS[this.activeName]) this._rebuild(); else { this._relook(); this._status(); }
             },
         };
     }
@@ -3805,13 +3853,10 @@ class HudApp {
         this.ownUp = layout.own === true;
         this.layoutTheme = table ? table.name : layout.theme && THEMES[layout.theme] ? layout.theme : null;
         this.themeName = this._themeName();
-        this.theme = table || THEMES[this.themeName] || THEMES.classic;
+        this.themeTable = table;
         this.hudHoliday = this._hudHoliday();      // the HUD's holiday colours (hud_holiday.js), null for none
-        if (this.hudHoliday) this.theme = hudHoliday.theme(this.theme, this.hudHoliday);
         this.nightOn = this._nightDim();
-        this.themeDay = this.theme;              // before the night's dim (a camera sign's disc dims only with its title)
-        this.nightK = this.nightOn ? this.theme.nightDim || NIGHT_DIM : 1;      // 0.39.0: a theme over a bright map keeps more
-        if (this.nightOn) this.theme = dimTheme(this.theme, this.nightK);
+        this._themeSet();
         this.log.info('layout "' + layout.name + '"' + this._sourceNote() + ', theme ' + this.theme.name + (this.layoutTheme ? '' : ' (' + this.setting('hudTheme') + ')'));
         // full screen (Nov 14 2026): the layout's strip widgets (design/genlib.py full_screen) cover BMW's strip except a
         // window over its gear letter, and the theme's own strip row ("stripRow" l / r) shows the clock, range and outside
@@ -4091,7 +4136,13 @@ class HudApp {
         }
         const x = { w, ref, c, ci: sheet ? sheet.ci : this._connOf(w), sheet: sheet || null, last: null, lastPaint: 0, px: null };
         this.widgets.set(w.id, x);
-        const t = this.theme;
+        this._dress(x);
+    }
+
+    /** Everything a widget's layer is told that does not change while it drives: its shape and the theme's colours; then its
+     *  values. Once when it is made, and again when the colours change (_relook). */
+    _dress(x) {
+        const w = x.w, c = x.c, ref = x.ref, t = this.theme;
         if (w.type === 'atext') {
             const a = this._atlas(w.font, x.ci);
             x.atlas = a;
@@ -4939,6 +4990,7 @@ class HudApp {
             const sign = s && this.alerts && /\{\{alertTitle\}\}/.test(String(w.text || '')) ? this._camSign() : 0;
             const day = w.shadow && this.stock ? this.stock.day : null;      // 0.41.0: dark words on a light halo, on a map by day
             if (w.camTone && this.camBlock) role = this.camBlock.tone(role);      // the speed over a camera's limit
+            x.role = role;                            // for _relook: the colour it stands in now
             const key = s + '|' + role + (sign ? '|' + sign + '|' + (this.nightOn ? 1 : 0) : '') + (day ? '|day' : '');
             if (!force && key === x.last) return;
             x.last = key; x.lastPaint = now;

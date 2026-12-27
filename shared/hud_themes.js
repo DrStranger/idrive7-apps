@@ -15,6 +15,11 @@
  * red zone, highColor from there. midAt: 'shift' = where the shift zone starts
  * (redline - 1500), or a fraction of the bar (M climbs light blue -> blue at 50%).
  */
+// The drive modes' colours (0.45.0). A cluster theme's own colours are COMFORT; its "modes" says what the car's other
+// modes change: { sport, sportplus, eco }, each a table of roles laid over the theme's (hud.js _modeLook, _relook). One
+// colour a mode, the same in every theme, as BMW does it: SPORT red, SPORT PLUS orange, ECO PRO blue.
+const MODE = { sport: [255, 64, 52, 255], sportplus: [255, 116, 0, 255], eco: [64, 160, 255, 255] };
+
 const THEMES = {
     classic: {
         name: 'Classic',
@@ -107,6 +112,11 @@ const THEMES = {
         ink: [12, 12, 14, 255], accent: [226, 228, 232, 255], well: [0, 0, 0, 255],
         // smart temps' warming-up yellow (smart_temps.js), a role here so it dims at night (dimTheme)
         warm: [255, 194, 26, 255],
+        modes: {
+            sport: { head: MODE.sport, bar: { low: [244, 244, 244], mid: [255, 196, 0], high: [255, 42, 42], midAt: 'shift' } },
+            sportplus: { head: MODE.sportplus, bar: { low: [255, 196, 0], mid: [255, 116, 0], high: [255, 42, 42], midAt: 'shift' } },
+            eco: { head: MODE.eco, bar: { low: [64, 160, 255], mid: [255, 196, 0], high: [255, 42, 42], midAt: 'shift' } },
+        },
     },
     // Drag (layout drag.json): a full-width shift bar, the 0-60 timer, green for go.
     drag: {
@@ -279,4 +289,4 @@ function color(theme, c) {
     return theme[c] || theme.fg;
 }
 
-module.exports = { THEMES, M_STRIPE, LIGHTS, VERDICT, color };
+module.exports = { THEMES, MODE, M_STRIPE, LIGHTS, VERDICT, color };
