@@ -170,6 +170,8 @@ const RU = {
     /* P1 Themes by mode */
     'A theme of its own for each drive mode.': 'Своя тема для каждого режима езды.',
     'Change the theme with the drive mode': 'Менять тему с режимом езды',
+    'Colours by drive mode': 'Цвет по режиму',
+    'Colours by drive mode: the theme stays, its colours turn red in SPORT and blue in ECO PRO.': 'Цвет по режиму: тема та же, но в SPORT она красная, а в ECO PRO голубая.',
     'The arrows on the main screen change the theme of the current mode. SPORT+ counts as SPORT; SPORT INDIVIDUAL shows SPORT\'s theme until it has its own.': 'Стрелки на главном экране меняют тему текущего режима. SPORT+ считается SPORT; SPORT INDIVIDUAL показывает тему SPORT, пока у него нет своей.',
     'The SPORT INDIVIDUAL cell appears once the car reports that mode.': 'Ячейка SPORT INDIVIDUAL появится, когда машина сообщит этот режим.',
     'Same as SPORT': 'Как в SPORT',

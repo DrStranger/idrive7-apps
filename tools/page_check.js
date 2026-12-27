@@ -5379,6 +5379,27 @@ async function sportIndViews() {
         T + ' SI6 (OWN-2): in SPORT INDIVIDUAL «Как в SPORT» the main card «для режима SPORT INDIVIDUAL»; › writes c_inSportInd alone (Track › ' + next6 + '), SPORT and SPORT+ keep Track; «сейчас» on its cell; the gallery for it',
         JSON.stringify([line6, diff6, w.store.get('c_inSportInd'), w.store.get('c_inSport'), shown6, plus6, sport6, line6b, title6, now6]));
     dispose(w);
+    // ML1 (0.45.0) «Цвет по режиму» beside «Менять тему с режимом езды»: on by default, off and on by a press, the colours of what is up at once and
+    // nothing built again, c_byMode left alone; not on the HUD's side
+    for (const lang of ['ru', 'en']) {
+        w = await makeWorld({ name: T + ' the mode\'s colours ' + lang, lang, values: { c_byMode: false, c_hudLayout: 'track' } });
+        await clock.tick(1100);
+        const cl = eng(w, 'cluster'), looks = [], put = [];
+        cl._driveMode('sport', null, 'SPORT');
+        await flush();
+        const inner = cl._rebuildInner;
+        let made = 0;
+        cl._rebuildInner = function () { made++; return inner.apply(this, arguments); };
+        s = await open(w, 'p1');
+        const k = s.keys.indexOf('set:modeLook'), words = k === s.keys.indexOf('set:byMode') + 1 && s.label(k).indexOf(lang === 'ru' ? 'Цвет по режиму' : 'Colours by drive mode') >= 0 &&
+            s.has(lang === 'ru' ? /^Цвет по режиму: тема та же/ : /^Colours by drive mode: the theme stays/);
+        looks.push(cl.modeLook); put.push(w.store.get('c_modeLook'));
+        for (let i = 0; i < 2; i++) { s = await pressKey(w, s, 'set:modeLook'); looks.push(cl.modeLook); put.push(w.store.get('c_modeLook')); }
+        const by = w.store.get('c_byMode'), hud = (await pressKey(w, s, 'eng:hud')).keys.indexOf('set:modeLook');
+        ok(words && JSON.stringify(looks) === '["sport",null,"sport"]' && JSON.stringify(put) === '[true,false,true]' && by === false && made === 0 && hud < 0,
+            T + ' ML1 ' + lang + ': «Цвет по режиму» beside «Менять тему…», on by default: a press gives the theme its own colours in SPORT, another the mode\'s, nothing built again; not for the HUD', JSON.stringify([words, looks, put, by, made, hud]));
+        dispose(w);
+    }
     // SI7 (OWN-1) the cell before the car has said the mode: «Темы по режимам» says it comes once the car reports it, as
     // it; once said, panel/modes_seen.json keeps it (never the HUD's folder), so after an iDrive restart
     // (the same data folder, the car in COMFORT) the cell is there before the car says SPORT INDIVIDUAL again
@@ -5500,8 +5521,9 @@ async function packageLists() {
         T + ' PK4 (PKG-5): build.py\'s RHMI settings: every shown setting, no hidden one (SET_C_INSPORTIND, SET_C_INHYBRID…)', names ? JSON.stringify(names.filter((n) => hiddenKeys.indexOf(n) >= 0)) : clip(String(r.stderr), 300));
     // PK6 (0.41.0): the package as the Store makes it, in a folder of its own, with a stand-in of BMW's SDK (it is not in the repository and weighs next to
     // nothing). The limits are ours: a car downloads this at every update, so what makes it grow is to be seen. 0.40.0 was 5279 and 5236; a picture of a theme
-    // is 60 to 100, a font 20 to 60. Raise them only knowing what for
-    const LIMIT = { mgu: 5400, tgz: 5350 }, tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'page_check-package-'));
+    // is 60 to 100, a font 20 to 60. Raise them only knowing what for. 0.45.0: from 5400 and 5350, for the themes by drive mode, the scales of the map themes
+    // and the Russian words of the themes with their font (18 for its two sizes); 0.44.0 was under the old ones by 1.5
+    const LIMIT = { mgu: 5600, tgz: 5550 }, tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'page_check-package-'));
     const make = ['import os, sys', 'sys.dont_write_bytecode = True', 'root, tmp = sys.argv[1], sys.argv[2]', 'sys.path.insert(0, os.path.join(root, "kit", "tools"))', 'import build',
         'build.DIST, build.SDK = os.path.join(tmp, "dist"), os.path.join(tmp, "sdk")', 'os.makedirs(build.SDK)',
         'open(os.path.join(build.SDK, "index.js"), "w").write("\\n")', 'open(os.path.join(build.SDK, "package.json"), "w").write("{\\"name\\":\\"oap-sdk\\",\\"version\\":\\"24.0.0\\"}")',

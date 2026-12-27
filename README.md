@@ -18,7 +18,10 @@ process, and one simple page on the center screen shows both displays (in Russia
   the gear; since 0.28.0 the phone's map scaled so its car shows whole, and the next turn in the window's top-left
   corner, from BMW's guidance or else the map engine's own turn; since 0.30.0 the arrival in its header while a route
   runs, `ARRIVE 18:42 · 23 MIN · 12 KM`, and «Карта ночью» dims it at night);
-  amber only on the speed and the music, grey headers elsewhere; at night headers and bars dim too;
+  amber only on the speed and the music in COMFORT, red there in SPORT, orange in SPORT PLUS, blue in ECO PRO (since
+  0.45.0, `c_modeLook`), grey headers elsewhere; at night headers and bars dim too;
+- the cluster themes in the drive mode's colours (since 0.45.0, «Цвет по режиму», on by default) and, on a page in
+  Russian, with their own words in Russian («МАСЛО», «ПЕРЕДАЧА», «СЕЙЧАС ИГРАЕТ»: `shared/hud_words.js`);
 - «Карта» (since 0.32.0), and since 0.38.0 **one app for the phone's map**: the Store installs the map engine, Maps on
   cluster (GPL, a program of its own, a row of the Store's head-unit tools), along with Cat Clusters, which talks to it
   only through its sockets and files and takes none of its code (`docs/CONTROL.md`). The engine patches CarPlay so that
@@ -132,7 +135,7 @@ The original README follows, its app sections changed to this fork's one app.
 
 **Map:** the phone's map (Waze, Google or Apple Maps over CarPlay) inside a theme, in BMW's own cluster or on the HUD. Its engine, Maps on cluster, comes with the app since 0.38.0: the Store installs it along, it changes CarPlay so that the map goes to the cluster, and it can be switched off. The card «Карта» says how the map is, and its view sets where it shows, the HUD map, the copy of CarPlay and the turn card on BMW's own view, turns the CarPlay map patch on or off, brings back a phone's map the HUD lost by restarting CarPlay alone (parked, after a question), updates the engine through the Store and saves its logs (parked, after a question). [More](apps/cat_clusters/README.md#map-карта)
 
-Pick a theme and a layout on the center screen, or let each follow the SPORT / COMFORT / ECO PRO buttons. [Read more](apps/cat_clusters/README.md)
+Pick a theme and a layout on the center screen, or let each follow the SPORT / COMFORT / ECO PRO buttons with a theme for each. The cluster's theme takes the mode's colours by itself: red in SPORT, orange in SPORT PLUS, blue in ECO PRO, its own in COMFORT. [Read more](apps/cat_clusters/README.md#off-and-drive-modes)
 
 ## Faults («Ошибки»)
 

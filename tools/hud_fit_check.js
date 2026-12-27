@@ -958,11 +958,13 @@ function clusterFonts() {
     panelNames().forEach((n) => (readPanel(n).widgets || []).forEach((w) => fontsOfW(w).forEach((f) => { used[f.split('@')[0]] = true; })));
     const code = fs.readdirSync(SHARED).filter((f) => /\.js$/.test(f)).map((f) => fs.readFileSync(path.join(SHARED, f), 'utf8')).join('\n');
     F_DASH.forEach((f) => { used[f] = true; });         // and by a dashboard of the driver's own
-    const idle = files.filter((f) => !used[f] && code.indexOf('\'' + f + '\'') < 0);
+    // 0.45.0: the header font of the Russian words (hud_words.js) is named with its size: 'ru_head@' + px, baked at 18 px too
+    const named = (f) => code.indexOf('\'' + f + '\'') >= 0 || code.indexOf('\'' + f.split('@')[0] + '@\'') >= 0;
+    const idle = files.filter((f) => !used[f] && !named(f));
     ok(!idle.length, files.length + ' cluster fonts, each drawn by a layout, by a dashboard\'s face or named by the engine', idle.join(', '));
     const bake = fs.readFileSync(path.join(ROOT, 'tools', 'bake_fonts.py'), 'utf8');
     const list = (/\nCLUSTER_FONTS = \[([\s\S]*?)\n\]/.exec(bake) || [])[1] || '';
-    const baked = (list.match(/^\s+\('([a-z0-9_]+)',/gm) || []).map((s) => /'([a-z0-9_]+)'/.exec(s)[1]).sort();
+    const baked = (list.match(/^\s+\('([a-z0-9_@]+)',/gm) || []).map((s) => /'([a-z0-9_@]+)'/.exec(s)[1]).sort();
     ok(J(baked) === J(files), 'tools/bake_fonts.py bakes exactly the ' + files.length + ' cluster fonts there are',
         J({ notBaked: files.filter((f) => baked.indexOf(f) < 0), noFile: baked.filter((f) => files.indexOf(f) < 0) }));
 }
