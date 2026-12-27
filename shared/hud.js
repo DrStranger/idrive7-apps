@@ -1055,7 +1055,7 @@ class HudApp {
         this.cue = new ShiftCue(ctx.dataDir, this.log);
         this.sensCame = {};              // 0.45.0: the slots' default sensors that have come (_neverCame), and those given up on
         this.sensGaveUp = {};
-        this.engineRanAt = null;
+        this.sensAsked = {};             // when each was first asked for with the engine running
         this.slotBumps = {};             // { slot id: sensor id }: a hot temperature shown there for now (smart_temps.js)
         this._setupVehicleData();
         this.layouts.onChange(() => { this._brokenForget(); this._rebuild(); });
@@ -1104,9 +1104,9 @@ class HudApp {
             if (this.sensGaveUp[sn.id]) this.log.info('readout ' + sn.id + ': came after all, shown again');
             return false;
         }
-        if (d.demo || !isNum(d.rpm) || d.rpm < 300) { this.engineRanAt = null; return !!this.sensGaveUp[sn.id]; }
-        if (this.engineRanAt === null) this.engineRanAt = now;
-        if (now - this.engineRanAt >= ELSE_AFTER_MS && !this.sensGaveUp[sn.id]) {
+        if (d.demo || !isNum(d.rpm) || d.rpm < 300) { this.sensAsked = {}; return !!this.sensGaveUp[sn.id]; }
+        if (!isNum(this.sensAsked[sn.id])) this.sensAsked[sn.id] = now;
+        if (now - this.sensAsked[sn.id] >= ELSE_AFTER_MS && !this.sensGaveUp[sn.id]) {
             this.sensGaveUp[sn.id] = true;
             this.log.info('readout ' + sn.id + ': nothing in ' + ELSE_AFTER_MS / 1000 + ' s with the engine running, its slot shows another sensor');
         }
@@ -3876,6 +3876,7 @@ class HudApp {
         this._wazeWant();
         this.mapShown = this.setting('mapUp');       // a strict window is closed again until the map is in it
         this.layoutSlots = layout.slots || [];
+        this.sensAsked = {};                     // another layout's sensors were not asked meanwhile: a full wait again (_neverCame)
         // the colours: a theme's by its name, or (0.40.0, own dashboards) the table the layout brings itself
         const table = layout.theme && typeof layout.theme === 'object' ? layout.theme : null;
         this.ownUp = layout.own === true;

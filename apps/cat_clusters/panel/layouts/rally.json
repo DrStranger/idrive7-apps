@@ -178,7 +178,7 @@
       "w": 250,
       "h": 71,
       "text": "{{boost}}",
-      "font": "y_val@90",
+      "font": "timer@92",
       "color": "fg",
       "align": "right",
       "conn": 3

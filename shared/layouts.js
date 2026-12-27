@@ -199,6 +199,8 @@ class Layouts {
             p.slots.forEach((sl, i) => {
                 if (!sl || !sl.id) bad('slots[' + i + '] has no id');
                 if (!sensors.get(sl.default)) bad('slot "' + sl.id + '": default "' + sl.default + '" is not a sensor (shared/sensors.js)');
+                // 0.45.0, optional "else": the sensor shown while the default has never come (hud.js _neverCame)
+                if (sl.else !== undefined && !sensors.get(sl.else)) bad('slot "' + sl.id + '": else "' + sl.else + '" is not a sensor (shared/sensors.js)');
             });
         }
         // windows through every app's layers (0.39.0, a calibration's only: hud.js _cutsOpen); cluster-render takes 8 a target

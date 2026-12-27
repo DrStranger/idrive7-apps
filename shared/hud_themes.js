@@ -248,7 +248,7 @@ const THEMES = {
     // editions below (ribbon_<key>, shared/holidays.js) replace it while the "holiday" setting picks one.
     ribbon: {
         name: 'Ribbon',
-        fg: [244, 241, 234, 255], dim: [107, 122, 140, 255], track: [29, 39, 51, 255], arc: [201, 180, 138, 255],
+        fg: [244, 241, 234, 255], dim: [150, 164, 182, 255], track: [29, 39, 51, 255], arc: [201, 180, 138, 255],
         glow: 0, stripe: false,
         bar: { low: [159, 211, 255], mid: [255, 196, 107], high: [255, 42, 42], midAt: 'shift' },
         rev: { from: [159, 211, 255], to: [255, 196, 107] },
