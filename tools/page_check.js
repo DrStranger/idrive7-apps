@@ -5379,6 +5379,27 @@ async function sportIndViews() {
         T + ' SI6 (OWN-2): in SPORT INDIVIDUAL «Как в SPORT» the main card «для режима SPORT INDIVIDUAL»; › writes c_inSportInd alone (Track › ' + next6 + '), SPORT and SPORT+ keep Track; «сейчас» on its cell; the gallery for it',
         JSON.stringify([line6, diff6, w.store.get('c_inSportInd'), w.store.get('c_inSport'), shown6, plus6, sport6, line6b, title6, now6]));
     dispose(w);
+    // ML1 (0.45.0) «Цвет по режиму» beside «Менять тему с режимом езды»: on by default, off and on by a press, the colours of what is up at once and
+    // nothing built again, c_byMode left alone; not on the HUD's side
+    for (const lang of ['ru', 'en']) {
+        w = await makeWorld({ name: T + ' the mode\'s colours ' + lang, lang, values: { c_byMode: false, c_hudLayout: 'track' } });
+        await clock.tick(1100);
+        const cl = eng(w, 'cluster'), looks = [], put = [];
+        cl._driveMode('sport', null, 'SPORT');
+        await flush();
+        const inner = cl._rebuildInner;
+        let made = 0;
+        cl._rebuildInner = function () { made++; return inner.apply(this, arguments); };
+        s = await open(w, 'p1');
+        const k = s.keys.indexOf('set:modeLook'), words = k === s.keys.indexOf('set:byMode') + 1 && s.label(k).indexOf(lang === 'ru' ? 'Цвет по режиму' : 'Colours by drive mode') >= 0 &&
+            s.has(lang === 'ru' ? /^Цвет по режиму: тема та же/ : /^Colours by drive mode: the theme stays/);
+        looks.push(cl.modeLook); put.push(w.store.get('c_modeLook'));
+        for (let i = 0; i < 2; i++) { s = await pressKey(w, s, 'set:modeLook'); looks.push(cl.modeLook); put.push(w.store.get('c_modeLook')); }
+        const by = w.store.get('c_byMode'), hud = (await pressKey(w, s, 'eng:hud')).keys.indexOf('set:modeLook');
+        ok(words && JSON.stringify(looks) === '["sport",null,"sport"]' && JSON.stringify(put) === '[true,false,true]' && by === false && made === 0 && hud < 0,
+            T + ' ML1 ' + lang + ': «Цвет по режиму» beside «Менять тему…», on by default: a press gives the theme its own colours in SPORT, another the mode\'s, nothing built again; not for the HUD', JSON.stringify([words, looks, put, by, made, hud]));
+        dispose(w);
+    }
     // SI7 (OWN-1) the cell before the car has said the mode: «Темы по режимам» says it comes once the car reports it, as
     // it; once said, panel/modes_seen.json keeps it (never the HUD's folder), so after an iDrive restart
     // (the same data folder, the car in COMFORT) the cell is there before the car says SPORT INDIVIDUAL again

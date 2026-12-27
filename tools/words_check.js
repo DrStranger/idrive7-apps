@@ -11,7 +11,7 @@
  *   2. it is whole: as wide as its box at most, no pixel of a letter cut off by the box (a tail or the mark of Й over it), 16 px or more
  *   3. it is in nobody's way: on the theme as it stands (the map up and down, a song playing and not) no word lies on another text
  *      that did not in English
- *   4. on the theme's own baseline, its capitals no taller than the theme's and at most 3 px lower; the four tyres in one size
+ *   4. on the theme's own baseline, its capitals about as tall as the theme's (one pixel more to four less); the four tyres in one size
  *   5. the drive modes, the badge and the units stay; the page in English: the same bytes to the display as without hud_words.js
  *   6. a layout of the data folder keeps its author's words; the HUD keeps its own; the language changed: at once, no rebuild
  *   7. «Цвет по режиму»: off in SPORT the theme's own colours, on again the mode's, at once and without a rebuild; the row exists,
@@ -117,7 +117,7 @@ const latin = (s) => (s.match(/[A-Za-z][A-Za-z/-]*[0-9]*/g) || []).filter((q) =>
             if (tr.measure(d.s, d.opts.font, w.spacing) > w.w || gone.v > 200 || gone.h > 300) cut.push(J(gone) + ' ' + w.id + ' «' + d.s + '» in ' + d.opts.font + ', ' + tr.measure(d.s, d.opts.font, w.spacing) + ' of ' + w.w + ' px, ' + w.h + ' tall');
             if (px < 16) small.push(w.id + ' «' + d.s + '» ' + px);
             const base = (n) => tr.loadFont(n).metrics.baseline, H = tr.capHeight(w.font), C = tr.capHeight(d.opts.font);
-            if (d.opts.offsetY !== base(w.font) - base(d.opts.font) || C > H + 1 || C < H - 7) off.push(w.id + ' «' + d.s + '»: capitals ' + C + ' for ' + H);
+            if (d.opts.offsetY !== base(w.font) - base(d.opts.font) || C > H + 1 || C < H - 4) off.push(w.id + ' «' + d.s + '»: capitals ' + C + ' for ' + H);
             fonts[d.opts.font] = true;
             if (/^t(FL|FR|RL|RR)_head$/.test(w.id)) sizes[d.opts.font] = true;
         };
