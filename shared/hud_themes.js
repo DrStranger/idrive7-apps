@@ -172,18 +172,25 @@ const THEMES = {
         ink: [12, 12, 14, 255], accent: [0, 150, 224, 255], well: [0, 0, 0, 255],
         bar1: [0, 150, 224, 255], bar2: [40, 92, 200, 255], warn: [226, 39, 46, 255],
     },
-    // Map (layout bigmap.json, design/make_bigmap.py): the phone's map across the cluster, white scales round it on black,
-    // an ember glow behind the numbers. arc: the glow and the pointers; line: the outline and the marks.
+    // Map (layout bigmap.json, design/make_bigmap.py): the phone's map across the cluster up to a bold line, scales on it.
+    // arc: the glow, the band and the pointers; rim: the line; line: the marks; tip: the pointer on the scale; mode: the drive
+    // mode's name; rimPx: the line's width, rimBand: the band's inside it (0: none), rimGlow: the glow's strength (1: COMFORT's).
     // nightDim: its whites at night (hud.js NIGHT_DIM 0.6 elsewhere): at 0.6 the numbers sank into the glow and the map.
     bigmap: {
         name: 'Map',
-        fg: [246, 248, 252, 255], dim: [170, 178, 192, 255], track: [255, 255, 255, 30], arc: [255, 116, 30, 255],
+        fg: [246, 248, 252, 255], dim: [196, 203, 215, 255], track: [255, 255, 255, 30], arc: [255, 116, 30, 255],
         glow: 0, stripe: false,
         bar: { low: [246, 248, 252], mid: [255, 176, 64], high: [255, 42, 42], midAt: 'shift' },
         rev: { from: [246, 248, 252], to: [255, 116, 30] },
-        bg: [0, 0, 0, 255], panel: [0, 0, 0, 255], line: [232, 236, 244, 255], head: [226, 228, 232, 255],
+        bg: [0, 0, 0, 255], panel: [0, 0, 0, 255], line: [246, 248, 252, 255], head: [226, 228, 232, 255],
         ink: [12, 12, 14, 255], accent: [255, 116, 30, 255], well: [0, 0, 0, 255], faint: [112, 122, 138, 255],
         warm: [255, 194, 26, 255], nightDim: 0.86,
+        rim: [246, 248, 252, 255], tip: [255, 196, 140, 255], mode: [196, 203, 215, 255], rimPx: 5.6, rimBand: 0, rimGlow: 1,
+        modes: {
+            sport: { arc: MODE.sport, accent: MODE.sport, mode: MODE.sport, tip: [255, 244, 238, 255], rimPx: 6, rimBand: 30 },
+            sportplus: { arc: MODE.sportplus, accent: MODE.sportplus, mode: MODE.sportplus, tip: [255, 248, 236, 255], rimPx: 6, rimBand: 30 },
+            eco: { arc: MODE.eco, accent: MODE.eco, mode: MODE.eco, rim: MODE.eco, tip: [240, 248, 255, 255], rimPx: 7 },
+        },
     },
     // BMW + map (layout stockmap.json, 0.41.0): a few words on the phone's map between BMW's own dials, in the white of
     // BMW's digits; no ground, no accent of ours. See shared/stock_map.js.
