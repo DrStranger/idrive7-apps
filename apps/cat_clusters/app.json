@@ -25,6 +25,7 @@
     "hud_text.js",
     "hud_data.js",
     "hud_themes.js",
+    "hud_words.js",
     "layouts.js",
     "hud_fit.js",
     "shaders.js",
@@ -347,6 +348,12 @@
     {
       "key": "c_byMode",
       "label": "Cluster: Change with SPORT / COMFORT / ECO PRO",
+      "type": "bool",
+      "default": true
+    },
+    {
+      "key": "c_modeLook",
+      "label": "Cluster: Colours by drive mode",
       "type": "bool",
       "default": true
     },

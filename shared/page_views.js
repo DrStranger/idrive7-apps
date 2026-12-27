@@ -85,8 +85,12 @@ const modes = {
         if (!e) return;
         engChips(p, cv, X, 56, v, 'byMode');
         const by = p.get(e, 'byMode') === true;
-        p.toggleRow(cv, X, 124, 820, L('Change the theme with the drive mode'), by, () => p.setByMode(e, !by), 'set:byMode');
-        const y = 208;
+        // 0.45.0: beside it on the cluster, the other half of «by mode»: the same theme, only its colours the mode's own
+        const tint = p.item(e, 'modeLook') ? p.get(e, 'modeLook') !== false : null, tw = tint === null ? 820 : (BW - 16) / 2;
+        p.toggleRow(cv, X, 124, tw, L('Change the theme with the drive mode'), by, () => p.setByMode(e, !by), 'set:byMode');
+        if (tint !== null) p.toggleRow(cv, X + tw + 16, 124, tw, L('Colours by drive mode'), tint, () => p.set(e, 'modeLook', !tint), 'set:modeLook');
+        if (tint !== null) p.note(cv, X, 218, L('Colours by drive mode: the theme stays, its colours turn red in SPORT and blue in ECO PRO.'), BW, { lines: 1 });
+        const y = tint === null ? 208 : 236;
         const cell = (x, w, title, key, lit) => {
             const val = p.get(e, key), bold = { font: 'bold', literal: true };
             p.glass(cv, x, y, w, 210, lit);

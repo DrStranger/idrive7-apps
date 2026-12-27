@@ -47,6 +47,7 @@ DIGITS = '0123456789'
 LOWER = 'abcdefghijklmnopqrstuvwxyz'
 PRINTABLE = ''.join(chr(i) for i in range(32, 127))
 CYRILLIC = 'АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯабвгдеёжзийклмнопрстуфхцчшщъыьэюяІіЇїЄєҐґЎў'
+RU_CAPS = 'АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ'
 # the theme's own notification texts (shared/bmw_alerts.js): number sign, middle dot, guillemets, dash (Roboto
 # Condensed has no arrow)
 RU_MARKS = '№·«»—'
@@ -149,6 +150,10 @@ CLUSTER_FONTS = [
     # Cyrillic, and the region's letters where they fit (hud.js mediaText keeps them)
     ('ru_title', 'RobotoCondensed[wght].ttf', 38, PRINTABLE + CYRILLIC + RU_MARKS + SERBIAN + SERBIAN_CYR, 0, 'SemiBold', None, '', REGION),
     ('ru_artist', 'RobotoCondensed[wght].ttf', 26, PRINTABLE + CYRILLIC + RU_MARKS + SERBIAN + SERBIAN_CYR, 0, 'Medium', None, '', REGION),
+    # the themes' own words in Russian (0.45.0, shared/hud_words.js): capitals only, at the two sizes the headers mostly
+    # take (24: Track, GT3, Drag, Dyno...; 18: Vector's rings); the others are made from the first on the car
+    ('ru_head', 'RobotoCondensed[wght].ttf', 24, RU_CAPS + UPPER + DIGITS + '/°%>·.,: -+', 0, 'SemiBold'),
+    ('ru_head@18', 'RobotoCondensed[wght].ttf', 18, RU_CAPS + UPPER + DIGITS + '/°%>·.,: -+', 0, 'SemiBold'),
 ]
 # per target, the engine's data folder in the app: panel (the 1920x720 cluster) and hud (the 800x480 HUD)
 FONTS = {'panel': CLUSTER_FONTS, 'hud': HUD_FONTS}

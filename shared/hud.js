@@ -451,6 +451,7 @@ const badges = require('./badges');
 const holidays = require('./holidays');
 const VehicleState = require('./vehicle_state');    // the switch-off guard: no new layer while the car switches off
 const ShiftCue = require('./shift_cue');            // the count-in shift lights (setting "shiftCue")
+const hudWords = require('./hud_words');            // 0.45.0: the cluster themes' own words in Russian
 const smartTemps = require('./smart_temps');        // "showWhen": "abnormal", temperature colours, slot bumping
 const hudHoliday = require('./hud_holiday');
 const DemoShow = require('./demo_script');
@@ -1070,6 +1071,7 @@ class HudApp {
             else if (key === 'autoStart') { /* read by main.js at the next start only */ }
             else if (typeof key === 'string' && key.indexOf('cams') === 0) { /* 0.33.0: the cameras' model reads them (cams_show.js): no rebuild */ }
             else if (key === 'stockEdge' || key === 'stockSmooth') { if (this.stock) this.stock.moved(); }      // 0.41.0: the outline moves (0.44.0: the map is enlarged smoothly or not), nothing is made anew
+            else if (key === 'modeLook') { this._relook(); this._status(); }      // 0.45.0: the colours alone, at once
             else if (key === 'gBall') this._gBallSetting();          // 0.34.0: a rebuild only into or out of "never" (at a stop while moving)
             else if (key !== 'demo') this._rebuild(); else this._status();
         });
@@ -3851,6 +3853,7 @@ class HudApp {
         // the colours: a theme's by its name, or (0.40.0, own dashboards) the table the layout brings itself
         const table = layout.theme && typeof layout.theme === 'object' ? layout.theme : null;
         this.ownUp = layout.own === true;
+        this.wordsKept = this._ownLayout(name);      // 0.45.0: an author's words stay as they were written (hud_words.js)
         this.layoutTheme = table ? table.name : layout.theme && THEMES[layout.theme] ? layout.theme : null;
         this.themeName = this._themeName();
         this.themeTable = table;
@@ -4991,7 +4994,8 @@ class HudApp {
             const day = w.shadow && this.stock ? this.stock.day : null;      // 0.41.0: dark words on a light halo, on a map by day
             if (w.camTone && this.camBlock) role = this.camBlock.tone(role);      // the speed over a camera's limit
             x.role = role;                            // for _relook: the colour it stands in now
-            const key = s + '|' + role + (sign ? '|' + sign + '|' + (this.nightOn ? 1 : 0) : '') + (day ? '|day' : '');
+            const ru = s && !sign && hudWords.on(this);      // 0.45.0: the theme's own words in Russian (hud_words.js)
+            const key = s + '|' + role + (sign ? '|' + sign + '|' + (this.nightOn ? 1 : 0) : '') + (day ? '|day' : '') + (ru ? '|ru' : '');
             if (!force && key === x.last) return;
             x.last = key; x.lastPaint = now;
             if (sign) { this._blitDiff(x, this._camTitle(w, s, role, sign)); return; }
@@ -4999,7 +5003,8 @@ class HudApp {
             // longer value than its default, a long Check Control name) or has a character the font lacks (Retro's
             // seven-segment digits have no letters, + or °), on the same baseline
             let font = w.font, offsetY = 0;
-            const pad = haloRoom(w), room = w.w - 2 * pad;
+            const pad = haloRoom(w), room = w.w - 2 * pad, said = ru ? hudWords.said(this, w.text) : null;
+            if (said) { const f = hudWords.fit(this.text, w, said, room); s = f.s; font = f.font; offsetY = f.offsetY; }     // it fits as it is: nothing below touches it
             if (w.dropTail) s = dropTail(s, w, (t) => this.text.measure(t, font, w.spacing));
             const has = (n) => { const g = this.text.loadFont(n).metrics.glyphs; return s.split('').every((ch) => ch === ' ' || g[ch]); };
             if (w.fit && (this.text.measure(s, font, w.spacing) > room || !has(font))) {
