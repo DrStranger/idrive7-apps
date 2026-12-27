@@ -333,7 +333,8 @@ def main():
                 post(port, '/api/toggles', {'map': False, 'night': False})
             whole = Image.open(png).convert('RGB')
             img = whole.crop(sz['crop'])
-            out[name + suffix] = {'units': UNITS['units'], 'big': pack(img, sz['big'], 16 if phone else 1), 'small': pack(img, sz['small'], 16 if phone else 1)}
+            step = 16 if phone else 8 if target == 'panel' else 1     # 8: the cluster's lines and figures on black, half the file (0.45.0)
+            out[name + suffix] = {'units': UNITS['units'], 'big': pack(img, sz['big'], step), 'small': pack(img, sz['small'], step)}
             if 'full' in sz:         # the whole HUD, the layout unmoved (the page's Position tab)
                 out[name + suffix]['full'] = pack(whole, sz['full'])
             print('  %s: %s' % (name + suffix, ', '.join('%s %d KB' % (k, len(v['z']) // 1024) for k, v in out[name + suffix].items() if k != 'units')))

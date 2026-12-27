@@ -916,7 +916,7 @@ async function mapDimThemes() {
         }
     }
     c.setting = own;
-    const windowed = ['bigmap', 'gt3', 'm', 'mview', 'sport', 'track', 'vector'].filter((n) => names.indexOf(n) >= 0);
+    const windowed = ['bigmap', 'cruise', 'gt3', 'm', 'mview', 'sport', 'track', 'vector'].filter((n) => names.indexOf(n) >= 0);
     ok(!bad.length && windowed.length >= 6 && windows.slice().sort().join(' ') === windowed.join(' '),
         '11: "Map at night" 80 %: map_dim in the ' + windowed.length + ' themes with a window only, on its connection, under its frame, over its hole; 8 layers a connection at most with the DEMO tag',
         bad.join('; ') + ' | ' + windows.join(' ') + ' | ' + most.join(', '));

@@ -606,6 +606,7 @@ const SENS_FMT = {
 };
 const SENS_IDS = Object.keys(SENS_FMT);
 const SENS_RE = new RegExp('\\b(' + SENS_IDS.join('|') + ')\\b', 'g');   // _setNeeds: which of them a layout shows
+const ELSE_AFTER_MS = 25000;     // _neverCame: how long a slot's own sensor is waited for with the engine running
 const BDS_FRESH_MS = 30000;      // BasicDataSet's gearbox oil / split: kept this long after the last value
 const BDS_SPLIT_OK = { 2: true, 10: true, SIGNALWERT_IST_GUELTIG: true, SIGNALWERT_IST_GUELTIG__REKALIBRIERUNGSBEDARF: true };
 const TILE_MAX = 14;       // half a flash: red, then the normal colour
@@ -1052,6 +1053,9 @@ class HudApp {
 
         this.vstate = new VehicleState(this.log, () => this._guard('vehicle state', () => this._vehicleState()));
         this.cue = new ShiftCue(ctx.dataDir, this.log);
+        this.sensCame = {};              // 0.45.0: the slots' default sensors that have come (_neverCame), and those given up on
+        this.sensGaveUp = {};
+        this.sensAsked = {};             // when each was first asked for with the engine running
         this.slotBumps = {};             // { slot id: sensor id }: a hot temperature shown there for now (smart_temps.js)
         this._setupVehicleData();
         this.layouts.onChange(() => { this._brokenForget(); this._rebuild(); });
@@ -1084,8 +1088,29 @@ class HudApp {
         if (bump && sensors.get(bump)) return sensors.get(bump);
         const pick = (this.slotPicks[layout] || {})[id];
         if (pick && sensors.get(pick)) return sensors.get(pick);
-        const def = (slots || []).find((x) => x.id === id);
-        return def ? sensors.get(def.default) : null;
+        const def = (slots || []).find((x) => x.id === id), sn = def ? sensors.get(def.default) : null;
+        return sn && def.else && !own && layout === this.activeName && this._neverCame(sn) ? sensors.get(def.else) || sn : sn;
+    }
+    /**
+     * 0.45.0: whether a slot's default sensor has not come once since the engine ran (ELSE_AFTER_MS: a unit's identifiers are
+     * tried in turn, 5 s each): a layout's slot with an "else" then shows that sensor instead of dashes for ever. The first value
+     * puts the default back for good; a sensor the driver picked himself stays, value or not.
+     */
+    _neverCame(sn) {
+        const d = this.car.data(), now = this._mono();
+        if (this.sensCame[sn.id]) return false;
+        if (this.sensorValue(sn).indexOf('--') < 0) {
+            this.sensCame[sn.id] = true;
+            if (this.sensGaveUp[sn.id]) this.log.info('readout ' + sn.id + ': came after all, shown again');
+            return false;
+        }
+        if (d.demo || !isNum(d.rpm) || d.rpm < 300) { this.sensAsked = {}; return !!this.sensGaveUp[sn.id]; }
+        if (!isNum(this.sensAsked[sn.id])) this.sensAsked[sn.id] = now;
+        if (now - this.sensAsked[sn.id] >= ELSE_AFTER_MS && !this.sensGaveUp[sn.id]) {
+            this.sensGaveUp[sn.id] = true;
+            this.log.info('readout ' + sn.id + ': nothing in ' + ELSE_AFTER_MS / 1000 + ' s with the engine running, its slot shows another sensor');
+        }
+        return !!this.sensGaveUp[sn.id];
     }
     /** The slots of `layout` ([{ id, where, default }]), [] when it has none or can't be read. */
     slotsOf(layout) {
@@ -1110,6 +1135,9 @@ class HudApp {
         shown.forEach((w) => [w].concat(Array.isArray(w.tiles) ? w.tiles : []).forEach((b) => {
             const sn = b && b.slot ? this.slotSensor(this.activeName, b.slot, this.layoutSlots) : null;
             if (sn) ids.push(sn.id);
+            // a slot with an "else" (_neverCame) keeps asking for both: the default may still come
+            const df = sn && (this.layoutSlots || []).find((x) => x.id === b.slot && x.else);
+            if (df && (sn.id === df.default || sn.id === df.else)) ids.push(df.default, df.else);
         }));
         const j = JSON.stringify(shown) + ' ' + ids.join(' ');
         this.needsBoost = /boost(?!Target)/.test(j);
@@ -3849,6 +3877,7 @@ class HudApp {
         this._wazeWant();
         this.mapShown = this.setting('mapUp');       // a strict window is closed again until the map is in it
         this.layoutSlots = layout.slots || [];
+        this.sensAsked = {};                     // another layout's sensors were not asked meanwhile: a full wait again (_neverCame)
         // the colours: a theme's by its name, or (0.40.0, own dashboards) the table the layout brings itself
         const table = layout.theme && typeof layout.theme === 'object' ? layout.theme : null;
         this.ownUp = layout.own === true;
@@ -4155,6 +4184,7 @@ class HudApp {
      *  values. Once when it is made, and again when the colours change (_relook). */
     _dress(x) {
         const w = x.w, c = x.c, ref = x.ref, t = this.theme;
+        x.zoneKey = null;                         // the layout's own zone colours go up below: a cell's sensor sets its own again (_slotZones)
         if (w.type === 'atext') {
             const a = this._atlas(w.font, x.ci);
             x.atlas = a;
@@ -5488,14 +5518,31 @@ class HudApp {
  *  red zone and every other colour keep theirs, so warnings stay bright. */
 const DIM_ALWAYS = { head: true, accent: true, frame: true };
 const WARM_DIM = 0.75;
+// 0.45.0: a header strip keeps the contrast its dark words (ink) need: the drive modes' red and blue at 0.6 fell to 2.5:1 and
+// 3:1. The small words in the "dim" grey keep it too, on black (Minimal's OIL and WATER were at 2.4:1 at night).
+const HEAD_CONTRAST = 4.6;
+const BLACK = [0, 0, 0];
+/** The dim k of a colour c read against `ink` (a header's dark words on it; black under a small grey word): k, or as much
+ *  more as keeps HEAD_CONTRAST (1 at most). */
+function headDim(c, ink, k) {
+    if (!Array.isArray(ink)) return k;
+    const lum = (q, m) => [0.2126, 0.7152, 0.0722].reduce((sum, w, i) => {
+        const v = q[i] * m / 255;
+        return sum + w * (v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4));
+    }, 0);
+    let m = k;
+    while (m < 1 && (lum(c, m) + 0.05) / (lum(ink, 1) + 0.05) < HEAD_CONTRAST) m = Math.min(1, m + 0.01);
+    return m;
+}
 function dimTheme(theme, k) {
-    const dim = (c) => [Math.round(c[0] * k), Math.round(c[1] * k), Math.round(c[2] * k)].concat(c.length > 3 ? [c[3]] : []);
+    const dimBy = (c, m) => [Math.round(c[0] * m), Math.round(c[1] * m), Math.round(c[2] * m)].concat(c.length > 3 ? [c[3]] : []);
+    const dim = (c) => dimBy(c, k);
     const out = {};
     Object.keys(theme).forEach((key) => {
         const c = theme[key];
         const rgb = Array.isArray(c) && c.length >= 3;
         const grey = rgb && Math.max(c[0], c[1], c[2]) - Math.min(c[0], c[1], c[2]) < 40;
-        out[key] = rgb && (grey || DIM_ALWAYS[key]) ? dim(c) : c;
+        out[key] = rgb && (grey || DIM_ALWAYS[key]) ? dimBy(c, DIM_ALWAYS[key] ? headDim(c, theme.ink, k) : key === 'dim' ? headDim(c, BLACK, k) : k) : c;
     });
     if (Array.isArray(theme.warm)) { const kw = Math.max(k, WARM_DIM); out.warm = theme.warm.map((v, i) => (i < 3 ? Math.round(v * kw) : v)); }
     const b = theme.bar;

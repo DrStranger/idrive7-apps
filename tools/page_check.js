@@ -1347,7 +1347,7 @@ function viewChecks(w, s, name) {
         if (w.hudSize === '800x480' && !notch) issue('words', where, 'no "Место для камеры водителя" with an 800x480 HUD');
         const mm = /Окно для карты есть в темах: ([^.]*)\./.exec(s.joined);
         const list = mm ? mm[1].split(',').map((x) => x.trim()).sort().join(',') : '';
-        if (list !== ['Карта', 'GT3', 'M', 'M view', 'Sport', 'Track', 'Vector'].sort().join(',')) issue('words', where, 'no "Окно для карты есть в темах: Карта, GT3, M, M view, Sport, Track, Vector." (the themes with mapUp): ' + (mm ? mm[0] : 'none'));
+        if (list !== ['Карта', 'Cruise', 'GT3', 'M', 'M view', 'Sport', 'Track', 'Vector'].sort().join(',')) issue('words', where, 'no "Окно для карты есть в темах: Карта, Cruise, GT3, M, M view, Sport, Track, Vector." (the themes with mapUp): ' + (mm ? mm[0] : 'none'));
     }
     if (name === 'p6' && w.lang === 'ru') {
         const note = s.has(/Отсечку сверьте со штатным тахометром/);

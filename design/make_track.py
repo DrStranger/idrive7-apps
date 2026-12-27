@@ -96,6 +96,9 @@ CELL_XS = [1410, 1410 + CELL_W + 14]        # 1410, 1607
 CELL_ROWS = [(150, 160), (324, 159), (497, 159)]   # bottoms 310, 483, 656: above BMW's strip and the gear letter's gap
 CELL_WHERE = [['top left', 'middle left', 'bottom left'], ['top right', 'middle right', 'bottom right']]
 CELL_DEFAULT = ['oil', 'coolant', 'boost', 'intake', 'gearboxOil', 'rearAxleTemp']
+# 0.45.0, own build: what a cell shows once its default has not come at all with the engine running (hud.js _neverCame):
+# the right column's three come from diagnostics, which not every car answers; its first value puts the default back
+CELL_ELSE = {'intake': 'power', 'gearboxOil': 'torque', 'rearAxleTemp': 'rpm'}
 # the meter's zones for the default sensor: colours and bounds (parts of the meter) set when the layer is built; the
 # engine takes the meter's range from hud.js TILE_BAR by the sensor in the cell now. Blue is cold, red is hot. With
 # 'zones': 'sensor' the engine changes the colours and bounds to the sensor in the cell by itself (hud.js SLOT_ZONES; a
@@ -192,7 +195,8 @@ def right_cells():
             sid, default = str(n), CELL_DEFAULT[n - 1]
             boxes.append({'id': 'r%d' % n, 'x': x, 'y': y, 'w': CELL_W, 'h': h, 'head': HEAD, 'radius': 4,
                           'headColor': 'accent'})
-            slots.append({'id': sid, 'where': 'right box, ' + CELL_WHERE[c][r], 'default': default})
+            slots.append({'id': sid, 'where': 'right box, ' + CELL_WHERE[c][r], 'default': default,
+                          **({'else': CELL_ELSE[default]} if default in CELL_ELSE and not STOCK else {})})
             # the head: «REAR TORQUE LB-FT» is wider than 155 px in the head font: then v_label (narrower, the same letters)
             texts.append(T('r%d_head' % n, x + 14, y + 4, CELL_W - 28, 27, '{{slotHeadU:%s}}' % sid, 'head', 'ink',
                            fit=['v_label'], conn=2))
