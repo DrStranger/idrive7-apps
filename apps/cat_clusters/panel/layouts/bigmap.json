@@ -1141,7 +1141,10 @@
       "color": "faint",
       "align": "center",
       "toggle": "mapInTheme",
-      "showWhen": "mapWait",
+      "showWhen": [
+        "mapWait",
+        "!alertUp"
+      ],
       "conn": 1
     },
     {
@@ -1157,6 +1160,7 @@
       "color": "faint",
       "align": "center",
       "toggle": "!mapInTheme",
+      "showWhen": "!alertUp",
       "conn": 1
     },
     {
@@ -1172,6 +1176,7 @@
       "color": "faint",
       "align": "center",
       "toggle": "!mapInTheme",
+      "showWhen": "!alertUp",
       "conn": 1
     },
     {

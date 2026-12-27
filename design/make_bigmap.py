@@ -162,9 +162,9 @@ def build():
     w += [
         T('no_map_song', 680, 354, 560, 48, '{{mediaTitle}}', 'ru_title', 'fg', 'center', ellipsis=True, showWhen=['media', 'mapWait'], conn=1),
         T('no_map_artist', 680, 408, 560, 35, '{{mediaArtist}}', 'ru_artist', 'dim', 'center', ellipsis=True, showWhen=['media', 'mapWait'], conn=1),
-        T('no_map', 660, 580, 600, 35, 'Карта ждёт телефон', 'ru_artist', 'faint', 'center', toggle='mapInTheme', **wait),
-        T('map_off', 660, 570, 600, 35, 'Карта в темах выключена', 'ru_artist', 'faint', 'center', toggle='!mapInTheme', conn=1),
-        T('map_off2', 660, 604, 600, 35, 'Включить: Cat Clusters, плитка «Карта»', 'ru_artist', 'faint', 'center', toggle='!mapInTheme', conn=1),
+        T('no_map', 660, 580, 600, 35, 'Карта ждёт телефон', 'ru_artist', 'faint', 'center', toggle='mapInTheme', showWhen=['mapWait', '!alertUp'], conn=1),
+        T('map_off', 660, 570, 600, 35, 'Карта в темах выключена', 'ru_artist', 'faint', 'center', toggle='!mapInTheme', showWhen='!alertUp', conn=1),
+        T('map_off2', 660, 604, 600, 35, 'Включить: Cat Clusters, плитка «Карта»', 'ru_artist', 'faint', 'center', toggle='!mapInTheme', showWhen='!alertUp', conn=1),
     ]
     # the bottom row, BMW's gear window (x 1380..1460) left open; the drive mode stays beside a warning's plate
     strip = {'z': 3}
