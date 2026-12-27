@@ -19,6 +19,24 @@
 // modes change: { sport, sportplus, eco }, each a table of roles laid over the theme's (hud.js _modeLook, _relook). One
 // colour a mode, the same in every theme, as BMW does it: SPORT red, SPORT PLUS orange, ECO PRO blue.
 const MODE = { sport: [255, 64, 52, 255], sportplus: [255, 116, 0, 255], eco: [64, 160, 255, 255] };
+// What most of the boards share in a mode (boardModes): the boxes' frames in a quieter tone of its colour, the unlit part of
+// every bar in a glow of it, and the lit revs from white (SPORT), amber (SPORT PLUS) or blue (ECO PRO): the lit bar is never
+// the mode's red, so that red on it still means the shift point.
+const BOARD = {
+    sport: { line: [186, 52, 44, 255], track: [255, 64, 52, 72], low: [244, 244, 244], mid: [255, 196, 0] },
+    sportplus: { line: [190, 92, 8, 255], track: [255, 116, 0, 72], low: [255, 196, 0], mid: [255, 116, 0] },
+    eco: { line: [50, 116, 184, 255], track: [64, 160, 255, 72], low: [64, 160, 255], mid: [255, 196, 0] },
+};
+/** { sport, sportplus, eco } for a board: the roles in `paint` in the mode's colour, BOARD's frames and bars, then `own` { mode: roles }. */
+function boardModes(paint, own) {
+    const out = {};
+    Object.keys(MODE).forEach((m) => {
+        const b = BOARD[m], t = { line: b.line, track: b.track, bar: { low: b.low, mid: b.mid, high: [255, 42, 42], midAt: 'shift' } };
+        paint.forEach((role) => { t[role] = MODE[m]; });
+        out[m] = Object.assign(t, own && own[m]);
+    });
+    return out;
+}
 
 const THEMES = {
     classic: {
@@ -55,6 +73,8 @@ const THEMES = {
         rev: { from: [57, 222, 72], to: [57, 222, 72] },
         bg: [0, 0, 0, 255], panel: [0, 0, 0, 255], line: [205, 208, 214, 255], head: [226, 228, 232, 255],
         ink: [12, 12, 14, 255], accent: [255, 196, 0, 255], well: [0, 0, 0, 255], wellLine: [70, 74, 80, 255],
+        // the other way round in a mode: every head in its colour, the highlighted one white
+        modes: boardModes(['head'], { sport: { accent: [238, 240, 244, 255] }, sportplus: { accent: [238, 240, 244, 255] }, eco: { accent: [238, 240, 244, 255] } }),
     },
     // Sport (layout sport.json): BMW's Live Cockpit Sport view, blue speed and red revs round the map.
     // Extra roles: sblue / spink (the speed and rpm scale numbers), sred (the rpm caption).
@@ -99,7 +119,9 @@ const THEMES = {
         bar: { low: [240, 243, 248], mid: [240, 243, 248], high: [255, 42, 42], midAt: 'shift' },
         rev: { from: [240, 243, 248], to: [240, 243, 248] },
         bg: [0, 0, 0, 255], panel: [0, 0, 0, 255], line: [70, 74, 82, 255], head: [226, 228, 232, 255],
-        ink: [12, 12, 14, 255], accent: [240, 243, 248, 255], well: [0, 0, 0, 255],
+        ink: [12, 12, 14, 255], accent: [240, 243, 248, 255], well: [0, 0, 0, 255], foot: [240, 243, 248, 255],
+        // foot: the lower end of the big digits (white above it); arc: the lit revs
+        modes: boardModes(['accent', 'foot'], { sport: { arc: [244, 244, 244, 255] }, sportplus: { arc: [255, 196, 0, 255] }, eco: { arc: MODE.eco } }),
     },
     // Track (layout track.json): the race-dash frame of GT3 with amber headers, tyres and temps round a big gear.
     track: {
@@ -112,11 +134,7 @@ const THEMES = {
         ink: [12, 12, 14, 255], accent: [226, 228, 232, 255], well: [0, 0, 0, 255],
         // smart temps' warming-up yellow (smart_temps.js), a role here so it dims at night (dimTheme)
         warm: [255, 194, 26, 255],
-        modes: {
-            sport: { head: MODE.sport, bar: { low: [244, 244, 244], mid: [255, 196, 0], high: [255, 42, 42], midAt: 'shift' } },
-            sportplus: { head: MODE.sportplus, bar: { low: [255, 196, 0], mid: [255, 116, 0], high: [255, 42, 42], midAt: 'shift' } },
-            eco: { head: MODE.eco, bar: { low: [64, 160, 255], mid: [255, 196, 0], high: [255, 42, 42], midAt: 'shift' } },
-        },
+        modes: boardModes(['head']),
     },
     // Drag (layout drag.json): a full-width shift bar, the 0-60 timer, green for go.
     drag: {
@@ -127,6 +145,7 @@ const THEMES = {
         rev: { from: [80, 230, 110], to: [80, 230, 110] },
         bg: [0, 0, 0, 255], panel: [0, 0, 0, 255], line: [190, 196, 206, 255], head: [226, 228, 232, 255],
         ink: [12, 12, 14, 255], accent: [80, 230, 110, 255], well: [0, 0, 0, 255], go: [80, 230, 110, 255],
+        modes: boardModes(['accent']),
     },
     // Rally (layout rally.json): a sweeping rev arc over a huge gear, a G-meter, rally yellow.
     rally: {
@@ -136,7 +155,8 @@ const THEMES = {
         bar: { low: [246, 246, 246], mid: [255, 210, 0], high: [255, 42, 42], midAt: 'shift' },
         rev: { from: [246, 246, 246], to: [255, 210, 0] },
         bg: [0, 0, 0, 255], panel: [0, 0, 0, 255], line: [205, 208, 214, 255], head: [255, 210, 0, 255],
-        ink: [12, 12, 14, 255], accent: [255, 210, 0, 255], well: [0, 0, 0, 255],
+        ink: [12, 12, 14, 255], accent: [255, 210, 0, 255], well: [0, 0, 0, 255], foot: [246, 246, 246, 255],
+        modes: boardModes(['head', 'accent', 'arc', 'foot']),
     },
     // Retro (layouts retro80s.json, HUD retro.json): an 80s digital dash, amber seven-segment digits over their
     // unlit 8s, green-amber-red bar graphs. Kept bright enough for the HUD rule above.
@@ -149,6 +169,24 @@ const THEMES = {
         bg: [0, 0, 0, 255], panel: [0, 0, 0, 255], line: [255, 178, 36, 255], head: [80, 255, 120, 255],
         ink: [12, 12, 14, 255], accent: [80, 255, 120, 255], well: [0, 0, 0, 255],
         green: [80, 255, 120, 255], ghost: [255, 170, 40, 40],
+        // another phosphor a mode: red digits with amber words, orange with yellow, blue-green with blue
+        modes: {
+            sport: {
+                fg: [255, 98, 44, 255], dim: [255, 134, 84, 255], green: [255, 190, 64, 255], accent: [255, 190, 64, 255], head: [255, 190, 64, 255],
+                line: [255, 98, 44, 255], track: [255, 72, 40, 92], ghost: [255, 80, 40, 44],
+                bar: { low: [255, 190, 64], mid: [255, 98, 44], high: [255, 42, 42], midAt: 'shift' },
+            },
+            sportplus: {
+                fg: [255, 132, 16, 255], dim: [255, 160, 72, 255], green: [255, 226, 96, 255], accent: [255, 226, 96, 255], head: [255, 226, 96, 255],
+                line: [255, 132, 16, 255], track: [255, 120, 16, 92], ghost: [255, 120, 16, 44],
+                bar: { low: [255, 226, 96], mid: [255, 132, 16], high: [255, 42, 42], midAt: 'shift' },
+            },
+            eco: {
+                fg: [72, 236, 216, 255], dim: [104, 208, 220, 255], green: [104, 178, 255, 255], accent: [104, 178, 255, 255], head: [104, 178, 255, 255],
+                line: [72, 236, 216, 255], track: [64, 176, 220, 92], ghost: [64, 200, 210, 44],
+                bar: { low: [104, 178, 255], mid: [255, 196, 0], high: [255, 42, 42], midAt: 'shift' },
+            },
+        },
     },
     // Cruise (layouts cruise.json): calm and quiet for the highway, soft white and a cool teal, no reds until needed.
     cruise: {
@@ -158,7 +196,8 @@ const THEMES = {
         bar: { low: [120, 212, 222], mid: [228, 234, 242], high: [255, 42, 42], midAt: 'shift' },
         rev: { from: [120, 212, 222], to: [120, 212, 222] },
         bg: [0, 0, 0, 255], panel: [0, 0, 0, 255], line: [96, 110, 126, 255], head: [120, 212, 222, 255],
-        ink: [12, 12, 14, 255], accent: [120, 212, 222, 255], well: [0, 0, 0, 255],
+        ink: [12, 12, 14, 255], accent: [120, 212, 222, 255], well: [0, 0, 0, 255], foot: [228, 234, 242, 255],
+        modes: boardModes(['head', 'accent', 'foot'], { sport: { arc: [244, 244, 244, 255] }, sportplus: { arc: [255, 196, 0, 255] }, eco: { arc: MODE.eco } }),
     },
     // Dyno (layout dyno.json, Nov 8 2026): readout tiles in BMW M's colours: near-black tiles with an M light-blue
     // strip, bars light blue -> dark blue -> red (bar1, bar2, hot), a tile goes M red (warn) over its warning limit
@@ -168,9 +207,15 @@ const THEMES = {
         glow: 0, stripe: false,
         bar: { low: [0, 150, 224], mid: [40, 92, 200], high: [226, 39, 46], midAt: 'shift' },
         rev: { from: [0, 150, 224], to: [0, 150, 224] },
-        bg: [0, 0, 0, 255], panel: [14, 17, 23, 255], line: [46, 56, 72, 255], head: [0, 150, 224, 255],
+        bg: [0, 0, 0, 255], panel: [0, 0, 0, 255], line: [84, 100, 124, 255], head: [0, 150, 224, 255],
         ink: [12, 12, 14, 255], accent: [0, 150, 224, 255], well: [0, 0, 0, 255],
         bar1: [0, 150, 224, 255], bar2: [40, 92, 200, 255], warn: [226, 39, 46, 255],
+        // its own colour is M's blue already: in ECO PRO the frames and the words turn blue with it
+        modes: boardModes(['accent', 'head'], {
+            sport: { dim: [255, 158, 146, 255], bar1: [244, 244, 244, 255], bar2: [255, 176, 0, 255] },
+            sportplus: { dim: [255, 184, 122, 255], bar1: [255, 196, 0, 255], bar2: [255, 116, 0, 255] },
+            eco: { dim: [140, 196, 255, 255], bar1: [96, 214, 255, 255], bar2: MODE.eco },
+        }),
     },
     // Map (layout bigmap.json, design/make_bigmap.py): the phone's map across the cluster, white scales round it on black,
     // an ember glow behind the numbers. arc: the glow and the pointers; line: the outline and the marks.
@@ -213,6 +258,22 @@ const THEMES = {
         holidays: true,
         deco: 0,
         greeting: '',
+        // the line starts in the mode's colour, goes white, then amber and red as ever; the holiday editions below have no
+        // "modes": they keep their holiday's colours in every mode
+        modes: {
+            sport: {
+                accent: MODE.sport, head: MODE.sport, arc: MODE.sport, foot: MODE.sport, gear: [255, 226, 214, 255], track: [70, 26, 24, 255], dim: [214, 148, 140, 255],
+                ribbon: { stops: [[255, 60, 48], [255, 236, 226], [255, 196, 107], [255, 90, 60], [255, 42, 42]], at: [0.6, 0.8, 0.93, 1] },
+            },
+            sportplus: {
+                accent: MODE.sportplus, head: MODE.sportplus, arc: MODE.sportplus, foot: MODE.sportplus, gear: [255, 228, 200, 255], track: [70, 38, 14, 255], dim: [214, 166, 122, 255],
+                ribbon: { stops: [[255, 116, 0], [255, 232, 196], [255, 176, 72], [255, 80, 50], [255, 42, 42]], at: [0.6, 0.8, 0.93, 1] },
+            },
+            eco: {
+                accent: MODE.eco, head: MODE.eco, arc: MODE.eco, foot: MODE.eco, gear: [206, 230, 255, 255], track: [16, 42, 74, 255], dim: [128, 172, 220, 255],
+                ribbon: { stops: [[36, 128, 255], [120, 224, 255], [255, 196, 107], [255, 90, 60], [255, 42, 42]], at: [0.6, 0.8, 0.93, 1] },
+            },
+        },
     },
     ribbon_xmas: {
         name: 'Ribbon · Christmas',

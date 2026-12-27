@@ -22,17 +22,20 @@
     {
       "id": "4",
       "where": "right box, top right",
-      "default": "intake"
+      "default": "intake",
+      "else": "power"
     },
     {
       "id": "5",
       "where": "right box, middle right",
-      "default": "gearboxOil"
+      "default": "gearboxOil",
+      "else": "torque"
     },
     {
       "id": "6",
       "where": "right box, bottom right",
-      "default": "rearAxleTemp"
+      "default": "rearAxleTemp",
+      "else": "rpm"
     }
   ],
   "_about": "Track \"Daily+\" for Cat Clusters, made by design/make_track.py from bimmer-lab's Track (edit the script and run it again, never this file): the speed big in the centre with the drive mode in its head, the gear capsule and the fuel under it, shift lights and the shift bar with its scale across the top, the four tyres (the pressure, the temperature in the head) on the left with music or this trip under them, six readout slots on the right (2 x 3, frame_r) with solid zone meters, Maps on cluster's map window in the centre (mapLive: opened and closed without a rebuild). Full screen: the theme's own clock, range and outside temperature along the bottom, BMW's gear letter left uncovered. Widget reference: shared/hud.js header. The alert_* widgets (BMW's warnings) come from design/make_track.py: keep this file and the script in step. Warning colours never dim at night: red is the hot role, amber the literal 255,176,0 (the head role would dim); the texts follow the theme. The nav widget (0.28.0) is the turn in the map window's top-left corner, only while the window is open: the arrow and the distance alone (brief), whatever the HUD's Directions setting says (a HUD setting the cluster engine does not see). The G-ball (gball, gb_*) takes the music / trip box by showWhen gBall, without a rebuild: in SPORT and SPORT+ by default (c_gBall \"sportplus\", 0.36.0: not in SPORT INDIVIDUAL), or in any SPORT, always or never as the page sets it.",
