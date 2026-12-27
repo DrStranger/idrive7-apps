@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+"""The room a package needs on the unit against its own "maxDiskUsage" (kit/tools/build.py disk_needed, room_on_the_unit).
+
+Faults 0.1.0 was built with 4 MiB and the Store refused it in the car: E_APP_MANAGER_MAX_DISK_USAGE_EXCEEDED.
+
+    python3 tools/pack_room_check.py      # exit 1 on any failure; needs no SDK and no car
+"""
+import glob
+import json
+import os
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, 'kit', 'tools'))
+import build  # noqa: E402
+
+MIB = 1 << 20
+bad = []
+
+
+def ok(cond, what):
+    print(('ok   ' if cond else 'FAIL ') + what)
+    if not cond:
+        bad.append(what)
+
+
+def refused(src, limit):
+    try:
+        build.room_on_the_unit(src, limit)
+        return ''
+    except SystemExit as e:
+        return str(e)
+
+
+with tempfile.TemporaryDirectory() as d:
+    os.makedirs(os.path.join(d, 'a', 'b'))
+    for name, size in (('one.js', 1), ('a/two.js', 4096), ('a/b/three.bin', 2 * MIB + 1)):
+        with open(os.path.join(d, name), 'wb') as f:
+            f.write(b'x' * size)
+    need = build.disk_needed(d)
+    # three folders, whole blocks of 4 KiB, 1 MiB of the unit's own, and all of it twice
+    ok(need == 2 * (3 * 4096 + 4096 + 4096 + (2 * MIB + 4096) + MIB), 'whole blocks, folders, the unit\'s own share, twice: %d' % need)
+    ok('maxDiskUsage' in refused(d, 4 * MIB), 'a package of 2 MiB is not built with a limit of 4 MiB (Faults 0.1.0)')
+    ok('maxDiskUsage' in refused(d, need - 1) and refused(d, need) == '', 'the border: one byte less is refused, just enough is not')
+    ok(refused(d, 20971520) == '', 'the default limit takes it')
+
+for p in sorted(glob.glob(os.path.join(ROOT, 'apps', '*', 'app.json'))):
+    with open(p, encoding='utf-8') as f:
+        spec = json.load(f)
+    ok(spec.get('maxDiskUsage', 20971520) >= 16 * MIB, '%s: maxDiskUsage is not under 16 MiB' % spec['id'])
+
+print('%d failed' % len(bad))
+sys.exit(1 if bad else 0)
