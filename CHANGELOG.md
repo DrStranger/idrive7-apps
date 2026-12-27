@@ -16,7 +16,7 @@ Newest first. Dates are when the build was pushed.
   - **Night**: Ribbon, Retro 80s and Sport dim their coloured figures too. Vector has larger captions and room for three digits.
   - A layout of an older version in the data folder opens as before. The package is 430 KiB smaller.
   - Not checked on a car yet: how the colours and the new Map look on the real display, by day in the sun and at night, and how soon the colour follows the button.
-  - Checks, 0 failed: `mode_look_check` (new) @@ML@@, `mode_roles_check` (new) @@MR@@, `dials_check` (new) @@DI@@, `words_check` (new) @@WO@@, `hud_fit_check` @@HF@@, `nav_check` @@NA@@, page_check @@PG@@.
+  - Checks, 0 failed: `mode_look_check` (new) 272, `mode_roles_check` (new) 104, `dials_check` (new) 42, `words_check` (new) 110, `hud_fit_check` 220, `nav_check` 234, page_check 601.
 - **Faults 0.1.1: «Ошибки» can be installed.** 0.1.0 was refused by the car's Store: the app's own limit of disk space was 4 MiB, and an update needs room for two copies. It has the usual limit now, and the build stops at a package too large for its limit (`pack_room_check`, new). Nothing else in the app changed; not tried in a car yet.
 
 ## Dec 26 2026
