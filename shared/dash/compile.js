@@ -237,7 +237,7 @@ function compile(doc, opts) {
 
 /**
  * The rim's dark grounds: what lies on its map without a plate, and not already in the black by the line, gets one that melts into the
- * map, as in the released theme. Neighbours of one condition share one; there are six at most, the speed's first of all. -> what stands on them.
+ * map, as the theme Map had them up to 0.44. Neighbours of one condition share one; there are six at most, the speed's first of all. -> what stands on them.
  */
 function grounds(doc, bg, bare, note) {
     const isSpeed = (b) => b.e.type === 'text' && b.e.text.indexOf('{speed}') >= 0, key = (w) => JSON.stringify(w.showWhen || '');

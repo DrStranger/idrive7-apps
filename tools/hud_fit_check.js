@@ -877,7 +877,9 @@ async function mapModes() {
     const x0 = Math.min.apply(null, xs), y0 = Math.min.apply(null, ys), y1 = Math.max.apply(null, ys), H = rim.hole;
     ok(H[0] <= x0 + 1 && H[0] + H[2] >= 1920 - x0 - 1 && H[1] <= y0 && H[1] + H[3] >= y1 && rim.melt === undefined && rim.shades === undefined && rim.glow <= 40,
         'the map lies under everything up to the line, ' + H.join() + ': no black band inside it, no dark ground, the glow gone within ' + rim.glow + ' px', J([x0, y0, y1, H]));
-    const made = [], got = {}, undo = renderStub();
+    const made = [], got = {}, undo = renderStub(), SH = require(path.join(SHARED, 'shaders.js')), drawn = [];
+    const crc = require(path.join(SHARED, 'cluster_render_client.js')), CR = crc.ClusterRender || crc, effect0 = CR.prototype.effect;
+    CR.prototype.effect = function (o) { drawn.push(o.fs); return effect0.apply(this, arguments); };
     try {
         const E = await clusterEngine({ c_hudLayout: 'bigmap' }, made), h = E.h; const x = h.widgets.get('rim'), u0 = x.c.uniform;
         let sent = {}, rebuilds = 0;
@@ -893,7 +895,8 @@ async function mapModes() {
         });
         ok(rebuilds === 0 && h._layerRefs().map((r) => r.key).join(' ') === refs && !E.lines.some((l) => /^E /.test(l)), 'COMFORT, SPORT, SPORT PLUS, ECO PRO, SPORT INDIVIDUAL and back: no rebuild, the same layers', J([rebuilds, E.lines.filter((l) => /^E /.test(l)).slice(0, 2)]));
         h._rebuildInner = rb;
-    } finally { made.forEach((m) => { try { m.h.stop(); } catch (e) { /* stopped */ } rmTree(m.dataDir); }); undo(); }
+    } finally { made.forEach((m) => { try { m.h.stop(); } catch (e) { /* stopped */ } rmTree(m.dataDir); }); CR.prototype.effect = effect0; undo(); }
+    ok(drawn.indexOf(SH.rimmap) >= 0 && drawn.indexOf(SH.rim) < 0 && SH.rimmap !== SH.rim, 'its line is drawn by its own shader (shaders.js rimmap), an own dashboard\'s by the old one', J(drawn.length));
     const C = got.comfort, S = got.sport, P = got.sportplus, Q = got.eco, white = (c) => Math.min.apply(null, c) > 0.9;
     const red = (c) => c[0] > 0.9 && c[1] < 0.3 && c[2] < 0.3, orange = (c) => c[0] > 0.9 && c[1] > 0.4 && c[1] < 0.6 && c[2] < 0.1, blue = (c) => c[2] > 0.9 && c[0] < 0.4;
     ok(C && white(C.line) && C.rim[1] === 0 && C.rim[0] * 2 >= 5 && C.glow[0] > 0.9 && C.glow[2] < 0.2, 'COMFORT: a white line of ' + (C ? C.rim[0] * 2 : 0) + ' px with a red-orange glow, no band', J(C));

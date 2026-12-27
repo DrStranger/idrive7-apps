@@ -98,7 +98,7 @@ function dark(x, y) {
 /**
  * Whether letters in r would stand on the rim's own things: a number of a scale (of either units), the marks and the bright tube
  * behind them, the line itself, a corner gauge with its pointer. o: { speed, rpm, gauges }, the element's settings. (The long pointer
- * reaches a little further in, as it does over the released theme's speed.)
+ * reaches a little further in, as it did over the theme's speed up to 0.44.)
  */
 function onScale(r, o) {
     const F = FRAME, L = rimLine(F.line), sc = rimScale(F, L), S = SPEEDS[o.speed];
