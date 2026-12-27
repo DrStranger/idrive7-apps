@@ -27,6 +27,7 @@ tools/            bake_fonts.py re-bakes each target's fonts from tools/fonts-sr
                   shader_budget.js checks every built-in layout's effect shaders,
                   hud_fit_check.js checks the HUD layouts at 800x480 and 480x240 (docs/F_SERIES_HUD.md),
                   page_check.js checks the centre-screen page in English and Russian (below),
+                  words_check.js draws the cluster themes' words in Russian and measures each in its box (below),
                   alerts_check.js BMW's warnings in the cluster themes and the «Показать уведомления BMW» demo,
                   the trip recorder's checks (below), runs_check.js and sig_check.js (the run timer and the
                   signal probe, below), map_check.js («Карта» and Maps on cluster's sockets, below),
