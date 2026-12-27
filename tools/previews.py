@@ -61,6 +61,8 @@ CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 SKIP = {'off', 'grid', 'mapcal', 'wincal', 'bmwdials'}           # calibration layouts get no picture
 # the units every picture shows (the app's shared settings, no engine prefix): km/h, °C and bar, as the car is set
 UNITS = {'units': 'metric', 'tempUnits': 'speed', 'pressureUnits': 'speed', 'powerUnits': 'speed'}
+# ... and the language of the themes' own words (0.45.0: they follow the page's): one picture for both languages, in English
+LANG = {'uiLanguage': 'en'}
 # the values every picture shows: 3rd gear at 4200 rpm, 98 km/h, warm engine, a little boost, braking into a left turn
 SIGNALS = {'rpm': 4200, 'speed': 98, 'gear': 3, 'oil': 95, 'coolant': 90, 'boost': 1.1, 'torque': 290,
            'fuelL': 38, 'range': 310, 'ambient': 18, 'tyreP': 2.4, 'tyreT': 30, 'gLat': 0.42, 'gLong': -0.3,
@@ -297,7 +299,7 @@ def main():
     post(port, '/signals', {'mode': 'manual', 'values': SIGNALS})
     post(port, '/nav', {'scenario': 'off'})             # no fake route: the pictures show the themes without directions
     post(port, '/setting', {'key': p + 'byMode', 'value': False})
-    for k, v in UNITS.items():
+    for k, v in dict(UNITS, **LANG).items():
         post(port, '/setting', {'key': k, 'value': v})
     if 'c_nightDim' in defaults and target == 'panel':   # the pictures show the day colours, whatever the time
         post(port, '/setting', {'key': 'c_nightDim', 'value': 'off'})
@@ -341,7 +343,7 @@ def main():
     finally:
         if was:
             hud_size(port, was)
-        for k in (p + 'hudLayout', p + 'byMode', 'c_nightDim' if target == 'panel' else 'h_hudTheme') + (('c_mapInTheme',) if target == 'panel' else ()) + tuple(UNITS):
+        for k in (p + 'hudLayout', p + 'byMode', 'c_nightDim' if target == 'panel' else 'h_hudTheme') + (('c_mapInTheme',) if target == 'panel' else ()) + tuple(UNITS) + tuple(LANG):
             if k not in defaults:
                 continue
             post(port, '/setting', {'key': k, 'value': saved.get(k, defaults.get(k))})

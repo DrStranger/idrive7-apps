@@ -10,7 +10,8 @@
  *   1. every English word of ours has its Russian one: no Latin word is left but the drive modes, the units and the names BMW gives
  *   2. it is whole: every sign of it in the font it is drawn in (°, · as well as the letters), as wide as its box at most, no pixel of a letter cut off by the box (a tail or the mark of Й over it), 16 px or more
  *   3. it is in nobody's way: on the theme as it stands (the map up and down, a song playing and not) no word lies on another text
- *      that did not in English
+ *      that did not in English, and a BMW warning's box covers a text whole or not at all (a word or figure half under it is hidden
+ *      meanwhile: "!alertUp")
  *   4. on the theme's own baseline, its capitals about as tall as the theme's (one pixel more to four less); the four tyres in one size
  *   5. the drive modes, the badge and the units stay; the page in English: the same bytes to the display as without hud_words.js
  *   6. a layout of the data folder keeps its author's words; the HUD keeps its own; the language changed: at once, no rebuild
@@ -151,7 +152,8 @@ const latin = (s) => (s.match(/[A-Za-z][A-Za-z/-]*[0-9]*/g) || []).filter((q) =>
 
     /* ---- 3: as the theme stands: nobody's way ---- */
     for (const name of THEMES) {
-        const seen = {};
+        const seen = {}, half = {};
+        const box = (id) => JSON.parse(fs.readFileSync(path.join(DIR, name + '.json'), 'utf8')).widgets.find((w) => w.id === id);
         for (const lang of ['en', 'ru']) {
             i18n.forceLanguage(lang);
             const E = await stand({ values: { c_hudLayout: name, c_badge: 'M135i' } }), h = E.h;
@@ -166,10 +168,17 @@ const latin = (s) => (s.match(/[A-Za-z][A-Za-z/-]*[0-9]*/g) || []).filter((q) =>
                     if (a.b[0] <= b.b[2] && b.b[0] <= a.b[2] && a.b[1] <= b.b[3] && b.b[1] <= a.b[3]) S[st + ': ' + a.id + ' / ' + b.id] = '«' + a.s + '» and «' + b.s + '»';
                 }));
                 S['#' + st] = boxes.length;
+                const A = (/map/.test(st) && box('alert_amber_map')) || box('alert_amber');        // M's box is another with the map up
+                if (A) boxes.filter((q) => !/^alert_/.test(q.id)).forEach((q) => {
+                    const w = E.drawn[q.id].w, b = q.b, x1 = A.x + A.w - 1, y1 = A.y + A.h - 1;
+                    const out = b[0] > x1 || b[2] < A.x || b[1] > y1 || b[3] < A.y, whole = b[0] >= A.x && b[2] <= x1 && b[1] >= A.y && b[3] <= y1;
+                    if (!out && !whole && [].concat(w.showWhen || []).indexOf('!alertUp') < 0) half[lang + ', ' + st + ': ' + q.id + ' «' + q.s + '»'] = true;
+                });
             }
             E.stop();
         }
         const more = Object.keys(seen.ru).filter((k) => k[0] !== '#' && !seen.en[k]);
+        ok(!Object.keys(half).length, '3 ' + name + ': no text half under a BMW warning', Object.keys(half).slice(0, 12).join('; '));
         ok(seen.ru['#plain'] === seen.en['#plain'] && !more.length, '3 ' + name + ': no word lies on another text', J([seen.en['#plain'], seen.ru['#plain']]) + ' ' + more.map((k) => k + ' ' + seen.ru[k]).join('; '));
     }
 

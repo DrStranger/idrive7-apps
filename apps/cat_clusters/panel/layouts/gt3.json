@@ -668,7 +668,10 @@
       "text": "{{slot:7}}{{slotSuffix:7}}",
       "font": "y_val",
       "align": "right",
-      "showWhen": "!mapUp",
+      "showWhen": [
+        "!alertUp",
+        "!mapUp"
+      ],
       "slot": "7",
       "fit": [
         "small",
