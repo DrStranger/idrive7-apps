@@ -745,7 +745,11 @@
       "color": "fg",
       "align": "center",
       "ellipsis": true,
-      "showWhen": "media"
+      "showWhen": "media",
+      "fit": [
+        "v_title",
+        "ru_title"
+      ]
     },
     {
       "id": "media_artist",
@@ -760,7 +764,11 @@
       "color": "dim",
       "align": "center",
       "ellipsis": true,
-      "showWhen": "media"
+      "showWhen": "media",
+      "fit": [
+        "v_artist",
+        "ru_artist"
+      ]
     },
     {
       "id": "media_at",
