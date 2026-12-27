@@ -944,7 +944,8 @@
       "color": "dim",
       "align": "center",
       "showWhen": "mapWait",
-      "conn": 1
+      "conn": 2,
+      "cameraY": 146
     },
     {
       "id": "fuel_full",
@@ -1013,7 +1014,7 @@
       "color": "dim",
       "align": "center",
       "showWhen": "mapWait",
-      "conn": 1
+      "conn": 2
     },
     {
       "id": "no_map_v0",
@@ -1028,7 +1029,7 @@
       "color": "fg",
       "align": "center",
       "showWhen": "mapWait",
-      "conn": 1
+      "conn": 2
     },
     {
       "id": "no_map_h1",
@@ -1043,7 +1044,7 @@
       "color": "dim",
       "align": "center",
       "showWhen": "mapWait",
-      "conn": 1
+      "conn": 2
     },
     {
       "id": "no_map_v1",
@@ -1058,7 +1059,7 @@
       "color": "fg",
       "align": "center",
       "showWhen": "mapWait",
-      "conn": 1
+      "conn": 2
     },
     {
       "id": "no_map_h2",
@@ -1073,7 +1074,7 @@
       "color": "dim",
       "align": "center",
       "showWhen": "mapWait",
-      "conn": 1
+      "conn": 2
     },
     {
       "id": "no_map_v2",
@@ -1088,7 +1089,7 @@
       "color": "fg",
       "align": "center",
       "showWhen": "mapWait",
-      "conn": 1
+      "conn": 2
     },
     {
       "id": "no_map_song",
@@ -1107,7 +1108,7 @@
         "media",
         "mapWait"
       ],
-      "conn": 1
+      "conn": 2
     },
     {
       "id": "no_map_artist",
@@ -1126,7 +1127,7 @@
         "media",
         "mapWait"
       ],
-      "conn": 1
+      "conn": 2
     },
     {
       "id": "no_map",
@@ -1145,7 +1146,7 @@
         "mapWait",
         "!alertUp"
       ],
-      "conn": 1
+      "conn": 3
     },
     {
       "id": "map_off",
@@ -1161,7 +1162,7 @@
       "align": "center",
       "toggle": "!mapInTheme",
       "showWhen": "!alertUp",
-      "conn": 1
+      "conn": 3
     },
     {
       "id": "map_off2",
@@ -1177,7 +1178,7 @@
       "align": "center",
       "toggle": "!mapInTheme",
       "showWhen": "!alertUp",
-      "conn": 1
+      "conn": 3
     },
     {
       "id": "strip_cover_l",

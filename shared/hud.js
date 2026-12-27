@@ -4885,7 +4885,7 @@ class HudApp {
         let k = w.fuelLow;
         if (k === undefined && w.slot && this.target === 'panel') { const sn = this.slotSensor(this.activeName, w.slot, this.layoutSlots); if (sn && (sn.id === 'fuel' || sn.id === 'range')) k = FUEL_LOW; }
         const v = isNum(k) ? this._raw('fuel') : null;
-        return isNum(v) && v <= k;
+        return isNum(v) && v <= k && !(v === 0 && this._raw('range') >= RANGE_LOW);      // no litres and far to go: a car without a tank, or its battery's range
     }
     /** The speed's colour in a theme with a limit sign of its own (Map): amber over the camera's limit, red well over it, else `role` ("BMW + map" has CamBlock.tone). */
     _camTone(role) {

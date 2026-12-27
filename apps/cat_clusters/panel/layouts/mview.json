@@ -849,6 +849,7 @@
     {
       "id": "no_map_song",
       "type": "text",
+      "conn": 1,
       "z": 5,
       "x": 710,
       "y": 318,
@@ -867,6 +868,7 @@
     {
       "id": "no_map_artist",
       "type": "text",
+      "conn": 1,
       "z": 5,
       "x": 710,
       "y": 374,

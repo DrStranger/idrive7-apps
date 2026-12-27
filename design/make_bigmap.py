@@ -149,22 +149,22 @@ def build():
         M('artist', 1240, 540, 370, 35, '{{mediaArtist}}', 'ru_artist', 'dim', 'right', ellipsis=True, showWhen=['media', 'mapUp'], conn=1),
         M('rpm_unit', 1400, 584, 100, 36, 'x1000', 'k_label', 'dim', 'right', conn=1),
         # no map: the car, three figures and the song in its place, and why (one of the two)
-        T('no_map_badge', 760, 132, 400, 34, '{{badge}}', 'badge', 'dim', 'center', showWhen='mapWait', conn=1),
+        T('no_map_badge', 760, 132, 400, 34, '{{badge}}', 'badge', 'dim', 'center', showWhen='mapWait', conn=2, cameraY=146),
         T('fuel_full', 34, 408, 22, 29, '1', 'r_label', 'dim', 'center', conn=2),
         T('fuel_empty', 200, 626, 22, 29, '0', 'r_label', 'dim', 'center', conn=2),
         T('oil_value', 1822, 596, 80, 36, '{{oil}}°', 'k_label', 'fg', 'left', conn=2),
         {'id': 'oil_icon', 'type': 'icon', 'icon': 'oilcan', 'z': 5, 'conn': 2, 'x': 1776, 'y': 601, 'w': 38, 'h': 26, 'color': 'dim'},
     ]
-    wait = {'showWhen': 'mapWait', 'conn': 1}
+    wait = {'showWhen': 'mapWait', 'conn': 2}
     for i, (head, value) in enumerate((('BOOST {{u:boost}}', '{{boost}}'), ('COOLANT {{u:temp}}', '{{coolant}}'), ('AVG {{u:speed}}', '{{avgSpeed}}'))):
         w.append(T('no_map_h%d' % i, 656 + 208 * i, 214, 192, 29, head, 'r_label', 'dim', 'center', **wait))
         w.append(T('no_map_v%d' % i, 656 + 208 * i, 246, 192, 55, value, 'c_val', 'fg', 'center', **wait))
     w += [
-        T('no_map_song', 680, 354, 560, 48, '{{mediaTitle}}', 'ru_title', 'fg', 'center', ellipsis=True, showWhen=['media', 'mapWait'], conn=1),
-        T('no_map_artist', 680, 408, 560, 35, '{{mediaArtist}}', 'ru_artist', 'dim', 'center', ellipsis=True, showWhen=['media', 'mapWait'], conn=1),
-        T('no_map', 660, 580, 600, 35, 'Карта ждёт телефон', 'ru_artist', 'faint', 'center', toggle='mapInTheme', showWhen=['mapWait', '!alertUp'], conn=1),
-        T('map_off', 660, 570, 600, 35, 'Карта в темах выключена', 'ru_artist', 'faint', 'center', toggle='!mapInTheme', showWhen='!alertUp', conn=1),
-        T('map_off2', 660, 604, 600, 35, 'Включить: Cat Clusters, плитка «Карта»', 'ru_artist', 'faint', 'center', toggle='!mapInTheme', showWhen='!alertUp', conn=1),
+        T('no_map_song', 680, 354, 560, 48, '{{mediaTitle}}', 'ru_title', 'fg', 'center', ellipsis=True, showWhen=['media', 'mapWait'], conn=2),
+        T('no_map_artist', 680, 408, 560, 35, '{{mediaArtist}}', 'ru_artist', 'dim', 'center', ellipsis=True, showWhen=['media', 'mapWait'], conn=2),
+        T('no_map', 660, 580, 600, 35, 'Карта ждёт телефон', 'ru_artist', 'faint', 'center', toggle='mapInTheme', showWhen=['mapWait', '!alertUp'], conn=3),
+        T('map_off', 660, 570, 600, 35, 'Карта в темах выключена', 'ru_artist', 'faint', 'center', toggle='!mapInTheme', showWhen='!alertUp', conn=3),
+        T('map_off2', 660, 604, 600, 35, 'Включить: Cat Clusters, плитка «Карта»', 'ru_artist', 'faint', 'center', toggle='!mapInTheme', showWhen='!alertUp', conn=3),
     ]
     # the bottom row, BMW's gear window (x 1380..1460) left open; the drive mode stays beside a warning's plate
     strip = {'z': 3}

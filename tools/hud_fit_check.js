@@ -675,8 +675,8 @@ async function mapLiveEngine() {
     const undo = renderStub();
     const made = [];
     try {
-        for (const name of ['gt3', 'sport', 'bigmap']) {
-            const E = await clusterEngine({ c_hudLayout: name, c_mapNight: 80, c_badge: 'M135i' }, made), h = E.h;
+        for (const [name, units] of [['gt3', 'metric'], ['sport', 'metric'], ['bigmap', 'metric'], ['bigmap', 'us']]) {
+            const E = await clusterEngine({ c_hudLayout: name, c_mapNight: 80, c_badge: 'M135i', units }, made), h = E.h;
             if (!ok(h.activeName === name && !h.problem && !!h.waze && h.mapLayout === true && h.mapLive === true, name + ': built on the engine, its map window "mapLive"',
                 J([h.activeName, h.problem, !!h.waze, h.mapLayout, h.mapLive]))) continue;
             let rebuilds = 0;
@@ -712,9 +712,9 @@ async function mapLiveEngine() {
             const counts = {};
             h._layerRefs().forEach((r) => { counts[r.ci] = (counts[r.ci] || 0) + 1; });
             const most = Math.max.apply(null, Object.keys(counts).map((k) => counts[k]));
-            ok(most <= BUDGET && !!h.widgets.get('demo_tag') && !!h.widgets.get('map_dim') && h.pixelBytes <= 10 * 1048576,
+            ok(most <= BUDGET && !!h.widgets.get('demo_tag') && !!h.widgets.get('map_dim') && h.pixelBytes <= 11 * 1048576,
                 name + ': with the DEMO tag and "Map at night" 80 %: at most ' + BUDGET + ' layers a connection (' + Object.keys(counts).sort().map((k) => counts[k]).join(' + ') + '), ' +
-                (h.pixelBytes / 1048576).toFixed(2) + ' MiB of pixel memory (10 at most)', J({ counts, demo: !!h.widgets.get('demo_tag'), dim: !!h.widgets.get('map_dim') }));
+                (h.pixelBytes / 1048576).toFixed(2) + ' MiB of pixel memory (11 at most: the phone\'s map takes 3.3 of the 16)', J({ counts, demo: !!h.widgets.get('demo_tag'), dim: !!h.widgets.get('map_dim') }));
             ok(!E.lines.some((l) => /^E /.test(l)), name + ': no errors logged', E.lines.filter((l) => /^E /.test(l)).slice(0, 2).join(' | '));
             h._rebuildInner = rb;
         }

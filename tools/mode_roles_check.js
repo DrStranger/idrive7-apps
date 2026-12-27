@@ -156,6 +156,10 @@ function roles(layout) {
         car.fuel = 0.6;
         await clock.tick(2500);
         const full = amber();
+        car.fuel = 0; h.rangeKm = 310;                // an electric car: no litres, far to go
+        await clock.tick(2500);
+        const ev = amber();
+        ok(!ev.some(Boolean), '4 ' + name + ': no litres and 310 km to go: no amber', J(says.map((x, i) => [x.w.id, ev[i]])));
         ok(says.length > 0 && low.every(Boolean) && !full.some(Boolean), '4 ' + name + ': fuel and range amber at 3 %, not at 60 %', J(says.map((x, i) => [x.w.id, low[i], full[i]])));
         const bars = [], u = (x, n) => x.c.layers.get(x.ref).uniforms['0:' + n].v, rgb = (c) => c.slice(0, 3).map((v) => v / 255).join(' ');
         h.widgets.forEach((x) => { if (x.w.type === 'meter' && x.w.slot && x.w.zones !== 'sensor') bars.push([h.slotSensor(name, x.w.slot, h.layoutSlots).id, x]); });
