@@ -5521,9 +5521,9 @@ async function packageLists() {
         T + ' PK4 (PKG-5): build.py\'s RHMI settings: every shown setting, no hidden one (SET_C_INSPORTIND, SET_C_INHYBRID…)', names ? JSON.stringify(names.filter((n) => hiddenKeys.indexOf(n) >= 0)) : clip(String(r.stderr), 300));
     // PK6 (0.41.0): the package as the Store makes it, in a folder of its own, with a stand-in of BMW's SDK (it is not in the repository and weighs next to
     // nothing). The limits are ours: a car downloads this at every update, so what makes it grow is to be seen. 0.40.0 was 5279 and 5236; a picture of a theme
-    // is 60 to 100, a font 20 to 60. Raise them only knowing what for. 0.45.0: from 5400 and 5350, for the themes by drive mode, the scales of the map themes
-    // and the Russian words of the themes with their font (18 for its two sizes); 0.44.0 was under the old ones by 1.5
-    const LIMIT = { mgu: 5600, tgz: 5550 }, tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'page_check-package-'));
+    // is 60 to 100, a font 20 to 60. Raise them only knowing what for. 0.45.0: down from 5400 and 5350, though the drive modes, the map themes' scales and the
+    // Russian words came: the cluster themes' pictures in steps of 8 a colour are half of what they were, and the package is about 4950 and 4910
+    const LIMIT = { mgu: 5100, tgz: 5050 }, tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'page_check-package-'));
     const make = ['import os, sys', 'sys.dont_write_bytecode = True', 'root, tmp = sys.argv[1], sys.argv[2]', 'sys.path.insert(0, os.path.join(root, "kit", "tools"))', 'import build',
         'build.DIST, build.SDK = os.path.join(tmp, "dist"), os.path.join(tmp, "sdk")', 'os.makedirs(build.SDK)',
         'open(os.path.join(build.SDK, "index.js"), "w").write("\\n")', 'open(os.path.join(build.SDK, "package.json"), "w").write("{\\"name\\":\\"oap-sdk\\",\\"version\\":\\"24.0.0\\"}")',
