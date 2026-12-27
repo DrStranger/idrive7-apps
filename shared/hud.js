@@ -113,8 +113,8 @@
  *             mirror), "scale" [arc length at 0, at the top mark], "dial" [x, y, r] and "dialAng" [full, empty] (the fuel
  *             dial; the oil one is its mirror), "line" [x0, x1, y, bottom line end x]; speed 0..MVIEW_SPEED, revs
  *             0..MVIEW_RPM; the map window as fill ("hole", "holeWhen"), an oval feathered over "holeOval" px if set;
- *             "panel" [[top x, y], [middle x, y], [bottom x, y], inset]: the dark panel inside the left scale (from
- *             inset px inside the line to that chevron edge; mirrored right) and BMW's red glow by the needle. A layout with "mapLive": true and no widget
+ *             "panel" [[top x, y], [middle x, y], [bottom x, y], inset]: that chevron edge inside the left scale, a thin line
+ *             on black (inset px clear of the scale's line; mirrored right) and BMW's red glow by the needle. A layout with "mapLive": true and no widget
  *             toggled on mapUp opens and closes the window by u_hole alone, without a rebuild. "mapStrict": true with it
  *             (0.39.0, Map: a window over most of the cluster): the window is open only while the map is really in it
  *             (waze.js strict(): no grace, closed at every rebuild until the map is there again)
