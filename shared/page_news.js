@@ -45,6 +45,19 @@ function menu() {
 // 0.38: they never speak of removing the old map app: only the card on the main screen does, once it is safe (page_status.js)
 const NEWS = [
     {
+        v: '0.45',
+        head: () => L('the themes follow the drive mode, and a new {0}', L('Map')),
+        items: () => [
+            [L('SPORT turns the themes red, SPORT PLUS orange, ECO PRO blue, at once'), L('It goes off here: {0}', menu('More', 'Themes by mode'))],
+            [L('The {0} theme is new: the phone\'s map up to the edge, the numbers on it', L('Map')), L('On the cluster card: its arrows or its picture')],
+            [L('Every theme gone over: larger figures, words in your language, low fuel in amber'), L('Nothing to set up')],
+        ],
+        todo: () => [
+            L('Parked: press SPORT, then ECO PRO. Do the colours change?'),
+            L('Install Faults in the Store: now it fits'),
+        ],
+    },
+    {
         v: '0.44',
         head: () => L('a larger map on {0}, nothing black at the top', L('BMW + map')),
         items: () => [
@@ -65,18 +78,6 @@ const NEWS = [
         ],
         todo: () => [
             L('Install Faults in the Store. The first time only read, parked'),
-        ],
-    },
-    {
-        v: '0.42',
-        head: () => L('speed cameras large on {0}', L('BMW + map')),
-        items: () => [
-            [L('The {0} theme: a speed camera stands large under the speed, its sign and how far', L('BMW + map')), L('Nothing to set up')],
-            [L('Too fast: the speed turns amber, then red'), L('From where it is red: {0}', menu('Cameras', 'Red when over by'))],
-            [L('Inside a section: your average and what is left of it'), L('See all of it parked: {0}', menu('Cameras', 'Show on the cluster'))],
-        ],
-        todo: () => [
-            L('Parked, press {0}: at night is the sign too bright, in the sun is the amber seen?', menu('Cameras', 'Show on the cluster')),
         ],
     },
 ];

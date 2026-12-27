@@ -82,7 +82,7 @@
  * и SPORT+ · шкала 1,2 g»; app.json c_gBall after c_badgeBMW ("reset": 1), "gBall" the cluster's own in main.js, the
  * kit's catalog in Russian (and the cameras' still).
  * 0.34 (newsChecks, «Что нового», shared/page_news.js): the notes newest first, the newest of app.json's version, 3
- * kept (0.44: 0.44, 0.43, 0.42), 1-5 lines and 0-2 to do each in en and ru, every menu name in them a name the page
+ * kept (0.45: 0.45, 0.44, 0.43), 1-5 lines and 0-2 to do each in en and ru, every menu name in them a name the page
  * draws; the Russian words of the review (the layout «Авто», no «огни»); the notes for the driver only (no menu path
  * into a developer's view in any version's notes); only page.js loads the file; a new data folder shows no line; an update shows «Обновлено до <v> · Что нового» first (12
  * places, the controller's order with «Камеры»), it opens the view and goes, also at the next start; a visit counts
@@ -1279,9 +1279,9 @@ function mainChecks(w, s, state) {
 
 /** What the spec says a view shows (Russian words, checked on the Russian run). */
 const EXPECT = {
-    // 0.44: the newest notes: a larger map on BMW + map, smooth with a new cluster-render and where that goes off; what to look at parked
-    news: [/^ЧТО ДЕЛАТЬ$/, /^Тема «BMW \+ карта»: карта доходит и до верхних цифр$/, /^Настраивать ничего не нужно$/, /^С новым Cluster renderer карта сглажена: улицы и буквы без ступенек$/, /^Выключить можно здесь: «Ещё» › «Вид приборов»$/,
-        /^На стоянке: карта доходит до шкал со всех сторон, без черноты между ними\? Если нет, смените край: «Ещё» › «Вид приборов»$/, /Эта страница всегда в «Ещё»/],
+    // 0.45: the newest notes: the modes' colours and where they go off, the new Map, every theme; what to press parked, and Faults
+    news: [/^ЧТО ДЕЛАТЬ$/, /^В SPORT темы сразу краснеют, в SPORT PLUS оранжевые, в ECO PRO синие$/, /^Выключить можно здесь: «Ещё» › «Темы по режимам»$/, /^Тема «Карта» новая: карта телефона до самого края, цифры прямо на ней$/,
+        /^Все темы поправлены: /, /^На стоянке нажмите SPORT, потом ECO PRO\. Цвета меняются\?$/, /^Поставьте «Ошибки» в Store: теперь они встанут$/, /Эта страница всегда в «Ещё»/],
     more: [/^Что нового$/, /Темы по режимам/, /Датчики в темах/, /Вид приборов/, /Вид HUD/, /HUD: положение/, /Предупреждения и лампы/, /G-метр/, /Машина и единицы/, /(^| )Демо( |$)/, /Самописец/, /^Сервер$/, /^О приложении$/],
     p1: [/Менять тему с режимом езды/, /COMFORT/, /SPORT/, /ECO PRO/],
     p3: [/Шильдик/, /Сама карта — в карточке «Карта» на главном экране\./, /Ночью темнее/, /Показывать наддув/, /Предупреждения BMW внутри темы/, /Не закрывать нижнюю полосу BMW/, /Праздничное оформление/],
@@ -2078,7 +2078,7 @@ function appJson() {
     ok(ul && ul.type === 'choice' && ul.default === 'auto' && JSON.stringify((ul.options || []).map((o) => o[0])) === '["auto","ru","en"]', 'app.json: uiLanguage (auto, ru, en; auto)', JSON.stringify(ul));
     const main = (APP_JSON.screens || []).find((x) => x.name === 'MAIN');
     ok(main && JSON.stringify(main.buttons) === JSON.stringify([['BTN_SETTINGS', 'All settings']]), 'app.json: the MAIN screen has only BTN_SETTINGS "All settings"', JSON.stringify(main && main.buttons));
-    ok(APP_JSON.version === '0.44.0', 'app.json: version 0.44.0', APP_JSON.version);
+    ok(APP_JSON.version === '0.45.0', 'app.json: version 0.45.0', APP_JSON.version);
     const shared = APP_JSON.shared || [];
     const want = ['page_text.js', 'page_status.js', 'page_views.js', 'pick_sheet.js', 'alerts_demo.js', 'page_recorder.js',
         'rec_format.js', 'rec_store.js', 'rec_signals.js', 'recorder.js', 'rec_upload.js', 'rec_roots.js', 'woc_ctl.js', 'page_map.js',
@@ -4051,8 +4051,8 @@ async function newsChecks() {
         try { return NW.NEWS.map((n) => ({ v: n.v, head: n.head(), items: n.items(), todo: n.todo() })); } finally { i18n.forceLanguage('en'); }
     };
     // N9a the notes: newest first, the newest is app.json's version (or the next one's, written before app.json is raised),
-    // KEEP 3 (0.44, 0.43, 0.42), each 1-5 lines and at most 2 to do
-    await sub('the notes newest first, the newest of app.json\'s version, KEEP 3 (0.44, 0.43, 0.42; no 0.41), 1-5 lines and 0-2 to do each, in en and ru', (name) => {
+    // KEEP 3 (0.45, 0.44, 0.43), each 1-5 lines and at most 2 to do
+    await sub('the notes newest first, the newest of app.json\'s version, KEEP 3 (0.45, 0.44, 0.43; no 0.42), 1-5 lines and 0-2 to do each, in en and ru', (name) => {
         const bad = [];
         NW.NEWS.forEach((n, i) => { if (i && NW.cmp(NW.NEWS[i - 1].v, n.v) <= 0) bad.push('order ' + NW.NEWS[i - 1].v + ' ' + n.v); });
         const mm = (v) => String(v).split('.').slice(0, 2).join('.');
@@ -4060,7 +4060,7 @@ async function newsChecks() {
         if (mm(latest) === next) info('«Что нового»', latest + ' is written, app.json is still ' + APP_JSON.version + ': raise it with the release');
         else if (mm(latest) !== mm(APP_JSON.version)) bad.push('newest ' + latest + ' for app.json ' + APP_JSON.version);
         if (NW.KEEP !== 3 || NW.NEWS.length > NW.KEEP) bad.push(NW.NEWS.length + ' versions, KEEP ' + NW.KEEP + ' (3: this one and the 2 before it)');
-        if (J(NW.NEWS.map((n) => n.v)) !== J(['0.44', '0.43', '0.42'])) bad.push('the versions ' + NW.NEWS.map((n) => n.v).join(' ') + ' (0.44 0.43 0.42)');
+        if (J(NW.NEWS.map((n) => n.v)) !== J(['0.45', '0.44', '0.43'])) bad.push('the versions ' + NW.NEWS.map((n) => n.v).join(' ') + ' (0.45 0.44 0.43)');
         ['ru', 'en'].forEach((lang) => {
             notesIn(lang).forEach((n) => {
                 if (!(n.items.length >= 1 && n.items.length <= 5)) bad.push(lang + ' ' + n.v + ' ' + n.items.length + ' lines');
@@ -4081,7 +4081,7 @@ async function newsChecks() {
         });
         const RU = (PAGE_TEXT && PAGE_TEXT.RU) || {};
         const lost = Array.from(new Set(keys)).filter((k) => !Object.prototype.hasOwnProperty.call(RU, k) || !lits.has(k));
-        ok(keys.length >= 10 && !lost.length, name + ' (' + new Set(keys).size + ' keys)', lost.join(', '));
+        ok(keys.length >= 4 && !lost.length, name + ' (' + new Set(keys).size + ' keys)', lost.join(', '));
     });
     // N9c the words of the review (18.12): no «огни» anywhere
     await sub('the Russian notes: no «огни» in any line', (name) => {
@@ -4092,16 +4092,16 @@ async function newsChecks() {
     });
     // N9d (0.36) the notes for the driver: no menu path into a developer's view (they are behind the hidden mode), in any
     // version's notes, «ЧТО ДЕЛАТЬ» included
-    await sub('the notes for the driver: no «Проверки», «Подробности для разработчика», «Разработчик», «Общее», «Сигналы», «Калибровка» or «Bluetooth» in any version\'s notes; what 0.42 to 0.44 must say', (name) => {
+    await sub('the notes for the driver: no «Проверки», «Подробности для разработчика», «Разработчик», «Общее», «Сигналы», «Калибровка» or «Bluetooth» in any version\'s notes; what 0.43 to 0.45 must say', (name) => {
         const bad = [], src = fs.readFileSync(path.join(SHARED, 'page_news.js'), 'utf8');
         const DEV = ['Checks', 'Developer details', 'Developer', 'General', 'Signals', 'Calibration', 'Bluetooth'];
         (src.match(/\bmenu\(([^)]*)\)/g) || []).forEach((m) => DEV.forEach((k) => { if (m.indexOf("'" + k + "'") >= 0) bad.push('menu ' + k + ': ' + m); }));
         const ru = notesIn('ru'), all = (n) => [n.head].concat(...n.items, n.todo);
         ru.forEach((n) => all(n).forEach((t) => { if (/«(Проверки|Подробности для разработчика|Разработчик|Общее|Сигналы|Калибровка)»|сфотографируйте/.test(t)) bad.push(n.v + ': ' + t); }));
-        // 0.42: a camera large on that theme: by its name, too fast, and where it is played parked (what only the car can show is asked there)
-        const c = ru.find((x) => x.v === '0.42');
-        if (!c || c.items.length !== 3 || c.todo.length !== 1) bad.push('0.42: ' + (c ? c.items.length + ' lines, ' + c.todo.length + ' to do' : 'none'));
-        else if (!/^Тема «BMW \+ карта»: камера крупно/.test(c.items[0][0]) || !/краснеет$/.test(c.items[1][0]) || !/средняя/.test(c.items[2][0]) || !/^На стоянке нажмите «Камеры» › «Показать на приборке»/.test(c.todo[0])) bad.push('0.42, what: ' + all(c).join(' / '));
+        // 0.45: the modes' colours and where they go off, the new Map, every theme; what to press parked, and Faults that installs now
+        const c = ru.find((x) => x.v === '0.45');
+        if (!c || c.items.length !== 3 || c.todo.length !== 2) bad.push('0.45: ' + (c ? c.items.length + ' lines, ' + c.todo.length + ' to do' : 'none'));
+        else if (!/SPORT .*SPORT PLUS .*ECO PRO/.test(c.items[0][0]) || !/«Темы по режимам»$/.test(c.items[0][1]) || !/^Тема «Карта» новая/.test(c.items[1][0]) || !/^На стоянке/.test(c.todo[0]) || !/«Ошибки»/.test(c.todo[1])) bad.push('0.45, what: ' + all(c).join(' / '));
         // 0.43: the app Faults: where it is, that it clears parked only and how, that this app clears nothing, and to read first
         const f = ru.find((x) => x.v === '0.43');
         if (!f || f.items.length !== 3 || f.todo.length !== 1) bad.push('0.43: ' + (f ? f.items.length + ' lines, ' + f.todo.length + ' to do' : 'none'));

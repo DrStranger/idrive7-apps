@@ -953,14 +953,14 @@ Object.assign(RU, {
     'Smooth the map': 'Сглаживать карту',
     'Cluster renderer can\'t smooth it just now': 'Cluster renderer сейчас не может её сгладить',
     'Nothing to set up': 'Настраивать ничего не нужно',
-    // «Что нового» 0.42
-    'speed cameras large on {0}': 'камеры крупно на теме «{0}»',
-    'The {0} theme: a speed camera stands large under the speed, its sign and how far': 'Тема «{0}»: камера крупно под скоростью — знак и сколько до неё',
-    'Too fast: the speed turns amber, then red': 'Едете слишком быстро — скорость желтеет, потом краснеет',
-    'From where it is red: {0}': 'С какого превышения красный: {0}',
-    'Inside a section: your average and what is left of it': 'На участке — ваша средняя скорость и сколько осталось',
-    'See all of it parked: {0}': 'Посмотреть всё на стоянке: {0}',
-    'Parked, press {0}: at night is the sign too bright, in the sun is the amber seen?': 'На стоянке нажмите {0}: ночью знак не слепит? На солнце жёлтый видно?',
+    // «Что нового» 0.45
+    'the themes follow the drive mode, and a new {0}': 'темы меняются с режимом езды, новая «{0}»',
+    'SPORT turns the themes red, SPORT PLUS orange, ECO PRO blue, at once': 'В SPORT темы сразу краснеют, в SPORT PLUS оранжевые, в ECO PRO синие',
+    'The {0} theme is new: the phone\'s map up to the edge, the numbers on it': 'Тема «{0}» новая: карта телефона до самого края, цифры прямо на ней',
+    'On the cluster card: its arrows or its picture': 'На карточке приборов: стрелки или картинка',
+    'Every theme gone over: larger figures, words in your language, low fuel in amber': 'Все темы поправлены: цифры крупнее, подписи по-русски, мало бензина — жёлтым',
+    'Parked: press SPORT, then ECO PRO. Do the colours change?': 'На стоянке нажмите SPORT, потом ECO PRO. Цвета меняются?',
+    'Install Faults in the Store: now it fits': 'Поставьте «Ошибки» в Store: теперь они встанут',
     // «Что нового» 0.44
     'a larger map on {0}, nothing black at the top': 'на теме «{0}» карта больше, сверху без черноты',
     'The {0} theme: the map reaches the numbers at the top as well': 'Тема «{0}»: карта доходит и до верхних цифр',
