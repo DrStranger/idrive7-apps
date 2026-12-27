@@ -792,6 +792,8 @@ def build(app_id, language='en'):
         meta['optional'] = optional
     json.dump(meta, open(os.path.join(stage, 'meta.json'), 'w', encoding='utf-8', newline='\n'), indent=1)
 
+    room_on_the_unit(src, pkg['oapAppSettings']['maxDiskUsage'])
+
     # --- archives ---
     os.makedirs(DIST, exist_ok=True)
     bundle = os.path.join(DIST, f'{app_id}@{ver}.mgu')
@@ -804,6 +806,29 @@ def build(app_id, language='en'):
         tf.add(src, arcname='package')
     print(f'{app_id} {ver}: {os.path.relpath(bundle, ROOT)} ({os.path.getsize(bundle) // 1024} KiB), '
           f'{len(uidesc["containers"])} screens, states {state_ids}')
+
+
+DISK_BLOCK = 4096                       # a file takes whole blocks of the unit's flash
+DISK_UNIT = 1 << 20                     # what the unit itself writes beside the package (its own copy of the screens, the app's data)
+
+
+def disk_needed(src):
+    """The least "maxDiskUsage" the unit installs the package folder src with, bytes. The limit is the app's own (not the
+    room left for all apps): an update is unpacked beside the version it replaces, so the package counts twice."""
+    size = 0
+    for d, _, names in os.walk(src):
+        size += DISK_BLOCK + sum(-(-os.path.getsize(os.path.join(d, n)) // DISK_BLOCK) * DISK_BLOCK for n in names)
+    return 2 * (size + DISK_UNIT)
+
+
+def room_on_the_unit(src, limit):
+    """Stops the build of a package its own "maxDiskUsage" would keep off the unit (Faults 0.1.0, 4 MiB: the Store answered
+    E_APP_MANAGER_MAX_DISK_USAGE_EXCEEDED)."""
+    need = disk_needed(src)
+    if need > limit:
+        raise SystemExit('maxDiskUsage %.1f MiB is too small: the unit needs %.1f MiB for this package (twice the package, an '
+                         'update lies beside the version it replaces, and 1 MiB each of its own). Raise it in app.json, or '
+                         'leave it out for the default 20 MiB.' % (limit / 1048576, need / 1048576))
 
 
 def gz_header_free(path):
