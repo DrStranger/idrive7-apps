@@ -156,7 +156,7 @@ def build():
         {'id': 'oil_icon', 'type': 'icon', 'icon': 'oilcan', 'z': 5, 'conn': 2, 'x': 1776, 'y': 601, 'w': 38, 'h': 26, 'color': 'dim'},
     ]
     wait = {'showWhen': 'mapWait', 'conn': 2}
-    for i, (head, value) in enumerate((('BOOST {{u:boost}}', '{{boost}}'), ('COOLANT {{u:temp}}', '{{coolant}}'), ('AVG {{u:speed}}', '{{avgSpeed}}'))):
+    for i, (head, value) in enumerate((('BOOST {{u:boost}}', '{{boost}}'), ('AVG {{u:speed}}', '{{avgSpeed}}'), ('COOLANT {{u:temp}}', '{{coolant}}'))):
         w.append(T('no_map_h%d' % i, 656 + 208 * i, 214, 192, 29, head, 'r_label', 'dim', 'center', **wait))
         w.append(T('no_map_v%d' % i, 656 + 208 * i, 246, 192, 55, value, 'c_val', 'fg', 'center', **wait))
     w += [

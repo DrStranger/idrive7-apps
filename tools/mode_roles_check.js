@@ -151,7 +151,8 @@ function roles(layout) {
         await clock.tick(2500);
         const says = [];
         h.widgets.forEach((x) => { const w = x.w, sn = w.slot && /\{\{slot:/.test(w.text || '') ? h.slotSensor(name, w.slot, h.layoutSlots) : null; if (w.type === 'text' && (/\{\{(range|fuelPct)\}\}/.test(w.text) || (sn && (sn.id === 'fuel' || sn.id === 'range')))) says.push(x); });
-        const amber = () => says.map((x) => J(x.role) === J([255, 176, 0, 255]) || J(x.role) === J(h._amber()));
+        const own = h.theme.fuelLow;      // Retro: its digits are amber themselves, little fuel is red
+        const amber = () => says.map((x) => (own ? x.role === own : J(x.role) === J([255, 176, 0, 255]) || J(x.role) === J(h._amber())));
         const low = amber();
         car.fuel = 0.6;
         await clock.tick(2500);
@@ -160,6 +161,14 @@ function roles(layout) {
         await clock.tick(2500);
         const ev = amber();
         ok(!ev.some(Boolean), '4 ' + name + ': no litres and 310 km to go: no amber', J(says.map((x, i) => [x.w.id, ev[i]])));
+        // little fuel is told from the same figures with a full tank in every mode (sum of the channels' differences)
+        const base = h.themeTable || THEMES[h.themeName], rgb3 = (t, r) => (Array.isArray(r) ? r : t[r] || [255, 176, 0]), near = [];
+        [null, 'comfort', 'sport', 'sportplus', 'eco'].forEach((m) => {
+            if (m && !(base.modes && base.modes[m])) return;
+            const t = Object.assign({}, base, m ? base.modes[m] : {});
+            says.forEach((x) => { const a = rgb3(t, x.w.color || 'fg'), b = rgb3(t, t.fuelLow || [255, 176, 0]), d = [0, 1, 2].reduce((n, i) => n + Math.abs(a[i] - b[i]), 0); if (d < 100) near.push([m, x.w.id, d]); });
+        });
+        ok(!near.length, '4 ' + name + ': little fuel is another colour than the figures\' own, in every mode', J(near));
         ok(says.length > 0 && low.every(Boolean) && !full.some(Boolean), '4 ' + name + ': fuel and range amber at 3 %, not at 60 %', J(says.map((x, i) => [x.w.id, low[i], full[i]])));
         const bars = [], u = (x, n) => x.c.layers.get(x.ref).uniforms['0:' + n].v, rgb = (c) => c.slice(0, 3).map((v) => v / 255).join(' ');
         h.widgets.forEach((x) => { if (x.w.type === 'meter' && x.w.slot && x.w.zones !== 'sensor') bars.push([h.slotSensor(name, x.w.slot, h.layoutSlots).id, x]); });

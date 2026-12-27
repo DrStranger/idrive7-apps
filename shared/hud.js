@@ -5066,7 +5066,7 @@ class HudApp {
             }
             role = smartTemps.role(this, w, role);       // temperature bands (cold, warming, hot), outside ice
             if (w.warmFrom && this.warmCold && role === (w.color || 'fg')) role = smartTemps.warmRole(this, role);   // 0.30.0: the warm-up line in the oil number's colour
-            if (this._fuelLow(w)) role = this._amber();
+            if (this._fuelLow(w)) role = this.theme.fuelLow || this._amber();
             if (w.tyreTone && this.tyreWatch) {
                 role = this.tyreWatch.tone(w.tyreTone, this.tyres.tgt[w.tyreTone], this.tyres.p[w.tyreTone], this.tyres.t[w.tyreTone], role);   // tyres.js
                 // a soft tyre is a lasting reading, not a passing warning: its amber dims at night as the theme's warm does

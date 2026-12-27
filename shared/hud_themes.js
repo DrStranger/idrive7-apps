@@ -188,11 +188,13 @@ const THEMES = {
         bg: [0, 0, 0, 255], panel: [0, 0, 0, 255], line: [255, 178, 36, 255], head: [80, 255, 120, 255],
         ink: [12, 12, 14, 255], accent: [80, 255, 120, 255], well: [0, 0, 0, 255],
         green: [80, 255, 120, 255], ghost: [255, 170, 40, 40], nightDims: ['fg', 'dim', 'green', 'line'],
+        fuelLow: 'hot',      // its own digits are amber: little fuel is red here, as the red end of its bar
         // another phosphor a mode: red digits with amber words, orange with yellow, blue-green with blue
         modes: {
             sport: {
                 fg: [255, 98, 44, 255], dim: [255, 134, 84, 255], green: [255, 190, 64, 255], accent: [255, 190, 64, 255], head: [255, 190, 64, 255],
                 line: [255, 98, 44, 255], track: [255, 72, 40, 92], ghost: [255, 80, 40, 44],
+                fuelLow: null,      // the digits are red here: amber
                 bar: { low: [255, 190, 64], mid: [255, 98, 44], high: [255, 42, 42], midAt: 'shift' },
             },
             sportplus: {
@@ -228,7 +230,7 @@ const THEMES = {
         rev: { from: [0, 150, 224], to: [0, 150, 224] },
         bg: [0, 0, 0, 255], panel: [0, 0, 0, 255], line: [84, 100, 124, 255], head: [0, 150, 224, 255],
         ink: [12, 12, 14, 255], accent: [0, 150, 224, 255], well: [0, 0, 0, 255],
-        bar1: [0, 150, 224, 255], bar2: [40, 92, 200, 255], warn: [226, 39, 46, 255],
+        bar1: [0, 150, 224, 255], bar2: [40, 92, 200, 255], warn: [226, 39, 46, 255], nightDims: ['dim', 'bar1', 'bar2'],
         // its own colour is M's blue, which COMFORT shared with ECO PRO: steel there, blue only until the car says a mode
         modes: Object.assign({ comfort: {
             accent: STEEL.frame, head: STEEL.frame, arc: STEEL.needle, bar1: [196, 204, 216, 255], bar2: [244, 246, 250, 255],
@@ -250,7 +252,7 @@ const THEMES = {
         bar: { low: [246, 248, 252], mid: [255, 176, 64], high: [255, 42, 42], midAt: 'shift' },
         rev: { from: [246, 248, 252], to: [255, 116, 30] },
         bg: [0, 0, 0, 255], panel: [0, 0, 0, 255], line: [246, 248, 252, 255], head: [226, 228, 232, 255],
-        ink: [12, 12, 14, 255], accent: [255, 116, 30, 255], well: [0, 0, 0, 255], faint: [112, 122, 138, 255],
+        ink: [12, 12, 14, 255], accent: [255, 116, 30, 255], well: [0, 0, 0, 255], faint: [126, 136, 154, 255],
         warm: [255, 194, 26, 255], nightDim: 0.86,
         rim: [246, 248, 252, 255], tip: [255, 196, 140, 255], mode: [196, 203, 215, 255], rimPx: 5.6, rimBand: 0, rimGlow: 1,
         modes: {

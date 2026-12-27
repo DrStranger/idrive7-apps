@@ -12,11 +12,11 @@ Newest first. Dates are when the build was pushed.
   - **Russian words** in the themes on a page in Russian: МАСЛО, ОЖ, ПЕРЕДАЧА, СЕЙЧАС ИГРАЕТ. Drive modes and most units stay as they were. Dashboards you drew yourself keep your words.
   - **No dashes for a whole drive**: a readout the car never sends anything for (intake, gearbox or rear axle temperature in Track, intake in Dyno and Retro 80s) shows power, torque or revs after about 25 seconds with the engine running, and returns if the value comes later. A readout you picked yourself stays.
   - **«Карта» up close**: the pointer comes out from behind the numbers, by a camera's limit the speed turns amber and then red, and with no map from the phone the middle shows boost, coolant, average speed and the song, as in M View, not black.
-  - **Low fuel** (an eighth of the tank or 50 km) is amber in every theme of ours; Dyno's fuel bar is red at its low end, not at the full one.
+  - **Low fuel** (an eighth of the tank or 50 km) is amber in every theme of ours, red in Retro 80s, whose figures are amber themselves; Dyno's fuel bar is red at its low end, not at the full one.
   - **Night**: Ribbon, Retro 80s and Sport dim their coloured figures too. Vector has larger captions and room for three digits.
   - A layout of an older version in the data folder opens as before. The package is 430 KiB smaller.
   - Not checked on a car yet: how the colours and the new Map look on the real display, by day in the sun and at night, and how soon the colour follows the button.
-  - Checks, 0 failed: `mode_look_check` (new) 272, `mode_roles_check` (new) 104, `dials_check` (new) 42, `words_check` (new) 110, `hud_fit_check` 220, `nav_check` 234, page_check 601.
+  - Checks, 0 failed: `mode_look_check` (new) 272, `mode_roles_check` (new) 118, `dials_check` (new) 42, `words_check` (new) 110, `hud_fit_check` 220, `nav_check` 234, page_check 602.
 - **Faults 0.1.1: «Ошибки» can be installed.** 0.1.0 was refused by the car's Store: the app's own limit of disk space was 4 MiB, and an update needs room for two copies. It has the usual limit now, and the build stops at a package too large for its limit (`pack_room_check`, new). Nothing else in the app changed; not tried in a car yet.
 
 ## Dec 26 2026
