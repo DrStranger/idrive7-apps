@@ -12,6 +12,10 @@
  *      too, on the black behind it; the red zone stays red (the bar's own or the theme's "hot")
  *   3. a layout's slot with an "else": its own sensor while it is waited for, the other one when nothing came in 25 s with the engine
  *      running, its own again with its first value; one the driver picked stays, value or not; no engine, no change; a demo drive's values are not the car's
+ *   4. the last of the tank: the fuel and the range are amber at 3 % in every theme and not at 60 %, a readout slot's too; Dyno's fuel bar
+ *      has its red at the low end only, its other bars theirs at the top, one that cannot be too high none
+ *   5. at night every figure is darker than by day, whatever its colour (a warning keeps its own)
+ *   6. Map: the speed amber over a camera's limit, red well over it
  * One line per check, exit 1 on any failure. Node 8 or later.
  */
 const path = require('path');
@@ -135,6 +139,52 @@ function roles(layout) {
         ok(E.errors().length === 0, '3 ' + name + ': no error', E.errors()[0]);
         E.stop();
         await clock.tick(100);
+    }
+    // 4. and 5.
+    for (const name of options) {
+        const E = await start(false), h = E.h, data = h.car.data.bind(h.car), car = { fuel: 0.03 };
+        const raw = h._raw.bind(h);
+        h.car.data = () => Object.assign({}, data(), { demo: false, rpm: 2000, speed: 60, range: 30 });
+        h._raw = (k) => (k === 'fuel' ? car.fuel : raw(k));
+        await mode(E, 'comfort');
+        await E.pick(name, 900);
+        await clock.tick(2500);
+        const says = [];
+        h.widgets.forEach((x) => { const w = x.w, sn = w.slot && /\{\{slot:/.test(w.text || '') ? h.slotSensor(name, w.slot, h.layoutSlots) : null; if (w.type === 'text' && (/\{\{(range|fuelPct)\}\}/.test(w.text) || (sn && (sn.id === 'fuel' || sn.id === 'range')))) says.push(x); });
+        const amber = () => says.map((x) => J(x.role) === J([255, 176, 0, 255]) || J(x.role) === J(h._amber()));
+        const low = amber();
+        car.fuel = 0.6;
+        await clock.tick(2500);
+        const full = amber();
+        ok(says.length > 0 && low.every(Boolean) && !full.some(Boolean), '4 ' + name + ': fuel and range amber at 3 %, not at 60 %', J(says.map((x, i) => [x.w.id, low[i], full[i]])));
+        const bars = [], u = (x, n) => x.c.layers.get(x.ref).uniforms['0:' + n].v, rgb = (c) => c.slice(0, 3).map((v) => v / 255).join(' ');
+        h.widgets.forEach((x) => { if (x.w.type === 'meter' && x.w.slot && x.w.zones !== 'sensor') bars.push([h.slotSensor(name, x.w.slot, h.layoutSlots).id, x]); });
+        if (bars.length) {
+            const warn = rgb(h.theme.warn || h.theme.hot), at = (id) => { const b = bars.find((q) => q[0] === id); return b ? ['u_c1', 'u_c2', 'u_c3'].map((n) => (u(b[1], n) === warn ? 1 : 0)).join('') : 'none'; };
+            ok(at('fuel') === '100' && at('rpm') === '001' && at('speed') === '000', '4 ' + name + ': the fuel bar is red at its low end, the revs\' at the top, the speed\'s nowhere', J([at('fuel'), at('rpm'), at('speed')]));
+        }
+        const day = h.theme;
+        E.stop();
+        await clock.tick(100);
+        const N = await start(true);
+        await mode(N, 'comfort');
+        await N.pick(name, 900);
+        const L = JSON.parse(require('fs').readFileSync(path.join(APP, 'panel', 'layouts', name + '.json'), 'utf8')), t = N.h.theme;
+        const same = roles(L).texts.concat(day.ribbon ? ['ribbon'] : []).filter((r) => r !== 'hot' && r !== 'ghost' && day[r] && J(day[r]) === J(t[r]));
+        ok(N.h.nightOn && !same.length, '5 ' + name + ': nothing but a warning is as bright at night as by day', same.join(', '));
+        N.stop();
+        await clock.tick(100);
+    }
+    if (options.indexOf('bigmap') >= 0) {
+        const E = await start(false), h = E.h, got = [];
+        await mode(E, 'comfort');
+        await E.pick('bigmap', 900);
+        for (const code of ['n', 'a', 'r', null]) {
+            await E.warn(code ? { kind: 'cam', code, head: 'CAMERA', title: 'Камера 60', sub: '300 m', red: code === 'r', bar: 0.5, sign: 60 } : null, 900);
+            got.push(J(h.widgets.get('speed').role));
+        }
+        ok(got[0] === J('fg') && got[1] === J([255, 176, 0, 255]) && got[2] === J([255, 96, 80, 255]) && got[3] === J('fg'), '6 bigmap: the speed by a camera: white, amber over its limit, red well over it, white after', got.join(' '));
+        E.stop();
     }
     console.log(passed + ' ok, ' + failed + ' failed');
     process.exit(failed || clock.thrown.length ? 1 : 0);

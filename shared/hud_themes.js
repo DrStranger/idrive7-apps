@@ -18,8 +18,8 @@
 // The drive modes' colours (0.45.0). A cluster theme's own colours are COMFORT; its "modes" says what the car's other
 // modes change: { sport, sportplus, eco }, each a table of roles laid over the theme's (hud.js _modeLook, _relook). One
 // colour a mode, the same in every theme, as BMW does it: SPORT red, SPORT PLUS orange, ECO PRO blue. A theme that is red
-// by itself (M, M view, Vector) also has a "comfort" table, white and steel, or COMFORT would look like SPORT; its own
-// colours then stand only until the car says a mode.
+// by itself (M, M view, Vector) also has a "comfort" table, white and steel, or COMFORT would look like SPORT (Dyno, blue by
+// itself, for ECO PRO's sake); its own colours then stand only until the car says a mode.
 const MODE = { sport: [255, 64, 52, 255], sportplus: [255, 116, 0, 255], eco: [64, 160, 255, 255] };
 // The themes whose dials are drawn by a shader: the roles in a look go to it as uniforms (hud.js _lookColor). needle: what
 // points at a value and its glow; frame: outlines, edges and lit glass; mode: the drive mode's name. No theme has needle or
@@ -93,7 +93,7 @@ const THEMES = {
         rev: { from: [224, 26, 56], to: [224, 26, 56] },
         bg: [0, 0, 0, 255], panel: [0, 0, 0, 255], line: [60, 215, 255, 255], head: [226, 228, 232, 255],
         ink: [12, 12, 14, 255], accent: [60, 215, 255, 255], well: [0, 0, 0, 255], faint: [96, 110, 135, 255],
-        sblue: [120, 170, 245, 255], spink: [236, 140, 140, 255], sred: [235, 60, 70, 255], mode: [186, 198, 220, 255], nightDim: 0.78,
+        sblue: [120, 170, 245, 255], spink: [236, 140, 140, 255], sred: [235, 60, 70, 255], mode: [186, 198, 220, 255], nightDim: 0.78, nightDims: ['dim', 'sblue', 'spink', 'sred'],
         // sideL / sideR: the speed's and the revs' bracket (the shader's blue and red without them)
         modes: {
             sport: { dim: [204, 180, 178, 255], sideL: MODE.sport, sideR: MODE.sport, sblue: [255, 158, 150, 255], spink: [255, 158, 150, 255], sred: MODE.sport, mode: MODE.sport },
@@ -187,7 +187,7 @@ const THEMES = {
         rev: { from: [80, 255, 120], to: [255, 178, 36] },
         bg: [0, 0, 0, 255], panel: [0, 0, 0, 255], line: [255, 178, 36, 255], head: [80, 255, 120, 255],
         ink: [12, 12, 14, 255], accent: [80, 255, 120, 255], well: [0, 0, 0, 255],
-        green: [80, 255, 120, 255], ghost: [255, 170, 40, 40],
+        green: [80, 255, 120, 255], ghost: [255, 170, 40, 40], nightDims: ['fg', 'dim', 'green', 'line'],
         // another phosphor a mode: red digits with amber words, orange with yellow, blue-green with blue
         modes: {
             sport: {
@@ -229,12 +229,15 @@ const THEMES = {
         bg: [0, 0, 0, 255], panel: [0, 0, 0, 255], line: [84, 100, 124, 255], head: [0, 150, 224, 255],
         ink: [12, 12, 14, 255], accent: [0, 150, 224, 255], well: [0, 0, 0, 255],
         bar1: [0, 150, 224, 255], bar2: [40, 92, 200, 255], warn: [226, 39, 46, 255],
-        // its own colour is M's blue already: in ECO PRO the frames and the words turn blue with it
-        modes: boardModes(['accent', 'head'], {
+        // its own colour is M's blue, which COMFORT shared with ECO PRO: steel there, blue only until the car says a mode
+        modes: Object.assign({ comfort: {
+            accent: STEEL.frame, head: STEEL.frame, arc: STEEL.needle, bar1: [196, 204, 216, 255], bar2: [244, 246, 250, 255],
+            bar: { low: [236, 240, 247], mid: [255, 196, 0], high: [255, 42, 42], midAt: 'shift' },
+        } }, boardModes(['accent', 'head'], {
             sport: { dim: [255, 158, 146, 255], bar1: [244, 244, 244, 255], bar2: [255, 176, 0, 255] },
             sportplus: { dim: [255, 184, 122, 255], bar1: [255, 196, 0, 255], bar2: [255, 116, 0, 255] },
             eco: { dim: [140, 196, 255, 255], bar1: [96, 214, 255, 255], bar2: MODE.eco },
-        }),
+        })),
     },
     // Map (layout bigmap.json, design/make_bigmap.py): the phone's map across the cluster up to a bold line, scales on it.
     // arc: the glow, the band and the pointers; rim: the line; line: the marks; tip: the pointer on the scale; mode: the drive
@@ -252,7 +255,7 @@ const THEMES = {
         rim: [246, 248, 252, 255], tip: [255, 196, 140, 255], mode: [196, 203, 215, 255], rimPx: 5.6, rimBand: 0, rimGlow: 1,
         modes: {
             sport: { arc: MODE.sport, accent: MODE.sport, mode: MODE.sport, tip: [255, 244, 238, 255], rimPx: 6, rimBand: 30 },
-            sportplus: { arc: MODE.sportplus, accent: MODE.sportplus, mode: MODE.sportplus, tip: [255, 248, 236, 255], rimPx: 6, rimBand: 30 },
+            sportplus: { arc: MODE.sportplus, accent: MODE.sportplus, mode: MODE.sportplus, rim: MODE.sportplus, tip: [255, 248, 236, 255], rimPx: 6, rimBand: 30 },
             eco: { arc: MODE.eco, accent: MODE.eco, mode: MODE.eco, rim: MODE.eco, tip: [240, 248, 255, 255], rimPx: 7 },
         },
     },
@@ -283,7 +286,7 @@ const THEMES = {
         ribbon: { stops: [[159, 211, 255], [255, 255, 255], [255, 196, 107], [255, 90, 60], [255, 42, 42]], at: [0.55, 0.8, 0.93, 1] },
         holidays: true,
         deco: 0,
-        greeting: '',
+        greeting: '', nightDims: ['gear', 'arc', 'foot'],
         // the line starts in the mode's colour, goes white, then amber and red as ever; the holiday editions below have no
         // "modes": they keep their holiday's colours in every mode
         modes: {
@@ -357,7 +360,7 @@ const THEMES = {
     },
 };
 // every theme: the shift-point red, used by "hot" (the gear and SHIFT at the shift point, the rev bar past it)
-Object.keys(THEMES).forEach((k) => { THEMES[k].hot = [255, 42, 42, 255]; });
+Object.keys(THEMES).forEach((k) => { THEMES[k].hot = [255, 42, 42, 255]; if (/^ribbon_/.test(k)) THEMES[k].nightDims = THEMES.ribbon.nightDims; });
 
 // Redline layout (after cauliflowermossgrape's Redline app): rev bar segments ramp rev.from -> rev.to up to
 // the shift point; the shift lights run green -> yellow -> red in every theme; grade badges by verdict.

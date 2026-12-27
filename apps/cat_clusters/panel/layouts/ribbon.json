@@ -996,7 +996,8 @@
       "font": "b_val@52",
       "color": "fg",
       "align": "right",
-      "conn": 2
+      "conn": 2,
+      "fuelLow": 0.125
     },
     {
       "id": "avg_head",
@@ -1091,7 +1092,8 @@
       "font": "b_val",
       "color": "fg",
       "align": "right",
-      "stripRow": "l"
+      "stripRow": "l",
+      "fuelLow": 0.125
     },
     {
       "id": "strip_range_u",

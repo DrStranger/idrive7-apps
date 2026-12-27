@@ -439,6 +439,7 @@ const { THEMES, M_STRIPE, LIGHTS, VERDICT, color } = require('./hud_themes');
 // the run card's header strip for a run that is no new best: light (the ink head text reads on it), never the warnings'
 // amber nor the record's green, in every theme
 const RUN_HEAD = [226, 228, 232, 255];
+const CAM_OVER = [255, 96, 80, 255];      // the speed well over a camera's limit, on a map: lighter than "hot", as cam_block.js TONES has it
 const CAM_LINE = [190, 196, 206, 255];      // a camera under the limit: the frame and bar where the theme's line is no grey
 const ShiftScore = require('./shift_score');
 const visible = require('./visible');
@@ -568,6 +569,7 @@ const WARN = { oil: 'warnOil', coolant: 'warnCoolant', boost: 'warnBoost' };
 const WARN_FLASH_MS = 300;
 // a tile's bar (the Dyno theme's "tiles") per sensor (sensors.js id): the raw reading (hud _raw) between min and
 // max, "z" for a zoned bar (blue, dark blue, red past u_at); a sensor not here has no bar. rpm runs to the bar max.
+const FUEL_LOW = 0.125, RANGE_LOW = 50;      // the last eighth of a tank or a battery, km: a readout slot's own amber, its bar's red end (0.45.0)
 const TILE_BAR = {
     rpm: { raw: 'rpm', min: 0, max: 'rpm', z: 1 }, speed: { raw: 'speed', min: 0, max: 260 },
     boost: { raw: 'boost', min: 0, max: 1.6, z: 1 }, torque: { raw: 'torquePct', min: 0, max: 100, z: 1 },
@@ -575,8 +577,8 @@ const TILE_BAR = {
     powerPct: { raw: 'powerPct', min: 0, max: 100, z: 1 }, oil: { raw: 'oil', min: 40, max: 150, z: 1 },
     coolant: { raw: 'coolant', min: 40, max: 130, z: 1 }, intake: { raw: 'intake', min: 0, max: 80, z: 1 },
     ambient: { raw: 'ambient', min: -20, max: 45 }, gLat: { raw: 'gLat', min: 0, max: 1.2, z: 1, abs: true },
-    gLong: { raw: 'gLong', min: 0, max: 1.2, z: 1, abs: true }, fuel: { raw: 'fuel', min: 0, max: 1 },
-    range: { raw: 'range', min: 0, max: 700 }, hvSoc: { raw: 'hvSoc', min: 0, max: 100 },
+    gLong: { raw: 'gLong', min: 0, max: 1.2, z: 1, abs: true }, fuel: { raw: 'fuel', min: 0, max: 1, low: FUEL_LOW },
+    range: { raw: 'range', min: 0, max: 700, low: RANGE_LOW }, hvSoc: { raw: 'hvSoc', min: 0, max: 100, low: 100 * FUEL_LOW },
     // 0.27.0's readouts (sensors.js POLL, _sensor)
     gearboxOil: { raw: 'gearboxOil', min: 40, max: 130, z: 1 }, rearAxleTemp: { raw: 'rearAxleTemp', min: 20, max: 120, z: 1 },
     chargeAirTemp: { raw: 'chargeAirTemp', min: 0, max: 80, z: 1 }, exhaustTemp: { raw: 'exhaustTemp', min: 200, max: 1000, z: 1 },
@@ -4878,8 +4880,18 @@ class HudApp {
         this.tripMs += dt;
     }
 
-    /** "fuelLow" on a widget: the tank is known and down to that share (0..1) or less. */
-    _fuelLow(w) { const v = isNum(w.fuelLow) ? this._raw('fuel') : null; return isNum(v) && v <= w.fuelLow; }
+    /** "fuelLow" on a widget: the tank is known and down to that share (0..1) or less. 0.45.0: a readout slot that shows the fuel or the range has it by itself. */
+    _fuelLow(w) {
+        let k = w.fuelLow;
+        if (k === undefined && w.slot && this.target === 'panel') { const sn = this.slotSensor(this.activeName, w.slot, this.layoutSlots); if (sn && (sn.id === 'fuel' || sn.id === 'range')) k = FUEL_LOW; }
+        const v = isNum(k) ? this._raw('fuel') : null;
+        return isNum(v) && v <= k;
+    }
+    /** The speed's colour in a theme with a limit sign of its own (Map): amber over the camera's limit, red well over it, else `role` ("BMW + map" has CamBlock.tone). */
+    _camTone(role) {
+        const n = this.limitUp ? this._boxNote() : null;
+        return !n || n.kind !== 'cam' || n.fault || (n.block && n.block.byAvg) ? role : n.code === 'r' ? CAM_OVER : n.code === 'a' ? this._amber() : role;
+    }
     /** The amber of a lasting reading (a soft tyre, little fuel), not a passing warning: at night it dims as the theme's warm does. */
     _amber() { return this.nightOn ? tyres.AMBER.map((v, i) => (i < 3 ? Math.round(v * Math.max(this.nightK, WARM_DIM)) : v)) : tyres.AMBER; }
 
@@ -4947,6 +4959,20 @@ class HudApp {
         x.c.uniform(x.ref, 'u_c1', rgb(color(t, cs[0])));
         x.c.uniform(x.ref, 'u_c2', rgb(color(t, cs[1] || cs[0])));
         x.c.uniform(x.ref, 'u_c3', rgb(color(t, cs[2] || cs[1] || cs[0])));
+        x.c.uniform(x.ref, 'u_at', at);
+    }
+
+    /**
+     * 0.45.0: a slot's bar in the layout's own three colours (Dyno's tiles): they are for a value that is worse the higher it is (TILE_BAR z).
+     * One that runs out (fuel, range, a battery: "low") is the last colour at its low end and the first above it; any other keeps the first.
+     */
+    _tileZones(x, bar, mn, mx) {
+        const w = x.w, cs = w.colors || ['fg', 'fg', 'hot'], low = bar && isNum(bar.low) && mx !== mn ? Math.round((bar.low - mn) / (mx - mn) * 1000) / 1000 : 0;
+        const c = low ? [cs[2] || cs[0], cs[0], cs[0]] : bar && bar.z ? cs : [cs[0], cs[0], cs[0]], at = low ? [low, 1] : w.at || [1, 1];
+        const key = c.join(',') + '|' + at.join(',');
+        if (key === x.zoneKey) return;
+        x.zoneKey = key;
+        c.forEach((r, i) => x.c.uniform(x.ref, 'u_c' + (i + 1), rgb(color(this.theme, r))));
         x.c.uniform(x.ref, 'u_at', at);
     }
 
@@ -5057,7 +5083,7 @@ class HudApp {
             // 0.33.0: the speed camera's limit sign inside the title's own picture (cam_draw.js signInto: no widget more)
             const sign = s && this.alerts && /\{\{alertTitle\}\}/.test(String(w.text || '')) ? this._camSign() : 0;
             const day = w.shadow && this.stock ? this.stock.day : null;      // 0.41.0: dark words on a light halo, on a map by day
-            if (w.camTone && this.camBlock) role = this.camBlock.tone(role);      // the speed over a camera's limit
+            if (w.camTone) role = this.camBlock ? this.camBlock.tone(role) : this._camTone(role);      // the speed over a camera's limit
             x.role = role;                            // for _relook: the colour it stands in now
             const ru = s && !sign && hudWords.on(this);      // 0.45.0: the theme's own words in Russian (hud_words.js)
             const key = s + '|' + role + (sign ? '|' + sign + '|' + (this.nightOn ? 1 : 0) : '') + (day ? '|day' : '') + (ru ? '|ru' : '');
@@ -5213,7 +5239,7 @@ class HudApp {
                 const sn = this.slotSensor(this.activeName, w.slot, this.layoutSlots);
                 const bar = sn ? TILE_BAR[sn.id] : null;
                 sig = bar ? bar.raw : null; mn = bar ? bar.min : 0; mx = bar ? (bar.max === 'rpm' ? this._barMax() : bar.max) : 1; ab = !!(bar && bar.abs);
-                if (w.zones === 'sensor') this._slotZones(x, sn, bar, mn, mx);
+                if (w.zones === 'sensor') this._slotZones(x, sn, bar, mn, mx); else this._tileZones(x, bar, mn, mx);
             }
             let raw = sig ? this._raw(sig) : null;
             if (ab && isNum(raw)) raw = Math.abs(raw);
@@ -5542,6 +5568,7 @@ const DIM_ALWAYS = { head: true, accent: true, frame: true };
 const WARM_DIM = 0.75;
 // 0.45.0: a header strip keeps the contrast its dark words (ink) need: the drive modes' red and blue at 0.6 fell to 2.5:1 and
 // 3:1. The small words in the "dim" grey keep it too, on black (Minimal's OIL and WATER were at 2.4:1 at night).
+// A theme's "nightDims" (0.45.0): its coloured roles that are no warning and stood at full brightness beside dimmed whites.
 const HEAD_CONTRAST = 4.6;
 const BLACK = [0, 0, 0];
 /** The dim k of a colour c read against `ink` (a header's dark words on it; black under a small grey word): k, or as much
@@ -5559,16 +5586,18 @@ function headDim(c, ink, k) {
 function dimTheme(theme, k) {
     const dimBy = (c, m) => [Math.round(c[0] * m), Math.round(c[1] * m), Math.round(c[2] * m)].concat(c.length > 3 ? [c[3]] : []);
     const dim = (c) => dimBy(c, k);
-    const out = {};
+    const out = {}, too = theme.nightDims || [];
     Object.keys(theme).forEach((key) => {
         const c = theme[key];
         const rgb = Array.isArray(c) && c.length >= 3;
         const grey = rgb && Math.max(c[0], c[1], c[2]) - Math.min(c[0], c[1], c[2]) < 40;
-        out[key] = rgb && (grey || DIM_ALWAYS[key]) ? dimBy(c, DIM_ALWAYS[key] ? headDim(c, theme.ink, k) : key === 'dim' ? headDim(c, BLACK, k) : k) : c;
+        out[key] = rgb && (grey || DIM_ALWAYS[key] || too.indexOf(key) >= 0) ? dimBy(c, DIM_ALWAYS[key] ? headDim(c, theme.ink, k) : key === 'dim' || !grey ? headDim(c, BLACK, k) : k) : c;
     });
     if (Array.isArray(theme.warm)) { const kw = Math.max(k, WARM_DIM); out.warm = theme.warm.map((v, i) => (i < 3 ? Math.round(v * kw) : v)); }
     const b = theme.bar;
     if (b && typeof b === 'object' && Array.isArray(b.low) && Array.isArray(b.mid)) out.bar = Object.assign({}, b, { low: dim(b.low), mid: dim(b.mid) });
+    // a ribbon's line of light: its colours up to the red ones (the last two)
+    if (theme.ribbon && too.length) out.ribbon = Object.assign({}, theme.ribbon, { stops: theme.ribbon.stops.map((c, i) => (i < 3 ? dimBy(c, Math.max(k, WARM_DIM)) : c)) });
     out.name = theme.name;
     return out;
 }

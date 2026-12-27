@@ -763,6 +763,126 @@
       "align": "center"
     },
     {
+      "id": "no_map_h0",
+      "type": "text",
+      "z": 5,
+      "x": 700,
+      "y": 184,
+      "w": 160,
+      "h": 29,
+      "text": "BOOST {{u:boost}}",
+      "font": "r_label",
+      "color": "dim",
+      "align": "center",
+      "showWhen": "mapWait"
+    },
+    {
+      "id": "no_map_v0",
+      "type": "text",
+      "z": 5,
+      "x": 700,
+      "y": 220,
+      "w": 160,
+      "h": 37,
+      "text": "{{boost}}",
+      "font": "s_val@36",
+      "color": "fg",
+      "align": "center",
+      "showWhen": "mapWait"
+    },
+    {
+      "id": "no_map_h1",
+      "type": "text",
+      "z": 5,
+      "x": 880,
+      "y": 184,
+      "w": 160,
+      "h": 29,
+      "text": "COOLANT {{u:temp}}",
+      "font": "r_label",
+      "color": "dim",
+      "align": "center",
+      "showWhen": "mapWait"
+    },
+    {
+      "id": "no_map_v1",
+      "type": "text",
+      "z": 5,
+      "x": 880,
+      "y": 220,
+      "w": 160,
+      "h": 37,
+      "text": "{{coolant}}",
+      "font": "s_val@36",
+      "color": "fg",
+      "align": "center",
+      "showWhen": "mapWait"
+    },
+    {
+      "id": "no_map_h2",
+      "type": "text",
+      "z": 5,
+      "x": 1060,
+      "y": 184,
+      "w": 160,
+      "h": 29,
+      "text": "AVG {{u:speed}}",
+      "font": "r_label",
+      "color": "dim",
+      "align": "center",
+      "showWhen": "mapWait"
+    },
+    {
+      "id": "no_map_v2",
+      "type": "text",
+      "z": 5,
+      "x": 1060,
+      "y": 220,
+      "w": 160,
+      "h": 37,
+      "text": "{{avgSpeed}}",
+      "font": "s_val@36",
+      "color": "fg",
+      "align": "center",
+      "showWhen": "mapWait"
+    },
+    {
+      "id": "no_map_song",
+      "type": "text",
+      "z": 5,
+      "x": 710,
+      "y": 318,
+      "w": 500,
+      "h": 48,
+      "text": "{{mediaTitle}}",
+      "font": "ru_title",
+      "color": "fg",
+      "align": "center",
+      "ellipsis": true,
+      "showWhen": [
+        "media",
+        "mapWait"
+      ]
+    },
+    {
+      "id": "no_map_artist",
+      "type": "text",
+      "z": 5,
+      "x": 710,
+      "y": 374,
+      "w": 500,
+      "h": 35,
+      "text": "{{mediaArtist}}",
+      "font": "ru_artist",
+      "color": "dim",
+      "align": "center",
+      "ellipsis": true,
+      "showWhen": [
+        "media",
+        "mapWait"
+      ]
+    },
+    {
       "id": "fuel0",
       "type": "text",
       "z": 5,
@@ -849,7 +969,8 @@
       "y": 606,
       "w": 24,
       "h": 28,
-      "color": "dim"
+      "color": "dim",
+      "fuelLow": 0.125
     },
     {
       "id": "oil_icon",
@@ -939,7 +1060,8 @@
       "font": "s_val",
       "color": "fg",
       "align": "right",
-      "stripRow": "l"
+      "stripRow": "l",
+      "fuelLow": 0.125
     },
     {
       "id": "strip_range_u",

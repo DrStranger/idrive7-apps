@@ -204,7 +204,8 @@
       "font": "c_speed@84",
       "color": "fg",
       "align": "right",
-      "conn": 2
+      "conn": 2,
+      "fuelLow": 0.125
     },
     {
       "id": "fuel_unit",
@@ -675,7 +676,8 @@
       "font": "c_val",
       "color": "fg",
       "align": "right",
-      "stripRow": "l"
+      "stripRow": "l",
+      "fuelLow": 0.125
     },
     {
       "id": "strip_range_u",

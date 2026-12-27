@@ -676,7 +676,7 @@ async function mapLiveEngine() {
     const made = [];
     try {
         for (const name of ['gt3', 'sport', 'bigmap']) {
-            const E = await clusterEngine({ c_hudLayout: name, c_mapNight: 80 }, made), h = E.h;
+            const E = await clusterEngine({ c_hudLayout: name, c_mapNight: 80, c_badge: 'M135i' }, made), h = E.h;
             if (!ok(h.activeName === name && !h.problem && !!h.waze && h.mapLayout === true && h.mapLive === true, name + ': built on the engine, its map window "mapLive"',
                 J([h.activeName, h.problem, !!h.waze, h.mapLayout, h.mapLive]))) continue;
             let rebuilds = 0;
@@ -688,6 +688,7 @@ async function mapLiveEngine() {
             hx.c.uniform = function (ref, n, v, o) { if (ref === hx.ref && n === 'u_hole') holes.push(v[2]); return u0.call(this, ref, n, v, o); };
             h.waze.waited = () => true;      // 4 s without the map are over (fallback_check 10 has the wait itself)
             h.driveMode = 'comfort';         // a drive mode for the mode texts to show (an empty text reads as hidden below)
+            h.media = Object.assign({}, h.media, { title: 'Song', artist: 'Singer' });      // ... and a song
             const refs0 = h._layerRefs().map((r) => r.key).join(' ');
             const paint = () => h.widgets.forEach((x) => { try { h._update(x, Date.now(), true); } catch (e) { E.lines.push('E paint ' + x.w.id + ': ' + e.message); } });
             // shown now: a layer of its own by its visibility, a text by what it drew (hud.js _update: "<text>|<role>...")
@@ -937,6 +938,29 @@ async function mapModes() {
             });
         });
     });
+    // the middle of a big figure on a white map: as dark as the ground round it; the gear's red at the shift point reads on that ground
+    const middle = (id, str, col) => {
+        const w = L.widgets.find((v) => v.id === id), pad = 2 * w.shadow.r, ink = TR.drawText(w.w, w.h, str, { font: w.font, offsetY: pad, x: pad, color: col, align: 'left' });
+        const px = T.shade(ink, w.w, w.h, w.shadow), box = [1e9, 1e9, 0, 0];
+        for (let y = 0; y < w.h; y++) for (let q = 0; q < w.w; q++) if (ink[(y * w.w + q) * 4 + 3] > 127) { box[0] = Math.min(box[0], q); box[1] = Math.min(box[1], y); box[2] = Math.max(box[2], q); box[3] = Math.max(box[3], y); }
+        const i = (Math.round((box[1] + box[3]) / 2) * w.w + Math.round((box[0] + box[2]) / 2)) * 4, a = px[i + 3] / 255;
+        return ink[i + 3] > 0 ? 0 : contrastOf(col, [0, 1, 2].map((c) => px[i + c] * a + 240 * (1 - a)));
+    };
+    const mid = [middle('speed', '0', th.fg), middle('gear', 'D', th.fg), middle('gear', 'D', th.hot)];
+    ok(mid[0] >= 10 && mid[1] >= 10 && mid[2] >= 4.5, 'a white map does not shine through the middle of the speed\'s 0 and the gear\'s D, the gear\'s red reads there: ' + mid.map((v) => v.toFixed(1)).join(', ') + ' : 1', J(mid));
+    // the pointer at every number: some of it comes out behind the number and its shadow
+    const sc = HudApp.rim.scale(rim, line), short = [];
+    [['spd_km', false], ['spd_us', false], ['rpm', true]].forEach((q) => {
+        const ws = L.widgets.filter((w) => new RegExp('^' + q[0] + '\\d+$').test(w.id));
+        ws.forEach((w, i) => {
+            const s = sc[0] + (sc[1] - sc[0]) * i / (ws.length - 1), m = TR.measure(w.text, w.font, 0) / 2 + w.shadow.r, hh = 16 + w.shadow.r, cx = w.x + w.w / 2, cy = w.y + w.h / 2;
+            let n = 0;
+            for (let d = 45; d <= rim.reach; d++) { const p = HudApp.rim.at(line, s, d), px = q[1] ? 1920 - p[0] : p[0]; if (Math.abs(px - cx) > m || Math.abs(p[1] - cy) > hh) n++; }
+            if (n < 24) short.push(w.id + ' ' + n);
+        });
+    });
+    const blade = /reach = dot\(N, N\) \* smoothstep\(0\.0, 2\.0, in1\)/.test(SH.rimmap) && /in1 = dot\(q - A, N\)/.test(SH.rimmap);
+    ok(!short.length && blade, 'the pointer at a number comes out behind it, 24 px or more, straight past the middle of a rounding too', J([short, blade]));
     ok(on.length === 32 && !low.length, 'the ' + on.length + ' words on the map read on a white one and on a dark one, by day and by night: ' + worst.toFixed(2) + ' : 1 at least', J([on.length, low.slice(0, 8)]));
 }
 

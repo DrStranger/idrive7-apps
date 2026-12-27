@@ -925,7 +925,8 @@
       "text": "{{fuelPct}}",
       "font": "value",
       "color": "fg",
-      "align": "right"
+      "align": "right",
+      "fuelLow": 0.125
     },
     {
       "id": "fuel_unit",
@@ -1232,7 +1233,8 @@
       "font": "unit",
       "color": "fg",
       "align": "right",
-      "stripRow": "l"
+      "stripRow": "l",
+      "fuelLow": 0.125
     },
     {
       "id": "strip_range_u",

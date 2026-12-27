@@ -313,6 +313,8 @@ def build():
             # (977), in the head font; the longest line (°F, minus signs) is ~307 px of 336, centred under the gear capsule
             widgets.append(T('warm_line', 634, 678, 336, 27, '{{warmLine}}', 'head', 'fg', 'center', z=3, stripRow='l',
                              warmFrom=['oil', 'gearboxOil']))
+        if w['id'] in ('fuel', 'strip_range') and not STOCK:
+            w['fuelLow'] = 0.125              # 0.45.0: amber in the last eighth of the tank
         if w['id'] == 'rpm_label':
             widgets.append({'id': 'shift_lights', 'type': 'lights', 'class': 'content', 'z': 4, 'conn': 3,
                             'x': 540, 'y': 22, 'w': 840, 'h': 30, 'count': 17, 'tail': 0, 'round': True,

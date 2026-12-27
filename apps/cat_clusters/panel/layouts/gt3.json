@@ -690,7 +690,8 @@
       "h": 36,
       "color": "dim",
       "showWhen": "mapUp",
-      "own": true
+      "own": true,
+      "fuelLow": 0.125
     },
     {
       "id": "mfuel",
@@ -794,7 +795,8 @@
       "font": "unit",
       "color": "fg",
       "align": "right",
-      "stripRow": "l"
+      "stripRow": "l",
+      "fuelLow": 0.125
     },
     {
       "id": "strip_range_u",

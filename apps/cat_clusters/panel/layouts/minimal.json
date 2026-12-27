@@ -128,7 +128,8 @@
       "y": 558,
       "w": 34,
       "h": 40,
-      "color": "dim"
+      "color": "dim",
+      "fuelLow": 0.125
     },
     {
       "id": "oil",
@@ -259,7 +260,8 @@
       "font": "unit",
       "color": "fg",
       "align": "right",
-      "stripRow": "l"
+      "stripRow": "l",
+      "fuelLow": 0.125
     },
     {
       "id": "strip_range_u",

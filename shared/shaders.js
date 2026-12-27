@@ -2050,9 +2050,12 @@ ${RIM_NEAR}
     float ln = step(u_scale.z, s) * step(s, s1 + 2.3);           // where the line stands
     float on = smoothstep(u_scale.z - 20.0, s0, s) * step(s, s1 + 2.3);
 
-    // the map up to the line; where there is none it goes out over some 30 px
-    float far = max(smoothstep(s1, s1 + 90.0, s), 1.0 - smoothstep(u_scale.z - 90.0, u_scale.z, s));
-    lay(vec3(0.0), u_hole.z > 0.0 ? 1.0 - smoothstep(0.0, mix(1.0, 30.0, far), sd) : 1.0);
+    // the map up to the line; between the line's ends it goes out along a level edge, from the top mark's end and from the hook's
+    vec2 te = mix(u_path[6], u_path[7], (s1 - u_cum[6]) / (u_cum[7] - u_cum[6])), bo = u_path[0];
+    float map = smoothstep(0.0, 1.0, sd);
+    if (q.x > te.x + 1.0 && p.y < u_size.y * 0.5) map *= smoothstep(te.y + 2.0, te.y + 28.0, p.y);
+    if (p.y > u_size.y * 0.5 && q.x > bo.x - u_scale.z + (bo.y - p.y) * 1.08) map *= 1.0 - smoothstep(bo.y - 27.0, bo.y - 2.0, p.y);
+    lay(vec3(0.0), u_hole.z > 0.0 ? 1.0 - map : 1.0);
 
     if (u_lamps.z > 0.0) {
         vec2 e = abs(p - u_lamps.xy - u_lamps.zw * 0.5) - u_lamps.zw * 0.5;
@@ -2076,7 +2079,7 @@ ${RIM_NEAR}
             lay(mix(G, vec3(1.0), 0.25) * mix(0.55, 1.0, past), cov(abs(sd - B) - 1.3) * on);
         }
         // the wedge of light behind the pointer; at the shift point it fills the whole rev side
-        float fan = max(exp(-max(back, 0.0) / 66.0) * step(0.0, back), z) * step(0.0, sd) * (1.0 - smoothstep(B, u_rim.w + 24.0, sd)) * on * (1.0 - z * smoothstep(s1 - 70.0, s1, s));
+        float fan = max(exp(-max(back, 0.0) / 66.0) * step(0.0, back), z) * step(0.0, sd) * (1.0 - smoothstep(B, 140.0, sd)) * on * (1.0 - z * smoothstep(s1 - 70.0, s1, s));
         lay(mix(G, u_tip, 0.25 * toward * (1.0 - z)), fan * mix(0.8, 0.6, z) * min(1.0, k));
 
         // the marks: long at a number, a middle one between two, short ones between
@@ -2095,10 +2098,23 @@ ${RIM_NEAR}
             float len = major ? 26.0 : mid ? 18.0 : 13.0;
             if (major || !red) lay(u_line * (major || s < sv ? 1.0 : 0.82), cov(off - (major ? 2.5 : 1.2)) * cov(sd - len) * step(0.0, sd));
         }
-        // the pointer: wide at the line, thin at its tip, on a dark edge so that it stands on any map
-        float w = mix(6.0, 1.9, clamp(sd / u_rim.w, 0.0, 1.0)), along = abs(back), reach = smoothstep(0.0, 2.0, sd) * (1.0 - smoothstep(u_rim.w - 5.0, u_rim.w, sd));
-        lay(vec3(0.0), (1.0 - smoothstep(w, w + 6.0, along)) * reach * mix(0.5, 0.2, step(B + 6.0, sd)));
-        lay(mix(u_tip, u_glow, smoothstep(B, B + 16.0, sd)), cov(along - w) * reach);
+        // the pointer: a straight blade square to the line at the value, wide there and still 6 px at its tip, which comes out behind
+        // the widest number, on a dark edge so that it stands on any map. Its own foot (A, inwards N): the nearest point of the line
+        // says nothing past the middle of a rounding
+        vec2 a = u_path[0], b = u_path[1], A = vec2(0.0), N = vec2(0.0);
+        vec4 ar = u_arc[0];
+        float h = sv;
+        for (int i = 1; i < 7; i++) if (sv >= u_cum[i]) { a = u_path[i]; b = u_path[i + 1]; ar = u_arc[i]; h = sv - u_cum[i]; }
+        if (v >= 0.0 && ar.z > 0.5) {
+            float g = h / ar.z * sign(ar.w);
+            vec2 e = (a - ar.xy) / ar.z;
+            e = vec2(e.x * cos(g) - e.y * sin(g), e.x * sin(g) + e.y * cos(g));
+            A = ar.xy + e * ar.z; N = -e * sign(ar.w);
+        } else if (v >= 0.0) { vec2 t = normalize(b - a); A = a + t * h; N = vec2(-t.y, t.x); }
+        float in1 = dot(q - A, N), along = abs(N.x * (q.y - A.y) - N.y * (q.x - A.x));
+        float w = mix(6.0, 3.0, clamp(in1 / u_rim.w, 0.0, 1.0)), reach = dot(N, N) * smoothstep(0.0, 2.0, in1) * (1.0 - smoothstep(u_rim.w - 4.0, u_rim.w, in1));
+        lay(vec3(0.0), (1.0 - smoothstep(w, w + 6.0, along)) * reach * mix(0.5, 0.3, step(B + 6.0, in1)));
+        lay(mix(u_tip, u_glow, smoothstep(B, B + 16.0, in1)), cov(along - w) * reach);
     }
 
     // the line; at the bottom it ends with a short stroke up, as BMW's does

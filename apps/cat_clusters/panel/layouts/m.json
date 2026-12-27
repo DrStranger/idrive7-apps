@@ -783,7 +783,8 @@
       "y": 536,
       "w": 26,
       "h": 29,
-      "color": "dim"
+      "color": "dim",
+      "fuelLow": 0.125
     },
     {
       "id": "s1_head",
@@ -1485,7 +1486,8 @@
       "font": "m_mid",
       "color": "fg",
       "align": "right",
-      "stripRow": "l"
+      "stripRow": "l",
+      "fuelLow": 0.125
     },
     {
       "id": "strip_range_u",

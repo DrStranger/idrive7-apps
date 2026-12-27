@@ -13,7 +13,8 @@
  * align: 'left' | 'center' | 'right' within the box; x shifts the start (px). The text's cell top sits at
  * the box top (y = 0). spacing: extra px between characters. glow: 0..1, a soft
  * halo in the same colour under the text (the HUD look); 0 = none.
- *   shade(rgba, w, h, { r, a, rgb })   a picture with a soft dark halo under what it draws (0.41.0: words on a map, no ground)
+ *   shade(rgba, w, h, { r, a, rgb, fill })   a picture with a soft dark halo under what it draws (0.41.0: words on a map, no ground);
+ *                         fill: the middles of its letters as well (0.45.0)
  * Output is straight (non-premultiplied) RGBA, as cluster-render image layers take it.
  *
  * Sized fonts (the F-series 480x240 HUD, docs/F_SERIES_HUD.md 7): a font name "<base>@<px>" (px 6..200) is the base
@@ -148,16 +149,32 @@ function blur(src, w, h, r, passes) {
 }
 
 /**
+ * What stands inside the letters (the middle of a 0, of a D): 255 where there is ink on all four sides within `far` px, its edge softened.
+ * A halo no wider than it must be does not reach the middle of a big figure, and a white map shone through there (0.45.0, "fill").
+ */
+function insides(ink, w, h, far, soft) {
+    const n = new Uint8Array(w * h), out = Buffer.alloc(w * h);
+    const run = (from, step, count) => {
+        let d = far + 1;
+        for (let k = 0, i = from; k < count; k++, i += step) { d = ink[i] > 127 ? 0 : d + 1; if (d <= far) n[i]++; }
+    };
+    for (let y = 0; y < h; y++) { run(y * w, 1, w); run(y * w + w - 1, -1, w); }
+    for (let x = 0; x < w; x++) { run(x, w, h); run((h - 1) * w + x, -w, h); }
+    for (let i = 0; i < out.length; i++) out[i] = n[i] === 4 ? 255 : 0;
+    return blur(out, w, h, soft, 1);
+}
+
+/**
  * A straight-RGBA picture (w x h) with a soft halo of its own ink under it: of the colour `rgb` (black without one), `r` px wide,
  * `a` (0..1) at its darkest (a thin line of small text gets nearly as much of it as the wide strokes of large digits). The ink stays as it is. The picture leaves
- * r * 2 px round the ink, or the shadow ends at its edge.
+ * r * 2 px round the ink, or the shadow ends at its edge. `fill`: the middles of its letters are as dark.
  */
 function shade(px, w, h, o) {
     const ink = Buffer.alloc(w * h), out = Buffer.alloc(w * h * 4);
     for (let i = 0; i < ink.length; i++) ink[i] = px[i * 4 + 3];
-    const halo = blur(ink, w, h, o.r, 2), under = o.rgb || [0, 0, 0];
+    const halo = blur(ink, w, h, o.r, 2), under = o.rgb || [0, 0, 0], full = o.fill ? insides(ink, w, h, o.r * 5, 3) : null;
     for (let i = 0; i < ink.length; i++) {
-        const a = ink[i] / 255, s = (1 - Math.exp(-halo[i] / 12)) * o.a, t = a + (1 - a) * s, k = i * 4;
+        const a = ink[i] / 255, s = Math.max(1 - Math.exp(-halo[i] / 12), full ? full[i] / 255 : 0) * o.a, t = a + (1 - a) * s, k = i * 4;
         if (t <= 0) continue;
         for (let j = 0; j < 3; j++) out[k + j] = Math.round((px[k + j] * a + under[j] * (1 - a) * s) / t);
         out[k + 3] = Math.round(t * 255);

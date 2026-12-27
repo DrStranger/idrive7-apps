@@ -33,11 +33,13 @@ ZERO, TOP = 384, 688                # x of the scales' 0 (on the bottom piece) a
 GLOW = 40                           # the glow at the line is gone within so many px
 GAP = 31                            # from the line to a number's near edge
 FOOT = 320                          # the line begins so far from the middle of the bottom: the warnings' plate stands between its ends
-REACH = 116                         # how far in the pointers go
+REACH = 158                         # how far in the pointers go: out behind the widest number, and just short of the line under the speed
 MAP = [84, 52, 1752, 599]
 PART = [0, 62, 1088, 372]
-SHADOW = {'r': 7, 'a': 0.74, 'rgb': [6, 8, 12]}      # under every text on the map
-WIDE = dict(SHADOW, r=9, a=0.68)    # ... under the big ones: wider, for their thick strokes
+SHADOW = {'r': 7, 'a': 0.86, 'rgb': [6, 8, 12]}      # under every text on the map
+WIDE = dict(SHADOW, r=10)           # ... under the scales' numbers: wider, for their thick strokes
+BIG = dict(SHADOW, r=10, a=0.9, fill=True)      # ... under the speed, the middle of its 0 too; no wider, or it lies on the line under it
+GEAR = dict(SHADOW, r=9, a=0.95, fill=True)     # ... under the gear: its red at the shift point reads on it as well
 RULE = [300, 484, 360]              # the line under the speed; the one under the gear is its mirror
 RPM_MAX = 7000
 # evenly spaced numbers: the town's speeds get most of the scale. steps: marks between two numbers, then twice (marks,
@@ -137,23 +139,32 @@ def build():
     w += numbers('spd_us', [str(v) for v in MPH['marks']], toggle='units=us')
     w += numbers('rpm', [str(i) for i in range(RPM_MAX // 1000 + 1)], right=True)
     w += [
-        M('speed', 294, 386, 304, 85, '{{speed}}', 's_speed@92', 'fg', 'right', conn=1, shadow=WIDE),
+        M('speed', 294, 386, 304, 85, '{{speed}}', 's_speed@92', 'fg', 'right', conn=1, shadow=BIG, camTone=True),
         M('speed_unit', 608, 443, 80, 36, '{{u:speedLc}}', 'k_label', 'fg', conn=1),
         # a speed camera's limit, under the speed: the sign and how far (the plate says the rest: only at first, or over it)
         {'id': 'cam_limit', 'type': 'limit', 'z': 5, 'x': 430, 'y': 498, 'w': 80, 'h': 80, 'conn': 1},
         M('cam_dist', 520, 520, 90, 36, '{{camDist}}', 'k_label', 'fg', conn=1, showWhen=['camSign', '!alertUp']),
-        M('gear', 1430, 410, 190, 61, '{{gear}}', 's_gear@66', 'fg', 'right', conn=1, shadow=WIDE, hotWhen='now', coldWhen='cold'),
-        M('song', 1240, 500, 370, 44, '{{mediaTitle}}', 'ru_title@32', 'fg', 'right', ellipsis=True, showWhen='media', conn=1),
-        M('artist', 1240, 540, 370, 35, '{{mediaArtist}}', 'ru_artist', 'dim', 'right', ellipsis=True, showWhen='media', conn=1),
+        M('gear', 1430, 410, 190, 61, '{{gear}}', 's_gear@66', 'fg', 'right', conn=1, shadow=GEAR, hotWhen='now', coldWhen='cold'),
+        M('song', 1240, 500, 370, 44, '{{mediaTitle}}', 'ru_title@32', 'fg', 'right', ellipsis=True, showWhen=['media', 'mapUp'], conn=1),
+        M('artist', 1240, 540, 370, 35, '{{mediaArtist}}', 'ru_artist', 'dim', 'right', ellipsis=True, showWhen=['media', 'mapUp'], conn=1),
         M('rpm_unit', 1400, 584, 100, 36, 'x1000', 'k_label', 'dim', 'right', conn=1),
-        # no map: why (one of the two)
-        T('no_map', 610, 330, 700, 48, 'Карта ждёт телефон', 'ru_title', 'faint', 'center', showWhen='mapWait', toggle='mapInTheme', conn=1),
-        T('map_off', 610, 316, 700, 48, 'Карта в темах выключена', 'ru_title', 'faint', 'center', toggle='!mapInTheme', conn=1),
-        T('map_off2', 610, 366, 700, 35, 'Включить: Cat Clusters, плитка «Карта»', 'ru_artist', 'faint', 'center', toggle='!mapInTheme', conn=1),
+        # no map: the car, three figures and the song in its place, and why (one of the two)
+        T('no_map_badge', 760, 132, 400, 34, '{{badge}}', 'badge', 'dim', 'center', showWhen='mapWait', conn=1),
         T('fuel_full', 34, 408, 22, 29, '1', 'r_label', 'dim', 'center', conn=2),
         T('fuel_empty', 200, 626, 22, 29, '0', 'r_label', 'dim', 'center', conn=2),
         T('oil_value', 1822, 596, 80, 36, '{{oil}}°', 'k_label', 'fg', 'left', conn=2),
         {'id': 'oil_icon', 'type': 'icon', 'icon': 'oilcan', 'z': 5, 'conn': 2, 'x': 1776, 'y': 601, 'w': 38, 'h': 26, 'color': 'dim'},
+    ]
+    wait = {'showWhen': 'mapWait', 'conn': 1}
+    for i, (head, value) in enumerate((('BOOST {{u:boost}}', '{{boost}}'), ('COOLANT {{u:temp}}', '{{coolant}}'), ('AVG {{u:speed}}', '{{avgSpeed}}'))):
+        w.append(T('no_map_h%d' % i, 656 + 208 * i, 214, 192, 29, head, 'r_label', 'dim', 'center', **wait))
+        w.append(T('no_map_v%d' % i, 656 + 208 * i, 246, 192, 55, value, 'c_val', 'fg', 'center', **wait))
+    w += [
+        T('no_map_song', 680, 354, 560, 48, '{{mediaTitle}}', 'ru_title', 'fg', 'center', ellipsis=True, showWhen=['media', 'mapWait'], conn=1),
+        T('no_map_artist', 680, 408, 560, 35, '{{mediaArtist}}', 'ru_artist', 'dim', 'center', ellipsis=True, showWhen=['media', 'mapWait'], conn=1),
+        T('no_map', 660, 580, 600, 35, 'Карта ждёт телефон', 'ru_artist', 'faint', 'center', toggle='mapInTheme', **wait),
+        T('map_off', 660, 570, 600, 35, 'Карта в темах выключена', 'ru_artist', 'faint', 'center', toggle='!mapInTheme', conn=1),
+        T('map_off2', 660, 604, 600, 35, 'Включить: Cat Clusters, плитка «Карта»', 'ru_artist', 'faint', 'center', toggle='!mapInTheme', conn=1),
     ]
     # the bottom row, BMW's gear window (x 1380..1460) left open; the drive mode stays beside a warning's plate
     strip = {'z': 3}

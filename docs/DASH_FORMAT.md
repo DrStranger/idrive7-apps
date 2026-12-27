@@ -55,7 +55,7 @@ Every element has `id` (a letter, then letters, digits and `_`, 24 at most, each
 | `icon` | **`icon`**: `gauge` `shock` `wheel` `cog` `stack` `therm` `fuel` `tyre` `oilcan`; `color` |
 | `turn` | the next turn: `brief` without the street, `plate` on a dark plate, `color`. Its picture is 200 by 76 and keeps that shape |
 | `map` | the phone's map: **`shape`**, **`x`** **`y`**, `radius` 0 to 120 (28). One in a document |
-| `rim` | the map inside the line of the theme «Карта», with a speed scale on its left and a rev scale on its right: `color` `glow` `numbers`; `speed` 200, 260, 320; `rpm` 5000 to 8000; `gauges` fuel and oil; `map` false for black inside. It has a fixed place, is there once, and takes the place of `map`. Needs `rim` |
+| `rim` | the map inside the line of the theme «Карта» as it was before 0.45, with a speed scale on its left and a rev scale on its right: `color` `glow` `numbers`; `speed` 200, 260, 320; `rpm` 5000 to 8000; `gauges` fuel and oil; `map` false for black inside. It has a fixed place, is there once, and takes the place of `map`. Needs `rim` |
 
 ### Map windows
 

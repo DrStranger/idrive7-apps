@@ -135,7 +135,7 @@ The original README follows, its app sections changed to this fork's one app.
 
 **Map:** the phone's map (Waze, Google or Apple Maps over CarPlay) inside a theme, in BMW's own cluster or on the HUD. Its engine, Maps on cluster, comes with the app since 0.38.0: the Store installs it along, it changes CarPlay so that the map goes to the cluster, and it can be switched off. The card «Карта» says how the map is, and its view sets where it shows, the HUD map, the copy of CarPlay and the turn card on BMW's own view, turns the CarPlay map patch on or off, brings back a phone's map the HUD lost by restarting CarPlay alone (parked, after a question), updates the engine through the Store and saves its logs (parked, after a question). [More](apps/cat_clusters/README.md#map-карта)
 
-Pick a theme and a layout on the center screen, or let each follow the SPORT / COMFORT / ECO PRO buttons with a theme for each. The cluster's theme takes the mode's colours by itself: red in SPORT, orange in SPORT PLUS, blue in ECO PRO, its own in COMFORT. [Read more](apps/cat_clusters/README.md#off-and-drive-modes)
+Pick a theme and a layout on the center screen, or let each follow the SPORT / COMFORT / ECO PRO buttons with a theme for each. The cluster's theme takes the mode's colours by itself: red in SPORT, orange in SPORT PLUS, blue in ECO PRO, its own (white in the M themes, Vector and Dyno) in COMFORT. [Read more](apps/cat_clusters/README.md#off-and-drive-modes)
 
 ## Faults («Ошибки»)
 

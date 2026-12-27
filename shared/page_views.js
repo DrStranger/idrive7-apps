@@ -89,7 +89,7 @@ const modes = {
         const tint = p.item(e, 'modeLook') ? p.get(e, 'modeLook') !== false : null, tw = tint === null ? 820 : (BW - 16) / 2;
         p.toggleRow(cv, X, 124, tw, L('Change the theme with the drive mode'), by, () => p.setByMode(e, !by), 'set:byMode');
         if (tint !== null) p.toggleRow(cv, X + tw + 16, 124, tw, L('Colours by drive mode'), tint, () => p.set(e, 'modeLook', !tint), 'set:modeLook');
-        if (tint !== null) p.note(cv, X, 218, L('Colours by drive mode: the theme stays, its colours turn red in SPORT and blue in ECO PRO.'), BW, { lines: 1 });
+        if (tint !== null) p.note(cv, X, 218, L('Colours by drive mode: the theme stays, its colours turn red in SPORT, orange in SPORT+ and blue in ECO PRO.'), BW, { lines: 1 });
         const y = tint === null ? 208 : 236;
         const cell = (x, w, title, key, lit) => {
             const val = p.get(e, key), bold = { font: 'bold', literal: true };
