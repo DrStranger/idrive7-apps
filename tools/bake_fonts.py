@@ -5,6 +5,8 @@ Outfit, Roboto Condensed).
     UV_CACHE_DIR=... uv run --no-project --with pillow python tools/bake_fonts.py [panel] [hud] [hud@480x240]
                                                                        (no argument: all three)
     ... tools/bake_fonts.py --only ru_title,ru_artist,np_title@18    only these fonts (of the targets given, else of all)
+    ... tools/bake_fonts.py panel --only ru_title --keep             the glyphs in the file stay as they are, only the new
+                                                                     characters of its list are added (another Pillow build)
 
 Runs on the Mac only (needs Pillow). The car never rasterizes fonts: it blits
 these pre-drawn glyphs (shared/hud_text.js). Each target has its own set (FONTS below: panel for the
@@ -162,6 +164,7 @@ SIZED = {'hud@480x240': ('hud', '480x240')}
 APP = 'cat_clusters'
 PAD = 2
 ATLAS_W = 1024
+KEEP = False            # --keep
 
 
 def drawn(font, c, stroke=0):
@@ -241,9 +244,35 @@ def bake(out, name, file, size, chars, stroke=0, weight=None, subs=None, tuck=''
         glyphs[c] = {'x': gx, 'y': gy, 'w': img.width, 'h': img.height, 'ox': ox, 'advance': adv}
     meta = {'source': file, 'size': size, 'cellHeight': height, 'baseline': PAD - top, 'glyphs': glyphs,
             'width': ATLAS_W, 'height': atlas_h, 'alpha': base64.b64encode(atlas.tobytes()).decode('ascii')}
-    with open(os.path.join(out, name + '.json'), 'w') as f:
+    file_out = os.path.join(out, name + '.json')
+    if KEEP and os.path.exists(file_out):
+        meta = added(json.load(open(file_out)), meta, {c: img for c, img, _, _ in cells})
+    with open(file_out, 'w') as f:
         json.dump(meta, f, separators=(',', ':'), ensure_ascii=False)
-    print('%-11s %3dpx  cell height %3d  atlas %dx%d  %d glyphs' % (name, size, height, ATLAS_W, atlas_h, len(glyphs)))
+    print('%-11s %3dpx  cell height %3d  atlas %dx%d  %d glyphs' % (name, size, height, ATLAS_W, meta['height'], len(meta['glyphs'])))
+
+
+def added(old, new, imgs):
+    """--keep: the font as it is in its file, with only the characters it does not have put after its last one."""
+    if any(old[k] != new[k] for k in ('source', 'size', 'cellHeight', 'baseline', 'width')):
+        raise SystemExit('--keep: the font in the file is another one (its face, size or cell)')
+    h = old['cellHeight']
+    last = max(old['glyphs'].values(), key=lambda g: (g['y'], g['x']))
+    x, y, put = last['x'] + last['w'], last['y'], []
+    for c, g in new['glyphs'].items():
+        if c in old['glyphs']:
+            continue
+        if x + g['w'] > ATLAS_W:
+            x, y = 0, y + h
+        put.append((imgs[c], x, y))
+        old['glyphs'][c] = dict(g, x=x, y=y)
+        x += g['w']
+    atlas = Image.new('L', (ATLAS_W, y + h), 0)
+    atlas.paste(Image.frombytes('L', (ATLAS_W, old['height']), base64.b64decode(old['alpha'])), (0, 0))
+    for img, gx, gy in put:
+        atlas.paste(img, (gx, gy))
+    old['height'], old['alpha'] = y + h, base64.b64encode(atlas.tobytes()).decode('ascii')
+    return old
 
 
 def palette(key):
@@ -278,6 +307,9 @@ if __name__ == '__main__':
     import sys
     args = sys.argv[1:]
     only = None
+    if '--keep' in args:
+        KEEP = True
+        args.remove('--keep')
     if '--only' in args:
         i = args.index('--only')
         if i + 1 >= len(args):
