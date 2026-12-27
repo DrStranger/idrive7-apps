@@ -1107,12 +1107,13 @@ class HudApp {
     _neverCame(sn) {
         const d = this.car.data(), now = this._mono();
         if (this.sensCame[sn.id]) return false;
+        if (d.demo) return !!this.sensGaveUp[sn.id];
         if (this.sensorValue(sn).indexOf('--') < 0) {
             this.sensCame[sn.id] = true;
             if (this.sensGaveUp[sn.id]) this.log.info('readout ' + sn.id + ': came after all, shown again');
             return false;
         }
-        if (d.demo || !isNum(d.rpm) || d.rpm < 300) { this.sensAsked = {}; return !!this.sensGaveUp[sn.id]; }
+        if (!isNum(d.rpm) || d.rpm < 300) { this.sensAsked = {}; return !!this.sensGaveUp[sn.id]; }
         if (!isNum(this.sensAsked[sn.id])) this.sensAsked[sn.id] = now;
         if (now - this.sensAsked[sn.id] >= ELSE_AFTER_MS && !this.sensGaveUp[sn.id]) {
             this.sensGaveUp[sn.id] = true;
@@ -2613,6 +2614,7 @@ class HudApp {
             n++;
             this._guard('mode look', () => { if (w.type === 'text') this._update(x, Date.now(), true); else this._dress(x, true); });
         });
+        this._guard('alert tone', () => this._alertTone(this._boxNote()));
         this.log.info('mode look ' + (this.modeLook || "the theme's own") + ': ' + n + ' of ' + this.widgets.size + ' widgets recoloured in ' + (Date.now() - t0) + ' ms');
     }
 
@@ -4232,7 +4234,7 @@ class HudApp {
             c.uniform(ref, 'u_holeR', [this._holeRadius(w)]);
             c.uniform(ref, 'u_strip', w.strip);
             c.uniform(ref, 'u_topEnd', [w.topEnd]);
-            c.uniform(ref, 'u_road', w.road ? [w.road[0], w.road[1], 0, 1] : [0, 1, 0, 0]);
+            if (!again) c.uniform(ref, 'u_road', w.road ? [w.road[0], w.road[1], 0, 1] : [0, 1, 0, 0]);
             this._lookColor(x, 'u_left', 'sideL');
             this._lookColor(x, 'u_right', 'sideR');
         } else if (w.type === 'mview') {
@@ -4400,7 +4402,7 @@ class HudApp {
             c.uniform(ref, 'u_midAt', [midAt]);
             c.uniform(ref, 'u_highAt', [(red - 500) / max]);
             c.uniform(ref, 'u_track', rgba(t.track));
-            c.uniform(ref, 'u_flash', [0]);
+            if (!again) c.uniform(ref, 'u_flash', [0]);      // 0.45.0: at a mode change the last value stays till the next one
             this._uk(c, ref);
         } else if (w.type === 'gmeter') {
             // 14 uniform vectors (shaders.js gmeter): u_geo [w, h, range, step] and u_dot [x, y, trail points, envelope
@@ -4434,8 +4436,7 @@ class HudApp {
             c.uniform(ref, 'u_midAt', [midAt]);
             c.uniform(ref, 'u_highAt', [(red - 500) / max]);
             c.uniform(ref, 'u_track', rgba(t.track));
-            c.uniform(ref, 'u_flash', [0]);
-            c.uniform(ref, 'u_value', [0]);
+            if (!again) { c.uniform(ref, 'u_flash', [0]); c.uniform(ref, 'u_value', [0]); }
         } else if (w.type === 'meter') {
             const cs = w.colors || ['fg', 'fg', 'hot'];
             c.uniform(ref, 'u_size', [w.w, w.h]);
@@ -4510,8 +4511,7 @@ class HudApp {
             c.uniform(ref, 'u_wire', rgb(t.wire || t.dim));
             c.uniform(ref, 'u_n', [this._barMax() / 1000]);
             c.uniform(ref, 'u_bulbs', [t.bulbs ? 1 : 0]);
-            c.uniform(ref, 'u_value', [0]);
-            c.uniform(ref, 'u_flash', [0]);
+            if (!again) { c.uniform(ref, 'u_value', [0]); c.uniform(ref, 'u_flash', [0]); }
         } else if (w.type === 'deco') {
             const D = t.decoColors || [t.accent, t.fg, t.dim], keep = (w.keep || []).slice(0, 4);
             c.uniform(ref, 'u_size', [w.w, w.h]);
@@ -4541,6 +4541,7 @@ class HudApp {
             c.uniform(ref, 'u_border', [w.border === undefined ? 2 : w.border]);
             c.uniform(ref, 'u_radius', [w.radius || 0]);
             if (Array.isArray(w.cut)) c.uniform(ref, 'u_cut', w.cut);
+            x.tone = '';
         } else if (w.type === 'probe') {
             c.uniform(ref, 'u_color', rgba(color(t, w.color)));
             c.uniform(ref, 'u_ends', w.ends);
@@ -5350,7 +5351,7 @@ class HudApp {
             x.last = key;
             this.lightsOn = lit > 0 || strobe > 0;
             // "idle": false: no row of dark dots until the first light is on
-            if (w.idle === false && this.lightsOn !== x.awake) { x.awake = this.lightsOn; x.c.uniform(x.ref, 'u_off', [x.awake ? (w.off === undefined ? 0.14 : w.off) : 0]); }
+            if (w.idle === false && (force || this.lightsOn !== x.awake)) { x.awake = this.lightsOn; x.c.uniform(x.ref, 'u_off', [x.awake ? (w.off === undefined ? 0.14 : w.off) : 0]); }
             x.c.uniform(x.ref, 'u_lit', [lit]);
             x.c.uniform(x.ref, 'u_strobe', [strobe]);
         }

@@ -11,7 +11,7 @@
  *   2. by day and by night: dark words on a coloured header strip at 4.5:1 or better, a text in the mode's colour or in the small grey
  *      too, on the black behind it; the red zone stays red (the bar's own or the theme's "hot")
  *   3. a layout's slot with an "else": its own sensor while it is waited for, the other one when nothing came in 25 s with the engine
- *      running, its own again with its first value; one the driver picked stays, value or not; no engine, no change
+ *      running, its own again with its first value; one the driver picked stays, value or not; no engine, no change; a demo drive's values are not the car's
  * One line per check, exit 1 on any failure. Node 8 or later.
  */
 const path = require('path');
@@ -94,7 +94,7 @@ function roles(layout) {
     for (const name of names) {
         const E = await start(false), h = E.h, vals = {}, car = { rpm: 0 };
         const data = h.car.data.bind(h.car), token = h._token.bind(h);
-        h.car.data = () => Object.assign({}, data(), { demo: false, rpm: car.rpm });
+        h.car.data = () => Object.assign({}, data(), { demo: !!car.demo, rpm: car.rpm });
         h._token = (t) => (vals[t] !== undefined ? vals[t] : token(t));
         await mode(E, 'comfort');
         await E.pick(name, 900);
@@ -110,6 +110,14 @@ function roles(layout) {
         await clock.tick(8000);
         const late = shown();
         ok(cold === mine && early === mine && late === other, '3 ' + name + ': ' + mine + ' waited for, then ' + other + ' in their place; not with the engine off', J({ cold, early, late }));
+        // a demo drive invents every sensor: that is not the car's own value
+        car.demo = true;
+        S.forEach((s) => { vals[s.default] = '88'; });
+        await clock.tick(8000);
+        car.demo = false;
+        S.forEach((s) => { vals[s.default] = '--'; });
+        await clock.tick(1000);
+        ok(shown() === other, '3 ' + name + ': after a demo drive still the other sensor', shown());
         const first = S[0], drawn = h.shownW.filter((w) => w.slot === first.id && /slotHead/.test(w.text || '')).map((w) => w.id)[0];
         const head = drawn && h.widgets.get(drawn) ? String(h.widgets.get(drawn).last) : '';
         const HEADS = { power: 'POWER', powerPct: 'POWER' };
