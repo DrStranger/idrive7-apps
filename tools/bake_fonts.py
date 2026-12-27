@@ -147,7 +147,8 @@ CLUSTER_FONTS = [
     # Now playing with Cyrillic (own Track, layouts/make_track.py): Barlow has no Cyrillic, so the whole music block
     # is Roboto Condensed (SIL OFL), printable ASCII + Russian/Ukrainian/Belarusian letters + Serbian Latin and
     # Cyrillic, and the region's letters where they fit (hud.js mediaText keeps them)
-    ('ru_title', 'RobotoCondensed[wght].ttf', 38, PRINTABLE + CYRILLIC + RU_MARKS + SERBIAN + SERBIAN_CYR, 0, 'SemiBold', None, '', REGION),
+    # ... and the degree sign: the themes' own words of 27 px and more are made from it («ВПУСК °C», 0.45.0)
+    ('ru_title', 'RobotoCondensed[wght].ttf', 38, PRINTABLE + CYRILLIC + RU_MARKS + '°' + SERBIAN + SERBIAN_CYR, 0, 'SemiBold', None, '', REGION),
     ('ru_artist', 'RobotoCondensed[wght].ttf', 26, PRINTABLE + CYRILLIC + RU_MARKS + SERBIAN + SERBIAN_CYR, 0, 'Medium', None, '', REGION),
     # the themes' own words in Russian (0.45.0, shared/hud_words.js): capitals only, at the two sizes the headers mostly
     # take (24: Track, GT3, Drag, Dyno...; 18: Vector's rings); the others are made from the first on the car

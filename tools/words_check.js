@@ -8,7 +8,7 @@
  * Every text of every cluster layout is drawn, each readout slot with each sensor, the map's head, the warm-up line, the shift grades, the
  * run and the holidays with each thing they can say, and looked at as pixels:
  *   1. every English word of ours has its Russian one: no Latin word is left but the drive modes, the units and the names BMW gives
- *   2. it is whole: as wide as its box at most, no pixel of a letter cut off by the box (a tail or the mark of Й over it), 16 px or more
+ *   2. it is whole: every sign of it in the font it is drawn in (°, · as well as the letters), as wide as its box at most, no pixel of a letter cut off by the box (a tail or the mark of Й over it), 16 px or more
  *   3. it is in nobody's way: on the theme as it stands (the map up and down, a song playing and not) no word lies on another text
  *      that did not in English
  *   4. on the theme's own baseline, its capitals about as tall as the theme's (one pixel more to four less); the four tyres in one size
@@ -95,7 +95,7 @@ const latin = (s) => (s.match(/[A-Za-z][A-Za-z/-]*[0-9]*/g) || []).filter((q) =>
         const E = await stand({ values: { c_hudLayout: name, c_badge: 'M135i' } }), h = E.h, tr = E.tr;
         await clock.tick(400);
         const layout = JSON.parse(fs.readFileSync(path.join(DIR, name + '.json'), 'utf8'));
-        const left = [], cut = [], small = [], off = [], fonts = {}, list = [], sizes = {};
+        const left = [], cut = [], small = [], off = [], none = [], fonts = {}, list = [], sizes = {};
         const shown = h._shownNow;
         h._shownNow = () => true;
         const look = (w) => {
@@ -112,7 +112,9 @@ const latin = (s) => (s.match(/[A-Za-z][A-Za-z/-]*[0-9]*/g) || []).filter((q) =>
             const l = /mediaTitle|mediaArtist|badge/.test(w.text) ? [] : latin(d.s);
             if (l.length) left.push(w.id + ' «' + d.s + '»: ' + l.join(' '));
             if (!said) return;
-            const px = tr.loadFont(d.opts.font).metrics.size;
+            const px = tr.loadFont(d.opts.font).metrics.size, glyphs = tr.loadFont(d.opts.font).metrics.glyphs;
+            const blank = Array.from(d.s).filter((c) => c !== ' ' && !glyphs[c]);
+            if (blank.length) none.push(w.id + ' «' + d.s + '» in ' + d.opts.font + ': ' + blank.join(' '));
             const gone = lost(tr, d);
             if (tr.measure(d.s, d.opts.font, w.spacing) > w.w || gone.v > 200 || gone.h > 300) cut.push(J(gone) + ' ' + w.id + ' «' + d.s + '» in ' + d.opts.font + ', ' + tr.measure(d.s, d.opts.font, w.spacing) + ' of ' + w.w + ' px, ' + w.h + ' tall');
             if (px < 16) small.push(w.id + ' «' + d.s + '» ' + px);
@@ -139,6 +141,7 @@ const latin = (s) => (s.match(/[A-Za-z][A-Za-z/-]*[0-9]*/g) || []).filter((q) =>
         if (LIST) console.log(name + '\n  ' + list.join('\n  '));
         ok(!left.length, '1 ' + name + ': no English word left', left.slice(0, 12).join('\n         '));
         ok(!cut.length, '2 ' + name + ': every word whole in its box', cut.slice(0, 12).join('\n         '));
+        ok(!none.length, '2 ' + name + ': every sign is in the font', none.slice(0, 12).join('\n         '));
         ok(!small.length, '2 ' + name + ': no word under 16 px', small.slice(0, 12).join('\n         '));
         ok(!off.length, '4 ' + name + ': on the theme\'s baseline, about as tall as its own capitals', off.slice(0, 12).join('\n         '));
         if (name === 'track') ok(Object.keys(sizes).length === 1, '4 track: the four tyres in one size', J(Object.keys(sizes)));

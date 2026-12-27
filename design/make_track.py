@@ -173,7 +173,7 @@ def gball_widgets():
     return [
         {'id': 'gball', 'type': 'gmeter', 'class': 'content', 'z': 2, 'conn': 2, 'x': x + 20, 'y': y + 39, 'w': 200, 'h': 200,
          'showWhen': ['gBall', '!alertUp'], 'toggle': '!gBall=never'},
-        T('gb_head', x + 16, y + 3, 300, 32, 'ПЕРЕГРУЗКИ', 'ru_artist', 'ink', **on),
+        T('gb_head', x + 16, y + 3, 300, 32, 'ПЕРЕГРУЗКИ', 'ru_head', 'ink', **on),
         T('gb_lat', tx, y + 42, tw, 35, '{{gBall:lat}}', 'ru_artist', 'dim', rate=500, **on),
         T('gb_acc', tx, y + 78, tw, 35, '{{gBall:acc}}', 'ru_artist', 'dim', rate=500, **on),
         T('gb_brk', tx, y + 114, tw, 35, '{{gBall:brk}}', 'ru_artist', 'dim', rate=500, **on),
@@ -328,8 +328,8 @@ def build():
     # 0.30.0, own build: the arrival on the route in the window's head (ARRIVE 18:42 · 23 MIN · 12 KM), MAP without a route
     map_text, map_w = ('MAP', head['w']) if STOCK else ('{{mapHead}}', 340)
     widgets += [T('map_head', head['x'], head['y'], map_w, head['h'], map_text, 'head', 'ink', showWhen='mapUp', conn=3),
-                T('speed_map', 870, 546, 186, 93, '{{speed}}', 'big', 'fg', 'right', showWhen='mapUp', conn=3, z=6),
-                T('speed_map_u', 1060, 605, 66, 37, '{{u:speed}}', 'unit', 'dim', showWhen='mapUp', conn=3, z=6)]   # z 6: a sheet of its own, the trip's sheet stays small
+                T('speed_map', 862, 546, 186, 93, '{{speed}}', 'big', 'fg', 'right', showWhen='mapUp', conn=3, z=6),
+                T('speed_map_u', 1052, 605, 66, 37, '{{u:speed}}', 'unit', 'dim', showWhen='mapUp', conn=3, z=6)]   # z 6: a sheet of its own, the trip's sheet stays small
     # BMW's notifications in the theme's style (shared/bmw_alerts.js, own build only): Check Control, the collision
     # warning, the assistants. The box takes the music / trip box at the bottom left (with the map open the speed moves
     # to the bottom centre, the box does not cover it), class overlay over the whole theme: an amber head (Check Control)

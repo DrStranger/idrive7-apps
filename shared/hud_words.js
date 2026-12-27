@@ -25,14 +25,14 @@ const RU = {
     /* ---- the layouts' own ---- */
     'FRONT LEFT': ['ПЕРЕД СЛЕВА'], 'FRONT RIGHT': ['ПЕРЕД СПРАВА'], 'REAR LEFT': ['ЗАД СЛЕВА'], 'REAR RIGHT': ['ЗАД СПРАВА'],
     'NOW PLAYING': ['СЕЙЧАС ИГРАЕТ'], 'NOTHING PLAYING': ['НИЧЕГО НЕ ИГРАЕТ'], 'THIS TRIP': ['ЭТА ПОЕЗДКА'],
-    'DIST': ['ПУТЬ'], 'AVG': ['СРЕДНЯЯ', 'СРЕДН.'], 'AVERAGE': ['СРЕДНЯЯ'], 'MODE': ['РЕЖИМ'], 'GEAR': ['ПЕРЕДАЧА', 'КПП'], 'SHIFT': ['ВВЕРХ'],
+    'DIST': ['ПУТЬ'], 'AVG': ['СРЕДНЯЯ', 'СРЕДН.'], 'AVERAGE': ['СРЕДНЯЯ'], 'MODE': ['РЕЖИМ'], 'GEAR': ['ПЕРЕДАЧА', 'КПП'], 'SHIFT': ['ПЕРЕКЛ.'],
     'RPM X1000': ['ОБ/МИН X1000'], 'WATER': ['ОЖ'], 'COOL': ['ОЖ'], 'PEAK BOOST': ['ПИК НАДДУВА'], 'BEST': ['ЛУЧШЕЕ'],
     'G-FORCE': ['ПЕРЕГРУЗКИ'], 'LATERAL G': ['БОКОВАЯ G'],
     /* ---- the readout slots (sensors.js head) ---- */
     'RPM': ['ОБОРОТЫ'], 'BOOST': ['НАДДУВ'], 'TORQUE': ['МОМЕНТ'], 'POWER': ['МОЩНОСТЬ'], 'OIL': ['МАСЛО'], 'COOLANT': ['ОЖ'],
     'INTAKE': ['ВПУСК'], 'OUTSIDE': ['СНАРУЖИ'], 'SPEED': ['СКОРОСТЬ', 'СКОР.'], 'LAT G': ['БОКОВАЯ G'], 'LONG G': ['ПРОДОЛЬНАЯ G', 'ВДОЛЬ G'],
     'FUEL': ['ТОПЛИВО', 'БАК'], 'RANGE': ['ЗАПАС ХОДА', 'ЗАПАС'], 'BATTERY': ['БАТАРЕЯ'], 'FL': ['ПЛ'], 'FR': ['ПП'], 'RL': ['ЗЛ'], 'RR': ['ЗП'],
-    'SHIFT AT': ['ВВЕРХ НА'], 'LAST SHIFT': ['ПОСЛ. ПЕРЕКЛ.', 'БЫЛО НА'], 'SHIFTED': ['БЫЛО НА'], 'TIME': ['ВРЕМЯ'],
+    'SHIFT AT': ['ПЕРЕКЛ. НА', 'ПЕРЕКЛ.'], 'LAST SHIFT': ['ПОСЛ. ПЕРЕКЛ.', 'БЫЛО НА'], 'SHIFTED': ['БЫЛО НА'], 'TIME': ['ВРЕМЯ'],
     'GEARBOX': ['КОРОБКА', 'КПП'], 'REAR AXLE': ['ЗАДНИЙ МОСТ', 'ЗАД. МОСТ'], 'CHARGE AIR': ['НАДД. ВОЗДУХ', 'ВОЗДУХ'], 'EXHAUST': ['ВЫХЛОП'],
     'RADIATOR': ['РАДИАТОР'], 'OIL PRESS': ['ДАВЛ. МАСЛА', 'P МАСЛА'], 'OIL LEVEL': ['УРОВЕНЬ МАСЛА', 'УР. МАСЛА'],
     'VOLTAGE': ['НАПРЯЖЕНИЕ', 'БОРТСЕТЬ'], 'BOOST TGT': ['ЦЕЛЬ НАДДУВА', 'ЦЕЛЬ'], 'TIMING': ['УОЗ'], 'KNOCK': ['ОТКАТ УОЗ'],
@@ -51,6 +51,8 @@ const WHOLE = {
     'LAST SHIFT  {{lastGears}}': ['ПЕРЕКЛЮЧЕНИЕ  {{lastGears}}'],
     'BEST {{gBest}}  ·  RANGE {{gMax}} G': ['ПИК {{gBest}}  ·  ШКАЛА {{gMax}} G'],
     'OIL {{u:temp}}': ['МАСЛО {{u:temp}}', 'МАСЛО'],
+    'COOL {{u:temp}}': ['ОЖ'],         // Vector's rings: as the oil's beside it, which has no room for the unit
+    'RPM': ['ОБ/МИН'],                  // Cruise: the unit behind the figure, not a head over it
 };
 /** The tokens that say words of ours (hud.js _token); any other token's text goes in as it is. */
 const SPOKEN = /^(slotHead|slotHeadS|slotHeadU):|^(mapHead|eta|warmLine|verdict|runState|holiday)$/;
@@ -58,7 +60,7 @@ const SPOKEN = /^(slotHead|slotHeadS|slotHeadU):|^(mapHead|eta|warmLine|verdict|
 const OURS = /[A-Z]|\{\{(verdict|holiday|eta)\}\}/;
 /** Letters that are words in one token only: the sides and ways of the g. */
 const LETTERS = {
-    gSide: { L: 'Л', R: 'П' }, gFwd: { ACC: 'РАЗГ', BRK: 'ТОРМ' },
+    gSide: { L: 'ВЛЕВО', R: 'ВПРАВО' }, gFwd: { ACC: 'РАЗГОН', BRK: 'ТОРМОЗ' },
 };
 /** Words that stand together in a theme and take one size: the smallest any of them needs. */
 const SAME = [['FRONT LEFT', 'FRONT RIGHT', 'REAR LEFT', 'REAR RIGHT']];

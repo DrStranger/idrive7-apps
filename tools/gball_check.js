@@ -182,7 +182,7 @@ const ON = { showWhen: 'gBall', toggle: '!gBall=never', conn: 1 };
 const txt = (id, x, y, w, h, text, font, color, more) => Object.assign({ id, type: 'text', z: 5, x, y, w, h, text, font, color, align: 'left' }, more || {}, ON);
 const WANT = [
     { id: 'gball', type: 'gmeter', class: 'content', z: 2, conn: 2, x: 150, y: 453, w: 200, h: 200, showWhen: ['gBall', '!alertUp'], toggle: '!gBall=never' },
-    txt('gb_head', 146, 417, 300, 32, 'ПЕРЕГРУЗКИ', 'ru_artist', 'ink'),
+    txt('gb_head', 146, 417, 300, 32, 'ПЕРЕГРУЗКИ', 'ru_head', 'ink'),
     txt('gb_lat', 372, 456, 292, 35, '{{gBall:lat}}', 'ru_artist', 'dim', { rate: 500 }),
     txt('gb_acc', 372, 492, 292, 35, '{{gBall:acc}}', 'ru_artist', 'dim', { rate: 500 }),
     txt('gb_brk', 372, 528, 292, 35, '{{gBall:brk}}', 'ru_artist', 'dim', { rate: 500 }),
