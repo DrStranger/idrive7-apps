@@ -3,7 +3,7 @@ import { Link, useParams } from 'react-router';
 import { ArrowLeft, ChevronDown, Download, ExternalLink } from 'lucide-react';
 import { useData } from '@/lib/api';
 import type { Trip, TripMore } from '@/lib/types';
-import { bytes, dayTitle, dur, hm, isNum, num, plural, ranges } from '@/lib/format';
+import { bar, bytes, dayTitle, dur, hm, isNum, num, plural, ranges } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { Dur, Failed, Figure, Loading, Note, Section } from '@/components/common';
 import { RunList, TyreTable } from '@/components/runs';
@@ -226,8 +226,8 @@ export default function TripPage() {
         <Figure label="Обороты" size="lg" hint="максимум">
           {num(v.max.rpm)}
         </Figure>
-        <Figure label="Наддув" size="lg" unit="кПа" hint={'блок мотора ' + num(v.max.boost_dme)}>
-          {num(v.max.boost_fes)}
+        <Figure label="Наддув" size="lg" unit="бар" hint={'блок мотора ' + bar(v.max.boost_dme)}>
+          {bar(v.max.boost_fes)}
         </Figure>
       </div>
       {/* two a row on a phone: the ranges («−1,00…0,74 g») need the width */}

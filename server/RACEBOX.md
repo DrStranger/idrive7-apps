@@ -108,7 +108,7 @@ columns.
 
 | file | for | layout |
 |---|---|---|
-| `/racebox/<car>/<id>.csv` | Telemetry Overlay (Custom CSV) | `utc (ms)`, `date` (ISO), `lat (deg)`, `lon (deg)`, `alt (m)`, `speed (m/s)`, `heading (deg)`, `accel x/y/z (m/s²)`, `gyro x/y/z (deg/s)`, `satellites`, `lap`, then `engine (rpm)`, `gear`, `car speed (km/h)`, `car boost FES (kPa)`, ... (`car <label> (<unit>)`); unknown is empty |
+| `/racebox/<car>/<id>.csv` | Telemetry Overlay (Custom CSV) | `utc (ms)`, `date` (ISO), `lat (deg)`, `lon (deg)`, `alt (m)`, `speed (m/s)`, `heading (deg)`, `accel x/y/z (m/s²)`, `gyro x/y/z (deg/s)`, `satellites`, `lap`, then `engine (rpm)`, `gear`, `car speed (km/h)`, `car boost FES (bar)`, ... (`car <label> (<unit>)`); unknown is empty |
 | `.csv?f=openlap` | OpenLap (it reads only RaceBox's layout) | RaceBox's 13 columns, then `Rpm` and `Gear` (OpenLap reads those two), then `car_<key>`; a missing RaceBox value and an unknown Rpm / Gear are 0 (OpenLap needs numbers) |
 | `.vbo` | RaceChrono, Circuit Tools | RaceBox's channels (sats, time, lat, long, velocity, heading, height, LongAcc, LatAcc, VertAcc, x/y/z-rotation-gyroscope), then the car's (`car_speed_kmh`, `rpm`, `gear`, `oil_temp_c`, ...) with `[channel units]`; VBO has no empty cell: the car's unknown is 0, a sample without a fix keeps the last position (never 0/0). The first line and «UTC Date Started» carry the session's start (UTC) |
 | `.csv?src=1` / `.vbo?src=1` | the file as uploaded | byte for byte |

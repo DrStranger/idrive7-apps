@@ -2,6 +2,10 @@
 
 Newest first. Dates are when the build was pushed.
 
+## Dec 28 2026
+
+- **Receiver 0.47.0: boost in bar everywhere.** Nothing to set up. The trip pages, their charts and the old pages show boost and the air pressure in bar, the same number as on the cluster (they were in kPa); so does the merged RaceBox CSV for Telemetry Overlay (`car boost FES (bar)`). The recordings, the trip's own CSV, OpenLap and VBO files keep kPa, as their column names say.
+
 ## Dec 27 2026
 
 - **Cat Clusters 0.45.0: the drive modes change the cluster, a new Map, and every theme gone over.** Nothing to set up; cluster-render stays 0.9.10.

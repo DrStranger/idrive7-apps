@@ -14,6 +14,7 @@ export type AppInfo = {
   user: string | null;
 };
 
+/** boost: kPa; bar() of format.ts writes it in bar */
 export type Max = { speed: number | null; rpm: number | null; boost: number | null; oil: number | null; coolant: number | null; gearbox: number | null };
 
 export type TripRow = {

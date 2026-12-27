@@ -73,7 +73,7 @@ const NOT_CHARTED = new Set(['lat', 'lon', 'gnss_lat', 'gnss_lon']);
 const isNum = (v) => typeof v === 'number' && isFinite(v);
 
 const round = (v, dec) => (isNum(v) ? Math.round(v * Math.pow(10, dec)) / Math.pow(10, dec) : null);
-const decOf = (k) => { const c = F.BY_KEY[k]; return c && isNum(c.dec) ? Math.min(3, c.dec) : (/^g_/.test(k) ? 3 : 2); };
+const decOf = (k) => { const c = F.BY_KEY[k]; return c && isNum(c.dec) ? Math.min(3, c.dec + (PG.isKpa(k) ? 2 : 0)) : (/^g_/.test(k) ? 3 : 2); };
 
 /** A fold's column of one key: { v } when every column's min is its max, else { lo, hi }; brk: the columns a gap starts. */
 function columnOf(fold, key) {
@@ -224,6 +224,7 @@ function make(ctx) {
     const unitOf = (k) => { const c = F.BY_KEY[k]; return c ? (PG.UNITS[c.unit] !== undefined ? PG.UNITS[c.unit] : c.unit) : ''; };
     const labelOf = (k) => (F.BY_KEY[k] ? F.BY_KEY[k].ru : k);
 
+    /** A trip's highest values; boost stays in whole kPa here (the phones that have the app read it so), the page and the app show bar. */
     function maxOf(m) {
         const boost = Math.max(isNum(m.boost_fes_kpa) ? m.boost_fes_kpa : -Infinity, isNum(m.boost_dme_kpa) ? m.boost_dme_kpa : -Infinity);
         return {
@@ -299,6 +300,7 @@ function make(ctx) {
                 Object.keys(sum.gg || {}).forEach((c) => { gg[c] = (gg[c] || 0) + sum.gg[c]; });
             }
         }
+        PG.toBar(fold);
         const charted = new Set();
         const chart = (title, unit, list, h) => {
             const ser = list.map((x, i) => {

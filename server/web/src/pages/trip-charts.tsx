@@ -19,7 +19,7 @@ export function timeLabel(ax: Axis, i: number) {
 }
 
 function decOf(unit: string, lo: number, hi: number) {
-  if (unit === 'g') return 2;
+  if (unit === 'g' || (unit === 'бар' && hi - lo < 3)) return 2;
   if (hi - lo < 5) return 1;
   return 0;
 }

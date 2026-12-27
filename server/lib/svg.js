@@ -64,6 +64,11 @@ class Fold {
             }
         });
     }
+    /** Another unit for a filled column: every value times k. */
+    scale(key, k) {
+        const s = this.s.get(key);
+        if (s) for (let x = 0; x < this.w; x++) { s.lo[x] *= k; s.hi[x] *= k; }
+    }
     has(key) { const s = this.s.get(key); return !!(s && s.n); }
     get(key) { return this.s.get(key) || null; }
     keys() { return Array.from(this.s.keys()).filter((k) => this.has(k)); }

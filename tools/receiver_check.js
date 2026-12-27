@@ -1154,8 +1154,18 @@ async function checkPages() {
     });
     const speedSvg = /<h3>Скорость, км\/ч<\/h3>(<svg[\s\S]*?<\/svg>)/.exec(t);
     ok(speedSvg && (speedSvg[1].match(/<polyline /g) || []).length === 2, '10 the speed line breaks at the missing segment (2 lines)', speedSvg && (speedSvg[1].match(/<polyline /g) || []).length);
-    const boostSvg = /<h3>Наддув, кПа<\/h3><div>([\s\S]*?)<\/div>(<svg[\s\S]*?<\/svg>)/.exec(t);
+    const boostSvg = /<h3>Наддув, бар<\/h3><div>([\s\S]*?)<\/div>(<svg[\s\S]*?<\/svg>)/.exec(t);
     ok(boostSvg && /Наддув \(FES\)/.test(boostSvg[1]) && /Наддув \(блок мотора\)/.test(boostSvg[1]) && /stroke-dasharray/.test(boostSvg[2]), '10 boost: FES and the engine unit, the target dashed', !!boostSvg);
+    // 80..140 kPa in the recording: 0,80..1,40 bar on every page, as on the cluster; the app's own answer keeps whole kPa in max
+    const ticksOf = (svg) => (svg.match(/text-anchor="end" font-size="11" fill="#555">−?[\d,]+</g) || []).map((x) => Number(/>([^<]+)<$/.exec(x)[1].replace(',', '.')));
+    const bt = boostSvg ? ticksOf(boostSvg[2]) : [];
+    ok(bt.length >= 3 && bt.every((v) => v >= 0.5 && v <= 1.5), '10 ... its scale in bar (0,8..1,4)', bt);
+    const fig = /<dt>Наддув<\/dt><dd>макс\. (\d,\d\d) бар \(FES\), (\d,\d\d) бар \(блок мотора\)<\/dd>/.exec(t);
+    ok(fig && fig[1] === '1,40' && fig[2] === '1,38' && !/кПа/.test(t), '10 ... the highest boost: 1,40 bar, 1,38 by the engine unit; no kPa anywhere on the page', fig && fig.slice(1));
+    const tj = (await get(srv, '/ui/api/trip?car=' + CAR + '&trip=' + trip)).json, bc = tj && tj.charts.find((c) => c.title === 'Наддув');
+    const bh = bc ? (tj.data.boost_fes_kpa.v || tj.data.boost_fes_kpa.hi).filter((v) => v !== null) : [];
+    ok(bc && bc.unit === 'бар' && Math.max(...bh) === 1.4 && Math.min(...bh) >= 0.8 && tj.data.boost_target_kpa.v.every((v) => v === null || v === 0.9) && tj.view.max.boost === 140 && tj.view.max.boost_fes === 140,
+        '10 ... /ui/api/trip: the chart and its columns in bar, max in kPa as before', bc && { unit: bc.unit, hi: Math.max(...bh), lo: Math.min(...bh), max: tj.view.max });
     ok(/<svg viewBox="0 0 332 332" class="gg"/.test(t) && /<svg viewBox="[^"]+" class="trk"/.test(t), '10 the G-G grid and the GPS track');
     ok(/href="https:\/\/www\.openstreetmap\.org\/\?mlat=48\.8583\d\d&amp;mlon=2\.2944\d\d#map=15\//.test(t) && /rel="noreferrer noopener"/.test(t), '10 «Открыть на OpenStreetMap» at the start point, no referrer');
     ok(t.indexOf('href="/t/' + CAR + '/' + trip + '.csv"') > 0 && t.indexOf('.csv?excel=1"') > 0 && t.indexOf('href="/t/' + CAR + '/' + trip + '.gpx"') > 0, '10 CSV, CSV for Excel, GPX links');

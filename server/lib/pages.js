@@ -21,7 +21,9 @@ const T = require('./trips');
 const S = require('./svg');
 
 const esc = S.esc;
-const UNITS = { 'km/h': 'км/ч', rpm: 'об/мин', kPa: 'кПа', '°C': '°C', bar: 'бар', g: 'g', '%': '%', Nm: 'Н·м', L: 'л', km: 'км', V: 'В', m: 'м', '°': '°', '': '' };
+// a recording keeps boost and the air pressure in kPa; every page says bar, as the cluster does (toBar)
+const BAR = 0.01;
+const UNITS = { 'km/h': 'км/ч', rpm: 'об/мин', kPa: 'бар', '°C': '°C', bar: 'бар', g: 'g', '%': '%', Nm: 'Н·м', L: 'л', km: 'км', V: 'В', m: 'м', '°': '°', '': '' };
 const COLORS = ['#1f77b4', '#d62728', '#2ca02c', '#ff7f0e', '#9467bd', '#8c564b', '#e377c2', '#17becf'];
 
 /** The fixed charts of the trip page; the rest go under «Остальные датчики». */
@@ -29,12 +31,15 @@ const CHARTS = [
     { title: 'Скорость', unit: 'км/ч', keys: ['speed_kmh'] },
     { title: 'Обороты', unit: 'об/мин', keys: ['rpm', ['rev_limit_rpm', true]] },
     { title: 'Передача', unit: '', keys: ['gear'], h: 100 },
-    { title: 'Наддув', unit: 'кПа', keys: ['boost_fes_kpa', 'boost_dme_kpa', ['boost_target_kpa', true]] },
+    { title: 'Наддув', unit: 'бар', keys: ['boost_fes_kpa', 'boost_dme_kpa', ['boost_target_kpa', true]] },
     { title: 'Температуры', unit: '°C', keys: ['coolant_temp_c', 'oil_temp_c', 'gearbox_oil_temp_c', 'intake_temp_c', 'charge_air_temp_c', 'ambient_temp_c'] },
     { title: 'Давление масла', unit: 'бар', keys: ['oil_press_bar'] },
     { title: 'Перегрузки', unit: 'g', keys: ['g_long', 'g_lat'] }
 ];
 const NOT_CHARTED = new Set(['lat', 'lon', 'gnss_lat', 'gnss_lon']);
+const isKpa = (k) => !!F.BY_KEY[k] && F.BY_KEY[k].unit === 'kPa';
+/** A filled fold's kPa columns into bar, once. */
+function toBar(fold) { fold.keys().filter(isKpa).forEach((k) => fold.scale(k, BAR)); }
 
 const CSS = 'body{font:15px/1.4 -apple-system,Segoe UI,Roboto,sans-serif;margin:0;color:#222;background:#f6f6f6}' +
     'header{background:#222;color:#fff;padding:8px 14px}header a{display:inline-block;color:#fff;margin-right:14px;text-decoration:none}' +
@@ -139,14 +144,14 @@ function make(ctx) {
             return H.sendHtml(res, 200, page('Поездки', b));
         }
         b += '<div class="wrap"><table><tr><th>Начало</th>' + (manyCars ? '<th>Машина</th>' : '') +
-            '<th>Длительность</th><th>Км</th><th>Макс. км/ч</th><th>Макс. об/мин</th><th>Наддув, кПа</th><th>Масло, °C</th><th>ОЖ, °C</th><th>КПП, °C</th><th>Сегменты</th><th>Размер</th></tr>';
+            '<th>Длительность</th><th>Км</th><th>Макс. км/ч</th><th>Макс. об/мин</th><th>Наддув, бар</th><th>Масло, °C</th><th>ОЖ, °C</th><th>КПП, °C</th><th>Сегменты</th><th>Размер</th></tr>';
         trips.forEach((t) => {
             const boost = Math.max(t.max.boost_fes_kpa === undefined ? -Infinity : t.max.boost_fes_kpa, t.max.boost_dme_kpa === undefined ? -Infinity : t.max.boost_dme_kpa);
             const segs = t.segs + (t.missing.length ? ' <span class="warn">пропущены ' + esc(ranges(t.missing)) + '</span>' : '') + (t.final ? '' : ' <span class="muted">(не закончена)</span>');
             b += '<tr><td><a href="/t/' + esc(t.car) + '/' + esc(t.trip) + '">' + (t.timeKnown ? date(t.start) : 'время неизвестно · ' + esc(t.trip)) + '</a></td>' +
                 (manyCars ? '<td>' + esc(t.car) + '</td>' : '') +
                 '<td>' + dur(t.duration_ms) + '</td><td>' + num(t.dist_m / 1000, 1) + '</td><td>' + num(t.max.speed_kmh, 0) + '</td><td>' + num(t.max.rpm, 0) +
-                '</td><td>' + num(boost, 0) + '</td><td>' + num(t.max.oil_temp_c, 0) + '</td><td>' + num(t.max.coolant_temp_c, 0) + '</td><td>' + num(t.max.gearbox_oil_temp_c, 0) +
+                '</td><td>' + num(boost * BAR, 2) + '</td><td>' + num(t.max.oil_temp_c, 0) + '</td><td>' + num(t.max.coolant_temp_c, 0) + '</td><td>' + num(t.max.gearbox_oil_temp_c, 0) +
                 '</td><td>' + segs + '</td><td>' + bytes(t.bytes) + '</td></tr>';
         });
         b += '</table></div>';
@@ -181,6 +186,7 @@ function make(ctx) {
             });
             Object.keys(sum.gg || {}).forEach((c) => { gg[c] = (gg[c] || 0) + sum.gg[c]; });
         }
+        toBar(fold);
         const off = v.timeKnown ? v.start - t0 : null;
         const short = t1 - t0 < 15 * 60000;
         const xLabel = (m) => (off !== null ? hm(m + off, short) : '+' + dur(m - t0));
@@ -193,7 +199,7 @@ function make(ctx) {
             '<dt>Расстояние</dt><dd>' + num(v.dist_m / 1000, 1) + ' км' + (v.dist_src === 'gps' ? ' (по GPS)' : '') + '</dd>' +
             '<dt>Скорость</dt><dd>макс. ' + num(v.max.speed_kmh, 0) + ' км/ч' + (avg !== null ? ', средняя в движении ' + num(avg, 0) + ' км/ч' : '') + '</dd>' +
             '<dt>Обороты</dt><dd>макс. ' + num(v.max.rpm, 0) + ' об/мин</dd>' +
-            '<dt>Наддув</dt><dd>макс. ' + num(v.max.boost_fes_kpa, 0) + ' кПа (FES), ' + num(v.max.boost_dme_kpa, 0) + ' кПа (блок мотора)</dd>' +
+            '<dt>Наддув</dt><dd>макс. ' + num(v.max.boost_fes_kpa * BAR, 2) + ' бар (FES), ' + num(v.max.boost_dme_kpa * BAR, 2) + ' бар (блок мотора)</dd>' +
             '<dt>Температуры, макс.</dt><dd>масло ' + temp('oil_temp_c') + ' °C, ОЖ ' + temp('coolant_temp_c') + ' °C, КПП ' + temp('gearbox_oil_temp_c') + ' °C, впуск ' + temp('intake_temp_c') + ' °C</dd>' +
             '<dt>Снаружи</dt><dd>' + num(v.min.ambient_temp_c, 1) + ' … ' + num(v.max.ambient_temp_c, 1) + ' °C</dd>' +
             '<dt>Перегрузки</dt><dd>продольные ' + num(v.min.g_long, 2) + ' … ' + num(v.max.g_long, 2) + ' g, боковые ' + num(v.min.g_lat, 2) + ' … ' + num(v.max.g_lat, 2) + ' g</dd>' +
@@ -386,4 +392,4 @@ function make(ctx) {
     return { list, trip, csv, gpx, cars, action, logFile, notFound, page };
 }
 
-module.exports = { make, esc, bytes, dur, plural, ranges, UNITS, CHARTS, MSG };
+module.exports = { make, esc, bytes, dur, plural, ranges, UNITS, CHARTS, MSG, isKpa, toBar };

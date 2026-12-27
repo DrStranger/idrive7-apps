@@ -463,29 +463,30 @@ function fx(v, d) {
 }
 const iso = (ms) => new Date(ms).toISOString();
 
-/** The car's column as Telemetry Overlay names it: "engine (rpm)", "gear", "boost FES (kPa)". */
+/** The car's column as Telemetry Overlay names it: "engine (rpm)", "gear", "car boost FES (bar)" (kPa in the recording: bar over the video). */
 function toName(k) {
     if (k === 'rpm') return 'engine (rpm)';
     if (k === 'gear') return 'gear';
     if (k === 'speed_kmh') return 'car speed (km/h)';
     const c = F.BY_KEY[k];
     const label = (c ? c.label : k).replace(/[(),]/g, '').replace(/\s+/g, ' ').trim();
-    return 'car ' + label.charAt(0).toLowerCase() + label.slice(1) + (c && c.unit ? ' (' + c.unit + ')' : '');
+    return 'car ' + label.charAt(0).toLowerCase() + label.slice(1) + (c && c.unit ? ' (' + (c.unit === 'kPa' ? 'bar' : c.unit) + ')' : '');
 }
+const isKpa = (k) => !!F.BY_KEY[k] && F.BY_KEY[k].unit === 'kPa';
 const decOf = (k) => (F.BY_KEY[k] ? F.BY_KEY[k].dec : 2);
 
 function csvWriter(rb, keys) {
     const head = ['utc (ms)', 'date', 'lat (deg)', 'lon (deg)', 'alt (m)', 'speed (m/s)', 'heading (deg)',
         'accel x (m/s²)', 'accel y (m/s²)', 'accel z (m/s²)', 'gyro x (deg/s)', 'gyro y (deg/s)', 'gyro z (deg/s)', 'satellites', 'lap']
         .concat(keys.map(toName));
-    const dec = keys.map(decOf);
+    const bar = keys.map(isKpa), dec = keys.map((k, i) => (bar[i] ? 3 : decOf(k)));
     return {
         head: () => head.join(',') + '\n',
         line(i, vals) {
             let s = Math.round(rb.utc[i]) + ',' + iso(rb.utc[i]) + ',' + fx(rb.lat[i], 7) + ',' + fx(rb.lon[i], 7) + ',' + fx(rb.alt[i], 1) + ',' +
                 fx(rb.kmh[i] / 3.6, 3) + ',' + fx(rb.hdg[i], 1) + ',' + fx(rb.gx[i] * G0, 3) + ',' + fx(rb.gy[i] * G0, 3) + ',' + fx(rb.gz[i] * G0, 3) + ',' +
                 fx(rb.rx[i], 2) + ',' + fx(rb.ry[i], 2) + ',' + fx(rb.rz[i], 2) + ',' + fx(rb.sats[i], 0) + ',' + fx(rb.lap[i], 0);
-            for (let k = 0; k < keys.length; k++) s += ',' + (vals ? fx(vals[k], dec[k]) : '');
+            for (let k = 0; k < keys.length; k++) s += ',' + (vals ? fx(bar[k] && isNum(vals[k]) ? vals[k] * 0.01 : vals[k], dec[k]) : '');
             return s + '\n';
         }
     };

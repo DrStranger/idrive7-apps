@@ -532,6 +532,10 @@ async function checkReceiver() {
         '3 VBO: the first line, every sample, the columns named, positions back to 2e-7 deg (minutes, west positive), the revs in their column',
         { first: r.text.slice(0, 40), e: vb.error, n: vb.ok && vb.rb.n, names: names.slice(12), dlat: vb.ok && vb.rb.lat[1000] - sx.lat[1000], dlon: vb.ok && vb.rb.lon[1000] - sx.lon[1000], row: row0.length + '/' + names.length, rpm: row0[names.indexOf('rpm')], want: rpmAt((sx.utc[1000] - T0) / 1000) });
 
+    // boost over the video in bar (the recording keeps kPa), an unknown one empty; the other units as they are
+    const bw = R.csvWriter(op.rb, ['boost_fes_kpa', 'oil_press_bar']), be = bw.line(0, [128.4, 4.25]).trim().split(',').slice(-2), bn = bw.line(0, [null, null]).trim().split(',').slice(-2);
+    ok(/,car boost FES \(bar\),[^,]+ \(bar\)\n$/.test(bw.head()) && be[0] === '1.284' && Number(be[1]) > 4.1 && Number(be[1]) < 4.4 && bn.join() === ',', '3 merged CSV: boost in bar, oil pressure as before', { head: bw.head().slice(-60), be, bn });
+
     r = await get(srv, base + '.csv?src=1');
     ok(r.status === 200 && r.text === csv, '3 the source back byte for byte');
     r = await get(srv, base + '.vbo?src=1');

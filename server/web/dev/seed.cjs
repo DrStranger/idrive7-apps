@@ -170,12 +170,12 @@ function rows(d) {
             speed_kmh: v, rpm, gear: v < 0.5 && t < 3 ? 1 : gear, lever: 'D', program: d.launches ? 'S' : 'D',
             drive_mode: d.launches ? 'SPORT' : d.id === 'motorway' ? 'COMFORT' : 'COMFORT', vstate: 8,
             g_long: a / 9.81 + rnd() * 0.02, g_lat: Math.max(-1.2, Math.min(1.2, k * (v / 3.6) * (v / 3.6) / 9.81 + rnd() * 0.02)),
-            boost_fes_kpa: 100 + 150 * thr, torque_nm: 450 * thr, power_pct: 100 * thr, torque_pct: 100 * thr,
+            boost_fes_kpa: 140 * thr, torque_nm: 450 * thr, power_pct: 100 * thr, torque_pct: 100 * thr,
             coolant_temp_c: Math.min(92, d.oil0 + 20 + t / 20), oil_temp_c: Math.min(d.launches ? 118 : 104, d.oil0 + t / 25),
             gearbox_oil_temp_c: Math.min(95, d.oil0 - 5 + t / 35), ambient_temp_c: 6.5 + Math.sin(t / 600),
             fuel_l: Math.round(d.fuel - (odo - d.odo) * L100 / 100), range_km: Math.round((d.fuel - (odo - d.odo) * L100 / 100) * 100 / L100), odo_km: Math.floor(odo)
         };
-        if (i % 20 === 0) Object.assign(vals, { boost_dme_kpa: 98 + 150 * thr, boost_target_kpa: 100 + 160 * thr, oil_press_bar: 1.5 + rpm / 2500, intake_temp_c: 22 + 8 * thr, charge_air_temp_c: 30 + 20 * thr, battery_v: 14.2, rev_limit_rpm: 6900 });
+        if (i % 20 === 0) Object.assign(vals, { boost_dme_kpa: 138 * thr, boost_target_kpa: 145 * thr, oil_press_bar: 1.5 + rpm / 2500, intake_temp_c: 22 + 8 * thr, charge_air_temp_c: 30 + 20 * thr, battery_v: 14.2, rev_limit_rpm: 6900 });
         if (i % 10 === 0) Object.assign(vals, { lat, lon, alt_m: 120 + 10 * Math.sin(t / 200), heading_deg: ((hdg * 180 / Math.PI) % 360 + 360) % 360, gps_fix: 3, gnss_lat: lat + 0.00001, gnss_lon: lon });
         if (i % 100 === 0) {
             const T = { fl: 14 + Math.min(20, t / 60), fr: 14 + Math.min(20, t / 58), rl: 13 + Math.min(20, t / 62), rr: 13 + Math.min(20, t / 61) };

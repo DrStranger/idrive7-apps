@@ -1,6 +1,6 @@
 # The phone app's API
 
-Receiver 0.46.0, `server/lib/app_web.js`. A phone's key reads; since 0.40.0 it adds papers («Sending a paper») and since 0.42.0 it corrects, confirms and
+Receiver 0.47.0, `server/lib/app_web.js`. A phone's key reads; since 0.40.0 it adds papers («Sending a paper») and since 0.42.0 it corrects, confirms and
 deletes them («Looking a paper over»), since 0.43.0 it says things that become records and sets how it is talked to («Saying it»): with them fuel prices and the service history, and Claude money within the bounds below. It changes nothing else,
 opens nothing of the site, reaches no car and chooses no file name.
 
@@ -38,7 +38,7 @@ the very answers of the site; new fields may come, none goes away within v1.
 |---|---|
 | `/api/app/v1/state?car=` | the first screen, below; without `car` the one that drove last |
 | `/api/app/v1/trips?p=` | `Trips`: a page of the list, newest first |
-| `/api/app/v1/trip?car=&trip=` (`&more=1`) | `Trip`: the numbers, the charts' columns, the track |
+| `/api/app/v1/trip?car=&trip=` (`&more=1`) | `Trip`: the numbers, the charts' columns, the track. `view.max.boost` (and `boost` in `Trips`) stays in whole kPa: show it / 100, in bar. The boost chart is in bar since 0.47.0 (`unit` `бар`), in kPa (`кПа`) before: go by `unit` |
 | `/api/app/v1/thumbs?car=&trips=a,b` | the list's little pictures |
 | `/api/app/v1/car?car=` | `CarHealth`: «Состояние» |
 | `/api/app/v1/faults?car=` | `Faults`: what is in the car's fault memory, by BMW (since 0.43.0) and by the car itself (0.46.0), below; without `car` the one that drove last |

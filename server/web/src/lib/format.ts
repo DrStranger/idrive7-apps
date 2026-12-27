@@ -23,6 +23,9 @@ function fmt(key: string, o: Intl.DateTimeFormatOptions) {
 
 export const isNum = (v: unknown): v is number => typeof v === 'number' && isFinite(v);
 
+/** Boost: kPa in the data, bar on the page, as the cluster shows it. */
+export const bar = (kpa: number | null | undefined) => num(typeof kpa === 'number' ? kpa / 100 : null, 2);
+
 export function num(v: number | null | undefined, dec = 0): string {
   if (!isNum(v)) return '—';
   const s = v.toFixed(dec);
