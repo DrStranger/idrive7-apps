@@ -17,8 +17,15 @@
  */
 // The drive modes' colours (0.45.0). A cluster theme's own colours are COMFORT; its "modes" says what the car's other
 // modes change: { sport, sportplus, eco }, each a table of roles laid over the theme's (hud.js _modeLook, _relook). One
-// colour a mode, the same in every theme, as BMW does it: SPORT red, SPORT PLUS orange, ECO PRO blue.
+// colour a mode, the same in every theme, as BMW does it: SPORT red, SPORT PLUS orange, ECO PRO blue. A theme that is red
+// by itself (M, M view, Vector) also has a "comfort" table, white and steel, or COMFORT would look like SPORT; its own
+// colours then stand only until the car says a mode.
 const MODE = { sport: [255, 64, 52, 255], sportplus: [255, 116, 0, 255], eco: [64, 160, 255, 255] };
+// The themes whose dials are drawn by a shader: the roles in a look go to it as uniforms (hud.js _lookColor). needle: what
+// points at a value and its glow; frame: outlines, edges and lit glass; mode: the drive mode's name. No theme has needle or
+// frame of its own: the shader's colours stand there.
+const STEEL = { needle: [236, 240, 247, 255], frame: [224, 229, 238, 255], mode: [208, 214, 224, 255] };
+const lit = (c) => ({ needle: c, frame: c, mode: c });
 
 const THEMES = {
     classic: {
@@ -66,30 +73,42 @@ const THEMES = {
         rev: { from: [224, 26, 56], to: [224, 26, 56] },
         bg: [0, 0, 0, 255], panel: [0, 0, 0, 255], line: [60, 215, 255, 255], head: [226, 228, 232, 255],
         ink: [12, 12, 14, 255], accent: [60, 215, 255, 255], well: [0, 0, 0, 255], faint: [96, 110, 135, 255],
-        sblue: [120, 170, 245, 255], spink: [236, 140, 140, 255], sred: [235, 60, 70, 255],
+        sblue: [120, 170, 245, 255], spink: [236, 140, 140, 255], sred: [235, 60, 70, 255], mode: [186, 198, 220, 255], nightDim: 0.78,
+        // sideL / sideR: the speed's and the revs' bracket (the shader's blue and red without them)
+        modes: {
+            sport: { dim: [204, 180, 178, 255], sideL: MODE.sport, sideR: MODE.sport, sblue: [255, 158, 150, 255], spink: [255, 158, 150, 255], sred: MODE.sport, mode: MODE.sport },
+            sportplus: { dim: [206, 186, 166, 255], sideL: MODE.sportplus, sideR: MODE.sportplus, sblue: [255, 184, 120, 255], spink: [255, 184, 120, 255], sred: MODE.sportplus, mode: MODE.sportplus },
+            eco: { sideL: MODE.eco, sideR: MODE.eco, sblue: [140, 190, 255, 255], spink: [140, 190, 255, 255], sred: MODE.eco, mode: MODE.eco },
+        },
     },
     // M cluster look (layout m.json, after design/photos/ref-m8-cluster.png): black, white numbers with a chrome
     // fade, M red needles and setup bars. Extra roles: redTrack, chrome (bottom of a chrome fade), grey / grey2
     // (the dim gear number's fade), faint.
     mdash: {
         name: 'M',
-        fg: [238, 241, 246, 255], dim: [132, 140, 152, 255], track: [104, 110, 120, 255], arc: [226, 36, 44, 255],
+        fg: [238, 241, 246, 255], dim: [152, 160, 172, 255], track: [104, 110, 120, 255], arc: [226, 36, 44, 255],
         glow: 0, stripe: false,
         bar: { low: [226, 36, 44], mid: [226, 36, 44], high: [255, 42, 42], midAt: 'shift' },
         rev: { from: [226, 36, 44], to: [226, 36, 44] },
         bg: [0, 0, 0, 255], panel: [0, 0, 0, 255], line: [196, 202, 212, 255], head: [226, 228, 232, 255],
         ink: [12, 12, 14, 255], accent: [226, 36, 44, 255], well: [0, 0, 0, 255], redTrack: [90, 16, 20, 255],
         chrome: [182, 188, 198, 255], grey: [160, 166, 176, 255], grey2: [104, 110, 122, 255], faint: [96, 104, 118, 255],
+        mode: [170, 177, 189, 255],
+        nightDim: 0.78,      // at 0.6 the captions sank into the black
+        modes: { comfort: STEEL, sport: lit(MODE.sport), sportplus: lit(MODE.sportplus), eco: lit(MODE.eco) },
     },
     // Vector (layout vector.json, design/gen_vector.py): black with grey bracket lines, white numbers, coloured rings.
     vector: {
         name: 'Vector',
-        fg: [238, 241, 246, 255], dim: [140, 148, 160, 255], track: [40, 43, 50, 255], arc: [238, 241, 246, 255],
+        fg: [238, 241, 246, 255], dim: [152, 160, 172, 255], track: [40, 43, 50, 255], arc: [238, 241, 246, 255],
         glow: 0, stripe: false,
         bar: { low: [238, 241, 246], mid: [238, 241, 246], high: [242, 31, 36], midAt: 'shift' },
         rev: { from: [242, 31, 36], to: [242, 31, 36] },
         bg: [0, 0, 0, 255], panel: [0, 0, 0, 255], line: [128, 135, 148, 255], head: [226, 228, 232, 255],
         ink: [12, 12, 14, 255], accent: [242, 31, 36, 255], well: [0, 0, 0, 255], faint: [96, 104, 118, 255],
+        mode: [170, 177, 189, 255],
+        nightDim: 0.78,      // at 0.6 the captions sank into the black
+        modes: { comfort: STEEL, sport: lit(MODE.sport), sportplus: lit(MODE.sportplus), eco: lit(MODE.eco) },
     },
     // Minimal (layout minimal.json): white on black, nothing but the speed, the gear and a fuel line.
     minimal: {

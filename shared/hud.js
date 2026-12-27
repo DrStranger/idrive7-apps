@@ -113,8 +113,8 @@
  *             mirror), "scale" [arc length at 0, at the top mark], "dial" [x, y, r] and "dialAng" [full, empty] (the fuel
  *             dial; the oil one is its mirror), "line" [x0, x1, y, bottom line end x]; speed 0..MVIEW_SPEED, revs
  *             0..MVIEW_RPM; the map window as fill ("hole", "holeWhen"), an oval feathered over "holeOval" px if set;
- *             "panel" [[top x, y], [middle x, y], [bottom x, y], inset]: the dark panel inside the left scale (from
- *             inset px inside the line to that chevron edge; mirrored right) and BMW's red glow by the needle. A layout with "mapLive": true and no widget
+ *             "panel" [[top x, y], [middle x, y], [bottom x, y], inset]: that chevron edge inside the left scale, a thin line
+ *             on black (inset px clear of the scale's line; mirrored right) and BMW's red glow by the needle. A layout with "mapLive": true and no widget
  *             toggled on mapUp opens and closes the window by u_hole alone, without a rebuild. "mapStrict": true with it
  *             (0.39.0, Map: a window over most of the cluster): the window is open only while the map is really in it
  *             (waze.js strict(): no grace, closed at every rebuild until the map is there again)
@@ -2534,12 +2534,13 @@ class HudApp {
     /**
      * 0.45.0: the look the drive mode gives the cluster's theme: 'sport', 'sportplus' (SPORT PLUS), 'eco', or null for the
      * theme's own colours (COMFORT, ADAPTIVE, a car that has not said, "modeLook" off, a theme without "modes"). SPORT
-     * INDIVIDUAL is SPORT here: the car reports no more of it than its name.
+     * INDIVIDUAL is SPORT here: the car reports no more of it than its name. 'comfort' where the theme has a table for it
+     * (the themes that are red by themselves), ADAPTIVE too; before the car says a mode they keep their own colours.
      */
     _modeLook() {
         if (this.target !== 'panel' || !this.layoutTheme || (this.ctx.settings.item('modeLook') && this.setting('modeLook') === false)) return null;
         const t = this.themeTable || THEMES[this.themeName], m = this.driveMode;
-        if (!t || !t.modes || (m !== 'sport' && m !== 'eco')) return null;
+        if (!t || !t.modes || (m !== 'sport' && m !== 'eco' && m !== 'comfort')) return null;
         const k = m === 'sport' && this.driveVariant === 'plus' ? 'sportplus' : m;
         return t.modes[k] ? k : t.modes[m] ? m : null;
     }
@@ -2576,7 +2577,7 @@ class HudApp {
             n++;
             this._guard('mode look', () => { if (w.type === 'text') this._update(x, Date.now(), true); else this._dress(x); });
         });
-        this.log.info('mode look ' + (this.modeLook || 'comfort') + ': ' + n + ' of ' + this.widgets.size + ' widgets recoloured in ' + (Date.now() - t0) + ' ms');
+        this.log.info('mode look ' + (this.modeLook || "the theme's own") + ': ' + n + ' of ' + this.widgets.size + ' widgets recoloured in ' + (Date.now() - t0) + ' ms');
     }
 
     /** The holiday the HUD is drawn in now (hud_holiday.js; the "holiday" setting, as Cluster Themes'), or null. */
@@ -4139,6 +4140,17 @@ class HudApp {
         this._dress(x);
     }
 
+    /**
+     * 0.45.0: a colour that only a drive mode's look has (its role is in no theme's own table) to a shader with a colour of its
+     * own there: [0, 0, 0] is the shader's own, so a uniform that was never sent changes nothing, and one that was is put back
+     * to it when the look goes.
+     */
+    _lookColor(x, name, role) {
+        const c = this.theme[role], sent = x.lookSent || (x.lookSent = {});
+        if (Array.isArray(c)) { sent[name] = true; x.c.uniform(x.ref, name, rgb(c)); }
+        else if (sent[name]) { sent[name] = false; x.c.uniform(x.ref, name, [0, 0, 0]); }
+    }
+
     /** Everything a widget's layer is told that does not change while it drives: its shape and the theme's colours; then its
      *  values. Once when it is made, and again when the colours change (_relook). */
     _dress(x) {
@@ -4182,6 +4194,8 @@ class HudApp {
             c.uniform(ref, 'u_strip', w.strip);
             c.uniform(ref, 'u_topEnd', [w.topEnd]);
             c.uniform(ref, 'u_road', w.road ? [w.road[0], w.road[1], 0, 1] : [0, 1, 0, 0]);
+            this._lookColor(x, 'u_left', 'sideL');
+            this._lookColor(x, 'u_right', 'sideR');
         } else if (w.type === 'mview') {
             // the left scale's line: the points where its pieces meet (layer px), each piece straight or an arc ("arcs":
             // [centre x, y, radius, sweep radians], radius 0 = straight), and the arc length at each point (the shader
@@ -4220,6 +4234,8 @@ class HudApp {
             c.uniform(ref, 'u_panel', pn ? [pn[0][0] - w.x, pn[0][1] - w.y, pn[1][0] - w.x, pn[1][1] - w.y] : [0, 0, 0, 1]);
             c.uniform(ref, 'u_panelB', pn ? [pn[2][0] - w.x, pn[2][1] - w.y, pn[3], 0] : [0, 2, 0, 0]);
             c.uniform(ref, 'u_oval', [isNum(w.holeOval) ? w.holeOval : 0]);
+            this._lookColor(x, 'u_needle', 'needle');
+            this._lookColor(x, 'u_frame', 'frame');
         } else if (w.type === 'rim') {
             const L = rimLine(w.line), sc = rimScale(w, L), us = this.setting('units') === 'us';
             const pts = [], arc = [], cum = L.cum.slice(0, RIM_POINTS);
@@ -4276,6 +4292,8 @@ class HudApp {
             x.prog = pr ? [pr[0] - w.x, pr[1] - w.y, pr[2]] : [0, 0, 0];
             c.uniform(ref, 'u_hole', this._hole(w));
             c.uniform(ref, 'u_holeC', [isNum(w.holeCut) ? w.holeCut : 40]);
+            this._lookColor(x, 'u_needle', 'needle');
+            this._lookColor(x, 'u_frame', 'frame');
         } else if (w.type === 'mdash') {
             const ty = w.tyres || [0, 0, 0], L = w.gaugeL || {}, R = w.gaugeR || {}, b = w.blade || {};
             const bars = Array.isArray(w.segbars) ? w.segbars.slice(0, 4) : [];
@@ -4289,7 +4307,8 @@ class HudApp {
             c.uniform(ref, 'u_line', w.line || [0, -99, 0, 1]);
             c.uniform(ref, 'u_tyre', [ty[0] - w.x, ty[1] - w.y, ty[2] || 0]);
             c.uniform(ref, 'u_mark', w.mark && !this._cameraOn() ? w.mark : [0, 0, 0]);   // no M stripes where the driver camera sits
-            c.uniform(ref, 'u_red', rgb(t.hot));
+            c.uniform(ref, 'u_red', rgb(t.needle || t.hot));      // the dials' level and the setup bars: no warning in them
+            this._lookColor(x, 'u_frame', 'frame');
             [0, 1, 2, 3].forEach((i) => {
                 const s = bars[i];
                 c.uniform(ref, 'u_seg' + i, s ? [s.x - w.x, s.y - w.y, s.w, s.h] : [0, 0, 0, 0]);
@@ -4312,6 +4331,8 @@ class HudApp {
             c.uniform(ref, 'u_orange', [orange]);
             c.uniform(ref, 'u_redFrom', [redFrom]);
             c.uniform(ref, 'u_red', rgb(t.hot));
+            this._lookColor(x, 'u_needle', 'needle');
+            this._lookColor(x, 'u_frame', 'frame');
         }
         else if (w.type === 'grid') {
             c.uniform(ref, 'u_size', [w.w, w.h]);
@@ -5465,7 +5486,7 @@ class HudApp {
  *  bar's low and mid zones with them (an amber header or a green bar at full brightness glares at night); a theme's
  *  warm (smart temps' warming-up yellow) goes down less, WARM_DIM at most (at 0.6 the yellow turns olive); the bar's
  *  red zone and every other colour keep theirs, so warnings stay bright. */
-const DIM_ALWAYS = { head: true, accent: true };
+const DIM_ALWAYS = { head: true, accent: true, frame: true };
 const WARM_DIM = 0.75;
 function dimTheme(theme, k) {
     const dim = (c) => [Math.round(c[0] * k), Math.round(c[1] * k), Math.round(c[2] * k)].concat(c.length > 3 ? [c[3]] : []);
