@@ -484,7 +484,8 @@ uniform vec3 u_tyre;      // the tyre block's car glyph: centre x, y, scale (0 =
 uniform vec4 u_gaugeL;    // left gauge centre x, y, radius, value 0..1
 uniform vec4 u_gaugeR;    // right gauge
 uniform vec3 u_mark;      // tricolour mark x, y, scale (0 = none)
-uniform vec3 u_red;
+uniform vec3 u_red;       // the dials' level lines and the lit setup bar
+uniform vec3 u_frame;     // the drive mode's colour for the cards' rims and the dials' bezels (0 = grey)
 uniform vec4 u_seg0;      // setup level bars x, y, w, h (a height of 0: none)
 uniform vec4 u_seg1;
 uniform vec4 u_seg2;
@@ -497,6 +498,8 @@ uniform float u_holeR;    // its corner radius px
 
 const float PI = 3.14159265;
 
+// a drive mode's colour (look) where the app sends one, else (0, 0, 0: never sent, or put back) the theme's own
+vec3 pick(vec3 own, vec3 look) { return look.r + look.g + look.b > 0.0 ? look : own; }
 float cov(float d) { return clamp(0.5 - d, 0.0, 1.0); }
 vec4 over(vec4 top, vec4 under) {
     float a = top.a + under.a * (1.0 - top.a);
@@ -548,7 +551,7 @@ vec4 card(vec2 p, vec2 dial, float right, vec4 c) {
     // 118..130 px at the photo's dial size (r 120), scaled with the layout's
     float kd = u_gaugeL.z / 120.0;
     float hide = 1.0 - smoothstep(118.0 * kd, 130.0 * kd, length(p - dial));
-    c = over(vec4(0.5, 0.53, 0.58, 0.3 * cov(abs(d + 1.2) - 0.9) * (1.0 - hide)), c);
+    c = over(vec4(pick(vec3(0.5, 0.53, 0.58), u_frame), 0.5 * cov(abs(d + 1.2) - 0.9) * (1.0 - hide)), c);
     return c;
 }
 // the tyre block: the car seen from above (outline body, four wheels) between the four readouts,
@@ -611,7 +614,7 @@ vec4 gauge(vec2 p, vec4 g, float zones, vec4 c) {
         float ab = atan(qb.y, qb.x);
         float hatch = step(0.5, fract(ab * 30.0));
         float edge = cov(abs(bez) * k - 0.8);
-        c = over(vec4(0.8, 0.82, 0.88, min(1.0, cov(-bez * k) * (0.4 + 0.35 * hatch) + 0.7 * edge)), c);
+        c = over(vec4(pick(vec3(0.8, 0.82, 0.88), u_frame), min(1.0, cov(-bez * k) * (0.4 + 0.35 * hatch) + 0.7 * edge)), c);
     }
     // the glass
     float dOut = 120.0 - length(q);
@@ -705,7 +708,11 @@ uniform float u_orange;   // 0..1, orange dashes from here
 uniform float u_redFrom;  // 0..1, red dashes from here (the redline)
 uniform float u_shiftNow;
 uniform vec3 u_red;
+uniform vec3 u_needle;    // the drive mode's colour for the marker (0 = u_red)
+uniform vec3 u_frame;     // and for the blade's edges and its lit glass (0 = silver)
 
+// a drive mode's colour (look) where the app sends one, else (0, 0, 0: never sent, or put back) the theme's own
+vec3 pick(vec3 own, vec3 look) { return look.r + look.g + look.b > 0.0 ? look : own; }
 float cov(float d) { return clamp(0.5 - d, 0.0, 1.0); }
 vec4 over(vec4 top, vec4 under) {
     float a = top.a + under.a * (1.0 - top.a);
@@ -727,23 +734,27 @@ void main() {
     float t = (y0 - p.y) / (y0 - y8);
     float w = mix(u_wid.x, u_wid.y, clamp(t, 0.0, 1.0)) + u_wid.z * exp(-dy * dy / 22000.0);
     vec4 c = vec4(0.0);
+    bool look = u_needle.r + u_needle.g + u_needle.b > 0.0;
+    vec3 needle = look ? u_needle : u_red;
     if (t >= 0.0 && t <= 1.0) {
         float inBand = clamp(d + 0.5, 0.0, 1.0) * clamp(w - d + 0.5, 0.0, 1.0);
         float across = clamp(d / w, 0.0, 1.0);
         float yn = y0 - u_value * (y0 - y8);
         vec4 g = vec4(0.62, 0.67, 0.74, mix(0.42, 0.06, across));          // empty glass (bright at the outer edge, as the M8's)
-        if (p.y > yn) g = u_shiftNow > 0.5 ? vec4(u_red * 0.8, 0.6) : vec4(mix(vec3(0.86, 0.88, 0.92), vec3(0.6, 0.63, 0.68), across), mix(0.34, 0.22, across));
+        if (p.y > yn) g = u_shiftNow > 0.5 ? vec4(u_red * 0.8, 0.6) : vec4(mix(pick(vec3(0.86, 0.88, 0.92), u_frame), pick(vec3(0.6, 0.63, 0.68), u_frame * 0.8), across), mix(0.34, 0.22, across));
+        // in a mode's look the glass past the redline stays red, whatever the edge's colour
+        if (look && t >= u_redFrom) g = vec4(u_red, 0.55);
         // the foot: the bottom 20 px as an outlined grey block, as the M8 draws it
         if (p.y > y0 - 20.0) g = over(vec4(0.7, 0.72, 0.78, 0.22), g);
         g = over(vec4(0.9, 0.92, 0.95, 0.7 * cov(min(abs(p.y - (y0 - 19.0)), abs(p.y - (y0 - 1.5))) - 0.8)), g);
         // the marker: a red block at the rpm with a glow either side of it
         float dm = abs(p.y - yn);
-        g = over(vec4(u_red, 0.5 * exp(-dm / 26.0)), g);
-        g = over(vec4(mix(u_red, vec3(1.0, 0.45, 0.4), 0.35 * cov(dm - 5.0)), cov(dm - 14.0)), g);
+        g = over(vec4(needle, 0.5 * exp(-dm / 26.0)), g);
+        g = over(vec4(mix(needle, look ? vec3(1.0) : vec3(1.0, 0.45, 0.4), 0.35 * cov(dm - 5.0)), cov(dm - 14.0)), g);
         c = vec4(g.rgb, g.a * inBand);
-        c = over(vec4(0.93, 0.95, 0.98, cov(abs(d) - 1.6)), c);               // outer edge
+        c = over(vec4(pick(vec3(0.93, 0.95, 0.98), u_frame), cov(abs(d) - 1.6)), c);               // outer edge
         c = over(vec4(1.0, 1.0, 1.0, 0.3 * cov(abs(d - 4.0) - 0.6)), c);       // its bevel
-        c = over(vec4(0.66, 0.7, 0.76, 0.75 * cov(abs(d - w) - 0.8)), c);      // inner edge
+        c = over(vec4(pick(vec3(0.66, 0.7, 0.76), u_frame), 0.75 * cov(abs(d - w) - 0.8)), c);      // inner edge
         // BMW's marks: a solid red line from the redline, a few orange dashes in the run-up to it
         bool redM = t >= u_redFrom && d > 6.0 && d < 11.0;
         bool orM = t >= u_orange && t < u_redFrom - 0.01 && d > 6.0 && d < 11.0 && mod(p.y, 20.0) < 7.0;
@@ -792,6 +803,8 @@ uniform vec4 u_hole;      // map window x, y, w, h, already inset (w 0 = none)
 uniform float u_holeR;    // the hole's corner radius px
 uniform vec4 u_strip;     // bottom strip: left end x, top y, height, slant px
 uniform float u_topEnd;   // the top lines run from the bracket to this x (left; mirrored on the right)
+uniform vec3 u_left;      // the drive mode's colour for the speed's side (0 = the blue below)
+uniform vec3 u_right;     // and for the revs' side (0 = the red below)
 uniform vec4 u_road;      // the road in the middle (BMW's own Sport view draws one): horizon y, px scale, dash phase 0..1, on
 
 const vec3 BLUE_LINE = vec3(0.36, 0.62, 1.0);
@@ -803,6 +816,8 @@ const vec3 RED_BAND = vec3(0.33, 0.06, 0.1);
 const vec3 RED_LIT = vec3(0.93, 0.1, 0.15);
 const vec3 RED_IN = vec3(0.86, 0.08, 0.13);
 
+// a drive mode's colour (look) where the app sends one, else (0, 0, 0: never sent, or put back) the theme's own
+vec3 pick(vec3 own, vec3 look) { return look.r + look.g + look.b > 0.0 ? look : own; }
 float cov(float d) { return clamp(0.5 - d, 0.0, 1.0); }
 vec4 over(vec4 top, vec4 under) {
     float a = top.a + under.a * (1.0 - top.a);
@@ -837,6 +852,8 @@ vec4 bracket(vec2 q, float val, float redFrom, float orange, float ticks, vec3 l
         vec3 col = band;
         float a = 0.96;
         if (t <= val) col = mix(lit, mix(lit, vec3(1.0), 0.25), clamp((d - 5.0) / u_w, 0.0, 1.0)) * mix(0.8, 1.0, clamp(t / max(val, 0.01), 0.0, 1.0));
+        // in a mode's look the band past the redline is red, lit or not, whatever the side's colour
+        if (t >= redFrom && u_right.r + u_right.g + u_right.b > 0.0) col = t <= val ? vec3(1.0, 0.16, 0.16) : vec3(0.62, 0.03, 0.05);
         c = over(vec4(col, a * inB), c);
         float yv = u_scale.x - val * (u_scale.x - u_scale.y);
         if (val > 0.002) c = over(vec4(1.0, 1.0, 1.0, inB * cov(abs(q.y - yv) - 2.0)), c);
@@ -888,8 +905,9 @@ void main() {
     vec2 pm = vec2(u_size.x - p.x, p.y);
     vec4 c = vec4(0.0, 0.0, 0.0, 1.0);
 
-    c = bracket(p, u_speed, 2.0, 2.0, u_ticks.x, BLUE_LINE, BLUE_BAND, BLUE_LIT, BLUE_IN, c);
-    c = bracket(pm, u_rpm, u_redFrom, u_orange, u_ticks.y, RED_LINE, RED_BAND, RED_LIT, RED_IN, c);
+    vec3 lineL = pick(BLUE_LINE, u_left), lineR = pick(RED_LINE, u_right);
+    c = bracket(p, u_speed, 2.0, 2.0, u_ticks.x, lineL, pick(BLUE_BAND, u_left * 0.3), pick(BLUE_LIT, u_left), pick(BLUE_IN, u_left * 0.85), c);
+    c = bracket(pm, u_rpm, u_redFrom, u_orange, u_ticks.y, lineR, pick(RED_BAND, u_right * 0.3), pick(RED_LIT, u_right), pick(RED_IN, u_right * 0.85), c);
     // the map window: a rounded hole cut out of the backdrop and brackets, so the map shows clean; the fuel and
     // oil bars come off while it is open (they ran across the map, car photos Nov 7 2026), the bottom strip stays
     if (u_hole.z > 0.0) {
@@ -898,14 +916,14 @@ void main() {
         float hd = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - u_holeR;
         c.a *= clamp(hd + 0.5, 0.0, 1.0);
     } else {
-        // the road while no map shows: a soft blue surface, solid outer lines and dashed lane lines in perspective
-        // from the horizon to the bottom line; the dashes run towards the driver with the speed (u_road.z)
+        // the road while no map shows: on black (the car brightens a dark surface), solid outer lines with a glow of the
+        // speed's side and dashed lane lines in perspective from the horizon to the bottom line; the dashes run towards the driver with the speed (u_road.z)
         if (u_road.w > 0.5 && p.y > u_road.x + 1.0 && p.y < u_geo.z - 3.0) {
             float dy = p.y - u_road.x;
             float xw = (p.x - u_size.x * 0.5) * u_road.y / dy;          // across, lanes 1 wide
             float px = dy / u_road.y;                                   // screen px per lane
             float fade = smoothstep(0.0, 70.0, dy) * (1.0 - smoothstep(-30.0, 0.0, p.y - u_geo.z + 3.0) * 0.5);
-            c = over(vec4(0.16, 0.36, 0.95, 0.5 * fade * cov((abs(xw) - 1.75) * px) * mix(0.55, 1.0, dy / (u_geo.z - u_road.x))), c);
+            c = over(vec4(lineL, 0.5 * fade * exp(-abs(abs(xw) - 1.5) * px / (3.0 + dy * 0.09))), c);
             float hw = 1.2 + dy * 0.012;                                // line half width px, wider nearer
             float edge = cov(abs(abs(xw) - 1.5) * px - hw);
             float dash = step(fract(u_road.y * 120.0 / dy + u_road.z), 0.5);
@@ -917,7 +935,7 @@ void main() {
     }
     // the bottom line between the brackets
     if (abs(p.y - u_geo.z) < 3.0 && abs(p.x - u_size.x * 0.5) < u_size.x * 0.5 - outerX(u_geo.z))
-        c = over(vec4(mix(BLUE_LINE, RED_LINE, step(u_size.x * 0.5, p.x)) * 0.8, cov(abs(p.y - u_geo.z) - 1.2)), c);
+        c = over(vec4(mix(lineL, lineR, step(u_size.x * 0.5, p.x)) * 0.8, cov(abs(p.y - u_geo.z) - 1.2)), c);
 
     // bottom strip: slanted ends, blue left of the middle, red right, thin dividers
     float sy = p.y - u_strip.y;
@@ -926,7 +944,8 @@ void main() {
         float dx = abs(p.x - u_size.x * 0.5), xe = u_size.x * 0.5 - xl;
         float inside = cov(dx - xe) * cov(-sy) * cov(sy - u_strip.z);
         float f = dx / xe;
-        vec3 sc = p.x < u_size.x * 0.5 ? mix(vec3(0.06, 0.2, 0.62), vec3(0.15, 0.36, 0.92), f) : mix(vec3(0.4, 0.05, 0.1), vec3(0.85, 0.1, 0.16), f);
+        vec3 sc = p.x < u_size.x * 0.5 ? mix(pick(vec3(0.06, 0.2, 0.62), u_left * 0.4), pick(vec3(0.15, 0.36, 0.92), u_left * 0.85), f)
+            : mix(pick(vec3(0.4, 0.05, 0.1), u_right * 0.4), pick(vec3(0.85, 0.1, 0.16), u_right * 0.85), f);
         c = over(vec4(sc, 0.95 * inside), c);
         float div = cov(abs(mod(p.x - (u_strip.z - sy) * 0.45, 150.0) - 75.0) - 73.8);
         c = over(vec4(0.02, 0.03, 0.08, 0.5 * inside * div), c);
@@ -1465,17 +1484,20 @@ uniform float u_oil;       // 0..1 (50..150 C)
 uniform vec4 u_line;       // the line under the speed: from x, to x, y; the bottom line runs on to x
 uniform vec4 u_hole;       // the map window x, y, w, h (w 0 = none)
 uniform float u_holeR;
-uniform vec4 u_panel;      // the dark panel's inner edge: its top point x, y and its point at the middle x, y
+uniform vec4 u_panel;      // the panel's inner edge, a thin chevron: its top point x, y and its point at the middle x, y
 uniform vec4 u_panelB;     // its bottom point x, y; z: how far inside the line the panel starts (0 = no panel)
+uniform vec3 u_needle;     // the drive mode's colour for the needles, their glow and the dials' marks (0 = RED)
+uniform vec3 u_frame;      // and for the outer line, the lit band and the inner edges (0 = white and grey)
 uniform float u_oval;      // > 0: the map window is an oval inside u_hole, feathered over this many px
 
 const vec3 WHITE = vec3(0.92, 0.93, 0.95);
 const vec3 GREY = vec3(0.55, 0.57, 0.6);
-const vec3 PANEL = vec3(0.105, 0.11, 0.12);
 const vec3 RED = vec3(0.95, 0.1, 0.12);
 const vec3 ORANGE = vec3(1.0, 0.6, 0.1);
 const vec3 BLUE = vec3(0.25, 0.55, 1.0);
 
+// a drive mode's colour (look) where the app sends one, else (0, 0, 0: never sent, or put back) the theme's own
+vec3 pick(vec3 own, vec3 look) { return look.r + look.g + look.b > 0.0 ? look : own; }
 float cov(float d) { return clamp(0.5 - d, 0.0, 1.0); }
 vec3 put(vec3 c, vec3 col, float a) { return mix(c, col, clamp(a, 0.0, 1.0)); }
 
@@ -1483,7 +1505,9 @@ void main() {
     vec2 p = v_uv * u_size;
     bool right = p.x > u_size.x * 0.5;
     vec2 q = right ? vec2(u_size.x - p.x, p.y) : p;
-    vec3 c = vec3(0.0);
+    vec3 c = vec3(0.0), needle = pick(RED, u_needle);
+    // a pale look (COMFORT's white) lights less behind the white numbers; 1 with no look sent
+    float softN = 1.0 - 0.6 * min(u_needle.g, u_needle.b), softF = 1.0 - 0.45 * min(u_frame.g, u_frame.b);
 
     // the nearest point of the line: its arc length s and the signed distance sd (+ inside the scale); the corners
     // are true arcs, so the curve stays round
@@ -1518,16 +1542,16 @@ void main() {
     float sv = mix(s0, s1, v);
     float f = (s - s0) / (s1 - s0);
 
-    // the dark panel inside the scale: from a little inside the line to the chevron edge facing the middle
+    // the panel inside the scale is black, as everything (the car brightens a dark tint): only its chevron edge facing
+    // the middle is drawn, a thin line that fades out at both ends and by the speed and the gear
     if (u_panelB.z > 0.0 && sd > 0.0) {
         vec2 t = u_panel.xy, m = u_panel.zw, b = u_panelB.xy;
         float ex, slope;
         if (q.y < m.y) { float h = (q.y - t.y) / (m.y - t.y); ex = mix(t.x, m.x, h); slope = (m.x - t.x) / (m.y - t.y); }
         else { float h = (q.y - m.y) / (b.y - m.y); ex = mix(m.x, b.x, h); slope = (b.x - m.x) / (b.y - m.y); }
         float inner = (ex - q.x) / sqrt(1.0 + slope * slope);
-        float pm = clamp(inner + 0.5, 0.0, 1.0) * smoothstep(u_panelB.z, u_panelB.z + 3.0, sd) * step(t.y, q.y);
-        // a touch lighter towards the line, like BMW's
-        c = put(c, PANEL * (1.0 + 0.35 * exp(-(sd - u_panelB.z) / 90.0)), pm);
+        float fade = smoothstep(t.y + 75.0, t.y + 170.0, q.y) * (1.0 - smoothstep(b.y - 90.0, b.y - 40.0, q.y)) * smoothstep(70.0, 170.0, abs(q.y - m.y - 10.0));
+        c = put(c, pick(GREY, u_frame), (cov(abs(inner) - 0.9) + 0.22 * exp(-abs(inner) / 9.0) * step(0.0, inner)) * fade * 0.8);
     }
 
     if (best < 140.0) {
@@ -1536,25 +1560,25 @@ void main() {
             float toward = 0.18 + 0.82 * exp(-(sv - s) / 320.0);
             float inward = pow(1.0 - sd / 100.0, 1.6);
             float lit = toward * inward * smoothstep(s0 - 6.0, s0 + 10.0, s);
-            c = put(c, vec3(0.86, 0.87, 0.9), lit * 0.8);
+            c = put(c, pick(vec3(0.86, 0.87, 0.9), u_frame), lit * 0.8 * softF);
             // red dots right behind the needle
             vec2 cell = mod(p, 6.0) - 3.0;
             float spot = cov(length(cell) - 1.4);
             float near = exp(-(sv - s) / 55.0) * (1.0 - smoothstep(40.0, 95.0, sd));
-            c = put(c, RED, spot * near * 0.9);
+            c = put(c, needle, spot * near * 0.9 * softN);
         }
         // BMW's red glow by the needle, at any value (also at 0, parked): red dots fading along and inwards
         if (u_panelB.z > 0.0 && sd > 0.0 && sd < 120.0 && s > s0 - 90.0) {
             vec2 cell = mod(p, 6.0) - 3.0;
             float spot = cov(length(cell) - 1.5);
-            float glow = exp(-abs(s - sv) / 60.0) * (1.0 - smoothstep(20.0, 120.0, sd)) * smoothstep(s0 - 90.0, s0 - 30.0, s);
-            c = put(c, RED, spot * glow * 0.85);
-            c = put(c, RED * 0.35, glow * 0.35);
+            float glow = softN * exp(-abs(s - sv) / 60.0) * (1.0 - smoothstep(20.0, 120.0, sd)) * smoothstep(s0 - 90.0, s0 - 30.0, s);
+            c = put(c, needle, spot * glow * 0.85);
+            c = put(c, needle * 0.35, glow * 0.35);
         }
         // the line: white, fading out at both ends, with a faint second line inside it
         float ends = smoothstep(0.0, 40.0, s) * smoothstep(0.0, 30.0, total - s);
-        c = put(c, WHITE, cov(abs(sd) - 1.6) * ends);
-        c = put(c, GREY, cov(abs(sd - 7.0) - 0.8) * ends * 0.5);
+        c = put(c, pick(WHITE, u_frame), cov(abs(sd) - 1.6) * ends);
+        c = put(c, pick(GREY, u_frame), cov(abs(sd - 7.0) - 0.8) * ends * 0.5);
         // the marks inside it: a long one at each number and a short one between two
         vec2 tk = right ? u_ticks.zw : u_ticks.xy;
         float stp = (s1 - s0) / (tk.x * tk.y);
@@ -1573,7 +1597,7 @@ void main() {
         }
         // the needle: a red bar across the line, stopping short of the numbers (centred 56 px in)
         float nb = cov(abs(s - sv) - 3.0) * smoothstep(-14.0, -8.0, sd) * (1.0 - smoothstep(30.0, 36.0, sd));
-        c = put(c, RED, nb);
+        c = put(c, needle, nb);
     }
 
     // the corner dial: fuel (left) or oil temperature (right), its value as a red mark
@@ -1592,7 +1616,7 @@ void main() {
         c = put(c, rim, cov(abs(r - u_dial.z) - 1.5) * inArc);
         float dv = right ? u_oil : u_fuel;
         float mk = cov(abs(df - dv) * arcLen - 3.0) * cov(abs(r - u_dial.z + 12.0) - 12.0);
-        c = put(c, RED, mk);
+        c = put(c, needle, mk);
         for (int j = 0; j < 3; j++) {
             float tf = float(j) * 0.5;
             c = put(c, WHITE, cov(abs(df - tf) * arcLen - 1.2) * cov(abs(r - u_dial.z + 8.0) - 8.0) * 0.9);
@@ -1663,12 +1687,16 @@ uniform vec4 u_vinyl;      // the record: centre x, y, radius; w: 1 while someth
 uniform vec4 u_prog;       // the progress line: left x, y, width, value 0..1
 uniform vec4 u_hole;       // the map window x, y, w, h (w 0 = none)
 uniform float u_holeC;     // its corners cut this far
+uniform vec3 u_needle;     // the drive mode's colour for the lit revs, the record's label and the progress (0 = white, red, white)
+uniform vec3 u_frame;      // and for the bracket lines, the plate's edge and the rev counter's inner ring (0 = grey to white)
 
 const vec3 WHITE = vec3(0.93, 0.94, 0.96);
 const vec3 GREY = vec3(0.5, 0.53, 0.58);
 const vec3 TRACK = vec3(0.15, 0.16, 0.19);
 const vec3 RED = vec3(0.95, 0.12, 0.14);
 
+// a drive mode's colour (look) where the app sends one, else (0, 0, 0: never sent, or put back) the theme's own
+vec3 pick(vec3 own, vec3 look) { return look.r + look.g + look.b > 0.0 ? look : own; }
 float cov(float d) { return clamp(0.5 - d, 0.0, 1.0); }
 vec3 put(vec3 c, vec3 col, float a) { return mix(c, col, clamp(a, 0.0, 1.0)); }
 float segd(vec2 p, vec2 a, vec2 b) {
@@ -1686,13 +1714,12 @@ float octd(vec2 p, vec4 r, float ch) {
 void main() {
     vec2 p = v_uv * u_size;
     vec3 c = vec3(0.0);
-    bool playing = u_vinyl.w > 0.5;
+    bool playing = u_vinyl.w > 0.5, look = u_needle.r + u_needle.g + u_needle.b > 0.0;
 
-    // the music panel: a dark plate with cut corners and a thin edge
+    // the music panel: black (the car brightens a dark plate), with cut corners and a thin edge
     if (u_panel.z > 0.0) {
         float d = octd(p, u_panel, 26.0);
-        c = put(c, vec3(0.05, 0.053, 0.06), cov(d));
-        c = put(c, vec3(0.2, 0.21, 0.24), cov(abs(d) - 0.8));
+        c = put(c, pick(GREY, u_frame) * 0.6, cov(abs(d) - 1.0));
     }
     // the record: grooves, a sheen, the label red while something plays
     if (u_vinyl.z > 0.0) {
@@ -1704,7 +1731,7 @@ void main() {
             vc = mix(vc, vec3(0.1, 0.105, 0.12), groove * smoothstep(R * 0.38, R * 0.42, r) * 0.8);
             float sheen = pow(abs(cos(atan(d.y, d.x) - 0.8)), 12.0) * 0.16 * smoothstep(R * 0.4, R * 0.5, r);
             vc += vec3(sheen);
-            vc = mix(vc, playing ? RED * 0.85 : GREY * 0.45, cov(r - R * 0.36));
+            vc = mix(vc, playing ? pick(RED, u_needle) * 0.85 : GREY * 0.45, cov(r - R * 0.36));
             vc = mix(vc, vec3(0.0), cov(r - 5.0));
             c = put(c, vc, cov(r - R));
             c = put(c, GREY * 0.7, cov(abs(r - R) - 0.8));
@@ -1716,7 +1743,7 @@ void main() {
         float on = step(0.0, t) * step(t, 1.0);
         float line = cov(abs(p.y - u_prog.y) - 2.0) * on;
         c = put(c, TRACK, line);
-        c = put(c, WHITE, line * step(t, u_prog.w));
+        c = put(c, pick(WHITE, u_needle), line * step(t, u_prog.w));
         c = put(c, WHITE, cov(length(p - vec2(u_prog.x + u_prog.z * u_prog.w, u_prog.y)) - 6.0));
     }
 
@@ -1733,11 +1760,11 @@ void main() {
                 float m = cov(-min(r - u_tach.z, u_tach.w - r)) * clamp(edge - 1.5 + 0.5, 0.0, 1.0);
                 float mid = (k + 0.5) / n;
                 bool red = mid >= u_redFrom;
-                vec3 off = red ? vec3(0.3, 0.05, 0.06) : TRACK;
-                vec3 lit = red ? RED : mix(GREY, WHITE, mid);
+                vec3 off = red ? vec3(look ? 0.55 : 0.3, 0.05, 0.06) : TRACK;
+                vec3 lit = red ? RED : mix(pick(GREY, u_needle * 0.62), pick(WHITE, u_needle), mid);
                 c = put(c, mid <= u_tachA.w ? lit : off, m);
                 // a thin ring inside, and a mark outside at every 1000
-                c = put(c, GREY * 0.8, cov(abs(r - (u_tach.z - 14.0)) - 0.7));
+                c = put(c, pick(GREY * 0.8, u_frame * 0.8), cov(abs(r - (u_tach.z - 14.0)) - 0.7));
                 float per = u_tachA.y / 8.0;
                 float tk = abs(radians(mod(rel + per * 0.5, per) - per * 0.5)) * r;
                 c = put(c, f >= u_redFrom - 0.01 ? RED : WHITE, cov(tk - 1.5) * cov(abs(r - (u_tach.w + 9.0)) - 5.0));
@@ -1768,7 +1795,7 @@ void main() {
         float on = step(0.0, t) * step(t, 1.0);
         float bar = cov(abs(p.y - b.y) - 4.0) * on;
         c = put(c, TRACK, bar);
-        c = put(c, mix(GREY, WHITE, t), bar * step(t, b.w));
+        c = put(c, pick(mix(GREY, WHITE, t), u_needle * (0.6 + 0.4 * t)), bar * step(t, b.w));
         float mk = abs(fract(t * 10.0 + 0.5) - 0.5) * b.z / 10.0;
         c = put(c, GREY * 0.7, cov(mk - 0.6) * on * cov(abs(p.y - b.y - 13.0) - 3.0));
     }
@@ -1778,7 +1805,7 @@ void main() {
         if (float(i) >= u_nseg) break;
         vec4 s = u_seg[i];
         float w = floor(u_segW[i]), br = fract(u_segW[i]);
-        c = put(c, mix(GREY, WHITE, br), cov(segd(p, s.xy, s.zw) - w * 0.5));
+        c = put(c, pick(mix(GREY, WHITE, br), u_frame * (0.6 + 0.4 * br)), cov(segd(p, s.xy, s.zw) - w * 0.5));
     }
 
     float alpha = 1.0;
