@@ -2,8 +2,8 @@
 /**
  * The line of the theme «Карта» (the widget "rim", shared/shaders.js): one closed line with cut corners round the map, the
  * speed scale on its left half, the rev scale mirrored on the right. rimLine, rimAt and rimScale are the geometry the engine
- * draws it by (hud.js takes them from here); FRAME is the one shape an own dashboard's "rim" has, the released theme's
- * (design/make_bigmap.py), with the scales a file may choose from.
+ * draws it by (hud.js takes them from here); FRAME is the one shape an own dashboard's "rim" has, with the scales a file may
+ * choose from.
  */
 const RIM_POINTS = 8;              // the shader's points at most (7 pieces)
 
@@ -52,7 +52,8 @@ function rimScale(w, L) {
     return [Math.abs(a[0] - w.zero), L.cum[n - 2] + (w.top - b[0]) / (z[0] - b[0]) * (L.len - L.cum[n - 2])];
 }
 
-/** The released theme's frame: design/make_bigmap.py's numbers. */
+/** The frame: the theme's line, scales and gauges, and the look the theme had up to 0.44 (its own is another since 0.45.0: shaders.js
+ *  RIMMAP); an own dashboard keeps the picture it was made with. */
 const FRAME = {
     line: [[960, 648], [262, 648, 140], [30, 364, 140], [330, 104, 320], [960, 52]],
     zero: 384, top: 700, glow: 58, gap: 32,

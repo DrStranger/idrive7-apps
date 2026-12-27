@@ -1999,6 +1999,7 @@ uniform vec4 u_hole;       // the map window x, y, w, h (w 0 = none)
 uniform vec4 u_rim;        // half the line's width, the band's width (0: none), the glow's strength, how far in the pointer goes, px
 uniform vec4 u_prog;       // the line under the gear: left end x, y, width; the song's 0..1 (below 0: the whole line plain)
 uniform vec4 u_rule;       // the line under the speed: left end x, y, width
+uniform vec4 u_lamps;      // the shift lights while one is lit: x, y, w, h (w 0 = none): a soft shadow under them
 uniform vec3 u_rimC;       // the line
 uniform vec3 u_line;       // the marks, the two lines under the speed and the gear
 uniform vec3 u_glow;       // the glow, the band, the pointers
@@ -2025,6 +2026,11 @@ ${RIM_NEAR}
     // the map up to the line; where there is none it goes out over some 30 px
     float far = max(smoothstep(s1, s1 + 90.0, s), 1.0 - smoothstep(u_scale.z - 90.0, u_scale.z, s));
     lay(vec3(0.0), u_hole.z > 0.0 ? 1.0 - smoothstep(0.0, mix(1.0, 30.0, far), sd) : 1.0);
+
+    if (u_lamps.z > 0.0) {
+        vec2 e = abs(p - u_lamps.xy - u_lamps.zw * 0.5) - u_lamps.zw * 0.5;
+        lay(vec3(0.0), 0.64 * (1.0 - smoothstep(0.0, 16.0, length(max(e, 0.0)))));
+    }
 
     vec3 G = mix(u_glow, u_hot, z), deep = G * G;
     if (sd > -40.0 && sd < 170.0) {

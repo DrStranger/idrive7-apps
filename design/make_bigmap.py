@@ -15,7 +15,7 @@ the map: every text has a soft shadow of its own (SHADOW), so it reads on a whit
 (shared/shaders.js) draws the line, the marks, the glow, the pointers, the lines under the speed and the gear and the two small
 gauges outside; the drive mode's colours, the band and the line's width are roles of the theme (shared/hud_themes.js bigmap).
 The map's window is MAP, the box round the line, PART of the phone's 1088x480 picture enlarged 1.6 times, no more than the
-line's width asks for: the car's arrow (about 535,350 of the picture) stands at about 946,514, over nothing of ours.
+line's width asks for: the car's arrow (about 535,350 of the picture) stands at about 946,516, over nothing of ours.
 """
 import json
 import math
@@ -29,12 +29,12 @@ W = 1920
 
 # the left half of the line: from the middle of the bottom to the middle of the top; a corner is rounded with its radius
 LINE = [[960, 648], [262, 648, 140], [30, 364, 140], [330, 104, 320], [960, 52]]
-ZERO, TOP = 384, 700                # x of the scales' 0 (on the bottom piece) and of their top mark (on the top piece)
+ZERO, TOP = 384, 688                # x of the scales' 0 (on the bottom piece) and of their top mark (on the top piece)
 GLOW = 40                           # the glow at the line is gone within so many px
 GAP = 31                            # from the line to a number's near edge
 FOOT = 320                          # the line begins so far from the middle of the bottom: the warnings' plate stands between its ends
 REACH = 116                         # how far in the pointers go
-MAP = [88, 52, 1744, 596]
+MAP = [84, 52, 1752, 599]
 PART = [0, 62, 1088, 372]
 SHADOW = {'r': 7, 'a': 0.74, 'rgb': [6, 8, 12]}      # under every text on the map
 WIDE = dict(SHADOW, r=9, a=0.68)    # ... under the big ones: wider, for their thick strokes
@@ -115,7 +115,7 @@ def numbers(prefix, texts, right=False, **kw):
         if right:
             x = W - x
         w = len(s) * NUM_ADV + 2
-        out.append(M('%s%d' % (prefix, i), round(x - w / 2), round(y - NUM_CELL / 2), w, NUM_CELL, s, NUM_FONT, 'fg', 'center', shadow=WIDE, **kw))
+        out.append(M('%s%d' % (prefix, i), round(x - w / 2), round(y - NUM_CELL / 2), w, NUM_CELL, s, NUM_FONT, 'fg', 'center', conn=3, shadow=WIDE, **kw))
     return out
 
 
@@ -139,21 +139,21 @@ def build():
     w += [
         M('speed', 294, 386, 304, 85, '{{speed}}', 's_speed@92', 'fg', 'right', conn=1, shadow=WIDE),
         M('speed_unit', 608, 443, 80, 36, '{{u:speedLc}}', 'k_label', 'fg', conn=1),
+        # a speed camera's limit, under the speed: the sign and how far (the plate says the rest: only at first, or over it)
+        {'id': 'cam_limit', 'type': 'limit', 'z': 5, 'x': 430, 'y': 498, 'w': 80, 'h': 80, 'conn': 1},
+        M('cam_dist', 520, 520, 90, 36, '{{camDist}}', 'k_label', 'fg', conn=1, showWhen=['camSign', '!alertUp']),
         M('gear', 1430, 410, 190, 61, '{{gear}}', 's_gear@66', 'fg', 'right', conn=1, shadow=WIDE, hotWhen='now', coldWhen='cold'),
-        M('rpm_unit', 1400, 584, 100, 36, 'x1000', 'k_label', 'dim', 'right'),
         M('song', 1240, 500, 370, 44, '{{mediaTitle}}', 'ru_title@32', 'fg', 'right', ellipsis=True, showWhen='media', conn=1),
         M('artist', 1240, 540, 370, 35, '{{mediaArtist}}', 'ru_artist', 'dim', 'right', ellipsis=True, showWhen='media', conn=1),
+        M('rpm_unit', 1400, 584, 100, 36, 'x1000', 'k_label', 'dim', 'right', conn=1),
         # no map: why (one of the two)
         T('no_map', 610, 330, 700, 48, 'Карта ждёт телефон', 'ru_title', 'faint', 'center', showWhen='mapWait', toggle='mapInTheme', conn=1),
         T('map_off', 610, 316, 700, 48, 'Карта в темах выключена', 'ru_title', 'faint', 'center', toggle='!mapInTheme', conn=1),
         T('map_off2', 610, 366, 700, 35, 'Включить: Cat Clusters, плитка «Карта»', 'ru_artist', 'faint', 'center', toggle='!mapInTheme', conn=1),
-        # a speed camera's limit, beside the speed: the sign and how far (the plate says the rest: only at first, or over it)
-        {'id': 'cam_limit', 'type': 'limit', 'z': 5, 'x': 430, 'y': 498, 'w': 80, 'h': 80},
-        M('cam_dist', 520, 520, 90, 36, '{{camDist}}', 'k_label', 'fg', showWhen=['camSign', '!alertUp']),
-        T('fuel_full', 34, 408, 22, 29, '1', 'r_label', 'dim', 'center'),
-        T('fuel_empty', 200, 626, 22, 29, '0', 'r_label', 'dim', 'center'),
-        T('oil_value', 1822, 596, 80, 36, '{{oil}}°', 'k_label', 'fg', 'left'),
-        {'id': 'oil_icon', 'type': 'icon', 'icon': 'oilcan', 'z': 5, 'x': 1776, 'y': 601, 'w': 38, 'h': 26, 'color': 'dim'},
+        T('fuel_full', 34, 408, 22, 29, '1', 'r_label', 'dim', 'center', conn=2),
+        T('fuel_empty', 200, 626, 22, 29, '0', 'r_label', 'dim', 'center', conn=2),
+        T('oil_value', 1822, 596, 80, 36, '{{oil}}°', 'k_label', 'fg', 'left', conn=2),
+        {'id': 'oil_icon', 'type': 'icon', 'icon': 'oilcan', 'z': 5, 'conn': 2, 'x': 1776, 'y': 601, 'w': 38, 'h': 26, 'color': 'dim'},
     ]
     # the bottom row, BMW's gear window (x 1380..1460) left open; the drive mode stays beside a warning's plate
     strip = {'z': 3}
@@ -186,7 +186,7 @@ def build():
     ids = [x['id'] for x in w]
     assert len(ids) == len(set(ids)), 'widget ids repeat'
     out = {
-        'schemaVersion': 2, 'name': 'Карта', 'theme': 'bigmap', 'mapLive': True, 'mapStrict': True, 'packWaste': 6,
+        'schemaVersion': 2, 'name': 'Карта', 'theme': 'bigmap', 'mapLive': True, 'mapStrict': True, 'packWaste': 3,
         '_about': ABOUT, 'widgets': w,
     }
     return json.dumps(out, ensure_ascii=False, indent=2) + '\n', len(w)

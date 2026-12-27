@@ -178,7 +178,7 @@ const THEMES = {
     // nightDim: its whites at night (hud.js NIGHT_DIM 0.6 elsewhere): at 0.6 the numbers sank into the glow and the map.
     bigmap: {
         name: 'Map',
-        fg: [246, 248, 252, 255], dim: [196, 203, 215, 255], track: [255, 255, 255, 30], arc: [255, 116, 30, 255],
+        fg: [246, 248, 252, 255], dim: [212, 218, 228, 255], track: [255, 255, 255, 30], arc: [255, 116, 30, 255],
         glow: 0, stripe: false,
         bar: { low: [246, 248, 252], mid: [255, 176, 64], high: [255, 42, 42], midAt: 'shift' },
         rev: { from: [246, 248, 252], to: [255, 116, 30] },

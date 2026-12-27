@@ -4,7 +4,7 @@
   "theme": "bigmap",
   "mapLive": true,
   "mapStrict": true,
-  "packWaste": 6,
+  "packWaste": 3,
   "_about": "The phone's map across the cluster. Made by design/make_bigmap.py: edit the script, not this file.",
   "widgets": [
     {
@@ -42,7 +42,7 @@
         ]
       ],
       "zero": 384,
-      "top": 700,
+      "top": 688,
       "foot": 320,
       "glow": 40,
       "reach": 116,
@@ -100,10 +100,10 @@
         0.125
       ],
       "hole": [
-        88,
+        84,
         52,
-        1744,
-        596
+        1752,
+        599
       ],
       "holeWhen": "mapUp",
       "holeInset": 0,
@@ -170,6 +170,7 @@
           12
         ]
       },
+      "conn": 3,
       "toggle": "!units=us"
     },
     {
@@ -177,7 +178,7 @@
       "type": "text",
       "z": 5,
       "x": 219,
-      "y": 519,
+      "y": 520,
       "w": 120,
       "h": 71,
       "text": "20",
@@ -193,14 +194,15 @@
           12
         ]
       },
+      "conn": 3,
       "toggle": "!units=us"
     },
     {
       "id": "spd_km2",
       "type": "text",
       "z": 5,
-      "x": 116,
-      "y": 392,
+      "x": 118,
+      "y": 395,
       "w": 120,
       "h": 71,
       "text": "40",
@@ -216,14 +218,15 @@
           12
         ]
       },
+      "conn": 3,
       "toggle": "!units=us"
     },
     {
       "id": "spd_km3",
       "type": "text",
       "z": 5,
-      "x": 107,
-      "y": 315,
+      "x": 106,
+      "y": 317,
       "w": 120,
       "h": 71,
       "text": "60",
@@ -239,14 +242,15 @@
           12
         ]
       },
+      "conn": 3,
       "toggle": "!units=us"
     },
     {
       "id": "spd_km4",
       "type": "text",
       "z": 5,
-      "x": 196,
-      "y": 226,
+      "x": 190,
+      "y": 230,
       "w": 161,
       "h": 71,
       "text": "100",
@@ -262,14 +266,15 @@
           12
         ]
       },
+      "conn": 3,
       "toggle": "!units=us"
     },
     {
       "id": "spd_km5",
       "type": "text",
       "z": 5,
-      "x": 303,
-      "y": 136,
+      "x": 297,
+      "y": 139,
       "w": 161,
       "h": 71,
       "text": "140",
@@ -285,14 +290,15 @@
           12
         ]
       },
+      "conn": 3,
       "toggle": "!units=us"
     },
     {
       "id": "spd_km6",
       "type": "text",
       "z": 5,
-      "x": 455,
-      "y": 104,
+      "x": 445,
+      "y": 105,
       "w": 161,
       "h": 71,
       "text": "200",
@@ -308,14 +314,15 @@
           12
         ]
       },
+      "conn": 3,
       "toggle": "!units=us"
     },
     {
       "id": "spd_km7",
       "type": "text",
       "z": 5,
-      "x": 624,
-      "y": 90,
+      "x": 612,
+      "y": 91,
       "w": 161,
       "h": 71,
       "text": "260",
@@ -331,6 +338,7 @@
           12
         ]
       },
+      "conn": 3,
       "toggle": "!units=us"
     },
     {
@@ -354,6 +362,7 @@
           12
         ]
       },
+      "conn": 3,
       "toggle": "units=us"
     },
     {
@@ -377,14 +386,15 @@
           12
         ]
       },
+      "conn": 3,
       "toggle": "units=us"
     },
     {
       "id": "spd_us2",
       "type": "text",
       "z": 5,
-      "x": 143,
-      "y": 425,
+      "x": 145,
+      "y": 427,
       "w": 120,
       "h": 71,
       "text": "20",
@@ -400,14 +410,15 @@
           12
         ]
       },
+      "conn": 3,
       "toggle": "units=us"
     },
     {
       "id": "spd_us3",
       "type": "text",
       "z": 5,
-      "x": 97,
-      "y": 343,
+      "x": 96,
+      "y": 345,
       "w": 120,
       "h": 71,
       "text": "30",
@@ -423,14 +434,15 @@
           12
         ]
       },
+      "conn": 3,
       "toggle": "units=us"
     },
     {
       "id": "spd_us4",
       "type": "text",
       "z": 5,
-      "x": 143,
-      "y": 271,
+      "x": 139,
+      "y": 275,
       "w": 120,
       "h": 71,
       "text": "40",
@@ -446,14 +458,15 @@
           12
         ]
       },
+      "conn": 3,
       "toggle": "units=us"
     },
     {
       "id": "spd_us5",
       "type": "text",
       "z": 5,
-      "x": 251,
-      "y": 177,
+      "x": 246,
+      "y": 181,
       "w": 120,
       "h": 71,
       "text": "60",
@@ -469,14 +482,15 @@
           12
         ]
       },
+      "conn": 3,
       "toggle": "units=us"
     },
     {
       "id": "spd_us6",
       "type": "text",
       "z": 5,
-      "x": 354,
-      "y": 117,
+      "x": 347,
+      "y": 119,
       "w": 120,
       "h": 71,
       "text": "80",
@@ -492,14 +506,15 @@
           12
         ]
       },
+      "conn": 3,
       "toggle": "units=us"
     },
     {
       "id": "spd_us7",
       "type": "text",
       "z": 5,
-      "x": 476,
-      "y": 102,
+      "x": 466,
+      "y": 103,
       "w": 161,
       "h": 71,
       "text": "120",
@@ -515,14 +530,15 @@
           12
         ]
       },
+      "conn": 3,
       "toggle": "units=us"
     },
     {
       "id": "spd_us8",
       "type": "text",
       "z": 5,
-      "x": 624,
-      "y": 90,
+      "x": 612,
+      "y": 91,
       "w": 161,
       "h": 71,
       "text": "160",
@@ -538,6 +554,7 @@
           12
         ]
       },
+      "conn": 3,
       "toggle": "units=us"
     },
     {
@@ -560,7 +577,8 @@
           8,
           12
         ]
-      }
+      },
+      "conn": 3
     },
     {
       "id": "rpm1",
@@ -582,14 +600,15 @@
           8,
           12
         ]
-      }
+      },
+      "conn": 3
     },
     {
       "id": "rpm2",
       "type": "text",
       "z": 5,
-      "x": 1717,
-      "y": 402,
+      "x": 1715,
+      "y": 405,
       "w": 79,
       "h": 71,
       "text": "2",
@@ -604,14 +623,15 @@
           8,
           12
         ]
-      }
+      },
+      "conn": 3
     },
     {
       "id": "rpm3",
       "type": "text",
       "z": 5,
-      "x": 1730,
-      "y": 306,
+      "x": 1731,
+      "y": 309,
       "w": 79,
       "h": 71,
       "text": "3",
@@ -626,14 +646,15 @@
           8,
           12
         ]
-      }
+      },
+      "conn": 3
     },
     {
       "id": "rpm4",
       "type": "text",
       "z": 5,
-      "x": 1622,
-      "y": 205,
+      "x": 1627,
+      "y": 210,
       "w": 79,
       "h": 71,
       "text": "4",
@@ -648,14 +669,15 @@
           8,
           12
         ]
-      }
+      },
+      "conn": 3
     },
     {
       "id": "rpm5",
       "type": "text",
       "z": 5,
-      "x": 1501,
-      "y": 124,
+      "x": 1508,
+      "y": 126,
       "w": 79,
       "h": 71,
       "text": "5",
@@ -670,14 +692,15 @@
           8,
           12
         ]
-      }
+      },
+      "conn": 3
     },
     {
       "id": "rpm6",
       "type": "text",
       "z": 5,
-      "x": 1345,
-      "y": 100,
+      "x": 1356,
+      "y": 101,
       "w": 79,
       "h": 71,
       "text": "6",
@@ -692,14 +715,15 @@
           8,
           12
         ]
-      }
+      },
+      "conn": 3
     },
     {
       "id": "rpm7",
       "type": "text",
       "z": 5,
-      "x": 1176,
-      "y": 86,
+      "x": 1188,
+      "y": 87,
       "w": 79,
       "h": 71,
       "text": "7",
@@ -714,7 +738,8 @@
           8,
           12
         ]
-      }
+      },
+      "conn": 3
     },
     {
       "id": "speed",
@@ -763,6 +788,43 @@
       "conn": 1
     },
     {
+      "id": "cam_limit",
+      "type": "limit",
+      "z": 5,
+      "x": 430,
+      "y": 498,
+      "w": 80,
+      "h": 80,
+      "conn": 1
+    },
+    {
+      "id": "cam_dist",
+      "type": "text",
+      "z": 5,
+      "x": 506,
+      "y": 506,
+      "w": 118,
+      "h": 64,
+      "text": "{{camDist}}",
+      "font": "k_label",
+      "color": "fg",
+      "align": "left",
+      "shadow": {
+        "r": 7,
+        "a": 0.74,
+        "rgb": [
+          6,
+          8,
+          12
+        ]
+      },
+      "conn": 1,
+      "showWhen": [
+        "camSign",
+        "!alertUp"
+      ]
+    },
+    {
       "id": "gear",
       "type": "text",
       "z": 5,
@@ -786,28 +848,6 @@
       "conn": 1,
       "hotWhen": "now",
       "coldWhen": "cold"
-    },
-    {
-      "id": "rpm_unit",
-      "type": "text",
-      "z": 5,
-      "x": 1386,
-      "y": 570,
-      "w": 128,
-      "h": 64,
-      "text": "x1000",
-      "font": "k_label",
-      "color": "dim",
-      "align": "right",
-      "shadow": {
-        "r": 7,
-        "a": 0.74,
-        "rgb": [
-          6,
-          8,
-          12
-        ]
-      }
     },
     {
       "id": "song",
@@ -860,6 +900,29 @@
       "conn": 1
     },
     {
+      "id": "rpm_unit",
+      "type": "text",
+      "z": 5,
+      "x": 1386,
+      "y": 570,
+      "w": 128,
+      "h": 64,
+      "text": "x1000",
+      "font": "k_label",
+      "color": "dim",
+      "align": "right",
+      "shadow": {
+        "r": 7,
+        "a": 0.74,
+        "rgb": [
+          6,
+          8,
+          12
+        ]
+      },
+      "conn": 1
+    },
+    {
       "id": "no_map",
       "type": "text",
       "z": 5,
@@ -906,41 +969,6 @@
       "conn": 1
     },
     {
-      "id": "cam_limit",
-      "type": "limit",
-      "z": 5,
-      "x": 430,
-      "y": 498,
-      "w": 80,
-      "h": 80
-    },
-    {
-      "id": "cam_dist",
-      "type": "text",
-      "z": 5,
-      "x": 506,
-      "y": 506,
-      "w": 118,
-      "h": 64,
-      "text": "{{camDist}}",
-      "font": "k_label",
-      "color": "fg",
-      "align": "left",
-      "shadow": {
-        "r": 7,
-        "a": 0.74,
-        "rgb": [
-          6,
-          8,
-          12
-        ]
-      },
-      "showWhen": [
-        "camSign",
-        "!alertUp"
-      ]
-    },
-    {
       "id": "fuel_full",
       "type": "text",
       "z": 5,
@@ -951,7 +979,8 @@
       "text": "1",
       "font": "r_label",
       "color": "dim",
-      "align": "center"
+      "align": "center",
+      "conn": 2
     },
     {
       "id": "fuel_empty",
@@ -964,7 +993,8 @@
       "text": "0",
       "font": "r_label",
       "color": "dim",
-      "align": "center"
+      "align": "center",
+      "conn": 2
     },
     {
       "id": "oil_value",
@@ -977,13 +1007,15 @@
       "text": "{{oil}}°",
       "font": "k_label",
       "color": "fg",
-      "align": "left"
+      "align": "left",
+      "conn": 2
     },
     {
       "id": "oil_icon",
       "type": "icon",
       "icon": "oilcan",
       "z": 5,
+      "conn": 2,
       "x": 1776,
       "y": 601,
       "w": 38,

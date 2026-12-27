@@ -656,8 +656,8 @@ function rmTree(p) {
     } catch (e) { /* gone */ }
 }
 
-async function mapLiveEngine() {
-    console.log('# 5b. (0.36.0) GT3, Sport and Map on the engine: the map up and down without a rebuild');
+/** A cluster-render that takes everything, for every client from now on; -> what puts the real one back. */
+function renderStub() {
     const crc = require(path.join(SHARED, 'cluster_render_client.js')), CR = crc.ClusterRender || crc;
     const open0 = CR.prototype._open, write0 = CR.prototype._write;
     CR.prototype._open = function () {
@@ -667,6 +667,12 @@ async function mapLiveEngine() {
         setImmediate(() => this._event({ ev: 'hello', backend: 'id7', proto: 1, targets: 'map:1088x480,panel:1920x720,hud:480x240', host_layers: 1, text: 1, canvas: 1, values: 1 }));
     };
     CR.prototype._write = function () {};
+    return () => { CR.prototype._open = open0; CR.prototype._write = write0; };
+}
+
+async function mapLiveEngine() {
+    console.log('# 5b. (0.36.0) GT3, Sport and Map on the engine: the map up and down without a rebuild');
+    const undo = renderStub();
     const made = [];
     try {
         for (const name of ['gt3', 'sport', 'bigmap']) {
@@ -713,7 +719,7 @@ async function mapLiveEngine() {
         }
     } finally {
         made.forEach((m) => { try { m.h.stop(); } catch (e) { /* stopped */ } rmTree(m.dataDir); });
-        CR.prototype._open = open0; CR.prototype._write = write0;
+        undo();
     }
 }
 
@@ -743,7 +749,8 @@ function mapScales() {
     const near = (x, y) => { let best = [1e9, 0]; for (let s = 0; s <= line.len; s += 1) { const p = R.at(line, s, 0), d = Math.hypot(p[0] - x, p[1] - y); if (d < best[0]) best = [d, s]; } return best; };
     const sets = [['spd_km', rim.speed.metric.marks, false], ['spd_us', rim.speed.us.marks, false], ['rpm', Array.from({ length: rim.rpmMax / 1000 + 1 }, (v, i) => i), true]];
     const TR = require(path.join(SHARED, 'hud_text.js')).of('panel');
-    const ink = (w) => { const m = TR.measure(w.text, w.font, 0); return { x: w.x + (w.w - m) / 2, y: w.y + 3, w: m, h: w.h - 6 }; };
+    const bare = (w) => { const p = w.shadow ? 2 * w.shadow.r : 0; return { x: w.x + p, y: w.y + p, w: w.w - 2 * p, h: w.h - 2 * p }; };      // without the room for its shadow (0.45.0)
+    const ink = (w) => { const m = TR.measure(w.text, w.font, 0), b = bare(w); return { x: b.x + (b.w - m) / 2, y: b.y + 1, w: m, h: b.h - 2 }; };
     sets.forEach((q) => {
         const ws = L.widgets.filter((w) => new RegExp('^' + q[0] + '\\d+$').test(w.id)), bad = [], n = q[1].length - 1;
         if (J(ws.map((w) => Number(w.text))) !== J(q[1])) bad.push('numbers ' + ws.map((w) => w.text) + ', marks ' + q[1]);
@@ -754,7 +761,7 @@ function mapScales() {
             if (w.w < TR.measure(w.text, w.font, 0)) bad.push(w.id + ' wider than its box');
             const mine = ink(w);
             L.widgets.filter((v) => v !== w && v.type === 'text' && v.class !== 'overlay' && !/^no_map|^map_off/.test(v.id) && !/^spd_/.test(v.id)).concat(ws.filter((v) => v !== w))
-                .forEach((v) => { const r = /^(spd_|rpm)\S*\d$/.test(v.id) ? ink(v) : v; if (hit(mine, [r.x, r.y, r.x + r.w, r.y + r.h])) bad.push(w.id + ' over ' + v.id); });
+                .forEach((v) => { const r = /^(spd_|rpm)\S*\d$/.test(v.id) ? ink(v) : bare(v); if (hit(mine, [r.x, r.y, r.x + r.w, r.y + r.h])) bad.push(w.id + ' over ' + v.id); });
         });
         ok(ws.length === n + 1 && !bad.length, q[0] + ': ' + q[1].join(' ') + ': each at its own mark, beside the line, off the other texts', bad.slice(0, 4).join('; '));
         if (!q[2]) {
@@ -772,7 +779,11 @@ function mapScales() {
     raw.mediaPct = 40;
     const Glide = require(path.join(SHARED, 'glide.js')), runs = [];      // the pointers' way to a value (tools/smooth_check.js has the motion itself)
     eng.glide = new Glide(eng);
-    const x = { w: rim, ref: 1, c: { curves: true, uniform: (r, name, v) => sent.push([name, v.slice()]), animate: (r, o) => { runs.push(o.keys); sent.push([o.name, o.rest]); return 1; }, stop: () => {} }, marks: rim.speed.metric.marks, red: [0.9, 0.8] };
+    // the grounds are an own dashboard's (shared/dash/compile.js); Map's own look has none and never sends one
+    const framed = Object.assign({}, rim, { look: undefined, shades: [
+        { at: [262, 450, 250, 84], hug: ['speed'] }, { at: [1452, 548, 60, 44] }, { at: [1200, 256, 400, 60], showWhen: 'media', hug: ['song', 'artist'] },
+        { at: [376, 350, 150, 40], showWhen: 'navUp' }, { at: [548, 590, 110, 20], showWhen: 'camSign' }, { at: [790, 124, 340, 10], showWhen: 'camLights' }] });
+    const x = { w: framed, ref: 1, c: { curves: true, uniform: (r, name, v) => sent.push([name, v.slice()]), animate: (r, o) => { runs.push(o.keys); sent.push([o.name, o.rest]); return 1; }, stop: () => {} }, marks: rim.speed.metric.marks, red: [0.9, 0.8] };
     const vals = () => sent.filter((q) => q[0] === 'u_val').map((q) => q[1][0]);
     eng._update(x, 1000, true);
     raw.speed = 100;
@@ -786,9 +797,9 @@ function mapScales() {
     const ground = () => sent.filter((q) => q[0] === 'u_shade').pop()[1];
     const g0 = ground(); media = true; eng._update(x, 3000, false);
     const g1 = ground(), prog = sent.filter((q) => q[0] === 'u_prog').map((q) => q[1]);
-    const lit = (g) => rim.shades.map((q, i) => (g[i * 4 + 2] > 0 ? 1 : 0)).join('');
-    ok(rim.shades.length === 6 && lit(g0) === '110000' && lit(g1) === '111000' && prog.length === 2 && prog[0][2] === 0 && prog[1][2] === rim.progress[2] && Math.abs(prog[1][3] - 0.4) < 0.01,
-        'the dark grounds: the speed\'s and the gear\'s always, the music\'s and its progress line only while something plays', J([g0, g1, prog]));
+    const lit = (g) => framed.shades.map((q, i) => (g[i * 4 + 2] > 0 ? 1 : 0)).join('');
+    ok(framed.shades.length === 6 && lit(g0) === '110000' && lit(g1) === '111000' && prog.length === 2 && prog[0][2] === 0 && prog[1][2] === rim.progress[2] && Math.abs(prog[1][3] - 0.4) < 0.01,
+        'an own dashboard\'s dark grounds: the speed\'s and the gear\'s always, the music\'s and its progress line only while something plays', J([g0, g1, prog]));
     eng.navShown = true; note = { kind: 'cam', sign: 60, code: 'a', dist: '350 m' }; camera = true; eng.lightsOn = true; eng._update(x, 3010, false);
     const g2 = lit(ground()); eng.navShown = false; note = null; eng.lightsOn = false; media = false; eng._update(x, 3020, false);
     ok(g2 === '111111' && lit(ground()) === '110000', '... a turn\'s, a camera\'s limit\'s and (under the driver camera) the shift lights\' only while those show', J([g2, lit(ground())]));
@@ -796,8 +807,17 @@ function mapScales() {
     const wide = () => { const g = ground(); return [Math.round(g[0] + g[2]), Math.round(g[2] * 2)]; };
     const w3 = wide(); eng.widgets.set('speed', { inkW: 70 }); eng._update(x, 3030, false);
     const w1 = wide(); eng.widgets.set('speed', { inkW: 400 }); eng._update(x, 3040, false);
-    ok(w3[0] === w1[0] && w1[1] === 70 && w3[1] === rim.shades[0].at[2] && wide()[1] === w3[1], '... the speed\'s is as wide as its digits, its right edge still, never wider than its place', J([w3, w1, wide()]));
+    ok(w3[0] === w1[0] && w1[1] === 70 && w3[1] === framed.shades[0].at[2] && wide()[1] === w3[1], '... the speed\'s is as wide as its digits, its right edge still, never wider than its place', J([w3, w1, wide()]));
     eng.widgets.clear();
+    const mine = [], xm = Object.assign({}, x, { w: rim, c: Object.assign({}, x.c, { uniform: (r, name, v) => mine.push([name, v.slice()]) }) });
+    media = false; eng._update(xm, 3050, true); media = true; eng._update(xm, 3060, false); media = false; eng._update(xm, 3070, false);
+    const under = mine.filter((q) => q[0] === 'u_prog').map((q) => [q[1][2], Math.round(q[1][3] * 100) / 100]);
+    ok(rim.look === 'map' && rim.shades === undefined && !mine.some((q) => q[0] === 'u_shade') && J(under) === J([[rim.progress[2], -1], [rim.progress[2], 0.4], [rim.progress[2], -1]]),
+        '(0.45.0) Map\'s own look: no dark ground at all, and the line under the gear always there, the song\'s progress on it while one plays', J([under, rim.shades]));
+    eng.shown = [{ type: 'lights', x: 780, y: 118, w: 360, h: 22 }]; mine.length = 0;
+    eng._update(xm, 3080, false); eng.lightsOn = true; eng._update(xm, 3090, false); eng._update(xm, 3100, false); eng.lightsOn = false; eng._update(xm, 3110, false);
+    const lamps = mine.filter((q) => q[0] === 'u_lamps').map((q) => q[1]);
+    ok(J(lamps) === J([[780, 118, 360, 22], [0, 0, 0, 0]]), '... a shadow under the shift lights, where they stand, only while one is lit', J(lamps));
     // what the car does not give, or gave too long ago: no pointer, nothing lit, never a zero
     const last = () => sent.filter((q) => q[0] === 'u_val').pop()[1], got = {};
     const settle = (t) => { for (let i = 0; i < 40; i++) eng._update(x, t + i * 50, false); return last(); };
@@ -823,8 +843,8 @@ function mapScales() {
     });
     ok(!odd.length, 'the marks between the numbers: every 2 km/h to 60, then every 10; every mph to 40, then every 5', odd.join('; '));
     // the shader: the left half counts the speed, the right one the revs, each with its own marks
-    const src = require(path.join(SHARED, 'shaders.js')).rim;
-    ok(/bool right = p\.x > u_size\.x \* 0\.5;/.test(src) && /float v = right \? u_val\.y : u_val\.x;/.test(src) && /vec4 tk = right \? u_tickR : u_tickL;/.test(src) && /float o = [^;]*, gv = right \? u_val\.w : u_val\.z;/.test(src),
+    const src = require(path.join(SHARED, 'shaders.js')).rimmap;
+    ok(/bool right = p\.x > u_size\.x \* 0\.5;/.test(src) && /float v = right \? u_val\.y : u_val\.x,/.test(src) && /vec4 tk = right \? u_tickR : u_tickL;/.test(src) && /float o = [^;]*, gv = right \? u_val\.w : u_val\.z;/.test(src),
         'in the shader: the speed (u_val x) and its marks on the left, the revs (y) and theirs on the right; the fuel (z) left, the oil (w) right');
     // the speed and the gear: there whatever else shows
     const need = ['{{speed}}', '{{gear}}'].map((q) => L.widgets.filter((w) => w.type === 'text' && w.text === q));
@@ -841,6 +861,80 @@ function mapScales() {
     try { py = cp.spawnSync('python3', ['-I', gen, '--check'], { cwd: ROOT, encoding: 'utf8', timeout: 60000 }); } catch (e) { py = null; }
     if (!py || py.error) skip('design/make_bigmap.py --check', 'no python3 here');
     else ok(py.status === 0 && /^same: /.test(py.stdout), 'design/make_bigmap.py --check: it makes the shipped bigmap.json byte for byte', String(py.stdout + py.stderr).trim().slice(0, 200));
+}
+
+/* ---------------- 5d. Map: the drive mode's look, and its words on any map (0.45.0) ---------------- */
+
+const lumOf = (c) => { const f = (v) => { v = Math.max(0, Math.min(255, v)) / 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]); };
+const contrastOf = (a, b) => { const p = lumOf(a), q = lumOf(b); return (Math.max(p, q) + 0.05) / (Math.min(p, q) + 0.05); };
+
+async function mapModes() {
+    console.log('# 5d. (0.45.0) Map: the drive mode, and its words on any map');
+    const L = readPanel('bigmap'), rim = L.widgets.find((w) => w.type === 'rim'), line = HudApp.rim.line(rim.line);
+    // the map reaches the line all round: its window is the box round the line, and what goes over it at the line is thin
+    const xs = line.pts.map((p) => p[0]), ys = line.pts.map((p) => p[1]);
+    line.arcs.forEach((g, i) => { if (g) for (let s = line.cum[i]; s < line.cum[i + 1]; s += 2) { const p = HudApp.rim.at(line, s, 0); xs.push(p[0]); ys.push(p[1]); } });
+    const x0 = Math.min.apply(null, xs), y0 = Math.min.apply(null, ys), y1 = Math.max.apply(null, ys), H = rim.hole;
+    ok(H[0] <= x0 + 1 && H[0] + H[2] >= 1920 - x0 - 1 && H[1] <= y0 && H[1] + H[3] >= y1 && rim.melt === undefined && rim.shades === undefined && rim.glow <= 40,
+        'the map lies under everything up to the line, ' + H.join() + ': no black band inside it, no dark ground, the glow gone within ' + rim.glow + ' px', J([x0, y0, y1, H]));
+    const made = [], got = {}, undo = renderStub();
+    try {
+        const E = await clusterEngine({ c_hudLayout: 'bigmap' }, made), h = E.h; const x = h.widgets.get('rim'), u0 = x.c.uniform;
+        let sent = {}, rebuilds = 0;
+        const rb = h._rebuildInner.bind(h);
+        h._rebuildInner = () => { rebuilds++; return rb(); };
+        x.c.uniform = function (ref, n, v, o) { if (ref === x.ref) sent[n] = v; return u0.call(this, ref, n, v, o); };
+        h.driveMode = null; h.driveVariant = null; h._dress(x);
+        const refs = h._layerRefs().map((r) => r.key).join(' ');
+        [['comfort', null], ['sport', null], ['sport', 'plus'], ['eco', null], ['sport', 'individual'], ['comfort', null]].forEach((m) => {
+            h._driveMode(m[0], m[1], 0);
+            const k = m[0] + (m[1] || '');
+            if (!got[k]) got[k] = { rim: sent.u_rim.slice(), glow: sent.u_glow.slice(), line: sent.u_rimC.slice(), hot: J(sent.u_hot), mode: h.theme.mode.slice() };
+        });
+        ok(rebuilds === 0 && h._layerRefs().map((r) => r.key).join(' ') === refs && !E.lines.some((l) => /^E /.test(l)), 'COMFORT, SPORT, SPORT PLUS, ECO PRO, SPORT INDIVIDUAL and back: no rebuild, the same layers', J([rebuilds, E.lines.filter((l) => /^E /.test(l)).slice(0, 2)]));
+        h._rebuildInner = rb;
+    } finally { made.forEach((m) => { try { m.h.stop(); } catch (e) { /* stopped */ } rmTree(m.dataDir); }); undo(); }
+    const C = got.comfort, S = got.sport, P = got.sportplus, Q = got.eco, white = (c) => Math.min.apply(null, c) > 0.9;
+    const red = (c) => c[0] > 0.9 && c[1] < 0.3 && c[2] < 0.3, orange = (c) => c[0] > 0.9 && c[1] > 0.4 && c[1] < 0.6 && c[2] < 0.1, blue = (c) => c[2] > 0.9 && c[0] < 0.4;
+    ok(C && white(C.line) && C.rim[1] === 0 && C.rim[0] * 2 >= 5 && C.glow[0] > 0.9 && C.glow[2] < 0.2, 'COMFORT: a white line of ' + (C ? C.rim[0] * 2 : 0) + ' px with a red-orange glow, no band', J(C));
+    ok(S && white(S.line) && S.rim[1] >= 24 && red(S.glow) && J(got.sportindividual) === J(S), 'SPORT, SPORT INDIVIDUAL: a red band inside the line', J(S));
+    ok(P && P.rim[1] >= 24 && orange(P.glow), 'SPORT PLUS: the band in orange', J(P));
+    ok(Q && blue(Q.line) && blue(Q.glow) && Q.rim[1] === 0, 'ECO PRO: a blue line and glow', J(Q));
+    const names = [C, S, P, Q].map((m) => contrastOf(m.mode, [0, 0, 0]));
+    ok([C, S, P, Q].every((m) => m.hot === C.hot) && names.every((v) => v >= 4.5), 'the red of the revs and of the shift flash is the same in every mode; the mode\'s name on black: ' + names.map((v) => v.toFixed(1)).join(', ') + ' : 1', J(names));
+
+    // the words on a white map and on a dark one, by day and by night: every one beside its own letters
+    const T = require(path.join(SHARED, 'hud_text.js')), TR = T.of('panel'), th = require(path.join(SHARED, 'hud_themes.js')).THEMES.bigmap, low = [];
+    const say = { speed: '138', gear: 'D4', song: 'Дорога на юг', artist: 'Ночной экспресс', speed_unit: 'km/h', rpm_unit: 'x1000', cam_dist: '350 m' };
+    const on = L.widgets.filter((w) => w.type === 'text' && (say[w.id] || /^(spd_|rpm)\S*\d$/.test(w.id)));
+    let worst = 99;
+    on.forEach((w) => {
+        const s = say[w.id] || w.text, pad = w.shadow ? 2 * w.shadow.r : 0;
+        const day = th[w.color];
+        [1, th.nightDim].forEach((k) => {
+            const col = day.map((v, i) => (i < 3 ? Math.round(v * k) : v));
+            const ink = TR.drawText(w.w, w.h, s, { font: w.font, offsetY: pad, x: pad, color: [255, 255, 255, 255], align: 'left' });
+            const px = T.shade(TR.drawText(w.w, w.h, s, { font: w.font, offsetY: pad, x: pad, color: col, align: 'left' }), w.w, w.h, w.shadow || { r: 1, a: 0, rgb: [0, 0, 0] });
+            // the ground: clear of the letters' soft edge, 1 to 3 px from their ink; the mean of what a white map leaves there
+            const full = (i) => ink[i * 4 + 3];
+            [[240, 240, 240], [31, 42, 56]].forEach((map) => {
+                let n = 0; const sum = [0, 0, 0];
+                for (let y = 3; y < w.h - 3; y++) for (let q = 3; q < w.w - 3; q++) {
+                    const i = y * w.w + q;
+                    if (full(i)) continue;
+                    let near = false;
+                    for (let d = 1; d <= 3 && !near; d++) near = full(i - d) > 200 || full(i + d) > 200 || full(i - d * w.w) > 200 || full(i + d * w.w) > 200;
+                    if (!near) continue;
+                    const a = px[i * 4 + 3] / 255;
+                    n++; for (let c = 0; c < 3; c++) sum[c] += px[i * 4 + c] * a + map[c] * (1 - a);
+                }
+                const v = contrastOf(col, sum.map((t) => t / n));
+                worst = Math.min(worst, v);
+                if (!(v >= 4.5)) low.push(w.id + (k < 1 ? ' by night' : '') + ' on ' + map[0] + ': ' + v.toFixed(2));
+            });
+        });
+    });
+    ok(on.length === 32 && !low.length, 'the ' + on.length + ' words on the map read on a white one and on a dark one, by day and by night: ' + worst.toFixed(2) + ' : 1 at least', J([on.length, low.slice(0, 8)]));
 }
 
 /* ---------------- 6. the drive mode in every box (0.36.0) ---------------- */
@@ -955,8 +1049,9 @@ function clusterFonts() {
     const used = {};
     panelNames().forEach((n) => (readPanel(n).widgets || []).forEach((w) => fontsOfW(w).forEach((f) => { used[f.split('@')[0]] = true; })));
     const code = fs.readdirSync(SHARED).filter((f) => /\.js$/.test(f)).map((f) => fs.readFileSync(path.join(SHARED, f), 'utf8')).join('\n');
-    const idle = files.filter((f) => !used[f] && code.indexOf('\'' + f + '\'') < 0);
-    ok(!idle.length, files.length + ' cluster fonts, each drawn by a layout or named by the engine', idle.join(', '));
+    const faces = require(path.join(SHARED, 'dash', 'faces.js')).SHEETS;      // 0.45.0: k_scale and k_val are the own dashboards' alone
+    const idle = files.filter((f) => !used[f] && !faces[f] && code.indexOf('\'' + f + '\'') < 0);
+    ok(!idle.length, files.length + ' cluster fonts, each drawn by a layout, named by the engine or a face of the own dashboards', idle.join(', '));
     const bake = fs.readFileSync(path.join(ROOT, 'tools', 'bake_fonts.py'), 'utf8');
     const list = (/\nCLUSTER_FONTS = \[([\s\S]*?)\n\]/.exec(bake) || [])[1] || '';
     const baked = (list.match(/^\s+\('([a-z0-9_]+)',/gm) || []).map((s) => /'([a-z0-9_]+)'/.exec(s)[1]).sort();
@@ -994,7 +1089,7 @@ function galleryPictures() {
 
 (async () => {
     // each part on its own: one that throws is a FAIL, and the parts after it still run
-    const parts = [designPath, handMade, etaRow, runCardRow, autoLayout, fitFallback, units, mapWindows, mapLiveEngine, mapScales,
+    const parts = [designPath, handMade, etaRow, runCardRow, autoLayout, fitFallback, units, mapWindows, mapLiveEngine, mapScales, mapModes,
         modeBoxes, unitTexts, aboutNotes, clusterFonts, galleryPictures];
     for (const part of parts) {
         try { await part(); } catch (e) { failed++; line('FAIL', 'the check itself (' + part.name + ')', e && e.stack || String(e)); }

@@ -211,9 +211,14 @@ const GLSL_WORDS = {};
     'radians degrees sin cos tan asin acos atan pow exp log exp2 log2 sqrt inversesqrt abs sign floor ceil fract mod min max clamp mix step smoothstep length distance dot cross normalize ' +
     'faceforward reflect refract matrixCompMult lessThan lessThanEqual greaterThan greaterThanEqual equal notEqual any all not texture2D texture2DProj textureCube dFdx dFdy fwidth defined')
     .split(' ').forEach((k) => { GLSL_WORDS[k] = true; });
+// words GLSL ES 1.00 keeps for itself (3.6): a variable of that name is refused by every compiler ("half", 0.45.0)
+const GLSL_KEPT = {};
+('asm class union enum typedef template this packed goto switch default inline noinline volatile public static extern external interface flat long short double half fixed unsigned superp ' +
+    'input output hvec2 hvec3 hvec4 dvec2 dvec3 dvec4 fvec2 fvec3 fvec4 sampler1D sampler3D sampler1DShadow sampler2DShadow sampler2DRect sampler3DRect sampler2DRectShadow sizeof cast namespace using')
+    .split(' ').forEach((k) => { GLSL_KEPT[k] = true; });
 /**
  * The names a shader uses and declares nowhere (a compiler's most likely complaint; no scopes: one declared in another
- * function passes). Not a compiler.
+ * function passes), and those the language keeps for itself. Not a compiler.
  */
 function undeclared(src) {
     const defs = {}, code = String(src).replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/\/\/.*$/gm, ' ')
@@ -229,7 +234,7 @@ function undeclared(src) {
         }
     }
     const bad = {};
-    t.forEach((x, i) => { if (word(x) && t[i - 1] !== '.' && !defs[x] && !GLSL_WORDS[x] && !GLSL_TYPE.test(x) && !/^gl_/.test(x)) bad[x] = true; });
+    t.forEach((x, i) => { if (word(x) && t[i - 1] !== '.' && (!defs[x] || GLSL_KEPT[x]) && !GLSL_WORDS[x] && !GLSL_TYPE.test(x) && !/^gl_/.test(x)) bad[x] = true; });
     return Object.keys(bad);
 }
 
@@ -247,7 +252,7 @@ if (require.main === module) {
     let compiler = true, unknown = 0;
     Object.keys(shaders).forEach((k) => {
         const names = typeof shaders[k] === 'string' && /gl_FragColor/.test(shaders[k]) ? undeclared(shaders[k]) : [];
-        if (names.length) { unknown++; worst = 'crash'; console.log('X ' + k + ': used and declared nowhere: ' + names.join(', ')); }
+        if (names.length) { unknown++; worst = 'crash'; console.log('X ' + k + ': used and declared nowhere, or a word of the language: ' + names.join(', ')); }
     });
     fs.readdirSync(root).forEach((app) => ['panel', 'hud'].forEach((target) => {
         const dir = path.join(root, app, target, 'layouts');
@@ -257,7 +262,7 @@ if (require.main === module) {
             found++;
             try { lay = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')); } catch (e) { console.log('X ' + target + '/' + f + ': ' + e.message); worst = 'crash'; return; }
             (lay.widgets || []).forEach((w) => {
-                const src = shaders[w.type];
+                const src = shaders[w.look === 'map' ? 'rimmap' : w.type];
                 if (!src) return;
                 if (compiler && !(w.type in compiled)) {
                     const b = compile(src);

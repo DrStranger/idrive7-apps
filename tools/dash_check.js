@@ -83,13 +83,18 @@ function tables() {
     const icons = Object.keys(require(path.join(SHARED, 'icons.js')).ICONS).sort();
     ok(J(D.ICONS.slice().sort()) === J(icons) && D.ICONS.every((i) => D.ICON_NAMES[i]), '1 the icons: icons.js\'s, each with a Russian name', J([D.ICONS, icons]));
 
-    // the frame of the released theme
+    // the frame: the Map theme's line, scales and gauges. Its look is an own dashboard's (the theme's up to 0.44): the theme has one of
+    // its own since 0.45.0, and a dashboard that somebody made keeps the picture it was made with
     const big = JSON.parse(read(path.join(PANEL, 'layouts', 'bigmap.json'))), rim = big.widgets.find((w) => w.type === 'rim');
     const mine = X.compile(TEMPLATES.find((t) => t.f === 't_map.json').doc).layout, own = mine.widgets[0];
-    const differs = ['x', 'y', 'w', 'h', 'line', 'zero', 'top', 'glow', 'digit', 'speed', 'rpmMax', 'rpmSteps', 'gauges', 'hole', 'holeWhen', 'holeInset', 'holePart', 'melt'].filter((k) => J(rim[k]) !== J(own[k]));
+    const differs = ['x', 'y', 'w', 'h', 'line', 'zero', 'speed', 'rpmMax', 'rpmSteps', 'gauges', 'holeWhen', 'holeInset'].filter((k) => J(rim[k]) !== J(own[k]));
+    const look = ['look', 'top', 'glow', 'digit', 'hole', 'holePart', 'melt'].map((k) => (own[k] === undefined ? null : own[k]));
     const places = (l, re) => l.widgets.filter((w) => re.test(w.id)).map((w) => [w.x, w.y, w.w, w.h, w.text, w.font, w.toggle || ''].join()).sort();
+    const said = (l, re) => J(l.widgets.filter((w) => re.test(w.id)).map((w) => w.text + '|' + (w.toggle || '')).sort());
     const nums = places(big, /^(spd_(km|us)|rpm)\d/), ours = places(mine, /^sys_(km|mi|rpm)\d/);
-    ok(!differs.length && nums.length > 20 && J(nums) === J(ours), '1 the element «Рамка» is the released theme\'s: its line, scales, window and ' + ours.length + ' numbers', differs.join() + ' ' + J([nums.length, ours.length, nums.filter((n) => ours.indexOf(n) < 0).slice(0, 3)]));
+    ok(!differs.length && nums.length > 20 && said(big, /^(spd_(km|us)|rpm)\d/) === said(mine, /^sys_(km|mi|rpm)\d/), '1 the element «Рамка» has the released theme\'s line, scales, gauges and ' + ours.length + ' numbers', differs.join() + ' ' + J([nums.length, ours.length]));
+    ok(J(look) === J([null, 700, 58, 26, [144, 90, 1632, 546], [0, 62, 1088, 364], [50, 40, 22, 60]]) && ours[0] === '112,360,62,36,30,k_scale,units=us' && ours.every((n) => /,k_scale,/.test(n)),
+        '1 ... and the look own dashboards were made with: the window, the black under the numbers, their places and font', J([look, ours[0]]));
 
     // names an editor shows: Russian, once each
     const words = [];

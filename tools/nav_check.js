@@ -383,7 +383,7 @@ const CAR = [535, 350];
         const carIn = CAR[0] > r.src_x && CAR[0] < r.src_x + r.src_w && CAR[1] + 25 <= r.src_y + r.src_h && CAR[1] - 28 >= r.src_y;
         ok(carIn, o.f + ': the phone\'s car (its arrow about y 322..375) whole in the window', S(r));
         if (['gt3.json', 'mview.json', 'sport.json', 'vector.json'].indexOf(o.f) >= 0) ok(S(r) === S(was) && r.x === was.x && r.w === was.w, o.f + ': as before 0.28.0 (' + S(was) + ')', S(r));
-        else if (o.f === 'bigmap.json') ok(S(r) === '0,62,1088,364' && Math.abs(r.w / r.src_w - 1.5) < 0.001 && r.w >= 1632 && r.h >= 486, o.f + ': the part its "holePart" names, 1.5 times enlarged, ' + r.w + 'x' + r.h, S(r));
+        else if (o.f === 'bigmap.json') ok(S(r) === '0,62,1088,372' && Math.abs(r.w / r.src_w - 1.61) < 0.001 && r.w >= 1752 && r.h >= 599, o.f + ': the part its "holePart" names, 1.6 times enlarged, ' + r.w + 'x' + r.h, S(r));
         else if (o.f === 'stockmap.json') ok(S(r) === '0,62,1088,352' && Math.abs(r.w / r.src_w - 1.5625) < 0.001 && Math.abs(r.h - r.src_h * 1.5625) <= 0.5, o.f + ': the part its "holePart" names, 1.56 times enlarged, ' + r.w + 'x' + r.h, S(r));
         else ok(S(r) !== S(was), o.f + ': a low window: the frame scaled now (was ' + S(was) + ')', S(r));
     });
@@ -399,7 +399,8 @@ const CAR = [535, 350];
     const over = L.widgets.filter((w) => w.type !== 'rim' && w.x < box.x + box.w && box.x < w.x + w.w && w.y < box.y + box.h && box.y < w.y + w.h).map((w) => w.id);
     const rim = L.widgets.find((w) => w.type === 'rim'), hidden = (rim.shades || []).filter((g) => g.showWhen !== 'camLights' && g.at[0] - 62 < box.x + box.w && box.x < g.at[0] + g.at[2] + 62 && g.at[1] - 62 < box.y + box.h);
     // the middle, where nothing may keep the road from sight: 190 px of it each side of the car, up to the top
-    const road = L.widgets.filter((w) => w.type !== 'rim' && !(w.class === 'overlay' && w.conn === 2) && !/^no_map|^map_off/.test(w.id) && w.type !== 'lights' && w.x < cx + 190 && cx - 190 < w.x + w.w && w.y < 640 && w.y + w.h > 110).map((w) => w.id);
+    const bare = (w) => { const p = w.shadow ? 2 * w.shadow.r : 0; return Object.assign({}, w, { x: w.x + p, y: w.y + p, w: w.w - 2 * p, h: w.h - 2 * p }); };      // 0.45.0: without the room for its shadow
+    const road = L.widgets.map(bare).filter((w) => w.type !== 'rim' && !(w.class === 'overlay' && w.conn === 2) && !/^no_map|^map_off/.test(w.id) && w.type !== 'lights' && w.x < cx + 190 && cx - 190 < w.x + w.w && w.y < 640 && w.y + w.h > 110).map((w) => w.id);
     ok(Math.abs(cx - 960) < 40 && cy > 460 && cy < 560 && !over.length && !hidden.length && !road.length,
         'Map: the car at ' + Math.round(cx) + ',' + Math.round(cy) + ' (the lower middle), nothing of ours over it, no dark ground at it, the road ahead free', over.concat(road).join(' '));
     const Layouts = require(path.join(SHARED, 'layouts.js')), val = Layouts.prototype._validate;
