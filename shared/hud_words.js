@@ -73,12 +73,10 @@ const PHRASE = new RegExp('(^|[^A-Z0-9/-])(' + Object.keys(RU).sort((a, b) => b.
 const TOKEN = /\{\{([a-zA-Z0-9:]+)\}\}/g;
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 
-let PT = null;
-/** 'ru' when the page speaks Russian (page_text.js). */
-function lang() {
-    if (PT === null) { try { PT = require('./page_text'); } catch (e) { PT = false; } }
-    try { return PT ? PT.lang() : 'en'; } catch (e) { return 'en'; }
-}
+let i18n = null;                    // the kit's, not page_text.js: the site's live picture is built of this file too and has no page
+try { i18n = require('./kit/i18n'); } catch (e) { i18n = null; }
+/** 'ru' when the page speaks Russian (as page_text.js lang()). */
+function lang() { return i18n && typeof i18n.getLanguage === 'function' && i18n.getLanguage() === 'ru' ? 'ru' : 'en'; }
 
 function on(hud) { return hud.target === 'panel' && !hud.wordsKept && lang() === 'ru'; }
 

@@ -4941,7 +4941,7 @@ class HudApp {
     /**
      * A meter with "zones": "sensor" (Track's cells): its colours and where they change for the sensor its slot shows now
      * (SLOT_ZONES; a sensor not there one plain colour), sent only when that changes: another pick, a hot temperature
-     * bumped in (smart_temps.js), a warning limit changed. Dyno's meters keep the layout's colours.
+     * bumped in (smart_temps.js), a warning limit changed. Dyno's meters have the layout's colours (_tileZones).
      */
     _slotZones(x, sn, bar, mn, mx) {
         const z = sn && bar ? SLOT_ZONES[sn.id] : null;

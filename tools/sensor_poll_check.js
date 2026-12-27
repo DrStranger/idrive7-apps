@@ -1170,10 +1170,21 @@ async function crossDriveWarm(engine) {
         const b1 = Array.from(Y.hud.widgets.values()).find((x) => x.w.type === 'meter' && x.w.slot === '1');
         const seen = [];
         const v0 = b1.c.uniform;
-        b1.c.uniform = function (ref, name, v, o) { if (ref === b1.ref && name !== 'u_value' && name !== 'u_peak') seen.push(name); return v0.call(this, ref, name, v, o); };
+        b1.c.uniform = function (ref, name, v, o) { if (ref === b1.ref && name !== 'u_value' && name !== 'u_peak') seen.push(name + ' ' + JSON.stringify(v)); return v0.call(this, ref, name, v, o); };
         Y.hud.setSlot('dyno', '1', 'batteryVoltage');
         await clock.tick(1000);
-        ok(Y.hud.activeName === 'dyno' && !seen.length, 'Dyno\'s bars keep the layout\'s colours (no "zones": "sensor")', seen.join(' '));
+        // the layout's own three colours, never the sensor's (no "zones": "sensor"); 0.45.0: the last of them at the end where the value is bad
+        const own = (r) => JSON.stringify(Y.hud.theme[r].slice(0, 3).map((q) => q / 255));
+        const three = (a, b, c, at) => ['u_c1 ' + own(a), 'u_c2 ' + own(b), 'u_c3 ' + own(c), 'u_at ' + JSON.stringify(at)].join(' ');
+        const said = seen.splice(0).join(' ');
+        ok(Y.hud.activeName === 'dyno' && b1.w.zones === undefined && said === three('bar1', 'bar1', 'bar1', b1.w.at), 'Dyno: the battery voltage\'s bar in the layout\'s first colour all along: high is not bad there', said);
+        Y.hud.setSlot('dyno', '1', 'fuel');
+        await clock.tick(1000);
+        const low = seen.splice(0).join(' ');
+        ok(low === three('warn', 'bar1', 'bar1', [0.125, 1]), 'Dyno: the fuel\'s bar has the warning colour at its empty end only', low);
+        Y.hud.setSlot('dyno', '1', 'oil');
+        await clock.tick(1000);
+        ok(seen.join(' ') === three('bar1', 'bar2', 'warn', b1.w.at), 'Dyno: the oil\'s bar in the layout\'s colours and at the layout\'s places, the warning colour at the top', seen.join(' '));
         Y.hud.stop();
     }
     {
