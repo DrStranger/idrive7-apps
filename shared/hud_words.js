@@ -50,18 +50,15 @@ const WHOLE = {
     'OIL {{u:temp}}        WATER {{u:temp}}': ['МАСЛО {{u:temp}}        ОЖ {{u:temp}}'],
     'LAST SHIFT  {{lastGears}}': ['ПЕРЕКЛЮЧЕНИЕ  {{lastGears}}'],
     'BEST {{gBest}}  ·  RANGE {{gMax}} G': ['ПИК {{gBest}}  ·  ШКАЛА {{gMax}} G'],
-    'BEST  {{runBest}} S': ['ЛУЧШЕЕ  {{runBest}} С'],
-    'S': ['С'],
     'OIL {{u:temp}}': ['МАСЛО {{u:temp}}', 'МАСЛО'],
 };
 /** The tokens that say words of ours (hud.js _token); any other token's text goes in as it is. */
 const SPOKEN = /^(slotHead|slotHeadS|slotHeadU):|^(mapHead|eta|warmLine|verdict|runState|holiday)$/;
 /** A template with nothing of ours in it (a number, a song): most of them, seen at once. */
 const OURS = /[A-Z]|\{\{(verdict|holiday|eta)\}\}/;
-/** Letters that are words in one token only: the sides and ways of the g, the hours and minutes of the arrival. */
+/** Letters that are words in one token only: the sides and ways of the g. */
 const LETTERS = {
     gSide: { L: 'Л', R: 'П' }, gFwd: { ACC: 'РАЗГ', BRK: 'ТОРМ' },
-    mapHead: { H: 'Ч', MIN: 'МИН' }, eta: { H: 'Ч', MIN: 'МИН' },
 };
 /** Words that stand together in a theme and take one size: the smallest any of them needs. */
 const SAME = [['FRONT LEFT', 'FRONT RIGHT', 'REAR LEFT', 'REAR RIGHT']];

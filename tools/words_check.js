@@ -33,7 +33,7 @@ const DIR = path.join(APP, 'panel', 'layouts');
 // not themes: the calibration pictures and the picture of BMW's own dials
 const THEMES = fs.readdirSync(DIR).filter((f) => /^[a-z0-9]+\.json$/.test(f)).map((f) => f.slice(0, -5)).filter((n) => ['grid', 'mapcal', 'bmwdials', 'stockmap'].indexOf(n) < 0);
 // what may stay in Latin letters: the drive modes, the units, the G of a g, the gear letters, the badge's own names, the am and pm
-const LATIN = ('COMFORT SPORT ECO PRO PLUS INDIVIDUAL IND ADAPTIVE EFFICIENT HYBRID ELECTRIC DEMO XDRIVE KM KW KM/H MPH MI BAR PSI NM Nm LB-FT V G S L M P R N D C F X X1000 RPM HP AM PM ' +
+const LATIN = ('COMFORT SPORT ECO PRO PLUS INDIVIDUAL IND ADAPTIVE EFFICIENT HYBRID ELECTRIC DEMO XDRIVE KM KW KM/H MPH MI BAR PSI NM Nm LB-FT V G S H MIN L M P R N D C F X X1000 RPM HP AM PM ' +
     'km/h mph km mi bar psi x1000 x min am pm Cat Clusters').split(' ');
 // what the tokens of the engine's own can say (a car that says nothing here would leave them empty)
 const SAYS = {
@@ -178,6 +178,9 @@ const latin = (s) => (s.match(/[A-Za-z][A-Za-z/-]*[0-9]*/g) || []).filter((q) =>
         ok(E.drawn.gear_mode.s === 'ECO PRO' && E.drawn.gear_mode.opts.font === 'head' && E.drawn.speed_hero_u.s === 'KM/H' && E.drawn.speed_head.s === 'ПЕРЕДАЧА' && E.drawn.tFL_head.s === 'ПЕРЕД СЛЕВА',
             '5 Track: ECO PRO and KM/H as they are, in the theme\'s own font, ПЕРЕДАЧА beside them', J([E.drawn.gear_mode.s, E.drawn.speed_hero_u.s, E.drawn.speed_head.s]));
         E.stop();
+        const say = (tpl, says) => (W.said({ _token: (t) => says[t] }, tpl) || [])[0];
+        const best = say('BEST  {{runBest}} S', { runBest: '5.21' }), head = say('{{mapHead}}', { mapHead: 'ARRIVE 18:42 · 1 H 23 MIN · 12 KM' });
+        ok(best === 'ЛУЧШЕЕ  5.21 S' && head === 'ПРИБЫТИЕ 18:42 · 1 H 23 MIN · 12 KM' && W.said({ _token: () => '' }, 'S') === null, '5 the units of time and way stay as the theme has them: S, H, MIN, KM', J([best, head]));
         const run = async (off) => {
             const sent = [], on = W.on;
             if (off) W.on = () => false;
