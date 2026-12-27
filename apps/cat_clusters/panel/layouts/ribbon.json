@@ -959,7 +959,7 @@
       "y": 326,
       "w": 340,
       "h": 53,
-      "text": "{{modeS}}",
+      "text": "{{mode}}",
       "font": "b_val@52",
       "fit": [
         "b_val",

@@ -5496,9 +5496,12 @@ class HudApp {
  *  red zone and every other colour keep theirs, so warnings stay bright. */
 const DIM_ALWAYS = { head: true, accent: true };
 const WARM_DIM = 0.75;
-// 0.45.0: a header strip keeps the contrast its dark words (ink) need: the drive modes' red and blue at 0.6 fell to 2.5:1 and 3:1
+// 0.45.0: a header strip keeps the contrast its dark words (ink) need: the drive modes' red and blue at 0.6 fell to 2.5:1 and
+// 3:1. The small words in the "dim" grey keep it too, on black (Minimal's OIL and WATER were at 2.4:1 at night).
 const HEAD_CONTRAST = 4.6;
-/** The dim k of a header colour c with `ink` on it: k, or as much more as keeps HEAD_CONTRAST (1 at most). */
+const BLACK = [0, 0, 0];
+/** The dim k of a colour c read against `ink` (a header's dark words on it; black under a small grey word): k, or as much
+ *  more as keeps HEAD_CONTRAST (1 at most). */
 function headDim(c, ink, k) {
     if (!Array.isArray(ink)) return k;
     const lum = (q, m) => [0.2126, 0.7152, 0.0722].reduce((sum, w, i) => {
@@ -5517,7 +5520,7 @@ function dimTheme(theme, k) {
         const c = theme[key];
         const rgb = Array.isArray(c) && c.length >= 3;
         const grey = rgb && Math.max(c[0], c[1], c[2]) - Math.min(c[0], c[1], c[2]) < 40;
-        out[key] = rgb && (grey || DIM_ALWAYS[key]) ? (DIM_ALWAYS[key] && key !== 'ink' ? dimBy(c, headDim(c, theme.ink, k)) : dim(c)) : c;
+        out[key] = rgb && (grey || DIM_ALWAYS[key]) ? dimBy(c, DIM_ALWAYS[key] ? headDim(c, theme.ink, k) : key === 'dim' ? headDim(c, BLACK, k) : k) : c;
     });
     if (Array.isArray(theme.warm)) { const kw = Math.max(k, WARM_DIM); out.warm = theme.warm.map((v, i) => (i < 3 ? Math.round(v * kw) : v)); }
     const b = theme.bar;

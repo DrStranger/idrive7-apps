@@ -603,29 +603,33 @@
       "id": "water_label",
       "type": "text",
       "z": 5,
-      "x": 592,
-      "y": 606,
-      "w": 140,
-      "h": 27,
+      "x": 572,
+      "y": 602,
+      "w": 160,
+      "h": 37,
       "text": "{{slotHeadU:6}}",
-      "font": "head",
+      "font": "unit",
       "color": "dim",
-      "align": "right",
-      "showWhen": "!mapUp"
+      "align": "left",
+      "showWhen": "!mapUp",
+      "fit": [
+        "head"
+      ]
     },
     {
       "id": "water",
       "type": "text",
       "z": 5,
-      "x": 742,
-      "y": 595,
-      "w": 140,
-      "h": 45,
+      "x": 736,
+      "y": 586,
+      "w": 150,
+      "h": 60,
       "text": "{{slot:6}}{{slotSuffix:6}}",
-      "font": "small",
+      "font": "y_val",
       "showWhen": "!mapUp",
       "slot": "6",
       "fit": [
+        "small",
         "unit"
       ]
     },
@@ -633,33 +637,37 @@
       "id": "oil_label",
       "type": "text",
       "z": 5,
-      "x": 1086,
-      "y": 606,
-      "w": 140,
-      "h": 27,
+      "x": 1056,
+      "y": 602,
+      "w": 160,
+      "h": 37,
       "text": "{{slotHeadU:7}}",
-      "font": "head",
+      "font": "unit",
       "color": "dim",
       "align": "right",
       "showWhen": [
         "!alertUp",
         "!mapUp"
+      ],
+      "fit": [
+        "head"
       ]
     },
     {
       "id": "oil",
       "type": "text",
       "z": 5,
-      "x": 1230,
-      "y": 595,
-      "w": 134,
-      "h": 45,
+      "x": 1220,
+      "y": 586,
+      "w": 144,
+      "h": 60,
       "text": "{{slot:7}}{{slotSuffix:7}}",
-      "font": "small",
+      "font": "y_val",
       "align": "right",
       "showWhen": "!mapUp",
       "slot": "7",
       "fit": [
+        "small",
         "unit"
       ]
     },

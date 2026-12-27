@@ -918,7 +918,10 @@
       "color": "dim",
       "align": "left",
       "spacing": 1,
-      "conn": 2
+      "conn": 2,
+      "fit": [
+        "head"
+      ]
     },
     {
       "id": "gear",

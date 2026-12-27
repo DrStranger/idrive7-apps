@@ -38,6 +38,17 @@ const hex = (c) => {
     const n = parseInt(c.slice(1, 7), 16);
     return [n >> 16 & 255, n >> 8 & 255, n & 255, c.length === 9 ? parseInt(c.slice(7), 16) : 255];
 };
+const BLACK = [0, 0, 0];
+/** hud.js headDim: how far the night dims a colour read against `ink`, k or as much more as keeps 4.6:1. */
+function readable(c, ink, k) {
+    const lum = (q, m) => [0.2126, 0.7152, 0.0722].reduce((sum, w, i) => {
+        const v = q[i] * m / 255;
+        return sum + w * (v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4));
+    }, 0);
+    let m = k;
+    while (m < 1 && (lum(c, m) + 0.05) / (lum(ink, 1) + 0.05) < 4.6) m = Math.min(1, m + 0.01);
+    return m;
+}
 /** An element's setting, or what stands when it is left out. */
 const val = (e, k) => (e[k] === undefined ? E.ELEMENTS[e.type].keys[k].def : e[k]);
 /** The conditions an element shows under: its group's and its own. */
@@ -109,10 +120,11 @@ function colours(doc) {
         return k;
     };
     const rgba = (c) => (c.charAt(0) === '@' ? pal[c.slice(1)] : hex(c)), dim = nightOf(doc);
-    // as hud.js dimTheme, which goes by the names: the greys and the accent go down, a strong colour stays, so white on blue is lost by night
+    // as hud.js dimTheme, which goes by the names: the greys and the accent go down, a strong colour stays, so white on blue is lost by night;
+    // the accent and "dim" only as far as they stay readable (hud.js headDim)
     const night = (c) => {
         const v = rgba(c), grey = Math.max(v[0], v[1], v[2]) - Math.min(v[0], v[1], v[2]) < 40;
-        const k = c === '@warm' ? Math.max(dim, NIGHT_WARM) : grey || c === '@accent' ? dim : 1;
+        const k = c === '@warm' ? Math.max(dim, NIGHT_WARM) : c === '@accent' ? readable(v, T.ink, dim) : c === '@dim' && grey ? readable(v, BLACK, dim) : grey ? dim : 1;
         return v.map((n, i) => (i < 3 ? Math.round(n * k) : n));
     };
     return { theme: T, name, rgba, night };

@@ -134,7 +134,6 @@ CLUSTER_FONTS = [
     ('b_label', 'Outfit[wght].ttf', 20, UPPER + DIGITS + "' .-", 0, 'SemiBold'),
     ('b_unit', 'Outfit[wght].ttf', 26, UPPER + LOWER + '/+ ', 0, 'Medium'),   # + and space: Ribbon's short drive mode in its smaller font (COMFORT IND)
     ('b_gear', 'Outfit[wght].ttf', 32, DIGITS + 'PRNDSM-', 0, 'SemiBold'),
-    ('b_scale', 'Outfit[wght].ttf', 20, DIGITS, 0, 'Medium'),
     # Map: the scales' numbers and the small gear (wide and heavy: they stand on a glow over a map), the bottom row's
     # values and their units
     ('k_scale', 'Barlow-Medium.ttf', 42, DIGITS + 'PRNDSM-', 1),

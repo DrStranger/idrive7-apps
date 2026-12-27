@@ -563,7 +563,7 @@ const J = (x) => JSON.stringify(x);
 const swOf = (w) => [].concat(w.showWhen === undefined ? [] : w.showWhen);
 const mapSw = (w) => swOf(w).filter((s) => s === 'mapUp' || s === '!mapUp' || s === 'mapWait').map((s) => (s === 'mapWait' ? '!mapUp' : s));   // mapWait: !mapUp, 4 s later
 // the themes that open their window without a rebuild, and the one that builds again
-const LIVE = ['bigmap', 'gt3', 'mview', 'sport', 'track', 'vector'], REBUILT = ['m'];
+const LIVE = ['bigmap', 'cruise', 'gt3', 'mview', 'sport', 'track', 'vector'], REBUILT = ['m'];
 // 0.41.0, "BMW + map": the window is cut out by cluster-render along a line; shared/stock_map.js opens it (tools/stock_map_check.js)
 const CUT = ['stockmap'];
 
@@ -949,14 +949,17 @@ function aboutNotes() {
 
 /* ---------------- 8. the cluster fonts (0.36.0) ---------------- */
 
+const F_DASH = [].concat.apply([], require(path.join(SHARED, 'dash', 'faces.js')).FACES.map((f) => f.sheets));
+
 function clusterFonts() {
     console.log('# 8. (0.36.0) the cluster fonts: every one drawn, baked exactly');
     const files = fs.readdirSync(path.join(APP, 'panel', 'fonts')).filter((f) => /\.json$/.test(f)).map((f) => f.replace(/\.json$/, '')).sort();
     const used = {};
     panelNames().forEach((n) => (readPanel(n).widgets || []).forEach((w) => fontsOfW(w).forEach((f) => { used[f.split('@')[0]] = true; })));
     const code = fs.readdirSync(SHARED).filter((f) => /\.js$/.test(f)).map((f) => fs.readFileSync(path.join(SHARED, f), 'utf8')).join('\n');
+    F_DASH.forEach((f) => { used[f] = true; });         // and by a dashboard of the driver's own
     const idle = files.filter((f) => !used[f] && code.indexOf('\'' + f + '\'') < 0);
-    ok(!idle.length, files.length + ' cluster fonts, each drawn by a layout or named by the engine', idle.join(', '));
+    ok(!idle.length, files.length + ' cluster fonts, each drawn by a layout, by a dashboard\'s face or named by the engine', idle.join(', '));
     const bake = fs.readFileSync(path.join(ROOT, 'tools', 'bake_fonts.py'), 'utf8');
     const list = (/\nCLUSTER_FONTS = \[([\s\S]*?)\n\]/.exec(bake) || [])[1] || '';
     const baked = (list.match(/^\s+\('([a-z0-9_]+)',/gm) || []).map((s) => /'([a-z0-9_]+)'/.exec(s)[1]).sort();

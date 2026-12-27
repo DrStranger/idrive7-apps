@@ -330,7 +330,10 @@
       "text": "{{mode}}",
       "font": "unit",
       "color": "ink",
-      "align": "right"
+      "align": "right",
+      "fit": [
+        "head"
+      ]
     },
     {
       "id": "gear",
