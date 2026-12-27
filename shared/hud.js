@@ -139,6 +139,12 @@
  *             (or a speed too old to show): no pointer and nothing lit, never a zero. The numbers are text widgets.
  *             cluster-render refusing this layer: a layout that can't be drawn (_vitalGone), another one shows
  *             With "mapLive" the map comes and goes by u_hole alone
+ *             "look": "map" (0.45.0, the Map theme itself; shaders.js rimmap): the map right up to the line, no black and no
+ *             grounds over it, so no "melt", "shades" and "digit". "glow" is then how many px the glow at the line takes to go
+ *             out, "foot" how far from the middle of the bottom the line begins, "reach" how far in the pointers go (px),
+ *             "rule" [x, y, w] a line under the speed; the "progress" one is there without a song too. The theme's roles
+ *             (hud_themes.js bigmap) say the rest, for each drive mode: "rim" the line's colour, "tip" the pointers' on the
+ *             scale, rimPx the line's width, rimBand the band's inside it (0: none), rimGlow the glow's strength
  *   limit     image layer; the round sign of the speed camera ahead (cam_draw.js), as wide as the widget; empty without a
  *             camera that has a limit. A layout with one shows a camera under its limit in the warnings box for its first
  *             CAM_PLATE_MS only (_boxNote), then the sign and {{camDist}} alone (0.39.0)
@@ -4163,7 +4169,7 @@ class HudApp {
             if ((w.showWhen || navFx) && w.type !== 'text') base.visible = this._shownNow(w) && !(navFx && this.navShown);   // shown or hidden from the start
             if (this.stock && this.stock.w && w.type !== 'contour') base.visible = false;      // 0.41.0: until the map is there
             if (IMAGE_TYPES[w.type]) ref = c.image(Object.assign({ iw: w.w, ih: w.h }, w.type === 'nav' ? this._navImage(w) : null, base));
-            else ref = c.effect(Object.assign({ fs: w.type === 'swatch' ? calibration.SWATCH : w.type === 'probe' ? calibration.PROBE : shaders[w.type] }, w.type === 'probe' ? w.look : null, base));
+            else ref = c.effect(Object.assign({ fs: w.type === 'swatch' ? calibration.SWATCH : w.type === 'probe' ? calibration.PROBE : shaders[w.look === 'map' ? 'rimmap' : w.type] }, w.type === 'probe' ? w.look : null, base));
             if (!ref) { this.log.warn('widget "' + w.id + '": layer refused'); return; }
             this.placed.push({ c, ref, x: w.x, y: w.y, w: w.w, h: w.h });
         }
@@ -4282,7 +4288,8 @@ class HudApp {
             c.uniform(ref, 'u_path', pts, { type: 'vec2' });
             c.uniform(ref, 'u_arc', arc, { type: 'vec4' });
             c.uniform(ref, 'u_cum', cum, { type: 'float' });
-            c.uniform(ref, 'u_scale', [sc[0], sc[1], L.len, w.glow]);
+            const map = w.look === 'map', px = (k, v) => (isNum(t[k]) ? t[k] : v);      // 0.45.0: the Map theme's own look (shaders.js RIMMAP)
+            c.uniform(ref, 'u_scale', [sc[0], sc[1], map ? w.foot : L.len, w.glow]);
             const sp = us ? w.speed.us : w.speed.metric, st = sp.steps, n = sp.marks.length - 1;
             const wide = sp.marks.findIndex((v) => v >= 100);
             c.uniform(ref, 'u_tickL', [n].concat(st.slice(0, 3)));
@@ -4294,7 +4301,12 @@ class HudApp {
             const g = w.gauges || [0, 0, 40, 0];
             c.uniform(ref, 'u_side', g);
             c.uniform(ref, 'u_hole', this._hole(w));
-            c.uniform(ref, 'u_melt', w.melt || [60, 40, 46, 90]);
+            if (map) {
+                c.uniform(ref, 'u_rim', [px('rimPx', 5.6) / 2, px('rimBand', 0), px('rimGlow', 1), w.reach]);
+                c.uniform(ref, 'u_rule', [w.rule[0] - w.x, w.rule[1] - w.y, w.rule[2], 0]);
+                c.uniform(ref, 'u_rimC', rgb(color(t, 'rim')));
+                c.uniform(ref, 'u_tip', rgb(color(t, 'tip')));
+            } else c.uniform(ref, 'u_melt', w.melt || [60, 40, 46, 90]);
             c.uniform(ref, 'u_line', rgb(color(t, w.lineColor || 'line')));
             c.uniform(ref, 'u_glow', rgb(color(t, w.glowColor || 'arc')));
             c.uniform(ref, 'u_hot', rgb(t.hot));
@@ -5271,8 +5283,11 @@ class HudApp {
             const on = sh.map((g) => (g ? g[0] + ',' + g[2] : '-')).join('|');
             if (force || red !== x.redOn) { x.redOn = red; x.c.uniform(x.ref, 'u_red', [x.red[0], x.red[1], red, x.glowK || 1]); }
             const pct = w.progress && this._mediaOn() ? this._raw('mediaPct') : null, pq = isNum(pct) ? Math.round(part(pct / 100) * w.progress[2]) / w.progress[2] : -1;
-            if (force || pq !== x.prog) { x.prog = pq; x.c.uniform(x.ref, 'u_prog', pq < 0 ? [0, 0, 0, 0] : [w.progress[0] - w.x, w.progress[1] - w.y, w.progress[2], pq]); }
-            if (force || on !== x.shadeOn) {
+            if (force || pq !== x.prog) { x.prog = pq; x.c.uniform(x.ref, 'u_prog', pq < 0 && w.look !== 'map' ? [0, 0, 0, 0] : [w.progress[0] - w.x, w.progress[1] - w.y, w.progress[2], pq]); }
+            if (w.look === 'map') {      // the shift lights are of any colour, the map under them too: a shadow while they are lit
+                const l = this.lightsOn ? (this.shown || []).find((v) => v.type === 'lights') : null, k = l ? l.y : -1;
+                if (force || k !== x.lampsAt) { x.lampsAt = k; x.c.uniform(x.ref, 'u_lamps', l ? [l.x - w.x, l.y - w.y, l.w, l.h] : [0, 0, 0, 0]); }
+            } else if (force || on !== x.shadeOn) {
                 x.shadeOn = on;
                 const u = [];
                 for (let i = 0; i < RIM_SHADES; i++) { const g = sh[i]; u.push(g ? g[0] + g[2] / 2 - w.x : 0, g ? g[1] + g[3] / 2 - w.y : 0, g ? g[2] / 2 : 0, g ? g[3] / 2 : 0); }

@@ -230,6 +230,7 @@ class Layouts {
                 if (!(Math.abs(shape / part - 1) < 0.01)) bad(at + ' "holePart" is not of the window\'s shape (' + part.toFixed(3) + ', the window ' + shape.toFixed(3) + ')');
             }
             if (w.type === 'rim') {      // hud.js RIM_SHADES; what the shader can't tell
+                if (w.look !== undefined && !(w.look === 'map' && w.foot > 0 && w.reach > 0 && ['rule', 'progress'].every((k) => Array.isArray(w[k]) && w[k].length === 3 && w[k].every((v) => typeof v === 'number')))) bad(at + ' "look" is "map" alone, with "foot", "reach", "rule" and "progress" [x, y, w]');
                 const whole = (st, n) => Array.isArray(st) && st.length >= n && st.length <= 5 && st.every((v) => Number.isInteger(v) && v >= 0) && st[0] > 0;
                 const sp = w.speed || {};
                 if (!['metric', 'us'].every((k) => sp[k] && Array.isArray(sp[k].marks) && sp[k].marks.length > 2 && sp[k].marks.every((v, j, a) => typeof v === 'number' && (!j || v > a[j - 1])) && whole(sp[k].steps, 3))) bad(at + ' "speed" must have metric and us: rising "marks" and "steps"');

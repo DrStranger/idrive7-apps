@@ -135,7 +135,7 @@ export const defOf = (e: Element, k: string): unknown => dash.ELEMENTS[e.type]?.
 export const val = (e: Element, k: string): unknown => (e[k] === undefined ? defOf(e, k) : e[k]);
 export const shapeOf = (e: Element) => dash.SHAPES.find((s) => s.id === e.shape) || dash.SHAPES[0]!;
 
-/** The map in its frame has one place, the released theme's: this much of the screen (shared/dash/rim.js FRAME). */
+/** The map in its frame has one place: this much of the screen (shared/dash/rim.js FRAME). */
 export const RIM_BOX: Rect = { x: 30, y: 52, w: 1860, h: 596 };
 
 /** Where an element stands. */

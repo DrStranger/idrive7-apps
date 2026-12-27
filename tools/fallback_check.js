@@ -530,8 +530,8 @@ const STAGES = {
             'the speed scale gone': [other((l, r) => { r.speed = {}; }), /./],
             'the map\'s window outside the phone\'s picture': [other((l, r) => { r.holePart = [0, 200, 1088, 364]; }), /"holePart" must be/],
         };
-        // each of the three fonts made for it, missing
-        ['k_scale', 'k_label', 'k_val'].forEach((f) => { parts['its font ' + f + ' missing'] = [other((l) => { l.widgets.filter((w) => w.font === f).forEach((w) => { w.font = f + '_gone'; }); }), new RegExp('font "' + f + '_gone"')]; });
+        // each of the fonts of its numbers, its speed, its gear and its small print, missing
+        ['s_speed@38', 's_speed@92', 's_gear@66', 'k_label', 'c_val@46'].forEach((f) => { parts['its font ' + f + ' missing'] = [other((l) => { l.widgets.filter((w) => w.font === f).forEach((w) => { w.font = 'gone_' + f; }); }), new RegExp('font "gone_' + f.split('@')[0] + '"')]; });
         for (const what of Object.keys(parts)) {
             // no other theme can stand in: Minimal; then with one that drew before: that one
             const E = await engine({ values: { c_hudLayout: 'bigmap' }, files: { 'bigmap.json': parts[what][0], 'track.json': '{' } }), h = E.h, first = h.fallback;
@@ -648,7 +648,8 @@ const STAGES = {
     /* ---------------- 10d. Map on a car with the driver camera (visible.js CAMERA) ---------------- */
     {
         const C = require(path.join(SHARED, 'visible.js')).CAMERA;
-        const under = (h) => h.shown.filter((w) => w.type !== 'rim' && w.x < C[2] && C[0] < w.x + w.w && w.y < C[3]).map((w) => w.id);
+        const pad = (w) => (w.shadow ? 2 * w.shadow.r : 0);      // 0.45.0: a text's shadow may lie under it, its letters not
+        const under = (h) => h.shown.filter((w) => w.type !== 'rim' && w.x + pad(w) < C[2] && C[0] < w.x + w.w - pad(w) && w.y + pad(w) < C[3]).map((w) => w.id);
         const E = await engine({ values: { c_hudLayout: 'bigmap', c_cameraNotch: true } }), h = E.h, L = h.shown.find((w) => w.id === 'lights');
         const F = await engine({ values: { c_hudLayout: 'bigmap' } }), l = F.h.shown.find((w) => w.id === 'lights');
         ok(!under(h).length && L.y >= C[3] && J(under(F.h)) === J(['lights']) && l.y < L.y && J(h._wings(L)) === J(F.h._wings(l)),
