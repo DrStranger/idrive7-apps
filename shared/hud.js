@@ -2611,7 +2611,7 @@ class HudApp {
                 if (!roles.some((r) => typeof r === 'string' && String(color(was, r)) !== String(color(this.theme, r)))) return;
             }
             n++;
-            this._guard('mode look', () => { if (w.type === 'text') this._update(x, Date.now(), true); else this._dress(x); });
+            this._guard('mode look', () => { if (w.type === 'text') this._update(x, Date.now(), true); else this._dress(x, true); });
         });
         this.log.info('mode look ' + (this.modeLook || "the theme's own") + ': ' + n + ' of ' + this.widgets.size + ' widgets recoloured in ' + (Date.now() - t0) + ' ms');
     }
@@ -4190,8 +4190,8 @@ class HudApp {
     }
 
     /** Everything a widget's layer is told that does not change while it drives: its shape and the theme's colours; then its
-     *  values. Once when it is made, and again when the colours change (_relook). */
-    _dress(x) {
+     *  values. Once when it is made, and again (`again`) when the colours change (_relook). */
+    _dress(x, again) {
         const w = x.w, c = x.c, ref = x.ref, t = this.theme;
         x.zoneKey = null;                         // the layout's own zone colours go up below: a cell's sensor sets its own again (_slotZones)
         if (w.type === 'atext') {
@@ -4411,6 +4411,7 @@ class HudApp {
             c.uniform(ref, 'u_c1', rgb(color(t, w.dot || 'fg')));
             c.uniform(ref, 'u_c3', rgb(t.hot));
             c.uniform(ref, 'u_envC', rgb(color(t, w.envColor || 'fg')));
+            if (again) return;                    // the dot, its trail and the envelope stay: the next tick moves them on (hidden: nothing)
             c.uniform(ref, 'u_trail', new Array(32).fill(0), { type: 'vec4' });
             x.gEnv = this._gEnvAsset(x);
             if (x.gEnv) c.bind(ref, 'u_env', x.gEnv);

@@ -50,7 +50,9 @@ function watch(h) {
         },
     };
 }
-const diff = (a, b) => Object.keys(Object.assign({}, a, b)).filter((k) => a[k] !== b[k]);
+// a uniform sent as 0,0,0 is one that was never sent: the shader's own colour (hud.js _lookColor)
+const val = (o, k) => (o[k] === undefined || o[k] === '[0,0,0]' ? '' : o[k]);
+const diff = (a, b) => Object.keys(Object.assign({}, a, b)).filter((k) => val(a, k) !== val(b, k));
 const say = (l) => l.slice(0, 6).join(', ') + (l.length > 6 ? ' ... ' + l.length : '');
 
 (async () => {
