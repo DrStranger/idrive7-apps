@@ -367,6 +367,14 @@ Module._load = function (req) {
         m.__bench = true;
         return m;
     }
+    // no theme waits for its trial on the bench: a workbench that shows Track for a theme being drawn is none. What the guard does after a
+    // loss stays. BENCH_GUARD=1: as in the car
+    if (req === './theme_guard' && typeof m === 'function' && !m.__bench && process.env.BENCH_GUARD !== '1') {
+        const real = m.prototype._load;
+        m.prototype._load = function () { const r = real.apply(this, arguments); r.ok = true; return r; };
+        m.__bench = true;
+        return m;
+    }
     if (req === './hud' && typeof m === 'function' && !m.__bench) {
         if (!m.__benchWrapped) m.__benchWrapped = wrapEngine(m);
         return m.__benchWrapped;
