@@ -45,6 +45,19 @@ function menu() {
 // 0.38: they never speak of removing the old map app: only the card on the main screen does, once it is safe (page_status.js)
 const NEWS = [
     {
+        v: '0.45.1',
+        head: () => L('the {0} theme drawn anew, the cluster guarded', L('Map')),
+        items: () => [
+            [L('In 0.45.0 the {0} theme could restart the cluster on the road. It is drawn anew', L('Map')), L('Not tried in a car yet: its first time is parked')],
+            [L('A theme new to this car is first shown parked, for 60 seconds'), L('{0} needs no trial. On the road it stays, or BMW\'s own cluster', 'Track')],
+            [L('Did the displays go dark with a theme? It does not come back by itself'), L('BMW\'s own cluster stays until you pick a theme, parked')],
+        ],
+        todo: () => [
+            L('Stopped, with the lever in P: pick a theme and wait 60 seconds'),
+            L('Warnings about the brakes or the assistants still there after a night? Have a workshop look'),
+        ],
+    },
+    {
         v: '0.45',
         head: () => L('the themes follow the drive mode, and a new {0}', L('Map')),
         items: () => [
@@ -66,18 +79,6 @@ const NEWS = [
         ],
         todo: () => [
             L('Parked: does the map reach the scales all round, with nothing black between? If not, change its edge: {0}', menu('More', 'Cluster look')),
-        ],
-    },
-    {
-        v: '0.43',
-        head: () => L('a new app, Faults: read the car\'s errors and clear them'),
-        items: () => [
-            [L('The app Faults reads what the control units have stored and says it in plain words'), L('It is in the Store')],
-            [L('It clears too, parked only: hold the red button for two seconds and let go'), L('Cat Clusters itself clears nothing')],
-            [L('With your own server the same list is on its site and in the phone app'), L('Cat Clusters passes it on by itself')],
-        ],
-        todo: () => [
-            L('Install Faults in the Store. The first time only read, parked'),
         ],
     },
 ];

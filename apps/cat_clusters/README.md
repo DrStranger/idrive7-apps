@@ -93,6 +93,17 @@ Gone in 0.36.0: «Проверки» with the CarPlay mirror test, the HUD slot 
 
 Every theme fills the cluster and shows its own clock, range and outside temperature along the bottom, in the theme's style. Only BMW's gear letter at the bottom right stays uncovered: when a theme covers it, BMW draws a black box over the theme (issue #5). Every theme shows the drive mode (Comfort, Sport and so on) next to the gear, and since 0.45.0 its colours say it too: red in SPORT, orange in SPORT PLUS, blue in ECO PRO, the theme's own in COMFORT ([more](#off-and-drive-modes)). On M cars and some others, like the G22 4 Series, BMW still draws two boxes; turn on Leave BMW's bottom strip clear and the theme ends just above BMW's strip, which then shows BMW's own clock, range and outside temperature.
 
+### A theme's first time, and when the displays go dark
+
+Since 0.45.1. A drawing that the instrument cluster can't manage makes it restart: for some seconds it is dark, without the speed and the warnings, and faults may stay until the car has slept. The «Карта» of 0.45.0 did that on the road, twice in a minute, because the app put it up again. That theme is drawn anew, and M, M view, Vector and Sport are drawn in small parts too. What exactly in the old drawing did it is not known, and the new ones have not been on a car yet, so:
+
+- **A theme new to your car is first shown for 60 seconds, parked** (the lever in P), with a demo drive. Without a fault it stays, and from then on it is chosen as ever, on the road and by drive mode. Track, and on the HUD Daily and Cruise, need no trial. An update that changes a theme's drawing asks for its trial again.
+- **On the road** a theme without its trial is not shown, whether you pick it or a drive mode does: the theme that is up stays if it has had its trial, else BMW's own cluster shows, and the page says why. The arrows pass over such themes.
+- **When the displays go dark under a theme**, that theme is taken off («снята» in the gallery), and BMW's own cluster and HUD show, also after the app or iDrive has started anew. Nothing of ours comes back until you pick a theme yourself, parked. The one taken off can be tried again, with a trial.
+- The car switching off or on, iDrive restarting and an update of cluster-render are no fault of a theme.
+- **If warnings about the brakes or the assistants are still there after a night**, have a workshop look at the car.
+- What a trial can't tell: more than its 60 seconds, and, without the phone, how the theme runs with the phone's map in it.
+
 ### BMW + map
 
 «BMW + карта», since 0.41.0: BMW's own cluster stays as it is, its scales, pointers, glow, fuel and temperature, bottom row and lamps, and the phone's map fills all of the space between the dials, up to their glow: BMW's numbers stand on the map and nothing round it is black. Since 0.44.0 it does so at the top as well, where a black strip was left before (the outline was measured anew, beside a grid of pixels on a car's panel); a car's lettering between the two scales («M135i») stands on the map as the numbers do, and BMW's own map, which may lie under ours, is not seen under the phone's arrow. There is no frame and no plate. cluster-render cuts the map out along a soft outline, and in a band along it the map is a little dimmer and lets BMW's own picture through (at night a little more of it), so its numbers and pointers read on a map that is white by day too. On the map stand only:

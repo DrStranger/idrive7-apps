@@ -953,6 +953,16 @@ Object.assign(RU, {
     'Smooth the map': 'Сглаживать карту',
     'Cluster renderer can\'t smooth it just now': 'Cluster renderer сейчас не может её сгладить',
     'Nothing to set up': 'Настраивать ничего не нужно',
+    // «Что нового» 0.45.1
+    'the {0} theme drawn anew, the cluster guarded': 'тема «{0}» нарисована заново, приборы под защитой',
+    'In 0.45.0 the {0} theme could restart the cluster on the road. It is drawn anew': 'В 0.45.0 тема «{0}» могла на ходу перезапустить приборы. Она нарисована заново',
+    'Not tried in a car yet: its first time is parked': 'В машине ещё не проверена: первый показ на стоянке',
+    'A theme new to this car is first shown parked, for 60 seconds': 'Новая для машины тема сначала идёт 60 секунд на стоянке',
+    '{0} needs no trial. On the road it stays, or BMW\'s own cluster': '«{0}» без пробы. На ходу остаётся она или приборы BMW',
+    'Did the displays go dark with a theme? It does not come back by itself': 'Погасли приборы с нашей темой — сама она больше не включится',
+    'BMW\'s own cluster stays until you pick a theme, parked': 'Будут приборы BMW, пока вы не выберете тему на стоянке',
+    'Stopped, with the lever in P: pick a theme and wait 60 seconds': 'На стоянке, с рычагом в P, выберите тему и подождите 60 секунд',
+    'Warnings about the brakes or the assistants still there after a night? Have a workshop look': 'Предупреждения о тормозах или помощниках не пропали за ночь? Заезжайте в сервис',
     // «Что нового» 0.45
     'the themes follow the drive mode, and a new {0}': 'темы меняются с режимом езды, новая «{0}»',
     'SPORT turns the themes red, SPORT PLUS orange, ECO PRO blue, at once': 'В SPORT темы сразу краснеют, в SPORT PLUS оранжевые, в ECO PRO синие',
@@ -967,15 +977,6 @@ Object.assign(RU, {
     'A new Cluster renderer smooths the map: streets and letters without steps': 'С новым Cluster renderer карта сглажена: улицы и буквы без ступенек',
     'It goes off here: {0}': 'Выключить можно здесь: {0}',
     'Parked: does the map reach the scales all round, with nothing black between? If not, change its edge: {0}': 'На стоянке: карта доходит до шкал со всех сторон, без черноты между ними? Если нет, смените край: {0}',
-    // «Что нового» 0.43
-    'a new app, Faults: read the car\'s errors and clear them': 'новое приложение «Ошибки»: прочитать и сбросить',
-    'The app Faults reads what the control units have stored and says it in plain words': 'Приложение «Ошибки» читает память блоков и простыми словами говорит, что это',
-    'It is in the Store': 'Оно в Store',
-    'It clears too, parked only: hold the red button for two seconds and let go': 'Оно же сбрасывает, только на стоянке: держите красную кнопку две секунды и отпустите',
-    'Cat Clusters itself clears nothing': 'Сам Cat Clusters ничего не сбрасывает',
-    'With your own server the same list is on its site and in the phone app': 'Если есть свой сервер, этот же список на его сайте и в приложении на телефоне',
-    'Cat Clusters passes it on by itself': 'Cat Clusters передаёт его сам',
-    'Install Faults in the Store. The first time only read, parked': 'Поставьте «Ошибки» в Store. Первый раз только прочитайте, на стоянке',
 });
 Object.assign(RU, {
     'Map': 'Карта',
@@ -1801,7 +1802,6 @@ Object.assign(RU, {
     'The themes are off': 'Темы отключены',
     'The themes may show again.': 'Темы снова можно включать.',
     'The cluster went dark and restarted with the themes {0} and {1}. Which of them did it can\'t be told.': 'Приборы погасли и перезапустились с темами «{0}» и «{1}». Из-за какой — не понять.',
-    'Most likely it was too heavy.': 'Скорее всего, она слишком тяжёлая.',
     'What happened': 'Что случилось',
     'Now': 'Сейчас',
     'BMW\'s own cluster and HUD show, with the speed and all warnings. A theme does not come back by itself.': 'Показаны приборы и HUD от BMW: на них скорость и все предупреждения. Сама тема не вернётся.',

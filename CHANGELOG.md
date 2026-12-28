@@ -4,6 +4,15 @@ Newest first. Dates are when the build was pushed.
 
 ## Dec 28 2026
 
+- **Cat Clusters 0.45.1: «Карта» drawn anew, and no theme restarts the cluster twice.** Update: the «Карта» of 0.45.0 could restart the instrument cluster on the road. Nothing to set up; cluster-render stays 0.9.10.
+  - **What happened.** On a car 0.45.0's «Карта» took the cluster's display down one second after it was shown, and again two seconds after the app had put it up by itself. For some seconds there was no speed and no warnings, and check messages came after it. No other theme did that. What in the drawing does it is not known: neither its size nor its load was beyond themes that ran.
+  - **«Карта» is drawn anew**, by small parts in place of one large drawing over the whole cluster, without the loops and the angles worked out at every pixel that only the old one had. M, M view, Vector and Sport are made the same way, and so is the map's line in your own dashboards. They look as they did; the top arc of M view is a little smoother.
+  - **A theme's first time is parked.** One that has not run in your car yet is shown for 60 seconds, with the lever in P, and stays when nothing goes wrong. On the road the theme you have stays, or BMW's own cluster, and the page says why. Track needs no trial, nor do Daily and Cruise on the HUD: they are what ran on a car. After this update every other theme asks for its trial once.
+  - **If the displays go dark under a theme**, it is taken off at the first time, not the second: BMW's own cluster and HUD show, also after the app or iDrive has started anew, until you pick a theme yourself, parked. The main screen says so in one line, with what to do. The car switching off and iDrive restarting are not held against a theme.
+  - **A drive mode's colours** come over a few tenths of a second and not in one go.
+  - For developers: `shared/theme_guard.js`, `shared/fx_parts.js`, and `tools/shader_budget.js` now fails a cluster theme that asks more than what ran for hours on a car, or has the constructs of the drawing that failed (`docs/DEVELOPING.md`).
+  - Not checked on a car yet: none of the new drawings has run on one, and «inside what ran» is not the same as proved. That is what the trial is for; it proves 60 seconds, and without the phone it says nothing of the theme with the map in it.
+  - Checks, 0 failed: `theme_guard_check` (new) 176, `budget_check` (new) 50, `mode_look_check` 328, `hud_fit_check` 221, `user_dash_check` 185, page_check 640.
 - **Receiver 0.47.0: boost in bar everywhere.** Nothing to set up. The trip pages, their charts and the old pages show boost and the air pressure in bar, the same number as on the cluster (they were in kPa); so does the merged RaceBox CSV for Telemetry Overlay (`car boost FES (bar)`). The recordings, the trip's own CSV, OpenLap and VBO files keep kPa, as their column names say.
 
 ## Dec 27 2026

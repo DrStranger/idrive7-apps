@@ -117,7 +117,7 @@ const guard = {
         const names = one.map((h) => nameOf(p, h.t, h.name)).filter((n, i, all) => all.indexOf(n) === i);
         const code = (x[0] || {}).code, dark = code !== 'link' && code !== 'died' && code !== 'file';
         const happened = !held.length ? L('The themes may show again.') : names.length > 1 && dark ? L('The cluster went dark and restarted with the themes {0} and {1}. Which of them did it can\'t be told.', names[0], names[1])
-            : what(p, one.length ? one[0].t : 'panel', one.length ? one[0].name : null, code) + '.' + (dark && names.length ? ' ' + L('Most likely it was too heavy.') : '');
+            : what(p, one.length ? one[0].t : 'panel', one.length ? one[0].name : null, code) + '.';
         const rows = [
             [L('What happened'), happened],
             [L('Now'), held.length ? L('BMW\'s own cluster and HUD show, with the speed and all warnings. A theme does not come back by itself.') : L('Pick a theme as ever.')],

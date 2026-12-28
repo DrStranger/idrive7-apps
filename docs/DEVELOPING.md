@@ -179,8 +179,8 @@ node tools/user_dash_check.js --only=4,6      # some of its parts; --verbose
 
 ## The guard over the themes (0.45.1)
 
-A picture too heavy for it restarts the instrument cluster, while driving as well: 0.45.0's Map did, twice in a minute, because the engine put it
-up again by itself. `shared/theme_guard.js` (one for both engines, made in `main.js` before them; its head says every rule) sees to it that a
+A picture it can't draw in time restarts the instrument cluster, while driving as well. 0.45.0's Map did, twice in a minute, because the engine put
+it up again by itself; what in its shader does it is not known. `shared/theme_guard.js` (one for both engines, made in `main.js` before them; its head says every rule) sees to it that a
 theme can do that once, and none for the first time on the road.
 
 - **Without it nothing of ours is drawn**: an engine is not made when the guard did not start.

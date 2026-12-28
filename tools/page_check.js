@@ -82,7 +82,7 @@
  * и SPORT+ · шкала 1,2 g»; app.json c_gBall after c_badgeBMW ("reset": 1), "gBall" the cluster's own in main.js, the
  * kit's catalog in Russian (and the cameras' still).
  * 0.34 (newsChecks, «Что нового», shared/page_news.js): the notes newest first, the newest of app.json's version, 3
- * kept (0.45: 0.45, 0.44, 0.43), 1-5 lines and 0-2 to do each in en and ru, every menu name in them a name the page
+ * kept (0.45.1: 0.45.1, 0.45, 0.44), 1-5 lines and 0-2 to do each in en and ru, every menu name in them a name the page
  * draws; the Russian words of the review (the layout «Авто», no «огни»); the notes for the driver only (no menu path
  * into a developer's view in any version's notes); only page.js loads the file; a new data folder shows no line; an update shows «Обновлено до <v> · Что нового» first (12
  * places, the controller's order with «Камеры»), it opens the view and goes, also at the next start; a visit counts
@@ -1285,9 +1285,9 @@ function mainChecks(w, s, state) {
 
 /** What the spec says a view shows (Russian words, checked on the Russian run). */
 const EXPECT = {
-    // 0.45: the newest notes: the modes' colours and where they go off, the new Map, every theme; what to press parked, and Faults
-    news: [/^ЧТО ДЕЛАТЬ$/, /^В SPORT темы сразу краснеют, в SPORT PLUS оранжевые, в ECO PRO синие$/, /^Выключить можно здесь: «Ещё» › «Темы по режимам»$/, /^Тема «Карта» новая: карта телефона до самого края, цифры прямо на ней$/,
-        /^Все темы поправлены: /, /^На стоянке нажмите SPORT, потом ECO PRO\. Цвета меняются\?$/, /^Поставьте «Ошибки» в Store: теперь они встанут$/, /Эта страница всегда в «Ещё»/],
+    // 0.45.1: the newest notes: Map could restart the cluster and is drawn anew, a new theme parked first, none comes back by itself; what to do parked
+    news: [/^ЧТО ДЕЛАТЬ$/, /^В 0\.45\.0 тема «Карта» могла на ходу перезапустить приборы\. Она нарисована заново$/, /^В машине ещё не проверена: первый показ на стоянке$/, /^Новая для машины тема сначала идёт 60 секунд на стоянке$/, /^«Track» без пробы\. На ходу остаётся она или приборы BMW$/,
+        /^Погасли приборы с нашей темой — сама она больше не включится$/, /^Будут приборы BMW, пока вы не выберете тему на стоянке$/, /^На стоянке, с рычагом в P, выберите тему и подождите 60 секунд$/, /^Предупреждения о тормозах или помощниках не пропали за ночь\? Заезжайте в сервис$/, /Эта страница всегда в «Ещё»/],
     more: [/^Что нового$/, /Темы по режимам/, /Датчики в темах/, /Вид приборов/, /Вид HUD/, /HUD: положение/, /Предупреждения и лампы/, /G-метр/, /Машина и единицы/, /(^| )Демо( |$)/, /Самописец/, /^Сервер$/, /^О приложении$/],
     p1: [/Менять тему с режимом езды/, /COMFORT/, /SPORT/, /ECO PRO/],
     p3: [/Шильдик/, /Сама карта — в карточке «Карта» на главном экране\./, /Ночью темнее/, /Показывать наддув/, /Предупреждения BMW внутри темы/, /Не закрывать нижнюю полосу BMW/, /Праздничное оформление/],
@@ -2084,7 +2084,7 @@ function appJson() {
     ok(ul && ul.type === 'choice' && ul.default === 'auto' && JSON.stringify((ul.options || []).map((o) => o[0])) === '["auto","ru","en"]', 'app.json: uiLanguage (auto, ru, en; auto)', JSON.stringify(ul));
     const main = (APP_JSON.screens || []).find((x) => x.name === 'MAIN');
     ok(main && JSON.stringify(main.buttons) === JSON.stringify([['BTN_SETTINGS', 'All settings']]), 'app.json: the MAIN screen has only BTN_SETTINGS "All settings"', JSON.stringify(main && main.buttons));
-    ok(APP_JSON.version === '0.45.0', 'app.json: version 0.45.0', APP_JSON.version);
+    ok(APP_JSON.version === '0.45.1', 'app.json: version 0.45.1', APP_JSON.version);
     const shared = APP_JSON.shared || [];
     const want = ['page_text.js', 'page_status.js', 'page_views.js', 'pick_sheet.js', 'alerts_demo.js', 'page_recorder.js',
         'rec_format.js', 'rec_store.js', 'rec_signals.js', 'recorder.js', 'rec_upload.js', 'rec_roots.js', 'woc_ctl.js', 'page_map.js',
@@ -4057,8 +4057,8 @@ async function newsChecks() {
         try { return NW.NEWS.map((n) => ({ v: n.v, head: n.head(), items: n.items(), todo: n.todo() })); } finally { i18n.forceLanguage('en'); }
     };
     // N9a the notes: newest first, the newest is app.json's version (or the next one's, written before app.json is raised),
-    // KEEP 3 (0.45, 0.44, 0.43), each 1-5 lines and at most 2 to do
-    await sub('the notes newest first, the newest of app.json\'s version, KEEP 3 (0.45, 0.44, 0.43; no 0.42), 1-5 lines and 0-2 to do each, in en and ru', (name) => {
+    // KEEP 3 (0.45.1, 0.45, 0.44), each 1-5 lines and at most 2 to do
+    await sub('the notes newest first, the newest of app.json\'s version, KEEP 3 (0.45.1, 0.45, 0.44; no 0.43), 1-5 lines and 0-2 to do each, in en and ru', (name) => {
         const bad = [];
         NW.NEWS.forEach((n, i) => { if (i && NW.cmp(NW.NEWS[i - 1].v, n.v) <= 0) bad.push('order ' + NW.NEWS[i - 1].v + ' ' + n.v); });
         const mm = (v) => String(v).split('.').slice(0, 2).join('.');
@@ -4066,7 +4066,7 @@ async function newsChecks() {
         if (mm(latest) === next) info('«Что нового»', latest + ' is written, app.json is still ' + APP_JSON.version + ': raise it with the release');
         else if (mm(latest) !== mm(APP_JSON.version)) bad.push('newest ' + latest + ' for app.json ' + APP_JSON.version);
         if (NW.KEEP !== 3 || NW.NEWS.length > NW.KEEP) bad.push(NW.NEWS.length + ' versions, KEEP ' + NW.KEEP + ' (3: this one and the 2 before it)');
-        if (J(NW.NEWS.map((n) => n.v)) !== J(['0.45', '0.44', '0.43'])) bad.push('the versions ' + NW.NEWS.map((n) => n.v).join(' ') + ' (0.45 0.44 0.43)');
+        if (J(NW.NEWS.map((n) => n.v)) !== J(['0.45.1', '0.45', '0.44'])) bad.push('the versions ' + NW.NEWS.map((n) => n.v).join(' ') + ' (0.45.1 0.45 0.44)');
         ['ru', 'en'].forEach((lang) => {
             notesIn(lang).forEach((n) => {
                 if (!(n.items.length >= 1 && n.items.length <= 5)) bad.push(lang + ' ' + n.v + ' ' + n.items.length + ' lines');
@@ -4098,7 +4098,7 @@ async function newsChecks() {
     });
     // N9d (0.36) the notes for the driver: no menu path into a developer's view (they are behind the hidden mode), in any
     // version's notes, «ЧТО ДЕЛАТЬ» included
-    await sub('the notes for the driver: no «Проверки», «Подробности для разработчика», «Разработчик», «Общее», «Сигналы», «Калибровка» or «Bluetooth» in any version\'s notes; what 0.43 to 0.45 must say', (name) => {
+    await sub('the notes for the driver: no «Проверки», «Подробности для разработчика», «Разработчик», «Общее», «Сигналы», «Калибровка» or «Bluetooth» in any version\'s notes; what 0.44 to 0.45.1 must say', (name) => {
         const bad = [], src = fs.readFileSync(path.join(SHARED, 'page_news.js'), 'utf8');
         const DEV = ['Checks', 'Developer details', 'Developer', 'General', 'Signals', 'Calibration', 'Bluetooth'];
         (src.match(/\bmenu\(([^)]*)\)/g) || []).forEach((m) => DEV.forEach((k) => { if (m.indexOf("'" + k + "'") >= 0) bad.push('menu ' + k + ': ' + m); }));
@@ -4108,10 +4108,13 @@ async function newsChecks() {
         const c = ru.find((x) => x.v === '0.45');
         if (!c || c.items.length !== 3 || c.todo.length !== 2) bad.push('0.45: ' + (c ? c.items.length + ' lines, ' + c.todo.length + ' to do' : 'none'));
         else if (!/SPORT .*SPORT PLUS .*ECO PRO/.test(c.items[0][0]) || !/«Темы по режимам»$/.test(c.items[0][1]) || !/^Тема «Карта» новая/.test(c.items[1][0]) || !/^На стоянке/.test(c.todo[0]) || !/«Ошибки»/.test(c.todo[1])) bad.push('0.45, what: ' + all(c).join(' / '));
-        // 0.43: the app Faults: where it is, that it clears parked only and how, that this app clears nothing, and to read first
-        const f = ru.find((x) => x.v === '0.43');
-        if (!f || f.items.length !== 3 || f.todo.length !== 1) bad.push('0.43: ' + (f ? f.items.length + ' lines, ' + f.todo.length + ' to do' : 'none'));
-        else if (!/«Ошибки»/.test(f.items[0][0]) || !/Store$/.test(f.items[0][1]) || !/только на стоянке: держите .* две секунды и отпустите$/.test(f.items[1][0]) || !/ничего не сбрасывает$/.test(f.items[1][1]) || !/только прочитайте/.test(f.todo[0])) bad.push('0.43, what: ' + all(f).join(' / '));
+        // 0.45.1: which theme and what it did, that it is not tried yet, the trial parked, no coming back by itself, the workshop; no cause named
+        const f = ru.find((x) => x.v === '0.45.1');
+        if (!f || f.items.length !== 3 || f.todo.length !== 2) bad.push('0.45.1: ' + (f ? f.items.length + ' lines, ' + f.todo.length + ' to do' : 'none'));
+        else if (!/«Карта» .*перезапустить приборы/.test(f.items[0][0]) || !/ещё не проверена/.test(f.items[0][1]) || !/60 секунд на стоянке$/.test(f.items[1][0]) || !/сама она больше не включится$/.test(f.items[2][0]) || !/с рычагом в P/.test(f.todo[0]) || !/сервис$/.test(f.todo[1]) || all(f).some((t) => /тяжёл|потому что|из-за/i.test(t))) bad.push('0.45.1, what: ' + all(f).join(' / '));
+        // ... and the one theme it names as free of a trial is the only one of the cluster's in the guard's table
+        const free = Object.keys(require(path.join(SHARED, 'theme_load.js')).panel).filter((n) => require(path.join(SHARED, 'theme_load.js')).panel[n][1] === 1);
+        if (free.join() !== 'track' || !f || !/^«Track» без пробы/.test(f.items[1][1])) bad.push('0.45.1: no trial for ' + free.join(' ') + ', the notes say otherwise');
         // 0.44: the map larger on that theme, smooth with a new cluster-render: where it goes off, where the edge is moved
         const d = ru.find((x) => x.v === '0.44');
         if (!d || d.items.length !== 2 || d.todo.length !== 1) bad.push('0.44: ' + (d ? d.items.length + ' lines, ' + d.todo.length + ' to do' : 'none'));
@@ -5171,7 +5174,7 @@ async function guardPages(lang) {
     r = await ask('put back'); s = await pressKey(r.w, r.s, 'confirm:yes'); s = await pressKey(r.w, s, 'gtrial:back'); ok(names(r.w) === 'track,sport' && r.w.store.get('c_hudLayout') === 'track' && classifyMain(s, r.w).more >= 0, T + '«Вернуть»: the theme before', names(r.w));
     r = await ask('interrupted'); w = r.w; await pressKey(w, r.s, 'confirm:yes'); w.guard._left('x', true); s = await frame(w); look(s, 'interrupted', 'guardTrial'); has(s, /^Проба прервана$/, 'interrupted'); s = await pressKey(w, s, 'gtrial:again'); ok(!!w.page.confirm, T + '«Попробовать ещё» asks again');
     r = await ask('the display goes in it'); w = r.w; await pressKey(w, r.s, 'confirm:yes'); await lose(w); s = await frame(w); look(s, 'failed: the display went', 'guardTrial'); has(s, /^Приборы погасли и/, 'failed'); ok(names(w) === 'off,off' && s.keys.join() === 'back,gtrial:what,gtrial:done', T + 'the display goes in the trial: BMW\'s own, «Что делать»', names(w) + ' ' + s.keys.join(' '));
-    s = await pressKey(w, s, 'gtrial:what'); look(s, 'after a trial'); has(s, /Скорее всего, она слишком тяжёлая/, 'what happened');
+    s = await pressKey(w, s, 'gtrial:what'); look(s, 'after a trial'); has(s, /^Приборы погасли и перезапустились с темой «M»\.$/, 'what happened');
     r = await ask('a layer fails in it'); w = r.w; await pressKey(w, r.s, 'confirm:yes'); { const x = eng(w, 'cluster')._layerRefs()[0]; const n = problems.length; x.c._event({ ev: 'layer', ref: x.ref, state: 'error', reason: 'asked for' }); await flush(); const got = problems.splice(n); got.filter((t) => !/asked for|can't draw/.test(t)).forEach((t) => problems.push(t)); } s = await frame(w); look(s, 'failed: a layer', 'guardTrial'); has(s, /^Тема «M» не открылась$/, 'a layer failed'); ok(names(w) === 'track,sport', T + 'a layer that can\'t be drawn: the theme before', names(w));
     s = await goMain(w); if (L && s.has(/не открылась/)) issue('words', 'guard', 'the line of a trial that was seen stays');
     s = await pressKey(w, s, 'gallery:cluster'); look(s, 'one taken off', 'gallery'); has(s, /^снята$/, 'the gallery'); s = await pressKey(w, s, 'look:m'); look(s, 'one taken off, the question', 'main'); has(s, /Лучше взять другую\./, 'the question, taken off');
@@ -5184,7 +5187,7 @@ async function guardPages(lang) {
     ok(names(w) === 'off,off' && s.keys.indexOf('guard:held') >= 0, T + 'the display went down: BMW\'s own on both, one line that opens what to do', names(w));
     s = await pressKey(w, s, 'guard:held'); look(s, 'both'); has(s, /с темами «Track» и «Sport \(HUD\)»/, 'both'); has(s, /заезжайте в сервис/, 'both'); ok(s.keys.join() === 'back,guard:cluster,guard:hud', T + 'what to do leads to the themes of either', s.keys.join(' '));
     s = await pressKey(w, s, 'guard:cluster'); s = await pressKey(w, s, 'look:minimal'); await clock.tick(200); s = await frame(w); look(s, 'the cluster has another theme', 'main'); ok(names(w) === 'minimal,off' && !w.page.confirm, T + 'another theme in P: at once', names(w)); has(s, /показан HUD от BMW$/, 'main, the HUD waits');
-    w = await world('the cluster\'s theme changed', null, async (x) => { await clock.tick(20000); x.store.set('c_hudLayout', 'gt3'); await clock.tick(3000); await lose(x); }); s = await goMain(w); has(s, /с темой «GT3»: показаны приборы BMW$/, 'main, GT3'); s = await pressKey(w, s, 'guard:held'); look(s, 'one of them'); has(s, /с темой «GT3»\. Скорее всего/, 'one of them');
+    w = await world('the cluster\'s theme changed', null, async (x) => { await clock.tick(20000); x.store.set('c_hudLayout', 'gt3'); await clock.tick(3000); await lose(x); }); s = await goMain(w); has(s, /с темой «GT3»: показаны приборы BMW$/, 'main, GT3'); s = await pressKey(w, s, 'guard:held'); look(s, 'one of them'); has(s, /с темой «GT3»\.$/, 'one of them');
     await goMain(w); eng(w, 'cluster').demo.real.live.stage = 'D'; s = await frame(w); s = await pressKey(w, s, 'next:cluster'); look(s, 'on the road after it, why not', 'main'); ok(names(w) === 'off,off' && w.store.get('c_hudLayout') === 'gt3' && !!w.page.confirm, T + 'the arrows on the road after it: a word, nothing changed', names(w) + ' ' + w.store.get('c_hudLayout'));
     // chosen and not proved: a mode's, or an update changed it
     w = await world('waits', { values: { c_hudLayout: 'm' } }); s = await goMain(w); look(s, 'the chosen one waits for its trial', 'main'); has(s, /^Тема «M» ждёт пробы на стоянке$/, 'main, waits'); has(s, /^показаны приборы BMW$/, 'its card'); s = await pressKey(w, s, 'guard:need'); ok(!!w.page.confirm, T + 'the line asks for the trial'); s = await pressKey(w, s, 'confirm:yes'); ok(names(w) === 'm,sport', T + '... and it begins', names(w));
@@ -5319,7 +5322,7 @@ function finish(t0) {
         let cl = '';
         try { cl = fs.readFileSync(path.join(ROOT, 'CHANGELOG.md'), 'utf8'); } catch (e) { cl = ''; }
         const at = cl.search(/^- \*\*Cat Clusters \d+\.\d+\.\d+:/m), head = at >= 0 ? cl.slice(at, at + 60).match(/Cat Clusters (\d+\.\d+\.\d+):/) : null;
-        const NW = newsMod(), ahead = !!NW && NW.cmp(NW.NEWS[0].v, APP_JSON.version.split('.').slice(0, 2).join('.')) > 0;
+        const NW = newsMod(), ahead = !!NW && NW.cmp(NW.NEWS[0].v, APP_JSON.version) > 0;
         if (ahead) info('PK5 CHANGELOG count', 'the next version is in the works (its «Что нового» is written, app.json is ' + APP_JSON.version + '): this run\'s count is ' + (passed + skipped + 1));
         else if (head && head[1] === APP_JSON.version) {
             const next = cl.slice(at + 2).search(/^- \*\*/m), entry = cl.slice(at, next >= 0 ? at + 2 + next : cl.length), m = entry.match(/page_check (\d+)/);
