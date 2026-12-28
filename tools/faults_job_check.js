@@ -9,6 +9,7 @@
  *   3. one list, one request; each answer's rule; a restart in the middle; why there is no text, and asked again     4. nothing without a server, nothing without Faults
  *   5. over a real TLS connection: the bytes of the request, the answer in the other app
  *   6. neither side can reach the clear or the car
+ *   7. the private pack (invented texts): its form, fetched once, handed over once, thrown away
  * Node 8 or later (part 5 needs the openssl command, or TEST_PKI_DIR: tools/lib/test_pki.js).
  */
 const fs = require('fs');
@@ -18,6 +19,9 @@ const https = require('https');
 const { execFileSync } = require('child_process');
 
 const ROOT = path.resolve(__dirname, '..'), SHARED = path.join(ROOT, 'shared'), APP = path.join(ROOT, 'apps', 'cat_faults');
+// in the package everything lies in one folder
+const Module = require('module'), resolve = Module._resolveFilename;
+Module._resolveFilename = function (req, parent) { return resolve.apply(this, req === './faults_pack' && parent && path.dirname(parent.filename || '') === APP ? [path.join(SHARED, 'faults_pack.js')].concat([].slice.call(arguments, 1)) : arguments); };
 const FaultsJob = require(path.join(SHARED, 'faults_job.js'));
 const Uploader = require(path.join(SHARED, 'rec_upload.js'));
 const { Handoff } = require(path.join(APP, 'handoff.js'));
@@ -267,7 +271,7 @@ async function nothing() {
         ok(!(await w.turn()) && !w.job.out && !fs.existsSync(w.job.file) && !fs.existsSync(path.dirname(w.in)) && !w.logs.length, 'no paired server (' + JSON.stringify(view) + '): not looked at, nothing written');
         ok(w.other.take(() => true) === false && w.other.why('18:140110', T0) === 'wait', '... and nothing is said yet: right after a start nobody knows');
         w.job._look();
-        ok(!(await w.turn()) && !w.job.out && !fs.existsSync(w.job.file) && !w.logs.length && fs.readFileSync(w.in, 'utf8') === '{"v":1,"at":0,"texts":{},"link":"off","none":{}}', 'still none 15 s later: the other app is told so, the list is not looked at', w.logs);
+        ok(!(await w.turn()) && !w.job.out && !fs.existsSync(w.job.file) && !w.logs.length && fs.readFileSync(w.in, 'utf8') === '{"v":1,"at":0,"texts":{},"link":"off","none":{},"pack":null}', 'still none 15 s later: the other app is told so, the list is not looked at', w.logs);
         ok(w.other.take(() => true) && w.other.why('18:140110', T0) === 'off', '... and says that no server is linked');
         w.view = { host: 'rec.test', paired: true }; w.job._look(); w.answers.push(OK());
         w.other.take(() => true); ok(w.other.why('18:140110', T0) === 'wait', 'paired later: on its way');
@@ -341,12 +345,86 @@ async function wire() {
     part('5. over a real connection');
 }
 
+/* ---------------- 7 ---------------- */
+async function pack() {
+    const Pack = require(path.join(SHARED, 'faults_pack.js')), TAG1 = '00000000000000a1', TAG2 = '00000000000000b2', zlib = require('zlib');
+    const make = async (tag, units) => { const l = []; for (const u of units) l.push({ unit: u[0], type: u[1], part: await Pack.part(u[2]) }); return Pack.join(tag, l); };
+    const A = { 140110: 'Проба пакета', '14011F': 'Ещё одна' }, B = { '80402F': 'Проба второго' }, one = await make(TAG1, [[18, '0F26E8', A], [64, '0F2640', B]]), h = Pack.whole(one);
+    ok(h && h.tag === TAG1 && same(h.units.map((u) => [u.unit, u.type, u.n]), [[18, '0F26E8', 2], [64, '0F2640', 1]]) && same(await Pack.unpack(one.slice(h.units[0].at, h.units[0].at + h.units[0].len), h.units[0]), A), 'a pack: made, whole, unpacked');
+    // spoiled in every way
+    let taken = 0;
+    for (let i = 0; i < one.length; i++) { const b = Buffer.from(one); b[i] ^= 0x01; if (Pack.whole(b) && Pack.whole(b).tag === TAG1) taken++; }
+    ok(taken === 0 && !Pack.whole(one.slice(0, -1)) && !Pack.whole(Buffer.concat([one, Buffer.from([0])])) && !Pack.whole(Buffer.alloc(0)) && !Pack.whole('CCFPACK1'), 'one bit wrong anywhere, a byte less or more: no pack', taken);
+    const head = (f) => { const n = one.readUInt32LE(8), j = JSON.parse(one.toString('utf8', 12, 12 + n)); f(j); const t = Buffer.from(JSON.stringify(j)), l = Buffer.alloc(4); l.writeUInt32LE(t.length, 0); return Pack.whole(Buffer.concat([one.slice(0, 8), l, t, one.slice(12 + n)])); };
+    ok(head(() => {}) && [(j) => { j.v = 2; }, (j) => { j.tag = '../x'; }, (j) => { j.units[0][0] = 256; }, (j) => { j.units[0][0] = 64; }, (j) => { j.units[0][1] = 'x'; }, (j) => { j.units[0][2] = 0; }, (j) => { j.units[0][3] = -5; }, (j) => { j.units[0][3] += 1; }, (j) => { j.units[0][4] = 1e9; },
+        (j) => { j.units = []; }, (j) => { j.units = {}; }, (j) => { j.units[0].push(1); }].every((f) => head(f) === null), 'a head that is wrong in one member');
+    const bomb = zlib.deflateRawSync(Buffer.alloc(50 * 1024 * 1024, 0x20)), before = process.memoryUsage().rss;
+    ok(await Pack.unpack(bomb, { size: 1000 }) === null && process.memoryUsage().rss - before < 40 * 1024 * 1024 && await Pack.unpack(Buffer.from('x'), { size: 1000 }) === null, 'a part that unpacks to more than it says is cut off');
+    ok(Pack.textOf(A, '140110') === A[140110] && ['constructor', '__proto__', '999999'].every((k) => Pack.textOf(A, k) === null) && [5, '', ' ', 'a\nb', 'a\u202eb', 'x'.repeat(301), null, {}].every((v) => Pack.textOf({ 140110: v }, '140110') === null), 'only a plain line is a text');
+
+    // the way: offered, asked for, handed over, gone
+    const LONG = Object.assign(LIST(), { units: [[18, '0F26E8', 'ok'], [64, '0F2640', 'ok']], list: [[18, '140110', 9], [64, '80402F', 40]], cleared: null }), SAID = (x) => ({ status: 200, json: Object.assign({ ok: true, v: 1, stored: 'new', texts: {} }, x) }), PACK = (b) => ({ status: 200, body: b });
+    const shm = (w, f) => path.join(w.shm, 'cat-clusters-faults', f), data = (w, f) => path.join(w.dir, f), types = { 18: '0F26E8', 64: '0F2640' }, keys = ['18:140110', '64:80402F', '18:999999'];
+    // (the stand's get wants a body to post; a GET has none)
+    const turn = async (w) => { const j = w.jobs[0], due = j.dueIn(); if (due === null || due > 0) return false; await j.run((p, o) => { w.sent.push({ path: p, get: !o.post, max: o.max }); return Promise.resolve(Object.assign({ status: 0, json: null, body: null, retryAfter: null, err: null }, w.answers.shift() || { err: { code: 'ECONNREFUSED' } })); }); await w.job.writing; return true; };
+    let w = world().start(), done = 0;
+    w.put(LONG); w.job._look(); w.answers.push(SAID({ pack: TAG1 })); await turn(w);
+    ok(!(await turn(w)) && w.sent.length === 1, 'a pack is offered, and Faults has not said what it has: not fetched');
+    w.other.opened(); w.other.know(types, keys, () => { done++; }); w.job._look(); w.answers.push(PACK(one));
+    ok((await turn(w)) && same(w.sent[1], { path: '/api/v1/faults/pack', get: true, max: Pack.MAX }), 'Faults has none: fetched');
+    ok(fs.existsSync(shm(w, 'pack.bin')) && (fs.statSync(data(w, 'data/faults_pack.bin')).mode & 0o777) === 0o600, 'it lies there for Faults');
+    w.other.take(() => true); await until(() => done);
+    ok(done === 1 && same(w.other.texts(), { '18:140110': { ru: 'Проба пакета', sure: 'known', care: 'show', by: 'bmw' }, '64:80402F': { ru: 'Проба второго', sure: 'known', care: null, by: 'bmw' } }) && (fs.statSync(data(w, 'faults/pack.bin')).mode & 0o777) === 0o600, 'Faults took it, and has the words of its entries at once', w.other.texts());
+    w.job._look();
+    ok(!fs.existsSync(shm(w, 'pack.bin')) && !fs.existsSync(data(w, 'data/faults_pack.bin')), '... and then it lies nowhere else');
+    w.put(Object.assign({}, LONG, { at: T0 + 1000 })); w.job._look(); w.answers.push(SAID({ pack: TAG1 })); await turn(w); shift += 40 * DAY; w.job._look();
+    ok(!(await turn(w)) && w.sent.length === 3, 'the same pack is never fetched again');
+    // a start of either app
+    const again = new Handoff({ dataDir: data(w, 'faults'), log: w.log, base: w.shm }); done = 0;
+    again.know({ 18: '0F26E8', 64: 'AAAAAA' }, keys, () => { done++; }); await until(() => done);
+    ok(same(Object.keys(again.texts()), ['18:140110']), 'after a start it is there; not for a unit of another type', again.texts());
+    // other units: another pack
+    w.put(Object.assign({}, LONG, { at: T0 + 2000 })); w.job._look(); w.answers.push(SAID({ pack: TAG2 }), PACK(one)); await turn(w); await turn(w);
+    ok(!w.job.held && !fs.existsSync(shm(w, 'pack.bin')) && !(await turn(w)) && w.jobs[0].dueIn() > 23 * HOUR, 'a pack that is not the one offered: not handed on, again in a day');
+    const two = await make(TAG2, [[18, '0F26E8', { 140110: 'Новая проба' }]]); shift += 25 * HOUR; w.answers.push(PACK(two)); await turn(w);
+    w.other.take(() => true); await until(() => w.other.texts()['18:140110'].ru === 'Новая проба');
+    ok(w.other.pack.tag() === TAG2 && !w.other.texts()['64:80402F'], 'the new one takes its place');
+    // `true`: nothing to be said now
+    w.put(Object.assign({}, LONG, { at: T0 + 3000 })); w.job._look(); w.answers.push(SAID({ pack: true })); await turn(w); w.other.take(() => true);
+    ok(w.other.pack.tag() === TAG2, 'the server cannot tell now: it stays');
+    // switched off on the server
+    w.put(Object.assign({}, LONG, { at: T0 + 4000 })); w.job._look(); w.answers.push(SAID({})); await turn(w); w.other.take(() => true);
+    ok(w.other.pack.tag() === null && !fs.existsSync(data(w, 'faults/pack.bin')) && same(w.other.texts(), {}), 'none is offered any more: Faults throws it away, and its words');
+    // not paired any more, with one on its way
+    w = world().start(); w.other.opened(); w.put(LONG); w.job._look(); w.answers.push(SAID({ pack: TAG1 }), PACK(one)); await turn(w); w.job._look(); await turn(w);
+    ok(fs.existsSync(shm(w, 'pack.bin')), 'on its way');
+    w.view = { host: 'rec.test', paired: false }; w.job._look(); w.job._look(); await w.job.writing;
+    ok(!fs.existsSync(shm(w, 'pack.bin')) && !fs.existsSync(data(w, 'data/faults_pack.bin')) && JSON.parse(fs.readFileSync(w.in, 'utf8')).pack === null, 'the pairing is gone: so is it');
+    w = world().start(); w.other.opened(); w.put(LONG); w.job._look(); w.answers.push(SAID({ pack: TAG1 }), PACK(one)); await turn(w); w.job._look(); await turn(w); w.other.take(() => true); w.job._look();
+    w.view = { host: '', paired: false }; w.job._look(); w.job._look(); w.other.take(() => true);
+    ok(w.other.pack.tag() === null && !fs.existsSync(data(w, 'faults/pack.bin')), '... and the one that Faults had');
+    // a server that has none after all, one that is down, one that answers with something else
+    for (const [a, h1] of [[{ status: 404, retryAfter: HOUR }, 0.9], [{ status: 404 }, 23], [{ status: 503 }, 0.9], [{ err: { code: 'ETIMEDOUT' } }, 0.9], [PACK(Buffer.from('<html>')), 23], [PACK(one.slice(0, 40)), 23]]) {
+        w = world().start(); w.other.opened(); w.put(LONG); w.job._look(); w.answers.push(SAID({ pack: TAG1 }), a); await turn(w); w.job._look(); await turn(w);
+        shift += h1 * HOUR; const rest = !(await turn(w)); w.put(Object.assign({}, LONG, { at: T0 + 9 })); w.job._look(); w.answers.push(SAID({ pack: TAG1 }));
+        ok(rest && (await turn(w)) && !w.job.out && !w.job.held, 'the pack: ' + JSON.stringify(a).slice(0, 40) + ': a rest, and the lists go on');
+    }
+    // another app's file in its place
+    w = world(); w.other.opened(); fs.mkdirSync(shm(w, '')); fs.writeFileSync(w.in, JSON.stringify({ v: 1, at: T0, texts: {}, link: 'done', none: {}, pack: TAG1 }));
+    for (const f of [() => fs.writeFileSync(shm(w, 'pack.bin'), one.slice(1)), () => fs.writeFileSync(shm(w, 'pack.bin'), two), () => { fs.writeFileSync(shm(w, 'x'), one); fs.symlinkSync(shm(w, 'x'), shm(w, 'pack.bin')); }, () => fs.mkdirSync(shm(w, 'pack.bin')), () => fs.writeFileSync(shm(w, 'pack.bin'), Buffer.alloc(Pack.MAX + 1))]) {
+        f(); w.other.take(() => true); w.other.take(() => true); ok(w.other.pack.tag() === null, 'not the pack that was offered, a link, a folder, too long: left alone');
+        try { fs.unlinkSync(shm(w, 'pack.bin')); } catch (e) { fs.rmdirSync(shm(w, 'pack.bin')); }
+    }
+    ok(!w.logs.some((l) => /Проба|140110|0F26E8/.test(l)), 'no text, code or type in the log');
+    part('7. the private pack');
+}
+
 /* ---------------- 6 ---------------- */
 function walls() {
     const text = fs.readFileSync(path.join(SHARED, 'faults_job.js'), 'utf8'), hand = fs.readFileSync(path.join(APP, 'handoff.js'), 'utf8');
     const req = (t) => (t.match(/require\('([^']+)'\)/g) || []).map((x) => x.slice(9, -2)).sort();
-    ok(same(req(text), ['./rec_store', 'fs', 'path']), 'the carrier requires files and the recorder\'s formats, no transport', req(text));
-    ok(same(req(hand), ['./files', './mono', 'fs', 'path']), 'nor does the other side', req(hand));
+    ok(same(req(text), ['./faults_pack', './rec_store', 'fs', 'path']) && same(req(fs.readFileSync(path.join(SHARED, 'faults_pack.js'), 'utf8')), ['crypto', 'zlib']), 'the carrier requires files and the recorder\'s formats, no transport', req(text));
+    ok(same(req(hand), ['./files', './mono', './pack', 'fs', 'path']) && same(req(fs.readFileSync(path.join(APP, 'pack.js'), 'utf8')), ['./fault_table', './faults_pack', './files', 'fs', 'path']), 'nor does the other side', req(hand));
     ok(!/child_process|eval\(|new Function|InternalTasu|UDS|\b14 ?FF/i.test(text.replace(/\/\*[\s\S]*?\*\//g, '')), 'and nothing in it runs or sends to the car');
     const spec = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps', 'cat_clusters', 'app.json'), 'utf8')), main = fs.readFileSync(path.join(ROOT, 'apps', 'cat_clusters', 'main.js'), 'utf8');
     ok(spec.shared.filter((x) => x === 'faults_job.js').length === 1 && (main.match(/faults_job'/g) || []).length === 1, 'Cat Clusters packs it and starts it once');
@@ -356,7 +434,7 @@ function walls() {
 
 (async () => {
     process.on('unhandledRejection', (e) => { ok(false, 'unhandled: ' + (e && e.stack || e)); });
-    shapes(); await whose(); await rules(); await reasons(); await nothing(); await wire(); walls();
+    shapes(); await whose(); await rules(); await reasons(); await nothing(); await wire(); walls(); await pack();
 })().catch((e) => ok(false, 'the check itself: ' + (e && e.stack || e))).then(() => {
     try { execFileSync('chmod', ['-R', 'u+rwx', TMP]); execFileSync('rm', ['-rf', TMP]); } catch (e) { /* left */ }
     console.log(good + ' ok, ' + bad + ' failed');

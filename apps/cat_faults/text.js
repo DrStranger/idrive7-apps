@@ -40,6 +40,17 @@ const W = {
     unitOf: ['Unit {0}', 'Блок {0}'],
     maybe: ['Probably: {0}', 'Предположительно: {0}'],
     // why an entry has no words (handoff.js why()): in a list, and more of it on the entry's page
+    // an entry that only BMW's title is known of, or nothing: what is certain, in a sentence, and BMW's words as BMW's
+    isNow: ['{0}: a defect', '{0}: есть неисправность'],
+    isWas: ['{0}: there was a defect', '{0}: была неисправность'],
+    isNowThen: ['{0}: a defect at the check', '{0}: при проверке была неисправность'],
+    lostNow: ['{0}: no contact with another unit', '{0}: пропала связь с другим блоком'],
+    lostWas: ['{0}: contact with another unit was lost', '{0}: пропадала связь с другим блоком'],
+    lostNowThen: ['{0}: no contact with another unit at the check', '{0}: при проверке не было связи с другим блоком'],
+    bmwSays: ['BMW: “{0}”', 'BMW: «{0}»'],
+    bmwOther: ['BMW, of another unit: “{0}”', 'BMW о другом блоке: «{0}»'],
+    onlyTitle: ['Only this title of BMW\'s is known. It does not name the cause.', 'Известно только это название BMW. Причину оно не называет.'],
+    drive: ['The code does not tell whether it is safe to drive. A red lamp on the instruments: stop.', 'Можно ли ехать, по коду не узнать. Красная лампа на приборах: остановись.'],
     noText_wait: ['The explanation comes when the car has internet', 'Расшифровка придёт, когда у машины будет интернет'],
     noText_late: ['The server did not answer, I will ask again', 'Сервер пока не ответил, спрошу ещё раз'],
     noText_soon: ['The server is looking for what this means', 'Сервер ищет, что это значит'],

@@ -66,6 +66,7 @@ class Model {
         // shared memory is empty after a restart of the head unit, and nobody may have looked before it
         const last = this.history.items.find((i) => i.k !== 'clear');
         if (last && !this.handoff.there()) this.handoff.publish(Object.assign(Model.ofItem(last), { complete: true }), this.history.cleared);
+        this._know();
         this._age(true);
         if (this.timer === null) this.timer = setInterval(() => this.tick(), TICK_MS);
         this.tick();
@@ -124,6 +125,15 @@ class Model {
         return at !== null && this.shown.at - at > 3600000 ? at : null;
     }
 
+    /** The words that are in this app already, for everything that can be on the page: the list and the history. */
+    _know() {
+        if (this.demo) return;
+        const keys = new Set();
+        if (this.shown) this.shown.list.forEach((x) => keys.add(x.a + ':' + x.code));
+        this.history.items.forEach((i) => { if (i.k !== 'clear') i.l.forEach((e) => keys.add(e[0] + ':' + e[1])); });
+        this.handoff.know(this.history.known(), Array.from(keys), () => this.changed());
+    }
+
     /* ---------------- reading ---------------- */
     /** Why the Read button does nothing now, or null. */
     cannotRead() { return this.busy ? 'busy' : this.demo ? null : this.car.standing() === false ? 'moving' : null; }
@@ -149,6 +159,7 @@ class Model {
         if (this.demo) return;
         this.history.addRead(read);
         this.handoff.publish(read, this.history.cleared);
+        this._know();
     }
 
     /** What the unit kept about an entry: { state: 'asking' | 'done', r }. Asked once per list; what was not allowed to be asked, again when it is. */

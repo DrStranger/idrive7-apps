@@ -13,6 +13,7 @@
  *   3. BMW's older list comes after that clear           4. the car's clock is years wrong, or put right in the middle
  *   5. not paired, then paired by the code               6. the receiver is down, then there again
  *   7. a hostile file in either direction, a hostile answer      8. an older receiver, then a newer one
+ *   9. the private pack: a new entry has its words without internet; the pairing gone, the pack gone
  * In every part: the bytes that reached the car, the requests that reached the server. Node 20 or later (the receiver's), and openssl. Exit 1 on any failure.
  */
 const fs = require('fs');
@@ -121,10 +122,10 @@ async function main() {
     /* ---------------- the server ---------------- */
     const LOGS = [];
     /** The receiver on dir behind TLS. front.mode: 'up' | 'down' | 'older' (as one that does not know the address) | a function(req, res): its own answer to the list. */
-    async function server(dir, rc) {
+    async function server(dir, rc, env) {
         const T = rc || RC;
         const s = { dir, posts: [], mode: 'up', hook: null };
-        s.srv = await T.startServer(dir, { RECV_TG_SUMMARY: 'off' }, { now: Date.now, reportFirstMs: 100 * HOUR, reportPriceMs: 100 * HOUR, reportHook: (h) => { s.hook = h; } });
+        s.srv = await T.startServer(dir, Object.assign({ RECV_TG_SUMMARY: 'off' }, env), { now: Date.now, reportFirstMs: 100 * HOUR, reportPriceMs: 100 * HOUR, reportHook: (h) => { s.hook = h; } });
         s.front = https.createServer({ key: pki.ok.key, cert: pki.ok.cert }, (req, res) => {
             const b = [];
             if (s.mode === 'down') { req.socket.destroy(); return; }
@@ -173,7 +174,7 @@ async function main() {
         return Buffer.concat([head, t].concat(parts));
     }
     const TEXT = 'Выдуманный датчик не отвечает.';
-    const PACK = () => packOf({ 'sgbd_index.json': { '63 0A0B63': 'INV' }, 'tables/variant/inv.json': { E1A2B3: 'Invented sensor' }, 'tables/addr/63.json': { E1A2B3: 'Another invented one' }, 'tables/codes.json': {}, 'tables/ambiguous.json': {} });
+    const PACK = () => packOf({ 'sgbd_index.json': { '63 0A0B63': 'INV' }, 'tables/variant/inv.json': { E1A2B3: 'Invented sensor', B0A2B4: 'Another invented one' }, 'tables/addr/63.json': { E1A2B3: 'Another invented one' }, 'tables/codes.json': {}, 'tables/ambiguous.json': {} });
 
     /* ---------------- Cat Clusters' part ---------------- */
     /** o: { dir, port, key (paired already) | absent, off } */
@@ -205,7 +206,7 @@ async function main() {
         const x = Object.assign({}, o), dir = path.join(TMP, 'p' + (++count));
         ['faults', 'shm', 'recv'].forEach((d) => fs.mkdirSync(path.join(dir, d), { recursive: true }));
         if (x.texts) { fs.mkdirSync(path.join(dir, 'recv', 'dtc', 'in'), { recursive: true }); fs.writeFileSync(path.join(dir, 'recv/dtc/in/dtc_db.pack'), PACK()); fs.writeFileSync(path.join(dir, 'recv/dtc/in/diagnostic-full.ru.json'), JSON.stringify({ 'Invented sensor': TEXT, 'Another invented one': 'Не тот текст' })); }
-        const s = await server(path.join(dir, 'recv'), x.rc), key = x.paired === false ? null : await (x.rc || RC).pairCar(s.srv, CAR);
+        const s = await server(path.join(dir, 'recv'), x.rc, x.env), key = x.paired === false ? null : await (x.rc || RC).pairCar(s.srv, CAR);
         if (x.texts) await s.hook.dtc.refresh();
         await s.phone();
         const c = carrier({ dir, port: s.port, key, off: x.off }), car = await carApp({ dir, off: x.off, units: x.units });
@@ -353,7 +354,7 @@ async function main() {
         ok(/Есть 2 неисправности сейчас/.test(page) && !(await x.car.errors()).length, '5 the app does without a server');
         eq([x.s.posts.length, x.c.job.out, fs.existsSync(inn(x))], [0, null, false], '5 not paired: the list is not even looked at');
         x.c.job._look();
-        eq([x.s.posts.length, x.c.job.out, JSON.parse(fs.readFileSync(inn(x), 'utf8'))], [0, null, { v: 1, at: 0, texts: {}, link: 'off', none: {} }], '5 ... and still not paired: the app is told so, and nothing else');
+        eq([x.s.posts.length, x.c.job.out, JSON.parse(fs.readFileSync(inn(x), 'utf8'))], [0, null, { v: 1, at: 0, texts: {}, link: 'off', none: {}, pack: null }], '5 ... and still not paired: the app is told so, and nothing else');
         const w2 = await x.car.old('99:E1A2B3');
         ok(/Расшифровки нет: сервер не привязан/.test(w2.list) && /Привяжи его в Cat Clusters/.test(w2.page), '5 ... and its page says so, and where to link it', w2);
         const s = x.s.srv, text = async () => (await RC.get(s, '/cars')).text;
@@ -476,9 +477,38 @@ async function main() {
     }
     part('8. an older receiver');
 
+    /* ---------------- 9. the private pack ---------------- */
+    {
+        x = await all({ texts: true, env: { RECV_FAULT_PACK: 'on' } });
+        await x.car.open();
+        ok(await x.c.carried() && /^[0-9a-f]{16}$/.test(x.s.posts[0].answer.pack), '9 switched on by the owner: the answer offers a pack', x.s.posts[0].answer);
+        const bin = path.join(path.dirname(inn(x)), 'pack.bin'), mine = path.join(x.dir, 'faults', 'pack.bin');
+        x.c.up.nudge();
+        ok(await until(() => fs.existsSync(bin)), '9 Cat Clusters fetches it and lays it beside in.json');
+        await x.car.page(4000); x.c.job._look();
+        ok(fs.existsSync(mine) && !fs.existsSync(bin) && !fs.existsSync(path.join(x.dir, 'cc', 'faults_pack.bin')), '9 the app took it; it lies nowhere else in the car');
+        // no server any more, and an entry that nobody has seen before
+        x.s.mode = 'down';
+        const page = await x.car.act(async (ctx) => { ctx.w.car.units.get(99).dtcs.B0A2B4 = 0x2F; await ctx.w.tap('read', 12000); return ctx.w.all(); });
+        ok(/Мультимедиа \(головное устройство\): есть неисправность/.test(page) && /BMW: «Не тот текст»/.test(page), '9 without the server a new entry has its words at once', page);
+        x.s.mode = 'up';
+        x.c.job._look(); x.c.up.kick();
+        ok(await until(() => x.c.job.out === null), '9 the server is there again');
+        const n = x.s.posts.length;
+        await sleep(300);
+        ok(x.s.posts[n - 1].status === 200 && x.c.job.held === null && !x.c.job._wants(), '9 the same pack is not fetched again');
+        await x.c.up.forget();
+        x.c.job._look(); x.c.job._look();
+        await x.car.page(4000);
+        ok(!fs.existsSync(mine) && !fs.existsSync(bin), '9 not paired any more: the pack is gone from the car');
+        eq([writes(await x.car.sent()), await x.car.errors()], [[], []], '9 the car: reads only, no error');
+        await x.end();
+    }
+    part('9. the private pack');
+
     const secrets = /ABC001|ABC009|E1A2B3|1D2008|480A12|80402F|801A55|802A1E|140210|0A0B\d\d|Выдуман|Invented/, lines = LOGS.filter((l) => secrets.test(l));
     ok(LOGS.length > 10 && !lines.length, 'no code, type or text in a line of Cat Clusters\' log', lines);
-    part('9. the log');
+    part('10. the log');
     if (KEEP) fs.writeFileSync(KEEP, JSON.stringify({ about: 'Written by tools/faults_e2e_check.js --keep: a real receiver, a made-up car', faults: kept }, null, 1) + '\n');
     kids.forEach((k) => k.kill());
     testPki.cleanup(pki);

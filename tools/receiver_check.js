@@ -38,7 +38,7 @@
  *  13. Privacy: the key, the coordinates, the code and the password never reach the receiver's log.
  *  14. Memory (R10): a 3 h trip's page, CSV, Excel CSV and GPX in a child process under a 40 MB heap limit.
  *  15. Deployment files: Dockerfile (nine COPY lines: server/receiver.js, server/lib/, server/cams/, server/tg/, server/cardata/,
- *      shared/rec_format.js, shared/runs.js, shared/cams_pack.js, shared/dash/; never the whole server/ folder; the page's build stage
+ *      shared/rec_format.js, shared/runs.js, shared/cams_pack.js, shared/faults_pack.js, shared/dash/; never the whole server/ folder; the page's build stage
  *      gets the car's drawing code too, server/web/vite-car.js), its .dockerignore and the repo root's
  *      (the same list), server/cams/, server/tg/ and server/cardata/ hold code only, the Caddyfile (Let's Encrypt only, RSA, the chain to
  *      ISRG Root X1, HSTS; 16 MB for a page of a paper from the phone app, in the README's nginx too); compose.yaml and compose.proxy.yaml read service by service: Caddy gets RECV_DOMAIN and
@@ -1566,6 +1566,7 @@ const IMAGE_COPIES = [
     'COPY --chown=root:root shared/rec_format.js /app/shared/rec_format.js',
     'COPY --chown=root:root shared/runs.js /app/shared/runs.js',
     'COPY --chown=root:root shared/cams_pack.js /app/shared/cams_pack.js',
+    'COPY --chown=root:root shared/faults_pack.js /app/shared/faults_pack.js',
     'COPY --chown=root:root shared/dash/ /app/shared/dash/',
     'COPY --from=web --chown=root:root /src/server/web/dist /app/server/web/dist',
 ];
@@ -1600,7 +1601,7 @@ function checkDeployFiles() {
     const webCopies = webPart.split('\n').filter((l) => /^COPY /.test(l));
     ok(/^ARG NODE_IMAGE=node:24-alpine$/m.test(df) && /^FROM \$\{NODE_IMAGE\} AS web$/m.test(webPart) && at > 0 && copies.join('\n') === IMAGE_COPIES.join('\n') &&
         !copies.some((l) => /\sserver\/?\s|\s\.\s|\s\.\/?\s|\sshared\/?\s/.test(l + ' ')) && /^USER node$/m.test(imgPart) && /HEALTHCHECK[\s\S]*\/healthz/.test(imgPart) && /CMD \["node", "server\/receiver\.js"\]/.test(imgPart),
-        '15 Dockerfile: node:24-alpine (ARG NODE_IMAGE); the image\'s COPY lines: server/receiver.js, server/lib/, server/cams/, server/tg/, server/cardata/, shared/rec_format.js, shared/runs.js, shared/cams_pack.js, shared/dash/ and the web page\'s dist/ from its build stage, never the whole server/ or shared/ folder (SEC1); USER node, HEALTHCHECK /healthz, the receiver by default',
+        '15 Dockerfile: node:24-alpine (ARG NODE_IMAGE); the image\'s COPY lines: server/receiver.js, server/lib/, server/cams/, server/tg/, server/cardata/, shared/rec_format.js, shared/runs.js, shared/cams_pack.js, shared/faults_pack.js, shared/dash/ and the web page\'s dist/ from its build stage, never the whole server/ or shared/ folder (SEC1); USER node, HEALTHCHECK /healthz, the receiver by default',
         copies.join(' | '));
     ok(webCopies.join('\n') === WEB_COPIES.join('\n') && /^RUN npm ci /m.test(webPart) && /^RUN NODE_OPTIONS=--max-old-space-size=512 npm run build$/m.test(webPart) && !/NODE_ENV/.test(webPart) && /^ENV NODE_ENV=production$/m.test(imgPart),
         '15 Dockerfile\'s stage «web»: the page\'s sources and the car\'s drawing code its live picture runs, only those, npm ci (its devDependencies too: no NODE_ENV there), the build in a 512 MB heap (the 2 GB droplet); the image runs with NODE_ENV=production (the receiver serves the page then)',
@@ -1613,7 +1614,7 @@ function checkDeployFiles() {
     // the image's files alone are enough: every module loads with only what the COPY lines take (a shared file that
     // starts to require another one, say shared/runs.js, would break the image's start, not the repo's tests)
     const img = tmpDir();
-    const imgFiles = ['server/receiver.js', 'shared/rec_format.js', 'shared/runs.js', 'shared/cams_pack.js'].concat(treeFiles(path.join(ROOT, 'shared', 'dash'), 'shared/dash'))
+    const imgFiles = ['server/receiver.js', 'shared/rec_format.js', 'shared/runs.js', 'shared/cams_pack.js', 'shared/faults_pack.js'].concat(treeFiles(path.join(ROOT, 'shared', 'dash'), 'shared/dash'))
         .concat(fs.readdirSync(path.join(SRV, 'lib')).filter((f) => /\.js$/.test(f)).map((f) => 'server/lib/' + f))
         .concat(treeFiles(path.join(SRV, 'cams'), 'server/cams'), treeFiles(path.join(SRV, 'tg'), 'server/tg'), treeFiles(path.join(SRV, 'cardata'), 'server/cardata'));
     imgFiles.forEach((f) => { fs.mkdirSync(path.dirname(path.join(img, f)), { recursive: true }); fs.copyFileSync(path.join(ROOT, f), path.join(img, f)); });
@@ -1776,7 +1777,7 @@ function checkDeployFiles() {
     const wiped = ((/\*\*Если данные приложения стёрлись\*\*[\s\S]*?\n\n/.exec(rd) || [''])[0]).replace(/\s+/g, ' ');
     ok(/Записывать поездки/.test(wiped) && /«Сервер»/.test(wiped) && /Открыть сопряжение/.test(wiped) && /Подключить заново» нужна, когда машина пишет «Сервер не принял машину»/.test(wiped) &&
         !/Если машину сбросили/.test(rd), '15 README: after a wipe, switch recording on and set the server again (no «Подключить заново» button then: UI2)', wiped.slice(0, 120));
-    ok(/copies `receiver\.js`, `lib\/`, `cams\/`, `tg\/`,\s+`cardata\/`, `shared\/rec_format\.js`,\s+`shared\/runs\.js`,\s+`shared\/cams_pack\.js`\s+and\s+`shared\/dash\/` only/.test(rd) && !/the image gets `server\/`/.test(rd),
+    ok(/copies `receiver\.js`, `lib\/`, `cams\/`, `tg\/`,\s+`cardata\/`, `shared\/rec_format\.js`,\s+`shared\/runs\.js`,\s+`shared\/cams_pack\.js`,\s+`shared\/faults_pack\.js`\s+and\s+`shared\/dash\/` only/.test(rd) && !/the image gets `server\/`/.test(rd),
         '15 README says what the image holds as the Dockerfile copies it (SEC1)');
     ok(/checkServerIdentity:\(h,c\)=>t\.checkServerIdentity\(h,c&&!c\.subject\?Object\.assign\(\{\},c,\{subject:\{\}\}\):c\)/.test(rd),
         '15 README: the Node 8 one-line check names the host as the car does (Let\'s Encrypt leaves without a subject: CAR7)');
@@ -1913,14 +1914,14 @@ function checkDocker() {
     fs.copyFileSync(path.join(ROOT, 'server', 'Dockerfile.dockerignore'), path.join(dfDir, 'Dockerfile.dockerignore'));
     // the page's sources (server/web): what its build stage copies, never its node_modules, dist/, dev/ or docs
     const webSrc = treeFiles(path.join(ROOT, 'server', 'web'), 'server/web').filter((f) => !/^server\/web\/(node_modules|dist|dev)\//.test(f) && !/^server\/web\/[^/]+\.md$/.test(f));
-    const want = (top, extra) => ['server/receiver.js', 'shared/rec_format.js', 'shared/runs.js', 'shared/cams_pack.js'].concat(treeFiles(path.join(ROOT, 'shared', 'dash'), 'shared/dash'), libs.map((f) => 'server/lib/' + f), helpers, extra || []).map((f) => top + '/' + f).sort();
+    const want = (top, extra) => ['server/receiver.js', 'shared/rec_format.js', 'shared/runs.js', 'shared/cams_pack.js', 'shared/faults_pack.js'].concat(treeFiles(path.join(ROOT, 'shared', 'dash'), 'shared/dash'), libs.map((f) => 'server/lib/' + f), helpers, extra || []).map((f) => top + '/' + f).sort();
     // and what its live picture runs: the car's drawing code and fonts (vite-car.js), without the renderer's client (MPL-2.0)
     const carSrc = treeFiles(path.join(ROOT, 'shared'), 'shared').filter((f) => f !== 'shared/cluster_render_client.js')
         .concat(treeFiles(path.join(ROOT, 'kit', 'runtime'), 'kit/runtime'), treeFiles(path.join(ROOT, 'apps', 'cat_clusters', 'panel', 'fonts'), 'apps/cat_clusters/panel/fonts'), ['apps/cat_clusters/app.json', 'apps/cat_clusters/NOTICE']);
     const wantCtx = Array.from(new Set(want('ctx', webSrc.concat(carSrc)))).sort();
     const odd = (files) => files.filter((f) => f !== 'ctx/.dockerignore' && wantCtx.indexOf(f) < 0).slice(0, 20);
     const bk = build(path.join(dfDir, 'Dockerfile'), false, 'ctx', 'BuildKit context');
-    if (bk) ok(bk.join(' ') === wantCtx.join(' '), '15 the build context (BuildKit, the Dockerfile\'s own ignore file): server/receiver.js, server/lib/*.js, server/cams/**, server/tg/**, server/cardata/**, shared/rec_format.js, shared/runs.js, shared/cams_pack.js, shared/dash/**, the page\'s sources (server/web, no node_modules, dist/, dev/ or docs) and the car\'s drawing code and fonts it runs (no MPL client), nothing else', odd(bk).join(' ') || bk.length + ' files vs ' + wantCtx.length);
+    if (bk) ok(bk.join(' ') === wantCtx.join(' '), '15 the build context (BuildKit, the Dockerfile\'s own ignore file): server/receiver.js, server/lib/*.js, server/cams/**, server/tg/**, server/cardata/**, shared/rec_format.js, shared/runs.js, shared/cams_pack.js, shared/faults_pack.js, shared/dash/**, the page\'s sources (server/web, no node_modules, dist/, dev/ or docs) and the car\'s drawing code and fonts it runs (no MPL client), nothing else', odd(bk).join(' ') || bk.length + ' files vs ' + wantCtx.length);
     const cl = build(path.join(dfDir, 'Dockerfile'), true, 'ctx', 'classic builder context');
     if (cl) ok(cl.filter((f) => f !== 'ctx/.dockerignore').join(' ') === wantCtx.join(' '), '15 ... and the classic builder\'s (the root .dockerignore): the same, no .env, no data/, no bmw-keys/, no docs (SEC1)', odd(cl).join(' ') || cl.length + ' files');
     // the real Dockerfile (FROM scratch, no --chown: no /etc/passwd there), by both builders, and by the classic one with no ignore file
@@ -1930,7 +1931,7 @@ function checkDocker() {
     fs.writeFileSync(path.join(ctx, 'server', 'Dockerfile'), real);
     const wantImg = want('app', ['server/web/dist/index.html']);
     const r1 = build(path.join(ctx, 'server', 'Dockerfile'), false, 'app', 'the Dockerfile with BuildKit');
-    if (r1) ok(r1.join(' ') === wantImg.join(' '), '15 the image (BuildKit): server/receiver.js, server/lib/*.js, server/cams/**, server/tg/**, server/cardata/**, shared/rec_format.js, shared/runs.js, shared/cams_pack.js, shared/dash/** and the page\'s dist/ only', bad(r1).join(' ') || r1.length + ' files vs ' + wantImg.length);
+    if (r1) ok(r1.join(' ') === wantImg.join(' '), '15 the image (BuildKit): server/receiver.js, server/lib/*.js, server/cams/**, server/tg/**, server/cardata/**, shared/rec_format.js, shared/runs.js, shared/cams_pack.js, shared/faults_pack.js, shared/dash/** and the page\'s dist/ only', bad(r1).join(' ') || r1.length + ' files vs ' + wantImg.length);
     const r2 = build(path.join(ctx, 'server', 'Dockerfile'), true, 'app', 'the Dockerfile with the classic builder');
     if (r2) ok(r2.join(' ') === wantImg.join(' '), '15 the image (the classic builder, DOCKER_BUILDKIT=0): the same, no .env, no data/, no bmw-keys/ (SEC1)', bad(r2).join(' ') || r2.length + ' files');
     fs.unlinkSync(path.join(ctx, '.dockerignore'));
@@ -1938,7 +1939,7 @@ function checkDocker() {
     const r3 = build(path.join(ctx, 'server', 'Dockerfile'), true, 'app', 'the Dockerfile with no ignore file');
     if (r3) {
         ok(wantImg.every((f) => r3.indexOf(f) >= 0) && !r3.some((f) => /\.env|\/data\/|bmw-keys|hud\.js|apps\/|tools\/|Dockerfile|\.md$/.test(f)) &&
-            r3.every((f) => /^app\/(server\/receiver\.js$|server\/lib\/|server\/cams\/|server\/tg\/|server\/cardata\/|server\/web\/dist\/|shared\/rec_format\.js$|shared\/runs\.js$|shared\/cams_pack\.js$|shared\/dash\/)/.test(f)),
+            r3.every((f) => /^app\/(server\/receiver\.js$|server\/lib\/|server\/cams\/|server\/tg\/|server\/cardata\/|server\/web\/dist\/|shared\/rec_format\.js$|shared\/runs\.js$|shared\/cams_pack\.js$|shared\/faults_pack\.js$|shared\/dash\/)/.test(f)),
             '15 ... even with no ignore file at all: the Dockerfile itself copies only what runs, never .env, data/, bmw-keys/ or the docs (SEC1)', r3.filter((f) => !/^app\/(server\/receiver\.js$|server\/lib\/|server\/cams\/|server\/tg\/|server\/cardata\/|shared\/)/.test(f)).join(' '));
     }
 }

@@ -57,6 +57,12 @@ function lostContact(e, m) {
 }
 
 /**
+ * What to do about an entry: what meaning() says; and one that is there now, whose words are not of our own table, is for a
+ * workshop at the next visit: nobody has looked at what it may mean.
+ */
+function careOf(e, m) { return m.care || ((e.st & 1) && m.by !== 'table' && m.of !== 'table' ? 'show' : null); }
+
+/**
  * How much of the car a read has heard: { ok: units that answered, unread: [addresses that did not, the airbags, the
  * brakes, the steering and the engine first], awake: the ignition was on (7) or the car ready to drive (10) all the time,
  * so no unit slept; asleep: the ignition was off, whole: awake and everybody answered: only then "nothing found" means
@@ -69,4 +75,4 @@ function heard(r) {
     return { ok, unread, awake, asleep: [1, 2, 3, 5].indexOf(r.state) >= 0, whole: awake && !unread.length };
 }
 
-module.exports = { unit, meaning, heard, lostContact, SAFETY, ENGINE };
+module.exports = { unit, meaning, careOf, heard, lostContact, SAFETY, ENGINE };

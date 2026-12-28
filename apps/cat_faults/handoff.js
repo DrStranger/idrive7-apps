@@ -8,14 +8,17 @@
  *   /dev/shm/cat-faults/out.json            this app writes, Cat Clusters reads
  *     { v: 1, at, scope, units: [[address, type | null, 'ok' | 'refused' | 'silent']], list: [[address, code, status]],
  *       cleared: { at, units } | null }
+ *   /dev/shm/cat-faults/pack.json           which private pack this app has: { v: 1, tag: '<16 hex digits>' | null } (pack.js)
  *   /dev/shm/cat-clusters-faults/in.json    Cat Clusters writes, this app reads
- *     { v: 1, at, texts: { '<address>:<CODE>': { ru, sure: 'known' | 'likely', care: 'soon' | 'show' | null, by } }, link, none }
+ *     { v: 1, at, texts: { '<address>:<CODE>': { ru, sure: 'known' | 'likely', care: 'soon' | 'show' | null, by } }, link, none, pack }
  *       by: whose words they are, 'table' (the server's own) | 'bmw' | 'claude' | null
  *       link (Cat Clusters 0.45.1): how it stands with the list of the time `at`: 'off' (no server is linked) | 'wait' (not
  *         sent yet: no internet) | 'late' (the server did not take it, it is asked again) | 'done'
  *       none: { '<address>:<CODE>': 'bmw' (asked, and BMW's own list has no such code) | 'many' (it has several, and nothing
  *         to choose by) | 'soon' (the server is looking) | 'held' (it has one, and there was no room for it today) |
  *         'server' (it does not know) }: codes that got no text, and why
+ *       pack: which private pack the owner's server has for this car, it lies beside in.json as pack.bin until this app has it;
+ *         null: none (he has switched it off, or the car is not paired any more): the one that is here is thrown away
  *
  * One way each. What comes in is taken for anybody's: a folder that is no link and that only its owner can write to, a
  * file of that owner, at most 256 KiB, only texts for codes this app has asked about, only as plain text on the page.
@@ -25,6 +28,7 @@ const fs = require('fs');
 const path = require('path');
 const mono = require('./mono');
 const { writeSafe, readJson } = require('./files');
+const { FaultPack } = require('./pack');
 
 const BASE = '/dev/shm', OUT_DIR = 'cat-faults', IN_DIR = 'cat-clusters-faults';
 const MAX_OUT = 64 * 1024, MAX_IN = 256 * 1024, MAX_KEPT = 2048 * 1024;
@@ -82,15 +86,47 @@ class Handoff {
         this.stamp = null;
         this.warned = false;
         this._texts = cleanTexts(readJson(this.file, MAX_KEPT));
+        this.pack = new FaultPack({ dataDir: o.dataDir, log: this.log });
+        this._found = {};                        // of the pack: the texts of the entries that were asked about
+        this._all = null;
+        this.asked = null;                       // { types, keys, done } of know()
+        this.coming = null;                      // the tag of a pack that is on its way here
         this.link = null;                        // what in.json says of the way: { at, state, none }, or null: nothing yet
         this.since = mono();                     // when the page was opened or a list was put out last
     }
 
     /** The server's texts, by '<address>:<CODE>'. */
-    texts() { return this._texts; }
+    texts() { return this._all || (this._all = Object.assign({}, this._found, this._texts)); }
 
     /** Somebody looks at the page (again): Cat Clusters gets its time to answer. */
-    opened() { this.since = mono(); this.stamp = null; }
+    opened() { this.since = mono(); this.stamp = null; this._tell(); }
+
+    /** These entries are on the page (types: { address: type }): done() when the pack has words for some of them, now or when it comes. */
+    know(types, keys, done) { this.asked = { types, keys, done }; this._find(); }
+    _find() {
+        const q = this.asked;
+        if (!q || !this.pack.tag()) return;
+        this.pack.find(q.types, q.keys).then((got) => {
+            if (this.asked !== q || JSON.stringify(got) === JSON.stringify(this._found)) return;
+            this._found = got;
+            this._all = null;
+            q.done();
+        });
+    }
+    /** Which pack is here, for Cat Clusters. */
+    _tell() {
+        try { this._folder(); writeSafe(path.join(this.out, 'pack.json'), JSON.stringify({ v: 1, tag: this.pack.tag() }), 0o644); } catch (e) { /* then it brings none */ }
+    }
+    /** What in.json says of the pack; and one that is on its way: is it there yet? */
+    _packs(x, dir) {
+        if (x && x.pack === null && this.pack.tag()) { this.pack.drop(); this._found = {}; this._all = null; this._tell(); return true; }
+        if (x) this.coming = typeof x.pack === 'string' && x.pack !== this.pack.tag() ? x.pack : null;
+        if (!this.coming || !this.pack.take(path.join(this.in, 'pack.bin'), dir.uid, this.coming)) return false;
+        this.coming = null;
+        this._tell();
+        this._find();
+        return false;
+    }
 
     /**
      * Why the entry k has no text now. at: the time of the newest list. 'wait' | 'late' | 'soon' | 'held' | 'off' | 'nobody' (no word
@@ -147,16 +183,18 @@ class Handoff {
             const dir = fs.lstatSync(this.in);
             if (!dir.isDirectory() || (dir.mode & 0o002)) return false;
             const file = path.join(this.in, 'in.json'), st = fs.lstatSync(file), stamp = [st.ino, st.size, st.mtime.getTime()].join(':');
-            if (stamp === this.stamp) return false;
+            if (stamp === this.stamp) return this._packs(null, dir);
             this.stamp = stamp;
             if (!st.isFile() || st.uid !== dir.uid) return false;
             const x = readJson(file, MAX_IN, dir.uid), got = cleanTexts(x, wanted), was = JSON.stringify(this.link);
             if (plain(x) && x.v === 1 && LINK.indexOf(x.link) >= 0) this.link = { at: typeof x.at === 'number' ? x.at : 0, state: x.link, none: cleanNone(x, wanted) };
+            const gone = plain(x) && x.v === 1 && this._packs(x, dir);
             const fresh = Object.keys(got).filter((k) => !has(this._texts, k) || JSON.stringify(this._texts[k]) !== JSON.stringify(got[k]));
-            if (!fresh.length) return JSON.stringify(this.link) !== was;
+            if (!fresh.length) return gone || JSON.stringify(this.link) !== was;
             const all = Object.assign({}, this._texts, got), keys = Object.keys(all);
             keys.slice(0, Math.max(0, keys.length - MAX_TEXTS)).forEach((k) => { delete all[k]; });
             this._texts = all;
+            this._all = null;
             try { writeSafe(this.file, JSON.stringify({ v: 1, texts: all })); } catch (e) { this.log.warn('the texts are not kept: ' + (e && e.message || e)); }
             this.log.info('texts from the server: ' + fresh.length + ' new');
             return true;

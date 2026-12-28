@@ -99,6 +99,7 @@
     "user_dash.js",
     "dash_job.js",
     "faults_job.js",
+    "faults_pack.js",
     "page_dash.js",
     "dash/index.js",
     "dash/sources.js",

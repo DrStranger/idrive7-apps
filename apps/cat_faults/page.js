@@ -29,6 +29,10 @@ const { C, SZ, X, X1, BW } = S, { L, N } = T;
 const W = 1600, H = 520, TOP = 48, LX = 16, LW = 256;
 /** So many units that lost contact, and they stand together in one row. */
 const LOST_MIN = 3;
+/** There now, there at a check that is of before, not there. */
+const CERTAIN = { is: ['isNow', 'isNowThen', 'isWas'], lost: ['lostNow', 'lostNowThen', 'lostWas'] };
+/** A bracket with a hex number in it. */
+const NUMBERS = /\s*\([^()]*\b0x[^()]*\)/gi;
 const TAG = { now: C.red, seen: C.amber, was: C.dim }, THEN = { now: C.amber, seen: C.dim, was: C.dim };
 Object.assign(themes.THEMES.m_tricolour, S.KIT_THEME);
 
@@ -204,14 +208,16 @@ class Page {
         const now = [], lost = [], past = [];
         r.list.forEach((x) => (x.st & 1 ? now : M.lostContact(x, this.mean(x)) ? lost : past).push(x));
         // the airbags, the brakes, the steering first, then the engine, then what our table does not want put off
-        const rank = (x) => { const i = M.SAFETY.concat(M.ENGINE).indexOf(x.a), c = this.mean(x).care; return i >= 0 && i < M.SAFETY.length ? 0 : c === 'soon' ? 1 : i >= 0 ? 2 : c ? 3 : 4; };
+        const rank = (x) => { const i = M.SAFETY.concat(M.ENGINE).indexOf(x.a), c = M.careOf(x, this.mean(x)); return i >= 0 && i < M.SAFETY.length ? 0 : c === 'soon' ? 1 : i >= 0 ? 2 : c ? 3 : 4; };
         now.sort((x, y) => rank(x) - rank(y) || x.a - y.a || (x.code < y.code ? -1 : 1));
         return lost.length >= LOST_MIN ? { now, lost, past } : { now, lost: [], past: r.list.filter((x) => !(x.st & 1)) };
     }
     mean(x) { return M.meaning(x, T.lang(), this.m.handoff.texts()); }
     unitName(a) { const u = M.unit(a, T.lang()); return u.name || L('unitOf', u.hex); }
-    /** One sentence for an entry: what it is, or why nobody has said it yet. */
-    sentence(x, mean) { return !mean.text ? L('noText_' + this.m.noText(x)) : mean.sure === 'likely' ? L('maybe', mean.text) : mean.text; }
+    /** One line for an entry: what it is (BMW's own words as BMW's; whole: with the numbers of messages that stand in some of them), or why nobody has said it yet. */
+    sentence(x, mean, whole) { return !mean.text ? L('noText_' + this.m.noText(x)) : mean.of === 'bmw' ? L(mean.sure === 'likely' ? 'bmwOther' : 'bmwSays', whole ? mean.text : mean.text.replace(NUMBERS, '') || mean.text) : mean.sure === 'likely' ? L('maybe', mean.text) : mean.text; }
+    /** What is certain of an entry that only BMW's title is known of, or nothing: whose it is, and whether it is there. */
+    certain(x, mean, old) { return L(CERTAIN[M.lostContact(x, mean) ? 'lost' : 'is'][!(x.st & 1) ? 2 : old ? 1 : 0], this.unitName(x.a)); }
 
     main(cv, bottom) {
         const m = this.m, r = m.shown, no = m.cannotRead(), reading = m.busy === 'reading' || m.busy === 'preparing';
@@ -331,16 +337,19 @@ class Page {
     plain(cv, r) {
         const s = this.sorted(r), out = [], w = BW - 14;
         s.now.forEach((x) => {
-            const mean = this.mean(x), lines = this.wrap(cv, this.sentence(x, mean), 26, w - 100, 'bold'), care = mean.care ? L(mean.care === 'soon' ? 'careSoon' : 'careShow') : '';
-            const h = 42 + lines.length * 34 + (care ? 28 : 0) + 10;
+            const mean = this.mean(x), ours = !!mean.text && mean.of !== 'bmw', c = M.careOf(x, mean), care = c ? L(c === 'soon' ? 'careSoon' : 'careShow') : '';
+            // our own words: the unit small, what it is large; else what is certain, and under it BMW's title or why there is none
+            const lines = this.wrap(cv, ours ? this.sentence(x, mean) : this.certain(x, mean, r.old), 26, w - 100, 'bold'), under = ours ? [] : this.wrap(cv, this.sentence(x, mean), SZ.note, w - 100);
+            const top = ours ? 63 : 41, h = top - 21 + lines.length * 34 + under.length * 29 + (care ? 28 : 0) + 10;
             out.push({
                 h: h + 8, key: 'e:' + x.a + ':' + x.code, run: this.own ? () => this.open({ v: 'entry', a: x.a, code: x.code }) : null,
                 draw: (y) => {
                     S.row(cv, X, y, w, h);
                     cv.roundRect(X + 14, y + 14, 5, h - 28, 2.5, r.old ? C.amber : C.red);
-                    this.tx(cv, this.unitName(x.a), X + 36, y + 31, 20, C.label, { maxW: w - 120 });
-                    lines.forEach((t, i) => this.tx(cv, t, X + 36, y + 63 + i * 34, 26, mean.text ? '#ffffff' : C.text, { font: 'bold', maxW: w - 100 }));
-                    if (care) this.tx(cv, care, X + 36, y + 59 + lines.length * 34, SZ.note, C.amber, { maxW: w - 100 });
+                    if (ours) this.tx(cv, this.unitName(x.a), X + 36, y + 31, 20, C.label, { maxW: w - 120 });
+                    lines.forEach((t, i) => this.tx(cv, t, X + 36, y + top + i * 34, 26, '#ffffff', { font: 'bold', maxW: w - 100 }));
+                    under.forEach((t, i) => this.tx(cv, t, X + 36, y + top - 3 + lines.length * 34 + i * 29, SZ.note, mean.text ? C.text : C.dim, { maxW: w - 100 }));
+                    if (care) this.tx(cv, care, X + 36, y + top - 4 + lines.length * 34 + under.length * 29, SZ.note, C.amber, { maxW: w - 100 });
                     if (this.own) S.chevronSmall(cv, X1 - 40, y + h / 2, C.dim);
                 },
             });
@@ -415,7 +424,7 @@ class Page {
             } });
             l.forEach((x) => {
                 const mean = this.mean(x), tag = statusWord(x.st), word = o.codes || !o.only || tag !== 'was', rw = word ? 236 : 50;
-                const lines = this.wrap(cv, this.sentence(x, mean), SZ.note, BW - 20 - rw - 36), h = Math.max(74, 28 + lines.length * 29);
+                const lines = this.wrap(cv, this.sentence(x, mean, o.codes), SZ.note, BW - 20 - rw - 36), h = Math.max(74, 28 + lines.length * 29);
                 out.push({
                     h: h + 8, key: (live ? 'e:' : 'p:') + a + ':' + x.code, run: live ? () => this.open({ v: 'entry', a, code: x.code, codes: !!o.codes }) : null,
                     draw: (y) => {
@@ -522,12 +531,16 @@ class Page {
             return y + h + 12;
         };
         // what it is and what to do
-        const say = [], why = mean.text ? null : m.noText(x);
-        if (mean.care) say.push([L(mean.care === 'soon' ? 'careSoon' : 'careShow'), C.amber, 'bold', SZ.row]);
-        if (why) say.push([L('more_' + why), C.dim]);
+        const say = [], why = mean.text ? null : m.noText(x), ours = !!mean.text && mean.of !== 'bmw', care = M.careOf(x, mean);
+        const wrapped = (s, c) => this.wrap(cv, s, SZ.note, BW - 60).forEach((t) => say.push([t, c]));
+        if (!ours) wrapped(this.sentence(x, mean, v.codes), C.text);
+        if (care) say.push([L(care === 'soon' ? 'careSoon' : 'careShow'), C.amber, 'bold', SZ.row]);
+        if ((x.st & 1) && !old) wrapped(L('drive'), C.text);
+        if (!ours && mean.text) wrapped(L('onlyTitle'), C.dim);
+        if (why) wrapped(L('more_' + why), C.dim);
         if (mean.sure === 'likely') say.push([L(mean.of === 'bmw' ? 'guessOther' : mean.of === 'claude' ? 'guessClaude' : 'guess'), C.dim]);
-        if (v.codes && mean.by === 'server') say.push([L('fromServer'), C.dim]);
-        let y = card(TOP, mean.text || L('noText_' + why), say, v.codes ? x.code : null);
+        if (v.codes && mean.by === 'server' && ours) say.push([L('fromServer'), C.dim]);
+        let y = card(TOP, ours ? mean.text : this.certain(x, mean, old), say, v.codes ? x.code : null);
         // when it was seen
         const what = tag === 'now' ? 'whatNow' : tag === 'seen' ? 'whatSeen' : 'whatWas', since = m.since(x), when = [[old ? L(what + 'Then', this.time(m.shown.at)) : L(what), (old ? THEN : TAG)[tag], 'bold']];
         if (x.st & 0x80) when.push([L('lamp'), C.amber]);

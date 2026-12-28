@@ -13,7 +13,7 @@
   "loggingId": "OACF",
   "iconGlyph": "engine",
   "localeRows": "used",
-  "shared": ["page_style.js", "car_clock.js", "tz.js"],
+  "shared": ["page_style.js", "car_clock.js", "tz.js", "faults_pack.js"],
   "signals": {
     "de.bmw.infotainment.vehicle.Vehicle2": {
       "statusCarSpeed2": "rs"

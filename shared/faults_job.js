@@ -25,11 +25,17 @@
  *   anything else (404: an older server) kept, again in a day (its Retry-After, when that is said to be sooner)
  * A text that the server is still looking for, or had no room for ('soon', 'held'): the same list is asked about again, AGAIN later each.
  *
+ * The private pack (faults_pack.js), when the owner's server offers one: the answer's `pack` is which one ('<tag>'; `true`: none is to be had now, what is there stays).
+ *   GET /api/v1/faults/pack              fetched when Faults has another one or none: /dev/shm/cat-faults/pack.json { v, tag } says so
+ *   /dev/shm/cat-clusters-faults/pack.bin  for Faults, and faults_pack.bin in the data folder, both only until it has it. in.json has `pack` too: null (none is
+ *   offered, or no server is paired any more) and Faults throws its own away
+ *
  * Log lines: 'faults: ' and counts and codes of answers, never what is stored in the car. Never throws. Plain Node 8 (the car's 8.16.2).
  */
 const fs = require('fs');
 const path = require('path');
 const { writeFileAtomic } = require('./rec_store');
+const Pack = require('./faults_pack');
 
 const BASE = '/dev/shm', OUT_DIR = 'cat-faults', IN_DIR = 'cat-clusters-faults';
 const LOOK_MS = 15000, HOUR = 3600000, DAY = 86400000;
@@ -118,7 +124,7 @@ class FaultsJob {
         this.log = o.log || null;
         this.outDir = path.join(base, OUT_DIR);
         this.inDir = path.join(base, IN_DIR);
-        this.file = path.join(o.dataDir, 'faults.json');       // { v, done, out, back, more }: the last `at` that is settled, the list that waits, the last answer, the list to ask about again
+        this.file = path.join(o.dataDir, 'faults.json');       // { v, done, out, back, more, pack }: the last `at` that is settled, the list that waits, the last answer, the list to ask about again, the pack's tag
         this.done = 0;
         this.out = null;
         this.back = null;                                       // { v, at, texts, none }
@@ -126,6 +132,11 @@ class FaultsJob {
         this.late = false;                                      // the server did not take the list that waits
         this.off = 0;                                           // looks in a row without a paired server
         this.handed = null;
+        this.pack = null;                                       // the tag of the pack that the server offers
+        this.packFile = path.join(o.dataDir, 'faults_pack.bin');
+        this.held = null;                                       // the tag of the pack in that file
+        this.theirs = undefined;                                // the tag of the one that Faults has (null: none); undefined: it has not said
+        this.packUntil = 0;
         this.stamp = null;
         this.until = 0;                                         // mono ms before which nothing is asked
         this.fails = 0;
@@ -161,13 +172,16 @@ class FaultsJob {
         if (isTime(j.done)) this.done = j.done;
         const out = listOf(j.out);
         if (out && out.at !== this.done) this.out = out;
+        if (typeof j.pack === 'string' && Pack.TAG.test(j.pack)) this.pack = j.pack;
+        const held = this.pack && readPlain(this.packFile, Pack.MAX, process.getuid()), h = held && Pack.whole(held);
+        if (h && h.tag === this.pack) this.held = h.tag;
         const more = plain(j.more) && isInt(j.more.n, 0, AGAIN.length - 1) ? listOf(j.more.out) : null;
         if (more) this.more = { out: more, n: j.more.n, until: mono() + AGAIN[j.more.n] };
         if (plain(j.back) && isTime(j.back.at) && plain(j.back.texts)) { this.back = { v: 1, at: j.back.at, texts: j.back.texts, none: plain(j.back.none) ? j.back.none : {} }; this._hand(); }
     }
     /** One write after another, each with what is true when its turn comes. */
     _save() {
-        this.writing = this.writing.then(() => writeFileAtomic(this.file, JSON.stringify({ v: 1, done: this.done, out: this.out, back: this.back, more: this.more && { out: this.more.out, n: this.more.n } }), { mode: 0o600 }))
+        this.writing = this.writing.then(() => writeFileAtomic(this.file, JSON.stringify({ v: 1, done: this.done, out: this.out, back: this.back, more: this.more && { out: this.more.out, n: this.more.n }, pack: this.pack }), { mode: 0o600 }))
             .then((err) => { if (err) this._say('warn', 'not kept: ' + (err.code || 'error')); }, () => { /* never */ });
         return this.writing;
     }
@@ -184,12 +198,13 @@ class FaultsJob {
             if (!dir.isDirectory() || (dir.mode & 0o022)) return;
             if (!this._ready()) {
                 // (right after a start the link has not read yet which server it has)
-                if (++this.off === 2) this._hand();
+                if (++this.off === 2) { if (this.pack || this.held) { this._offered(null); this._save(); } this._hand(); }
                 return;
             }
             const was = this.off;
             this.off = 0;
             if (was > 1) this._hand();
+            this._packs(dir);
             const file = path.join(this.outDir, 'out.json'), st = fs.lstatSync(file), stamp = [st.ino, st.size, st.mtime.getTime()].join(':');
             if (stamp === this.stamp) return;
             this.stamp = stamp;
@@ -206,11 +221,13 @@ class FaultsJob {
     }
 
     _dueIn() {
-        if (!(this.out || this.more) || this.busy || !this._ready()) return null;
-        return Math.max(0, Math.round((this.out ? this.until : Math.max(this.until, this.more.until)) - mono()));
+        if (this.busy || !this._ready()) return null;
+        const at = this.out ? this.until : Math.min(this.more ? Math.max(this.until, this.more.until) : Infinity, this._wants() ? this.packUntil : Infinity);
+        return at === Infinity ? null : Math.max(0, Math.round(at - mono()));
     }
 
     _run(get) {
+        if (!this.out && this._wants() && this.packUntil <= mono()) return this._fetch(get);
         const again = this.out ? null : this.more, out = this.out || (again && again.out);
         if (!out) return Promise.resolve();
         this.busy = true;
@@ -226,6 +243,7 @@ class FaultsJob {
             this.back = { v: 1, at: out.at, texts, none: noneOf(j, out.list, texts) };
             this._once('sent ' + out.list.length + ' of ' + out.units.length + ' units, ' + Object.keys(texts).length + ' texts back');
             this.more = this._open() ? { out, n: 0, until: mono() + AGAIN[0] } : null;
+            if (plain(j) && j.v === 1) this._offered(j.pack);
             return this._settle(out);
         }
         this._once(s === 0 && a && a.err ? 'no answer: ' + String(a.err.code || 'error').slice(0, 32) : 'answered ' + s);
@@ -267,24 +285,78 @@ class FaultsJob {
         return this._save();
     }
 
+    /* ---------------- the private pack ---------------- */
+    /** The server's word: a tag, true (as it is), anything else: none. */
+    _offered(tag) {
+        if (tag === true) return;
+        const now = typeof tag === 'string' && Pack.TAG.test(tag) ? tag : null;
+        if (now === this.pack) return;
+        this.pack = now;
+        this.packUntil = 0;
+        this._dropPack();
+    }
+    _dropPack() {
+        this.held = null;
+        [this.packFile, path.join(this.inDir, 'pack.bin')].forEach((f) => { try { fs.unlinkSync(f); } catch (e) { /* none there */ } });
+    }
+    _wants() { return !!this.pack && this.held !== this.pack && this.theirs !== undefined && this.theirs !== this.pack; }
+    /** What has Faults? It gets the pack that is here; once it has it, ours goes. */
+    _packs(dir) {
+        const b = readPlain(path.join(this.outDir, 'pack.json'), 200, dir.uid), j = b && parse(b);
+        this.theirs = plain(j) && j.v === 1 ? (typeof j.tag === 'string' && Pack.TAG.test(j.tag) ? j.tag : null) : undefined;
+        if (!this.held) return;
+        if (this.theirs === this.held) { this._dropPack(); return; }
+        const file = path.join(this.inDir, 'pack.bin');
+        if (this.theirs === undefined || this.held !== this.pack || fs.existsSync(file)) return;
+        const bytes = readPlain(this.packFile, Pack.MAX, process.getuid());
+        if (!bytes || !Pack.whole(bytes)) { this._dropPack(); return; }
+        this._hand();
+        this._put('pack.bin', bytes);
+    }
+    _fetch(get) {
+        const tag = this.pack;
+        this.busy = true;
+        this.packUntil = mono() + HOUR;
+        return get('/api/v1/faults/pack', { max: Pack.MAX, deadlineMs: 2 * DEADLINE_MS }).then((a) => {
+            const s = a && !a.err ? a.status : 0, h = s === 200 && Buffer.isBuffer(a.body) ? Pack.whole(a.body) : null;
+            if (this.pack !== tag) return undefined;               // the server has offered another one, or none, meanwhile
+            if (!h || h.tag !== tag) {
+                if (s === 200) this.packUntil = mono() + DAY;
+                else if (s && s < 500) this.packUntil = mono() + Math.min(DAY, Math.max(HOUR, Number(a.retryAfter) || DAY));
+                return this._once('the pack: ' + (s === 200 ? 'not one, or another' : s || 'no answer'));
+            }
+            return writeFileAtomic(this.packFile, a.body, { mode: 0o600 }).then((err) => {
+                if (err) return this._say('warn', 'the pack is not kept: ' + (err.code || 'error'));
+                this.held = tag;
+                this._say('info', 'the pack: ' + a.body.length + ' bytes, ' + h.units.length + ' units');
+                return this._look();
+            });
+        }).then(() => { this.busy = false; }, (e) => { this._say('error', 'the pack: ' + (e && e.stack || e)); this.packUntil = mono() + DAY; this.busy = false; });
+    }
+
     /** The texts, and how it stands with the rest, into our own folder: made by us, no link, nobody else can write to it. */
     _hand() {
         try {
             const back = this.back || { at: this.done, texts: {}, none: {} }, link = this.off > 1 ? 'off' : this.out ? (this.late ? 'late' : 'wait') : 'done';
-            const text = JSON.stringify({ v: 1, at: this.out ? this.out.at : back.at, texts: back.texts, link, none: back.none });
+            const text = JSON.stringify({ v: 1, at: this.out ? this.out.at : back.at, texts: back.texts, link, none: back.none, pack: this.pack });
             let st = null;
             try { st = fs.lstatSync(this.inDir); } catch (e) { st = null; }
             if (!st) { fs.mkdirSync(this.inDir, 0o755); fs.chmodSync(this.inDir, 0o755); st = fs.lstatSync(this.inDir); }
             if (!st.isDirectory() || st.uid !== process.getuid() || (st.mode & 0o022)) return this._once('the folder for the texts is not ours');
-            const file = path.join(this.inDir, 'in.json'), tmp = file + '.tmp';
-            if (text === this.handed && fs.existsSync(file)) return undefined;
-            try { fs.unlinkSync(tmp); } catch (e) { /* none there */ }
-            fs.writeFileSync(tmp, text, { flag: 'wx', mode: 0o644 });
-            fs.chmodSync(tmp, 0o644);                              // whatever the process's umask is
-            fs.renameSync(tmp, file);
+            if (text === this.handed && fs.existsSync(path.join(this.inDir, 'in.json'))) return undefined;
+            this._put('in.json', text);
             this.handed = text;
         } catch (e) { this._once('the texts are not handed on: ' + (e.code || 'error')); }
         return undefined;
+    }
+    /** (After _hand(), which has looked whose folder it is.) */
+    _put(name, bytes) {
+        const st = fs.lstatSync(this.inDir), file = path.join(this.inDir, name), tmp = file + '.tmp';
+        if (!st.isDirectory() || st.uid !== process.getuid() || (st.mode & 0o022)) return;
+        try { fs.unlinkSync(tmp); } catch (e) { /* none there */ }
+        fs.writeFileSync(tmp, bytes, { flag: 'wx', mode: 0o644 });
+        fs.chmodSync(tmp, 0o644);                                  // whatever the process's umask is
+        fs.renameSync(tmp, file);
     }
 }
 

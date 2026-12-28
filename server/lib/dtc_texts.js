@@ -13,6 +13,9 @@
  *   await dtc.refresh()                looks whether the files are there or have changed, and makes the index. One at a time, never rejects
  *   await dtc.of([{ key, unit, code, type }])  -> Map(key -> { ru, sure: 'known' | 'likely' } | { many: n }); a key that nothing is known of is not in it. Never rejects
  *                                      (list, looked): looked, a Set of the caller's, gets the keys that were really looked up, found or not
+ *   dtc.tagOf([{ unit, type }])        -> which private pack (shared/faults_pack.js) a car with these units would get, 16 hex digits; null: none, the files have nothing for them;
+ *                                      true: the files are there and cannot be read now. Another tag only with other units, other types or other files
+ *   await dtc.pack([{ unit, type }])   -> { tag, bytes, units, n } | null: the texts of these very types, whole; nothing by the address or by the code alone. Kept nowhere. Never rejects
  *   dtc.state()                        { on, why, n }: n texts in Russian
  *   dtc.close()                        when what it is doing is done
  *
@@ -42,6 +45,7 @@ const Config = require('./config');
 const IO = require('./report_io');
 const Files = require('./files');
 const Paper = require('./paper');
+const Pack = require('../../shared/faults_pack');
 
 const inflate = util.promisify(zlib.inflateRaw);
 const PACK = 'dtc_db.pack', RU = 'diagnostic-full.ru.json', IDX = 'ru.idx';
@@ -272,6 +276,21 @@ async function russianOf(fh, idx, text) {
     return null;
 }
 
+/** The Russian of many texts: Map(text -> Russian), without those that have none. The file is gone through once, from the first place to the last, a piece at a time. */
+async function russianOfAll(fh, idx, size, texts) {
+    const out = new Map(), at = [];
+    texts.forEach((t) => placesOf(idx, hash8(Buffer.from(t, 'utf8'))).forEach((p) => { if (p[1] <= MAX.pair && p[0] + p[1] <= size) at.push([p[0], p[1], t]); }));
+    at.sort((a, b) => a[0] - b[0]);
+    let buf = Buffer.alloc(0), from = 0;
+    for (const [pos, len, t] of at) {
+        if (pos < from || pos + len > from + buf.length) { from = pos; buf = await bytesAt(fh, pos, Math.min(CHUNK, size - pos)); }
+        let pair = null;
+        try { pair = JSON.parse('{' + buf.toString('utf8', pos - from, pos - from + len) + '}'); } catch (e) { continue; }
+        if (own(pair, t) && typeof pair[t] === 'string') out.set(t, pair[t]);
+    }
+    return out;
+}
+
 /* ---------------- all of it ---------------- */
 
 function make(o) {
@@ -378,6 +397,64 @@ function make(o) {
         } finally { if (fh) await fh.close().catch(() => {}); }
     }
 
+    /** The units that the pack has a table of their own type for: [{ unit, type, file }], each address once, in order. */
+    function typed(P, units) {
+        const had = new Set(), out = [];
+        units.slice().sort((a, b) => a.unit - b.unit).forEach((x) => {
+            const k = hex2(x.unit) + ' ' + x.type, name = typeof x.type === 'string' && TYPE_RE.test(x.type) && !had.has(x.unit) && own(P.types, k) ? P.types[k] : null;
+            if (typeof name !== 'string' || !NAME_RE.test(name) || out.length >= Pack.MAX_UNITS) return;
+            const file = 'tables/variant/' + name.toLowerCase() + '.json';
+            if (own(P.files, file) || own(P.split, file)) { had.add(x.unit); out.push({ unit: x.unit, type: x.type, file }); }
+        });
+        return out;
+    }
+    const tagFor = (c, list) => crypto.createHash('sha256').update(JSON.stringify([1, c.pack.sig, c.ru && c.ru.sig, list.map((x) => [x.unit, x.type])])).digest('hex').slice(0, 16);
+    function tagOf(units) {
+        if (!cur) return why === null || why === 'missing' || why === 'off' ? null : true;
+        const l = typed(cur.pack, units);
+        return l.length ? tagFor(cur, l) : null;
+    }
+    async function pack(units) {
+        let fh = null, rh = null;
+        try {
+            if (busy) await refresh();
+            const c = cur, list = c ? typed(c.pack, units) : [];
+            if (!list.length) return null;
+            const P = c.pack, f = await openPlain(packFile, MAX.pack), split = new Map();
+            fh = f.fh;
+            if (sigOf(f.st) !== P.sig) throw refuse('changed');
+            let size = 0;
+            if (c.ru) { const r = await openPlain(ruFile, MAX.ru); rh = r.fh; size = r.st.size; if (sigOf(r.st) !== c.ru.sig) throw refuse('changed'); }
+            Object.keys(P.files).forEach((k) => { const i = k.indexOf('#'); if (i > 0) split.set(k.slice(0, i), (split.get(k.slice(0, i)) || []).concat(k)); });
+            const parts = [];
+            let room = Pack.MAX - Pack.HEAD_MAX, n = 0;
+            for (const x of list) {
+                const en = {}, texts = {};
+                for (const name of own(P.split, x.file) ? split.get(x.file) || [] : [x.file]) {
+                    const v = await partOf(fh, P, name);
+                    Object.keys(v).forEach((code) => { if (TYPE_RE.test(code) && typeof v[code] === 'string' && v[code].trim()) en[code] = v[code]; });
+                }
+                const ru = rh ? await russianOfAll(rh, c.ru.idx, size, new Set(Object.keys(en).map((k) => en[k]))) : new Map();
+                Object.keys(en).sort().forEach((code) => { const line = (ru.has(en[code]) && Paper.line(ru.get(en[code]), TEXT_MAX)) || Paper.line(en[code], TEXT_MAX); if (line && Pack.textOf({ [code]: line }, code)) texts[code] = line; });
+                if (!Object.keys(texts).length) continue;
+                const p = await Pack.part(texts);
+                // (too large a table goes the other way, one entry at a time)
+                if (p.bytes.length > room || p.bytes.length > Pack.PART_MAX || p.size > Pack.SIZE_MAX) continue;
+                room -= p.bytes.length;
+                n += p.n;
+                parts.push({ unit: x.unit, type: x.type, part: p });
+                await turn();
+            }
+            const tag = tagFor(c, list), bytes = parts.length ? Pack.join(tag, parts) : null;
+            return bytes && { tag, bytes, units: parts.length, n };
+        } catch (e) {
+            trouble('pack', e.why || e.code || 'error');
+            sigs = null;
+            refresh();
+            return null;
+        } finally { for (const h of [fh, rh]) if (h) await h.close().catch(() => {}); }
+    }
+
     async function of(list, looked) {
         const out = new Map();
         try {
@@ -401,7 +478,7 @@ function make(o) {
         return out;
     }
 
-    return { refresh, of, close: () => busy || Promise.resolve(), state: () => ({ on: cur !== null, why, n: cur && cur.ru ? cur.ru.idx.readUInt32LE(24) : 0 }), dir };
+    return { refresh, of, tagOf, pack, close: () => busy || Promise.resolve(), state: () => ({ on: cur !== null, why, n: cur && cur.ru ? cur.ru.idx.readUInt32LE(24) : 0 }), dir };
 }
 
 module.exports = { make, dirOf, TEXT_MAX, PACK, RU, IDX, MAX };
