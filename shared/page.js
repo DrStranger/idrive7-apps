@@ -417,7 +417,7 @@ class Page {
     isOwn(v) { return !!this.dashPage && this.dashPage.isOwn(v); }
     /** The arrows' ring: looks(), then his own good dashboards (0.40.0). A new one is not in it: its first show is asked for in the gallery. */
     ring(e) {
-        // 0.45.1: nor is a theme that needs a trial: asked for in the gallery too (the one chosen stays, the ring goes on from it)
+        // 0.45.1: nor is a theme that was taken off, or on the road one that needs a trial (the one chosen stays, the ring goes on from it)
         const now = this.guard && this.guardPage ? this.themeOf(e, this.lookKey(e)) : null;
         const looks = this.guard && this.guardPage ? this.looks(e).filter((v) => v === now || !this.guardPage.skip(this, e, v)) : this.looks(e);
         if (e.id !== 'cluster' || !looks.length || !this.dashPage) return looks;
@@ -462,14 +462,14 @@ class Page {
      * cluster-render 0.5.1 the cluster and the HUD share one screen (screen.js; 0.5.1+ shows both and this never
      * asks): while the other one is drawing, ask first; yes takes the screen, Cancel changes nothing.
      */
-    chooseLayout(e, key, v) {
+    chooseLayout(e, key, v, next) {
         const on = v !== 'off' && v !== 'same', turnsOn = on || (v === 'off' && e.id === 'cluster');
         this._takeScreen(e, on ? v : null, () => {
             // from a calibration: the display's own keys back first; a pick for the plain theme then goes where the
             // arrows and the gallery write now (the drive mode's own while the theme changes with the drive mode)
             if (CALS.indexOf(v) < 0 && this.uncal(e) && key === 'hudLayout') key = this.lookKey(e);
             // 0.45.1: a theme not proved on this car, or the first after the display went down (page_guard.js)
-            if (this.guard && this.guardPage && this.guardPage.choose(this, e, key, v)) return;
+            if (this.guard && this.guardPage && this.guardPage.choose(this, e, key, v, next)) return;
             this.set(e, key, v);
             if (turnsOn && this.get(e, 'on') === false) this.set(e, 'on', true);
         });
@@ -516,14 +516,15 @@ class Page {
         });
     }
     /** The arrows: the next or the previous look, round (from a calibration kept on the page: the theme from before it). */
-    step(e, d) {
+    step(e, d, from) {
         if (this.uncal(e)) { if (this.get(e, 'on') === false) this.set(e, 'on', true); return; }
-        const looks = this.ring(e), key = this.lookKey(e), cur = this.themeOf(e, key);
+        const looks = this.ring(e), key = this.lookKey(e), cur = from || this.themeOf(e, key);
         if (!looks.length) return;
         let i = looks.indexOf(cur);
         // a choice not among them (a calibration set elsewhere): one of our themes, not BMW's own
         i = i < 0 ? (d > 0 ? looks.findIndex((x) => x !== 'off') : looks.length - 1) : (i + d + looks.length) % looks.length;
-        this.chooseLayout(e, key, looks[i]);
+        // 0.45.1: one that needs its trial is asked about; its «Следующая» goes on from it
+        this.chooseLayout(e, key, looks[i], () => this.step(e, d, looks[i]));
     }
 
     /** The map in the theme, as the main screen and Cluster look say it: { ok, up, text, code }. */

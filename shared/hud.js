@@ -929,6 +929,7 @@ class HudApp {
         this.ownLostOf = new Set();      // the connections there were then: not made again since (_ownLost)
         this.guard = ctx.guard || null;  // 0.45.1: no theme restarts the cluster twice (theme_guard.js); null: none (the bench)
         this.displayUp = false;          // the display service has shown itself on this connection (the 'target' event)
+        this.takenAt = -Infinity;        // mono ms the head unit took the target's picture away (waiting: taken)
         this.layouts = new Layouts(ctx.dataDir, this.log, this.design, this.target, this.ownDash);
         // BMW's own warnings as the theme's notifications (cluster only, bmw_alerts.js): the cluster's names for its
         // Check Control messages are read for a few seconds when a number is new, and kept in the data folder
@@ -1559,6 +1560,7 @@ class HudApp {
             this.log.info('target ' + name + tag + ' ' + state + (holder ? ' (holder ' + holder + ')' : '') + (reason ? ': ' + reason : ''));
             // 0.45.1: the cluster restarts and takes its display service along, our connections stay open: 'unavailable' after anything
             // that needs the service. At our start the service may be late: 'unavailable' then is no loss
+            if (state === 'waiting' && /^taken/.test(String(reason || ''))) this.takenAt = this._mono();
             if (state === 'unavailable') {
                 const was = this.displayUp;
                 this.displayUp = false;

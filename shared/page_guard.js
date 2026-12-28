@@ -7,7 +7,7 @@
  *   line(p)                   the main screen's line (page_status.js phrase()), or null: a trial runs; the display went down; a theme waits for its trial
  *   card(p, e)                the line under the theme's name on a display's card while BMW's own shows in its place, or null
  *   choose(p, e, key, v)      a theme was picked: true when it goes through here (a trial, or why not now), false: as ever
- *   skip(p, e, v)             the arrows pass over v: it needs a trial, and that is asked for in the gallery
+ *   skip(p, e, v)             the arrows pass over v: taken off, or it needs a trial and the car is not in P
  *   badge(p, e, v)            its word on the gallery's card: { text, color } or null
  *   VIEWS.guard               what happened, what shows now, what to do
  *   VIEWS.guardTrial          a built-in theme's 60 seconds, and what came of them (as page_dash.js ownTrial)
@@ -23,7 +23,8 @@ const BTN_Y = 484, CALS = ['grid', 'mapcal', 'wincal', 'bmwdials'];
 const sideOf = (e) => (e.id === 'cluster' ? 'panel' : 'hud');
 const engineOf = (p, t) => p.E[t === 'panel' ? 'cluster' : 'hud'];
 const viewOf = (p) => { try { return p.guard ? p.guard.view() : null; } catch (e) { return null; } };
-const nameOf = (p, t, name) => p.themeName(engineOf(p, t) || p.any(), name);
+// both displays have a Sport, a Track
+const nameOf = (p, t, name) => p.themeName(engineOf(p, t) || p.any(), name) + (t === 'hud' ? ' (HUD)' : '');
 const wants = (p, e) => !!e && !!e.hud && p.get(e, 'on') !== false && p.chosen(e) !== 'off';
 const secs = (t) => Math.max(1, Math.ceil(t.left / 1000));
 
@@ -39,11 +40,12 @@ function what(p, t, name, code) {
 }
 const AWAY = {
     moving: 'Stop and put the lever in P first', notP: 'Put the lever in P first', held: 'Another app has the display now', notready: 'The display is not ready yet: try in a minute',
-    shut: 'The displays take no themes until the car has been off for a few minutes', full: 'No room in the car: the trial can\'t begin',
+    nomap: 'Turn on the phone\'s map on the cluster first', shut: 'The displays take no themes until the car has been off for a few minutes', full: 'No room in the car: the trial can\'t begin',
 };
 
 /* ---------------- a pick ---------------- */
-function choose(p, e, key, v) {
+/** next: the arrows ask, the other button goes on to the next one. */
+function choose(p, e, key, v, next) {
     const g = p.guard, t = sideOf(e);
     if (!g || !e.hud || v === 'off' || v === 'same' || CALS.indexOf(v) >= 0 || p.isOwn(v)) return false;
     const need = g.need(t, v), held = viewOf(p)[t].held;
@@ -60,18 +62,18 @@ function choose(p, e, key, v) {
     const no = need === 'refused' ? g.refusal(t, v) : null;
     const first = !need ? L('After the displays went dark, themes are turned on only while parked.')
         : need === 'refused' ? what(p, t, v, no && no.code) + '. ' + L('Better take another one.')
-            : need === 'full' ? L('No room in the car') + '.' : L('This theme is heavier than those that were driven for hours, or changed in an update.');
+            : need === 'full' ? L('No room in the car') + '.' : L('This theme has not been proved in this car yet.');
     if (away || need === 'full') { tell(p, name, [first].concat(away ? [L(away === 'moving' ? AWAY.moving : AWAY.notP) + '.'] : [])); return true; }
     p.ask({
         title: name, lines: [first, L('Its trial lasts 60 seconds, parked. If the displays go dark, BMW\'s own come back.')],
-        yes: need === 'refused' ? L('Try once more') : L('Start the trial'), no: L('Cancel'), run: go,
+        yes: need === 'refused' ? L('Try once more') : L('Start the trial'), no: next ? L('Next theme') : L('Cancel'), onNo: next, run: go,
     });
     return true;
 }
 /** One button: nothing to decide. */
 function tell(p, title, lines) { p.ask({ title, lines, yes: L('Got it'), one: true, run() {} }); }
 
-const skip = (p, e, v) => { try { return !!p.guard && !!p.guard.need(sideOf(e), v); } catch (err) { return false; } };
+const skip = (p, e, v) => { try { const n = p.guard ? p.guard.need(sideOf(e), v) : null; return !!n && (n !== 'new' || p.guard.parked() !== null); } catch (err) { return false; } };
 function badge(p, e, v) {
     const n = !p.guard || !e.hud || v === 'off' || v === 'same' ? null : p.guard.need(sideOf(e), v);
     return n === 'refused' ? { text: L('taken off'), color: C.amber } : n === 'new' ? { text: L('trial'), color: C.blueHi } : null;
@@ -154,7 +156,7 @@ const guardTrial = {
         const words = passed ? L('The trial is passed: the theme stays') : bad ? what(p, v.t, v.name, last.code) : L('The trial was interrupted');
         let y = 140;
         p.wrap(cv, words, SZ.name, w, 'bold').slice(0, 3).forEach((s) => { p.tx(cv, s, x, y, SZ.name, bad ? C.amber : passed ? C.green : C.text, { font: 'bold', maxW: w }); y += 36; });
-        p.note(cv, X, 306, passed ? L('Now it may be chosen while driving and for each drive mode.') : held ? L('BMW\'s own cluster and HUD show. Pick another theme.') : bad ? L('The theme is taken off. What was there before is back.') : L('Nothing changed.'), BW, { lines: 2 });
+        p.note(cv, X, 306, passed ? L('Now this theme may be chosen while driving and for each drive mode.') : held ? L('BMW\'s own cluster and HUD show. Pick another theme.') : bad ? L('The theme is taken off. What was there before is back.') : L('Nothing changed.'), BW, { lines: 2 });
         if (held) p.button(cv, X, BTN_Y, bw, 64, L('What to do'), () => { p.back(); p.open({ v: 'guard' }); }, 'gtrial:what', { primary: true });
         else if (!passed) p.button(cv, X, BTN_Y, bw, 64, L('Try once more'), () => { p.back(); choose(p, e, v.key || p.lookKey(e), v.name); }, 'gtrial:again');
         p.button(cv, passed ? X : X + bw + 24, BTN_Y, bw, 64, L('Done'), () => p.back(), 'gtrial:done', { primary: !held });

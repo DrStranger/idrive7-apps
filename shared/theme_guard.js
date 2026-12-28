@@ -18,10 +18,10 @@
  *   for the page     view(); need(t, name) -> null | 'new' | 'refused' | 'full'; choose(t, key, name); putBack(); seen(); held(t); onChange(fn)
  *
  * What may be up:
- *   proved    inside the figures that ran on a car (theme_load.js, made by tools/theme_load.js), or its trial passed here with the same
+ *   proved    it ran on a car as it is (theme_load.js, made by tools/theme_load.js), or lived or passed its trial here with the same
  *             fingerprint. It goes up like ever
- *   new       beyond them, or a layout from the data folder: its first show is a trial of 60 s on the glass, in P. Chosen on the road or
- *             brought by a drive mode, it is not drawn: the proved theme that is up stays, else BMW's own cluster
+ *   new       every other one, and a layout from the data folder: its first show is a trial of 60 s on the glass, in P. Chosen on the road
+ *             or brought by a drive mode, it is not drawn: the proved theme that is up stays, else BMW's own cluster
  *   full      it never lived here and the card takes no mark: not drawn until it does
  *   refused   the display went away under it once. Only his own press, in P, and a trial bring it back; no update of the app does
  *   held      after a loss nothing of ours goes up on either display, until he picks something in P. Kept over every restart
@@ -33,6 +33,10 @@
  * did not; else both. What was taken down less than PAST_MS before is asked too.
  * One that coincides with the car switching on right after the theme went up is a doubt: two in a row without LIVED_MS between are
  * a refusal, and a theme that never lived here waits for P after the first.
+ *
+ * The head unit starting anew takes the display along too, and that says nothing against a theme that had been up for WINDOW_MS: when it took
+ * our picture away first ('waiting: taken', TAKEN_MS), there is no verdict; and one after which the app itself died within FIRM_MS is taken
+ * back at the next start (state.json "soft"), once: it counts as a doubt.
  *
  * The renderer alone going away (its sockets close) restarts no cluster. It counts within WINDOW_MS of a change, or twice in TWICE_MS; not
  * when it came back as another version (an update), when only one engine's connections closed (the HUD's other size, the renderer's own
@@ -63,6 +67,8 @@ const SOFT_MS = 20000;                // ... and this long before it was said, w
 const CAR_MS = 10000;                 // after such a loss nothing goes up for this long: the next one is not the car's any more
 const SAME_MS = 5000;                 // one loss, heard on several connections
 const ASK_MS = 3000;                  // the renderer's answer about strikes
+const TAKEN_MS = 2000;                // the head unit took our picture away this shortly before
+const FIRM_MS = 10000;                // the app outlived the loss by this much: the cluster went alone
 const FRESH_MS = 5000;                // a sign that the car is on, not older
 const TICK_MS = 250, WATCH_MS = 1000, RETRY_MS = 30000, FILE_MS = 5000;
 const CURRENT = '/var/opt/cluster-render/current';      // the installed version: a link, another one after an update
@@ -97,6 +103,7 @@ class ThemeGuard {
         this.trial = null;               // { t, key, name, fp, at, up, dark, demo, plate }
         this.last = null;                // what the last trial came to: { t, name, code (null: passed, 'left'), at, seen }
         this.incident = null;            // the last loss: { at, soft, undo }
+        this.soft = null;                // { at, ok }: the last verdict while it may still be taken back at a start (FIRM_MS)
         this.sig = null;
         this.quiet = false;              // a choice being written by us
         this.unsaved = false;            // the card did not take the last state
@@ -145,6 +152,18 @@ class ThemeGuard {
             SIDES.forEach((t) => { this.side[t].hold = { why: 'lost', name: null, code: 'file', wall: 0, other: false }; });
             this._save();
         }
+        // the app died with the display, under a theme that had been up for long: everything started anew, not the cluster alone
+        const soft = st.o && isObj(st.o.soft) ? st.o.soft : null;
+        if (soft && isObj(soft.ok) && isNum(soft.at)) {
+            const back = Object.keys(this.no).filter((k) => this.no[k].at === soft.at), n = back.map((k) => (this.doubt[k] = (this.doubt[k] || 0) + 1));
+            if (n.every((x) => x < 2)) {
+                back.forEach((k) => { delete this.no[k]; });
+                Object.assign(this.ok, list(soft.ok, (v) => (isObj(v) && str(v.fp, 40) ? { fp: str(v.fp, 40), app: str(v.app, 24), at: at(v.at) } : null)));
+                SIDES.forEach((t) => { const h = this.side[t].hold; if (h && h.wall === soft.at) this.side[t].hold = null; });
+                this._say('info', 'the app died within ' + FIRM_MS / 1000 + ' s of that loss, everything started anew: the verdict is taken back (' + back.join(', ') + ')');
+            }
+            this._save();
+        }
         const held = SIDES.filter((t) => this.side[t].hold);
         if (Object.keys(this.no).length || held.length) this._say('info', Object.keys(this.no).length + ' refused' + (held.length ? ', held: ' + held.join(', ') : ''));
         // the app died less than LIVED_MS after something went up
@@ -166,7 +185,9 @@ class ThemeGuard {
     _save() {
         const hold = {};
         SIDES.forEach((t) => { const h = this.side[t].hold; if (h && h.why === 'lost') hold[t] = { name: h.name, code: h.code, at: h.wall, other: !!h.other }; });
-        const err = this._write('state.json', { v: 1, hold, no: this.no, ok: this.ok, doubt: this.doubt });
+        const o = { v: 1, hold, no: this.no, ok: this.ok, doubt: this.doubt };
+        if (this.soft) o.soft = this.soft;
+        const err = this._write('state.json', o);
         this.unsaved = !!err;
         this.triedAt = mono();
         if (err) this._once('state', 'warn', 'state.json not saved: ' + (err.code || err.message)); else delete this.said.state;
@@ -309,7 +330,8 @@ class ThemeGuard {
         const up = (s) => (s.name && (s.h.guardUp() || s.lost) ? s.name : null);
         const past = (s) => (s.past && now - s.past.at < PAST_MS && s.past.name !== s.name ? s.past : null);
         const asked = (shut ? sides.filter((s) => s.t === t) : sides).filter((s) => up(s) || past(s));
-        const car = shut ? null : this._car(), tr = this.trial, own = this._ownTrial();
+        const tr = this.trial, own = this._ownTrial(), young = asked.some((s) => now - (up(s) ? this._changedAt(s) : s.past.at) < WINDOW_MS);
+        const car = shut ? null : this._car() || (!young && asked.some((s) => now - s.h.takenAt < TAKEN_MS) ? 'the head unit took our picture away first' : null);
         const onTrial = (s) => (tr && tr.t === s.t ? tr.name === s.name : !!own && s.t === 'panel' && s.name === own);
         const facts = sides.map((s) => s.t + ': ' + (up(s) ? s.name + (onTrial(s) ? ' on trial' : '') + ' (' + (s.fp || 'own') + ') up ' + secs(now - s.firstAt) + ', put up ' + secs(now - s.putAt) + ' ago' : past(s) ? past(s).name + ' taken down ' + secs(now - s.past.at) + ' ago' : 'nothing') +
             ', recoloured ' + secs(now - s.lookAt) + ', map ' + (s.map ? 'in' : 'out') + ' ' + secs(now - s.mapAt)).join('; ') +
@@ -335,10 +357,10 @@ class ThemeGuard {
             });
         }
         const undo = { no: Object.assign({}, this.no), ok: Object.assign({}, this.ok), own: [] };
-        const lost = bad.length > 0;
+        const lost = bad.length > 0, wall = Date.now();
         // held first, so that whatever is drawn from here on is BMW's own
         sides.forEach((s) => {
-            if (lost) { const x = bad.find((b) => b[0] === s); s.hold = { why: 'lost', name: x ? x[1] : up(s), code: 'lost', wall: Date.now(), other: !x }; } else if (up(s) && !s.hold) {
+            if (lost) { const x = bad.find((b) => b[0] === s); s.hold = { why: 'lost', name: x ? x[1] : up(s), code: 'lost', wall, other: !x }; } else if (up(s) && !s.hold) {
                 s.hold = { why: 'wait', kind: 'car', name: s.name, until: now + CAR_MS, park: !!this.doubt[s.t + ':' + s.name] };
             }
             s.lost = null; s.ask = null;
@@ -346,7 +368,10 @@ class ThemeGuard {
         this.incident = { at: now, soft: lost && !shut && !this._runs() ? now + SOFT_MS : 0, undo };
         this._say('warn', what + ': ' + facts + '; ' + (lost ? 'refused: ' + bad.map((x) => x[0].t + ' ' + x[1]).join(', ') : 'no verdict: ' + car));
         const ownBad = bad.filter((x) => OWN.test(x[1]));
-        bad.forEach((x) => this._refuse(x[0].t, x[1], x[2], 'lost'));
+        bad.forEach((x) => this._refuse(x[0].t, x[1], x[2], 'lost', wall));
+        const firm = !lost || shut || young || ownBad.length > 0;
+        this.soft = firm ? null : { at: wall, ok: undo.ok };
+        this.incident.firm = firm ? 0 : now + FIRM_MS;
         if (lost || Object.keys(this.doubt).length) this._save();
         const err = this.unsaved;
         if (tr) { this._over(); this.last = { t: tr.t, name: tr.name, code: lost ? 'lost' : 'left', at: Date.now() }; }
@@ -361,10 +386,10 @@ class ThemeGuard {
     _ownTrial() { const h = this.side.panel.h, d = h && h.ownDash; return d && typeof d.trialId === 'function' ? d.trialId() : null; }
     /** It lived or passed its trial here, as it is now. */
     _here(k, fp) { return !!this.ok[k] && this.ok[k].fp === fp; }
-    _refuse(t, name, fp, code) {
+    _refuse(t, name, fp, code, wall) {
         if (this._free(t, name)) return;
         const k = t + ':' + name;
-        this.no[k] = { fp: fp || '', app: this.version, at: Date.now(), code };
+        this.no[k] = { fp: fp || '', app: this.version, at: wall || Date.now(), code };
         delete this.ok[k]; delete this.doubt[k];
         this.side[t].lived.delete(name + fp);
     }
@@ -425,7 +450,7 @@ class ThemeGuard {
         this._safe('the car', () => {
             const i = this.incident, s = this.side[t], now = mono();
             if (!i || !i.soft || !s || !s.h || !s.h.vstate.hold() || now > i.soft) return;
-            i.soft = 0;
+            i.soft = 0; i.firm = 0; this.soft = null;
             this.no = i.undo.no; this.ok = i.undo.ok;
             SIDES.forEach((x) => { const h = this.side[x].hold; if (h && h.why === 'lost') this.side[x].hold = { why: 'wait', kind: 'car', name: h.name, until: now + CAR_MS, park: false }; });
             if (this.last && this.last.code === 'lost') this.last.code = 'left';
@@ -463,7 +488,7 @@ class ThemeGuard {
     /**
      * He picked `name` for the setting `key` of display t on the page. -> { ok, trial } or { why }: 'moving', 'notP' (a first show, and
      * anything after a loss, only in P), 'held' (another app has the display), 'notready', 'shut' (cluster-render until the next ignition), 'full'
-     * (no room for the mark), 'refused' (code: it failed at once).
+     * (no room for the mark), 'nomap' ("BMW + map" without the phone's map), 'refused' (code: it failed at once).
      */
     choose(t, key, name) {
         return this._safe('choose', () => {
@@ -518,7 +543,7 @@ class ThemeGuard {
         this._say('info', 'a trial begins: ' + name + ' (' + t + ', ' + fp + ')');
         h.ownAgain();
         if (this.trial !== tr) return { why: 'refused', code: (this.no[t + ':' + name] || {}).code || 'draw' };
-        if (h.activeName !== name) { this._left('not drawn', true); return { why: 'notready' }; }
+        if (h.activeName !== name) { this._left('not drawn', true); return { why: name === 'stockmap' ? 'nomap' : 'notready' }; }
         UserDash.show(h, tr, this.log, () => this.trial === tr);
         this._clock();
         this._changed();
@@ -596,6 +621,7 @@ class ThemeGuard {
         const now = mono();
         if (this.trial) this._trialTick(now);
         const i = this.incident;
+        if (i && i.firm && now > i.firm) { i.firm = 0; this.soft = null; this._save(); }
         if (i && i.soft && now > i.soft) { i.soft = 0; i.undo.own.forEach((id) => this._safe('own', () => this.side.panel.h._ownBroke(id, 'link'))); this._changed(); }
         if (this.unsaved && now - this.triedAt > RETRY_MS && !this._save()) {
             SIDES.forEach((t) => { const m = this.marks[t]; if (m && (this.no[t + ':' + m.name] || this.side[t].name !== m.name)) this._markOff(t); });
