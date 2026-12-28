@@ -456,6 +456,151 @@ void main() {
 }
 function vdash(w) { return [vdashGround(w), vdashTach(w)].concat(vdashRings(w), vdashBars(w), vdashMusic(w)); }
 
+/* ---------------- Sport ---------------- */
+
+const SD = `const vec3 BLUE_LINE = vec3(0.36, 0.62, 1.0), BLUE_BAND = vec3(0.13, 0.3, 0.78), BLUE_LIT = vec3(0.62, 0.86, 1.0), BLUE_IN = vec3(0.2, 0.45, 0.98);
+const vec3 RED_LINE = vec3(0.95, 0.12, 0.16), RED_BAND = vec3(0.33, 0.06, 0.1), RED_LIT = vec3(0.93, 0.1, 0.15), RED_IN = vec3(0.86, 0.08, 0.13);
+`;
+/** The Sport theme, after BMW's Live Cockpit Sport view: a blue speed bracket on the left, a red rev bracket on the right. */
+function sdash(w) {
+    const g = w.geo, k = w.k, inner = w.inner || w.band + 18, sc = w.scale || [g[2], g[0]], st = w.strip, yi = g[0] + 8, W = w.w, sq = Math.sqrt;
+    // the outer line, left: x and slope at a height
+    const kOf = (y) => (y < g[1] ? k[0] : k[1]), rootOf = (y) => sq((y - g[1]) * (y - g[1]) + k[2] * k[2]);
+    const outer = (y) => g[3] + kOf(y) * (rootOf(y) - k[2]), slope = (y) => kOf(y) * (y - g[1]) / rootOf(y);
+    const tl = [outer(g[0]), g[0]], bl = [outer(g[2]), g[2]], xi = outer(yi) + inner * sq(1 + slope(yi) * slope(yi)), hz = w.road ? w.road[0] : 0, holeR = isNum(w.holeRadius) ? w.holeRadius : 28;
+    const hole = 'uniform vec4 u_hole;       // the map window x, y, w, h (w 0 = none)\n';
+
+    const ground = part(w, { x: 0, y: 0, w: W, h: w.h }, `// The Sport theme's ground (GLSL ES 1.00; shared/fx_parts.js): black, and the map's window with round corners.
+` + HEAD + hole + `
+void main() {
+    float a = 1.0;
+    if (u_hole.z > 0.0) {
+        vec2 hs = u_hole.zw * 0.5, q = abs(v_uv * ` + v2([W, w.h]) + ` - u_hole.xy - hs) - hs + ` + f(holeR) + `;
+        a = clamp(length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) + ` + f(0.5 - holeR) + `, 0.0, 1.0);
+    }
+    gl_FragColor = vec4(0.0, 0.0, 0.0, a);
+}
+`);
+
+    // one bracket: from its outer glow to the end of the top run, the slanted bar (fuel, oil) inside it
+    const F = w.fuelSeg, O = [W - w.oilSeg[0], w.oilSeg[1], W - w.oilSeg[2], w.oilSeg[3]];
+    const b = boxOf([[g[3] - 30, g[0] - 8], [w.topEnd + 4, g[2] + 8], [Math.max(F[0], F[2], O[0], O[2]) + 28, g[0]]], 0, w);
+    const barOf = (q) => { const l = Math.hypot(q[0] - q[2], q[1] - q[3]); return [v2([q[2], q[3]]), v2([(q[0] - q[2]) / l, (q[1] - q[3]) / l], 6), f(l)]; };
+    const fb = barOf(F), ob = barOf(O);
+    const side = `// One bracket of the Sport theme (GLSL ES 1.00; shared/fx_parts.js), the speed's on the left or its mirror, the revs' on the right
+// (u_side 1): a thin bright outer line, a band that fills from the bottom with a white marker at the value, a dark gap and a thin
+// inner line; inside it a slanted bar, the fuel or the oil, off while the map shows (it ran across it).
+` + HEAD + SD + `uniform float u_side;      // 0: the left side, 1: the right one
+uniform float u_v;         // 0..1 along the scale
+uniform float u_g;         // 0..1, the slanted bar
+uniform float u_redFrom;   // 0..1 of the revs (the redline)
+uniform float u_orange;    // 0..1, yellow marks from here to the redline
+` + hole + `uniform vec3 u_look;       // the drive mode's colour for this side (0 = blue, red)
+` + PICK + COV + `
+void main() {
+    bool right = u_side > 0.5;
+    vec2 q = vec2(right ? 1.0 - v_uv.x : v_uv.x, v_uv.y) * ` + v2([b.w, b.h]) + ' + ' + v2([b.x, b.y]) + `;
+    vec3 line = pick(right ? RED_LINE : BLUE_LINE, u_look), c = vec3(0.0);
+    // px from the outer line, inwards
+    float dy = q.y - ` + f(g[1]) + ', k = dy < 0.0 ? ' + f(k[0], 5) + ' : ' + f(k[1], 5) + ', root = sqrt(dy * dy + ' + f(k[2] * k[2]) + `), slope = k * dy / root;
+    float d = (q.x - ` + f(g[3]) + ' - k * (root - ' + f(k[2]) + `)) / sqrt(1.0 + slope * slope);
+    bool inY = q.y > ` + f(g[0] + 5) + ' && q.y < ' + f(g[2] - 4) + `;
+    float t = (` + f(sc[0]) + ' - q.y) / ' + f(sc[0] - sc[1]) + `;       // 0 at the scale's 0
+    // the band: lit up to the value, white marker on top
+    float inB = inY ? cov(5.0 - d) * cov(d - ` + f(5 + w.band) + `) : 0.0;
+    if (inB > 0.0) {
+        vec3 lit = pick(right ? RED_LIT : BLUE_LIT, u_look), col = pick(right ? RED_BAND : BLUE_BAND, u_look * 0.3);
+        if (t <= u_v) col = mix(lit, vec3(1.0), 0.25 * clamp((d - 5.0) / ` + f(w.band) + `, 0.0, 1.0)) * mix(0.8, 1.0, clamp(t / max(u_v, 0.01), 0.0, 1.0));
+        // in a mode's look the band past the redline is red, lit or not, whatever the side's colour
+        if (right && t >= u_redFrom && u_look.r + u_look.g + u_look.b > 0.0) col = t <= u_v ? vec3(1.0, 0.16, 0.16) : vec3(0.62, 0.03, 0.05);
+        c = col * 0.96 * inB;
+        if (u_v > 0.002) c = mix(c, vec3(1.0), inB * cov(abs(t - u_v) * ` + f(sc[0] - sc[1]) + ` - 2.0));
+        // marks at every label, on the band's outer half
+        float n = right ? ` + f(w.ticks[1]) + ' : ' + f(w.ticks[0]) + `, kk = floor(t * n + 0.5);
+        if (kk >= 0.0 && kk <= n && d > 7.0 && d < 19.0) c = mix(c, line, 0.9 * cov(abs(t - kk / n) * ` + f(sc[0] - sc[1]) + ` - 1.2));
+        // redline: yellow dashes, then a solid red line, on the outer edge of the band
+        if (right && d > 8.0 && d < 13.0) {
+            if (t >= u_redFrom && t <= 1.02) c = vec3(1.0, 0.2, 0.2);
+            else if (t >= u_orange && t < u_redFrom && mod(q.y, 16.0) < 7.0) c = vec3(1.0, 0.85, 0.1);
+        }
+    }
+    // the outer line, its top run and its bottom run
+    float o = inY || abs(q.y - ` + f(g[0]) + ') < 6.0 || abs(q.y - ' + f(g[2]) + `) < 6.0 ? cov(abs(d - 1.0) - 1.8) : 0.0;
+    o = max(o, cov(length(vec2(max(max(` + f(tl[0]) + ' - q.x, q.x - ' + f(w.topEnd) + '), 0.0), q.y - ' + f(g[0]) + `)) - 2.2));
+    o = max(o, cov(length(vec2(max(max(` + f(bl[0]) + ' - q.x, q.x - ' + f(bl[0] + inner + 40) + '), 0.0), q.y - ' + f(g[2]) + `)) - 2.2));
+    if (inY && d <= 0.0) c = mix(c, line, 0.35 * exp(d / 5.0));
+    c = mix(c, line, o);
+    // the inner line: down the bracket from its top run to the bottom
+    float il = q.y > ` + f(yi) + ' && q.y < ' + f(g[2] - 6) + ' ? cov(abs(d - ' + f(inner) + `) - 1.6) : 0.0;
+    il = max(il, cov(length(vec2(max(max(` + f(xi) + ' - q.x, q.x - ' + f(w.topEnd - 14) + '), 0.0), q.y - ' + f(yi) + `)) - 1.6));
+    c = mix(c, pick(right ? RED_IN : BLUE_IN, u_look * 0.85), 0.95 * il);
+    // the slanted bar: a grey track, the part in use white (the oil's hot end red, its cold one blue), a thin rail beside it
+    if (u_hole.z <= 0.0) {
+        vec2 e = q - (right ? ` + ob[0] + ' : ' + fb[0] + '), dir = right ? ' + ob[1] + ' : ' + fb[1] + `;
+        float len = right ? ` + ob[2] + ' : ' + fb[2] + `, up = dot(e, dir), h = clamp(up / len, 0.0, 1.0);
+        float across = (dir.x * e.y - dir.y * e.x) * (right ? -1.0 : 1.0), along = length(e - dir * h * len);
+        if (along < 26.0) {
+            float body = cov(abs(across) - 7.0) * cov(along - 7.5);
+            c = mix(c, vec3(0.36, 0.38, 0.44), 0.9 * body);
+            if (h <= u_g && u_g >= 0.001) c = mix(c, right && h > 0.88 ? vec3(1.0, 0.2, 0.22) : right && h < 0.1 ? vec3(0.25, 0.5, 1.0) : vec3(0.92, 0.94, 0.97), body);
+            c = mix(c, vec3(0.5, 0.52, 0.58), 0.8 * cov(abs(across + 12.0) - 1.0) * cov(along - 13.0));
+        }
+    }
+` + OVER + `}
+`;
+
+    // the bottom line between the brackets and the strip under it, over their bottom runs
+    const sb = boxOf([[Math.min(bl[0], st[0]), g[2] - 4], [W - Math.min(bl[0], st[0]), st[1] + st[2] + 3]], 0, w), half = W / 2 - bl[0];
+    const strip = part(w, sb, `// The Sport theme's bottom line and strip (GLSL ES 1.00; shared/fx_parts.js): slanted ends, the speed's colour left of the middle,
+// the revs' right of it, thin dividers.
+` + HEAD + SD + `uniform vec3 u_left;       // the drive mode's colour for the speed's side (0 = blue)
+uniform vec3 u_right;      // and for the revs' side (0 = red)
+` + PICK + COV + `
+void main() {
+    vec2 p = ` + at(sb) + `;
+    bool left = p.x < ` + f(W / 2) + `;
+    vec3 c = vec3(0.0), look = left ? u_left : u_right;
+    float dx = abs(p.x - ` + f(W / 2) + '), sy = p.y - ' + f(st[1]) + `;
+    if (dx < ` + f(half) + `) c = pick(left ? BLUE_LINE : RED_LINE, look) * 0.8 * cov(abs(p.y - ` + f(g[2]) + `) - 1.2);
+    float a = c.r + c.g + c.b > 0.0 ? cov(abs(p.y - ` + f(g[2]) + `) - 1.2) : 0.0;
+    if (sy > -2.0 && sy < ` + f(st[2] + 2) + `) {
+        float up = ` + f(st[2]) + ' - sy, xe = ' + f(W / 2 - st[0]) + ' - up * ' + f(st[3] / st[2], 5) + `;          // the ends lean in at the top
+        a = cov(dx - xe) * cov(-sy) * cov(-up);
+        c = pick(left ? vec3(0.06, 0.2, 0.62) : vec3(0.4, 0.05, 0.1), look * 0.4);
+        c = mix(c, pick(left ? vec3(0.15, 0.36, 0.92) : vec3(0.85, 0.1, 0.16), look * 0.85), dx / xe) * 0.95 * a;
+        c = mix(c, vec3(0.02, 0.03, 0.08), 0.5 * a * cov(abs(mod(p.x - up * 0.45, 150.0) - 75.0) - 73.8));
+        c = mix(c, vec3(1.0), 0.25 * a * cov(abs(sy) - 1.0));
+    }
+    gl_FragColor = vec4(c / max(a, 0.004), a);
+}
+`);
+    const sides = [part(w, b, side, { as: { u_speed: 'u_v', u_fuel: 'u_g', u_left: 'u_look' }, set: { u_side: [0] } }),
+        part(w, mirror(b, w), side, { as: { u_rpm: 'u_v', u_oil: 'u_g', u_right: 'u_look' }, set: { u_side: [1] } })];
+    if (!w.road) return [ground].concat(sides, [strip]);
+
+    const wide = 1.5 * (g[2] - hz) / w.road[1] + 110, rb = boxOf([[W / 2 - wide, hz], [W / 2 + wide, g[2]]], 0, w);
+    const road = part(w, rb, `// The Sport theme's road while no map shows (GLSL ES 1.00; shared/fx_parts.js): solid outer lines with a glow of the speed's side,
+// dashed lane lines in perspective from the horizon to the bottom line; the dashes run towards the driver with the speed.
+` + HEAD + SD + `uniform vec4 u_road;       // z: where the dashes are, 0..1
+` + hole + `uniform vec3 u_left;       // the drive mode's colour for the glow (0 = blue)
+` + PICK + COV + `
+void main() {
+    vec2 p = ` + at(rb) + `;
+    float dy = p.y - ` + f(hz) + `;
+    vec3 c = vec3(0.0);
+    if (u_hole.z <= 0.0 && dy > 1.0 && p.y < ` + f(g[2] - 3) + `) {
+        float px = dy / ` + f(w.road[1]) + ', across = abs(p.x - ' + f(W / 2) + `) / px;       // screen px a lane; lanes 1 wide
+        float fade = smoothstep(0.0, 70.0, dy) * (1.0 - smoothstep(-30.0, 0.0, p.y - ` + f(g[2] - 3) + `) * 0.5);
+        float edge = abs(across - 1.5) * px, hw = 1.2 + dy * 0.012;      // half a line's width, wider nearer
+        c = pick(BLUE_LINE, u_left) * 0.5 * fade * exp(-edge / (3.0 + dy * 0.09));
+        float lane = cov(abs(across - 0.5) * px - hw) * step(fract(` + f(w.road[1] * 120) + ` / dy + u_road.z), 0.5);
+        c = mix(c, vec3(0.85, 0.93, 1.0), fade * max(cov(edge - hw), lane));
+    }
+` + OVER + `}
+`);
+    return [ground, road].concat(sides, [strip]);
+}
+
 /* ---------------- Map ---------------- */
 
 /** The point of the line at arc length sv and its inner side: A and N, a branch a piece, for the pieces between s0 and s1. */
@@ -620,7 +765,7 @@ function deco(w, look) {
 
 /* ---------------- the parts as one ---------------- */
 
-const MAKE = { mview, vdash, deco, rim: (w) => (w.look === 'map' ? rimmap(w) : null) };
+const MAKE = { mview, vdash, sdash, deco, rim: (w) => (w.look === 'map' ? rimmap(w) : null) };
 const kept = new WeakMap();
 /** The layers widget w is drawn by (the file's header), or null: one, by its type's own shader. look: the theme's colours. */
 function parts(w, look) {

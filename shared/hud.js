@@ -150,7 +150,7 @@
  *             CAM_PLATE_MS only (_boxNote), then the sign and {{camDist}} alone (0.39.0)
  *   probe     effect layer; a coloured rectangle for the test over BMW's dials (calibration.js DialsTest) only: its alpha
  *             slopes from ends[0] to ends[1] at edge, look = the layer's own blend factors
- *   sdash     effect layer; the whole Sport theme (shaders.js sdash), optional "road" [horizonY, scale] (a road in the
+ *   sdash     effect layer; the whole Sport theme (fx_parts.js sdash), optional "road" [horizonY, scale] (a road in the
  *             middle while no map shows, its dashes running with the speed): "geo" [yTop, yBend, yBottom, xBend] and
  *             "k" [above, below, round] for the left bracket's outer line (the right one is mirrored), "band"
  *             width, "inner" (the inner line's distance from the outer one), "scale" [y of 0, y of the top mark],
@@ -712,7 +712,7 @@ function speedLead(info, reverse, ms) {
 }
 /** Seconds as m:ss. */
 function clockOf(sec) { const t = Math.max(0, Math.floor(sec)); return Math.floor(t / 60) + ':' + ('0' + (t % 60)).slice(-2); }   // its speed scale: 0..200 mph by 20, 0..330 km/h by 30 (linear)
-const ROAD_DASH_M = 12;            // the Sport road: metres per dash and gap (shaders.js sdash u_road)
+const ROAD_DASH_M = 12;            // the Sport road: metres per dash and gap (fx_parts.js sdash u_road)
 const CUE_TYPES = { lights: true, shiftbar: true, revbar: true, revarc: true, ribbon: true, mtach: true };
 // the shift-light test (page.js Alerts): rpm climbs from TEST_FROM to just past the shift point, then holds
 const TEST_FROM = 1500, TEST_CLIMB_MS = 2500, TEST_HOLD_MS = 1200;
@@ -4272,23 +4272,11 @@ class HudApp {
             if (!x.gone) this._blit(x, null, paintIcon(w.icon, w.w, w.h, color(t, w.color || 'fg')));
         }
         else if (w.type === 'sdash') {
-            c.uniform(ref, 'u_size', [w.w, w.h]);
-            c.uniform(ref, 'u_geo', w.geo);
-            c.uniform(ref, 'u_k', w.k);
-            c.uniform(ref, 'u_w', [w.band]);
-            c.uniform(ref, 'u_inner', [w.inner || w.band + 18]);
-            c.uniform(ref, 'u_scale', w.scale || [w.geo[2], w.geo[0]]);
-            c.uniform(ref, 'u_ticks', w.ticks);
             const [redFrom, orange] = this._redMarks(w.rpmMax || 8000);
             c.uniform(ref, 'u_redFrom', [redFrom]);
             c.uniform(ref, 'u_orange', [orange]);
-            c.uniform(ref, 'u_fuelSeg', w.fuelSeg);
-            c.uniform(ref, 'u_oilSeg', w.oilSeg);
             c.uniform(ref, 'u_hole', this._hole(w));
-            c.uniform(ref, 'u_holeR', [this._holeRadius(w)]);
-            c.uniform(ref, 'u_strip', w.strip);
-            c.uniform(ref, 'u_topEnd', [w.topEnd]);
-            if (!again) c.uniform(ref, 'u_road', w.road ? [w.road[0], w.road[1], 0, 1] : [0, 1, 0, 0]);
+            if (!again && w.road) c.uniform(ref, 'u_road', [w.road[0], w.road[1], 0, 1]);
             this._lookColor(x, 'u_left', 'sideL');
             this._lookColor(x, 'u_right', 'sideR');
         } else if (w.type === 'mview') {

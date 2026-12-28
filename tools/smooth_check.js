@@ -556,7 +556,7 @@ async function switches() {
     net.log.length = 0;
     E.store.set('c_hudLayout', 'sport'); await flush(); await clock.tick(400);
     // the new theme's layer: the value itself first, no run before the next new value
-    const x = widget(E, 'sdash'), first = sentTo(x).filter((m) => m.name === 'u_rpm');
+    const x = widget(E, 'sdash'), first = sentTo(x).filter((m) => { const l = x.c.list.find((q) => q.ref === m.ref); return l.takes.u_rpm && m.name === l.takes.u_rpm; });
     ok(x && first.length && first[0].op === 'uniform' && near(Number(first[0].v), 6000 / x.w.rpmMax, 0.002) && first.every((m) => m.op === 'uniform' || m.keys.split(' ').every((k) => near(Number(k.split(':')[1]), 6000 / x.w.rpmMax, 0.005))),
         'another theme in the middle of a run: its pointer starts at the value', J(first.slice(0, 2)));
     const dropAt = net.log.findIndex((q) => q.c === connOf(old) && opOf(q).op === 'drop' && refsOf(old).indexOf(opOf(q).ref) >= 0);
