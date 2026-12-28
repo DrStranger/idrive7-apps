@@ -45,6 +45,7 @@ Module._resolveFilename = function (req, parent, isMain, opts) {
 const pack = require(path.join(KIT, 'pack.js')), packOpen = pack.open;
 pack.open = (dir) => packOpen(path.dirname(dir) === SHARED ? path.join(APP, path.basename(dir)) : dir);
 
+const FxParts = require(path.join(SHARED, 'fx_parts.js'));
 const HudApp = require(path.join(SHARED, 'hud.js')), shaders = require(path.join(SHARED, 'shaders.js')), T = require(path.join(SHARED, 'hud_themes.js'));
 const hudText = require(path.join(SHARED, 'hud_text.js'));
 const { ClusterRender } = require(path.join(SHARED, 'cluster_render_client.js'));
@@ -112,6 +113,14 @@ async function engine(theme) {
 const DIALS = { sport: ['sdash'], m: ['mdash', 'mtach'], mview: ['mview'], vector: ['vdash'] };
 const LOOK = ['u_needle', 'u_frame', 'u_left', 'u_right'];
 const MODES = { comfort: ['comfort', null], adaptive: ['comfort', 'adaptive'], sport: ['sport', null], sportind: ['sport', 'individual'], sportplus: ['sport', 'plus'], eco: ['eco', null] };
+/** What a widget's layers were sent, under the widget's own names: a dial is one layer or several small ones (shared/fx_parts.js). */
+const toldTo = (x) => {
+    const base = x.c.base || x.c, out = {};
+    if (!x.parts) return base.glass[x.ref] || {};
+    x.c.list.forEach((l) => { const g = base.glass[l.ref] || {}, back = {}; Object.keys(l.takes).forEach((k) => { back[l.takes[k]] = k; }); Object.keys(g).forEach((k) => { out[back[k] || k] = g[k]; }); });
+    return out;
+};
+const sourcesOf = (w) => (FxParts.parts(w) || [{ fs: shaders[w.type] }]).map((p) => p.fs);
 const declared = (src) => { const out = {}; src.replace(/^uniform\s+\w+\s+(\w+)/gm, (m, n) => { out[n] = true; return m; }); return out; };
 const zero = (v) => /^0( 0)*$/.test(v);
 
@@ -122,19 +131,19 @@ const zero = (v) => /^0( 0)*$/.test(v);
         const xs = Array.from(app.widgets.values()).filter((x) => DIALS[name].indexOf(x.w.type) >= 0);
         /** The dials' uniforms now, by layer; a mode's colour that is back at 0, 0, 0 counts as never sent. */
         const state = () => xs.map((x) => {
-            const u = x.c.glass[x.ref] || x.c.glass[x.ref && x.ref.id] || {}, out = { type: x.w.type };
+            const u = toldTo(x), out = { type: x.w.type };
             Object.keys(u).sort().forEach((k) => { if (LOOK.indexOf(k) < 0 || !zero(u[k])) out[k] = u[k]; });
             return out;
         });
         const go = async (k) => { const m = MODES[k] || [null, null]; app._driveMode(m[0], m[1], 'check'); await wait(20); return state(); };
         const own = state(), S = {};
         ok(xs.length === (name === 'm' ? 3 : 1) && own.every((u) => Object.keys(u).length > 6), name + ': its dials are up and told their shape (' + own.map((u) => u.type + ' ' + (Object.keys(u).length - 1)).join(', ') + ')', J(own).slice(0, 200));
-        const before = Array.from(app.widgets.values()).map((x) => x.ref), sentOwn = xs.map((x) => LOOK.filter((k) => (x.c.glass[x.ref] || {})[k] !== undefined).join()).join('');
+        const before = Array.from(app.widgets.values()).map((x) => x.ref), sentOwn = xs.map((x) => LOOK.filter((k) => toldTo(x)[k] !== undefined).join()).join('');
         ok(sentOwn === '', '2 ' + name + ': the theme\'s own look sends no colour of a mode\'s', sentOwn);
         for (const k of Object.keys(MODES)) { S[k] = await go(k); rev.push(k); }
         SEEN[name] = S;
         const undecl = [];
-        xs.forEach((x) => { const d = declared(shaders[x.w.type]); Object.keys(x.c.glass[x.ref] || {}).forEach((k) => { if (!d[k]) undecl.push(x.w.type + ' ' + k); }); });
+        xs.forEach((x) => { const src = sourcesOf(x.w); (x.parts || [x.ref]).forEach((r, i) => { const d = declared(src[i]); Object.keys((x.c.base || x.c).glass[r] || {}).forEach((k) => { if (!d[k]) undecl.push(x.w.type + ' part ' + (i + 1) + ' ' + k); }); }); });
         ok(!undecl.length, '1 ' + name + ': every uniform sent in ' + rev.length + ' modes is declared in its shader', undecl.join(', '));
         await go('comfort');
         const a = J(state()); await go('sport'); const b = J(state()); await go('comfort'); const c = J(state());
@@ -162,7 +171,9 @@ const zero = (v) => /^0( 0)*$/.test(v);
     });
     const grey = ['m', 'mview', 'vector'].filter((n) => { const u = SEEN[n].comfort[SEEN[n].comfort.length - 1], v = String(u.u_needle || '').split(' ').map(Number); return !(v.length === 3 && Math.min.apply(null, v) > 0.8 && Math.max.apply(null, v) - Math.min.apply(null, v) < 0.1); });
     ok(!grey.length, '3 the themes that are red by themselves have white needles in COMFORT', grey.join(', '));
-    const noPick = ['sdash', 'mdash', 'mtach', 'mview', 'vdash'].filter((k) => !/vec3 pick\(vec3 own, vec3 look\) \{ return look\.r \+ look\.g \+ look\.b > 0\.0 \? look : own; \}/.test(shaders[k]));
+    const dial = (n, type) => sourcesOf(JSON.parse(fs.readFileSync(path.join(APP, 'panel', 'layouts', n + '.json'), 'utf8')).widgets.find((w) => w.type === type));
+    const looks = { sdash: dial('sport', 'sdash'), mdash: dial('m', 'mdash'), mtach: [shaders.mtach], mview: dial('mview', 'mview'), vdash: dial('vector', 'vdash') };
+    const noPick = Object.keys(looks).filter((k) => !looks[k].some((src) => /uniform vec3 (u_needle|u_frame|u_left|u_right|u_look);/.test(src)) || !looks[k].filter((src) => /uniform vec3 (u_needle|u_frame|u_left|u_right|u_look);/.test(src)).every((src) => /vec3 pick\(vec3 own, vec3 look\) \{ return look\.r \+ look\.g \+ look\.b > 0\.0 \? look : own; \}|u_frame\.r \+ u_frame\.g \+ u_frame\.b > 0\.0 \? u_frame/.test(src)));
     ok(!noPick.length, '1 a colour that is not sent (0, 0, 0) is the shader\'s own in all five', noPick.join(', '));
 
     /* ---- the layouts ---- */

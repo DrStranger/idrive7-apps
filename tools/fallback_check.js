@@ -236,6 +236,13 @@ const drawn = (h, name) => h.activeName === name && !h.problem && layerCount(h) 
 /** Nothing of ours up: no layer, no asset of it, no map's window, nothing asked from the car. */
 const empty = (h) => layerCount(h) === 0 && leftover(h) === '' && hostsOf(h) === 0 && (!h.waze || h.waze.wanted === false) && !h.mapLayout && needsOf(h) === J([false, false, false, false, []]);
 
+/** A uniform as cluster-render has it: of the first of a widget's layers that takes it (shared/fx_parts.js: a dial may be several small ones). */
+const told = (x, name) => {
+    if (!x) return undefined;
+    const c = x.c.base || x.c, l = x.parts ? x.c.list.find((q) => q.takes[name]) : { ref: x.ref, takes: { [name]: name } }, at = l && c.layers.get(l.ref);
+    return at && at.uniforms ? at.uniforms['0:' + l.takes[name]] : undefined;
+};
+
 /* ---------------- the broken layouts ---------------- */
 
 const text = (id, x, y, o) => Object.assign({ id, type: 'text', x, y, w: 200, h: 40, text: '{{speed}}', font: 's_label' }, o);
@@ -550,7 +557,7 @@ const STAGES = {
         // no status file: the map engine is not installed (or too old to write one); then an engine with no phone; then a map
         const file = process.env.WAZE_STATUS, say = async (o) => { if (o) fs.writeFileSync(file, J(o)); else try { fs.unlinkSync(file); } catch (e) { /* none */ } await clock.tick(8000); };
         const words = (h) => { const x = h.widgets.get('no_map'); return !!x && h._shownNow(x.w); };
-        const hole = (h) => { const x = h.widgets.get('rim'), u = x && x.c.layers.get(x.ref).uniforms['0:u_hole']; return u ? Number(u.v.split(' ')[2]) : null; };
+        const hole = (h) => { const x = h.widgets.get('rim'), u = told(x, 'u_hole'); return u ? Number(u.v.split(' ')[2]) : null; };
         const E = await engine({ values: { c_hudLayout: 'bigmap' } }), h = E.h, seen = [];
         await say(null); seen.push([drawn(h, 'bigmap'), h.setting('mapUp'), words(h), hole(h)]);
         await say({ app: 'waze-on-cluster', state: 'idle' }); seen.push([drawn(h, 'bigmap'), h.setting('mapUp'), words(h), hole(h)]);
@@ -573,7 +580,7 @@ const STAGES = {
         const gone = () => { try { fs.unlinkSync(file); } catch (e) { /* none */ } };
         const hosting = (h, state) => h.clients[h.hostCi]._event({ ev: 'hosting', target: 'map', into: 'panel', state, reason: state === 'live' ? '' : 'its layers are hidden', by: '' });
         const hosted = (h, into) => h.client._event({ ev: 'host', target: 'map', into, shown: 1, x: 0, y: 0, w: 1, h: 1 });
-        const hole = (h) => { const w = h.shown.find((x) => x.holeWhen === 'mapUp' && Array.isArray(x.hole)), x = w && h.widgets.get(w.id), u = x && x.c.layers.get(x.ref) && x.c.layers.get(x.ref).uniforms['0:u_hole']; return u ? Number(u.v.split(' ')[2]) : null; };
+        const hole = (h) => { const w = h.shown.find((x) => x.holeWhen === 'mapUp' && Array.isArray(x.hole)), x = w && h.widgets.get(w.id), u = told(x, 'u_hole'); return u ? Number(u.v.split(' ')[2]) : null; };
         // the clock is made up, the disk is not: its three reads in a row (waze.js quick, _poll) are waited for at every step
         const disk = async () => { for (let i = 0; i < 4; i++) await new Promise((r) => fs.stat(file, () => fs.readFile(file, () => setImmediate(r)))); };
         const until = async (fn, max) => { let t = 0; while (t < max && !fn()) { await clock.tick(20); await disk(); t += 20; } return fn() ? t : null; };

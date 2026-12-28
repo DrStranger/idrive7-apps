@@ -27,6 +27,30 @@
  * layer's share of the 1920 x 720 panel. Dyno 0.14.0's whole-panel "tiles" (load 8306) dropped the cluster, yet M's
  * mdash (8748) holds: static counts don't explain Dyno, so they stay numbers.
  *
+ * The panel's own line (0.45.1). The theme Map as 0.45.0 drew it (one whole-panel shader, tools/fixtures/shaders/rimmap_0_45_0.glsl)
+ * took the display of the owner's car (an F40) down both times it was shown there, one and two seconds after it went up. Every
+ * other theme shown that day stayed up: Track for hours, Sport and BMW + map for some seconds, none longer. What in that shader
+ * did it is not known: its compile time, the time of a pass or a fault of the driver, and no single figure tells it from those
+ * that lived (Map of 0.44: 45 vectors, load 4632, up for a minute and a half; Sport: 6942 tokens, load 6364, up for nine seconds).
+ * So there are two rules for a built-in theme, each a failure and no warning. One: nothing beyond the figures of what stayed up (RAN):
+ *   uniform vectors of one shader  33    Track's "frame" (boxes), hours of driving. Map's line had 43 (45 in 0.44.0, up for two
+ *                                        minutes), M view 68, Vector 63 (neither was ever shown there); about 70 is the G21 above
+ *   loop load of one layer       3690    the same frame: 4025 tokens of work a pixel on 1920 x 660
+ *   loop load of a whole theme   4497    Track with everything it can show at once while driving: frame 3690, frame_r 578, the
+ *                                        G-ball 199, the bars and lights 30 (themeLoad: the worst moment, a warning's box included)
+ *   tokens of a theme's shaders  7648    each shader once: Sport's, on the panel for eight seconds (Track's, for hours: 3597). A
+ *                                        shader is compiled once, inside one pass of the display's render loop, when its layer
+ *                                        comes, and a pass of 1.2 s restarts the display (cluster-render's README): eight
+ *                                        seconds are enough to show that this got through, not that its load may stay for hours
+ * No margin over them. They are static counts of a shader's text, not times measured on the cluster: inside them is "no more
+ * than what has run", not "safe". ON_TRIAL: built-in themes let past this line all the same; the app may show them only parked, on
+ * trial, and they are listed ("T") and no failure. None now.
+ * Two: no layer over a quarter of the panel (CONSTRUCT_AREA) has what that shader had and Track's whole-panel frame has not
+ * (constructs()): sin, cos or atan inside a loop, and a loop that picks an element of a uniform array by an "if". That they are to
+ * blame is a guess, and not the only one: Track's G-ball, a small layer, picks an element that way too. Doing without costs nothing
+ * (shared/fx_parts.js writes the shape into the source).
+ *
+ *   node tools/shader_budget.js --themes   the built-in panel themes against that line, one row each
  *   node tools/shader_budget.js        every shader in shared/shaders.js: reads, tokens, uniform vectors, loop work
  *                                      (exits 1 if a shader reaches a crash mark, or doesn't compile)
  *   node tools/shader_budget.js --uniforms   also a table of every shader's uniform vectors, declared and packed
@@ -61,6 +85,9 @@ const TOKENS_GOOD = 8748, TOKENS_THEIRS = 8724;   // ours holds (G01), theirs cr
 const PANEL = 1920 * 720;
 const HUD_UNIFORMS = 20;     // the HUD rule (see the header)
 const NAME_COL = 10;
+const RAN = { uniforms: 33, load: 3690, theme: 4497, tokens: 7648 };      // on the owner's car (see the header)
+const ON_TRIAL = [];
+const CONSTRUCT_AREA = PANEL / 4;
 
 /** The source as the GPU compiles it: no comments, #define NAME / #ifdef / #ifndef / #else / #endif applied. */
 function preprocess(src) {
@@ -154,6 +181,41 @@ function measure(src) {
     return { reads: r.reads, tokens: r.tokens, work: r.work, uniforms: u.declared, packed: u.packed };
 }
 
+/** The end of the statement or block that starts at i. */
+function statement(code, i) {
+    while (/\s/.test(code[i] || '')) i++;
+    if (code[i] === '{') return block(code, i + 1).end;
+    const nested = code.slice(i).match(/^(for|if)\s*\(/);
+    if (nested) return statement(code, group(code, i + nested[0].length));
+    const e = code.indexOf(';', i);
+    return e < 0 ? code.length : e + 1;
+}
+/** The index after the ")" that closes the "(" just before i. */
+function group(code, i) {
+    for (let d = 1; d && i < code.length; i++) { if (code[i] === '(') d++; else if (code[i] === ')') d--; }
+    return i;
+}
+/**
+ * What a large panel layer must do without (the header): [text], [] when it has none. A function called in a loop counts with its body; an
+ * index is a loop's when it is not a plain number.
+ */
+function constructs(src) {
+    const code = preprocess(src), out = [], TRIG = /\b(sin|cos|tan|asin|acos|atan)\s*\(/, bodies = {};
+    let m;
+    const head = /\b(?:void|bool|int|float|vec[234]|mat[234])\s+(\w+)\s*\([^)]*\)\s*\{/g;
+    while ((m = head.exec(code))) { const b = block(code, head.lastIndex); bodies[m[1]] = b.body; head.lastIndex = b.end; }
+    const trig = (text, seen) => TRIG.test(text) || Object.keys(bodies).some((n) => seen.indexOf(n) < 0 && new RegExp('\\b' + n + '\\s*\\(').test(text) && trig(bodies[n], seen.concat(n)));
+    const each = (text, word, fn) => { const re = new RegExp('\\b' + word + '\\s*\\(', 'g'); let q; while ((q = re.exec(text))) { const from = group(text, re.lastIndex); fn(text.slice(from, statement(text, from))); } };
+    const arrays = (code.match(/uniform\s+(?:\w+\s+)+\w+\s*\[/g) || []).map((d) => d.match(/(\w+)\s*\[$/)[1]);
+    each(code, 'for', (body) => {
+        if (trig(body, [])) out.push('trigonometry in a loop');
+        each(body, 'if', (then) => {
+            if (arrays.some((n) => new RegExp('=[^=;]*\\b' + n + '\\s*\\[\\s*(?!\\d+\\s*\\])').test(then))) out.push('a uniform array\'s element picked by an "if" in a loop');
+        });
+    });
+    return out.filter((t, i) => out.indexOf(t) === i);
+}
+
 /** { declared, packed } uniform vectors of preprocessed code (see the header). The packing follows GLSL ES 1.00
  *  Appendix A.7 in its counting: whole rows for vec4, mat2 (2), mat4 (4), mat3 (3) and vec3 (columns 0..2), then vec2s two to a
  *  row, then floats into the free 4th columns of the vec3 / mat3 rows, the half row a lone vec2 leaves, and new rows. */
@@ -194,6 +256,51 @@ function layer(src, w, h, target) {
     if (m.tokens > TOKENS_GOOD) over.push('size over the ' + TOKENS_GOOD + ' tokens known to hold (M; ' + TOKENS_THEIRS + ' crashed another car)');
     if (over.length) return Object.assign(out, { level: 'warn', text: sum + ': ' + over.join(', ') + '; untested on the car' });
     return Object.assign(out, { level: 'ok', text: sum });
+}
+
+/** The layers an effect widget is drawn by: [{ x, y, w, h, fs }] (shared/fx_parts.js, else its type's own shader), [] for none. */
+function layersOf(w, look) {
+    const shaders = require('../shared/shaders'), list = require('../shared/fx_parts').parts(w, look), fs = shaders[w.type];
+    return list || (typeof fs === 'string' ? [{ x: w.x, y: w.y, w: w.w, h: w.h, fs }] : []);
+}
+const DECO_LOOKS = [0, 1, 3, 4, 5];            // Ribbon's holidays (hud_themes.js "deco")
+/** Whether a widget can show in a moment `st` { mapUp, alert, units }: what a moment says nothing of (a song, a G-ball) counts as shown. */
+function shows(w, st) {
+    const is = (c) => {
+        const no = c.charAt(0) === '!', k = no ? c.slice(1) : c, v = { mapUp: st.map, mapWait: !st.map, alertUp: !!st.alert, alertAmber: st.alert === 'amber', alertRed: st.alert === 'red', 'units=us': false }[k];
+        return v === undefined ? true : no ? !v : v;
+    };
+    return (w.toggle ? is(w.toggle) : true) && [].concat(w.showWhen || []).every(is);
+}
+/**
+ * What a panel layout asks of the display: { uniforms, load, theme, tokens, layers, at: { figure: where }, over: [figures beyond RAN],
+ * has: [constructs it must do without] }.
+ * theme: the sum of the layers' loop loads at the worst moment (map or none, a warning's box or none), theme and tokens for
+ * the worst holiday.
+ */
+function themeLoad(layout) {
+    const out = { uniforms: 0, load: 0, theme: 0, tokens: 0, layers: 0, at: {}, over: [], has: [] }, memo = {};
+    const cost = (p) => memo[p.fs + p.w + 'x' + p.h] || (memo[p.fs + p.w + 'x' + p.h] = layer(p.fs, p.w, p.h, 'panel'));
+    const widgets = layout.widgets || [], looks = widgets.some((w) => w.type === 'deco') ? DECO_LOOKS : [0];
+    const most = (k, v, at) => { if (v > out[k]) { out[k] = v; out.at[k] = at; } };
+    looks.forEach((deco) => {
+        const seen = {};
+        let tokens = 0;
+        widgets.forEach((w) => layersOf(w, { deco }).forEach((p) => {
+            const m = cost(p);
+            most('uniforms', m.uniforms, w.id); most('load', m.load, w.id);
+            if (!seen[p.fs]) { seen[p.fs] = true; tokens += m.tokens; if (p.w * p.h > CONSTRUCT_AREA) constructs(p.fs).forEach((t) => { if (out.has.indexOf(w.id + ': ' + t) < 0) out.has.push(w.id + ': ' + t); }); }
+        }));
+        most('tokens', tokens, deco ? 'holiday ' + deco : 'all shaders');
+        [false, true].forEach((map) => [null, 'amber', 'red'].forEach((alert) => {
+            let sum = 0, n = 0;
+            widgets.forEach((w) => { if (shows(w, { map, alert })) layersOf(w, { deco }).forEach((p) => { sum += cost(p).load; n++; }); });
+            most('theme', sum, (map ? 'with the map' : 'no map') + (alert ? ', a warning' : ''));
+            out.layers = Math.max(out.layers, n);
+        }));
+    });
+    out.over = Object.keys(RAN).filter((k) => out[k] > RAN[k]);
+    return out;
 }
 
 /** Compiles a fragment shader as GLSL ES 1.00 with glslangValidator: { ok, missing, errors }. */
@@ -238,7 +345,7 @@ function undeclared(src) {
     return Object.keys(bad);
 }
 
-module.exports = { measure, layer, compile, undeclared, uniformVectors, READS_GOOD, READS_CRASH, TOKENS_GOOD, HUD_UNIFORMS };
+module.exports = { RAN, ON_TRIAL, themeLoad, layersOf, constructs, measure, layer, compile, undeclared, uniformVectors, READS_GOOD, READS_CRASH, TOKENS_GOOD, HUD_UNIFORMS };
 
 if (require.main === module) {
     // every effect layer of every built-in layout, at its real size (layouts are plain JSON). An app keeps one data
@@ -248,7 +355,7 @@ if (require.main === module) {
     const shaders = require('../shared/shaders');
     const root = path.join(__dirname, '..', 'apps');
     let worst = 'ok', found = 0;
-    const compiled = {}, used = {};
+    const compiled = {}, used = {}, themes = [], CALIBRATION = ['grid', 'mapcal', 'bmwdials'];
     let compiler = true, unknown = 0;
     Object.keys(shaders).forEach((k) => {
         const names = typeof shaders[k] === 'string' && /gl_FragColor/.test(shaders[k]) ? undeclared(shaders[k]) : [];
@@ -261,24 +368,43 @@ if (require.main === module) {
             let lay;
             found++;
             try { lay = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')); } catch (e) { console.log('X ' + target + '/' + f + ': ' + e.message); worst = 'crash'; return; }
-            (lay.widgets || []).forEach((w) => {
-                const src = shaders[w.look === 'map' ? 'rimmap' : w.type];
-                if (!src) return;
-                if (compiler && !(w.type in compiled)) {
+            const looks = (w) => (w.type === 'deco' ? DECO_LOOKS : [0]);
+            (lay.widgets || []).forEach((w) => looks(w).forEach((deco) => layersOf(w, { deco }).forEach((p, i, all) => {
+                const src = p.fs;
+                if (compiler && !(src in compiled)) {
                     const b = compile(src);
                     if (b.missing) { compiler = false; console.log('! glslangValidator not found (brew install glslang): shaders not compiled'); }
-                    else compiled[w.type] = b;
+                    else compiled[src] = b;
                 }
-                const b = compiled[w.type], broken = b && !b.ok;
-                const r = layer(src, w.w, w.h, target);
+                const b = compiled[src], broken = b && !b.ok;
+                const lost = undeclared(src);
+                if (lost.length) { unknown++; worst = 'crash'; console.log('X ' + target + '/' + f + ' ' + w.id + ' part ' + (i + 1) + ': used and declared nowhere, or a word of the language: ' + lost.join(', ')); }
+                const r = layer(src, p.w, p.h, target);
                 (used[w.type] = used[w.type] || new Set()).add(target);
                 if (broken || r.level === 'crash') worst = 'crash';
                 if (r.level === 'ok' && !broken && !process.argv.includes('--all')) return;
-                console.log((broken || r.level === 'crash' ? 'X ' : r.level === 'warn' ? '! ' : '  ') + (target + '/' + f.replace('.json', '') + ' ' + w.id + ' (' + w.type + ' ' + w.w + 'x' + w.h + ')').padEnd(44) + r.text + (broken ? ', does not compile' : ''));
+                console.log((broken || r.level === 'crash' ? 'X ' : r.level === 'warn' ? '! ' : '  ') + (target + '/' + f.replace('.json', '') + ' ' + w.id + (all.length > 1 ? ' ' + (i + 1) : deco ? ' holiday ' + deco : '') + ' (' + w.type + ' ' + p.w + 'x' + p.h + ')').padEnd(44) + r.text + (broken ? ', does not compile' : ''));
                 if (broken) console.log(b.errors.replace(/^/gm, '      '));
-            });
+            })));
+            if (target === 'panel' && CALIBRATION.indexOf(f.replace('.json', '')) < 0) themes.push(Object.assign({ name: f.replace('.json', '') }, themeLoad(lay)));
         });
     }));
+    // the panel's themes against what ran on the owner's car
+    const names = { uniforms: 'uniform vectors of one shader', load: 'loop load of one layer', theme: 'loop load of the theme', tokens: 'tokens of its shaders' };
+    if (process.argv.includes('--themes')) {
+        console.log('panel theme     layers  vectors (' + RAN.uniforms + ')  one layer (' + RAN.load + ')  whole theme (' + RAN.theme + ')  tokens (' + RAN.tokens + ')   (in brackets: what ran on the owner\'s car)');
+        themes.sort((a, b) => b.theme - a.theme).forEach((t) => console.log('  ' + t.name.padEnd(14) + String(t.layers).padStart(5) + String(t.uniforms).padStart(11) + String(t.load).padStart(17) + String(t.theme).padStart(20) + String(t.tokens).padStart(15) +
+            '   ' + (t.over.length ? 'BEYOND: ' + t.over.map((k) => names[k]).join(', ') : 'inside')));
+    }
+    let trial = 0;
+    themes.forEach((t) => {
+        const known = ON_TRIAL.indexOf(t.name) >= 0;
+        if (t.has.length) { worst = 'crash'; console.log('X ' + ('panel/' + t.name).padEnd(16) + t.has.join('; ')); }
+        if (!t.over.length) { if (known) { worst = 'crash'; console.log('X ' + t.name + ' is inside the line: take it off ON_TRIAL'); } return; }
+        if (known) trial++; else worst = 'crash';
+        console.log((known ? 'T ' : 'X ') + ('panel/' + t.name).padEnd(16) + 'beyond what ran on the owner\'s car: ' + t.over.map((k) => names[k] + ' ' + t[k] + ' (' + t.at[k] + '), ran: ' + RAN[k]).join('; ') + (known ? ': on trial, parked first' : ''));
+    });
+    if (themes.length && themes.length - trial > 0 && worst !== 'crash') console.log('panel: ' + (themes.length - trial) + ' of ' + themes.length + ' themes ask no more than what ran on the owner\'s car, and have nothing of the shader that failed there' + (trial ? ', ' + trial + ' on trial' : ''));
     // no layouts at all means the folders moved again and the check passed on nothing
     if (!found) { console.log('X no built-in layouts under apps/*/panel/layouts or apps/*/hud/layouts'); worst = 'crash'; }
     if (process.argv.includes('--uniforms')) {
@@ -291,7 +417,7 @@ if (require.main === module) {
             console.log(flag + k.padEnd(10) + String(m.uniforms).padStart(4) + ' / ' + String(m.packed).padEnd(4) + where);
         });
     }
-    console.log(found + ' layouts. ' + (worst === 'crash' ? 'some layers reach a crash mark or do not compile' : 'no layer reaches a crash mark' + (process.argv.includes('--all') ? '' : ' (--all lists every layer)')) +
+    console.log(found + ' layouts. ' + (worst === 'crash' ? 'some layers reach a crash mark, are beyond what ran on the car or do not compile' : 'no layer reaches a crash mark' + (process.argv.includes('--all') ? '' : ' (--all lists every layer)')) +
         (compiler ? '; ' + Object.keys(compiled).length + ' shaders compiled' : '; SKIPPED: the shaders were not compiled (no glslangValidator), compile them on a real GL before a release'));
     process.exit(worst === 'crash' ? 1 : 0);
 }

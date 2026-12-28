@@ -122,26 +122,16 @@
     },
     {
       "id": "gear_frame",
-      "type": "boxes",
+      "type": "box",
       "class": "content",
       "z": 1,
-      "x": 536,
-      "y": 202,
-      "w": 848,
-      "h": 458,
-      "color": "bg",
-      "showWhen": "!mapUp",
-      "boxes": [
-        {
-          "id": "gear_box",
-          "x": 540,
-          "y": 206,
-          "w": 840,
-          "h": 450,
-          "head": 36,
-          "radius": 4
-        }
-      ]
+      "x": 540,
+      "y": 206,
+      "w": 840,
+      "h": 450,
+      "head": 36,
+      "radius": 4,
+      "showWhen": "!mapUp"
     },
     {
       "id": "lights",

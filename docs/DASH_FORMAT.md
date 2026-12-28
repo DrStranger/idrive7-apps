@@ -155,7 +155,7 @@ where a white is a grey and a blue plate stays as it is, all this is looked at o
 | Elements, texts | 64, 48 | |
 | Layers | 8 a connection, 28 together | what cluster-render takes; the engine keeps room for its own |
 | Shaded area | 1.7 screens, one layer over half a screen | the heaviest built-in theme that counts: 1.69 |
-| Shader load | 6,800 | a built-in theme with 6,825 drives, 8,306 took a cluster down (tools/shader_budget.js) |
+| Shader load | 6,800 | a built-in theme had 6,825 up to 0.45.0, 8,306 took a cluster down; the most that is known to have run for hours is 4,497 (tools/shader_budget.js), one more reason for the trial while parked |
 | Moving layers | 14 | as many as a built-in theme has |
 | Pictures of letters | 9 MiB | 16 MiB are for all apps together |
 | Changing numbers | 1,700 KB/s in the busiest five seconds | the theme Track sends 1,600 and drives; the renderer takes 2,000 at worst, and the speed waits in the same queue |

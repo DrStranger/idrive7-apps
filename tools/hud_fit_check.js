@@ -593,12 +593,11 @@ function mapWindows() {
     REBUILT.forEach((name) => ok(readPanel(name).mapLive !== true, name + ': built again when the map comes or goes (no "mapLive")'));
     // GT3's gear box: a layer of its own over the frame (the same box, the frame's background), hidden while the map shows
     const G = readPanel('gt3'), gi = G.widgets.findIndex((w) => w.id === 'gear_frame'), gf = G.widgets[gi], fr = G.widgets[0];
-    const box = gf && gf.boxes && gf.boxes.length === 1 ? gf.boxes[0] : null;
-    ok(!!gf && gi === 1 && fr.id === 'frame' && gf.type === 'boxes' && J(gf.showWhen) === '"!mapUp"' && gf.color === 'bg' && gf.class === fr.class && gf.z === fr.z &&
-        (gf.conn || 0) === (fr.conn || 0) && !gf.hole && !!box && J([box.id, box.x, box.y, box.w, box.h, box.head, box.radius]) === J(['gear_box', 540, 206, 840, 450, 36, 4]) &&
-        box.x - gf.x >= 2 && box.y - gf.y >= 2 && gf.x + gf.w - box.x - box.w >= 2 && gf.y + gf.h - box.y - box.h >= 2 &&
+    // 0.45.1: a plain "box" (316 tokens of work a pixel), no second layer of the frame's shader (its loop over ten boxes)
+    ok(!!gf && gi === 1 && fr.id === 'frame' && gf.type === 'box' && J(gf.showWhen) === '"!mapUp"' && gf.class === fr.class && gf.z === fr.z &&
+        (gf.conn || 0) === (fr.conn || 0) && !gf.hole && J([gf.x, gf.y, gf.w, gf.h, gf.head, gf.radius]) === J([540, 206, 840, 450, 36, 4]) &&
         J(fr.boxes.map((b) => b.id)) === J(['speed_box', 'rpm_box', 'last_box', 'boost_box', 'shift_box', 'time_box']),
-        'gt3: the gear box (540,206 840x450) on gear_frame right after the frame (same class, z, connection, background), its border inside the layer, hidden while the map shows; the frame keeps the six side boxes', J(gf));
+        'gt3: the gear box (540,206 840x450) on gear_frame right after the frame (same class, z, connection), a plain box, hidden while the map shows; the frame keeps the six side boxes', J(gf));
 }
 
 /** A Cat Clusters cluster engine on a faked cluster-render (nav_check.js 9's way): { h, store, lines }. */
@@ -844,8 +843,10 @@ function mapScales() {
     });
     ok(!odd.length, 'the marks between the numbers: every 2 km/h to 60, then every 10; every mph to 40, then every 5', odd.join('; '));
     // the shader: the left half counts the speed, the right one the revs, each with its own marks
-    const src = require(path.join(SHARED, 'shaders.js')).rimmap;
-    ok(/bool right = p\.x > u_size\.x \* 0\.5;/.test(src) && /float v = right \? u_val\.y : u_val\.x,/.test(src) && /vec4 tk = right \? u_tickR : u_tickL;/.test(src) && /float o = [^;]*, gv = right \? u_val\.w : u_val\.z;/.test(src),
+    const sides = require(path.join(SHARED, 'fx_parts.js')).parts(rim), src = sides[1].fs;
+    ok(sides.length === 3 && sides[1].fs === sides[2].fs && J([sides[1].set.u_mirror, sides[2].set.u_mirror]) === '[[0],[1]]' && sides[1].x + sides[1].w === sides[0].x && sides[0].x + sides[0].w === sides[2].x && sides[2].x + sides[2].w === 1920,
+        'three layers side by side: the left side, its mirror on the right (one shader), the middle without a line', J(sides.map((q) => [q.x, q.y, q.w, q.h])));
+    ok(/bool right = u_mirror > 0\.5;/.test(src) && /[ ,]v = right \? u_val\.y : u_val\.x,/.test(src) && /vec4 tk = right \? u_tickR : u_tickL;/.test(src) && /gv = right \? u_val\.w : u_val\.z;/.test(src),
         'in the shader: the speed (u_val x) and its marks on the left, the revs (y) and theirs on the right; the fuel (z) left, the oil (w) right');
     // the speed and the gear: there whatever else shows
     const need = ['{{speed}}', '{{gear}}'].map((q) => L.widgets.filter((w) => w.type === 'text' && w.text === q));
@@ -882,22 +883,24 @@ async function mapModes() {
     const crc = require(path.join(SHARED, 'cluster_render_client.js')), CR = crc.ClusterRender || crc, effect0 = CR.prototype.effect;
     CR.prototype.effect = function (o) { drawn.push(o.fs); return effect0.apply(this, arguments); };
     try {
-        const E = await clusterEngine({ c_hudLayout: 'bigmap' }, made), h = E.h; const x = h.widgets.get('rim'), u0 = x.c.uniform;
+        const E = await clusterEngine({ c_hudLayout: 'bigmap' }, made), h = E.h; const x = h.widgets.get('rim'), u0 = x.c.base.uniform;
         let sent = {}, rebuilds = 0;
         const rb = h._rebuildInner.bind(h);
         h._rebuildInner = () => { rebuilds++; return rb(); };
-        x.c.uniform = function (ref, n, v, o) { if (ref === x.ref) sent[n] = v; return u0.call(this, ref, n, v, o); };
+        x.c.base.uniform = function (ref, n, v, o) { if (x.parts.indexOf(ref) >= 0) sent[n] = v; return u0.call(this, ref, n, v, o); };
         h.driveMode = null; h.driveVariant = null; h._dress(x);
         const refs = h._layerRefs().map((r) => r.key).join(' ');
         [['comfort', null], ['sport', null], ['sport', 'plus'], ['eco', null], ['sport', 'individual'], ['comfort', null]].forEach((m) => {
             h._driveMode(m[0], m[1], 0);
+            while (h.relookQ) h._relookStep();      // 0.45.1: a mode change takes a few ticks
             const k = m[0] + (m[1] || '');
             if (!got[k]) got[k] = { rim: sent.u_rim.slice(), glow: sent.u_glow.slice(), line: sent.u_rimC.slice(), hot: J(sent.u_hot), mode: h.theme.mode.slice() };
         });
         ok(rebuilds === 0 && h._layerRefs().map((r) => r.key).join(' ') === refs && !E.lines.some((l) => /^E /.test(l)), 'COMFORT, SPORT, SPORT PLUS, ECO PRO, SPORT INDIVIDUAL and back: no rebuild, the same layers', J([rebuilds, E.lines.filter((l) => /^E /.test(l)).slice(0, 2)]));
         h._rebuildInner = rb;
     } finally { made.forEach((m) => { try { m.h.stop(); } catch (e) { /* stopped */ } rmTree(m.dataDir); }); CR.prototype.effect = effect0; undo(); }
-    ok(drawn.indexOf(SH.rimmap) >= 0 && drawn.indexOf(SH.rim) < 0 && SH.rimmap !== SH.rim, 'its line is drawn by its own shader (shaders.js rimmap), an own dashboard\'s by the old one', J(drawn.length));
+    const own = require(path.join(SHARED, 'fx_parts.js')).parts(rim).map((q) => q.fs);
+    ok(own.every((fs) => drawn.indexOf(fs) >= 0) && drawn.indexOf(SH.rim) < 0, 'its line is drawn by its own small layers (fx_parts.js rimmap), an own dashboard\'s by the old shader', J(drawn.length));
     const C = got.comfort, S = got.sport, P = got.sportplus, Q = got.eco, white = (c) => Math.min.apply(null, c) > 0.9;
     const red = (c) => c[0] > 0.9 && c[1] < 0.3 && c[2] < 0.3, orange = (c) => c[0] > 0.9 && c[1] > 0.4 && c[1] < 0.6 && c[2] < 0.1, blue = (c) => c[2] > 0.9 && c[0] < 0.4;
     ok(C && white(C.line) && C.rim[1] === 0 && C.rim[0] * 2 >= 5 && C.glow[0] > 0.9 && C.glow[2] < 0.2, 'COMFORT: a white line of ' + (C ? C.rim[0] * 2 : 0) + ' px with a red-orange glow, no band', J(C));
@@ -959,7 +962,7 @@ async function mapModes() {
             if (n < 24) short.push(w.id + ' ' + n);
         });
     });
-    const blade = /reach = dot\(N, N\) \* smoothstep\(0\.0, 2\.0, in1\)/.test(SH.rimmap) && /in1 = dot\(q - A, N\)/.test(SH.rimmap);
+    const blade = /reach = step\(0\.0, v\) \* smoothstep\(0\.0, 2\.0, in1\)/.test(own[1]) && /in1 = dot\(q - A, N\)/.test(own[1]);
     ok(!short.length && blade, 'the pointer at a number comes out behind it, 24 px or more, straight past the middle of a rounding too', J([short, blade]));
     ok(on.length === 32 && !low.length, 'the ' + on.length + ' words on the map read on a white one and on a dark one, by day and by night: ' + worst.toFixed(2) + ' : 1 at least', J([on.length, low.slice(0, 8)]));
 }

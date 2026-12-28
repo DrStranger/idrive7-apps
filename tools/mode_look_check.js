@@ -11,7 +11,8 @@
  *   3. the same when the theme is built in SPORT already, and at night
  *   4. at speed with a card up: a camera's grey box and a new best's green one keep their colour through a mode change, the shift
  *      lights' row stands as in a theme built in that mode, and no rev line or flash is sent as 0 in between
- *   5. the setting off: a mode changes nothing but its own word; another theme per mode (byMode) comes up in its mode's colours
+ *   5. 0.45.1: it goes out a few widgets a tick: never more than 40 uniforms, or 96 KB of pictures and one more picture, in 50 ms
+ *   6. the setting off: a mode changes nothing but its own word; another theme per mode (byMode) comes up in its mode's colours
  * One line per check, exit 1 on any failure. Node 8 or later.
  */
 const crypto = require('crypto');
@@ -33,14 +34,14 @@ const CARDS = {
 
 /** What stands on the cluster now: each layer's uniforms and each text's picture, as the engine last sent them. */
 function watch(h) {
-    const uni = new Map(), sent = [], calls = { made: 0, dropped: 0, uniform: 0, pixels: 0 }, idOf = new Map(), n = { id: 0 };
+    const uni = new Map(), sent = [], calls = { made: 0, dropped: 0, uniform: 0, pixels: 0, bytes: 0, big: 0 }, idOf = new Map(), n = { id: 0 };
     const key = (c, ref) => { let m = idOf.get(c); if (!m) idOf.set(c, m = new Map()); if (!m.has(ref)) m.set(ref, ++n.id); return m.get(ref); };
     h.clients.forEach((c) => {
         ['image', 'effect', 'asset', 'drop', 'uniform', 'pixels'].forEach((k) => {
             const was = c[k].bind(c);
             c[k] = (...a) => {
                 const r = was(...a);
-                if (k === 'uniform') { calls.uniform++; sent.push([key(c, a[0]) + '.' + a[1], JSON.stringify(a[2])]); uni.set(key(c, a[0]) + '.' + a[1], JSON.stringify(a[2])); } else if (k === 'pixels') calls.pixels++;
+                if (k === 'uniform') { calls.uniform++; sent.push([key(c, a[0]) + '.' + a[1], JSON.stringify(a[2])]); uni.set(key(c, a[0]) + '.' + a[1], JSON.stringify(a[2])); } else if (k === 'pixels') { calls.pixels++; calls.bytes += a[2].length; calls.big = Math.max(calls.big, a[2].length); }
                 else if (k === 'drop') { calls.dropped++; const p = key(c, a[0]) + '.'; uni.forEach((v, u) => { if (u.indexOf(p) === 0) uni.delete(u); }); } else calls.made++;
                 return r;
             };
@@ -115,6 +116,18 @@ const say = (l) => l.slice(0, 6).join(', ') + (l.length > 6 ? ' ... ' + l.length
         E.W.sent.forEach(([k, v]) => { last[k] = v; });
         E.W.sent.forEach(([k, v]) => { if (/\.u_(value|flash|road|lit)$/.test(k) && zero(v) && !zero(last[k]) && before.has(k) && !zero(before.get(k))) low.push(k); });
         ok(E.W.sent.length > 0 && !low.length, name + ': no rev line or flash goes to 0 for a moment' + (low.length ? ': ' + say(low) : ''));
+        // what one tick sends of a mode change (standing still: nothing else moves)
+        E.h.car.data = () => Object.assign({}, data(), { demo: false, rpm: 800, speed: 0, gear: 0, torque: 0 });
+        await clock.tick(1500);
+        let most = 0, over = 0, all = 0;
+        const step = () => { const q = E.W.calls; most = Math.max(most, q.uniform); over = Math.max(over, q.bytes - q.big - 96 * 1024); all += q.uniform; E.W.zero(); };
+        for (const m of ['sport', 'comfort', 'eco']) {
+            E.W.zero(); E.h.driveMode = null; E.h._driveMode(m, null, 'check', null); step();
+            for (let i = 0; i < 40; i++) { await clock.tick(50); step(); }
+            ok(!E.h.relookQ, name + ', ' + m + ': the change is through after two seconds');
+        }
+        ok(all > 0 && most <= 40 && over <= 0, name + ': a mode change is spread over the ticks (at most ' + most + ' uniforms in one, pictures ' + (over > 0 ? over + ' bytes over' : 'inside the share') + ')');
+        E.h.driveMode = null; E.h._driveMode('eco', null, 'check', null); await clock.tick(1000);
         const lights = () => { const o = []; E.h.widgets.forEach((x, id) => { if (x.w.type === 'lights') o.push(id + ' ' + x.c.layers.get(x.ref).uniforms['0:u_off'].v); }); return o.join(); };
         const lit = lights();
         E.h._rebuild(); await clock.tick(2500);

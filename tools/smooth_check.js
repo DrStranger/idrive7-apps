@@ -266,26 +266,37 @@ ClusterRender.prototype._write = function (m) {
 };
 const opOf = (q) => q.op || (q.op = JSON.parse(q.raw.toString('utf8', 5)));
 
-/** What stands on the glass: the log's messages applied up to t. layerOf(c, ref) limits it to the watched layer. */
+/** A widget's connection and its layers' refs: a dial may be several small layers (shared/fx_parts.js). */
+const connOf = (x) => x.c.base || x.c, refsOf = (x) => x.parts || [x.ref];
+/** What stands on the glass: the log's messages applied up to t, those to the layers of widget x, under the widget's own names. */
 class Glass {
-    constructor(c, ref) { this.c = c; this.ref = ref; this.i = 0; this.own = {}; this.anims = new Map(); this.sent = 0; this.bytes = 0; this.keys = 0; this.refused = []; this.starts = []; }
+    constructor(x) {
+        this.c = connOf(x); this.names = {};
+        const seen = {};
+        refsOf(x).forEach((r) => { this.names[r] = null; });
+        // a uniform that goes to more than one part is watched on the first of them
+        (x.c.list || []).forEach((l) => { this.names[l.ref] = {}; Object.keys(l.takes).forEach((k) => { if (!seen[k]) { seen[k] = true; this.names[l.ref][l.takes[k]] = k; } }); });
+        this.i = 0; this.own = {}; this.anims = new Map(); this.sent = 0; this.bytes = 0; this.keys = 0; this.refused = []; this.starts = [];
+    }
     /** Everything taken by t. */
     run(t) {
         // in the order it arrives; one client's messages keep their order, so a plain walk is enough for one layer
         for (; this.i < net.log.length && net.log[this.i].at <= t; this.i++) {
             const q = net.log[this.i], m = opOf(q);
-            if (q.c !== this.c || m.ref !== this.ref) continue;
-            if (m.op === 'uniform') { this.own[m.name] = String(m.v).split(' ').map(Number); this.count(q, 0); }
+            if (q.c !== this.c || !(m.ref in this.names)) continue;
+            const names = this.names[m.ref], name = names ? names[m.name] : m.name;
+            if (m.op === 'uniform') { if (name) this.own[name] = String(m.v).split(' ').map(Number); this.count(q, 0); }
             else if (m.op === 'animate') {
                 const k = m.keys.split(' ').map((s) => { const i = s.indexOf(':'); return [Number(s.slice(0, i)), s.slice(i + 1).split(',').map(Number)]; });
                 const bad = !(m.anim > 0) || m.property !== 'uniform' || !m.name || k.length > 256 || [1, 3, 4].indexOf(k[0][1].length) < 0 ||
                     k.some((e, i) => !isFinite(e[0]) || e[0] < 0 || (i && e[0] <= k[i - 1][0]) || e[1].length !== k[0][1].length || e[1].some((v) => !isFinite(v)));
                 if (bad) { this.refused.push(m.keys); continue; }
-                const now0 = this.value(m.name, q.at);
-                this.anims.set(m.anim, { name: m.name, k, at: q.at });
+                if (!name) { this.count(q, k.length * (4 + 4 * k[0][1].length)); continue; }
+                const now0 = this.value(name, q.at);
+                this.anims.set(m.ref + ' ' + m.anim, { name, k, at: q.at });
                 if (now0) this.starts.push({ t: q.at, was: now0, is: k[0][1] });
                 this.count(q, k.length * (4 + 4 * k[0][1].length));
-            } else if (m.op === 'stop') { this.anims.delete(m.anim); this.count(q, 0); }
+            } else if (m.op === 'stop') { this.anims.delete(m.ref + ' ' + m.anim); this.count(q, 0); }
         }
     }
     count(q, keys) { this.sent++; this.bytes += q.bytes; this.keys += keys; }
@@ -344,7 +355,7 @@ const start = (name, o) => engine(THEMES[name].hud || name, Object.assign({ hud:
 /** What the pointer shows for a steady value: measured on the engine itself, so every theme's own scale is right. */
 async function scaleOf(name, what) {
     const T = THEMES[name], E = await start(name), x = widget(E, T.type), top = what === 'rpm' ? 6500 : 250, pts = [];
-    const G = new Glass(x.c, x.ref);
+    const G = new Glass(x);
     for (let i = 0; i <= 26; i++) {
         const v = top * i / 26;
         feed(E, 'speed', what === 'speed' ? v : 0); feed(E, 'rpm', what === 'rpm' ? v : 900);
@@ -357,7 +368,7 @@ async function scaleOf(name, what) {
 
 /** The drive on one theme: what stood on the glass at each frame, against the true values. */
 async function driveOn(name, pace, opts) {
-    const T = THEMES[name], o = opts || {}, d = makeDrive(), S = samplesOf(d, pace, 11), E = await start(name, o), x = widget(E, T.type), G = new Glass(x.c, x.ref);
+    const T = THEMES[name], o = opts || {}, d = makeDrive(), S = samplesOf(d, pace, 11), E = await start(name, o), x = widget(E, T.type), G = new Glass(x);
     const kinds = ['speed', 'rpm'].filter((k) => T[k]), shown = { speed: [], rpm: [] }, frames = [];
     G.run(now); G.sent = G.bytes = G.keys = 0; spent = 0; net.log.length = 0; G.i = 0;
     const t0 = now;
@@ -401,7 +412,7 @@ function judge(D, k, line) {
 /** Single steps: ms from the sample to the first frame with 90 % of it, one new value and then nothing (a field is sent on
  *  change). o.busy: in the middle of other values ten a second, all of them near by. */
 async function stepsOn(name, k, from, to, opts) {
-    const T = THEMES[name], o = opts || {}, E = await start(name, o), x = widget(E, T.type), G = new Glass(x.c, x.ref), r = rng(5), out = [], read = () => { G.run(now); return G.value(T[k][0], now)[T[k][1]] / (T.max || 1); };
+    const T = THEMES[name], o = opts || {}, E = await start(name, o), x = widget(E, T.type), G = new Glass(x), r = rng(5), out = [], read = () => { G.run(now); return G.value(T[k][0], now)[T[k][1]] / (T.max || 1); };
     let over = 0;
     feed(E, 'speed', k === 'speed' ? from : 0); feed(E, 'rpm', k === 'rpm' ? from : 900);
     for (let i = 0; i < 24; i++) {
@@ -451,8 +462,8 @@ async function watch(G, name, ms) {
     for (let f = t0 + 1000 / 60; f <= t0 + ms; f += 1000 / 60) { await clock.tick(f - now); G.run(now); out.push([now - t0, G.value(name, now)]); }
     return out;
 }
-const glassOf = (E, type) => { const x = widget(E, type); return new Glass(x.c, x.ref); };
-const sentTo = (x) => net.log.filter((q) => q.c === x.c && opOf(q).ref === x.ref).map(opOf);
+const glassOf = (E, type) => { const x = widget(E, type); return new Glass(x); };
+const sentTo = (x) => net.log.filter((q) => q.c === connOf(x) && refsOf(x).indexOf(opOf(q).ref) >= 0).map(opOf);
 
 async function follow() {
     for (const name of Object.keys(THEMES)) {
@@ -545,11 +556,11 @@ async function switches() {
     net.log.length = 0;
     E.store.set('c_hudLayout', 'sport'); await flush(); await clock.tick(400);
     // the new theme's layer: the value itself first, no run before the next new value
-    const x = widget(E, 'sdash'), first = sentTo(x).filter((m) => m.name === 'u_rpm');
+    const x = widget(E, 'sdash'), first = sentTo(x).filter((m) => { const l = x.c.list.find((q) => q.ref === m.ref); return l.takes.u_rpm && m.name === l.takes.u_rpm; });
     ok(x && first.length && first[0].op === 'uniform' && near(Number(first[0].v), 6000 / x.w.rpmMax, 0.002) && first.every((m) => m.op === 'uniform' || m.keys.split(' ').every((k) => near(Number(k.split(':')[1]), 6000 / x.w.rpmMax, 0.005))),
         'another theme in the middle of a run: its pointer starts at the value', J(first.slice(0, 2)));
-    const dropAt = net.log.findIndex((q) => q.c === old.c && opOf(q).op === 'drop' && opOf(q).ref === old.ref);
-    ok(dropAt >= 0 && !net.log.slice(dropAt + 1).some((q) => q.c === old.c && opOf(q).ref === old.ref), 'nothing more to the layer that is gone');
+    const dropAt = net.log.findIndex((q) => q.c === connOf(old) && opOf(q).op === 'drop' && refsOf(old).indexOf(opOf(q).ref) >= 0);
+    ok(dropAt >= 0 && !net.log.slice(dropAt + 1).some((q) => q.c === connOf(old) && opOf(q).ref === old.ref), 'nothing more to the layer that is gone');
     // back on another theme and without animations: the timer stops with the layer
     E.stop(); net.log.length = 0; await clock.tick(300);
     ok(!net.log.some((q) => ['uniform', 'animate'].indexOf(opOf(q).op) >= 0), 'the app stopped: nothing more is sent');
@@ -574,12 +585,13 @@ async function reconnects() {
     ok(seen.every((q) => near(q[1][1], 3900 / top, 0.01)), 'the service made again: the pointer stands at the value', J(seen[0][1]));
     // the client's own replay (a connection that is not made anew): the last value as a uniform, no old run
     x = widget(E, 'rim'); feed(E, 'rpm', 5000); await flush(); await clock.tick(300);
-    net.log.length = 0; timed(() => x.c._replay(false));
+    net.log.length = 0; timed(() => connOf(x)._replay(false));
     const m = sentTo(x).filter((q) => q.name === 'u_val');
-    ok(m.length === 1 && m[0].op === 'uniform' && near(Number(m[0].v.split(' ')[1]), 5000 / top, 0.002), 'a replay sends the last value, not a run', J(m));
+    const takers = x.parts ? x.c.list.filter((l) => l.takes.u_val).length : 1;       // Map's two sides
+    ok(m.length === takers && m.every((q) => q.op === 'uniform' && near(Number(q.v.split(' ')[1]), 5000 / top, 0.002)), 'a replay sends the last value, not a run', J(m));
     feed(E, 'rpm', 3000); await flush(); await clock.tick(20);
     const next = sentTo(x).filter((q) => q.op === 'animate');
-    ok(next.length === 1 && near(Number(next[0].keys.split(' ')[0].split(',')[1]), 5000 / top, 0.01), 'and the next run starts there', J(next[0]));
+    ok(next.length === takers && near(Number(next[0].keys.split(' ')[0].split(',')[1]), 5000 / top, 0.01), 'and the next run starts there', J(next[0]));
     // an older service after it: uniforms only
     await reconnect(E, { curves: 0 });
     net.log.length = 0; feed(E, 'rpm', 5000); await flush(); await clock.tick(300);
@@ -601,8 +613,8 @@ async function without() {
     // a service that refuses one
     const R = await start('bigmap'), rx = widget(R, 'rim');
     feed(R, 'speed', 50); feed(R, 'rpm', 2000); await flush(); await clock.tick(500); feed(R, 'rpm', 6000); await flush(); await clock.tick(10);
-    timed(() => rx.c._event({ ev: 'error', op: 'animate', ref: rx.ref, reason: 'too many animations' }));
-    net.log.length = 0; const G = new Glass(rx.c, rx.ref);
+    timed(() => connOf(rx)._event({ ev: 'error', op: 'animate', ref: rx.parts ? rx.c.list.find((l) => l.takes.u_val).ref : rx.ref, reason: 'too many animations' }));
+    net.log.length = 0; const G = new Glass(rx);
     await clock.tick(300); feed(R, 'rpm', 3000); await flush(); await clock.tick(300); G.run(now);
     ok(!net.log.some((q) => opOf(q).op === 'animate') && near(G.value('u_val', now)[1], 3000 / rx.w.rpmMax, 0.002) && !R.app.refused, 'an animation refused: uniforms from then on, the theme stays', J(G.value('u_val', now)));
     R.stop();

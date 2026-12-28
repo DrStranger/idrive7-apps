@@ -133,7 +133,7 @@ def build():
     }
     w = [rim]
     # the shift lights: from both ends in towards the middle, white, orange, red; none is seen until the first is lit
-    w.append({'id': 'lights', 'type': 'lights', 'z': 4, 'x': 780, 'y': 74, 'w': 360, 'h': 22, 'count': 12, 'split': [173, 187], 'tail': 0,
+    w.append({'id': 'lights', 'type': 'lights', 'conn': 1, 'z': 4, 'x': 780, 'y': 74, 'w': 360, 'h': 22, 'count': 12, 'split': [173, 187], 'tail': 0,
               'round': True, 'colors': ['fg', 'arc', 'hot'], 'off': 0.12, 'idle': False, 'from': 5800, 'cameraY': 118})
     w += numbers('spd_km', [str(v) for v in KMH['marks']], toggle='!units=us')
     w += numbers('spd_us', [str(v) for v in MPH['marks']], toggle='units=us')
@@ -193,7 +193,7 @@ def build():
         T('alert_sub', ax + 14, ay + 74, aw - 28, 34, '{{alertSub}}', 'ru_artist', 'dim', 'center', ellipsis=True, **over),
     ]
     # the next turn right over the speed, its left edge the speed's: the arrow and the distance
-    w.append({'id': 'nav', 'type': 'nav', 'class': 'overlay', 'z': 20, 'x': 330 - 14, 'y': 290 - 14, 'w': 200 + 28, 'h': 76 + 28, 'showWhen': 'mapUp', 'align': 'left', 'brief': True, 'unitPx': 26, 'shadow': SHADOW})
+    w.append({'id': 'nav', 'type': 'nav', 'conn': 1, 'class': 'overlay', 'z': 20, 'x': 330 - 14, 'y': 290 - 14, 'w': 200 + 28, 'h': 76 + 28, 'showWhen': 'mapUp', 'align': 'left', 'brief': True, 'unitPx': 26, 'shadow': SHADOW})
     ids = [x['id'] for x in w]
     assert len(ids) == len(set(ids)), 'widget ids repeat'
     out = {

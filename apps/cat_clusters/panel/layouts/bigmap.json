@@ -127,6 +127,7 @@
     {
       "id": "lights",
       "type": "lights",
+      "conn": 1,
       "z": 4,
       "x": 780,
       "y": 74,
@@ -1444,6 +1445,7 @@
     {
       "id": "nav",
       "type": "nav",
+      "conn": 1,
       "class": "overlay",
       "z": 20,
       "x": 316,

@@ -20,9 +20,9 @@ const SHEET_AREA = Math.floor(AREA / 4);        // hud.js SHEET_AREA_FRAC
 const PACK = 3;                                 // the compiled layout's "packWaste" (compile.js: 6 with a rim, whose numbers stand far apart)
 const NAV = 200 * 76 * 8;                       // the turn's picture, whatever its box
 
-/** Shader work of one pixel (tokens x loops). Written by "node tools/dash_check.js --write" from shared/shaders.js. */
+/** Shader work of one pixel (tokens x loops). Written by "node tools/dash_check.js --write" from shared/shaders.js and shared/fx_parts.js. */
 const WEIGHTS = {
-    fill: 128, box: 316, meter: 262, arc: 494, lights: 478, gmeter: 6878, rim: 5053,
+    fill: 128, box: 316, meter: 262, arc: 494, lights: 478, gmeter: 6878, rim: 3682,
 };
 /** Layers whose shader is told something new while driving. */
 const MOVING = { meter: true, arc: true, lights: true, gmeter: true, rim: true };
@@ -73,7 +73,9 @@ function pack(widgets, maxPx, waste) {
     });
     return out;
 }
-function perConn(p) { const c = [0]; p.forEach((e) => { while (c.length <= e.conn) c.push(0); c[e.conn]++; }); return c; }
+/** Element types the engine draws by more than one layer (fx_parts.js). */
+const PARTS = { rim: 2 };
+function perConn(p) { const c = [0]; p.forEach((e) => { while (c.length <= e.conn) c.push(0); c[e.conn] += (e.kind === 'layer' && PARTS[e.w.type]) || 1; }); return c; }
 
 function plan(widgets, waste) {
     let k = waste === undefined ? PACK : waste, maxPx = SHEET_AREA, p = pack(widgets, maxPx, k), counts = perConn(p);
@@ -132,4 +134,4 @@ function count(widgets, fonts, waste, flow) {
     return out;
 }
 
-module.exports = { plan, count, variants, flowOf, WEIGHTS, MOVING, FLOW, PACK };
+module.exports = { plan, count, variants, flowOf, WEIGHTS, PARTS, MOVING, FLOW, PACK };
