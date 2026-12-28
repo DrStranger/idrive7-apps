@@ -114,6 +114,7 @@ class UserDash {
         this.shaken = new Set();         // the sums under which the renderer went away without a verdict: no trial by itself in this run
         this.dead = null;                // the sum the last run died of while checking it
         this.quiet = false;
+        this.leaving = false;
         this.drawnSha = null;            // the bytes the engine drew last
         this.lived = new Set();          // the sums that were up for MARK_MS in this run
         this.mark = null;                // the sum .loading names now
@@ -471,25 +472,30 @@ class UserDash {
         this._changed();
         return { ok: true, trial: true };
     }
-    /** The demo drive on it, and in its warning plate an amber and a red warning of BMW's demo. */
-    _demo(t) {
-        const h = this.hud;
+    /** The demo drive on engine h, and in its warning plate an amber and a red warning of BMW's demo; on(): trial t still runs. A built-in
+     *  theme's trial has the same (theme_guard.js). */
+    static show(h, t, log, on) {
         try {
             if (h.demoPlaying()) h.stopDemo();
             t.demo = h.playDemo() === true;
-            if (!t.demo || !h.alerts || this.trial !== t) return;
+            if (!t.demo || !h.alerts || !on()) return;
             const steps = PLATE.map((p) => { const s = AlertsDemo.STEPS.find((x) => x.id === p[0]); return { id: p[0], from: p[1], to: p[2], note: s && s.note }; });
-            t.plate = new AlertsDemo(h.alerts, h.demo.real, this.log, { why: () => (this.trial === t && h.demoPlaying() ? null : 'the drive is over') }, { name: 'dash plate', steps, showMs: TRIAL_MS });
+            t.plate = new AlertsDemo(h.alerts, h.demo.real, log, { why: () => (on() && h.demoPlaying() ? null : 'the drive is over') }, { name: 'dash plate', steps, showMs: TRIAL_MS });
             t.plate.start();
-        } catch (e) { this._say('error', 'the demo of a trial: ' + (e && e.stack || e)); }
+        } catch (e) { try { log.error('dash: the demo of a trial: ' + (e && e.stack || e)); } catch (x) { /* a log never stops anything */ } }
     }
-    /** The trial's shows end while the dashboard is still up, so that nothing is built twice; then there is no trial. */
-    _over() {
-        const t = this.trial, h = this.hud;
-        if (!t) return;
-        const ended = (fn) => { try { fn(); } catch (e) { this._say('error', 'the end of a trial: ' + (e && e.stack || e)); } };
+    /** ... and their end. */
+    static hide(h, t, log) {
+        const ended = (fn) => { try { fn(); } catch (e) { try { log.error('dash: the end of a trial: ' + (e && e.stack || e)); } catch (x) { /* as above */ } } };
         if (t.plate) ended(() => t.plate.stop('the trial is over', 'drive'));
         if (t.demo && h.demoPlaying()) ended(() => h.demo.stop('the trial is over'));
+    }
+    _demo(t) { UserDash.show(this.hud, t, this.log, () => this.trial === t); }
+    /** The trial's shows end while the dashboard is still up, so that nothing is built twice; then there is no trial. */
+    _over() {
+        const t = this.trial;
+        if (!t) return;
+        UserDash.hide(this.hud, t, this.log);
         if (this.trial === t) this.trial = null;
         this._clock();
     }
@@ -583,7 +589,8 @@ class UserDash {
         this._leave();
         // a newer version of what he chose: its trial at the first stop with the lever in P
         const id = h.ownWanted(), it = id ? this.items.get(id) : null, f = it && it.fresh;
-        if (f && !this._refused(it, f) && it.skip !== f.sha && !it.gone && !this.shaken.has(f.sha) && h.ownAway() === null) this._start(it, f, null, true);
+        // (0.45.1: never by itself while the guard holds the cluster back after a loss, theme_guard.js)
+        if (f && !this._refused(it, f) && it.skip !== f.sha && !it.gone && !this.shaken.has(f.sha) && h.ownAway() === null && !(h.guard && h.guard.held(h.target))) this._start(it, f, null, true);
     }
     /** Deleted on the site: they go while the car stands, and what they were chosen for gets its default theme. */
     _leave() {
@@ -591,10 +598,13 @@ class UserDash {
         const h = this.hud;
         if (!gone.length || !h || h.ownMoving()) return;
         const s = h.ctx.settings;
-        gone.forEach((it) => {
-            this.items.delete(it.id);
-            KEYS.forEach((k) => { const o = s.item(k); if (o && s.get(k) === it.id) s.set(k, o.default); });
-        });
+        this.leaving = true;             // 0.45.1: a choice written by us is no press of his (theme_guard.js)
+        try {
+            gone.forEach((it) => {
+                this.items.delete(it.id);
+                KEYS.forEach((k) => { const o = s.item(k); if (o && s.get(k) === it.id) s.set(k, o.default); });
+            });
+        } finally { this.leaving = false; }
         this._say('info', gone.length + ' deleted on the site left the car');
         this._save();
         this._write(() => { gone.forEach((it) => { ['good', 'new'].forEach((k) => this._unlink(this._path(it.id, k))); }); return null; });

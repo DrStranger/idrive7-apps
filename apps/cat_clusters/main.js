@@ -137,7 +137,7 @@ function mkdirOne(dir, log) {
  * the layer status match in _stallsFromStatus read it from here); spec.config is the shared config with the engine's
  * own block (config.cluster or config.hud) laid over it.
  */
-function engineCtx(base, id, settings, signals, clock, runs, ownDash) {
+function engineCtx(base, id, settings, signals, clock, runs, ownDash, guard) {
     const e = ENGINES[id];
     const all = (base.spec && base.spec.config) || {};
     const config = {};
@@ -152,6 +152,7 @@ function engineCtx(base, id, settings, signals, clock, runs, ownDash) {
         clock: clock || null,
         runs: runs || null,
         ownDash: id === 'cluster' ? ownDash || null : null,      // 0.40.0: the own dashboards (shared/user_dash.js), the cluster's alone
+        guard: guard || null,                                    // 0.45.1: no theme restarts the cluster twice (shared/theme_guard.js), both engines'
     };
 }
 
@@ -180,6 +181,8 @@ let updater = null;
 /** 0.40.0: the owner's own dashboards (shared/user_dash.js) and the job that fetches them (shared/dash_job.js); null: none. */
 let dash = null;
 let dashJob = null;
+/** 0.45.1: the guard over both engines' themes (shared/theme_guard.js); null when it did not start: then nothing of ours is drawn. */
+let guard = null;
 /** 0.38: the watch for "the phone's map has shown in this version" (page_status.js MapSeen); null when it did not start. */
 let mapSeen = null;
 /**
@@ -232,14 +235,28 @@ function startEngines(base) {
         base.log.error('dash: the own dashboards failed to start: ' + (err && err.stack || err));
         dash = null;
     }
+    // the guard over the themes (shared/theme_guard.js, 0.45.1), the card read before anything is drawn. A theme too heavy restarts the
+    // instrument cluster, on the road as well: without the guard no engine is made, and BMW's own cluster and HUD show
+    try {
+        const ThemeGuard = require('./theme_guard');
+        guard = new ThemeGuard({ dataDir: base.dataDir, version: (base.spec && base.spec.version) || '', log: base.log });
+        guard.open();
+        const tg = guard;
+        process.on('exit', (code) => { try { tg.stop(code); } catch (err) { /* exiting anyway */ } });
+    } catch (err) {
+        base.log.error('guard: failed to start, nothing of ours is drawn: ' + (err && err.stack || err));
+        guard = null;
+    }
     engines = ORDER.map((id) => {
         const e = ENGINES[id];
         const settings = new SettingsView(base.settings, { prefix: e.prefix, own: e.own, shared: SHARED });
-        const ctx = engineCtx(base, id, settings, hub, clock, runs, dash);
+        const ctx = engineCtx(base, id, settings, hub, clock, runs, dash, guard);
         let hud = null;
         try {
             mkdirOne(ctx.dataDir, ctx.log);
+            if (!guard) throw new Error('no guard');
             hud = new HudApp(ctx);
+            guard.attach(e.dir, hud);
         } catch (err) {
             ctx.log.error(e.name + ' failed to start: ' + (err && err.stack || err));
         }
@@ -576,6 +593,7 @@ mgu.run({
         page.mapSeen = mapSeen;
         page.dash = dash;                // 0.40.0: the own dashboards and their job (page_dash.js); null: the gallery has none
         page.dashJob = dashJob;
+        page.guard = guard;              // 0.45.1: what the guard took down and what waits for its trial (page_guard.js)
         page.start();
     },
 });

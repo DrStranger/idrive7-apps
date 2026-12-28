@@ -927,6 +927,8 @@ class HudApp {
         this.ownHoldAt = -Infinity;      // mono ms of the last change of the switch-off guard (_ownLost)
         this.ownLostAt = -Infinity;      // mono ms of the last loss of the renderer that refused one, and
         this.ownLostOf = new Set();      // the connections there were then: not made again since (_ownLost)
+        this.guard = ctx.guard || null;  // 0.45.1: no theme restarts the cluster twice (theme_guard.js); null: none (the bench)
+        this.displayUp = false;          // the display service has shown itself on this connection (the 'target' event)
         this.layouts = new Layouts(ctx.dataDir, this.log, this.design, this.target, this.ownDash);
         // BMW's own warnings as the theme's notifications (cluster only, bmw_alerts.js): the cluster's names for its
         // Check Control messages are read for a few seconds when a number is new, and kept in the data folder
@@ -1073,6 +1075,11 @@ class HudApp {
             if (['hudLayout', 'inComfort', 'inSport', 'inSportInd', 'inEco', 'inHybrid', 'inElectric', 'byMode'].indexOf(key) >= 0 && this.screen.yielded) this.screen.release();
             if (LAYOUT_KEYS.indexOf(key) >= 0 && this.dials) this.dials.stop('a theme was picked');
             if (LAYOUT_KEYS.indexOf(key) >= 0) { this.calDropped = false; this._brokenForget(); }   // 0.36.0: picked again (still dropped while moving: _layoutName)
+            // 0.45.1: a pick in P lets themes show again after a loss, and one not proved here begins its trial (built already then)
+            if (this.guard && LAYOUT_KEYS.indexOf(key) >= 0) {
+                if (this.guard.quiet) return;
+                if (!(this.ownDash && this.ownDash.leaving) && this.guard.picked(this.target, key, this.ctx.settings.get(key))) return;
+            }
             // 0.40.0: a passed trial writes its choice itself, and what is up stays (ownPassed); any other pick ends the trial
             if (this.ownDash && LAYOUT_KEYS.indexOf(key) >= 0) {
                 if (this.ownDash.quiet) return;
@@ -1486,6 +1493,7 @@ class HudApp {
             this.log.info('cluster-render ready' + tag + ' (backend=' + c.backend + (c.hostLayers ? ', hosts from layers' : '') + ')');
             if (ci === 0 && this.waze && this.target === 'panel') this.waze.hosting(c.hostLayers === true);
             if (ci === 0 && this.stock) this.stock.hello(c);
+            if (ci === 0 && this.guard) this.guard.back(this.target);
             if (ci === 0) this._rebuild(); else this._status();
         });
         // the targets' sizes, before 'ready' and before the client sends any pixels again (_sizeFrom)
@@ -1494,7 +1502,8 @@ class HudApp {
         // it is drawn until the next ignition, and BMW's own cluster shows
         c.on('quarantine', (reason) => {
             this.log.warn('cluster-render quarantined the app until the next ignition' + tag + (reason ? ': ' + reason : ''));
-            this._guard('own dashboard', () => this._ownLost('cluster-render shut the app out', ci));
+            if (this.guard) this.guard.shut(this.target);
+            else this._guard('own dashboard', () => this._ownLost('cluster-render shut the app out', ci));
             this._status();
         });
         c.on('disconnected', () => {
@@ -1502,7 +1511,9 @@ class HudApp {
             if (this.stock) this._guard('BMW + map', () => this.stock.lost(ci));
             if (ci === this.hostCi && this.waze) this.waze.hostState(null);
             if (this.dials) this.dials.stop('cluster-render is gone');
-            this._guard('own dashboard', () => this._ownLost('cluster-render went away', ci));
+            if (ci === 0) this.displayUp = false;
+            if (!this.guard) this._guard('own dashboard', () => this._ownLost('cluster-render went away', ci));
+            else if (ci === 0) this.guard.closed(this.target);
             this._status();
         });
         // the Waze map hosted in the theme's window (_mapHost): our host's state, and where the map is
@@ -1525,7 +1536,7 @@ class HudApp {
             if (this.stock) this._guard('BMW + map', () => this.stock.layer(ci, ref, state));
             const name = () => { const w = this._widgetOf(ci, ref); return 'layer ' + ref + tag + (w ? ' (' + w + ')' : ''); };
             if (state === 'error' || (state === 'waiting' && !same)) this.log.warn(name() + ' ' + state + (reason ? ': ' + reason : ''));
-            if (state === 'error' && (this._ownLayer(ci, ref, reason) || this._vitalGone(ci, ref, reason))) return;
+            if (state === 'error' && (this._ownLayer(ci, ref, reason) || this._triedLayer(ci, ref, reason) || this._vitalGone(ci, ref, reason))) return;
             if (state === 'stalled' && !same) {
                 // normal for a moment after a rebuild (pixels on their way); a problem only if it lasts
                 clearTimeout(this.stallTimers.get(key));
@@ -1546,6 +1557,13 @@ class HudApp {
             if (name !== this.target) return;
             this.targetState = { state, holder, reason };
             this.log.info('target ' + name + tag + ' ' + state + (holder ? ' (holder ' + holder + ')' : '') + (reason ? ': ' + reason : ''));
+            // 0.45.1: the cluster restarts and takes its display service along, our connections stay open: 'unavailable' after anything
+            // that needs the service. At our start the service may be late: 'unavailable' then is no loss
+            if (state === 'unavailable') {
+                const was = this.displayUp;
+                this.displayUp = false;
+                if (was && this.guard) this.guard.gone(this.target);
+            } else if (state !== 'idle') this.displayUp = true;
             this._statusSoon();
         });
         c.on('refused', (op, ref, reason) => {
@@ -1569,6 +1587,7 @@ class HudApp {
         });
         c.on('status', (text) => {
             this.log.info('cluster-render status: ' + text);
+            if (this.guard) this.guard.status(this.target, text);
             this._stallsFromStatus(text);
             const ids = sceneIdsOf(text);
             if (!ids) return;
@@ -2099,11 +2118,17 @@ class HudApp {
         if (this.wocHeld) return 'off';                 // 0.34 smart HUD: Maps on cluster's map has the HUD for a route (_wocCheck)
         if (this.vstate.hold()) return 'off';           // the switch-off guard (_vehKeep keeps what is up at 8)
         if (this.dials && this.dials.on) return calibration.DIALS;      // 0.39.0: over the choice, which stays as it is
-        const name = this._chosenName();
+        const name = this._gated(this._chosenName());
         if (CAL_LAYOUTS[name] && this._calHeld()) return 'off';   // 0.36.0: a calibration picture only when parked
         if (this.ownBlind && Layouts.isOwn(name)) return 'off';   // 0.40.0: no speed from the car (_ownSpeed)
         if (this.stock ? !this.stock.may(name) : name === StockMap.NAME) return 'off';      // 0.41.0: "BMW + map" with no map, no speed or no mask for it: BMW's own
         return name;
+    }
+    /** 0.45.1: the theme due, unless the guard says otherwise (theme_guard.js): the proved one that is up, or 'off'. An own dashboard on
+     *  trial is his press. */
+    _gated(name) {
+        const own = this.guard && this.ownDash && typeof this.ownDash.trialId === 'function' ? this.ownDash.trialId() : null;
+        return !this.guard || (own && own === name) ? name : this.guard.gate(this.target, name);
     }
     /** 0.36.0: a calibration layout may not show now: dropped on the move (until picked again), or the car's own speed is
      *  CAL_DROP_KMH or more (car.js moving: the car's samples, never the demo's). */
@@ -2134,6 +2159,8 @@ class HudApp {
     _chosenName(own, raw) {
         const trial = this.ownDash && !raw && typeof this.ownDash.trialId === 'function' ? this.ownDash.trialId() : null;
         if (trial) return trial;                            // 0.40.0: over the choice, which stays as it is until the trial is passed
+        const tried = this.guard && !raw ? this.guard.trialName(this.target) : null;
+        if (tried) return tried;                            // 0.45.1: a theme not proved on this car, the same
         const get = (k) => { const v = raw ? this.ctx.settings.get(k) : null; return raw && Layouts.isOwn(v) ? v : this.setting(k); };
         if (this.setting('on') === false) return 'off';     // the page's on / off switch (c_on / h_on), the choice kept
         const mode = own ? own.mode : this.driveMode, phev = own ? own.phev : this.drivePhev, variant = own ? own.variant : this.driveVariant;
@@ -2170,8 +2197,11 @@ class HudApp {
     /** The dashboard is really on the glass now, all of it: the renderer there on each connection it uses, the target ours, no layer
      *  waiting or without its pixels for STALL_WARN_MS. A trial's seconds count only then (user_dash.js). */
     ownShown() {
+        return this.ownUp && this.guardShown();
+    }
+    guardShown() {
         const ts = this.targetState;
-        if (!this.ownUp || !this.widgets.size || this.vstate.hold() || (ts && ts.state !== 'shown' && ts.state !== 'lingering')) return false;
+        if (!this.widgets.size || this.vstate.hold() || (ts && ts.state !== 'shown' && ts.state !== 'lingering')) return false;
         return this._layerRefs().every((r) => {
             const st = this.layerStates.get(r.key);
             return r.c.ready && !r.c.quarantined && (!st || st.state === 'shown' || st.state === 'hidden' || (st.state === 'stalled' && !st.long));
@@ -2195,6 +2225,40 @@ class HudApp {
         return this.ownUp && !this.unproven && this.widgets.size > 0 && this._layoutName() === this.activeName &&
             typeof this.ownDash.same === 'function' && this.ownDash.same(this.activeName) === true;
     }
+    /* ---------------- the guard (0.45.1, theme_guard.js) ---------------- */
+
+    /** Why the car does not count as parked, by its own data (alerts_demo.js), or null. */
+    parkedWhy() { return this.demo && this.demo.real ? AlertsDemo.prototype.parkedWhy.call({ car: this.demo.real }) : 'notP'; }
+    /** A layout the guard has no say in but after a loss: a calibration's, up only while parked. */
+    guardFree(name) { return !!CAL_LAYOUTS[name]; }
+    /** The data folder's file that is drawn as `name`, or null: a built-in one. */
+    guardFile(name) {
+        const sized = this.fitPlan ? this.layouts.sizedFile(name, this.size) : null;
+        return sized ? (sized.where === 'data' ? path.join(this.layouts.dir, sized.file) : null) : this.layouts.ownFile(name) ? path.join(this.layouts.dir, name + '.json') : null;
+    }
+    /** Something of ours is on the display, or was sent to it. */
+    guardUp() { return this.widgets.size > 0; }
+    /** Everything of ours down, now: the client must have nothing to send again. */
+    guardDown() {
+        if (this.dials) this.dials.stop('the display went away');
+        this._takeDown();
+        this.ownUp = false;
+    }
+    guardAgain() { this._brokenForget(); this._rebuild(); }
+    /** A built-in theme's trial was passed and its choice is saved (ownPassed): parked, so another one due may be built at once. */
+    guardPassed() {
+        if (this._layoutName() === this.activeName && this.widgets.size > 0 && !this.unproven) { this.askedName = this.activeName; this._status(); } else this._rebuild();
+    }
+    /** cluster-render can't draw a layer of the theme on trial: that is a verdict, as for an own dashboard (_ownLayer). */
+    _triedLayer(ci, ref, reason) {
+        if (!this.guard || !this.widgets.size || this.guard.trialName(this.target) !== this.activeName || !this._widgetOf(ci, ref)) return false;
+        this._guard('trial', () => {
+            this._layoutBroke(this.activeName, new Error('cluster-render can\'t draw its "' + this._widgetOf(ci, ref) + '"' + (reason ? ': ' + reason : '')), 'draw');
+            this._rebuild();
+        });
+        return true;
+    }
+
     /** Own dashboard `id` could not be drawn (its layers are down): to user_dash.js, which refuses the file. -> true: it was its
      *  trial, and the choice from before is to be drawn. */
     _ownBroke(id, code) {
@@ -2362,6 +2426,7 @@ class HudApp {
     /** The vehicle state changed: drop at switch-off, build again once it is back to normal. */
     _vehicleState() {
         this.ownHoldAt = this._mono();
+        if (this.guard) this.guard.vehicle(this.target);
         if (this.vstate.drop()) this._rebuild();
         else if (!this.vstate.hold() && (this.vehHeld || this.vehPending)) this._rebuild();
         else this._status();
@@ -2459,6 +2524,10 @@ class HudApp {
         if (this.activeName === 'off' && this.vehHeld) return this.label + ' paused: the car is off or switching on / off (vehicle state ' + this.vstate.text() + '); it comes back when the car is on';
         if (this.activeName === 'off' && this.claimBy) return this.label + ' off: ' + this.claimBy.charAt(0).toUpperCase() + this.claimBy.slice(1) + ' has the HUD; it comes back when that app lets go';
         if (this.activeName === 'off' && this.screen.yielded) return this.label + ' off: ' + this.screen.otherName + ' has the screen, pick one here to take it back';
+        const g = this.guard ? this.guard.view()[this.target] : null;       // 0.45.1
+        if (this.activeName === 'off' && g && g.held) return this.label + ' off since the display went away' + (g.held.name ? ' under ' + this._layoutLabel(g.held.name) : '') + ': pick a theme while parked' + "; BMW's own " + what + ' shows';
+        if (this.activeName === 'off' && g && g.waits) return this.label + ' waits for the display' + "; BMW's own " + what + ' shows';
+        if (this.activeName === 'off' && g && g.need) return this.label + ' off: ' + this._layoutLabel(g.theme) + ' is not proved on this car yet, its trial runs parked' + "; BMW's own " + what + ' shows';
         if (this.activeName === 'off' && CAL_LAYOUTS[this._chosenName()] && this._calHeld()) return this.label + ' off: a calibration picture shows only while parked; pick it again at a stop' + "; BMW's own " + what + ' shows';
         if (this.activeName === 'off') return this.label + ' off' + mode + ": BMW's own " + what + ' shows';
         // at another size than the design one: the size, and whether the layout is the design one fitted
@@ -2712,6 +2781,7 @@ class HudApp {
         if (!this.demo.standing()) return 'moving';
         if (this.alerts && this.alerts.realNow()) return 'real';    // a real BMW warning is up: never beside a DEMO tag
         if (this.screen.yielded || this.claimBy) return 'off';
+        if (this.guard && this.guard.held(this.target)) return 'off';      // 0.45.1: nothing of ours up after a loss
         if (!this.client.ready) return 'notready';
         return this._demoModes().length || this._chosenName() !== 'off' ? null : 'off';
     }
@@ -3735,6 +3805,7 @@ class HudApp {
         this._layoutReset(name);
         this.holidayAt = this._holidayNow();     // the light string's holiday (garland.js); the minute timer rebuilds when it changes
         if (name === 'off') {
+            if (this.guard) this.guard.none(this.target);
             this._wazeWant();
             this.problem = null; this.layoutTheme = null;
             this._clearNeeds();                  // nothing of ours shows: nothing asked from the car's units (_startDme)
@@ -3747,7 +3818,8 @@ class HudApp {
         // 0.40.0: an own dashboard that failed its trial just now: the choice from before, not a stand-in (once more at most a trial:
         // _ownBroke refused that file)
         const built = this._tryBuild(name);
-        if (!built && Layouts.isOwn(name) && !this.broken.has(name)) return this._rebuildInner();
+        // (0.45.1: a built-in theme that failed its trial, the same)
+        if (!built && !this.broken.has(name)) return this._rebuildInner();
         // the one asked for, else the first of its stand-ins that can be drawn
         const to = built ? name : CAL_LAYOUTS[name] ? undefined : this._standIns(name).find((n) => this._tryBuild(n));
         if (to) {
@@ -3758,6 +3830,7 @@ class HudApp {
         }
         // none can be drawn: nothing of ours, as with "off", and nothing for the minute timer to find changed
         this._layoutReset(name);
+        if (this.guard) this.guard.none(this.target);
         const why = this.broken.get(name);
         if (why !== this.problem) this.log.warn(why + '; showing nothing');
         this.problem = why;
@@ -3811,12 +3884,14 @@ class HudApp {
     _standIns(name) {
         if (name === StockMap.NAME) return [];      // 0.41.0: BMW's own cluster stands in for "BMW + map"
         const s = this.ctx.settings.item('hudLayout');
-        return [this.lastGood, s && s.default, 'minimal'].filter((n, i, all) => n && n !== name && n !== 'off' && n !== StockMap.NAME && !CAL_LAYOUTS[n] && all.indexOf(n) === i);
+        return [this.lastGood, s && s.default, 'minimal'].filter((n, i, all) => n && n !== name && n !== 'off' && n !== StockMap.NAME && !CAL_LAYOUTS[n] && all.indexOf(n) === i
+            && (!this.guard || this.guard.fine(this.target, n)));      // 0.45.1: none that needs a trial itself
     }
     /** Layout `name` built; false when it can't be drawn: found now, or before (this.broken: not tried again). */
     _tryBuild(name) {
         if (this.broken.has(name)) return false;
         this._layoutReset(name);
+        if (this.guard && !this.guard.put(this.target, name)) return false;     // before its first byte
         try { this._build(name); return true; } catch (e) { this._layoutBroke(name, e); return false; }
     }
     /** The layouts that broke are tried again at the next rebuild (a theme picked, a file or the size changed). */
@@ -3833,6 +3908,7 @@ class HudApp {
         this.assetsMade = [];
         this.unproven = false;
         if (this.ownDash && Layouts.isOwn(name) && this._ownBroke(name, (e && e.dash) || code || 'throw')) this.broken.delete(name);
+        if (this.guard && this.guard.broke(this.target, name, code || 'throw')) this.broken.delete(name);
     }
     /** cluster-render can't draw layer ref: true when the theme stands on it (VITAL), and another one is drawn in its place now. */
     _vitalGone(ci, ref, reason) {

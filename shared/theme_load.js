@@ -1,0 +1,43 @@
+'use strict';
+/** Made by tools/theme_load.js, do not edit: run it again after any change of a theme or a shader. A theme: [fingerprint, 1 inside the figures
+ *  that ran on a car | 0 beyond them, why]. Read by theme_guard.js. */
+module.exports = {
+    figures: { uniforms: 33, load: 3690, sum: 5013, hudUniforms: 20 },
+    panel: {
+        bigmap: ['3c3a059c7bd27d75', 0, '43 uniform vectors, loop load 4831'],
+        bmwdials: ['31da1e721eefc4ca', 1],
+        cruise: ['e728a14a8cdf8dd2', 1],
+        drag: ['97dc5b3e82517450', 1],
+        dyno: ['1ca369cae9a6dff2', 1],
+        grid: ['8993e7178cd68162', 1],
+        gt3: ['aded9f81c58941f0', 1],
+        m: ['eadf7724e7561589', 0, 'loop load 5960, sum 6303'],
+        mapcal: ['2a1e0de747e3af33', 1],
+        minimal: ['8f4a53df61144a3c', 1],
+        mview: ['32b51d03491a72f7', 0, '68 uniform vectors, loop load 6978, sum 7010'],
+        rally: ['29e4231706d406ef', 1],
+        retro80s: ['61dea9e8daf0478d', 1],
+        ribbon: ['59d8a3e74a168558', 1],
+        sport: ['e5d0fd696f73e583', 0, 'loop load 6364, sum 6403'],
+        stockmap: ['1dddb297bee4e23b', 1],
+        track: ['d6f6c9275509d14e', 1],
+        vector: ['5d77b3f78b6a36ba', 0, '63 uniform vectors, loop load 6459, sum 6498'],
+    },
+    hud: {
+        auto: ['edd2796b25d6aee3', 1],
+        boost: ['c9ea8bdb185ed9fe', 1],
+        cruise: ['22b0deb9b64e8492', 1],
+        daily: ['1b1220364f43561d', 1],
+        grid: ['3f9ad23a51327275', 1],
+        minimal: ['425f3a65b5adcf8d', 1],
+        mview: ['c606b088e3073791', 1],
+        redline: ['cf87250faaf19835', 1],
+        retro: ['dc6a9c21ad21f13d', 1],
+        shiftonly: ['20a4c69c2c86f30a', 1],
+        sport: ['ca80810c74814a9f', 1],
+        track: ['ae27bdb60333fc0f', 1],
+        vector: ['07ebbdec78c9d4e5', 1],
+        warmup: ['1456f8d8c5a1f35a', 1],
+        wincal: ['ce6cbadf26b74960', 1],
+    },
+};

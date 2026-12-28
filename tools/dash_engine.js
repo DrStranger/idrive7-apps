@@ -4,7 +4,8 @@
  * dashboards (tools/dash_check.js). Every byte the engine would send is handed to `sent(client, bytes)`.
  *
  *   const { clock, engine, HudApp, APP_JSON } = require('./dash_engine')(root?);       // root: another tree of this repository
- *   const E = await engine({ values, dash, sent, night });      // values: settings over their defaults; dash: ctx.ownDash (hud.js)
+ *   const E = await engine({ values, dash, sent, night });      // values: settings over their defaults; dash: ctx.ownDash (hud.js); guard: ctx.guard
+ *                                                              // (theme_guard.js); store: another engine's settings, for the two of one app
  *   await E.pick('u_abc123'); await clock.tick(1000); E.stop();
  *
  * The clock is virtual: Date.now, setTimeout, setInterval, process.hrtime and Math.random are the same in every run, so two runs of the same
@@ -168,7 +169,7 @@ module.exports = function make(root) {
         const e = o.hud ? ENGINES.hud : ENGINES.cluster, p = e.prefix, base = { demo: 'off', holiday: 'off' };
         base[p + 'hudLayout'] = 'off'; base[p + 'on'] = true; base[p + 'byMode'] = false;
         if (!o.hud) base.c_mapInTheme = true;
-        const store = new Store(APP_JSON.settings, Object.assign(base, o.values));
+        const store = o.store || new Store(APP_JSON.settings, Object.assign(base, o.values));
         const settings = new SettingsView(store, { prefix: p, own: e.own, shared: SHARED_KEYS });
         const all = APP_JSON.config || {}, config = {};
         Object.keys(all).forEach((k) => { if (!ENGINES[k]) config[k] = all[k]; });
@@ -178,7 +179,8 @@ module.exports = function make(root) {
         const signals = fakeSignals(), logs = [], log = {};
         ['info', 'warn', 'error', 'debug'].forEach((l) => { log[l] = (...a) => logs.push(l + ' ' + a.join(' ')); });
         sink = o.sent || null;
-        const h = new HudApp({ log, settings, signals, spec: Object.assign({}, APP_JSON, { id: e.hello, config }), dataDir: dir, clock: o.clock || null, runs: null, ownDash: o.dash || null });
+        const h = new HudApp({ log, settings, signals, spec: Object.assign({}, APP_JSON, { id: e.hello, config }), dataDir: dir, clock: o.clock || null, runs: null, ownDash: o.dash || null, guard: o.guard || null });
+        if (o.guard) o.guard.attach(o.hud ? 'hud' : 'panel', h);
         if (h.drive) h.drive.uptime = () => (now - NOON) / 1000 + 1000;
         h.start();
         await clock.tick(400);
