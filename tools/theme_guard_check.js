@@ -293,6 +293,9 @@ T[4] = async () => {
     await C.mode('comfort', 2000); const a = C.up(); await C.mode('sport', 5000); const b = C.up(); await C.mode('comfort', 2000); const c = C.up();
     ok(a === 'minimal' && b === 'minimal' && c === 'minimal' && !road(C, ['track', 'minimal']).length && !C.errors().length, '4 a drive mode\'s theme that is not proved: the proved one stays', J([a, b, c, C.seen, C.errors()[0]]));
     C.stop(0);
+    // a theme that breaks, and the stand-ins need a trial themselves
+    C = await car({ table: { panel: Object.assign({}, TABLE.panel, { track: [TABLE.panel.track[0], 0] }), hud: TABLE.hud }, values: { c_hudLayout: 'minimal' }, first: 3000 }); const mini = C.up(); C.h._layoutBroke('minimal', new Error('asked for')); C.h._rebuild(); await C.wait(1000);
+    ok(mini === 'minimal' && C.up() !== 'track' && !C.h.widgets.size, '4 a theme that breaks: none stands in for it that needs a trial', J([mini, C.up()])); C.stop(0);
     // the data folder
     C = await mk({ first: 2000 }); fs.copyFileSync(path.join(APP, 'panel', 'layouts', 'minimal.json'), path.join(C.A.dir, 'layouts', 'minimal.json')); await C.wait(6000);
     await C.drive(1000); await C.set('c_hudLayout', 'minimal', 6000); ok(C.g.need('panel', 'minimal') === 'new' && C.up() === 'track', '4 a layout from the data folder is nobody\'s proved theme', J([C.g.need('panel', 'minimal'), C.up()])); C.stop(0);
@@ -324,6 +327,9 @@ T[5] = async () => {
     ok(C.S.restarts === 1 && C.up() === 'off' && !C.g.view().panel.held, '5 a theme that never lived here goes down as the car comes on: no verdict, but not again on the road', J([C.S.fell, C.g.view()]));
     C.lever('P'); await C.wait(60000); ok(C.S.restarts === 2 && C.g.need('panel', 'gt3') === 'refused' && C.up() === 'off', '5 ... in P once more by itself, and that is the verdict', J([C.S.fell, C.g.view()]));
     C.lever('D'); C.kmh = 60; await C.wait(60000); ok(C.S.restarts === 2, '5 ... for good'); C.stop(0);
+    // twice as the car comes on: that is the theme
+    C = await live({ values: { c_hudLayout: 'minimal', h_hudLayout: 'off' } }); for (let i = 0; i < 2; i++) { C.state(3); await C.wait(60000); if (!i) await C.set('c_hudLayout', 'gt3'); C.state(7); await C.wait(3000); C.S.dark = 3000; C.S.fall('on'); await C.wait(4000); }
+    ok(C.g.need('panel', 'gt3') === 'refused' && C.g.view().panel.held, '5 a theme that never lived here goes down as the car comes on, twice in a row: refused', J([C.g.view(), C.state0()])); C.stop(0);
     // a car that never says its state
     C = await live({ state: null, rpm: 0, lever: 'P' }); C.kmh = 0; C.S.fall('asleep'); await C.wait(30000);
     ok(!Object.keys((C.state0() || { no: {} }).no).length && C.up() === 'track', '5 a car that never says its state, no sign that it is on: no verdict, the theme again', J([C.up(), C.g.view()])); C.stop(0);
@@ -402,7 +408,10 @@ T[9] = async () => {
     { const C = await start(null); ok(C.up() === 'track', '9 no state.json: a first start'); C.stop(0); }
     { const C = await start('{"v":1,"hold":{"panel":{}},"no":{"panel:gt3":null,"x":1,"hud:sport":{"fp":5,"at":"q","code":7}},"ok":{"panel:mview":true},"doubt":{"panel:minimal":99}}'); ok(C.up() === 'off' && C.hup() === 'off' && C.g.need('panel', 'gt3') === 'refused' && C.g.need('hud', 'sport') === 'refused' && C.g.need('panel', 'mview') !== null || TABLE.panel.mview[1], '9 wrong things inside: a refusal is a refusal, a pass without a fingerprint is none', J(C.g.view())); C.stop(0); }
     { const dir = folder(); fs.mkdirSync(path.join(dir, 'guard')); fs.writeFileSync(path.join(dir, 'guard', 'up.json'), '{"v":1,"pan'); let C = await car({ dir, first: 3000 }); ok(C.up() === 'track' && C.files().indexOf('up.json') >= 0, '9 up.json torn: nobody knows whose, the theme shows', J([C.up(), C.files()])); C.stop(0); }
-    { const dir = folder(); fs.writeFileSync(path.join(dir, 'guard'), 'a file'); const C = await car({ dir, first: 3000 }); ok(C.up() !== undefined && C.g.fine !== undefined, '9 a file in the folder\'s place: no crash', C.up()); C.S.heavy = { track: 1, sport: 1 }; await C.wait(40000); ok(C.S.restarts <= 1 && C.up() === 'off', '9 ... and a loss holds in memory', J(C.S.fell)); C.stop(0); }
+    { const dir = folder(); fs.writeFileSync(path.join(dir, 'guard'), 'a file'); const C = await car({ dir, first: 3000 }); await C.wait(9000); ok(C.up() === 'off' && C.g.held('panel') && !C.errors().filter((l) => !/can't be used/.test(l)).length, '9 a file in the folder\'s place: held, no crash', J([C.up(), C.errors()])); C.stop(0); }
+    { const no = Object.create(fs); let on = true; no.openSync = (...x) => { if (on && !/^r/.test(String(x[1]))) throw Object.assign(new Error('read only'), { code: 'EROFS' }); return fs.openSync(...x); };
+        const C = await car({ fs: no, first: 3000, heavy: { track: 1, sport: 1 } }); await C.wait(30000); ok(C.up() === 'off' && C.hup() === 'off' && C.S.restarts === 0 && C.g.need('panel', 'track') === 'full', '9 a card that takes nothing: what never lived here is not drawn, for nobody could tell afterwards what it did', J([C.up(), C.S.fell]));
+        on = false; C.S.heavy = {}; await C.wait(32000); ok(C.up() === 'track' && C.hup() === 'sport', '9 ... and is, once the card takes it', J([C.up(), C.g.view()])); C.stop(0); }
     { // a full card at the loss, room later
         const full = Object.create(fs); let on = false; full.openSync = (...x) => { if (on && !/^r/.test(String(x[1]))) throw Object.assign(new Error('no space'), { code: 'ENOSPC' }); return fs.openSync(...x); };
         let C = await car({ fs: full, first: 65000, lever: 'D', kmh: 60 }); await C.set('c_hudLayout', 'gt3', 200); on = true; C.S.fall('x'); await C.wait(20000); const a = C.up() === 'off', f = C.files(); on = false; await C.wait(35000);
@@ -426,14 +435,14 @@ T[9] = async () => {
 };
 
 T[10] = async () => {
-    const crypto = require('crypto'), doc = (id) => { const d = D.blank(id); d.rev = 1; d.name = 'Проба'; return d; };
-    const take = async (C, id) => { const b = Buffer.from(J(doc(id))), x = { id, rev: 1, sha: crypto.createHash('sha256').update(b).digest('hex'), bytes: b.length, name: 'Проба', need: [] }; const r = await C.ud.take(x, b); await C.ud.io; return r; };
+    const crypto = require('crypto'), doc = (id, rev) => { const d = D.blank(id); d.rev = rev || 1; d.name = 'Проба'; return d; };
+    const take = async (C, id, rev) => { const b = Buffer.from(J(doc(id, rev))), x = { id, rev: rev || 1, sha: crypto.createHash('sha256').update(b).digest('hex'), bytes: b.length, name: 'Проба', need: [] }; const r = await C.ud.take(x, b); await C.ud.io; return r; };
     const st = (C, id) => (C.ud.view().items.find((i) => i.id === id) || {}).state;
     let C = await car({ own: true, first: 3000 }); await take(C, 'u_aaaaaa'); C.ud.choose('hudLayout', 'u_aaaaaa'); await C.wait(1000); ok(C.up() === 'u_aaaaaa' && C.ud.trialId() === 'u_aaaaaa', '10 its trial begins with the guard there', C.up());
     await C.wait(62000); ok(!C.ud.trialId() && C.up() === 'u_aaaaaa' && C.store.get('c_hudLayout') === 'u_aaaaaa' && st(C, 'u_aaaaaa') !== 'refused', '10 ... and passes', J(C.ud.view()));
     await C.drive(90000); C.S.fall('x'); await C.wait(30000); ok(C.S.restarts === 1 && C.up() === 'off' && C.hup() === 'off' && st(C, 'u_aaaaaa') === 'refused' && C.g.held('panel'), '10 the cluster goes under it on the road: refused, both displays held', J([C.up(), C.ud.view(), C.g.view()]));
     C = await again(C, 0, { lever: 'D', kmh: 60 }); await C.wait(5000); ok(C.up() === 'off', '10 ... and no other theme in its place after a restart', C.up());
-    await C.park(3000); await take(C, 'u_bbbbbb'); await C.wait(3000); ok(C.up() === 'off' && !C.ud.trialId(), '10 parked, nothing begins by itself'); C.ud.choose('hudLayout', 'u_bbbbbb'); await C.wait(2000); ok(C.up() === 'u_bbbbbb', '10 his press on another one is its trial, though the cluster is held', J([C.up(), C.g.view()]));
+    await C.park(3000); await take(C, 'u_aaaaaa', 2); await take(C, 'u_bbbbbb'); await C.wait(5000); ok(C.up() === 'off' && !C.ud.trialId(), '10 parked, nothing begins by itself, not a newer version of the one chosen either', J([C.up(), C.ud.view()])); C.ud.choose('hudLayout', 'u_bbbbbb'); await C.wait(2000); ok(C.up() === 'u_bbbbbb', '10 his press on another one is its trial, though the cluster is held', J([C.up(), C.g.view()]));
     C.S.fall('x'); await C.wait(30000); ok(C.up() === 'off' && st(C, 'u_bbbbbb') === 'refused' && !C.ud.trialId() && C.S.restarts === 2, '10 the cluster goes in that trial: refused at once, held', J([C.up(), C.ud.view()])); ok(!C.errors().length, '10 no error in the log', C.errors()[0]); C.stop(0);
     C = await car({ own: true, first: 3000 }); await take(C, 'u_cccccc'); C.ud.choose('hudLayout', 'u_cccccc'); await C.wait(63000); await C.drive(90000); await C.render(2000); ok(C.up() === 'off' && C.kept === 0 && st(C, 'u_cccccc') === 'refused', '10 the renderer alone goes under an own one: refused at the first loss, as before', J([C.up(), C.kept, C.ud.view()])); C.stop(0);
     C = await car({ own: true, first: 3000 }); await take(C, 'u_dddddd'); C.ud.choose('hudLayout', 'u_dddddd'); await C.wait(63000); C.eng = 0; await C.wait(6000); C.S.dark = 40000; C.S.fall('x'); await C.wait(2000); const a = [C.up(), st(C, 'u_dddddd')]; C.state(3); await C.wait(60000); C.state(7); C.eng = 800; await C.wait(20000);
