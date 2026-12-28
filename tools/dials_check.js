@@ -172,7 +172,7 @@ const zero = (v) => /^0( 0)*$/.test(v);
     const grey = ['m', 'mview', 'vector'].filter((n) => { const u = SEEN[n].comfort[SEEN[n].comfort.length - 1], v = String(u.u_needle || '').split(' ').map(Number); return !(v.length === 3 && Math.min.apply(null, v) > 0.8 && Math.max.apply(null, v) - Math.min.apply(null, v) < 0.1); });
     ok(!grey.length, '3 the themes that are red by themselves have white needles in COMFORT', grey.join(', '));
     const dial = (n, type) => sourcesOf(JSON.parse(fs.readFileSync(path.join(APP, 'panel', 'layouts', n + '.json'), 'utf8')).widgets.find((w) => w.type === type));
-    const looks = { sdash: dial('sport', 'sdash'), mdash: [shaders.mdash], mtach: [shaders.mtach], mview: dial('mview', 'mview'), vdash: dial('vector', 'vdash') };
+    const looks = { sdash: dial('sport', 'sdash'), mdash: dial('m', 'mdash'), mtach: [shaders.mtach], mview: dial('mview', 'mview'), vdash: dial('vector', 'vdash') };
     const noPick = Object.keys(looks).filter((k) => !looks[k].some((src) => /uniform vec3 (u_needle|u_frame|u_left|u_right|u_look);/.test(src)) || !looks[k].filter((src) => /uniform vec3 (u_needle|u_frame|u_left|u_right|u_look);/.test(src)).every((src) => /vec3 pick\(vec3 own, vec3 look\) \{ return look\.r \+ look\.g \+ look\.b > 0\.0 \? look : own; \}|u_frame\.r \+ u_frame\.g \+ u_frame\.b > 0\.0 \? u_frame/.test(src)));
     ok(!noPick.length, '1 a colour that is not sent (0, 0, 0) is the shader\'s own in all five', noPick.join(', '));
 

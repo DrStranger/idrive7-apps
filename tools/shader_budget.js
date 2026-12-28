@@ -79,7 +79,7 @@ const PANEL = 1920 * 720;
 const HUD_UNIFORMS = 20;     // the HUD rule (see the header)
 const NAME_COL = 10;
 const RAN = { uniforms: 33, load: 3690, theme: 4497, tokens: 7648 };      // on the owner's car (see the header)
-const ON_TRIAL = ['m'];
+const ON_TRIAL = [];
 
 /** The source as the GPU compiles it: no comments, #define NAME / #ifdef / #ifndef / #else / #endif applied. */
 function preprocess(src) {

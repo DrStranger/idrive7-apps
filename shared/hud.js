@@ -95,7 +95,7 @@
  *   box       effect layer; a framed box: "fill" and "line" roles, "border" px, "radius" px, and a
  *             header strip "head" px tall in role "headColor" (its label is a text widget on top); "cut" [w, h]: its upper
  *             corners cut on a slant that many px wide and high (0.39.0)
- *   mdash     effect layer; the M theme's whole backdrop (shaders.js mdash): "card" [x, yBottom, rBottom, rTop] (the
+ *   mdash     effect layer; the M theme's whole backdrop (fx_parts.js mdash): "card" [x, yBottom, rBottom, rTop] (the
  *             left card, traced off the M8 photo: outer edge x, bottom y, the big round at the bottom outer corner, the
  *             rounding where the top curve meets the outer edge; the right card is its mirror), "cardTop" [a, b, c] (the
  *             card's top edge, y = a x^2 + b x + c), "cardCutR" [cx, cy, r] (the right card's lower outer corner cut on
@@ -4330,30 +4330,12 @@ class HudApp {
             this._lookColor(x, 'u_needle', 'needle');
             this._lookColor(x, 'u_frame', 'frame');
         } else if (w.type === 'mdash') {
-            const ty = w.tyres || [0, 0, 0], L = w.gaugeL || {}, R = w.gaugeR || {}, b = w.blade || {};
-            const bars = Array.isArray(w.segbars) ? w.segbars.slice(0, 4) : [];
-            c.uniform(ref, 'u_size', [w.w, w.h]);
-            c.uniform(ref, 'u_card', w.card || [0, 0, 0, 0]);
-            c.uniform(ref, 'u_cardTop', w.cardTop || [0, 0, -99999]);
-            c.uniform(ref, 'u_cardCutR', w.cardCutR || [0, 0, 0]);
-            c.uniform(ref, 'u_cardFill', [isNum(w.cardFill) ? w.cardFill : 0]);
-            c.uniform(ref, 'u_blade', [isNum(b.xm) ? b.xm - w.x : 99999, (b.ym || 0) - w.y, b.kTop || 0, b.kBot || 0]);
-            c.uniform(ref, 'u_bladeB', [b.round || 40, isNum(w.bladeGap) ? w.bladeGap : 14]);
-            c.uniform(ref, 'u_line', w.line || [0, -99, 0, 1]);
-            c.uniform(ref, 'u_tyre', [ty[0] - w.x, ty[1] - w.y, ty[2] || 0]);
             c.uniform(ref, 'u_mark', w.mark && !this._cameraOn() ? w.mark : [0, 0, 0]);   // no M stripes where the driver camera sits
             c.uniform(ref, 'u_red', rgb(t.needle || t.hot));      // the dials' level and the setup bars: no warning in them
             this._lookColor(x, 'u_frame', 'frame');
-            [0, 1, 2, 3].forEach((i) => {
-                const s = bars[i];
-                c.uniform(ref, 'u_seg' + i, s ? [s.x - w.x, s.y - w.y, s.w, s.h] : [0, 0, 0, 0]);
-            });
-            c.uniform(ref, 'u_segMax', [0, 1, 2, 3].map((i) => (bars[i] && bars[i].max) || 1));
-            c.uniform(ref, 'u_segSlant', [isNum(w.segSlant) ? w.segSlant : 9]);
             c.uniform(ref, 'u_hole', this._hole(w));
-            c.uniform(ref, 'u_holeR', [this._holeRadius(w)]);
-            x.gauges = [['u_gaugeL', L], ['u_gaugeR', R]];
-            x.bars = bars;
+            x.gauges = [['u_gaugeL', w.gaugeL], ['u_gaugeR', w.gaugeR]];
+            x.bars = (Array.isArray(w.segbars) ? w.segbars : []).slice(0, 4);
         } else if (w.type === 'mtach') {
             const max = w.max || 8000, [redFrom, orange] = this._redMarks(max);
             const right = w.side === 'right';

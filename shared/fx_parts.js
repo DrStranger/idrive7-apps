@@ -456,6 +456,20 @@ void main() {
 }
 function vdash(w) { return [vdashGround(w), vdashTach(w)].concat(vdashRings(w), vdashBars(w), vdashMusic(w)); }
 
+const HOLE = 'uniform vec4 u_hole;       // the map window x, y, w, h (w 0 = none)\n';
+/** Black, and the map's window with round corners: what a theme's other parts stand on. */
+const groundOf = (w, name, r) => part(w, { x: 0, y: 0, w: w.w, h: w.h }, '// The ' + name + ` theme's ground (GLSL ES 1.00; shared/fx_parts.js): black, and the map's window with round corners.
+` + HEAD + HOLE + `
+void main() {
+    float a = 1.0;
+    if (u_hole.z > 0.0) {
+        vec2 hs = u_hole.zw * 0.5, q = abs(v_uv * ` + v2([w.w, w.h]) + ` - u_hole.xy - hs) - hs + ` + f(r) + `;
+        a = clamp(length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) + ` + f(0.5 - r) + `, 0.0, 1.0);
+    }
+    gl_FragColor = vec4(0.0, 0.0, 0.0, a);
+}
+`);
+
 /* ---------------- Sport ---------------- */
 
 const SD = `const vec3 BLUE_LINE = vec3(0.36, 0.62, 1.0), BLUE_BAND = vec3(0.13, 0.3, 0.78), BLUE_LIT = vec3(0.62, 0.86, 1.0), BLUE_IN = vec3(0.2, 0.45, 0.98);
@@ -468,19 +482,7 @@ function sdash(w) {
     const kOf = (y) => (y < g[1] ? k[0] : k[1]), rootOf = (y) => sq((y - g[1]) * (y - g[1]) + k[2] * k[2]);
     const outer = (y) => g[3] + kOf(y) * (rootOf(y) - k[2]), slope = (y) => kOf(y) * (y - g[1]) / rootOf(y);
     const tl = [outer(g[0]), g[0]], bl = [outer(g[2]), g[2]], xi = outer(yi) + inner * sq(1 + slope(yi) * slope(yi)), hz = w.road ? w.road[0] : 0, holeR = isNum(w.holeRadius) ? w.holeRadius : 28;
-    const hole = 'uniform vec4 u_hole;       // the map window x, y, w, h (w 0 = none)\n';
-
-    const ground = part(w, { x: 0, y: 0, w: W, h: w.h }, `// The Sport theme's ground (GLSL ES 1.00; shared/fx_parts.js): black, and the map's window with round corners.
-` + HEAD + hole + `
-void main() {
-    float a = 1.0;
-    if (u_hole.z > 0.0) {
-        vec2 hs = u_hole.zw * 0.5, q = abs(v_uv * ` + v2([W, w.h]) + ` - u_hole.xy - hs) - hs + ` + f(holeR) + `;
-        a = clamp(length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) + ` + f(0.5 - holeR) + `, 0.0, 1.0);
-    }
-    gl_FragColor = vec4(0.0, 0.0, 0.0, a);
-}
-`);
+    const hole = HOLE, ground = groundOf(w, 'Sport', holeR);
 
     // one bracket: from its outer glow to the end of the top run, the slanted bar (fuel, oil) inside it
     const F = w.fuelSeg, O = [W - w.oilSeg[0], w.oilSeg[1], W - w.oilSeg[2], w.oilSeg[3]];
@@ -599,6 +601,154 @@ void main() {
 ` + OVER + `}
 `);
     return [ground, road].concat(sides, [strip]);
+}
+
+/* ---------------- M ---------------- */
+
+const STACK = `vec4 over(vec4 top, vec4 under) {
+    float a = top.a + under.a * (1.0 - top.a);
+    if (a <= 0.0) return vec4(0.0);
+    return vec4((top.rgb * top.a + under.rgb * under.a * (1.0 - top.a)) / a, a);
+}
+`;
+/** The M theme's backdrop, traced off a photo of a current M8's cluster (design/photos/ref-m8-cluster.png): the rims of two cards,
+ *  the centre line and the tricolour mark, two dials (thin glass brackets), the four setup bars. Black under it all. */
+function mdash(w) {
+    const W = w.w, L = w.gaugeL, R = w.gaugeR, k = L.r / 120, out = [groundOf(w, 'M', isNum(w.holeRadius) ? w.holeRadius : 28)];
+    const b = w.blade || {};
+
+    if (w.card && w.cardTop) {
+        const [cx, cb, cr, cs] = w.card, t = w.cardTop, cut = w.cardCutR || [0, 0, 0], gap = isNum(w.bladeGap) ? w.bladeGap : 14, bx = b.xm - w.x, by = b.ym - w.y, br = b.round || 40;
+        const top = (x) => t[0] * x * x + t[1] * x + t[2], edge = (y) => { const d = y - by; return bx + (d < 0 ? b.kTop : b.kBot) * (Math.sqrt(d * d + br * br) - br) - gap; };
+        const pts = [[cx, cb]];
+        for (let x = cx; x < W / 2; x += 4) if (top(x) < cb && edge(top(x)) >= x) pts.push([x, top(x)]);
+        for (let y = 0; y <= cb; y += 4) if (top(edge(y)) <= y + 4) pts.push([edge(y), y]);
+        const box = boxOf(pts, 6, w);
+        // the rim stops inside the dial's area (as on the M8, where the dial covers the card's edge), so no label sits on it
+        const card = `// The rim of one of the M theme's two cards (GLSL ES 1.00; shared/fx_parts.js), left or (u_side 1) its mirror on the right: a wedge
+// whose top edge is the traced curve y = a x^2 + b x + c and whose inner side runs along the rev blade, a big round at the bottom's
+// outer corner (the dial sits over it); the right card's lower outer corner is cut back on a circle, as on the M8.
+` + HEAD + 'uniform float u_side;\nuniform vec3 u_frame;      // the drive mode\'s colour (0 = grey)\n' + PICK + COV + `
+// smooth intersection of two signed distances (rounds the corner where they meet)
+float smax(float a, float b, float k) { float h = clamp(0.5 + 0.5 * (a - b) / k, 0.0, 1.0); return mix(b, a, h) + k * h * (1.0 - h); }
+
+void main() {
+    bool right = u_side > 0.5;
+    vec2 p = vec2(right ? 1.0 - v_uv.x : v_uv.x, v_uv.y) * ` + v2([box.w, box.h]) + ' + ' + v2([box.x, box.y]) + `;
+    float fx = (` + f(t[0], 9) + ' * p.x + ' + f(t[1], 7) + ') * p.x + ' + f(t[2], 3) + ', slope = ' + f(2 * t[0], 9) + ' * p.x + ' + f(t[1], 7) + `;
+    float d = smax((fx - p.y) / sqrt(1.0 + slope * slope), ` + f(cx) + ' - p.x, ' + f(cs) + `);
+    d = max(d, p.y - ` + f(cb) + `);
+    vec2 r = p - ` + v2([cx + cr, cb - cr]) + `;
+    if (r.x < 0.0 && r.y > 0.0) d = max(d, length(r) - ` + f(cr) + `);
+    float dy = p.y - ` + f(by) + `;
+    d = max(d, p.x - ` + f(bx - gap) + ' - (dy < 0.0 ? ' + f(b.kTop, 5) + ' : ' + f(b.kBot, 5) + ') * (sqrt(dy * dy + ' + f(br * br) + ') - ' + f(br) + `));
+` + (cut[2] ? '    if (right) d = max(d, length(p - ' + v2(cut) + ') - ' + f(cut[2]) + ');\n' : '') + '    float shown = smoothstep(' + f(118 * k) + ', ' + f(130 * k) + ', length(p - (right ? ' + v2([W - R.cx, R.cy]) + ' : ' + v2([L.cx, L.cy]) + `)));
+    gl_FragColor = vec4(pick(vec3(0.5, 0.53, 0.58), u_frame), 0.5 * cov(abs(d + 1.2) - 0.9) * shown);
+}
+`;
+        out.push(part(w, box, card, { set: { u_side: [0] } }), part(w, mirror(box, w), card, { set: { u_side: [1] } }));
+    }
+
+    // the centre line with its bright end caps, and the tricolour mark
+    const ln = w.line, mk = w.mark, pts = [];
+    if (ln) pts.push([ln[0], ln[1]], [ln[2], ln[1]]);
+    if (mk) pts.push([mk[0], mk[1]], [mk[0] + 58 * mk[2], mk[1] + 20 * mk[2]]);
+    if (pts.length) {
+        const box = boxOf(pts, 6, w);
+        out.push(part(w, box, `// The middle of the M theme (GLSL ES 1.00; shared/fx_parts.js): ` + (ln ? 'the centre line, brighter at both ends, and ' : '') + `the mark's three slanted bars.
+` + HEAD + (mk ? 'uniform vec3 u_mark;       // z: 0 = none (the driver camera sits there)\n' : '') + COV + STACK + `
+void main() {
+    vec2 p = ` + at(box) + `;
+    vec4 c = vec4(0.0);
+` + (ln ? `    float y = p.y - ` + f(ln[1]) + `;
+    if (abs(y) < 6.0) {
+        float a = p.x - ` + f(ln[0]) + ', b = ' + f(ln[2]) + ` - p.x;       // from the left end, from the right one
+        c = vec4(0.62, 0.66, 0.73, 0.8 * cov(length(vec2(max(-min(a, b), 0.0), y)) - 1.6));
+        float l = length(vec2(max(max(6.0 - a, a - ` + f(ln[3]) + '), 0.0), y)) - 2.0 - 1.2 * clamp(a / ' + f(ln[3]) + `, 0.0, 1.0);
+        float r = length(vec2(max(max(6.0 - b, b - ` + f(ln[3]) + '), 0.0), y)) - 2.0 - 1.2 * clamp(b / ' + f(ln[3]) + `, 0.0, 1.0);
+        c = over(vec4(0.95, 0.96, 0.98, cov(min(l, r))), c);
+    }
+` : '') + (mk ? '    vec2 m = (p - ' + v2(mk) + ') / ' + f(mk[2]) + `;
+    if (u_mark.z > 0.0 && m.y > -1.0 && m.y < 21.0 && m.x > -2.0 && m.x < 60.0) {
+        float lx = m.x - 7.0 * (1.0 - m.y / 20.0), i = floor(lx / 16.0);
+        float inside = cov(max(abs(lx - i * 16.0 - 6.5) - 6.5, abs(m.y - 10.0) - 10.0) * ` + f(mk[2]) + `);
+        if (i >= 0.0 && i <= 2.0) c = vec4(i < 0.5 ? vec3(0.31, 0.71, 1.0) : i < 1.5 ? vec3(0.17, 0.29, 0.78) : vec3(0.9, 0.13, 0.17), inside);
+    }
+` : '') + `    gl_FragColor = c;
+}
+`));
+    }
+
+    // a dial: its frame is px from the circle's centre, the right one mirrored
+    const db = { w: Math.ceil(210 * k), h: Math.ceil(162 * k) }, dial = `// One dial of the M theme (GLSL ES 1.00; shared/fx_parts.js), the fuel's on the left or (u_side 1) the oil's on the right, mirrored.
+// Not a round gauge but a tall thin bracket cut from big circles, in the photo's px: the glass lies inside a circle of radius 120 round
+// (0, 0) and outside one of 180 round (57, -68), a hatched chrome bezel (radii 113 to 124 round (-13, 11)) runs down its outer
+// side. The glass is lit from the bottom up to the level, faint with a thin outline above it, a crisp line across it at the level.
+// Both end on the same lines, y -10 at the top and a ray from the bezel's centre at the bottom, corners rounded 2 px.
+` + HEAD + `uniform float u_side;
+uniform vec4 u_dial;       // w: the value 0..1
+uniform vec3 u_red;        // the level's line
+uniform vec3 u_frame;      // the drive mode's colour for the bezel (0 = chrome)
+` + PICK + COV + STACK + `
+float rIn(float a, float b, float r) {          // two "inside" distances (positive inside) intersected, corner rounded r
+    return -(min(-r, max(-a, -b)) + length(max(vec2(r - a, r - b), 0.0)));
+}
+
+void main() {
+    bool right = u_side > 0.5;
+    vec2 q = (vec2(right ? 1.0 - v_uv.x : v_uv.x, v_uv.y) * ` + v2([db.w, db.h]) + ' + ' + v2([-140 * k, Math.round(L.cy - 22 * k) - L.cy]) + ') / ' + f(k) + `;
+    vec4 c = vec4(0.0);
+    vec2 qb = q - vec2(-13.0, 11.0);
+    float ends = min(q.y + 10.0, dot(qb, right ? ` + v2([-Math.sin(100 * Math.PI / 180), Math.cos(100 * Math.PI / 180)], 6) + ' : ' + v2([-Math.sin(75 * Math.PI / 180), Math.cos(75 * Math.PI / 180)], 6) + `));       // positive on the dial's side of both cuts
+    float rb = length(qb), bez = rIn(min(rb - 112.5, 124.0 - rb), ends, 2.0);
+    if (bez > -1.5) {
+        float hatch = step(0.5, fract(atan(qb.y, qb.x) * 30.0));
+        c = vec4(pick(vec3(0.8, 0.82, 0.88), u_frame), min(1.0, cov(-bez * ` + f(k) + ') * (0.4 + 0.35 * hatch) + 0.7 * cov(abs(bez) * ' + f(k) + ` - 0.8)));
+    }
+    float dOut = 120.0 - length(q), dIn = length(q - vec2(57.0, -68.0)) - 180.0, inside = rIn(min(dOut, dIn), ends, 2.0);
+    if (inside > -1.5) {
+        float e = clamp(dOut / max(dOut + max(dIn, 0.0), 1.0), 0.0, 1.0);        // 0 at the outer edge, 1 at the inner
+        float v = clamp(u_dial.w, 0.0, 1.0), yv = right ? mix(97.0, 7.0, v) : mix(100.0, 2.0, v);
+        float lit = clamp((q.y - yv) * ` + f(k) + ' + 0.5, 0.0, 1.0), a = cov(-inside * ' + f(k) + `);
+        vec4 glass = mix(vec4(0.55, 0.57, 0.63, 0.16), vec4(mix(vec3(0.96, 0.97, 0.99), vec3(0.55, 0.57, 0.63), e), mix(1.0, 0.55, e)), lit);
+        c = over(vec4(glass.rgb, glass.a * a), c);
+        c = over(vec4(0.85, 0.87, 0.92, 0.45 * cov(abs(inside * ` + f(k) + `) - 0.6) * (1.0 - lit)), c);
+        c = over(vec4(u_red, a * cov(abs(q.y - yv) * ` + f(k) + ` - 1.2)), c);
+    }
+    gl_FragColor = c;
+}
+`;
+    const placed = (g, x) => ({ x: Math.round(x), y: Math.round(g.cy - 22 * k), w: db.w, h: db.h });
+    out.push(part(w, placed(L, L.cx - 140 * k), dial, { as: { u_gaugeL: 'u_dial' }, set: { u_side: [0] } }),
+        part(w, placed(R, R.cx + 140 * k - db.w), dial, { as: { u_gaugeR: 'u_dial' }, set: { u_side: [1] } }));
+
+    // the setup level bars: slanted segments, the one at the level lit, the rest grey
+    const bars = (Array.isArray(w.segbars) ? w.segbars : []).slice(0, 4), sl = isNum(w.segSlant) ? w.segSlant : 9;
+    if (bars.length) {
+        const pt = [];
+        bars.forEach((q) => pt.push([q.x - w.x, q.y - w.y], [q.x - w.x + q.w, q.y - w.y + q.h]));
+        const box = boxOf(pt, 2, w);
+        out.push(part(w, box, `// The M theme's setup bars (GLSL ES 1.00; shared/fx_parts.js).
+` + HEAD + `uniform vec3 u_red;        // the lit segment
+uniform vec4 u_segLit;     // the level per bar (1-based; 0 = none lit)
+
+// b: x, y, width; n segments, number lit of them lit
+vec4 bar(vec2 p, vec4 b, float n, float lit, vec4 c) {
+    if (p.y < b.y - 1.0 || p.y > b.y + b.w + 1.0 || p.x < b.x - 1.0 || p.x > b.x + b.z + 1.0) return c;
+    float x = p.x - b.x - ` + f(sl) + ' * (1.0 - (p.y - b.y) / b.w), slot = (b.z - ' + f(sl) + ` + 10.0) / n, i = floor(x / slot), at = x - i * slot;
+    float a = clamp(at + 0.5, 0.0, 1.0) * clamp(slot - 9.5 - at, 0.0, 1.0) * clamp(p.y - b.y + 0.5, 0.0, 1.0) * clamp(b.y + b.w - p.y + 0.5, 0.0, 1.0);
+    if (i < 0.0 || i >= n || a <= 0.0) return c;
+    return abs(i + 1.0 - lit) < 0.5 ? vec4(u_red * mix(0.85, 1.0, at / (slot - 10.0)), a) : vec4(0.5, 0.53, 0.58, 0.8 * a);
+}
+
+void main() {
+    vec2 p = ` + at(box) + `;
+    vec4 c = vec4(0.0);
+` + bars.map((q, i) => '    c = bar(p, vec4(' + [q.x - w.x, q.y - w.y, q.w, q.h].map((n) => f(n)).join(', ') + '), ' + f(q.max || 1) + ', u_segLit.' + 'xyzw'[i] + ', c);\n').join('') + `    gl_FragColor = c;
+}
+`));
+    }
+    return out;
 }
 
 /* ---------------- Map ---------------- */
@@ -765,7 +915,7 @@ function deco(w, look) {
 
 /* ---------------- the parts as one ---------------- */
 
-const MAKE = { mview, vdash, sdash, deco, rim: (w) => (w.look === 'map' ? rimmap(w) : null) };
+const MAKE = { mview, vdash, sdash, mdash, deco, rim: (w) => (w.look === 'map' ? rimmap(w) : null) };
 const kept = new WeakMap();
 /** The layers widget w is drawn by (the file's header), or null: one, by its type's own shader. look: the theme's colours. */
 function parts(w, look) {
