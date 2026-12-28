@@ -1,6 +1,6 @@
 'use strict';
 /**
- * pack.js - the owner's private pack (shared/faults_pack.js), when his server gives this car one: BMW's texts for this car's own units, so that a new
+ * kept_pack.js - the owner's private pack (shared/faults_pack.js), when his server gives this car one: BMW's texts for this car's own units, so that a new
  * entry has its words at once, without internet. It lies in the app's data folder and nowhere else. Of the file only the head is kept in memory; a
  * unit's part is unpacked when that unit has an entry, looked through and let go. What it says are words to show: nothing here asks the car anything.
  *
@@ -36,6 +36,7 @@ class FaultPack {
     constructor(o) {
         this.file = path.join(o.dataDir, 'pack.bin');
         this.log = o.log;
+        this.told = false;                       // a full disk is said once
         const b = bytesOf(this.file, 0, Pack.HEAD_MAX, Pack.MAX);
         this.head = b && Pack.head(b);
     }
@@ -44,7 +45,7 @@ class FaultPack {
     take(file, owner, tag) {
         const b = bytesOf(file, 0, null, Pack.MAX, owner), h = b && Pack.whole(b);
         if (!h || h.tag !== tag) return false;
-        try { writeSafe(this.file, b); } catch (e) { this.log.warn('the pack is not kept: ' + (e && e.message || e)); return false; }
+        try { writeSafe(this.file, b); } catch (e) { if (!this.told) this.log.warn('the pack is not kept: ' + (e && e.message || e)); this.told = true; return false; }
         this.head = h;
         this.log.info('the pack: ' + b.length + ' bytes, ' + h.units.length + ' units');
         return true;

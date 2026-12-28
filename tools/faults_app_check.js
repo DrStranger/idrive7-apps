@@ -127,6 +127,10 @@ function look(w, name, o) {
         const base = (k) => (/(Then|One)$/.test(k) && X.WORDS[k.replace(/(Then|One)$/, '')] ? k.replace(/(Then|One)$/, '') : k);
         const unused = Object.keys(X.WORDS).filter((k) => !/^(no|noText|more)_|^was(Then)?$/.test(k) && src.indexOf("'" + base(k) + "'") < 0);
         eq(unused, [], 'text.js: no word that nobody says');
+        const all = [].concat.apply([], Object.keys(X.WORDS).map((k) => X.WORDS[k]).concat(Object.keys(X.NUMBERS).map((k) => X.NUMBERS[k]))), glyphs = fonts.get('regular', 22, 'Проба').glyphs;
+        eq(all.filter((s) => Array.from(s).some((ch) => !glyphs[ch.codePointAt(0)] || EMPTY.indexOf(ch) >= 0)), [], 'text.js: every sign is in the font, in both languages');
+        // (kit/tools/build.py: an app's own file wins over the one of shared/ with its name)
+        eq(SPEC.shared.filter((f) => fs.existsSync(path.join(APP, f))), [], 'no file of the app stands in the place of one that it takes from shared/');
         ok(['now', 'was', 'seen', 'whatNow', 'whatWas', 'whatSeen', 'backNote', 'backWas', 'backWasNote', 'backSomeNote'].every((k) => X.WORDS[k + 'Then'] && (k === 'seen' || X.WORDS[k + 'Then'][1] !== X.WORDS[k][1])), 'what speaks of now has words for a list of before');
         const WHYS = ['wait', 'late', 'soon', 'held', 'off', 'nobody', 'bmw', 'many', 'server', 'example'];
         eq(Object.keys(X.WORDS).filter((k) => /^(noText|more)_/.test(k)).sort(), WHYS.map((k) => 'noText_' + k).concat(WHYS.map((k) => 'more_' + k)).sort(), 'every reason why there are no words has its own, on the list and on the entry\'s page');
@@ -653,7 +657,7 @@ function look(w, name, o) {
         eq(fs.statSync(path.join(shm, 'cat-faults', 'out.json')).ino, st4, '... once: one that is there is left alone');
         /* what can be reached from the file that reads it */
         const src = fs.readFileSync(path.join(APP, 'handoff.js'), 'utf8');
-        eq((src.match(/require\('[^']+'\)/g) || []).sort(), ["require('./files')", "require('./mono')", "require('./pack')", "require('fs')", "require('path')"], 'handoff.js knows neither the reads nor the clear');
+        eq((src.match(/require\('[^']+'\)/g) || []).sort(), ["require('./files')", "require('./kept_pack')", "require('./mono')", "require('fs')", "require('path')"], 'handoff.js knows neither the reads nor the clear');
         const back = fs.readFileSync(path.join(APP, 'model.js'), 'utf8').match(/handoff\.\w+/g).sort();
         eq(Array.from(new Set(back)), ['handoff.know', 'handoff.opened', 'handoff.publish', 'handoff.take', 'handoff.there', 'handoff.why'], 'the model gives the list, hears "there is something new" and asks why there are no words, nothing else');
         /* another's folder in our place */
@@ -701,6 +705,8 @@ function look(w, name, o) {
         ok(w.has(/^Двигатель: есть неисправность$/) && w.has(/^Известно только это название BMW\. Причину оно не называет\.$/) && w.has(/Можно ли ехать, по коду не узнать\. Красная лампа на приборах: остановись\./) && !w.has(/0x|A1B2C3/), 'its page: only the title is known, no cause, and what the lamps say about driving', w.all());
         await w.tap('master', 300);
         ok(w.has(/^BMW: «Выдуманный датчик \(Проба, 0x1F\): обрыв»$/) && w.has(/^A1B2C3$/), '«Для мастера»: BMW\'s words whole', w.all());
+        w.model.handoff._texts['18:A1B2C3'].ru = 'Kl\u00fcger \u2018A\u2019 \u201cB\u201d 1\u20102'; w.model.changed(); await w.run(100);
+        ok(w.has(/^BMW: «Klueger 'A' "B" 1-2»$/), 'signs that the font has not stand as plain ones', w.all());
         eq(errors(w), [], 'no error');
     }
     {

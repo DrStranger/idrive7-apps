@@ -297,7 +297,7 @@ function make(o) {
     const { dir, log } = o, now = o.now || Date.now;
     const inDir = dir && path.join(dir, 'in'), packFile = dir && path.join(inDir, PACK), ruFile = dir && path.join(inDir, RU), idxFile = dir && path.join(dir, IDX);
     let cur = null;                             // { pack, ru: { sig, idx } | null }
-    let sigs = null, why = dir ? 'missing' : 'off', busy = null, swept = false;
+    let sigs = null, why = dir ? 'missing' : 'off', busy = null, swept = false, lookedOnce = false;
     let found = new Map();                      // '<unit>:<CODE>:<type>' -> what of() says of it, or null
     const said = new Map();
 
@@ -342,7 +342,7 @@ function make(o) {
     }
 
     function refresh() {
-        if (!busy) busy = look().catch((e) => { cur = null; sigs = null; why = e.why || e.code || 'error'; trouble('dir', why); }).then(() => { busy = null; });
+        if (!busy) busy = look().catch((e) => { cur = null; sigs = null; why = e.why || e.code || 'error'; trouble('dir', why); }).then(() => { busy = null; lookedOnce = true; });
         return busy;
     }
 
@@ -410,7 +410,7 @@ function make(o) {
     }
     const tagFor = (c, list) => crypto.createHash('sha256').update(JSON.stringify([1, c.pack.sig, c.ru && c.ru.sig, list.map((x) => [x.unit, x.type])])).digest('hex').slice(0, 16);
     function tagOf(units) {
-        if (!cur) return why === null || why === 'missing' || why === 'off' ? null : true;
+        if (!cur) return why === 'off' || (lookedOnce && why === 'missing') ? null : true;
         const l = typed(cur.pack, units);
         return l.length ? tagFor(cur, l) : null;
     }

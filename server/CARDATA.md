@@ -32,6 +32,7 @@ All in `.env`.
 | `RECV_BMW_STREAM_PORT` | `9000` | `cardata` | its port, the same rule |
 | `RECV_BMW_SERIES` | (empty) | the receiver | the car's series, `F40`, `G20`: goes with the question about codes that our table does not know («The saved faults»). Of another form: the receiver does not start and says so |
 | `RECV_DTC` | (empty) | the receiver | the folder with the owner's own files of BMW's texts («The owner's own texts»). Empty: `data/dtc`; without the files nothing changes. `off`: not looked at. Anything else must be a whole path as the container sees it, or the receiver does not start |
+| `RECV_FAULT_PACK` | (empty) | the receiver | `on`: the car's app «Ошибки» gets those texts for its own units as one file and keeps it («The private pack»). Anything else: off |
 | `RECV_BMW_WARN_LOCK`, `RECV_BMW_WARN_OPEN` | `on` | the receiver | `off`: no «Машина не закрыта», no «Открыто: …» |
 | `CARDATA_DATA`, `CARDATA_KEYS` | `/data/cardata`, `/keys` | `cardata` | set by compose |
 
@@ -250,6 +251,21 @@ BMW's own words for some 87 000 fault texts are in files that others have publis
 - **Half a file, another file, a link**: the texts are off, `dtc_texts` in the log says why, nothing else suffers; put right, they are back within a minute.
 - To be rid of them: remove `data/dtc`. `RECV_DTC=off` leaves them unread. Leave the folder out of a backup that others can see.
 
+### Why a code has no words
+
+Since 0.48.0 the answer to the car says so for every code without a text (`none`, API.md), and the app shows it in a line. From the car to the words there are these places where nothing would come: Cat Clusters is not there or not started; no server is linked; the car has no internet; the server is older, down or refuses the list;
+BMW's list has no such code, or several texts for it; Claude has not looked yet; the day's 500 codes or the 60 KiB are used up. For the last three but one the car asks again by itself.
+
+### The private pack
+
+Off. With `RECV_FAULT_PACK=on` the server offers the car all of BMW's texts for its own control units as one file, so that the app «Ошибки» has the words of a new entry at once, also without internet (since 0.48.0, Cat Clusters 0.45.1, Faults 0.2.0).
+
+- **What is in it**: for each unit whose type the car has told (it tells it for units that have had an entry) the table of that very type, in Russian where there is Russian. Nothing by the address or by the code alone: those go one entry at a time as before. For 24 units it is 0.2 to 0.3 MB, made in a quarter of a second.
+- **Its way**: the answer to a list names the pack by a tag, which changes only with the units, their types or the owner's files. Cat Clusters fetches it when the app has another one or none, and hands it over; the app checks it and keeps it in its own data folder. Then it lies nowhere else in the car.
+- **Its end**: switched off, the owner's files removed or the car unpaired: the app throws it away the next time its page is open.
+- **What it costs in safety, and why it is off**: BMW's words then lie in the car; and a car's key in the wrong hands reads out more than 500 codes in a day, by naming units that it does not have. The bound is 6 packs and 96 different types in a day. While it waits for the app, the file can be read by the other apps of the head unit.
+- It is in no package, no log and no backup of ours: `car_faults` in the log says `pack`, the number of texts and of units.
+
 Measured on a Mac with the real files (3.5 MB, 13.6 MB, 58 887 texts in Russian): the index 0.25 s, once, 17 MB of memory more at the peak, nothing waits longer than 21 ms; a start with it 12 ms; one entry 3 to 6 ms, 300 entries of 29 units up to 0.23 s the first time and nothing after. A small server is slower, by how much is not known.
 
 ## The warnings
@@ -312,7 +328,7 @@ One JSON line an event. The helper (`docker compose logs cardata`):
 | `cardata_main` | `name`, `msg` (a code): something that should not happen |
 
 The receiver: `bmw_action` (`kind`, `n`, `result`, `reason`), `bmw_warn` (`kind`, `result` `queued`, `found`, `skip`, `error`, `why` above; only when it changes), `bmw_file` (`name`, `why`; once in 10 minutes), `bmw_faults` (`n` there now, `left` gone, `result` `ok` or `cut`; when the ledger is written),
-`car_faults` (a reading of the car: `car`, `result` `new`, `same`, `older`, `bad`, `often`, `later`, `file`; `n` entries sent, `used` units that answered, `kind` `cleared`, `why` `clock`: its time cannot be told, `detail` the member that did not fit, `reason` an errno),
+`car_faults` (a reading of the car: `car`, `result` `new`, `same`, `older`, `bad`, `often`, `later`, `file`, and `pack`, `pack_often`: the private pack was given, or asked for too often; `n` entries sent, `used` units that answered, `kind` `cleared`, `why` `clock`: its time cannot be told, `detail` the member that did not fit, `reason` an errno),
 `dtc_texts` (`result` `ok`, `n` texts in Russian, `why` `made`, `kept`, `no_ru`; or `off`: `name` `pack`, `ru`, `index`, `why` `cut`, `shape`, `link`, `too_big`, `changed`, an errno; one line in 10 minutes a reason).
 
 Never in a line of either: the VIN, the account's number, the Client ID, a token, a code, a link, a host, a container's id, BMW's error text, a value of the car, a fault code, its unit, the unit's type, or a word of BMW's texts.
@@ -324,7 +340,7 @@ From the repo root, offline (a network fuse), Node 20 or later; every value is m
 - `node tools/cardata_check.js`: the helper with a fake BMW (`tools/lib/fake_bmw.js`), a virtual clock (ten days) and a scripted stream: the login, the quota, every answer, kills at chosen moments, the secrets.
 - `node tools/cardata_mqtt_check.js`: `mqtt.js` against a fake broker (`tools/lib/mqtt_broker.js`), and over TLS where `openssl` is there.
 - `node tools/cardata_web_check.js`: the receiver with made files: hostile ones, every state of the block, the buttons, each clause of the warnings.
-- `node tools/faults_check.js`: the saved faults: BMW's text, the table, the ledger, the receiver with made files, the bridge with a fake Claude; the car's own readings and both lists as one; the owner's texts with a small pack of invented ones.
+- `node tools/faults_check.js`: the saved faults: BMW's text, the table, the ledger, the receiver with made files, the bridge with a fake Claude; the car's own readings and both lists as one; the owner's texts with a small pack of invented ones; the private pack: off by itself, what is in it, how much one key can have.
 - `node tools/cardata_e2e_check.js`: the real three processes together, from «Подключить BMW» to one message in Telegram and «Отключить BMW».
 - `node server/web/dev/seed.cjs --bmw[=SCENE]`: a demo server with the block in one of its states, to look at the page; `--read`: the car has read its memory too, and cleared it.
 

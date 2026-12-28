@@ -33,6 +33,9 @@ const LOST_MIN = 3;
 const CERTAIN = { is: ['isNow', 'isNowThen', 'isWas'], lost: ['lostNow', 'lostNowThen', 'lostWas'] };
 /** A bracket with a hex number in it. */
 const NUMBERS = /\s*\([^()]*\b0x[^()]*\)/gi;
+/** Signs in others' texts that the kit's fonts have not: they would stand there as «?». */
+const PLAIN = { '\u2019': "'", '\u2018': "'", '\u201c': '"', '\u201d': '"', '\u201e': '"', '\u2010': '-', '\u2011': '-', 'ä': 'ae', 'ö': 'oe', 'ü': 'ue', 'Ä': 'Ae', 'Ö': 'Oe', 'Ü': 'Ue', 'ß': 'ss' };
+const drawable = (s) => s.replace(/[\u2010\u2011\u2018\u2019\u201c-\u201eäöüÄÖÜß]/g, (c) => PLAIN[c]);
 const TAG = { now: C.red, seen: C.amber, was: C.dim }, THEN = { now: C.amber, seen: C.dim, was: C.dim };
 Object.assign(themes.THEMES.m_tricolour, S.KIT_THEME);
 
@@ -212,7 +215,7 @@ class Page {
         now.sort((x, y) => rank(x) - rank(y) || x.a - y.a || (x.code < y.code ? -1 : 1));
         return lost.length >= LOST_MIN ? { now, lost, past } : { now, lost: [], past: r.list.filter((x) => !(x.st & 1)) };
     }
-    mean(x) { return M.meaning(x, T.lang(), this.m.handoff.texts()); }
+    mean(x) { const m = M.meaning(x, T.lang(), this.m.handoff.texts()); return m.text ? Object.assign({}, m, { text: drawable(m.text) }) : m; }
     unitName(a) { const u = M.unit(a, T.lang()); return u.name || L('unitOf', u.hex); }
     /** One line for an entry: what it is (BMW's own words as BMW's; whole: with the numbers of messages that stand in some of them), or why nobody has said it yet. */
     sentence(x, mean, whole) { return !mean.text ? L('noText_' + this.m.noText(x)) : mean.of === 'bmw' ? L(mean.sure === 'likely' ? 'bmwOther' : 'bmwSays', whole ? mean.text : mean.text.replace(NUMBERS, '') || mean.text) : mean.sure === 'likely' ? L('maybe', mean.text) : mean.text; }

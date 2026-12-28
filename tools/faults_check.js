@@ -1012,6 +1012,9 @@ async function checkPack() {
     await start({});
     const U1 = { 18: ['AB12C1', 'ok'], 41: ['AB12C2', 'ok'], 64: ['AB12C3', 'ok'], 99: ['AB12C1', 'ok'], 96: 'ok' };
     let j = await tell(U1), r = await get();
+    const fresh = DT.make({ dir: path.join(dir, 'dtc'), log: { info() {}, warn() {}, error() {} } }), some = [{ unit: 18, type: 'AB12C1' }], first = fresh.tagOf(some);
+    await fresh.refresh();
+    ok(first === true && P.TAG.test(fresh.tagOf(some)) && fresh.tagOf([]) === null, '11 before the files are looked at for the first time: «nothing to be said now», never «none»', first);
     is(['pack' in j, r.status, r.json && r.json.error], [false, 404, 'none_yet'], '11 by itself: nothing is offered and nothing is given');
     await srv.close(); await start({ RECV_FAULT_PACK: 'on' });
     j = await tell(U1); r = await get();

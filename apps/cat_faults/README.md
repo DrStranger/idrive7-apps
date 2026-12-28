@@ -23,6 +23,7 @@
 | **Проверено не всё**, **Не прочитаны: …** | эти блоки не ответили. Может быть, неисправности там есть |
 | **При проверке были …**, **Так было …** | список уже старый: машина ехала, прошло пять минут или проверить заново не вышло. Что сейчас, неизвестно |
 | **Предположительно: …** | это догадка. На странице неисправности написано, чья |
+| **BMW: «…»** | так это называет сама BMW. Это название, а не причина: причину прилага не выдумывает |
 | **замечена раз** | мелькнула и не подтвердилась |
 
 Блок, который раньше отвечал, а теперь молчит, прилага помнит и называет. Блок, который молчит с самой первой проверки, она знает, только если это подушки, двигатель, тормоза или руль.
@@ -31,7 +32,7 @@
 
 ## Откуда расшифровки
 
-Самые частые коды прилага знает сама. Остальные присылает твой сервер: у него могут лежать описания BMW. Приносит их Cat Clusters, когда он связан с сервером и у машины есть интернет. Если фразы нет, вместо неё написано, почему:
+Самые частые коды прилага знает сама и говорит о них своими словами. Остальные присылает твой сервер: у него могут лежать названия ошибок BMW, те же, что в её программе для сервисов. Они короткие и для мастера, поэтому рядом всегда написано простыми словами, какой это блок, есть ли неисправность сейчас и что делать. Приносит их Cat Clusters, когда он связан с сервером и у машины есть интернет. Если фразы нет, вместо неё написано, почему:
 
 | Что написано | Что делать |
 |---|---|
@@ -40,6 +41,8 @@
 | **Расшифровки нет: сервер не привязан** | в Cat Clusters: «Ещё», «Сервер» |
 | **Расшифровки нет: их приносит Cat Clusters** | поставь Cat Clusters или обнови до 0.45.1 |
 | **Этого кода нет и у BMW**, **У BMW для этого кода несколько описаний**, **Твой сервер не знает этого кода** | код для мастера лежит за «Для мастера» |
+
+На своём сервере можно включить личный пакет (`RECV_FAULT_PACK=on`, [CARDATA.md](../../server/CARDATA.md)): тогда названия для блоков этой машины лежат в самой прилаге, и новая ошибка подписана сразу, без интернета. Сам он выключен. Отвяжешь сервер, и прилага выбросит пакет, когда откроешь её в следующий раз.
 
 ## Как стереть старые записи
 
@@ -83,13 +86,13 @@
 
 Reads what the car's control units have stored in their fault memory, says in plain words what it means, and can clear it. An app of its own for iDrive 7 (MGU). Needs no internet and no server.
 
-**To read:** stand still, switch the ignition on (Start without the brake pedal; if the units stay silent, press it three times quickly, again without the brake), open **Faults** in the apps menu. It checks by itself and answers in one sentence: «No defects now», «2 defects now». Under it each defect of this minute, in a sentence, with what to do. What was there before and is not now is one closed line; units that lost contact with each other (a restarted cluster or a flat battery leaves many of those) are a second one. A defect that is there now is never put away. Codes, addresses and the units' own numbers are behind **«For a workshop»**.
+**To read:** stand still, switch the ignition on (Start without the brake pedal; if the units stay silent, press it three times quickly, again without the brake), open **Faults** in the apps menu. It checks by itself and answers in one sentence: «No defects now», «2 defects now». Under it each defect of this minute, in a sentence, with what to do. What was there before and is not now is one closed line; units that lost contact with each other (a restarted cluster or a flat battery leaves many of those) are a second one. A defect that is there now is never put away. Codes, addresses and the units' own numbers are behind **«For the workshop»**.
 
 «No defects now» needs all the units that the app knows of, the airbags, the engine, the brakes and the steering in every car, with the ignition on. (Another unit that has never answered this app is not known to it.) A unit that did not answer is named, never counted as clean. A list of before (the car has driven, five minutes are over, or a new one could not be read) says when it was and that nothing is known of now. «Probably: …»: a guess, and the defect's page says whose. It does not read while driving, and sends nothing while it is closed.
 
-**Where the words come from:** the most frequent codes the app knows itself. The others come from your own server, which may hold BMW's descriptions, in Russian only; Cat Clusters (0.45.1) brings them when it is linked to that server and the car has internet. Where a sentence is missing the page says why: on its way, no server linked (and where to link one), the server is looking, BMW has no such code, or several texts for it. One that comes while the page is open appears by itself.
+**Where the words come from:** the most frequent codes the app knows itself. The others come from your own server, which may hold BMW's descriptions, in Russian only; Cat Clusters (0.45.1) brings them when it is linked to that server and the car has internet. Where a sentence is missing the page says why: on its way, no server linked (and where to link one), the server is looking, BMW has no such code, or several texts for it. One that comes while the page is open appears by itself. A text of BMW's is shown as BMW's words, «BMW: …»: it is a title and names no cause, so beside it the page says in plain words which unit it is, whether it is there now and what to do. With the private pack switched on at your server (`RECV_FAULT_PACK=on`, [CARDATA.md](../../server/CARDATA.md); off by itself) the titles for this car's own units are kept in the app and need no internet.
 
-**To erase:** «Erase the old entries» on the first page, or «Erase in this unit» on a defect's page under «For a workshop»; then hold the red button for two seconds, until it is full, and let go: it erases when you let go (changed your mind: slide the finger off the button). With the controller: choose it and press twice. It does not repair, and it erases every entry, not only the old ones: if the defect is there the entry comes back. Better not before a workshop visit (they need the entries), before an inspection (the car needs time to check its exhaust again), or with an active defect of the brakes, airbags or steering.
+**To erase:** «Erase old entries» on the first page, or «Erase in this unit» on a defect's page under «For the workshop»; then hold the red button for two seconds, until it is full, and let go: it erases when you let go (changed your mind: slide the finger off the button). With the controller: choose it and press twice. It does not repair, and it erases every entry, not only the old ones: if the defect is there the entry comes back. Better not before a workshop visit (they need the entries), before an inspection (the car needs time to check its exhaust again), or with an active defect of the brakes, airbags or steering.
 
 It erases only while the car stands, the ignition is on, the engine is off, the page is open, and the list was read just now, all of it with the ignition on, and is saved. If one of these changes half way, it stops and says what was done. The first page's button also reaches units that could not be read, and their entries are not saved: they are named before and after. Then it checks again and shows what is erased, what came back at once (and whether the defect is there now), what was not erased and why, and what nobody confirmed.
 

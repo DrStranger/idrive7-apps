@@ -8,7 +8,8 @@ The owner's phone app has paths of its own with keys of its own (`/api/app/v1/*`
 0.40.0 it can send a paper there (two POSTs, their words and bounds: APP.md «Sending a paper»); the rules of this
 page about errors, bodies and addresses hold for them too.
 Receiver 0.44.0 adds the owner's own dashboards (`/api/v1/dash*`, server/DASH.md); the car reads them from Cat Clusters 0.40.0 on.
-Receiver 0.46.0 adds what the car reads out of its own fault memory (`/api/v1/faults`, server/CARDATA.md «What the car reads itself»).
+Receiver 0.46.0 adds what the car reads out of its own fault memory (`/api/v1/faults`, server/CARDATA.md «What the car reads itself»); 0.48.0 adds to its answer why a code has no words,
+and, only where the owner has switched it on, `/api/v1/faults/pack` (CARDATA.md «The private pack»).
 
 ## Common rules
 
@@ -253,12 +254,22 @@ Headers: `X-Car-Id` as for a segment; `Content-Type: application/json`; `Content
 - 200 `{"ok":true,"v":1,"stored":"new","texts":{"18:ABC001":{"ru":"…","sure":"known","care":"show","by":"table"}}}`. `stored`: `new`; `same`, this `at` is known; `older`, a later one is here: nothing was written then. `texts`: what the codes sent mean, only those that somebody has explained:
   `ru` one line of 300 characters at most, `sure` `known` or `likely`, `care` `soon`, `show` or null, `by` as in APP.md. The answer is at most 60 KiB: the entries that are there now go first, and `cut` says how many were left out.
   No dictionary to ask: with `same` and `older` there are words only for the codes that the car's memory here has already, and BMW's own words (`by` `bmw`) go out for 500 different codes of a car in a day; what is over that is in `cut`.
+- Since 0.48.0 also `none`: `{"18:ABC001":"bmw"}`, the codes sent that got no text, and why: `bmw` BMW's own list for that unit has no such code; `many` it has several texts and nothing to choose by; `soon` nobody knows it yet and the server is looking; `held` it has one, and there is no room for it in this
+  answer or today; `server` it does not know. Absent when every code has its text. Asking again later is worth it for `soon` and `held` (Cat Clusters does so after 20 minutes, 2 and 12 hours).
+- Since 0.48.0 also `pack`, only with `RECV_FAULT_PACK=on`: the tag of the private pack for this car's units, 16 hex digits, or `true`: it cannot be told now, keep what you have. Absent: none is offered, and the car throws away the one it has.
 - 400 `bad_header` (never) with `detail`; 411, 413 `too_large` (64 KiB), 415 as above. 422 `bad_faults` (never): `detail` names the member that does not fit (`json`, `keys`, `v`, `at`, `scope`, `units`, `list`, `cleared`); a list that is wrong in one place is refused whole.
 - 403 `wrong_car` (later, 1800): `X-Car-Id` is not the key's car. 401 / 403 `pending` / 405 (Allow: POST) as above.
 - 404 `none_yet` (later, 3600): it cannot be written now. Not a 5xx, which would hold the car's trips back too.
 - 429 `rate_limited` (backoff): the car's limits, or 30 new readings in 10 minutes.
 
-**The car's clock may be wrong.** With `X-Car-Now` the time of the reading is ours less what lay between the two; without it `at` is taken when it can be true (not before 2026, not after now). When neither can be, the reading counts from the moment it came and never overrules BMW's list.
+## GET /api/v1/faults/pack (Bearer)
+
+The private pack (since 0.48.0; off unless `RECV_FAULT_PACK=on`, CARDATA.md «The private pack»): BMW's texts, from the owner's own files, for the very types of unit that this car has told. Counts against the car's limits like an upload.
+
+- 200 `application/octet-stream`, 3 MiB at most, `ETag: "<tag>"`: the form is in `shared/faults_pack.js`. 304 with `If-None-Match: "<tag>"`.
+- 404 `none_yet` (later): switched off, no files, no unit told yet, or the car has had 6 packs or 96 different types of unit in a day (86400); or it cannot be made now (3600). 401 / 403 / 405 (Allow: GET) / 429 as above.
+
+**The car's clock may be wrong** (`POST /api/v1/faults`). With `X-Car-Now` the time of the reading is ours less what lay between the two; without it `at` is taken when it can be true (not before 2026, not after now). When neither can be, the reading counts from the moment it came and never overrules BMW's list.
 
 ## GET /healthz (no auth)
 

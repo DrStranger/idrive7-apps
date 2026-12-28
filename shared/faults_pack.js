@@ -2,7 +2,7 @@
 /**
  * faults_pack.js - the private pack: the texts of BMW's list for the very units of one car, so that the app Faults has them without waiting for the
  * internet. The owner's server makes it out of his own files (server/lib/dtc_texts.js), Cat Clusters carries it (faults_job.js), Faults keeps it
- * (apps/cat_faults/pack.js). The three know its form from here. No text of BMW's is in the repository, a package, a fixture or a log.
+ * (apps/cat_faults/kept_pack.js). The three know its form from here. No text of BMW's is in the repository, a package, a fixture or a log.
  *
  *   'CCFPACK1', the length of the head (uint32, little endian), the head (JSON), then the parts one after another to the end of the file.
  *   The head: { v: 1, tag, sum, units: [[address, type, n, len, size]] }: tag: which pack this is (16 hex digits); sum: the SHA-256 of the
@@ -67,20 +67,30 @@ function whole(b) {
     return h && b.length === h.length && sumOf(h.tag, h.said, b.slice(h.from)) === h.sum ? head(b) : null;
 }
 
-/** (Node 8's inflateRawSync has no limit of what comes out: so in pieces, and no further than `size`.) */
+/**
+ * (Node 8's inflateRawSync has no limit of what comes out: so in pieces, and no further than `size`: 4 KiB in make 4 MiB out at most, thrown away
+ * then. Closed only between two pieces: Node 8 falls over a stream that is closed out of its own `data`.)
+ */
 function unpack(b, u) {
     return new Promise((done) => {
-        const z = zlib.createInflateRaw(), out = [];
-        let n = 0, over = false;
+        const z = zlib.createInflateRaw(), out = [], STEP = 4096;
+        let n = 0, at = 0, over = false;
         const end = (v) => { if (over) return; over = true; try { z.close(); } catch (e) { /* closed */ } done(v); };
         z.on('error', () => end(null));
-        z.on('data', (c) => { n += c.length; if (n > u.size) end(null); else out.push(c); });
+        const next = () => {
+            if (over) return;
+            if (n > u.size) { end(null); return; }
+            const c = b.slice(at, at + STEP);
+            at += STEP;
+            if (c.length) z.write(c, next); else z.end();
+        };
+        z.on('data', (c) => { n += c.length; if (n <= u.size) out.push(c); });
         z.on('end', () => {
             let j = null;
             if (n === u.size) try { j = JSON.parse(Buffer.concat(out).toString('utf8')); } catch (e) { j = null; }
             end(plain(j) ? j : null);
         });
-        z.end(b);
+        next();
     });
 }
 

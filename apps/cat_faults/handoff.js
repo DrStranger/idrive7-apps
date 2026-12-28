@@ -8,7 +8,7 @@
  *   /dev/shm/cat-faults/out.json            this app writes, Cat Clusters reads
  *     { v: 1, at, scope, units: [[address, type | null, 'ok' | 'refused' | 'silent']], list: [[address, code, status]],
  *       cleared: { at, units } | null }
- *   /dev/shm/cat-faults/pack.json           which private pack this app has: { v: 1, tag: '<16 hex digits>' | null } (pack.js)
+ *   /dev/shm/cat-faults/pack.json           which private pack this app has: { v: 1, tag: '<16 hex digits>' | null } (kept_pack.js)
  *   /dev/shm/cat-clusters-faults/in.json    Cat Clusters writes, this app reads
  *     { v: 1, at, texts: { '<address>:<CODE>': { ru, sure: 'known' | 'likely', care: 'soon' | 'show' | null, by } }, link, none, pack }
  *       by: whose words they are, 'table' (the server's own) | 'bmw' | 'claude' | null
@@ -28,7 +28,7 @@ const fs = require('fs');
 const path = require('path');
 const mono = require('./mono');
 const { writeSafe, readJson } = require('./files');
-const { FaultPack } = require('./pack');
+const { FaultPack } = require('./kept_pack');
 
 const BASE = '/dev/shm', OUT_DIR = 'cat-faults', IN_DIR = 'cat-clusters-faults';
 const MAX_OUT = 64 * 1024, MAX_IN = 256 * 1024, MAX_KEPT = 2048 * 1024;

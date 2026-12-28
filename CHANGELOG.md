@@ -4,6 +4,17 @@ Newest first. Dates are when the build was pushed.
 
 ## Dec 28 2026
 
+- **Faults 0.2.0: «Ошибки» says it in plain words.** Nothing to set up. Not tried in a car yet.
+  - **The first page is one answer**: «Сейчас неисправностей нет» or «Есть 2 неисправности сейчас», and under it only what is there now, a sentence each with what to do. What was there before is one closed line. Three buttons: «Проверить снова», «Стереть старые записи», «Ещё».
+  - **Units that lost contact with each other** are a line of their own: three or more of them, not there any more, are one closed row: a restarted cluster or a flat battery can leave many. Whatever is there now stands on the first page, always.
+  - **Codes, addresses and the units' numbers** are behind «Для мастера»: on an entry's page, in the history and in «Ещё».
+  - **BMW's own titles** are shown as BMW's words, with what is certain in plain words before them: which unit, now or before, what to do. The app names no cause that nobody told it.
+  - **No bare «Расшифровки нет» any more**: the line says why. On its way, no server linked and where to link it, the server is looking, BMW has no such code, or several texts for it. A text that comes while the page is open appears by itself. Needs Cat Clusters 0.45.1 and Receiver 0.48.0; with older ones the line says less.
+  - Reading and erasing are as they were: the files that talk to the car did not change.
+  - Checks, 0 failed: `faults_app_check` 501, `faults_clear_check` 413, `faults_job_check` 251, `faults_e2e_check` 106.
+- **Receiver 0.48.0: why a code has no words, and the private pack.** Not rolled out. Nothing to set up. The answer to the car's list says for each code without a text why (`none`, server/API.md).
+  - **The private pack** (`RECV_FAULT_PACK`, off): BMW's texts from the owner's own files for this car's own control units, as one file that «Ошибки» keeps, to have the words without internet. 0.2 to 0.3 MB for 24 units. What it costs in safety is in server/CARDATA.md «The private pack»: read that before switching it on.
+  - Checks, 0 failed: `faults_check` 443, receiver_check 728.
 - **Receiver 0.47.0: boost in bar everywhere.** Nothing to set up. The trip pages, their charts and the old pages show boost and the air pressure in bar, the same number as on the cluster (they were in kPa); so does the merged RaceBox CSV for Telemetry Overlay (`car boost FES (bar)`). The recordings, the trip's own CSV, OpenLap and VBO files keep kPa, as their column names say.
 
 ## Dec 27 2026

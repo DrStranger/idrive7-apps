@@ -359,7 +359,7 @@ async function pack() {
     ok(head(() => {}) && [(j) => { j.v = 2; }, (j) => { j.tag = '../x'; }, (j) => { j.units[0][0] = 256; }, (j) => { j.units[0][0] = 64; }, (j) => { j.units[0][1] = 'x'; }, (j) => { j.units[0][2] = 0; }, (j) => { j.units[0][3] = -5; }, (j) => { j.units[0][3] += 1; }, (j) => { j.units[0][4] = 1e9; },
         (j) => { j.units = []; }, (j) => { j.units = {}; }, (j) => { j.units[0].push(1); }].every((f) => head(f) === null), 'a head that is wrong in one member');
     const bomb = zlib.deflateRawSync(Buffer.alloc(50 * 1024 * 1024, 0x20)), before = process.memoryUsage().rss;
-    ok(await Pack.unpack(bomb, { size: 1000 }) === null && process.memoryUsage().rss - before < 40 * 1024 * 1024 && await Pack.unpack(Buffer.from('x'), { size: 1000 }) === null, 'a part that unpacks to more than it says is cut off');
+    ok(await Pack.unpack(bomb, { size: 1000 }) === null && process.memoryUsage().rss - before < 40 * 1024 * 1024 && await Pack.unpack(Buffer.from('x'), { size: 1000 }) === null && await Pack.unpack(bomb.slice(0, 9000), { size: 2e6 }) === null && await Pack.unpack(Buffer.alloc(0), { size: 2 }) === null, 'a part that unpacks to more than it says is cut off');
     ok(Pack.textOf(A, '140110') === A[140110] && ['constructor', '__proto__', '999999'].every((k) => Pack.textOf(A, k) === null) && [5, '', ' ', 'a\nb', 'a\u202eb', 'x'.repeat(301), null, {}].every((v) => Pack.textOf({ 140110: v }, '140110') === null), 'only a plain line is a text');
 
     // the way: offered, asked for, handed over, gone
@@ -424,7 +424,7 @@ function walls() {
     const text = fs.readFileSync(path.join(SHARED, 'faults_job.js'), 'utf8'), hand = fs.readFileSync(path.join(APP, 'handoff.js'), 'utf8');
     const req = (t) => (t.match(/require\('([^']+)'\)/g) || []).map((x) => x.slice(9, -2)).sort();
     ok(same(req(text), ['./faults_pack', './rec_store', 'fs', 'path']) && same(req(fs.readFileSync(path.join(SHARED, 'faults_pack.js'), 'utf8')), ['crypto', 'zlib']), 'the carrier requires files and the recorder\'s formats, no transport', req(text));
-    ok(same(req(hand), ['./files', './mono', './pack', 'fs', 'path']) && same(req(fs.readFileSync(path.join(APP, 'pack.js'), 'utf8')), ['./fault_table', './faults_pack', './files', 'fs', 'path']), 'nor does the other side', req(hand));
+    ok(same(req(hand), ['./files', './kept_pack', './mono', 'fs', 'path']) && same(req(fs.readFileSync(path.join(APP, 'kept_pack.js'), 'utf8')), ['./fault_table', './faults_pack', './files', 'fs', 'path']), 'nor does the other side', req(hand));
     ok(!/child_process|eval\(|new Function|InternalTasu|UDS|\b14 ?FF/i.test(text.replace(/\/\*[\s\S]*?\*\//g, '')), 'and nothing in it runs or sends to the car');
     const spec = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps', 'cat_clusters', 'app.json'), 'utf8')), main = fs.readFileSync(path.join(ROOT, 'apps', 'cat_clusters', 'main.js'), 'utf8');
     ok(spec.shared.filter((x) => x === 'faults_job.js').length === 1 && (main.match(/faults_job'/g) || []).length === 1, 'Cat Clusters packs it and starts it once');
