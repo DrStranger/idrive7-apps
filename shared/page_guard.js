@@ -5,7 +5,8 @@
  *
  *   start(p)                  listens to the guard
  *   line(p)                   the main screen's line (page_status.js phrase()), or null: a trial runs; the display went down; a theme waits for its trial
- *   card(p, e)                the line under the theme's name on a display's card while BMW's own shows in its place, or null
+ *   card(p, e)                the line under the theme's name on a display's card: { text, color }, while BMW's own shows in its place, or the theme
+ *                             has none of the phone's map yet; or null
  *   choose(p, e, key, v)      a theme was picked: true when it goes through here (a trial, or why not now), false: as ever
  *   skip(p, e, v)             the arrows pass over v: taken off, or it needs a trial and the car is not in P
  *   badge(p, e, v)            its word on the gallery's card: { text, color } or null
@@ -33,6 +34,7 @@ const secs = (t) => Math.max(1, Math.ceil(t.left / 1000));
 function what(p, t, name, code) {
     const n = name ? nameOf(p, t, name) : null;
     if (!n) return code === 'file' ? L('The note about the themes can\'t be read') : L('The cluster went dark and restarted');
+    if (code === 'car') return L('The car was switching on or off, and the cluster went dark with the theme {0}', n);
     if (code === 'link') return L('The drawing failed with the theme {0}', n);
     if (code === 'died') return L('The app closed with the theme {0}', n);
     if (code === 'draw' || code === 'throw') return L('The theme {0} did not open', n);
@@ -65,11 +67,13 @@ function choose(p, e, key, v, next) {
             : need === 'full' ? L('No room in the car') + '.' : L('This theme has not been proved in this car yet.');
     if (away || need === 'full') { tell(p, name, [first].concat(away ? [L(away === 'moving' ? AWAY.moving : AWAY.notP) + '.'] : [])); return true; }
     p.ask({
-        title: name, lines: [first, L('Its trial lasts 60 seconds, parked. If the displays go dark, BMW\'s own come back.')],
+        title: name, lines: [first, L('Its trial lasts 60 seconds, parked. If the displays go dark, BMW\'s own come back.')].concat(noPhone(e, v) ? [L('Connect the phone first: its map is tried with the theme.')] : []),
         yes: need === 'refused' ? L('Try once more') : L('Start the trial'), no: next ? L('Next theme') : L('Cancel'), onNo: next, run: go,
     });
     return true;
 }
+/** Theme v has a window for the phone's map, the map is on there, and the phone sends none. */
+const noPhone = (e, v) => { try { return e.hud.guardMap(v) === false; } catch (err) { return false; } };
 /** One button: nothing to decide. */
 function tell(p, title, lines) { p.ask({ title, lines, yes: L('Got it'), one: true, run() {} }); }
 
@@ -103,9 +107,10 @@ function line(p) {
 }
 function card(p, e) {
     const d = viewOf(p), s = d && !d.trial && wants(p, e) ? d[sideOf(e)] : null;
+    if (s && s.bare) return { text: L('For the phone\'s map stand in P for a minute and a half'), color: C.dim };
     if (!s || !(s.held || s.need)) return null;
     const up = e.hud.activeName;
-    return up && up !== 'off' ? L('{0} shows in its place', p.themeName(e, up)) : e.id === 'hud' ? L('BMW\'s own HUD shows now') : L('BMW\'s own cluster shows now');
+    return { text: up && up !== 'off' ? L('{0} shows in its place', p.themeName(e, up)) : e.id === 'hud' ? L('BMW\'s own HUD shows now') : L('BMW\'s own cluster shows now'), color: C.amber };
 }
 
 /* ---------------- what happened ---------------- */
@@ -120,8 +125,8 @@ const guard = {
             : what(p, one.length ? one[0].t : 'panel', one.length ? one[0].name : null, code) + '.';
         const rows = [
             [L('What happened'), happened],
-            [L('Now'), held.length ? L('BMW\'s own cluster and HUD show, with the speed and all warnings. A theme does not come back by itself.') : L('Pick a theme as ever.')],
-            [L('What to do'), L('Stopped, with the lever in P, pick another theme. If warnings about the brakes or the assistants are still there after a night, have a workshop look at the car.')],
+            [L('Now'), held.length ? L('BMW\'s own cluster and HUD show, with the speed and all warnings. They stay until you pick a theme.') : L('Pick a theme as ever.')],
+            [L('What to do'), code === 'car' ? L('It may have been the car itself. Stopped, with the lever in P, pick this theme once more or another one. If it happens again, the theme is taken off.') : L('Stopped, with the lever in P, pick another theme. If warnings about the brakes or the assistants are still there after a night, have a workshop look at the car.')],
         ];
         let y = 64;
         rows.forEach((r) => {
@@ -147,7 +152,7 @@ const guardTrial = {
             p.tx(cv, L('{0} s left', secs(t)), x, 156, 48, C.blueHi, { font: 'bold', maxW: w });
             p.note(cv, x, 200, !t.demo ? L('The display shows the car\'s own data') : hud ? L('A demo drive runs on the HUD') : L('A demo drive runs on the cluster, with a yellow and a red BMW warning in it'), w, { lines: 3, color: C.text });
             p.note(cv, X, 306, L('Stay parked, with the lever in P. If the displays go dark, BMW\'s own come back and this theme stays off.'), BW, { lines: 2 });
-            p.note(cv, X, 380, L('Without a fault in 60 seconds the theme stays by itself.'), BW, { lines: 2 });
+            p.note(cv, X, 380, noPhone(e, v.name) ? L('The phone sends no map now. The theme can pass without it, and then has no map on the road.') : L('Without a fault in 60 seconds the theme stays by itself.'), BW, { lines: 2 });
             p.button(cv, X, BTN_Y, bw, 64, L('Put back'), () => { p.guard.putBack(); p.back(); }, 'gtrial:back', { primary: true });
             return;
         }
@@ -156,7 +161,7 @@ const guardTrial = {
         const words = passed ? L('The trial is passed: the theme stays') : bad ? what(p, v.t, v.name, last.code) : L('The trial was interrupted');
         let y = 140;
         p.wrap(cv, words, SZ.name, w, 'bold').slice(0, 3).forEach((s) => { p.tx(cv, s, x, y, SZ.name, bad ? C.amber : passed ? C.green : C.text, { font: 'bold', maxW: w }); y += 36; });
-        p.note(cv, X, 306, passed ? L('Now this theme may be chosen while driving and for each drive mode.') : held ? L('BMW\'s own cluster and HUD show. Pick another theme.') : bad ? L('The theme is taken off. What was there before is back.') : L('Nothing changed.'), BW, { lines: 2 });
+        p.note(cv, X, 306, passed ? L('Now this theme may be chosen while driving and for each drive mode.') + ((d[v.t] || {}).nomap ? ' ' + L('Without the map: it joins when you stand in P with the phone for a minute and a half.') : '') : held ? L('BMW\'s own cluster and HUD show. Pick another theme.') : bad ? L('The theme is taken off. What was there before is back.') : L('Nothing changed.'), BW, { lines: 2 });
         if (held) p.button(cv, X, BTN_Y, bw, 64, L('What to do'), () => { p.back(); p.open({ v: 'guard' }); }, 'gtrial:what', { primary: true });
         else if (!passed) p.button(cv, X, BTN_Y, bw, 64, L('Try once more'), () => { p.back(); choose(p, e, v.key || p.lookKey(e), v.name); }, 'gtrial:again');
         p.button(cv, passed ? X : X + bw + 24, BTN_Y, bw, 64, L('Done'), () => p.back(), 'gtrial:done', { primary: !held });

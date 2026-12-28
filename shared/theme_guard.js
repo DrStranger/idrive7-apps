@@ -769,15 +769,16 @@ class ThemeGuard {
     /* ---------------- what the page shows (page_guard.js) ---------------- */
 
     /**
-     * { panel, hud, trial, last }. A display: { held: null | { name, code, other, at } (after a loss), waits: a wait that ends by itself, theme: the one chosen that may not
-     * go up, need, why }.
+     * { panel, hud, trial, last }. A display: { held: null | { name, code, other, at } (after a loss), waits: a wait that ends by itself, theme: the
+     * one chosen that may not go up, need, nomap: the theme that is up has a window for the phone's map and never was up with it here, bare: and
+     * the map is there and kept out }. code 'car': the car was switching, the theme is held and not refused.
      */
     view() {
         const out = { trial: null, last: this.last }, tr = this.trial;
         SIDES.forEach((t) => {
             const s = this.side[t], h = s.h, w = s.hold, chosen = h ? this._safe('chosen', () => h._chosenName(), null) : null, need = chosen && !tr ? this.need(t, chosen) : null;
-            const up = !w && h && s.name === h.activeName ? s.name : null, map = up && !s.open && !this._had(s, 'map') ? this._safe('its map', () => h.guardMap(up), null) : null;
-            out[t] = { held: w && w.why === 'lost' ? { name: w.name, code: w.code, other: !!w.other, at: w.wall } : null, waits: !!w && w.why === 'wait', theme: need ? chosen : null, need, bare: map === true };
+            const up = !w && h && s.name === h.activeName ? s.name : null, map = up && !this._had(s, 'map') ? this._safe('its map', () => h.guardMap(up), null) : null;
+            out[t] = { held: w && w.why === 'lost' ? { name: w.name, code: w.code, other: !!w.other, at: w.wall } : null, waits: !!w && w.why === 'wait', theme: need ? chosen : null, need, nomap: map !== null, bare: map === true && !s.open };
         });
         if (tr) out.trial = { t: tr.t, name: tr.name, key: tr.key, left: this._rest(), demo: tr.demo };
         return out;

@@ -682,7 +682,7 @@ class Page {
             else { line = L('The map has the HUD now: a route runs'); col = C.dim; }
         }
         const kept = this.guard && this.guardPage && !(hud.screen && hud.screen.yielded) ? this.guardPage.card(this, e) : null;        // 0.45.1
-        if (kept) { line = kept; col = C.amber; }
+        if (kept) { line = kept.text; col = kept.color; }
         this.tx(cv, name, nx, y + 286, SZ.name, '#ffffff', { font: 'bold', align: al, maxW: nw });
         if (line) this.tx(cv, line, nx, y + 312, SZ.note, col, { align: al, maxW: nw });
         if (wide) {

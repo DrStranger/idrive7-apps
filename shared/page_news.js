@@ -50,10 +50,11 @@ const NEWS = [
         items: () => [
             [L('In 0.45.0 the {0} theme could restart the cluster on the road. It is drawn anew', L('Map')), L('Not tried in a car yet: its first time is parked')],
             [L('A theme new to this car is first shown parked, for 60 seconds'), L('{0} needs no trial. On the road it stays, or BMW\'s own cluster', 'Track')],
-            [L('Did the displays go dark with a theme? It does not come back by itself'), L('BMW\'s own cluster stays until you pick a theme, parked')],
+            [L('The phone\'s map is tried too: connect the phone for the trial'), L('Without it the theme has no map on the road until it stood in P with one')],
+            [L('Did the displays go dark with a theme? BMW\'s own cluster stays'), L('Until you pick a theme, parked. It comes back by itself only if iDrive went down too, and once')],
         ],
         todo: () => [
-            L('Stopped, with the lever in P: pick a theme and wait 60 seconds'),
+            L('Stopped, with the lever in P: connect the phone, pick a theme and wait 60 seconds'),
             L('Warnings about the brakes or the assistants still there after a night? Have a workshop look'),
         ],
     },
