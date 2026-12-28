@@ -467,7 +467,7 @@ T[12] = async () => {
         await C.park(3000); const r = await C.choose('panel', 'track'); await C.wait(3000); ok(r.ok && !r.trial && C.up() === 'track', '12 ... Track in P: at once', J(r)); C.stop(0);
     }
     // Track, 234 s old: the head unit takes the picture, then the display, then the app; a minute later the app starts
-    const ago = async (taken, then) => { const C = await car({ lever: 'D', kmh: 30, first: 234000 }); if (taken) { C.S.tell('panel', 'waiting', 'taken: fetch removed'); await clock.tick(160); } C.S.dark = 60000; C.S.fall('head unit'); await clock.tick(50); return then(C); };
+    const ago = async (taken, then) => { const C = await car({ lever: 'D', kmh: 30, first: 234000 }); if (taken) { C.S.tell('panel', 'waiting', 'taken: by another'); await clock.tick(160); } C.S.dark = 60000; C.S.fall('head unit'); await clock.tick(50); return then(C); };
     await ago(true, async (C) => { const N = await again(C, undefined, { lever: 'D', kmh: 30 }); await N.wait(66000); ok(N.up() === 'track' && N.hup() === 'sport' && !Object.keys(N.g.no).length && !N.g.held('panel'), '12 Track, 234 s old, as the head unit started anew: not refused, up again on the road', J([N.up(), N.g.view(), N.logs.slice(0, 4)])); N.stop(0); });
     await ago(true, async (C) => { await C.wait(80000); ok(C.up() === 'track' && !Object.keys(C.g.no).length, '12 ... and when the app lives on', J([C.up(), C.g.view()])); C.stop(0); });
     await ago(false, async (C) => { await C.wait(2000); const held = C.g.held('panel'); let N = await again(C, undefined, { lever: 'D', kmh: 30 }); await N.wait(66000); ok(held && N.up() === 'track' && !Object.keys(N.g.no).length, '12 ... and without a word that the picture was taken, the app dead 2 s later: taken back at the start', J([held, N.up(), N.g.view(), N.state0(), N.logs.slice(0, 4)]));
@@ -475,7 +475,7 @@ T[12] = async () => {
     await ago(false, async (C) => { await C.wait(12000); const N = await again(C, undefined, { lever: 'D', kmh: 30 }); await N.wait(66000); ok(N.up() === 'off' && N.g.need('panel', 'track') === 'refused', '12 ... the app dead 12 s later: the cluster went alone, the verdict stands', J([N.up(), N.g.view()])); N.stop(0); });
     await ago(false, async (C) => { await C.wait(500); let N = await again(C, undefined, { lever: 'D', kmh: 30, first: 100 }); N.S.up = true; await N.wait(20000); await N.g.gone; N.S.fall('again'); await N.wait(500); const y = N.g.need('panel', 'track'); N = await again(N, undefined, { lever: 'D', kmh: 30 }); await N.wait(30000); ok(y === 'refused' && N.up() === 'off' && N.g.need('panel', 'track') === 'refused', '12 ... so twice in a row: refused', J([y, N.up(), N.g.view()])); N.stop(0); });
     // young, and the picture taken first: no excuse
-    { const C = await car({ first: 65000, lever: 'D', kmh: 60 }); await C.set('c_hudLayout', 'gt3', 2000); C.S.tell('panel', 'waiting', 'taken: fetch removed'); await clock.tick(160); C.S.fall('x'); await C.wait(20000); ok(C.g.need('panel', 'gt3') === 'refused' && C.up() === 'off', '12 one 2 s old is refused, whoever took the picture first', J(C.g.view())); C.stop(0); }
+    { const C = await car({ first: 65000, lever: 'D', kmh: 60 }); await C.set('c_hudLayout', 'gt3', 2000); C.S.tell('panel', 'waiting', 'taken: by another'); await clock.tick(160); C.S.fall('x'); await C.wait(20000); ok(C.g.need('panel', 'gt3') === 'refused' && C.up() === 'off', '12 one 2 s old is refused, whoever took the picture first', J(C.g.view())); C.stop(0); }
 };
 
 /** Every row in a process of its own, four at a time. */
