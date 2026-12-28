@@ -12,7 +12,7 @@ Newest first. Dates are when the build was pushed.
   - **BMW's own titles** are shown as BMW's words, with what is certain in plain words before them: which unit, now or before, what to do. The app names no cause that nobody told it.
   - **No bare «Расшифровки нет» any more**: the line says why. On its way, no server linked and where to link it, the server is looking or did not take the list, BMW has no such code, or several texts for it. A text that comes while the page is open appears by itself. Needs Cat Clusters 0.45.1 and Receiver 0.48.0; with older ones the line says less.
   - Reading and erasing are as they were: the files that talk to the car did not change.
-  - Checks, 0 failed: `faults_app_check` 501, `faults_clear_check` 413, `faults_job_check` 251, `faults_e2e_check` 106.
+  - Checks, 0 failed: `faults_app_check` 524, `faults_clear_check` 413, `faults_job_check` 274, `faults_e2e_check` 106.
 - **Receiver 0.48.0: why a code has no words, and the private pack.** Not rolled out. Nothing to set up. The answer to the car's list says for each code without a text why (`none`, server/API.md).
   - **The private pack** (`RECV_FAULT_PACK`, off): BMW's texts from the owner's own files for this car's own control units, as one file that «Ошибки» keeps, to have the words without internet. 0.2 to 0.3 MB for 24 units. What it costs in safety is in server/CARDATA.md «The private pack»: read that before switching it on.
   - Checks, 0 failed: `faults_check` 443, receiver_check 728.
