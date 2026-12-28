@@ -12,6 +12,7 @@
  *   const dtc = make({ dir, log, now });
  *   await dtc.refresh()                looks whether the files are there or have changed, and makes the index. One at a time, never rejects
  *   await dtc.of([{ key, unit, code, type }])  -> Map(key -> { ru, sure: 'known' | 'likely' } | { many: n }); a key that nothing is known of is not in it. Never rejects
+ *                                      (list, looked): looked, a Set of the caller's, gets the keys that were really looked up, found or not
  *   dtc.state()                        { on, why, n }: n texts in Russian
  *   dtc.close()                        when what it is doing is done
  *
@@ -377,19 +378,20 @@ function make(o) {
         } finally { if (fh) await fh.close().catch(() => {}); }
     }
 
-    async function of(list) {
+    async function of(list, looked) {
         const out = new Map();
         try {
             if (busy || (cur === null && sigs === null && dir)) await refresh();
             const c = cur, kept = found;
             if (!c || !list.length) return out;
             const xs = list.map((x) => { const type = typeof x.type === 'string' && TYPE_RE.test(x.type) ? x.type : null; return { key: x.key, unit: x.unit, code: x.code, type, id: x.key + ':' + type }; });
-            xs.forEach((x) => { if (kept.has(x.id)) { const g = kept.get(x.id); if (g) out.set(x.key, g); } });
+            const did = (x, g) => { if (looked) looked.add(x.key); if (g) out.set(x.key, g); };
+            xs.forEach((x) => { if (kept.has(x.id)) did(x, kept.get(x.id)); });
             const todo = xs.filter((x) => !kept.has(x.id));
             if (!todo.length) return out;
             const got = await inRussian(c.ru, await inPack(c.pack, todo));
             if (kept.size + todo.length > KEEP) kept.clear();
-            todo.forEach((x) => { const g = got.get(x.id) || null; kept.set(x.id, g); if (g) out.set(x.key, g); });
+            todo.forEach((x) => { const g = got.get(x.id) || null; kept.set(x.id, g); did(x, g); });
         } catch (e) {
             // the files were changed or taken away meanwhile: looked at anew at once, this answer goes without them
             trouble('pack', e.why || e.code || 'error');

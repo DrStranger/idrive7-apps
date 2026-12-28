@@ -1024,7 +1024,7 @@ async function checkPost() {
     // before any trip, any file, any sweep
     is([(await app('faults')).items, (await site()).faults], [[], null], '9 nothing told yet');
     let r = await post(body(NOW - HOUR, all, { [B]: 9, [X1]: 8, [X4]: 0x50 }));
-    is([r.status, r.json], [200, { ok: true, v: 1, stored: 'new', texts: { [B]: { ru: T.CODES[B].ru, sure: T.CODES[B].sure, care: T.CODES[B].care, by: 'table' } } }], '9 a reading: taken, and what our table knows of it goes back');
+    is([r.status, r.json], [200, { ok: true, v: 1, stored: 'new', texts: { [B]: { ru: T.CODES[B].ru, sure: T.CODES[B].sure, care: T.CODES[B].care, by: 'table' } }, none: { [X1]: 'server', [X4]: 'server' } }], '9 a reading: taken, and what our table knows of it goes back; of the others, that nobody here does');
     let f = await app('faults');
     is([f.at, f.car_at, f.items.map((i) => [i.id, i.now, i.from]), f.n], [null, NOW - HOUR, [[B, true, 'car'], [X1, false, 'car']], 2], '9 on the app at once, without BMW and without a trip; «not tested since» is none');
     ok((await site()).bmw.faults === null && (await site()).faults.items.length === 2 && (await old()).indexOf('Память ошибок') > 0 && (await old()).indexOf('есть сейчас') > 0, '9 ... and on both pages');
@@ -1108,6 +1108,8 @@ async function checkPost() {
     is([f.items.map((i) => i.id), f.at, f.car_at, (await RC.get(srv, '/ui/api/car?car=' + OTHERID)).json.faults.items.length], [[X4], null, NOW - MIN, 1], '9 the car that BMW does not speak of has its own list, and nothing of the other');
     put('tg/out/faults.json', { v: 1, dict: { [C]: word() } });
     is((await post(body(NOW + 1, all, { [C]: 9 }))).json.texts[C], { ru: word().ru, sure: 'likely', care: 'show', by: 'claude' }, '9 what Claude found goes to the car too');
+    r = await post(body(NOW + 1, all, { [C]: 9, [X1]: 9 }));
+    is([r.json.stored, r.json.none], ['same', { [X1]: 'soon' }], '9 ... and of what nobody has looked at yet: that');
 
     // BMW's own words
     put('dtc/in/' + DT.PACK, PACK1());
@@ -1115,6 +1117,19 @@ async function checkPost() {
     await hook.dtc.refresh();
     r = await post(body(NOW + 2, all, { [X1]: 9, [X4]: 8, [C]: 9 }));
     is([r.json.texts[X1], r.json.texts[X4].sure, r.json.texts[C].by], [{ ru: RUS[EN.t1], sure: 'known', care: 'show', by: 'bmw' }, 'likely', 'claude'], '9 with the owner\'s files: BMW\'s words for this very type');
+    // why the others have none
+    const M2 = '18:ABC006', M9 = '18:ABC009', M7 = '42:ABC007', whys = async (at2) => { const j = (await post(body(at2, all, { [X1]: 9, [M2]: 9, [M9]: 8, [M7]: 8 }))).json; return [Object.keys(j.texts), j.none, j.cut]; };
+    is(await whys(NOW + 3), [[X1], { [M2]: 'soon', [M9]: 'soon', [M7]: 'soon' }, undefined], '9 the bridge is going to look for these');
+    put('tg/out/faults.json', { v: 1, dict: { [C]: word(), [M2]: { at: NOW, ru: null }, [M9]: { at: NOW, ru: null } } });
+    is(await whys(NOW + 3), [[X1], { [M2]: 'many', [M9]: 'bmw', [M7]: 'soon' }, undefined], '9 ... it has looked for two of them: BMW has several texts for one, none for the other');
+    put('tg/out/status.json', { v: 1, on: true, why: null, bot: 'x', at: NOW, faults: { why: 'off', known: 0 } });
+    is((await whys(NOW + 3))[1], { [M2]: 'many', [M9]: 'bmw', [M7]: 'bmw' }, '9 ... Claude switched off: nobody looks, and nobody says so');
+    fs.renameSync(at('dtc/in/' + DT.PACK), at('dtc/in/away')); await hook.dtc.refresh();
+    is((await whys(NOW + 3))[1], { [X1]: 'server', [M2]: 'server', [M9]: 'server', [M7]: 'server' }, '9 ... and without the owner\'s files nobody says what BMW has');
+    fs.renameSync(at('dtc/in/away'), at('dtc/in/' + DT.PACK)); await hook.dtc.refresh();
+    play(14);
+    put('tg/out/faults.json', { v: 1, dict: { [C]: word() } });
+    r = await post(body(NOW + 4, all, { [X1]: 9, [X4]: 8, [C]: 9 }));
     f = await app('faults');
     is(f.items.map((i) => [i.id, i.by, i.sure, i.exact]).sort(), [[X1, 'bmw', 'likely', true], [X4, 'bmw', 'likely', false], [C, 'claude', 'likely', undefined]].sort(), '9 ... in the app, never as «known»: an older app would call that nothing to do');
     ok((await old()).indexOf('по описанию BMW ') > 0 || (await old()).indexOf('по описанию BMW<') > 0 || (await old()).indexOf('по описанию BMW ·') > 0, '9 ... and on the page');
@@ -1122,21 +1137,21 @@ async function checkPost() {
     is(readJ(at('tg/in/faults.json')).ask, [C], '9 ... what they explain is not asked, of the other car neither');
 
     // what goes back is for the entries of the memory, and no dictionary to ask
-    is([(await post(body(NOW + 2, all, { [X1]: 9, [A]: 9, '18:ABC002': 9 }))).json, (await post(body(NOW - 20 * HOUR, all, { [X4]: 9, '18:ABC002': 9 }))).json].map((j) => [j.stored, Object.keys(j.texts), j.cut]),
+    is([(await post(body(NOW + 4, all, { [X1]: 9, [A]: 9, '18:ABC002': 9 }))).json, (await post(body(NOW - 20 * HOUR, all, { [X4]: 9, '18:ABC002': 9 }))).json].map((j) => [j.stored, Object.keys(j.texts), j.cut]),
         [['same', [X1], undefined], ['older', [X4], undefined]], '9 a reading that is not taken: words only for what is in the memory already');
 
     // a restart; the wrong user's folder; too many
     await srv.close();
     await start();
     is((await app('faults')).items.map((i) => i.id).sort(), [X1, X4, C].sort(), '9 a restart: all of it is there');
-    is([(await post(body(NOW + 2, all, {}))).json.stored], ['same'], '9 ... and the last reading is known again');
+    is([(await post(body(NOW + 4, all, {}))).json.stored], ['same'], '9 ... and the last reading is known again');
     was = file1();
     fs.chmodSync(at('reports/tmp'), 0o500);
-    is(await err(body(NOW + 3, all, {})), [404, 'none_yet', 'later', undefined], '9 a disk that cannot be written: «later», never a trouble of the whole server');
+    is(await err(body(NOW + 5, all, {})), [404, 'none_yet', 'later', undefined], '9 a disk that cannot be written: «later», never a trouble of the whole server');
     fs.chmodSync(at('reports/tmp'), 0o700);
-    ok(file1() === was && (await post(body(NOW + 3, all, { [B]: 8 }))).json.stored === 'new', '9 ... and it is taken when it can');
+    ok(file1() === was && (await post(body(NOW + 5, all, { [B]: 8 }))).json.stored === 'new', '9 ... and it is taken when it can');
     fs.writeFileSync(at('faults', CARID + '.json'), '{"v":1,');
-    is([(await app('faults')).car_at, (await post(body(NOW + 4, all, { [B]: 8 }))).json.stored, (await app('faults')).items.map((i) => i.id)], [null, 'new', [B]], '9 a spoiled file: begun anew by the next reading');
+    is([(await app('faults')).car_at, (await post(body(NOW + 6, all, { [B]: 8 }))).json.stored, (await app('faults')).items.map((i) => i.id)], [null, 'new', [B]], '9 a spoiled file: begun anew by the next reading');
     let n = 0;
     NOW += 11 * MIN;
     for (r = null; n < 40 && (!r || r.status === 200); n++) r = await post(body(NOW + 100 + n, { 24: 'ok' }, {}));
@@ -1151,6 +1166,7 @@ async function checkPost() {
     r = await post(body(NOW, { 42: 'ok' }, many));
     const keys = Object.keys(r.json.texts);
     ok(r.status === 200 && r.buf.length <= 64 * 1024 && keys[0] === '42:C103E7' && r.json.cut === 1000 - keys.length && r.json.cut > 0, '9 a thousand entries: the answer fits in what the car reads, those there now first', [r.status, r.buf.length, keys.length, r.json.cut]);
+    ok(Object.keys(r.json.none).length === r.json.cut && Object.keys(r.json.none).every((k) => r.json.none[k] === 'held' && !r.json.texts[k]), '9 ... and of each of the others it says that its text is here and there was no room', Object.keys(r.json.none).length);
     // disconnected from BMW: the car's own stays
     put('cardata/out/faults.json', null);
     put('cardata/out/state.json', null);

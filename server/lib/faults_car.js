@@ -46,6 +46,7 @@ const NEAR_MS = 2 * MIN;                        // the car's clock this near our
 const LAG_MAX = 400 * DAY;                      // a reading that old, or a clock that far off
 const GONE_MS = 30 * DAY;                       // as in BMW's ledger
 const BODY_MAX = 64 * 1024, ANSWER_MAX = 60 * 1024;             // (the car keeps 64 KiB of an answer: shared/rec_upload.js MAX_ANSWER)
+const WHY_SIZE = 22;                            // bytes of a code's line in `none`, at most: every code that is still to come keeps room for that
 const UNITS_MAX = 128, LIST_MAX = 1000, SEEN_MAX = 1500, ATS = 20;
 const FILE_MAX = 512 * 1024;
 const NEW_MAX = 30, NEW_MS = 10 * MIN;          // readings of one car
@@ -241,25 +242,29 @@ function make(o) {
         return true;
     }
 
-    /** What the codes that were sent mean, those that are there now first, as many as fit in an answer. kept: the reading was not taken, so only what the memory has of it. */
+    /**
+     * What the codes that were sent mean, those that are there now first, as many as fit in an answer; none: why the others have no text ('held': it is here, but there was no room
+     * for it, or not today). kept: the reading was not taken, so only what the memory has of it.
+     */
     async function words(car, r, kept) {
         const M = r.list.size ? await read(car) : null;
         const rank = (s) => (s & 1 ? 0 : inMemory(s) ? 1 : 2), keys = Array.from(r.list.keys()).filter((k) => !kept || (M !== null && own(M.seen, k))).sort((a, b) => rank(r.list.get(a)) - rank(r.list.get(b)));
         const typeOf = (unit) => { const u = r.units.get(unit); return (u && u.type) || (M && own(M.units, String(unit)) ? M.units[unit].type : null); };
-        const m = keys.length ? await o.texts(keys, typeOf) : new Map(), texts = {};
+        const m = keys.length ? await o.texts(keys, typeOf) : new Map(), texts = {}, none = {};
         const now = cfg.now();
-        let size = 200, cut = 0, held = 0;
+        let size = 200, cut = 0, held = 0, left = keys.length;
         keys.forEach((k) => {
-            const w = m.get(k);
-            if (!w) return;
+            const w = m.get(k), not = (why) => { none[k] = why; size += WHY_SIZE; };
+            left--;
+            if (!w || w.none) return void not(w ? w.none : 'server');
             const s = Buffer.byteLength(JSON.stringify(w)) + k.length + 4;
-            if (size + s > ANSWER_MAX) { cut++; return; }
-            if (w.by === 'bmw' && !mayTell(car, k + ' ' + (typeOf(Number(k.split(':')[0])) || ''), now)) { cut++; held++; return; }
+            if (size + s + left * WHY_SIZE > ANSWER_MAX) { cut++; return void not('held'); }
+            if (w.by === 'bmw' && !mayTell(car, k + ' ' + (typeOf(Number(k.split(':')[0])) || ''), now)) { cut++; held++; return void not('held'); }
             size += s;
             texts[k] = w;
         });
         if (held) log.warn('car_faults', { car, result: 'words', n: held });
-        return Object.assign({ texts }, cut ? { cut } : {});
+        return Object.assign({ texts }, Object.keys(none).length ? { none } : {}, cut ? { cut } : {});
     }
 
     async function post(req, res, ip) {

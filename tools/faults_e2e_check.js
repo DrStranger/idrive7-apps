@@ -104,10 +104,12 @@ async function main() {
         return {
             act,
             open: () => act(async (ctx) => { await ctx.w.openPage(12000); return ctx.w.all(); }),
-            /** The whole of it with the finger: «Сбросить всё», held for two seconds, until the new list is there. */
-            clearAll: () => act(async (ctx) => { await ctx.w.tap('clear', 500); await ctx.hold(2100, 90000); const r = ctx.w.model.result; const t = ctx.w.all(); await ctx.w.tap('tolist'); return { page: t, out: r && r.out, stop: r && r.run.stop }; }),
-            read: () => act(async (ctx) => { await ctx.w.tap('read', 12000); return ctx.w.all(); }),
+            /** The whole of it with the finger: «Стереть старые записи», held for two seconds, until the new list is there. */
+            clearAll: () => act(async (ctx) => { while (ctx.w.page.top().v !== 'main') await ctx.w.tap('back'); await ctx.w.tap('clear', 500); await ctx.hold(2100, 90000); const r = ctx.w.model.result; const t = ctx.w.all(); await ctx.w.tap('tolist'); return { page: t, out: r && r.out, stop: r && r.run.stop }; }),
+            read: () => act(async (ctx) => { while (ctx.w.page.top().v !== 'main') await ctx.w.tap('back'); await ctx.w.tap('read', 12000); return ctx.w.all(); }),
             page: (ms) => act(async (ctx, t) => { await ctx.w.run(t); return ctx.w.all(); }, ms === undefined ? 4000 : ms),
+            /** What the page says of the entry e:<key> among the old ones; then back. */
+            old: (key) => act(async (ctx, k) => { await ctx.w.tap('past', 300); for (let i = 0; i < 9; i++) { const t = ctx.w.target('e:' + k); if (t && t.h > 40) break; ctx.w.page.scrollBy(200); await ctx.w.run(100); } await ctx.w.run(3000); const list = ctx.w.all(); await ctx.w.tap('e:' + k, 300); const page = ctx.w.all(); await ctx.w.tap('back'); await ctx.w.tap('back'); return { list, page }; }, key),
             clock: (ms) => act((ctx, t) => { ctx.clock(t); }, ms),
             sent: () => act((ctx) => ctx.w.car.sent),
             errors: () => act((ctx) => ctx.w.log.lines.filter((l) => /^error/.test(l))),
@@ -218,8 +220,10 @@ async function main() {
     let x = await all({ texts: true });
     {
         const page = await x.car.open(), t = Date.now() - HOUR / 2;
-        ok(/8 ошибок/.test(page) && /в 7 блоках/.test(page) && /2 есть сейчас/.test(page) && /Расшифровки нет/.test(page) && page.indexOf(TEXT) < 0, '1 the page has the car\'s list', page);
-        eq(await x.car.sent(), [READ].concat(TYPES), '1 one read of all, the type of each unit with entries, nothing else');
+        ok(/Есть 2 неисправности сейчас/.test(page) && /Было раньше: 6, сейчас нет/.test(page) && page.indexOf(TEXT) < 0, '1 the page has the car\'s list', page);
+        const w0 = await x.car.old('99:E1A2B3');
+        ok(/Расшифровка придёт, когда у машины будет интернет/.test(w0.list) && /Появится здесь сама/.test(w0.page) && !/Расшифровки нет/.test(w0.list + w0.page), '1 ... an entry without words says that they are on their way', w0);
+        eq((await x.car.sent()).filter((t) => !/^63 19 0[46] E1 A2 B3 ..$/.test(t)), [READ].concat(TYPES), '1 one read of all, the type of each unit with entries, nothing else');
         ok(await x.c.carried(), '1 carried');
         eq([x.s.posts.length, x.s.posts[0].status, x.s.posts[0].answer.stored, x.s.posts[0].body === fs.readFileSync(out(x), 'utf8')], [1, 200, 'new', true], '1 one request, taken; its body is the file of the app, byte for byte');
         const f = await x.s.app('faults');
@@ -230,9 +234,10 @@ async function main() {
         ok(f.items.every((i) => i.from === 'car' && i.seen_car === f.car_at) && near(f.car_at, t, 60000) && f.at === null && f.cleared === null, '1 ... by the car itself, at the time of the read', [f.car_at - t, f.at]);
         eq([f.car_units, f.n, f.whole], [{ ok: 10, refused: 0, silent: 0, grave: [], names: [] }, 8, true], '1 ... ten units answered, none was silent');
         await x.car.page();
-        const back = await x.car.act(async (ctx) => { await ctx.w.knobTo('e:99:E1A2B3'); await ctx.w.run(300); return ctx.w.all(); });
+        const back = (await x.car.old('99:E1A2B3')).list, w1 = await x.car.old('24:ABC001');
+        ok(/Этого кода нет и у BMW/.test(w1.list) && /Мастер посмотрит сам блок/.test(w1.page), '1 ... and one that BMW\'s list does not have says that', w1);
         ok(back.indexOf(TEXT) >= 0 && back.indexOf('Не тот текст') < 0, '1 the server\'s words for this very type of unit are on the page in the car', back);
-        eq(await x.car.sent(), [READ].concat(TYPES), '1 ... and nothing was asked of the car for it');
+        eq((await x.car.sent()).filter((t) => !/ 19 0[46] /.test(t)), [READ].concat(TYPES), '1 ... and nothing was asked of the car for it');
         await x.car.act(async (ctx) => { await ctx.w.closePage(); await ctx.w.openPage(12000); });
         ok(await x.c.carried() && x.s.posts.length === 2, '1 opened again: read again, sent again');
         x.c.job.stamp = null; await x.c.carried();
@@ -249,7 +254,7 @@ async function main() {
         eq(sent, ['DF 14 FF FF FF', '18 14 FF FF FF', '56 14 FF FF FF', '56 10 03', '56 14 FF FF FF', '56 10 01', '63 14 FF FF FF', '63 10 03', '63 10 01', READ], '2 the bytes: one clear to all, then each of the three that did not confirm; then one read');
         eq([r.stop, r.out.gone.map((e) => e.a + ':' + e.code), r.out.back.map((e) => e.a + ':' + e.code), r.out.kept.map((k) => [k.a, k.why, k.nrc])],
             [null, ['18:140210', '64:80402F', '109:802A1E'], ['18:1D2008', '41:480A12'], [[EGS, 'refused', 0x33], [FZD, 'refused', 0x22], [HU, 'refused', 0x22]]], '2 the result: three gone, two back at once, three units refused');
-        ok(/3 \| Стёрто/.test(r.page) && /2 \| Вернулось сразу/.test(r.page) && /3 \| Не сбросилось/.test(r.page), '2 ... in words on the page', r.page);
+        ok(/3 \| Стёрто/.test(r.page) && /2 \| Вернулось сразу/.test(r.page) && /3 \| Не стёрлось/.test(r.page), '2 ... in words on the page', r.page);
         ok(await x.c.carried(), '2 carried');
         const b = JSON.parse(x.s.posts[x.s.posts.length - 1].body);
         eq([b.cleared.units, b.list.map((e) => e[0] + ':' + e[1])], [[BAG, DME, DSC, EPS, BDC, KOMBI, SEAT], ['18:1D2008', '24:ABC001', '41:480A12', '86:801A55', '99:E1A2B3']], '2 told: who confirmed, and what the new read has');
@@ -345,8 +350,12 @@ async function main() {
         x = await all({ paired: false });
         const page = await x.car.open();
         x.c.job._look(); await sleep(300);
-        ok(/8 ошибок/.test(page) && !(await x.car.errors()).length, '5 the app does without a server');
+        ok(/Есть 2 неисправности сейчас/.test(page) && !(await x.car.errors()).length, '5 the app does without a server');
         eq([x.s.posts.length, x.c.job.out, fs.existsSync(inn(x))], [0, null, false], '5 not paired: the list is not even looked at');
+        x.c.job._look();
+        eq([x.s.posts.length, x.c.job.out, JSON.parse(fs.readFileSync(inn(x), 'utf8'))], [0, null, { v: 1, at: 0, texts: {}, link: 'off', none: {} }], '5 ... and still not paired: the app is told so, and nothing else');
+        const w2 = await x.car.old('99:E1A2B3');
+        ok(/Расшифровки нет: сервер не привязан/.test(w2.list) && /Привяжи его в Cat Clusters/.test(w2.page), '5 ... and its page says so, and where to link it', w2);
         const s = x.s.srv, text = async () => (await RC.get(s, '/cars')).text;
         await RC.formPost(s, '/cars/open', {});
         ok((await x.c.up.setHost(HOST + ':' + x.s.port)).ok, '5 the owner types the server in the car');
@@ -358,6 +367,8 @@ async function main() {
         x.c.up.kick();
         ok(await until(() => x.c.up.view().paired), '5 paired');
         ok(await x.c.carried() && x.s.posts.length === 1 && ids((await x.s.app('faults')).items).length === 8, '5 now the list that was there goes');
+        const w3 = await x.car.old('99:E1A2B3');
+        ok(/Твой сервер не знает этого кода/.test(w3.list) && !/не привязан/.test(w3.list + w3.page), '5 ... and the page knows it by itself: this server has none of BMW\'s words', w3);
         await x.end();
     }
     part('5. not paired, then paired');
@@ -369,7 +380,7 @@ async function main() {
         await x.car.open();
         x.c.job._look();
         ok(await until(() => x.c.job.fails > 0) && x.c.job.out && !x.s.posts.length, '6 no answer: the list is kept');
-        ok(/8 ошибок/.test(await x.car.page()), '6 the app does not notice');
+        ok(/Есть 2 неисправности сейчас/.test(await x.car.page()) && /Сервер пока не ответил, спрошу ещё раз/.test((await x.car.old('99:E1A2B3')).list), '6 the page says that the server did not answer yet');
         // the car sleeps, shared memory is gone; the notes of Cat Clusters are not
         await x.c.job.writing; x.c.stop(); fs.unlinkSync(out(x));
         x.c = carrier({ dir: x.dir, port: x.s.port, key: x.key });
@@ -422,12 +433,12 @@ async function main() {
         x.s.mode = (req, res) => { const t = JSON.stringify(evil).replace('__proto__x', '__proto__'); res.writeHead(200, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(t) }); res.end(t); };
         fs.unlinkSync(out(x));
         await x.car.open();
-        const sent = (await x.car.sent()).length;
+        const sent = (await x.car.sent()).filter((t) => !/ 19 0[46] /.test(t)).length;
         ok(await x.c.carried(), '7 a hostile answer: carried');
-        const page = await x.car.page(20000), texts = await x.car.texts();
+        const page = await x.car.page(20000) + (await x.car.old('99:E1A2B3')).list + (await x.car.old('64:80402F')).page, texts = await x.car.texts();
         eq(Object.keys(texts), ['64:80402F'], '7 ... of it only a plain line for a code that was read is kept');
         ok(!/Сбрось|Чужое|Не спрашивали/.test(page), '7 ... our own table goes before it', page);
-        eq([(await x.car.sent()).length, await x.car.act((ctx) => [ctx.w.model.busy, ctx.w.model.asked, ctx.w.page.top().v]), await x.car.errors()], [sent, [null, null, 'main'], []], '7 ... and it starts nothing: no byte to the car, no question, no page');
+        eq([(await x.car.sent()).filter((t) => !/ 19 0[46] /.test(t)).length, await x.car.act((ctx) => [ctx.w.model.busy, ctx.w.model.asked, ctx.w.page.top().v]), await x.car.errors()], [sent, [null, null, 'main'], []], '7 ... and it starts nothing: no byte to the car, no question, no page');
         const said = JSON.stringify(texts), wr = (t) => { fs.unlinkSync(inn(x)); fs.writeFileSync(inn(x), t); };
         for (const t of ['{', '[]', JSON.stringify({ v: 1, target: 'all', token: {}, texts: { '99:E1A2B3': { ru: ['14 FF FF FF'] } } }), JSON.stringify({ v: 1, texts: { '99:E1A2B3': { ru: 'x' } }, pad: 'x'.repeat(300 * 1024) })]) { wr(t); await x.car.page(); eq(JSON.stringify(await x.car.texts()), said, '7 in.json, ' + t.slice(0, 24) + ': nothing is taken'); }
         fs.unlinkSync(inn(x)); fs.symlinkSync(secret, inn(x)); await x.car.page();
@@ -449,7 +460,7 @@ async function main() {
         if (!OLD) x.s.mode = 'older';
         await x.car.open(); x.c.job._look();
         await until(() => x.s.posts.length && x.s.posts[0].status && !x.c.job.busy);
-        eq([x.s.posts.length, x.s.posts[0].status, x.c.up.view().state, !!x.c.job.out, fs.existsSync(inn(x))], [1, 404, 'idle', true, false], '8 ' + (OLD ? 'the receiver of ' + path.basename(OLDER) : 'one that does not know the address') + ': 404, the list is kept, the link is free');
+        eq([x.s.posts.length, x.s.posts[0].status, x.c.up.view().state, !!x.c.job.out, JSON.parse(fs.readFileSync(inn(x), 'utf8')).link], [1, 404, 'idle', true, 'late'], '8 ' + (OLD ? 'the receiver of ' + path.basename(OLDER) : 'one that does not know the address') + ': 404, the list is kept, the link is free');
         keep('older_receiver', await x.s.app('faults'));
         await x.car.read(); x.c.job._look(); x.c.later(0.9 * HOUR); await sleep(400);
         eq(x.s.posts.length, 1, '8 not asked again for an hour, as it said itself, whatever is read');

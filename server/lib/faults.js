@@ -341,9 +341,9 @@ function make(o) {
         return { J: join(L, M, now), M, any: M !== null || (s !== null && s.got !== null) };
     }
     /** BMW's own words for those that our table does not know, where the owner has them. typeOf(unit): its type, or null. */
-    async function privOf(keys, typeOf) {
+    async function privOf(keys, typeOf, looked) {
         const rest = o.dtc ? keys.filter((k) => !known(k)) : [];
-        return rest.length ? o.dtc.of(rest.map((k) => { const at = k.indexOf(':'), unit = Number(k.slice(0, at)); return { key: k, unit, code: k.slice(at + 1), type: typeOf(unit) }; })) : new Map();
+        return rest.length ? o.dtc.of(rest.map((k) => { const at = k.indexOf(':'), unit = Number(k.slice(0, at)); return { key: k, unit, code: k.slice(at + 1), type: typeOf(unit) }; }), looked) : new Map();
     }
     const typesIn = (M) => (unit) => (M !== null && own(M.units, String(unit)) ? M.units[unit].type : null);
 
@@ -359,13 +359,17 @@ function make(o) {
         return entriesOf((await both(car, its, cfg.now())).J);
     }
 
-    /** What these codes mean, for the car itself: Map(key -> { ru, sure, care, by }), without those that nobody has explained. */
+    /**
+     * What these codes mean, for the car itself: Map(key -> { ru, sure, care, by }), or { none: why not }: 'soon' (nobody has looked yet, and the bridge is going to), 'many' (BMW
+     * has several texts and nothing to choose by), 'bmw' (its list was looked into and has no such code), 'server' (nothing else is known).
+     */
     async function words(keys, typeOf) {
-        const word = await dictOf(), priv = await privOf(keys, typeOf), out = new Map();
+        const looked = new Set(), word = await dictOf(), priv = await privOf(keys, typeOf, looked), out = new Map(), asks = o.dirs().tg && why(await rs.readTgStatus(), cfg.now()) === null;
         keys.forEach((k) => {
             const x = item(k, { gone: null }, known(k) ? null : word(k), 0, null, priv.get(k)), p = priv.get(k);
             // (BMW's own words whole: the car has room for them)
             if (x.title !== null) out.set(k, { ru: x.by === 'bmw' ? p.ru : x.title, sure: x.exact ? 'known' : x.sure, care: x.care, by: x.by });
+            else out.set(k, { none: x.wait && asks ? 'soon' : p && p.many ? 'many' : looked.has(k) ? 'bmw' : 'server' });
         });
         return out;
     }

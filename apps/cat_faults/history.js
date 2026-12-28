@@ -6,7 +6,8 @@
  *
  *   { v: 1, units: { address: [type | null, last answered (ms)], and of a unit that has kept quiet since: how often, and
  *     when that was last counted (ms) }, cleared: { at, units } | null, items: [newest first] }
- *   an item: { k: 'read' | 'before' (kept because a clear was asked for), at, scope, s: the car's state (link.js),
+ *   an item: { k: 'read' | 'before' (kept because a clear was asked for), at, f (when the first of the reads that found
+ *              the very same was, if there were others before this one), scope, s: the car's state (link.js),
  *              u: [[address, type, how]], l: [[address, code, status]] }
  *            { k: 'clear', at, t: 'all' | address, open: true (begun, and its end was never written: the app or the
  *              power ended first), stop, gone: [[address, code, status]], back: [[...]],
@@ -39,11 +40,11 @@ const isTarget = (t) => t === 'all' || isUnit(t);
 function cleanItem(x) {
     if (!x || typeof x !== 'object' || !isMs(x.at)) return null;
     if (x.k === 'read' || x.k === 'before') {
-        return {
-            k: x.k, at: x.at, scope: x.scope === 'all' ? 'all' : 'stored', s: isStatus(x.s) && x.s >= 1 && x.s <= 12 ? x.s : null,
+        return Object.assign({ k: x.k, at: x.at }, isMs(x.f) && x.f < x.at ? { f: x.f } : {}, {
+            scope: x.scope === 'all' ? 'all' : 'stored', s: isStatus(x.s) && x.s >= 1 && x.s <= 12 ? x.s : null,
             u: listOf(x.u, 256, (u) => Array.isArray(u) && isUnit(u[0]) && isType(u[1]) && HOW.indexOf(u[2]) >= 0).map((u) => u.slice(0, 3)),
             l: listOf(x.l, 1000, (e) => Array.isArray(e) && isUnit(e[0]) && isCode(e[1]) && isStatus(e[2])).map((e) => e.slice(0, 3)),
-        };
+        });
     }
     if (x.k === 'clear' && isTarget(x.t)) {
         const codes = (l) => listOf(l, 1000, (e) => Array.isArray(e) && isUnit(e[0]) && isCode(e[1]) && isStatus(e[2])).map((e) => e.slice(0, 3));
@@ -106,7 +107,7 @@ class History {
         });
         const item = History._of(read, 'read'), last = this.items[0];
         const what = (x) => JSON.stringify([x.scope, x.s, x.u.map((u) => [u[0], u[2]]), x.l]);
-        if (last && last.k === 'read' && what(last) === what(item)) this.items.shift();
+        if (last && last.k === 'read' && what(last) === what(item)) { item.f = Math.min(last.f || last.at, item.at); this.items.shift(); }
         this._add(item);
         return this._try('read');
     }
@@ -123,6 +124,7 @@ class History {
         if (!read || read.complete !== true) return false;
         if (this._before.has(read)) return true;
         const kept = this.items.slice(), item = History._of(read, 'before'), i = this.items.findIndex((x) => x.k === 'read' && x.at === read.at);
+        if (i >= 0 && this.items[i].f) item.f = this.items[i].f;
         if (i >= 0) this.items[i] = item; else this._add(item);
         if (!this._try('the list before the clear')) { this.items = kept; return false; }
         this._before.add(read);

@@ -6,11 +6,14 @@
  *
  *   /dev/shm/cat-faults/out.json            Faults writes, we read:   { v, at, scope, units, list, cleared }   (its handoff.js)
  *   POST /api/v1/faults                     the same members, made anew from what was checked here (server/API.md)
- *   /dev/shm/cat-clusters-faults/in.json    we write, Faults reads:   { v, at, texts: { '<address>:<CODE>': { ru, sure, care, by } } }
+ *   /dev/shm/cat-clusters-faults/in.json    we write, Faults reads:   { v, at, texts: { '<address>:<CODE>': { ru, sure, care, by } }, link, none }
+ *       link (0.45.1): how it stands with the list of the time `at`: 'off' (no paired server) | 'wait' (not sent yet) | 'late' (asked, and the
+ *       server did not take it: again later) | 'done'. none: { '<address>:<CODE>': why the server has no text for it (WHY) }
  *
  *   const job = new FaultsJob({ up, dataDir, log });  job.start();  job.stop()
  *
- * Without Faults, or without a paired server, nothing happens: one stat of a file that is not there, every 15 s.
+ * Without Faults nothing happens: one stat of a folder that is not there, every 15 s. Without a paired server its list is not looked at: the
+ * page there is told `off`, and that is all.
  *
  * Another app's file is anybody's: the folder no link and nobody else's to write to, the file its owner's, plain, no link, at most 64 KiB, every
  * member of the kind and size it should be, else the file counts for nothing until it changes. No name, path or address in it is followed.
@@ -20,6 +23,7 @@
  *   400, 409, 411, 413, 415, 422         done: the same bytes would be refused again
  *   401, 403, 429, 5xx, no answer        the link's own trouble: it waits by itself; after six in a row an hour's rest
  *   anything else (404: an older server) kept, again in a day (its Retry-After, when that is said to be sooner)
+ * A text that the server is still looking for, or had no room for ('soon', 'held'): the same list is asked about again, AGAIN later each.
  *
  * Log lines: 'faults: ' and counts and codes of answers, never what is stored in the car. Never throws. Plain Node 8 (the car's 8.16.2).
  */
@@ -29,8 +33,9 @@ const { writeFileAtomic } = require('./rec_store');
 
 const BASE = '/dev/shm', OUT_DIR = 'cat-faults', IN_DIR = 'cat-clusters-faults';
 const LOOK_MS = 15000, HOUR = 3600000, DAY = 86400000;
-const MAX_OUT = 65536, MAX_ANSWER = 262144, MAX_TEXTS = 250000, MAX_KEPT = 524288, DEADLINE_MS = 60000;      // bytes; Faults takes 256 KiB
+const MAX_OUT = 65536, MAX_ANSWER = 262144, MAX_TEXTS = 230000, MAX_KEPT = 524288, DEADLINE_MS = 60000;      // bytes; Faults takes 256 KiB
 const FAILS = 6;
+const AGAIN = [20 * 60000, 2 * HOUR, 12 * HOUR];
 const NEVER = [400, 409, 411, 413, 415, 422];
 const CODE = /^[0-9A-F]{6}$/, HOW = ['ok', 'refused', 'silent'];
 
@@ -78,6 +83,18 @@ function textsOf(j, list) {
     return out;
 }
 
+/** Why codes of this list have no text: BMW has no such code, or several texts for it; the server is looking, has no room today, does not know. */
+const WHY = ['bmw', 'many', 'soon', 'held', 'server'];
+function noneOf(j, list, texts) {
+    const out = {};
+    if (!plain(j) || j.v !== 1 || !plain(j.none)) return out;
+    list.forEach((x) => {
+        const k = x[0] + ':' + x[1], w = Object.prototype.hasOwnProperty.call(j.none, k) ? j.none[k] : null;
+        if (WHY.indexOf(w) >= 0 && !Object.prototype.hasOwnProperty.call(texts, k)) out[k] = w;
+    });
+    return out;
+}
+
 /** The bytes of a plain file of this owner, or null: a link, not a file, somebody else's, empty, over max. */
 function readPlain(file, max, uid) {
     let fd = null;
@@ -101,10 +118,14 @@ class FaultsJob {
         this.log = o.log || null;
         this.outDir = path.join(base, OUT_DIR);
         this.inDir = path.join(base, IN_DIR);
-        this.file = path.join(o.dataDir, 'faults.json');       // { v, done, out, back }: the last `at` that is settled, the list that waits, the last texts
+        this.file = path.join(o.dataDir, 'faults.json');       // { v, done, out, back, more }: the last `at` that is settled, the list that waits, the last answer, the list to ask about again
         this.done = 0;
         this.out = null;
-        this.back = null;
+        this.back = null;                                       // { v, at, texts, none }
+        this.more = null;                                       // { out, n: how often it was asked again, until: mono ms }
+        this.late = false;                                      // the server did not take the list that waits
+        this.off = 0;                                           // looks in a row without a paired server
+        this.handed = null;
         this.stamp = null;
         this.until = 0;                                         // mono ms before which nothing is asked
         this.fails = 0;
@@ -140,11 +161,13 @@ class FaultsJob {
         if (isTime(j.done)) this.done = j.done;
         const out = listOf(j.out);
         if (out && out.at !== this.done) this.out = out;
-        if (plain(j.back) && isTime(j.back.at) && plain(j.back.texts)) { this.back = { v: 1, at: j.back.at, texts: j.back.texts }; this._hand(); }
+        const more = plain(j.more) && isInt(j.more.n, 0, AGAIN.length - 1) ? listOf(j.more.out) : null;
+        if (more) this.more = { out: more, n: j.more.n, until: mono() + AGAIN[j.more.n] };
+        if (plain(j.back) && isTime(j.back.at) && plain(j.back.texts)) { this.back = { v: 1, at: j.back.at, texts: j.back.texts, none: plain(j.back.none) ? j.back.none : {} }; this._hand(); }
     }
     /** One write after another, each with what is true when its turn comes. */
     _save() {
-        this.writing = this.writing.then(() => writeFileAtomic(this.file, JSON.stringify({ v: 1, done: this.done, out: this.out, back: this.back }), { mode: 0o600 }))
+        this.writing = this.writing.then(() => writeFileAtomic(this.file, JSON.stringify({ v: 1, done: this.done, out: this.out, back: this.back, more: this.more && { out: this.more.out, n: this.more.n } }), { mode: 0o600 }))
             .then((err) => { if (err) this._say('warn', 'not kept: ' + (err.code || 'error')); }, () => { /* never */ });
         return this.writing;
     }
@@ -157,9 +180,16 @@ class FaultsJob {
     /** Has Faults read again? */
     _look() {
         try {
-            if (!this._ready()) return;
             const dir = fs.lstatSync(this.outDir);
             if (!dir.isDirectory() || (dir.mode & 0o022)) return;
+            if (!this._ready()) {
+                // (right after a start the link has not read yet which server it has)
+                if (++this.off === 2) this._hand();
+                return;
+            }
+            const was = this.off;
+            this.off = 0;
+            if (was > 1) this._hand();
             const file = path.join(this.outDir, 'out.json'), st = fs.lstatSync(file), stamp = [st.ino, st.size, st.mtime.getTime()].join(':');
             if (stamp === this.stamp) return;
             this.stamp = stamp;
@@ -167,36 +197,40 @@ class FaultsJob {
             if (!out) return this._once('a list that is not one: left alone');
             if (out.at === this.done || (this.out && this.out.at === out.at)) return;
             this.out = out;
+            this.more = null;
+            this.late = false;
             this._save();
+            this._hand();
             this.up.nudge();
         } catch (e) { if (e.code !== 'ENOENT') this._once('no look: ' + (e.code || 'error')); }
     }
 
     _dueIn() {
-        if (!this.out || this.busy || !this._ready()) return null;
-        return Math.max(0, Math.round(this.until - mono()));
+        if (!(this.out || this.more) || this.busy || !this._ready()) return null;
+        return Math.max(0, Math.round((this.out ? this.until : Math.max(this.until, this.more.until)) - mono()));
     }
 
     _run(get) {
-        const out = this.out;
+        const again = this.out ? null : this.more, out = this.out || (again && again.out);
         if (!out) return Promise.resolve();
         this.busy = true;
         const over = () => { this.busy = false; };
         return get('/api/v1/faults', { post: Buffer.from(JSON.stringify(out), 'utf8'), max: MAX_ANSWER, deadlineMs: DEADLINE_MS })
-            .then((a) => this._answer(a, out)).then(over, (e) => { this._say('error', 'the job: ' + (e && e.stack || e)); this.until = mono() + HOUR; over(); });
+            .then((a) => (again ? this._second(a, again) : this._answer(a, out))).then(over, (e) => { this._say('error', 'the job: ' + (e && e.stack || e)); this.until = mono() + HOUR; over(); });
     }
 
     _answer(a, out) {
         const s = a && (!a.err || a.err.code === 'EMSGSIZE') ? a.status : 0;         // too long an answer is an answer: taken, without its texts
         if (s >= 200 && s < 300) {
-            const texts = textsOf(a.json || (a.body && parse(a.body)), out.list);
-            this.back = { v: 1, at: out.at, texts };
-            this._hand();
+            const j = a.json || (a.body && parse(a.body)), texts = textsOf(j, out.list);
+            this.back = { v: 1, at: out.at, texts, none: noneOf(j, out.list, texts) };
             this._once('sent ' + out.list.length + ' of ' + out.units.length + ' units, ' + Object.keys(texts).length + ' texts back');
+            this.more = this._open() ? { out, n: 0, until: mono() + AGAIN[0] } : null;
             return this._settle(out);
         }
         this._once(s === 0 && a && a.err ? 'no answer: ' + String(a.err.code || 'error').slice(0, 32) : 'answered ' + s);
         if (NEVER.indexOf(s) >= 0) return this._settle(out);
+        if (!this.late) { this.late = true; this._hand(); }
         if (s === 0 || s === 401 || s === 403 || s === 429 || s >= 500) {
             if (++this.fails >= FAILS) { this.fails = 0; this.until = mono() + HOUR; }
             return undefined;
@@ -205,26 +239,50 @@ class FaultsJob {
         this.until = mono() + (later ? Math.min(DAY, Math.max(HOUR, later)) : DAY);
         return undefined;
     }
+    /** Is there a text that may come yet? */
+    _open() { const n = this.back.none; return Object.keys(n).some((k) => n[k] === 'soon' || n[k] === 'held'); }
+    /** The answer to a list that is known there already: its new texts, beside those that came before. Whatever went wrong: the next time, and then no more. */
+    _second(a, again) {
+        const s = a && !a.err ? a.status : 0, out = again.out;
+        if (this.more !== again) return undefined;                    // Faults has read again meanwhile
+        if (s >= 200 && s < 300 && this.back && this.back.at === out.at) {
+            const j = a.json || (a.body && parse(a.body)), texts = textsOf(j, out.list), had = Object.keys(this.back.texts).length;
+            const all = Object.assign({}, this.back.texts, texts), none = noneOf(j, out.list, all);
+            this.back = { v: 1, at: out.at, texts: textsOf({ v: 1, texts: all }, out.list), none };
+            this._once('asked again, ' + (Object.keys(this.back.texts).length - had) + ' more texts');
+        }
+        const n = again.n + 1;
+        this.more = n < AGAIN.length && this._open() ? { out, n, until: mono() + AGAIN[n] } : null;
+        this._hand();
+        return this._save();
+    }
     _settle(out) {
+        this.late = false;
         this.done = out.at;
         this.fails = 0;
         this.until = 0;
         if (this.out && this.out.at === out.at) this.out = null;      // Faults may have read again meanwhile
+        else this.more = null;
+        this._hand();
         return this._save();
     }
 
-    /** The texts into our own folder: made by us, no link, nobody else can write to it. */
+    /** The texts, and how it stands with the rest, into our own folder: made by us, no link, nobody else can write to it. */
     _hand() {
         try {
+            const back = this.back || { at: this.done, texts: {}, none: {} }, link = this.off > 1 ? 'off' : this.out ? (this.late ? 'late' : 'wait') : 'done';
+            const text = JSON.stringify({ v: 1, at: this.out ? this.out.at : back.at, texts: back.texts, link, none: back.none });
             let st = null;
             try { st = fs.lstatSync(this.inDir); } catch (e) { st = null; }
             if (!st) { fs.mkdirSync(this.inDir, 0o755); fs.chmodSync(this.inDir, 0o755); st = fs.lstatSync(this.inDir); }
             if (!st.isDirectory() || st.uid !== process.getuid() || (st.mode & 0o022)) return this._once('the folder for the texts is not ours');
             const file = path.join(this.inDir, 'in.json'), tmp = file + '.tmp';
+            if (text === this.handed && fs.existsSync(file)) return undefined;
             try { fs.unlinkSync(tmp); } catch (e) { /* none there */ }
-            fs.writeFileSync(tmp, JSON.stringify(this.back), { flag: 'wx', mode: 0o644 });
+            fs.writeFileSync(tmp, text, { flag: 'wx', mode: 0o644 });
             fs.chmodSync(tmp, 0o644);                              // whatever the process's umask is
             fs.renameSync(tmp, file);
+            this.handed = text;
         } catch (e) { this._once('the texts are not handed on: ' + (e.code || 'error')); }
         return undefined;
     }
@@ -232,4 +290,6 @@ class FaultsJob {
 
 FaultsJob.listOf = listOf;
 FaultsJob.textsOf = textsOf;
+FaultsJob.noneOf = noneOf;
+FaultsJob.AGAIN = AGAIN;
 module.exports = FaultsJob;

@@ -128,7 +128,7 @@ function look(w, name, o) {
         const unused = Object.keys(X.WORDS).filter((k) => !/^(no|noText|more)_|^was(Then)?$/.test(k) && src.indexOf("'" + base(k) + "'") < 0);
         eq(unused, [], 'text.js: no word that nobody says');
         ok(['now', 'was', 'seen', 'whatNow', 'whatWas', 'whatSeen', 'backNote', 'backWas', 'backWasNote', 'backSomeNote'].every((k) => X.WORDS[k + 'Then'] && (k === 'seen' || X.WORDS[k + 'Then'][1] !== X.WORDS[k][1])), 'what speaks of now has words for a list of before');
-        const WHYS = ['wait', 'late', 'soon', 'off', 'nobody', 'bmw', 'many', 'server', 'example'];
+        const WHYS = ['wait', 'late', 'soon', 'held', 'off', 'nobody', 'bmw', 'many', 'server', 'example'];
         eq(Object.keys(X.WORDS).filter((k) => /^(noText|more)_/.test(k)).sort(), WHYS.map((k) => 'noText_' + k).concat(WHYS.map((k) => 'more_' + k)).sort(), 'every reason why there are no words has its own, on the list and on the entry\'s page');
         const { REASONS } = require(path.join(APP, 'clear.js'));
         eq(REASONS.concat('link').filter((r) => !X.WORDS['no_' + r]), [], 'every reason of the gate has its words');
@@ -641,11 +641,20 @@ function look(w, name, o) {
         ok(sums(w2, 1, 1), 'after a start: the list', w2.all());
         await w2.tap('past', 300);
         ok(w2.has(/^Предположительно: Другой текст$/) && !errors(w2).length, 'after a start the texts are still there; without shared memory all goes on', w2.all());
+        /* the head unit was restarted before anybody took the list, and the car sleeps: the last list of the history is put out again */
+        const shm = path.join(d.shm, 'empty'), units3 = units(); units3.forEach((u) => { u.read = 'silent'; });
+        fs.mkdirSync(shm);
+        const w4 = await world(Object.assign({ lang: 'ru', units: units3 }, d, { shm }));
+        await w4.openPage(40000);
+        const again = JSON.parse(fs.readFileSync(path.join(shm, 'cat-faults', 'out.json'), 'utf8')), newest = w4.model.history.items.find((i) => i.k !== 'clear');
+        ok(w4.has(/^Включи зажигание$/) && again.at === newest.at && JSON.stringify(again.list) === JSON.stringify(newest.l) && again.units.length === newest.u.length, 'nobody had taken the list and shared memory is empty: it is put out again, with its own time', [again, w4.all()]);
+        const st4 = fs.statSync(path.join(shm, 'cat-faults', 'out.json')).ino; await w4.closePage(); await w4.openPage(3000);
+        eq(fs.statSync(path.join(shm, 'cat-faults', 'out.json')).ino, st4, '... once: one that is there is left alone');
         /* what can be reached from the file that reads it */
         const src = fs.readFileSync(path.join(APP, 'handoff.js'), 'utf8');
         eq((src.match(/require\('[^']+'\)/g) || []).sort(), ["require('./files')", "require('./mono')", "require('fs')", "require('path')"], 'handoff.js knows neither the reads nor the clear');
         const back = fs.readFileSync(path.join(APP, 'model.js'), 'utf8').match(/handoff\.\w+/g).sort();
-        eq(Array.from(new Set(back)), ['handoff.opened', 'handoff.publish', 'handoff.take', 'handoff.why'], 'the model gives the list, hears "there is something new" and asks why there are no words, nothing else');
+        eq(Array.from(new Set(back)), ['handoff.opened', 'handoff.publish', 'handoff.take', 'handoff.there', 'handoff.why'], 'the model gives the list, hears "there is something new" and asks why there are no words, nothing else');
         /* another's folder in our place */
         const d3 = dirs();
         fs.symlinkSync(d3.dir, path.join(d3.shm, 'cat-faults'));
@@ -654,6 +663,45 @@ function look(w, name, o) {
     }
     part('7. the hand-off', b);
 
+    {
+        /* why an entry has no words, as Cat Clusters says it: each in its own words, at once, never a bare "no explanation" */
+        const d = dirs(), w = await opened(d), dir = path.join(d.shm, 'cat-clusters-faults'), file = path.join(dir, 'in.json'), at = w.model.shown.at;
+        let tick = 0;
+        const put = (x) => { fs.writeFileSync(file, JSON.stringify(Object.assign({ v: 1, at, texts: {} }, x))); tick++; fs.utimesSync(file, 1800000000 + tick, 1800000000 + tick); };
+        await w.tap('past', 300);
+        ok(w.has(/^Расшифровка придёт, когда у машины будет интернет$/), 'nobody has answered yet: it is on its way', w.all());
+        await w.run(45000);
+        ok(w.has(/^Расшифровки нет: их приносит Cat Clusters$/), 'nobody answers at all: who brings them', w.all());
+        fs.mkdirSync(dir, 0o755); fs.chmodSync(dir, 0o755);
+        const said = {};
+        for (const [x, re] of [
+            [{ link: 'off', at: 0 }, /^Расшифровки нет: сервер не привязан$/], [{ link: 'wait' }, /^Расшифровка придёт, когда у машины будет интернет$/], [{ link: 'late' }, /^Сервер пока не ответил, спрошу ещё раз$/],
+            [{ link: 'done', none: { '99:E1A2B3': 'soon' } }, /^Сервер ищет, что это значит$/], [{ link: 'done', none: { '99:E1A2B3': 'held' } }, /^Расшифровка придёт позже$/], [{ link: 'done', none: { '99:E1A2B3': 'many' } }, /^У BMW для этого кода несколько описаний$/],
+            [{ link: 'done', none: { '99:E1A2B3': 'server' } }, /^Твой сервер не знает этого кода$/], [{ link: 'done' }, /^Твой сервер не знает этого кода$/], [{ link: 'done', none: { '99:E1A2B3': 'erase' } }, /^Твой сервер не знает этого кода$/],
+            [{ link: 'done', at: at - 1 }, /^Расшифровка придёт, когда у машины будет интернет$/], [{ link: 'done', none: { '99:E1A2B3': 'bmw' } }, /^Этого кода нет и у BMW$/], [{ link: 'off', at: 0, none: { '99:E1A2B3': 'bmw' } }, /^Этого кода нет и у BMW$/],
+        ]) { put(x); await w.run(4000); ok(w.has(re), 'the way is ' + JSON.stringify(x), w.all()); said[w.seen.map((t) => t.s).find((s) => re.test(s))] = true; }
+        eq(Object.keys(said).length, 8, 'eight different sentences');
+        put({ link: 'off', at: 0 }); await w.run(4000); await w.tap('e:99:E1A2B3', 300);
+        ok(w.has(/Привяжи его в Cat Clusters: «Ещё», «Сервер»\./), 'not linked: and where to do it', w.all());
+        put({ link: 'done', texts: { '99:E1A2B3': { ru: 'Выдуманный текст', sure: 'known', care: null, by: 'bmw' } } }); await w.run(4000);
+        ok(w.has(/^Выдуманный текст$/) && !w.has(/Привяжи/), 'a text that comes while the entry is open appears by itself', w.all());
+        eq(errors(w), [], 'no error');
+    }
+    {
+        /* many units that lost contact: together, only when not there now, only by what is known of the code */
+        const LOST = { E00001: 0x28, E00002: 0x28 }, MORE = { C00003: 0x28, B00004: 0x28, C00005: 0x2F };
+        const d = dirs(), w = await opened(Object.assign({ units: clean([{ a: HU, type: '0A0B63', dtcs: LOST }, { a: BDC, type: '0A0B40', dtcs: { '80402F': 0x28 } }]) }, d));
+        ok(sums(w, 0, 3) === false && w.has(/^Было раньше: 3, сейчас нет$/) && !w.target('lost'), 'two of them are not many', w.all());
+        Object.assign(w.car.units.get(HU).dtcs, MORE);
+        await w.tap('read', 9000);
+        ok(w.has(/^Есть 1 неисправность сейчас$/) && w.has(/^Блоки теряли связь: 3$/) && w.has(/^Было раньше: 2, сейчас нет$/) && w.target('e:99:C00005'), 'three and more: one row; the one that is there now stands by itself', w.all());
+        ok(w.has(/^Так бывает после перезапуска приборки или разряженного аккумулятора\.$/), 'and why that may be', w.all());
+        const F = require(path.join(APP, 'meaning.js')).lostContact, x = (a, code) => ({ a, code, st: 0x28 }), by = (text) => ({ by: 'bmw', text });
+        ok(['Нет связи с блоком', 'Сообщение (0x1) отсутствует, отправитель Проба', 'Message missing, transmitter example', 'Проба: потеря связи', 'Сообщение не актуально, получатель Проба'].every((t) => F(x(99, 'B00001'), by(t))), 'by the words of a text');
+        ok(['Датчик не отвечает правдоподобно', 'Обрыв провода выдуманного датчика', 'Сигнал выдуманного датчика недостоверен', 'Датчик: замыкание на массу', 'Связь есть'].every((t) => !F(x(99, 'E00001'), by(t))), 'and whatever else a text says, it is none, whatever the code looks like');
+        ok(F(x(24, 'CF0486'), { by: 'table', text: 'x' }) && !F(x(41, '480A12'), { by: 'table', text: 'Нет связи с блоком' }), 'of our own table by its line, not by its words');
+        eq(errors(w), [], 'no error');
+    }
     /* ---------------- 8. every page ---------------- */
     b = mark();
     for (const lang of ['ru', 'en']) {

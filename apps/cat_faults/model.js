@@ -63,6 +63,9 @@ class Model {
         this.trouble = null;
         this.from = this.beat;
         this.handoff.opened();
+        // shared memory is empty after a restart of the head unit, and nobody may have looked before it
+        const last = this.history.items.find((i) => i.k !== 'clear');
+        if (last && !this.handoff.there()) this.handoff.publish(Object.assign(Model.ofItem(last), { complete: true }), this.history.cleared);
         this._age(true);
         if (this.timer === null) this.timer = setInterval(() => this.tick(), TICK_MS);
         this.tick();
@@ -114,9 +117,9 @@ class Model {
         if (this.demo || !this.shown) return null;
         let at = null;
         for (const i of this.history.items) {
-            if (i.k === 'clear' || i.at < CLOCK_OK_MS || !i.u.some((u) => u[0] === x.a && u[2] === 'ok')) continue;
+            if (i.k === 'clear' || (i.f || i.at) < CLOCK_OK_MS || !i.u.some((u) => u[0] === x.a && u[2] === 'ok')) continue;
             if (!i.l.some((e) => e[0] === x.a && e[1] === x.code)) break;
-            at = i.at;
+            at = i.f || i.at;
         }
         return at !== null && this.shown.at - at > 3600000 ? at : null;
     }

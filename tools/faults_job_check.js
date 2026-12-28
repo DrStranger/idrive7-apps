@@ -6,7 +6,7 @@
  *   node tools/faults_job_check.js [--verbose]        exit 1 on any failure
  *
  *   1. what counts as a list, what as texts: every member spoiled in turn     2. whose file: links, folders, sizes, kinds
- *   3. one list, one request; each answer's rule; a restart in the middle     4. nothing without a server, nothing without Faults
+ *   3. one list, one request; each answer's rule; a restart in the middle; why there is no text, and asked again     4. nothing without a server, nothing without Faults
  *   5. over a real TLS connection: the bytes of the request, the answer in the other app
  *   6. neither side can reach the clear or the car
  * Node 8 or later (part 5 needs the openssl command, or TEST_PKI_DIR: tools/lib/test_pki.js).
@@ -226,13 +226,53 @@ async function rules() {
     part('3. one list, one request');
 }
 
+/* ---------------- 3b ---------------- */
+/** Why there is no text: what the server says of it, and the same list asked about again. */
+async function reasons() {
+    const N = FaultsJob.noneOf, list = [[18, '140110', 9], [64, '80402F', 40], [99, 'ABC001', 8]], t = { ru: 'Проба', sure: 'known', care: null, by: 'bmw' };
+    ok(same(N({ v: 1, none: { '18:140110': 'soon', '64:80402F': 'bmw', '99:ABC001': 'run', '1:ABCDEF': 'bmw', __proto__: 'bmw' } }, list, { '64:80402F': t }), { '18:140110': 'soon' }), 'why: words of ours, for codes of the list that have no text');
+    ok([null, {}, { v: 2, none: { '18:140110': 'soon' } }, { v: 1, none: ['soon'] }, { v: 1, none: { '18:140110': ['soon'] } }].every((x) => same(N(x, list, {}), {})), 'anything else is nothing');
+    const LONG = Object.assign(LIST(), { list: [[18, '140110', 9], [64, '80402F', 40]] }), SAID = (texts, none) => ({ status: 200, json: { ok: true, v: 1, stored: 'same', texts, none } });
+    let w = world().start(); w.put(LONG); w.job._look();
+    ok(w.other.take(() => true) && w.other.why('18:140110', T0) === 'wait' && w.other.why('18:140110', T0 + 1) === 'wait', 'a list that waits: the page says so');
+    w.answers.push({ status: 503 }); await w.turn();
+    ok(w.other.take(() => true) && w.other.why('18:140110', T0) === 'late', 'the server did not take it: that');
+    w.answers.push(SAID({}, { '18:140110': 'soon', '64:80402F': 'many' })); await w.turn();
+    ok(w.other.take(() => true) && w.other.why('18:140110', T0) === 'soon' && w.other.why('64:80402F', T0) === 'many' && w.other.why('99:ABC001', T0) === 'server' && w.other.why('18:140110', T0 + 1) === 'wait', 'it is there: each code has its own reason; a newer list waits');
+    ok(w.sent.length === 2 && w.jobs[0].dueIn() > 19 * 60000 && !w.job.out, 'one that the server looks for: asked again in twenty minutes');
+    shift += 21 * 60000; w.answers.push(SAID({ '18:140110': t }, { '64:80402F': 'many' }));
+    ok((await w.turn()) && w.sent[2].body === w.sent[1].body && w.other.take(() => true) && w.other.texts()['18:140110'].ru === 'Проба', '... the same list, and its text comes to the page by itself', w.sent);
+    shift += 40 * DAY; ok(!(await w.turn()) && w.jobs[0].dueIn() === null, '... then nothing more');
+    // never found; a restart in the middle
+    w = world().start(); w.put(LONG); w.job._look(); w.answers.push(SAID({ '64:80402F': t }, { '18:140110': 'held' })); await w.turn();
+    let v = world({ dir: w.dir }).start();
+    ok(v.jobs[0].dueIn() > 19 * 60000 && v.other.take(() => true) && v.other.why('18:140110', T0) === 'held', 'after a restart it is still known');
+    let times = 0;
+    for (const h of [0.4, 2.1, 12.1]) { shift += h * HOUR; v.answers.push(times === 1 ? { status: 503 } : SAID({}, { '18:140110': 'held', '64:80402F': 'server' })); if (await v.turn()) times++; }
+    shift += 40 * DAY;
+    ok(times === 3 && !(await v.turn()), 'three times in all, whatever the answers are', times);
+    const last = JSON.parse(fs.readFileSync(v.in, 'utf8'));
+    ok(last.link === 'done' && last.texts['64:80402F'].ru === 'Проба' && !last.none['64:80402F'], 'a text that was there stays, whatever a later answer lacks', last);
+    // a newer read ends it
+    w = world().start(); w.put(LONG); w.job._look(); w.answers.push(SAID({}, { '18:140110': 'soon' })); await w.turn();
+    w.put(Object.assign({}, LONG, { at: T0 + 1000 })); w.job._look(); w.answers.push(SAID({}, {})); await w.turn(); shift += DAY;
+    ok(w.sent.length === 2 && !(await w.turn()), 'a newer read takes its place');
+    part('3b. why there is no text');
+}
+
 /* ---------------- 4 ---------------- */
 async function nothing() {
     for (const view of [null, { host: '', paired: false }, { host: 'rec.test', paired: false }]) {
         const w = world({ view }).start(); w.other.publish(READ(T0), null); w.job._look();
         ok(!(await w.turn()) && !w.job.out && !fs.existsSync(w.job.file) && !fs.existsSync(path.dirname(w.in)) && !w.logs.length, 'no paired server (' + JSON.stringify(view) + '): not looked at, nothing written');
+        ok(w.other.take(() => true) === false && w.other.why('18:140110', T0) === 'wait', '... and nothing is said yet: right after a start nobody knows');
+        w.job._look();
+        ok(!(await w.turn()) && !w.job.out && !fs.existsSync(w.job.file) && !w.logs.length && fs.readFileSync(w.in, 'utf8') === '{"v":1,"at":0,"texts":{},"link":"off","none":{}}', 'still none 15 s later: the other app is told so, the list is not looked at', w.logs);
+        ok(w.other.take(() => true) && w.other.why('18:140110', T0) === 'off', '... and says that no server is linked');
         w.view = { host: 'rec.test', paired: true }; w.job._look(); w.answers.push(OK());
+        w.other.take(() => true); ok(w.other.why('18:140110', T0) === 'wait', 'paired later: on its way');
         ok(await w.turn(), 'paired later: the list that is there goes');
+        ok(w.other.take(() => true) && w.other.why('18:140110', T0) === 'server', '... and the server knows nothing of it');
     }
     let w = world().start(); w.job._look();
     ok(!(await w.turn()) && !w.logs.length && !fs.existsSync(w.job.file) && same(fs.readdirSync(w.shm), []), 'no Faults: nothing at all');
@@ -241,6 +281,13 @@ async function nothing() {
     // a list over the caps, a demo, a broken read are never handed on
     w = world();
     ok(!w.other.publish(Object.assign(READ(T0), { complete: false }), null) && !w.other.publish(Object.assign(READ(T0), { over: true }), null) && !fs.existsSync(w.out), 'a read that broke off or was cut is not handed on');
+    // nobody answers at all: Cat Clusters is not there, or an older one
+    w = world(); w.other.publish(READ(T0), null);
+    ok(w.other.why('18:140110', T0) === 'wait', 'no Cat Clusters: at first nobody knows'); shift += 41000;
+    ok(w.other.why('18:140110', T0) === 'nobody', '... then the page may say so'); w.other.opened();
+    ok(w.other.why('18:140110', T0) === 'wait', '... and it gets its time again when the page is opened');
+    fs.mkdirSync(path.dirname(w.in)); fs.writeFileSync(w.in, JSON.stringify({ v: 1, at: T0, texts: { '18:140110': { ru: 'Проба', sure: 'known', care: null, by: 'bmw' } } })); shift += 41000;
+    ok(w.other.take(() => true) && w.other.texts()['18:140110'].ru === 'Проба' && w.other.why('18:140111', T0) === 'nobody', 'an older Cat Clusters: its texts are taken, and it says nothing of the way');
     part('4. nothing without a server, nothing without Faults');
 }
 
@@ -270,7 +317,7 @@ async function wire() {
     replies.push([200, { ok: true, v: 1, stored: 'new', texts: { '18:140110': { ru: 'Проба пути', sure: 'likely', care: null, by: 'table' } } }]);
     w.other.publish(READ(T0), null);
     up.start(); job.start();
-    const took = await until(() => { job._look(); return w.other.take(() => true); });
+    const took = await until(() => { job._look(); w.other.take(() => true); return Object.keys(w.other.texts()).length; });
     ok(took && w.other.texts()['18:140110'].ru === 'Проба пути', 'the whole way: a read in Faults, a request, its text back in Faults', w.logs);
     const r = reqs[0] || { headers: {} }, h = r.headers;
     ok(r.method === 'POST' && r.url === '/api/v1/faults' && h.authorization === 'Bearer ' + key && h['x-car-id'] === 'car-3f9a2c' && h['x-car-now'] === String(T0 + 5000) &&
@@ -299,7 +346,7 @@ function walls() {
     const text = fs.readFileSync(path.join(SHARED, 'faults_job.js'), 'utf8'), hand = fs.readFileSync(path.join(APP, 'handoff.js'), 'utf8');
     const req = (t) => (t.match(/require\('([^']+)'\)/g) || []).map((x) => x.slice(9, -2)).sort();
     ok(same(req(text), ['./rec_store', 'fs', 'path']), 'the carrier requires files and the recorder\'s formats, no transport', req(text));
-    ok(same(req(hand), ['./files', 'fs', 'path']), 'nor does the other side', req(hand));
+    ok(same(req(hand), ['./files', './mono', 'fs', 'path']), 'nor does the other side', req(hand));
     ok(!/child_process|eval\(|new Function|InternalTasu|UDS|\b14 ?FF/i.test(text.replace(/\/\*[\s\S]*?\*\//g, '')), 'and nothing in it runs or sends to the car');
     const spec = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps', 'cat_clusters', 'app.json'), 'utf8')), main = fs.readFileSync(path.join(ROOT, 'apps', 'cat_clusters', 'main.js'), 'utf8');
     ok(spec.shared.filter((x) => x === 'faults_job.js').length === 1 && (main.match(/faults_job'/g) || []).length === 1, 'Cat Clusters packs it and starts it once');
@@ -309,7 +356,7 @@ function walls() {
 
 (async () => {
     process.on('unhandledRejection', (e) => { ok(false, 'unhandled: ' + (e && e.stack || e)); });
-    shapes(); await whose(); await rules(); await nothing(); await wire(); walls();
+    shapes(); await whose(); await rules(); await reasons(); await nothing(); await wire(); walls();
 })().catch((e) => ok(false, 'the check itself: ' + (e && e.stack || e))).then(() => {
     try { execFileSync('chmod', ['-R', 'u+rwx', TMP]); execFileSync('rm', ['-rf', TMP]); } catch (e) { /* left */ }
     console.log(good + ' ok, ' + bad + ' failed');
