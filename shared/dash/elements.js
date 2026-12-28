@@ -19,7 +19,7 @@ const LIMITS = {
     elements: 64, texts: 48, groups: 8, name: 24, text: 80, bytes: 65536, edit: 4096, thumb: 49152,
     layers: 28, connLayers: 8,          // hud.js LAYER_BUDGET; connections 0..2 for the dashboard, 3 for the warning's plate
     area: 1.7,                          // shaded area in panels: the heaviest built-in theme (Rally) has 1.69
-    shader: 6800,                       // tokens x loops x share of the panel: M view has 6,825 and drives, 8,306 took a cluster down
+    shader: 6800,                       // tokens x loops x share of the panel: M view had 6,825 up to 0.45.0, 8,306 took a cluster down
     moving: 14,                         // shader layers that change while driving
     pixels: 9 * 1048576,                // the renderer's 16 MiB are for all apps
     fonts: 8,                           // face and size pairs

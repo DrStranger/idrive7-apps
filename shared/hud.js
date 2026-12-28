@@ -101,14 +101,13 @@
  *             card's top edge, y = a x^2 + b x + c), "cardCutR" [cx, cy, r] (the right card's lower outer corner cut on
  *             that circle, in the mirrored left frame), "cardFill" 0..1 (grey level, 0 = black: outline only), "blade" { xm, ym,
  *             kTop, kBot, round } (the left rev blade's outer edge, as mtach; the card ends "bladeGap" px before it),
- *             "line" [x0, y, x1, cap], "tyres" [cx, cy, scale] (the tyre block's car glyph and dividers; the eight
- *             readouts are text widgets with {{tyreP:FL}} .. {{tyreT:RR}} and {{u:pressure}}), "gaugeL" / "gaugeR" { cx, cy, r, (a dial as the M8's: a thin glass bracket whose outer edge is the circle cx, cy, r, lit from the bottom up to the value, drawn over the card; the right one is the left one's mirror)
+ *             "line" [x0, y, x1, cap], "gaugeL" / "gaugeR" { cx, cy, r, (a dial as the M8's: a thin glass bracket whose outer edge is the circle cx, cy, r, lit from the bottom up to the value, drawn over the card; the right one is the left one's mirror)
  *             signal, min, max }, "mark" [x, y, scale], "segbars" [{ x, y, w, h, max, signal } x up to 4] (the
  *             setup level bars, "segSlant" px; the segment at round(signal) is red). Positions in target px.
  *   mtach     effect layer; the M rev bar: "side" left|right, "max" rpm, and in target px for the LEFT bar
  *             "y0" (0 rpm), "y8" (max), "ym" (the bend), "xm" (outer edge x at the bend; the right bar gives
  *             its own, mirrored), "kTop" / "kBot" (x per y px above / below the bend), "round", "wBot" / "wTop" / "wBend"
- *   mview     effect layer; the whole M view theme (shaders.js mview, layout made by design/gen_mview.py): "path" (the
+ *   mview     effect layer; the whole M view theme (fx_parts.js mview, layout made by design/gen_mview.py): "path" (the
  *             left scale's line, target px, at most 32 points, its corners already rounded; the right scale is its
  *             mirror), "scale" [arc length at 0, at the top mark], "dial" [x, y, r] and "dialAng" [full, empty] (the fuel
  *             dial; the oil one is its mirror), "line" [x0, x1, y, bottom line end x]; speed 0..MVIEW_SPEED, revs
@@ -118,13 +117,13 @@
  *             toggled on mapUp opens and closes the window by u_hole alone, without a rebuild. "mapStrict": true with it
  *             (0.39.0, Map: a window over most of the cluster): the window is open only while the map is really in it
  *             (waze.js strict(): no grace, closed at every rebuild until the map is there again)
- *   vdash     effect layer; the whole Vector theme (shaders.js vdash, layout made by design/gen_vector.py): "tach" [cx, cy,
+ *   vdash     effect layer; the whole Vector theme (fx_parts.js vdash, layout made by design/gen_vector.py): "tach" [cx, cy,
  *             inner r, outer r, start deg, sweep deg, segments] (revs 0..VDASH_RPM), "segs" (the bracket lines, at most
  *             20: [x0, y0, x1, y1, width, brightness 0..1]), "rings" (at most 4: {cx, cy, r, signal, min, max, color
  *             [r, g, b] 0..1}), "bars" (at most 3, gone while the map shows: {x, y, w, signal, min, max}), "panel" [x, y,
  *             w, h] (the music panel's plate), "vinyl" [cx, cy, r] (red label while something plays), "prog" [x, y, w]
  *             (the track's progress); the map window as fill ("hole", "holeWhen") with its corners cut "holeCut" px
- *   rim       effect layer; the Map theme's frame round a map that fills the cluster (shaders.js rim, layout made by
+ *   rim       effect layer; the Map theme's frame round a map that fills the cluster (fx_parts.js rimOwn, layout made by
  *             design/make_bigmap.py; 0.39.0). "line" [[x, y], [x, y, radius], ... [x, y]] (target px): the left half of the
  *             outline from the middle of the bottom to the middle of the top by its corners, at most 3 of them; the right
  *             half is its mirror. On it the speed (left) and the revs (right), both from "zero" (x on the bottom piece) to
@@ -446,7 +445,7 @@ const visible = require('./visible');
 const sun = require('./sun');
 const hudText = require('./hud_text');            // per target: this.text = hudText.of(this.target)
 const { paintIcon } = require('./icons');
-const { RIM_POINTS, rimLine, rimAt, rimScale } = require('./dash/rim');      // the Map theme's line (widget "rim"), shared with the own dashboards' format
+const { rimLine, rimAt, rimScale } = require('./dash/rim');      // the Map theme's line (widget "rim"), shared with the own dashboards' format
 const shaders = require('./shaders');
 const FxParts = require('./fx_parts');            // 0.45.1: a theme's big drawings as a few small layers
 const calibration = require('./calibration');
@@ -626,7 +625,7 @@ const MVIEW_SPEED = { us: 200, metric: 330 };
 const VDASH_RPM = 8000;            // the Vector theme's rev counter: 0..8
 const RIM_OIL = [50, 150];         // its oil gauge, C
 const RIM_NIGHT = 0.75;            // its glow at night (the pointers keep theirs; its whites: the theme's nightDim)
-const RIM_SHADES = 6;              // its dark grounds at most (shaders.js rim u_shade)
+const RIM_SHADES = 6;              // its dark grounds at most (fx_parts.js rimOwn u_shade)
 const MEDIA_IF = 'de.bmw.infotainment.hmi.hmimediastate.HmiMediaState';   // the head unit's now playing (front)
 const MEDIA_TYPES = { 1: 'ARTIST', 2: 'ALBUM', 3: 'TITLE' };
 // CarPlay's player (its own item: the song's title, artist, album): HmiMediaState carries only the artist and the album
@@ -4291,21 +4290,6 @@ class HudApp {
             this._lookColor(x, 'u_frame', 'frame');
         } else if (w.type === 'rim') {
             const us = this.setting('units') === 'us', map = w.look === 'map', px = (k, v) => (isNum(t[k]) ? t[k] : v);
-            if (!map) {      // the Map theme's own look (fx_parts.js rimmap) has its line in its source
-                const L = rimLine(w.line), sc = rimScale(w, L), pts = [], arc = [], cum = L.cum.slice(0, RIM_POINTS);
-                for (let i = 0; i < RIM_POINTS; i++) {
-                    const q = L.pts[Math.min(i, L.pts.length - 1)], g = L.arcs[i];
-                    pts.push(q[0] - w.x, q[1] - w.y);
-                    arc.push(g ? g[0] - w.x : 0, g ? g[1] - w.y : 0, g ? g[2] : 0, g ? g[3] : 0);
-                    if (cum[i] === undefined) cum.push(L.len);
-                }
-                c.uniform(ref, 'u_size', [w.w, w.h]);
-                c.uniform(ref, 'u_path', pts, { type: 'vec2' });
-                c.uniform(ref, 'u_arc', arc, { type: 'vec4' });
-                c.uniform(ref, 'u_cum', cum, { type: 'float' });
-                c.uniform(ref, 'u_scale', [sc[0], sc[1], L.len, w.glow]);
-                c.uniform(ref, 'u_side', w.gauges || [0, 0, 40, 0]);
-            }
             const sp = us ? w.speed.us : w.speed.metric, st = sp.steps, n = sp.marks.length - 1;
             const wide = sp.marks.findIndex((v) => v >= 100);
             c.uniform(ref, 'u_tickL', [n].concat(st.slice(0, 3)));
@@ -4319,7 +4303,7 @@ class HudApp {
                 c.uniform(ref, 'u_rim', [px('rimPx', 5.6) / 2, px('rimBand', 0), px('rimGlow', 1), w.reach]);
                 c.uniform(ref, 'u_rimC', rgb(color(t, 'rim')));
                 c.uniform(ref, 'u_tip', rgb(color(t, 'tip')));
-            } else c.uniform(ref, 'u_melt', w.melt || [60, 40, 46, 90]);
+            }
             c.uniform(ref, 'u_line', rgb(color(t, w.lineColor || 'line')));
             c.uniform(ref, 'u_glow', rgb(color(t, w.glowColor || 'arc')));
             c.uniform(ref, 'u_hot', rgb(t.hot));

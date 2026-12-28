@@ -27,9 +27,12 @@
  * layer's share of the 1920 x 720 panel. Dyno 0.14.0's whole-panel "tiles" (load 8306) dropped the cluster, yet M's
  * mdash (8748) holds: static counts don't explain Dyno, so they stay numbers.
  *
- * The panel's own line (0.45.1). Map of 0.45.0 took the display of the owner's car (an F40) down both times it was shown, about
- * two seconds after its layer was made; every other theme shown that day stayed up. Which of its figures did it, a static
- * count cannot say, so a built-in theme may not go beyond what stayed up on that car. A failure, no warning (RAN):
+ * The panel's own line (0.45.1). The theme Map as 0.45.0 drew it (one whole-panel shader, tools/fixtures/shaders/rimmap_0_45_0.glsl)
+ * took the display of the owner's car (an F40) down both times it was shown there, one and two seconds after it went up. Every
+ * other theme shown that day stayed up: Track for hours, Sport and BMW + map for some seconds, none longer. What in that shader
+ * did it is not known: its compile time, the time of a pass or a fault of the driver, and no single figure tells it from those
+ * that lived (Map of 0.44: 45 vectors, load 4632, up for a minute and a half; Sport: 6942 tokens, load 6364, up for nine seconds).
+ * So there are two rules for a built-in theme, each a failure and no warning. One: nothing beyond the figures of what stayed up (RAN):
  *   uniform vectors of one shader  33    Track's "frame" (boxes), hours of driving. Map's line had 43 (45 in 0.44.0, up for two
  *                                        minutes), M view 68, Vector 63 (neither was ever shown there); about 70 is the G21 above
  *   loop load of one layer       3690    the same frame: 4025 tokens of work a pixel on 1920 x 660
@@ -40,8 +43,12 @@
  *                                        comes, and a pass of 1.2 s restarts the display (cluster-render's README): eight
  *                                        seconds are enough to show that this got through, not that its load may stay for hours
  * No margin over them. They are static counts of a shader's text, not times measured on the cluster: inside them is "no more
- * than what has run", not "safe" (Map of 0.45.0 was inside the last one). ON_TRIAL: themes known to be beyond the line, shown
- * for the first time only while parked, on trial; listed ("T"), no failure. Anything else beyond it fails.
+ * than what has run", not "safe". ON_TRIAL: built-in themes let past this line all the same; the app may show them only parked, on
+ * trial, and they are listed ("T") and no failure. None now.
+ * Two: no layer over a quarter of the panel (CONSTRUCT_AREA) has what that shader had and Track's whole-panel frame has not
+ * (constructs()): sin, cos or atan inside a loop, and a loop that picks an element of a uniform array by an "if". That they are to
+ * blame is a guess, and not the only one: Track's G-ball, a small layer, picks an element that way too. Doing without costs nothing
+ * (shared/fx_parts.js writes the shape into the source).
  *
  *   node tools/shader_budget.js --themes   the built-in panel themes against that line, one row each
  *   node tools/shader_budget.js        every shader in shared/shaders.js: reads, tokens, uniform vectors, loop work
@@ -80,6 +87,7 @@ const HUD_UNIFORMS = 20;     // the HUD rule (see the header)
 const NAME_COL = 10;
 const RAN = { uniforms: 33, load: 3690, theme: 4497, tokens: 7648 };      // on the owner's car (see the header)
 const ON_TRIAL = [];
+const CONSTRUCT_AREA = PANEL / 4;
 
 /** The source as the GPU compiles it: no comments, #define NAME / #ifdef / #ifndef / #else / #endif applied. */
 function preprocess(src) {
@@ -173,6 +181,41 @@ function measure(src) {
     return { reads: r.reads, tokens: r.tokens, work: r.work, uniforms: u.declared, packed: u.packed };
 }
 
+/** The end of the statement or block that starts at i. */
+function statement(code, i) {
+    while (/\s/.test(code[i] || '')) i++;
+    if (code[i] === '{') return block(code, i + 1).end;
+    const nested = code.slice(i).match(/^(for|if)\s*\(/);
+    if (nested) return statement(code, group(code, i + nested[0].length));
+    const e = code.indexOf(';', i);
+    return e < 0 ? code.length : e + 1;
+}
+/** The index after the ")" that closes the "(" just before i. */
+function group(code, i) {
+    for (let d = 1; d && i < code.length; i++) { if (code[i] === '(') d++; else if (code[i] === ')') d--; }
+    return i;
+}
+/**
+ * What a large panel layer must do without (the header): [text], [] when it has none. A function called in a loop counts with its body; an
+ * index is a loop's when it is not a plain number.
+ */
+function constructs(src) {
+    const code = preprocess(src), out = [], TRIG = /\b(sin|cos|tan|asin|acos|atan)\s*\(/, bodies = {};
+    let m;
+    const head = /\b(?:void|bool|int|float|vec[234]|mat[234])\s+(\w+)\s*\([^)]*\)\s*\{/g;
+    while ((m = head.exec(code))) { const b = block(code, head.lastIndex); bodies[m[1]] = b.body; head.lastIndex = b.end; }
+    const trig = (text, seen) => TRIG.test(text) || Object.keys(bodies).some((n) => seen.indexOf(n) < 0 && new RegExp('\\b' + n + '\\s*\\(').test(text) && trig(bodies[n], seen.concat(n)));
+    const each = (text, word, fn) => { const re = new RegExp('\\b' + word + '\\s*\\(', 'g'); let q; while ((q = re.exec(text))) { const from = group(text, re.lastIndex); fn(text.slice(from, statement(text, from))); } };
+    const arrays = (code.match(/uniform\s+(?:\w+\s+)+\w+\s*\[/g) || []).map((d) => d.match(/(\w+)\s*\[$/)[1]);
+    each(code, 'for', (body) => {
+        if (trig(body, [])) out.push('trigonometry in a loop');
+        each(body, 'if', (then) => {
+            if (arrays.some((n) => new RegExp('=[^=;]*\\b' + n + '\\s*\\[\\s*(?!\\d+\\s*\\])').test(then))) out.push('a uniform array\'s element picked by an "if" in a loop');
+        });
+    });
+    return out.filter((t, i) => out.indexOf(t) === i);
+}
+
 /** { declared, packed } uniform vectors of preprocessed code (see the header). The packing follows GLSL ES 1.00
  *  Appendix A.7 in its counting: whole rows for vec4, mat2 (2), mat4 (4), mat3 (3) and vec3 (columns 0..2), then vec2s two to a
  *  row, then floats into the free 4th columns of the vec3 / mat3 rows, the half row a lone vec2 leaves, and new rows. */
@@ -230,12 +273,13 @@ function shows(w, st) {
     return (w.toggle ? is(w.toggle) : true) && [].concat(w.showWhen || []).every(is);
 }
 /**
- * What a panel layout asks of the display: { uniforms, load, theme, tokens, layers, at: { figure: where }, over: [figures beyond RAN] }.
+ * What a panel layout asks of the display: { uniforms, load, theme, tokens, layers, at: { figure: where }, over: [figures beyond RAN],
+ * has: [constructs it must do without] }.
  * theme: the sum of the layers' loop loads at the worst moment (map or none, a warning's box or none), theme and tokens for
  * the worst holiday.
  */
 function themeLoad(layout) {
-    const out = { uniforms: 0, load: 0, theme: 0, tokens: 0, layers: 0, at: {}, over: [] }, memo = {};
+    const out = { uniforms: 0, load: 0, theme: 0, tokens: 0, layers: 0, at: {}, over: [], has: [] }, memo = {};
     const cost = (p) => memo[p.fs + p.w + 'x' + p.h] || (memo[p.fs + p.w + 'x' + p.h] = layer(p.fs, p.w, p.h, 'panel'));
     const widgets = layout.widgets || [], looks = widgets.some((w) => w.type === 'deco') ? DECO_LOOKS : [0];
     const most = (k, v, at) => { if (v > out[k]) { out[k] = v; out.at[k] = at; } };
@@ -245,7 +289,7 @@ function themeLoad(layout) {
         widgets.forEach((w) => layersOf(w, { deco }).forEach((p) => {
             const m = cost(p);
             most('uniforms', m.uniforms, w.id); most('load', m.load, w.id);
-            if (!seen[p.fs]) { seen[p.fs] = true; tokens += m.tokens; }
+            if (!seen[p.fs]) { seen[p.fs] = true; tokens += m.tokens; if (p.w * p.h > CONSTRUCT_AREA) constructs(p.fs).forEach((t) => { if (out.has.indexOf(w.id + ': ' + t) < 0) out.has.push(w.id + ': ' + t); }); }
         }));
         most('tokens', tokens, deco ? 'holiday ' + deco : 'all shaders');
         [false, true].forEach((map) => [null, 'amber', 'red'].forEach((alert) => {
@@ -301,7 +345,7 @@ function undeclared(src) {
     return Object.keys(bad);
 }
 
-module.exports = { RAN, ON_TRIAL, themeLoad, layersOf, measure, layer, compile, undeclared, uniformVectors, READS_GOOD, READS_CRASH, TOKENS_GOOD, HUD_UNIFORMS };
+module.exports = { RAN, ON_TRIAL, themeLoad, layersOf, constructs, measure, layer, compile, undeclared, uniformVectors, READS_GOOD, READS_CRASH, TOKENS_GOOD, HUD_UNIFORMS };
 
 if (require.main === module) {
     // every effect layer of every built-in layout, at its real size (layouts are plain JSON). An app keeps one data
@@ -355,11 +399,12 @@ if (require.main === module) {
     let trial = 0;
     themes.forEach((t) => {
         const known = ON_TRIAL.indexOf(t.name) >= 0;
+        if (t.has.length) { worst = 'crash'; console.log('X ' + ('panel/' + t.name).padEnd(16) + t.has.join('; ')); }
         if (!t.over.length) { if (known) { worst = 'crash'; console.log('X ' + t.name + ' is inside the line: take it off ON_TRIAL'); } return; }
         if (known) trial++; else worst = 'crash';
         console.log((known ? 'T ' : 'X ') + ('panel/' + t.name).padEnd(16) + 'beyond what ran on the owner\'s car: ' + t.over.map((k) => names[k] + ' ' + t[k] + ' (' + t.at[k] + '), ran: ' + RAN[k]).join('; ') + (known ? ': on trial, parked first' : ''));
     });
-    if (themes.length && themes.length - trial > 0 && worst !== 'crash') console.log('panel: ' + (themes.length - trial) + ' of ' + themes.length + ' themes ask no more than what ran on the owner\'s car' + (trial ? ', ' + trial + ' on trial' : ''));
+    if (themes.length && themes.length - trial > 0 && worst !== 'crash') console.log('panel: ' + (themes.length - trial) + ' of ' + themes.length + ' themes ask no more than what ran on the owner\'s car, and have nothing of the shader that failed there' + (trial ? ', ' + trial + ' on trial' : ''));
     // no layouts at all means the folders moved again and the check passed on nothing
     if (!found) { console.log('X no built-in layouts under apps/*/panel/layouts or apps/*/hud/layouts'); worst = 'crash'; }
     if (process.argv.includes('--uniforms')) {

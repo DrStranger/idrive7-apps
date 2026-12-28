@@ -32,6 +32,7 @@ function ok(cond, what, why) {
 
 const shaders = require(path.join(ROOT, 'shared', 'shaders.js'));
 const budget = require('./shader_budget.js');
+const FxParts = require(path.join(ROOT, 'shared', 'fx_parts.js'));
 const quote = (s) => "'" + s.replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "'";
 /** faces.js's lines of SHEETS, from the font files. */
 function sheetLines(names) {
@@ -40,7 +41,13 @@ function sheetLines(names) {
         return '    ' + n + ': [' + [d.size, d.cellHeight, d.baseline, quote(ks.join('')), quote(ks.map((k) => d.glyphs[k].advance).join(' '))].join(', ') + '],';
     }).join('\n');
 }
-const weightOf = (type) => budget.measure(shaders[type]).work;
+/** An own dashboard's rim as the compiler writes it: the engine draws it by the layers of shared/fx_parts.js. */
+const rimParts = () => {
+    const G = require(path.join(DASH, 'rim.js')).FRAME;
+    return FxParts.parts({ type: 'rim', x: 0, y: 0, w: 1920, h: 660, line: G.line, zero: G.zero, top: G.top, glow: G.glow, gauges: G.gauges, melt: G.melt });
+};
+/** What one pixel of the element costs, over all its layers. */
+const weightOf = (type) => (type === 'rim' ? Math.round(rimParts().reduce((a, p) => a + budget.measure(p.fs).work * p.w * p.h, 0) / (1920 * 660)) : budget.measure(shaders[type]).work);
 function writeTables() {
     const f = path.join(DASH, 'faces.js'), src = read(f), names = [];
     src.replace(/sheets: \[([^\]]*)\]/g, (m, a) => { a.split(',').forEach((x) => names.push(x.trim().replace(/'/g, ''))); return m; });

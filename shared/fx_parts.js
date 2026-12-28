@@ -108,12 +108,20 @@ void run(vec2 a, vec2 t, float len, float s0) {
     float l = length(c);
     if (l < best) { best = l; s = s0 + h; sd = t.x * c.y - t.y * c.x; }
 }
-void bend(vec2 o, float r, vec2 u, float sw, float s0) {
+// m: from the centre to the arc's middle; tmax: tan of a quarter of its angle; k: 1 or -1, the way it turns; sm: arc length at its middle.
+// t is tan of half the angle from the middle, the angle itself a series in it (exact to 0.0001 up to 50 degrees): no atan
+void bend(vec2 o, float r, vec2 m, float tmax, float k, float sm) {
     vec2 c = q - o;
-    float h = atan(u.x * c.y - u.y * c.x, dot(u, c)) / sw, e = r - length(c);
-    if (h > 0.0 && h < 1.0 && abs(e) < best) { best = abs(e); s = s0 + h * abs(sw) * r; sd = e * sign(sw); }
+    float l = length(c), e = r - l, t = k * (m.x * c.y - m.y * c.x) / max(l + dot(m, c), 0.001), t2 = t * t;
+    if (abs(t) < tmax && abs(e) < best) { best = abs(e); s = sm + r * t * (2.0 - t2 * (0.666667 - t2 * (0.4 - t2 * (0.285714 - t2 * 0.222222)))); sd = e * k; }
 }
 `;
+/** The arc g from point a, in n pieces no wider than the series above is good for: [{ m, half (angle), from }], from: arc length from a. */
+function bends(a, g) {
+    const n = Math.ceil(Math.abs(g[3]) / 1.7), half = Math.abs(g[3]) / n / 2, a0 = Math.atan2(a[1] - g[1], a[0] - g[0]), out = [];
+    for (let i = 0; i < n; i++) { const t = a0 + g[3] * (i + 0.5) / n; out.push({ m: [Math.cos(t), Math.sin(t)], half, from: half * 2 * g[2] * i }); }
+    return out;
+}
 function nearCalls(L) {
     const out = [], arc = (i) => !!L.arcs[i];
     const dot = (i) => out.push('run(' + v2(L.pts[i]) + ', vec2(0.0), 0.0, ' + f(L.cum[i]) + ');');
@@ -121,7 +129,7 @@ function nearCalls(L) {
         const a = L.pts[i], b = L.pts[i + 1], g = L.arcs[i], len = L.cum[i + 1] - L.cum[i];
         if (!g) { out.push('run(' + v2(a) + ', ' + v2([(b[0] - a[0]) / len, (b[1] - a[1]) / len], 6) + ', ' + f(len) + ', ' + f(L.cum[i]) + ');'); continue; }
         if (i === 0 || arc(i - 1)) dot(i);                      // no straight neighbour brings that end
-        out.push('bend(' + v2(g) + ', ' + f(g[2]) + ', ' + v2([(a[0] - g[0]) / g[2], (a[1] - g[1]) / g[2]], 6) + ', ' + f(g[3], 6) + ', ' + f(L.cum[i]) + ');');
+        bends(a, g).forEach((p) => out.push('bend(' + v2(g) + ', ' + f(g[2]) + ', ' + v2(p.m, 6) + ', ' + f(Math.tan(p.half / 2) + 0.0005, 5) + ', ' + f(Math.sign(g[3])) + ', ' + f(L.cum[i] + p.from + p.half * g[2]) + ');'));
         if (i + 2 >= L.pts.length) dot(i + 1);
     }
     return out;
@@ -760,10 +768,17 @@ function footCalls(L, s0, s1) {
         if (L.cum[i] >= s1 || L.cum[i + 1] <= s0) continue;
         const a = L.pts[i], b = L.pts[i + 1], g = L.arcs[i], len = L.cum[i + 1] - L.cum[i], first = L.cum[i] <= s0;
         const t = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
-        // straight: written out as start + way * sv; an arc: its angle, and the way from its centre
-        out.push((first ? '' : 'if (sv >= ' + f(L.cum[i]) + ') ') + (g
-            ? '{ float g = sv * ' + f(g[3] / len, 8) + ' + ' + f(Math.atan2(a[1] - g[1], a[0] - g[0]) - g[3] / len * L.cum[i], 6) + '; N = vec2(cos(g), sin(g)); A = ' + v2(g) + ' + N * ' + f(g[2]) + ';' + (g[3] > 0 ? ' N = -N;' : '') + ' }'
-            : '{ A = ' + v2([a[0] - t[0] * L.cum[i], a[1] - t[1] * L.cum[i]]) + ' + ' + v2(t, 6) + ' * sv; N = ' + v2([-t[1], t[0]], 6) + '; }'));
+        if (!g) {      // straight: written out as start + way * sv
+            out.push((first ? '' : 'if (sv >= ' + f(L.cum[i]) + ') ') + '{ A = ' + v2([a[0] - t[0] * L.cum[i], a[1] - t[1] * L.cum[i]]) + ' + ' + v2(t, 6) + ' * sv; N = ' + v2([-t[1], t[0]], 6) + '; }');
+            continue;
+        }
+        // an arc: its angle from the middle and the way from its centre there, cos and sin written out (within 50 degrees: exact to 0.00001)
+        bends(a, g).reverse().forEach((p) => {
+            const from = L.cum[i] + p.from, k = Math.sign(g[3]);
+            if (from >= s1 || from + 2 * p.half * g[2] <= s0) return;
+            out.push((from <= s0 ? '' : 'if (sv >= ' + f(from) + ') ') + '{ float g = (sv - ' + f(from + p.half * g[2]) + ') * ' + f(k / g[2], 8) + ', g2 = g * g; N = ' + v2(p.m, 6) + ' * (1.0 - g2 * (0.5 - g2 * (0.0416667 - g2 * 0.0013889))) + ' + v2([-p.m[1], p.m[0]], 6)
+                + ' * g * (1.0 - g2 * (0.1666667 - g2 * (0.0083333 - g2 * 0.0001984))); A = ' + v2(g) + ' + N * ' + f(g[2]) + ';' + (k > 0 ? ' N = -N;' : '') + ' }');
+        });
     }
     return out.map((c, i) => '        ' + (i ? 'else ' : '') + c + '\n').join('');
 }
@@ -915,7 +930,154 @@ function deco(w, look) {
 
 /* ---------------- the parts as one ---------------- */
 
-const MAKE = { mview, vdash, sdash, mdash, deco, rim: (w) => (w.look === 'map' ? rimmap(w) : null) };
+/**
+ * An own dashboard's map in its frame (shared/dash/rim.js FRAME), the Map theme as it was up to 0.44: its two halves, one shader. Up to
+ * 0.45.0 one layer whose loop looked for the nearest of 7 pieces in uniform arrays, with atan, cos and sin in it, at every pixel.
+ */
+function rimOwn(w) {
+    const M = rim.rimLine(w.line), sc = rim.rimScale(w, M), s0 = sc[0], s1 = sc[1], G = w.glow, melt = w.melt || [60, 40, 46, 90], g = w.gauges || [0, 0, 40, 0];
+    const L = lineOf(M.pts.map((p) => [p[0] - w.x, p[1] - w.y]), M.arcs.map((a) => (a ? [a[0] - w.x, a[1] - w.y, a[2], a[3]] : null)));
+    // further in than this nothing of the line shows and no ground is drawn to it (edge 2.4 and more)
+    const b = { x: 0, y: 0, w: w.w / 2, h: w.h }, none = emptyOf(L, b, Math.max(190, G + 104, 0.8 * G + 2.4 * (0.2 * G + melt[3])));
+    const near = NEAR.replace('vec2 q;', 'vec2 q, dir = vec2(1.0, 0.0);').replace('sd = t.x * c.y - t.y * c.x; }', 'sd = t.x * c.y - t.y * c.x; dir = t; }').replace('sd = e * k; }', 'sd = e * k; dir = vec2(-c.y, c.x) * k / max(l, 0.001); }');
+    const half = `// One half of an own dashboard's map in its frame (GLSL ES 1.00; shared/fx_parts.js): the phone's map fills the cluster, and one closed line
+// with cut corners runs round it (the calls below: from the middle of the bottom to the middle of the top). Along the line, inside
+// it: the speed scale on the left, the rev scale on the right (marks, a glow behind the numbers that is lit up to the value, a
+// pointer, the red strip from the redline on); outside it, along the lower cut corner, a small gauge: fuel left, oil temperature
+// right. Outside the line all is black. Inside, the map shows while u_hole is set and melts into black towards the line, just deep
+// enough under the numbers to read them over a bright map; u_shade are soft dark grounds for what lies on the map, flowing into
+// that black where they come near it. The glow gives way round each number. Without a map the inside is black.
+` + HEAD + `uniform float u_mirror;    // 0: the left half, 1: the right one, its mirror
+uniform vec4 u_tickL;      // speed marks: numbered spans, steps a span, steps a span from span w on, w
+uniform vec4 u_tickR;      // rev marks: the same
+uniform vec4 u_tickM;      // speed marks: steps a span from span y on, y; the numbers: half a digit's width, 3 digits from mark w on
+uniform vec4 u_val;        // 0..1: speed, revs, fuel, oil temperature; below 0: not known (no pointer, nothing lit)
+uniform vec4 u_red;        // 0..1 of the rev scale: red from, amber from; the shift flash 0 / 1; the glow's strength (night)
+uniform vec4 u_hole;       // the map window x, y, w, h (w 0 = none)
+uniform vec4 u_shade[6];   // soft dark grounds over the map, round ended: centre x, y, half width, half height (0 = none)
+uniform vec4 u_prog;       // the song's progress line: left end x, y, width (0 = none), 0..1
+uniform vec3 u_line;       // the line and the marks
+uniform vec3 u_glow;       // the glow and the pointers
+uniform vec3 u_hot;        // the red strip, the shift flash
+uniform vec3 u_cold;       // the cold end of the oil gauge
+` + COV + near + `// how dark it is with ground sh too: the ground and the black at the line (edge: 0 black .. 1 clear) are one shape, a gap between
+// them narrower than their slopes closes
+float ground(float dark, vec4 sh, vec2 p, float edge) {
+    if (sh.z <= 0.0) return dark;
+    float r = min(sh.z, sh.w);
+    float g = max(length(max(abs(p - sh.xy) - sh.zw + r, 0.0)) - r, 0.0) / 58.0, h = max(1.3 - abs(g - edge), 0.0);
+    g = min(g, edge) - h * h * 0.1923;
+    return 1.0 - (1.0 - dark) * (1.0 - 0.94 * (1.0 - smoothstep(0.0, 1.0, g)));
+}
+
+void main() {
+    bool right = u_mirror > 0.5;
+    q = vec2(right ? 1.0 - v_uv.x : v_uv.x, v_uv.y) * ` + v2([b.w, b.h]) + `;
+    vec2 p = vec2(right ? ` + f(w.w) + ` - q.x : q.x, q.y);
+    vec3 c = vec3(0.0);        // colour, already times its coverage
+` + (none ? '    if (q.x < ' + f(none.x) + ' || q.y < ' + f(none.y0) + ' || q.y > ' + f(none.y1) + ') {      // no line in the middle\n' : '    {\n') + nearCalls(L).map((n) => '        ' + n + '\n').join('') + `    } else sd = 999.0;
+    float v = right ? u_val.y : u_val.x, sv = mix(` + f(s0) + ', ' + f(s1) + ', v), f = (s - ' + f(s0) + ') / ' + f(s1 - s0) + `;
+    float on = smoothstep(` + f(s0 - 60) + ', ' + f(s0) + ', s) * (1.0 - smoothstep(' + f(s1) + ', ' + f(s1 + 60) + `, s));      // along the scale, soft past its ends
+
+    // how much black lies over the map: all of it outside the line and round the window's edge, less and less inwards
+    float dark = 1.0;
+    if (u_hole.z > 0.0) {
+        vec2 lo = p - u_hole.xy, hi = u_hole.xy + u_hole.zw - p;
+        float open = smoothstep(0.0, ` + f(melt[0]) + `, min(lo.x, hi.x)) * smoothstep(0.0, ` + f(melt[1]) + `, lo.y) * smoothstep(0.0, ` + f(melt[2]) + `, hi.y);
+        float under = smoothstep(` + f(s0 - 200) + `, ` + f(s0 - 20) + `, s) * (1.0 - smoothstep(` + f(s1 - 20) + `, ` + f(s1 + 240) + `, s));
+        float edge = (sd - mix(` + f(0.2 * G) + `, ` + f(0.8 * G) + `, under)) / (mix(` + f(0.7 * G) + `, ` + f(0.2 * G + melt[3]) + `, under));      // 0 black .. 1 clear
+        open *= smoothstep(0.0, 1.0, edge);
+        dark = 1.0 - open;
+        edge = max(edge, 0.0);
+        dark = ground(ground(ground(ground(ground(ground(dark, u_shade[0], p, edge), u_shade[1], p, edge), u_shade[2], p, edge), u_shade[3], p, edge), u_shade[4], p, edge), u_shade[5], p, edge);
+    }
+    float a = dark;
+
+    if (sd > -4.0 && sd < 190.0) {
+        // the glow: a tube at G behind the whole scale, dark red, sharp to the map and soft to the line; from 0 up to the
+        // value it is lit, hotter towards the pointer, and behind the pointer its light falls over the map
+        float d = sd - ` + f(G) + `, back = sv - s;
+        float ramp = d < 0.0 ? exp(d / 15.0) : exp(-d / 2.2);
+        float core = exp(-abs(d) / 1.6);
+        // round a number (at mark m0; as wide along the line as the digits are across it) the tube nearly goes out
+        float m0 = clamp(floor(f * (right ? u_tickR.x : u_tickL.x) + 0.5), 0.0, right ? u_tickR.x : u_tickL.x);
+        float wide = u_tickM.z * (right || m0 < 0.5 ? 1.0 : m0 < u_tickM.w - 0.5 ? 2.0 : 3.0);
+        float at = abs(f * (right ? u_tickR.x : u_tickL.x) - m0) * ` + f(s1 - s0) + ` / (right ? u_tickR.x : u_tickL.x);
+        wide = abs(dir.x) * wide + abs(dir.y) * 15.0;
+        float gap = mix(0.16, 1.0, smoothstep(wide - 2.0, wide + 26.0, at)) * u_red.w;
+        ramp *= gap; core *= gap;
+        c += u_glow * vec3(0.62, 0.1, 0.06) * (ramp * 0.6 + core * 0.35) * on;
+        float past = smoothstep(-1.0, 1.0, back), toward = exp(-max(back, 0.0) / 210.0);
+        vec3 lit = mix(u_glow * vec3(1.0, 0.36, 0.16), u_glow, toward);
+        c += lit * (ramp * (0.5 + 0.5 * toward) + core * 0.6) * past * on;
+        float fan = exp(-max(back, 0.0) / 62.0) * past * smoothstep(-8.0, 26.0, sd) * (1.0 - smoothstep(` + f(G - 10) + `, ` + f(G + 104) + `, sd));
+        c += u_glow * vec3(1.0, 0.72, 0.5) * fan * 0.62 * u_red.w;
+        // at the shift point the rev side's tube goes red
+        if (right) c = mix(c, u_hot * min(1.0, (ramp + core) / u_red.w), u_red.z * on);
+        a = max(a, min(1.0, max(c.r, max(c.g, c.b))));
+
+        // the marks: long at a number, a middle one between two, short ones between
+        vec4 tk = right ? u_tickR : u_tickL;
+        float t = f * tk.x, k = floor(t);
+        float n = k < tk.w - 0.5 ? tk.y : !right && k > u_tickM.y - 0.5 ? u_tickM.x : tk.z, u = (t - k) * n, m = floor(u + 0.5);
+        float off = abs(u - m) * ` + f(s1 - s0) + ` / (tk.x * n);
+        bool major = m < 0.5 || m > n - 0.5;
+        float len = major ? 24.0 : abs(m * 2.0 - n) < 0.5 ? 16.0 : 10.0;
+        if (f > -0.002 && f < 1.002) {
+            float mk = cov(off - (major ? 1.9 : 0.8)) * cov(sd - 5.0 - len) * smoothstep(4.0, 5.0, sd);
+            vec3 mc = u_line * (major ? 1.0 : s < sv ? 0.9 : 0.62);
+            c = mix(c, mc, mk); a = max(a, mk);
+            // the rev scale from the redline on: a red strip under the marks, amber before it
+            if (right && f >= u_red.y) {
+                float st = cov(abs(sd - 10.0) - 3.6) * (major ? smoothstep(1.8, 3.4, off) : 1.0);
+                c = mix(c, f >= u_red.x ? u_hot : vec3(0.75, 0.5, 0.08), st); a = max(a, st);
+            }
+        }
+        // the pointer across the scale, thinner inwards, on a dark edge (gone before its tip) so it stands on any map
+        float w = mix(3.4, 1.7, clamp(sd / (` + f(G + 60) + `), 0.0, 1.0));
+        float along = abs(s - sv);
+        float reach = smoothstep(1.0, 3.0, sd) * (1.0 - smoothstep(` + f(G + 56) + `, ` + f(G + 60) + `, sd));
+        float sh = (1.0 - smoothstep(w, w + 7.0, along)) * reach * 0.55 * (1.0 - smoothstep(` + f(G + 4) + `, ` + f(G + 52) + `, sd));
+        c *= 1.0 - sh * 0.6; a = max(a, sh);
+        float pn = cov(along - w) * reach;
+        c = mix(c, mix(u_glow, vec3(1.0, 0.93, 0.8), 0.35 * cov(along - w + 1.6)), pn); a = max(a, pn);
+    }
+
+    // the line itself with a soft bloom, quieter past the scale's top end and in the middle
+    float run = 1.0 - smoothstep(` + f(s1 + 4) + `, ` + f(s1 + 190) + `, s);
+    run *= 1.0 - 0.75 * (1.0 - smoothstep(120.0, 330.0, s));
+    float ln = cov(abs(sd) - 2.3) * run;
+    c += u_line * exp(-abs(sd) / 7.0) * 0.2 * run;
+    c = mix(c, u_line, ln); a = max(a, ln);
+
+    // the song's progress
+    if (u_prog.z > 0.0) {
+        float px = p.x - u_prog.x, pl = cov(abs(p.y - u_prog.y) - 1.5) * cov(-px) * cov(px - u_prog.z);
+        c = mix(c, px < u_prog.z * u_prog.w ? u_glow : u_line * 0.34, pl); a = max(a, pl);
+    }
+
+    // the small gauges outside the line: a thin rail, the part in use lit, a pointer
+    float gf = (s - ` + f(g[0]) + ') / ' + f(g[1] - g[0]) + `;
+    if (sd < -14.0 && gf > -0.1 && gf < 1.1) {
+        float o = -sd - ` + f(g[2]) + `, gv = right ? u_val.w : u_val.z;
+        float in1 = smoothstep(-0.012, 0.0, gf) * (1.0 - smoothstep(1.0, 1.012, gf));
+        vec3 rail = u_line * 0.8, bar = u_line * mix(0.2, 0.62, clamp(gf / max(gv, 0.01), 0.0, 1.0));
+        if (right) { if (gf < ` + f(g[3] * 1.6) + `) { rail = u_cold; bar = u_cold * 0.6; } else if (gf > 0.84) rail = u_hot; }
+        else if (gf < ` + f(g[3]) + `) { rail = u_hot; bar = u_hot * 0.7; }
+        c = mix(c, rail, cov(abs(o - 12.0) - 1.4) * in1);
+        c = mix(c, bar, cov(abs(o) - 8.0) * in1 * step(gf, gv));
+        c = mix(c, u_line * 0.16, cov(abs(o) - 8.0) * in1 * step(gv, gf));
+        float g2 = min(abs(gf), min(abs(gf - 0.5), abs(gf - 1.0))) * ` + f(g[1] - g[0]) + `;
+        c = mix(c, rail, cov(g2 - 1.3) * cov(abs(o - 2.0) - 10.0));
+        c = mix(c, u_glow, cov(abs(gf - gv) * ` + f(g[1] - g[0]) + ` - 2.4) * cov(abs(o + 1.0) - 14.0));
+    }
+    gl_FragColor = vec4(min(c / max(a, 0.004), vec3(1.0)), a);
+}
+`;
+    return [part(w, b, half, { set: { u_mirror: [0] } }), part(w, mirror(b, w), half, { set: { u_mirror: [1] } })];
+}
+
+const MAKE = { mview, vdash, sdash, mdash, deco, rim: (w) => (w.look === 'map' ? rimmap(w) : rimOwn(w)) };
 const kept = new WeakMap();
 /** The layers widget w is drawn by (the file's header), or null: one, by its type's own shader. look: the theme's colours. */
 function parts(w, look) {
