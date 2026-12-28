@@ -724,6 +724,8 @@ const PRESS_TO_BAR = { BAR: 1, KPA: 0.01, PSI: 1 / 14.5038 };
 const unitName = (map, v) => map[v] || (Object.values(map).indexOf(v) >= 0 ? v : null);
 // MDrive dataDisplayGearbox.displayProgramGearbox: the programme the cluster shows next to the gear (car_vitals, MIT)
 const PROGRAMS = { S_MINUS_PROGRAMM: 'S', M_MINUS_PROGRAMM: 'M', 1: 'S', 2: 'M' };
+// 0.45.1: a mode change, a tick's share: effect widgets, and bytes of pictures (20 ticks a second: under half of what cluster-render uploads)
+const RELOOK_FX = 5, RELOOK_PX = 96 * 1024;
 const MODE_NAME = { comfort: 'Comfort', sport: 'Sport', eco: 'Eco Pro' };
 const FRESH_MS = 3000;
 // A plug-in hybrid's high-voltage battery charge: read-only UDS 22 DDBC from its battery unit (SME, 0x07), 0.1 %.
@@ -850,6 +852,19 @@ function sceneIdsOf(text) {
     const id = (t) => { const m = String(text).match(new RegExp('target ' + t + ':[^\\n]*?scene (0x[0-9a-fA-F]+)')); return m ? '0x' + parseInt(m[1], 16).toString(16) : null; };
     const panel = id('panel'), hud = id('hud');
     return panel && hud ? { panel, hud } : null;
+}
+
+/**
+ * 0.45.1: a widget's connection for a mode change: it passes on a uniform only when the layer has another value (the colours,
+ * not its whole shape again). c: a ClusterRender or a widget's Layers (fx_parts.js).
+ */
+function onlyNew(c) {
+    const send = (to, ref, name, v, o) => {
+        if (to.base) { to.eachTaker(name, (r, n) => send(to.base, r, n, v, o)); return; }
+        const l = to.layers.get(ref), had = l && l.uniforms && l.uniforms[(o && o.part || 0) + ':' + name];
+        if (!had || had.v !== v.join(' ')) to.uniform(ref, name, v, o);
+    };
+    return { uniform: (ref, name, v, o) => send(c, ref, name, v, o), bind: (...a) => c.bind(...a) };
 }
 
 function rgb(c) { return [c[0] / 255, c[1] / 255, c[2] / 255]; }
@@ -2601,27 +2616,47 @@ class HudApp {
 
     /**
      * 0.45.0: the drive mode changed and the theme did not: its layers stay up and only take the mode's colours (a rebuild
-     * would leave the cluster dark for a second or two, at speed). Effects get their uniforms again, texts and icons are
-     * drawn again only where their colour is another one.
+     * would leave the cluster dark for a second or two, at speed). Effects get the uniforms that are other ones now, texts and
+     * icons are drawn again only where their colour is another one. 0.45.1: a few of them a tick, the effects first: all at
+     * once it was up to 265 uniforms (Dyno) or 29 pictures of 1 MB (Retro 80s) in one go.
      */
     _relook() {
         if (!this.client.ready || !this.widgets.size || this._modeLook() === this.modeLook) return;
-        const was = this.theme;
+        const was = this.theme, left = this.relookQ ? this.relookQ.list : [];      // still in the colours of a mode before: they take the newest
         this._themeSet();
-        const t0 = Date.now();
-        let n = 0;
+        const fx = [], pics = [];
         this.widgets.forEach((x) => {
             const w = x.w;
             if (w.type === 'contour' || w.type === 'garland' || w.type === 'nav' || w.mapDim) return;      // no colour of the theme's in them
-            if (w.type === 'text' || w.type === 'icon') {
+            if ((w.type === 'text' || w.type === 'icon') && left.indexOf(x) < 0) {
                 const roles = [w.color || 'fg', w.color2, w.nearColor, x.role];
                 if (!roles.some((r) => typeof r === 'string' && String(color(was, r)) !== String(color(this.theme, r)))) return;
             }
-            n++;
-            this._guard('mode look', () => { if (w.type === 'text') this._update(x, Date.now(), true); else this._dress(x, true); });
+            (IMAGE_TYPES[w.type] ? pics : fx).push(x);
         });
+        this.relookQ = { list: fx.concat(pics), n: fx.length + pics.length, ms: 0, ticks: 0 };
+        this._relookStep();
+    }
+
+    /** The next few widgets of a mode change (_relook, then every tick): RELOOK_FX effects at most, then pictures up to RELOOK_PX bytes. */
+    _relookStep() {
+        const q = this.relookQ, t0 = Date.now();
+        if (!q) return;
+        let fx = 0, px = 0;
+        while (q.list.length) {
+            const x = q.list[0], w = x.w, pic = !!IMAGE_TYPES[w.type];
+            if (pic ? px >= RELOOK_PX : fx >= RELOOK_FX) break;
+            q.list.shift();
+            if (this.widgets.get(w.id) !== x) { q.n--; continue; }      // its theme has gone
+            x.lastBytes = 0;
+            this._guard('mode look', () => { if (w.type === 'text') this._update(x, Date.now(), true); else this._dress(x, true); });
+            if (pic) px += x.lastBytes || (w.type === 'text' ? 0 : w.w * w.h * 4); else fx++;
+        }
         this._guard('alert tone', () => this._alertTone(this._boxNote()));
-        this.log.info('mode look ' + (this.modeLook || "the theme's own") + ': ' + n + ' of ' + this.widgets.size + ' widgets recoloured in ' + (Date.now() - t0) + ' ms');
+        q.ms += Date.now() - t0; q.ticks++;
+        if (q.list.length) return;
+        this.relookQ = null;
+        this.log.info('mode look ' + (this.modeLook || "the theme's own") + ': ' + q.n + ' of ' + this.widgets.size + ' widgets recoloured in ' + q.ms + ' ms, ' + q.ticks + ' tick' + (q.ticks === 1 ? '' : 's'));
     }
 
     /** The holiday the HUD is drawn in now (hud_holiday.js; the "holiday" setting, as Cluster Themes'), or null. */
@@ -4213,7 +4248,7 @@ class HudApp {
     /** Everything a widget's layer is told that does not change while it drives: its shape and the theme's colours; then its
      *  values. Once when it is made, and again (`again`) when the colours change (_relook). */
     _dress(x, again) {
-        const w = x.w, c = x.c, ref = x.ref, t = this.theme;
+        const w = x.w, c = again ? onlyNew(x.c) : x.c, ref = x.ref, t = this.theme;
         x.zoneKey = null;                         // the layout's own zone colours go up below: a cell's sensor sets its own again (_slotZones)
         if (w.type === 'atext') {
             const a = this._atlas(w.font, x.ci);
@@ -4801,6 +4836,7 @@ class HudApp {
         }
         this._alertsTogether();
         this._gBallTogether();             // 0.34.0: the G-ball and the music / trip words in the same tick
+        if (this.relookQ) this._relookStep();      // 0.45.1: the rest of a mode change
         if (this.unproven) { this._firstTick(now); return; }      // 0.38.0: just built: a throw now is the layout's
         // one closure per tick, not a closure and a label string per widget (20 Hz): the label only when one throws
         let bad = null;

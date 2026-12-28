@@ -883,15 +883,16 @@ async function mapModes() {
     const crc = require(path.join(SHARED, 'cluster_render_client.js')), CR = crc.ClusterRender || crc, effect0 = CR.prototype.effect;
     CR.prototype.effect = function (o) { drawn.push(o.fs); return effect0.apply(this, arguments); };
     try {
-        const E = await clusterEngine({ c_hudLayout: 'bigmap' }, made), h = E.h; const x = h.widgets.get('rim'), u0 = x.c.uniform;
+        const E = await clusterEngine({ c_hudLayout: 'bigmap' }, made), h = E.h; const x = h.widgets.get('rim'), u0 = x.c.base.uniform;
         let sent = {}, rebuilds = 0;
         const rb = h._rebuildInner.bind(h);
         h._rebuildInner = () => { rebuilds++; return rb(); };
-        x.c.uniform = function (ref, n, v, o) { if (ref === x.ref) sent[n] = v; return u0.call(this, ref, n, v, o); };
+        x.c.base.uniform = function (ref, n, v, o) { if (x.parts.indexOf(ref) >= 0) sent[n] = v; return u0.call(this, ref, n, v, o); };
         h.driveMode = null; h.driveVariant = null; h._dress(x);
         const refs = h._layerRefs().map((r) => r.key).join(' ');
         [['comfort', null], ['sport', null], ['sport', 'plus'], ['eco', null], ['sport', 'individual'], ['comfort', null]].forEach((m) => {
             h._driveMode(m[0], m[1], 0);
+            while (h.relookQ) h._relookStep();      // 0.45.1: a mode change takes a few ticks
             const k = m[0] + (m[1] || '');
             if (!got[k]) got[k] = { rim: sent.u_rim.slice(), glow: sent.u_glow.slice(), line: sent.u_rimC.slice(), hot: J(sent.u_hot), mode: h.theme.mode.slice() };
         });

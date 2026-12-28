@@ -657,6 +657,8 @@ class Layers {
     get curves() { return this.base.curves; }
     get noGlide() { return this.base.noGlide; }
     _for(name, fn) { this.list.forEach((l) => { if (l.takes[name]) fn(l, l.takes[name]); }); }
+    /** fn(ref, name) for every part that takes the uniform, by the name it has there. */
+    eachTaker(name, fn) { this._for(name, (l, n) => fn(l.ref, n)); }
     uniform(ref, name, values, opts) { this._for(name, (l, n) => this.base.uniform(l.ref, n, values, opts)); }
     set(ref, opts) { this.list.forEach((l) => this.base.set(l.ref, opts)); }
     /** One number for the animations of every part that has the uniform, as animate() of the client gives one. */
