@@ -1291,7 +1291,8 @@ class HudApp {
     setting(key) {
         // "mapUp": not saved, the Waze map is showing inside the theme now (the setting on, waze.js says so)
         if (key === 'mapUp' && this.stock && this.stock.w) return this.stock.open;
-        if (key === 'mapUp') return !!(this.waze && this.waze.up && this.ctx.settings.get('mapInTheme') === true);
+        // (0.45.1: and the theme may have it now, theme_guard.js may)
+        if (key === 'mapUp') return !!(this.waze && this.waze.up && this.ctx.settings.get('mapInTheme') === true && (!this.guard || this.guard.may(this.target, 'map')));
         // "alertUp" / "alertRed" / "alertAmber": not saved, a BMW warning shows as the theme's notification now (bmw_alerts.js)
         if (key === 'alertUp' || key === 'alertRed' || key === 'alertAmber') {
             const n = this._boxNote();
@@ -1787,7 +1788,7 @@ class HudApp {
     /** Waze's map on the panel only while the setting is on and the theme shown has a map window. */
     _wazeWant() {
         if (!this.waze) return;
-        const on = !!(this.started && this.setting('mapInTheme') === true && this.mapLayout);
+        const on = !!(this.started && this.setting('mapInTheme') === true && this.mapLayout && (!this.guard || this.guard.may(this.target, 'map')));
         this.waze.strict(on && this.mapStrict === true);
         this.waze.want(on);
         if (this.stock && this.stock.w) { if (this.hostKey !== StockMap.NAME) this._mapHost(null); this.stock.want(on); return; }      // 0.41.0: cut out, once our layer is drawn
@@ -2262,6 +2263,26 @@ class HudApp {
         this.ownUp = false;
     }
     guardAgain() { this._brokenForget(); this._rebuild(); }
+    /** What has joined the theme that is drawn: 'map', the phone's in its window; the key of the holiday whose art it has. */
+    guardIn() {
+        const out = this.mapLayout && this.mapShown && !(this.stock && this.stock.w) ? ['map'] : [], base = this.layoutTheme, name = String(this.themeName || '');
+        return base && name.indexOf(base + '_') === 0 && THEMES[base] && THEMES[base].holidays ? out.concat(name.slice(base.length + 1)) : out;
+    }
+    /** The guard lets it join, or has it out again: the map by its window alone where the layout can, all else by a rebuild. */
+    guardParts() {
+        if (!this.widgets.size) return;
+        this._wazeWant();
+        if (this._themeName() !== this.themeName) this._rebuild();
+        else if (this.mapLayout && this.setting('mapUp') !== this.mapShown) { if (this.mapLive) this._mapLive(); else this._rebuild(); }
+    }
+    /** The phone's map for theme `name`: null, it has no window for it or the map is switched off there; true: the map is there to be shown;
+     *  false: the phone sends none. */
+    guardMap(name) {
+        if (!this.waze || name === StockMap.NAME || this.ctx.settings.get('mapInTheme') !== true) return null;
+        if (!(name === this.activeName ? this.mapLayout : this._resolveLayout(name).layout.widgets.some((w) => w.holeWhen === 'mapUp'))) return null;
+        const i = this.waze.stateInfo();
+        return !!i && i.code === 'showing';
+    }
     /** A built-in theme's trial was passed and its choice is saved (ownPassed): parked, so another one due may be built at once. */
     guardPassed() {
         if (this._layoutName() === this.activeName && this.widgets.size > 0 && !this.unproven) { this.askedName = this.activeName; this._status(); } else this._rebuild();
@@ -2652,7 +2673,8 @@ class HudApp {
             const base = THEMES[this.layoutTheme];
             if (!base || !base.holidays || !this.ctx.settings.item('holiday')) return this.layoutTheme;
             const d = this._localDate(), h = holidays.pick(this.setting('holiday'), d.y, d.m, d.d);
-            return h && THEMES[this.layoutTheme + '_' + h] ? this.layoutTheme + '_' + h : this.layoutTheme;
+            // 0.45.1: the art of a holiday is another shader: not on the road before it was up here in P (theme_guard.js may)
+            return h && THEMES[this.layoutTheme + '_' + h] && (!this.guard || this.guard.may(this.target, h)) ? this.layoutTheme + '_' + h : this.layoutTheme;
         }
         const t = this.setting('hudTheme');
         if (t !== 'auto') return t;

@@ -1,6 +1,6 @@
 'use strict';
 /**
- * theme_guard.js - no theme of ours restarts the instrument cluster twice, and none does it for the first time on the road (0.45.1).
+ * theme_guard.js - a theme of ours that restarted the instrument cluster does not come back by itself, and none is tried on the road (0.45.1).
  *
  * The cluster (the KOMBI) restarts itself when a picture is too heavy for it: 8 to 60 s without speed and warnings, and a row of faults
  * until the car has slept. A shader too large does that 1 to 3 s after it reaches the display. One of these for the process, over both
@@ -12,6 +12,7 @@
  *   process.on('exit', (code) => g.stop(code));
  *
  *   for the engine   gate(t, name) -> what may be drawn for the theme due: itself, the proved one that is up, or 'off'
+ *                    may(t, what) -> may the phone's map ('map') or a holiday's art (its key) be drawn in the theme that is up
  *                    trialName(t); put(t, name): its layers are made next; none(t): nothing of ours is up; closed(t), back(t), gone(t),
  *                    shut(t, why): the renderer or the display went or came; vehicle(t); status(t, text); picked(t, key, v) -> true: it
  *                    began a trial; broke(t, name, code) -> true: that ended a trial; fine(t, name): may stand in
@@ -25,27 +26,32 @@
  *   full      it never lived here and the card takes no mark: not drawn until it does
  *   refused   the display went away under it once. Only his own press, in P, and a trial bring it back; no update of the app does
  *   held      after a loss nothing of ours goes up on either display, until he picks something in P. Kept over every restart
+ *   bare      proved without the phone's map or a holiday's art: these join it only in P (may below), never for the first time on the road
  *
  * A loss of the display is cluster-render saying that the display service went ('unavailable' after it had been there): the connections
- * stay open then, so a closed one is not the sign. It counts whenever something of ours is up, however long, but not when the car is
- * switching off or on (vehicle_state.js: HOLD_MS before it; SOFT_MS after it, when no engine ran), nor, in a car that never says its state,
- * without a sign that it is on. At fault: the one on trial; else the one engine whose picture changed within CLOSE_MS while the other's
- * did not; else both. What was taken down less than PAST_MS before is asked too.
- * One that coincides with the car switching on right after the theme went up is a doubt: two in a row without LIVED_MS between are
- * a refusal, and a theme that never lived here waits for P after the first.
+ * stay open then, so a closed one is not the sign. It counts whenever something of ours is up, however long. At fault: the one on trial;
+ * else the one engine whose picture changed within CLOSE_MS while the other's did not; else both. What was taken down less than PAST_MS
+ * before is asked too, when it had itself changed within CLOSE_MS of that.
+ *
+ * The car's switching (vehicle_state.js: HOLD_MS before the loss; SOFT_MS after it, when no engine ran; a car that never says its state and
+ * gives no sign that it is on) explains a loss only for what had been up unchanged for WINDOW_MS: that comes back by itself, 10 s later. A
+ * theme younger than that may have done it, lived here or not: held until his press, not refused, and that doubt it has once in GRACE_MS;
+ * the second time is a refusal. One on trial has no excuse.
  *
  * The head unit starting anew takes the display along too, and that says nothing against a theme that had been up for WINDOW_MS: when it took
  * our picture away first ('waiting: taken', TAKEN_MS), there is no verdict; and one after which the app itself died within FIRM_MS is taken
- * back at the next start (state.json "soft"), once: it counts as a doubt.
+ * back at the next start (state.json "soft"). THE ONE WAY BY WHICH A THEME COMES BACK BY ITSELF after a loss with a verdict: once in GRACE_MS.
  *
  * The renderer alone going away (its sockets close) restarts no cluster. It counts within WINDOW_MS of a change, or twice in TWICE_MS; not
  * when it came back as another version (an update), when only one engine's connections closed (the HUD's other size, the renderer's own
- * guard), or when the car switched. The verdict waits for its return; until then nothing is sent again.
+ * guard), or, for a theme older than that, when the car switched. The verdict waits for its return; until then nothing is sent again.
  *
- * On the card, <data>/guard/: state.json { v, hold, no, ok, doubt }, written whole and synced at a loss before anything else is done; up.json,
- * the theme put up less than LIVED_MS ago. Found at the start, the app died there: with a strike of cluster-render's against us
- * it was a loss, else a doubt; a trial cut so is refused. state.json there but unreadable: held, for nobody knows what it said. A card that
- * takes nothing: the refusal holds in memory and is tried again, there is no trial, and only what lived here goes up.
+ * On the card, <data>/guard/: state.json { v, hold, no, ok, doubt, parts, calm }, written whole and synced at a loss before anything else is
+ * done; up.json, the theme put up less than LIVED_MS ago. Found at the start, the app died there: with a strike of cluster-render's against us
+ * it was a loss, else it waits for P, the second time a refusal unless it lived here; a trial cut so is refused. state.json there but
+ * unreadable: held, for nobody knows what it said. "calm" is there from the first start and taken away first at a loss, which a full card
+ * allows as well: missing at a start, there was a loss that could not be written down, and both are held. A card that takes nothing: the
+ * refusal holds in memory and is tried again, there is no trial, and only what lived here goes up.
  *
  * Nothing here throws to the engines. Log lines: 'guard: ', one a loss; no speed, no place. Plain Node 8 (the car's 8.16.2).
  */
@@ -62,13 +68,17 @@ const CLOSE_MS = 10000;               // a change this shortly before a loss poi
 const PAST_MS = 3000;                 // a theme taken down this shortly before is asked too (a restart comes 1 to 3 s after)
 const WINDOW_MS = 60000;              // the renderer alone going away counts this long after a change
 const TWICE_MS = 600000;              // ... or at the second time in this long
-const HOLD_MS = 10000;                // the car's switching explains a loss this long after it (hud.js OWN_HOLD_MS)
+const HOLD_MS = 10000;                // the car's switching explains a loss this long after it (hud.js OWN_HOLD_MS): of what had not changed for WINDOW_MS
 const SOFT_MS = 20000;                // ... and this long before it was said, when no engine ran
 const CAR_MS = 10000;                 // after such a loss nothing goes up for this long: the next one is not the car's any more
 const SAME_MS = 5000;                 // one loss, heard on several connections
 const ASK_MS = 3000;                  // the renderer's answer about strikes
 const TAKEN_MS = 2000;                // the head unit took our picture away this shortly before
 const FIRM_MS = 10000;                // the app outlived the loss by this much: the cluster went alone
+const GRACE_MS = 7 * 86400000;        // a theme has the benefit of the doubt once in this long (_grace)
+const CLOCK = 1.7e12;                 // the head unit's clock is set: before it no time is known
+const BARE_MS = 20000;                // a theme is up this long in P, without what it never had here, before that joins it (may)
+const WITH_MS = 30000;                // ... and in a trial it has that for this long
 const FRESH_MS = 5000;                // a sign that the car is on, not older
 const TICK_MS = 250, WATCH_MS = 1000, RETRY_MS = 30000, FILE_MS = 5000;
 const CURRENT = '/var/opt/cluster-render/current';      // the installed version: a link, another one after an update
@@ -95,10 +105,12 @@ class ThemeGuard {
         this.side = {};
         SIDES.forEach((t) => {
             this.side[t] = { t, h: null, hold: null, name: null, fp: '', firstAt: 0, putAt: 0, past: null, glass: 0, glassAt: 0, look: undefined, lookAt: -Infinity,
-                map: false, mapAt: -Infinity, mode: '', modeAt: -Infinity, lost: null, closedAt: -Infinity, look5: 0, hits: [], ask: null, lived: new Set() };
+                map: false, mapAt: -Infinity, mode: '', modeAt: -Infinity, lost: null, closedAt: -Infinity, look5: 0, hits: [], ask: null, lived: new Set(),
+                still: 0, open: false, joined: {}, marked: false };
         });
-        // 'panel:mview' -> { fp, app, at, code }: refused ('lost', 'link', 'died', 'draw', 'throw'); { fp, app, at }: lived or passed here; n: doubts
-        this.no = {}; this.ok = {}; this.doubt = {};
+        // 'panel:mview' -> { fp, app, at, code }: refused ('lost', 'link', 'died', 'draw', 'throw'); { fp, app, at }: lived or passed here; the time of
+        // its last doubt (_grace); { fp, map: true, xmas: true }: what it was up with here (may)
+        this.no = {}; this.ok = {}; this.doubt = {}; this.parts = {};
         this.marks = {};                 // t -> { name, fp, trial }, as up.json has it
         this.trial = null;               // { t, key, name, fp, at, up, dark, demo, plate }
         this.last = null;                // what the last trial came to: { t, name, code (null: passed, 'left'), at, seen }
@@ -107,6 +119,8 @@ class ThemeGuard {
         this.sig = null;
         this.quiet = false;              // a choice being written by us
         this.unsaved = false;            // the card did not take the last state
+        this.calm = false;               // the file "calm" is on the card; a loss takes it away, which works on a full card too
+        this.armed = false;              // state.json says that it is there: missing at a start, there was a loss nobody could write down
         this.files = new Map();
         this.fns = [];
         this.said = {};
@@ -137,26 +151,40 @@ class ThemeGuard {
     _open() {
         try { this.fs.readdirSync(this.dir).map(String).filter((n) => RecStore.TMP_SIBLING_RE.test(n)).forEach((n) => this._unlink(n)); } catch (e) { /* none yet */ }
         const st = this._read('state.json'), up = this._read('up.json');
+        try { this.fs.statSync(path.join(this.dir, 'calm')); this.calm = true; } catch (e) { this.calm = !!e && e.code !== 'ENOENT'; }
+        this.armed = !!st.o && st.o.calm === true;
         const str = (v, n) => (typeof v === 'string' ? v.slice(0, n) : ''), at = (v) => (isNum(v) && v > 0 ? v : 0);
         const list = (o, fn) => { const out = {}; if (isObj(o)) Object.keys(o).filter((k) => /^(panel|hud):[a-z0-9_-]{1,40}$/i.test(k)).slice(0, MAX).forEach((k) => { const v = fn(o[k]); if (v) out[k] = v; }); return out; };
         if (st.o) {
             this.no = list(st.o.no, (v) => (isObj(v) ? { fp: str(v.fp, 40), app: str(v.app, 24), at: at(v.at), code: /^[a-z]{2,12}$/.test(v.code) ? v.code : 'lost' } : { fp: '', app: '', at: 0, code: 'lost' }));
             this.ok = list(st.o.ok, (v) => (isObj(v) && str(v.fp, 40) ? { fp: str(v.fp, 40), app: str(v.app, 24), at: at(v.at) } : null));
-            this.doubt = list(st.o.doubt, (v) => (Number.isInteger(v) && v > 0 && v < 9 ? v : null));
+            this.doubt = list(st.o.doubt, (v) => at(v) || null);
+            this.parts = list(st.o.parts, (v) => {
+                if (!isObj(v)) return null;
+                const p = { fp: str(v.fp, 40) };
+                Object.keys(v).filter((x) => /^[a-z0-9]{2,12}$/.test(x) && x !== 'fp' && v[x] === true).slice(0, 12).forEach((x) => { p[x] = true; });
+                return p;
+            });
             SIDES.forEach((t) => {
                 const h = isObj(st.o.hold) ? st.o.hold[t] : null;
-                if (h) this.side[t].hold = { why: 'lost', name: isObj(h) && NAME.test(String(h.name)) ? h.name : null, code: isObj(h) && /^[a-z]{2,12}$/.test(h.code) ? h.code : 'lost', wall: isObj(h) ? at(h.at) : 0, other: isObj(h) && h.other === true };
+                if (isObj(h) && h.wait === true) this.side[t].hold = { why: 'wait', kind: 'died', name: NAME.test(String(h.name)) ? h.name : null, until: 0, park: true };
+                else if (h) this.side[t].hold = { why: 'lost', name: isObj(h) && NAME.test(String(h.name)) ? h.name : null, code: isObj(h) && /^[a-z]{2,12}$/.test(h.code) ? h.code : 'lost', wall: isObj(h) ? at(h.at) : 0, other: isObj(h) && h.other === true };
             });
         } else if (st.bad) {
             this._say('error', 'state.json can\'t be used (' + st.bad + '): nothing of ours until a press in P');
             SIDES.forEach((t) => { this.side[t].hold = { why: 'lost', name: null, code: 'file', wall: 0, other: false }; });
             this._save();
         }
+        if (this.armed && !this.calm) {
+            this._say('warn', 'a loss before this start was not written down (no room, or no power): nothing of ours until a press in P');
+            SIDES.forEach((t) => { const s = this.side[t]; if (!s.hold || s.hold.why !== 'lost') s.hold = { why: 'lost', name: null, code: 'file', wall: 0, other: false }; });
+            this._save();
+        }
         // the app died with the display, under a theme that had been up for long: everything started anew, not the cluster alone
         const soft = st.o && isObj(st.o.soft) ? st.o.soft : null;
         if (soft && isObj(soft.ok) && isNum(soft.at)) {
-            const back = Object.keys(this.no).filter((k) => this.no[k].at === soft.at), n = back.map((k) => (this.doubt[k] = (this.doubt[k] || 0) + 1));
-            if (n.every((x) => x < 2)) {
+            const back = Object.keys(this.no).filter((k) => this.no[k].at === soft.at);
+            if (back.filter((k) => this._grace(k)).length === back.length) {
                 back.forEach((k) => { delete this.no[k]; });
                 Object.assign(this.ok, list(soft.ok, (v) => (isObj(v) && str(v.fp, 40) ? { fp: str(v.fp, 40), app: str(v.app, 24), at: at(v.at) } : null)));
                 SIDES.forEach((t) => { const h = this.side[t].hold; if (h && h.wall === soft.at) this.side[t].hold = null; });
@@ -172,26 +200,45 @@ class ThemeGuard {
             if (!m || !NAME.test(String(m.name))) return;
             this.marks[t] = { name: m.name, fp: str(m.fp, 40), trial: m.trial === true };
             if (m.trial === true) { this._refuse(t, m.name, str(m.fp, 40), 'died'); this.last = { t, name: m.name, code: 'died', at: Date.now() }; }
-            if (!s.hold) s.hold = { why: 'wait', kind: 'died', name: m.name, until: Infinity };
+            if (!s.hold || s.hold.why === 'wait') s.hold = { why: 'wait', kind: 'died', name: m.name, until: Infinity, park: true };
             s.ask = { name: m.name, fp: str(m.fp, 40), trial: m.trial === true, until: Infinity };
             this._say('warn', 'the app died with ' + m.name + ' (' + t + ') just put up' + (m.trial === true ? ', on trial: refused' : ''));
         });
         if (up.bad) this._say('warn', 'up.json can\'t be used: ' + up.bad);
         if (SIDES.some((t) => this.side[t].ask) || up.bad) { if (!this._save()) this._unlink('up.json'); this.marks = {}; }
+        else if (!st.o && !st.bad) this._save();                                // the first start: "calm" is made while nothing is up
         this._clock();
     }
 
     /** Everything, whole and synced, now. -> null or the error. */
     _save() {
         const hold = {};
-        SIDES.forEach((t) => { const h = this.side[t].hold; if (h && h.why === 'lost') hold[t] = { name: h.name, code: h.code, at: h.wall, other: !!h.other }; });
-        const o = { v: 1, hold, no: this.no, ok: this.ok, doubt: this.doubt };
+        SIDES.forEach((t) => { const h = this.side[t].hold; if (h && h.why === 'lost') hold[t] = { name: h.name, code: h.code, at: h.wall, other: !!h.other }; else if (h && h.park) hold[t] = { name: h.name, wait: true }; });
+        if (!this.armed) this.armed = this.calm = !this._write('calm', { v: 1 });
+        const o = { v: 1, hold, no: this.no, ok: this.ok, doubt: this.doubt, parts: this.parts, calm: this.armed };
         if (this.soft) o.soft = this.soft;
-        const err = this._write('state.json', o);
+        let err = this._write('state.json', o);
+        if (!err && this.armed && !this.calm) { err = this._write('calm', { v: 1 }); this.calm = !err; }
         this.unsaved = !!err;
         this.triedAt = mono();
         if (err) this._once('state', 'warn', 'state.json not saved: ' + (err.code || err.message)); else delete this.said.state;
         return err;
+    }
+    /** A loss: first the file whose missing says so, for taking one away needs no room. */
+    _alarm() {
+        if (!this.calm) return;
+        this._unlink('calm');
+        this.calm = false;
+        try { const fd = this.fs.openSync(this.dir, 'r'); try { this.fs.fsyncSync(fd); } finally { this.fs.closeSync(fd); } } catch (e) { /* not every file system does */ }
+    }
+    /**
+     * The benefit of the doubt, for a loss that may have been the car's, an app that died with the theme just put up, a verdict that a start
+     * takes back: a theme has it once in GRACE_MS, whatever it did in between. -> false: it had it, that is a verdict now.
+     */
+    _grace(k) {
+        const at = this.doubt[k], now = Date.now();
+        this.doubt[k] = now;
+        return !at || (at > CLOCK && now - at > GRACE_MS);
     }
     _markOn(t, m) {
         const was = this.marks[t];
@@ -258,9 +305,10 @@ class ThemeGuard {
         // own ones have their own mark; a trial's is there
         if (fp && !s.lived.has(name + fp) && this.trialName(t) !== name && this._markOn(t, { name, fp, trial: false }) && this.need(t, name)) return false;
         if (s.name !== name) {
-            if (s.name) s.past = { name: s.name, fp: s.fp, at: now };
+            if (s.name) s.past = { name: s.name, fp: s.fp, at: now, up: now - this._changedAt(s) };
             s.name = name; s.firstAt = now; s.fp = fp;
             s.look = undefined;
+            s.still = 0; s.open = false; s.joined = {}; s.marked = false;
         }
         s.putAt = now; s.glass = 0; s.glassAt = now;
         this._look(s, now);
@@ -269,8 +317,9 @@ class ThemeGuard {
     none(t) {
         const s = this.side[t];
         if (!s || !s.name) return;
-        s.past = { name: s.name, fp: s.fp, at: mono() };
+        s.past = { name: s.name, fp: s.fp, at: mono(), up: mono() - this._changedAt(s) };
         s.name = null;
+        s.still = 0; s.open = false; s.joined = {}; s.marked = false;
         if (!this.unsaved && (!this.trial || this.trial.t !== t)) this._markOff(t);
     }
     /** The colours, the drive mode, the map: when each last changed. */
@@ -285,6 +334,47 @@ class ThemeGuard {
         s.look = look;
     }
     _changedAt(s) { return Math.max(s.putAt, s.lookAt, s.mapAt); }
+
+    /* ---------------- what joins a theme ---------------- */
+
+    /**
+     * May `what` be drawn in the theme that is up: 'map', the phone's in its window, or the key of a holiday whose art it has (Ribbon's:
+     * other shaders)? A trial says nothing of what was not there: without the phone the theme passes without its map, and has none on the
+     * road either. What it never was up with here joins it only in P, after BARE_MS without, and stays once it was in for LIVED_MS (in a
+     * trial WITH_MS); the lever leaves P before that: out again.
+     */
+    may(t, what) {
+        const s = this.side[t];
+        return !s || !s.name || !what || s.open || this._had(s, what);
+    }
+    _fp(s) { return s.fp || (OWN.test(s.name) && s.h.ownDash ? String(s.h.ownDash.drawnSha || '').slice(0, 16) : ''); }
+    _had(s, what) {
+        if (s.name === 'stockmap' || (!s.fp && !OWN.test(s.name))) return true;      // nothing but the map; a calibration's
+        const p = this.parts[s.t + ':' + s.name];
+        // what ran on a car ran with the phone's map; not after a refusal here (_refuse)
+        return p && p.fp === this._fp(s) ? p[what] === true : what === 'map' && !!s.fp && this._load(s.t, s.name).ok;
+    }
+    /** Every tick. ms: the theme was on the glass that long since the last one. */
+    _join(s, ms) {
+        const h = s.h, t = s.t, was = s.joined, still = !!s.name && this._parked() === null;
+        s.joined = {};
+        if (!s.name) return;
+        s.still = still ? s.still + ms : 0;
+        const tried = this.trialName(t) === s.name || (t === 'panel' && this._ownTrial() === s.name);
+        if (still) h.guardIn().filter((x) => !this._had(s, x)).forEach((x) => {
+            if (was[x] === undefined && s.fp && !tried) { s.marked = true; this._markOn(t, { name: s.name, fp: s.fp, trial: false }); }
+            s.joined[x] = (was[x] || 0) + ms;
+            if (s.joined[x] < (tried ? WITH_MS : LIVED_MS)) return;
+            const k = t + ':' + s.name, p = this.parts[k];
+            this.parts[k] = Object.assign(p && p.fp === this._fp(s) ? p : { fp: this._fp(s) }, { [x]: true });
+            delete s.joined[x];
+            this._say('info', s.name + ' (' + t + ') was up with ' + (x === 'map' ? 'the phone\'s map' : 'the art of ' + x) + ' for ' + secs(tried ? WITH_MS : LIVED_MS) + ' in P: it has it from now on');
+            this._save();
+        });
+        if (s.marked && !Object.keys(s.joined).length) { s.marked = false; if (s.lived.has(s.name + s.fp) && !this.unsaved) this._markOff(t); }
+        const open = s.still >= BARE_MS && !this.unsaved;
+        if (open !== s.open) { s.open = open; this._safe('what joins', () => h.guardParts()); this._changed(); }
+    }
 
     /* ---------------- a loss ---------------- */
 
@@ -328,7 +418,8 @@ class ThemeGuard {
         if (!shut && this.incident && now - this.incident.at < SAME_MS) return;
         sides.forEach((s) => this._look(s, now));
         const up = (s) => (s.name && (s.h.guardUp() || s.lost) ? s.name : null);
-        const past = (s) => (s.past && now - s.past.at < PAST_MS && s.past.name !== s.name ? s.past : null);
+        // what was taken down a moment ago is asked when it had itself just changed: a restart comes 1 to 3 s after that, not hours
+        const past = (s) => (s.past && now - s.past.at < PAST_MS && s.past.up < CLOSE_MS && s.past.name !== s.name ? s.past : null);
         const asked = (shut ? sides.filter((s) => s.t === t) : sides).filter((s) => up(s) || past(s));
         const tr = this.trial, own = this._ownTrial(), young = asked.some((s) => now - (up(s) ? this._changedAt(s) : s.past.at) < WINDOW_MS);
         const car = shut ? null : this._car() || (!young && asked.some((s) => now - s.h.takenAt < TAKEN_MS) ? 'the head unit took our picture away first' : null);
@@ -345,36 +436,38 @@ class ThemeGuard {
         const close = asked.filter((s) => now - (up(s) ? this._changedAt(s) : s.past.at) < CLOSE_MS), tried = asked.filter(onTrial);
         const blamed = tried.length ? tried : close.length === 1 ? close : asked;
         const names = [];
-        blamed.forEach((s) => { if (up(s)) names.push([s, s.name, s.fp]); if (past(s) && !onTrial(s)) names.push([s, s.past.name, s.past.fp]); });
-        let bad = names;
-        if (car) {
-            // a theme that never lived here, just put up as the car came on: once may be the car
-            bad = names.filter((x) => {
-                const k = x[0].t + ':' + x[1];
-                if (!x[2] || now - this._changedAt(x[0]) >= CLOSE_MS || this._here(k, x[2])) return false;
-                this.doubt[k] = (this.doubt[k] || 0) + 1;
-                return this.doubt[k] >= 2;
-            });
-        }
-        const undo = { no: Object.assign({}, this.no), ok: Object.assign({}, this.ok), own: [] };
-        const lost = bad.length > 0, wall = Date.now();
+        blamed.forEach((s) => {
+            const p = past(s) && !onTrial(s) ? s.past : null;
+            // a proved one that took the place of one that is not (its trial was left): that one alone
+            if (up(s) && !(p && this.need(s.t, p.name) && !this.need(s.t, s.name))) names.push([s, s.name, s.fp]);
+            if (p) names.push([s, p.name, p.fp, true]);
+        });
+        // the car's switching excuses what had been up unchanged for WINDOW_MS. A theme younger than that waits for his press, and has that doubt
+        // once (_grace); one on trial has none
+        const ask = car ? names.filter((x) => x[3] || now - this._changedAt(x[0]) < WINDOW_MS) : names;
+        const bad = car ? ask.filter((x) => (tr && tr.t === x[0].t && tr.name === x[1]) || !this._grace(x[0].t + ':' + x[1])) : names;
+        const undo = { no: Object.assign({}, this.no), ok: Object.assign({}, this.ok), parts: Object.assign({}, this.parts), own: [] };
+        const lost = ask.length > 0, wall = Date.now(), code = bad.length ? 'lost' : 'car', label = (x) => x[0].t + ' ' + x[1];
         // held first, so that whatever is drawn from here on is BMW's own
         sides.forEach((s) => {
-            if (lost) { const x = bad.find((b) => b[0] === s); s.hold = { why: 'lost', name: x ? x[1] : up(s), code: 'lost', wall, other: !x }; } else if (up(s) && !s.hold) {
-                s.hold = { why: 'wait', kind: 'car', name: s.name, until: now + CAR_MS, park: !!this.doubt[s.t + ':' + s.name] };
+            if (lost) { const x = bad.find((b) => b[0] === s) || (bad.length ? null : ask.find((b) => b[0] === s)); s.hold = { why: 'lost', name: x ? x[1] : up(s), code, wall, other: !x }; } else if (up(s) && !s.hold) {
+                s.hold = { why: 'wait', kind: 'car', name: s.name, until: now + CAR_MS };
             }
             s.lost = null; s.ask = null;
         });
-        this.incident = { at: now, soft: lost && !shut && !this._runs() ? now + SOFT_MS : 0, undo };
-        this._say('warn', what + ': ' + facts + '; ' + (lost ? 'refused: ' + bad.map((x) => x[0].t + ' ' + x[1]).join(', ') : 'no verdict: ' + car));
+        if (lost) this._alarm();
+        this.incident = { at: now, soft: lost && !shut && !young && !this._runs() ? now + SOFT_MS : 0, undo };
+        this._say('warn', what + ': ' + facts + '; ' + (bad.length ? 'refused: ' + bad.map(label).join(', ') : lost ? car + ', a doubt: ' + ask.map(label).join(', ') + ' until a press in P' : 'no verdict: ' + car));
         const ownBad = bad.filter((x) => OWN.test(x[1]));
         bad.forEach((x) => this._refuse(x[0].t, x[1], x[2], 'lost', wall));
         const firm = !lost || shut || young || ownBad.length > 0;
         this.soft = firm ? null : { at: wall, ok: undo.ok };
         this.incident.firm = firm ? 0 : now + FIRM_MS;
-        if (lost || Object.keys(this.doubt).length) this._save();
-        const err = this.unsaved;
+        if (lost) this._save();
+        const err = this.unsaved, l = this.last;
         if (tr) { this._over(); this.last = { t: tr.t, name: tr.name, code: lost ? 'lost' : 'left', at: Date.now() }; }
+        // a trial he had just left did it after all
+        else if (l && l.code === 'left' && bad.some((x) => x[3] && x[0].t === l.t && x[1] === l.name)) this.last = { t: l.t, name: l.name, code: 'lost', at: Date.now() };
         if (!err) SIDES.forEach((x) => this._markOff(x));                       // else the next start finds the mark
         sides.forEach((s) => this._safe('taking down', () => s.h.guardDown()));
         // user_dash.js can't take a refusal back: one that was no trial waits till the car had its time to say that it switched
@@ -387,10 +480,13 @@ class ThemeGuard {
     /** It lived or passed its trial here, as it is now. */
     _here(k, fp) { return !!this.ok[k] && this.ok[k].fp === fp; }
     _refuse(t, name, fp, code, wall) {
-        if (this._free(t, name)) return;
         const k = t + ':' + name;
+        delete this.parts[k];
+        if (this._free(t, name)) return;
+        this._alarm();
         this.no[k] = { fp: fp || '', app: this.version, at: wall || Date.now(), code };
-        delete this.ok[k]; delete this.doubt[k];
+        this.parts[k] = { fp: fp || '' };
+        delete this.ok[k];
         this.side[t].lived.delete(name + fp);
     }
     /** Both engines drawn as the gate says now. */
@@ -423,7 +519,7 @@ class ThemeGuard {
             const moved = was !== null && sig !== was;
             if (!g) { if (!o.lost) this.sig = sig; return; }
             const alone = !!(o.h && o.h.client.ready && Math.abs(o.closedAt - g.at) > SAME_MS);
-            const why = g.car || (moved ? 'another version of it' : h.size.join() !== g.size ? 'the display has another size' : null);
+            const why = (!g.recent && g.car) || (moved ? 'another version of it' : h.size.join() !== g.size ? 'the display has another size' : null);
             if (!o.lost) this.sig = sig;
             if (!why) s.hits = s.hits.filter((x) => now - x < TWICE_MS).concat([now]);
             const bad = !why && ((g.recent && !alone) || s.hits.length > 1);
@@ -451,8 +547,8 @@ class ThemeGuard {
             const i = this.incident, s = this.side[t], now = mono();
             if (!i || !i.soft || !s || !s.h || !s.h.vstate.hold() || now > i.soft) return;
             i.soft = 0; i.firm = 0; this.soft = null;
-            this.no = i.undo.no; this.ok = i.undo.ok;
-            SIDES.forEach((x) => { const h = this.side[x].hold; if (h && h.why === 'lost') this.side[x].hold = { why: 'wait', kind: 'car', name: h.name, until: now + CAR_MS, park: false }; });
+            this.no = i.undo.no; this.ok = i.undo.ok; this.parts = i.undo.parts;
+            SIDES.forEach((x) => { const h = this.side[x].hold; if (h && h.why === 'lost') this.side[x].hold = { why: 'wait', kind: 'car', name: h.name, until: now + CAR_MS }; });
             if (this.last && this.last.code === 'lost') this.last.code = 'left';
             this._say('info', 'the car switched off a moment after that loss: no verdict');
             this._save();
@@ -472,13 +568,13 @@ class ThemeGuard {
     _asked(s, struck) {
         const a = s.ask, k = s.t + ':' + a.name;
         s.ask = null;
-        const n = struck || a.trial || !a.fp || this._here(k, a.fp) ? 0 : (this.doubt[k] = (this.doubt[k] || 0) + 1);
-        if (struck || n >= 2) {
+        const twice = !struck && !a.trial && !!a.fp && !this._here(k, a.fp) && !this._grace(k);        // one that lived here: the app's deaths say nothing against it
+        if (struck || twice) {
             s.hold = { why: 'lost', name: a.name, code: struck ? 'lost' : 'died', wall: Date.now(), other: false };
             this._refuse(s.t, a.name, a.fp, struck ? 'lost' : 'died');
             if (struck) SIDES.forEach((x) => { const o = this.side[x]; if (x !== s.t && !(o.hold && o.hold.why === 'lost')) o.hold = { why: 'lost', name: null, code: 'lost', wall: Date.now(), other: true }; });
         } else if (s.hold && s.hold.why === 'wait') s.hold = a.trial ? null : { why: 'wait', kind: 'died', name: a.name, until: 0, park: true };
-        this._say(struck ? 'warn' : 'info', a.name + ' (' + s.t + '), as the app died: ' + (struck ? 'the display went away under it: refused' : n >= 2 ? 'the second time in a row: refused' : 'the renderer knows of no loss'));
+        this._say(struck ? 'warn' : 'info', a.name + ' (' + s.t + '), as the app died: ' + (struck ? 'the display went away under it: refused' : twice ? 'the second time in ' + GRACE_MS / 86400000 + ' days: refused' : 'the renderer knows of no loss'));
         this._save();
         this._redraw();
     }
@@ -522,7 +618,8 @@ class ThemeGuard {
         const s = this.side[t], h = s.hold;
         if (!h || h.kind === 'renderer') return;
         s.hold = null; s.ask = null;
-        if (h.why === 'lost') { this._say('info', t + ': a press in P, themes may show again'); this._save(); }
+        if (h.why === 'lost') this._say('info', t + ': a press in P, themes may show again');
+        if (h.why === 'lost' || h.park) this._save();
         this._changed();
     }
     _set(t, key, name) {
@@ -587,6 +684,7 @@ class ThemeGuard {
         const tr = this.trial, k = tr.t + ':' + tr.name, s = this.side[tr.t];
         this._over();
         this._lives(s, tr.name, tr.fp);
+        if (this.no[k] && !(this.parts[k] && this.parts[k].fp === tr.fp)) this.parts[k] = { fp: tr.fp };       // what it once ran with is no word any more
         delete this.no[k];
         this._save();
         this._markOff(tr.t);
@@ -600,9 +698,8 @@ class ThemeGuard {
     _lives(s, name, fp) {
         const k = s.t + ':' + name;
         s.lived.add(name + fp);
-        const news = !this.ok[k] || this.ok[k].fp !== fp || !!this.doubt[k];
+        const news = !this.ok[k] || this.ok[k].fp !== fp;
         this.ok[k] = { fp, app: this.version, at: Date.now() };
-        delete this.doubt[k];
         return news;
     }
 
@@ -637,20 +734,24 @@ class ThemeGuard {
             const w = s.hold;
             if (w && w.why === 'wait' && now >= w.until && !h.vstate.hold() && !(w.park && this._parked() !== null)) {
                 s.hold = null;
+                if (w.park) this._save();
                 this._say('info', t + ': ' + (w.name || 'the theme') + ' may show again');
                 this._redraw(t);
                 return;
             }
             // it lives here once it was on the glass for LIVED_MS without being made anew
-            const step = Math.min(WATCH_MS, now - s.glassAt);
+            const step = Math.min(WATCH_MS, now - s.glassAt), on = !!s.name && h.guardShown();
             s.glassAt = now;
-            if (!s.name || !s.fp || this.trialName(t) || s.lived.has(s.name + s.fp) || !h.guardShown()) return;
+            this._join(s, on ? step : 0);
+            if (!on || !s.fp || this.trialName(t) || s.lived.has(s.name + s.fp)) return;
             s.glass += step;
             if (s.glass < LIVED_MS) return;
             const news = this._lives(s, s.name, s.fp);
-            if (!news || !this._save()) this._markOff(t);
+            if ((!news || !this._save()) && !s.marked) this._markOff(t);
         });
     }
+    /** What is left of the trial, ms: TRIAL_MS on the glass, WITH_MS of them with what joined. */
+    _rest() { const tr = this.trial, j = this.side[tr.t].joined; return Math.max.apply(null, [0, TRIAL_MS - tr.up].concat(Object.keys(j).map((x) => WITH_MS - j[x]))); }
     _trialTick(now) {
         const tr = this.trial, h = this.side[tr.t].h, step = Math.min(WATCH_MS, now - tr.at), away = this._parked();
         tr.at = now;
@@ -660,7 +761,7 @@ class ThemeGuard {
         }
         if (away) return this._left('the car is not in P any more', true);
         if (h.activeName !== tr.name || h.ownHeld() === 'held') return this._left('the display is not ours', true);
-        if (h.guardShown()) { tr.up += step; tr.dark = 0; if (tr.up >= TRIAL_MS) this._pass(); return undefined; }
+        if (h.guardShown()) { tr.up += step; tr.dark = 0; if (this._rest() <= 0) this._pass(); return undefined; }
         tr.dark += step;
         return tr.dark >= UNSEEN_MS ? this._left('it could not be seen', true) : undefined;
     }
@@ -675,9 +776,10 @@ class ThemeGuard {
         const out = { trial: null, last: this.last }, tr = this.trial;
         SIDES.forEach((t) => {
             const s = this.side[t], h = s.h, w = s.hold, chosen = h ? this._safe('chosen', () => h._chosenName(), null) : null, need = chosen && !tr ? this.need(t, chosen) : null;
-            out[t] = { held: w && w.why === 'lost' ? { name: w.name, code: w.code, other: !!w.other, at: w.wall } : null, waits: !!w && w.why === 'wait', theme: need ? chosen : null, need };
+            const up = !w && h && s.name === h.activeName ? s.name : null, map = up && !s.open && !this._had(s, 'map') ? this._safe('its map', () => h.guardMap(up), null) : null;
+            out[t] = { held: w && w.why === 'lost' ? { name: w.name, code: w.code, other: !!w.other, at: w.wall } : null, waits: !!w && w.why === 'wait', theme: need ? chosen : null, need, bare: map === true };
         });
-        if (tr) out.trial = { t: tr.t, name: tr.name, key: tr.key, left: Math.max(0, TRIAL_MS - tr.up), demo: tr.demo };
+        if (tr) out.trial = { t: tr.t, name: tr.name, key: tr.key, left: this._rest(), demo: tr.demo };
         return out;
     }
     refusal(t, name) { return this.no[t + ':' + name] || null; }
