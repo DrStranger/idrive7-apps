@@ -93,7 +93,7 @@ async function measureAll() {
             const own = files.filter((f) => f === name + '.json' || f.indexOf(name + '@') === 0).map((f) => JSON.stringify(JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'))));
             const codes = Array.from(new Set(all.map((l) => l.code))).sort(), F = RAN[target][name];
             // one that is not built here (no map to cut out): any shader may be its
-            if (!built) all.push({ src: sha(fs.readFileSync(path.join(DE.SHARED, 'shaders.js'))) });
+            if (!built) all.push({ uniforms: 0, load: 0, src: sha(fs.readFileSync(path.join(DE.SHARED, 'shaders.js'))) });
             const fp = sha(own.join('\0') + '\0' + Array.from(new Set(all.map((l) => l.src))).sort().join('\0')).slice(0, 16);
             const why = [];
             const uni = most('uniforms'), load = most('load');
