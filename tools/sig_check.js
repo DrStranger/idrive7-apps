@@ -1323,6 +1323,8 @@ async function i3i6() {
     const probe = car.probe, runs = car.runs;
     ok(probe && typeof probe.drive === 'function' && runs && typeof runs.card === 'function' && car.list.length === 2 && car.list.every((e) => e.hud && e.hud.runs === runs && typeof e.hud.onDrive === 'function'),
         'I3/I6 main.js: both real engines (ctx.runs the one timer, onDrive set), the run timer and the probe, as on the car', JSON.stringify(car.lines.filter((l) => /^error/.test(l)).slice(0, 2)));
+    { const g = car.list[0] && car.list[0].hud && car.list[0].hud.guard, h = (id) => car.list.find((e) => e.id === id).hud;
+        ok(!!g && car.list.every((e) => e.hud.guard === g) && g.side.panel.h === h('cluster') && g.side.hud.h === h('hud'), 'I3/I6 main.js: one guard over the themes of both engines (0.45.1, theme_guard.js)'); }
     if (!probe || !runs) return;
     const wall0 = process.hrtime === REAL_HR ? 0 : Date.now();
     const realT = REAL_HR();

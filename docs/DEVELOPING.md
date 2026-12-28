@@ -176,6 +176,28 @@ node tools/user_dash_check.js                 # all of it on a virtual clock: 1,
 node tools/user_dash_check.js --only=4,6      # some of its parts; --verbose
 ```
 
+## The guard over the themes (0.45.1)
+
+A picture too heavy for it restarts the instrument cluster, while driving as well: 0.45.0's Map did, twice in a minute, because the engine put it
+up again by itself. `shared/theme_guard.js` (one for both engines, made in `main.js` before them; its head says every rule) sees to it that a
+theme can do that once, and none for the first time on the road.
+
+- **Without it nothing of ours is drawn**: an engine is not made when the guard did not start.
+- **The sign of a restart is the display service going** (`unavailable` on a target that had been there). The connections stay open then, for
+  seconds, and are closed by the renderer later; a closed connection alone is the renderer, not the cluster.
+- **Which themes need no trial** is `shared/theme_load.js`, made by `tools/theme_load.js` from what the engine really sends. Run it after any
+  change of a theme or a shader and commit the table (`theme_guard_check` fails on a stale one). A "yes" is a theme of its list RAN whose
+  shaders are those that ran on a car; a theme that has run since gets its line there (`--srcs`).
+- What a car passed or refused is in `<data>/guard/state.json`, with the fingerprint of the theme: a changed theme is a new one.
+- The page's words are in `shared/page_guard.js`. They say what was seen, and no more.
+
+```sh
+node tools/theme_load.js                      # the table again; --check, --srcs
+node tools/theme_guard_check.js               # both engines under a cluster that restarts: at every moment, the car off and on, the app killed, the
+                                              # power cut at every write, broken files, the two losses of a real car (a minute); --only=2,12
+node tools/page_check.js --guard              # its part of the page alone
+```
+
 ## The trip recorder («Самописец», 0.29.0)
 
 On the car: `shared/recorder.js` (TripRecorder: trips, segments, the view; made in `apps/cat_clusters/main.js` in the
