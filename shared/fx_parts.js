@@ -10,8 +10,9 @@
  *   Layers        those layers as one: what hud.js and glide.js say to a widget's layer goes to the parts that have use for it
  *
  * Why (0.45.1). An app's shaders are drawn by the instrument cluster's own renderer, which has a watchdog: too much work in
- * one pass and the cluster restarts, warnings and all. About 70 uniform vectors with loops of up to 80 steps a pixel did that
- * to a G21; "M view" had 68 vectors and a loop over the scale's 15 pieces at every pixel of the panel, "Vector" 63. So:
+ * one pass and the cluster restarts, warnings and all. The Map theme of 0.45.0, one shader over the whole panel, did that to an F40
+ * twice; which part of it, is not known (tools/shader_budget.js says what it had). About 70 uniform vectors with loops of up to 80
+ * steps a pixel did it to a G21; "M view" had 68 vectors and a loop over the scale's 15 pieces at every pixel, "Vector" 63. So:
  *   - the shape (points, arcs, brackets) is written into the shader's text and costs no uniform;
  *   - what stands still over the whole panel is one cheap layer (the ground, the map's window in it), and what moves is as
  *     large as it has to be and draws nothing it does not show;
