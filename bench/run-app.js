@@ -67,6 +67,10 @@ const log = {
 process.on('uncaughtException', (e) => { log.error('uncaught (the car would exit the app here): ' + (e && e.stack || e)); process.exit(1); });
 
 try { fs.mkdirSync(dataDir); } catch (e) { /* there */ }
+// the guard over the themes (shared/theme_guard.js): the bench kills the app at every change, which in the car leaves BMW's own up until P.
+// It starts here without the marks of the last run. BENCH_GUARD=1: as in the car
+const AS_CAR = process.env.BENCH_GUARD === '1';
+if (!AS_CAR) ['state.json', 'up.json'].forEach((f) => { try { fs.unlinkSync(path.join(dataDir, 'guard', f)); } catch (e) { /* none */ } });
 const { headUnit } = require(path.join(__dirname, '..', 'kit', 'tools', 'hu-stub.js'));
 // BENCH_NO_SCREENS=1: started as the car starts an "autostart" app, without its screens (issue #16)
 const hu = headUnit(stage, { live: true, dataDir, log, image: () => Promise.resolve(), noScreens: process.env.BENCH_NO_SCREENS === '1' });
@@ -369,7 +373,7 @@ Module._load = function (req) {
     }
     // no theme waits for its trial on the bench: a workbench that shows Track for a theme being drawn is none. What the guard does after a
     // loss stays. BENCH_GUARD=1: as in the car
-    if (req === './theme_guard' && typeof m === 'function' && !m.__bench && process.env.BENCH_GUARD !== '1') {
+    if (req === './theme_guard' && typeof m === 'function' && !m.__bench && !AS_CAR) {
         const real = m.prototype._load;
         m.prototype._load = function () { const r = real.apply(this, arguments); r.ok = true; return r; };
         m.__bench = true;
