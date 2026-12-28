@@ -14,9 +14,9 @@
  * After a new theme has run on a car: its line of --srcs goes into RAN.
  *
  * It asks the engine and not the files: every theme is built by the real shared/hud.js with a stand-in cluster-render (tools/dash_engine.js),
- * without and with the phone's map, Ribbon with the art of each holiday, the HUD's at 480x240 and 800x480, and every effect layer that would be sent is measured by
- * tools/shader_budget.js: uniform vectors (declared) and loop load of one layer, and the sum of the loads of the layers visible together, the
- * warnings' boxes counted in (a warning comes at any moment).
+ * without and with the phone's map, Ribbon with the art of each holiday, the HUD's at 480x240 and 800x480, and every effect layer that would be
+ * sent is measured by tools/shader_budget.js: uniform vectors (declared) and loop load of one layer, and the sum of the loads of the layers
+ * visible together, the warnings' boxes counted in (a warning comes at any moment).
  *
  * A row: name: [fingerprint, 1 | 0, why not]. The fingerprint covers the theme's layout files and the sources and sizes of its shaders: a trial
  * passed on a car counts until it changes. The calibration pictures are not in it: up only in P, always (hud.js guardFree).

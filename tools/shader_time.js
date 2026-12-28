@@ -5,10 +5,10 @@
  *   node tools/shader_time.js [--tree DIR] [theme ...]     DIR: another checkout, to time a theme as it was
  *
  * shader_budget.js counts what the source says: vectors, and steps of loops at every pixel of a layer. It is blind to the values: a loop over
- * twelve tiles costs little where a pixel is in none and much where the tiles cover the panel. So up to 0.45.1 Dyno, by its counts lighter than Track, took
- * longer than the Map that restarted a cluster. Here every theme is built by the real shared/hud.js (tools/dash_engine.js) at 7400 rpm, without and
- * with the phone's map, and its visible effect layers are drawn with the values they were sent, at 1920x720, in a headless Chrome by SwiftShader,
- * which is a program and no graphics chip. The least of many frames counts, the heavier of the two states.
+ * twelve tiles costs little where a pixel is in none and much where the tiles cover the panel. So up to 0.45.1 Dyno, by its counts lighter
+ * than Track, took longer than the Map that restarted a cluster. Here every theme is built by the real shared/hud.js (tools/dash_engine.js) at
+ * 7400 rpm, without and with the phone's map, and its visible effect layers are drawn with the values they were sent, at 1920x720, in a
+ * headless Chrome by SwiftShader, which is a program and no graphics chip. The least of many frames counts, the heavier of the two states.
  *
  * It says which theme is heavier than which, on this Mac. It says nothing of the milliseconds in a car: its chip is another one, and the texts and
  * the pictures are not in it. Track is the measure: it ran on a car for hours.

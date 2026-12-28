@@ -23,8 +23,9 @@ process, and one simple page on the center screen shows both displays (in Russia
 - the cluster themes in the drive mode's colours (since 0.45.0, «Цвет по режиму», on by default) and, on a page in
   Russian, with their own words in Russian («МАСЛО», «ПЕРЕДАЧА», «СЕЙЧАС ИГРАЕТ»: `shared/hud_words.js`);
 - a guard over the themes (since 0.45.1, `shared/theme_guard.js`): 0.45.0's «Карта» could restart the instrument
-  cluster on the road. Its drawing is new, and a theme new to the car is first shown parked, for 60 seconds; when the
-  displays go dark under a theme, BMW's own cluster stays and nothing of ours comes back until you pick a theme, parked.
+  cluster on the road. Its drawing is new, and a theme new to the car is first shown parked, for 60 seconds, with the
+  phone's map if the phone is there; when the displays go dark under a theme, BMW's own cluster stays until you pick a
+  theme, parked (one exception: iDrive going down at the same moment, once a week at most for a theme).
   The new drawing has not been on a car yet;
 - «Карта» (since 0.32.0), and since 0.38.0 **one app for the phone's map**: the Store installs the map engine, Maps on
   cluster (GPL, a program of its own, a row of the Store's head-unit tools), along with Cat Clusters, which talks to it
@@ -131,7 +132,7 @@ The original README follows, its app sections changed to this fork's one app.
 
 **Your own dashboards** (since 0.40.0): draw the cluster yourself in the browser, on your own server's site, and send it to the car. The first time it runs for 60 seconds, parked, and you keep it or put the old one back; then it is a theme like the others. No file can hide the speed or BMW's warnings, and one that fails gives way to a ready theme by itself. [More](apps/cat_clusters/README.md#your-own-dashboards-свои-приборы)
 
-**A theme's first time** (since 0.45.1): a theme that has not run in your car yet is shown for 60 seconds, parked, and stays when nothing goes wrong; on the road the theme you have, or BMW's own cluster, stays. If the displays ever go dark under a theme, it does not come back by itself. [More](apps/cat_clusters/README.md#a-themes-first-time-and-when-the-displays-go-dark)
+**A theme's first time** (since 0.45.1): a theme that has not run in your car yet is shown for 60 seconds, parked, and stays when nothing goes wrong; on the road the theme you have, or BMW's own cluster, stays. Connect the phone first, so that its map is tried too. If the displays ever go dark under a theme, BMW's own stay until you pick one. [More](apps/cat_clusters/README.md#a-themes-first-time-and-when-the-displays-go-dark)
 
 **On the HUD:** puts your own readouts on the windshield HUD: gear, shift lights, boost, oil, coolant and intake temperatures, a G-meter, trip figures and turn-by-turn directions. Twelve layouts, in Classic, M and Night colours (Cruise and Retro bring their own).
 

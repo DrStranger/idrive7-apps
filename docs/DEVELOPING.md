@@ -25,7 +25,7 @@ tools/            bake_fonts.py re-bakes each target's fonts from tools/fonts-sr
                   previews.py shoots the centre screen's layout pictures on the bench (`drawn`: the ones drawn by
                   itself, below),
                   shader_budget.js checks every built-in layout's effect shaders (a cluster theme beyond what has run on
-                  a car fails; `--themes`: the table), budget_check.js that check itself,
+                  a car fails; `--themes`: the table), budget_check.js that check itself, shader_time.js times them (no check),
                   hud_fit_check.js checks the HUD layouts at 800x480 and 480x240 (docs/F_SERIES_HUD.md),
                   page_check.js checks the centre-screen page in English and Russian (below),
                   words_check.js draws the cluster themes' words in Russian and measures each in its box (below),
@@ -180,8 +180,8 @@ node tools/user_dash_check.js --only=4,6      # some of its parts; --verbose
 ## The guard over the themes (0.45.1)
 
 A picture it can't draw in time restarts the instrument cluster, while driving as well. 0.45.0's Map did, twice in a minute, because the engine put
-it up again by itself; what in its shader does it is not known. `shared/theme_guard.js` (one for both engines, made in `main.js` before them; its head says every rule) sees to it that a
-theme can do that once, and none for the first time on the road.
+it up again by itself; what in its shader does it is not known. `shared/theme_guard.js` (one for both engines, made in `main.js` before them; its head says every rule) sees to it that
+none does it for the first time on the road, and that one which did it does not come back by itself.
 
 - **Without it nothing of ours is drawn**: an engine is not made when the guard did not start.
 - **The sign of a restart is the display service going** (`unavailable` on a target that had been there). The connections stay open then, for
@@ -189,11 +189,18 @@ theme can do that once, and none for the first time on the road.
 - **Which themes need no trial** is `shared/theme_load.js`, made by `tools/theme_load.js` from what the engine really sends. Run it after any
   change of a theme or a shader and commit the table (`theme_guard_check` fails on a stale one). A "yes" is a theme of its list RAN whose
   shaders are those that ran on a car; a theme that has run since gets its line there (`--srcs`).
+- **What a trial did not have joins only in P** (`may()`): the phone's map and Ribbon's holiday shaders are asked for by the engine before they are
+  drawn; proven after a minute in P, kept beside the fingerprint (`parts`). A new thing that a theme draws only at times needs its `may()` as well,
+  and `theme_load.js` has to measure the theme with it.
+- **The one way back by itself** after a loss with a verdict: the app died within `FIRM_MS` of the loss, so iDrive went down as well, and the theme had
+  been up for a minute. Once in `GRACE_MS` for a theme (`_grace`). A theme younger than a minute under the car's own switching is held, not refused.
 - What a car passed or refused is in `<data>/guard/state.json`, with the fingerprint of the theme: a changed theme is a new one.
 - The page's words are in `shared/page_guard.js`. They say what was seen, and no more.
 
 ```sh
 node tools/theme_load.js                      # the table again; --check, --srcs
+node tools/shader_time.js                     # how long each theme's effect layers take in a processor (headless Chrome, a minute): the counts of
+                                              # shader_budget.js do not see how much of the panel a shader covers. None should take longer than Track
 node tools/theme_guard_check.js               # both engines under a cluster that restarts: at every moment, the car off and on, the app killed, the
                                               # power cut at every write, broken files, the two losses of a real car (a minute); --only=2,12
 node tools/page_check.js --guard              # its part of the page alone

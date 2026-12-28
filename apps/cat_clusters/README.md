@@ -97,12 +97,14 @@ Every theme fills the cluster and shows its own clock, range and outside tempera
 
 Since 0.45.1. A drawing that the instrument cluster can't manage makes it restart: for some seconds it is dark, without the speed and the warnings, and faults may stay until the car has slept. The «Карта» of 0.45.0 did that on the road, twice in a minute, because the app put it up again. That theme is drawn anew, and M, M view, Vector and Sport are drawn in small parts too. What exactly in the old drawing did it is not known, and the new ones have not been on a car yet, so:
 
-- **A theme new to your car is first shown for 60 seconds, parked** (the lever in P), with a demo drive. Without a fault it stays, and from then on it is chosen as ever, on the road and by drive mode. Track, and on the HUD Daily and Cruise, need no trial. An update that changes a theme's drawing asks for its trial again.
+- **A theme new to your car is first shown for 60 seconds, parked** (the lever in P), with a demo drive. Without a fault it stays, and from then on it is chosen as ever, on the road and by drive mode. Track needs none: it ran on a car as it is. Nor do Daily and Cruise on the HUD: pictures and text, no shader of ours. An update that changes a theme's drawing asks for its trial again.
 - **On the road** a theme without its trial is not shown, whether you pick it or a drive mode does: the theme that is up stays if it has had its trial, else BMW's own cluster shows, and the page says why. The arrows pass over such themes.
-- **When the displays go dark under a theme**, that theme is taken off («снята» in the gallery), and BMW's own cluster and HUD show, also after the app or iDrive has started anew. Nothing of ours comes back until you pick a theme yourself, parked. The one taken off can be tried again, with a trial.
-- The car switching off or on, iDrive restarting and an update of cluster-render are no fault of a theme.
+- **Connect the phone before the trial**, so that its map is tried with the theme. A theme that passed without it has no map on the road («Для карты постойте в P полторы минуты» under its name): the map joins once the car has stood in P for 20 seconds with the phone, and stays after a minute there. Ribbon's holiday pictures and the map in your own dashboards join the same way; dashboards from before 0.45.1 too.
+- **When the displays go dark under a theme**, that theme is taken off («снята» in the gallery), and BMW's own cluster and HUD show, also after the app or iDrive has started anew, until you pick a theme yourself, parked. The one taken off can be tried again, with a trial.
+- **The car switching off or on and iDrive restarting** make the displays dark by themselves. That is not held against a theme that had been up for a minute: it comes back. One younger than that stays off until you pick it, parked, and at the second time in seven days it is taken off. An update of cluster-render is no fault of a theme.
+- **The one case in which a theme comes back by itself all the same**: iDrive went down together with the displays, and nobody can tell which of them did it. Once for a theme in seven days; the next time it is taken off.
 - **If warnings about the brakes or the assistants are still there after a night**, have a workshop look at the car.
-- What a trial can't tell: more than its 60 seconds, and, without the phone, how the theme runs with the phone's map in it.
+- What a trial can't tell: more than its 60 seconds. And a map that joins later can restart the cluster at that moment, parked.
 
 ### BMW + map
 
