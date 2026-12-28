@@ -14,7 +14,7 @@
  * After a new theme has run on a car: its line of --srcs goes into RAN.
  *
  * It asks the engine and not the files: every theme is built by the real shared/hud.js with a stand-in cluster-render (tools/dash_engine.js),
- * without and with the phone's map, the HUD's at 480x240 and 800x480, and every effect layer that would be sent is measured by
+ * without and with the phone's map, Ribbon with the art of each holiday, the HUD's at 480x240 and 800x480, and every effect layer that would be sent is measured by
  * tools/shader_budget.js: uniform vectors (declared) and loop load of one layer, and the sum of the loads of the layers visible together, the
  * warnings' boxes counted in (a warning comes at any moment).
  *
@@ -26,6 +26,7 @@ const path = require('path');
 const crypto = require('crypto');
 const B = require('./shader_budget');
 const DE = require('./dash_engine')();
+const HOLIDAYS = require(path.join(DE.SHARED, 'holidays.js')).KEYS;
 
 /** What ran for minutes on a car (F40, 0.45.0: hours): the shaders in it and its figures then. */
 const RAN = {
@@ -79,14 +80,19 @@ async function measureAll() {
             const sizes = target === 'hud' ? [[480, 240], [800, 480]] : [null];
             for (const size of sizes) {
                 if (size) { h._sizeFrom({ hud: size }, 1); await DE.clock.tick(50); }
-                for (const map of target === 'panel' ? [false, true] : [false]) {
-                    await E.map(map);
-                    await E.pick('off'); up = new Map();
-                    await E.pick(name, 300);
-                    seen.push(look(h, target));
-                }
+                await E.map(false);
+                await E.pick('off'); up = new Map();
+                await E.pick(name, 300);
+                seen.push(look(h, target));
+                if (target !== 'panel') continue;
+                // the map comes in under the theme, as on the road: at a pick it is always out for a moment
+                await E.map(true); await DE.clock.tick(300);
+                if (h.mapLayout) seen.push(look(h, target));
+                await E.map(false);
+                if (!h.theme || !h.theme.holidays) continue;
+                for (const k of HOLIDAYS) { E.store.set('holiday', k); await DE.clock.tick(300); seen.push(look(h, target)); }
+                E.store.set('holiday', 'off'); await DE.clock.tick(300);
             }
-            await E.map(false);
             // a theme that would not be built says nothing of its weight ("BMW + map" wants the phone's map and a cluster-render that cuts)
             const built = h.activeName === name;
             const all = [].concat.apply([], seen), most = (k) => all.reduce((a, l) => Math.max(a, l[k]), 0), tot = Math.max.apply(null, seen.map(sum));
