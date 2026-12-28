@@ -1,0 +1,166 @@
+'use strict';
+/**
+ * page_guard.js - what the guard over the themes did (theme_guard.js, p.guard), in plain words on the page (0.45.1). page.js loads it with
+ * care: without it a pick is written as ever and the engines still ask the guard.
+ *
+ *   start(p)                  listens to the guard
+ *   line(p)                   the main screen's line (page_status.js phrase()), or null: a trial runs; the display went down; a theme waits for its trial
+ *   card(p, e)                the line under the theme's name on a display's card while BMW's own shows in its place, or null
+ *   choose(p, e, key, v)      a theme was picked: true when it goes through here (a trial, or why not now), false: as ever
+ *   skip(p, e, v)             the arrows pass over v: it needs a trial, and that is asked for in the gallery
+ *   badge(p, e, v)            its word on the gallery's card: { text, color } or null
+ *   VIEWS.guard               what happened, what shows now, what to do
+ *   VIEWS.guardTrial          a built-in theme's 60 seconds, and what came of them (as page_dash.js ownTrial)
+ *
+ * It says no more than is known: the display went down while a theme was up; whether the theme did it, nobody here can tell. Plain Node 8.
+ */
+const PT = require('./page_text');
+const S = require('./page_style');
+
+const L = PT.L, C = S.C, SZ = S.SZ, X = S.X, X1 = S.X1, BW = S.BW;
+const BTN_Y = 484, CALS = ['grid', 'mapcal', 'wincal', 'bmwdials'];
+
+const sideOf = (e) => (e.id === 'cluster' ? 'panel' : 'hud');
+const engineOf = (p, t) => p.E[t === 'panel' ? 'cluster' : 'hud'];
+const viewOf = (p) => { try { return p.guard ? p.guard.view() : null; } catch (e) { return null; } };
+const nameOf = (p, t, name) => p.themeName(engineOf(p, t) || p.any(), name);
+const wants = (p, e) => !!e && !!e.hud && p.get(e, 'on') !== false && p.chosen(e) !== 'off';
+const secs = (t) => Math.max(1, Math.ceil(t.left / 1000));
+
+/* ---------------- why, in words ---------------- */
+/** What was seen of theme `name` of display t: one sentence without its full stop. */
+function what(p, t, name, code) {
+    const n = name ? nameOf(p, t, name) : null;
+    if (!n) return code === 'file' ? L('The note about the themes can\'t be read') : L('The cluster went dark and restarted');
+    if (code === 'link') return L('The drawing failed with the theme {0}', n);
+    if (code === 'died') return L('The app closed with the theme {0}', n);
+    if (code === 'draw' || code === 'throw') return L('The theme {0} did not open', n);
+    return L('The cluster went dark and restarted with the theme {0}', n);
+}
+const AWAY = {
+    moving: 'Stop and put the lever in P first', notP: 'Put the lever in P first', held: 'Another app has the display now', notready: 'The display is not ready yet: try in a minute',
+    shut: 'The displays take no themes until the car has been off for a few minutes', full: 'No room in the car: the trial can\'t begin',
+};
+
+/* ---------------- a pick ---------------- */
+function choose(p, e, key, v) {
+    const g = p.guard, t = sideOf(e);
+    if (!g || !e.hud || v === 'off' || v === 'same' || CALS.indexOf(v) >= 0 || p.isOwn(v)) return false;
+    const need = g.need(t, v), held = viewOf(p)[t].held;
+    if (!need && !held) return false;
+    const away = g.parked(), name = p.themeName(e, v);
+    const go = () => {
+        const r = g.choose(t, key, v);
+        if (r.ok && r.trial) p.open({ v: 'guardTrial', t, name: v, key, at: Date.now() });
+        else if (!r.ok && r.why === 'refused') p.open({ v: 'guardTrial', t, name: v, key, at: 0 });
+        else if (!r.ok) tell(p, name, [L(AWAY[r.why] || AWAY.notready) + '.']);
+        p.kick();
+    };
+    if (!need && !away) { go(); return true; }
+    const no = need === 'refused' ? g.refusal(t, v) : null;
+    const first = !need ? L('After the displays went dark, themes are turned on only while parked.')
+        : need === 'refused' ? what(p, t, v, no && no.code) + '. ' + L('Better take another one.')
+            : need === 'full' ? L('No room in the car') + '.' : L('This theme is heavier than those that were driven for hours, or changed in an update.');
+    if (away || need === 'full') { tell(p, name, [first].concat(away ? [L(away === 'moving' ? AWAY.moving : AWAY.notP) + '.'] : [])); return true; }
+    p.ask({
+        title: name, lines: [first, L('Its trial lasts 60 seconds, parked. If the displays go dark, BMW\'s own come back.')],
+        yes: need === 'refused' ? L('Try once more') : L('Start the trial'), no: L('Cancel'), run: go,
+    });
+    return true;
+}
+/** One button: nothing to decide. */
+function tell(p, title, lines) { p.ask({ title, lines, yes: L('Got it'), one: true, run() {} }); }
+
+const skip = (p, e, v) => { try { return !!p.guard && !!p.guard.need(sideOf(e), v); } catch (err) { return false; } };
+function badge(p, e, v) {
+    const n = !p.guard || !e.hud || v === 'off' || v === 'same' ? null : p.guard.need(sideOf(e), v);
+    return n === 'refused' ? { text: L('taken off'), color: C.amber } : n === 'new' ? { text: L('trial'), color: C.blueHi } : null;
+}
+
+/* ---------------- the main screen ---------------- */
+const about = (p) => () => p.open({ v: 'guard' });
+function line(p) {
+    const d = viewOf(p);
+    if (!d) return null;
+    if (d.trial) return { tone: 'demo', text: L('Trial of {0} · {1} s left', nameOf(p, d.trial.t, d.trial.name), secs(d.trial)), run: () => p.open({ v: 'guardTrial', t: d.trial.t, name: d.trial.name, key: d.trial.key, at: Date.now() }), key: 'guard:trial' };
+    const sides = ['panel', 'hud'].filter((t) => wants(p, engineOf(p, t)));
+    const held = sides.filter((t) => d[t].held), h = held.find((t) => d[t].held.name && !d[t].held.other) || held[0];
+    if (h) {
+        const both = held.length === sides.length;
+        const x = d[h].held, now = both ? L('BMW\'s own shows now') : h === 'hud' ? L('BMW\'s own HUD shows now') : L('BMW\'s own cluster shows now');
+        return { tone: 'fault', text: (x.other ? L('The cluster went dark and restarted') : what(p, h, x.name, x.code)) + ': ' + now, run: about(p), key: 'guard:held' };
+    }
+    const w = sides.find((t) => d[t].need);
+    if (w) {
+        const e = engineOf(p, w), v = d[w].theme, n = nameOf(p, w, v);
+        return { tone: 'task', text: d[w].need === 'refused' ? L('The theme {0} is taken off: the cluster went dark with it. Pick another one', n) : d[w].need === 'full' ? L('No room in the car: the theme {0} waits', n) : L('The theme {0} waits for its trial, parked', n),
+            run: () => { if (d[w].need === 'refused') p.open({ v: 'gallery', eng: e.id, key: p.lookKey(e), from: 'main' }); else choose(p, e, p.lookKey(e), v); }, key: 'guard:need' };
+    }
+    if (d.last && d.last.code && d.last.code !== 'left' && !d.last.seen) return { tone: 'fault', text: what(p, d.last.t, d.last.name, d.last.code), run: () => p.open({ v: 'guardTrial', t: d.last.t, name: d.last.name, key: null, at: 0 }), key: 'guard:last' };
+    return null;
+}
+function card(p, e) {
+    const d = viewOf(p), s = d && !d.trial && wants(p, e) ? d[sideOf(e)] : null;
+    if (!s || !(s.held || s.need)) return null;
+    const up = e.hud.activeName;
+    return up && up !== 'off' ? L('{0} shows in its place', p.themeName(e, up)) : e.id === 'hud' ? L('BMW\'s own HUD shows now') : L('BMW\'s own cluster shows now');
+}
+
+/* ---------------- what happened ---------------- */
+const guard = {
+    title: () => L('The themes are off'),
+    draw(p, cv) {
+        const d = viewOf(p) || {}, held = ['panel', 'hud'].filter((t) => d[t] && d[t].held);
+        const x = held.map((t) => Object.assign({ t }, d[t].held)).filter((h) => !h.other), one = x.filter((h) => h.name);
+        const names = one.map((h) => nameOf(p, h.t, h.name)).filter((n, i, all) => all.indexOf(n) === i);
+        const code = (x[0] || {}).code, dark = code !== 'link' && code !== 'died' && code !== 'file';
+        const happened = !held.length ? L('The themes may show again.') : names.length > 1 && dark ? L('The cluster went dark and restarted with the themes {0} and {1}. Which of them did it can\'t be told.', names[0], names[1])
+            : what(p, one.length ? one[0].t : 'panel', one.length ? one[0].name : null, code) + '.' + (dark && names.length ? ' ' + L('Most likely it was too heavy.') : '');
+        const rows = [
+            [L('What happened'), happened],
+            [L('Now'), held.length ? L('BMW\'s own cluster and HUD show, with the speed and all warnings. A theme does not come back by itself.') : L('Pick a theme as ever.')],
+            [L('What to do'), L('Stopped, with the lever in P, pick another theme. If warnings about the brakes or the assistants are still there after a night, have a workshop look at the car.')],
+        ];
+        let y = 64;
+        rows.forEach((r) => {
+            S.card(cv, X, y, BW, 124, false);
+            p.tx(cv, r[0], X + 28, y + 42, SZ.head, '#ffffff', { font: 'bold', maxW: BW - 56 });
+            p.note(cv, X + 28, y + 76, r[1], BW - 56, { lines: 2, color: C.text });
+            y += 136;
+        });
+        const list = p.live.map((e) => [e.id === 'hud' ? L('HUD layouts') : L('Cluster themes'), e]), bw = (BW - 24 * (list.length - 1)) / list.length;
+        list.forEach((b, i) => p.button(cv, X + i * (bw + 24), BTN_Y, bw, 64, b[0], () => { p.back(); p.open({ v: 'gallery', eng: b[1].id, key: p.lookKey(b[1]), from: 'main' }); }, 'guard:' + b[1].id, { primary: !!(d[sideOf(b[1])] || {}).held }));
+    },
+};
+
+const guardTrial = {
+    title: () => L('Trial: 60 seconds'),
+    draw(p, cv, v) {
+        const d = viewOf(p) || {}, t = d.trial && d.trial.t === v.t && d.trial.name === v.name ? d.trial : null, e = engineOf(p, v.t), hud = v.t === 'hud';
+        const last = !t && d.last && d.last.t === v.t && d.last.name === v.name ? d.last : null, name = nameOf(p, v.t, v.name);
+        const pw = hud ? 512 : 507, x = X + pw + 40, w = X1 - x, bw = (BW - 24) / 2;
+        p.picture(cv, e, v.name, 'big', X, 64, pw, 190);
+        p.tx(cv, name, x, 92, SZ.name, '#ffffff', { font: 'bold', maxW: w });
+        if (t) {
+            p.tx(cv, L('{0} s left', secs(t)), x, 156, 48, C.blueHi, { font: 'bold', maxW: w });
+            p.note(cv, x, 200, !t.demo ? L('The display shows the car\'s own data') : hud ? L('A demo drive runs on the HUD') : L('A demo drive runs on the cluster, with a yellow and a red BMW warning in it'), w, { lines: 3, color: C.text });
+            p.note(cv, X, 306, L('Stay parked, with the lever in P. If the displays go dark, BMW\'s own come back and this theme stays off.'), BW, { lines: 2 });
+            p.note(cv, X, 380, L('Without a fault in 60 seconds the theme stays by itself.'), BW, { lines: 2 });
+            p.button(cv, X, BTN_Y, bw, 64, L('Put back'), () => { p.guard.putBack(); p.back(); }, 'gtrial:back', { primary: true });
+            return;
+        }
+        if (p.seen && last && last.code) p.guard.seen();
+        const passed = !!last && last.code === null, bad = !!last && !!last.code && last.code !== 'left', held = !!(d[v.t] && d[v.t].held);
+        const words = passed ? L('The trial is passed: the theme stays') : bad ? what(p, v.t, v.name, last.code) : L('The trial was interrupted');
+        let y = 140;
+        p.wrap(cv, words, SZ.name, w, 'bold').slice(0, 3).forEach((s) => { p.tx(cv, s, x, y, SZ.name, bad ? C.amber : passed ? C.green : C.text, { font: 'bold', maxW: w }); y += 36; });
+        p.note(cv, X, 306, passed ? L('Now it may be chosen while driving and for each drive mode.') : held ? L('BMW\'s own cluster and HUD show. Pick another theme.') : bad ? L('The theme is taken off. What was there before is back.') : L('Nothing changed.'), BW, { lines: 2 });
+        if (held) p.button(cv, X, BTN_Y, bw, 64, L('What to do'), () => { p.back(); p.open({ v: 'guard' }); }, 'gtrial:what', { primary: true });
+        else if (!passed) p.button(cv, X, BTN_Y, bw, 64, L('Try once more'), () => { p.back(); choose(p, e, v.key || p.lookKey(e), v.name); }, 'gtrial:again');
+        p.button(cv, passed ? X : X + bw + 24, BTN_Y, bw, 64, L('Done'), () => p.back(), 'gtrial:done', { primary: !held });
+    },
+};
+
+function start(p) { if (p.guard && p.guard.onChange) p.guard.onChange(() => p.kick()); }
+
+module.exports = { VIEWS: { guard, guardTrial }, start, line, card, choose, skip, badge };

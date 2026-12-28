@@ -439,6 +439,9 @@ class PageStatus {
         }
         const failed = p.order.map((id) => p.E[id]).filter((e) => !e.hud);
         if (failed.length) return { tone: 'fault', text: isHud(failed[0]) ? L('HUD did not start: details in More › About') : L('Cluster did not start: details in More › About') };
+        // 0.45.1: the display went down under a theme, or a theme waits for its trial (page_guard.js): before "an error on the cluster", which
+        // is what cluster-render's own word about the same thing would read as
+        if (p.guardPage && p.guard) { let g = null; try { g = p.guardPage.line(p); } catch (e) { this._guardOops || p.ctx.log.warn('page: guard line: ' + e); this._guardOops = true; } if (g) return g; }
         const bad = live.find((e) => e.hud.problem || (e.hud.client && !e.hud.client.ready && e.hud.client.quarantined));
         if (bad) return { tone: 'fault', text: isHud(bad) ? L('Error on the HUD: details in More › About') : L('Error on the cluster: details in More › About') };
         // 1a. Light or VSM hung (the signal probe's lazy group, sig_probe.js newState): the native queue they hold makes

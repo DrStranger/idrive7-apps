@@ -182,6 +182,9 @@ class Page {
         this.dashPage = extraPage('page_dash', ctx.log);
         this.dash = (opts && opts.dash) || null;
         this.dashJob = (opts && opts.dashJob) || null;
+        // 0.45.1: the guard over the themes (shared/theme_guard.js), set by main.js the same way; null: none
+        this.guardPage = extraPage('page_guard', ctx.log);
+        this.guard = (opts && opts.guard) || null;
         this.news = null;
         if (this.newsPage) { try { this.news = this.newsPage.load(ctx); } catch (e) { ctx.log.warn('page: news: ' + e); } }
         this.seen = true;                // the screen is seen (ctx.ui.onVisible 'MAIN'): «Карта» holds its sockets only then
@@ -231,6 +234,7 @@ class Page {
             try { this.woc.listen(() => this.kick()); } catch (e) { ctx.log.warn('page: map link: ' + e); }
         }
         if (this.dashPage) this.dashPage.start(this);
+        if (this.guardPage) this.guardPage.start(this);
         if (ctx.ui && typeof ctx.ui.isVisible === 'function') { try { this.seen = ctx.ui.isVisible('MAIN') !== false; } catch (e) { this.seen = true; } }
         // the screen closed (the app left, another screen over it): the view on top hears it (the recorder's polls the
         // server faster only while its view is seen)
@@ -314,7 +318,7 @@ class Page {
         }));
         if (!opened) this.pick(o);
     }
-    /** A question over the view: { title, lines, yes, no, run, onNo }. */
+    /** A question over the view: { title, lines, yes, no, run, onNo }; one: a word with the one button yes. */
     ask(q) { this.confirm = q; this.kick(); }
 
     /* ---------------- settings ---------------- */
@@ -413,7 +417,9 @@ class Page {
     isOwn(v) { return !!this.dashPage && this.dashPage.isOwn(v); }
     /** The arrows' ring: looks(), then his own good dashboards (0.40.0). A new one is not in it: its first show is asked for in the gallery. */
     ring(e) {
-        const looks = this.looks(e);
+        // 0.45.1: nor is a theme that needs a trial: asked for in the gallery too (the one chosen stays, the ring goes on from it)
+        const now = this.guard && this.guardPage ? this.themeOf(e, this.lookKey(e)) : null;
+        const looks = this.guard && this.guardPage ? this.looks(e).filter((v) => v === now || !this.guardPage.skip(this, e, v)) : this.looks(e);
         if (e.id !== 'cluster' || !looks.length || !this.dashPage) return looks;
         try { return looks.concat(this.dashPage.good(this)); } catch (err) { return looks; }
     }
@@ -462,6 +468,8 @@ class Page {
             // from a calibration: the display's own keys back first; a pick for the plain theme then goes where the
             // arrows and the gallery write now (the drive mode's own while the theme changes with the drive mode)
             if (CALS.indexOf(v) < 0 && this.uncal(e) && key === 'hudLayout') key = this.lookKey(e);
+            // 0.45.1: a theme not proved on this car, or the first after the display went down (page_guard.js)
+            if (this.guard && this.guardPage && this.guardPage.choose(this, e, key, v)) return;
             this.set(e, key, v);
             if (turnsOn && this.get(e, 'on') === false) this.set(e, 'on', true);
         });
@@ -672,6 +680,8 @@ class Page {
             if (wm && wm.now === 'lost') { line = L('HUD: {0}', PT.hudWhy(wm.why, wm.others)); col = C.amber; }
             else { line = L('The map has the HUD now: a route runs'); col = C.dim; }
         }
+        const kept = this.guard && this.guardPage && !(hud.screen && hud.screen.yielded) ? this.guardPage.card(this, e) : null;        // 0.45.1
+        if (kept) { line = kept; col = C.amber; }
         this.tx(cv, name, nx, y + 286, SZ.name, '#ffffff', { font: 'bold', align: al, maxW: nw });
         if (line) this.tx(cv, line, nx, y + 312, SZ.note, col, { align: al, maxW: nw });
         if (wide) {
@@ -800,6 +810,13 @@ class Page {
             const wide = sel && cv.textWidth(label, 20, { font: 'bold', literal: true }) > cw - 56;
             this.tx(cv, label, x + cw / 2, y + 120, 22, sel ? '#ffffff' : C.text, { align: 'center', font: 'bold', maxW: cw - (sel && !wide ? 56 : 20) });
             if (sel) check(cv, x + cw - 22, wide ? y + 24 : y + 110, C.blueHi);
+            const b = this.guard && this.guardPage ? this.guardPage.badge(this, e, name) : null;      // 0.45.1: «проба», «снята»
+            if (b) {
+                const bw = Math.ceil(cv.textWidth(b.text, 20, { font: 'bold', literal: true })) + 20, bx = x + (cw - 224) / 2 + 4;
+                cv.roundRect(bx, y + 12, bw, 28, 8, '#0b1018e6');
+                cv.strokeRoundRect(bx, y + 12, bw, 28, 8, 1, b.color);
+                this.tx(cv, b.text, bx + 10, y + 33, 20, b.color, { font: 'bold', maxW: bw });
+            }
             cv.target(x, y, cw, ch, () => {
                 // back where it was opened first: the question an older cluster-render needs goes over that
                 this.back();
@@ -1031,6 +1048,7 @@ class Page {
         const bh = 64, by = y + h - bh - 22;
         const yw = Math.max(200, cv.textWidth(q.yes, SZ.row, { font: 'bold', literal: true }) + 60), yx = x + w - 32 - yw;
         this.button(cv, yx, by, yw, bh, q.yes, () => { this.confirm = null; q.run(); this.kick(); }, 'confirm:yes', { primary: true });
+        if (q.one) { cv.target(0, 36, W, bottom - 36, close, 'confirm:close'); return; }
         const no = q.no || L('Cancel'), nw = Math.max(180, cv.textWidth(no, SZ.row, { font: 'bold', literal: true }) + 60), nx = yx - 16 - nw;
         this.button(cv, nx, by, nw, bh, no, () => { this.confirm = null; if (q.onNo) q.onNo(); this.kick(); }, 'confirm:no');
         cv.target(0, 36, W, bottom - 36, close, 'confirm:close');

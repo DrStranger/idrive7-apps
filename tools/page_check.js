@@ -129,6 +129,9 @@
  * cards with what is with each, every answer of the server under them, every «why not» of a press, the trial's view in each state, the
  * main screen's lines; from every own dashboard the arrows, the gallery and the switch lead out. --own runs this part alone.
  *
+ * 0.45.1 (guardPages): what the guard over the themes did (page_guard.js) over a real shared/theme_guard.js (makeWorld o.guard: a table of its
+ * own, or true): the display went down, a theme that needs its trial, the trial and its ends. --guard runs this part alone.
+ *
  * It loads shared/ as the car does ("./kit/<x>" from shared/ is kit/runtime/<x>.js; shared/panel and shared/hud are
  * apps/cat_clusters/panel and hud), like tools/hud_fit_check.js. Data goes to a temporary folder; nothing of the repo
  * is written. Node 8 or later.
@@ -492,6 +495,7 @@ async function makeWorld(o) {
     const SettingsView = require(path.join(SHARED, 'settings_view.js'));
     try { fs.mkdirSync(path.join(w.dir)); } catch (e) { /* there */ }
     w.dash = o.dash ? await dashWorld(w, o.dash) : null;
+    if (o.guard) { const G = require(path.join(SHARED, 'theme_guard.js')); w.guard = new G({ dataDir: w.dir, version: APP_JSON.version, log: logger(w, 'guard'), table: o.guard === true ? undefined : o.guard, sig: () => '' }); w.guard.open(); }
     w.engines = ORDER.map((id) => {
         const e = ENGINES[id];
         const settings = new SettingsView(w.store, { prefix: e.prefix, own: e.own, shared: SHARED_KEYS });
@@ -502,7 +506,8 @@ async function makeWorld(o) {
             Object.assign(config, all[id]);
             const dataDir = path.join(w.dir, e.dir);
             try { fs.mkdirSync(dataDir); } catch (x) { /* there */ }
-            hud = new HudApp({ log: logger(w, e.tag || id), settings, signals: w.signals, spec: Object.assign({}, APP_JSON, { id: e.hello, config }), dataDir, clock: w.clock, ownDash: id === 'cluster' && w.dash ? w.dash.ud : null });
+            hud = new HudApp({ log: logger(w, e.tag || id), settings, signals: w.signals, spec: Object.assign({}, APP_JSON, { id: e.hello, config }), dataDir, clock: w.clock, ownDash: id === 'cluster' && w.dash ? w.dash.ud : null, guard: w.guard || null });
+            if (w.guard) w.guard.attach(id === 'cluster' ? 'panel' : 'hud', hud);
             if (id === 'cluster' && w.dash) w.dash.ud.attach(hud);
         }
         return { id, name: e.name, hud, settings, cfg: Object.assign({ title: APP_JSON.title }, CFG[id] || {}) };
@@ -545,6 +550,7 @@ async function makeWorld(o) {
         w.engines.forEach((e) => { if (e.hud) e.hud.cams = w.cams ? w.cams.show : null; });
         w.page = new Page(w.ctx, o.pageEngines ? w.engines.filter((e) => o.pageEngines.indexOf(e.id) >= 0) : w.engines, { recorder: w.rec, clock: w.clock, woc: w.woc, cams: w.cams ? w.cams.show : null, sig: o.sig || null, updater: w.upd });
         if (w.dash) { w.page.dash = w.dash.ud; w.page.dashJob = w.dash.job; }
+        if (w.guard) w.page.guard = w.guard;
         await Promise.resolve(w.page.start());
     } catch (e) { problem('page start [' + w.name + ']', e && e.stack || e); w.page = null; }
     await flush();
@@ -5134,6 +5140,57 @@ async function ownDash(lang) {
     w = await world('no speed', { dash: { items: OWN3 }, values: { c_byMode: false, c_hudLayout: 'u_aaaaaa' } }); eng(w, 'cluster').ownBlind = true; eng(w, 'cluster')._rebuild(); s = await goMain(w); look(s, 'no speed', 'main'); has(s, /^Машина не даёт скорость: показаны приборы BMW$/, 'main, no speed');
 }
 
+/* ---------------- 0.45.1: what the guard over the themes did ---------------- */
+async function guardPages(lang) {
+    const L = lang === 'ru', T = lang + ' 0.45.1 guard: ', TL = require(path.join(SHARED, 'theme_load.js'));
+    // "m" beyond the figures and the rest inside, whatever the themes weigh in this tree
+    const table = { panel: {}, hud: Object.assign({}, TL.hud) }; Object.keys(TL.panel).forEach((n) => { table.panel[n] = [TL.panel[n][0], n === 'm' ? 0 : 1]; }); table.hud.track = [TL.hud.track[0], 0];
+    const world = async (name, o, set) => { const w = await makeWorld(Object.assign({ name: lang + ' guard ' + name, lang, hud: '480x240', guard: table, values: Object.assign({ c_byMode: false, h_byMode: false, c_hudLayout: 'track', h_hudLayout: 'sport', h_on: true }, o && o.values) }, o && o.lever ? { lever: o.lever } : {}));
+        w.engines.forEach((e) => e.hud._rebuild()); await clock.tick(1200); if (set) { await set(w); await clock.tick(300); } return w; };
+    const has = (s, re, where) => { if (L && !s.has(re)) issue('words', lang + ' guard ' + where, 'no ' + re + ' (shows: ' + clip(s.all.join(' / '), 500) + ')'); };
+    const look = (s, state, view) => checkFrame(s, { view: view || 'guard', state });
+    const quiet = async (w, fn) => { const n = problems.length; await fn(); problems.splice(n).filter((x) => !/guard: /.test(x)).forEach((x) => problems.push(x)); };
+    const lose = async (w) => { await quiet(w, async () => { eng(w, 'cluster').vstate.feed({ statusConditionVehicle: 7 }); eng(w, 'hud').vstate.feed({ statusConditionVehicle: 7 }); w.engines.forEach((e) => { e.hud.ownHoldAt = -Infinity; e.hud.displayUp = true; }); w.engines.forEach((e) => e.hud.client._event({ ev: 'target', target: e.id === 'cluster' ? 'panel' : 'hud', state: 'unavailable' })); }); };
+    const names = (e) => [eng(e, 'cluster').activeName, eng(e, 'hud').activeName].join();
+
+    let w = await world('fine'), s = await goMain(w); look(s, 'nothing happened', 'main'); if (L && s.has(/проб|погас|снята/)) issue('words', 'guard', 'a word of the guard with nothing to say');
+    s = await pressKey(w, s, 'gallery:cluster'); look(s, 'a theme that needs its trial', 'gallery'); has(s, /^проба$/, 'the gallery'); 
+    s = await pressKey(w, s, 'look:gt3'); ok(eng(w, 'cluster').activeName === 'gt3' && classifyMain(s, w).more >= 0, T + 'a theme inside the figures: at once, no question');
+    // the arrows pass over "m"
+    { const seen = []; for (let i = 0; i < 16; i++) { s = await pressKey(w, s, 'next:cluster'); await clock.tick(20); seen.push(w.store.get('c_hudLayout')); } ok(seen.indexOf('m') < 0 && seen.indexOf('mview') >= 0 && !w.page.confirm, T + 'the arrows pass over a theme that needs its trial', seen.join()); }
+    // the question, the trial, its ends
+    const ask = async (name, o, set) => { const x = await world(name, o, set); let f = await goMain(x); f = await pressKey(x, f, 'gallery:cluster'); f = await pressKey(x, f, 'look:m'); return { w: x, s: f }; };
+    let r = await ask('new'); look(r.s, 'a first show, the question', 'main'); has(r.s, /^Начать пробу$/, 'the question'); has(r.s, /тяжелее тех, с которыми ездили/, 'the question');
+    ok(eng(r.w, 'cluster').activeName === 'track' && r.w.store.get('c_hudLayout') === 'track', T + 'asked first: nothing changed yet');
+    s = await pressKey(r.w, r.s, 'confirm:yes'); w = r.w; await clock.tick(100); s = await frame(w); look(s, 'the trial', 'guardTrial'); has(s, /^ещё (60|59) с$/, 'the trial'); has(s, /демо-поездка/, 'the trial');
+    ok(s.keys.join() === 'back,gtrial:back' && names(w) === 'm,sport' && w.store.get('c_hudLayout') === 'track', T + '«Начать пробу»: it is up, the choice is not written', s.keys.join(' ') + ' ' + names(w));
+    s = await goMain(w); look(s, 'a trial running', 'main'); has(s, /^Проба «M» · ещё \d+ с$/, 'main, a trial');
+    s = await pressKey(w, s, s.keys.find((k) => k === 'guard:trial')); w.guard._pass(); s = await frame(w); look(s, 'passed', 'guardTrial'); has(s, /^Проба пройдена: тема остаётся$/, 'passed'); ok(w.store.get('c_hudLayout') === 'm' && names(w) === 'm,sport', T + 'passed: it is the choice'); s = await pressKey(w, s, 'gtrial:done');
+    r = await ask('put back'); s = await pressKey(r.w, r.s, 'confirm:yes'); s = await pressKey(r.w, s, 'gtrial:back'); ok(names(r.w) === 'track,sport' && r.w.store.get('c_hudLayout') === 'track' && classifyMain(s, r.w).more >= 0, T + '«Вернуть»: the theme before', names(r.w));
+    r = await ask('interrupted'); w = r.w; await pressKey(w, r.s, 'confirm:yes'); w.guard._left('x', true); s = await frame(w); look(s, 'interrupted', 'guardTrial'); has(s, /^Проба прервана$/, 'interrupted'); s = await pressKey(w, s, 'gtrial:again'); ok(!!w.page.confirm, T + '«Попробовать ещё» asks again');
+    r = await ask('the display goes in it'); w = r.w; await pressKey(w, r.s, 'confirm:yes'); await lose(w); s = await frame(w); look(s, 'failed: the display went', 'guardTrial'); has(s, /^Приборы погасли и/, 'failed'); ok(names(w) === 'off,off' && s.keys.join() === 'back,gtrial:what,gtrial:done', T + 'the display goes in the trial: BMW\'s own, «Что делать»', names(w) + ' ' + s.keys.join(' '));
+    s = await pressKey(w, s, 'gtrial:what'); look(s, 'after a trial'); has(s, /Скорее всего, она слишком тяжёлая/, 'what happened');
+    r = await ask('a layer fails in it'); w = r.w; await pressKey(w, r.s, 'confirm:yes'); { const x = eng(w, 'cluster')._layerRefs()[0]; const n = problems.length; x.c._event({ ev: 'layer', ref: x.ref, state: 'error', reason: 'asked for' }); await flush(); const got = problems.splice(n); got.filter((t) => !/asked for|can't draw/.test(t)).forEach((t) => problems.push(t)); } s = await frame(w); look(s, 'failed: a layer', 'guardTrial'); has(s, /^Тема «M» не открылась$/, 'a layer failed'); ok(names(w) === 'track,sport', T + 'a layer that can\'t be drawn: the theme before', names(w));
+    s = await goMain(w); if (L && s.has(/не открылась/)) issue('words', 'guard', 'the line of a trial that was seen stays');
+    s = await pressKey(w, s, 'gallery:cluster'); look(s, 'one taken off', 'gallery'); has(s, /^снята$/, 'the gallery'); s = await pressKey(w, s, 'look:m'); look(s, 'one taken off, the question', 'main'); has(s, /Лучше взять другую\./, 'the question, taken off');
+    // not parked
+    r = await ask('on the road', { lever: 'D' }); look(r.s, 'on the road, why not', 'main'); has(r.s, /^Понятно$/, 'on the road'); ok(r.s.keys.indexOf('confirm:no') < 0 && names(r.w) === 'track,sport', T + 'not in P: a word with one button, nothing changed', r.s.keys.join(' ')); s = await pressKey(r.w, r.s, 'confirm:yes'); ok(!r.w.page.confirm && r.w.store.get('c_hudLayout') === 'track', T + '«Понятно» closes it');
+    // the HUD's
+    w = await world('the HUD'); s = await goMain(w); s = await pressKey(w, s, 'gallery:hud'); s = await pressKey(w, s, 'look:track'); s = await pressKey(w, s, 'confirm:yes'); look(s, 'the HUD\'s trial', 'guardTrial'); has(s, /^На HUD идёт демо-поездка$/, 'the HUD\'s trial'); ok(names(w) === 'track,track', T + 'the HUD\'s layout has its trial too', names(w));
+    // the display went down
+    w = await world('both down', null, lose); s = await goMain(w); look(s, 'the display went down, both', 'main'); has(s, /^Приборы погасли и перезапустились с темой «Track»: показаны приборы BMW$/, 'main, down'); has(s, /^показан HUD от BMW$/, 'the HUD\'s card');
+    ok(names(w) === 'off,off' && s.keys.indexOf('guard:held') >= 0, T + 'the display went down: BMW\'s own on both, one line that opens what to do', names(w));
+    s = await pressKey(w, s, 'guard:held'); look(s, 'both'); has(s, /с темами «Track» и «Спорт»|с темами «Track» и «Sport»/, 'both'); has(s, /покажите машину сервису/, 'both'); ok(s.keys.join() === 'back,guard:cluster,guard:hud', T + 'what to do leads to the themes of either', s.keys.join(' '));
+    s = await pressKey(w, s, 'guard:cluster'); s = await pressKey(w, s, 'look:minimal'); await clock.tick(200); s = await frame(w); look(s, 'the cluster has another theme', 'main'); ok(names(w) === 'minimal,off' && !w.page.confirm, T + 'another theme in P: at once', names(w)); has(s, /показан HUD от BMW$/, 'main, the HUD waits');
+    w = await world('the cluster\'s theme changed', null, async (x) => { await clock.tick(20000); x.store.set('c_hudLayout', 'gt3'); await clock.tick(3000); await lose(x); }); s = await goMain(w); has(s, /с темой «GT3»: показаны приборы BMW$/, 'main, GT3'); s = await pressKey(w, s, 'guard:held'); look(s, 'one of them'); has(s, /с темой «GT3»\. Скорее всего/, 'one of them');
+    await goMain(w); eng(w, 'cluster').demo.real.live.stage = 'D'; s = await frame(w); s = await pressKey(w, s, 'next:cluster'); look(s, 'on the road after it, why not', 'main'); ok(names(w) === 'off,off' && w.store.get('c_hudLayout') === 'gt3' && !!w.page.confirm, T + 'the arrows on the road after it: a word, nothing changed', names(w) + ' ' + w.store.get('c_hudLayout'));
+    // chosen and not proved: a mode's, or an update changed it
+    w = await world('waits', { values: { c_hudLayout: 'm' } }); s = await goMain(w); look(s, 'the chosen one waits for its trial', 'main'); has(s, /^Тема «M» ждёт пробы на стоянке$/, 'main, waits'); has(s, /^показаны приборы BMW$/, 'its card'); s = await pressKey(w, s, 'guard:need'); ok(!!w.page.confirm, T + 'the line asks for the trial'); s = await pressKey(w, s, 'confirm:yes'); ok(names(w) === 'm,sport', T + '... and it begins', names(w));
+    // the notes can't be read
+    w = await world('file', null, async (x) => { ['panel', 'hud'].forEach((t) => { x.guard.side[t].hold = { why: 'lost', name: null, code: 'file', wall: 0, other: false }; }); x.guard._redraw(); }); s = await goMain(w); look(s, 'the notes can\'t be read', 'main'); has(s, /^Запись о темах не читается: показаны приборы BMW$/, 'main, no notes'); s = await pressKey(w, s, 'guard:held'); look(s, 'no notes');
+}
+async function guardBoth() { for (const lang of ['ru', 'en']) { try { await guardPages(lang); } catch (e) { fail('0.45.1 the guard ' + lang, e.stack.split('\n').slice(0, 4).join(' | ')); } } }
+
 async function main() {
     const t0 = REAL.hrtime();
     const files = ['page.js', 'page_text.js', 'page_views.js', 'page_status.js', 'pick_sheet.js', 'page_recorder.js', 'page_about.js', 'page_dev.js'];
@@ -5147,6 +5204,7 @@ async function main() {
     atlasBoxes(PT);
     dictionary(PT);
     if (ARGS.indexOf('--own') >= 0) { await ownDashes(); return finish(t0); }
+    if (ARGS.indexOf('--guard') >= 0) { await guardBoth(); return finish(t0); }
     // the Russian run first: it finds the targets by the spec's words and keeps their keys for the English one
     for (const run of [['ru', '800x480'], ['ru', '480x240'], ['en', '800x480'], ['en', '480x240']]) {
         try { await traverse(run[0], run[1]); } catch (e) { fail('views ' + run.join(' '), e.stack.split('\n').slice(0, 3).join(' | ')); }
@@ -5205,6 +5263,7 @@ async function main() {
     try { await oneAppCards(); } catch (e) { fail('0.38 the two cards', e.stack.split('\n').slice(0, 3).join(' | ')); }
     try { await mapRows(); } catch (e) { fail('0.38 «Карта»\'s rows', e.stack.split('\n').slice(0, 3).join(' | ')); }
     await ownDashes();
+    await guardBoth();
     return finish(t0);
 }
 
