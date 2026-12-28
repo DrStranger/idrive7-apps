@@ -10,9 +10,9 @@
 
 1. Стой на месте. Включи зажигание: «Старт» без педали тормоза. Если блоки молчат, нажми его три раза быстро, тоже без тормоза.
 2. Открой «Ошибки» в меню приложений. Проверит сама, это несколько секунд.
-3. Сверху один ответ: «Сейчас неисправностей нет» или «Есть 2 неисправности сейчас». Под ним каждая неисправность одной фразой и что делать. Нажми на неё, чтобы узнать больше.
+3. Сверху один ответ: «Сейчас неисправностей нет» или «Есть 2 неисправности сейчас». Под ним одной строкой, что делать и когда остановиться: красная лампа на приборах важнее любого кода. Ниже каждая неисправность одной фразой. Нажми на неё, чтобы узнать больше.
 
-То, что было раньше, а сейчас нет, спрятано в одну строку: «Было раньше: 14, сейчас нет». Нажми, и она откроется. Если несколько блоков теряли связь друг с другом, они стоят отдельной строкой: так бывает после перезапуска приборки или разряженного аккумулятора. Неисправность, которая есть сейчас, никогда не прячется.
+То, что было раньше, а сейчас нет, спрятано в одну строку: «Было раньше: 14, сейчас нет». Нажми, и она откроется. Если записей о потере связи три или больше, они стоят отдельной строкой, «3 блока теряли связь»: так бывает после перезапуска приборки или разряженного аккумулятора. Туда попадает только то, о чём это точно известно. Неисправность, которая есть сейчас, никогда не прячется.
 
 Коды, адреса блоков и их числа лежат за кнопкой **«Для мастера»**: на странице неисправности, в истории и в «Ещё», где весь список с кодами.
 
@@ -25,6 +25,9 @@
 | **Предположительно: …** | это догадка. На странице неисправности написано, чья |
 | **BMW: «…»** | так это называет сама BMW. Это название, а не причина: причину прилага не выдумывает |
 | **замечена раз** | мелькнула и не подтвердилась |
+| **Покажи мастеру, когда будешь в сервисе** | может подождать: этот код прилага знает сама |
+| **Покажи мастеру** | код никто не разбирал, поэтому прилага не говорит, что он может подождать |
+| **Лучше скорее показать мастеру** | не откладывай: это подушки, тормоза или руль, блок просит зажечь лампу на приборах, или прилага знает этот код |
 
 Блок, который раньше отвечал, а теперь молчит, прилага помнит и называет. Блок, который молчит с самой первой проверки, она знает, только если это подушки, двигатель, тормоза или руль.
 
@@ -37,7 +40,8 @@
 | Что написано | Что делать |
 |---|---|
 | **Расшифровка придёт, когда у машины будет интернет** | ничего: появится сама, даже на открытой странице |
-| **Сервер пока не ответил, спрошу ещё раз**, **Сервер ищет, что это значит**, **Расшифровка придёт позже** | ничего |
+| **Сервер пока не дал расшифровку, спрошу ещё раз**, **Сервер ищет, что это значит**, **Расшифровка придёт позже** | ничего |
+| **Сервер не принял этот список** | «Проверить снова»: новый список спросит ещё раз |
 | **Расшифровки нет: сервер не привязан** | в Cat Clusters: «Ещё», «Сервер» |
 | **Расшифровки нет: их приносит Cat Clusters** | поставь Cat Clusters или обнови до 0.45.1 |
 | **Этого кода нет и у BMW**, **У BMW для этого кода несколько описаний**, **Твой сервер не знает этого кода** | код для мастера лежит за «Для мастера» |
@@ -86,11 +90,11 @@
 
 Reads what the car's control units have stored in their fault memory, says in plain words what it means, and can clear it. An app of its own for iDrive 7 (MGU). Needs no internet and no server.
 
-**To read:** stand still, switch the ignition on (Start without the brake pedal; if the units stay silent, press it three times quickly, again without the brake), open **Faults** in the apps menu. It checks by itself and answers in one sentence: «No defects now», «2 defects now». Under it each defect of this minute, in a sentence, with what to do. What was there before and is not now is one closed line; units that lost contact with each other (a restarted cluster or a flat battery leaves many of those) are a second one. A defect that is there now is never put away. Codes, addresses and the units' own numbers are behind **«For the workshop»**.
+**To read:** stand still, switch the ignition on (Start without the brake pedal; if the units stay silent, press it three times quickly, again without the brake), open **Faults** in the apps menu. It checks by itself and answers in one sentence: «No defects now», «2 defects now». Under it, in one line, what to do and when to stop: a red lamp on the instruments counts more than any code. Then each defect of this minute, in a sentence. That one can wait for the next visit is only said of the codes the app knows itself; of the others «Show it to a workshop», and «soon» for the airbags, the brakes, the steering and whatever asks for a warning lamp. What was there before and is not now is one closed line; units that lost contact with each other (a restarted cluster or a flat battery leaves many of those) are a second one, and only entries that are known to be of that kind are in it. A defect that is there now is never put away. Codes, addresses and the units' own numbers are behind **«For the workshop»**.
 
 «No defects now» needs all the units that the app knows of, the airbags, the engine, the brakes and the steering in every car, with the ignition on. (Another unit that has never answered this app is not known to it.) A unit that did not answer is named, never counted as clean. A list of before (the car has driven, five minutes are over, or a new one could not be read) says when it was and that nothing is known of now. «Probably: …»: a guess, and the defect's page says whose. It does not read while driving, and sends nothing while it is closed.
 
-**Where the words come from:** the most frequent codes the app knows itself. The others come from your own server, which may hold BMW's descriptions, in Russian only; Cat Clusters (0.45.1) brings them when it is linked to that server and the car has internet. Where a sentence is missing the page says why: on its way, no server linked (and where to link one), the server is looking, BMW has no such code, or several texts for it. One that comes while the page is open appears by itself. A text of BMW's is shown as BMW's words, «BMW: …»: it is a title and names no cause, so beside it the page says in plain words which unit it is, whether it is there now and what to do. With the private pack switched on at your server (`RECV_FAULT_PACK=on`, [CARDATA.md](../../server/CARDATA.md); off by itself) the titles for this car's own units are kept in the app and need no internet.
+**Where the words come from:** the most frequent codes the app knows itself. The others come from your own server, which may hold BMW's descriptions, in Russian only; Cat Clusters (0.45.1) brings them when it is linked to that server and the car has internet. Where a sentence is missing the page says why: on its way, no server linked (and where to link one), the server is looking, it did not take the list, BMW has no such code, or several texts for it. One that comes while the page is open appears by itself. A text of BMW's is shown as BMW's words, «BMW: …»: it is a title and names no cause, so beside it the page says in plain words which unit it is, whether it is there now and what to do. With the private pack switched on at your server (`RECV_FAULT_PACK=on`, [CARDATA.md](../../server/CARDATA.md); off by itself) the titles for this car's own units are kept in the app and need no internet.
 
 **To erase:** «Erase old entries» on the first page, or «Erase in this unit» on a defect's page under «For the workshop»; then hold the red button for two seconds, until it is full, and let go: it erases when you let go (changed your mind: slide the finger off the button). With the controller: choose it and press twice. It does not repair, and it erases every entry, not only the old ones: if the defect is there the entry comes back. Better not before a workshop visit (they need the entries), before an inspection (the car needs time to check its exhaust again), or with an active defect of the brakes, airbags or steering.
 

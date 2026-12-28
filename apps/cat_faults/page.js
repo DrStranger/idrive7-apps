@@ -1,7 +1,7 @@
 'use strict';
 /**
  * page.js - the app's page, in the look of Cat Clusters' (shared/page_style.js). The first one answers three questions at a
- * glance: is something wrong now, what is it, what to do; what was there before is closed rows. Behind it: the old ones,
+ * glance: is something wrong now, may I drive, what to do; what was there before is closed rows. Behind it: the old ones,
  * one entry, the confirmation, the clear as it goes, what came of it, and «Ещё»: the history, the settings, the whole list
  * for a workshop. Codes, addresses and the units' own numbers stand only behind «Для мастера». It draws model.js and
  * presses its buttons; it knows neither the transport nor the clear.
@@ -27,12 +27,12 @@ const { statusWord } = require('./link');
 
 const { C, SZ, X, X1, BW } = S, { L, N } = T;
 const W = 1600, H = 520, TOP = 48, LX = 16, LW = 256;
-/** So many units that lost contact, and they stand together in one row. */
+/** So many entries of lost contact, and they stand together in one row. */
 const LOST_MIN = 3;
+/** What to do (meaning.js careOf()). */
+const CARE = { soon: 'careSoon', show: 'careShow', ask: 'careAsk' };
 /** There now, there at a check that is of before, not there. */
 const CERTAIN = { is: ['isNow', 'isNowThen', 'isWas'], lost: ['lostNow', 'lostNowThen', 'lostWas'] };
-/** A bracket with a hex number in it. */
-const NUMBERS = /\s*\([^()]*\b0x[^()]*\)/gi;
 /** Signs in others' texts that the kit's fonts have not: they would stand there as «?». */
 const PLAIN = { '\u2019': "'", '\u2018': "'", '\u201c': '"', '\u201d': '"', '\u201e': '"', '\u2010': '-', '\u2011': '-', 'ä': 'ae', 'ö': 'oe', 'ü': 'ue', 'Ä': 'Ae', 'Ö': 'Oe', 'Ü': 'Ue', 'ß': 'ss' };
 const drawable = (s) => s.replace(/[\u2010\u2011\u2018\u2019\u201c-\u201eäöüÄÖÜß]/g, (c) => PLAIN[c]);
@@ -205,7 +205,7 @@ class Page {
     /* ---------------- the first page ---------------- */
     /**
      * The entries of a read as a driver asks for them: now: there now; lost: units that lost contact, when there are many
-     * of them (LOST_MIN); past: all the others. Only what is not there now is ever put away in lost or past.
+     * such entries (LOST_MIN); past: all the others. Only what is not there now is ever put away in lost or past.
      */
     sorted(r) {
         const now = [], lost = [], past = [];
@@ -215,10 +215,10 @@ class Page {
         now.sort((x, y) => rank(x) - rank(y) || x.a - y.a || (x.code < y.code ? -1 : 1));
         return lost.length >= LOST_MIN ? { now, lost, past } : { now, lost: [], past: r.list.filter((x) => !(x.st & 1)) };
     }
-    mean(x) { const m = M.meaning(x, T.lang(), this.m.handoff.texts()); return m.text ? Object.assign({}, m, { text: drawable(m.text) }) : m; }
+    mean(x) { const m = M.meaning(x, T.lang(), this.m.demo ? this.m.demo.texts(T.lang()) : this.m.handoff.texts()); return m.text ? Object.assign({}, m, { text: drawable(m.text) }) : m; }
     unitName(a) { const u = M.unit(a, T.lang()); return u.name || L('unitOf', u.hex); }
-    /** One line for an entry: what it is (BMW's own words as BMW's; whole: with the numbers of messages that stand in some of them), or why nobody has said it yet. */
-    sentence(x, mean, whole) { return !mean.text ? L('noText_' + this.m.noText(x)) : mean.of === 'bmw' ? L(mean.sure === 'likely' ? 'bmwOther' : 'bmwSays', whole ? mean.text : mean.text.replace(NUMBERS, '') || mean.text) : mean.sure === 'likely' ? L('maybe', mean.text) : mean.text; }
+    /** One line for an entry: what it is (BMW's own words as BMW's; whole: with the numbers that stand in some of them), or why nobody has said it yet. */
+    sentence(x, mean, whole) { return !mean.text ? L('noText_' + this.m.noText(x)) : mean.of === 'bmw' ? L(mean.sure === 'likely' ? 'bmwOther' : 'bmwSays', whole ? mean.text : M.title(mean.text)) : mean.sure === 'likely' ? L('maybe', mean.text) : mean.text; }
     /** What is certain of an entry that only BMW's title is known of, or nothing: whose it is, and whether it is there. */
     certain(x, mean, old) { return L(CERTAIN[M.lostContact(x, mean) ? 'lost' : 'is'][!(x.st & 1) ? 2 : old ? 1 : 0], this.unitName(x.a)); }
 
@@ -283,15 +283,30 @@ class Page {
         y = this.answer(cv, y, r);
         this.list(cv, 'main', y, bottom, this.plain(cv, r));
     }
-    /** The answer in one sentence, and under it what it does not cover. Returns the y of what comes next. */
+    /**
+     * The answer in one sentence; under it what to do and when to stop, once for all that is there now; then why there are no
+     * words, when that is the same for all of them; and what the answer does not cover. Returns the y of what comes next.
+     */
     answer(cv, y, r) {
-        const n = r.list.filter((x) => x.st & 1).length, quiet = M.heard(r).unread;
-        this.tx(cv, n ? N(r.old ? 'nowFaultsThen' : 'nowFaults', n) : L(this.none(r)), X, y + 40, 40, '#ffffff', { font: 'bold', maxW: BW, min: 30 });
-        y += 76;
-        const say = (s) => { this.tx(cv, s, X, y, SZ.note, C.amber, { maxW: BW }); y += 30; };
-        if (r.old) say(L('oldList', this.time(r.at)) + ' ' + L('unknownNow'));
-        if (quiet.length) say(this.oneLine(cv, quiet));
-        return y - 10;
+        const now = r.list.filter((x) => x.st & 1), quiet = M.heard(r).unread, once = this.once(now);
+        this.tx(cv, now.length ? N(r.old ? 'nowFaultsThen' : 'nowFaults', now.length) : L(this.none(r)), X, y + 40, 40, '#ffffff', { font: 'bold', maxW: BW, min: 30 });
+        y += 74;
+        const say = (s, c) => { this.tx(cv, s, X, y, SZ.note, c, { maxW: BW }); y += 30; };
+        if (r.old) say(L('oldList', this.time(r.at)) + ' ' + L('unknownNow'), C.amber);
+        if (now.length) {
+            const care = once.care ? this.tx(cv, L(CARE[once.care]), X, y, SZ.note, C.amber, { font: 'bold', maxW: BW }) + 10 : 0;
+            this.tx(cv, L('drive'), X + care, y, SZ.note, C.text, { maxW: BW - care });
+            y += 30;
+        }
+        if (once.why) say(L('noText_' + once.why), C.dim);
+        if (quiet.length) say(this.oneLine(cv, quiet), C.amber);
+        return y - 13;
+    }
+    /** What the cards of these entries would all say alike, so that it is said once above them: { care, why }, null: they differ, or it is one card. */
+    once(list) {
+        const all = list.map((x) => { const mean = this.mean(x); return { care: M.careOf(x, mean), why: mean.text ? null : this.m.noText(x) }; });
+        const same = (k) => (all.length > 1 && all.every((v) => v[k] === all[0][k]) ? all[0][k] : null);
+        return { care: same('care'), why: same('why') };
     }
     /** Who was not read, in one line: as many names as it holds. */
     oneLine(cv, quiet) {
@@ -338,18 +353,19 @@ class Page {
 
     /** The first page's rows: a card for each entry that is there now, and one closed row for each kind of old ones. */
     plain(cv, r) {
-        const s = this.sorted(r), out = [], w = BW - 14;
+        const s = this.sorted(r), out = [], w = BW - 14, once = this.once(s.now);
         s.now.forEach((x) => {
-            const mean = this.mean(x), ours = !!mean.text && mean.of !== 'bmw', c = M.careOf(x, mean), care = c ? L(c === 'soon' ? 'careSoon' : 'careShow') : '';
+            const mean = this.mean(x), ours = !!mean.text && mean.of !== 'bmw', c = once.care ? null : M.careOf(x, mean);
+            const care = [c ? L(CARE[c]) : '', M.lamp(x) ? L(r.old ? 'lampThen' : 'lamp') : ''].filter(Boolean).join(' ');
             // our own words: the unit small, what it is large; else what is certain, and under it BMW's title or why there is none
-            const lines = this.wrap(cv, ours ? this.sentence(x, mean) : this.certain(x, mean, r.old), 26, w - 100, 'bold'), under = ours ? [] : this.wrap(cv, this.sentence(x, mean), SZ.note, w - 100);
-            const top = ours ? 63 : 41, h = top - 21 + lines.length * 34 + under.length * 29 + (care ? 28 : 0) + 10;
+            const lines = this.wrap(cv, ours ? this.sentence(x, mean) : this.certain(x, mean, r.old), 26, w - 100, 'bold'), under = ours || once.why ? [] : this.wrap(cv, this.sentence(x, mean), SZ.note, w - 100);
+            const top = ours ? 60 : 41, h = top - 21 + lines.length * 34 + under.length * 29 + (care ? 28 : 0) + 10;
             out.push({
                 h: h + 8, key: 'e:' + x.a + ':' + x.code, run: this.own ? () => this.open({ v: 'entry', a: x.a, code: x.code }) : null,
                 draw: (y) => {
                     S.row(cv, X, y, w, h);
                     cv.roundRect(X + 14, y + 14, 5, h - 28, 2.5, r.old ? C.amber : C.red);
-                    if (ours) this.tx(cv, this.unitName(x.a), X + 36, y + 31, 20, C.label, { maxW: w - 120 });
+                    if (ours) this.tx(cv, this.unitName(x.a), X + 36, y + 29, 20, C.label, { maxW: w - 120 });
                     lines.forEach((t, i) => this.tx(cv, t, X + 36, y + top + i * 34, 26, '#ffffff', { font: 'bold', maxW: w - 100 }));
                     under.forEach((t, i) => this.tx(cv, t, X + 36, y + top - 3 + lines.length * 34 + i * 29, SZ.note, mean.text ? C.text : C.dim, { maxW: w - 100 }));
                     if (care) this.tx(cv, care, X + 36, y + top - 4 + lines.length * 34 + under.length * 29, SZ.note, C.amber, { maxW: w - 100 });
@@ -364,15 +380,15 @@ class Page {
             return out.concat(this.rows(cv, r, { live: false, only: old }));
         }
         const closed = (key, title, note, run) => {
-            const h = note ? 80 : 64;
+            const h = note ? 74 : 58;
             out.push({ h: h + 8, key, run, draw: (y) => {
                 S.row(cv, X, y, w, h);
-                this.tx(cv, title, X + 24, y + (note ? 35 : 41), SZ.row, C.text, { font: 'bold', maxW: w - 90 });
-                if (note) this.tx(cv, note, X + 24, y + 63, 20, C.dim, { maxW: w - 90 });
+                this.tx(cv, title, X + 24, y + (note ? 32 : 37), SZ.row, C.text, { font: 'bold', maxW: w - 90 });
+                if (note) this.tx(cv, note, X + 24, y + 59, 20, C.dim, { maxW: w - 90 });
                 S.chevronSmall(cv, X1 - 40, y + h / 2, C.dim);
             } });
         };
-        if (s.lost.length) closed('lost', L('lost', s.lost.length), L('lostNote'), () => this.open({ v: 'old', what: 'lost', key: 'old' }));
+        if (s.lost.length) closed('lost', N('lostUnits', new Set(s.lost.map((x) => x.a)).size), L('lostNote'), () => this.open({ v: 'old', what: 'lost', key: 'old' }));
         if (s.past.length) closed('past', L(r.old ? 'pastThen' : 'past', s.past.length), '', () => this.open({ v: 'old', what: 'past', key: 'old' }));
         return out;
     }
@@ -537,8 +553,8 @@ class Page {
         const say = [], why = mean.text ? null : m.noText(x), ours = !!mean.text && mean.of !== 'bmw', care = M.careOf(x, mean);
         const wrapped = (s, c) => this.wrap(cv, s, SZ.note, BW - 60).forEach((t) => say.push([t, c]));
         if (!ours) wrapped(this.sentence(x, mean, v.codes), C.text);
-        if (care) say.push([L(care === 'soon' ? 'careSoon' : 'careShow'), C.amber, 'bold', SZ.row]);
-        if ((x.st & 1) && !old) wrapped(L('drive'), C.text);
+        if (care) say.push([L(CARE[care]), C.amber, 'bold', SZ.row]);
+        if (x.st & 1) wrapped(L('drive'), C.text);
         if (!ours && mean.text) wrapped(L('onlyTitle'), C.dim);
         if (why) wrapped(L('more_' + why), C.dim);
         if (mean.sure === 'likely') say.push([L(mean.of === 'bmw' ? 'guessOther' : mean.of === 'claude' ? 'guessClaude' : 'guess'), C.dim]);
@@ -546,7 +562,7 @@ class Page {
         let y = card(TOP, ours ? mean.text : this.certain(x, mean, old), say, v.codes ? x.code : null);
         // when it was seen
         const what = tag === 'now' ? 'whatNow' : tag === 'seen' ? 'whatSeen' : 'whatWas', since = m.since(x), when = [[old ? L(what + 'Then', this.time(m.shown.at)) : L(what), (old ? THEN : TAG)[tag], 'bold']];
-        if (x.st & 0x80) when.push([L('lamp'), C.amber]);
+        if (M.lamp(x)) when.push([L(old ? 'lampThen' : 'lamp'), C.amber]);
         if (since) when.push([L('since', this.time(since)), C.dim]);
         if (v.codes) {
             if (tag !== 'now' && (x.st & 0x02)) when.push([L('bitDrive'), C.dim]);

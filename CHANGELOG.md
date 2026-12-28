@@ -5,11 +5,12 @@ Newest first. Dates are when the build was pushed.
 ## Dec 28 2026
 
 - **Faults 0.2.0: «Ошибки» says it in plain words.** Nothing to set up. Not tried in a car yet.
-  - **The first page is one answer**: «Сейчас неисправностей нет» or «Есть 2 неисправности сейчас», and under it only what is there now, a sentence each with what to do. What was there before is one closed line. Three buttons: «Проверить снова», «Стереть старые записи», «Ещё».
-  - **Units that lost contact with each other** are a line of their own: three or more of them, not there any more, are one closed row: a restarted cluster or a flat battery can leave many. Whatever is there now stands on the first page, always.
+  - **The first page is one answer**: «Сейчас неисправностей нет» or «Есть 2 неисправности сейчас», under it what to do and when to stop («Красная лампа на приборах: остановись»), and then only what is there now, a sentence each. What was there before is one closed line. Three buttons: «Проверить снова», «Стереть старые записи», «Ещё».
+  - **It never says that something can wait unless it knows the code.** A code that nobody has judged is «Покажи мастеру»; the airbags, the brakes, the steering and whatever asks for a warning lamp «Лучше скорее показать мастеру».
+  - **Units that lost contact with each other** are a line of their own: three or more such entries, not there any more, are one closed row: a restarted cluster or a flat battery can leave many. Only entries that are known to be of that kind, by our table or by BMW's own title. Whatever is there now stands on the first page, always.
   - **Codes, addresses and the units' numbers** are behind «Для мастера»: on an entry's page, in the history and in «Ещё».
   - **BMW's own titles** are shown as BMW's words, with what is certain in plain words before them: which unit, now or before, what to do. The app names no cause that nobody told it.
-  - **No bare «Расшифровки нет» any more**: the line says why. On its way, no server linked and where to link it, the server is looking, BMW has no such code, or several texts for it. A text that comes while the page is open appears by itself. Needs Cat Clusters 0.45.1 and Receiver 0.48.0; with older ones the line says less.
+  - **No bare «Расшифровки нет» any more**: the line says why. On its way, no server linked and where to link it, the server is looking or did not take the list, BMW has no such code, or several texts for it. A text that comes while the page is open appears by itself. Needs Cat Clusters 0.45.1 and Receiver 0.48.0; with older ones the line says less.
   - Reading and erasing are as they were: the files that talk to the car did not change.
   - Checks, 0 failed: `faults_app_check` 501, `faults_clear_check` 413, `faults_job_check` 251, `faults_e2e_check` 106.
 - **Receiver 0.48.0: why a code has no words, and the private pack.** Not rolled out. Nothing to set up. The answer to the car's list says for each code without a text why (`none`, server/API.md).

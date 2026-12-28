@@ -131,8 +131,8 @@ function look(w, name, o) {
         eq(all.filter((s) => Array.from(s).some((ch) => !glyphs[ch.codePointAt(0)] || EMPTY.indexOf(ch) >= 0)), [], 'text.js: every sign is in the font, in both languages');
         // (kit/tools/build.py: an app's own file wins over the one of shared/ with its name)
         eq(SPEC.shared.filter((f) => fs.existsSync(path.join(APP, f))), [], 'no file of the app stands in the place of one that it takes from shared/');
-        ok(['now', 'was', 'seen', 'whatNow', 'whatWas', 'whatSeen', 'backNote', 'backWas', 'backWasNote', 'backSomeNote'].every((k) => X.WORDS[k + 'Then'] && (k === 'seen' || X.WORDS[k + 'Then'][1] !== X.WORDS[k][1])), 'what speaks of now has words for a list of before');
-        const WHYS = ['wait', 'late', 'soon', 'held', 'off', 'nobody', 'bmw', 'many', 'server', 'example'];
+        ok(['now', 'was', 'seen', 'lamp', 'whatNow', 'whatWas', 'whatSeen', 'backNote', 'backWas', 'backWasNote', 'backSomeNote'].every((k) => X.WORDS[k + 'Then'] && (k === 'seen' || X.WORDS[k + 'Then'][1] !== X.WORDS[k][1])), 'what speaks of now has words for a list of before');
+        const WHYS = ['wait', 'late', 'refused', 'soon', 'held', 'off', 'nobody', 'bmw', 'many', 'server', 'example'];
         eq(Object.keys(X.WORDS).filter((k) => /^(noText|more)_/.test(k)).sort(), WHYS.map((k) => 'noText_' + k).concat(WHYS.map((k) => 'more_' + k)).sort(), 'every reason why there are no words has its own, on the list and on the entry\'s page');
         const { REASONS } = require(path.join(APP, 'clear.js'));
         eq(REASONS.concat('link').filter((r) => !X.WORDS['no_' + r]), [], 'every reason of the gate has its words');
@@ -157,9 +157,9 @@ function look(w, name, o) {
         await w.run(6000);
         eq(w.car.sent, READ.concat(IDENT), 'one read of every unit, then the type of those with entries, once');
         ok(sums(w, 2, 4), 'the answer in one sentence, the old ones in one closed row', w.all());
-        const order = w.texts().filter((s) => /^(Двигатель|Тормоза и стабилизация|Электроника кузова|Головное устройство.*|Блок.*|.*[Сс]иденье.*)$/.test(s));
+        const order = w.texts().filter((s) => /^(Двигатель|Тормоза и стабилизация|Электроника кузова|Головное устройство.*|Блок 0x.*|.*[Сс]иденье.*)$/.test(s));
         eq(order, ['Тормоза и стабилизация', 'Двигатель'], 'only what is there now, the brakes first');
-        ok(!w.has(/140110|480A12|0x|DME|DSC/) && w.has(/^Датчик износа просит заменить задние тормозные колодки\.$/) && w.has(/^Лучше скорее показать мастеру\.$/), 'a sentence and what to do, no code and no address', w.all());
+        ok(!w.has(/140110|480A12|0x|DME|DSC/) && w.has(/^Датчик износа просит заменить задние тормозные колодки\.$/) && w.has(/^Лучше скорее показать мастеру\.$/) && w.has(/^Блок просит зажечь лампу на приборах\.$/), 'a sentence and what to do, no code and no address', w.all());
         await w.tap('past', 300);
         ok(w.has(/^Аккумулятор был полностью разряжен\.$/) && w.has(/^замечена раз$/) && !w.has(/Датчик износа/) && !w.has(/80402F|0x/), 'the old ones open by a press, without codes too', w.all());
         await w.tap('back'); await w.tap('more'); await w.tap('tech', 300);
@@ -549,7 +549,7 @@ function look(w, name, o) {
         const file = path.join(d.dir, 'faults.json');
         w.car.log.length = 0;
         await w.tap('example', 4000);
-        ok(sums(w, 2, 6) && w.has(/^Блоки теряли связь: 4$/), 'the example has a list', w.all());
+        ok(sums(w, 2, 6) && w.has(/^3 блока теряли связь$/), 'the example has a list', w.all());
         eq(((w.display.tabInfo || {}).badges || []).map((x) => x.text), ['ПРИМЕР'], 'the header says it is one');
         await w.tap('e:18:1D2008', 1500); await w.tap('master', 200);
         ok(w.has(/^01 07 02 28$/), 'its entries open', w.all());
@@ -611,7 +611,7 @@ function look(w, name, o) {
         ok(w.has(/^Нет связи с антенной\.$/), 'a text of the server is on the list, by itself', w.all());
         eq(Object.keys(w.model.handoff.texts()).sort(), ['18:140110', '99:E1A2B3'], 'only for codes this app has read');
         await w.tap('e:99:E1A2B3', 2000); await w.tap('master', 200);
-        ok(w.has(/^Текст прислал твой сервер\.$/) && w.has(/^Покажи мастеру, когда будешь в сервисе\.$/), 'and says where it is from', w.all());
+        ok(w.has(/^Текст прислал твой сервер\.$/) && w.has(/^Покажи мастеру\.$/), 'and says where it is from', w.all());
         await w.tap('back');
         const T1 = JSON.stringify(w.model.handoff.texts());
         w.car.log.length = 0;
@@ -680,12 +680,13 @@ function look(w, name, o) {
         fs.mkdirSync(dir, 0o755); fs.chmodSync(dir, 0o755);
         const said = {};
         for (const [x, re] of [
-            [{ link: 'off', at: 0 }, /^Расшифровки нет: сервер не привязан$/], [{ link: 'wait' }, /^Расшифровка придёт, когда у машины будет интернет$/], [{ link: 'late' }, /^Сервер пока не ответил, спрошу ещё раз$/],
+            [{ link: 'off', at: 0 }, /^Расшифровки нет: сервер не привязан$/], [{ link: 'wait' }, /^Расшифровка придёт, когда у машины будет интернет$/], [{ link: 'late' }, /^Сервер пока не дал расшифровку, спрошу ещё раз$/], [{ link: 'refused' }, /^Сервер не принял этот список$/],
+            [{ link: 'refused', at: at - 1 }, /^Расшифровка придёт, когда у машины будет интернет$/], [{ link: 'refused', none: { '99:E1A2B3': 'bmw' } }, /^Этого кода нет и у BMW$/],
             [{ link: 'done', none: { '99:E1A2B3': 'soon' } }, /^Сервер ищет, что это значит$/], [{ link: 'done', none: { '99:E1A2B3': 'held' } }, /^Расшифровка придёт позже$/], [{ link: 'done', none: { '99:E1A2B3': 'many' } }, /^У BMW для этого кода несколько описаний$/],
             [{ link: 'done', none: { '99:E1A2B3': 'server' } }, /^Твой сервер не знает этого кода$/], [{ link: 'done' }, /^Твой сервер не знает этого кода$/], [{ link: 'done', none: { '99:E1A2B3': 'erase' } }, /^Твой сервер не знает этого кода$/],
             [{ link: 'done', at: at - 1 }, /^Расшифровка придёт, когда у машины будет интернет$/], [{ link: 'done', none: { '99:E1A2B3': 'bmw' } }, /^Этого кода нет и у BMW$/], [{ link: 'off', at: 0, none: { '99:E1A2B3': 'bmw' } }, /^Этого кода нет и у BMW$/],
         ]) { put(x); await w.run(4000); ok(w.has(re), 'the way is ' + JSON.stringify(x), w.all()); said[w.seen.map((t) => t.s).find((s) => re.test(s))] = true; }
-        eq(Object.keys(said).length, 8, 'eight different sentences');
+        eq(Object.keys(said).length, 9, 'nine different sentences');
         put({ link: 'off', at: 0 }); await w.run(4000); await w.tap('e:99:E1A2B3', 300);
         ok(w.has(/Привяжи его в Cat Clusters: «Ещё», «Сервер»\./), 'not linked: and where to do it', w.all());
         put({ link: 'done', texts: { '99:E1A2B3': { ru: 'Выдуманный текст', sure: 'known', care: null, by: 'bmw' } } }); await w.run(4000);
@@ -695,14 +696,14 @@ function look(w, name, o) {
     {
         /* one that is there now and that only BMW's title is known of: what is certain first, BMW's words as BMW's, no cause made up */
         const d = dirs(), w = await opened(Object.assign({ units: clean([{ a: DME, type: '0A0B12', dtcs: { A1B2C3: 0x2F } }, { a: HU, type: '0A0B63', dtcs: { E00001: 0x2F } }, { a: DSC, type: '0A0B29', dtcs: { ABC0DE: 0x2F } }]) }, d));
-        ok(w.has(/^Двигатель: есть неисправность$/) && w.has(/^Мультимедиа \(головное устройство\): пропала связь с другим блоком$/) && w.has(/^Тормоза и стабилизация: есть неисправность$/) && w.has(/^Расшифровка придёт/), 'nothing known yet: whose it is, that it is there, and why there are no words', w.all());
-        ok(w.has(/^Лучше скорее показать мастеру\.$/) && w.has(/^Покажи мастеру, когда будешь в сервисе\.$/), 'the brakes do not wait, the others at the next visit', w.all());
+        ok(w.has(/^Двигатель: есть неисправность$/) && w.has(/^Мультимедиа \(головное устройство\): есть неисправность$/) && w.has(/^Тормоза и стабилизация: есть неисправность$/) && w.texts().filter((s) => /^Расшифровка придёт/.test(s)).length === 1, 'nothing known yet: whose it is, that it is there (no word of lost contact, though the code looks like one), and once for all of them why there are no words', w.all());
+        ok(w.has(/^Лучше скорее показать мастеру\.$/) && w.has(/^Покажи мастеру\.$/) && !w.has(/когда будешь в сервисе/), 'the brakes do not wait, the others: to a workshop, and not that it can wait', w.all());
         const dir = path.join(d.shm, 'cat-clusters-faults'); fs.mkdirSync(dir, 0o755); fs.chmodSync(dir, 0o755);
         fs.writeFileSync(path.join(dir, 'in.json'), JSON.stringify({ v: 1, at: w.model.shown.at, link: 'done', none: {}, texts: { '18:A1B2C3': { ru: 'Выдуманный датчик (Проба, 0x1F): обрыв', sure: 'known', care: null, by: 'bmw' } } }));
         await w.run(4000);
-        ok(w.has(/^Двигатель: есть неисправность$/) && w.has(/^BMW: «Выдуманный датчик: обрыв»$/), 'BMW\'s title is shown as BMW\'s words, without the numbers in it', w.all());
+        ok(w.has(/^Двигатель: есть неисправность$/) && w.has(/^BMW: «Выдуманный датчик \(Проба\): обрыв»$/), 'BMW\'s title is shown as BMW\'s words, without the numbers in it', w.all());
         await w.tap('e:18:A1B2C3', 300);
-        ok(w.has(/^Двигатель: есть неисправность$/) && w.has(/^Известно только это название BMW\. Причину оно не называет\.$/) && w.has(/Можно ли ехать, по коду не узнать\. Красная лампа на приборах: остановись\./) && !w.has(/0x|A1B2C3/), 'its page: only the title is known, no cause, and what the lamps say about driving', w.all());
+        ok(w.has(/^Двигатель: есть неисправность$/) && w.has(/^Известно только это название BMW\. Причину оно не называет\.$/) && w.has(/^Красная лампа на приборах: остановись\. Можно ли ехать, по коду не узнать\.$/) && !w.has(/0x|A1B2C3/), 'its page: only the title is known, no cause, and what the lamps say about driving', w.all());
         await w.tap('master', 300);
         ok(w.has(/^BMW: «Выдуманный датчик \(Проба, 0x1F\): обрыв»$/) && w.has(/^A1B2C3$/), '«Для мастера»: BMW\'s words whole', w.all());
         w.model.handoff._texts['18:A1B2C3'].ru = 'Kl\u00fcger \u2018A\u2019 \u201cB\u201d 1\u20102'; w.model.changed(); await w.run(100);
@@ -711,18 +712,67 @@ function look(w, name, o) {
     }
     {
         /* many units that lost contact: together, only when not there now, only by what is known of the code */
-        const LOST = { E00001: 0x28, E00002: 0x28 }, MORE = { C00003: 0x28, B00004: 0x28, C00005: 0x2F };
+        const LOST = { E00001: 0x28, A00002: 0x28 }, MORE = { C00003: 0x28, B00004: 0x28, C00005: 0x2F }, gone = (n) => 'Выдуманное сообщение ' + n + ' отсутствует';
         const d = dirs(), w = await opened(Object.assign({ units: clean([{ a: HU, type: '0A0B63', dtcs: LOST }, { a: BDC, type: '0A0B40', dtcs: { '80402F': 0x28 } }]) }, d));
+        const dir = path.join(d.shm, 'cat-clusters-faults'), say = async (texts) => {
+            const x = {}; Object.keys(texts).forEach((k) => { x[k] = Object.assign({ ru: 'x', sure: 'known', care: null, by: 'bmw' }, texts[k]); });
+            fs.writeFileSync(path.join(dir, 'in.json.tmp'), JSON.stringify({ v: 1, at: w.model.shown.at, link: 'done', none: {}, texts: x })); fs.renameSync(path.join(dir, 'in.json.tmp'), path.join(dir, 'in.json')); await w.run(4000);
+        };
+        fs.mkdirSync(dir, 0o755); fs.chmodSync(dir, 0o755);
+        await say({ '99:E00001': { ru: gone(1) }, '99:A00002': { ru: gone(2) } });
         ok(sums(w, 0, 3) === false && w.has(/^Было раньше: 3, сейчас нет$/) && !w.target('lost'), 'two of them are not many', w.all());
         Object.assign(w.car.units.get(HU).dtcs, MORE);
         await w.tap('read', 9000);
-        ok(w.has(/^Есть 1 неисправность сейчас$/) && w.has(/^Блоки теряли связь: 3$/) && w.has(/^Было раньше: 2, сейчас нет$/) && w.target('e:99:C00005'), 'three and more: one row; the one that is there now stands by itself', w.all());
+        ok(!w.target('lost') && w.has(/^Мультимедиа \(головное устройство\): есть неисправность$/) && w.has(/^Было раньше: 5, сейчас нет$/), 'codes that only look like it, without a text: no word of lost contact', w.all());
+        await say({ '99:C00003': { ru: gone(3), sure: 'likely' }, '99:C00005': { ru: gone(5), sure: 'likely' } });
+        ok(!w.target('lost') && w.has(/^Мультимедиа \(головное устройство\): есть неисправность$/) && w.has(/^BMW о другом блоке: «Выдуманное сообщение 5 отсутствует»$/), 'BMW\'s title of another unit: said as that, and no more made of it', w.all());
+        await say({ '99:C00003': { ru: gone(3), by: 'claude' }, '99:C00005': { ru: gone(5) } });
+        ok(!w.target('lost') && w.has(/^Мультимедиа \(головное устройство\): пропала связь с другим блоком$/), 'a guess of Claude\'s puts nothing away; BMW\'s own title of this very code makes the sentence', w.all());
+        await say({ '99:C00003': { ru: gone(3) } });
+        ok(w.has(/^Есть 1 неисправность сейчас$/) && w.has(/^1 блок терял связь$/) && w.has(/^Было раньше: 2, сейчас нет$/) && w.target('e:99:C00005'), 'three and more: one row, which counts the units; the one that is there now stands by itself', w.all());
         ok(w.has(/^Так бывает после перезапуска приборки или разряженного аккумулятора\.$/), 'and why that may be', w.all());
-        const F = require(path.join(APP, 'meaning.js')).lostContact, x = (a, code) => ({ a, code, st: 0x28 }), by = (text) => ({ by: 'bmw', text });
+        const F = require(path.join(APP, 'meaning.js')).lostContact, x = (a, code) => ({ a, code, st: 0x28 }), by = (text, of, sure) => ({ by: 'server', of: of || 'bmw', sure: sure || 'known', text });
         ok(['Нет связи с блоком', 'Сообщение (0x1) отсутствует, отправитель Проба', 'Message missing, transmitter example', 'Проба: потеря связи', 'Сообщение не актуально, получатель Проба'].every((t) => F(x(99, 'B00001'), by(t))), 'by the words of a text');
         ok(['Датчик не отвечает правдоподобно', 'Обрыв провода выдуманного датчика', 'Сигнал выдуманного датчика недостоверен', 'Датчик: замыкание на массу', 'Связь есть'].every((t) => !F(x(99, 'E00001'), by(t))), 'and whatever else a text says, it is none, whatever the code looks like');
+        ok(['claude', 'table', null].every((of) => !F(x(99, 'E00001'), Object.assign(by('Нет связи с блоком'), { of }))) && !F(x(99, 'E00001'), by('Нет связи с блоком', 'bmw', 'likely')) && ['C00001', 'D00001', 'E00001', 'CF0001'].every((c) => [24, 41, 99].every((a) => !F(x(a, c), { by: null, of: null, sure: null, text: null }))), 'a guess, a title of another unit, no text at all: never');
         ok(F(x(24, 'CF0486'), { by: 'table', text: 'x' }) && !F(x(41, '480A12'), { by: 'table', text: 'Нет связи с блоком' }), 'of our own table by its line, not by its words');
         eq(errors(w), [], 'no error');
+    }
+    {
+        /* a lamp that a unit asks for; what nobody has judged is never told to wait; what all would say alike is said once */
+        const LAMP = /^Блок просит зажечь лампу на приборах\.$/, DRIVE = /^Красная лампа на приборах: остановись\. Можно ли ехать, по коду не узнать\.$/, WAIT = /когда будешь в сервисе/, SOON = /^Лучше скорее показать мастеру\.$/;
+        const count = (w, re) => w.texts().filter((s) => re.test(s)).length, FUEL = 23, EGS = 24;
+        const make = async (units, texts, o) => {
+            const d = dirs(), w = await opened(Object.assign({ units: clean().filter((u) => !units.some((v) => v.a === u.a)).concat(units) }, d, o)), dir = path.join(d.shm, 'cat-clusters-faults');
+            fs.mkdirSync(dir, 0o755); fs.chmodSync(dir, 0o755);
+            fs.writeFileSync(path.join(dir, 'in.json'), JSON.stringify({ v: 1, at: w.model.shown.at, link: 'done', none: {}, texts: texts || {} })); await w.run(4000);
+            return w;
+        };
+        const T = (ru, care) => ({ ru, sure: 'known', care: care || null, by: 'bmw' });
+        const w = await make([{ a: DME, type: '0A0B12', dtcs: { A1B2C3: 0xAF } }, { a: FUEL, type: '0A0B17', dtcs: { A1B2C4: 0x2F } }], { '18:A1B2C3': T('Выдуманное давление: ниже допустимого', 'show'), '23:A1B2C4': T('Выдуманный насос: остановка') });
+        ok(w.has(/^Лучше скорее показать мастеру\. Блок просит зажечь лампу на приборах\.$/) && w.has(/^Покажи мастеру\.$/) && !w.has(WAIT), 'the unit asks for a lamp: said on the first page, and soon; the other one: to a workshop, never that it can wait', w.all());
+        ok(count(w, DRIVE) === 1 && w.texts().findIndex((s) => DRIVE.test(s)) === w.texts().findIndex((s) => /^Есть 2 неисправности сейчас$/.test(s)) + 1, 'may I drive: once, right under the answer', w.all());
+        await w.tap('e:18:A1B2C3', 1500);
+        ok(w.has(SOON) && w.has(LAMP) && !w.has(WAIT), 'its page says the same', w.all());
+        await w.tap('back');
+        const M = require(path.join(APP, 'meaning.js')), care = (a, code, st, texts) => { const e = { a, code, st }; return M.careOf(e, M.meaning(e, 'ru', texts || {})); }, own = (c) => ({ '99:A1B2C3': { ru: 'x', sure: 'known', care: c, by: 'table' } });
+        eq([care(DME, 'A1B2C3', 0xAF), care(DME, 'A1B2C3', 0x2F), care(DME, 'A1B2C3', 0xA8), care(DME, 'A1B2C3', 0x2F, { '18:A1B2C3': T('x', 'show') }), care(DME, 'A1B2C3', 0x28, { '18:A1B2C3': T('x', 'show') }), care(DSC, 'A1B2C3', 0x2F), care(BDC, '804081', 0x2F), care(BDC, '804081', 0xAF), care(99, 'A1B2C3', 0x2F, own('show')), care(99, 'A1B2C3', 0x2F, own(null))],
+            ['soon', 'ask', null, 'ask', 'ask', 'soon', 'show', 'show', 'show', null], 'only where our own table has judged the code may it wait');
+        w.car.speed = 40; await w.run(1500);
+        ok(w.has(DRIVE) && w.has(/Блок просил зажечь лампу на приборах\.$/) && !w.has(/просит/), 'on the road, the list of before: the red lamp still, and what the unit asked for then', w.all());
+        const two = await make([{ a: DME, type: '0A0B12', dtcs: { A1B2C3: 0xAF } }, { a: FUEL, type: '0A0B17', dtcs: { A1B2C4: 0xAF } }], { '18:A1B2C3': T('Выдуманное давление: ниже допустимого') });
+        ok(count(two, SOON) === 1 && count(two, LAMP) === 2 && count(two, /^Твой сервер не знает этого кода$/) === 1, 'the same advice for both: once, above them; the lamp and the reason stay where they belong', two.all());
+        const three = await make([{ a: DME, type: '0A0B12', dtcs: { A1B2C3: 0x2F } }, { a: BDC, type: '0A0B40', dtcs: { E1B2C4: 0x2F, '80402F': 0x28 } }, { a: 96, type: '0A0B60', dtcs: { A1B2C5: 0x2F, A1B2C6: 0x28 } }]);
+        ok(count(three, /^Покажи мастеру\.$/) === 1 && count(three, /^Твой сервер не знает этого кода$/) === 1 && count(three, /: есть неисправность$/) === 3 && three.target('past') && three.page.area.max === 0, 'three without a text: the reason and the advice once, and all of it in view', [three.page.area, three.all()]);
+        const one = await make([{ a: EGS, type: '0A0B18', dtcs: { A1B2C3: 0x2F } }]), at = one.texts();
+        ok(at.findIndex((s) => /^Коробка передач: /.test(s)) < at.indexOf('Покажи мастеру.') && count(one, DRIVE) === 1, 'one alone keeps its own', one.all());
+        const none = await make([{ a: EGS, type: '0A0B18', dtcs: { A1B2C3: 0x28 } }]);
+        ok(!none.has(DRIVE) && !none.has(/ехать/), 'nothing there now: not a word about driving', none.all());
+        /* two messages of one unit, which only the words in the bracket tell apart */
+        const same = await make([{ a: DSC, type: '0A0B29', dtcs: { D00001: 0x2F, D00002: 0x2F } }], { '41:D00001': T('Сообщение (выдуманный угол, 0x111) отсутствует, получатель ААА'), '41:D00002': T('Сообщение (выдуманная скорость, 0x222) отсутствует, получатель ААА') });
+        ok(same.has(/^BMW: «Сообщение \(выдуманный угол\) отсутствует, получатель ААА»$/) && same.has(/^BMW: «Сообщение \(выдуманная скорость\) отсутствует, получатель ААА»$/), 'the words of a bracket stay', same.all());
+        eq(['А (Проба, 0x1F) б', 'А (0x1F) б', 'А (- 0x1F) б', 'А (Проба, 42, 0x1F)', 'А (Проба 2, ID: 0x1F)', 'А (0x1-0x2, Проба, канал 3)', 'А (Канал 3: 0x1F)', 'А (Проба) б', '(0x1F)', 'А 0x1F'].map(M.title), ['А (Проба) б', 'А б', 'А б', 'А (Проба)', 'А (Проба 2)', 'А (Проба, канал 3)', 'А (Канал 3)', 'А (Проба) б', '(0x1F)', 'А 0x1F'], 'only the numbers go');
+        [w, two, three, one, none, same].forEach((v) => eq(errors(v), [], 'no error'));
     }
     /* ---------------- 8. every page ---------------- */
     b = mark();
