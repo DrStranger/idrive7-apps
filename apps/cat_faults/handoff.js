@@ -13,7 +13,8 @@
  *     { v: 1, at, texts: { '<address>:<CODE>': { ru, sure: 'known' | 'likely', care: 'soon' | 'show' | null, by } }, link, none, pack }
  *       by: whose words they are, 'table' (the server's own) | 'bmw' | 'claude' | null
  *       link (Cat Clusters 0.45.1): how it stands with the list of the time `at`: 'off' (no server is linked) | 'wait' (not
- *         sent yet: no internet) | 'late' (the server did not take it, it is asked again) | 'done'
+ *         sent yet: no internet) | 'late' (the server did not take it, it is asked again) | 'refused' (it did not
+ *         take this list and never will: a new one is another matter) | 'done'
  *       none: { '<address>:<CODE>': 'bmw' (asked, and BMW's own list has no such code) | 'many' (it has several, and nothing
  *         to choose by) | 'soon' (the server is looking) | 'held' (it has one, and there was no room for it today) |
  *         'server' (it does not know) }: codes that got no text, and why
@@ -37,7 +38,7 @@ const CLEAR_MS = 400 * 86400000;
 const KEY = /^(\d{1,3}):([0-9A-F]{6})$/;
 const TEXTS = 'texts.json';
 const BY = ['table', 'bmw', 'claude'];
-const LINK = ['off', 'wait', 'late', 'done'], NONE = ['bmw', 'many', 'soon', 'held', 'server'];
+const LINK = ['off', 'wait', 'late', 'refused', 'done'], NONE = ['bmw', 'many', 'soon', 'held', 'server'];
 /** So long after a list was put out Cat Clusters may not have looked yet (it does so every 15 s): nothing is wrong. */
 const LOOK_MS = 40000;
 
@@ -129,7 +130,7 @@ class Handoff {
     }
 
     /**
-     * Why the entry k has no text now. at: the time of the newest list. 'wait' | 'late' | 'soon' | 'held' | 'off' | 'nobody' (no word
+     * Why the entry k has no text now. at: the time of the newest list. 'wait' | 'late' | 'refused' | 'soon' | 'held' | 'off' | 'nobody' (no word
      * of Cat Clusters: it is not there, or older than 0.45.1) | 'bmw' | 'many' | 'server'.
      */
     why(k, at) {
@@ -137,7 +138,8 @@ class Handoff {
         if (none === 'bmw' || none === 'many') return none;
         if (!l) return mono() - this.since < LOOK_MS ? 'wait' : 'nobody';
         if (l.state === 'off' || l.state === 'late') return l.state;
-        return l.state === 'wait' || l.at < at ? 'wait' : none || 'server';
+        if (l.state === 'wait' || l.at < at) return 'wait';
+        return l.state === 'refused' ? 'refused' : none || 'server';
     }
 
     /**

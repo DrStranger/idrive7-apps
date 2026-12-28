@@ -381,7 +381,7 @@ async function main() {
         await x.car.open();
         x.c.job._look();
         ok(await until(() => x.c.job.fails > 0) && x.c.job.out && !x.s.posts.length, '6 no answer: the list is kept');
-        ok(/Есть 2 неисправности сейчас/.test(await x.car.page()) && /Сервер пока не ответил, спрошу ещё раз/.test((await x.car.old('99:E1A2B3')).list), '6 the page says that the server did not answer yet');
+        ok(/Есть 2 неисправности сейчас/.test(await x.car.page()) && /Сервер пока не дал расшифровку, спрошу ещё раз/.test((await x.car.old('99:E1A2B3')).list), '6 the page says that the server has not explained it yet');
         // the car sleeps, shared memory is gone; the notes of Cat Clusters are not
         await x.c.job.writing; x.c.stop(); fs.unlinkSync(out(x));
         x.c = carrier({ dir: x.dir, port: x.s.port, key: x.key });

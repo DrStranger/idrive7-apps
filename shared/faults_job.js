@@ -7,8 +7,8 @@
  *   /dev/shm/cat-faults/out.json            Faults writes, we read:   { v, at, scope, units, list, cleared }   (its handoff.js)
  *   POST /api/v1/faults                     the same members, made anew from what was checked here (server/API.md)
  *   /dev/shm/cat-clusters-faults/in.json    we write, Faults reads:   { v, at, texts: { '<address>:<CODE>': { ru, sure, care, by } }, link, none }
- *       link (0.45.1): how it stands with the list of the time `at`: 'off' (no paired server) | 'wait' (not sent yet) | 'late' (asked, and the
- *       server did not take it: again later) | 'done'. none: { '<address>:<CODE>': why the server has no text for it (WHY) }
+ *       link (0.45.1): how it stands with the list of the time `at`: 'off' (no paired server) | 'wait' (not sent yet) | 'late' (the server
+ *       did not take it, or the one before it: again later) | 'refused' (it did not take it and never will) | 'done'. none: { '<address>:<CODE>': why the server has no text for it (WHY) }
  *
  *   const job = new FaultsJob({ up, dataDir, log });  job.start();  job.stop()
  *
@@ -127,7 +127,7 @@ class FaultsJob {
         this.file = path.join(o.dataDir, 'faults.json');       // { v, done, out, back, more, pack }: the last `at` that is settled, the list that waits, the last answer, the list to ask about again, the pack's tag
         this.done = 0;
         this.out = null;
-        this.back = null;                                       // { v, at, texts, none }
+        this.back = null;                                       // { v, at, texts, none, refused }
         this.more = null;                                       // { out, n: how often it was asked again, until: mono ms }
         this.late = false;                                      // the server did not take the list that waits
         this.off = 0;                                           // looks in a row without a paired server
@@ -177,7 +177,7 @@ class FaultsJob {
         if (h && h.tag === this.pack) this.held = h.tag;
         const more = plain(j.more) && isInt(j.more.n, 0, AGAIN.length - 1) ? listOf(j.more.out) : null;
         if (more) this.more = { out: more, n: j.more.n, until: mono() + AGAIN[j.more.n] };
-        if (plain(j.back) && isTime(j.back.at) && plain(j.back.texts)) { this.back = { v: 1, at: j.back.at, texts: j.back.texts, none: plain(j.back.none) ? j.back.none : {} }; this._hand(); }
+        if (plain(j.back) && isTime(j.back.at) && plain(j.back.texts)) { this.back = { v: 1, at: j.back.at, texts: j.back.texts, none: plain(j.back.none) ? j.back.none : {}, refused: j.back.refused === true }; this._hand(); }
     }
     /** One write after another, each with what is true when its turn comes. */
     _save() {
@@ -213,7 +213,7 @@ class FaultsJob {
             if (out.at === this.done || (this.out && this.out.at === out.at)) return;
             this.out = out;
             this.more = null;
-            this.late = false;
+            this.late = this.fails > 0 || this.until > mono();      // the server did not take the last one, and this one waits for the same: no word about internet
             this._save();
             this._hand();
             this.up.nudge();
@@ -240,14 +240,18 @@ class FaultsJob {
         const s = a && (!a.err || a.err.code === 'EMSGSIZE') ? a.status : 0;         // too long an answer is an answer: taken, without its texts
         if (s >= 200 && s < 300) {
             const j = a.json || (a.body && parse(a.body)), texts = textsOf(j, out.list);
-            this.back = { v: 1, at: out.at, texts, none: noneOf(j, out.list, texts) };
+            this.back = { v: 1, at: out.at, texts, none: noneOf(j, out.list, texts), refused: false };
             this._once('sent ' + out.list.length + ' of ' + out.units.length + ' units, ' + Object.keys(texts).length + ' texts back');
             this.more = this._open() ? { out, n: 0, until: mono() + AGAIN[0] } : null;
             if (plain(j) && j.v === 1) this._offered(j.pack);
             return this._settle(out);
         }
         this._once(s === 0 && a && a.err ? 'no answer: ' + String(a.err.code || 'error').slice(0, 32) : 'answered ' + s);
-        if (NEVER.indexOf(s) >= 0) return this._settle(out);
+        if (NEVER.indexOf(s) >= 0) {
+            // (the texts of the list before it stay; why it had none is of that list)
+            this.back = { v: 1, at: out.at, texts: this.back ? this.back.texts : {}, none: {}, refused: true };
+            return this._settle(out);
+        }
         if (!this.late) { this.late = true; this._hand(); }
         if (s === 0 || s === 401 || s === 403 || s === 429 || s >= 500) {
             if (++this.fails >= FAILS) { this.fails = 0; this.until = mono() + HOUR; }
@@ -266,7 +270,7 @@ class FaultsJob {
         if (s >= 200 && s < 300 && this.back && this.back.at === out.at) {
             const j = a.json || (a.body && parse(a.body)), texts = textsOf(j, out.list), had = Object.keys(this.back.texts).length;
             const all = Object.assign({}, this.back.texts, texts), none = noneOf(j, out.list, all);
-            this.back = { v: 1, at: out.at, texts: textsOf({ v: 1, texts: all }, out.list), none };
+            this.back = { v: 1, at: out.at, texts: textsOf({ v: 1, texts: all }, out.list), none, refused: false };
             this._once('asked again, ' + (Object.keys(this.back.texts).length - had) + ' more texts');
         }
         const n = again.n + 1;
@@ -337,7 +341,7 @@ class FaultsJob {
     /** The texts, and how it stands with the rest, into our own folder: made by us, no link, nobody else can write to it. */
     _hand() {
         try {
-            const back = this.back || { at: this.done, texts: {}, none: {} }, link = this.off > 1 ? 'off' : this.out ? (this.late ? 'late' : 'wait') : 'done';
+            const back = this.back || { at: this.done, texts: {}, none: {} }, link = this.off > 1 ? 'off' : this.out ? (this.late ? 'late' : 'wait') : back.refused ? 'refused' : 'done';
             const text = JSON.stringify({ v: 1, at: this.out ? this.out.at : back.at, texts: back.texts, link, none: back.none, pack: this.pack });
             let st = null;
             try { st = fs.lstatSync(this.inDir); } catch (e) { st = null; }

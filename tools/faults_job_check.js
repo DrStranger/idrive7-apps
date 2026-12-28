@@ -247,6 +247,25 @@ async function reasons() {
     shift += 21 * 60000; w.answers.push(SAID({ '18:140110': t }, { '64:80402F': 'many' }));
     ok((await w.turn()) && w.sent[2].body === w.sent[1].body && w.other.take(() => true) && w.other.texts()['18:140110'].ru === 'Проба', '... the same list, and its text comes to the page by itself', w.sent);
     shift += 40 * DAY; ok(!(await w.turn()) && w.jobs[0].dueIn() === null, '... then nothing more');
+    // turned away for good: the page says that, and not that there is no internet; the texts of before stay
+    w = world().start(); w.put(LONG); w.job._look(); w.answers.push(SAID({ '64:80402F': t }, { '18:140110': 'soon' })); await w.turn(); w.other.take(() => true);
+    for (const s of [422, 400, 413]) {
+        const at = T0 + s; w.put(Object.assign({}, LONG, { at })); w.job._look(); w.other.take(() => true); const before = w.other.why('18:140110', at);
+        w.answers.push({ status: s }); await w.turn(); w.other.take(() => true); shift += 3 * HOUR; w.job._look(); w.other.take(() => true);
+        ok(before === 'wait' && w.other.why('18:140110', at) === 'refused' && w.other.why('18:140110', at + 1) === 'wait' && w.jobs[0].dueIn() === null && JSON.parse(fs.readFileSync(w.in, 'utf8')).texts['64:80402F'].ru === 'Проба', s + ': refused, and said so');
+    }
+    let r = world({ dir: w.dir }).start();
+    ok(r.other.take(() => true) && r.other.why('18:140110', T0 + 413) === 'refused', '... after a restart too');
+    r.put(Object.assign({}, LONG, { at: T0 + 5000 })); r.job._look(); r.answers.push(SAID({}, { '18:140110': 'bmw' })); await r.turn();
+    ok(r.other.take(() => true) && r.other.why('18:140110', T0 + 5000) === 'bmw' && r.other.why('99:ABC001', T0 + 5000) === 'server', '... until the next one is taken');
+    // a rest after an answer: a newer list waits for the server, not for internet
+    for (const [a, turns] of [[{ status: 404 }, 1], [{ status: 503 }, 1], [{ status: 429 }, 6]]) {
+        w = world().start(); w.put(LONG); w.job._look(); for (let i = 0; i < turns; i++) { w.answers.push(a); await w.turn(); }
+        w.put(Object.assign({}, LONG, { at: T0 + 1000 })); w.job._look();
+        ok(w.other.take(() => true) && w.other.why('18:140110', T0 + 1000) === 'late', a.status + ' and then a newer list: the server has not explained it yet, no word about internet');
+        shift += 25 * HOUR; w.answers.push(SAID({ '18:140110': t }, {})); await w.turn();
+        ok(w.other.take(() => true) && w.other.texts()['18:140110'].ru === 'Проба' && w.other.why('64:80402F', T0 + 1000) === 'server', '... and then its answer');
+    }
     // never found; a restart in the middle
     w = world().start(); w.put(LONG); w.job._look(); w.answers.push(SAID({ '64:80402F': t }, { '18:140110': 'held' })); await w.turn();
     let v = world({ dir: w.dir }).start();
@@ -383,6 +402,19 @@ async function pack() {
     const again = new Handoff({ dataDir: data(w, 'faults'), log: w.log, base: w.shm }); done = 0;
     again.know({ 18: '0F26E8', 64: 'AAAAAA' }, keys, () => { done++; }); await until(() => done);
     ok(same(Object.keys(again.texts()), ['18:140110']), 'after a start it is there; not for a unit of another type', again.texts());
+    // spoiled on the disk of the car: thrown away at the next start, and brought again
+    const mine = data(w, 'faults/pack.bin'), good1 = fs.readFileSync(mine);
+    for (const [bytes, how] of [[Buffer.concat([good1.slice(0, -3), Buffer.alloc(3)]), 'its last bytes'], [good1.slice(0, 60), 'cut off'], [Buffer.concat([good1.slice(0, 30), Buffer.from('zz'), good1.slice(32)]), 'its head']]) {
+        fs.writeFileSync(mine, bytes);
+        const h2 = new Handoff({ dataDir: data(w, 'faults'), log: w.log, base: w.shm }), was = w.sent.length;
+        ok(h2.pack.tag() === null && !fs.existsSync(mine), 'a pack that the disk has spoiled (' + how + '): thrown away');
+        h2.opened(); h2.know(types, keys, () => { done++; }); w.job._look(); shift += 2 * HOUR; w.answers.push(PACK(one));
+        ok((await turn(w)) && w.sent.length === was + 1 && w.sent[was].path === '/api/v1/faults/pack', '... and fetched once more');
+        done = 0; h2.take(() => true); await until(() => done);
+        ok(h2.pack.tag() === TAG1 && fs.readFileSync(mine).equals(good1) && h2.texts()['18:140110'].ru === 'Проба пакета', '... the page has its words again', h2.texts());
+        w.job._look(); ok(!(await turn(w)) && !fs.existsSync(shm(w, 'pack.bin')), '... and that is all');
+        w.other = h2;
+    }
     // other units: another pack
     w.put(Object.assign({}, LONG, { at: T0 + 2000 })); w.job._look(); w.answers.push(SAID({ pack: TAG2 }), PACK(one)); await turn(w); await turn(w);
     ok(!w.job.held && !fs.existsSync(shm(w, 'pack.bin')) && !(await turn(w)) && w.jobs[0].dueIn() > 23 * HOUR, 'a pack that is not the one offered: not handed on, again in a day');

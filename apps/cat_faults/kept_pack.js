@@ -3,6 +3,8 @@
  * kept_pack.js - the owner's private pack (shared/faults_pack.js), when his server gives this car one: BMW's texts for this car's own units, so that a new
  * entry has its words at once, without internet. It lies in the app's data folder and nowhere else. Of the file only the head is kept in memory; a
  * unit's part is unpacked when that unit has an entry, looked through and let go. What it says are words to show: nothing here asks the car anything.
+ * At each start the file has to have its sum: one that the disk has spoiled is thrown away, and as this app then says that it has none, Cat Clusters
+ * brings it again.
  *
  *   const p = new FaultPack({ dataDir, log });   p.tag() -> which one, or null
  *   p.take(file, owner, tag) -> bool             another app's file (handoff.js has looked at its folder): whole, and that very one, or not at all
@@ -37,8 +39,9 @@ class FaultPack {
         this.file = path.join(o.dataDir, 'pack.bin');
         this.log = o.log;
         this.told = false;                       // a full disk is said once
-        const b = bytesOf(this.file, 0, Pack.HEAD_MAX, Pack.MAX);
-        this.head = b && Pack.head(b);
+        const b = bytesOf(this.file, 0, null, Pack.MAX);
+        this.head = b && Pack.whole(b);
+        if (b && !this.head) { this.drop(); this.log.warn('the pack is spoiled: thrown away'); }
     }
     tag() { return this.head ? this.head.tag : null; }
 
