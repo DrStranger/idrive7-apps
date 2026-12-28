@@ -1,0 +1,671 @@
+'use strict';
+/**
+ * fx_parts.js - the big drawings of a theme (widget types that used to be one shader over the whole panel) as a few small
+ * effect layers, each with a shader made for it:
+ *
+ *   parts(w, look) the layers widget w is drawn by, bottom first: [{ x, y, w, h (target px), fs, as, set }], or null: one
+ *                 layer with the type's own shader (shaders.js). as: { u_rpm: 'u_v' }: the name a value has in this part;
+ *                 set: what this part alone is told once
+ *   count(w)      how many layers that is
+ *   Layers        those layers as one: what hud.js and glide.js say to a widget's layer goes to the parts that have use for it
+ *
+ * Why (0.45.1). An app's shaders are drawn by the instrument cluster's own renderer, which has a watchdog: too much work in
+ * one pass and the cluster restarts, warnings and all. About 70 uniform vectors with loops of up to 80 steps a pixel did that
+ * to a G21; "M view" had 68 vectors and a loop over the scale's 15 pieces at every pixel of the panel, "Vector" 63. So:
+ *   - the shape (points, arcs, brackets) is written into the shader's text and costs no uniform;
+ *   - what stands still over the whole panel is one cheap layer (the ground, the map's window in it), and what moves is as
+ *     large as it has to be and draws nothing it does not show;
+ *   - the left and the right scale are one shader on two layers (u_side), so that the display compiles it once.
+ * The figures nothing here may exceed, and where they come from: tools/shader_budget.js. The pictures are the ones the whole
+ * shaders drew.
+ *
+ * A part over the ground gives its colour with an alpha of its brightest channel: over black that is the colour itself, and
+ * where it draws nothing the ground, or the map in its window, stays as it is. Map's three parts lie side by side instead.
+ */
+const shaders = require('./shaders');
+const rim = require('./dash/rim');
+
+const isNum = (v) => typeof v === 'number' && isFinite(v);
+/** A number as GLSL writes a float. */
+function f(n, d) {
+    const s = String(Number(Number(n).toFixed(isNum(d) ? d : 3)));
+    return /e/.test(s) ? '0.0' : s.indexOf('.') < 0 ? s + '.0' : s;
+}
+const v2 = (a, d) => 'vec2(' + f(a[0], d) + ', ' + f(a[1], d) + ')';
+const v3 = (a, d) => 'vec3(' + a.slice(0, 3).map((n) => f(n, d)).join(', ') + ')';
+
+const HEAD = `#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+varying vec2 v_uv;
+`;
+const COV = 'float cov(float d) { return clamp(0.5 - d, 0.0, 1.0); }\n';
+// a drive mode's colour (look) where the app sends one, else (0, 0, 0: never sent, or put back) the theme's own
+const PICK = 'vec3 pick(vec3 own, vec3 look) { return look.r + look.g + look.b > 0.0 ? look : own; }\n';
+// over the ground: the colour, as opaque as its brightest channel
+const OVER = '    float lum = max(c.r, max(c.g, c.b));\n    gl_FragColor = vec4(c / max(lum, 0.004), lum);\n';
+/** The part's pixel in the widget's own px. */
+const at = (b) => 'v_uv * ' + v2([b.w, b.h]) + ' + ' + v2([b.x, b.y]);
+/** A box round points [[x, y], ...] with `pad` px on every side, whole px, inside w. */
+function boxOf(pts, pad, w) {
+    const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+    const x = Math.max(0, Math.floor(Math.min.apply(null, xs) - pad)), y = Math.max(0, Math.floor(Math.min.apply(null, ys) - pad));
+    return { x, y, w: Math.min(w.w, Math.ceil(Math.max.apply(null, xs) + pad)) - x, h: Math.min(w.h, Math.ceil(Math.max.apply(null, ys) + pad)) - y };
+}
+const mirror = (b, w) => ({ x: w.w - b.x - b.w, y: b.y, w: b.w, h: b.h });
+const part = (w, b, fs, more) => Object.assign({ x: w.x + b.x, y: w.y + b.y, w: b.w, h: b.h, fs }, more);
+
+/* ---------------- a line of straight pieces and arcs ---------------- */
+
+/** { pts, arcs, cum, len } of a line: arcs[i] the piece from pts[i]: [centre x, y, radius, sweep], or null for a straight one. */
+function lineOf(pts, arcs) {
+    const cum = [0];
+    for (let i = 1; i < pts.length; i++) {
+        const g = arcs[i - 1];
+        cum.push(cum[i - 1] + (g ? Math.abs(g[2] * g[3]) : Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1])));
+    }
+    return { pts, arcs, cum, len: cum[cum.length - 1] };
+}
+/** The same without the arcs that leave their corner by less than 0.3 px: its two straight neighbours meet there instead. */
+function plain(L) {
+    const pts = [L.pts[0]], arcs = [];
+    for (let i = 0; i + 1 < L.pts.length; i++) {
+        const g = L.arcs[i], half = g ? Math.abs(g[3]) / 2 : 0, a = L.pts[i];
+        if (g && i > 0 && i + 2 < L.pts.length && !L.arcs[i - 1] && !L.arcs[i + 1] && half < 1 && g[2] * (1 / Math.cos(half) - 1) < 0.3) {
+            const b = L.pts[i - 1], n = Math.hypot(a[0] - b[0], a[1] - b[1]), k = g[2] * Math.tan(half) / n;
+            pts[pts.length - 1] = [a[0] + (a[0] - b[0]) * k, a[1] + (a[1] - b[1]) * k];
+        } else { pts.push(L.pts[i + 1]); arcs.push(g || null); }
+    }
+    return lineOf(pts, arcs);
+}
+/** Points along it, about `step` px apart. */
+function along(L, step) {
+    const out = [];
+    for (let i = 0; i + 1 < L.pts.length; i++) {
+        const a = L.pts[i], b = L.pts[i + 1], g = L.arcs[i], n = Math.max(1, Math.ceil((L.cum[i + 1] - L.cum[i]) / step));
+        for (let k = 0; k < n; k++) {
+            const h = k / n;
+            if (!g) { out.push([a[0] + (b[0] - a[0]) * h, a[1] + (b[1] - a[1]) * h]); continue; }
+            const t = Math.atan2(a[1] - g[1], a[0] - g[0]) + g[3] * h;
+            out.push([g[0] + Math.cos(t) * g[2], g[1] + Math.sin(t) * g[2]]);
+        }
+    }
+    out.push(L.pts[L.pts.length - 1]);
+    return out;
+}
+/**
+ * The nearest point of the line to q, one call a piece: `best` how far, `s` its arc length, `sd` the distance to the side the
+ * line turns to (+). An arc only counts within its own angle: its ends are its neighbours' ends.
+ */
+const NEAR = `float best = 1.0e6, s = 0.0, sd = 1.0;
+vec2 q;
+void run(vec2 a, vec2 t, float len, float s0) {
+    vec2 c = q - a;
+    float h = clamp(dot(c, t), 0.0, len);
+    c -= t * h;
+    float l = length(c);
+    if (l < best) { best = l; s = s0 + h; sd = t.x * c.y - t.y * c.x; }
+}
+void bend(vec2 o, float r, vec2 u, float sw, float s0) {
+    vec2 c = q - o;
+    float h = atan(u.x * c.y - u.y * c.x, dot(u, c)) / sw, e = r - length(c);
+    if (h > 0.0 && h < 1.0 && abs(e) < best) { best = abs(e); s = s0 + h * abs(sw) * r; sd = e * sign(sw); }
+}
+`;
+function nearCalls(L) {
+    const out = [], arc = (i) => !!L.arcs[i];
+    const dot = (i) => out.push('run(' + v2(L.pts[i]) + ', vec2(0.0), 0.0, ' + f(L.cum[i]) + ');');
+    for (let i = 0; i + 1 < L.pts.length; i++) {
+        const a = L.pts[i], b = L.pts[i + 1], g = L.arcs[i], len = L.cum[i + 1] - L.cum[i];
+        if (!g) { out.push('run(' + v2(a) + ', ' + v2([(b[0] - a[0]) / len, (b[1] - a[1]) / len], 6) + ', ' + f(len) + ', ' + f(L.cum[i]) + ');'); continue; }
+        if (i === 0 || arc(i - 1)) dot(i);                      // no straight neighbour brings that end
+        out.push('bend(' + v2(g) + ', ' + f(g[2]) + ', ' + v2([(a[0] - g[0]) / g[2], (a[1] - g[1]) / g[2]], 6) + ', ' + f(g[3], 6) + ', ' + f(L.cum[i]) + ');');
+        if (i + 2 >= L.pts.length) dot(i + 1);
+    }
+    return out;
+}
+/** The largest rectangle [x0, y0, y1] at the right edge of box b with no point of the line within `far` px: there is none to look for. */
+function emptyOf(L, b, far) {
+    const pts = along(L, 8), step = 16, nx = Math.floor(b.w / step), ny = Math.floor(b.h / step), from = [];
+    for (let j = 0; j <= ny; j++) {
+        const y = b.y + j * step;
+        let i = nx;
+        while (i >= 0 && !pts.some((p) => Math.hypot(p[0] - (b.x + i * step), p[1] - y) < far + step)) i--;
+        from.push(i + 1);
+    }
+    let best = null;
+    for (let j = 0; j <= ny; j++) for (let k = j, x = 0; k <= ny; k++) {
+        x = Math.max(x, from[k]);
+        const area = (nx - x) * (k - j);
+        if (area > 0 && (!best || area > best.area)) best = { area, x: b.x + x * step, y0: b.y + j * step, y1: b.y + k * step };
+    }
+    return best;
+}
+
+/* ---------------- M view ---------------- */
+
+const MV = `const vec3 WHITE = vec3(0.92, 0.93, 0.95);
+const vec3 GREY = vec3(0.55, 0.57, 0.6);
+const vec3 RED = vec3(0.95, 0.1, 0.12);
+`;
+/** Black, the bottom lines towards the middle, the lines under the figures, and the map's window: an oval feathered over w.holeOval px,
+ *  else a framed one. */
+function mviewGround(w, L, radius) {
+    const b = { x: 0, y: 0, w: w.w, h: w.h }, x0 = L.pts[0][0], x1 = w.line[3] - w.x, y = L.pts[0][1];
+    const l0 = w.line[0] - w.x, l1 = w.line[1] - w.x;
+    const oval = isNum(w.holeOval) && w.holeOval > 0;
+    return part(w, b, `// The M view theme's ground (GLSL ES 1.00; shared/fx_parts.js): black, the lines that never move, the map's window (u_hole).
+` + HEAD + `uniform vec4 u_hole;       // the map window x, y, w, h (w 0 = none)
+` + COV + `
+void main() {
+    vec2 p = ` + at(b) + `;
+    float qx = min(p.x, ` + f(w.w) + ` - p.x), alpha = 1.0, y = abs(p.y - ` + f(w.line[2] - w.y) + `);
+    vec3 c = vec3(0.0);
+    // the bottom line, on from the scale's end towards the middle
+    if (qx >= ` + f(x0) + ` && qx <= ` + f(x1) + `) c = vec3(0.55, 0.57, 0.6) * cov(abs(p.y - ` + f(y) + `) - 1.0) * (1.0 - smoothstep(` + f(x1 - 140) + `, ` + f(x1) + `, qx));
+    // the line under the figure, fading in from the outer end, with a double dash there
+    if (y < 8.0 && qx >= ` + f(l0) + ' && qx <= ' + f(l1) + `) {
+        float k = qx < ` + f(l0 + 48) + ` ? cov(abs(y - 4.0) - 1.6) : qx < ` + f(l0 + 56) + ` ? 0.0 : cov(y - 1.2) * (0.35 + 0.65 * smoothstep(` + f(l0 + 56) + ', ' + f(l0 + 116) + `, qx) * (1.0 - smoothstep(` + f(l1 - 4) + ', ' + f(l1) + `, qx)));
+        c = vec3(0.92, 0.93, 0.95) * k;
+    }
+    if (u_hole.z > 0.0) {
+        vec2 hs = u_hole.zw * 0.5, e = p - u_hole.xy - hs;
+` + (oval ? `        alpha = smoothstep(` + f(-w.holeOval) + `, 0.0, (length(e / hs) - 1.0) * min(hs.x, hs.y));
+` : `        e = abs(e) - hs + ` + f(radius) + `;
+        float hd = length(max(e, 0.0)) + min(max(e.x, e.y), 0.0) - ` + f(radius) + `, ring = cov(abs(hd - 2.0) - 1.0) * 0.8;
+        alpha = max(clamp(hd + 0.5, 0.0, 1.0), ring);
+        c = mix(c, vec3(0.55, 0.57, 0.6), ring);
+`) + `    }
+    gl_FragColor = vec4(c, alpha);
+}
+`);
+}
+/** One scale with its line, marks, lit band and needle, and the chevron edge inside it: the left one, or (u_side 1) its mirror. */
+function mviewScale(w, L) {
+    const b = boxOf(along(L, 8), 2, w), s0 = w.scale[0], s1 = w.scale[1], none = emptyOf(L, b, 120);
+    b.w += b.x; b.x = Math.max(0, b.x - 16); b.w -= b.x; b.h += b.y; b.y = Math.max(0, b.y - 16); b.h -= b.y;     // the rev marks stand outside the line
+    const pn = w.panel, P = pn ? pn.slice(0, 3).map((p) => [p[0] - w.x, p[1] - w.y]) : null;
+    const slope = (i) => (P[i + 1][0] - P[i][0]) / (P[i + 1][1] - P[i][1]);
+    const edge = (i) => '{ ex = ' + f(P[i][0] - P[i][1] * slope(i)) + ' + q.y * ' + f(slope(i), 6) + '; k = ' + f(1 / Math.sqrt(1 + slope(i) * slope(i)), 6) + '; }';
+    const calls = nearCalls(L).map((c) => '        ' + c + '\n').join('');
+    const fs = `// One scale of the M view theme (GLSL ES 1.00; shared/fx_parts.js), after Asksket's f90 branch (MIT, issue #15): a white line
+// with round corners, marks inside it, the band inside it lit up to the value with dots of the needle's colour by the needle, the
+// needle across the line, and red / yellow marks outside the rev line from the redline. Its line is the calls below.
+` + HEAD + `uniform float u_side;      // 0: the left scale, 1: its mirror
+uniform float u_v;         // where it stands, 0..1
+uniform vec4 u_ticks;      // speed: numbered marks, steps per number; rpm: the same
+uniform float u_redFrom;   // 0..1 of the rev scale
+uniform float u_orange;    // 0..1, orange marks from here to the redline
+uniform vec3 u_needle;     // the drive mode's colour for the needle and its glow (0 = red)
+uniform vec3 u_frame;      // and for the line, the lit band and the chevron edge (0 = white and grey)
+` + MV + COV + PICK + NEAR + `
+void main() {
+    bool right = u_side > 0.5;
+    q = vec2(right ? 1.0 - v_uv.x : v_uv.x, v_uv.y) * ` + v2([b.w, b.h]) + ` + ` + v2([b.x, b.y]) + `;
+    vec3 c = vec3(0.0), needle = pick(RED, u_needle), dim = pick(GREY, u_frame);
+    // a pale look (COMFORT's white) lights less behind the white numbers; 1 with no look sent
+    float softN = 1.0 - 0.6 * min(u_needle.g, u_needle.b), softF = 1.0 - 0.45 * min(u_frame.g, u_frame.b);
+` + (none ? '    if (q.x < ' + f(none.x) + ' || q.y < ' + f(none.y0) + ' || q.y > ' + f(none.y1) + ') {      // no line in the middle\n' : '    {\n') + calls + `    }
+    float sv = mix(` + f(s0) + ', ' + f(s1) + `, u_v), back = sv - s;
+` + (P && pn[3] > 0 ? `    // the chevron edge facing the middle: a thin line that fades out at both ends and by the figures
+    if (sd > 0.0) {
+        float ex, k;
+        if (q.y < ` + f(P[1][1]) + ') ' + edge(0) + ' else ' + edge(1) + `
+        float inner = (ex - q.x) * k;
+        float fade = smoothstep(` + f(P[0][1] + 75) + ', ' + f(P[0][1] + 170) + `, q.y) * (1.0 - smoothstep(` + f(P[2][1] - 90) + ', ' + f(P[2][1] - 40) + `, q.y)) * smoothstep(70.0, 170.0, abs(q.y - ` + f(P[1][1] + 10) + `));
+        c = mix(c, dim, (cov(abs(inner) - 0.9) + 0.22 * exp(-abs(inner) / 9.0) * step(0.0, inner)) * fade * 0.8);
+    }
+` : '') + `    if (best < 140.0) {
+        float spot = length(mod(q, 6.0) - 3.0);        // the panel is a whole number of dots wide: its mirror has them at the same places
+        // from 0 up to the value the band inside the line is lit, brightest by the line and towards the needle, with dots right behind it
+        if (s >= ` + f(s0 - 6) + ` && s <= sv && sd > 0.0 && sd < 100.0) {
+            float lit = (0.18 + 0.82 * exp(-back / 320.0)) * pow(1.0 - sd / 100.0, 1.6) * smoothstep(` + f(s0 - 6) + ', ' + f(s0 + 10) + `, s);
+            c = mix(c, pick(vec3(0.86, 0.87, 0.9), u_frame), lit * 0.8 * softF);
+            c = mix(c, needle, cov(spot - 1.4) * exp(-back / 55.0) * (1.0 - smoothstep(40.0, 95.0, sd)) * 0.9 * softN);
+        }
+` + (P && pn[3] > 0 ? `        // the glow by the needle at any value (also at 0, parked)
+        if (sd > 0.0 && sd < 120.0) {
+            float glow = softN * exp(-abs(back) / 60.0) * (1.0 - smoothstep(20.0, 120.0, sd)) * smoothstep(` + f(s0 - 90) + ', ' + f(s0 - 30) + `, s);
+            c = mix(c, needle, cov(spot - 1.5) * glow * 0.85);
+            c = mix(c, needle * 0.35, glow * 0.35);
+        }
+` : '') + `        // the line, fading out at both ends, with a faint second one inside it
+        float ends = smoothstep(0.0, 40.0, s) * smoothstep(0.0, 30.0, ` + f(L.len) + ` - s);
+        c = mix(c, pick(WHITE, u_frame), cov(abs(sd) - 1.6) * ends);
+        c = mix(c, dim, cov(abs(sd - 7.0) - 0.8) * ends * 0.5);
+        // the marks inside it: a long one at each number and a short one between two
+        vec2 tk = right ? u_ticks.zw : u_ticks.xy;
+        float n = tk.x * tk.y, f = (s - ` + f(s0) + ') / ' + f(s1 - s0) + `, k = floor(f * n + 0.5), off = abs(f * n - k) * ` + f(s1 - s0) + ` / n;
+        bool major = mod(k, tk.y) < 0.5;
+        if (k >= 0.0 && k <= n && sd > 0.0) c = mix(c, major ? WHITE : GREY, cov(off - (major ? 1.7 : 1.1)) * cov(sd - (major ? 26.0 : 14.0)) * smoothstep(2.0, 4.0, sd));
+        // the rev scale: orange then red dashes outside the line, up to the redline and from it on
+        if (right && f >= u_orange && f <= 1.0) c = mix(c, f >= u_redFrom ? RED : vec3(1.0, 0.82, 0.1), cov(abs(sd + 10.0) - 3.5) * cov(abs(mod(f * ` + f(s1 - s0) + `, 46.0) - 23.0) - 19.0));
+        // the needle: a bar across the line, stopping short of the numbers (centred 56 px in)
+        c = mix(c, needle, cov(abs(back) - 3.0) * smoothstep(-14.0, -8.0, sd) * (1.0 - smoothstep(30.0, 36.0, sd)));
+    }
+` + OVER + `}
+`;
+    return [part(w, b, fs, { as: { u_speed: 'u_v' }, set: { u_side: [0] } }), part(w, mirror(b, w), fs, { as: { u_rpm: 'u_v' }, set: { u_side: [1] } })];
+}
+/** The corner dials: fuel, and (u_side 1) its mirror, the oil's temperature. */
+function mviewDial(w) {
+    const D = [w.dial[0] - w.x, w.dial[1] - w.y, w.dial[2]], a0 = w.dialAng[0], a1 = w.dialAng[1], pts = [];
+    for (let i = -2; i <= 26; i++) [D[2] - 26, D[2] + 3].forEach((r) => { const a = (a1 + (a0 - a1) * i / 24) * Math.PI / 180; pts.push([D[0] + Math.cos(a) * r, D[1] + Math.sin(a) * r]); });
+    const b = boxOf(pts, 1, w);
+    const fs = `// A corner dial of the M view theme (GLSL ES 1.00; shared/fx_parts.js): an arc with three marks and its value as a mark.
+` + HEAD + `uniform float u_side;      // 0: fuel, 1: its mirror, the oil's temperature
+uniform float u_v;         // 0 empty / cold .. 1 full / hot
+uniform vec3 u_needle;     // the drive mode's colour for the mark (0 = red)
+` + MV + COV + PICK + `
+void main() {
+    bool right = u_side > 0.5;
+    vec2 d = vec2(right ? 1.0 - v_uv.x : v_uv.x, v_uv.y) * ` + v2([b.w, b.h]) + ' + ' + v2([b.x - D[0], b.y - D[1]]) + `;
+    float r = length(d) - ` + f(D[2]) + ', t = (degrees(atan(d.y, d.x)) - ' + f(a1) + ') / ' + f(a0 - a1) + `;
+    vec3 c = vec3(0.0);
+    if (t > -0.03 && t < 1.03) {
+        vec3 rim = right ? (t < 0.15 ? vec3(0.25, 0.55, 1.0) : t > 0.85 ? RED : WHITE) : t < 0.12 ? RED : WHITE;
+        c = mix(c, rim, cov(abs(r) - 1.5) * smoothstep(-0.02, 0.0, t) * (1.0 - smoothstep(1.0, 1.02, t)));
+        c = mix(c, pick(RED, u_needle), cov(abs(t - u_v) * ` + f(Math.abs(a0 - a1) * Math.PI / 180 * D[2]) + ` - 3.0) * cov(abs(r + 12.0) - 12.0));
+        c = mix(c, WHITE, cov(abs(t - floor(t * 2.0 + 0.5) * 0.5) * ` + f(Math.abs(a0 - a1) * Math.PI / 180 * D[2]) + ` - 1.2) * cov(abs(r + 8.0) - 8.0) * 0.9);
+    }
+` + OVER + `}
+`;
+    return [part(w, b, fs, { as: { u_fuel: 'u_v' }, set: { u_side: [0] } }), part(w, mirror(b, w), fs, { as: { u_oil: 'u_v' }, set: { u_side: [1] } })];
+}
+function mview(w) {
+    const pts = w.path.slice(0, 16).map((p) => [p[0] - w.x, p[1] - w.y]);
+    const L = plain(lineOf(pts, pts.map((p, i) => { const g = (w.arcs || [])[i]; return g && g[2] ? [g[0] - w.x, g[1] - w.y, g[2], g[3]] : null; })));
+    return [mviewGround(w, L, isNum(w.holeRadius) ? w.holeRadius : 28)].concat(mviewScale(w, L), mviewDial(w));
+}
+
+/* ---------------- Vector ---------------- */
+
+const VD = `const vec3 WHITE = vec3(0.93, 0.94, 0.96);
+const vec3 GREY = vec3(0.5, 0.53, 0.58);
+const vec3 TRACK = vec3(0.15, 0.16, 0.19);
+const vec3 RED = vec3(0.95, 0.12, 0.14);
+`;
+// signed distance (about px) to a box with its corners cut at 45 degrees
+const OCT = `float octd(vec2 p, vec4 r, float ch) {
+    vec2 hs = r.zw * 0.5;
+    vec2 q = abs(p - (r.xy + hs));
+    return max(max(q.x - hs.x, q.y - hs.y), (q.x + q.y - (hs.x + hs.y - ch)) * 0.70710678);
+}
+`;
+/** The eight bracket lines that make one box with cut corners: { r: [x, y, w, h], cut, w, br, n: lines used }, or null. */
+function octagonOf(segs) {
+    const S = segs.slice(0, 8);
+    if (S.length < 8 || !S.every((g, i) => { const n = S[(i + 1) % 8]; return g[2] === n[0] && g[3] === n[1] && g[4] === S[0][4] && g[5] === S[0][5]; })) return null;
+    const xs = S.map((g) => g[0]), ys = S.map((g) => g[1]);
+    const x = Math.min.apply(null, xs), y = Math.min.apply(null, ys), r = [x, y, Math.max.apply(null, xs) - x, Math.max.apply(null, ys) - y], cut = Math.min.apply(null, xs.filter((v) => v > x)) - x;
+    const on = (px, py) => { const qx = Math.abs(px - x - r[2] / 2), qy = Math.abs(py - y - r[3] / 2); return Math.abs(Math.max(qx - r[2] / 2, qy - r[3] / 2, (qx + qy - (r[2] / 2 + r[3] / 2 - cut)) * Math.SQRT1_2)) < 0.01; };
+    return S.every((g) => on(g[0], g[1]) && on((g[0] + g[2]) / 2, (g[1] + g[3]) / 2)) ? { r, cut, w: S[0][4], br: S[0][5], n: 8 } : null;
+}
+/** Black, the bracket lines, and the map's window: a box with cut corners. */
+function vdashGround(w) {
+    const b = { x: 0, y: 0, w: w.w, h: w.h }, segs = (w.segs || []).slice(0, 20).map((g) => [g[0] - w.x, g[1] - w.y, g[2] - w.x, g[3] - w.y,
+        Math.max(1, Math.floor(g[4] || 2)), Math.min(0.99, Math.max(0, isNum(g[5]) ? g[5] : 0.99))]);
+    const O = octagonOf(segs), rest = O ? segs.slice(O.n) : segs, mid = w.h / 2;
+    const far = (g) => {
+        if (g[1] === g[3]) return 'length(vec2(max(abs(p.x - ' + f((g[0] + g[2]) / 2) + ') - ' + f(Math.abs(g[2] - g[0]) / 2) + ', 0.0), p.y - ' + f(g[1]) + '))';
+        const len = Math.hypot(g[2] - g[0], g[3] - g[1]);
+        return 'off(' + v2(g) + ', ' + v2([(g[2] - g[0]) / len, (g[3] - g[1]) / len], 6) + ', ' + f(len) + ')';
+    };
+    // the lines of one width and brightness together: the nearest of them
+    const call = (list) => {
+        const kinds = {};
+        list.forEach((g) => { const k = g[4] + ' ' + g[5]; (kinds[k] = kinds[k] || []).push(g); });
+        return Object.keys(kinds).map((k) => '        k = cov(' + kinds[k].map(far).reduce((a, d) => 'min(' + a + ', ' + d + ')') + ' - ' + f(kinds[k][0][4] / 2) + '); if (k > line) { line = k; lit = ' + f(kinds[k][0][5]) + '; }\n').join('');
+    };
+    // those above and those below the middle, each looked at only where it can be
+    const top = rest.filter((g) => Math.max(g[1], g[3]) < mid), low = rest.filter((g) => Math.min(g[1], g[3]) > mid), all = rest.filter((g) => top.indexOf(g) < 0 && low.indexOf(g) < 0);
+    const reach = (l, k, side) => l.reduce((a, g) => Math[k](a, g[1], g[3]), side) + (k === 'max' ? 6 : -6);
+    return part(w, b, `// The Vector theme's ground (GLSL ES 1.00; shared/fx_parts.js): black, the bracket lines, the map's window (u_hole).
+` + HEAD + `uniform vec4 u_hole;       // the map window x, y, w, h (w 0 = none)
+uniform vec3 u_frame;      // the drive mode's colour for the lines (0 = grey to white)
+` + VD + COV + OCT + `vec2 p;
+float off(vec2 a, vec2 t, float len) { vec2 d = p - a; return length(d - t * clamp(dot(d, t), 0.0, len)); }
+
+void main() {
+    p = ` + at(b) + `;
+    float line = 0.0, lit = 0.0, k;             // how much of a line is here, how bright it is
+` + (O ? '    line = cov(abs(octd(p, vec4(' + O.r.map((n) => f(n)).join(', ') + '), ' + f(O.cut) + ')) - ' + f(O.w / 2) + '); lit = ' + f(O.br) + ';\n' : '') +
+    (top.length ? '    if (p.y < ' + f(reach(top, 'max', 0)) + ') {\n' + call(top) + '    }\n' : '') +
+    (low.length ? '    if (p.y > ' + f(reach(low, 'min', w.h)) + ') {\n' + call(low) + '    }\n' : '') +
+    (all.length ? '    {\n' + call(all) + '    }\n' : '') +
+    `    vec3 col = u_frame.r + u_frame.g + u_frame.b > 0.0 ? u_frame * (0.6 + 0.4 * lit) : mix(GREY, WHITE, lit);
+    gl_FragColor = vec4(col * line, u_hole.z > 0.0 ? clamp(octd(p, u_hole, ` + f(isNum(w.holeCut) ? w.holeCut : 40) + `) + 0.5, 0.0, 1.0) : 1.0);
+}
+`);
+}
+/** The rev counter: segments round the dial, lit up to the revs, red from the redline. */
+function vdashTach(w) {
+    const T = w.tach, o = [T[0] - w.x, T[1] - w.y], r0 = T[2], r1 = T[3], b = boxOf([o], r1 + 16, w), per = T[5] / 8;
+    return part(w, b, `// The Vector theme's rev counter (GLSL ES 1.00; shared/fx_parts.js).
+` + HEAD + `uniform vec4 u_tachA;      // start (deg, clockwise from 3 o'clock), sweep (deg), segments, revs 0..1
+uniform float u_redFrom;   // 0..1 of the rev counter
+uniform vec3 u_needle;     // the drive mode's colour for the lit revs (0 = white)
+uniform vec3 u_frame;      // and for the inner ring (0 = grey)
+` + VD + COV + PICK + `
+void main() {
+    vec2 d = v_uv * ` + v2([b.w, b.h]) + ' + ' + v2([b.x - o[0], b.y - o[1]]) + `;
+    float r = length(d);
+    vec3 c = vec3(0.0);
+    if (r > ` + f(r0 - 24) + `) {
+        float rel = mod(degrees(atan(d.y, d.x)) - u_tachA.x + 720.0, 360.0), f = rel / u_tachA.y;
+        if (f <= 1.0) {
+            float n = u_tachA.z, k = floor(f * n), within = fract(f * n);
+            float edge = min(within, 1.0 - within) * radians(u_tachA.y) / n * r;     // px to the segment's side
+            float m = cov(-min(r - ` + f(r0) + ', ' + f(r1) + ` - r)) * clamp(edge - 1.0, 0.0, 1.0), mid = (k + 0.5) / n;
+            bool red = mid >= u_redFrom, look = u_needle.r + u_needle.g + u_needle.b > 0.0;
+            vec3 off = red ? vec3(look ? 0.55 : 0.3, 0.05, 0.06) : TRACK, lit = red ? RED : mix(pick(GREY, u_needle * 0.62), pick(WHITE, u_needle), mid);
+            c = mix(c, mid <= u_tachA.w ? lit : off, m);
+            // a thin ring inside, and a mark outside at every 1000
+            c = mix(c, pick(GREY * 0.8, u_frame * 0.8), cov(abs(r - ` + f(r0 - 14) + `) - 0.7));
+            float tk = abs(radians(mod(rel + ` + f(per / 2) + ', ' + f(per) + ') - ' + f(per / 2) + `)) * r;
+            c = mix(c, f >= u_redFrom - 0.01 ? RED : WHITE, cov(tk - 1.5) * cov(abs(r - ` + f(r1 + 9) + `) - 5.0));
+        }
+    }
+` + OVER + `}
+`);
+}
+const PICKED = ['x', 'y', 'z', 'w'];
+/** The ring gauges: a 300 degree track open at the bottom, filled to the value in the ring's colour. */
+function vdashRings(w) {
+    const R = (w.rings || []).slice(0, 4).map((g, i) => ({ i, o: [g.cx - w.x, g.cy - w.y], r: g.r, c: g.color || [1, 1, 1] })).filter((g) => g.r > 0);
+    if (!R.length) return [];
+    const pts = [];
+    R.forEach((g) => pts.push([g.o[0] - g.r, g.o[1] - g.r], [g.o[0] + g.r, g.o[1] + g.r]));
+    const b = boxOf(pts, 6, w);
+    return [part(w, b, `// The Vector theme's ring gauges (GLSL ES 1.00; shared/fx_parts.js).
+` + HEAD + `uniform vec4 u_ringV;      // their values, 0..1
+` + VD + COV + `
+void main() {
+    vec2 p = ` + at(b) + `, d = vec2(9999.0);
+    float R = 1.0, v = 0.0;
+    vec3 col = WHITE, c = vec3(0.0);
+` + R.map((g) => '    if (distance(p, ' + v2(g.o) + ') < ' + f(g.r + 8) + ') { d = p - ' + v2(g.o) + '; R = ' + f(g.r) + '; v = u_ringV.' + PICKED[g.i] + '; col = ' + v3(g.c) + '; }\n').join('') +
+    `    float r = length(d), f = mod(degrees(atan(d.y, d.x)) + 600.0, 360.0) / 300.0, ring = cov(abs(r - R) - 4.0);
+    if (f <= 1.0) {
+        c = mix(TRACK, col, step(f, v)) * ring;
+        c = mix(c, GREY * 0.55, cov(abs(r - R + 11.0) - 0.6));
+    }
+` + OVER + `}
+`)];
+}
+/** The three bars in the middle, with a mark every 10 %: gone while the map shows. */
+function vdashBars(w) {
+    const B = (w.bars || []).slice(0, 3).map((g, i) => ({ i, x: g.x - w.x, y: g.y - w.y, w: g.w })).filter((g) => g.w > 0);
+    if (!B.length) return [];
+    const pts = [];
+    B.forEach((g) => pts.push([g.x, g.y - 5], [g.x + g.w, g.y + 17]));
+    const b = boxOf(pts, 1, w);
+    return [part(w, b, `// The Vector theme's middle bars (GLSL ES 1.00; shared/fx_parts.js).
+` + HEAD + `uniform vec4 u_barV;       // their values, 0..1; w: 1 while they show
+uniform vec3 u_needle;     // the drive mode's colour (0 = grey to white)
+` + VD + COV + PICK + `
+void main() {
+    vec2 p = ` + at(b) + `;
+    vec3 g = vec3(0.0, -999.0, 1.0), c = vec3(0.0);      // the bar here: left x, y, width
+    float v = 0.0;
+` + B.map((g) => '    if (abs(p.y - ' + f(g.y + 6) + ') < 12.0) { g = ' + v3([g.x, g.y, g.w]) + '; v = u_barV.' + PICKED[g.i] + '; }\n').join('') +
+    `    float t = (p.x - g.x) / g.z;
+    if (u_barV.w > 0.5 && t >= 0.0 && t <= 1.0) {
+        c = mix(TRACK, pick(mix(GREY, WHITE, t), u_needle * (0.6 + 0.4 * t)), step(t, v)) * cov(abs(p.y - g.y) - 4.0);
+        c = mix(c, GREY * 0.7, cov(abs(fract(t * 10.0 + 0.5) - 0.5) * g.z / 10.0 - 0.6) * cov(abs(p.y - g.y - 13.0) - 3.0));
+    }
+` + OVER + `}
+`)];
+}
+/** The music panel: its thin edge with cut corners, the record (red while something plays), the song's progress. */
+function vdashMusic(w) {
+    const pn = w.panel, vn = w.vinyl, pr = w.prog, pts = [];
+    if (pn) pts.push([pn[0] - w.x, pn[1] - w.y], [pn[0] + pn[2] - w.x, pn[1] + pn[3] - w.y]);
+    if (vn) pts.push([vn[0] - vn[2] - w.x, vn[1] - vn[2] - w.y], [vn[0] + vn[2] - w.x, vn[1] + vn[2] - w.y]);
+    if (pr) pts.push([pr[0] - 6 - w.x, pr[1] - 6 - w.y], [pr[0] + pr[2] + 6 - w.x, pr[1] + 6 - w.y]);
+    if (!pts.length) return [];
+    const b = boxOf(pts, 2, w), R = vn ? vn[2] : 0;
+    return [part(w, b, `// The Vector theme's music panel (GLSL ES 1.00; shared/fx_parts.js).
+` + HEAD + `uniform vec2 u_song;       // 1 while something plays; how far it is, 0..1
+uniform vec3 u_needle;     // the drive mode's colour for the record's label and the progress (0 = red, white)
+uniform vec3 u_frame;      // and for the panel's edge (0 = grey)
+` + VD + COV + PICK + (pn ? OCT : '') + `
+void main() {
+    vec2 p = ` + at(b) + `;
+    vec3 c = vec3(0.0);
+` + (pn ? '    c = pick(GREY, u_frame) * 0.6 * cov(abs(octd(p, vec4(' + [pn[0] - w.x, pn[1] - w.y, pn[2], pn[3]].map((n) => f(n)).join(', ') + '), 26.0)) - 1.0);\n' : '') +
+    (vn ? `    vec2 d = p - ` + v2([vn[0] - w.x, vn[1] - w.y]) + `;
+    float r = length(d);
+    if (r < ` + f(R + 2) + `) {      // the grooves, a sheen, the label
+        vec3 vc = mix(vec3(0.025), vec3(0.1, 0.105, 0.12), (0.4 + 0.4 * sin(r * 0.9)) * smoothstep(` + f(R * 0.38) + ', ' + f(R * 0.42) + `, r));
+        vc += pow(abs(cos(atan(d.y, d.x) - 0.8)), 12.0) * 0.16 * smoothstep(` + f(R * 0.4) + ', ' + f(R * 0.5) + `, r);
+        vc = mix(vc, u_song.x > 0.5 ? pick(RED, u_needle) * 0.85 : GREY * 0.45, cov(r - ` + f(R * 0.36) + `));
+        vc *= 1.0 - cov(r - 5.0);
+        c = mix(c, vc, cov(r - ` + f(R) + `));
+        c = mix(c, GREY * 0.7, cov(abs(r - ` + f(R) + `) - 0.8));
+    }
+` : '') + (pr ? `    if (u_song.x > 0.5) {            // the progress line, with a dot at the position
+        float t = (p.x - ` + f(pr[0] - w.x) + ') / ' + f(pr[2]) + ', y = p.y - ' + f(pr[1] - w.y) + `;
+        if (t >= 0.0 && t <= 1.0) c = mix(c, t <= u_song.y ? pick(WHITE, u_needle) : TRACK, cov(abs(y) - 2.0));
+        c = mix(c, WHITE, cov(length(vec2((t - u_song.y) * ` + f(pr[2]) + `, y)) - 6.0));
+    }
+` : '') + OVER + `}
+`)];
+}
+function vdash(w) { return [vdashGround(w), vdashTach(w)].concat(vdashRings(w), vdashBars(w), vdashMusic(w)); }
+
+/* ---------------- Map ---------------- */
+
+/** The point of the line at arc length sv and its inner side: A and N, a branch a piece, for the pieces between s0 and s1. */
+function footCalls(L, s0, s1) {
+    const out = [];
+    for (let i = L.pts.length - 2; i >= 0; i--) {
+        if (L.cum[i] >= s1 || L.cum[i + 1] <= s0) continue;
+        const a = L.pts[i], b = L.pts[i + 1], g = L.arcs[i], len = L.cum[i + 1] - L.cum[i], first = L.cum[i] <= s0;
+        const t = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
+        // straight: written out as start + way * sv; an arc: its angle, and the way from its centre
+        out.push((first ? '' : 'if (sv >= ' + f(L.cum[i]) + ') ') + (g
+            ? '{ float g = sv * ' + f(g[3] / len, 8) + ' + ' + f(Math.atan2(a[1] - g[1], a[0] - g[0]) - g[3] / len * L.cum[i], 6) + '; N = vec2(cos(g), sin(g)); A = ' + v2(g) + ' + N * ' + f(g[2]) + ';' + (g[3] > 0 ? ' N = -N;' : '') + ' }'
+            : '{ A = ' + v2([a[0] - t[0] * L.cum[i], a[1] - t[1] * L.cum[i]]) + ' + ' + v2(t, 6) + ' * sv; N = ' + v2([-t[1], t[0]], 6) + '; }'));
+    }
+    return out.map((c, i) => '        ' + (i ? 'else ' : '') + c + '\n').join('');
+}
+/** The theme «Карта» (a "rim" with look "map"): its two sides (one shader, the right one its mirror) and what is between them. */
+function rimmap(w) {
+    const M = rim.rimLine(w.line), sc = rim.rimScale(w, M), s0 = sc[0], s1 = sc[1], foot = w.foot, glow = w.glow;
+    const L = lineOf(M.pts.map((p) => [p[0] - w.x, p[1] - w.y]), M.arcs);
+    L.arcs = M.arcs.map((g) => (g ? [g[0] - w.x, g[1] - w.y, g[2], g[3]] : null));
+    const top = rim.rimAt(M, s1, 0).map((v, i) => v - (i ? w.y : w.x)), bo = L.pts[0], G = w.gauges || [0, 0, 40, 0], R = [w.rule[0] - w.x, w.rule[1] - w.y, w.rule[2]];
+    // the sides reach past the scale's end with the pointer on it (and past the line under the figure); there is no line beyond
+    const x1 = Math.ceil(Math.max(top[0] + 14, bo[0] - foot + 44, R[0] + R[2] + 10)), b = { x: 0, y: 0, w: x1, h: w.h }, none = emptyOf(L, b, 172);
+    const near = nearCalls(L).map((c) => '        ' + c + '\n').join('');
+    const side = `// One side of the Map theme (GLSL ES 1.00; shared/fx_parts.js), after BMW's own cluster with the map in it: the phone's map
+// lies under everything right up to a bold line with cut corners (the calls below), beyond that line all is black. The line stands where
+// a scale does, the speed's on the left and the revs' on the right. Along it, over the map: a glow that is lit up to the value, in the
+// sporty modes a band of that colour (u_rim.y), the marks, the red part of the revs, and at the value a pointer with a wedge of
+// light behind it. No ground anywhere: the texts over it have shadows of their own. Without a map the inside is black.
+` + HEAD + `uniform float u_mirror;    // 0: the left side, 1: the right one, its mirror
+uniform vec4 u_tickL;      // speed marks: numbered spans, steps a span, steps a span from span w on, w
+uniform vec4 u_tickR;      // rev marks: the same
+uniform vec4 u_tickM;      // speed marks: steps a span from span y on, y
+uniform vec4 u_val;        // 0..1: speed, revs, fuel, oil temperature; below 0: not known (no pointer, nothing lit)
+uniform vec4 u_red;        // 0..1 of the rev scale: red from, amber from; the shift flash 0 / 1; the glow's strength (night)
+uniform vec4 u_hole;       // the map window x, y, w, h (w 0 = none)
+uniform vec4 u_rim;        // half the line's width, the band's width (0: none), the glow's strength, how far in the pointer goes, px
+uniform vec4 u_prog;       // the line under the gear: left end x, y, width; the song's 0..1 (below 0: the whole line plain)
+uniform vec3 u_rimC;       // the line
+uniform vec3 u_line;       // the marks, the two lines under the speed and the gear
+uniform vec3 u_glow;       // the glow, the band, the pointers
+uniform vec3 u_tip;        // the pointer where it crosses the scale
+uniform vec3 u_hot;        // the red strip, the shift flash
+uniform vec3 u_cold;       // the cold end of the oil gauge
+` + COV + NEAR + `vec4 o = vec4(0.0);                    // what is drawn so far, its colour already times its alpha
+void lay(vec3 c, float k) { o = mix(o, vec4(c, 1.0), k); }
+
+void main() {
+    bool right = u_mirror > 0.5;
+    q = vec2(right ? 1.0 - v_uv.x : v_uv.x, v_uv.y) * ` + v2([b.w, b.h]) + `;
+    float px = right ? ` + f(w.w) + ` - q.x : q.x;
+` + (none ? '    if (q.x < ' + f(none.x) + ' || q.y < ' + f(none.y0) + ' || q.y > ' + f(none.y1) + ') {      // no line in the middle\n' : '    {\n') + near + `    } else sd = 999.0;
+    float B = u_rim.y, v = right ? u_val.y : u_val.x, z = right ? u_red.z : 0.0;
+    float sv = mix(` + f(s0) + ', ' + f(s1) + `, v), f = (s - ` + f(s0) + ') / ' + f(s1 - s0) + `, back = sv - s;
+    float end = step(s, ` + f(s1 + 2.3) + '), ln = step(' + f(foot) + ', s) * end, on = smoothstep(' + f(foot - 20) + ', ' + f(s0) + `, s) * end;      // where the line stands
+
+    // the map up to the line; between the line's ends it goes out along a level edge, from the top mark's end and from the hook's
+    float map = smoothstep(0.0, 1.0, sd);
+    if (q.x > ` + f(top[0] + 1) + ' && q.y < ' + f(w.h / 2) + ') map *= smoothstep(' + f(top[1] + 2) + ', ' + f(top[1] + 28) + `, q.y);
+    if (q.y > ` + f(w.h / 2) + ' && q.x > ' + f(bo[0] - foot + bo[1] * 1.08) + ' - q.y * 1.08) map *= 1.0 - smoothstep(' + f(bo[1] - 27) + ', ' + f(bo[1] - 2) + `, q.y);
+    o.a = u_hole.z > 0.0 ? 1.0 - map : 1.0;
+
+    vec3 G = mix(u_glow, u_hot, z), deep = G * G;
+    if (sd > -40.0 && sd < 170.0) {
+        // the glow over the map: a deep colour at the line that is gone within ` + f(glow) + ` px, bright from 0 up to the value
+        float past = max(smoothstep(-1.0, 1.0, back), z), toward = max(exp(-max(back, 0.0) / 230.0), z), in0 = step(0.0, sd);
+        float k = u_rim.z * u_red.w, fall = (1.0 - smoothstep(0.0, ` + f(glow) + `, max(sd - B, 0.0))) * in0 * on;
+        lay(deep * 0.12, 0.82 * fall);
+        lay(mix(deep * 0.62, mix(deep, G, 0.35 + 0.4 * toward), past), min(1.0, fall * fall * mix(0.62, 0.98, past) * k));
+        // outside the line a breath of it on the black
+        lay(mix(deep, G, 0.4), exp(min(sd, 0.0) / 8.0) * 0.5 * k * ln * (1.0 - in0));
+        if (B > 0.0) {        // the band
+            float x = clamp((sd - u_rim.x) / (B - u_rim.x), 0.0, 1.0);
+            lay(mix(deep * 0.5, G, 0.3 + 0.7 * x * x) * mix(0.42, 1.0, past), cov(abs(sd - B * 0.5) - B * 0.5) * on * 0.96);
+            lay(mix(G, vec3(1.0), 0.25) * mix(0.55, 1.0, past), cov(abs(sd - B) - 1.3) * on);
+        }
+        // the wedge of light behind the pointer; at the shift point it fills the whole rev side
+        float fan = max(exp(-max(back, 0.0) / 66.0) * step(0.0, back), z) * in0 * (1.0 - smoothstep(B, 140.0, sd)) * on * (1.0 - z * smoothstep(` + f(s1 - 70) + ', ' + f(s1) + `, s));
+        lay(mix(G, u_tip, 0.25 * toward * (1.0 - z)), fan * mix(0.8, 0.6, z) * min(1.0, k));
+
+        // the marks: long at a number, a middle one between two, short ones between
+        if (f > -0.003 && f < 1.003) {
+            vec4 tk = right ? u_tickR : u_tickL;
+            float t = f * tk.x, i = floor(t);
+            float n = i < tk.w - 0.5 ? tk.y : !right && i > u_tickM.y - 0.5 ? u_tickM.x : tk.z, u = (t - i) * n, m = floor(u + 0.5);
+            float off = abs(u - m) * ` + f(s1 - s0) + ` / (tk.x * n);
+            // the revs from the shift zone on: amber, then red blocks on black under the marks, the same over any band
+            bool major = m < 0.5 || m > n - 0.5, mid = abs(m * 2.0 - n) < 0.5, red = right && f >= u_red.x;
+            if (right && f >= u_red.y) {
+                float far = red ? 17.0 : 9.0;
+                lay(vec3(0.0), (0.9 - 0.9 * smoothstep(far, far + 7.0, sd)) * in0);
+                lay(red ? u_hot : vec3(1.0, 0.66, 0.1), cov(abs(sd - (red ? 11.0 : 7.0)) - (red ? 7.0 : 2.5)) * (red && (major || mid) ? smoothstep(1.4, 2.6, off) : 1.0));
+            }
+            if (major || !red) lay(u_line * (major || s < sv ? 1.0 : 0.82), cov(off - (major ? 2.5 : 1.2)) * cov(sd - (major ? 26.0 : mid ? 18.0 : 13.0)) * in0);
+        }
+        // the pointer: a straight blade square to the line at the value, wide there and still 6 px at its tip, which comes out behind
+        // the widest number, on a dark edge so that it stands on any map. Its own foot (A, inwards N): the nearest point of the line
+        // says nothing past the middle of a rounding
+        vec2 A, N;
+` + footCalls(L, s0, s1) + `        float in1 = dot(q - A, N), across = abs(N.x * (q.y - A.y) - N.y * (q.x - A.x));
+        float w = mix(6.0, 3.0, clamp(in1 / u_rim.w, 0.0, 1.0)), reach = step(0.0, v) * smoothstep(0.0, 2.0, in1) * (1.0 - smoothstep(u_rim.w - 4.0, u_rim.w, in1));
+        lay(vec3(0.0), (1.0 - smoothstep(w, w + 6.0, across)) * reach * mix(0.5, 0.3, step(B + 6.0, in1)));
+        lay(mix(u_tip, u_glow, smoothstep(B, B + 16.0, in1)), cov(across - w) * reach);
+    }
+
+    // the line; at the bottom it ends with a short stroke up, as BMW's does
+    vec2 h0 = q - ` + v2([bo[0] - foot, bo[1]]) + `;
+    float hook = length(h0 - vec2(27.0, -25.0) * clamp(dot(h0, vec2(0.019941, -0.018464)), 0.0, 1.0)) - u_rim.x;
+    lay(vec3(0.0), 0.5 * (1.0 - smoothstep(0.0, 7.0, hook)));
+    lay(u_rimC, max(cov(abs(sd) - u_rim.x) * ln, cov(hook)));
+
+    // the lines under the speed and under the gear, this one the song's progress
+    vec4 r = right ? u_prog : vec4(` + R.map((n) => f(n)).join(', ') + `, -1.0);
+    vec2 e = vec2(max(r.x - px, px - r.x - r.z), abs(q.y - r.y));
+    if (e.y < 9.0) {
+        lay(vec3(0.0), 0.5 * (1.0 - smoothstep(1.0, 8.0, length(max(e, 0.0)))));
+        lay(r.w < 0.0 ? u_line : px < r.x + r.z * r.w ? G : u_line * 0.5, cov(e.x) * cov(e.y - 1.8));
+    }
+
+    // the small gauges outside the line: a thin rail, the part in use lit, a pointer
+    vec3 c = o.rgb;
+    float g = (s - ` + f(G[0]) + ') / ' + f(G[1] - G[0]) + `;
+    if (sd < -14.0 && g > -0.1 && g < 1.1) {
+        float x = -sd - ` + f(G[2]) + `, y = abs(x), gv = right ? u_val.w : u_val.z;
+        vec3 rail = u_line * 0.8, bar = u_line * mix(0.2, 0.62, clamp(g / max(gv, 0.01), 0.0, 1.0));
+        if (right) { if (g < ` + f(G[3] * 1.6) + `) { rail = u_cold; bar = u_cold * 0.6; } else if (g > 0.84) rail = u_hot; }
+        else if (g < ` + f(G[3]) + `) { rail = u_hot; bar = u_hot * 0.7; }
+        float in1 = smoothstep(-0.012, 0.0, g) * (1.0 - smoothstep(1.0, 1.012, g));
+        c = mix(c, rail, cov(abs(x - 13.0) - 2.1) * in1);
+        c = mix(c, g <= gv ? bar : u_line * 0.16, cov(y - 9.0) * in1);
+        c = mix(c, rail, cov(abs(g - clamp(floor(g * 2.0 + 0.5), 0.0, 2.0) * 0.5) * ` + f(G[1] - G[0]) + ` - 2.0) * cov(abs(x - 2.0) - 11.0));
+        c = mix(c, u_glow, cov(abs(g - gv) * ` + f(G[1] - G[0]) + ` - 3.1) * cov(abs(x + 1.0) - 15.0));
+    }
+    gl_FragColor = vec4(min(c / max(o.a, 0.004), vec3(1.0)), o.a);
+}
+`;
+    const mb = { x: x1, y: 0, w: w.w - 2 * x1, h: w.h };
+    const mid = `// Between the two sides of the Map theme (GLSL ES 1.00; shared/fx_parts.js): the map goes out along a level edge at the top and
+// at the bottom; a soft shadow under the shift lights while one is lit. Without a map all is black.
+` + HEAD + `uniform vec4 u_hole;       // the map window x, y, w, h (w 0 = none)
+uniform vec4 u_lamps;      // the shift lights while one is lit: x, y, w, h (w 0 = none)
+
+void main() {
+    vec2 p = ` + at(mb) + `, e = abs(p - u_lamps.xy - u_lamps.zw * 0.5) - u_lamps.zw * 0.5;
+    float map = u_hole.z > 0.0 ? smoothstep(` + f(top[1] + 2) + ', ' + f(top[1] + 28) + ', p.y) * (1.0 - smoothstep(' + f(bo[1] - 27) + ', ' + f(bo[1] - 2) + `, p.y)) : 0.0;
+    if (u_lamps.z > 0.0) map *= 0.36 + 0.64 * smoothstep(0.0, 16.0, length(max(e, 0.0)));
+    gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0 - map);
+}
+`;
+    return [part(w, mb, mid), part(w, b, side, { set: { u_mirror: [0] } }), part(w, mirror(b, w), side, { set: { u_mirror: [1] } })];
+}
+
+/* ---------------- Ribbon's backdrop ---------------- */
+
+/** One layer as before, its shader with the art of the holiday that is on (hud_themes.js "deco") and no other's. */
+function deco(w, look) {
+    const mode = (look && look.deco) || 0;
+    const src = shaders.deco.replace(/\/\/ART(\d)\n([\s\S]*?)\/\/END\n/g, (m, n, art) => (Number(n) === mode ? art : ''));
+    return [part({ x: 0, y: 0 }, w, mode ? src : src.replace(/\/\/ANY\n([\s\S]*?)\/\/END\n/g, ''))];
+}
+
+/* ---------------- the parts as one ---------------- */
+
+const MAKE = { mview, vdash, deco, rim: (w) => (w.look === 'map' ? rimmap(w) : null) };
+const kept = new WeakMap();
+/** The layers widget w is drawn by (the file's header), or null: one, by its type's own shader. look: the theme's colours. */
+function parts(w, look) {
+    if (!w || !MAKE[w.type]) return null;
+    const key = String((look && look.deco) || 0), was = kept.get(w);
+    if (was && was.key === key) return was.list;
+    const list = MAKE[w.type](w, look);
+    kept.set(w, { key, list });
+    return list;
+}
+const count = (w) => { const p = parts(w); return p ? p.length : 1; };
+const named = (fs) => { const out = {}; fs.replace(/^uniform\s+\w+\s+(\w+)/gm, (m, n) => { out[n] = n; return m; }); return out; };
+
+/**
+ * A widget's layers behind the calls one layer takes (cluster_render_client.js): `ref` is any of them, a uniform goes to the
+ * parts that declare it, what is true of the layer (visible, opacity) to all of them.
+ */
+class Layers {
+    /** c: the connection; make(part) -> its layer's ref, 0 when refused. */
+    constructor(c, list, make) {
+        this.base = c;
+        this.refused = false;
+        this.list = list.map((p) => {
+            const names = named(p.fs), as = p.as || {}, takes = {}, ref = make(p);
+            Object.keys(names).forEach((n) => { if (!Object.keys(as).some((k) => as[k] === n)) takes[n] = n; });
+            Object.keys(as).forEach((k) => { if (names[as[k]]) takes[k] = as[k]; });
+            if (!ref) this.refused = true;
+            else Object.keys(p.set || {}).forEach((k) => c.uniform(ref, k, p.set[k]));
+            return { ref, takes, anims: {} };
+        }).filter((l) => l.ref);
+        this.nextAnim = 1;
+    }
+    get refs() { return this.list.map((l) => l.ref); }
+    get curves() { return this.base.curves; }
+    get noGlide() { return this.base.noGlide; }
+    _for(name, fn) { this.list.forEach((l) => { if (l.takes[name]) fn(l, l.takes[name]); }); }
+    uniform(ref, name, values, opts) { this._for(name, (l, n) => this.base.uniform(l.ref, n, values, opts)); }
+    set(ref, opts) { this.list.forEach((l) => this.base.set(l.ref, opts)); }
+    /** One number for the animations of every part that has the uniform, as animate() of the client gives one. */
+    animate(ref, opts) {
+        const id = opts.anim > 0 ? opts.anim : this.nextAnim++;
+        this._for(opts.name, (l, n) => { l.anims[id] = this.base.animate(l.ref, Object.assign({}, opts, { name: n, anim: l.anims[id] || 0 })); });
+        return id;
+    }
+    stop(ref, id) { this.list.forEach((l) => { if (l.anims[id]) { this.base.stop(l.ref, l.anims[id]); delete l.anims[id]; } }); }
+}
+
+module.exports = { parts, count, Layers };

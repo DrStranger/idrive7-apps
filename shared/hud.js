@@ -139,7 +139,7 @@
  *             (or a speed too old to show): no pointer and nothing lit, never a zero. The numbers are text widgets.
  *             cluster-render refusing this layer: a layout that can't be drawn (_vitalGone), another one shows
  *             With "mapLive" the map comes and goes by u_hole alone
- *             "look": "map" (0.45.0, the Map theme itself; shaders.js rimmap): the map right up to the line, no black and no
+ *             "look": "map" (0.45.0, the Map theme itself; fx_parts.js rimmap): the map right up to the line, no black and no
  *             grounds over it, so no "melt", "shades" and "digit". "glow" is then how many px the glow at the line takes to go
  *             out, "foot" how far from the middle of the bottom the line begins, "reach" how far in the pointers go (px),
  *             "rule" [x, y, w] a line under the speed; the "progress" one is there without a song too. The theme's roles
@@ -448,6 +448,7 @@ const hudText = require('./hud_text');            // per target: this.text = hud
 const { paintIcon } = require('./icons');
 const { RIM_POINTS, rimLine, rimAt, rimScale } = require('./dash/rim');      // the Map theme's line (widget "rim"), shared with the own dashboards' format
 const shaders = require('./shaders');
+const FxParts = require('./fx_parts');            // 0.45.1: a theme's big drawings as a few small layers
 const calibration = require('./calibration');
 const Car = require('./kit/car');
 const Waze = require('./waze');
@@ -2381,17 +2382,20 @@ class HudApp {
     /** The first widget on that layer, for the logs; a sheet is named by its first member plus how many more it holds. */
     _widgetOf(ci, ref) {
         let id = null, n = 0;
-        this.widgets.forEach((x) => { if (x.ci === ci && x.ref === ref) { if (!id) id = x.w.id; n++; } });
+        this.widgets.forEach((x) => { if (x.ci === ci && this._hasRef(x, ref)) { if (!id) id = x.w.id; n++; } });
         return n > 1 ? id + ' +' + (n - 1) : id;
     }
+
+    /** Whether `ref` is a layer of widget x: its own, or one of the parts it is drawn by (fx_parts.js). */
+    _hasRef(x, ref) { return x.parts ? x.parts.indexOf(ref) >= 0 : x.ref === ref; }
 
     /** Every layer of the layout now (effects, sheets and own image layers), each once: { c, ci, ref, key }. */
     _layerRefs() {
         const refs = [], seen = {};
-        this.widgets.forEach((x) => {
-            const key = x.ci + ':' + x.ref;
-            if (!seen[key]) { seen[key] = true; refs.push({ c: x.c, ci: x.ci, ref: x.ref, key }); }
-        });
+        this.widgets.forEach((x) => (x.parts || [x.ref]).forEach((ref) => {
+            const key = x.ci + ':' + ref;
+            if (!seen[key]) { seen[key] = true; refs.push({ c: x.parts ? x.c.base : x.c, ci: x.ci, ref, key }); }
+        }));
         return refs;
     }
 
@@ -2411,7 +2415,7 @@ class HudApp {
     /** Layers per connection in a plan: [n on connection 1, n on 2, ...]. */
     _connCounts(plan) {
         const counts = [];
-        plan.forEach((e) => { counts[e.conn] = (counts[e.conn] || 0) + 1; });
+        plan.forEach((e) => { counts[e.conn] = (counts[e.conn] || 0) + (e.n || 1); });
         for (let i = 0; i < counts.length; i++) counts[i] = counts[i] || 0;
         return counts;
     }
@@ -3837,7 +3841,7 @@ class HudApp {
     /** cluster-render can't draw layer ref: true when the theme stands on it (VITAL), and another one is drawn in its place now. */
     _vitalGone(ci, ref, reason) {
         let id = null;
-        this.widgets.forEach((x) => { if (x.ci === ci && x.ref === ref && VITAL[x.w.type]) id = x.w.id; });
+        this.widgets.forEach((x) => { if (x.ci === ci && this._hasRef(x, ref) && VITAL[x.w.type]) id = x.w.id; });
         if (!id) return false;
         this._guard('fallback', () => {
             if (this.lastGood === this.activeName) this.lastGood = this.goodBefore;       // it drew by our side: the one before it stands in
@@ -3987,7 +3991,7 @@ class HudApp {
         plan.forEach((e) => {
             if (e.kind === 'sheet') { sheets++; bytes += e.w * e.h * 4; px += e.w * e.h * 8; this._createSheet(e); }
             else {
-                if (IMAGE_TYPES[e.w.type]) { own++; px += e.w.w * e.w.h * 8; } else effects++;
+                if (IMAGE_TYPES[e.w.type]) { own++; px += e.w.w * e.w.h * 8; } else effects += e.n || 1;
                 this._part(e.w, () => this._create(e.w, null));
             }
         });
@@ -4080,7 +4084,7 @@ class HudApp {
         };
         widgets.forEach((w) => {
             const klass = w.class || 'content', z = w.z || 0, conn = this._connOf(w);
-            if (!IMAGE_TYPES[w.type] || w.own === true || w.type === 'nav') { plan.push({ kind: 'layer', w, klass, z, conn }); return; }
+            if (!IMAGE_TYPES[w.type] || w.own === true || w.type === 'nav') { plan.push({ kind: 'layer', w, klass, z, conn, n: FxParts.count(w) }); return; }      // n: the layers it is drawn by
             let after = -1;
             plan.forEach((e, i) => {
                 if (e.klass !== klass || e.z !== z || e.conn !== conn) return;
@@ -4163,21 +4167,34 @@ class HudApp {
 
     /** A widget: on its own layer (sheet null: an effect, or an image widget with "own": true), or a member of a sheet. */
     _create(w, sheet) {
-        let ref, c;
+        let ref, c, parts = null;
         if (sheet) { ref = sheet.ref; c = sheet.c; }
         else {
             c = this._clientAt(this._connOf(w));
+            parts = FxParts.parts(w, this.theme);
             const base = { target: this.target, klass: w.class || 'content', z: w.z || 0, x: w.x, y: w.y, w: w.w, h: w.h };
             // an effect with "navHide" (a gauge under the nav on a small HUD) is hidden while the nav shows a turn
             const navFx = w.navHide === true && !IMAGE_TYPES[w.type] && w.type !== 'atext';
             if ((w.showWhen || navFx) && w.type !== 'text') base.visible = this._shownNow(w) && !(navFx && this.navShown);   // shown or hidden from the start
             if (this.stock && this.stock.w && w.type !== 'contour') base.visible = false;      // 0.41.0: until the map is there
-            if (IMAGE_TYPES[w.type]) ref = c.image(Object.assign({ iw: w.w, ih: w.h }, w.type === 'nav' ? this._navImage(w) : null, base));
-            else ref = c.effect(Object.assign({ fs: w.type === 'swatch' ? calibration.SWATCH : w.type === 'probe' ? calibration.PROBE : shaders[w.look === 'map' ? 'rimmap' : w.type] }, w.type === 'probe' ? w.look : null, base));
-            if (!ref) { this.log.warn('widget "' + w.id + '": layer refused'); return; }
-            this.placed.push({ c, ref, x: w.x, y: w.y, w: w.w, h: w.h });
+            if (parts) {
+                // 0.45.1: one drawing, several small layers (fx_parts.js): from here on they are the widget's one layer
+                const all = new FxParts.Layers(c, parts, (p) => {
+                    const r = c.effect(Object.assign({}, base, { fs: p.fs, x: p.x, y: p.y, w: p.w, h: p.h }));
+                    if (r) this.placed.push({ c, ref: r, x: p.x, y: p.y, w: p.w, h: p.h });
+                    return r;
+                });
+                parts = all.refs; ref = all.refused ? 0 : parts[0]; c = all;
+            } else if (IMAGE_TYPES[w.type]) ref = c.image(Object.assign({ iw: w.w, ih: w.h }, w.type === 'nav' ? this._navImage(w) : null, base));
+            else ref = c.effect(Object.assign({ fs: w.type === 'swatch' ? calibration.SWATCH : w.type === 'probe' ? calibration.PROBE : shaders[w.type] }, w.type === 'probe' ? w.look : null, base));
+            if (!ref) {
+                if (parts) parts.forEach((r) => { c.base.drop(r); this.placed = this.placed.filter((l) => l.c !== c.base || l.ref !== r); });
+                this.log.warn('widget "' + w.id + '": layer refused');
+                return;
+            }
+            if (!parts) this.placed.push({ c, ref, x: w.x, y: w.y, w: w.w, h: w.h });
         }
-        const x = { w, ref, c, ci: sheet ? sheet.ci : this._connOf(w), sheet: sheet || null, last: null, lastPaint: 0, px: null };
+        const x = { w, ref, parts, c, ci: sheet ? sheet.ci : this._connOf(w), sheet: sheet || null, last: null, lastPaint: 0, px: null };
         this.widgets.set(w.id, x);
         this._dress(x);
     }
@@ -4240,60 +4257,32 @@ class HudApp {
             this._lookColor(x, 'u_left', 'sideL');
             this._lookColor(x, 'u_right', 'sideR');
         } else if (w.type === 'mview') {
-            // the left scale's line: the points where its pieces meet (layer px), each piece straight or an arc ("arcs":
-            // [centre x, y, radius, sweep radians], radius 0 = straight), and the arc length at each point (the shader
-            // mirrors it for the right)
-            const path = w.path.slice(0, 16), pts = [], arc = [], cum = [];
-            let acc = 0;
-            path.forEach((pt, i) => {
-                if (i) {
-                    const g = (w.arcs || [])[i - 1];
-                    acc += g && g[2] ? Math.abs(g[2] * g[3]) : Math.hypot(pt[0] - path[i - 1][0], pt[1] - path[i - 1][1]);
-                }
-                const g = (w.arcs || [])[i];
-                pts.push(pt[0] - w.x, pt[1] - w.y); cum.push(acc);
-                arc.push(g && g[2] ? g[0] - w.x : 0, g && g[2] ? g[1] - w.y : 0, g && g[2] ? g[2] : 0, g && g[2] ? g[3] : 0);
-            });
-            while (pts.length < 32) pts.push(0);
-            while (arc.length < 64) arc.push(0);
-            while (cum.length < 16) cum.push(0);
-            c.uniform(ref, 'u_size', [w.w, w.h]);
-            c.uniform(ref, 'u_path', pts, { type: 'vec2' });
-            c.uniform(ref, 'u_arc', arc, { type: 'vec4' });
-            c.uniform(ref, 'u_cum', cum, { type: 'float' });
-            c.uniform(ref, 'u_n', [path.length]);
-            c.uniform(ref, 'u_scale', [w.scale[0], w.scale[1], 0, acc]);
+            // its shape is in its parts' shaders (fx_parts.js)
             const us = this.setting('units') === 'us';
             c.uniform(ref, 'u_ticks', us ? [10, 2, 8, 2] : [11, 3, 8, 2]);   // a mark every 10 mph / 10 km/h; every 500 rpm
             const [redFrom, orange] = this._redMarks(MVIEW_RPM);
             c.uniform(ref, 'u_redFrom', [redFrom]);
             c.uniform(ref, 'u_orange', [orange]);
-            c.uniform(ref, 'u_dial', [w.dial[0] - w.x, w.dial[1] - w.y, w.dial[2], 0]);
-            c.uniform(ref, 'u_dialAng', w.dialAng);
-            c.uniform(ref, 'u_line', [w.line[0] - w.x, w.line[1] - w.x, w.line[2] - w.y, w.line[3] - w.x]);
             c.uniform(ref, 'u_hole', this._hole(w));
-            c.uniform(ref, 'u_holeR', [this._holeRadius(w)]);
-            const pn = w.panel;     // [[top x, y], [middle x, y], [bottom x, y], inset]
-            c.uniform(ref, 'u_panel', pn ? [pn[0][0] - w.x, pn[0][1] - w.y, pn[1][0] - w.x, pn[1][1] - w.y] : [0, 0, 0, 1]);
-            c.uniform(ref, 'u_panelB', pn ? [pn[2][0] - w.x, pn[2][1] - w.y, pn[3], 0] : [0, 2, 0, 0]);
-            c.uniform(ref, 'u_oval', [isNum(w.holeOval) ? w.holeOval : 0]);
             this._lookColor(x, 'u_needle', 'needle');
             this._lookColor(x, 'u_frame', 'frame');
         } else if (w.type === 'rim') {
-            const L = rimLine(w.line), sc = rimScale(w, L), us = this.setting('units') === 'us';
-            const pts = [], arc = [], cum = L.cum.slice(0, RIM_POINTS);
-            for (let i = 0; i < RIM_POINTS; i++) {
-                const q = L.pts[Math.min(i, L.pts.length - 1)], g = L.arcs[i];
-                pts.push(q[0] - w.x, q[1] - w.y);
-                arc.push(g ? g[0] - w.x : 0, g ? g[1] - w.y : 0, g ? g[2] : 0, g ? g[3] : 0);
-                if (cum[i] === undefined) cum.push(L.len);
+            const us = this.setting('units') === 'us', map = w.look === 'map', px = (k, v) => (isNum(t[k]) ? t[k] : v);
+            if (!map) {      // the Map theme's own look (fx_parts.js rimmap) has its line in its source
+                const L = rimLine(w.line), sc = rimScale(w, L), pts = [], arc = [], cum = L.cum.slice(0, RIM_POINTS);
+                for (let i = 0; i < RIM_POINTS; i++) {
+                    const q = L.pts[Math.min(i, L.pts.length - 1)], g = L.arcs[i];
+                    pts.push(q[0] - w.x, q[1] - w.y);
+                    arc.push(g ? g[0] - w.x : 0, g ? g[1] - w.y : 0, g ? g[2] : 0, g ? g[3] : 0);
+                    if (cum[i] === undefined) cum.push(L.len);
+                }
+                c.uniform(ref, 'u_size', [w.w, w.h]);
+                c.uniform(ref, 'u_path', pts, { type: 'vec2' });
+                c.uniform(ref, 'u_arc', arc, { type: 'vec4' });
+                c.uniform(ref, 'u_cum', cum, { type: 'float' });
+                c.uniform(ref, 'u_scale', [sc[0], sc[1], L.len, w.glow]);
+                c.uniform(ref, 'u_side', w.gauges || [0, 0, 40, 0]);
             }
-            c.uniform(ref, 'u_size', [w.w, w.h]);
-            c.uniform(ref, 'u_path', pts, { type: 'vec2' });
-            c.uniform(ref, 'u_arc', arc, { type: 'vec4' });
-            c.uniform(ref, 'u_cum', cum, { type: 'float' });
-            const map = w.look === 'map', px = (k, v) => (isNum(t[k]) ? t[k] : v);      // 0.45.0: the Map theme's own look (shaders.js RIMMAP)
-            c.uniform(ref, 'u_scale', [sc[0], sc[1], map ? w.foot : L.len, w.glow]);
             const sp = us ? w.speed.us : w.speed.metric, st = sp.steps, n = sp.marks.length - 1;
             const wide = sp.marks.findIndex((v) => v >= 100);
             c.uniform(ref, 'u_tickL', [n].concat(st.slice(0, 3)));
@@ -4302,12 +4291,9 @@ class HudApp {
             x.glowK = this.nightOn ? RIM_NIGHT : 1;
             x.marks = sp.marks;
             x.red = this._redMarks(w.rpmMax);
-            const g = w.gauges || [0, 0, 40, 0];
-            c.uniform(ref, 'u_side', g);
             c.uniform(ref, 'u_hole', this._hole(w));
             if (map) {
                 c.uniform(ref, 'u_rim', [px('rimPx', 5.6) / 2, px('rimBand', 0), px('rimGlow', 1), w.reach]);
-                c.uniform(ref, 'u_rule', [w.rule[0] - w.x, w.rule[1] - w.y, w.rule[2], 0]);
                 c.uniform(ref, 'u_rimC', rgb(color(t, 'rim')));
                 c.uniform(ref, 'u_tip', rgb(color(t, 'tip')));
             } else c.uniform(ref, 'u_melt', w.melt || [60, 40, 46, 90]);
@@ -4316,31 +4302,8 @@ class HudApp {
             c.uniform(ref, 'u_hot', rgb(t.hot));
             c.uniform(ref, 'u_cold', rgb(VERDICT.COLD));
         } else if (w.type === 'vdash') {
-            // the bracket lines (target px): [x0, y0, x1, y1, width, brightness 0..1]
-            const seg = [], segW = [];
-            (w.segs || []).slice(0, 20).forEach((g) => {
-                seg.push(g[0] - w.x, g[1] - w.y, g[2] - w.x, g[3] - w.y);
-                segW.push(Math.max(1, Math.floor(g[4] || 2)) + Math.min(0.99, Math.max(0, isNum(g[5]) ? g[5] : 0.99)));
-            });
-            const nseg = segW.length;
-            while (seg.length < 80) seg.push(0);
-            while (segW.length < 20) segW.push(0);
-            c.uniform(ref, 'u_size', [w.w, w.h]);
-            c.uniform(ref, 'u_seg', seg, { type: 'vec4' });
-            c.uniform(ref, 'u_segW', segW, { type: 'float' });
-            c.uniform(ref, 'u_nseg', [nseg]);
-            const T = w.tach;      // [cx, cy, inner r, outer r, start deg, sweep deg, segments]
-            c.uniform(ref, 'u_tach', [T[0] - w.x, T[1] - w.y, T[2], T[3]]);
             c.uniform(ref, 'u_redFrom', [this._redMarks(VDASH_RPM)[0]]);
-            const rc = [];
-            [0, 1, 2, 3].forEach((i) => { const g = (w.rings || [])[i]; rc.push.apply(rc, g && g.color ? g.color : [1, 1, 1]); });
-            c.uniform(ref, 'u_ringC', rc, { type: 'vec3' });
-            const pn = w.panel, vn = w.vinyl, pr = w.prog;
-            c.uniform(ref, 'u_panel', pn ? [pn[0] - w.x, pn[1] - w.y, pn[2], pn[3]] : [0, 0, 0, 0]);
-            x.vinyl = vn ? [vn[0] - w.x, vn[1] - w.y, vn[2]] : [0, 0, 0];
-            x.prog = pr ? [pr[0] - w.x, pr[1] - w.y, pr[2]] : [0, 0, 0];
             c.uniform(ref, 'u_hole', this._hole(w));
-            c.uniform(ref, 'u_holeC', [isNum(w.holeCut) ? w.holeCut : 40]);
             this._lookColor(x, 'u_needle', 'needle');
             this._lookColor(x, 'u_frame', 'frame');
         } else if (w.type === 'mdash') {
@@ -4517,7 +4480,6 @@ class HudApp {
         } else if (w.type === 'deco') {
             const D = t.decoColors || [t.accent, t.fg, t.dim], keep = (w.keep || []).slice(0, 4);
             c.uniform(ref, 'u_size', [w.w, w.h]);
-            c.uniform(ref, 'u_mode', [t.deco || 0]);
             c.uniform(ref, 'u_bg', rgba(color(t, w.color || 'bg')));
             c.uniform(ref, 'u_a', rgb(D[0]));
             c.uniform(ref, 'u_b', rgb(D[1]));
@@ -5281,15 +5243,9 @@ class HudApp {
             if (!force && key === x.last) return;
             x.last = key;
             x.c.uniform(x.ref, 'u_tachA', [T[4], T[5], T[6], isNum(rpm) ? q(rpm / VDASH_RPM) : 0]);
-            const ru = [], bu = [];
-            rings.forEach((g, i) => ru.push(g ? g.cx - w.x : 0, g ? g.cy - w.y : 0, g ? g.r : 0, rv[i]));
-            // the bars sit under the map window: gone while the map shows
-            const mapUp = this.setting('mapUp') === true;
-            bars.forEach((b, i) => bu.push(b ? b.x - w.x : 0, b ? b.y - w.y : 0, b && !mapUp ? b.w : 0, bv[i]));
-            x.c.uniform(x.ref, 'u_ring', ru, { type: 'vec4' });
-            x.c.uniform(x.ref, 'u_bar', bu, { type: 'vec4' });
-            x.c.uniform(x.ref, 'u_vinyl', x.vinyl.concat([on]));
-            x.c.uniform(x.ref, 'u_prog', x.prog.concat([pv]));
+            x.c.uniform(x.ref, 'u_ringV', rv);
+            x.c.uniform(x.ref, 'u_barV', bv.concat([this.setting('mapUp') === true ? 0 : 1]));      // the bars sit under the map window: gone while the map shows
+            x.c.uniform(x.ref, 'u_song', [on, pv]);
         } else if (w.type === 'mview') {
             const fuel = this._raw('fuel'), oil = this._raw('oil'), q = (v) => Math.round(Math.min(1, Math.max(0, v)) * 1000) / 1000;
             if (force || !this.glide.fresh(now)) this._pointers(x, now, force);

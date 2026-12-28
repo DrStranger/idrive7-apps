@@ -172,7 +172,7 @@ class Glide {
         c.noGlide = true;
         c.once('disconnected', () => { c.noGlide = false; });
         const now = Date.now();
-        this.xs.forEach((x) => { if (x.c === c && this._up(x)) Object.keys(x.glide).forEach((k) => { if (x.glide[k].anim) this._step(x.glide[k], now); }); });
+        this.xs.forEach((x) => { if ((x.c.base || x.c) === c && this._up(x)) Object.keys(x.glide).forEach((k) => { if (x.glide[k].anim) this._step(x.glide[k], now); }); });
     }
 }
 
