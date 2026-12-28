@@ -12,7 +12,9 @@
  *   inMemory(status)              is it an entry of the memory: there now, pending or confirmed (bits 0, 2, 3)
  *   stands(status)                has the unit something against this code at all (bits 0-3, 5, 7): what take() keeps
  *   With files:
- *   make({ cfg, log, rs, ctx, texts })  -> { api: { '/api/v1/faults': { POST } }, read(car), cars() }; texts(keys, typeOf): what each code means (faults.js words)
+ *   make({ cfg, log, rs, ctx, texts, pack })  -> { api: { '/api/v1/faults': { POST }, '/api/v1/faults/pack': { GET } }, read(car), cars() }; texts(keys, typeOf): what each code means
+ *                                (faults.js words); pack: dtc_texts.js, or null: the owner has not switched the private pack on (packOn())
+ *   packOn(env)                  RECV_FAULT_PACK is `on`
  *
  * data/faults/<car>.json, ours, a car each:
  *   { v, car, last: { at, t, got, scope, ok, refused, silent, deaf: [units that refused or were silent] } | null, ats: [the last 20 `at`],
@@ -32,6 +34,8 @@
  *   - the same `at` again changes nothing; neither does an older one.
  * What goes back is for the car's own entries, never a dictionary to ask: a reading that is not taken gets words only for what stands in the memory already, and BMW's own words
  * (the owner's private files) go out for WORDS_MAX different codes of a car in a day.
+ * The private pack (RECV_FAULT_PACK, off unless the owner writes `on`): all of BMW's texts for the very types of unit that the car itself told, for it to keep. PACKS_MAX a car in a
+ * day, of TYPES_MAX different types: more than any one car has, and no way to read the files out in an afternoon.
  * Never logged: a code, a unit, a type. Only how many.
  */
 const path = require('path');
@@ -46,10 +50,12 @@ const NEAR_MS = 2 * MIN;                        // the car's clock this near our
 const LAG_MAX = 400 * DAY;                      // a reading that old, or a clock that far off
 const GONE_MS = 30 * DAY;                       // as in BMW's ledger
 const BODY_MAX = 64 * 1024, ANSWER_MAX = 60 * 1024;             // (the car keeps 64 KiB of an answer: shared/rec_upload.js MAX_ANSWER)
+const WHY_SIZE = 22;                            // bytes of a code's line in `none`, at most: every code that is still to come keeps room for that
 const UNITS_MAX = 128, LIST_MAX = 1000, SEEN_MAX = 1500, ATS = 20;
 const FILE_MAX = 512 * 1024;
 const NEW_MAX = 30, NEW_MS = 10 * MIN;          // readings of one car
 const WORDS_MAX = 500;                          // BMW's own words: different codes of one car in a day (a car's memory has some tens)
+const PACKS_MAX = 6, TYPES_MAX = 96;
 const CODE_RE = /^[0-9A-F]{6}$/, TYPE_RE = /^[0-9A-F]{6}$/, KEY_RE = /^(0|[1-9]\d{0,2}):[0-9A-F]{6}$/, UNIT_RE = /^(0|[1-9]\d{0,2})$/;
 const HOW = ['ok', 'refused', 'silent'], SCOPES = ['stored', 'all'];
 
@@ -241,25 +247,64 @@ function make(o) {
         return true;
     }
 
-    /** What the codes that were sent mean, those that are there now first, as many as fit in an answer. kept: the reading was not taken, so only what the memory has of it. */
+    /**
+     * What the codes that were sent mean, those that are there now first, as many as fit in an answer; none: why the others have no text ('held': it is here, but there was no room
+     * for it, or not today). kept: the reading was not taken, so only what the memory has of it.
+     */
     async function words(car, r, kept) {
         const M = r.list.size ? await read(car) : null;
         const rank = (s) => (s & 1 ? 0 : inMemory(s) ? 1 : 2), keys = Array.from(r.list.keys()).filter((k) => !kept || (M !== null && own(M.seen, k))).sort((a, b) => rank(r.list.get(a)) - rank(r.list.get(b)));
         const typeOf = (unit) => { const u = r.units.get(unit); return (u && u.type) || (M && own(M.units, String(unit)) ? M.units[unit].type : null); };
-        const m = keys.length ? await o.texts(keys, typeOf) : new Map(), texts = {};
+        const m = keys.length ? await o.texts(keys, typeOf) : new Map(), texts = {}, none = {};
         const now = cfg.now();
-        let size = 200, cut = 0, held = 0;
+        let size = 200, cut = 0, held = 0, left = keys.length;
         keys.forEach((k) => {
-            const w = m.get(k);
-            if (!w) return;
+            const w = m.get(k), not = (why) => { none[k] = why; size += WHY_SIZE; };
+            left--;
+            if (!w || w.none) return void not(w ? w.none : 'server');
             const s = Buffer.byteLength(JSON.stringify(w)) + k.length + 4;
-            if (size + s > ANSWER_MAX) { cut++; return; }
-            if (w.by === 'bmw' && !mayTell(car, k + ' ' + (typeOf(Number(k.split(':')[0])) || ''), now)) { cut++; held++; return; }
+            if (size + s + left * WHY_SIZE > ANSWER_MAX) { cut++; return void not('held'); }
+            if (w.by === 'bmw' && !mayTell(car, k + ' ' + (typeOf(Number(k.split(':')[0])) || ''), now)) { cut++; held++; return void not('held'); }
             size += s;
             texts[k] = w;
         });
         if (held) log.warn('car_faults', { car, result: 'words', n: held });
-        return Object.assign({ texts }, cut ? { cut } : {});
+        return Object.assign({ texts }, Object.keys(none).length ? { none } : {}, cut ? { cut } : {});
+    }
+
+    /** The units of this car with their types, as it told them. */
+    const typed = (M) => (M ? Object.keys(M.units).filter((k) => M.units[k].type !== null).map((k) => ({ unit: Number(k), type: M.units[k].type })) : []);
+    /** For the answer: which pack the car may have ({} when none; true: not to be said now, the car keeps what it has). */
+    async function offer(car) {
+        const tag = o.pack ? o.pack.tagOf(typed(await read(car))) : null;
+        return tag === null ? {} : { pack: tag };
+    }
+    const gave = new Map();                                         // car -> { at: [times], types: Map(type -> time) }
+    async function getPack(req, res, ip) {
+        const a = await ctx.api.authCar(req, res, ip);
+        if (!a) return undefined;
+        const lim = ctx.limits.take(a.car);
+        if (!lim.ok) return ctx.api.early(req, res, 429, 'rate_limited', 'backoff', lim.wait);
+        try {
+            if (await H.drain(req, cfg.maxBody) === 'aborted') return undefined;
+            const none = (after) => H.apiError(res, 404, 'none_yet', 'later', after), units = o.pack ? typed(await read(a.car)) : [], tag = units.length ? o.pack.tagOf(units) : null;
+            if (typeof tag !== 'string') return none(tag === true ? 3600 : 86400);
+            const etag = '"' + tag + '"';
+            if (req.headers['if-none-match'] === etag) { res.writeHead(304, H.headers({ etag })); return void res.end(); }
+            const now = cfg.now(), g = gave.get(a.car) || { at: [], types: new Map() }, near = (t) => t <= now && now - t < DAY;
+            g.at = g.at.filter(near);
+            g.types.forEach((t, k) => { if (!near(t)) g.types.delete(k); });
+            const fresh = units.filter((u) => !g.types.has(u.unit + ' ' + u.type));
+            if (g.at.length >= PACKS_MAX || g.types.size + fresh.length > TYPES_MAX) { log.warn('car_faults', { car: a.car, result: 'pack_often' }); return none(86400); }
+            gave.set(a.car, g);
+            g.at.push(now);
+            fresh.forEach((u) => g.types.set(u.unit + ' ' + u.type, now));
+            const p = await oneByOne(' pack', () => o.pack.pack(units));
+            if (!p) return none(3600);
+            log.info('car_faults', { car: a.car, result: 'pack', n: p.n, used: p.units });
+            res.writeHead(200, H.headers({ 'content-type': 'application/octet-stream', 'content-length': p.bytes.length, etag: '"' + p.tag + '"' }));
+            return void res.end(p.bytes);
+        } finally { lim.done(); }
     }
 
     async function post(req, res, ip) {
@@ -297,7 +342,7 @@ function make(o) {
                 log.warn('car_faults', { car: a.car, result: 'later', reason: out.no });
                 return H.apiError(res, 404, 'none_yet', 'later', 3600);
             }
-            const w = await words(a.car, r, out.stored !== 'new');
+            const w = Object.assign(await words(a.car, r, out.stored !== 'new'), await offer(a.car));
             log.info('car_faults', {
                 car: a.car, result: out.stored, n: r.list.size, used: Array.from(r.units.values()).filter((u) => u.how === 'ok').length, why: out.loose ? 'clock' : undefined, kind: r.cleared ? 'cleared' : undefined
             });
@@ -305,7 +350,9 @@ function make(o) {
         } finally { lim.done(); }
     }
 
-    return { api: { '/api/v1/faults': { POST: post } }, read, cars, close: () => Promise.all(Array.from(tails.values())) };
+    return { api: { '/api/v1/faults': { POST: post }, '/api/v1/faults/pack': { GET: getPack } }, read, cars, close: () => Promise.all(Array.from(tails.values())) };
 }
 
-module.exports = { cleanBody, whenOf, cleanMemory, take, isOlder, inMemory, stands, make, SEEN_MAX, GONE_MS, ANSWER_MAX, NEW_MAX, NEW_MS, WORDS_MAX };
+const packOn = (env) => String((env && env.RECV_FAULT_PACK) || '').trim().toLowerCase() === 'on';
+
+module.exports = { packOn, PACKS_MAX, TYPES_MAX, cleanBody, whenOf, cleanMemory, take, isOlder, inMemory, stands, make, SEEN_MAX, GONE_MS, ANSWER_MAX, NEW_MAX, NEW_MS, WORDS_MAX };

@@ -389,6 +389,12 @@ An app of its own because it writes to the car: Cat Clusters keeps the kit's rea
 - **A unit that did not answer is never counted as clean**, also not one that was never heard (`link.js` `VITAL`: airbags, engine, brakes, steering; `meaning.js` `heard()`), nor one that this car had long ago: time alone does not make the app forget a unit (`history.js` `MISSES`). Nothing is called cleared that the read afterwards did not show.
 - **The way to the server** goes through Cat Clusters: `/dev/shm/cat-faults/out.json` there, `/dev/shm/cat-clusters-faults/in.json` back. `shared/faults_job.js` is a `low` job on the
   recorder's link. Each side takes the other's file for a stranger's.
+- **An entry without words says why** (0.2.0): `in.json` has `link` (how it stands with the list) and `none` (each code's reason), `handoff.js` `why()` makes one of them out of both, `text.js` has a line and an advice for every one. A list with a code whose words may still come is asked about again.
+- **A title is not a cause.** Our own table's words (`fault_table.js`) are the sentence itself. Of a code with BMW's title only, the page says what is certain (which unit, now or before), then BMW's title as BMW's words, then that the title does not name the cause. Nothing is made up between the two.
+- **That it can wait is said only where our table has judged the code** (`meaning.js` `careOf()`): anything else that is there now is «Покажи мастеру», and «скорее» when it is the airbags, the brakes, the steering, or the unit asks for a warning lamp (status bit 7), which the first page says too.
+- **What all the cards would say alike stands once above them** (`page.js` `once()`): the advice, the reason why there are no words.
+- **Units that lost contact with each other** (three entries or more, `meaning.js` `lostContact()`) that are not there now are one closed row: a restarted cluster leaves many. Only our own table's line or BMW's own title of that very code makes an entry one of them, never the digits of the code: among BMW's titles not half of the codes that look like it are. Whatever is there now stands on the first page, always (`page.js` `sorted()`).
+- **The private pack** (`shared/faults_pack.js`, server/CARDATA.md «The private pack»; off unless the owner's server says so): `pack.bin` beside `in.json` until the app has it, `/dev/shm/cat-faults/pack.json` says which one it has, `pack: null` in `in.json` throws it away. The app checks its sum at every start; a spoiled one goes, and is brought again. BMW's words in a file of the owner's car: never in a package, a test, a picture or a log.
 - `fault_table.js` is a copy of `server/lib/fault_table.js`, byte for byte (the check compares them). No text out of BMW's fault data in the app, a test or a picture.
 - **`"localeRows": "used"`** in its `app.json` (kit/tools/build.py, bimmer-lab addition): of the kit's catalogs, which are upstream's and hold the words of all its apps, the package takes only the rows whose
   English stands in this app's spec or code. Cat Clusters carries them whole.
@@ -396,7 +402,7 @@ An app of its own because it writes to the car: Cat Clusters keeps the kit's rea
 ```sh
 node tools/faults_clear_check.js              # every condition of the gate, the bytes sent, who can reach the clear
 node tools/faults_app_check.js --png DIR      # the app's own main.js on a made-up car (tools/lib/fake_car.js), every page in two languages
-node tools/faults_job_check.js                # the hand-off, both sides, over a real TLS connection
+node tools/faults_job_check.js                # the hand-off, both sides, over a real TLS connection; the private pack
 node tools/faults_e2e_check.js                # the app, the hand-off, the uploader, a real receiver, what the phone gets (Receiver 0.46.0; --receiver TREE for another tree's)
 python3 tools/icons/cat_faults_icon.py        # draws the icon
 ```

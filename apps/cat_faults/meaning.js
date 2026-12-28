@@ -1,9 +1,9 @@
 'use strict';
 /**
  * meaning.js - what an entry means, in this order: our own table (fault_table.js, the very file of the receiver:
- * server/lib/fault_table.js), then a text that came back from the owner's paired server (handoff.js), else nothing: the
- * page then says that there is no explanation and shows the unit and the code. A guess about the kind of an entry is
- * never given out as its meaning.
+ * server/lib/fault_table.js), then a text of the owner's paired server (handoff.js), else nothing: the page then says why
+ * there is none (handoff.js why()). What the digits of a code look like is never given out as its meaning: neither in a
+ * sentence nor in what stands together with what.
  */
 const T = require('./fault_table');
 const EN = require('./words_en');
@@ -42,6 +42,46 @@ function meaning(e, lang, texts) {
 }
 
 /**
+ * Is it an entry of the kind "this unit lost contact with another one" (a cluster that restarts, or a flat battery, leaves
+ * many of them)? Only by what is known of this very code in this very unit: our table's line, or BMW's own title. A guess, a
+ * title of another unit, a code without a text: no, whatever its digits look like (among BMW's own titles not half of the
+ * codes with such digits are of the kind). m: meaning() of the entry. It says nothing of whether the fault is there now: the
+ * page folds away only those that are not. A signal that came but was wrong is not of the kind: it may be a defect.
+ */
+const LOST = Object.freeze(['24:CF0486']);
+const LOST_WORDS = /(сообщени|message|отправител|получател|transmitter|sender|receiver).*(отсутств|не ?актуальн|не получен|устар|missing|absent|not received|not current|outdated|time-?out|тайм-?аут)|(отсутств|missing|absent|time-?out|тайм-?аут).*(сообщени|message)|(нет|потер[яи]\S*|прерв\S*|отсутств\S*) (\S+ )?(связ[ьи]|коммуникаци\S*)( |$|[:,.])|(no|lost|loss of|missing) (\S+ )?communication/i;
+function lostContact(e, m) {
+    if (m.by === 'table') return LOST.indexOf(keyOf(e.a, e.code)) >= 0;
+    return !!m.text && m.of === 'bmw' && m.sure === 'known' && LOST_WORDS.test(m.text);
+}
+
+/** Does the unit ask for a warning lamp (the entry's status bit 7)? */
+const lamp = (e) => !!(e.st & 0x80);
+
+/**
+ * What to do about an entry: 'soon' | 'show' (at the next visit) | 'ask' (show it to a workshop: nobody can say whether it
+ * may wait) | null. That it may wait is only said where our own table has judged the very code. Any other one that is there
+ * now is 'soon' when its unit asks for a warning lamp, else 'ask'.
+ */
+function careOf(e, m) {
+    if (m.care === 'soon' || m.by === 'table' || m.of === 'table') return m.care;
+    return e.st & 1 ? (lamp(e) ? 'soon' : 'ask') : m.care && 'ask';
+}
+
+/**
+ * BMW's title as a driver reads it: of a bracket with a hex number in it only the numbers go, its words stay: they are often
+ * all that tells two titles apart. The whole of it stands behind «Для мастера».
+ */
+const HEX_IN = /\b0x[0-9a-f]+/gi, LETTER = /[A-Za-zА-Яа-яЁё]/, LABEL = /^[A-Za-zА-Яа-яЁё]{1,4}\s*:\s*$/;
+function title(s) {
+    return s.replace(/\s*\(([^()]*\b0x[^()]*)\)/gi, (all, inner) => {
+        // ("ID: 0x1F" goes whole: a label of nothing)
+        const left = inner.split(/\s*[,;]\s*/).map((x) => x.replace(HEX_IN, '')).filter((x) => LETTER.test(x) && !LABEL.test(x)).map((x) => x.replace(/^[\s:–-]+|[\s:–-]+$/g, '').replace(/\s+/g, ' '));
+        return left.length ? ' (' + left.join(', ') + ')' : '';
+    }).trim() || s;
+}
+
+/**
  * How much of the car a read has heard: { ok: units that answered, unread: [addresses that did not, the airbags, the
  * brakes, the steering and the engine first], awake: the ignition was on (7) or the car ready to drive (10) all the time,
  * so no unit slept; asleep: the ignition was off, whole: awake and everybody answered: only then "nothing found" means
@@ -54,4 +94,4 @@ function heard(r) {
     return { ok, unread, awake, asleep: [1, 2, 3, 5].indexOf(r.state) >= 0, whole: awake && !unread.length };
 }
 
-module.exports = { unit, meaning, heard, SAFETY, ENGINE };
+module.exports = { unit, meaning, careOf, lamp, title, heard, lostContact, SAFETY, ENGINE };

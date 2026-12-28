@@ -1,6 +1,6 @@
 # What goes into the build. What the image runs: server/receiver.js, server/lib/, server/cams/ (the camera builder),
 # server/tg/ (the Telegram bridge), server/cardata/ (BMW CarData's helper), and of shared/ the segment format, the car's run timer
-# (the trip reports' search), the camera pack format and the checker of the owner's dashboards (shared/dash/). What its web page is
+# (the trip reports' search), the camera pack format, the form of the private pack of fault texts and the checker of the owner's dashboards (shared/dash/). What its web page is
 # built from: server/web (its dist/ is never copied in) and the car's own drawing code with its fonts, which the page's live picture
 # runs (server/web/vite-car.js: shared/, kit/runtime, three things of apps/cat_clusters). The Dockerfile copies the first by name.
 # (BuildKit reads <Dockerfile>.dockerignore next to the Dockerfile; the build context is the repo root. The classic

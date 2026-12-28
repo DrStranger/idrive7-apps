@@ -22,7 +22,7 @@
  *      is made anew, files that are half there or somebody else's. Nothing of BMW's is in here.
  *   9. The receiver with a car that sends: the route's answers and refusals, twice and out of order, two cars, BMW there and not, restarts, a full disk, the site and the app,
  *      the question for the bridge; no code, unit, type or text in the log.
- *  10. How much of BMW's own words the key of a car can read out.
+ *  10. How much of BMW's own words the key of a car can read out.   11. The private pack: off by itself, whose texts are in it, how much one key can have.
  */
 const fs = require('fs');
 const os = require('os');
@@ -995,6 +995,69 @@ async function checkHarvest() {
     await srv.close();
 }
 
+/** The private pack: off unless the owner says so; of the very types that this car told; no more than one car can need. (invented texts) */
+async function checkPack() {
+    NOW = T0;
+    const P = require(path.join(ROOT, 'shared/faults_pack.js')), env = (dir, x) => RC.envFor(dir, Object.assign({ RECV_TOKENS: CARID + ':' + TOK + ',' + OTHERID + ':' + TOK2, RECV_TZ: 'UTC', RECV_TG_SUMMARY: 'off' }, x));
+    is([undefined, '', 'off', '1', 'true', 'ON ', 'on'].map((v) => FC.packOn({ RECV_FAULT_PACK: v })), [false, false, false, false, false, true, true], '11 RECV_FAULT_PACK: only `on`');
+    const dir = tmpDir(), n0 = LOGS.length;
+    let srv = null, hook = null, at = NOW - HOUR;
+    const start = async (x) => { srv = await R.start({ env: env(dir, x), sink: (l) => LOGS.push(l), over: { now: () => NOW, scrypt: RC.SCRYPT_FAST, reportFirstMs: 100 * HOUR, reportPriceMs: 100 * HOUR, reportHook: (h) => { hook = h; } } }); await hook.dtc.refresh(); };
+    const tell = async (units, tok) => (await RC.send(srv, { method: 'POST', path: '/api/v1/faults', body: JSON.stringify(body(at += 1000, units, { '18:ABC001': 9 })), headers: { authorization: 'Bearer ' + (tok || TOK), 'x-car-id': tok ? OTHERID : CARID, 'content-type': 'application/json' } })).json;
+    const get = async (h, tok) => RC.send(srv, { path: '/api/v1/faults/pack', headers: Object.assign({ authorization: 'Bearer ' + (tok || TOK) }, h) });
+    fs.mkdirSync(path.join(dir, 'dtc/in'), { recursive: true });
+    const types = { '12 AB12C1': 'INV_ONE', '29 AB12C2': 'INV_TWO', '40 AB12C3': 'INV_NONE' }, files = { 'sgbd_index.json': types, 'tables/variant/inv_one.json': { ABC001: EN.t1, ABC005: EN.ctl, 'abc': 'x', ABC009: 7 }, 'tables/variant/inv_two.json': { ABD001: EN.c2, ABE001: EN.t1 }, 'tables/addr/12.json': { ABC777: EN.a1 }, 'tables/codes.json': { ABC003: EN.c1 } };
+    fs.writeFileSync(path.join(dir, 'dtc/in', DT.PACK), packOf(files, ['tables/variant/inv_two.json']));
+    fs.writeFileSync(path.join(dir, 'dtc/in', DT.RU), JSON.stringify(RUS));
+    await start({});
+    const U1 = { 18: ['AB12C1', 'ok'], 41: ['AB12C2', 'ok'], 64: ['AB12C3', 'ok'], 99: ['AB12C1', 'ok'], 96: 'ok' };
+    let j = await tell(U1), r = await get();
+    const fresh = DT.make({ dir: path.join(dir, 'dtc'), log: { info() {}, warn() {}, error() {} } }), some = [{ unit: 18, type: 'AB12C1' }], first = fresh.tagOf(some);
+    await fresh.refresh();
+    ok(first === true && P.TAG.test(fresh.tagOf(some)) && fresh.tagOf([]) === null, '11 before the files are looked at for the first time: «nothing to be said now», never «none»', first);
+    is(['pack' in j, r.status, r.json && r.json.error], [false, 404, 'none_yet'], '11 by itself: nothing is offered and nothing is given');
+    await srv.close(); await start({ RECV_FAULT_PACK: 'on' });
+    j = await tell(U1); r = await get();
+    const h = P.whole(r.buf), open = async (u) => P.unpack(r.buf.subarray(u.at, u.at + u.len), u);
+    ok(h && P.TAG.test(j.pack) && h.tag === j.pack && r.headers.etag === '"' + j.pack + '"' && /no-store/.test(r.headers['cache-control']), '11 switched on: offered by its tag, and it is that one', [j.pack, h && h.tag, r.headers]);
+    is([h.units.map((u) => [u.unit, u.type, u.n]), await open(h.units[0]), await open(h.units[1])], [[[18, 'AB12C1', 2], [41, 'AB12C2', 2]], { ABC001: RUS[EN.t1], ABC005: 'Выдуманный в две строки' }, { ABD001: EN.c2, ABE001: RUS[EN.t1] }],
+        '11 the texts of the types that this car told, in Russian where there is Russian; nothing by the address or by the code alone, nothing that is no text');
+    is([(await tell(U1)).pack, (await get({ 'if-none-match': '"' + j.pack + '"' })).status], [j.pack, 304], '11 the same units: the same tag, and not one byte more');
+    const j2 = await tell(Object.assign({}, U1, { 41: ['AB12C9', 'ok'] }));
+    ok(P.TAG.test(j2.pack) && j2.pack !== j.pack && P.whole((await get()).buf).units.length === 1, '11 another type: another tag, another pack');
+    is([(await RC.send(srv, { path: '/api/v1/faults/pack' })).status, (await get({}, TOK2)).status, (await RC.send(srv, { method: 'POST', path: '/api/v1/faults/pack', body: '{}', headers: { authorization: 'Bearer ' + TOK } })).status], [401, 404, 405], '11 no key: nothing; another car: its own, and it has told nothing yet; only GET');
+    // the files changed, broken, away
+    fs.writeFileSync(path.join(dir, 'dtc/in', DT.RU), JSON.stringify(Object.assign({}, RUS, { [EN.t1]: 'Другой выдуманный' }))); await hook.dtc.refresh();
+    const j3 = await tell(U1), r3 = P.whole((await get()).buf);
+    ok(j3.pack !== j.pack && r3 && r3.tag === j3.pack, '11 other texts: another tag');
+    const good = fs.readFileSync(path.join(dir, 'dtc/in', DT.PACK));
+    fs.writeFileSync(path.join(dir, 'dtc/in', DT.PACK), good.subarray(0, good.length - 40)); await hook.dtc.refresh();
+    is([(await tell(U1)).pack, (await get()).status], [true, 404], '11 half a file: «nothing to be said now», the car keeps what it has');
+    fs.rmSync(path.join(dir, 'dtc/in', DT.PACK)); await hook.dtc.refresh();
+    is('pack' in (await tell(U1)), false, '11 the owner took his files away: none is offered, and the car throws its own away');
+    fs.writeFileSync(path.join(dir, 'dtc/in', DT.PACK), good); await hook.dtc.refresh();
+    // how much one key can have
+    for (let i = 0; i < 20; i++) r = await get();
+    is([r.status, r.json.error, r.json.retry], [404, 'none_yet', 'later'], '11 over and over: ' + FC.PACKS_MAX + ' a day, then none, and no trouble for the car\'s trips');
+    NOW += 25 * HOUR; at = NOW - HOUR;
+    is((await get()).status, 200, '11 ... the day after: again');
+    await srv.close();
+    // a key that names every type there is
+    const all = {}, tables = {}, names = [];
+    for (let i = 0; i < 4 * FC.TYPES_MAX; i++) { const a = i % 60, t = (0xAA0000 + i).toString(16).toUpperCase(); names.push([a, t]); all[a.toString(16).toUpperCase().padStart(2, '0') + ' ' + t] = 'INV' + i; tables['tables/variant/inv' + i + '.json'] = { ABC001: 'Invented ' + i }; }
+    fs.writeFileSync(path.join(dir, 'dtc/in', DT.PACK), packOf(Object.assign({ 'sgbd_index.json': all }, tables)));
+    await start({ RECV_FAULT_PACK: 'on' });
+    const seen = new Set();
+    for (let i = 0; i + 60 <= names.length; i += 60) {
+        await tell(Object.fromEntries(names.slice(i, i + 60).map((x) => [x[0], [x[1], 'ok']])));
+        const p = await get();
+        if (p.status === 200) P.whole(p.buf).units.forEach((u) => seen.add(u.unit + u.type));
+    }
+    ok(seen.size >= 60 && seen.size <= FC.TYPES_MAX, '11 a key that names one type after the other: ' + FC.TYPES_MAX + ' in a day at most', seen.size);
+    await srv.close();
+    ok(!/Invented|Выдуман|AB12C|ABC00|AA00/.test(LOGS.slice(n0).join('')) && LOGS.slice(n0).some((l) => /"result":"pack"/.test(l)), '11 the log: that it was given and how many, no text, code or type');
+}
+
 async function checkPost() {
     NOW = T0;
     const dir = tmpDir(), at = (...a) => path.join(dir, ...a);
@@ -1024,7 +1087,7 @@ async function checkPost() {
     // before any trip, any file, any sweep
     is([(await app('faults')).items, (await site()).faults], [[], null], '9 nothing told yet');
     let r = await post(body(NOW - HOUR, all, { [B]: 9, [X1]: 8, [X4]: 0x50 }));
-    is([r.status, r.json], [200, { ok: true, v: 1, stored: 'new', texts: { [B]: { ru: T.CODES[B].ru, sure: T.CODES[B].sure, care: T.CODES[B].care, by: 'table' } } }], '9 a reading: taken, and what our table knows of it goes back');
+    is([r.status, r.json], [200, { ok: true, v: 1, stored: 'new', texts: { [B]: { ru: T.CODES[B].ru, sure: T.CODES[B].sure, care: T.CODES[B].care, by: 'table' } }, none: { [X1]: 'server', [X4]: 'server' } }], '9 a reading: taken, and what our table knows of it goes back; of the others, that nobody here does');
     let f = await app('faults');
     is([f.at, f.car_at, f.items.map((i) => [i.id, i.now, i.from]), f.n], [null, NOW - HOUR, [[B, true, 'car'], [X1, false, 'car']], 2], '9 on the app at once, without BMW and without a trip; «not tested since» is none');
     ok((await site()).bmw.faults === null && (await site()).faults.items.length === 2 && (await old()).indexOf('Память ошибок') > 0 && (await old()).indexOf('есть сейчас') > 0, '9 ... and on both pages');
@@ -1108,6 +1171,8 @@ async function checkPost() {
     is([f.items.map((i) => i.id), f.at, f.car_at, (await RC.get(srv, '/ui/api/car?car=' + OTHERID)).json.faults.items.length], [[X4], null, NOW - MIN, 1], '9 the car that BMW does not speak of has its own list, and nothing of the other');
     put('tg/out/faults.json', { v: 1, dict: { [C]: word() } });
     is((await post(body(NOW + 1, all, { [C]: 9 }))).json.texts[C], { ru: word().ru, sure: 'likely', care: 'show', by: 'claude' }, '9 what Claude found goes to the car too');
+    r = await post(body(NOW + 1, all, { [C]: 9, [X1]: 9 }));
+    is([r.json.stored, r.json.none], ['same', { [X1]: 'soon' }], '9 ... and of what nobody has looked at yet: that');
 
     // BMW's own words
     put('dtc/in/' + DT.PACK, PACK1());
@@ -1115,6 +1180,19 @@ async function checkPost() {
     await hook.dtc.refresh();
     r = await post(body(NOW + 2, all, { [X1]: 9, [X4]: 8, [C]: 9 }));
     is([r.json.texts[X1], r.json.texts[X4].sure, r.json.texts[C].by], [{ ru: RUS[EN.t1], sure: 'known', care: 'show', by: 'bmw' }, 'likely', 'claude'], '9 with the owner\'s files: BMW\'s words for this very type');
+    // why the others have none
+    const M2 = '18:ABC006', M9 = '18:ABC009', M7 = '42:ABC007', whys = async (at2) => { const j = (await post(body(at2, all, { [X1]: 9, [M2]: 9, [M9]: 8, [M7]: 8 }))).json; return [Object.keys(j.texts), j.none, j.cut]; };
+    is(await whys(NOW + 3), [[X1], { [M2]: 'soon', [M9]: 'soon', [M7]: 'soon' }, undefined], '9 the bridge is going to look for these');
+    put('tg/out/faults.json', { v: 1, dict: { [C]: word(), [M2]: { at: NOW, ru: null }, [M9]: { at: NOW, ru: null } } });
+    is(await whys(NOW + 3), [[X1], { [M2]: 'many', [M9]: 'bmw', [M7]: 'soon' }, undefined], '9 ... it has looked for two of them: BMW has several texts for one, none for the other');
+    put('tg/out/status.json', { v: 1, on: true, why: null, bot: 'x', at: NOW, faults: { why: 'off', known: 0 } });
+    is((await whys(NOW + 3))[1], { [M2]: 'many', [M9]: 'bmw', [M7]: 'bmw' }, '9 ... Claude switched off: nobody looks, and nobody says so');
+    fs.renameSync(at('dtc/in/' + DT.PACK), at('dtc/in/away')); await hook.dtc.refresh();
+    is((await whys(NOW + 3))[1], { [X1]: 'server', [M2]: 'server', [M9]: 'server', [M7]: 'server' }, '9 ... and without the owner\'s files nobody says what BMW has');
+    fs.renameSync(at('dtc/in/away'), at('dtc/in/' + DT.PACK)); await hook.dtc.refresh();
+    play(14);
+    put('tg/out/faults.json', { v: 1, dict: { [C]: word() } });
+    r = await post(body(NOW + 4, all, { [X1]: 9, [X4]: 8, [C]: 9 }));
     f = await app('faults');
     is(f.items.map((i) => [i.id, i.by, i.sure, i.exact]).sort(), [[X1, 'bmw', 'likely', true], [X4, 'bmw', 'likely', false], [C, 'claude', 'likely', undefined]].sort(), '9 ... in the app, never as «known»: an older app would call that nothing to do');
     ok((await old()).indexOf('по описанию BMW ') > 0 || (await old()).indexOf('по описанию BMW<') > 0 || (await old()).indexOf('по описанию BMW ·') > 0, '9 ... and on the page');
@@ -1122,21 +1200,21 @@ async function checkPost() {
     is(readJ(at('tg/in/faults.json')).ask, [C], '9 ... what they explain is not asked, of the other car neither');
 
     // what goes back is for the entries of the memory, and no dictionary to ask
-    is([(await post(body(NOW + 2, all, { [X1]: 9, [A]: 9, '18:ABC002': 9 }))).json, (await post(body(NOW - 20 * HOUR, all, { [X4]: 9, '18:ABC002': 9 }))).json].map((j) => [j.stored, Object.keys(j.texts), j.cut]),
+    is([(await post(body(NOW + 4, all, { [X1]: 9, [A]: 9, '18:ABC002': 9 }))).json, (await post(body(NOW - 20 * HOUR, all, { [X4]: 9, '18:ABC002': 9 }))).json].map((j) => [j.stored, Object.keys(j.texts), j.cut]),
         [['same', [X1], undefined], ['older', [X4], undefined]], '9 a reading that is not taken: words only for what is in the memory already');
 
     // a restart; the wrong user's folder; too many
     await srv.close();
     await start();
     is((await app('faults')).items.map((i) => i.id).sort(), [X1, X4, C].sort(), '9 a restart: all of it is there');
-    is([(await post(body(NOW + 2, all, {}))).json.stored], ['same'], '9 ... and the last reading is known again');
+    is([(await post(body(NOW + 4, all, {}))).json.stored], ['same'], '9 ... and the last reading is known again');
     was = file1();
     fs.chmodSync(at('reports/tmp'), 0o500);
-    is(await err(body(NOW + 3, all, {})), [404, 'none_yet', 'later', undefined], '9 a disk that cannot be written: «later», never a trouble of the whole server');
+    is(await err(body(NOW + 5, all, {})), [404, 'none_yet', 'later', undefined], '9 a disk that cannot be written: «later», never a trouble of the whole server');
     fs.chmodSync(at('reports/tmp'), 0o700);
-    ok(file1() === was && (await post(body(NOW + 3, all, { [B]: 8 }))).json.stored === 'new', '9 ... and it is taken when it can');
+    ok(file1() === was && (await post(body(NOW + 5, all, { [B]: 8 }))).json.stored === 'new', '9 ... and it is taken when it can');
     fs.writeFileSync(at('faults', CARID + '.json'), '{"v":1,');
-    is([(await app('faults')).car_at, (await post(body(NOW + 4, all, { [B]: 8 }))).json.stored, (await app('faults')).items.map((i) => i.id)], [null, 'new', [B]], '9 a spoiled file: begun anew by the next reading');
+    is([(await app('faults')).car_at, (await post(body(NOW + 6, all, { [B]: 8 }))).json.stored, (await app('faults')).items.map((i) => i.id)], [null, 'new', [B]], '9 a spoiled file: begun anew by the next reading');
     let n = 0;
     NOW += 11 * MIN;
     for (r = null; n < 40 && (!r || r.status === 200); n++) r = await post(body(NOW + 100 + n, { 24: 'ok' }, {}));
@@ -1151,6 +1229,7 @@ async function checkPost() {
     r = await post(body(NOW, { 42: 'ok' }, many));
     const keys = Object.keys(r.json.texts);
     ok(r.status === 200 && r.buf.length <= 64 * 1024 && keys[0] === '42:C103E7' && r.json.cut === 1000 - keys.length && r.json.cut > 0, '9 a thousand entries: the answer fits in what the car reads, those there now first', [r.status, r.buf.length, keys.length, r.json.cut]);
+    ok(Object.keys(r.json.none).length === r.json.cut && Object.keys(r.json.none).every((k) => r.json.none[k] === 'held' && !r.json.texts[k]), '9 ... and of each of the others it says that its text is here and there was no room', Object.keys(r.json.none).length);
     // disconnected from BMW: the car's own stays
     put('cardata/out/faults.json', null);
     put('cardata/out/state.json', null);
@@ -1167,7 +1246,7 @@ async function checkPost() {
 async function main() {
     const t0 = Date.now(), dog = setTimeout(() => { console.log('FAIL faults_check did not finish in 170 s'); process.exit(1); }, 170000);
     dog.unref();
-    const all = [checkText, checkTable, checkLedger, checkAnswer, checkReceiver, checkBridge, checkCar, checkTexts, checkPost, checkHarvest];
+    const all = [checkText, checkTable, checkLedger, checkAnswer, checkReceiver, checkBridge, checkCar, checkTexts, checkPost, checkHarvest, checkPack];
     try { for (let i = 0; i < all.length; i++) if (!ONLY || ONLY.has(i + 1)) await all[i](); } finally { TMP.forEach((d) => { try { fs.rmSync(d, { recursive: true, force: true }); } catch (e) { /* left */ } }); }
     const said = LOGS.join('\n');
     is(CODES.concat(['example.com', KEYC, TOKEN, 'SECRET-DETAIL', CAR1]).filter((w) => said.indexOf(w) >= 0), [], 'no log line has a code, a page, a key or the car\'s mark');

@@ -29,7 +29,7 @@ records.
 - `compose.proxy.yaml`: the same without Caddy, the receiver on 127.0.0.1:8080, for a host that already runs a proxy.
 - `Dockerfile` (+ `Dockerfile.dockerignore`, and the repo root's `.dockerignore` for Docker's classic builder):
   built from the repo root; it copies `receiver.js`, `lib/`, `cams/`, `tg/`, `cardata/`, `shared/rec_format.js`,
-  `shared/runs.js`, `shared/cams_pack.js` and `shared/dash/` only, so the image never holds `.env`, `data/`, `bmw-keys/` or the docs, whichever
+  `shared/runs.js`, `shared/cams_pack.js`, `shared/faults_pack.js` and `shared/dash/` only, so the image never holds `.env`, `data/`, `bmw-keys/` or the docs, whichever
   builder runs. The page is built in a stage of its own, of which the image gets `web/dist/`; that stage has the car's own
   drawing code beside `web/` (`shared/`, `kit/runtime/`, the cluster's fonts), for the live picture of the dashboards runs it.
 - `NOTICE`: the licences of the camera data and whose it is.
@@ -154,7 +154,7 @@ docker compose up -d --build
 При переходе на 0.41.0 выполните вторую строку: появились папки `data/cardata` и `bmw-keys`. Без неё сервер работает как раньше, но данных BMW
 не будет: их модуль не сможет писать в свои папки.
 
-При переходе на 0.42.0, 0.43.0, 0.44.0, 0.45.0, 0.45.1, 0.46.0 и 0.47.0 ничего делать не нужно: достаточно обновить контейнеры. Папку для своих приборов (`data/dash`) сервер 0.44.0 создаёт сам.
+При переходе на 0.42.0, 0.43.0, 0.44.0, 0.45.0, 0.45.1, 0.46.0, 0.47.0 и 0.48.0 ничего делать не нужно: достаточно обновить контейнеры. Папку для своих приборов (`data/dash`) сервер 0.44.0 создаёт сам.
 Если вернуться на 0.43.0, приборы останутся на диске и в машине, просто страницы «Приборы» не будет. Если вернуться с 0.45.0 на 0.44.0, карточка машины и ваши сроки
 останутся на диске: 0.44.0 читает сроки как раньше, карточку не трогает.
 
@@ -758,6 +758,7 @@ mkdir -p data/dtc/in && cp dtc_db.pack diagnostic-full.ru.json data/dtc/in/ && s
 | `RECV_CLAUDE_CARS` | (empty) | `on`: how often a work is due on your very car is asked of Claude too, once for each different car, for money (PAPERS.md «Intervals for a car»); needs `RECV_CLAUDE_KEY`. Empty or `off`: not one request, the server's own rules count. Read by the receiver and the `tg` container |
 | `RECV_BMW_SERIES` | (empty) | the car's series, `F40`: helps Claude to look up fault codes that the server's own table does not know (needs `RECV_CLAUDE_KEY`). Anything else than such a word: the receiver does not start and says why. Read by the receiver |
 | `RECV_DTC` | (empty) | the folder with your own files of BMW's texts for fault codes, as the container sees it; empty: `/data/dtc`, `off`: not looked at (CARDATA.md «The owner's own texts»). Read by the receiver |
+| `RECV_FAULT_PACK` | (empty) | `on`: the car's app «Ошибки» gets BMW's texts for its own control units as one private file and keeps it, to know them without internet (CARDATA.md «The private pack»); needs the files of `RECV_DTC`. Anything else: off. Read by the receiver |
 | `RECV_TOKENS` | (none) | tests only: static keys `car:token,...` for curl; the car always pairs |
 | `RECV_MAX_BODY` | `1048576` | the largest upload |
 | `RECV_TRUST_PROXY` | `1` in compose | take the client address from the proxy's X-Forwarded-For (rightmost entry) |

@@ -2,67 +2,87 @@
 
 <img src="icon.png" width="72" align="left" alt="The icon of the app: an engine warning lamp">
 
-Читает, что записали блоки машины в свою память ошибок, говорит простыми словами, что это значит, и умеет это сбросить. Отдельная прилага для iDrive 7 (MGU). Интернет и сервер не нужны.
+Читает, что записали блоки машины в свою память ошибок, говорит простыми словами, что из этого есть сейчас и что делать, и умеет стереть старые записи. Отдельная прилага для iDrive 7 (MGU). Интернет и сервер не нужны.
 
 *In English: [below](#in-english).*
 
-## Как прочитать
+## Что видно
 
 1. Стой на месте. Включи зажигание: «Старт» без педали тормоза. Если блоки молчат, нажми его три раза быстро, тоже без тормоза.
-2. Открой «Ошибки» в меню приложений. Прочитает сама, это несколько секунд.
-3. Нажми на строку, чтобы узнать больше.
+2. Открой «Ошибки» в меню приложений. Проверит сама, это несколько секунд.
+3. Сверху один ответ: «Сейчас неисправностей нет» или «Есть 2 неисправности сейчас». Под ним одной строкой, что делать и когда остановиться: красная лампа на приборах важнее любого кода. Ниже каждая неисправность одной фразой. Нажми на неё, чтобы узнать больше.
+
+То, что было раньше, а сейчас нет, спрятано в одну строку: «Было раньше: 14, сейчас нет». Нажми, и она откроется. Если записей о потере связи три или больше, они стоят отдельной строкой, «3 блока теряли связь»: так бывает после перезапуска приборки или разряженного аккумулятора. Туда попадает только то, о чём это точно известно. Неисправность, которая есть сейчас, никогда не прячется.
+
+Коды, адреса блоков и их числа лежат за кнопкой **«Для мастера»**: на странице неисправности, в истории и в «Ещё», где весь список с кодами.
 
 | Что написано | Что это значит |
 |---|---|
-| **есть сейчас** | неисправность есть в эту минуту |
-| **была, сейчас нет** | была раньше, блок её помнит |
+| **Сейчас неисправностей нет** | ответили все: подушки, двигатель, тормоза, руль и остальные, кого прилага знает по этой машине, и зажигание было включено |
+| **Сейчас неисправностей не видно** | кто ответил, у того сейчас чисто, но ответили не все или часть блоков могла спать |
+| **Проверено не всё**, **Не прочитаны: …** | эти блоки не ответили. Может быть, неисправности там есть |
+| **При проверке были …**, **Так было …** | список уже старый: машина ехала, прошло пять минут или проверить заново не вышло. Что сейчас, неизвестно |
+| **Предположительно: …** | это догадка. На странице неисправности написано, чья |
+| **BMW: «…»** | так это называет сама BMW. Это название, а не причина: причину прилага не выдумывает |
 | **замечена раз** | мелькнула и не подтвердилась |
-| **Расшифровки нет** | этого кода мы не знаем. Покажи код мастеру |
-| **Предположительно: …** | это догадка. На странице ошибки написано, чья |
-| **была при чтении** | список уже старый: машина ехала, прошло пять минут или новый прочитать не вышло. Что сейчас, неизвестно |
-| **Не прочитаны: …** | эти блоки не ответили. Может быть, ошибки там есть |
-| **Ошибок нет** | ответили все: подушки, двигатель, тормоза, руль и остальные, кого прилага знает по этой машине, и зажигание было включено |
-| **Ошибок не было** | то же самое, но список уже старый |
-| **Записей не видно** | кто ответил, у того пусто, но часть блоков могла спать |
+| **Покажи мастеру, когда будешь в сервисе** | может подождать: этот код прилага знает сама |
+| **Покажи мастеру** | код никто не разбирал, поэтому прилага не говорит, что он может подождать |
+| **Лучше скорее показать мастеру** | не откладывай: это подушки, тормоза или руль, блок просит зажечь лампу на приборах, или прилага знает этот код |
 
-Блок, который раньше отвечал, а теперь молчит, прилага помнит и называет. Блок, который молчит с самого первого чтения, она знает, только если это подушки, двигатель, тормоза или руль.
+Блок, который раньше отвечал, а теперь молчит, прилага помнит и называет. Блок, который молчит с самой первой проверки, она знает, только если это подушки, двигатель, тормоза или руль.
 
 На ходу прилага не читает. Когда она закрыта, она ничего не отправляет.
 
-## Как сбросить
+## Откуда расшифровки
 
-«Сбросить всё» на первой странице или «Сбросить в этом блоке» на странице ошибки. Потом держи красную кнопку две секунды, пока она не заполнится, и отпусти: сбросит, когда отпустишь. Передумал: уведи палец с кнопки, не отпуская. С контроллером: выбери её и нажми два раза.
+Самые частые коды прилага знает сама и говорит о них своими словами. Остальные присылает твой сервер: у него могут лежать названия ошибок BMW, те же, что в её программе для сервисов. Они короткие и для мастера, поэтому рядом всегда написано простыми словами, какой это блок, есть ли неисправность сейчас и что делать. Приносит их Cat Clusters, когда он связан с сервером и у машины есть интернет. Если фразы нет, вместо неё написано, почему:
 
-**Сброс не чинит.** Он стирает запись. Если неисправность есть, ошибка вернётся, часто сразу, и прилага это покажет.
+| Что написано | Что делать |
+|---|---|
+| **Расшифровка придёт, когда у машины будет интернет** | ничего: появится сама, даже на открытой странице |
+| **Сервер пока не дал расшифровку, спрошу ещё раз**, **Сервер ищет, что это значит**, **Расшифровка придёт позже** | ничего |
+| **Сервер не принял этот список** | «Проверить снова»: новый список спросит ещё раз |
+| **Расшифровки нет: сервер не привязан** | в Cat Clusters: «Ещё», «Сервер» |
+| **Расшифровки нет: их приносит Cat Clusters** | поставь Cat Clusters или обнови до 0.45.1 |
+| **Этого кода нет и у BMW**, **У BMW для этого кода несколько описаний**, **Твой сервер не знает этого кода** | код для мастера лежит за «Для мастера» |
 
-Когда лучше не сбрасывать:
+На своём сервере можно включить личный пакет (`RECV_FAULT_PACK=on`, [CARDATA.md](../../server/CARDATA.md)): тогда названия для блоков этой машины лежат в самой прилаге, и новая ошибка подписана сразу, без интернета. Сам он выключен. Отвяжешь сервер, и прилага выбросит пакет, когда откроешь её в следующий раз.
+
+## Как стереть старые записи
+
+«Стереть старые записи» на первой странице. Один блок: открой его неисправность, «Для мастера», «Стереть в этом блоке». Потом держи красную кнопку две секунды, пока она не заполнится, и отпусти: сотрёт, когда отпустишь. Передумал: уведи палец с кнопки, не отпуская. С контроллером: выбери её и нажми два раза.
+
+**Это не чинит.** Если неисправность есть, запись вернётся, часто сразу, и прилага это покажет.
+
+Когда лучше не стирать:
 
 - **перед сервисом**: мастеру нужны эти записи;
-- **перед техосмотром**: после сброса машине нужно время, чтобы заново проверить выхлоп;
-- **если есть действующая ошибка тормозов, подушек или руля**: сначала покажи мастеру.
+- **перед техосмотром**: машине потом нужно время, чтобы заново проверить выхлоп;
+- **если сейчас есть неисправность тормозов, подушек или руля**: сначала покажи мастеру.
 
-Сброс сработает, только если машина стоит, зажигание включено, мотор заглушен, страница открыта, а список прочитан только что, целиком с включённым зажиганием, и сохранён. Если что-то не так, вместо кнопки написано, что сделать. Если что-то меняется посередине, прилага останавливается и говорит, что успела.
+Сработает, только если машина стоит, зажигание включено, мотор заглушен, страница открыта, а список прочитан только что, целиком с включённым зажиганием, и сохранён. Если что-то не так, вместо кнопки написано, что сделать. Если что-то меняется посередине, прилага останавливается и говорит, что успела.
 
-«Сбросить всё» идёт ко всем блокам сразу, к подушкам и тормозам тоже. Кто не подтвердил, того спросит отдельно. Кого не удалось прочитать, тот сброс тоже получит, а его записи не сохранятся: прилага назовёт таких до сброса и после.
+Кнопка на первой странице идёт ко всем блокам сразу, к подушкам и тормозам тоже, и стирает все записи, не только старые: то, что есть сейчас, вернётся. Кто не подтвердил, того спросит отдельно. Кого не удалось прочитать, тот команду тоже получит, а его записи не сохранятся: прилага назовёт таких до и после.
 
-После сброса она читает заново и показывает:
+Потом она проверяет заново и показывает:
 
 - **Стёрто**: блок подтвердил, и в новом списке записи нет;
 - **Вернулось сразу**: запись снова там, и есть ли неисправность сейчас;
-- **Не сбросилось**: записи остались, и почему;
+- **Не стёрлось**: записи остались, и почему;
 - **Не подтверждено**: блок не ответил, осталось ли там что-то, неизвестно.
 
-Редко блок после сброса может остаться в сервисном режиме. Тогда прилага попросит выключить и снова включить зажигание. У прерванного сброса это написано в истории.
+Редко блок после этого может остаться в сервисном режиме. Тогда прилага попросит выключить и снова включить зажигание. У прерванного стирания это написано в истории.
 
 ## Ещё
 
-- **История**: последние 20 чтений и сбросов. Список перед сбросом тоже там. Если сброс прервался, например пропало питание, это тоже записано.
-- **Настройки**: «Показывать и старые» (ещё и то, что блок замечал после прошлого сброса, но уже не считает ошибкой), язык, пример с выдуманными ошибками.
-- **Свой сервер.** Если стоит Cat Clusters и он связан с твоим сервером, список уходит туда сам, а обратно приходят расшифровки. В нём только коды, состояния, время и типы блоков: без VIN и без места. Сбросить с сервера или с телефона нельзя: такой команды нет.
+- **История**: последние 20 проверок и стираний. Список перед стиранием тоже там. Если стирание прервалось, например пропало питание, это тоже записано.
+- **Настройки**: «Показывать и старые» (ещё и то, что блок замечал после прошлого стирания, но уже не считает ошибкой), язык, пример с выдуманными неисправностями.
+- **Для мастера**: весь список с кодами и адресами блоков.
+- **Свой сервер** получает только коды, состояния, время и типы блоков: без VIN и без места. Стереть с сервера или с телефона нельзя: такой команды нет.
 
 ## Чего мы ещё не знаем
 
-На машине прилага пока не проверена. Какие блоки сбрасываются, а какие откажут, сколько это длится, хватает ли одного нажатия «Старт» или нужно три, и видят ли друг друга две прилаги, покажет только машина.
+Читает прилага на машине, стирание на машине ещё не проверено. Какие блоки сотрут записи, а какие откажут, сколько это длится, хватает ли одного нажатия «Старт» или нужно три, и видят ли друг друга две прилаги, покажет только машина.
 
 ---
 
@@ -70,17 +90,21 @@
 
 Reads what the car's control units have stored in their fault memory, says in plain words what it means, and can clear it. An app of its own for iDrive 7 (MGU). Needs no internet and no server.
 
-**To read:** stand still, switch the ignition on (Start without the brake pedal; if the units stay silent, press it three times quickly, again without the brake), open **Faults** in the apps menu. It reads by itself. Press a line to see more. «there now»: the defect is there this minute. «was, not now»: it was there before. «seen once»: not confirmed. «there at the read», «There were none»: the list is of before (the car has driven, five minutes are over, or a new one could not be read), and what is there now is not known. «No explanation»: we do not know this code. «Probably: …»: a guess, and the fault's page says whose. A unit that did not answer is named, never counted as clean, and «No faults» needs all of them that the app knows of, the airbags, the engine, the brakes and the steering in every car, with the ignition on. (Another unit that has never answered this app is not known to it.) Explanations that come from your server are in Russian only. It does not read while driving, and sends nothing while it is closed.
+**To read:** stand still, switch the ignition on (Start without the brake pedal; if the units stay silent, press it three times quickly, again without the brake), open **Faults** in the apps menu. It checks by itself and answers in one sentence: «No defects now», «2 defects now». Under it, in one line, what to do and when to stop: a red lamp on the instruments counts more than any code. Then each defect of this minute, in a sentence. That one can wait for the next visit is only said of the codes the app knows itself; of the others «Show it to a workshop», and «soon» for the airbags, the brakes, the steering and whatever asks for a warning lamp. What was there before and is not now is one closed line; units that lost contact with each other (a restarted cluster or a flat battery leaves many of those) are a second one, and only entries that are known to be of that kind are in it. A defect that is there now is never put away. Codes, addresses and the units' own numbers are behind **«For the workshop»**.
 
-**To clear:** «Clear everything», or «Clear this unit» on a fault's page; then hold the red button for two seconds, until it is full, and let go: it clears when you let go (changed your mind: slide the finger off the button). With the controller: choose it and press twice. Clearing does not repair: it erases the entry, and if the defect is there the fault comes back. Better not before a workshop visit (they need the entries), before an inspection (the car needs time to check its exhaust again), or with an active fault of the brakes, airbags or steering.
+«No defects now» needs all the units that the app knows of, the airbags, the engine, the brakes and the steering in every car, with the ignition on. (Another unit that has never answered this app is not known to it.) A unit that did not answer is named, never counted as clean. A list of before (the car has driven, five minutes are over, or a new one could not be read) says when it was and that nothing is known of now. «Probably: …»: a guess, and the defect's page says whose. It does not read while driving, and sends nothing while it is closed.
 
-It clears only while the car stands, the ignition is on, the engine is off, the page is open, and the list was read just now, all of it with the ignition on, and is saved. If one of these changes half way, it stops and says what was done. «Clear everything» also reaches units that could not be read, and their entries are not saved: they are named before and after. Then it reads again and shows what is cleared, what came back at once (and whether the defect is there now), what was not cleared and why, and what nobody confirmed.
+**Where the words come from:** the most frequent codes the app knows itself. The others come from your own server, which may hold BMW's descriptions, in Russian only; Cat Clusters (0.45.1) brings them when it is linked to that server and the car has internet. Where a sentence is missing the page says why: on its way, no server linked (and where to link one), the server is looking, it did not take the list, BMW has no such code, or several texts for it. One that comes while the page is open appears by itself. A text of BMW's is shown as BMW's words, «BMW: …»: it is a title and names no cause, so beside it the page says in plain words which unit it is, whether it is there now and what to do. With the private pack switched on at your server (`RECV_FAULT_PACK=on`, [CARDATA.md](../../server/CARDATA.md); off by itself) the titles for this car's own units are kept in the app and need no internet.
+
+**To erase:** «Erase old entries» on the first page, or «Erase in this unit» on a defect's page under «For the workshop»; then hold the red button for two seconds, until it is full, and let go: it erases when you let go (changed your mind: slide the finger off the button). With the controller: choose it and press twice. It does not repair, and it erases every entry, not only the old ones: if the defect is there the entry comes back. Better not before a workshop visit (they need the entries), before an inspection (the car needs time to check its exhaust again), or with an active defect of the brakes, airbags or steering.
+
+It erases only while the car stands, the ignition is on, the engine is off, the page is open, and the list was read just now, all of it with the ignition on, and is saved. If one of these changes half way, it stops and says what was done. The first page's button also reaches units that could not be read, and their entries are not saved: they are named before and after. Then it checks again and shows what is erased, what came back at once (and whether the defect is there now), what was not erased and why, and what nobody confirmed.
 
 **What leaves the app**, and nothing else can: reads `19 02 0C` (or `FF`) to every unit, `22 F1 50` once for a unit with entries, `19 06` and `19 04` for the entry you open; for a clear `14 FF FF FF`, and `10 03` / `10 01` to a unit that asks for it. The lists are in `link.js` and `clear.js`, looked at before every request. `10 01` (back to the normal session) goes to every unit that `10 03` went to, whatever has changed since.
 
 **Your own server:** with Cat Clusters paired to it, the list goes there and explanations come back, through two small files in the car's memory (`handoff.js`). Codes, states, times and unit types only. There is no command from outside: nothing on a server or a phone can clear.
 
-**Not yet known:** the app has not been on a car. Which units take the clear, how long it takes, whether one press of Start is enough or three are needed, and whether the two apps can share a file is for the car to show.
+**Not yet known:** the app reads on a car; erasing has not been tried on one yet. Which units take the clear, how long it takes, whether one press of Start is enough or three are needed, and whether the two apps can share a file is for the car to show.
 
 ### For developers
 

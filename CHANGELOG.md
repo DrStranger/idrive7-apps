@@ -2,7 +2,7 @@
 
 Newest first. Dates are when the build was pushed.
 
-## Dec 28 2026
+## Dec 29 2026
 
 - **Cat Clusters 0.45.1: «Карта» drawn anew, and a guard over the themes.** Update: the «Карта» of 0.45.0 could restart the instrument cluster on the road. Nothing to set up; cluster-render stays 0.9.10.
   - **What happened.** On a car 0.45.0's «Карта» took the cluster's display down one second after it was shown, and again two seconds after the app had put it up by itself. For some seconds there was no speed and no warnings, and check messages came after it. No other theme did that. What in the drawing does it is not known: neither its size nor its load was beyond themes that ran.
@@ -15,6 +15,21 @@ Newest first. Dates are when the build was pushed.
   - For developers: `shared/theme_guard.js`, `shared/fx_parts.js`, and `tools/shader_budget.js` now fails a cluster theme that asks more than what ran for hours on a car, or has the constructs of the drawing that failed (`docs/DEVELOPING.md`). Those are counts of a shader's text; `tools/shader_time.js` (new) times each theme's frame, in a processor and not in a cluster: none takes longer than Track.
   - Not checked on a car yet: none of the new drawings has run on one, and «no more than what ran» is not the same as proved. That is what the trial is for, and it proves 60 seconds. A map that joins a theme in P for the first time can still restart the cluster there, parked.
   - Checks, 0 failed: `theme_guard_check` (new) 208, `budget_check` (new) 60, `mode_look_check` 328, `hud_fit_check` 221, `user_dash_check` 185, page_check 644.
+- **Faults 0.2.0: «Ошибки» says it in plain words.** Nothing to set up. Not tried in a car yet.
+  - **The first page is one answer**: «Сейчас неисправностей нет» or «Есть 2 неисправности сейчас», under it what to do and when to stop («Красная лампа на приборах: остановись»), and then only what is there now, a sentence each. What was there before is one closed line. Three buttons: «Проверить снова», «Стереть старые записи», «Ещё».
+  - **It never says that something can wait unless it knows the code.** A code that nobody has judged is «Покажи мастеру»; the airbags, the brakes, the steering and whatever asks for a warning lamp «Лучше скорее показать мастеру».
+  - **Units that lost contact with each other** are a line of their own: three or more such entries, not there any more, are one closed row: a restarted cluster or a flat battery can leave many. Only entries that are known to be of that kind, by our table or by BMW's own title. Whatever is there now stands on the first page, always.
+  - **Codes, addresses and the units' numbers** are behind «Для мастера»: on an entry's page, in the history and in «Ещё».
+  - **BMW's own titles** are shown as BMW's words, with what is certain in plain words before them: which unit, now or before, what to do. The app names no cause that nobody told it.
+  - **No bare «Расшифровки нет» any more**: the line says why. On its way, no server linked and where to link it, the server is looking or did not take the list, BMW has no such code, or several texts for it. A text that comes while the page is open appears by itself. Needs Cat Clusters 0.45.1 and Receiver 0.48.0; with older ones the line says less.
+  - Reading and erasing are as they were: the files that talk to the car did not change.
+  - Checks, 0 failed: `faults_app_check` 524, `faults_clear_check` 413, `faults_job_check` 274, `faults_e2e_check` 106.
+- **Receiver 0.48.0: why a code has no words, and the private pack.** Not rolled out. Nothing to set up. The answer to the car's list says for each code without a text why (`none`, server/API.md).
+  - **The private pack** (`RECV_FAULT_PACK`, off): BMW's texts from the owner's own files for this car's own control units, as one file that «Ошибки» keeps, to have the words without internet. 0.2 to 0.3 MB for 24 units. What it costs in safety is in server/CARDATA.md «The private pack»: read that before switching it on.
+  - Checks, 0 failed: `faults_check` 443, receiver_check 728.
+
+## Dec 28 2026
+
 - **Receiver 0.47.0: boost in bar everywhere.** Nothing to set up. The trip pages, their charts and the old pages show boost and the air pressure in bar, the same number as on the cluster (they were in kPa); so does the merged RaceBox CSV for Telemetry Overlay (`car boost FES (bar)`). The recordings, the trip's own CSV, OpenLap and VBO files keep kPa, as their column names say.
 
 ## Dec 27 2026

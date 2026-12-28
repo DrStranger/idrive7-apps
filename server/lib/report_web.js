@@ -235,7 +235,7 @@ async function make(ctx) {
     ups = Ups.make({ cfg, log, rs, store, text, ready: () => dirs.rep && dirs.tg, serial, jobs: () => papers.jobs(), settled: (j) => papers.settled(j), paperAt: (id) => papers.paperAt(id), tell: () => papers.tell(), recent: () => papers.recent(), terms: { told: () => spoken.told(), take: (id, at, x) => spoken.take(id, at, x) } });
     // the car between the trips, by BMW CarData: the helper's files as «Состояние» shows them, its buttons, the two warnings
     const dtc = Dtc.make({ dir: Dtc.dirOf(env, cfg.data), log, now: cfg.now });
-    const carFaults = CarFaults.make({ cfg, log, rs, ctx, texts: (keys, typeOf) => bmw.words(keys, typeOf) });
+    const carFaults = CarFaults.make({ cfg, log, rs, ctx, texts: (keys, typeOf) => bmw.words(keys, typeOf), pack: CarFaults.packOn(env) ? dtc : null });
     const bmw = Bmw.make({ cfg, log, env, rs, store, text, newestCar, sent: sentList, dirs: () => dirs, ensureDirs, done: (car) => table.done(car), carFaults, dtc });
     table = Table.make({ cfg, log, env, rs, text, newestCar, multi: manyCars, bmw, sent: sentList, dirs: () => dirs });
 

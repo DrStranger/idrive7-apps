@@ -4,9 +4,9 @@
 #   docker compose -f server/compose.yaml up -d --build
 # Only what runs is copied (server/receiver.js, server/lib/, server/cams/, server/tg/, server/cardata/, shared/rec_format.js,
 # the segment format the car itself runs, shared/runs.js, the car's run timer that the trip reports search old apps' rows
-# with, shared/cams_pack.js, the camera pack format the car will read, and shared/dash/, the checker of the owner's own dashboards, the
-# file the car itself runs), never the whole server/ folder: whichever builder
-# runs, the image never holds .env, data/, bmw-keys/ or the docs. The context is cut down to the same nine, and to what the
+# with, shared/cams_pack.js, the camera pack format the car will read, shared/faults_pack.js, the form of the private pack
+# of fault texts, and shared/dash/, the checker of the owner's own dashboards, the file the car itself runs), never the whole
+# server/ folder: whichever builder runs, the image never holds .env, data/, bmw-keys/ or the docs. The context is cut down to the same ten, and to what the
 # web page is built from, by server/Dockerfile.dockerignore (BuildKit) and by the repo root's .dockerignore (the classic
 # builder: DOCKER_BUILDKIT=0, docker-compose v1, a Docker without buildx, which reads only that one).
 # NODE_IMAGE: node:24-alpine on the server; a local build with what is already pulled, e.g.
@@ -42,6 +42,7 @@ COPY --chown=root:root server/cardata/ /app/server/cardata/
 COPY --chown=root:root shared/rec_format.js /app/shared/rec_format.js
 COPY --chown=root:root shared/runs.js /app/shared/runs.js
 COPY --chown=root:root shared/cams_pack.js /app/shared/cams_pack.js
+COPY --chown=root:root shared/faults_pack.js /app/shared/faults_pack.js
 COPY --chown=root:root shared/dash/ /app/shared/dash/
 COPY --from=web --chown=root:root /src/server/web/dist /app/server/web/dist
 

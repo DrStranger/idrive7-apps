@@ -6,9 +6,10 @@
  *   node tools/faults_job_check.js [--verbose]        exit 1 on any failure
  *
  *   1. what counts as a list, what as texts: every member spoiled in turn     2. whose file: links, folders, sizes, kinds
- *   3. one list, one request; each answer's rule; a restart in the middle     4. nothing without a server, nothing without Faults
+ *   3. one list, one request; each answer's rule; a restart in the middle; why there is no text, and asked again     4. nothing without a server, nothing without Faults
  *   5. over a real TLS connection: the bytes of the request, the answer in the other app
  *   6. neither side can reach the clear or the car
+ *   7. the private pack (invented texts): its form, fetched once, handed over once, thrown away
  * Node 8 or later (part 5 needs the openssl command, or TEST_PKI_DIR: tools/lib/test_pki.js).
  */
 const fs = require('fs');
@@ -18,6 +19,9 @@ const https = require('https');
 const { execFileSync } = require('child_process');
 
 const ROOT = path.resolve(__dirname, '..'), SHARED = path.join(ROOT, 'shared'), APP = path.join(ROOT, 'apps', 'cat_faults');
+// in the package everything lies in one folder
+const Module = require('module'), resolve = Module._resolveFilename;
+Module._resolveFilename = function (req, parent) { return resolve.apply(this, req === './faults_pack' && parent && path.dirname(parent.filename || '') === APP ? [path.join(SHARED, 'faults_pack.js')].concat([].slice.call(arguments, 1)) : arguments); };
 const FaultsJob = require(path.join(SHARED, 'faults_job.js'));
 const Uploader = require(path.join(SHARED, 'rec_upload.js'));
 const { Handoff } = require(path.join(APP, 'handoff.js'));
@@ -226,13 +230,72 @@ async function rules() {
     part('3. one list, one request');
 }
 
+/* ---------------- 3b ---------------- */
+/** Why there is no text: what the server says of it, and the same list asked about again. */
+async function reasons() {
+    const N = FaultsJob.noneOf, list = [[18, '140110', 9], [64, '80402F', 40], [99, 'ABC001', 8]], t = { ru: 'Проба', sure: 'known', care: null, by: 'bmw' };
+    ok(same(N({ v: 1, none: { '18:140110': 'soon', '64:80402F': 'bmw', '99:ABC001': 'run', '1:ABCDEF': 'bmw', __proto__: 'bmw' } }, list, { '64:80402F': t }), { '18:140110': 'soon' }), 'why: words of ours, for codes of the list that have no text');
+    ok([null, {}, { v: 2, none: { '18:140110': 'soon' } }, { v: 1, none: ['soon'] }, { v: 1, none: { '18:140110': ['soon'] } }].every((x) => same(N(x, list, {}), {})), 'anything else is nothing');
+    const LONG = Object.assign(LIST(), { list: [[18, '140110', 9], [64, '80402F', 40]] }), SAID = (texts, none) => ({ status: 200, json: { ok: true, v: 1, stored: 'same', texts, none } });
+    let w = world().start(); w.put(LONG); w.job._look();
+    ok(w.other.take(() => true) && w.other.why('18:140110', T0) === 'wait' && w.other.why('18:140110', T0 + 1) === 'wait', 'a list that waits: the page says so');
+    w.answers.push({ status: 503 }); await w.turn();
+    ok(w.other.take(() => true) && w.other.why('18:140110', T0) === 'late', 'the server did not take it: that');
+    w.answers.push(SAID({}, { '18:140110': 'soon', '64:80402F': 'many' })); await w.turn();
+    ok(w.other.take(() => true) && w.other.why('18:140110', T0) === 'soon' && w.other.why('64:80402F', T0) === 'many' && w.other.why('99:ABC001', T0) === 'server' && w.other.why('18:140110', T0 + 1) === 'wait', 'it is there: each code has its own reason; a newer list waits');
+    ok(w.sent.length === 2 && w.jobs[0].dueIn() > 19 * 60000 && !w.job.out, 'one that the server looks for: asked again in twenty minutes');
+    shift += 21 * 60000; w.answers.push(SAID({ '18:140110': t }, { '64:80402F': 'many' }));
+    ok((await w.turn()) && w.sent[2].body === w.sent[1].body && w.other.take(() => true) && w.other.texts()['18:140110'].ru === 'Проба', '... the same list, and its text comes to the page by itself', w.sent);
+    shift += 40 * DAY; ok(!(await w.turn()) && w.jobs[0].dueIn() === null, '... then nothing more');
+    // turned away for good: the page says that, and not that there is no internet; the texts of before stay
+    w = world().start(); w.put(LONG); w.job._look(); w.answers.push(SAID({ '64:80402F': t }, { '18:140110': 'soon' })); await w.turn(); w.other.take(() => true);
+    for (const s of [422, 400, 413]) {
+        const at = T0 + s; w.put(Object.assign({}, LONG, { at })); w.job._look(); w.other.take(() => true); const before = w.other.why('18:140110', at);
+        w.answers.push({ status: s }); await w.turn(); w.other.take(() => true); shift += 3 * HOUR; w.job._look(); w.other.take(() => true);
+        ok(before === 'wait' && w.other.why('18:140110', at) === 'refused' && w.other.why('18:140110', at + 1) === 'wait' && w.jobs[0].dueIn() === null && JSON.parse(fs.readFileSync(w.in, 'utf8')).texts['64:80402F'].ru === 'Проба', s + ': refused, and said so');
+    }
+    let r = world({ dir: w.dir }).start();
+    ok(r.other.take(() => true) && r.other.why('18:140110', T0 + 413) === 'refused', '... after a restart too');
+    r.put(Object.assign({}, LONG, { at: T0 + 5000 })); r.job._look(); r.answers.push(SAID({}, { '18:140110': 'bmw' })); await r.turn();
+    ok(r.other.take(() => true) && r.other.why('18:140110', T0 + 5000) === 'bmw' && r.other.why('99:ABC001', T0 + 5000) === 'server', '... until the next one is taken');
+    // a rest after an answer: a newer list waits for the server, not for internet
+    for (const [a, turns] of [[{ status: 404 }, 1], [{ status: 503 }, 1], [{ status: 429 }, 6]]) {
+        w = world().start(); w.put(LONG); w.job._look(); for (let i = 0; i < turns; i++) { w.answers.push(a); await w.turn(); }
+        w.put(Object.assign({}, LONG, { at: T0 + 1000 })); w.job._look();
+        ok(w.other.take(() => true) && w.other.why('18:140110', T0 + 1000) === 'late', a.status + ' and then a newer list: the server has not explained it yet, no word about internet');
+        shift += 25 * HOUR; w.answers.push(SAID({ '18:140110': t }, {})); await w.turn();
+        ok(w.other.take(() => true) && w.other.texts()['18:140110'].ru === 'Проба' && w.other.why('64:80402F', T0 + 1000) === 'server', '... and then its answer');
+    }
+    // never found; a restart in the middle
+    w = world().start(); w.put(LONG); w.job._look(); w.answers.push(SAID({ '64:80402F': t }, { '18:140110': 'held' })); await w.turn();
+    let v = world({ dir: w.dir }).start();
+    ok(v.jobs[0].dueIn() > 19 * 60000 && v.other.take(() => true) && v.other.why('18:140110', T0) === 'held', 'after a restart it is still known');
+    let times = 0;
+    for (const h of [0.4, 2.1, 12.1]) { shift += h * HOUR; v.answers.push(times === 1 ? { status: 503 } : SAID({}, { '18:140110': 'held', '64:80402F': 'server' })); if (await v.turn()) times++; }
+    shift += 40 * DAY;
+    ok(times === 3 && !(await v.turn()), 'three times in all, whatever the answers are', times);
+    const last = JSON.parse(fs.readFileSync(v.in, 'utf8'));
+    ok(last.link === 'done' && last.texts['64:80402F'].ru === 'Проба' && !last.none['64:80402F'], 'a text that was there stays, whatever a later answer lacks', last);
+    // a newer read ends it
+    w = world().start(); w.put(LONG); w.job._look(); w.answers.push(SAID({}, { '18:140110': 'soon' })); await w.turn();
+    w.put(Object.assign({}, LONG, { at: T0 + 1000 })); w.job._look(); w.answers.push(SAID({}, {})); await w.turn(); shift += DAY;
+    ok(w.sent.length === 2 && !(await w.turn()), 'a newer read takes its place');
+    part('3b. why there is no text');
+}
+
 /* ---------------- 4 ---------------- */
 async function nothing() {
     for (const view of [null, { host: '', paired: false }, { host: 'rec.test', paired: false }]) {
         const w = world({ view }).start(); w.other.publish(READ(T0), null); w.job._look();
         ok(!(await w.turn()) && !w.job.out && !fs.existsSync(w.job.file) && !fs.existsSync(path.dirname(w.in)) && !w.logs.length, 'no paired server (' + JSON.stringify(view) + '): not looked at, nothing written');
+        ok(w.other.take(() => true) === false && w.other.why('18:140110', T0) === 'wait', '... and nothing is said yet: right after a start nobody knows');
+        w.job._look();
+        ok(!(await w.turn()) && !w.job.out && !fs.existsSync(w.job.file) && !w.logs.length && fs.readFileSync(w.in, 'utf8') === '{"v":1,"at":0,"texts":{},"link":"off","none":{},"pack":null}', 'still none 15 s later: the other app is told so, the list is not looked at', w.logs);
+        ok(w.other.take(() => true) && w.other.why('18:140110', T0) === 'off', '... and says that no server is linked');
         w.view = { host: 'rec.test', paired: true }; w.job._look(); w.answers.push(OK());
+        w.other.take(() => true); ok(w.other.why('18:140110', T0) === 'wait', 'paired later: on its way');
         ok(await w.turn(), 'paired later: the list that is there goes');
+        ok(w.other.take(() => true) && w.other.why('18:140110', T0) === 'server', '... and the server knows nothing of it');
     }
     let w = world().start(); w.job._look();
     ok(!(await w.turn()) && !w.logs.length && !fs.existsSync(w.job.file) && same(fs.readdirSync(w.shm), []), 'no Faults: nothing at all');
@@ -241,6 +304,13 @@ async function nothing() {
     // a list over the caps, a demo, a broken read are never handed on
     w = world();
     ok(!w.other.publish(Object.assign(READ(T0), { complete: false }), null) && !w.other.publish(Object.assign(READ(T0), { over: true }), null) && !fs.existsSync(w.out), 'a read that broke off or was cut is not handed on');
+    // nobody answers at all: Cat Clusters is not there, or an older one
+    w = world(); w.other.publish(READ(T0), null);
+    ok(w.other.why('18:140110', T0) === 'wait', 'no Cat Clusters: at first nobody knows'); shift += 41000;
+    ok(w.other.why('18:140110', T0) === 'nobody', '... then the page may say so'); w.other.opened();
+    ok(w.other.why('18:140110', T0) === 'wait', '... and it gets its time again when the page is opened');
+    fs.mkdirSync(path.dirname(w.in)); fs.writeFileSync(w.in, JSON.stringify({ v: 1, at: T0, texts: { '18:140110': { ru: 'Проба', sure: 'known', care: null, by: 'bmw' } } })); shift += 41000;
+    ok(w.other.take(() => true) && w.other.texts()['18:140110'].ru === 'Проба' && w.other.why('18:140111', T0) === 'nobody', 'an older Cat Clusters: its texts are taken, and it says nothing of the way');
     part('4. nothing without a server, nothing without Faults');
 }
 
@@ -270,7 +340,7 @@ async function wire() {
     replies.push([200, { ok: true, v: 1, stored: 'new', texts: { '18:140110': { ru: 'Проба пути', sure: 'likely', care: null, by: 'table' } } }]);
     w.other.publish(READ(T0), null);
     up.start(); job.start();
-    const took = await until(() => { job._look(); return w.other.take(() => true); });
+    const took = await until(() => { job._look(); w.other.take(() => true); return Object.keys(w.other.texts()).length; });
     ok(took && w.other.texts()['18:140110'].ru === 'Проба пути', 'the whole way: a read in Faults, a request, its text back in Faults', w.logs);
     const r = reqs[0] || { headers: {} }, h = r.headers;
     ok(r.method === 'POST' && r.url === '/api/v1/faults' && h.authorization === 'Bearer ' + key && h['x-car-id'] === 'car-3f9a2c' && h['x-car-now'] === String(T0 + 5000) &&
@@ -294,12 +364,99 @@ async function wire() {
     part('5. over a real connection');
 }
 
+/* ---------------- 7 ---------------- */
+async function pack() {
+    const Pack = require(path.join(SHARED, 'faults_pack.js')), TAG1 = '00000000000000a1', TAG2 = '00000000000000b2', zlib = require('zlib');
+    const make = async (tag, units) => { const l = []; for (const u of units) l.push({ unit: u[0], type: u[1], part: await Pack.part(u[2]) }); return Pack.join(tag, l); };
+    const A = { 140110: 'Проба пакета', '14011F': 'Ещё одна' }, B = { '80402F': 'Проба второго' }, one = await make(TAG1, [[18, '0F26E8', A], [64, '0F2640', B]]), h = Pack.whole(one);
+    ok(h && h.tag === TAG1 && same(h.units.map((u) => [u.unit, u.type, u.n]), [[18, '0F26E8', 2], [64, '0F2640', 1]]) && same(await Pack.unpack(one.slice(h.units[0].at, h.units[0].at + h.units[0].len), h.units[0]), A), 'a pack: made, whole, unpacked');
+    // spoiled in every way
+    let taken = 0;
+    for (let i = 0; i < one.length; i++) { const b = Buffer.from(one); b[i] ^= 0x01; if (Pack.whole(b) && Pack.whole(b).tag === TAG1) taken++; }
+    ok(taken === 0 && !Pack.whole(one.slice(0, -1)) && !Pack.whole(Buffer.concat([one, Buffer.from([0])])) && !Pack.whole(Buffer.alloc(0)) && !Pack.whole('CCFPACK1'), 'one bit wrong anywhere, a byte less or more: no pack', taken);
+    const head = (f) => { const n = one.readUInt32LE(8), j = JSON.parse(one.toString('utf8', 12, 12 + n)); f(j); const t = Buffer.from(JSON.stringify(j)), l = Buffer.alloc(4); l.writeUInt32LE(t.length, 0); return Pack.whole(Buffer.concat([one.slice(0, 8), l, t, one.slice(12 + n)])); };
+    ok(head(() => {}) && [(j) => { j.v = 2; }, (j) => { j.tag = '../x'; }, (j) => { j.units[0][0] = 256; }, (j) => { j.units[0][0] = 64; }, (j) => { j.units[0][1] = 'x'; }, (j) => { j.units[0][2] = 0; }, (j) => { j.units[0][3] = -5; }, (j) => { j.units[0][3] += 1; }, (j) => { j.units[0][4] = 1e9; },
+        (j) => { j.units = []; }, (j) => { j.units = {}; }, (j) => { j.units[0].push(1); }].every((f) => head(f) === null), 'a head that is wrong in one member');
+    const bomb = zlib.deflateRawSync(Buffer.alloc(50 * 1024 * 1024, 0x20)), before = process.memoryUsage().rss;
+    ok(await Pack.unpack(bomb, { size: 1000 }) === null && process.memoryUsage().rss - before < 40 * 1024 * 1024 && await Pack.unpack(Buffer.from('x'), { size: 1000 }) === null && await Pack.unpack(bomb.slice(0, 9000), { size: 2e6 }) === null && await Pack.unpack(Buffer.alloc(0), { size: 2 }) === null, 'a part that unpacks to more than it says is cut off');
+    ok(Pack.textOf(A, '140110') === A[140110] && ['constructor', '__proto__', '999999'].every((k) => Pack.textOf(A, k) === null) && [5, '', ' ', 'a\nb', 'a\u202eb', 'x'.repeat(301), null, {}].every((v) => Pack.textOf({ 140110: v }, '140110') === null), 'only a plain line is a text');
+
+    // the way: offered, asked for, handed over, gone
+    const LONG = Object.assign(LIST(), { units: [[18, '0F26E8', 'ok'], [64, '0F2640', 'ok']], list: [[18, '140110', 9], [64, '80402F', 40]], cleared: null }), SAID = (x) => ({ status: 200, json: Object.assign({ ok: true, v: 1, stored: 'new', texts: {} }, x) }), PACK = (b) => ({ status: 200, body: b });
+    const shm = (w, f) => path.join(w.shm, 'cat-clusters-faults', f), data = (w, f) => path.join(w.dir, f), types = { 18: '0F26E8', 64: '0F2640' }, keys = ['18:140110', '64:80402F', '18:999999'];
+    // (the stand's get wants a body to post; a GET has none)
+    const turn = async (w) => { const j = w.jobs[0], due = j.dueIn(); if (due === null || due > 0) return false; await j.run((p, o) => { w.sent.push({ path: p, get: !o.post, max: o.max }); return Promise.resolve(Object.assign({ status: 0, json: null, body: null, retryAfter: null, err: null }, w.answers.shift() || { err: { code: 'ECONNREFUSED' } })); }); await w.job.writing; return true; };
+    let w = world().start(), done = 0;
+    w.put(LONG); w.job._look(); w.answers.push(SAID({ pack: TAG1 })); await turn(w);
+    ok(!(await turn(w)) && w.sent.length === 1, 'a pack is offered, and Faults has not said what it has: not fetched');
+    w.other.opened(); w.other.know(types, keys, () => { done++; }); w.job._look(); w.answers.push(PACK(one));
+    ok((await turn(w)) && same(w.sent[1], { path: '/api/v1/faults/pack', get: true, max: Pack.MAX }), 'Faults has none: fetched');
+    ok(fs.existsSync(shm(w, 'pack.bin')) && (fs.statSync(data(w, 'data/faults_pack.bin')).mode & 0o777) === 0o600, 'it lies there for Faults');
+    w.other.take(() => true); await until(() => done);
+    ok(done === 1 && same(w.other.texts(), { '18:140110': { ru: 'Проба пакета', sure: 'known', care: 'show', by: 'bmw' }, '64:80402F': { ru: 'Проба второго', sure: 'known', care: null, by: 'bmw' } }) && (fs.statSync(data(w, 'faults/pack.bin')).mode & 0o777) === 0o600, 'Faults took it, and has the words of its entries at once', w.other.texts());
+    w.job._look();
+    ok(!fs.existsSync(shm(w, 'pack.bin')) && !fs.existsSync(data(w, 'data/faults_pack.bin')), '... and then it lies nowhere else');
+    w.put(Object.assign({}, LONG, { at: T0 + 1000 })); w.job._look(); w.answers.push(SAID({ pack: TAG1 })); await turn(w); shift += 40 * DAY; w.job._look();
+    ok(!(await turn(w)) && w.sent.length === 3, 'the same pack is never fetched again');
+    // a start of either app
+    const again = new Handoff({ dataDir: data(w, 'faults'), log: w.log, base: w.shm }); done = 0;
+    again.know({ 18: '0F26E8', 64: 'AAAAAA' }, keys, () => { done++; }); await until(() => done);
+    ok(same(Object.keys(again.texts()), ['18:140110']), 'after a start it is there; not for a unit of another type', again.texts());
+    // spoiled on the disk of the car: thrown away at the next start, and brought again
+    const mine = data(w, 'faults/pack.bin'), good1 = fs.readFileSync(mine);
+    for (const [bytes, how] of [[Buffer.concat([good1.slice(0, -3), Buffer.alloc(3)]), 'its last bytes'], [good1.slice(0, 60), 'cut off'], [Buffer.concat([good1.slice(0, 30), Buffer.from('zz'), good1.slice(32)]), 'its head']]) {
+        fs.writeFileSync(mine, bytes);
+        const h2 = new Handoff({ dataDir: data(w, 'faults'), log: w.log, base: w.shm }), was = w.sent.length;
+        ok(h2.pack.tag() === null && !fs.existsSync(mine), 'a pack that the disk has spoiled (' + how + '): thrown away');
+        h2.opened(); h2.know(types, keys, () => { done++; }); w.job._look(); shift += 2 * HOUR; w.answers.push(PACK(one));
+        ok((await turn(w)) && w.sent.length === was + 1 && w.sent[was].path === '/api/v1/faults/pack', '... and fetched once more');
+        done = 0; h2.take(() => true); await until(() => done);
+        ok(h2.pack.tag() === TAG1 && fs.readFileSync(mine).equals(good1) && h2.texts()['18:140110'].ru === 'Проба пакета', '... the page has its words again', h2.texts());
+        w.job._look(); ok(!(await turn(w)) && !fs.existsSync(shm(w, 'pack.bin')), '... and that is all');
+        w.other = h2;
+    }
+    // other units: another pack
+    w.put(Object.assign({}, LONG, { at: T0 + 2000 })); w.job._look(); w.answers.push(SAID({ pack: TAG2 }), PACK(one)); await turn(w); await turn(w);
+    ok(!w.job.held && !fs.existsSync(shm(w, 'pack.bin')) && !(await turn(w)) && w.jobs[0].dueIn() > 23 * HOUR, 'a pack that is not the one offered: not handed on, again in a day');
+    const two = await make(TAG2, [[18, '0F26E8', { 140110: 'Новая проба' }]]); shift += 25 * HOUR; w.answers.push(PACK(two)); await turn(w);
+    w.other.take(() => true); await until(() => w.other.texts()['18:140110'].ru === 'Новая проба');
+    ok(w.other.pack.tag() === TAG2 && !w.other.texts()['64:80402F'], 'the new one takes its place');
+    // `true`: nothing to be said now
+    w.put(Object.assign({}, LONG, { at: T0 + 3000 })); w.job._look(); w.answers.push(SAID({ pack: true })); await turn(w); w.other.take(() => true);
+    ok(w.other.pack.tag() === TAG2, 'the server cannot tell now: it stays');
+    // switched off on the server
+    w.put(Object.assign({}, LONG, { at: T0 + 4000 })); w.job._look(); w.answers.push(SAID({})); await turn(w); w.other.take(() => true);
+    ok(w.other.pack.tag() === null && !fs.existsSync(data(w, 'faults/pack.bin')) && same(w.other.texts(), {}), 'none is offered any more: Faults throws it away, and its words');
+    // not paired any more, with one on its way
+    w = world().start(); w.other.opened(); w.put(LONG); w.job._look(); w.answers.push(SAID({ pack: TAG1 }), PACK(one)); await turn(w); w.job._look(); await turn(w);
+    ok(fs.existsSync(shm(w, 'pack.bin')), 'on its way');
+    w.view = { host: 'rec.test', paired: false }; w.job._look(); w.job._look(); await w.job.writing;
+    ok(!fs.existsSync(shm(w, 'pack.bin')) && !fs.existsSync(data(w, 'data/faults_pack.bin')) && JSON.parse(fs.readFileSync(w.in, 'utf8')).pack === null, 'the pairing is gone: so is it');
+    w = world().start(); w.other.opened(); w.put(LONG); w.job._look(); w.answers.push(SAID({ pack: TAG1 }), PACK(one)); await turn(w); w.job._look(); await turn(w); w.other.take(() => true); w.job._look();
+    w.view = { host: '', paired: false }; w.job._look(); w.job._look(); w.other.take(() => true);
+    ok(w.other.pack.tag() === null && !fs.existsSync(data(w, 'faults/pack.bin')), '... and the one that Faults had');
+    // a server that has none after all, one that is down, one that answers with something else
+    for (const [a, h1] of [[{ status: 404, retryAfter: HOUR }, 0.9], [{ status: 404 }, 23], [{ status: 503 }, 0.9], [{ err: { code: 'ETIMEDOUT' } }, 0.9], [PACK(Buffer.from('<html>')), 23], [PACK(one.slice(0, 40)), 23]]) {
+        w = world().start(); w.other.opened(); w.put(LONG); w.job._look(); w.answers.push(SAID({ pack: TAG1 }), a); await turn(w); w.job._look(); await turn(w);
+        shift += h1 * HOUR; const rest = !(await turn(w)); w.put(Object.assign({}, LONG, { at: T0 + 9 })); w.job._look(); w.answers.push(SAID({ pack: TAG1 }));
+        ok(rest && (await turn(w)) && !w.job.out && !w.job.held, 'the pack: ' + JSON.stringify(a).slice(0, 40) + ': a rest, and the lists go on');
+    }
+    // another app's file in its place
+    w = world(); w.other.opened(); fs.mkdirSync(shm(w, '')); fs.writeFileSync(w.in, JSON.stringify({ v: 1, at: T0, texts: {}, link: 'done', none: {}, pack: TAG1 }));
+    for (const f of [() => fs.writeFileSync(shm(w, 'pack.bin'), one.slice(1)), () => fs.writeFileSync(shm(w, 'pack.bin'), two), () => { fs.writeFileSync(shm(w, 'x'), one); fs.symlinkSync(shm(w, 'x'), shm(w, 'pack.bin')); }, () => fs.mkdirSync(shm(w, 'pack.bin')), () => fs.writeFileSync(shm(w, 'pack.bin'), Buffer.alloc(Pack.MAX + 1))]) {
+        f(); w.other.take(() => true); w.other.take(() => true); ok(w.other.pack.tag() === null, 'not the pack that was offered, a link, a folder, too long: left alone');
+        try { fs.unlinkSync(shm(w, 'pack.bin')); } catch (e) { fs.rmdirSync(shm(w, 'pack.bin')); }
+    }
+    ok(!w.logs.some((l) => /Проба|140110|0F26E8/.test(l)), 'no text, code or type in the log');
+    part('7. the private pack');
+}
+
 /* ---------------- 6 ---------------- */
 function walls() {
     const text = fs.readFileSync(path.join(SHARED, 'faults_job.js'), 'utf8'), hand = fs.readFileSync(path.join(APP, 'handoff.js'), 'utf8');
     const req = (t) => (t.match(/require\('([^']+)'\)/g) || []).map((x) => x.slice(9, -2)).sort();
-    ok(same(req(text), ['./rec_store', 'fs', 'path']), 'the carrier requires files and the recorder\'s formats, no transport', req(text));
-    ok(same(req(hand), ['./files', 'fs', 'path']), 'nor does the other side', req(hand));
+    ok(same(req(text), ['./faults_pack', './rec_store', 'fs', 'path']) && same(req(fs.readFileSync(path.join(SHARED, 'faults_pack.js'), 'utf8')), ['crypto', 'zlib']), 'the carrier requires files and the recorder\'s formats, no transport', req(text));
+    ok(same(req(hand), ['./files', './kept_pack', './mono', 'fs', 'path']) && same(req(fs.readFileSync(path.join(APP, 'kept_pack.js'), 'utf8')), ['./fault_table', './faults_pack', './files', 'fs', 'path']), 'nor does the other side', req(hand));
     ok(!/child_process|eval\(|new Function|InternalTasu|UDS|\b14 ?FF/i.test(text.replace(/\/\*[\s\S]*?\*\//g, '')), 'and nothing in it runs or sends to the car');
     const spec = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps', 'cat_clusters', 'app.json'), 'utf8')), main = fs.readFileSync(path.join(ROOT, 'apps', 'cat_clusters', 'main.js'), 'utf8');
     ok(spec.shared.filter((x) => x === 'faults_job.js').length === 1 && (main.match(/faults_job'/g) || []).length === 1, 'Cat Clusters packs it and starts it once');
@@ -309,7 +466,7 @@ function walls() {
 
 (async () => {
     process.on('unhandledRejection', (e) => { ok(false, 'unhandled: ' + (e && e.stack || e)); });
-    shapes(); await whose(); await rules(); await nothing(); await wire(); walls();
+    shapes(); await whose(); await rules(); await reasons(); await nothing(); await wire(); walls(); await pack();
 })().catch((e) => ok(false, 'the check itself: ' + (e && e.stack || e))).then(() => {
     try { execFileSync('chmod', ['-R', 'u+rwx', TMP]); execFileSync('rm', ['-rf', TMP]); } catch (e) { /* left */ }
     console.log(good + ' ok, ' + bad + ' failed');

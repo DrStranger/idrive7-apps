@@ -27,6 +27,8 @@ const NOW_MS = 5 * 60000;
 const SETTLE_MS = 1500;
 /** Reasons of link.js that pass by themselves: nothing was sent. */
 const LATER = ['page', 'busy', 'speed', 'moving', 'asleep'];
+/** Times before this app was made are of a clock that nobody had set yet. */
+const CLOCK_OK_MS = Date.UTC(2026, 11, 1);
 const wait = (ms) => new Promise((res) => setTimeout(res, ms));
 
 class Model {
@@ -45,7 +47,7 @@ class Model {
         this.entries = new Map();
         this.timer = null;
         this.beat = 0;
-        this.since = 0;                          // the beat at which the page was opened
+        this.from = 0;                           // the beat at which the page was opened
         const old = this.history.items.find((x) => x.k !== 'clear');
         this.shown = old ? Model.ofItem(old) : null;
     }
@@ -59,7 +61,12 @@ class Model {
     opened() {
         this.want = true;
         this.trouble = null;
-        this.since = this.beat;
+        this.from = this.beat;
+        this.handoff.opened();
+        // shared memory is empty after a restart of the head unit, and nobody may have looked before it
+        const last = this.history.items.find((i) => i.k !== 'clear');
+        if (last && !this.handoff.there()) this.handoff.publish(Object.assign(Model.ofItem(last), { complete: true }), this.history.cleared);
+        this._know();
         this._age(true);
         if (this.timer === null) this.timer = setInterval(() => this.tick(), TICK_MS);
         this.tick();
@@ -89,7 +96,7 @@ class Model {
         if (!this.busy) this._age(false);
         if (this.link.asleep()) this.changed();
         else this.car.refresh().then(() => {
-            if (this.want && !this.demo && !this.busy && this.screen.front() && this.car.standing() === true && (this.car.state() !== null || this.beat - this.since > 3)) this.read();
+            if (this.want && !this.demo && !this.busy && this.screen.front() && this.car.standing() === true && (this.car.state() !== null || this.beat - this.from > 3)) this.read();
             this.changed();
         });
         if (this.beat % 3 === 1 && this.handoff.take((k) => this._asked(k))) this.changed();
@@ -98,6 +105,33 @@ class Model {
     _asked(k) {
         const i = k.indexOf(':'), a = Number(k.slice(0, i)), code = k.slice(i + 1);
         return this.history.items.some((x) => (x.l || []).some((e) => e[0] === a && e[1] === code));
+    }
+
+    /** Why there are no words for an entry of the list on the page (Handoff why()), or 'example'. */
+    noText(x) {
+        if (this.demo) return 'example';
+        const newest = this.history.items.find((i) => i.k !== 'clear');
+        return this.handoff.why(x.a + ':' + x.code, newest ? newest.at : 0);
+    }
+    /** Since when the reads in a row have had this entry, when that is longer than an hour before the list on the page; else null. */
+    since(x) {
+        if (this.demo || !this.shown) return null;
+        let at = null;
+        for (const i of this.history.items) {
+            if (i.k === 'clear' || (i.f || i.at) < CLOCK_OK_MS || !i.u.some((u) => u[0] === x.a && u[2] === 'ok')) continue;
+            if (!i.l.some((e) => e[0] === x.a && e[1] === x.code)) break;
+            at = i.f || i.at;
+        }
+        return at !== null && this.shown.at - at > 3600000 ? at : null;
+    }
+
+    /** The words that are in this app already, for everything that can be on the page: the list and the history. */
+    _know() {
+        if (this.demo) return;
+        const keys = new Set();
+        if (this.shown) this.shown.list.forEach((x) => keys.add(x.a + ':' + x.code));
+        this.history.items.forEach((i) => { if (i.k !== 'clear') i.l.forEach((e) => keys.add(e[0] + ':' + e[1])); });
+        this.handoff.know(this.history.known(), Array.from(keys), () => this.changed());
     }
 
     /* ---------------- reading ---------------- */
@@ -125,6 +159,7 @@ class Model {
         if (this.demo) return;
         this.history.addRead(read);
         this.handoff.publish(read, this.history.cleared);
+        this._know();
     }
 
     /** What the unit kept about an entry: { state: 'asking' | 'done', r }. Asked once per list; what was not allowed to be asked, again when it is. */
