@@ -6,7 +6,7 @@ module.exports = {
         bigmap: ['33cc764d420d14a2', 0, 'did not run for long on a car'],
         cruise: ['e728a14a8cdf8dd2', 0, 'did not run for long on a car'],
         drag: ['97dc5b3e82517450', 0, 'did not run for long on a car'],
-        dyno: ['1ca369cae9a6dff2', 0, 'did not run for long on a car'],
+        dyno: ['4f41c09a83ad5d0e', 0, 'did not run for long on a car'],
         gt3: ['abd28276c9f6a2ec', 0, 'did not run for long on a car'],
         m: ['f717f8cf139891fc', 0, 'did not run for long on a car'],
         minimal: ['8f4a53df61144a3c', 0, 'did not run for long on a car'],

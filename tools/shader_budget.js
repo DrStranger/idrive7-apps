@@ -42,8 +42,11 @@
  *                                        shader is compiled once, inside one pass of the display's render loop, when its layer
  *                                        comes, and a pass of 1.2 s restarts the display (cluster-render's README): eight
  *                                        seconds are enough to show that this got through, not that its load may stay for hours
- * No margin over them. They are static counts of a shader's text, not times measured on the cluster: inside them is "no more
- * than what has run", not "safe". ON_TRIAL: built-in themes let past this line all the same; the app may show them only parked, on
+ * No margin over them. They are static counts of a shader's text, blind to the values it is given, and not times measured on the
+ * cluster: inside them is "no more by these counts than what has run", not "safe" and not "lighter". Dyno was inside them up to 0.45.1
+ * with a frame that takes 29.1 ms in a processor (tools/shader_time.js), when Track takes 21.5 and the Map that failed 27.7: the loop over the
+ * tiles is the same text in all, and Dyno's tiles cover the panel. So there is a second figure, the time: shader_time.js, by hand, for
+ * a new theme and a changed one; none takes longer than Track (Dyno 3.1 now, the next one is Drag, 20.2). ON_TRIAL: built-in themes let past this line all the same; the app may show them only parked, on
  * trial, and they are listed ("T") and no failure. None now.
  * Two: no layer over a quarter of the panel (CONSTRUCT_AREA) has what that shader had and Track's whole-panel frame has not
  * (constructs()): sin, cos or atan inside a loop, and a loop that picks an element of a uniform array by an "if". That they are to
@@ -53,6 +56,7 @@
  *   node tools/shader_budget.js --themes   the built-in panel themes against that line, one row each
  *   node tools/shader_budget.js        every shader in shared/shaders.js: reads, tokens, uniform vectors, loop work
  *                                      (exits 1 if a shader reaches a crash mark, or doesn't compile)
+ *   node tools/shader_time.js          how long each theme's frame takes, drawn by a processor: which one is heavier than which
  *   node tools/shader_budget.js --uniforms   also a table of every shader's uniform vectors, declared and packed
  *   require('./tools/shader_budget').layer(fs, w, h, target)   one effect layer: { level, text } (the bench uses it;
  *                                      target 'hud' applies the HUD's 20 uniform vector rule)
@@ -404,7 +408,7 @@ if (require.main === module) {
         if (known) trial++; else worst = 'crash';
         console.log((known ? 'T ' : 'X ') + ('panel/' + t.name).padEnd(16) + 'beyond what ran on the owner\'s car: ' + t.over.map((k) => names[k] + ' ' + t[k] + ' (' + t.at[k] + '), ran: ' + RAN[k]).join('; ') + (known ? ': on trial, parked first' : ''));
     });
-    if (themes.length && themes.length - trial > 0 && worst !== 'crash') console.log('panel: ' + (themes.length - trial) + ' of ' + themes.length + ' themes ask no more than what ran on the owner\'s car, and have nothing of the shader that failed there' + (trial ? ', ' + trial + ' on trial' : ''));
+    if (themes.length && themes.length - trial > 0 && worst !== 'crash') console.log('panel: ' + (themes.length - trial) + ' of ' + themes.length + ' themes ask no more, by static counts, than what ran on the owner\'s car, and have nothing of the shader that failed there' + (trial ? ', ' + trial + ' on trial' : '') + '; the time of a frame is another figure: tools/shader_time.js');
     // no layouts at all means the folders moved again and the check passed on nothing
     if (!found) { console.log('X no built-in layouts under apps/*/panel/layouts or apps/*/hud/layouts'); worst = 'crash'; }
     if (process.argv.includes('--uniforms')) {

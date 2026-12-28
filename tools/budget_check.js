@@ -61,5 +61,13 @@ all.forEach(([n, w]) => {
     });
     ok(list.length === FxParts.count(w) && !bad.length, '4 ' + n + ': ' + list.length + ' part' + (list.length === 1 ? '' : 's') + ' in their place', bad.join('; '));
 });
+// Dyno's tiles without a loop, only where they are even; Track's frame stays the shader that ran on a car
+{
+    const w = layout('dyno').widgets.find((x) => x.id === 'frame'), with_ = (fn) => { const c = JSON.parse(JSON.stringify(w)); fn(c); return FxParts.parts(c, {}); };
+    ok(FxParts.parts(w, {}).length === 1 && !/for \(/.test(FxParts.parts(w, {})[0].fs), '5 Dyno\'s tiles: one layer, no loop');
+    [['one tile less', (c) => c.boxes.pop()], ['one tile elsewhere', (c) => { c.boxes[5].x += 1; }], ['one of another size', (c) => { c.boxes[2].w -= 2; }], ['one that can be switched off', (c) => { c.boxes[0].toggle = 'showBoost'; }],
+        ['a map window', (c) => { c.hole = [10, 10, 50, 50]; }], ['not said to be even', (c) => { delete c.even; }]].forEach(([what, fn]) => ok(with_(fn) === null, '5 ... ' + what + ': by the type\'s own shader'));
+    ok(layout('track').widgets.filter((x) => x.type === 'boxes').every((x) => FxParts.parts(x, {}) === null), '5 Track\'s frame: the shader that ran on a car');
+}
 console.log('budget_check: ' + passed + ' ok, ' + failed + ' failed');
 process.exit(failed ? 1 : 0);

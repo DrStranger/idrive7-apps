@@ -929,6 +929,44 @@ function deco(w, look) {
     return [part({ x: 0, y: 0 }, w, mode ? src : src.replace(/\/\/ANY\n([\s\S]*?)\/\/END\n/g, ''))];
 }
 
+/* ---------------- a frame of even tiles ---------------- */
+
+/**
+ * A "boxes" layer (shaders.js) whose layout says "even": its tiles are of one size and one look and stand in full rows and columns, without a
+ * map window. The same picture, and a pixel finds its tile by a division instead of asking twelve. Null when that is not so (a tile
+ * toggled off, a size the fit rounded): the type's own shader draws it. Dyno, 0.45.1: its two layers took a third longer than Track's whole theme.
+ */
+function boxes(w) {
+    const list = Array.isArray(w.boxes) ? w.boxes : [], a = list[0], uniq = (k) => Array.from(new Set(list.map((b) => b[k]))).sort((x, y) => x - y);
+    if (w.even !== true || !a || w.hole || list.some((b) => b.toggle || ['w', 'h', 'head', 'border', 'radius', 'headColor'].some((k) => b[k] !== a[k]))) return null;
+    const xs = uniq('x'), ys = uniq('y'), step = (l, size) => (l.length > 1 ? l[1] - l[0] : size + 4), px = step(xs, a.w), py = step(ys, a.h);
+    const even = (l, d) => l.every((v, i) => Math.abs(v - l[0] - i * d) < 0.01);
+    if (xs.length * ys.length !== list.length || !even(xs, px) || !even(ys, py) || px < a.w + 2 || py < a.h + 2) return null;
+    const rad = a.radius || 0, gap = [(px - a.w) / 2, (py - a.h) / 2], border = a.border === undefined ? 2 : a.border;
+    const fs = `// Even tiles in one layer (GLSL ES 1.00; shared/fx_parts.js boxes): the ground u_bg, ${xs.length} x ${ys.length} rounded tiles ${a.w} x ${a.h} on it, each filled
+// u_fill in a frame of u_line, a strip along its top. The tile a pixel is in comes from a division: no loop.
+precision mediump float;
+varying vec2 v_uv;
+uniform vec2 u_size;
+uniform vec4 u_bg;
+uniform vec4 u_fill;
+uniform vec4 u_line;
+uniform vec4 ${a.headColor === 'accent' ? 'u_accent' : 'u_head'};
+void main() {
+    vec2 p = v_uv * u_size - ${v2([xs[0] - w.x - gap[0], ys[0] - w.y - gap[1]])};
+    vec2 n = clamp(floor(p / ${v2([px, py])}), vec2(0.0), ${v2([xs.length - 1, ys.length - 1])});
+    p -= n * ${v2([px, py])} + ${v2(gap)};
+    vec2 q = abs(p - ${v2([a.w / 2, a.h / 2])}) - ${v2([a.w / 2 - rad, a.h / 2 - rad])};
+    float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - ${f(rad)};
+    vec4 c = mix(p.y < ${f(a.head || 0)} ? ${a.headColor === 'accent' ? 'u_accent' : 'u_head'} : u_fill, u_line, clamp(d + ${f(border + 0.5)}, 0.0, 1.0));
+    c.a *= clamp(0.5 - d, 0.0, 1.0);
+    float o = c.a + u_bg.a * (1.0 - c.a);
+    gl_FragColor = o > 0.0 ? vec4((c.rgb * c.a + u_bg.rgb * u_bg.a * (1.0 - c.a)) / o, o) : vec4(0.0);
+}
+`;
+    return [part(w, { x: 0, y: 0, w: w.w, h: w.h }, fs)];
+}
+
 /* ---------------- the parts as one ---------------- */
 
 /**
@@ -1078,11 +1116,12 @@ void main() {
     return [part(w, b, half, { set: { u_mirror: [0] } }), part(w, mirror(b, w), half, { set: { u_mirror: [1] } })];
 }
 
-const MAKE = { mview, vdash, sdash, mdash, deco, rim: (w) => (w.look === 'map' ? rimmap(w) : rimOwn(w)) };
+const MAKE = { mview, vdash, sdash, mdash, deco, boxes, rim: (w) => (w.look === 'map' ? rimmap(w) : rimOwn(w)) };
 const kept = new WeakMap();
 /** The layers widget w is drawn by (the file's header), or null: one, by its type's own shader. look: the theme's colours. */
 function parts(w, look) {
     if (!w || !MAKE[w.type]) return null;
+    if (w.type === 'boxes' && w.even !== true) return null;
     const key = String((look && look.deco) || 0), was = kept.get(w);
     if (was && was.key === key) return was.list;
     const list = MAKE[w.type](w, look);

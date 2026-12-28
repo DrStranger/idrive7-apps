@@ -83,6 +83,7 @@
       "w": 1920,
       "h": 660,
       "color": "bg",
+      "even": true,
       "boxes": [
         {
           "id": "t1",
@@ -228,6 +229,7 @@
       "w": 342,
       "h": 556,
       "color": "bg",
+      "even": true,
       "boxes": [
         {
           "id": "t12",

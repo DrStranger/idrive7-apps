@@ -266,6 +266,8 @@
  *             12 framed boxes "boxes": [{ id, x, y, w, h (target px), head (header strip px), border (2), radius
  *             (0), headColor "accent" (else the "head" role), toggle }]. Roles "fill" (panel), "line", "head",
  *             "accent" for all of them; the labels are text widgets on top. Sent as array uniforms (vec4 x 12).
+ *             "even": true: all of one size and look, in full rows and columns, no hole: drawn without the loop over
+ *             the twelve (fx_parts.js boxes, 0.45.1).
  *   contour   (0.41.0, "BMW + map" alone: stock_map.js) our see-through layer under a map that cluster-render cuts out:
  *             "outline" up to 16 corners [x, y] of a convex shape on the panel, "round" their radius, "feather" how far in
  *             all its colour is there, "under" px, "cover" [by day, by night], "light" (0 to 1) the band inside it where it lies
