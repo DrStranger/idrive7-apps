@@ -1,9 +1,9 @@
 'use strict';
 /**
  * meaning.js - what an entry means, in this order: our own table (fault_table.js, the very file of the receiver:
- * server/lib/fault_table.js), then a text that came back from the owner's paired server (handoff.js), else nothing: the
- * page then says that there is no explanation and shows the unit and the code. A guess about the kind of an entry is
- * never given out as its meaning.
+ * server/lib/fault_table.js), then a text of the owner's paired server (handoff.js), else nothing: the page then says why
+ * there is none (handoff.js why()). A guess about the kind of an entry is never given out as its meaning; it only decides
+ * whether many of the same kind stand together (lostContact()).
  */
 const T = require('./fault_table');
 const EN = require('./words_en');
@@ -42,6 +42,21 @@ function meaning(e, lang, texts) {
 }
 
 /**
+ * Is it an entry of the kind "this unit lost contact with another one" (a cluster that restarts, or a flat battery, leaves
+ * many of them)? By what is known of this very code: our table's line, else the server's text, else the table's family of
+ * the code. m: meaning() of the entry. It says nothing of whether the fault is there now: the page folds away only those
+ * that are not. A signal that came but was wrong is not of the kind: it may be a defect.
+ */
+const LOST = Object.freeze(['24:CF0486']), LOST_FAMILY = /^net/;
+const LOST_WORDS = /(сообщени|message|отправител|получател|transmitter|sender|receiver).*(отсутств|не ?актуальн|не получен|устар|missing|absent|not received|not current|outdated|time-?out|тайм-?аут)|(отсутств|missing|absent|time-?out|тайм-?аут).*(сообщени|message)|(нет|потер[яи]\S*|прерв\S*|отсутств\S*) (\S+ )?(связ[ьи]|коммуникаци\S*)( |$|[:,.])|(no|lost|loss of|missing) (\S+ )?communication/i;
+function lostContact(e, m) {
+    if (m.by === 'table') return LOST.indexOf(keyOf(e.a, e.code)) >= 0;
+    if (m.text) return LOST_WORDS.test(m.text);
+    const f = T.FAMILIES.find((x) => (x.units === null || x.units.indexOf(e.a) >= 0) && x.match.test(e.code));
+    return !!f && LOST_FAMILY.test(f.id);
+}
+
+/**
  * How much of the car a read has heard: { ok: units that answered, unread: [addresses that did not, the airbags, the
  * brakes, the steering and the engine first], awake: the ignition was on (7) or the car ready to drive (10) all the time,
  * so no unit slept; asleep: the ignition was off, whole: awake and everybody answered: only then "nothing found" means
@@ -54,4 +69,4 @@ function heard(r) {
     return { ok, unread, awake, asleep: [1, 2, 3, 5].indexOf(r.state) >= 0, whole: awake && !unread.length };
 }
 
-module.exports = { unit, meaning, heard, SAFETY, ENGINE };
+module.exports = { unit, meaning, heard, lostContact, SAFETY, ENGINE };

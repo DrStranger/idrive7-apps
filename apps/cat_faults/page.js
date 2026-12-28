@@ -1,8 +1,10 @@
 'use strict';
 /**
- * page.js - the app's page, in the look of Cat Clusters' (shared/page_style.js): the list by unit, one entry, the
- * confirmation, the clear as it goes, what came of it, the history and the settings. It draws model.js and presses its
- * buttons; it knows neither the transport nor the clear.
+ * page.js - the app's page, in the look of Cat Clusters' (shared/page_style.js). The first one answers three questions at a
+ * glance: is something wrong now, what is it, what to do; what was there before is closed rows. Behind it: the old ones,
+ * one entry, the confirmation, the clear as it goes, what came of it, and «Ещё»: the history, the settings, the whole list
+ * for a workshop. Codes, addresses and the units' own numbers stand only behind «Для мастера». It draws model.js and
+ * presses its buttons; it knows neither the transport nor the clear.
  *
  * Where the kit runs the screen (touch and the controller, cv.own) everything is there. Where the head unit only gets a
  * picture, only the list is: its bar's buttons read and turn pages, and nothing can be cleared (nothing can be held).
@@ -25,6 +27,8 @@ const { statusWord } = require('./link');
 
 const { C, SZ, X, X1, BW } = S, { L, N } = T;
 const W = 1600, H = 520, TOP = 48, LX = 16, LW = 256;
+/** So many units that lost contact, and they stand together in one row. */
+const LOST_MIN = 3;
 const TAG = { now: C.red, seen: C.amber, was: C.dim }, THEN = { now: C.amber, seen: C.dim, was: C.dim };
 Object.assign(themes.THEMES.m_tricolour, S.KIT_THEME);
 
@@ -180,49 +184,56 @@ class Page {
         else if (v.v === 'entry') this.entry(cv, bottom, v);
         else if (v.v === 'confirm') this.confirm(cv, bottom, v);
         else if (v.v === 'history') this.history(cv, bottom);
-        else if (v.v === 'past') this.past(cv, bottom, v.item);
+        else if (v.v === 'past') this.past(cv, bottom, v.item, v);
         else if (v.v === 'settings') this.settings(cv, bottom);
+        else if (v.v === 'more') this.more(cv);
+        else if (v.v === 'old') this.old(cv, bottom, v);
+        else if (v.v === 'tech') this.tech(cv, bottom);
         else this.main(cv, bottom);
         // the button is gone from under the finger: it is let go, and needs a new press when it is back
         if (held && !this.button2s) { held.hold.cancel(); if (this.finger) this.finger.on = false; }
         return this.ctx.ui.image('MAIN_GFX', cv);
     }
 
-    /* ---------------- the list ---------------- */
+    /* ---------------- the first page ---------------- */
+    /**
+     * The entries of a read as a driver asks for them: now: there now; lost: units that lost contact, when there are many
+     * of them (LOST_MIN); past: all the others. Only what is not there now is ever put away in lost or past.
+     */
+    sorted(r) {
+        const now = [], lost = [], past = [];
+        r.list.forEach((x) => (x.st & 1 ? now : M.lostContact(x, this.mean(x)) ? lost : past).push(x));
+        // the airbags, the brakes, the steering first, then the engine, then what our table does not want put off
+        const rank = (x) => { const i = M.SAFETY.concat(M.ENGINE).indexOf(x.a), c = this.mean(x).care; return i >= 0 && i < M.SAFETY.length ? 0 : c === 'soon' ? 1 : i >= 0 ? 2 : c ? 3 : 4; };
+        now.sort((x, y) => rank(x) - rank(y) || x.a - y.a || (x.code < y.code ? -1 : 1));
+        return lost.length >= LOST_MIN ? { now, lost, past } : { now, lost: [], past: r.list.filter((x) => !(x.st & 1)) };
+    }
+    mean(x) { return M.meaning(x, T.lang(), this.m.handoff.texts()); }
+    unitName(a) { const u = M.unit(a, T.lang()); return u.name || L('unitOf', u.hex); }
+    /** One sentence for an entry: what it is, or why nobody has said it yet. */
+    sentence(x, mean) { return !mean.text ? L('noText_' + this.m.noText(x)) : mean.sure === 'likely' ? L('maybe', mean.text) : mean.text; }
+
     main(cv, bottom) {
         const m = this.m, r = m.shown, no = m.cannotRead(), reading = m.busy === 'reading' || m.busy === 'preparing';
-        const now = r ? r.list.filter((x) => x.st & 1).length : 0;
-        let y = 92;
         if (r) {
-            this.tx(cv, r.list.length ? N('faults', r.list.length) : L(this.none(r)), LX, y, 34, '#ffffff', { font: 'bold', maxW: LW, min: 26 });
-            y += 34;
-            if (r.list.length) {
-                this.tx(cv, N('inUnits', new Set(r.list.map((x) => x.a)).size), LX, y, SZ.note, C.dim, { maxW: LW });
-                y += 30;
-                this.tx(cv, r.old ? (now ? N('thereThen', now) : L('noneThen')) : now ? L('thereNow', now) : L('noneNow'), LX, y, SZ.note, !now ? C.dim : r.old ? C.amber : C.red, { font: now ? 'bold' : 'label', maxW: LW });
-                y += 30;
-            }
-            const quiet = r.units.filter((u) => u.how === 'silent').length, refused = r.units.filter((u) => u.how === 'refused').length;
-            if (quiet) { this.tx(cv, N('quiet', quiet), LX, y, 20, C.amber, { maxW: LW }); y += 27; }
-            if (refused) { this.tx(cv, N('refused', refused), LX, y, 20, C.amber, { maxW: LW }); y += 27; }
-            this.note(cv, LX, y, L('readAt', this.time(r.at)), LW, { size: 20, lines: 2 });
+            const now = r.list.some((x) => x.st & 1), whole = M.heard(r).whole;
+            BIG[now ? 'engine' : whole ? 'tick' : 'engine'](cv, LX + LW / 2, 110, now ? (r.old ? C.amber : C.red) : whole && !r.old ? C.green : C.dim);
+            this.note(cv, LX, 190, L('readAt', this.time(r.at)), LW, { size: 20, lines: 2 });
         }
         if (this.own) this.mainButtons(cv, bottom, r, no, reading);
         else this.note(cv, LX, bottom - 100, L('touchHint'), LW, { size: 20, lines: 4 });
         this.body(cv, bottom, r, reading);
     }
     mainButtons(cv, bottom, r, no, reading) {
-        const m = this.m, h = 58, gap = 9;
-        let y = bottom - 4 * h - 3 * gap - 10;
+        const m = this.m, h = 72, gap = 12;
+        let y = bottom - 3 * h - 2 * gap - 10;
         const text = no === 'moving' ? L('notMoving') : reading ? L('reading') : r ? L('readAgain') : L('read');
         this.button(cv, LX, y, LW, h, text, () => m.read(), 'read', { primary: !no, disabled: !!no, size: 22 });
         y += h + gap;
-        if (r && r.list.length) S.danger(this, cv, LX, y, LW, h, L('clearAll'), () => this.ask('all'), 'clear', { disabled: !!m.busy || no === 'moving', size: 22 });
+        if (r && r.list.length) S.danger(this, cv, LX, y, LW, h, L(r.list.some((x) => !(x.st & 1)) ? 'clearAll' : 'clearNow'), () => this.ask('all'), 'clear', { disabled: !!m.busy || no === 'moving', size: 22 });
         else if (m.demo) this.button(cv, LX, y, LW, h, L('endExample'), () => { m.endDemo(); this.home(); }, 'endexample', { size: 22 });
         y += h + gap;
-        this.button(cv, LX, y, LW, h, L('history'), () => this.open({ v: 'history', key: 'history' }), 'history', { size: 22 });
-        y += h + gap;
-        this.button(cv, LX, y, LW, h, L('settings'), () => this.open({ v: 'settings' }), 'settings', { size: 22 });
+        this.button(cv, LX, y, LW, h, L('more'), () => this.open({ v: 'more' }), 'more', { size: 22 });
     }
 
     /** Why there is no new list: [title, what to do, the same in a few words (the line over a list)], or null. */
@@ -246,9 +257,8 @@ class Page {
         const m = this.m, t = this.trouble();
         let y = TOP;
         if (reading) y = this.banner(cv, y, L('reading'), m.heard ? N('heard', m.heard) : L('askingAll'), C.blueHi);
-        else if (t && r) y = this.banner(cv, y, t[0], (r.old ? L('oldList', this.time(r.at)) + ' ' : '') + t[2], C.amber);
-        else if (r && r.old) y = this.banner(cv, y, L('oldList', this.time(r.at)), '', C.amber);
-        else if (r && r.list.length && M.heard(r).asleep) y = this.banner(cv, y, L('wasOff'), L('wasOffNote'), C.amber);
+        else if (t && r) y = this.banner(cv, y, t[0], t[2], C.amber);
+        else if (r && !r.old && r.list.length && M.heard(r).asleep) y = this.banner(cv, y, L('wasOff'), L('wasOffNote'), C.amber);
         if (!r) {
             if (reading) return;
             const w = t || [L('waiting'), L('waitingNote')];
@@ -261,7 +271,24 @@ class Page {
         }
         // a new list is shown from its top: that is where it says who was not read
         if (this.listed !== r.at) { this.listed = r.at; this.scroll.main = 0; }
-        this.list(cv, 'main', y, bottom, this.rows(cv, r, true));
+        y = this.answer(cv, y, r);
+        this.list(cv, 'main', y, bottom, this.plain(cv, r));
+    }
+    /** The answer in one sentence, and under it what it does not cover. Returns the y of what comes next. */
+    answer(cv, y, r) {
+        const n = r.list.filter((x) => x.st & 1).length, quiet = M.heard(r).unread;
+        this.tx(cv, n ? N(r.old ? 'nowFaultsThen' : 'nowFaults', n) : L(this.none(r)), X, y + 40, 40, '#ffffff', { font: 'bold', maxW: BW, min: 30 });
+        y += 76;
+        const say = (s) => { this.tx(cv, s, X, y, SZ.note, C.amber, { maxW: BW }); y += 30; };
+        if (r.old) say(L('oldList', this.time(r.at)) + ' ' + L('unknownNow'));
+        if (quiet.length) say(this.oneLine(cv, quiet));
+        return y - 10;
+    }
+    /** Who was not read, in one line: as many names as it holds. */
+    oneLine(cv, quiet) {
+        let s = '';
+        for (let max = 4; max > 0; max--) { s = this.unread('unread', quiet, max); if (cv.textWidth(s, SZ.note, { font: 'label', literal: true }) <= BW) break; }
+        return s;
     }
     /** A line over the list: what happens, or what is in the way. */
     banner(cv, y, title, note, color) {
@@ -271,21 +298,21 @@ class Page {
         if (note) this.tx(cv, note, X + 34 + w + 16, y + 36, SZ.note, C.dim, { maxW: BW - 34 - w - 16 - 20, min: 20 });
         return y + 66;
     }
-    /** What a list with nothing in it is called: "no faults" only when nobody was silent and no unit slept, and "there were none" when it is of before. */
-    none(r) { const h = M.heard(r); return h.whole ? (r.old ? 'noFaultsThen' : 'noFaults') : h.unread.length || r.old ? 'notAll' : 'noneSeen'; }
+    /**
+     * What is said when nothing is there now: "no defects" only when nobody was silent and no unit slept, and in the past
+     * when the list is of before.
+     */
+    none(r) { const h = M.heard(r); return (h.whole ? 'noFaults' : h.unread.length && !r.list.length ? 'notAll' : 'noneSeen') + (r.old && (h.whole || !(h.unread.length && !r.list.length)) ? 'Then' : ''); }
     /** The units by name, max of them, and how many more. */
-    names(list, max) {
-        const all = list.map((a) => { const u = M.unit(a, T.lang()); return u.name || L('unitOf', u.hex); });
-        return all.slice(0, max).join(', ') + (all.length > max ? ' ' + L('more', all.length - max) : '');
-    }
+    names(list, max) { return list.slice(0, max).map((a) => this.unitName(a)).join(', ') + (list.length > max ? ' ' + L('andMore', list.length - max) : ''); }
     /** Which units were not read, and that nobody knows what is in them; name: the words for several, name + 'One' for one. */
     unread(name, list, max) { return L(list.length === 1 ? name + 'One' : name, this.names(list, max)); }
-    /** A list with nothing in it. When a unit did not answer, or some may have slept, or it is of before, that is not "no faults". */
+    /** A list with nothing in it. When a unit did not answer, or some may have slept, or it is of before, that is not "no defects". */
     nothing(cv, bottom, r) {
         const h = M.heard(r), say = [N(r.old ? 'noneFoundThen' : 'noneFound', h.ok)];
         if (h.unread.length) say.push(this.unread('unread', h.unread, 5));
         if (h.asleep) say.push(L('sleepNote')); else if (!h.awake) say.push(L('stateNote'));
-        if (h.whole && r.old) say.push(L('unknownNow'));
+        if (r.old) say.push(L('unknownNow'));
         this.middle(cv, bottom, L(this.none(r)), say.join(' '), !h.whole ? 'engine' : r.old ? 'list' : 'tick', null);
     }
     /** Nothing to list: a drawing, a title, a few words, a button. */
@@ -300,34 +327,104 @@ class Page {
         if (act && this.own) this.button(cv, cx - 180, y + 8, 360, 64, act[0], act[1], act[2], {});
     }
 
-    /** The rows of a list, by unit; live: they open an entry. */
-    rows(cv, r, live) {
-        const m = this.m, lang = T.lang(), by = new Map(), out = [];
-        r.list.forEach((x) => { if (!by.has(x.a)) by.set(x.a, []); by.get(x.a).push(x); });
+    /** The first page's rows: a card for each entry that is there now, and one closed row for each kind of old ones. */
+    plain(cv, r) {
+        const s = this.sorted(r), out = [], w = BW - 14;
+        s.now.forEach((x) => {
+            const mean = this.mean(x), lines = this.wrap(cv, this.sentence(x, mean), 26, w - 100, 'bold'), care = mean.care ? L(mean.care === 'soon' ? 'careSoon' : 'careShow') : '';
+            const h = 42 + lines.length * 34 + (care ? 28 : 0) + 10;
+            out.push({
+                h: h + 8, key: 'e:' + x.a + ':' + x.code, run: this.own ? () => this.open({ v: 'entry', a: x.a, code: x.code }) : null,
+                draw: (y) => {
+                    S.row(cv, X, y, w, h);
+                    cv.roundRect(X + 14, y + 14, 5, h - 28, 2.5, r.old ? C.amber : C.red);
+                    this.tx(cv, this.unitName(x.a), X + 36, y + 31, 20, C.label, { maxW: w - 120 });
+                    lines.forEach((t, i) => this.tx(cv, t, X + 36, y + 63 + i * 34, 26, mean.text ? '#ffffff' : C.text, { font: 'bold', maxW: w - 100 }));
+                    if (care) this.tx(cv, care, X + 36, y + 59 + lines.length * 34, SZ.note, C.amber, { maxW: w - 100 });
+                    if (this.own) S.chevronSmall(cv, X1 - 40, y + h / 2, C.dim);
+                },
+            });
+        });
+        if (!this.own) {
+            // the picture has no way behind a row: the old ones follow
+            const old = s.lost.concat(s.past);
+            if (old.length) out.push({ h: 46, draw: (y) => this.tx(cv, L(r.old ? 'pastThen' : 'past', old.length), X + 4, y + 34, SZ.row, C.text, { font: 'bold', maxW: BW }) });
+            return out.concat(this.rows(cv, r, { live: false, only: old }));
+        }
+        const closed = (key, title, note, run) => {
+            const h = note ? 80 : 64;
+            out.push({ h: h + 8, key, run, draw: (y) => {
+                S.row(cv, X, y, w, h);
+                this.tx(cv, title, X + 24, y + (note ? 35 : 41), SZ.row, C.text, { font: 'bold', maxW: w - 90 });
+                if (note) this.tx(cv, note, X + 24, y + 63, 20, C.dim, { maxW: w - 90 });
+                S.chevronSmall(cv, X1 - 40, y + h / 2, C.dim);
+            } });
+        };
+        if (s.lost.length) closed('lost', L('lost', s.lost.length), L('lostNote'), () => this.open({ v: 'old', what: 'lost', key: 'old' }));
+        if (s.past.length) closed('past', L(r.old ? 'pastThen' : 'past', s.past.length), '', () => this.open({ v: 'old', what: 'past', key: 'old' }));
+        return out;
+    }
+
+    /** What was closed on the first page, opened: the entries by unit, in words. */
+    old(cv, bottom, v) {
+        const r = this.m.shown, list = r ? this.sorted(r)[v.what] : [];
+        if (!list.length) { this.stack.pop(); this.main(cv, bottom); return; }
+        this.side(cv, L(v.what === 'lost' ? 'lostTitle' : 'pastTitle'), L(v.what === 'lost' ? 'lostNote' : r.old ? 'pastHintThen' : 'pastHint'));
+        this.list(cv, 'old', TOP, bottom, this.rows(cv, r, { live: true, only: list }));
+    }
+    /** For a workshop: every entry with its unit, code and address. */
+    tech(cv, bottom) {
+        const r = this.m.shown;
+        this.side(cv, L('master'), r ? L('readAt', this.time(r.at)) : '');
+        if (!r || !r.list.length) { this.middle(cv, bottom, L(r ? this.none(r) : 'historyEmpty'), '', 'list', null); return; }
+        this.list(cv, 'tech', TOP, bottom, this.rows(cv, r, { live: true, codes: true }));
+    }
+    /** «Ещё». */
+    more(cv) {
+        this.side(cv, L('more'), '');
+        const tile = (i, name, note, v) => {
+            const y = TOP + i * 116;
+            S.row(cv, X, y, BW, 104);
+            this.tx(cv, L(name), X + 24, y + 46, 26, '#ffffff', { font: 'bold', maxW: BW - 100 });
+            this.tx(cv, L(note), X + 24, y + 78, 20, C.dim, { maxW: BW - 100 });
+            S.chevronSmall(cv, X1 - 34, y + 52, C.dim);
+            cv.target(X, y, BW, 104, () => this.open(v), v.v, 14);
+        };
+        tile(0, 'history', 'historyNote', { v: 'history', key: 'history' });
+        tile(1, 'settings', 'settingsNote', { v: 'settings' });
+        tile(2, 'master', 'masterNote', { v: 'tech', key: 'tech' });
+    }
+
+    /**
+     * The rows of a list, by unit. o: { live: they open an entry, codes: with codes, addresses and who was not read (for a
+     * workshop), only: these entries and no others }.
+     */
+    rows(cv, r, o) {
+        const by = new Map(), out = [], live = !!o.live && this.own;
+        (o.only || r.list).forEach((x) => { if (!by.has(x.a)) by.set(x.a, []); by.get(x.a).push(x); });
         const now = (l) => (l.some((x) => x.st & 1) ? 0 : 1);
         // who did not answer, by name: above the list when it is the airbags, the brakes, the steering or the engine, else below it
-        const quiet = M.heard(r).unread, deaf = quiet.length ? this.wrap(cv, this.unread('unread', quiet, 6), SZ.note, BW - 60) : [], first = quiet.length > 0 && M.SAFETY.concat(M.ENGINE).indexOf(quiet[0]) >= 0;
+        const quiet = o.only ? [] : M.heard(r).unread, deaf = quiet.length ? this.wrap(cv, this.unread('unread', quiet, 6), SZ.note, BW - 60) : [], first = quiet.length > 0 && M.SAFETY.concat(M.ENGINE).indexOf(quiet[0]) >= 0;
         const line = { h: deaf.length * 29 + 30, draw: (y) => { cv.roundRect(X + 4, y + 8, 5, deaf.length * 29, 2.5, C.amber); deaf.forEach((s, i) => this.tx(cv, s, X + 24, y + 30 + i * 29, SZ.note, C.amber, { maxW: BW - 50 })); } };
         if (first) out.push(line);
         Array.from(by.keys()).sort((a, b) => now(by.get(a)) - now(by.get(b)) || a - b).forEach((a) => {
-            const u = M.unit(a, lang), l = by.get(a).slice().sort((x, y) => (y.st & 1) - (x.st & 1) || (x.code < y.code ? -1 : 1));
+            const u = M.unit(a, T.lang()), l = by.get(a).slice().sort((x, y) => (y.st & 1) - (x.st & 1) || (x.code < y.code ? -1 : 1));
             out.push({ h: 46, draw: (y) => {
-                const w = this.tx(cv, u.name || L('unitOf', u.hex), X + 4, y + 34, SZ.row, C.text, { font: 'bold', maxW: 800 });
-                this.tx(cv, [u.short, u.name ? u.hex : null].filter(Boolean).join(' · '), X + 4 + w + 14, y + 34, 20, C.label, { maxW: 300 });
-                this.tx(cv, N('faults', l.length), X1 - 20, y + 34, 20, C.label, { align: 'right', maxW: 200 });
+                const w = this.tx(cv, this.unitName(a), X + 4, y + 34, SZ.row, C.text, { font: 'bold', maxW: 800 });
+                if (o.codes) this.tx(cv, [u.short, u.name ? u.hex : null].filter(Boolean).join(' · '), X + 4 + w + 14, y + 34, 20, C.label, { maxW: 300 });
             } });
             l.forEach((x) => {
-                const mean = M.meaning(x, lang, m.handoff.texts()), tag = statusWord(x.st), rw = 236;
-                const lines = this.wrap(cv, !mean.text ? L('noText') : mean.sure === 'likely' ? L('maybe', mean.text) : mean.text, SZ.note, BW - 20 - rw - 36), h = Math.max(74, 28 + lines.length * 29);
+                const mean = this.mean(x), tag = statusWord(x.st), word = o.codes || !o.only || tag !== 'was', rw = word ? 236 : 50;
+                const lines = this.wrap(cv, this.sentence(x, mean), SZ.note, BW - 20 - rw - 36), h = Math.max(74, 28 + lines.length * 29);
                 out.push({
-                    h: h + 8, key: (live ? 'e:' : 'p:') + a + ':' + x.code, run: live && this.own ? () => this.open({ v: 'entry', a, code: x.code }) : null,
+                    h: h + 8, key: (live ? 'e:' : 'p:') + a + ':' + x.code, run: live ? () => this.open({ v: 'entry', a, code: x.code, codes: !!o.codes }) : null,
                     draw: (y) => {
                         S.row(cv, X, y, BW - 14, h);
                         lines.forEach((s, i) => this.tx(cv, s, X + 20, y + (h - lines.length * 29) / 2 + 22 + i * 29, SZ.note, mean.text ? C.text : C.dim, { maxW: BW - 20 - rw - 30 }));
-                        const tx = X1 - 14 - (live && this.own ? 44 : 20);
-                        this.tx(cv, L(r.old ? tag + 'Then' : tag), tx, y + h / 2 - 4, 20, (r.old ? THEN : TAG)[tag], { align: 'right', font: 'bold', maxW: rw - 10 });
-                        this.tx(cv, x.code, tx, y + h / 2 + 22, 20, C.label, { align: 'right', maxW: rw - 10 });
-                        if (live && this.own) S.chevronSmall(cv, X1 - 34, y + h / 2, C.dim);
+                        const tx = X1 - 14 - (live ? 44 : 20);
+                        if (word) this.tx(cv, L(r.old ? tag + 'Then' : tag), tx, y + h / 2 + (o.codes ? -4 : 8), 20, (r.old ? THEN : TAG)[tag], { align: 'right', font: 'bold', maxW: rw - 10 });
+                        if (o.codes) this.tx(cv, x.code, tx, y + h / 2 + 22, 20, C.label, { align: 'right', maxW: rw - 10 });
+                        if (live) S.chevronSmall(cv, X1 - 34, y + h / 2, C.dim);
                     },
                 });
             });
@@ -409,35 +506,38 @@ class Page {
     }
 
     /* ---------------- one entry ---------------- */
+    /** What it is, what to do, when it was seen; the unit's code and numbers only behind «Для мастера» (v.codes). */
     entry(cv, bottom, v) {
-        const m = this.m, lang = T.lang(), x = m.shown && m.shown.list.find((e) => e.a === v.a && e.code === v.code), u = M.unit(v.a, lang);
+        const m = this.m, x = m.shown && m.shown.list.find((e) => e.a === v.a && e.code === v.code), u = M.unit(v.a, T.lang());
         if (!x) { this.stack.pop(); this.main(cv, bottom); return; }
-        const mean = M.meaning(x, lang, m.handoff.texts()), tag = statusWord(x.st), kept = m.entry(x.a, x.code), n = m.shown.list.filter((e) => e.a === x.a).length;
-        let y = this.side(cv, u.name || L('unitOf', u.hex), [u.short, u.name ? u.hex : null, N('faults', n)].filter(Boolean).join(' · '));
-        S.danger(this, cv, LX, bottom - 82, LW, 72, L('clearUnit'), () => this.ask(x.a), 'clear', { disabled: !!m.busy || m.cannotRead() === 'moving', size: 22 });
-        // what it means
-        const lines = this.wrap(cv, mean.text || L('noText'), 28, BW - 260), more = [];
-        if (!mean.text) more.push([L('noTextNote'), C.dim]);
-        if (mean.sure === 'likely') more.push([L(mean.of === 'bmw' ? 'guessOther' : mean.of === 'claude' ? 'guessClaude' : 'guess'), C.dim]);
-        if (mean.by === 'server') more.push([L('fromServer'), C.dim]);
-        if (mean.care) more.push([L(mean.care === 'soon' ? 'careSoon' : 'careShow'), C.amber]);
-        const h1 = 40 + lines.length * 36 + more.length * 30;
-        y = TOP;
-        S.card(cv, X, y, BW, h1);
-        lines.forEach((s, i) => this.tx(cv, s, X + 24, y + 46 + i * 36, 28, mean.text ? '#ffffff' : C.dim, { font: 'bold', maxW: BW - 250 }));
-        this.tx(cv, x.code, X1 - 24, y + 44, SZ.row, C.label, { align: 'right', font: 'bold', maxW: 180 });
-        more.forEach((s, i) => this.tx(cv, s[0], X + 24, y + 42 + lines.length * 36 + i * 30, SZ.note, s[1], { maxW: BW - 48 }));
-        y += h1 + 12;
-        // what the unit says of it
-        const old = !!m.shown.old, what = tag === 'now' ? 'whatNow' : tag === 'seen' ? 'whatSeen' : 'whatWas';
-        const say = [[old ? L(what + 'Then', this.time(m.shown.at)) : L(what), (old ? THEN : TAG)[tag], 'bold']];
-        if (x.st & 0x80) say.push([L('lamp'), C.amber]);
-        if (tag !== 'now' && (x.st & 0x02)) say.push([L('bitDrive'), C.dim]);
-        if (x.st & 0x10) say.push([L('bitUntested'), C.dim]); else if (tag === 'was' && (x.st & 0x20)) say.push([L('bitSince'), C.dim]);
-        const h2 = 26 + say.length * 30;
-        S.card(cv, X, y, BW, h2);
-        say.forEach((s, i) => this.tx(cv, s[0], X + 24, y + 36 + i * 30, SZ.note, s[1], { font: s[2] || 'label', maxW: BW - 48 }));
-        y += h2 + 12;
+        const mean = this.mean(x), tag = statusWord(x.st), kept = m.entry(x.a, x.code), old = !!m.shown.old;
+        this.side(cv, this.unitName(x.a), v.codes ? [u.short, u.name ? u.hex : null].filter(Boolean).join(' · ') : '');
+        if (v.codes) S.danger(this, cv, LX, bottom - 82, LW, 72, L('clearUnit'), () => this.ask(x.a), 'clear', { disabled: !!m.busy || m.cannotRead() === 'moving', size: 22 });
+        const card = (y, title, lines, code) => {
+            const size = title ? 30 : 0, head = title ? this.wrap(cv, title, size, BW - 48 - (code ? 200 : 0), 'bold') : [], h = 28 + head.length * 38 + lines.length * 32;
+            S.card(cv, X, y, BW, h);
+            head.forEach((s, i) => this.tx(cv, s, X + 24, y + 48 + i * 38, size, mean.text ? '#ffffff' : C.text, { font: 'bold', maxW: BW - 40 - (code ? 200 : 0) }));
+            if (code) this.tx(cv, code, X1 - 24, y + 46, SZ.row, C.label, { align: 'right', font: 'bold', maxW: 180 });
+            lines.forEach((s, i) => this.tx(cv, s[0], X + 24, y + 40 + head.length * 38 + i * 32, s[3] || SZ.note, s[1], { font: s[2] || 'label', maxW: BW - 48 }));
+            return y + h + 12;
+        };
+        // what it is and what to do
+        const say = [], why = mean.text ? null : m.noText(x);
+        if (mean.care) say.push([L(mean.care === 'soon' ? 'careSoon' : 'careShow'), C.amber, 'bold', SZ.row]);
+        if (why) say.push([L('more_' + why), C.dim]);
+        if (mean.sure === 'likely') say.push([L(mean.of === 'bmw' ? 'guessOther' : mean.of === 'claude' ? 'guessClaude' : 'guess'), C.dim]);
+        if (v.codes && mean.by === 'server') say.push([L('fromServer'), C.dim]);
+        let y = card(TOP, mean.text || L('noText_' + why), say, v.codes ? x.code : null);
+        // when it was seen
+        const what = tag === 'now' ? 'whatNow' : tag === 'seen' ? 'whatSeen' : 'whatWas', since = m.since(x), when = [[old ? L(what + 'Then', this.time(m.shown.at)) : L(what), (old ? THEN : TAG)[tag], 'bold']];
+        if (x.st & 0x80) when.push([L('lamp'), C.amber]);
+        if (since) when.push([L('since', this.time(since)), C.dim]);
+        if (v.codes) {
+            if (tag !== 'now' && (x.st & 0x02)) when.push([L('bitDrive'), C.dim]);
+            if (x.st & 0x10) when.push([L('bitUntested'), C.dim]); else if (tag === 'was' && (x.st & 0x20)) when.push([L('bitSince'), C.dim]);
+        }
+        y = card(y, null, when, null);
+        if (!v.codes) { this.button(cv, X, bottom - 82, 300, 72, L('master'), () => { v.codes = true; this.kick(); }, 'master', { size: 22 }); return; }
         // the unit's own numbers
         const r = kept.r, h3 = bottom - 10 - y;
         if (h3 < 70) return;
@@ -449,7 +549,7 @@ class Page {
         else if (!r.ok) line(L(r.why === 'silent' ? 'unitQuiet' : 'unitLater'));
         else if (r.none) line(L('unitNothing'));
         else {
-            const row = (name, b) => { const w = this.tx(cv, L(name), X + 24, y, SZ.note, C.dim, { maxW: 200 }); this.tx(cv, bytes(b), X + 24 + Math.max(w + 20, 130), y, SZ.note, C.text, { maxW: BW - 200 }); y += 30; };
+            const row = (name, b) => { if (y < bottom - 16) { const w = this.tx(cv, L(name), X + 24, y, SZ.note, C.dim, { maxW: 200 }); this.tx(cv, bytes(b), X + 24 + Math.max(w + 20, 130), y, SZ.note, C.text, { maxW: BW - 200 }); } y += 30; };
             if (r.counters) row('counters', r.counters);
             if (r.record) row('record', r.record);
             line(L('forWorkshop'));
@@ -546,7 +646,7 @@ class Page {
         const then = (name) => (old ? name + 'Then' : name);
         const groups = [
             { n: out.gone.length, name: 'gone', note: 'goneNote', color: C.green, rows: count(out.gone) },
-            { n: out.back.length, name: 'cameBack', note: then(!active ? 'backWasNote' : active < out.back.length ? 'backSomeNote' : 'backNote'), arg: active, color: active && !old ? C.red : C.amber, rows: out.back.map((x) => [M.meaning(x, lang, this.m.handoff.texts()).text || unit(x.a), x.code, x.st & 1 ? '' : L(then('backWas'))]) },
+            { n: out.back.length, name: 'cameBack', note: then(!active ? 'backWasNote' : active < out.back.length ? 'backSomeNote' : 'backNote'), arg: active, color: active && !old ? C.red : C.amber, rows: out.back.map((x) => [this.mean(x).text || unit(x.a), '', x.st & 1 ? '' : L(then('backWas'))]) },
             { n: sum(out.kept), name: 'kept', note: 'keptNote', color: C.amber, rows: why(out.kept) },
         ].concat(out.unsure.length ? [{ n: sum(out.unsure), name: 'unsure', note: 'unsureNote', color: C.amber, rows: why(out.unsure) }] : []);
         const w = Math.floor((BW - 16 * (groups.length - 1)) / groups.length), h = bottom - 10 - y;
@@ -558,14 +658,14 @@ class Page {
             let ry = y + 96;
             if (!g.n) return;
             ry = this.note(cv, x + 22, ry, L(g.note, g.arg), w - 44, { size: 20, lines: 4 }) + 14;
-            const wrapped = g.rows.map((r) => ({ t: this.wrap(cv, r[0], 20, w - 44 - 90), k: r[1], sub: r[2] ? this.wrap(cv, r[2], 20, w - 44) : [] }));
+            const wrapped = g.rows.map((r) => ({ t: this.wrap(cv, r[0], 20, w - 44 - (r[1] ? 90 : 0)), k: r[1], sub: r[2] ? this.wrap(cv, r[2], 20, w - 44) : [] }));
             let left = wrapped.length;
             for (const r of wrapped) {
                 const rh = (r.t.length + r.sub.length) * 25 + 10;
-                if (ry + rh > y + h - (left > 1 ? 34 : 4)) { this.tx(cv, L('more', left), x + 22, ry + 12, 20, C.dim, { maxW: w - 44 }); break; }
-                r.t.forEach((s, j) => this.tx(cv, s, x + 22, ry + 12 + j * 25, 20, C.text, { maxW: w - 44 - 84 }));
+                if (ry + rh > y + h - (left > 1 ? 34 : 4)) { this.tx(cv, L('andMore', left), x + 22, ry + 12, 20, C.dim, { maxW: w - 44 }); break; }
+                r.t.forEach((s, j) => this.tx(cv, s, x + 22, ry + 12 + j * 25, 20, C.text, { maxW: w - 44 - (r.k ? 84 : 0) }));
                 r.sub.forEach((s, j) => this.tx(cv, s, x + 22, ry + 12 + (r.t.length + j) * 25, 20, C.amber, { maxW: w - 44 }));
-                this.tx(cv, r.k, x + w - 22, ry + 12, 20, C.label, { align: 'right', font: 'bold', maxW: 84 });
+                if (r.k) this.tx(cv, r.k, x + w - 22, ry + 12, 20, C.label, { align: 'right', font: 'bold', maxW: 84 });
                 ry += rh; left--;
             }
         });
@@ -594,7 +694,7 @@ class Page {
         this.list(cv, 'history', TOP, bottom, rows);
     }
     /** One line of the history, whole. */
-    past(cv, bottom, x) {
+    past(cv, bottom, x, v) {
         if (x.k === 'clear') {
             const e = (l) => l.map((y) => ({ a: y[0], code: y[1], st: y[2] })), u = (l) => l.map((k) => ({ a: k[0], why: k[1], nrc: k[2], n: k[3] }));
             this.result(cv, bottom, { target: x.t, stop: x.stop, at: x.at }, { gone: e(x.gone), back: e(x.back), kept: u(x.kept), unsure: u(x.unsure), unread: x.unread, checked: x.checked }, x, true);
@@ -603,7 +703,8 @@ class Page {
         const r = this.m.constructor.ofItem(x);
         this.side(cv, L(x.k === 'before' ? 'hBefore' : 'hRead'), this.time(x.at));
         if (!r.list.length) { this.nothing(cv, bottom, r); return; }
-        this.list(cv, 'past', TOP, bottom, this.rows(cv, r, false));
+        this.button(cv, LX, bottom - 82, LW, 72, L(v.codes ? 'masterHide' : 'master'), () => { v.codes = !v.codes; this.kick(); }, 'master', { size: 22 });
+        this.list(cv, 'past', TOP, bottom, this.rows(cv, r, { codes: !!v.codes }));
     }
 
     /* ---------------- the settings ---------------- */
@@ -703,6 +804,11 @@ function engine(cv, x, y, k, c) {
     cv.line(x - 2 * k, y - 16 * k, x - 2 * k, y - 23 * k, 3 * k, c);
     cv.line(x - 11 * k, y - 23 * k, x + 7 * k, y - 23 * k, 3 * k, c);
 }
+/** The sign of the first page: large. */
+const BIG = {
+    engine: (cv, x, y, c) => engine(cv, x, y, 1.9, c),
+    tick(cv, x, y, c) { cv.arc(x, y, 45, 51, 0, 360, c); cv.polyline([[x - 22, y + 2], [x - 6, y + 18], [x + 24, y - 16]], 6.5, c); },
+};
 /** The drawings of a page with nothing on it, about as large as the engine. */
 const DRAWN = {
     engine: (cv, x, y, c) => engine(cv, x, y, 1, c),

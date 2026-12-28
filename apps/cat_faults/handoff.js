@@ -9,8 +9,12 @@
  *     { v: 1, at, scope, units: [[address, type | null, 'ok' | 'refused' | 'silent']], list: [[address, code, status]],
  *       cleared: { at, units } | null }
  *   /dev/shm/cat-clusters-faults/in.json    Cat Clusters writes, this app reads
- *     { v: 1, at, texts: { '<address>:<CODE>': { ru, sure: 'known' | 'likely', care: 'soon' | 'show' | null, by } } }
+ *     { v: 1, at, texts: { '<address>:<CODE>': { ru, sure: 'known' | 'likely', care: 'soon' | 'show' | null, by } }, link, none }
  *       by: whose words they are, 'table' (the server's own) | 'bmw' | 'claude' | null
+ *       link (Cat Clusters 0.45.1): how it stands with the list of the time `at`: 'off' (no server is linked) | 'wait' (not
+ *         sent yet: no internet) | 'late' (the server did not take it, it is asked again) | 'done'
+ *       none: { '<address>:<CODE>': 'bmw' (asked, and BMW's own list has no such code) | 'many' (it has several, and nothing
+ *         to choose by) | 'soon' (the server is looking) | 'server' (it does not know) }: codes that got no text, and why
  *
  * One way each. What comes in is taken for anybody's: a folder that is no link and that only its owner can write to, a
  * file of that owner, at most 256 KiB, only texts for codes this app has asked about, only as plain text on the page.
@@ -18,6 +22,7 @@
  */
 const fs = require('fs');
 const path = require('path');
+const mono = require('./mono');
 const { writeSafe, readJson } = require('./files');
 
 const BASE = '/dev/shm', OUT_DIR = 'cat-faults', IN_DIR = 'cat-clusters-faults';
@@ -27,6 +32,9 @@ const CLEAR_MS = 400 * 86400000;
 const KEY = /^(\d{1,3}):([0-9A-F]{6})$/;
 const TEXTS = 'texts.json';
 const BY = ['table', 'bmw', 'claude'];
+const LINK = ['off', 'wait', 'late', 'done'], NONE = ['bmw', 'many', 'soon', 'server'];
+/** So long after a list was put out Cat Clusters may not have looked yet (it does so every 15 s): nothing is wrong. */
+const LOOK_MS = 40000;
 
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const plain = (o) => !!o && typeof o === 'object' && !Array.isArray(o);
@@ -51,6 +59,17 @@ function cleanTexts(x, wanted) {
     return out;
 }
 
+/** Why codes have no text, by key: words of ours only, the same keys as the texts'. */
+function cleanNone(x, wanted) {
+    const out = {};
+    if (!plain(x) || x.v !== 1 || !plain(x.none)) return out;
+    Object.keys(x.none).slice(0, 4000).forEach((k) => {
+        const m = KEY.exec(k);
+        if (m && Number(m[1]) <= 255 && String(Number(m[1])) === m[1] && NONE.indexOf(x.none[k]) >= 0 && wanted(k) && Object.keys(out).length < MAX_TEXTS) out[k] = x.none[k];
+    });
+    return out;
+}
+
 class Handoff {
     /** o: { dataDir, log, base (tests: instead of /dev/shm) } */
     constructor(o) {
@@ -62,10 +81,27 @@ class Handoff {
         this.stamp = null;
         this.warned = false;
         this._texts = cleanTexts(readJson(this.file, MAX_KEPT));
+        this.link = null;                        // what in.json says of the way: { at, state, none }, or null: nothing yet
+        this.since = mono();                     // when the page was opened or a list was put out last
     }
 
     /** The server's texts, by '<address>:<CODE>'. */
     texts() { return this._texts; }
+
+    /** Somebody looks at the page (again): Cat Clusters gets its time to answer. */
+    opened() { this.since = mono(); this.stamp = null; }
+
+    /**
+     * Why the entry k has no text now. at: the time of the newest list. 'wait' | 'late' | 'soon' | 'off' | 'nobody' (no word
+     * of Cat Clusters: it is not there, or older than 0.45.1) | 'bmw' | 'many' | 'server'.
+     */
+    why(k, at) {
+        const l = this.link, none = l && has(l.none, k) ? l.none[k] : null;
+        if (none === 'bmw' || none === 'many') return none;
+        if (!l) return mono() - this.since < LOOK_MS ? 'wait' : 'nobody';
+        if (l.state === 'off' || l.state === 'late') return l.state;
+        return l.state === 'wait' || l.at < at ? 'wait' : none || 'server';
+    }
 
     /**
      * Put a complete read (never a demo) where Cat Clusters finds it. cleared: the last clear this app knows, or null.
@@ -83,6 +119,7 @@ class Handoff {
         try {
             this._folder();
             writeSafe(path.join(this.out, 'out.json'), body, 0o644);
+            this.since = mono();
             return true;
         } catch (e) {
             if (!this.warned) this.log.warn('the list is not handed on: ' + (e && e.message || e));
@@ -99,8 +136,8 @@ class Handoff {
     }
 
     /**
-     * Look whether Cat Clusters has put texts there; wanted(key): is it about an entry this app has read? True when there
-     * are new ones. Never throws.
+     * Look whether Cat Clusters has put something there; wanted(key): is it about an entry this app has read? True when there
+     * are new texts, or a new word on why there are none. Never throws.
      */
     take(wanted) {
         try {
@@ -110,9 +147,10 @@ class Handoff {
             if (stamp === this.stamp) return false;
             this.stamp = stamp;
             if (!st.isFile() || st.uid !== dir.uid) return false;
-            const got = cleanTexts(readJson(file, MAX_IN, dir.uid), wanted);
+            const x = readJson(file, MAX_IN, dir.uid), got = cleanTexts(x, wanted), was = JSON.stringify(this.link);
+            if (plain(x) && x.v === 1 && LINK.indexOf(x.link) >= 0) this.link = { at: typeof x.at === 'number' ? x.at : 0, state: x.link, none: cleanNone(x, wanted) };
             const fresh = Object.keys(got).filter((k) => !has(this._texts, k) || JSON.stringify(this._texts[k]) !== JSON.stringify(got[k]));
-            if (!fresh.length) return false;
+            if (!fresh.length) return JSON.stringify(this.link) !== was;
             const all = Object.assign({}, this._texts, got), keys = Object.keys(all);
             keys.slice(0, Math.max(0, keys.length - MAX_TEXTS)).forEach((k) => { delete all[k]; });
             this._texts = all;
@@ -123,4 +161,4 @@ class Handoff {
     }
 }
 
-module.exports = { Handoff, cleanTexts, cleanText, OUT_DIR, IN_DIR };
+module.exports = { Handoff, cleanTexts, cleanText, cleanNone, OUT_DIR, IN_DIR };

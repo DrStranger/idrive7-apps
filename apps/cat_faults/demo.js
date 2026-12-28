@@ -3,7 +3,7 @@
  * demo.js - the example: a made-up car with the same doors as the real one (read, entry, clear), so every page can be
  * seen on a bench or with the ignition off. It knows neither the transport nor clear.js: nothing it does can reach a
  * car, whatever is pressed. The page marks all of it «ПРИМЕР», nothing of it is kept or handed on. The codes are of our
- * own public table (fault_table.js) and one that does not exist; they are nobody's readings.
+ * own public table (fault_table.js) and a few that do not exist; they are nobody's readings.
  */
 const mono = require('./mono');
 const { hold } = require('./hold');
@@ -11,12 +11,14 @@ const { hold } = require('./hold');
 const wait = (ms) => new Promise((res) => setTimeout(res, ms));
 const freeze = (list) => Object.freeze(list.map((x) => Object.freeze(x)));
 
-const DME = 18, EGS = 24, DSC = 41, BDC = 64, FZD = 86, HU = 99, SEAT = 109;
-const UNITS = [1, 16, DME, EGS, DSC, 48, BDC, FZD, 96, HU, SEAT, 120];
+const DME = 18, EGS = 24, DSC = 41, BDC = 64, FZD = 86, KOMBI = 96, HU = 99, SEAT = 109;
+const UNITS = [1, 16, DME, EGS, DSC, 48, BDC, FZD, KOMBI, HU, SEAT, 120];
 const SILENT = [67, 118];
 const FAULTS = [
     [DME, '1D2008', 0x2F], [DME, '140210', 0x28], [DSC, '480A12', 0xAF], [BDC, '80402F', 0x28], [BDC, '804081', 0x28],
-    [FZD, '801A55', 0x28], [HU, 'E1A2B3', 0x28], [SEAT, '802A1E', 0x24],
+    [FZD, '801A55', 0x28], [HU, 'B1A2B3', 0x28], [SEAT, '802A1E', 0x24],
+    // units that lost contact: one of our table, three made up
+    [EGS, 'CF0486', 0x28], [KOMBI, 'C0FFE1', 0x28], [KOMBI, 'C0FFE2', 0x28], [SEAT, 'E0FFE3', 0x28],
 ];
 const KEPT = {
     '18:1D2008': { counters: [0x01, 0x07, 0x02, 0x28], record: [0x01, 0x02, 0x40, 0x0A, 0x3C, 0x40, 0x0B, 0x51] },
