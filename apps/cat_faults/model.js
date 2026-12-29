@@ -25,6 +25,8 @@ const ASK_FRESH_MS = 120000, ASK_STALE_MS = 180000;
 const NOW_MS = 5 * 60000;
 /** After a clear the units get a moment before they are read again. */
 const SETTLE_MS = 1500;
+/** A unit checks some things only while driving, so an empty list this soon after a clear is not yet «no defects». */
+const ERASED_MS = 30 * 60000;
 /** Reasons of link.js that pass by themselves: nothing was sent. */
 const LATER = ['page', 'busy', 'speed', 'moving', 'asleep'];
 /** Times before this app was made are of a clock that nobody had set yet. */
@@ -112,6 +114,11 @@ class Model {
         if (this.demo) return 'example';
         const newest = this.history.items.find((i) => i.k !== 'clear');
         return this.handoff.why(x.a + ':' + x.code, newest ? newest.at : 0);
+    }
+    /** Was the list r read so soon after a clear that the units may not have checked everything again? */
+    erased(r) {
+        if (this.demo) return this.demo.erased;
+        return this.history.items.some((i) => i.k === 'clear' && r.at >= i.at && r.at - i.at < ERASED_MS);
     }
     /** Since when the reads in a row have had this entry, when that is longer than an hour before the list on the page; else null. */
     since(x) {

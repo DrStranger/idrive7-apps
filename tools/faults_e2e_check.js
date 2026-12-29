@@ -105,7 +105,7 @@ async function main() {
         return {
             act,
             open: () => act(async (ctx) => { await ctx.w.openPage(12000); return ctx.w.all(); }),
-            /** The whole of it with the finger: «Стереть старые записи», held for two seconds, until the new list is there. */
+            /** The whole of it with the finger: «Стереть все записи», held for two seconds, until the new list is there. */
             clearAll: () => act(async (ctx) => { while (ctx.w.page.top().v !== 'main') await ctx.w.tap('back'); await ctx.w.tap('clear', 500); await ctx.hold(2100, 90000); const r = ctx.w.model.result; const t = ctx.w.all(); await ctx.w.tap('tolist'); return { page: t, out: r && r.out, stop: r && r.run.stop }; }),
             read: () => act(async (ctx) => { while (ctx.w.page.top().v !== 'main') await ctx.w.tap('back'); await ctx.w.tap('read', 12000); return ctx.w.all(); }),
             page: (ms) => act(async (ctx, t) => { await ctx.w.run(t); return ctx.w.all(); }, ms === undefined ? 4000 : ms),
@@ -174,7 +174,7 @@ async function main() {
         return Buffer.concat([head, t].concat(parts));
     }
     const TEXT = 'Выдуманный датчик не отвечает.';
-    const PACK = () => packOf({ 'sgbd_index.json': { '63 0A0B63': 'INV' }, 'tables/variant/inv.json': { E1A2B3: 'Invented sensor', B0A2B4: 'Another invented one' }, 'tables/addr/63.json': { E1A2B3: 'Another invented one' }, 'tables/codes.json': {}, 'tables/ambiguous.json': {} });
+    const PACK = () => packOf({ 'sgbd_index.json': { '63 0A0B63': 'INV', '18 0A0B18': 'INV_EGS' }, 'tables/variant/inv_egs.json': { ABC0FF: 'Invented third one' }, 'tables/variant/inv.json': { E1A2B3: 'Invented sensor', B0A2B4: 'Another invented one' }, 'tables/addr/63.json': { E1A2B3: 'Another invented one' }, 'tables/codes.json': {}, 'tables/ambiguous.json': {} });
 
     /* ---------------- Cat Clusters' part ---------------- */
     /** o: { dir, port, key (paired already) | absent, off } */

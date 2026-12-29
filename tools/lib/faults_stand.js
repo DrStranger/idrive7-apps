@@ -46,6 +46,7 @@ const themes = require(path.join(KIT, 'themes.js'));
 const i18n = require(path.join(KIT, 'i18n.js'));
 const languages = require(path.join(KIT, 'hmi-language.js'));
 const { Page } = require(path.join(APP, 'page.js'));
+const GREEN = require(path.join(SHARED, 'page_style.js')).C.green;
 require(path.join(APP, 'main.js'));
 
 /** The kit's own Settings class, taken out of mgu.js (which itself needs BMW's SDK). */
@@ -128,11 +129,12 @@ async function world(o) {
     const canvas = d.canvas.bind(d);
     d.canvas = (cw, ch) => {
         const r = canvas(cw, ch);
-        w.seen = [];
+        w.seen = []; w.rings = [];
         w.clip = null;
         if (!r.watched) {
             r.watched = true;
-            const text = r.text, clip = r.clip, noclip = r.noclip;
+            const text = r.text, clip = r.clip, noclip = r.noclip, arc = r.arc;
+            r.arc = function (x, y, a, b, from, to, c) { w.rings.push(c); return arc.apply(this, arguments); };
             r.clip = function (x, y, cw1, ch1) { w.clip = { x, y, w: cw1, h: ch1 }; return clip.apply(this, arguments); };
             r.noclip = function () { w.clip = null; return noclip.apply(this, arguments); };
             r.text = function (s, x, y, size, c, opt) {
@@ -170,6 +172,8 @@ async function world(o) {
     w.texts = () => w.seen.map((t) => t.s);
     w.all = () => w.texts().join(' | ');
     w.has = (re) => re.test(w.texts().join(' ')) || w.seen.some((t) => re.test(t.s));
+    /** The green tick is on the page. */
+    w.tick = () => w.rings.indexOf(GREEN) >= 0;
     w.targets = () => (w.page1 && w.page1.targets) || [];
     w.target = (key) => w.targets().find((t) => t.key === key);
     /* the finger, in the page's px, and the controller: the kit's own handlers */

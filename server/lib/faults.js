@@ -361,7 +361,7 @@ function make(o) {
 
     /**
      * What these codes mean, for the car itself: Map(key -> { ru, sure, care, by }), or { none: why not }: 'soon' (nobody has looked yet, and the bridge is going to), 'many' (BMW
-     * has several texts and nothing to choose by), 'bmw' (its list was looked into and has no such code), 'server' (nothing else is known).
+     * has several texts and nothing to choose by), 'bmw' (this unit's own table was read and has no such code), 'server' (nothing else is known).
      */
     async function words(keys, typeOf) {
         const looked = new Set(), word = await dictOf(), priv = await privOf(keys, typeOf, looked), out = new Map(), asks = o.dirs().tg && why(await rs.readTgStatus(), cfg.now()) === null;

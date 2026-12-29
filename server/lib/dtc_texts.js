@@ -12,7 +12,8 @@
  *   const dtc = make({ dir, log, now });
  *   await dtc.refresh()                looks whether the files are there or have changed, and makes the index. One at a time, never rejects
  *   await dtc.of([{ key, unit, code, type }])  -> Map(key -> { ru, sure: 'known' | 'likely' } | { many: n }); a key that nothing is known of is not in it. Never rejects
- *                                      (list, looked): looked, a Set of the caller's, gets the keys that were really looked up, found or not
+ *                                      (list, looked): looked, a Set of the caller's, gets the keys whose unit has a table of its own type here, which was read: only of
+ *                                      these is «not found» a word about the code
  *   dtc.tagOf([{ unit, type }])        -> which private pack (shared/faults_pack.js) a car with these units would get, 16 hex digits; null: none, the files have nothing for them;
  *                                      true: the files are there and cannot be read now. Another tag only with other units, other types or other files
  *   await dtc.pack([{ unit, type }])   -> { tag, bytes, units, n } | null: the texts of these very types, whole; nothing by the address or by the code alone. Kept nowhere. Never rejects
@@ -346,15 +347,16 @@ function make(o) {
         return busy;
     }
 
-    /** For each of the list its text: { text, sure } | { many } | null. A part of the pack is unpacked once, and none is kept. */
-    async function inPack(P, list) {
+    /** For each of the list its text: { text, sure } | { many } | null; into tabled, a Set, the ids whose unit has a table of its own type. A part of the pack is unpacked once, and none is kept. */
+    async function inPack(P, list, tabled) {
         const { fh, st } = await openPlain(packFile, MAX.pack);
         try {
             if (sigOf(st) !== P.sig) throw refuse('changed');
             const out = new Map(), nameOf = (x) => { const k = hex2(x.unit) + ' ' + x.type; return x.type !== null && own(P.types, k) && typeof P.types[k] === 'string' && NAME_RE.test(P.types[k]) ? P.types[k].toLowerCase() : null; };
+            const tableOf = (x) => { const v = nameOf(x); return v && 'tables/variant/' + v + '.json'; };
             const text = (sure) => (v) => (typeof v === 'string' && v.trim() ? { text: v, sure } : null);
             const steps = [
-                [(x) => { const v = nameOf(x); return v && 'tables/variant/' + v + '.json'; }, text('known')],
+                [tableOf, text('known')],
                 [(x) => 'tables/addr/' + hex2(x.unit) + '.json', text('known')],
                 [() => 'tables/codes.json', text('likely')],
                 [() => 'tables/ambiguous.json', (v) => (Number.isSafeInteger(v) && v > 0 && v < 10000 ? { many: v } : null)]
@@ -372,6 +374,7 @@ function make(o) {
                     xs.forEach((x) => { const got = own(v, x.code) ? take(v[x.code]) : null; if (got) out.set(x.id, got); });
                 }
             }
+            list.forEach((x) => { const f = tableOf(x); if (f && (own(P.files, f) || own(P.split, f))) tabled.add(x.id); });
             return out;
         } finally { await fh.close().catch(() => {}); }
     }
@@ -462,13 +465,13 @@ function make(o) {
             const c = cur, kept = found;
             if (!c || !list.length) return out;
             const xs = list.map((x) => { const type = typeof x.type === 'string' && TYPE_RE.test(x.type) ? x.type : null; return { key: x.key, unit: x.unit, code: x.code, type, id: x.key + ':' + type }; });
-            const did = (x, g) => { if (looked) looked.add(x.key); if (g) out.set(x.key, g); };
+            const did = (x, k) => { if (looked && k.table) looked.add(x.key); if (k.g) out.set(x.key, k.g); };
             xs.forEach((x) => { if (kept.has(x.id)) did(x, kept.get(x.id)); });
             const todo = xs.filter((x) => !kept.has(x.id));
             if (!todo.length) return out;
-            const got = await inRussian(c.ru, await inPack(c.pack, todo));
+            const tabled = new Set(), got = await inRussian(c.ru, await inPack(c.pack, todo, tabled));
             if (kept.size + todo.length > KEEP) kept.clear();
-            todo.forEach((x) => { const g = got.get(x.id) || null; kept.set(x.id, g); did(x, g); });
+            todo.forEach((x) => { const k = { g: got.get(x.id) || null, table: tabled.has(x.id) }; kept.set(x.id, k); did(x, k); });
         } catch (e) {
             // the files were changed or taken away meanwhile: looked at anew at once, this answer goes without them
             trouble('pack', e.why || e.code || 'error');

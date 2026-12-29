@@ -254,7 +254,7 @@ BMW's own words for some 87 000 fault texts are in files that others have publis
 ### Why a code has no words
 
 Since 0.48.0 the answer to the car says so for every code without a text (`none`, API.md), and the app shows it in a line. From the car to the words there are these places where nothing would come: Cat Clusters is not there or not started; no server is linked; the car has no internet; the server is older, down or refuses the list;
-BMW's list has no such code, or several texts for it; Claude has not looked yet; the day's 500 codes or the 60 KiB are used up. For the last three but one the car asks again by itself.
+the table of that very unit has no such code, or BMW has several texts for it; the files have no table for that unit; Claude has not looked yet; the day's 500 codes or the 60 KiB are used up. For the last three but one the car asks again by itself.
 
 ### The private pack
 

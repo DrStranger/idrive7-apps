@@ -37,6 +37,7 @@ class Demo {
         this.speed = speed === undefined ? 1 : speed;
         this.faults = FAULTS.slice();
         this._last = null;
+        this.erased = false;
         this._stop = false;
         this.clear = { why: (t) => (this._last && this._of(t).length ? null : 'nothing'), confirmation: (t) => hold(t, () => ({ example: true })), run: (t, target, on) => this._clear(target, on), stop: () => { this._stop = true; } };
     }
@@ -80,6 +81,7 @@ class Demo {
             await this._wait(1500);
             if (a === REFUSES) units[a] = { how: 'refused', nrc: 0x22 }; else yes(a);
         }
+        this.erased = done.length > 0;
         this.faults = this.faults.filter((f) => done.indexOf(f[0]) < 0 || BACK.indexOf(f[0] + ':' + f[1]) >= 0);
         return { at: Date.now(), target, sent: 1, stop: this._stop ? 'stopped' : null, done: done.sort((x, y) => x - y), units, stuck: [] };
     }

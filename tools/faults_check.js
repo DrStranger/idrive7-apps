@@ -1186,7 +1186,7 @@ async function checkPost() {
     put('tg/out/faults.json', { v: 1, dict: { [C]: word(), [M2]: { at: NOW, ru: null }, [M9]: { at: NOW, ru: null } } });
     is(await whys(NOW + 3), [[X1], { [M2]: 'many', [M9]: 'bmw', [M7]: 'soon' }, undefined], '9 ... it has looked for two of them: BMW has several texts for one, none for the other');
     put('tg/out/status.json', { v: 1, on: true, why: null, bot: 'x', at: NOW, faults: { why: 'off', known: 0 } });
-    is((await whys(NOW + 3))[1], { [M2]: 'many', [M9]: 'bmw', [M7]: 'bmw' }, '9 ... Claude switched off: nobody looks, and nobody says so');
+    is((await whys(NOW + 3))[1], { [M2]: 'many', [M9]: 'bmw', [M7]: 'server' }, '9 ... Claude switched off: nobody looks, and nobody says so; of a unit that the files have no table for, nobody says what BMW has');
     fs.renameSync(at('dtc/in/' + DT.PACK), at('dtc/in/away')); await hook.dtc.refresh();
     is((await whys(NOW + 3))[1], { [X1]: 'server', [M2]: 'server', [M9]: 'server', [M7]: 'server' }, '9 ... and without the owner\'s files nobody says what BMW has');
     fs.renameSync(at('dtc/in/away'), at('dtc/in/' + DT.PACK)); await hook.dtc.refresh();
