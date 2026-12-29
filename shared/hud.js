@@ -2235,10 +2235,9 @@ class HudApp {
         this._rebuild();
     }
     /** A trial was passed and its choice is saved: what is up stays when it is that choice; else (it was picked for another
-     *  drive mode) the theme due now is built, while driving only at the next stop: a rebuild takes the speed away for a second. */
+     *  drive mode) the theme due now is built: a trial passes only in P. */
     ownPassed() {
         if (this._ownStays()) { this.askedName = this.activeName; this._status(); }
-        else if (this.ownUp && this._moving()) { this.rebuildAtStop = true; this._status(); }
         else this._rebuild();
     }
     _ownStays() {

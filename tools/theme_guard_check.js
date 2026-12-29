@@ -21,6 +21,7 @@
  *  10  the owner's own dashboards
  *  11  the table is the tree's (tools/theme_load.js --check)
  *  13  what joins a theme that was tried without it: the phone's map, the art of a holiday
+ *  14  one trial at a time: both displays, an own dashboard and a built-in theme, a full card
  *  12  the two losses a car had (28 Dec 2026): a theme 1.0 s old on the road, the renderer gone 4 s later and back after 18; one 234 s old as
  *      the head unit took everything down, the app too
  */
@@ -77,7 +78,7 @@ class Display {
 /* ---------------- a car ---------------- */
 let cur = null;
 const crc = require(path.join(SHARED, 'cluster_render_client.js'));
-(crc.ClusterRender || crc).prototype.status = function () { setImmediate(() => { if (this.ready) this._event({ ev: 'status', text: cur.status }); }); };
+(crc.ClusterRender || crc).prototype.status = function () { setImmediate(() => { if (this.ready && !cur.mute) this._event({ ev: 'status', text: cur.status }); }); };
 /** A run of the app: both engines over one guard. o: { dir, values, display, heavy, hud (false: no HUD's engine), version, fs, sig, own, lever, state, speed } */
 async function car(o) {
     o = o || {};
@@ -307,6 +308,28 @@ T[4] = async () => {
         C = await mk({ fs: full, first: 65000 }); on = true; r = await C.choose('panel', one); ok(r.why === 'full' && C.up() === 'track', '4 no room on the card: no trial', J(r)); C.stop(0); }
 };
 
+/** One trial at a time, on whichever display. */
+T[14] = async () => {
+    const K = { minimal: 'panel', boost: 'hud' }, tab = { panel: Object.assign({}, TABLE.panel, { minimal: [TABLE.panel.minimal[0], 0] }), hud: Object.assign({}, TABLE.hud, { boost: [TABLE.hud.boost[0], 0] }) };
+    for (const [a, b] of [['minimal', 'boost'], ['boost', 'minimal']]) {
+        const C = await car({ table: tab, first: 65000 }), r1 = await C.choose(K[a], a, 5000), r2 = await C.choose(K[b], b, 5000), now = [C.up(), C.hup()], tr = C.g.view().trial; await C.drive(90000);
+        ok(r1.trial && r2.trial && tr && tr.name === b && now.indexOf(a) < 0 && now.indexOf(b) >= 0 && C.up() === 'track' && C.hup() === 'sport' && C.g.need(K[a], a) === 'new' && C.g.need(K[b], b) === 'new' && !road(C, ['track']).length, '14 ' + a + ' on trial, then ' + b + ' on the other display: the first one leaves; neither goes on the road, neither is proved by driving', J([r1, r2, now, tr, C.up(), C.hup(), C.g.need(K[a], a)])); ok(!C.errors().length, '14 ... no error in the log', C.errors()[0]); C.stop(0);
+    }
+    // an own dashboard's trial and a built-in one's
+    const crypto = require('crypto'), take = async (C, id, rev) => { const d = D.blank(id); d.rev = rev || 1; d.name = 'Проба'; const b = Buffer.from(J(d)); await C.ud.take({ id, rev: d.rev, sha: crypto.createHash('sha256').update(b).digest('hex'), bytes: b.length, name: d.name, need: [] }, b); await C.ud.io; };
+    for (const [first, t, name] of [['own', 'hud', 'boost'], ['own', 'panel', 'minimal'], ['guard', 'hud', 'boost'], ['guard', 'panel', 'minimal']]) {
+        const C = await car({ own: true, table: tab, first: 65000 }); await take(C, 'u_aaaaaa'); let r;
+        if (first === 'own') { C.ud.choose('hudLayout', 'u_aaaaaa'); await C.wait(5000); r = await C.choose(t, name, 3000); } else { r = await C.choose(t, name, 5000); C.ud.choose('hudLayout', 'u_aaaaaa'); await C.wait(3000); }
+        const on = [C.ud.trialId(), C.g.view().trial && C.g.view().trial.name], up = [C.up(), C.hup()], good = first === 'own' ? on[0] === null && on[1] === name && up[t === 'hud' ? 1 : 0] === name && up[0] !== 'u_aaaaaa' : on[0] === 'u_aaaaaa' && on[1] === null && J(up) === J(['u_aaaaaa', 'sport']); await C.drive(5000);
+        ok(r.ok && r.trial && good && C.up() === 'track' && C.hup() === 'sport', '14 ' + (first === 'own' ? 'an own dashboard on trial, then ' + name : name + ' on trial, then an own dashboard') + ' (' + t + '): the second alone is on trial, and on the road neither', J([r, on, up, C.up(), C.hup()])); ok(!C.errors().length, '14 ... no error in the log', C.errors()[0]); C.stop(0);
+    }
+    // a newer version of the own dashboard he has waits: it does not take a trial he began away
+    { const C = await car({ own: true, table: tab, first: 3000 }); await take(C, 'u_aaaaaa'); C.ud.choose('hudLayout', 'u_aaaaaa'); await C.wait(63000); await C.drive(2000); await take(C, 'u_aaaaaa', 2); await C.park(200); const r = await C.choose('panel', 'minimal', 30000); ok(r.trial && C.up() === 'minimal' && C.g.view().trial && !C.ud.trialId(), '14 a newer version of his own dashboard waits its turn while he tries a theme', J([r, C.up(), C.g.view().trial, C.ud.trialId()])); C.stop(0); }
+    // the card is full at the second press on the same display: the first one is not left up without a trial
+    { const full = Object.create(fs); let on = false; full.openSync = (...x) => { if (on && !/^r/.test(String(x[1]))) throw Object.assign(new Error('no space'), { code: 'ENOSPC' }); return fs.openSync(...x); };
+        const C = await car({ table: Object.assign({}, tab, { panel: Object.assign({}, tab.panel, { drag: [tab.panel.drag[0], 0] }) }), fs: full, first: 65000 }); await C.choose('panel', 'minimal', 5000); on = true; const r = await C.choose('panel', 'drag', 3000); ok(r.why === 'full' && C.up() === 'track' && !C.g.view().trial, '14 no room on the card for the second one\'s mark: neither is up', J([r, C.up(), C.g.view()])); C.stop(0); }
+};
+
 T[5] = async () => {
     const live = async (o) => { const C = await car(Object.assign({ first: 65000 }, o)); return C; };
     // the display goes with the car
@@ -336,6 +359,12 @@ T[5] = async () => {
     ok(C.S.restarts === 1 && C.up() === 'off' && C.g.view().panel.held.code === 'car', '5 a theme that never lived here goes down as the car comes on: BMW\'s own', J([C.S.fell, C.g.view()]));
     C.lever('P'); await C.wait(60000); ok(C.S.restarts === 1 && C.up() === 'off', '5 ... nor in P by itself', J(C.S.fell));
     await C.choose('panel', 'gt3', 5000); ok(C.S.restarts === 2 && C.g.need('panel', 'gt3') === 'refused', '5 ... his press, and it goes down again: refused', J(C.g.view())); C.stop(0);
+    // an earlier loss holds the HUD: a later one that is taken back does not let it go
+    for (const how of ['the app dies 2 s after it', 'the car says off 3 s after it']) {
+        C = await car({ first: 1300, rpm: 0, state: 8, hud: true }); C.S.fall('on'); await C.wait(30000); C.state(10); await C.wait(20000); const a = [C.g.held('panel'), C.g.held('hud')]; C.g.doubt = {}; await C.choose('panel', 'track', 120000); const b = [C.up(), C.g.held('hud')]; C.S.dark = 20000; C.S.fall('head unit');
+        if (/dies/.test(how)) { await C.wait(2000); C = await again(C, undefined, { first: 30000, rpm: 0 }); } else { await C.wait(3000); C.state(12); await C.wait(200); C.state(5); await C.wait(60000); C.state(8); await C.wait(500); C.state(10); await C.wait(30000); }
+        ok(a[0] && a[1] && b[0] === 'track' && b[1] && C.up() === 'track' && C.g.held('hud') && C.hup() === 'off', '5 the HUD is held since an earlier loss, a later one is taken back (' + how + '): the cluster is back, the HUD still held', J([a, b, C.up(), C.hup(), C.g.view()])); C.stop(0);
+    }
     // the doubt is had once in seven days
     { const g = new ThemeGuard({ dataDir: folder(), table: TABLE, sig: () => '' }), day = 86400000, k = 'panel:gt3'; const a = [g._grace(k), g._grace(k)]; g.doubt[k] = Date.now() - 6 * day; a.push(g._grace(k)); g.doubt[k] = Date.now() - 8 * day; a.push(g._grace(k)); g.doubt[k] = 86400000; a.push(g._grace(k)); g.doubt[k] = Date.now() + day; a.push(g._grace(k));
         ok(J(a) === J([true, false, false, true, false, false]), '5 the benefit of the doubt: once in seven days, and none by a clock that was not set', J(a)); }
@@ -379,7 +408,7 @@ T[7] = async () => {
     C = await go({ first: 90000 }); await C.render(2000); await C.wait(700000); await C.render(2000); ok(C.up() === 'track', '7 ... eleven minutes later it is not', J(C.g.view())); C.stop(0);
     C = await go(); C.sig.v = 'r2'; await C.render(3000); await C.wait(1000); ok(C.up() === 'track' && C.hup() === 'sport' && !Object.keys(C.g.no).length, '7 an update of the renderer: no verdict, the themes are back', J([C.g.view(), C.logs.slice(-4)])); C.stop(0);
     C = await go(); await C.render(1000, [C.hud]); ok(C.up() === 'track' && C.hup() === 'sport' && !Object.keys(C.g.no).length, '7 it closes the HUD\'s connections alone, once: no verdict', J([C.g.view(), C.hup()]));
-    await C.wait(20000); await C.render(1000, [C.hud]); ok(C.hup() === 'off' && C.up() === 'track' && C.g.need('hud', 'sport') === 'refused', '7 ... again soon after: the HUD\'s theme is refused, the cluster\'s stays', J([C.g.view(), C.up(), C.hup()])); C.stop(0);
+    for (let i = 0; i < 3; i++) { await C.wait(20000); await C.render(1000, [C.hud]); } ok(C.hup() === 'sport' && C.up() === 'track' && !Object.keys(C.g.no).length, '7 ... three times more within two minutes: a restart of the cluster closes them all, so it was none', J([C.g.view(), C.up(), C.hup()])); C.stop(0);
     { C = await go(); C.hud._sizeFrom({ hud: [480, 240] }, 1); const h = C.hud; h.clients.forEach((c) => { c.sock = null; c.ready = false; c.connected = false; c.emit('disconnected'); }); await C.wait(500); h._sizeFrom({ hud: [800, 480] }, 1); h.clients.forEach((c) => c._open()); C.g.side.hud.lost && (C.g.side.hud.lost.size = 'other'); await C.wait(500); ok(C.hup() === 'sport' && !C.g.side.hud.hits.length, '7 the HUD has another size since: no verdict', J([C.g.view(), C.hup()])); C.stop(0); }
     // shut out
     C = await go({ first: 90000 }); C.h.client._event({ ev: 'quarantine', reason: 'x' }); C.h.client.emit('quarantine', 'x'); await C.wait(1000); ok(C.g.view().panel.held && C.g.view().hud.held && C.up() === 'off' && C.hup() === 'off', '7 shut out while we saw no loss: held, both', J(C.g.view())); C.stop(0);
@@ -403,6 +432,15 @@ T[8] = async () => {
     { let C = await car({ first: 65000 }); for (let i = 0; i < 4; i++) { C = await again(C, undefined, {}); await C.wait(6000); } ok(C.up() === 'track' && !C.g.held('panel'), '8 a theme that lived here is not refused for the app\'s deaths', J(C.g.view())); C.stop(0); }
     { let C = await car({ first: 65000, table: { panel: Object.assign({}, TABLE.panel, { gt3: ['abc', 0] }), hud: TABLE.hud } }); await C.choose('panel', 'gt3', 5000); C = await again(C, undefined, { lever: 'D', kmh: 60 }); await C.wait(6000);
         ok(C.up() === 'track' && C.g.need('panel', 'gt3') === 'refused' && C.g.view().last.code === 'died', '8 killed in a trial: refused, the theme from before', J([C.up(), C.g.view()])); C.stop(0); }
+    // ... and does not wait for P either, when the renderer knows of no loss; twice in a row it does
+    for (const ms of [14000, 45000]) {
+        let C = await car({ first: 65000 }); C = await again(C, undefined, { lever: 'D', kmh: 60, first: ms }); C = await again(C, undefined, { lever: 'D', kmh: 60 }); await C.wait(6000); const a = [C.up(), C.hup()]; C = await again(C, undefined, { lever: 'D', kmh: 60 }); await C.wait(6000); const b = [C.up(), C.hup()], w = C.g.view().panel.waits; await C.park(3000);
+        ok(J(a) === J(['track', 'sport']) && J(b) === J(['off', 'off']) && w && C.up() === 'track' && C.hup() === 'sport' && !Object.keys(C.g.no).length, '8 the app dies ' + ms / 1000 + ' s after its start on the road: what lived here is up again at once; the second death in a row waits for P', J([a, b, w, C.up(), C.g.view()])); C.stop(0);
+    }
+    { let C = await car({ first: 65000 }); C = await again(C, undefined, { lever: 'D', kmh: 60, first: 14000 }); C.S.mute = true; C = await again(C, undefined, { lever: 'D', kmh: 60 }); await C.wait(30000); const a = C.up(); await C.park(6000); ok(a === 'off' && C.up() === 'track', '8 ... a renderer that does not answer: P', J([a, C.up()])); C.stop(0); }
+    // the power goes between the two writes of a passed trial
+    { let C = await car({ table: { panel: Object.assign({}, TABLE.panel, { gt3: ['abc', 0] }), hud: TABLE.hud }, first: 65000 }); await C.choose('panel', 'gt3', 50000); const f = path.join(C.dir, 'guard', 'up.json'), mark = fs.readFileSync(f); await C.wait(15000); const done = !C.g.trial && !fs.existsSync(f); C.stop(); fs.writeFileSync(f, mark);
+        C = await again(C, undefined, { table: { panel: Object.assign({}, TABLE.panel, { gt3: ['abc', 0] }), hud: TABLE.hud }, lever: 'D', kmh: 60 }); await C.wait(6000); ok(done && C.up() === 'gt3' && !Object.keys(C.g.no).length, '8 the power cut as a trial is passed, its mark still on the card: passed is passed', J([done, C.up(), C.g.view()])); C.stop(0); }
     // waiting for P after the app died: a second restart of the app on the road does not end that
     { let C = await car({ first: 65000 }); await C.set('c_hudLayout', 'gt3', 1000); C = await again(C, undefined, { lever: 'D', kmh: 60 }); await C.wait(6000); C = await again(C, 0, { lever: 'D', kmh: 60 }); await C.wait(6000); const a = C.up(); await C.park(3000);
         ok(a === 'off' && C.up() === 'gt3' && !Object.keys(C.state0().hold).length, '8 the wait for P outlives a restart of the app', J([a, C.up(), C.state0().hold])); C.stop(0); }
@@ -475,6 +513,16 @@ T[10] = async () => {
     C = await again(C, 0, { lever: 'D', kmh: 60 }); await C.wait(5000); ok(C.up() === 'off', '10 ... and no other theme in its place after a restart', C.up());
     await C.park(3000); await take(C, 'u_aaaaaa', 2); await take(C, 'u_bbbbbb'); await C.wait(5000); ok(C.up() === 'off' && !C.ud.trialId(), '10 parked, nothing begins by itself, not a newer version of the one chosen either', J([C.up(), C.ud.view()])); C.ud.choose('hudLayout', 'u_bbbbbb'); await C.wait(2000); ok(C.up() === 'u_bbbbbb', '10 his press on another one is its trial, though the cluster is held', J([C.up(), C.g.view()]));
     C.S.fall('x'); await C.wait(30000); ok(C.up() === 'off' && st(C, 'u_bbbbbb') === 'refused' && !C.ud.trialId() && C.S.restarts === 2, '10 the cluster goes in that trial: refused at once, held', J([C.up(), C.ud.view()])); ok(!C.errors().length, '10 no error in the log', C.errors()[0]); C.stop(0);
+    // he drives off in the middle: like a built-in theme's trial
+    C = await car({ own: true, first: 65000 }); await take(C, 'u_aaaaaa'); C.ud.choose('hudLayout', 'u_aaaaaa'); await C.wait(30000); const was = C.up(); C.lever('D'); await C.wait(500); const now = C.up(); await C.drive(90000); ok(was === 'u_aaaaaa' && now === 'track' && C.up() === 'track' && !C.ud.trialId() && st(C, 'u_aaaaaa') === 'new' && !road(C, ['track']).length && C.store.get('c_hudLayout') === 'track', '10 the lever leaves P in the middle of its trial: the theme from before at once, it is not proved by driving', J([was, now, C.up(), C.ud.view()])); C.stop(0);
+    // the map's frame is drawn otherwise since 0.45.1: one that passed under the app before it is tried again, in P
+    { const d = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'server', 'web', 'src', 'dash', 'templates', 't_map.json'), 'utf8')), sums = (dir, fn) => { const f = path.join(dir, 'dash', 'state.json'), o = JSON.parse(fs.readFileSync(f, 'utf8')); Object.keys(o.items).forEach((k) => { o.items[k].sums = o.items[k].sums.map(fn); }); fs.writeFileSync(f, J(o)); }; d.id = 'u_aaaaaa'; const b = Buffer.from(J(d));
+        const has = async (fn) => { let N = await car({ own: true, first: 3000 }); await N.ud.take({ id: d.id, rev: d.rev, sha: crypto.createHash('sha256').update(b).digest('hex'), bytes: b.length, name: d.name, need: d.need || [] }, b); await N.ud.io; N.ud.choose('hudLayout', d.id); await N.wait(63000); const good = !N.ud.trialId() && N.up() === d.id; N.stop(0); if (fn) sums(N.dir, fn); N = await again(N, undefined, { lever: 'D', kmh: 60, first: 20000 }); N.good = good; return N; };
+        C = await has(null); ok(C.good && C.up() === 'u_aaaaaa', '10 an own dashboard with the map\'s frame that passed under this app: on the road at once', J([C.good, C.up()])); C.stop(0);
+        for (const [what, fn] of [['0.45.0', (x) => x.slice(0, 3).concat('0.45.0')], ['an app that drew it otherwise', (x) => x.slice(0, 4).concat('aaaaaaaaaaaa')]]) {
+            C = await has(fn); const road1 = C.up(); await C.park(3000); const tr = C.ud.trialId(), p = C.up(); await C.wait(62000); await C.drive(3000);
+            ok(C.good && road1 === 'track' && tr === 'u_aaaaaa' && p === 'u_aaaaaa' && !C.ud.trialId() && C.up() === 'u_aaaaaa' && !C.S.restarts, '10 ... that passed under ' + what + ': not on the road; its trial by itself in P, then it is there', J([C.good, road1, tr, p, C.up(), C.ud.view()])); C.stop(0);
+        } }
     C = await car({ own: true, first: 3000 }); await take(C, 'u_cccccc'); C.ud.choose('hudLayout', 'u_cccccc'); await C.wait(63000); await C.drive(90000); await C.render(2000); ok(C.up() === 'off' && C.kept === 0 && st(C, 'u_cccccc') === 'refused', '10 the renderer alone goes under an own one: refused at the first loss, as before', J([C.up(), C.kept, C.ud.view()])); C.stop(0);
     C = await car({ own: true, first: 3000 }); await take(C, 'u_dddddd'); C.ud.choose('hudLayout', 'u_dddddd'); await C.wait(63000); C.eng = 0; await C.wait(6000); C.S.dark = 40000; C.S.fall('x'); await C.wait(2000); const a = [C.up(), st(C, 'u_dddddd')]; C.state(3); await C.wait(60000); C.state(7); C.eng = 800; await C.wait(20000);
     ok(a[0] === 'off' && C.up() === 'u_dddddd' && st(C, 'u_dddddd') !== 'refused', '10 the car switching off takes the display 2 s earlier: the own one is there at the next start', J([a, C.up(), C.ud.view()])); C.stop(0);
@@ -507,8 +555,19 @@ T[12] = async () => {
     await ago(false, async (C) => { await C.wait(500); let N = await again(C, undefined, { lever: 'D', kmh: 30, first: 100 }); N.S.up = true; await N.wait(20000); await N.g.gone; N.S.fall('again'); await N.wait(500); const y = N.g.need('panel', 'track'); N = await again(N, undefined, { lever: 'D', kmh: 30 }); await N.wait(30000); ok(y === 'refused' && N.up() === 'off' && N.g.need('panel', 'track') === 'refused', '12 ... so twice in a row: refused', J([y, N.up(), N.g.view()])); N.stop(0); });
     // at the very moment of the loss: nothing of ours is left with cluster-render's client, which sends again whatever it holds
     { const C = await car({ first: 65000, lever: 'D', kmh: 60 }); const n = [C.h.widgets.size, C.A.h.widgets.size]; C.S.fall('x'); ok(n[0] > 0 && C.h.widgets.size === 0, '12 the layers are gone in the same breath as the display', J([n, C.h.widgets.size])); C.stop(0); }
-    // young, and the picture taken first: no excuse
-    { const C = await car({ first: 65000, lever: 'D', kmh: 60 }); await C.set('c_hudLayout', 'gt3', 2000); C.S.tell('panel', 'waiting', 'taken: by another'); await clock.tick(160); C.S.fall('x'); await C.wait(20000); ok(C.g.need('panel', 'gt3') === 'refused' && C.up() === 'off', '12 one 2 s old is refused, whoever took the picture first', J(C.g.view())); C.stop(0); }
+    // young, and the picture taken first: one that is not proved has no excuse; one that is comes back, once in seven days
+    const cut = async (C, dies) => { C.S.tell('panel', 'waiting', 'taken: fetch removed'); C.S.tell('hud', 'waiting', 'taken: fetch removed'); await clock.tick(150); C.S.dark = 40000; C.S.fall('head unit'); await clock.tick(dies); return again(C, undefined, { lever: 'D', kmh: 60, first: 60000 }); };
+    { const C = await car({ first: 65000 }); await C.choose('panel', 'bigmap', 2000); const N = await cut(C, 300); ok(N.g.need('panel', 'bigmap') === 'refused' && N.up() === 'off', '12 one on trial for 2 s is refused, whoever took the picture first', J(N.g.view())); N.stop(0); }
+    for (const [what, act] of [['put up 2 s before', (C) => C.set('c_hudLayout', 'gt3', 2000)], ['put up 45 s before', (C) => C.set('c_hudLayout', 'gt3', 45000)], ['its colours changed 5 s before', (C) => C.mode('sport', 5000)]]) {
+        let C = await car({ first: 65000, lever: 'D', kmh: 60 }); await act(C); const name = C.up(); C = await cut(C, 300);
+        ok(C.up() === name && C.hup() === 'sport' && !Object.keys(C.g.no).length && !C.g.held('panel'), '12 iDrive starts anew, the picture taken first, a proved theme ' + what + ': up again on the road, nothing asked', J([name, C.up(), C.g.view(), C.logs.slice(0, 5)]));
+        await C.set('c_hudLayout', name === 'gt3' ? 'track' : 'gt3', 3000); await C.set('c_hudLayout', name, 3000); C = await cut(C, 300); ok(C.up() === 'off' && C.g.need('panel', name) === 'refused', '12 ... the same again within seven days: refused', J([C.up(), C.g.view()])); C.stop(0);
+    }
+    // iDrive dies as on 28 Dec: the phone's map leaves first, that is no change of the theme
+    for (const [ms, dies] of [[2000, 300], [11100, 3000], [30000, 300], [59000, 3000]]) {
+        let C = await car({ first: 175000, lever: 'D', kmh: 60, values: { c_mapInTheme: true } }); await C.phone(true, 60000); const had = C.h.mapShown; await C.phone(false, ms); C = await cut(C, dies);
+        ok(had && C.up() === 'track' && C.hup() === 'sport' && !Object.keys(C.g.no).length, '12 the phone\'s map left ' + ms / 1000 + ' s before iDrive started anew: Track is up again on the road, nothing asked', J([had, C.up(), C.g.view(), C.logs.slice(0, 5)])); C.stop(0);
+    }
 };
 
 T[13] = async () => {
@@ -525,8 +584,11 @@ T[13] = async () => {
     let C = await car({ values: MAP, first: 3000 }); await C.choose('panel', 'bigmap', 70000); await C.phone(true); await C.wait(20000); const inP = C.h.mapShown; await C.drive(3000); const out = C.h.mapShown; await C.park(15000); const again15 = C.h.mapShown; await C.wait(70000); await C.drive(5000);
     ok(inP && !out && !again15 && C.h.mapShown && C.state0().parts['panel:bigmap'].map === true && C.files().join() === 'state.json', '13 the map joins in P, goes with the lever, and stays once it was in for a minute', J([inP, out, again15, C.h.mapShown, C.state0().parts, C.files()]));
     C = await again(C, 0, { lever: 'D', kmh: 60 }); await C.phone(true); await C.wait(3000); ok(C.up() === 'bigmap' && C.h.mapShown, '13 ... on the next drive at once'); C.stop(0);
+    // three short stops: the seconds in P add up, and the page knows how many are left
+    C = await car({ values: MAP, first: 3000 }); await C.choose('panel', 'bigmap', 70000); await C.drive(3000); await C.phone(true); const none = C.g.view().panel.stand, left = []; for (const ms of [45000, 45000]) { await C.park(1000); left.push(C.g.view().panel.stand); await C.wait(ms - 1000); left.push(C.g.view().panel.stand); await C.drive(5000); left.push(C.h.mapShown); } await C.park(36000); await C.drive(3000);
+    const near = (a, b) => Math.abs(a - b) <= 2000; ok(near(none, 80000) && near(left[0], 79000) && near(left[1], 35000) && !left[2] && near(left[3], 54000) && near(left[4], 10000) && !left[5] && C.h.mapShown && C.g.view().panel.stand === null, '13 three stops of 45 s, 45 s and 36 s are enough for the phone\'s map: the seconds with it add up, and the page has what is left', J([none, left, C.h.mapShown, C.g.view()])); C.stop(0);
     // the phone in the trial: 20 s without the map, then with it, one minute in all
-    C = await car({ values: MAP, first: 3000 }); await C.phone(true); await C.choose('panel', 'm', 15000); const bare = [C.h.mapShown, C.g.view().trial.left]; await C.wait(15000); const joined = [C.h.mapShown, C.g.view().trial.left]; await C.wait(25000); const mid = !!C.g.view().trial; await C.wait(9000);
+    C = await car({ values: MAP, first: 3000 }); await C.phone(true); await C.choose('panel', 'm', 15000); const wait = C.g.view().trial.mapIn; ok(wait >= 4000 && wait <= 6000, '13 a trial with the phone: the page knows in how many seconds the map comes', wait); const bare = [C.h.mapShown, C.g.view().trial.left]; await C.wait(15000); const joined = [C.h.mapShown, C.g.view().trial.left]; await C.wait(25000); const mid = !!C.g.view().trial; await C.wait(9000);
     ok(!bare[0] && joined[0] && joined[1] <= 31000 && joined[1] >= 29000 && mid && !C.g.view().trial && C.g.need('panel', 'm') === null && C.state0().parts['panel:m'].map === true, '13 a trial with the phone: 20 s without the map, the rest with it, 60 s in all', J([bare, joined, mid, C.g.view(), C.state0().parts])); await C.drive(5000); ok(C.h.mapShown && !C.g.view().panel.bare, '13 ... and the map is there on the road'); C.stop(0);
     C = await car({ values: MAP, first: 3000 }); await C.choose('panel', 'bigmap', 50000); await C.phone(true); await C.wait(15000); const late = C.g.view().trial; await C.wait(20000); ok(late && late.left > 10000 && !C.g.view().trial && C.state0().parts['panel:bigmap'].map === true, '13 the phone comes 50 s into it: 30 s with the map all the same', J([late, C.g.view()])); C.stop(0);
     // Track ran on a car with it

@@ -12,9 +12,9 @@
  *   for the engine   has(id) -> a good file is there; load(id) -> { layout }, throws; title(id); trialId() -> the one on trial, drawn
  *                    instead of the choice; broke(id, code, why): it could not be drawn, or the renderer went away under it;
  *                    lost(): the renderer went away under a trial as the car switched on or off; same(id): what is drawn is what load(id)
- *                    would give; picked(key): a theme was picked elsewhere; quiet:
+ *                    would give; picked(key): a theme was picked elsewhere; aside(rebuild): a built-in theme's trial begins (theme_guard.js); quiet:
  *                    a choice being written by us, not to be drawn anew
- *   for the page     view(); choose(key, id); again(id, key); keep(); back(); seen(); picture(id); onChange(fn)
+ *   for the page     view(); choose(key, id); again(id, key); back(); seen(); picture(id); onChange(fn)
  *   for the job      offer(list) -> the ones to fetch; take(item, body) -> null | a code; report() -> { h, e }; told(e)
  *
  * What a file goes through:
@@ -23,9 +23,11 @@
  *             never stored: its sum and the reason are remembered, so it is not fetched again and the site can say why
  *   new       <id>.new.json. Nothing draws it by itself. Chosen for the first time, parked, it gets a trial
  *   trial     60 s on the real cluster, counted only while it can be seen there (hud.js ownShown): the demo drive with a warning in the plate, or, when it is a newer version of the dashboard that is
- *             chosen anyway, the car's own data. The choice itself is not touched until the trial is passed, so whatever goes
- *             wrong (a fault, the app dying, «Вернуть») the theme from before is simply there again
- *   good      <id>.good.json: passed. From then on it is a theme like the others: also while driving, also by drive mode
+ *             chosen anyway, the car's own data. Only with the lever in P: it ends as the lever leaves it, like a built-in theme's. The choice itself
+ *             is not touched until the trial is passed, so whatever goes wrong (a fault, the app dying, «Вернуть») the theme from before is
+ *             simply there again
+ *   good      <id>.good.json: passed. From then on it is a theme like the others: also while driving, also by drive mode. Good as it was drawn
+ *             then: state.json keeps a sum of its shaders, and an app that draws them otherwise makes it new again (_aged)
  *   refused   its sum is in state.json and no byte of it is drawn again, unless he presses «Попробовать ещё» while parked
  *
  * A trial is failed by: a throw while it is built or painted, a layer cluster-render can't draw, and one loss of the renderer.
@@ -56,6 +58,7 @@ const path = require('path');
 const RecStore = require('./rec_store');
 const AlertsDemo = require('./alerts_demo');
 const Core = require('./dash/index');
+const FxParts = require('./fx_parts');
 
 const MAX = 12;                       // dashboards in the car (server/DASH.md)
 const BYTES = 65536;                  // of one file
@@ -104,7 +107,8 @@ class UserDash {
         this.hud = null;
         // id -> { id, good, fresh, bads, sums, skip, seen, gone, coming }. good, fresh: null or { id, sha, rev, name, body, proof (null: not
         // looked at in this run; else { code }, null when it may be drawn) }; bads: the refusals, the newest last { sha, rev, code,
-        // name, app, told }; sums: [sha, rev, name, app] of the files we wrote, app: the version that has checked it to the end; skip: the sum he turned down with «Вернуть»; seen: the sum
+        // name, app, told }; sums: [sha, rev, name, app, drawn] of the files we wrote, app: the version that has checked it to the end, drawn: the sum
+        // of the shaders it passed its trial with ('': none, or before 0.45.1); skip: the sum he turned down with «Вернуть»; seen: the sum
         // he has seen in the list; coming: files on their way to the card
         this.items = new Map();
         this.noroom = new Map();         // id -> rev: fetched, and the card had no room for it
@@ -116,6 +120,7 @@ class UserDash {
         this.quiet = false;
         this.leaving = false;
         this.drawnSha = null;            // the bytes the engine drew last
+        this.drawnFp = '';               // ... and those with their shaders (theme_guard.js: what it was up with)
         this.lived = new Set();          // the sums that were up for MARK_MS in this run
         this.mark = null;                // the sum .loading names now
         this.markT = null;
@@ -243,7 +248,7 @@ class UserDash {
             const bads = (Array.isArray(k.bads) ? k.bads : []).filter((b) => isObj(b) && sha(b.sha) && typeof b.code === 'string' && /^[a-z0-9_-]{1,32}$/.test(b.code)).slice(-BADS)
                 .map((b) => ({ sha: b.sha, rev: isInt(b.rev, 0, 999) ? b.rev : 0, code: b.code, name: nameOf(b.name), app: String(b.app || '').slice(0, 24), told: b.told === true }));
             st.items[id] = {
-                sums: (Array.isArray(k.sums) ? k.sums : []).filter((x) => Array.isArray(x) && sha(x[0])).slice(-4).map((x) => [x[0], isInt(x[1], 0, 999) ? x[1] : 0, nameOf(x[2]), String(x[3] || '').slice(0, 24)]),
+                sums: (Array.isArray(k.sums) ? k.sums : []).filter((x) => Array.isArray(x) && sha(x[0])).slice(-4).map((x) => [x[0], isInt(x[1], 0, 999) ? x[1] : 0, nameOf(x[2]), String(x[3] || '').slice(0, 24), String(x[4] || '').slice(0, 12)]),
                 bads, skip: sha(k.skip), seen: sha(k.seen), gone: k.gone === true,
             };
         });
@@ -316,7 +321,9 @@ class UserDash {
                 if (!c.ok) code = codeOf(c.errors);
                 else if (p.doc.id !== f.id) code = 'check';           // another dashboard's file under this one's name
                 else {
-                    this.core.compile(p.doc);
+                    const ws = this.core.compile(p.doc).layout.widgets;
+                    f.drawn = shaOf(FxParts.drawn(ws)).slice(0, 12);
+                    f.rim = ws.some((w) => w.type === 'rim');
                     f.rev = p.doc.rev; f.name = nameOf(p.doc.name);
                 }
                 if (code && typeof p.doc.name === 'string') f.name = nameOf(p.doc.name);
@@ -326,6 +333,22 @@ class UserDash {
         if (sum && !code && !known) { sum[3] = this.version; this._save(); }
         f.proof = { code };
         return code;
+    }
+    /**
+     * A good file passed its trial with other shaders than this app draws it with: it is new again, on the road the default theme shows, and its
+     * trial comes by itself at the first stop in P, as a newer version's does. Up to 0.45.0 nobody wrote down what a trial had: all shaders an own
+     * dashboard has are the same since, but the map's frame. -> true: it was one.
+     */
+    _aged(it) {
+        const f = it.good, s = f && it.sums.find((x) => x[0] === f.sha), was = s && s[4];
+        if (!f || !f.proof || f.proof.code || was === f.drawn) return false;
+        if (!was && !f.rim) { if (s) { s[4] = f.drawn; this._save(); } return false; }
+        this._say('info', 'a good one is drawn otherwise by this version of the app: its trial again');
+        f.redrawn = true;
+        it.good = null;
+        if (!it.fresh || this._refused(it, it.fresh)) it.fresh = f;
+        this._changed();
+        return true;
     }
     /** The refusal of file f, or null. */
     _refused(it, f) { return (f && it.bads.find((b) => b.sha === f.sha)) || null; }
@@ -338,7 +361,7 @@ class UserDash {
         const it = this.items.get(id);
         if (!it || !it.good || this._refused(it, it.good)) return false;
         const code = this._proof(it.good);
-        if (!code) return true;
+        if (!code) return !this._aged(it);
         // a good one this version of the app does not take any more
         this._bad(it, it.good, code);
         this._save();
@@ -368,6 +391,7 @@ class UserDash {
             if (this.markT.unref) this.markT.unref();
         }
         this.drawnSha = f.sha;
+        this.drawnFp = f.sha.slice(0, 8) + String(f.drawn || '').slice(0, 8);
         return { layout };
     }
     /** What is up is what load(id) would give now: a choice that names it needs no new layers. */
@@ -414,6 +438,8 @@ class UserDash {
 
     /** A theme, the switch or «по режимам» changed by someone else: that is the choice now, the trial is over without a word. */
     picked() { if (this.trial && !this.quiet) this._left('another choice', false); }
+    /** The trial of a built-in theme begins: one at a time. rebuild: it is on the HUD, and nobody else draws the cluster anew. */
+    aside(rebuild) { if (this.trial) this._left('another trial', rebuild); }
 
     /* ---------------- the trial ---------------- */
 
@@ -454,12 +480,12 @@ class UserDash {
 
     /** key: the setting it is for; null: a newer version of the one chosen anyway (auto), on the car's own data. */
     _start(it, f, key, auto) {
-        if (this.trial) this._left('another trial', false);
-        const code = this._proof(f);
+        const code = this._proof(f), h = this.hud, was = this.trial;
         if (code) { this._bad(it, f, code); this._save(); this._changed(); return { why: 'refused', code }; }
-        if (this._markOn(it.id, f.sha)) { this.full = true; this._changed(); return { why: 'full' }; }
+        if (h.guard) h.guard.aside();
+        if (was) this._left('another trial', false);
+        if (this._markOn(it.id, f.sha)) { this.full = true; if (was) h.ownAgain(); this._changed(); return { why: 'full' }; }
         this.full = false;
-        const h = this.hud;
         const t = this.trial = { id: it.id, file: f, key, auto: !!auto, at: mono(), up: 0, dark: 0, demo: false, plate: null };
         it.seen = f.sha;
         this._say('info', 'a trial begins' + (auto ? ' (a newer version of the chosen one)' : '') + ', ' + f.body.length + ' bytes');
@@ -508,14 +534,16 @@ class UserDash {
         if (rebuild && this.hud) this.hud.ownAgain();
         this._changed();
     }
-    /** 60 s on the glass without a fault, or «Оставить». */
-    _pass(why) {
+    /** 60 s on the glass without a fault. */
+    _pass() {
         const t = this.trial, h = this.hud, it = t && this.items.get(t.id);
         if (!t || !it) return;
         this._over();
         this._markOff();                 // before the rest is written: a power cut from here on leaves it new, never refused
         this.lived.add(t.file.sha);
         it.bads = it.bads.filter((b) => b.sha !== t.file.sha && b.rev > t.file.rev);
+        it.sums.filter((x) => x[0] === t.file.sha).forEach((x) => { x[4] = t.file.drawn; });
+        t.file.redrawn = false;
         if (it.good !== t.file) {
             it.good = t.file;
             if (it.fresh === t.file) it.fresh = null;
@@ -524,15 +552,14 @@ class UserDash {
             this._write(() => RecStore.writeFileAtomic(this._path(it.id, 'good'), t.file.body, this._opts()).then((err) => err || (it.fresh || it.coming ? null : this._unlink(this._path(it.id, 'new')))))
                 .then((err) => { if (err) this._say('warn', 'a passed one stays new on the card: ' + (err.code || err.message)); });
         } else this._save();
-        this._say('info', 'the trial is passed (' + why + ')');
+        this._say('info', 'the trial is passed');
         this.last = { id: t.id, name: t.file.name, code: null, at: Date.now() };
-        // now it is the choice; the engine keeps what is up, or waits for a stop when another theme is due (hud.js ownPassed)
+        // now it is the choice; the engine keeps what is up, or builds the theme that is due (hud.js ownPassed)
         this.quiet = true;
         try { if (t.key) this._set(t.key, t.id); } finally { this.quiet = false; }
         h.ownPassed();
         this._changed();
     }
-    keep() { if (this.trial) this._pass('kept'); }
     /** «Вернуть»: what was before; a newer version he turns down is not tried by itself again. */
     back() {
         const t = this.trial;
@@ -564,14 +591,14 @@ class UserDash {
         const h = this.hud, t = this.trial;
         if (!h) return;
         if (t) {
-            const away = h.ownHeld();
-            if (h.activeName !== t.id || (away && away !== 'notready')) return this._left('the cluster is not ours', true);
+            const away = h.ownAway();
+            if (away === 'moving' || away === 'notP') return this._left('the car is not in P any more', true);
+            if (h.activeName !== t.id || away === 'held') return this._left('the cluster is not ours', true);
             // its seconds count only while it is really on the glass: passed unseen, it would come again at every start
             const now = mono(), step = Math.min(STEP_MS, now - t.at), up = h.ownShown();
             t.at = now;
-            if (up) { t.up += step; t.dark = 0; if (t.up >= TRIAL_MS) this._pass('60 s'); return; }
+            if (up) { t.up += step; t.dark = 0; if (t.up >= TRIAL_MS) this._pass(); return; }
             t.dark += step;
-            if (h.ownMoving()) return this._left('it can not be seen, and the car drives', true);
             if (t.dark >= UNSEEN_MS) this._left('it could not be seen', true);
             return;
         }
@@ -583,14 +610,15 @@ class UserDash {
                 const code = this._proof(f);
                 if (code) { this._bad(lazy, f, code); this._save(); }
             });
+            this._aged(lazy);
             this._changed();
             return;
         }
         this._leave();
         // a newer version of what he chose: its trial at the first stop with the lever in P
         const id = h.ownWanted(), it = id ? this.items.get(id) : null, f = it && it.fresh;
-        // (0.45.1: never by itself while the guard holds the cluster back after a loss, theme_guard.js)
-        if (f && !this._refused(it, f) && it.skip !== f.sha && !it.gone && !this.shaken.has(f.sha) && h.ownAway() === null && !(h.guard && h.guard.held(h.target))) this._start(it, f, null, true);
+        // (0.45.1: never by itself while the guard holds the cluster back after a loss or tries a theme he picked, theme_guard.js)
+        if (f && !this._refused(it, f) && it.skip !== f.sha && !it.gone && !this.shaken.has(f.sha) && h.ownAway() === null && !(h.guard && (h.guard.trial || h.guard.held(h.target)))) this._start(it, f, null, true);
     }
     /** Deleted on the site: they go while the car stands, and what they were chosen for gets its default theme. */
     _leave() {
@@ -660,9 +688,9 @@ class UserDash {
             this._changed();
             return Promise.resolve(code);
         }
-        const sums = it.sums, next = sums.concat([[f.sha, f.rev, f.name, this.version]]).filter((s, i, a) => i === a.length - 1 || s[0] !== f.sha).slice(-4);
+        const sums = it.sums, next = sums.concat([[f.sha, f.rev, f.name, this.version, '']]).filter((s, i, a) => i === a.length - 1 || s[0] !== f.sha).slice(-4);
         // the good one's sum never falls out of the last four
-        if (it.good && !next.some((s) => s[0] === it.good.sha)) next[0] = [it.good.sha, it.good.rev, it.good.name, it.good.proof && !it.good.proof.code ? this.version : ''];
+        if (it.good && !next.some((s) => s[0] === it.good.sha)) next[0] = [it.good.sha, it.good.rev, it.good.name, it.good.proof && !it.good.proof.code ? this.version : '', (sums.find((s) => s[0] === it.good.sha) || [])[4] || ''];
         it.sums = next;
         if (!was) this.items.set(x.id, it);
         it.coming++;
@@ -739,7 +767,7 @@ class UserDash {
         const t = this.trial;
         return {
             items, news, full: this.full, checked: this.checked, last: this.last,
-            trial: t ? { id: t.id, name: t.file.name, key: t.key, auto: t.auto, left: Math.max(0, TRIAL_MS - t.up), demo: t.demo && !!this.hud && this.hud.demoPlaying(), moving: !!this.hud && this.hud.ownMoving() } : null,
+            trial: t ? { id: t.id, name: t.file.name, key: t.key, auto: t.auto, left: Math.max(0, TRIAL_MS - t.up), demo: t.demo && !!this.hud && this.hud.demoPlaying(), redrawn: !!t.file.redrawn } : null,
         };
     }
     /** He looked at the list: the main screen's lines are done (the news, and what the last trial came to). */

@@ -7,6 +7,7 @@
  *                 layer with the type's own shader (shaders.js). as: { u_rpm: 'u_v' }: the name a value has in this part;
  *                 set: what this part alone is told once
  *   count(w)      how many layers that is
+ *   drawn(widgets) the shaders these widgets are drawn by, as one text (user_dash.js: has a dashboard been tried as it is drawn now?)
  *   Layers        those layers as one: what hud.js and glide.js say to a widget's layer goes to the parts that have use for it
  *
  * Why (0.45.1). An app's shaders are drawn by the instrument cluster's own renderer, which has a watchdog: too much work in
@@ -1132,6 +1133,16 @@ const count = (w) => { const p = parts(w); return p ? p.length : 1; };
 const named = (fs) => { const out = {}; fs.replace(/^uniform\s+\w+\s+(\w+)/gm, (m, n) => { out[n] = n; return m; }); return out; };
 
 /**
+ * The shaders these widgets are drawn by, each with the size of its layer (comments and blanks apart), as one text: what an own dashboard
+ * passed its trial with (user_dash.js). A widget without a shader of ours (a text, a picture) says nothing.
+ */
+function drawn(widgets) {
+    const out = new Set(), add = (fs, l) => out.add(l.w + 'x' + l.h + ' ' + String(fs).replace(/\/\/.*$/gm, '').replace(/\s+/g, ' '));
+    (widgets || []).forEach((w) => { const list = parts(w); if (list) list.forEach((p) => add(p.fs, p)); else if (Object.prototype.hasOwnProperty.call(shaders, w.type)) add(shaders[w.type], w); });
+    return Array.from(out).sort().join('\n');
+}
+
+/**
  * A widget's layers behind the calls one layer takes (cluster_render_client.js): `ref` is any of them, a uniform goes to the
  * parts that declare it, what is true of the layer (visible, opacity) to all of them.
  */
@@ -1167,4 +1178,4 @@ class Layers {
     stop(ref, id) { this.list.forEach((l) => { if (l.anims[id]) { this.base.stop(l.ref, l.anims[id]); delete l.anims[id]; } }); }
 }
 
-module.exports = { parts, count, Layers };
+module.exports = { parts, count, drawn, Layers };

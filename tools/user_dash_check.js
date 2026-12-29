@@ -102,7 +102,9 @@ async function car(o) {
 }
 /** The same card, another run of the app; how the last one ended: 0 clean, 1 an uncaught error, undefined: killed. */
 async function again(C, end, o) { if (end === undefined) { C.E.stop(); clearInterval(C.ud.timer); clearTimeout(C.ud.markT); C.ud.timer = null; } else C.stop(end); return car(Object.assign({ dir: C.dir, values: C.store.values }, o)); }
-const good = async (C, d, key) => { const r = await C.take(d); C.ud.choose(key || 'hudLayout', d.id); await C.wait(300); C.ud.keep(); await C.wait(300); return r; };
+/** The trial's 60 s are nearly over: the rest of them, and what follows. (The whole minute is waited for in rows 3, 4 and 7.) */
+const pass = async (C) => { if (C.ud.trial) C.ud.trial.up = UserDash.TRIAL_MS - 100; await C.wait(600); };
+const good = async (C, d, key) => { const r = await C.take(d); C.ud.choose(key || 'hudLayout', d.id); await C.wait(300); await pass(C); return r; };
 
 /** An fs whose power goes at the n-th change of the disk (0: never); a write under way leaves half of it. calls: the changes so far. */
 function cutFs(n) {
@@ -262,30 +264,26 @@ T[3] = async () => {
     C.h._build = b0;
     C.stop();
 
-    // «Оставить», «Вернуть»
-    for (const [what, act, up, st, set] of [['«Оставить» after 5 s', 'keep', 'u_aaaaaa', 'good', 'u_aaaaaa'], ['«Вернуть»', 'back', 'gt3', 'new', 'gt3']]) {
-        const B = await car(); await B.take(doc('u_aaaaaa', 1)); B.ud.choose('hudLayout', 'u_aaaaaa'); await B.wait(5000);
-        B.ud[act](); await B.wait(300);
-        ok(B.up() === up && B.item('u_aaaaaa').state === st && B.store.values.c_hudLayout === set && !B.ud.view().trial && !B.h.demoPlaying() && !fs.existsSync(path.join(B.dir, 'dash', '.loading')), '3 ' + what + ': ' + st + ', ' + up + ' on the cluster', J([B.up(), B.ud.view()]));
-        if (act === 'back') { const r2 = B.ud.choose('hudLayout', 'u_aaaaaa'); await B.wait(200); ok(r2.trial === true && B.up() === 'u_aaaaaa', '3 turned down, and chosen again: another trial'); }
-        B.stop();
-    }
+    // «Вернуть»; and nothing makes it good sooner than its 60 s
+    { const B = await car(); await B.take(doc('u_aaaaaa', 1)); B.ud.choose('hudLayout', 'u_aaaaaa'); await B.wait(5000);
+        ok(typeof B.ud.keep === 'undefined', '3 no way to keep it before its 60 s are over'); B.ud.back(); await B.wait(300);
+        ok(B.up() === 'gt3' && B.item('u_aaaaaa').state === 'new' && B.store.values.c_hudLayout === 'gt3' && !B.ud.view().trial && !B.h.demoPlaying() && !fs.existsSync(path.join(B.dir, 'dash', '.loading')), '3 «Вернуть»: new, gt3 on the cluster', J([B.up(), B.ud.view()]));
+        const r2 = B.ud.choose('hudLayout', 'u_aaaaaa'); await B.wait(200); ok(r2.trial === true && B.up() === 'u_aaaaaa', '3 turned down, and chosen again: another trial'); B.stop(); }
     // the switch was off
     { const B = await car({ values: { c_on: false } }); await B.take(doc('u_aaaaaa', 1)); B.ud.choose('hudLayout', 'u_aaaaaa'); await B.wait(500);
-        const a = [B.up(), B.store.values.c_on]; B.ud.keep(); await B.wait(200);
-        ok(same(a, ['u_aaaaaa', false]) && B.store.values.c_on === true && B.up() === 'u_aaaaaa', '3 with the cluster\'s switch off: shown on trial, the switch goes on when it is kept', J(a)); B.stop(); }
+        const a = [B.up(), B.store.values.c_on]; await pass(B);
+        ok(same(a, ['u_aaaaaa', false]) && B.store.values.c_on === true && B.up() === 'u_aaaaaa', '3 with the cluster\'s switch off: shown on trial, the switch goes on when it is passed', J(a)); B.stop(); }
     // a drive begins in the middle
     { const B = await car(); await B.take(doc('u_aaaaaa', 1)); B.ud.choose('hudLayout', 'u_aaaaaa'); await B.wait(300); await B.wait(7700);
         const demo = B.h.demoPlaying(); let n = 0; const b1 = B.h._build; B.h._build = function (x) { n++; return b1.call(this, x); };
-        B.h.demo.real.live.stage = 'D'; await B.go(20, 300);
-        ok(demo && !B.h.demoPlaying() && !B.h.alerts.demo.playing() && B.up() === 'u_aaaaaa' && B.ud.view().trial && B.h.car.data().speed === 20 && n === 0, '3 driving off ends the demo at once; the dashboard stays, with the car\'s own speed', J([B.up(), B.h.car.data().speed, n]));
-        await B.go(60, 53000);
-        ok(B.ud.has('u_aaaaaa') && B.store.values.c_hudLayout === 'u_aaaaaa' && n === 0, '3 and is passed on the road, without a rebuild', J([n, B.ud.view()])); B.stop(); }
+        B.h.demo.real.live.stage = 'D'; await B.go(0, 300); const at = B.up(); await B.go(60, 70000);
+        ok(demo && !B.h.demoPlaying() && !B.h.alerts.demo.playing() && at === 'gt3' && B.up() === 'gt3' && !B.ud.view().trial && B.h.car.data().speed === 60, '3 the lever leaves P: the demo and the trial end at once, the theme from before is there', J([at, B.up(), B.h.car.data().speed, n]));
+        ok(!B.ud.has('u_aaaaaa') && B.item('u_aaaaaa').state === 'new' && B.store.values.c_hudLayout === 'gt3', '3 and it is not passed on the road: its trial is still to come', J(B.ud.view()));
+        B.h.demo.real.live.stage = 'P'; await B.go(0, 5000); const by = B.ud.view().trial, r3 = B.ud.choose('hudLayout', 'u_aaaaaa'); await B.wait(300); const left = B.ud.view().trial; ok(!by && r3.trial === true && left && left.left > 59000, '3 parked again: nothing by itself, his press begins the whole minute anew', J([by, r3, left])); B.stop(); }
     // picked for another drive mode
     { const B = await car({ values: { c_byMode: true, c_inComfort: 'gt3', c_inSport: 'track' } }); B.h.driveMode = 'comfort'; B.h._rebuild(); await B.take(doc('u_aaaaaa', 1));
-        B.ud.choose('inSport', 'u_aaaaaa'); await B.wait(300); await B.wait(2700); await B.go(50, 58000);
-        const road = B.up(); await B.go(0, 500);
-        ok(road === 'u_aaaaaa' && B.up() === 'gt3' && B.store.values.c_inSport === 'u_aaaaaa' && B.store.values.c_inComfort === 'gt3', '3 picked for SPORT while in COMFORT: it stays up on the road and gives way at the next stop', J([road, B.up()])); B.stop(); }
+        B.ud.choose('inSport', 'u_aaaaaa'); await B.wait(3000); const on = B.up(); await B.wait(62000);
+        ok(on === 'u_aaaaaa' && B.up() === 'gt3' && B.store.values.c_inSport === 'u_aaaaaa' && B.store.values.c_inComfort === 'gt3', '3 picked for SPORT while in COMFORT: on trial at once, passed, and COMFORT\'s own is back', J([on, B.up()])); B.stop(); }
 };
 
 T[4] = async () => {
@@ -466,6 +464,15 @@ T[6] = async () => {
     // a newer app checks more than the one that took the file
     { const C = await car(); await good(C, doc('u_aaaaaa', 1)); const chk = D.check; C.stop(); D.check = (d) => ({ ok: false, errors: [{ code: 'area' }], warnings: [], cost: null });
         try { const N = await car({ dir: C.dir, values: C.store.values }); await N.wait(1500); ok(N.up() === 'track' && N.item('u_aaaaaa').state === 'refused' && N.item('u_aaaaaa').code === 'area' && N.ud.canRetry('u_aaaaaa') === false, '6 a good file the next version of the app finds too heavy: not drawn, no «Попробовать ещё»', J([N.up(), N.ud.view()])); N.stop(); } finally { D.check = chk; } }
+    // what it passed its trial with: up to 0.45.0 nobody wrote that down; the map's frame alone is drawn otherwise since
+    const sums = (dir, fn) => { const f = path.join(dir, 'dash', 'state.json'), o = JSON.parse(fs.readFileSync(f, 'utf8')); Object.keys(o.items).forEach((k) => { o.items[k].sums = o.items[k].sums.map(fn); }); fs.writeFileSync(f, J(o)); return o; };
+    { const C = await car(); await good(C, doc('u_aaaaaa', 1)); C.stop(); const f = path.join(C.dir, 'dash', 'state.json'), was = JSON.parse(fs.readFileSync(f, 'utf8')).items.u_aaaaaa.sums[0]; sums(C.dir, (x) => x.slice(0, 4));
+        const N = await car({ dir: C.dir, values: C.store.values, lever: 'D' }); await N.wait(1500); const now = JSON.parse(fs.readFileSync(f, 'utf8')).items.u_aaaaaa.sums[0];
+        ok(was.length === 5 && /^[0-9a-f]{12}$/.test(was[4]) && N.up() === 'u_aaaaaa' && same(now, was), '6 one that passed under an older app and is drawn as then: on the road at once, and from now on it is written down', J([was, now, N.up()])); N.stop();
+        sums(C.dir, (x) => x.slice(0, 4).concat('0123456789ab')); const M = await car({ dir: C.dir, values: C.store.values, lever: 'D' }); await M.wait(1500); const road = [M.up(), M.item('u_aaaaaa').state]; M.h.demo.real.live.stage = 'P'; await M.wait(2500); const t = M.ud.view().trial; await M.wait(61000);
+        ok(same(road, ['track', 'new']) && t && t.auto && t.redrawn && M.up() === 'u_aaaaaa' && M.item('u_aaaaaa').state === 'good' && JSON.parse(fs.readFileSync(f, 'utf8')).items.u_aaaaaa.sums[0][4] === was[4], '6 one that is drawn otherwise by this app: not on the road, its trial by itself in P, then good again', J([road, t, M.up(), M.ud.view()])); M.stop();
+        const K = await car({ dir: C.dir, values: C.store.values, lever: 'D' }); await K.wait(1500); ok(K.up() === 'u_aaaaaa', '6 ... and at the next start it is there', K.up()); K.stop(); }
+    { const C = await car(); await good(C, doc('u_aaaaaa', 1)); C.h.demo.real.live.stage = 'D'; await C.take(doc('u_aaaaaa', 2)); C.stop(); sums(C.dir, (x) => x.slice(0, 4).concat('0123456789ab')); const M = await car({ dir: C.dir, values: C.store.values }); await M.wait(2500); const t = M.ud.view().trial, sha2 = M.ud.trial && M.ud.trial.file.rev; ok(t && sha2 === 2, '6 ... a newer version of it waits as well: that one is tried', J([t, sha2])); M.stop(); }
     // damaged on the card
     for (const [what, hurt, st] of [
         ['a flipped byte in the good file', (d) => { const p = path.join(d, 'u_aaaaaa.good.json'), b = fs.readFileSync(p); b[b.length >> 1] ^= 1; fs.writeFileSync(p, b); }, null],
@@ -508,8 +515,8 @@ T[7] = async () => {
     { const C = await car(); await good(C, doc('u_aaaaaa', 1)); await C.wait(11000); await C.take(doc('u_bbbbbb', 1)); C.ud.choose('hudLayout', 'u_bbbbbb'); await C.wait(2000); await C.lose(true); await C.wait(300);
         ok(C.up() === 'u_aaaaaa' && C.ud.has('u_aaaaaa') && C.item('u_bbbbbb').state === 'refused', '7 lost in the trial of another one: what was shown before is back, not refused', J([C.up(), C.ud.report()])); C.stop(); }
     // three more sent while a trial runs
-    { const C = await car(); await C.take(doc('u_aaaaaa', 1)); C.ud.choose('hudLayout', 'u_aaaaaa'); await C.wait(2000); await C.take(doc('u_aaaaaa', 2)); await C.wait(1000); C.ud.keep(); await C.wait(300); const it = C.ud.items.get('u_aaaaaa');
-        ok(it.good && it.good.rev === 1 && it.fresh && it.fresh.rev === 2 && same(files(C.dir).filter((f) => f !== '.loading'), ['state.json', 'u_aaaaaa.good.json', 'u_aaaaaa.new.json']) && sha(fs.readFileSync(path.join(C.dir, 'dash', 'u_aaaaaa.good.json'))) === file(doc('u_aaaaaa', 1)).x.sha, '7 a newer one came during the trial: what was kept is what he saw, the newer one waits', J([files(C.dir), it.good && it.good.rev])); C.stop(); }
+    { const C = await car(); await C.take(doc('u_aaaaaa', 1)); C.ud.choose('hudLayout', 'u_aaaaaa'); await C.wait(2000); await C.take(doc('u_aaaaaa', 2)); await C.wait(1000); await pass(C); const it = C.ud.items.get('u_aaaaaa');
+        ok(it.good && it.good.rev === 1 && it.fresh && it.fresh.rev === 2 && same(files(C.dir).filter((f) => f !== '.loading'), ['state.json', 'u_aaaaaa.good.json', 'u_aaaaaa.new.json']) && sha(fs.readFileSync(path.join(C.dir, 'dash', 'u_aaaaaa.good.json'))) === file(doc('u_aaaaaa', 1)).x.sha, '7 a newer one came during the trial: what is good is what he saw, the newer one waits', J([files(C.dir), it.good && it.good.rev])); C.stop(); }
     // deleted on the site
     { const C = await car({ values: { c_byMode: true, c_inSport: 'gt3', c_inEco: 'gt3' } }); C.h.driveMode = 'comfort'; C.h._rebuild(); await good(C, doc('u_aaaaaa', 1), 'inComfort'); C.store.set('c_inSport', 'u_aaaaaa'); C.store.set('c_inHybrid', 'u_aaaaaa'); C.h.demo.real.live.stage = 'D'; await C.go(60, 500);
         C.ud.offer([]); await C.go(60, 5000); const road = C.up();
@@ -522,10 +529,10 @@ T[8] = async () => {
     const v1 = doc('u_aaaaaa', 1), v2 = doc('u_aaaaaa', 2), s1 = file(v1).x.sha, s2 = file(v2).x.sha;
     const steps = {
         'a first file comes': { before: async () => {}, step: async (C) => { await C.take(v1); }, may: ['none', 'new1', 'bad1'] },        // bad1: cut in the moment it is checked, as if the app had died of it
-        'its trial begins and is kept': { before: async (C) => { await C.take(v1); }, step: async (C) => { C.ud.choose('hudLayout', 'u_aaaaaa'); await C.wait(500); C.ud.keep(); await C.wait(300); }, may: ['new1', 'bad1', 'good1'] },
+        'its trial begins and is passed': { before: async (C) => { await C.take(v1); }, step: async (C) => { C.ud.choose('hudLayout', 'u_aaaaaa'); await C.wait(500); await pass(C); }, may: ['new1', 'bad1', 'good1'] },
         'its trial fails': { before: async (C) => { await C.take(v1); }, step: async (C) => { C.ud.choose('hudLayout', 'u_aaaaaa'); await C.wait(300); await C.lose(); await C.wait(300); }, may: ['new1', 'bad1'], after: 'bad1' },
         'a newer version comes': { before: async (C) => { await good(C, v1); }, step: async (C) => { await C.take(v2); }, may: ['good1', 'good1 new2', 'good1 bad2'] },
-        'the newer one is passed': { before: async (C) => { await good(C, v1); await C.take(v2); }, step: async (C) => { C.ud.choose('hudLayout', 'u_aaaaaa'); await C.wait(500); C.ud.keep(); await C.wait(300); }, may: ['good1 new2', 'good1 bad2', 'good2'] },
+        'the newer one is passed': { before: async (C) => { await good(C, v1); await C.take(v2); }, step: async (C) => { C.ud.choose('hudLayout', 'u_aaaaaa'); await C.wait(500); await pass(C); }, may: ['good1 new2', 'good1 bad2', 'good2'] },
         'it is deleted on the site': { before: async (C) => { await good(C, v1); }, step: async (C) => { C.ud.offer([]); await C.wait(2500); }, may: ['good1', 'none'] },
     };
     for (const name of Object.keys(steps)) {

@@ -35,7 +35,7 @@ module.exports = function make(root) {
     }
     const add = (fn, ms, args, every) => {
         if (typeof fn !== 'function') return new Handle(0);
-        const id = ++seq, d = Math.max(1, Number(ms) || 0);
+        const id = ++seq, d = Math.max(1, (every && clock.light && Number(ms) < 200 ? 500 : Number(ms)) || 0);
         q.set(id, { at: now + d, ms: d, fn, args, every });
         return new Handle(id);
     };
@@ -59,12 +59,15 @@ module.exports = function make(root) {
         thrown,
         /** Another moment (night), before an engine is made. */
         at(ms) { now = ms; },
+        /** For weeks at a time (tools/theme_guard_life_check.js): what repeats faster than 5 times a second does it twice a second. */
+        light: false,
+        clearAll() { q.clear(); },
         NOON,
         async tick(ms) {
             const end = now + (ms || 0);
             for (;;) {
                 let best = null, bestId = 0;
-                q.forEach((t, id) => { if (t.at <= end && (!best || t.at < best.at || (t.at === best.at && id < bestId))) { best = t; bestId = id; } });
+                for (const [id, t] of q) if (t.at <= end && (!best || t.at < best.at || (t.at === best.at && id < bestId))) { best = t; bestId = id; }
                 if (!best) break;
                 now = Math.max(now, best.at);
                 if (best.every) best.at = now + best.ms; else q.delete(bestId);
