@@ -471,7 +471,10 @@ T[6] = async () => {
         ok(was.length === 5 && /^[0-9a-f]{12}$/.test(was[4]) && N.up() === 'u_aaaaaa' && same(now, was), '6 one that passed under an older app and is drawn as then: on the road at once, and from now on it is written down', J([was, now, N.up()])); N.stop();
         sums(C.dir, (x) => x.slice(0, 4).concat('0123456789ab')); const M = await car({ dir: C.dir, values: C.store.values, lever: 'D' }); await M.wait(1500); const road = [M.up(), M.item('u_aaaaaa').state]; M.h.demo.real.live.stage = 'P'; await M.wait(2500); const t = M.ud.view().trial; await M.wait(61000);
         ok(same(road, ['track', 'new']) && t && t.auto && t.redrawn && M.up() === 'u_aaaaaa' && M.item('u_aaaaaa').state === 'good' && JSON.parse(fs.readFileSync(f, 'utf8')).items.u_aaaaaa.sums[0][4] === was[4], '6 one that is drawn otherwise by this app: not on the road, its trial by itself in P, then good again', J([road, t, M.up(), M.ud.view()])); M.stop();
-        const K = await car({ dir: C.dir, values: C.store.values, lever: 'D' }); await K.wait(1500); ok(K.up() === 'u_aaaaaa', '6 ... and at the next start it is there', K.up()); K.stop(); }
+        const K = await car({ dir: C.dir, values: C.store.values, lever: 'D' }); await K.wait(1500); ok(K.up() === 'u_aaaaaa', '6 ... and at the next start it is there', K.up()); K.stop();
+        // turned down: from then on it waits for his press, and the page says so (page_dash.js fault)
+        sums(C.dir, (x) => x.slice(0, 4).concat('0123456789ab')); const W = await car({ dir: C.dir, values: C.store.values }); await W.wait(2500); const w = [W.ud.view().trial && W.ud.view().trial.auto, W.item('u_aaaaaa').waits]; W.ud.back(); await W.wait(5000);
+        ok(same(w, [true, false]) && !W.ud.view().trial && W.item('u_aaaaaa').waits === true && W.up() === 'track', '6 ... turned down: no trial by itself any more', J([w, W.ud.view(), W.up()])); W.stop(); }
     { const C = await car(); await good(C, doc('u_aaaaaa', 1)); C.h.demo.real.live.stage = 'D'; await C.take(doc('u_aaaaaa', 2)); C.stop(); sums(C.dir, (x) => x.slice(0, 4).concat('0123456789ab')); const M = await car({ dir: C.dir, values: C.store.values }); await M.wait(2500); const t = M.ud.view().trial, sha2 = M.ud.trial && M.ud.trial.file.rev; ok(t && sha2 === 2, '6 ... a newer version of it waits as well: that one is tried', J([t, sha2])); M.stop(); }
     // damaged on the card
     for (const [what, hurt, st] of [
@@ -482,6 +485,8 @@ T[6] = async () => {
         const C = await car(); await good(C, doc('u_aaaaaa', 1)); C.stop(); hurt(path.join(C.dir, 'dash'));
         const N = await car({ dir: C.dir, values: C.store.values }); await N.wait(300); const it = N.item('u_aaaaaa'), want = N.ud.offer([file(doc('u_aaaaaa', 1)).x]).length;
         ok(st ? it && it.state === st && N.up() === 'u_aaaaaa' && want === 0 : !it && N.up() === 'track' && want === 1, '6 ' + what + ': ' + (st ? 'drawn, checked again' : 'dropped, the default theme, and fetched again'), J([it, N.up(), want, N.logs])); N.stop();
+        // ... and what is written from then on knows the file: the start after it is no other
+        if (st) { const f = path.join(C.dir, 'dash', 'state.json'); N.ud._save(); await N.ud.io; const M = await car({ dir: C.dir, values: C.store.values }); await M.wait(300); ok(JSON.parse(fs.readFileSync(f, 'utf8')).items.u_aaaaaa.sums.length === 1 && M.up() === 'u_aaaaaa' && M.item('u_aaaaaa').state === 'good', '6 ' + what + ', written anew: the start after it has the dashboard as well', J([M.ud.view(), M.up(), M.logs])); M.stop(); }
     }
 };
 

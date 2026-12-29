@@ -182,6 +182,8 @@ class UserDash {
             if (names.indexOf(id + '.new.json') >= 0) it.fresh = read(id, 'new');
             // the trial was passed and the power went before the rename: the same bytes as `new`, a trial more does no harm
             if (it.good && it.fresh && it.good.sha === it.fresh.sha) { this._unlink(this._path(id, 'new')); it.fresh = null; }
+            // state.json was gone: the sums of what lies here, or the next start would take these files for damaged ones
+            [it.good, it.fresh].forEach((f) => { if (f && !it.sums.some((x) => x[0] === f.sha)) it.sums = it.sums.concat([[f.sha, f.rev, f.name, f.proof && !f.proof.code ? this.version : '', '']]); });
             if (it.good || it.fresh || it.bads.length) this.items.set(id, it);
         });
         if (st) this.checked = st.checked;
@@ -480,11 +482,11 @@ class UserDash {
 
     /** key: the setting it is for; null: a newer version of the one chosen anyway (auto), on the car's own data. */
     _start(it, f, key, auto) {
-        const code = this._proof(f), h = this.hud, was = this.trial;
+        const code = this._proof(f), h = this.hud, was = this.trial, other = !!(h.guard && h.guard.trial);
         if (code) { this._bad(it, f, code); this._save(); this._changed(); return { why: 'refused', code }; }
         if (h.guard) h.guard.aside();
         if (was) this._left('another trial', false);
-        if (this._markOn(it.id, f.sha)) { this.full = true; if (was) h.ownAgain(); this._changed(); return { why: 'full' }; }
+        if (this._markOn(it.id, f.sha)) { this.full = true; if (was || other) h.ownAgain(); this._changed(); return { why: 'full' }; }      // whichever was on trial leaves the glass all the same
         this.full = false;
         const t = this.trial = { id: it.id, file: f, key, auto: !!auto, at: mono(), up: 0, dark: 0, demo: false, plate: null };
         it.seen = f.sha;
@@ -750,7 +752,8 @@ class UserDash {
     }
     /**
      * { items: [{ id, name, state, code, newer }], news, trial, last, full, checked }. state: 'good'; 'new' (needs its trial); 'refused' (code). newer:
-     * null, or what is with the version after the good one: 'new', 'refused'. news: the name of a new one he has not seen in the list yet.
+     * null, or what is with the version after the good one: 'new', 'refused'. waits: a new one whose trial does not begin by itself (he turned it
+     * down, or the renderer went away under it in this run). news: the name of a new one he has not seen in the list yet.
      */
     view() {
         const items = [];
@@ -760,7 +763,7 @@ class UserDash {
             const good = !!it.good && !this._refused(it, it.good) && !(it.good.proof && it.good.proof.code);
             const fresh = !!it.fresh && !this._refused(it, it.fresh);
             const state = good ? 'good' : fresh ? 'new' : 'refused', b = this._lastBad(it);
-            items.push({ id: it.id, name: this._title(it), state, code: b ? b.code : null, newer: good ? (fresh ? 'new' : b ? 'refused' : null) : null });
+            items.push({ id: it.id, name: this._title(it), state, code: b ? b.code : null, newer: good ? (fresh ? 'new' : b ? 'refused' : null) : null, waits: fresh && (it.skip === it.fresh.sha || this.shaken.has(it.fresh.sha)) });
             if (fresh && it.seen !== it.fresh.sha && it.skip !== it.fresh.sha) news = it.fresh.name;
         });
         items.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.id < b.id ? -1 : 1));

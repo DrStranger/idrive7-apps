@@ -1767,6 +1767,7 @@ Object.assign(RU, {
     'The car sends no speed: BMW\'s own cluster shows': 'Машина не даёт скорость: показаны приборы BMW',
     'The trial of {0}: {1}': 'Проба «{0}» — {1}',
     '{0} instead of {1}: its trial begins by itself in P': '{0} вместо «{1}»: проба начнётся сама, когда встанете в P',
+    '{0} instead of {1}: press it in P for a trial': '{0} вместо «{1}»: для пробы нажмите на неё в P',
     '{0} instead of {1}: {2}': '{0} вместо «{1}»: {2}',
     'many large numbers': 'много крупных чисел',
     'New dashboard: {0}': 'Новые приборы: «{0}»',

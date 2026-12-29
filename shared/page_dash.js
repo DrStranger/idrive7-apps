@@ -382,7 +382,7 @@ function fault(p) {
     if (id && ask(p, 'has', false, id) !== true && h.activeName && h.activeName !== 'off' && h.activeName !== id) {
         const it = itemOf(p, id), up = p.themeName(e, h.activeName);
         // 0.45.1: a good one that this version of the app draws otherwise: its trial comes by itself at the next stop (user_dash.js _aged)
-        if (it && !it.code && it.state === 'new') return { tone: 'task', text: L('{0} instead of {1}: its trial begins by itself in P', up, title(p, id)), run: toOwn(p), key: 'own:again' };
+        if (it && !it.code && it.state === 'new') return { tone: 'task', text: it.waits ? L('{0} instead of {1}: press it in P for a trial', up, title(p, id)) : L('{0} instead of {1}: its trial begins by itself in P', up, title(p, id)), run: toOwn(p), key: 'own:again' };
         return { tone: 'fault', text: it && it.code ? L('{0} instead of {1}: {2}', up, title(p, id), reason(it.code)) : L('{0} instead of {1}: the theme did not open', up, title(p, id)), run: toOwn(p), key: 'own:bad' };
     }
     if (d.last && d.last.code && !d.last.seen) return { tone: 'fault', text: L('The trial of {0}: {1}', d.last.name, whyText(d.last.code)), run: toOwn(p), key: 'own:bad' };

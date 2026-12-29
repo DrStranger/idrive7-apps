@@ -397,15 +397,15 @@ async function paper(k, n, note) {
     if (s.status !== 201) throw new Error('send ' + s.status + ' ' + s.text);
     return id;
 }
-/** A POST that says `total` bytes and sends the first KiB only: the answer comes without the rest, or not at all (status -1). */
-function unsent(p, headers, total) {
+/** A POST that says `total` bytes and sends the first KiB (or `sent` bytes) only: the answer comes without the rest, or not at all (status -1). */
+function unsent(p, headers, total, sent) {
     return new Promise((yes) => {
         const parts = [], req = http.request({ host: '127.0.0.1', port: srv.port, method: 'POST', path: p, headers: Object.assign({ 'content-length': total }, headers) }, (res) => {
             res.on('data', (d) => parts.push(d));
             res.on('end', () => { let json = null; try { json = JSON.parse(Buffer.concat(parts).toString('utf8')); } catch (e) { json = null; } yes({ status: res.statusCode, close: res.headers.connection === 'close', json }); req.destroy(); });
         });
         req.on('error', () => yes({ status: 0 }));
-        req.write(Buffer.alloc(1024, 120));
+        req.write(Buffer.alloc(sent || 1024, 120));
         setTimeout(() => { yes({ status: -1 }); req.destroy(); }, 3000).unref();
     });
 }
@@ -952,11 +952,11 @@ const NOTE2 = 'NoteCanary скидка учтена';
 
 async function checkLookKey() {
     const a = await world(), id = await filed(a.k), cookie = (await RC.login(srv)).cookie, was = fs.readFileSync(file('papers', 'index.json'), 'utf8');
-    const four = { ok: { ids: [id] }, set: { id, rev: (await onePaper(a.k, id)).rev, set: { total: 1 } }, say: { id, say: sayId(), text: NOTE2 }, delete: { id } }, st = {};
+    const four = { ok: { ids: [id] }, set: { id, rev: (await onePaper(a.k, id)).rev, set: { total: 1 } }, say: { id, say: sayId(), text: NOTE2 }, delete: { id } }, st = {}, cap = { ok: 16 * 1024, set: 256 * 1024, say: 8 * 1024, delete: 4 * 1024 };
     for (const p of Object.keys(four)) {
         st[p] = [(await pp(null, 'paper/' + p, four[p])).status, (await pp('x'.repeat(43), 'paper/' + p, four[p])).status, (await pp(TOK, 'paper/' + p, four[p])).status, (await pp(null, 'paper/' + p, four[p], { headers: { 'content-type': 'application/json', cookie } })).status,
             (await api('paper/' + p, a.k)).status, (await pp(a.k, 'paper/' + p, four[p], { headers: bearer(a.k, 'text/plain') })).status, (await pp(a.k, 'paper/' + p, '{')).json.error, (await pp(a.k, 'paper/' + p, 'null')).status, (await pp(a.k, 'paper/' + p, {})).json.error,
-            (await pp(a.k, 'paper/' + p, JSON.stringify(four[p]) + ' '.repeat(300 * 1024))).status];
+            (await unsent('/api/app/v1/paper/' + p, bearer(a.k, 'application/json'), 300 * 1024, cap[p] + 1)).status];      // one byte over its bound, and none under way as the connection closes
     }
     const want = [401, 401, 401, 401, 405, 415, 'bad_request', 400, 'bad_request', 413];
     is([st, fs.readFileSync(file('papers', 'index.json'), 'utf8') === was, upDir()], [{ ok: want, set: want, say: want, delete: want }, true, []], '8 each of the four: nothing without the key, with a stranger\'s, the car\'s, the site\'s session; no GET, no other type, no other body; nothing changes');

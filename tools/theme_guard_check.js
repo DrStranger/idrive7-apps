@@ -22,7 +22,7 @@
  *  11  the table is the tree's (tools/theme_load.js --check)
  *  13  what joins a theme that was tried without it: the phone's map, the art of a holiday
  *  14  one trial at a time: both displays, an own dashboard and a built-in theme, a full card
- *  12  the two losses a car had (28 Dec 2026): a theme 1.0 s old on the road, the renderer gone 4 s later and back after 18; one 234 s old as
+ *  12  two kinds of loss: a theme just put up on the road, the renderer gone seconds later and back after a while; one that was up for minutes as
  *      the head unit took everything down, the app too
  */
 const fs = require('fs');
@@ -88,7 +88,7 @@ async function car(o) {
     const g = new ThemeGuard({ dataDir: dir, version: o.version || '0.45.1', log, fs: o.fs, table: o.table || TABLE, sig: () => sig.v });
     g.open();
     let ud = null;
-    if (o.own) { ud = new UserDash({ dataDir: dir, version: o.version || '0.45.1', log }); ud.open(); }
+    if (o.own) { ud = new UserDash({ dataDir: dir, version: o.version || '0.45.1', log, fs: o.fs }); ud.open(); }
     const values = Object.assign({ c_hudLayout: 'track', h_hudLayout: 'sport', h_on: true, c_byMode: false, h_byMode: false }, o.values);
     const A = await engine({ values, guard: g, dash: ud }), B = o.hud === false ? null : await engine({ hud: true, store: A.store, guard: g });
     if (ud) ud.attach(A.h);
@@ -328,6 +328,10 @@ T[14] = async () => {
     // the card is full at the second press on the same display: the first one is not left up without a trial
     { const full = Object.create(fs); let on = false; full.openSync = (...x) => { if (on && !/^r/.test(String(x[1]))) throw Object.assign(new Error('no space'), { code: 'ENOSPC' }); return fs.openSync(...x); };
         const C = await car({ table: Object.assign({}, tab, { panel: Object.assign({}, tab.panel, { drag: [tab.panel.drag[0], 0] }) }), fs: full, first: 65000 }); await C.choose('panel', 'minimal', 5000); on = true; const r = await C.choose('panel', 'drag', 3000); ok(r.why === 'full' && C.up() === 'track' && !C.g.view().trial, '14 no room on the card for the second one\'s mark: neither is up', J([r, C.up(), C.g.view()])); C.stop(0); }
+    // the same, the second press on an own dashboard: this one's mark does not get onto the card, and the first one leaves all the same
+    { const full = Object.create(fs); let on = false; full.openSync = (...x) => { if (on && !/^r/.test(String(x[1]))) throw Object.assign(new Error('no space'), { code: 'ENOSPC' }); return fs.openSync(...x); };
+        const C = await car({ own: true, table: tab, fs: full, first: 65000 }); await take(C, 'u_aaaaaa'); await C.choose('panel', 'minimal', 5000); on = true; const r = C.ud.choose('hudLayout', 'u_aaaaaa'); await C.wait(3000); const p = [C.up(), C.g.view().trial, C.ud.trialId(), C.g.need('panel', 'minimal')]; await C.drive(90000);
+        ok(r.why === 'full' && J(p) === J(['track', null, null, 'new']) && C.up() === 'track' && C.g.need('panel', 'minimal') === 'new' && !road(C, ['track']).length, '14 no room on the card for the mark of an own dashboard pressed during a built-in theme\'s trial: neither is up, in P and on the road', J([r, p, C.up()])); C.stop(0); }
 };
 
 T[5] = async () => {
