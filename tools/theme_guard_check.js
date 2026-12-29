@@ -563,8 +563,8 @@ T[12] = async () => {
         ok(C.up() === name && C.hup() === 'sport' && !Object.keys(C.g.no).length && !C.g.held('panel'), '12 iDrive starts anew, the picture taken first, a proved theme ' + what + ': up again on the road, nothing asked', J([name, C.up(), C.g.view(), C.logs.slice(0, 5)]));
         await C.set('c_hudLayout', name === 'gt3' ? 'track' : 'gt3', 3000); await C.set('c_hudLayout', name, 3000); C = await cut(C, 300); ok(C.up() === 'off' && C.g.need('panel', name) === 'refused', '12 ... the same again within seven days: refused', J([C.up(), C.g.view()])); C.stop(0);
     }
-    // iDrive dies as on 28 Dec: the phone's map leaves first, that is no change of the theme
-    for (const [ms, dies] of [[2000, 300], [11100, 3000], [30000, 300], [59000, 3000]]) {
+    // iDrive dies: the phone's map leaves first, that is no change of the theme
+    for (const [ms, dies] of [[2000, 300], [12000, 3000], [30000, 300], [59000, 3000]]) {
         let C = await car({ first: 175000, lever: 'D', kmh: 60, values: { c_mapInTheme: true } }); await C.phone(true, 60000); const had = C.h.mapShown; await C.phone(false, ms); C = await cut(C, dies);
         ok(had && C.up() === 'track' && C.hup() === 'sport' && !Object.keys(C.g.no).length, '12 the phone\'s map left ' + ms / 1000 + ' s before iDrive started anew: Track is up again on the road, nothing asked', J([had, C.up(), C.g.view(), C.logs.slice(0, 5)])); C.stop(0);
     }
