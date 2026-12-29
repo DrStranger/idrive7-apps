@@ -22,6 +22,8 @@
  *  11  the table is the tree's (tools/theme_load.js --check)
  *  13  what joins a theme that was tried without it: the phone's map, the art of a holiday
  *  14  one trial at a time: both displays, an own dashboard and a built-in theme, a full card
+ *  15  a trial's demo drive (0.45.2): a BMW message in it and at the pick, the map that joins late, a short lock of the HUD's slot, Stop, its last
+ *      speed, the settings key of the car's own drive mode
  *  12  two kinds of loss: a theme just put up on the road, the renderer gone seconds later and back after a while; one that was up for minutes as
  *      the head unit took everything down, the app too
  */
@@ -609,6 +611,42 @@ T[13] = async () => {
     { const crypto = require('crypto'), d = D.blank('u_aaaaaa'); d.rev = 1; d.name = 'Проба'; d.elements.push({ id: 'm1', type: 'map', shape: 'low', x: 20, y: 200 }); const b = Buffer.from(J(d));
         C = await car({ own: true, values: MAP, first: 3000 }); const r = await C.ud.take({ id: 'u_aaaaaa', rev: 1, sha: crypto.createHash('sha256').update(b).digest('hex'), bytes: b.length, name: 'Проба', need: [] }, b); await C.ud.io; C.ud.choose('hudLayout', 'u_aaaaaa'); await C.wait(63000); const has = C.h.mapLayout; await C.drive(2000); await C.phone(true); await C.wait(3000); const road1 = C.h.mapShown; await C.park(90000); await C.drive(3000);
         if (has) ok(C.up() === 'u_aaaaaa' && !road1 && C.h.mapShown, '13 an own dashboard tried without the phone: its map only after a minute in P', J([r, has, C.up(), road1, C.h.mapShown, C.state0().parts])); else ok(false, '13 the own dashboard has no map window', J(Object.keys(d))); C.stop(0); }
+};
+
+/** The demo drive of a trial breaks off for a BMW message only, and goes on after it: it ends with the trial, at a standstill. */
+T[15] = async () => {
+    const tab = { panel: Object.assign({}, TABLE.panel, { gt3: [TABLE.panel.gt3[0], 0] }), hud: Object.assign({}, TABLE.hud, { boost: [TABLE.hud.boost[0], 0] }) };
+    const mk = async (o) => { const C = await car(Object.assign({ table: tab, first: 3000 }, o)); C.h.demoPeers = [C.hud]; return C; };      // main.js does that
+    const cc = (C, n) => C.h.alerts.cc({ numberCheckControlMessage1: n, numberCheckControlMessage2: 0, numberCheckControlMessage3: 0 });
+    /** To the end of the trial: { s: how long, off: ms of it without a drive, v: the last speed in it, on: a drive ran at its end, at: the seconds of a start or a stop }. */
+    const follow = async (C, h) => {
+        const r = { s: 0, off: 0, v: null, on: false, at: [] }; let was = h.demoPlaying();
+        while (C.g.trial && r.s < 200) { r.on = h.demoPlaying(); r.v = Math.round(h.car.data().speed || 0); if (r.on !== was) r.at.push(r.s); was = r.on; if (!r.on) r.off += 250; await C.wait(250); r.s += 0.25; }
+        return r;
+    };
+    const logged = (C, re) => C.logs.some((l) => re.test(l));
+    for (const [t, name] of [['panel', 'gt3'], ['hud', 'boost']]) {
+        const C = await mk(), h = t === 'panel' ? C.h : C.hud; await C.choose(t, name, 10000); const a = h.demoPlaying(); cc(C, 14); await C.wait(1000); const b = h.demoPlaying(), said = C.g.view().trial; await C.wait(4000); cc(C, 0); await C.wait(1000);
+        const c = h.demoPlaying(), left = [Math.round(h.demo.left() / 1000), Math.round(C.g.view().trial.left / 1000)], r = await follow(C, h);
+        ok(a && !b && said.demo === false && !said.over && c && Math.abs(left[0] - left[1]) <= 1, '15 ' + name + ' (' + t + '): a BMW message for 5 s at second 10: the drive gives way, then goes on where the trial is', J([a, b, said, c, left]));
+        ok(r.on && r.v === 0 && !r.at.length && C.g.view().last.code === null, '15 ' + name + ' (' + t + '): ... and ends with the trial: no other start, its last speed is 0', J(r));
+        ok(logged(C, /trial: the demo drive is over at 10 s, 50 s left: a real BMW warning.*, message 14$/) && logged(C, /trial: the demo drive goes on at 1[56] s, from 1[56] s/) && logged(C, new RegExp('a trial begins: ' + name + ' .*, for hudLayout')) && !C.errors().length, '15 ' + name + ' (' + t + '): the log has the second, the message\'s number, the setting', C.logs.filter((l) => /trial|demo show/.test(l)).join(' | '));
+        C.stop(0);
+    }
+    { const C = await mk(); cc(C, 14); await C.wait(500); await C.choose('panel', 'gt3', 8000); const a = C.h.demoPlaying(), v = C.g.view().trial; cc(C, 0); await C.wait(1000); const b = C.h.demoPlaying(), r = await follow(C, C.h);
+        ok(!a && v.demo === false && b && r.on && r.v === 0 && !r.at.length && logged(C, /trial: no demo drive at 0 s: real/), '15 a message up at the pick: no drive under it, and it begins as the message goes', J([a, v, b, r])); C.stop(0); }
+    { const C = await mk({ values: { c_mapInTheme: true } }); await C.choose('panel', 'gt3', 45000); await C.phone(true); const r = await follow(C, C.h);
+        ok(C.h.mapShown && r.s > 25 && r.off <= 1000 && r.on && r.v === 0, '15 the phone\'s map joins at second 45: the drive plays to the end of the longer trial', J(r)); C.stop(0); }
+    { const C = await mk(), ev = (state, holder) => C.hud.clients.forEach((c) => { if (c.ready) c._event({ ev: 'target', target: 'hud', state, holder, reason: 'slot locked' }); });
+        await C.choose('hud', 'boost', 15000); ev('waiting', 'none'); await C.wait(700); ev('acquiring', 'none'); await C.wait(35); ev('shown', 'us'); await C.wait(1000); const a = C.g.view().trial, up = C.hup(), on = C.hud.demoPlaying(); ev('waiting', 'foreign'); await C.wait(500);
+        ok(a && a.name === 'boost' && up === 'boost' && on && !C.g.trial, '15 BMW locks the HUD\'s slot for 0.7 s, holder "none": the trial goes on; another app there ends it as ever', J([a, up, on, C.g.view()])); C.stop(0); }
+    { const C = await mk(); await C.choose('panel', 'gt3', 10000); C.h.stopDemo(); await C.wait(1000); const v = C.g.view().trial; cc(C, 14); await C.wait(5000); cc(C, 0); const r = await follow(C, C.h);
+        ok(v.demo === false && v.over === true && !r.on && !r.at.length && r.s > 40 && C.g.view().last.code === null, '15 Stop pressed: it stays stopped, after a BMW message too; the page is told that it is over', J([v, r])); C.stop(0); }
+    { const C = await mk(); await C.choose('panel', 'gt3', 54000); const r = await follow(C, C.h), v = C.g.view().last; ok(!r.on && r.v === 0 && r.at.length === 1 && v.drive === true && logged(C, /trial: the demo drive is over at 5[67] s, [34] s left: the end/), '15 nothing comes between: over 3 s before the trial, at a standstill, no other start', J([r, v])); C.stop(0); }
+    { const C = await mk(); await C.choose('panel', 'gt3', 48000); cc(C, 14); await C.wait(6000); cc(C, 0); const v = C.g.view().trial, r = await follow(C, C.h); ok(v.demo === false && !r.on && !r.at.length && r.s > 4 && C.g.view().last.code === null, '15 a message that goes with 6 s left: no drive for so little, and the page does not speak of one', J([v, r])); C.stop(0); }
+    { const Page = require(path.join(SHARED, 'page.js')), P = Page.prototype ? Page : Page.Page, C = await mk({ values: { c_byMode: true, c_inComfort: 'track', c_inSport: 'track' } }), st = C.h.ctx.settings, pg = Object.create(P.prototype); await C.mode('comfort');
+        pg.item = (e, k) => st.item(k); pg.get = (e, k) => st.get(k); await C.choose('panel', 'gt3', 32000); const own = C.h.driveMode, key = pg.nowKey({ id: 'cluster', hud: C.h });
+        ok(own === 'sport' && key === 'inComfort', '15 32 s into a drive, which is in SPORT by then: the settings key is that of the car\'s own COMFORT', J([own, key])); C.stop(0); }
 };
 
 /** Every row in a process of its own, four at a time. */

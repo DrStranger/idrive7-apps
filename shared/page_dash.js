@@ -284,12 +284,16 @@ function press(p, v, e, id, cur) {
     if (!it) return;
     if (t && t.id === id) { p.open({ v: 'ownTrial', id, key: v.key, at: Date.now() }); return; }
     if (it.state === 'refused' || (it.newer === 'refused' && cur === id)) { refused(p, v, e, it); return; }
+    const stops = it.state === 'new' || (it.newer === 'new' && (!it.waits || cur === id)) ? ends(p) : [];      // only what begins a trial
+    if (stops.length && e.hud.ownAway() === null) { p.ask({ title: it.name, lines: stops, yes: L('Start the trial'), no: L('Cancel'), run: () => go(p, v, e, id, false) }); return; }
     go(p, v, e, id, false);
 }
+/** A layout of the HUD is on trial: this one would end it (page_guard.js). */
+const ends = (p) => (p.guardPage ? p.guardPage.ends(p, 'panel') : []);
 function refused(p, v, e, it) {
     if (ask(p, 'canRetry', false, it.id) !== true) { sayIn(p, v, '«' + it.name + '» — ' + whyText(it.code)); return; }
     p.ask({
-        title: it.name, lines: [cap(whyText(it.code)) + '.', L('It may not be to blame. The trial lasts 60 seconds, parked.')],
+        title: it.name, lines: [cap(whyText(it.code)) + '.', L('It may not be to blame. The trial lasts 60 seconds, parked.')].concat(ends(p)),
         yes: L('Try once more'), no: L('Cancel'), run: () => go(p, v, e, it.id, true),
     });
 }
@@ -327,7 +331,7 @@ const ownTrial = {
         p.tx(cv, name, x, 92, SZ.name, '#ffffff', { font: 'bold', maxW: w });
         if (t) {
             p.tx(cv, L('{0} s left', secs(t)), x, 156, 48, C.blueHi, { font: 'bold', maxW: w });
-            let y = p.note(cv, x, 200, t.demo ? L('A demo drive runs on the cluster, with a yellow and a red BMW warning in it') : L('The cluster shows the car\'s own data'), w, { lines: 3, color: C.text });
+            let y = p.note(cv, x, 200, t.over ? L('The demo drive is over, the dashboard stays on the cluster') : t.demo ? L('A demo drive runs on the cluster, with a yellow and a red BMW warning in it') : L('The cluster shows the car\'s own data'), w, { lines: 3, color: C.text });
             y = Math.max(y, 290) + 16;
             y = p.note(cv, X, y, L('Look from the driver\'s seat: is the speed seen well, are the edges cut off?'), BW, { lines: 2 });
             p.note(cv, X, y + 6, t.redrawn ? L('The app draws this dashboard otherwise now, so it is tried again. Stay in P: without a fault in 60 seconds it stays.') : t.auto ? L('This is a newer version of the dashboard you chose. Stay in P: without a fault in 60 seconds it stays.') : L('Stay parked, with the lever in P: without a fault in 60 seconds the dashboard stays.'), BW, { lines: 3 });
@@ -340,6 +344,7 @@ const ownTrial = {
         const head1 = !last ? (e && e.hud && ['moving', 'notP'].indexOf(e.hud.ownAway()) >= 0 ? L('The trial was interrupted: the lever is not in P') : L('The trial was interrupted')) : bad ? cap(whyText(last.code)) : L('The trial is passed: the dashboard is yours');
         let y = 140;
         p.wrap(cv, head1, SZ.name, w, 'bold').slice(0, 2).forEach((s) => { p.tx(cv, s, x, y, SZ.name, bad ? C.amber : last ? C.green : C.text, { font: 'bold', maxW: w }); y += 36; });
+        if (last && !bad && last.drive) p.note(cv, x, y, L('The demo drive is over, the dashboard stays on the cluster'), w, { lines: 2 });
         const more = !last ? L('Nothing changed: the dashboard waits in «{0}».', L('Your own')) : bad ? L('What was on the cluster before is back.') : L('Now it may be chosen while driving and for each drive mode.');
         p.note(cv, X, 306, more, BW, { lines: 2 });
         const say = v.say && Date.now() - v.say.at < SAY_MS ? v.say : null;

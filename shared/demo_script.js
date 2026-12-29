@@ -12,7 +12,7 @@
  * and three graded upshifts (spot on, early, spot on), the limiter, a hard stop (the G-meter's dot goes forward),
  * two corners while the oil runs over its warning limit (its readout flashes for a few seconds), then (with "Change
  * with the drive mode" on) a switch from Comfort to Sport, a kickdown pull with a late shift, braking, a cruise and
- * back to a stop.
+ * back to a stop. Stopped by a BMW message in a theme's trial it goes on afterwards, where the trial is by then (user_dash.js keep()).
  * Every value comes from the script: speed, rpm, gear, shifter programme, boost, torque, oil, coolant, g.
  *
  * Safety: it only starts while the car stands (the car's OWN speed, not demo data), keeps reading the car's own
@@ -258,7 +258,7 @@ const IMAGE = { text: true, scale: true, stripe: true, badge: true, gridlabels: 
 class DemoShow {
     constructor(car, hooks, log) {
         this.real = car; this.hooks = hooks; this.log = log;
-        this.t0 = 0; this.on = false; this.timer = null; this.plan = null; this.modes = []; this.modeAt = null;
+        this.t0 = 0; this.on = false; this.last = null; this.timer = null; this.plan = null; this.modes = []; this.modeAt = null;
         this.listeners = [];
         // the stand-in: everything as the car, but data() and the samples follow the script while the show plays
         const self = this, f = Object.create(car);
@@ -289,19 +289,20 @@ class DemoShow {
         this.plan = plan(this.hooks.redline(), this.hooks.shiftPoint());
         this.hooks.begin();
         // the script's first 4 s are idle: start 0.7 s before the first pull so something happens at once
-        this.t0 = Date.now() - clamp(Math.max(START_MS, Number(at) || 0), 0, SHOW_MS - 1000); this.on = true;
+        this.t0 = Date.now() - clamp(Math.max(START_MS, Number(at) || 0), 0, SHOW_MS - 1000); this.on = true; this.last = null;
         this._reset();
         this.modes = this.hooks.modes() || [];
-        this.modeAt = this.modes[0] || null;
+        this.modeAt = this._modeAt(Date.now() - this.t0);
         this.hooks.drive(this.modeAt, false);
         this.log.info('demo show: playing (' + SHOW_MS / 1000 + ' s' + (this.modes.length ? ', drive mode ' + this.modes.join(' > ') : '') + ')');
         this.timer = setInterval(() => { try { this._tick(); } catch (e) { this.log.warn('demo show: ' + e); this.stop('error'); } }, TICK_MS);
         return true;
     }
 
+    /** why: the log's words, kept in `last` until the next start (user_dash.js keep()). */
     stop(why) {
         if (!this.on) return;
-        this.on = false;
+        this.on = false; this.last = why || 'stop';
         clearInterval(this.timer); this.timer = null;
         this._reset();
         this.log.info('demo show: stopped (' + (why || 'stop') + ')');
@@ -309,6 +310,7 @@ class DemoShow {
         try { this.hooks.drive(null, false); } catch (e) { this.log.warn('demo show drive: ' + e); }
     }
 
+    _modeAt(ms) { return (this.modes.length > 1 && ms >= SWITCH_MS ? this.modes[1] : this.modes[0]) || null; }
     _reset() { this.listeners.forEach((l) => { try { if (l.reset) l.reset(); } catch (e) { this.log.warn('demo show reset: ' + e); } }); }
 
     _tick() {
@@ -316,7 +318,7 @@ class DemoShow {
         // the real car moving ends it at once (it would hide the car's own speed and gear)
         if (this.real.moving(STOP_KMH)) return this.stop('the car moved');
         if (ms >= SHOW_MS) return this.stop('the end');
-        const want = this.modes.length > 1 && ms >= SWITCH_MS ? this.modes[1] : this.modes[0] || null;
+        const want = this._modeAt(ms);
         if (want !== this.modeAt) { this.modeAt = want; this.log.info('demo show: drive mode ' + want); this.hooks.drive(want, false); }
         const d = this.frame(now);
         this.listeners.forEach((l) => { try { l.fn(d, now); } catch (e) { this.log.warn('demo sample: ' + e); } });
@@ -324,6 +326,7 @@ class DemoShow {
 }
 
 DemoShow.SHOW_MS = SHOW_MS;
+DemoShow.START_MS = START_MS;
 DemoShow.START_KMH = START_KMH;
 DemoShow.STOP_KMH = STOP_KMH;
 DemoShow.frameAt = frameAt;

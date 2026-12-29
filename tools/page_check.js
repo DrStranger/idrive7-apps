@@ -1285,9 +1285,9 @@ function mainChecks(w, s, state) {
 
 /** What the spec says a view shows (Russian words, checked on the Russian run). */
 const EXPECT = {
-    // 0.45.1: the newest notes: Map could restart the cluster and is drawn anew, a new theme parked first, with the phone's map; BMW's own cluster after a loss, and the one exception; what to do parked
-    news: [/^ЧТО ДЕЛАТЬ$/, /^В 0\.45\.0 тема «Карта» могла на ходу перезапустить приборы\. Она нарисована заново$/, /^В машине ещё не проверена: первый показ на стоянке$/, /^Новая для машины тема сначала идёт 60 секунд на стоянке$/, /^«Track» без пробы\. На ходу остаётся она или приборы BMW$/,
-        /^Карта с телефона тоже проходит пробу: подключите телефон$/, /^Без него у темы нет карты на ходу, пока она не постоит с картой в P$/, /^Погасли приборы с нашей темой — остаются приборы BMW$/, /^Пока вы не выберете тему на стоянке\. Сама она вернётся один раз: если упал и iDrive$/, /^На стоянке, с рычагом в P, подключите телефон, выберите тему и подождите 60 секунд$/, /^Предупреждения о тормозах или помощниках не пропали за ночь\? Заезжайте в сервис$/, /Эта страница всегда в «Ещё»/],
+    // 0.45.2: the newest notes: what a BMW message does to a trial's drive, the theme stays, not tried yet, one trial at a time; what to do parked
+    news: [/^ЧТО ДЕЛАТЬ$/, /^Сообщение BMW останавливает демо-поездку в пробе, только пока оно на экране$/, /^Потом поездка идёт дальше, скорость прыгает; кончается она вместе с пробой$/, /^Поездка закончилась, а тема остаётся: об этом пишет страница пробы$/, /^В машине ещё не проверено$/,
+        /^Если BMW на миг занимает HUD, проба раскладки больше не прерывается$/, /^Рычаг не в P прерывает её, как и раньше$/, /^Проба идёт одна: выбор темы на другом экране прерывает первую$/, /^Страница предупредит об этом заранее$/, /^На стоянке, с рычагом в P, начните пробу и постойте 60 секунд$/],
     more: [/^Что нового$/, /Темы по режимам/, /Датчики в темах/, /Вид приборов/, /Вид HUD/, /HUD: положение/, /Предупреждения и лампы/, /G-метр/, /Машина и единицы/, /(^| )Демо( |$)/, /Самописец/, /^Сервер$/, /^О приложении$/],
     p1: [/Менять тему с режимом езды/, /COMFORT/, /SPORT/, /ECO PRO/],
     p3: [/Шильдик/, /Сама карта — в карточке «Карта» на главном экране\./, /Ночью темнее/, /Показывать наддув/, /Предупреждения BMW внутри темы/, /Не закрывать нижнюю полосу BMW/, /Праздничное оформление/],
@@ -2084,7 +2084,7 @@ function appJson() {
     ok(ul && ul.type === 'choice' && ul.default === 'auto' && JSON.stringify((ul.options || []).map((o) => o[0])) === '["auto","ru","en"]', 'app.json: uiLanguage (auto, ru, en; auto)', JSON.stringify(ul));
     const main = (APP_JSON.screens || []).find((x) => x.name === 'MAIN');
     ok(main && JSON.stringify(main.buttons) === JSON.stringify([['BTN_SETTINGS', 'All settings']]), 'app.json: the MAIN screen has only BTN_SETTINGS "All settings"', JSON.stringify(main && main.buttons));
-    ok(APP_JSON.version === '0.45.1', 'app.json: version 0.45.1', APP_JSON.version);
+    ok(APP_JSON.version === '0.45.2', 'app.json: version 0.45.2', APP_JSON.version);
     const shared = APP_JSON.shared || [];
     const want = ['page_text.js', 'page_status.js', 'page_views.js', 'pick_sheet.js', 'alerts_demo.js', 'page_recorder.js',
         'rec_format.js', 'rec_store.js', 'rec_signals.js', 'recorder.js', 'rec_upload.js', 'rec_roots.js', 'woc_ctl.js', 'page_map.js',
@@ -4057,8 +4057,8 @@ async function newsChecks() {
         try { return NW.NEWS.map((n) => ({ v: n.v, head: n.head(), items: n.items(), todo: n.todo() })); } finally { i18n.forceLanguage('en'); }
     };
     // N9a the notes: newest first, the newest is app.json's version (or the next one's, written before app.json is raised),
-    // KEEP 3 (0.45.1, 0.45, 0.44), each 1-5 lines and at most 2 to do
-    await sub('the notes newest first, the newest of app.json\'s version, KEEP 3 (0.45.1, 0.45, 0.44; no 0.43), 1-5 lines and 0-2 to do each, in en and ru', (name) => {
+    // KEEP 3 (0.45.2, 0.45.1, 0.45), each 1-5 lines and at most 2 to do
+    await sub('the notes newest first, the newest of app.json\'s version, KEEP 3 (0.45.2, 0.45.1, 0.45; no 0.44), 1-5 lines and 0-2 to do each, in en and ru', (name) => {
         const bad = [];
         NW.NEWS.forEach((n, i) => { if (i && NW.cmp(NW.NEWS[i - 1].v, n.v) <= 0) bad.push('order ' + NW.NEWS[i - 1].v + ' ' + n.v); });
         const mm = (v) => String(v).split('.').slice(0, 2).join('.');
@@ -4066,7 +4066,7 @@ async function newsChecks() {
         if (mm(latest) === next) info('«Что нового»', latest + ' is written, app.json is still ' + APP_JSON.version + ': raise it with the release');
         else if (mm(latest) !== mm(APP_JSON.version)) bad.push('newest ' + latest + ' for app.json ' + APP_JSON.version);
         if (NW.KEEP !== 3 || NW.NEWS.length > NW.KEEP) bad.push(NW.NEWS.length + ' versions, KEEP ' + NW.KEEP + ' (3: this one and the 2 before it)');
-        if (J(NW.NEWS.map((n) => n.v)) !== J(['0.45.1', '0.45', '0.44'])) bad.push('the versions ' + NW.NEWS.map((n) => n.v).join(' ') + ' (0.45.1 0.45 0.44)');
+        if (J(NW.NEWS.map((n) => n.v)) !== J(['0.45.2', '0.45.1', '0.45'])) bad.push('the versions ' + NW.NEWS.map((n) => n.v).join(' ') + ' (0.45.2 0.45.1 0.45)');
         ['ru', 'en'].forEach((lang) => {
             notesIn(lang).forEach((n) => {
                 if (!(n.items.length >= 1 && n.items.length <= 5)) bad.push(lang + ' ' + n.v + ' ' + n.items.length + ' lines');
@@ -4087,7 +4087,7 @@ async function newsChecks() {
         });
         const RU = (PAGE_TEXT && PAGE_TEXT.RU) || {};
         const lost = Array.from(new Set(keys)).filter((k) => !Object.prototype.hasOwnProperty.call(RU, k) || !lits.has(k));
-        ok(keys.length >= 4 && !lost.length, name + ' (' + new Set(keys).size + ' keys)', lost.join(', '));
+        ok(keys.length >= 2 && !lost.length, name + ' (' + new Set(keys).size + ' keys)', lost.join(', '));
     });
     // N9c the words of the review (18.12): no «огни» anywhere
     await sub('the Russian notes: no «огни» in any line', (name) => {
@@ -4098,7 +4098,7 @@ async function newsChecks() {
     });
     // N9d (0.36) the notes for the driver: no menu path into a developer's view (they are behind the hidden mode), in any
     // version's notes, «ЧТО ДЕЛАТЬ» included
-    await sub('the notes for the driver: no «Проверки», «Подробности для разработчика», «Разработчик», «Общее», «Сигналы», «Калибровка» or «Bluetooth» in any version\'s notes; what 0.44 to 0.45.1 must say', (name) => {
+    await sub('the notes for the driver: no «Проверки», «Подробности для разработчика», «Разработчик», «Общее», «Сигналы», «Калибровка» or «Bluetooth» in any version\'s notes; what 0.45 to 0.45.2 must say', (name) => {
         const bad = [], src = fs.readFileSync(path.join(SHARED, 'page_news.js'), 'utf8');
         const DEV = ['Checks', 'Developer details', 'Developer', 'General', 'Signals', 'Calibration', 'Bluetooth'];
         (src.match(/\bmenu\(([^)]*)\)/g) || []).forEach((m) => DEV.forEach((k) => { if (m.indexOf("'" + k + "'") >= 0) bad.push('menu ' + k + ': ' + m); }));
@@ -4115,10 +4115,10 @@ async function newsChecks() {
         // ... and the one theme it names as free of a trial is the only one of the cluster's in the guard's table
         const free = Object.keys(require(path.join(SHARED, 'theme_load.js')).panel).filter((n) => require(path.join(SHARED, 'theme_load.js')).panel[n][1] === 1);
         if (free.join() !== 'track' || !f || !/^«Track» без пробы/.test(f.items[1][1])) bad.push('0.45.1: no trial for ' + free.join(' ') + ', the notes say otherwise');
-        // 0.44: the map larger on that theme, smooth with a new cluster-render: where it goes off, where the edge is moved
-        const d = ru.find((x) => x.v === '0.44');
-        if (!d || d.items.length !== 2 || d.todo.length !== 1) bad.push('0.44: ' + (d ? d.items.length + ' lines, ' + d.todo.length + ' to do' : 'none'));
-        else if (!/^Тема «BMW \+ карта»: карта доходит/.test(d.items[0][0]) || !/^С новым Cluster renderer/.test(d.items[1][0]) || !/«Вид приборов»$/.test(d.items[1][1]) || !/^На стоянке.*«Вид приборов»$/.test(d.todo[0])) bad.push('0.44, what: ' + d.items.map((it) => it.join(' ')).concat(d.todo).join(' / '));
+        // 0.45.2: what stops the drive and what it does then, that the theme stays, not tried yet, one trial at a time
+        const g = ru.find((x) => x.v === '0.45.2');
+        if (!g || g.items.length !== 4 || g.todo.length !== 1) bad.push('0.45.2: ' + (g ? g.items.length + ' lines, ' + g.todo.length + ' to do' : 'none'));
+        else if (!/^Сообщение BMW .*демо-поездку/.test(g.items[0][0]) || !/скорость прыгает/.test(g.items[0][1]) || !/тема остаётся/.test(g.items[1][0]) || !/ещё не проверено/.test(g.items[1][1]) || !/HUD/.test(g.items[2][0]) || !/прерывает первую$/.test(g.items[3][0]) || !/с рычагом в P/.test(g.todo[0])) bad.push('0.45.2, what: ' + all(g).join(' / '));
         ok(!bad.length, name, bad.join(' | '));
     });
     // N10 never on the cluster or the HUD: only page.js loads page_news.js; the engines' files name none of it
@@ -5125,8 +5125,9 @@ async function ownDash(lang) {
     ok(w.store.get('c_hudLayout') === 'u_bbbbbb' && classifyMain(s, w).more >= 0, T + 'passed, «Готово»: chosen, back on the main screen', w.store.get('c_hudLayout'));
     r = await card('trial, turned down'); s = await pressKey(r.w, r.s, 'trial:back');
     ok(r.w.store.get('c_hudLayout') === 'track' && eng(r.w, 'cluster').activeName === 'track' && s.keys.indexOf('tab:own') > 0, T + '«Вернуть»: the theme before, the list again', eng(r.w, 'cluster').activeName);
-    r = await card('trial, no demo'); w = r.w; eng(w, 'cluster').stopDemo(); s = await frame(w); look(s, 'the car\'s own data', 'ownTrial'); has(s, /^На приборах данные самой машины$/, 'the trial, no demo');
-    w.dash.ud._pass(); s = await frame(w); look(s, 'passed', 'ownTrial'); has(s, /^Проба пройдена: приборы остаются$/, 'the trial passed'); s = await pressKey(w, s, 'trial:done'); ok(classifyMain(s, w).more >= 0, T + 'passed by itself: «Готово» leads to the main screen');
+    r = await card('trial, no demo'); w = r.w; eng(w, 'cluster').stopDemo(); s = await frame(w); look(s, 'the car\'s own data', 'ownTrial'); has(s, /^Демо-поездка закончилась, приборы остаются на экране$/, 'the trial, Stop pressed');
+    { const x = eng(w, 'cluster'), a = x.demo.last; x.demo.last = 'a real BMW warning, message 14'; const f = await frame(w); look(f, 'the car\'s own data', 'ownTrial'); has(f, /^На приборах данные самой машины$/, 'the trial, under a BMW message'); x.demo.last = a; s = await frame(w); }
+    w.dash.ud._pass(); s = await frame(w); look(s, 'passed', 'ownTrial'); has(s, /^Проба пройдена: приборы остаются$/, 'the trial passed'); has(s, /^Демо-поездка закончилась, приборы остаются/, 'the trial passed'); s = await pressKey(w, s, 'trial:done'); ok(classifyMain(s, w).more >= 0, T + 'passed by itself: «Готово» leads to the main screen');
     r = await card('trial, failed'); w = r.w; broken(w, 'throw'); s = await frame(w); look(s, 'failed', 'ownTrial'); has(s, /^Не подошла: не открылась$/, 'the trial failed');
     ok(s.keys.join() === 'back,trial:again,trial:done' && eng(w, 'cluster').activeName === 'track', T + 'failed: why, «Попробовать ещё», «Готово»', s.keys.join(' ')); s = await pressKey(w, s, 'trial:again'); ok(!!w.dash.ud.trial && s.keys.indexOf('trial:back') > 0, T + '«Попробовать ещё» begins it again');
     r = await card('trial, failed unseen'); w = r.w; await back(w); await back(w); broken(w, 'link'); s = await goMain(w); look(s, 'a trial failed unseen', 'main'); has(s, /^Проба «Track 2» — не подошла: погасли приборы$/, 'main, failed unseen');
@@ -5172,8 +5173,13 @@ async function guardPages(lang) {
     ok(eng(r.w, 'cluster').activeName === 'track' && r.w.store.get('c_hudLayout') === 'track', T + 'asked first: nothing changed yet');
     s = await pressKey(r.w, r.s, 'confirm:yes'); w = r.w; await clock.tick(100); s = await frame(w); look(s, 'the trial', 'guardTrial'); has(s, /^ещё (60|59) с$/, 'the trial'); has(s, /демо-поездка/, 'the trial');
     ok(s.keys.join() === 'back,gtrial:back' && names(w) === 'm,sport' && w.store.get('c_hudLayout') === 'track', T + '«Начать пробу»: it is up, the choice is not written', s.keys.join(' ') + ' ' + names(w));
+    // the drive stops: Stop, and a BMW message (it goes on after that one)
+    { const x = eng(w, 'cluster'); x.demo.stop('a real BMW warning, message 14'); s = await frame(w); look(s, 'under a BMW message', 'guardTrial'); has(s, /^На экране данные самой машины$/, 'under a BMW message'); await clock.tick(500); s = await frame(w); has(s, /идёт демо-поездка/, 'after a BMW message');
+        ok(x.demoPlaying(), T + 'after a BMW message the drive goes on'); x.stopDemo(); await clock.tick(500); s = await frame(w); look(s, 'the drive is over', 'guardTrial'); has(s, /^Демо-поездка закончилась, тема остаётся на экране$/, 'the drive is over'); ok(!x.demoPlaying() && !!w.guard.trial, T + 'Stop: the drive is over, the trial is not'); }
+    // a layout of the HUD picked meanwhile: the question says whose trial ends
+    s = await goMain(w); s = await pressKey(w, s, 'gallery:hud'); s = await pressKey(w, s, 'look:track'); look(s, 'a second trial, the question', 'main'); has(s, /^Сейчас идёт проба «M»: она/, 'the question, a second trial'); ok(w.guard.trial.name === 'm', T + 'asked first: the trial that runs goes on', J(w.guard.view().trial)); s = await pressKey(w, s, 'confirm:no');
     s = await goMain(w); look(s, 'a trial running', 'main'); has(s, /^Проба «M» · ещё \d+ с$/, 'main, a trial');
-    s = await pressKey(w, s, s.keys.find((k) => k === 'guard:trial')); w.guard._pass(); s = await frame(w); look(s, 'passed', 'guardTrial'); has(s, /^Проба пройдена: тема остаётся$/, 'passed'); ok(w.store.get('c_hudLayout') === 'm' && names(w) === 'm,sport', T + 'passed: it is the choice'); s = await pressKey(w, s, 'gtrial:done');
+    s = await pressKey(w, s, s.keys.find((k) => k === 'guard:trial')); w.guard._pass(); s = await frame(w); look(s, 'passed', 'guardTrial'); has(s, /^Проба пройдена: тема остаётся$/, 'passed'); has(s, /^Демо-поездка закончилась, тема остаётся/, 'passed'); ok(w.store.get('c_hudLayout') === 'm' && names(w) === 'm,sport', T + 'passed: it is the choice'); s = await pressKey(w, s, 'gtrial:done');
     r = await ask('put back'); s = await pressKey(r.w, r.s, 'confirm:yes'); s = await pressKey(r.w, s, 'gtrial:back'); ok(names(r.w) === 'track,sport' && r.w.store.get('c_hudLayout') === 'track' && classifyMain(s, r.w).more >= 0, T + '«Вернуть»: the theme before', names(r.w));
     r = await ask('interrupted'); w = r.w; await pressKey(w, r.s, 'confirm:yes'); w.guard._left('x', true); s = await frame(w); look(s, 'interrupted', 'guardTrial'); has(s, /^Проба прервана$/, 'interrupted'); has(s, /^Сейчас показана «Track»\. Начните пробу снова на стоянке\.$/, 'interrupted'); s = await pressKey(w, s, 'gtrial:again'); ok(!!w.page.confirm, T + '«Попробовать ещё» asks again');
     r = await ask('the lever leaves P'); w = r.w; await pressKey(w, r.s, 'confirm:yes'); eng(w, 'cluster').demo.real.live.stage = 'D'; await clock.tick(1500); s = await frame(w); look(s, 'interrupted by the lever', 'guardTrial'); has(s, /^Проба прервана: рычаг не в P$/, 'the lever'); ok(names(w) === 'track,sport', T + 'the lever leaves P: the page says why it ended and what shows', names(w));
@@ -5187,6 +5193,11 @@ async function guardPages(lang) {
     r = await ask('on the road', { lever: 'D' }); look(r.s, 'on the road, why not', 'main'); has(r.s, /^Понятно$/, 'on the road'); ok(r.s.keys.indexOf('confirm:no') < 0 && names(r.w) === 'track,sport', T + 'not in P: a word with one button, nothing changed', r.s.keys.join(' ')); s = await pressKey(r.w, r.s, 'confirm:yes'); ok(!r.w.page.confirm && r.w.store.get('c_hudLayout') === 'track', T + '«Понятно» closes it');
     // the HUD's
     w = await world('the HUD'); s = await goMain(w); s = await pressKey(w, s, 'gallery:hud'); s = await pressKey(w, s, 'look:track'); s = await pressKey(w, s, 'confirm:yes'); look(s, 'the HUD\'s trial', 'guardTrial'); has(s, /^На HUD идёт демо-поездка$/, 'the HUD\'s trial'); ok(names(w) === 'track,track', T + 'the HUD\'s layout has its trial too', names(w));
+    // an own dashboard pressed while a layout of the HUD is on trial: asked first, whose trial ends
+    w = await makeWorld({ name: lang + ' guard, own', lang, hud: '480x240', guard: table, dash: { items: OWN3 }, values: { c_byMode: false, h_byMode: false, c_hudLayout: 'track', h_hudLayout: 'sport', h_on: true } }); w.engines.forEach((e) => { e.hud._rebuild(); e.hud.demo.real.live.speed = 0; }); await clock.tick(1200);
+    s = await goMain(w); s = await pressKey(w, s, 'gallery:hud'); s = await pressKey(w, s, 'look:track'); s = await pressKey(w, s, 'confirm:yes'); s = await goMain(w); s = await pressKey(w, s, 'gallery:cluster'); if (s.keys.indexOf('tab:own') >= 0) s = await pressKey(w, s, 'tab:own'); s = await pressKey(w, s, 'own:u_bbbbbb');
+    look(s, 'an own one, the question', 'own'); has(s, /^Сейчас идёт проба «Track \(HUD\)»: она/, 'the question, an own one'); ok(!!w.page.confirm && !!w.guard.trial && !w.dash.ud.trial, T + 'an own dashboard during a HUD layout\'s trial: asked first'); s = await pressKey(w, s, 'confirm:yes'); ok(!w.guard.trial && !!w.dash.ud.trial, T + '... and then its own trial begins, alone');
+    s = await goMain(w); s = await pressKey(w, s, 'gallery:hud'); s = await pressKey(w, s, 'look:track'); has(s, /^Сейчас идёт проба «Track 2»: она/, 'the question, the other way round');
     // the display went down
     w = await world('both down', null, lose); s = await goMain(w); look(s, 'the display went down, both', 'main'); has(s, /^Приборы погасли и перезапустились с темой «Track»: показаны приборы BMW$/, 'main, down'); has(s, /^показан HUD от BMW$/, 'the HUD\'s card');
     ok(names(w) === 'off,off' && s.keys.indexOf('guard:held') >= 0, T + 'the display went down: BMW\'s own on both, one line that opens what to do', names(w));

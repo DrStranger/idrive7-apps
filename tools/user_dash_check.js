@@ -20,6 +20,7 @@
  *   9  the job: when it asks, what each answer means, wrong bytes, its place among the link's other jobs
  *  10  limits: the memory of twelve, the length of a question
  *  11  the whole way with a real receiver on 127.0.0.1
+ *  13  a BMW message in a trial: its demo drive goes on after it and ends with the trial (0.45.2)
  *  12  the little pictures in the documents (shared/page_dash.js unpacks them itself): each kind of PNG, and the hostile ones
  */
 const fs = require('fs');
@@ -752,9 +753,21 @@ T[12] = async () => {
     ok(all(PD.scaled(even(255), 224, 84), [200, 100, 40, 255]) && all(PD.scaled(even(255), 13, 7), [200, 100, 40, 255]) && all(PD.scaled(even(128), 13, 7), [100, 50, 20, 255]), '12 scaled up and down over black');
 };
 
+T[13] = async () => {
+    const cc = (C, n) => C.h.alerts.cc({ numberCheckControlMessage1: n, numberCheckControlMessage2: 0, numberCheckControlMessage3: 0 });
+    const begin = async () => { const C = await car(); await C.take(doc('u_aaaaaa', 1)); C.ud.choose('hudLayout', 'u_aaaaaa'); await C.wait(10000); return C; };
+    const follow = async (C) => { const r = { s: 0, v: null, on: false, turns: 0 }; let was = C.h.demoPlaying(); while (C.ud.trial && r.s < 100) { r.on = C.h.demoPlaying(); r.v = Math.round(C.h.car.data().speed || 0); if (r.on !== was) r.turns++; was = r.on; await C.wait(250); r.s += 0.25; } return r; };
+    { const C = await begin(), a = C.h.demoPlaying(); cc(C, 14); await C.wait(1000); const b = C.h.demoPlaying(), v = C.ud.view().trial; await C.wait(4000); cc(C, 0); await C.wait(1000);
+        const c = C.h.demoPlaying(), left = [Math.round(C.h.demo.left() / 1000), Math.round(C.ud.view().trial.left / 1000)], plate = C.h.alerts.demo.playing(), r = await follow(C);
+        ok(a && !b && !v.demo && !v.over && c && plate && Math.abs(left[0] - left[1]) <= 1, '13 a BMW message for 5 s at second 10 of an own dashboard\'s trial: the drive and its plate go on where the trial is', J([a, b, v, c, plate, left]));
+        ok(r.on && r.v === 0 && r.turns === 0 && C.ud.has('u_aaaaaa') && C.ud.view().last.drive === true && !C.E.errors().length, '13 ... and end with it at a standstill; it is passed', J([r, C.ud.view().last])); C.stop(); }
+    { const C = await begin(); C.h.stopDemo(); await C.wait(500); const v = C.ud.view().trial; cc(C, 14); await C.wait(5000); cc(C, 0); const r = await follow(C);
+        ok(v.over === true && !v.demo && !r.on && r.turns === 0 && C.ud.has('u_aaaaaa'), '13 Stop pressed: it stays stopped, after a message too, and the page is told', J([v, r])); C.stop(); }
+};
+
 (async () => {
     const only = (process.argv.find((a) => /^--only=/.test(a)) || '').slice(7).split(',').filter(Boolean);
-    for (const k of ['1', '2', '2.5', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12']) {
+    for (const k of ['1', '2', '2.5', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13']) {
         if (only.length && only.indexOf(k) < 0) continue;
         const t = clock.realNow();
         try { await T[k](); } catch (e) { ok(false, k + ' the checks themselves', e && e.stack || e); }

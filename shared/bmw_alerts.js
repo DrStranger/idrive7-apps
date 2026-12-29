@@ -207,6 +207,14 @@ class BmwAlerts {
         return ccNote(n, this.names[n], this.ccShow.length - 1);
     }
 
+    /** ... in the log's words: 'message 15', 'collision'; '' for none. */
+    realWhat() {
+        const n = this._real();
+        if (!n || n.kind !== 'cc') return n ? n.kind : '';
+        const red = this.ccShow.find((m) => this.names[m] && this.names[m].red);
+        return 'message ' + (red === undefined ? this.ccShow[0] : red);
+    }
+
     /** A real warning came: the demo gives way at once (not at its next tick). */
     _realCame(why) {
         if (!this.demo || !this.demo.playing()) return;

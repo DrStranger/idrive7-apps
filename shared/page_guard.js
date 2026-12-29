@@ -68,13 +68,20 @@ function choose(p, e, key, v, next) {
             : need === 'full' ? L('No room in the car') + '.' : L('This theme has not been proved in this car yet.');
     if (away || need === 'full') { tell(p, name, [first].concat(away ? [L(away === 'moving' ? AWAY.moving : AWAY.notP) + '.'] : [])); return true; }
     p.ask({
-        title: name, lines: [first, L('Its trial lasts 60 seconds, parked. If the displays go dark, BMW\'s own come back.')].concat(noPhone(e, v) ? [L('First open the map on the phone in CarPlay: it is tried with the theme.')] : []),
+        title: name, lines: [first, L('Its trial lasts 60 seconds, parked. If the displays go dark, BMW\'s own come back.')].concat(noPhone(e, v) ? [L('First open the map on the phone in CarPlay: it is tried with the theme.')] : [], ends(p, t)),
         yes: need === 'refused' ? L('Try once more') : L('Start the trial'), no: next ? L('Next theme') : L('Cancel'), onNo: next, run: go,
     });
     return true;
 }
 /** Theme v has a window for the phone's map, the map is on there, and the phone sends none. */
 const noPhone = (e, v) => { try { return e.hud.guardMap(v) === false; } catch (err) { return false; } };
+/** A trial for display t ends the one that runs on the other display, an own dashboard's too: said before, [line] or []. */
+function ends(p, t) {
+    const d = viewOf(p), g = d && d.trial && d.trial.t !== t ? nameOf(p, d.trial.t, d.trial.name) : null;
+    let own = null;
+    if (t === 'hud' && p.dash) { try { own = (p.dash.view().trial || {}).name; } catch (e) { own = null; } }
+    return g || own ? [L('The trial of {0} is still running: it breaks off and has to be begun again.', g || own)] : [];
+}
 /** One button: nothing to decide. */
 function tell(p, title, lines) { p.ask({ title, lines, yes: L('Got it'), one: true, run() {} }); }
 
@@ -162,6 +169,7 @@ const guard = {
     },
 };
 
+const DRIVE_OVER = 'The demo drive is over, the theme stays on the display';
 const guardTrial = {
     title: () => L('Theme trial'),
     draw(p, cv, v) {
@@ -175,7 +183,7 @@ const guardTrial = {
             // the phone's map: when it comes, or that it is there and tried as well (the seconds may jump up then)
             const map = t.mapIn > 0 ? L('The phone\'s map comes in {0} s: the theme itself is tried first', Math.ceil(t.mapIn / 1000)) : t.mapIn === 0 ? L('The phone\'s map has come: it is tried too, {0} s more', secs(t)) : null;
             const y = map ? p.note(cv, x, 194, map, w, { lines: 2, color: C.amber }) + 4 : 200;
-            p.note(cv, x, y, !t.demo ? L('The display shows the car\'s own data') : hud ? L('A demo drive runs on the HUD') : L('A demo drive runs on the cluster, with a yellow and a red BMW warning in it'), w, { lines: 3, color: C.text });
+            p.note(cv, x, y, t.over ? L(DRIVE_OVER) : !t.demo ? L('The display shows the car\'s own data') : hud ? L('A demo drive runs on the HUD') : L('A demo drive runs on the cluster, with a yellow and a red BMW warning in it'), w, { lines: 3, color: C.text });
             p.note(cv, X, 306, L('Stay parked, with the lever in P. If the displays go dark, BMW\'s own come back and this theme stays off.'), BW, { lines: 2 });
             p.note(cv, X, 380, noPhone(e, v.name) ? L('The phone sends no map now. The theme can pass without it, and then has no map on the road.') : L('Without a fault in 60 seconds the theme stays by itself.'), BW, { lines: 2 });
             p.button(cv, X, BTN_Y, bw, 64, L('Put back'), () => { p.guard.putBack(); p.back(); }, 'gtrial:back', { primary: true });
@@ -187,6 +195,7 @@ const guardTrial = {
         const words = passed ? L('The trial is passed: the theme stays') : bad ? what(p, v.t, v.name, last.code) : lever ? L('The trial was interrupted: the lever is not in P') : L('The trial was interrupted');
         let y = 140;
         p.wrap(cv, words, SZ.name, w, 'bold').slice(0, 3).forEach((s) => { p.tx(cv, s, x, y, SZ.name, bad ? C.amber : passed ? C.green : C.text, { font: 'bold', maxW: w }); y += 36; });
+        if (passed && last.drive) p.note(cv, x, y, L(DRIVE_OVER), w, { lines: 2 });
         p.note(cv, X, 306, passed ? L('Now this theme may be chosen while driving and for each drive mode.') + ((d[v.t] || {}).nomap ? ' ' + L('Without the map: it joins when you stand in P with the phone for a minute and a half.') : '') : held ? L('BMW\'s own cluster and HUD show. Pick another theme.') : bad ? L('The theme is taken off. What was there before is back.') : (up && up !== 'off' && up !== v.name ? L('Now {0} shows.', nameOf(p, v.t, up)) : hud ? L('Now BMW\'s own HUD shows.') : L('Now BMW\'s own cluster shows.')) + ' ' + L('Begin the trial again when parked.'), BW, { lines: 2 });
         if (held) p.button(cv, X, BTN_Y, bw, 64, L('What to do'), () => { p.back(); p.open({ v: 'guard' }); }, 'gtrial:what', { primary: true });
         else if (!passed) p.button(cv, X, BTN_Y, bw, 64, L('Try once more'), () => { p.back(); choose(p, e, v.key || p.lookKey(e), v.name); }, 'gtrial:again');
@@ -196,4 +205,4 @@ const guardTrial = {
 
 function start(p) { if (p.guard && p.guard.onChange) p.guard.onChange(() => p.kick()); }
 
-module.exports = { VIEWS: { guard, guardTrial }, start, line, card, choose, skip, badge };
+module.exports = { VIEWS: { guard, guardTrial }, start, line, card, choose, skip, badge, ends };

@@ -953,6 +953,17 @@ Object.assign(RU, {
     'Smooth the map': 'Сглаживать карту',
     'Cluster renderer can\'t smooth it just now': 'Cluster renderer сейчас не может её сгладить',
     'Nothing to set up': 'Настраивать ничего не нужно',
+    // «Что нового» 0.45.2
+    'a trial\'s demo drive goes on after a BMW message': 'демо-поездка в пробе продолжается после сообщения BMW',
+    'A BMW message stops the demo drive of a trial only for as long as it is up': 'Сообщение BMW останавливает демо-поездку в пробе, только пока оно на экране',
+    'Then the drive goes on with a jump of the speed, and ends with the trial': 'Потом поездка идёт дальше, скорость прыгает; кончается она вместе с пробой',
+    'The drive is over, the theme stays: the trial\'s page says so': 'Поездка закончилась, а тема остаётся: об этом пишет страница пробы',
+    'Not tried in a car yet': 'В машине ещё не проверено',
+    'A short lock of the HUD by BMW no longer breaks off a layout\'s trial': 'Если BMW на миг занимает HUD, проба раскладки больше не прерывается',
+    'The lever out of P ends it as before': 'Рычаг не в P прерывает её, как и раньше',
+    'One trial at a time: picking for the other display breaks the first one off': 'Проба идёт одна: выбор темы на другом экране прерывает первую',
+    'The page says so before you begin': 'Страница предупредит об этом заранее',
+    'Stopped, with the lever in P: begin a trial and stay for its 60 seconds': 'На стоянке, с рычагом в P, начните пробу и постойте 60 секунд',
     // «Что нового» 0.45.1
     'the {0} theme drawn anew, the cluster guarded': 'тема «{0}» нарисована заново, приборы под защитой',
     'In 0.45.0 the {0} theme could restart the cluster on the road. It is drawn anew': 'В 0.45.0 тема «{0}» могла на ходу перезапустить приборы. Она нарисована заново',
@@ -973,12 +984,7 @@ Object.assign(RU, {
     'Every theme gone over: larger figures, words in your language, low fuel in amber': 'Все темы поправлены: цифры крупнее, подписи по-русски, мало бензина — жёлтым',
     'Parked: press SPORT, then ECO PRO. Do the colours change?': 'На стоянке нажмите SPORT, потом ECO PRO. Цвета меняются?',
     'Install Faults in the Store: now it fits': 'Поставьте «Ошибки» в Store: теперь они встанут',
-    // «Что нового» 0.44
-    'a larger map on {0}, nothing black at the top': 'на теме «{0}» карта больше, сверху без черноты',
-    'The {0} theme: the map reaches the numbers at the top as well': 'Тема «{0}»: карта доходит и до верхних цифр',
-    'A new Cluster renderer smooths the map: streets and letters without steps': 'С новым Cluster renderer карта сглажена: улицы и буквы без ступенек',
     'It goes off here: {0}': 'Выключить можно здесь: {0}',
-    'Parked: does the map reach the scales all round, with nothing black between? If not, change its edge: {0}': 'На стоянке: карта доходит до шкал со всех сторон, без черноты между ними? Если нет, смените край: {0}',
 });
 Object.assign(RU, {
     'Map': 'Карта',
@@ -1745,6 +1751,7 @@ Object.assign(RU, {
     'Trial: 60 seconds': 'Проба: 60 секунд',
     '{0} s left': 'ещё {0} с',
     'A demo drive runs on the cluster, with a yellow and a red BMW warning in it': 'На приборах идёт демо-поездка, в ней жёлтое и красное предупреждения BMW',
+    'The demo drive is over, the dashboard stays on the cluster': 'Демо-поездка закончилась, приборы остаются на экране',
     'The cluster shows the car\'s own data': 'На приборах данные самой машины',
     'Look from the driver\'s seat: is the speed seen well, are the edges cut off?': 'Посмотрите с водительского места: хорошо ли видна скорость, не срезаны ли края?',
     'This is a newer version of the dashboard you chose. Stay in P: without a fault in 60 seconds it stays.': 'Это новая версия ваших приборов. Стойте в P: если за 60 секунд нет сбоя, она останется.',
@@ -1833,6 +1840,8 @@ Object.assign(RU, {
     'HUD layouts': 'Раскладки HUD',
     'Cluster themes': 'Темы приборов',
     'The display shows the car\'s own data': 'На экране данные самой машины',
+    'The demo drive is over, the theme stays on the display': 'Демо-поездка закончилась, тема остаётся на экране',
+    'The trial of {0} is still running: it breaks off and has to be begun again.': 'Сейчас идёт проба «{0}»: она прервётся, и её придётся начать заново.',
     'A demo drive runs on the HUD': 'На HUD идёт демо-поездка',
     'Stay parked, with the lever in P. If the displays go dark, BMW\'s own come back and this theme stays off.': 'Стойте на месте, рычаг в P. Если приборы погаснут, вернутся приборы BMW, а эта тема больше не включится сама.',
     'Without a fault in 60 seconds the theme stays by itself.': 'Если за 60 секунд нет сбоя, тема останется сама.',

@@ -378,10 +378,11 @@ class Page {
     nowKey(e) {
         const h = e.hud;
         if (!h) return null;
-        const pk = PHEV_KEY[h.drivePhev];
+        // the demo drive's own mode is not the car's
+        const k = h.demoKeep, mode = k ? k.mode : h.driveMode, variant = k ? k.variant : h.driveVariant, pk = PHEV_KEY[k ? k.phev : h.drivePhev];
         if (pk && this.item(e, pk) && this.get(e, pk) !== 'same') return pk;
-        if (h.driveMode === 'sport' && h.driveVariant === 'individual' && this.sportIndCell(e)) return SPORT_IND[0];
-        return MODE_KEY[h.driveMode] || null;
+        if (mode === 'sport' && variant === 'individual' && this.sportIndCell(e)) return SPORT_IND[0];
+        return MODE_KEY[mode] || null;
     }
     /** A mode's theme as it shows: SPORT INDIVIDUAL's «Как в SPORT» is SPORT's (0.36.0), else the setting as it is. */
     themeOf(e, key) {

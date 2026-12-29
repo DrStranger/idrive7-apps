@@ -45,6 +45,19 @@ function menu() {
 // 0.38: they never speak of removing the old map app: only the card on the main screen does, once it is safe (page_status.js)
 const NEWS = [
     {
+        v: '0.45.2',
+        head: () => L('a trial\'s demo drive goes on after a BMW message'),
+        items: () => [
+            [L('A BMW message stops the demo drive of a trial only for as long as it is up'), L('Then the drive goes on with a jump of the speed, and ends with the trial')],
+            [L('The drive is over, the theme stays: the trial\'s page says so'), L('Not tried in a car yet')],
+            [L('A short lock of the HUD by BMW no longer breaks off a layout\'s trial'), L('The lever out of P ends it as before')],
+            [L('One trial at a time: picking for the other display breaks the first one off'), L('The page says so before you begin')],
+        ],
+        todo: () => [
+            L('Stopped, with the lever in P: begin a trial and stay for its 60 seconds'),
+        ],
+    },
+    {
         v: '0.45.1',
         head: () => L('the {0} theme drawn anew, the cluster guarded', L('Map')),
         items: () => [
@@ -69,17 +82,6 @@ const NEWS = [
         todo: () => [
             L('Parked: press SPORT, then ECO PRO. Do the colours change?'),
             L('Install Faults in the Store: now it fits'),
-        ],
-    },
-    {
-        v: '0.44',
-        head: () => L('a larger map on {0}, nothing black at the top', L('BMW + map')),
-        items: () => [
-            [L('The {0} theme: the map reaches the numbers at the top as well', L('BMW + map')), L('Nothing to set up')],
-            [L('A new Cluster renderer smooths the map: streets and letters without steps'), L('It goes off here: {0}', menu('More', 'Cluster look'))],
-        ],
-        todo: () => [
-            L('Parked: does the map reach the scales all round, with nothing black between? If not, change its edge: {0}', menu('More', 'Cluster look')),
         ],
     },
 ];

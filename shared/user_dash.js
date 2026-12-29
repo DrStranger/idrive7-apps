@@ -57,6 +57,7 @@ const crypto = require('crypto');
 const path = require('path');
 const RecStore = require('./rec_store');
 const AlertsDemo = require('./alerts_demo');
+const DemoShow = require('./demo_script');
 const Core = require('./dash/index');
 const FxParts = require('./fx_parts');
 
@@ -66,6 +67,8 @@ const TRIAL_MS = 60000;               // «Проба: 60 секунд»
 const MARK_MS = 10000;                // .loading of a good one goes this long after its first draw
 const TICK_MS = 250;                  // the trial's own clock
 const STEP_MS = 1000;                 // the most one tick adds to it: a clock that stood says nothing of what was on the glass
+const KEEP_MS = 8000;                 // less of a trial left than this: its demo drive does not go on
+const GOES_ON = /^(a real BMW|the end$)/;      // demo_script.js `last`: what a drive goes on after
 const UNSEEN_MS = 60000;              // a trial that could not be seen for this long in all is over
 const WATCH_MS = 1000;                // looking for a stop: a deleted one leaves, a newer version of the chosen one gets its trial
 const ID = /^u_[a-z0-9]{6}$/, SHA = /^[0-9a-f]{64}$/;
@@ -490,7 +493,7 @@ class UserDash {
         this.full = false;
         const t = this.trial = { id: it.id, file: f, key, auto: !!auto, at: mono(), up: 0, dark: 0, demo: false, plate: null };
         it.seen = f.sha;
-        this._say('info', 'a trial begins' + (auto ? ' (a newer version of the chosen one)' : '') + ', ' + f.body.length + ' bytes');
+        this._say('info', 'a trial begins' + (auto ? ' (a newer version of the chosen one)' : '') + (key ? ', for ' + key : '') + ', ' + f.body.length + ' bytes');
         this._save();
         h.ownAgain();
         if (this.trial !== t) { const b = this._refused(it, f); return { why: 'refused', code: b ? b.code : 'draw' }; }       // it failed as it was built
@@ -501,17 +504,38 @@ class UserDash {
         return { ok: true, trial: true };
     }
     /** The demo drive on engine h, and in its warning plate an amber and a red warning of BMW's demo; on(): trial t still runs. A built-in
-     *  theme's trial has the same (theme_guard.js). */
-    static show(h, t, log, on) {
+     *  theme's trial has the same (theme_guard.js). at: ms into the script, when it goes on (keep()). */
+    static show(h, t, log, on, at) {
         try {
             if (h.demoPlaying()) h.stopDemo();
-            t.demo = h.playDemo() === true;
+            h.demo.last = null;           // what stopped a drive before this one says nothing of it
+            const no = h.demoBlocked();
+            t.demo = t.ran = h.playDemo(at) === true;
+            if (!t.demo) log.info('trial: no demo drive at ' + Math.round(t.up / 1000) + ' s: ' + (no || 'it did not start'));
+            else if (at) log.info('trial: the demo drive goes on at ' + Math.round(t.up / 1000) + ' s, from ' + Math.round(at / 1000) + ' s of its script');
             if (!t.demo || !h.alerts || !on()) return;
             const steps = PLATE.map((p) => { const s = AlertsDemo.STEPS.find((x) => x.id === p[0]); return { id: p[0], from: p[1], to: p[2], note: s && s.note }; });
             t.plate = new AlertsDemo(h.alerts, h.demo.real, log, { why: () => (on() && h.demoPlaying() ? null : 'the drive is over') }, { name: 'dash plate', steps, showMs: TRIAL_MS });
-            t.plate.start();
-        } catch (e) { try { log.error('dash: the demo of a trial: ' + (e && e.stack || e)); } catch (x) { /* a log never stops anything */ } }
+            t.plate.start(at ? Math.max(0, at - DemoShow.START_MS) : 0);       // its clock is 0 as the drive begins
+        } catch (e) { t.broken = true; try { log.error('dash: the demo of a trial: ' + (e && e.stack || e)); } catch (x) { /* a log never stops anything */ } }
     }
+    /**
+     * Each tick of a trial that is on the glass; rest: ms left of it. A drive that gave way to a BMW message, could not begin under one, or came to
+     * the end of its script while the phone's map still has its own seconds, goes on at the script's time that matches: both end together, at a
+     * standstill. Never after Stop, nor in the last KEEP_MS.
+     */
+    static keep(h, t, log, on, rest) {
+        if (t.auto) return;
+        const runs = h.demoPlaying(), last = h.demo.last;
+        if (t.ran && !runs) log.info('trial: the demo drive is over at ' + Math.round(t.up / 1000) + ' s, ' + Math.round(rest / 1000) + ' s left: ' + last);
+        t.ran = runs;
+        if (runs || t.broken || rest < KEEP_MS || (last && !GOES_ON.test(last)) || !h.guardShown()) return;
+        const p = h.guard && h.guard.side.panel.h;                  // the HUD's engine sees no BMW messages itself
+        if ((p && p.alerts && p.alerts.realNow()) || h.demoBlocked() !== null || h.alertsDemoPlaying() || h.camsDemoPlaying()) return;
+        UserDash.show(h, t, log, on, DemoShow.SHOW_MS - rest);
+    }
+    /** For the page: the trial's drive ran and is over (not one that waits for a BMW message to go). */
+    static driveOver(h, t) { return t.demo && !h.demoPlaying() && !/^a real BMW/.test(h.demo.last || ''); }
     /** ... and their end. */
     static hide(h, t, log) {
         const ended = (fn) => { try { fn(); } catch (e) { try { log.error('dash: the end of a trial: ' + (e && e.stack || e)); } catch (x) { /* as above */ } } };
@@ -529,10 +553,11 @@ class UserDash {
     }
     /** Over without a verdict: the file stays new. rebuild: draw the choice again (not when a new choice does it itself). */
     _left(why, rebuild) {
-        if (!this.trial) return;
+        const t = this.trial;
+        if (!t) return;
         this._over();
         this._markOff();
-        this._say('info', 'the trial ends without a verdict: ' + why);
+        this._say('info', 'the trial ends without a verdict at ' + Math.round(t.up / 1000) + ' s: ' + why);
         if (rebuild && this.hud) this.hud.ownAgain();
         this._changed();
     }
@@ -555,7 +580,7 @@ class UserDash {
                 .then((err) => { if (err) this._say('warn', 'a passed one stays new on the card: ' + (err.code || err.message)); });
         } else this._save();
         this._say('info', 'the trial is passed');
-        this.last = { id: t.id, name: t.file.name, code: null, at: Date.now() };
+        this.last = { id: t.id, name: t.file.name, code: null, at: Date.now(), drive: t.demo };
         // now it is the choice; the engine keeps what is up, or builds the theme that is due (hud.js ownPassed)
         this.quiet = true;
         try { if (t.key) this._set(t.key, t.id); } finally { this.quiet = false; }
@@ -599,6 +624,7 @@ class UserDash {
             // its seconds count only while it is really on the glass: passed unseen, it would come again at every start
             const now = mono(), step = Math.min(STEP_MS, now - t.at), up = h.ownShown();
             t.at = now;
+            UserDash.keep(h, t, this.log, () => this.trial === t, TRIAL_MS - t.up);
             if (up) { t.up += step; t.dark = 0; if (t.up >= TRIAL_MS) this._pass(); return; }
             t.dark += step;
             if (t.dark >= UNSEEN_MS) this._left('it could not be seen', true);
@@ -770,7 +796,7 @@ class UserDash {
         const t = this.trial;
         return {
             items, news, full: this.full, checked: this.checked, last: this.last,
-            trial: t ? { id: t.id, name: t.file.name, key: t.key, auto: t.auto, left: Math.max(0, TRIAL_MS - t.up), demo: t.demo && !!this.hud && this.hud.demoPlaying(), redrawn: !!t.file.redrawn } : null,
+            trial: t ? { id: t.id, name: t.file.name, key: t.key, auto: t.auto, left: Math.max(0, TRIAL_MS - t.up), demo: t.demo && !!this.hud && this.hud.demoPlaying(), over: !!this.hud && UserDash.driveOver(this.hud, t), redrawn: !!t.file.redrawn } : null,
         };
     }
     /** He looked at the list: the main screen's lines are done (the news, and what the last trial came to). */

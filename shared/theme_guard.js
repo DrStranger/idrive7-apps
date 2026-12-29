@@ -656,7 +656,7 @@ class ThemeGuard {
         if (this._markOn(t, { name, fp, trial: true })) { if ((was && was.t === t) || (own && t === 'panel')) this._redraw(t); return { why: 'full' }; }
         this._release(t);
         const tr = this.trial = { t, key, name, fp, at: mono(), up: 0, dark: 0, demo: false, plate: null };
-        this._say('info', 'a trial begins: ' + name + ' (' + t + ', ' + fp + ')');
+        this._say('info', 'a trial begins: ' + name + ' (' + t + ', ' + fp + ')' + (key ? ', for ' + key : ''));
         h.ownAgain();
         if (this.trial !== tr) return { why: 'refused', code: (this.no[t + ':' + name] || {}).code || 'draw' };
         if (h.activeName !== name) { this._left('not drawn', true); return { why: name === 'stockmap' ? 'nomap' : 'notready' }; }
@@ -680,7 +680,7 @@ class ThemeGuard {
         this._over();
         this._markOff(tr.t);
         this.last = { t: tr.t, name: tr.name, code: 'left', at: Date.now(), lever: this._parked() !== null };
-        this._say('info', 'the trial of ' + tr.name + ' ends without a verdict: ' + why);
+        this._say('info', 'the trial of ' + tr.name + ' ends without a verdict at ' + Math.round(tr.up / 1000) + ' s: ' + why);
         if (rebuild) this._redraw(tr.t); else this._changed();
     }
     /** «Вернуть» on the page. */
@@ -710,7 +710,7 @@ class ThemeGuard {
         this._save();
         this._markOff(tr.t);
         this._say('info', 'the trial of ' + tr.name + ' (' + tr.t + ', ' + tr.fp + ') is passed');
-        this.last = { t: tr.t, name: tr.name, code: null, at: Date.now() };
+        this.last = { t: tr.t, name: tr.name, code: null, at: Date.now(), drive: tr.demo };
         this.quiet = true;
         try { if (tr.key) this._set(tr.t, tr.key, tr.name); } finally { this.quiet = false; }
         this._safe('passed', () => s.h.guardPassed());
@@ -782,6 +782,7 @@ class ThemeGuard {
         }
         if (away) return this._left('the car is not in P any more', true);
         if (h.activeName !== tr.name || h.ownHeld() === 'held') return this._left('the display is not ours', true);
+        UserDash.keep(h, tr, this.log, () => this.trial === tr, this._rest());      // the drive a BMW message stopped
         if (h.guardShown()) { tr.up += step; tr.dark = 0; if (this._rest() <= 0) this._pass(); return undefined; }
         tr.dark += step;
         return tr.dark >= UNSEEN_MS ? this._left('it could not be seen', true) : undefined;
@@ -793,7 +794,8 @@ class ThemeGuard {
      * { panel, hud, trial, last }. A display: { held: null | { name, code, other, at } (after a loss), waits: a wait that ends by itself, theme: the
      * one chosen that may not go up, need, nomap: the theme that is up has a window for the phone's map and never was up with it here, bare: and
      * the map is there and kept out, stand: ms in P until the map is the theme's for good, null when there is nothing to stand for }. code 'car':
-     * the car was switching, the theme is held and not refused. trial: { t, name, key, left, demo, mapIn: ms until the phone's map comes in, 0: it
+     * the car was switching, the theme is held and not refused. trial: { t, name, key, left, demo: a drive runs, over: it
+     * ran and is over, mapIn: ms until the phone's map comes in, 0: it
      * is in and tried too, null: there is none to come }.
      */
     view() {
@@ -806,7 +808,7 @@ class ThemeGuard {
         });
         if (tr) {
             const s = this.side[tr.t], map = s.name === tr.name && !this._had(s, 'map') ? this._safe('its map', () => s.h.guardMap(tr.name), null) : null;
-            out.trial = { t: tr.t, name: tr.name, key: tr.key, left: this._rest(), demo: tr.demo, mapIn: s.joined.map !== undefined ? 0 : map === true ? Math.max(0, BARE_MS - s.still) : null };
+            out.trial = { t: tr.t, name: tr.name, key: tr.key, left: this._rest(), demo: tr.demo && s.h.demoPlaying(), over: UserDash.driveOver(s.h, tr), mapIn: s.joined.map !== undefined ? 0 : map === true ? Math.max(0, BARE_MS - s.still) : null };
         }
         return out;
     }

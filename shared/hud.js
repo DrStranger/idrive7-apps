@@ -2204,10 +2204,12 @@ class HudApp {
 
     /** The own dashboard he chose for now, by its saved id: also when it has no good file (yet, or any more). Null: a theme. */
     ownWanted() { const v = this.ownDash ? this._chosenName(null, true) : null; return Layouts.isOwn(v) ? v : null; }
-    /** Someone else has the cluster ('held'), or nothing of ours can be drawn now ('notready'); else null. */
+    /** Someone else has the display ('held'), or nothing of ours can be drawn now ('notready'); else null. The holder 'none' is nobody: BMW locks
+     *  the slot for a moment, or nothing of ours was asked for. */
     ownHeld() {
         const ts = this.targetState, away = !!ts && ts.state !== 'shown' && ts.state !== 'lingering';
-        if (this.claimBy || (away && ts.holder)) return 'held';
+        if (this.claimBy || (away && ts.holder && ts.holder !== 'none')) return 'held';
+        if (away && (ts.state === 'waiting' || ts.state === 'unavailable')) return 'notready';
         return !this.client.ready || this.client.quarantined || this.vstate.hold() ? 'notready' : null;
     }
     /** Why a dashboard may not be shown for the first time now, else null: 'moving', 'notP' (alerts_demo.js parkedWhy: the car's own
@@ -4886,8 +4888,8 @@ class HudApp {
         // (its stop may rebuild the layout: this tick draws nothing more, the next one draws the new layers); the HUD's
         // drive demo stops with it (the HUD engine has no BMW warnings of its own to see it by)
         if (this.alerts && this.alerts.realNow()) {
-            this.demoPeers.forEach((p) => { try { if (p.demoPlaying()) p.demo.stop('a real BMW warning on the cluster'); } catch (e) { this.log.warn('demo peer stop: ' + e); } });
-            if (this.demo.playing()) { this.demo.stop('a real BMW warning'); return; }
+            this.demoPeers.forEach((p) => { try { if (p.demoPlaying()) p.demo.stop('a real BMW warning on the cluster, ' + this.alerts.realWhat()); } catch (e) { this.log.warn('demo peer stop: ' + e); } });
+            if (this.demo.playing()) { this.demo.stop('a real BMW warning, ' + this.alerts.realWhat()); return; }
         }
         this._alertsTogether();
         this._gBallTogether();             // 0.34.0: the G-ball and the music / trip words in the same tick

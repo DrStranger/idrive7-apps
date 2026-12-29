@@ -2,6 +2,19 @@
 
 Newest first. Dates are when the build was pushed.
 
+## Dec 30 2026
+
+- **Cat Clusters 0.45.2: a trial's demo drive goes on after a BMW message.** Nothing to set up; cluster-render stays 0.9.10. No theme's drawing changed, so nothing that has passed its trial is asked for another.
+  - **A BMW message no longer ends the drive.** Any Check Control message stopped the demo drive of a theme's 60 seconds for good, on both displays, and the theme stood there on zeros for the rest. Now the drive gives way while the message is up and then goes on at the place where the trial is by then, so both end together, at a standstill. The speed jumps at that moment. The same when a message was up at the pick, when the phone's map joins late and the trial grows longer than the drive, and in the trial of your own dashboards. It does not go on after Stop, nor with under 8 seconds left.
+  - **The page says what runs.** «Проба» spoke of a demo drive also after it had stopped. Now it says that the drive is over and the theme stays, or that the display shows the car's own data. A drive without a message still ends about 3 seconds before the trial, as before.
+  - **One trial at a time, said before.** Picking a theme for the other display ends the trial that runs, as before; the question says so first, also for an own dashboard.
+  - **A short lock of the HUD by BMW** (0.7 s, held by nobody) no longer ends a HUD layout's trial, and a display on BMW's own no longer counts as taken by another app. When another app really has it, nothing changed.
+  - **The theme goes to the right drive mode.** Half a minute into a drive, which is in SPORT by then, a theme picked «for now» was written for SPORT and not for the car's own mode.
+  - What may be shown on the road is as it was: P, 60 seconds on the glass, and the end of a trial that can't be seen.
+  - For developers: the log has the second of the trial at which a drive stopped, did not begin or went on, the number of BMW's message, and the setting a trial is for.
+  - Not checked on a car yet: none of this has run on one. That a message or the end of the script is what broke off the drives seen in a car is a conclusion from the code; there is no log of that evening.
+  - Checks, 0 failed: `theme_guard_check` 260, `user_dash_check` 196, page_check 670.
+
 ## Dec 29 2026
 
 - **Cat Clusters 0.45.1: «Карта» drawn anew, and a guard over the themes.** Update: the «Карта» of 0.45.0 could restart the instrument cluster on the road. Nothing to set up; cluster-render stays 0.9.10.
