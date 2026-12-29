@@ -1359,6 +1359,7 @@ async function checkPrivacy() {
 const HEAP_LIMIT_MB = 40;      // the child's whole old space (--max-old-space-size)
 const HEAP_PEAK_MB = 32;       // what the page, the CSVs and the GPX may use at most
 const HEAP_PAGE_LIMIT_MB = 16; // the trip page alone: the idle program is 8 MB of it (0.43.0; at 12 one run in three died), the page some 6; one that held the 180 summaries at once never got through (0 of 8)
+const HEAP_PAGE_TRIES = 3;     // 0.48.0: the idle program is 9 MB, and on a busy machine a run in ten dies of its garbage; the one that never got through still fails three times
 
 async function checkMemory() {
     const dir = tmpDir();
@@ -1380,7 +1381,8 @@ async function checkMemory() {
         try { o = JSON.parse(String(c.stdout).trim().split('\n').pop()); } catch (e) { o = null; }
         return { c, o };
     };
-    const pg = run(HEAP_PAGE_LIMIT_MB, 'page');
+    let pg = run(HEAP_PAGE_LIMIT_MB, 'page');
+    for (let i = 1; i < HEAP_PAGE_TRIES && pg.c.status !== 0; i++) pg = run(HEAP_PAGE_LIMIT_MB, 'page');
     ok(pg.c.status === 0 && pg.o && pg.o.out.page.status === 200, '14 the trip page of a 3 h trip under a ' + HEAP_PAGE_LIMIT_MB + ' MB heap limit (one segment summary at a time, pixels not points)',
         'exit ' + pg.c.status + ' ' + String(pg.c.stderr).slice(-200));
     const all = run(HEAP_LIMIT_MB, 'all');
