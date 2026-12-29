@@ -679,7 +679,7 @@ class ThemeGuard {
         if (!tr) return;
         this._over();
         this._markOff(tr.t);
-        this.last = { t: tr.t, name: tr.name, code: 'left', at: Date.now() };
+        this.last = { t: tr.t, name: tr.name, code: 'left', at: Date.now(), lever: this._parked() !== null };
         this._say('info', 'the trial of ' + tr.name + ' ends without a verdict: ' + why);
         if (rebuild) this._redraw(tr.t); else this._changed();
     }

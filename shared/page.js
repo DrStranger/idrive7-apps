@@ -812,12 +812,7 @@ class Page {
             this.tx(cv, label, x + cw / 2, y + 120, 22, sel ? '#ffffff' : C.text, { align: 'center', font: 'bold', maxW: cw - (sel && !wide ? 56 : 20) });
             if (sel) check(cv, x + cw - 22, wide ? y + 24 : y + 110, C.blueHi);
             const b = this.guard && this.guardPage ? this.guardPage.badge(this, e, name) : null;      // 0.45.1: «проба», «снята»
-            if (b) {
-                const bw = Math.ceil(cv.textWidth(b.text, 20, { font: 'bold', literal: true })) + 20, bx = x + (cw - 224) / 2 + 4;
-                cv.roundRect(bx, y + 12, bw, 28, 8, '#0b1018e6');
-                cv.strokeRoundRect(bx, y + 12, bw, 28, 8, 1, b.color);
-                this.tx(cv, b.text, bx + 10, y + 33, 20, b.color, { font: 'bold', maxW: bw });
-            }
+            if (b) this.badge(cv, x + (cw - 224) / 2 + 4, y + 12, b);
             cv.target(x, y, cw, ch, () => {
                 // back where it was opened first: the question an older cluster-render needs goes over that
                 this.back();
@@ -944,6 +939,13 @@ class Page {
         return y + lines.length * (size + 6);
     }
     glass(cv, x, y, w, h, sel) { glass(cv, x, y, w, h, sel); }
+    /** A word in a frame over a theme's picture; b: { text, color } (page_guard.js badge). */
+    badge(cv, x, y, b) {
+        const w = Math.ceil(cv.textWidth(b.text, 20, { font: 'bold', literal: true })) + 20;
+        cv.roundRect(x, y, w, 28, 8, '#0b1018e6');
+        cv.strokeRoundRect(x, y, w, 28, 8, 1, b.color);
+        this.tx(cv, b.text, x + 10, y + 21, 20, b.color, { font: 'bold', maxW: w });
+    }
     /** "‹ Back": every view's first place. */
     backBtn(cv, x, y, w, h) {
         cv.roundRect(x, y, w, h, h / 2, '#ffffff14');

@@ -103,6 +103,8 @@ const modes = {
             else if (lit) p.tx(cv, L('now'), x + w / 2, y + 46 + ph + 24, 20, C.blueHi, { align: 'center', font: 'bold', maxW: w - 24 });
             // 0.36.0: SPORT INDIVIDUAL's «Как в SPORT» shows SPORT's theme (HYBRID / ELECTRIC's "same" stays a plain card)
             p.picture(cv, e, val === 'same' ? (key === 'inSportInd' ? p.get(e, 'inSport') || 'same' : 'same') : val, 'small', x + (w - pw) / 2, y + 46, pw, ph);
+            const b = p.guard && p.guardPage && val !== 'same' && !p.isOwn(val) ? p.guardPage.badge(p, e, val) : null;    // 0.45.1: «проба», «снята»
+            if (b) p.badge(cv, x + (w - pw) / 2 + 4, y + 50, b);
             const name = val === 'same' ? p.sameLabel(key) : p.themeName(e, val);   // 0.36.0: SPORT INDIVIDUAL's «Как в SPORT»
             // 0.36.0: a name too wide even at 20 px in two lines (a narrow cell's «Как в обычном режиме»)
             const two = cv.textWidth(name, 20, bold) > w - 24 ? p.wrap(cv, name, 20, w - 24, 'bold') : null;

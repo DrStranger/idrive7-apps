@@ -11,7 +11,7 @@
  *   entry(p, cv)                   without any: the quiet «Свои приборы ›» in the gallery's corner, the one way to learn of them
  *   gallery(p, cv, v, e, cur)      the tab «Свои»: a card each (name, what is with it), the server's last word, «Проверить сейчас»
  *   fault(p), trial(p), news(p)    the main screen's lines (page_status.js phrase()), or null
- *   VIEWS.ownTrial                 «Проба: 60 секунд»: what is up now, «Оставить», «Вернуть»; afterwards what came of it
+ *   VIEWS.ownTrial                 «Проба: 60 секунд»: what is up now, «Вернуть»; afterwards what came of it
  *   VIEWS.ownAbout                 what own dashboards are and where they are drawn
  *
  * The words on a card are short («не подошла»), the reason is on the next line and in the question a press opens. Nothing here decides
@@ -330,15 +330,14 @@ const ownTrial = {
             let y = p.note(cv, x, 200, t.demo ? L('A demo drive runs on the cluster, with a yellow and a red BMW warning in it') : L('The cluster shows the car\'s own data'), w, { lines: 3, color: C.text });
             y = Math.max(y, 290) + 16;
             y = p.note(cv, X, y, L('Look from the driver\'s seat: is the speed seen well, are the edges cut off?'), BW, { lines: 2 });
-            p.note(cv, X, y + 6, t.auto ? L('This is a newer version of the dashboard you chose. Without a fault in 60 seconds it stays by itself.') : L('Without a fault in 60 seconds the dashboard stays by itself. You may drive off: the demo stops at once.'), BW, { lines: 3 });
+            p.note(cv, X, y + 6, t.redrawn ? L('The app draws this dashboard otherwise now, so it is tried again. Stay in P: without a fault in 60 seconds it stays.') : t.auto ? L('This is a newer version of the dashboard you chose. Stay in P: without a fault in 60 seconds it stays.') : L('Stay parked, with the lever in P: without a fault in 60 seconds the dashboard stays.'), BW, { lines: 3 });
             const bw = (BW - 24) / 2;
-            p.button(cv, X, BTN_Y, bw, 64, L('Keep'), () => { ask(p, 'keep'); leave(p, true); }, 'trial:keep', { primary: true });
-            p.button(cv, X + bw + 24, BTN_Y, bw, 64, L('Put back'), () => { ask(p, 'back'); leave(p, false); }, 'trial:back');
+            p.button(cv, X, BTN_Y, bw, 64, L('Put back'), () => { ask(p, 'back'); leave(p, false); }, 'trial:back', { primary: true });
             return;
         }
         if (p.seen) ask(p, 'seen');
         const bad = !!(last && last.code), retry = (bad || !last) && ask(p, 'canRetry', false, id) === true;
-        const head1 = !last ? L('The trial was interrupted') : bad ? cap(whyText(last.code)) : L('The trial is passed: the dashboard is yours');
+        const head1 = !last ? (e && e.hud && ['moving', 'notP'].indexOf(e.hud.ownAway()) >= 0 ? L('The trial was interrupted: the lever is not in P') : L('The trial was interrupted')) : bad ? cap(whyText(last.code)) : L('The trial is passed: the dashboard is yours');
         let y = 140;
         p.wrap(cv, head1, SZ.name, w, 'bold').slice(0, 2).forEach((s) => { p.tx(cv, s, x, y, SZ.name, bad ? C.amber : last ? C.green : C.text, { font: 'bold', maxW: w }); y += 36; });
         const more = !last ? L('Nothing changed: the dashboard waits in «{0}».', L('Your own')) : bad ? L('What was on the cluster before is back.') : L('Now it may be chosen while driving and for each drive mode.');
@@ -382,6 +381,8 @@ function fault(p) {
     const id = typeof h.ownWanted === 'function' ? h.ownWanted() : null;
     if (id && ask(p, 'has', false, id) !== true && h.activeName && h.activeName !== 'off' && h.activeName !== id) {
         const it = itemOf(p, id), up = p.themeName(e, h.activeName);
+        // 0.45.1: a good one that this version of the app draws otherwise: its trial comes by itself at the next stop (user_dash.js _aged)
+        if (it && !it.code && it.state === 'new') return { tone: 'task', text: L('{0} instead of {1}: its trial begins by itself in P', up, title(p, id)), run: toOwn(p), key: 'own:again' };
         return { tone: 'fault', text: it && it.code ? L('{0} instead of {1}: {2}', up, title(p, id), reason(it.code)) : L('{0} instead of {1}: the theme did not open', up, title(p, id)), run: toOwn(p), key: 'own:bad' };
     }
     if (d.last && d.last.code && !d.last.seen) return { tone: 'fault', text: L('The trial of {0}: {1}', d.last.name, whyText(d.last.code)), run: toOwn(p), key: 'own:bad' };
@@ -389,8 +390,7 @@ function fault(p) {
 }
 function trial(p) {
     const t = (viewOf(p) || {}).trial;
-    // driving, he has nothing to press: that is what the line is for then
-    return t ? { tone: 'demo', text: t.moving ? L('Trial of {0}: it stays by itself, nothing to press', t.name) : L('Trial of {0} · {1} s left: keep it or put it back', t.name, secs(t)), run: () => p.open({ v: 'ownTrial', id: t.id, key: t.key || p.lookKey(p.E.cluster), at: Date.now() }), key: 'own:trial' } : null;
+    return t ? { tone: 'demo', text: L('Trial of {0} · {1} s left', t.name, secs(t)), run: () => p.open({ v: 'ownTrial', id: t.id, key: t.key || p.lookKey(p.E.cluster), at: Date.now() }), key: 'own:trial' } : null;
 }
 function news(p) {
     const d = viewOf(p);
