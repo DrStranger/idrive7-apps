@@ -155,10 +155,13 @@ arrows, by drive mode), or **refused** at any step.
 
 What must stay so:
 
-- **A trial's seconds count only while the dashboard is seen** (`hud.js` `ownShown`): our target up, every layer with its pixels. Not seen for 60 s, or not seen while driving:
-  the trial ends without a verdict. So does a loss of the renderer that does not count against the file (the car switching off); that version is not tried again by itself in this run.
+- **A trial's seconds count only while the dashboard is seen** (`hud.js` `ownShown`): our target up, every layer with its pixels. Not seen for 60 s, or the lever out of P:
+  the trial ends without a verdict, and the theme from before shows. There is no way to pass it sooner. The next one begins with his press, or by itself at a stop in P when it is
+  the dashboard he has chosen (a newer version, or one drawn otherwise). A trial also ends so with a loss of the renderer that does not count against the file (the car switching off); that version is not tried again by itself in this run.
 - **`.checking` is on the card while an unknown file is checked**, with its sum: a checker that never comes back, or dies, refuses that file at the next start unread (`died`), instead
   of taking the app down every time. A power cut in those 30 ms looks the same: «Попробовать ещё» looks at the file once more.
+- **A dashboard whose drawing changed under it is new again.** The list keeps, beside the sum it passed with, the fingerprint of the shaders of ours in it (`fx_parts.js`
+  `drawn()`): an update that draws them otherwise asks for the trial once more, parked, and until then another theme shows.
 - **A refusal is not forgotten** while its file is on the card: the list keeps the last four sums a dashboard, and always the ones of the files that are there.
 - **The choice is not touched during a trial.** The engine draws the trial's dashboard over the choice, so whatever ends it (a fault, the app
   dying, «Вернуть», the car switching off) the theme from before is simply there.
@@ -189,11 +192,14 @@ none does it for the first time on the road, and that one which did it does not 
 - **Which themes need no trial** is `shared/theme_load.js`, made by `tools/theme_load.js` from what the engine really sends. Run it after any
   change of a theme or a shader and commit the table (`theme_guard_check` fails on a stale one). A "yes" is a theme of its list RAN whose
   shaders are those that ran on a car; a theme that has run since gets its line there (`--srcs`).
+- **One trial at a time**, on whichever display, own dashboards included: a second one ends the first, and what was on trial comes down (`_start`, `aside()`).
 - **What a trial did not have joins only in P** (`may()`): the phone's map and Ribbon's holiday shaders are asked for by the engine before they are
-  drawn; proven after a minute in P, kept beside the fingerprint (`parts`). A new thing that a theme draws only at times needs its `may()` as well,
+  drawn; proven after a minute in P, in one stop or in several, kept beside the fingerprint (`parts`). A new thing that a theme draws only at times needs its `may()` as well,
   and `theme_load.js` has to measure the theme with it.
 - **The one way back by itself** after a loss with a verdict: the app died within `FIRM_MS` of the loss, so iDrive went down as well, and the theme had
   been up for a minute. Once in `GRACE_MS` for a theme (`_grace`). A theme younger than a minute under the car's own switching is held, not refused.
+  When the head unit took the picture first there is no verdict on an old one, and a young one that had passed comes back once in `GRACE_MS`; the phone's map leaving makes no
+  theme young, unless it has another layout for the map (M) and goes up anew.
 - What a car passed or refused is in `<data>/guard/state.json`, with the fingerprint of the theme: a changed theme is a new one.
 - The page's words are in `shared/page_guard.js`. They say what was seen, and no more.
 
@@ -203,6 +209,8 @@ node tools/shader_time.js                     # how long each theme's effect lay
                                               # shader_budget.js do not see how much of the panel a shader covers. None should take longer than Track
 node tools/theme_guard_check.js               # both engines under a cluster that restarts: at every moment, the car off and on, the app killed, the
                                               # power cut at every write, broken files, the two losses of a real car (a minute); --only=2,12
+node tools/theme_guard_life_check.js          # 1,000 random lives of a car and 10 months without a failure, by a book kept from outside the guard;
+                                              # --from, --seeds, --months for more of them, --show SEED for one with all that happens in it
 node tools/page_check.js --guard              # its part of the page alone
 ```
 

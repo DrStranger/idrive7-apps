@@ -11,7 +11,7 @@
  *   1  nobody without own dashboards sees or pays anything
  *   2  what a file goes through when it comes: new, refused with a code, no room, twelve at most; 1,000 random files
  *   3  the first show: only parked, .loading on the card before the first byte to the renderer, the demo drive with a warning in the
- *      plate, «Оставить», «Вернуть», 60 s, driving off in the middle of it
+ *      plate, «Вернуть», 60 s, the lever leaving P in the middle of it
  *   4  what fails a trial, one at a time, and what is there afterwards
  *   5  the app dying at each step of it, a clean end, an older app meeting a saved id
  *   6  a good one: while driving, by drive mode, a loss of the renderer, a speed that stops coming, thrown while drawing
