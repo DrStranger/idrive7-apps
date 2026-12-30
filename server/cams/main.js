@@ -32,6 +32,12 @@
  * country whose cache or base cannot be read stays as published (rebuildCountry, publish).
  * Memory (review O-1): the bases stay on disk (out/db); a rebuild reads one country at a time.
  *
+ * The open packs (0.49.0; server/CAMS.md "Packs without the bought bases"): a car that does not carry «моя машина» gets packs in which no bought
+ * base (SCDB, POIbase: role paid) had a part. A country that has records of one is merged a second time without them (out/open/<CC>.json.gz: a
+ * limit or a red light that only a bought base knew is not there either), and the sets with such a country are built a second time into
+ * out/packs/open/ (publishOpen), with numbers of their own; every other set is the same file for both. The bases and the packs of the flagged car
+ * are made first and know nothing of it: the same bytes, numbers and ETags as without.
+ *
  * Camera files the owner supplies (files.js, server/CAMS.md "File sources": SCDB, POIbase): in/paid/<dir>/ is listed at the start of
  * every pass and, during a long one, between its jobs, before each try of an Overpass job (until a country in tiles
  * has its first tile: fetchOsm) and every 30 s while a request waits (that one only lists); a new set is parsed when
@@ -65,7 +71,7 @@ const P = require('../../shared/cams_pack');
 const RST = require('./adapters/rs_toll');
 const FD = require('./files');
 
-const VERSION = '0.48.0';
+const VERSION = '0.49.0';
 const gzip = util.promisify(zlib.gzip);
 const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
 const ADAPTERS = {};
@@ -92,6 +98,8 @@ const JOB_FIELDS = { last_try: 'n', last_ok: 'n', count: 'n', errors: 'n', fails
 const NUM_MAX = Date.UTC(2100, 0, 1);   // a job's number above it is damage: a Date of it throws in every pass
 const CLOCK_MIN = Date.UTC(2026, 0, 1); // a clock before this program was written is itself the wrong one (mendClock)
 const SERIAL_MAX = 1e8;                 // a pack number taken from status.json or a file name (the receiver reads 9 digits)
+const PACK_RE = /^([a-z]+)-(\d{1,9})\.json\.gz$/;
+const OPEN_FILE_RE = /^(open\/)?[a-z]+-\d{1,9}\.json\.gz$/;    // an open set: a pack of its own, or the very file of the flagged car's
 const LOST = 'lost';                    // files.<id>.done and sig of a set in use whose entry was lost (recoverFiles)
 const isNum = (v) => typeof v === 'number' && isFinite(v) && v >= 0;
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -235,6 +243,7 @@ async function start(opts) {
     const meta = new Map();         // CC -> { n, hash, pub } of out/db/<CC>.json.gz (the records stay on disk: review O-1)
     let current = { v: 1, serial: 0, sets: {} };
     let packsMended = false;        // current.json on disk is not what current says (readPacks): written at the next publish
+    let spare = {};                 // set -> the entries of its whole packs, only after current.json was lost, until the next publishOpen()
     let seen = {};
     let inp = null;                  // the owner's files as last read
     const acceptedNow = new Set();   // countries whose held drop the owner just accepted: no country guard on their next build
@@ -369,6 +378,7 @@ async function start(opts) {
         });
         if (c && Number.isInteger(c.serial) && c.sets && typeof c.sets === 'object') {
             current = { v: 1, serial: c.serial, sets: c.sets };
+            if (c.open && typeof c.open === 'object') { current.open = c.open; current.open_serial = Number.isInteger(c.open_serial) ? c.open_serial : 0; }
             for (const set of Object.keys(c.sets)) {
                 const x = c.sets[set];
                 const f = x && typeof x.file === 'string' && /^[a-z]+-\d{1,9}\.json\.gz$/.test(x.file) && x.file.indexOf(set + '-') === 0 ? await FS.stamp(F('packs', x.file)) : null;
@@ -379,19 +389,52 @@ async function start(opts) {
             }
         } else if (Object.keys(nums).length) {
             for (const set of Object.keys(nums)) {
-                for (const n of nums[set].sort((a, b) => b - a)) {
-                    const file = set + '-' + n + '.json.gz';
-                    const gz = await FS.readBuf(F('packs', file), PUB.MAX_PACK), obj = gz && await FS.readGzJson(F('packs', file), PUB.MAX_PACK);
-                    const d = P.decode(obj);
-                    if (!d.ok || obj.set !== set || obj.serial !== n) continue;
-                    current.sets[set] = { serial: n, sha256: sha(gz), file, bytes: gz.length, count: d.n, built: d.meta.built, etag: PUB.etag(n, gz), content: PUB.contentOf(obj) };
-                    break;
-                }
+                const all = await whole(set, nums[set], '');
+                if (all.length) current.sets[set] = all[0];
+                spare[set] = all;
             }
             packsMended = true;
             log.warn('cams_state', { name: 'current', status: LOST, n: Object.keys(current.sets).length });
         }
         if (top > current.serial) current.serial = top;
+        // the open ones: an entry whose file is gone or cut goes (publishOpen makes it again); their numbers never go back either
+        if (current.open) {
+            for (const set of Object.keys(current.open)) {
+                const x = current.open[set], f = x && typeof x.file === 'string' && OPEN_FILE_RE.test(x.file) ? await FS.stamp(F('packs', x.file)) : null;
+                if (f && (!isNum(x.bytes) || f.size === x.bytes)) continue;
+                delete current.open[set];
+                log.warn('cams_state', { name: 'open', set, status: LOST });
+            }
+        }
+        const more = {};
+        (await FS.listFiles(F('packs', 'open'))).forEach((f) => {
+            const m = PACK_RE.exec(f), n = m ? Number(m[2]) : 0;
+            if (!m || !S.SET_RE.test(m[1]) || n >= SERIAL_MAX) return;
+            (more[m[1]] || (more[m[1]] = [])).push(n);
+            if (n > (current.open_serial || 0)) current.open_serial = n;
+        });
+        // current.json lost: theirs from the files too (a set that is the flagged car's own file is named again by publishOpen)
+        if (!current.open && Object.keys(more).length) {
+            const top0 = current.open_serial, open = {};
+            for (const set of Object.keys(more)) { const all = await whole(set, more[set], 'open/', 1); if (all.length) open[set] = all[0]; }
+            delete current.open_serial;
+            current.open = open;
+            current.open_serial = top0;
+        }
+    }
+
+    /** The entries of the whole packs of a set among these numbers, the newest first, at most max. */
+    async function whole(set, nums, dir, max) {
+        const out = [];
+        for (const n of nums.sort((a, b) => b - a)) {
+            const file = dir + set + '-' + n + '.json.gz';
+            const gz = await FS.readBuf(F('packs', file), PUB.MAX_PACK), obj = gz && await FS.readGzJson(F('packs', file), PUB.MAX_PACK);
+            const d = P.decode(obj);
+            if (!d.ok || obj.set !== set || obj.serial !== n) continue;
+            out.push({ serial: n, sha256: sha(gz), file, bytes: gz.length, count: d.n, built: d.meta.built, etag: PUB.etag(n, gz), content: PUB.contentOf(obj) });
+            if (out.length === max) break;
+        }
+        return out;
     }
 
     /**
@@ -792,6 +835,9 @@ async function start(opts) {
         if (!recs.length && !before) { delete st.country_held[cc]; return false; }      // no base: nothing to hold (a hold read back at the start)
         const seenCc = Object.assign({}, seen[cc] || {});
         const m = M.merge(recs, { today: today(), seen: seenCc, hides: own.hides, twins: true });
+        // what the open base is made of (null: a bought one has nothing here); the rest of the sources' records is let go before anything is written
+        const rest = recs.some((r) => S.isPaid(r.source)) ? recs.filter((r) => !S.isPaid(r.source)) : null;
+        recs.length = 0;
         // the country guard counts what stays: a day list's checks (expires) come and go every day (review D-8)
         const n = m.records.filter((r) => typeof r.expires !== 'number').length;
         // published, but status.json does not say so (lost): the base on disk does
@@ -810,9 +856,12 @@ async function start(opts) {
                 st.country_held[cc] = { id: 'country-' + cc.toLowerCase() + '-' + cfg.now(), count: n, prev: prevPub, at: cfg.now() };
                 log.warn('held', { source: 'all', cc, count: n, prev: prevPub });
             }
+            // the open base stays too; one that is not there yet (the first start of this version) is made of what the sources say now
+            if (!await FS.stamp(F('open', cc + '.json.gz'))) await openCountry(cc, rest, seen[cc], own);
             return false;                                   // the base on disk stays as it was
         }
         delete st.country_held[cc];
+        await openCountry(cc, rest, seen[cc], own);
         seen[cc] = {};
         m.records.forEach((r) => r.src.forEach((s) => { if (seenCc[s.id]) seen[cc][s.id] = seenCc[s.id]; }));
         const json = JSON.stringify(m.records);
@@ -825,6 +874,24 @@ async function start(opts) {
         }
         meta.set(cc, { n, hash, pub: st.pub[cc] });
         return !same;
+    }
+
+    /**
+     * out/open/<CC>.json.gz: the country's base as it would be without the bought ones; no file where they have nothing (its base in out/db is
+     * the open one). Never rejects: a failure here costs the open packs their news, never the owner's car anything.
+     */
+    async function openCountry(cc, rest, seenCc, own) {
+        const file = F('open', cc + '.json.gz');
+        try {
+            if (!rest) { await FS.remove(file); return; }
+            await FS.mkdirs(F('open'));
+            const m = M.merge(rest, { today: today(), seen: Object.assign({}, seenCc), hides: own.hides, twins: true });
+            const old = await FS.readGzJson(file);
+            if (old && Array.isArray(old.records) && JSON.stringify(old.records) === JSON.stringify(m.records)) return;
+            await FS.writeGzJson(file, { v: 1, cc, built: new Date(cfg.now()).toISOString(), records: m.records }, D.tmp);
+        } catch (e) {
+            log.error('cams_write', { name: 'open', cc, code: String(e && e.code || 'error').slice(0, 30) });
+        }
     }
 
     function freshness(cc) {
@@ -1133,6 +1200,8 @@ async function start(opts) {
     /**
      * The packs and the page's views from the bases on disk, one country's records in memory at a time (review O-1):
      * each country gives its pack rows, its sources, its next expiry, its summary, its cells and the marks near it.
+     * -> what publishOpen() needs: { paid: the countries with a record of a bought base, data: those with records, unread, fresh: the sets whose
+     * pack is what the bases say now }
      */
     async function publish(inp) {
         const eff = inp.eff;
@@ -1148,6 +1217,7 @@ async function start(opts) {
         // per source: its records in the bases, those merged with another source's, the cameras it alone brings. A source
         // that only adds (POIbase) is no other source to the rest: their counts are the same with and without it
         const bySrc = {};
+        const paid = new Set(), data = new Set(), fresh = new Set();
         const unread = new Set();       // published countries whose base cannot be read (and is not made again: held): their packs stay
         for (const c of S.COUNTRIES) {
             const recs = await loadRecs(c.cc);
@@ -1164,6 +1234,7 @@ async function start(opts) {
                 if (!PUB.dayCheck(r) || PUB.keep(r, eff.countries[c.cc], nowMs, eff.sources)) r.src.forEach((s) => ids.add(s.source));
                 x.total++;
                 x.types[r.type] = (x.types[r.type] || 0) + 1;
+                if (r.src.some((s) => S.isPaid(s.source))) paid.add(c.cc);
                 new Set(r.src.filter((s) => !s.folded).map((s) => s.source)).forEach((s) => { x.sources[s] = (x.sources[s] || 0) + 1; });
                 const all = new Set(r.src.map((s) => s.source)), core = new Set(Array.from(all).filter((s) => !S.isAddOnly(s)));
                 r.src.forEach((s) => {
@@ -1184,6 +1255,7 @@ async function start(opts) {
             });
             countries[c.cc] = x;
             if (recs.length) {
+                data.add(c.cc);
                 rowsBy[c.cc] = PUB.rows(recs, eff.countries[c.cc], nowMs, eff.sources);
                 srcBy[c.cc] = ids;
             }
@@ -1229,7 +1301,7 @@ async function start(opts) {
             if (dups[set].left) log.warn('pack_check', { set, n: dups[set].left, removed: dd.removed });
             const cur = current.sets[set];
             const trial = PUB.pack(set, rows, eff, srcIds, 0, '');
-            if (cur && cur.content === trial.content) { keep[set] = cur; continue; }
+            if (cur && cur.content === trial.content) { keep[set] = cur; fresh.add(set); continue; }
             const serial = current.serial + 1;
             const p = PUB.pack(set, rows, eff, srcIds, serial, built);
             const gz = await gzip(Buffer.from(JSON.stringify(p.obj)), { level: 9 });
@@ -1243,6 +1315,7 @@ async function start(opts) {
             await FS.writeAtomic(F('packs', file), gz, D.tmp);
             current.serial = serial;
             keep[set] = { serial, sha256: sha(gz), file, bytes: gz.length, count: rows.length, built, etag: PUB.etag(serial, gz), content: p.content };
+            fresh.add(set);
             log.info('publish', { set, serial, count: rows.length, bytes: gz.length, removed: dd.removed, n: dups[set].left });
             changed = true;
         }
@@ -1257,7 +1330,8 @@ async function start(opts) {
             await writeView('current', S.OUT_MAX.current, current, F('packs', 'current.json'));
             packsMended = false;
             // the 5 newest files of each set stay, and the one in use always; the others (and the sets that are gone) go
-            const files = await FS.listFiles(F('packs'));
+            // (an open set may be such a file: then it stays as well)
+            const files = await FS.listFiles(F('packs')), open = openFiles();
             const bySet = {};
             files.forEach((f) => { const m = /^([a-z]+)-(\d+)\.json\.gz$/.exec(f); if (m) (bySet[m[1]] || (bySet[m[1]] = [])).push(Number(m[2])); });
             for (const set of Object.keys(bySet)) {
@@ -1265,7 +1339,7 @@ async function start(opts) {
                 const drop = keep[set] ? list.slice(KEEP_PACKS) : list;
                 for (const x of drop) {
                     const file = set + '-' + x + '.json.gz';
-                    if (!keep[set] || keep[set].file !== file) await FS.remove(F('packs', file));
+                    if ((!keep[set] || keep[set].file !== file) && !open.has(file)) await FS.remove(F('packs', file));
                 }
             }
         }
@@ -1295,14 +1369,71 @@ async function start(opts) {
         });
         await writeView('marks_view', S.OUT_MAX.marks_view, { v: 1, at: cfg.now(), marks: view });
         await writeView('cc_grid', S.OUT_MAX.cc_grid, { v: 1, cell: 0.05, cells });
-        return changed;
+        return { paid, data, unread, fresh };
+    }
+
+    const openFiles = () => new Set(Object.keys(current.open || {}).map((set) => current.open[set].file));
+
+    /**
+     * The packs of a car without the flag «моя машина», after those of the flagged one (publish(), what: its answer). A set where no bought base has
+     * a part is that same pack; any other is built of the open bases, with a number of its own. What cannot be read keeps its open pack; there was
+     * none yet: it is not named, and the car waits. Never one with a bought camera instead. Never rejects.
+     */
+    async function publishOpen(inp, what) {
+        const eff = inp.eff, nowMs = cfg.now(), was = JSON.stringify([current.open, current.open_serial]), open = {}, built = new Date(nowMs).toISOString();
+        const had = current.open || {};
+        let serial = current.open_serial || 0;
+        try {
+            const sets = PUB.sets(eff, (cc) => what.data.has(cc) || what.unread.has(cc)), bases = new Map();
+            const own = Object.keys(sets).filter((set) => !(current.sets[set] && what.fresh.has(set) && !sets[set].some((cc) => what.paid.has(cc))));
+            // each country once, only its rows kept
+            for (const cc of new Set([].concat(...own.map((set) => sets[set])))) {
+                const x = what.paid.has(cc) ? await FS.readGzJson(F('open', cc + '.json.gz')) : null, recs = what.paid.has(cc) ? x && Array.isArray(x.records) ? x.records : null : await loadRecs(cc);
+                if (!recs) { log.warn('cams_state', { name: 'open', cc, status: LOST }); bases.set(cc, null); continue; }
+                const ids = new Set();
+                recs.forEach((r) => { if (!PUB.dayCheck(r) || PUB.keep(r, eff.countries[cc], nowMs, eff.sources)) r.src.forEach((s) => ids.add(s.source)); });
+                bases.set(cc, { rows: PUB.rows(recs, eff.countries[cc], nowMs, eff.sources), ids, n: recs.length });
+            }
+            for (const set of Object.keys(sets).sort()) {
+                if (own.indexOf(set) < 0) { open[set] = current.sets[set]; continue; }
+                if (sets[set].some((cc) => !bases.get(cc))) { if (had[set]) open[set] = had[set]; continue; }
+                const all = [], ids = new Set();
+                sets[set].forEach((cc) => { const b = bases.get(cc); b.rows.forEach((r) => all.push(r)); b.ids.forEach((x) => ids.add(x)); });
+                if (!sets[set].some((cc) => bases.get(cc).n)) continue;             // only a bought base knows a camera there
+                if (Array.from(ids).some((id) => S.isPaid(id))) throw Object.assign(new Error('a bought source in an open pack'), { code: 'paid' });
+                const rows = PUB.dedupe(all).rows, trial = PUB.pack(set, rows, eff, ids, 0, '');
+                // the same as it was; after current.json was lost also an older file of the flagged car's, from before the bought base came
+                const same = [had[set]].concat(spare[set] || []).find((e) => e && e.content === trial.content);
+                if (same && await FS.stamp(F('packs', same.file))) { open[set] = same; continue; }
+                const p = PUB.pack(set, rows, eff, ids, serial + 1, built), gz = await gzip(Buffer.from(JSON.stringify(p.obj)), { level: 9 });
+                if (gz.length > PUB.MAX_PACK) { log.warn('publish_open', { set, status: 'too_big', bytes: gz.length, count: rows.length }); if (had[set]) open[set] = had[set]; continue; }
+                serial++;
+                const file = 'open/' + set + '-' + serial + '.json.gz';
+                await FS.mkdirs(F('packs', 'open'));
+                await FS.writeAtomic(F('packs', file), gz, D.tmp);
+                open[set] = { serial, sha256: sha(gz), file, bytes: gz.length, count: rows.length, built, etag: PUB.etag(serial, gz), content: p.content };
+                log.info('publish_open', { set, serial, count: rows.length, bytes: gz.length });
+            }
+            current.open = open;
+            current.open_serial = serial;
+            spare = {};
+            if (JSON.stringify([open, serial]) === was) return;
+            await writeView('current', S.OUT_MAX.current, current, F('packs', 'current.json'));
+            const bySet = {}, used = openFiles();
+            (await FS.listFiles(F('packs', 'open'))).forEach((f) => { const m = PACK_RE.exec(f); if (m) (bySet[m[1]] || (bySet[m[1]] = [])).push(Number(m[2])); });
+            for (const set of Object.keys(bySet)) {
+                for (const n of bySet[set].sort((a, b) => b - a).slice(open[set] ? KEEP_PACKS : 0)) { const file = 'open/' + set + '-' + n + '.json.gz'; if (!used.has(file)) await FS.remove(F('packs', file)); }
+            }
+        } catch (e) {
+            log.error('publish_open', { status: 'error', code: String(e && e.code || 'error').slice(0, 30) });
+        }
     }
 
     async function rebuild(inp, only) {
         const own = ownRecords(inp);
         const list = only || S.COUNTRIES.map((c) => c.cc);
         for (const cc of list) await rebuildCountry(cc, inp, own);
-        await publish(inp);
+        await publishOpen(inp, await publish(inp));
         await FS.writeGzJson(F('seen.json.gz'), { v: 1, cc: seen }, D.tmp);
     }
 

@@ -37,6 +37,8 @@ data/cams/
   out/held/<source>/<CC>.json.gz  C  an answer held by the shrink guard
   out/seen.json.gz      C  first_seen of every source id, per country
   out/packs/<set>-<serial>.json.gz, out/packs/current.json   C  the packs (5 newest per set) and their index
+  out/open/<CC>.json.gz   C  the base of a country without the bought ones, only where they have a record (0.49.0)
+  out/packs/open/<set>-<serial>.json.gz   C  the packs made of it; `open` in current.json is their index
   tmp-b/                C  the builder's tmp
 ```
 R: written by the receiver only; C: by the builder only; O: by the owner by hand (the receiver never reads or writes it). Files are written tmp -> fsync -> rename -> fsync of the folder
@@ -635,6 +637,20 @@ rewritten only when its content (all but serial and built) changed, else the sam
 
 Sizes: synthetic rs 500 -> 7.7 KB, balkans 6 000 -> 84 KB, europe 60 000 -> 0.8 MiB (limits 8 KB, 96 KB, 1.5 MiB;
 any set at most 2 MiB); the fixtures' europe (179 rows) 5 KB.
+
+### Packs without the bought bases (0.49.0)
+
+The licence of a bought base (SCDB, POIbase: role `paid`) is the owner's, for his car. So the receiver gives the packs above only to a car marked «моя машина» (`data/mine.json`, set on
+`/cars`; every car known at the update to 0.49.0 has the mark, one paired later has not). Any other car gets the same sets made without those bases:
+
+- **How.** A country where a bought base has a record is merged a second time from all its other sources (`out/open/<CC>.json.gz`): a camera, a limit, a direction or a red light that only the
+  bought base knew is not there, and neither is its name in `lic` and `attr`. A set with such a country is built a second time into `out/packs/open/`; any other set is the same file for both.
+- **The marked car's packs know nothing of it.** They are made first, with their own numbers: the same bytes, serials and ETags as without this. The open packs have a count of their own (`open_serial`).
+- **Never the other one instead.** What cannot be read keeps the open pack there was. No open pack yet (the first minutes after the update, a builder of an older version): the car is
+  told that there is none yet (index without sets, 404 `none_yet`) and keeps what it has.
+- A car that loses or gets the mark has another ETag at its next check and takes the other pack.
+- The countries' shrink guard works on the sources and the base above; the open base has none of its own. `/cams` shows the marked car's packs.
+- Log: `publish_open`; `cams_state` with `name: open` for a lost file, which is made again.
 
 ## Serbia's toll sections (`rs_toll`)
 

@@ -150,7 +150,7 @@ are several. While no car is paired the drafts are in the folder `_`; the first 
 away keeps its dashboards, they only cannot be sent.
 
 The version of the car's Cat Clusters (`app`) is read off the `User-Agent` of any of its requests (`cat-clusters/0.40.0 node/v8.16.2`), so it is known before the car ever
-asked for a dashboard. Sending to an app that is too old is allowed: the card says what to update, and the car takes the file after that.
+asked for a dashboard. A car with Cat Link has a second key: its requests count by the Cat Clusters they name (`cat-link/0.1.0 (cat-clusters/0.46.0)`), never by Cat Link's own number (0.49.0). Sending to an app that is too old is allowed: the card says what to update, and the car takes the file after that.
 
 ## The files
 

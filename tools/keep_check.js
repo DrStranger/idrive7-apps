@@ -10,6 +10,7 @@
  * One line per failed check (every one with --verbose), exit 1 on any failure.
  *   1. The list of places: every file that a used receiver has is in it, on the right side; one that nobody knows is named.
  *   2. Out: byte for byte, read by a reader of its own and by the system's tar; nothing private, by name, by hash and by a word in it; the keys only when ticked.
+ *      «Моя машина» (mine.json), the app of each key and what was told of a copy (0.49.0) go along: 2, 3; and away with the car: 5.
  *   3. In: the second server says what the first said; what is there is refused; the old keys work only when ticked; no message goes out twice.
  *   4. Archives made to harm, and broken ones: refused, nothing left, nothing changed.
  *   5. Away: a trip, a car, everything: what is left on the disk; the private things as they were; a start, a new pairing.
@@ -109,6 +110,16 @@ const paperRec = (n, car, o) => ({
     id: n + '-1', n, k: 1, last: n, car, at: T0 - 2 * DAY, note: null, files: [n + '-1.jpg'], re: null, refuel: null,
     paper: Paper.clean({ papers: [Object.assign({ kind: 'service', title: 'Made-up works', pages: [1], currency: 'EUR', date: '2026-12-10', total: 105.5, seller: 'Made-up garage' }, o)] }, T0 + 400 * DAY).papers[0]
 });
+/** A second key of a car: its other app's, Cat Link (Receiver 0.49.0). */
+const LINK_UA = 'cat-link/0.1.0 (cat-clusters/0.46.0)';
+async function pairLink(srv, car) {
+    const k = RC.newKey();
+    await RC.formPost(srv, '/cars/open');
+    const r = await RC.send(srv, { method: 'POST', path: '/api/v1/pair', body: JSON.stringify({ car, key_sha256: sha(k), app: '0.1.0' }), headers: { 'content-type': 'application/json', 'user-agent': LINK_UA } });
+    const p = (await RC.get(srv, '/ui/api/cars')).json.pending.find((x) => x.code === r.json.code);
+    await RC.formPost(srv, '/cars/approve', { id: p.id });
+    return k;
+}
 /** The secret things: each with a word that nothing else has. */
 const PRIVATE = {
     'cams/in/paid/scdb/SCDB_Speed.csv': 'CANARY-BASE-ONE 1.0,2.0', 'cams/in/.scdb-new/part.csv': 'CANARY-BASE-TWO', 'cams/out/packs/x.json.gz': 'CANARY-PACK', 'cams/out/src/scdb/RS.json.gz': 'CANARY-SRC', 'cams/out/status.json': '{"v":1,"x":"CANARY-CSTATUS"}',
@@ -117,6 +128,7 @@ const PRIVATE = {
     'cardata/out/state.json': '{"v":1,"x":"CANARY-BMW-STATE"}', 'cardata/out/status.json': '{"v":1,"state":"on","x":"CANARY-BMW-STATUS"}', 'cardata/in/control.json': '{"v":1,"at":1,"connect_n":1,"disconnect_n":0,"refresh_n":0}'
 };
 const KEPT = Object.keys(PRIVATE).filter((f) => f !== 'tg/out/state.json');
+const TOLD = { basis: { n: 1, calc: 1 }, queued: { at: T0 - 200 * DAY, id: 'trip-made-up' } };
 const N1 = T0 - 3 * DAY, N2 = N1 + 5000, MANUAL = { v: 1, items: [{ id: 'a1b2c3d4e5f6', type: 'fixed', lat: 1.5, lon: 2.5, maxspeed: 80, bearing: null, bidir: false, cc: 'RS', unofficial: false, note: 'made up', at: 5 }] };
 
 /** Two cars with trips, logs, papers, faults, prices, dashboards; a phone; the private things. -> what the checks need to know */
@@ -124,6 +136,8 @@ async function fill(srv) {
     const dir = srv.dir, k = { car: [], phone: null, trips: [] };
     for (const c of CARS) k.car.push(await RC.pairCar(srv, c));
     for (let i = 0; i < 4; i++) { const t = '2026121' + (2 + i) + '-1000-keep0' + i; await drive(srv, CARS[0], k.car[0], t, T0 - (4 - i) * DAY, [1000 + i * 50, 1040 + i * 50], [40, 34, 55, 50][i], i === 1 ? 3 : 1); k.trips.push(t); }
+    k.link = await pairLink(srv, CARS[0]);
+    await RC.formPost(srv, '/cars/mine', { car: CARS[0], on: '1' });
     await drive(srv, CARS[1], k.car[1], '20261215-0900-other1', T0 - DAY, [90000, 90030], 30);
     for (const i of [0, 1]) {
         const gz = zlib.gzipSync('log of car ' + i), r = await RC.send(srv, { method: 'POST', path: '/api/v1/logs', body: gz, headers: bearer(k.car[i], { 'content-type': 'application/gzip', 'x-car-id': CARS[i], 'x-sha256': sha(gz), 'x-log-name': 'app.log' }) });
@@ -141,6 +155,7 @@ async function fill(srv) {
     ix.trips[k.trips[3]].basis.calc = 0;            // (the records and the state are written again, with the trip that is gone)
     fs.unlinkSync(path.join(dir, 'reports', CARS[0], 'records.json'));
     ix.trips['20260101-1000-gone01'] = Object.assign({}, ix.trips[k.trips[0]], { sort: T0 - 300 * DAY, start: T0 - 300 * DAY, end: T0 - 300 * DAY + HOUR, dist_km: 777.5 });
+    ix.copies = { '20260102-1000-copy01': TOLD };         // what was told of a trip that is a copy of another one
     put(dir, 'reports/' + CARS[0] + '/index.json', ix);
     put(dir, 'reports/' + CARS[0] + '/20260101-1000-gone01.json', Object.assign(readJ(path.join(dir, 'reports', CARS[0], k.trips[0] + '.json')), { trip: '20260101-1000-gone01' }));
     const h = readJ(path.join(dir, 'reports', CARS[0], 'health.json'));
@@ -225,12 +240,12 @@ async function checkOut() {
     const M = lib('keep_map'), odd = Array.from(BEFORE.keys()).filter((f) => M.sideOf(f) === null);
     is(odd, [], '1 every file of a used server has its side');
     is(['auth/owner.json', 'dtc/ru.idx', 'cams/in/paid/x/y.csv', 'cams/in/.poi/x', 'cams/out/db/RS.json.gz', 'tg/out/chat.json', 'tg/say_mate.json', 'cardata/out/heard.json', 'keys.json', 'phones.json', 'tiles/1/2/3.png', 'tmp/x', 'cars/a/trips/20261216-1000/trip.json', 'papers/files/5-1.jpg',
-        'cars/a/trips/20261216-1000/seg/000001.csv.gz', 'reports/a/index.json', 'cars/../auth/owner.json', 'cars/a/trips/20261216-1000/seg/x.sh', 'notes.txt', 'papers/files/../../auth/x', 'papers/index.json'].map((f) => { const s = M.sideOf(f); return s && s.side; }),
-    ['private', 'private', 'private', 'private', 'private', 'private', 'private', 'private', 'key', 'key', 'again', 'again', 'in', 'in', 'in', 'part', null, null, null, null, 'in'], '1 the sides, name by name');
+        'cars/a/trips/20261216-1000/seg/000001.csv.gz', 'reports/a/index.json', 'cars/../auth/owner.json', 'cars/a/trips/20261216-1000/seg/x.sh', 'notes.txt', 'papers/files/../../auth/x', 'papers/index.json', 'mine.json', 'mine.json.broken-1797400000000'].map((f) => { const s = M.sideOf(f); return s && s.side; }),
+    ['private', 'private', 'private', 'private', 'private', 'private', 'private', 'private', 'key', 'key', 'again', 'again', 'in', 'in', 'in', 'part', null, null, null, null, 'in', 'in', 'private'], '1 the sides, name by name');
     put(dir, 'notes.txt', 'CANARY-NOTE');
     fs.symlinkSync(path.join(dir, 'auth'), path.join(dir, 'papers', 'link'));
     const st = (await RC.get(A, '/ui/api/keep')).json;
-    is([st.unknown, st.n.trips, st.n.papers, st.n.pages, st.empty, st.cars.map((c) => [c.car, c.trips, c.keys]), st.phones, st.connected], [['notes.txt', 'papers/link'], 5, 2, 2, false, [[CARS[0], 4, 1], [CARS[1], 1, 1]], 1, { telegram: true, bmw: true }], '1 the page: what is there, and the names nobody knows');
+    is([st.unknown, st.n.trips, st.n.papers, st.n.pages, st.empty, st.cars.map((c) => [c.car, c.trips, c.keys]), st.phones, st.connected], [['notes.txt', 'papers/link'], 5, 2, 2, false, [[CARS[0], 4, 2], [CARS[1], 1, 1]], 1, { telegram: true, bmw: true }], '1 the page: what is there, and the names nobody knows');
 
     const r = await download(A), list = untar(r.buf), by = new Map(list.map((x) => [x.rel, x])), m = JSON.parse(list[list.length - 1].body);
     WHOLE = r.buf;
@@ -248,6 +263,7 @@ async function checkOut() {
     const ix = JSON.parse(by.get('reports/' + CARS[0] + '/index.json').body).trips;
     is([Object.keys(ix).length, ix[K.trips[0]].basis.calc, ix['20260101-1000-gone01'].dist_km, by.has('reports/' + CARS[0] + '/20260101-1000-gone01.json'), by.has('reports/' + CARS[0] + '/' + K.trips[0] + '.json'), JSON.parse(by.get('reports/' + CARS[0] + '/health.json').body).trips.length], [5, 0, 777.5, true, false, 1],
         '2 reports: only of a trip that is gone; the others are marked to be made again');
+    is([JSON.parse(by.get('mine.json').body), JSON.parse(by.get('reports/' + CARS[0] + '/index.json').body).copies], [{ v: 1, cars: [CARS[0]] }, { '20260102-1000-copy01': TOLD }], '2 «моя машина» goes along without the keys; so does what was told of a copy');
     is(JSON.parse(by.get('settings.json').body), { v: 1, server: R.VERSION, tz: 'Europe/Belgrade', currency: 'RSD' }, '2 the settings: no address, no name, no key');
     const tar = path.join(tmpDir(), 'a.tar');
     fs.writeFileSync(tar, r.buf);
@@ -256,6 +272,7 @@ async function checkOut() {
     KEYED = (await download(A, '?keys=1')).buf;
     const kf = JSON.parse(untar(KEYED).find((x) => x.rel === 'keys.json').body);
     is([Object.keys(kf.cars).sort(), kf.cars[CARS[0]].keys[0].sha === sha(K.car[0]), kf.phones.length, KEYED.includes('555000987'), KEYED.includes('CANARY')], [CARS, true, 1, false, false], '2 with the tick: one more file, the hashes of the keys');
+    is(kf.cars[CARS[0]].keys.map((x) => [x.name, x.app, x.cc]), [['cat-clusters', '0.29.0', undefined], ['cat-link', '0.1.0', '0.46.0']], '2 ... each with the app it belongs to and its version');
     fs.unlinkSync(path.join(dir, 'notes.txt'));
     fs.unlinkSync(path.join(dir, 'papers', 'link'));
     const c = await RC.request(A, { path: '/data/export', headers: { authorization: RC.SESSION, 'sec-fetch-site': 'cross-site' } });
@@ -293,10 +310,13 @@ async function checkIn() {
     is(mine.filter((f) => a.get(f) !== b.get(f)), [], '3 every file of his is there with the same sha256 (' + mine.length + ')');
     is(Array.from(b.keys()).filter((f) => /^keep\//.test(f)), [], '3 nothing is left of the way in');
     ok(!fs.existsSync(path.join(B.dir, 'keys.json')) && (await RC.send(B, { path: '/api/v1/ping', headers: bearer(K.car[0], { 'x-car-id': CARS[0] }) })).status === 401, '3 without the tick the old key opens nothing');
+    const flags = async (srv) => (await RC.get(srv, '/ui/api/cars')).json.cars.map((c) => [c.car, c.mine]);
+    is([await flags(A), await flags(B), readJ(path.join(B.dir, 'mine.json'))], [[[CARS[0], true], [CARS[1], false]], [[CARS[0], true], [CARS[1], false]], { v: 1, cars: [CARS[0]] }], '3 «моя машина» is on the car that had it, without the keys too');
     await sweeps(A, 4);
     await sweeps(B, 4);
     const pa = await pages(A), pb = await pages(B);
     Object.keys(pa).forEach((p) => same(pb[p], pa[p], '3 the same answer: ' + p));
+    is(readJ(path.join(B.dir, 'reports', CARS[0], 'index.json')).copies, { '20260102-1000-copy01': TOLD }, '3 what was told of a copy is still known after the reports were made again');
     is(fs.readdirSync(path.join(B.dir, 'tg/queue')), [], '3 no message about an old trip');
     const e = readJ(path.join(B.dir, 'reports', CARS[0], 'index.json')).trips;
     ok(e[K.trips[3]].queued && e[K.trips[3]].queued.id === 'trip-' + CARS[0] + '-' + K.trips[3] && e[K.trips[0]].basis.calc > 0, '3 the reports are made again, and what was told stays told');
@@ -304,6 +324,11 @@ async function checkIn() {
     const C = await start(tmpDir()), q = await bring(C, KEYED, '?keys=1');
     is([q.status, q.json.keys, (await RC.send(C, { path: '/api/v1/ping', headers: bearer(K.car[0], { 'x-car-id': CARS[0] }) })).status], [200, { cars: 2, phones: 1 }, 200], '3 with the tick the car goes on with its key');
     same(await phoneSays(C, K.phone), await phoneSays(A, K.phone), '3 ... and the phone; the same faults');
+    const apps = async (srv) => (await RC.get(srv, '/ui/api/cars')).json.cars.find((c) => c.car === CARS[0]).keys.map((x) => [x.fp, x.name, x.app, x.cc]).sort();
+    const inC = await apps(C);
+    ok(inC.some((x) => x.join() === [sha(K.link).slice(0, 8), 'Cat Link', '0.1.0', '0.46.0'].join()) && inC.length === 2, '3 ... both keys of the car, each with its app and version', inC);
+    is(inC, await apps(A), '3 ... as the first server names them');
+    is([await flags(C), (await RC.send(C, { path: '/api/v1/ping', headers: bearer(K.link, { 'x-car-id': CARS[0], 'user-agent': LINK_UA }) })).status], [await flags(A), 200], '3 ... the flag as it was, and Cat Link goes on with its key');
     is((await bring(C, KEYED, '?keys=1')).status, 409, '3 a second time: it is not empty any more');
     await C.close();
     const D = await start(tmpDir()), x = await bring(D, KEYED);
@@ -391,21 +416,23 @@ async function checkAway() {
     const left = files(dir), names = Array.from(left.keys()).filter((f) => f.indexOf(CARS[0]) >= 0), ids = readJ(path.join(dir, 'papers/index.json'));
     is([r.status, names, ids.papers.map((x) => x.car), ids.gone.indexOf(N1) >= 0, left.has('papers/files/' + N1 + '-1.jpg'), left.has('papers/files/' + N2 + '-1.jpg')], [200, [], [CARS[1]], true, false, true], '5 one car: its folders, papers and photos');
     const says = Array.from(left.keys()).filter((f) => /\.json$/.test(f) && !/^tg\/out\/sent|^auth/.test(f) && fs.readFileSync(path.join(dir, f), 'utf8').indexOf(CARS[0]) >= 0 && f !== 'tg/in/control.json');
+    is(readJ(path.join(dir, 'mine.json')), { v: 1, cars: [] }, '5 ... its flag went with it');
     is([says, left.has('reports/bmw_faults.json'), left.has('tiles/5/17/11.png')], [[], false, false], '5 ... no list names it; what BMW said of it and the map pictures too');
     is([(await RC.send(A, { path: '/api/v1/ping', headers: bearer(K.car[0], { 'x-car-id': CARS[0] }) })).status, (await RC.send(A, { path: '/api/v1/ping', headers: bearer(K.car[1], { 'x-car-id': CARS[1] }) })).status, (await RC.get(A, '/ui/api/trips')).json.total, privateAs(dir)], [401, 200, 1, []], '5 ... its key is dead, the other car goes on');
 
     r = await remove(A, { what: 'all' });
     const M = lib('keep_map'), rest = Array.from(files(dir).keys()).filter((f) => !/^auth\//.test(f)), his = rest.filter((f) => { const s = M.sideOf(f); return !s || s.side === 'in' || s.side === 'part' || s.side === 'key'; });
-    is([r.status, his, privateAs(dir), sha(fs.readFileSync(path.join(dir, 'auth/owner.json'))) === auth], [200, ['papers/index.json', 'reports/prices_seen.json'], [], true], '5 everything: two numbers are left of his; the bought, BMW\'s and the login are as they were', rest);
+    is([r.status, his, privateAs(dir), sha(fs.readFileSync(path.join(dir, 'auth/owner.json'))) === auth], [200, ['mine.json', 'papers/index.json', 'reports/prices_seen.json'], [], true], '5 everything: two numbers are left of his (and an empty list of cars); the bought, BMW\'s and the login are as they were', rest);
     is([readJ(path.join(dir, 'papers/index.json')), readJ(path.join(dir, 'reports/prices_seen.json')), readJ(path.join(dir, 'tg/out/papers.json'))], [{ v: 1, seen: N2, done: [], gone: [], papers: [] }, { v: 1, n: 9 }, { v: 1, spent: { 202612: 1.25 }, papers: [] }], '5 ... how far the bridge had come, and the month\'s money');
-    is(rest.filter((f) => !(f in PRIVATE)).sort(), ['papers/index.json', 'reports/prices_seen.json', 'tg/in/control.json', 'tg/out/papers.json'], '5 the listing of what is left');
+    is([readJ(path.join(dir, 'mine.json')), fs.readdirSync(dir).filter((f) => /^mine\.json\./.test(f))], [{ v: 1, cars: [] }, []], '5 ... no car carries the flag');
+    is(rest.filter((f) => !(f in PRIVATE)).sort(), ['mine.json', 'papers/index.json', 'reports/prices_seen.json', 'tg/in/control.json', 'tg/out/papers.json'], '5 the listing of what is left');
     ok(!Array.from(files(dir)).some(([f]) => /\.json$/.test(f) && CARS.concat(K.trips).some((x) => fs.readFileSync(path.join(dir, f), 'utf8').indexOf(x) >= 0)), '5 no car and no trip is named anywhere', Array.from(files(dir).keys()).filter((f) => /\.json$/.test(f) && CARS.concat(K.trips).some((x) => fs.readFileSync(path.join(dir, f), 'utf8').indexOf(x) >= 0)));
     is([(await RC.get(A, '/ui/api/trips')).json.total, (await RC.get(A, '/ui/api/keep')).json.empty, (await RC.send(A, { path: '/api/app/v1/ping', headers: bearer(K.phone) })).status], [0, true, 401], '5 the same login goes on; the page is empty, the phone\'s key is dead');
     await A.close();
     A = await start(dir);
     const k = await RC.pairCar(A, CARS[0]);
     await drive(A, CARS[0], k, '20261216-1200-again1', T0 - HOUR, [2000, 2040], 40);
-    is([(await RC.get(A, '/ui/api/trips')).json.total, typeof await pairPhone(A)], [1, 'string'], '5 it starts again, a car and a phone are paired anew, a trip comes in');
+    is([(await RC.get(A, '/ui/api/trips')).json.total, typeof await pairPhone(A), (await RC.get(A, '/ui/api/cars')).json.cars.map((c) => c.mine)], [1, 'string', [false]], '5 it starts again, a car (without the flag, as any new one) and a phone are paired anew, a trip comes in');
     is((await remove(A, { what: 'all' })).status, 200, '5 a second time');
     is([(await bring(A, WHOLE)).status, readJ(path.join(dir, 'papers/index.json')).seen, readJ(path.join(dir, 'reports/prices_seen.json')).n], [200, N2, 9], '5 and the archive brings it all back; the bridge\'s numbers do not go backwards');
     await A.close();

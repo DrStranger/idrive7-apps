@@ -126,7 +126,7 @@ export default function CarsPage() {
               <Code code={p.code} />
               <div className="text-muted-foreground mt-4 flex flex-wrap gap-x-4 gap-y-1 text-sm">
                 <span className="text-white">{p.car}</span>
-                {p.app && <span>Cat Clusters {p.app}</span>}
+                {p.app && <span>{p.name} {p.app}</span>}
                 {p.ip && <span className="font-mono">{p.ip}</span>}
                 <span className="font-mono">{dateTime(p.at)}</span>
               </div>
@@ -163,7 +163,7 @@ export default function CarsPage() {
                         <TableHead className="label pl-0">Ключ</TableHead>
                         <TableHead className="label hidden sm:table-cell">Добавлен</TableHead>
                         <TableHead className="label">Последний раз</TableHead>
-                        <TableHead className="label hidden sm:table-cell">Версия</TableHead>
+                        <TableHead className="label hidden sm:table-cell">Приложение</TableHead>
                         <TableHead />
                       </TableRow>
                     </TableHeader>
@@ -172,17 +172,27 @@ export default function CarsPage() {
                         <TableRow key={k.fp}>
                           <TableCell className="pl-0 font-mono text-[12.5px]">
                             {k.fp}
+                            {k.app && <div className="text-faint mt-0.5 font-sans text-[11px] sm:hidden">{k.name} {k.app}</div>}
                             {k.static && <div className="text-faint mt-0.5 font-sans text-[11px] sm:hidden">RECV_TOKENS, для проверки</div>}
                           </TableCell>
                           <TableCell className="text-muted-foreground hidden text-[13px] sm:table-cell">{k.static ? 'RECV_TOKENS (для проверки)' : dateTime(k.added)}</TableCell>
                           <TableCell className="font-mono text-[12.5px]">{k.used ? dateTime(k.used) : '—'}</TableCell>
-                          <TableCell className="hidden font-mono text-[12.5px] sm:table-cell">{k.app || '—'}</TableCell>
+                          <TableCell className="hidden text-[13px] sm:table-cell">
+                            {k.app ? k.name + ' ' + k.app : '—'}
+                            {k.cc && <div className="text-faint mt-0.5 text-[11px]">Cat Clusters {k.cc}</div>}
+                          </TableCell>
                           <TableCell className="pr-0 text-right">{!k.static && <RevokeButton disabled={!!busy} onConfirm={() => act('/cars/revoke', { car: c.car, fp: k.fp })} />}</TableCell>
                         </TableRow>
                       ))}
                     </TableBody>
                   </Table>
                 )}
+                <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2">
+                  <span className="text-muted-foreground text-sm">{c.mine ? 'Моя машина: получает и камеры из купленных баз.' : 'Не отмечена как ваша: получает только открытые камеры.'}</span>
+                  <Button variant="outline" size="sm" disabled={!!busy} onClick={() => act('/cars/mine', { car: c.car, on: c.mine ? '0' : '1' })}>
+                    {c.mine ? 'Снять отметку «моя машина»' : 'Это моя машина'}
+                  </Button>
+                </div>
                 {c.logs.length > 0 && (
                   <div className="mt-5">
                     <div className="label mb-2.5">Журналы приложения</div>

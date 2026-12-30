@@ -164,14 +164,18 @@ async function make(ctx) {
     }
     const readOut = (f, max) => FS.readJson(path.join(D.out, f), max);
 
-    async function current() {
-        const c = await FS.readJson(path.join(D.out, 'packs', 'current.json'), OUT_MAX.current);
-        if (!c || !c.sets || typeof c.sets !== 'object') return null;
+    /**
+     * The packs of now. open: those without the bought bases (a car that does not carry «моя машина»). A builder that has not made them yet: null,
+     * and the car is told «not yet», which makes it keep what it has. Never the others instead.
+     */
+    async function current(open) {
+        const c = await FS.readJson(path.join(D.out, 'packs', 'current.json'), OUT_MAX.current), all = c && (open ? c.open : c.sets);
+        if (!all || typeof all !== 'object') return null;
         const sets = {};
-        Object.keys(c.sets).forEach((s) => {
-            const e = c.sets[s];
+        Object.keys(all).forEach((s) => {
+            const e = all[s];
             if (!S.SET_RE.test(s) || !e || typeof e !== 'object') return;
-            if (!Number.isInteger(e.serial) || typeof e.file !== 'string' || !new RegExp('^' + s + '-\\d{1,9}\\.json\\.gz$').test(e.file)) return;
+            if (!Number.isInteger(e.serial) || typeof e.file !== 'string' || !new RegExp('^' + (open ? '(open/)?' : '') + s + '-\\d{1,9}\\.json\\.gz$').test(e.file)) return;
             if (typeof e.etag !== 'string' || !/^"\d{1,9}-[0-9a-f]{8}"$/.test(e.etag)) return;
             sets[s] = { set: s, serial: e.serial, etag: e.etag, file: e.file, count: Number.isInteger(e.count) ? e.count : 0, bytes: Number.isInteger(e.bytes) ? e.bytes : 0,
                 built: typeof e.built === 'string' ? e.built.slice(0, 30) : '' };
@@ -199,7 +203,7 @@ async function make(ctx) {
         if (!g) return;
         try {
             if (await H.drain(req, cfg.maxBody) === 'aborted') return;
-            const cur = on ? await current() : null;
+            const cur = on ? await current(!ctx.keys.isMine(g.a.car)) : null;
             const eff = S.effective(await settings());
             const cc = {};
             S.COUNTRIES.forEach((c) => { cc[c.cc] = [eff.countries[c.cc].mode, eff.countries[c.cc].mobile === false ? 1 : 0]; });
@@ -222,7 +226,7 @@ async function make(ctx) {
             if (!S.SET_RE.test(set)) { log.info('cams_pack', { car, status: 400 }); return await ctx.api.early(req, res, 400, 'bad_set', 'never', 0); }
             if (f !== null && !/^[1-9]\d{0,2}$/.test(f)) return await ctx.api.early(req, res, 400, 'bad_request', 'never', 0);
             if (f !== null && Number(f) > 1) { log.info('cams_pack', { car, set, status: 422 }); return await ctx.api.early(req, res, 422, 'format_unsupported', 'later', 86400); }
-            const cur = on ? await current() : null;
+            const cur = on ? await current(!ctx.keys.isMine(car)) : null;
             const e = cur && cur.sets[set];
             const buf = e ? await FS.readBuf(path.join(D.out, 'packs', e.file), PACK_MAX) : null;
             if (!buf) { log.info('cams_pack', { car, set, status: 404 }); return await ctx.api.early(req, res, 404, 'none_yet', 'later', 3600); }

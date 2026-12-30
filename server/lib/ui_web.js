@@ -48,6 +48,7 @@ const F = require('./format');
 const T = require('./trips');
 const S = require('./svg');
 const PG = require('./pages');
+const { nameOf } = require('./keys');
 const Config = require('./config');
 const { Tiles, OSM_URL } = require('./tiles');
 
@@ -257,7 +258,7 @@ function make(ctx) {
         const day = (ms) => { const p = clock.parts(ms); return p.y + '-' + String(p.mo).padStart(2, '0') + '-' + String(p.d).padStart(2, '0'); };
         for (let i = 13; i >= 0; i--) days.set(day(now - i * 86400000), { km: 0, n: 0 });
         all.forEach((t) => {
-            if (!t.timeKnown) return;
+            if (!t.timeKnown || t.copy) return;          // the same drive is in the sums once
             if (now - t.start < 30 * 86400000) { km30 += t.dist_m / 1000; n30++; ms30 += t.moving_ms || 0; }
             const d = days.get(day(t.start));
             if (d) { d.km += t.dist_m / 1000; d.n++; }
@@ -265,13 +266,13 @@ function make(ctx) {
         json(res, {
             disk: { used: store.used, max: cfg.maxBytes, free: store.statfs.free, pct: round(store.used / cfg.maxBytes * 100, 1) },
             pending: keys.pendingList().length,
-            total: all.length, month: { trips: n30, km: round(km30, 1), moving_ms: ms30 },
+            total: all.filter((t) => !t.copy).length, month: { trips: n30, km: round(km30, 1), moving_ms: ms30 },
             days: Array.from(days, ([k, v]) => ({ day: k, km: round(v.km, 1), n: v.n })),
             page: pg, pages, manyCars: new Set(all.map((t) => t.car)).size > 1,
-            trips: all.slice((pg - 1) * per, pg * per).map((t) => ({
+            trips: all.slice((pg - 1) * per, pg * per).map((t) => Object.assign({
                 car: t.car, trip: t.trip, start: t.timeKnown ? t.start : null, duration_ms: t.duration_ms, moving_ms: t.moving_ms,
                 km: round(t.dist_m / 1000, 1), max: maxOf(t.max), segs: t.segs, missing: t.missing, final: t.final, bytes: t.bytes
-            }))
+            }, t.copy ? { copy: t.copy } : {}))
         });
     }
 
@@ -343,19 +344,20 @@ function make(ctx) {
         }
         const reports = mod('reports');
         let report = null;
-        if (reports && reports.data) {
+        const copy = store.copyOf(car, tripId);
+        if (reports && reports.data && !copy) {
             try { report = await reports.data.trip(car, tripId, v); } catch (e) { ctx.log.error('ui_trip_report', { msg: String(e && (e.code || e.message) || e) }); }
         }
         const base = '/t/' + car + '/' + tripId;
         json(res, {
-            car, trip: tripId,
+            car, trip: tripId, copy,
             view: {
                 start: v.start, end: v.end, timeKnown: v.timeKnown, clock: v.clock, duration_ms: v.duration_ms, moving_ms: v.moving_ms,
                 km: round(v.dist_m / 1000, 1), dist_src: v.dist_src, avg: v.moving_ms > 0 ? round(v.dist_m / 1000 / (v.moving_ms / 3600000), 0) : null,
                 max: Object.assign(maxOf(v.max), { boost_fes: round(v.max.boost_fes_kpa, 0), boost_dme: round(v.max.boost_dme_kpa, 0), intake: round(v.max.intake_temp_c, 0) }),
                 ambient: [round(v.min.ambient_temp_c, 1), round(v.max.ambient_temp_c, 1)],
                 g: { long: [round(v.min.g_long, 2), round(v.max.g_long, 2)], lat: [round(v.min.g_lat, 2), round(v.max.g_lat, 2)] },
-                segs: v.segs, missing: v.missing, final: v.final, variants: v.variants, rows: v.rows, bytes: v.bytes, app: v.app || null,
+                segs: v.segs, missing: v.missing, final: v.final, variants: v.variants, rows: v.rows, bytes: v.bytes, app: v.app || null, by: nameOf({ name: v.by }),
                 lost: v.lost || 0, warn: v.warn || 0
             },
             t0, t1, off, cols: COLS, charts, others: others.filter(Boolean).map((c) => ({ title: c.title, unit: c.unit, n: c.series.length })), data,
@@ -436,13 +438,14 @@ function make(ctx) {
             const logs = await store.listLogs(c.car);
             out.push({
                 car: c.car,
-                keys: c.keys.map((k1) => ({ fp: k1.fp, static: !!k1.static, added: k1.static ? null : k1.added || null, used: k1.used || null, app: k1.app || null })),
+                keys: c.keys.map((k1) => ({ fp: k1.fp, static: !!k1.static, added: k1.static ? null : k1.added || null, used: k1.used || null, app: k1.app || null, name: nameOf(k1), cc: k1.cc || null })),
+                mine: keys.isMine(c.car),
                 logs: logs.slice(0, 5).map((l) => ({ name: l.name, bytes: l.bytes, href: '/cars/' + c.car + '/logs/' + l.name })), logsMore: Math.max(0, logs.length - 5)
             });
         }
         json(res, {
             message: m, pair: cfg.pair === 'off' ? 'off' : 'on', left: left > 0 ? left : 0,
-            pending: keys.pendingList().map((p) => ({ id: p.id, code: p.code, car: p.car, app: p.app || null, ip: p.ip || null, at: p.at })),
+            pending: keys.pendingList().map((p) => ({ id: p.id, code: p.code, car: p.car, app: p.app || null, name: nameOf(p), ip: p.ip || null, at: p.at })),
             cars: out
         });
     }

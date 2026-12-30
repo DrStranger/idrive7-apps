@@ -3,7 +3,8 @@
  * report_store.js - the receiver's files of the trip reports and its side of the Telegram bridge (server/REPORTS.md
  * "Files"). Everything atomic (files.js writeAtomic through report_io.js: tmp -> fsync -> rename), folders 0700:
  *
- *   reports/<car>/index.json        { v, trips: { <trip>: { basis, at, queued, sort, start, runs, ... } }, tg_sum? }   (no report read at start)
+ *   reports/<car>/index.json        { v, trips: { <trip>: { basis, at, queued, sort, start, runs, ... } }, tg_sum?, copies? }   (no report read at start)
+ *                                   copies: { <trip>: { basis, queued, tg_* } }: what was told of a trip before it was found to be a copy (report_web.js setAside)
  *   reports/<car>/<trip>.json       one trip's report
  *   reports/<car>/records.json      derived from index.json at every change
  *   reports/<car>/tyres.json        the last 20 trips with tyre data: [{ trip, sort, med, delta }]
@@ -165,6 +166,8 @@ class RepStore {
         return IO.readJson(path.join(this.carDir(car), trip + '.json'), OWN_MAX);
     }
     writeReport(car, trip, r) { return this.write(path.join(this.carDir(car), trip + '.json'), r); }
+    /** A report that is one no more. Never rejects: without its entry in the index nothing shows it. */
+    async dropReport(car, trip) { if (F.CAR_RE.test(car) && F.TRIP_RE.test(trip)) await fsp.unlink(path.join(this.carDir(car), trip + '.json')).catch(() => {}); }
 
     async tyres(car) {
         const t = await IO.readJson(path.join(this.carDir(car), 'tyres.json'), OWN_MAX);

@@ -141,7 +141,7 @@ async function wipeAll(h) {
     for (const d of ['cars', 'faults', 'racebox', 'dash', 'tiles', 'tmp', 'tg/queue', 'tg/in/up', 'tg/out/papers']) await h.empty(d);
     for (const f of await h.names('papers')) if (!(seen && f === 'index.json')) await h.drop('papers/' + f);
     for (const f of await h.names('reports')) if (!(n && f === 'prices_seen.json')) await h.drop('reports/' + f);
-    for (const f of await h.names('.')) if (/^(keys|phones)\.json/.test(f)) await h.drop(f);
+    for (const f of await h.names('.')) if (/^(keys|phones|mine)\.json/.test(f)) await h.drop(f);
     // (only these three: beside them lie the bases he bought)
     for (const f of ['settings', 'manual', 'marks']) await h.drop('cams/in/' + f + '.json');
     await h.drop('cams/out/marks_view.json');
@@ -195,7 +195,9 @@ async function wipeCar(h, car) {
         delete cars[car];
         await h.write('keys.json', Object.assign({}, k, { cars, pending }));
     }
-    for (const f of await h.names('.')) if (/^keys\.json\.broken-/.test(f)) await h.drop(f);
+    const mine = await h.read('mine.json');
+    if (obj(mine) && Array.isArray(mine.cars) && mine.cars.indexOf(car) >= 0) await h.write('mine.json', Object.assign({}, mine, { cars: mine.cars.filter((c) => c !== car) }));
+    for (const f of await h.names('.')) if (/^(keys|mine)\.json\.broken-/.test(f)) await h.drop(f);
     for (const f of ['answers', 'faults', 'cars']) await h.drop('tg/in/' + f + '.json');
     for (const d of ['cars/', 'reports/', 'racebox/', 'dash/']) await h.drop(d + car);
     await h.drop('faults/' + car + '.json');
@@ -221,7 +223,9 @@ async function wipeTrip(h, car, trip) {
         const left = Object.keys(trips).filter((id) => here.has(id) && obj(trips[id]) && obj(trips[id].basis)).sort((a, b) => sort(a) - sort(b));
         const near = left.filter((id) => sort(id) <= at).pop() || left[0];
         new Set(left.length ? [near, left[left.length - 1]] : []).forEach((id) => { trips[id] = Object.assign({}, trips[id], { basis: Object.assign({}, trips[id].basis, { calc: 0 }) }); });
-        await h.write(dir + 'index.json', Object.assign({}, ix, { trips }));
+        const copies = Object.assign({}, obj(ix.copies) ? ix.copies : {});
+        delete copies[trip];
+        await h.write(dir + 'index.json', Object.assign({}, ix, { trips }, obj(ix.copies) ? { copies } : {}));
     }
     const m = await h.read('cams/in/marks.json'), of = (x) => obj(x) && x.car === car && x.trip === trip;
     if (obj(m) && Array.isArray(m.marks) && m.marks.some(of)) {

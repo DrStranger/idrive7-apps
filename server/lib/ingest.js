@@ -15,7 +15,7 @@ const util = require('util');
 const F = require('./format');
 const H = require('./http');
 const A = require('./auth');
-const { Keys } = require('./keys');
+const { Keys, appOf } = require('./keys');
 
 const gunzip = util.promisify(zlib.gunzip);
 const SEQ_RE = /^(0|[1-9]\d{0,5})$/;
@@ -56,14 +56,13 @@ function make(ctx) {
         H.apiError(res, 413, 'too_large', 'never', 0, { maxBody: cfg.maxBody }, H.closeAfter(req, res));
     }
 
-    /** The car's key: -> { car, fp } or null (answered: 401, 403 pending, 429 while blocked). */
+    /** The car's key: -> { car, fp, name (of the app, keys.js) } or null (answered: 401, 403 pending, 429 while blocked). */
     async function authCar(req, res, ip) {
         const blocked = limiter.blocked('bearer', ip);
         if (blocked) { await early(req, res, 429, 'too_many_failures', 'backoff', blocked); return null; }
         const key = A.bearer(req);
         if (key === null) { await early(req, res, 401, 'no_token', 'later', 1800); return null; }
-        const ua = /^cat-clusters\/([0-9.]{1,16})(?: |$)/.exec(String(req.headers['user-agent'] || ''));
-        const r = keys.lookup(key, ua ? ua[1] : null);
+        const r = keys.lookup(key, appOf(req.headers['user-agent']));
         if (r.state === 'unknown') {
             if (limiter.fail('bearer', ip, key || String(req.headers.authorization))) log.warn('blocked', { ip, kind: 'bearer' });
             log.warn('auth_failed', { ip, kind: 'bearer' });
@@ -156,7 +155,7 @@ function make(ctx) {
                 return refuse(422, 'bad_csv', 'never', 0, extra);
             }
             if (p.meta.car !== car || p.meta.trip !== trip || p.meta.seq !== seq) return refuse(422, 'bad_csv', 'never', 0, { detail: 'meta_mismatch' });
-            const r = await store.putSegment({ car, trip, seq, sha: b.sha, buf: b.buf, parsed: p });
+            const r = await store.putSegment({ car, trip, seq, sha: b.sha, buf: b.buf, parsed: p, by: a.name });
             if (r.stored === 'too_many_variants') return refuse(409, 'too_many_variants', 'never', 0);
             log.info('segment', { car, trip, seq, bytes: b.buf.length, rows: p.rows.length, result: r.stored, ms: Date.now() - t0, warnings: (r.warnings || []).length });
             if (r.stored === 'duplicate') return H.sendJson(res, 200, { ok: true, stored: 'duplicate' });
@@ -207,7 +206,7 @@ function make(ctx) {
             keys.pairTooOften(ip);              // junk counts against the address
             return H.apiError(res, 400, 'bad_pair', 'never', 0);
         }
-        const r = await keys.pair(clean, ip);
+        const r = await keys.pair(clean, ip, appOf(req.headers['user-agent']));
         const hdrs = {};
         if (r.retryAfter && r.body.retry !== 'never') hdrs['retry-after'] = String(r.retryAfter);
         return H.sendJson(res, r.status, r.body, hdrs);

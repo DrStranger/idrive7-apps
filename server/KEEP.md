@@ -18,8 +18,9 @@ are those under `RECV_DATA`. It is read from the disk while it is sent; neither 
 | `cams/in/settings.json`, `manual.json`, `marks.json` | his cameras. The number of a record in a bought base is taken out of a mark, the mark stays |
 | `dash/**`, `racebox/<car>/<id>/info.json`, `src.gz`, `summary.json` | his dashboards with their earlier versions, the RaceBox files |
 | `reports/<car>/index.json` and, only of trips that are no longer there, their reports and rows of `health.json` and `tyres.json` | what cannot be counted again. The entries of the other trips say that they are to be counted anew |
+| `mine.json` | the cars marked «моя машина»: it comes along without the keys too |
 | `settings.json` | `{ v, server, tz, currency }`: to compare with the new server, never applied |
-| `keys.json` | only with `?keys=1`: the SHA-256 of the cars' and the phones' keys |
+| `keys.json` | only with `?keys=1`: the SHA-256 of the cars' and the phones' keys; of a car's key also its app, version and times |
 | `MANIFEST.json` | the last file: `{ format, v, made, server, n, unknown, files: [{ path, size, sha256 }] }`, a line up to `"files":[`, a line for each file, a line `]}`: it is read line by line |
 
 **Not in it:** `auth/`; `cams/in/paid` and the other bought files, `cams/out` (bases and the packs made of them); `dtc/` (BMW's texts); `tg/` (the chat, the queue,
@@ -46,8 +47,8 @@ The new server counts the reports again (minutes) and sends no message about an 
 | | goes | stays |
 |---|---|---|
 | a trip | its folder and report, its rows in the history, its camera marks, a message about it that waits | papers, RaceBox files (their match is counted again) |
-| a car | all of the above for the car, logs, papers with photos (one shared with another car stays), marks, card, prices, wheels, faults, dashboards, RaceBox files, its keys; BMW's block, when it was this car's | the other cars, his cameras, the phones |
-| everything | every file of the table above, both key lists, the queue and the unread papers of the bridge, the bridge's memory (`control.json` `forget`) | the login, the bought bases, BMW's texts, the connections to Telegram and BMW (each has its own «Отключить») and four numbers: how far the bridge's papers and prices were taken, the month's money for Claude, the counters of `control.json` |
+| a car | all of the above for the car, logs, papers with photos (one shared with another car stays), marks, card, prices, wheels, faults, dashboards, RaceBox files, its keys, its mark «моя машина»; BMW's block, when it was this car's | the other cars, his cameras, the phones |
+| everything | every file of the table above, both key lists, the queue and the unread papers of the bridge, the bridge's memory (`control.json` `forget`) | the login, the bought bases, BMW's texts, the connections to Telegram and BMW (each has its own «Отключить») an empty `mine.json` (a car paired after it is not marked) and four numbers: how far the bridge's papers and prices were taken, the month's money for Claude, the counters of `control.json` |
 
 The pictures of the map go with each of the three: their names say where he was.
 

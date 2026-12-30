@@ -25,6 +25,7 @@ const T = require('./trips');
 const Pages = require('./pages');
 const U = require('./racebox_upload');
 const { CAR_RE } = require('./format');
+const { clustersOf } = require('./keys');
 const St = require('./dash_store');
 
 const REFUSED = Log.allow(['rev', 'have']);
@@ -119,7 +120,7 @@ async function make(ctx) {
         keys.carsList().forEach((c) => {
             if (!c.keys.length) return;
             const last = c.keys.reduce((a, k) => (!a || (k.used || 0) > (a.used || 0) ? k : a), null);
-            map.set(c.car, { car: c.car, paired: true, seen: last.used || null, asked: null, app: last.app || null });
+            map.set(c.car, { car: c.car, paired: true, seen: last.used || null, asked: null, app: clustersOf(c.keys) });
         });
         S.cars.forEach((c, car) => {
             if (car === St.NOCAR) return;

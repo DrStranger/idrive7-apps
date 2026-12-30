@@ -19,6 +19,7 @@ const F = require('./format');
 const H = require('./http');
 const T = require('./trips');
 const S = require('./svg');
+const { nameOf } = require('./keys');
 
 const esc = S.esc;
 // a recording keeps boost and the air pressure in kPa; every page says bar, as the cluster does (toBar)
@@ -92,6 +93,9 @@ const MSG = {
     approved: 'Машина подключена. Сопряжение закрыто.',
     rejected: 'Запрос отклонён.',
     revoked: 'Ключ отключён: машина с ним больше ничего не отправит.',
+    mine: 'Отмечено: это ваша машина. Камеры из купленных баз она получит при следующей проверке.',
+    notmine: 'Отметка «моя машина» снята: камеры из купленных баз этой машине больше не отдаются.',
+    failed: 'Не получилось записать на диск. Попробуйте ещё раз.',
     gone: 'Этого запроса уже нет: код истёк или уже принят.'
 };
 
@@ -147,7 +151,7 @@ function make(ctx) {
             '<th>Длительность</th><th>Км</th><th>Макс. км/ч</th><th>Макс. об/мин</th><th>Наддув, бар</th><th>Масло, °C</th><th>ОЖ, °C</th><th>КПП, °C</th><th>Сегменты</th><th>Размер</th></tr>';
         trips.forEach((t) => {
             const boost = Math.max(t.max.boost_fes_kpa === undefined ? -Infinity : t.max.boost_fes_kpa, t.max.boost_dme_kpa === undefined ? -Infinity : t.max.boost_dme_kpa);
-            const segs = t.segs + (t.missing.length ? ' <span class="warn">пропущены ' + esc(ranges(t.missing)) + '</span>' : '') + (t.final ? '' : ' <span class="muted">(не закончена)</span>');
+            const segs = t.segs + (t.missing.length ? ' <span class="warn">пропущены ' + esc(ranges(t.missing)) + '</span>' : '') + (t.final ? '' : ' <span class="muted">(не закончена)</span>') + (t.copy ? ' <span class="muted">копия</span>' : '');
             b += '<tr><td><a href="/t/' + esc(t.car) + '/' + esc(t.trip) + '">' + (t.timeKnown ? date(t.start) : 'время неизвестно · ' + esc(t.trip)) + '</a></td>' +
                 (manyCars ? '<td>' + esc(t.car) + '</td>' : '') +
                 '<td>' + dur(t.duration_ms) + '</td><td>' + num(t.dist_m / 1000, 1) + '</td><td>' + num(t.max.speed_kmh, 0) + '</td><td>' + num(t.max.rpm, 0) +
@@ -205,15 +209,19 @@ function make(ctx) {
             '<dt>Перегрузки</dt><dd>продольные ' + num(v.min.g_long, 2) + ' … ' + num(v.max.g_long, 2) + ' g, боковые ' + num(v.min.g_lat, 2) + ' … ' + num(v.max.g_lat, 2) + ' g</dd>' +
             '<dt>Сегменты</dt><dd>' + v.segs + (v.missing.length ? ' <span class="warn">пропущены ' + esc(ranges(v.missing)) + '</span>' : '') +
             (v.final ? '' : ' <span class="muted">(последний ещё не пришёл)</span>') + (v.variants ? ' · другие версии: ' + v.variants : '') + '</dd>' +
-            '<dt>Данные</dt><dd>' + v.rows + ' ' + plural(v.rows, 'строка', 'строки', 'строк') + ', ' + bytes(v.bytes) + (v.app ? ' · Cat Clusters ' + esc(v.app) : '') + '</dd>' +
+            '<dt>Данные</dt><dd>' + v.rows + ' ' + plural(v.rows, 'строка', 'строки', 'строк') + ', ' + bytes(v.bytes) + (v.app ? ' · ' + nameOf({ name: v.by }) + ' ' + esc(v.app) : '') + '</dd>' +
             '</dl></div>';
+        const copy = store.copyOf(car, tripId);
+        if (copy) {
+            b += '<p class="box">Копия: эту дорогу записали два приложения. В суммах и рекордах считается <a href="/t/' + esc(car) + '/' + esc(copy) + '">запись подлиннее</a>, поэтому отчёта здесь нет. Сама запись цела.</p>';
+        }
         if (!v.timeKnown) b += '<p class="warn">Часы машины не были выставлены: время записи неизвестно, на графиках — минуты от начала.</p>';
         else if (v.clock === 'partial') b += '<p class="muted">Часть сегментов записана до того, как машина выставила часы; их время досчитано по соседним.</p>';
         if (v.lost) b += '<p class="warn">Машина потеряла ' + v.lost + ' ' + plural(v.lost, 'сегмент', 'сегмента', 'сегментов') + ' этой поездки: на флеше кончилось место.</p>';
         if (v.warn) b += '<p class="muted">В ' + v.warn + ' ' + plural(v.warn, 'сегменте', 'сегментах', 'сегментах') + ' были испорченные ячейки — они оставлены пустыми.</p>';
         // the modules' boxes (server/receiver.js MODULE_FILES): a module that throws is logged, the page still shows
         for (const mod of ctx.mods || []) {
-            if (typeof mod.tripBox !== 'function') continue;
+            if (typeof mod.tripBox !== 'function' || (copy && mod.name === 'reports')) continue;
             try { b += (await mod.tripBox(car, tripId, v)) || ''; } catch (e) { ctx.log.error('trip_box', { name: mod.name, msg: String(e && (e.code || e.message) || e) }); }
         }
         const base = '/t/' + esc(car) + '/' + esc(tripId);
@@ -326,9 +334,9 @@ function make(ctx) {
                 '<form method="post" action="/cars/open"><button>Открыть сопряжение на 10 минут</button></form>';
         }
         if (pend.length) {
-            b += '<div class="wrap"><table><tr><th>Код</th><th>Машина</th><th>Версия</th><th>Адрес</th><th>Когда</th><th></th></tr>';
+            b += '<div class="wrap"><table><tr><th>Код</th><th>Машина</th><th>Приложение</th><th>Адрес</th><th>Когда</th><th></th></tr>';
             pend.forEach((p) => {
-                b += '<tr><td class="code">' + esc(p.code.slice(0, 3) + ' ' + p.code.slice(3)) + '</td><td>' + esc(p.car) + '</td><td>' + esc(p.app || '—') +
+                b += '<tr><td class="code">' + esc(p.code.slice(0, 3) + ' ' + p.code.slice(3)) + '</td><td>' + esc(p.car) + '</td><td>' + (p.app ? nameOf(p) + ' ' + esc(p.app) : '—') +
                     '</td><td>' + esc(p.ip || '—') + '</td><td>' + date(p.at) + '</td><td>' +
                     '<form method="post" action="/cars/approve"><input type="hidden" name="id" value="' + esc(p.id) + '"><button>Принять</button></form> ' +
                     '<form method="post" action="/cars/reject"><input type="hidden" name="id" value="' + esc(p.id) + '"><button>Отклонить</button></form></td></tr>';
@@ -343,15 +351,19 @@ function make(ctx) {
         for (const c of list) {
             b += '<h3>' + esc(c.car) + '</h3>';
             if (c.keys.length) {
-                b += '<div class="wrap"><table><tr><th>Ключ</th><th>Добавлен</th><th>Последний раз</th><th>Версия</th><th></th></tr>';
+                b += '<div class="wrap"><table><tr><th>Ключ</th><th>Добавлен</th><th>Последний раз</th><th>Приложение</th><th></th></tr>';
                 c.keys.forEach((k1) => {
                     b += '<tr><td><code>' + esc(k1.fp) + '</code></td><td>' + (k1.static ? 'RECV_TOKENS (для проверки)' : date(k1.added)) + '</td><td>' +
-                        (k1.used ? date(k1.used) : '—') + '</td><td>' + esc(k1.app || '—') + '</td><td>' +
+                        (k1.used ? date(k1.used) : '—') + '</td><td>' + (k1.app ? nameOf(k1) + ' ' + esc(k1.app) + (k1.cc ? ' <span class="muted">(Cat Clusters ' + esc(k1.cc) + ')</span>' : '') : '—') + '</td><td>' +
                         (k1.static ? '' : '<form method="post" action="/cars/revoke"><input type="hidden" name="car" value="' + esc(c.car) +
                             '"><input type="hidden" name="fp" value="' + esc(k1.fp) + '"><button>Отключить ключ</button></form>') + '</td></tr>';
                 });
                 b += '</table></div>';
             } else b += '<p class="muted">Ключей нет: машина не сможет отправлять, пока её не подключат снова.</p>';
+            const mine = keys.isMine(c.car);
+            b += '<p>' + (mine ? 'Моя машина: получает и камеры из купленных баз.' : 'Не отмечена как ваша: получает только открытые камеры.') + '</p>' +
+                '<form method="post" action="/cars/mine"><input type="hidden" name="car" value="' + esc(c.car) + '"><input type="hidden" name="on" value="' + (mine ? '0' : '1') +
+                '"><button>' + (mine ? 'Снять отметку «моя машина»' : 'Это моя машина') + '</button></form>';
             const logs = await store.listLogs(c.car);
             if (logs.length) {
                 b += '<p>Журналы приложения: ' + logs.slice(0, 5).map((l) => '<a href="/cars/' + esc(c.car) + '/logs/' + esc(l.name) + '">' + esc(l.name) + '</a> (' + bytes(l.bytes) + ')').join(', ') +
@@ -385,6 +397,12 @@ function make(ctx) {
             const car = form.get('car') || '', fp = form.get('fp') || '';
             const ok = F.CAR_RE.test(car) && await keys.revoke(car, fp);
             return H.redirect(res, '/cars' + (ok ? '?m=revoked' : ''));
+        }
+        if (name === 'mine') {
+            const car = form.get('car') || '', on = form.get('on');
+            const known = F.CAR_RE.test(car) && (on === '1' || on === '0') && (keys.carsList().some((c) => c.car === car) || (await store.carsOnDisk()).indexOf(car) >= 0);
+            if (!known) return H.redirect(res, '/cars');
+            return H.redirect(res, '/cars?m=' + (!(await keys.setMine(car, on === '1')) ? 'failed' : on === '1' ? 'mine' : 'notmine'));
         }
         return notFound(res);
     }

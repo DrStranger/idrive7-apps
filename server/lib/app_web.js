@@ -257,7 +257,7 @@ async function make(ctx) {
     async function state(d, url) {
         const c = await d.car(url.searchParams.get('car'), null), odo = c.car === null ? null : await d.odo(c.car), f = c.fuel, t = c.tyres, w = {};
         Object.keys(t.wheels || {}).forEach((k) => { const x = t.wheels[k]; w[k] = { bar: x.now, raw: x.raw, level: x.level }; });
-        const last = store.list().find((x) => x.car === c.car && x.timeKnown) || null;
+        const last = store.list().find((x) => x.car === c.car && x.timeKnown && !x.copy) || null;
         return {
             v: 1, now: cfg.now(), tz: cfg.tz, version: ctx.version || null, car: c.car, cars: c.cars, counting: c.counting,
             fuel: { level_l: f.level_l, range_km: f.range_km, at: f.at, l100: f.current ? f.current.l100 : null, tank_km: f.current ? f.current.km : null },
