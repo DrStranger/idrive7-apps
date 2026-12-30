@@ -1,0 +1,132 @@
+import { useRef, useState } from 'react';
+import { Download, Upload } from 'lucide-react';
+import { csrfToken, useData } from '@/lib/api';
+import { bytes, num, plural } from '@/lib/format';
+import type { Keep } from '@/lib/types';
+import { useApp } from '@/components/app-shell';
+import { EraseButton } from '@/components/erase';
+import { Failed, Figure, Loading, Note, PageHeader, Section } from '@/components/common';
+import { Button } from '@/components/ui/button';
+
+type Answer = { ok?: boolean; text?: string; n?: { trips: number; papers: number }; keys?: { cars: number; phones: number }; settings?: { tz: string; currency: string } | null; here?: { tz: string; currency: string } };
+
+/** The archive as the body, with how much of it has gone (fetch cannot say). */
+function send(file: File, keys: boolean, token: string | null, on: (part: number) => void): Promise<Answer> {
+  return new Promise((resolve) => {
+    const x = new XMLHttpRequest();
+    x.open('POST', '/data/import' + (keys ? '?keys=1' : ''));
+    x.setRequestHeader('content-type', 'application/x-tar');
+    if (token) x.setRequestHeader('x-csrf-token', token);
+    x.upload.onprogress = (e) => e.lengthComputable && on(e.loaded / e.total);
+    x.onload = () => {
+      try {
+        resolve(JSON.parse(x.responseText) as Answer);
+      } catch {
+        resolve({ text: x.status === 413 ? 'Прокси перед сервером не пропускает такой большой файл: README, раздел «Переезд».' : 'Сервер ответил непонятно (' + x.status + ').' });
+      }
+    };
+    x.onerror = () => resolve({ text: 'Связь прервалась. Если сервер ничего не показывает, ничего и не изменилось: попробуйте ещё раз.' });
+    x.send(file);
+  });
+}
+
+function Bring({ d, onDone }: { d: Keep; onDone: () => void }) {
+  const pick = useRef<HTMLInputElement>(null);
+  const [keys, setKeys] = useState(false);
+  const [part, setPart] = useState<number | null>(null);
+  const [a, setA] = useState<Answer | null>(null);
+  async function go(file: File | undefined) {
+    if (!file) return;
+    setA(null);
+    setPart(0);
+    const r = await send(file, keys, await csrfToken(true), setPart);
+    setPart(null);
+    setA(r);
+    if (r.ok) onDone();
+  }
+  const other = a?.ok && a.settings && a.here && (a.settings.tz !== a.here.tz || a.settings.currency !== a.here.currency) ? a.settings : null;
+  return (
+    <Section title="Загрузить архив">
+      {!d.empty ? (
+        !a?.ok && <p className="text-muted-foreground max-w-2xl text-sm">Архив загружается только на пустой сервер. Здесь уже есть: {d.why.join(', ')}.</p>
+      ) : (
+        <>
+          <p className="text-muted-foreground max-w-2xl text-sm">Этот сервер пуст: сюда можно перенести всё с другого. Сначала проверяется весь архив, и только потом что-то появляется. Свободно {bytes(d.room)}.</p>
+          <label className="mt-4 flex max-w-2xl items-start gap-3 text-sm">
+            <input type="checkbox" className="accent-primary mt-1" checked={keys} disabled={part !== null} onChange={(e) => setKeys(e.target.checked)} />
+            <span>Взять из архива и ключи машин и телефонов, если они там есть. Тогда их не нужно подключать заново, когда этот сервер встанет на прежний адрес.</span>
+          </label>
+          <input ref={pick} type="file" accept=".tar,application/x-tar" hidden onChange={(e) => { void go(e.target.files?.[0]); e.target.value = ''; }} />
+          <Button className="mt-5" disabled={part !== null} onClick={() => pick.current?.click()}>
+            <Upload /> {part === null ? 'Выбрать архив' : part < 1 ? 'Загружаю: ' + Math.floor(part * 100) + ' %' : 'Проверяю…'}
+          </Button>
+        </>
+      )}
+      <div className="mt-4 max-w-2xl space-y-2.5 empty:hidden">
+        {a?.ok && a.n && <Note tone="ok">Готово: {num(a.n.trips)} {plural(a.n.trips, 'поездка', 'поездки', 'поездок')}, {num(a.n.papers)} {plural(a.n.papers, 'документ', 'документа', 'документов')}. Отчёты и рекорды сервер посчитает заново за несколько минут.</Note>}
+        {a?.ok && !a.keys?.cars && <Note>Машину и телефон подключите заново на странице «Машины».</Note>}
+        {other && <Note tone="warn">На прежнем сервере были другие настройки: часовой пояс {other.tz}, валюта {other.currency}. Они меняются в .env.</Note>}
+        {a && !a.ok && <Note tone="warn">{a.text || 'Не получилось. Ничего не изменилось.'}</Note>}
+      </div>
+    </Section>
+  );
+}
+
+export default function DataPage() {
+  const { data: d, error, reload } = useData<Keep>('/ui/api/keep');
+  const { refreshApp } = useApp();
+  const [keys, setKeys] = useState(false);
+  const [gone, setGone] = useState(false);
+  const again = () => {
+    reload(true);
+    refreshApp();
+  };
+  if (error && !d) return <Failed error={error} retry={() => reload()} />;
+  if (!d) return <Loading rows={3} />;
+  const on = [d.connected.telegram && 'Telegram', d.connected.bmw && 'BMW'].filter(Boolean).join(' и ');
+  return (
+    <>
+      <PageHeader kicker="Гараж" title="Данные" sub="Забрать всё с собой, перенести на другой сервер или удалить" />
+      {gone && <Note tone="ok" className="mb-6">Удалено. Сервер работает и готов подключить машину заново.</Note>}
+      <div className="grid grid-cols-2 gap-6 border-y py-8 sm:grid-cols-4">
+        <Figure label="Поездки">{num(d.n.trips)}</Figure>
+        <Figure label="Документы">{num(d.n.papers)}</Figure>
+        <Figure label="Машины">{num(d.cars.length)}</Figure>
+        <Figure label="Место">{bytes(d.bytes)}</Figure>
+      </div>
+
+      <Section title="Скачать всё">
+        <p className="text-muted-foreground max-w-2xl text-sm">
+          Один архив: поездки, журналы, документы с фотографиями, карточка и отметки машины, колёса, цены, ошибки, ваши камеры и отметки, приборы, файлы RaceBox. В нём нет купленных баз камер, текстов BMW, паролей и ключей доступа к Telegram, BMW и Claude.
+        </p>
+        <p className="text-muted-foreground mt-3 max-w-2xl text-sm">Внутри все места, где вы были. Архив не зашифрован: храните его как личный документ.</p>
+        <label className="mt-4 flex max-w-2xl items-start gap-3 text-sm">
+          <input type="checkbox" className="accent-primary mt-1" checked={keys} onChange={(e) => setKeys(e.target.checked)} />
+          <span>Добавить отпечатки ключей машин и телефонов: нужны только для переезда без нового подключения. Самих ключей в них нет.</span>
+        </label>
+        {d.unknown.length > 0 && <Note tone="warn" className="mt-4 max-w-2xl">Этих файлов сервер не знает, в архив они не попадут: {d.unknown.slice(0, 10).join(', ')}{d.unknown.length > 10 ? ' и другие' : ''}.</Note>}
+        <Button asChild className="mt-5">
+          <a href={'/data/export' + (keys ? '?keys=1' : '')}><Download /> Скачать всё</a>
+        </Button>
+        <p className="text-faint mt-3 max-w-2xl text-xs">Последним в архиве идёт список файлов с контрольными суммами. Если загрузка оборвалась, скачайте ещё раз: половину другой сервер не примет.</p>
+      </Section>
+
+      <Bring d={d} onDone={() => { setGone(false); again(); }} />
+
+      <Section title="Удалить всё">
+        <p className="text-muted-foreground max-w-2xl text-sm">Все поездки, документы и машины сразу. Одну поездку можно удалить на её странице, одну машину на странице «Машины». Сначала скачайте архив, если данные ещё нужны.</p>
+        <div className="mt-4">
+          <EraseButton
+            target={{ what: 'all' }}
+            size="default"
+            label="Удалить всё"
+            title="Удалить все данные?"
+            gone={<>поездки ({num(d.n.trips)}), журналы, отчёты, документы с фотографиями ({num(d.n.papers)}), карточки и отметки машин, цены, ошибки, приборы, файлы RaceBox, ваши камеры и отметки, картинки карты, ключи машин ({num(d.cars.reduce((s, c) => s + c.keys, 0))}) и телефонов ({num(d.phones)}).</>}
+            stays={<>вход на сайт, купленные базы камер, тексты BMW{on ? <>, подключение {on} (отключается своей кнопкой)</> : null} и счёт расходов на Claude за месяц.</>}
+            onDone={() => { setGone(true); again(); }}
+          />
+        </div>
+      </Section>
+    </>
+  );
+}

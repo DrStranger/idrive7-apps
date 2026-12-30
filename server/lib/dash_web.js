@@ -319,6 +319,7 @@ async function make(ctx) {
     return {
         name: 'dash',
         nav: [{ href: '/dash', label: 'Приборы' }],
+        features: { car: ['dash.1'] },
         api: { '/api/v1/dash/index': { GET: apiIndex }, '/api/v1/dash': { GET: apiFile } },
         page: (p) => { const m = PAGE_RE.exec(p); return m ? (req, res, url) => pageList(req, res, url, m[1] || '') : null; },
         actions: { prefix: '/dash/', names: ACTIONS, run },

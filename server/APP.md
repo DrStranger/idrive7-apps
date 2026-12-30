@@ -36,6 +36,7 @@ the very answers of the site; new fields may come, none goes away within v1.
 
 | path | |
 |---|---|
+| `/api/app/v1/ping` | since 0.49.0 (404 before): `{ ok, time, version, features }`: the key is good, and what this server has: `trips.1`, `car.1`, `records.1`, `health.1`, `faults.1`, `papers.1`, `upload.1`, `say.1`, `me.1`. Only what is there is named; a name the app does not know is to be passed over |
 | `/api/app/v1/state?car=` | the first screen, below; without `car` the one that drove last |
 | `/api/app/v1/trips?p=` | `Trips`: a page of the list, newest first |
 | `/api/app/v1/trip?car=&trip=` (`&more=1`) | `Trip`: the numbers, the charts' columns, the track. `view.max.boost` (and `boost` in `Trips`) stays in whole kPa: show it / 100, in bar. The boost chart is in bar since 0.47.0 (`unit` `бар`), in kPa (`кПа`) before: go by `unit` |

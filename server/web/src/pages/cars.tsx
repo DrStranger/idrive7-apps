@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import { Check, FileDown, LayoutDashboard, Link2, Link2Off, X } from 'lucide-react';
+import { Check, Database, FileDown, LayoutDashboard, Link2, Link2Off, X } from 'lucide-react';
 import { postForm, useData } from '@/lib/api';
 import type { Cars } from '@/lib/types';
 import { bytes, dateTime } from '@/lib/format';
 import { useApp } from '@/components/app-shell';
 import { Empty, Failed, Loading, Note, PageHeader, Section } from '@/components/common';
+import { EraseButton } from '@/components/erase';
 import { PhonesSection } from '@/components/phones';
 import { Code, Live } from '@/components/viz';
 import { Button } from '@/components/ui/button';
@@ -61,7 +62,10 @@ export default function CarsPage() {
   return (
     <>
       <PageHeader kicker="Гараж" title="Машины и сопряжение" sub="Подключение машины к серверу и её ключи"
-        actions={app?.modules.dash && <Button asChild variant="outline" className="h-11 w-full lg:hidden"><Link to="/dash"><LayoutDashboard /> Приборы: свои и шаблоны</Link></Button>} />
+        actions={<div className="flex w-full flex-col gap-2 lg:hidden">
+          {app?.modules.dash && <Button asChild variant="outline" className="h-11 w-full"><Link to="/dash"><LayoutDashboard /> Приборы: свои и шаблоны</Link></Button>}
+          <Button asChild variant="outline" className="h-11 w-full"><Link to="/data"><Database /> Данные: скачать, перенести, удалить</Link></Button>
+        </div>} />
       <div className="mb-6 space-y-2.5 empty:hidden">
         {message && <Note tone="ok">{message}</Note>}
         {fail && <Note tone="warn">{fail}</Note>}
@@ -194,6 +198,16 @@ export default function CarsPage() {
                     </div>
                   </div>
                 )}
+                <div className="mt-4 -ml-3">
+                  <EraseButton
+                    target={{ what: 'car', car: c.car }}
+                    label="Удалить машину"
+                    title={'Удалить машину ' + c.car + '?'}
+                    gone="все её поездки, журналы, отчёты, документы с фотографиями, карточка и отметки, цены, ошибки, приборы, файлы RaceBox, отметки камер и ключи."
+                    stays="другие машины, ваши камеры, вход на сайт и телефоны."
+                    onDone={() => { first.reload(true); live.reload(true); refreshApp(); }}
+                  />
+                </div>
               </div>
             ))}
           </div>

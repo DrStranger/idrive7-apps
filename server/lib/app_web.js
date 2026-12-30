@@ -211,6 +211,13 @@ async function make(ctx) {
         return H.sendJson(res, 201, { ok: true, id: p.id, name: p.name, version: ctx.version || null });
     }
 
+    /** Is the server there, does this key work, and what does it have (features: names with a version, from 0.49.0 on). */
+    async function ping(req, res, ip) {
+        if (!(await who(req, res, ip))) return undefined;
+        return H.sendJson(res, 200, { ok: true, time: cfg.now(), version: ctx.version || null, features: ctx.features ? ctx.features('phone') : [] });
+    }
+    const features = (mod('ui') ? ['trips.1'] : []).concat(mod('reports') && mod('reports').data ? ['car.1', 'records.1', 'health.1', 'faults.1', 'papers.1', 'upload.1', 'say.1', 'me.1'] : []);
+
     async function unpair(req, res, ip) {
         const p = await who(req, res, ip);
         if (!p) return undefined;
@@ -538,7 +545,9 @@ async function make(ctx) {
 
     return {
         name: 'app',
+        features: { phone: features },
         api: {
+            '/api/app/v1/ping': { GET: ping },
             '/api/app/v1/pair': { POST: pair },
             '/api/app/v1/unpair': { POST: unpair },
             '/api/app/v1/state': reports((d, url) => state(d, url)),

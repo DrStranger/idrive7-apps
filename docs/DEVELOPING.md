@@ -263,6 +263,7 @@ node tools/cardata_check.js      # BMW's helper (server/CARDATA.md) with a fake 
 node tools/cardata_mqtt_check.js # its MQTT client against a fake broker, byte by byte, and over TLS with a certificate made at run time
 node tools/cardata_web_check.js  # the receiver's half: hostile files of the helper, the block «По данным BMW», the buttons, when Telegram is told
 node tools/dash_web_check.js     # the receiver's half of the owner's own dashboards (server/DASH.md): two tabs, two cars, a full disk, the power cut after each write
+node tools/keep_check.js         # all of it out, into an empty server and away (server/KEEP.md): hostile archives, power cuts, what is left; --big 1000: the memory with 1 GB
 node tools/dash_stage_check.js   # the site's live picture (server/web/src/dash): the car's engine in the page's bundle sends what it sends in Node, message for message
 node tools/car_set_check.js      # the site's «Машина и сроки» (server/web/src/lib/car-set.ts): what is typed, sent, kept while there is no connection
 node tools/dash_edit_check.js    # the site's editor (server/web/src/dash/edit): moving, sizing, colours, «Исправить», hostile files, saving with two windows and no connection

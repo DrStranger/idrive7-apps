@@ -4,7 +4,7 @@
  * MODULE_FILES). Behind the same login as the old pages (lib/login.js: a live session, else /login), but for the
  * built files the login page itself needs (publicFile below):
  *
- *   /, /t/<car>/<trip>, /car, /papers, /cars, /records, /tg, /cams, /racebox, /racebox/<car>/<id>, /dash, /dash/<id>
+ *   /, /t/<car>/<trip>, /car, /papers, /cars, /data, /records, /tg, /cams, /racebox, /racebox/<car>/<id>, /dash, /dash/<id>
  *                          the page (dist/index.html) when it is built; ?old=1 gives the old pages instead (kept in a
  *                          cookie until ?old=0), and without dist/ the old pages are all there is. The downloads (.csv,
  *                          .gpx, .vbo, logs) and every POST stay the old pages' (receiver.js asks screen() first).
@@ -62,7 +62,7 @@ const TYPES = {
 };
 const FILE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 // the page's screens: the same paths as the old pages (not their downloads: .csv, .gpx, .vbo)
-const SCREENS = '(t\\/[a-z0-9][a-z0-9-]{0,31}\\/[A-Za-z0-9][A-Za-z0-9-]{5,63}|car|car\\/health|cars|papers|records|tg|cams|dash|dash\\/[a-z0-9_]{1,32}|racebox|racebox\\/[a-z0-9][a-z0-9-]{0,31}\\/rb\\d{8}T\\d{6}-[0-9a-f]{6})';
+const SCREENS = '(t\\/[a-z0-9][a-z0-9-]{0,31}\\/[A-Za-z0-9][A-Za-z0-9-]{5,63}|car|car\\/health|cars|data|papers|records|tg|cams|dash|dash\\/[a-z0-9_]{1,32}|racebox|racebox\\/[a-z0-9][a-z0-9-]{0,31}\\/rb\\d{8}T\\d{6}-[0-9a-f]{6})';
 const ROOT_RE = new RegExp('^\\/(' + SCREENS + ')?$');
 const UI_RE = new RegExp('^\\/ui(\\/(' + SCREENS + ')?)?\\/?$');
 const OLD_COOKIE = 'cc_view';

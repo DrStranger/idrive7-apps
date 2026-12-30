@@ -734,6 +734,18 @@ function make(o) {
         }
     }
 
+    /** Everything goes, the pages too («Удалить всё» on the site); what the month has cost stays counted. -> written */
+    async function forget() {
+        await heed();
+        seen = jobs.reduce((a, j) => Math.max(a, j.n), seen);
+        jobs = [];
+        lost = false;
+        await IO.removeFile(out, path.basename(bad)).catch(() => false);
+        if (!(await save())) return false;
+        await tidy();
+        return true;
+    }
+
     /** «печатает…» while it works. -> stop */
     function typing() {
         let on = true;
@@ -772,7 +784,7 @@ function make(o) {
         }
     }
 
-    return { load, about, take, loop, tidy, status, free, resting, buy, get jobs() { return jobs; } };
+    return { load, about, take, loop, tidy, forget, status, free, resting, buy, get jobs() { return jobs; } };
 }
 
 module.exports = { make, TEXTS, looksLike };

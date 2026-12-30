@@ -250,7 +250,7 @@ function make(o) {
         } catch (e) { log.error('tg_cars', { result: 'error', msg: String(e && (e.code || e.name) || 'error').slice(0, 60) }); }
     }
 
-    return { load, step, status, get cars() { return cars; } };
+    return { load, step, status, forget: () => { cars = {}; return save(); }, get cars() { return cars; } };
 }
 
 module.exports = { make, cardOf, rowsOf, question, wordsOf, price, SCHEMA, SYSTEM, SHARE, BILLS, KEEP, MAX_TOKENS, EFFORT, LOST, WAIT, LOOK_MS, SETTLE_MS };
