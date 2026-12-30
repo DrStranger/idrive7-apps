@@ -289,8 +289,8 @@ function mainRows(p) {
             thumb: (cv, x, y, w, k) => scene.mark(cv, 'map', m.lost || !m.known ? 'bad' : where(m) === 'none' ? 'none' : false, x, y, w, k), look: () => mapLook(p, m) },
         { key: 'cams', h: 90, label: L('Speed cameras ahead'), value: low(cam, 'are off'), chev: true, run: () => DOORS.cams(p), thumb: (cv, x, y, w, k) => scene.mark(cv, 'cam', cam === 'none' ? 'none' : false, x, y, w, k, metres),
             look: () => {
-                const ln = p.camsPage ? p.camsPage.cardLine(p) : null, bad = !!ln && ln.tone === 'amber' && cam !== 'none';
-                return { pic: (cv, x, y, w, k) => scene.place(cv, x, y, w, k, { kind: 'cam', cluster: cam === 'both' || cam === 'cluster', hud: cam === 'both' || cam === 'hud', metres }), name: L(WHERE[cam] || WHERE.both), desc: L(CAM_LINE[cam] || CAM_LINE.both), foot: bad ? cap(ln.text) : L('So it is now'), tone: bad ? C.amber : C.live };
+                const ln = p.camsPage ? p.camsPage.cardLine(p) : null, not = !!ln && ln.tone !== 'green' && cam !== 'none';        // chosen, and not at work (yet): why
+                return { pic: (cv, x, y, w, k) => scene.place(cv, x, y, w, k, { kind: 'cam', cluster: cam === 'both' || cam === 'cluster', hud: cam === 'both' || cam === 'hud', metres }), name: L(WHERE[cam] || WHERE.both), desc: L(CAM_LINE[cam] || CAM_LINE.both), foot: not ? cap(ln.text) : L('So it is now'), tone: !not ? C.live : ln.tone === 'amber' ? C.amber : C.dim };
             } },
         { key: 'more', h: 58, label: L('Fine tuning'), chev: true, run: () => DOORS.more(p), look: () => ({ name: L('Fine tuning'), lines: [[L('Units and the badge'), ''], [L('The rest of the settings'), '']], desc: L('They open on the former page for now') }) },
         { key: 'old', h: 58, label: L('As before'), value: L('the former page'), chev: true, run: () => DOORS.old(p), look: () => ({ name: L('The former page'), desc: L('Back here: push left'),

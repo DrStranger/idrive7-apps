@@ -135,6 +135,14 @@ async function world(o) {
         }
         W.p.status.phrase = real; W.draw();
         ok(room.filter((x, i) => i % 2).join() === 'fault+,news+,task+,demo+,wait+,map+,off-,ok-', '4 the line of state: a place of its own when there is something to say', room.join());
+        // the cameras' card: at work, or why not (the former page's own line)
+        const line = W.p.camsPage.cardLine, tx = W.p.tx, foot = [];
+        for (const [tone, text] of [['green', 'on'], ['grey', 'on after pairing with the server'], ['amber', 'no camera base']]) {
+            W.p.camsPage.cardLine = () => ({ tone, text }); const said = []; W.p.tx = function (cv, t) { said.push(t); return tx.apply(this, arguments); };
+            W.to('simple:cams'); W.draw(); foot.push(said.indexOf('On ' + text.slice(3)) >= 0 || said.indexOf('No camera base') >= 0 ? 'why' : said.indexOf(PT.L('So it is now')) >= 0 ? 'now' : '?');
+        }
+        W.p.camsPage.cardLine = line; W.p.tx = tx;
+        ok(foot.join() === 'now,why,why', '4 the cameras\' card says «now» only while they work, else why not', foot.join());
         W.to('simple:cluster'); W.push('E');
         ok(W.at() === 'simpleThemes:track' && W.p.top().v === 'simpleThemes', '4 a push right opens; «Приборы» opens on the chosen theme', W.at());
         W.turn(-40); ok(W.at() === 'simpleThemes:back', '4 its first place is «Назад»', W.at());
