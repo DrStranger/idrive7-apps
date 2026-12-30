@@ -99,6 +99,10 @@ function headUnit(stage, o) {
         onBack(fn) { display.onBack = fn; },
         openSettings() { if (display.openSettings) display.openSettings(); else if (display._click) display._click('BTN_SETTINGS'); },
         onScroll(fn) { display.onScroll = fn; },
+        // as kit/mgu.js: the page's own place (a stage built by an older kit has no nameFocus)
+        focus(key) { if (display.nameFocus) display.nameFocus(key); },
+        onFocus(fn) { display.onFocus = fn; },
+        onPush(fn) { display.onPush = fn; },
         onLayout(fn) { display.onLayout(fn); },
         // as kit/mgu.js ctx.spell (the HMI's keyboard, kit/runtime/speller.js): the text is BENCH_SPELL's; unset or
         // empty, the keyboard was left without OK (null); "!fail" it did not open (rejects)

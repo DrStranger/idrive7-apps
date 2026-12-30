@@ -798,9 +798,20 @@ async function runInner(impl) {
          * finger dragged on it or the controller turned while on it; returns false when already at that end.
          * cv.scroll = { y, bar: { x, y, w, h } } for a list on the page (from y down) with its scroll bar: the
          * controller goes through the page's targets over y (its buttons) before the list, and shows it is on
-         * the list with the bar in the colour of the selection (no frame round the page).
+         * the list with the bar in the colour of the selection (no frame round the page). With touch: true only a
+         * finger scrolls it: the controller goes through the rows, the ones out of sight given as targets of no
+         * height, and the page brings the focused one into view (onFocus).
          */
         onScroll(fn) { display.onScroll = fn; },
+        /**
+         * For a page that keeps its own place (kit 0.47): focus(key) names the target (cv.target's key) the controller
+         * goes on from: at once if it is in use, else where its first turn lands. onFocus(fn): fn(key) when the
+         * controller moved to another target (null: off the page). onPush(fn): fn(dir, key) for a push 'N', 'S', 'E' or
+         * 'W' before the kit moves by it; true: the page took it.
+         */
+        focus(key) { display.nameFocus(key); },
+        onFocus(fn) { display.onFocus = fn; },
+        onPush(fn) { display.onPush = fn; },
         /**
          * onLayout(fn): fn() when where the frame goes changed (the renderer came or went, touch routing, the
          * layout setting): an app that draws only when its data changes draws again then.

@@ -244,12 +244,13 @@ class Display {
     /**
      * What the controller's knob goes through, in order: the header's tabs, the page's targets, the bar. A
      * scrolling page is one more place, before its targets; with cv.scroll = { y, bar } (a list on the page that
-     * scrolls, from y down) after the targets that end over y (the page's buttons over the list).
+     * scrolls, from y down) after the targets that end over y (the page's buttons over the list). One with
+     * touch: true is no place: only a finger scrolls it, the controller goes through the targets.
      */
     _ring() {
         const tl = this._tabList();
         const tabs = tl.tabs.length > 1 || tl.settings >= 0 ? tl.tabs.map((x, i) => ({ k: 'tab:' + i, tab: i })) : [];
-        const scroll = this.pageScroll && this.onScroll ? [{ k: 'scroll', scroll: true }] : [];
+        const scroll = this.pageScroll && this.onScroll && !this.pageScroll.touch ? [{ k: 'scroll', scroll: true }] : [];
         const tgts = (this.pageTargets || []).map((q) => ({ k: 'tgt:' + q.key, tgt: q }));
         const top = this.pageScroll && this.pageScroll.y != null ? this.pageScroll.y : -Infinity;
         const over = tgts.filter((p) => p.tgt.y + p.tgt.h <= top);
@@ -261,11 +262,12 @@ class Display {
      */
     _pushedBack() {
         let closed = false;
+        this.named = false;
         if (this.onBack) {
             try { closed = this.onBack() === true; } catch (e) { this.log.error('back', e); }
         }
         if (!closed) { this._back(); return; }
-        this._focus(null);
+        if (!this.named) this._focus(null);              // (the app named the place it goes on from: ctx.focus)
         this.lastWords = null;
         this._repaint();
         this.tickHandlers.forEach((fn) => fn());         // the app draws its next frame
@@ -365,6 +367,7 @@ class Display {
         }
         // pushed up / down / left / right: the nearest place that way; left with nothing there goes back (leaves the app)
         if (tilt) {
+            if (this.onPush && this._pushed(tilt)) return;
             const to = this._toward(tilt, here);
             if (to) { this._focus(to); this._repaint(); } else if (tilt === 'W') this._pushedBack();
             return;
@@ -375,8 +378,8 @@ class Display {
         if (d && i >= 0 && ring[i].scroll && this._scrollBy(d * 70)) return;
         if (d && ring.length) {
             // the first turn lands on the page shown (or the first place there is)
-            const sel = this._tabList().sel;
-            i = i < 0 ? Math.max(0, ring.findIndex((p) => p.tab === sel)) : Math.max(0, Math.min(ring.length - 1, i + d));
+            const sel = this._tabList().sel, st = this.startKey ? ring.findIndex((p) => p.k === this.startKey) : -1;
+            i = i < 0 ? (st >= 0 ? st : Math.max(0, ring.findIndex((p) => p.tab === sel))) : Math.max(0, Math.min(ring.length - 1, i + d));
             this._focus(ring[i]);
             this._repaint();
         }
@@ -410,7 +413,7 @@ class Display {
     _toward(dir, here) {
         const ring = this._ring().filter((p) => !p.scroll || this.focusKey === 'scroll');
         const cur = ring.find((p) => p.k === this.focusKey), cr = cur && this._rectOf(cur);
-        if (!cr) return dir === 'W' ? null : ring.find((p) => p.tab === here) || ring[0] || null;
+        if (!cr) return dir === 'W' ? null : (this.startKey && ring.find((p) => p.k === this.startKey)) || ring.find((p) => p.tab === here) || ring[0] || null;
         const cx = cr.x + cr.w / 2, cy = cr.y + cr.h / 2;
         let best = null, score = Infinity;
         ring.forEach((p) => {
@@ -425,9 +428,26 @@ class Display {
         });
         return best;
     }
+    /**
+     * ctx.focus(key): the page names the target the controller goes on from. Not in use yet (nothing has the ring): its
+     * first turn lands there, and nothing shows until then. The ring moves with the page's next frame.
+     */
+    nameFocus(key) {
+        this.named = true;
+        this.startKey = key == null ? null : 'tgt:' + key;
+        if (this.focusKey == null || key == null || this.sheet) return;
+        this.focusKey = this.startKey; this.focusTab = null; this.focused = null;
+    }
+    /** ctx.onPush: the app takes a push of the controller first. -> true: it did. */
+    _pushed(dir) {
+        const f = this.focusKey && this.focusKey.indexOf('tgt:') === 0 ? this.focusKey.slice(4) : null;
+        try { return this.onPush(dir, f) === true; } catch (e) { this.log.error('push', e); return false; }
+    }
     /** The controller is on place p of the ring (null: nowhere). */
     _focus(p) {
+        const was = this.focusKey;
         this.focusKey = p ? p.k : null;
+        if (this.onFocus && was !== this.focusKey) { try { this.onFocus(p && p.tgt ? p.tgt.key : null); } catch (e) { this.log.error('focus', e); } }
         this.focusTab = p && p.tab != null ? p.tab : null;
         this.focused = p && p.bar ? p.bar : null;
         if (this.focused) this._scroll();
@@ -826,7 +846,8 @@ class Display {
         const ft = this.focusTab != null && (!this.sheet || this.sheetHead) && (c.tabRects || []).find((q) => q.i === this.focusTab);
         if (ft) c.strokeRoundRect(ft.x + 4, ft.y + 10, ft.w - 8, ft.h - 20, 10, t.focus ? 3 : 2, fc);
         // the page button (or row) the controller is on, and one just pressed
-        const k = pl.scale, onPage = (key) => !this.sheet && key && (this.pageTargets || []).find((q) => 'tgt:' + q.key === key);
+        // (one of no height is a row scrolled out of sight: a place for the knob, nothing to ring)
+        const k = pl.scale, onPage = (key) => !this.sheet && key && (this.pageTargets || []).find((q) => 'tgt:' + q.key === key && q.h > 0);
         const pt = onPage(this.focusKey), pp = Steady.now() - this.pressedT < 300 && onPage(this.pressed);
         if (pp) c.roundRect(pp.x * k + pl.ox, pp.y * k + pl.oy, pp.w * k, pp.h * k, (pp.r != null ? pp.r : pp.h / 2) * k, G.withAlpha(t.sel || t.accent, 0.35));
         // the controller on a page that scrolls: a frame round the page; on a list (cv.scroll = { y, bar }) its

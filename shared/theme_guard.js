@@ -625,7 +625,7 @@ class ThemeGuard {
     /* ---------------- the trial ---------------- */
 
     /**
-     * He picked `name` for the setting `key` of display t on the page. -> { ok, trial } or { why }: 'moving', 'notP' (a first show, and
+     * He picked `name` for the setting `key` (0.47.0: or a list of them, the one that shows now first) of display t on the page. -> { ok, trial } or { why }: 'moving', 'notP' (a first show, and
      * anything after a loss, only in P), 'held' (another app has the display), 'notready', 'shut' (cluster-render until the next ignition), 'full'
      * (no room for the mark), 'nomap' ("BMW + map" without the phone's map), 'refused' (code: it failed at once).
      */
@@ -634,7 +634,7 @@ class ThemeGuard {
             const s = this.side[t], h = s && s.h, need = this.need(t, name), away = this._parked();
             if (!h) return { why: 'notready' };
             if (!need && (!s.hold || s.hold.why === 'wait' || !away || name === 'off')) {
-                if (this.trial && this.trial.t === t) this._left('another choice', h.ctx.settings.get(key) === name);
+                if (this.trial && this.trial.t === t) this._left('another choice', h.ctx.settings.get([].concat(key)[0]) === name);
                 this._set(t, key, name);
                 // the choice was that already: nobody heard of a press
                 if (!away && name !== 'off' && this.held(t)) { this._release(t); this._redraw(t); }
@@ -665,9 +665,12 @@ class ThemeGuard {
         if (h.why === 'lost' || h.park) this._save();
         this._changed();
     }
+    /** fn writes theme keys that change nothing on the display now: the engines draw nothing anew. */
+    quietly(fn) { const was = this.quiet; this.quiet = true; try { fn(); } finally { this.quiet = was; } }
     _set(t, key, name) {
-        const st = this.side[t].h.ctx.settings;
-        if (st.get(key) !== name) st.set(key, name);
+        const st = this.side[t].h.ctx.settings, put = (k) => { if (st.get(k) !== name) st.set(k, name); }, keys = [].concat(key);
+        put(keys[0]);
+        this.quietly(() => keys.slice(1).forEach(put));         // 0.47.0: the same theme for the other drive modes: nothing shown changes
         if (name !== 'off' && name !== 'same' && st.get('on') === false) st.set('on', true);
     }
     _start(t, key, name) {

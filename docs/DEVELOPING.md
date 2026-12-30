@@ -240,6 +240,24 @@ node tools/theme_guard_life_check.js          # 1,000 random lives of a car and 
 node tools/page_check.js --guard              # its part of the page alone
 ```
 
+## The simple page (0.47.0)
+
+`shared/page_simple.js` is the first page of Cat Clusters; `page.js`'s main view stands whole behind its last row, «Как раньше». `main.js` turns it on
+(`page.simple = true` before `start()`); without that, or when the file does not load, `page.js` is as it was.
+
+- **A face, no second way**: a pick goes through `page.js chooseLayout()`, `setOn()`, `setByMode()`, `set()`. `chooseLayout()` and the guard take a list
+  of keys, the one that shows now first: the others are written under `guard.quietly()`, so the engine draws nothing anew for them.
+- `scope(p)` says what a pick sets: all three modes and the plain theme while the modes have one theme, else the mode the car is in, else (themes by
+  mode off) the plain one. «Как с завода» for all is `on` = false, the theme stays stored; for one mode it is that mode's `off`.
+- `shared/simple_text.js` its words and the order of the themes; `simple_scene.js` its drawings (the road, a map, a sign: from numbers, no picture);
+  `simple_pics.js` the themes' pictures in a few image ids used again, let go when the page is left or hidden.
+- The kit's part (`ctx.focus`, `ctx.onFocus`, `ctx.onPush`, `cv.scroll = { touch: true }`; `kit/runtime/mgu.js`): the page keeps its own place. A row out
+  of sight is a target of no height. A page that uses none of them behaves as before.
+
+```sh
+node tools/simple_check.js                    # the controller alone over the real engines, guard and display; --root=another tree
+```
+
 ## The trip recorder («Самописец», 0.29.0)
 
 On the car: `shared/recorder.js` (TripRecorder: trips, segments, the view; made in `apps/cat_clusters/main.js` in the

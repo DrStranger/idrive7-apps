@@ -639,6 +639,7 @@ mgu.run({
         page.dashJob = dashJob;
         page.link = desk;                // 0.46.0: what Cat Link does in this app's place (page_server.js); null: nothing
         page.guard = guard;              // 0.45.1: what the guard took down and what waits for its trial (page_guard.js)
+        page.simple = true;              // 0.47.0: the simple page first, this one behind «Как раньше» (page_simple.js)
         page.start();
     },
 });

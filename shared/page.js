@@ -185,6 +185,7 @@ class Page {
         // 0.45.1: the guard over the themes (shared/theme_guard.js), set by main.js the same way; null: none
         this.guardPage = extraPage('page_guard', ctx.log);
         this.guard = (opts && opts.guard) || null;
+        this.simplePage = extraPage('page_simple', ctx.log);
         this.news = null;
         if (this.newsPage) { try { this.news = this.newsPage.load(ctx); } catch (e) { ctx.log.warn('page: news: ' + e); } }
         this.seen = true;                // the screen is seen (ctx.ui.onVisible 'MAIN'): «Карта» holds its sockets only then
@@ -235,6 +236,8 @@ class Page {
         }
         if (this.dashPage) this.dashPage.start(this);
         if (this.guardPage) this.guardPage.start(this);
+        // 0.47.0: the simple page over this one (page_simple.js; main.js sets simple before start()): it takes the bottom of the stack
+        if (this.simple && this.simplePage) this.simplePage.start(this);
         if (ctx.ui && typeof ctx.ui.isVisible === 'function') { try { this.seen = ctx.ui.isVisible('MAIN') !== false; } catch (e) { this.seen = true; } }
         // the screen closed (the app left, another screen over it): the view on top hears it (the recorder's polls the
         // server faster only while its view is seen)
@@ -462,6 +465,7 @@ class Page {
      * own on the cluster (0.38.0: a look like any other there, so the switch stays on and the arrows lead on). Before
      * cluster-render 0.5.1 the cluster and the HUD share one screen (screen.js; 0.5.1+ shows both and this never
      * asks): while the other one is drawing, ask first; yes takes the screen, Cancel changes nothing.
+     * 0.47.0: key may be a list, the setting that shows now first: the others get the same theme (page_simple.js).
      */
     chooseLayout(e, key, v, next) {
         const on = v !== 'off' && v !== 'same', turnsOn = on || (v === 'off' && e.id === 'cluster');
@@ -471,7 +475,9 @@ class Page {
             if (CALS.indexOf(v) < 0 && this.uncal(e) && key === 'hudLayout') key = this.lookKey(e);
             // 0.45.1: a theme not proved on this car, or the first after the display went down (page_guard.js)
             if (this.guard && this.guardPage && this.guardPage.choose(this, e, key, v, next)) return;
-            this.set(e, key, v);
+            const keys = [].concat(key), rest = () => keys.slice(1).forEach((k) => this.set(e, k, v));
+            this.set(e, keys[0], v);
+            if (this.guard) this.guard.quietly(rest); else rest();
             if (turnsOn && this.get(e, 'on') === false) this.set(e, 'on', true);
         });
     }
@@ -574,6 +580,7 @@ class Page {
         if (v.v === 'more') return this.moreView(cv, v, bottom);
         const def = VIEWS[v.v];
         if (!def) { this.stack.pop(); return this.drawView(cv, this.top(), bottom); }
+        if (def.whole) return def.draw(this, cv, v, bottom);        // it draws its own head and «Назад» (page_simple.js)
         this.subFrame(cv, def.title(this, v), def.hint ? def.hint(this, v) : '');
         def.draw(this, cv, v, bottom);
     }
@@ -609,7 +616,10 @@ class Page {
     /** The line of state: a dot, the phrase, a grey tail; a task or the demo is a place to press (a chevron). ph.red (0.38.0):
      *  in red, BMW's warnings off in the themes. */
     phraseRow(cv, ph, gpu) {
-        const x = 16, y = 50, w = 1568, h = 44, tone = ph.red ? C.red : TONE[ph.tone] || C.dim, act = gpu && ph.run;
+        // 0.47.0: opened from the simple page («Как раньше»): the way back to it, and the line beside it
+        const from = gpu && this.stack.length > 1 ? 192 : 0;
+        if (from) this.backBtn(cv, 16, 46, 176, 52);
+        const x = 16 + from, y = 50, w = 1568 - from, h = 44, tone = ph.red ? C.red : TONE[ph.tone] || C.dim, act = gpu && ph.run;
         if (act) {
             cv.roundRect(x, y, w, h, 12, A(tone, 0.10));
             cv.strokeRoundRect(x, y, w, h, 12, 2, A(tone, 0.85));
