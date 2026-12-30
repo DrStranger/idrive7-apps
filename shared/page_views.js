@@ -850,7 +850,8 @@ const demo = {
         // the drive (left)
         p.label(cv, X, 84, L('DRIVE'), CW);
         p.button(cv, X, 100, 360, 80, playing ? L('Stop the demo') : L('Play the demo'), () => {
-            const now = d.all.filter((e) => e.hud.demoPlaying());
+            // drawn as Stop, it is Stop: also when a BMW message was quicker than the finger
+            const now = playing ? d.on : d.all.filter((e) => e.hud.demoPlaying());
             if (now.length) now.forEach((e) => e.hud.stopDemo());
             else {
                 stopDemos(p);

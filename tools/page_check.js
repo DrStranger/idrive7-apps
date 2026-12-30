@@ -2731,6 +2731,13 @@ async function demoButtons() {
             ok(ph.tone === 'demo' && typeof ph.run === 'function', T + ': the main screen\'s line says the warnings demo plays', J(ph.text));
             ph.run();
             ok(!c.alertsDemoPlaying() && !c.demoPlaying(), T + ': pressing that line stops it');
+            // a BMW message is quicker than the finger: a button drawn as Stop is Stop, on the page and in that line (a trial's drive would go on)
+            for (const how of ['demo:play', 'line']) {
+                await pressKey(w, await frame(w), 'demo:play'); const f = await frame(w), ln = w.page.status.phrase({}), ran = c.demoPlaying() && h.demoPlaying();
+                c.demo.stop('a real BMW warning, message 14'); h.demo.stop('a real BMW warning on the cluster, message 14');
+                if (how === 'line') ln.run(); else await pressKey(w, f, how);
+                ok(ran && !c.demoPlaying() && !h.demoPlaying() && c.demo.last === 'Stop pressed' && h.demo.last === 'Stop pressed', T + ': Stop pressed as a BMW message stops the drive (' + how + '): it counts as Stop', J([ran, c.demo.last, h.demo.last]));
+            }
             // the car's own speed: the button goes grey and says why (hud.js alertsDemoBlocked, the real Car)
             c.demo.real.live.speed = 20;
             s = await frame(w);
@@ -5175,7 +5182,10 @@ async function guardPages(lang) {
     ok(s.keys.join() === 'back,gtrial:back' && names(w) === 'm,sport' && w.store.get('c_hudLayout') === 'track', T + '«Начать пробу»: it is up, the choice is not written', s.keys.join(' ') + ' ' + names(w));
     // the drive stops: Stop, and a BMW message (it goes on after that one)
     { const x = eng(w, 'cluster'); x.demo.stop('a real BMW warning, message 14'); s = await frame(w); look(s, 'under a BMW message', 'guardTrial'); has(s, /^На экране данные самой машины$/, 'under a BMW message'); await clock.tick(500); s = await frame(w); has(s, /идёт демо-поездка/, 'after a BMW message');
-        ok(x.demoPlaying(), T + 'after a BMW message the drive goes on'); x.stopDemo(); await clock.tick(500); s = await frame(w); look(s, 'the drive is over', 'guardTrial'); has(s, /^Демо-поездка закончилась, тема остаётся на экране$/, 'the drive is over'); ok(!x.demoPlaying() && !!w.guard.trial, T + 'Stop: the drive is over, the trial is not'); }
+        ok(x.demoPlaying(), T + 'after a BMW message the drive goes on'); x.stopDemo(); await clock.tick(500); s = await frame(w); look(s, 'the drive is over', 'guardTrial'); ok(s.keys.indexOf('gtrial:back') > 0, T + 'the drive is over: «Вернуть» is still there'); has(s, /^Демо-поездка закончилась, тема остаётся на экране$/, 'the drive is over'); ok(!x.demoPlaying() && !!w.guard.trial, T + 'Stop: the drive is over, the trial is not'); }
+    // the display is locked by BMW: not a word of a drive nobody can see, nor that the theme stays on the display
+    { const st = (x, state) => x.clients.forEach((c) => c.emit('target', 'panel', state, 'none', '')), x = eng(w, 'cluster'), was = x.targetState; st(x, 'waiting'); await clock.tick(2000); s = await frame(w); look(s, 'nothing shows', 'guardTrial'); has(s, /^Сейчас темы на экране нет: секунды стоят$/, 'nothing shows');
+        ok(!!w.guard.trial && !s.has(/демо-поездка|demo drive/i), T + 'a locked display: the page does not speak of a drive', clip(s.all.join(' / '), 300)); st(x, 'shown'); x.targetState = was; await clock.tick(500); s = await frame(w); has(s, /^Демо-поездка закончилась/, 'it shows again'); }
     // a layout of the HUD picked meanwhile: the question says whose trial ends
     s = await goMain(w); s = await pressKey(w, s, 'gallery:hud'); s = await pressKey(w, s, 'look:track'); look(s, 'a second trial, the question', 'main'); has(s, /^Сейчас идёт проба «M»: она/, 'the question, a second trial'); ok(w.guard.trial.name === 'm', T + 'asked first: the trial that runs goes on', J(w.guard.view().trial)); s = await pressKey(w, s, 'confirm:no');
     s = await goMain(w); look(s, 'a trial running', 'main'); has(s, /^Проба «M» · ещё \d+ с$/, 'main, a trial');

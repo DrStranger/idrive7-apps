@@ -183,7 +183,7 @@ const guardTrial = {
             // the phone's map: when it comes, or that it is there and tried as well (the seconds may jump up then)
             const map = t.mapIn > 0 ? L('The phone\'s map comes in {0} s: the theme itself is tried first', Math.ceil(t.mapIn / 1000)) : t.mapIn === 0 ? L('The phone\'s map has come: it is tried too, {0} s more', secs(t)) : null;
             const y = map ? p.note(cv, x, 194, map, w, { lines: 2, color: C.amber }) + 4 : 200;
-            p.note(cv, x, y, t.over ? L(DRIVE_OVER) : !t.demo ? L('The display shows the car\'s own data') : hud ? L('A demo drive runs on the HUD') : L('A demo drive runs on the cluster, with a yellow and a red BMW warning in it'), w, { lines: 3, color: C.text });
+            p.note(cv, x, y, t.dark ? L('The display does not show the theme now: the seconds stand') : t.over ? L(DRIVE_OVER) : !t.demo ? L('The display shows the car\'s own data') : hud ? L('A demo drive runs on the HUD') : L('A demo drive runs on the cluster, with a yellow and a red BMW warning in it'), w, { lines: 3, color: C.text });
             p.note(cv, X, 306, L('Stay parked, with the lever in P. If the displays go dark, BMW\'s own come back and this theme stays off.'), BW, { lines: 2 });
             p.note(cv, X, 380, noPhone(e, v.name) ? L('The phone sends no map now. The theme can pass without it, and then has no map on the road.') : L('Without a fault in 60 seconds the theme stays by itself.'), BW, { lines: 2 });
             p.button(cv, X, BTN_Y, bw, 64, L('Put back'), () => { p.guard.putBack(); p.back(); }, 'gtrial:back', { primary: true });

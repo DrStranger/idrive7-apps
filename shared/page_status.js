@@ -480,7 +480,7 @@ class PageStatus {
         const demo = live.filter((e) => e.hud.demoPlaying && e.hud.demoPlaying());
         const warns = live.filter((e) => e.hud.alertsDemoPlaying && e.hud.alertsDemoPlaying());
         if (demo.length || warns.length) {
-            const stopAll = () => { live.forEach((e) => { if (e.hud.demoPlaying && e.hud.demoPlaying()) e.hud.stopDemo(); if (e.hud.alertsDemoPlaying && e.hud.alertsDemoPlaying()) e.hud.stopAlertsDemo(); }); p.kick(); };
+            const stopAll = () => { demo.forEach((e) => e.hud.stopDemo()); live.forEach((e) => { if (e.hud.alertsDemoPlaying && e.hud.alertsDemoPlaying()) e.hud.stopAlertsDemo(); }); p.kick(); };
             if (warns.length) {
                 const left = Math.max.apply(null, warns.map((e) => e.hud.alertsDemoLeft()));
                 return { tone: 'demo', text: L('BMW warnings demo · {0} s left: press to stop', Math.ceil(left / 1000)), run: stopAll };

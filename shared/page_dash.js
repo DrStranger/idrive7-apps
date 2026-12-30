@@ -331,7 +331,7 @@ const ownTrial = {
         p.tx(cv, name, x, 92, SZ.name, '#ffffff', { font: 'bold', maxW: w });
         if (t) {
             p.tx(cv, L('{0} s left', secs(t)), x, 156, 48, C.blueHi, { font: 'bold', maxW: w });
-            let y = p.note(cv, x, 200, t.over ? L('The demo drive is over, the dashboard stays on the cluster') : t.demo ? L('A demo drive runs on the cluster, with a yellow and a red BMW warning in it') : L('The cluster shows the car\'s own data'), w, { lines: 3, color: C.text });
+            let y = p.note(cv, x, 200, t.dark ? L('The cluster does not show the dashboard now: the seconds stand') : t.over ? L('The demo drive is over, the dashboard stays on the cluster') : t.demo ? L('A demo drive runs on the cluster, with a yellow and a red BMW warning in it') : L('The cluster shows the car\'s own data'), w, { lines: 3, color: C.text });
             y = Math.max(y, 290) + 16;
             y = p.note(cv, X, y, L('Look from the driver\'s seat: is the speed seen well, are the edges cut off?'), BW, { lines: 2 });
             p.note(cv, X, y + 6, t.redrawn ? L('The app draws this dashboard otherwise now, so it is tried again. Stay in P: without a fault in 60 seconds it stays.') : t.auto ? L('This is a newer version of the dashboard you chose. Stay in P: without a fault in 60 seconds it stays.') : L('Stay parked, with the lever in P: without a fault in 60 seconds the dashboard stays.'), BW, { lines: 3 });

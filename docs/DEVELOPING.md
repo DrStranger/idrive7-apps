@@ -195,7 +195,8 @@ none does it for the first time on the road, and that one which did it does not 
 - **One trial at a time**, on whichever display, own dashboards included: a second one ends the first, and what was on trial comes down (`_start`, `aside()`).
 - **A trial's demo drive** (`user_dash.js` `show()`, `keep()`, for both kinds of trial): the script takes 56.7 s and a BMW message stops it. Since 0.45.2 `keep()` starts it again
   at the script's time that equals 60 s less what is left of the trial, never from the beginning: that would be cut at speed. Only after a message or the script's own end
-  (`demo_script.js` `last`), so never after Stop. The log's `trial:` lines say when and why.
+  (`demo_script.js` `last`), so never after Stop (`stopDemo()` counts in the pause too), and only once the car no longer lists a message that came
+  since the pick (`bmw_alerts.js` `plates()`, not our box: that lets go after 30 s). The log's `trial:` lines say when and why.
 - **What a trial did not have joins only in P** (`may()`): the phone's map and Ribbon's holiday shaders are asked for by the engine before they are
   drawn; proven after a minute in P, in one stop or in several, kept beside the fingerprint (`parts`). A new thing that a theme draws only at times needs its `may()` as well,
   and `theme_load.js` has to measure the theme with it.

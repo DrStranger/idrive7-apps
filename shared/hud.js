@@ -2205,11 +2205,12 @@ class HudApp {
     /** The own dashboard he chose for now, by its saved id: also when it has no good file (yet, or any more). Null: a theme. */
     ownWanted() { const v = this.ownDash ? this._chosenName(null, true) : null; return Layouts.isOwn(v) ? v : null; }
     /** Someone else has the display ('held'), or nothing of ours can be drawn now ('notready'); else null. The holder 'none' is nobody: BMW locks
-     *  the slot for a moment, or nothing of ours was asked for. */
+     *  the slot for a moment, or nothing of ours was asked for. But 'parked' is behind other content also before cluster-render can name its
+     *  holder, 'loading' and 'loaded' are beside it, and a state it learns later counts as not shown (PROTOCOL.md): nothing begins there. */
     ownHeld() {
         const ts = this.targetState, away = !!ts && ts.state !== 'shown' && ts.state !== 'lingering';
         if (this.claimBy || (away && ts.holder && ts.holder !== 'none')) return 'held';
-        if (away && (ts.state === 'waiting' || ts.state === 'unavailable')) return 'notready';
+        if (away && ts.state !== 'idle' && ts.state !== 'acquiring') return 'notready';
         return !this.client.ready || this.client.quarantined || this.vstate.hold() ? 'notready' : null;
     }
     /** Why a dashboard may not be shown for the first time now, else null: 'moving', 'notP' (alerts_demo.js parkedWhy: the car's own
@@ -2857,7 +2858,8 @@ class HudApp {
         if (this.camsDemoPlaying()) this.camsDemo.stop('the drive demo', 'drive');
         return this.demo.start(at);
     }
-    stopDemo() { this.demo.stop('Stop pressed'); }
+    /** Stop also counts while a BMW message has the show stopped: it does not go on after it (user_dash.js keep()). */
+    stopDemo() { if (this.demo.playing()) this.demo.stop('Stop pressed'); else this.demo.last = 'Stop pressed'; }
     demoPlaying() { return this.demo.playing(); }
     /** ms of the show left, 0 when it doesn't play. */
     demoLeft() { return this.demo.left(); }

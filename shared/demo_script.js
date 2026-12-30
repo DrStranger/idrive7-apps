@@ -294,6 +294,7 @@ class DemoShow {
         this.modes = this.hooks.modes() || [];
         this.modeAt = this._modeAt(Date.now() - this.t0);
         this.hooks.drive(this.modeAt, false);
+        if (!this.on) return false;          // the layout made for it failed, and that stopped the show
         this.log.info('demo show: playing (' + SHOW_MS / 1000 + ' s' + (this.modes.length ? ', drive mode ' + this.modes.join(' > ') : '') + ')');
         this.timer = setInterval(() => { try { this._tick(); } catch (e) { this.log.warn('demo show: ' + e); this.stop('error'); } }, TICK_MS);
         return true;

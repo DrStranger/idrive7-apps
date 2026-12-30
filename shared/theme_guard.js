@@ -783,6 +783,7 @@ class ThemeGuard {
         if (away) return this._left('the car is not in P any more', true);
         if (h.activeName !== tr.name || h.ownHeld() === 'held') return this._left('the display is not ours', true);
         UserDash.keep(h, tr, this.log, () => this.trial === tr, this._rest());      // the drive a BMW message stopped
+        if (this.trial !== tr) return undefined;                                // the theme failed as the drive began
         if (h.guardShown()) { tr.up += step; tr.dark = 0; if (this._rest() <= 0) this._pass(); return undefined; }
         tr.dark += step;
         return tr.dark >= UNSEEN_MS ? this._left('it could not be seen', true) : undefined;
@@ -795,7 +796,7 @@ class ThemeGuard {
      * one chosen that may not go up, need, nomap: the theme that is up has a window for the phone's map and never was up with it here, bare: and
      * the map is there and kept out, stand: ms in P until the map is the theme's for good, null when there is nothing to stand for }. code 'car':
      * the car was switching, the theme is held and not refused. trial: { t, name, key, left, demo: a drive runs, over: it
-     * ran and is over, mapIn: ms until the phone's map comes in, 0: it
+     * ran and is over, dark: the display does not show it now, the seconds stand, mapIn: ms until the phone's map comes in, 0: it
      * is in and tried too, null: there is none to come }.
      */
     view() {
@@ -808,7 +809,7 @@ class ThemeGuard {
         });
         if (tr) {
             const s = this.side[tr.t], map = s.name === tr.name && !this._had(s, 'map') ? this._safe('its map', () => s.h.guardMap(tr.name), null) : null;
-            out.trial = { t: tr.t, name: tr.name, key: tr.key, left: this._rest(), demo: tr.demo && s.h.demoPlaying(), over: UserDash.driveOver(s.h, tr), mapIn: s.joined.map !== undefined ? 0 : map === true ? Math.max(0, BARE_MS - s.still) : null };
+            out.trial = { t: tr.t, name: tr.name, key: tr.key, left: this._rest(), demo: tr.demo && s.h.demoPlaying(), over: UserDash.driveOver(s.h, tr), dark: UserDash.unseen(tr), mapIn: s.joined.map !== undefined ? 0 : map === true ? Math.max(0, BARE_MS - s.still) : null };
         }
         return out;
     }

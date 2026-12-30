@@ -763,6 +763,12 @@ T[13] = async () => {
         ok(r.on && r.v === 0 && r.turns === 0 && C.ud.has('u_aaaaaa') && C.ud.view().last.drive === true && !C.E.errors().length, '13 ... and end with it at a standstill; it is passed', J([r, C.ud.view().last])); C.stop(); }
     { const C = await begin(); C.h.stopDemo(); await C.wait(500); const v = C.ud.view().trial; cc(C, 14); await C.wait(5000); cc(C, 0); const r = await follow(C);
         ok(v.over === true && !v.demo && !r.on && r.turns === 0 && C.ud.has('u_aaaaaa'), '13 Stop pressed: it stays stopped, after a message too, and the page is told', J([v, r])); C.stop(); }
+    { const C = await begin(); cc(C, 14); await C.wait(1000); C.h.stopDemo(); await C.wait(1000); cc(C, 0); const r = await follow(C);
+        ok(!r.on && r.turns === 0 && C.ud.has('u_aaaaaa'), '13 Stop pressed while a message has the drive stopped: it does not go on', J(r)); C.stop(); }
+    { const C = await begin(); cc(C, 14); let ran = 0; for (let i = 0; i < 136; i++) { await C.wait(250); if (C.h.demoPlaying()) ran += 250; } cc(C, 0); await C.wait(1000); const b = C.h.demoPlaying();
+        ok(ran === 0 && b, '13 a message the car lists for 34 s, longer than our box has it: no drive beside BMW\'s plate, then it goes on', J([ran, b])); C.stop(); }
+    { const C = await begin(); await C.wait(250); await C.wait(250); const a = C.ud.view().trial.dark; C.h.client.emit('target', 'panel', 'waiting', 'none', 'slot locked'); await C.wait(3000); const v = C.ud.view().trial; await C.wait(3000); const x = C.ud.view().trial; C.h.client.emit('target', 'panel', 'shown', 'us', ''); await C.wait(500); const e = C.ud.view().trial;
+        ok(a === false && v && v.dark === true && x.left === v.left && e.dark === false && e.left < x.left, '13 the cluster\'s slot locked: the page is told that nothing shows, the seconds stand', J([a, v, x, e])); C.stop(); }
 };
 
 (async () => {

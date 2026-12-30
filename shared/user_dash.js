@@ -69,6 +69,7 @@ const TICK_MS = 250;                  // the trial's own clock
 const STEP_MS = 1000;                 // the most one tick adds to it: a clock that stood says nothing of what was on the glass
 const KEEP_MS = 8000;                 // less of a trial left than this: its demo drive does not go on
 const GOES_ON = /^(a real BMW|the end$)/;      // demo_script.js `last`: what a drive goes on after
+const DARK_MS = 1000;                 // unseen for this long: the page says so
 const UNSEEN_MS = 60000;              // a trial that could not be seen for this long in all is over
 const WATCH_MS = 1000;                // looking for a stop: a deleted one leaves, a newer version of the chosen one gets its trial
 const ID = /^u_[a-z0-9]{6}$/, SHA = /^[0-9a-f]{64}$/;
@@ -510,10 +511,12 @@ class UserDash {
             if (h.demoPlaying()) h.stopDemo();
             h.demo.last = null;           // what stopped a drive before this one says nothing of it
             const no = h.demoBlocked();
+            if (!t.calm) { const a = UserDash.alertsOf(h); t.calm = a ? a.plates().filter((n) => a.ccShow.indexOf(n) < 0) : []; }
             t.demo = t.ran = h.playDemo(at) === true;
+            if (!on()) { if (h.demoPlaying()) h.demo.stop('the trial is over'); return; }       // the theme failed as the drive began
             if (!t.demo) log.info('trial: no demo drive at ' + Math.round(t.up / 1000) + ' s: ' + (no || 'it did not start'));
             else if (at) log.info('trial: the demo drive goes on at ' + Math.round(t.up / 1000) + ' s, from ' + Math.round(at / 1000) + ' s of its script');
-            if (!t.demo || !h.alerts || !on()) return;
+            if (!t.demo || !h.alerts) return;
             const steps = PLATE.map((p) => { const s = AlertsDemo.STEPS.find((x) => x.id === p[0]); return { id: p[0], from: p[1], to: p[2], note: s && s.note }; });
             t.plate = new AlertsDemo(h.alerts, h.demo.real, log, { why: () => (on() && h.demoPlaying() ? null : 'the drive is over') }, { name: 'dash plate', steps, showMs: TRIAL_MS });
             t.plate.start(at ? Math.max(0, at - DemoShow.START_MS) : 0);       // its clock is 0 as the drive begins
@@ -522,7 +525,8 @@ class UserDash {
     /**
      * Each tick of a trial that is on the glass; rest: ms left of it. A drive that gave way to a BMW message, could not begin under one, or came to
      * the end of its script while the phone's map still has its own seconds, goes on at the script's time that matches: both end together, at a
-     * standstill. Never after Stop, nor in the last KEEP_MS.
+     * standstill. Never after Stop, nor in the last KEEP_MS, nor while the car still lists a message that came since the pick: our box lets go of one after
+     * 30 s, BMW's plate may stand on. t.calm: the numbers that stood there before the trial with nothing in our box, a door once left open, say.
      */
     static keep(h, t, log, on, rest) {
         if (t.auto) return;
@@ -530,10 +534,18 @@ class UserDash {
         if (t.ran && !runs) log.info('trial: the demo drive is over at ' + Math.round(t.up / 1000) + ' s, ' + Math.round(rest / 1000) + ' s left: ' + last);
         t.ran = runs;
         if (runs || t.broken || rest < KEEP_MS || (last && !GOES_ON.test(last)) || !h.guardShown()) return;
-        const p = h.guard && h.guard.side.panel.h;                  // the HUD's engine sees no BMW messages itself
-        if ((p && p.alerts && p.alerts.realNow()) || h.demoBlocked() !== null || h.alertsDemoPlaying() || h.camsDemoPlaying()) return;
+        const a = UserDash.alertsOf(h);
+        if (a) {
+            t.calm = t.calm.filter((n) => a.listed.indexOf(n) >= 0 && a.ccShow.indexOf(n) < 0);
+            if (a.realNow() || a.raised().red || a.plates().some((n) => t.calm.indexOf(n) < 0)) return;
+        }
+        if (h.demoBlocked() !== null || h.alertsDemoPlaying() || h.camsDemoPlaying()) return;
         UserDash.show(h, t, log, on, DemoShow.SHOW_MS - rest);
     }
+    /** BMW's messages for engine h: the cluster's (the HUD's engine sees none itself). */
+    static alertsOf(h) { const p = h.guard && h.guard.side.panel.h; return (p && p.alerts) || h.alerts || null; }
+    /** For the page: the display has not shown the trial for a second or more (BMW locks the slot, the renderer is away): its seconds stand. */
+    static unseen(t) { return t.dark >= DARK_MS; }
     /** For the page: the trial's drive ran and is over (not one that waits for a BMW message to go). */
     static driveOver(h, t) { return t.demo && !h.demoPlaying() && !/^a real BMW/.test(h.demo.last || ''); }
     /** ... and their end. */
@@ -625,6 +637,7 @@ class UserDash {
             const now = mono(), step = Math.min(STEP_MS, now - t.at), up = h.ownShown();
             t.at = now;
             UserDash.keep(h, t, this.log, () => this.trial === t, TRIAL_MS - t.up);
+            if (this.trial !== t) return;                       // it failed as the drive began
             if (up) { t.up += step; t.dark = 0; if (t.up >= TRIAL_MS) this._pass(); return; }
             t.dark += step;
             if (t.dark >= UNSEEN_MS) this._left('it could not be seen', true);
@@ -796,7 +809,7 @@ class UserDash {
         const t = this.trial;
         return {
             items, news, full: this.full, checked: this.checked, last: this.last,
-            trial: t ? { id: t.id, name: t.file.name, key: t.key, auto: t.auto, left: Math.max(0, TRIAL_MS - t.up), demo: t.demo && !!this.hud && this.hud.demoPlaying(), over: !!this.hud && UserDash.driveOver(this.hud, t), redrawn: !!t.file.redrawn } : null,
+            trial: t ? { id: t.id, name: t.file.name, key: t.key, auto: t.auto, left: Math.max(0, TRIAL_MS - t.up), demo: t.demo && !!this.hud && this.hud.demoPlaying(), over: !!this.hud && UserDash.driveOver(this.hud, t), dark: UserDash.unseen(t), redrawn: !!t.file.redrawn } : null,
         };
     }
     /** He looked at the list: the main screen's lines are done (the news, and what the last trial came to). */

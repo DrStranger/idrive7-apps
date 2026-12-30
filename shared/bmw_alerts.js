@@ -197,7 +197,9 @@ class BmwAlerts {
      * Check Control message, for as long as the car lists it (one learnt as lasting too: its plate may stand as well, only
      * LASTING's is known to be gone); red: a collision or assistant warning, while it is on.
      */
-    raised() { return { plate: this.ccShow.length > 0 || this.listed.some((n) => LASTING.indexOf(n) < 0), red: !!this.assistOn }; }
+    raised() { return { plate: this.plates().length > 0, red: !!this.assistOn }; }
+    /** ... the numbers of those Check Control messages. */
+    plates() { return this.listed.filter((n) => this.ccShow.indexOf(n) >= 0 || LASTING.indexOf(n) < 0); }
 
     _real() {
         if (this.assistShow) return Object.assign({ red: true }, this.assistShow);

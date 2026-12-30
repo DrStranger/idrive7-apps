@@ -23,7 +23,7 @@
  *  13  what joins a theme that was tried without it: the phone's map, the art of a holiday
  *  14  one trial at a time: both displays, an own dashboard and a built-in theme, a full card
  *  15  a trial's demo drive (0.45.2): a BMW message in it and at the pick, the map that joins late, a short lock of the HUD's slot, Stop, its last
- *      speed, the settings key of the car's own drive mode
+ *      speed, the settings key of the car's own drive mode; a slot behind other content, a message that stays listed, a theme that fails as the drive begins
  *  12  two kinds of loss: a theme just put up on the road, the renderer gone seconds later and back after a while; one that was up for minutes as
  *      the head unit took everything down, the app too
  */
@@ -647,6 +647,29 @@ T[15] = async () => {
     { const Page = require(path.join(SHARED, 'page.js')), P = Page.prototype ? Page : Page.Page, C = await mk({ values: { c_byMode: true, c_inComfort: 'track', c_inSport: 'track' } }), st = C.h.ctx.settings, pg = Object.create(P.prototype); await C.mode('comfort');
         pg.item = (e, k) => st.item(k); pg.get = (e, k) => st.get(k); await C.choose('panel', 'gt3', 32000); const own = C.h.driveMode, key = pg.nowKey({ id: 'cluster', hud: C.h });
         ok(own === 'sport' && key === 'inComfort', '15 32 s into a drive, which is in SPORT by then: the settings key is that of the car\'s own COMFORT', J([own, key])); C.stop(0); }
+    const tell = (C, t, state, holder) => (t === 'hud' ? C.hud : C.h).clients.forEach((c) => { if (c.ready) c._event({ ev: 'target', target: t, state, holder, reason: '' }); });
+    { const got = [];                                                              // the other display is on trial: a pick that can't begin leaves it alone
+        for (const st of ['parked', 'loading', 'loaded', 'a later one', 'waiting', 'idle', 'acquiring']) { const C = await mk(); await C.choose('panel', 'gt3', 2000); tell(C, 'hud', st, 'none'); const r = C.g.choose('hud', 'hudLayout', 'boost'); got.push([st, r.why || 'begins', C.g.trial && C.g.trial.t]); C.stop(0); }
+        ok(got.every((x) => (/^(idle|acquiring)$/.test(x[0]) ? x[1] === 'begins' && x[2] === 'hud' : x[1] === 'notready' && x[2] === 'panel')), '15 a pick for a HUD behind content nobody has named yet, or in a state not known: no trial begins, the cluster\'s goes on; on BMW\'s own it begins', J(got)); }
+    for (const [t, name] of [['panel', 'gt3'], ['hud', 'boost']]) {
+        const C = await mk(), h = t === 'panel' ? C.h : C.hud; await C.choose(t, name, 10000); cc(C, 14); await C.wait(1000); h.stopDemo(); await C.wait(1000); const v = C.g.view().trial; cc(C, 0); const r = await follow(C, h);
+        ok(v && !v.demo && v.over && !r.on && !r.at.length && C.g.view().last.code === null, '15 ' + name + ' (' + t + '): Stop pressed while a BMW message has the drive stopped: it does not go on', J([v, r])); C.stop(0);
+    }
+    for (const [t, name] of [['panel', 'gt3'], ['hud', 'boost']]) {
+        const C = await mk(), h = t === 'panel' ? C.h : C.hud; await C.choose(t, name, 5000); cc(C, 14); let ran = 0; for (let i = 0; i < 144; i++) { await C.wait(250); if (h.demoPlaying()) ran += 250; } const box = C.h.alerts.realNow(); cc(C, 0); await C.wait(1000); const c = h.demoPlaying(), r = await follow(C, h);
+        ok(box === null && ran === 0 && c && r.on && r.v === 0, '15 ' + name + ' (' + t + '): a message the car lists for 36 s, 6 s longer than our box has it: no drive beside BMW\'s plate, it goes on once the message is gone', J([box, ran, c, r])); C.stop(0);
+    }
+    { const C = await mk(), two = (a, b) => C.h.alerts.cc({ numberCheckControlMessage1: a, numberCheckControlMessage2: b, numberCheckControlMessage3: 0 }); two(21, 0); await C.wait(32000); await C.choose('panel', 'gt3', 5000); const a = C.h.demoPlaying(); two(21, 14); await C.wait(3000); const b = C.h.demoPlaying(); two(21, 0); await C.wait(1000);
+        const c = C.h.demoPlaying(); two(0, 0); await C.wait(1000); two(21, 0); await C.wait(14000); const d = C.h.demoPlaying(), e = C.h.alerts.realNow(); two(0, 0); await C.wait(1000);
+        ok(a && !b && c && !d && e === null && C.h.demoPlaying(), '15 a message that stood there before the pick does not keep the drive away; one that comes anew does, until it is gone', J([a, b, c, d, e])); C.stop(0); }
+    { const C = await mk(); await C.choose('hud', 'boost', 10000); const a = C.g.view().trial.dark; tell(C, 'hud', 'waiting', 'none'); await C.wait(700); const b = C.g.view().trial.dark; await C.wait(1300); const c = C.g.view().trial; await C.wait(5000); const d = C.g.view().trial; tell(C, 'hud', 'shown', 'us'); await C.wait(500); const e = C.g.view().trial;
+        ok(a === false && b === false && c.dark === true && d.dark === true && c.left === d.left && e.dark === false && e.left < d.left, '15 a lock of the HUD\'s slot that stays: the page is told that nothing shows, the seconds stand', J([a, b, c, d, e])); C.stop(0); }
+    for (const begun of [false, true]) {
+        const C = await mk(); if (begun) { await C.choose('panel', 'gt3', 5000); cc(C, 14); await C.wait(1000); }
+        const k = C.h.demo.hooks, o = k.drive; let once = false; k.drive = (m, f) => { if (!once) { once = true; C.g.broke('panel', 'gt3', 'throw'); } return o(m, f); };
+        if (begun) cc(C, 0); else await C.choose('panel', 'gt3', 0); await C.wait(1000); const d = C.h.demoPlaying(); let fed = 0; C.h.demo.listeners.push({ fn: () => { fed++; } }); await C.wait(2000);
+        ok(once && !C.g.trial && !d && fed === 0 && C.g.need('panel', 'gt3') === 'refused' && !C.errors().length, '15 a theme that fails as its drive ' + (begun ? 'goes on' : 'begins') + ': refused, no drive left without a trial, no error', J([once, !!C.g.trial, d, fed, C.errors()])); C.stop(0);
+    }
 };
 
 /** Every row in a process of its own, four at a time. */
