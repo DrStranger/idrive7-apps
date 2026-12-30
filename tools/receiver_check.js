@@ -1637,7 +1637,7 @@ function checkDeployFiles() {
         '15 Caddyfile: RECV_DOMAIN, RSA, Let\'s Encrypt only, the chain to ISRG Root X1, TLS 1.2 kept, 2 MB bodies, to receiver:8080');
     // a page of a paper from the phone app (lib/app_web.js: a PDF up to 15 MiB) has a matcher of its own; every other body keeps its 2 MB
     ok(/^\s*@paper_page path \/api\/app\/v1\/upload\/page$/m.test(cfCode) && /request_body @paper_page \{\s*max_size 16MB\s*\}/.test(cfCode) &&
-        /^\s*@other_body not path \/racebox\/upload \/api\/app\/v1\/upload\/page$/m.test(cfCode) && /request_body @other_body \{\s*max_size 2MB\s*\}/.test(cfCode),
+        /^\s*@other_body not path \/racebox\/upload \/api\/app\/v1\/upload\/page \/data\/import$/m.test(cfCode) && /request_body @other_body \{\s*max_size 2MB\s*\}/.test(cfCode),
         '15 Caddyfile: a paper\'s page from the phone app may be 16 MB, that path alone; the others still 2 MB');
     const rdm = read('README.md');
     const nginx = (/```nginx\n([\s\S]*?)```/.exec(rdm) || [])[1] || '';

@@ -21,6 +21,7 @@ records.
 - `cams/`: the camera builder (`CAMS.md`); `../shared/cams_pack.js` is the pack format the car will read.
 - `tg/`: the Telegram bridge (`REPORTS.md`) and the reading of papers by Claude (`PAPERS.md`) and of what is said to the app (`VOICE.md`).
 - `cardata/`: BMW's helper: the login at BMW, the requests, the stream (`CARDATA.md`).
+- `KEEP.md`: everything out in one archive, into an empty server, and away (`lib/keep_*.js`).
 - `DASH.md`: the owner's own dashboards, drawn on «Приборы» and taken by the car (`lib/dash_web.js`, `lib/dash_store.js`, `../shared/dash/`).
 - `replay/`: the trips on the server through the car's camera matcher, run by hand in a one-off container («Прогон
   поездок» below, `CAMS.md` «Replay»); not in the image, it runs from the repo checkout.
@@ -35,7 +36,7 @@ records.
 - `NOTICE`: the licences of the camera data and whose it is.
 - Tests: `node tools/receiver_check.js`, `node tools/cams_check.js`, `node tools/report_check.js`,
   `node tools/papers_check.js`, `node tools/papers_bridge_check.js`, `node tools/papers_e2e_check.js`, `node tools/health_check.js`, `node tools/health_web_check.js`, `node tools/cardata_check.js`,
-  `node tools/cardata_mqtt_check.js`, `node tools/cardata_web_check.js`, `node tools/dash_web_check.js`, `node tools/faults_check.js`, `node tools/cardata_e2e_check.js` and `node tools/replay_check.js` from the repo root (Node 20 or later, offline).
+  `node tools/cardata_mqtt_check.js`, `node tools/cardata_web_check.js`, `node tools/dash_web_check.js`, `node tools/keep_check.js`, `node tools/faults_check.js`, `node tools/cardata_e2e_check.js` and `node tools/replay_check.js` from the repo root (Node 20 or later, offline).
 
 ## Быстрый старт
 
@@ -128,6 +129,18 @@ echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
 сайт запомнит выбор, вернуться — «Новый вид» в шапке (`?old=0`). Если образ собран без страницы, сайт сам показывает
 прежний вид. Страница собирается при `docker compose up -d --build` (первый раз — около минуты и ~400 МБ памяти
 сверх работающих контейнеров); в образ попадает только готовая страница (~12 МБ, почти всё — шрифты для «Приборов»).
+
+**Скачать всё, переехать, удалить** (с 0.49.0): страница «Данные» (на телефоне — кнопка на странице «Машины»).
+- «Скачать всё» — один архив: поездки, документы с фотографиями, карточка и отметки, цены, ошибки, камеры, приборы, файлы RaceBox. В нём нет паролей, токенов, купленных баз камер и
+  текстов BMW. Архив не зашифрован, а в нём все места, где вы были: храните его как личный документ.
+- **Переезд.** Поставьте новый сервер по «Быстрому старту», войдите и, пока он пуст, загрузите архив на той же странице. Токен бота, ключ Claude и остальные настройки
+  впишите в новый `.env` сами, Telegram и BMW подключите заново, купленные базы камер скопируйте отдельно. Если новый сервер встаёт на прежний адрес, поставьте при скачивании и при загрузке
+  галочку про ключи: машину и телефон не придётся подключать заново. Отчёты и рекорды сервер посчитает сам за несколько минут.
+- «Удалить всё», «Удалить машину», «Удалить поездку» спрашивают пароль сайта и слово. Удаляется сразу и навсегда. Сервер не дотянется до скачанных архивов и копий, сообщений в
+  Telegram и записей в самой машине; вход на сайт, купленные базы и подключения к Telegram и BMW остаются.
+- После обновления на 0.49.0 перезапустите Caddy: `docker compose restart caddy`, иначе он не пропустит архив больше 2 МБ. Со своим nginx добавьте блок `location = /data/import` из примера ниже.
+
+Архив не заменяет резервную копию: в нём нет привязок и `.env`. Подробно: `KEEP.md`.
 
 **Резервная копия.** Поездки, отчёты, свои камеры, чеки с фотографиями, ваши отметки и карточка машины (`data/papers`, с 0.38.0; карточка — `cards.json`, с 0.45.0), свои приборы (`data/dash`, с 0.44.0), привязка Telegram и пароль
 страницы (`data/auth`, с 0.34.0) — это папка `data/`, токен бота и ключ Claude — файл `.env`. Копируйте их, например:
@@ -802,10 +815,20 @@ server {
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_request_buffering off;
     }
+    # the archive of «Данные» (server/KEEP.md) on its way in; the answer comes when all of it was checked
+    location = /data/import {
+        client_max_body_size 20g;
+        proxy_pass http://127.0.0.1:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_request_buffering off;
+        proxy_read_timeout 1h;
+    }
 }
 ```
 
-Without the last block (new in 0.40.0) a PDF over 2 MB from the phone app is refused by nginx; photos pass anyway.
+Without the block for `/api/app/v1/upload/page` (new in 0.40.0) a PDF over 2 MB from the phone app is refused by nginx; photos pass anyway. Without the last
+one (new in 0.49.0) an archive over 2 MB cannot be brought in.
 
 Never a TLS-1.3-only ("modern") profile: the car's Node 8 has OpenSSL 1.0.2.
 

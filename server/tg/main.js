@@ -85,7 +85,7 @@ function start(opts) {
         chat: { chat_id: null, bound_at: null, bind_n: null },
         sent: [],
         prices: [],
-        state: { offset: 0, applied: { bind_n: 0, unbind_n: 0, test_n: 0 }, fails_n: 0, fails_for: null },
+        state: { offset: 0, applied: { bind_n: 0, unbind_n: 0, test_n: 0, forget_n: 0 }, fails_n: 0, fails_for: null },
         requests: 0, closed: false, badUntil: 0, needMe: true, ready: false
     };
 
@@ -152,11 +152,13 @@ function start(opts) {
         if (s && typeof s === 'object') {
             st.state.offset = isInt(s.offset) && s.offset >= 0 ? s.offset : 0;
             const a = s.applied || {};
-            st.state.applied = { bind_n: isInt(a.bind_n) ? a.bind_n : 0, unbind_n: isInt(a.unbind_n) ? a.unbind_n : 0, test_n: isInt(a.test_n) ? a.test_n : 0 };
+            st.state.applied = { bind_n: isInt(a.bind_n) ? a.bind_n : 0, unbind_n: isInt(a.unbind_n) ? a.unbind_n : 0, test_n: isInt(a.test_n) ? a.test_n : 0, forget_n: isInt(a.forget_n) ? a.forget_n : 0 };
             st.state.fails_n = isInt(s.fails_n) ? s.fails_n : 0;
             st.state.fails_for = isInt(s.fails_for) ? s.fails_for : null;
-        } else if (ctl && isInt(ctl.unbind_n)) {
-            st.state.applied.unbind_n = ctl.unbind_n;       // a first start: the unbindings before it are history
+        } else if (ctl) {
+            if (isInt(ctl.unbind_n)) st.state.applied.unbind_n = ctl.unbind_n;       // a first start: the unbindings before it are history
+            // ... and so is «Удалить всё»: the files went with it, what lies here now came after
+            if (ctl.forget && ctl.forget.all === true && isInt(ctl.forget.n)) st.state.applied.forget_n = ctl.forget.n;
         }
         const c = await IO.readJson(path.join(out, 'chat.json'));
         if (c && (isInt(c.chat_id) || c.chat_id === null)) st.chat = { chat_id: c.chat_id, bound_at: isNum(c.bound_at) ? c.bound_at : null, bind_n: isInt(c.bind_n) ? c.bind_n : null };
@@ -198,6 +200,21 @@ function start(opts) {
             }
         }
         if (isInt(ctl.test_n) && ctl.test_n > a.test_n) { a.test_n = ctl.test_n; changed = true; }
+        // what he deleted for good on the site (lib/keep_job.js): it is on the disk no more, and must not be written there again out of this memory
+        const f = ctl.forget;
+        if (f && typeof f === 'object' && isInt(f.n) && f.n > a.forget_n) {
+            const ids = new Set(Array.isArray(f.ids) ? f.ids : []);
+            st.sent = f.all === true ? [] : st.sent.filter((x) => !ids.has(sha256(x.id)));
+            if (!(await writeSent())) return;                              // nothing is forgotten until it is forgotten on the disk: again at the next look
+            if (f.all === true) {
+                st.prices = [];
+                if (!(await writePrices(st.prices)) || !(await papers.forget()) || !(await faults.forget()) || !(await cars.forget())) return;
+                await writeStatus();
+            }
+            a.forget_n = f.n;
+            changed = true;
+            log.info('tg_forget', { n: f.n, result: f.all === true ? 'all' : 'some' });
+        }
         if (changed) await writeState();
     }
 
@@ -526,7 +543,7 @@ function start(opts) {
             log.info('tg_start', { version: VERSION, result: 'off', why: st.status.why });
             st.ready = true;
             // asleep: not one request. But what the owner deletes on the site, and what is too old, goes here too
-            const tidy = () => papers.tidy().catch((e) => log.warn('tg_paper', { result: 'error', msg: String(e && (e.code || e.message) || e).slice(0, 60) }));
+            const tidy = () => readControl().then(applyControl).then(() => papers.tidy()).catch((e) => log.warn('tg_paper', { result: 'error', msg: String(e && (e.code || e.message) || e).slice(0, 60) }));
             await tidy();
             await pulseLoop(tidy);
             return;

@@ -610,3 +610,17 @@ export type RbFile = {
   data: Record<string, Column>;
   track: Track | null;
 };
+
+/** /ui/api/keep: what there is to take along, bring in or delete (server/lib/keep_web.js). */
+export type Keep = {
+  n: { trips: number; segs: number; logs: number; papers: number; pages: number; faults: number; racebox: number; dash: number; files: number; bytes: number };
+  bytes: number;
+  cars: { car: string; trips: number; keys: number }[];
+  phones: number;
+  empty: boolean;
+  why: string[];
+  unknown: string[];
+  connected: { telegram: boolean; bmw: boolean };
+  room: number;
+  busy: 'out' | 'in' | 'wipe' | null;
+};

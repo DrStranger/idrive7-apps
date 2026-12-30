@@ -586,6 +586,29 @@ function make(o) {
         return formAnswer(401, pre, next, 'wrong', { user });
     }
 
+    /**
+     * The password once more, before something that cannot be undone (keep_web.js): of the one who is logged in, under the login's own bounds (wrong
+     * ones count with those of the login page, and block it). -> { ok: true } | { ok: false, why: 'wrong' | 'blocked' | 'too_fast' | 'busy' | 'none', after: s }
+     */
+    async function confirm(a) {
+        await refresh();
+        const ip = String(a.ip || ''), pass = typeof a.pass === 'string' ? a.pass : '', no = (why, after) => ({ ok: false, why, after: after || 0 });
+        const wait = limiter.blocked(ip);
+        if (wait) { storm(); return no('blocked', wait); }
+        const slow = limiter.take(ip);
+        if (slow) { storm(); return no('too_fast', slow); }
+        if (!ready || owner.state !== 'ok') return no('none');
+        const user = owner.rec.user, wrong = () => { failed(ip, user, pass, '', '/'); return no('wrong'); };
+        if (pass.length < 1 || pass.length > 256 || limiter.knownWrong(user, pass)) return wrong();
+        const job = queue.run(() => owner.verify(user, pass), { group: limiter.group(ip), clean: limiter.clean(ip) });
+        if (!job) return no('busy', 2);
+        const r = await job;
+        if (!owner.holds(r.rec)) return no('busy', 2);              // changed while it was looked at
+        if (!r.ok) return wrong();
+        limiter.ok(ip);
+        return { ok: true };
+    }
+
     /** /logout: POST only, same origin, with the session's token; ends that session. */
     async function postLogout(a) {
         if (a.method !== 'POST') return { status: 405, page: 'gone', msg: 'bad_type', link: '/login', cookies: [], headers: { allow: 'POST' }, drain: true };
@@ -641,7 +664,7 @@ function make(o) {
     }
 
     return {
-        open, session, getLogin, postLogin, postLogout, unauth, csrfOk, tick, close, refresh,
+        open, session, getLogin, postLogin, postLogout, confirm, unauth, csrfOk, tick, close, refresh,
         ready: () => ready,
         logoutAll: () => sessions.dropAll(),
         owner, sessions, limiter, queue, limits: lim, names: nm

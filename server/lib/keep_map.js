@@ -1,0 +1,152 @@
+'use strict';
+/**
+ * keep_map.js - what lies where under RECV_DATA and whose it is (server/KEEP.md): the one list that «Скачать всё» (keep_out.js),
+ * the import (keep_in.js) and the deletions (keep_job.js) go by. A place that is not in it is in no archive, comes in by none, and is
+ * named to the owner on the page: whoever adds a folder adds it here (tools/keep_check.js section 1 looks).
+ *
+ *   sideOf(rel)      rel: a file's path under RECV_DATA with '/'. -> { side, what } | null (nobody's: not in the list)
+ *     side 'in'      his own: into the archive as it lies on the disk
+ *          'part'    counted from the trips, but the archive takes what cannot be counted again (keep_out.js): the reports of trips that are gone
+ *          'key'     the hashes of the keys: only when he ticks it, and as one file of the archive
+ *          'again'   can be counted, fetched or asked again; a tmp folder
+ *          'pass'    on its way between two containers
+ *          'private' never leaves: bought bases and what is made of them, BMW's texts, tokens, the login, the chat
+ *   taken(rel)       may a file of an archive have this path? (in, part: nothing else)
+ *   walk(root)       -> async iterator of { rel, size, side, what } of every plain file; a link, a pipe, or a name nobody knows: side null.
+ *                    A folder that is private as a whole is one line ('dtc/', size 0) and is never opened
+ *   own(root)        what a server has of its own -> { list: [words], n: { trips, segs, logs, papers, pages, ... , bytes }, cars: [car], unknown: [rel] }
+ * Nothing here writes. Reading goes by report_io.js: no link is followed.
+ */
+const fs = require('fs');
+const fsp = fs.promises;
+const path = require('path');
+const IO = require('./report_io');
+
+const CAR = '[a-z0-9][a-z0-9-]{0,31}', TRIP = '[A-Za-z0-9][A-Za-z0-9-]{5,63}', RB = 'rb\\d{8}T\\d{6}-[0-9a-f]{6}', DASH = 'u_[a-z0-9]{6}';
+const re = (s) => new RegExp('^' + s + '$');
+/** The first that fits counts. */
+const PLACES = [
+    [re('cars/' + CAR + '/trips/' + TRIP + '/trip\\.json'), 'in', 'trips'],
+    [re('cars/' + CAR + '/trips/' + TRIP + '/seg/\\d{6}(~[0-9a-f]{8})?\\.(csv\\.gz|json)'), 'in', 'trips'],
+    [re('cars/' + CAR + '/logs/\\d{8}T\\d{9}Z_[A-Za-z0-9._-]{1,64}\\.gz'), 'in', 'logs'],
+    [re('papers/(index|marks|cards|uploads|me)\\.json(\\.bad)?'), 'in', 'papers'],
+    [re('papers/files/\\d{1,15}-\\d{1,2}\\.(jpg|png|webp|gif|pdf)'), 'in', 'pages'],
+    [re('reports/(prices_seen|bmw_faults)\\.json'), 'in', 'reports'],
+    [re('reports/(bmw_said|bmw_car)\\.json'), 'again', 'reports'],
+    [re('reports/' + CAR + '/(wheels|prices)\\.json(\\.bad)?'), 'in', 'prices'],
+    [re('reports/' + CAR + '/health\\.json\\.bad'), 'again', 'reports'],
+    [re('reports/' + CAR + '/(index|health|tyres|records|state|' + TRIP + ')\\.json'), 'part', 'reports'],
+    [re('faults/' + CAR + '\\.json'), 'in', 'faults'],
+    [re('racebox/' + CAR + '/' + RB + '/(src\\.gz|info\\.json|summary\\.json)'), 'in', 'racebox'],
+    [re('racebox/' + CAR + '/' + RB + '/match\\.json'), 'again', 'racebox'],
+    [re('dash/(' + CAR + '|_)/(index|' + DASH + '|' + DASH + '\\.sent)\\.json(\\.broken)?'), 'in', 'dash'],
+    [re('dash/(' + CAR + '|_)/old/' + DASH + '\\.\\d{1,15}\\.json'), 'in', 'dash'],
+    [re('cams/in/(settings|manual|marks)\\.json'), 'in', 'cams'],
+    [re('(keys|phones)\\.json'), 'key', 'keys'],
+    [re('(keys|phones)\\.json\\.broken-\\d+'), 'private', 'keys'],
+    [re('tg/(queue|in/up)/.*'), 'pass', 'tg'],
+    [re('tg/in/(answers|papers|now|faults|cars)\\.json'), 'pass', 'tg'],
+    [re('tg/in/control\\.json'), 'private', 'tg'],
+    [re('tg/out/(papers/.*|(papers|prices)\\.json(\\.bad)?)'), 'pass', 'tg'],
+    [re('tg/out/(faults|cars)\\.json'), 'again', 'tg'],
+    [re('tg/(out/(state|chat|status|sent)\\.json|say_mate\\.json)'), 'private', 'tg'],
+    [re('cardata/in/control\\.json'), 'private', 'bmw']
+];
+/** Whole folders: [the folder, its side, may it be opened?]. */
+const FOLDERS = [
+    ['auth/', 'private'], ['dtc/', 'private'], ['cams/in/paid/', 'private'], ['cams/out/', 'private'], ['cardata/out/', 'private'],
+    ['tmp/', 'again'], ['reports/tmp/', 'again'], ['racebox/tmp/', 'again'], ['tiles/', 'again'], ['cams/tmp-r/', 'again'], ['cams/tmp-b/', 'again'],
+    ['tg/tmp-n/', 'again'], ['cardata/tmp-c/', 'again'], ['keep/', 'pass']
+];
+
+function folderOf(rel) {
+    const f = FOLDERS.find((x) => rel.startsWith(x[0]));
+    if (f) return f;
+    // a bought base that is being put in its place by hand, whatever it is called
+    return /^cams\/in\/\./.test(rel) ? ['cams/in/.*', 'private'] : null;
+}
+
+function sideOf(rel) {
+    if (typeof rel !== 'string' || !rel || rel.length > 255 || /[\u0000-\u001f\\]|(^|\/)\.{1,2}(\/|$)|\/\//.test(rel)) return null;
+    const f = folderOf(rel);
+    if (f) return { side: f[1], what: 'folder' };
+    const p = PLACES.find((x) => x[0].test(rel));
+    return p ? { side: p[1], what: p[2] } : null;
+}
+
+function taken(rel) {
+    const s = sideOf(rel);
+    return !!s && (s.side === 'in' || s.side === 'part');
+}
+
+/** skip(rel of a folder with its '/'): not to be opened, not named. */
+async function* walk(root, skip) {
+    async function* into(dir, rel) {
+        let list = [];
+        try { list = await fsp.readdir(dir, { withFileTypes: true }); } catch (e) { if (e.code !== 'ENOENT') yield { rel: rel || '/', size: 0, side: null, what: null, why: e.code || 'error' }; return; }
+        for (const d of list.sort((a, b) => (a.name < b.name ? -1 : 1))) {
+            const r = rel + d.name;
+            if (d.isDirectory()) {
+                if (skip && skip(r + '/')) continue;
+                const f = folderOf(r + '/');
+                if (f) { yield { rel: r + '/', size: 0, side: f[1], what: 'folder' }; continue; }
+                yield* into(path.join(dir, d.name), r + '/');
+                continue;
+            }
+            const st = d.isFile() ? await fsp.lstat(path.join(dir, d.name)).catch(() => null) : null, s = st ? sideOf(r) : null;
+            if (d.isFile() && !st) continue;                       // gone since
+            yield { rel: r, size: st ? st.size : 0, side: s ? s.side : null, what: s ? s.what : null };
+        }
+    }
+    yield* into(path.resolve(root), '');
+}
+
+const MiB = 1024 * 1024;
+const some = (o) => !!o && typeof o === 'object' && Object.keys(o).length > 0;
+const isList = (l) => Array.isArray(l) && l.length > 0;
+/** Files that are there also when he has nothing: is something in them? */
+const FULL = {
+    'papers/index.json': (v) => isList(v.papers), 'papers/marks.json': (v) => some(v.cars), 'papers/cards.json': (v) => some(v.cars), 'papers/me.json': (v) => isList(v.lines) || (typeof v.tone === 'string' && v.tone !== 'calm'), 'papers/uploads.json': () => false,
+    'reports/prices_seen.json': () => false, 'reports/bmw_faults.json': (v) => some(v.seen),
+    'cams/in/settings.json': (v) => some(v.countries) || some(v.sources), 'cams/in/manual.json': (v) => isList(v.items), 'cams/in/marks.json': (v) => isList(v.marks),
+    'keys.json': (v) => some(v.cars), 'phones.json': (v) => isList(v.phones)
+};
+const WORDS = {
+    trips: 'поездки', logs: 'журналы машины', papers: 'документы или карточка машины', pages: 'фотографии документов', prices: 'цены или смены колёс', reports: 'отчёты', faults: 'ошибки машины', racebox: 'записи RaceBox', dash: 'свои приборы',
+    cams: 'настройки камер', keys: 'подключённая машина или телефон'
+};
+
+/** Is there anything of his in this file? One that cannot be read counts: nothing is written over it. */
+async function full(root, x) {
+    if (/^reports\/[^/]+\/index\.json$/.test(x.rel)) { const v = await IO.readJson(path.join(root, x.rel), 32 * MiB); return !v || some(v.trips); }
+    if (x.side === 'part') return false;                       // (the index says what is there)
+    if (x.what === 'dash') return /\/u_[^/]*$/.test(x.rel);
+    if (/\.(bad|broken)$/.test(x.rel)) return true;
+    const f = FULL[x.rel];
+    if (!f) return true;
+    const v = await IO.readJson(path.join(root, x.rel), 32 * MiB);
+    return !v || typeof v !== 'object' || f(v);
+}
+
+async function own(root) {
+    const n = { trips: 0, segs: 0, logs: 0, papers: 0, pages: 0, faults: 0, racebox: 0, dash: 0, files: 0, bytes: 0 }, whats = new Set(), cars = new Set(), unknown = [];
+    for await (const x of walk(root)) {
+        if (x.side === null) { if (unknown.length < 100) unknown.push(x.rel); continue; }
+        if (x.side !== 'in' && x.side !== 'part' && x.side !== 'key') continue;
+        if (x.side === 'in') { n.files++; n.bytes += x.size; }
+        if (/\/trip\.json$/.test(x.rel)) n.trips++;
+        else if (/\/seg\/\d{6}\.csv\.gz$/.test(x.rel)) n.segs++;
+        else if (x.what === 'logs') n.logs++;
+        else if (x.what === 'pages') n.pages++;
+        else if (x.what === 'faults') n.faults++;
+        else if (/\/src\.gz$/.test(x.rel)) n.racebox++;
+        else if (/^dash\/[^/]+\/u_[a-z0-9]{6}\.json$/.test(x.rel)) n.dash++;
+        else if (x.rel === 'papers/index.json') { const v = await IO.readJson(path.join(root, x.rel), 32 * MiB); n.papers = v && Array.isArray(v.papers) ? v.papers.length : 0; }
+        if (x.what === 'dash' ? await full(root, x) : !whats.has(x.what) && await full(root, x)) whats.add(x.what);
+        const c = /^(?:cars|racebox|dash)\/([a-z0-9][^/]*)\//.exec(x.rel) || /^faults\/([^/]+)\.json$/.exec(x.rel) || /^reports\/([^/]+)\/index\.json$/.exec(x.rel);
+        if (c) cars.add(c[1]);
+    }
+    return { list: Object.keys(WORDS).filter((w) => whats.has(w)).map((w) => WORDS[w]), n, cars: Array.from(cars).sort(), unknown };
+}
+
+module.exports = { sideOf, taken, walk, own, PLACES, FOLDERS, WORDS };

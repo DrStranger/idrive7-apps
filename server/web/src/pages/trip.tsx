@@ -1,11 +1,12 @@
 import { useState } from 'react';
-import { Link, useParams } from 'react-router';
+import { Link, useNavigate, useParams } from 'react-router';
 import { ArrowLeft, ChevronDown, Download, ExternalLink } from 'lucide-react';
 import { useData } from '@/lib/api';
 import type { Trip, TripMore } from '@/lib/types';
 import { bar, bytes, dayTitle, dur, hm, isNum, num, plural, ranges } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { Dur, Failed, Figure, Loading, Note, Section } from '@/components/common';
+import { EraseButton } from '@/components/erase';
 import { RunList, TyreTable } from '@/components/runs';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
@@ -139,6 +140,7 @@ function Others({ d, ax }: { d: Trip; ax: Axis }) {
 
 export default function TripPage() {
   const { car = '', trip = '' } = useParams();
+  const go = useNavigate();
   const { data, error, loading, reload } = useData<Trip>('/ui/api/trip?car=' + encodeURIComponent(car) + '&trip=' + encodeURIComponent(trip));
   const back = (
     <Link to="/" className="text-faint hover:text-foreground mb-3 -ml-1 inline-flex min-h-11 items-center gap-1.5 px-1 text-sm">
@@ -320,6 +322,16 @@ export default function TripPage() {
         {v.app ? ' · Cat Clusters ' + v.app : ''}
         {isNum(v.lost) && v.lost ? ' · потеряно ' + v.lost : ''}
       </p>
+      <div className="mt-4 -ml-3">
+        <EraseButton
+          target={{ what: 'trip', car: d.car, trip: d.trip }}
+          label="Удалить поездку"
+          title="Удалить эту поездку?"
+          gone="запись поездки, её отчёт, место в рекордах и отметки камер, сделанные в ней."
+          stays="документы, файлы RaceBox и остальные поездки."
+          onDone={() => void go('/')}
+        />
+      </div>
     </>
   );
 }

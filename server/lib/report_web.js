@@ -997,6 +997,7 @@ async function make(ctx) {
 
     return {
         name: 'reports',
+        features: { car: ['faults.1'] },
         api: carFaults.api,
         page(p) {
             if (p === '/car') return pages.car;

@@ -285,7 +285,7 @@ function make(o) {
         } catch (e) { log.error('tg_faults', { result: 'error', msg: String(e && (e.code || e.name) || 'error').slice(0, 60) }); }
     }
 
-    return { load, step, status, get dict() { return dict; } };
+    return { load, step, status, forget: () => { dict = {}; list = []; return save(); }, get dict() { return dict; } };
 }
 
 module.exports = { make, question, wordsOf, entryOf, price, searches, SCHEMA, SYSTEM, SHARE, BATCH, BILLS, PARTS, DICT_MAX, AGAIN_DAYS, LOST, WAIT, LOOK_MS, BLOCKED };

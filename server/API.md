@@ -142,7 +142,9 @@ key added to it, so its trips stay together. Its old keys stay until the owner p
 
 ## GET /api/v1/ping (Bearer)
 
-- 200 `{"ok":true,"time":<server ms>,"car":"car-3f9a2c","format":1,"maxBody":1048576}`
+- 200 `{"ok":true,"time":<server ms>,"car":"car-3f9a2c","format":1,"maxBody":1048576,"features":["trips.1","logs.1","cams.1","faults.1","dash.1"]}`; `features`
+  (0.49.0): what this server has, each name with the version of its requests: segments, logs, the camera base, the car's faults, its own dashboards. What is
+  switched off (`RECV_CAMS`, `RECV_DASH`) is not named; an older server sends no `features`; a name a car does not know means nothing to it
 - 403 `pending` (later, 60) while the key waits for approval
 - 401 `no_token` / `bad_token` (later, 1800)
 - 429 `too_many_failures`
@@ -380,7 +382,7 @@ and the fuel (0.35.0), `/papers` the receipts and work orders (0.38.0; a page of
 `unbind`, `test`) must come from the page itself: `Sec-Fetch-Site: same-origin`, or an `Origin` naming this host,
 else 403; a module's form is `application/x-www-form-urlencoded` of at most 4096 bytes (`/dash/save`, a draft from the page: `multipart/form-data` of at most 96 KiB, answered with JSON, DASH.md). Every one also carries the
 session's CSRF token (below), else 403 and nothing is done. Two take and answer JSON alone, at most 4096 bytes, with the token in `x-csrf-token`: `/ui/api/health/mark` and `/ui/api/car/card` (0.45.0), the app's bodies and
-answers (APP.md), `health` with `cars` as its GET has it; another type 415, too long 413, no login 401. The merged CSV's header is `utc_ms,time,mono_ms,fresh,` then every format-1 column in order, then
+answers (APP.md), `health` with `cars` as its GET has it; another type 415, too long 413, no login 401. `/ui/api/keep/delete` (0.49.0) is such a one too, and `/data/import` takes an archive: «All of it» below. The merged CSV's header is `utc_ms,time,mono_ms,fresh,` then every format-1 column in order, then
 later columns sorted by name; `fresh` is re-numbered for that header.
 
 ### Login
@@ -415,7 +417,7 @@ after 90 days a new login. A new password (or `passwd.js --logout-all`) ends eve
 | `GET /ui/api/*` | 401 `{"error":"login"}` (the new page then goes to `/login?next=`) |
 | a link from another site (`Sec-Fetch-Site: cross-site`, no cookie sent by `SameSite=Strict`) | 200, a one-hop page that opens the same address from this site, so a live session's cookie goes along |
 | `POST` of a form | 401, the page «Нужен вход» with a link to log in and come back |
-| `POST /racebox/upload`, `POST /dash/save` | 401 at once, `Connection: close`, the file never read |
+| `POST /racebox/upload`, `POST /dash/save`, `POST /data/import` | 401 at once, `Connection: close`, the file never read |
 
 **CSRF.** Every POST behind the login carries the session's token: the `x-csrf-token` header (the new page; it reads
 the token from `/ui/api/app` and, on a 403, reads it again and retries once) or the form's `_csrf` field (the old
@@ -458,8 +460,21 @@ It reads JSON, GET only:
 | `/ui/api/cams?m=` | «Камеры»: the old page's words (state, «Внимание», the file lines, the footer), every country and source, the marks with what their form offers, the owner's records, the hidden cameras, the packs |
 | `/ui/api/dash[?car=][&m=]`, `/ui/api/dash/<id>[?rev=][&m=]` | «Приборы» (0.44.0): the cars to choose from and the dashboards of one with the state of each; one of them with its document and the checker's answer (DASH.md). 404 with `RECV_DASH=off` |
 | `/ui/api/racebox?m=`, `/ui/api/racebox/file?car=&id=&m=` | «RaceBox»: the files; one file: its figures, the match in words, the charts' columns, its track in metres |
+| `/ui/api/keep` | «Данные» (0.49.0): `n` (how many of what), `bytes`, `cars`, `phones`, `empty` and `why` (what there is), `unknown` (files no one knows: not in the archive), `connected`, `room` |
 | `/ui/tiles/<z>/<x>/<y>.png` | the map's tiles (OpenStreetMap, `RECV_TILES_URL`) through the receiver and its cache in `data/tiles` (`RECV_TILES_MAX_MB`): the provider asked with `catrec-tiles/<version> (+RECV_TILES_CONTACT or the site)` and the site's Referer, its cache headers honoured (7 days when none, an hour at least), an expired tile with `If-None-Match`; a 403/418/429 stops the asking for an hour. 404 for a tile that does not exist or `RECV_TILES=off`, 502/503 when the provider fails and nothing is cached (the page then draws the track alone) |
 
 Its buttons post the very forms above (same checks, the CSRF token as `x-csrf-token`); the page reads the `m` code
 from where the answer redirects. Without a session every `/ui/api/*` answers 401 `{"error":"login"}`, and
 `/ui/tiles/*` and `/ui/papers/*` 303 to the login like a page.
+
+## All of it: out, in, away
+
+Since 0.49.0, behind the owner's login alone (KEEP.md: what is in the archive, what stays). A refusal is JSON `{"ok":false,"error":"<code>","text":"<for him>"}`.
+
+| request | answer |
+|---|---|
+| `GET /data/export[?keys=1]` | 200 `application/x-tar`, `catkeep-<date>.tar`, no `Content-Length`; cut off when a file cannot be read. 409 a page, while another of the three runs; 303 to `/data` for a link on another site |
+| `POST /data/import[?keys=1]` | the archive as `application/x-tar`, the token in `x-csrf-token`. 200 `{ ok, files, bytes, n, keys, settings, here }`. 409 `not_empty` (`why`: what there is), `busy`; 415 `bad_content_type`; 422 `archive` (`why`: `format`, `newer`, `kind`, `name`, `twice`, `big`, `cut`, `sum`, `list`, `content`, `slow`); 507 `no_room`; 500 `internal`; 403 `csrf` |
+| `POST /ui/api/keep/delete` | JSON `{ what: "all" \| "car" \| "trip", car, trip, pass, word: "УДАЛИТЬ" }`. 200 `{ ok, what, files, bytes }`. 422 `bad_word`, `wrong_pass`; 429 `too_fast`, `blocked` (`after`, seconds); 503 `no_pass`, `busy`; 404 `no_trip`, `no_car`; 409 `busy`; 400 `bad_request` |
+
+While an import or a deletion is put in its place every other request gets 503 `shutting_down` (`backoff`, 5), as from a server that restarts.

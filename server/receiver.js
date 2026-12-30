@@ -40,6 +40,7 @@ const Pages = require('./lib/pages');
 const L = require('./lib/login');
 const T = require('./lib/trips');
 const { RepStore } = require('./lib/report_store');
+const Job = require('./lib/keep_job');
 
 const VERSION = '0.48.0';
 const TRIP_PATH = /^\/t\/([a-z0-9][a-z0-9-]{0,31})\/([A-Za-z0-9][A-Za-z0-9-]{5,63})(\.csv|\.gpx)?$/;
@@ -56,7 +57,7 @@ const ACTIONS = new Set(['open', 'close', 'approve', 'reject', 'revoke']);
  * The receiver's modules (server/CONTRACT, base B1): the camera base (lib/cams_web.js), RaceBox files lined up with
  * the trips (lib/racebox_web.js, server/RACEBOX.md), the trip reports with Telegram (lib/report_web.js), and the new
  * web page under /ui/ (lib/ui_web.js, server/web), the phone app (lib/app_web.js, server/APP.md), the owner's own
- * dashboards (lib/dash_web.js, server/DASH.md). Each file, when it is there, exports make(ctx) -> (a Promise of) a spec:
+ * dashboards (lib/dash_web.js, server/DASH.md), all of it out, in and away (lib/keep_web.js, server/KEEP.md). Each file, when it is there, exports make(ctx) -> (a Promise of) a spec:
  *   name        'cams' | 'racebox' | 'reports' | 'dash' | 'ui' | 'app'
  *   api         { '/api/v1/...': { GET | POST: (req, res, ip) => Promise } }   the car's routes (Bearer: ctx.api.authCar)
  *   page(p)     -> handler(req, res, url) | null                               GET pages behind the owner's login
@@ -72,10 +73,11 @@ const ACTIONS = new Set(['open', 'close', 'approve', 'reject', 'revoke']);
  *   nav         [{ href, label }]                                              links in the page header
  *   tripBox(car, trip, view) -> Promise of HTML for the trip page ('' for none; a throw is logged, the page still shows)
  *   data        { trip, car, papers, records, tg }: the same as data for the new page (reports only; lib/ui_web.js reads it)
+ *   features    { car: ['cams.1', ...], phone: [...] }                         what the pings name beside the core's own (features() below)
  *   start(), close() -> Promise                                                after listening / before stopping
  * A file that is not there is skipped (a worktree that builds one of them); one that is there and throws stops the start.
  */
-const MODULE_FILES = ['lib/cams_web.js', 'lib/racebox_web.js', 'lib/report_web.js', 'lib/dash_web.js', 'lib/ui_web.js', 'lib/app_web.js'];
+const MODULE_FILES = ['lib/cams_web.js', 'lib/racebox_web.js', 'lib/report_web.js', 'lib/dash_web.js', 'lib/keep_web.js', 'lib/ui_web.js', 'lib/app_web.js'];
 
 async function loadModules(ctx) {
     for (const f of MODULE_FILES) {
@@ -102,11 +104,58 @@ function listen(server, port, host) {
 }
 
 /**
- * start({ env, over, sink }) -> Promise of { server, port, cfg, store, keys, log, close() }. Rejects with .code 'config'
+ * start({ env, over, sink, fatal }) -> Promise of { server, port, cfg, store, keys, log, close() }. Rejects with .code 'config'
  * when the settings are wrong or RECV_DATA cannot be written.
+ *
+ * The job that an import or a deletion left (lib/keep_job.js) is done first, with no module alive. The page asks for it in the running
+ * receiver: ctx.redo(res) stops every module, does the job and starts them again on the same port; meanwhile every other request gets the 503
+ * of a receiver that stops. The object is the same one before and after, its members are those of the modules that run now. fatal(e): they did
+ * not come up again: the process has to go, and whoever watches it starts it anew.
  */
 async function start(opts) {
-    const o = opts || {};
+    const o = opts || {}, srv = {};
+    const log = Log.make(o.sink);
+    const cfg = Config.load(o.env || process.env, o.over);
+    let cur = null, turn = Promise.resolve();
+    /** The job, then the modules. An import they cannot start on is taken back: nothing of it stays. -> the job's result or null */
+    async function rise(had) {
+        const job = await Job.begin({ root: cfg.data, log });
+        try { cur = await run(o, had, redo); } catch (e) {
+            if (!job || !job.undo || /^(config|EADDRINUSE|EACCES)$/.test(String(e && e.code))) throw e;
+            if (had) had.removeAllListeners('request');         // (it may have got as far as answering)
+            await job.undo(String(e && (e.code || e.message) || e).slice(0, 60));
+            cur = await run(o, had, redo);
+            job.failed = 'start';
+        }
+        if (job && !job.failed) await job.done();
+        Object.assign(srv, cur, { close: () => turn.then(() => cur.close()) });
+        return job;
+    }
+    function redo(res) {
+        const p = turn.then(async () => { await cur.pause(res); return rise(cur.server); });
+        turn = p.then(() => {}, (e) => {
+            log.error('restart', { reason: String(e && (e.code || e.message) || e).slice(0, 100) });
+            if (o.fatal) o.fatal(e);
+        });
+        return p;
+    }
+    await rise(null);
+    return srv;
+}
+
+/** How long a request may take to arrive; patient(server)() -> done(): longer while an archive comes in (its reader gives up one that is silent). */
+const REQUEST_MS = 120000;
+function patient(server) {
+    return () => {
+        let on = true;
+        server.patients = (server.patients || 0) + 1;
+        server.requestTimeout = 0;
+        return () => { if (on) { on = false; if (!--server.patients) server.requestTimeout = REQUEST_MS; } };
+    };
+}
+
+/** The store, the modules and the pages. had: the server that listens already. */
+async function run(o, had, redo) {
     const log = Log.make(o.sink);
     const cfg = Config.load(o.env || process.env, o.over);
     const store = new Store(cfg, log);
@@ -115,7 +164,9 @@ async function start(opts) {
     const limiter = new A.Limiter(cfg);
     const limits = new Limits(cfg);
     const env = o.env || process.env;
-    const ctx = { cfg, log, store, keys, limiter, limits, env, mods: [], nav: [], version: VERSION };
+    const ctx = { cfg, log, store, keys, limiter, limits, env, mods: [], nav: [], version: VERSION, redo };
+    // what this server has, for the pings: only what answers now (a part that is switched off is not named)
+    ctx.features = (who) => (who === 'phone' ? [] : ['trips.1', 'logs.1']).concat(...ctx.mods.map((m) => (m.features && m.features[who || 'car']) || []));
     const api = Ingest.make(ctx);
     const ui = Pages.make(ctx);
     ctx.api = api;
@@ -368,30 +419,38 @@ async function start(opts) {
         return ui.notFound(res);
     }
 
-    const server = http.createServer();
+    const server = had || http.createServer();
     server.headersTimeout = 20000;
-    server.requestTimeout = 120000;
+    server.requestTimeout = REQUEST_MS;
     server.keepAliveTimeout = 65000;
-    server.on('request', (req, res) => {
+    ctx.patient = patient(server);
+    const live = new Map();                 // the answers under way -> { fin, work: the route's promise }
+    const onRequest = (req, res) => {
         inFlight++;
         let finished = false;
         const fin = () => { if (!finished) { finished = true; inFlight--; } };
+        const it = { fin, work: null };
+        live.set(res, it);
         res.on('finish', fin);
         res.on('close', fin);
         req.on('error', () => {});
         res.on('error', () => {});
         let pr;
         try { pr = route(req, res); } catch (e) { pr = Promise.reject(e); }
-        Promise.resolve(pr).catch((e) => internal(req, res, e));
-    });
-    server.on('clientError', (err, socket) => {
+        it.work = Promise.resolve(pr).catch((e) => internal(req, res, e)).then(() => { live.delete(res); });
+    };
+    if (server.gap) { server.removeListener('request', server.gap); server.gap = null; }
+    server.on('request', onRequest);
+    if (!had) server.on('clientError', (err, socket) => {
         try {
             if (socket.writable && !socket.destroyed) socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
             else socket.destroy();
         } catch (e) { /* gone */ }
     });
-    server.on('error', (e) => log.error('server', { code: e.code || 'error' }));
-    await listen(server, cfg.port, cfg.host);
+    if (!had) {
+        server.on('error', (e) => log.error('server', { code: e.code || 'error' }));
+        await listen(server, cfg.port, cfg.host);
+    }
     const port = server.address().port;
     for (const mod of ctx.mods) if (mod.start) await mod.start();
     log.info('start', Object.assign(Config.describe(cfg), {
@@ -407,8 +466,46 @@ async function start(opts) {
     if (timer.unref) timer.unref();
 
     let closed = null;
+    /** The modules end what they do and write what they hold. */
+    function rest() {
+        const saveUse = Promise.resolve(keys.saving).then(() => (keys.dirtyUse ? keys.save().catch(() => {}) : null));
+        const mods = Promise.all(ctx.mods.map((x) => (x.close ? Promise.resolve().then(() => x.close()).catch(() => {}) : null)));
+        const sess = Promise.resolve().then(() => auth.close()).catch(() => {});
+        return Promise.all([saveUse, mods, sess]);
+    }
+
+    /**
+     * Stops all but the listening (redo above). mine: the answer that asks for it and is given afterwards. The others get up to 10 s, then
+     * they are cut off, and what their routes still do is waited for: nothing of this run may write once the next one is there.
+     */
+    async function pause(mine) {
+        if (closed) return closed;
+        closing = true;
+        clearInterval(timer);
+        server.removeListener('request', onRequest);
+        const others = () => Array.from(live.keys()).filter((r) => r !== mine), wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        const gap = (req, res) => {
+            req.on('error', () => {});
+            res.on('error', () => {});
+            H.apiError(res, 503, 'shutting_down', 'backoff', 5, null, H.closeAfter(req, res));
+        };
+        server.on('request', gap);
+        server.gap = gap;                       // until the next run has its own there
+        closed = (async () => {
+            const t0 = Date.now();
+            while (others().some((r) => !r.writableFinished && !r.destroyed) && Date.now() - t0 < cfg.pauseMs) await wait(25);
+            others().forEach((r) => { if (!r.writableFinished) r.destroy(); });
+            const t1 = Date.now();
+            while (others().length && Date.now() - t1 < 10000) await wait(25);
+            await rest();
+            log.info('stopped', { n: others().length });
+        })();
+        return closed;
+    }
+
     /** Stops: no new connections, the requests in progress get up to 10 s. */
     function close() {
+        if (closed && server.gap) { server.close(() => {}); server.closeAllConnections(); }
         if (closed) return closed;
         closing = true;
         clearInterval(timer);
@@ -419,10 +516,7 @@ async function start(opts) {
             const wait = () => {
                 if (inFlight <= 0 || Date.now() - t0 >= 10000) {
                     if (server.closeAllConnections) server.closeAllConnections();
-                    const saveUse = keys.dirtyUse ? keys.save().catch(() => {}) : Promise.resolve();
-                    const mods = Promise.all(ctx.mods.map((x) => (x.close ? Promise.resolve().then(() => x.close()).catch(() => {}) : null)));
-                    const sess = Promise.resolve().then(() => auth.close()).catch(() => {});
-                    Promise.all([saveUse, mods, sess]).then(() => { log.info('stopped', { n: inFlight }); resolve(); });
+                    rest().then(() => { log.info('stopped', { n: inFlight }); resolve(); });
                     return;
                 }
                 if (server.closeIdleConnections) server.closeIdleConnections();
@@ -433,7 +527,7 @@ async function start(opts) {
         return closed;
     }
 
-    return { server, port, cfg, store, keys, log, auth, close, inFlight: () => inFlight };
+    return { server, port, cfg, store, keys, log, auth, close, pause, inFlight: () => inFlight };
 }
 
 /**
@@ -476,7 +570,7 @@ if (require.main === module) {
     const log = Log.make();
     process.on('uncaughtException', (e) => log.error('uncaught', { msg: String(e && (e.code || e.message) || e) }));
     process.on('unhandledRejection', (e) => log.error('unhandled', { msg: String(e && (e.code || e.message) || e) }));
-    start({}).then((srv) => {
+    start({ fatal: () => process.exit(1) }).then((srv) => {
         const stop = (sig) => {
             srv.log.info('stop', { reason: sig });
             srv.close().then(() => process.exit(0));

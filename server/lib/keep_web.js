@@ -1,0 +1,158 @@
+'use strict';
+/**
+ * keep_web.js - the page «Данные» (server/KEEP.md), a receiver module: everything out, everything in, everything away. Only behind the owner's
+ * login; the key of a car or of a phone opens none of it (receiver.js route: /api/* never comes here).
+ *
+ *   GET  /ui/api/keep              { n, bytes, cars: [{ car, trips, keys }], phones, empty, why: [words], unknown: [names], connected: { bmw, telegram }, room }
+ *   GET  /data/export[?keys=1]     the archive (keep_out.js), as it is read from the disk; keys=1: with the hashes of the keys
+ *   POST /data/import[?keys=1]     the archive as the body, application/x-tar, x-csrf-token: into an empty server (keep_in.js). JSON
+ *   POST /ui/api/keep/delete       JSON { what: 'all' | 'car' | 'trip', car, trip, pass, word }: the password again and the word УДАЛИТЬ
+ *
+ * Out, in and away exclude each other and themselves: one at a time (`busy`). An import and a deletion are done by keep_job.js while every module is stopped
+ * (ctx.redo); the answer is given when the server runs again. Every refusal: { ok: false, error, text, after? }, text in the owner's words.
+ * Logged: keep { kind, what, result, n, bytes, ms, why }; never a name out of an archive, the password, the word.
+ */
+const H = require('./http');
+const Log = require('./log');
+const F = require('./format');
+const Map1 = require('./keep_map');
+const Out = require('./keep_out');
+const In = require('./keep_in');
+const Job = require('./keep_job');
+const IO = require('./report_io');
+const path = require('path');
+
+const REFUSED = Log.allow(['what']);
+const WORD = 'УДАЛИТЬ', MIN = 60000, STUCK_MS = 5 * MIN;
+const obj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+const plural = (n, a, b, c) => (n % 10 === 1 && n % 100 !== 11 ? a : n % 10 >= 2 && n % 10 <= 4 && !(n % 100 >= 12 && n % 100 <= 14) ? b : c);
+
+/** Why an archive is not taken (keep_in.js .why). */
+const WHY = {
+    format: 'Это не архив этого сервера, или он повреждён.', newer: 'Архив сделан более новым сервером. Сначала обновите этот.', kind: 'В архиве есть ссылки или папки, которых там быть не должно.',
+    name: 'В архиве есть файлы, которых сервер не знает.', twice: 'Один и тот же файл лежит в архиве дважды.', big: 'В архиве слишком большой файл или слишком много файлов.', cut: 'Архив пришёл не целиком. Загрузите его ещё раз.',
+    sum: 'Файл в архиве не сходится со своей контрольной суммой: архив повреждён.', list: 'Список в архиве не сходится с его файлами: архив повреждён.', content: 'В архиве есть запись, которую сервер не может прочитать.',
+    slow: 'Загрузка остановилась. Попробуйте ещё раз.'
+};
+// (no 403 for a wrong password: the page takes that one for an old token and sends the request again, which would be a second wrong password)
+const CONFIRM = {
+    wrong: [422, 'wrong_pass', () => 'Пароль не подошёл.'], none: [503, 'no_pass', () => 'Пароль сейчас нельзя проверить. Попробуйте позже.'], busy: [503, 'busy', () => 'Сервер занят. Попробуйте через несколько секунд.'],
+    too_fast: [429, 'too_fast', () => 'Слишком часто. Попробуйте через несколько секунд.'],
+    blocked: [429, 'blocked', (s) => { const m = Math.max(1, Math.ceil(s / 60)); return 'Слишком много неверных паролей. Попробуйте через ' + m + ' ' + plural(m, 'минуту', 'минуты', 'минут') + '.'; }]
+};
+
+async function make(ctx) {
+    const { cfg, store, keys, log } = ctx, root = store.root;
+    let busy = null;                    // 'out' | 'in' | 'wipe'
+    if (REFUSED.length) log.warn('keep_log', { msg: 'refused log fields: ' + REFUSED.join(',') });
+
+    const json = (res, status, v, extra) => H.sendJson(res, status, v, extra);
+    const no = (res, status, error, text, more, extra) => json(res, status, Object.assign({ ok: false, error, text }, more || {}), extra);
+    const BUSY = { out: 'Сейчас скачивается архив. Дождитесь конца.', in: 'Сейчас загружается архив. Дождитесь конца.', wipe: 'Сервер уже удаляет. Подождите.' };
+    async function room() {
+        const free = await store.freeBytes(true);
+        return Math.min(cfg.maxBytes, free === null ? Infinity : Math.max(0, free - cfg.minFree));
+    }
+
+    async function state(req, res) {
+        const o = await Map1.own(root), n = o.n, cars = new Map(o.cars.map((c) => [c, { car: c, trips: 0, keys: 0 }]));
+        const of = (c) => { if (!cars.has(c)) cars.set(c, { car: c, trips: 0, keys: 0 }); return cars.get(c); };
+        store.index.forEach((x) => { of(x.car).trips++; });
+        Object.keys(keys.data.cars).forEach((c) => { of(c).keys = keys.data.cars[c].keys.length; });
+        const phones = await IO.readJson(path.join(root, 'phones.json')), chat = await IO.readJson(path.join(root, 'tg', 'out', 'chat.json')), bmw = await IO.readJson(path.join(root, 'cardata', 'out', 'status.json'));
+        return json(res, 200, {
+            n, bytes: n.bytes, cars: Array.from(cars.values()), phones: obj(phones) && Array.isArray(phones.phones) ? phones.phones.length : 0, empty: !o.list.length, why: o.list, unknown: o.unknown,
+            connected: { telegram: obj(chat) && chat.chat_id !== null && chat.chat_id !== undefined, bmw: obj(bmw) && bmw.state === 'on' }, room: await room(), busy
+        });
+    }
+
+    /* ---------------- out ---------------- */
+
+    async function download(req, res, url) {
+        if (req.method !== 'GET') return json(res, 405, { ok: false, error: 'method' }, { allow: 'GET' });
+        if (req.headers['sec-fetch-site'] === 'cross-site') return H.redirect(res, '/data');          // a link on somebody else's page starts nothing
+        if (busy) return H.sendHtml(res, 409, ctx.ui.page('Подождите', '<h1>Подождите</h1><p>' + BUSY[busy] + ' <a href="/data">Назад</a></p>'));
+        busy = 'out';
+        const t0 = Date.now(), now = cfg.now();
+        let gone = false, wake = null;
+        const failure = (code) => Object.assign(new Error(code), { code });
+        res.on('close', () => { gone = true; if (wake) wake(failure('gone')); });
+        /** The next piece; done when it has left this process: the disk is read only as fast as he takes it, and the buffer is free again. */
+        const out = (b) => (!b.length ? Promise.resolve() : new Promise((resolve, reject) => {
+            if (gone || res.destroyed) return reject(failure('gone'));
+            const timer = setTimeout(() => wake(failure('stuck')), STUCK_MS);
+            wake = (e) => { clearTimeout(timer); wake = null; if (e) reject(e); else resolve(); };
+            res.write(b, (e) => { if (wake) wake(e || null); });
+        }));
+        try {
+            res.writeHead(200, H.headers({ 'content-type': 'application/x-tar', 'content-disposition': 'attachment; filename="catkeep-' + new Date(now).toISOString().slice(0, 10) + '.tar"' }));
+            const r = await Out.write({ root, cfg, version: ctx.version, keys: url.searchParams.get('keys') === '1', out, now });
+            res.end();
+            log.info('keep', { kind: 'export', result: 'ok', n: r.files, bytes: r.bytes, ms: Date.now() - t0, why: r.unknown ? 'unknown' : null });
+        } catch (e) {
+            // cut off: the browser says that the download failed, and no server takes a half
+            log.warn('keep', { kind: 'export', result: 'error', why: String(e.code || 'error'), ms: Date.now() - t0 });
+            res.destroy();
+        } finally { busy = null; }
+        return undefined;
+    }
+
+    /* ---------------- in ---------------- */
+
+    async function upload(req, res, o) {
+        const shut = (status, error, text, more) => no(res, status, error, text, more, H.closeAfter(req, res));       // (whatever is still coming is not read)
+        if (!o.beforeFile(null)) return shut(403, 'csrf', 'Страница устарела. Обновите её и попробуйте ещё раз.');
+        if (String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase() !== 'application/x-tar') return shut(415, 'bad_content_type', WHY.format);
+        if (busy) return shut(409, 'busy', BUSY[busy]);
+        busy = 'in';
+        const t0 = Date.now(), done = ctx.patient(), url = new URL(req.url, 'http://receiver'), len = /^\d{1,15}$/.test(String(req.headers['content-length'])) ? Number(req.headers['content-length']) : null;
+        try {
+            const full = async () => { const x = await Map1.own(root); return x.list.length ? x.list : null; };
+            const why = await full();
+            if (why) return shut(409, 'not_empty', 'Архив загружается только на пустой сервер. Здесь уже есть: ' + why.join(', ') + '.', { why });
+            let got = null;
+            try { got = await In.take({ root, chunks: req, bytes: len, room: await room(), keys: url.searchParams.get('keys') === '1', idleMs: cfg.keepIdleMs }); } catch (e) {
+                const bad = e.code === 'archive' ? String(e.why) : null, disk = e.code === 'disk' || e.code === 'ENOSPC';
+                log.warn('keep', { kind: 'import', result: 'refused', why: bad || String(e.code || 'error'), ms: Date.now() - t0 });
+                if (bad) return shut(422, 'archive', WHY[bad] || WHY.format, { why: bad });
+                return disk ? shut(507, 'no_room', 'На сервере не хватает места для этого архива (или он больше предела RECV_MAX_BYTES).') : shut(500, 'internal', 'Не получилось записать архив на сервере. Ничего не изменилось.');
+            }
+            // (a car may have been paired, a trip may have come while it arrived)
+            const late = await full();
+            if (late) { await In.drop(root); return shut(409, 'not_empty', 'Пока архив загружался, на сервере появилось: ' + late.join(', ') + '. Ничего не изменилось.', { why: late }); }
+            await Job.put(root, { kind: 'import' });
+            const r = await ctx.redo(res);
+            if (!r || r.failed) return shut(422, 'archive', 'Сервер не смог запуститься с этим архивом. Всё возвращено как было.', { why: 'content' });
+            return json(res, 200, { ok: true, files: got.files, bytes: got.bytes, n: got.n, keys: got.keys, settings: got.settings, here: { tz: cfg.tz, currency: cfg.currency } });
+        } finally { busy = null; done(); }
+    }
+
+    /* ---------------- away ---------------- */
+
+    async function remove(req, res, b) {
+        const what = obj(b) ? b.what : null, car = obj(b) ? b.car : null, trip = obj(b) ? b.trip : null;
+        if (['all', 'car', 'trip'].indexOf(what) < 0 || (what !== 'all' && !(typeof car === 'string' && F.CAR_RE.test(car))) || (what === 'trip' && !(typeof trip === 'string' && F.TRIP_RE.test(trip)))) return no(res, 400, 'bad_request', 'Непонятно, что удалить.');
+        if (typeof b.word !== 'string' || b.word.trim().toUpperCase() !== WORD) return no(res, 422, 'bad_word', 'Наберите слово ' + WORD + '.');
+        const c = await ctx.auth.confirm({ ip: H.clientIp(req, cfg.trustProxy), pass: b.pass });
+        if (!c.ok) { const x = CONFIRM[c.why] || CONFIRM.none; return no(res, x[0], x[1], x[2](c.after), c.after ? { after: c.after } : null, c.after ? { 'retry-after': String(c.after) } : null); }
+        if (what === 'trip' && !store.index.has(car + '/' + trip)) return no(res, 404, 'no_trip', 'Такой поездки здесь уже нет.');
+        if (what === 'car' && !(await Map1.own(root)).cars.concat(Object.keys(keys.data.cars)).includes(car)) return no(res, 404, 'no_car', 'Такой машины здесь уже нет.');
+        if (busy) return no(res, 409, 'busy', BUSY[busy]);
+        busy = 'wipe';
+        try {
+            await Job.put(root, { kind: 'wipe', what, car: what === 'all' ? null : car, trip: what === 'trip' ? trip : null });
+            const r = await ctx.redo(res);
+            return json(res, 200, { ok: true, what, files: r ? r.gone : 0, bytes: r ? r.bytes : 0 });
+        } finally { busy = null; }
+    }
+
+    const page = (req, res) => H.sendHtml(res, 200, ctx.ui.page('Данные', '<h1>Данные</h1><p><a href="/data/export">Скачать всё</a> одним архивом. Загрузить архив и удалить данные можно на новой странице сайта: <a href="/data?old=0">открыть</a>.</p>'));
+    return {
+        name: 'keep',
+        page: (p) => (p === '/ui/api/keep' ? state : p === '/data/export' ? download : p === '/data' ? page : null),
+        uploads: { prefix: '/data/', names: ['import'], max: 0, run: (req, res, name, o) => upload(req, res, o) },
+        posts: { '/ui/api/keep/delete': remove }         // (no nav: the old pages' header stays as it is)
+    };
+}
+
+module.exports = { make, WORD, WHY, REFUSED };

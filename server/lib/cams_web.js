@@ -426,6 +426,7 @@ async function make(ctx) {
     return {
         name: 'cams',
         nav,
+        features: { car: on ? ['cams.1'] : [] },
         api: { '/api/v1/cams/index': { GET: apiIndex }, '/api/v1/cams': { GET: apiPack }, '/api/v1/cams/marks': { POST: apiMarks } },
         page: (p) => (p === '/cams' ? pageHandler : null),
         actions: { prefix: '/cams/', names: ACTIONS, run },

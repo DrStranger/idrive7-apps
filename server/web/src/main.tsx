@@ -16,6 +16,7 @@ import CarsPage from '@/pages/cars';
 import PapersPage from '@/pages/papers';
 import RecordsPage from '@/pages/records';
 import TelegramPage from '@/pages/telegram';
+import DataPage from '@/pages/data';
 import CamsPage from '@/pages/cams';
 import RaceboxPage from '@/pages/racebox';
 import NotFound from '@/pages/not-found';
@@ -76,6 +77,7 @@ function App() {
                   <Route path="/car/health" element={<CarHealthPage />} />
                   <Route path="/papers" element={<PapersPage />} />
                   <Route path="/cars" element={<CarsPage />} />
+                  <Route path="/data" element={<DataPage />} />
                   <Route path="/records" element={<RecordsPage />} />
                   <Route path="/tg" element={<TelegramPage />} />
                   <Route path="/cams" element={<CamsPage />} />

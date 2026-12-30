@@ -45,6 +45,7 @@ const LIMITS = {
     formBodyMax: 4096,
     healthEveryMs: 30000,       // how often /healthz's answer is refreshed
     statfsEveryMs: 10000,
+    pauseMs: 10000,             // before an import or a deletion: what the requests in progress get (receiver.js pause)
     listPage: 50                // trips per page on /
 };
 

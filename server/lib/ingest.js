@@ -218,7 +218,7 @@ function make(ctx) {
         if (!a) return;
         const d = await H.drain(req, cfg.maxBody);
         if (d === 'aborted') return;
-        H.sendJson(res, 200, { ok: true, time: cfg.now(), car: a.car, format: F.VERSION, maxBody: cfg.maxBody });
+        H.sendJson(res, 200, { ok: true, time: cfg.now(), car: a.car, format: F.VERSION, maxBody: cfg.maxBody, features: ctx.features ? ctx.features() : [] });
     }
 
     async function healthz(req, res) {
