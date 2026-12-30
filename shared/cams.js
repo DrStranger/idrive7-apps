@@ -157,7 +157,7 @@ class Cams {
         this.memoryUsage = typeof o.memoryUsage === 'function' ? o.memoryUsage : () => process.memoryUsage();
         this.Store = typeof o.Store === 'function' ? o.Store : load('./cams_store');
         this.Matcher = typeof o.Matcher === 'function' ? o.Matcher : load('./cams_match');
-        this.RecStore = o.RecStore || load('./rec_store');
+        this.Atomic = load('./atomic');
         this.RS = o.RecSignals && typeof o.RecSignals.decode === 'function' ? o.RecSignals : load('./rec_signals');
         this.packOpen = typeof o.packOpen === 'function' ? o.packOpen : null;
         this.route = typeof o.route === 'function' ? o.route : null;
@@ -420,9 +420,9 @@ class Cams {
 
     _markRefused(code) {
         if (!this._ensureDir()) return;
-        const RS = this.RecStore;
-        if (!RS || typeof RS.writeFileAtomicSync !== 'function') return;
-        const err = RS.writeFileAtomicSync(path.join(this.dir, REFUSED_FILE), 'refused ' + code, { fs: this.fs, mode: 0o600, pid: this.pid });
+        const A = this.Atomic;
+        if (!A || typeof A.writeFileAtomicSync !== 'function') return;
+        const err = A.writeFileAtomicSync(path.join(this.dir, REFUSED_FILE), 'refused ' + code, { fs: this.fs, mode: 0o600, pid: this.pid });
         if (err) this._err('refused', err);
     }
 
@@ -820,13 +820,13 @@ class Cams {
     }
 
     _writeMeta(m) {
-        const RS = this.RecStore;
-        if (!RS || typeof RS.writeFileAtomic !== 'function') return Promise.resolve(new Error('no writer'));
+        const A = this.Atomic;
+        if (!A || typeof A.writeFileAtomic !== 'function') return Promise.resolve(new Error('no writer'));
         const cc = {};
         Object.keys(m.cc || {}).forEach((k) => { cc[k] = { mode: m.cc[k].mode, mobile: m.cc[k].mobile }; });
         const text = JSON.stringify({ v: 1, set: m.set, etag: m.etag, serial: m.serial, sha256: m.sha256, bytes: m.bytes, count: m.count, built: m.built, got: m.got,
             checked: m.checked, on: m.on, cc });
-        return RS.writeFileAtomic(path.join(this.dir, 'pack.json'), text, { fs: this.fs, mode: 0o600, pid: this.pid });
+        return A.writeFileAtomic(path.join(this.dir, 'pack.json'), text, { fs: this.fs, mode: 0o600, pid: this.pid });
     }
 
     /** pack.json rewritten (checked, cc, etag), in the background; a failure is logged once. */
@@ -855,9 +855,9 @@ class Cams {
     /** The breaker written: true, or false (then no server pack may be loaded: a load that kills the process would repeat). */
     _markLoading(serial, sha) {
         if (!this._ensureDir()) return false;
-        const RS = this.RecStore;
-        if (!RS || typeof RS.writeFileAtomicSync !== 'function') return false;
-        const err = RS.writeFileAtomicSync(this._loadingFile(), this.version + ' ' + serial + (sha ? ' ' + sha : ''), { fs: this.fs, mode: 0o600, pid: this.pid });
+        const A = this.Atomic;
+        if (!A || typeof A.writeFileAtomicSync !== 'function') return false;
+        const err = A.writeFileAtomicSync(this._loadingFile(), this.version + ' ' + serial + (sha ? ' ' + sha : ''), { fs: this.fs, mode: 0o600, pid: this.pid });
         if (err) { this._err('.loading', err); return false; }
         return true;
     }
@@ -1245,7 +1245,7 @@ class Cams {
             on: true, cc: this.live };
         let wrote = false;
         if (this._ensureDir()) {
-            const e1 = await this.RecStore.writeFileAtomic(path.join(this.dir, 'pack.json.gz'), body, { fs: this.fs, mode: 0o600, pid: this.pid });
+            const e1 = await this.Atomic.writeFileAtomic(path.join(this.dir, 'pack.json.gz'), body, { fs: this.fs, mode: 0o600, pid: this.pid });
             const e2 = e1 ? e1 : await this._writeMeta(meta);
             if (e1 || e2) this._err('write', e1 || e2); else wrote = true;
         }

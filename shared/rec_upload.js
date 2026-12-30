@@ -71,6 +71,8 @@ const ROOTS = require('./rec_roots').ROOTS;
 let TLS = null;                     // the name check (checkIdentity); guarded: without it Node's own check stays
 try { TLS = require('tls'); } catch (e) { TLS = null; }
 
+// opts.agent: 'cat-clusters/0.46.0 (another-app/0.1.0)'; the server reads the version after 'cat-clusters/' (server/lib/ingest.js)
+const AGENT_RE = /^[\x21-\x7e]{1,40}( [\x21-\x7e]{1,60})?$/;
 const LEASE_MS = 5000;              // the lease is read again after this (and the loop never sleeps longer while active)
 const HURRY_LEASE_MS = 1500;        // ... after this while parked (hurry)
 const HURRY_RATE = 8;               // the bucket fills this many times as fast while parked with no trip open
@@ -336,8 +338,9 @@ class Uploader {
     /**
      * opts: store (RecStore), carId (() -> id; store.car wins), dataDir (the app's base data folder: uplink.json and
      * the app log), dir (data/rec, default store.dir), log ({ info, warn, error }), version, config (app.json
-     * config.recorder: upBytesPerMin, upBurstBytes, publicDns). Tests only: now, mono, setTimeout, clearTimeout, ca,
-     * leasePath, globalLeasePath, statusPath, logPath, resolve4(servers, host, cb) -> cancel, fs, https, zlib,
+     * config.recorder: upBytesPerMin, upBurstBytes, publicDns). For another app than Cat Clusters (0.46.0): logPath, its own log
+     * (sent under that file's name; default cat_clusters.log), agent, its name in the User-Agent. Tests only: now, mono, setTimeout, clearTimeout, ca,
+     * leasePath, globalLeasePath, statusPath, resolve4(servers, host, cb) -> cancel, fs, https, zlib,
      * randomBytes, bindLocal (false: no localAddress), tripOpen (() -> bool, instead of setTrip). Never throws.
      */
     constructor(opts) {
@@ -345,6 +348,7 @@ class Uploader {
         this.store = o.store && typeof o.store === 'object' ? o.store : null;
         this._carIdFn = typeof o.carId === 'function' ? o.carId : null;
         this.dataDir = typeof o.dataDir === 'string' && o.dataDir ? o.dataDir : '.';
+        this.agent = typeof o.agent === 'string' && AGENT_RE.test(o.agent) ? o.agent : null;
         this.dir = typeof o.dir === 'string' && o.dir ? o.dir
             : (this.store && typeof this.store.dir === 'string' && this.store.dir ? this.store.dir : path.join(this.dataDir, 'rec'));
         this.file = path.join(this.dir, 'server.json');
@@ -1005,7 +1009,7 @@ class Uploader {
     }
 
     _ua() {
-        return 'cat-clusters/' + (this.version || '0') + ' node/' + String(process.version || '').replace(/^v/, '');
+        return (this.agent || 'cat-clusters/' + (this.version || '0')) + ' node/' + String(process.version || '').replace(/^v/, '');
     }
 
     _auth(h) {

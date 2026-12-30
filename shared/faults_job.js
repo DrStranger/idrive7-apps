@@ -34,7 +34,7 @@
  */
 const fs = require('fs');
 const path = require('path');
-const { writeFileAtomic } = require('./rec_store');
+const { writeFileAtomic } = require('./atomic');
 const Pack = require('./faults_pack');
 
 const BASE = '/dev/shm', OUT_DIR = 'cat-faults', IN_DIR = 'cat-clusters-faults';

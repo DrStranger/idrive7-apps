@@ -21,7 +21,7 @@
  * keeps it low.
  * At exit flushSync() writes the open segment, the waiting ones and the one being written, synchronously, under the
  * same names (a write cut by the exit leaves no partial file and no second copy).
- * car.json, index.json (and the uploader's server.json) are written by writeFileAtomic: a hidden tmp next to the file,
+ * car.json, index.json (and the uploader's server.json) are written by atomic.js: a hidden tmp next to the file,
  * 'wx' 0600, fsync, rename, so the file is always whole and always 0600.
  *
  *   const store = new RecStore({ dataDir, capBytes, version, log })   // touches no disk
@@ -34,6 +34,7 @@
 const path = require('path');
 const crypto = require('crypto');
 const F = require('./rec_format');
+const { writeFileAtomic, writeFileAtomicSync, TMP_SIBLING_RE, isInt, codeErr, call, writeAll, writeAllSync, syncDir, syncDirSync } = require('./atomic');
 
 const DEFAULT_CAP = 33554432;     // 32 MiB
 const MIN_CAP = 1048576;          // the flash full: the cap goes down to max(MIN_CAP, used - SHRINK)
@@ -46,142 +47,6 @@ const LOG_EVERY_MS = 600000;
 const FILE_MODE = 0o600;
 const DIR_MODE = 0o700;
 const SUBDIRS = ['tmp', 'q', 'bad'];
-
-const isInt = (v, lo, hi) => typeof v === 'number' && Math.floor(v) === v && v >= lo && v <= hi;
-
-function codeErr(code, msg) {
-    const e = new Error(msg || code);
-    e.code = code;
-    return e;
-}
-
-/** fs[name](...args, cb) as a Promise of { err, val }; never rejects (a sync throw is the err). */
-function call(fs, name, args) {
-    return new Promise((resolve) => {
-        try {
-            fs[name].apply(fs, args.concat([(err, val) => resolve({ err: err || null, val })]));
-        } catch (e) { resolve({ err: e || codeErr('EIO'), val: undefined }); }
-    });
-}
-
-function writeAll(fs, fd, buf) {
-    return new Promise((resolve) => {
-        let off = 0;
-        const step = () => {
-            if (off >= buf.length) { resolve(null); return; }
-            try {
-                fs.write(fd, buf, off, buf.length - off, null, (err, n) => {
-                    try {
-                        if (err) resolve(err);
-                        else if (!(n > 0)) resolve(codeErr('EIO', 'short write'));
-                        else { off += n; step(); }
-                    } catch (e) { resolve(e); }
-                });
-            } catch (e) { resolve(e); }
-        };
-        step();
-    });
-}
-
-function writeAllSync(fs, fd, buf) {
-    let off = 0;
-    while (off < buf.length) {
-        const n = fs.writeSync(fd, buf, off, buf.length - off, null);
-        if (!(n > 0)) throw codeErr('EIO', 'short write');
-        off += n;
-    }
-}
-
-/** fsync a folder so a rename into it lasts a power cut; best effort (some file systems refuse it). */
-async function syncDir(fs, dir) {
-    const r = await call(fs, 'open', [dir, 'r']);
-    if (r.err) return;
-    await call(fs, 'fsync', [r.val]);
-    await call(fs, 'close', [r.val]);
-}
-
-function syncDirSync(fs, dir) {
-    let fd = null;
-    try { fd = fs.openSync(dir, 'r'); fs.fsyncSync(fd); } catch (e) { /* best effort */ }
-    if (fd !== null) { try { fs.closeSync(fd); } catch (e) { /* best effort */ } }
-}
-
-let tmpCount = 0;
-/** The hidden tmp sibling of an atomically written file: .<name>.<pid>.<k>.tmp */
-function tmpSibling(file, pid) {
-    tmpCount = (tmpCount + 1) % 1e9;
-    return path.join(path.dirname(file), '.' + path.basename(file) + '.' + (isInt(pid, 1, 1e9) ? pid : process.pid) + '.' + tmpCount + '.tmp');
-}
-const TMP_SIBLING_RE = /^\..+\.(\d+)\.\d+\.tmp$/;
-
-function toBuffer(data) {
-    return Buffer.isBuffer(data) ? data : Buffer.from(typeof data === 'string' ? data : String(data), 'utf8');
-}
-
-/**
- * writeFileAtomic(file, data, { fs, mode: 0o600, pid }, cb(err)) -> Promise of err | null (never rejects).
- * A hidden tmp next to the file ('wx', mode) -> write -> fsync -> close -> rename -> fsync the folder. The file is
- * whole or not there, and has the mode even when it replaced one with another mode.
- */
-function writeFileAtomic(file, data, opts, cb) {
-    if (typeof opts === 'function') { cb = opts; opts = null; }
-    const o = opts && typeof opts === 'object' ? opts : {};
-    const fs = o.fs || require('fs');
-    const mode = isInt(o.mode, 0, 0o777) ? o.mode : FILE_MODE;
-    const run = async () => {
-        let tmp = null, fd = null;
-        try {
-            const buf = toBuffer(data);
-            tmp = tmpSibling(file, o.pid);
-            const r = await call(fs, 'open', [tmp, 'wx', mode]);
-            if (r.err) return r.err;
-            fd = r.val;
-            let err = await writeAll(fs, fd, buf);
-            if (!err) err = (await call(fs, 'fsync', [fd])).err;
-            const c = await call(fs, 'close', [fd]);
-            fd = null;
-            if (!err) err = c.err;
-            if (!err) err = (await call(fs, 'rename', [tmp, file])).err;
-            if (err) { await call(fs, 'unlink', [tmp]); return err; }
-            await syncDir(fs, path.dirname(file));
-            return null;
-        } catch (e) {
-            if (fd !== null) await call(fs, 'close', [fd]);
-            if (tmp) await call(fs, 'unlink', [tmp]);
-            return e || codeErr('EIO');
-        }
-    };
-    return run().then((err) => {
-        if (typeof cb === 'function') { try { cb(err); } catch (e) { /* the caller's own throw stays here */ } }
-        return err;
-    });
-}
-
-/** writeFileAtomicSync(file, data, { fs, mode, pid }) -> null or the error (never throws). */
-function writeFileAtomicSync(file, data, opts) {
-    const o = opts && typeof opts === 'object' ? opts : {};
-    const fs = o.fs || require('fs');
-    const mode = isInt(o.mode, 0, 0o777) ? o.mode : FILE_MODE;
-    let tmp = null, fd = null;
-    try {
-        const buf = toBuffer(data);
-        tmp = tmpSibling(file, o.pid);
-        fd = fs.openSync(tmp, 'wx', mode);
-        writeAllSync(fs, fd, buf);
-        fs.fsyncSync(fd);
-        const f = fd;
-        fd = null;
-        fs.closeSync(f);
-        fs.renameSync(tmp, file);
-        tmp = null;
-        syncDirSync(fs, path.dirname(file));
-        return null;
-    } catch (e) {
-        if (fd !== null) { try { fs.closeSync(fd); } catch (e2) { /* already failing */ } }
-        if (tmp) { try { fs.unlinkSync(tmp); } catch (e2) { /* already failing */ } }
-        return e || codeErr('EIO');
-    }
-}
 
 /** Sorted insert by n (entries keep creation order). */
 function insertByN(list, e) {

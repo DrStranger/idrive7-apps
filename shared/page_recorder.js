@@ -24,6 +24,7 @@
  */
 const PT = require('./page_text');
 const S = require('./page_style');
+const { when } = require('./when');
 // «Сервер» (0.36), loaded with care: a broken file leaves «Самописец» as it is, with no row to open it
 let SV = null;
 try { SV = require('./page_server'); } catch (e) { SV = null; }
@@ -36,7 +37,6 @@ const MB = 1048576;
 const BTN_Y = 484;                               // the buttons' row (as the developer view's)
 // up.state: the states in which "Send now" can't do anything
 const NO_SEND = ['none', 'noserver', 'offline', 'hotspot', 'notrouted', 'clock', 'pairing', 'refused'];
-const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 /* ---------------- the recorder, guarded ---------------- */
 /** A call's failure is logged once per method and kind (never the arguments: the typed address stays out of the log). */
@@ -79,23 +79,6 @@ const two = (n) => (n < 10 ? '0' : '') + n;
 function clockOf(secs) {
     const s = Math.max(0, Math.floor(num(secs))), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
     return (h ? h + ':' + two(m) : String(m)) + ':' + two(s % 60);
-}
-/** "today at 14:05", "yesterday at 14:05", "12.12 at 14:05" in the car's local time (p.clock, shared/car_clock.js: the
- *  head unit's own clock is UTC); while that is not known, the day alone by UTC ("today", "12.12"): never a wrong hour.
- *  '' for no time. No Intl or toLocale*String: the car's Node 8 has no time zones. */
-function when(p, ms) {
-    if (typeof ms !== 'number' || !isFinite(ms) || ms <= 0) return '';
-    const c = p.clock;
-    const off = (t) => { let o = null; try { o = c && typeof c.offset === 'function' ? c.offset(t) : null; } catch (e) { o = null; } return typeof o === 'number' && isFinite(o) ? o : null; };
-    const now = Date.now(), oa = off(ms), ob = off(now), known = oa !== null && ob !== null;
-    const a = new Date(ms + (known ? oa : 0) * 60000), b = new Date(now + (known ? ob : 0) * 60000);
-    const day = (d) => Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
-    const hm = two(a.getUTCHours()) + ':' + two(a.getUTCMinutes()), days = Math.round((day(b) - day(a)) / 86400000);
-    const date = PT.lang() === 'ru' ? two(a.getUTCDate()) + '.' + two(a.getUTCMonth() + 1) : MON[a.getUTCMonth()] + ' ' + a.getUTCDate();
-    if (!known) return days === 0 ? L('today') : days === 1 ? L('yesterday') : date;
-    if (days === 0) return L('today at {0}', hm);
-    if (days === 1) return L('yesterday at {0}', hm);
-    return L('{0} at {1}', date, hm);
 }
 /** The six digits as "482 193". */
 function codeText(c) {

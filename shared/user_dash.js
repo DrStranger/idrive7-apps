@@ -55,7 +55,7 @@
  */
 const crypto = require('crypto');
 const path = require('path');
-const RecStore = require('./rec_store');
+const Atomic = require('./atomic');
 const AlertsDemo = require('./alerts_demo');
 const DemoShow = require('./demo_script');
 const Core = require('./dash/index');
@@ -155,7 +155,7 @@ class UserDash {
     _open() {
         let names = [];
         try { names = this.fs.readdirSync(this.dir).map(String); } catch (e) { if (e.code !== 'ENOENT') this._say('warn', 'the folder: ' + (e.code || e.message)); return; }
-        names.filter((n) => RecStore.TMP_SIBLING_RE.test(n)).forEach((n) => this._unlink(path.join(this.dir, n)));     // a write cut short
+        names.filter((n) => Atomic.TMP_SIBLING_RE.test(n)).forEach((n) => this._unlink(path.join(this.dir, n)));     // a write cut short
         const halt = this._readMark('.checking');
         this.dead = halt && halt.sha;
         const st = this._readState();
@@ -270,10 +270,10 @@ class UserDash {
         try { this.fs.mkdirSync(this.dir, 0o700); } catch (e) { if (e.code !== 'EEXIST') return e; }
         return null;
     }
-    _saveSync() { return this._dir() || RecStore.writeFileAtomicSync(path.join(this.dir, 'state.json'), this._stateText(), this._opts()); }
+    _saveSync() { return this._dir() || Atomic.writeFileAtomicSync(path.join(this.dir, 'state.json'), this._stateText(), this._opts()); }
     /** state.json with everything as it is when its turn comes; -> Promise of null or the error. */
     _save() {
-        return this._write(() => this._dir() || RecStore.writeFileAtomic(path.join(this.dir, 'state.json'), this._stateText(), this._opts()))
+        return this._write(() => this._dir() || Atomic.writeFileAtomic(path.join(this.dir, 'state.json'), this._stateText(), this._opts()))
             .then((err) => { if (err) this._once('state', 'warn', 'state.json not saved: ' + (err.code || err.message)); else delete this.said.state; return err; });
     }
     /** One write after the ones before it; fn -> the error or null, or a Promise of it. Never rejects. */
@@ -293,7 +293,7 @@ class UserDash {
     _markOn(id, sha) {
         clearTimeout(this.markT); this.markT = null;
         if (this.mark === sha) return null;
-        const err = this._dir() || RecStore.writeFileAtomicSync(path.join(this.dir, '.loading'), JSON.stringify({ v: 1, id, sha }), this._opts());
+        const err = this._dir() || Atomic.writeFileAtomicSync(path.join(this.dir, '.loading'), JSON.stringify({ v: 1, id, sha }), this._opts());
         if (!err) this.mark = sha;
         else this._once('mark', 'warn', 'no mark on the card before a first draw: ' + (err.code || err.message));
         return err;
@@ -317,7 +317,7 @@ class UserDash {
         if (this.dead === f.sha) { f.proof = { code: 'died' }; return 'died'; }
         const it = this.items.get(f.id), sum = it && it.sums.find((x) => x[0] === f.sha), known = !!sum && sum[3] === this.version;
         const mark = path.join(this.dir, '.checking');
-        const marked = !known && !this._dir() && !RecStore.writeFileAtomicSync(mark, JSON.stringify({ v: 1, id: f.id, sha: f.sha, rev: f.rev, name: f.name }), this._opts());
+        const marked = !known && !this._dir() && !Atomic.writeFileAtomicSync(mark, JSON.stringify({ v: 1, id: f.id, sha: f.sha, rev: f.rev, name: f.name }), this._opts());
         let code = null;
         try {
             const p = this.core.parse(f.body.toString('utf8'));
@@ -585,7 +585,7 @@ class UserDash {
             if (it.fresh === t.file) it.fresh = null;
             this._save();                // before the file: its sum is among the known ones, and stays
             // from the bytes that were on trial: a newer version may have taken the place of the `new` file meanwhile
-            this._write(() => RecStore.writeFileAtomic(this._path(it.id, 'good'), t.file.body, this._opts()).then((err) => err || (it.fresh || it.coming ? null : this._unlink(this._path(it.id, 'new')))))
+            this._write(() => Atomic.writeFileAtomic(this._path(it.id, 'good'), t.file.body, this._opts()).then((err) => err || (it.fresh || it.coming ? null : this._unlink(this._path(it.id, 'new')))))
                 .then((err) => { if (err) this._say('warn', 'a passed one stays new on the card: ' + (err.code || err.message)); });
         } else this._save();
         this._say('info', 'the trial is passed');
@@ -732,7 +732,7 @@ class UserDash {
         it.sums = next;
         if (!was) this.items.set(x.id, it);
         it.coming++;
-        return this._save().then((err) => err || this._write(() => RecStore.writeFileAtomic(this._path(x.id, 'new'), body, this._opts()))).then((err) => {
+        return this._save().then((err) => err || this._write(() => Atomic.writeFileAtomic(this._path(x.id, 'new'), body, this._opts()))).then((err) => {
             it.coming--;
             if (err) {
                 it.sums = sums;

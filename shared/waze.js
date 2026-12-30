@@ -52,6 +52,7 @@
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
+const { turnOf } = require('./woc_turn');
 
 const STATUS_PATH = '/run/waze-on-cluster/status.json';
 const CONTROL_PATH = '/dev/shm/waze-on-cluster/ctl.sock';
@@ -234,7 +235,7 @@ class Waze {
             const old = Date.now() - this.lineAt > STALE_MS;
             fs.readFile(this.statusPath, 'utf8', (e, txt) => {
                 let s = null;
-                try { if (!e) { const j = JSON.parse(txt); s = Waze._statusOf(j); this.turn = old ? null : Waze._turnOf(j, st.mtime.getTime()); } } catch (x) { s = null; }
+                try { if (!e) { const j = JSON.parse(txt); s = Waze._statusOf(j); this.turn = old ? null : turnOf(j, st.mtime.getTime()); } } catch (x) { s = null; }
                 // the file there: the render runs; a steady line keeps its old time, only "showing" must be fresh
                 if (s && old && s.state === 'showing') s = null;
                 if (!s) this.turn = null;
@@ -298,21 +299,6 @@ class Waze {
      * (an older Maps on cluster without them, no file). nav.js fromWoc() makes the nav widget's turn of it, fresh only.
      */
     turnNow() { return this.turn || null; }
-    /**
-     * Since Maps on cluster 0.20 (turn format 2) also turn_v, turn_kind, turn_m, turn_m_exact, turn_m_age_ms,
-     * turn_angle, turn_side, route_state, turn2, turn2_gap_m (nav.js routeOf reads them; NaN, null or '' without).
-     */
-    static _turnOf(j, at) {
-        if (!j || typeof j.turn !== 'string') return null;
-        const num = (v) => (typeof v === 'number' ? v : NaN);
-        const s = (v, n) => (typeof v === 'string' ? v.slice(0, n) : '');
-        return { turn: j.turn.slice(0, 32), turn_exit_deg: num(j.turn_exit_deg), turn_dist: typeof j.turn_dist === 'string' ? j.turn_dist.slice(0, 24) : '',
-            turn_src: typeof j.turn_src === 'string' ? j.turn_src.slice(0, 12) : '', turn_age_ms: num(j.turn_age_ms), at: at,
-            turn_v: num(j.turn_v), turn_kind: s(j.turn_kind, 32), turn_m: num(j.turn_m), turn_m_exact: num(j.turn_m_exact), turn_m_age_ms: num(j.turn_m_age_ms),
-            turn_angle: typeof j.turn_angle === 'number' && isFinite(j.turn_angle) ? j.turn_angle : null, turn_side: s(j.turn_side, 16),
-            route_state: s(j.route_state, 16), turn2: s(j.turn2, 16), turn2_gap_m: num(j.turn2_gap_m) };
-    }
-
     _update(s) {
         this.st = s;
         this.stAt = s ? mono() : 0;      // when it was read (the steady clock): woc_ctl.js takes the newer of this and its socket's

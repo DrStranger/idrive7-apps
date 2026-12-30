@@ -196,7 +196,7 @@ function picture(p, cv, id, size, x, y, w, h) {
 }
 
 /* ---------------- the server's last word ---------------- */
-function when(p, ms) { try { return require('./page_recorder').when(p, ms) || ''; } catch (e) { return ''; } }
+function when(p, ms) { try { return require('./when').when(p, ms) || ''; } catch (e) { return ''; } }
 /** { text, warn, ready, busy }. What was heard before stays said: «проверено …». */
 function serverLine(p) {
     let v = null;

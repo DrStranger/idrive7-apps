@@ -63,7 +63,7 @@
  */
 const crypto = require('crypto');
 const path = require('path');
-const RecStore = require('./rec_store');
+const Atomic = require('./atomic');
 const UserDash = require('./user_dash');
 const LOAD = require('./theme_load');
 
@@ -145,7 +145,7 @@ class ThemeGuard {
     _opts() { return { fs: this.fs, mode: 0o600 }; }
     _write(name, o) {
         try { this.fs.mkdirSync(this.dir, 0o700); } catch (e) { if (e.code !== 'EEXIST') return e; }
-        return RecStore.writeFileAtomicSync(path.join(this.dir, name), JSON.stringify(o) + '\n', this._opts());
+        return Atomic.writeFileAtomicSync(path.join(this.dir, name), JSON.stringify(o) + '\n', this._opts());
     }
     _unlink(name) { try { this.fs.unlinkSync(path.join(this.dir, name)); return null; } catch (e) { return e && e.code === 'ENOENT' ? null : e; } }
     /** { o } as read, {} when there is none, { bad } when it is there and can't be used. */
@@ -157,7 +157,7 @@ class ThemeGuard {
 
     open() { this._safe('open', () => this._open()); }
     _open() {
-        try { this.fs.readdirSync(this.dir).map(String).filter((n) => RecStore.TMP_SIBLING_RE.test(n)).forEach((n) => this._unlink(n)); } catch (e) { /* none yet */ }
+        try { this.fs.readdirSync(this.dir).map(String).filter((n) => Atomic.TMP_SIBLING_RE.test(n)).forEach((n) => this._unlink(n)); } catch (e) { /* none yet */ }
         const st = this._read('state.json'), up = this._read('up.json');
         try { this.fs.statSync(path.join(this.dir, 'calm')); this.calm = true; } catch (e) { this.calm = !!e && e.code !== 'ENOENT'; }
         this.armed = !!st.o && st.o.calm === true;

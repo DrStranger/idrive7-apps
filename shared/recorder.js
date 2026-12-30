@@ -7,7 +7,7 @@
  *   const link = TripRecorder.uplink({ dataDir, spec, log, Uploader, tripOpen });   // { store, up }: never throws, no disk
  *   const rec = new TripRecorder({ hub, settings, log, dataDir, spec, Uploader, clock, store: link.store, uplink: link.up });
  *                                           // never throws, touches no disk (without store + uplink: made as uplink() does)
- *   en.hud.recHooks = rec.hooks();          // { want(id), put(id, v), poll(poller) }: hud.js _startDme
+ *   en.hud.recHooks = rec.hooks();          // { want(id), put(id, v, t), poll(poller) }: hud.js _startDme
  *   rec.start();                            // after the engines' start
  *   process.on('exit', (code) => rec.stop(code));   // the open segment, written synchronously
  *   rec.view(); rec.onChange(fn);           // the page (shared/page_recorder.js; the shape: view() below)
@@ -133,8 +133,8 @@ function readBootId() {
 class TripRecorder {
     /**
      * The link (0.33.0): the store (data/rec) and the uploader, made with exactly the arguments the recorder gives them
-     * (opts as the constructor's: dataDir, spec, log, Uploader, fs, store; tripOpen: () -> bool, whether the recorder's
-     * trip is open). -> { store, up } (up null without an Uploader, a data folder, or when its constructor threw; store
+     * (opts as the constructor's: dataDir, spec, log, Uploader, fs, store, logPath, agent; tripOpen: () -> bool, whether the
+     * recorder's trip is open). -> { store, up } (up null without an Uploader, a data folder, or when its constructor threw; store
      * null only when it could not be made). Never throws; touches no disk.
      */
     static uplink(opts) {
@@ -159,7 +159,8 @@ class TripRecorder {
             // no data folder: nothing is ever written, so nothing to send either (server.json would land in the cwd)
             if (typeof o.Uploader === 'function' && diskOk) {
                 try {
-                    out.up = new o.Uploader({ store, carId: () => (store && store.car) || null, dataDir, log, version, config: cfg, tripOpen: o.tripOpen });
+                    out.up = new o.Uploader({ store, carId: () => (store && store.car) || null, dataDir, log, version, config: cfg, tripOpen: o.tripOpen,
+                        logPath: o.logPath, agent: o.agent });
                 } catch (e) { out.up = null; err('uploader', e); }
             }
         } catch (e) { err('uplink', e); }
@@ -171,7 +172,8 @@ class TripRecorder {
      * dataDir (the app's data folder), spec (app.json: version, config.recorder { capBytes, segmentMs, idleEndMs }),
      * Uploader (require('./rec_upload') or null), clock (shared/car_clock.js: tz_min; null or none: tz_min null). Tests only: now, mono, setTimeout, clearTimeout, uptime() (s | null),
      * bootId (text or a function), random(bytes) -> hex, fs, store (a RecStore-like object). store + uplink (0.33.0):
-     * the link TripRecorder.uplink() made (main.js); uplink alone is not taken. Never throws; touches no disk; its
+     * the link TripRecorder.uplink() made (main.js); uplink alone is not taken. logPath, agent (0.46.0): rec_upload.js's, for an
+     * app that is not Cat Clusters. Never throws; touches no disk; its
      * hub.watch calls are made here, at once.
      */
     constructor(opts) {
@@ -208,7 +210,7 @@ class TripRecorder {
         this.fs = o.fs || fs;
         // the link: main.js's (opts.store with opts.uplink), else made here as TripRecorder.uplink makes it
         const link = o.uplink && o.store ? { store: o.store, up: o.uplink }
-            : TripRecorder.uplink({ dataDir: this.dataDir, spec, log: this.log, fs: o.fs, store: o.store, Uploader: o.Uploader, tripOpen: () => !!this.trip,
+            : TripRecorder.uplink({ dataDir: this.dataDir, spec, log: this.log, fs: o.fs, store: o.store, Uploader: o.Uploader, tripOpen: () => !!this.trip, logPath: o.logPath, agent: o.agent,
                 err: (kind, e) => this._err(kind, e) });
         if (!link.store) throw new Error('no store');
         this.store = link.store;
@@ -245,9 +247,9 @@ class TripRecorder {
         });
         this._hooks = Object.freeze({
             want: (id) => { try { return this._want(id); } catch (e) { this._err('want', e); return 0; } },
-            put: (id, v) => {
+            put: (id, v, t) => {
                 if (!this.on) return;
-                try { this.sig.put(id, v, this.mono()); } catch (e) { this._err('put', e); }
+                try { this._put(id, v, t); } catch (e) { this._err('put', e); }
             },
             poll: (p) => { this.poller = p && typeof p === 'object' ? p : null; },
         });
@@ -270,8 +272,18 @@ class TripRecorder {
 
     /* ---------------- the outside ---------------- */
 
-    /** The hooks hud.js's _startDme uses: { want(id) -> ms | 0, put(id, v), poll(poller) }. Never throw. */
+    /**
+     * The hooks hud.js's _startDme uses: { want(id) -> ms | 0, put(id, v, t), poll(poller) }. Never throw. t (0.46.0, optional): when the value
+     * was read, in ms of the monotonic clock, for one that comes by way of another process; without it, now.
+     */
     hooks() { return this._hooks || NOOP_HOOKS; }
+
+    _put(id, v, t) {
+        const now = this.mono();
+        if (!isNum(t)) { this.sig.put(id, v, now); return; }
+        if (now - t >= RecSignals.UDS_STALE[id]) return;           // its hold is over already: never a cell
+        this.sig.put(id, v, Math.min(t, now));
+    }
 
     /** The route's next turn for the turn columns (0.36): fn() -> waze.js turnNow() or null, read each tick while on. */
     setTurnSource(fn) { this.turnFn = typeof fn === 'function' ? fn : null; }

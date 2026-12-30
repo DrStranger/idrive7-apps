@@ -44,6 +44,7 @@ tools/            bake_fonts.py re-bakes each target's fonts from tools/fonts-sr
                   `--tree`: of another checkout),
                   user_dash_check.js the own dashboards in the car (below; its last step runs user_dash_e2e.js),
                   faults_clear_check.js, faults_app_check.js, faults_job_check.js and faults_e2e_check.js the app Faults (below),
+                  diag_quiet_check.js that Cat Clusters keeps off the diagnostic link while Faults works (below),
                   fallback_check.js (a layout that can't be drawn, below) and es2017_check.js (every file the car runs: ES2017, Node 8)
 scripts/          deploy.sh pushes layout files to the car over SSH
 docs/             DEVELOPING.md (this), F_SERIES_HUD.md (the 480x240 HUD), CONTROL.md (how «Карта» talks to Maps on
@@ -420,6 +421,9 @@ An app of its own because it writes to the car: Cat Clusters keeps the kit's rea
 - **A unit that did not answer is never counted as clean**, also not one that was never heard (`link.js` `VITAL`: airbags, engine, brakes, steering; `meaning.js` `heard()`), nor one that this car had long ago: time alone does not make the app forget a unit (`history.js` `MISSES`). Nothing is called cleared that the read afterwards did not show.
 - **The way to the server** goes through Cat Clusters: `/dev/shm/cat-faults/out.json` there, `/dev/shm/cat-clusters-faults/in.json` back. `shared/faults_job.js` is a `low` job on the
   recorder's link. Each side takes the other's file for a stranger's.
+- **Cat Clusters keeps off the link while Faults works** (Cat Clusters 0.46.0, `shared/diag_quiet.js`; nothing in Faults knows of it). The car's one diagnostic transport takes one request at a time and turns the next one away. While the car stands with the engine off (both known, both exactly 0), Cat Clusters
+  sends nothing for 6 minutes after a change of `pack.json` (the page opened) or `out.json` (a full read), nor for 40 s after an answer to 19, 14 or 10, which only another tester can have asked for. It looks at the files' times and never opens them. `hud.js` asks at each tick, the kit's link again before every
+  attempt, retries too (`hold` of `readonly-diag.js`); a request held back is "not sent", not a unit's silence. With the engine running nothing changes. So a new writer of either file, or a new name for one, has to be told to `diag_quiet.js` as well.
 - **An entry without words says why** (0.2.0): `in.json` has `link` (how it stands with the list) and `none` (each code's reason), `handoff.js` `why()` makes one of them out of both, `text.js` has a line and an advice for every one. A list with a code whose words may still come is asked about again.
 - **A title is not a cause.** Our own table's words (`fault_table.js`) are the sentence itself. Of a code with BMW's title only, the page says what is certain (which unit, now or before), then BMW's title as BMW's words, then that the title does not name the cause. Nothing is made up between the two.
 - **That it can wait is said only where our table has judged the code** (`meaning.js` `careOf()`): anything else that is there now is «Покажи мастеру», and «скорее» when it is the airbags, the brakes, the steering, or the unit asks for a warning lamp (status bit 7), which the first page says too.
@@ -434,6 +438,7 @@ An app of its own because it writes to the car: Cat Clusters keeps the kit's rea
 node tools/faults_clear_check.js              # every condition of the gate, the bytes sent, who can reach the clear
 node tools/faults_app_check.js --png DIR      # the app's own main.js on a made-up car (tools/lib/fake_car.js), every page in two languages
 node tools/faults_job_check.js                # the hand-off, both sides, over a real TLS connection; the private pack
+node tools/diag_quiet_check.js                # Cat Clusters' readouts beside a read and a clear of Faults on one transport: not one request between (ROOT=<tree>: of another tree)
 node tools/faults_e2e_check.js                # the app, the hand-off, the uploader, a real receiver, what the phone gets (Receiver 0.46.0; --receiver TREE for another tree's)
 python3 tools/icons/cat_faults_icon.py        # draws the icon
 ```

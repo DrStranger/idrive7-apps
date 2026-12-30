@@ -1875,6 +1875,8 @@ class HudApp {
      * (its wake() at a trip's start tries quiet units as background steps too). Every value read goes to its put(id, v)
      * too (boost in bar relative, intake C, fuelPct %, baro kPa, the rest in sensors.js units). Nothing else changes:
      * one request at a time, boost first, nothing in demo, the 400 ms tick.
+     * 0.46.0: nothing at all leaves while the car stands with the engine off and the app Faults is at work (diag_quiet.js): looked at here
+     * at each tick, and by the link itself before every attempt, for one tick may ask several units in a row.
      */
     _startDme() {
         if (this.dmeOff) return;
@@ -1894,13 +1896,18 @@ class HudApp {
         const dme = this.config.dme;
         const hasBoost = !!(dme && Array.isArray(dme.boost) && dme.boost.length);
         const hasIntake = !!(dme && Array.isArray(dme.intake) && dme.intake.length);
-        let rd = null, link = null, busy = false, baro = 101.3, baroAt = 0, intakeAsk = 0, hvAsk = 0, hvMiss = 0, fuelAsk = 0, fuelMiss = 0;
+        let rd = null, link = null, quiet = null, busy = false, baro = 101.3, baroAt = 0, intakeAsk = 0, hvAsk = 0, hvMiss = 0, fuelAsk = 0, fuelMiss = 0;
         try {
             // the kit's read-only link: anything but a read (22 / OBD 01) is refused before it leaves the head unit.
             // silentAfter Infinity: never skip a unit that stopped answering; the retry timers below pace that.
             const { ReadOnlyDiag } = require('./kit/readonly-diag');
             const { DidReader, DidPoller } = require('./kit/dids');
-            link = new ReadOnlyDiag(this.ctx.signals, this.log, { silentAfter: Infinity });
+            try {
+                const DiagQuiet = require('./diag_quiet');
+                quiet = this.diagQuiet = new DiagQuiet({ car: () => (this.demo && this.demo.real) || this.car, log: this.log });      // the real car's, never the demo's
+            } catch (e) { this.log.warn('diag link: no quiet for Faults: ' + (e && e.message || e)); }
+            link = new ReadOnlyDiag(this.ctx.signals, this.log, { silentAfter: Infinity, hold: quiet ? () => quiet.held() : null });
+            if (quiet) link.frames((uds) => quiet.heard(uds));
             Promise.resolve().then(() => link.init()).catch((e) => this.log.info('engine unit link not available: ' + (e && e.message || e)));
             rd = new DidReader(link, { ecu: (dme && dme.ecu) || 18 });
             // the readouts: each sensor's candidates (app.json config.dme.<id> replaces sensors.js's), its own pace
@@ -1960,7 +1967,7 @@ class HudApp {
             const wantIntake = hasIntake && (any((e) => e.needsIntake) || recMs('intake') > 0) && now - intakeAsk >= 2000;   // a temperature: every 2 s is plenty
             const wantHv = any((e) => e.needsHv) && now - hvAsk >= (hvMiss >= 3 ? HV_RETRY_MS : HV_EVERY_MS);
             const wantFuel = (any((e) => e.needsFuel) || recMs('fuelPct') > 0) && now - fuelAsk >= (fuelMiss >= 3 ? FUEL_RETRY_MS : FUEL_EVERY_MS);
-            if (busy || this.car.data().demo) return;
+            if (busy || this.car.data().demo || (quiet && quiet.held())) return;
             const wantPoll = poll.due(now);
             if (!wantBoost && !wantIntake && !wantHv && !wantFuel && !wantPoll) return;
             busy = true;

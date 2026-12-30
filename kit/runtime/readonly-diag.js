@@ -64,6 +64,9 @@ class ReadOnlyDiag {
         diag.busyMs = (opts && opts.busyMs) || 100;
         diag.busyLog = false;
         LINKS.set(this, diag);
+        // hold() true: nothing leaves now, asked right before every attempt (another app needs the link for itself); such a
+        // request resolves with undefined (not sent), as a cancelled one
+        this.hold = opts && typeof opts.hold === 'function' ? () => { try { return opts.hold() === true; } catch (e) { return false; } } : null;
         this.log = log;
         this.gapMs = (opts && opts.gapMs) || 25;
         this.silentAfter = (opts && opts.silentAfter) || 5;
@@ -81,6 +84,9 @@ class ReadOnlyDiag {
     /** how often the transport said busy so far */
     get busy() { return LINKS.get(this).busy; }
 
+    /** fn(uds, ecu) at every answer on the link, also those another app asked for (every app hears every one). */
+    frames(fn) { LINKS.get(this).on('frame', (f) => fn(f.uds, f.ecu)); }
+
     /** Has this unit stopped answering? (skipped until wake()) */
     silent(target) { return (this.misses[target] || 0) >= this.silentAfter; }
     wake(target) { if (target === undefined) this.misses = {}; else delete this.misses[target]; }
@@ -94,9 +100,14 @@ class ReadOnlyDiag {
         try { check(target, sid, d, false); } catch (e) { return this.blocked(e); }
         if (this.silent(target)) return Promise.resolve(null);
         return this.queue(async () => {
+            if (this.hold && this.hold()) return undefined;
             this.stats.sent++;
             const t0 = Date.now();
-            const uds = await LINKS.get(this).physical(target, sid, d, timeoutMs || 1500, accept);
+            let uds;
+            try { uds = await LINKS.get(this).physical(target, sid, d, timeoutMs || 1500, accept, this.hold ? { hold: this.hold } : undefined); } catch (e) {
+                if (e && e.held) return undefined;           // held back between two tries: the unit was not asked
+                throw e;
+            }
             if (uds) { this.stats.ms += Date.now() - t0; this.stats.timed++; }
             if (!uds) {
                 this.stats.missed++;
@@ -135,8 +146,13 @@ class ReadOnlyDiag {
         const d = DISCOVER.slice();
         try { check(ALL, 0x22, d, true); } catch (e) { return this.blocked(e); }
         return this.queue(async () => {
+            if (this.hold && this.hold()) return undefined;
             this.stats.sent++;
-            const replies = await LINKS.get(this).functional(0x22, d, Object.assign({ idleMs: 3000, maxMs: 15000 }, opts));
+            let replies;
+            try { replies = await LINKS.get(this).functional(0x22, d, Object.assign({ idleMs: 3000, maxMs: 15000 }, opts, this.hold ? { hold: this.hold } : {})); } catch (e) {
+                if (e && e.held) return undefined;
+                throw e;
+            }
             const out = new Map();
             replies.forEach((u, addr) => {
                 out.set(addr, u[0] === 0x62 && u[1] === 0xF1 && u[2] === 0x50 && u.length >= 6 ? hex(((u[3] << 16) | (u[4] << 8) | u[5]) >>> 0, 6) : '');

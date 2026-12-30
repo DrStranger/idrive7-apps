@@ -100,8 +100,8 @@ function engineLine(p, v) {
     if (gone) return { text: L('Map engine: not installed, update the app in the Store'), warn: true };
     return { text: L('Map engine: Maps on cluster, in the Store it is a row of Head-unit tools'), warn: false };
 }
-/** When, in the car's local time ("today at 14:05": page_recorder.js when, loaded with care); '' when it can't be said. */
-function whenText(p, ms) { try { return require('./page_recorder').when(p, ms) || ''; } catch (e) { return ''; } }
+/** When, in the car's local time ("today at 14:05": when.js, loaded with care); '' when it can't be said. */
+function whenText(p, ms) { try { return require('./when').when(p, ms) || ''; } catch (e) { return ''; } }
 /** BMW's last real warning, how to test it, or that the themes don't show them: [{ text, warn, red }]. */
 function warningLines(p) {
     const c = p.E.cluster, a = c && c.hud && c.hud.alerts;
