@@ -9,11 +9,12 @@ Newest first. Dates are when the build was pushed.
   - **The page says what runs.** «Проба» spoke of a demo drive also after it had stopped. Now it says that the drive is over and the theme stays, or that the display shows the car's own data, or, when BMW has locked the display, that the theme is not on it now and the seconds stand. A drive without a message still ends about 3 seconds before the trial, as before.
   - **One trial at a time, said before.** Picking a theme for the other display ends the trial that runs, as before; the question says so first, also for an own dashboard.
   - **A short lock of the HUD by BMW** (0.7 s, held by nobody) no longer ends a HUD layout's trial, and a display on BMW's own no longer counts as taken by another app. When another app really has it, nothing changed; nor does a trial begin on a display that is behind other content nobody has named yet.
+  - **A newer version of your own dashboard**, the one you have chosen, now begins its trial by itself in P also while the cluster is on BMW's own or our picture is only on its way, not just when it is already showing; the seconds count once it is seen.
   - **The theme goes to the right drive mode.** Half a minute into a drive, which is in SPORT by then, a theme picked «for now» was written for SPORT and not for the car's own mode.
   - What may be shown on the road is as it was: P, 60 seconds on the glass, and the end of a trial that can't be seen.
   - For developers: the log has the second of the trial at which a drive stopped, did not begin or went on, the number of BMW's message, and the setting a trial is for.
-  - Not checked on a car yet: none of this has run on one. That a message or the end of the script is what broke off the drives seen in a car is a conclusion from the code; there is no log of that evening.
-  - Checks, 0 failed: `theme_guard_check` 269, `user_dash_check` 199, page_check 678.
+  - Not checked on a car yet: none of this has run on one. That a message or the end of the script is what broke off the drives seen in a car is a conclusion from the code; there is no log of it.
+  - Checks, 0 failed: `theme_guard_check` 271, `user_dash_check` 200, page_check 678.
 
 ## Dec 29 2026
 

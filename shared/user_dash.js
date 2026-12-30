@@ -530,15 +530,12 @@ class UserDash {
      */
     static keep(h, t, log, on, rest) {
         if (t.auto) return;
-        const runs = h.demoPlaying(), last = h.demo.last;
+        const runs = h.demoPlaying(), last = h.demo.last, a = UserDash.alertsOf(h);
+        if (a && t.calm) t.calm = t.calm.filter((n) => a.listed.indexOf(n) >= 0 && a.ccShow.indexOf(n) < 0);      // each tick, a locked slot's too
         if (t.ran && !runs) log.info('trial: the demo drive is over at ' + Math.round(t.up / 1000) + ' s, ' + Math.round(rest / 1000) + ' s left: ' + last);
         t.ran = runs;
         if (runs || t.broken || rest < KEEP_MS || (last && !GOES_ON.test(last)) || !h.guardShown()) return;
-        const a = UserDash.alertsOf(h);
-        if (a) {
-            t.calm = t.calm.filter((n) => a.listed.indexOf(n) >= 0 && a.ccShow.indexOf(n) < 0);
-            if (a.realNow() || a.raised().red || a.plates().some((n) => t.calm.indexOf(n) < 0)) return;
-        }
+        if (a && (a.realNow() || a.raised().red || a.plates().some((n) => t.calm.indexOf(n) < 0))) return;
         if (h.demoBlocked() !== null || h.alertsDemoPlaying() || h.camsDemoPlaying()) return;
         UserDash.show(h, t, log, on, DemoShow.SHOW_MS - rest);
     }

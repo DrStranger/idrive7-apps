@@ -662,6 +662,11 @@ T[15] = async () => {
     { const C = await mk(), two = (a, b) => C.h.alerts.cc({ numberCheckControlMessage1: a, numberCheckControlMessage2: b, numberCheckControlMessage3: 0 }); two(21, 0); await C.wait(32000); await C.choose('panel', 'gt3', 5000); const a = C.h.demoPlaying(); two(21, 14); await C.wait(3000); const b = C.h.demoPlaying(); two(21, 0); await C.wait(1000);
         const c = C.h.demoPlaying(); two(0, 0); await C.wait(1000); two(21, 0); await C.wait(14000); const d = C.h.demoPlaying(), e = C.h.alerts.realNow(); two(0, 0); await C.wait(1000);
         ok(a && !b && c && !d && e === null && C.h.demoPlaying(), '15 a message that stood there before the pick does not keep the drive away; one that comes anew does, until it is gone', J([a, b, c, d, e])); C.stop(0); }
+    for (const [t, name] of [['panel', 'gt3'], ['hud', 'boost']]) {
+        const C = await mk(), h = t === 'panel' ? C.h : C.hud; cc(C, 21); await C.wait(32000); await C.choose(t, name, 5000); const a = h.demoPlaying(); tell(C, t, 'waiting', 'none'); await C.wait(500); cc(C, 0); await C.wait(500); cc(C, 21); await C.wait(14000);
+        tell(C, t, 'shown', 'us'); let ran = 0; for (let i = 0; i < 80; i++) { await C.wait(250); if (h.demoPlaying()) ran += 250; } const box = C.h.alerts.realNow(), on = !!C.g.trial; cc(C, 0); await C.wait(1000); const c = h.demoPlaying(), r = await follow(C, h);
+        ok(a && box === null && on && ran === 0 && c && r.on && r.v === 0, '15 ' + name + ' (' + t + '): a message that stood there before the pick goes and comes back while the slot is locked: no drive beside it, it goes on once the message is gone', J([a, box, on, ran, c, r])); C.stop(0);
+    }
     { const C = await mk(); await C.choose('hud', 'boost', 10000); const a = C.g.view().trial.dark; tell(C, 'hud', 'waiting', 'none'); await C.wait(700); const b = C.g.view().trial.dark; await C.wait(1300); const c = C.g.view().trial; await C.wait(5000); const d = C.g.view().trial; tell(C, 'hud', 'shown', 'us'); await C.wait(500); const e = C.g.view().trial;
         ok(a === false && b === false && c.dark === true && d.dark === true && c.left === d.left && e.dark === false && e.left < d.left, '15 a lock of the HUD\'s slot that stays: the page is told that nothing shows, the seconds stand', J([a, b, c, d, e])); C.stop(0); }
     for (const begun of [false, true]) {
