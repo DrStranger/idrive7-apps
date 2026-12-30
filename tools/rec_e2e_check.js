@@ -471,6 +471,7 @@ async function checkMain() {
     let made = null;
     class SpyRec extends TripRecorder {
         constructor(o) { super(o); made = this; this.spy = o; EV.push('rec new'); }
+        hooks() { const own = super.hooks(), see = (k) => (...x) => { this.asked.push([k].concat(x)); own[k].apply(own, x); return 700; }; this.asked = []; return { want: see('want'), put: see('put'), poll: see('poll') }; }
         start() { EV.push('rec start'); return super.start(); }
         stop() { EV.push('rec stop'); return super.stop(); }
     }
@@ -485,7 +486,12 @@ async function checkMain() {
             '0 main.js: the recorder on the engines\' one SignalHub, with the kit\'s settings, the data folder, app.json and the uploader');
         ok(r.S.watches[IF.CDS] === 1 && RecSignals.CORE.every((w) => r.S.watches[w[0]] === 1) && !r.S.watches[IF.POS],
             '0 main.js: made in the same synchronous pass, so its fields join the engines\' one subscription per interface', JSON.stringify(r.S.watches));
-        ok(r.huds.every((h) => h.recHooks && typeof h.recHooks.want === 'function' && h.recHooks === made.hooks()), '0 main.js: both engines get the recorder\'s hooks (hud.js recHooks)');
+        ok(r.huds.every((h) => h.recHooks && typeof h.recHooks.want === 'function' && h.recHooks === r.huds[0].recHooks), '0 main.js: both engines get the same hooks (hud.js recHooks)');
+        {   // since 0.46.0 through link_desk.js: what the engines ask and say reaches the recorder's as it is
+            const seen = made.asked, h = r.huds[1].recHooks, w = h.want('oilLevel');
+            h.put('oilLevel', 5, 99); h.poll(null);
+            ok(w === 700 && JSON.stringify(seen) === '[["want","oilLevel"],["put","oilLevel",5,99],["poll",null]]', '0 main.js: ... which are the recorder\'s', JSON.stringify(seen));
+        }
         made.spy.log.info('hello');
         ok(r.logs.indexOf('info [rec] hello') >= 0, '0 main.js: the recorder\'s log lines are tagged [rec]', r.logs.join(' | '));
         // made in the engines' pass (after both engines, before they start); started after them, before the page

@@ -26,6 +26,7 @@
  */
 const PT = require('./page_text');
 const S = require('./page_style');
+const PL = require('./page_link');
 
 const L = PT.L;
 const X = S.X, BW = S.BW;
@@ -91,6 +92,8 @@ function codeText(c) {
 function tileState(p) {
     const v = p && p.rec ? viewOf(p) : null;
     if (!v) return { text: L('not available'), warn: true };
+    const lk = PL.viewOf(p);
+    if (lk && lk.silent) return { text: L('Cat Link is silent'), warn: true };
     const up = upOf(v);
     if (!hostOf(v) || up.state === 'noserver') return { text: L('not set'), warn: false };
     if (refusedOf(p, up)) return { text: L('did not accept the car'), warn: true };
@@ -246,10 +249,11 @@ const server = {
             p.note(cv, X, y + 12, L('The code shows when iDrive has internet'), CW, { lines: 2 });
         }
         // right: what it gives, then the buttons
-        p.label(cv, XR, 78, L('WHAT IT GIVES'), CW);
-        p.note(cv, XR, 116, L('The camera base (only to a paired car), the app\'s and the map\'s logs after a trip, and the trips while Recorder is on.'), CW, { lines: 3 });
+        // (0.46.0: with Cat Link in the car, who records, in its place)
+        if (!PL.block(p, cv, XR, 78, CW, stopped)) p.label(cv, XR, 78, L('WHAT IT GIVES'), CW);
+        if (!PL.viewOf(p)) p.note(cv, XR, 116, L('The camera base (only to a paired car), the app\'s and the map\'s logs after a trip, and the trips while Recorder is on.'), CW, { lines: 3 });
         // 0.37: the search for a known Wi-Fi, and the button that looks now (parked)
-        const wf = there && host ? wifiLine(view.wifi, view.on === true, up.paired === true) : null;
+        const wf = there && host ? wifiLine(view.wifi, view.on === true || PL.given(p, 'rec'), up.paired === true) : null;
         if (wf) {
             p.label(cv, XR, 240, L('WI-FI'), CW);
             p.tx(cv, wf.text, XR, 280, 24, wf.warn ? C.amber : C.text, { font: 'bold', maxW: CW });

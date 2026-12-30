@@ -12,6 +12,9 @@
  *
  *   const job = new FaultsJob({ up, dataDir, log });  job.start();  job.stop()
  *
+ * 0.46.0, for the app Cat Link, which takes this job over (shared/link_desk.js): o.mute: silent towards Faults until the server knows this car, and no
+ * member `pack` until the server has said that it has none, for Faults throws its own away at pack: null. leave(): our folder goes, the other app makes its own.
+ *
  * Without Faults nothing happens: one stat of a folder that is not there, every 15 s. Without a paired server its list is not looked at: the
  * page there is told `off`, and that is all.
  *
@@ -121,6 +124,9 @@ class FaultsJob {
     constructor(o) {
         const base = o.base || BASE;
         this.up = o.up || null;
+        this.mute = o.mute === true;
+        this.told = !this.mute;                                 // the server has said which pack it has, or that it has none
+        this.over = false;                                      // stopped: an answer still on its way writes nothing any more
         this.log = o.log || null;
         this.outDir = path.join(base, OUT_DIR);
         this.inDir = path.join(base, IN_DIR);
@@ -164,6 +170,11 @@ class FaultsJob {
         this.timer = null;
         if (this.remove) this.remove();
         this.remove = null;
+        this.over = true;
+    }
+    leave() {
+        ['in.json', 'in.json.tmp', 'pack.bin', 'pack.bin.tmp'].forEach((f) => { try { fs.unlinkSync(path.join(this.inDir, f)); } catch (e) { /* none there */ } });
+        try { fs.rmdirSync(this.inDir); } catch (e) { /* not ours, or none */ }
     }
 
     _load() {
@@ -172,7 +183,7 @@ class FaultsJob {
         if (isTime(j.done)) this.done = j.done;
         const out = listOf(j.out);
         if (out && out.at !== this.done) this.out = out;
-        if (typeof j.pack === 'string' && Pack.TAG.test(j.pack)) this.pack = j.pack;
+        if (typeof j.pack === 'string' && Pack.TAG.test(j.pack)) { this.pack = j.pack; this.told = true; }
         const held = this.pack && readPlain(this.packFile, Pack.MAX, process.getuid()), h = held && Pack.whole(held);
         if (h && h.tag === this.pack) this.held = h.tag;
         const more = plain(j.more) && isInt(j.more.n, 0, AGAIN.length - 1) ? listOf(j.more.out) : null;
@@ -197,6 +208,7 @@ class FaultsJob {
             const dir = fs.lstatSync(this.outDir);
             if (!dir.isDirectory() || (dir.mode & 0o022)) return;
             if (!this._ready()) {
+                if (this.mute && !this.told && !this.back) return;
                 // (right after a start the link has not read yet which server it has)
                 if (++this.off === 2) { if (this.pack || this.held) { this._offered(null); this._save(); } this._hand(); }
                 return;
@@ -292,6 +304,7 @@ class FaultsJob {
     /* ---------------- the private pack ---------------- */
     /** The server's word: a tag, true (as it is), anything else: none. */
     _offered(tag) {
+        this.told = true;
         if (tag === true) return;
         const now = typeof tag === 'string' && Pack.TAG.test(tag) ? tag : null;
         if (now === this.pack) return;
@@ -340,9 +353,10 @@ class FaultsJob {
 
     /** The texts, and how it stands with the rest, into our own folder: made by us, no link, nobody else can write to it. */
     _hand() {
+        if (this.over) return undefined;
         try {
             const back = this.back || { at: this.done, texts: {}, none: {} }, link = this.off > 1 ? 'off' : this.out ? (this.late ? 'late' : 'wait') : back.refused ? 'refused' : 'done';
-            const text = JSON.stringify({ v: 1, at: this.out ? this.out.at : back.at, texts: back.texts, link, none: back.none, pack: this.pack });
+            const text = JSON.stringify({ v: 1, at: this.out ? this.out.at : back.at, texts: back.texts, link, none: back.none, pack: this.told ? this.pack : undefined });
             let st = null;
             try { st = fs.lstatSync(this.inDir); } catch (e) { st = null; }
             if (!st) { fs.mkdirSync(this.inDir, 0o755); fs.chmodSync(this.inDir, 0o755); st = fs.lstatSync(this.inDir); }
@@ -355,6 +369,7 @@ class FaultsJob {
     }
     /** (After _hand(), which has looked whose folder it is.) */
     _put(name, bytes) {
+        if (this.over) return;
         const st = fs.lstatSync(this.inDir), file = path.join(this.inDir, name), tmp = file + '.tmp';
         if (!st.isDirectory() || st.uid !== process.getuid() || (st.mode & 0o022)) return;
         try { fs.unlinkSync(tmp); } catch (e) { /* none there */ }

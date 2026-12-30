@@ -138,6 +138,7 @@ class Cams {
         this.log = o.log && typeof o.log === 'object' ? o.log : null;
         this.hub = o.hub || null;
         this.settings = o.settings || null;
+        this.givenFn = typeof o.given === 'function' ? o.given : null;
         this.dataDir = typeof o.dataDir === 'string' && o.dataDir ? o.dataDir : null;
         this.dir = this.dataDir ? path.join(this.dataDir, 'cams') : null;
         this.appDir = typeof o.appDir === 'string' && o.appDir ? o.appDir : null;
@@ -304,10 +305,14 @@ class Cams {
 
     _setting(key) { try { return this.settings && typeof this.settings.get === 'function' ? this.settings.get(key) : undefined; } catch (e) { return undefined; } }
 
+    /** 0.46.0: Cat Link decides on the cameras (shared/link_desk.js): then this service rests as with camsOn off. */
+    _given() { try { return this.givenFn ? this.givenFn() === true : false; } catch (e) { return false; } }
+    roles() { this._apply(false); }
+
     _apply(first) {
         if (this.stopped) return;
         try {
-            const on = this._setting('camsOn') !== false;
+            const on = this._setting('camsOn') !== false && !this._given();
             this.kinds = { fixed: this._setting('camsFixed') !== false, red: this._setting('camsRed') !== false, avg: this._setting('camsAvg') !== false,
                 mobile: this._setting('camsMobile') !== false };
             const w = this._setting('camsWarn');

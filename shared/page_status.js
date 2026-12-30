@@ -54,6 +54,7 @@
 const fs = require('fs');
 const path = require('path');
 const PT = require('./page_text');
+const PL = require('./page_link');
 const sensors = require('./sensors');
 
 const L = PT.L;
@@ -389,7 +390,7 @@ class PageStatus {
     askComfort() {
         const p = this.p, c = p.E.cluster, still = () => this._comfort();
         // cameras shown on the cluster alone: BMW's own has none
-        const cams = p.kget('camsOn') === true && p.kget('camsWhere') === 'cluster';
+        const cams = p.kget(PL.camsKey(p)) === true && p.kget('camsWhere') === 'cluster';
         this._askCard('T6', still, {
             title: L('Show BMW with the map in COMFORT?'),
             lines: [L('The cluster changes by itself with the drive mode button. {0} stays in SPORT', p.themeName(c, p.get(c, 'inSport')))]

@@ -13,7 +13,7 @@ The RHMI layout (application.xml + uiDescription.json) is GENERATED from the
 "screens" + "settings" in app.json, using only widget templates that BMW's own
 apps use on this firmware (see reference/rhmi-widget-cells.md).
 """
-import base64, gzip, json, os, re, shutil, sys, tarfile, tempfile, uuid, zlib
+import base64, gzip, json, os, re, shutil, subprocess, sys, tarfile, tempfile, uuid, zlib
 from xml.sax.saxutils import escape
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pack_data  # noqa: E402
@@ -793,6 +793,7 @@ def build(app_id, language='en'):
     json.dump(meta, open(os.path.join(stage, 'meta.json'), 'w', encoding='utf-8', newline='\n'), indent=1)
 
     room_on_the_unit(src, pkg['oapAppSettings']['maxDiskUsage'])
+    under_the_ceiling(app_id, src)
 
     # --- archives ---
     os.makedirs(DIST, exist_ok=True)
@@ -829,6 +830,19 @@ def room_on_the_unit(src, limit):
         raise SystemExit('maxDiskUsage %.1f MiB is too small: the unit needs %.1f MiB for this package (twice the package, an '
                          'update lies beside the version it replaces, and 1 MiB each of its own). Raise it in app.json, or '
                          'leave it out for the default 20 MiB.' % (limit / 1048576, need / 1048576))
+
+
+def under_the_ceiling(app_id, src):
+    """Stops the build of an app that grew past its numbers in tools/ceiling.json (tools/ceiling_check.js: views, settings, bytes).
+    The Store's own build on the car has no tools/ folder: what it builds has passed here before the release."""
+    top, check = os.path.join(ROOT, 'tools', 'ceiling.json'), os.path.join(ROOT, 'tools', 'ceiling_check.js')
+    if not (os.path.exists(top) and os.path.exists(check)):
+        return
+    with open(top, encoding='utf-8') as f:
+        if app_id not in json.load(f):
+            return
+    if subprocess.call(['node', check, src]) != 0:
+        raise SystemExit(app_id + ' is over its ceiling: take something out, or raise tools/ceiling.json and say why in the commit')
 
 
 def gz_header_free(path):

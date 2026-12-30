@@ -36,6 +36,7 @@
  */
 const PT = require('./page_text');
 const S = require('./page_style');
+const PL = require('./page_link');
 
 function load(name) { try { return require(name); } catch (e) { return null; } }
 const CC = load('./cams_countries');
@@ -64,6 +65,16 @@ function serverLine(p) { return SV && typeof SV.tileValue === 'function' ? Strin
 
 /* ---------------- what the card and the views read ---------------- */
 function showOf(p) { return p && p.cams ? p.cams : null; }
+/** 0.46.0: Cat Link decides on the cameras (cams_remote.js) and something is wrong there: its words; null: all well, or they are ours. */
+function linkWords(p, v) {
+    if (!v || !v.link) return null;
+    const w = PL.viewOf(p);
+    if (!w || w.silent || (v.pos && v.pos.state === 'absent' && !w.starting && !w.holds.cams)) return { card: L('Cat Link is silent: no camera warnings'), text: L('Cat Link is silent'), note: L('No camera warnings. Take them back: More › Server'), warn: true };
+    if (w.starting || w.back) return { card: L('waiting for Cat Link'), text: L('Waiting for Cat Link'), note: L('It decides on the cameras now.'), warn: false };
+    if (v.data.src === 'none') return { card: L('no camera base'), text: L('No camera base'), note: L('Look into Cat Link.'), warn: true };
+    if (v.pos.state === 'absent') return { card: L('no position from the car'), text: L('No position from the car'), note: L('Look into Cat Link.'), warn: true };
+    return null;
+}
 /** The service's view(), or null: the display or the service did not start. */
 function viewOf(p) {
     const s = showOf(p);
@@ -130,7 +141,8 @@ function cardLine(p) {
     if (!s || !s.cams || !v) return { text: L('failed to start'), tone: 'amber' };
     const c = cfgOf(p);
     if (!c.on) return { text: L('switched off'), tone: 'grey' };
-    const d = v.data || {}, dl = v.dl || {};
+    const d = v.data || {}, dl = v.dl || {}, lk = linkWords(p, v);
+    if (lk) return { text: lk.card, tone: lk.warn ? 'amber' : 'grey' };
     if (noKey(v)) {
         if (dl.state === 'refused') return { text: L('the server did not accept the car'), tone: 'amber' };
         if (dl.state === 'pairing') return { text: L('waiting for the server to accept the car'), tone: 'grey' };
@@ -148,6 +160,7 @@ function cardLine(p) {
     }
     if (nowhere(p, c, routeOf(p))) return { text: L('on · nowhere to show: BMW\'s own cluster is up'), tone: 'amber' };
     if (pos === 'wait') return { text: L('waiting for the car\'s position'), tone: 'grey' };
+    if (v.link) return { text: L('on · Cat Link decides'), tone: 'green' };
     if (d.src === 'base') return { text: L('on · built-in base: Serbia and neighbours'), tone: 'green' };
     if (isNum(d.ageDays) && d.ageDays >= 7) return { text: L('on · server base not updated since {0}', dateOf(p, d.checked)), tone: 'amber' };
     return { text: L('on · base from the server of {0}', dateOf(p, builtMs(d))), tone: 'green' };
@@ -222,7 +235,8 @@ function lines(p, cv, x, y, ls, size, color, w, o) {
 function stateOf(p, v, c, route) {
     if (!showOf(p) || !showOf(p).cams || !v) return [L('The cameras did not start'), C.amber, L('Details: More › About')];
     if (!c.on) return [L('Switched off'), C.dim, L('Turn on to be warned of cameras ahead.')];
-    const d = v.data || {}, dl = v.dl || {};
+    const d = v.data || {}, dl = v.dl || {}, lk = linkWords(p, v);
+    if (lk) return [lk.text, lk.warn ? C.amber : C.dim, lk.note];
     if (noKey(v)) {
         if (dl.state === 'refused') return [L('The server did not accept the car'), C.amber, L('Cameras off, their base deleted: More › Server')];
         if (dl.state === 'pairing') return [L('Waiting for the server'), C.dim, L('Accept the car\'s code on the server: More › Server')];
@@ -406,7 +420,7 @@ function leftColumn(p, cv, v, c, route) {
     // the second line: one line, down to 20 px, never cut (page_check)
     p.tx(cv, st[2], X, 56 + 52, 22, C.dim, { maxW: CW, min: 20 });
     let y = 120;
-    y = p.toggleRow(cv, X, y, CW, L('Warn of speed cameras'), c.on, () => p.kset('camsOn', !c.on), 'set:camsOn', RH);
+    y = p.toggleRow(cv, X, y, CW, L('Warn of speed cameras'), c.on, () => p.kset(PL.camsKey(p), !c.on), 'set:camsOn', RH);
     const WH = [['both', L('the cluster and HUD')], ['cluster', L('the cluster')], ['hud', L('HUD')]];
     const wh = WH.find((o) => o[0] === c.where) || WH[0];
     y = p.pickRow(cv, X, y, CW, L('Show on'), wh[1], () => p.pick({ title: L('Show on'), options: WH, value: c.where, set: (x) => p.kset('camsWhere', x) }), 'set:camsWhere', RH);
@@ -414,10 +428,11 @@ function leftColumn(p, cv, v, c, route) {
     const WA = [['auto', L('By speed: 15 s, at least 300 m')], [300, L('{0} m', 300)], [500, L('{0} m', 500)], [1000, L('{0} m', 1000)]];
     const wv = warn === undefined || warn === null || warn === 'auto' ? 'auto' : Number(warn);
     const wo = WA.find((o) => o[0] === wv);
-    y = p.pickRow(cv, X, y, CW, L('Warn from'), wv === 'auto' || !wo ? L('by speed') : wo[1], () => p.pick({ title: L('Warn from'), options: WA, value: wv, set: (x) => p.kset('camsWarn', x) }), 'set:camsWarn', RH);
+    if (!v || !v.link) y = p.pickRow(cv, X, y, CW, L('Warn from'), wv === 'auto' || !wo ? L('by speed') : wo[1], () => p.pick({ title: L('Warn from'), options: WA, value: wv, set: (x) => p.kset('camsWarn', x) }), 'set:camsWarn', RH);
     const TO = [0, 3, 5, 10].map((n) => [n, L('{0} km/h', n)]);
     const to = TO.find((o) => o[0] === c.tol) || TO[2];
     y = p.pickRow(cv, X, y, CW, L('Red when over by'), to[1], () => p.pick({ title: L('Red when faster than the limit by'), options: TO, value: c.tol, set: (x) => p.kset('camsTol', x) }), 'set:camsTol', RH);
+    if (v && v.link) return;            // 0.46.0: which ones, and from where on, is Cat Link's
     // «КАКИЕ» and the four chips (a smaller font when they don't fit the column)
     p.label(cv, X, y + 18, L('WHICH'), CW);
     const chip = (k, word) => { const on = p.kget(k) !== false; return { text: word, on, run: () => p.kset(k, !on), key: 'set:' + k }; };
@@ -462,6 +477,12 @@ function demoBlock(p, cv, x, y, w) {
  * two-line ones keep one line.
  */
 function rightColumn(p, cv, v, c, route, vv) {
+    if (v.link) {
+        const y = lines(p, cv, XR, 56 + 24, [L('Cat Link decides on the cameras')], 24, C.text, CW, { font: 'bold' }) - 24;
+        lines(p, cv, XR, y + 8 + 22, fitLines(p, cv, L('The base, the countries, which cameras and from where on: in Cat Link. Cat Clusters shows them.'), 22, CW, 3), 22, C.dim, CW);
+        p.pickRow(cv, XR, y + 124, CW, L('Server'), serverLine(p), SV && typeof SV.open === 'function' ? () => { safe(() => SV.open(p), false); } : null, 'cams:server', RH, { color: C.text });
+        return;
+    }
     if (noKey(v)) { noKeyColumn(p, cv, v); return; }
     const ops = [];                          // [kind, ...]: drawn after the height is known
     const plan = (max2) => {

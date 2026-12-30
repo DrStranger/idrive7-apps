@@ -190,6 +190,7 @@ class TripRecorder {
     _init(o) {
         this.hub = o.hub || null;
         this.settings = o.settings && typeof o.settings.get === 'function' ? o.settings : null;
+        this.givenFn = typeof o.given === 'function' ? o.given : null;
         this.log = o.log && typeof o.log === 'object' ? o.log : null;
         this.clock = o.clock && typeof o.clock.offset === 'function' ? o.clock : null;
         this.dataDir = typeof o.dataDir === 'string' && o.dataDir ? o.dataDir : null;
@@ -481,7 +482,11 @@ class TripRecorder {
     _setting(key) {
         try { return this.settings ? this.settings.get(key) : undefined; } catch (e) { return undefined; }
     }
-    _recOn() { return this._setting('recOn') === true; }
+    /** (0.46.0: given to Cat Link, it stays off whatever the setting says, for the setting has more than one door: shared/link_desk.js.) */
+    _recOn() { return this._setting('recOn') === true && !this._given(); }
+    _given() { try { return this.givenFn ? this.givenFn() === true : false; } catch (e) { return false; } }
+    /** Who records has changed. */
+    roles() { this._recOnChanged(); }
 
     _recOnChanged() {
         const on = this._recOn();

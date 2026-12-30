@@ -45,6 +45,18 @@ function menu() {
 // 0.38: they never speak of removing the old map app: only the card on the main screen does, once it is safe (page_status.js)
 const NEWS = [
     {
+        v: '0.46',
+        head: () => L('Faults works undisturbed'),
+        items: () => [
+            [L('Faults reads and erases without being turned away'), L('With the engine off, Cat Clusters asks the car nothing while Faults works')],
+            [L('Readouts from the engine unit pause for up to 6 minutes then'), L('They come back by themselves; with the engine running nothing changes')],
+            [L('The rest is as it was'), L('Not tried in a car yet')],
+        ],
+        todo: () => [
+            L('Parked, with the engine off: open Faults and let it read'),
+        ],
+    },
+    {
         v: '0.45.3',
         head: () => L('themes stay after a switch-on, cameras no longer get lost'),
         items: () => [
@@ -68,20 +80,6 @@ const NEWS = [
         ],
         todo: () => [
             L('Stopped, with the lever in P: begin a trial and stay for its 60 seconds'),
-        ],
-    },
-    {
-        v: '0.45.1',
-        head: () => L('the {0} theme drawn anew, the cluster guarded', L('Map')),
-        items: () => [
-            [L('In 0.45.0 the {0} theme could restart the cluster on the road. It is drawn anew', L('Map')), L('Not tried in a car yet: its first time is parked')],
-            [L('A theme new to this car is first shown parked, for 60 seconds'), L('{0} needs no trial. On the road it stays, or BMW\'s own cluster', 'Track')],
-            [L('The phone\'s map is tried too: connect the phone for the trial'), L('Without it the theme has no map on the road until it stood in P with one')],
-            [L('Did the displays go dark with a theme? BMW\'s own cluster stays'), L('Until you pick a theme, parked. It comes back by itself only if iDrive went down too, and once')],
-        ],
-        todo: () => [
-            L('Stopped, with the lever in P: connect the phone, pick a theme and wait 60 seconds'),
-            L('Warnings about the brakes or the assistants still there after a night? Have a workshop look'),
         ],
     },
 ];

@@ -185,6 +185,9 @@ let dashJob = null;
 let guard = null;
 /** 0.38: the watch for "the phone's map has shown in this version" (page_status.js MapSeen); null when it did not start. */
 let mapSeen = null;
+/** Who records, warns of cameras and carries the fault list (shared/link_desk.js, 0.46.0); null: not started, nothing is given. */
+let desk = null;
+let helperLink = null;
 /**
  * Both engines, made once per process: by background() when the car starts the app (app.json "autostart"), or by
  * start() when it was opened first. Returns [{ id, name, hud, settings, cfg }] in ORDER for the page; hud is null for
@@ -199,6 +202,19 @@ function startEngines(base) {
     mkdirOne(base.dataDir, base.log);
     // each part below ends with the process by its own 'exit' listener: Node takes the 11th for a leak and says so in the log
     process.setMaxListeners(Math.max(process.getMaxListeners(), 24));
+    // who records, warns of cameras and carries the fault list: this app, or the coming Cat Link (shared/link_desk.js, 0.46.0). The grant is read
+    // before anything else is made. Required here, not at the top: without it nothing is given, and the settings, which lie false since
+    // a grant, keep the given parts still
+    try {
+        const LinkDesk = require('./link_desk');
+        desk = new LinkDesk({ dataDir: base.dataDir, version: (base.spec && base.spec.version) || '', log: base.log, settings: base.settings }).open();
+        const ld = desk;
+        process.on('exit', () => { try { ld.stop(); } catch (err) { /* exiting anyway */ } });
+    } catch (err) {
+        base.log.error('link: failed to start: ' + (err && err.stack || err));
+        desk = null;
+    }
+    const given = (role) => () => !!desk && desk.given(role);
     // the car's clock first, in this same pass (its KombiIF field joins the engines' subscription); required here, not
     // at the top: a broken clock module must never stop the engines (they show --:-- without it). It reads the raw
     // store (the "timeZone" an owner set by hand before 0.30.0 is no setting any more) and keeps data/clock.json.
@@ -275,14 +291,14 @@ function startEngines(base) {
         if (typeof TripRecorder.uplink === 'function') {
             link = TripRecorder.uplink({ dataDir: base.dataDir, spec: base.spec, log: tagged(base.log, '[rec]'), Uploader, tripOpen: () => !!(recorder && recorder.trip) });
         }
-        recorder = new TripRecorder({ hub, settings: base.settings, log: tagged(base.log, '[rec]'), dataDir: base.dataDir, spec: base.spec, Uploader, clock,
+        recorder = new TripRecorder({ hub, settings: base.settings, log: tagged(base.log, '[rec]'), dataDir: base.dataDir, spec: base.spec, Uploader, clock, given: given('rec'),
             store: link && link.store ? link.store : undefined, uplink: link && link.up ? link.up : undefined });
         if (recorder.broken) {
             // its constructor caught and logged why; the page then shows «не запустился»
             base.log.error('[rec] recorder failed to start');
             recorder = null;
         } else {
-            const hooks = recorder.hooks();
+            const hooks = desk ? desk.hooks(recorder.hooks()) : recorder.hooks();
             engines.forEach((en) => { if (en.hud) en.hud.recHooks = hooks; });
             // the route's next turn for the turn columns (0.36): the same status as the cameras' route gate
             if (typeof recorder.setTurnSource === 'function') recorder.setTurnSource(() => { const h = engines[0] && engines[0].hud; return h && h.waze ? h.waze.turnNow() : null; });
@@ -292,8 +308,8 @@ function startEngines(base) {
                     const WifiSeek = require('./wifi_seek');
                     const rc = recorder, lk = link;
                     const HelperLink = require('./helper_link');
-                    const helper = new HelperLink({ log: tagged(base.log, '[rec]') });
-                    if (typeof lk.up.setMapLog === 'function') lk.up.setMapLog(() => helper.mapLog());
+                    const helper = helperLink = new HelperLink({ log: tagged(base.log, '[rec]') });
+                    if (typeof lk.up.setMapLog === 'function') lk.up.setMapLog(() => (desk && desk.mapsTheirs() ? Promise.resolve(null) : helper.mapLog()));
                     recorder.setSeek(new WifiSeek({ log: tagged(base.log, '[rec]'), up: lk.up, scan: () => helper.scan(),
                         // the engines' own word (it moves, or its lever is in a drive position): no recorder's beat while it is off
                         moving: () => (engines || []).some((en) => {
@@ -337,7 +353,7 @@ function startEngines(base) {
         const Cams = require('./cams');
         // the route's next turn for the matcher's route gate (0.36): Maps on cluster's status, the cluster's waze.js
         cams = new Cams({ hub, settings: base.settings, dataDir: base.dataDir, appDir: __dirname, version: (base.spec && base.spec.version) || '',
-            log: tagged(base.log, '[cams]'), position, uplink: link && link.up ? link.up : null, countries: require('./cams_countries'),
+            log: tagged(base.log, '[cams]'), position, given: given('cams'), uplink: link && link.up ? link.up : null, countries: require('./cams_countries'),
             route: () => { const h = engines[0] && engines[0].hud; return h && h.waze ? h.waze.turnNow() : null; } });
         if (cams.broken) { base.log.error('[cams] the camera service failed to start'); cams = null; }
     } catch (err) {
@@ -356,7 +372,7 @@ function startEngines(base) {
     try {
         const CamsShow = require('./cams_show');
         const eng = (i) => (engines[i] && engines[i].hud) || null;
-        camsShow = new CamsShow({ cams, settings: base.settings, log: tagged(base.log, '[cams]'), extras: hudExtras, hooks: {
+        camsShow = new CamsShow({ cams, settings: base.settings, given: given('cams'), log: tagged(base.log, '[cams]'), extras: hudExtras, hooks: {
             // the real car's lever (never the drive demo's), any demo playing (no camera then), Maps on cluster's
             // status (the cluster's waze.js), whether our own HUD's directions window can carry it
             stage: () => { const h = eng(0) || eng(1); return h && h.demo && h.demo.real && h.demo.real.live ? h.demo.real.live.stage : undefined; },
@@ -392,7 +408,7 @@ function startEngines(base) {
     // the other engine's same event is the same trip (0.33.0: also without the probe)
     // (0.40.0: the start of the cluster's also asks the server for own dashboards)
     engines.forEach((en) => {
-        if ((probe || camsShow || dash) && en.hud) en.hud.onDrive = (ev) => { if (probe) probe.drive(ev); if (camsShow) camsShow.drive(ev); if (dashJob && ev === 'start' && en.id === 'cluster') dashJob.kick('drive'); };
+        if ((probe || camsShow || dash) && en.hud) en.hud.onDrive = (ev) => { if (probe) probe.drive(ev); if (camsShow) camsShow.drive(ev); if (desk) desk.drive(ev); if (dashJob && ev === 'start' && en.id === 'cluster') dashJob.kick('drive'); };
     });
     // Maps on cluster's own next turn (its status file, read by the cluster's waze.js) for the HUD's nav widget too,
     // while BMW's guidance lists none (hud.js _wocTurn)
@@ -413,7 +429,7 @@ function startEngines(base) {
                 return { mode: keep ? keep.mode : h.driveMode, phev: keep ? keep.phev : h.drivePhev, prog: h.program || null,
                     gear: live.gear, amb: h.ambient, oil: live.oil };
             };
-            runs.onRun((r) => { if (recorder) recorder.addRun(r); });
+            runs.onRun((r) => { if (recorder) recorder.addRun(r); if (desk) desk.values.addRun(r); });
             const rn = runs;
             process.on('exit', () => { try { rn.stop(); } catch (err) { /* exiting anyway */ } });
         } catch (err) { base.log.error('[runs] ' + (err && err.stack || err)); }
@@ -553,8 +569,10 @@ function startEngines(base) {
         }
     }
     // the list of the car's fault memory, when the app Faults has read it, to the same server (shared/faults_job.js)
-    if (link && link.up) {
-        try { new (require('./faults_job'))({ up: link.up, dataDir: base.dataDir, log: base.log }).start(); } catch (err) { base.log.error('faults: the job failed to start: ' + (err && err.stack || err)); }
+    // (0.46.0: through link_desk.js, below, which stops it once Cat Link carries the list)
+    const faultsJob = () => (link && link.up ? new (require('./faults_job'))({ up: link.up, dataDir: base.dataDir, log: base.log }) : null);
+    if (link && link.up && !desk) {
+        try { faultsJob().start(); } catch (err) { base.log.error('faults: the job failed to start: ' + (err && err.stack || err)); }
     }
     // the cameras' display after the service: its timer while camsOn, the drive's line and the file at the exit
     if (camsShow) {
@@ -567,6 +585,28 @@ function startEngines(base) {
             engines.forEach((en) => { if (en.hud) en.hud.cams = null; });
             camsShow = null;
         }
+    }
+    // last: the roles, by what is there of all the parts above (shared/link_desk.js)
+    if (desk) {
+        const eng = () => (engines[0] && engines[0].hud) || (engines[1] && engines[1].hud) || null;
+        const real = () => { const h = eng(); return (h && h.demo && h.demo.real) || null; };
+        const steady = () => { const t = process.hrtime(); return t[0] * 1000 + t[1] / 1e6; };
+        desk.start({
+            recorder, up: link && link.up, store: link && link.store, cams, show: camsShow, helper: helperLink, faults: faultsJob, logPath: link && link.up ? link.up.logPath : null,
+            trip: () => !!(recorder && recorder.trip) || !!(camsShow && camsShow.trip),
+            // null: parked, with no demo and no trial on either display; else the word why not
+            moment: () => {
+                const h = eng(), d = h && (h.camsDemo || h.alertsDemo);
+                if (!d) return 'notP';
+                if ((guard && guard.trial) || (dash && dash.trial)) return 'trial';
+                if (engines.some((en) => !!en.hud && (en.hud.demoPlaying() || en.hud.alertsDemoPlaying() || en.hud.camsDemoPlaying()))) return 'demo';
+                return d.parkedWhy();
+            },
+            quiet: () => engines.some((en) => !!en.hud && !!en.hud.diagQuiet && en.hud.diagQuiet.on),
+            running: () => { const c = real(); return !!c && c.live.rpm > 300 && steady() - c.rpmSampleAt < 2000; },
+            fesAge: () => { const h = eng(); return h && h.boostFesAt ? Date.now() - h.boostFesAt : Infinity; },
+            speed: () => { const c = real(); return c && typeof c.live.speed === 'number' && !(c.speedStale && c.speedStale()) ? c.live.speed : null; },
+        });
     }
     return engines;
 }
@@ -593,6 +633,7 @@ mgu.run({
         page.mapSeen = mapSeen;
         page.dash = dash;                // 0.40.0: the own dashboards and their job (page_dash.js); null: the gallery has none
         page.dashJob = dashJob;
+        page.link = desk;                // 0.46.0: what Cat Link does in this app's place (page_server.js); null: nothing
         page.guard = guard;              // 0.45.1: what the guard took down and what waits for its trial (page_guard.js)
         page.start();
     },

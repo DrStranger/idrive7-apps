@@ -278,6 +278,57 @@ there, make the certificates elsewhere with `node tools/lib/test_pki.js --out DI
 rec_e2e_check then runs the receiver in a child process of `RECV_NODE` (a Node 20+ binary). The receiver itself is
 `node server/receiver.js` with the settings of `server/.env.example`; `server/.env`, `server/data/` and `server/bmw-keys/` are gitignored.
 
+## Cat Link (0.46.0)
+
+A coming app (id `cat_link`) that records the trips, decides on the speed cameras and carries the fault list, so that Cat Clusters only draws. It does not exist yet. Cat Clusters' half
+is here and rests until it does: without a folder `/dev/shm/cat-link` nothing of it reads, writes or says anything but one `lstat` a second (two, with the one for Faults).
+
+- **Who does what is a grant on the flash** (`shared/link_desk.js`, `<data>/given.json`), never a guess about who is alive. Three roles: `rec`, `cams`, `faults`. There: the owner's press, then parked, no trip,
+  no trial, no demo. Back: his press alone. No timeout moves a role. Whether Cat Link is silent only changes what the pages say.
+- **Ours stands still by `given(role)`**, asked by `recorder.js`, `cams.js` and `cams_show.js` whatever `recOn` and `camsOn` say; both also lie `false` in settings.json since the grant, so a lost `given.json` or an older
+  version never means two recorders. `camsDraw` (whether the cameras are drawn) is in settings.json only between a grant and its end; it is no row of app.json.
+- **Files in `/dev/shm`** (`shared/shm_box.js`), each written by a rename, 0644 in a folder of 0755, with one head: `{ v: 1, app, boot, t_mono, t_up }`. `boot` is the kernel's boot id, `t_mono` the steady clock, `t_up` `/proc/uptime`, both in ms; the older of
+  the two ages counts, for the steady clock stands still while the head unit sleeps. A reader takes nothing for granted: a link, a pipe, a folder others may write to, over 16 KiB, torn, of another start, from the future:
+  all of them are "not there". No such file can stop the recording or the warnings; only the owner's press can.
+
+Cat Clusters writes, in `/dev/shm/cat-clusters/`:
+
+| File | When | What |
+| --- | --- | --- |
+| `state.json` | once a second, while Cat Link or Faults has a folder there, or something is given | `ver`, `has: { rec, cams, faults }` each `mine`, `off`, `given` or `back`; `trip`, `demo`, `diag` (`quiet`: Faults has the diagnostic link), `waiting` (segments not sent yet), `hand`, `scan: { n, code }`, `log: { n, bytes }`, `maps` |
+| `values.json` | on a new value, at most once a second, while `rec` is given and held and the engine runs | `vals: { id: [value, t_mono, t_up] }` of the engine units (one app alone may ask on that link), `runs`: the last 8 as a trip's meta has them |
+| `handover.json` | 2 minutes after the press, or until taken | the server's address, whose car, the settings to start with; never a key |
+| `log.gz`, `maps.gz` | when asked for, parked, until taken | the end of our log; what the helper gives of Maps on cluster's |
+
+Cat Link writes, in `/dev/shm/cat-link/`:
+
+- `state.json` once a second: `ready`, `paired`, `asks: { rec, cams, faults }`, `holds: { ... }`, `trip`, `noshadow` (no memory to run its cameras beside ours: they go over without the comparison), and the numbers `scan`, `log`, `maps` (a new
+  number is a new wish: a scan of the Wi-Fi through our helper, at most one in 30 s; the log; the map log) and `took: { hand, log, maps }`.
+- `cams.json` on a change, at most 4 times a second and at least once: `cam`, `sec` as `cams.js` `status()` has them, `why`, `n` (`shared/cams_remote.js`). Older than 1.5 s it is nobody's word: no camera, and the card «КАМЕРЫ НЕ РАБОТАЮТ» by its own rule.
+
+**What Cat Link must keep** (`tools/link_stub.js` is a stand-in that does):
+
+1. It goes by our **last** word of this start of the head unit, however old: Cat Clusters may be dead or being updated.
+2. `given`: its own flash first, then `holds`. `mine` or `back`: it ends its trip, its flash, then `holds` false. `off`: it changes nothing. No word at all: what its own flash says, but not in the first 10 s after its start.
+3. It writes `state.json` **before** it reads our word for the last time, and only then a row of a trip. We do the same the other way round (`_home()`): of two that cross, one always sees the other.
+4. The User-Agent and the car's id are its own pairing's; a trip has one writer.
+
+**The cameras are compared first** (`shared/cams_shadow.js`): 20 warnings in a row the same (kind, limit, phase), Cat Link's at most 0.5 s later. One that only we gave, or a late one, starts the count anew; one that only Cat Link gave is
+logged and does not count. A drive's line in the log: `cams beside Cat Link: 5 the same, 0 only here, ...`.
+
+**BMW's own settings list** can't drop a row while the app runs: «Записывать поездки» and «Предупреждать о камерах» stay there after a grant and do nothing; in the app's own list they are hidden.
+
+```sh
+node tools/link_check.js                      # the files, the grant, the cameras, the values, the services, the real recorder and cameras at rest (ROOT=<tree>: of another tree)
+node tools/link_life_check.js [--n=500] [--seed=1000] [--one=SEED -v]     # two processes, random starts, kills, freezes, sleeps, presses, lies in /dev/shm
+```
+
+## The ceiling (0.46.0)
+
+Cat Clusters does not grow. `tools/ceiling.json` has the number of its views, of its settings with a row, and the bytes of its package unpacked; `kit/tools/build.py` runs `tools/ceiling_check.js` on what it is about to pack
+and stops when one of them is over (the Store's build on the car has no `tools/` and skips it). To add something, take something out, or raise the number in the same commit and say why. The bytes have under 4 kB to
+spare, enough for a fix. `node tools/ceiling_check.js --self` checks the check.
+
 ## «Карта»: Maps on cluster's map (0.32.0)
 
 Maps on cluster (waze-on-cluster) is GPL and a program of its own; since 0.38 app.json `requires` it, so the Store installs it

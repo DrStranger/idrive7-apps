@@ -53,6 +53,7 @@
  * Plain Node 8 (the car's 8.16.2).
  */
 const PT = require('./page_text');
+const PL = require('./page_link');
 const WocCtl = require('./woc_ctl');
 const S = require('./page_style');
 // the developer mode (page_dev.js devOn()), loaded with care: without it the developer's rows stay away
@@ -565,7 +566,7 @@ function rightColumn(p, cv, v) {
  */
 function routeHint(p, cv, y) {
     const e = p.E.hud, has = !!(e && e.hud);
-    const camsHud = p.kget('camsOn') !== false && p.kget('camsWhere') !== 'cluster';
+    const camsHud = p.kget(PL.camsKey(p)) !== false && p.kget('camsWhere') !== 'cluster';
     const chosen = has ? p.chosen(e) : null, byMode = has && p.get(e, 'byMode') === true;
     let hint;
     if (!has || p.get(e, 'on') === false || chosen === 'off') hint = camsHud ? L('Without a route: BMW\'s HUD, no cameras') : L('Without a route: BMW\'s own HUD');

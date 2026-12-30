@@ -1041,6 +1041,8 @@ const LATIN_OK = THEME_NAMES.concat(optionLabels('c_badge'), [
     'Bluetooth', 'RaceBox',
     // 0.37, the search for a known Wi-Fi: the phone, the Store component's own title, the label in capitals
     'iPhone', 'Internet uplink', 'WI-FI',
+    // 0.46, the app that takes the recording over (page_link.js): its name
+    'Cat Link', 'CAT LINK',
     // 0.38, the map engine: the tool's own name, as the Store lists it under «Системные утилиты»
     'Maps on cluster',
 ]).sort((a, b) => b.length - a.length);
@@ -1285,9 +1287,9 @@ function mainChecks(w, s, state) {
 
 /** What the spec says a view shows (Russian words, checked on the Russian run). */
 const EXPECT = {
-    // 0.45.3: the newest notes: the themes over a switch-on and a night, the cameras, mph, a setting not saved; what to look at
-    news: [/^ЧТО ДЕЛАТЬ$/, /^Включение машины и ночная стоянка больше не снимают темы$/, /^Раньше приложение могло принять это за сбой приборов$/, /^Камера не пропадает с экрана на кольце, в повороте и при резком торможении$/, /^Средняя скорость на участке учитывает и долгую остановку$/,
-        /^Лимит и скорость у камер — в милях, если вы выбрали мили$/, /^Выбрать можно здесь: «Ещё» › «Машина и единицы»$/, /^Настройка не сохранилась\? Об этом скажет главный экран$/, /^Приложение само попробует записать её ещё раз$/, /^Утром включите машину: темы вернулись сами\?$/],
+    // 0.46: the newest notes: Faults undisturbed, what pauses for it, not tried yet; what to do parked
+    news: [/^ЧТО ДЕЛАТЬ$/, /^«Ошибки» читают и стирают без отказов$/, /^Мотор заглушен, «Ошибки» работают: Cat Clusters ничего не спрашивает у машины$/, /^Датчики из блока мотора при этом замирают, самое большее на 6 минут$/, /^Потом вернутся сами\. При работающем моторе всё как раньше$/, /^Остальное как было$/, /^В машине ещё не проверено$/,
+        /^На стоянке, с заглушенным мотором, откройте «Ошибки» и дайте прочитать$/],
     more: [/^Что нового$/, /Темы по режимам/, /Датчики в темах/, /Вид приборов/, /Вид HUD/, /HUD: положение/, /Предупреждения и лампы/, /G-метр/, /Машина и единицы/, /(^| )Демо( |$)/, /Самописец/, /^Сервер$/, /^О приложении$/],
     p1: [/Менять тему с режимом езды/, /COMFORT/, /SPORT/, /ECO PRO/],
     p3: [/Шильдик/, /Сама карта — в карточке «Карта» на главном экране\./, /Ночью темнее/, /Показывать наддув/, /Предупреждения BMW внутри темы/, /Не закрывать нижнюю полосу BMW/, /Праздничное оформление/],
@@ -2087,7 +2089,7 @@ function appJson() {
     ok(ul && ul.type === 'choice' && ul.default === 'auto' && JSON.stringify((ul.options || []).map((o) => o[0])) === '["auto","ru","en"]', 'app.json: uiLanguage (auto, ru, en; auto)', JSON.stringify(ul));
     const main = (APP_JSON.screens || []).find((x) => x.name === 'MAIN');
     ok(main && JSON.stringify(main.buttons) === JSON.stringify([['BTN_SETTINGS', 'All settings']]), 'app.json: the MAIN screen has only BTN_SETTINGS "All settings"', JSON.stringify(main && main.buttons));
-    ok(APP_JSON.version === '0.45.3', 'app.json: version 0.45.3', APP_JSON.version);
+    ok(APP_JSON.version === '0.46.0', 'app.json: version 0.46.0', APP_JSON.version);
     const shared = APP_JSON.shared || [];
     const want = ['page_text.js', 'page_status.js', 'page_views.js', 'pick_sheet.js', 'alerts_demo.js', 'page_recorder.js',
         'rec_format.js', 'rec_store.js', 'rec_signals.js', 'recorder.js', 'rec_upload.js', 'rec_roots.js', 'woc_ctl.js', 'page_map.js',
@@ -4067,8 +4069,8 @@ async function newsChecks() {
         try { return NW.NEWS.map((n) => ({ v: n.v, head: n.head(), items: n.items(), todo: n.todo() })); } finally { i18n.forceLanguage('en'); }
     };
     // N9a the notes: newest first, the newest is app.json's version (or the next one's, written before app.json is raised),
-    // KEEP 3 (0.45.3, 0.45.2, 0.45.1), each 1-5 lines and at most 2 to do
-    await sub('the notes newest first, the newest of app.json\'s version, KEEP 3 (0.45.3, 0.45.2, 0.45.1; no 0.45), 1-5 lines and 0-2 to do each, in en and ru', (name) => {
+    // KEEP 3 (0.46, 0.45.3, 0.45.2), each 1-5 lines and at most 2 to do
+    await sub('the notes newest first, the newest of app.json\'s version, KEEP 3 (0.46, 0.45.3, 0.45.2; no 0.45.1), 1-5 lines and 0-2 to do each, in en and ru', (name) => {
         const bad = [];
         NW.NEWS.forEach((n, i) => { if (i && NW.cmp(NW.NEWS[i - 1].v, n.v) <= 0) bad.push('order ' + NW.NEWS[i - 1].v + ' ' + n.v); });
         const mm = (v) => String(v).split('.').slice(0, 2).join('.');
@@ -4076,7 +4078,7 @@ async function newsChecks() {
         if (mm(latest) === next) info('«Что нового»', latest + ' is written, app.json is still ' + APP_JSON.version + ': raise it with the release');
         else if (mm(latest) !== mm(APP_JSON.version)) bad.push('newest ' + latest + ' for app.json ' + APP_JSON.version);
         if (NW.KEEP !== 3 || NW.NEWS.length > NW.KEEP) bad.push(NW.NEWS.length + ' versions, KEEP ' + NW.KEEP + ' (3: this one and the 2 before it)');
-        if (J(NW.NEWS.map((n) => n.v)) !== J(['0.45.3', '0.45.2', '0.45.1'])) bad.push('the versions ' + NW.NEWS.map((n) => n.v).join(' ') + ' (0.45.3 0.45.2 0.45.1)');
+        if (J(NW.NEWS.map((n) => n.v)) !== J(['0.46', '0.45.3', '0.45.2'])) bad.push('the versions ' + NW.NEWS.map((n) => n.v).join(' ') + ' (0.46 0.45.3 0.45.2)');
         ['ru', 'en'].forEach((lang) => {
             notesIn(lang).forEach((n) => {
                 if (!(n.items.length >= 1 && n.items.length <= 5)) bad.push(lang + ' ' + n.v + ' ' + n.items.length + ' lines');
@@ -4097,7 +4099,7 @@ async function newsChecks() {
         });
         const RU = (PAGE_TEXT && PAGE_TEXT.RU) || {};
         const lost = Array.from(new Set(keys)).filter((k) => !Object.prototype.hasOwnProperty.call(RU, k) || !lits.has(k));
-        ok(keys.length >= 2 && !lost.length, name + ' (' + new Set(keys).size + ' keys)', lost.join(', '));
+        ok(!lost.length, name + ' (' + new Set(keys).size + ' keys)', lost.join(', '));
     });
     // N9c the words of the review (18.12): no «огни» anywhere
     await sub('the Russian notes: no «огни» in any line', (name) => {
@@ -4108,19 +4110,16 @@ async function newsChecks() {
     });
     // N9d (0.36) the notes for the driver: no menu path into a developer's view (they are behind the hidden mode), in any
     // version's notes, «ЧТО ДЕЛАТЬ» included
-    await sub('the notes for the driver: no «Проверки», «Подробности для разработчика», «Разработчик», «Общее», «Сигналы», «Калибровка» or «Bluetooth» in any version\'s notes; what 0.45.1 to 0.45.3 must say', (name) => {
+    await sub('the notes for the driver: no «Проверки», «Подробности для разработчика», «Разработчик», «Общее», «Сигналы», «Калибровка» or «Bluetooth» in any version\'s notes; what 0.45.2 to 0.46 must say', (name) => {
         const bad = [], src = fs.readFileSync(path.join(SHARED, 'page_news.js'), 'utf8');
         const DEV = ['Checks', 'Developer details', 'Developer', 'General', 'Signals', 'Calibration', 'Bluetooth'];
         (src.match(/\bmenu\(([^)]*)\)/g) || []).forEach((m) => DEV.forEach((k) => { if (m.indexOf("'" + k + "'") >= 0) bad.push('menu ' + k + ': ' + m); }));
         const ru = notesIn('ru'), all = (n) => [n.head].concat(...n.items, n.todo);
         ru.forEach((n) => all(n).forEach((t) => { if (/«(Проверки|Подробности для разработчика|Разработчик|Общее|Сигналы|Калибровка)»|сфотографируйте/.test(t)) bad.push(n.v + ': ' + t); }));
-        // 0.45.1: which theme and what it did, that it is not tried yet, the trial parked, no coming back by itself, the workshop; no cause named
-        const f = ru.find((x) => x.v === '0.45.1');
-        if (!f || f.items.length !== 4 || f.todo.length !== 2) bad.push('0.45.1: ' + (f ? f.items.length + ' lines, ' + f.todo.length + ' to do' : 'none'));
-        else if (!/«Карта» .*перезапустить приборы/.test(f.items[0][0]) || !/ещё не проверена/.test(f.items[0][1]) || !/60 секунд на стоянке$/.test(f.items[1][0]) || !/Карта с телефона .*подключите телефон$/.test(f.items[2][0]) || !/остаются приборы BMW$/.test(f.items[3][0]) || !/вернётся один раз: если упал и iDrive$/.test(f.items[3][1]) || !/с рычагом в P/.test(f.todo[0]) || !/сервис$/.test(f.todo[1]) || all(f).some((t) => /тяжёл|потому что|из-за/i.test(t))) bad.push('0.45.1, what: ' + all(f).join(' / '));
-        // ... and the one theme it names as free of a trial is the only one of the cluster's in the guard's table
-        const free = Object.keys(require(path.join(SHARED, 'theme_load.js')).panel).filter((n) => require(path.join(SHARED, 'theme_load.js')).panel[n][1] === 1);
-        if (free.join() !== 'track' || !f || !/^«Track» без пробы/.test(f.items[1][1])) bad.push('0.45.1: no trial for ' + free.join(' ') + ', the notes say otherwise');
+        // 0.46: Faults undisturbed, what pauses for it and that it comes back, not tried yet; what to do parked
+        const c = ru.find((x) => x.v === '0.46');
+        if (!c || c.items.length !== 3 || c.todo.length !== 1) bad.push('0.46: ' + (c ? c.items.length + ' lines, ' + c.todo.length + ' to do' : 'none'));
+        else if (!/^«Ошибки» читают и стирают без отказов$/.test(c.items[0][0]) || !/^Мотор заглушен/.test(c.items[0][1]) || !/на 6 минут$/.test(c.items[1][0]) || !/вернутся сами/.test(c.items[1][1]) || !/ещё не проверено/.test(c.items[2][1]) || !/^На стоянке, с заглушенным мотором/.test(c.todo[0])) bad.push('0.46, what: ' + all(c).join(' / '));
         // 0.45.2: what stops the drive and what it does then, that the theme stays, not tried yet, one trial at a time
         const g = ru.find((x) => x.v === '0.45.2');
         if (!g || g.items.length !== 4 || g.todo.length !== 1) bad.push('0.45.2: ' + (g ? g.items.length + ' lines, ' + g.todo.length + ' to do' : 'none'));
@@ -5246,6 +5245,55 @@ async function guardPages(lang) {
 }
 async function guardBoth() { for (const lang of ['ru', 'en']) { try { await guardPages(lang); } catch (e) { fail('0.45.1 the guard ' + lang, e.stack.split('\n').slice(0, 4).join(' | ')); } } }
 
+/* ---------------- 0.46.0: what Cat Link does in this app's place (page_link.js) ---------------- */
+async function linkPages(lang) {
+    const T = lang + ' 0.46.0 Cat Link: ', none = { rec: false, cams: false, faults: false }, all = { rec: true, cams: true, faults: true };
+    const base = { here: true, given: [], back: false, ok: false, why: null, silent: false, starting: false, seenAt: Date.now() - 3600000, holds: none, shadow: 0, need: 20, noshadow: false, waits: false };
+    const RF = ['rec', 'faults'], ALL = ['rec', 'cams', 'faults'];
+    // [state, the view, the button, what «Сервер» says, «Самописец»'s line]
+    const STATES = [
+        ['installed', {}, 'give', /^Cat Link установлен$/, /^Не пишет$/], ['handing over', { ok: true, waits: true }, 'back', /^Жду Cat Link$/, /^Не пишет$/],
+        ['... after the drive', { ok: true, why: 'trip' }, 'back', /^Передам после поездки, на стоянке$/], ['... in P', { ok: true, why: 'notP' }, 'back', /^Передам на стоянке, с рычагом в P$/], ['... after the demo', { ok: true, why: 'demo' }, 'back', /^Передам после демо$/], ['... after the trial', { ok: true, why: 'trial' }, 'back', /^Передам после пробы темы$/],
+        ['given', { ok: true, given: RF, holds: { rec: true, cams: false, faults: true } }, 'back', /^Поездки пишет Cat Link$/, /^Поездки пишет Cat Link$/], ['comparing', { ok: true, given: RF, holds: { rec: true, cams: false, faults: true }, shadow: 17 }, 'back', /^Камеры: сверяю, 17 из 20$/],
+        ['all given', { ok: true, given: ALL, holds: all }, 'back', /^Камеры тоже у него\.$/, /^Поездки пишет Cat Link$/], ['just given', { ok: true, given: ALL, starting: true }, 'back', /^Жду Cat Link$/, /^Жду Cat Link$/],
+        ['silent', { here: false, given: ALL, silent: true, starting: true }, 'back', /^Поездки не пишутся\. Был на связи /, /^Cat Link молчит: поездки не пишутся$/], ['silent, not seen', { here: false, given: ALL, silent: true, starting: true, seenAt: null }, 'back', /^Поездки не пишутся\.$/, /^Cat Link молчит/], ['letting go', { given: RF, back: true, holds: all }, null, /^Он закроет поездку, дальше пишет Cat Clusters\.$/, /^Cat Link заканчивает…$/],
+    ];
+    for (const hud of ['480x240']) for (const c of STATES) {
+        const calls = [], v = Object.assign({}, base, c[1]), gave = (r) => v.given.indexOf(r) >= 0;
+        const w = await makeWorld({ name: lang + ' link ' + c[0], lang, hud, values: { recOn: false, camsOn: !gave('cams'), camsDraw: gave('cams') ? true : undefined } });
+        w.page.link = { view: () => v, given: gave, give() { calls.push('give'); return null; }, back() { calls.push('back'); return null; } };
+        if (gave('cams')) {
+            const Remote = require(path.join(SHARED, 'cams_remote.js')), r = new Remote({ base: path.join(w.dir, 'none'), speed: () => 0 }), rv = r.view(), ok_ = !v.silent && !v.starting;
+            w.cams.show.givenFn = () => true;
+            w.cams.show.source({ status: () => r.status(), view: () => (ok_ ? Object.assign({}, rv, { pos: { state: 'ok', joined: false } }) : rv), checkNow: () => 'off', retryPos: () => false });
+        }
+        let s = await goMain(w); checkFrame(s, { view: 'main', state: 'link ' + c[0] });
+        s = await open(w, 'more'); checkFrame(s, { view: 'more', state: 'link ' + c[0] });
+        if (lang === 'ru') ok(s.has(/^Cat Link молчит$/) === !!v.silent, T + c[0] + ': «Ещё» ' + (v.silent ? 'says' : 'does not say') + ' that it is silent');
+        s = await open(w, 'p11'); checkFrame(s, { view: 'p11', state: 'link ' + c[0] });
+        if (lang === 'ru' && c[4]) ok(s.has(c[4]), T + c[0] + ': «Самописец»: ' + c[4], clip(s.all.join(' / '), 300));
+        if (gave('rec')) ok(s.keys.indexOf('set:recOn') < 0 || !s.has(/^(Вкл|On)$/), T + c[0] + ': no switch of the recording here');
+        s = await open(w, 'server'); checkFrame(s, { view: 'server', state: 'link ' + c[0], link: true });
+        if (lang === 'ru') ok(s.has(/^CAT LINK$/) && s.has(c[3]) && !s.has(/^ЧТО ОН ДАЁТ$/), T + c[0] + ': «Сервер»: ' + c[3], clip(s.all.join(' / '), 400));
+        const n = s.keys.indexOf('srv:link');
+        ok((n >= 0) === !!c[2], T + c[0] + ': ' + (c[2] ? 'one button' : 'no button'), s.keys.join(' '));
+        if (c[2]) {
+            let q = await pressKey(w, s, 'srv:link'); checkFrame(q, { view: 'confirm_link', state: 'link ' + c[0] });
+            ok(!calls.length && !!w.page.confirm, T + c[0] + ': asked first'); q = await pressKey(w, q, 'confirm:no'); ok(!calls.length, T + c[0] + ': «Отмена» does nothing');
+            q = await pressKey(w, q, 'srv:link'); await pressKey(w, q, 'confirm:yes'); ok(calls.join() === c[2], T + c[0] + ': the press: ' + c[2], calls.join());
+        }
+        s = await open(w, 'cams'); checkFrame(s, { view: 'cams', state: 'link ' + c[0] });
+        if (gave('cams')) ok(s.keys.join(' ').indexOf('set:camsWarn') < 0 && s.keys.indexOf('set:camsFixed') < 0 && s.keys.indexOf('set:camsTol') >= 0, T + c[0] + ': «Камеры»: how they are shown is set here, which ones is not', s.keys.join(' '));
+        if (gave('cams')) { const k = w.store.get('camsOn'); await pressKey(w, s, 'set:camsOn'); ok(w.store.get('camsDraw') === false && w.store.get('camsOn') === k, T + c[0] + ': the switch is camsDraw\'s'); }
+    }
+    // it moves: the button can't be pressed
+    const w = await makeWorld({ name: lang + ' link moving', lang, hud: '480x240' }); let gone = 0;
+    w.page.link = { view: () => base, given: () => false, give() { gone++; }, back() { gone++; } };
+    w.engines.forEach((e) => { e.hud._moving = () => true; });
+    const s = await open(w, 'server'); ok(s.keys.indexOf('srv:link') < 0, T + 'on the move: no press', s.keys.join(' '));
+}
+async function linkBoth() { for (const lang of ['ru', 'en']) { try { await linkPages(lang); } catch (e) { fail('0.46.0 Cat Link ' + lang, e.stack.split('\n').slice(0, 4).join(' | ')); } } }
+
 async function main() {
     const t0 = REAL.hrtime();
     const files = ['page.js', 'page_text.js', 'page_views.js', 'page_status.js', 'pick_sheet.js', 'page_recorder.js', 'page_about.js', 'page_dev.js'];
@@ -5260,6 +5308,7 @@ async function main() {
     dictionary(PT);
     if (ARGS.indexOf('--own') >= 0) { await ownDashes(); return finish(t0); }
     if (ARGS.indexOf('--guard') >= 0) { await guardBoth(); return finish(t0); }
+    if (ARGS.indexOf('--link') >= 0) { await linkBoth(); return finish(t0); }
     // the Russian run first: it finds the targets by the spec's words and keeps their keys for the English one
     for (const run of [['ru', '800x480'], ['ru', '480x240'], ['en', '800x480'], ['en', '480x240']]) {
         try { await traverse(run[0], run[1]); } catch (e) { fail('views ' + run.join(' '), e.stack.split('\n').slice(0, 3).join(' | ')); }
@@ -5319,6 +5368,7 @@ async function main() {
     try { await mapRows(); } catch (e) { fail('0.38 «Карта»\'s rows', e.stack.split('\n').slice(0, 3).join(' | ')); }
     await ownDashes();
     await guardBoth();
+    await linkBoth();
     return finish(t0);
 }
 

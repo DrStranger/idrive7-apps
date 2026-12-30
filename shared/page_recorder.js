@@ -25,6 +25,7 @@
 const PT = require('./page_text');
 const S = require('./page_style');
 const { when } = require('./when');
+const PL = require('./page_link');
 // «Сервер» (0.36), loaded with care: a broken file leaves «Самописец» as it is, with no row to open it
 let SV = null;
 try { SV = require('./page_server'); } catch (e) { SV = null; }
@@ -88,6 +89,8 @@ function codeText(c) {
 
 /** The tile's line: { text, warn } (design 8.2, the first that applies). */
 function tileLine(p, v) {
+    const lk = PL.recLine(p);
+    if (lk) return { text: lk.short, warn: lk.warn };
     if (!p.rec || !v) return { text: L('did not start'), warn: true };
     if (!recOn(p)) return { text: L('off'), warn: false };
     const st = storeOf(v), up = upOf(v), size = mb(st.bytes);
@@ -99,6 +102,8 @@ function tileLine(p, v) {
 }
 /** The left column's state line (24 bold): { text, warn }. */
 function recLine(p, v) {
+    const lk = PL.recLine(p);
+    if (lk) return lk;
     if (!p.rec || !v) return { text: L('The recorder did not start'), warn: true };
     if (v.rec === 'error') return { text: v.why === 'no_space' ? L('Cannot record: no space') : L('Cannot record: flash error'), warn: true };
     if (!recOn(p) || v.rec === 'off') return { text: L('Not recording'), warn: false };
@@ -141,7 +146,9 @@ const rec = {
         const view = viewOf(p), st = storeOf(view), up = upOf(view), on = recOn(p), there = !!(p.rec && view);
         // left: what is recorded and kept
         p.label(cv, X, 78, L('RECORDING'), CW);
-        let y = p.toggleRow(cv, X, 92, CW, L('Record trips'), on, () => p.kset('recOn', !on), 'set:recOn');
+        // 0.46.0: given to Cat Link, there is nothing to switch here: the row opens «Сервер», where it is taken back
+        let y = PL.given(p, 'rec') ? p.pickRow(cv, X, 92, CW, L('Record trips'), 'Cat Link', () => SV && SV.open(p), 'set:recOn')
+            : p.toggleRow(cv, X, 92, CW, L('Record trips'), on, () => p.kset('recOn', !on), 'set:recOn');
         const rl = recLine(p, view);
         p.tx(cv, rl.text, X, y + 30, 24, rl.warn ? C.amber : C.text, { font: 'bold', maxW: CW });
         y += 46;

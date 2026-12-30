@@ -135,7 +135,7 @@ const W = {
         starts: 'Начало участка', toGo: (d) => 'Осталось ' + d, ticket: 'По билету · неофициально',
         noLimit: (v) => 'Лимит неизвестен · скорость ' + v, noSpeed: 'Скорость неизвестна', speed: (v, us) => 'Скорость ' + v + (us ? ' mph' : ' км/ч'),
         unofficial: ' · неофициально', estimate: ' · оценка',
-        fault: 'КАМЕРЫ НЕ РАБОТАЮТ', noPos: 'нет позиции', noBase: 'нет базы', faultSub: 'Подробно: «Камеры» в Cat Clusters',
+        fault: 'КАМЕРЫ НЕ РАБОТАЮТ', noPos: 'нет позиции', noBase: 'нет базы', faultSub: 'Подробно: «Камеры» в Cat Clusters', linkSub: 'Подробно: в Cat Link',
         short: { fixed: 'Камера', red_light: 'Светофор', avg: 'Средняя скорость', mobile: 'Мобильная', zone: 'Зона контроля' },
     },
     en: {
@@ -144,7 +144,7 @@ const W = {
         starts: 'Section starts', toGo: (d) => d + ' to go', ticket: 'By the ticket · unofficial',
         noLimit: (v) => 'Limit unknown · speed ' + v, noSpeed: 'Speed unknown', speed: (v, us) => 'Speed ' + v + (us ? ' mph' : ' km/h'),
         unofficial: ' · unofficial', estimate: ' · estimate',
-        fault: 'CAMERAS NOT WORKING', noPos: 'no position', noBase: 'no base', faultSub: 'Details: Cameras in Cat Clusters',
+        fault: 'CAMERAS NOT WORKING', noPos: 'no position', noBase: 'no base', faultSub: 'Details: Cameras in Cat Clusters', linkSub: 'Details: in Cat Link',
         short: { fixed: 'Speed camera', red_light: 'Red light', avg: 'Average speed', mobile: 'Mobile camera', zone: 'Enforcement zone' },
     },
 };
@@ -259,6 +259,7 @@ class CamsShow {
     constructor(opts) {
         const o = opts && typeof opts === 'object' ? opts : {};
         this.cams = o.cams || null;
+        this.givenFn = typeof o.given === 'function' ? o.given : null;
         this.settings = o.settings || null;
         this.log = o.log && typeof o.log === 'object' ? o.log : null;
         this.extras = o.extras || null;
@@ -307,6 +308,15 @@ class CamsShow {
     }
 
     service() { return this.cams; }
+    _given() { try { return this.givenFn ? this.givenFn() === true : false; } catch (e) { return false; } }
+    /** 0.46.0: another service decides from now on, cams.js or cams_remote.js (shared/link_desk.js): parked, with no drive open and nothing shown. */
+    source(cams) {
+        this.cams = cams;
+        this.viewObj = null; this.viewAt = null;
+        if (this.trip) { const v = this.view(); this.trip.base = v && v.counts ? JSON.parse(JSON.stringify(v.counts)) : null; }
+        if (this.started) this._settings();
+        this.m = null;
+    }
     view() { if (!this.cams) return null; try { return this.cams.view(); } catch (e) { return null; } }
     checkNow() { if (!this.cams) return 'off'; try { return this.cams.checkNow(); } catch (e) { return 'off'; } }
     retryPos() { if (!this.cams) return false; try { return this.cams.retryPos(); } catch (e) { return false; } }
@@ -315,7 +325,7 @@ class CamsShow {
         const g = (k) => { try { return this.settings && typeof this.settings.get === 'function' ? this.settings.get(k) : undefined; } catch (e) { return undefined; } };
         const where = WHERE.indexOf(g('camsWhere')) >= 0 ? g('camsWhere') : 'both';
         const tn = Number(g('camsTol'));
-        return { on: g('camsOn') !== false, where, tol: g('camsTol') !== undefined && g('camsTol') !== null && TOLS.indexOf(tn) >= 0 ? tn : 5 };
+        return { on: g(this._given() ? 'camsDraw' : 'camsOn') !== false, where, tol: g('camsTol') !== undefined && g('camsTol') !== null && TOLS.indexOf(tn) >= 0 ? tn : 5 };
     }
     lang() { try { return this.PT && typeof this.PT.lang === 'function' ? this.PT.lang() : 'en'; } catch (e) { return 'en'; } }
 
@@ -557,9 +567,9 @@ class CamsShow {
     }
     _faultNote(what) {
         const w = W[this.lang()] || W.en;
-        const title = what === 'base' ? w.noBase : w.noPos;
-        return { kind: 'cam', red: false, tone: '', head: w.fault, title, sub: w.faultSub, sign: 0, bar: 0, code: 'a', ahead: false, fault: true,
-            block: { icon: 'camera', form: 'fault', big: w.fault, unit: '', line: title, sub: w.faultSub, byAvg: false } };
+        const title = what === 'base' ? w.noBase : w.noPos, sub = this._given() ? w.linkSub : w.faultSub;
+        return { kind: 'cam', red: false, tone: '', head: w.fault, title, sub, sign: 0, bar: 0, code: 'a', ahead: false, fault: true,
+            block: { icon: 'camera', form: 'fault', big: w.fault, unit: '', line: title, sub, byAvg: false } };
     }
 
     /* ---------------- the drive's line ---------------- */

@@ -519,6 +519,15 @@ The Store's Internet uplink joins saved networks by itself, but looks for them o
 
 **The faults, if you have the app [Faults](../cat_faults/README.md) («Ошибки»)** (since 0.43.0): when that app has read what the control units have stored and the car is paired with your server, Cat Clusters takes the list there (codes, states, times and unit types; no VIN, no place) and brings back what the server knows about the codes, and why it knows nothing about the others; those it asks about again later (since 0.45.1). Cat Clusters itself asks the units nothing about it and can clear nothing. Without that app nothing happens; without a server the app is only told that there is none.
 
+### Cat Link
+
+Since 0.46.0 Cat Clusters can leave the recording, the look-out for speed cameras and the fault list to a second app, Cat Link. **That app does not exist yet**; until it is installed Cat Clusters does all of it itself, as before, and no page speaks of it.
+
+- **The hand-over is one press**: the block «CAT LINK» in «Сервер», «Передать в Cat Link». It takes effect parked in P, between trips, never in a demo or a theme's trial; until then the block says what it waits for. The recording and the fault list go first. The cameras follow once both apps have given 20 warnings in a row alike; the block counts them.
+- **Afterwards** «Самописец» says «Поездки пишет Cat Link», and «Камеры» keeps only what concerns the drawing: whether they are shown, where, from how much over the limit. The cluster and the HUD draw them as before.
+- **When Cat Link stops answering**, the main screen says «Cat Link молчит: поездки не пишутся». Cat Clusters doesn't take over by itself: two recorders at once would be worse than a gap.
+- **«Записывать снова здесь»**, the same place, parked, takes everything back at any time, also when Cat Link is dead or removed. The recording is on again then.
+
 ## The helper
 
 **Cat Clusters helper** (`cat-clusters-mirror`, [tools/carplay-mirror](../../tools/carplay-mirror/README.md); «Cat Clusters CarPlay mirror» before 0.5.0) is a small root service with two jobs an app may not do itself: it asks the Store's Internet uplink for one Wi-Fi scan (with limits of its own: 150 s after a start or a wake, 8 s apart, 120 an hour), and it reads Maps on cluster's log, cuts names, addresses and positions out of it and hands it to Cat Clusters alone. It joins, saves and switches nothing. Its first job, checks for a CarPlay mirror, ended with 0.4.0.
@@ -540,6 +549,7 @@ Cluster Themes RU and HUD Widgets RU were tested on a 2020 X3 M40i: GT3 and Dyno
 - the other themes and layouts on the real screens, including M since its 0.10.0 rework, and the HUD's colours in sunlight;
 - whether BMW's warning lights still show over the dash (start the car with a seat belt off and look);
 - the fuel % from the engine unit, and the Hybrid battery readout on a plug-in hybrid;
+- 0.46.0, **«Ошибки» beside Cat Clusters**: whether a read and a clear with the engine off now go through without a refusal (the log: `diag link: quiet, Faults is at work`), and whether the engine unit's readouts come back 6 minutes later or with the engine;
 - 0.45.3, **the themes at a switch-on and after a night**: that both come back by themselves (else the log's `guard:` lines say what was taken for a loss, and when against the vehicle state); a camera just after a roundabout; an average-speed section with a rest in it; how soon a section's card goes after its end;
 - 0.45.2, **a trial's demo drive**: that it goes on after a BMW message (a door opened during a trial, parked), on the cluster and on the HUD, and how the jump of the speed looks; that a HUD layout's trial outlives BMW's short lock of the slot (the log: `trial: the demo drive ...`, `target hud waiting (holder none)`);
 - 0.44.0, **BMW + map**: whether the larger map meets the glow all round, at the top above all (a photo parked, by day and by night), whether the car's lettering is read on a white map, and whether the map runs as evenly as before with «Сглаживать карту» on;
