@@ -335,36 +335,72 @@ function tripView(t) {
 }
 
 const CLOCK_MS = 600000;        // two apps read one clock: at one moment of one boot their offsets (utc - mono) cannot be further apart
+const HOLE_MS = 5000;           // the segments of a trip follow each other within a row or two; more than this between them was not recorded
+const COPY_PART = 0.8;          // a copy: this much of it at least is in the longer ones too
 /**
- * [{ boot, from, to, lo, hi }]: which stretch of which boot's own clock (mono_ms) a trip covers, and between which offsets its wall clock was
- * (null: never set). A segment that does not know its boot says nothing.
+ * [{ boot, parts: [[from, to]], len, lo, hi }]: which stretches of which boot's own clock (mono_ms) a trip really has, a hole left open, how long they
+ * are together, and between which offsets its wall clock was (null: never set). boot '': the segments that do not know theirs, never compared.
  */
 function bootSpans(segs) {
     const m = new Map();
     segs.forEach((s) => {
-        if (typeof s.boot !== 'string' || !s.boot || !isNum(s.mono0) || !isNum(s.mono1)) return;
-        let x = m.get(s.boot);
-        if (!x) m.set(s.boot, x = { boot: s.boot, from: s.mono0, to: s.mono1, lo: null, hi: null });
-        x.from = Math.min(x.from, s.mono0);
-        x.to = Math.max(x.to, s.mono1);
+        if (!isNum(s.mono0) || !isNum(s.mono1)) return;
+        const boot = typeof s.boot === 'string' ? s.boot : '';
+        let x = m.get(boot);
+        if (!x) m.set(boot, x = { boot, parts: [], len: 0, lo: null, hi: null });
+        if (s.mono1 >= s.mono0) x.parts.push([s.mono0, s.mono1]);
         if (s.clock === 'ok' && isNum(s.off_ms)) { x.lo = x.lo === null ? s.off_ms : Math.min(x.lo, s.off_ms); x.hi = x.hi === null ? s.off_ms : Math.max(x.hi, s.off_ms); }
+    });
+    m.forEach((x) => {
+        const out = [];
+        x.parts.sort((a, b) => a[0] - b[0]).forEach((p) => { const l = out[out.length - 1]; if (l && p[0] - l[1] <= HOLE_MS) l[1] = Math.max(l[1], p[1]); else out.push(p); });
+        x.parts = out;
+        x.len = lenOf(out);
     });
     return Array.from(m.values());
 }
+const lenOf = (parts) => parts.reduce((a, p) => a + p[1] - p[0], 0);
 const sameClock = (x, y) => x.lo === null || y.lo === null || (x.lo - y.hi <= CLOCK_MS && y.lo - x.hi <= CLOCK_MS);
-const overlap = (a, b) => a.some((x) => b.some((y) => x.boot === y.boot && Math.min(x.to, y.to) > Math.max(x.from, y.from) && sameClock(x, y)));
+/** What is left of parts without those of off (both by time). */
+function without(parts, off) {
+    const out = [];
+    parts.forEach(([from, to]) => {
+        let at = from;
+        for (const [f, t] of off) {
+            if (t <= at) continue;
+            if (f >= to) break;
+            if (f > at) out.push([at, f]);
+            at = Math.max(at, t);
+        }
+        if (at < to) out.push([at, to]);
+    });
+    return out;
+}
 
 /**
- * The copies among one car's trips: [{ trip, view, spans }] -> Map(trip -> the trip counted instead). Two that share a moment of one boot are one
- * drive recorded by two apps; the longer one counts. From the longest on, so what is counted never overlaps, and no copy is of a copy.
+ * The copies among one car's trips: [{ trip, view, spans }] -> Map(trip -> the trip counted instead). A trip nearly all of which (COPY_PART) other apps
+ * recorded too is a copy, of the one that has the most of it. From the longest on, by what was recorded and not from end to end, so no copy is of a
+ * copy. Two that share less both count: the minutes that one alone has are not lost, those that both have are counted twice.
  */
 function copies(list) {
-    const out = new Map(), kept = [], rows = (e) => e.view.rows || 0, first = (e) => e.view.received_first || 0;
-    list.filter((e) => e.spans.length)
-        .sort((a, b) => b.view.duration_ms - a.view.duration_ms || rows(b) - rows(a) || first(a) - first(b) || (a.trip < b.trip ? -1 : 1))
-        .forEach((e) => {
-            const k = kept.find((x) => overlap(x.spans, e.spans));
-            if (k) out.set(e.trip, k.trip); else kept.push(e);
+    const out = new Map(), kept = new Map(), rows = (e) => e.view.rows || 0, first = (e) => e.view.received_first || 0;
+    list.map((e) => ({ e, len: e.spans.reduce((a, x) => a + x.len, 0) })).filter((x) => x.len > 0)
+        .sort((a, b) => b.len - a.len || rows(b.e) - rows(a.e) || first(a.e) - first(b.e) || (a.e.trip < b.e.trip ? -1 : 1))
+        .forEach(({ e, len }) => {
+            const has = new Map();                   // a longer trip -> how much of this one it has
+            let left = 0;
+            e.spans.forEach((x) => {
+                let rest = x.parts;
+                // (only trips of one boot can meet: the others are not looked at)
+                if (x.boot) (kept.get(x.boot) || []).forEach((k) => {
+                    if (!sameClock(k.span, x)) return;
+                    const n = x.len - lenOf(without(x.parts, k.span.parts));
+                    if (n > 0) { has.set(k.trip, (has.get(k.trip) || 0) + n); rest = without(rest, k.span.parts); }
+                });
+                left += lenOf(rest);
+            });
+            if (has.size && len - left >= len * COPY_PART) { out.set(e.trip, Array.from(has).reduce((a, b) => (b[1] > a[1] ? b : a))[0]); return; }
+            e.spans.forEach((x) => { if (x.boot) { if (!kept.has(x.boot)) kept.set(x.boot, []); kept.get(x.boot).push({ trip: e.trip, span: x }); } });
         });
     return out;
 }

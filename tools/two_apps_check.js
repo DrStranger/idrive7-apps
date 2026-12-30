@@ -121,15 +121,27 @@ async function checkWho() {
 function checkTable() {
     if (!T.copies) return ok(false, '2 trips.js has copies()');
     const B1 = 'b0000000-0000-4000-8000-000000000001', B2 = 'b0000000-0000-4000-8000-000000000002', OFF = T0 - 5000000;
-    const t = (trip, boot, from, to, off, o) => ({
-        trip, spans: T.bootSpans([{ boot, mono0: from, mono1: to, clock: off === null ? 'unset' : 'ok', off_ms: off === undefined ? OFF : off }]), view: Object.assign({ duration_ms: to - from, rows: (to - from) / 100, received_first: 1 }, o)
-    });
+    /** from: where it begins (and `to` where it ends), or its segments [[from, to], ...]. */
+    const t = (trip, boot, from, to, off, o) => {
+        const segs = Array.isArray(from) ? from : [[from, to]], long = segs[segs.length - 1][1] - segs[0][0];
+        return {
+            trip, spans: T.bootSpans(segs.map((x) => ({ boot, mono0: x[0], mono1: x[1], clock: off === null ? 'unset' : 'ok', off_ms: off === undefined ? OFF : off }))), view: Object.assign({ duration_ms: long, rows: long / 100, received_first: 1 }, o)
+        };
+    };
     const run = (...l) => Array.from(T.copies(l)).sort();
     const m = 60000;
     [
         ['the shorter one of two', [t('a', B1, 0, 10 * m), t('b', B1, m, 9 * m)], [['b', 'a']]],
         ['whatever order they come in', [t('b', B1, m, 9 * m), t('a', B1, 0, 10 * m)], [['b', 'a']]],
-        ['they overlap in part', [t('a', B1, 0, 10 * m), t('b', B1, 5 * m, 14 * m)], [['b', 'a']]],
+        ['half of it nobody else has: both count', [t('a', B1, 0, 10 * m), t('b', B1, 5 * m, 14 * m)], []],
+        ['a minute in common of an hour and forty: both count', [t('a', B1, 0, 60 * m), t('b', B1, 59 * m, 100 * m)], []],
+        ['its last tenth is its own: a copy', [t('a', B1, 0, 10 * m), t('b', B1, 1.9 * m, 10.9 * m)], [['b', 'a']]],
+        ['four fifths of it, and a second less', [t('a', B1, 0, 10 * m), t('b', B1, 6 * m, 11 * m), t('c', B1, 21 * m, 26 * m), t('d', B1, 20 * m, 24.99 * m)], [['b', 'a']]],
+        ['a hole in the longer one: what the other has of it counts', [t('a', B1, [[0, m], [58 * m, 60 * m]]), t('b', B1, 20 * m, 50 * m)], []],
+        ['... and it is the longer one by what it recorded', [t('a', B1, [[0, m], [58 * m, 60 * m]]), t('b', B1, 0, 50 * m), t('c', B1, 58 * m, 60 * m)], [['c', 'a']]],
+        ['a segment ends a row before the next begins: no hole', [t('a', B1, Array.from({ length: 10 }, (x, i) => [i * m, (i + 1) * m - 400])), t('b', B1, m, 9 * m)], [['b', 'a']]],
+        ['one long, recorded by the other app in two halves', [t('a', B1, 0, 10 * m), t('b', B1, 0, 5 * m), t('c', B1, 5 * m, 10 * m)], [['b', 'a'], ['c', 'a']]],
+        ['the middle of three halves', [t('a', B1, 0, 10 * m), t('b', B1, 10 * m, 20 * m), t('c', B1, 6 * m, 13 * m)], [['c', 'a']]],
         ['one after the other', [t('a', B1, 0, 10 * m), t('b', B1, 10 * m, 19 * m)], []],
         ['another boot', [t('a', B1, 0, 10 * m), t('b', B2, m, 9 * m)], []],
         ['no boot known', [t('a', '', 0, 10 * m), t('b', '', m, 9 * m)], []],
@@ -138,8 +150,14 @@ function checkTable() {
         ['as long as each other: more rows, then the first that came, then the name', [t('a', B1, 0, m, OFF, { rows: 5 }), t('b', B1, 0, m, OFF, { rows: 9 })], [['a', 'b']]],
         ['... the first that came', [t('a', B1, 0, m, OFF, { received_first: 7 }), t('b', B1, 0, m, OFF, { received_first: 3 })], [['a', 'b']]],
         ['one long and two short in it', [t('a', B1, 0, 10 * m), t('b', B1, m, 3 * m), t('c', B1, 5 * m, 9 * m)], [['b', 'a'], ['c', 'a']]],
-        ['a copy counts for nobody: what only it touches is counted', [t('a', B1, 0, 10 * m), t('b', B1, 9 * m, 14 * m), t('c', B1, 13 * m, 16 * m)], [['b', 'a']]]
+        ['a copy counts for nobody: what only it touches is counted', [t('a', B1, 0, 10 * m), t('b', B1, 2 * m, 11 * m), t('c', B1, 10 * m, 11 * m)], [['b', 'a']]]
     ].forEach((x) => is(run(...x[1]), x[2], '2 ' + x[0]));
+    // years of one car, a drive or two a boot: it runs in the server's one thread after every segment that came
+    const years = [], ids = Array.from({ length: 2000 }, (x, i) => 'b0000000-0000-4000-8000-' + String(i).padStart(12, '0'));
+    ids.forEach((b, i) => { years.push(t('x' + i, b, 0, 10 * m)); if (i % 2) years.push(t('y' + i, b, 20 * m, 30 * m)); });
+    let looked = 0;
+    years.forEach((e) => e.spans.forEach((x) => { const p = x.parts; Object.defineProperty(x, 'parts', { get() { looked++; return p; } }); }));
+    is([run(...years).length, looked < 10 * years.length], [0, true], '2 3000 trips: each is compared with those of its own boot only (looked at ' + looked + ' times)');
 }
 
 /* ---------------- 3, 4. through the receiver ---------------- */

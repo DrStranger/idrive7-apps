@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 import { Check, Database, FileDown, LayoutDashboard, Link2, Link2Off, X } from 'lucide-react';
 import { postForm, useData } from '@/lib/api';
 import type { Cars } from '@/lib/types';
@@ -26,6 +26,7 @@ function useCountdown(ms: number) {
 
 export default function CarsPage() {
   const [sp, setSp] = useSearchParams();
+  const go = useNavigate();
   const m = sp.get('m');
   const { app, refreshApp } = useApp();
   const [busy, setBusy] = useState<string | null>(null);
@@ -215,7 +216,7 @@ export default function CarsPage() {
                     title={'Удалить машину ' + c.car + '?'}
                     gone="все её поездки, журналы, отчёты, документы с фотографиями, карточка и отметки, цены, ошибки, приборы, файлы RaceBox, отметки камер и ключи."
                     stays="другие машины, ваши камеры, вход на сайт и телефоны."
-                    onDone={() => { first.reload(true); live.reload(true); refreshApp(); }}
+                    onDone={(left) => { if (left.length) void go('/data'); first.reload(true); live.reload(true); refreshApp(); }}
                   />
                 </div>
               </div>

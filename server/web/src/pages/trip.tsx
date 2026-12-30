@@ -342,7 +342,7 @@ export default function TripPage() {
           title="Удалить эту поездку?"
           gone="запись поездки, её отчёт, место в рекордах и отметки камер, сделанные в ней."
           stays="документы, файлы RaceBox и остальные поездки."
-          onDone={() => void go('/')}
+          onDone={(left) => void go(left.length ? '/data' : '/')}
         />
       </div>
     </>

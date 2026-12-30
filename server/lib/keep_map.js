@@ -15,6 +15,8 @@
  *   walk(root)       -> async iterator of { rel, size, side, what } of every plain file; a link, a pipe, or a name nobody knows: side null.
  *                    A folder that is private as a whole is one line ('dtc/', size 0) and is never opened
  *   own(root)        what a server has of its own -> { list: [words], n: { trips, segs, logs, papers, pages, ... , bytes }, cars: [car], unknown: [rel] }
+ *   waiting(root)    -> how many papers and things said were handed over (from the phone, in Telegram) and are not among his papers yet: they are on
+ *                    their way through tg/, so in no archive
  * Nothing here writes. Reading goes by report_io.js: no link is followed.
  */
 const fs = require('fs');
@@ -121,8 +123,8 @@ const WORDS = {
 
 /** Is there anything of his in this file? One that cannot be read counts: nothing is written over it. */
 async function full(root, x) {
-    if (/^reports\/[^/]+\/index\.json$/.test(x.rel)) { const v = await IO.readJson(path.join(root, x.rel), 32 * MiB); return !v || some(v.trips); }
-    if (x.side === 'part') return false;                       // (the index says what is there)
+    if (/^reports\/[^/]+\/(index|health)\.json$/.test(x.rel)) { const v = await IO.readJson(path.join(root, x.rel), 32 * MiB); return !v || some(v.trips); }
+    if (x.side === 'part') return false;                       // (the index says what is there, the history what is left of what went)
     if (x.what === 'dash') return /\/u_[^/]*$/.test(x.rel);
     if (/\.(bad|broken)$/.test(x.rel)) return true;
     const f = FULL[x.rel];
@@ -146,10 +148,21 @@ async function own(root) {
         else if (/^dash\/[^/]+\/u_[a-z0-9]{6}\.json$/.test(x.rel)) n.dash++;
         else if (x.rel === 'papers/index.json') { const v = await IO.readJson(path.join(root, x.rel), 32 * MiB); n.papers = v && Array.isArray(v.papers) ? v.papers.length : 0; }
         if (x.what === 'dash' ? await full(root, x) : !whats.has(x.what) && await full(root, x)) whats.add(x.what);
-        const c = /^(?:cars|racebox|dash)\/([a-z0-9][^/]*)\//.exec(x.rel) || /^faults\/([^/]+)\.json$/.exec(x.rel) || /^reports\/([^/]+)\/index\.json$/.exec(x.rel);
+        const c = /^(?:cars|racebox|dash)\/([a-z0-9][^/]*)\//.exec(x.rel) || /^faults\/([^/]+)\.json$/.exec(x.rel) || /^reports\/([^/]+)\/(?:index|health)\.json$/.exec(x.rel);
         if (c) cars.add(c[1]);
     }
     return { list: Object.keys(WORDS).filter((w) => whats.has(w)).map((w) => WORDS[w]), n, cars: Array.from(cars).sort(), unknown };
 }
 
-module.exports = { sideOf, taken, walk, own, PLACES, FOLDERS, WORDS };
+/** (report_uploads.js: tg/in/up/<id>.json is a hand-over; tg/papers.js: the bridge's jobs; report_papers.js settled(): which of them were taken over) */
+async function waiting(root) {
+    const up = path.join(root, 'tg', 'in', 'up'), ids = new Set();
+    if (await IO.realDir(path.join(root, 'tg', 'in')) && await IO.realDir(up)) for (const f of await fsp.readdir(up).catch(() => [])) { const m = /^([0-9a-f]{32})\.json$/.exec(f); if (m) ids.add(m[1]); }
+    const jobs = await IO.readJson(path.join(root, 'tg', 'out', 'papers.json'), 4 * MiB), ix = await IO.readJson(path.join(root, 'papers', 'index.json'), 32 * MiB);
+    const list = (v, k) => (v && Array.isArray(v[k]) ? v[k] : []), seen = ix && Number.isSafeInteger(ix.seen) ? ix.seen : 0, over = new Set(list(ix, 'done').concat(list(ix, 'gone')));
+    let n = ids.size;
+    list(jobs, 'papers').forEach((j) => { if (j && Number.isSafeInteger(j.n) && j.n > seen && !over.has(j.n) && !j.del && (j.state === 'new' || j.state === 'read') && !ids.has(j.up)) n++; });
+    return n;
+}
+
+module.exports = { sideOf, taken, walk, own, waiting, PLACES, FOLDERS, WORDS };

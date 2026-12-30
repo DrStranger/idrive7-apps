@@ -11,13 +11,13 @@ const WORD = 'УДАЛИТЬ';
 
 /** What is out of the server's reach whatever he deletes here (server/KEEP.md). */
 const REST = {
-  trip: 'Останется то, что уже ушло с сервера: сообщение в Telegram, скачанные файлы и архивы. Если поездка ещё лежит в машине неотправленной, машина может прислать её снова.',
+  trip: 'Останется то, что уже ушло с сервера: сообщение в Telegram, скачанные файлы и архивы. Поездка может упоминаться в журналах машины: они удаляются вместе с машиной. Если поездка ещё лежит в машине неотправленной, машина может прислать её снова.',
   car: 'Останется то, что уже ушло с сервера: сообщения в Telegram, скачанные файлы и архивы, записи в самой машине. Ключ машины перестанет работать. Ключ, заданный в .env на сервере, удаляется только там.',
   all: 'Останется то, до чего сервер не дотянется: скачанные архивы и резервные копии, сообщения в Telegram, записи в машине и телефоне, ключи в .env.',
 };
 
 /** «Удалить ...»: what goes and what stays, then the password and the word; the server asks for both. */
-export function EraseButton({ target, label, title, gone, stays, onDone, size = 'sm' }: { target: What; label: string; title: string; gone: ReactNode; stays?: ReactNode; onDone: () => void; size?: 'sm' | 'default' }) {
+export function EraseButton({ target, label, title, gone, stays, onDone, size = 'sm' }: { target: What; label: string; title: string; gone: ReactNode; stays?: ReactNode; onDone: (left: string[]) => void; size?: 'sm' | 'default' }) {
   const [open, setOpen] = useState(false);
   const [pass, setPass] = useState('');
   const [word, setWord] = useState('');
@@ -36,10 +36,10 @@ export function EraseButton({ target, label, title, gone, stays, onDone, size = 
     setFail(null);
     try {
       const r = await post('/ui/api/keep/delete', JSON.stringify({ ...target, pass, word }));
-      const a = (await r.json().catch(() => null)) as { ok?: boolean; text?: string } | null;
+      const a = (await r.json().catch(() => null)) as { ok?: boolean; text?: string; left?: string[] } | null;
       if (r.ok && a?.ok) {
         setOpen(false);
-        onDone();
+        onDone(a.left ?? []);
       } else setFail(a?.text || 'Сервер не принял запрос. Обновите страницу и попробуйте ещё раз.');
     } catch (e) {
       if (!(e instanceof HttpError)) setFail('Нет ответа от сервера. Обновите страницу: возможно, он уже всё удалил.');

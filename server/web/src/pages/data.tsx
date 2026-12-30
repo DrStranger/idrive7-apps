@@ -87,7 +87,13 @@ export default function DataPage() {
   return (
     <>
       <PageHeader kicker="Гараж" title="Данные" sub="Забрать всё с собой, перенести на другой сервер или удалить" />
-      {gone && <Note tone="ok" className="mb-6">Удалено. Сервер работает и готов подключить машину заново.</Note>}
+      {d.last?.undone && <Note tone="warn" className="mb-6 max-w-2xl">Последний архив не подошёл: с ним сервер не смог запуститься. Всё, что из него пришло, убрано. Можно загрузить другой архив.</Note>}
+      {d.last && d.last.n > 0 && (
+        <Note tone="warn" className="mb-6 max-w-2xl">
+          Удалилось не всё: {num(d.last.n)} {plural(d.last.n, 'файл или папку', 'файла или папки', 'файлов или папок')} сервер не смог убрать или изменить. Обычно ему не хватает прав на папку data. Выполните на сервере sudo chown -R 1000:1000 data и удалите ещё раз. Осталось: {d.last.left.slice(0, 10).join(', ')}{d.last.n > 10 ? ' и другое' : ''}.
+        </Note>
+      )}
+      {gone && !d.last && <Note tone="ok" className="mb-6">Удалено. Сервер работает и готов подключить машину заново.</Note>}
       <div className="grid grid-cols-2 gap-6 border-y py-8 sm:grid-cols-4">
         <Figure label="Поездки">{num(d.n.trips)}</Figure>
         <Figure label="Документы">{num(d.n.papers)}</Figure>
@@ -105,6 +111,7 @@ export default function DataPage() {
           <span>Добавить отпечатки ключей машин и телефонов: нужны только для переезда без нового подключения. Самих ключей в них нет.</span>
         </label>
         {d.unknown.length > 0 && <Note tone="warn" className="mt-4 max-w-2xl">Этих файлов сервер не знает, в архив они не попадут: {d.unknown.slice(0, 10).join(', ')}{d.unknown.length > 10 ? ' и другие' : ''}.</Note>}
+        {d.waiting > 0 && <Note tone="warn" className="mt-4 max-w-2xl">Ещё не прочитано и в архив не попадёт: {num(d.waiting)} {plural(d.waiting, 'документ или сообщение', 'документа или сообщения', 'документов или сообщений')} из приложения и Telegram. Подождите, пока они появятся в «Документах», и скачайте после этого.</Note>}
         <Button asChild className="mt-5">
           <a href={'/data/export' + (keys ? '?keys=1' : '')}><Download /> Скачать всё</a>
         </Button>

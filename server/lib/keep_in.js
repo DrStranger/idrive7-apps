@@ -6,7 +6,7 @@
  *
  *   await take({ root, cfg, chunks, bytes, keys, room, idleMs })  -> { files, bytes, n, keys: { cars, phones }, settings } ; rejects with .code
  *     'archive' and .why:  format (no archive of ours, or a broken one), newer (its version), kind (a link, a folder), name (a path that is none of ours), twice,
- *                          big, cut, sum (a file is not what the list says), list (the list and the files differ), content (a trip that is none), slow
+ *                          big (a file, their number, or a JSON that would fill the memory), cut, sum (a file is not what the list says), list (the list and the files differ), content (a trip that is none), slow
  *     'disk'               no room for it; or an errno of the disk
  *     chunks: the request, or any async iterator of Buffers; bytes: how long it says it is, or null; room: free bytes it may use; keys: take keys.json too
  * Whatever goes wrong, keep/in/ is gone afterwards and nothing else was touched.
@@ -27,6 +27,20 @@ const Out = require('./keep_out');
 
 const MiB = 1024 * 1024, SHA_RE = /^[0-9a-f]{64}$/, IDLE_MS = 60000;
 const FILE_MAX = 64 * MiB, SMALL_MAX = 4 * MiB;                 // one file; settings.json and keys.json
+/**
+ * A JSON is judged by what it is in memory, not by its length: 3 bytes of "[]," are some 40 there, and the container has 256 MB. Counted while it
+ * arrives, roughly and rather too much: a byte, and for every list, object, value and name what V8 takes for one at the worst. One file at most HEAVY; HELD: all that the
+ * receiver may hold at once (all but the trips, the reports, the dashboards and the RaceBox files, which are opened one by one).
+ * (Ten thousand trips' index comes to about 20 MiB, the longest summary there can be to 6.)
+ */
+const HEAVY = 64 * MiB, HELD = 96 * MiB, COST = new Uint8Array(256).fill(1);
+COST[0x5b] = 41; COST[0x7b] = 65; COST[0x2c] = 17; COST[0x3a] = 41;            // [ { , :
+const isJson = (rel) => /\.json(\.(bad|broken))?$/.test(rel), alone = (rel) => /^(cars|racebox|dash)\//.test(rel) || /^reports\/[^/]+\/\d[^/]*\.json$/.test(rel);
+function weigh(b) {
+    let n = 0;
+    for (let i = 0; i < b.length; i++) n += COST[b[i]];
+    return n;
+}
 const OWN = ['settings.json', 'keys.json', 'MANIFEST.json'];
 const obj = (v) => !!v && typeof v === 'object' && !Array.isArray(v), isN = (v) => Number.isSafeInteger(v) && v >= 0;
 const no = (why) => Tar.refuse(why);
@@ -118,7 +132,7 @@ async function take(o) {
     const root = path.resolve(o.root), keep = path.join(root, 'keep'), into = path.join(keep, 'in'), idle = o.idleMs || IDLE_MS;
     // have: by the name in small letters (a disk may not tell them apart) -> { rel, size, sha, named }
     const have = new Map(), dirs = new Set(), small = {};
-    let bytes = 0, list = false;
+    let bytes = 0, list = false, held = 0;
     const flush = flusher();
     if (o.bytes !== null && o.bytes !== undefined && o.bytes > o.room) throw Object.assign(new Error('no room'), { code: 'disk' });
     await IO.ensureDir(keep);
@@ -136,10 +150,19 @@ async function take(o) {
             if (bytes + x.size > o.room) throw Object.assign(new Error('no room'), { code: 'disk' });
             bytes += x.size;
             if (x.rel === 'MANIFEST.json') { await compare(tar.body, have); list = true; continue; }
-            const sum = crypto.createHash('sha256');
+            const sum = crypto.createHash('sha256'), json = isJson(x.rel), one = alone(x.rel);
+            let heavy = 0;
+            const look = (b) => {
+                sum.update(b);
+                if (!json) return;
+                const w = weigh(b);
+                heavy += w;
+                if (!one) held += w;
+                if (heavy > HEAVY || held > HELD) throw no('big');
+            };
             if (mine) {
                 const parts = [];
-                for await (const b of tar.body) { sum.update(b); parts.push(Buffer.from(b)); }
+                for await (const b of tar.body) { look(b); parts.push(Buffer.from(b)); }
                 try { small[x.rel] = JSON.parse(Buffer.concat(parts).toString('utf8')); } catch (e) { throw no('format'); }
             } else {
                 const file = path.join(into, x.rel), dir = path.dirname(file);
@@ -148,7 +171,7 @@ async function take(o) {
                 let whole = false;
                 try {
                     for await (const b of tar.body) {
-                        sum.update(b);
+                        look(b);
                         for (let off = 0; off < b.length;) off += (await fh.write(b, off, b.length - off)).bytesWritten;
                     }
                     whole = true;

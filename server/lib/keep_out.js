@@ -3,12 +3,14 @@
  * keep_out.js - «Скачать всё» (server/KEEP.md): the owner's own things as one archive, format `catkeep-export` 1: a tar whose paths are those
  * under RECV_DATA, then settings.json, keys.json when he ticked it, and MANIFEST.json as the last file with the sha256 and the size of each.
  *
- *   await write({ root, cfg, version, keys, out, now })  -> { files, bytes, unknown, gone: files that went while it ran }
+ *   await write({ root, cfg, version, keys, out, now })  -> { files, bytes, unknown, gone: files that went while it ran, missing: photos that a paper names and that are
+ *                                                                 not in the archive, waiting: papers not read yet, keep_map.js }
  *     out: async (Buffer) => void: the next piece, settled when more may come; it rejects when nobody listens any more
  *
  * What goes in is keep_map.js's word and nobody else's. One piece of one file is held at a time (a trip is read under no lock: a segment never
  * changes once it is there, trip.json is read first, so a minute that arrives meanwhile makes the archive's trip.json at most one behind its
- * folder, which the store mends at a start). A folder or a
+ * folder, which the store mends at a start; the list of the papers goes before their photos, so one that arrives meanwhile is in neither or, its photo
+ * only, in the archive without a line). A folder or a
  * file that cannot be read breaks the archive off: without its MANIFEST.json no server takes it.
  *
  * The files of 'part' are made for the archive (history()): what the trips in it cannot give again.
@@ -27,48 +29,59 @@ const Tar = require('./keep_tar');
 const FORMAT = 'catkeep-export', V = 1, PIECE = 64 * 1024, MiB = 1024 * 1024, JSON_MAX = 32 * MiB;
 /** An archive holds at most so many files, and its list so many bytes: what the import takes (keep_in.js). */
 const FILES_MAX = 200000, LIST_MAX = 40 * MiB;
+/** The files of reports/<car>/ that are no trip's report. */
+const NO_TRIP = /^(index|health|tyres|records|state|wheels|prices)\.json$/;
 const obj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 
 /** Is a source of cameras a bought one? (the table of the camera base; without it nothing that names a source goes out) */
 function paid(source) {
     try { const S = require('../cams/settings'); return !S.SRC[source] || S.isPaid(source); } catch (e) { return true; }
 }
-/** The car's marks without the names of records of a bought base. */
+/**
+ * The car's marks without the names of records of a bought base. `k` is such a name too: 31 bits of the id, and the ids are few enough to try them
+ * all. Only next to a `hide` of an open base is it known whose it is; there it says nothing that `hide` does not.
+ */
 function openMarks(v) {
     if (!obj(v) || !Array.isArray(v.marks)) return v;
     return Object.assign({}, v, { marks: v.marks.map((m) => {
-        if (!obj(m) || typeof m.hide !== 'string' || !paid(m.hide.split(':')[0])) return m;
+        if (!obj(m) || (typeof m.hide === 'string' && !paid(m.hide.split(':')[0]))) return m;
         const x = Object.assign({}, m);
         delete x.hide;
+        delete x.k;
         return x;
     }) });
 }
 
-/** The files of reports/<car>/ that go in. -> [{ rel, value | none: as it lies }] */
+/**
+ * The files of reports/<car>/ that go in. -> [{ rel, value | none: as it lies }]. A trip is gone when it does not lie here, whatever the index says: the
+ * index may have been lost, and then the history (health.json, tyres.json) and the reports are all that is left of it.
+ */
 async function history(root, car) {
     const dir = path.join(root, 'reports', car), at = (f) => 'reports/' + car + '/' + f, read = (f) => IO.readJson(path.join(dir, f), JSON_MAX), out = [];
     const here = async (trip) => !!(await fsp.lstat(path.join(root, 'cars', car, 'trips', trip, 'seg')).catch(() => null));
-    const ix = await read('index.json');
-    if (!obj(ix) || !obj(ix.trips)) return out;
-    const trips = {}, gone = [];
-    for (const id of Object.keys(ix.trips)) {
+    const was = await read('index.json'), ix = obj(was) && obj(was.trips) ? was : null, trips = {}, gone = [], seen = new Map();
+    const isGone = async (id) => { if (typeof id !== 'string' || !Map1.taken(at(id + '.json'))) return false; if (!seen.has(id)) seen.set(id, !(await here(id))); return seen.get(id); };
+    for (const id of Object.keys(ix ? ix.trips : {})) {
         if (!Map1.taken(at(id + '.json')) || !obj(ix.trips[id])) continue;
         const e = ix.trips[id];
-        if (await here(id)) trips[id] = Object.assign({}, e, obj(e.basis) ? { basis: Object.assign({}, e.basis, { calc: 0 }) } : {});
-        else { trips[id] = e; gone.push(id); }
+        if (await isGone(id)) { trips[id] = e; gone.push(id); }
+        else trips[id] = Object.assign({}, e, obj(e.basis) ? { basis: Object.assign({}, e.basis, { calc: 0 }) } : {});
     }
-    out.push({ rel: at('index.json'), value: Object.assign({}, ix, { trips }) });
-    if (!gone.length) return out;
-    const was = new Set(gone), only = async (f) => {
-        const v = await read(f), list = obj(v) && Array.isArray(v.trips) ? v.trips.filter((h) => obj(h) && was.has(h.trip)) : [];
+    if (ix) out.push({ rel: at('index.json'), value: Object.assign({}, ix, { trips }) });
+    const only = async (f) => {
+        const v = await read(f), list = [];
+        for (const h of obj(v) && Array.isArray(v.trips) ? v.trips : []) if (obj(h) && await isGone(h.trip)) list.push(h);
         if (list.length) out.push({ rel: at(f), value: Object.assign({}, v, { trips: list }) });
     };
     await only('health.json');
     await only('tyres.json');
     const st = await read('state.json');
-    if (obj(st) && was.has(st.trip)) out.push({ rel: at('state.json') });
-    if (gone.length === Object.keys(trips).length) out.push({ rel: at('records.json') });
-    gone.forEach((id) => out.push({ rel: at(id + '.json') }));
+    if (obj(st) && await isGone(st.trip)) out.push({ rel: at('state.json') });
+    if (gone.length && gone.length === Object.keys(trips).length) out.push({ rel: at('records.json') });
+    for (const f of (await fsp.readdir(dir)).sort()) {
+        const m = /^(.+)\.json$/.exec(f);
+        if (m && !NO_TRIP.test(f) && await isGone(m[1])) out.push({ rel: at(f) });
+    }
     return out;
 }
 
@@ -79,7 +92,7 @@ async function keysOf(root) {
 }
 
 async function write(o) {
-    const root = path.resolve(o.root), rows = [], r = { files: 0, bytes: 0, unknown: 0, gone: 0 };
+    const root = path.resolve(o.root), rows = [], r = { files: 0, bytes: 0, unknown: 0, gone: 0, missing: 0, waiting: await Map1.waiting(root) }, pages = new Set();
     let listBytes = 0;
     const piece = Buffer.allocUnsafeSlow(PIECE);          // one for all: a new one each time lay about by the hundred megabytes until V8 looked
     const n = { trips: 0, papers: 0, pages: 0, logs: 0 };
@@ -106,6 +119,7 @@ async function write(o) {
     async function file(rel) {
         let fh = null;
         try { fh = await fsp.open(path.join(root, rel), IO.READ_FLAGS); } catch (e) { if (e.code === 'ENOENT') { r.gone++; return; } throw e; }
+        pages.delete(rel);
         try {
             const st = await fh.stat(), sum = crypto.createHash('sha256');
             if (!st.isFile()) return;
@@ -131,6 +145,18 @@ async function write(o) {
         for (const f of await names(dir + '/seg')) if (Map1.taken(dir + '/seg/' + f)) await file(dir + '/seg/' + f); else r.unknown++;
     }
 
+    // the papers' list first, whole and as it lies: what it names was on the disk before it
+    const ix = await IO.readFileEx(path.join(root, 'papers/index.json'), JSON_MAX), LIST = 'papers/index.json';
+    if (ix.buf) {
+        let v = null;
+        try { v = JSON.parse(ix.buf.toString('utf8')); } catch (e) { v = null; }
+        const papers = obj(v) && Array.isArray(v.papers) ? v.papers : [];
+        n.papers = papers.length;
+        papers.forEach((p) => (obj(p) && Array.isArray(p.files) ? p.files : []).forEach((f) => { if (typeof f === 'string' && Map1.taken('papers/files/' + f)) pages.add('papers/files/' + f); }));
+        await bytes(LIST, ix.buf);
+        ix.buf = null;
+    } else if (ix.why !== 'missing' && ix.why !== 'too_big' && ix.why !== 'link' && ix.why !== 'not_file') throw Object.assign(new Error('the papers cannot be read'), { code: ix.why });
+
     const cars = new Set();
     const isTrip = (rel) => /^cars\/[^/]+\/trips\/[^/]+\/$/.test(rel) && Map1.taken(rel + 'trip.json'), trips = [];
     // the trips' folders are only noted here, not listed: a list of every minute of every year would be the one thing that grows
@@ -141,14 +167,15 @@ async function write(o) {
         if (x.side === 'part') { cars.add(x.rel.split('/')[1]); continue; }
         if (x.side !== 'in') continue;
         if (x.rel === 'cams/in/marks.json') { const v = await IO.readJson(path.join(root, x.rel), 16 * MiB); if (v) await json(x.rel, openMarks(v)); else r.unknown++; continue; }
-        if (x.rel === 'papers/index.json') { const v = await IO.readJson(path.join(root, x.rel), JSON_MAX); n.papers = v && Array.isArray(v.papers) ? v.papers.length : 0; }
+        if (x.rel === LIST && ix.why !== 'too_big') continue;            // (it is in, or it came just now: the next archive has it)
         await file(x.rel);
     }
     while (trips.length) await trip(trips.shift());
     for (const car of cars) for (const x of await history(root, car)) if (x.value) await json(x.rel, x.value); else await file(x.rel);
+    r.missing = pages.size;
     await json('settings.json', { v: 1, server: o.version, tz: o.cfg.tz, currency: o.cfg.currency });
     if (o.keys) await json('keys.json', await keysOf(root));
-    const head = JSON.stringify({ format: FORMAT, v: V, made: new Date(o.now).toISOString(), server: o.version, n, unknown: r.unknown });
+    const head = JSON.stringify({ format: FORMAT, v: V, made: new Date(o.now).toISOString(), server: o.version, n, unknown: r.unknown, missing: r.missing, waiting: r.waiting });
     // (a file a line, each written as it is: with many years in it this list is the biggest thing in memory)
     const first = Buffer.from(head.slice(0, -1) + ',"files":[\n'), last = Buffer.from('\n]}'), size = first.length + listBytes + last.length;
     await o.out(Tar.header('MANIFEST.json', size, o.now));

@@ -21,7 +21,7 @@
  * RECV_ON_FULL=prune (prune(): the oldest trips go until 90 % of the cap).
  *
  * Copies: a car may have two apps that record (Cat Clusters and Cat Link), and both may have recorded one drive. T.copies() tells it from the
- * boot and the car's own clock; such a trip's view has `copy`: the id of the trip that is counted instead. It is found from what lies there each
+ * boot and the car's own clock (nearly all of it is in the longer one too); such a trip's view has `copy`: the id of the trip that is counted instead. It is found from what lies there each
  * time something changed and is written nowhere: a copy stays a trip like any other, and is one again when the longer one is deleted.
  */
 const fs = require('fs');

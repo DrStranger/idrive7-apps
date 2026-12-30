@@ -3,7 +3,7 @@
  * keep_web.js - the page «Данные» (server/KEEP.md), a receiver module: everything out, everything in, everything away. Only behind the owner's
  * login; the key of a car or of a phone opens none of it (receiver.js route: /api/* never comes here).
  *
- *   GET  /ui/api/keep              { n, bytes, cars: [{ car, trips, keys }], phones, empty, why: [words], unknown: [names], connected: { bmw, telegram }, room }
+ *   GET  /ui/api/keep              { n, bytes, cars: [{ car, trips, keys }], phones, empty, why: [words], unknown: [names], waiting: papers not read yet, last: keep_job.js last() | null, connected: { bmw, telegram }, room }
  *   GET  /data/export[?keys=1]     the archive (keep_out.js), as it is read from the disk; keys=1: with the hashes of the keys
  *   POST /data/import[?keys=1]     the archive as the body, application/x-tar, x-csrf-token: into an empty server (keep_in.js). JSON
  *   POST /ui/api/keep/delete       JSON { what: 'all' | 'car' | 'trip', car, trip, pass, word }: the password again and the word УДАЛИТЬ
@@ -61,7 +61,7 @@ async function make(ctx) {
         Object.keys(keys.data.cars).forEach((c) => { of(c).keys = keys.data.cars[c].keys.length; });
         const phones = await IO.readJson(path.join(root, 'phones.json')), chat = await IO.readJson(path.join(root, 'tg', 'out', 'chat.json')), bmw = await IO.readJson(path.join(root, 'cardata', 'out', 'status.json'));
         return json(res, 200, {
-            n, bytes: n.bytes, cars: Array.from(cars.values()), phones: obj(phones) && Array.isArray(phones.phones) ? phones.phones.length : 0, empty: !o.list.length, why: o.list, unknown: o.unknown,
+            n, bytes: n.bytes, cars: Array.from(cars.values()), phones: obj(phones) && Array.isArray(phones.phones) ? phones.phones.length : 0, empty: !o.list.length, why: o.list, unknown: o.unknown, waiting: await Map1.waiting(root), last: await Job.last(root),
             connected: { telegram: obj(chat) && chat.chat_id !== null && chat.chat_id !== undefined, bmw: obj(bmw) && bmw.state === 'on' }, room: await room(), busy
         });
     }
@@ -88,7 +88,7 @@ async function make(ctx) {
             res.writeHead(200, H.headers({ 'content-type': 'application/x-tar', 'content-disposition': 'attachment; filename="catkeep-' + new Date(now).toISOString().slice(0, 10) + '.tar"' }));
             const r = await Out.write({ root, cfg, version: ctx.version, keys: url.searchParams.get('keys') === '1', out, now });
             res.end();
-            log.info('keep', { kind: 'export', result: 'ok', n: r.files, bytes: r.bytes, ms: Date.now() - t0, why: r.unknown ? 'unknown' : null });
+            log.info('keep', { kind: 'export', result: 'ok', n: r.files, bytes: r.bytes, ms: Date.now() - t0, why: r.unknown ? 'unknown' : r.missing ? 'pages' : null });
         } catch (e) {
             // cut off: the browser says that the download failed, and no server takes a half
             log.warn('keep', { kind: 'export', result: 'error', why: String(e.code || 'error'), ms: Date.now() - t0 });
@@ -142,11 +142,14 @@ async function make(ctx) {
         try {
             await Job.put(root, { kind: 'wipe', what, car: what === 'all' ? null : car, trip: what === 'trip' ? trip : null });
             const r = await ctx.redo(res);
-            return json(res, 200, { ok: true, what, files: r ? r.gone : 0, bytes: r ? r.bytes : 0 });
+            return json(res, 200, { ok: true, what, files: r ? r.gone : 0, bytes: r ? r.bytes : 0, left: r ? r.left : [] });
         } finally { busy = null; }
     }
 
-    const page = (req, res) => H.sendHtml(res, 200, ctx.ui.page('Данные', '<h1>Данные</h1><p><a href="/data/export">Скачать всё</a> одним архивом. Загрузить архив и удалить данные можно на новой странице сайта: <a href="/data?old=0">открыть</a>.</p>'));
+    const page = async (req, res) => {
+        const n = await Map1.waiting(root), wait = n ? '<p>Ещё не прочитано и в архив не попадёт: ' + n + ' ' + plural(n, 'документ или сообщение', 'документа или сообщения', 'документов или сообщений') + ' из приложения и Telegram.</p>' : '';
+        return H.sendHtml(res, 200, ctx.ui.page('Данные', '<h1>Данные</h1><p><a href="/data/export">Скачать всё</a> одним архивом. Загрузить архив и удалить данные можно на новой странице сайта: <a href="/data?old=0">открыть</a>.</p>' + wait));
+    };
     return {
         name: 'keep',
         page: (p) => (p === '/ui/api/keep' ? state : p === '/data/export' ? download : p === '/data' ? page : null),
