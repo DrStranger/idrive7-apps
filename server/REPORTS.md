@@ -24,6 +24,8 @@ A trip's view (`trips.js tripView`, from the receiver's in-memory index) is:
 
 - **final**: its last segment by seq says `final: true` (the car writes that at `end`, `sleep`, `provider`, `off`,
   `exit`) and no seq from 0 to the last is missing;
+- **a copy** (0.49.0; API.md «Two apps in one car»): another app of the car recorded the same drive longer. No report. One that had its report while it was alone loses it at the next sweep:
+  its rows leave the history and the tyres, the records are made anew, and what was told of it goes to `copies` in `index.json`, so the longer trip is not told of again;
 - **partial**: otherwise, once nothing came for `RECV_REPORT_WAIT_H` hours (default 6, 1-72): the car may have lost
   segments (its ring on the flash) or the last one never came.
 
@@ -373,7 +375,7 @@ are being counted after an update: «Сервер считает старые п
 
 ```
 data/reports/                          the receiver's alone (no other container mounts it)
-  <car>/index.json                     { v, trips: { <trip>: { basis, at, queued, tg_skip, sort, start, end, runs, ... } }, tg_sum?: { week: '20261214', month: '202611' } }
+  <car>/index.json                     { v, trips: { <trip>: { basis, at, queued, tg_skip, sort, start, end, runs, ... } }, tg_sum?: { week: '20261214', month: '202611' }, copies?: { <trip>: { basis, queued, tg_* } } }
   <car>/<trip>.json                    the report (below)
   <car>/health.json                    the car's history (above): the newest 1000 trips; health.json.bad: the last broken one
   <car>/wheels.json                    { v, marks: [{ at, set }], todo? }: the owner's «Сменил колёса» (above)

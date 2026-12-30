@@ -10,6 +10,24 @@ page about errors, bodies and addresses hold for them too.
 Receiver 0.44.0 adds the owner's own dashboards (`/api/v1/dash*`, server/DASH.md); the car reads them from Cat Clusters 0.40.0 on.
 Receiver 0.46.0 adds what the car reads out of its own fault memory (`/api/v1/faults`, server/CARDATA.md «What the car reads itself»); 0.48.0 adds to its answer why a code has no words,
 and, only where the owner has switched it on, `/api/v1/faults/pack` (CARDATA.md «The private pack»).
+Receiver 0.49.0 knows Cat Link beside Cat Clusters («Two apps in one car»), names what it has in the ping (`features`) and gives the cameras of a bought base
+only to a car marked «моя машина» (`/api/v1/cams`). No answer lost a field or a status; a car that was paired before the update gets what it got.
+
+## Two apps in one car
+
+A car may have two apps that talk to the server, Cat Clusters and Cat Link. Each pairs by itself, with a key of its own and the same `car`; the owner sees both keys on
+the car's page, each with its app's name and version. They come from the `User-Agent` of any request with the key, also of `/api/v1/pair`, the last one heard:
+
+    cat-clusters/0.46.0 node/v8.16.2
+    cat-link/0.1.0 (cat-clusters/0.46.0)
+
+In Cat Link's the part in brackets is the Cat Clusters of that car, when there is one: «Приборы» goes by it (DASH.md «Which car»). Any other `User-Agent` works too and changes nothing. A
+key of a server before 0.49.0 counts as Cat Clusters' until its app says otherwise.
+
+**Copies.** Both apps may record one drive. Two trips of a car are one drive when they have a `boot` in common and their stretches of `mono_ms` in that boot overlap; that their
+wall clocks (`off_ms`) differ by more than 10 minutes at one moment of one boot cannot be, so such two are not. The longer one counts, the shorter is «копия»: it stays where it is, can be
+opened, downloaded and deleted, and is in no sum, no record, no history, no report and no message. A segment without a `boot` is never compared. It is worked out from what is there and written nowhere: when the longer trip
+is deleted, the shorter one counts. The answer to an upload does not depend on it.
 
 ## Common rules
 
@@ -62,7 +80,7 @@ One closed segment, the file exactly as stored on the car (`NNNNNNNN_<trip>_SSSS
 | `X-Seq` | `^(0|[1-9]\d{0,5})$` |
 | `X-Sha256` | 64 hex characters: the SHA-256 of the body |
 | `X-Rec-Format` | `1` |
-| `User-Agent` | `cat-clusters/<app version> node/<node version>` (logged nowhere, informative) |
+| `User-Agent` | `cat-clusters/<app version> node/<node version>` or `cat-link/<app version> (cat-clusters/<its version>)` («Two apps in one car»; optional, logged nowhere) |
 
 What the server does, in order: the key; the headers; the car's limits; the disk; the body, read with its cap and
 hashed on the way; the sha; gunzip with a 16 MiB cap; `rec_format.parseSegment`; the meta's `car`, `trip` and `seq`
@@ -170,6 +188,8 @@ The camera packs the server has (server/CAMS.md). Counts against the car's limit
 - 200 `{"ok":true,"format":1,"on":true,"sets":[{"set":"balkans","serial":57,"etag":"\"57-1a2b3c4d\"","count":5120,"bytes":29657,"built":"2026-12-16T02:41:12.000Z"},...],"cc":{"RS":["warn",0],"FR":["zone",0],"NO":["warn",1],"DE":["off",0],...}}`.
   `cc`: every country's mode (`warn`, `zone`, `off`) and flags (bit 0: mobile zones may not be warned about there), as
   the owner set them on `/cams`. With `RECV_CAMS=off`: `"on":false` and no sets.
+- Since 0.49.0 the sets are those of the car that asks. A car marked «моя машина» on `/cars` gets the packs with the cameras of the bases the owner bought; any other gets packs made
+  without them (CAMS.md "Packs without the bought bases"), of the same names and shape, with `serial` and `etag` of their own. Not made yet: no sets, as on a server that has no base; the car keeps what it has.
 - 401 `no_token` / `bad_token` (later, 1800), 403 `pending` (later, 60), 429 `too_many_failures` / `rate_limited`
   (backoff), 405 `method_not_allowed` (Allow: GET).
 
@@ -189,7 +209,7 @@ One pack: `set` is a country in lower case (`rs`, `hr`, ...), `balkans` or `euro
 - 400 `bad_set` (never): `set` is not `^[a-z]{2}$`, `balkans` or `europe`; 400 `bad_request` (never): `f` is not a
   number.
 - 404 `none_yet` (later, 3600): no such pack yet (the builder has not built it, the country has no data or is off),
-  or `RECV_CAMS=off`.
+  or `RECV_CAMS=off`; to a car without «моя машина» also while its packs are not made yet.
 - 422 `format_unsupported` (later, 86400): `f` is newer than the server's packs.
 - 401 / 403 `pending` / 429 / 405 (Allow: GET) as above.
 
@@ -308,7 +328,8 @@ while it has a lease, a server and an open trip, whatever its upload state. It i
 ## What the server keeps
 
 ```
-RECV_DATA/keys.json                                    cars, sha256 of each key, pending pairings (0600)
+RECV_DATA/keys.json                                    cars, sha256 of each key with its app and version, pending pairings (0600)
+RECV_DATA/mine.json                                    the cars marked «моя машина» (0.49.0); none yet: made at the start, with every car the server knows
 RECV_DATA/auth/owner.json                              the page's login and the password's scrypt hash, its generation (0600)
 RECV_DATA/auth/sessions.json                           the page's sessions: sha256 of each id, times, a device label (0600)
 RECV_DATA/auth/lock                                    only while owner.json is written (passwd.js, a rehash): one writer at a time
@@ -448,10 +469,10 @@ It reads JSON, GET only:
 | Path | What |
 |---|---|
 | `/ui/api/app` | version, `RECV_TZ`, which modules there are, pairings waiting, the session's CSRF token (`csrf`) and the login name (`user`) |
-| `/ui/api/trips?p=N` | the trips page by page, newest first; disk use; the month; km per day for 14 days |
-| `/ui/api/trip?car=&trip=[&more=1]` | one trip: its figures, the charts' 600 columns, G-G, the report (with `modes`: the drive modes' shares, or null; `refuels`: each with its words and the tank that ended there, often none), the RaceBox files that cover it, the track (`pts` in metres from its own corner for the drawing without a map, `ll` the same points' latitude and longitude for the map, `osm` the first point for «на карте»); `more=1`: the other sensors' charts |
+| `/ui/api/trips?p=N` | the trips page by page, newest first (`copy`, only on a copy: the trip that is counted instead); disk use; `total`, the month and the km per day for 14 days, without the copies |
+| `/ui/api/trip?car=&trip=[&more=1]` | one trip: its figures, the charts' 600 columns, G-G, the report (with `modes`: the drive modes' shares, or null; `refuels`: each with its words and the tank that ended there, often none), the RaceBox files that cover it, the track (`pts` in metres from its own corner for the drawing without a map, `ll` the same points' latitude and longitude for the map, `osm` the first point for «на карте»), `copy` (the trip that is counted instead, or null; a copy's `report` is null), `view.by` (the app that recorded it); `more=1`: the other sensors' charts |
 | `/ui/api/thumbs?car=&trips=a,b` | the list's pictures, up to 50 trips: 48 speeds and the track's shape in 0..100 (no coordinates) |
-| `/ui/api/cars?m=`, `/ui/api/tg?m=` | pairing and keys; Telegram (`papers`: whether photos are read, as `state` of `/ui/api/papers`); `m`: the message code a button's redirect carries |
+| `/ui/api/cars?m=`, `/ui/api/tg?m=` | pairing and keys (each key's app `name`, its version `app`, and `cc`, the Cat Clusters that Cat Link names; a car's `mine`: «моя машина», set by the form `/cars/mine` with `car` and `on` 1 or 0); Telegram (`papers`: whether photos are read, as `state` of `/ui/api/papers`); `m`: the message code a button's redirect carries |
 | `/ui/api/car[?car=][&m=]` | «Состояние»: the tyres at 20 °C against their own habit, the trips' pressures, the fuel level, the current and the closed tanks, `counting`: the old trips still to be counted after an update, `service`: the last works by the papers and when the next are due, or null (its shape: PAPERS.md «Pages and API»; the rest: the top of `lib/car_health.js`), `bmw`: the block «По данным BMW», null on the page of another car than the one that drove last (its shape: CARDATA.md «Pages and API»); without `car`, or with one that has no reports, the car that drove last |
 | `/ui/api/health[?car=]` | «Техсостояние» (0.43.0): what was done to the car and what is due: the app's `GET /api/app/v1/health` (APP.md «The table of the car's state») and `cars`, the cars to choose from. It is only read here; he marks in the phone app. 404 `no_reports`: the reports module is not there |
 | `/ui/api/papers[?m=]` | «Документы»: `state` (is it on, why not, the month's cost), `totals` per year and kind, `papers` newest first with their pages' links, `message` (the shape: PAPERS.md «Pages and API») |

@@ -8,6 +8,7 @@
  *    The trip page reads only these files, never the rows, so memory stays the same for a 3 h trip as for 3 min.
  *  - tripMerge / tripRebuild: trip.json, the trip's derived summary, updated per segment or rebuilt from the seg/*.json.
  *  - tripView: what the pages show (start, duration, missing segments, the clock).
+ *  - bootSpans / copies: which trips of a car are the same drive recorded twice.
  *  - offFor: the utc back-fill (a segment written before the car's clock was set takes its offset from the nearest
  *    segment of the same trip and boot whose clock was set).
  *  - writeCsv / writeGpx: the whole trip, streamed segment by segment.
@@ -49,7 +50,7 @@ function haversine(lat1, lon1, lat2, lon2) {
 
 /**
  * segSummary(parsed, info) -> the seg/SSSSSS.json object. parsed: rec_format.parseSegment's result (ok). info: { seq,
- * variant (null or 8 hex), sha, bytes, received }.
+ * variant (null or 8 hex), sha, bytes, received, by (the app that sent it) }. Cat Clusters is not named (`by` is only there for another app).
  */
 function segSummary(p, info) {
     const cols = p.cols, rows = p.rows, meta = p.meta;
@@ -168,7 +169,7 @@ function segSummary(p, info) {
         for (let i = 0; i < nb; i++) if (sr.lo[i] !== sr.hi[i]) { same = false; break; }
         c[k] = same ? { v: sr.lo } : { lo: sr.lo, hi: sr.hi };
     });
-    return {
+    return Object.assign({
         v: 1,
         seq: info.seq,
         variant: info.variant || null,
@@ -194,7 +195,7 @@ function segSummary(p, info) {
         gps,
         gg,
         gg_n: ggN
-    };
+    }, info.by && info.by !== 'cat-clusters' ? { by: info.by } : {});
 }
 
 /* ---------------- trip.json ---------------- */
@@ -248,7 +249,7 @@ function tripMerge(trip, s, filesBytes) {
     });
     trip.extra_cols.sort();
     const last = trip.segs[trip.segs.length - 1];
-    if (last.seq === s.seq) { trip.app = s.meta.app; trip.node = s.meta.node; trip.tz_min = s.meta.tz_min; }
+    if (last.seq === s.seq) { trip.app = s.meta.app; trip.node = s.meta.node; trip.tz_min = s.meta.tz_min; if (s.by) trip.by = s.by; else delete trip.by; }
     if (trip.received_first === null || s.received < trip.received_first) trip.received_first = s.received;
     if (trip.received_last === null || s.received > trip.received_last) trip.received_last = s.received;
     trip.ver++;
@@ -310,9 +311,10 @@ function tripView(t) {
     const start = first && isNum(off0) && isNum(first.mono0) ? Math.round(first.mono0 + off0) : null;
     const end = last && isNum(offN) && isNum(last.mono1) ? Math.round(last.mono1 + offN) : null;
     const gpsDist = t.gps_pos > 0 ? t.gps_m.pos : t.gps_m.gnss;
+    const by = t.by ? { by: t.by } : {};
     const allOk = segs.every((s) => s.clock === 'ok');
     const anyOk = segs.some((s) => s.clock === 'ok');
-    return {
+    return Object.assign({
         car: t.car, trip: t.trip, start, end,
         duration_ms: first && last && isNum(first.mono0) && isNum(last.mono1) ? Math.max(0, last.mono1 - first.mono0) : 0,
         dist_m: t.has_speed ? t.dist_m : gpsDist,
@@ -329,7 +331,42 @@ function tripView(t) {
         app: t.app, node: t.node,
         received_first: t.received_first, received_last: t.received_last,
         sortKey: start !== null ? start : (t.received_first || 0)
-    };
+    }, by);
+}
+
+const CLOCK_MS = 600000;        // two apps read one clock: at one moment of one boot their offsets (utc - mono) cannot be further apart
+/**
+ * [{ boot, from, to, lo, hi }]: which stretch of which boot's own clock (mono_ms) a trip covers, and between which offsets its wall clock was
+ * (null: never set). A segment that does not know its boot says nothing.
+ */
+function bootSpans(segs) {
+    const m = new Map();
+    segs.forEach((s) => {
+        if (typeof s.boot !== 'string' || !s.boot || !isNum(s.mono0) || !isNum(s.mono1)) return;
+        let x = m.get(s.boot);
+        if (!x) m.set(s.boot, x = { boot: s.boot, from: s.mono0, to: s.mono1, lo: null, hi: null });
+        x.from = Math.min(x.from, s.mono0);
+        x.to = Math.max(x.to, s.mono1);
+        if (s.clock === 'ok' && isNum(s.off_ms)) { x.lo = x.lo === null ? s.off_ms : Math.min(x.lo, s.off_ms); x.hi = x.hi === null ? s.off_ms : Math.max(x.hi, s.off_ms); }
+    });
+    return Array.from(m.values());
+}
+const sameClock = (x, y) => x.lo === null || y.lo === null || (x.lo - y.hi <= CLOCK_MS && y.lo - x.hi <= CLOCK_MS);
+const overlap = (a, b) => a.some((x) => b.some((y) => x.boot === y.boot && Math.min(x.to, y.to) > Math.max(x.from, y.from) && sameClock(x, y)));
+
+/**
+ * The copies among one car's trips: [{ trip, view, spans }] -> Map(trip -> the trip counted instead). Two that share a moment of one boot are one
+ * drive recorded by two apps; the longer one counts. From the longest on, so what is counted never overlaps, and no copy is of a copy.
+ */
+function copies(list) {
+    const out = new Map(), kept = [], rows = (e) => e.view.rows || 0, first = (e) => e.view.received_first || 0;
+    list.filter((e) => e.spans.length)
+        .sort((a, b) => b.view.duration_ms - a.view.duration_ms || rows(b) - rows(a) || first(a) - first(b) || (a.trip < b.trip ? -1 : 1))
+        .forEach((e) => {
+            const k = kept.find((x) => overlap(x.spans, e.spans));
+            if (k) out.set(e.trip, k.trip); else kept.push(e);
+        });
+    return out;
 }
 
 /* ---------------- time in RECV_TZ ---------------- */
@@ -537,6 +574,6 @@ async function writeGpx(res, t, readGz, opts) {
 }
 
 module.exports = {
-    segSummary, emptyTrip, tripMerge, tripVariant, tripRebuild, offFor, missing, tripView, tzClock, haversine,
+    segSummary, emptyTrip, tripMerge, tripVariant, tripRebuild, offFor, missing, tripView, bootSpans, copies, tzClock, haversine,
     validLatLon, writeCsv, writeGpx, eachSegment, parseSeg, GG_N, GG_RANGE, write
 };

@@ -171,6 +171,8 @@ const CAR = 'car-rep001', TOK = 'r'.repeat(40);
 const CAR2 = 'car-rep002', TOK2 = 's'.repeat(40);
 const MONO0 = 7200000;
 const BOOT = '3f1c2b9a-0000-4000-8000-0000000000b1';
+/** Every trip has a boot of its own, as in a car: two of one boot and one time are one drive recorded twice (Receiver 0.49.0). */
+const bootOf = (trip) => BOOT.slice(0, -12) + crypto.createHash('sha256').update(String(trip)).digest('hex').slice(0, 12);
 const TG_TOKEN = '123456:TEST-tokenCanary-0123456789abcdef';
 const CHAT = 555000123;
 const OTHER = 777000999;
@@ -260,7 +262,7 @@ function segsOf(rows, o) {
         const lines = part.map((x) => (x.u === null ? '' : String(Math.round(x.u))) + ',' + x.m + ',' + x.fresh + ',' + x.cells.join(','));
         const meta = {
             v: 1, car: o.car || CAR, trip: o.trip, seq: (o.seq0 || 0) + seq, n: (o.seq0 || 0) + seq + 1, final: last && o.final !== false,
-            why: last && o.final !== false ? 'end' : 'time', app: o.app || '0.30.0', node: 'v8.16.2', boot: o.boot === undefined ? BOOT : o.boot,
+            why: last && o.final !== false ? 'end' : 'time', app: o.app || '0.30.0', node: 'v8.16.2', boot: o.boot === undefined ? bootOf(o.trip) : o.boot,
             clock: o.off === null || o.off === undefined ? 'unset' : 'ok', off_ms: o.off === undefined ? null : o.off,
             tz_min: o.tzMin === undefined ? 60 : o.tzMin, mono0: part[0].m, mono1: part[part.length - 1].m, rows: part.length, cols: NC + 3, upd: {}, lost: 0
         };

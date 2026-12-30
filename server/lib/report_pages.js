@@ -184,6 +184,7 @@ function make(o) {
     /** The Telegram line of a report, plain text (the trip page escapes it; the new page's JSON carries it as is). */
     async function tgText(rep) {
         const q = rep.queued;
+        if (q && q.copy) return 'Сообщение в Telegram: об этой дороге уже было, по второй записи.';
         if (!q || typeof q.id !== 'string') {
             return 'Сообщение в Telegram: не отправлялось' + (SKIP_RU[rep.tg_skip] ? ' (' + SKIP_RU[rep.tg_skip] + ')' : '') + '.';
         }

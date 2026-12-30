@@ -42,8 +42,9 @@ const PLACES = [
     [re('dash/(' + CAR + '|_)/(index|' + DASH + '|' + DASH + '\\.sent)\\.json(\\.broken)?'), 'in', 'dash'],
     [re('dash/(' + CAR + '|_)/old/' + DASH + '\\.\\d{1,15}\\.json'), 'in', 'dash'],
     [re('cams/in/(settings|manual|marks)\\.json'), 'in', 'cams'],
+    [re('mine\\.json'), 'in', 'keys'],
     [re('(keys|phones)\\.json'), 'key', 'keys'],
-    [re('(keys|phones)\\.json\\.broken-\\d+'), 'private', 'keys'],
+    [re('(keys|phones|mine)\\.json\\.broken-\\d+'), 'private', 'keys'],
     [re('tg/(queue|in/up)/.*'), 'pass', 'tg'],
     [re('tg/in/(answers|papers|now|faults|cars)\\.json'), 'pass', 'tg'],
     [re('tg/in/control\\.json'), 'private', 'tg'],
@@ -109,6 +110,8 @@ const FULL = {
     'papers/index.json': (v) => isList(v.papers), 'papers/marks.json': (v) => some(v.cars), 'papers/cards.json': (v) => some(v.cars), 'papers/me.json': (v) => isList(v.lines) || (typeof v.tone === 'string' && v.tone !== 'calm'), 'papers/uploads.json': () => false,
     'reports/prices_seen.json': () => false, 'reports/bmw_faults.json': (v) => some(v.seen),
     'cams/in/settings.json': (v) => some(v.countries) || some(v.sources), 'cams/in/manual.json': (v) => isList(v.items), 'cams/in/marks.json': (v) => isList(v.marks),
+    // (the flag of a car that is not here any more is nothing of his: an archive brings its own list)
+    'mine.json': () => false,
     'keys.json': (v) => some(v.cars), 'phones.json': (v) => isList(v.phones)
 };
 const WORDS = {

@@ -3,11 +3,19 @@
  * keys.js - the cars' keys and pairing (API.md "Pairing"), kept in RECV_DATA/keys.json (atomic writes, one at a time):
  *
  *   { "v": 1,
- *     "cars": { "car-3f9a2c": { "added": ms, "keys": [{ "sha": "<sha256 of the key, hex>", "added": ms, "used": ms|null, "app": "0.29.0" }] } },
+ *     "cars": { "car-3f9a2c": { "added": ms, "keys": [{ "sha": "<sha256 of the key, hex>", "added": ms, "used": ms|null, "app": "0.29.0",
+ *                                                        "name"?: "cat-clusters" | "cat-link", "cc"?: "0.46.0" }] } },
  *     "pending": [{ "id": "<16 hex>", "code": "482193", "car", "sha", "app", "ip", "at": ms, "exp": ms }] }
  *
  * Only the key's sha256 is ever stored (the car sends it in /pair; afterwards the key itself comes as Bearer and is
  * hashed to be looked up). RECV_TOKENS' static test keys are kept in memory only.
+ *
+ * A key belongs to one app of the car, and a car may have two: `name` says which app it is, `app` its version, `cc` the version of Cat Clusters
+ * that Cat Link names beside its own; all three by the app's own word (its User-Agent, appOf), the last one heard.
+ *
+ * RECV_DATA/mine.json { "v": 1, "cars": ["car-3f9a2c"] }: the cars that carry «моя машина». Only they get the cameras of the bases the owner bought
+ * (cams_web.js). A server that has no such file yet (it is updated from 0.48 or older) gives the flag to every car it knows at that start; a car
+ * paired later has none until the owner sets it on /cars. A file of its own and not a field of keys.json: it goes into the archive without the keys.
  *
  * Pairing works only while the owner has opened the window on /cars («Открыть сопряжение», 10 min, in memory: a restart
  * closes it); the first approval closes it again. A car id already known gets the new key added (a car whose data/
@@ -24,6 +32,26 @@ const F = require('./format');
 const SHA_RE = /^[0-9a-f]{64}$/;
 const APP_RE = /^[0-9.]{1,16}$/;
 const ID_RE = /^[0-9a-f]{16}$/;
+/** The apps of a car that talk to us, and what the pages call them. */
+const APPS = { 'cat-clusters': 'Cat Clusters', 'cat-link': 'Cat Link' };
+const MINE_MAX = 1000;
+const isApp = (name) => typeof name === 'string' && Object.prototype.hasOwnProperty.call(APPS, name);
+
+/** The User-Agent of a car's app: 'cat-clusters/x' or 'cat-link/x (cat-clusters/y)'. -> { name, app, cc } or null (some other). */
+function appOf(ua) {
+    const s = String(ua || ''), c = /^cat-clusters\/([0-9.]{1,16})(?: |$)/.exec(s);
+    if (c) return { name: 'cat-clusters', app: c[1], cc: null };
+    const l = /^cat-link\/([0-9.]{1,16})(?: \(cat-clusters\/([0-9.]{1,16})\))?(?: |$)/.exec(s);
+    return l ? { name: 'cat-link', app: l[1], cc: l[2] || null } : null;
+}
+/** Which app a key belongs to, from a file: only what is known. An entry of 0.48 has no name: only Cat Clusters had keys then (nameOf). */
+const whoseKey = (k) => Object.assign({}, isApp(k.name) ? { name: k.name } : {}, typeof k.cc === 'string' && APP_RE.test(k.cc) ? { cc: k.cc } : {});
+const nameOf = (k) => APPS[isApp(k.name) ? k.name : 'cat-clusters'];
+/** The Cat Clusters that the car of these keys (carsList) has: by the key heard last that says it, not by any last key: Cat Link draws nothing. */
+function clustersOf(keys) {
+    const said = keys.map((k) => ({ used: k.used || 0, v: k.name === 'cat-link' ? k.cc : k.app })).filter((x) => x.v);
+    return said.length ? said.reduce((a, x) => (x.used > a.used ? x : a)).v : null;
+}
 
 const sha256hex = (s) => crypto.createHash('sha256').update(s).digest('hex');
 
@@ -53,6 +81,8 @@ class Keys {
         this.dirtyUse = false;
         this.savedAt = 0;
         this.pairCalls = new Map();       // address bucket -> [at, ...]
+        this.mine = new Set();            // the cars with the flag «моя машина»
+        this.mineDirty = false;           // ... that are not on the disk yet
     }
 
     /** Reads keys.json; a broken one is set aside as keys.json.broken-<ms> (the cars then pair again). */
@@ -72,7 +102,48 @@ class Keys {
             }
         }
         this.reindex();
+        await this.loadMine();
         return this;
+    }
+
+    minePath() { return path.join(this.store.root, 'mine.json'); }
+
+    /** mine.json; none: the first start of a version that knows the flag. One that cannot be read gives it to nobody: the owner sets it again. */
+    async loadMine() {
+        const fsp = require('fs').promises, file = this.minePath();
+        let raw = null, d = null;
+        try { raw = await fsp.readFile(file, 'utf8'); } catch (e) {
+            if (e.code !== 'ENOENT') { this.log.error('mine_broken', { code: e.code || 'error' }); return; }
+        }
+        if (raw === null) {
+            const known = this.carsList().map((c) => c.car).concat(await this.store.carsOnDisk());
+            this.mine = new Set(known);
+            await this.saveMine().catch(() => {});
+            if (this.mine.size) this.log.info('car_mine', { result: 'first', n: this.mine.size });
+            return;
+        }
+        try { d = JSON.parse(raw); } catch (e) { d = null; }
+        if (d && d.v === 1 && Array.isArray(d.cars)) { this.mine = new Set(d.cars.filter((c) => typeof c === 'string' && F.CAR_RE.test(c)).slice(0, MINE_MAX)); return; }
+        const aside = file + '.broken-' + this.cfg.now();
+        await fsp.rename(file, aside).catch(() => {});
+        this.log.error('mine_broken', { name: path.basename(aside) });
+        await this.saveMine().catch(() => {});
+    }
+    /** mine.json, in the queue of keys.json; what could not be written is tried again every minute. */
+    saveMine() {
+        this.mineDirty = true;
+        const next = this.saving.then(async () => { await this.store.writeAtomic(this.minePath(), JSON.stringify({ v: 1, cars: Array.from(this.mine).sort() })); this.mineDirty = false; });
+        this.saving = next.catch((e) => { this.log.error('mine_save', { code: e.code || 'error' }); });
+        return next;
+    }
+    isMine(car) { return this.mine.has(car); }
+    /** «Моя машина» on or off. -> false: not on the disk (nothing changed then). */
+    async setMine(car, on) {
+        const was = new Set(this.mine);
+        if (on) this.mine.add(car); else this.mine.delete(car);
+        try { await this.saveMine(); } catch (e) { this.mine = was; return false; }
+        this.log.info('car_mine', { car, result: on ? 'on' : 'off' });
+        return true;
     }
 
     /** Only well-formed entries survive a load. */
@@ -83,13 +154,13 @@ class Keys {
             if (!F.CAR_RE.test(car) || !c || !Array.isArray(c.keys)) return;
             out.cars[car] = {
                 added: Number(c.added) || 0,
-                keys: c.keys.filter((k) => k && SHA_RE.test(k.sha)).map((k) => ({
+                keys: c.keys.filter((k) => k && SHA_RE.test(k.sha)).map((k) => Object.assign({
                     sha: k.sha, added: Number(k.added) || 0, used: typeof k.used === 'number' ? k.used : null, app: APP_RE.test(k.app) ? k.app : null
-                }))
+                }, whoseKey(k)))
             };
         });
         out.pending = d.pending.filter((p) => p && ID_RE.test(p.id) && /^\d{6}$/.test(p.code) && F.CAR_RE.test(p.car) && SHA_RE.test(p.sha))
-            .map((p) => ({ id: p.id, code: p.code, car: p.car, sha: p.sha, app: APP_RE.test(p.app) ? p.app : null, ip: typeof p.ip === 'string' ? p.ip.slice(0, 64) : '', at: Number(p.at) || 0, exp: Number(p.exp) || 0 }));
+            .map((p) => Object.assign({ id: p.id, code: p.code, car: p.car, sha: p.sha, app: APP_RE.test(p.app) ? p.app : null, ip: typeof p.ip === 'string' ? p.ip.slice(0, 64) : '', at: Number(p.at) || 0, exp: Number(p.exp) || 0 }, whoseKey(p)));
         return out;
     }
 
@@ -115,6 +186,7 @@ class Keys {
 
     /** Saves the keys' last-used times when they changed and the last save is 5 min old (called every minute). */
     maybeSaveUse() {
+        if (this.mineDirty) this.saveMine().catch(() => {});
         if (this.dirtyUse && this.cfg.now() - this.savedAt >= 5 * 60000) return this.save().catch(() => {});
         return Promise.resolve();
     }
@@ -128,17 +200,21 @@ class Keys {
 
     /**
      * The key from a Bearer header -> { state: 'ok', car, fp, static } | { state: 'pending', car } | { state: 'unknown' }.
-     * 'ok' also marks the key used. app: the version of Cat Clusters that asks (ingest.js reads it off the User-Agent): the
-     * one a key was paired with is soon an old one, and «Приборы» has to know what this car can draw.
+     * 'ok' also marks the key used. who: the app that asks (appOf its User-Agent) or null: the version a key was paired
+     * with is soon an old one, and «Приборы» has to know what this car can draw. name: of the key's app, when it is known.
      */
-    lookup(key, app) {
+    lookup(key, who) {
         if (typeof key !== 'string' || !key) return { state: 'unknown' };
         const sha = sha256hex(key);
         const hit = this.byHash.get(sha);
         if (hit && crypto.timingSafeEqual(Buffer.from(hit.entry.sha, 'hex'), Buffer.from(sha, 'hex'))) {
             if (!hit.static) { hit.entry.used = this.cfg.now(); this.dirtyUse = true; }
-            if (typeof app === 'string' && APP_RE.test(app)) hit.entry.app = app;
-            return { state: 'ok', car: hit.car, fp: sha.slice(0, 8), static: hit.static };
+            if (who) {
+                hit.entry.app = who.app;
+                hit.entry.name = who.name;
+                if (who.cc) hit.entry.cc = who.cc; else delete hit.entry.cc;
+            }
+            return { state: 'ok', car: hit.car, fp: sha.slice(0, 8), static: hit.static, name: hit.entry.name || null };
         }
         this.expire();
         const p = this.data.pending.find((x) => x.sha === sha);
@@ -183,9 +259,9 @@ class Keys {
     }
 
     /**
-     * A checked pairing request from ip. -> { status, body, retryAfter? } as API.md /api/v1/pair says.
+     * A checked pairing request from ip. -> { status, body, retryAfter? } as API.md /api/v1/pair says. who: the app that asks (appOf), or null.
      */
-    async pair(req, ip) {
+    async pair(req, ip, who) {
         const now = this.cfg.now();
         const known = this.byHash.get(req.sha);
         if (known) {
@@ -214,7 +290,7 @@ class Keys {
         }
         let code;
         do { code = String(crypto.randomInt(0, 1000000)).padStart(6, '0'); } while (this.data.pending.some((p) => p.code === code));
-        const p = { id: crypto.randomBytes(8).toString('hex'), code, car: req.car, sha: req.sha, app: req.app, ip: String(ip).slice(0, 64), at: now, exp: now + this.cfg.pairTtlMs };
+        const p = Object.assign({ id: crypto.randomBytes(8).toString('hex'), code, car: req.car, sha: req.sha, app: req.app, ip: String(ip).slice(0, 64), at: now, exp: now + this.cfg.pairTtlMs }, who ? whoseKey(who) : {});
         this.data.pending.push(p);
         await this.save();
         this.log.info('pair_pending', { car: req.car, app: req.app, ip });
@@ -235,7 +311,7 @@ class Keys {
         this.data.pending.splice(i, 1);
         const now = this.cfg.now();
         if (!this.data.cars[p.car]) this.data.cars[p.car] = { added: now, keys: [] };
-        const entry = { sha: p.sha, added: now, used: null, app: p.app };
+        const entry = Object.assign({ sha: p.sha, added: now, used: null, app: p.app }, whoseKey(p));
         this.data.cars[p.car].keys.push(entry);
         this.byHash.set(p.sha, { car: p.car, entry, static: false });
         this.closeWindow();
@@ -267,19 +343,19 @@ class Keys {
         return true;
     }
 
-    /** [{ car, added, keys: [{ fp, added, used, app, static }] }] by car id. */
+    /** [{ car, added, keys: [{ fp, added, used, app, name, cc, static }] }] by car id. */
     carsList() {
         const map = new Map();
         Object.keys(this.data.cars).forEach((car) => {
-            map.set(car, { car, added: this.data.cars[car].added, keys: this.data.cars[car].keys.map((k) => ({ fp: k.sha.slice(0, 8), added: k.added, used: k.used, app: k.app, static: false })) });
+            map.set(car, { car, added: this.data.cars[car].added, keys: this.data.cars[car].keys.map((k) => ({ fp: k.sha.slice(0, 8), added: k.added, used: k.used, app: k.app, name: k.name || null, cc: k.cc || null, static: false })) });
         });
         this.byHash.forEach((h, sha) => {
             if (!h.static) return;
             if (!map.has(h.car)) map.set(h.car, { car: h.car, added: 0, keys: [] });
-            map.get(h.car).keys.push({ fp: sha.slice(0, 8), added: 0, used: null, app: h.entry.app, static: true });
+            map.get(h.car).keys.push({ fp: sha.slice(0, 8), added: 0, used: null, app: h.entry.app, name: h.entry.name || null, cc: h.entry.cc || null, static: true });
         });
         return Array.from(map.values()).sort((a, b) => (a.car < b.car ? -1 : 1));
     }
 }
 
-module.exports = { Keys, sha256hex, addrBucket, SHA_RE, APP_RE, ID_RE };
+module.exports = { Keys, sha256hex, addrBucket, appOf, whoseKey, nameOf, clustersOf, SHA_RE, APP_RE, ID_RE };

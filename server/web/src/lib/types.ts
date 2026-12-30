@@ -29,6 +29,8 @@ export type TripRow = {
   missing: [number, number][];
   final: boolean;
   bytes: number;
+  /** the trip counted instead: another app of the car recorded the same drive longer */
+  copy?: string;
 };
 
 export type Trips = {
@@ -109,6 +111,8 @@ export type TripView = {
   rows: number;
   bytes: number;
   app: string | null;
+  /** the app that recorded it: Cat Clusters, Cat Link */
+  by: string;
   lost: number;
   warn: number;
 };
@@ -137,6 +141,8 @@ export type Trip = {
   gg: { n: number; range: number; cells: Record<string, number> } | null;
   track: Track | null;
   report: Report | null;
+  /** the trip counted instead of this one, or null */
+  copy: string | null;
   racebox: RbHit[];
   files: { csv: string; excel: string; gpx: string | null };
 };
@@ -147,10 +153,12 @@ export type Cars = {
   message: string | null;
   pair: 'on' | 'off';
   left: number;
-  pending: { id: string; code: string; car: string; app: string | null; ip: string | null; at: number }[];
+  pending: { id: string; code: string; car: string; app: string | null; name: string; ip: string | null; at: number }[];
   cars: {
     car: string;
-    keys: { fp: string; static: boolean; added: number | null; used: number | null; app: string | null }[];
+    keys: { fp: string; static: boolean; added: number | null; used: number | null; app: string | null; name: string; cc: string | null }[];
+    /** «моя машина»: the cameras of the bought bases go to it */
+    mine: boolean;
     logs: { name: string; bytes: number; href: string }[];
     logsMore: number;
   }[];

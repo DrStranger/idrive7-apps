@@ -8,6 +8,7 @@
  *   cars/<car>/trips/<trip>/seg/SSSSSS~xxxxxxxx.*     another version of the same seq (other bytes), at most 3
  *   cars/<car>/trips/<trip>/trip.json                 derived, rebuilt from seg/*.json when missing or out of step
  *   cars/<car>/logs/<utc>_<name>.gz                   the car's app logs, the newest ones (pruneLogs())
+ *   mine.json                                         keys.js: the cars with the flag «моя машина»
  *   tmp/                                              writes in progress (same file system: rename is atomic)
  *
  * Every file is written tmp ('wx', 0600) -> write -> fsync -> close -> rename -> fsync the folder. The data file goes
@@ -18,6 +19,10 @@
  * Disk: the bytes under cars/ are counted at start and on every write. full() says when RECV_MAX_BYTES is reached or
  * the file system has less than RECV_MIN_FREE left; then the receiver answers 507 and deletes nothing, unless
  * RECV_ON_FULL=prune (prune(): the oldest trips go until 90 % of the cap).
+ *
+ * Copies: a car may have two apps that record (Cat Clusters and Cat Link), and both may have recorded one drive. T.copies() tells it from the
+ * boot and the car's own clock; such a trip's view has `copy`: the id of the trip that is counted instead. It is found from what lies there each
+ * time something changed and is written nowhere: a copy stays a trip like any other, and is one again when the longer one is deleted.
  */
 const fs = require('fs');
 const fsp = fs.promises;
@@ -49,7 +54,8 @@ class Store {
         this.tmp = path.join(this.root, 'tmp');
         this.cars = path.join(this.root, 'cars');
         this.locks = new Map();
-        this.index = new Map();          // 'car/trip' -> { car, trip, view, jsonBytes }
+        this.index = new Map();          // 'car/trip' -> { car, trip, view, jsonBytes, spans (trips.js bootSpans) }
+        this.stale = new Set();          // cars whose copies are to be found again
         this.logs = new Map();           // car -> bytes of its logs
         this.logsAt = 0;                 // the last sweepLogs()
         this.used = 0;                   // bytes under cars/
@@ -191,7 +197,7 @@ class Store {
         const st = await fsp.stat(path.join(this.tripDir(car, trip), 'trip.json')).catch(() => null);
         const jsonBytes = st ? st.size : 0;
         this.used += t.bytes + jsonBytes;
-        this.index.set(car + '/' + trip, { car, trip, view: T.tripView(t), jsonBytes });
+        this.enter(car, trip, t, jsonBytes);
         return { ok: true, rebuilt: rebuilt || made > 0 };
     }
 
@@ -304,6 +310,7 @@ class Store {
                 await fsp.rm(this.tripDir(e.car, e.trip), { recursive: true, force: true });
                 this.used -= e.view.bytes + e.jsonBytes;
                 this.index.delete(key);
+                this.stale.add(e.car);
             });
             this.log.warn('pruned', { car: e.car, trip: e.trip, bytes: e.view.bytes });
             if (++n >= 1000) break;
@@ -325,7 +332,7 @@ class Store {
     }
 
     /**
-     * Stores one checked segment: { car, trip, seq, sha (hex), buf (the gzip bytes as uploaded), parsed }.
+     * Stores one checked segment: { car, trip, seq, sha (hex), buf (the gzip bytes as uploaded), parsed, by (the app of the key, or none) }.
      * -> { stored: 'new' | 'duplicate' | 'variant' | 'too_many_variants', rows, warnings }. Under the trip's lock.
      */
     putSegment(s) {
@@ -352,7 +359,7 @@ class Store {
                 }
             }
             const received = this.cfg.now();
-            const sum = T.segSummary(s.parsed, { seq: s.seq, variant, sha: s.sha, bytes: s.buf.length, received });
+            const sum = T.segSummary(s.parsed, { seq: s.seq, variant, sha: s.sha, bytes: s.buf.length, received, by: s.by });
             const json = JSON.stringify(sum);
             // the data first, its summary second, trip.json last (a crash in between is repaired at the next start)
             await this.writeAtomic(this.segPath(s.car, s.trip, s.seq, variant, 'csv.gz'), s.buf);
@@ -393,7 +400,31 @@ class Store {
         const old = this.index.get(key);
         this.used += (t.bytes - (old ? old.view.bytes : 0)) + (jsonBytes - (old ? old.jsonBytes : 0));
         const i = key.indexOf('/');
-        this.index.set(key, { car: key.slice(0, i), trip: key.slice(i + 1), view: T.tripView(t), jsonBytes });
+        this.enter(key.slice(0, i), key.slice(i + 1), t, jsonBytes);
+    }
+
+    enter(car, trip, t, jsonBytes) {
+        this.index.set(car + '/' + trip, { car, trip, view: T.tripView(t), jsonBytes, spans: T.bootSpans(t.segs) });
+        this.stale.add(car);
+    }
+
+    /** `copy` in the views of the cars where a trip came, grew or went. */
+    findCopies() {
+        if (!this.stale.size) return;
+        const of = new Map();
+        this.index.forEach((e) => { if (this.stale.has(e.car)) { if (!of.has(e.car)) of.set(e.car, []); of.get(e.car).push(e); } });
+        this.stale.clear();
+        of.forEach((list) => {
+            const copies = T.copies(list);
+            list.forEach((e) => { if (copies.has(e.trip)) e.view.copy = copies.get(e.trip); else delete e.view.copy; });
+        });
+    }
+
+    /** The trip that is counted instead of this one, or null: this one is no copy. */
+    copyOf(car, trip) {
+        this.findCopies();
+        const e = this.index.get(car + '/' + trip);
+        return (e && e.view.copy) || null;
     }
 
     /** The trip.json of a trip (rebuilt when missing). null when the trip is not here. */
@@ -410,6 +441,7 @@ class Store {
 
     /** The index: every trip's view, newest first. */
     list() {
+        this.findCopies();
         return Array.from(this.index.values()).map((e) => e.view).sort((a, b) => b.sortKey - a.sortKey);
     }
 

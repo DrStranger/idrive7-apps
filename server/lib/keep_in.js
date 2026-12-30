@@ -20,6 +20,7 @@ const IO = require('./report_io');
 const Files = require('./files');
 const T = require('./trips');
 const F = require('./format');
+const { whoseKey } = require('./keys');
 const Map1 = require('./keep_map');
 const Tar = require('./keep_tar');
 const Out = require('./keep_out');
@@ -50,7 +51,7 @@ function keysFrom(v) {
     Object.keys(obj(v) && obj(v.cars) ? v.cars : {}).slice(0, 100).forEach((car) => {
         const c = v.cars[car];
         if (!F.CAR_RE.test(car) || !obj(c) || !Array.isArray(c.keys)) return;
-        cars[car] = { added: time(c.added), keys: c.keys.slice(0, 100).filter((k) => obj(k) && fresh(k.sha)).map((k) => ({ sha: k.sha, added: time(k.added), used: isN(k.used) ? k.used : null, app: app(k.app) })) };
+        cars[car] = { added: time(c.added), keys: c.keys.slice(0, 100).filter((k) => obj(k) && fresh(k.sha)).map((k) => Object.assign({ sha: k.sha, added: time(k.added), used: isN(k.used) ? k.used : null, app: app(k.app) }, whoseKey(k))) };
     });
     (obj(v) && Array.isArray(v.phones) ? v.phones : []).slice(0, 100).forEach((p) => {
         if (obj(p) && /^[0-9a-f]{16}$/.test(p.id) && typeof p.name === 'string' && fresh(p.sha)) phones.push({ id: p.id, sha: p.sha, name: p.name.slice(0, 40), app: app(p.app), added: time(p.added), used: isN(p.used) ? p.used : null });

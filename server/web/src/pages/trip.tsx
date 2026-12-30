@@ -19,6 +19,19 @@ import { TrackMap } from '@/components/track-map';
 function Report({ d }: { d: Trip }) {
   const r = d.report;
   const [all, setAll] = useState(false);
+  if (d.copy) {
+    return (
+      <Section title="Отчёт">
+        <Note title="Копия">
+          Эту дорогу записали два приложения. В суммах и рекордах считается{' '}
+          <Link to={'/t/' + d.car + '/' + d.copy} className="text-white underline underline-offset-4">
+            запись подлиннее
+          </Link>
+          , поэтому отчёта здесь нет. Сама запись цела.
+        </Note>
+      </Section>
+    );
+  }
   if (!r) return null;
   if (r.state !== 'ok') {
     return (
@@ -319,7 +332,7 @@ export default function TripPage() {
       <p className="text-faint mt-12 font-mono text-[11px]">
         {d.trip} · {v.segs} {plural(v.segs, 'сегмент', 'сегмента', 'сегментов')}
         {v.variants ? ' · другие версии: ' + v.variants : ''} · {num(v.rows)} {plural(v.rows, 'строка', 'строки', 'строк')} · {bytes(v.bytes)}
-        {v.app ? ' · Cat Clusters ' + v.app : ''}
+        {v.app ? ' · ' + v.by + ' ' + v.app : ''}
         {isNum(v.lost) && v.lost ? ' · потеряно ' + v.lost : ''}
       </p>
       <div className="mt-4 -ml-3">
