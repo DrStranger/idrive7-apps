@@ -591,7 +591,7 @@ async function make(ctx) {
         if (!complete) return null;
         const basis = basisOf(v);
         const calc = new C.TripCalc();
-        await T.eachSegment(t, (seq) => store.readSegGz(car, trip, seq), cfg.unzipMax, (p, e, off) => { calc.segment(p, e, off); });
+        await T.eachSegment(t, (seq) => store.readSegGz(car, trip, seq), cfg.unzipMax, (p, e, off) => { calc.segment(p, e, off); }, true);
         const res = calc.finish();
         // a segment whose meta.runs was refused (rec_format's meta/runs warning): its rows were searched instead
         if (res.runs_bad.length) log.warn('report_runs', { car, trip, seq: res.runs_bad[0], n: res.runs_bad.length, why: 'meta_runs' });

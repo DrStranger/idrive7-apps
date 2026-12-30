@@ -4,8 +4,9 @@
  * GET /api/v1/ping, GET /healthz.
  *
  * A segment, in order: the key (Bearer), the headers, the car's limits, the disk, then the body read with its cap and
- * hashed on the way, the sha checked, gunzip (16 MiB cap), rec_format.parseSegment, the meta's car / trip / seq
- * against the headers, stored (store.js: data, summary, trip.json), answered. Every error is JSON with the car's retry
+ * hashed on the way, the sha checked, then in its turn (turn.js: one at a time, 503 busy when too many wait) gunzip
+ * (16 MiB cap), rec_format.parseSegment, the meta's car / trip / seq against the headers, stored (store.js: data,
+ * summary, trip.json), answered. Every error is JSON with the car's retry
  * hint; an error found before the body is read still reads (and drops) a body within the cap first, so the car sees
  * the status instead of a reset connection.
  */
@@ -15,6 +16,7 @@ const util = require('util');
 const F = require('./format');
 const H = require('./http');
 const A = require('./auth');
+const { unpacking } = require('./turn');
 const { Keys, appOf } = require('./keys');
 
 const gunzip = util.promisify(zlib.gunzip);
@@ -113,6 +115,14 @@ function make(ctx) {
         return { buf: b.buf, sha: hash.digest('hex') };
     }
 
+    /** fn() in its turn, or 503 busy: the car keeps the file and comes again (its backoff). */
+    async function inTurn(res, car, fn) {
+        const p = unpacking.upload(car, { perCar: cfg.unpackPerCar, most: cfg.unpackMost }, fn);
+        if (p) return p;
+        log.warn('busy', { car, kind: 'upload' });
+        H.apiError(res, 503, 'busy', 'backoff', 5);
+    }
+
     async function segments(req, res, ip) {
         const t0 = Date.now();
         const a = await authCar(req, res, ip);
@@ -127,16 +137,23 @@ function make(ctx) {
         if (typeof seqS !== 'string' || !SEQ_RE.test(seqS)) return early(req, res, 400, 'bad_header', 'never', 0, { detail: 'x-seq' });
         if (typeof sha !== 'string' || !SHA_RE.test(sha)) return early(req, res, 400, 'bad_header', 'never', 0, { detail: 'x-sha256' });
         const seq = Number(seqS);
+        const refuse = (status, code, retry, ra, extra) => {
+            log.warn('segment', { car, trip, seq, status, code, detail: extra && extra.detail });
+            H.apiError(res, status, code, retry, ra, extra);
+        };
         const lim = await uploadChecks(req, res, a, car, GZIP_TYPES);
         if (!lim) return;
         try {
             const b = await body(req, res);
             if (!b) { log.info('segment', { car, trip, seq, result: 'aborted' }); return; }
-            const refuse = (status, code, retry, ra, extra) => {
-                log.warn('segment', { car, trip, seq, status, code, detail: extra && extra.detail });
-                H.apiError(res, status, code, retry, ra, extra);
-            };
             if (b.sha !== sha.toLowerCase()) return refuse(422, 'bad_checksum', 'never', 0);
+            await inTurn(res, car, () => take(b));
+        } finally {
+            lim.done();
+        }
+
+        /** Unpacked, checked, stored, answered. */
+        async function take(b) {
             let text;
             try {
                 text = await gunzip(b.buf, { maxOutputLength: cfg.unzipMax });
@@ -160,8 +177,6 @@ function make(ctx) {
             log.info('segment', { car, trip, seq, bytes: b.buf.length, rows: p.rows.length, result: r.stored, ms: Date.now() - t0, warnings: (r.warnings || []).length });
             if (r.stored === 'duplicate') return H.sendJson(res, 200, { ok: true, stored: 'duplicate' });
             return H.sendJson(res, 201, { ok: true, stored: r.stored, rows: r.rows, warnings: r.warnings || [] });
-        } finally {
-            lim.done();
         }
     }
 
@@ -179,10 +194,12 @@ function make(ctx) {
             const b = await body(req, res);
             if (!b) return;
             if (b.sha !== sha.toLowerCase()) return H.apiError(res, 422, 'bad_checksum', 'never', 0);
-            try { await gunzip(b.buf, { maxOutputLength: cfg.unzipMax }); } catch (e) { return H.apiError(res, 422, 'not_gzip', 'never', 0); }
-            const stored = await store.putLog(car, name, b.buf);
-            log.info('app_log', { car, bytes: b.buf.length, name: stored });
-            return H.sendJson(res, 201, { ok: true, stored });
+            await inTurn(res, car, async () => {
+                try { await gunzip(b.buf, { maxOutputLength: cfg.unzipMax }); } catch (e) { return H.apiError(res, 422, 'not_gzip', 'never', 0); }
+                const stored = await store.putLog(car, name, b.buf);
+                log.info('app_log', { car, bytes: b.buf.length, name: stored });
+                return H.sendJson(res, 201, { ok: true, stored });
+            });
         } finally {
             lim.done();
         }

@@ -16,6 +16,7 @@
 const zlib = require('zlib');
 const util = require('util');
 const F = require('./format');
+const { unpacking } = require('./turn');
 
 const gunzip = util.promisify(zlib.gunzip);
 
@@ -456,18 +457,25 @@ function metaHas(input, k) {
 
 /**
  * Each primary segment of the trip, parsed (parseSeg), in seq order: fn(parsed, entry, off) per segment. readGz(seq)
- * -> Buffer. A segment that can no longer be read or parsed is skipped. Stops when fn returns false.
+ * -> Buffer. A segment that can no longer be read or parsed is skipped. Stops when fn returns false. Each is unpacked
+ * in its turn (turn.js). hold: fn is a part of the turn, so nothing else is unpacked while it has the rows; only for
+ * an fn that waits for nobody (never one that writes to a client).
  */
-async function eachSegment(t, readGz, unzipMax, fn) {
+async function eachSegment(t, readGz, unzipMax, fn, hold) {
     for (let i = 0; i < t.segs.length; i++) {
         const e = t.segs[i];
-        let p = null;
-        try {
-            const text = await gunzip(await readGz(e.seq), { maxOutputLength: unzipMax });
-            p = parseSeg(text, { maxBytes: unzipMax });
-        } catch (err) { p = null; }
-        if (!p || !p.ok) continue;
-        const go = await fn(p, e, offFor(t.segs, i));
+        const off = offFor(t.segs, i);
+        let p = await unpacking.run(async () => {
+            let q = null;
+            try {
+                const text = await gunzip(await readGz(e.seq), { maxOutputLength: unzipMax });
+                q = parseSeg(text, { maxBytes: unzipMax });
+            } catch (err) { q = null; }
+            if (!q || !q.ok) return null;
+            return hold ? { go: await fn(q, e, off) } : q;
+        });
+        if (!p) continue;
+        const go = hold ? p.go : await fn(p, e, off);
         p = null;
         if (go === false) return;
     }

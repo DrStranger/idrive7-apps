@@ -83,7 +83,7 @@ One closed segment, the file exactly as stored on the car (`NNNNNNNN_<trip>_SSSS
 | `User-Agent` | `cat-clusters/<app version> node/<node version>` or `cat-link/<app version> (cat-clusters/<its version>)` («Two apps in one car»; optional, logged nowhere) |
 
 What the server does, in order: the key; the headers; the car's limits; the disk; the body, read with its cap and
-hashed on the way; the sha; gunzip with a 16 MiB cap; `rec_format.parseSegment`; the meta's `car`, `trip` and `seq`
+hashed on the way; the sha; its turn (one body is unpacked at a time, those of the logs too); gunzip with a 16 MiB cap; `rec_format.parseSegment`; the meta's `car`, `trip` and `seq`
 must equal the headers; the data file is written atomically, then its summary, then the trip's `trip.json`; the answer.
 
 | status | body | retry | the car |
@@ -108,6 +108,7 @@ must equal the headers; the data file is written atomically, then its summary, t
 | 507 | `storage_full` (`RECV_MAX_BYTES` reached or less than `RECV_MIN_FREE` on the disk) | later, 3600 | keep, state `full` |
 | 500 | `internal` | backoff, 30 | keep |
 | 503 | `shutting_down` (the receiver is stopping) | backoff, 5 | keep |
+| 503 | `busy` (since 0.50.0: two bodies of this car, or eight of all cars, are being unpacked or wait for it) | backoff, 5 | keep |
 | network, TLS, timeout | | backoff 5 to 300 s | keep |
 
 `warnings` are rec_format's: `[{code, col?, n, row?}]`, codes only (`cell`, `meta`, `rows`, `cols`, `crlf`,
@@ -179,7 +180,7 @@ the last one; an older app sends the whole file. Headers: `Authorization`, `Cont
   newest 400 files, at most 60 MB in all, none older than `RECV_LOGS_DAYS` (30). The oldest go first, at each new one, at the
   start and once a day; a file with another name is never touched.
 - 400 `bad_header` (`detail`: the header), 401, 403 `wrong_car` / `pending`, 411, 413, 415, 422 `bad_checksum` /
-  `not_gzip`, 429, 507: as for segments.
+  `not_gzip`, 429, 503 `busy`, 507: as for segments.
 
 ## GET /api/v1/cams/index (Bearer)
 
@@ -317,6 +318,7 @@ while it has a lease, a server and an open trip, whatever its upload state. It i
 | camera marks | 16 KiB and 50 marks a request; 2 000 waiting for the owner (`marks_full`) |
 | the car's fault memory | 64 KiB, 128 units and 1000 entries a reading; 30 new readings in 10 minutes a car; 1500 entries kept |
 | all cars | 32 uploads in flight |
+| unpacking | one body at a time, the segments that a report or a download reads again included; 2 of a car and 8 of all cars there or waiting, then 503 `busy` |
 | dashboards | 30 a car, 12 of them sent, 20 older versions each; a document 64 KiB, its form 96 KiB (server/DASH.md) |
 | pairing | 30 pending, one per address (IPv6: per /64), 10 new codes per address per 10 min, a code lives 10 min, the window 10 min |
 | variants | 3 per seq |
