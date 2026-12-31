@@ -106,7 +106,7 @@ const when = (ms) => new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Belgra
 /* ---------------- the pictures and what Claude reads in them ---------------- */
 
 /** A JPEG by its headers, 1200 x 900, with its name inside: the fake Claude reads that. */
-const jpg = (name) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, 900 >> 8, 900 & 255, 1200 >> 8, 1200 & 255, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]), Buffer.from('<' + name + '>'), crypto.randomBytes(5000)]);
+const jpg = (name) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, 900 >> 8, 900 & 255, 1200 >> 8, 1200 & 255, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1, 0xff, 0xda, 0, 8, 1, 1, 0, 0, 63, 0]), Buffer.from('<' + name + '>'), crypto.randomBytes(5000).map((x) => (x === 0xff ? 0 : x)), Buffer.from([0xff, 0xd9])]);
 const pdf = (name) => Buffer.concat([Buffer.from('%PDF-1.7\n<' + name + '>'), crypto.randomBytes(3000)]);
 const page = (o) => Object.assign({ title: '', pages: [1], date: '', time: '', seller: '', currency: 'RSD', total: null, odometer_km: null, fuel: null, items: [], services: [], next_service: null, valid_until: '', unclear: '', doubts: [], said: [] }, o);
 const item = (name, type, qty, sum, orig) => ({ name, orig: orig || '', type, qty, sum });
