@@ -559,8 +559,17 @@ def check_catalog_glyphs(font_dir, catalogs):
             raise ValueError('%s catalog needs glyphs missing from the packaged atlases, or drawn there as an empty box: %s' % (language, glyphs))
 
 
+def packages_of(app_id, ver):
+    """The two files a build makes: the one for the installer, the one for the Store."""
+    return [os.path.join(DIST, '%s@%s.%s' % (app_id, ver, kind)) for kind in ('mgu', 'tgz')]
+
+
 def build(app_id, language='en'):
     spec = json.load(open(os.path.join(APPS, app_id, 'app.json'), encoding='utf-8'))
+    # a build that stops below (the ceiling, the room on the unit, anything) leaves no package of this version from an earlier one
+    for old in packages_of(app_id, spec['version']):
+        if os.path.exists(old):
+            os.remove(old)
     spec = localize_spec(spec, language)
     # the default package follows the head unit's display language: it carries the catalogs that have a descriptor in
     # kit/localization/hmi-locales/ (locale.json hmiStrings, the HMI's string bundles of those locales translated)
@@ -797,12 +806,11 @@ def build(app_id, language='en'):
 
     # --- archives ---
     os.makedirs(DIST, exist_ok=True)
-    bundle = os.path.join(DIST, f'{app_id}@{ver}.mgu')
+    bundle, npm = packages_of(app_id, ver)
     with gz_header_free(bundle) as gz, tarfile.open(fileobj=gz, mode='w') as tf:
         for n in ('meta.json', 'source', 'rhmiData', 'rhmiDataStartWidget', 'oapgen'):
             if os.path.exists(os.path.join(stage, n)):
                 tf.add(os.path.join(stage, n), arcname=n)
-    npm = os.path.join(DIST, f'{app_id}@{ver}.tgz')
     with gz_header_free(npm) as gz, tarfile.open(fileobj=gz, mode='w') as tf:
         tf.add(src, arcname='package')
     print(f'{app_id} {ver}: {os.path.relpath(bundle, ROOT)} ({os.path.getsize(bundle) // 1024} KiB), '

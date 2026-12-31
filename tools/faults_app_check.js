@@ -984,7 +984,7 @@ function look(w, name, o) {
 
     /* ---------------- the package's own data ---------------- */
     b = mark();
-    ok(SPEC.id === 'cat_faults' && SPEC.version === '0.2.1' && SPEC.loggingId === 'OACF' && !SPEC.autostart && !SPEC.internet, 'app.json: id, version, no autostart, no internet');
+    ok(SPEC.id === 'cat_faults' && SPEC.version === '0.2.2' && SPEC.loggingId === 'OACF' && !SPEC.autostart && !SPEC.internet, 'app.json: id, version, no autostart, no internet');
     part('9. app.json', b);
 
     /* ---------------- 10. not awake, not heard, standing still ---------------- */

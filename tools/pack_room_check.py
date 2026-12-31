@@ -60,6 +60,24 @@ try:
 finally:
     os.environ['PATH'] = path
 
+# a build that stops leaves no package of its version from an earlier build: it would pass for this one
+with tempfile.TemporaryDirectory() as d:
+    was, build.DIST = build.DIST, d
+    fit, build.fit_to_unit = build.fit_to_unit, lambda *a: sys.exit('stopped here')
+    with open(os.path.join(ROOT, 'apps', 'cat_clusters', 'app.json'), encoding='utf-8') as f:
+        now = json.load(f)['version']
+    names = ['cat_clusters@%s.%s' % (v, k) for v in (now, '0.0.1') for k in ('mgu', 'tgz')] + ['cat_faults@%s.tgz' % now]
+    for n in names:
+        open(os.path.join(d, n), 'w').close()
+    said = ''
+    try:
+        build.build('cat_clusters')
+    except SystemExit as e:
+        said = str(e)
+    left = [n for n in names if os.path.exists(os.path.join(d, n))]
+    ok(said == 'stopped here' and left == names[2:], 'a stopped build leaves no older package of its version, and touches no other (%s)' % ' '.join(left))
+    build.DIST, build.fit_to_unit = was, fit
+
 for p in sorted(glob.glob(os.path.join(ROOT, 'apps', '*', 'app.json'))):
     with open(p, encoding='utf-8') as f:
         spec = json.load(f)
