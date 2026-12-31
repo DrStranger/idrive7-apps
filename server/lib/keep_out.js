@@ -7,7 +7,7 @@
  *                                                                 not in the archive, waiting: papers not read yet, keep_map.js, unread: how many no server would read, refused: [{ path, why, rule, max }],
  *                                                                 the first of them }
  *     out: async (Buffer) => void: the next piece, settled when more may come; it rejects when nobody listens any more
- *   await look({ root, cfg, version, keys, now, seen, stop, most })     (most: another FILES_MAX, for a check) the same without the archive, before its first byte: rejects when it would, and says what write() says. Every JSON is judged, nothing else is
+ *   await look({ root, cfg, version, keys, now, seen, stop, wait, most })     (most: another FILES_MAX, for a check; wait: () => a promise it stands still for before each file) the same without the archive, before its first byte: rejects when it would, and says what write() says. Every JSON is judged, nothing else is
  *                                                                 opened. seen: a Map kept for the next look (a trip that did not change is not read again); stop(): true: given up (code 'stopped')
  *
  * keep_fit.js judges every file as the import will. One that would be refused does not make the archive useless and is not left out in silence: it goes as plain bytes to
@@ -195,6 +195,7 @@ async function write(o) {
 
     /** A file as it lies. The size is that of the open file: one put in its place meanwhile is another file. */
     async function file(rel, twin) {
+        if (o.wait) await o.wait();
         if (o.stop && o.stop()) throw Object.assign(new Error('stopped'), { code: 'stopped' });
         let fh = null;
         try { fh = await fsp.open(path.join(root, rel), IO.READ_FLAGS); } catch (e) { if (e.code === 'ENOENT') { r.gone++; return; } throw unread(rel, e.code || 'error'); }

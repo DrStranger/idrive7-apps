@@ -103,7 +103,7 @@ Just before anything is put in its place, with the modules stopped, the server i
 own papers and prices go, and never past the clock. (So a message that the bridge of this same server sends once more may be taken twice rather than never.)
 
 The new server counts the reports again and sends no message about an old trip: 20 s of work, a breath, and on, with a pause after each trip so that the pages stay quick (REPORTS.md). Until it is done «Данные», «Рекорды», «Техсостояние» and the page of a
-trip say that the numbers are not whole yet and how many trips are left (`counting`). PACE
+trip say that the numbers are not whole yet and how many trips are left (`counting`). 2850 trips took 10 minutes in the 256 MB container on a Mac, the first two of them the pause after a start; no page but «Данные» took over 0.7 s meanwhile. A small server takes longer.
 
 **A recording that is cut** (a `.csv.gz` or a RaceBox source that ends in the middle) goes along as it is; the page names it before the download (`cut`). A page speaks of files in words (`lib/keep_words.js`: «запись поездки 05.11.2026, 10:00»); the place on the disk is said only
 where he has to go there himself, at the end.

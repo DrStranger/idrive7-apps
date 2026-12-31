@@ -105,8 +105,13 @@ async function* walk(root, skip) {
     async function* into(dir, rel) {
         let list = [];
         try { list = await fsp.readdir(dir, { withFileTypes: true }); } catch (e) { if (e.code !== 'ENOENT') yield { rel: rel || '/', size: 0, side: null, what: null, why: e.code || 'error' }; return; }
-        for (const d of list.sort((a, b) => (a.name < b.name ? -1 : 1))) {
-            const r = rel + d.name;
+        list.sort((a, b) => (a.name < b.name ? -1 : 1));
+        const look = (d) => fsp.lstat(path.join(dir, d.name)).then((st) => ({ st }), (e) => ({ why: e.code === 'ENOENT' ? null : e.code || 'error' }));
+        let stats = [];
+        for (let i = 0; i < list.length; i++) {
+            // (32 at a time: tens of thousands of files one after another keep the page waiting for seconds)
+            if (i % 32 === 0) stats = await Promise.all(list.slice(i, i + 32).map((d) => (d.isFile() ? look(d) : null)));
+            const d = list[i], r = rel + d.name;
             if (d.isDirectory()) {
                 if (skip && skip(r + '/')) continue;
                 const f = folderOf(r + '/');
@@ -114,8 +119,7 @@ async function* walk(root, skip) {
                 yield* into(path.join(dir, d.name), r + '/');
                 continue;
             }
-            let why = null;
-            const st = d.isFile() ? await fsp.lstat(path.join(dir, d.name)).catch((e) => { why = e.code === 'ENOENT' ? null : e.code || 'error'; return null; }) : null, s = st ? sideOf(r) : null;
+            const { st = null, why = null } = stats[i % 32] || {}, s = st ? sideOf(r) : null;
             if (why) { yield { rel: r, size: 0, side: null, what: null, why }; continue; }
             if (d.isFile() && !st) continue;                       // gone since
             yield { rel: r, size: st ? st.size : 0, side: s ? s.side : null, what: s ? s.what : null };

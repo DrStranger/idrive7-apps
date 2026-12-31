@@ -392,8 +392,8 @@ function make(o) {
     }
 
     /** «Техсостояние» for the page: the app's answer, and the cars to choose from. */
-    async function tableData(want) {
-        const d = await o.health(want);
+    const tableData = async (want) => tableOf(await o.health(want));
+    async function tableOf(d) {
         return Object.assign({ cars: await rs.cars() }, d, { counting: d && d.car ? await o.leftOf(d.car) : 0 });
     }
 
@@ -763,7 +763,7 @@ function make(o) {
         return out;
     }
 
-    return { tripBox, car, health, papers, records, tg, data: { trip: tripData, car: carData, table: tableData, papers: papersData, appPapers, appPaper, records: recordsData, tg: tgData } };
+    return { tripBox, car, health, papers, records, tg, data: { trip: tripData, car: carData, table: tableData, tableOf, papers: papersData, appPapers, appPaper, records: recordsData, tg: tgData } };
 }
 
 module.exports = { make, SKIP_RU, FAIL_RU, MSG, CAR_MSG, PAPER_MSG, MODE_RU, PULSE_STALE_MS, EMPTY, CAR_NOTE, TEMP_NOTE, modeName, modeShares };

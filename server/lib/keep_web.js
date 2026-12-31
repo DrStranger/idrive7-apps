@@ -102,12 +102,19 @@ async function make(ctx) {
         return Math.min(cfg.maxBytes, free === null ? Infinity : Math.max(0, free - cfg.minFree));
     }
 
+    // every file is counted for the page: once for all who ask now, and the look in the background waits for it
+    let counted = null;
+    const count = () => {
+        if (!counted) { const p = Map1.own(root), end = () => { counted = null; }; counted = p.then(end, end); counted.own = p; }
+        return counted.own;
+    };
+
     /** One look at a time; fresh: one that begins now. -> { n, list, text, ms }; rejects as keep_out.js look(). */
     async function survey(fresh, withKeys) {
         while (looking && fresh) await looking.catch(() => {});
         if (looking) return looking;
         const t0 = Date.now(), p = (async () => {
-            const r = await Out.look({ root, cfg, version: ctx.version, keys: !!withKeys, now: cfg.now(), seen, stop: () => closed });
+            const r = await Out.look({ root, cfg, version: ctx.version, keys: !!withKeys, now: cfg.now(), seen, stop: () => closed, wait: () => counted });
             return { n: r.unread, list: r.refused.map((x) => ({ path: x.path, name: Words.titleOf(x.path, when), text: asideText(x) })), cut: { n: r.cut.length, names: Words.titles(r.cut, when) }, text: null };
         })();
         looking = p;
@@ -135,7 +142,7 @@ async function make(ctx) {
     }
 
     async function state(req, res) {
-        const o = await Map1.own(root), n = o.n, cars = new Map(o.cars.map((c) => [c, { car: c, trips: 0, keys: 0 }]));
+        const o = await count(), n = o.n, cars = new Map(o.cars.map((c) => [c, { car: c, trips: 0, keys: 0 }]));
         const of = (c) => { if (!cars.has(c)) cars.set(c, { car: c, trips: 0, keys: 0 }); return cars.get(c); };
         store.index.forEach((x) => { of(x.car).trips++; });
         Object.keys(keys.data.cars).forEach((c) => { of(c).keys = keys.data.cars[c].keys.length; });

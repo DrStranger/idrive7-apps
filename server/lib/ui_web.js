@@ -530,14 +530,14 @@ function make(ctx) {
         '/ui/api/racebox/file': raceboxFile
     };
 
-    /** A change of the table: the app's bodies and answers (APP.md «Техсостояние»), `health` with `cars` as GET /ui/api/health has it. */
+    /** A change of the table: the app's bodies and answers (APP.md «Техсостояние»), `health` with `cars` and `counting` as GET /ui/api/health has it. */
     const tablePost = (fn) => async (req, res, j) => {
         const r = mod('reports');
         if (!r || !r.data) return H.sendJson(res, 404, { ok: false, error: 'no_reports' });
         const out = await r.data[fn](new URL(req.url, 'http://receiver').searchParams.get('car'), j), error = out.error || (out.body && out.body.error) || null;
         ctx.log[out.status >= 500 ? 'error' : error ? 'warn' : 'info']('ui_health', Object.assign({ kind: fn === 'carCard' ? 'card' : 'mark', result: error ? (out.status >= 500 ? 'error' : 'refused') : out.body.known ? 'known' : 'ok' }, error ? { reason: error } : {}));
         if (!out.body) return H.sendJson(res, out.status, { ok: false, error: out.error, retry: out.retry });
-        return H.sendJson(res, out.status, out.body.health ? Object.assign({}, out.body, { health: Object.assign({ cars: await r.data.carIds() }, out.body.health) }) : out.body);
+        return H.sendJson(res, out.status, out.body.health ? Object.assign({}, out.body, { health: await r.data.tableOf(out.body.health) }) : out.body);
     };
 
     async function tile(req, res, z, x, y) {
