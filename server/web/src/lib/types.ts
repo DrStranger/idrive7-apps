@@ -69,9 +69,11 @@ export type Run = {
 export type Wheels = { fl: number | null; fr: number | null; rl: number | null; rr: number | null };
 
 export type Report =
-  | { state: 'wait' | 'computing'; waitH: number }
+  | { state: 'wait' | 'computing'; waitH: number; counting?: number }
   | {
       state: 'ok';
+      /** how many trips of the car the server still counts */
+      counting?: number;
       stale: 'segs' | 'rules' | null;
       partial: boolean;
       warnings: string[];
@@ -181,6 +183,7 @@ export type Phones = {
 export type Mark = { v: number | null; trip: string | null; tripThere: boolean; at: number | null } | null;
 
 export type Records = {
+  counting?: number;
   cars: {
     car: string;
     top: { '0-100': Run[]; '80-120': Run[] };
@@ -351,6 +354,7 @@ export type CarCard = {
   rev: number;
 };
 export type CarTable = {
+  counting?: number;
   cars: string[];
   car: string | null;
   rev: number;
@@ -624,7 +628,7 @@ export type RbFile = {
 };
 
 /** /ui/api/keep: what there is to take along, bring in or delete (server/lib/keep_web.js). */
-export type Unread = { n: number; list: { path: string; text: string }[] };
+export type Unread = { n: number; list: { path: string; name: string; text: string }[]; cut: { n: number; names: string[] } };
 export type Keep = {
   n: { trips: number; segs: number; logs: number; papers: number; pages: number; faults: number; racebox: number; dash: number; files: number; bytes: number };
   bytes: number;
@@ -638,6 +642,9 @@ export type Keep = {
   unread: Unread & { checking: boolean; text: string | null };
   /** what lies in unread/ here: came with an archive */
   kept: string[];
+  /** the lists as he reads them */
+  names: { unknown: string[]; aside: string[]; kept: string[]; left: string[] };
+  counting: number;
   waiting: number;
   last: { at: number; kind: 'wipe' | 'import'; what: 'all' | 'car' | 'trip' | null; left: string[]; n: number; undone?: boolean } | null;
   connected: { telegram: boolean; bmw: boolean };

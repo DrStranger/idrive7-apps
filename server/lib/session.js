@@ -168,8 +168,8 @@ class Sessions {
         await Files.mkdirs(this.tmp);
         await fsp.chmod(this.dir, Files.DIR_MODE).catch(() => {});
         let raw = null;
-        try { raw = await fsp.readFile(this.file, 'utf8'); } catch (e) {
-            if (!e || e.code !== 'ENOENT') throw e;
+        try { raw = await Files.read(this.file, 'utf8'); } catch (e) {
+            if (e && e.code === 'not_file') raw = ''; else if (!e || e.code !== 'ENOENT') throw e;
         }
         this.recs = new Set();
         this.byH = new Map();
@@ -355,7 +355,7 @@ class Sessions {
     static async peek(cfg, gen) {
         const s = new Sessions(cfg, silent);
         let d = null;
-        try { d = JSON.parse(await fsp.readFile(s.file, 'utf8')); } catch (e) { d = null; }
+        try { d = JSON.parse(await Files.read(s.file, 'utf8')); } catch (e) { d = null; }
         if (!d || d.v !== 1 || !Array.isArray(d.list)) return 0;
         const now = s._now();
         return d.list.map(cleanRec).filter((r) => r && r.gen === gen && !s._expired(r, now)).length;

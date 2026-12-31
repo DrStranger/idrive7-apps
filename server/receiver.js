@@ -41,6 +41,7 @@ const L = require('./lib/login');
 const T = require('./lib/trips');
 const { RepStore } = require('./lib/report_store');
 const Job = require('./lib/keep_job');
+const { Turns } = require('./lib/turns');
 
 const VERSION = '0.49.0';
 const TRIP_PATH = /^\/t\/([a-z0-9][a-z0-9-]{0,31})\/([A-Za-z0-9][A-Za-z0-9-]{5,63})(\.csv|\.gpx)?$/;
@@ -51,6 +52,8 @@ const API = {
     '/api/v1/pair': 'POST',
     '/api/v1/ping': 'GET'
 };
+// the answers that are made from whole lists or whole trips, in memory: a few at a time (lib/turns.js). Not a file, a download, the map or the car
+const HEAVY = /^\/(ui\/api\/(?!keep$|phones$).*|api\/app\/v1\/(state|trips|trip|thumbs|car|faults|records|health|papers)|t\/[^/.]+\/[^/.]+|car|car\/health|papers|records|racebox|racebox\/[^/.]+|cams)?$/;
 const ACTIONS = new Set(['open', 'close', 'approve', 'reject', 'revoke', 'mine']);
 
 /**
@@ -185,6 +188,7 @@ async function run(o, had, redo) {
     ctx.sessionOf = (req) => bySession.get(req) || null;
     ctx.ownerName = () => (auth.owner && auth.owner.state === 'ok' && auth.owner.rec ? auth.owner.rec.user : null);
     const modApi = await loadModules(ctx);
+    const turns = new Turns(cfg.turns || 2, 30000);
     let inFlight = 0, closing = false, privateNoted = false;
 
     function internal(req, res, e) {
@@ -334,6 +338,7 @@ async function run(o, had, redo) {
                 res.setHeader('allow', want);
                 return api.early(req, res, 405, 'method_not_allowed', 'later', 3600);
             }
+            if (mod && m === 'GET' && HEAVY.test(p) && !(await turns.take(res))) return undefined;
             if (mod) return mod[m](req, res, ip);
             if (p === '/api/v1/segments') return api.segments(req, res, ip);
             if (p === '/api/v1/logs') return api.logs(req, res, ip);
@@ -402,6 +407,7 @@ async function run(o, had, redo) {
         // the new page on the old pages' paths when it is built (lib/ui_web.js; ?old=1 keeps the old ones)
         const scr = ctx.uiScreen ? ctx.uiScreen(req, res, url) : null;
         if (scr) return scr;
+        if (HEAVY.test(p) && !(await turns.take(res))) return undefined;
         if (p === '/') return ui.list(req, res, url);
         if (p === '/cars') return ui.cars(req, res, url);
         for (const mod of ctx.mods) {

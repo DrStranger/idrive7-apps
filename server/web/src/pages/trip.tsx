@@ -5,7 +5,7 @@ import { useData } from '@/lib/api';
 import type { Trip, TripMore } from '@/lib/types';
 import { bar, bytes, dayTitle, dur, hm, isNum, num, plural, ranges } from '@/lib/format';
 import { cn } from '@/lib/utils';
-import { Dur, Failed, Figure, Loading, Note, Section } from '@/components/common';
+import { Counting, Dur, Failed, Figure, Loading, Note, Section } from '@/components/common';
 import { EraseButton } from '@/components/erase';
 import { RunList, TyreTable } from '@/components/runs';
 import { Button } from '@/components/ui/button';
@@ -36,7 +36,8 @@ function Report({ d }: { d: Trip }) {
   if (r.state !== 'ok') {
     return (
       <Section title="Отчёт">
-        <Note>{r.state === 'computing' ? 'Отчёт считается: он появится здесь через минуту.' : 'Отчёт появится, когда придёт последний сегмент (или через ' + r.waitH + ' ч).'}</Note>
+        <Note>{r.state === 'computing' ? ((r.counting ?? 0) > 1 ? 'Отчёт ещё не посчитан: он появится, когда до этой поездки дойдёт очередь.' : 'Отчёт считается: он появится здесь через минуту.') : 'Отчёт появится, когда придёт последний сегмент (или через ' + r.waitH + ' ч).'}</Note>
+        {r.state === 'computing' && (r.counting ?? 0) > 1 && <Counting n={r.counting} className="mt-2.5" />}
       </Section>
     );
   }
@@ -46,7 +47,7 @@ function Report({ d }: { d: Trip }) {
     <Section title="Отчёт" sub={r.tg}>
       <div className="mb-8 space-y-2.5 empty:hidden">
         {r.stale === 'segs' && <Note>Пришли ещё сегменты: отчёт скоро пересчитается.</Note>}
-        {r.stale === 'rules' && <Note>Отчёт скоро пересчитается по новым правилам.</Note>}
+        {(r.counting ?? 0) > 0 ? <Counting n={r.counting!} /> : r.stale === 'rules' && <Note>Отчёт скоро пересчитается.</Note>}
         {r.partial && <Note>Часть сегментов не дошла: отчёт по тому, что есть.</Note>}
         {r.warnings.map((w, i) => (
           <Note key={i} tone="warn">

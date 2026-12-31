@@ -129,10 +129,11 @@ class Store {
         try {
             await this.mkdirs(this.root);
             for (const dir of [this.tmp, this.cars]) {
-                const aside = await Files.folderAt(dir);
+                // (tmp/ is emptied below: never what a link there leads to)
+                const aside = await (dir === this.tmp ? Files.ownFolder : Files.folderAt)(dir);
                 if (aside) this.log.error('odd_place', { name: path.basename(dir), result: aside });
             }
-            await this.probe();
+            await this.probe().catch(async () => { await Files.workFolder(this.tmp); await this.probe(); });
         } catch (e) {
             const err = new Error('RECV_DATA (' + this.root + ') is not writable for the receiver (uid ' +
                 (process.getuid ? process.getuid() : '?') + '): ' + (e.code || e.message) + '. On the host: sudo chown 1000:1000 data');
@@ -235,7 +236,7 @@ class Store {
     async remakeSummary(car, trip, seq, variant) {
         const file = this.segPath(car, trip, seq, variant, 'csv.gz');
         try {
-            const buf = await fsp.readFile(file);
+            const buf = await Files.read(file);
             const st = await fsp.stat(file);
             const text = await gunzip(buf, { maxOutputLength: this.cfg.unzipMax });
             const p = F.parseSegment(text, { maxBytes: this.cfg.unzipMax });
@@ -270,7 +271,16 @@ class Store {
             const gzSt = await fsp.stat(path.join(dir, f.replace(/\.json$/, '.csv.gz'))).catch(() => null);
             const jsSt = await fsp.stat(path.join(dir, f)).catch(() => null);
             if (!gzSt) continue;
-            const bytes = gzSt.size + (jsSt ? jsSt.size : 0);
+            let size = jsSt ? jsSt.size : 0;
+            if (!sum.variant) {
+                const fits = T.fitNames(sum, t.n);
+                if (fits !== sum) {
+                    sum = fits;
+                    const text = JSON.stringify(fits);
+                    await this.writeAtomic(path.join(dir, f), text).then(() => { size = Buffer.byteLength(text); }, (e) => { this.log.warn('trip_scan', { car, trip, code: e.code || 'error' }); });
+                }
+            }
+            const bytes = gzSt.size + size;
             if (sum.variant) others.push([sum.seq, bytes]); else T.tripMerge(t, sum, bytes);
         }
         if (!t.segs.length && !others.length) return null;
@@ -356,7 +366,7 @@ class Store {
 
     /** The sha256 (hex) of a stored segment: of the file, not what its summary says (it decides whether the car may forget its own). null when it is not there. */
     async storedSha(car, trip, seq, variant) {
-        try { return crypto.createHash('sha256').update(await fsp.readFile(this.segPath(car, trip, seq, variant, 'csv.gz'))).digest('hex'); } catch (e) { return null; }
+        try { return crypto.createHash('sha256').update(await Files.read(this.segPath(car, trip, seq, variant, 'csv.gz'))).digest('hex'); } catch (e) { return null; }
     }
 
     async exists(file) {
@@ -391,15 +401,16 @@ class Store {
                 }
             }
             const received = this.cfg.now();
-            const sum = T.segSummary(s.parsed, { seq: s.seq, variant, sha: s.sha, bytes: s.buf.length, received, by: s.by });
+            const tripFile = path.join(this.tripDir(s.car, s.trip), 'trip.json');
+            let sum = T.segSummary(s.parsed, { seq: s.seq, variant, sha: s.sha, bytes: s.buf.length, received, by: s.by }), t = await this.readJson(tripFile);
+            if (!t || t.v !== 1 || !Array.isArray(t.segs)) t = null;
+            if (!variant) sum = T.fitNames(sum, (t && t.n) || {});
             const json = JSON.stringify(sum);
             // the data first, its summary second, trip.json last (a crash in between is repaired at the next start)
             await this.writeAtomic(this.segPath(s.car, s.trip, s.seq, variant, 'csv.gz'), s.buf);
             await this.writeAtomic(this.segPath(s.car, s.trip, s.seq, variant, 'json'), json);
             const filesBytes = s.buf.length + Buffer.byteLength(json);
-            const tripFile = path.join(this.tripDir(s.car, s.trip), 'trip.json');
-            let t = await this.readJson(tripFile);
-            if (!t || t.v !== 1 || !Array.isArray(t.segs)) t = await this.rebuildTrip(s.car, s.trip);
+            if (!t) t = await this.rebuildTrip(s.car, s.trip);
             else {
                 if (variant) T.tripVariant(t, s.seq, filesBytes);
                 else T.tripMerge(t, this.slim(sum), filesBytes);
@@ -474,7 +485,7 @@ class Store {
         return this.withLock(car + '/' + trip, () => this.rebuildTrip(car, trip));
     }
 
-    readSegGz(car, trip, seq) { return fsp.readFile(this.segPath(car, trip, seq, null, 'csv.gz')); }
+    readSegGz(car, trip, seq) { return Files.read(this.segPath(car, trip, seq, null, 'csv.gz')); }
     readSegSummary(car, trip, seq) { return this.readJson(this.segPath(car, trip, seq, null, 'json')); }
 
     /** The index: every trip's view, newest first. */

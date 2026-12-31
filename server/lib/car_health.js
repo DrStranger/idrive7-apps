@@ -30,7 +30,7 @@
  *
  * { cars: ['<id>', ...],           the cars with reports, by name; [] before the first report
  *   car: '<id>' | null,            the one asked for when it is in cars, else the car of the newest trip
- *   counting: n,                   after an update: the older trips whose row is still to come (three a minute; without one
+ *   counting: n,                   after an update: the older trips whose row is still to come (report_web.js sweep; without one
  *                                  that failed); above 0 the rest is of a part of the history only: both pages say so and
  *                                  show none of it
  *   tyres: {

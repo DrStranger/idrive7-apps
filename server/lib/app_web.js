@@ -45,6 +45,7 @@ const crypto = require('crypto');
 const fsp = require('fs').promises;
 const path = require('path');
 const A = require('./auth');
+const Files = require('./files');
 const H = require('./http');
 const Ingest = require('./ingest');
 const Me = require('./me');
@@ -128,7 +129,7 @@ async function make(ctx) {
 
     async function load() {
         let raw;
-        try { raw = await fsp.readFile(file, 'utf8'); } catch (e) {
+        try { raw = await Files.read(file, 'utf8').catch((e) => { if (e.code === 'not_file') return ''; throw e; }); } catch (e) {
             if (e.code === 'ENOENT') return;
             unread = true;                                  // the car's uploads go on; the file is never written over with an empty list
             log.error('phones_unread', { reason: e.code || 'error' });

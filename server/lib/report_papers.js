@@ -102,14 +102,14 @@ const isN = (v) => Number.isSafeInteger(v) && v > 0 && v < N_MAX;
 const REV_MAX = N_MAX / 10, STATE = Shape.opt(Shape.str(4000)), KEYS = Shape.list(Shape.str(200), 200);
 const RECORD = Shape.obj({ id: Shape.str(20), n: isN, k: Shape.whole(1, 999), paper: Shape.isObj }, {
     last: isN, car: Shape.opt(Shape.str(32, F.CAR_RE)), at: Shape.opt(Shape.time), note: Shape.opt(Shape.str(4000)), files: Shape.list(Shape.str(40, PAGE_RE), 100), re: Shape.opt(Shape.str(200)), rev: Shape.whole(0, REV_MAX), top: Shape.whole(0, 999),
-    refuel: Shape.opt(Shape.obj({}, { odo: Shape.opt(Shape.num), lo: Shape.opt(Shape.num), t: Shape.opt(Shape.time) })), cut: Shape.list(Shape.any, 1000), up: Shape.str(32, UP_RE), said: Shape.str(32, UP_RE), src: Shape.str(16), table: STATE, line: STATE,
-    mineAt: Shape.dict(Shape.time, 40), asRead: KEYS, from: Shape.isObj, ok: Shape.obj({}, { at: Shape.time, keys: KEYS })
+    refuel: Shape.opt(Shape.obj({ odo: Shape.opt(Shape.num), lo: Shape.opt(Shape.num), t: Shape.opt(Shape.time) })), cut: Shape.list(Shape.any, 1000), up: Shape.str(32, UP_RE), said: Shape.str(32, UP_RE), src: Shape.str(16), table: STATE, line: STATE,
+    mineAt: Shape.dict(Shape.time, 40), asRead: KEYS, from: Shape.isObj, ok: Shape.obj({}, { at: Shape.time, keys: Shape.list(Shape.str(200), OK_KEYS) })
 });
 /** papers/index.json as it is written here: every record under the id that its numbers make, every paper as paper.js keeps one, and the numbers within what the bridge and the app count with. */
-function soundFile(v, now) {            // (`seen` is not looked at: an import counts it again, keep_in.js)
+function soundFile(v) {            // (`seen` is not looked at: an import counts it again, keep_in.js)
     if (!Shape.obj({ papers: Shape.list(RECORD, KEEP) }, { done: Shape.list(Shape.whole(0, N_MAX - 1), KEEP), gone: Shape.list(Shape.whole(0, N_MAX - 1), GONE_KEEP) })(v) || v.v !== 1) return false;
     const ids = new Set();
-    return v.papers.every((x) => x.id === x.n + '-' + x.k && !ids.has(x.id) && !!ids.add(x.id) && Paper.keeps(x.paper, now) && (x.read === undefined || Paper.keeps(x.read, now)) && (x.mine === undefined || Paper.kept(x.mine, now)));
+    return v.papers.every((x) => x.id === x.n + '-' + x.k && !ids.has(x.id) && !!ids.add(x.id) && Paper.keeps(x.paper) && (x.read === undefined || Paper.keeps(x.read)) && (x.mine === undefined || Paper.kept(x.mine)));
 }
 
 function termsOf(v) {

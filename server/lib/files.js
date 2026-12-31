@@ -7,7 +7,8 @@
  * builder sees only data/cams, the bridge only data/tg) and never into the receiver's data/tmp.
  *
  *   const Files = require('./files');                       // from cams/ or tg/: require('../lib/files')
- *   await Files.clearTmp(tmpDir);                           // at start: makes it, empties it
+ *   await Files.clearTmp(tmpDir);                           // at start: makes it, empties it; whatever odd thing lies there is put aside, and no link is followed
+ *   await Files.read(file[, 'utf8'])                       // as fs.readFile, but only a plain file (code 'not_file'): a named pipe would make the reader wait for ever
  *   await Files.writeAtomic(file, data, tmpDir);            // rejects on failure; the tmp file is removed
  *   await Files.folderAt(dir), ownFolder(dir), setAside(p), renameOver(tmp, file)   the right thing in a place where something odd lies: that is put aside, never removed
  *   await Files.readJson(file)                              // -> the object, or null (missing, unreadable, broken)
@@ -106,14 +107,29 @@ async function removeTree(dir) {
     if (bad) throw bad;
 }
 
+/** dir is a real folder afterwards in which the server can read and write; one that gives no rights is put aside. */
+async function workFolder(dir) {
+    const may = () => fsp.access(dir, fs.constants.R_OK | fs.constants.W_OK | fs.constants.X_OK).then(() => true, () => false);
+    await ownFolder(dir);
+    if (!(await may())) await fsp.chmod(dir, DIR_MODE).catch(() => {});
+    if (!(await may())) { await setAside(dir); await ownFolder(dir); }
+}
+
+async function read(file, enc) {
+    const fh = await fsp.open(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0));
+    try {
+        if (!(await fh.stat()).isFile()) throw Object.assign(new Error('not a file: ' + path.basename(file)), { code: 'not_file' });
+        return await fh.readFile(enc);
+    } finally { await fh.close().catch(() => {}); }
+}
 async function readJson(file) {
-    try { return JSON.parse(await fsp.readFile(file, 'utf8')); } catch (e) { return null; }
+    try { return JSON.parse(await read(file, 'utf8')); } catch (e) { return null; }
 }
 
 /** Makes tmpDir (0700) and removes whatever a crash left in it. */
 async function clearTmp(tmpDir) {
-    await mkdirs(tmpDir);
+    await workFolder(tmpDir);
     for (const f of await fsp.readdir(tmpDir)) await fsp.rm(path.join(tmpDir, f), { recursive: true, force: true }).catch(() => {});
 }
 
-module.exports = { setAside, ownFolder, renameOver, folderAt, mkdirs, fsyncDir, writeAtomic, readJson, clearTmp, removeTree, DIR_MODE, FILE_MODE };
+module.exports = { setAside, ownFolder, workFolder, read, renameOver, folderAt, mkdirs, fsyncDir, writeAtomic, readJson, clearTmp, removeTree, DIR_MODE, FILE_MODE };

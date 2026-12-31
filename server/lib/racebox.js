@@ -459,7 +459,7 @@ function summary(rb) {
 const CELLS = Shape.list(Shape.opt(Shape.num), 24 * 3600 + 1), CUT = Shape.opt(Shape.num), SAID = Shape.list(Shape.str(64), 200);
 const INFO = Shape.obj({ id: Shape.str(40), name: Shape.str(1000), t0: Shape.time, t1: Shape.time }, { car: Shape.str(32), kind: Shape.str(16), sha256: Shape.str(64, /^[0-9a-f]{64}$/), bytes: Shape.whole(0, 1e12), uploaded: Shape.time, n: Shape.whole(0, 1e9), hz: CUT, fields: Shape.or(SAID, Shape.isObj), warnings: SAID });
 const SUMMARY = Shape.obj({}, {
-    series: Shape.obj({ b0: Shape.num, c: Shape.dict(Shape.obj({ lo: CELLS, hi: CELLS }), 16) }), track: Shape.list(Shape.list(CUT, 5), 4001), stats: Shape.dict(CUT, 32)
+    series: Shape.obj({ b0: Shape.num, c: Shape.dict(Shape.obj({ lo: CELLS, hi: CELLS }), 16) }), track: Shape.list(Shape.point(5), 4001), stats: Shape.dict(CUT, 32)
 });
 /** racebox/<car>/<id>/info.json and summary.json as racebox_web.js writes them. (A file of RaceBox may tell parts of a millisecond, and they are kept) */
 const infoSound = (v, car, id) => Shape.isObj(v) && v.v === 1 && v.id === id && (v.car === undefined || v.car === car) && INFO(v);

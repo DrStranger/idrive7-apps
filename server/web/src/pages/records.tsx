@@ -3,7 +3,7 @@ import { useData } from '@/lib/api';
 import type { Mark, Records, Run } from '@/lib/types';
 import { dateTime, isNum, num } from '@/lib/format';
 import { cn } from '@/lib/utils';
-import { Empty, Failed, Figure, Loading, PageHeader, Section } from '@/components/common';
+import { Counting, Empty, Failed, Figure, Loading, PageHeader, Section } from '@/components/common';
 import { RunTags, TripLink, gearText } from '@/components/runs';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -63,6 +63,7 @@ export default function RecordsPage() {
   return (
     <>
       <PageHeader kicker="Лучшее" title="Рекорды" sub="Разгоны 0–100 и 80–120, скорость, перегрузки и шины" />
+      <Counting n={data.counting} className="mb-8 max-w-2xl" />
       {!data.cars.length && <Empty title="Разгонов пока нет">{data.empty}</Empty>}
       {data.cars.map((c) => {
         const has = c.top['0-100'].length || c.top['80-120'].length || c.last.length;

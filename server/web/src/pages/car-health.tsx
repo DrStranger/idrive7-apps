@@ -6,7 +6,7 @@ import { countText, drafts, gluedTable, intervalRows, keepDraft } from '@/lib/ca
 import type { CarCard, CarRow, CarTable } from '@/lib/types';
 import { browserStore, useCarSave, type Saver, type Send } from '@/lib/use-car-save';
 import { cn } from '@/lib/utils';
-import { Empty, Failed, Loading, Note, PageHeader, Section } from '@/components/common';
+import { Counting, Empty, Failed, Loading, Note, PageHeader, Section } from '@/components/common';
 import { SavedBar } from '@/components/saved';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
@@ -291,6 +291,7 @@ export default function CarHealthPage() {
         }
       />
       <CarTabs car={data.car} at="health" />
+      <Counting n={data.counting} className="mb-6 max-w-2xl" />
       {card && car !== null && <CarLine car={car} card={card} rows={data.rows} groups={data.groups} />}
       <div className="space-y-5 empty:hidden md:space-y-3">
         {card && car !== null && <CardAsk card={card} save={save} edit={() => void go(setUrl(car) + '&edit=1')} />}

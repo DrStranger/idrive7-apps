@@ -36,14 +36,23 @@ and take it out of `data`), and for one that the archive has to understand and c
 (`tripSound` and `segSound` of `trips.js`, where a minute's header goes through the uploader's own `parseMeta`; `soundFile` of `report_papers.js`, `health.js`, `car_card.js`, `fuel_price.js`, `faults.js`, `faults_car.js`, `dash_store.js`;
 `infoSound`, `summarySound` of `racebox.js`; `cams/sound.js`; `report_shape.js` for the reports), built from the few words of `lib/shape.js`; `keep_fit.js` only asks them. A new JSON
 needs such a check and its line in KINDS. A field that nobody here knows is let through: a newer version wrote it, and nothing reads it. A number has to be one that can be counted on, and lists lie in at most 100 lists.
+A row that lacks a field which every version has written is filled in when it is read (`paper.js` `sound`): an older file is taken, and no page has to ask whether the field is there.
+
+**No clock in it.** What a file may be never depends on what time it is here: a date is sound from 1970 to 2100 (`shape.js` `CLOCK_MAX`), whoever wrote it and whatever the clock of the reader says, so an archive of a server whose clock was wrong is taken
+and a clock that jumps puts none of the server's own files into `unread/`. A date ahead of now is a matter for the page that shows it. Only the car's logs age by the clock (`RECV_LOGS_DAYS`, 30 days): a clock ten years ahead sweeps them away, as it always did.
 
 | number | the most in an archive | why |
 |---|---|---|
-| columns of a minute | 128, of a whole trip 512 | the uploader's own; a trip with more keeps the first 512 in its sums |
+| columns of a minute | 128, of a whole trip 512 | the uploader's own. An upload of a trip with more is kept whole on the disk and its sums and its page have the first 512 (`trips.js` `NAMES_MAX`); an archive with one is refused |
 | the count of the marks, of the cards, of «Обновить сейчас» | 100 000 000 | each goes up by one with a press and stops at 1 000 000 000: one at its end would take no more |
 | a dashboard's count | 10^12 | the same |
 | a paper's `rev` | 10^14 | the same; its `n` is that of its `id` |
 | papers | 2000, deleted ones 500 | what the list keeps |
+| rows of the car's history, tyres, prices, remembered refuels and warnings of a car | 1000, 20, 500, 100 each | what `report_shape.js` and `fuel_price.js` keep |
+| best runs of a car, runs in one report | ten and five of each kind, 300 | the same |
+| marks, intervals and old marks; wheel changes | 1000, 500, 200; 40 | the same |
+| his cameras, marks of cameras, countries | 20 000, 5000, 50 | `cams/sound.js` |
+| RaceBox files, dashboards of a car; earlier versions of one; dashboards sent | 300, 30; 40; 30 | the limits of the pages that make them |
 
 **What can be counted is counted.** The bytes of a trip and of its minutes are those of its files, at every start and after an import, whatever `trip.json` says (`RECV_MAX_BYTES` goes by them); its sums, its minutes and their versions have to be those that lie
 there, or it is made again. A minute's SHA-256 is that of the file. When a key was added and last used is never ahead of the clock. A report of a day that has not been yet is not the car's last one, and a trip whose end is later than a day after its last minute
@@ -60,6 +69,9 @@ The page looks through the files in the background when it is opened (trips that
 lists 4, a trip's report 512 KiB, `prices_seen.json` 4 KiB, `bmw_faults.json` and `mine.json` 256 KiB, `faults/` 512 KiB, a RaceBox `info.json` 256 KiB and `summary.json` 8 MiB, a dashboard 256 KiB, his cameras 4 MiB, his marks 16, anything that is no JSON 64. Also at most 32 MiB of memory for one JSON, and
 48 for all that the receiver holds at once (the lists, and some 3 KB for each trip): letters (twice as much when one of them is not Latin), lists, objects, values, names, and every new row of names are counted
 (`tools/keep_check.js` section 13 holds that against what Node takes). 5000 trips and 800 papers are some 28 MiB of the 48; the reports of 11 000 trips fit into the 32. Measured in the container with its 256 MB: the worst that is let in takes some 210 MB, 3000 trips and 600 papers 140.
+
+**A page never holds the memory alone.** The pages and routes that open the big lists are made two at a time (`lib/turns.js`, `HEAVY` in `receiver.js`), the others wait their turn; a turn ends when the answer has left, or after 30 s. Downloads, the map, the car's uploads and its own
+questions do not stand in that line.
 
 **`*.bad`**, a broken file of his that the server put aside (`papers/*.json.bad`, `prices.json.bad`, `wheels.json.bad`), stays here: papers and lines that he deleted since may be in it. The page names them (`aside`). A
 server that has one is not empty.
@@ -90,7 +102,11 @@ Just before anything is put in its place, with the modules stopped, the server i
 **Numbers are not believed.** `seen` of `papers/index.json` and `n` of `prices_seen.json` say up to which message the bridge's papers and prices were taken; everything below is passed over for good. From an archive they count only as far as its
 own papers and prices go, and never past the clock. (So a message that the bridge of this same server sends once more may be taken twice rather than never.)
 
-The new server counts the reports again (minutes) and sends no message about an old trip.
+The new server counts the reports again and sends no message about an old trip: 20 s of work, a breath, and on, with a pause after each trip so that the pages stay quick (REPORTS.md). Until it is done «Данные», «Рекорды», «Техсостояние» and the page of a
+trip say that the numbers are not whole yet and how many trips are left (`counting`). PACE
+
+**A recording that is cut** (a `.csv.gz` or a RaceBox source that ends in the middle) goes along as it is; the page names it before the download (`cut`). A page speaks of files in words (`lib/keep_words.js`: «запись поездки 05.11.2026, 10:00»); the place on the disk is said only
+where he has to go there himself, at the end.
 
 ## Away
 
@@ -104,10 +120,10 @@ The new server counts the reports again (minutes) and sends no message about an 
 
 What cannot be removed or changed (rights, a disk that became read-only) stops nothing: the rest goes, the server starts, the answer's `left` and the page name what stays (`keep/last.json`, until the next job).
 It is not tried again by itself, for new things may lie there by then: put the rights right and press again.
-Nothing is removed through a link: where `cars/<car>/trips` or another folder on the way is one, what lies behind it stays, and the link is named.
+Nothing is removed through a link: where `cars/<car>/trips` or another folder on the way is one, what lies behind it stays, and the link is named, also by «Удалить всё».
 
 **Odd things on the disk.** A folder where the server writes a file, a file or a dead link where it needs a folder, stops no start and no job. Where a deletion or an import meets one, it goes and the file is written; where the store meets one at
-its start or when it writes (trips, keys, dashboards, `tmp/`, `cars/`), it is put aside beside itself as `<name>.odd-<ms>`, which the page names as unknown; a list of the papers or the reports is left as it is, and the log says so. A trip that cannot be read is logged and left out until it can be. `keep/` and `keep/tmp/` are the server's alone and are made anew. A job ends whatever happens in it: an error nobody expected is in the log and in
+its start or when it writes (trips, keys, dashboards, `tmp/`, `tiles/`, `cars/`), it is put aside beside itself as `<name>.odd-<ms>`, which the page names as unknown; a list of the papers or the reports is left as it is, and the log says so. A trip that cannot be read is logged and left out until it can be. `keep/` and `keep/tmp/` are the server's alone and are made anew. The map is only a store of pictures: whatever `tiles/` is, the server starts, without a map if need be (log `tiles_off`). `tmp/` and `tiles/tmp/` are emptied without following a link, and a pipe in place of a list is not a file: nothing waits for it. A job ends whatever happens in it: an error nobody expected is in the log and in
 `keep/last.json`, and an import that cannot say on the disk that it was tried is taken back.
 
 A car's photos go before their entries in the list: a process killed in between finds them named and goes on.
@@ -128,4 +144,4 @@ it twice is doing it once.
 
 ## Checks
 
-`node tools/keep_check.js` (about 4 minutes); `node tools/keep_check.js --big 1000`: a 1 GB archive out of one process and into another, their highest resident memory.
+`node tools/keep_check.js` (some 15 minutes; `FUZZ=1000` makes section 22, 20 000 odd files that the judge lets in and every page after them, short; `SEED=` gives other ones); `node tools/keep_check.js --big 1000`: a 1 GB archive out of one process and into another, their highest resident memory.

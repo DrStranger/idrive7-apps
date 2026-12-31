@@ -187,7 +187,7 @@ async function startRecv(dir, extraEnv, over) {
     const env = RC.envFor(dir, Object.assign({ RECV_TOKENS: CAR + ':' + TOK + ',' + CAR2 + ':' + TOK2, RECV_DOMAIN: DOMAIN, RECV_TZ: 'Europe/Belgrade', RECV_TG_SUMMARY: 'off' }, extraEnv || {}));
     const srv = await R.start({
         env, sink: (l) => LOGS.push(l),
-        over: Object.assign({ now, reportFirstMs: 10 * HOUR, reportHook: (h) => { HOOK = h; } }, over || {})
+        over: Object.assign({ now, reportFirstMs: 10 * HOUR, reportBatch: 3, reportHook: (h) => { HOOK = h; } }, over || {})
     });
     srv.hook = HOOK;
     return srv;
@@ -1298,12 +1298,12 @@ async function checkCarRuns() {
     await srv.close();
     srv = await startRecv(dir);
     pg = await get(srv, '/t/' + CAR + '/' + tNew);
-    const said = /Отчёт скоро пересчитается по новым правилам\./.test(pg.text);
+    const said = /Отчёт скоро пересчитается\./.test(pg.text);
     NOW += 60000;
     const sw = await srv.hook.sweep();
     const r3 = readJ(rf);
     ok(said && sw.done === 1 && r3.basis.calc === W.CALC && r3.runs.length === 2 && r3.runs[0].source === 'car' && r3.queued && tripQ() === qn,
-        '13 a report made by receiver 0.31.0 (no calc in its basis): «пересчитается по новым правилам», then computed again once with the car\'s runs, no second message', JSON.stringify([said, sw, r3.basis]));
+        '13 a report made by receiver 0.31.0 (no calc in its basis): «Отчёт скоро пересчитается», then computed again once with the car\'s runs, no second message', JSON.stringify([said, sw, r3.basis]));
     await srv.close();
 
     // the update over many reports of 0.31.0 (review S-1 of 17.12.2026): they are made again before any newer trip,
@@ -1707,12 +1707,12 @@ async function checkModesPages() {
     ix.trips[trip].basis = Object.assign({}, ix.trips[trip].basis, { calc: 2 });
     fs.writeFileSync(repF, JSON.stringify(rep));
     r = await get(srv, '/t/' + CAR + '/' + trip);
-    const stale = /Отчёт скоро пересчитается по новым правилам/.test(r.text);
+    const stale = /Отчёт скоро пересчитается/.test(r.text);
     await srv.hook.sweep();
     const again = readJ(repF);
     r = await get(srv, '/t/' + CAR + '/' + trip);
     ok(stale && again && again.basis.calc === W.CALC && JSON.stringify(again.modes) === modesOf(calc) && r.text.indexOf('<p>Режимы езды: Спорт индивидуальный 62%, Комфорт 38%</p>') > 0,
-        '14 a report of receiver 0.33 (calculation 2, no modes): «пересчитается по новым правилам», then computed again with the modes', JSON.stringify(again && [again.basis, again.modes]));
+        '14 a report of receiver 0.33 (calculation 2, no modes): «Отчёт скоро пересчитается», then computed again with the modes', JSON.stringify(again && [again.basis, again.modes]));
     rep.modes = [{ mode: '<img src=x>', ms: 5000 }];
     rep.runs[0].drive_mode = 'NEW_MODE<b>';
     fs.writeFileSync(repF, JSON.stringify(rep));

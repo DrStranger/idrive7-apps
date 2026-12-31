@@ -3,13 +3,14 @@
  * keep_fit.js - would a server take this file of an archive? One answer for both ways (server/KEEP.md): keep_in.js refuses by it, keep_out.js puts what it would
  * refuse into the archive's folder unread/ and says so beforehand. Whoever changes a rule changes it here, for both.
  *
- *   new Scale().on(rel, size)  -> { why, json, add(bytes), end(value, now) }: one file, in the order of the archive. add() and end() give `why` back: null |
+ *   new Scale().on(rel, size)  -> { why, json, add(bytes), end(value) }: one file, in the order of the archive. add() and end() give `why` back: null |
  *                                 { why: 'big', rule, max }   rule: 'size' over the biggest of its kind, 'deep' lists in lists without end, 'heavy' would fill the memory by itself,
- *                                                             'held' together with those before it
+ *                                                             'held' together with those before it, 'many' more files of its kind than are kept
  *                                 { why: 'content' }          it is not what its name says (sound())
- *                                 json: its bytes are wanted, for end(): value: the parsed JSON, or null: none; now: the clock (ms)
- *   sound(rel, value, now)     could the part of this server that writes this file have written this? Each says so itself, with the bounds that it holds when it writes and
- *                              when it reads back (KINDS below): a number that is none, or so high that there is no next one, comes from elsewhere
+ *                                 json: its bytes are wanted, for end(): value: the parsed JSON, or null: none
+ *   sound(rel, value)          could the part of this server that writes this file have written this? Each says so itself, with the bounds that it holds when it writes and
+ *                              when it reads back (KINDS below): a number that is none, or so high that there is no next one, comes from elsewhere. What time it
+ *                              is now is no matter here (shape.js clock): an archive of ours is taken by a server whose clock is wrong, and one whose clock jumps keeps its files
  *   parse(buf)                 -> the value; null: it is no JSON; undefined: too deep, it could not be written again
  *   weightOf(bytes)            what a JSON takes in memory, about (checks)
  *
@@ -34,25 +35,31 @@ const { CAR_RE } = require('./format');
 const { UP_RE } = require('./report_store');
 const { MINE_MAX } = require('./keys');
 
+const UPS_MAX = 2000;          // (report_uploads.js upKnownMax)
+/** Files of a kind that their writer keeps no more of: [the path; what its groups say is counted by itself, how many]. The lists of these are in memory, and a page shows each. */
+const COUNTS = [
+    [/^racebox\/([^/]+)\/[^/]+\/info\.json$/, 300], [/^dash\/([^/]+)\/u_[a-z0-9]{6}\.json$/, Dash.ALL_MAX], [/^dash\/([^/]+)\/u_[a-z0-9]{6}\.(sent)\.json$/, Dash.ALL_MAX],
+    [/^dash\/([^/]+)\/old\/(u_[a-z0-9]{6})\.\d+\.json$/, 2 * Dash.OLD_MAX]           // (what a cut-off «Отправить» left over goes with the next one)
+];
 const KiB = 1024, MiB = 1024 * KiB;
 const FILE_MAX = 64 * MiB, HEAVY = 32 * MiB, HELD = 48 * MiB;
-const UPS = S.obj({ v: S.is(1), ups: S.list(S.obj({ id: S.str(32, UP_RE), at: S.whole(0, S.TIME_MAX) }), 10000) }), MINE = S.obj({ v: S.is(1), cars: S.list(S.str(32, CAR_RE), MINE_MAX) }), SEEN = S.obj({ v: S.is(1), n: S.whole(0, Number.MAX_SAFE_INTEGER) });          // (how far it was: keep_in.js counts it again)
+const UPS = S.obj({ v: S.is(1), ups: S.list(S.obj({ id: S.str(32, UP_RE), at: S.whole(0, S.TIME_MAX) }), UPS_MAX) }), MINE = S.obj({ v: S.is(1), cars: S.list(S.str(32, CAR_RE), MINE_MAX) }), SEEN = S.obj({ v: S.is(1), n: S.whole(0, Number.MAX_SAFE_INTEGER) });          // (how far it was: keep_in.js counts it again)
 /**
  * Every JSON that an archive may bring: [its path, the biggest there may be: what the server itself writes with room to spare, held: it lies in memory while the receiver
- * runs, together with the others (the rest are opened one by one), its writer's word: (value, the parts of the path, now) => true | false].
+ * runs, together with the others (the rest are opened one by one), its writer's word: (value, the parts of the path) => true | false].
  * (A full minute's summary is some 20 KiB, one of an hour 1 MiB; a trip.json of 10 000 minutes, a week without a stop, 2.5 MiB; 1000 papers some 400 KiB; a trip's report 5 to 20 KiB: a page may open hundreds of them for one answer.)
  */
 const KINDS = [
     [/^cars\/([^/]+)\/trips\/([^/]+)\/trip\.json$/, 4 * MiB, false, (v, m) => T.tripSound(v, m[1], m[2])],
     [/^cars\/[^/]+\/trips\/[^/]+\/seg\/(\d{6})(?:~([0-9a-f]{8}))?\.json$/, 2 * MiB, false, (v, m) => T.segSound(v, Number(m[1]), m[2] || null)],
-    [/^papers\/index\.json$/, 8 * MiB, true, (v, m, now) => Papers.soundFile(v, now)], [/^papers\/me\.json$/, MiB, true, (v) => S.isObj(v) && v.v === 1],
+    [/^papers\/index\.json$/, 8 * MiB, true, (v) => Papers.soundFile(v)], [/^papers\/me\.json$/, MiB, true, (v) => S.isObj(v) && v.v === 1],
     [/^papers\/marks\.json$/, 8 * MiB, true, (v) => Table.soundFile(v)], [/^papers\/cards\.json$/, 8 * MiB, true, (v) => Card.soundFile(v)], [/^papers\/uploads\.json$/, 8 * MiB, true, (v) => UPS(v)],
-    [/^reports\/prices_seen\.json$/, 4 * KiB, true, (v) => SEEN(v)], [/^reports\/bmw_faults\.json$/, 256 * KiB, true, (v, m, now) => Faults.soundFile(v, now)],
+    [/^reports\/prices_seen\.json$/, 4 * KiB, true, (v) => SEEN(v)], [/^reports\/bmw_faults\.json$/, 256 * KiB, true, (v) => Faults.soundFile(v)],
     [/^reports\/[^/]+\/wheels\.json$/, 4 * MiB, true, (v) => Report.wheels(v)], [/^reports\/[^/]+\/prices\.json$/, 4 * MiB, true, (v) => Price.soundFile(v)],
     [/^reports\/([^/]+)\/state\.json$/, 4 * MiB, true, (v, m) => Report.state(v, m[1])], [/^reports\/([^/]+)\/records\.json$/, 4 * MiB, true, (v, m) => Report.records(v, m[1])],
     [/^reports\/[^/]+\/index\.json$/, 32 * MiB, true, (v) => Report.index(v)], [/^reports\/[^/]+\/health\.json$/, 32 * MiB, true, (v) => Report.health(v)], [/^reports\/[^/]+\/tyres\.json$/, 32 * MiB, true, (v) => Report.tyres(v)],
     [/^reports\/([^/]+)\/([^/]+)\.json$/, 512 * KiB, false, (v, m) => Report.report(v, m[1], m[2])],
-    [/^faults\/([^/]+)\.json$/, 512 * KiB, true, (v, m, now) => CarFaults.soundFile(v, m[1], now)],
+    [/^faults\/([^/]+)\.json$/, 512 * KiB, true, (v, m) => CarFaults.soundFile(v, m[1])],
     [/^racebox\/([^/]+)\/([^/]+)\/info\.json$/, 256 * KiB, true, (v, m) => RaceBox.infoSound(v, m[1], m[2])], [/^racebox\/[^/]+\/[^/]+\/summary\.json$/, 8 * MiB, false, (v) => RaceBox.summarySound(v)],
     [/^dash\/[^/]+\/index\.json$/, 256 * KiB, false, (v) => Dash.soundFile('index', v)], [/^dash\/[^/]+\/(u_[a-z0-9]{6})\.sent\.json$/, 256 * KiB, false, (v, m) => Dash.soundFile('sent', v, m[1])],
     [/^dash\/[^/]+\/(u_[a-z0-9]{6})\.json$/, 256 * KiB, false, (v, m) => Dash.soundFile('draft', v, m[1])], [/^dash\/[^/]+\/old\/(u_[a-z0-9]{6})\.(\d+)\.json$/, 256 * KiB, false, (v, m) => Dash.soundFile('old', v, m[1], Number(m[2]))],
@@ -62,7 +69,7 @@ const KINDS = [
     [/^settings\.json$/, 64 * KiB, false, S.isObj], [/^keys\.json$/, 8 * MiB, false, S.isObj]
 ];
 const DASH = /^dash\//;                                          // (a dashboard's own numbers may be any: dash_store.js sane())
-const LATER = /^unread\//, TRIP = KINDS[0][0];                    // unread/: plain bytes that nobody opens: only the disk is their limit
+const LATER = /^unread\//, TRIP = KINDS[0][0], MINUTE = /^(cars\/[^/]+\/trips\/[^/]+)\/seg\/\d{6}\.json$/;                    // unread/: plain bytes that nobody opens: only the disk is their limit
 
 const COST = new Uint8Array(256);
 COST[0x5b] = 40; COST[0x7b] = 60; COST[0x2c] = 16; COST[0x3a] = 12; COST[0x22] = 6;            // [ { , : "
@@ -106,18 +113,36 @@ function parse(buf) {
 const no = (rule, max) => ({ why: 'big', rule, max });
 const kindOf = (rel) => (LATER.test(rel) ? null : KINDS.find((k) => k[0].test(rel)) || null);
 
-function sound(rel, v, now) {
+function sound(rel, v) {
     const k = kindOf(rel);
-    return !k || (v !== null && v !== undefined && S.plain(v, DASH.test(rel)) && k[3](v, k[0].exec(rel), now === undefined ? Date.now() : now));
+    return !k || (v !== null && v !== undefined && S.plain(v, DASH.test(rel)) && k[3](v, k[0].exec(rel)));
 }
 
 class Scale {
-    constructor() { this.held = 0; }
+    constructor() { this.held = 0; this.count = new Map(); this.trip = null; this.names = new Set(); this.left = new Map(); }
+
+    /** One more of those that are counted. -> false: too many */
+    fits(rel) {
+        for (const [re, most] of COUNTS) {
+            const m = re.exec(rel);
+            if (!m) continue;
+            const key = m.slice(1).join('/') + ' ' + most, n = (this.count.get(key) || 0) + 1;
+            if (n > most) return false;
+            this.count.set(key, n);
+        }
+        return true;
+    }
+    /** The columns of a trip's minutes together: no more than a trip counts (trips.js NAMES_MAX). (The minutes of a trip follow each other: `left` is only for an archive that mixes them) */
+    named(trip, sum) {
+        if (trip !== this.trip) { if (this.trip !== null) this.left.set(this.trip, this.names.size + (this.left.get(this.trip) || 0)); this.trip = trip; this.names = new Set(); }
+        T.namesOf(sum).forEach((k) => this.names.add(k));
+        return this.names.size + (this.left.get(trip) || 0) <= T.NAMES_MAX;
+    }
 
     on(rel, size) {
         const me = this, kind = kindOf(rel), max = LATER.test(rel) ? Infinity : kind ? kind[1] : FILE_MAX, s = fresh();
         return {
-            why: size > max ? no('size', max) : null,
+            why: size > max ? no('size', max) : !this.fits(rel) ? no('many') : null,
             json: !!kind,
             add(b) {
                 if (!kind || this.why) return this.why;
@@ -126,9 +151,11 @@ class Scale {
                 if (s.deep) this.why = no('deep', S.DEPTH); else if (w > HEAVY) this.why = no('heavy', HEAVY); else if (kind[2] && me.held + w > HELD) this.why = no('held', HELD);
                 return this.why;
             },
-            end(value, now) {
+            end(value) {
                 if (!kind || this.why) return this.why;
-                if (!sound(rel, value, now)) { this.why = { why: 'content' }; return this.why; }
+                if (!sound(rel, value)) { this.why = { why: 'content' }; return this.why; }
+                const minute = MINUTE.exec(rel);
+                if (minute && !me.named(minute[1], value)) { this.why = { why: 'content' }; return this.why; }
                 const w = kind[2] ? weight(s) : TRIP.test(rel) ? T.heldBy(T.listView(value), T.bootSpans(value.segs)) : 0;
                 if (me.held + w > HELD) this.why = no('held', HELD); else me.held += w;
                 return this.why;

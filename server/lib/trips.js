@@ -26,7 +26,8 @@ const GG_N = 40;                // ... in 40 x 40 cells
 const MOVING_KMH = 3;
 const GAP_MS = 1000;            // rows further apart than this are a gap for the distance and the moving time
 const MAX_GPS_MPS = 200;        // GPS jumps faster than this are dropped
-const NAMES_MAX = 512;          // the columns that a trip counts: every minute may bring others, and trip.json has the highest value of each
+const NAMES_MAX = 512;          // the columns that a trip counts: every minute may bring others (a car has some hundred, always the same). One limit for all of it: trip.json, what the minutes' summaries
+                                // have together (fitNames), what a page draws of them (svg.js Fold), and what an archive may bring (keep_fit.js)
 const AHEAD_MS = 86400000;      // a trip that begins later than it came by more than this has a clock that is wrong
 
 const isNum = (v) => typeof v === 'number' && isFinite(v);
@@ -201,6 +202,19 @@ function segSummary(p, info) {
     }, info.by && info.by !== 'cat-clusters' ? { by: info.by } : {});
 }
 
+/**
+ * A minute's summary with no more names than its trip still counts: `have` (trip.json's n) and those that are new, up to NAMES_MAX of both. -> the same one, or another without the
+ * rest. The minute itself keeps every column that it came with (its .csv.gz).
+ */
+function fitNames(s, have) {
+    const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k), all = namesOf(s);
+    let left = NAMES_MAX - Object.keys(have).length;
+    const over = new Set(all.filter((k) => !own(have, k) && --left < 0)), rest = (o) => { const x = Object.create(null); Object.keys(o).forEach((k) => { if (!over.has(k)) x[k] = o[k]; }); return x; };
+    return over.size ? Object.assign({}, s, { stats: rest(s.stats || {}) }, s.series ? { series: Object.assign({}, s.series, { c: rest(s.series.c) }) } : {}) : s;
+}
+/** The columns of a minute of which its summary says something. */
+const namesOf = (s) => Array.from(new Set(Object.keys(s.stats || {}).concat(Object.keys(s.series && s.series.c || {}))));
+
 /* ---------------- trip.json ---------------- */
 
 function emptyTrip(car, trip) {
@@ -358,7 +372,7 @@ const TRIP = S.obj({ segs: S.list(ENTRY, 100000), bytes: N, rows: N, dist_m: HOW
 /** A trip.json that this store could have written for this trip: the bounds of tripMerge() and of what a minute may say of itself (shared/rec_format.js). */
 const tripSound = (t, car, trip) => S.isObj(t) && t.v === 1 && t.car === car && t.trip === trip && TRIP(t) && t.segs.every((s, i) => !i || s.seq > t.segs[i - 1].seq);
 
-const CELL = S.opt((v) => S.num(v)), SERIES = S.list(CELL, SERIES_MAX), POINTS = S.list(S.list(CELL, 5), SERIES_MAX * 9), MORE = F.DEFAULTS.maxCols;
+const CELL = S.opt((v) => S.num(v)), SERIES = S.list(CELL, SERIES_MAX), POINTS = S.list(S.point(5), SERIES_MAX * 9), MORE = F.DEFAULTS.maxCols;
 const SUM = S.obj({ rows: N, mono0: MONO, mono1: MONO, dist_m: HOW, moving_ms: HOW, gps_m: PAIR, series: S.obj({ b0: S.num, nb: S.whole(1, SERIES_MAX), c: S.dict(S.or(S.obj({ v: SERIES }), S.obj({ lo: SERIES, hi: SERIES })), MORE, COL) }) }, {
     sha: S.str(64, /^[0-9a-f]{64}$/), bytes: N, received: S.time, cols: S.list(S.str(48, F.COL_RE), MORE), utc0: OFF, utc1: OFF, warnings: S.list(S.isObj, 1000), has_speed: S.yes, gps_n: S.obj({ pos: N, gnss: N }),
     stats: S.dict(S.obj({ n: N }, { min: CELL, max: CELL, last: S.or(CELL, S.str(200)) }), MORE, COL), gps: S.obj({ pos: POINTS, gnss: POINTS }), gg: S.dict(N, GG_N * GG_N, /^\d{1,4}$/), gg_n: N, by: S.str(32)
@@ -651,6 +665,6 @@ async function writeGpx(res, t, readGz, opts) {
 }
 
 module.exports = {
-    segSummary, emptyTrip, tripMerge, tripVariant, offFor, missing, tripView, listView, bootSpans, tripSound, segSound, heldBy, NAMES_MAX, copies, tzClock, haversine,
+    segSummary, emptyTrip, tripMerge, tripVariant, offFor, missing, tripView, listView, bootSpans, tripSound, segSound, heldBy, NAMES_MAX, namesOf, fitNames, copies, tzClock, haversine,
     validLatLon, writeCsv, writeGpx, eachSegment, parseSeg, GG_N, GG_RANGE, write
 };

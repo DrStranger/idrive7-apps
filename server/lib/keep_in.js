@@ -141,7 +141,7 @@ async function take(o) {
             const v = one.json ? Fit.parse(parts.length === 1 ? parts.pop() : Buffer.concat(parts.splice(0))) : null;
             if (mine && !obj(v)) throw no('format');
             // (said only when the list agrees: a file that broke on its way here is that first)
-            if (one.end(v, now)) { if (one.why.why !== 'content') throw no(one.why.why, one.why); odd = odd || x.rel; }
+            if (one.end(v)) { if (one.why.why !== 'content') throw no(one.why.why, one.why); odd = odd || x.rel; }
             if (mine) small[x.rel] = v;
             have.set(low, { rel: low === x.rel ? low : x.rel, size: x.size, sum: sum.digest('latin1'), named: false });
         }

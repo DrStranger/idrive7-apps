@@ -208,7 +208,7 @@ class Owner {
     async read() {
         let raw = null;
         const sig = await this._sig();
-        try { raw = await fsp.readFile(this.file, 'utf8'); } catch (e) {
+        try { raw = await Files.read(this.file, 'utf8'); } catch (e) {
             const code = String(e && e.code || 'read');
             if (code !== 'ENOENT') return this._unreadable(code);
         }
@@ -348,7 +348,7 @@ class Owner {
     /** Lets the lock go: only when it still holds this token (a lock broken as stale is another writer's now). */
     async _unlock(tok) {
         try {
-            if ((await fsp.readFile(this.lockFile, 'utf8')).trim() === tok) await fsp.unlink(this.lockFile);
+            if ((await Files.read(this.lockFile, 'utf8')).trim() === tok) await fsp.unlink(this.lockFile);
         } catch (e) { /* gone already */ }
     }
 
@@ -485,7 +485,7 @@ class Owner {
         }
         try {
             let cur = null;
-            try { cur = validRecord(JSON.parse(await fsp.readFile(this.file, 'utf8')), this.target); } catch (e) { cur = null; }
+            try { cur = validRecord(JSON.parse(await Files.read(this.file, 'utf8')), this.target); } catch (e) { cur = null; }
             if (!cur || cur.user !== old.user || cur.salt !== old.salt || cur.hash !== old.hash || cur.gen !== old.gen) return false;
             await this.write(Object.assign({}, cur, h, { by: 'rehash' }));
         } finally { await this._unlock(tok); }

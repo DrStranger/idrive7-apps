@@ -67,12 +67,7 @@ async function put(root, job) {
 
 /** keep/ and keep/tmp/ are real folders, whatever lay there: nobody but the server puts anything into them. */
 async function room(keep) {
-    const may = (d) => fsp.access(d, fs.constants.R_OK | fs.constants.W_OK | fs.constants.X_OK).then(() => true, () => false);
-    for (const d of [keep, path.join(keep, 'tmp')]) {
-        await Files.ownFolder(d);
-        if (!(await may(d))) await fsp.chmod(d, 0o700).catch(() => {});
-        if (!(await may(d))) { await Files.setAside(d); await Files.ownFolder(d); }
-    }
+    for (const d of [keep, path.join(keep, 'tmp')]) await Files.workFolder(d);
     await IO.clearTmp(path.join(keep, 'tmp'));
 }
 
@@ -105,7 +100,7 @@ function hands(root) {
             if (st && !st.isFile()) await h.drop(rel);                // (a folder, a link: no list of ours)
             return go(rel, async () => { await IO.ensureDir(path.dirname(at(rel))); await IO.writeJson(at(rel), v, tmp); });
         },
-        /** A file or a whole folder; never what a link points to. */
+        /** A file or a whole folder; never what a link points to: one that leads to a folder stays, and is noted, for his trips may lie behind it. */
         async drop(rel) {
             let st = null, list = [];
             if (!(await way(rel))) return;
@@ -118,6 +113,7 @@ function hands(root) {
                 touched.add(path.dirname(at(rel)));
                 return;
             }
+            if (st.isSymbolicLink() && await fsp.stat(at(rel)).then((x) => x.isDirectory(), () => false)) { left.add(rel); return; }
             if (!(await go(rel, () => fsp.unlink(at(rel))))) return;
             touched.add(path.dirname(at(rel)));
             n.files++;

@@ -5,22 +5,22 @@ import { bytes, num, plural } from '@/lib/format';
 import type { Keep, Unread } from '@/lib/types';
 import { useApp } from '@/components/app-shell';
 import { EraseButton } from '@/components/erase';
-import { Failed, Figure, Loading, Note, PageHeader, Section } from '@/components/common';
+import { Counting, Failed, Figure, Loading, Note, PageHeader, Section } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { TextField } from '@/components/ui/field';
 
 type Answer = { ok?: boolean; text?: string; unread?: number; n?: { trips: number; papers: number }; keys?: { cars: number; phones: number }; settings?: { tz: string; currency: string } | null; here?: { tz: string; currency: string } };
 
-/** The files that go into the archive's folder unread/, by name and with the reason. */
+/** The files that go into the archive's folder unread/, each by what it holds and with the reason. */
 function UnreadNote({ u, className }: { u: Unread; className?: string }) {
   return (
     <Note tone="warn" className={className}>
-      Есть файлы, которые не сможет прочитать ни этот сервер, ни новый: {num(u.n)}. Они попадут в архив как есть, в отдельную папку unread: новый сервер сохранит их, но не откроет.
+      Есть файлы, которые не сможет прочитать ни этот сервер, ни новый: {num(u.n)}. Они попадут в архив как есть, отдельно от остального: новый сервер сохранит их, но не откроет.
       <ul className="mt-2 space-y-1">
         {u.list.slice(0, 10).map((x) => (
           <li key={x.path}>
-            <span className="font-mono text-xs break-all">{x.path}</span>: {x.text}
+            <span className="break-words text-white">{x.name}</span>: {x.text}
           </li>
         ))}
       </ul>
@@ -82,8 +82,8 @@ function Bring({ d, onDone }: { d: Keep; onDone: () => void }) {
         </>
       )}
       <div className="mt-4 max-w-2xl space-y-2.5 empty:hidden">
-        {a?.ok && a.n && <Note tone="ok">Готово: {num(a.n.trips)} {plural(a.n.trips, 'поездка', 'поездки', 'поездок')}, {num(a.n.papers)} {plural(a.n.papers, 'документ', 'документа', 'документов')}. Отчёты и рекорды сервер посчитает заново за несколько минут.</Note>}
-        {a?.ok && !!a.unread && <Note tone="warn">{num(a.unread)} {plural(a.unread, 'файл из архива сервер не может прочитать. Он сохранён', 'файла из архива сервер не может прочитать. Они сохранены', 'файлов из архива сервер не может прочитать. Они сохранены')} в папке data/unread.</Note>}
+        {a?.ok && a.n && <Note tone="ok">Готово: {num(a.n.trips)} {plural(a.n.trips, 'поездка', 'поездки', 'поездок')}, {num(a.n.papers)} {plural(a.n.papers, 'документ', 'документа', 'документов')}. Отчёты и рекорды сервер посчитает заново: сколько поездок осталось, видно на этой странице.</Note>}
+        {a?.ok && !!a.unread && <Note tone="warn">{num(a.unread)} {plural(a.unread, 'файл из архива сервер не может прочитать. Он сохранён', 'файла из архива сервер не может прочитать. Они сохранены', 'файлов из архива сервер не может прочитать. Они сохранены')} отдельно и попадут в следующий архив.</Note>}
         {a?.ok && !a.keys?.cars && <Note>Машину и телефон подключите заново на странице «Машины».</Note>}
         {other && <Note tone="warn">На прежнем сервере были другие настройки: часовой пояс {other.tz}, валюта {other.currency}. Чтобы вернуть их, откройте на компьютере с сервером файл .env: в нём это строки RECV_TZ и RECV_CURRENCY.</Note>}
         {a && !a.ok && <Note tone="warn">{a.text || 'Не получилось. Ничего не изменилось.'}</Note>}
@@ -152,7 +152,7 @@ function Take({ keys, known, onStart }: { keys: boolean; known: Unread; onStart:
           }
         >
           {news && <UnreadNote u={news.u} className="mb-4" />}
-          <p className="text-muted-foreground text-sm">В архиве все ваши поездки и документы, поэтому сервер ещё раз спрашивает пароль.</p>
+          {!news && <p className="text-muted-foreground text-sm">В архиве все ваши поездки и документы, поэтому сервер ещё раз спрашивает пароль.</p>}
           {!news && <form className="mt-5" onSubmit={(e) => { e.preventDefault(); if (ready) void go(); }}>
             <TextField label="Пароль от сайта" type="password" autoComplete="current-password" value={pass} onChange={(e) => setPass(e.target.value)} />
             <button type="submit" hidden />
@@ -196,9 +196,10 @@ export default function DataPage() {
       {d.last?.undone && <Note tone="warn" className="mb-6 max-w-2xl">Последний архив не подошёл: с ним сервер не смог запуститься. Всё, что из него пришло, убрано. Можно загрузить другой архив.</Note>}
       {d.last && d.last.n > 0 && (
         <Note tone="warn" className="mb-6 max-w-2xl">
-          Удалилось не всё: {num(d.last.n)} {plural(d.last.n, 'файл или папку', 'файла или папки', 'файлов или папок')} сервер не смог убрать или изменить. Обычно у него нет прав на эти файлы. Откройте терминал на компьютере, где работает сервер, перейдите в папку сервера, выполните команду «sudo chown -R 1000:1000 data» и удалите ещё раз. Осталось: {d.last.left.slice(0, 10).join(', ')}{d.last.n > 10 ? ' и другое' : ''}.
+          Удалилось не всё: {num(d.last.n)} {plural(d.last.n, 'файл или папку', 'файла или папки', 'файлов или папок')} сервер не смог убрать или изменить. Обычно у него нет прав на эти файлы. Откройте терминал на компьютере, где работает сервер, перейдите в папку сервера, выполните команду «sudo chown -R 1000:1000 data» и удалите ещё раз. Осталось: {d.names.left.slice(0, 10).join(', ')}{d.names.left.length > 10 || d.last.n > d.last.left.length ? ' и другое' : ''}.
         </Note>
       )}
+      <Counting n={d.counting} className="mb-6 max-w-2xl" />
       {gone && !d.last && <Note tone="ok" className="mb-6">Удалено. Сервер работает и готов подключить машину заново.</Note>}
       <div className="grid grid-cols-2 gap-6 border-y py-8 sm:grid-cols-4">
         <Figure label="Поездки">{num(d.n.trips)}</Figure>
@@ -216,13 +217,14 @@ export default function DataPage() {
           <input type="checkbox" className="accent-primary mt-1" checked={keys} onChange={(e) => setKeys(e.target.checked)} />
           <span>Взять с собой подключения машин и телефонов. Нужно только для переезда: тогда их не придётся подключать к новому серверу заново. Войти на сайт или отправить поездку с помощью этого архива нельзя.</span>
         </label>
-        {d.unknown.length > 0 && <Note tone="warn" className="mt-4 max-w-2xl">Этих файлов сервер не знает, в архив они не попадут: {d.unknown.slice(0, 10).join(', ')}{d.unknown.length > 10 ? ' и другие' : ''}.</Note>}
+        {d.unknown.length > 0 && <Note tone="warn" className="mt-4 max-w-2xl">Этих файлов сервер не знает, в архив они не попадут: {d.names.unknown.slice(0, 10).join(', ')}{d.names.unknown.length > 10 ? ' и другие' : ''}.</Note>}
         {d.waiting > 0 && <Note tone="warn" className="mt-4 max-w-2xl">Ещё не прочитано и в архив не попадёт: {num(d.waiting)} {plural(d.waiting, 'документ или сообщение', 'документа или сообщения', 'документов или сообщений')} из приложения и Telegram. Подождите, пока они появятся в «Документах», и скачайте после этого.</Note>}
-        {d.aside.length > 0 && <Note tone="warn" className="mt-4 max-w-2xl">Повреждённые файлы, которые сервер отложил, в архив не попадут: {d.aside.slice(0, 10).join(', ')}{d.aside.length > 10 ? ' и другие' : ''}. В них может оставаться и то, что вы уже удалили.</Note>}
+        {d.aside.length > 0 && <Note tone="warn" className="mt-4 max-w-2xl">Повреждённые файлы, которые сервер отложил, в архив не попадут: {d.names.aside.slice(0, 10).join(', ')}{d.names.aside.length > 10 ? ' и другие' : ''}. В них может оставаться и то, что вы уже удалили.</Note>}
         {d.unread.text && <Note tone="warn" className="mt-4 max-w-2xl">{d.unread.text}</Note>}
         {d.unread.n > 0 && <UnreadNote u={d.unread} className="mt-4 max-w-2xl" />}
+        {d.unread.cut.n > 0 && <Note tone="warn" className="mt-4 max-w-2xl">Записи, которые обрываются на середине: {d.unread.cut.names.slice(0, 10).join(', ')}{d.unread.cut.names.length > 10 ? ' и другие' : ''}. Они попадут в архив как есть, но прочитать из них можно не всё. Если у вас есть копия получше, верните её на сервер до скачивания.</Note>}
         {d.unread.checking && <p className="text-muted-foreground mt-4 max-w-2xl text-sm">Проверяю, все ли файлы сможет прочитать новый сервер…</p>}
-        {d.kept.length > 0 && <Note className="mt-4 max-w-2xl">Эти файлы пришли с прежнего сервера повреждёнными или слишком большими. Сервер хранит их в папке data/unread, не открывает и положит в архив как есть: {d.kept.slice(0, 10).join(', ')}{d.kept.length > 10 ? ' и другие' : ''}.</Note>}
+        {d.kept.length > 0 && <Note className="mt-4 max-w-2xl">Эти файлы пришли с прежнего сервера повреждёнными или слишком большими. Сервер хранит их отдельно, не открывает и положит в архив как есть: {d.names.kept.slice(0, 10).join(', ')}{d.names.kept.length > 10 ? ' и другие' : ''}.</Note>}
         {d.broke && <Note tone="warn" className="mt-4 max-w-2xl">Последнее скачивание оборвалось. {d.broke.text}</Note>}
         <Take keys={keys} known={d.unread} onStart={() => setTaking(d)} />
         <p className="text-faint mt-3 max-w-2xl text-xs">Если загрузка оборвалась, скачайте архив ещё раз: неполный другой сервер не примет. Целый ли архив, он проверит сам.</p>

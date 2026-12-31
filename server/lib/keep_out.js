@@ -29,6 +29,9 @@ const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
 const crypto = require('crypto');
+const zlib = require('zlib');
+const { Writable } = require('stream');
+const { pipeline } = require('stream/promises');
 const IO = require('./report_io');
 const Map1 = require('./keep_map');
 const F = require('./format');
@@ -112,8 +115,20 @@ async function keysOf(root, now) {
     return Object.assign({ v: 1 }, hashesOf({ cars: k ? k.cars : {}, phones: p ? p.phones : [] }, now));
 }
 
+/**
+ * Does this recording end in the middle? The last four bytes of a whole one say how long it is unpacked, which is never more than 1032 times its own
+ * length: in one that was cut they are anything, and all but a few of a hundred say too much. Only those that look so are unpacked to be sure.
+ */
+async function cutOff(fh, size) {
+    const b = Buffer.alloc(4);
+    if (size >= 18) await fh.read(b, 0, 4, size - 4);
+    if (size >= 18 && b.readUInt32LE(0) <= size * 1032) return false;
+    const from = fh.createReadStream({ start: 0, autoClose: false });
+    try { await pipeline(from, zlib.createGunzip(), new Writable({ write: (x, e, next) => next() })); return false; } catch (e) { return true; }
+}
+
 async function write(o) {
-    const root = path.resolve(o.root), rows = [], r = { files: 0, bytes: 0, unknown: 0, gone: 0, missing: 0, waiting: await Map1.waiting(root), unread: 0, refused: [] }, pages = new Set(), dry = !!o.dry;
+    const root = path.resolve(o.root), rows = [], r = { files: 0, bytes: 0, unknown: 0, gone: 0, missing: 0, waiting: await Map1.waiting(root), unread: 0, refused: [], cut: [] }, pages = new Set(), dry = !!o.dry;
     let listBytes = 0;
     const piece = Buffer.allocUnsafeSlow(PIECE);          // one for all: a new one each time lay about by the hundred megabytes until V8 looked
     const n = { trips: 0, papers: 0, pages: 0, logs: 0 };
@@ -163,7 +178,7 @@ async function write(o) {
     /** What this module made itself, or the papers' list. value: the same, parsed. */
     async function bytes(rel, buf, value) {
         const own = rel === 'settings.json' || rel === 'keys.json';
-        const { to, why } = await aim(rel, false, async () => { const one = scale.on(rel, buf.length); one.add(buf); return one.end(value, now); });
+        const { to, why } = await aim(rel, false, async () => { const one = scale.on(rel, buf.length); one.add(buf); return one.end(value); });
         // (marks that are no marks: openMarks() cannot know what in them names a record of a base that he bought)
         if (why && (own || (rel === MARKS && (why.why === 'content' || why.rule === 'deep')))) throw unread(rel, why.why === 'content' || why.rule === 'deep' ? 'broken' : 'too_big');
         if (dry) return row(to, buf.length, NONE, why);
@@ -201,13 +216,14 @@ async function write(o) {
                 if (one.why || !one.json) return one.why;
                 await read((b) => { if (one.add(b)) return false; parts.push(Buffer.from(b)); return true; });
                 if (one.why) return one.why;
-                return one.end(Fit.parse(parts.length === 1 ? parts.pop() : Buffer.concat(parts.splice(0))), now);
+                return one.end(Fit.parse(parts.length === 1 ? parts.pop() : Buffer.concat(parts.splice(0))));
             });
             // (a head that no tar can have: longer than its length can say, or its name)
             const head = headOf(rel, to, st.size, st.mtimeMs);
             if (dry) {
                 // the first and the last of it are read, so that a disk that gives neither is known before the archive is promised
                 if (why || !/\.json$/.test(rel)) for (const at of new Set([0, Math.max(0, st.size - 1)])) if (st.size) await fh.read(piece, 0, 1, at).catch((e) => { throw unread(rel, e.code || 'error'); });
+                if (/\.gz$/.test(rel) && r.cut.length < NAMES_MAX && await cutOff(fh, st.size)) r.cut.push(rel);
                 row(to, st.size, NONE, why);
                 return;
             }
@@ -222,7 +238,7 @@ async function write(o) {
     const names = async (rel) => { try { return (await fsp.readdir(path.join(root, rel))).sort(); } catch (e) { if (e.code === 'ENOENT') return []; throw unread(rel, e.code || 'error'); } };
     /** A trip: trip.json first, then its minutes. */
     async function trip(dir) {
-        const top = await names(dir), segs = await names(dir + '/seg'), twin = low.has(small(dir)), was = r.unread;
+        const top = await names(dir), segs = await names(dir + '/seg'), twin = low.has(small(dir)), was = r.unread + r.cut.length;
         low.add(small(dir));
         for (const f of top) if (f !== 'trip.json' && f !== 'seg') r.unknown++;
         const list = (top.includes('trip.json') ? ['trip.json'] : []).concat(segs.map((f) => 'seg/' + f)).filter((f) => { const ok = Map1.taken(dir + '/' + f); if (!ok) r.unknown++; return ok; });
@@ -238,7 +254,7 @@ async function write(o) {
             return;
         }
         for (const f of list) await file(dir + '/' + f, twin);
-        if (key && r.unread === was) o.now1.set(dir, { key, held: scale.held - held });
+        if (key && r.unread + r.cut.length === was) o.now1.set(dir, { key, held: scale.held - held });
     }
 
     // the papers' list first, whole and as it lies: what it names was on the disk before it

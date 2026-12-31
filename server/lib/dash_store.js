@@ -25,11 +25,13 @@
  * further than its own answer. No function here throws for a document; a disk that fails is { err: 'storage' }.
  */
 const fsp = require('fs').promises;
+const { O_RDONLY, O_NONBLOCK } = require('fs').constants;
 const path = require('path');
 const crypto = require('crypto');
 const Shape = require('./shape');
 const { CAR_RE } = require('./format');
 
+const FLAGS = O_RDONLY | (O_NONBLOCK || 0);       // (a pipe in the place of a file makes nobody wait)
 const ID_RE = /^u_[a-z0-9]{6}$/;
 const NOCAR = '_';                              // no car id: those begin with a letter or a digit
 const ALL_MAX = 30, SENT_MAX = 12, OLD_MAX = 20, REV_MAX = 999;
@@ -169,7 +171,7 @@ class DashStore {
     /** -> { buf, at } | { none: true } | { bad: true } (not a file of ours) ; rejects when the disk or the rights say no. */
     async read(file) {
         let fh = null;
-        try { fh = await fsp.open(file, 'r'); } catch (e) { if (e.code === 'ENOENT') return { none: true }; throw e; }
+        try { fh = await fsp.open(file, FLAGS); } catch (e) { if (e.code === 'ENOENT') return { none: true }; throw e; }
         try {
             const st = await fh.stat();
             if (!st.isFile() || st.size > FILE_MAX) return { bad: true };

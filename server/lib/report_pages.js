@@ -205,12 +205,12 @@ function make(o) {
         const ready = o.readiness(view, now, o.waitH);
         let b = '<h2>Отчёт</h2><div class="box">';
         if (!rep || rep.v !== 1) {
-            b += ready ? '<p class="muted">Отчёт считается: обновите страницу через минуту.</p>'
+            b += ready ? '<p class="muted">' + (await o.leftOf(car) > 1 ? X.counting(await o.leftOf(car)) : 'Отчёт считается: обновите страницу через минуту.') + '</p>'
                 : '<p>Отчёт появится, когда придёт последний сегмент (или через ' + o.waitH + ' ч).</p>';
             return b + '</div>';
         }
         if (!o.sameSegs(rep.basis, o.basisOf(view))) b += '<p class="muted">Пришли ещё сегменты: отчёт скоро пересчитается.</p>';
-        else if (!o.sameBasis(rep.basis, o.basisOf(view))) b += '<p class="muted">Отчёт скоро пересчитается по новым правилам.</p>';
+        else if (!o.sameBasis(rep.basis, o.basisOf(view))) b += '<p class="muted">Отчёт скоро пересчитается.' + (await o.leftOf(car) > 1 ? ' ' + X.counting(await o.leftOf(car)) : '') + '</p>';
         if (rep.complete === 'partial') b += '<p class="muted">Часть сегментов не дошла: отчёт по тому, что есть.</p>';
         (rep.warnings || []).forEach((w) => { b += '<p class="warn">⚠ ' + esc(X.warnText(w)) + '</p>'; });
         X.refuelsOf(rep).forEach((r) => { b += '<p>' + esc(X.refuelText(r)) + '</p>'; });
@@ -264,7 +264,7 @@ function make(o) {
         // bmw: the car between the trips as BMW tells it, with BMW's own times; null for another car than the one that drove last. faults: what the car read
         // out of its own memory, where the block has no list to hold it
         const bmw = await o.bmw.view(car);
-        return Object.assign({ message: msgOf(CAR_MSG, m), cars, car, counting: car === null ? 0 : o.waiting(await rs.index(car), car, 0).length }, v, { service: await serviceData(car).catch(() => null), faults: bmw && bmw.faults ? null : await o.bmw.carOwn(car), bmw });
+        return Object.assign({ message: msgOf(CAR_MSG, m), cars, car, counting: car === null ? 0 : await o.leftOf(car) }, v, { service: await serviceData(car).catch(() => null), faults: bmw && bmw.faults ? null : await o.bmw.carOwn(car), bmw });
     }
 
     /**
@@ -393,13 +393,14 @@ function make(o) {
 
     /** «Техсостояние» for the page: the app's answer, and the cars to choose from. */
     async function tableData(want) {
-        return Object.assign({ cars: await rs.cars() }, await o.health(want));
+        const d = await o.health(want);
+        return Object.assign({ cars: await rs.cars() }, d, { counting: d && d.car ? await o.leftOf(d.car) : 0 });
     }
 
     /** The old page: every row with its last time and its next one, the history folded. The words are all health.js's. */
     async function health(req, res, url) {
         const d = await tableData(url.searchParams.get('car')), small = (l) => l.map((s) => '<br><span class="muted">' + esc(s) + '</span>').join('');
-        let b = '<h1>Техсостояние</h1><p><b>' + esc(d.head) + '</b></p>';
+        let b = '<h1>Техсостояние</h1>' + (d.counting ? '<p class="box">' + X.counting(d.counting) + '</p>' : '') + '<p><b>' + esc(d.head) + '</b></p>';
         if (d.cars.length > 1) b += '<p>' + d.cars.map((c) => (c === d.car ? '<b>' + esc(c) + '</b>' : '<a href="/car/health?car=' + esc(c) + '">' + esc(c) + '</a>')).join(' · ') + '</p>';
         [d.odo && 'Пробег ' + X.odoText(d.odo) + ' на ' + X.dateRu(d.odo.date), d.bmw && d.bmw.text, d.visit && d.visit.text].filter(Boolean).forEach((s) => { b += '<p class="muted">' + esc(s) + '</p>'; });
         d.asks.forEach((a) => { b += '<p class="box">' + esc(a.text) + ' <span class="muted">Ответить можно в приложении</span></p>'; });
@@ -550,7 +551,8 @@ function make(o) {
     async function records(req, res) {
         const cars = await rs.cars();
         const many = cars.length > 1;
-        let b = '<h1>Рекорды</h1>';
+        const left = await o.leftOf(null);
+        let b = '<h1>Рекорды</h1>' + (left ? '<p class="box">' + X.counting(left) + '</p>' : '');
         let shown = 0;
         for (const car of cars) {
             const rec = await rs.readRecords(car);
@@ -678,7 +680,7 @@ function make(o) {
     async function tripData(car, trip, view) {
         const rep = await rs.readReport(car, trip);
         const ready = o.readiness(view, cfg.now(), o.waitH);
-        if (!rep || rep.v !== 1) return { state: ready ? 'computing' : 'wait', waitH: o.waitH };
+        if (!rep || rep.v !== 1) return { state: ready ? 'computing' : 'wait', waitH: o.waitH, counting: await o.leftOf(car) };
         const runs = Array.isArray(rep.runs) ? rep.runs : [];
         const bestOk = {};
         ['0-100', '80-120'].forEach((k) => { bestOk[k] = C.bestRun(runs, k, true); });
@@ -687,7 +689,7 @@ function make(o) {
         const anyTyre = ['start', 'end', 'med'].some((k) => ty[k] && W.some((w) => isNum(ty[k][w])));
         const pick = (obj) => (obj ? W.reduce((a, w) => { a[w] = isNum(obj[w]) ? obj[w] : null; return a; }, {}) : null);
         return {
-            state: 'ok',
+            state: 'ok', counting: await o.leftOf(car),
             stale: !o.sameSegs(rep.basis, o.basisOf(view)) ? 'segs' : !o.sameBasis(rep.basis, o.basisOf(view)) ? 'rules' : null,
             partial: rep.complete === 'partial',
             warnings: (rep.warnings || []).map((w) => X.warnText(w)),
@@ -728,7 +730,7 @@ function make(o) {
                 })
             });
         }
-        return { cars: out, empty: EMPTY, carNote: CAR_NOTE };
+        return { cars: out, counting: await o.leftOf(null), empty: EMPTY, carNote: CAR_NOTE };
     }
 
     /** «Telegram» as data; m: the message code after a button (as /tg?m=). */

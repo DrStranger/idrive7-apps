@@ -28,6 +28,7 @@ const crypto = require('crypto');
 const net = require('net');
 const path = require('path');
 const F = require('./format');
+const Files = require('./files');
 
 const SHA_RE = /^[0-9a-f]{64}$/;
 const APP_RE = /^[0-9.]{1,16}$/;
@@ -108,7 +109,7 @@ class Keys {
         const file = this.store.keysPath();
         const fsp = require('fs').promises;
         let raw = null;
-        try { raw = await fsp.readFile(file, 'utf8'); } catch (e) { raw = null; }
+        try { raw = await Files.read(file, 'utf8'); } catch (e) { raw = e.code === 'not_file' ? '' : null; }
         if (raw !== null) {
             let d = null;
             try { d = JSON.parse(raw); } catch (e) { d = null; }
@@ -130,8 +131,8 @@ class Keys {
     async loadMine() {
         const fsp = require('fs').promises, file = this.minePath();
         let raw = null, d = null;
-        try { raw = await fsp.readFile(file, 'utf8'); } catch (e) {
-            if (e.code !== 'ENOENT') { this.log.error('mine_broken', { code: e.code || 'error' }); return; }
+        try { raw = await Files.read(file, 'utf8'); } catch (e) {
+            if (e.code === 'not_file') raw = ''; else if (e.code !== 'ENOENT') { this.log.error('mine_broken', { code: e.code || 'error' }); return; }
         }
         if (raw === null) {
             const known = this.carsList().map((c) => c.car).concat(await this.store.carsOnDisk());
