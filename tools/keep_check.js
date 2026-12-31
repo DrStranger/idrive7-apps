@@ -19,6 +19,10 @@
  *      An archive on which the server dies: the next start takes it back. A file that cannot be removed stops no start.
  *   8. The pings: what they had and `features`.
  *   9. The bridge forgets too.
+ *  10. A trip that is called like one of the car's own files (prices, wheels, health, records): refused at the upload, by an answer with which the car keeps it, and in an
+ *      archive; one that lies here from before touches none of those files, nor does its deletion.
+ *      *.bad is in no archive. A file that the archive must have and that cannot be read: no archive, and its name. The password before each archive, for one download.
+ *      A camera mark that he accepted outlives its trip. README's commands: nobody else reads the copy and .env.
  */
 const fs = require('fs');
 const os = require('os');
@@ -32,6 +36,7 @@ const F = require(path.join(ROOT, 'shared', 'rec_format.js'));
 const R = require(path.join(ROOT, 'server', 'receiver.js'));
 const RC = require(path.join(__dirname, 'receiver_check.js'));
 const Paper = require(path.join(ROOT, 'server', 'lib', 'paper.js'));
+const Uploader = require(path.join(ROOT, 'shared', 'rec_upload.js')), RecStore = require(path.join(ROOT, 'shared', 'rec_store.js'));
 const lib = (f) => require(path.join(ROOT, 'server', 'lib', f + '.js'));
 const VERBOSE = process.argv.indexOf('--verbose') >= 0;
 
@@ -225,7 +230,11 @@ function tarOf(list, o) {
 }
 
 const own = (srv, more) => Object.assign({ authorization: RC.SESSION, origin: 'http://127.0.0.1:' + srv.port, 'sec-fetch-site': 'same-origin' }, more);
-const download = (srv, q) => RC.get(srv, '/data/export' + (q || ''));
+let asked = 0;
+/** The password for an archive. (Each from another address: how often one may try is checked in 6.) */
+const ask = (srv, b, h) => RC.request(srv, { method: 'POST', path: '/ui/api/keep/export', ip: '198.51.100.' + (++asked % 250), body: JSON.stringify(Object.assign({ pass: RC.PASS }, b)), headers: own(srv, Object.assign({ 'content-type': 'application/json' }, h)) });
+const wayTo = async (srv, keys) => { const a = await ask(srv, { keys: !!keys }); return a.status === 200 ? a.json.path : '/data/export?none=' + a.status; };
+const download = async (srv, q) => RC.get(srv, await wayTo(srv, q === '?keys=1'));
 const bring = (srv, buf, q, h) => RC.request(srv, { method: 'POST', path: '/data/import' + (q || ''), body: buf, headers: own(srv, Object.assign({ 'content-type': 'application/x-tar' }, h)) });
 const remove = (srv, b, h, o) => RC.request(srv, Object.assign({ method: 'POST', path: '/ui/api/keep/delete', body: JSON.stringify(Object.assign({ pass: RC.PASS, word: 'удалить' }, b)), headers: own(srv, Object.assign({ 'content-type': 'application/json' }, h)) }, o));
 
@@ -280,8 +289,8 @@ async function checkOut() {
     const c = await RC.request(A, { path: '/data/export', headers: { authorization: RC.SESSION, 'sec-fetch-site': 'cross-site' } });
     is([c.status, c.headers.location], [303, '/data'], '2 a link on another page starts no download');
     // he goes away in the middle: the next one works
-    const s = await RC.login(A);
-    await new Promise((res) => { const q = http.get({ host: '127.0.0.1', port: A.port, path: '/data/export', headers: { cookie: s.cookie }, agent: false }, (x) => { x.once('data', () => { q.destroy(); setTimeout(res, 100); }); }); q.on('error', () => {}); });
+    const s = await RC.login(A), way = await wayTo(A);
+    await new Promise((res) => { const q = http.get({ host: '127.0.0.1', port: A.port, path: way, headers: { cookie: s.cookie }, agent: false }, (x) => { x.once('data', () => { q.destroy(); setTimeout(res, 100); }); }); q.on('error', () => {}); });
     is((await download(A)).status, 200, '2 a download that he broke off holds nothing');
 }
 
@@ -347,7 +356,8 @@ async function checkWhole() {
     for (let i = 0; i < 40; i++) put(dir, 'papers/files/' + (1700000000000 + i) + '-1.jpg', Buffer.alloc(700000, i));
     const s = await RC.login(S), parts = [], n = 1600000000000;
     let seen = 0, planted = false;
-    const how = await new Promise((done) => http.get({ host: '127.0.0.1', port: S.port, path: '/data/export', headers: { cookie: s.cookie }, agent: false }, (r) => {
+    const way = await wayTo(S);
+    const how = await new Promise((done) => http.get({ host: '127.0.0.1', port: S.port, path: way, headers: { cookie: s.cookie }, agent: false }, (r) => {
         r.on('data', (b) => {
             parts.push(b);
             seen += b.length;
@@ -406,7 +416,7 @@ async function checkHarm() {
     const heavy = '[' + '[],'.repeat(1.7e6) + '[]]', part = '[' + '[],'.repeat(9e5) + '[]]', seg0 = 'cars/a/trips/20261216-1000-heavy1/seg/000000';
     const cases = [
         ['a path that climbs out', bad('../keep-check-outside-' + process.pid), 'name'], ['... in the middle', bad('papers/files/../../../x'), 'name'], ['an absolute path', bad(out), 'name'], ['a backslash', bad('papers\\x'), 'name'],
-        ['the password\'s file', bad('auth/owner.json'), 'name'], ['the keys\' file under its own name on the disk', bad('phones.json'), 'name'], ['a bought base', bad('cams/in/paid/scdb/a.csv'), 'name'], ['a file for the bridge', bad('tg/queue/trip-a.json'), 'name'], ['the import\'s own folder', bad('keep/job.json'), 'name'],
+        ['the password\'s file', bad('auth/owner.json'), 'name'], ['the keys\' file under its own name on the disk', bad('phones.json'), 'name'], ['a bought base', bad('cams/in/paid/scdb/a.csv'), 'name'], ['a file for the bridge', bad('tg/queue/trip-a.json'), 'name'], ['a trip called like the car\'s prices', bad('cars/a/trips/prices/trip.json'), 'name'], ['... its wheels', bad('cars/a/trips/wheels/seg/000000.csv.gz'), 'name'], ['... its history', bad('cars/a/trips/health/trip.json'), 'name'], ['... its records, in capitals', bad('cars/a/trips/RECORDS/trip.json'), 'name'], ['a report that would lie on the prices', bad('reports/a/Prices.json'), 'name'], ['a broken file that was put aside', bad('papers/index.json.bad'), 'name'], ['the import\'s own folder', bad('keep/job.json'), 'name'],
         ['a link', tarOf([a, { rel: 'papers/index.json', type: '2', link: '/etc/passwd' }]), 'kind'], ['a hard link', tarOf([a, { rel: 'papers/index.json', type: '1', link: 'papers/me.json' }]), 'kind'], ['a folder', tarOf([{ rel: 'papers/', type: '5' }, a]), 'kind'], ['a pipe', tarOf([{ rel: 'papers/index.json', type: '6' }]), 'kind'], ['an extended header', tarOf([{ rel: 'papers/index.json', type: 'x', body: '30 path=../../x\n' }]), 'kind'],
         ['a name twice', tarOf([a, a]), 'twice'], ['... in capitals', tarOf([{ rel: 'cars/a/trips/20261216-ABCD/seg/000000.json', body: '1' }, { rel: 'cars/a/trips/20261216-abcd/seg/000000.json', body: '1' }]), 'twice'],
         ['a size over any file\'s', Buffer.concat([head('papers/me.json', 3e9), Buffer.alloc(4096)]), 'big'], ['a size over what it brings', Buffer.concat([head('papers/me.json', 60e6), Buffer.alloc(4096)]), 'cut'],
@@ -444,12 +454,13 @@ async function checkHarm() {
 
 async function checkWho() {
     const was = files(A.dir, 'cars').size, all = { what: 'all', pass: RC.PASS, word: 'УДАЛИТЬ' }, raw = (h, p, m, b) => RC.send(A, { method: m || 'POST', path: p || '/ui/api/keep/delete', body: b === undefined ? JSON.stringify(all) : b, headers: Object.assign({ 'content-type': 'application/json' }, h) });
-    const paths = [['/ui/api/keep/delete', 'POST'], ['/data/import', 'POST'], ['/ui/api/keep', 'GET'], ['/data/export', 'GET'], ['/data/export?keys=1', 'GET']], st = [];
+    const paths = [['/ui/api/keep/delete', 'POST'], ['/ui/api/keep/export', 'POST'], ['/data/import', 'POST'], ['/ui/api/keep', 'GET'], ['/data/export', 'GET'], ['/data/export?keys=1', 'GET']], st = [];
     for (const k of [null, K.car[0], K.phone]) for (const [p, m] of paths) { const r = await raw(k ? bearer(k, { 'x-car-id': CARS[0], 'sec-fetch-site': 'same-origin' }) : { 'sec-fetch-site': 'same-origin' }, p, m, m === 'GET' ? undefined : JSON.stringify(all)); st.push(r.status === 303 && /^\/login/.test(r.headers.location) ? 'login' : r.status); }
-    is(st, [].concat(...[1, 2, 3].map(() => [401, 401, 401, 'login', 'login'])), '6 without the login, with a car\'s key, with a phone\'s: nothing');
+    is(st, [].concat(...[1, 2, 3].map(() => [401, 401, 401, 401, 'login', 'login'])), '6 without the login, with a car\'s key, with a phone\'s: nothing');
     for (const p of ['/api/v1/keep', '/api/v1/export', '/api/app/v1/export', '/api/app/v1/keep/delete']) is((await raw(bearer(K.phone), p)).status, 404, '6 no such route for a key: ' + p);
     is([(await remove(A, { what: 'all' }, { 'sec-fetch-site': 'cross-site' })).status, (await remove(A, { what: 'all' }, { origin: 'https://evil.example', 'sec-fetch-site': null })).status, (await remove(A, { what: 'all' }, { 'x-csrf-token': null })).status, (await remove(A, { what: 'all' }, { 'content-type': 'text/plain' })).status,
         (await bring(A, WHOLE, '', { 'sec-fetch-site': 'cross-site' })).status, (await bring(A, WHOLE, '', { 'x-csrf-token': null })).status, (await bring(A, WHOLE, '', { 'content-type': 'multipart/form-data' })).status], [403, 403, 403, 415, 403, 403, 415], '6 from another page, without the token, as a form');
+    is([(await ask(A, {}, { 'sec-fetch-site': 'cross-site' })).status, (await ask(A, {}, { 'x-csrf-token': null })).status, (await ask(A, {}, { 'content-type': 'text/plain' })).status], [403, 403, 415], '6 the archive neither');
     const e = async (b) => { NOW += 10000; const r = await remove(A, b); return [r.status, r.json.error]; };
     is([await e({ what: 'all', word: 'да' }), await e({ what: 'all', word: undefined }), await e({ what: 'all', pass: 'not the password' }), await e({ what: 'all', pass: undefined }), await e({ what: 'some' }), await e({ what: 'car', car: '../auth' }), await e({ what: 'trip', car: CARS[0], trip: '../../x' }), await e({ what: 'trip', car: CARS[0], trip: '20261216-1000-nosuch' }), await e({ what: 'car', car: 'car-nosuch' })],
         [[422, 'bad_word'], [422, 'bad_word'], [422, 'wrong_pass'], [422, 'wrong_pass'], [400, 'bad_request'], [400, 'bad_request'], [400, 'bad_request'], [404, 'no_trip'], [404, 'no_car']], '6 no word, no password, nothing that is there');
@@ -466,7 +477,10 @@ const privateAs = (dir) => KEPT.filter((f) => sha(PRIVATE[f]) !== (files(dir, pa
 async function checkAway() {
     NOW += HOUR;
     const dir = A.dir, t = K.trips[2], auth = sha(fs.readFileSync(path.join(dir, 'auth/owner.json'))), port = A.port;
+    const mk = readJ(path.join(dir, 'cams/in/marks.json')), accepted = mk.marks[0];
+    put(dir, 'cams/in/marks.json', { v: 1, marks: mk.marks.concat(['pending', 'rejected'].map((state) => Object.assign({}, accepted, { id: 'm-' + state, state }))) });
     let r = await remove(A, { what: 'trip', car: CARS[0], trip: t });
+    is(readJ(path.join(dir, 'cams/in/marks.json')).marks, [Object.assign({}, accepted, { trip: undefined }), mk.marks[1], mk.marks[2]].map((x) => JSON.parse(JSON.stringify(x))), '10 the camera mark of it that he accepted stays, without the trip\'s name; the others of it go');
     is([r.status, r.json.ok, r.json.what, A.port], [200, true, 'trip', port], '5 one trip: done, the server is there again');
     const about = () => Array.from(files(dir)).filter(([f]) => f.indexOf(t) >= 0 || (/\.json$/.test(f) && fs.readFileSync(path.join(dir, f), 'utf8').indexOf(t) >= 0)).map((x) => x[0]);
     is(about(), [], '5 its name is in no file any more');
@@ -655,6 +669,149 @@ async function checkBridge() {
     await end(c);
 }
 
+const OWN_NAMES = ['prices', 'wheels', 'health', 'records'];
+
+async function checkNames() {
+    let S = await start(tmpDir());
+    const k = await fill(S), dir = S.dir, car = CARS[0], rep = path.join(dir, 'reports', car), trips = path.join(dir, 'cars', car, 'trips'), own4 = () => OWN_NAMES.map((n) => { const f = path.join(rep, n + '.json'); return fs.existsSync(f) ? sha(fs.readFileSync(f)) : null; });
+    S = await start(dir);
+    await sweeps(S, 4);
+    const was = own4(), got = [];
+    ok(was.every(Boolean), '10 the car has all four files', was);
+    let answer = null;
+    for (const name of OWN_NAMES.concat('Prices', 'HEALTH')) {
+        const meta = { v: 1, car, trip: name, seq: 0, n: 1, final: true, why: 'end', app: '0.45.2', node: 'v8.16.2', boot: 'b-' + name, clock: 'ok', off_ms: T0, tz_min: 60, mono0: 0, mono1: 0, rows: 1, cols: F.KEYS.length + 3, upd: {}, lost: 0 };
+        const gz = zlib.gzipSync(F.segmentText(meta, F.KEYS, [[T0, 0, F.freshHex(new Array(F.KEYS.length).fill(false), F.KEYS.length)].concat(F.KEYS.map(() => '')).join(',')]));
+        answer = await RC.upload(S, k.car[0], { gz, sha: sha(gz), meta });
+        got.push([answer.status, answer.json.error, answer.json.retry, answer.json.detail]);
+    }
+    is(got, got.map(() => [400, 'bad_header', 'never', 'x-trip-id']), '10 a trip called like one of the car\'s own files is refused, in capitals too, as an id that is none');
+    await sweeps(S, 4);
+    is([own4(), fs.readdirSync(trips).length], [was, 4], '10 ... those files are as they were, and no such trip is there');
+
+    // the car's own code on that very answer: it keeps the segment, and the next trip is not held up
+    const flash = tmpDir(), odd = '00000001_prices_000000.csv.gz', next = '00000002_20261216-1000-next01_000000.csv.gz';
+    put(flash, 'rec/q/' + odd, 'made up'); put(flash, 'rec/q/' + next, 'made up too');
+    const store = new RecStore({ dataDir: flash, version: '0.45.2', log: { info() {}, warn() {}, error() {} } }), blocks = [];
+    store.start();
+    await store.ready;
+    const up = { _finished() {}, _ok() {}, _setBlock: (why) => blocks.push(why), _backoffBlock: () => blocks.push('backoff'), now: Date.now, mono: Date.now, _mark: (m, name, why) => store[m](name, why) };
+    await Uploader.prototype._afterSegment.call(up, store.list().find((e) => e.name === odd), { status: answer.status, json: answer.json, err: null });
+    const at = (d) => fs.readdirSync(path.join(flash, 'rec', d)), stats = store.stats();
+    is([at('bad'), at('q'), store.list().map((e) => e.name), blocks, stats.badSegs, stats.lostSegs], [[odd], [next], [next], [], 1, 0], '10 the car puts that segment aside and has it still; the next trip goes on');
+
+    // such trips from before
+    await S.close();
+    const from = k.trips[1];
+    OWN_NAMES.forEach((name, i) => {
+        fs.cpSync(path.join(trips, from), path.join(trips, name), { recursive: true });
+        const t = readJ(path.join(trips, name, 'trip.json'));
+        put(dir, 'cars/' + car + '/trips/' + name + '/trip.json', JSON.parse(JSON.stringify(Object.assign(t, { trip: name })).split('0000000000b1').join('0000000000c' + i)));
+    });
+    S = await start(dir);
+    await sweeps(S, 6);
+    is([own4(), (await RC.get(S, '/ui/api/trips')).json.total], [was, 9], '10 trips of such names that lie here from before: seen, and no report of them lies on those files');
+    is((await RC.get(S, '/ui/api/trip?car=' + car + '&trip=prices')).status, 200, '10 ... their pages open');
+    const a = await download(S), l = untar(a.buf).map((x) => x.rel), page = (await RC.get(S, '/ui/api/keep')).json;
+    is([l.filter((f) => /\/trips\/(prices|wheels|health|records)\//.test(f)), l.filter((f) => /\/(prices|wheels)\.json$/.test(f)).length, OWN_NAMES.every((n) => page.unknown.indexOf('cars/' + car + '/trips/' + n + '/trip.json') >= 0)], [[], 2, true], '10 ... they are not in the archive (no server would take it), the page names them; the prices and the wheels are');
+    const N = await start(tmpDir());
+    is((await bring(N, a.buf)).status, 200, '10 ... and that archive comes in');
+    await N.close();
+    const mine = () => ['prices', 'wheels'].map((n) => sha(fs.readFileSync(path.join(rep, n + '.json'))));
+    for (const name of OWN_NAMES) {
+        NOW += MIN;
+        const r = await remove(S, { what: 'trip', car, trip: name });
+        is([r.status, fs.existsSync(path.join(trips, name)), mine(), readJ(path.join(rep, 'health.json')).trips.length], [200, false, [was[0], was[1]], 5], '10 the deletion of the trip ' + name + ': it is gone, the prices, the wheels and the history are as they were');
+    }
+    await S.close();
+    const Rep = lib('report_store').RepStore, rs = new Rep(dir), before = mine();
+    await rs.ensure();
+    const no = await rs.writeReport(car, 'prices', { v: 1 }).then(() => 'written', (e) => e.code);
+    for (const n of ['prices', 'wheels', 'health']) await rs.dropReport(car, n);
+    is([no, await rs.readReport(car, 'prices'), mine(), before, fs.existsSync(path.join(rep, 'health.json'))], ['trip_name', null, before, before, true], '10 the report of a trip never is one of those files: not written, not read, not dropped (as of a copy)');
+}
+
+async function checkTake() {
+    let S = await start(tmpDir());
+    await fill(S);
+    const dir = S.dir, car = CARS[0], rep = 'reports/' + car + '/';
+    S = await start(dir);
+
+    // the password
+    const e = async (b) => { const r = await ask(S, b); return [r.status, r.json && r.json.error, r.json && r.json.path]; };
+    is([await e({ pass: 'not the password' }), await e({ pass: undefined }), await e({ pass: '' })], [[422, 'wrong_pass', undefined], [422, 'wrong_pass', undefined], [422, 'wrong_pass', undefined]], '10 no archive without the password');
+    for (const q of ['', '?keys=1', '?t=', '?t=' + 'A'.repeat(43)]) { const r = await RC.get(S, '/data/export' + q); ok(r.status === 403 && /Нужен пароль/.test(r.text) && !/x-tar/.test(r.headers['content-type']), '10 a session alone takes nothing: /data/export' + q, [r.status, r.headers['content-type']]); }
+    let way = await wayTo(S);
+    const one = await RC.get(S, way), two = await RC.get(S, way);
+    is([one.status, two.status], [200, 403], '10 with the password: one archive, once');
+    way = await wayTo(S);
+    ok(!untar((await RC.get(S, way + '&keys=1')).buf).some((x) => x.rel === 'keys.json'), '10 the keys only when the tick was there with the password');
+    way = await wayTo(S);
+    NOW += MIN + 1;
+    is((await RC.get(S, way)).status, 403, '10 ... and only for a minute');
+    is(((await RC.get(S, '/data?old=1')).text.match(/data\/export/) || []).length, 0, '10 the old look sends him to the page that asks');
+
+    // *.bad
+    const bads = ['papers/cards.json.bad', 'papers/index.json.bad', 'papers/marks.json.bad', 'papers/me.json.bad', 'papers/uploads.json.bad', rep + 'health.json.bad', rep + 'prices.json.bad', rep + 'wheels.json.bad'];
+    bads.forEach((f) => put(dir, f, '{"v":1,"x":"CANARY-DELETED'));
+    const b = await download(S), st = (await RC.get(S, '/ui/api/keep')).json;
+    is([b.status, untar(b.buf).filter((x) => /\.bad$/.test(x.rel)).map((x) => x.rel), b.buf.includes('CANARY'), st.aside, st.unknown], [200, [], false, bads.filter((f) => !/health/.test(f)), []], '10 no *.bad is in the archive; the page names those that were his');
+    const E = await start(tmpDir());
+    put(E.dir, 'papers/index.json.bad', '{');
+    is([(await RC.get(E, '/ui/api/keep')).json.empty, (await bring(E, b.buf)).status], [false, 409], '10 a server with nothing but such a file is not empty');
+    await E.close();
+    bads.forEach((f) => fs.unlinkSync(path.join(dir, f)));
+
+    // what cannot be read
+    const Out = lib('keep_out'), direct = async (keys) => { const l = []; try { await Out.write({ root: dir, cfg: { tz: 'UTC', currency: 'RSD' }, version: 'x', keys, now: NOW, out: async (x) => { l.push(Buffer.from(x)); } }); } catch (x) { return [x.file, x.code, Buffer.concat(l).includes('MANIFEST.json')]; } return ['whole']; };
+    const root = process.getuid && process.getuid() === 0;
+    for (const f of [rep + 'index.json', rep + 'health.json', rep + 'tyres.json', rep + 'state.json', 'cams/in/marks.json', 'papers/index.json', 'keys.json', 'phones.json']) {
+        const file = path.join(dir, f), keys = /^(keys|phones)/.test(f), good = fs.existsSync(file) ? fs.readFileSync(file) : null;
+        fs.writeFileSync(file, good ? good.subarray(0, good.length - 3) : '{"v":1,"trips":[');
+        const r = await ask(S, { keys });
+        is([r.status, r.json.error, r.json.text.includes('data/' + f + ' (он повреждён)'), r.json.path, await direct(keys)], [500, 'unreadable', true, undefined, [f, 'broken', false]], '10 ' + f + ' is cut: no archive, the answer names it');
+        if (keys) is((await ask(S, { keys: false })).status, 200, '10 ... without the tick it is not needed');
+        fs.writeFileSync(file, good || '{"v":1,"trips":[]}');
+        if (root) continue;
+        fs.chmodSync(file, 0);
+        const q = await ask(S, { keys });
+        is([q.status, q.json.error, q.json.text.includes('data/' + f + ' (ошибка EACCES)') && /chown/.test(q.json.text), await direct(keys)], [500, 'unreadable', true, [f, 'EACCES', false]], '10 ' + f + ' without the right to read: the same');
+        fs.chmodSync(file, 0o600);
+        if (!good) fs.unlinkSync(file);
+    }
+    // it breaks between the password and the end of the download
+    const ix = path.join(dir, rep, 'index.json'), good = fs.readFileSync(ix);
+    way = await wayTo(S);
+    fs.writeFileSync(ix, good.subarray(0, good.length - 3));
+    const cut = await RC.get(S, way).then((r) => 'whole ' + r.status, () => 'cut off'), said = (await RC.get(S, '/ui/api/keep')).json;
+    is([cut, said.busy, !!said.broke && said.broke.text.includes('data/' + rep + 'index.json (он повреждён)')], ['cut off', null, true], '10 it breaks while the archive is on its way: cut off, and the page says which file and why');
+    fs.writeFileSync(ix, good);
+    is([(await download(S)).status, (await RC.get(S, '/ui/api/keep')).json.broke], [200, null], '10 ... mended, the next one is whole and the word is gone');
+    if (!root) {
+        const seg = Array.from(files(dir, 'cars').keys()).find((f) => /\.csv\.gz$/.test(f));
+        fs.chmodSync(path.join(dir, seg), 0);
+        is([await RC.get(S, await wayTo(S)).then(() => 'whole', () => 'cut off'), ((await RC.get(S, '/ui/api/keep')).json.broke || { text: '' }).text.includes('data/' + seg)], ['cut off', true], '10 a minute of a trip that cannot be read: the same');
+        fs.chmodSync(path.join(dir, seg), 0o600);
+    }
+    await S.close();
+}
+
+/** README's own lines, as a shell runs them for a user whose files everybody may read (umask 022); sudo: a stand-in that only runs the rest. */
+function checkReadme() {
+    const text = fs.readFileSync(path.join(ROOT, 'server', 'README.md'), 'utf8'), blocks = (text.match(/```sh\n[\s\S]*?```/g) || []).map((b) => b.replace(/^```sh\n|```$/g, '')), home = tmpDir(), srv = path.join(home, 'dash/server'), bin = path.join(home, 'bin');
+    fs.mkdirSync(bin, { recursive: true });
+    fs.writeFileSync(path.join(bin, 'sudo'), '#!/bin/sh\nexec "$@"\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(bin, 'nano'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    put(home, 'dash/server/data/cars/x', 'made up');
+    put(home, 'dash/server/.env.example', 'RECV_TG_TOKEN=\n');
+    const sh = (b) => spawnSync('sh', ['-c', 'umask 022\n' + b], { cwd: srv, encoding: 'utf8', env: { PATH: bin + ':' + process.env.PATH, HOME: home } }), mode = (f) => (fs.statSync(f).mode & 0o777).toString(8);
+    const env = blocks.find((b) => /cp \.env\.example \.env/.test(b)), copy = blocks.find((b) => /tar czf .*catrec-/.test(b)), a = sh(env), b = sh(copy), tgz = fs.readdirSync(home).filter((f) => /^catrec-.*\.tgz$/.test(f));
+    is([a.status, mode(path.join(srv, '.env'))], [0, '600'], '10 README: .env is for its owner alone');
+    is([b.status, tgz.length, tgz.map((f) => mode(path.join(home, f))), tgz.length ? spawnSync('tar', ['tzf', path.join(home, tgz[0])], { encoding: 'utf8' }).stdout.split('\n').filter((x) => x === '.env' || x === 'data/cars/x') : null], [0, 1, ['600'], ['data/cars/x', '.env']], '10 README: so is the copy of all of it');
+    const lo = /`--logout-all`[\s\S]*?\n- `--unlock`/.exec(text)[0];
+    ok(/телефон/.test(lo) && /ключ[аи]? машин/i.test(lo) && /Telegram/.test(lo) && /остаются|не закрывает/.test(lo), '10 README: what --logout-all leaves in', lo);
+}
+
 /* ---------------- --big: the memory ---------------- */
 
 /** A server of its own process: its port, then its highest resident memory when it is asked to stop. */
@@ -693,7 +850,8 @@ async function big(mb) {
     fs.mkdirSync(logs, { recursive: true });
     for (let i = 0; i < 8000; i++) fs.writeFileSync(path.join(logs, String(i).padStart(6, '0') + '~0a0b0c0d.csv.gz'), 'x' + i);
     const a = await child(src), sa = await RC.login({ port: a.port }), t0 = Date.now();
-    await new Promise((resolve, reject) => http.get({ host: '127.0.0.1', port: a.port, path: '/data/export', headers: { cookie: sa.cookie } }, (r) => { const w = fs.createWriteStream(tar); r.pipe(w); w.on('finish', resolve); r.on('error', reject); }).on('error', reject));
+    const way = (await RC.send({ port: a.port }, { method: 'POST', path: '/ui/api/keep/export', body: JSON.stringify({ pass: RC.PASS }), headers: { cookie: sa.cookie, 'x-csrf-token': sa.csrf, 'content-type': 'application/json', 'sec-fetch-site': 'same-origin' } })).json.path;
+    await new Promise((resolve, reject) => http.get({ host: '127.0.0.1', port: a.port, path: way, headers: { cookie: sa.cookie } }, (r) => { const w = fs.createWriteStream(tar); r.pipe(w); w.on('finish', resolve); r.on('error', reject); }).on('error', reject));
     const t1 = Date.now(), rssOut = await a.stop(), size = fs.statSync(tar).size, b = await child(dst), sb = await RC.login({ port: b.port }), t2 = Date.now();
     const ans = await new Promise((resolve, reject) => {
         const q = http.request({ host: '127.0.0.1', port: b.port, method: 'POST', path: '/data/import', headers: { cookie: sb.cookie, 'x-csrf-token': sb.csrf, 'content-type': 'application/x-tar', 'content-length': size, 'sec-fetch-site': 'same-origin' } }, (r) => { let t = ''; r.on('data', (x) => { t += x; }); r.on('end', () => resolve([r.statusCode, t])); });
@@ -710,7 +868,7 @@ async function big(mb) {
 async function main() {
     for (const x of ['--serve', '--die']) if (process.argv.indexOf(x) > 0) return serve(process.argv[process.argv.indexOf(x) + 1], x === '--die');
     const t0 = Date.now(), b = process.argv.indexOf('--big');
-    const parts = b > 0 ? [() => big(Number(process.argv[b + 1]) || 1000)] : [checkOut, checkIn, checkWhole, checkHarm, checkWho, checkAway, checkStuck, checkCut, checkDeath, checkPing, checkBridge];
+    const parts = b > 0 ? [() => big(Number(process.argv[b + 1]) || 1000)] : [checkOut, checkIn, checkWhole, checkHarm, checkWho, checkAway, checkStuck, checkCut, checkDeath, checkPing, checkBridge, checkNames, checkTake, checkReadme];
     for (const f of parts) {
         try { await f(); } catch (e) { ok(false, (f.name || 'big') + ' could not go on', e && e.stack || e); }
     }

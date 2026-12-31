@@ -56,6 +56,7 @@ const C = require('./report_calc');
 const X = require('./report_text');
 const P = require('./report_pages');
 const Health = require('./car_health');
+const F = require('./format');
 const Price = require('./fuel_price');
 const Sum = require('./car_sum');
 const Pay = require('./report_price');
@@ -190,7 +191,8 @@ async function make(ctx) {
     }
 
     /** The trips that count: every one but the copies. */
-    const counted = () => store.list().filter((v) => !v.copy);
+    // (F.isTrip: a trip with the name of one of the car's own files, from before they were refused, has no report: it would lie on that file)
+    const counted = () => store.list().filter((v) => !v.copy && F.isTrip(v.trip));
     const manyCars = () => new Set(store.list().map((v) => v.car)).size > 1;
 
     /* ---------------- Telegram: the queue and the answers ---------------- */

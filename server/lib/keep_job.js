@@ -26,7 +26,8 @@
  *
  * A trip that goes takes its report, its row in the car's history and its message along. The report of the trip before it is made anew (`calc` 0: the way of an
  * update, no message is sent again), which corrects those after it (report_web.js correctOthers: a refuel is judged by the trips before), and that of the
- * newest trip, with which the records and the last state are written again.
+ * newest trip, with which the records and the last state are written again. A camera mark of it that he accepted is one of his cameras (or hides one): it
+ * stays, without the trip's name. A trip called like one of the car's own files (format.js isTrip) has no report, and that file is not touched.
  */
 const crypto = require('crypto');
 const fs = require('fs');
@@ -35,6 +36,7 @@ const path = require('path');
 const IO = require('./report_io');
 const Files = require('./files');
 const Map1 = require('./keep_map');
+const F = require('./format');
 
 const MiB = 1024 * 1024, JSON_MAX = 32 * MiB;
 const CAR_RE = /^[a-z0-9][a-z0-9-]{0,31}$/, TRIP_RE = /^[A-Za-z0-9][A-Za-z0-9-]{5,63}$/;
@@ -248,7 +250,7 @@ async function wipeTrip(h, car, trip) {
     await dropMessages(h, car, [trip]);
     await h.drop('cars/' + car + '/trips/' + trip);
     await h.drop('tg/in/answers.json');                      // (/last: the last trip's message)
-    await h.drop(dir + trip + '.json');
+    if (F.isTrip(trip)) await h.drop(dir + trip + '.json');
     for (const f of ['health.json', 'tyres.json']) {
         const v = await h.read(dir + f);
         if (obj(v) && Array.isArray(v.trips) && v.trips.some((x) => obj(x) && x.trip === trip)) await h.write(dir + f, Object.assign({}, v, { trips: v.trips.filter((x) => !(obj(x) && x.trip === trip)) }));
@@ -268,7 +270,8 @@ async function wipeTrip(h, car, trip) {
     }
     const m = await h.read('cams/in/marks.json'), of = (x) => obj(x) && x.car === car && x.trip === trip;
     if (obj(m) && Array.isArray(m.marks) && m.marks.some(of)) {
-        await h.write('cams/in/marks.json', Object.assign({}, m, { marks: m.marks.filter((x) => !of(x)) }));
+        const bare = (x) => { const y = Object.assign({}, x); delete y.trip; return y; };
+        await h.write('cams/in/marks.json', Object.assign({}, m, { marks: m.marks.filter((x) => !of(x) || x.state === 'accepted').map((x) => (of(x) ? bare(x) : x)) }));
         await h.drop('cams/out/marks_view.json');
     }
     for (const id of await h.names('racebox/' + car)) {

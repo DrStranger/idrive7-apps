@@ -3,8 +3,11 @@
  * keep_web.js - the page «Данные» (server/KEEP.md), a receiver module: everything out, everything in, everything away. Only behind the owner's
  * login; the key of a car or of a phone opens none of it (receiver.js route: /api/* never comes here).
  *
- *   GET  /ui/api/keep              { n, bytes, cars: [{ car, trips, keys }], phones, empty, why: [words], unknown: [names], waiting: papers not read yet, last: keep_job.js last() | null, connected: { bmw, telegram }, room }
- *   GET  /data/export[?keys=1]     the archive (keep_out.js), as it is read from the disk; keys=1: with the hashes of the keys
+ *   GET  /ui/api/keep              { n, bytes, cars: [{ car, trips, keys }], phones, empty, why: [words], unknown: [names], aside: [names of the broken files that stay here], waiting: papers not read yet, last: keep_job.js last() | null, connected: { bmw, telegram }, room, busy,
+ *                                    broke: null | { at, text }: why the last archive broke off in the middle (until the next one, or a restart) }
+ *   POST /ui/api/keep/export       JSON { pass, keys: true | false }: the password again. -> { ok, path }: where the archive is, once, for a minute. Refused (500 `unreadable`,
+ *                                  the text names the file) when something that must be in it cannot be read
+ *   GET  /data/export?t=<ticket>   the archive (keep_out.js), as it is read from the disk; keys: with the hashes of the keys. Without a good ticket: 403, a page
  *   POST /data/import[?keys=1]     the archive as the body, application/x-tar, x-csrf-token: into an empty server (keep_in.js). JSON
  *   POST /ui/api/keep/delete       JSON { what: 'all' | 'car' | 'trip', car, trip, pass, word }: the password again and the word УДАЛИТЬ
  *
@@ -21,9 +24,10 @@ const In = require('./keep_in');
 const Job = require('./keep_job');
 const IO = require('./report_io');
 const path = require('path');
+const crypto = require('crypto');
 
 const REFUSED = Log.allow(['what']);
-const WORD = 'УДАЛИТЬ', MIN = 60000, STUCK_MS = 5 * MIN;
+const WORD = 'УДАЛИТЬ', MIN = 60000, STUCK_MS = 5 * MIN, TICKET_MS = MIN;
 const obj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const plural = (n, a, b, c) => (n % 10 === 1 && n % 100 !== 11 ? a : n % 10 >= 2 && n % 10 <= 4 && !(n % 100 >= 12 && n % 100 <= 14) ? b : c);
 
@@ -41,9 +45,17 @@ const CONFIRM = {
     blocked: [429, 'blocked', (s) => { const m = Math.max(1, Math.ceil(s / 60)); return 'Слишком много неверных паролей. Попробуйте через ' + m + ' ' + plural(m, 'минуту', 'минуты', 'минут') + '.'; }]
 };
 
+/** Why there is no archive (keep_out.js: an error with `file`). */
+function unreadable(e) {
+    const why = e.code === 'broken' ? 'он повреждён' : e.code === 'too_big' ? 'он слишком большой' : e.code === 'link' || e.code === 'not_file' ? 'это не обычный файл' : 'ошибка ' + String(e.code || 'error');
+    return 'Архив не собрать: сервер не может прочитать data/' + e.file + ' (' + why + '). Без него архив был бы неполным. ' + (e.code === 'EACCES' || e.code === 'EPERM' ? 'Выполните на сервере sudo chown -R 1000:1000 data и попробуйте ещё раз.' : 'Верните этот файл из резервной копии или уберите его из папки data и попробуйте ещё раз.');
+}
+
 async function make(ctx) {
     const { cfg, store, keys, log } = ctx, root = store.root;
     let busy = null;                    // 'out' | 'in' | 'wipe'
+    let ticket = null;                  // { t, until, keys }: the one archive that he may fetch now
+    let broke = null;
     if (REFUSED.length) log.warn('keep_log', { msg: 'refused log fields: ' + REFUSED.join(',') });
 
     const json = (res, status, v, extra) => H.sendJson(res, status, v, extra);
@@ -61,18 +73,50 @@ async function make(ctx) {
         Object.keys(keys.data.cars).forEach((c) => { of(c).keys = keys.data.cars[c].keys.length; });
         const phones = await IO.readJson(path.join(root, 'phones.json')), chat = await IO.readJson(path.join(root, 'tg', 'out', 'chat.json')), bmw = await IO.readJson(path.join(root, 'cardata', 'out', 'status.json'));
         return json(res, 200, {
-            n, bytes: n.bytes, cars: Array.from(cars.values()), phones: obj(phones) && Array.isArray(phones.phones) ? phones.phones.length : 0, empty: !o.list.length, why: o.list, unknown: o.unknown, waiting: await Map1.waiting(root), last: await Job.last(root),
-            connected: { telegram: obj(chat) && chat.chat_id !== null && chat.chat_id !== undefined, bmw: obj(bmw) && bmw.state === 'on' }, room: await room(), busy
+            n, bytes: n.bytes, cars: Array.from(cars.values()), phones: obj(phones) && Array.isArray(phones.phones) ? phones.phones.length : 0, empty: !o.list.length, why: o.list, unknown: o.unknown, aside: o.aside, waiting: await Map1.waiting(root), last: await Job.last(root),
+            connected: { telegram: obj(chat) && chat.chat_id !== null && chat.chat_id !== undefined, bmw: obj(bmw) && bmw.state === 'on' }, room: await room(), busy, broke
         });
     }
 
+    /** The password again. -> true, or false: answered. */
+    async function confirmed(req, res, b) {
+        const c = await ctx.auth.confirm({ ip: H.clientIp(req, cfg.trustProxy), pass: obj(b) ? b.pass : null });
+        if (c.ok) return true;
+        const x = CONFIRM[c.why] || CONFIRM.none;
+        no(res, x[0], x[1], x[2](c.after), c.after ? { after: c.after } : null, c.after ? { 'retry-after': String(c.after) } : null);
+        return false;
+    }
+
     /* ---------------- out ---------------- */
+
+    async function ask(req, res, b) {
+        if (!(await confirmed(req, res, b))) return undefined;
+        if (busy) return no(res, 409, 'busy', BUSY[busy]);
+        const withKeys = b.keys === true;
+        try { await Out.look(root, withKeys); } catch (e) {
+            log.warn('keep', { kind: 'export', result: 'refused', why: String(e.code || 'error') });
+            if (!e.file) throw e;
+            return no(res, 500, 'unreadable', unreadable(e));
+        }
+        ticket = { t: crypto.randomBytes(32).toString('base64url'), until: cfg.now() + TICKET_MS, keys: withKeys };
+        return json(res, 200, { ok: true, path: '/data/export?t=' + ticket.t });
+    }
+    /** One ticket, one archive. */
+    function mayTake(t) {
+        const x = ticket, a = Buffer.from(String(t || '')), b = Buffer.from(x ? x.t : '');
+        if (!x || a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+        ticket = null;
+        return cfg.now() < x.until ? x : null;
+    }
 
     async function download(req, res, url) {
         if (req.method !== 'GET') return json(res, 405, { ok: false, error: 'method' }, { allow: 'GET' });
         if (req.headers['sec-fetch-site'] === 'cross-site') return H.redirect(res, '/data');          // a link on somebody else's page starts nothing
         if (busy) return H.sendHtml(res, 409, ctx.ui.page('Подождите', '<h1>Подождите</h1><p>' + BUSY[busy] + ' <a href="/data">Назад</a></p>'));
+        const may = mayTake(url.searchParams.get('t'));
+        if (!may) return H.sendHtml(res, 403, ctx.ui.page('Нужен пароль', '<h1>Нужен пароль</h1><p>Архив скачивается со страницы «Данные»: сервер каждый раз спрашивает пароль, а ссылка действует один раз и одну минуту. <a href="/data">Назад</a></p>'));
         busy = 'out';
+        broke = null;
         const t0 = Date.now(), now = cfg.now();
         let gone = false, wake = null;
         const failure = (code) => Object.assign(new Error(code), { code });
@@ -86,11 +130,12 @@ async function make(ctx) {
         }));
         try {
             res.writeHead(200, H.headers({ 'content-type': 'application/x-tar', 'content-disposition': 'attachment; filename="catkeep-' + new Date(now).toISOString().slice(0, 10) + '.tar"' }));
-            const r = await Out.write({ root, cfg, version: ctx.version, keys: url.searchParams.get('keys') === '1', out, now });
+            const r = await Out.write({ root, cfg, version: ctx.version, keys: may.keys, out, now });
             res.end();
             log.info('keep', { kind: 'export', result: 'ok', n: r.files, bytes: r.bytes, ms: Date.now() - t0, why: r.unknown ? 'unknown' : r.missing ? 'pages' : null });
         } catch (e) {
-            // cut off: the browser says that the download failed, and no server takes a half
+            // cut off: the browser says that the download failed, no server takes a half, and the page says why
+            if (e.file) broke = { at: cfg.now(), text: unreadable(e) };
             log.warn('keep', { kind: 'export', result: 'error', why: String(e.code || 'error'), ms: Date.now() - t0 });
             res.destroy();
         } finally { busy = null; }
@@ -133,8 +178,7 @@ async function make(ctx) {
         const what = obj(b) ? b.what : null, car = obj(b) ? b.car : null, trip = obj(b) ? b.trip : null;
         if (['all', 'car', 'trip'].indexOf(what) < 0 || (what !== 'all' && !(typeof car === 'string' && F.CAR_RE.test(car))) || (what === 'trip' && !(typeof trip === 'string' && F.TRIP_RE.test(trip)))) return no(res, 400, 'bad_request', 'Непонятно, что удалить.');
         if (typeof b.word !== 'string' || b.word.trim().toUpperCase() !== WORD) return no(res, 422, 'bad_word', 'Наберите слово ' + WORD + '.');
-        const c = await ctx.auth.confirm({ ip: H.clientIp(req, cfg.trustProxy), pass: b.pass });
-        if (!c.ok) { const x = CONFIRM[c.why] || CONFIRM.none; return no(res, x[0], x[1], x[2](c.after), c.after ? { after: c.after } : null, c.after ? { 'retry-after': String(c.after) } : null); }
+        if (!(await confirmed(req, res, b))) return undefined;
         if (what === 'trip' && !store.index.has(car + '/' + trip)) return no(res, 404, 'no_trip', 'Такой поездки здесь уже нет.');
         if (what === 'car' && !(await Map1.own(root)).cars.concat(Object.keys(keys.data.cars)).includes(car)) return no(res, 404, 'no_car', 'Такой машины здесь уже нет.');
         if (busy) return no(res, 409, 'busy', BUSY[busy]);
@@ -148,13 +192,13 @@ async function make(ctx) {
 
     const page = async (req, res) => {
         const n = await Map1.waiting(root), wait = n ? '<p>Ещё не прочитано и в архив не попадёт: ' + n + ' ' + plural(n, 'документ или сообщение', 'документа или сообщения', 'документов или сообщений') + ' из приложения и Telegram.</p>' : '';
-        return H.sendHtml(res, 200, ctx.ui.page('Данные', '<h1>Данные</h1><p><a href="/data/export">Скачать всё</a> одним архивом. Загрузить архив и удалить данные можно на новой странице сайта: <a href="/data?old=0">открыть</a>.</p>' + wait));
+        return H.sendHtml(res, 200, ctx.ui.page('Данные', '<h1>Данные</h1><p>Скачать всё одним архивом, загрузить архив и удалить данные можно на новой странице сайта: <a href="/data?old=0">открыть</a>.</p>' + wait));
     };
     return {
         name: 'keep',
         page: (p) => (p === '/ui/api/keep' ? state : p === '/data/export' ? download : p === '/data' ? page : null),
         uploads: { prefix: '/data/', names: ['import'], max: 0, run: (req, res, name, o) => upload(req, res, o) },
-        posts: { '/ui/api/keep/delete': remove }         // (no nav: the old pages' header stays as it is)
+        posts: { '/ui/api/keep/delete': remove, '/ui/api/keep/export': ask }         // (no nav: the old pages' header stays as it is)
     };
 }
 

@@ -628,9 +628,11 @@ export type Keep = {
   empty: boolean;
   why: string[];
   unknown: string[];
+  aside: string[];
   waiting: number;
   last: { at: number; kind: 'wipe' | 'import'; what: 'all' | 'car' | 'trip' | null; left: string[]; n: number; undone?: boolean } | null;
   connected: { telegram: boolean; bmw: boolean };
   room: number;
   busy: 'out' | 'in' | 'wipe' | null;
+  broke: { at: number; text: string } | null;
 };

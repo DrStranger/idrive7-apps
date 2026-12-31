@@ -35,7 +35,7 @@ const FILE_MAX = 64 * MiB, SMALL_MAX = 4 * MiB;                 // one file; set
  */
 const HEAVY = 64 * MiB, HELD = 96 * MiB, COST = new Uint8Array(256).fill(1);
 COST[0x5b] = 41; COST[0x7b] = 65; COST[0x2c] = 17; COST[0x3a] = 41;            // [ { , :
-const isJson = (rel) => /\.json(\.(bad|broken))?$/.test(rel), alone = (rel) => /^(cars|racebox|dash)\//.test(rel) || /^reports\/[^/]+\/\d[^/]*\.json$/.test(rel);
+const isJson = (rel) => /\.json(\.broken)?$/.test(rel), alone = (rel) => /^(cars|racebox|dash)\//.test(rel) || /^reports\/[^/]+\/\d[^/]*\.json$/.test(rel);
 function weigh(b) {
     let n = 0;
     for (let i = 0; i < b.length; i++) n += COST[b[i]];

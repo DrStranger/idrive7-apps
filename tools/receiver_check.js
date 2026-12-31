@@ -693,6 +693,7 @@ async function checkSegments() {
     await expect('X-Car-Id of another car', upload(srv, key, other), 403, 'wrong_car', 'later', '1800');
     await expect('X-Trip-Id with ../', upload(srv, key, s1, { 'x-trip-id': '../../keys' }), 400, 'bad_header', 'never', undefined, 'x-trip-id');
     await expect('X-Trip-Id with a slash', upload(srv, key, s1, { 'x-trip-id': '20261215/083000' }), 400, 'bad_header', 'never', undefined, 'x-trip-id');
+    for (const own of ['prices', 'wheels', 'health', 'records']) await expect('X-Trip-Id ' + own + ' (a file of the car\'s own beside the reports)', upload(srv, key, s1, { 'x-trip-id': own }), 400, 'bad_header', 'never', undefined, 'x-trip-id');
     await expect('X-Car-Id with ..', upload(srv, key, s1, { 'x-car-id': '..' }), 400, 'bad_header', 'never', undefined, 'x-car-id');
     await expect('X-Seq 01', upload(srv, key, s1, { 'x-seq': '01' }), 400, 'bad_header', 'never', undefined, 'x-seq');
     await expect('X-Seq 1000000', upload(srv, key, s1, { 'x-seq': '1000000' }), 400, 'bad_header', 'never', undefined, 'x-seq');

@@ -77,7 +77,7 @@ One closed segment, the file exactly as stored on the car (`NNNNNNNN_<trip>_SSSS
 | `Content-Type` | `application/gzip` (`application/x-gzip` also taken) |
 | `Content-Length` | 1..1048576 (`RECV_MAX_BODY`); no chunked bodies |
 | `X-Car-Id` | `^[a-z0-9][a-z0-9-]{0,31}$`, the key's own car |
-| `X-Trip-Id` | `^[A-Za-z0-9][A-Za-z0-9-]{5,63}$` |
+| `X-Trip-Id` | `^[A-Za-z0-9][A-Za-z0-9-]{5,63}$`; since 0.49.0 not `prices`, `wheels`, `health` or `records`, capitals or not (KEEP.md) |
 | `X-Seq` | `^(0|[1-9]\d{0,5})$` |
 | `X-Sha256` | 64 hex characters: the SHA-256 of the body |
 | `X-Rec-Format` | `1` |
@@ -404,7 +404,7 @@ and the fuel (0.35.0), `/papers` the receipts and work orders (0.38.0; a page of
 `unbind`, `test`) must come from the page itself: `Sec-Fetch-Site: same-origin`, or an `Origin` naming this host,
 else 403; a module's form is `application/x-www-form-urlencoded` of at most 4096 bytes (`/dash/save`, a draft from the page: `multipart/form-data` of at most 96 KiB, answered with JSON, DASH.md). Every one also carries the
 session's CSRF token (below), else 403 and nothing is done. Two take and answer JSON alone, at most 4096 bytes, with the token in `x-csrf-token`: `/ui/api/health/mark` and `/ui/api/car/card` (0.45.0), the app's bodies and
-answers (APP.md), `health` with `cars` as its GET has it; another type 415, too long 413, no login 401. `/ui/api/keep/delete` (0.49.0) is such a one too, and `/data/import` takes an archive: «All of it» below. The merged CSV's header is `utc_ms,time,mono_ms,fresh,` then every format-1 column in order, then
+answers (APP.md), `health` with `cars` as its GET has it; another type 415, too long 413, no login 401. `/ui/api/keep/delete` and `/ui/api/keep/export` (0.49.0) are such ones too, and `/data/import` takes an archive: «All of it» below. The merged CSV's header is `utc_ms,time,mono_ms,fresh,` then every format-1 column in order, then
 later columns sorted by name; `fresh` is re-numbered for that header.
 
 ### Login
@@ -482,7 +482,7 @@ It reads JSON, GET only:
 | `/ui/api/cams?m=` | «Камеры»: the old page's words (state, «Внимание», the file lines, the footer), every country and source, the marks with what their form offers, the owner's records, the hidden cameras, the packs |
 | `/ui/api/dash[?car=][&m=]`, `/ui/api/dash/<id>[?rev=][&m=]` | «Приборы» (0.44.0): the cars to choose from and the dashboards of one with the state of each; one of them with its document and the checker's answer (DASH.md). 404 with `RECV_DASH=off` |
 | `/ui/api/racebox?m=`, `/ui/api/racebox/file?car=&id=&m=` | «RaceBox»: the files; one file: its figures, the match in words, the charts' columns, its track in metres |
-| `/ui/api/keep` | «Данные» (0.49.0): `n` (how many of what), `bytes`, `cars`, `phones`, `empty` and `why` (what there is), `unknown` (files no one knows: not in the archive), `waiting` (papers and things said that are not read yet: not in it either), `last` (null, or what the last job could not do: `{ v, at, kind, what, left, n, undone }`, KEEP.md), `connected`, `room` |
+| `/ui/api/keep` | «Данные» (0.49.0): `n` (how many of what), `bytes`, `cars`, `phones`, `empty` and `why` (what there is), `unknown` (files no one knows: not in the archive), `aside` (broken files that were put aside: not in it either), `waiting` (papers and things said that are not read yet: nor those), `broke` (null, or `{ at, text }`: why the last download was cut off), `last` (null, or what the last job could not do: `{ v, at, kind, what, left, n, undone }`, KEEP.md), `connected`, `room` |
 | `/ui/tiles/<z>/<x>/<y>.png` | the map's tiles (OpenStreetMap, `RECV_TILES_URL`) through the receiver and its cache in `data/tiles` (`RECV_TILES_MAX_MB`): the provider asked with `catrec-tiles/<version> (+RECV_TILES_CONTACT or the site)` and the site's Referer, its cache headers honoured (7 days when none, an hour at least), an expired tile with `If-None-Match`; a 403/418/429 stops the asking for an hour. 404 for a tile that does not exist or `RECV_TILES=off`, 502/503 when the provider fails and nothing is cached (the page then draws the track alone) |
 
 Its buttons post the very forms above (same checks, the CSRF token as `x-csrf-token`); the page reads the `m` code
@@ -495,7 +495,8 @@ Since 0.49.0, behind the owner's login alone (KEEP.md: what is in the archive, w
 
 | request | answer |
 |---|---|
-| `GET /data/export[?keys=1]` | 200 `application/x-tar`, `catkeep-<date>.tar`, no `Content-Length`; cut off when a file cannot be read. 409 a page, while another of the three runs; 303 to `/data` for a link on another site |
+| `POST /ui/api/keep/export` | JSON `{ pass, keys: true \| false }`. 200 `{ ok, path }`: `/data/export?t=<ticket>`, for one download within a minute; `keys`: with the hashes of the keys. 422 `wrong_pass`; 429 `too_fast`, `blocked` (`after`, seconds); 503 `no_pass`, `busy`; 409 `busy`; 500 `unreadable` (`text` names the file) |
+| `GET /data/export?t=<ticket>` | 200 `application/x-tar`, `catkeep-<date>.tar`, no `Content-Length`; cut off when a file cannot be read. 403 a page without a good ticket; 409 a page, while another of the three runs; 303 to `/data` for a link on another site |
 | `POST /data/import[?keys=1]` | the archive as `application/x-tar`, the token in `x-csrf-token`. 200 `{ ok, files, bytes, n, keys, settings, here }`. 409 `not_empty` (`why`: what there is), `busy`; 415 `bad_content_type`; 422 `archive` (`why`: `format`, `newer`, `kind`, `name`, `twice`, `big`, `cut`, `sum`, `list`, `content`, `slow`); 507 `no_room`; 500 `internal`; 403 `csrf` |
 | `POST /ui/api/keep/delete` | JSON `{ what: "all" \| "car" \| "trip", car, trip, pass, word: "УДАЛИТЬ" }`. 200 `{ ok, what, files, bytes, left }`; `left`: the names of what could not be removed. 422 `bad_word`, `wrong_pass`; 429 `too_fast`, `blocked` (`after`, seconds); 503 `no_pass`, `busy`; 404 `no_trip`, `no_car`; 409 `busy`; 400 `bad_request` |
 

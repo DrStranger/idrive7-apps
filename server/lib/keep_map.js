@@ -10,11 +10,12 @@
  *          'key'     the hashes of the keys: only when he ticks it, and as one file of the archive
  *          'again'   can be counted, fetched or asked again; a tmp folder
  *          'pass'    on its way between two containers
+ *          'aside'   a broken file of his that the server put aside (*.bad): what he deleted or let it forget since may still be in it, so it stays here and is named on the page
  *          'private' never leaves: bought bases and what is made of them, BMW's texts, tokens, the login, the chat
  *   taken(rel)       may a file of an archive have this path? (in, part: nothing else)
  *   walk(root)       -> async iterator of { rel, size, side, what } of every plain file; a link, a pipe, or a name nobody knows: side null.
  *                    A folder that is private as a whole is one line ('dtc/', size 0) and is never opened
- *   own(root)        what a server has of its own -> { list: [words], n: { trips, segs, logs, papers, pages, ... , bytes }, cars: [car], unknown: [rel] }
+ *   own(root)        what a server has of its own -> { list: [words], n: { trips, segs, logs, papers, pages, ... , bytes }, cars: [car], unknown: [rel], aside: [rel] }
  *   waiting(root)    -> how many papers and things said were handed over (from the phone, in Telegram) and are not among his papers yet: they are on
  *                    their way through tg/, so in no archive
  * Nothing here writes. Reading goes by report_io.js: no link is followed.
@@ -23,6 +24,7 @@ const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
 const IO = require('./report_io');
+const F = require('./format');
 
 const CAR = '[a-z0-9][a-z0-9-]{0,31}', TRIP = '[A-Za-z0-9][A-Za-z0-9-]{5,63}', RB = 'rb\\d{8}T\\d{6}-[0-9a-f]{6}', DASH = 'u_[a-z0-9]{6}';
 const re = (s) => new RegExp('^' + s + '$');
@@ -31,11 +33,13 @@ const PLACES = [
     [re('cars/' + CAR + '/trips/' + TRIP + '/trip\\.json'), 'in', 'trips'],
     [re('cars/' + CAR + '/trips/' + TRIP + '/seg/\\d{6}(~[0-9a-f]{8})?\\.(csv\\.gz|json)'), 'in', 'trips'],
     [re('cars/' + CAR + '/logs/\\d{8}T\\d{9}Z_[A-Za-z0-9._-]{1,64}\\.gz'), 'in', 'logs'],
-    [re('papers/(index|marks|cards|uploads|me)\\.json(\\.bad)?'), 'in', 'papers'],
+    [re('papers/(index|marks|cards|uploads|me)\\.json'), 'in', 'papers'],
+    [re('papers/(index|marks|cards|uploads|me)\\.json\\.bad'), 'aside', 'papers'],
     [re('papers/files/\\d{1,15}-\\d{1,2}\\.(jpg|png|webp|gif|pdf)'), 'in', 'pages'],
     [re('reports/(prices_seen|bmw_faults)\\.json'), 'in', 'reports'],
     [re('reports/(bmw_said|bmw_car)\\.json'), 'again', 'reports'],
-    [re('reports/' + CAR + '/(wheels|prices)\\.json(\\.bad)?'), 'in', 'prices'],
+    [re('reports/' + CAR + '/(wheels|prices)\\.json'), 'in', 'prices'],
+    [re('reports/' + CAR + '/(wheels|prices)\\.json\\.bad'), 'aside', 'prices'],
     [re('reports/' + CAR + '/health\\.json\\.bad'), 'again', 'reports'],
     [re('reports/' + CAR + '/(index|health|tyres|records|state|' + TRIP + ')\\.json'), 'part', 'reports'],
     [re('faults/' + CAR + '\\.json'), 'in', 'faults'],
@@ -73,6 +77,9 @@ function sideOf(rel) {
     if (typeof rel !== 'string' || !rel || rel.length > 255 || /[\u0000-\u001f\\]|(^|\/)\.{1,2}(\/|$)|\/\//.test(rel)) return null;
     const f = folderOf(rel);
     if (f) return { side: f[1], what: 'folder' };
+    // a trip with the name of one of the car's own files, or a report that would lie on one where a disk does not tell capitals apart
+    const t = /^cars\/[^/]+\/trips\/([^/]+)\//.exec(rel) || /^reports\/[^/]+\/([^/]*[A-Z][^/]*)\.json$/.exec(rel);
+    if (t && !F.isTrip(t[1])) return null;
     const p = PLACES.find((x) => x[0].test(rel));
     return p ? { side: p[1], what: p[2] } : null;
 }
@@ -96,7 +103,9 @@ async function* walk(root, skip) {
                 yield* into(path.join(dir, d.name), r + '/');
                 continue;
             }
-            const st = d.isFile() ? await fsp.lstat(path.join(dir, d.name)).catch(() => null) : null, s = st ? sideOf(r) : null;
+            let why = null;
+            const st = d.isFile() ? await fsp.lstat(path.join(dir, d.name)).catch((e) => { why = e.code === 'ENOENT' ? null : e.code || 'error'; return null; }) : null, s = st ? sideOf(r) : null;
+            if (why) { yield { rel: r, size: 0, side: null, what: null, why }; continue; }
             if (d.isFile() && !st) continue;                       // gone since
             yield { rel: r, size: st ? st.size : 0, side: s ? s.side : null, what: s ? s.what : null };
         }
@@ -126,7 +135,7 @@ async function full(root, x) {
     if (/^reports\/[^/]+\/(index|health)\.json$/.test(x.rel)) { const v = await IO.readJson(path.join(root, x.rel), 32 * MiB); return !v || some(v.trips); }
     if (x.side === 'part') return false;                       // (the index says what is there, the history what is left of what went)
     if (x.what === 'dash') return /\/u_[^/]*$/.test(x.rel);
-    if (/\.(bad|broken)$/.test(x.rel)) return true;
+    if (/\.broken$/.test(x.rel)) return true;
     const f = FULL[x.rel];
     if (!f) return true;
     const v = await IO.readJson(path.join(root, x.rel), 32 * MiB);
@@ -134,9 +143,10 @@ async function full(root, x) {
 }
 
 async function own(root) {
-    const n = { trips: 0, segs: 0, logs: 0, papers: 0, pages: 0, faults: 0, racebox: 0, dash: 0, files: 0, bytes: 0 }, whats = new Set(), cars = new Set(), unknown = [];
+    const n = { trips: 0, segs: 0, logs: 0, papers: 0, pages: 0, faults: 0, racebox: 0, dash: 0, files: 0, bytes: 0 }, whats = new Set(), cars = new Set(), unknown = [], aside = [];
     for await (const x of walk(root)) {
         if (x.side === null) { if (unknown.length < 100) unknown.push(x.rel); continue; }
+        if (x.side === 'aside') { if (aside.length < 100) aside.push(x.rel); whats.add(x.what); continue; }        // (his: an empty server has none)
         if (x.side !== 'in' && x.side !== 'part' && x.side !== 'key') continue;
         if (x.side === 'in') { n.files++; n.bytes += x.size; }
         if (/\/trip\.json$/.test(x.rel)) n.trips++;
@@ -151,7 +161,7 @@ async function own(root) {
         const c = /^(?:cars|racebox|dash)\/([a-z0-9][^/]*)\//.exec(x.rel) || /^faults\/([^/]+)\.json$/.exec(x.rel) || /^reports\/([^/]+)\/(?:index|health)\.json$/.exec(x.rel);
         if (c) cars.add(c[1]);
     }
-    return { list: Object.keys(WORDS).filter((w) => whats.has(w)).map((w) => WORDS[w]), n, cars: Array.from(cars).sort(), unknown };
+    return { list: Object.keys(WORDS).filter((w) => whats.has(w)).map((w) => WORDS[w]), n, cars: Array.from(cars).sort(), unknown, aside };
 }
 
 /** (report_uploads.js: tg/in/up/<id>.json is a hand-over; tg/papers.js: the bridge's jobs; report_papers.js settled(): which of them were taken over) */

@@ -1,12 +1,14 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Download, Upload } from 'lucide-react';
-import { csrfToken, useData } from '@/lib/api';
+import { csrfToken, HttpError, post, useData } from '@/lib/api';
 import { bytes, num, plural } from '@/lib/format';
 import type { Keep } from '@/lib/types';
 import { useApp } from '@/components/app-shell';
 import { EraseButton } from '@/components/erase';
 import { Failed, Figure, Loading, Note, PageHeader, Section } from '@/components/common';
 import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent } from '@/components/ui/dialog';
+import { TextField } from '@/components/ui/field';
 
 type Answer = { ok?: boolean; text?: string; n?: { trips: number; papers: number }; keys?: { cars: number; phones: number }; settings?: { tz: string; currency: string } | null; here?: { tz: string; currency: string } };
 
@@ -72,11 +74,77 @@ function Bring({ d, onDone }: { d: Keep; onDone: () => void }) {
   );
 }
 
+/** «Скачать всё»: the password again, as before a deletion; the server then names where the archive is, for one download. */
+function Take({ keys, onStart }: { keys: boolean; onStart: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [pass, setPass] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [fail, setFail] = useState<string | null>(null);
+  const ready = pass.length > 0 && !busy;
+  const show = (v: boolean) => {
+    if (busy) return;
+    setOpen(v);
+    setPass('');
+    setFail(null);
+  };
+  async function go() {
+    setBusy(true);
+    setFail(null);
+    try {
+      const r = await post('/ui/api/keep/export', JSON.stringify({ pass, keys }));
+      const a = (await r.json().catch(() => null)) as { ok?: boolean; text?: string; path?: string } | null;
+      if (r.ok && a?.ok && a.path) {
+        setOpen(false);
+        // (a download: the page stays where it is)
+        window.location.assign(a.path);
+        onStart();
+      } else setFail(a?.text || 'Сервер не принял запрос. Обновите страницу и попробуйте ещё раз.');
+    } catch (e) {
+      if (!(e instanceof HttpError)) setFail('Нет ответа от сервера. Попробуйте ещё раз.');
+    } finally {
+      setBusy(false);
+      setPass('');
+    }
+  }
+  return (
+    <>
+      <Button className="mt-5" onClick={() => show(true)}>
+        <Download /> Скачать всё
+      </Button>
+      <Dialog open={open} onOpenChange={show}>
+        <DialogContent
+          title="Скачать всё?"
+          actions={
+            <Button disabled={!ready} onClick={() => void go()}>
+              {busy ? 'Проверяю…' : 'Скачать'}
+            </Button>
+          }
+        >
+          <p className="text-muted-foreground text-sm">В архиве все ваши поездки и документы, поэтому сервер ещё раз спрашивает пароль.</p>
+          <form className="mt-5" onSubmit={(e) => { e.preventDefault(); if (ready) void go(); }}>
+            <TextField label="Пароль от сайта" type="password" autoComplete="current-password" value={pass} onChange={(e) => setPass(e.target.value)} />
+            <button type="submit" hidden />
+          </form>
+          {fail && <Note tone="warn" className="mt-4">{fail}</Note>}
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
 export default function DataPage() {
   const { data: d, error, reload } = useData<Keep>('/ui/api/keep');
   const { refreshApp } = useApp();
   const [keys, setKeys] = useState(false);
   const [gone, setGone] = useState(false);
+  // what the server said when the download began. The browser does not tell the page that one broke off: the server does, once it is over
+  const [taking, setTaking] = useState<Keep | null>(null);
+  useEffect(() => {
+    if (!taking) return;
+    if (d !== taking && d?.busy !== 'out') return setTaking(null);
+    const t = setTimeout(() => reload(true), 10000);
+    return () => clearTimeout(t);
+  }, [taking, d, reload]);
   const again = () => {
     reload(true);
     refreshApp();
@@ -112,9 +180,9 @@ export default function DataPage() {
         </label>
         {d.unknown.length > 0 && <Note tone="warn" className="mt-4 max-w-2xl">Этих файлов сервер не знает, в архив они не попадут: {d.unknown.slice(0, 10).join(', ')}{d.unknown.length > 10 ? ' и другие' : ''}.</Note>}
         {d.waiting > 0 && <Note tone="warn" className="mt-4 max-w-2xl">Ещё не прочитано и в архив не попадёт: {num(d.waiting)} {plural(d.waiting, 'документ или сообщение', 'документа или сообщения', 'документов или сообщений')} из приложения и Telegram. Подождите, пока они появятся в «Документах», и скачайте после этого.</Note>}
-        <Button asChild className="mt-5">
-          <a href={'/data/export' + (keys ? '?keys=1' : '')}><Download /> Скачать всё</a>
-        </Button>
+        {d.aside.length > 0 && <Note tone="warn" className="mt-4 max-w-2xl">Повреждённые файлы, которые сервер отложил, в архив не попадут: {d.aside.slice(0, 10).join(', ')}{d.aside.length > 10 ? ' и другие' : ''}. В них может оставаться и то, что вы уже удалили.</Note>}
+        {d.broke && <Note tone="warn" className="mt-4 max-w-2xl">Последнее скачивание оборвалось. {d.broke.text}</Note>}
+        <Take keys={keys} onStart={() => setTaking(d)} />
         <p className="text-faint mt-3 max-w-2xl text-xs">Последним в архиве идёт список файлов с контрольными суммами. Если загрузка оборвалась, скачайте ещё раз: половину другой сервер не примет.</p>
       </Section>
 

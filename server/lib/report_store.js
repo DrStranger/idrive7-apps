@@ -162,12 +162,16 @@ class RepStore {
     }
 
     readReport(car, trip) {
-        if (!F.CAR_RE.test(car) || !F.TRIP_RE.test(trip)) return Promise.resolve(null);
+        if (!F.CAR_RE.test(car) || !F.isTrip(trip)) return Promise.resolve(null);
         return IO.readJson(path.join(this.carDir(car), trip + '.json'), OWN_MAX);
     }
-    writeReport(car, trip, r) { return this.write(path.join(this.carDir(car), trip + '.json'), r); }
+    /** Rejects for a trip that has the name of one of the car's own files (format.js isTrip): one that came in before such names were refused. */
+    writeReport(car, trip, r) {
+        if (!F.isTrip(trip)) return Promise.reject(Object.assign(new Error('no name of a report'), { code: 'trip_name' }));
+        return this.write(path.join(this.carDir(car), trip + '.json'), r);
+    }
     /** A report that is one no more. Never rejects: without its entry in the index nothing shows it. */
-    async dropReport(car, trip) { if (F.CAR_RE.test(car) && F.TRIP_RE.test(trip)) await fsp.unlink(path.join(this.carDir(car), trip + '.json')).catch(() => {}); }
+    async dropReport(car, trip) { if (F.CAR_RE.test(car) && F.isTrip(trip)) await fsp.unlink(path.join(this.carDir(car), trip + '.json')).catch(() => {}); }
 
     async tyres(car) {
         const t = await IO.readJson(path.join(this.carDir(car), 'tyres.json'), OWN_MAX);
@@ -188,7 +192,7 @@ class RepStore {
         const why = r.why || 'broken';
         if (CANNOT.test(why)) throw Object.assign(new Error('health.json: ' + why), { code: why });
         const ix = await this.index(car);
-        const ids = Object.keys(ix.trips).filter((id) => { const b = ix.trips[id].basis; return !!b && b.calc >= Health.CALC && F.TRIP_RE.test(id); })
+        const ids = Object.keys(ix.trips).filter((id) => { const b = ix.trips[id].basis; return !!b && b.calc >= Health.CALC && F.isTrip(id); })
             .sort((a, b) => (ix.trips[a].sort || 0) - (ix.trips[b].sort || 0)).slice(-Health.TH.keep);
         const rows = [];
         for (const id of ids) {
