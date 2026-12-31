@@ -628,13 +628,14 @@ async function checkUpIdle() {
     });
     is([slow, (fs.statSync(upFile(idP + '-1.jpg')) || {}).size], [201, body.length], '7 ... one that comes in pieces, each sooner than that, for longer than that: taken whole');
     // past the time that a whole page has: the app's own words, nothing kept, and Node's two minutes are longer only meanwhile
+    ok(/^const UP_WHOLE_MS = 900000;/m.test(fs.readFileSync(path.join(ROOT, 'server/lib/app_web.js'), 'utf8')), '7 a page that keeps coming has 15 minutes, more than the 13 of the phone');
     const b = await world(null, { upIdleMs: 300, upWholeMs: 400 }), hb = () => bearer(b.k, 'image/jpeg'), idL = upId(), seen = new Set(), long = await new Promise((yes) => {
         const r = http.request({ host: '127.0.0.1', port: srv.port, method: 'POST', path: pagePath(idL, 1), headers: Object.assign({ 'content-length': 6000 }, hb()) }, (res) => { const l = []; res.on('data', (d) => l.push(d)); res.on('end', () => { clearInterval(t); yes([res.statusCode, Object.assign({}, JSON.parse(Buffer.concat(l))).error]); }); });
         const t = setInterval(() => { r.write(jpg('long', 10)); seen.add(srv.server.requestTimeout); }, 100);
         r.on('error', () => { clearInterval(t); yes([0, null]); });
     });
     await until(() => srv.server.requestTimeout === 120000);
-    is([long, upDir(), tmpFiles(), Array.from(seen).some((x) => x > 120000), srv.server.requestTimeout, (await upPage(b.k, idL, 1, jpg('after'))).status], [[429, 'busy'], [], [], true, 120000, 201], '7 ... one that takes longer than ten minutes: «busy» in the app\'s words, nothing kept, the slot free');
+    is([long, upDir(), tmpFiles(), Array.from(seen).some((x) => x > 120000), srv.server.requestTimeout, (await upPage(b.k, idL, 1, jpg('after'))).status], [[429, 'busy'], [], [], true, 120000, 201], '7 ... one that takes longer than a page may (15 minutes): «busy» in the app\'s words, nothing kept, the slot free');
     await world(null, { upIdleMs: 300 }).then((x) => { a.k = x.k; });
     // the body is whole and the server is the slow one (the reports' queue is busy): that clock is the body's alone, the answer still comes
     const rs2 = start.hook.rs, place = rs2.upPlace;

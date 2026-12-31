@@ -47,6 +47,7 @@
  *      The new page's block is not run: its source has the old page's labels and buttons word for word, posts the three
  *      forms only, and «Состояние» places it and reads itself again as the answer says.
  *  14. No text that a person reads names a path, a setting or a command (0.50.0, lib/help.js): the part of README that does, and that part is there.
+ *  15. Camera marks that cannot be read are not shown as none; each says whose it is; «Отклонить все» asks (0.50.0).
  */
 const fs = require('fs');
 const os = require('os');
@@ -465,6 +466,30 @@ function checkTexts() {
     ok(parts.size > 12 && !no.length, '14 every part of README that a text names is there (' + parts.size + ')', no.join(', '));
 }
 
+/** Camera marks and own cameras that cannot be read now are said to be so, on both pages, and not shown as none; when they are there, each says whose it is. */
+async function checkMarks() {
+    const dir = tmpDir(), inn = path.join(dir, 'cams', 'in'), file = (n) => path.join(inn, n);
+    fs.mkdirSync(inn, { recursive: true });
+    fs.mkdirSync(file('marks.json'));                  // (what no read can give, for root too)
+    fs.mkdirSync(file('manual.json'));
+    let srv = await start(dir);
+    let j = (await get(srv, '/ui/api/cams')).json, t = (await get(srv, '/cams?old=1')).text;
+    ok(j && j.marksTotal === null && j.manualTotal === null, '15 marks and own cameras that cannot be read: their number is not known, not 0', j && [j.marksTotal, j.manualTotal]);
+    ok(/Отметки сейчас не прочитать, они не пропали/.test(t) && /Свои записи сейчас не прочитать, они не пропали/.test(t) && !/Отметок нет/.test(t) && !/Своих записей нет/.test(t), '15 ... and the old page says so, not «Отметок нет»');
+    const tsx = fs.readFileSync(path.join(ROOT, 'server/web/src/pages/cams.tsx'), 'utf8');
+    ok(/marksTotal === null/.test(tsx) && /manualTotal === null/.test(tsx) && /Вернуть их к решению будет нельзя/.test(tsx), '15 ... the new page too; its «Отклонить все» asks first and says how many');
+    await srv.close();
+    fs.rmdirSync(file('marks.json'));
+    const mark = (id, car) => ({ id, car, t: Date.now() - 3600000, lat: 10.1, lon: 10.2, hdg: 90, kmh: 50, kind: 'camera', recv: Date.now() - 3600000, state: 'pending' });
+    fs.writeFileSync(file('marks.json'), JSON.stringify({ v: 1, marks: [mark('mark-0001', 'car-ui0001'), mark('mark-0002', 'car-ui0001'), mark('mark-0003', 'car-ui0002')] }));
+    srv = await start(dir);
+    j = (await get(srv, '/ui/api/cams')).json;
+    t = (await get(srv, '/cams?old=1')).text;
+    ok(j.marksTotal === 3 && j.marks.every((m) => /^car-ui000[12]$/.test(m.car)) && /car-ui0002/.test(t), '15 each mark says whose car it is from', [j.marksTotal, j.marks.map((m) => m.car)]);
+    ok(/Отклонить все от car-ui0001/.test(t) && /Вернуть их к решению будет нельзя/.test(t), '15 the old page\'s «Отклонить все» asks as well');
+    await srv.close();
+}
+
 async function main() {
     const t0 = Date.now();
     const dir = tmpDir();
@@ -825,6 +850,7 @@ async function main() {
 
     /* 14. the texts */
     checkTexts();
+    await checkMarks();
 
     /* 12. the login page and the page's tokens */
     await checkLogin();

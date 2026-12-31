@@ -147,6 +147,26 @@ async function checkSlowReader(big) {
     left.destroyed = true;
     left.go();
     is([await gone, left.writableEnded], [false, false], '1 ... he leaves: it ends there');
+    // twenty of them: no more than a few pieces of the text wait for each, and the parsed rows of one at a time
+    const at0 = await used(), many = Array.from({ length: 20 }, reader);
+    let peak = 0;
+    const watch = setInterval(() => { const m = process.memoryUsage(); peak = Math.max(peak, m.heapUsed + m.external - at0); }, 20), all = many.map(csv);
+    for (let i = 0; i < 9000 && !many.every((r) => r.waits()); i++) await sleep(20);
+    const still = (await used()) - at0;
+    many.forEach((r) => r.go());
+    const ends = await Promise.all(all), sums = new Set(many.map((r) => r.hash.digest('hex')));
+    clearInterval(watch);
+    ok(still < 32 * MiB && peak < 160 * MiB, '1 twenty such readers at once: under 32 MiB wait for them all, and it never takes more than 160 MiB', [still, peak]);
+    is([ends.every((x) => x === true), sums.size, many[0].n === free.n], [true, 1, true], '1 ... and each has it whole');
+    // what goes out is what the minute says, row after row; a damaged one is left out whole, though it breaks near its end
+    const text = zlib.gunzipSync(one.gz), p = F.parseSegment(text, { maxBytes: 64 * MiB }), out = [], sink = reader();
+    sink.stuck = false;
+    const write = sink.write;
+    sink.write = (x) => { out.push(x); return write(x); };
+    const two = Object.assign({}, tr, { segs: [Object.assign({}, tr.segs[0]), Object.assign({}, tr.segs[0], { seq: 1 })] }), cutGz = zlib.gzipSync(Buffer.concat([text.subarray(0, text.length - 40), Buffer.from([0xff, 0xfe]), Buffer.from(',x\n')]));
+    const fine = await T.writeCsv(sink, two, async (q) => (q ? cutGz : one.gz), { tz: 'UTC', unzipMax: 16 * MiB }), got = out.join('').split('\n');
+    const cells = (l) => l.split(',').slice(4).filter((x) => x !== '').join();
+    is([fine, p.ok, got.length - 2, p.rows.every((r, i) => cells(got[i + 1]) === r.slice(3).join() && got[i + 1].split(',')[2] === r[1])], [true, true, p.rows.length, true], '1 ... every row of the minute, none of a damaged one after it');
 }
 
 /* ---------------- 2. the space ---------------- */
