@@ -149,4 +149,4 @@ it twice is doing it once.
 
 ## Checks
 
-`node tools/keep_check.js` (some 25 minutes; `FUZZ=1000` makes section 22, 20 000 odd files that the judge lets in and every page after them, short; `SEED=` gives other ones); `node tools/keep_check.js --big 1000`: a 1 GB archive out of one process and into another, their highest resident memory.
+`node tools/keep_check.js` (some 15 minutes; `FUZZ=1000` makes section 22, 20 000 odd files that the judge lets in and every page after them, short; `SEED=` gives other ones); `node tools/keep_check.js --big 1000`: a 1 GB archive out of one process and into another, their highest resident memory.

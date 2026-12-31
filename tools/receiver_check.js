@@ -1360,9 +1360,9 @@ async function checkPrivacy() {
 
 const HEAP_LIMIT_MB = 40;      // the child's whole old space (--max-old-space-size)
 const HEAP_PEAK_MB = 32;       // what the page, the CSVs and the GPX may use at most
-const HEAP_PAGE_LIMIT_MB = 17; // the trip page alone: the idle program is 8 MB of it (0.43.0; at 12 one run in three died), the page some 6; one that held the 180 summaries at once never got through (0 of 8)
-const HEAP_PAGE_TRIES = 3;     // 0.48.0: the idle program is 9 MB, and on a busy machine a run in ten dies of its garbage; the one that never got through still fails three times.
-                               // 0.50.0: 17, the idle program is 9.4 MB; at 16 five runs in six died here, and as many of 0.49.0, at 17 none of six
+const HEAP_PAGE_LIMIT_MB = 20; // the trip page alone: the idle program is 9.4 MB of it, the page some 6. 16 until 0.50.0, where Node 24 took 5 of 8 runs and at 17 none, 0.49.0 the same; at 20 all of 8,
+                               // and none of 8 of a page that holds the 180 summaries at once
+const HEAP_PAGE_TRIES = 3;     // on a busy machine a run may die of its garbage; the one that never got through still fails three times
 
 async function checkMemory() {
     const dir = tmpDir();
