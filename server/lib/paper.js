@@ -26,6 +26,7 @@
  * seller may be called so); numbers are plausible, else null.
  */
 const Price = require('./fuel_price');
+const { CLOCK_MAX } = require('./shape');
 
 const KIND_RU = Object.freeze({ fuel: 'Заправка', service: 'Сервис', insurance: 'Страховка и регистрация', road: 'Дороги, парковка, штрафы', other: 'Другое' });
 const SERVICE_RU = Object.freeze({
@@ -416,6 +417,20 @@ function again(p, now) {
 
 /* ---------------- on the disk ---------------- */
 
+const text = (v) => v === undefined || v === null || (typeof v === 'string' && v.length <= 400);
+/** Is this a paper as paperOf() and withMine() leave it? Each field by CHECK; one that is not there is an old record's. (A day as some clock of a server may have let it in: shape.js. Texts by their length alone: what line() takes out has changed) */
+function keeps(p) {
+    if (!p || typeof p !== 'object' || Array.isArray(p) || !has(KIND_RU, p.kind)) return false;
+    const fine = (k) => !has(p, k) || CHECK[k](p[k], CLOCK_MAX) !== undefined, num = (v) => v === null || isNum(v), f = p.fuel, works = (k) => !has(p, k) || (Array.isArray(p[k]) && p[k].length <= 100 && p[k].every((c) => typeof c === 'string' && c.length <= 40));
+    return ['date', 'time', 'cur', 'total', 'odo', 'next', 'until'].every(fine) && ['title', 'seller', 'unclear'].every((k) => text(p[k])) && works('services') && works('works') && works('said') &&
+        (!has(p, 'items') || (Array.isArray(p.items) && p.items.length <= MAX.items && p.items.every((x) => !!x && typeof x === 'object' && typeof x.name === 'string' && text(x.name) && text(x.orig) && text(x.type) && (!has(x, 'qty') || num(x.qty)) && (!has(x, 'sum') || num(x.sum))))) &&
+        (f === undefined || f === null || (typeof f === 'object' && !Array.isArray(f) && ['litres', 'perL', 'sum'].every((k) => !has(f, k) || num(f[k])) && text(f.type))) &&
+        (!has(p, 'pages') || (Array.isArray(p.pages) && p.pages.length <= MAX.pages && p.pages.every((v) => Number.isInteger(v)))) &&
+        (!has(p, 'doubts') || (Array.isArray(p.doubts) && p.doubts.length <= MAX.doubts && p.doubts.every((d) => !!d && typeof d === 'object' && has(CHECK, d.field) && Array.isArray(d.values) && d.values.length <= MAX.values)));
+}
+/** What he typed ({ field: value }): each as typed() let it in. (`works`: stored() below) */
+const kept = (mine) => !!mine && typeof mine === 'object' && !Array.isArray(mine) && Object.keys(mine).every((k) => (has(CHECK, k) || k === 'works') && (mine[k] === null || (['title', 'seller'].indexOf(k) >= 0 ? text(mine[k]) : k === 'services' || k === 'works' ? Array.isArray(mine[k]) && mine[k].length <= 100 && mine[k].every((c) => typeof c === 'string' && c.length <= 40) : CHECK[k](mine[k], CLOCK_MAX) !== undefined)));
+
 /** The works that came with 0.43.0. 0.42.0 has no words for them: its answer of the papers would break the phone app, so a server put back to it must not meet them. */
 const LATER = ['belt', 'transfer_oil', 'axle_oil', 'coupling_oil', 'registration', 'vignette', 'insurance'], late = (c) => LATER.indexOf(c) >= 0;
 const KEPT = ['paper', 'read', 'mine'];
@@ -428,11 +443,33 @@ function stored(x) {
     const at = listed(x);
     return at.some((k) => x[k].services.some(late)) ? Object.assign({}, x, ...at.map((k) => ({ [k]: Object.assign({}, x[k], { services: x[k].services.filter((c) => !late(c)), works: x[k].services }) }))) : x;
 }
+/** What every paper and reading has had since the first version: a record without one of these is somebody else's, and the pages count on each being there. */
+const BARE = { title: null, date: null, time: null, seller: null, cur: null, total: null, odo: null, fuel: null, next: null, items: [], services: [], pages: [] }, NO_FUEL = { litres: null, perL: null, sum: null, type: null }, NO_ITEM = { orig: null, type: 'other', qty: null, sum: null };
+const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+const filled = (o, d) => { const miss = Object.keys(d).filter((k) => o[k] === undefined || (Array.isArray(d[k]) && !Array.isArray(o[k]))); return miss.length ? Object.assign({}, o, ...miss.map((k) => ({ [k]: d[k] }))) : o; };
+/** (a file that somebody else has written may have anything in these places; the pages count on lists and objects) */
+function sound(x) {
+    const y = {}, m = x.mine;
+    for (const k of ['paper', 'read']) {
+        if (!isObj(x[k])) continue;
+        let p = filled(x[k], BARE);
+        if (isObj(p.fuel) && filled(p.fuel, NO_FUEL) !== p.fuel) p = Object.assign({}, p, { fuel: filled(p.fuel, NO_FUEL) });
+        if (p.items.some((i) => !isObj(i) || filled(i, NO_ITEM) !== i)) p = Object.assign({}, p, { items: p.items.filter(isObj).map((i) => filled(i, NO_ITEM)) });
+        if (p !== x[k]) y[k] = p;
+    }
+    if (isObj(m)) for (const k of ['items', 'services']) if (m[k] !== undefined && !Array.isArray(m[k])) y.mine = Object.assign({}, y.mine || m, { [k]: [] });
+    if (!Array.isArray(x.files)) y.files = [];
+    if (typeof x.at !== 'number') y.at = typeof x.n === 'number' ? x.n : 0;
+    if (x.ok !== undefined && !(isObj(x.ok) && Array.isArray(x.ok.keys))) y.ok = undefined;
+    if (!(x.refuel === undefined || x.refuel === null || typeof x.refuel === 'object')) y.refuel = null;
+    return Object.keys(y).length ? Object.assign({}, x, y) : x;
+}
 /**
  * ... and read again. Under 0.42.0 he may have changed the works that he saw there: `services` is right about those, `works` about the others. What 0.42.0 makes
  * of a record that he corrects there is the reading with the values that it knows: his own last day and works are put back into their places.
  */
-function restored(x) {
+function restored(raw) {
+    const x = sound(raw);
     if (!listed(x).some((k) => has(x[k], 'works'))) return lastDay(x);
     const y = Object.assign({}, x), join = (all, seen) => all.filter((c) => late(c) || seen.indexOf(c) >= 0).concat(seen.filter((c) => all.indexOf(c) < 0));
     listed(x).forEach((k) => {
@@ -445,4 +482,4 @@ function restored(x) {
 }
 const lastDay = (x) => (x.mine && has(x.mine, 'until') && x.paper.until !== x.mine.until ? Object.assign({}, x, { paper: Object.assign({}, x.paper, { until: x.mine.until }) }) : x);
 
-module.exports = { stored, restored, SCHEMA, KIND_RU, SERVICE_RU, TYPES, MAX, WHY_RU, FIX_RU, WAIT_RU, FIELD, FUEL, LISTS, clean, again, line, typed, valueOf, whole, withMine, merge, has, same };
+module.exports = { keeps, kept, stored, restored, SCHEMA, KIND_RU, SERVICE_RU, TYPES, MAX, WHY_RU, FIX_RU, WAIT_RU, FIELD, FUEL, LISTS, clean, again, line, typed, valueOf, whole, withMine, merge, has, same };

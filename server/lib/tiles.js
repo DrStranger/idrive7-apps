@@ -115,11 +115,15 @@ class Tiles {
         if (REFUSED.length) this.log.warn('tiles_log', { msg: 'refused log fields: ' + REFUSED.join(',') });
     }
 
+    /** It is only a cache: whatever lies in its place, the server starts, if need be without a map (get() says 503 then). */
     async start() {
-        await Files.mkdirs(this.dir);
-        await Files.clearTmp(this.tmp);
-        await this.scan();
-        this.ready = true;
+        try {
+            await Files.folderAt(this.dir);
+            await fsp.access(this.dir, fs.constants.R_OK | fs.constants.W_OK | fs.constants.X_OK).catch(() => Files.workFolder(this.dir));
+            await Files.clearTmp(this.tmp);
+            await this.scan();
+            this.ready = true;
+        } catch (e) { this.log.error('tiles_off', { code: e.code || 'error' }); }
         this.timer = setInterval(() => this.summary(), SUMMARY_MS);
         if (this.timer.unref) this.timer.unref();
     }
@@ -211,7 +215,7 @@ class Tiles {
         try {
             const st = await fsp.lstat(f);
             if (!st.isFile()) return null;
-            const m = JSON.parse(await fsp.readFile(f.replace(/\.png$/, '.json'), 'utf8'));
+            const m = JSON.parse(await Files.read(f.replace(/\.png$/, '.json'), 'utf8'));
             return m && typeof m === 'object' && typeof m.exp === 'number' ? m : { exp: 0 };
         } catch (e) { return null; }
     }

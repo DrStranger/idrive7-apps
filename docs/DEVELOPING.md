@@ -49,7 +49,7 @@ scripts/          deploy.sh pushes layout files to the car over SSH
 docs/             DEVELOPING.md (this), F_SERIES_HUD.md (the 480x240 HUD), CONTROL.md (how «Карта» talks to Maps on
                   cluster: its sockets, the exact bytes, what is never sent)
 docs/images/      the screenshots and GIFs in the READMEs, taken from the bench
-mgu-repo.json     tells the Store how to build the apps
+mgu-repo.json     tells the Store how to build the apps, and which files each one is made of (below, "Whom a push offers")
 ```
 
 ## Build
@@ -95,6 +95,18 @@ the setting `uiLanguage` (As in iDrive / Русский / English) fixes one ove
 script, so `kit/localization` is in that list; an English build without `kit/localization/hmi-locales` stops (the Store
 then builds again from the whole repository) rather than make a package that stays English. A new folder the build
 reads goes in that list too; `node kit/tools/test_hmi_language.js --build` builds in a copy holding only those paths.
+
+**Whom a push offers:** the Store offers an installed app again, under the same number, when a file of its folder, of its
+`build.shared` or its build script has changed, or its own entry in `mgu-repo.json`. And it does so in vain: its deploy
+tool leaves an app of the same number as it is. So Faults has an entry of its own (`components`) that names the few files
+of `shared/` it uses, and is left out of `apps` (`exclude`); a file it starts to use goes in `app.json` and in that entry,
+and a change of one it uses, `kit/runtime` included, needs a new number. An edit of an entry offers its apps as well and
+needs their new numbers, for `apps` those of every app it lists, `exclude` included: `cat_link` is there before the app
+is. Before a push this check fails for each app that changed and has no higher number:
+
+```sh
+python3 tools/store_list_check.py --since <the last push>   # each list against what the build reads; whom the push offers
+```
 
 **Letters:** the kit's `label` and `bold` atlases (`kit/runtime/fonts/`) have Cyrillic and the page's other characters
 (« » № − ›; the arrows ← ↑ → ↓ in them are empty boxes from the original bake: don't use them, draw shapes). After
@@ -189,6 +201,9 @@ none does it for the first time on the road, and that one which did it does not 
 - **Without it nothing of ours is drawn**: an engine is not made when the guard did not start.
 - **The sign of a restart is the display service going** (`unavailable` on a target that had been there). The connections stay open then, for
   seconds, and are closed by the renderer later; a closed connection alone is the renderer, not the cluster.
+- **`idle` hides it**: of a target that nobody has content for cluster-render says `idle`, also while the display service is away, and
+  `unavailable` as soon as somebody wants it. So `unavailable` after an `idle` that was there while the car is off or switching is a service not there yet, as at a switch-on (hud.js, `displayUp`); after
+  any other `idle` it is a loss.
 - **Which themes need no trial** is `shared/theme_load.js`, made by `tools/theme_load.js` from what the engine really sends. Run it after any
   change of a theme or a shader and commit the table (`theme_guard_check` fails on a stale one). A "yes" is a theme of its list RAN whose
   shaders are those that ran on a car; a theme that has run since gets its line there (`--srcs`).
@@ -204,6 +219,9 @@ none does it for the first time on the road, and that one which did it does not 
   been up for a minute. Once in `GRACE_MS` for a theme (`_grace`). A theme younger than a minute under the car's own switching is held, not refused.
   When the head unit took the picture first there is no verdict on an old one, and a young one that had passed comes back once in `GRACE_MS`; the phone's map leaving makes no
   theme young, unless it has another layout for the map (M) and goes up anew.
+- **After a loss without a verdict** cluster-render lets the apps back one at a time and closes our connections for that in the moment the display is back: the first
+  close of each engine within two minutes is a part of that loss (`_turn`), but not once a picture of ours has been on the glass since (`_seen`): that is a crash. Times that a night must not shrink go by `/proc/uptime` (`_gap`): the steady clock stands in a sleep.
+- **A layer that cluster-render refuses** comes as `error` with op `layer`, whatever its kind: the end of a trial, and of a theme that stands on it (hud.js `VITAL`).
 - What a car passed or refused is in `<data>/guard/state.json`, with the fingerprint of the theme: a changed theme is a new one.
 - The page's words are in `shared/page_guard.js`. They say what was seen, and no more.
 
@@ -314,7 +332,8 @@ left out and never stops the engines.
 - `shared/sig_probe.js` (SigProbe) with `shared/lazy_watch.js` (LazyWatch): a field is watched only when
   `hub.loadConfig(iface)` has it. The new `_optional` interfaces (Light, VehicleStabilizationManagement) are watched
   15 s after `start()` and after every watch the hub began has settled, with the breaker `data/.sig-newwatch` (the app
-  version) written before they are queued and removed once they settle: an init that never ends is left out on the
+  version) written before they are queued and removed once they settle, or when the app ends in the ordinary way
+  (exit code 0) within 10 s of it: an init that never ends is left out on the
   next starts until the page's «Проверить снова» or another version; a breaker that cannot be written keeps them out
   of that start too. The engines hand it their drives (`hud.js`
   `_trip` -> `onDrive`); the page's developer details show `rows()` in the «Сигналы» tab. Its log lines start with
@@ -326,7 +345,7 @@ node tools/runs_check.js         # the timer on synthetic drives (rates, bursts,
                                  # samples, sleeps, the wall clock moved)
 node tools/sig_check.js          # every sig line and limit, the lazy group and its breaker; I3 / I6: main.js itself
                                  # with both engines, the timer and the probe on a 23-minute test drive
-node kit/tools/test_settings.js  # the kit's settings store: torn, empty and missing files, a full disk, the write order
+node kit/tools/test_settings.js  # the kit's settings store: torn, empty and missing files, a full disk, the write order and the tries again
 ```
 
 ## Layouts

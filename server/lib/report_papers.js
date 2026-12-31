@@ -72,6 +72,7 @@ const Terms = require('./terms');
 const Pay = require('./report_price');
 const X = require('./report_text');
 const F = require('./format');
+const Shape = require('./shape');
 const { PAGE_RE, UP_RE } = require('./report_store');
 
 const HOUR = 3600000, DAY = 86400000;
@@ -100,6 +101,20 @@ const dotsIn = (rows) => [].concat(...rows.map((r) => [[r.start, r.odo0], [r.end
 const sureOdo = (x) => x.paper.odo !== null && (Paper.has(x.mine, 'odo') || X.confirmed(x).indexOf(X.odoKey(x.paper.odo)) >= 0);
 const recordsOf = (list, car) => list.filter((x) => x.car === car).map((x) => ({ id: x.id, paper: x.paper, chosen: !!x.mine && Paper.has(x.mine, 'services'), sure: sureOdo(x), src: x.src }));
 const isN = (v) => Number.isSafeInteger(v) && v > 0 && v < N_MAX;
+
+/** What is no time of the clock but counts like one (a record's rev) may lie this far up at the most: the next one must still be a number that the app gives back. */
+const REV_MAX = N_MAX / 10, STATE = Shape.opt(Shape.str(4000)), KEYS = Shape.list(Shape.str(200), 200);
+const RECORD = Shape.obj({ id: Shape.str(20), n: isN, k: Shape.whole(1, 999), paper: Shape.isObj }, {
+    last: isN, car: Shape.opt(Shape.str(32, F.CAR_RE)), at: Shape.opt(Shape.time), note: Shape.opt(Shape.str(4000)), files: Shape.list(Shape.str(40, PAGE_RE), 100), re: Shape.opt(Shape.str(200)), rev: Shape.whole(0, REV_MAX), top: Shape.whole(0, 999),
+    refuel: Shape.opt(Shape.obj({ odo: Shape.opt(Shape.num), lo: Shape.opt(Shape.num), t: Shape.opt(Shape.time) })), cut: Shape.list(Shape.any, 1000), up: Shape.str(32, UP_RE), said: Shape.str(32, UP_RE), src: Shape.str(16), table: STATE, line: STATE,
+    mineAt: Shape.dict(Shape.time, 40), asRead: KEYS, from: Shape.isObj, fwd: Shape.yes, was: Shape.list(isN, WAS_KEEP), ok: Shape.obj({}, { at: Shape.time, keys: Shape.list(Shape.str(200), OK_KEYS) })
+});
+/** papers/index.json as it is written here: every record under the id that its numbers make, every paper as paper.js keeps one, and the numbers within what the bridge and the app count with. */
+function soundFile(v) {            // (`seen` is not looked at: an import counts it again, keep_in.js)
+    if (!Shape.obj({ papers: Shape.list(RECORD, KEEP) }, { done: Shape.list(Shape.whole(0, N_MAX - 1), KEEP), gone: Shape.list(Shape.whole(0, N_MAX - 1), GONE_KEEP) })(v) || v.v !== 1) return false;
+    const ids = new Set();
+    return v.papers.every((x) => x.id === x.n + '-' + x.k && !ids.has(x.id) && !!ids.add(x.id) && Paper.keeps(x.paper) && (x.read === undefined || Paper.keeps(x.read)) && (x.mine === undefined || Paper.kept(x.mine)));
+}
 
 function termsOf(v) {
     const list = typeof v === 'object' && typeof v.car === 'string' && F.CAR_RE.test(v.car) ? Terms.clean(v.list) : null;
@@ -742,4 +757,4 @@ function make(o) {
     return { goneNow, unread, changed, step, sweep, remove, edit, confirm, recent, paperAt, tell, paid, looks, service, jobs, settled: async (j) => { const all = await rs.papers(); return settled(all, all.done, j); } };
 }
 
-module.exports = { make, jobsOf, odoAt, dotsIn, recordsOf, KEEP, revOf };
+module.exports = { soundFile, make, jobsOf, odoAt, dotsIn, recordsOf, KEEP, revOf };

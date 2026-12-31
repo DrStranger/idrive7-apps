@@ -34,6 +34,7 @@ const BALKANS = ['RS', 'HR', 'BA', 'ME', 'MK', 'AL', 'XK', 'SI', 'BG', 'RO', 'GR
  * role: merge.js gives it a group only where no other source has a camera near. */
 const ROLE_RANK = { own: 0, official: 1, curated: 2, osm: 3, paid: 3.5, other: 4 };
 const ADD_RANK = 5;
+const REFRESH_MAX = 1e9;
 /**
  * The caps (bytes) of the builder's files the receiver reads (data/cams/out): what the real files need with room to
  * spare, no more, because dense JSON swells about 22 times when parsed (review S-2 of 17.12.2026). The builder warns
@@ -73,7 +74,8 @@ function cleanSettings(raw) {
     (Array.isArray(o.accept) ? o.accept : []).slice(-50).forEach((a) => {
         if (a && SRC[a.source] && (CC_RE.test(a.cc) || a.cc === '*') && HELD_RE.test(String(a.held))) out.accept.push({ source: a.source, cc: a.cc, held: a.held });
     });
-    if (Number.isInteger(o.refresh_n) && o.refresh_n >= 0) out.refresh_n = o.refresh_n;
+    // (counted up by his own presses: one near the end of the numbers came from elsewhere, and no press would ever be more)
+    if (Number.isInteger(o.refresh_n) && o.refresh_n >= 0 && o.refresh_n <= REFRESH_MAX) out.refresh_n = o.refresh_n;
     return out;
 }
 
@@ -214,7 +216,7 @@ const isAddOnly = (source) => !!(SRC[source] && SRC[source].addOnly);
 const isDayList = (source) => !!(SRC[source] && SRC[source].lifetimeH);
 
 module.exports = {
-    OUT_MAX,
+    OUT_MAX, REFRESH_MAX,
     COUNTRIES, SOURCES, BY_CC, SRC, MODES, TYPES, KINDS, BALKANS, CC_RE, SRC_RE, HELD_RE, MAN_RE, MARK_RE, CAR_RE, TRIP_RE, SET_RE,
     ROLE_RANK, ADD_RANK, cleanSettings, effective, guessCountry, candidates, countryByGrid, parsePoint, cleanManual, cleanManualItem, cleanMarks, cleanMark, cleanPlace, markKey, rank, role, isFile, isPaid, isAddOnly, isDayList, r6
 };

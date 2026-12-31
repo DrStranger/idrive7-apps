@@ -22,7 +22,7 @@
  *                   opts.parked (() -> true when the car is parked: the lever in P) its native step also waits until
  *                   the car is parked then (15 s after the press it may have driven off: a hang there would hold the
  *                   engine units' values for the rest of the drive)
- *   pos.stop()
+ *   pos.stop(code)  the process's end, its exit code (lazy_watch.js stop)
  *
  * The breakers, a snapshot (once, in the constructor: main.js makes this before the recorder starts, so it sees an old
  * data/rec/.newwatch before the recorder removes it): <data>/.cams-poswatch (ours, written by lazy_watch.js just before
@@ -244,14 +244,14 @@ class Position {
     }
 
     /** The process's end: the timers and the lazy watch stop; values are ignored from now on. Twice is once. */
-    stop() {
+    stop(code) {
         if (this.stopped) return;
         this.stopped = true;
         this.wanted = false;
         try {
             this._joinStop();
             if (this.gateTimer) { try { this.clearTimeout(this.gateTimer); } catch (e) { /* gone */ } this.gateTimer = null; }
-            if (this.lazy) this.lazy.stop();
+            if (this.lazy) this.lazy.stop(code);
             this.listeners = [];
         } catch (e) { this._err('stop', e); }
     }

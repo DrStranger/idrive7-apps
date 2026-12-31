@@ -24,11 +24,11 @@
 const RealTimeout = global.setTimeout, realNow = Date.now;
 let installed = null;
 
-/** The clock: Date.now, process.hrtime and the timers, moved only by tick(ms). */
+/** The clock: Date.now, process.hrtime and the timers, moved only by tick(ms). creep(true): hrtime also moves by a microsecond with every look at it, for a real one never says the same twice. */
 function clock() {
     if (installed) return installed;
     const START = Date.UTC(2026, 11, 25, 19, 10, 0);
-    let now = START, seq = 0, wall = 0;
+    let now = START, seq = 0, wall = 0, creeps = false, looks = 0;
     const q = new Map();
     class Handle { constructor(id) { this.id = id; } ref() { return this; } unref() { return this; } hasRef() { return false; } }
     const add = (fn, ms, args, every) => { const id = ++seq, d = Math.max(1, Number(ms) || 0); q.set(id, { at: now + d, ms: d, fn, args, every }); return new Handle(id); };
@@ -38,7 +38,7 @@ function clock() {
     global.clearTimeout = clear; global.clearInterval = clear;
     Date.now = () => now + wall;
     process.hrtime = (prev) => {
-        const ms = now - START + 1e6, s = Math.floor(ms / 1000), ns = Math.round((ms - s * 1000) * 1e6);
+        const ms = now - START + 1e6 + (creeps ? ++looks : looks) / 1000, s = Math.floor(ms / 1000), ns = Math.round((ms - s * 1000) * 1e6);
         if (!prev) return [s, ns];
         const ds = s - prev[0], dns = ns - prev[1];
         return dns < 0 ? [ds - 1, dns + 1e9] : [ds, dns];
@@ -48,6 +48,7 @@ function clock() {
         START, flush, now: () => now,
         /** the head unit's time set by GPS: only Date.now jumps */
         setWall(ms) { wall = ms; },
+        creep(on) { creeps = on; },
         timers: () => q.size,
         /** the event loop stands still for ms: time passes, no timer and no event is served */
         stall(ms) { now += ms; },

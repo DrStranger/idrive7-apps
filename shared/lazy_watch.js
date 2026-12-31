@@ -6,7 +6,7 @@
  *       minDelayMs: 15000, watchdogMs: 30000, onChange });
  *   lazy.start()            once: nothing before it; a second call does nothing
  *   lazy.state(name)        'off' | 'waiting' | 'pending' | 'ok' | 'error' | 'skipped' | 'hung' | 'absent'
- *   lazy.hung, lazy.skipped, lazy.retry(), lazy.joinNow(), lazy.stop()
+ *   lazy.hung, lazy.skipped, lazy.retry(), lazy.joinNow(), lazy.stop(code)
  *
  *   list:  [{ name, iface, inst, handlers }]   new interfaces (de.bmw.body.Light, ...VehicleStabilizationManagement)
  *   joins: [{ name, iface, inst, handlers }]   watches someone else already runs (nav.js's lanes): joined, never begun
@@ -30,6 +30,9 @@
  * What stays a risk: an init that never settles still holds the queue behind it until the app restarts (the watchdog
  * only says so, the breaker keeps it from happening twice). An entry whose fields the unit's config lacks
  * (hub.loadConfig: what the installer generated for this car) is 'absent' and never watched: no init at all.
+ * stop(code), the process's exit code: an ordinary end (0) up to END_MS after the list was queued takes this run's own
+ * file away (the app was ended while the watches were being made, nothing hung: 0.45.3). Any other end leaves it: a kill, an error
+ * (1), one that came later (watches take a second or so: longer is a hang, though the watchdog has not spoken yet).
  *
  * Never throws to a caller or into a timer. Plain Node 8 (the car's 8.16.2), core modules only.
  */
@@ -37,6 +40,7 @@ const path = require('path');
 
 const QUIET = { info() {}, warn() {}, error() {}, debug() {} };
 const MAX_ROUNDS = 20;
+const END_MS = 10000;            // stop(0) this long after the list was queued: the watches were still being made
 
 const isObj = (o) => !!o && typeof o === 'object';
 const thenable = (p) => !!p && (typeof p === 'object' || typeof p === 'function') && typeof p.then === 'function';
@@ -124,8 +128,10 @@ class LazyWatch {
         });
     }
 
-    stop() {
+    /** The process's end; code 0, soon after the list was queued: its breaker goes (see the top). */
+    stop(code) {
         this.stopped = true;
+        try { if (code === 0 && this.queuedAt !== null && !this.hung && this.mono() - this.queuedAt < END_MS) this._removeBreaker(); } catch (e) { this._err('stop', e); }
         if (this.timer) { try { this.clearTimeout(this.timer); } catch (e) { /* gone */ } this.timer = null; }
         if (this.dog) { try { this.clearTimeout(this.dog); } catch (e) { /* gone */ } this.dog = null; }
     }
@@ -263,4 +269,5 @@ class LazyWatch {
 }
 
 LazyWatch.MAX_ROUNDS = MAX_ROUNDS;
+LazyWatch.END_MS = END_MS;
 module.exports = LazyWatch;

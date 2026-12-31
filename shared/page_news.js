@@ -45,6 +45,19 @@ function menu() {
 // 0.38: they never speak of removing the old map app: only the card on the main screen does, once it is safe (page_status.js)
 const NEWS = [
     {
+        v: '0.45.3',
+        head: () => L('themes stay after a switch-on, cameras no longer get lost'),
+        items: () => [
+            [L('Switching the car on or a night\'s sleep no longer takes the themes off'), L('Before, the app could take that for a failure of the displays')],
+            [L('A camera stays on the display at a roundabout, in a bend and under hard braking'), L('The average speed on a section counts a long rest too')],
+            [L('Limits and speeds of the cameras are in mph if you chose mph'), L('You choose it here: {0}', menu('More', 'Car and units'))],
+            [L('Did a setting not get saved? The main screen says so'), L('The app tries to save it again by itself')],
+        ],
+        todo: () => [
+            L('Switch the car on after a night: did your themes come back by themselves?'),
+        ],
+    },
+    {
         v: '0.45.2',
         head: () => L('a trial\'s demo drive goes on after a BMW message'),
         items: () => [
@@ -69,19 +82,6 @@ const NEWS = [
         todo: () => [
             L('Stopped, with the lever in P: connect the phone, pick a theme and wait 60 seconds'),
             L('Warnings about the brakes or the assistants still there after a night? Have a workshop look'),
-        ],
-    },
-    {
-        v: '0.45',
-        head: () => L('the themes follow the drive mode, and a new {0}', L('Map')),
-        items: () => [
-            [L('SPORT turns the themes red, SPORT PLUS orange, ECO PRO blue, at once'), L('It goes off here: {0}', menu('More', 'Themes by mode'))],
-            [L('The {0} theme is new: the phone\'s map up to the edge, the numbers on it', L('Map')), L('On the cluster card: its arrows or its picture')],
-            [L('Every theme gone over: larger figures, words in your language, low fuel in amber'), L('Nothing to set up')],
-        ],
-        todo: () => [
-            L('Parked: press SPORT, then ECO PRO. Do the colours change?'),
-            L('Install Faults in the Store: now it fits'),
         ],
     },
 ];

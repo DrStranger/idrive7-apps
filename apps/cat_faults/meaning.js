@@ -7,6 +7,7 @@
  */
 const T = require('./fault_table');
 const EN = require('./words_en');
+const RU = require('./words_ru');
 
 const hex = (n) => n.toString(16).toUpperCase().padStart(2, '0');
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -18,7 +19,7 @@ const ENGINE = Object.freeze([18, 19]);
 /** { name, short } of unit a in lang ('ru' | 'en'); a unit not in the table: name null. */
 function unit(a, lang) {
     const u = has(T.UNITS, a) ? T.UNITS[a] : null;
-    return { name: u ? (lang === 'ru' ? u.ru : EN.UNITS[a]) : null, short: u ? u.short : null, hex: '0x' + hex(a) };
+    return { name: u ? (lang === 'ru' ? (has(RU.UNITS, a) ? RU.UNITS[a] : u.ru) : EN.UNITS[a]) : null, short: u ? u.short : null, hex: '0x' + hex(a) };
 }
 
 /** The table's key for an entry: the second engine unit has the first one's codes. */
@@ -35,7 +36,7 @@ function keyOf(a, code) {
  */
 function meaning(e, lang, texts) {
     const k = keyOf(e.a, e.code), worry = e.st & 0x81 && SAFETY.indexOf(e.a) >= 0 ? 'soon' : null;
-    if (k) { const c = T.CODES[k]; return { text: lang === 'ru' ? c.ru : EN.CODES[k], sure: c.sure, care: worry || c.care, by: 'table', of: null }; }
+    if (k) { const c = T.CODES[k]; return { text: lang === 'ru' ? RU.say(c.ru) : EN.CODES[k], sure: c.sure, care: worry || c.care, by: 'table', of: null }; }
     const id = e.a + ':' + e.code, s = texts && has(texts, id) ? texts[id] : null;
     if (s) return { text: s.ru, sure: s.sure, care: worry || s.care, by: 'server', of: s.by || null };
     return { text: null, sure: null, care: worry, by: null, of: null };

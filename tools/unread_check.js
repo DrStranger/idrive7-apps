@@ -65,7 +65,7 @@ async function telegram() {
             const m = q.url.split('/').pop(), j = (() => { try { return JSON.parse(b); } catch (e) { return {}; } })();
             const out = (x) => { r.setHeader('content-type', 'application/json'); r.end(JSON.stringify({ ok: true, result: x })); };
             if (m === 'getMe') return out({ id: 1, username: 'made_up_bot' });
-            if (m === 'getUpdates') { const l = s.up.filter((u) => u.update_id >= (j.offset || 0)); return l.length ? out(l) : setTimeout(() => out([]), 50); }
+            if (m === 'getUpdates') { const l = s.up.filter((u) => u.update_id >= (j.offset || 0)).slice(0, j.limit || 100); s.most = Math.max(s.most || 0, l.length); return l.length ? out(l) : setTimeout(() => out([]), 50); }
             if (m === 'sendMessage') { if (s.down) { r.statusCode = 502; return r.end('{}'); } s.sent.push(j); return out({ message_id: s.sent.length }); }
             return out(true);
         });
@@ -280,6 +280,18 @@ async function checkChat() {
     b = bridge(dir, tg);
     await sleep(300);
     ok(await bind(srv, dir, tg, 222) && fs.existsSync(f + '.bad2'), '4 broken once more: a new code lets go of it too');
+    // what waits at Telegram while the chat is not known: at most a hundred notes at once, in memory only
+    await b.close();
+    cut(f);
+    b = bridge(dir, tg);
+    await sleep(300);
+    for (let i = 0; i < 60; i++) tg.write(444, '/start 0000 ' + (1000 + i));
+    await RC.formPost(srv, '/tg/unbind', {});
+    ok(await until(() => b.state.hold && b.state.hold.size === 60), '4 many notes wait for him: each is looked at once', b.state.hold && b.state.hold.size);
+    for (let i = 0; i < 90; i++) tg.write(555, 'x'.repeat(3000));
+    ok(await until(() => offset() === tg.n + 1), '4 ... over a hundred: they are read as always, for his own could be behind them', [offset(), tg.n]);
+    is([b.state.hold, tg.most <= 100, fs.statSync(path.join(dir, 'tg', 'out', 'state.json')).size < 16384], [null, true, true], '4 ... never more than a hundred at once, and nothing of them on the disk');
+    ok(await bind(srv, dir, tg, 222), '4 ... and he can bind his chat');
     await b.close();
     await srv.close();
     tg.stop();
@@ -318,8 +330,9 @@ async function checkClock() {
     await srv.close();
     // BMW's own list
     const L = { v: 1, car: 'ab'.repeat(8), at: T0, n: 1, whole: true, base: true, seen: { '18:100001': { first: T0 - 40 * DAY, last: T0, gone: null } } };
-    is([FB.cleanLedger(L, T0 - HOUR), FB.cleanLedger(L, T0).at], [FB.cleanLedger(L, T0), T0], '5 BMW\'s list with our clock an hour behind: whole');
-    const back = FB.cleanLedger(L, T0 - 2 * DAY);
+    const read = (now) => FB.settle(FB.cleanLedger(L), now);
+    is([read(T0 - HOUR), read(T0).at], [FB.cleanLedger(L), T0], '5 BMW\'s list with our clock an hour behind: whole');
+    const back = read(T0 - 2 * DAY);
     is([back.at, back.seen['18:100001']], [T0 - 2 * DAY, { first: T0 - 40 * DAY, last: T0 - 2 * DAY, gone: null }], '5 ... written with a clock days ahead: its times are of now');
     ok(FC.cleanMemory({ v: 1, car: CAR, last: { at: 1, t: null, got: 9e15 }, units: {}, seen: {} }, CAR, T0).last === null, '5 a time of no century is still no memory');
 }

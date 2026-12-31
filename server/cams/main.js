@@ -1653,7 +1653,8 @@ async function start(opts) {
         if (st.next_expiry && cfg.now() >= st.next_expiry) dirty = true;
         const filesMoved = await filesStep(inp, dirty || !st.pass_at, null, true);
         const force = new Set();
-        if (st.applied.refresh_n === null) st.applied.refresh_n = inp.settings.refresh_n;
+        // (less than before: «Удалить всё» or an archive began the count anew)
+        if (st.applied.refresh_n === null || inp.settings.refresh_n < st.applied.refresh_n) st.applied.refresh_n = inp.settings.refresh_n;
         if (inp.settings.refresh_n > st.applied.refresh_n) {
             st.applied.refresh_n = inp.settings.refresh_n;
             jobsOf(inp.eff).forEach((j) => { if (S.BY_CC[j.cc].tier <= 2) force.add(j.key); });

@@ -411,7 +411,7 @@ async function checkPages() {
     await send(oilOf('2026-12-10', 40500, { seller: '<b>Evil</b> & Co', next_service: { km: 41100, date: '' } }));
     await send(paper({ kind: 'service', date: '2026-12-09', odometer_km: 40480, services: ['brake_pads'], items: [work('Замена колодок <script>x</script>')] }));
     const j = await RC.get(srv, '/ui/api/health'), a = await app('health');
-    is([j.status, JSON.stringify(Object.assign({}, j.json, { cars: undefined })) === JSON.stringify(a.json), j.json.cars], [200, true, [CAR]], '6 /ui/api/health: the app\'s answer, and the cars');
+    is([j.status, JSON.stringify(Object.assign({}, j.json, { cars: undefined, counting: undefined })) === JSON.stringify(a.json), j.json.cars, j.json.counting], [200, true, [CAR], 0], '6 /ui/api/health: the app\'s answer, the cars, and how many trips are still being counted');
     is([(await RC.get(srv, '/ui/api/health', { auth: null })).status, (await RC.request(srv, { path: '/ui/api/health' })).status], [(await RC.get(srv, '/ui/api/car', { auth: null })).status, 401], '6 ... behind the login');
     const p = (await RC.get(srv, '/car/health')).text;
     ok(p.indexOf('<h1>Техсостояние</h1>') > 0 && /<td>Масло и фильтр/.test(p) && p.indexOf('&lt;b&gt;Evil&lt;/b&gt; &amp; Co') > 0 && p.indexOf('<b>Evil') < 0 && p.indexOf('<script>x') < 0, '6 the old page: the rows, the history; markup of a paper is text', p.slice(p.indexOf('<main>'), p.indexOf('<main>') + 900));

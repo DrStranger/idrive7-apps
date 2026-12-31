@@ -252,7 +252,7 @@ async function reasons() {
     for (const s of [422, 400, 413]) {
         const at = T0 + s; w.put(Object.assign({}, LONG, { at })); w.job._look(); w.other.take(() => true); const before = w.other.why('18:140110', at);
         w.answers.push({ status: s }); await w.turn(); w.other.take(() => true); shift += 3 * HOUR; w.job._look(); w.other.take(() => true);
-        ok(before === 'wait' && w.other.why('18:140110', at) === 'refused' && w.other.why('18:140110', at + 1) === 'wait' && w.jobs[0].dueIn() === null && JSON.parse(fs.readFileSync(w.in, 'utf8')).texts['64:80402F'].ru === 'Проба', s + ': refused, and said so');
+        ok(before === 'wait' && w.other.why('18:140110', at) === 'refused' && w.other.why('18:140110', at + 1) === 'nobody' && w.jobs[0].dueIn() === null && JSON.parse(fs.readFileSync(w.in, 'utf8')).texts['64:80402F'].ru === 'Проба', s + ': refused, and said so; of a newer list that nobody has looked at for three hours, not that it waits for the internet');
     }
     let r = world({ dir: w.dir }).start();
     ok(r.other.take(() => true) && r.other.why('18:140110', T0 + 413) === 'refused', '... after a restart too');

@@ -66,7 +66,7 @@ class Page {
         if (ctx.onLayout) ctx.onLayout(() => this.kick());
         if (ctx.settings.onChange) ctx.settings.onChange(() => this.kick());
         ['BTN_READ', 'BTN_PAGE', 'BTN_SETTINGS'].forEach((b) => { if (ctx.hideButton) ctx.hideButton(b); });
-        ctx.ui.onClick('BTN_READ', () => { if (!this.m.cannotRead()) this.m.read(); });
+        ctx.ui.onClick('BTN_READ', () => { if (!this.m.cannotRead()) this.m.read('reading', true); });
         ctx.ui.onClick('BTN_PAGE', () => this.turn());
         if (ctx.onBack) ctx.onBack(() => this.back());
         if (ctx.ui.onFocus) ctx.ui.onFocus((name, on) => { if (!on) this.letGo(); this.kick(); });
@@ -240,7 +240,7 @@ class Page {
         const m = this.m, h = 72, gap = 12;
         let y = bottom - 3 * h - 2 * gap - 10;
         const text = no === 'moving' ? L('notMoving') : reading ? L('reading') : r ? L('readAgain') : L('read');
-        this.button(cv, LX, y, LW, h, text, () => m.read(), 'read', { primary: !no, disabled: !!no, size: 22 });
+        this.button(cv, LX, y, LW, h, text, () => m.read('reading', true), 'read', { primary: !no, disabled: !!no, size: 22 });
         y += h + gap;
         if (r && r.list.length) S.danger(this, cv, LX, y, LW, h, L(r.list.some((x) => x.st & 0x81) ? 'clearEvery' : 'clearAll'), () => this.ask('all'), 'clear', { disabled: !!m.busy || no === 'moving', size: 22 });
         else if (m.demo) this.button(cv, LX, y, LW, h, L('endExample'), () => { m.endDemo(); this.home(); }, 'endexample', { size: 22 });
@@ -610,7 +610,7 @@ class Page {
         else if (!r.ok) line(L(r.why === 'silent' ? 'unitQuiet' : 'unitLater'));
         else if (r.none) line(L('unitNothing'));
         else {
-            const row = (name, b) => { if (y < bottom - 16) { const w = this.tx(cv, L(name), X + 24, y, SZ.note, C.dim, { maxW: 200 }); this.tx(cv, bytes(b), X + 24 + Math.max(w + 20, 130), y, SZ.note, C.text, { maxW: BW - 200 }); } y += 30; };
+            const row = (name, b) => { if (y < bottom - 16) { const w = this.tx(cv, L(name), X + 24, y, SZ.note, C.dim, { maxW: 260 }), at = Math.max(w + 20, 130); this.tx(cv, bytes(b), X + 24 + at, y, SZ.note, C.text, { maxW: BW - 48 - at }); } y += 30; };
             if (r.counters) row('counters', r.counters);
             if (r.record) row('record', r.record);
             line(L('forWorkshop'));
@@ -650,10 +650,10 @@ class Page {
         if (m.busy) { this.tx(cv, L('preparing') + (m.heard ? ' ' + N('heard', m.heard) + '.' : ''), bx, by + bh / 2 + 8, SZ.note, C.dim, { maxW: bw }); return; }
         if (why) {
             // what is in the way, instead of the button; it comes back by itself when it is gone
-            const words = this.wrap(cv, L('no_' + why), SZ.note, why === 'read_old' || why === 'no_read' ? bw - 280 : bw - 40);
+            const again = why === 'read_old' || why === 'no_read' || why === 'link', words = this.wrap(cv, L('no_' + why), SZ.note, again ? bw - 280 : bw - 40);
             if (words.length > 3) { this.cuts++; this.cutList.push(L('no_' + why)); }
             words.slice(0, 3).forEach((s, i, l) => this.tx(cv, s, bx + 20, by + bh / 2 + 8 + (i - (l.length - 1) / 2) * 28, SZ.note, C.amber, { maxW: bw - 40 }));
-            if (why === 'read_old' || why === 'no_read') this.button(cv, X1 - 250, by, 250, bh, L('readAgain'), () => m.ask(q.target), 'again', { size: 22 });
+            if (again) this.button(cv, X1 - 250, by, 250, bh, L('readAgain'), () => m.ask(q.target), 'again', { size: 22 });
             return;
         }
         this.holdButton(cv, bx, by, bw, bh, q.hold);
@@ -688,7 +688,7 @@ class Page {
     /** run: { target, stop, at }, out: outcome.js's or null (nothing was sent); past: an item of the history; old: it is of before. */
     result(cv, bottom, run, out, past, old) {
         const lang = T.lang(), unit = (a) => { const u = M.unit(a, lang); return u.name || L('unitOf', u.hex); };
-        const title = run.stop && out ? L('halted') : out && !out.checked ? L('notChecked') : out && out.gone.length + out.back.length ? L('done') : out && out.unsure.length && !out.kept.length ? L('unsure') : L('nothingDone');
+        const title = run.stop && out ? L('halted') : out && !out.checked ? L('notChecked') : out && out.fresh.length ? L('freshTitle') : out && out.gone.length + out.back.length ? L('done') : out && out.unsure.length && !out.kept.length ? L('unsure') : L('nothingDone');
         if (past) this.side(cv, run.target === 'all' ? L('hClear') : L('hClearUnit', unit(run.target)), this.time(past.at));
         else {
             this.tx(cv, title, LX, 92, 34, '#ffffff', { font: 'bold', maxW: LW, min: 22 });
@@ -711,6 +711,8 @@ class Page {
             { n: out.back.length, name: 'cameBack', note: !active && !out.back.every(M.over) ? 'backOpenNote' : then(!active ? 'backWasNote' : active < out.back.length ? 'backSomeNote' : 'backNote'), arg: active, color: active && !old ? C.red : C.amber, rows: out.back.map((x) => [this.mean(x).text || unit(x.a), '', x.st & 1 ? '' : L(then(M.lamp(x) ? 'asks' : M.unchecked(x) ? 'backOpen' : 'backWas'))]) },
             { n: sum(out.kept), name: 'kept', note: 'keptNote', color: C.amber, rows: why(out.kept) },
         ].concat(out.unsure.length ? [{ n: sum(out.unsure), name: 'unsure', note: 'unsureNote', color: C.amber, rows: why(out.unsure) }] : []);
+        // a defect that the list before did not have stands first; a card with nothing in it makes room for it
+        if (out.fresh.length) groups.splice(0, groups.length, ...[{ n: out.fresh.length, name: 'fresh', note: then('backNote'), color: old ? C.amber : C.red, rows: out.fresh.map((x) => [this.mean(x).text || unit(x.a), '', '']) }].concat(groups.filter((g) => g.n)));
         const w = Math.floor((BW - 16 * (groups.length - 1)) / groups.length), h = bottom - 10 - y;
         groups.forEach((g, i) => {
             const x = X + i * (w + 16);
@@ -746,7 +748,7 @@ class Page {
                 const name = x.k === 'read' ? L('hRead') : x.k === 'before' ? L('hBefore') : u ? L('hClearUnit', u.name || L('unitOf', u.hex)) : L('hClear');
                 this.tx(cv, name, X + 20, y + 32, SZ.row, C.text, { font: 'bold', maxW: 820 });
                 const total = (l) => l.reduce((s, k) => s + k[3], 0), open = total(x.unsure || []);
-                const sum = x.open ? L('cutOff') : x.k === 'clear' ? L('hSums', x.gone.length, x.back.length, total(x.kept)) + (open ? ' · ' + L('hUnsure', open) : '') + (x.stop ? ' · ' + L('hStopped') : '')
+                const sum = x.open ? L('cutOff') : x.k === 'clear' ? L('hSums', x.gone.length, x.back.length, total(x.kept)) + (x.fresh ? ' · ' + L('hFresh', x.fresh.length) : '') + (open ? ' · ' + L('hUnsure', open) : '') + (x.stop ? ' · ' + L('hStopped') : '')
                     : x.l.length ? N('faults', x.l.length) + ' ' + N('inUnits', new Set(x.l.map((e) => e[0])).size) : L(this.none(m.constructor.ofItem(x)));
                 this.tx(cv, sum, X + 20, y + 60, 20, C.dim, { maxW: 820 });
                 this.tx(cv, this.time(x.at), X1 - 58, y + 46, SZ.note, C.text, { align: 'right', maxW: 340 });
@@ -759,7 +761,7 @@ class Page {
     past(cv, bottom, x, v) {
         if (x.k === 'clear') {
             const e = (l) => l.map((y) => ({ a: y[0], code: y[1], st: y[2] })), u = (l) => l.map((k) => ({ a: k[0], why: k[1], nrc: k[2], n: k[3] }));
-            this.result(cv, bottom, { target: x.t, stop: x.stop, at: x.at }, { gone: e(x.gone), back: e(x.back), kept: u(x.kept), unsure: u(x.unsure), unread: x.unread, checked: x.checked }, x, true);
+            this.result(cv, bottom, { target: x.t, stop: x.stop, at: x.at }, { gone: e(x.gone), back: e(x.back), fresh: e(x.fresh || []), kept: u(x.kept), unsure: u(x.unsure), unread: x.unread, checked: x.checked }, x, true);
             return;
         }
         const r = this.m.constructor.ofItem(x);
@@ -788,8 +790,6 @@ class Page {
         y += 92;
         this.button(cv, X, y, 400, 64, m.demo ? L('endExample') : L('showExample'), () => { if (m.demo) m.endDemo(); else m.startDemo(); this.home(); }, 'example', { disabled: !!m.busy });
         this.note(cv, X + 424, y + 26, L('exampleNote'), BW - 440, { size: 20, lines: 2 });
-        const own = Object.keys(require('./fault_table').CODES).length, server = Object.keys(m.handoff.texts()).length;
-        this.tx(cv, L('knows', own, server), X + 4, bottom - 54, 20, C.dim, { maxW: BW });
         this.tx(cv, L('version', this.version), X + 4, bottom - 24, 20, C.dim, { maxW: BW });
     }
 

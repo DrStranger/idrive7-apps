@@ -25,9 +25,10 @@ the car's page, each with its app's name and version. They come from the `User-A
 In Cat Link's the part in brackets is the Cat Clusters of that car, when there is one: «Приборы» goes by it (DASH.md «Which car»). Any other `User-Agent` works too and changes nothing. A
 key of a server before 0.49.0 counts as Cat Clusters' until its app says otherwise.
 
-**Copies.** Both apps may record one drive. Two trips of a car are one drive when they have a `boot` in common and their stretches of `mono_ms` in that boot overlap; that their
-wall clocks (`off_ms`) differ by more than 10 minutes at one moment of one boot cannot be, so such two are not. The longer one counts, the shorter is «копия»: it stays where it is, can be
-opened, downloaded and deleted, and is in no sum, no record, no history, no report and no message. A segment without a `boot` is never compared. It is worked out from what is there and written nowhere: when the longer trip
+**Copies.** Both apps may record one drive. A trip is a copy when at least 80 % of what it recorded, by `boot` and `mono_ms`, was recorded by longer trips of the same car too (longer: more minutes recorded, a hole
+is not counted); that their wall clocks (`off_ms`) differ by more than 10 minutes at one moment of one boot cannot be, so such two are not. Two that share less both count: no minute that only one of them has is
+lost, those that both have are counted twice. The longer one counts, the shorter is «копия»: it stays where it is, can be
+opened, downloaded and deleted, and is in no sum, no record, no history, no report and no message. A segment without a `boot` is never compared and counts as the trip's own. It is worked out from what is there and written nowhere: when the longer trip
 is deleted, the shorter one counts. The answer to an upload does not depend on it.
 
 ## Common rules
@@ -81,7 +82,7 @@ One closed segment, the file exactly as stored on the car (`NNNNNNNN_<trip>_SSSS
 | `Content-Type` | `application/gzip` (`application/x-gzip` also taken) |
 | `Content-Length` | 1..1048576 (`RECV_MAX_BODY`); no chunked bodies |
 | `X-Car-Id` | `^[a-z0-9][a-z0-9-]{0,31}$`, the key's own car |
-| `X-Trip-Id` | `^[A-Za-z0-9][A-Za-z0-9-]{5,63}$` |
+| `X-Trip-Id` | `^[A-Za-z0-9][A-Za-z0-9-]{5,63}$`; since 0.49.0 not `prices`, `wheels`, `health` or `records`, capitals or not (KEEP.md) |
 | `X-Seq` | `^(0|[1-9]\d{0,5})$` |
 | `X-Sha256` | 64 hex characters: the SHA-256 of the body |
 | `X-Rec-Format` | `1` |
@@ -420,7 +421,7 @@ and the fuel (0.35.0), `/papers` the receipts and work orders (0.38.0; a page of
 `unbind`, `test`) must come from the page itself: `Sec-Fetch-Site: same-origin`, or an `Origin` naming this host,
 else 403; a module's form is `application/x-www-form-urlencoded` of at most 4096 bytes (`/dash/save`, a draft from the page: `multipart/form-data` of at most 96 KiB, answered with JSON, DASH.md). Every one also carries the
 session's CSRF token (below), else 403 and nothing is done. Two take and answer JSON alone, at most 4096 bytes, with the token in `x-csrf-token`: `/ui/api/health/mark` and `/ui/api/car/card` (0.45.0), the app's bodies and
-answers (APP.md), `health` with `cars` as its GET has it; no `?car=` while two cars or more are known 422 `bad_value` with `field: "car"`; another type 415, too long 413, no login 401. `/ui/api/keep/delete` (0.49.0) is such a one too, and `/data/import` takes an archive: «All of it» below. The merged CSV's header is `utc_ms,time,mono_ms,fresh,` then every format-1 column in order, then
+answers (APP.md), `health` with `cars` as its GET has it; no `?car=` while two cars or more are known 422 `bad_value` with `field: "car"`; another type 415, too long 413, no login 401. `/ui/api/keep/delete` and `/ui/api/keep/export` (0.49.0) are such ones too, and `/data/import` takes an archive: «All of it» below. The merged CSV's header is `utc_ms,time,mono_ms,fresh,` then every format-1 column in order, then
 later columns sorted by name; `fresh` is re-numbered for that header.
 
 ### Login
@@ -494,9 +495,9 @@ It reads JSON, GET only:
 |---|---|
 | `/ui/api/app` | version, `RECV_TZ`, which modules there are, pairings waiting, the session's CSRF token (`csrf`) and the login name (`user`) |
 | `/ui/api/trips?p=N` | the trips page by page, newest first (`copy`, only on a copy: the trip that is counted instead); disk use; `total`, the month and the km per day for 14 days, without the copies |
-| `/ui/api/trip?car=&trip=[&more=1]` | one trip: its figures, the charts' 600 columns, G-G, the report (with `modes`: the drive modes' shares, or null; `refuels`: each with its words and the tank that ended there, often none), the RaceBox files that cover it, the track (`pts` in metres from its own corner for the drawing without a map, `ll` the same points' latitude and longitude for the map, `osm` the first point for «на карте»), `copy` (the trip that is counted instead, or null; a copy's `report` is null), `view.by` (the app that recorded it); `more=1`: the other sensors' charts |
+| `/ui/api/trip?car=&trip=[&more=1]` | one trip (`copies`: the other app's recordings of the same drive that are not counted because this one is): its figures, the charts' 600 columns, G-G, the report (with `modes`: the drive modes' shares, or null; `refuels`: each with its words and the tank that ended there, often none), the RaceBox files that cover it, the track (`pts` in metres from its own corner for the drawing without a map, `ll` the same points' latitude and longitude for the map, `osm` the first point for «на карте»), `copy` (the trip that is counted instead, or null; a copy's `report` is null), `view.by` (the app that recorded it); `more=1`: the other sensors' charts |
 | `/ui/api/thumbs?car=&trips=a,b` | the list's pictures, up to 50 trips: 48 speeds and the track's shape in 0..100 (no coordinates) |
-| `/ui/api/cars?m=`, `/ui/api/tg?m=` | pairing and keys (each key's app `name`, its version `app`, and `cc`, the Cat Clusters that Cat Link names; a car's `mine`: «моя машина», set by the form `/cars/mine` with `car` and `on` 1 or 0); Telegram (`papers`: whether photos are read, as `state` of `/ui/api/papers`); `m`: the message code a button's redirect carries |
+| `/ui/api/cars?m=`, `/ui/api/tg?m=` | pairing and keys, `rest`: cars without a key and a trip of which something else lies here (each key's app `name`, its version `app`, and `cc`, the Cat Clusters that Cat Link names; a car's `mine`: «моя машина», set by the form `/cars/mine` with `car` and `on` 1 or 0); Telegram (`papers`: whether photos are read, as `state` of `/ui/api/papers`); `m`: the message code a button's redirect carries |
 | `/ui/api/car[?car=][&m=]` | «Состояние»: the tyres at 20 °C against their own habit, the trips' pressures, the fuel level, the current and the closed tanks, `counting`: the old trips still to be counted after an update, `service`: the last works by the papers and when the next are due, or null (its shape: PAPERS.md «Pages and API»; the rest: the top of `lib/car_health.js`), `bmw`: the block «По данным BMW», null on the page of another car than the one that drove last (its shape: CARDATA.md «Pages and API»); without `car`, or with one that has no reports, the car that drove last |
 | `/ui/api/health[?car=]` | «Техсостояние» (0.43.0): what was done to the car and what is due: the app's `GET /api/app/v1/health` (APP.md «The table of the car's state») and `cars`, the cars to choose from. It is only read here; he marks in the phone app. 404 `no_reports`: the reports module is not there |
 | `/ui/api/papers[?m=]` | «Документы»: `state` (is it on, why not, the month's cost), `totals` per year and kind, `papers` newest first with their pages' links, `message` (the shape: PAPERS.md «Pages and API») |
@@ -505,7 +506,7 @@ It reads JSON, GET only:
 | `/ui/api/cams?m=` | «Камеры»: the old page's words (state, «Внимание», the file lines, the footer), every country and source, the marks with what their form offers, the owner's records, the hidden cameras, the packs |
 | `/ui/api/dash[?car=][&m=]`, `/ui/api/dash/<id>[?rev=][&m=]` | «Приборы» (0.44.0): the cars to choose from and the dashboards of one with the state of each; one of them with its document and the checker's answer (DASH.md). 404 with `RECV_DASH=off` |
 | `/ui/api/racebox?m=`, `/ui/api/racebox/file?car=&id=&m=` | «RaceBox»: the files; one file: its figures, the match in words, the charts' columns, its track in metres |
-| `/ui/api/keep` | «Данные» (0.49.0): `n` (how many of what), `bytes`, `cars`, `phones`, `empty` and `why` (what there is), `unknown` (files no one knows: not in the archive), `connected`, `room` |
+| `/ui/api/keep` | «Данные» (0.49.0): `n` (how many of what), `bytes`, `cars`, `phones`, `empty` and `why` (what there is), `unknown` (files no one knows: not in the archive), `aside` (broken files that were put aside: not in it either), `unread` (`{ n, list: [{ path, text }], text, checking }`: files that would go into the archive's folder `unread/`, the first 100; `text`: why there would be no archive at all, or null; `checking`: not all is looked at yet, ask again; `cut`: `{ n, names }`, recordings that end in the middle: they go along as they are; `name` in a row: the file in words), `names` (`{ unknown, aside, kept, left }`: those lists in words), `counting` (how many trips the reports still count), `kept` (names in `unread/` here), `waiting` (papers and things said that are not read yet: nor those), `broke` (null, or `{ at, text }`: why the last download was cut off), `last` (null, or what the last job could not do: `{ v, at, kind, what, left, n, undone }`, KEEP.md), `connected`, `room` |
 | `/ui/tiles/<z>/<x>/<y>.png` | the map's tiles (OpenStreetMap, `RECV_TILES_URL`) through the receiver and its cache in `data/tiles` (`RECV_TILES_MAX_MB`): the provider asked with `catrec-tiles/<version> (+RECV_TILES_CONTACT or the site)` and the site's Referer, its cache headers honoured (7 days when none, an hour at least), an expired tile with `If-None-Match`; a 403/418/429 stops the asking for an hour. 404 for a tile that does not exist or `RECV_TILES=off`, 502/503 when the provider fails and nothing is cached (the page then draws the track alone) |
 
 Its buttons post the very forms above (same checks, the CSRF token as `x-csrf-token`); the page reads the `m` code
@@ -518,8 +519,9 @@ Since 0.49.0, behind the owner's login alone (KEEP.md: what is in the archive, w
 
 | request | answer |
 |---|---|
-| `GET /data/export[?keys=1]` | 200 `application/x-tar`, `catkeep-<date>.tar`, no `Content-Length`; cut off when a file cannot be read. 409 a page, while another of the three runs; 303 to `/data` for a link on another site |
-| `POST /data/import[?keys=1]` | the archive as `application/x-tar`, the token in `x-csrf-token`. 200 `{ ok, files, bytes, n, keys, settings, here }`. 409 `not_empty` (`why`: what there is), `busy`; 415 `bad_content_type`; 422 `archive` (`why`: `format`, `newer`, `kind`, `name`, `twice`, `big`, `cut`, `sum`, `list`, `content`, `slow`); 507 `no_room`; 500 `internal`; 403 `csrf` |
-| `POST /ui/api/keep/delete` | JSON `{ what: "all" \| "car" \| "trip", car, trip, pass, word: "УДАЛИТЬ" }`. 200 `{ ok, what, files, bytes }`. 422 `bad_word`, `wrong_pass`; 429 `too_fast`, `blocked` (`after`, seconds); 503 `no_pass`, `busy`; 404 `no_trip`, `no_car`; 409 `busy`; 400 `bad_request` |
+| `POST /ui/api/keep/export` | JSON `{ pass, keys: true \| false }`. 200 `{ ok, path, unread: { n, list } }`: `/data/export?t=<ticket>`, for one download within a minute; `keys`: with the hashes of the keys. 422 `wrong_pass`; 429 `too_fast`, `blocked` (`after`, seconds); 503 `no_pass`, `busy`; 409 `busy`, `too_many`; 500 `unreadable` (`text` names the file) |
+| `GET /data/export?t=<ticket>` | 200 `application/x-tar`, `catkeep-<date>.tar`, no `Content-Length`; cut off when a file cannot be read. 403 a page without a good ticket; 409 a page, while another of the three runs; 303 to `/data` for a link on another site |
+| `POST /data/import[?keys=1]` | the archive as `application/x-tar`, the token in `x-csrf-token`. 200 `{ ok, files, bytes, n, unread, keys, settings, here }` (`unread`: how many files it keeps in `unread/`). 409 `not_empty` (`why`: what there is), `busy`; 415 `bad_content_type`; 422 `archive` (`file`: which one, or absent; `why`: `format`, `newer`, `kind`, `name`, `twice`, `big`, `cut`, `sum`, `list`, `content`, `slow`); 507 `no_room`; 500 `internal`; 403 `csrf` |
+| `POST /ui/api/keep/delete` | JSON `{ what: "all" \| "car" \| "trip", car, trip, pass, word: "УДАЛИТЬ" }`. 200 `{ ok, what, files, bytes, left }`; `left`: the names of what could not be removed. 422 `bad_word`, `wrong_pass`; 429 `too_fast`, `blocked` (`after`, seconds); 503 `no_pass`, `busy`; 404 `no_trip`, `no_car`; 409 `busy`; 400 `bad_request` |
 
 While an import or a deletion is put in its place every other request gets 503 `shutting_down` (`backoff`, 5), as from a server that restarts.

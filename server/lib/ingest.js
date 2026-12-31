@@ -141,7 +141,9 @@ function make(ctx) {
         if (fmt !== String(F.VERSION)) return early(req, res, 422, 'format_unsupported', 'later', 86400);
         const car = h['x-car-id'], trip = h['x-trip-id'], seqS = h['x-seq'], sha = h['x-sha256'];
         if (typeof car !== 'string' || !F.CAR_RE.test(car)) return early(req, res, 400, 'bad_header', 'never', 0, { detail: 'x-car-id' });
-        if (typeof trip !== 'string' || !F.TRIP_RE.test(trip)) return early(req, res, 400, 'bad_header', 'never', 0, { detail: 'x-trip-id' });
+        // (a name of one of the car's own files is refused as any id that is none: the car puts that one segment aside and goes on with the next;
+        // a «later» would hold up every trip behind it)
+        if (!F.isTrip(trip)) return early(req, res, 400, 'bad_header', 'never', 0, { detail: 'x-trip-id' });
         if (typeof seqS !== 'string' || !SEQ_RE.test(seqS)) return early(req, res, 400, 'bad_header', 'never', 0, { detail: 'x-seq' });
         if (typeof sha !== 'string' || !SHA_RE.test(sha)) return early(req, res, 400, 'bad_header', 'never', 0, { detail: 'x-sha256' });
         const seq = Number(seqS);

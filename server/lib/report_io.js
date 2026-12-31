@@ -50,8 +50,20 @@ async function ensureDir(dir) {
     if (!(await realDir(dir))) throw unsafe(dir);
 }
 
-/** The bytes of a plain file. -> { buf, why }: why null | 'missing' | 'link' | 'not_file' | 'too_big' | <errno code>. Never rejects. */
-async function readFileEx(file, max) {
+/**
+ * A big JSON is opened one at a time, into one place that stays: a page may open the hundreds of minutes of a trip, several pages do so at once, and the bytes that each
+ * had read would lie outside the heap until it is next swept, more of them than the container has.
+ */
+const BIG = 256 * 1024, STAYS = 2 * 1024 * 1024;
+let turn = Promise.resolve(), place = null;
+function inTurn(fn) {
+    const p = turn.then(fn);
+    turn = p.catch(() => {});
+    return p;
+}
+
+/** The bytes of a plain file. into(size): where to put them, else a Buffer of their own. -> { buf, why }: why null | 'missing' | 'link' | 'not_file' | 'too_big' | <errno code>. Never rejects. */
+async function readFileEx(file, max, into) {
     const cap = max > 0 ? max : MAX_READ;
     let fh = null;
     try {
@@ -59,7 +71,7 @@ async function readFileEx(file, max) {
         const st = await fh.stat();
         if (!st.isFile()) return { buf: null, why: 'not_file' };
         if (st.size > cap) return { buf: null, why: 'too_big' };
-        const buf = Buffer.alloc(st.size);
+        const buf = into ? into(st.size) : Buffer.alloc(st.size);
         let off = 0;
         while (off < st.size) {
             const r = await fh.read(buf, off, st.size - off, off);
@@ -78,7 +90,12 @@ async function readFileEx(file, max) {
 
 /** -> { value, why }: why as readFileEx, or 'broken'. Never rejects. */
 async function readJsonEx(file, max) {
-    const r = await readFileEx(file, max);
+    const size = await fsp.lstat(file).then((st) => st.size, () => 0);
+    if (size > BIG) return inTurn(() => parsed(file, max, (n) => (n > STAYS ? Buffer.alloc(n) : (place = place || Buffer.alloc(STAYS)))));
+    return parsed(file, max);
+}
+async function parsed(file, max, into) {
+    const r = await readFileEx(file, max, into);
     if (r.why) return { value: null, why: r.why };
     try { return { value: JSON.parse(r.buf.toString('utf8')), why: null }; } catch (e) { return { value: null, why: 'broken' }; }
 }

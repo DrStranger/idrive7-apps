@@ -7,7 +7,7 @@
  *    numeric column (coarser, with its `step` in s, when it would be over CELLS_MAX), the GPS points (one per second
  *    at most, only real samples by the 'fresh' mask; at most GPS_MAX), a G-G histogram.
  *    The trip page reads only these files, never the rows, so memory stays the same for a 3 h trip as for 3 min.
- *  - tripMerge / tripRebuild: trip.json, the trip's derived summary, updated per segment or rebuilt from the seg/*.json.
+ *  - emptyTrip / tripMerge / tripVariant: trip.json, the trip's derived summary, updated per segment (or rebuilt from the seg/*.json: store.js).
  *  - tripView: what the pages show (start, duration, missing segments, the clock).
  *  - bootSpans / copies: which trips of a car are the same drive recorded twice.
  *  - offFor: the utc back-fill (a segment written before the car's clock was set takes its offset from the nearest
@@ -18,6 +18,7 @@ const zlib = require('zlib');
 const util = require('util');
 const F = require('./format');
 const { unpacking } = require('./turn');
+const S = require('./shape');
 
 const gunzip = util.promisify(zlib.gunzip), deflate = util.promisify(zlib.deflateRaw), inflate = util.promisify(zlib.inflateRaw);
 
@@ -27,9 +28,11 @@ const GPS_MAX = 2000;           // GPS points of one segment and source: over it
 const GG_RANGE = 1.5;           // the G-G grid spans -1.5 .. +1.5 g ...
 const GG_N = 40;                // ... in 40 x 40 cells
 const MOVING_KMH = 3;
-const AHEAD_MS = 86400000;       // a start this much later than the receipt is no start (clockOk)
 const GAP_MS = 1000;            // rows further apart than this are a gap for the distance and the moving time
 const MAX_GPS_MPS = 200;        // GPS jumps faster than this are dropped
+const NAMES_MAX = 512;          // the columns that a trip counts: every minute may bring others (a car has some hundred, always the same). One limit for all of it: trip.json, what the minutes' summaries
+                                // have together (fitNames), what a page draws of them (svg.js Fold), and what an archive may bring (keep_fit.js)
+const AHEAD_MS = 86400000;      // a segment or a trip that begins later than it came by more than this has a clock that is wrong (clockOk, tripView)
 
 const isNum = (v) => typeof v === 'number' && isFinite(v);
 
@@ -65,8 +68,8 @@ function segSummary(p, info) {
     const iSpeed = idx('speed_kmh'), iLat = idx('lat'), iLon = idx('lon'), iAlt = idx('alt_m');
     const iGLat = idx('gnss_lat'), iGLon = idx('gnss_lon'), iGx = idx('g_lat'), iGy = idx('g_long');
     const bit = (j) => j - F.LEAD_COLS.length;         // fresh bit of header column j
-    const stats = {};
-    const ser = {};
+    const stats = Object.create(null);                 // (a column may be called «constructor»)
+    const ser = Object.create(null);
     let mono0 = null, mono1 = null, utc0 = null, utc1 = null, monoMin = Infinity, monoMax = -Infinity;
     rows.forEach((r) => {
         const m = Number(r[1]);
@@ -170,7 +173,7 @@ function segSummary(p, info) {
     }
     ['pos', 'gnss'].forEach((src) => { while (gps[src].length > GPS_MAX) gps[src] = gps[src].filter((pt, i, a) => i % 2 === 0 || i === a.length - 1); });
     // the series, compact: {v} when every bucket's min is its max, else {lo, hi}
-    const c = {};
+    const c = Object.create(null);
     Object.keys(ser).forEach((k) => {
         const sr = ser[k];
         let same = true;
@@ -206,6 +209,19 @@ function segSummary(p, info) {
     }, info.by && info.by !== 'cat-clusters' ? { by: info.by } : {});
 }
 
+/**
+ * A minute's summary with no more names than its trip still counts: `have` (trip.json's n) and those that are new, up to NAMES_MAX of both. -> the same one, or another without the
+ * rest. The minute itself keeps every column that it came with (its .csv.gz).
+ */
+function fitNames(s, have) {
+    const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k), all = namesOf(s);
+    let left = NAMES_MAX - Object.keys(have).length;
+    const over = new Set(all.filter((k) => !own(have, k) && --left < 0)), rest = (o) => { const x = Object.create(null); Object.keys(o).forEach((k) => { if (!over.has(k)) x[k] = o[k]; }); return x; };
+    return over.size ? Object.assign({}, s, { stats: rest(s.stats || {}) }, s.series ? { series: Object.assign({}, s.series, { c: rest(s.series.c) }) } : {}) : s;
+}
+/** The columns of a minute of which its summary says something. */
+const namesOf = (s) => Array.from(new Set(Object.keys(s.stats || {}).concat(Object.keys(s.series && s.series.c || {}))));
+
 /* ---------------- trip.json ---------------- */
 
 function emptyTrip(car, trip) {
@@ -232,9 +248,9 @@ function segEntry(s, filesBytes) {
  */
 function tripMerge(trip, s, filesBytes) {
     const e = segEntry(s, filesBytes);
-    let i = trip.segs.findIndex((x) => x.seq >= s.seq);
-    if (i >= 0 && trip.segs[i].seq === s.seq) return trip;   // already in (a rebuild after a crash)
-    if (i < 0) i = trip.segs.length;
+    let i = trip.segs.length;                       // (nearly always the last)
+    while (i > 0 && trip.segs[i - 1].seq >= s.seq) i--;
+    if (i < trip.segs.length && trip.segs[i].seq === s.seq) return trip;   // already in (a rebuild after a crash)
     trip.segs.splice(i, 0, e);
     trip.rows += s.rows;
     trip.bytes += filesBytes;
@@ -246,14 +262,16 @@ function tripMerge(trip, s, filesBytes) {
     trip.gps_gnss += s.gps_n.gnss;
     trip.lost = Math.max(trip.lost, s.meta.lost || 0);
     trip.warn += e.warn;
+    let names = Object.keys(trip.n).length;
     Object.keys(s.stats).forEach((k) => {
-        const st = s.stats[k];
-        trip.n[k] = (trip.n[k] || 0) + st.n;
-        if (isNum(st.max)) trip.max[k] = k in trip.max ? Math.max(trip.max[k], st.max) : st.max;
-        if (isNum(st.min)) trip.min[k] = k in trip.min ? Math.min(trip.min[k], st.min) : st.min;
+        const st = s.stats[k], own = (o) => Object.prototype.hasOwnProperty.call(o, k);
+        if (!own(trip.n) && ++names > NAMES_MAX) return;
+        trip.n[k] = (own(trip.n) ? trip.n[k] : 0) + st.n;
+        if (isNum(st.max)) trip.max[k] = own(trip.max) ? Math.max(trip.max[k], st.max) : st.max;
+        if (isNum(st.min)) trip.min[k] = own(trip.min) ? Math.min(trip.min[k], st.min) : st.min;
     });
     s.cols.forEach((c, j) => {
-        if (j >= F.LEAD_COLS.length && !F.BY_KEY[c] && trip.extra_cols.indexOf(c) < 0) trip.extra_cols.push(c);
+        if (j >= F.LEAD_COLS.length && !F.BY_KEY[c] && trip.extra_cols.length < NAMES_MAX && trip.extra_cols.indexOf(c) < 0) trip.extra_cols.push(c);
     });
     trip.extra_cols.sort();
     const last = trip.segs[trip.segs.length - 1];
@@ -271,14 +289,6 @@ function tripVariant(trip, seq, filesBytes) {
     trip.bytes += filesBytes;
     trip.ver++;
     return trip;
-}
-
-/** trip.json from all the summaries (primary and variants, any order): [{ sum, bytes }]. */
-function tripRebuild(car, trip, list) {
-    const t = emptyTrip(car, trip);
-    list.filter((x) => !x.sum.variant).sort((a, b) => a.sum.seq - b.sum.seq).forEach((x) => tripMerge(t, x.sum, x.bytes));
-    list.filter((x) => x.sum.variant).forEach((x) => tripVariant(t, x.sum.seq, x.bytes));
-    return t;
 }
 
 /**
@@ -324,8 +334,10 @@ function tripView(t) {
     const first = segs[0], last = segs[segs.length - 1];
     const off0 = first ? offFor(segs, 0) : null;
     const offN = last ? offFor(segs, segs.length - 1) : null;
-    const start = first && isNum(off0) && isNum(first.mono0) ? Math.round(first.mono0 + off0) : null;
-    const end = last && isNum(offN) && isNum(last.mono1) ? Math.round(last.mono1 + offN) : null;
+    const ahead = (ms) => isNum(t.received_last) && ms > t.received_last + AHEAD_MS;            // no trip begins after it came: the car's clock was wrong, and its time is not known
+    let start = first && isNum(off0) && isNum(first.mono0) ? Math.round(first.mono0 + off0) : null;
+    let end = last && isNum(offN) && isNum(last.mono1) ? Math.round(last.mono1 + offN) : null;
+    if (start !== null && ahead(start)) { start = null; end = null; } else if (end !== null && ahead(end)) end = null;
     const gpsDist = t.gps_pos > 0 ? t.gps_m.pos : t.gps_m.gnss;
     const by = t.by ? { by: t.by } : {};
     const allOk = segs.every(clockOk);
@@ -350,37 +362,115 @@ function tripView(t) {
     }, by);
 }
 
+/** The highest values that the list of the trips shows (pages.js, ui_web.js): all else of them is in trip.json, which each trip's own page opens. */
+const LIST_KEYS = ['speed_kmh', 'rpm', 'boost_fes_kpa', 'boost_dme_kpa', 'oil_temp_c', 'coolant_temp_c', 'gearbox_oil_temp_c'];
+/** tripView() as it lies in memory for every trip there is: without the hundred columns' numbers. */
+function listView(t) {
+    const v = tripView(t), max = {};
+    LIST_KEYS.forEach((k) => { if (isNum(v.max[k])) max[k] = v.max[k]; });
+    delete v.min;
+    delete v.n;
+    return Object.assign(v, { max });
+}
+
+/* ---------------- is this a file of ours? (keep_fit.js, and every start) ---------------- */
+
+const N = S.whole(0, Number.MAX_SAFE_INTEGER), NOTE = S.opt(S.str(64)), COL = (k) => F.COL_RE.test(k), MONO = S.opt((v) => S.num(v) && v >= 0 && v <= F.NUM_LIMIT);
+const OFF = S.opt((v) => S.num(v) && Math.abs(v) <= F.NUM_LIMIT), SEQ = S.whole(0, F.MAX_SEQ), LOST = S.whole(0, 1e9), PAIR = S.obj({ pos: S.num, gnss: S.num }), HOW = S.num;
+const ENTRY = S.obj({ seq: SEQ, mono0: MONO, mono1: MONO, clock: S.is('ok', 'unset') }, {
+    rows: N, bytes: N, gz: N, utc0: OFF, off_ms: OFF, boot: NOTE, final: S.yes, why: NOTE, lost: S.opt(LOST), received: S.time, variants: S.whole(0, 1000), warn: N, dist_m: HOW, moving_ms: HOW
+});
+const TRIP = S.obj({ segs: S.list(ENTRY, 100000), bytes: N, rows: N, dist_m: HOW, moving_ms: HOW, gps_m: PAIR, max: S.dict(S.num, NAMES_MAX, COL), min: S.dict(S.num, NAMES_MAX, COL) }, {
+    extra_cols: S.list(S.str(48, F.COL_RE), NAMES_MAX), has_speed: S.yes, gps_pos: N, gps_gnss: N, n: S.dict(N, NAMES_MAX, COL), app: NOTE, node: NOTE, by: S.str(32), tz_min: S.opt(S.whole(-840, 840)), lost: LOST,
+    received_first: S.opt(S.time), received_last: S.opt(S.time), warn: N, ver: N
+});
+/** A trip.json that this store could have written for this trip: the bounds of tripMerge() and of what a minute may say of itself (shared/rec_format.js). */
+const tripSound = (t, car, trip) => S.isObj(t) && t.v === 1 && t.car === car && t.trip === trip && TRIP(t) && t.segs.every((s, i) => !i || s.seq > t.segs[i - 1].seq);
+
+const CELL = S.opt((v) => S.num(v)), SERIES = S.list(CELL, SERIES_MAX), POINTS = S.list(S.point(5), SERIES_MAX * 9), MORE = F.DEFAULTS.maxCols;
+const SUM = S.obj({ rows: N, mono0: MONO, mono1: MONO, dist_m: HOW, moving_ms: HOW, gps_m: PAIR, series: S.obj({ b0: S.num, nb: S.whole(1, SERIES_MAX), c: S.dict(S.or(S.obj({ v: SERIES }), S.obj({ lo: SERIES, hi: SERIES })), MORE, COL) }, { step: S.whole(1, SERIES_MAX) }) }, {
+    sha: S.str(64, /^[0-9a-f]{64}$/), bytes: N, received: S.time, cols: S.list(S.str(48, F.COL_RE), MORE), utc0: OFF, utc1: OFF, warnings: S.list(S.isObj, 1000), has_speed: S.yes, gps_n: S.obj({ pos: N, gnss: N }),
+    stats: S.dict(S.obj({ n: N }, { min: CELL, max: CELL, last: S.or(CELL, S.str(200)) }), MORE, COL), gps: S.obj({ pos: POINTS, gnss: POINTS }), gg: S.dict(N, GG_N * GG_N, /^\d{1,4}$/), gg_n: N, by: S.str(32)
+});
+/** What a minute says of itself, by the check that every upload goes through. (null: the upload left it out or it was not to be used; the check says so each time, and it is stored so) */
+function metaSound(m, seq) {
+    if (!S.isObj(m)) return false;
+    const r = F.parseMeta('#catrec ' + JSON.stringify(Object.assign({}, m, { v: F.VERSION, car: 'car', trip: 'aaaaaa', seq, runs: [] })));
+    return r.ok && r.warnings.every((w) => w.code === 'meta' && m[w.col] === null);
+}
+/** A seg/SSSSSS.json that segSummary() could have made for this minute. */
+const segSound = (s, seq, variant) => S.isObj(s) && s.v === 1 && s.seq === seq && (s.variant || null) === variant && SUM(s) && metaSound(s.meta, seq);
+
+/** What one trip takes in memory as long as the receiver runs (store.js index), about: its view, its holes and its stretches. */
+const heldBy = (view, spans) => 3000 + 120 * view.missing.length + spans.reduce((a, x) => a + 300 + 120 * x.parts.length, 0);
+
 const CLOCK_MS = 600000;        // two apps read one clock: at one moment of one boot their offsets (utc - mono) cannot be further apart
+const HOLE_MS = 5000;           // the segments of a trip follow each other within a row or two; more than this between them was not recorded
+const COPY_PART = 0.8;          // a copy: this much of it at least is in the longer ones too
 /**
- * [{ boot, from, to, lo, hi }]: which stretch of which boot's own clock (mono_ms) a trip covers, and between which offsets its wall clock was
- * (null: never set). A segment that does not know its boot says nothing.
+ * [{ boot, parts: [[from, to]], len, lo, hi }]: which stretches of which boot's own clock (mono_ms) a trip really has, a hole left open, how long they
+ * are together, and between which offsets its wall clock was (null: never set). boot '': the segments that do not know theirs, never compared.
  */
 function bootSpans(segs) {
     const m = new Map();
     segs.forEach((s) => {
-        if (typeof s.boot !== 'string' || !s.boot || !isNum(s.mono0) || !isNum(s.mono1)) return;
-        let x = m.get(s.boot);
-        if (!x) m.set(s.boot, x = { boot: s.boot, from: s.mono0, to: s.mono1, lo: null, hi: null });
-        x.from = Math.min(x.from, s.mono0);
-        x.to = Math.max(x.to, s.mono1);
+        if (!isNum(s.mono0) || !isNum(s.mono1)) return;
+        const boot = typeof s.boot === 'string' ? s.boot : '';
+        let x = m.get(boot);
+        if (!x) m.set(boot, x = { boot, parts: [], len: 0, lo: null, hi: null });
+        if (s.mono1 >= s.mono0) x.parts.push([s.mono0, s.mono1]);
         if (s.clock === 'ok' && isNum(s.off_ms)) { x.lo = x.lo === null ? s.off_ms : Math.min(x.lo, s.off_ms); x.hi = x.hi === null ? s.off_ms : Math.max(x.hi, s.off_ms); }
+    });
+    m.forEach((x) => {
+        const out = [];
+        x.parts.sort((a, b) => a[0] - b[0]).forEach((p) => { const l = out[out.length - 1]; if (l && p[0] - l[1] <= HOLE_MS) l[1] = Math.max(l[1], p[1]); else out.push(p); });
+        x.parts = out;
+        x.len = lenOf(out);
     });
     return Array.from(m.values());
 }
+const lenOf = (parts) => parts.reduce((a, p) => a + p[1] - p[0], 0);
 const sameClock = (x, y) => x.lo === null || y.lo === null || (x.lo - y.hi <= CLOCK_MS && y.lo - x.hi <= CLOCK_MS);
-const overlap = (a, b) => a.some((x) => b.some((y) => x.boot === y.boot && Math.min(x.to, y.to) > Math.max(x.from, y.from) && sameClock(x, y)));
+/** What is left of parts without those of off (both by time). */
+function without(parts, off) {
+    const out = [];
+    parts.forEach(([from, to]) => {
+        let at = from;
+        for (const [f, t] of off) {
+            if (t <= at) continue;
+            if (f >= to) break;
+            if (f > at) out.push([at, f]);
+            at = Math.max(at, t);
+        }
+        if (at < to) out.push([at, to]);
+    });
+    return out;
+}
 
 /**
- * The copies among one car's trips: [{ trip, view, spans }] -> Map(trip -> the trip counted instead). Two that share a moment of one boot are one
- * drive recorded by two apps; the longer one counts. From the longest on, so what is counted never overlaps, and no copy is of a copy.
+ * The copies among one car's trips: [{ trip, view, spans }] -> Map(trip -> the trip counted instead). A trip nearly all of which (COPY_PART) other apps
+ * recorded too is a copy, of the one that has the most of it. From the longest on, by what was recorded and not from end to end, so no copy is of a
+ * copy. Two that share less both count: the minutes that one alone has are not lost, those that both have are counted twice.
  */
 function copies(list) {
-    const out = new Map(), kept = [], rows = (e) => e.view.rows || 0, first = (e) => e.view.received_first || 0;
-    list.filter((e) => e.spans.length)
-        .sort((a, b) => b.view.duration_ms - a.view.duration_ms || rows(b) - rows(a) || first(a) - first(b) || (a.trip < b.trip ? -1 : 1))
-        .forEach((e) => {
-            const k = kept.find((x) => overlap(x.spans, e.spans));
-            if (k) out.set(e.trip, k.trip); else kept.push(e);
+    const out = new Map(), kept = new Map(), rows = (e) => e.view.rows || 0, first = (e) => e.view.received_first || 0;
+    list.map((e) => ({ e, len: e.spans.reduce((a, x) => a + x.len, 0) })).filter((x) => x.len > 0)
+        .sort((a, b) => b.len - a.len || rows(b.e) - rows(a.e) || first(a.e) - first(b.e) || (a.e.trip < b.e.trip ? -1 : 1))
+        .forEach(({ e, len }) => {
+            const has = new Map();                   // a longer trip -> how much of this one it has
+            let left = 0;
+            e.spans.forEach((x) => {
+                let rest = x.parts;
+                // (only trips of one boot can meet: the others are not looked at)
+                if (x.boot) (kept.get(x.boot) || []).forEach((k) => {
+                    if (!sameClock(k.span, x)) return;
+                    const n = x.len - lenOf(without(x.parts, k.span.parts));
+                    if (n > 0) { has.set(k.trip, (has.get(k.trip) || 0) + n); rest = without(rest, k.span.parts); }
+                });
+                left += lenOf(rest);
+            });
+            if (has.size && len - left >= len * COPY_PART) { out.set(e.trip, Array.from(has).reduce((a, b) => (b[1] > a[1] ? b : a))[0]); return; }
+            e.spans.forEach((x) => { if (x.boot) { if (!kept.has(x.boot)) kept.set(x.boot, []); kept.get(x.boot).push({ trip: e.trip, span: x }); } });
         });
     return out;
 }
@@ -615,6 +705,6 @@ async function writeGpx(res, t, readGz, opts) {
 }
 
 module.exports = {
-    segSummary, emptyTrip, tripMerge, tripVariant, tripRebuild, offFor, missing, tripView, bootSpans, copies, tzClock, haversine,
+    segSummary, emptyTrip, tripMerge, tripVariant, offFor, missing, tripView, listView, bootSpans, tripSound, segSound, heldBy, NAMES_MAX, namesOf, fitNames, copies, tzClock, haversine,
     validLatLon, writeCsv, writeGpx, eachSegment, parseSeg, GG_N, GG_RANGE, write
 };

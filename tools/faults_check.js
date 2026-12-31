@@ -751,7 +751,7 @@ function checkCar() {
     // two readings whose way took a different time; one out of order
     M2 = FC.take(FC.take(FC.cleanMemory(null, CARID, T0), reading(1000 + t, { 24: 'ok' }, {}), { t: t + 60000, got: t + 60000 }), reading(2000 + t, { 24: 'ok' }, { [A]: 9 }), { t: t + 30000, got: t + 90000 });
     is([M2.last.t, M2.seen[A].first], [t + 60000, t + 60000], '7 a later one is not earlier: our times never go back');
-    is([FC.isOlder(M, reading(t - 1, { 24: 'ok' }, {}), t - HOUR), FC.isOlder(M, reading(t - 1, { 24: 'ok' }, {}), t + HOUR), FC.isOlder(M, reading(t - 1, { 24: 'ok' }, {}), null), FC.isOlder(M, reading(t + 1, { 24: 'ok' }, {}), t + 1)], [true, false, false, false], '7 an older one: only when that is sure');
+    is([FC.isOlder(M, reading(t - 1, { 24: 'ok' }, {}), t - HOUR, T0), FC.isOlder(M, reading(t - 1, { 24: 'ok' }, {}), t + HOUR, T0), FC.isOlder(M, reading(t - 1, { 24: 'ok' }, {}), null, T0), FC.isOlder(M, reading(t + 1, { 24: 'ok' }, {}), t + 1, T0)], [true, false, false, false], '7 an older one: only when that is sure');
 
     // a clear
     const all4 = { 18: 'ok', 24: 'ok', 42: 'ok', 64: 'ok' }, wipe = (at, units) => ({ cleared: { at, units } });

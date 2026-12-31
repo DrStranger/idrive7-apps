@@ -7,7 +7,7 @@
  *   Pure:
  *   cleanBody(value)              the body of POST /api/v1/faults as parsed -> { r: the reading } | { bad: the member that does not fit }
  *   whenOf(at, sent, now)         the true time of something that the car's clock calls `at` (sent: that clock when it was sent, or null) -> ms, or null: nobody can say
- *   cleanMemory(value, car, now)  our own data/faults/<car>.json -> the memory of that car as the car told it (an empty one for anything else)
+ *   cleanMemory(value, car)       our own data/faults/<car>.json -> the memory of that car as the car told it (an empty one for anything else)
  *   take(M, r, o)                 the memory after a reading, a new object; o: { t: whenOf() | null, got: the clock here }
  *   inMemory(status)              is it an entry of the memory: there now, pending or confirmed (bits 0, 2, 3)
  *   stands(status)                has the unit something against this code at all (bits 0-3, 5, 7): what take() keeps
@@ -40,6 +40,7 @@
  */
 const path = require('path');
 const F = require('./format');
+const Shape = require('./shape');
 const H = require('./http');
 const IO = require('./report_io');
 const Ingest = require('./ingest');
@@ -63,9 +64,7 @@ const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const plain = (x) => typeof x === 'object' && x !== null && !Array.isArray(x);
 const int = Number.isSafeInteger;
 const isUnit = (v) => int(v) && v >= 0 && v <= 255;
-/** Read or written while our clock was ahead of what it says now: the times that it wrote itself still hold. */
-const upTo = (now, times) => Math.max(now, ...times.filter((t) => int(t) && t <= T2100));
-const time = (v, now) => int(v) && v >= T2020 && v <= now + AHEAD;
+const time = Shape.clock;                                      // of a server's: whatever it said when it wrote the file (shape.js)
 const clock = (v) => int(v) && v >= T2020 && v <= T2100;        // of the car's: whatever it says
 const keysAre = (o, names) => { const k = Object.keys(o); return k.length === names.length && names.every((n) => own(o, n)); };
 const keyOk = (k) => typeof k === 'string' && KEY_RE.test(k) && Number(k.split(':')[0]) <= 255;
@@ -124,27 +123,31 @@ function whenOf(at, sent, now) {
 
 const empty = (car) => ({ v: 1, car, last: null, ats: [], units: {}, seen: {}, cleared: null });
 
-function cleanMemory(x, car, clockNow) {
-    const M = empty(car), now = plain(x) && plain(x.last) ? upTo(clockNow, [x.last.got, x.last.t]) : clockNow;
-    if (!plain(x) || x.v !== 1 || x.car !== car || !plain(x.last) || !clock(x.last.at) || !time(x.last.got, now) || !(x.last.t === null || time(x.last.t, now)) || !plain(x.units) || !plain(x.seen)) return M;
+/** faults/<car>.json as it is written: one that cleanMemory() takes for a new one is none, nor one with more entries than take() leaves in it. */
+const soundFile = (v, car) => cleanMemory(v, car).last !== null && Object.keys(v.seen).length <= SEEN_MAX;
+function cleanMemory(x, car) {
+    const M = empty(car);
+    if (!plain(x) || x.v !== 1 || x.car !== car || !plain(x.last) || !clock(x.last.at) || !time(x.last.got) || !(x.last.t === null || time(x.last.t)) || !plain(x.units) || !plain(x.seen)) return M;
     const n = (v) => (int(v) && v >= 0 && v <= UNITS_MAX ? v : 0);
     M.last = { at: x.last.at, t: x.last.t, got: x.last.got, scope: x.last.scope === 'all' ? 'all' : 'stored', ok: n(x.last.ok), refused: n(x.last.refused), silent: n(x.last.silent), deaf: (Array.isArray(x.last.deaf) ? x.last.deaf : []).filter(isUnit).slice(0, UNITS_MAX) };
     M.ats = (Array.isArray(x.ats) ? x.ats : []).filter(clock).slice(-ATS);
     Object.keys(x.units).slice(0, 256).forEach((k) => {
         const u = x.units[k];
-        if (UNIT_RE.test(k) && Number(k) <= 255 && plain(u) && (u.at === null || time(u.at, now))) M.units[k] = { type: typeof u.type === 'string' && TYPE_RE.test(u.type) ? u.type : null, at: u.at, sure: u.sure === true, read: clock(u.read) ? u.read : null };
+        if (UNIT_RE.test(k) && Number(k) <= 255 && plain(u) && (u.at === null || time(u.at))) M.units[k] = { type: typeof u.type === 'string' && TYPE_RE.test(u.type) ? u.type : null, at: u.at, sure: u.sure === true, read: clock(u.read) ? u.read : null };
     });
     Object.keys(x.seen).slice(0, SEEN_MAX).forEach((k) => {
         const e = x.seen[k];
-        if (!keyOk(k) || !plain(e) || !time(e.first, now) || !time(e.last, now) || !(e.gone === null || time(e.gone, now))) return;
+        if (!keyOk(k) || !plain(e) || !time(e.first) || !time(e.last) || !(e.gone === null || time(e.gone))) return;
         M.seen[k] = Object.assign({ first: e.first, last: e.last, gone: e.gone, now: e.now === true }, e.old === true ? { old: true } : {},
-            time(e.back, now) ? { back: e.back, backs: int(e.backs) && e.backs > 0 && e.backs < 10000 ? e.backs : 1 } : {}, e.weak === true ? { weak: true } : {});
+            time(e.back) ? { back: e.back, backs: int(e.backs) && e.backs > 0 && e.backs < 10000 ? e.backs : 1 } : {}, e.weak === true ? { weak: true } : {});
     });
     const c = x.cleared;
-    if (plain(c) && clock(c.at) && time(c.t, now) && Array.isArray(c.units) && Array.isArray(c.was)) M.cleared = { at: c.at, t: c.t, units: c.units.filter(isUnit).slice(0, UNITS_MAX), was: c.was.filter(keyOk).slice(0, SEEN_MAX), known: c.known === true };
+    if (plain(c) && clock(c.at) && time(c.t) && Array.isArray(c.units) && Array.isArray(c.was)) M.cleared = { at: c.at, t: c.t, units: c.units.filter(isUnit).slice(0, UNITS_MAX), was: c.was.filter(keyOk).slice(0, SEEN_MAX), known: c.known === true };
     return M;
 }
 
+/** The time of the last reading, or null: there is none, or our clock was ahead when it came (or is behind now): nothing is measured by that. */
+const lastOf = (last, now) => { const v = last ? (last.t === null ? last.got : last.t) : null; return v !== null && v <= now + AHEAD ? v : null; };
 /** Our clock was ahead once and is right now (the car's says the same): what the memory has of days to come is of now, and nothing of it goes. */
 function settle(M, now) {
     if (!M.last || Math.max(M.last.got, M.last.t || 0) <= now + AHEAD) return M;
@@ -160,14 +163,14 @@ function settle(M, now) {
 }
 
 /** Is this reading older than the last one? By the car's own clock; when that went back, by the true times, if both are known. */
-function isOlder(M, r, t) {
-    return !!M.last && r.at <= M.last.at && t !== null && M.last.t !== null && t < M.last.t;
+function isOlder(M, r, t, now) {
+    return !!M.last && r.at <= M.last.at && t !== null && M.last.t !== null && lastOf(M.last, now) !== null && t < M.last.t;
 }
 
 function take(M0, r, o) {
     const M = Object.assign({}, M0, { units: Object.assign({}, M0.units), seen: Object.assign({}, M0.seen) }), last = M0.last;
     // it came later, so it is the later one, however long the other was on its way: our times never go back
-    const mine = o.t === null ? o.got : o.t, at = Math.max(mine, last ? (last.t === null ? last.got : last.t) : 0), sure = o.t !== null && (at === mine || last.t !== null);
+    const mine = o.t === null ? o.got : o.t, at = Math.max(mine, lastOf(last, o.got) || 0), sure = o.t !== null && (at === mine || last.t !== null);
     const count = { ok: 0, refused: 0, silent: 0 }, deaf = [], entries = Array.from(r.list.keys()).filter((k) => stands(r.list.get(k)));
     const unitOf = (k) => Number(k.split(':')[0]);
     if (r.cleared && !(M0.cleared && M0.cleared.at === r.cleared.at)) {
@@ -198,7 +201,7 @@ function take(M0, r, o) {
     // those that are gone make room, the ones gone longest first; then the ones that were seen last the longest ago
     const over = Object.keys(M.seen).length - SEEN_MAX, rank = (e) => (e.gone !== null ? e.gone - T2100 : e.last);
     if (over > 0) Object.keys(M.seen).sort((a, b) => rank(M.seen[a]) - rank(M.seen[b])).slice(0, over).forEach((k) => { delete M.seen[k]; });
-    M.last = Object.assign({ at: r.at, t: sure ? at : null, got: last ? Math.max(o.got, last.got) : o.got, scope: r.scope }, count, { deaf });
+    M.last = Object.assign({ at: r.at, t: sure ? at : null, got: last && last.got <= o.got + DAY ? Math.max(o.got, last.got) : o.got, scope: r.scope }, count, { deaf });
     M.ats = M0.ats.filter((x) => x !== r.at).concat(r.at).slice(-ATS);
     return M;
 }
@@ -218,7 +221,7 @@ function make(o) {
         if (typeof car !== 'string' || !F.CAR_RE.test(car)) return { M: null, cannot: false, broken: false };
         const r = (await IO.realDir(dir)) ? await IO.readJsonEx(fileOf(car), FILE_MAX) : { value: null, why: 'missing' };
         if (r.why && r.why !== 'missing' && !(cfg.now() - unreadAt < 10 * MIN)) { unreadAt = cfg.now(); log.warn('car_faults', { result: 'file', reason: r.why }); }
-        const M = cleanMemory(r.value, car, cfg.now());
+        const M = cleanMemory(r.value, car);
         return { M, cannot: !!r.why && r.why !== 'missing' && r.why !== 'broken', broken: r.why !== 'missing' && !M.last };
     }
     /** The memory of this car as it told it last, or null: it never did. */
@@ -243,7 +246,7 @@ function make(o) {
         if (was.cannot) return { no: 'unread' };
         if (M.ats.indexOf(r.at) >= 0) return { stored: 'same' };
         const t = whenOf(r.at, sent, got);
-        if (isOlder(M, r, t)) return { stored: 'older' };
+        if (isOlder(M, r, t, got)) return { stored: 'older' };
         const times = (fresh.get(car) || []).filter((x) => x <= got && got - x < NEW_MS);
         if (times.length >= NEW_MAX) return { wait: Math.max(1, Math.ceil((times[0] + NEW_MS - got) / 1000)) };
         try {
@@ -374,4 +377,4 @@ function make(o) {
 
 const packOn = (env) => String((env && env.RECV_FAULT_PACK) || '').trim().toLowerCase() === 'on';
 
-module.exports = { packOn, PACKS_MAX, TYPES_MAX, cleanBody, whenOf, cleanMemory, take, isOlder, inMemory, stands, make, SEEN_MAX, GONE_MS, ANSWER_MAX, NEW_MAX, NEW_MS, WORDS_MAX };
+module.exports = { soundFile, packOn, PACKS_MAX, TYPES_MAX, cleanBody, whenOf, cleanMemory, take, isOlder, inMemory, stands, make, SEEN_MAX, GONE_MS, ANSWER_MAX, NEW_MAX, NEW_MS, WORDS_MAX };

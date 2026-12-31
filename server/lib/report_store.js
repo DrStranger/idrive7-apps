@@ -70,6 +70,7 @@ const Price = require('./fuel_price');
 const Card = require('./car_card');
 const Table = require('./health');
 const Paper = require('./paper');
+const Shape = require('./shape');
 
 const QUEUE_MAX = 50;
 const QUEUE_RE = /^(trip|fuel|price|paper|sum|test|auth|bmw|health)-[A-Za-z0-9-]{1,110}\.json$/;
@@ -83,6 +84,7 @@ const PAGE_RE = /^(\d{1,15})-\d{1,2}\.(jpg|png|webp|gif|pdf)$/;
 const UP_RE = /^[0-9a-f]{32}$/;          // a paper of the phone app: the id the phone made
 const UP_PAGE_RE = /^([0-9a-f]{32})-(\d{1,2})\.(jpg|pdf)$/, UP_SEND_RE = /^([0-9a-f]{32})\.json$/;
 const UNREAD_RE = /^\d{1,15}(-\d{1,2}\.(jpg|pdf)|\.json)$/;
+const UNREAD_MAX = 2000;        // papers that could not be read and lie here until he deletes them (as many as the list of the others holds): one more stays where it was handed over
 const CARS_MAX = 1024 * 1024;
 const UP_SEND_MAX = 64 * 1024;
 /** What the bytes of a page begin with. */
@@ -95,6 +97,9 @@ const MAGIC = {
 };
 const isNum = (v) => typeof v === 'number' && isFinite(v);
 const isN = (v) => Number.isSafeInteger(v) && v >= 0;
+const UNREAD = Shape.obj({ up: Shape.str(32, UP_RE), at: Shape.time }, { why: Shape.opt(Shape.str(12, /^[a-z]{1,12}$/)), note: Shape.opt(Shape.str(4000)), of: Shape.opt(isN) });
+/** papers/unread/<n>.json as upAside() writes it (keep_fit.js asks too). */
+const unreadSound = (v, n) => Shape.isObj(v) && v.v === 1 && v.n === n && isN(n) && UNREAD(v);
 const byCar = (v) => v.v === 1 && !!v.cars && typeof v.cars === 'object' && !Array.isArray(v.cars);
 
 class RepStore {
@@ -176,12 +181,16 @@ class RepStore {
     }
 
     readReport(car, trip) {
-        if (!F.CAR_RE.test(car) || !F.TRIP_RE.test(trip)) return Promise.resolve(null);
+        if (!F.CAR_RE.test(car) || !F.isTrip(trip)) return Promise.resolve(null);
         return IO.readJson(path.join(this.carDir(car), trip + '.json'), OWN_MAX);
     }
-    writeReport(car, trip, r) { return this.write(path.join(this.carDir(car), trip + '.json'), r); }
+    /** Rejects for a trip that has the name of one of the car's own files (format.js isTrip): one that came in before such names were refused. */
+    writeReport(car, trip, r) {
+        if (!F.isTrip(trip)) return Promise.reject(Object.assign(new Error('no name of a report'), { code: 'trip_name' }));
+        return this.write(path.join(this.carDir(car), trip + '.json'), r);
+    }
     /** A report that is one no more. Never rejects: without its entry in the index nothing shows it. */
-    async dropReport(car, trip) { if (F.CAR_RE.test(car) && F.TRIP_RE.test(trip)) await fsp.unlink(path.join(this.carDir(car), trip + '.json')).catch(() => {}); }
+    async dropReport(car, trip) { if (F.CAR_RE.test(car) && F.isTrip(trip)) await fsp.unlink(path.join(this.carDir(car), trip + '.json')).catch(() => {}); }
 
     async tyres(car) {
         const t = await this.own(path.join(this.carDir(car), 'tyres.json'), (v) => Array.isArray(v.trips));
@@ -202,7 +211,7 @@ class RepStore {
         const why = r.why || 'broken';
         if (CANNOT.test(why)) throw Object.assign(new Error('health.json: ' + why), { code: why });
         const ix = await this.index(car);
-        const ids = Object.keys(ix.trips).filter((id) => { const b = ix.trips[id].basis; return !!b && b.calc >= Health.CALC && F.TRIP_RE.test(id); })
+        const ids = Object.keys(ix.trips).filter((id) => { const b = ix.trips[id].basis; return !!b && b.calc >= Health.CALC && F.isTrip(id); })
             .sort((a, b) => (ix.trips[a].sort || 0) - (ix.trips[b].sort || 0)).slice(-Health.TH.keep);
         const rows = [];
         for (const id of ids) {
@@ -469,8 +478,12 @@ class RepStore {
     async upAside(n, info) {
         const pages = (await this.upList()).pages.filter((p) => p.id === info.up && p.i >= 1 && p.i <= 99);
         if (!pages.length) return 0;
+        const v = Object.assign({ v: 1, n }, info);
+        if (!unreadSound(v, n)) throw Object.assign(new Error('unread: not of ours'), { code: 'shape' });
         await IO.ensureDir(this.pap);
         await IO.ensureDir(this.unreadDir);
+        const here = new Set((await IO.listFiles(this.unreadDir, UNREAD_RE)).map((f) => parseInt(f, 10)));
+        if (!here.has(n) && here.size >= UNREAD_MAX) throw Object.assign(new Error('unread: full'), { code: 'unread_full' });
         let k = 0;
         for (const p of pages) {
             const r = await IO.readFileEx(path.join(this.tgUp, p.name), PAGE_MAX);
@@ -479,7 +492,7 @@ class RepStore {
             await IO.writeFile(path.join(this.unreadDir, n + '-' + p.i + '.' + p.ext), r.buf, this.tmp);
             k++;
         }
-        if (k) await IO.writeJson(path.join(this.unreadDir, n + '.json'), Object.assign({ v: 1, n }, info), this.tmp);
+        if (k) await IO.writeJson(path.join(this.unreadDir, n + '.json'), v, this.tmp);
         return k;
     }
     /** What lies there: [{ n, up, at, why, note, of, pages: [name] }], the newest first. A folder that cannot be listed: none. */
@@ -487,7 +500,7 @@ class RepStore {
         const by = new Map(), str = (v, re) => (typeof v === 'string' && re.test(v) ? v : null);
         for (const f of await IO.listFiles(this.unreadDir, PAGE_RE).catch(() => [])) { const n = parseInt(f, 10); by.set(n, (by.get(n) || []).concat(f)); }
         const out = [];
-        for (const [n, pages] of by) {
+        for (const [n, pages] of Array.from(by).sort((a, b) => b[0] - a[0]).slice(0, UNREAD_MAX)) {
             const v = (await IO.readJson(path.join(this.unreadDir, n + '.json'), UP_SEND_MAX)) || {};
             // (n is the time of its job, give or take: tg/papers.js add)
             out.push({ n, up: str(v.up, UP_RE), at: isN(v.at) ? v.at : n, why: str(v.why, /^[a-z]{1,12}$/), note: Paper.line(v.note, 500), of: isN(v.of) ? v.of : null, pages });
@@ -577,4 +590,4 @@ class RepStore {
     }
 }
 
-module.exports = { RepStore, QUEUE_MAX, QUEUE_RE, PAGE_RE, UP_RE };
+module.exports = { RepStore, QUEUE_MAX, QUEUE_RE, PAGE_RE, UP_RE, UNREAD_MAX, unreadSound };

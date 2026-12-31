@@ -816,6 +816,24 @@ async function s10() {
     // retry(): the file goes
     ok(s.probe.retry() === true && !fs.existsSync(bf) && s.probe.retried(), T + ': retry() removes the breaker');
     s.probe.stop();
+    // 0.45.3: the app ended while the two are being made: an ordinary end takes the file along; a kill (no stop at all), an error's exit
+    // and an end 10 s and more after they were queued (a hang the watchdog has not told yet) leave it
+    const ends = [];
+    for (const e of [[0, 0], [9000, 0], [11000, 0], [0, 1], [0, undefined]]) {
+        const x = world({ gates: { [IF.LIGHT]: gate().p } });
+        await pastLazy(x);
+        await x.clock.tick(e[0]);
+        const xf = path.join(x.dir, '.sig-newwatch'), there = fs.existsSync(xf);
+        x.probe.stop(e[1]);
+        ends.push(there && fs.existsSync(xf));
+    }
+    ok(JSON.stringify(ends) === '[false,false,true,true,true]', T + ': ended (0) up to 10 s after it was written: gone; ended later, by an error (1) or without a code: it stays', JSON.stringify(ends));
+    // skipped in this run: an ordinary end leaves the file of the run that hung
+    const kept = world({ dir: w.dir, version: '0.31.0' });
+    fs.writeFileSync(bf, '0.31.0');
+    kept.probe.start(); await flush(); await kept.clock.tick(1000);
+    kept.probe.stop(0);
+    ok(kept.probe.newState().Light === 'skipped' && fs.existsSync(bf), T + ': an ordinary end of a run that skipped them: the file stays');
     // another version's breaker: removed at start, tried
     fs.writeFileSync(bf, '0.30.0');
     const v = world({ dir: w.dir });

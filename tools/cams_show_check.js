@@ -239,6 +239,15 @@ async function modelChecks() {
     ok(tn === null && tnHead === null && tnFile === null, '1 a toll ticket under the limit: nothing anywhere (SV17)', J([tn, tnHead, tnFile]));
     ok(ta && ta.title === 'Ø 133' && ta.sub === 'По билету · неофициально' && ta.code === 'a' && tk.show.mapHead() === 'AVG 133 / 130 · TICKET',
         '1 a toll ticket over it: «Ø 133», «По билету · неофициально», amber; the map head «AVG 133 / 130 · TICKET»', J(ta) + ' ' + tk.show.mapHead());
+    // 0.45.3: under it, it hides no mobile spot and no zone; over it, it comes first as before; the camera ahead before both
+    const under = [];
+    for (const x of [[{ kind: 'mobile', phase: 'in', m: null, len: 1000 }, 'МОБИЛЬНЫЕ КАМЕРЫ'], [{ kind: 'zone', phase: 'in', m: 900, len: 2000 }, 'ЗОНА КОНТРОЛЯ'], [{ kind: 'zone', phase: 'ahead', m: 300, len: 2000 }, 'ЗОНА КОНТРОЛЯ'],
+        [{ m: 300 }, 'КАМЕРА СКОРОСТИ']]) {
+        const mt = model(), heads = [];
+        for (const avg of [118, 130, 133]) { const nn = await noteAfter(mt, camSt({ cam: x[0], sec: ticket(avg).sec })); heads.push(nn ? nn.head : 'none'); }
+        if (J(heads) !== J([x[1], x[1], x[0].kind ? 'СРЕДНЯЯ СКОРОСТЬ' : x[1]])) under.push(J(x[0]) + ' -> ' + heads.join(', '));
+    }
+    ok(!under.length, '1 a toll ticket under its limit (118, 130 of 130) hides no mobile spot and no zone; over it (133) the ticket; a camera ahead before it', under.join('; '));
     // 'passed' and 'done': nothing (SV1)
     const ps = model();
     const pn = await noteAfter(ps, camSt({ cam: { phase: 'passed', m: null } }));
@@ -310,6 +319,23 @@ async function modelChecks() {
     }
     i18n.forceLanguage('ru');
     ok(!bb.length, '1 the note in few words (block), every kind in both languages: how far and what it is; inside a section our average; a zone never a camera', bb.join('; '));
+    // 0.45.3: «Units» at mph: the road's own number (30 mph is 48 in the pack), the speed and the average with it; the tone by km/h, the file in km/h
+    const MPH = [];
+    const inMph = async (units, st) => {
+        const x = model({ values: { units }, hooks: { hud: () => ({ ok: true, name: 'Daily' }) } }), nn = await noteAfter(x, st), p = x.show.pill();
+        return [nn.sign, nn.title, nn.sub, nn.code, x.show.mapHead(), [p.lim, p.l1, p.u1, p.over].join(' ')].join(' | ');
+    };
+    const avgSt = camSt({ cam: null, sec: { phase: 'in', avg: 124, lim: 113, left: 4200, len: 7000, unofficial: false, corridor: null, ticket: false, sinceS: 60 } });
+    for (const x of [
+        ['us', camSt({ cam: { m: 350, lim: 48 }, speed: 47 }), '30 | 350 м | Скорость 29 mph | n | CAMERA 30 · 350 M | 30 350 m '],
+        ['us', camSt({ cam: { m: 350, lim: 48 }, speed: 49 }), '30 | 350 м | Скорость 30 mph | a | CAMERA 30 · 350 M | 30 350 m '],
+        ['us', camSt({ cam: { m: 350, lim: 48 }, speed: 56 }), '30 | 350 м | Скорость 35 mph · +5 | r | CAMERA 30 · 350 M | 30 350 m +5'],
+        ['metric', camSt({ cam: { m: 350, lim: 48 }, speed: 56 }), '48 | 350 м | Скорость 56 км/ч · +8 | r | CAMERA 48 · 350 M | 48 350 m +8'],
+        ['us', avgSt, '70 | Ø 77 | Осталось 4,2 км | r | AVG 77 / 70 · 4.2 KM | 70 77 mph '],
+        ['metric', avgSt, '113 | Ø 124 | Осталось 4,2 км | r | AVG 124 / 113 · 4.2 KM | 113 124 km/h ']]) { const got = await inMph(x[0], x[1]); if (got !== x[2]) MPH.push(got + ' (' + x[2] + ')'); }
+    const lims = [[20, 32], [30, 48], [40, 64], [50, 80], [60, 97], [70, 113]].filter((x) => CamsShow.noteOf({ kind: 'point', type: 'fixed', phase: 'ahead', shown: 300, m: 300, lim: x[1], speed: 10, code: 'n', us: true }, 'en').sign !== x[0]);
+    const fu = CamsShow.fieldsOf({ kind: 'point', type: 'fixed', phase: 'ahead', shown: 300, lim: 48, v: 56, code: 'r', us: true });
+    ok(!MPH.length && !lims.length && fu.cam_lim === 48 && fu.cam_over === 8, '1 «Units» at mph: 30 mph says 30 (20 to 70 too), «35 mph · +5», no «+0», an average «77» of 70; metric as before; the file stays in km/h', MPH.join('; ') + J([lims, fu]));
     // «Показывать на», the cameras off, P, a demo
     const wh = model({ values: { camsWhere: 'hud' }, hooks: { hud: () => ({ ok: true, name: 'Daily' }) } });
     wh.svc.st = camSt(); await settle(300);

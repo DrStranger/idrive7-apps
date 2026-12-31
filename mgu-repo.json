@@ -1,9 +1,25 @@
 {
   "schema": 1,
+  "components": [
+    {
+      "id": "cat_faults", "kind": "app", "path": "apps/cat_faults", "manifest": "app.json", "mguHmi": ["ID7"],
+      "build": {
+        "python": "kit/tools/build.py",
+        "args": ["{id}"],
+        "shared": [
+          "shared/page_style.js", "shared/car_clock.js", "shared/tz.js", "shared/faults_pack.js",
+          "kit/runtime", "kit/platform", "kit/localization",
+          "kit/tools/localize.py", "kit/tools/pack_data.py", "kit/tools/locale-revisions.json", "kit/tools/oapgen"
+        ],
+        "sdk": "oap-sdk",
+        "output": "dist/{id}@{version}.tgz"
+      }
+    }
+  ],
   "apps": {
     "path": "apps/*",
     "manifest": "app.json",
-    "exclude": ["idrive_hud_widgets", "cluster_themes"],
+    "exclude": ["idrive_hud_widgets", "cluster_themes", "cat_faults", "cat_link"],
     "mguHmi": ["ID7"],
     "build": {
       "python": "kit/tools/build.py",

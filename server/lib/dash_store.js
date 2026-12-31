@@ -25,10 +25,13 @@
  * further than its own answer. No function here throws for a document; a disk that fails is { err: 'storage' }.
  */
 const fsp = require('fs').promises;
+const { O_RDONLY, O_NONBLOCK } = require('fs').constants;
 const path = require('path');
 const crypto = require('crypto');
+const Shape = require('./shape');
 const { CAR_RE } = require('./format');
 
+const FLAGS = O_RDONLY | (O_NONBLOCK || 0);       // (a pipe in the place of a file makes nobody wait)
 const ID_RE = /^u_[a-z0-9]{6}$/;
 const NOCAR = '_';                              // no car id: those begin with a letter or a digit
 const ALL_MAX = 30, SENT_MAX = 12, OLD_MAX = 20, REV_MAX = 999;
@@ -93,6 +96,19 @@ function about(doc) {
     };
 }
 
+/** A draft's number goes up with every save, and one that is lost begins again at the seconds of the clock: an archive's may be no further up than this, so that there are always more. */
+const DRAFT_START = 1e12;
+const INDEX = Shape.obj({}, {
+    asked: Shape.opt(Shape.time), gone: Shape.dict(Shape.obj({}, { rev: Shape.whole(0, REV_MAX), at: Shape.time }), 10000), sent: Shape.dict(Shape.obj({ rev: Shape.whole(0, REV_MAX) }, { bytes: Shape.whole(0, FILE_MAX), at: Shape.time }), 10000)
+});
+/** Is this a file of ours (keep_fit.js)? what: 'index' | 'draft' | 'sent' | 'old', each as it is read back by loadCar(), loadDraft() and loadSent(). */
+function soundFile(what, v, id, rev) {
+    if (!isObj(v)) return false;
+    if (what === 'index') return v.v === 1 && INDEX(v);
+    if (what === 'draft') return isInt(v.n, 1, DRAFT_START) && isObj(v.doc) && !sane(v.doc) && (v.at === undefined || isInt(v.at, 1, 1e15));
+    return !sane(v) && v.id === id && isInt(v.rev, 1, REV_MAX) && (what !== 'old' || v.rev === rev);
+}
+
 class DashStore {
     /**
      * o: { dir, write(file, data) -> Promise (store.js writeAtomic), mkdirs(dir) -> Promise, core (shared/dash), now, log }
@@ -155,7 +171,7 @@ class DashStore {
     /** -> { buf, at } | { none: true } | { bad: true } (not a file of ours) ; rejects when the disk or the rights say no. */
     async read(file) {
         let fh = null;
-        try { fh = await fsp.open(file, 'r'); } catch (e) { if (e.code === 'ENOENT') return { none: true }; throw e; }
+        try { fh = await fsp.open(file, FLAGS); } catch (e) { if (e.code === 'ENOENT') return { none: true }; throw e; }
         try {
             const st = await fh.stat();
             if (!st.isFile() || st.size > FILE_MAX) return { bad: true };
@@ -598,4 +614,4 @@ function parseHave(s) {
     return out;
 }
 
-module.exports = { DashStore, sane, parse, about, parseHave, cleanHave, ID_RE, NOCAR, ALL_MAX, SENT_MAX, OLD_MAX, REV_MAX, DEPTH_MAX, VALUES_MAX };
+module.exports = { soundFile, DashStore, sane, parse, about, parseHave, cleanHave, ID_RE, NOCAR, ALL_MAX, SENT_MAX, OLD_MAX, REV_MAX, DEPTH_MAX, VALUES_MAX };

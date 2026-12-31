@@ -4,11 +4,13 @@
  *
  *  - Fold: folds the segments' 1 s min/max series (trips.js segSummary) into one min/max per pixel column, one segment
  *    at a time; memory is pixels x series, whatever the trip's length. A line breaks where the data stops for more than
- *    2 s.
+ *    2 s. No more series than a trip counts columns (trips.js NAMES_MAX): the minutes come one by one, and each may bring others.
  *  - lineChart: a time chart of a few series (min and max of each pixel kept, so peaks show), y ticks, x labels.
  *  - ggChart: the G-G picture, a 40 x 40 grid shaded by how often the car was in each cell.
  *  - trackChart: the GPS track, x scaled by cos(latitude), coloured by speed in 8 bands, start and end marked.
  */
+
+const { NAMES_MAX } = require('./trips');
 
 const GAP_MS = 2000;
 const W = 1000;
@@ -34,6 +36,7 @@ class Fold {
     _get(key) {
         let s = this.s.get(key);
         if (!s) {
+            if (this.s.size >= NAMES_MAX) return null;
             s = { lo: new Float64Array(this.w).fill(NaN), hi: new Float64Array(this.w).fill(NaN), brk: new Uint8Array(this.w), lastT: -Infinity, n: 0 };
             this.s.set(key, s);
         }
@@ -44,6 +47,7 @@ class Fold {
         let x = Math.floor((t - this.t0) / this.span * this.w);
         if (x < 0) x = 0; else if (x >= this.w) x = this.w - 1;
         const s = this._get(key);
+        if (!s) return;
         if (s.n && t - s.lastT > GAP_MS) s.brk[x] = 1;
         s.lastT = t;
         s.n++;

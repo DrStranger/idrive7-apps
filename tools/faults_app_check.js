@@ -15,12 +15,14 @@
  *   7. the hand-off: what is written, what is believed of what comes back, and that none of it can send anything
  *   8. every page in both languages: sizes, glyphs, nothing cut, nothing over another, targets
  *   9. app.json      10. a car that is not awake, units that were not heard, a head unit that stands still
+ *   11. what comes or goes while the page is open: the ignition, a defect, the clock, another app, a unit's type
  * The gate and the bytes of a clear, condition by condition: tools/faults_clear_check.js. Exit 1 on any failure.
  */
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { world, T, ROOT, APP, KIT, SPEC, i18n } = require('./lib/faults_stand');
+T.creep(true);
 
 const VERBOSE = process.argv.indexOf('--verbose') >= 0, PNG = process.argv.indexOf('--png') >= 0 ? process.argv[process.argv.indexOf('--png') + 1] : null;
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'faults_app_check-'));
@@ -117,6 +119,13 @@ function look(w, name, o) {
         ok(Object.keys(E.CODES).every((k) => !/[Ѐ-ӿ]/.test(JSON.stringify(E.CODES[k]))), 'and it is English');
         eq(Object.keys(F.UNITS).map((a) => F.UNITS[a].ru).concat(Object.keys(E.UNITS).map((a) => E.UNITS[a])).filter((n) => n.replace(/\(.*?\)/g, '').indexOf(',') >= 0), [],
             'no name of a unit has a comma outside brackets: names stand in lists');
+        const RU = require(path.join(APP, 'words_ru.js')), said = Object.keys(F.CODES).filter((k) => RU.FALSE_RECORD.test(F.CODES[k].ru));
+        ok(Object.keys(RU.UNITS).every((a) => F.UNITS[a] && F.UNITS[a].ru !== RU.UNITS[a] && RU.UNITS[a].indexOf(',') < 0 && M.unit(Number(a), 'ru').name === RU.UNITS[a]) && M.unit(DME, 'ru').name === F.UNITS[DME].ru, 'words_ru.js: units of the table under plainer names');
+        ok(said.length > 0 && said.every((k) => { const t = M.meaning({ a: Number(k.split(':')[0]), code: k.split(':')[1], st: 8 }, 'ru', {}).text; return /BMW: бывает и ложная запись/.test(t) && !/описывала/.test(t); }), '... and its clause on false records, in plainer words', said.length);
+        // the driver is «вы», and a few words that only we use are not said
+        const RUDE = /(^|[^а-яё])(ты|тво[а-яё]+|тебя|тебе|нажми|проверь|покажи|включи|выключи|заглуши|остановись|попробуй|подожди|держи|отпусти|поставь|обнови|привяжи|подключи|начни|трогайся|выключай|расшифровк[а-яё]*|прочита[а-яё]*|головн[а-яё]*|приборк[а-яё]*)(?=$|[^а-яё])/i;
+        const spoken = (o) => [].concat.apply([], Object.keys(o).map((k) => (typeof o[k] === 'string' ? o[k] : o[k][1])));
+        eq(spoken(X.WORDS).concat(spoken(X.NUMBERS), Object.keys(F.UNITS).map((a) => M.unit(Number(a), 'ru').name), Object.keys(F.CODES).map((k) => RU.say(F.CODES[k].ru)), SPEC.texts.ru.description).filter((t) => RUDE.test(t)), [], 'every Russian line says «вы», and none «расшифровка», «прочитать», «головное устройство», «приборка»');
         const bad = [];
         const slots = (s) => (s.match(/\{\d\}/g) || []).sort().join();
         Object.keys(X.WORDS).forEach((k) => { const v = X.WORDS[k]; if (v.length !== 2 || !v[0] || !v[1] || slots(v[0]) !== slots(v[1]) || /[Ѐ-ӿ]/.test(v[0])) bad.push(k); });
@@ -157,11 +166,11 @@ function look(w, name, o) {
         await w.run(6000);
         eq(w.car.sent, READ.concat(IDENT), 'one read of every unit, then the type of those with entries, once');
         ok(sums(w, 2, 4), 'the answer in one sentence, the old ones in one closed row', w.all());
-        const order = w.texts().filter((s) => /^(Двигатель|Тормоза и стабилизация|Электроника кузова|Головное устройство.*|Блок 0x.*|.*[Сс]иденье.*)$/.test(s));
+        const order = w.texts().filter((s) => /^(Двигатель|Тормоза и стабилизация|Электроника кузова|Экран iDrive|Блок 0x.*|.*[Сс]иденье.*)$/.test(s));
         eq(order, ['Тормоза и стабилизация', 'Двигатель'], 'only what is there now, the brakes first');
         ok(!w.has(/140110|480A12|0x|DME|DSC/) && w.has(/^Датчик износа просит заменить задние тормозные колодки\.$/) && w.has(/^Лучше скорее показать мастеру\.$/) && w.has(/^Блок просит зажечь лампу на приборах\.$/), 'a sentence and what to do, no code and no address', w.all());
         await w.tap('past', 300);
-        ok(w.has(/^Аккумулятор был полностью разряжен\.$/) && w.has(/^замечена раз$/) && !w.has(/Датчик износа/) && !w.has(/80402F|0x/), 'the old ones open by a press, without codes too', w.all());
+        ok(w.has(/^Аккумулятор был полностью разряжен\.$/) && w.has(/^была один раз$/) && !w.has(/Датчик износа/) && !w.has(/80402F|0x/), 'the old ones open by a press, without codes too', w.all());
         await w.tap('back'); await w.tap('more'); await w.tap('tech', 300);
         ok(w.has(/^есть сейчас$/) && w.has(/^была, сейчас нет$/) && w.has(/^480A12$/) && w.has(/DSC · 0x29/), 'for a workshop: all of them, with codes, addresses and the states in words', w.all());
         await w.tap('back'); await w.tap('back');
@@ -169,16 +178,16 @@ function look(w, name, o) {
         eq(w.car.sent.length, 6, 'open for 20 minutes: nothing is polled');
         ok(w.has(/^Так было сегодня в \d\d:\d\d\. Что сейчас, неизвестно\.$/) && sums(w, 2, 4, true) && !w.has(/есть сейчас|сейчас нет|сейчас$/), 'and the list has become one of before', w.all());
         await w.tap('read', 6000);
-        eq(w.car.sent.slice(6), READ, 'Check again: one read, the types are known');
+        eq(w.car.sent.slice(6), READ.concat(IDENT), 'Check again: one read, and the types anew: a unit may have been replaced');
         await w.closePage();
         await w.run(20 * 60000);
-        eq(w.car.sent.length, 7, 'closed again: nothing');
+        eq(w.car.sent.length, 12, 'closed again: nothing');
         await w.openPage(6000);
-        eq(w.car.sent.slice(7), READ, 'opened again: read again by itself');
+        eq(w.car.sent.slice(12), READ, 'opened again: read again by itself, the types are known');
         /* moving */
         w.car.speed = 40;
         await w.run(1500);
-        ok(w.has(/^На ходу не читаю$/) && sums(w, 2, 4, true) && !w.target('read'), 'moving: the list stays, the button says why and does nothing', w.all());
+        ok(w.has(/^На ходу не проверяю$/) && sums(w, 2, 4, true) && !w.target('read'), 'moving: the list stays, the button says why and does nothing', w.all());
         const s = w.car.log.length;
         await w.run(5 * 60000);
         eq(w.car.log.length, s, 'nothing is sent on the move');
@@ -190,43 +199,43 @@ function look(w, name, o) {
         /* a failed read leaves the good list */
         w.car.units.forEach((u) => { u.read = 'silent'; });
         await w.tap('read', 9000);
-        ok(w.has(/Включи зажигание/) && !w.has(NONE_NOW), 'nobody answers: the list stays, "Включи зажигание", never "no defects"', w.all());
+        ok(w.has(/Включите зажигание/) && !w.has(NONE_NOW), 'nobody answers: the list stays, "Включите зажигание", never "no defects"', w.all());
         ok(sums(w, 2, 4, true) && w.has(/^Так было сегодня в \d\d:\d\d\./) && !w.has(/есть сейчас|сейчас нет/), '... and it speaks of its own time, not of now', w.all());
         /* some silent, some refuse */
         w.car.units.forEach((u) => { u.read = u.a === HU ? 'refused' : u.a === SEAT ? 'silent' : 'ok'; });
         await w.tap('read', 9000);
-        ok(w.has(/^Не прочитаны: Мультимедиа \(головное устройство\), Сиденье водителя\. Что в них, неизвестно\.$/) && sums(w, 2, 2), 'units that were silent or refused are said, in one line', w.all());
+        ok(w.has(/^Не ответили: Экран iDrive, Сиденье водителя\. Есть ли там ошибки, неизвестно\.$/) && sums(w, 2, 2), 'units that were silent or refused are said, in one line', w.all());
         /* the transport breaks */
         w.car.refuse = 'APP_REQUEST_REJECTED';
         await w.tap('read', 9000);
-        ok(w.has(/Нет связи с блоками|Чтение прервалось/) && sums(w, 2, 2, true), 'the head unit turns the request away: said, the list stays', w.all());
+        ok(w.has(/Нет связи с машиной|Проверка прервалась/) && sums(w, 2, 2, true), 'the head unit turns the request away: said, the list stays', w.all());
         w.car.refuse = null;
         eq(writes(w.car.sent), [], 'not one byte that writes');
         eq(errors(w), [], 'no errors in the log');
     }
     {
         const w = await opened({ units: [] });
-        ok(w.has(/^Включи зажигание$/) && !w.has(NONE_NOW) && w.target('example'), 'nobody answers at all: "Включи зажигание" and the example', w.all());
+        ok(w.has(/^Включите зажигание$/) && !w.has(NONE_NOW) && w.target('example'), 'nobody answers at all: "Включите зажигание" and the example', w.all());
         const w2 = await opened({ speed: null, getters: false });
         eq(w2.car.log, [], 'no speed from the car: nothing is sent');
-        ok(w2.has(/^Включи зажигание$/), 'and the page says what to do', w2.all());
+        ok(w2.has(/^Включите зажигание$/), 'and the page says what to do', w2.all());
         w2.car.getters = true; w2.car.speed = 0; w2.car.rpm = 0;
         await w2.run(6000);
         eq(w2.car.sent, READ.concat(IDENT), 'the ignition comes on: it reads, once');
         const w3 = await opened({ speed: 30 });
         eq(w3.car.log, [], 'opened on the move: nothing is sent');
-        ok(w3.has(/^На ходу не читаю$/) && !w3.target('read'), 'and it says so', w3.all());
+        ok(w3.has(/^На ходу не проверяю$/) && !w3.target('read'), 'and it says so', w3.all());
         const w4 = await opened({ units: clean() });
         ok(w4.has(/^Сейчас неисправностей нет$/) && w4.has(/Ответили 4 блока, записей в них нет/) && !w4.target('clear'), 'everybody answered with nothing: no faults, nothing to clear', w4.all());
         /* the last good list was empty, and now nobody answers */
         w4.car.units.forEach((u) => { u.read = 'silent'; });
         await w4.tap('read', 9000);
         const past = (w, what) => ok(w.has(/^Неисправностей не было$/) && w.has(/Ответили 4 блока, записей в них не было\. Что сейчас, неизвестно\./) && w.has(/^Проверено сегодня в \d\d:\d\d$/) && !w.has(NONE_NOW) && w.page.none(w.model.shown) !== 'noFaults', what, w.all());
-        ok(w4.has(/^Включи зажигание$/), 'an empty list, then nobody answers: said', w4.all());
+        ok(w4.has(/^Включите зажигание$/), 'an empty list, then nobody answers: said', w4.all());
         past(w4, '... and "no faults" is said of the time of that list, not of now');
         const w4b = await opened({ units: clean() });
         w4b.car.speed = 30; await w4b.run(1500);
-        ok(w4b.has(/^На ходу не читаю$/) && !w4b.has(NONE_NOW), 'an empty list, and the car drives off: the same', w4b.all());
+        ok(w4b.has(/^На ходу не проверяю$/) && !w4b.has(NONE_NOW), 'an empty list, and the car drives off: the same', w4b.all());
         w4b.car.speed = 0; await w4b.run(1500);
         past(w4b, '... also when it stands again');
         const w4c = await opened({ units: clean() });
@@ -269,7 +278,7 @@ function look(w, name, o) {
         await w.tap('back');
         await w.knobTo('e:99:E1A2B3');
         await w.press(3000);
-        ok(w.has(/^Расшифровки нет: их приносит Cat Clusters$/) && w.has(/Поставь его или обнови/) && w.has(/^Мультимедиа/), 'a code nobody knows: the unit, and why there are no words', w.all());
+        ok(w.has(/^Объяснения нет: его приносит Cat Clusters$/) && w.has(/Поставьте его или обновите/) && w.has(/^Экран iDrive/), 'a code nobody knows: the unit, and why there are no words', w.all());
         await w.push('W'); await w.push('W'); await w.push('W');
         ok(w.has(/^Стереть все записи$/), 'the controller pushed left goes back');
         w.car.speed = 5; await w.run(1200);
@@ -300,14 +309,14 @@ function look(w, name, o) {
         w.car.sent.length = 0;
         await w.tap('clear', 500);
         ok(w.has(/Стереть записи во всех блоках\?/) && w.has(/5 блоков, 6 записей/), 'its own page, with the sums', w.all());
-        [/Список сохранён, его можно будет посмотреть\./, /Причину это не чинит: если неисправность есть, ошибка вернётся\./, /Перед сервисом лучше не стирать: мастеру нужны эти записи\./, /Перед техосмотром тоже: машине нужно время/, /Есть действующая ошибка тормозов\. Сначала покажи мастеру\./, /у подушек и тормозов тоже/]
+        [/Список сохранён, его можно будет посмотреть\./, /Причину это не чинит: если неисправность есть, ошибка вернётся\./, /Перед сервисом лучше не стирать: мастеру нужны эти записи\./, /Перед техосмотром тоже: машине нужно время/, /Есть неисправность тормозов\. Сначала покажите мастеру\./, /у подушек и тормозов тоже/]
             .forEach((re) => ok(w.has(re), 'the confirmation says ' + re, w.all()));
         const saved = JSON.parse(fs.readFileSync(path.join(w.dir, 'faults.json'), 'utf8'));
         eq([saved.items[0].k, saved.items[0].l.length], ['before', 6], 'the list is on the disk before anything can be pressed');
         const t = w.target('hold');
         ok(!over(from, t) && !over(w.target('back'), t) && !over(w.target('keep'), t), 'the red button is not where the finger was, nor next to another');
         await w.tap('hold', 500);
-        ok(w.has(/^Не нажать, а подержать\.$/), 'a tap does nothing but a word', w.all());
+        ok(w.has(/^Не нажимайте, а держите\.$/), 'a tap does nothing but a word', w.all());
         await hold(w, 1900); await w.run(3000);
         const x = t.x + t.w / 2, y = t.y + t.h / 2;
         await w.finger(1, x, y, 1500); await w.finger(2, x, t.y - 40, 1500); await w.finger(2, x, y, 1500); await w.finger(3, x, y, 500);
@@ -315,25 +324,25 @@ function look(w, name, o) {
         await w.finger(1, x, y, 1500); await w.setFocus(false); await w.run(3000); await w.setFocus(true); await w.finger(3, x, y, 500);
         eq(w.car.sent, [], 'held too short, slid off, slid on, something over the page: nothing is sent');
         await w.finger(1, x, y, 1000);
-        ok(w.has(/^Держи…$/), 'while it is held it says so', w.all());
+        ok(w.has(/^Держите…$/), 'while it is held it says so', w.all());
         await w.run(1200);
-        ok(w.has(/^Отпусти, и сотру$/), 'held for 2 s: full, and it says what to do', w.all());
+        ok(w.has(/^Отпустите, и сотру$/), 'held for 2 s: full, and it says what to do', w.all());
         eq(w.car.sent, [], 'and nothing is sent while the finger is down');
         await w.finger(2, x, t.y - 40, 200); await w.finger(3, x, t.y - 40, 3000);
-        eq([w.car.sent, w.has(/^Стереть: держи 2 секунды$/)], [[], true], 'full, but taken off beside the button: nothing');
+        eq([w.car.sent, w.has(/^Стереть: держите 2 секунды$/)], [[], true], 'full, but taken off beside the button: nothing');
         await w.finger(1, x, y, 2200); await w.finger(3, x, t.y - 40, 3000);
         eq(w.car.sent, [], 'the same when only the "up" is told, beside it');
         await w.finger(1, x, y, 2200); await w.setFocus(false); await w.setFocus(true); await w.finger(3, x, y, 3000);
         eq(w.car.sent, [], 'full, and something came over the page for a moment: nothing');
         await w.finger(1, x, y, 2200); await w.finger(3, x, y, 100);
-        ok(w.has(/^Стираю$/) && w.has(/Не выключай зажигание/), 'full and let go: it goes', w.all());
+        ok(w.has(/^Стираю$/) && w.has(/Не выключайте зажигание/), 'full and let go: it goes', w.all());
         await w.run(60000);
         eq(writes(w.car.sent), ALL_SENT, 'the bytes: all at once, then only the unit that did not confirm');
         eq(w.car.sent.slice(ALL_SENT.length), READ, 'then one read to check');
         ok(w.has(/^сегодня в \d\d:\d\d$/), 'the result has its time', w.all());
         ok(w.has(/^Готово$/) && w.has(/^Стёрто$/) && w.has(/^Вернулось сразу$/) && w.has(/^Не стёрлось$/), 'the result in three groups', w.all());
         eq(w.model.result.out.gone.length + ' ' + w.model.result.out.back.length + ' ' + w.model.result.out.kept.map((k) => k.n).join(), '4 1 1', 'four gone, one back, one kept');
-        ok(w.has(/отказал: сейчас не те условия/), 'why the last one did not, in words', w.all());
+        ok(w.has(/отказал: сейчас нельзя, попробуйте позже/), 'why the last one did not, in words', w.all());
         await w.tap('tolist');
         ok(sums(w, 1, 1), 'and the list is the new one', w.all());
         const h = w.model.history.items.map((i) => i.k);
@@ -350,11 +359,11 @@ function look(w, name, o) {
         w.car.sent.length = 0;
         const from = w.target('clear');
         await w.knobTo('clear'); await w.press(500);
-        ok(w.has(/Стереть записи в этом блоке\?/) && !w.has(/во всех блоках/) && !w.has(/техосмотром/) && !w.has(/действующая/), 'one unit: its own question, without what is not about it', w.all());
+        ok(w.has(/Стереть записи в этом блоке\?/) && !w.has(/во всех блоках/) && !w.has(/техосмотром/) && !w.has(/неисправность тормозов/), 'one unit: its own question, without what is not about it', w.all());
         ok(!over(from, w.target('hold')), 'here too the red button is somewhere else');
         eq(w.display.focusKey === 'tgt:hold', false, 'the controller does not stand on it by itself');
         await w.knobTo('hold'); await w.press(100);
-        ok(w.has(/^Нажми ещё раз, и сотру$/), 'one press asks for another', w.all());
+        ok(w.has(/^Нажмите ещё раз, и сотру$/), 'one press asks for another', w.all());
         eq(w.car.sent, [], 'and sends nothing');
         await w.run(500); await w.press(30000);
         eq(w.car.sent, ['40 14 FF FF FF'].concat(READ), 'pressed twice: that unit and no other, then a read');
@@ -385,7 +394,7 @@ function look(w, name, o) {
         ok(w2.has(/^Теперь отдельно: /), 'which unit it is at', w2.all());
         await w2.tap('stop', 60000);
         eq(writes(w2.car.sent).length, 3, 'Stop: nothing more that writes');
-        ok(w2.has(/^Остановлено$/) && w2.has(/Ты сам остановил/) && w2.has(/не ответил/), 'and it says what was not done', w2.all());
+        ok(w2.has(/^Остановлено$/) && w2.has(/Вы сами остановили/) && w2.has(/не ответил/), 'and it says what was not done', w2.all());
     }
     {
         /* what is in the way stands instead of the button */
@@ -393,14 +402,14 @@ function look(w, name, o) {
         await w.tap('clear', 500);
         w.car.sent.length = 0;
         const rows = [[() => { w.car.rpm = 700; }, () => { w.car.rpm = 0; }, /Машина ещё показывает обороты/], [() => { w.car.speed = 3; }, () => { w.car.speed = 0; }, /Машина едет/],
-            [() => { w.car.state = 10; }, () => { w.car.state = 7; }, /Машина готова ехать/], [() => { w.car.state = 5; }, () => { w.car.state = 7; }, /Включи зажигание, мотор не заводи/],
-            [() => { w.car.state = null; }, () => { w.car.state = 7; }, /Состояние машины неизвестно/]];
+            [() => { w.car.state = 10; }, () => { w.car.state = 7; }, /Заглушите мотор и включите зажигание/], [() => { w.car.state = 5; }, () => { w.car.state = 7; }, /Включите зажигание, мотор не заводите/],
+            [() => { w.car.state = null; }, () => { w.car.state = 7; }, /^Включите зажигание: «Старт» без тормоза/]];
         for (const r of rows) {
             r[0](); await w.run(1100);
             ok(!w.target('hold') && w.has(r[2]), 'no button, but ' + r[2], w.all());
             r[1](); await w.run(1100);
             if (/едет/.test(r[2].source)) { ok(!!w.target('hold'), 'and it is back when that is gone', w.all()); continue; }
-            ok(!w.target('hold') && w.has(/Сначала проверь заново/), 'gone again: units may have woken up or stored something, so it wants a new list', w.all());
+            ok(!w.target('hold') && w.has(/Сначала проверьте заново/), 'gone again: units may have woken up or stored something, so it wants a new list', w.all());
             await w.tap('again', 9000);
             ok(!!w.target('hold'), 'and with that the button is back', w.all());
         }
@@ -442,7 +451,7 @@ function look(w, name, o) {
         const save = w.model.history.saveBefore;
         w.model.history.saveBefore = () => false;
         await w.tap('clear', 500);
-        ok(w.has(/Список не сохранился, а без этого не стираю/) && !w.target('hold'), 'the list cannot be saved: no button', w.all());
+        ok(w.has(/Не смог сохранить список, поэтому не стираю/) && !w.target('hold'), 'the list cannot be saved: no button', w.all());
         w.model.history.saveBefore = save;
         await w.tap('back');
         /* the clear took, but the check did not */
@@ -488,10 +497,10 @@ function look(w, name, o) {
     {
         /* the picture path: no touch, so no clear */
         const w = await opened({ path: 'soft' });
-        ok(w.has(/^Есть 2 неисправности сейчас$/) && !w.targets().length && w.has(/Здесь только список/), 'without the touch page: the list and no button at all', w.all());
+        ok(w.has(/^Есть 2 неисправности сейчас$/) && !w.targets().length && w.has(/Здесь можно только смотреть/), 'without the touch page: the list and no button at all', w.all());
         w.car.sent.length = 0;
         await w.clicks.BTN_READ(); await w.run(6000);
-        eq(w.car.sent, READ, 'the bar\'s button reads');
+        eq(w.car.sent, READ.concat(IDENT), 'the bar\'s button reads');
         const first = w.all();
         ok(w.has(/^Страница 1 из 3$/), 'the pages are counted', w.all());
         w.clicks.BTN_PAGE(); await w.run(300);
@@ -517,7 +526,7 @@ function look(w, name, o) {
         ok(!w.targets().some((t) => /^e:/.test(t.key)) && !w.target('clear'), 'to read, not to press');
         await w.tap('back'); await w.tap('h:1');
         ok(w.has(/^Стёрто$/) && w.has(/^Вернулось сразу$/), 'the clear, as it was said then', w.all());
-        ok(w.has(/При проверке неисправность была: покажи мастеру\./) && !w.has(/есть сейчас/), 'and not in the present', w.all());
+        ok(w.has(/При проверке неисправность была: покажите мастеру\./) && !w.has(/есть сейчас/), 'and not in the present', w.all());
         const file = fs.readFileSync(path.join(d.dir, 'faults.json'), 'utf8');
         ok(!/[Ѐ-ӿ]/.test(file) && file.length < 512 * 1024 && (fs.statSync(path.join(d.dir, 'faults.json')).mode & 0o077) === 0, 'on the disk: codes and times only, for this app only');
         /* a new start of the app: the old list, said to be old */
@@ -525,7 +534,7 @@ function look(w, name, o) {
         w.car.units.forEach((u) => { u.read = 'silent'; });
         w.car.sent.length = 0;
         await w2.openPage(9000);
-        ok(w2.has(/Так было сегодня в \d\d:\d\d\./) && w2.has(/^Включи зажигание$/) && sums(w2, 1, 1, true), 'started anew with the ignition off: the last list, and that it is old', w2.all());
+        ok(w2.has(/Так было сегодня в \d\d:\d\d\./) && w2.has(/^Включите зажигание$/) && sums(w2, 1, 1, true), 'started anew with the ignition off: the last list, and that it is old', w2.all());
         ok(w.car.sent.every((s) => /^DF 19/.test(s)), 'only a read');
         await w2.tap('clear', 9000);
         ok(!w2.target('hold') && writes(w.car.sent).length === 0, 'an old list cannot be cleared from', w2.all());
@@ -611,7 +620,7 @@ function look(w, name, o) {
         ok(w.has(/^Нет связи с антенной\.$/), 'a text of the server is on the list, by itself', w.all());
         eq(Object.keys(w.model.handoff.texts()).sort(), ['18:140110', '99:E1A2B3'], 'only for codes this app has read');
         await w.tap('e:99:E1A2B3', 2000); await w.tap('master', 200);
-        ok(w.has(/^Текст прислал твой сервер\.$/) && w.has(/^Покажи мастеру\.$/), 'and says where it is from', w.all());
+        ok(w.has(/^Текст прислал ваш сервер\.$/) && w.has(/^Покажите мастеру\.$/), 'and says where it is from', w.all());
         await w.tap('back');
         const T1 = JSON.stringify(w.model.handoff.texts());
         w.car.log.length = 0;
@@ -637,7 +646,7 @@ function look(w, name, o) {
         eq(w.car.log, [], 'whatever lies there: not one byte is sent');
         eq(errors(w), [], 'and no errors');
         put(good); await w.run(4000);
-        ok(w.has(/^Предположительно: Другой текст$/), 'the next good one is taken', w.all());
+        ok(w.has(/^Похоже: Другой текст$/), 'the next good one is taken', w.all());
         await w.closePage();
         put(evil({ ru: 'Третий текст' })); await w.run(20 * 60000);
         ok(JSON.stringify(w.model.handoff.texts()).indexOf('Третий') < 0, 'with the page closed nobody looks');
@@ -645,14 +654,14 @@ function look(w, name, o) {
         await w2.openPage(6000);
         ok(sums(w2, 1, 1), 'after a start: the list', w2.all());
         await w2.tap('past', 300);
-        ok(w2.has(/^Предположительно: Другой текст$/) && !errors(w2).length, 'after a start the texts are still there; without shared memory all goes on', w2.all());
+        ok(w2.has(/^Похоже: Другой текст$/) && !errors(w2).length, 'after a start the texts are still there; without shared memory all goes on', w2.all());
         /* the head unit was restarted before anybody took the list, and the car sleeps: the last list of the history is put out again */
         const shm = path.join(d.shm, 'empty'), units3 = units(); units3.forEach((u) => { u.read = 'silent'; });
         fs.mkdirSync(shm);
         const w4 = await world(Object.assign({ lang: 'ru', units: units3 }, d, { shm }));
         await w4.openPage(40000);
         const again = JSON.parse(fs.readFileSync(path.join(shm, 'cat-faults', 'out.json'), 'utf8')), newest = w4.model.history.items.find((i) => i.k !== 'clear');
-        ok(w4.has(/^Включи зажигание$/) && again.at === newest.at && JSON.stringify(again.list) === JSON.stringify(newest.l) && again.units.length === newest.u.length, 'nobody had taken the list and shared memory is empty: it is put out again, with its own time', [again, w4.all()]);
+        ok(w4.has(/^Включите зажигание$/) && again.at === newest.at && JSON.stringify(again.list) === JSON.stringify(newest.l) && again.units.length === newest.u.length, 'nobody had taken the list and shared memory is empty: it is put out again, with its own time', [again, w4.all()]);
         const st4 = fs.statSync(path.join(shm, 'cat-faults', 'out.json')).ino; await w4.closePage(); await w4.openPage(3000);
         eq(fs.statSync(path.join(shm, 'cat-faults', 'out.json')).ino, st4, '... once: one that is there is left alone');
         /* what can be reached from the file that reads it */
@@ -674,36 +683,38 @@ function look(w, name, o) {
         let tick = 0;
         const put = (x) => { fs.writeFileSync(file, JSON.stringify(Object.assign({ v: 1, at, texts: {} }, x))); tick++; fs.utimesSync(file, 1800000000 + tick, 1800000000 + tick); };
         await w.tap('past', 300);
-        ok(w.has(/^Расшифровка придёт, когда у машины будет интернет$/), 'nobody has answered yet: it is on its way', w.all());
+        ok(w.has(/^Объяснение придёт, когда у машины будет интернет$/), 'nobody has answered yet: it is on its way', w.all());
         await w.run(45000);
-        ok(w.has(/^Расшифровки нет: их приносит Cat Clusters$/), 'nobody answers at all: who brings them', w.all());
+        ok(w.has(/^Объяснения нет: его приносит Cat Clusters$/), 'nobody answers at all: who brings them', w.all());
         fs.mkdirSync(dir, 0o755); fs.chmodSync(dir, 0o755);
         const said = {};
         for (const [x, re] of [
-            [{ link: 'off', at: 0 }, /^Расшифровки нет: сервер не привязан$/], [{ link: 'wait' }, /^Расшифровка придёт, когда у машины будет интернет$/], [{ link: 'late' }, /^Сервер пока не дал расшифровку, спрошу ещё раз$/], [{ link: 'refused' }, /^Сервер не принял этот список$/],
-            [{ link: 'refused', at: at - 1 }, /^Расшифровка придёт, когда у машины будет интернет$/], [{ link: 'refused', none: { '99:E1A2B3': 'bmw' } }, /^Этого кода нет и у BMW$/],
-            [{ link: 'done', none: { '99:E1A2B3': 'soon' } }, /^Сервер ищет, что это значит$/], [{ link: 'done', none: { '99:E1A2B3': 'held' } }, /^Расшифровка придёт позже$/], [{ link: 'done', none: { '99:E1A2B3': 'many' } }, /^У BMW для этого кода несколько описаний$/],
-            [{ link: 'done', none: { '99:E1A2B3': 'server' } }, /^Твой сервер не знает этого кода$/], [{ link: 'done' }, /^Твой сервер не знает этого кода$/], [{ link: 'done', none: { '99:E1A2B3': 'erase' } }, /^Твой сервер не знает этого кода$/],
-            [{ link: 'done', at: at - 1 }, /^Расшифровка придёт, когда у машины будет интернет$/], [{ link: 'done', none: { '99:E1A2B3': 'bmw' } }, /^Этого кода нет и у BMW$/], [{ link: 'off', at: 0, none: { '99:E1A2B3': 'bmw' } }, /^Этого кода нет и у BMW$/],
+            [{ link: 'off', at: 0 }, /^Объяснения нет: сервер не подключён$/], [{ link: 'wait' }, /^Объяснение придёт, когда у машины будет интернет$/], [{ link: 'late' }, /^Сервер пока не дал объяснения, спрошу ещё раз$/], [{ link: 'refused' }, /^Объяснения нет: сервер отказал$/],
+            [{ link: 'refused', at: at - 1 }, /^Объяснения нет: его приносит Cat Clusters$/], [{ link: 'refused', none: { '99:E1A2B3': 'bmw' } }, /^BMW этот код не описывает$/],
+            [{ link: 'done', none: { '99:E1A2B3': 'soon' } }, /^Сервер ищет, что это значит$/], [{ link: 'done', none: { '99:E1A2B3': 'held' } }, /^Объяснение придёт позже$/], [{ link: 'done', none: { '99:E1A2B3': 'many' } }, /^У BMW для этого кода несколько описаний$/],
+            [{ link: 'done', none: { '99:E1A2B3': 'server' } }, /^Ваш сервер не знает этого кода$/], [{ link: 'done' }, /^Ваш сервер не знает этого кода$/], [{ link: 'done', none: { '99:E1A2B3': 'erase' } }, /^Ваш сервер не знает этого кода$/],
+            [{ link: 'done', at: at - 1 }, /^Объяснения нет: его приносит Cat Clusters$/], [{ link: 'done', none: { '99:E1A2B3': 'bmw' } }, /^BMW этот код не описывает$/], [{ link: 'off', at: 0, none: { '99:E1A2B3': 'bmw' } }, /^BMW этот код не описывает$/],
         ]) { put(x); await w.run(4000); ok(w.has(re), 'the way is ' + JSON.stringify(x), w.all()); said[w.seen.map((t) => t.s).find((s) => re.test(s))] = true; }
-        eq(Object.keys(said).length, 9, 'nine different sentences');
+        eq(Object.keys(said).length, 10, 'ten different sentences (a word on an older list only, long after ours: nobody is there any more)');
+        w.model.handoff.opened(); put({ link: 'done', at: at - 1 }); await w.run(4000);
+        ok(w.has(/^Объяснение придёт, когда у машины будет интернет$/), 'a word on an older list only, ours put out just now: it is on its way', w.all());
         put({ link: 'off', at: 0 }); await w.run(4000); await w.tap('e:99:E1A2B3', 300);
-        ok(w.has(/Привяжи его в Cat Clusters: «Ещё», «Сервер»\./), 'not linked: and where to do it', w.all());
+        ok(w.has(/Подключите его в Cat Clusters: «Ещё › Сервер»\./), 'not linked: and where to do it', w.all());
         put({ link: 'done', texts: { '99:E1A2B3': { ru: 'Выдуманный текст', sure: 'known', care: null, by: 'bmw' } } }); await w.run(4000);
-        ok(w.has(/^BMW: «Выдуманный текст»$/) && !w.has(/Привяжи/), 'a text that comes while the entry is open appears by itself', w.all());
+        ok(w.has(/^BMW: «Выдуманный текст»$/) && !w.has(/Подключите/), 'a text that comes while the entry is open appears by itself', w.all());
         eq(errors(w), [], 'no error');
     }
     {
         /* one that is there now and that only BMW's title is known of: what is certain first, BMW's words as BMW's, no cause made up */
         const d = dirs(), w = await opened(Object.assign({ units: clean([{ a: DME, type: '0A0B12', dtcs: { A1B2C3: 0x2F } }, { a: HU, type: '0A0B63', dtcs: { E00001: 0x2F } }, { a: DSC, type: '0A0B29', dtcs: { ABC0DE: 0x2F } }]) }, d));
-        ok(w.has(/^Двигатель: есть неисправность$/) && w.has(/^Мультимедиа \(головное устройство\): есть неисправность$/) && w.has(/^Тормоза и стабилизация: есть неисправность$/) && w.texts().filter((s) => /^Расшифровка придёт/.test(s)).length === 1, 'nothing known yet: whose it is, that it is there (no word of lost contact, though the code looks like one), and once for all of them why there are no words', w.all());
-        ok(w.has(/^Лучше скорее показать мастеру\.$/) && w.has(/^Покажи мастеру\.$/) && !w.has(/когда будешь в сервисе/), 'the brakes do not wait, the others: to a workshop, and not that it can wait', w.all());
+        ok(w.has(/^Двигатель: есть неисправность$/) && w.has(/^Экран iDrive: есть неисправность$/) && w.has(/^Тормоза и стабилизация: есть неисправность$/) && w.texts().filter((s) => /^Объяснение придёт/.test(s)).length === 1, 'nothing known yet: whose it is, that it is there (no word of lost contact, though the code looks like one), and once for all of them why there are no words', w.all());
+        ok(w.has(/^Лучше скорее показать мастеру\.$/) && w.has(/^Покажите мастеру\.$/) && !w.has(/когда будете в сервисе/), 'the brakes do not wait, the others: to a workshop, and not that it can wait', w.all());
         const dir = path.join(d.shm, 'cat-clusters-faults'); fs.mkdirSync(dir, 0o755); fs.chmodSync(dir, 0o755);
         fs.writeFileSync(path.join(dir, 'in.json'), JSON.stringify({ v: 1, at: w.model.shown.at, link: 'done', none: {}, texts: { '18:A1B2C3': { ru: 'Выдуманный датчик (Проба, 0x1F): обрыв', sure: 'known', care: null, by: 'bmw' } } }));
         await w.run(4000);
         ok(w.has(/^Двигатель: есть неисправность$/) && w.has(/^BMW: «Выдуманный датчик \(Проба\): обрыв»$/), 'BMW\'s title is shown as BMW\'s words, without the numbers in it', w.all());
         await w.tap('e:18:A1B2C3', 300);
-        ok(w.has(/^Двигатель: есть неисправность$/) && w.has(/^Известно только это название BMW\. Причину оно не называет\.$/) && w.has(/^Если на приборах горит красная лампа, остановись\. Можно ли ехать, по коду не узнать\.$/) && !w.has(/0x|A1B2C3/), 'its page: only the title is known, no cause, and what the lamps say about driving', w.all());
+        ok(w.has(/^Двигатель: есть неисправность$/) && w.has(/^Это слова BMW\. Причину они не называют\.$/) && w.has(/^Если на приборах горит красная лампа, остановитесь\. Можно ли ехать, по коду не узнать\.$/) && !w.has(/0x|A1B2C3/), 'its page: only the title is known, no cause, and what the lamps say about driving', w.all());
         await w.tap('master', 300);
         ok(w.has(/^BMW: «Выдуманный датчик \(Проба, 0x1F\): обрыв»$/) && w.has(/^A1B2C3$/), '«Для мастера»: BMW\'s words whole', w.all());
         w.model.handoff._texts['18:A1B2C3'].ru = 'Kl\u00fcger \u2018A\u2019 \u201cB\u201d 1\u20102'; w.model.changed(); await w.run(100);
@@ -723,14 +734,14 @@ function look(w, name, o) {
         ok(sums(w, 0, 3) === false && w.has(/^Было раньше: 3, сейчас нет$/) && !w.target('lost'), 'two of them are not many', w.all());
         Object.assign(w.car.units.get(HU).dtcs, MORE);
         await w.tap('read', 9000);
-        ok(!w.target('lost') && w.has(/^Мультимедиа \(головное устройство\): есть неисправность$/) && w.has(/^Было раньше: 5, сейчас нет$/), 'codes that only look like it, without a text: no word of lost contact', w.all());
+        ok(!w.target('lost') && w.has(/^Экран iDrive: есть неисправность$/) && w.has(/^Было раньше: 5, сейчас нет$/), 'codes that only look like it, without a text: no word of lost contact', w.all());
         await say({ '99:C00003': { ru: gone(3), sure: 'likely' }, '99:C00005': { ru: gone(5), sure: 'likely' } });
-        ok(!w.target('lost') && w.has(/^Мультимедиа \(головное устройство\): есть неисправность$/) && w.has(/^BMW о другом блоке: «Выдуманное сообщение 5 отсутствует»$/), 'BMW\'s title of another unit: said as that, and no more made of it', w.all());
+        ok(!w.target('lost') && w.has(/^Экран iDrive: есть неисправность$/) && w.has(/^BMW о другом блоке: «Выдуманное сообщение 5 отсутствует»$/), 'BMW\'s title of another unit: said as that, and no more made of it', w.all());
         await say({ '99:C00003': { ru: gone(3), by: 'claude' }, '99:C00005': { ru: gone(5) } });
-        ok(!w.target('lost') && w.has(/^Мультимедиа \(головное устройство\): пропала связь с другим блоком$/), 'a guess of Claude\'s puts nothing away; BMW\'s own title of this very code makes the sentence', w.all());
+        ok(!w.target('lost') && w.has(/^Экран iDrive: пропала связь с другим блоком$/), 'a guess of Claude\'s puts nothing away; BMW\'s own title of this very code makes the sentence', w.all());
         await say({ '99:C00003': { ru: gone(3) } });
         ok(w.has(/^Есть 1 неисправность сейчас$/) && w.has(/^1 блок терял связь$/) && w.has(/^Было раньше: 2, сейчас нет$/) && w.target('e:99:C00005'), 'three and more: one row, which counts the units; the one that is there now stands by itself', w.all());
-        ok(w.has(/^Так бывает после перезапуска приборки или разряженного аккумулятора\.$/), 'and why that may be', w.all());
+        ok(w.has(/^Так бывает после перезапуска приборов или разряженного аккумулятора\.$/), 'and why that may be', w.all());
         const F = require(path.join(APP, 'meaning.js')).lostContact, x = (a, code) => ({ a, code, st: 0x28 }), by = (text, of, sure) => ({ by: 'server', of: of || 'bmw', sure: sure || 'known', text });
         ok(['Нет связи с блоком', 'Сообщение (0x1) отсутствует, отправитель Проба', 'Message missing, transmitter example', 'Проба: потеря связи', 'Сообщение не актуально, получатель Проба'].every((t) => F(x(99, 'B00001'), by(t))), 'by the words of a text');
         ok(['Датчик не отвечает правдоподобно', 'Обрыв провода выдуманного датчика', 'Сигнал выдуманного датчика недостоверен', 'Датчик: замыкание на массу', 'Связь есть'].every((t) => !F(x(99, 'E00001'), by(t))), 'and whatever else a text says, it is none, whatever the code looks like');
@@ -740,7 +751,7 @@ function look(w, name, o) {
     }
     {
         /* a lamp that a unit asks for; what nobody has judged is never told to wait; what all would say alike is said once */
-        const LAMP = /^Блок просит зажечь лампу на приборах\.$/, DRIVE = /^Если на приборах горит красная лампа, остановись\. Можно ли ехать, по коду не узнать\.$/, WAIT = /когда будешь в сервисе/, SOON = /^Лучше скорее показать мастеру\.$/;
+        const LAMP = /^Блок просит зажечь лампу на приборах\.$/, DRIVE = /^Если на приборах горит красная лампа, остановитесь\. Можно ли ехать, по коду не узнать\.$/, WAIT = /когда будете в сервисе/, SOON = /^Лучше скорее показать мастеру\.$/;
         const count = (w, re) => w.texts().filter((s) => re.test(s)).length, FUEL = 23, EGS = 24;
         const make = async (units, texts, o) => {
             const d = dirs(), w = await opened(Object.assign({ units: clean().filter((u) => !units.some((v) => v.a === u.a)).concat(units) }, d, o)), dir = path.join(d.shm, 'cat-clusters-faults');
@@ -750,7 +761,7 @@ function look(w, name, o) {
         };
         const T = (ru, care) => ({ ru, sure: 'known', care: care || null, by: 'bmw' });
         const w = await make([{ a: DME, type: '0A0B12', dtcs: { A1B2C3: 0xAF } }, { a: FUEL, type: '0A0B17', dtcs: { A1B2C4: 0x2F } }], { '18:A1B2C3': T('Выдуманное давление: ниже допустимого', 'show'), '23:A1B2C4': T('Выдуманный насос: остановка') });
-        ok(w.has(/^Лучше скорее показать мастеру\. Блок просит зажечь лампу на приборах\.$/) && w.has(/^Покажи мастеру\.$/) && !w.has(WAIT), 'the unit asks for a lamp: said on the first page, and soon; the other one: to a workshop, never that it can wait', w.all());
+        ok(w.has(/^Лучше скорее показать мастеру\. Блок просит зажечь лампу на приборах\.$/) && w.has(/^Покажите мастеру\.$/) && !w.has(WAIT), 'the unit asks for a lamp: said on the first page, and soon; the other one: to a workshop, never that it can wait', w.all());
         ok(count(w, DRIVE) === 1 && w.texts().findIndex((s) => DRIVE.test(s)) === w.texts().findIndex((s) => /^Есть 2 неисправности сейчас$/.test(s)) + 1, 'may I drive: once, right under the answer', w.all());
         await w.tap('e:18:A1B2C3', 1500);
         ok(w.has(SOON) && w.has(LAMP) && !w.has(WAIT), 'its page says the same', w.all());
@@ -761,11 +772,11 @@ function look(w, name, o) {
         w.car.speed = 40; await w.run(1500);
         ok(w.has(DRIVE) && w.has(/Блок просил зажечь лампу на приборах\.$/) && !w.has(/просит/), 'on the road, the list of before: the red lamp still, and what the unit asked for then', w.all());
         const two = await make([{ a: DME, type: '0A0B12', dtcs: { A1B2C3: 0xAF } }, { a: FUEL, type: '0A0B17', dtcs: { A1B2C4: 0xAF } }], { '18:A1B2C3': T('Выдуманное давление: ниже допустимого') });
-        ok(count(two, SOON) === 1 && count(two, LAMP) === 2 && count(two, /^Твой сервер не знает этого кода$/) === 1, 'the same advice for both: once, above them; the lamp and the reason stay where they belong', two.all());
+        ok(count(two, SOON) === 1 && count(two, LAMP) === 2 && count(two, /^Ваш сервер не знает этого кода$/) === 1, 'the same advice for both: once, above them; the lamp and the reason stay where they belong', two.all());
         const three = await make([{ a: DME, type: '0A0B12', dtcs: { A1B2C3: 0x2F } }, { a: BDC, type: '0A0B40', dtcs: { E1B2C4: 0x2F, '80402F': 0x28 } }, { a: 96, type: '0A0B60', dtcs: { A1B2C5: 0x2F, A1B2C6: 0x28 } }]);
-        ok(count(three, /^Покажи мастеру\.$/) === 1 && count(three, /^Твой сервер не знает этого кода$/) === 1 && count(three, /: есть неисправность$/) === 3 && three.target('past') && three.page.area.max === 0, 'three without a text: the reason and the advice once, and all of it in view', [three.page.area, three.all()]);
+        ok(count(three, /^Покажите мастеру\.$/) === 1 && count(three, /^Ваш сервер не знает этого кода$/) === 1 && count(three, /: есть неисправность$/) === 3 && three.target('past') && three.page.area.max === 0, 'three without a text: the reason and the advice once, and all of it in view', [three.page.area, three.all()]);
         const one = await make([{ a: EGS, type: '0A0B18', dtcs: { A1B2C3: 0x2F } }]), at = one.texts();
-        ok(at.findIndex((s) => /^Коробка передач: /.test(s)) < at.indexOf('Покажи мастеру.') && count(one, DRIVE) === 1, 'one alone keeps its own', one.all());
+        ok(at.findIndex((s) => /^Коробка передач: /.test(s)) < at.indexOf('Покажите мастеру.') && count(one, DRIVE) === 1, 'one alone keeps its own', one.all());
         const none = await make([{ a: EGS, type: '0A0B18', dtcs: { A1B2C3: 0x28 } }]);
         ok(!none.has(DRIVE) && !none.has(/ехать/), 'nothing there now: not a word about driving', none.all());
         /* two messages of one unit, which only the words in the bracket tell apart */
@@ -777,7 +788,7 @@ function look(w, name, o) {
     b = mark();
     {
         /* what may not be put away as «was, not now», and when the tick may stand */
-        const F = path.join, EGS = 24, NOT_CHECKED = /^Блоки ещё не проверили заново: /, SEEN_NONE = /^Сейчас неисправностей не видно$/, ALL = /^Стереть все записи$/, OLD = /^Стереть старые записи$/, T = (ru) => ({ ru, sure: 'known', care: null, by: 'bmw' });
+        const F = path.join, EGS = 24, NOT_CHECKED = /^Машина ещё не перепроверила: /, SEEN_NONE = /^Сейчас неисправностей не видно$/, ALL = /^Стереть все записи$/, OLD = /^Стереть старые записи$/, T = (ru) => ({ ru, sure: 'known', care: null, by: 'bmw' });
         const make = async (units, texts, o) => {
             const d = dirs(), w = await opened(Object.assign({ units: clean().filter((u) => !units.some((v) => v.a === u.a)).concat(units) }, d, o)), dir = F(d.shm, 'cat-clusters-faults');
             fs.mkdirSync(dir, 0o755); fs.chmodSync(dir, 0o755);
@@ -798,7 +809,7 @@ function look(w, name, o) {
         const three = (st) => U.map((a) => ({ a, type: '0A0B0C', dtcs: { E00001: st, E00002: st, E00003: st } }));
         let w = await make(three(0xA8), lost);
         ok(!w.target('lost') && !w.target('past') && !w.tick() && !w.has(NONE_NOW) && !w.has(SEEN_NONE) && w.has(/^3 блока просят зажечь лампу на приборах$/), 'nine entries of the airbags, the brakes and the steering that ask for a lamp: none is folded away', w.all());
-        ok(w.has(/^Лучше скорее показать мастеру\.$/) && w.has(/^Если на приборах горит красная лампа, остановись\./) && w.has(/^Подушки и ремни безопасности: пропадала связь с другим блоком$/) && w.has(/^Блок просит зажечь лампу на приборах\.$/), 'what to do, and when to stop', w.all());
+        ok(w.has(/^Лучше скорее показать мастеру\.$/) && w.has(/^Если на приборах горит красная лампа, остановитесь\./) && w.has(/^Подушки и ремни безопасности: пропадала связь с другим блоком$/) && w.has(/^Блок просит зажечь лампу на приборах\.$/), 'what to do, and when to stop', w.all());
         await w.tap('more'); await w.tap('tech', 300);
         ok(w.has(/^просит лампу$/) && !w.has(/^была, сейчас нет$/), 'the list for the workshop has the lamp too', w.all());
         w = await make(three(0x28), lost);
@@ -808,15 +819,15 @@ function look(w, name, o) {
         eq([keys, w.has(/^Есть 1 неисправность сейчас$/)], [['e:41:E00001', 'e:18:A1B2C3', 'past'], true], 'what is there now first, then the lamp, then the closed row');
         /* not checked again yet; and there since the ignition was switched on, but not at this moment */
         w = await make([at(DSC, 0x68), at(BAG, 0x58), at(EGS, 0x28)]);
-        ok(w.has(SEEN_NONE) && w.has(/^Блоки ещё не проверили заново: 2$/) && w.has(/^Было раньше: 3$/), 'two that their units have not checked again: said in a line, and nowhere «сейчас нет»', w.all());
+        ok(w.has(SEEN_NONE) && w.has(/^Машина ещё не перепроверила: 2$/) && w.has(/^Было раньше: 3$/), 'two that their units have not checked again: said in a line, and nowhere «сейчас нет»', w.all());
         await w.tap('past', 300);
-        ok(w.texts().filter((s) => /^ещё не проверена$/.test(s)).length === 2 && !w.has(/Сейчас этого нет/) && w.has(/Блоки ещё не/), 'opened: which ones', w.all());
+        ok(w.texts().filter((s) => /^ещё не проверена$/.test(s)).length === 2 && !w.has(/Сейчас этого нет/) && w.has(/Блоки ещё не всё/), 'opened: which ones', w.all());
         await w.tap('e:41:A1B2C3', 1500);
         ok(w.has(/^Была раньше\. Есть ли она сейчас, блок ещё не проверил\.$/) && !w.has(/сейчас её нет/), 'the entry\'s page says the same', w.all());
         w.car.speed = 40; await w.run(1500); await w.tap('back'); await w.tap('back');
-        ok(w.has(/^Неисправностей не было видно$/) && w.has(/^Блоки тогда ещё не проверили заново: 2$/), 'the list of before: in the past', w.all());
+        ok(w.has(/^Неисправностей не было видно$/) && w.has(/^Машина тогда ещё не перепроверила: 2$/), 'the list of before: in the past', w.all());
         w = await make([at(DME, 0x2E)]);
-        ok(w.has(SEEN_NONE) && w.has(/^Были после включения зажигания и пропали: 1$/) && !w.has(NOT_CHECKED), 'one that came and went in this very drive', w.all());
+        ok(w.has(SEEN_NONE) && w.has(/^Появлялись и пропали: 1$/) && !w.has(NOT_CHECKED), 'one that came and went in this very drive', w.all());
         /* several of one unit without words: one card with their number, and only their codes tell them apart */
         w = await make([{ a: DME, type: '0A0B12', dtcs: { A1B2C1: 0x2F, A1B2C2: 0xAF, A1B2C3: 0x2F, A1B2C4: 0xA8, A1B2C5: 0x2F } }], { '18:A1B2C5': T('Выдуманный датчик: обрыв') });
         eq(w.targets().map((t) => t.key).filter((k) => /^e:/.test(k)), ['e:18:A1B2C2', 'e:18:A1B2C5', 'e:18:A1B2C4'], 'three alike are one card; the one with words and the one that only asks for a lamp stand by themselves');
@@ -845,7 +856,7 @@ function look(w, name, o) {
         await hold(w, 2100, 60000);
         ok(w.has(/^записана снова, ещё не проверена$/) && w.has(/Есть ли неисправность/) && !w.has(/неисправности нет/), 'one that is stored again and not checked: not «gone»', w.all());
         await w.tap('tolist', 500);
-        ok(!w.tick() && w.has(SEEN_NONE) && w.has(/^Стёрто недавно: блоки могли ещё не всё проверить заново\.$/), 'and the list says so too', w.all());
+        ok(!w.tick() && w.has(SEEN_NONE) && w.has(/^Стёрто недавно\. Проверьте снова после поездки\.$/), 'and the list says so too', w.all());
         /* what is a lost contact by BMW's words, and what only looks like one */
         const L0 = require(F(APP, 'meaning.js')).lostContact, by = (t) => L0({ a: 99, code: 'B00001', st: 0x28 }, { by: 'server', of: 'bmw', sure: 'known', text: t });
         eq(['Сообщение (0x1) отсутствует, отправитель Проба', 'Нет связи с выдуманным блоком', 'Message (example) missing'].map(by), [true, true, true], 'lost contact by the words outside the brackets');
@@ -939,6 +950,16 @@ function look(w, name, o) {
             await w4.tap('tolist');
             ok(w4.model.trouble === null || w4.model.shown, 'the list is still there');
             await w4.tap('read', 9000); look(w4, 'ignition_list', L);
+            // after a clear: gone, back, still there, not known, and a new one: five cards side by side
+            const wf = await opened({ lang });
+            wf.car.units.get(DSC).back = { '480A12': 0x28, FFFF02: 0xAF }; wf.car.onSend = (s) => { if (/ 14 /.test(s)) wf.car.units.get(BDC).read = 'silent'; };
+            await wf.tap('clear', 500); await hold(wf, 2100, 60000); look(wf, 'result_new', L);
+            const o = wf.model.result.out;
+            ok([o.gone, o.back, o.fresh || [], o.kept, o.unsure].every((l) => l.length), 'all five of them (' + lang + ')', o);
+            wf.car.speed = 50; await wf.run(1500); look(wf, 'result_new_before', L); wf.car.speed = 0; await wf.run(1500);
+            await wf.tap('tolist'); await wf.tap('more'); await wf.tap('history'); look(wf, 'history_new', L); await wf.tap('h:1'); look(wf, 'history_clear_new', L);
+            const wk = await opened({ lang, units: units() }); await wk.closePage(); await wk.run(3600000); await wk.openPage(9000); await wk.run(3 * 60000); wk.car.refuse = 'APP_REQUEST_TEMPORARILY_NOT_ACCEPTED';
+            await wk.tap('clear', 30000); look(wk, 'confirm_link', L);
             const w5 = await opened({ lang, path: 'soft' }); look(w5, 'list', { lang, path: 'soft' });
             const w6 = await opened({ lang, path: 'soft', units: [] }); look(w6, 'ignition', { lang, path: 'soft' });
             /* long names, many units, long texts */
@@ -963,7 +984,7 @@ function look(w, name, o) {
 
     /* ---------------- the package's own data ---------------- */
     b = mark();
-    ok(SPEC.id === 'cat_faults' && SPEC.version === '0.2.0' && SPEC.loggingId === 'OACF' && !SPEC.autostart && !SPEC.internet, 'app.json: id, version, no autostart, no internet');
+    ok(SPEC.id === 'cat_faults' && SPEC.version === '0.2.1' && SPEC.loggingId === 'OACF' && !SPEC.autostart && !SPEC.internet, 'app.json: id, version, no autostart, no internet');
     part('9. app.json', b);
 
     /* ---------------- 10. not awake, not heard, standing still ---------------- */
@@ -972,7 +993,7 @@ function look(w, name, o) {
     {
         /* first read ever with the ignition off: only what is always awake answers */
         const w = await opened({ units: units().map((u) => (u.a === HU ? { a: HU, dtcs: {} } : Object.assign(u, { read: 'silent' }))), state: 5 });
-        ok(!w.has(NONE_NOW) && w.has(/^Проверено не всё$/) && w.has(/Подушки и ремни безопасности, Тормоза и стабилизация/) && w.has(/Зажигание было выключено/) && w.has(/три раза быстро/), 'the ignition off, one unit answers with nothing: never "no faults", who was not heard, what to do', w.all());
+        ok(!w.has(NONE_NOW) && w.has(/^Проверено не всё$/) && w.has(/Подушки и ремни безопасности, Тормоза и стабилизация/) && w.has(/Проверка неполная: зажигание было выключено/) && w.has(/не помогло — три раза/), 'the ignition off, one unit answers with nothing: never "no faults", who was not heard, what to do', w.all());
         eq(JSON.parse(fs.readFileSync(path.join(w.shm, 'cat-faults', 'out.json'), 'utf8')).units, [[1, null, 'silent'], [18, null, 'silent'], [41, null, 'silent'], [48, null, 'silent'], [99, null, 'ok']], 'the server hears it too');
         await w.tap('more'); await w.tap('history');
         ok(w.has(/^Проверено не всё$/) && !w.has(NONE_NOW), 'and the history', w.all());
@@ -988,17 +1009,17 @@ function look(w, name, o) {
         ok(w4.has(/^Сейчас неисправностей нет$/), 'the engine running, standing: every unit is awake, so "no faults" is true', w4.all());
         const w5 = await start({ units: units().map((u) => (u.a === DME ? { a: DME, dtcs: {}, on(r, reply) { if (r[0] === 0x19) { reply([0x59, 0x02, 0xFF, 0x14, 0x01, 0x10]); return true; } return false; } } : { a: u.a, dtcs: {} })) });
         await w5.openPage(9000);
-        ok(!w5.has(NONE_NOW) && w5.has(/Не прочитан: Двигатель\. Что в нём, неизвестно\./), 'an answer cut off in the middle of an entry: not read, never empty', w5.all());
+        ok(!w5.has(NONE_NOW) && w5.has(/Не ответил: Двигатель\. Есть ли там ошибки, неизвестно\./), 'an answer cut off in the middle of an entry: not read, never empty', w5.all());
     }
     {
         /* ... and then the clear: what nobody has read is not cleared by the way */
         const w = await opened({ units: units().map(ASLEEP), state: 5 });
-        ok(w.has(/Зажигание было выключено/) && w.has(/Не прочитаны: /), 'a list read with the ignition off says so', w.all());
+        ok(w.has(/Зажигание было выключено/) && w.has(/Не ответили: /), 'a list read with the ignition off says so', w.all());
         await w.tap('clear', 500);
-        ok(!w.target('hold') && w.has(/Включи зажигание, мотор не заводи/) && w.has(/три раза быстро/) && !w.has(/Список сохранён/), 'the question says how to switch it on', w.all());
+        ok(!w.target('hold') && w.has(/Включите зажигание, мотор не заводите/) && w.has(/три раза быстро/) && !w.has(/Список сохранён/), 'the question says how to switch it on', w.all());
         eq(w.model.history.items.map((i) => i.k), ['read'], 'and saves no list that no clear can go by');
         w.car.units.forEach((u) => { u.read = 'ok'; }); w.car.state = 7; await w.run(2500);
-        ok(!w.target('hold') && w.target('again') && w.has(/Сначала проверь заново/), 'the ignition on: a new read first, no red button', w.all());
+        ok(!w.target('hold') && w.target('again') && w.has(/Сначала проверьте заново/), 'the ignition on: a new read first, no red button', w.all());
         w.car.sent.length = 0;
         await w.tap('again', 9000);
         ok(!!w.target('hold') && w.has(/5 блоков, 6 записей/) && w.has(/Список сохранён/), 'then all of them are on the list', w.all());
@@ -1011,20 +1032,20 @@ function look(w, name, o) {
         const w = await start();
         w.car.units.get(DME).read = 'late'; w.car.units.get(DSC).read = 'silent';
         await w.openPage(9000);
-        ok(w.has(/Не прочитаны: Тормоза и стабилизация, Двигатель\./), 'never heard before and late: named on the list', w.all());
+        ok(w.has(/Не ответили: Тормоза и стабилизация, Двигатель\./), 'never heard before and late: named on the list', w.all());
         await w.tap('clear', 500);
-        ok(w.has(/Не прочитаны: Тормоза и стабилизация, Двигатель\. Их записи не сохранены, а стирание получат и они\./) && w.target('hold'), 'the question says whose entries are not saved', w.all());
+        ok(w.has(/Не ответили: Тормоза и стабилизация, Двигатель\. У них тоже сотрётся, а список не сохранён\./) && w.target('hold'), 'the question says whose entries are not saved', w.all());
         await hold(w, 2100, 60000);
-        ok(w.has(/^Стёрто и у тех, кого не прочитал: Двигатель, Тормоза и стабилизация$/), 'and the result, who was cleared all the same', w.all());
+        ok(w.has(/^Стёрто и у тех, кто не отвечал: Двигатель, Тормоза и стабилизация$/), 'and the result, who was cleared all the same', w.all());
         await w.tap('tolist'); await w.tap('more'); await w.tap('history'); await w.tap('h:1');
-        ok(w.has(/^Стёрто и у тех, кого не прочитал/), 'the history too', w.all());
+        ok(w.has(/^Стёрто и у тех, кто не отвечал/), 'the history too', w.all());
     }
     {
         /* where those not read are said: in one line under the answer; for a workshop above a long list, or below it, and the controller comes to both */
         const w = await start();
         w.car.units.get(BAG).read = 'silent';
         await w.openPage(9000);
-        const says = () => w.has(/^Не прочитан: .*Что в нём, неизвестно\.$/), top = async () => { await w.tap('back'); await w.tap('back'); }, tech = async () => { await w.tap('more'); await w.tap('tech', 300); };
+        const says = () => w.has(/^Не ответил: .*Есть ли там ошибки, неизвестно\.$/), top = async () => { await w.tap('back'); await w.tap('back'); }, tech = async () => { await w.tap('more'); await w.tap('tech', 300); };
         ok(says(), 'the airbags silent: under the answer', w.all());
         await tech();
         ok(says(), '... and above the workshop\'s list', w.all());
@@ -1058,15 +1079,15 @@ function look(w, name, o) {
         eq(writes(w.car.sent), [], 'two downs on it, 1.5 s each: nothing');
         /* the "up" of a short tap is lost, and nothing more is told of a finger */
         await w.finger(1, x, y, 60); await w.run(3000);
-        ok(w.has(/^Отпусти, и сотру$/), 'a tap whose "up" is lost fills the button', w.all());
+        ok(w.has(/^Отпустите, и сотру$/), 'a tap whose "up" is lost fills the button', w.all());
         await w.run(20000);
-        eq([writes(w.car.sent), w.has(/^Стереть: держи 2 секунды$/), w.page.beating], [[], true, false], '... and sends nothing: after 10 s it is empty again, and nothing goes on drawing');
+        eq([writes(w.car.sent), w.has(/^Стереть: держите 2 секунды$/), w.page.beating], [[], true, false], '... and sends nothing: after 10 s it is empty again, and nothing goes on drawing');
         await w.finger(3, x, y, 3000);
         eq(writes(w.car.sent), [], '... also when the "up" comes after all');
         await w.finger(1, x, y, 60); await w.run(3000); await w.finger(1, x, y, 60); await w.finger(3, x, y, 3000);
         eq(writes(w.car.sent), [], 'a tap whose "up" is lost, and a second tap on the full button: nothing');
         await w.finger(1, x, y, 60); await w.run(3000); await w.finger(1, 700, 200, 60);
-        ok(w.has(/^Стереть: держи 2 секунды$/), '... and a finger anywhere else empties it at once', w.all());
+        ok(w.has(/^Стереть: держите 2 секунды$/), '... and a finger anywhere else empties it at once', w.all());
         await w.finger(3, 700, 200, 3000);
         /* something over the page for less than one step of the hold */
         await w.finger(1, x, y, 1500); await w.setFocus(false); await w.setFocus(true); await w.run(1500); await w.finger(3, x, y, 3000);
@@ -1093,7 +1114,7 @@ function look(w, name, o) {
         w.car.service(STATE, false); await w.run(1500);
         w.car._copies = { VehicleCondition: 10, vehicleConditionNoCrc: 10 };
         w.car.service(STATE, true); await w.run(1500);
-        ok(!w.target('hold') && w.has(/Состояние машины неизвестно/), 'the state\'s service was away and has said nothing since: unknown, not the old "ignition on"', w.all());
+        ok(!w.target('hold') && w.has(/Включите зажигание: «Старт» без тормоза/), 'the state\'s service was away and has said nothing since: unknown, not the old "ignition on"', w.all());
         let asked = 0;
         w.car.watches.forEach((q) => { const g = q.sub.proxy.getValue; q.sub.proxy.getValue = (f) => { asked++; return g(f); }; });
         w.car.state = 3; w.car.power = 'SLEEPDELAY_MODE_USER_OFF'; await w.run(61000); asked = 0;
@@ -1105,12 +1126,12 @@ function look(w, name, o) {
         const w = await opened();
         w.car.units.get(DME).leave = 'silent';
         await w.tap('e:18:140110', 2000); await w.tap('master', 200); await w.tap('clear', 500); await hold(w, 2100, 60000);
-        ok(w.has(/^Мог остаться в сервисном режиме: Двигатель$/) && w.has(/Выключи и снова включи зажигание/), 'a unit that never confirmed 10 01: said, and what to do', w.all());
+        ok(w.has(/^Мог остаться в сервисном режиме: Двигатель$/) && w.has(/Выключите и снова включите зажигание/), 'a unit that never confirmed 10 01: said, and what to do', w.all());
         const w2 = await opened();
         w2.car.units.forEach((u) => { u.on = (r) => { if (r[0] === 0x14) { u.dtcs = {}; return true; } return false; }; });
         w2.car.mute = (s) => / 14 /.test(s);
         await w2.tap('clear', 500); await hold(w2, 2100, 60000);
-        ok(!w2.has(/не спрашивал/) && w2.has(/^Не подтверждено$/) && w2.has(/не подтвердил, но записей больше нет/) && w2.has(/не сказало, ушла ли команда/), 'the request may have gone out: never "not asked"', w2.all());
+        ok(!w2.has(/не спрашивал/) && w2.has(/^Неизвестно$/) && w2.has(/не подтвердил, но записей больше нет/) && w2.has(/Не знаю, стёрлось ли/), 'the request may have gone out: never "not asked"', w2.all());
     }
     {
         /* back, but not there now; confirmed, but silent afterwards */
@@ -1119,9 +1140,9 @@ function look(w, name, o) {
         w.car.onSend = (s) => { if (/ 14 /.test(s)) w.car.units.get(BDC).read = 'silent'; };
         await w.tap('clear', 500); await hold(w, 2100, 60000);
         ok(w.has(/Записаны снова, но сейчас неисправности нет\./) && !w.has(/Неисправность есть сейчас/), 'written down again, but not there now: said so', w.all());
-        ok(w.has(/^Не подтверждено$/) && w.has(/подтвердил, но на проверку не ответил/), 'a unit that was silent afterwards has a group of its own', w.all());
+        ok(w.has(/^Неизвестно$/) && w.has(/подтвердил, но на проверку не ответил/), 'a unit that was silent afterwards has a group of its own', w.all());
         await w.tap('tolist'); await w.tap('more'); await w.tap('history');
-        ok(w.has(/^стёрто 3 · вернулось 1 · осталось 1 · не подтверждено 1$/), 'the history counts it apart', w.all());
+        ok(w.has(/^стёрто 3 · вернулось 1 · осталось 1 · неизвестно 1$/), 'the history counts it apart', w.all());
         /* the power goes in the middle of a clear */
         const d = dirs(), w2 = await opened(d);
         w2.car.units.forEach((u) => { u.clearAll = 'silent'; });
@@ -1133,7 +1154,7 @@ function look(w, name, o) {
         ok(w3.has(/^Стирание прервалось$/) && w3.has(/^Список перед стиранием$/), 'the power went in the middle of a clear: the history says so after the next start', w3.all());
         await w3.tap('h:0');
         ok(w3.has(/Что успело стереться, неизвестно/) && !w3.has(/^Стёрто$/), 'and claims nothing', w3.all());
-        ok(w3.has(/^Блок мог остаться в сервисном режиме$/) && w3.has(/^Выключи и снова включи зажигание\.$/), 'and says what to do: nobody has told a unit to leave its other session', w3.all());
+        ok(w3.has(/^Блок мог остаться в сервисном режиме$/) && w3.has(/^Выключите и снова включите зажигание\.$/), 'and says what to do: nobody has told a unit to leave its other session', w3.all());
     }
     {
         /* a unit that this car had, quiet after a long pause: missing, not forgotten; and in the end it is */
@@ -1141,14 +1162,14 @@ function look(w, name, o) {
         g.dtcs = {}; await w.tap('read', 9000);
         ok(w.has(/^Сейчас неисправностей нет$/), 'a car with nothing stored', w.all());
         g.dtcs = { 111111: 0x2F }; g.read = 'silent';
-        const at = async (day) => { T.setWall(day * DAY); await w.tap('read', 9000); return w.has(/^Проверено не всё$/) && w.has(/Не прочитан: Коробка передач/) && !w.has(NONE_NOW); };
+        const at = async (day) => { T.setWall(day * DAY); await w.tap('read', 9000); return w.has(/^Проверено не всё$/) && w.has(/Не ответил: Коробка передач/) && !w.has(NONE_NOW); };
         ok(await at(61) && await at(61), '61 days later the gearbox is silent: missing, at the first read and at the second', w.all());
         ok(await at(400) && await at(3000), 'and years later (or with a clock that has jumped)', w.all());
         const again = await world(Object.assign({ lang: 'ru', car: w.car }, d));
         await again.openPage(9000);
-        ok(again.has(/Не прочитан: Коробка передач/), 'also after a restart', again.all());
+        ok(again.has(/Не ответил: Коробка передач/), 'also after a restart', again.all());
         g.read = 'refused'; await again.tap('read', 9000); g.read = 'silent';
-        const day = async (n) => { T.setWall(n * DAY); await again.tap('read', 9000); return again.has(/Не прочитан: Коробка передач/); };
+        const day = async (n) => { T.setWall(n * DAY); await again.tap('read', 9000); return again.has(/Не ответил: Коробка передач/); };
         const seen = [];
         again.car.state = 5; for (const n of [3100, 3120, 3140, 3160, 3180, 3200]) seen.push(await day(n));
         again.car.state = 7; for (const n of [3201, 3202, 3203, 3204, 3205, 3206, 3215, 3216, 3225, 3235]) seen.push(await day(n));
@@ -1165,12 +1186,12 @@ function look(w, name, o) {
         eq([[1, 0x2F], [41, 0xAF], [48, 0x2F], [41, 0x28], [64, 0x2F]].map((q) => M.meaning({ a: q[0], code: 'FFFFF1', st: q[1] }, 'ru', {}).care), ['soon', 'soon', 'soon', null, null], 'an active fault of the airbags, the brakes, the steering: to a workshop soon');
         const w = await opened();
         await w.tap('e:41:480A12', 2000);
-        ok(w.has(/^Лучше скорее показать мастеру\.$/) && !w.has(/когда будешь в сервисе/), 'and its page does not say that it can wait', w.all());
+        ok(w.has(/^Лучше скорее показать мастеру\.$/) && !w.has(/когда будете в сервисе/), 'and its page does not say that it can wait', w.all());
         await w.tap('back');
         const texts = w.model.handoff.texts(), t = (by) => cleanText({ ru: 'Обрыв провода', sure: 'likely', care: null, by });
         texts['99:E1A2B3'] = t('bmw'); await w.tap('past'); await w.run(300);
         ok(w.has(/^BMW о другом блоке: «Обрыв провода»$/), 'a guess is marked in the list', w.all());
-        for (const q of [['bmw', /^Так BMW описывает этот код у другого блока/], ['claude', /^Это нашёл Claude в интернете/], ['table', /^Это предположение: источник нашёлся только один/], ['hacker', /^Это предположение/]]) {
+        for (const q of [['bmw', /^Так BMW описывает этот код у другого блока/], ['claude', /^Нашёл Claude в интернете, может ошибаться/], ['table', /^Это догадка: источник только один/], ['hacker', /^Это догадка/]]) {
             texts['99:E1A2B3'] = t(q[0]);
             await w.tap('e:99:E1A2B3', 2000);
             ok(w.has(q[1]), 'and its page says why it is one: ' + q[0], w.all());
@@ -1179,6 +1200,142 @@ function look(w, name, o) {
         eq(errors(w), [], 'no errors in the log');
     }
     part('10. not awake, not heard, standing still', b);
+
+    /* ---------------- 11. what comes or goes while the page is open ---------------- */
+    b = mark();
+    {
+        const X = require(path.join(APP, 'text.js')), says = (w, name, ...a) => w.texts().join(' ').indexOf(X.L(name, ...a).split('{')[0]) >= 0;
+        const reads = (w) => w.car.sent.filter((s) => /^DF 19/.test(s)).length;
+        const off = () => clean().map((u) => Object.assign(u, { read: 'silent' })), on = (w) => { w.car.units.forEach((u) => { u.read = 'ok'; }); w.car.speed = 0; w.car.rpm = 0; w.car.state = 7; };
+        /* the ignition: the page asks for it, and reads when it is on, but does not ask a sleeping car again and again */
+        for (const [name, o, act] of [['nobody answered', {}, null], ['the button was pressed with no speed known', { speed: null, rpm: null }, 'read']]) {
+            const w = await start(Object.assign({ units: off(), state: 5 }, o)); await w.openPage(9000); if (act) await w.tap(act, 9000);
+            const n = reads(w); await w.run(20 * 60000);
+            eq([reads(w) - n, says(w, 'ignition')], [0, true], name + ', the ignition stays off for 20 minutes: not one request more');
+            w.car.state = 3; await w.run(60000); w.car.state = 5; await w.run(60000);
+            eq(reads(w) - n, 0, '... nor when a door makes the car change its state');
+            on(w); await w.run(15000);
+            eq([reads(w) - n, says(w, 'ignition'), w.tick()], [1, false, true], '... it comes on: read by itself, once, and the answer is there');
+            await w.run(4 * 60000); eq(reads(w) - n, 1, '... and that was all');
+        }
+        {
+            const w = await start({ units: off(), state: 5 }); await w.openPage(9000); const n = reads(w);
+            w.car.state = 7; await w.run(20 * 60000);
+            eq([reads(w) - n, says(w, 'ignition')], [1, true], 'the ignition is on and still nobody answers: one more read, not a row of them');
+            w.car.state = 10; await w.run(1500); w.car.speed = 40; await w.run(3000);
+            ok(says(w, 'movingNote') && reads(w) - n <= 2, 'it drives off: says that it will check when the car stands', w.all());
+            w.car.units.forEach((u) => { u.read = 'ok'; }); w.car.speed = 0; await w.run(9000);
+            ok(w.tick() && !says(w, 'ignition'), '... and does', w.all());
+            const w2 = await start({ units: off(), state: 5 }); await w2.openPage(9000); await w2.closePage(); w2.car.sent.length = 0; on(w2); await w2.run(20 * 60000);
+            eq(w2.car.log.length && w2.car.sent.length, 0, 'the page closed meanwhile: nothing is sent');
+        }
+        /* the question that waits for the ignition goes on by itself, and with a list of its own */
+        const old = async (o) => { const w = await opened(o); await w.closePage(); await w.run(3600000); return w; };
+        {
+            const w = await old(); w.car.state = 5; w.car.speed = null; w.car.rpm = null; await w.openPage(3000); await w.tap('clear', 5000);
+            ok(says(w, 'no_speed') && !w.target('hold'), 'asked with the ignition off: it says to switch it on', w.all());
+            w.car.sent.length = 0; await w.run(60000); eq(w.car.sent, [], 'nothing is asked while it is off');
+            w.car.speed = 0; w.car.rpm = 0; w.car.state = 7; await w.run(12000);
+            ok(!says(w, 'no_speed') && !!w.target('hold') && says(w, 'saved'), 'it is on: the question is asked anew, its list read and saved', w.all());
+            eq([reads(w), writes(w.car.sent)], [1, []], '... with one read, and nothing that writes');
+            await w.run(4 * 60000); ok(!w.target('hold') && !!w.target('again'), 'and it goes stale as any other', w.all());
+            const m = await old(); await m.openPage(9000); m.car.speed = 5; m.car.sent.length = 0;
+            m.model.shown = Object.assign({}, m.model.shown, { old: true }); m.page.ask('all'); await m.run(3000);
+            ok(says(m, 'no_moving') && !m.target('hold') && !m.car.sent.length, 'asked while it rolls: stop first', m.all());
+            m.car.speed = 0; await m.run(12000); ok(!!m.target('hold') && !writes(m.car.sent).length, 'it stands: the question is back, nothing written', m.all());
+            const b2 = await old(); await b2.openPage(9000); await b2.run(3 * 60000); b2.car.refuse = 'APP_REQUEST_TEMPORARILY_NOT_ACCEPTED'; await b2.tap('clear', 30000);
+            const s = b2.car.log.length; await b2.run(60000);
+            ok(says(b2, 'no_link') && !!b2.target('again') && b2.car.log.length === s, 'the transport is busy: it says so, has the button to try again, and does not go on by itself', b2.all());
+            b2.car.refuse = null; if (b2.target('again')) await b2.tap('again', 12000); ok(!!b2.target('hold'), '... which does', b2.all());
+        }
+        /* the unit's own word on an entry that is opened is what the page says, and what the question warns of */
+        for (const [was, now] of [[0x28, 0x2F], [0x2F, 0x28]]) {
+            const w = await opened({ units: clean().map((u) => (u.a === DSC ? { a: DSC, type: '0A0B29', dtcs: { FFFF01: was }, records: { FFFF01: { counters: [1, 7], record: [1, 2] } } } : u)) }), last = w.model.real.last();
+            w.car.units.get(DSC).dtcs.FFFF01 = now; await w.run(20000);
+            if (was === 0x28) await w.tap('past', 300);
+            await w.tap('e:41:FFFF01', 3000);
+            eq([says(w, 'whatNow'), says(w, 'whatWas')], [now === 0x2F, now === 0x28], 'an entry of 0x' + was.toString(16) + ' that its unit now gives as 0x' + now.toString(16) + ': the page says what the unit says');
+            await w.tap('master', 300); await w.tap('clear', 1000);
+            eq([!!w.target('hold'), says(w, 'danger', X.L('ofBrakes'))], [true, now === 0x2F], '... and the question warns of the brakes only when it is there');
+            ok(w.model.real.last() === last && last.list[0].st === was, '... the read that a clear goes by is as it was read');
+            await w.tap('back'); await w.tap('back'); if (w.target('back')) await w.tap('back');
+            ok(w.has(now === 0x2F ? /^Есть 1 неисправность сейчас$/ : NONE_NOW) && w.tick() === (now === 0x28), '... and so does the first page', w.all());
+            const o = await opened({ units: clean().map((u) => (u.a === DSC ? { a: DSC, type: '0A0B29', dtcs: { FFFF01: was }, records: { FFFF01: { counters: [1, 7], record: [1, 2] } } } : u)) });
+            o.car.speed = 20; await o.run(1500); o.car.speed = 0; await o.run(1500); o.car.units.get(DSC).dtcs.FFFF01 = now;
+            if (was === 0x28) await o.tap('past', 300);
+            await o.tap('e:41:FFFF01', 3000);
+            ok(!says(o, 'whatNow') && !says(o, 'whatWas') && o.model.shown.list[0].st === was, 'in a list of before it stays what it was at that check', o.all());
+        }
+        /* a new defect after a clear is not «done» */
+        for (const [a, where] of [[DSC, 'the same unit'], [EPS, 'another unit']]) {
+            const w = await opened({ units: clean().map((u) => (u.a === DSC ? { a: DSC, dtcs: { FFFF01: 0x28 }, back: a === DSC ? { FFFF02: 0xAF } : {} } : u)) });
+            if (a !== DSC) w.car.onSend = (s) => { if (/ 14 /.test(s)) w.car.units.get(a).dtcs = { FFFF02: 0x2F }; };
+            await w.tap('clear', 500); await hold(w, 2100, a === DSC ? 60000 : 100); if (a !== DSC) { w.car.units.get(a).back = { FFFF02: 0x2F }; w.car.units.get(a).dtcs = { FFFF02: 0x2F }; await w.run(60000); }
+            ok(w.model.result && w.model.result.out.back.length === 0 && says(w, 'backNote') && w.texts().indexOf(X.L('done')) < 0, 'another code is there right after the clear, in ' + where + ': said, and not «Готово»', w.all());
+            await w.tap('tolist'); await w.tap('more'); await w.tap('history'); await w.tap('h:1');
+            ok(says(w, 'backNoteThen'), '... the history says it too', w.all());
+        }
+        {
+            const w = await opened({ units: clean().map((u) => (u.a === DSC ? { a: DSC, dtcs: { FFFF01: 0x28 }, back: { FFFF02: 0x28 } } : u)) });
+            await w.tap('clear', 500); await hold(w, 2100, 60000);
+            ok(w.texts().indexOf(X.L('done')) >= 0 && !says(w, 'backNote'), 'another code that is not there now: no alarm', w.all());
+        }
+        /* «erased a short time ago»: not after a refusal, and whatever the clock does */
+        {
+            const w = await opened({ units: clean().map((u) => (u.a === DME ? { a: DME, dtcs: { A1B2C3: 0x28 }, clear: 0x22, session: 0x12 } : u)) });
+            await w.tap('past', 300); await w.tap('e:18:A1B2C3', 2000); await w.tap('master', 200); await w.tap('clear', 500); await hold(w, 2100, 60000);
+            ok(w.model.result.run.sent > 0 && !w.model.result.run.done.length, 'the engine refuses the clear sent to it alone'); await w.tap('tolist', 500);
+            ok(!says(w, 'erasedLine') && w.has(NONE_NOW) && w.tick(), '... then nothing was erased, and the first page does not say so', w.all());
+        }
+        for (const [ms, name] of [[0, 'the clock stands right'], [3 * 3600000, 'the clock is set 3 h ahead'], [3 * 365 * 86400000, 'the clock is set 3 years ahead'], [-3600000, 'the clock is set an hour back']]) {
+            const w = await opened({ units: clean().map((u) => (u.a === DME ? { a: DME, dtcs: { A1B2C3: 0x28 } } : u)) });
+            await w.tap('clear', 500); await hold(w, 2100, 60000); await w.tap('tolist', 500);
+            T.setWall(ms); await w.run(1000); await w.tap('read', 9000);
+            ok(w.has(new RegExp('^' + X.L('erased') + '$')) && !w.has(NONE_NOW), name + ' after a clear: a minute later it is still «erased», not «no defects»', w.all());
+            await w.tap('more'); await w.tap('history'); ok(!w.has(/^Неисправностей не было$/), '... in the history too', w.all()); await w.tap('back'); await w.tap('back');
+            await w.run(31 * 60000); await w.tap('read', 9000);
+            ok(w.has(NONE_NOW) && w.tick(), '... and half an hour later it is «no defects»', w.all());
+            T.setWall(0);
+        }
+        { // the app starts again in between: its steady clock knows nothing of that clear any more
+            const d = dirs(); T.setWall(3 * 365 * 86400000);
+            const w = await opened(Object.assign({}, d, { units: clean().map((u) => (u.a === DME ? { a: DME, dtcs: { A1B2C3: 0x28 } } : u)) }));
+            await w.tap('clear', 500); await hold(w, 2100, 60000); await w.tap('tolist', 500); ok(w.has(new RegExp('^' + X.L('erased') + '$')) && !w.has(NONE_NOW) && !w.tick(), 'a clear just now, seen on the first page at once: «erased», without a second read', w.all());
+            await w.closePage(); T.setWall(2 * 3600000);
+            const v = await world(Object.assign({ lang: 'ru', car: w.car }, d)); await v.openPage(9000);
+            ok(v.has(NONE_NOW) && v.tick() && !v.has(new RegExp('^' + X.L('erased') + '$')), '... made with the clock three years ahead, the clock put right and the app started again: not «erased a short time ago» for three years', v.all());
+            T.setWall(0);
+        }
+        /* an entry whose question the transport turned away */
+        {
+            const w = await opened({ units: clean().map((u) => (u.a === DME ? { a: DME, type: '0A0B12', dtcs: { FFFF01: 0x2F }, records: { FFFF01: { counters: [1, 7], record: [1, 2, 3] } } } : u)) });
+            w.car.refuse = 'APP_REQUEST_REJECTED'; await w.tap('e:18:FFFF01', 500); await w.tap('master', 500);
+            const n = w.car.log.length; await w.run(60000);
+            ok(w.car.log.length - n >= 3 && w.car.log.length - n <= 5, 'the transport turns an entry\'s question away for a minute: asked again every 15 s, no faster', w.car.log.length - n);
+            w.car.refuse = null; await w.run(16000);
+            ok(w.has(/^01 07$/) && w.has(/^01 02 03$/), '... and it is answered when the transport is free', w.all());
+        }
+        /* the example, closed while it loads */
+        {
+            const w = await start({ units: clean(), speed: null }); await w.openPage(3000); await w.tap('example', 300); await w.closePage(); await w.run(20000); w.car.speed = 0; await w.run(3600000);
+            w.car.sent.length = 0; await w.openPage(9000);
+            ok(w.model.demo === null && reads(w) === 1 && w.tick(), 'the page closed while the example loads: the next time it is the car', w.all());
+            const k = await start({ units: clean(), speed: null }); await k.openPage(3000); await k.tap('example', 300); await k.closePage(); await k.openPage(9000);
+            ok(k.model.demo !== null && !k.car.sent.length, 'closed and opened at once: the example goes on', k.all());
+        }
+        /* a unit was replaced */
+        {
+            const d = dirs(), w = await opened(Object.assign({ units: clean([{ a: BDC, type: '0A0B40', dtcs: { FFFFF1: 0x2F } }]) }, d)), type = (v) => v.model.shown.units.find((u) => u.a === BDC).type;
+            w.car.units.get(BDC).type = '0A0B41'; await w.tap('read', 9000); eq(type(w), '0A0B41', '«Check again»: the type of the unit that is there now');
+            w.car.units.get(BDC).ident = 'silent'; await w.tap('read', 9000); eq(type(w), '0A0B41', '... one that does not say it: the kept one stays');
+            w.car.units.get(BDC).ident = 'ok'; w.car.units.get(BDC).type = '0A0B42'; w.car.sent.length = 0;
+            const v = await world(Object.assign({ lang: 'ru', car: w.car }, d)); await v.openPage(9000);
+            eq([type(v), w.car.sent], ['0A0B42', READ.concat('40 22 F1 50')], 'a new run of the app asks once by itself');
+            await v.closePage(); w.car.sent.length = 0; await v.openPage(9000); eq(w.car.sent, READ, '... once');
+            eq([w, v].map((q) => errors(q).length), [0, 0], 'no errors in the log');
+        }
+    }
+    part('11. what comes or goes while the page is open', b);
     console.log(passed + ' ok, ' + failed + ' failed');
     process.exit(failed ? 1 : 0);
 })().catch((e) => { console.log('FAIL the check itself: ' + (e && e.stack || e)); process.exit(1); });

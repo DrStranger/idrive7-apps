@@ -4,6 +4,7 @@ import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { HttpError } from '@/lib/api';
+import { num } from '@/lib/format';
 
 export function PageHeader({ kicker, title, sub, back, actions }: { kicker?: ReactNode; title: ReactNode; sub?: ReactNode; back?: ReactNode; actions?: ReactNode }) {
   return (
@@ -44,6 +45,11 @@ export function Amount({ text }: { text: string }) {
       <span className="u">{m[2]}</span>
     </>
   );
+}
+
+/** While the server counts trips again (after an archive, an update): which numbers are not whole yet, and how much is left. */
+export function Counting({ n, className }: { n?: number; className?: string }) {
+  return n ? <Note className={className}>Сервер пересчитывает поездки: осталось {num(n)}. Пока он не закончит, рекорды, пробег работ и расход топлива могут быть неполными.</Note> : null;
 }
 
 export function Note({ tone = 'info', title, children, className }: { tone?: 'info' | 'warn' | 'ok'; title?: ReactNode; children?: ReactNode; className?: string }) {

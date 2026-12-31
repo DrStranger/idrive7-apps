@@ -30,7 +30,7 @@
  *
  * { cars: ['<id>', ...],           the cars with reports, by name; [] before the first report
  *   car: '<id>' | null,            the one asked for when it is in cars, else the car of the newest trip
- *   counting: n,                   after an update: the older trips whose row is still to come (three a minute; without one
+ *   counting: n,                   after an update: the older trips whose row is still to come (report_web.js sweep; without one
  *                                  that failed); above 0 the rest is of a part of the history only: both pages say so and
  *                                  show none of it
  *   tyres: {
@@ -182,8 +182,9 @@ function rowOf(trip, sort, start, end, h) {
 }
 
 /** What is usable of a health.json, by sort (then by trip). */
+const isTime = (v) => v === undefined || v === null || (isNum(v) && Math.abs(v) <= 8.64e15);        // (what a date can be)
 function clean(rows) {
-    return (Array.isArray(rows) ? rows : []).filter((r) => r && typeof r === 'object' && typeof r.trip === 'string' && isNum(r.sort))
+    return (Array.isArray(rows) ? rows : []).filter((r) => r && typeof r === 'object' && typeof r.trip === 'string' && isNum(r.sort) && isTime(r.sort) && isTime(r.start) && isTime(r.end))
         .sort((a, b) => a.sort - b.sort || (a.trip < b.trip ? -1 : a.trip > b.trip ? 1 : 0));
 }
 

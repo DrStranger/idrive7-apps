@@ -53,9 +53,11 @@ done its file is corrected (`correctOthers`, no new calculation, no message). «
 new refuel is told at once, and no later report is corrected, for the rows come out the same.
 
 The sweep is a timer of the module: first after `cfg.reportFirstMs` (120 000 ms), then every `cfg.reportSweepMs`
-(60 000), at most `cfg.reportBatch` (3) trips per pass, one at a time. After the reports of an older `calc`, trips
+(60 000), one trip at a time. A pass ends after `cfg.reportWorkMs` (20 000) of work; while there are trips left the next one follows at once, else at the timer. After
+each trip it rests for half the time that trip took, 5 to 200 ms, so that the pages stay quick (`cfg.reportBatch`, none by default, still limits a pass by their number). After the reports of an older `calc`, trips
 that ended within the last day go first (their message is waiting), then the older ones, each group oldest first. A
-first start over old data catches up three trips a minute. The first pass waits so that the start stays light
+first start over old data, or an import, catches up some 350 trips a minute on a Mac (until 0.48.0 three trips a minute: 3000 took 17 hours). Meanwhile `counting` (how many are left) is in the
+answers of «Данные», «Рекорды», «Техсостояние» and a trip's report, and the pages say it. The first pass waits so that the start stays light
 (`receiver_check` §14 measures the heap of a child receiver in its first seconds; with the delay set to 0 it still
 passes, 21.5 MB peak against 21.2: the calculation streams). A report that failed (a disk error) is tried again after
 an hour, or when its basis changes.

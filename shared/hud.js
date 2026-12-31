@@ -946,6 +946,7 @@ class HudApp {
         this.ownLostOf = new Set();      // the connections there were then: not made again since (_ownLost)
         this.guard = ctx.guard || null;  // 0.45.1: no theme restarts the cluster twice (theme_guard.js); null: none (the bench)
         this.displayUp = false;          // the display service has shown itself on this connection (the 'target' event)
+        this.shownAt = null;             // mono ms the display first said that our content shows since its service last went, or null
         this.takenAt = -Infinity;        // mono ms the head unit took the target's picture away (waiting: taken)
         this.layouts = new Layouts(ctx.dataDir, this.log, this.design, this.target, this.ownDash);
         // BMW's own warnings as the theme's notifications (cluster only, bmw_alerts.js): the cluster's names for its
@@ -1159,7 +1160,7 @@ class HudApp {
         const m = this.slotPicks[layout] || (this.slotPicks[layout] = {});
         if (sensorId) m[id] = sensorId; else delete m[id];
         if (!Object.keys(m).length) delete this.slotPicks[layout];
-        try { fs.writeFileSync(this.slotsFile, JSON.stringify(this.slotPicks, null, 1)); } catch (e) { this.log.warn('slots: cannot save ' + this.slotsFile + ' (' + e.message + ')'); }
+        try { writeOver(this.slotsFile, JSON.stringify(this.slotPicks, null, 1), true); } catch (e) { this.log.warn('slots: cannot save ' + this.slotsFile + ' (' + e.message + ')'); }
         this.widgets.forEach((x) => { x.last = null; x.instant = undefined; });   // the slot texts paint again on the next tick (and which show the speed)
         if (layout === this.activeName && this.shownW) this._setNeeds(this.shownW);
     }
@@ -1577,13 +1578,15 @@ class HudApp {
             this.targetState = { state, holder, reason };
             this.log.info('target ' + name + tag + ' ' + state + (holder ? ' (holder ' + holder + ')' : '') + (reason ? ': ' + reason : ''));
             // 0.45.1: the cluster restarts and takes its display service along, our connections stay open: 'unavailable' after anything
-            // that needs the service. At our start the service may be late: 'unavailable' then is no loss
+            // that needs the service. At our start the service may be late: 'unavailable' then is no loss. Nor is it after 'idle' while the car
+            // is off or switching (0.45.3): our layers are down, and of a service that goes then we hear nothing (_vehicleState too)
             if (state === 'waiting' && /^taken/.test(String(reason || ''))) this.takenAt = this._mono();
             if (state === 'unavailable') {
                 const was = this.displayUp;
                 this.displayUp = false;
                 if (was && this.guard) this.guard.gone(this.target);
-            } else if (state !== 'idle') this.displayUp = true;
+            } else if (state !== 'idle') this.displayUp = true; else if (this.vstate.hold()) this.displayUp = false;
+            if (state === 'unavailable') this.shownAt = null; else if (state === 'shown' && this.shownAt === null) this.shownAt = this._mono();
             this._statusSoon();
         });
         c.on('refused', (op, ref, reason) => {
@@ -1593,7 +1596,8 @@ class HudApp {
             this.log.warn('refused ' + op + ' on ' + ref + tag + (w ? ' (' + w + ')' : '') + ': ' + reason);
             if (op === 'animate' && w) { this.glide.refused(c); return; }      // the pointers go on without: no harm to the theme
             if (this._ownLayer(ci, ref, reason)) return;
-            if (op === 'effect' && this._vitalGone(ci, ref, reason)) return;
+            // a layer that was never made: cluster-render says "layer" for every kind of it. For a trial that is a verdict, as 'error' above
+            if ((op === 'layer' || op === 'effect') && (this._triedLayer(ci, ref, reason) || this._vitalGone(ci, ref, reason))) return;
             if (!this.refused) this.refused = (w || op) + ': ' + reason;   // the first one, until the next rebuild
             this._statusSoon();
         });
@@ -1695,44 +1699,44 @@ class HudApp {
     /**
      * The Position settings were chosen for the old size (the F40's x -200, y -120, 80 % worked round the HUD being cut):
      * the first time a HUD size other than the design one is seen, a moved or scaled HUD goes back to the middle at
-     * 100 %, once. <data>/hud_size.json remembers the sizes seen ({ seen, last, reset }); an unwritable file is
-     * remembered in memory (at most one reset per run).
+     * 100 %, once. <data>/hud_size.json remembers the sizes seen ({ seen, last: as it was written, reset }), written only
+     * for a new one (0.45.3: "last" changed twice at every start, the display's first word being the old size); an unwritable
+     * file is remembered in memory (at most one reset per run). A file that is there and says nothing (cut by a power loss) is not a
+     * first time: the place stays, the sizes are noted anew.
      */
     _placeMigrate(size) {
         const key = visible.sizeKey(size), file = path.join(this.ctx.dataDir || '.', 'hud_size.json');
         if (!key) return;
         if (!this.sizeMemo) {
-            let m = null;
-            try { m = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { m = null; }
+            let m = null, there = true;
+            try { m = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { m = null; there = !(e && e.code === 'ENOENT'); }
+            const good = !!m && Array.isArray(m.seen);
+            if (there && !good) { this.placeReset = true; this.log.warn('hud: ' + file + ' is not readable: the HUD\'s place stays as it is'); }
             this.sizeMemo = {
-                seen: m && Array.isArray(m.seen) ? m.seen.filter((x) => typeof x === 'string') : [],
+                seen: good ? m.seen.filter((x) => typeof x === 'string') : [],
                 last: m && typeof m.last === 'string' ? m.last : null,
                 reset: m && typeof m.reset === 'string' ? m.reset : null,
             };
         }
         const m = this.sizeMemo;
-        let changed = m.last !== key;
         m.last = key;
-        if (m.seen.indexOf(key) < 0) {
-            const S = this.ctx.settings, dk = visible.sizeKey(this.design);
-            if (key !== dk && !this.placeReset && S.item('hudX')) {
-                const x = this.setting('hudX') || 0, y = this.setting('hudY') || 0;
-                const sc = S.item('hudScale') ? this.setting('hudScale') : 100;
-                if (x !== 0 || y !== 0 || (isNum(sc) && sc !== 100)) {
-                    this.placeReset = true;
-                    this.log.info('HUD position reset to the middle at 100 % (was x ' + x + ', y ' + y + ', ' + sc + ' %): first time on a ' + key +
-                        ' HUD, the old place was set for ' + dk);
-                    m.reset = new Date().toISOString();
-                    // the layers up now are the old size's and go in a moment: not moved first
-                    this.placeHold = true;
-                    try { S.set('hudX', 0); S.set('hudY', 0); if (S.item('hudScale')) S.set('hudScale', 100); } finally { this.placeHold = false; }
-                }
+        if (m.seen.indexOf(key) >= 0) return;
+        const S = this.ctx.settings, dk = visible.sizeKey(this.design);
+        if (key !== dk && !this.placeReset && S.item('hudX')) {
+            const x = this.setting('hudX') || 0, y = this.setting('hudY') || 0;
+            const sc = S.item('hudScale') ? this.setting('hudScale') : 100;
+            if (x !== 0 || y !== 0 || (isNum(sc) && sc !== 100)) {
+                this.placeReset = true;
+                this.log.info('HUD position reset to the middle at 100 % (was x ' + x + ', y ' + y + ', ' + sc + ' %): first time on a ' + key +
+                    ' HUD, the old place was set for ' + dk);
+                m.reset = new Date().toISOString();
+                // the layers up now are the old size's and go in a moment: not moved first
+                this.placeHold = true;
+                try { S.set('hudX', 0); S.set('hudY', 0); if (S.item('hudScale')) S.set('hudScale', 100); } finally { this.placeHold = false; }
             }
-            m.seen.push(key);
-            changed = true;
         }
-        if (!changed) return;
-        try { fs.writeFileSync(file, JSON.stringify(m)); } catch (e) {
+        m.seen.push(key);
+        try { writeOver(file, JSON.stringify(m), true); } catch (e) {
             if (!this.sizeMemoWarned) { this.sizeMemoWarned = true; this.log.warn('cannot save ' + file + ' (' + e.message + '); the HUD sizes seen are kept until the app stops'); }
         }
     }
@@ -2267,6 +2271,8 @@ class HudApp {
         this.ownUp = false;
     }
     guardAgain() { this._brokenForget(); this._rebuild(); }
+    /** Something else is due than what was asked for last, or nothing of it is up: worth drawing anew. */
+    guardDue() { const due = this._layoutName(); return this.client.ready && (due !== this.askedName || (due !== 'off' && !this.guardUp())); }
     /** What has joined the theme that is drawn: 'map', the phone's in its window; the key of the holiday whose art it has. */
     guardIn() {
         const out = this.mapLayout && this.mapShown && !(this.stock && this.stock.w) ? ['map'] : [], base = this.layoutTheme, name = String(this.themeName || '');
@@ -2291,7 +2297,7 @@ class HudApp {
     guardPassed() {
         if (this._layoutName() === this.activeName && this.widgets.size > 0 && !this.unproven) { this.askedName = this.activeName; this._status(); } else this._rebuild();
     }
-    /** cluster-render can't draw a layer of the theme on trial: that is a verdict, as for an own dashboard (_ownLayer). */
+    /** cluster-render can't draw or refused a layer of the theme on trial: that is a verdict, as for an own dashboard (_ownLayer). */
     _triedLayer(ci, ref, reason) {
         if (!this.guard || !this.widgets.size || this.guard.trialName(this.target) !== this.activeName || !this._widgetOf(ci, ref)) return false;
         this._guard('trial', () => {
@@ -2468,6 +2474,7 @@ class HudApp {
     /** The vehicle state changed: drop at switch-off, build again once it is back to normal. */
     _vehicleState() {
         this.ownHoldAt = this._mono();
+        if (this.vstate.hold() && this.targetState && this.targetState.state === 'idle') this.displayUp = false;
         if (this.guard) this.guard.vehicle(this.target);
         if (this.vstate.drop()) this._rebuild();
         else if (!this.vstate.hold() && (this.vehHeld || this.vehPending)) this._rebuild();
@@ -5667,10 +5674,20 @@ function dropTail(s, w, measure) {
 }
 
 function pad2(n) { return n < 10 ? '0' + n : String(n); }
-/** A small file written beside and renamed over (no fsync: it would hold up the warning being drawn); throws what the disk says. */
-function writeOver(file, text) {
+/**
+ * A small file written beside and renamed over; throws what the disk says. sync: on the flash before the rename, so that a power loss
+ * leaves the old file or the new one (a pick, a first time); without it only for what is written while a warning is being drawn.
+ */
+function writeOver(file, text, sync) {
     const tmp = file + '.tmp';
-    try { fs.writeFileSync(tmp, text); fs.renameSync(tmp, file); } catch (e) {
+    try {
+        fs.writeFileSync(tmp, text);
+        if (sync && fs.fsyncSync) {                // (the site's engine keeps its files in memory: none there)
+            const fd = fs.openSync(tmp, 'r+');
+            try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+        }
+        fs.renameSync(tmp, file);
+    } catch (e) {
         try { fs.unlinkSync(tmp); } catch (x) { /* none */ }
         throw e;
     }

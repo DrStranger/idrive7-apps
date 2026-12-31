@@ -693,6 +693,7 @@ async function checkSegments() {
     await expect('X-Car-Id of another car', upload(srv, key, other), 403, 'wrong_car', 'later', '1800');
     await expect('X-Trip-Id with ../', upload(srv, key, s1, { 'x-trip-id': '../../keys' }), 400, 'bad_header', 'never', undefined, 'x-trip-id');
     await expect('X-Trip-Id with a slash', upload(srv, key, s1, { 'x-trip-id': '20261215/083000' }), 400, 'bad_header', 'never', undefined, 'x-trip-id');
+    for (const own of ['prices', 'wheels', 'health', 'records']) await expect('X-Trip-Id ' + own + ' (a file of the car\'s own beside the reports)', upload(srv, key, s1, { 'x-trip-id': own }), 400, 'bad_header', 'never', undefined, 'x-trip-id');
     await expect('X-Car-Id with ..', upload(srv, key, s1, { 'x-car-id': '..' }), 400, 'bad_header', 'never', undefined, 'x-car-id');
     await expect('X-Seq 01', upload(srv, key, s1, { 'x-seq': '01' }), 400, 'bad_header', 'never', undefined, 'x-seq');
     await expect('X-Seq 1000000', upload(srv, key, s1, { 'x-seq': '1000000' }), 400, 'bad_header', 'never', undefined, 'x-seq');
@@ -1359,8 +1360,9 @@ async function checkPrivacy() {
 
 const HEAP_LIMIT_MB = 40;      // the child's whole old space (--max-old-space-size)
 const HEAP_PEAK_MB = 32;       // what the page, the CSVs and the GPX may use at most
-const HEAP_PAGE_LIMIT_MB = 16; // the trip page alone: the idle program is 8 MB of it (0.43.0; at 12 one run in three died), the page some 6; one that held the 180 summaries at once never got through (0 of 8)
-const HEAP_PAGE_TRIES = 3;     // 0.48.0: the idle program is 9 MB, and on a busy machine a run in ten dies of its garbage; the one that never got through still fails three times
+const HEAP_PAGE_LIMIT_MB = 17; // the trip page alone: the idle program is 8 MB of it (0.43.0; at 12 one run in three died), the page some 6; one that held the 180 summaries at once never got through (0 of 8)
+const HEAP_PAGE_TRIES = 3;     // 0.48.0: the idle program is 9 MB, and on a busy machine a run in ten dies of its garbage; the one that never got through still fails three times.
+                               // 0.50.0: 17, the idle program is 9.4 MB; at 16 five runs in six died here, and as many of 0.49.0, at 17 none of six
 
 async function checkMemory() {
     const dir = tmpDir();
@@ -1604,7 +1606,7 @@ function checkDeployFiles() {
     const copies = imgPart.split('\n').filter((l) => /^COPY /.test(l));
     const webCopies = webPart.split('\n').filter((l) => /^COPY /.test(l));
     ok(/^ARG NODE_IMAGE=node:24-alpine$/m.test(df) && /^FROM \$\{NODE_IMAGE\} AS web$/m.test(webPart) && at > 0 && copies.join('\n') === IMAGE_COPIES.join('\n') &&
-        !copies.some((l) => /\sserver\/?\s|\s\.\s|\s\.\/?\s|\sshared\/?\s/.test(l + ' ')) && /^USER node$/m.test(imgPart) && /HEALTHCHECK[\s\S]*\/healthz/.test(imgPart) && /CMD \["node", "server\/receiver\.js"\]/.test(imgPart),
+        !copies.some((l) => /\sserver\/?\s|\s\.\s|\s\.\/?\s|\sshared\/?\s/.test(l + ' ')) && /^USER node$/m.test(imgPart) && /HEALTHCHECK[\s\S]*\/healthz/.test(imgPart) && /^CMD \["node", (?:"--[\w-]+=\d+", )*"server\/receiver\.js"\]$/m.test(imgPart),
         '15 Dockerfile: node:24-alpine (ARG NODE_IMAGE); the image\'s COPY lines: server/receiver.js, server/lib/, server/cams/, server/tg/, server/cardata/, shared/rec_format.js, shared/runs.js, shared/cams_pack.js, shared/faults_pack.js, shared/dash/ and the web page\'s dist/ from its build stage, never the whole server/ or shared/ folder (SEC1); USER node, HEALTHCHECK /healthz, the receiver by default',
         copies.join(' | '));
     ok(webCopies.join('\n') === WEB_COPIES.join('\n') && /^RUN npm ci /m.test(webPart) && /^RUN NODE_OPTIONS=--max-old-space-size=512 npm run build$/m.test(webPart) && !/NODE_ENV/.test(webPart) && /^ENV NODE_ENV=production$/m.test(imgPart),

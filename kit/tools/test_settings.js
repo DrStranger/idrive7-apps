@@ -18,6 +18,8 @@
  *   - writeSync failing half way (ENOSPC): settings.json as it was, byte for byte, no .tmp left, one warning per new
  *     error, the value kept in memory;
  *   - the order of a write: open the .tmp, write, fsync, close, rename (fsync before rename), never writeFileSync;
+ *   - 0.45.3: a set() that could not be written: unsaved, tried again every 30 s (one timer, unref'd) with the values as they are
+ *     then, the .bak after it; a set() that goes through ends it; at the start as well;
  *   - a .tmp left by the last run is gone at the start;
  *   - the .bak: written at the start from a good settings.json that differs, after a set() with the same text at
  *     most once in 10 min, never from a torn file;
@@ -104,10 +106,13 @@ function make(dir, o) {
     const FakeDate = function () { return new (Function.prototype.bind.apply(Date, [null].concat(Array.prototype.slice.call(arguments))))(); };
     FakeDate.now = () => now;
     FakeDate.UTC = Date.UTC;
-    const Settings = vm.runInNewContext(SRC + '\nSettings', { fs: sfs, path, DATA_DIR: dir, log, JSON, Object, Map, Date: FakeDate });
+    const timers = [];
+    const later = (fn, ms) => { const t = { fn, ms, held: true, unref() { t.held = false; } }; timers.push(t); return t; };
+    if (o.fail) sfs.fail = o.fail;
+    const Settings = vm.runInNewContext(SRC + '\nSettings', { fs: sfs, path, DATA_DIR: dir, log, JSON, Object, Map, Date: FakeDate, setTimeout: later });
     let st = null, err = null;
     try { st = new Settings(o.schema || SCHEMA); } catch (e) { err = e; }
-    return { st, err, logs, fs: sfs, Settings, at: (ms) => { now = ms; }, now: () => now };
+    return { st, err, logs, fs: sfs, Settings, timers, fire: () => timers.splice(0).forEach((t) => t.fn()), at: (ms) => { now = ms; }, now: () => now };
 }
 const read = (dir, f) => { try { return fs.readFileSync(path.join(dir, f)); } catch (e) { return null; } };
 const text = (dir, f) => { const b = read(dir, f); return b === null ? null : b.toString('utf8'); };
@@ -188,6 +193,32 @@ const writes = (sfs) => sfs.calls.filter((c) => ['openSync', 'writeSync', 'fsync
     m.fs.fail = null;
     m.st.set('n', 11);
     ok(JSON.parse(text(dir, 'settings.json')).n === 11, 'the next write that works: saved', text(dir, 'settings.json'));
+}
+
+/* ---------------- the flash full: tried again by itself (0.45.3) ---------------- */
+{
+    const dir = folder({ 'settings.json': GOOD, 'settings.json.bak': GOOD });
+    const m = make(dir), was = [m.st.unsaved, m.timers.length], n = (f) => JSON.parse(text(dir, f)).n;
+    m.fs.fail = 'write';
+    m.st.set('n', 8);
+    m.st.set('n', 9);
+    ok(J(was) === J([false, 0]) && m.st.unsaved === true && m.timers.length === 1 && m.timers[0].ms === 30000 && m.timers[0].held === false && n('settings.json') === 7,
+        'the flash full at a set(): unsaved, one try more in 30 s, no timer that holds the process', J([was, m.st.unsaved, m.timers.length]));
+    m.fire(); m.fire();
+    ok(m.st.unsaved === true && m.timers.length === 1 && n('settings.json') === 7 && m.logs.filter((l) => /^warn/.test(l)).length === 1, '... still full after two tries: the next one waits, one warning in all', J(m.logs));
+    m.fs.fail = null;
+    m.fire();
+    ok(m.st.unsaved === false && !m.timers.length && n('settings.json') === 9 && n('settings.json.bak') === 9 && m.logs.filter((l) => /^info settings save: settings\.json: written now/.test(l)).length === 1,
+        '... room again: the last values written, the .bak too, no more tries', J(m.logs));
+    m.fs.fail = 'write'; m.st.set('n', 10); m.fs.fail = null; m.st.set('n', 11);
+    m.fs.calls.length = 0;
+    m.fire();
+    ok(m.st.unsaved === false && !writes(m.fs).length && !m.timers.length && n('settings.json') === 11, 'a set() that goes through before the try: the try writes nothing', J(writes(m.fs)));
+    // full at the start, where the reset mark is written
+    const dir2 = folder({ 'settings.json': J({ units: 'us', theme: 'carbon', _themeV: 2, demo: 'on' }) });
+    const k = make(dir2, { fail: 'write' }), u = k.st.unsaved;
+    k.fs.fail = null; k.fire();
+    ok(u === true && k.st.unsaved === false && JSON.parse(text(dir2, 'settings.json')).demo === 'off', 'full at the start (a reset mark): the same');
 }
 
 /* ---------------- a .tmp left from the last run; the .bak ---------------- */

@@ -21,9 +21,10 @@
  *   /ui/api/trips?p=N      the trips, newest first; disk use; the month; km per day for two weeks
  *   /ui/api/trip?car=&trip=[&more=1]   one trip: its numbers, the charts' columns, the G-G grid, the track (in metres
  *                          from its own corner for the drawing without a map, and its points' latitude and longitude for
- *                          the map: the owner's own data, for his own browser), the report, the RaceBox files that cover it
+ *                          the map: the owner's own data, for his own browser), the report, the RaceBox files that cover it;
+ *                          copy: the trip counted instead of this one, copies: those that are not counted because of it
  *   /ui/api/thumbs?car=&trips=a,b   the list's little pictures: speed (48 points) and the track's shape (0..100, no coordinates)
- *   /ui/api/cars?m=        pairing and the cars' keys; m: the message after a button, as /cars?m=
+ *   /ui/api/cars?m=        pairing and the cars' keys (rest: cars with neither a key nor a trip, of which something else lies here); m: the message after a button, as /cars?m=
  *   /ui/api/car[?car=<id>][&m=]   «Состояние»: the tyres at 20 °C against their own habit, the fuel per tank (car_health.js: its shape);
  *                          service: what was done to the car last, by the owner's papers
  *   POST /ui/api/health/mark, /ui/api/car/card [?car=]   what he changes there: JSON, the app's bodies and answers; receiver.js jsonPost() guards them
@@ -50,6 +51,7 @@ const S = require('./svg');
 const PG = require('./pages');
 const { nameOf } = require('./keys');
 const Config = require('./config');
+const Map1 = require('./keep_map');
 const { Tiles, OSM_URL } = require('./tiles');
 
 const CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; " +
@@ -351,7 +353,7 @@ function make(ctx) {
         }
         const base = '/t/' + car + '/' + tripId;
         json(res, {
-            car, trip: tripId, copy,
+            car, trip: tripId, copy, copies: store.copiesOf(car, tripId),
             view: {
                 start: v.start, end: v.end, timeKnown: v.timeKnown, clock: v.clock, duration_ms: v.duration_ms, moving_ms: v.moving_ms,
                 km: round(v.dist_m / 1000, 1), dist_src: v.dist_src, avg: v.moving_ms > 0 ? round(v.dist_m / 1000 / (v.moving_ms / 3600000), 0) : null,
@@ -444,10 +446,12 @@ function make(ctx) {
                 logs: logs.slice(0, 5).map((l) => ({ name: l.name, bytes: l.bytes, href: '/cars/' + c.car + '/logs/' + l.name })), logsMore: Math.max(0, logs.length - 5)
             });
         }
+        // (cars with a history, dashboards or RaceBox files only: they too can be deleted there)
+        const rest = (await Map1.cars(store.root)).filter((c) => !list.some((x) => x.car === c));
         json(res, {
             message: m, pair: cfg.pair === 'off' ? 'off' : 'on', left: left > 0 ? left : 0,
             pending: keys.pendingList().map((p) => ({ id: p.id, code: p.code, car: p.car, app: p.app || null, name: nameOf(p), ip: p.ip || null, at: p.at })),
-            cars: out
+            cars: out, rest
         });
     }
 
@@ -527,14 +531,14 @@ function make(ctx) {
         '/ui/api/racebox/file': raceboxFile
     };
 
-    /** A change of the table: the app's bodies and answers (APP.md «Техсостояние»), `health` with `cars` as GET /ui/api/health has it. */
+    /** A change of the table: the app's bodies and answers (APP.md «Техсостояние»), `health` with `cars` and `counting` as GET /ui/api/health has it. */
     const tablePost = (fn) => async (req, res, j) => {
         const r = mod('reports');
         if (!r || !r.data) return H.sendJson(res, 404, { ok: false, error: 'no_reports' });
         const out = await r.data[fn](new URL(req.url, 'http://receiver').searchParams.get('car'), j), error = out.error || (out.body && out.body.error) || null;
         ctx.log[out.status >= 500 ? 'error' : error ? 'warn' : 'info']('ui_health', Object.assign({ kind: fn === 'carCard' ? 'card' : 'mark', result: error ? (out.status >= 500 ? 'error' : 'refused') : out.body.known ? 'known' : 'ok' }, error ? { reason: error } : {}));
         if (!out.body) return H.sendJson(res, out.status, { ok: false, error: out.error, retry: out.retry });
-        return H.sendJson(res, out.status, out.body.health ? Object.assign({}, out.body, { health: Object.assign({ cars: await r.data.carIds() }, out.body.health) }) : out.body);
+        return H.sendJson(res, out.status, out.body.health ? Object.assign({}, out.body, { health: await r.data.tableOf(out.body.health) }) : out.body);
     };
 
     async function tile(req, res, z, x, y) {

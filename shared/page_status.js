@@ -14,7 +14,8 @@
  * cluster-render client), waze.js info(), the signal probe's Light and VSM (sig_probe.js newState) and checks.json;
  * nothing in hud.js changes for it. A fault points to «Ещё» › «О приложении» (page_about.js), which says it in plain
  * words. The first that applies shows: 1 a fault (amber), 1a (0.36) Light or VSM hung: «Часть данных машины зависла —
- * вернётся после перезапуска iDrive» (amber: engine values, navigation and warnings wait for a restart), 1a' (0.38) a theme
+ * вернётся после перезапуска iDrive» (amber: engine values, navigation and warnings wait for a restart), 1a* (0.45.3) the
+ * settings not saved (amber, the flash full: it goes once they are; not over a demo), 1a' (0.38) a theme
  * that did not open and the one drawn instead (amber, hud.js fallback), 1b «Обновлено до …
  * · Что нового» after an update (blue, page.js newsPhrase(), page_news.js, 0.34: only where the page can be pressed,
  * never over a demo playing: the drive's, BMW's warnings' or the cameras' show), 2 a task (amber, a
@@ -451,6 +452,8 @@ class PageStatus {
         // 0.38: BMW's warnings off in the themes, on the road: before all that may stay up (4a: the car standing)
         const noWarn = this._alertsOff();
         if (noWarn && !demoNow && !this.parked()) return noWarn;
+        // 1a*. 0.45.3: what was set is not on the flash (full: the kit's store tries again by itself, mgu.js unsaved)
+        if (p.ctx && p.ctx.settings && p.ctx.settings.unsaved === true && !demoNow) return { tone: 'fault', text: L('The settings were not saved: the old ones come back after a restart') };
         // 1a'. 0.38: a theme that can't be drawn and the one drawn instead of it (hud.js fallback); why: «О приложении»
         const other = live.find((e) => e.hud.fallback && e.hud.fallback.from && e.hud.fallback.to);
         if (other) {
