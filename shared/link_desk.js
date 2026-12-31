@@ -9,7 +9,7 @@
  *   there    the owner's press here (give()), then for each role: Cat Link asks for it, the car is parked, no trip is open, no trial and no demo runs;
  *            the cameras also only after cams_shadow.js has counted 20 warnings the same. given.json is written, ours stops, and only then does
  *            state.json say 'given': Cat Link begins at that word and not before
- *   back     the owner's press alone (back()), parked. Cat Link holds it: state.json says 'back', and ours begins once Cat Link says that it has let go
+ *   back     the owner's press alone (back()), parked, no trial, no demo. Cat Link holds it: state.json says 'back', and ours begins once Cat Link says that it has let go
  *            of it. It says nothing (dead, hung, removed), or does not let go in LET_GO_MS: ours begins at once, for nothing under /dev/shm may keep
  *            Cat Clusters from recording once the owner has asked for it
  * Cat Link looks at our last word before it writes a row, so one that wakes up after such a taking back stops by itself.
@@ -39,7 +39,7 @@ const CamsRemote = require('./cams_remote');
 const ROLES = ['rec', 'cams', 'faults'];
 const TICK_MS = 1000, SHADOW_MS = 250, TTL_MS = 5000, LET_GO_MS = 10000, SETTLE_MS = 15000;
 const HAND_MS = 120000, SCAN_EVERY_MS = 30000, SERVE_MS = 600000, RETRY_MS = 60000;
-const LOG_MAX = 786432, GZ_MAX = 307200;
+const LOG_MAX = 786432, GZ_MAX = 307200, NEED = 20;
 /** What Cat Link starts with (handover.json). */
 const HANDED = ['recOn', 'camsOn', 'camsFixed', 'camsRed', 'camsAvg', 'camsMobile', 'camsWarn', 'units', 'clock', 'uiLanguage', 'autoStart'];
 
@@ -69,7 +69,7 @@ class LinkDesk {
         this.in = new BoxIn(Object.assign({ app: 'cat_link', dir: path.join(this.base, 'cat-link'), name: 'state', ttl: TTL_MS }, clocks));
         this.mono = this.out.mono;
         this.p = {};
-        this.values = new ValuesOut({ out: mine('values'), live: () => this.live(), running: () => this._ask('running', false), fesAge: () => this._ask('fesAge', 0) });
+        this.values = new ValuesOut({ out: mine('values'), live: () => this.live(), trip: () => this.word.trip, running: () => this._ask('running', false), fesAge: () => this._ask('fesAge', 0) });
         this.remote = new CamsRemote(Object.assign({ base: o.base, speed: () => this._ask('speed', null) }, clocks));
         this.g = this._load();
         this.coming = [];                // roles whose work begins in a moment: our word says so already
@@ -90,7 +90,7 @@ class LinkDesk {
 
     /* ---------------- the grant on the flash ---------------- */
 
-    /** { v, ok: null | 'shadow' | 'all' (the owner's press), rec, cams, faults: { at } | null, left: [roles taken back unanswered], going: [roles Cat Link has yet to let go of], home: [roles being taken back at this moment], shadow: n } */
+    /** { v, ok: null | 'shadow' | 'all' (the owner's press), rec, cams, faults: { at } | null, left: [roles taken back unanswered], going: [roles Cat Link has yet to let go of], home: [roles taken back whose switches are not on again yet], shadow: n } */
     _load() {
         let j = null, raw = null;
         try { raw = fs.readFileSync(this.file, 'utf8'); } catch (e) { if (e.code !== 'ENOENT') this._say('warn', 'given.json is not readable: ' + e.code); }
@@ -113,7 +113,7 @@ class LinkDesk {
 
     hooks(rec) {
         const v = this.values;
-        return { want: (id) => rec.want(id) || v.want(id), put: (id, val, t) => { rec.put(id, val, t); v.put(id, val); }, poll: (p) => rec.poll(p) };
+        return { want: (id) => rec.want(id) || v.want(id), put: (id, val, t) => { rec.put(id, val, t); v.put(id, val); }, poll: (p) => { rec.poll(p); v.poller = p; } };
     }
 
     /* ---------------- the start ---------------- */
@@ -157,15 +157,19 @@ class LinkDesk {
         const link = this._there('cat-link'), r = link ? this.in.read() : null;
         this.on = link || this.any() || this.g.ok !== null || this.g.left.length > 0 || this._there('cat-faults');
         this.word = r && r.state === 'ok' ? wordOf(r.obj) : null;
-        if (this.word) this.seenAt = this.now() - Math.max(0, r.age);
+        if (this.word) { this.seenAt = this.now() - Math.max(0, r.age); this.heard = this.mono() - r.age; }
         return this.word;
     }
     tick() {
         this._try('tick', () => {
             const w = this._look();
-            const home = Object.keys(this.letGo).filter((r) => !w || !w.holds[r] || this.mono() >= this.letGo[r]);
+            const home = this._show() ? [] : Object.keys(this.letGo).filter((r) => !w || !w.holds[r] || this.mono() >= this.letGo[r]);
             this._home(home, true);
-            if (this.g.left.length && w && !ROLES.some((r) => w.holds[r])) { this.g.left = []; this._save(); }
+            // BMW's own list keeps both rows: a press there may not lie on the flash, where an older version would go by it
+            if (this.g.rec) this._set('recOn', false);
+            if (this.g.cams) this._set('camsOn', false);
+            // (only a word written well after ours was out: a Cat Link that has just begun holds nothing yet, and has not read us)
+            if (this.g.left.length && w && !ROLES.some((r) => w.holds[r]) && this.heard - this.since > 2000) { this.g.left = []; this._save(); }
             if (this.g.ok && w && w.ready && this.mono() >= this.retry && this.why() === null) ROLES.forEach((r) => { if (this._due(r, w)) this._give(r); });
             this._shadowRun(w);
             this._serve(w);
@@ -182,16 +186,18 @@ class LinkDesk {
         const m = this._ask('moment', 'notP');
         return m === undefined ? 'notP' : m;
     }
+    /** 'demo' or 'trial' while one runs, else null: then no role moves, in either direction. */
+    _show() { const m = this._ask('moment', null); return m === 'demo' || m === 'trial' ? m : null; }
     _due(r, w) {
         if (this.given(r) || !w.asks[r] || Object.keys(this.letGo).length) return false;
         if (r === 'faults') return w.paired && !(this.job && this.job.busy);
         if (r === 'rec') return true;
         if (this._get('camsOn') === false || !this.remote.ready()) return false;
-        return this.g.ok === 'all' || !!(this.shadow && this.shadow.passed()) || this.g.shadow >= 20;
+        return this.g.ok === 'all' || !!(this.shadow && this.shadow.passed()) || this.g.shadow >= NEED;
     }
     _give(r) {
-        // nobody would hear it: then nothing is given
-        if (!this._speak()) return;
+        // nobody would hear it: then nothing is given; nor when the moment passed meanwhile (this process may have been frozen)
+        if (!this._speak() || this.why() !== null) return;
         this.g[r] = { at: this.now() };
         if (!this._save()) { this.g[r] = null; this.retry = this.mono() + RETRY_MS; return; }
         this.since = this.mono();
@@ -260,17 +266,19 @@ class LinkDesk {
     /** The press «Записывать снова здесь»: everything that was given. */
     back() {
         const m = this._ask('moment', 'notP');
-        if (m === 'moving' || m === 'notP') return m;
-        this._look();
         const roles = ROLES.filter((r) => this.g[r]);
+        if (m && (roles.length || !this._show())) return m;             // (nothing given yet: only the press before is taken back)
+        this._look();
         const wait = roles.filter((r) => this.word && this.word.holds[r]);
         this.g.ok = null;
         this.g.going = wait;
         this._save();
-        wait.forEach((r) => { this.letGo[r] = this.mono() + LET_GO_MS; });
+        const time = () => wait.forEach((r) => { this.letGo[r] = this.mono() + LET_GO_MS; });
+        time();
         this._say('info', 'the owner takes back: ' + (roles.join(', ') || 'nothing was given'));
         this._home(roles.filter((r) => wait.indexOf(r) < 0));
         this._speak();
+        time();                          // its time runs from our word
         return null;
     }
     /**
@@ -279,11 +287,11 @@ class LinkDesk {
      */
     _home(roles, now) {
         if (!roles.length) return;
-        const held = roles.filter((r) => !this.word || this.word.holds[r]);
+        const held = roles.filter((r) => !this.word || this.word.holds[r]), due = roles.concat(this.g.home).filter((r) => this.g[r] || this.g.home.indexOf(r) >= 0);
         roles.forEach((r) => { this.g[r] = null; delete this.letGo[r]; if (held.indexOf(r) >= 0 && this.g.left.indexOf(r) < 0) this.g.left.push(r); });
         this.g.shadow = 0;
         this.shadow = null;
-        this.g.home = roles;
+        this.g.home = due;               // whose switches are still to be put back, also after a death
         this.g.going = this.g.going.filter((r) => roles.indexOf(r) < 0);
         this._save();
         this.since = this.mono();
@@ -292,16 +300,16 @@ class LinkDesk {
         this.coming = [];
         if (!now && this._look()) {
             const late = roles.filter((r) => this.word.holds[r]);
-            late.forEach((r) => { this.letGo[r] = this.mono() + LET_GO_MS; });
+            late.forEach((r) => { this.letGo[r] = this.mono() + LET_GO_MS; if (this.g.left.indexOf(r) < 0) this.g.left.push(r); });
             roles = roles.filter((r) => late.indexOf(r) < 0);
         }
         roles.forEach((r) => {
             if (r === 'rec') this.values.drop(); else if (r === 'cams') this._source(false); else this._faults(true);
-            this._switch(r);
+            if (due.indexOf(r) >= 0) this._switch(r);
             this._changed(r);
             this._say('info', r + ' is ours again' + (held.indexOf(r) >= 0 ? ', Cat Link did not let go of it' : ''));
         });
-        this.g.home = [];
+        this.g.home = due.filter((r) => roles.indexOf(r) < 0);
         this._save();
     }
     /** The switches as they are when a role is ours: he has asked for the recording; the cameras as he left them on our page (camsOn first: a death between the two loses nothing). */
@@ -321,14 +329,15 @@ class LinkDesk {
     }
     _speak() {
         if (!this.on) return false;
-        const st = this.p.store, s = st && typeof st.stats === 'function' ? this._try('store', () => st.stats()) : null, m = this._ask('moment', null);
+        const st = this.p.store, s = st && typeof st.stats === 'function' ? this._try('store', () => st.stats()) : null;
         return this.out.put({ ver: this.version, has: { rec: this._has('rec'), cams: this._has('cams'), faults: this._has('faults') },
-            trip: this._ask('trip', false) === true, demo: m === 'demo' || m === 'trial', diag: this._ask('quiet', false) === true ? 'quiet' : 'busy', waiting: (s && s.unsentSegs) || 0,
+            trip: this._ask('trip', false) === true, demo: this._show() !== null, ok: this.g.ok !== null, shadow: { n: this._same(), need: NEED }, diag: this._ask('quiet', false) === true ? 'quiet' : 'busy', waiting: (s && s.unsentSegs) || 0,
             hand: this.handN, scan: this.scan, log: this.served.log || null, maps: this.served.maps || null });
     }
 
     /* ---------------- the cameras side by side ---------------- */
 
+    _same() { return this.shadow ? this.shadow.n : this.g.shadow; }
     _shadowRun(w) {
         const run = !!(w && this.g.ok === 'shadow' && !this.given('cams') && this.p.cams && this._get('camsOn') !== false && this.remote.fresh());
         if (!run) { this._shadowOff(); return; }
@@ -369,8 +378,9 @@ class LinkDesk {
             if (!soon) { this.scanAt = this.mono(); this.p.helper.scan().then((code) => { this.scan = { n, code }; }, () => { this.scan = { n, code: 'nohelper' }; }); }
         }
         if (this.busy || this.why() !== null) return;
-        if (w.log !== null && !(this.served.log && this.served.log.n === w.log)) this._bring('log', w.log, () => this._ownLog());
-        else if (w.maps !== null && !(this.served.maps && this.served.maps.n === w.maps) && this.p.helper) this._bring('maps', w.maps, () => this.p.helper.mapLog());
+        const asked = (k) => w[k] !== null && w.took[k] !== w[k] && !(this.served[k] && this.served[k].n === w[k]);     // (taken already: asked before we began anew)
+        if (asked('log')) this._bring('log', w.log, () => this._ownLog());
+        else if (asked('maps') && this.p.helper) this._bring('maps', w.maps, () => this.p.helper.mapLog());
     }
     _gz(k) { return path.join(this.out.dir, k + '.gz'); }
     _bring(k, n, get) {
@@ -381,29 +391,39 @@ class LinkDesk {
             this.served[k] = { n, bytes: good ? m.gz.length : 0, at: good ? this.mono() : Infinity, done: good ? m.done : null };
         }).catch((e) => { this.busy = false; this.served[k] = { n, bytes: 0, at: Infinity }; this._say('warn', k + ' not brought: ' + (e && e.code || 'error')); });
     }
-    /** The end of our own log, whole lines, small enough for the server. */
+    /**
+     * Our own log since the last one taken, whole lines, small enough for the server: the uploader's names (rec_upload.js _logPart), <log>.send before the
+     * kit's rotated <log>.1 before the log, which begins anew. Deleted once Cat Link has it; else the next wish gets it again, or our own uploader once
+     * the roles are back. All in one go: no line comes in between.
+     */
     _ownLog() {
-        return new Promise((resolve, reject) => fs.readFile(this.p.logPath, (err, b) => {
-            if (err) { reject(err); return; }
-            let t = b.length > LOG_MAX ? b.slice(b.length - LOG_MAX) : b;
-            if (t !== b) t = t.slice(t.indexOf(10) + 1);
-            zlib.gzip(t, (e, gz) => { if (e || gz.length > GZ_MAX) reject(e || Object.assign(new Error('size'), { code: 'EFBIG' })); else resolve({ gz, done: null }); });
-        }));
+        return new Promise((resolve, reject) => {
+            const f = this.p.logPath, send = f + '.send', old = f + '.1', tail = (b, n) => { if (b.length <= n) return b; const t = b.slice(b.length - n); return t.slice(t.indexOf(10) + 1); };
+            if (!f) { resolve(null); return; }
+            if (!fs.existsSync(send) && fs.existsSync(old)) fs.renameSync(old, send);
+            if (!fs.existsSync(old) && fs.existsSync(f)) fs.renameSync(f, old);
+            const ino = (x) => { try { return fs.lstatSync(x).ino; } catch (e) { return null; } };
+            const parts = [send, old].filter((x) => fs.existsSync(x)).map((x) => ({ x, ino: ino(x), b: fs.readFileSync(x) }));
+            const done = () => parts.forEach((p) => { if (ino(p.x) === p.ino) fs.unlinkSync(p.x); });
+            const go = (b) => zlib.gzip(b, (e, gz) => { if (e) reject(e); else if (gz.length > GZ_MAX) go(tail(b, b.length >> 1)); else resolve({ gz, done }); });
+            const all = Buffer.concat(parts.map((p) => p.b));
+            if (all.length) go(tail(all, LOG_MAX)); else resolve(null);
+        });
     }
 
     /* ---------------- the pages ---------------- */
 
     /**
      * null while Cat Link has never been here; else { here (a fresh word of it now), given: [roles], back (it still holds what was taken back), ok (the owner's press), why (why
-     * not now), silent (given, and nobody does it), seenAt (Date.now() of its last word, null: not since this start), shadow, need, noshadow }.
+     * not now), silent (given, and nobody does it), seenAt (Date.now() of its last word, null: not since this start), shadow, need, noshadow, show (a demo or a trial: no press counts now) }.
      */
     view() {
         const given = ROLES.filter((r) => this.g[r]), here = !!this.word, back = Object.keys(this.letGo).length > 0;
         if (!here && !given.length && !this.g.ok && !back) return null;
         const doing = given.every((r) => this.word && this.word.holds[r]);
         return { here, given, back, ok: this.g.ok !== null, why: here ? this.why() : null, silent: given.length > 0 && !back && !doing && this.mono() - this.since > SETTLE_MS, starting: !doing && !back,
-            seenAt: this.seenAt, holds: this.word ? this.word.holds : three(null, () => false), shadow: this.shadow ? this.shadow.n : this.g.shadow, need: 20, noshadow: !!(this.word && this.word.noshadow),
-            waits: given.length < 3 && this.g.ok !== null };
+            seenAt: this.seenAt, holds: this.word ? this.word.holds : three(null, () => false), shadow: this._same(), need: NEED, noshadow: !!(this.word && this.word.noshadow),
+            show: this._show(), waits: given.length < 3 && this.g.ok !== null };
     }
 }
 

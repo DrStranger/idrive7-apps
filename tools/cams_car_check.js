@@ -1151,7 +1151,7 @@ function mkCams(o) {
     const hub = fakeHub(), pos = x.pos === undefined ? fakePos() : x.pos, settings = fakeSettings(x.values);
     const up = x.up === undefined ? fakeUp() : x.up;
     const cams = new Cams({ hub, settings, dataDir: x.dataDir === undefined ? tmpDir('cams') : x.dataDir, appDir: x.realPack ? APP : '/the/app', version: x.version || '0.33.0', log, position: pos,
-        uplink: up, countries: CC, setTimeout: c.setTimeout, clearTimeout: c.clearTimeout, now: c.now, mono: c.monoFn, uptime: x.uptime || (() => c.mono / 1000), fs: x.fs, pid: x.pid, route: x.route,
+        openBase: x.openBase, uplink: up, countries: CC, setTimeout: c.setTimeout, clearTimeout: c.clearTimeout, now: c.now, mono: c.monoFn, uptime: x.uptime || (() => c.mono / 1000), fs: x.fs, pid: x.pid, route: x.route,
         memoryUsage: x.mem || (() => ({ rss: 64 * MIB, heapUsed: 0, external: 0 })),        // this process holds every pack: the car's rss is another
         packOpen: x.realPack ? undefined : x.packOpen || (x.base ? () => ({ has: () => true, json: () => x.base }) : () => ({ has: () => false, json: () => ({}) })) });
     return { cams, c, log, hub, pos, settings, up };
@@ -2349,6 +2349,39 @@ function flashOf(dataDir, pk) {
 /** Cameras seen on a straight 3 km past the camera at 2000 m (pkOn's and baseRS()'s). */
 const seenOn = (x) => camsSeen(driveCams(x, path2([line(3000, 50)])));
 
+/** 0.46.0: openBase, for another app: the built-in base without a key, the server's pack by the key alone. */
+async function checkOpenBase() {
+    const pkOn = packAns('p', P.encode([cam(2000, 0, { bearing: 90 })], HDR('europe', { serial: 30 })), 30);
+    const W = (h) => waitFor(() => !h.cams.loading && !h.cams.serverLoading && !h.cams.saving, 8000);
+    const PEND = { state: 'pairing', host: 'rec.example.test', paired: false };
+    for (const nk of [['no server set', NOKEY, 'noserver'], ['not paired yet', PEND, 'pairing'], ['no uploader', null, 'noserver']]) {
+        const reads = [], fsSpy = Object.assign({}, fs, { openSync: (f, a, b) => { reads.push(path.basename(String(f))); return fs.openSync(f, a, b); },
+            createReadStream: (f, o) => { reads.push(path.basename(String(f))); return fs.createReadStream(f, o); } });
+        const x = await camsOn(flashWith(pkOn), { up: nk[1] && fakeUp(nk[1]), fs: fsSpy, base: baseRS(), openBase: true }), v = x.cams.view(), n = seenOn(x);
+        ok(v.data.src === 'base' && v.dl.state === nk[2] && J(x.pos.wants) === J([true]) && n > 0 && !reads.some((r) => /^pack\.json/.test(r)) && flashOf(x.dataDir, pkOn).gz,
+            '20 F1 openBase, ' + nk[0] + ': the built-in base warns, the position wanted; the server\'s pack on the flash not even read', J([v.data.src, v.dl.state, x.pos.wants, n, reads]));
+        if (nk[2] !== 'pairing') continue;
+        x.up.set({ paired: true, state: 'idle' }); await W(x);
+        const a = x.cams.view().data.src;
+        x.cams.live = { RS: { mode: 'off', mobile: false } };
+        x.up.set({ paired: false, state: 'pairing' }); await W(x);
+        const b = x.cams.view().data.src, bn = seenOn(x);
+        x.up.set({ paired: true, state: 'idle' }); x.up.set({ paired: false, state: 'pairing' }); await W(x);
+        const d = x.cams.view().data.src;
+        x.up.set({ paired: true, state: 'idle' }); await W(x);
+        const e = x.cams.view().data.src;
+        ok(a === 'server' && b === 'base' && bn > 0 && d === 'base' && e === 'server' && x.pos.wants.every((w) => w === true),
+            '20 F2 openBase: a key given: the server\'s pack; taken away, also while it loads: the built-in base by its own countries; given again: the pack', J([a, b, bn, d, e, x.pos.wants]));
+        x.cams._refusedBy('bad_token'); await W(x);
+        const fl = flashOf(x.dataDir, pkOn), v3 = x.cams.view();
+        ok(v3.data.src === 'base' && v3.dl.state === 'refused' && !fl.gz && !fl.json && seenOn(x) > 0, '20 F3 openBase: refused: the server\'s pack leaves the memory and the flash, the built-in base goes on', J([v3.data.src, v3.dl.state, fl]));
+        x.settings.set('camsOn', false);
+        ok(J(x.pos.wants.slice(-1)) === J([false]) && x.cams.status().on === false, '20 F4 openBase: switched off: nothing, no position wanted', J(x.pos.wants));
+    }
+    const o = await camsOn(flashWith(pkOn), { up: fakeUp(PEND), base: baseRS(), openBase: 1 });
+    ok(o.cams.view().data.src === 'nokey', '20 F5 only openBase: true is one; without it no key is no base, as ever');
+}
+
 async function checkPairing(srv) {
     const pkOn = packAns('p', P.encode([cam(2000, 0, { bearing: 90 })], HDR('europe', { serial: 30 })), 30);
     const W = (h) => waitFor(() => !h.cams.loading && !h.cams.serverLoading && !h.cams.saving, 8000);
@@ -3197,7 +3230,7 @@ async function main() {
             await checkSwap(srv);
             await checkFiles(srv);
             await checkReviewService(srv);
-            await checkPairing(srv); }
+            await checkPairing(srv); await checkOpenBase(); }
         }
         await checkPosition();
         await checkReviewPos();

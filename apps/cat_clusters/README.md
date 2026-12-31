@@ -526,7 +526,7 @@ Since 0.46.0 Cat Clusters can leave the recording, the look-out for speed camera
 - **The hand-over is one press**: the block «CAT LINK» in «Сервер», «Передать в Cat Link». It takes effect parked in P, between trips, never in a demo or a theme's trial; until then the block says what it waits for. The recording and the fault list go first. The cameras follow once both apps have given 20 warnings in a row alike; the block counts them.
 - **Afterwards** «Самописец» says «Поездки пишет Cat Link», and «Камеры» keeps only what concerns the drawing: whether they are shown, where, from how much over the limit. The cluster and the HUD draw them as before.
 - **When Cat Link stops answering**, the main screen says «Cat Link молчит: поездки не пишутся». Cat Clusters doesn't take over by itself: two recorders at once would be worse than a gap.
-- **«Записывать снова здесь»**, the same place, parked, takes everything back at any time, also when Cat Link is dead or removed. The recording is on again then.
+- **«Записывать снова здесь»**, the same place, parked, takes everything back at any time (not during a demo or a trial of a theme), also when Cat Link is dead or removed. The recording is on again then.
 
 ## The helper
 

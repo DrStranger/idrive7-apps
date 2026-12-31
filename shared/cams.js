@@ -43,6 +43,8 @@
  *   (pack.json.gz, pack.json), and data/cams/refused ('refused <code>') keeps the cameras off over restarts, until the
  *   server answers 200 again or a new pairing starts (host set, not paired). A network error, a 5xx, a 429, a 401 / 403
  *   without the server's code drop nothing.
+ * - openBase (0.46.0, for another app; Cat Clusters does not set it): without an accepted key, or refused, the built-in base and the position all the
+ *   same. The server's pack stays the key's alone: neither read from the flash nor kept in memory without one.
  *
  * The files (data/cams, 0700, made at the first write): pack.json.gz (the server's pack byte for byte, its SHA-256
  * checked, at most 2 MiB, written atomically 0600), pack.json ({ v: 1, set, etag, serial, sha256, bytes, count, built,
@@ -139,6 +141,7 @@ class Cams {
         this.hub = o.hub || null;
         this.settings = o.settings || null;
         this.givenFn = typeof o.given === 'function' ? o.given : null;
+        this.openBase = o.openBase === true;
         this.dataDir = typeof o.dataDir === 'string' && o.dataDir ? o.dataDir : null;
         this.dir = this.dataDir ? path.join(this.dataDir, 'cams') : null;
         this.appDir = typeof o.appDir === 'string' && o.appDir ? o.appDir : null;
@@ -346,6 +349,8 @@ class Cams {
 
     /** The uploader's view says a server is set and this car paired with it. */
     _paired(v) { return !!(v && v.host && v.paired); }
+    /** Some base may be in memory: with an accepted key, or the built-in one without (openBase). */
+    _may() { return !!(this.keyed || this.openBase); }
 
     /**
      * The gate looked at again (the start, camsOn, every change of the uploader's view): a new pairing starting (host
@@ -361,10 +366,12 @@ class Cams {
             const was = this.keyed;
             this.keyed = keyed;
             if (!keyed) this._drop();
+            // (openBase: the built-in base goes by its own header, and a key given now looks for the server's pack)
+            if (this.openBase) { this.loadStarted = false; if (!keyed) this.live = null; }
             if (keyed) this._say('info', 'cams: paired: the base loads');
-            else if (was !== null || this.refused) this._say('info', 'cams: ' + (this.refused ? 'refused' : 'not paired') + ': no base, no warnings');
+            else if (was !== null || this.refused) this._say('info', 'cams: ' + (this.refused ? 'refused' : 'not paired') + (this.openBase ? ': the built-in base alone' : ': no base, no warnings'));
         }
-        const want = !!(this.on && keyed);
+        const want = !!(this.on && this._may());
         if (want !== this.wanted) {
             this.wanted = want;
             if (this.position) { try { this.position.want(want); } catch (e) { this._err('position', e); } }
@@ -644,7 +651,7 @@ class Cams {
         const still = sp === null || sp < SPEED_HOLD_KMH;
         const none = (state) => ({ state, src: null, hz: { nav: 0, gnss: 0 }, q: null, ageS: null, hdg: null, retried: false, joined: false, still });
         // no accepted key (0.36): the position is not wanted, so never a fault of it (no card «КАМЕРЫ НЕ РАБОТАЮТ»)
-        if (!this.keyed) return none('off');
+        if (!this._may()) return none('off');
         let p = null;
         try { p = this.position ? this.position.view() : null; } catch (e) { p = null; }
         if (!p) return none(this.on ? 'error' : 'off');
@@ -660,7 +667,7 @@ class Cams {
         const t = this.mono(), now = this.now();
         const s = this.store;
         const meta = s ? s.meta : null;
-        const src = !this.keyed ? 'nokey' : this.loading && !s ? 'loading' : this.src;
+        const src = !this._may() ? 'nokey' : this.loading && !s ? 'loading' : this.src;
         let ageDays = null;
         if (src === 'server' && this.checked !== null && now >= CLOCK_FLOOR && now >= this.checked) ageDays = Math.floor((now - this.checked) / DAY);
         if (src === 'base' && meta && meta.built) { const b = Date.parse(meta.built); if (isNum(b) && now >= CLOCK_FLOOR && now >= b) ageDays = Math.floor((now - b) / DAY); }
@@ -737,12 +744,13 @@ class Cams {
         // (a load still running from before an unpairing: its own end offers the base, taken only while paired)
         if (this.loadStarted || this.loading || this.stopped) return;
         this.loadStarted = true;
+        if (!this.keyed) { this._loadBase(); return; }          // openBase
         this.loading = true;
         this._viewChanged();
         this._loadFlash(() => {
             try { if (!this.store && !this.pending) this._loadBase(); } catch (e) { this._err('base', e); }
             this.loading = false;
-            this.loadStarted = !!this.keyed;          // unpaired meanwhile: the next pairing loads again
+            this.loadStarted = this._may();          // unpaired meanwhile: the next pairing loads again
             this._viewChanged();
             this._emit();
             this._nudge();
@@ -994,7 +1002,7 @@ class Cams {
 
     /** The built-in base (apps/cat_clusters/cams/base.json in cams.pack), once per process, only with no server base. */
     _loadBase() {
-        if (this.baseTried || !this.appDir || !this.keyed) return;
+        if (this.baseTried || !this.appDir || !this._may()) return;
         this.baseTried = true;
         let pk = null;
         try {
@@ -1021,7 +1029,7 @@ class Cams {
 
     /** A new base: now when the matcher is free, else once it is (10 minutes at most, a section waited out). */
     _offer(store, src) {
-        if (!this.keyed) return;                // unpaired or refused meanwhile: not taken (0.36)
+        if (!this.keyed && !(this.openBase && src === 'base')) return;                // unpaired or refused meanwhile: not taken (0.36)
         const t = this.mono();
         if (!this.store || !this.matcher.busy(t)) { this._swap(store, src, 0); return; }
         this.pending = { store, src, since: t };

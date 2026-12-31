@@ -11,6 +11,7 @@
  *
  * Held while all of this is so:
  *   - the car stands (its own speed is exactly 0) and the engine does not turn (rpm exactly 0). Unknown is not 0: then all goes on as before;
+ *   - its lever is in P, or not known: speed 0 and rpm 0 with the lever elsewhere is a Start-Stop halt on the road;
  *   - Faults is at work: /dev/shm/cat-faults/pack.json (written each time its page opens) or out.json (after each full read) changed in the
  *     last WORK_MS (a clear wants a read at most 5 min old), or an answer that only another tester can have asked for came in the last FRAME_MS:
  *     to 19 (the fault memory), 14 (its clear) or 10 (a session), with their refusals. Cat Clusters cannot send any of these (check() there).
@@ -70,7 +71,7 @@ class DiagQuiet {
     /** The car stands and its engine does not turn, both known. */
     _parked() {
         const c = this.car(), live = (c && c.live) || {};
-        return live.speed === 0 && live.rpm === 0;
+        return live.speed === 0 && live.rpm === 0 && (live.stage === undefined || live.stage === 'P');
     }
 
     /** One of Faults' files changed lately. */

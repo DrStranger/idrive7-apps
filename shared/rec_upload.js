@@ -419,9 +419,9 @@ class Uploader {
         this._logTries = 0;
         this._logHeld = 0;
         this._logCut = false;       // the log itself was set aside for this trip's send
-        this._mapAsk = false;       // Maps on cluster's log still to ask for, this trip
-        this._mapHeld = null;       // ... the part the helper gave, until the server has it
-        this._mapLog = null;        // setMapLog
+        this._extra = {};           // setExtraLog: name -> fn
+        this._extraAsk = [];        // the names still to ask for, this trip
+        this._extraHeld = null;     // { name, gz, done }: what one of them gave, until the server has it
         this._sentLog = 0;
         this._sentLogAt = -Infinity;
         this._done = new Set();     // names just sent or refused: never sent again should the store still list them
@@ -525,7 +525,13 @@ class Uploader {
     onTrip(open) { this.setTrip(open); }
 
     /** fn() -> Promise<{ gz, done() } | null>: Maps on cluster's log (shared/helper_link.js mapLog), 0.37.0. */
-    setMapLog(fn) { this._mapLog = typeof fn === 'function' ? fn : null; }
+    setMapLog(fn) { this.setExtraLog('maps.log', fn); }
+
+    /** Another log to send after a trip, behind the app's own, under this name; fn as setMapLog's, null: no more (0.46.0). */
+    setExtraLog(name, fn) {
+        if (typeof name !== 'string' || !/^[A-Za-z0-9._-]{1,64}$/.test(name)) return;
+        if (typeof fn === 'function') this._extra[name] = fn; else delete this._extra[name];
+    }
 
     /** Parked after a drive (true) or no longer (false): 0.37.0, see "parked" at the top. Backoffs and blocks stay. */
     hurry(on) {
@@ -1468,8 +1474,8 @@ class Uploader {
         this._logWant = true;
         this._logCut = false;
         this._logNext = this._logTries = this._logHeld = 0;
-        this._mapAsk = true;
-        this._mapHeld = null;
+        this._extraAsk = Object.keys(this._extra);
+        this._extraHeld = null;
     }
 
     /**
@@ -1508,7 +1514,7 @@ class Uploader {
         });
     }
 
-    /** One part of a log: the app's while any is left, then Maps on cluster's (once a trip). */
+    /** One part of a log: the app's while any is left, then the others (each once a trip). */
     async _logStep(gen, ip) {
         const cfg = this._cfg;
         const part = await this._logPart();
@@ -1526,16 +1532,16 @@ class Uploader {
             const name = path.basename(this.logPath).replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 64) || 'app.log';
             return this._logPost(gen, ip, name, gz, drop);
         }
-        if (this._mapAsk && this._mapLog) {
-            this._mapAsk = false;
+        while (!this._extraHeld && this._extraAsk.length) {
+            const name = this._extraAsk.shift(), fn = this._extra[name];
             let m = null;
-            try { m = await this._mapLog(); } catch (e) { this._oops('map log', e); m = null; }
+            try { m = fn ? await fn() : null; } catch (e) { this._oops(name, e); m = null; }
             if (gen !== this._gen) return 0;
-            this._mapHeld = m && Buffer.isBuffer(m.gz) && m.gz.length ? m : null;
+            if (m && Buffer.isBuffer(m.gz) && m.gz.length) this._extraHeld = { name, gz: m.gz, done: () => m.done && m.done() };
         }
-        if (this._mapHeld) {
-            const m = this._mapHeld;
-            return this._logPost(gen, ip, 'maps.log', m.gz, () => { this._mapHeld = null; return m.done(); });
+        if (this._extraHeld) {
+            const m = this._extraHeld;
+            return this._logPost(gen, ip, m.name, m.gz, () => { this._extraHeld = null; return m.done(); });
         }
         this._logWant = false;
         return 0;
@@ -1565,7 +1571,7 @@ class Uploader {
             this._logTries = 0;
             this._cfg.logAt = this.now();
             this._save();
-            this._say('info', 'rec up: ' + (name === 'maps.log' ? 'the map\'s log' : 'app log') + ' sent (' + Math.round(gz.length / 1024) + ' KB)');
+            this._say('info', 'rec up: ' + (name === 'maps.log' ? 'the map\'s log' : this._extra[name] ? name : 'app log') + ' sent (' + Math.round(gz.length / 1024) + ' KB)');
             return 0;
         }
         // no answer, 429, 5xx: the part waits, tried again a few times on a clock of its own (it never holds up the
@@ -1576,7 +1582,7 @@ class Uploader {
             return 0;
         }
         this._oops('app log', r.status ? codeErr('HTTP_' + r.status) : r.err);
-        this._mapHeld = null;
+        this._extraHeld = null;
         this._logWant = false;
         return 0;
     }

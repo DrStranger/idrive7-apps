@@ -97,6 +97,8 @@ async function rule() {
         c.put('out.json');
         const no = [[0, 800], [0, null], [null, 0], [null, null], [5, 0], [0.5, 0], [60, 2000], [undefined, undefined], ['0', 0], [NaN, 0]].filter((v) => at(v[0], v[1]));
         ok(!no.length && at(0, 0), 'held only at speed 0 and rpm 0 exactly; moving, running or unknown: never', JSON.stringify(no));
+        c.live = { speed: 0, rpm: 0, stage: 'P' }; const inP = c.q.held(), halt = ['D', 'R', 'N'].filter((x) => { c.live.stage = x; return c.q.held(); });
+        ok(inP && !halt.length, 'speed 0 and rpm 0 with the lever in D, R or N is a Start-Stop halt on the road: not held; in P: held', JSON.stringify([inP, halt]));
         const stat = fs.lstatSync; let looks = 0;
         fs.lstatSync = function () { looks++; return stat.apply(fs, arguments); };
         try { at(60, 2000); at(0, 800); } finally { fs.lstatSync = stat; }
@@ -332,6 +334,12 @@ async function whole() {
         w.car.speed = 60; w.car.rpm = 2200;
         const drive = await w.since(5000);
         ok(run > 5 && drive > 5, 'the engine starts: asked again at once, and while driving', run + ', ' + drive);
+        // a red light within the 6 min after a read: the engine stops, the lever stays in D
+        w.car.speed = 0; w.car.rpm = 0; w.hud.car.live.stage = 'D'; w.car.frame(0x29, [0x59, 2, 0xFF]);
+        const halt = await w.since(40000), v0 = w.puts.length; await T.tick(5000);
+        ok(halt > 40 && w.puts.length > v0, 'a Start-Stop halt of 40 s in D: the readouts go on', halt + ' requests');
+        w.hud.car.live.stage = 'P'; await T.tick(1000);
+        ok(await w.since(5000) === 0, '... then P with the engine off: quiet again');
         w.car.speed = null; w.car.rpm = null;
         ok(await w.since(5000) > 5, 'the car says neither speed nor rpm: asked, as before 0.46.0');
         await w.end();

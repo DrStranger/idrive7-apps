@@ -11,8 +11,10 @@
  *   1  never two recorders: no moment at which both write a row
  *   2  never two sources of cameras: Cat Clusters' own service rests while Cat Link's word is shown, and the other way round
  *   3  never none without the page saying so: on a drive, with Cat Clusters up, somebody records, or the page's words say within 6.5 s that nobody does
- *   4  a role goes over only after the owner's press, parked, with no trip, demo or trial, and comes back only after his press
- *   5  he takes it back, parked: within LET_GO_MS and a second Cat Clusters records, whatever lies in /dev/shm
+ *      (one that wakes from a hang gets the second until the desk's next look)
+ *   4  a role goes over only after the owner's press, parked, with no trip, demo or trial, and comes back only after his press, never in a demo or a trial
+ *   5  he takes it back, parked: within LET_GO_MS and a second (a demo or a trial that begins meanwhile not counted) Cat Clusters records, whatever lies
+ *      in /dev/shm
  *   6  while he has never pressed, Cat Clusters records every drive and its own cameras warn, whatever lies in /dev/shm
  * Node 20 and Node 8.16.2. ROOT=<tree>: the shared/ of another tree (without link_desk.js the check fails at once).
  */
@@ -87,7 +89,7 @@ async function life(seed, tmp, verbose) {
     [dir, shm, path.join(dir, 'cc'), path.join(dir, 'link')].forEach((d) => fs.mkdirSync(d));
     const c = { mono: 1e6, up: 1e6, wall: Date.UTC(2026, 11, 30), boot: 'b1' }, env = { driving: false, moment: null, cam: false };
     const P = { cc: null, link: null }, hung = { cc: 0, link: 0 }, bad = [], n = { grants: 0, backs: 0, silent: 0, rows: 0, linkRows: 0, kills: 0 };
-    let boots = 1, pressed = false, back = null, wantBack = null, installed = false, lies = 0, before = [], lost = 0, born = false, diedBack = false, pend = false, asked = 0;
+    let boots = 1, pressed = false, back = null, wantBack = null, installed = false, lies = 0, before = [], lost = 0, up = 0, born = false, diedBack = false, pend = false, asked = 0;
     const trail = [];
     const say = (t) => { trail.push(((c.mono - 1e6) / 1000) + ' ' + t); if (verbose) console.log(trail[trail.length - 1]); };
     const start = (k) => { if (P[k]) return; P[k] = cp.fork(__filename, ['--child=' + k, '--dir=' + dir], { stdio: ['ignore', 'ignore', 'inherit', 'ipc'], env: Object.assign({}, process.env, { LINK_SHARED: SHARED }) }); hung[k] = 0; if (k === 'cc') { born = true; back = null; } say('start ' + k); };
@@ -147,12 +149,14 @@ async function life(seed, tmp, verbose) {
         if (verbose) console.log('   ', c.mono - 1e6, 'cc', cc && JSON.stringify({ rec: cc.rec, own: cc.own, remote: cc.remote, given: cc.given, press: cc.press, v: cc.v }), 'link', JSON.stringify(l));
         if (cc && l && cc.rec && l.rec) bad.push('1 two recorders');
         if (l && l.rec) n.linkRows++;
+        up = cc ? up + STEP : 0;
         lost = env.driving && !(cc && cc.rec) && !(l && l.rec) ? lost + 1 : 0;
         if (cc) {
             if (cc.rec) n.rows++;
             if (cc.own && cc.remote) bad.push('2 two sources of cameras');
             if (!cc.own && !cc.remote) bad.push('2 no source of cameras');
             if (press === 'give' && cc.press === null) pressed = true;
+            if (wantBack !== null && before.length && (env.moment === 'demo' || env.moment === 'trial')) { wantBack += STEP; if (back !== null) back += STEP; }       // it waits for the end
             const new_ = cc.given.filter((r) => before.indexOf(r) < 0), gone = before.filter((r) => cc.given.indexOf(r) < 0);
             if (new_.length) { n.grants++; say('given ' + new_); if (!pressed) bad.push('4 given without a press'); if (!born && (env.driving || env.moment)) bad.push('4 given while ' + (env.driving ? 'driving' : env.moment)); }
             if (born && pend) wantBack = c.mono;            // his press was before the death: it is finished now
@@ -163,8 +167,9 @@ async function life(seed, tmp, verbose) {
             before = cc.given;
             if (born && diedBack && !before.length) { wantBack = c.mono; pressed = false; }
             if (born && diedBack && before.length) { pend = true; wantBack = c.mono; }
+            if (gone.length && !born && (env.moment === 'demo' || env.moment === 'trial')) bad.push('4 back in a ' + env.moment + ': ' + gone);
             born = diedBack = false;
-            if (lost > SAID_MS / STEP && !cc.said && c.mono > lies) bad.push('3 nobody records and the page is silent');
+            if (lost > SAID_MS / STEP && up > 1000 && !cc.said && c.mono > lies) bad.push('3 nobody records and the page is silent');
             if (cc.v && cc.v.silent) n.silent++;
             if (back !== null && c.mono - back > 11500 && env.driving && !cc.rec && !cc.given.length) bad.push('5 not recording after the taking back');
             if (cc.given.length) back = null;

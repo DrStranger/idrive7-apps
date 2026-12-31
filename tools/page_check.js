@@ -1288,7 +1288,7 @@ function mainChecks(w, s, state) {
 /** What the spec says a view shows (Russian words, checked on the Russian run). */
 const EXPECT = {
     // 0.46: the newest notes: Faults undisturbed, what pauses for it, not tried yet; what to do parked
-    news: [/^ЧТО ДЕЛАТЬ$/, /^«Ошибки» читают и стирают без отказов$/, /^Мотор заглушен, «Ошибки» работают: Cat Clusters ничего не спрашивает у машины$/, /^Датчики из блока мотора при этом замирают, самое большее на 6 минут$/, /^Потом вернутся сами\. При работающем моторе всё как раньше$/, /^Остальное как было$/, /^В машине ещё не проверено$/,
+    news: [/^ЧТО ДЕЛАТЬ$/, /^«Ошибки» читают и стирают без отказов$/, /^Мотор заглушен, «Ошибки» работают: Cat Clusters ничего не спрашивает у машины$/, /^Часть температур и давлений при этом пропадает: прочерк, самое большее на 6 минут$/, /^Потом вернутся сами\. При работающем моторе всё как раньше$/, /^Остальное как было$/, /^В машине ещё не проверено$/,
         /^На стоянке, с заглушенным мотором, откройте «Ошибки» и дайте прочитать$/],
     more: [/^Что нового$/, /Темы по режимам/, /Датчики в темах/, /Вид приборов/, /Вид HUD/, /HUD: положение/, /Предупреждения и лампы/, /G-метр/, /Машина и единицы/, /(^| )Демо( |$)/, /Самописец/, /^Сервер$/, /^О приложении$/],
     p1: [/Менять тему с режимом езды/, /COMFORT/, /SPORT/, /ECO PRO/],
@@ -5285,6 +5285,21 @@ async function linkPages(lang) {
         s = await open(w, 'cams'); checkFrame(s, { view: 'cams', state: 'link ' + c[0] });
         if (gave('cams')) ok(s.keys.join(' ').indexOf('set:camsWarn') < 0 && s.keys.indexOf('set:camsFixed') < 0 && s.keys.indexOf('set:camsTol') >= 0, T + c[0] + ': «Камеры»: how they are shown is set here, which ones is not', s.keys.join(' '));
         if (gave('cams')) { const k = w.store.get('camsOn'); await pressKey(w, s, 'set:camsOn'); ok(w.store.get('camsDraw') === false && w.store.get('camsOn') === k, T + c[0] + ': the switch is camsDraw\'s'); }
+    }
+    // Cat Link's cameras switched off, or forbidden by law
+    for (const c of [['off', /^выключены в Cat Link$/, /^Выключены в Cat Link$/], ['law', /^здесь молчат: закон запрещает$/, /^Здесь их запрещает закон$/]]) {
+        const x = await makeWorld({ name: lang + ' link cams ' + c[0], lang, hud: '480x240', values: { recOn: false, camsOn: false, camsDraw: true } }), v = Object.assign({}, base, { ok: true, given: ALL, holds: all });
+        x.page.link = { view: () => v, given: () => true, give() {}, back() {} };
+        const Remote = require(path.join(SHARED, 'cams_remote.js')), r = new Remote({ base: path.join(x.dir, 'none'), speed: () => 0 }); r._read = () => ({ got: { cam: null, sec: null, why: c[0] }, age: 0 });
+        x.cams.show.givenFn = () => true; x.cams.show.source(r);
+        let f = await goMain(x); checkFrame(f, { view: 'main', state: 'link cams ' + c[0] }); if (lang === 'ru') ok(f.has(c[1]), T + 'cameras ' + c[0] + ': the card says so', clip(f.all.join(' / '), 300));
+        f = await open(x, 'cams'); checkFrame(f, { view: 'cams', state: 'link cams ' + c[0] }); if (lang === 'ru') ok(f.has(c[2]) && !f.has(/^Предупреждают$/), T + 'cameras ' + c[0] + ': «Камеры» says so', clip(f.all.join(' / '), 300));
+    }
+    // a demo or a trial: neither press, and why
+    for (const c of [['demo', { ok: true, given: ALL, holds: all }, /^Сначала остановите демо\.$/], ['trial', { ok: true, given: ALL, holds: all }, /^Дождитесь конца пробы темы\.$/], ['demo', {}, /^Сначала остановите демо\.$/]]) {
+        const x = await makeWorld({ name: lang + ' link in a ' + c[0], lang, hud: '480x240' }), v = Object.assign({}, base, c[1], { show: c[0] });
+        x.page.link = { view: () => v, given: (r) => v.given.indexOf(r) >= 0, give() {}, back() {} };
+        const f = await open(x, 'server'); checkFrame(f, { view: 'server', state: 'link in a ' + c[0], link: true }); ok(f.keys.indexOf('srv:link') < 0 && (lang !== 'ru' || f.has(c[2])), T + 'in a ' + c[0] + ': no press, and why', f.keys.join(' ') + ' ' + clip(f.all.join(' / '), 300));
     }
     // it moves: the button can't be pressed
     const w = await makeWorld({ name: lang + ' link moving', lang, hud: '480x240' }); let gone = 0;

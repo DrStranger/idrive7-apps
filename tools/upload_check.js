@@ -1473,6 +1473,25 @@ async function checkAppLog(srv) {
         h.up.stop();
     }
     {
+        // 0.46.0: another app's log beside it (setExtraLog), each under its own name, each once a trip
+        const h = harness(srv, { paired: true }), done = [];
+        fs.writeFileSync(path.join(h.dir, 'cat_clusters.log'), 'app\n');
+        const from = srv.logs.length, part = (t) => () => Promise.resolve({ gz: zlib.gzipSync(Buffer.from(t)), done: () => { done.push(t); return null; } });
+        h.up.setMapLog(part('map'));
+        h.up.setExtraLog('other_app.log', part('other'));
+        h.up.setExtraLog('none.log', () => Promise.resolve(null)); h.up.setExtraLog('throws.log', () => { throw new Error('x'); }); h.up.setExtraLog('last.log', part('last'));
+        ['', '../x', 'a b', 'a\r\nb', 7, null, 'x'.repeat(65)].forEach((n) => h.up.setExtraLog(n, part('bad')));
+        await started(h);
+        await trip(h, 60000);
+        const mine = srv.logs.slice(from);
+        ok(mine.map(nameOf).join() === 'cat_clusters.log,maps.log,other_app.log,last.log' && gunzip(mine[2]) === 'other' && done.join() === 'map,other,last' && h.clock.timers.length === 0,
+            'another log: after our own and the map\'s, under its name, told once it is kept; one that has none or throws holds up nobody', J([mine.map(nameOf), done]));
+        h.up.setExtraLog('last.log', null); h.clock.move(h.clock.mono + 600000);
+        await trip(h, 60000);
+        ok(srv.logs.slice(from + 4).map(nameOf).join() === 'maps.log,other_app.log', 'another log: once each trip, and not after it is taken away', J(srv.logs.slice(from + 4).map(nameOf)));
+        h.up.stop();
+    }
+    {
         // the trip's last segment is still being written when the trip ends: it goes first
         const h = harness(srv, { paired: true });
         fs.writeFileSync(path.join(h.dir, 'cat_clusters.log'), 'x\n');

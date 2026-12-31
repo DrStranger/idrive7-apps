@@ -5,11 +5,12 @@
  *   { vals: { <id>: [value, t_mono, t_up] }, runs: [the last RUNS of runs.js, as a trip's meta holds them] }
  * Each value with its own two stamps: the file's are newer than an old value in it. At most once a second, and only on something new.
  *
- *   const o = new ValuesOut({ out: BoxOut, live(), running(), fesAge() });
+ *   const o = new ValuesOut({ out: BoxOut, live(), trip(), running(), fesAge() });
  *   o.want(id) -> ms, 0: not asked for      o.put(id, v)      o.addRun(run)      o.tick() once a second
  *
  * The recorder's own wishes end with its recording, so these are wishes of their own: the same ids at the same paces (rec_format COLUMNS), only
- * while live() (recording is given and Cat Link says it holds it) and the engine runs. Plain Node 8.
+ * while live() (recording is given and Cat Link says it holds it) and the engine runs. So is the wake of the poller (kit/dids.js: units given up while
+ * they slept are asked again), as the recorder has it: once as Cat Link's trip() begins, or the engine runs without one. Plain Node 8.
  */
 const F = require('./rec_format');
 
@@ -20,8 +21,9 @@ const isNum = (v) => typeof v === 'number' && isFinite(v);
 
 class ValuesOut {
     constructor(o) {
-        this.out = o.out; this.live = o.live; this.running = o.running; this.fesAge = o.fesAge;
+        this.out = o.out; this.live = o.live; this.trip = o.trip; this.running = o.running; this.fesAge = o.fesAge;
         this.vals = {}; this.runs = []; this.dirty = false; this.at = null;
+        this.poller = null; this.awake = false;
     }
     want(id) {
         const p = PACE[id];
@@ -42,7 +44,13 @@ class ValuesOut {
         this.dirty = true;
         this.tick();
     }
+    _wake() {
+        const on = this.live() && (this.trip() || this.running());
+        if (on && !this.awake && this.poller) this.poller.wake();
+        this.awake = on;
+    }
     tick() {
+        this._wake();
         if (!this.dirty || !this.live()) return;
         const t = this.out.mono();
         if (this.at !== null && t - this.at < EVERY_MS && t >= this.at) return;

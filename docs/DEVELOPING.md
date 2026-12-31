@@ -284,9 +284,9 @@ A coming app (id `cat_link`) that records the trips, decides on the speed camera
 is here and rests until it does: without a folder `/dev/shm/cat-link` nothing of it reads, writes or says anything but one `lstat` a second (two, with the one for Faults).
 
 - **Who does what is a grant on the flash** (`shared/link_desk.js`, `<data>/given.json`), never a guess about who is alive. Three roles: `rec`, `cams`, `faults`. There: the owner's press, then parked, no trip,
-  no trial, no demo. Back: his press alone. No timeout moves a role. Whether Cat Link is silent only changes what the pages say.
+  no trial, no demo. Back: his press alone, parked, no trial, no demo. No timeout moves a role. Whether Cat Link is silent only changes what the pages say.
 - **Ours stands still by `given(role)`**, asked by `recorder.js`, `cams.js` and `cams_show.js` whatever `recOn` and `camsOn` say; both also lie `false` in settings.json since the grant, so a lost `given.json` or an older
-  version never means two recorders. `camsDraw` (whether the cameras are drawn) is in settings.json only between a grant and its end; it is no row of app.json.
+  version never means two recorders: a press on either row of BMW's own list is put back within a second. `camsDraw` (whether the cameras are drawn) is in settings.json only between a grant and its end; it is no row of app.json.
 - **Files in `/dev/shm`** (`shared/shm_box.js`), each written by a rename, 0644 in a folder of 0755, with one head: `{ v: 1, app, boot, t_mono, t_up }`. `boot` is the kernel's boot id, `t_mono` the steady clock, `t_up` `/proc/uptime`, both in ms; the older of
   the two ages counts, for the steady clock stands still while the head unit sleeps. A reader takes nothing for granted: a link, a pipe, a folder others may write to, over 16 KiB, torn, of another start, from the future:
   all of them are "not there". No such file can stop the recording or the warnings; only the owner's press can.
@@ -295,16 +295,16 @@ Cat Clusters writes, in `/dev/shm/cat-clusters/`:
 
 | File | When | What |
 | --- | --- | --- |
-| `state.json` | once a second, while Cat Link or Faults has a folder there, or something is given | `ver`, `has: { rec, cams, faults }` each `mine`, `off`, `given` or `back`; `trip`, `demo`, `diag` (`quiet`: Faults has the diagnostic link), `waiting` (segments not sent yet), `hand`, `scan: { n, code }`, `log: { n, bytes }`, `maps` |
-| `values.json` | on a new value, at most once a second, while `rec` is given and held and the engine runs | `vals: { id: [value, t_mono, t_up] }` of the engine units (one app alone may ask on that link), `runs`: the last 8 as a trip's meta has them |
+| `state.json` | once a second, while Cat Link or Faults has a folder there, or something is given | `ver`, `has: { rec, cams, faults }` each `mine`, `off`, `given` or `back`; `trip`, `demo`, `ok` (the owner has pressed), `shadow: { n, need }` (camera warnings the same in a row), `diag` (`quiet`: Faults has the diagnostic link), `waiting` (segments not sent yet), `hand`, `scan: { n, code }`, `log: { n, bytes }`, `maps` |
+| `values.json` | on a new value, at most once a second, while `rec` is given and held and the engine runs | `vals: { id: [value, t_mono, t_up] }` of the engine units (one app alone may ask on that link), `runs`: the last 8 as a trip's meta has them, also those Cat Clusters has reported already. The poller is woken as Cat Link's `trip` begins, as at a trip's start of ours |
 | `handover.json` | 2 minutes after the press, or until taken | the server's address, whose car, the settings to start with; never a key |
-| `log.gz`, `maps.gz` | when asked for, parked, until taken | the end of our log; what the helper gives of Maps on cluster's |
+| `log.gz`, `maps.gz` | when asked for, parked, until taken | our log since the last one taken (once taken it is deleted here); what the helper gives of Maps on cluster's |
 
 Cat Link writes, in `/dev/shm/cat-link/`:
 
 - `state.json` once a second: `ready`, `paired`, `asks: { rec, cams, faults }`, `holds: { ... }`, `trip`, `noshadow` (no memory to run its cameras beside ours: they go over without the comparison), and the numbers `scan`, `log`, `maps` (a new
   number is a new wish: a scan of the Wi-Fi through our helper, at most one in 30 s; the log; the map log) and `took: { hand, log, maps }`.
-- `cams.json` on a change, at most 4 times a second and at least once: `cam`, `sec` as `cams.js` `status()` has them, `why`, `n` (`shared/cams_remote.js`). Older than 1.5 s it is nobody's word: no camera, and the card «КАМЕРЫ НЕ РАБОТАЮТ» by its own rule.
+- `cams.json` on a change, at most 4 times a second and at least once: `cam`, `sec` as `cams.js` `status()` has them, `why` (null, `pos`, `base`, `off`: switched off there, `law`: the country's), `n` (`shared/cams_remote.js`). Older than 1.5 s it is nobody's word: no camera, and the card «КАМЕРЫ НЕ РАБОТАЮТ» by its own rule.
 
 **What Cat Link must keep** (`tools/link_stub.js` is a stand-in that does):
 
@@ -312,11 +312,17 @@ Cat Link writes, in `/dev/shm/cat-link/`:
 2. `given`: its own flash first, then `holds`. `mine` or `back`: it ends its trip, its flash, then `holds` false. `off`: it changes nothing. No word at all: what its own flash says, but not in the first 10 s after its start.
 3. It writes `state.json` **before** it reads our word for the last time, and only then a row of a trip. We do the same the other way round (`_home()`): of two that cross, one always sees the other.
 4. The User-Agent and the car's id are its own pairing's; a trip has one writer.
+5. It asks for `rec` only once it has the car's id: beside a grant of old it is told `given` at once.
+6. The numbers `scan`, `log`, `maps` do not begin at 1 again after its restart: a number answered before is no new wish. `took` only once the bytes are its own.
+7. Of `runs` it takes only those that began in its own trip.
+
+What it finds ready in `shared/`: `rec_upload.js` `setExtraLog(name, fn)` sends another log behind its own (ours, as `cat_clusters.log`; `setMapLog` is the same for `maps.log`); `cams.js` `openBase: true` works with the built-in
+base when there is no accepted key (the server's pack still by its key alone; off by default, and whether Cat Link may do so is the owner's word); `logPath`, `agent`, `mute`, `put(id, v, t)`.
 
 **The cameras are compared first** (`shared/cams_shadow.js`): 20 warnings in a row the same (kind, limit, phase), Cat Link's at most 0.5 s later. One that only we gave, or a late one, starts the count anew; one that only Cat Link gave is
 logged and does not count. A drive's line in the log: `cams beside Cat Link: 5 the same, 0 only here, ...`.
 
-**BMW's own settings list** can't drop a row while the app runs: «Записывать поездки» and «Предупреждать о камерах» stay there after a grant and do nothing; in the app's own list they are hidden.
+**BMW's own settings list** can't drop a row while the app runs: «Записывать поездки» and «Предупреждать о камерах» stay there after a grant, do nothing and go back to off by themselves; in the app's own list they are hidden.
 
 ```sh
 node tools/link_check.js                      # the files, the grant, the cameras, the values, the services, the real recorder and cameras at rest (ROOT=<tree>: of another tree)
@@ -472,7 +478,7 @@ An app of its own because it writes to the car: Cat Clusters keeps the kit's rea
 - **A unit that did not answer is never counted as clean**, also not one that was never heard (`link.js` `VITAL`: airbags, engine, brakes, steering; `meaning.js` `heard()`), nor one that this car had long ago: time alone does not make the app forget a unit (`history.js` `MISSES`). Nothing is called cleared that the read afterwards did not show.
 - **The way to the server** goes through Cat Clusters: `/dev/shm/cat-faults/out.json` there, `/dev/shm/cat-clusters-faults/in.json` back. `shared/faults_job.js` is a `low` job on the
   recorder's link. Each side takes the other's file for a stranger's.
-- **Cat Clusters keeps off the link while Faults works** (Cat Clusters 0.46.0, `shared/diag_quiet.js`; nothing in Faults knows of it). The car's one diagnostic transport takes one request at a time and turns the next one away. While the car stands with the engine off (both known, both exactly 0), Cat Clusters
+- **Cat Clusters keeps off the link while Faults works** (Cat Clusters 0.46.0, `shared/diag_quiet.js`; nothing in Faults knows of it). The car's one diagnostic transport takes one request at a time and turns the next one away. While the car stands with the engine off (both known, both exactly 0) and the lever in P or not known (elsewhere it is a Start-Stop halt), Cat Clusters
   sends nothing for 6 minutes after a change of `pack.json` (the page opened) or `out.json` (a full read), nor for 40 s after an answer to 19, 14 or 10, which only another tester can have asked for. It looks at the files' times and never opens them. `hud.js` asks at each tick, the kit's link again before every
   attempt, retries too (`hold` of `readonly-diag.js`); a request held back is "not sent", not a unit's silence. With the engine running nothing changes. So a new writer of either file, or a new name for one, has to be told to `diag_quiet.js` as well.
 - **An entry without words says why** (0.2.0): `in.json` has `link` (how it stands with the list) and `none` (each code's reason), `handoff.js` `why()` makes one of them out of both, `text.js` has a line and an advice for every one. A list with a code whose words may still come is asked about again.

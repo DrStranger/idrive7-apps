@@ -33,6 +33,7 @@ const WHY = {
     trip: () => L('Goes over after the drive, parked'), moving: () => L('Goes over parked, with the lever in P'), notP: () => L('Goes over parked, with the lever in P'),
     demo: () => L('Goes over after the demo'), trial: () => L('Goes over after the theme\'s trial'),
 };
+const SHOW = { demo: () => L('First stop the demo.'), trial: () => L('Wait for the end of the theme\'s trial.') };
 /** { text, warn, note, act: 'give' | 'back' | null } */
 function lines(p, v) {
     if (v.back) return { text: L('Cat Link is letting go…'), note: L('It ends its trip, then Cat Clusters records.'), act: null };
@@ -57,11 +58,12 @@ function ask(p, v, act) {
 function block(p, cv, x, y, w, stopped) {
     const v = viewOf(p);
     if (!v) return false;
-    const ln = lines(p, v);
+    // in a demo or a trial no role moves (link_desk.js): the reason instead of a press that does nothing
+    const ln = lines(p, v), wait = SHOW[v.show] && (ln.act === 'give' || (ln.act && v.given.length)) ? SHOW[v.show]() : null;
     p.label(cv, x, y, 'CAT LINK', w);
     p.tx(cv, ln.text, x, y + 36, 24, ln.warn ? C.amber : C.text, { font: 'bold', maxW: w });
-    if (ln.act) p.button(cv, x, y + 48, w, 60, ln.act === 'give' ? L('Hand over to Cat Link') : L('Record here again'), () => { if (stopped) ask(p, v, ln.act); p.kick(); }, 'srv:link', { disabled: !stopped, primary: !!ln.warn });
-    p.note(cv, x, y + (ln.act ? 134 : 66), ln.note, w, { lines: 1 });
+    if (ln.act) p.button(cv, x, y + 48, w, 60, ln.act === 'give' ? L('Hand over to Cat Link') : L('Record here again'), () => { if (stopped) ask(p, v, ln.act); p.kick(); }, 'srv:link', { disabled: !stopped || !!wait, primary: !!ln.warn });
+    p.note(cv, x, y + (ln.act ? 134 : 66), wait || ln.note, w, { lines: 1 });
     return true;
 }
 

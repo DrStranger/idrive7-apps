@@ -49,7 +49,7 @@ const NEWS = [
         head: () => L('Faults works undisturbed'),
         items: () => [
             [L('Faults reads and erases without being turned away'), L('With the engine off, Cat Clusters asks the car nothing while Faults works')],
-            [L('Readouts from the engine unit pause for up to 6 minutes then'), L('They come back by themselves; with the engine running nothing changes')],
+            [L('Some temperatures and pressures show a dash then, for up to 6 minutes'), L('They come back by themselves; with the engine running nothing changes')],
             [L('The rest is as it was'), L('Not tried in a car yet')],
         ],
         todo: () => [

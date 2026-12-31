@@ -78,7 +78,7 @@ class CamsRemote {
     /** What cams_show.js and the page ask of cams.js view(). */
     view() {
         const r = this._read(), why = r ? r.got.why : 'pos';
-        return { on: true, started: true, broken: false, link: true, pos: { state: why === 'pos' ? 'absent' : 'ok', joined: false }, data: { src: why === 'base' ? 'none' : 'link', rows: 0, countries: 0 },
+        return { on: true, started: true, broken: false, link: true, why, pos: { state: why === 'pos' ? 'absent' : 'ok', joined: false }, data: { src: why === 'base' ? 'none' : 'link', rows: 0, countries: 0 },
             dl: { state: 'off', why: null, canCheck: false }, countries: [], counts: this.counts };
     }
     checkNow() { return 'off'; }
