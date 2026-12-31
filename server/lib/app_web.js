@@ -73,7 +73,7 @@ const TAKEN = 30, TAKEN_TELL = 10, DAY_MS = 86400000;            // papers delet
 const MARKS = ['done', 'checked', 'interval', 'hide', 'mute', 'undo'];     // of the table of the car's state (health.js), for the log
 const FLY_PHONE = 1, FLY_ALL = 2;                               // pages in flight: a phone sends them one by one
 const UP_IDLE_MS = 60000;                                       // a page whose body stops coming: its socket goes after a minute of silence (cfg.upIdleMs: a test's)
-const UP_WHOLE_MS = 600000;                                     // ... and a slow one that keeps coming has ten minutes: 15 MiB at 26 KB/s (cfg.upWholeMs: a test's)
+const UP_WHOLE_MS = 900000;                                     // ... and a slow one that keeps coming has a quarter of an hour, more than the phone gives it (13 minutes): 15 MiB at 18 KB/s (cfg.upWholeMs: a test's)
 const REFUSED_LOG_MS = 60000;
 /** The site's words without the names of the server's settings: who holds the phone may run no server. */
 const plain = (s) => s && s.replace(/ \(RECV_[A-Z_]+\)/g, '').replace(/, проверьте RECV_[A-Z_]+ на сервере/g, ' на сервере');

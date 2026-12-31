@@ -63,8 +63,9 @@ const PLACES = [
     [re('tg/(queue|in/up)/.*'), 'pass', 'tg'],
     [re('tg/in/(answers|papers|now|faults|cars)\\.json'), 'pass', 'tg'],
     [re('tg/in/control\\.json'), 'private', 'tg'],
-    [re('tg/out/(papers/.*|(papers|prices)\\.json(\\.bad\\d*)?)'), 'pass', 'tg'],
-    [re('tg/out/(faults|cars)\\.json'), 'again', 'tg'],
+    [re('tg/out/(papers|prices)\\.json\\.bad\\d*'), 'aside', 'tg'],
+    [re('tg/out/(papers/.*|(papers|prices)\\.json)'), 'pass', 'tg'],
+    [re('tg/out/((faults|cars)\\.json|\\.probe\\.json)'), 'again', 'tg'],
     [re('tg/(out/(state|chat|status|sent)\\.json|say_mate\\.json)'), 'private', 'tg'],
     [re('tg/out/(state|chat|sent)\\.json\\.bad\\d*'), 'private', 'tg'],
     [re('cardata/in/control\\.json'), 'private', 'bmw']

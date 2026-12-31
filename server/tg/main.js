@@ -164,6 +164,7 @@ function start(opts) {
             try {
                 await IO.ensureDir(out);
                 await IO.clearTmp(tmp);
+                await IO.removeFile(out, '.probe.json');                  // (of a bridge that was ended right here)
                 await IO.writeJson(path.join(out, '.probe.json'), {}, tmp);
                 await IO.removeFile(out, '.probe.json');
                 return true;

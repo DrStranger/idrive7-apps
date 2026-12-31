@@ -223,6 +223,7 @@ async function wipeAll(h, now) {
     if (jobs) await h.write('tg/out/papers.json', { v: 1, spent: obj(jobs.spent) ? jobs.spent : {}, papers: [] });
 }
 
+    await h.drop('tg/out/.probe.json');
 /** A list by cars in one file: without this one. */
 async function without(h, rel, car) {
     const v = await h.read(rel);
