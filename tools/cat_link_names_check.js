@@ -2,12 +2,13 @@
 'use strict';
 /**
  * cat_link_names_check.js - Cat Link cannot draw on the instrument cluster or the HUD, command the map or send on the diagnostic link: none of what could is in it.
- * To be run before each build of it (the kit's build.py has no place for a check of one app's own).
+ * kit/tools/build.py runs it before it packs anything and stops when it is red.
  *
  *   node tools/cat_link_names_check.js [--list]      --list: the shared files that it loads (for the Store's entry)
  *
  * app.json: no signal of the diagnostic link, no shared file of those below. The code: every require is a plain './name' of a file that is there and listed, followed to
- * the end through shared/ and the kit's own files; none of the names is reached, none stands in the app's own code. No listed file is left unused.
+ * the end through shared/ and the kit's own files; none of the names is reached, none stands in the app's own code. No listed file is left unused. Of Node's own modules
+ * only those of BUILTIN: none that starts a program or a thread, or runs a text as code (child_process, cluster, worker_threads, vm, ...); no path but './name'.
  * Then the same with each of the names put in, one way after the other: each must be refused.
  */
 const fs = require('fs');
@@ -17,6 +18,13 @@ const ROOT = process.env.ROOT || path.join(__dirname, '..'), APP = path.join(ROO
 /** The files that draw, command the map, claim the HUD, or ask the car's units; the kit packs its own three into every app, so only a require of them counts. */
 const NEVER = ['cluster_render_client', 'woc_ctl', 'hud_claim', 'screen', 'hud', 'hud_extras', 'waze', 'cam_draw', 'cams_show', 'helper_link', 'store_link', 'kit/diag', 'kit/readonly-diag', 'kit/hud_claim', 'kit/renderd', 'kit/sgbd'];
 const WORDS = /InternalTasu|sendTasu|cluster[-_]render|render\.sock|woc_ctl|waze-on-cluster\.sock|hud_claim|mgu-hud|hud-extras|\.\/screen\b/;
+
+/** Node's own that Cat Link and the shared files it takes ask for. */
+const BUILTIN = ['crypto', 'dns', 'fs', 'https', 'net', 'path', 'tls', 'url', 'zlib'];
+/** A name of one that may not be: also by another way than require. */
+const KIN = /^(child_process|worker_threads|execFile|execFileSync|execSync|spawn|spawnSync)$/;
+/** shared/plain_file.js looks for the kit in the repository when it is not packed with it. */
+const REPO_KIT = /^\.\.\/kit\/runtime\//;
 
 /** In shared/ too: nothing that sends on the diagnostic link or to the drawing engine. */
 const LINK = /InternalTasu|sendTasu|render\.sock|waze-on-cluster\.sock|mgu-hud/;
@@ -63,7 +71,7 @@ function asks(t) {
     const p = parts(t.replace(LOAD, '')), helper = LOAD.test(t), out = [];
     p.forEach((x, i) => {
         // (a text counts where it is a key: [...])
-        if ((x.k === 'id' || (x.k === 'str' && p[i - 1] && p[i - 1].v === '[' && p[i + 1] && p[i + 1].v === ']')) && /^(eval|Function|createRequire|mainModule|dlopen|_load|_resolveFilename|_extensions|binding|constructor|children|globalThis|vm|worker_threads|module)$/.test(x.v)) {
+        if ((x.k === 'id' || (x.k === 'str' && p[i - 1] && p[i - 1].v === '[' && p[i + 1] && p[i + 1].v === ']')) && /^(eval|Function|createRequire|mainModule|dlopen|_load|_resolveFilename|_extensions|binding|_linkedBinding|constructor|children|globalThis|module)$/.test(x.v)) {
             // `module.exports`, a class's own constructor(...) {, this.constructor and this._load are no way round
             const call = p[i - 1] && p[i - 1].v !== '.' && p[i + 1] && p[i + 1].v === '(', its = p[i - 1] && p[i - 1].v === '.' && p[i - 2] && p[i - 2].v === 'this' && (x.v === '_load' || x.v === 'constructor');
             if (!its && !((x.v === 'constructor' || x.v === '_load') && x.k === 'id' && call) && !(x.v === 'module' && x.k === 'id' && p[i + 1] && p[i + 1].v === '.' && p[i + 2] && p[i + 2].v === 'exports')) out.push({ odd: x.v });
@@ -91,12 +99,14 @@ function look(o) {
         // shared/ has one helper, load(name): its calls count as requires, and its own require is then no unknown one
         const code = asks(t);
         if (kind !== 'kit') { const re = kind === 'own' ? WORDS : LINK, m = code.says.map((v) => re.exec(v)).filter((x) => x)[0]; if (m) bad.push(name + '.js: ' + m[0]); }
+        if (kind !== 'kit') { const k = code.says.filter((v) => KIN.test(v))[0]; if (k) bad.push(name + '.js: ' + k + ', another program or thread'); }
         for (const x of code.list) {
             if (x.odd) { if (kind !== 'kit') bad.push(name + '.js: ' + x.odd + ', a way round require'); continue; }
             if (x.name === null) { if (kind !== 'kit') bad.push(name + '.js: a require that is not a plain name'); continue; }
-            const q = [null, null, x.name];
-            if (q[2].indexOf('./') !== 0) continue;
-            const r = q[2].slice(2).replace(/\.js$/, ''), here = kind === 'kit' ? 'kit/' + r : r;
+            if (kind !== 'kit' && x.name.indexOf('.') !== 0) { if (BUILTIN.indexOf(x.name) < 0) bad.push(name + '.js asks for ' + x.name + ', which is not one of Node\'s that it may use'); continue; }
+            const at = name === 'plain_file' && REPO_KIT.test(x.name) ? './kit/' + x.name.replace(REPO_KIT, '') : x.name;
+            if (at.indexOf('./') !== 0 || at.indexOf('/../') >= 0) { if (kind !== 'kit') bad.push(name + '.js asks for ' + at + ', which is not beside it'); continue; }
+            const r = at.slice(2).replace(/\.js$/, ''), here = kind === 'kit' ? 'kit/' + r : r;
             // the kit's own start (mgu.js) loads what it needs for the page; of the kit the app's and shared/'s own wishes count
             if (kind !== 'kit' && NEVER.indexOf(here) >= 0) bad.push(name + '.js asks for ' + here);
             if (here.indexOf('kit/') === 0) { if (kind !== 'kit') seen.add('kit/' + here.slice(4)); continue; }
@@ -142,6 +152,12 @@ no('module by a key', (o) => { o.own['main.js'] += "\nprocess['main' + 'Module']
 no('a name out of a template', (o) => { o.own['main.js'] += "\nconst a = 'diag'; require(`./kit/${a}`);\n"; });
 no('the diagnostic link out of a shared file', (o) => { o.shared = { 'atomic.js': fs.readFileSync(path.join(ROOT, 'shared', 'atomic.js'), 'utf8') + "\nconst i = 'com.harman.infotainment.systemfunctions.tasu.tasu.Internal' + 'Tasu';\n" }; });
 no('the drawing engine\'s socket', (o) => { o.own['turn.js'] += "\nrequire('net').connect('/dev/shm/cluster-render/render.sock');\n"; });
+[["require('child_process').fork(__dirname + '/kit/' + 'diag.js')", 'fork of a file'], ["require('child_process').execFile('/usr/bin/node', [__dirname + '/kit/diag.js'])", 'a program started'], ["require('cluster').setupMaster({ exec: __dirname + '/kit/diag.js' })", 'cluster'],
+    ["new (require('worker" + "_threads').Worker)(__dirname + '/kit/diag.js')", 'a thread'], ["require('vm').runInThisContext('1')", 'vm'], ["require('module')", "Node's own loader"], ["require('repl')", 'repl'], ["process.binding('spawn_sync')", 'process.binding'], ["process._linkedBinding('x')", 'process._linkedBinding'],
+    ["const c = 'child_' + 'process'; process[c]", 'child_process in two pieces'], ["require('/usr/lib/node_modules/x')", 'a path from the root'], ["require('../kit/runtime/diag')", 'a path upwards'], ["require('./x/../kit/diag')", 'a way round by a folder'], ["require('dgram')", 'a module that it has no use for']].forEach((x) => {
+    no(x[1], (o) => { o.own['main.js'] += '\n' + x[0] + ';\n'; });
+    no(x[1] + ', in a shared file', (o) => { o.shared = { 'atomic.js': fs.readFileSync(path.join(ROOT, 'shared', 'atomic.js'), 'utf8') + '\n' + x[0] + ';\n' }; });
+});
 no('a shared file that nobody lists', (o) => { o.spec.shared = o.spec.shared.filter((f) => f !== 'atomic.js'); });
 console.log(bad ? '\n' + bad + ' failed' : '\nall ok');
 process.exit(bad ? 1 : 0);

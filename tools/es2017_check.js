@@ -6,10 +6,10 @@
  *   node tools/es2017_check.js [--verbose] [file.js ...]
  *
  * What it reads (unless files are given): every file app.json "shared" lists (shared/), every kit/runtime/*.js, and
- * apps/cat_clusters/main.js; every .js of apps/cat_faults and the shared files its app.json lists; then the car-side checks that are meant to run under node:8.16.2 too (tools/rec_check.js,
+ * apps/cat_clusters/main.js; every .js of apps/cat_faults and the shared files its app.json lists; every .js of apps/cat_link and the shared files its app.json lists; then the car-side checks that are meant to run under node:8.16.2 too (tools/rec_check.js,
  * tools/upload_check.js, tools/rec_e2e_check.js, tools/lib/test_pki.js; 0.31.0: tools/runs_check.js, tools/sig_check.js,
  * kit/tools/test_settings.js; 0.32: tools/map_check.js; 0.33: tools/cams_car_check.js, tools/cams_show_check.js; 0.34: tools/gball_check.js, tools/hud_auto_check.js;
- * 0.36: tools/page_style_check.js, tools/mirror_helper_check.js; tools/smooth_check.js; Faults: tools/faults_{clear,app,job}_check.js and their tools/lib files), and the root helper's files (tools/carplay-mirror, its component.json
+ * 0.36: tools/page_style_check.js, tools/mirror_helper_check.js; tools/smooth_check.js; Faults: tools/faults_{clear,app,job}_check.js and their tools/lib files; Cat Link: tools/cat_link_*.js and tools/lib/cat_link_*.js), and the root helper's files (tools/carplay-mirror, its component.json
  * list: probe.js alone). The receiver (server/) is Node 24 and not read, but for shared/rec_format.js, which both
  * run.
  *
@@ -478,16 +478,16 @@ function carFiles() {
     const kit = fs.readdirSync(path.join(ROOT, 'kit', 'runtime')).filter((f) => /\.js$/.test(f)).sort().map((f) => path.join(ROOT, 'kit', 'runtime', f));
     return shared.concat(kit, [path.join(ROOT, 'apps', 'cat_clusters', 'main.js')]);
 }
-/** The app Faults, a process of its own: its folder (all of it is shipped) and the shared files it lists that Cat Clusters does not. */
-function faultsFiles() {
+/** An app beside Cat Clusters (Faults, Cat Link), a process of its own: its folder (all of it is shipped) and the shared files it lists that Cat Clusters does not. */
+function appFiles(id) {
     const known = carFiles();
-    return ownFiles('cat_faults').concat((specOf('cat_faults').shared || []).map((f) => path.join(ROOT, 'shared', f)).filter((f) => known.indexOf(f) < 0));
+    return ownFiles(id).concat((specOf(id).shared || []).map((f) => path.join(ROOT, 'shared', f)).filter((f) => known.indexOf(f) < 0));
 }
-/** Every require('./x') of Faults is a file of its folder, or a shared one that its app.json lists; the kit's are beside them. One in a line of try may be missing. */
-function faultsRequires() {
-    const spec = specOf('cat_faults'), own = ownFiles('cat_faults').map((f) => path.basename(f)), shared = spec.shared || [], missing = [];
+/** Every require('./x') of such an app is a file of its folder, or a shared one that its app.json lists; the kit's are beside them. One in a line of try may be missing. */
+function appRequires(id, label) {
+    const spec = specOf(id), own = ownFiles(id).map((f) => path.basename(f)), shared = spec.shared || [], missing = [];
     let n = 0;
-    ownFiles('cat_faults').concat(shared.map((f) => path.join(ROOT, 'shared', f))).forEach((file) => {
+    ownFiles(id).concat(shared.map((f) => path.join(ROOT, 'shared', f))).forEach((file) => {
         const re = /\brequire\(\s*'\.\/([^']+)'\s*\)/g, src = fs.readFileSync(file, 'utf8');
         let m;
         while ((m = re.exec(src))) {
@@ -498,12 +498,14 @@ function faultsRequires() {
             if (/^kit\//.test(f) ? !fs.existsSync(path.join(ROOT, 'kit', 'runtime', f.slice(4))) : own.indexOf(f) < 0 && shared.indexOf(f) < 0) missing.push(path.basename(file) + ' -> ' + m[1]);
         }
     });
-    ok(n >= 30 && !missing.length, 'Faults: every file it requires is in its package (' + n + ' requires)', missing.join(', '));
+    ok(n >= 30 && !missing.length, label + ': every file it requires is in its package (' + n + ' requires)', missing.join(', '));
 }
 const TESTS = ['tools/rec_check.js', 'tools/upload_check.js', 'tools/rec_e2e_check.js', 'tools/lib/test_pki.js', 'tools/es2017_check.js',
     'tools/runs_check.js', 'tools/sig_check.js', 'kit/tools/test_settings.js', 'tools/map_check.js', 'tools/cams_car_check.js', 'tools/cams_show_check.js',
     'tools/gball_check.js', 'tools/hud_auto_check.js', 'tools/page_style_check.js', 'tools/mirror_helper_check.js', 'tools/smooth_check.js', 'tools/faults_clear_check.js', 'tools/faults_app_check.js', 'tools/faults_job_check.js',
     'tools/link_check.js', 'tools/link_life_check.js', 'tools/link_stub.js', 'tools/ceiling_check.js', 'tools/planted_check.js', 'tools/said_check.js', 'tools/lib/fake_car.js', 'tools/lib/faults_stand.js'].map((f) => path.join(ROOT, f));
+/** Cat Link's checks, by their names: a new one is read without a word here. */
+const LINK_TESTS = ['tools', 'tools/lib'].reduce((l, d) => l.concat(fs.readdirSync(path.join(ROOT, d)).filter((f) => /^cat_link_\w+\.js$/.test(f)).sort().map((f) => path.join(ROOT, d, f))), []);
 /** 0.35: the root helper's files (Store tool cat-clusters-mirror, run by the car's /usr/bin/node): its component.json list. */
 function helperFiles() {
     const dir = path.join(ROOT, 'tools', 'carplay-mirror');
@@ -588,8 +590,11 @@ function main() {
         ok(car.length >= 60 && kitN >= 20, 'what the car runs: ' + (car.length - kitN - 1) + ' shared files (app.json), ' + kitN + ' kit/runtime files, main.js');
         checkFiles('the car\'s files', car, true);
         requiresShipped();
-        checkFiles('the app Faults', faultsFiles(), true);
-        faultsRequires();
+        checkFiles('the app Faults', appFiles('cat_faults'), true);
+        appRequires('cat_faults', 'Faults');
+        checkFiles('the app Cat Link', appFiles('cat_link'), true);
+        appRequires('cat_link', 'Cat Link');
+        checkFiles('Cat Link\'s own checks', LINK_TESTS, false);
         checkFiles('the car-side checks (meant for node:8.16.2 too)', TESTS.filter((f) => fs.existsSync(f)), false);
         const helper = helperFiles();
         // the helper ships probe.js alone (tools/mirror_helper_check.js)
