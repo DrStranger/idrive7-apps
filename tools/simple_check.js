@@ -560,6 +560,15 @@ const APP = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps', 'cat_clusters', '
         const said = []; const tx = W.p.button; W.p.button = function (cv, x, y, w, h, t, r, k) { said.push(k + '=' + t); return tx.apply(this, arguments); }; W.draw(); W.p.button = tx;
         ok(said.some((s) => /^guard:sure=Track · SPORT INDIVIDUAL$/.test(s)), '15 the modes differ: the button «Track» names the mode it is for', said.join()); W.none(); await W.hit('guard:sure', 1000);
         ok(W.five() === 'track,track,gt3,track,track' && W.keys() === 'c_inSportInd', '15 and sets that one', W.five());
+        const N = await walk({ values: { c_hudLayout: 'gt3', c_inSport: 'gt3', h_on: false } }); await N.mode(null); await N.wait(65000); N.g._car = () => null; N.g.gone('panel'); await N.wait(1500); await N.line();
+        const no = []; const bt = N.p.button; N.p.button = function (cv, x, y, w, h, t, r, k) { no.push(k + '=' + t); return bt.apply(this, arguments); }; N.draw(); N.p.button = bt; N.none(); await N.hit('guard:sure', 1000);
+        ok(no.indexOf('guard:sure=Track · ' + PT.L('until the drive mode is known')) >= 0 && N.keys() === 'c_hudLayout', '15 the mode not known yet: the button says so, and sets what holds until then', no.join() + ' ' + N.keys());
+        // both displays off: three buttons, and the longest words of the first are whole
+        for (const [m, mode] of [['ind', 'SPORT INDIVIDUAL'], [null, PT.L('until the drive mode is known')]]) {
+            const T = await walk({ values: { c_hudLayout: 'gt3', c_inSport: 'gt3', h_on: true } }); if (m) await T.ind(); else await T.mode(null); await T.wait(65000); T.g._car = () => null; T.g.gone('panel'); T.g.gone('hud'); await T.wait(1500); await T.line();
+            T.p.cuts = 0; T.p.cutList = []; T.draw(); const at = T.cv.targets.filter((t) => /^guard:/.test(t.key));
+            ok(at.map((t) => t.key).join() === 'guard:sure,guard:cluster,guard:hud' && !T.p.cuts && at.every((t, k) => !k || t.x >= at[k - 1].x + at[k - 1].w) && at[2].x + at[2].w <= 1584.5, '15 «Track · ' + mode + '» beside two more buttons: whole', T.p.cutList.join() + ' ' + at.map((t) => [t.key, t.x, t.w]).join(' | '));
+        }
     });
     await p15('after «Как раньше»', async () => {
         const W = await walk({}); await W.ind(); W.p.open({ v: 'main' }); W.draw(); W.p.chooseLayout(W.p.E.cluster, W.p.lookKey(W.p.E.cluster), 'gt3'); await W.wait(500);

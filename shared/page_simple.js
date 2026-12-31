@@ -76,14 +76,17 @@ function scope(p) {
 }
 /**
  * Where a pick on display e goes, for page.js chooseLayout(): on the dials what «Приборы» sets, asked anew as it is written while it is for all; else the
- * one setting of the drive mode the row was pressed in, whatever the mode is by then. pickMode(): that mode, in words.
+ * one setting of the drive mode the row was pressed in, whatever the mode is by then. pickMode(): that mode in words, or that it is not known yet.
  */
 function pickKey(p, e) {
     if (e.id !== 'cluster') return keyNow(p, e);
     const s = scope(p);
     return s.all ? () => scope(p).keys : s.keys;
 }
-const pickMode = (p, e) => (e.id === 'cluster' ? scope(p).mode : byMode(p, e) ? p.modeName(keyNow(p, e)) : '');
+const pickMode = (p, e) => {
+    const s = e.id === 'cluster' ? scope(p) : { all: !byMode(p, e), mode: byMode(p, e) ? p.modeName(keyNow(p, e)) : '' };
+    return s.all ? '' : s.mode || L('until the drive mode is known');
+};
 /** The setting that holds v, chosen on display e: SPORT's where SPORT INDIVIDUAL goes with it, never the word «as in SPORT». */
 function holdKey(p, e, v) {
     const now = keyNow(p, e), l = [now, 'inSport'].concat(now === 'hudLayout' ? [] : MODES, 'hudLayout');

@@ -166,8 +166,10 @@ const guard = {
         });
         const list = (on.length ? on : p.live).map((e) => [e.id === 'hud' ? L('HUD layouts') : L('Cluster themes'), () => { p.back(); p.openLooks(e); }, 'guard:' + e.id, !first && !!(d[sideOf(e)] || {}).held]);
         if (first && code !== 'car') list.unshift([sureName, () => { p.back(); p.chooseLayout(first.e, p.pickKey(first.e), first.v); }, 'guard:sure', true]);
-        const bw = (BW - 24 * (list.length - 1)) / list.length;
-        list.forEach((b, i) => p.button(cv, X + i * (bw + 24), BTN_Y, bw, 64, b[0], b[1], b[2], { primary: b[3] }));
+        // a button that names a drive mode too takes more of the row
+        const all = BW - 24 * (list.length - 1), wide = mode1 && code !== 'car' && list.length > 1 ? 560 : 0, bw = (i) => (!wide ? all / list.length : i ? (all - wide) / (list.length - 1) : wide);
+        let x0 = X;
+        list.forEach((b, i) => { p.button(cv, x0, BTN_Y, bw(i), 64, b[0], b[1], b[2], { primary: b[3] }); x0 += bw(i) + 24; });
     },
 };
 
