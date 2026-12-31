@@ -202,7 +202,8 @@ none does it for the first time on the road, and that one which did it does not 
 - **The sign of a restart is the display service going** (`unavailable` on a target that had been there). The connections stay open then, for
   seconds, and are closed by the renderer later; a closed connection alone is the renderer, not the cluster.
 - **`idle` hides it**: of a target that nobody has content for cluster-render says `idle`, also while the display service is away, and
-  `unavailable` as soon as somebody wants it. So `unavailable` after `idle` is a service not there yet, as at a switch-on (hud.js, `displayUp`).
+  `unavailable` as soon as somebody wants it. So `unavailable` after an `idle` that was there while the car is off or switching is a service not there yet, as at a switch-on (hud.js, `displayUp`); after
+  any other `idle` it is a loss.
 - **Which themes need no trial** is `shared/theme_load.js`, made by `tools/theme_load.js` from what the engine really sends. Run it after any
   change of a theme or a shader and commit the table (`theme_guard_check` fails on a stale one). A "yes" is a theme of its list RAN whose
   shaders are those that ran on a car; a theme that has run since gets its line there (`--srcs`).
@@ -218,8 +219,8 @@ none does it for the first time on the road, and that one which did it does not 
   been up for a minute. Once in `GRACE_MS` for a theme (`_grace`). A theme younger than a minute under the car's own switching is held, not refused.
   When the head unit took the picture first there is no verdict on an old one, and a young one that had passed comes back once in `GRACE_MS`; the phone's map leaving makes no
   theme young, unless it has another layout for the map (M) and goes up anew.
-- **After a loss without a verdict** cluster-render lets the apps back one at a time and closes our connections for that, up to two minutes later: the first close of
-  each engine is a part of that loss (`_turn`), the second one is judged. Times that a night must not shrink go by `/proc/uptime` (`_gap`): the steady clock stands in a sleep.
+- **After a loss without a verdict** cluster-render lets the apps back one at a time and closes our connections for that in the moment the display is back: the first
+  close of each engine within two minutes is a part of that loss (`_turn`), but not once a picture of ours has been on the glass since (`_seen`): that is a crash. Times that a night must not shrink go by `/proc/uptime` (`_gap`): the steady clock stands in a sleep.
 - **A layer that cluster-render refuses** comes as `error` with op `layer`, whatever its kind: the end of a trial, and of a theme that stands on it (hud.js `VITAL`).
 - What a car passed or refused is in `<data>/guard/state.json`, with the fingerprint of the theme: a changed theme is a new one.
 - The page's words are in `shared/page_guard.js`. They say what was seen, and no more.

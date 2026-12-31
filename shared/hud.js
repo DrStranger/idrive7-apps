@@ -946,6 +946,7 @@ class HudApp {
         this.ownLostOf = new Set();      // the connections there were then: not made again since (_ownLost)
         this.guard = ctx.guard || null;  // 0.45.1: no theme restarts the cluster twice (theme_guard.js); null: none (the bench)
         this.displayUp = false;          // the display service has shown itself on this connection (the 'target' event)
+        this.shownAt = null;             // mono ms the display first said that our content shows since its service last went, or null
         this.takenAt = -Infinity;        // mono ms the head unit took the target's picture away (waiting: taken)
         this.layouts = new Layouts(ctx.dataDir, this.log, this.design, this.target, this.ownDash);
         // BMW's own warnings as the theme's notifications (cluster only, bmw_alerts.js): the cluster's names for its
@@ -1577,14 +1578,15 @@ class HudApp {
             this.targetState = { state, holder, reason };
             this.log.info('target ' + name + tag + ' ' + state + (holder ? ' (holder ' + holder + ')' : '') + (reason ? ': ' + reason : ''));
             // 0.45.1: the cluster restarts and takes its display service along, our connections stay open: 'unavailable' after anything
-            // that needs the service. At our start the service may be late: 'unavailable' then is no loss. Nor is it after 'idle' (0.45.3):
-            // nobody had content there, and of a service that goes meanwhile we hear nothing (at a switch-off our layers are down)
+            // that needs the service. At our start the service may be late: 'unavailable' then is no loss. Nor is it after 'idle' while the car
+            // is off or switching (0.45.3): our layers are down, and of a service that goes then we hear nothing (_vehicleState too)
             if (state === 'waiting' && /^taken/.test(String(reason || ''))) this.takenAt = this._mono();
             if (state === 'unavailable') {
                 const was = this.displayUp;
                 this.displayUp = false;
                 if (was && this.guard) this.guard.gone(this.target);
-            } else this.displayUp = state !== 'idle';
+            } else if (state !== 'idle') this.displayUp = true; else if (this.vstate.hold()) this.displayUp = false;
+            if (state === 'unavailable') this.shownAt = null; else if (state === 'shown' && this.shownAt === null) this.shownAt = this._mono();
             this._statusSoon();
         });
         c.on('refused', (op, ref, reason) => {
@@ -2472,6 +2474,7 @@ class HudApp {
     /** The vehicle state changed: drop at switch-off, build again once it is back to normal. */
     _vehicleState() {
         this.ownHoldAt = this._mono();
+        if (this.vstate.hold() && this.targetState && this.targetState.state === 'idle') this.displayUp = false;
         if (this.guard) this.guard.vehicle(this.target);
         if (this.vstate.drop()) this._rebuild();
         else if (!this.vstate.hold() && (this.vehHeld || this.vehPending)) this._rebuild();

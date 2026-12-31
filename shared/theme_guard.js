@@ -86,6 +86,7 @@ const CLOCK = 1.7e12;                 // the head unit's clock is set: before it
 const BARE_MS = 20000;                // a theme is up this long in P, without what it never had here, before that joins it (may)
 const WITH_MS = 30000;                // ... and in a trial it has that for this long
 const TURN_MS = 120000;               // this long after an excused loss cluster-render may close our connections, to let the apps back one at a time
+const SEEN_MS = 500;                  // ... which it does in the moment the display is back: a theme on the glass for longer than this says that moment is over
 const FRESH_MS = 5000;                // a sign that the car is on, not older
 const TICK_MS = 250, WATCH_MS = 1000, RETRY_MS = 30000, FILE_MS = 5000;
 const CURRENT = '/var/opt/cluster-render/current';      // the installed version: a link, another one after an update
@@ -532,15 +533,18 @@ class ThemeGuard {
         });
     }
     /**
-     * After a loss cluster-render closes every connection but the first app's as the display is back, and lets the apps in one at a time. Of a loss
-     * that was excused this is a part: once for each engine, and only of the theme that was up then. One on trial has no excuse here either.
+     * After a loss cluster-render closes every connection but the first app's in the moment the display is back, and lets the apps in one at a time
+     * (both our engines are one app). Of a loss that was excused this is a part: once for each engine, only of the theme that was up then, and only
+     * while nothing of ours has been on the glass since: a renderer that goes under a theme that is seen is no turn. One on trial has no excuse here either.
      */
     _turn(s) {
         const i = this.incident;
-        if (!i || !i.free || i.turn[s.t] || i.was[s.t] !== s.name || this._gap(i) > TURN_MS || this.trialName(s.t) === s.name || (s.t === 'panel' && this._ownTrial() === s.name)) return false;
+        if (!i || !i.free || i.turn[s.t] || i.was[s.t] !== s.name || this._gap(i) > TURN_MS || SIDES.some((x) => this._seen(this.side[x].h, i.at)) || this.trialName(s.t) === s.name || (s.t === 'panel' && this._ownTrial() === s.name)) return false;
         i.turn[s.t] = true;
         return true;
     }
+    /** Has engine h's picture been on the glass for SEEN_MS since the loss at `at`? */
+    _seen(h, at) { return !!h && isNum(h.shownAt) && h.shownAt > at && mono() - h.shownAt > SEEN_MS; }
     /** ... and is there again. Before the engine draws. */
     back(t) {
         this._safe('the renderer', () => {
