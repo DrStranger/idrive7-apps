@@ -28,10 +28,16 @@ const J = JSON.stringify;
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const hr = () => { const t = process.hrtime(); return t[0] * 1000 + t[1] / 1e6; };
 
+/** Gone, with all that is in it. A write of the file under test may still be on its way and put one more file there: then again, for up to 2 s. */
 function rm(p) {
+    for (let n = 0; ; n++) {
+        try { rmOnce(p); return; } catch (e) { if (['ENOTEMPTY', 'EEXIST', 'ENOENT'].indexOf(e.code) < 0 || n >= 100) throw e; cp.spawnSync('sleep', ['0.02']); }
+    }
+}
+function rmOnce(p) {
     let st;
     try { st = fs.lstatSync(p); } catch (e) { return; }
-    if (st.isDirectory()) { fs.readdirSync(p).forEach((n) => rm(path.join(p, n))); fs.rmdirSync(p); } else fs.unlinkSync(p);
+    if (st.isDirectory()) { fs.readdirSync(p).forEach((n) => rmOnce(path.join(p, n))); fs.rmdirSync(p); } else fs.unlinkSync(p);
 }
 function plant(kind, at, out) {
     rm(at);
