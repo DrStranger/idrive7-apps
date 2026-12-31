@@ -30,6 +30,7 @@
  *  17  the same: cluster-render lets the apps back one at a time after a loss that was excused; the display goes while
  *      one engine waits for the renderer
  *  18  the same: a night between two ends of the renderer
+ *  19  a card that has room again: nothing is drawn anew that is up already
  */
 const fs = require('fs');
 const os = require('os');
@@ -784,6 +785,23 @@ T[18] = async () => {
     { const C = await slept(), now = Date.now; await C.render(2000); await C.wait(60000); Date.now = () => now() + 9 * H; await C.wait(120000); await C.render(2000); Date.now = now; ok(C.up() === 'off' && C.g.need('panel', 'track') === 'refused', '18 the clock set nine hours on is no sleep: twice in ten minutes, refused', J([C.up(), C.g.view()])); C.stop(0); }
     { // the display goes as he switches off, which is excused; the renderer goes in the morning, two minutes of the steady clock not over
         const C = await slept(); C.eng = 0; await C.wait(6000); C.S.fall('off'); await C.wait(500); await night(C, 9 * H); const a = C.up(); await C.wait(5000); await C.render(2000); ok(a === 'track' && C.up() === 'off' && C.g.need('panel', 'track') === 'refused', '18 a loss excused last night does not excuse the renderer that goes in the morning', J([a, C.up(), C.g.view(), C.logs.filter((l) => /went away|a moment/.test(l)).map((l) => l.slice(-160))])); C.stop(0); }
+};
+
+T[19] = async () => {
+    const mk = () => { const f = Object.create(fs), st = { on: false }; ['open', 'write', 'mkdir'].forEach((k) => { f[k + 'Sync'] = (...a) => { if (st.on && (k !== 'open' || !/^r$|^undefined$/.test(String(a[1])))) throw Object.assign(new Error('no space'), { code: 'ENOSPC' }); return fs[k + 'Sync'](...a); }; }); f.full = st; return f; };
+    const watch = (C) => { const out = []; [C.h, C.hud].forEach((h) => { const d = h._takeDown; h._takeDown = function () { if (this.widgets.size) out.push(this.target + ' ' + this.activeName); return d.call(this); }; }); return out; };
+    { const f = mk(), C = await car({ fs: f, display: new Named(), first: 20000, values: { c_hudLayout: 'gt3' } }), downs = watch(C); await C.drive(20000); f.full.on = true; await C.wait(45000); const un = C.g.unsaved; f.full.on = false; await C.wait(60000);
+        ok(un && !C.g.unsaved && C.up() === 'gt3' && C.hup() === 'sport' && !downs.length && C.state0().ok['panel:gt3'] && !C.errors().length, '19 room on the card again, at 60 km/h: written, and neither display is taken down for it', J([un, C.g.unsaved, downs, C.state0()])); C.stop(0); }
+    { // the HUD waits for room, the cluster does not
+        const f = mk(); let C = await car({ fs: f, display: new Named(), first: 65000 }); f.full.on = true; await C.set('h_hudLayout', 'daily', 3000); await C.drive(1000); const downs = watch(C), a = [C.up(), C.hup(), C.g.need('hud', 'daily')]; f.full.on = false; await C.wait(35000);
+        ok(a[0] === 'track' && a[1] !== 'daily' && a[2] === 'full' && C.up() === 'track' && C.hup() === 'daily' && downs.indexOf('panel track') < 0, '19 ... a HUD theme that had to wait for room is up then, the cluster is left alone', J([a, C.up(), C.hup(), downs])); C.stop(0); }
+    { // the display goes while the card is full
+        const f = mk(), C = await car({ fs: f, display: new Named(), first: 65000, lever: 'D', kmh: 60 }); await C.set('c_hudLayout', 'gt3', 200); f.full.on = true; C.S.fall('x'); await C.wait(20000); const a = C.up(); f.full.on = false; await C.wait(60000);
+        ok(a === 'off' && C.up() === 'off' && C.hup() === 'off' && C.S.restarts === 1 && C.state0().no['panel:gt3'] && C.files().join() === 'state.json', '19 ... the display went under a theme while the card was full: refused still, and written down', J([a, C.up(), C.state0(), C.files()])); C.stop(0); }
+    { // up since the card was full, without its mark: the mark is made up for, and the app that dies with the display under it says so
+        const f = mk(); let C = await car({ fs: f, display: new Named(), first: 65000, lever: 'D', kmh: 60 }); f.full.on = true; C = await again(C, 0, { fs: f, lever: 'D', kmh: 60, first: 8000 }); C.g._save(); const a = [C.up(), C.files().join()]; f.full.on = false; await C.wait(34000); const b = C.files().join();
+        C.S.status = 'loss guard: cat_clusters: 1 strike(s) of 2'; C = await again(C, undefined, { lever: 'D', kmh: 60 }); await C.wait(20000);
+        ok(a[0] === 'track' && a[1] === 'state.json' && b === 'state.json,up.json' && C.up() === 'off' && C.g.need('panel', 'track') === 'refused', '19 ... a theme put up while the card was full has its mark once there is room: the app dies with the display, refused at the start', J([a, b, C.up(), C.g.view()])); C.stop(0); }
 };
 
 /** Every row in a process of its own, four at a time. */

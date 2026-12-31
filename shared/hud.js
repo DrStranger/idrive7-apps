@@ -2268,6 +2268,8 @@ class HudApp {
         this.ownUp = false;
     }
     guardAgain() { this._brokenForget(); this._rebuild(); }
+    /** Something else is due than what was asked for last, or nothing of it is up: worth drawing anew. */
+    guardDue() { const due = this._layoutName(); return this.client.ready && (due !== this.askedName || (due !== 'off' && !this.guardUp())); }
     /** What has joined the theme that is drawn: 'map', the phone's in its window; the key of the holiday whose art it has. */
     guardIn() {
         const out = this.mapLayout && this.mapShown && !(this.stock && this.stock.w) ? ['map'] : [], base = this.layoutTheme, name = String(this.themeName || '');

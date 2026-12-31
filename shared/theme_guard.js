@@ -763,8 +763,15 @@ class ThemeGuard {
         if (i && i.firm && now > i.firm) { i.firm = 0; this.soft = null; this._save(); }
         if (i && i.soft && now > i.soft) { i.soft = 0; i.undo.own.forEach((id) => this._safe('own', () => this.side.panel.h._ownBroke(id, 'link'))); this._changed(); }
         if (this.unsaved && now - this.triedAt > RETRY_MS && !this._save()) {
-            SIDES.forEach((t) => { const m = this.marks[t]; if (m && (this.no[t + ':' + m.name] || this.side[t].name !== m.name)) this._markOff(t); });
-            this._redraw();
+            SIDES.forEach((t) => {
+                const s = this.side[t], m = this.marks[t];
+                if (m && (this.no[t + ':' + m.name] || s.name !== m.name)) this._markOff(t);
+                // up since the card was full, and its mark never got there
+                else if (!m && s.name && s.fp && !s.lived.has(s.name + s.fp)) this._markOn(t, { name: s.name, fp: s.fp, trial: false, again: s.died === s.name });
+            });
+            // drawn anew only where something else may be up now ('full' is over): taking the same theme down and up again is a blink on the road
+            SIDES.filter((t) => this.side[t].h && this._safe('what is due', () => this.side[t].h.guardDue(), true)).forEach((t) => this._redraw(t));
+            this._changed();
         }
         SIDES.forEach((t) => {
             const s = this.side[t], h = s.h;
