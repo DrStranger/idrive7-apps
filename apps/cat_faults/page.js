@@ -610,7 +610,7 @@ class Page {
         else if (!r.ok) line(L(r.why === 'silent' ? 'unitQuiet' : 'unitLater'));
         else if (r.none) line(L('unitNothing'));
         else {
-            const row = (name, b) => { if (y < bottom - 16) { const w = this.tx(cv, L(name), X + 24, y, SZ.note, C.dim, { maxW: 200 }); this.tx(cv, bytes(b), X + 24 + Math.max(w + 20, 130), y, SZ.note, C.text, { maxW: BW - 200 }); } y += 30; };
+            const row = (name, b) => { if (y < bottom - 16) { const w = this.tx(cv, L(name), X + 24, y, SZ.note, C.dim, { maxW: 260 }), at = Math.max(w + 20, 130); this.tx(cv, bytes(b), X + 24 + at, y, SZ.note, C.text, { maxW: BW - 48 - at }); } y += 30; };
             if (r.counters) row('counters', r.counters);
             if (r.record) row('record', r.record);
             line(L('forWorkshop'));
@@ -790,8 +790,6 @@ class Page {
         y += 92;
         this.button(cv, X, y, 400, 64, m.demo ? L('endExample') : L('showExample'), () => { if (m.demo) m.endDemo(); else m.startDemo(); this.home(); }, 'example', { disabled: !!m.busy });
         this.note(cv, X + 424, y + 26, L('exampleNote'), BW - 440, { size: 20, lines: 2 });
-        const own = Object.keys(require('./fault_table').CODES).length, server = Object.keys(m.handoff.texts()).length;
-        this.tx(cv, L('knows', own, server), X + 4, bottom - 54, 20, C.dim, { maxW: BW });
         this.tx(cv, L('version', this.version), X + 4, bottom - 24, 20, C.dim, { maxW: BW });
     }
 
