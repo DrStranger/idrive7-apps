@@ -126,6 +126,24 @@ function validUser(u) {
     return typeof u === 'string' && u.length >= 1 && u.length <= 64 && u.indexOf(':') < 0 && !/[\u0000-\u001f\u007f]/.test(u);
 }
 
+/** What is tried first, without the digits and signs that people put around it. The product's own names too: whoever sees the page knows them. */
+const COMMON = new Set(('password passwort parol пароль qwerty qwertyuiop qwertz йцукен йцукенгшщзхъ admin administrator root login welcome letmein iloveyou monkey dragon ' +
+    'football baseball sunshine princess superman batman master shadow michael charlie jordan liverpool chelsea trustno changeme change secret default test tester guest user owner ' +
+    'abc abcd abcdef qazwsx qazwsxedc zaqwsx asdfgh asdfghjkl zxcvbn zxcvbnm bmw bmwpower mercedes ferrari porsche receiver catrec catclusters привет любовь солнце наташа').split(' '));
+const ROWS = ['abcdefghijklmnopqrstuvwxyz', 'qwertyuiop', 'asdfghjkl', 'zxcvbnm', '1234567890', '0123456789', 'абвгдеёжзийклмнопрстуфхцчшщъыьэюя', 'йцукенгшщзхъ', 'фывапролджэ', 'ячсмитьбю'];
+/** One of the first that a guesser tries: one thing repeated, a run along the keyboard or the alphabet, a well-known word with digits or signs in it. */
+function weak(s) {
+    const t = s.toLowerCase();
+    if (new Set(t).size < 4 || /^(.{1,6}?)\1+.{0,5}$/s.test(t)) return true;
+    // pairs of neighbours in a row of keys, either way: nearly all of it is one
+    let near = 0;
+    for (let i = 1; i < t.length; i++) if (ROWS.some((r) => r.includes(t[i - 1] + t[i]) || r.includes(t[i] + t[i - 1]))) near++;
+    if (near >= t.length - 3) return true;
+    // the word itself, with what is put around or between its letters and the usual look-alikes taken back
+    const word = (x) => x.replace(/[^\p{L}]+/gu, ''), like = t.replace(/@/g, 'a').replace(/\$/g, 's').replace(/(?<=\p{L})0(?=\p{L})/gu, 'o');
+    return [word(t), word(like)].some((w) => COMMON.has(w) || (w.length % 2 === 0 && w.slice(0, w.length / 2) === w.slice(w.length / 2) && COMMON.has(w.slice(w.length / 2))));
+}
+
 /** Why a new password is refused, or null. Lengths count the NFC form. */
 function rules(pass, user) {
     if (typeof pass !== 'string') return 'not_text';
@@ -135,7 +153,7 @@ function rules(pass, user) {
     if (/[\u0000-\u001f\u007f]/.test(s)) return 'control';
     if (s.indexOf('\ufffd') >= 0) return 'encoding';
     if (typeof user === 'string' && s === nfc(user)) return 'same_as_user';
-    return null;
+    return weak(s) ? 'weak' : null;
 }
 
 function b64Len(s, n) {
@@ -299,6 +317,7 @@ class Owner {
             this.log.error('auth_env_bad', { reason: 'user' });
             return this.state;
         }
+        if (weak(envPass)) this.log.warn('auth_env_weak', {});           // (it opens the page: a start that failed over it would only shut him out)
         const h = await hash(envPass, this.target);
         const now = this._now();
         const rec = Object.assign({ v: 1, user }, h, { set: now, gen: nextGen(0, now), unlock: 0, by: 'env' });

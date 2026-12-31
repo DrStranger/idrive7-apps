@@ -332,6 +332,7 @@ async function checkTiles() {
     const t0 = Date.now();
     const got = await Promise.race([Promise.all([tl.get(5, 1, 1), tl.get(5, 2, 2), tl.get(5, 3, 9)]), new Promise((res) => setTimeout(() => res(null), 10000))]);
     ok(got && got.map((x) => x.status).join() === '502,502,200', '11 two tiles that drip for ever: 502 when their whole time is over, the third gets its place', JSON.stringify(got && got.map((x) => x.status)) + ' ' + (Date.now() - t0) + ' ms');
+    ok(tl.used === 8192 && (await tl.list()).reduce((a, x) => a + x.bytes, 0) === 8192, '11 a tile of 100 bytes and its .json are two blocks of the disk, 8 KB, to the cache\'s bound', String(tl.used));
     drip.closeAllConnections();
     drip.close();
 }

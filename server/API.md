@@ -404,7 +404,7 @@ and the fuel (0.35.0), `/papers` the receipts and work orders (0.38.0; a page of
 `unbind`, `test`) must come from the page itself: `Sec-Fetch-Site: same-origin`, or an `Origin` naming this host,
 else 403; a module's form is `application/x-www-form-urlencoded` of at most 4096 bytes (`/dash/save`, a draft from the page: `multipart/form-data` of at most 96 KiB, answered with JSON, DASH.md). Every one also carries the
 session's CSRF token (below), else 403 and nothing is done. Two take and answer JSON alone, at most 4096 bytes, with the token in `x-csrf-token`: `/ui/api/health/mark` and `/ui/api/car/card` (0.45.0), the app's bodies and
-answers (APP.md), `health` with `cars` as its GET has it; another type 415, too long 413, no login 401. `/ui/api/keep/delete` (0.49.0) is such a one too, and `/data/import` takes an archive: «All of it» below. The merged CSV's header is `utc_ms,time,mono_ms,fresh,` then every format-1 column in order, then
+answers (APP.md), `health` with `cars` as its GET has it; no `?car=` while two cars or more are known 422 `bad_value` with `field: "car"`; another type 415, too long 413, no login 401. `/ui/api/keep/delete` (0.49.0) is such a one too, and `/data/import` takes an archive: «All of it» below. The merged CSV's header is `utc_ms,time,mono_ms,fresh,` then every format-1 column in order, then
 later columns sorted by name; `fresh` is re-numbered for that header.
 
 ### Login
@@ -449,11 +449,14 @@ session.
 
 **Login limiter** (its own, apart from the car's): 10 *different* wrong logins from one address (IPv6: its /64) within
 15 min block that address for 15 min, the right password included; at most 10 `POST /login` a minute per address and
-20 per IPv6 /48; a login already found wrong in the last 15 min is refused without checking. `passwd.js --unlock`
-clears the blocks. More than 200 failed logins in an hour are logged (`login_storm`) and told in Telegram; there is no
+20 per IPv6 /48, and after 1000 wrong ones of a /48 in a day one every 3 min till the day is over; a login already found wrong in the last 15 min is refused without checking. `passwd.js --unlock`
+clears the blocks. More than 200 wrong logins in an hour, each held against the password (an empty or a refused one is
+no guess), are logged (`login_storm`) and told in Telegram at most once a day; there is no
 global lock. A new login is told in Telegram too (the device and the time, never the address). The log names the
 events (`login_ok`, `login_failed`, `blocked`, `logout`, `csrf_refused`) with the address, never the password, a
-cookie, a session id, a token or `next`.
+cookie, a session id, a token or `next`. What anybody can cause without a key (`auth_failed`, `csrf_refused`, a refused
+`phone_pair`, the car's `blocked`) is one line a minute per address with the count of the others (`n`), and at most 30 lines a
+minute in all; those past it are one line, `refused_more` (lib/log.js).
 
 ### The new look (same login)
 
@@ -477,7 +480,7 @@ It reads JSON, GET only:
 | `/ui/api/car[?car=][&m=]` | «Состояние»: the tyres at 20 °C against their own habit, the trips' pressures, the fuel level, the current and the closed tanks, `counting`: the old trips still to be counted after an update, `service`: the last works by the papers and when the next are due, or null (its shape: PAPERS.md «Pages and API»; the rest: the top of `lib/car_health.js`), `bmw`: the block «По данным BMW», null on the page of another car than the one that drove last (its shape: CARDATA.md «Pages and API»); without `car`, or with one that has no reports, the car that drove last |
 | `/ui/api/health[?car=]` | «Техсостояние» (0.43.0): what was done to the car and what is due: the app's `GET /api/app/v1/health` (APP.md «The table of the car's state») and `cars`, the cars to choose from. It is only read here; he marks in the phone app. 404 `no_reports`: the reports module is not there |
 | `/ui/api/papers[?m=]` | «Документы»: `state` (is it on, why not, the month's cost), `totals` per year and kind, `papers` newest first with their pages' links, `message` (the shape: PAPERS.md «Pages and API») |
-| `/ui/papers/<n>-<i>.<ext>` | a photo or PDF of a paper: `nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `private, max-age=86400`, a PDF as an attachment; 404 for any other name |
+| `/ui/papers/<n>-<i>.<ext>` | a photo or PDF of a paper: `nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `private, no-store`, a PDF as an attachment; 404 for any other name |
 | `/ui/api/records` | the records |
 | `/ui/api/cams?m=` | «Камеры»: the old page's words (state, «Внимание», the file lines, the footer), every country and source, the marks with what their form offers, the owner's records, the hidden cameras, the packs |
 | `/ui/api/dash[?car=][&m=]`, `/ui/api/dash/<id>[?rev=][&m=]` | «Приборы» (0.44.0): the cars to choose from and the dashboards of one with the state of each; one of them with its document and the checker's answer (DASH.md). 404 with `RECV_DASH=off` |

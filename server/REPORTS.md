@@ -543,7 +543,7 @@ Once each: `tg_sum` in `index.json` keeps the last key of each kind; it is writt
 the file, or `sent.json`. One that expired in the queue is not told again: the next one comes. So the update itself sends at
 most the last week's and the last month's, once their trips are counted again.
 
-Since 0.34.0 the receiver also queues a note of each new login to the site and of a login storm (receiver.js
+Since 0.34.0 the receiver also queues a note of each new login to the site and, at most once a day, of a login storm (receiver.js
 `noteMaker`, README «Пароль»), under the same conditions (the bridge on, a chat bound): «Вход на сайт: iPhone · Safari,
 19.12 в 03:15. …», the device label and the time, never an address. Their ids are `auth-login-<ms>-<hex>` and
 `auth-storm-<ms>-<hex>` (since 0.34.1; the queue takes `trip-`, `fuel-`, `price-`, `paper-`, `sum-`, `test-`, `auth-` and, since 0.41.0, `bmw-`), so «Telegram» lists them as

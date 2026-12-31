@@ -38,8 +38,9 @@
  *   - 10 DIFFERENT wrong logins within 15 min block the address 15 min (429, Retry-After), the right password
  *     included; another address, and the car's Bearer key, are never touched;
  *   - at most 10 POST /login a minute per address (429 before any hashing), and at most 20 a minute per IPv6 /48
- *     (every /64 of a tunnel broker's /48 or of a home /56 together); IPv4 has no wider bucket, since a mobile
- *     carrier puts many people behind one /24;
+ *     (every /64 of a tunnel broker's /48 or of a home /56 together); after 1000 wrong ones from a /48 in a day it has one
+ *     every 3 min until that day is over: slower, never shut (the owner's own phone may be in it). IPv4 has no wider bucket,
+ *     since a mobile carrier puts many people behind one /24;
  *   - a wrong user:password already seen in the last 15 min is refused again without hashing (an HMAC with a key made
  *     at start, at most 256 kept, all forgotten when owner.json changes); a password checked against a record that
  *     changed while scrypt ran is checked again against the new one (once), never remembered as wrong;
@@ -48,7 +49,8 @@
  *     job in the queue): a stranger who keeps the queue full from fresh /64s of one /48 leaves that place to the owner.
  *     A stranger with ~3 fresh groups a second (a botnet, a /36) can still keep a new device out; sessions already
  *     open are never touched by any of this;
- *   - more than 200 failed logins in an hour: login_storm (logged and notified once an hour). There is no global
+ *   - more than 200 wrong logins in an hour, each checked against the password (a refused or an empty one is no guess, and anybody could
+ *     ring with it): login_storm, logged once an hour and notified once a day. There is no global
  *     lock: a stranger must never be able to lock the owner out.
  *   passwd.js --unlock (a newer unlock in owner.json) clears the blocks; so does waiting 15 min.
  *
@@ -70,11 +72,13 @@ const LOGIN = Object.freeze({
     knownTtlMs: 15 * 60000,       // ... this long
     stormPerHour: 200,            // failed logins an hour, all addresses, before login_storm
     queueWaiting: 4,              // scrypt jobs waiting behind the running one (the last one for a clean group)
-    widePerMinute: 20,            // POST /login per IPv6 /48 per minute
+    widePerMinute: 20,            // POST /login per IPv6 /48 per minute ...
+    widePerDay: 1000,             // ... until it had this many wrong ones in a day ...
+    wideSlowMs: 180000,           // ... then one in this time, until the day is over
     bodyMax: 4096
 });
 const MAP_MAX = 10000;
-const HOUR = 3600000;
+const HOUR = 3600000, DAY = 24 * HOUR;
 const MSGS = new Set(['out', 'expired', 'changed']);    // the only ?m= codes GET /login shows
 const REOPEN_MS = 2000;       // open() tried again at most this often while data/auth cannot be used
 const silent = { info() {}, warn() {}, error() {} };
@@ -233,7 +237,7 @@ class LoginLimiter {
         let w = this.wide.get(k);
         if (!w && make) {
             if (this.wide.size >= MAP_MAX) this._pruneWide();
-            w = { tokens: this.lim.widePerMinute, at: this.now(), failAt: 0 };
+            w = { tokens: this.lim.widePerMinute, at: this.now(), failAt: 0, day: this.now(), wrong: 0 };
             this.wide.set(k, w);
         }
         return w || null;
@@ -241,7 +245,7 @@ class LoginLimiter {
 
     _pruneWide() {
         const now = this.now();
-        for (const [k, w] of this.wide) if (now - w.at >= 60000 && now - w.failAt > this.lim.failWindowMs) this.wide.delete(k);
+        for (const [k, w] of this.wide) if (now - w.at >= 60000 && now - w.failAt > this.lim.failWindowMs && !this._tired(w, now)) this.wide.delete(k);
         if (this.wide.size >= MAP_MAX) {
             let n = this.wide.size >> 1;
             for (const k of this.wide.keys()) { if (n-- <= 0) break; this.wide.delete(k); }
@@ -277,7 +281,21 @@ class LoginLimiter {
         const own = takeToken(this._entry(ip, true), this.lim.perMinute, now);
         if (own) return own;
         const w = this._wideEntry(ip, true);
-        return w ? takeToken(w, this.lim.widePerMinute, now) : 0;
+        if (!w) return 0;
+        if (this._tired(w, now)) {
+            const left = w.at + this.lim.wideSlowMs - now;
+            if (left > 0 && left <= this.lim.wideSlowMs) return Math.ceil(left / 1000);
+            w.at = now;
+            w.tokens = 0;
+            return 0;
+        }
+        return takeToken(w, this.lim.widePerMinute, now);
+    }
+
+    /** This /48 has had its day's wrong logins. */
+    _tired(w, now) {
+        if (now - w.day >= DAY || now < w.day) { w.day = now; w.wrong = 0; }
+        return w.wrong >= this.lim.widePerDay;
     }
 
     /** The group the queue keeps apart: an IPv6 address's /48, an IPv4 address itself. */
@@ -300,7 +318,7 @@ class LoginLimiter {
         const now = this.now();
         e.failAt = now;
         const w = this._wideEntry(ip, true);
-        if (w) w.failAt = now;
+        if (w) { w.failAt = now; this._tired(w, now); w.wrong++; }
         for (const [h, at] of e.seen) if (now - at > this.lim.failWindowMs) e.seen.delete(h);
         e.seen.set(this._mac(user, pass), now);
         if (e.seen.size >= this.lim.failMax && e.until <= now) {
@@ -527,12 +545,10 @@ function make(o) {
         const pass = form.get('pass') || '';
         const wait = limiter.blocked(ip);
         if (wait) {
-            storm();
             return formAnswer(429, pre, next, 'blocked', { minutes: Math.ceil(wait / 60), user, headers: { 'retry-after': String(wait) } });
         }
         const slow = limiter.take(ip);
         if (slow) {
-            storm();
             return formAnswer(429, pre, next, 'too_fast', { user, headers: { 'retry-after': String(slow) } });
         }
         if (!ready || owner.state !== 'ok') return formAnswer(401, pre, next, '', { user });
@@ -553,7 +569,7 @@ function make(o) {
             if (owner.state !== 'ok') return formAnswer(401, pre, next, '', { user });
             return formAnswer(503, pre, next, 'busy', { user, headers: { 'retry-after': '2' } });
         }
-        if (!r.ok) return failed(ip, user, pass, pre, next);
+        if (!r.ok) return failed(ip, user, pass, pre, next, true);
         limiter.ok(ip);
         const old = cookies[nm.sid];
         if (old) await sessions.drop(old);
@@ -569,18 +585,21 @@ function make(o) {
         return { status: 303, location: next, cookies: [m.cookie, sessions.clearCookie('pre')], headers: ROBOTS };
     }
 
+    let rangAt = -Infinity;       // the last note of a storm
     function storm() {
         const n = limiter.noteFail();
         if (n) {
             log.warn('login_storm', { n });
-            notify({ kind: 'storm', n });
+            const now = cfg.now();
+            if (now - rangAt >= DAY || now < rangAt) { rangAt = now; notify({ kind: 'storm', n }); }
         }
     }
 
-    function failed(ip, user, pass, pre, next) {
+    /** checked: it was held against the password, so it was a guess; else it was refused without that (known to be wrong, empty, too long). */
+    function failed(ip, user, pass, pre, next, checked) {
         const started = limiter.fail(ip, user, pass);
         limiter.addKnownWrong(user, pass);
-        storm();
+        if (checked) storm();
         log.warn('login_failed', { ip });
         if (started) log.warn('blocked', { ip, kind: 'login' });
         return formAnswer(401, pre, next, 'wrong', { user });
@@ -594,17 +613,17 @@ function make(o) {
         await refresh();
         const ip = String(a.ip || ''), pass = typeof a.pass === 'string' ? a.pass : '', no = (why, after) => ({ ok: false, why, after: after || 0 });
         const wait = limiter.blocked(ip);
-        if (wait) { storm(); return no('blocked', wait); }
+        if (wait) return no('blocked', wait);
         const slow = limiter.take(ip);
-        if (slow) { storm(); return no('too_fast', slow); }
+        if (slow) return no('too_fast', slow);
         if (!ready || owner.state !== 'ok') return no('none');
-        const user = owner.rec.user, wrong = () => { failed(ip, user, pass, '', '/'); return no('wrong'); };
+        const user = owner.rec.user, wrong = (checked) => { failed(ip, user, pass, '', '/', checked); return no('wrong'); };
         if (pass.length < 1 || pass.length > 256 || limiter.knownWrong(user, pass)) return wrong();
         const job = queue.run(() => owner.verify(user, pass), { group: limiter.group(ip), clean: limiter.clean(ip) });
         if (!job) return no('busy', 2);
         const r = await job;
         if (!owner.holds(r.rec)) return no('busy', 2);              // changed while it was looked at
-        if (!r.ok) return wrong();
+        if (!r.ok) return wrong(true);
         limiter.ok(ip);
         return { ok: true };
     }

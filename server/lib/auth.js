@@ -46,9 +46,9 @@ class Limiter {
             if (!e.seen.size && e.until <= now) this.map.delete(k);
         }
         if (hard && this.map.size >= 10000) {
-            // still full: drop the oldest half (insertion order)
+            // still full: half of it goes, the oldest first (insertion order); those that are blocked now only when the others are not enough
             let n = this.map.size >> 1;
-            for (const k of this.map.keys()) { if (n-- <= 0) break; this.map.delete(k); }
+            for (const shut of [false, true]) for (const [k, e] of this.map) { if (n <= 0) break; if ((e.until > now) === shut) { this.map.delete(k); n--; } }
         }
     }
     /** Seconds this address is still blocked for this kind, 0 when it is not. */

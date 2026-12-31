@@ -85,6 +85,9 @@ function fetchOnce(url, headers, totalMs) {
     });
 }
 
+/** What a file takes on the disk: whole blocks, not its bytes (a tile of the sea is 100 bytes, and its .json too). */
+const BLOCK = 4096, room = (bytes) => Math.ceil(bytes / BLOCK) * BLOCK;
+
 class Tiles {
     /**
      * o: { dir (data/tiles), url (a template with {z} {x} {y}), ua, referer, maxBytes, log, now }. start() before get().
@@ -137,7 +140,7 @@ class Tiles {
 
     file(z, x, y) { return path.join(this.dir, String(z), String(x), String(y) + '.png'); }
 
-    /** Every cached tile: [{ file, bytes (with its .json), mtime }] (only the z/x/y.png the cache wrote). */
+    /** Every cached tile: [{ file, bytes (on the disk, with its .json), mtime }] (only the z/x/y.png the cache wrote). */
     async list() {
         const out = [];
         const dirs = async (p) => { try { return (await fsp.readdir(p, { withFileTypes: true })).filter((d) => d.isDirectory() && DIGITS.test(d.name)).map((d) => d.name); } catch (e) { return []; } };
@@ -153,7 +156,7 @@ class Tiles {
                         if (!st.isFile()) continue;
                         let meta = 0;
                         try { meta = (await fsp.lstat(f.replace(/\.png$/, '.json'))).size; } catch (e) { meta = 0; }
-                        out.push({ file: f, bytes: st.size + meta, mtime: st.mtimeMs });
+                        out.push({ file: f, bytes: room(st.size) + room(meta), mtime: st.mtimeMs });
                     } catch (e) { /* gone */ }
                 }
             }
@@ -273,7 +276,7 @@ class Tiles {
             await Files.writeAtomic(f, res.body, this.tmp);
             await Files.writeAtomic(mf, JSON.stringify(m), this.tmp);
             if (!meta) this.files++;
-            this.used += res.body.length - before + (meta ? 0 : Buffer.byteLength(JSON.stringify(m)));
+            this.used += room(res.body.length) - room(before) + (meta ? 0 : room(Buffer.byteLength(JSON.stringify(m))));
         } catch (e) {
             this.count.fails++;
             this.log.error('tiles_write', { code: e.code || 'error' });

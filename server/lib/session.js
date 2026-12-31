@@ -74,11 +74,12 @@ function names(cfg) {
     return { sid: insecure ? 'cc_sid' : '__Host-cc_sid', pre: insecure ? 'cc_pre' : '__Host-cc_pre', secure: !insecure };
 }
 
-/** A Cookie header -> { name: value }; the first of a repeated name wins. */
+/** A Cookie header -> { name: value }; the first of a repeated name wins. Its length is Node's to bound (16 KiB of headers): another site of the owner's domain can
+ *  add cookies of its own to it, and they must not take ours along. */
 function parseCookies(header) {
     const out = Object.create(null);
     const h = Array.isArray(header) ? header.join('; ') : header;
-    if (typeof h !== 'string' || h.length > 8192) return out;
+    if (typeof h !== 'string') return out;
     h.split(';').forEach((part) => {
         const i = part.indexOf('=');
         if (i < 1) return;
