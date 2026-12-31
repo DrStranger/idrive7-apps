@@ -1,0 +1,263 @@
+{
+  "id": "cat_link",
+  "title": "Cat Link",
+  "description": "Records your trips and sends them to your own server, in place of Cat Clusters: hand over in Cat Clusters, then press Take over here. On its own it asks once whether to record at all: a trip holds the route and the sensor readings, stays in the car and goes to your server only. It draws nothing on the instruments or the HUD",
+  "texts": {
+    "ru": {
+      "title": "Cat Link",
+      "description": "Записывает поездки и отправляет их на ваш сервер вместо Cat Clusters: передайте дела в Cat Clusters и нажмите здесь «Взять». Без Cat Clusters один раз спросит, записывать ли вообще: в поездке путь и показания датчиков, они лежат в машине и уходят только на ваш сервер. На приборах и HUD ничего не рисует"
+    }
+  },
+  "version": "0.1.0",
+  "vendor": "custom",
+  "loggingId": "OACL",
+  "autostart": true,
+  "internet": true,
+  "maxDiskUsage": 58720256,
+  "iconGlyph": "LNK",
+  "localeRows": "used",
+  "shared": [
+    "recorder.js",
+    "rec_format.js",
+    "rec_store.js",
+    "rec_signals.js",
+    "rec_upload.js",
+    "rec_roots.js",
+    "wifi_seek.js",
+    "shm_box.js",
+    "plain_file.js",
+    "atomic.js",
+    "signal_hub.js",
+    "car_clock.js",
+    "tz.js",
+    "sensors.js",
+    "nav.js",
+    "woc_turn.js",
+    "cams.js",
+    "cams_store.js",
+    "cams_pack.js",
+    "cams_match.js",
+    "cams_countries.js",
+    "position.js",
+    "lazy_watch.js",
+    "faults_job.js",
+    "faults_pack.js",
+    "page_style.js"
+  ],
+  "signals": {
+    "de.bmw.infotainment.vehicle.CDS": {
+      "statusEngineSpeed2": "rs",
+      "statusEngineTemperature": "rs"
+    },
+    "de.bmw.infotainment.vehicle.CDS2": {
+      "statusLongitudinalAccelerationMassCenter": "rs",
+      "statusLateralAccelerationMassCenter": "rs",
+      "statusYawVelocityVehicle": "rs",
+      "statusIndicate": "rs"
+    },
+    "de.bmw.infotainment.vehicle.Vehicle2": {
+      "statusCarSpeed2": "rs"
+    },
+    "de.bmw.infotainment.drivingexcitement.FES": {
+      "statusSwitchDriveDynamicSport2": "rs",
+      "statusActualValueTorque2": "rs",
+      "statusFESVehicleDynamicSwitchHMI": "rs",
+      "statusVehicleDynamicEngine": "rs"
+    },
+    "de.bmw.infrastructure.VehicleInformation": {
+      "statusGearboxDrive": "s",
+      "DataPowerTrain2": "s",
+      "DataPowerTrain2CRC": "s"
+    },
+    "de.bmw.infrastructure.analytics.BasicDataSet": {
+      "_optional": "the gearbox oil temperature and the xDrive split, when the car fills them",
+      "basicDataSet": "s"
+    },
+    "de.bmw.infotainment.KombiIF": {
+      "statusRangeTankStatus": "rs",
+      "statusShowTimeDate": "rs"
+    },
+    "de.bmw.infotainment.vehicle.Vehicle": {
+      "_optional": "the car's pressure and temperature units",
+      "statusNewCurrentUnitsStatusExt": "rs"
+    },
+    "de.bmw.infotainment.misc.MDrive": {
+      "_optional": "S or M next to the gear",
+      "dataDisplayGearbox": "s"
+    },
+    "de.bmw.infotainment.vehicle.TPMS": {
+      "_optional": "tyre pressures and temperatures",
+      "statusTyrePressure": "rs",
+      "statusTyreTemperature": "rs"
+    },
+    "de.bmw.infrastructure.EnvironmentalInformation": {
+      "ExteriorTemperature": "s"
+    },
+    "de.bmw.infrastructure.VehicleCondition": {
+      "_optional": "the car switching off: a trip's end",
+      "VehicleCondition": "s"
+    },
+    "de.bmw.infotainment.navigation.positioning.Positioning": {
+      "_instances": "Main_Instance",
+      "_optional": "the car's position, only while a trip can be recorded",
+      "currentLocation": "rs"
+    },
+    "de.bmw.infotainment.GPSData": {
+      "_optional": "the satellite position and its quality, only while a trip can be recorded",
+      "GPSPositionCAN": "rs",
+      "GPSPositionExtendedCAN": "rs"
+    }
+  },
+  "screens": [
+    {
+      "name": "MAIN",
+      "kind": "canvas",
+      "title": "Cat Link",
+      "buttons": [
+        [
+          "BTN_TAKE",
+          "Take over / Record"
+        ],
+        [
+          "BTN_NO",
+          "Do not record"
+        ],
+        [
+          "BTN_SETTINGS",
+          "All settings"
+        ]
+      ]
+    }
+  ],
+  "settings": [
+    {
+      "key": "recOn",
+      "label": "Recorder: record trips",
+      "type": "bool",
+      "default": false
+    },
+    {
+      "key": "camsOn",
+      "label": "Speed cameras: warn",
+      "type": "bool",
+      "default": true
+    },
+    {
+      "key": "camsFixed",
+      "label": "Speed cameras: fixed and zones",
+      "type": "bool",
+      "default": true
+    },
+    {
+      "key": "camsRed",
+      "label": "Speed cameras: red light",
+      "type": "bool",
+      "default": true
+    },
+    {
+      "key": "camsAvg",
+      "label": "Speed cameras: average speed sections",
+      "type": "bool",
+      "default": true
+    },
+    {
+      "key": "camsMobile",
+      "label": "Speed cameras: mobile camera spots",
+      "type": "bool",
+      "default": true
+    },
+    {
+      "key": "camsWarn",
+      "label": "Speed cameras: warn from",
+      "type": "choice",
+      "default": "auto",
+      "options": [
+        [
+          "auto",
+          "By speed: 15 s, at least 300 m"
+        ],
+        [
+          300,
+          "300 m"
+        ],
+        [
+          500,
+          "500 m"
+        ],
+        [
+          1000,
+          "1000 m"
+        ]
+      ]
+    },
+    {
+      "key": "units",
+      "label": "Units",
+      "type": "choice",
+      "default": "metric",
+      "options": [
+        [
+          "us",
+          "mph, °F, psi"
+        ],
+        [
+          "metric",
+          "km/h, °C, bar"
+        ]
+      ]
+    },
+    {
+      "key": "clock",
+      "label": "Clock",
+      "type": "choice",
+      "default": "24h",
+      "options": [
+        [
+          "12h",
+          "12-hour"
+        ],
+        [
+          "24h",
+          "24-hour"
+        ]
+      ]
+    },
+    {
+      "key": "uiLanguage",
+      "label": "Page language",
+      "type": "choice",
+      "default": "auto",
+      "options": [
+        [
+          "auto",
+          "As in iDrive"
+        ],
+        [
+          "ru",
+          "Русский"
+        ],
+        [
+          "en",
+          "English"
+        ]
+      ]
+    },
+    {
+      "key": "autoStart",
+      "label": "Start with the car",
+      "type": "bool",
+      "default": true
+    }
+  ],
+  "config": {
+    "recorder": {
+      "comment": "The trip recorder (shared/recorder.js), on with the setting recOn once the recording is this app's (grant.js). The numbers are Cat Clusters': the same ring, the same pieces, the same pace of sending.",
+      "capBytes": 33554432,
+      "segmentMs": 60000,
+      "idleEndMs": 120000,
+      "upBytesPerMin": 8388608,
+      "upBurstBytes": 8388608,
+      "publicDns": true
+    }
+  }
+}
