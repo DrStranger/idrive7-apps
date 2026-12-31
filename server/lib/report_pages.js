@@ -31,6 +31,11 @@ const BmwText = require('./bmw_text');
 const esc = S.esc;
 const isNum = (v) => typeof v === 'number' && isFinite(v);
 const PULSE_STALE_MS = 15 * 60000;
+/** Another program reads the bot's messages (status.json `conflict`: when Telegram said so last): shown for an hour after. */
+const inConflict = (st, now) => isNum(st.conflict) && Math.abs(now - st.conflict) < 3600000;
+const TG_CONFLICT = 'Сообщения этого бота читает ещё одна программа с тем же токеном: часть ваших фото и команд до сервера не доходит. Остановите её (например, старый сервер). ' +
+    'Если такой нет, токен знает кто-то чужой: в @BotFather отправьте /revoke, новый токен впишите в RECV_TG_TOKEN в файле .env, затем docker compose up -d';
+const TG_GROUP = 'Привязана группа: отчёты приходят в неё, но команды, чеки и цены из группы не принимаются, их мог бы прислать любой её участник. Нажмите «Отвязать» и привяжите личный чат с ботом.';
 const EMPTY = 'Разгонов пока нет. 0–100 с места и 80–120 замеряет сама машина (Cat Clusters 0.31 и новее), в поездках старых версий их находит сервер.';
 const CAR_NOTE = '«Машина» — время замерила сама машина; без пометки — сервер нашёл разгон в записи поездки.';
 const SKIP_RU = {
@@ -651,6 +656,8 @@ function make(o) {
             b += '<form method="post" action="/tg/code"><button>Получить код</button></form>';
         }
         if (st.last_err === 'blocked') b += '<p class="warn">Бот заблокирован в чате: разблокируйте его в Telegram.</p>';
+        if (inConflict(st, now)) b += '<p class="warn">' + esc(TG_CONFLICT) + '</p>';
+        if (bound && Number(chat.chat_id) < 0) b += '<p class="warn">' + esc(TG_GROUP) + '</p>';
         const sent = await rs.readTgSent();
         const list = sent && Array.isArray(sent.sent) ? sent.sent.slice(-5).reverse() : [];
         if (list.length) {
@@ -756,6 +763,8 @@ function make(o) {
         out.bot = typeof st.bot === 'string' && /^[A-Za-z0-9_]{3,64}$/.test(st.bot) ? st.bot : null;
         const chat = await rs.readTgChat();
         const bound = chat && chat.chat_id !== null && chat.chat_id !== undefined;
+        if (inConflict(st, now)) out.conflict = TG_CONFLICT;
+        if (bound && Number(chat.chat_id) < 0) out.group = TG_GROUP;
         out.bound = bound ? { tail: String(Math.abs(Number(chat.chat_id)) || '').slice(-4), since: isNum(chat.bound_at) ? chat.bound_at : null } : null;
         if (!bound) {
             const c = o.code();

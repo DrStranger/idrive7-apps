@@ -15,7 +15,7 @@
  *   4. An album: one job, the pages in order, 3 s after the last one; over ten pages; a caption.
  *   5. Files: a picture as a document, a PDF (count_tokens first, too long), HEIC, zip, a false name, too big, too many pixels, a bad path,
  *      Telegram's troubles.
- *   6. Only the bound chat; a video, a voice message.
+ *   6. Only the bound chat; a video, a voice message; the numbers of messages hold for one chat and one bot only.
  *   7. Crashes: between the job and the offset, after the request went out (tries, bills and the month's money bounded), a full disk (no
  *      request); a papers.json that cannot be read; Telegram switched off: what was deleted and what is old goes all the same.
  *   8. Every HTTP answer: again, retry-after, x-should-retry, told once; what cost nothing goes on for days, a lost answer three times;
@@ -160,7 +160,8 @@ function fakeTelegram() {
             if (sc) return send(sc.status, { ok: false, error_code: sc.status, description: 'scripted', parameters: sc.retry ? { retry_after: sc.retry } : undefined });
             if (method === 'getMe') return send(200, { ok: true, result: { id: 42, is_bot: true, username: 'catrec_test_bot' } });
             if (method === 'getUpdates') {
-                const list = s.updates.filter((u) => u.update_id >= (body.offset || 0));
+                if (body.offset) s.asked = body.offset;                  // offset 0 gives what was not confirmed yet, as Telegram does
+                const list = s.updates.filter((u) => u.update_id >= (s.asked || 0));
                 return list.length ? send(200, { ok: true, result: list }) : setTimeout(() => send(200, { ok: true, result: [] }), 10);
             }
             if (method === 'getFile') { const x = s.files[body.file_id]; return x ? send(200, { ok: true, result: { file_id: body.file_id, file_path: x.path } }) : send(400, { ok: false, error_code: 400 }); }
@@ -561,6 +562,51 @@ async function checkChat() {
     s.photo();
     await s.quiet();
     ok(s.jobs().length === 1 && s.cl.reqs.length === 1, '6 a photo from the owner\'s chat after «Отвязать»: nothing');
+    await s.end();
+    await checkNumbers();
+}
+
+/** Telegram numbers the messages of another chat, and of another bot, anew: «удали» there under a number from here is about something else. */
+async function checkNumbers() {
+    const s = await scene(), chatIs = async (id) => {
+        await s.b.close();
+        fs.writeFileSync(path.join(s.out, 'chat.json'), JSON.stringify({ chat_id: id, bound_at: T0, bind_n: 1 }));
+        await s.start();
+    };
+    await s.start();
+    const own = s.photo();
+    await s.settled(1);
+    const m = await s.sent('paper-' + s.last().n);
+    s.doc(Buffer.from('no picture at all'));
+    await s.settled(2);
+    await until(() => isFinite(s.last().mid));
+    const bad = { message_id: s.last().mid }, dels = () => s.jobs().filter((j) => j.del).length;
+    ok(s.jobs().every((j) => /^[0-9a-f]{16}$/.test(j.w)) && s.last().mw === s.last().w && !fs.readFileSync(path.join(s.out, 'papers.json'), 'utf8').includes(String(CHAT)), '6 a job says which chat its numbers are of, not by its id', s.jobs());
+    await chatIs(OTHER);
+    for (const to of [own, m, bad]) s.text('удали', to, OTHER);
+    await s.quiet();
+    ok(dels() === 0 && s.jobs().length === 2, '6 «удали» in another chat, to messages of the same numbers: no paper is meant', s.jobs());
+    // another bot: chat and numbers the same, and the update's too
+    await chatIs(CHAT);
+    await s.b.close();
+    const st = path.join(s.out, 'state.json'), w = readJ(st);
+    fs.writeFileSync(path.join(s.out, 'papers.json'), JSON.stringify(Object.assign(s.disk(), { papers: s.jobs().map((j) => Object.assign(j, { w: 'f'.repeat(16) }, j.mid ? { mw: 'f'.repeat(16) } : {})) })));
+    fs.writeFileSync(st, JSON.stringify(Object.assign({}, w, { bot: '1' })));
+    s.tg.updates.length = 0; s.tg.asked = 0;
+    await s.start();
+    for (const to of [own, bad]) s.text('удали', to);
+    await s.quiet();
+    ok(dels() === 0 && s.tg.of('getUpdates').some((x) => x.body.offset === 0), '6 ... nor under another bot; its updates are read from the first one', s.jobs());
+    // a list from before 0.50.0 has no such mark: it is of the chat that was bound at the update
+    await s.b.close();
+    fs.writeFileSync(path.join(s.out, 'papers.json'), JSON.stringify(Object.assign(s.disk(), { papers: s.jobs().map((j) => { const x = Object.assign({}, j); delete x.w; delete x.mw; return x; }) })));
+    const old = readJ(st);
+    delete old.bot; delete old.old;
+    fs.writeFileSync(st, JSON.stringify(old));
+    await s.start();
+    s.text('удали', own);
+    await until(() => dels() === 1);
+    ok(dels() === 1, '6 ... numbers written before the update still work in the chat that was bound then', s.jobs());
     await s.end();
 }
 

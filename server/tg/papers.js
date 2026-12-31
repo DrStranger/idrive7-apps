@@ -5,7 +5,7 @@
  * phone app comes the other way: the receiver hands it over in in/up, and from its job on it is read like a photo. What he said there in his own
  * words (server/VOICE.md) comes that way too: talk().
  *
- *   const papers = Papers.make({ dir, now, sleep, log, bot, call, say, can, repliedTo, sent, prices, ready, closed, changed, set, api });
+ *   const papers = Papers.make({ dir, now, sleep, log, bot, call, where, here, say, can, repliedTo, sent, prices, ready, closed, changed, set, api });
  *   await papers.load();
  *   papers.about(message)                    a photo, a file, or a text reply to a paper: ours to deal with
  *   await papers.take(message, update_id)    { say: words for the owner | null } once it is written down, null when it could not be
@@ -24,6 +24,7 @@
  *     after that job and counted on: <of>-<i>.<ext>); `del`: he wrote «удали»;
  *   - why: what a new job waits for, or how it failed ('del': he took it back before it was read); told: the last of these that he was told;
  *     knows: all the reasons to wait that he was told of for this one: each is said once; mid: the number of our message that it could not be read, for his «удали»;
+ *   - w: which bot and chat the numbers in `u` and `pages` are of, mw: that in `mid` (main.js where()): in any other chat the same number is another message;
  *   - fwd: the words in `note` came with a photo that he forwarded: they are its author's, not his.
  *
  * From the app (intake()): in/up/<id>.json { v, id, at, note, pages: [{ ext: 'jpg' | 'pdf', size }] } and the pages in/up/<id>-<i>.<jpg|pdf> are
@@ -272,8 +273,8 @@ function make(o) {
     function paperAt(m, del) {
         const mid = m.reply_to_message && m.reply_to_message.message_id;
         if (!isInt(mid)) return null;
-        const x = o.sent().filter((s) => s.mid === mid).pop(), id = x && /^paper-(\d{1,15})$/.exec(x.id);
-        const own = id ? null : jobs.find((j) => j.pages.some((p) => p.mid === mid) || (del && j.mid === mid));
+        const x = o.sent().filter((s) => s.mid === mid && o.here(s.w)).pop(), id = x && /^paper-(\d{1,15})$/.exec(x.id);
+        const own = id ? null : jobs.find((j) => (o.here(j.w) && j.pages.some((p) => p.mid === mid)) || (del && j.mid === mid && o.here(j.mw)));
         if (!id && !own) return null;
         const j = own || byN(Number(id[1]));
         return j ? paperOf(j) : Number(id[1]);
@@ -300,7 +301,7 @@ function make(o) {
         const j = Object.assign({
             n, u: [u], mg: null, at: isInt(m.date) && m.date > 0 ? Math.min(now(), m.date * 1000) : now(), note: null, re: null, of: null, pages: [],
             state: 'new', tries: 0, bills: 0, next: 0, why: null, told: null, result: null, model: null, usd: 0, done: null
-        }, fields);
+        }, u === null ? {} : { w: o.where() }, fields);
         jobs.push(j);
         unsaved.add(j);
         const ok = await save();
@@ -311,7 +312,7 @@ function make(o) {
 
     async function take(m, u) {
         if (!(await load())) return null;
-        if (jobs.some((j) => j.u.indexOf(u) >= 0)) return { say: null };                 // Telegram gives it again: we died before its offset was saved
+        if (jobs.some((j) => o.here(j.w) && j.u.indexOf(u) >= 0)) return { say: null };                 // Telegram gives it again: we died before its offset was saved
         const file = fileOf(m), waiting = jobs.filter((j) => j.state === 'new');
         if (!file) {
             const of = rootOf(m), root = byN(of), words = Paper.line(m.text, 500);
@@ -326,7 +327,7 @@ function make(o) {
         if (!set.key) return once(TEXTS.off);
         if (file.size > PDF_MAX) return once(TEXTS.size);
         const note = Paper.line(m.caption, 500), fwd = note !== null && ['forward_origin', 'forward_date', 'forward_from', 'forward_from_chat', 'forward_sender_name'].some((k) => !!m[k]);
-        const j = mg && waiting.find((x) => x.mg === mg && !x.tries && x !== busy && !unsaved.has(x));
+        const j = mg && waiting.find((x) => x.mg === mg && o.here(x.w) && !x.tries && x !== busy && !unsaved.has(x));
         if (j) {
             if (pagesIn(paperOf(j)) >= PAGES) return once(j.of ? TEXTS.whole : TEXTS.many);
             const was = { u: j.u, pages: j.pages, note: j.note, next: j.next, fwd: j.fwd };
@@ -714,9 +715,9 @@ function make(o) {
                 if (now() < tellAt) return;
                 const text = j.up ? 'Документ из приложения не прочитан: ' + (Paper.WHY_RU[j.why] || Paper.WHY_RU.answer)
                     : !j.of || !stands(j.of) ? TEXTS[j.why] : (TEXTS[['tries', 'answer', 'file'].indexOf(j.why) < 0 ? j.why : j.pages.length ? 'add' : 'fix']) + (j.pages.length ? '. ' + TEXTS.again : '');
-                const mid = await o.say(text);
+                const mw = o.where(), mid = await o.say(text);
                 if (!mid) { tellAt = now() + MIN; return; }
-                if (isInt(mid)) j.mid = mid;
+                if (isInt(mid)) Object.assign(j, { mid, mw });
             }
             j.told = j.why;
             await save();

@@ -529,6 +529,9 @@ export type Tg = {
   code?: { code: string; left_min: number; link: string | null } | null;
   burned?: boolean;
   blocked?: boolean;
+  /** what to say when another program reads the bot's messages, and when a group is bound (receiver 0.50.0); absent: neither */
+  conflict?: string;
+  group?: string;
   sent?: { at: number | null; kind: 'test' | 'trip' | 'fuel' | 'price' | 'sum' | 'health' | 'paper' | 'login' | 'storm' | 'lock' | 'open' | 'bmw'; ok: boolean; why: string | null }[];
   /** the state of /ui/api/papers (receiver 0.38.0) */
   papers?: PapersState | null;

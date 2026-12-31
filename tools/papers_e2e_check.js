@@ -201,7 +201,7 @@ function fakeTelegram() {
         if (s.away) return send(502, { ok: false, error_code: 502 });
         const body = JSON.parse(raw.toString('utf8') || '{}'), good = (result) => send(200, { ok: true, result });
         if (m[2] === 'getMe') return good({ id: 42, is_bot: true, username: 'catrec_test_bot' });
-        if (m[2] === 'getUpdates') { const l = s.updates.filter((u) => u.update_id >= (body.offset || 0)); return l.length ? good(l) : setTimeout(() => good([]), 10); }
+        if (m[2] === 'getUpdates') { s.asked = body.offset || s.asked || 0; const l = s.updates.filter((u) => u.update_id >= s.asked); return l.length ? good(l) : setTimeout(() => good([]), 10); }
         if (m[2] === 'getFile') { const x = s.files[Number(body.file_id.split('-')[1])]; return good({ file_id: body.file_id, file_path: x.path }); }
         if (m[2] !== 'sendMessage') return good(true);
         const x = { message_id: ++s.mid, date: Math.floor(NOW / 1000), chat: { id: body.chat_id, type: 'private' }, text: body.text };

@@ -392,12 +392,12 @@ data/tg/                               mounted read-write into the tg container
   in/up/<id>-<i>.<jpg|pdf>, <id>.json  R  a paper sent from the phone app: its pages, then the manifest { v, id, at, note, pages } (APP.md, PAPERS.md «From the app»);
                                           the bridge reads it and deletes nothing there, the receiver removes it once the bridge's job has the pages
   queue/<id>.json                      R creates, T deletes   { id, kind: 'trip' | 'fuel' | 'sum' | 'test' | 'bmw' | ..., text, silent, created }
-  out/status.json                      T  { v, on, why (null | 'connecting' | 'no_token' | 'bad_token'), bot, at, last_ok, last_err, chat (bool), sent_n, failed_n, burned_n, papers }
+  out/status.json                      T  { v, on, why (null | 'connecting' | 'no_token' | 'bad_token'), bot, at, last_ok, last_err, chat (bool), sent_n, failed_n, burned_n, conflict (when the last 409 came | null), papers }
   out/chat.json                        T  { chat_id | null, bound_at, bind_n }
-  out/sent.json                        T  { v, sent: [{ id, at, ok, code?, mid? }] } the last 200; mid: Telegram's number of the message
+  out/sent.json                        T  { v, sent: [{ id, at, ok, code?, mid?, w? }] } the last 200; mid: Telegram's number of the message, w: of which bot and chat
   out/prices.json                      T  { v, prices: [{ n, at, values, per, cur, re }] } the owner's prices, the newest 50 (above)
   out/papers.json, out/papers/         T  what was read of his photos, and the photos (PAPERS.md); papers.json.bad: the last list that could not be read
-  out/state.json                       T  { offset, applied: { bind_n, unbind_n, test_n }, fails_n, fails_for }
+  out/state.json                       T  { offset, heard, bot, old, applied: { bind_n, unbind_n, test_n, forget_n }, fails_n, fails_for, fails: { <mark of a chat>: n } }
   tmp-n/                               T's tmp
 ```
 
@@ -573,29 +573,36 @@ No trip yet: «Пока нет поездок».
 - A report whose message was skipped as `bridge_off` gets it after all once the bridge is on and a chat is bound, while
   the trip is younger than a day (each sweep looks; quietly while there is no chat).
 - With a token: `getMe` (the bot's name for the page), then `getUpdates` long polling (`timeout` 50 s, messages only,
-  the offset in `state.json`, saved before the batch is handled) and, every 5 s, the queue in name order.
+  the offset in `state.json`, saved before the batch is handled; at most 20 at once, and when the answer is still over 4 MiB, half as many, down to
+  one, which is then passed over with a log line: a stranger's long messages must not hide the owner's) and, every 5 s, the queue in name order.
 - Its pulse: `status.json` `at` every 5 min; `/tg` says «Мост Telegram не отвечает с …» once it is 15 min old.
+- The next offset is the last `update_id` of the batch + 1, **also when that is lower**: after a week of silence Telegram may number the updates anew.
+  Two days without an update (`heard`; Telegram keeps them for one) and the bridge asks with offset 0.
+- **Numbers of messages** count for one bot and one chat only. `w` beside each number kept is the first 16 characters of the sha256 of the bot's id (it stands before the colon of the token) and the chat's; a
+  number with another `w` is not looked at. `old` in `state.json`: the `w` of the numbers written before 0.50.0. Another bot's token (`bot`): offset 0.
 - `/start <code>` from any chat (also «1234 5678» as the page shows it): the sha256 of the code against
-  `control.json`'s, not expired, not used (`applied.bind_n`), fewer than 5 wrong tries for this `bind.n`. Right: the
+  `control.json`'s, not expired, not used (`applied.bind_n`), fewer than 5 wrong tries of this chat and 300 of all chats for this `bind.n`. Right: the
   chat goes to `chat.json`, «Готово. Сюда будут приходить отчёты о поездках. Команды: /status, /last.». Wrong: a short
-  answer, at most 4 times; the 5th burns the code (`status.burned_n`), then silence until a new code.
+  answer, at most 4 times; the 5th burns the code for that chat, then silence until a new code; the 300th of all burns it for everybody (`status.burned_n`).
+- **Private chats only** (0.50.0): any member of a group could command. The right code sent in a group binds nothing and is burned (all there have seen it), with a word why. A group bound earlier still gets the
+  reports, also after it became a supergroup (400 with `migrate_to_chat_id`); its commands, photos and prices get a word why not, and «Telegram» on the site says so.
 - From the bound chat: `/status`, `/last`, `/help` from `answers.json`; a price goes to `prices.json` (above) without an
   answer of its own; a photo, a file and a reply to a paper's message go to `papers.js` (before the price, PAPERS.md); a video, a voice message, an audio
   file: «Видео и голос не читаю. Чек пришлите фото, поправку напишите текстом»; a sticker, a location, a service message: nothing; any other text: help. Any other chat: no answer
   at all.
-- `unbind_n` grew: `chat.json {chat_id: null}`; queued messages wait (and expire after 24 h).
+- `unbind_n` grew: `chat.json {chat_id: null}`, applied only once that is written (tried at each look at `control.json`, nothing is sent meanwhile); queued messages wait (and expire after 24 h).
 - Sending: `sendMessage` with `link_preview_options: {is_disabled: true}` (else Telegram itself would fetch the trip
   page's address), `disable_notification` from `silent`.
 
 | answer | what the bridge does |
 |---|---|
-| 200 ok | `sent.json` `ok: true`, then the queue file is deleted |
+| 200 ok | `sent.json` `ok: true`, then the queue file is deleted; one that cannot be deleted is not sent again |
 | 429 | waits `parameters.retry_after` (at most an hour), then the same message again |
 | 5xx, network, timeout | pauses 5 s, doubling to 10 min; the file stays |
 | 400 | refused: the file deleted, `sent.json` `ok: false, code: 400`, `failed_n` |
-| 403 (blocked by the user) | as 400, and `status.last_err = 'blocked'` |
+| 403 (blocked by the user) | as 400, and `status.last_err = 'blocked'` until a message is delivered or the chat changes; never for another chat than the bound one |
 | 401 | `on: false, why: 'bad_token'`; every request stops for an hour, then `getMe` again |
-| 409 on `getUpdates` | `deleteWebhook` once, then 60 s pauses |
+| 409 on `getUpdates` | `deleteWebhook` once, then 60 s pauses; again within 10 min: `status.conflict`, and «Telegram» says for an hour that another program reads the bot's messages |
 | a message over 24 h old in the queue; one of BMW's two warnings (`bmw-lock-…`, `bmw-open-…`) over 1 h old | refused `expired`, not sent (a refuel's is queued again, see above) |
 
 The token lives in the bridge's memory only: it is in the request path (`/bot<token>/<method>`) and nowhere else; a
@@ -608,7 +615,7 @@ One JSON line per event (`lib/log.js`), the modules' own field names added with 
 `report_runs` (a warning: car, trip, seq of the first segment whose meta.runs was refused, n of them, why
 `meta_runs`), `report_health` (a warning: car, why, n of the rows made again), `report_queue` (car, trip, kind: `fuel`, `sum-week`, `sum-month`, none for a trip's; result, why, silent, removed_n), `report_price` (car, trip, n, result `saved`, `not_a_price`, `no_refuel` or `error`; never the money), `report_sweep`, `report_dir` (with «на сервере: sudo chown -R 1000:1000 data»),
 `report_papers` (PAPERS.md «Logs»), `bmw_action`, `bmw_warn`, `bmw_file` (CARDATA.md «Logs»), `tg_action` (kind, n), `wheels` (car, kind `now`, `before` or `undo`, result, n of the marks). Bridge: `tg_start`, `tg_on`, `tg_api` (method, status, code, ms), `tg_bind` (result, n),
-`tg_unbind`, `tg_cmd` (kind; `price`, `paper`: one came, not which; `other`: a video or a voice), `tg_paper` (PAPERS.md «Logs»), `tg_send` (kind, result, status), `tg_dir`, `tg_file`, `tg_tone` (n: the server's own examples of a tone, VOICE.md).
+`tg_unbind`, `tg_conflict` (another program with the token), `tg_cmd` (kind; `price`, `paper`: one came, not which; `other`: a video or a voice), `tg_paper` (PAPERS.md «Logs»), `tg_send` (kind, result, status), `tg_dir`, `tg_file`, `tg_tone` (n: the server's own examples of a tone, VOICE.md).
 
 ## Tests
 

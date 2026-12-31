@@ -46,12 +46,18 @@ const DAY = 86400000, HOUR = 3600000, MIN = 60000;
 const SENT_KEEP = 200;
 const PRICES_KEEP = 50;
 const NO_REFUEL = 'fuel-unknown';       // a price's `re`: a reply, but not known to which refuel (the receiver finds none and says so)
-const FAILS_MAX = 5;
+const FAILS_MAX = 5;                    // wrong codes of one chat; its own tries only, so a stranger cannot take the owner's
+const FAILS_ALL = 300;                  // ... of all chats together, for one code of 100 million
+const BATCH = 20;                       // updates asked for at once: a hundred long messages with their links are more than bot.js reads
+const QUIET = 2 * DAY;                  // no update for so long: whatever Telegram holds (a day at most) is newer than our offset
+const CONFLICT_MS = 10 * MIN;           // a second 409 within it: another program reads this bot's messages
 const IN_MAX = 256 * 1024;
 const TEXTS = {
     bound: 'Готово. Сюда будут приходить отчёты о поездках. Команды: /status, /last.',
     wrong: 'Код не подошёл или устарел. Получите новый на странице Telegram на своём сервере.',
     burned: 'Код больше не действует. Получите новый на странице Telegram на своём сервере.',
+    group: 'Привязать можно только личный чат: в группе командовать мной мог бы любой. Этот код больше не действует. Получите новый на странице Telegram на своём сервере и отправьте мне лично.',
+    private: 'Команды, чеки и цены принимаю только в личном чате: в группе их мог бы прислать любой. Напишите мне лично и привяжите тот чат на странице Telegram на своём сервере.',
     none: 'Пока нет поездок',
     other: 'Видео и голос не читаю. Чек пришлите фото, поправку напишите текстом',
     nofile: 'Не получилось записать, попробуйте ещё раз',
@@ -81,13 +87,23 @@ function start(opts) {
     const claudeApi = Claude.make({ key: claude.key, model: claude.model, currency: claude.currency, base: over.claude, allowLocal: !!over.claude, ua: UA });
 
     const st = {
-        status: { v: 1, on: false, why: 'starting', bot: null, at: null, last_ok: null, last_err: null, chat: false, sent_n: 0, failed_n: 0, burned_n: null },
+        status: { v: 1, on: false, why: 'starting', bot: null, at: null, last_ok: null, last_err: null, chat: false, sent_n: 0, failed_n: 0, burned_n: null, conflict: null },
         chat: { chat_id: null, bound_at: null, bind_n: null },
         sent: [],
         prices: [],
-        state: { offset: 0, applied: { bind_n: 0, unbind_n: 0, test_n: 0, forget_n: 0 }, fails_n: 0, fails_for: null },
-        requests: 0, closed: false, badUntil: 0, needMe: true, ready: false
+        state: { offset: 0, heard: now(), bot: null, old: null, applied: { bind_n: 0, unbind_n: 0, test_n: 0, forget_n: 0 }, fails_n: 0, fails_for: null, fails: {} },
+        hit409: null, requests: 0, closed: false, badUntil: 0, needMe: true, ready: false
     };
+
+    /* ---------------- whose number it is ---------------- */
+
+    // Telegram counts its messages anew for each bot and each supergroup: a number means nothing without both. Every number kept (sent.json,
+    // papers.json) has `w` beside it, made of the bot's id (it stands before the colon of the token) and the chat; the chat's id itself stays in chat.json.
+    const botId = TOKEN_RE.test(token) ? token.split(':')[0] : null;
+    const whereOf = (chatId) => (botId === null || chatId === null ? null : sha256(botId + ':' + chatId).slice(0, 16));
+    const where = () => whereOf(st.chat.chat_id);
+    /** Is it a number of the chat that is bound now? undefined: written before there was a `w`, so by the chat of that time (state.json `old`). */
+    const here = (w) => { const x = where(); return x !== null && (w === undefined ? st.state.old : w) === x; };
 
     /* ---------------- sleeping that close() cuts short ---------------- */
 
@@ -106,9 +122,13 @@ function start(opts) {
 
     /* ---------------- files ---------------- */
 
+    const unsaid = new Map();           // a file that cannot be written is said once a minute, however often it is tried
     async function save(name, obj) {
-        try { await IO.writeJson(path.join(out, name), obj, tmp); return true; } catch (e) {
-            log.warn('tg_file', { name, reason: e.code || 'error' });
+        try { await IO.writeJson(path.join(out, name), obj, tmp); unsaid.delete(name); return true; } catch (e) {
+            if (!unsaid.has(name) || Math.abs(now() - unsaid.get(name)) >= MIN) {
+                unsaid.set(name, now());
+                log.warn('tg_file', { name, reason: e.code || 'error' });
+            }
             return false;
         }
     }
@@ -120,7 +140,9 @@ function start(opts) {
         st.status.cars = cars.status();
         return save('status.json', st.status);
     };
-    const writeChat = () => save('chat.json', st.chat);
+    let chatTail = Promise.resolve();
+    /** One at a time, each of what is true when its turn comes: an unbinding never lands on the binding after it. -> written */
+    const writeChat = () => (chatTail = chatTail.then(() => save('chat.json', st.chat)));
     const writeSent = () => save('sent.json', { v: 1, sent: st.sent });
     const writeState = () => save('state.json', st.state);
     const writePrices = (list) => save('prices.json', { v: 1, prices: list });
@@ -155,6 +177,10 @@ function start(opts) {
             st.state.applied = { bind_n: isInt(a.bind_n) ? a.bind_n : 0, unbind_n: isInt(a.unbind_n) ? a.unbind_n : 0, test_n: isInt(a.test_n) ? a.test_n : 0, forget_n: isInt(a.forget_n) ? a.forget_n : 0 };
             st.state.fails_n = isInt(s.fails_n) ? s.fails_n : 0;
             st.state.fails_for = isInt(s.fails_for) ? s.fails_for : null;
+            Object.keys(s.fails && typeof s.fails === 'object' ? s.fails : {}).slice(0, FAILS_ALL).forEach((k) => { if (/^[0-9a-f]{16}$/.test(k) && isInt(s.fails[k])) st.state.fails[k] = s.fails[k]; });
+            if (isNum(s.heard)) st.state.heard = s.heard;
+            if (typeof s.bot === 'string') st.state.bot = s.bot;
+            if (typeof s.old === 'string') st.state.old = s.old;
         } else if (ctl) {
             if (isInt(ctl.unbind_n)) st.state.applied.unbind_n = ctl.unbind_n;       // a first start: the unbindings before it are history
             // ... and so is «Удалить всё»: the files went with it, what lies here now came after
@@ -171,7 +197,23 @@ function start(opts) {
             ['sent_n', 'failed_n'].forEach((k) => { if (isInt(old[k]) && old[k] >= 0) st.status[k] = old[k]; });
             if (isInt(old.burned_n)) st.status.burned_n = old.burned_n;
             if (isNum(old.last_ok)) st.status.last_ok = old.last_ok;
+            if (isNum(old.conflict)) st.status.conflict = old.conflict;
         }
+        await knowBot();
+    }
+
+    /** Another bot's token: its updates are counted anew, so the offset and the numbers of the updates known already go. */
+    async function knowBot() {
+        if (botId === null || (st.state.bot === botId && st.state.old !== null)) return;
+        if (st.state.old === null) st.state.old = where() || '';
+        if (st.state.bot !== null && st.state.bot !== botId) {
+            st.state.offset = 0;
+            const list = st.prices.map((x) => Object.assign({}, x, { u: null }));
+            if (list.length && !(await writePrices(list))) return;       // the old bot stays in state.json: again at the next start
+            st.prices = list;
+        }
+        st.state.bot = botId;
+        await writeState();
     }
 
     async function readControl() {
@@ -190,14 +232,16 @@ function start(opts) {
         const a = st.state.applied;
         let changed = false;
         if (isInt(ctl.unbind_n) && ctl.unbind_n > a.unbind_n) {
-            a.unbind_n = ctl.unbind_n;
-            changed = true;
-            if (st.chat.chat_id !== null) {
-                st.chat = { chat_id: null, bound_at: null, bind_n: st.chat.bind_n };
-                await writeChat();
+            // nothing goes to the chat from here on; done only when chat.json says so too, else a restart would bind it again: tried at each look
+            const n = ctl.unbind_n, was = st.chat.chat_id !== null;
+            if (was) st.chat = { chat_id: null, bound_at: null, bind_n: st.chat.bind_n };
+            if (st.status.last_err === 'blocked') st.status.last_err = null;
+            const ok = await writeChat();
+            if (was) {
                 await writeStatus();
-                log.info('tg_unbind', { n: a.unbind_n });
+                log.info('tg_unbind', { n });
             }
+            if (ok && n > a.unbind_n) { a.unbind_n = n; changed = true; }
         }
         if (isInt(ctl.test_n) && ctl.test_n > a.test_n) { a.test_n = ctl.test_n; changed = true; }
         // what he deleted for good on the site (lib/keep_job.js): it is on the disk no more, and must not be written there again out of this memory
@@ -221,6 +265,7 @@ function start(opts) {
     /* ---------------- the Bot API ---------------- */
 
     const bad = () => now() < st.badUntil;
+    const sameChat = (a, b) => a !== null && b !== null && String(a) === String(b);
 
     /** One call; 401 stops every request for an hour (then getMe again). Never logs the token, the text or the chat. */
     async function call(method, params, timeoutMs) {
@@ -273,7 +318,10 @@ function start(opts) {
             const r = await call('sendMessage', { chat_id: chatId, text, link_preview_options: { is_disabled: true } }, 30000);
             if (r.ok) return (r.json && r.json.result && isInt(r.json.result.message_id) && r.json.result.message_id) || true;
             if (r.status === 429) { await sleep(Math.min(60, Math.max(1, r.retryAfter || 1)) * 1000); continue; }
-            if (r.status === 403) { st.status.last_err = 'blocked'; await writeStatus(); return false; }
+            if (r.status === 403) {
+                if (sameChat(chatId, st.chat.chat_id)) { st.status.last_err = 'blocked'; await writeStatus(); }       // a stranger who blocks the bot is no news
+                return false;
+            }
             if (r.status >= 500 || r.status === 0) { await sleep(5000 * (i + 1)); continue; }
             return false;
         }
@@ -282,22 +330,42 @@ function start(opts) {
 
     /* ---------------- commands ---------------- */
 
-    const sameChat = (a, b) => a !== null && b !== null && String(a) === String(b);
+    /** A chat of one man with the bot: Telegram gives groups and channels numbers below zero. In a group any member could command. */
+    const isPrivate = (c) => c.id > 0 && (c.type === undefined || c.type === 'private');
 
-    /** /start <code>: the code's sha256 against control.json's, unexpired, unused, fewer than 5 wrong tries. */
-    async function tryBind(chatId, code, ctl) {
+    /** /start <code>: the code's sha256 against control.json's, unexpired, unused, fewer than 5 wrong tries of this chat, and only a private chat. */
+    async function tryBind(chat, code, ctl) {
+        const chatId = chat.id;
         const b = ctl && ctl.bind;
         const live = b && isInt(b.n) && typeof b.code_sha256 === 'string' && /^[0-9a-f]{64}$/.test(b.code_sha256) && b.n > st.state.applied.bind_n;
         if (!live) return false;
-        if (st.state.fails_for !== b.n) { st.state.fails_for = b.n; st.state.fails_n = 0; }
-        if (st.state.fails_n >= FAILS_MAX) return true;                       // burned: silent until a new code
+        if (st.state.fails_for !== b.n) { st.state.fails_for = b.n; st.state.fails_n = 0; st.state.fails = {}; }
+        const who = sha256(b.code_sha256 + ':' + chatId).slice(0, 16), mine = st.state.fails[who] || 0;
+        if (st.state.fails_n >= FAILS_ALL || mine >= FAILS_MAX) return true;  // burned, for all or for this chat: silent until a new code
         const good = /^\d{8}$/.test(code) && isNum(b.exp) && now() <= b.exp &&
             crypto.timingSafeEqual(Buffer.from(sha256(code), 'hex'), Buffer.from(b.code_sha256, 'hex'));
+        if (good && !isPrivate(chat)) {                                       // everybody there has seen it
+            st.state.fails_n = FAILS_ALL;
+            st.status.burned_n = b.n;
+            await writeState();
+            await writeStatus();
+            log.warn('tg_bind', { result: 'group', n: b.n });
+            await reply(chatId, TEXTS.group);
+            return true;
+        }
         if (good) {
+            const was = st.chat;
             st.chat = { chat_id: chatId, bound_at: now(), bind_n: b.n };
+            if (!(await writeChat())) {                                       // it would be gone at the next start: the code stays good
+                st.chat = was;
+                await reply(chatId, TEXTS.nofile);
+                return true;
+            }
             st.state.applied.bind_n = b.n;
+            if (isInt(ctl.unbind_n)) st.state.applied.unbind_n = Math.max(st.state.applied.unbind_n, ctl.unbind_n);       // pressed before this code was sent
             st.state.fails_n = 0;
-            await writeChat();
+            st.state.fails = {};
+            if (st.status.last_err === 'blocked') st.status.last_err = null;
             await writeState();
             await writeStatus();
             log.info('tg_bind', { result: 'ok', n: b.n });
@@ -305,16 +373,15 @@ function start(opts) {
             return true;
         }
         st.state.fails_n++;
+        st.state.fails[who] = mine + 1;
         await writeState();
-        if (st.state.fails_n >= FAILS_MAX) {
+        const all = st.state.fails_n >= FAILS_ALL;
+        if (all) {
             st.status.burned_n = b.n;
             await writeStatus();
             log.warn('tg_bind', { result: 'burned', n: b.n });
-            await reply(chatId, TEXTS.burned);
-        } else {
-            log.info('tg_bind', { result: 'wrong', n: b.n });
-            await reply(chatId, TEXTS.wrong);
-        }
+        } else log.info('tg_bind', { result: 'wrong', n: b.n });
+        await reply(chatId, all || mine + 1 >= FAILS_MAX ? TEXTS.burned : TEXTS.wrong);
         return true;
     }
 
@@ -327,11 +394,11 @@ function start(opts) {
     function repliedTo(m) {
         const to = m.reply_to_message;
         if (!to) return null;
-        const mid = isInt(to.message_id) ? to.message_id : null, x = mid === null ? null : st.sent.filter((s) => s.mid === mid).pop();
+        const mid = isInt(to.message_id) ? to.message_id : null, x = mid === null ? null : st.sent.filter((s) => s.mid === mid && here(s.w)).pop();
         if (x) return /^(fuel|price)-/.test(x.id) ? x.id : /^paper-/.test(x.id) ? NO_REFUEL : null;
         if (typeof to.text !== 'string' || !/^⛽ /.test(to.text) || !isInt(to.date)) return NO_REFUEL;
         const off = (s) => Math.abs(s.at - to.date * 1000);
-        const near = st.sent.filter((s) => !isInt(s.mid) && /^fuel-/.test(s.id) && isNum(s.at) && off(s) < MIN).sort((a, b) => off(a) - off(b));
+        const near = st.sent.filter((s) => !isInt(s.mid) && here(s.w) && /^fuel-/.test(s.id) && isNum(s.at) && off(s) < MIN).sort((a, b) => off(a) - off(b));
         return near.length && !(near[1] && off(near[1]) - off(near[0]) < 3000) ? near[0].id : NO_REFUEL;
     }
 
@@ -343,7 +410,7 @@ function start(opts) {
     async function takePrice(p, m, u) {
         if (st.prices.some((x) => x.u === u)) return true;
         const n = Math.max(st.prices.reduce((a, x) => Math.max(a, x.n), 0) + 1, now());
-        const seen = isInt(m.message_id) ? st.sent.filter((s) => isInt(s.mid) && s.mid < m.message_id && isNum(s.at)).map((s) => s.at) : [];
+        const seen = isInt(m.message_id) ? st.sent.filter((s) => isInt(s.mid) && here(s.w) && s.mid < m.message_id && isNum(s.at)).map((s) => s.at) : [];
         const at = isInt(m.date) && m.date > 0 ? Math.min(now(), Math.max.apply(null, [m.date * 1000 + 999].concat(seen))) : now();
         const list = st.prices.concat([{ n, u, at, values: p.values, per: p.per, cur: p.cur, re: repliedTo(m) }]).slice(-PRICES_KEEP);
         if (!(await writePrices(list))) return false;
@@ -352,7 +419,7 @@ function start(opts) {
     }
 
     const papers = Papers.make({
-        dir, now, sleep, log, bot, call, repliedTo, noRefuel: NO_REFUEL, set: claude, api: claudeApi,
+        dir, now, sleep, log, bot, call, where, here, repliedTo, noRefuel: NO_REFUEL, set: claude, api: claudeApi,
         sent: () => st.sent, prices: () => st.prices, closed: () => st.closed, ready: () => !st.needMe && !bad(), changed: writeStatus,
         say: (text) => (st.chat.chat_id === null ? false : reply(st.chat.chat_id, text)),
         can: () => st.chat.chat_id !== null,                               // a chat is bound: a failure can be said at all
@@ -377,7 +444,7 @@ function start(opts) {
         await applyControl(await readControl());                           // he may have unbound the chat since
         for (const u of mine) {
             const m = u.message;
-            if (!sameChat(m.chat.id, st.chat.chat_id) || !(papers.about(m) || priceIn(m))) continue;      // asked again: a reply to a photo of the same batch
+            if (!isPrivate(m.chat) || !sameChat(m.chat.id, st.chat.chat_id) || !(papers.about(m) || priceIn(m))) continue;      // asked again: a reply to a photo of the same batch
             const r = papers.about(m) ? await papers.take(m, u.update_id) : await takePrice(priceIn(m), m, u.update_id);
             if (r) done.set(u.update_id, r);
         }
@@ -396,8 +463,13 @@ function start(opts) {
         await applyControl(ctl);
         const fromBound = sameChat(chatId, st.chat.chat_id);
         const s = /^\/start(?:@[A-Za-z0-9_]+)?\s+([0-9][0-9 -]{0,30})$/.exec(textIn);       // «1234 5678» as the page shows it, too
-        if (s && await tryBind(chatId, s[1].replace(/[ -]/g, ''), ctl)) return;
+        if (s && await tryBind(m.chat, s[1].replace(/[ -]/g, ''), ctl)) return;
         if (!fromBound) return;                                            // not our chat: no answer at all
+        if (!isPrivate(m.chat)) {                                          // a group bound before 0.50.0: its reports go on, but any member could be writing
+            const to = m.reply_to_message && m.reply_to_message.from;
+            if (paper || /^\//.test(textIn) || (to && String(to.id) === botId)) await reply(chatId, TEXTS.private);
+            return;
+        }
         if (other) { log.info('tg_cmd', { kind: 'other' }); await reply(chatId, TEXTS.other); return; }
         if (paper) {
             log.info('tg_cmd', { kind: 'paper' });
@@ -423,20 +495,24 @@ function start(opts) {
     /* ---------------- the loops ---------------- */
 
     async function pollLoop() {
-        let backoff = 5000, webhookDone = false;
+        let backoff = 5000, webhookDone = false, limit = BATCH;
         while (!st.closed) {
             if (bad()) { await sleep(Math.min(st.badUntil - now(), 10 * MIN)); continue; }
             if (!(await ensureMe())) { if (!bad()) { await sleep(backoff); backoff = Math.min(backoff * 2, 10 * MIN); } continue; }
-            const r = await call('getUpdates', { offset: st.state.offset, timeout: pollS, allowed_updates: ['message'] }, (pollS + 15) * 1000);
+            // after a week without a message Telegram may number the next one anew, lower too: then our offset would hide it
+            const offset = Math.abs(now() - st.state.heard) > QUIET ? 0 : st.state.offset;
+            const r = await call('getUpdates', { offset, limit, timeout: pollS, allowed_updates: ['message'] }, (pollS + 15) * 1000);
             if (st.closed) break;
             if (r.ok && r.json && Array.isArray(r.json.result)) {
                 backoff = 5000;
                 webhookDone = false;
+                limit = Math.min(BATCH, limit * 2);
                 const list = r.json.result.filter((u) => u && isInt(u.update_id));
                 if (!list.length) continue;
                 let done = new Map();
                 try { done = await writeFirst(list); } catch (e) { log.error('tg_msg', { msg: String(e && (e.code || e.message) || e).slice(0, 60) }); }
-                list.forEach((u) => { st.state.offset = Math.max(st.state.offset, u.update_id + 1); });
+                st.state.offset = list[list.length - 1].update_id + 1;      // lower than before, too: else they would come again and again
+                st.state.heard = now();
                 await writeState();                                     // before the answers: a crash re-answers nothing twice
                 for (const u of list) {
                     try { await onMessage(u.message, u.update_id, done.get(u.update_id)); } catch (e) { log.error('tg_msg', { msg: String(e && (e.code || e.message) || e).slice(0, 60) }); }
@@ -444,7 +520,18 @@ function start(opts) {
                 continue;
             }
             if (r.status === 401) continue;
+            if (r.net === 'too_big') {                                      // less at once; one that is too big alone is passed over, or nothing after it would be read
+                if (limit > 1) limit = Math.floor(limit / 2);
+                else if (isInt(r.first)) {
+                    st.state.offset = r.first + 1;
+                    st.state.heard = now();
+                    await writeState();
+                    log.warn('tg_api', { method: 'getUpdates', result: 'skipped', code: 'too_big' });
+                } else await sleep(MIN);
+                continue;
+            }
             if (r.status === 409) {
+                await conflict();
                 if (!webhookDone) { webhookDone = true; await call('deleteWebhook', {}, 30000); }
                 st.warned409 = true;
                 await sleep(MIN);
@@ -456,13 +543,35 @@ function start(opts) {
         }
     }
 
-    /** mid: Telegram's number of the message, for the owner's replies to it. */
-    async function recordSent(id, ok, code, mid) {
-        st.sent.push(Object.assign({ id, at: now(), ok }, code !== undefined ? { code } : {}, isInt(mid) ? { mid } : {}));
+    /** 409: a webhook (it is taken away), or another program with this token. One alone may be our own last poll before a restart. */
+    async function conflict() {
+        const was = st.hit409, t = st.hit409 = now();
+        if (was === null || Math.abs(t - was) > CONFLICT_MS) return;
+        if (st.status.conflict === null || Math.abs(t - st.status.conflict) > HOUR) log.warn('tg_conflict', { msg: 'другая программа читает сообщения этого бота с тем же токеном' });
+        st.status.conflict = t;
+        await writeStatus();
+    }
+
+    /** mid: Telegram's number of the message, for the owner's replies to it; w: of which chat. */
+    async function recordSent(id, ok, code, mid, w) {
+        st.sent.push(Object.assign({ id, at: now(), ok }, code !== undefined ? { code } : {}, isInt(mid) ? { mid } : {}, w ? { w } : {}));
         if (st.sent.length > SENT_KEEP) st.sent = st.sent.slice(-SENT_KEEP);
-        if (ok) { st.status.sent_n++; st.status.last_ok = now(); } else st.status.failed_n++;
+        if (ok) {
+            st.status.sent_n++;
+            st.status.last_ok = now();
+            if (st.status.last_err === 'blocked') st.status.last_err = null;
+        } else st.status.failed_n++;
         await writeSent();                                              // before the queue file goes (receiver: no second message)
         await writeStatus();
+    }
+
+    const left = new Map();             // queue files that are done with and cannot be removed: name -> created
+
+    /** Out of the queue; when the disk refuses, it is remembered, or the message would go again at every pass. */
+    async function unqueue(name, msg) {
+        if (await IO.removeFile(queue, name).catch(() => false)) { left.delete(name); return; }
+        if (!left.has(name)) log.warn('tg_queue', { reason: 'remove', msg: 'на сервере: sudo chown -R 1000:1000 data' });
+        left.set(name, msg ? msg.created : undefined);
     }
 
     /** One pass over the queue: -> the pause before the next pass (ms). */
@@ -476,24 +585,39 @@ function start(opts) {
             if (st.closed || bad()) return 0;
             const id = name.slice(0, -5);
             const msg = await IO.readJson(path.join(queue, name), 64 * 1024);
+            // it went already, now or before a restart, and only its file is still there (a new message of the same name is younger)
+            if ((left.has(name) && left.get(name) === (msg ? msg.created : undefined)) || (msg && isNum(msg.created) && st.sent.some((x) => x.id === id && x.ok === true && x.at >= msg.created))) {
+                await unqueue(name, msg);
+                continue;
+            }
             const drop = async (code, result) => {
                 await recordSent(id, false, code);
-                await IO.removeFile(queue, name).catch(() => false);
+                await unqueue(name, msg);
                 log.warn('tg_send', { kind: id.split('-')[0], result, status: typeof code === 'number' ? code : null });
             };
             if (!msg || typeof msg.text !== 'string' || !msg.text) { await drop('bad', 'bad'); continue; }
             if (!isNum(msg.created) || now() - msg.created > (BRIEF_RE.test(id) ? HOUR : DAY)) { await drop('expired', 'expired'); continue; }
             if (st.chat.chat_id === null) return 0;                    // no chat: they wait (and expire after a day)
+            const to = st.chat.chat_id;
             const r = await call('sendMessage', {
-                chat_id: st.chat.chat_id, text: msg.text.slice(0, 4096), link_preview_options: { is_disabled: true }, disable_notification: msg.silent === true
+                chat_id: to, text: msg.text.slice(0, 4096), link_preview_options: { is_disabled: true }, disable_notification: msg.silent === true
             }, 30000);
             if (r.ok) {
-                await recordSent(id, true, undefined, r.json && r.json.result && r.json.result.message_id);
-                await IO.removeFile(queue, name).catch(() => false);
+                await recordSent(id, true, undefined, r.json && r.json.result && r.json.result.message_id, whereOf(to));
+                await unqueue(name, msg);
                 log.info('tg_send', { kind: id.split('-')[0], result: 'ok', sent_n: st.status.sent_n });
                 continue;
             }
             if (r.status === 429) return Math.min(HOUR, Math.max(1, r.retryAfter || 5) * 1000);
+            const moved = r.status === 400 && r.json && r.json.parameters && r.json.parameters.migrate_to_chat_id;
+            if (isInt(moved) && moved < 0 && to < 0 && moved !== to) {      // a group bound before 0.50.0 became a supergroup: the message goes there
+                if (sameChat(st.chat.chat_id, to)) {
+                    st.chat = Object.assign({}, st.chat, { chat_id: moved });
+                    await writeChat();
+                    log.info('tg_bind', { result: 'moved' });
+                }
+                return 0;
+            }
             if (r.status === 400) { await drop(400, 'refused'); continue; }
             if (r.status === 403) { st.status.last_err = 'blocked'; await drop(403, 'blocked'); continue; }
             if (r.status === 401) return 0;
@@ -554,6 +678,7 @@ function start(opts) {
         st.status.why = 'connecting';
         await writeStatus();
         log.info('tg_start', { version: VERSION, result: 'on' });
+        await applyControl(await readControl());                            // an unbinding that did not reach the disk: before a word goes out
         st.ready = true;
         await Promise.all([pollLoop(), queueLoop(), pulseLoop(), papers.loop()]);
     }
