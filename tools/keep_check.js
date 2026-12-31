@@ -974,6 +974,21 @@ async function checkNumbers() {
 /* ---------------- 13: the memory ---------------- */
 
 async function checkHeavy() {
+    // the container's memory: Node's heap ends well below it (compose.yaml mem_limit), and the full list of papers is made one at a time
+    const df = fs.readFileSync(path.join(ROOT, 'server', 'Dockerfile'), 'utf8'), heap = /CMD \["node", "--max-old-space-size=(\d+)"/.exec(df);
+    const has = /mem_limit: (\d+)m/.exec(fs.readFileSync(path.join(ROOT, 'server', 'compose.yaml'), 'utf8').split(/^ {2}receiver:/m)[1]);
+    ok(heap && has && +heap[1] <= +has[1] * 0.65 && /MALLOC_ARENA_MAX=2/.test(df), '13 the receiver\'s heap ends well below the memory of its container', [heap && heap[1], has && has[1]]);
+    const turns = new (require(path.join(ROOT, 'server', 'lib', 'turns.js')).Turns)(1, 200), res = () => new (require('events').EventEmitter)(), r1 = res(), got = [];
+    await turns.take(r1);
+    const t2 = turns.take(res()).then(() => got.push(2)), t3 = turns.take(res()).then(() => got.push(3));
+    await new Promise((r) => { setTimeout(r, 50); });
+    const none = got.length, awake = setTimeout(() => {}, 10000);          // (the turn's own timer keeps no process alive)
+    r1.emit('finish');
+    await t2;
+    const one = got.length;
+    await t3;
+    clearTimeout(awake);
+    ok(none === 0 && one === 1 && got.join() === '2,3', '13 a heavy answer waits for the one before it, and somebody who never reads his gives the turn back', [none, one, got]);
     const Fit = lib('keep_fit'), probe = path.join(tmpDir(), 'probe.js');
     fs.writeFileSync(probe, "const F=require(" + JSON.stringify(path.join(ROOT, 'server/lib/keep_fit.js')) + "),n=1e6,rep=(f,n)=>Array.from({length:n},(_,i)=>f(i)).join(',');const S={lists:()=>'['+'[],'.repeat(n)+'[]]',objects:()=>'['+'{},'.repeat(n)+'{}]',numbers:()=>'['+'1,'.repeat(3*n)+'1]',names:()=>'{'+rep(i=>'\"k'+i+'\":1',n/2)+'}',text:()=>'{\"a\":\"'+'x'.repeat(2e7)+'\"}',wide:()=>'{\"a\":\"'+'x'.repeat(2e7)+'\\u0436\"}',escaped:()=>'{\"a\":\"'+'x'.repeat(2e7)+'\\\\u0436\"}',words:()=>'['+rep(i=>'\"'+i.toString(36)+'\"',n)+']',unlike:()=>'['+rep(i=>'{\"a'+i.toString(36)+'\":0}',n/4)+']',mixed:()=>'['+rep(i=>'{'+Array.from({length:18},(_,k)=>k).filter(k=>i>>k&1).map(k=>'\"n'+k+'\":1.5').join(',')+'}',131072)+']',trips:()=>'{'+rep(i=>'\"2025-'+i+'\":{\"basis\":{\"segs\":5,\"last\":4,\"final\":true},\"at\":1796803'+i+'00,\"sort\":17968'+i+'900000,\"complete\":\"final\",\"dist_km\":4.1,\"drive_ms\":297600,\"g\":null,\"runs\":[],\"n\":0}',20000)+'}'};const b=Buffer.from(S[process.argv[2]]());const used=()=>{gc();gc();const u=process.memoryUsage();return u.heapUsed+u.external};const m=used();globalThis.kept=(()=>{const t=b.toString('utf8');return [t,JSON.parse(t)]})();const got=used()-m;console.log(JSON.stringify([F.weightOf(b),got]))");
     for (const s of ['lists', 'objects', 'numbers', 'names', 'text', 'wide', 'escaped', 'words', 'unlike', 'mixed', 'trips']) {
@@ -1706,6 +1721,7 @@ async function main() {
     if (process.argv.indexOf('--kill') > 0) return kill(process.argv[process.argv.indexOf('--kill') + 1], Number(process.argv[process.argv.indexOf('--kill') + 2]));
     for (const x of ['--serve', '--die']) if (process.argv.indexOf(x) > 0) return serve(process.argv[process.argv.indexOf(x) + 1], x === '--die');
     const t0 = Date.now(), b = process.argv.indexOf('--big');
+    process.exitCode = 1;           // (a check that waits for nothing ends Node without a word: that is not a pass)
     const parts = b > 0 ? [() => big(Number(process.argv[b + 1]) || 1000)] : [checkOut, checkIn, checkWhole, checkHarm, checkWho, checkAway, checkStuck, checkCut, checkDeath, checkPing, checkBridge, checkNames, checkTake, checkReadme, swift, checkFit, checkNumbers, checkHeavy, checkSingly, checkWriters, checkDisk, checkClock, checkColumns, checkBounds, checkRecount, checkSaid, checkShapes];
     const only = process.argv.indexOf('--only') > 0 ? process.argv[process.argv.indexOf('--only') + 1].split(',') : null;          // (names of these functions; most need checkOut before them)
     for (const f of only ? parts.filter((x) => only.indexOf(x.name) >= 0 || x === swift) : parts) {

@@ -821,6 +821,7 @@ async function make(ctx) {
         for (const v of all) {
             if (closed || gone >= batch || (gone && Date.now() - t0 > workMs)) break;
             if (gone++) await new Promise((r) => { setTimeout(r, Math.min(REST_MS, Math.max(5, spent / 2))); });
+            await ctx.filesCounted;         // (keep_web.js: «Данные» counts its files now; null else)
             if (closed) break;
             const key = v.car + '/' + v.trip, t1 = Date.now();
             try {

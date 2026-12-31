@@ -102,10 +102,10 @@ async function make(ctx) {
         return Math.min(cfg.maxBytes, free === null ? Infinity : Math.max(0, free - cfg.minFree));
     }
 
-    // every file is counted for the page: once for all who ask now, and the look in the background waits for it
+    // every file is counted for the page: once for all who ask now; the look in the background and the reports' recount (report_web.js) wait for it
     let counted = null;
     const count = () => {
-        if (!counted) { const p = Map1.own(root), end = () => { counted = null; }; counted = p.then(end, end); counted.own = p; }
+        if (!counted) { const p = Map1.own(root), end = () => { counted = ctx.filesCounted = null; }; counted = ctx.filesCounted = p.then(end, end); counted.own = p; }
         return counted.own;
     };
 

@@ -68,9 +68,9 @@ The page looks through the files in the background when it is opened (trips that
 **The biggest file of each kind** (`keep_fit.js` KINDS): `trip.json` 4 MiB, a minute's summary 2, `papers/index.json` 8, `me.json` 1, the other lists of the papers 8, `index.json`, `health.json` and `tyres.json` of a car 32, its other
 lists 4, a trip's report 512 KiB, `prices_seen.json` 4 KiB, `bmw_faults.json` and `mine.json` 256 KiB, `faults/` 512 KiB, a RaceBox `info.json` 256 KiB and `summary.json` 8 MiB, a dashboard 256 KiB, his cameras 4 MiB, his marks 16, anything that is no JSON 64. Also at most 32 MiB of memory for one JSON, and
 48 for all that the receiver holds at once (the lists, and some 3 KB for each trip): letters (twice as much when one of them is not Latin), lists, objects, values, names, and every new row of names are counted
-(`tools/keep_check.js` section 13 holds that against what Node takes). 5000 trips and 800 papers are some 28 MiB of the 48; the reports of 11 000 trips fit into the 32. Measured in the container with its 256 MB: the worst that is let in takes some 210 MB, 3000 trips and 600 papers 140.
+(`tools/keep_check.js` section 13 holds that against what Node takes). 5000 trips and 800 papers are some 28 MiB of the 48; the reports of 11 000 trips fit into the 32. Measured in the container with its 256 MB, twenty requests at once for five minutes: the worst that is let in took it to 222 MB (file cache not looked at), a made-up owner of 3000 trips and 300 papers to some 215.
 
-**A page never holds the memory alone.** The pages and routes that open the big lists are made two at a time (`lib/turns.js`, `HEAVY` in `receiver.js`), the others wait their turn; a turn ends when the answer has left, or after 10 s. Downloads, the map, the car's uploads and its own
+**A page never holds the memory alone.** The pages and routes that open the big lists are made two at a time (`lib/turns.js`, `HEAVY` in `receiver.js`), and the list of the papers, 10 MB when it is full, one at a time; the others wait their turn, and a turn ends when the answer has left, or after 10 s. Node's heap ends at 160 MB and the C library keeps less of what is freed (`server/Dockerfile`): without that a made-up list of 1226 papers of 60 lines each got the server killed at twenty requests at once. Downloads, the map, the car's uploads and its own
 questions do not stand in that line.
 
 **`*.bad`**, a broken file of his that the server put aside (`papers/*.json.bad`, `prices.json.bad`, `wheels.json.bad`), stays here: papers and lines that he deleted since may be in it. The page names them (`aside`). A
@@ -103,7 +103,7 @@ Just before anything is put in its place, with the modules stopped, the server i
 own papers and prices go, and never past the clock. (So a message that the bridge of this same server sends once more may be taken twice rather than never.)
 
 The new server counts the reports again and sends no message about an old trip: 20 s of work, a breath, and on, with a pause after each trip so that the pages stay quick (REPORTS.md). Until it is done «Данные», «Рекорды», «Техсостояние» and the page of a
-trip say that the numbers are not whole yet and how many trips are left (`counting`). 2850 trips took 10 minutes in the 256 MB container on a Mac, the first two of them the pause after a start; no page but «Данные» took over 0.7 s meanwhile. A small server takes longer.
+trip say that the numbers are not whole yet and how many trips are left (`counting`). 2850 trips took 7 minutes in the 256 MB container on a Mac, the first two of them the pause after a start; no page but «Данные» took over 0.7 s meanwhile. «Данные» counts 25 000 files each time it is opened: 1 to 3 s there, and the recount stands still for it. A small server takes longer.
 
 **A recording that is cut** (a `.csv.gz` or a RaceBox source that ends in the middle) goes along as it is; the page names it before the download (`cut`). A page speaks of files in words (`lib/keep_words.js`: «запись поездки 05.11.2026, 10:00»); the place on the disk is said only
 where he has to go there himself, at the end.
