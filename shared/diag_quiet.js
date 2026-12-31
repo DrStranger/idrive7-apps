@@ -20,8 +20,9 @@
  *
  * The files are only looked at (lstat, never opened), and only while the car stands with the engine off. Anybody may have written them: at
  * worst the readouts pause in a parked car for as long as somebody keeps changing them. How old a change is: by the file's time when it is seen
- * first (one from the future, by a clock set back since, is new, once), from then on by the steady clock and /proc/uptime, the older of the
- * two counts: the steady clock stands still while the head unit sleeps, and a file from last night must not count in the morning.
+ * first, before now or after it (then the clock was set back since: WORK_MS off or more, it is no change of now), from then on by the steady
+ * clock and /proc/uptime, the older of the two counts: the steady clock stands still while the head unit sleeps, and a file from last night
+ * must not count in the morning.
  * Never throws. Plain Node 8 (the car's 8.16.2).
  */
 const fs = require('fs');
@@ -85,7 +86,7 @@ class DiagQuiet {
             const t = st.mtime.getTime(), sig = [st.ino, st.size, t].join(':');
             let s = this.seen[f];
             if (!s || s.sig !== sig) {
-                const age = Math.max(0, this.now() - t);
+                const age = Math.abs(this.now() - t);
                 s = this.seen[f] = { sig, at: age < WORK_MS ? this._at(age) : null };
             }
             if (!s.at) return;

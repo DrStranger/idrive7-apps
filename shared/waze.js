@@ -59,7 +59,7 @@ const STATUS_PATH = '/run/waze-on-cluster/status.json';
 const CONTROL_PATH = '/dev/shm/waze-on-cluster/ctl.sock';
 const STATUS_MAX = 262144;
 const POLL_MS = 1000;
-const STALE_MS = 10000;          // a "showing" status file older than this: the render hangs (a steady line keeps its time)
+const STALE_MS = 10000;          // a "showing" status file whose time is further from now than this: the render hangs (a steady line keeps its time)
 const RETRY_MS = 5000;           // between two sends (busy, error, or waiting for the status to show the switch)
 const LINGER_MS = 800;           // how long we stay connected after the command (its answer, then close)
 const IGNORED_SENDS = 4;         // "start panel" taken this many times running and the map never moved: not supported
@@ -148,7 +148,7 @@ class Waze {
         this._refresh();
     }
     /** The last line speaks of now, not of before _expect(). */
-    _since() { return this.lineAt > this.since.at + STRICT_SINCE_MS || mono() - this.since.mono >= STRICT_WAIT_MS; }
+    _since() { return (this.lineAt > this.since.at + STRICT_SINCE_MS && this.lineAt <= Date.now() + STRICT_SINCE_MS) || mono() - this.since.mono >= STRICT_WAIT_MS; }
 
     /** hud.js, after the service's hello: whether it hosts from layers (host_layers 1). */
     hosting(on) {
@@ -234,7 +234,7 @@ class Waze {
         fs.stat(this.statusPath, (err, st) => {
             if (err) { this.turn = null; return this._update(null); }
             this.lineAt = st.mtime.getTime();
-            const old = Date.now() - this.lineAt > STALE_MS;
+            const old = Math.abs(Date.now() - this.lineAt) > STALE_MS;       // (also one from the future: the clock was set back since)
             // (not readFile: a pipe there would hold one of Node's four disk threads for ever, one more at every poll)
             Plain.readLater(this.statusPath, STATUS_MAX, (r) => {
                 let s = null;

@@ -5217,7 +5217,7 @@ class HudApp {
             if (w.tone === 'demo') { tone = DEMO_AMBER; fresh = true; }  // the demo show's DEMO tag
             if (w.tone === 'verdict' && this.score.last) {
                 tone = VERDICT[this.score.last.verdict] || this.theme.fg;
-                fresh = now - this.score.last.at < 2500;
+                fresh = this.score.isNew(now);
             }
             const key = s + '|' + tone + '|' + fresh;
             if (!force && key === x.last) return;

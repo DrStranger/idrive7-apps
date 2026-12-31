@@ -18,7 +18,8 @@
  *
  * Redline's own values, when it runs: Redline writes /dev/shm/redline/shift.json (Redline 2.0.28+, bimmer-lab/apps#4)
  * with its shift point for the gear (learned per gear from the torque curve) and its last graded shift. While that
- * file is under 3 s old, the shift point and the last shift come from it; else from the rules above.
+ * file's time is within 3 s of now, the shift point and the last shift come from it; else from the rules above. Every app can
+ * write there: a file with a value that Redline cannot mean or this app cannot draw (shareOf) is no file.
  *
  *   const score = new ShiftScore(car, () => ({ redline, shiftBefore, coldGuard, mode, engineMax }), log)   // mode: 'D' / 'S' / 'M' / null
  *   score.shiftPoint(oil) -> { rpm, cold }
@@ -54,9 +55,29 @@ const GRADE_FROM = 1500;       // rpm under the shift point below which a shift 
 const SHARE_FILE = path.join(process.env.REDLINE_SHARE_DIR || '/dev/shm/redline', 'shift.json');
 const SHARE_FRESH_MS = 3000, SHARE_MAX = 65536;
 const SHARE_READ_MS = 500;     // read the file at most this often
+const POINT_MIN = 2500;        // rpm: no shift point is lower, Redline's or ours
+const LEAD_MAX = 600;          // ms: the longest reaction time the cue knows (shift_cue.js)
+const NEW_MS = 2500;
+const TEXT_MAX = 8, GEAR_MAX = 10;   // «COLD REV», the longest verdict there is room for; the gears
 const isNum = (v) => typeof v === 'number' && isFinite(v);
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const graded = (v) => v !== 'CRUISE' && v !== 'AUTO';
+
+/**
+ * Redline's file as read, or null when it is not one: a time and, where they are there, a shift point (0: none now) from POINT_MIN to the end of
+ * the rev scale (top), a reaction time of 0 to LEAD_MAX, and a last shift with its rpm, its gears and a verdict that can be drawn.
+ */
+function shareOf(j, top) {
+    const no = (x) => x === undefined || x === null, within = (x, a, b) => isNum(x) && x >= a && x <= b;
+    const gear = (g) => no(g) || (typeof g === 'number' ? within(g, 0, GEAR_MAX) : typeof g === 'string' && g.length <= 2);
+    if (!j || typeof j !== 'object' || j.v !== 1 || !isNum(j.t)) return null;
+    if (!no(j.shiftNow) && j.shiftNow !== 0 && !within(j.shiftNow, POINT_MIN, top)) return null;
+    if (!no(j.leadMs) && !within(j.leadMs, 0, LEAD_MAX)) return null;
+    const l = j.lastShift;
+    if (no(l)) return j;
+    if (typeof l !== 'object' || !(no(l.at) || isNum(l.at)) || !(no(l.rpm) || within(l.rpm, 0, 9999)) || !gear(l.from) || !gear(l.to)) return null;
+    return no(l.verdict) || (typeof l.verdict === 'string' && l.verdict.length <= TEXT_MAX) ? j : null;
+}
 
 class ShiftScore {
     constructor(car, opts, log) {
@@ -81,11 +102,10 @@ class ShiftScore {
     /** Redline's shift.json while it is fresh, else null. Never throws. */
     redline() {
         const now = Date.now();
-        if (now - this.shareRead >= SHARE_READ_MS) {
+        if (Math.abs(now - this.shareRead) >= SHARE_READ_MS) {
             this.shareRead = now;
             try {
-                const j = Plain.parse(Plain.read(SHARE_FILE, SHARE_MAX, { folder: true }).buf);      // (every app can write there)
-                this.share = j && j.v === 1 && isNum(j.t) ? j : null;
+                this.share = shareOf(Plain.parse(Plain.read(SHARE_FILE, SHARE_MAX, { folder: true }).buf), Math.ceil(this.opts().redline / 1000) * 1000);
                 const l = this.share && this.share.lastShift;
                 if (l && isNum(l.at) && isNum(l.rpm) && typeof l.verdict === 'string' && graded(l.verdict)) this.shareLast = l;
             } catch (e) { this.share = null; }
@@ -102,6 +122,9 @@ class ShiftScore {
     get last() {
         return (this.redline() && this.shareLast) || this.own;
     }
+
+    /** The last shift is of this moment: told in full colour. (Redline's has a time of its own: not one still to come, by a clock set back.) */
+    isNew(now) { const l = this.last; return !!l && Math.abs(now - l.at) < NEW_MS; }
 
     _normal() { const o = this.opts(); return Math.max(2500, o.redline - o.shiftBefore); }
 
@@ -126,7 +149,7 @@ class ShiftScore {
     /** The shift point right now: Redline's for this gear while its file is fresh, else our own. */
     shiftPoint(oil) {
         const s = this.redline();
-        if (s && isNum(s.shiftNow) && s.shiftNow > 0) return { rpm: s.shiftNow, cold: !!s.cold };
+        if (s && isNum(s.shiftNow) && s.shiftNow > 0) return { rpm: Math.round(s.shiftNow), cold: !!s.cold };
         return this._ownPoint(oil);
     }
 

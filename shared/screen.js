@@ -7,11 +7,13 @@
  * Cat Clusters: two apps writing one file overwrite each other, and the other side acts on claims not meant for it.
  *
  * Each side writes <dir>/<me>.json about every 2 s: { on, claim, at }. "on": it is drawing a theme or layout now.
- * "claim": when the driver last took the screen for it on its page (Date.now(), 0 = never since it started).
+ * "claim": when the driver last took the screen for it on its page (Date.now(), 0 = never since it started): so it is a whole
+ * number and never later than the file. Any other one (timeOf) is no claim, neither now nor once that moment has come.
  * Each side reads the other's file. A claim from the other side that is newer than our own makes us step aside:
  * we draw nothing ("yielded") until the driver picks a theme or layout on our own page again (claim()). The
- * yield is saved in <dataDir>/screen.json (the engine's own data folder), so it survives a restart of the unit
- * (the files in /dev/shm don't).
+ * yield is saved in <dataDir>/screen.json (the engine's own data folder) with the claim it is for, so it survives a restart
+ * of the unit (the files in /dev/shm don't). One kept by 0.45.3 or older has no claim in it: it is obeyed, unless the other
+ * side's file still has a claim that is none.
  * The page asks first (page.js, "Turn HUD off?"); otherOn() says whether there is anything to ask about.
  * cluster-render 0.5.1+ gives the panel its own scene id (0x10004f8; the HUD keeps 0x1000400), so both can show at
  * once: while either side sees that in cluster-render's status ("apart" in its file), neither steps aside (Nov 11 2026).
@@ -28,8 +30,12 @@ const Plain = require('./plain_file');
 const DIR = '/dev/shm/bimmer-lab';
 const BEAT_MS = 2000;
 const FILE_MAX = 4096;
-const FRESH_MS = 7000;           // the other side's file older than this: it isn't running
+const FRESH_MS = 7000;           // the time of the other side's file this far from now: it isn't running
+const TIME_MAX = 8.64e15;        // the last moment there is (Date)
 const NAMES = { cluster: 'The cluster theme', hud: 'The HUD' };   // what the other side is called on the page and in the log
+
+/** A claim as the protocol has it: 0, or a moment in whole ms up to max; else null. */
+const timeOf = (v, max) => (typeof v === 'number' && Math.floor(v) === v && v >= 0 && v <= max ? v : null);
 
 class Screen {
     /**
@@ -51,8 +57,14 @@ class Screen {
         this.claimAt = 0;
         this.seen = null;            // the other app's last claim we know about (null: not read yet)
         this.peer = null;            // its last file: { on, claim, at } or null
+        this.odd = null;             // the last value there that was no claim
         this.yielded = false;
-        try { this.yielded = JSON.parse(fs.readFileSync(this.memo, 'utf8')).yielded === true; } catch (e) { /* first run */ }
+        this.unsaid = false;         // the yield was kept without its claim (0.45.3 or older)
+        try {
+            const m = JSON.parse(fs.readFileSync(this.memo, 'utf8'));
+            this.unsaid = m.yielded === true && m.claim === undefined;
+            this.yielded = this.unsaid || (m.yielded === true && timeOf(m.claim, TIME_MAX) > 0);
+        } catch (e) { /* first run */ }
     }
 
     start() {
@@ -87,21 +99,31 @@ class Screen {
         try {
             const f = path.join(this.dir, this.other + '.json');
             const st = fs.lstatSync(f);
-            if (Date.now() - st.mtime.getTime() < FRESH_MS) p = Plain.parse(Plain.read(f, FILE_MAX, { folder: true }).buf);
+            if (Math.abs(Date.now() - st.mtime.getTime()) < FRESH_MS) p = Plain.parse(Plain.read(f, FILE_MAX, { folder: true }).buf);
         } catch (e) { p = null; }
-        this.peer = p && typeof p === 'object' ? { on: p.on === true, claim: Number(p.claim) || 0, apart: p.apart === true } : null;
-        const claim = this.peer ? this.peer.claim : 0;
+        let claim = 0, strange = false;
+        if (p && typeof p === 'object' && p.claim !== undefined) {
+            claim = timeOf(p.claim, Date.now() + FRESH_MS);
+            if (claim === null) {
+                if (this.odd !== p.claim) this.log.warn('screen: ' + this.otherName + ': its file has no moment of a claim, left alone');
+                this.odd = p.claim;
+                claim = 0;
+                strange = true;
+                if (this.seen === null && this.unsaid && this.yielded) this._setYield(false);       // most likely what the last run stepped aside for
+            } else if (claim === this.odd) claim = 0;
+        }
+        this.peer = p && typeof p === 'object' ? { on: p.on === true, claim, apart: p.apart === true } : null;
         if (this.together() && this.yielded) {
             this.log.info('screen: the cluster and the HUD can show at once now, ' + this.otherName + ' no longer has to have it alone');
             this._setYield(false);
         }
-        if (this.seen === null) { this.seen = claim; return; }      // there before we started
+        if (this.seen === null) { if (!strange) this.seen = claim; return; }      // there before we started
         if (claim > this.seen) {
             this.seen = claim;
             if (this.together()) return;
             if (claim > this.claimAt && !this.yielded) {
                 this.log.info('screen: ' + this.otherName + ' took the screen, stepping aside');
-                this._setYield(true);
+                this._setYield(true, claim);
             }
         }
     }
@@ -113,10 +135,11 @@ class Screen {
             JSON.stringify({ on: on === true, claim: this.claimAt, at: Date.now(), apart: this.apart() === true }), 0o666));
     }
 
-    _setYield(on) {
+    _setYield(on, claim) {
         if (on === this.yielded) return;
         this.yielded = on;
-        if (this.memo) { try { fs.writeFileSync(this.memo, JSON.stringify({ yielded: on })); } catch (e) { this.log.warn('screen: cannot save ' + this.memo); } }
+        this.unsaid = false;
+        if (this.memo) { try { fs.writeFileSync(this.memo, JSON.stringify(on ? { yielded: true, claim } : { yielded: false })); } catch (e) { this.log.warn('screen: cannot save ' + this.memo); } }
         this.onChange();
     }
 }

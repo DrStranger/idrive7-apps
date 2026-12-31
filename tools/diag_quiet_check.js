@@ -112,8 +112,10 @@ async function rule() {
         c.put('out.json', W0 - 20 * MIN); ok(!c.q.held(), 'a file of 20 min ago, seen first now: not held');
         c.put('out.json', W0 - 3 * MIN); ok(c.q.held(), 'one of 3 min ago: held');
         c.go(3.1 * MIN); ok(!c.q.held(), '... for the 3 min that are left');
-        c.put('pack.json', c.wall + 400 * 86400000); ok(c.q.held(), 'one from next year (the clock was set back since): new, once');
-        c.go(6.1 * MIN); ok(!c.q.held(), '... and over after 6 min, though its time is still to come');
+        c.put('pack.json', c.wall + 400 * 86400000); ok(!c.q.held(), 'one from next year (the clock was set back since) says nothing of now: not held');
+        c.go(6.1 * MIN); ok(!c.q.held(), '... nor 6 min later');
+        c.put('pack.json', c.wall); ok(c.q.held(), '... and written anew: held');
+        c.go(6.1 * MIN); ok(!c.q.held(), '... for its 6 min');
         c.go(1000 * MIN); ok(!c.q.held(), '... for good');
     }
     {

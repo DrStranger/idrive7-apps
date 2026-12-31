@@ -1091,4 +1091,5 @@ Page.BODY = BODY;
 Page.MODES = MODES;
 Page.chevron = chevron;
 Page.check = check;
+Page.VIEWS = VIEWS;                     // what can be opened, whichever file it is in: whole once a page is made (tools/ceiling_check.js counts it)
 module.exports = Page;

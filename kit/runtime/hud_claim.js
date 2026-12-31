@@ -6,7 +6,8 @@
  * for the HUD (Redline) takes it over until the car is switched off, then the standing app has it again.
  *
  *   - An app holding the HUD keeps a claim, /dev/shm/mgu-hud/<id>, touched every 2 s. It is on tmpfs, so a
- *     head-unit start clears it; a claim not touched for 6 s (its app stopped) counts for nothing.
+ *     head-unit start clears it; a claim whose file's time is 6 s or more from now counts for nothing: its app stopped,
+ *     or the clock was set back since.
  *   - The standing app gives way while another app's claim is fresh (HudClaim.others).
  *   - The standing app says it is there and on in /dev/shm/mgu-hud/<id>.standing ({"on": true}); an app that
  *     takes the HUD over turns its own HUD off again at the car's switch-off or the head unit's next start,
@@ -14,8 +15,9 @@
  *   - Where /dev/shm/mgu-hud cannot be written, nothing counts as a new start (thisBoot() is true): nothing is
  *     handed back for want of a claim file.
  *
- *   - Every app can write there, so plain_file.js reads and writes: a pipe, a link, a folder in a file's place is no claim,
- *     and a folder of more than DIR_MAX bytes (hundreds of names) holds none.
+ *   - Every app can write there, so plain_file.js reads and writes: a pipe, a link, a folder in a file's place is no claim.
+ *     A folder of more than DIR_MAX bytes (hundreds of names) is not listed, for that would take as long as somebody likes: then
+ *     only the names in KNOWN are looked at, and those that held the HUD here before (NAMES_MAX of them), each by itself.
  *
  *   const claim = new HudClaim(id, log)
  *   claim.hold(on)                    take the HUD (true) or give it back
@@ -32,8 +34,10 @@ const Plain = require('./plain_file');
 const writeWhole = (file, text) => folder() || Plain.write(file, file + '.' + process.pid + '.tmp', text, 0o644);
 
 const DIR = process.env.MGU_HUD_CLAIMS || '/dev/shm/mgu-hud';
-const TOUCH_MS = 2000, FRESH_MS = 6000, FILE_MAX = 4096, DIR_MAX = 8192;
+const TOUCH_MS = 2000, FRESH_MS = 6000, FILE_MAX = 4096, DIR_MAX = 8192, NAMES_MAX = 16;
 const STANDING = '.standing';
+/** The ids that use this folder: Redline, and the HUD of Cat Clusters under the name it has had since it was an app of its own. */
+const KNOWN = ['redline', 'idrive_hud_widgets'];
 
 /*
  * The claims' folder, made if it is not there. Every app writes in it, each as its own user, so it is opened as /tmp is
@@ -41,9 +45,14 @@ const STANDING = '.standing';
  * in its place is no folder. -> null or the code
  */
 const folder = () => Plain.folder(DIR, 0o1777, { any: true });
-/** The names in it; none when it is a link, or full of hundreds. */
-function namesIn() {
-    try { const st = fs.lstatSync(DIR); return st.isDirectory() && st.size <= DIR_MAX ? fs.readdirSync(DIR) : []; } catch (e) { return []; }
+const met = [];                      // other ids that held the HUD while this process ran
+/** The names in it (end: each known id with it); none when it is a link; full of hundreds: the ones known by name. */
+function namesIn(end) {
+    try {
+        const st = fs.lstatSync(DIR);
+        if (!st.isDirectory()) return [];
+        return st.size <= DIR_MAX ? fs.readdirSync(DIR) : KNOWN.concat(met).map((n) => n + (end || ''));
+    } catch (e) { return []; }
 }
 const readIn = (name) => Plain.parse(Plain.read(path.join(DIR, name), FILE_MAX, { folder: true }).buf) || {};
 
@@ -83,7 +92,9 @@ class HudClaim {
         return namesIn().filter((n) => {
             if (n === id || n.endsWith(STANDING) || n.endsWith('.tmp')) return false;     // .tmp: a claim being written
             try {
-                return now - fs.lstatSync(path.join(DIR, n)).mtimeMs < FRESH_MS && readIn(n).held === true;
+                if (!(Math.abs(now - fs.lstatSync(path.join(DIR, n)).mtimeMs) < FRESH_MS) || readIn(n).held !== true) return false;
+                if (KNOWN.indexOf(n) < 0 && met.indexOf(n) < 0 && met.length < NAMES_MAX) met.push(n);
+                return true;
             } catch (e) { return false; }
         });
     }
@@ -94,7 +105,7 @@ class HudClaim {
     }
 
     static standingOn(id) {
-        return namesIn().some((n) => n.endsWith(STANDING) && n !== id + STANDING && readIn(n).on === true);
+        return namesIn(STANDING).some((n) => n.endsWith(STANDING) && n !== id + STANDING && readIn(n).on === true);
     }
 }
 

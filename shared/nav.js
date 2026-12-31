@@ -628,7 +628,7 @@ function fromWoc(st, now, at) {
     const age0 = st.turn_age_ms;
     if (typeof age0 !== 'number' || !isFinite(age0) || age0 < 0) return null;
     const t = typeof now === 'number' ? now : Date.now();
-    const written = typeof at === 'number' && isFinite(at) ? Math.max(0, t - at) : 0;
+    const written = typeof at === 'number' && isFinite(at) ? Math.abs(t - at) : 0;
     const age = age0 + written;
     if (age >= STALE_MS) return null;
     const k = WOC_KINDS[name] || { kind: 'follow', dir: name.replace(/[^a-z0-9_]/g, '').slice(0, 24) || 'other' };
@@ -726,7 +726,7 @@ function routeOf(w, wallNow, opts) {
         const m = mOwn ? w.turn_m : d ? q4(d.m) : null;
         const step = d ? d.step : exact ? 10 : null;
         const ageOwn = mOwn && finite(w.turn_m_age_ms) && w.turn_m_age_ms >= 0 ? w.turn_m_age_ms : a0;
-        const written = finite(wallNow) && finite(w.at) ? Math.max(0, wallNow - w.at) : 0;
+        const written = finite(wallNow) && finite(w.at) ? Math.abs(wallNow - w.at) : 0;         // (abs: the clock may have been set back since)
         const angle = v2 ? wocDeg(w.turn_angle) : null;
         let exitDeg = null;
         if (kind === 'roundabout') exitDeg = v2 && angle !== null ? angle : wocDeg(w.turn_exit_deg);

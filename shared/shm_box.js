@@ -41,10 +41,10 @@ function readBoot() {
 }
 /** The folder all of it is under (tests: another one). */
 const base = () => process.env.CAT_LINK_SHM || '/dev/shm';
-/** ms since { t_mono, t_up }: the older of the two; negative: from the future. */
+/** ms since { t_mono, t_up }: the older of the two; negative: from the future, by either of them. */
 function ageOf(o, mono, up) {
-    const a = mono - o.t_mono;
-    return isNum(o.t_up) && isNum(up) ? Math.max(a, up - o.t_up) : a;
+    const a = mono - o.t_mono, b = isNum(o.t_up) && isNum(up) ? up - o.t_up : a;
+    return Math.min(a, b) < -FUTURE_MS ? Math.min(a, b) : Math.max(a, b);
 }
 
 class BoxOut {

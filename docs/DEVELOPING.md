@@ -328,15 +328,22 @@ logged and does not count. A drive's line in the log: `cams beside Cat Link: 5 t
 node tools/link_check.js                      # the files, the grant, the cameras, the values, the services, the real recorder and cameras at rest (ROOT=<tree>: of another tree)
 node tools/link_life_check.js [--n=500] [--seed=1000] [--one=SEED -v]     # two processes, random starts, kills, freezes, sleeps, presses, lies in /dev/shm
 node tools/planted_check.js [--only=words]    # a pipe, links, folders, /dev/zero, 50 MB at every name in the open folders, before the start and while running
+node tools/said_check.js         # a plain file with a wrong word: dated ahead or behind, numbers nobody can draw, 5,000 names beside a real claim on the HUD
 ```
 
 **Files where every app can write** (`/dev/shm`): only through `kit/runtime/plain_file.js` (`shared/plain_file.js` for the files of `shared/`), never `fs.readFile` or `fs.writeFile`. A pipe planted at such a name would stop the main
-thread for ever, a link would send our bytes elsewhere. What can't be written is left out, counted, said once in the log and written at the next turn. A new name there gets a part in `tools/planted_check.js`.
+thread for ever, a link there would send our bytes elsewhere. What can't be written is left out, counted, said once in the log and written at the next turn. A new name there gets a part in `tools/planted_check.js`.
+It covers what stands **at the name**, not the folder: an app that made `bimmer-lab` or `mgu-hud` before us owns it, and can put a link in the folder's place between our look and our open. Then one write of ours goes to a folder of its choice,
+under our fixed names only (`cluster.json`, `hud.json`, `<id>.standing`). Closing that needs `/proc/self/fd` at every turn of the HUD: left open on purpose.
+**The time of another app's file** is taken two-sided: fresh is a difference to now under the limit, before or after. A file from the future is a clock set back since, and one-sided it would be fresh for as long as that date lies ahead.
+**A number or a text in it** is held to what its app can mean and we can draw (`shift_score.js` `shareOf`, `screen.js` `timeOf`, `cams_remote.js`); else the file, or that claim, counts as not there.
+Known and left: `given.json` on the flash is read plainly, so a pipe at that very name would stop the start. Only a program of our own user can make one.
 
 ## The ceiling (0.46.0)
 
 Cat Clusters does not grow. `tools/ceiling.json` has the number of its views, of its settings with a row, and the bytes of its package unpacked; `kit/tools/build.py` runs `tools/ceiling_check.js` on what it is about to pack
-and stops when one of them is over (the Store's build on the car has no `tools/` and skips it). The bytes are our own files only, without BMW's SDK, of the default build; `--language ru` is held to the views and settings.
+and stops when one of them is over (the Store's build on the car has no `tools/` and skips it); a build that stops leaves no package of its version from an earlier one. A view counts from whichever file it comes: the check makes the page and asks
+what it has registered (`Page.VIEWS`). The bytes are our own files only, without BMW's SDK, of the default build; `--language ru` is held to the views and settings.
 
 How the number of bytes is changed:
 1. build `cat_clusters`; the line `ceiling:` says its size. Write it with the version into `"set"`, and the size rounded up to the next 20,000 into `"bytes"`.

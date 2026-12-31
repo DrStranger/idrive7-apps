@@ -1,8 +1,14 @@
 'use strict';
 /**
  * plain_file.js - reading and writing files where every app of the car can put something (/dev/shm and the like): the one way to do it.
- * Whatever stands at the name (a pipe, a device, a link, a folder, 50 MB, somebody else's file), nothing here waits for it, follows it or
- * reads it whole: at worst the file counts as not there, or this write is left out and the next one tries again.
+ * What holds, whatever stands at the name (a pipe, a device, a link, a folder, 50 MB, somebody else's file):
+ *   - nothing here waits for it: an open never blocks;
+ *   - a link at the name, or at the name of the temporary file, is never followed; only a plain file is opened, and one made here is new;
+ *   - no more than max bytes are read;
+ *   - at worst the file counts as not there, or this write is left out: its code comes back, and the caller writes again at its next turn.
+ * What does not hold: the FOLDER is looked at first and the file is then opened by its path. An app that owns the folder (it made it before us:
+ * bimmer-lab, mgu-hud) and puts a link in the folder's own place just between the two gets that one read or write somewhere else, where our user
+ * may write and under our fixed names only (cluster.json, hud.json, <id>, <id>.standing and their .tmp). Folders of our own user are not open to it.
  *
  *   folder(dir, mode, { any, uid, fs })     -> null, or why not: 'notdir' (a link, a file), 'foreign' (another user's; any: that is all right), a code
  *   write(file, tmp, bytes, mode, { fs })   -> null, or the code. tmp: its own name beside the file. What stands there is taken away, never written to
