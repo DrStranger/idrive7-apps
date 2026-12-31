@@ -86,7 +86,8 @@
  *      U-turn's, one the car turned away from: not); hard braking, a zone's too, drops nothing. B a rest with the head
  *      unit asleep inside a section and on a toll road is in the average, a clock set is not, a night ends the ticket.
  *      C the cameras off and on: no ticket kept. D a section's end passed in a tunnel or beside its point: over; one that
- *      leads away from its end first, or a new base inside it: its card stays; left by an exit: over as before.
+ *      leads away from its end first, or a new base inside it: its card stays; left by an exit: over as before. E a camera
+ *      just before a section's start: the section is entered all the same.
  * Node 8 or later; ES2017 and core modules only (it runs under node:8.16.2 too: TEST_PKI_DIR for the certificates).
  */
 const cp = require('child_process');
@@ -3061,6 +3062,17 @@ function checkSections() {
     r = drive2(storeOf([sect(1000, 0, 11000, 0, 10000)]), path2([line(3000, 100), turnArc(90), line(6000, 60)]));
     const left = first(r, 'sec-left');
     ok(names(r) === 'acquire sec-in sec-left' && left.s < 3000 + 2850, '21 D a section left by an exit: over 2.8 km on, where it was before', evStr(r) + ' at ' + (left && Math.round(left.s)));
+    // E: another camera held as the start is passed
+    const pairs = [];
+    [[3, true, 5], [10, true, 5], [18, true, 5], [10, true, 1], [10, false, 3]].forEach((x) => {
+        const q = drive2(storeOf([cam(1000, 0, { bearing: 90, bidir: x[1] }), sect(1000 + x[0], 0, 6000, 0, 5000 - x[0])]), path2([line(7000, 110)]), { navHz: x[2] });
+        const i = first(q, 'sec-in');
+        if (names(q).replace('acquire passed acquire', 'acquire passed') !== 'acquire passed sec-in sec-done' || i.s > 1000 + x[0] + 60) pairs.push(x.join('/') + ': ' + evStr(q));
+    });
+    ok(!pairs.length, '21 E a camera (both ways or not) 3-18 m before a section\'s start: passed, the section entered within 60 m, done', pairs.join(' | '));
+    r = drive2(storeOf([cam(1000, 0, { bearing: 90, bidir: true }), sect(1040, 0, 6000, 0, 4960)]), path2([line(1005, 50), turnArc(90), line(2000, 50)]), { navHz: 5 });
+    const r2 = drive2(storeOf([cam(1000, 0, { bearing: 90, bidir: true }), sect(1010, 45, 6000, 45, 5000)]), path2([line(3000, 80)]), { navHz: 5 });
+    ok(!/sec-in/.test(names(r) + names(r2)), '21 E a turn off between the two, a start on a road 45 m aside: not entered', evStr(r) + ' | ' + evStr(r2));
     // a new base 1 km into a section 20 km long, 11 minutes of it left: taken after its end
     const recs = [sect(1000, 0, 21000, 0, 20000)];
     const x = mkCams({ base: baseOf(recs) });

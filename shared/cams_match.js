@@ -41,7 +41,7 @@
  * Between fixes (tick) along shrinks by the odometer (Vehicle2 integrated on the monotonic clock; a value of 3 km/h or
  * more not renewed for 2 s, or none, stops it); no fix for 2 s: a search once a second at the place dead reckoned from
  * the last fix (heading kept), up to 1 000 m; no fix for 120 s or 2 000 m: 'lost-nofix'.
- * Sections: 'sec-in', then the average over the odometer and the time; 'sec-done' within 60 m of the end once it is
+ * Sections: 'sec-in' (also of a start passed while another camera just before it was held), then the average over the odometer and the time; 'sec-done' within 60 m of the end once it is
  * behind, or 100 m past its length by the odometer with the end behind and no farther than driven since + 200 m (2 fixes:
  * a tunnel, an end point beside the road); 'sec-noend' past 1.5 times its length; 'sec-left' when the distance to the end
  * grows 200 m over its best and over what is left to drive for 60 s. Serbia's unofficial toll sections (unofficial, with a corridor) are never captured: a ticket instead, from the
@@ -135,6 +135,7 @@ class Matcher {
         this.kHist = [];          // { t, k } raw curvatures of the last 3 s
         this.kNow = 0;
         this.lock = null;
+        this.beside = null;       // a section's start ahead while another camera is held: { row, along, h } (_besideStep)
         this.pend = new Map();    // rows without a direction in the window: row -> { a0: the first along seen there, n: fixes }
         this.passed = null;       // the cam slot's 'passed' phase: { cam, until }
         this.sec = null;          // a section entered
@@ -171,6 +172,7 @@ class Matcher {
 
     setStore(store) {
         this.store = store || null;
+        this.beside = null;
         this.lock = null; this.pend = new Map(); this.passed = null; this.sec = null; this.secDone = null; this.zone = null; this.mob = null;
         this.near = new Map();
         if (this.rt) this.rt.dropped = null;      // rows of the old store
@@ -215,6 +217,7 @@ class Matcher {
         const ok = (row) => row >= 0 && row < s.n && this._allowed(s.t[row], s.c[row]);
         if (this.lock && !ok(this.lock.row)) { this.lock = null; this.pend = new Map(); }
         if (this.passed && !ok(this.passed.cam.row)) this.passed = null;
+        if (this.beside && !ok(this.beside.row)) this.beside = null;
         if (this.sec && !ok(this.sec.row)) this.sec = null;
         if (this.zone && !ok(this.zone.row)) this.zone = null;
         if (this.mob && !ok(this.mob.row)) this.mob = null;
@@ -399,6 +402,7 @@ class Matcher {
         this.hNow = h;
         if (!dr) this._rtStep(t, la, lo, h, odo);
         if (this.lock && !dr) this._keep(t, la, lo, h, odo);
+        if (this.beside && !dr) this._besideStep(t, la, lo, h);
         if (this.sec && !dr) this._secStep(t, la, lo, h, odo);
         if (this.zone && !dr) this._zoneStep(t, la, lo, h, odo);
         if (this.mob && !dr) this._mobStep(t, la, lo, h);
@@ -412,8 +416,9 @@ class Matcher {
         const Z = s.zones && s.zones.n ? s.zones : null;            // zones and mobile spots: their own wider search below
         const g = {};
         let best = -1, bestAlong = Infinity, bestG = null;
-        let zBest = null, mBest = null;
+        let zBest = null, mBest = null, bRow = -1, bAlong = C.NEAR_M;
         const pend = new Map();
+        const other = !dr && !!this.lock && this.lock.kind !== 'section';
         const gating = !!(this.rt && this.rt.state === 'ahead');
         for (let i = a; i < b; i++) {
             const dl = s.lon[i] - lo;
@@ -448,6 +453,7 @@ class Matcher {
                 pend.set(i, e);
                 if (!(e.n >= 2 && e.a0 >= g.along + C.UNK_STEP_M)) continue;
             } else if (off > C.BRG_ACQ || Math.abs(g.r) > C.X_ACQ) continue;
+            if (other && t0 === 2 && g.along <= bAlong) { bRow = i; bAlong = g.along; }
             if (g.along < bestAlong) { best = i; bestAlong = g.along; bestG = { along: g.along, r: g.r }; }
         }
         if (Z && (!this.zone || !this.mob)) {
@@ -471,6 +477,7 @@ class Matcher {
                 else zBest = this._zoneCand(i, la, lo, h, L, zBest, g, !!mu);
             }
         }
+        if (bRow >= 0) this.beside = { row: bRow, along: bAlong, h };
         if (!dr || pend.size) this.pend = pend;
         if (zBest) this._zoneTake(zBest, t, L);
         if (mBest) this._mobTake(mBest, t);
@@ -539,6 +546,24 @@ class Matcher {
 
     /** How far ahead a capture (or a zone's approach) x is held: the lead it was taken with, or now's if longer (braking shortens that one), + 200 m. */
     _hold(x, t) { return Math.max(x.warn || 0, this.lead(t)) + C.KEEP_LOST_M; }
+
+    /**
+     * A section's start within 150 m ahead while another camera was held (a both-ways one just before it): the capture that
+     * would have entered it never comes, so it is entered here once 15 m behind, on the car's road still (|r| <= 30 m).
+     */
+    _besideStep(t, la, lo, h) {
+        const b = this.beside, s = this.store;
+        if (h === null) return;
+        if (this.lock && this.lock.row === b.row) { this.beside = null; return; }        // captured after all: its own way in
+        const g = this._geo(s.lat[b.row], s.lon[b.row], la, lo, h, {});
+        const off = this._brgOff(b.row, h);
+        if (Math.abs(g.r) > C.X_NEAR || angDiff(h, b.h) > C.BRG_ACQ || (off !== null && off > C.BRG_KEEP) || g.along < -C.NEAR_M || g.along > C.NEAR_M) { this.beside = null; return; }
+        if (g.along > C.PASS_M) return;
+        this.beside = null;
+        const si = s.secOf(b.row);
+        this._mute(s.k[b.row], t, C.MUTE_PASS_MS, h);
+        this._secIn({ row: b.row, k: s.k[b.row], kind: 'section', lim: s.lim[b.row], cc: this._cc(b.row), len: si >= 0 ? s.sec.len[si] : 0 }, t);
+    }
 
     _pass(t, byDr) {
         const L = this.lock;
