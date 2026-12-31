@@ -43,11 +43,10 @@ map between them (no BMW artwork, no photo), saved as the others are, with the s
 
 Simple (0.47.0, shared/simple_pics.js): what the simple page shows of a theme where the picture above is not it: the themes' words in
 Russian, Track with the phone's map in it (both languages), with mph, Sport and Minimal in the colour of SPORT and ECO PRO, Daily with the
-one clock all of them have. Each is a shot of the same made-up values, and only what differs from the picture it stands over is kept, in a few
-colours (<target>/simple/<name>.json: { over, take, big: { w, h, z, p } }; take = [the file, x, y, w, h], a part out of another one first; red: what
-is blue there turned red first; z = the
-deflated rows, half a byte for a pixel: 0 = the one under it stays, 1.. = the colour of p, "rrggbb" each). small only where it looks other than the
-preview's small one: words cannot be read in it. Told by the package's limit (page_check PK6).
+one clock all of them have. Each is a shot of the same made-up values, and only what differs from the picture it stands over is kept, in all of its
+colours (<target>/simple/<name>.json: { over, big: { w, h, c, z } }, written as the previews are, STAYS = the one under it shows there). small only where it
+looks other than the preview's small one: words cannot be read in it. What the reader puts together is the shot as pack() has it, no colour channel more
+than CLOSE off. (Till Dec 31 2026 they had 6 to 12 colours: old words showed through beside the new ones, a lake and the red of a scale were lost.)
 """
 import base64
 import json
@@ -337,64 +336,16 @@ SIMPLE.update({'track+map.ru': ('panel', 'map_track', 'simple/track.ru'), 'track
                'sport+sport': ('panel', 'm_sport', 'previews/sport'), 'minimal+eco.ru': ('panel', 'm_eco', 'simple/minimal.ru'), 'daily@480x240': ('hud@480x240', 'h_daily', 'previews/daily@480x240'),
                'bigmap.ru': ('panel', 'map_bigmap', 'previews/bigmap'), 'stockmap.ru': ('panel', 'map_stockmap', 'previews/stockmap')})
 # of the shots for BMW + map and Map only the names and the clock (x, y, w, h in the big picture): the rest stays the preview's
-PARTS = {'sport+sport': [(440, 170, 66, 24), (60, 308, 70, 22), (84, 40, 72, 150), (190, 286, 504, 18), (676, 240, 20, 20), (722, 40, 62, 46)],
-         'stockmap.ru': [(248, 83, 52, 18), (534, 72, 46, 18), (228, 129, 80, 24), (630, 116, 84, 20), (632, 160, 50, 18), (516, 198, 64, 18), (284, 219, 56, 18), (156, 311, 52, 18)],
+PARTS = {'stockmap.ru': [(248, 83, 52, 18), (534, 72, 46, 18), (228, 129, 80, 24), (630, 116, 84, 20), (632, 160, 50, 18), (516, 198, 64, 18), (284, 219, 56, 18), (156, 311, 52, 18)],
          'bigmap.ru': [(242, 74, 54, 18), (532, 62, 54, 18), (222, 121, 82, 26), (634, 108, 88, 18), (638, 153, 50, 18), (514, 192, 66, 20), (280, 214, 56, 18), (608, 273, 40, 18), (154, 311, 54, 18)]}
 
 
-# a part out of another picture first: the English one has the map of the Russian one
-TAKE = {'track+map': ('simple/track+map.ru', 324, 86, 320, 136)}
 SMALL = {'track+map.ru': 1, 'track+map': 'simple/track+map.ru', 'sport+sport': 1, 'minimal+eco.ru': 1, 'daily@480x240': 1}
 # parts of a shot left out, the picture under it stays: the song, and the clock of the English shot
 LEAVE = {'track+us.ru': (58, 189, 258, 116), 'track+map': (58, 189, 258, 144)}
-RED = {'sport+sport'}   # the blue of the picture under it turned red first (simple_pics.js does the same)
-COLOURS, MOST = 6, {'drag.ru': 7, 'track+us.ru': 7, 'track+map.ru': 12, 'track+map': 8, 'sport+sport': 7, 'minimal+eco.ru': 9, 'retro80s.ru': 8, 'bigmap.ru': 7, 'stockmap.ru': 7}
-
-
-def red(im):
-    px = im.tobytes()
-    return Image.frombytes('RGB', im.size, b''.join(bytes((b, min(r, g), r)) if b > r + 24 else bytes((r, g, b)) for r, g, b in zip(px[::3], px[1::3], px[2::3])))
-
-
-def colours(px, n):
-    """The n colours out of px ([(r, g, b)]) that leave the least error: {colour of px: its place in the list}, the list, dark to bright."""
-    seen = {}
-    for c in px:
-        k = (0, 0, 0) if max(c) < 20 else tuple(v >> 4 for v in c)
-        q = seen.setdefault(k, [0, 0, 0, 0])
-        for i in range(3):
-            q[i] += c[i] if any(k) else 0
-        q[3] += 1
-    bins = [((q[0] // q[3], q[1] // q[3], q[2] // q[3]), q[3]) for q in seen.values()]
-    far = lambda a, b: (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2
-    # black first: what was there must go
-    take = [(0, 0, 0)] if (0, 0, 0) in seen else []
-    err = [min([195075] + [far(t, d) for t in take]) for d, _ in bins]
-    while len(take) < min(n, len(bins)):
-        best = min((c for c, _ in bins if c not in take), key=lambda c: sum(m * min(e, far(c, d)) for (d, m), e in zip(bins, err)))
-        take.append(best)
-        err = [min(e, far(best, d)) for (d, _), e in zip(bins, err)]
-    take.sort(key=sum)
-    near = {}
-    for c in set(px):
-        dark = max(c) < 20 and (0, 0, 0) in take
-        near[c] = take.index((0, 0, 0)) if dark else min(range(len(take)), key=lambda i: far(take[i], c))
-    return near, take
-
-
-def few(new, mask, n):
-    """The masked pixels of new in n colours: (the picture's part { w, h, z, p }, the same as an image)."""
-    al, px = mask.tobytes(), new.tobytes()
-    on = [i for i, m in enumerate(al) if m]
-    near, take = colours([tuple(px[i * 3:i * 3 + 3]) for i in on], n)
-    rows, im = bytearray(len(al) + len(al) % 2), bytearray(len(al) * 3)
-    for i in on:
-        k = near[tuple(px[i * 3:i * 3 + 3])]
-        rows[i] = k + 1
-        im[i * 3:i * 3 + 3] = bytes(take[k])
-    half = bytes(rows[i] << 4 | rows[i + 1] for i in range(0, len(rows), 2))
-    z = shortest(half)
-    return {'w': new.width, 'h': new.height, 'z': base64.b64encode(z).decode(), 'p': ''.join('%02x%02x%02x' % c for c in take)}, Image.frombytes('RGB', new.size, bytes(im))
+STAYS = (0, 0, 1)       # no colour of a picture here (steps of 8, on the HUD 2): simple_pics.js leaves what is under it
+CLOSE = 8               # one step of the cluster's pictures: the shots' own noise, not kept
+EXACT = {'sport+sport'}  # its colour is another all over: there one step shows, as a violet patch in the red
 
 
 def grown(mask, px):
@@ -404,53 +355,43 @@ def grown(mask, px):
 
 def simple(folder):
     """SIMPLE out of the shots in folder (<file>.png, whole displays)."""
-    done, shots = {}, {}
+    done = {}
 
     def picture(engine, name, size):
-        if name in done:
-            return done[name][size].copy()
-        j = json.load(open(os.path.join(ROOT, 'apps', APP, engine, name + '.json'), encoding='utf-8'))[size]
-        return seen(j)
+        if (name, size) not in done:
+            done[name, size] = seen(json.load(open(os.path.join(ROOT, 'apps', APP, engine, name + '.json'), encoding='utf-8'))[size])
+        return done[name, size].copy()
 
     for name, (target, file, over) in SIMPLE.items():
-        engine, sz, out, ims = ENGINE[target], SIZES[target], {'over': over}, {}
-        src = Image.open(os.path.join(folder, file + '.png')).convert('RGB')
+        engine, sz, out = ENGINE[target], SIZES[target], {'over': over}
+        src = Image.open(os.path.join(folder, file + '.png')).convert('RGB').crop(sz['crop'])
         for size in ('big', 'small'):
-            if size == 'small' and name not in SMALL:
+            if size == 'small' and SMALL.get(name) != 1:
+                if name in SMALL:
+                    out['small'] = SMALL[name]
                 continue
-            if size == 'small' and SMALL[name] != 1:
-                out['small'] = SMALL[name]
-                continue
-            under = over if size == 'big' or over in done and 'small' in done[over] else re.sub(r'^simple/(.*)\.ru$', r'previews/\1', over)
-            was, new = picture(engine, under, size), src.crop(sz['crop']).resize(sz[size], Image.LANCZOS)
-            if name in RED:
-                was, out['red'] = red(was), 1
-            if size == 'big' and name in TAKE:
-                other, x, y, w, h = TAKE[name]
-                was.paste(picture(engine, other, size).crop((x, y, x + w, y + h)), (x, y))
-                out['take'] = TAKE[name]
-            shots['simple/' + name, size] = new
-            diff = ImageChops.difference(shots.get((over, size), was), new).split()    # shot against shot where there are two
-            diff = ImageChops.lighter(ImageChops.lighter(diff[0], diff[1]), diff[2])
-            # what truly differs, with all of its soft edge; the shots' own noise (a colour or two) stays as it was
-            mask = ImageChops.multiply(grown(diff.point(lambda v: 255 if v > 44 else 0), 3), diff.point(lambda v: 255 if v > 9 else 0))
-            if name in PARTS:
-                keep, k = Image.new('L', new.size, 0), new.width / SIZES['panel']['big'][0]
+            # the small one stands over a preview's: a Russian picture has none of its own
+            under = over if size == 'big' else re.sub(r'^simple/(.*)\.ru$', r'previews/\1', over)
+            was, new = picture(engine, under, size), seen(pack(src, sz[size], 8 if target == 'panel' else 2))
+            r, g, b = ImageChops.difference(was, new).split()
+            diff = ImageChops.lighter(ImageChops.lighter(r, g), b)
+            # what differs, with all of its soft edge
+            mask = ImageChops.multiply(grown(diff.point(lambda v: 255 if v > (0 if name in EXACT else CLOSE) else 0), 2), diff.point(lambda v: 255 if v else 0))
+            if name in PARTS:           # the ground of these is another shot's: the words alone
+                mask, keep = ImageChops.multiply(grown(diff.point(lambda v: 255 if v > 44 else 0), 3), diff.point(lambda v: 255 if v > 9 else 0)), Image.new('L', new.size, 0)
                 for x, y, w, h in PARTS[name]:
-                    keep.paste(255, (int(x * k), int(y * k), int((x + w) * k), int((y + h) * k)))
+                    keep.paste(255, (x, y, x + w, y + h))
                 mask = ImageChops.multiply(mask, keep)
             if size == 'big' and name in LEAVE:
                 x, y, w, h = LEAVE[name]
                 mask.paste(0, (x, y, x + w, y + h))
-            out[size], im = few(new, mask, (MOST.get(name, COLOURS) if size == 'big' else COLOURS + 1) - 1)
-            ims[size] = Image.composite(im, was, mask)
-        done['simple/' + name] = ims
+            out[size] = written(Image.composite(new, Image.new('RGB', new.size, STAYS), mask))
+            was.paste(new, (0, 0), mask)
+            done['simple/' + name, size] = was
         dst = os.path.join(ROOT, 'apps', APP, engine, 'simple')
         os.makedirs(dst, exist_ok=True)
         with open(os.path.join(dst, name + '.json'), 'w') as f:
             json.dump(out, f, separators=(',', ':'))
-        if os.environ.get('SIMPLE_PNG'):
-            ims['big'].save(os.path.join(os.environ['SIMPLE_PNG'], name + '.png'))
         print('%-18s over %-24s %6d + %5d bytes' % (name, over, *(len(out[k]['z']) * 3 // 4 if isinstance(out.get(k), dict) else 0 for k in ('big', 'small'))))
 
 

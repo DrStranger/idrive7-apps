@@ -13,7 +13,6 @@
  *   pics.drop()                                              // the view is left or hidden: no timer, no pixels held
  * Plain Node 8 (the car's 8.16.2).
  */
-const zlib = require('zlib');
 const hudData = require('./hud_data');
 const rec = require('./kit/record');
 const pixels = require('./preview_px');
@@ -22,30 +21,21 @@ const BIG = 0x48600000, SMALL = 0x48600001;              // clear of previews.js
 const REST_MS = 150, NOTHING = Buffer.alloc(4);
 
 /**
- * File `name`'s picture of that size: { w, h, px }; null: none. A simple/ one is laid over the one it names: { over, take, big: { w, h, z, p }, small },
- * take = [file, x, y, w, h], a part out of another one first; red: what is blue there turned red first; half a byte for a pixel, 0 = what is under it stays, 1.. = the colour of p. small may
- * name the file whose small one is as good. The file's text (100 KB) is not kept.
+ * File `name`'s picture of that size: { w, h, px }; null: none. Written as preview_px.js reads it; a simple/ one is laid over the one it names in `over`:
+ * where it has the colour 0, 0, 1 the one under it shows. small may name the file whose small one is as good. The file's text (100 KB) is not kept.
  */
 function read(dir, name, size) {
     const all = hudData.of(dir).has(name + '.json') ? hudData.of(dir).json(name + '.json', true) : null, p = all && all[size];
     if (typeof p === 'string') return read(dir, p, size);
     if (!p || !p.z) return null;
-    if (!p.p) { const q = pixels(p); return q && { w: p.w, h: p.h, px: q }; }
-    const n = p.w * p.h, len = Math.ceil(n / 2);
-    // one piece as long as the picture: nothing to put together, half as much thrown away
-    const px = zlib.inflateSync(Buffer.from(p.z, 'base64'), { chunkSize: len + 64 });
-    if (px.length !== len) return null;
-    const under = read(dir, all.over, size) || (size === 'small' ? read(dir, all.over.replace(/^simple\/(.*)\.ru$/, 'previews/$1'), size) : null), t = size === 'big' && all.take;
-    if (!under || under.px.length !== n * 4) return null;
-    const out = under.px, part = t ? read(dir, t[0], size) : null, c = Buffer.from('000000' + p.p, 'hex');
-    if (t && (!part || part.px.length !== n * 4)) return null;
-    if (all.red) for (let k = 0; k < n * 4; k += 4) { const r = out[k], b = out[k + 2]; if (b > r + 24) { out[k] = b; out[k + 1] = Math.min(r, out[k + 1]); out[k + 2] = r; } }
-    if (t) for (let y = t[2]; y < t[2] + t[4]; y++) part.px.copy(out, (y * p.w + t[1]) * 4, (y * p.w + t[1]) * 4, (y * p.w + t[1] + t[3]) * 4);
-    for (let i = 0; i < n; i++) {
-        const v = i & 1 ? px[i >> 1] & 15 : px[i >> 1] >> 4;
-        if (v) { out[i * 4] = c[v * 3]; out[i * 4 + 1] = c[v * 3 + 1]; out[i * 4 + 2] = c[v * 3 + 2]; }
-    }
-    return under;
+    const px = pixels(p);
+    if (!px || !all.over) return px && { w: p.w, h: p.h, px };
+    const under = read(dir, all.over, size) || (size === 'small' ? read(dir, all.over.replace(/^simple\/(.*)\.ru$/, 'previews/$1'), size) : null);
+    if (!under || under.w !== p.w || under.h !== p.h) return null;
+    // both start at 0 of a buffer of their own (preview_px.js): four bytes at once
+    const a = new Uint32Array(px.buffer), b = new Uint32Array(under.px.buffer), stays = new Uint32Array(Uint8Array.of(0, 0, 1, 255).buffer)[0];
+    for (let i = 0; i < a.length; i++) if (a[i] === stays) a[i] = b[i];
+    return { w: p.w, h: p.h, px };
 }
 /** Down to w x h, each pixel the mean of what it covers. */
 function shrink(q, w, h) {
