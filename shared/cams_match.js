@@ -15,6 +15,7 @@
  *   m.events                    the last 64 { e, k, at, x } (the checks and the counts; never logged with k)
  *   m.counts                    { warned, kinds: { fixed, red, section, zone, mobile }, passed, lost, parallel, sections }
  *   m.setStore(store)           a new base: captures dropped (a ticket kept: it holds no row); m.setOptions({ kinds, warn })
+ *   m.slept(ms)                 the head unit slept ms (cams.js): added to the time of a section and a ticket
  *
  * The geometry: flat around the fix (1e-5 degree of latitude = 1.11195 m), along (ahead +) and cross (right +) from the
  * heading. On a steady curve the cross offset is taken from the car's own arc, not its tangent: r = cross - k * along^2 / 2,
@@ -172,6 +173,13 @@ class Matcher {
         this.lock = null; this.pend = new Map(); this.passed = null; this.sec = null; this.secDone = null; this.zone = null; this.mob = null;
         this.near = new Map();
         if (this.rt) this.rt.dropped = null;      // rows of the old store
+    }
+
+    /** The head unit slept ms: the monotonic clock stood, the section and the ticket ran on (an average is by the time on the road, a rest included). */
+    slept(ms) {
+        if (!(ms > 0)) return;
+        if (this.sec) this.sec.t0 -= ms;
+        if (this.ticket) this.ticket.t0 -= ms;
     }
 
     setOptions(o) {

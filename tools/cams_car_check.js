@@ -83,7 +83,9 @@
  *      ends it. D a 500, no answer, a 429, a 401 / 403 without the server's code: nothing dropped. E 403 pending: no key,
  *      the flash stays. F a pack.json write running at the refusal does not put it back.
  *  21. (0.45.3) What the hunt for defects found: A a roundabout, an S-bend: the camera after it is taken again and passed (a
- *      U-turn's, one the car turned away from: not); hard braking, a zone's too, drops nothing.
+ *      U-turn's, one the car turned away from: not); hard braking, a zone's too, drops nothing. B a rest with the head
+ *      unit asleep inside a section and on a toll road is in the average, a clock set is not, a night ends the ticket.
+ *      C the cameras off and on: no ticket kept.
  * Node 8 or later; ES2017 and core modules only (it runs under node:8.16.2 too: TEST_PKI_DIR for the certificates).
  */
 const cp = require('child_process');
@@ -1146,7 +1148,7 @@ function mkCams(o) {
     const hub = fakeHub(), pos = x.pos === undefined ? fakePos() : x.pos, settings = fakeSettings(x.values);
     const up = x.up === undefined ? fakeUp() : x.up;
     const cams = new Cams({ hub, settings, dataDir: x.dataDir === undefined ? tmpDir('cams') : x.dataDir, appDir: x.realPack ? APP : '/the/app', version: x.version || '0.33.0', log, position: pos,
-        uplink: up, countries: CC, setTimeout: c.setTimeout, clearTimeout: c.clearTimeout, now: c.now, mono: c.monoFn, fs: x.fs, pid: x.pid, route: x.route,
+        uplink: up, countries: CC, setTimeout: c.setTimeout, clearTimeout: c.clearTimeout, now: c.now, mono: c.monoFn, uptime: x.uptime || (() => c.mono / 1000), fs: x.fs, pid: x.pid, route: x.route,
         memoryUsage: x.mem || (() => ({ rss: 64 * MIB, heapUsed: 0, external: 0 })),        // this process holds every pack: the car's rss is another
         packOpen: x.realPack ? undefined : x.packOpen || (x.base ? () => ({ has: () => true, json: () => x.base }) : () => ({ has: () => false, json: () => ({}) })) });
     return { cams, c, log, hub, pos, settings, up };
@@ -2984,6 +2986,58 @@ function checkBends() {
     ok(!br.length, '21 A braking 160 to 40, 180 to 60, 200 to 40 km/h right after the warning: a camera and a zone stay ahead to the end', br.join(' | '));
 }
 
+/** A car that can sleep: mkCams with /proc/uptime; sleep(ms): the wall clock and the uptime go on, mono stands; kmh of the sec slot by the clock. */
+function sleeper(recs) {
+    const c = vclock(), z = { slept: 0 };
+    const x = mkCams({ base: baseOf(recs), clock: c, uptime: () => (c.mono + z.slept) / 1000 + 500 });
+    x.cams.start();
+    z.x = x;
+    z.now = () => c.mono + z.slept;
+    z.sleep = (ms) => { c.wall += ms; z.slept += ms; };
+    z.sec = () => x.cams.status().sec;
+    z.ev = () => x.cams.matcher.events.map((e) => e.e).join(' ');
+    return z;
+}
+function checkSleep() {
+    const e1 = toLL(31000, 0), sect = () => cam(1000, 0, { type: 'average_section', bearing: 90, maxspeed: 130, section: { end_lat: r6(e1[0]), end_lon: r6(e1[1]), len_m: 30000 } });
+    // 10 km at 120, 40 min of rest, 15 km at 170 km/h: how (z) the rest goes
+    const go = (rest) => {
+        const z = sleeper([sect()]);
+        driveCams(z.x, path2([line(1020, 120)]));
+        const t0 = z.now();
+        driveCams(z.x, path2([line(10000, 120), { stop: 30000 }], 90, 1020, 0));
+        rest(z);
+        driveCams(z.x, path2([line(15000, 170)], 90, 11020, 0));
+        return { avg: z.sec() && z.sec().avg, own: Math.round(25000 / ((z.now() - t0) / 1000) * 3.6), since: z.sec() && z.sec().sinceS };
+    };
+    const M40 = 2400000;
+    const awake = go((z) => driveCams(z.x, path2([{ stop: M40 }], 90, 11020, 0))), asleep = go((z) => z.sleep(M40)), set = go((z) => { z.x.c.wall += M40; }), back = go((z) => { z.x.c.wall -= M40; });
+    ok([awake, asleep].every((r) => r.avg !== null && Math.abs(r.avg - r.own) <= 1 && r.own < 40), '21 B 40 minutes of rest inside a section, the head unit awake or asleep: the average is the car\'s own', J([awake, asleep]));
+    ok([set, back].every((r) => r.avg !== null && Math.abs(r.avg - r.own) <= 2 && r.own > 100), '21 B ... the clock set 40 minutes on or back inside it (no sleep by /proc/uptime): nothing added', J([set, back]));
+    // a toll ticket: a rest counts and ends nothing (awake it does not either); a night does
+    const toll = (ms) => {
+        const z = sleeper([]);
+        z.x.cams.store = ticketStore(); z.x.cams.matcher.setStore(z.x.cams.store); z.x.cams._modes();
+        driveCams(z.x, path2([line(1300, 40), { turn: 90 }, line(300, 60), { turn: -90 }, line(3000, 135)], 90, 0, 300));
+        const T = z.x.cams.matcher.ticket, a = z.sec();
+        z.sleep(ms);
+        driveCams(z.x, path2([line(3000, 135)], 90, 4300, 0));
+        return { t0: T && T.t0, a: a && a.avg, b: z.sec() && z.sec().avg, ev: z.ev() };
+    };
+    const rest = toll(3600000), night = toll(9 * 3600000);
+    ok(rest.a > 100 && rest.b > 0 && rest.b < 10 && rest.ev === 'sec-in' && night.b === null && night.ev === 'sec-in sec-noend', '21 B a toll ticket: an hour asleep is in its average, a night asleep ends it (4 h)', J([rest, night]));
+    // C: off and on: no odometer meanwhile
+    const z = sleeper([]);
+    z.x.cams.store = ticketStore(); z.x.cams.matcher.setStore(z.x.cams.store); z.x.cams._modes();
+    driveCams(z.x, path2([line(1300, 40), { turn: 90 }, line(300, 60), { turn: -90 }, line(3000, 145)], 90, 0, 300));
+    const had = z.sec() && z.sec().avg;
+    z.x.settings.set('camsOn', false);
+    driveCams(z.x, path2([line(3000, 145)], 90, 4300, 0));
+    z.x.settings.set('camsOn', true);
+    driveCams(z.x, path2([line(3000, 145)], 90, 7300, 0));
+    ok(had > 100 && z.sec() === null && z.x.cams.matcher.ticket === null, '21 C the cameras off for 3 km inside a toll ticket and on again: no ticket, no average of the time alone', J([had, z.sec()]));
+}
+
 /* ---------------- main ---------------- */
 
 async function main() {
@@ -3005,6 +3059,7 @@ async function main() {
         checkRouteGate();
         checkRouteCams();
         checkBends();
+        checkSleep();
         PKI = testPki.make({ host: HOST });
         if (!PKI) ok(false, '10 the certificates (tools/lib/test_pki.js): ' + testPki.why + ' (TEST_PKI_DIR=DIR made by node tools/lib/test_pki.js --out DIR)');
         else {

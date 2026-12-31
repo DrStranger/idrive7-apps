@@ -6,8 +6,8 @@
  * page read. One object for the process, made by main.js in the engines' pass.
  *
  *   const cams = new Cams({ hub, settings, dataDir, appDir, version, log, position, uplink, countries, route, setTimeout,
- *       clearTimeout, now, mono, fs });     never throws (cams.broken); its Vehicle2 watch at once (it joins the engines'
- *                                           one subscription); no disk, no timer
+ *       clearTimeout, now, mono, uptime, fs });     never throws (cams.broken); its Vehicle2 watch at once (it joins the
+ *                                           engines' one subscription); no disk, no timer
  *   route() -> Maps on cluster's turn       (0.36, waze.js turnNow() of the cluster's engine, or null): before each fix the
  *                                           matcher gets nav.js routeOf(route(), now()) (its route gate, cams_match.js);
  *                                           a route() that throws gives null (one log line in 10 minutes); no route(),
@@ -26,6 +26,7 @@
  * 5 s), cam: null | { kind, phase, m, warn, len, drS, lim, q, dir, unofficial, cc }, sec: null | { phase, avg, lim,
  * left, len, unofficial, corridor, ticket, sinceS }, speed (Vehicle2 km/h rounded; null: none yet, 65535, or 3 km/h
  * and more not renewed for 2 s; under 3 it holds) }: whole metres, no steps (the display steps them).
+ * An average (sec) is over the time on the road, a sleep of the head unit inside it too (/proc/uptime: _sleepWatch).
  * view(): { on, started, broken, pos: { state, src, hz, q, ageS, hdg, retried, joined, still }, data: { src, set,
  * serial, built, got, checked, ageDays, rows, countries, attr, lic, note, loadMB }, dl: { state, why, up, checked,
  * nextMs, canCheck }, countries: [{ cc, mode, dflt, mobile, legal, rows }] (all 56), counts }: never a coordinate, a
@@ -94,6 +95,10 @@ const DEADLINE_MS = 180000;
 const SPEED_STALE_MS = 2000;
 const SPEED_HOLD_KMH = 3;
 const BASE_OLD_DAYS = 60;
+const JUMP_MS = 1000;             // as vehicle_state.js DriveSpan: the wall clock moved more than this past mono, or no look for a minute: read /proc/uptime now
+const SLEEP_GAP_MS = 60000;
+const UPTIME_EVERY_MS = 10000;
+const SLEEP_DRIFT_MS = 5000;      // /proc/uptime went on this much more than mono: a sleep
 const INDEX_PATH = '/api/v1/cams/index';
 const ETAG_RE = /^"\d{1,9}-[0-9a-f]{8}"$/;
 const SET_RE = /^[a-z]{2}$|^(balkans|europe)$/;
@@ -112,6 +117,8 @@ const isInt = (v) => isNum(v) && Math.floor(v) === v;
 const own = (o, k) => !!o && Object.prototype.hasOwnProperty.call(o, k);
 const r1 = (x) => Math.round(x * 10) / 10;
 function hrMono() { const t = process.hrtime(); return t[0] * 1000 + t[1] / 1e6; }
+/** /proc/uptime in seconds (it counts a sleep, the process's monotonic clock does not), null: none (a bench). */
+function readUptime() { try { const s = parseFloat(String(require('fs').readFileSync('/proc/uptime', 'utf8')).split(' ')[0]); return isNum(s) ? s : null; } catch (e) { return null; } }
 
 class Cams {
     constructor(opts) {
@@ -142,6 +149,8 @@ class Cams {
         this.clearTimeout = typeof o.clearTimeout === 'function' ? o.clearTimeout : clearTimeout;
         this.now = typeof o.now === 'function' ? o.now : Date.now;
         this.mono = typeof o.mono === 'function' ? o.mono : hrMono;
+        this.uptime = typeof o.uptime === 'function' ? o.uptime : readUptime;
+        this.awake = null;              // { off (wall - mono), t, drift (/proc/uptime - mono, ms, or null), at }: the sleep watch
         this.fs = o.fs || require('fs');
         this.pid = isInt(o.pid) ? o.pid : process.pid;
         this.memoryUsage = typeof o.memoryUsage === 'function' ? o.memoryUsage : () => process.memoryUsage();
@@ -311,6 +320,7 @@ class Cams {
                     this._jobOff();
                     this._stopTick();
                     this.matcher.setStore(this.store);
+                    this.matcher.ticket = null;            // no odometer while off: its average would be the time's only
                     this.lastFixT = null;
                     this.force = false;
                     this.pick = null;
@@ -437,10 +447,27 @@ class Cams {
 
     /* ---------------- Vehicle2 and the fixes ---------------- */
 
+    /**
+     * A sleep of the head unit since the last call (before anything else is told the time): its length to the matcher, whose
+     * averages would leave a rest inside a section or on a toll road out. By /proc/uptime only: a wall clock that is set
+     * says nothing. Called with every speed value and fix, the tick and the status, also while the cameras are off (the
+     * drift is then the one of before a section, never an older sleep's).
+     */
+    _sleepWatch(t) {
+        const off = this.now() - t, a = this.awake;
+        const look = !a || !(Math.abs(off - a.off) <= JUMP_MS) || t - a.t > SLEEP_GAP_MS || t - a.at >= UPTIME_EVERY_MS;
+        if (!look) { a.off = off; a.t = t; return; }
+        const up = this.uptime();
+        const drift = isNum(up) ? up * 1000 - t : null;
+        this.awake = { off, t, drift, at: t };
+        if (a && a.drift !== null && drift !== null && drift - a.drift > SLEEP_DRIFT_MS) this.matcher.slept(drift - a.drift);
+    }
+
     _v2(v) {
         if (this.stopped) return;
         try {
             const t = this.mono();
+            this._sleepWatch(t);
             let kmh = null;
             if (this.RS && typeof this.RS.decode === 'function') {
                 const d = this.RS.decode(V2, 'statusCarSpeed2', v, this.st);
@@ -467,6 +494,7 @@ class Cams {
     _fix(f) {
         if (this.stopped || !this.on || !this.started) return;
         try {
+            this._sleepWatch(this.mono());
             this.lastFixT = isNum(f && f.t) ? f.t : this.mono();
             if (this.route && this.Nav && typeof this.matcher.setRoute === 'function') this.matcher.setRoute(this._route());
             this.matcher.fix(f);
@@ -496,6 +524,7 @@ class Cams {
                 try {
                     if (this.stopped || !this.on) return;
                     const t = this.mono();
+                    this._sleepWatch(t);
                     this.matcher.tick(t);
                     this._after(t);
                 } catch (e) { this._err('tick', e); }
@@ -514,6 +543,7 @@ class Cams {
 
     _statusNow() {
         const t = this.mono();
+        if (this.on && this.started && !this.stopped) this._sleepWatch(t);
         const loaded = !!this.store && (this.src === 'server' || this.src === 'base');
         const on = !!(this.on && this.started && !this.stopped && loaded && this.lastFixT !== null && t - this.lastFixT <= FIX_ON_MS && t >= this.lastFixT);
         let cam = null, sec = null;
