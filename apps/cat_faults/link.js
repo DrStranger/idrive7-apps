@@ -5,7 +5,8 @@
  * own). No loop and no timer: one read when the page asks for it, one look at an entry when it is opened.
  *
  *   19 02 0C / 19 02 FF        to every unit at once: its entries (confirmed and pending / the old ones too)
- *   22 F1 50                   to one unit that has entries: its type, asked once and then kept (history.js)
+ *   22 F1 50                   to one unit that has entries: its type, kept (history.js); asked again once per run of the app and
+ *                              when the driver presses «Check again», for a unit may have been replaced
  *   19 06 <code> FF            one entry, when it is opened: the counters the unit kept
  *   19 04 <code> FF or 01      one entry, when it is opened: what was measured when it was stored
  *
@@ -90,6 +91,7 @@ class Link {
          * asked: when one of them does not answer the next read, it is missing there, and that is said.
          */
         this.seen = new Set();
+        this.typed = new Set();                  // units that were asked for their type in this run
         this.port.listen((f) => { if (isUnit(f.ecu) && (f.uds[0] === READ + 0x40 || (f.uds[0] === 0x7F && f.uds[1] === READ))) this.seen.add(f.ecu); });
     }
 
@@ -119,7 +121,7 @@ class Link {
 
     /**
      * Read every unit once. o: { scope: 'stored' | 'all', known: { address: type | null } (units that answered this car
-     * before), onUnit(n) }. Resolves (never rejects) with
+     * before), types: ask those with entries for their type again, onUnit(n) }. Resolves (never rejects) with
      *   { ok: true, read }   read: { id, visit, at, mono, scope, units: [{ a, type, how: 'ok'|'refused'|'silent' }],
      *                        list: [{ a, code, st }], complete: true, over: more than a list holds, state: the car's state
      *                        (condition.js) when it was the same from before the read to its end, else null, mark: the
@@ -165,7 +167,7 @@ class Link {
         Object.keys(known).map(Number).concat(Array.from(this.seen), r.waiting, VITAL).forEach((a) => { if (isUnit(a) && !units.has(a)) units.set(a, { a, type: known[a] || null, how: 'silent' }); });
         const over = units.size > MAX_UNITS || list.length > MAX_LIST;
         if (over) this.log.warn('read: ' + units.size + ' units, ' + list.length + ' entries: more than a list holds');
-        await this._types(units, list, visit);
+        await this._types(units, list, visit, !!o.types);
         const order = Array.from(units.values()).sort((x, y) => x.a - y.a).slice(0, MAX_UNITS);
         const read = {
             id: nextId++, visit, at: Date.now(), mono: mono(), scope, complete: true, over,
@@ -178,12 +180,16 @@ class Link {
         return { ok: true, read };
     }
 
-    /** The type of each unit that has entries and has none kept yet; stops as soon as a read is not possible any more. */
-    async _types(units, list, visit) {
-        const want = Array.from(new Set(list.map((x) => x.a))).map((a) => units.get(a)).filter((u) => !u.type);
+    /**
+     * The type of each unit that has entries, when none is kept, it was not asked in this run yet, or again; the kept one
+     * stays when the unit does not say it. Stops as soon as a read is not possible any more.
+     */
+    async _types(units, list, visit, again) {
+        const want = Array.from(new Set(list.map((x) => x.a))).map((a) => units.get(a)).filter((u) => !u.type || again || !this.typed.has(u.a));
         for (const u of want) {
             if (this.why() || this.screen.visit() !== visit) return;
-            try { u.type = parseType(await this.port.one(u.a, IDENT, [0xF1, 0x50], { timeoutMs: TYPE_MS, before: this._before(), accept: (x) => x[1] === 0xF1 && x[2] === 0x50 })); } catch (e) { return; }
+            try { u.type = parseType(await this.port.one(u.a, IDENT, [0xF1, 0x50], { timeoutMs: TYPE_MS, before: this._before(), accept: (x) => x[1] === 0xF1 && x[2] === 0x50 })) || u.type; } catch (e) { return; }
+            this.typed.add(u.a);
         }
     }
 

@@ -223,7 +223,7 @@ async function main() {
         const page = await x.car.open(), t = Date.now() - HOUR / 2;
         ok(/Есть 2 неисправности сейчас/.test(page) && /Было раньше: 6, сейчас нет/.test(page) && page.indexOf(TEXT) < 0, '1 the page has the car\'s list', page);
         const w0 = await x.car.old('99:E1A2B3');
-        ok(/Расшифровка придёт, когда у машины будет интернет/.test(w0.list) && /Появится здесь сама/.test(w0.page) && !/Расшифровки нет/.test(w0.list + w0.page), '1 ... an entry without words says that they are on their way', w0);
+        ok(/Объяснение придёт, когда у машины будет интернет/.test(w0.list) && /Появится здесь само/.test(w0.page) && !/Объяснения нет/.test(w0.list + w0.page), '1 ... an entry without words says that they are on their way', w0);
         eq((await x.car.sent()).filter((t) => !/^63 19 0[46] E1 A2 B3 ..$/.test(t)), [READ].concat(TYPES), '1 one read of all, the type of each unit with entries, nothing else');
         ok(await x.c.carried(), '1 carried');
         eq([x.s.posts.length, x.s.posts[0].status, x.s.posts[0].answer.stored, x.s.posts[0].body === fs.readFileSync(out(x), 'utf8')], [1, 200, 'new', true], '1 one request, taken; its body is the file of the app, byte for byte');
@@ -236,7 +236,7 @@ async function main() {
         eq([f.car_units, f.n, f.whole], [{ ok: 10, refused: 0, silent: 0, grave: [], names: [] }, 8, true], '1 ... ten units answered, none was silent');
         await x.car.page();
         const back = (await x.car.old('99:E1A2B3')).list, w1 = await x.car.old('24:ABC001');
-        ok(/Этого кода нет и у BMW/.test(w1.list) && /Мастер посмотрит сам блок/.test(w1.page), '1 ... and one that BMW\'s list does not have says that', w1);
+        ok(/BMW этот код не описывает/.test(w1.list) && /Мастер посмотрит сам блок/.test(w1.page), '1 ... and one that BMW\'s list does not have says that', w1);
         ok(back.indexOf(TEXT) >= 0 && back.indexOf('Не тот текст') < 0, '1 the server\'s words for this very type of unit are on the page in the car', back);
         eq((await x.car.sent()).filter((t) => !/ 19 0[46] /.test(t)), [READ].concat(TYPES), '1 ... and nothing was asked of the car for it');
         await x.car.act(async (ctx) => { await ctx.w.closePage(); await ctx.w.openPage(12000); });
@@ -295,7 +295,7 @@ async function main() {
         f = await x.s.app('faults');
         keep('silent', f);
         eq([f.items.filter((i) => i.id === '41:480A12').map((i) => [i.now, i.from, i.seen_car < f.car_at]), f.car_units.names, f.car_units.grave], [[[null, 'both', true]], ['Тормоза и стабилизация'], [41]], '3 ... their entry stays, as seen then, and the phone hears who was silent');
-        ok(/Не прочитан: Тормоза и стабилизация/.test(await x.car.page()), '3 ... as on the page in the car', await x.car.page());
+        ok(/Не ответил: Тормоза и стабилизация/.test(await x.car.page()), '3 ... as on the page in the car', await x.car.page());
         eq(await x.car.errors(), [], '3 no error in the app');
     }
     part('3. BMW\'s older list after the clear');
@@ -356,7 +356,7 @@ async function main() {
         x.c.job._look();
         eq([x.s.posts.length, x.c.job.out, JSON.parse(fs.readFileSync(inn(x), 'utf8'))], [0, null, { v: 1, at: 0, texts: {}, link: 'off', none: {}, pack: null }], '5 ... and still not paired: the app is told so, and nothing else');
         const w2 = await x.car.old('99:E1A2B3');
-        ok(/Расшифровки нет: сервер не привязан/.test(w2.list) && /Привяжи его в Cat Clusters/.test(w2.page), '5 ... and its page says so, and where to link it', w2);
+        ok(/Объяснения нет: сервер не подключён/.test(w2.list) && /Подключите его в Cat Clusters/.test(w2.page), '5 ... and its page says so, and where to link it', w2);
         const s = x.s.srv, text = async () => (await RC.get(s, '/cars')).text;
         await RC.formPost(s, '/cars/open', {});
         ok((await x.c.up.setHost(HOST + ':' + x.s.port)).ok, '5 the owner types the server in the car');
@@ -369,7 +369,7 @@ async function main() {
         ok(await until(() => x.c.up.view().paired), '5 paired');
         ok(await x.c.carried() && x.s.posts.length === 1 && ids((await x.s.app('faults')).items).length === 8, '5 now the list that was there goes');
         const w3 = await x.car.old('99:E1A2B3');
-        ok(/Твой сервер не знает этого кода/.test(w3.list) && !/не привязан/.test(w3.list + w3.page), '5 ... and the page knows it by itself: this server has none of BMW\'s words', w3);
+        ok(/Ваш сервер не знает этого кода/.test(w3.list) && !/не подключён/.test(w3.list + w3.page), '5 ... and the page knows it by itself: this server has none of BMW\'s words', w3);
         await x.end();
     }
     part('5. not paired, then paired');
@@ -381,7 +381,7 @@ async function main() {
         await x.car.open();
         x.c.job._look();
         ok(await until(() => x.c.job.fails > 0) && x.c.job.out && !x.s.posts.length, '6 no answer: the list is kept');
-        ok(/Есть 2 неисправности сейчас/.test(await x.car.page()) && /Сервер пока не дал расшифровку, спрошу ещё раз/.test((await x.car.old('99:E1A2B3')).list), '6 the page says that the server has not explained it yet');
+        ok(/Есть 2 неисправности сейчас/.test(await x.car.page()) && /Сервер пока не дал объяснения, спрошу ещё раз/.test((await x.car.old('99:E1A2B3')).list), '6 the page says that the server has not explained it yet');
         // the car sleeps, shared memory is gone; the notes of Cat Clusters are not
         await x.c.job.writing; x.c.stop(); fs.unlinkSync(out(x));
         x.c = carrier({ dir: x.dir, port: x.s.port, key: x.key });
@@ -490,7 +490,7 @@ async function main() {
         // no server any more, and an entry that nobody has seen before
         x.s.mode = 'down';
         const page = await x.car.act(async (ctx) => { ctx.w.car.units.get(99).dtcs.B0A2B4 = 0x2F; await ctx.w.tap('read', 12000); return ctx.w.all(); });
-        ok(/Мультимедиа \(головное устройство\): есть неисправность/.test(page) && /BMW: «Не тот текст»/.test(page), '9 without the server a new entry has its words at once', page);
+        ok(/Экран iDrive: есть неисправность/.test(page) && /BMW: «Не тот текст»/.test(page), '9 without the server a new entry has its words at once', page);
         x.s.mode = 'up';
         x.c.job._look(); x.c.up.kick();
         ok(await until(() => x.c.job.out === null), '9 the server is there again');

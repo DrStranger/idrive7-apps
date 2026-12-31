@@ -10,7 +10,7 @@
  *              the very same was, if there were others before this one), scope, s: the car's state (link.js),
  *              u: [[address, type, how]], l: [[address, code, status]] }
  *            { k: 'clear', at, t: 'all' | address, open: true (begun, and its end was never written: the app or the
- *              power ended first), stop, gone: [[address, code, status]], back: [[...]],
+ *              power ended first), stop, gone: [[address, code, status]], back: [[...]], fresh: [[...]] (left out when empty),
  *              kept and unsure: [[address, why, nrc | null, entries]], unread: [address] (outcome.js) }
  *
  * savedBefore(read) is one of the clear's conditions (clear.js): true only for a read that saveBefore() has written to
@@ -52,7 +52,7 @@ function cleanItem(x) {
         return Object.assign({ k: 'clear', at: x.at, t: x.t }, x.open === true ? { open: true } : {}, {
             stop: typeof x.stop === 'string' ? x.stop.slice(0, 20) : null, checked: x.checked === true,
             gone: codes(x.gone), back: codes(x.back), kept: units(x.kept), unsure: units(x.unsure), unread: listOf(x.unread, 128, isUnit),
-        });
+        }, codes(x.fresh).length ? { fresh: codes(x.fresh) } : {});
     }
     return null;
 }
@@ -154,10 +154,11 @@ class History {
         const codes = (l) => l.map((x) => [x.a, x.code, x.st]), units = (l) => l.map((x) => [x.a, x.why, x.nrc, x.n]);
         if (run.done.length) this.cleared = { at: run.at, units: run.done.slice(0, 128) };
         this._begun(run);
-        this._add({
+        const fresh = codes(out.fresh || []);
+        this._add(Object.assign({
             k: 'clear', at: run.at, t: run.target, stop: run.stop, checked: out.checked,
             gone: codes(out.gone), back: codes(out.back), kept: units(out.kept), unsure: units(out.unsure), unread: out.unread.slice(0, 128),
-        });
+        }, fresh.length ? { fresh } : {}));
         return this._try('the clear');
     }
 }
