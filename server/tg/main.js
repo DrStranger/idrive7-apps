@@ -228,14 +228,14 @@ function start(opts) {
         const a = st.state.applied;
         let changed = false;
         if (isInt(ctl.unbind_n) && ctl.unbind_n > a.unbind_n) {
+            // (first what it is to be told: after a crash in between it is unbound at the next start)
+            if (st.chat.chat_id !== null) await farewell(st.chat.chat_id, ctl.unbind_why === 'closed' ? TEXTS.closed : TEXTS.unbound);
             a.unbind_n = ctl.unbind_n;
             changed = true;
             if (st.chat.chat_id !== null) {
-                const was = st.chat.chat_id;
                 st.chat = { chat_id: null, bound_at: null, bind_n: st.chat.bind_n };
                 await writeChat();
                 await writeStatus();
-                await farewell(was, ctl.unbind_why === 'closed' ? TEXTS.closed : TEXTS.unbound);
                 log.info('tg_unbind', { n: a.unbind_n });
             }
         }
@@ -334,12 +334,11 @@ function start(opts) {
         const good = /^\d{8}$/.test(code) && isNum(b.exp) && now() <= b.exp &&
             crypto.timingSafeEqual(Buffer.from(sha256(code), 'hex'), Buffer.from(b.code_sha256, 'hex'));
         if (good) {
-            const was = st.chat.chat_id;
+            if (st.chat.chat_id !== null && !sameChat(st.chat.chat_id, chatId)) await farewell(st.chat.chat_id, TEXTS.moved);
             st.chat = { chat_id: chatId, bound_at: now(), bind_n: b.n };
             st.state.applied.bind_n = b.n;
             st.state.fails_n = 0;
             await writeChat();
-            if (was !== null && !sameChat(was, chatId)) await farewell(was, TEXTS.moved);
             await writeState();
             await writeStatus();
             log.info('tg_bind', { result: 'ok', n: b.n });

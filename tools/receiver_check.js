@@ -943,7 +943,7 @@ async function checkLimiter() {
     // no trusted proxy: X-Forwarded-For is ignored
     const srv2 = await startServer(tmpDir(), { RECV_TOKENS: 'car-cccccc:' + TOK });
     for (let i = 0; i < 20; i++) await request(srv2, { path: '/api/v1/ping', headers: { authorization: 'Bearer ' + newKey() }, ip: '10.10.0.' + i });
-    const direct = await request(srv2, { path: '/api/v1/ping', headers: { authorization: 'Bearer ' + TOK }, ip: '10.11.0.1' });
+    const direct = await request(srv2, { path: '/api/v1/ping', headers: { authorization: 'Bearer ' + newKey() }, ip: '10.11.0.1' });
     ok(direct.status === 429, '7 without RECV_TRUST_PROXY, X-Forwarded-For is ignored (all from the peer address)', direct.status);
     await srv2.close();
     ok(HL.isPrivate('172.18.0.2') && HL.isPrivate('::ffff:10.0.0.1') && HL.isPrivate('fd00::1') && !HL.isPrivate('8.8.8.8') && !HL.isPrivate('172.32.0.1'),
@@ -2613,8 +2613,13 @@ async function checkLoginCore() {
         check('rotation: the old sid still works at +60 s and gets the same new id again, no second rotation',
             c.state === 'ok' && c.cookies.length === 1 && cookieVal(c.cookies, '__Host-cc_sid') === sid2 && c.rec.h === hRot && c.rec.pu === puRot, c.cookies);
         NOW += 61000;
-        check('rotation: the old sid is gone at +121 s', (await ss.check(m.sid, 5)).state === 'unknown');
         check('rotation: the new sid works', (await ss.check(sid2, 5)).state === 'ok');
+        const mG = await ss.mint({ gen: 5 });
+        NOW += 86400000 + 1;
+        const sidG = cookieVal((await ss.check(mG.sid, 5)).cookies, '__Host-cc_sid');
+        SECRETS.add(mG.sid); SECRETS.add(sidG);
+        NOW += 121000;
+        check('rotation: the old sid is gone at +121 s, and its session with it (0.50.0: a copy of the cookie)', (await ss.check(sidG, 5)).state === 'ok' && (await ss.check(mG.sid, 5)).state === 'unknown' && (await ss.check(sidG, 5)).state === 'unknown');
         // a restart inside the 120 s: the new process cannot make sid2 again, so the old id moves on to another id,
         // within the same 120 s (never longer), and only hashes reach sessions.json
         let rs1 = new S.Sessions(cfg, mkLog());
@@ -2638,7 +2643,7 @@ async function checkLoginCore() {
             c.state === 'ok' && rA && rB && rB !== rA && S.TOKEN_RE.test(rB) && cookieVal(again.cookies, '__Host-cc_sid') === rB && c.rec.pu === puR &&
             (await rs1.check(rB, 5)).state === 'ok' && rawR.indexOf(rB) < 0 && rawR.indexOf(S.sha256hex(rB)) >= 0, [rA === rB, c.rec.pu - puR]);
         NOW += 91000;
-        check('rotation across a restart: the old id is gone when the first 120 s end', (await rs1.check(mR.sid, 5)).state === 'unknown' && (await rs1.check(rB, 5)).state === 'ok');
+        check('rotation across a restart: the old id is gone when the first 120 s end', (await rs1.check(rB, 5)).state === 'ok' && (await rs1.check(mR.sid, 5)).state === 'unknown');
         await rs1.drop(rB);
 
         // persistence
@@ -3964,8 +3969,8 @@ async function checkLoginHttp() {
     NOW += 60000;
     const old60 = await open(srv, '/', lr.cookie);
     NOW += 61000;
-    const old121 = await open(srv, '/', lr.cookie);
     const fresh = await open(srv, '/ui/api/app', '__Host-cc_sid=' + rot);
+    const old121 = await open(srv, '/', lr.cookie);
     ok(r.status === 200 && /^[A-Za-z0-9_-]{43}$/.test(String(rot)) && rot !== lr.sid && old60.status === 200 && old121.status === 303 && fresh.status === 200 && fresh.json.csrf === lr.csrf,
         '18 24 h after the login: a new id on the next answer; the old one still works 60 s later, not 121 s; the CSRF token the same', [r.status, old60.status, old121.status, fresh.status].join(' '));
     ok(sidOf(old60) === rot, '18 ... the answer to the old id 60 s later sets the new id again (review R034-1: the first answer may be lost)', String(sidOf(old60) === rot));
