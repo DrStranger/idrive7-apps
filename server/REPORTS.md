@@ -590,7 +590,8 @@ No trip yet: «Пока нет поездок».
   file: «Видео и голос не читаю. Чек пришлите фото, поправку напишите текстом»; a sticker, a location, a service message: nothing; any other text: help. Any other chat: no answer
   at all.
 - `chat.json` that cannot be read, or is broken, at a start (0.50.0): the bridge does nothing and says so in the log once a minute (`tg_file`); not one update is confirmed to
-  Telegram, which keeps them for a day. It goes on by itself once the file can be read. A broken one he lets go of on the site: «Отвязать» or a new code; it is kept as `chat.json.bad`.
+  Telegram, which keeps them for a day. It goes on by itself once the file can be read. A broken one he lets go of on the site: «Отвязать» or a new code; it is kept as `chat.json.bad`, and
+  what he wrote meanwhile is taken as his once he is bound again (not after a restart in between).
 - `unbind_n` grew: `chat.json {chat_id: null}`; queued messages wait (and expire after 24 h).
 - A chat that is out, unbound or replaced by another one, is told so (0.50.0): first the notes about logins (`auth-*`) that wait in the queue, then that
   it is out. The change itself does not wait: what is still to be said is `bye` in `state.json` (the last 5 chats), tried again for a day, dropped when

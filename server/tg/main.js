@@ -92,7 +92,8 @@ function start(opts) {
         sent: [],
         prices: [],
         state: { offset: 0, applied: { bind_n: 0, unbind_n: 0, test_n: 0, forget_n: 0 }, fails_n: 0, fails_for: null, bye: [] },
-        requests: 0, closed: false, badUntil: 0, needMe: true, ready: false
+        requests: 0, closed: false, badUntil: 0, needMe: true, ready: false,
+        hold: null              // chat.json was broken and he let go of it: nothing is confirmed until he is bound again (ids of the /start that were tried)
     };
 
     /* ---------------- sleeping that close() cuts short ---------------- */
@@ -155,7 +156,7 @@ function start(opts) {
     /**
      * Before anything is loaded or written: what cannot be read now (an errno) is waited for, a broken file is kept as <name>.bad. A broken chat.json is
      * waited for too, with nothing asked of Telegram: who the owner is only it knows, and every photo and price taken meanwhile would be confirmed to
-     * Telegram and dropped as a stranger's. The owner lets go of it on the site: «Отвязать», or a new code. (papers.json: papers.js load() keeps it beside
+     * Telegram and dropped as a stranger's. The owner lets go of it on the site: «Отвязать», or a new code (then held()). (papers.json: papers.js load() keeps it beside
      * and tells him.)
      */
     async function stateReady() {
@@ -178,6 +179,7 @@ function start(opts) {
                     const done = (k) => (a && isInt(a[k]) ? a[k] : null);
                     if ((done('unbind_n') !== null && isInt(ctl.unbind_n) && ctl.unbind_n > done('unbind_n')) || (b && isInt(b.n) && b.n > (done('bind_n') || 0) && isNum(b.exp) && now() <= b.exp)) {
                         await IO.readOwn(at(name), { fits: chatFits, log });
+                        st.hold = new Set();
                         return true;
                     }
                 }
@@ -502,6 +504,24 @@ function start(opts) {
 
     /* ---------------- the loops ---------------- */
 
+    /**
+     * Before the owner is bound again after a broken chat.json: his /start first, then what he wrote while the bridge did not know him, as his. -> the
+     * updates to go on with, or null: he is not bound yet, so Telegram keeps them. A full batch (100) could hide the /start: then as always.
+     */
+    async function held(list) {
+        for (const u of list) {
+            if (st.chat.chat_id !== null) break;
+            if (st.hold.has(u.update_id) || !u.message || !/^\/start\S*\s+\d/.test(String(u.message.text || '').trim())) continue;
+            st.hold.add(u.update_id);
+            try { await onMessage(u.message, u.update_id); } catch (e) { log.error('tg_msg', { msg: String(e && (e.code || e.message) || e).slice(0, 60) }); }
+        }
+        if (st.chat.chat_id === null && list.length < 100) return null;
+        const tried = st.hold;
+        st.hold = null;
+        list.filter((u) => tried.has(u.update_id)).forEach((u) => { u.message = null; });
+        return list;
+    }
+
     async function pollLoop() {
         let backoff = 5000, webhookDone = false;
         while (!st.closed) {
@@ -512,8 +532,9 @@ function start(opts) {
             if (r.ok && r.json && Array.isArray(r.json.result)) {
                 backoff = 5000;
                 webhookDone = false;
-                const list = r.json.result.filter((u) => u && isInt(u.update_id));
+                let list = r.json.result.filter((u) => u && isInt(u.update_id));
                 if (!list.length) continue;
+                if (st.hold && !(list = await held(list))) { await sleep(2000); continue; }
                 let done = new Map();
                 try { done = await writeFirst(list); } catch (e) { log.error('tg_msg', { msg: String(e && (e.code || e.message) || e).slice(0, 60) }); }
                 list.forEach((u) => { st.state.offset = Math.max(st.state.offset, u.update_id + 1); });
