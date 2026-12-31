@@ -289,7 +289,7 @@ number, a currency or none, «за литр» or not, and nothing else in the me
 before.
 
 1. **The bridge** keeps Telegram's number of each message it sent (`mid` in `sent.json`), so it knows what a reply is about, and
-   appends `{ n, u, at, values, per, cur, re }` to `out/prices.json` (the newest 50): `n` only grows (the last one + 1, at least the
+   appends `{ n, u, at, values, per, cur, re }` to `out/prices.json` (the newest 500, 50 before 0.50.0): `n` only grows (the last one + 1, at least the
    time in ms, so also when the file was lost), `values`: how the number may be read (`1.629` is 1629 or 1,629), `per`: `'l'` or null, `cur`
    or null, `at`: when he wrote it (Telegram's time, but not before the messages that were sent to him by then), `u`: the update it came in, `re`: the id of the `fuel-` or `price-` message replied to; null: no reply, or one to a
    trip's message or a summary; `fuel-unknown`: a reply to a message that it has no number of (sent before 0.37.0, or over 200 ago) and whose
@@ -397,7 +397,7 @@ data/tg/                               mounted read-write into the tg container
   out/status.json                      T  { v, on, why (null | 'connecting' | 'no_token' | 'bad_token'), bot, at, last_ok, last_err, chat (bool), sent_n, failed_n, burned_n, conflict (when the last 409 came | null), papers }
   out/chat.json                        T  { chat_id | null, bound_at, bind_n }
   out/sent.json                        T  { v, sent: [{ id, at, ok, code?, mid?, w? }] } the last 200; mid: Telegram's number of the message, w: of which bot and chat
-  out/prices.json                      T  { v, prices: [{ n, at, values, per, cur, re }] } the owner's prices, the newest 50 (above)
+  out/prices.json                      T  { v, prices: [{ n, at, values, per, cur, re }] } the owner's prices, the newest 500 (above)
   out/papers.json, out/papers/         T  what was read of his photos, and the photos (PAPERS.md); papers.json.bad: the last list that could not be read
   out/state.json                       T  { offset, heard, bot, old, applied: { bind_n, unbind_n, test_n, forget_n }, fails_n, fails_for, fails: { <mark of a chat>: n }, bye }
   tmp-n/                               T's tmp

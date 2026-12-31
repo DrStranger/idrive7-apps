@@ -28,7 +28,7 @@ const NEWEST_DAYS = 14;         // an answer to no message is about the newest r
 const COST_KM = 50;             // a kilometre has a price from this far on: the litres come in whole ones
 const ASK_UNTIL = 3;            // a refuel's message asks for the price while the car has fewer
 const { KEEP } = Price;
-const FILE_KEEP = 50;           // answers looked at in the bridge's file
+const FILE_KEEP = 500;          // answers looked at in the bridge's file
 const N_MAX = 1e15;             // n is the time in ms or a little more; no limit by the clock: it may have been set back
 const RE_RE = /^(fuel-[A-Za-z0-9-]{1,110}|price-\d{1,15})$/;
 const isNum = (v) => typeof v === 'number' && isFinite(v);

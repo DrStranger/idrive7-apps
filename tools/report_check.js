@@ -3928,19 +3928,19 @@ async function checkPriceBridge() {
     NOWB += 60000;
     b = startBridge(tg, api);
     for (let i = 0; i < 52; i++) { const u = msgUpdate(CHAT, String(9000 + i)); api.updates.push(u); }
-    await until(() => prices().length === 50 && prices()[49].values[0] === 9051, 10000);
-    ok(prices().length === 50 && prices()[0].values[0] === 9002 && prices().every((p, i, l) => p.n >= T0 + 60000 && (!i || p.n > l[i - 1].n)), '18 ... the file lost: n goes on by the clock; the newest 50 kept', JSON.stringify(prices().slice(0, 2)));
+    await until(() => prices().length === 52 && prices()[51].values[0] === 9051, 10000);
+    ok(prices().length === 52 && prices()[0].values[0] === 9000 && prices().every((p, i, l) => p.n >= T0 + 60000 && (!i || p.n > l[i - 1].n)), '18 ... the file lost: n goes on by the clock; none of 52 is dropped', JSON.stringify(prices().slice(0, 2)));
     // killed after a price was written and before the offset was: Telegram gives the update again. The first sign and the time
     // of a message from before 0.37.0, which has no number here
     await b.close();
-    const stf = path.join(tg, 'out', 'state.json'), st = readJ(stf), last = prices()[49], old = 'fuel-' + CAR + '-20261215-0900-pb0009-1';
+    const stf = path.join(tg, 'out', 'state.json'), st = readJ(stf), last = prices()[51], old = 'fuel-' + CAR + '-20261215-0900-pb0009-1';
     fs.writeFileSync(stf, JSON.stringify(Object.assign({}, st, { offset: last.u })));
     const sentF = path.join(tg, 'out', 'sent.json'), sentL = readJ(sentF).sent, sec = Math.floor(NOWB / 1000) - 7200;
     fs.writeFileSync(sentF, JSON.stringify({ v: 1, sent: [{ id: old, at: sec * 1000 + 700, ok: true }, { id: 'fuel-' + CAR + '-20261215-0900-pb0010-1', at: sec * 1000 + 40000, ok: true }].concat(sentL) }));
     b = startBridge(tg, api);
     api.updates.push({ update_id: last.u, message: { message_id: 1, date: sec, chat: { id: CHAT, type: 'private' }, text: '9051' } });
     await until(() => (readJ(stf) || {}).offset > last.u, 10000);
-    ok(prices().length === 50 && prices()[49].n === last.n, '18 ... an update given again after a crash: its price is there already', JSON.stringify(prices().slice(-2)));
+    ok(prices().length === 52 && prices()[51].n === last.n, '18 ... an update given again after a crash: its price is there already', JSON.stringify(prices().slice(-2)));
     const re = async (text, date) => {
         const u = msgUpdate(CHAT, '9333');
         u.message.reply_to_message = { message_id: 7777, date, chat: { id: CHAT }, text };
