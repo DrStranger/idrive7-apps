@@ -1102,7 +1102,7 @@ function clusterFonts() {
 
 function galleryPictures() {
     console.log('# 9. (0.36.0) the gallery pictures: one a theme, metric, whole');
-    const zlib = require('zlib');
+    const pixels = require('../shared/preview_px');
     const SKIP_PIC = ['off', 'grid', 'mapcal', 'wincal'];
     [['panel', 'c_hudLayout', ''], ['hud', 'h_hudLayout', ''], ['hud', 'h_hudLayout', '@480x240']].forEach((x) => {
         const engine = x[0], opts = ((spec.settings || []).find((s) => s.key === x[1]) || {}).options || [];
@@ -1116,7 +1116,7 @@ function galleryPictures() {
             ['big', 'small'].concat(engine === 'hud' ? ['full'] : []).forEach((k) => {
                 const q = p[k];
                 let px = null;
-                try { px = zlib.inflateSync(Buffer.from(q.z, 'base64')); } catch (e) { px = null; }
+                try { px = pixels(q); } catch (e) { px = null; }
                 if (!q || !px || px.length !== q.w * q.h * 4) bad.push(n + x[2] + ' ' + k + ': not whole');
             });
         });

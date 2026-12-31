@@ -46,6 +46,7 @@
     "stock_map.js",
     "cam_block.js",
     "previews.js",
+    "preview_px.js",
     "sensors.js",
     "diag_quiet.js",
     "plain_file.js",

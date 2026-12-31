@@ -2,7 +2,7 @@
 /**
  * previews.js - the theme pictures the settings page shows (page.js). Made on the bench by
  * tools/previews.py into <target>/previews/<layout>.json (panel/ for the cluster: { big, small }; hud/ for the HUD:
- * { big, small, full }: w, h, z = base64 of the deflated RGBA rows), packed with the rest of that folder by the
+ * { big, small, full }: w, h, c, z: preview_px.js), packed with the rest of that folder by the
  * build. The two folders have pictures of the same name (track, sport...) of different layouts, so a picture is
  * asked for with its target. Each one is inflated on first use and handed to
  * the kit as a pixel image (record.js setImage): the renderer gets it once as a pixmap (renderd.js).
@@ -11,9 +11,9 @@
  * (hud_words.js): { big, small[, full]: { w, h, m, c } }, m = a bit a pixel (lowest first) that is set where the pixel is another one, c = those
  * pixels' RGB in turn, both deflated: only the words differ, so it takes little room.
  */
-const zlib = require('zlib');
 const hudData = require('./hud_data');
 const rec = require('./kit/record');
+const pixels = require('./preview_px');
 
 const BASE = 0x48500000;            // our image ids ('HP' + n): clear of the kit's own; one count for both targets
 const cache = Object.create(null);
@@ -38,8 +38,8 @@ function get(name, size, target, labels) {
     try {
         const p = (hudData.of(dir).json('previews/' + name + '.json') || {})[size];
         if (p && p.z) {
-            const px = zlib.inflateSync(Buffer.from(p.z, 'base64'));
-            if (px.length === p.w * p.h * 4) {
+            const px = pixels(p);
+            if (px) {
                 const id = BASE + next++;
                 rec.setImage(id, p.w, p.h, labels === 'ru' ? inRussian(px, dir, name, size) : px);
                 out = { id, w: p.w, h: p.h };

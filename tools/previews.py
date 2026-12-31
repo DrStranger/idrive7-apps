@@ -4,9 +4,10 @@ previews.py - the pictures the settings page shows of each layout (shared/page.j
 The centre screen can't draw our layouts live (they are cluster-render layers, many of them GLSL), so each
 one is shot on the bench with fixed demo values and shipped as a picture inside the app, per target (panel:
 the cluster engine, hud: the HUD engine):
-apps/cat_clusters/<target>/previews/<layout>.json = { big, small[, full]: {w, h, z} } (full: the HUD's whole
-800x480), z = base64 of the zlib-deflated RGBA rows (opaque). The build packs <target>/ into <target>.pack;
-previews.js inflates them.
+apps/cat_clusters/<target>/previews/<layout>.json = { big, small[, full]: {w, h, c, z} } (full: the HUD's whole
+800x480), c = base64 of the picture's colours (r, g, b each), z = base64 of the zlib-deflated numbers of its pixels'
+colours, a byte a pixel, or with more than 256 colours all high bytes, then all low ones. Nothing is lost by it, and it
+is a sixth shorter than deflated RGBA (0.47.0). The build packs <target>/ into <target>.pack; preview_px.js reads them.
 
     # the bench must be running (node bench/server.js cat_clusters, BENCH_PORT=...); both engines draw on it
     uv run -q --with pillow python -I tools/previews.py panel 8078
@@ -157,12 +158,31 @@ def pack(img, size, step=1):
     im = img.resize(size, Image.BOX if step >= 16 else Image.LANCZOS)
     if step > 1:
         im = im.point(lambda v: min(255, (v + step // 2) // step * step))
-    im = im.convert('RGBA')
-    return {'w': size[0], 'h': size[1], 'z': base64.b64encode(zlib.compress(im.tobytes(), 9)).decode()}
+    return written(im.convert('RGB'))
 
 
-def unpack(p):
-    return Image.frombytes('RGBA', (p['w'], p['h']), zlib.decompress(base64.b64decode(p['z'])))
+def shortest(rows):
+    return min((c.compress(rows) + c.flush() for c in (zlib.compressobj(9, zlib.DEFLATED, 15, 9, how) for how in (zlib.Z_DEFAULT_STRATEGY, zlib.Z_FILTERED, zlib.Z_RLE))), key=len)
+
+
+def written(im):
+    """An RGB image as its file has it, every pixel kept (shared/preview_px.js reads it)."""
+    px = im.tobytes()
+    px = [px[i] << 16 | px[i + 1] << 8 | px[i + 2] for i in range(0, len(px), 3)]
+    have = sorted(set(px))
+    at = {c: i for i, c in enumerate(have)}
+    rows = bytes(at[c] & 255 for c in px)
+    if len(have) > 256:
+        rows = bytes(at[c] >> 8 for c in px) + rows
+    return {'w': im.width, 'h': im.height, 'c': base64.b64encode(b''.join(c.to_bytes(3, 'big') for c in have)).decode(), 'z': base64.b64encode(shortest(rows)).decode()}
+
+
+def seen(j):
+    """written(), read back."""
+    c, q, n = base64.b64decode(j['c']), zlib.decompress(base64.b64decode(j['z'])), j['w'] * j['h']
+    at = [a << 8 | b for a, b in zip(q[:n], q[n:])] if len(c) > 768 else q
+    have = [c[i:i + 3] for i in range(0, len(c), 3)]
+    return Image.frombytes('RGB', (j['w'], j['h']), b''.join(have[i] for i in at))
 
 
 def russian(engine, name, en, ru):
@@ -174,7 +194,7 @@ def russian(engine, name, en, ru):
     deflated = lambda b: base64.b64encode(zlib.compress(bytes(b), 9)).decode()
     out, words = {}, 0
     for k in en:
-        old, a, b = unpack(kept[k]).convert('RGB'), unpack(en[k]).convert('RGB'), unpack(ru[k]).convert('RGB')
+        old, a, b = seen(kept[k]), seen(en[k]), seen(ru[k])
         near = ImageChops.difference(a, b).convert('L').point(lambda v: 255 if v > 12 else 0).filter(ImageFilter.MaxFilter(5)).tobytes()
         if engine == 'hud':
             b = b.point(lambda v: min(255, (v + 8) // 16 * 16))
@@ -373,7 +393,7 @@ def few(new, mask, n):
         rows[i] = k + 1
         im[i * 3:i * 3 + 3] = bytes(take[k])
     half = bytes(rows[i] << 4 | rows[i + 1] for i in range(0, len(rows), 2))
-    z = min((c.compress(half) + c.flush() for c in (zlib.compressobj(9, 8, 15, 9, how) for how in (zlib.Z_DEFAULT_STRATEGY, zlib.Z_FILTERED))), key=len)
+    z = shortest(half)
     return {'w': new.width, 'h': new.height, 'z': base64.b64encode(z).decode(), 'p': ''.join('%02x%02x%02x' % c for c in take)}, Image.frombytes('RGB', new.size, bytes(im))
 
 
@@ -390,7 +410,7 @@ def simple(folder):
         if name in done:
             return done[name][size].copy()
         j = json.load(open(os.path.join(ROOT, 'apps', APP, engine, name + '.json'), encoding='utf-8'))[size]
-        return Image.frombytes('RGBA', (j['w'], j['h']), zlib.decompress(base64.b64decode(j['z']))).convert('RGB')
+        return seen(j)
 
     for name, (target, file, over) in SIMPLE.items():
         engine, sz, out, ims = ENGINE[target], SIZES[target], {'over': over}, {}

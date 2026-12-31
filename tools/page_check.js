@@ -801,7 +801,7 @@ async function dashWorld(w, o) {
 const PNGS_OF = {};
 function themePng(name) {
     if (PNGS_OF[name]) return PNGS_OF[name];
-    const zlib = require('zlib'), p = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps', 'cat_clusters', 'panel', 'previews', name + '.json'), 'utf8')).small, px = zlib.inflateSync(Buffer.from(p.z, 'base64'));
+    const zlib = require('zlib'), p = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps', 'cat_clusters', 'panel', 'previews', name + '.json'), 'utf8')).small, px = require(path.join(SHARED, 'preview_px.js'))(p);
     const raw = Buffer.alloc((p.w * 3 + 1) * p.h);
     for (let y = 0; y < p.h; y++) for (let x = 0; x < p.w; x++) px.copy(raw, y * (p.w * 3 + 1) + 1 + x * 3, (y * p.w + x) * 4, (y * p.w + x) * 4 + 3);
     const part = (t, d) => { const b = Buffer.alloc(12 + d.length); b.writeUInt32BE(d.length, 0); b.write(t, 4, 'latin1'); d.copy(b, 8); return b; };       // no sum: our reader does not ask for it
@@ -5823,9 +5823,10 @@ async function packageLists() {
     // PK6 (0.41.0): the package as the Store makes it, in a folder of its own, with a stand-in of BMW's SDK (it is not in the repository and weighs next to
     // nothing). The limits are ours: a car downloads this at every update, so what makes it grow is to be seen. 0.40.0 was 5279 and 5236; a picture of a theme
     // is 60 to 100, a font 20 to 60. Raise them only knowing what for. 0.45.0: down from 5400 and 5350, though the drive modes, the map themes' scales and the
-    // Russian words came: the cluster themes' pictures in steps of 8 a colour are half of what they were, and the package is about 4950 and 4910.
-    // 0.46.0: up from 5100 and 5050: the themes' pictures with Russian words (190, only the pixels that differ); the package is 5255 and 5211
-    const LIMIT = { mgu: 5300, tgz: 5250 }, tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'page_check-package-'));
+    // Russian words came: the cluster themes' pictures in steps of 8 a colour are half of what they were, and the package is about 4950 and 4910
+    // 0.46.0: up by 200 for the themes' pictures with Russian words (190, only the pixels that differ); the package was 5255 and 5211
+    // 0.47.0: about 4800 and 4760, though the simple page came: the pictures are written as colours and their numbers (shared/preview_px.js). The limits stand
+    const LIMIT = { mgu: 5100, tgz: 5050 }, tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'page_check-package-'));
     const make = ['import os, sys', 'sys.dont_write_bytecode = True', 'root, tmp = sys.argv[1], sys.argv[2]', 'sys.path.insert(0, os.path.join(root, "kit", "tools"))', 'import build',
         'build.DIST, build.SDK = os.path.join(tmp, "dist"), os.path.join(tmp, "sdk")', 'os.makedirs(build.SDK)',
         'open(os.path.join(build.SDK, "index.js"), "w").write("\\n")', 'open(os.path.join(build.SDK, "package.json"), "w").write("{\\"name\\":\\"oap-sdk\\",\\"version\\":\\"24.0.0\\"}")',

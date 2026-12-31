@@ -300,8 +300,8 @@ fitK, file }`: the theme as the display draws it at its size now (**0.25.0**: `s
 **`GET /api/preview/:target/:name.png?size=small|big|full`** (**0.25.0**: `:name` matches
 `/^[a-z0-9_]{1,48}(@\d{2,4}x\d{2,4})?$/`, so `track@480x240` reads `previews/track@480x240.json`) returns a **PNG** (`image/png`, `cache-control: no-cache`,
 `ETag` set from the file's mtime and the size). `size` defaults to `small`; `full` exists only for the HUD. The server
-reads `apps/cat_clusters/<target>/previews/<name>.json` (`{big, small[, full]: {w, h, z}}`, previews.py:7) and decodes it:
-`zlib.inflateSync(Buffer.from(z, 'base64'))` gives `w·h·4` RGBA bytes. It then encodes a PNG: signature; IHDR
+reads `apps/cat_clusters/<target>/previews/<name>.json` (`{big, small[, full]: {w, h, c, z}}`, previews.py:7) and decodes it:
+`shared/preview_px.js` gives `w·h·4` RGBA bytes. It then encodes a PNG: signature; IHDR
 (`w`, `h`, bit depth 8, colour type 6, compression 0, filter 0, interlace 0); one IDAT that is `zlib.deflateSync` of the
 rows, each row prefixed with filter byte 0; IEND. The CRC32 comes from a 256-entry table (do not depend on
 `zlib.crc32`). Results are memoized by `(target, name, size, mtime)`. 404 when there is no picture. The browser just

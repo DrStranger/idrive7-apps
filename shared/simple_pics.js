@@ -16,6 +16,7 @@
 const zlib = require('zlib');
 const hudData = require('./hud_data');
 const rec = require('./kit/record');
+const pixels = require('./preview_px');
 
 const BIG = 0x48600000, SMALL = 0x48600001;              // clear of previews.js's ids (0x485.....)
 const REST_MS = 150, NOTHING = Buffer.alloc(4);
@@ -29,11 +30,11 @@ function read(dir, name, size) {
     const all = hudData.of(dir).has(name + '.json') ? hudData.of(dir).json(name + '.json', true) : null, p = all && all[size];
     if (typeof p === 'string') return read(dir, p, size);
     if (!p || !p.z) return null;
-    const n = p.w * p.h, len = p.p ? Math.ceil(n / 2) : n * 4;
+    if (!p.p) { const q = pixels(p); return q && { w: p.w, h: p.h, px: q }; }
+    const n = p.w * p.h, len = Math.ceil(n / 2);
     // one piece as long as the picture: nothing to put together, half as much thrown away
     const px = zlib.inflateSync(Buffer.from(p.z, 'base64'), { chunkSize: len + 64 });
     if (px.length !== len) return null;
-    if (!p.p) return { w: p.w, h: p.h, px };
     const under = read(dir, all.over, size) || (size === 'small' ? read(dir, all.over.replace(/^simple\/(.*)\.ru$/, 'previews/$1'), size) : null), t = size === 'big' && all.take;
     if (!under || under.px.length !== n * 4) return null;
     const out = under.px, part = t ? read(dir, t[0], size) : null, c = Buffer.from('000000' + p.p, 'hex');

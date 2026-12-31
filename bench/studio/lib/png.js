@@ -1,10 +1,11 @@
 'use strict';
 /**
  * The layout pictures (apps/cat_clusters/<target>/previews/<name>.json, tools/previews.py: { big, small[, full]:
- * { w, h, z } }, z = base64 of the zlib-deflated RGBA rows) as PNG files for the studio's gallery <img>.
+ * { w, h, c, z } }, shared/preview_px.js) as PNG files for the studio's gallery <img>.
  * A plain PNG writer: IHDR (8-bit RGBA), one IDAT, IEND, CRC32 from its own table. Bench only.
  */
 const zlib = require('zlib');
+const pixels = require('../../../shared/preview_px');
 
 const SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const CRC = (() => {
@@ -49,10 +50,12 @@ function encode(w, h, rgba) {
     return Buffer.concat([SIG, chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
 }
 
-/** One picture of a preview file ({ w, h, z }) as PNG bytes. */
+/** One picture of a preview file ({ w, h, c, z }) as PNG bytes. */
 function fromPreview(p) {
     if (!p || !(p.w > 0) || !(p.h > 0) || typeof p.z !== 'string') throw new Error('png: not a picture');
-    return encode(p.w, p.h, zlib.inflateSync(Buffer.from(p.z, 'base64')));
+    const px = pixels(p);
+    if (!px) throw new Error('png: not a whole picture');
+    return encode(p.w, p.h, px);
 }
 
 module.exports = { encode, fromPreview, crc32 };
