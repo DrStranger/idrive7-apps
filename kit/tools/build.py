@@ -570,6 +570,7 @@ def build(app_id, language='en'):
     for old in packages_of(app_id, spec['version']):
         if os.path.exists(old):
             os.remove(old)
+    own_check(app_id)
     spec = localize_spec(spec, language)
     # the default package follows the head unit's display language: it carries the catalogs that have a descriptor in
     # kit/localization/hmi-locales/ (locale.json hmiStrings, the HMI's string bundles of those locales translated)
@@ -838,6 +839,19 @@ def room_on_the_unit(src, limit):
         raise SystemExit('maxDiskUsage %.1f MiB is too small: the unit needs %.1f MiB for this package (twice the package, an '
                          'update lies beside the version it replaces, and 1 MiB each of its own). Raise it in app.json, or '
                          'leave it out for the default 20 MiB.' % (limit / 1048576, need / 1048576))
+
+
+def own_check(app_id):
+    """An app's own check, tools/<app>_names_check.js where it has one, before anything is packed: what may never be in its package (a call that draws, a
+    signal of the diagnostic link) stops the build here, whoever builds it. The Store's own build on the car has no tools/ folder: it has passed before the release."""
+    check = os.path.join(ROOT, 'tools', app_id + '_names_check.js')
+    if not os.path.exists(check):
+        return
+    node = shutil.which('node')
+    if not node:
+        raise SystemExit('no node on the PATH: %s has a check of its own (tools/%s_names_check.js)' % (app_id, app_id))
+    if subprocess.call([node, check], env=dict(os.environ, ROOT=ROOT)) != 0:
+        raise SystemExit(app_id + ': its own check refused it (tools/%s_names_check.js): nothing is packed' % app_id)
 
 
 def under_the_ceiling(app_id, src, language='en'):
