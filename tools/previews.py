@@ -7,7 +7,7 @@ the cluster engine, hud: the HUD engine):
 apps/cat_clusters/<target>/previews/<layout>.json = { big, small[, full]: {w, h, c, z} } (full: the HUD's whole
 800x480), c = base64 of the picture's colours (r, g, b each), z = base64 of the zlib-deflated numbers of its pixels'
 colours, a byte a pixel, or with more than 256 colours all high bytes, then all low ones. Nothing is lost by it, and it
-is a sixth shorter than deflated RGBA (0.47.0). The build packs <target>/ into <target>.pack; preview_px.js reads them.
+is a fifth shorter than deflated RGBA (0.47.0). The build packs <target>/ into <target>.pack; preview_px.js reads them.
 
     # the bench must be running (node bench/server.js cat_clusters, BENCH_PORT=...); both engines draw on it
     uv run -q --with pillow python -I tools/previews.py panel 8078

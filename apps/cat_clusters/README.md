@@ -34,9 +34,9 @@ Goes with the old page, because only it had them (the question names them too): 
 
 **The first page (since 0.47.0)** is one list with one large picture: «Приборы», «HUD», «Карта», «Камеры», «Тонкая настройка» and «Как раньше». Turning the controller only looks and the picture follows it, a press sets; a push left goes back to the row you came from. A finger works everywhere.
 
-- **«Приборы»**: the themes, and «По режимам езды» (a theme of its own in COMFORT, SPORT and ECO PRO, the theme's colour by mode). While all modes have one theme a pick sets all of them; when they differ, only the mode the car is in, and the page says which. «Как с завода» is BMW's own cluster.
+- **«Приборы»**: the themes, and «По режимам езды» (a theme of its own in COMFORT, SPORT and ECO PRO, the theme's colour by mode). While all modes have one theme a pick sets all of them; when they differ, only the mode the car is in, and the page says which; so does a pick from the line on top. The former page always sets one mode. Your own dashboards stand after the themes. «Как с завода» is BMW's own cluster.
 - **«HUD»**: when the turns show, and the layouts. While the phone's map is on the HUD the layout waits, and the page says so.
-- **«Карта телефона»**, **«Камеры»**: on both displays, on one of them, or nowhere; the map on the HUD always or only with a route; how early a camera is warned of. When the map can't be changed the page says why.
+- **«Карта телефона»**, **«Камеры»**: on both displays, on one of them, or nowhere; the map on the HUD always or only with a route; how early a camera is warned of. When the map can't be changed the page says why. Once Cat Link has the cameras, «Камеры» shows what is so and changes nothing.
 - **«Тонкая настройка»**: units, the badge, the holiday themes, the language, and under «Вы меняли» every other setting that is not as it was at first, with the way to where it is set.
 - **«Как раньше»**: the former page, whole. The rest of this section is about it.
 

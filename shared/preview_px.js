@@ -8,7 +8,7 @@ const zlib = require('zlib');
 /**
  * The RGBA rows of a picture { w, h, c, z }, opaque, or null when it is not whole. c: its colours, base64 of r, g, b each; z: base64 of the deflated
  * number of each pixel's colour, a byte a pixel; with more than 256 colours the high bytes of all pixels come first, then the low ones. Every colour is
- * kept as it was: this is only the shorter way to write it down (0.47.0: 0.37 MB less in the package than deflated RGBA).
+ * kept as it was: this is only the shorter way to write it down (0.47.0: 0.5 MB less in the package than deflated RGBA).
  */
 function pixels(p) {
     const n = p.w * p.h, c = Buffer.from(p.c, 'base64'), m = c.length / 3, wide = m > 256;
