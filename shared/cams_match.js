@@ -40,7 +40,8 @@
  * settings, a new index) ends what is shown of it at once (recheck: no count, no mute).
  * Between fixes (tick) along shrinks by the odometer (Vehicle2 integrated on the monotonic clock; a value of 3 km/h or
  * more not renewed for 2 s, or none, stops it); no fix for 2 s: a search once a second at the place dead reckoned from
- * the last fix (heading kept), up to 1 000 m; no fix for 120 s or 2 000 m: 'lost-nofix'.
+ * the last fix (heading kept), up to 1 000 m and 120 s; no fix for 120 s or 2 000 m: 'lost-nofix' (no mute). With the very
+ * last fix off the camera's road the capture is 'lost' where the fix before it has the camera 15 m behind (tick).
  * Sections: 'sec-in' (also of a start passed while another camera just before it was held), then the average over the odometer and the time; 'sec-done' within 60 m of the end once it is
  * behind, or 100 m past its length by the odometer with the end behind and no farther than driven since + 200 m (2 fixes:
  * a tunnel, an end point beside the road); 'sec-noend' past 1.5 times its length; 'sec-left' when the distance to the end
@@ -291,11 +292,15 @@ class Matcher {
         const f = this.lastFix;
         const L = this.lock;
         if (L && f) {
-            if (t - f.t > C.DR_MAX_MS || odo - f.odo > C.DR_MAX_M) { this._ev('lost-nofix', L, L.along - (odo - L.odo)); this.counts.lost++; this._mute(L.k, t, C.MUTE_LOST_MS, L.h0); this.lock = null; }
-            else {
+            // no mute: the search between fixes has ended too (_drSearch), the next fix says whether it is still ahead
+            if (t - f.t > C.DR_MAX_MS || odo - f.odo > C.DR_MAX_M) { this._ev('lost-nofix', L, L.along - (odo - L.odo)); this.counts.lost++; this.lock = null; }
+            else if (L.miss === 0) {
                 const along = L.along - (odo - L.odo);
                 // by the odometer only on the road it was captured on (a U-turn's along is the new heading's)
-                if (along <= C.PASS_M && L.miss === 0 && !(L.turned > C.TURN_LOST)) { L.along = along; L.odo = odo; this._pass(t, true); }
+                if (along <= C.PASS_M && !(L.turned > C.TURN_LOST)) { L.along = along; L.odo = odo; this._pass(t, true); }
+            } else if (L.sure.along - (odo - L.sure.odo) <= C.PASS_M) {
+                // the last fix lay off its road and none came after: over where the fix before it puts the camera, no pass counted
+                this._ev('lost', L, C.PASS_M, true); this.counts.lost++; this._mute(L.k, t, C.MUTE_PASS_MS, L.h0); this.lock = null;
             }
         }
         if (this.sec && this.sec.len > 0 && odo - this.sec.odo0 > C.SEC_MAX_F * this.sec.len) this._secEnd('sec-noend', t, odo);
@@ -505,7 +510,7 @@ class Matcher {
         const kind = KIND[s.t[row]];
         const si = kind === 'section' ? s.secOf(row) : -1;
         this.lock = {
-            row, k: s.k[row], kind, n: ++this.capN, along: g.along, r: g.r, h0: h, odo, warn: Math.round(L), miss: 0, near: 0, rdrop: 0, cand: -1, candN: 0,
+            row, k: s.k[row], kind, n: ++this.capN, along: g.along, r: g.r, h0: h, odo, sure: { along: g.along, odo }, warn: Math.round(L), miss: 0, near: 0, rdrop: 0, cand: -1, candN: 0,
             lim: s.lim[row], q: s.q[row], dir: s.brg[row] >= 0, cc: this._cc(row), len: si >= 0 ? s.sec.len[si] : 0,
             unofficial: si >= 0 ? !!(s.sec.flags[si] & 1) : false,
         };
@@ -537,6 +542,7 @@ class Matcher {
         const lost = x > C.X_KEEP || (off !== null && off > C.BRG_KEEP) || turned > C.TURN_LOST || g.along > this._hold(L, t);
         const par = !lost && g.along >= 0 && g.along <= C.NEAR_M && x > C.X_NEAR;
         if (lost) { L.miss++; L.near = 0; } else if (par) { L.near++; L.miss = 0; } else { L.miss = 0; L.near = 0; }
+        if (!lost) L.sure = { along: g.along, odo };             // the last fix that had it on the road
         // still ahead (a roundabout or an S-bend swings the heading off the road for a moment): out for a second only, then
         // the rules of a new capture say whether it is on the car's road after all
         const mute = g.along > 0 ? C.MUTE_AHEAD_MS : C.MUTE_LOST_MS;
@@ -1017,7 +1023,7 @@ class Matcher {
 
     _drSearch(t) {
         const f = this.lastFix;
-        if (!f || this.lock || f.h === null || t - f.t < C.DR_STALE_MS) return;
+        if (!f || this.lock || f.h === null || t - f.t < C.DR_STALE_MS || t - f.t > C.DR_MAX_MS) return;
         if (this.drAt !== null && t - this.drAt < C.DR_EVERY_MS) return;
         const odo = this.odoAt(t);
         const d = odo - f.odo;

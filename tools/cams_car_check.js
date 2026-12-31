@@ -87,7 +87,8 @@
  *      unit asleep inside a section and on a toll road is in the average, a clock set is not, a night ends the ticket.
  *      C the cameras off and on: no ticket kept. D a section's end passed in a tunnel or beside its point: over; one that
  *      leads away from its end first, or a new base inside it: its card stays; left by an exit: over as before. E a camera
- *      just before a section's start: the section is entered all the same.
+ *      just before a section's start: the section is entered all the same. F a jam in a tunnel of over 120 s: the camera
+ *      after it is warned of; the last fix before a gap beside the road: the card ends at the camera.
  * Node 8 or later; ES2017 and core modules only (it runs under node:8.16.2 too: TEST_PKI_DIR for the certificates).
  */
 const cp = require('child_process');
@@ -3085,6 +3086,31 @@ function checkSections() {
         J([lastIn && Math.round(lastIn.s), x.cams.src]) + x.log.lines.filter((l) => /swap/.test(l)).join());
 }
 
+function checkGaps() {
+    // F: no fix from 1 000 to 1 800 m, the camera 200 m after that
+    const jam = [22, 18, 12].map((v) => {
+        const p = path2([line(1000, 60), line(750, v), line(1500, 60)]), t0 = 1000 + 60000, t1 = t0 + 750 / v * 3600 + 3000;
+        const r = drive2(storeOf([cam(2000, -4, { bearing: 90 })]), p, { gaps: [[t0, t1]] });
+        const up = r.samples.filter((x) => x.t >= t1 && x.s <= 2000 && x.cam && x.cam.phase === 'ahead').length / 3;
+        return [v, Math.round((t1 - t0) / 1000), Math.round(up), evStr(r)];
+    });
+    ok(jam.every((x) => x[1] > 120 && x[2] >= 10 && /passed/.test(x[3])), '21 F over 120 s without a fix in an 800 m tunnel: the camera 200 m after it is warned of for 10 s and passed', J(jam));
+    // the last fix before a gap of 3 km: 70 m aside, or its heading 80 deg off; at 1 330 m, the camera at 1 500
+    const aside = [[70, 0], [0, 80], [0, 0]].map((x) => {
+        const m = new Matcher({ store: storeOf([cam(1500, -4, { bearing: 90 })]), mode: () => 'warn', mobileOk: () => true, lht: () => false });
+        let gone = null;
+        for (let t = 1000, s = 0; s < 4000; t += 100, s += 2.5) {
+            m.speed(90, t);
+            if (s <= 1330 && s % 25 === 5) { const bad = s === 1330, ll = toLL(s, bad ? x[0] : 0); m.fix({ t, lat: ll[0], lon: ll[1], hdg: 90 + (bad ? x[1] : 0), hdgSrc: 'nav' }); }
+            if (t % 200 === 0 && m.busy(t)) m.tick(t);
+            if (m.state(t).cam && m.state(t).cam.phase === 'ahead') gone = s;
+        }
+        return [Math.round(gone - 1500), m.events.map((e) => e.e).join(' '), m.counts.passed];
+    });
+    ok(aside.every((x, i) => x[0] >= 0 && x[0] <= 25 && x[1] === (i === 2 ? 'acquire passed' : 'acquire lost') && x[2] === (i === 2 ? 1 : 0)),
+        '21 F the last fix before a tunnel 70 m aside or turned 80 deg: the card ends at the camera (no pass counted), as with a good one', J(aside));
+}
+
 /* ---------------- main ---------------- */
 
 async function main() {
@@ -3108,6 +3134,7 @@ async function main() {
         checkBends();
         checkSleep();
         checkSections();
+        checkGaps();
         PKI = testPki.make({ host: HOST });
         if (!PKI) ok(false, '10 the certificates (tools/lib/test_pki.js): ' + testPki.why + ' (TEST_PKI_DIR=DIR made by node tools/lib/test_pki.js --out DIR)');
         else {
