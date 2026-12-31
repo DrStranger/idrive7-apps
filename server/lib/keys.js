@@ -367,6 +367,18 @@ class Keys {
         return true;
     }
 
+    /** All closed (logins.js): the window; cars: every key and what waits for a yes too. Static keys stay. Rejects when it is not on the disk (it holds all the same). */
+    async closeAll(cars) {
+        this.closeWindow();
+        if (!cars) return;
+        const n = Object.keys(this.data.cars).reduce((a, c) => a + this.data.cars[c].keys.length, 0);
+        Object.keys(this.data.cars).forEach((c) => { this.data.cars[c].keys = []; });
+        this.data.pending = [];
+        this.reindex();
+        this.log.info('key_revoked', { result: 'all', n });
+        await this.save();
+    }
+
     /** [{ car, added, keys: [{ fp, added, used, app, name, cc, static }] }] by car id. */
     carsList() {
         const map = new Map();

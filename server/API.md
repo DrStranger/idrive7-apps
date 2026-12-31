@@ -337,6 +337,7 @@ RECV_DATA/keys.json                                    cars, sha256 of each key 
 RECV_DATA/mine.json                                    the cars marked «моя машина» (0.49.0); none yet: made at the start, with every car the server knows
 RECV_DATA/auth/owner.json                              the page's login and the password's scrypt hash, its generation (0600)
 RECV_DATA/auth/sessions.json                           the page's sessions: sha256 of each id, times, a device label (0600)
+RECV_DATA/auth/close.json, closing.json                 only until the receiver has done it: passwd.js asks to end the phones, the chat (and the cars' keys), lib/logins.js
 RECV_DATA/auth/lock                                    only while owner.json is written (passwd.js, a rehash): one writer at a time
 RECV_DATA/cars/<car>/trips/<trip>/seg/SSSSSS.csv.gz    the segment exactly as uploaded, never changed
 RECV_DATA/cars/<car>/trips/<trip>/seg/SSSSSS.json      its summary: meta, sha, per-column n/min/max/last, distance,
@@ -435,7 +436,9 @@ While `RECV_DATA/auth` or a file in it cannot be read (a folder root owns after 
 `Max-Age` the shorter of 30 days and what is left of 90. The server keeps only its SHA-256 (`auth/sessions.json`). A
 visit after 24 h gets a new id on whatever answer it gets (the old one works 120 s more, and each answer to it sets
 the new id again, so one lost answer does not end the session); a visit renews the 30 days;
-after 90 days a new login. A new password (or `passwd.js --logout-all`) ends every session; at most 20 are kept.
+after 90 days a new login. A new password (or `passwd.js --logout-all`) ends every session, and since 0.50.0
+every phone, the Telegram chat and the codes that wait, with `--cars` the keys of the cars too (lib/logins.js, within 2 s or before the first
+request of the next start); at most 20 sessions are kept.
 
 **Without a session:**
 

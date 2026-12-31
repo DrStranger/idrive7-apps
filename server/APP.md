@@ -27,7 +27,7 @@ POST /api/app/v1/pair   {"code":"ABCD-EFGH","key_sha256":"<lower-case hex of the
 
 `RECV_DATA/phones.json` keeps the hash, the name, the version and the times. «Отключить» on the site ends a key at once (a write that
 fails is tried again until it is on the disk); so does `POST /api/app/v1/unpair` from the phone. A new password of
-the site does not end the phones: look at the list when the old one was stolen.
+the site and `passwd.js --logout-all` end all of them, and a code that waits (0.50.0): they answer 401 `bad_token` and are paired again.
 
 ## Reading
 

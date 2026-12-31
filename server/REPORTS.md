@@ -386,7 +386,7 @@ data/reports/                          the receiver's alone (no other container 
   tmp/                                 tmp of EVERY file the receiver writes here, in data/papers and in data/tg
 data/papers/                           the receiver's alone: index.json, files/ (PAPERS.md «Files»); uploads.json: the papers of the phone app that were handed to the bridge
 data/tg/                               mounted read-write into the tg container
-  in/control.json                      R  { bind: { code_sha256, exp, n }, unbind_n, test_n }
+  in/control.json                      R  { bind: { code_sha256, exp, n }, unbind_n, unbind_why?, test_n }; unbind_why 'closed': by passwd.js (logins.js), not by «Отвязать»
   in/answers.json                      R  { v, at, status, last, help }
   in/papers.json                       R  { v, seen, gone } which papers the receiver has, which the owner deleted
   in/up/<id>-<i>.<jpg|pdf>, <id>.json  R  a paper sent from the phone app: its pages, then the manifest { v, id, at, note, pages } (APP.md, PAPERS.md «From the app»);
@@ -397,7 +397,7 @@ data/tg/                               mounted read-write into the tg container
   out/sent.json                        T  { v, sent: [{ id, at, ok, code?, mid? }] } the last 200; mid: Telegram's number of the message
   out/prices.json                      T  { v, prices: [{ n, at, values, per, cur, re }] } the owner's prices, the newest 50 (above)
   out/papers.json, out/papers/         T  what was read of his photos, and the photos (PAPERS.md); papers.json.bad: the last list that could not be read
-  out/state.json                       T  { offset, applied: { bind_n, unbind_n, test_n }, fails_n, fails_for }
+  out/state.json                       T  { offset, applied: { bind_n, unbind_n, test_n }, fails_n, fails_for, bye }
   tmp-n/                               T's tmp
 ```
 
@@ -584,6 +584,9 @@ No trip yet: «Пока нет поездок».
   file: «Видео и голос не читаю. Чек пришлите фото, поправку напишите текстом»; a sticker, a location, a service message: nothing; any other text: help. Any other chat: no answer
   at all.
 - `unbind_n` grew: `chat.json {chat_id: null}`; queued messages wait (and expire after 24 h).
+- A chat that is out, unbound or replaced by another one, is told so (0.50.0): first the notes about logins (`auth-*`) that wait in the queue, then that
+  it is out. The change itself does not wait: what is still to be said is `bye` in `state.json` (the last 5 chats), tried again for a day, dropped when
+  Telegram answers 400 or 403. The same chat bound once more hears nothing of it.
 - Sending: `sendMessage` with `link_preview_options: {is_disabled: true}` (else Telegram itself would fetch the trip
   page's address), `disable_notification` from `silent`.
 
@@ -608,7 +611,7 @@ One JSON line per event (`lib/log.js`), the modules' own field names added with 
 `report_runs` (a warning: car, trip, seq of the first segment whose meta.runs was refused, n of them, why
 `meta_runs`), `report_health` (a warning: car, why, n of the rows made again), `report_queue` (car, trip, kind: `fuel`, `sum-week`, `sum-month`, none for a trip's; result, why, silent, removed_n), `report_price` (car, trip, n, result `saved`, `not_a_price`, `no_refuel` or `error`; never the money), `report_sweep`, `report_dir` (with «на сервере: sudo chown -R 1000:1000 data»),
 `report_papers` (PAPERS.md «Logs»), `bmw_action`, `bmw_warn`, `bmw_file` (CARDATA.md «Logs»), `tg_action` (kind, n), `wheels` (car, kind `now`, `before` or `undo`, result, n of the marks). Bridge: `tg_start`, `tg_on`, `tg_api` (method, status, code, ms), `tg_bind` (result, n),
-`tg_unbind`, `tg_cmd` (kind; `price`, `paper`: one came, not which; `other`: a video or a voice), `tg_paper` (PAPERS.md «Logs»), `tg_send` (kind, result, status), `tg_dir`, `tg_file`, `tg_tone` (n: the server's own examples of a tone, VOICE.md).
+`tg_unbind`, `tg_bye` (result), `tg_cmd` (kind; `price`, `paper`: one came, not which; `other`: a video or a voice), `tg_paper` (PAPERS.md «Logs»), `tg_send` (kind, result, status), `tg_dir`, `tg_file`, `tg_tone` (n: the server's own examples of a tone, VOICE.md).
 
 ## Tests
 

@@ -43,14 +43,20 @@ const TOKEN_RE = /^\d{1,20}:[A-Za-z0-9_-]{20,100}$/;
 const BRIEF_RE = /^bmw-(lock|open)-/;
 const QUEUE_RE = /^(trip|fuel|price|paper|sum|test|auth|bmw|health)-[A-Za-z0-9-]{1,110}\.json$/;
 const DAY = 86400000, HOUR = 3600000, MIN = 60000;
+const AUTH_RE = /^auth-[A-Za-z0-9-]{1,110}\.json$/;        // about the login itself: a chat that is unbound hears them first
+const BYE_KEEP = 5;
 const SENT_KEEP = 200;
 const PRICES_KEEP = 50;
 const NO_REFUEL = 'fuel-unknown';       // a price's `re`: a reply, but not known to which refuel (the receiver finds none and says so)
 const FAILS_MAX = 5;
 const IN_MAX = 256 * 1024;
+const NOT_YOU = ' Если это сделали не вы, смените пароль на сервере (README, раздел «Пароль»).';
 const TEXTS = {
     bound: 'Готово. Сюда будут приходить отчёты о поездках. Команды: /status, /last.',
     wrong: 'Код не подошёл или устарел. Получите новый на странице Telegram на своём сервере.',
+    unbound: 'Этот чат отвязан от сервера, больше сюда ничего не придёт.' + NOT_YOU,
+    moved: 'К серверу привязан другой чат, сюда больше ничего не придёт.' + NOT_YOU,
+    closed: 'На сервере закрыли все входы, и этот чат отвязан. Привязать его снова можно на странице Telegram на своём сервере.',
     burned: 'Код больше не действует. Получите новый на странице Telegram на своём сервере.',
     none: 'Пока нет поездок',
     other: 'Видео и голос не читаю. Чек пришлите фото, поправку напишите текстом',
@@ -85,7 +91,7 @@ function start(opts) {
         chat: { chat_id: null, bound_at: null, bind_n: null },
         sent: [],
         prices: [],
-        state: { offset: 0, applied: { bind_n: 0, unbind_n: 0, test_n: 0, forget_n: 0 }, fails_n: 0, fails_for: null },
+        state: { offset: 0, applied: { bind_n: 0, unbind_n: 0, test_n: 0, forget_n: 0 }, fails_n: 0, fails_for: null, bye: [] },
         requests: 0, closed: false, badUntil: 0, needMe: true, ready: false
     };
 
@@ -155,6 +161,8 @@ function start(opts) {
             st.state.applied = { bind_n: isInt(a.bind_n) ? a.bind_n : 0, unbind_n: isInt(a.unbind_n) ? a.unbind_n : 0, test_n: isInt(a.test_n) ? a.test_n : 0, forget_n: isInt(a.forget_n) ? a.forget_n : 0 };
             st.state.fails_n = isInt(s.fails_n) ? s.fails_n : 0;
             st.state.fails_for = isInt(s.fails_for) ? s.fails_for : null;
+            st.state.bye = (Array.isArray(s.bye) ? s.bye : []).filter((b) => b && isInt(b.chat) && isNum(b.at) && Array.isArray(b.say)).slice(-BYE_KEEP)
+                .map((b) => ({ chat: b.chat, at: b.at, say: b.say.filter((x) => x && typeof x.text === 'string' && x.text).map((x) => ({ id: typeof x.id === 'string' ? x.id : null, text: x.text })) }));
         } else if (ctl) {
             if (isInt(ctl.unbind_n)) st.state.applied.unbind_n = ctl.unbind_n;       // a first start: the unbindings before it are history
             // ... and so is «Удалить всё»: the files went with it, what lies here now came after
@@ -184,6 +192,36 @@ function start(opts) {
         return IO.readJson(path.join(inDir, 'answers.json'), IN_MAX);
     }
 
+    /**
+     * What a chat that is not ours any more still has to hear: the notes about logins that wait in the queue (the login that did this is among them), then
+     * that it is out. Written down with the rest of the state and sent by queuePass, so neither a crash nor Telegram's silence swallows it.
+     */
+    async function farewell(chat, text) {
+        const say = [], names = await IO.listFiles(queue, AUTH_RE).catch(() => []);
+        for (const name of names) {
+            const m = await IO.readJson(path.join(queue, name), 64 * 1024);
+            if (m && typeof m.text === 'string' && m.text && isNum(m.created) && now() - m.created <= DAY) say.push({ id: name.slice(0, -5), text: m.text.slice(0, 4096) });
+        }
+        st.state.bye = st.state.bye.concat([{ chat, at: now(), say: say.concat([{ id: null, text }]) }]).slice(-BYE_KEEP);
+        if (await writeState()) for (const x of say) await IO.removeFile(queue, x.id + '.json').catch(() => false);
+    }
+
+    /** -> 0 when nothing of it is left, else the pause as queuePass gives it. */
+    async function sayBye() {
+        while (st.state.bye.length && !st.closed && !bad()) {
+            const b = st.state.bye[0], x = b.say[0], over = !x || now() - b.at > DAY;
+            const r = over ? null : await call('sendMessage', { chat_id: b.chat, text: x.text, link_preview_options: { is_disabled: true } }, 30000);
+            if (r && !r.ok && r.status === 429) return Math.min(HOUR, Math.max(1, r.retryAfter || 5) * 1000);
+            if (r && !r.ok && r.status !== 400 && r.status !== 403) return r.status === 401 ? 0 : -1;
+            if (r && r.ok) b.say.shift();
+            if (r && r.ok && x.id) await recordSent(x.id, true, undefined, undefined);
+            // (blocked there, or no such chat: nobody to tell)
+            if (!r || !r.ok || !b.say.length) { st.state.bye = st.state.bye.filter((y) => y !== b); log.info('tg_bye', { result: r && r.ok ? 'ok' : 'dropped' }); }
+            await writeState();
+        }
+        return 0;
+    }
+
     /** The owner's «Отвязать» (unbind_n grew) and «Проверить» (test_n: nothing here, the test comes through the queue). */
     async function applyControl(ctl) {
         if (!ctl) return;
@@ -193,9 +231,11 @@ function start(opts) {
             a.unbind_n = ctl.unbind_n;
             changed = true;
             if (st.chat.chat_id !== null) {
+                const was = st.chat.chat_id;
                 st.chat = { chat_id: null, bound_at: null, bind_n: st.chat.bind_n };
                 await writeChat();
                 await writeStatus();
+                await farewell(was, ctl.unbind_why === 'closed' ? TEXTS.closed : TEXTS.unbound);
                 log.info('tg_unbind', { n: a.unbind_n });
             }
         }
@@ -294,10 +334,12 @@ function start(opts) {
         const good = /^\d{8}$/.test(code) && isNum(b.exp) && now() <= b.exp &&
             crypto.timingSafeEqual(Buffer.from(sha256(code), 'hex'), Buffer.from(b.code_sha256, 'hex'));
         if (good) {
+            const was = st.chat.chat_id;
             st.chat = { chat_id: chatId, bound_at: now(), bind_n: b.n };
             st.state.applied.bind_n = b.n;
             st.state.fails_n = 0;
             await writeChat();
+            if (was !== null && !sameChat(was, chatId)) await farewell(was, TEXTS.moved);
             await writeState();
             await writeStatus();
             log.info('tg_bind', { result: 'ok', n: b.n });
@@ -470,6 +512,8 @@ function start(opts) {
         await applyControl(await readControl());
         if (bad()) return 0;
         if (!(await ensureMe())) return bad() ? 0 : -1;
+        const byes = await sayBye();
+        if (byes !== 0) return byes;
         let names = [];
         try { names = await IO.listFiles(queue, QUEUE_RE); } catch (e) { log.warn('tg_queue', { reason: e.code || 'error' }); return 0; }
         for (const name of names) {

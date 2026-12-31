@@ -74,10 +74,11 @@ const ACTIONS = new Set(['open', 'close', 'approve', 'reject', 'revoke', 'mine']
  *   tripBox(car, trip, view) -> Promise of HTML for the trip page ('' for none; a throw is logged, the page still shows)
  *   data        { trip, car, papers, records, tg }: the same as data for the new page (reports only; lib/ui_web.js reads it)
  *   features    { car: ['cams.1', ...], phone: [...] }                         what the pings name beside the core's own (features() below)
+ *   before() -> Promise                                                         when all modules are made, before any request is taken
  *   start(), close() -> Promise                                                after listening / before stopping
  * A file that is not there is skipped (a worktree that builds one of them); one that is there and throws stops the start.
  */
-const MODULE_FILES = ['lib/cams_web.js', 'lib/racebox_web.js', 'lib/report_web.js', 'lib/dash_web.js', 'lib/keep_web.js', 'lib/ui_web.js', 'lib/app_web.js'];
+const MODULE_FILES = ['lib/cams_web.js', 'lib/racebox_web.js', 'lib/report_web.js', 'lib/dash_web.js', 'lib/keep_web.js', 'lib/ui_web.js', 'lib/app_web.js', 'lib/logins.js'];
 
 async function loadModules(ctx) {
     for (const f of MODULE_FILES) {
@@ -185,6 +186,7 @@ async function run(o, had, redo) {
     ctx.sessionOf = (req) => bySession.get(req) || null;
     ctx.ownerName = () => (auth.owner && auth.owner.state === 'ok' && auth.owner.rec ? auth.owner.rec.user : null);
     const modApi = await loadModules(ctx);
+    for (const mod of ctx.mods) if (mod.before) await mod.before();
     let inFlight = 0, closing = false, privateNoted = false;
 
     function internal(req, res, e) {

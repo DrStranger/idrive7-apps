@@ -1030,12 +1030,13 @@ async function checkBridge() {
     ok(readJ(path.join(tg, 'out', 'chat.json')).chat_id === CHAT, '7 an expired code: binds nothing');
     // unbinding: the chat goes, the queue waits
     control(tg, { bind: { code_sha256: sha('24682468'), exp: NOWB - 1000, n: 3 }, unbind_n: 1, test_n: 0 });
-    await until(() => readJ(path.join(tg, 'out', 'chat.json')).chat_id === null, 10000);
+    await until(() => readJ(path.join(tg, 'out', 'chat.json')).chat_id === null && readJ(path.join(tg, 'out', 'state.json')).bye.length === 0, 10000);
     const nS = api.sends().length;
+    ok(/^Этот чат отвязан от сервера/.test(api.sends()[nS - 1].body.text), '7 «Отвязать»: the chat is told that it is out (0.50.0)', JSON.stringify(api.sends()[nS - 1].body));
     queueMsg(tg, 'test-9', 'TEST-AFTER-UNBIND');
     await sleep(300);
     ok(readJ(path.join(tg, 'out', 'chat.json')).chat_id === null && api.sends().length === nS && exists(path.join(tg, 'queue', 'test-9.json')) && readJ(path.join(tg, 'out', 'status.json')).chat === false,
-        '7 «Отвязать» (unbind_n): chat.json null, nothing sent, the queue waits');
+        '7 «Отвязать» (unbind_n): chat.json null, nothing more sent, the queue waits');
     await b.close();
     // end to end, as the owner does it: «Получить код» on /tg, /start <код> in Telegram, then a trip's message
     const rd = tmpDir();

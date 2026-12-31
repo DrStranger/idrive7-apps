@@ -10,6 +10,9 @@
  * container has it through env_file), else 'owner', as the migration in password.js would have taken it.
  *   docker compose exec -T receiver node server/lib/passwd.js --stdin    one line from stdin (for a script on the host)
  *   docker compose exec receiver node server/lib/passwd.js --logout-all  ends every session; the password stays
+ * Both end the phones of the app and unbind the Telegram chat too, whoever let them in (logins.js does it in the receiver, within 2 s or at its next
+ * start). The keys of the cars stay and are named: a car without its key keeps its trips to itself until it is paired again. --cars ends them too:
+ *   docker compose exec receiver node server/lib/passwd.js --logout-all --cars      also with a new password
  *   docker compose exec receiver node server/lib/passwd.js --unlock      clears the login blocks
  *   docker compose exec receiver node server/lib/passwd.js --status      login, date, parameters, sessions; never the hash
  * With the receiver stopped: docker compose run --rm receiver node server/lib/passwd.js ...
@@ -28,11 +31,15 @@
  */
 const fs = require('fs');
 const fsp = fs.promises;
+const path = require('path');
 const { StringDecoder } = require('string_decoder');
 const P = require('./password');
 const S = require('./session');
+const Files = require('./files');
+const F = require('./format');
+const { nameOf } = require('./keys');
 
-const USAGE = 'Использование: node server/lib/passwd.js [--user ИМЯ] [--stdin] | --logout-all | --unlock | --status\n';
+const USAGE = 'Использование: node server/lib/passwd.js [--user ИМЯ] [--stdin] [--cars] | --logout-all [--cars] | --unlock | --status\n';
 const MAX_LINE = 1024;
 const WHY = {
     short: 'Пароль короче 12 символов.',
@@ -55,7 +62,7 @@ function rootHint(io, code) {
 }
 
 function parseArgs(argv) {
-    const o = { cmd: 'set', user: null, stdin: false };
+    const o = { cmd: 'set', user: null, stdin: false, cars: false };
     let cmds = 0;
     for (let i = 0; i < argv.length; i++) {
         const a = argv[i];
@@ -63,12 +70,14 @@ function parseArgs(argv) {
             if (i + 1 >= argv.length) return { error: 'После --user нужен логин.' };
             o.user = argv[++i];
         } else if (a === '--stdin') o.stdin = true;
+        else if (a === '--cars') o.cars = true;
         else if (a === '--logout-all' || a === '--unlock' || a === '--status') { o.cmd = a.slice(2); cmds++; }
         else if (a === '--help' || a === '-h') { o.cmd = 'help'; cmds++; }
         else return { error: 'Неизвестный ключ.' };
     }
     if (cmds > 1) return { error: 'Нужна одна команда.' };
     if (o.cmd !== 'set' && (o.user !== null || o.stdin)) return { error: '--user и --stdin только для смены пароля.' };
+    if (o.cars && o.cmd !== 'set' && o.cmd !== 'logout-all') return { error: '--cars только для смены пароля и --logout-all.' };
     return o;
 }
 
@@ -159,6 +168,23 @@ async function handOver(io, owner, data) {
     } catch (e) { /* the folder was just written; nothing to hand over */ }
 }
 
+/** What is closed beside the sessions, in his words; read before it goes. Only what is there is named. */
+async function closedToo(data, cars) {
+    const read = (...p) => Files.readJson(path.join(data, ...p)), ph = await read('phones.json'), chat = await read('tg', 'out', 'chat.json'), k = await read('keys.json');
+    const obj = (v) => !!v && typeof v === 'object', out = [], n = obj(ph) && Array.isArray(ph.phones) ? ph.phones.length : 0;
+    if (n) out.push('Телефоны с приложением отключены (' + n + '). Свой подключите заново: сайт, «Машины», «Подключить телефон».');
+    if (obj(chat) && chat.chat_id !== null && chat.chat_id !== undefined) out.push('Чат Telegram отвязан. Свой привяжите заново: сайт, «Telegram».');
+    const list = [];
+    if (obj(k) && obj(k.cars)) Object.keys(k.cars).filter((c) => F.CAR_RE.test(c)).forEach((c) => {
+        (obj(k.cars[c]) && Array.isArray(k.cars[c].keys) ? k.cars[c].keys : []).filter(obj).forEach((x) => list.push('  ' + c + ', ' + nameOf(x) + ': подключена ' + iso(Number(x.added)) + ', была на связи ' + iso(Number(x.used))));
+    });
+    if (list.length && cars) out.push('Ключи машин отключены (' + list.length + '). Свою машину подключите заново, до этого поездки ждут в ней.');
+    else if (list.length) out.push('Ключи машин остались, поездки приходят:', ...list, 'Есть чужой ключ? Отключите его на сайте («Машины») или все сразу: та же команда с --cars.');
+    return out.map((s) => s + '\n').join('');
+}
+/** The sessions are ended, the rest is not. */
+const NOT_CLOSED = (code) => 'Входы на сайт закрыты, но телефоны и чат Telegram НЕ отключены (' + code + '). Освободите место или проверьте права папки data/auth и выполните --logout-all.\n';
+
 /**
  * main(argv, io) -> a Promise of the exit code. io: { stdin, stdout, stderr, env, now?, getuid?, scrypt?, lock? }
  * (scrypt, lock: the tests' small parameters and short wait; never from the environment).
@@ -201,19 +227,21 @@ async function main(argv, io) {
     }
 
     if (a.cmd === 'logout-all' || a.cmd === 'unlock') {
+        const too = a.cmd === 'logout-all' ? await closedToo(data, a.cars) : '';
         try {
-            if (a.cmd === 'logout-all') await owner.logoutAll(); else await owner.unlock();
+            if (a.cmd === 'logout-all') await owner.logoutAll({ cars: a.cars }); else await owner.unlock();
         } catch (e) {
             const c = String(e && e.code || 'error');
             if (c === 'not_set') { err('Пароль не задан: сначала задайте его.\n'); return 1; }
             if (c === 'bad' && owner.readErr) { err(UNREADABLE(owner.why) + rootHint(io, owner.why)); return 3; }
             if (c === 'bad') { err('Файл пароля повреждён. Задайте пароль заново: node server/lib/passwd.js\n'); return 3; }
             if (c === 'busy') { err(BUSY); return 3; }
+            if (c === 'close') { await handOver(io, owner, data); err(NOT_CLOSED(e.why)); return 3; }
             err('Не удалось записать файл пароля (' + c + ').\n' + rootHint(io, c));
             return 3;
         }
         await handOver(io, owner, data);
-        out(a.cmd === 'logout-all' ? 'Все входы на сайт закрыты; пароль прежний.\n' : 'Блокировки входа сняты.\n');
+        out(a.cmd === 'logout-all' ? 'Все входы на сайт закрыты; пароль прежний.\n' + too : 'Блокировки входа сняты.\n');
         return 0;
     }
 
@@ -254,16 +282,18 @@ async function main(argv, io) {
     }
     const why = P.rules(pass, user);
     if (why) { err((WHY[why] || 'Пароль не подходит.') + ' Ничего не изменено.\n'); return 1; }
+    const too = await closedToo(data, a.cars);
     try {
-        await owner.set(user, pass);
+        await owner.set(user, pass, { cars: a.cars });
     } catch (e) {
         const c = String(e && e.code || 'error');
+        if (c === 'close') { await handOver(io, owner, data); err('Пароль сменён. ' + NOT_CLOSED(e.why)); return 3; }
         err(c === 'busy' ? BUSY : 'Не удалось записать файл пароля (' + c + ').\n' + rootHint(io, c));
         return 3;
     }
     pass = null;
     await handOver(io, owner, data);
-    out('Пароль задан для «' + user + '». Все входы на сайт закрыты: войдите заново.\n');
+    out('Пароль задан для «' + user + '». Все входы на сайт закрыты: войдите заново.\n' + too);
     return 0;
 }
 

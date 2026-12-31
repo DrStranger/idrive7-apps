@@ -3711,8 +3711,8 @@ async function checkLoginCore() {
             io.getuid = () => 0;
             rcode = await cli(['--stdin'], io);
         } finally { FHP.chown = realChown; }
-        check('CLI as root: the new file is handed to the data folder\'s owner before it becomes owner.json',
-            rcode === 0 && chowns.length === 1 && chowns[0].uid === rst.uid && chowns[0].gid === rst.gid && chowns[0].there === false, [rcode, chowns]);
+        check('CLI as root: the new file is handed to the data folder\'s owner before it becomes owner.json, and so is the note of what else to close (0.50.0)',
+            rcode === 0 && chowns.length === 2 && chowns[0].uid === rst.uid && chowns[0].gid === rst.gid && chowns[0].there === false, [rcode, chowns]);
         io = cliIo({ stdin: stdinLine(NEWPASS + '\n'), env: { RECV_DATA: rdir } });
         const before2 = chowns.length;
         FHP.chown = function (uid, gid) { chowns.push({ uid, gid }); return realChown.call(this, uid, gid); };

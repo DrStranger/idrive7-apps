@@ -992,6 +992,19 @@ async function make(ctx) {
         return mem && cfg.now() < mem.exp ? mem : null;
     }
 
+    /** Everybody out (logins.js): the chat, which the bridge tells so, and a code that waits. Rejects when it could not be written. */
+    async function closeChat() {
+        const d = await ensureDirs(), chat = await rs.readTgChat();
+        if (!d.tg) { if (chat && isNum(chat.chat_id)) throw Object.assign(new Error('tg'), { code: 'nodir' }); mem = null; return; }
+        const c = await control(), bst = await rs.readTgState(), n = bst && bst.applied && isNum(bst.applied.unbind_n) ? bst.applied.unbind_n : 0;
+        mem = null;
+        c.unbind_n = Math.max(isNum(c.unbind_n) ? c.unbind_n : 0, n) + 1;
+        c.unbind_why = 'closed';
+        c.bind = null;
+        await rs.writeControl(c);
+        log.info('tg_action', { kind: 'closed', n: c.unbind_n });
+    }
+
     async function action(req, res, name) {
         const d = await ensureDirs();
         if (!d.tg) return H.redirect(res, '/tg?m=nodir');
@@ -1013,6 +1026,7 @@ async function make(ctx) {
             }
             if (name === 'unbind') {
                 c.unbind_n = next(c.unbind_n, ap.unbind_n);
+                delete c.unbind_why;
                 await rs.writeControl(c);
                 mem = null;
                 log.info('tg_action', { kind: 'unbind', n: c.unbind_n });
@@ -1062,6 +1076,7 @@ async function make(ctx) {
         tripBox: (car, trip, view) => pages.tripBox(car, trip, view),
         // the same as data for the new page (lib/ui_web.js), and for the phone app (lib/app_web.js); up: the app's alone
         data: Object.assign({}, pages.data, { page: paperPage, odo, health, healthMark, carCard, carIds: () => rs.cars(), faults: (car) => bmw.faults(car), up: { known: ups.known, state: ups.state, page: ups.page, send: ups.send, say: ups.say, said: ups.said, sayState: ups.sayState, rows: ups.rows }, change: appChange }),
+        closeChat,
         async start() { schedule(firstMs); schedulePrices(); dtc.refresh(); },
         async close() {
             closed = true;

@@ -36,7 +36,7 @@ records.
 - `NOTICE`: the licences of the camera data and whose it is.
 - Tests: `node tools/receiver_check.js`, `node tools/cams_check.js`, `node tools/report_check.js`,
   `node tools/papers_check.js`, `node tools/papers_bridge_check.js`, `node tools/papers_e2e_check.js`, `node tools/health_check.js`, `node tools/health_web_check.js`, `node tools/cardata_check.js`,
-  `node tools/cardata_mqtt_check.js`, `node tools/cardata_web_check.js`, `node tools/dash_web_check.js`, `node tools/keep_check.js`, `node tools/two_apps_check.js`, `node tools/one_car_check.js`, `node tools/faults_check.js`, `node tools/cardata_e2e_check.js` and `node tools/replay_check.js` from the repo root (Node 20 or later, offline).
+  `node tools/cardata_mqtt_check.js`, `node tools/cardata_web_check.js`, `node tools/dash_web_check.js`, `node tools/keep_check.js`, `node tools/two_apps_check.js`, `node tools/closed_check.js`, `node tools/one_car_check.js`, `node tools/faults_check.js`, `node tools/cardata_e2e_check.js` and `node tools/replay_check.js` from the repo root (Node 20 or later, offline).
 
 ## Быстрый старт
 
@@ -209,10 +209,18 @@ docker compose exec receiver node server/lib/passwd.js
 ```
 Команда дважды спросит новый пароль (не короче 12 символов, на экране не виден). Логин остаётся прежним (на новой
 установке — `RECV_UI_USER` из `.env`, без него `owner`), другой — `--user ИМЯ`. Пароль не попадает ни в журнал, ни в историю команд, ни в `.env`. После смены все входы на всех
-устройствах закрываются за пару секунд — войдите заново.
+устройствах закрываются за пару секунд — войдите заново. С 0.50.0 вместе с ними отключаются все телефоны с приложением,
+отвязывается чат Telegram и отменяются коды, которые ещё ждут: их мог завести тот, кто знал старый пароль. Команда
+скажет, что закрыла; своё подключите заново («Машины» → «Подключить телефон», страница «Telegram»).
+
+Ключи машин остаются, иначе поездки перестали бы приходить. Команда перечислит их: какая машина, когда подключена и
+когда была на связи. Чужой ключ отключите на «Машинах» или добавьте к команде `--cars`: тогда закроются и все ключи
+машин, а поездки подождут в машине, пока вы не подключите её заново. Ключи из `RECV_TOKENS` живут в `.env`: их команда
+не трогает.
 
 Ещё ключи той же команды:
-- `--logout-all` — закрыть все входы (например, потерялся телефон); пароль остаётся.
+- `--logout-all` — закрыть все входы, отключить телефоны и чат Telegram, как при смене пароля (например, потерялся
+  телефон); пароль остаётся. С `--cars` — и ключи машин. Приёмник остановлен — закроет всё при запуске.
 - `--unlock` — снять блокировку после неверных попыток (сама она снимается через 15 минут).
 - `--status` — логин, когда задан пароль, сколько открыто входов. Сам пароль и хэш не показывает.
 - `--stdin` — пароль одной строкой из скрипта: `docker compose exec -T receiver node server/lib/passwd.js --stdin`.
@@ -237,7 +245,8 @@ docker compose exec receiver node server/lib/passwd.js
 
 **Сообщение в Telegram.** Если Telegram подключён («Telegram по шагам»), о каждом новом входе приходит сообщение:
 устройство и время, например «Вход на сайт: iPhone · Safari, 19.12 в 03:15». Адреса в нём нет. Если это были не вы —
-смените пароль командой выше: все чужие входы закроются. Больше 200 неверных попыток за час — тоже сообщение.
+смените пароль командой выше: все чужие входы, телефоны и чат закроются. Если к серверу привязали другой чат или этот
+отвязали, прежний чат получит об этом сообщение (с 0.50.0). Больше 200 неверных попыток за час — тоже сообщение.
 
 Если страница пишет «Пароль ещё не задан» или «Файл пароля повреждён» — задайте пароль той же командой. «Нет доступа
 к файлам пароля» на странице или «не читается» в ответе команды — у `data/auth` не тот владелец (например, после

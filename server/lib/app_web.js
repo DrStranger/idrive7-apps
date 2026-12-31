@@ -237,6 +237,23 @@ async function make(ctx) {
         return true;
     }
 
+    /** Everybody out, and the code that waits (logins.js). A list that cannot be read is not written over: nobody comes in by it, and it is tried again. */
+    async function closeAll() {
+        if (unread) throw Object.assign(new Error('unread'), { code: 'phones_unread' });
+        const n = phones.length;
+        open = null;
+        turn++;
+        phones = [];
+        index();
+        if (n) log.info('phone_revoke', { result: 'all', n });
+        await saved();
+    }
+    /** The list as it is here is on the disk; rejects when it is not. */
+    async function saved() {
+        if (unread) throw Object.assign(new Error('unread'), { code: 'phones_unread' });
+        await save();
+    }
+
     /** A GET of the app: the phone first, then the site's own function. */
     const get = (run) => ({
         GET: async (req, res, ip) => {
@@ -573,7 +590,7 @@ async function make(ctx) {
         },
         page: (p) => (p === '/ui/api/phones' ? list : null),
         actions: { prefix: '/phones/', back: '/cars', names: ['open', 'close', 'revoke'], run: action },
-        nav: [],
+        nav: [], closeAll, saved,
         async close() {
             await saving;
             clearTimeout(retry);
