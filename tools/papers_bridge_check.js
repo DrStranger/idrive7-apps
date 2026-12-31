@@ -105,7 +105,8 @@ const fill = (head, size) => Buffer.concat([head, Buffer.alloc(Math.max(0, (size
 function jpg(w, h, size) {
     const sof = Buffer.from([0xff, 0xc0, 0, 17, 8, h >> 8, h & 255, w >> 8, w & 255, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]);
     const app = Buffer.concat([Buffer.from([0xff, 0xe1, 0x01, 0x02]), Buffer.alloc(256)]);          // an EXIF block stands before the frame
-    return fill(Buffer.concat([Buffer.from([0xff, 0xd8]), app, Buffer.from([0xff]), sof]), size);    // one fill byte more, as allowed
+    const sos = Buffer.from([0xff, 0xda, 0, 8, 1, 1, 0, 0, 63, 0]);                                  // what follows is the picture
+    return fill(Buffer.concat([Buffer.from([0xff, 0xd8]), app, Buffer.from([0xff]), sof, sos]), size);    // one fill byte more, as allowed
 }
 function png(w, h, size) { const b = Buffer.alloc(33); Buffer.from('\x89PNG\r\n\x1a\n\0\0\0\rIHDR', 'latin1').copy(b); b.writeUInt32BE(w, 16); b.writeUInt32BE(h, 20); return fill(b, size); }
 function gif(w, h) { const b = Buffer.alloc(13); b.write('GIF89a'); b.writeUInt16LE(w, 6); b.writeUInt16LE(h, 8); return fill(b); }
@@ -1509,18 +1510,22 @@ async function checkPlace() {
     for (const le of [true, false]) {
         const t = tiff(le), src = photo([jfif, ex(t), seg(0xe1, XMP), seg(0xed, Buffer.from('Photoshop 3.0\0CityCanary'))], Buffer.concat([photo([ex(tiff(le))]), Buffer.from('ftypmp4 +44.8114+020.4590/')]));
         const { x, any } = run(src), at = 2 + jfif.length + 4 + 6, g = x.subarray(at, at + t.length), d = ifd0(g);
-        ok(any && x.length === src.length && d['112'] === 6 && !('8825' in d) && d['8769'] === 120 && d.a000 === 0x01020304 && d.next === 300 && Object.keys(d).length === 5 && zero(g.subarray(160, 222)) && zero(g.subarray(230, 278)),
-            '14 a JPEG (' + (le ? 'II' : 'MM') + '): the place is out of EXIF, the orientation, the other fields and the length stay', d);
-        ok(g.subarray(100, 112).equals(t.subarray(100, 112)) && g.subarray(120, 160).equals(t.subarray(120, 160)) && g.subarray(278).equals(t.subarray(278)), '14 ... nothing else of EXIF is touched');
+        ok(any && x.length === src.length && d['112'] === 6 && !('8825' in d) && d['8769'] === 120 && d['10f'] === 100 && d.next === 0 && Object.keys(d).length === 4 && zero(g.subarray(160)),
+            '14 a JPEG (' + (le ? 'II' : 'MM') + '): the place is out of EXIF with every field and block that is not known, the orientation, the camera, the Exif block and the length stay', d);
+        ok(g.subarray(100, 112).equals(t.subarray(100, 112)) && g.subarray(120, 134).equals(t.subarray(120, 134)), '14 ... what stays is as it was');
         const s = x.toString('latin1'), p0 = at + t.length, frame = src.indexOf(Buffer.from([0xff, 0xc0])), stop = src.indexOf(Buffer.from([0xff, 0xd9]), frame) + 2;
         ok(!/GPS|xmpmeta|Photoshop|CityCanary|44\.8|ftyp/.test(s) && zero(x.subarray(p0 + 4, p0 + 4 + XMP.length)) && x.subarray(frame, stop).equals(src.subarray(frame, stop)) && zero(x.subarray(stop)) && stop < src.length - 100, '14 ... XMP, Photoshop\'s block and what follows the picture are wiped, the picture is the same');
         ok(run(x).x.equals(x), '14 ... a second time changes nothing');
     }
-    const plain = photo([jfif, ex(tiff(true, (u16, u32) => { u16(3, 8); u32(0, 46); }))]);
+    const plain = photo([jfif, ex(tiff(true, (u16, u32, b) => { u16(3, 8); b.fill(0, 46, 100); b.fill(0, 134); }))]);
     ok(run(plain).x.equals(plain) && !run(photo([jfif])).any && !run(gif(5, 5)).any && !run(pdf()).any && !run(Buffer.alloc(0)).any && !run(Buffer.from([0xff, 0xd8])).any, '14 without a place nothing changes; a GIF and a PDF go as they are');
     // blocks that cannot be parsed: wiped whole, never an error, never long
     const spoilt = {
-        'no byte order': (u16, u32, b) => b.write('XX', 0), 'IFD0 past the end': (u16, u32) => u32(0xfffffff0, 4), 'IFD0 of 65535 entries': (u16) => u16(65535, 8), 'the place past the end': (u16, u32) => u32(5000, 54),
+        'no byte order': (u16, u32, b) => b.write('XX', 0), 'IFD0 past the end': (u16, u32) => u32(0xfffffff0, 4), 'IFD0 of 65535 entries': (u16) => u16(65535, 8), 'IFD0 on the header': (u16, u32) => u32(4, 4)
+    };
+    // a place that cannot be parsed does not matter: nothing of it is kept, and the paper is upright
+    const odd1 = {
+        'the place past the end': (u16, u32) => u32(5000, 54),
         'the place at the edge': (u16, u32) => u32(399, 54), 'a place of 60000 entries': (u16) => u16(60000, 160), 'a value past the end': (u16, u32) => u32(395, 194), 'a value of 4 GB': (u16, u32) => u32(0xffffffff, 190),
         'an unknown type': (u16) => u16(99, 188), 'two places': (u16) => u16(0x8825, 34)
     };
@@ -1528,6 +1533,28 @@ async function checkPlace() {
         const t = tiff(true, spoilt[name]), src = photo([ex(t), jfif]), { x, any, ms } = run(src);
         ok(any && zero(x.subarray(6, 12 + t.length)) && x.subarray(12 + t.length).equals(src.subarray(12 + t.length)) && ms < 500, '14 EXIF with ' + name + ': wiped whole, the rest stays', ms);
     });
+    Object.keys(odd1).forEach((name) => {
+        const t = tiff(true, odd1[name]), src = photo([ex(t), jfif]), { x, any, ms } = run(src), g = x.subarray(12, 12 + t.length), d = ifd0(g);
+        ok(any && d['112'] === 6 && !('8825' in d) && zero(g.subarray(160)) && x.subarray(12 + t.length).equals(src.subarray(12 + t.length)) && ms < 500, '14 EXIF with ' + name + ': the place is gone, the orientation stays', d);
+    });
+    // the corners where a phone or a program puts the place besides EXIF's own block
+    const M = Buffer.from('LAT11.1111,LON22.2222'), bare = (b) => !b.includes(M) && !b.includes('LAT11');
+    const list = (es, next) => { const b = Buffer.alloc(6 + 12 * es.length); b.writeUInt16LE(es.length, 0); es.forEach(([tag, type, n, v], i) => { b.writeUInt16LE(tag, 2 + 12 * i); b.writeUInt16LE(type, 4 + 12 * i); b.writeUInt32LE(n, 6 + 12 * i); b.writeUInt32LE(v, 10 + 12 * i); }); b.writeUInt32LE(next || 0, 2 + 12 * es.length); return b; };
+    const T = (...p) => ex(Buffer.concat([Buffer.from('II*\0\x08\0\0\0', 'latin1'), ...p]));
+    const corners = {
+        'content credentials (APP11)': seg(0xeb, Buffer.concat([Buffer.from('JP\0\x01', 'latin1'), M])), 'a comment': seg(0xfe, M), 'a second picture\'s index (APP2)': seg(0xe2, Buffer.concat([Buffer.from('MPF\0'), M])),
+        'XMP inside EXIF': T(list([[700, 1, M.length, 26]]), M), 'a place on the small picture\'s block': T(list([[0x112, 3, 1, 1]], 26), list([[0x8825, 4, 1, 44]]), list([[0x1c, 7, M.length, 62]]), M),
+        'a place on the Exif block': T(list([[0x8769, 4, 1, 26]]), list([[0x8825, 4, 1, 44]]), list([[0x1c, 7, M.length, 62]]), M), 'the maker\'s own block': T(list([[0x8769, 4, 1, 26]]), list([[0x927c, 7, M.length, 44]]), M),
+        'a description': T(list([[0x10e, 2, M.length, 26]]), M), 'a stray byte before XMP': Buffer.concat([jfif, Buffer.from([0]), seg(0xe1, Buffer.concat([XMP, M]))]), 'the small picture of JFIF': seg(0xe0, Buffer.concat([jfif.subarray(4), M]))
+    };
+    Object.keys(corners).forEach((name) => {
+        const src = photo([corners[name], jfif]), { x } = run(src), at = src.indexOf(Buffer.from([0xff, 0xc0]));
+        ok(bare(x) && x.length === src.length && x.subarray(at).equals(src.subarray(at)), '14 the place in ' + name + ': wiped, the picture stays');
+    });
+    const icc = photo([jfif, seg(0xe2, Buffer.from('ICC_PROFILE\0\x01\x01colours')), seg(0xee, Buffer.from('Adobe\0\x64\0\0\0\0\x01', 'latin1'))]);
+    ok(!run(icc).any && run(icc).x.equals(icc), '14 a colour profile and Adobe\'s head stay');
+    const body = [png(640, 480, 33), chunk('IDAT', Buffer.from('data')), chunk('IEND', Buffer.alloc(0))];
+    ok(bare(run(Buffer.concat([body[0], chunk('caBX', M), body[1], body[2]])).x) && run(Buffer.concat([...body, M])).x.equals(Buffer.concat([...body, Buffer.alloc(M.length)])), '14 a PNG: content credentials and what follows its end are wiped');
     const loops = { 'a place that is IFD0 itself': (u16, u32) => u32(8, 54), 'values that lie on IFD0': (u16, u32) => { u32(8, 194); u32(8, 218); }, 'a place that starts inside the pointer to it': (u16, u32) => u32(53, 54), 'IFD0 that follows itself': (u16, u32) => u32(8, 70) };
     Object.keys(loops).forEach((name) => {
         const t = tiff(false, loops[name]), src = photo([ex(t), jfif]), { x, any, ms } = run(src);
