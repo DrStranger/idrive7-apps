@@ -471,7 +471,11 @@ async function make(ctx) {
         const r = await d.change.set(j.id, j.rev, j.set);
         return Object.assign({}, r, { more: Object.assign({}, r.field === undefined ? {} : { field: r.field }, r.paper ? { paper: shape(r.paper) } : {}, r.status === 200 ? { health: r.health } : {}) });
     });
-    const paperDelete = paperPost('delete', BODY_MAX, (j) => isPaper(j.id), async (d, j) => { const r = await d.change.remove(j.id); return Object.assign({}, r, r.status === 200 ? { more: { health: r.health } } : {}); });
+    /** id: a paper's, or that of an upload that is none (it failed, it waits). left: so many papers of the same photo are still there, and the photo with them. */
+    const paperDelete = paperPost('delete', BODY_MAX, (j) => isPaper(j.id) || (typeof j.id === 'string' && UP_RE.test(j.id)), async (d, j) => {
+        const r = await d.change.remove(j.id);
+        return Object.assign({}, r, r.status === 200 ? { more: Object.assign({ health: r.health }, r.left ? { left: r.left } : {}) } : {});
+    });
     /** His words about a paper: Claude reads it again. The bounds are those of a «send», and so is the turn: one in flight a phone, two in all. */
     const paperSay = paperPost('say', BODY_MAX * 2, (j) => isPaper(j.id) && typeof j.say === 'string' && UP_RE.test(j.say) && typeof j.text === 'string', async (d, j, p) => {
         if (await d.up.known(j.say)) return { status: 200, known: true };

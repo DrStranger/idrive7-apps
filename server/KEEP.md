@@ -12,7 +12,7 @@ are those under `RECV_DATA`. It is read from the disk while it is sent; neither 
 | in the archive | what |
 |---|---|
 | `cars/<car>/trips/<trip>/**`, `cars/<car>/logs/*` | every trip and log, byte for byte |
-| `papers/index.json`, `files/*`, `marks.json`, `cards.json`, `me.json` | the papers and their photos, what he marked, the car's card and intervals, how he is talked to |
+| `papers/index.json`, `files/*`, `unread/*` (photos that could not be read), `marks.json`, `cards.json`, `me.json` | the papers and their photos, what he marked, the car's card and intervals, how he is talked to |
 | `reports/<car>/prices.json`, `wheels.json`; `reports/prices_seen.json` | the prices, the wheel changes |
 | `faults/<car>.json`, `reports/bmw_faults.json` | his ledger of the car's faults: codes and dates, not BMW's words for them |
 | `cams/in/settings.json`, `manual.json`, `marks.json` | his cameras. The number of a record in a bought base is taken out of a mark, the mark stays |

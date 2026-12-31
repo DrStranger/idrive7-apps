@@ -641,7 +641,8 @@ async function checkCrash() {
     ok(await until(() => z.last().why === 'tries' && z.tg.said().length) && z.cl.of('read').length === 2 && z.tg.said().join() === T.tries, '7 eight tries that never came back: given up, not one request more', z.last());
     await z.end();
     await checkMoney();
-    for (const how of ['cut', 'locked', 'twice', 'half']) await checkBroken(how);
+    for (const how of ['cut', 'twice', 'half']) await checkBroken(how);
+    await checkLocked();
     await checkAsleep();
 }
 
@@ -680,7 +681,7 @@ async function checkMoney() {
     await s.end();
 }
 
-/** papers.json cannot be read at the start: nothing of it is taken for not there. */
+/** papers.json is broken at the start: nothing of it is taken for not there. */
 async function checkBroken(how) {
     const s = await scene(), f = path.join(s.out, 'papers.json'), bad = f + '.bad', pages = path.join(s.out, 'papers'), t = NOW, n0 = SAID.length;
     await s.start();
@@ -695,7 +696,6 @@ async function checkBroken(how) {
     await s.b.close();
     const names = fs.readdirSync(pages).sort(), text = fs.readFileSync(f, 'utf8');
     if (how === 'cut') fs.writeFileSync(f, text.slice(0, 200));
-    if (how === 'locked') fs.chmodSync(f, 0);
     if (how === 'twice') { fs.writeFileSync(bad, 'an older one'); fs.writeFileSync(f, 'null'); }
     if (how === 'half') { fs.renameSync(f, bad); }                                                      // broken at the start before, and died there
     s.tg.script.sendMessage = Array(3).fill({ status: 500 });                                          // Telegram is not there at first
@@ -710,7 +710,7 @@ async function checkBroken(how) {
     await until(() => s.jobs().length === 1 && s.last().state === 'read' && SAID.slice(n0).indexOf(T.lost) >= 0);
     NOW += 2 * MIN;
     await s.quiet();
-    ok(fs.existsSync(bad) && (how === 'locked' || fs.readFileSync(bad, 'utf8') === { cut: text.slice(0, 200), twice: 'null', half: text }[how]) && names.length === 2 && names.every((x) => fs.existsSync(path.join(pages, x))), '7 ... the old list is kept beside, with its pages', fs.readdirSync(s.out));
+    ok(fs.existsSync(bad) && fs.readFileSync(bad, 'utf8') === { cut: text.slice(0, 200), twice: 'null', half: text }[how] && names.length === 2 && names.every((x) => fs.existsSync(path.join(pages, x))), '7 ... the old list is kept beside, with its pages', fs.readdirSync(s.out));
     ok(SAID.slice(n0).join('|') === T.money + '|' + T.lost && !('lost' in s.disk()) && s.status().month_usd === 6.022, '7 ... he is told once, new photos are read', { said: SAID.slice(n0), st: s.status() });
     // the pages go with their paper, or by their age
     fs.writeFileSync(path.join(s.dir, 'in', 'papers.json'), JSON.stringify({ v: 1, seen: 1, gone: [parseInt(names[0], 10)] }));
@@ -721,7 +721,35 @@ async function checkBroken(how) {
     NOW += 2 * MIN;
     await until(() => !fs.existsSync(path.join(pages, names[1])));
     ok(kept && fs.readdirSync(pages).join() === s.last().pages[0].name, '7 ... they go when he deletes the paper, or after 60 days', fs.readdirSync(pages));
-    if (how === 'locked') fs.chmodSync(bad, 0o600);
+    await s.end();
+    NOW = t;
+}
+
+/** papers.json is whole, only the disk does not give it at the start: nothing is begun anew, renamed or lost; it goes on when it can be read. */
+async function checkLocked() {
+    const s = await scene(), f = path.join(s.out, 'papers.json'), t = NOW, n0 = SAID.length;
+    await s.start();
+    s.photo();
+    await s.settled(1);
+    s.cl.read.push(err(529, 'overloaded_error'));
+    s.photo();
+    await until(() => s.last().why === 'busy');
+    await s.quiet();
+    await s.b.close();
+    const text = fs.readFileSync(f, 'utf8'), pages = fs.readdirSync(path.join(s.out, 'papers')).sort().join(), reqs = s.cl.reqs.length;
+    fs.chmodSync(f, 0);
+    NOW += 61 * DAY;                                                    // (every page is old enough to go, were it one of no job)
+    await s.start();
+    s.photo();
+    await until(() => s.status().on === false && SAID.slice(n0).indexOf(TG.TEXTS.nofile) >= 0);
+    await sleep(300);
+    const shut = [s.status().on, fs.readdirSync(path.join(s.out, 'papers')).sort().join() === pages, fs.existsSync(f + '.bad'), s.cl.reqs.length - reqs];
+    fs.chmodSync(f, 0o600);
+    ok(JSON.stringify(shut) === '[false,true,false,0]' && fs.readFileSync(f, 'utf8') === text, '7 papers.json that cannot be read now: status «off», no page goes, nothing is renamed, written or asked', shut);
+    const back = await until(() => s.status().on === true && s.jobs().length === 2 && s.jobs()[1].state === 'failed');
+    s.photo();
+    ok(back && await until(() => s.jobs().length === 3 && s.last().state === 'read') && SAID.slice(n0).indexOf(TG.TEXTS.nofile) >= 0, '7 ... readable again: the same list goes on without a restart; a photo of meanwhile was not taken, and he was told', s.jobs().map((j) => [j.state, j.why]));
+    ok(SAID.slice(n0).indexOf(T.lost) < 0 && s.jobs()[1].state === 'failed', '7 ... nobody is told that it is broken; a photo of the chat still ends after 14 days', SAID.slice(n0));
     await s.end();
     NOW = t;
 }
@@ -1550,7 +1578,7 @@ const jobOf = (n, more) => Object.assign({
 
 async function checkLocal() {
     const d0 = DIRS.length;
-    try { await localChecks(); } finally { DIRS.slice(d0).forEach(unlock); }            // also when a check throws
+    try { await localChecks(); await keptChecks(); } finally { DIRS.slice(d0).forEach(unlock); }            // also when a check throws
 }
 
 async function localChecks() {
@@ -1933,6 +1961,67 @@ async function localChecks() {
 
 /* ---------------- 16. a paper looked over in the app: his words, more pages (0.42.0) ---------------- */
 
+/** A paper from the app is in no other place: it waits for as long as it takes, and its end can be answered with «удали». */
+async function keptChecks() {
+    const s = await scene(), folder = path.join(s.out, 'papers'), byUp = (id) => s.jobs().find((j) => j.up === id) || {};
+    await s.start();
+    s.cl.read.push(...Array(40).fill(err(529, 'overloaded_error')));
+    const id = hand(s, [jpg(640, 480)]);
+    await until(() => byUp(id).why === 'busy');
+    NOW += 20 * DAY;
+    await until(() => byUp(id).next > NOW);
+    await s.quiet();
+    const long = byUp(id).state;
+    s.cl.read.length = 0;
+    NOW = byUp(id).next + 1;
+    ok(long === 'new' && await until(() => byUp(id).state === 'read'), '15 a paper from the app after 20 days without Claude: it still waits, and is read when he is back', [long, byUp(id)]);
+    // out/papers takes nothing: no fault of the page's
+    fs.chmodSync(folder, 0o500);
+    const id2 = hand(s, [jpg(640, 480)]), u = s.photo(), tries = () => [byUp(id2), s.jobs().find((j) => j.u.indexOf(u.update_id) >= 0) || {}];
+    await until(() => tries().every((j) => j.why === 'disk'));
+    for (let i = 0; i < 12; i++) { NOW += 2 * HOUR; await s.quiet(); }
+    const held = tries().map((j) => [j.state, j.bills]);
+    fs.chmodSync(folder, 0o700);
+    NOW += 2 * HOUR;
+    ok(JSON.stringify(held) === '[["new",0],["new",0]]' && await until(() => tries().every((j) => j.state === 'read')), '15 out/papers takes nothing for a day: both wait, nothing is billed, and they are read when it does', [held, tries()]);
+    // «удали» as an answer to our word that it could not be read
+    s.cl.read.push(msg([]));
+    const k = s.tg.said().length, id3 = hand(s, [jpg(640, 480)]);
+    await until(() => byUp(id3).state === 'failed' && byUp(id3).told === byUp(id3).why && Number.isInteger(byUp(id3).mid));
+    const mid = byUp(id3).mid, n3 = byUp(id3).n;
+    s.text('удали', { message_id: mid });
+    ok(s.tg.said().length === k + 1 && await until(() => s.jobs().some((j) => j.del && j.of === n3)), '15 «удали» as an answer to «не прочитан»: that paper is deleted', s.jobs().slice(-2));
+    await endLocal(s);
+}
+
+/** The caption of a photo that he forwarded is somebody else's; a page added to an old paper gets a number that no page had. */
+async function checkOthers() {
+    const s = await scene(), w = () => s.cl.of('read').pop().body.messages[0].content.pop().text;
+    await s.start();
+    s.photo({ caption: 'пробег 180000', forward_origin: { type: 'user', date: 1 } });
+    await s.settled(1);
+    const w1 = w(), n = s.last().n;
+    ok(s.last().fwd === true && /<forwarded_caption>\nпробег 180000\n<\/forwarded_caption>/.test(w1) && /not the owner's words/.test(w1) && !/owner_note/.test(w1), '11 the caption of a forwarded photo is not given as the owner\'s words', w1);
+    s.photo({ forward_origin: { type: 'user', date: 1 }, caption: 'исправь на 5', reply_to_message: await s.sent('paper-' + n) });
+    await s.settled(2);
+    const w2 = w();
+    ok(s.last().of === n && s.last().fwd === true && /<forwarded_caption>\nисправь на 5\n/.test(w2) && !/owner_correction/.test(w2), '11 ... nor as his correction when it is added to a paper', w2);
+    s.photo({ caption: 'моё' });
+    await s.settled(3);
+    ok(!('fwd' in s.last()) && /<owner_note>\nмоё\n/.test(w()), '11 ... his own caption is as it was');
+    // the job of page two is gone from the list, the receiver knows of two pages
+    await s.b.close();
+    const d = s.disk();
+    d.papers = d.papers.filter((j) => j.of !== n);
+    fs.writeFileSync(path.join(s.out, 'papers.json'), JSON.stringify(d));
+    fs.writeFileSync(path.join(s.dir, 'in', 'now.json'), JSON.stringify({ v: 1, papers: [{ n, last: n, pages: 2, note: null, list: [{ k: 1, paper: Paper.clean({ papers: [FUEL] }, NOW).papers[0], typed: [] }] }] }));
+    await s.start();
+    s.photo({ reply_to_message: await s.sent('paper-' + n) });
+    await until(() => s.jobs().some((j) => j.of === n && j.state === 'read'));
+    ok(s.last().pages[0].name === n + '-3.jpg', '11 a page added to an older paper is numbered above every page that is known', s.last().pages);
+    await s.end();
+}
+
 async function checkLooked() {
     const d0 = DIRS.length;
     try { await lookedChecks(); } finally { DIRS.slice(d0).forEach(unlock); }
@@ -2219,7 +2308,7 @@ async function main() {
     const t0 = Date.now();
     const watchdog = setTimeout(() => { console.log('FAIL papers_bridge_check did not finish in 300 s'); process.exit(1); }, 300000);
     watchdog.unref();
-    const all = [checkParts, checkOff, checkPhoto, checkAlbum, checkFiles, checkChat, checkCrash, checkHttp, checkAnswers, checkLimit, async () => { await checkFix(); await checkBefore(); await checkAdded(); }, checkKeep, checkSecrets, checkPlace, checkLocal, checkLooked, checkSaid];
+    const all = [checkParts, checkOff, checkPhoto, checkAlbum, checkFiles, checkChat, checkCrash, checkHttp, checkAnswers, checkLimit, async () => { await checkFix(); await checkBefore(); await checkAdded(); await checkOthers(); }, checkKeep, checkSecrets, checkPlace, checkLocal, checkLooked, checkSaid];
     try { for (let i = 0; i < all.length; i++) if (want(i + 1)) { NOW = T0; await all[i](); } } finally { rmAll(); }
     ok(!NET_BAD.length, 'the network fuse: nothing but 127.0.0.1', NET_BAD);
     console.log((failed ? 'FAIL' : 'ok') + ' papers_bridge_check: ' + passed + ' passed, ' + failed + ' failed (' + ((Date.now() - t0) / 1000).toFixed(1) + ' s)');

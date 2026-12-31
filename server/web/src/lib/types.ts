@@ -512,6 +512,8 @@ export type Papers = {
   totals: { year: number; rows: { kind: string; label: string; sums: string[]; n: number }[] }[];
   /** newest first */
   papers: Paper[];
+  /** photos of the phone app that could not be read; absent: none */
+  unread?: { id: string; sentText: string; why: string; note: string | null; pages: Paper['pages'] }[];
 };
 
 export type Tg = {

@@ -490,7 +490,9 @@ async function checkUpReading() {
     is(await off(), want('не задан ключ Claude'), '7 ... no Claude key');
     outFile('status.json', { on: true, why: null, at: NOW, chat: false });
     is(await off(), want('чтение документов на сервере не настроено'), '7 ... a bridge that knows no papers');
-    is(lines() - l0, 1, '7 ... eight refusals within a minute are one line of the log');
+    reader({ why: 'key' });
+    is(await off(), want('ключ Claude не подошёл на сервере'), '7 ... a key that Claude refuses: nobody knows for how long, the phone keeps the paper');
+    is(lines() - l0, 1, '7 ... ten refusals within a minute are one line of the log');
     reader();
     NOW += 15 * MIN;
     const fresh = (await appPapers(a.k)).send.on;
@@ -625,11 +627,20 @@ async function checkUpIdle() {
         step();
     });
     is([slow, (fs.statSync(upFile(idP + '-1.jpg')) || {}).size], [201, body.length], '7 ... one that comes in pieces, each sooner than that, for longer than that: taken whole');
+    // past the time that a whole page has: the app's own words, nothing kept, and Node's two minutes are longer only meanwhile
+    const b = await world(null, { upIdleMs: 300, upWholeMs: 400 }), hb = () => bearer(b.k, 'image/jpeg'), idL = upId(), seen = new Set(), long = await new Promise((yes) => {
+        const r = http.request({ host: '127.0.0.1', port: srv.port, method: 'POST', path: pagePath(idL, 1), headers: Object.assign({ 'content-length': 6000 }, hb()) }, (res) => { const l = []; res.on('data', (d) => l.push(d)); res.on('end', () => { clearInterval(t); yes([res.statusCode, Object.assign({}, JSON.parse(Buffer.concat(l))).error]); }); });
+        const t = setInterval(() => { r.write(jpg('long', 10)); seen.add(srv.server.requestTimeout); }, 100);
+        r.on('error', () => { clearInterval(t); yes([0, null]); });
+    });
+    await until(() => srv.server.requestTimeout === 120000);
+    is([long, upDir(), tmpFiles(), Array.from(seen).some((x) => x > 120000), srv.server.requestTimeout, (await upPage(b.k, idL, 1, jpg('after'))).status], [[429, 'busy'], [], [], true, 120000, 201], '7 ... one that takes longer than ten minutes: «busy» in the app\'s words, nothing kept, the slot free');
+    await world(null, { upIdleMs: 300 }).then((x) => { a.k = x.k; });
     // the body is whole and the server is the slow one (the reports' queue is busy): that clock is the body's alone, the answer still comes
-    const place = rs.upPlace;
-    rs.upPlace = async function () { await wait(800); return place.apply(rs, arguments); };
+    const rs2 = start.hook.rs, place = rs2.upPlace;
+    rs2.upPlace = async function () { await wait(800); return place.apply(rs2, arguments); };
     const late = await upPage(a.k, upId(), 1, jpg('late')).catch(() => ({ status: 0 }));
-    rs.upPlace = place;
+    rs2.upPlace = place;
     is(late.status, 201, '7 ... and a page that is all here is not cut while the server takes its time with it');
 }
 
@@ -702,11 +713,13 @@ async function checkUpBounds() {
     let a = await world();
     const ids = [];
     for (let i = 0; i < 20; i++) ids.push(await paper(a.k));
-    // five the bridge has copied and not read yet: their manifests go, they wait all the same
+    // five the bridge has copied and not read yet (and the manifests of two are gone, as a server before 0.50 left them): they wait all the same
     ids.slice(0, 5).forEach((id) => bjob(id, null, true));
+    ids.slice(0, 2).forEach((id) => [id + '.json', id + '-1.jpg'].forEach((x) => fs.unlinkSync(upFile(x))));
+    await start.hook.sweep();
     await bridge();
     const id = upId(), p = await upPage(a.k, id, 1, jpg('21')), r = await upSend(a.k, { id, pages: 1 });
-    is([upDir().filter((f) => /json$/.test(f)).length, ups().length, p.status, no(r), (await appPapers(a.k)).send.why], [15, 5, 201, [429, 'too_many_waiting', 'backoff', '3600'], 'на сервере уже много документов ждут чтения'], '7 twenty papers not read yet (manifests and the bridge\'s new jobs): the 21st is refused');
+    is([upDir().filter((f) => /json$/.test(f)).length, ups().length, p.status, no(r), (await appPapers(a.k)).send.why], [18, 0, 201, [429, 'too_many_waiting', 'backoff', '3600'], 'на сервере уже много документов ждут чтения'], '7 twenty papers not read yet (manifests and the bridge\'s new jobs): the 21st is refused');
     Object.assign(JOBS[0], { state: 'failed', why: 'nothing', done: NOW });
     await bridge();
     is((await upSend(a.k, { id, pages: 1 })).status, 201, '7 ... one of them is done: room for one more');
@@ -754,8 +767,7 @@ async function checkUpBridge() {
     j.pages.forEach((p, i) => { p.name = j.n + '-' + (i + 1) + '.jpg'; });
     Object.assign(j, { why: 'busy', tries: 1, bills: 1 });
     await bridge();
-    is([upDir(), ups(), await rowsOf(a.k)], [[], [id], [{ id, state: 'waiting', text: 'Claude сейчас не отвечает', sentText: WHEN, pages: 2 }]], '7 its pages are named: the id is in uploads.json, the manifest and the pages are gone, the row waits with the bridge\'s reason');
-    ok(LOGS.some((l) => /"ev":"report_papers"/.test(l) && /"kind":"upload"/.test(l) && /"result":"handed"/.test(l)), '7 ... and the log says so');
+    is([upDir(), ups(), await rowsOf(a.k)], [files, [], [{ id, state: 'waiting', text: 'Claude сейчас не отвечает', sentText: WHEN, pages: 2 }]], '7 its pages are named, nobody has read them: ours stay, the row waits with the bridge\'s reason');
     j.why = 'surprise';
     await bridge();
     is((await rowsOf(a.k))[0].text, null, '7 ... a reason without words: none');
@@ -763,6 +775,8 @@ async function checkUpBridge() {
     Object.assign(j, { state: 'failed', why: 'nothing', done: NOW });
     await bridge();
     is(await rowsOf(a.k), [{ id, state: 'failed', text: 'не вижу здесь чека или документа', sentText: WHEN, pages: 2 }], '7 a failed job: a row that says why');
+    is([upDir(), ups(), aside()], [[], [id], [j.n + '-1.jpg', j.n + '-2.jpg', j.n + '.json']], '7 ... the hand-over goes, its pages lie in papers/unread: the phone has forgotten them');
+    ok(fs.readFileSync(file('papers', 'unread', j.n + '-2.jpg')).equals(jpg('p2')) && LOGS.some((l) => /"ev":"report_papers"/.test(l) && /"kind":"upload"/.test(l) && /"result":"handed"/.test(l)), '7 ... byte for byte, and the log says that it went');
     j.why = 'constructor';
     await bridge();
     is((await rowsOf(a.k))[0].text, 'так и не вышло, отправьте ещё раз', '7 ... a code without words: the common ones');
@@ -772,6 +786,10 @@ async function checkUpBridge() {
     const still = (await rowsOf(a.k)).length;
     NOW += 1000;
     is([still, await rowsOf(a.k)], [1, []], '7 ... shown for 7 days');
+    // what could not be read is seen and deleted on the site, for as long as it takes
+    const href = '/ui/papers/' + j.n + '-1.jpg', site = (await RC.get(srv, '/ui/api/papers')).json.unread, page = await RC.get(srv, href), old = (await RC.get(srv, '/papers')).text;
+    is(site, [{ id: j.n + '-1', sentText: WHEN, why: 'не вижу здесь чека или документа', note: NOTE, pages: [{ href, pdf: false }, { href: '/ui/papers/' + j.n + '-2.jpg', pdf: false }] }], '7 the site shows what could not be read');
+    ok(page.status === 200 && page.headers['content-type'] === 'image/jpeg' && old.indexOf('Не прочитано') > 0 && old.indexOf('name="id" value="' + j.n + '-1"') > 0 && !('unread' in (await appPapers(a.k))), '7 ... its photo opens, the old page has it too, the app\'s answer is as it was');
     // the bridge forgot the job: the list still knows the id
     JOBS = [];
     await bridge();
@@ -791,7 +809,30 @@ async function checkUpBridge() {
     is([said, after.papers[0].up], [[], id2], '7 ... nothing is said of it in Telegram, and the paper names its upload');
     const del = await RC.formPost(srv, '/papers/delete', { id: r.n + '-1' }), gone = await appPapers(a.k);
     is([del.headers.location, gone.papers, gone.waiting], ['/papers?m=deleted', [], []], '7 ... he deletes that paper on the site: its job is done with, no row comes back');
+    const site2 = await RC.formPost(srv, '/papers/delete', { id: j.n + '-1' });
+    is([site2.headers.location, aside(), (await RC.get(srv, href)).status, 'unread' in (await RC.get(srv, '/ui/api/papers')).json], ['/papers?m=deleted', [], 404, false], '7 ... and the one that could not be read: its photos are gone');
+    // the app: by the phone's own id, and no «ok» for what is not there
+    const id3 = await paper(a.k), bad = bjob(id3, { state: 'failed', why: 'tries', done: NOW }, true);
+    fs.writeFileSync(file('tg', 'out', 'papers', bad.n + '-1.jpg'), jpg('p1'));
+    await bridge();
+    const there = aside(), d1 = await pp(a.k, 'paper/delete', { id: id3 }), told = readJ(file('tg', 'in', 'papers.json')).gone.indexOf(bad.n) >= 0;
+    is([there, d1.status, d1.json, told, aside(), await rowsOf(a.k)], [[bad.n + '-1.jpg', bad.n + '.json'], 200, { ok: true, health: null }, true, [], []], '7 the app deletes a failed one by its upload\'s id: photo and row go, the bridge is told');
+    // one that the bridge has not taken yet
+    const id4 = await paper(a.k), d2 = await pp(a.k, 'paper/delete', { id: id4 });
+    is([d2.status, upDir(), await rowsOf(a.k), (await upSend(a.k, { id: id4, pages: 1 })).json.known], [200, [], [], true], '7 ... and one that still waits');
+    // its pages cannot be put aside now: ours stay where they are
+    const id5 = await paper(a.k), j5 = bjob(id5, { state: 'failed', why: 'tries', done: NOW }, true), dirU = file('papers', 'unread');
+    fs.chmodSync(dirU, 0o500);
+    await bridge();
+    const kept5 = upDir();
+    fs.chmodSync(dirU, 0o700);
+    await bridge();
+    is([kept5, upDir(), aside()], [[id5 + '-1.jpg', id5 + '.json'], [], [j5.n + '-1.jpg', j5.n + '.json']], '7 papers/unread takes nothing: the hand-over stays until it does');
+    // two papers on one photo: the app is told that the photo stays
+    const two = await filed(a.k, [{ title: 'Парковка', total: 5 }, { title: 'Мойка', total: 6 }]), n2 = two.split('-')[0];
+    is([(await pp(a.k, 'paper/delete', { id: n2 + '-1' })).json, (await pp(a.k, 'paper/delete', { id: n2 + '-2' })).json], [{ ok: true, health: null, left: 1 }, { ok: true, health: null }], '7 one paper of two on a photo deleted: `left`, the photo stays; the last one: it goes');
 }
+const aside = () => { try { return fs.readdirSync(file('papers', 'unread')).sort(); } catch (e) { return []; } };
 
 async function checkUpOld() {
     const a = await world(), orphan = upId(), young = upId(), mtime = (name, t) => fs.utimesSync(upFile(name), t / 1000, t / 1000), sent = NOW;
@@ -803,22 +844,29 @@ async function checkUpOld() {
     mtime(never + '-1.jpg', NOW - 30 * DAY);
     await start.hook.sweep();
     is(upDir(), mine.concat([young + '-1.jpg']).sort(), '7 a sweep: a page that no «send» followed goes after 24 hours, a younger one and a sent paper\'s stay');
-    NOW = sent + 14 * DAY;
-    await start.hook.sweep();
-    is([upDir(), ups()], [mine, []], '7 a manifest the bridge never took: 14 days');
-    NOW += 1000;
+    NOW = sent + 15 * DAY;
     reader();
+    await start.hook.sweep();
+    is([upDir(), ups(), (await rowsOf(a.k)).map((x) => x.id)], [mine, [], [never]], '7 a paper the bridge never took: it stays, there is no other copy of it');
     fs.writeFileSync(file('tg', 'out', 'papers.json'), '{"v":1,"papers":[');
+    const no1 = (await pp(a.k, 'paper/delete', { id: '123-1' })).status;
     await start.hook.sweep();
-    is([upDir(), ups(), (await rowsOf(a.k)).map((x) => x.id)], [mine, [], [never]], '7 ... but not while the bridge\'s list cannot be read: it may have a job of it');
+    is([no1, upDir(), ups()], [500, mine, []], '7 ... also while the bridge\'s list cannot be read; and then nobody says «deleted» of what may be in it');
     fs.unlinkSync(file('tg', 'out', 'papers.json'));
+    // something said is no paper: that one still goes after 14 days
+    const spoken = upId();
+    fs.writeFileSync(upFile(spoken + '.json'), JSON.stringify({ v: 1, id: spoken, at: NOW - 15 * DAY, note: null, pages: [], say: { text: 'x', at: NOW - 15 * DAY, tz: ZONE } }));
     await start.hook.sweep();
+    await start.hook.sweep();
+    const saidGone = upDir().indexOf(spoken + '.json') < 0;
+    await pp(a.k, 'paper/delete', { id: never });
+    ok(saidGone, '7 something said that the bridge never took goes after 14 days, as before', upDir());
     const again = await upSend(a.k, { id: never, pages: 1 });
-    is([upDir(), ups(), again.status, again.json.known, await rowsOf(a.k)], [[], [never], 200, true, []], '7 ... then it goes, and its id is still known');
+    is([upDir(), ups(), again.status, again.json.known, await rowsOf(a.k)], [[], [spoken, never], 200, true, []], '7 he deletes it: it goes, and its id is still known');
     ok(LOGS.some((l) => /"ev":"report_papers"/.test(l) && /"kind":"upload"/.test(l) && /"result":"old"/.test(l)), '7 ... and the log says so');
     NOW = sent + 60 * DAY;
     await start.hook.sweep();
-    const kept = ups();
+    const kept = ups().filter((x) => x === never);
     NOW += 1000;
     reader();
     await start.hook.sweep();
@@ -854,14 +902,14 @@ async function checkUpCrash() {
     const s = await upSend(a.k, { id, pages: 1 });
     is([k2, s.status, s.json.known, upDir(), (await rowsOf(a.k)).map((x) => x.id)], [true, 200, true, [id + '-1.jpg', id + '.json'], [id]], '7 ... after the manifest, before the answer: «send» again is known, one manifest, one row');
     // K3: the id is in uploads.json, nothing removed yet
-    bjob(id, null, true);
+    bjob(id, { state: 'failed', why: 'nothing', done: NOW }, true);
     const k3 = await die('upDrop', 1, true, () => { bridgeFile(); start.hook.priceLook(); return null; }, () => ups().indexOf(id) >= 0);
     const mid3 = [ups(), upDir()];
     await start.hook.priceLook();
     is([k3, mid3, upDir(), (await upSend(a.k, { id, pages: 1 })).status], [true, [[id], [id + '-1.jpg', id + '.json']], [], 200], '7 ... between uploads.json and the removal: the id is in the list first, the next look removes the files');
     // K4: the manifest is gone, the pages are not
     const id4 = await paper(a.k, 2);
-    bjob(id4, null, true, 2);
+    bjob(id4, { state: 'failed', why: 'nothing', done: NOW }, true, 2);
     const k4 = await die('upRemove', 2, true, () => { bridgeFile(); start.hook.priceLook(); return null; }, () => upDir().indexOf(id4 + '.json') < 0);
     const mid4 = [ups(), upDir()];
     await start.hook.priceLook();
@@ -873,9 +921,11 @@ async function checkUpCrash() {
     r5.result = PaperLib.clean({ papers: [{ kind: 'other', title: 'Справка', pages: [1], date: '2026-12-01', total: 100, currency: 'RSD' }] }, NOW).papers;
     fs.mkdirSync(file('tg', 'out', 'papers'), { recursive: true });
     fs.writeFileSync(file('tg', 'out', 'papers', r5.n + '-1.jpg'), jpg('read'));
-    const k5 = await die('enqueue', 1, true, () => { bridgeFile(); start.hook.priceLook(); return null; }, () => index().papers.length === 1);
+    const k5 = await die('savePapers', 2, true, () => { bridgeFile(); start.hook.priceLook(); return null; }, () => index().papers.length === 1);
     const g5 = await appPapers(a.k);
-    is([k5, index().seen < r5.n, g5.papers.map((x) => x.id), g5.waiting.filter((x) => x.id === id5)], [true, true, [r5.n + '-1'], []], '7 ... after the paper was filed, before its job counts as done: the paper is in the answer, and no row of it beside');
+    is([k5, index().seen < r5.n, g5.papers.map((x) => x.id), g5.waiting.filter((x) => x.id === id5), upDir()], [true, true, [r5.n + '-1'], [], [id5 + '-1.jpg', id5 + '.json']], '7 ... after the paper was filed, before its job counts as done: the paper is in the answer, and no row of it beside; our copy still stands');
+    await start.hook.priceLook();
+    is([upDir(), index().papers.length, (await appPapers(a.k)).waiting.filter((x) => x.id === id5)], [[], 1, []], '7 ... the next look files nothing twice, and then it goes');
 }
 
 async function checkUpDisk() {
@@ -928,7 +978,7 @@ async function checkUpDisk() {
     fs.writeFileSync(list, '{"v":1,"ups":[');
     await start();
     const fresh = await paper(a.k);
-    bjob(fresh, null, true);
+    bjob(fresh, { state: 'failed', why: 'nothing', done: NOW }, true);
     await bridge();
     is([no(await upSend(a.k, { id: known, pages: 1 })), fs.existsSync(list + '.bad'), ups()], [[409, 'no_pages', 'never', null], true, [fresh]], '7 uploads.json broken: set aside, begun anew');
 }
@@ -996,18 +1046,18 @@ async function checkSay() {
     // the bridge has it: waits, fails
     const j = bjob(say, { of: n, k: 1, note: 'x', pages: [] });
     await bridge();
-    is([upFile(say + '.json') && upDir().indexOf(say + '.json'), ups().indexOf(say) >= 0, (await onePaper(a.k, id)).busy], [-1, true, 'Перечитываю'], '8 the bridge has the job, which needs no pages: the hand-over goes, its id is kept');
-    JOBS = JOBS.filter((x) => x.up !== upDir()[0]);
+    is([upFile(say + '.json') && upDir().indexOf(say + '.json'), ups().indexOf(say) >= 0, (await onePaper(a.k, id)).busy], [upDir().indexOf(say + '.json'), false, 'Перечитываю'], '8 the bridge has the job, nobody has read it: the hand-over stays');
     j.why = 'busy';
     await bridge();
     is((await onePaper(a.k, id)).busy, 'Жду: Claude сейчас не отвечает', '8 ... what it waits for');
-    fs.unlinkSync(upFile(upDir()[0]));
+    fs.unlinkSync(upFile(upDir().find((x) => x !== say + '.json')));
     await srv.close(); await start();
     NOW += 1000;
     Object.assign(j, { state: 'failed', why: 'answer', done: NOW });
     await bridge();
     const f = await appPapers(a.k);
     is([f.papers[0].busy, f.waiting], [null, [{ id: say, state: 'failed', text: 'Claude не справился, попробуйте ещё раз или исправьте руками', sentText: WHEN, pages: 0, of: id, note: 'x' }]], '8 ... it failed: the paper stands, a row of that paper says why and has his words');
+    is([upDir(), ups().indexOf(say) >= 0], [[], true], '8 ... and only now the hand-over goes, its id is kept');
     ok(!fs.readdirSync(file('tg', 'queue')).some((x) => /^paper-/.test(x)), '8 ... nothing in Telegram');
     NOW += 1000;
     await pp(a.k, 'paper/ok', { ids: [id] });

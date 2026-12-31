@@ -233,10 +233,10 @@ async function make(ctx) {
     const papers = Papers.make({
         cfg, log, rs, text, pay, multi: manyCars, sent: sentList, newestCar, ready: () => dirs.rep && dirs.tg,
         unsettled: async (car) => unsettled(car, await rs.index(car), counted().filter((v) => v.car === car)),
-        handed: (jobs) => ups.handed(jobs), old: () => ups.old(), roots: () => ups.roots(), forget: (x) => ups.forget(x),
+        handed: (jobs) => ups.handed(jobs), old: () => ups.old(), roots: () => ups.roots(), forget: (x) => ups.forget(x), dropUp: (id) => ups.dropUp(id),
         table: (before, after) => table.line(before, after), oil: (car) => table.oil(car), intervals: (car, x) => table.intervals(car, x)
     });
-    ups = Ups.make({ cfg, log, rs, store, text, ready: () => dirs.rep && dirs.tg, serial, jobs: () => papers.jobs(), settled: (j) => papers.settled(j), paperAt: (id) => papers.paperAt(id), tell: () => papers.tell(), recent: () => papers.recent(), terms: { told: () => spoken.told(), take: (id, at, x) => spoken.take(id, at, x) } });
+    ups = Ups.make({ cfg, log, rs, store, text, ready: () => dirs.rep && dirs.tg, serial, jobs: () => papers.jobs(), settled: (j) => papers.settled(j), gone: () => papers.goneNow(), paperAt: (id) => papers.paperAt(id), tell: () => papers.tell(), recent: () => papers.recent(), terms: { told: () => spoken.told(), take: (id, at, x) => spoken.take(id, at, x) } });
     // the car between the trips, by BMW CarData: the helper's files as «Состояние» shows them, its buttons, the two warnings
     const dtc = Dtc.make({ dir: Dtc.dirOf(env, cfg.data), log, now: cfg.now });
     const carFaults = CarFaults.make({ cfg, log, rs, ctx, texts: (keys, typeOf) => bmw.words(keys, typeOf), pack: CarFaults.packOn(env) ? dtc : null });
@@ -921,7 +921,7 @@ async function make(ctx) {
             const paper = await pages.data.appPaper(id);
             return r === 'saved' ? { status: 200, paper, health: paper.table } : Ups.no('changed', { paper });
         }),
-        remove: change(async (id) => { const r = await papers.remove(id); return r.code === 'error' ? Ups.no('internal') : { status: 200, health: r.table }; }),
+        remove: change(async (id) => { const r = await papers.remove(id); return r.code === 'error' ? Ups.no('internal') : Object.assign({ status: 200, health: r.table }, r.left ? { left: r.left } : {}); }),
         // how to talk to him and what is remembered (me.js), in the same queue as what is learnt of a thing said; body: undefined to look only
         me: change(async (body) => {
             const now = cfg.now(), was = await rs.readMe(now), r = body === undefined ? { state: was } : Me.change(was, body, now);

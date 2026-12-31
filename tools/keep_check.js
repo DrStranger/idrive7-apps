@@ -169,6 +169,8 @@ async function fill(srv) {
     put(dir, 'papers/index.json', { v: 1, seen: N2, done: [], gone: [N1 - 9000], papers: [paperRec(N1, CARS[0]), paperRec(N2, CARS[1], { title: 'Other works', total: 41300, currency: 'RSD' })] });
     put(dir, 'papers/files/' + N1 + '-1.jpg', JPG('one'));
     put(dir, 'papers/files/' + N2 + '-1.jpg', JPG('two'));
+    put(dir, 'papers/unread/' + (N2 + 1) + '-1.jpg', JPG('unread'));                                   // (one that could not be read)
+    put(dir, 'papers/unread/' + (N2 + 1) + '.json', JSON.stringify({ v: 1, n: N2 + 1, up: 'e'.repeat(32), at: N2, why: 'nothing', note: null, of: null }));
     put(dir, 'papers/cards.json', { v: 1, cars: { [CARS[0]]: { n: 1, set: { title: { v: 'Made-up car', at: T0 } }, revs: {}, skip: [], seen: [] } } });
     put(dir, 'papers/me.json', { v: 1, tone: 'dry', adapt: true, asked: 'done', loose: 0, lines: [], grown: null, ids: [], salt: '0123456789abcdef', seen: [] });
     const mark = (id, car, o) => Object.assign({ id, car, t: T0 - DAY, lat: 1.25, lon: 2.25, hdg: null, kmh: 50, kind: 'not_here', recv: T0 - DAY, state: 'accepted' }, o);
@@ -245,7 +247,7 @@ async function checkOut() {
     put(dir, 'notes.txt', 'CANARY-NOTE');
     fs.symlinkSync(path.join(dir, 'auth'), path.join(dir, 'papers', 'link'));
     const st = (await RC.get(A, '/ui/api/keep')).json;
-    is([st.unknown, st.n.trips, st.n.papers, st.n.pages, st.empty, st.cars.map((c) => [c.car, c.trips, c.keys]), st.phones, st.connected], [['notes.txt', 'papers/link'], 5, 2, 2, false, [[CARS[0], 4, 2], [CARS[1], 1, 1]], 1, { telegram: true, bmw: true }], '1 the page: what is there, and the names nobody knows');
+    is([st.unknown, st.n.trips, st.n.papers, st.n.pages, st.empty, st.cars.map((c) => [c.car, c.trips, c.keys]), st.phones, st.connected], [['notes.txt', 'papers/link'], 5, 2, 3, false, [[CARS[0], 4, 2], [CARS[1], 1, 1]], 1, { telegram: true, bmw: true }], '1 the page: what is there, and the names nobody knows');
 
     const r = await download(A), list = untar(r.buf), by = new Map(list.map((x) => [x.rel, x])), m = JSON.parse(list[list.length - 1].body);
     WHOLE = r.buf;

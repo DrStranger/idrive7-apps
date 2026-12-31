@@ -521,6 +521,15 @@ async function checkPrice() {
     const d4 = job({ of: c4, del: true });
     await look();
     is([told(d4), index().papers.length, index().gone.slice(-1)], ['Удалил', 0, [n4]], '3 «удали» to the answer of a correction the bridge has forgotten: that paper');
+    // two corrections, and he replies to the answer of the first: the bridge knows none of them any more, and gives that answer's number
+    const m0 = await send(fuel({ seller: 'Treća' })), m1 = await send(fuel({ seller: 'Treća A' }), { of: m0, note: 'а' }), m2 = await send(fuel({ seller: 'Treća B' }), { of: m0, note: 'б' });
+    jobs = jobs.filter((x) => [m0, m1, m2].indexOf(x.n) < 0);
+    const was3 = recOf(m0).was, d5 = job({ of: m1, del: true });
+    await look();
+    is([was3, told(d5), !!recOf(m0), index().gone.indexOf(m0) >= 0, pages()], [[m1], 'Удалил', false, true, []], '3 «удали» to the answer before the last one: that paper and its photo go');
+    const d6 = job({ of: 4242, del: true });
+    await look();
+    ok(/^Не нашёл у себя этот документ, удалять нечего/.test(told(d6)) && index().gone.indexOf(4242) < 0, '3 «удали» of what is not here: said so, never «Удалил»', told(d6));
 
     // no price: a currency we do not know, one that cannot be
     const n5 = await send(fuel({ currency: 'XXX' })), n6 = await send(fuel({ currency: null, total: 250.8 }, { litres: 26.4, per_litre: 9.5, sum: 250.8 }), { of: n5 });
@@ -838,8 +847,8 @@ async function checkPage() {
     }, '8 a paper as the page gets it');
     is([d.papers[0].title, d.papers[0].dateText, d.papers[0].label, d.papers[1].odo, d.papers[1].odoEst, d.papers[1].time], [null, null, 'Другое', '1 240 км', true, '17:20'], '8 what is not known is null, the mileage of a receipt is by the trips');
     const old = (await RC.get(srv, '/papers')).text, main = old.slice(old.indexOf('<h1>'));
-    ok(/<h2>2026<\/h2>/.test(main) && main.indexOf('41 300 дин + 105,50 €') > 0 && main.split(/<details><summary>Удалить<\/summary><p>Удалить этот документ\? Вернуть будет нельзя\.<\/p><form method="post" action="\/papers\/delete">/).length === 8 && main.split('action="/papers/delete"').length === 8 && main.indexOf('href="/ui/papers/' + f + '-1.jpg"') > 0 && main.indexOf('16.12.2026 17:20 · Чек') < 0 && /Заправка: 16\.12 17:25/.test(main) && main.indexOf('name="_csrf"') > 0 &&
-        /<a href="\/car">Состояние<\/a><a href="\/papers">Документы<\/a>/.test(old) && main.indexOf('Чтение фото: работает. За месяц 1,24 $ из 10 $.') > 0, '8 the old page: the same, a button each, which asks first', main.slice(0, 1200));
+    ok(/<h2>2026<\/h2>/.test(main) && main.indexOf('41 300 дин + 105,50 €') > 0 && main.split(/<details><summary>Удалить<\/summary><p>Удалить этот документ\?(?: Фото останется: на нём есть ещё один документ\.)? Вернуть будет нельзя\.<\/p><form method="post" action="\/papers\/delete">/).length === 8 && main.split('action="/papers/delete"').length === 8 && main.indexOf('href="/ui/papers/' + f + '-1.jpg"') > 0 && main.indexOf('16.12.2026 17:20 · Чек') < 0 && /Заправка: 16\.12 17:25/.test(main) && main.indexOf('name="_csrf"') > 0 &&
+        /<a href="\/car">Состояние<\/a><a href="\/papers">Документы<\/a>/.test(old) && main.indexOf('Чтение фото: работает. За месяц 1,24 $ из 10 $.') > 0, '8 the old page: the same, a button each, which asks first; where a photo has another paper too, that it stays', main.slice(0, 1200));
 
     // the new page on the same path, when it is built
     await srv.close();
@@ -1264,7 +1273,32 @@ async function checkRoom() {
     is([e, exists(path.join(root, 'papers', 'index.json')), exists(path.join(root, 'papers', 'index.json.bad'))], ['too_big', true, false], '11 ... one on the disk that is too long: nothing is begun anew, it stays where it is');
 }
 
-async function checkLooked() { await checkMine(); await checkAsks(); await checkValues(); await checkOldRecords(); await checkLists(); await checkMeant(); await checkRoom(); }
+/** What he typed is nowhere else: a reading that names fewer papers than before drops none that he typed over. */
+async function checkKept() {
+    await base();
+    const P = (title, total) => paper({ kind: 'road', title, date: '2026-12-16', currency: 'RSD', total }), n = await send([P('Парковка', 11), P('Мойка', 20), P('Мост', 30)]), of = () => index().papers.filter((x) => x.n === n).map((x) => [x.k, x.paper.title, x.paper.seller]);
+    const r = await app('paper/set', { id: n + '-2', rev: (await appOne(n, 2)).rev, set: { seller: 'TypedCanary' } });
+    NOW += 1000;
+    const c = await send(P('Парковка', 12), { of: n, note: 'сумма 12' });
+    is([r.status, of().sort()], [200, [[1, 'Парковка', null], [2, 'Мойка', 'TypedCanary']]], '11 a correction whose answer names one paper of three: the one that he typed over stays, with what he typed');
+    is([(await appOne(n)).total, /Убрал запись «Мост»: при новом чтении на фото не нашлось/.test(told(c)), (await appOne(n, 2)).total], ['12 дин', true, '20 дин'], '11 ... and of the one that went he is told');
+    const c2 = await send(P('Парковка', 13), { of: n, note: 'сумма 13' });
+    is([of().length, /Убрал/.test(told(c2))], [2, false], '11 ... once');
+    // the bridge had forgotten the paper and counts its pages anew: another photo under a name that we have
+    const other = Buffer.concat([JPG, Buffer.from('another page')]), old = file('tg', 'out', 'papers', n + '-1.jpg');
+    fs.writeFileSync(old, other);
+    const l0 = LOGS.length, a = await send(P('Парковка', 13), { of: n, pages: [{ f: 'x', kind: 'photo', mid: 99, name: n + '-1.jpg', size: other.length }] });
+    is([told(a) !== undefined, pages(), fs.readFileSync(file('papers', 'files', n + '-1.jpg')).equals(JPG), fs.readFileSync(file('papers', 'files', n + '-2.jpg')).equals(other), recOf(n).files, LOGS.slice(l0).filter((l) => /"result":"renamed"/.test(l)).length],
+        [true, [n + '-1.jpg', n + '-2.jpg'], true, true, [n + '-2.jpg'], 1], '11 another page under the name of one that we have: both are kept, each under a name of its own');
+    // a caption that came with a forwarded photo is not his
+    const f = await send(P('Штраф', 40), { note: 'чужая подпись', fwd: true });
+    await setOf(f, { total: 41 });
+    is([recOf(f).fwd, readJ(file('tg', 'in', 'now.json')).papers.filter((x) => x.n === f).map((x) => [x.note, x.fwd])], [true, [['чужая подпись', true]]], '11 the caption of a forwarded photo: marked, also for the bridge');
+    const links = ['https://evil.example/pay', '_https://evil.example/pay', '1https://evil.example/pay', '_t.me/evil', '9www.evil.example', 'telegram.me/evil', 'xt.me'].map((x) => Paper.line(x, 100));
+    is(links, [null, '_', '1', '_', '9', null, 'xt.me'], '11 a link in print is taken out, whatever stands right before it');
+}
+
+async function checkLooked() { await checkKept(); await checkMine(); await checkAsks(); await checkValues(); await checkOldRecords(); await checkLists(); await checkMeant(); await checkRoom(); }
 
 /* ======================= 12. something said ======================= */
 

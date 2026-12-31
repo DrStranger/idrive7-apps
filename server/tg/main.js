@@ -267,11 +267,11 @@ function start(opts) {
         return mePromise;
     }
 
-    /** A reply to a command, out of the queue: 429 waits, a server error or the network is tried twice more. */
+    /** A reply to a command, out of the queue: 429 waits, a server error or the network is tried twice more. -> its number (true: none was given), or false */
     async function reply(chatId, text) {
         for (let i = 0; i < 3 && !st.closed && !bad(); i++) {
             const r = await call('sendMessage', { chat_id: chatId, text, link_preview_options: { is_disabled: true } }, 30000);
-            if (r.ok) return true;
+            if (r.ok) return (r.json && r.json.result && isInt(r.json.result.message_id) && r.json.result.message_id) || true;
             if (r.status === 429) { await sleep(Math.min(60, Math.max(1, r.retryAfter || 1)) * 1000); continue; }
             if (r.status === 403) { st.status.last_err = 'blocked'; await writeStatus(); return false; }
             if (r.status >= 500 || r.status === 0) { await sleep(5000 * (i + 1)); continue; }

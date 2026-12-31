@@ -491,7 +491,11 @@ function make(o) {
     /** «Документы» as data; m: ?m=. */
     async function papersData(m) {
         const list = sorted(await o.papers.looks());
-        return { state: await readingData(), totals: totalsOf(list), papers: list.map(paperData), message: msgOf(PAPER_MSG, m) };
+        const lost = (await o.papers.unread()).map((x) => ({
+            id: x.pages[0].replace(/\.[a-z]+$/, ''), sentText: when(x.at), why: msgOf(Paper.WHY_RU, x.why) || Paper.WHY_RU.answer, note: x.note,
+            pages: x.pages.map((f) => ({ href: '/ui/papers/' + f, pdf: /\.pdf$/.test(f) }))
+        }));
+        return Object.assign({ state: await readingData(), totals: totalsOf(list), papers: list.map(paperData), message: msgOf(PAPER_MSG, m) }, lost.length ? { unread: lost } : {});
     }
 
     /** «Документы» for the app: the same list with paperApp's members. */
@@ -523,7 +527,14 @@ function make(o) {
                 (p.items.length ? '<ul>' + p.items.map((i) => '<li>' + esc(i.name + (i.qty ? ' × ' + i.qty : '') + (i.sum ? ' — ' + i.sum : '')) + '</li>').join('') + '</ul>' : '') +
                 line('Сделано', p.services.join(', ')) + line('Следующее ТО', p.next) + line('Действует до', p.until) + line(p.src === 'say' ? 'Заметка' : 'Вы написали', p.note) + p.warn.map((w) => '<p class="warn">⚠ ' + esc(w) + '</p>').join('') +
                 '<p>' + p.pages.map((x, i) => '<a href="' + esc(x.href) + '">' + (x.pdf ? 'PDF' : 'Фото') + (p.pages.length > 1 ? ' ' + (i + 1) : '') + '</a>').join(' · ') + '</p>' +
-                '<details><summary>Удалить</summary><p>' + (p.src === 'say' ? 'Удалить эту запись?' : 'Удалить этот документ?') + ' Вернуть будет нельзя.</p>' +
+                '<details><summary>Удалить</summary><p>' + (p.src === 'say' ? 'Удалить эту запись?' : 'Удалить этот документ?') + (d.papers.some((q) => q !== p && q.pages.some((x) => p.pages.some((y) => y.href === x.href))) ? ' Фото останется: на нём есть ещё один документ.' : '') + ' Вернуть будет нельзя.</p>' +
+                '<form method="post" action="/papers/delete"><input type="hidden" name="id" value="' + esc(p.id) + '"><button>Да, удалить</button></form></details></div>';
+        });
+        if (d.unread) b += '<h2>Не прочитано</h2><p class="muted">Фото из приложения, которые прочитать не вышло. Они лежат здесь, пока вы их не удалите.</p>';
+        (d.unread || []).forEach((p) => {
+            b += '<div class="box"><p>' + esc(p.sentText + ': ' + p.why) + '</p>' + (p.note ? '<p>Вы написали: ' + esc(p.note) + '</p>' : '') +
+                '<p>' + p.pages.map((x, i) => '<a href="' + esc(x.href) + '">' + (x.pdf ? 'PDF' : 'Фото') + (p.pages.length > 1 ? ' ' + (i + 1) : '') + '</a>').join(' · ') + '</p>' +
+                '<details><summary>Удалить</summary><p>Удалить эти фото? Вернуть будет нельзя.</p>' +
                 '<form method="post" action="/papers/delete"><input type="hidden" name="id" value="' + esc(p.id) + '"><button>Да, удалить</button></form></details></div>';
         });
         H.sendHtml(res, 200, ui.page('Документы', b));
