@@ -22,7 +22,7 @@
  *   racebox/<car>/<id>/summary.json   { v, series (1 s min/max of speed and G, svg.Fold), track (<= 4000 points), stats }
  *   racebox/<car>/<id>/match.json     { v, at, trips: [{ trip, basis, start, end, q, boots: { <boot>: model } }], tried: { <trip>: basis },
  *                                     car_series }
- *   racebox/tmp/                      uploads on their way (emptied at start)
+ *   racebox/tmp/                      uploads on their way, and the folder of a file until it is whole (emptied at start)
  *
  * The match is made at upload and again by a sweep (every minute, one file a pass) when a trip around the file's
  * time came, changed or went, and when racebox_sync.js's version changed. The heavy work (parse, match) runs one at
@@ -57,6 +57,7 @@ const NEAR_MS = 15 * 60000;           // a trip within 15 min of the file's time
 const RETRY_MS = 3600000;             // a file whose match failed (a broken src.gz, a disk error) waits an hour
 const MERGE_IDLE_MS = 120000;         // a download whose client reads nothing for 2 min is cut
 const ID_RE = /^rb\d{8}T\d{6}-[0-9a-f]{6}$/;
+const BUILD_RE = /^rb\d{8}T\d{6}-[0-9a-f]{6}\.[0-9a-f]{8}$/;
 const CAR_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const PAGE_RE = /^\/racebox\/([a-z0-9][a-z0-9-]{0,31})\/(rb\d{8}T\d{6}-[0-9a-f]{6})(\.csv|\.vbo)?$/;
 const Q_RU = { ok: 'совпало', low: 'неточно', clock: 'по часам машины', bad: 'не совпало' };
@@ -102,10 +103,18 @@ async function make(ctx) {
 
     const dirOf = (car, id) => path.join(root, car, id);
 
+    /** Folders that were being made or put away when the server stopped. */
+    async function clearBuilds() {
+        for (const d of await fsp.readdir(tmpDir, { withFileTypes: true })) {
+            if (d.isDirectory() && BUILD_RE.test(d.name)) await fsp.rm(path.join(tmpDir, d.name), { recursive: true, force: true }).catch(() => {});
+        }
+    }
+    const buildOf = (id) => path.join(tmpDir, id + '.' + crypto.randomBytes(4).toString('hex'));
+
     async function ensure() {
         try {
             await IO.ensureDir(root);
-            if (!ready) await IO.clearTmp(tmpDir); else await IO.ensureDir(tmpDir);
+            if (!ready) { await IO.clearTmp(tmpDir); await clearBuilds(); } else await IO.ensureDir(tmpDir);
             ready = true; dirWhy = null;
             return true;
         } catch (e) {
@@ -123,8 +132,8 @@ async function make(ctx) {
             let ids = [];
             try { ids = (await fsp.readdir(path.join(root, car), { withFileTypes: true })).filter((d) => d.isDirectory() && ID_RE.test(d.name)).map((d) => d.name); } catch (e) { continue; }
             for (const id of ids) {
-                const info = await IO.readJson(path.join(dirOf(car, id), 'info.json'));
-                if (!info || info.v !== 1 || info.id !== id) continue;
+                const r = await IO.readJsonEx(path.join(dirOf(car, id), 'info.json')), info = r.value;
+                if (!info || info.v !== 1 || info.id !== id) { log.warn('racebox_file', { car, rb_id: id, reason: r.why || 'broken' }); continue; }
                 const match = await IO.readJson(path.join(dirOf(car, id), 'match.json'), 8 * MiB);
                 put(car, id, info, match);
             }
@@ -345,23 +354,32 @@ async function make(ctx) {
         if (mine.size >= FILES_MAX) return back(res, 'many');
         const d = new Date(rb.utc[0]);
         const id = 'rb' + d.toISOString().replace(/[-:]/g, '').slice(0, 15) + '-' + sha.slice(0, 6);
-        const dir = dirOf(car, id);
+        // made whole in tmp/, then put in its place at once: a stop on the way leaves nothing there that is no file of his and is in the way of the next
+        const dir = dirOf(car, id), build = buildOf(id), half = buildOf(id);
+        let away = false;
         try {
             await IO.ensureDir(path.join(root, car));
-            await fsp.mkdir(dir, { mode: 0o700 });
-            await fsp.rename(tmp, path.join(dir, 'src.gz'));
-            await Files.fsyncDir(dir).catch(() => {});
+            const there = (await IO.readJsonEx(path.join(dir, 'info.json'))).why;
+            if (there && there !== 'missing' && there !== 'broken') throw Object.assign(new Error('info.json'), { code: there });
+            await fsp.mkdir(build, { mode: 0o700 });
+            await fsp.rename(tmp, path.join(build, 'src.gz'));
             const info = {
                 v: 1, id, car, name: r.filename, kind: p.kind, sha256: sha, bytes: r.bytes, uploaded: cfg.now(), n: rb.n, hz: p.hz,
                 t0: rb.utc[0], t1: rb.utc[rb.n - 1], fields: p.fields, warnings: p.warnings
             };
-            await IO.writeJson(path.join(dir, 'summary.json'), R.summary(rb), tmpDir);
-            await IO.writeJson(path.join(dir, 'info.json'), info, tmpDir);
+            await IO.writeJson(path.join(build, 'summary.json'), R.summary(rb), tmpDir);
+            await IO.writeJson(path.join(build, 'info.json'), info, tmpDir);
+            // (a folder that is there already is the half of one: the list does not have it)
+            away = await fsp.rename(dir, half).then(() => true, (e) => { if (e.code === 'ENOENT') return false; throw e; });
+            await fsp.rename(build, dir);
+            await Files.fsyncDir(path.join(root, car)).catch(() => {});
+            await fsp.rm(half, { recursive: true, force: true }).catch(() => {});
             put(car, id, info, null);
             log.info('racebox_upload', { car, rb_id: id, result: 'ok', samples: rb.n, hz: p.hz, bytes: r.bytes });
         } catch (e) {
             log.error('racebox_upload', { car, result: 'error', reason: e.code || 'error' });
-            await fsp.rm(dir, { recursive: true, force: true }).catch(() => {});
+            if (away) await fsp.rename(half, dir).catch(() => {});
+            await fsp.rm(build, { recursive: true, force: true }).catch(() => {});
             return back(res, 'error');
         }
         try { await matchFile(car, id, p); } catch (e) { log.warn('racebox_match', { car, rb_id: id, result: 'error', reason: e.code || 'error' }); }
