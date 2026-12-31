@@ -602,6 +602,7 @@ function make(o) {
         } catch (e) { failure(e); return { code: 'error', table: null }; }
         // it is deleted; what is left of this a sweep or the next start does
         await uploads(o.forget, one);
+        await rs.forgetPaper(id).catch(failure);
         try { await follow(); await tidy(); await tell(); } catch (e) { failure(e); }
         return { code: 'deleted', table, left };
     }

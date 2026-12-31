@@ -810,6 +810,7 @@ async function make(ctx) {
             }
         }
         if (!closed) await serial(() => papers.sweep());
+        if (!closed && await rs.oldBad()) log.info('report_papers', { kind: 'broken', result: 'old' });
         await serial(() => fuelNotes(counted()));
         if (!closed) await serial(() => pay.step());
         if (!closed) await serial(() => pay.refresh()).catch((e) => log.warn('report_price', { result: 'error', reason: e.code || 'error' }));
@@ -926,6 +927,8 @@ async function make(ctx) {
         me: change(async (body) => {
             const now = cfg.now(), was = await rs.readMe(now), r = body === undefined ? { state: was } : Me.change(was, body, now);
             if (!r.state) return Ups.no('bad_value', r.bad ? { field: r.bad } : {});
+            if (ups.less(was, r.state)) await ups.forgot(was, r.state);
+            if (body && body.forget === 'all') await rs.forgetMe(null, true);        // (a list that broke: he sees none of its lines, they are there all the same)
             if (r.state !== was) await rs.saveMe(r.state);
             return { status: 200, me: Me.shape(r.state) };
         })
@@ -946,13 +949,15 @@ async function make(ctx) {
         return (await table.count((await rs.cars()).indexOf(want) >= 0 ? want : await newestCar())).answer;
     }
     /**
-     * POST .../health/mark (kind 'mark') and .../car/card ('card') -> { status, body } or a refusal as Ups.no. A car that is named and is not there gets no
+     * POST .../health/mark (kind 'mark') and .../car/card ('card') -> { status, body } or a refusal as Ups.no. Without a car: the only one; two or more: 422, field car. A car that is named and is not there gets no
      * other one's marks. (What he says aloud of the intervals comes with the bridge's jobs: report_terms.js.)
      */
     const change1 = (kind, fn) => async function (want, body) {
         if (!(await ensureDirs()).rep) return Ups.no('not_ready');
         return serial(async () => {
-            const car = want ? ((await rs.cars()).indexOf(want) >= 0 ? want : null) : await newestCar();
+            const cars = await rs.cars(), car = want ? (cars.indexOf(want) >= 0 ? want : null) : await newestCar();
+            // (which one, only he knows: the one that drove last may be the other)
+            if (!want && cars.length > 1) return { status: 422, body: { ok: false, error: 'bad_value', retry: 'never', field: 'car', text: 'Машин две или больше: выберите, о какой речь' } };
             if (car === null) return { status: 404, error: 'no_reports', retry: 'later', after: 3600 };
             try { return await fn(car, body); } catch (e) {
                 log.warn('health', { kind, result: 'error', reason: e.code || 'error' });
@@ -962,11 +967,11 @@ async function make(ctx) {
     };
     const healthMark = change1('mark', (car, body) => table.mark(car, body)), carCard = change1('card', (car, body) => table.card(car, body));
 
-    /** GET /ui/papers/<file>: a page of a paper as he sent it. A stranger's file: nothing in it may run, a PDF is only for saving. */
+    /** GET /ui/papers/<file>: a page of a paper as he sent it. A stranger's file: nothing in it may run, a PDF is only for saving, and the browser keeps no copy (it would outlive the login). */
     async function paperPage(req, res, name) {
         const f = await rs.openPage(name);
         if (!f) return ctx.ui.notFound(res);
-        const h = { 'content-type': PAGE_TYPES[f.ext], 'content-length': String(f.size), 'cache-control': 'private, max-age=86400', 'content-security-policy': "default-src 'none'; sandbox" };
+        const h = { 'content-type': PAGE_TYPES[f.ext], 'content-length': String(f.size), 'content-security-policy': "default-src 'none'; sandbox" };
         if (f.ext === 'pdf') h['content-disposition'] = 'attachment; filename="' + name + '"';
         res.writeHead(200, H.headers(h));
         return pipeline(f.fh.createReadStream({ end: Math.max(0, f.size - 1) }), res).catch(() => {});         // he closed the page

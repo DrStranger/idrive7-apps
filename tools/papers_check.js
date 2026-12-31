@@ -656,7 +656,12 @@ async function checkCut() {
     await begin();
     await two();
     const m = await send([fuel(), fuel(), park]);
+    const badList = file('papers', 'index.json.bad'), wasBad = exists(badList) ? fs.readFileSync(badList) : null;
+    fs.writeFileSync(badList, fs.readFileSync(file('papers', 'index.json'), 'utf8').slice(0, -2));
+    const heldIn = (id) => fs.readFileSync(badList, 'utf8').indexOf('"id":"' + id + '"') >= 0, held0 = [heldIn(m + '-1'), heldIn(m + '-2')], len0 = fs.statSync(badList).size;
     await RC.formPost(srv, '/papers/delete', { id: m + '-2' });
+    is([held0, heldIn(m + '-1'), heldIn(m + '-2'), fs.statSync(badList).size === len0], [[true, true], true, false, true], '5 a paper deleted goes out of a broken list as well, the others stay in it');
+    if (wasBad) fs.writeFileSync(badList, wasBad); else fs.unlinkSync(badList);
     await send([fuel(), park], { of: m, note: 'это АИ-95' });
     is([index().papers.map((x) => x.id), prices().map((x) => x.value)], [[m + '-1', m + '-3'], [198.5]], '4 ... nor takes away the receipt he kept when it comes back without its twin');
 }
@@ -807,7 +812,7 @@ async function checkRoute() {
     r = await RC.get(srv, url);
     const h = r.headers;
     is([r.status, r.buf.equals(JPG), h['content-type'], h['content-length'], h['x-content-type-options'], h['cache-control'], h['content-security-policy'], h['content-disposition'], h['x-frame-options']],
-        [200, true, 'image/jpeg', String(JPG.length), 'nosniff', 'private, max-age=86400', "default-src 'none'; sandbox", undefined, 'DENY'], '7 a photo and its headers');
+        [200, true, 'image/jpeg', String(JPG.length), 'nosniff', 'private, no-store', "default-src 'none'; sandbox", undefined, 'DENY'], '7 a photo and its headers');
     r = await RC.get(srv, '/ui/papers/' + n + '-2.pdf');
     is([r.status, r.buf.equals(PDF), r.headers['content-type'], r.headers['content-disposition']], [200, true, 'application/pdf', 'attachment; filename="' + n + '-2.pdf"'], '7 a PDF is only for saving');
     r = await RC.get(srv, url, { method: 'HEAD' });

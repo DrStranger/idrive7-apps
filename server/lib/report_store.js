@@ -61,6 +61,7 @@ const fsp = fs.promises;
 const path = require('path');
 const crypto = require('crypto');
 const IO = require('./report_io');
+const Bad = require('./bad_files');
 const Files = require('./files');
 const F = require('./format');
 const Health = require('./car_health');
@@ -118,6 +119,7 @@ class RepStore {
         this.papersMax = { all: LIST_MAX, edit: EDITS_MAX };
         this.idx = new Map();           // car -> index object (cached; written through)
         this.cleared = false;
+        this.badAt = -Infinity;
     }
 
     /**
@@ -396,6 +398,17 @@ class RepStore {
         if (!good && r.why !== 'missing') await fsp.rename(f, f + '.bad').catch(() => {});
         if (!good && keep) await this.saveMe(me);
         return me;
+    }
+    /** What he had it forget (all: everything) goes out of a me.json that broke, too. Rejects when that cannot be done now. */
+    async forgetMe(ids, all) { await (all ? Bad.drop(this.pap, 'me.json') : Bad.blank(this.pap, 'me.json', 'id', ids)); }
+    /** The same of a paper that he deleted. */
+    async forgetPaper(id) { await Bad.blank(this.pap, 'index.json', 'id', [id]); }
+    /** Broken lists with papers or with what is known of him are kept for 60 days (bad_files.js); looked at once an hour. -> how many went. Never rejects. */
+    async oldBad() {
+        const now = this.now();
+        if (now >= this.badAt && now - this.badAt < 3600000) return 0;
+        this.badAt = now;
+        return Bad.old(this.pap, ['index.json', 'me.json', 'uploads.json', 'up_by.json'], now);
     }
     saveMe(state) { return this.write(path.join(this.pap, 'me.json'), state); }
 

@@ -21,6 +21,8 @@
  *   await ups.say(id, note, of)                 his words about a paper, by the same way: a manifest without pages, under the same bounds
  *   await ups.said(say)                         something said (VOICE.md; say: me.js sayOf): a manifest without pages and without a paper. As «send»
  *   await ups.sayState()                        as state(), for something said
+ *   await ups.forgot(was, me)                   what is remembered of him got less (me: the state as it is to be): the words that wait hold a copy of his lines, and
+ *                                               the forgotten ones go out of it, and out of a broken me.json. Before me.json is written: a failure rejects, and nothing is said to be forgotten
  *   ups.roots()                                 the papers (their n) with such a manifest that the bridge has not taken yet
  *   await ups.busy()                            Map(n -> words): the papers that are read again now, by these or by a reply in Telegram
  *   await ups.forget({ n, k })                  that paper is deleted (k null: the last one of its photo): the words and pages that wait for it go
@@ -274,10 +276,25 @@ function make(o) {
         });
     }
 
+    /** Fewer lines than before, or adapting switched off: what waits is not to tell Claude more than he left. */
+    const less = (was, me) => (was.adapt && !me.adapt) || was.lines.some((l) => !me.lines.some((x) => x.id === l.id));
+    async function forgot(old, me) {
+        if (!(await load())) throw Object.assign(new Error('uploads: not read'), { code: 'not_ready' });
+        for (const id of Array.from(open.keys()).filter((k) => open.get(k).say)) {
+            const r = await rs.upRead(id), v = r.value, was = v && v.say && v.say.me;
+            if (r.why && r.why !== 'missing' && r.why !== 'broken') throw Object.assign(new Error('upload: ' + r.why), { code: r.why });
+            if (!was || typeof was !== 'object' || !Array.isArray(was.lines)) continue;          // (gone, or none that the bridge would take)
+            const adapt = was.adapt === true && me.adapt, lines = me.adapt ? was.lines.filter((l) => l && me.lines.some((x) => x.id === l.id)) : [];
+            if (lines.length !== was.lines.length || adapt !== was.adapt) await rs.upSend(id, Object.assign({}, v, { say: Object.assign({}, v.say, { me: Object.assign({}, was, { lines, adapt }) }) }));
+        }
+        await rs.forgetMe(old.lines.map((l) => l.id).filter((id) => !me.lines.some((x) => x.id === id)));
+    }
+
     /** What may be learnt of the things said that are over goes into the person's own file: into it as it is now, whatever he changed in the app meanwhile. */
     async function learn(list) {
         const now = cfg.now(), was = await rs.readMe(now);
         const me = list.reduce((a, j) => (j.heard ? Me.learn(a, j.heard, { now, day: j.day || new Date(now).toISOString().slice(0, 10), id: j.up }).state : a), was);
+        if (less(was, me)) await forgot(was, me);
         if (me !== was) await rs.saveMe(me);
     }
 
@@ -435,7 +452,7 @@ function make(o) {
             .map((x) => Object.assign({ id: x.id, state: x.state, text: x.text, sentText: x.sentText, pages: x.pages }, x.of ? { of: x.of } : {}, x.note ? { note: x.note } : {}, x.kind ? { kind: x.kind } : {}, x.written ? { written: true } : {}));
     }
 
-    return { known, state: () => state(false), sayState: () => state(true), page, send, say, said, handed, old, rows, busy, roots, forget: forgetPaper, dropUp };
+    return { known, state: () => state(false), sayState: () => state(true), page, send, say, said, less, forgot, handed, old, rows, busy, roots, forget: forgetPaper, dropUp };
 }
 
 module.exports = { make, MAX, LIMITS, no };

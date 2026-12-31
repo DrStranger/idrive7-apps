@@ -374,7 +374,7 @@ Answers:
 | 200 | the same with `known: true`, `said: null`: this `id` was taken before, or the mark was undone already. Treat as success |
 | 400 `bad_mark` / 404 `no_row`, `no_paper`, `no_mark` | our bug, or an app newer than the server; `retry: never` |
 | 409 `changed` | with `health`: the same row was marked elsewhere since `rev`. Show the new table, let him look, send again with a **new** `id` |
-| 422 `bad_value` | `field` (`date`, `km`, `months`, `next`, `set`, `on`, `row`) and `text` in Russian to show at the field |
+| 422 `bad_value` | `field` (`date`, `km`, `months`, `next`, `set`, `on`, `row`; `car`: no `?car=` and the server knows two cars or more, since 0.50.0) and `text` in Russian to show at the field |
 
 And the usual ones: 401, 404 `no_reports` (later: no trips yet, or `?car=` names a car that is not there: a mark never goes to another one), 413 `too_large`, 415 `bad_content_type`, 429 `busy` (backoff; one count with the changes of papers, 60 a minute a phone), 503 `not_ready`, 500 `internal`. A mark needs
 a connection; a try that got no answer is repeated with the same `id`.
@@ -407,5 +407,5 @@ The code, a key, a phone's name; of a paper its id, its note, a file's name or t
 is logged at most once a minute a word.
 
 This is about the lines of the receiver and the bridge. A proxy in front keeps a log of its own, and a page's address carries the paper's id (`?id=`), as a photo's
-carries its file (`paper?f=`): Caddy as shipped has no access log, but names the address in the error line of a 502 it makes itself (a page on its way while the receiver
-restarts); an own nginx writes every request line unless told not to (`access_log off;` in that `location`, as in the README's example). The id opens nothing without a key.
+carries its file (`paper?f=`): Caddy as shipped has no access log, and the lines of its own (a 502 while the receiver restarts) are written without the address (`Caddyfile`: `format
+filter`); an own nginx writes every request line unless told not to (`access_log off;`, as in the README's example). The id opens nothing without a key.

@@ -55,10 +55,11 @@ All in `.env`; the first three reach only the `tg` container (compose empties `R
   over https and nowhere else. Never a trip, a place, the car's id, the mileage from the trips, the chat id. Telegram has the photo too: he sent it there.
   **A paper from the app is never at Telegram**: its pages go from the phone to this server and from it to Anthropic; only the answer about it is in the chat, when one is bound.
 - **The place of the shot.** A picture sent as a file keeps its metadata, and a phone writes there where it was taken. Claude does not get them, but the request would hold them. So
-  `tg/exif.js` takes out of every picture what can name the place, before a page is stored or sent; the picture itself is untouched. Out go, in a JPEG: the GPS block of EXIF; the whole of XMP, of any
-  other APP1 and of APP13; everything after the end of the picture (a phone's video or second picture). In a PNG: `eXIf` and the text chunks. In a WebP: EXIF and XMP.
-  **What stays**: in a JPEG the rest of EXIF (the orientation, the camera, the time, the maker's own block, which is not looked into; an EXIF block that cannot be
-  parsed goes whole) and the other segments (a colour profile, a comment). A GIF and a **PDF go as they are**, with all their own metadata (author, program, dates). And whatever can be seen in the picture.
+  `tg/exif.js` keeps of every picture what is known to be harmless and wipes the rest, before a page is stored or sent; the picture itself is untouched. In a JPEG stay the picture's own segments, the
+  plain JFIF and Adobe heads, the colour profile, and of EXIF the orientation, the resolution, the camera's name, the time (without its zone) and the exposure. Everything else goes, wherever it hides:
+  the GPS block, the small picture's block, the maker's own, XMP, descriptions and comments, content credentials (C2PA), an index of further pictures, and what follows the end of the picture (a phone's video or
+  second picture). An EXIF block that cannot be parsed goes whole. In a PNG and a WebP the chunks that draw the picture stay, the others go.
+  A GIF and a **PDF go as they are**, with all their own metadata (author, program, dates). And whatever can be seen in the picture.
   The phone app does more before a page leaves the phone: it draws every picture anew as a JPEG of at most 2400 pixels, so nothing of the camera's metadata comes along but the colour space and the
   size (no place, no camera, no time); the bridge's scrub runs over it all the same. A PDF from the app goes as it is too.
 - What Anthropic does with it, by its documentation (December 2026,
@@ -294,7 +295,7 @@ queue or `sent.json` has it, the job noted as done and told to the bridge (`tg/i
 - **The table of the car's state** (0.43.0, HEALTH.md) is counted from these records. A change of them is compared before and after, and what it changed is said in one line: in the answer in Telegram, in the app's, and in the record (`table`) for the paper's card.
 - **Records of before 0.43.0** stay as they are, not a byte is rewritten, and nothing of them is read again: a request costs money. They have no `until`; he can type it. In a record on the disk `services` has only the works that 0.42.0 knows; when there are others anywhere in the record the whole list is beside each, `works` (`paper.js stored`, `restored`; HEALTH.md «Back to 0.42.0»).
 - **The car**: that of the refuel, else the one that drove last.
-- **`index.json` lost**: made again from the bridge's file, without an answer to photos over a day old. The price of a photo that the bridge has forgotten too stays in `prices.json`, until a new receipt of that refuel takes its place. One that cannot be read now is never written over; a broken one is kept as `index.json.bad`. The file is read up to 32 MiB and never written past 28 (`savePapers`; edits by hand stop at 20): a change that would make it longer is refused and the file on the disk stays.
+- **`index.json` lost**: made again from the bridge's file, without an answer to photos over a day old. The price of a photo that the bridge has forgotten too stays in `prices.json`, until a new receipt of that refuel takes its place. One that cannot be read now is never written over; a broken one is kept as `index.json.bad`, for 60 days (`lib/bad_files.js`; the bridge's broken `papers.json` likewise): a paper that he deletes goes out of it as well, blanks in its place, so that the rest can still be mended. The file is read up to 32 MiB and never written past 28 (`savePapers`; edits by hand stop at 20): a change that would make it longer is refused and the file on the disk stays.
 
 ### What the owner typed
 
@@ -427,7 +428,7 @@ Behind the login like the rest (API.md):
 
   `why` is first of all Telegram's own: «Telegram выключен», or «мост Telegram не отвечает» when the bridge's status is over 15 min old; both looks then link to `/tg`.
   The phone app's `GET /api/app/v1/papers` is this answer with more fields (APP.md): `send`, `waiting`, `choices`, and in each paper what looking it over needs; the site's has none of them: it shows a paper with what he typed and without the warnings he confirmed, corrects nothing itself, and a paper from the app is shown here like any other.
-- `GET /ui/papers/<n>-<i>.<ext>`: a page from `papers/files`; `Content-Security-Policy: default-src 'none'; sandbox`, `private, max-age=86400`, a PDF as an attachment.
+- `GET /ui/papers/<n>-<i>.<ext>`: a page from `papers/files`; `Content-Security-Policy: default-src 'none'; sandbox`, `private, no-store`, a PDF as an attachment.
 - `POST /papers/delete` (`id`): the record, its price, and the photos when no other paper of them is left; 303 to `/papers?m=` `deleted`, `nopaper`, `norep` or `error`. Both looks ask first («Вернуть будет нельзя»); the old one does it without a script, in a `<details>`.
 - `GET /ui/api/car` has `service: null | { oil: { dateText, odo, ago, next, left, leftDays, est } | null, last: [{ label, dateText, odo, ago, next, left, leftDays }] }`: ready texts or null (`dateText`: no date on the paper; `left`
   «−150 км»: overdue), `leftDays` a number or null: days till the date of the next one, 0 today, below 0 overdue; `est`: the mileage is by the trips. `GET /ui/api/tg` has `papers`, the same object as `state` above.

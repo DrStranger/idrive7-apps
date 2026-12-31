@@ -102,7 +102,7 @@ At most 12 lines of up to 80 characters. A line is not a text but a kind with ch
 - What was said once is kept as a salted hash of the checked values, for 90 days, no words. What he deleted comes back only when he asks for it. «Забыть всё» removes the lines and the hashes.
 - «забудь…» by voice deletes only the lines that Claude names and only when he said such a word.
 - With the switch off nothing goes along to Claude, nothing is used and nothing is added; the list stays until he deletes it.
-- The state is `papers/me.json`, one person's own: `{ v, tone, adapt, asked, loose, lines, grown, ids, salt, seen }`. It is written by the receiver only. One that cannot be parsed is put aside as `me.json.bad` and begun anew; one that cannot be read now (the disk) refuses a thing said rather than forget him.
+- The state is `papers/me.json`, one person's own: `{ v, tone, adapt, asked, loose, lines, grown, ids, salt, seen }`. It is written by the receiver only. What is forgotten (by the app, by voice), and with adapting switched off all of the lines, goes out of what he said that still waits for the bridge too, before `me.json` is written. One that cannot be parsed is put aside as `me.json.bad` and begun anew (a line forgotten goes out of that copy too, all of them take the copy with them, and after 60 days it goes by itself); one that cannot be read now (the disk) refuses a thing said rather than forget him.
 
 ## Bounds
 60 things said in any 24 hours for all phones, counted apart from the 30 papers; 1000 characters and 16 KiB a request; one in flight a phone. The 20 that wait, the disk and the month are shared with the papers. `POST me` counts with the changes by hand, 60 a minute.

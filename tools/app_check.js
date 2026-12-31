@@ -1260,6 +1260,23 @@ async function checkMe() {
     fs.writeFileSync(file('papers', 'me.json'), JSON.stringify(st));
     const two = (await get()).lines, left = (await set({ forget: ['a'.repeat(12)] }))[1].lines.map((x) => x.id), none = (await set({ forget: 'all' }))[1].lines;
     is([two.length, two.every((x) => typeof x.text === 'string' && x.text && Object.keys(x).join() === 'id,text'), left, none, (await get()).lines], [2, true, ['b'.repeat(12)], [], []], '9 ... the lines in words; one forgotten, then all');
+    // what is forgotten goes out of a copy that broke and out of a note that waits for the bridge, too
+    const bad2 = file('papers', 'me.json.bad'), full = JSON.stringify(st);
+    fs.writeFileSync(file('papers', 'me.json'), full); fs.writeFileSync(bad2, full.slice(0, -2));
+    await set({ forget: ['b'.repeat(12)] });
+    const cut = fs.readFileSync(bad2, 'utf8');
+    await set({ forget: 'all' });
+    is([/Ласточка/.test(cut), /EUR/.test(cut), cut.length > 0, fs.existsSync(bad2)], [false, true, true, false], '9 ... a line forgotten goes out of the broken list as well, and the list with all of them');
+    for (const o of [{ forget: ['b'.repeat(12)] }, { adapt: false }]) {
+        fs.writeFileSync(file('papers', 'me.json'), full);
+        reader({ say: true });
+        const w = await tell(a.k), name = upDir().find((x) => /json$/.test(x)), told = () => fs.readFileSync(upFile(name), 'utf8'), had = /Ласточка/.test(told());
+        await set(o);
+        is([w.status, had, /Ласточка/.test(told()), /EUR/.test(told()), JSON.parse(told()).id === name.slice(0, -5)], [201, true, false, !!o.forget, true], '9 ... and out of what he said that still waits for the bridge: ' + Object.keys(o)[0]);
+        fs.unlinkSync(upFile(name));
+        await set({ adapt: true });
+    }
+    await set({ forget: 'all' });
     // a file that cannot be read is not written over; a broken one is set aside
     const f = file('papers', 'me.json'), text = fs.readFileSync(f, 'utf8');
     fs.chmodSync(f, 0);

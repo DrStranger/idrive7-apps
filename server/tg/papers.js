@@ -65,6 +65,7 @@ const fsp = require('fs').promises;
 const path = require('path');
 const crypto = require('crypto');
 const IO = require('../lib/report_io');
+const Bad = require('../lib/bad_files');
 const Files = require('../lib/files');
 const F = require('../lib/format');
 const Paper = require('../lib/paper');
@@ -168,6 +169,7 @@ function make(o) {
     let busy = null, dirty = false, tellAt = 0, refused = null, lost = false;
     let loaded = false, loading = null;     // out/papers.json was read, or there is none: until then nothing is taken, written or removed
     let held = null;                        // { m, usd }: what `spent` holds for the request on its way: no money of the month's yet
+    const wiped = new Set();                // the papers he deleted that are out of the broken list too
     const unsaved = new Set();              // jobs not on the disk yet: nobody may start them
 
     /* ---------------- the file ---------------- */
@@ -754,7 +756,15 @@ function make(o) {
         if (changed && !(await save())) return;
         const names = new Set([].concat(...jobs.map((j) => j.pages.map((p) => p.name))));
         // after a broken list a page of no job may be all there is of a photo: it goes with its paper or by its age
-        const broke = await IO.has(out, path.basename(bad));
+        const broke = await IO.has(out, path.basename(bad)), away = broke ? Array.from(gone).filter((n) => !wiped.has(n)) : [];
+        if (broke) {
+            // what he deleted goes out of the broken list too, and the list itself when its pages are of age
+            try {
+                for (const key of away.length ? ['n', 'root'] : []) await Bad.blank(out, 'papers.json', key, away, true);
+                away.forEach((n) => wiped.add(n));
+            } catch (e) { log.warn('tg_file', { name: 'papers.json.bad', reason: e.code || 'error' }); }
+            await Bad.old(out, ['papers.json'], now());
+        }
         const young = (name) => fsp.lstat(path.join(folder, name)).then((s) => now() - s.mtimeMs <= FILES_DAYS * DAY, () => false);
         for (const name of await IO.listFiles(folder)) {
             if (!names.has(name) && !(broke && !gone.has(parseInt(name, 10)) && await young(name))) await IO.removeFile(folder, name);
