@@ -21,8 +21,8 @@
  * closes it); the first approval closes it again. A car id already known gets the new key added (a car whose data/
  * was wiped comes back under the same id, so its trips stay together). One waiting pairing per address (IPv4, an IPv6
  * /64): a new key from it replaces the one it had (a car's «Подключить заново» too), so a stranger polling /pair holds
- * at most one of the pendingMax places and a car from another address still gets its code; the owner picks the
- * entry by the code the car shows.
+ * at most one of the pendingMax places and a car from another address still gets its code (makePlace: also when he has a whole
+ * network); the owner picks the entry by the code the car shows.
  */
 const crypto = require('crypto');
 const net = require('net');
@@ -67,6 +67,12 @@ function addrBucket(ip) {
     const head = v4(part(halves[0])), tail = halves.length > 1 ? v4(part(halves[1])) : [];
     const groups = halves.length > 1 ? head.concat(new Array(Math.max(0, 8 - head.length - tail.length)).fill('0'), tail) : head;
     return groups.slice(0, 4).map((g) => (parseInt(g, 16) || 0).toString(16)).join(':') + '::/64';
+}
+
+/** The network an address is in, for the places of the pairing list: an IPv4 by its /24, an IPv6 by its /48 (what a provider gives one customer). */
+function netOf(ip) {
+    const b = addrBucket(ip);
+    return net.isIPv4(b) ? b.replace(/\.\d+$/, '.0/24') : b.replace(/:[0-9a-f]*::\/64$/, '::/48');
 }
 
 class Keys {
@@ -288,7 +294,7 @@ class Keys {
         const bucket = addrBucket(ip);
         const mine = this.data.pending.findIndex((x) => addrBucket(x.ip) === bucket);
         if (mine >= 0) this.data.pending.splice(mine, 1);
-        if (this.data.pending.length >= this.cfg.pendingMax) {
+        if (this.data.pending.length >= this.cfg.pendingMax && !this.makePlace(ip)) {
             return { status: 429, body: { ok: false, error: 'too_many_pending', retry: 'backoff' }, retryAfter: 60 };
         }
         let code;
@@ -298,6 +304,21 @@ class Keys {
         await this.save();
         this.log.info('pair_pending', { car: req.car, app: req.app, ip });
         return { status: 201, body: { ok: true, code, ttl_s: Math.round(this.cfg.pairTtlMs / 1000) } };
+    }
+
+    /**
+     * The list is full: the newest pairing of the network that has the most places goes, when that has at least two more than this address's own.
+     * So the places are shared by networks: who holds many addresses of one never keeps a car of another out, and a lone car is never put out.
+     */
+    makePlace(ip) {
+        const of = new Map(), mine = netOf(ip);
+        this.data.pending.forEach((p) => { const k = netOf(p.ip); if (!of.has(k)) of.set(k, []); of.get(k).push(p); });
+        const most = Array.from(of.values()).reduce((a, x) => (x.length > a.length ? x : a), []);
+        if (most.length < (of.get(mine) || []).length + 2) return false;
+        const p = most[most.length - 1];                    // (in the order they came)
+        this.data.pending.splice(this.data.pending.indexOf(p), 1);
+        this.log.info('pair_dropped', { car: p.car, ip: p.ip });
+        return true;
     }
 
     pendingList() {
@@ -361,4 +382,4 @@ class Keys {
     }
 }
 
-module.exports = { Keys, sha256hex, addrBucket, appOf, whoseKey, nameOf, clustersOf, SHA_RE, APP_RE, ID_RE };
+module.exports = { Keys, sha256hex, addrBucket, netOf, appOf, whoseKey, nameOf, clustersOf, SHA_RE, APP_RE, ID_RE };

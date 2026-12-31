@@ -150,7 +150,8 @@ Body, `Content-Type: application/json`, at most 4 KiB:
 Only a request that would make a new code counts against the address: asking while pairing is closed, or for the code
 the key already has, is never limited, so a car that keeps asking gets its code as soon as the owner opens pairing.
 One pairing waits per address (an IPv4 address, an IPv6 /64): a new key from the same address replaces the one it had,
-so whoever polls `/pair` holds one place at most and the owner's car, from another address, still gets its code.
+so whoever polls `/pair` holds one place at most and the owner's car, from another address, still gets its code. When all 30 wait and one network (an IPv4 /24, an IPv6 /48) has at least two more of them than the
+network of a new one, its newest goes and the new one is taken (since 0.50.0); else 429.
 
 Then the car asks `GET /api/v1/ping` every 10 s while its page is open, else every 60 s: 403 `pending` while it waits,
 200 once the owner pressed «Принять», 401 when the code ran out (10 min) or was rejected: pair again, only while the
@@ -322,7 +323,7 @@ while it has a lease, a server and an open trip, whatever its upload state. It i
 | the space | `RECV_MAX_BYTES` for all; with several cars that have a key and something here none can take what another has not used of its equal part, one alone has all of it (since 0.50.0) |
 | a segment's summary | a bucket a second up to 16384 buckets x columns (a car's minute has 7500 at most), longer buckets above; 2000 GPS points of each source |
 | dashboards | 30 a car, 12 of them sent, 20 older versions each; a document 64 KiB, its form 96 KiB (server/DASH.md) |
-| pairing | 30 pending, one per address (IPv6: per /64), 10 new codes per address per 10 min, a code lives 10 min, the window 10 min |
+| pairing | 30 pending, one per address (IPv6: per /64), shared by networks when full, 10 new codes per address per 10 min, a code lives 10 min, the window 10 min |
 | variants | 3 per seq |
 | the phone app (APP.md) | its key reads without a rate limit of its own; 20 different wrong keys from an address block it there for 15 min (kind `app`) |
 | a paper from the phone app | a page 4 MiB (JPEG) or 15 MiB (one PDF), 10 pages, streamed to the disk; one page in flight a phone, two in all; 30 papers in 24 h for all phones; 20 not read yet; `tg/in/up` 256 MiB and 400 files; free disk `RECV_MIN_FREE` + 512 MiB; read only while the month is under 80 % of `RECV_CLAUDE_USD` (APP.md «Bounds») |

@@ -11,6 +11,7 @@
  *   2. The space: a segment's summary has a size, one car cannot use up the others' part, one alone has all of it.
  *   3. RECV_ON_FULL=prune: for the cap only, only trips of the car that sends, none when it would not help.
  *   4. A clock that ran years ahead is no clock: such a trip is not the newest, its report does not hold the car's state.
+ *   5. The places of the pairing list are shared by networks.
  */
 const childProcess = require('child_process');
 const fs = require('fs');
@@ -24,6 +25,7 @@ const R = require(at('server', 'receiver.js'));
 const T = require(at('server', 'lib', 'trips.js'));
 const F = require(at('shared', 'rec_format.js'));
 const Svg = require(at('server', 'lib', 'svg.js'));
+const Keys = require(at('server', 'lib', 'keys.js'));
 const Up = require(at('shared', 'rec_upload.js'));
 const VERBOSE = process.argv.indexOf('--verbose') >= 0;
 
@@ -251,12 +253,32 @@ async function checkClock() {
     await s3.close();
 }
 
+/* ---------------- 5. the pairing list ---------------- */
+
+async function checkPairing() {
+    const s = await start(tmpDir(), {}, { RECV_TRUST_PROXY: '1', RECV_TOKENS: '' });
+    const pair = (car, k, ip) => RC.request(s, { method: 'POST', path: '/api/v1/pair', ip, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ car, key_sha256: RC.shaHex(k), app: '0.45.0' }) });
+    const many = async (from, n) => { const st = []; for (let i = 0; i < n; i++) st.push((await pair('car-f' + (from + i), 'f' + from + '-' + i, '2001:db8:77:' + (from + i).toString(16) + '::1')).status); return st; };
+    const there = (car) => s.keys.pendingList().some((p) => p.car === car);
+    s.keys.openWindow();
+    const first = await many(1, 35);
+    is([first.filter((x) => x === 201).length, first.slice(30)], [30, [429, 429, 429, 429, 429]], '5 a stranger with a /48 takes the 30 places, and no more');
+    const own = await pair('car-own1', 'own', '198.51.100.7');
+    ok(own.status === 201 && /^\d{6}$/.test((own.json || {}).code) && s.keys.pendingList().length === 30, '5 ... a car from another network still gets its code', own.status + ' ' + own.text);
+    const again = await many(100, 20);
+    ok(again.every((x) => x === 429) && there('car-own1'), '5 ... and keeps it, however often he asks', again.join());
+    is([(await pair('car-own2', 'own2', '203.0.113.9')).status, (await pair('car-own1', 'own', '198.51.100.7')).json.code === (own.json || {}).code], [201, true], '5 ... so does a second one, and the first is told the same code');
+    is([there('car-f1'), there('car-f30')], [true, false], '5 ... the newest of the crowded network went, not the first');
+    is(['1.2.3.4', '::ffff:1.2.3.4', '2001:db8:77:5::9', '::1'].map(Keys.netOf || (() => null)), ['1.2.3.0/24', '1.2.3.0/24', '2001:db8:77::/48', '0:0:0::/48'], '5 the networks: an IPv4 /24, an IPv6 /48');
+    await s.close();
+}
+
 async function main() {
     const t0 = Date.now();
     const watchdog = setTimeout(() => { console.log('FAIL one_car_check did not finish in 300 s'); process.exit(1); }, 300000);
     watchdog.unref();
     try {
-        for (const f of [checkTurn, checkSpace, checkPrune, checkClock]) {
+        for (const f of [checkTurn, checkSpace, checkPrune, checkClock, checkPairing]) {
             try { await f(); } catch (e) { ok(false, f.name + ' threw', e && e.stack || String(e)); }
         }
     } finally {
