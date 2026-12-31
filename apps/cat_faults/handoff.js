@@ -21,6 +21,9 @@
  *       pack: which private pack the owner's server has for this car, it lies beside in.json as pack.bin until this app has it;
  *         null: none (he has switched it off, or the car is not paired any more): the one that is here is thrown away
  *
+ *   /dev/shm/cat-clusters-faults-2/         the same, there only while the first is left over from another app that has carried the list
+ *     and died (Cat Clusters 0.46.0 and Cat Link take turns). Of the two the one written last counts
+ *
  * One way each. What comes in is taken for anybody's: a folder that is no link and that only its owner can write to, a
  * file of that owner, at most 256 KiB, only texts for codes this app has asked about, only as plain text on the page.
  * There is no request, no command and no address in it, and this file knows neither the reader nor the clear.
@@ -31,7 +34,7 @@ const mono = require('./mono');
 const { writeSafe, readJson } = require('./files');
 const { FaultPack } = require('./kept_pack');
 
-const BASE = '/dev/shm', OUT_DIR = 'cat-faults', IN_DIR = 'cat-clusters-faults';
+const BASE = '/dev/shm', OUT_DIR = 'cat-faults', IN_DIR = 'cat-clusters-faults', IN_DIR_2 = 'cat-clusters-faults-2';
 const MAX_OUT = 64 * 1024, MAX_IN = 256 * 1024, MAX_KEPT = 2048 * 1024;
 const MAX_TEXTS = 1500, MAX_RU = 300;
 const CLEAR_MS = 400 * 86400000;
@@ -81,7 +84,7 @@ class Handoff {
     constructor(o) {
         const base = o.base || process.env.CAT_FAULTS_SHM || BASE;
         this.out = path.join(base, OUT_DIR);
-        this.in = path.join(base, IN_DIR);
+        this.in = path.join(base, IN_DIR); this.in2 = path.join(base, IN_DIR_2);
         this.file = path.join(o.dataDir, TEXTS);
         this.log = o.log;
         this.stamp = null;
@@ -122,7 +125,7 @@ class Handoff {
     _packs(x, dir) {
         if (x && x.pack === null && this.pack.tag()) { this.pack.drop(); this._found = {}; this._all = null; this._tell(); return true; }
         if (x) this.coming = typeof x.pack === 'string' && x.pack !== this.pack.tag() ? x.pack : null;
-        if (!this.coming || !this.pack.take(path.join(this.in, 'pack.bin'), dir.uid, this.coming)) return false;
+        if (!this.coming || !this.pack.take(path.join(this.from, 'pack.bin'), dir.uid, this.coming)) return false;
         this.coming = null;
         this._tell();
         this._find();
@@ -184,9 +187,11 @@ class Handoff {
      */
     take(wanted) {
         try {
-            const dir = fs.lstatSync(this.in);
-            if (!dir.isDirectory() || (dir.mode & 0o002)) return false;
-            const file = path.join(this.in, 'in.json'), st = fs.lstatSync(file), stamp = [st.ino, st.size, st.mtime.getTime()].join(':');
+            const there = [this.in, this.in2].map((d) => { try { const s = fs.lstatSync(d); return s.isDirectory() && !(s.mode & 0o002) ? { d, s, t: fs.lstatSync(path.join(d, 'in.json')).mtime.getTime() } : null; } catch (e) { return null; } }).filter(Boolean);
+            if (!there.length) return false;
+            const one = there.length > 1 && there[1].t >= there[0].t ? there[1] : there[0], dir = one.s;
+            this.from = one.d;
+            const file = path.join(this.from, 'in.json'), st = fs.lstatSync(file), stamp = [st.ino, st.size, st.mtime.getTime()].join(':');
             if (stamp === this.stamp) return this._packs(null, dir);
             this.stamp = stamp;
             if (!st.isFile() || st.uid !== dir.uid) return false;

@@ -3,7 +3,7 @@
 /**
  * link_life_check.js - who records and who decides on the cameras, over random lives of two apps (0.46.0): Cat Clusters' shared/link_desk.js in one process and
  * a stand-in for Cat Link (link_stub.js) in another, both on one made-up clock that this process moves on. In every life, at random: starts, SIGKILLs (also in the middle of a
- * write), hangs, sleeps of the head unit, its restarts, drives, demos and trials, the owner's two presses, the removal of Cat Link, torn and hostile files.
+ * write), hangs, sleeps of the head unit, its restarts, drives, demos and trials, the owner's two presses, the removal of Cat Link, torn and hostile files, /dev/shm full (for both) or our own flash.
  *
  *   node tools/link_life_check.js [--n=500] [--seed=1] [--jobs=3]      --one=SEED -v: one life with its steps
  *
@@ -34,6 +34,11 @@ function child(kind, dir) {
     let left = 0;
     const rename = fs.renameSync;
     fs.renameSync = function (a, b) { if (left > 0 && --left === 0) process.kill(process.pid, 'SIGKILL'); return rename.call(fs, a, b); };
+    // no room: nothing new can be written there, what lies there stays
+    const room = (f, flags) => { const d = env.full === 'shm' ? o.base : env.full === 'flash' && kind === 'cc' ? o.dataDir : null; if (d && String(f).indexOf(d) === 0 && !(flags === 'r' || (typeof flags === 'number' && (flags & 3) === 0))) throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' }); };
+    const open = fs.openSync, write = fs.writeFileSync;
+    fs.openSync = function (f, flags) { room(f, flags); return open.apply(fs, arguments); };
+    fs.writeFileSync = function (f) { if (typeof f === 'string') room(f, 'w'); return write.apply(fs, arguments); };
     let app = null;
     if (kind === 'link') {
         const Stub = require('./link_stub');
@@ -85,10 +90,10 @@ function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>>
 const HOSTILE = ['', '{', 'null', '[]', '{"v":1}', '{"v":2,"app":"cat_link"}', 'x'.repeat(40000)];
 
 async function life(seed, tmp, verbose) {
-    const R = rng(seed), pick = (a) => a[Math.floor(R() * a.length)], dir = path.join(tmp, String(seed)), shm = path.join(dir, 'shm');
+    const R = rng(seed), R2 = rng(seed + 500000), pick = (a) => a[Math.floor(R() * a.length)], dir = path.join(tmp, String(seed)), shm = path.join(dir, 'shm');
     [dir, shm, path.join(dir, 'cc'), path.join(dir, 'link')].forEach((d) => fs.mkdirSync(d));
     const c = { mono: 1e6, up: 1e6, wall: Date.UTC(2026, 11, 30), boot: 'b1' }, env = { driving: false, moment: null, cam: false };
-    const P = { cc: null, link: null }, hung = { cc: 0, link: 0 }, bad = [], n = { grants: 0, backs: 0, silent: 0, rows: 0, linkRows: 0, kills: 0 };
+    const P = { cc: null, link: null }, hung = { cc: 0, link: 0 }, bad = [], n = { grants: 0, backs: 0, silent: 0, rows: 0, linkRows: 0, kills: 0, full: 0 };
     let boots = 1, pressed = false, back = null, wantBack = null, installed = false, lies = 0, before = [], lost = 0, up = 0, born = false, diedBack = false, pend = false, asked = 0;
     const trail = [];
     const say = (t) => { trail.push(((c.mono - 1e6) / 1000) + ' ' + t); if (verbose) console.log(trail[trail.length - 1]); };
@@ -121,6 +126,7 @@ async function life(seed, tmp, verbose) {
     for (let i = 0; i < steps; i++) {
         const x = R();
         press = null; die = null;
+        if (R2() < (env.full ? 0.06 : 0.02)) { env.full = env.full ? null : R2() < 0.5 ? 'shm' : 'flash'; if (env.full) n.full++; say(env.full ? env.full + ' full' : 'room again'); }
         if (x < 0.05) { env.driving = !env.driving; env.moment = env.driving ? 'notP' : null; env.cam = false; say(env.driving ? 'drives' : 'stands'); }
         else if (x < 0.08 && !env.driving) { env.moment = env.moment ? null : pick(['demo', 'trial', 'notP']); say('moment ' + env.moment); }
         else if (x < 0.14) press = 'give'; else if (x < 0.17) press = 'back';

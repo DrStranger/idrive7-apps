@@ -26,7 +26,8 @@
  * list tried. retry() (the page's «Проверить снова») removes it: the next start tries again. The watchdog: an entry
  * queued and not settled watchdogMs later is 'hung' (it may settle later all the same: then the file goes). A breaker
  * that cannot be written (data/ full or read-only) keeps the list out of this run ('error', "not watched: breaker not
- * written"): without the file a hang would come again at every start.
+ * written"): without the file a hang would come again at every start. It is tried again every AGAIN_MS, and the list is watched as soon as the file can be
+ * written (0.46.0; before it the app had to start anew); lazy.unwritten says meanwhile why not: 'full' (no room), 'error', else null.
  * What stays a risk: an init that never settles still holds the queue behind it until the app restarts (the watchdog
  * only says so, the breaker keeps it from happening twice). An entry whose fields the unit's config lacks
  * (hub.loadConfig: what the installer generated for this car) is 'absent' and never watched: no init at all.
@@ -40,6 +41,7 @@ const path = require('path');
 
 const QUIET = { info() {}, warn() {}, error() {}, debug() {} };
 const MAX_ROUNDS = 20;
+const AGAIN_MS = 15000;
 const END_MS = 10000;            // stop(0) this long after the list was queued: the watches were still being made
 
 const isObj = (o) => !!o && typeof o === 'object';
@@ -74,6 +76,7 @@ class LazyWatch {
         this.queuedAt = null;           // mono ms the list was queued
         this.timer = null;
         this.dog = null;
+        this.unwritten = null;          // the breaker cannot be written: 'full' or 'error'
         this.todo = [];
     }
 
@@ -178,9 +181,15 @@ class LazyWatch {
         let why = null;
         try { why = this._writeBreaker(); } catch (e) { why = String(e && e.message || e); }
         if (why) {
+            this.unwritten = /ENOSPC|EDQUOT/.test(why) ? 'full' : 'error';
             this.todo.forEach((x) => this._set(x.name, 'error', 'not watched: breaker not written (' + why + ')'));
+            try {
+                this.timer = this.setTimeout(() => { this.timer = null; this._go(); }, AGAIN_MS);
+                if (this.timer && typeof this.timer.unref === 'function') this.timer.unref();
+            } catch (e) { this._err('again', e); }
             return;
         }
+        this.unwritten = null;
         try {
             this.queuedAt = this.mono();
             this.dog = this.setTimeout(() => { this.dog = null; this._watchdog(); }, this.watchdogMs);
@@ -248,7 +257,7 @@ class LazyWatch {
         } catch (e) {
             if (fd !== null) { try { fs.closeSync(fd); } catch (x) { /* already failing */ } }
             try { fs.unlinkSync(tmp); } catch (x) { /* not there */ }
-            this._err('breaker', e);
+            if (this.unwritten === null) this._err('breaker', e);
             return String(e && (e.code || e.message) || e).slice(0, 60);
         }
     }
@@ -270,4 +279,5 @@ class LazyWatch {
 
 LazyWatch.MAX_ROUNDS = MAX_ROUNDS;
 LazyWatch.END_MS = END_MS;
+LazyWatch.AGAIN_MS = AGAIN_MS;
 module.exports = LazyWatch;

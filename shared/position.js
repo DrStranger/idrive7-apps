@@ -16,7 +16,8 @@
  *   pos.fix()       the last chosen fix or null: { t (mono ms), lat, lon, hdg (deg | null), hdgSrc: 'nav' | 'course' | null,
  *                   src: 'nav' | 'gnss', q: 'map' | '3d' | '2d' | 'dr' } (frozen; never logged)
  *   pos.onFix(fn)   fn(fix) on each new chosen fix; -> unsubscribe
- *   pos.view()      { state, src, hz: { nav, gnss }, q, ageS, hdg, retried, joined }: never a coordinate
+ *   pos.view()      { state, src, hz: { nav, gnss }, q, ageS, hdg, retried, joined, why }: never a coordinate; why (with 'error'): 'full': no room
+ *                   on the flash for the breaker, watched as soon as there is (lazy_watch.js); else null
  *   pos.retry()     «Проверить снова», only in 'skipped': the cameras' breaker removed (any version), the lazy watch
  *                   started in this process (S3 never restarts it; nothing native of ours was queued in this run); with
  *                   opts.parked (() -> true when the car is parked: the lever in P) its native step also waits until
@@ -214,11 +215,11 @@ class Position {
                 q: fresh ? fresh.q : null,
                 ageS: last ? Math.max(0, Math.floor((t - last.t) / 1000)) : null,
                 hdg: fresh ? fresh.hdgSrc : null,
-                retried: !!this.retried, joined: !!this.joined,
+                retried: !!this.retried, joined: !!this.joined, why: state === 'error' && this.lazy && this.lazy.unwritten === 'full' ? 'full' : null,
             };
         } catch (e) {
             this._err('view', e);
-            return { state: 'error', src: null, hz: { nav: 0, gnss: 0 }, q: null, ageS: null, hdg: null, retried: !!this.retried, joined: !!this.joined };
+            return { state: 'error', src: null, hz: { nav: 0, gnss: 0 }, q: null, ageS: null, hdg: null, retried: !!this.retried, joined: !!this.joined, why: null };
         }
     }
 

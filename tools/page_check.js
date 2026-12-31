@@ -1287,8 +1287,8 @@ function mainChecks(w, s, state) {
 
 /** What the spec says a view shows (Russian words, checked on the Russian run). */
 const EXPECT = {
-    // 0.46: the newest notes: Faults undisturbed, what pauses for it, not tried yet; what to do parked
-    news: [/^ЧТО ДЕЛАТЬ$/, /^«Ошибки» читают и стирают без отказов$/, /^Мотор заглушен, «Ошибки» работают: Cat Clusters ничего не спрашивает у машины$/, /^Часть температур и давлений при этом пропадает: прочерк, самое большее на 6 минут$/, /^Потом вернутся сами\. При работающем моторе всё как раньше$/, /^Остальное как было$/, /^В машине ещё не проверено$/,
+    // 0.46: the newest notes: quiet while Faults works, what pauses for it, not tried yet; what to do parked
+    news: [/^ЧТО ДЕЛАТЬ$/, /^«Ошибки» должны реже получать отказ, когда читают и стирают$/, /^Мотор заглушен, «Ошибки» работают: Cat Clusters ничего не спрашивает у машины$/, /^Часть температур и давлений при этом пропадает: прочерк$/, /^Вернутся через 6 минут после последнего открытия, чтения или стирания там, а с запуском мотора — сразу$/, /^Остальное как было$/, /^В машине ещё не проверено$/,
         /^На стоянке, с заглушенным мотором, откройте «Ошибки» и дайте прочитать$/],
     more: [/^Что нового$/, /Темы по режимам/, /Датчики в темах/, /Вид приборов/, /Вид HUD/, /HUD: положение/, /Предупреждения и лампы/, /G-метр/, /Машина и единицы/, /(^| )Демо( |$)/, /Самописец/, /^Сервер$/, /^О приложении$/],
     p1: [/Менять тему с режимом езды/, /COMFORT/, /SPORT/, /ECO PRO/],
@@ -1525,9 +1525,11 @@ function recStates(L) {
         st('no space', (v) => { v.rec = 'error'; v.why = 'no_space'; }, on, [/^Не могу записать: нет места$/]),
         st('flash error', (v) => { v.rec = 'error'; v.why = 'write'; }, on, [/^Не могу записать: ошибка флеша$/]),
         st('the ring full', (v) => { v.rec = 'rec'; v.full = true; v.trip = { id: 't0123456789ab', secs: 5 }; }, on, [/^Флеш заполнен — стираю старые неотправленные поездки$/]),
+        st('erased unsent', (v) => { v.rec = 'wait'; Object.assign(v.store, { erasedTrips: 2, erasedSegs: 7 }); }, on, [/^Стёрто без отправки, не было места: 7 частей, поездок: 2$/]),
+        st('erased unsent before 0.46', (v) => { v.rec = 'wait'; Object.assign(v.store, { erasedTrips: 0, erasedSegs: 1 }); }, on, [/^Стёрто без отправки, не было места: 1 часть$/]),
         st('autoStart off', (v) => { v.rec = 'wait'; v.autoStart = false; }, { recOn: true, autoStart: false }, [/Пишет, только пока Cat Clusters открыт: включите «Запускать вместе с машиной»/]),
         st('no GPS', (v) => { v.rec = 'wait'; v.gps = 'none'; }, on, [/^GPS от машины не приходит — пишу без него$/]),
-        st('everything at once', (v) => { v.rec = 'rec'; v.full = true; v.gps = 'none'; v.autoStart = false; v.trip = { id: 't0123456789ab', secs: 61 }; Object.assign(v.store, { trips: 1, segs: 1 }); Object.assign(v.up, { state: 'pairing', code: '482193', paired: false }); },
+        st('everything at once', (v) => { v.rec = 'rec'; v.full = true; v.gps = 'none'; v.autoStart = false; v.trip = { id: 't0123456789ab', secs: 61 }; Object.assign(v.store, { trips: 1, segs: 1, erasedTrips: 21, erasedSegs: 345 }); Object.assign(v.up, { state: 'pairing', code: '482193', paired: false }); },
             { recOn: true, autoStart: false }, [/^Пишет · 1:01$/, /Флеш заполнен/, /Пишет, только пока Cat Clusters открыт/, /GPS от машины не приходит/, /^ждёт подтверждения · код 482 193$/, /· 1 поездка$/]),
         st('the flash empty', (v) => { Object.assign(v.store, { bytes: 0, trips: 0, segs: 0, unsentSegs: 0, lastSentAt: null }); v.up.state = 'idle'; v.up.lastAt = null; }, on, [/На флеше: 0,0 из 32,0 МБ · 0 поездок/, /^Нечего отправлять$/]),
         st('retry, no answer', (v) => { Object.assign(v.up, { state: 'retry', http: null }); }, on, [/^Сервер не отвечает — повторю позже$/]),
@@ -4116,10 +4118,10 @@ async function newsChecks() {
         (src.match(/\bmenu\(([^)]*)\)/g) || []).forEach((m) => DEV.forEach((k) => { if (m.indexOf("'" + k + "'") >= 0) bad.push('menu ' + k + ': ' + m); }));
         const ru = notesIn('ru'), all = (n) => [n.head].concat(...n.items, n.todo);
         ru.forEach((n) => all(n).forEach((t) => { if (/«(Проверки|Подробности для разработчика|Разработчик|Общее|Сигналы|Калибровка)»|сфотографируйте/.test(t)) bad.push(n.v + ': ' + t); }));
-        // 0.46: Faults undisturbed, what pauses for it and that it comes back, not tried yet; what to do parked
+        // 0.46: quiet while Faults works (no promise: not tried in a car), what pauses for it and until when; what to do parked
         const c = ru.find((x) => x.v === '0.46');
         if (!c || c.items.length !== 3 || c.todo.length !== 1) bad.push('0.46: ' + (c ? c.items.length + ' lines, ' + c.todo.length + ' to do' : 'none'));
-        else if (!/^«Ошибки» читают и стирают без отказов$/.test(c.items[0][0]) || !/^Мотор заглушен/.test(c.items[0][1]) || !/на 6 минут$/.test(c.items[1][0]) || !/вернутся сами/.test(c.items[1][1]) || !/ещё не проверено/.test(c.items[2][1]) || !/^На стоянке, с заглушенным мотором/.test(c.todo[0])) bad.push('0.46, what: ' + all(c).join(' / '));
+        else if (!/^Cat Clusters молчит, пока работают «Ошибки»$/.test(c.head) || !/^«Ошибки» должны реже получать отказ/.test(c.items[0][0]) || !/^Мотор заглушен/.test(c.items[0][1]) || !/прочерк$/.test(c.items[1][0]) || !/^Вернутся через 6 минут после последнего открытия/.test(c.items[1][1]) || !/ещё не проверено/.test(c.items[2][1]) || !/^На стоянке, с заглушенным мотором/.test(c.todo[0])) bad.push('0.46, what: ' + all(c).join(' / '));
         // 0.45.2: what stops the drive and what it does then, that the theme stays, not tried yet, one trial at a time
         const g = ru.find((x) => x.v === '0.45.2');
         if (!g || g.items.length !== 4 || g.todo.length !== 1) bad.push('0.45.2: ' + (g ? g.items.length + ' lines, ' + g.todo.length + ' to do' : 'none'));
@@ -4719,7 +4721,7 @@ const UST = (row, o) => Object.assign({ type: 'state', busy: null, rebooting: fa
 /** The logs service's last state in a world's woc_ctl.js (no socket: held says whether the view still holds one). */
 function logsState(w, o) {
     if (!w.woc) return;
-    w.woc.lg.st = o.st ? Object.assign({ url: null, saving: false, error: null, saved: null, n: 0, size: null, at: Date.now() }, o.st) : null;
+    w.woc.lg.st = o.st ? Object.assign({ url: null, saving: false, error: null, saved: null, n: 0, size: null, at: require(path.join(SHARED, 'steady.js')).now() }, o.st) : null;
     w.woc.lg.err = o.err || null;
     const t = process.hrtime();
     w.woc.lg.at = o.pressedAgo === undefined ? -Infinity : t[0] * 1000 + t[1] / 1e6 - o.pressedAgo;
@@ -5248,12 +5250,15 @@ async function guardBoth() { for (const lang of ['ru', 'en']) { try { await guar
 /* ---------------- 0.46.0: what Cat Link does in this app's place (page_link.js) ---------------- */
 async function linkPages(lang) {
     const T = lang + ' 0.46.0 Cat Link: ', none = { rec: false, cams: false, faults: false }, all = { rec: true, cams: true, faults: true };
-    const base = { here: true, given: [], back: false, ok: false, why: null, silent: false, starting: false, seenAt: Date.now() - 3600000, holds: none, shadow: 0, need: 20, noshadow: false, waits: false };
+    const base = { here: true, given: [], back: false, ok: false, why: null, silent: false, starting: false, seenAt: Date.now() - 3600000, holds: none, shadow: 0, need: 20, noshadow: false, waits: false, lost: false, taken: false, late: false, mute: false, full: false, waiting: 0, trouble: null, dead: false };
     const RF = ['rec', 'faults'], ALL = ['rec', 'cams', 'faults'];
     // [state, the view, the button, what «Сервер» says, «Самописец»'s line]
     const STATES = [
-        ['installed', {}, 'give', /^Cat Link установлен$/, /^Не пишет$/], ['handing over', { ok: true, waits: true }, 'back', /^Жду Cat Link$/, /^Не пишет$/],
-        ['... after the drive', { ok: true, why: 'trip' }, 'back', /^Передам после поездки, на стоянке$/], ['... in P', { ok: true, why: 'notP' }, 'back', /^Передам на стоянке, с рычагом в P$/], ['... after the demo', { ok: true, why: 'demo' }, 'back', /^Передам после демо$/], ['... after the trial', { ok: true, why: 'trial' }, 'back', /^Передам после пробы темы$/],
+        ['installed', {}, 'give', /^Cat Link установлен$/, /^Не пишет$/], ['handing over', { ok: true, waits: true, taken: true }, 'back', /^Жду Cat Link$/, /^Не пишет$/],
+        ['offered', { ok: true, waits: true }, 'back', /^Откройте Cat Link и нажмите «Взять»$/, /^Не пишет$/], ['offered too long ago', { ok: true, waits: true, late: true }, 'give', /^Две минуты прошли$/, /^Не пишет$/],
+        ['its word is damaged', { lost: true }, 'back', /^Неизвестно, кто пишет поездки$/, /^Неизвестно, кто пишет: Ещё › Сервер$/], ['the memory full', { ok: true, given: RF, holds: { rec: true, cams: false, faults: true }, mute: true }, 'back', /^Память iDrive заполнена$/], ['the memory full, not a word of Cat Link', { ok: true, here: false, given: RF, silent: true, mute: true }, 'back', /^Память iDrive заполнена$/, /^Память iDrive заполнена: Cat Link не слышно$/], ['letting go, the memory full', { given: RF, back: true, holds: all, mute: true }, null, /^Память iDrive заполнена$/, /^Память iDrive заполнена: запись ждёт$/],
+        ['no room for the note', { ok: true, waits: true, taken: true, full: true }, 'back', /^Нет места, чтобы записать: пробую ещё раз$/], ['it cannot save', { ok: true, given: ALL, holds: all, trouble: 'flash' }, 'back', /^Cat Link не может сохранить поездки$/, /^Cat Link не может сохранить поездки$/], ['its cameras are dead', { ok: true, given: ALL, holds: all, dead: true }, 'back', /^Cat Link не предупреждает о камерах$/], ['trips wait there', { ok: true, given: ALL, holds: all, waiting: 5 }, 'back', /^Камеры тоже у него\. Ждёт отправки: 5 поездок$/],
+        ['... after the drive', { ok: true, why: 'trip', taken: true }, 'back', /^Передам после поездки, на стоянке$/], ['... in P', { ok: true, why: 'notP', taken: true }, 'back', /^Передам на стоянке, с рычагом в P$/], ['... after the demo', { ok: true, why: 'demo', taken: true }, 'back', /^Передам после демо$/], ['... after the trial', { ok: true, why: 'trial', taken: true }, 'back', /^Передам после пробы темы$/],
         ['given', { ok: true, given: RF, holds: { rec: true, cams: false, faults: true } }, 'back', /^Поездки пишет Cat Link$/, /^Поездки пишет Cat Link$/], ['comparing', { ok: true, given: RF, holds: { rec: true, cams: false, faults: true }, shadow: 17 }, 'back', /^Камеры: сверяю, 17 из 20$/],
         ['all given', { ok: true, given: ALL, holds: all }, 'back', /^Камеры тоже у него\.$/, /^Поездки пишет Cat Link$/], ['just given', { ok: true, given: ALL, starting: true }, 'back', /^Жду Cat Link$/, /^Жду Cat Link$/],
         ['silent', { here: false, given: ALL, silent: true, starting: true }, 'back', /^Поездки не пишутся\. Был на связи /, /^Cat Link молчит: поездки не пишутся$/], ['silent, not seen', { here: false, given: ALL, silent: true, starting: true, seenAt: null }, 'back', /^Поездки не пишутся\.$/, /^Cat Link молчит/], ['letting go', { given: RF, back: true, holds: all }, null, /^Он закроет поездку, дальше пишет Cat Clusters\.$/, /^Cat Link заканчивает…$/],
@@ -5269,7 +5274,7 @@ async function linkPages(lang) {
         }
         let s = await goMain(w); checkFrame(s, { view: 'main', state: 'link ' + c[0] });
         s = await open(w, 'more'); checkFrame(s, { view: 'more', state: 'link ' + c[0] });
-        if (lang === 'ru') ok(s.has(/^Cat Link молчит$/) === !!v.silent, T + c[0] + ': «Ещё» ' + (v.silent ? 'says' : 'does not say') + ' that it is silent');
+        if (lang === 'ru') ok(s.has(/^Cat Link молчит$/) === (!!v.silent && !v.mute), T + c[0] + ': «Ещё» ' + (v.silent && !v.mute ? 'says' : 'does not say') + ' that it is silent');
         s = await open(w, 'p11'); checkFrame(s, { view: 'p11', state: 'link ' + c[0] });
         if (lang === 'ru' && c[4]) ok(s.has(c[4]), T + c[0] + ': «Самописец»: ' + c[4], clip(s.all.join(' / '), 300));
         if (gave('rec')) ok(s.keys.indexOf('set:recOn') < 0 || !s.has(/^(Вкл|On)$/), T + c[0] + ': no switch of the recording here');
@@ -5300,6 +5305,13 @@ async function linkPages(lang) {
         const x = await makeWorld({ name: lang + ' link in a ' + c[0], lang, hud: '480x240' }), v = Object.assign({}, base, c[1], { show: c[0] });
         x.page.link = { view: () => v, given: (r) => v.given.indexOf(r) >= 0, give() {}, back() {} };
         const f = await open(x, 'server'); checkFrame(f, { view: 'server', state: 'link in a ' + c[0], link: true }); ok(f.keys.indexOf('srv:link') < 0 && (lang !== 'ru' || f.has(c[2])), T + 'in a ' + c[0] + ': no press, and why', f.keys.join(' ') + ' ' + clip(f.all.join(' / '), 300));
+    }
+    // a press that moves nothing: its reason, in a dialog of one button
+    for (const why of ['gone', 'notP', 'moving', 'demo', 'trial', 'shm', 'flash']) {
+        const x = await makeWorld({ name: lang + ' link refused ' + why, lang, hud: '480x240' });
+        x.page.link = { view: () => base, given: () => false, give: () => why, back: () => why };
+        let f = await open(x, 'server'); f = await pressKey(x, f, 'srv:link'); f = await pressKey(x, f, 'confirm:yes'); checkFrame(f, { view: 'confirm_link', state: 'link refused ' + why });
+        ok(!!x.page.confirm && (lang !== 'ru' || f.has(/^Ничего не передано$/)), T + 'refused (' + why + '): said', clip(f.all.join(' / '), 300)); f = await pressKey(x, f, 'confirm:yes'); ok(!x.page.confirm, T + 'refused (' + why + '): closed');
     }
     // it moves: the button can't be pressed
     const w = await makeWorld({ name: lang + ' link moving', lang, hud: '480x240' }); let gone = 0;

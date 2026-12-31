@@ -2625,7 +2625,7 @@ async function checkView() {
     const X = await mkRec({ values: { recOn: false } });
     const keys = (o) => Object.keys(o).sort().join();
     const v0 = X.rec.view();
-    ok(keys(v0) === 'autoStart,full,gps,on,rec,started,store,trip,up,watch,why,wifi' && v0.wifi === null && keys(v0.store) === 'bytes,cap,lastSentAt,lostSegs,segs,trips,unsentBytes,unsentSegs' &&
+    ok(keys(v0) === 'autoStart,full,gps,on,rec,started,store,trip,up,watch,why,wifi' && v0.wifi === null && keys(v0.store) === 'bytes,cap,erasedSegs,erasedTrips,lastSentAt,lostSegs,segs,trips,unsentBytes,unsentSegs' &&
         keys(v0.up) === 'code,host,http,lastAt,nextMs,paired,sent,state,total,url,why', '22 view(): the fields the page reads (recorder.js view()), nothing else', JSON.stringify(v0));
     ok(v0.started === true && v0.on === false && v0.rec === 'off' && v0.trip === null && v0.gps === 'unknown' && v0.up.state === 'noserver' && v0.why === null, '22 off: rec off');
     // never on, no data/rec: the uploader has not started, and there is no server.json to have a server in

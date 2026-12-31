@@ -381,6 +381,20 @@ async function pack() {
     ok(await Pack.unpack(bomb, { size: 1000 }) === null && process.memoryUsage().rss - before < 40 * 1024 * 1024 && await Pack.unpack(Buffer.from('x'), { size: 1000 }) === null && await Pack.unpack(bomb.slice(0, 9000), { size: 2e6 }) === null && await Pack.unpack(Buffer.alloc(0), { size: 2 }) === null, 'a part that unpacks to more than it says is cut off');
     ok(Pack.textOf(A, '140110') === A[140110] && ['constructor', '__proto__', '999999'].every((k) => Pack.textOf(A, k) === null) && [5, '', ' ', 'a\nb', 'a\u202eb', 'x'.repeat(301), null, {}].every((v) => Pack.textOf({ 140110: v }, '140110') === null), 'only a plain line is a text');
 
+    // two folders: the first is another app's that has died (Cat Link, 0.46.0); Faults takes what was written last
+    {
+        const two = path.join(TMP, 'two'), quiet = { info() {}, warn() {}, error() {} }, got = [];
+        [two, path.join(two, 'data')].forEach((d) => fs.mkdirSync(d));
+        const h = new Handoff({ dataDir: path.join(two, 'data'), log: quiet, base: two });
+        [['cat-clusters-faults', 100], ['cat-clusters-faults-2', 200], ['cat-clusters-faults', 300]].forEach((x, i) => {
+            const d = path.join(two, x[0]), f = path.join(d, 'in.json');
+            if (!fs.existsSync(d)) fs.mkdirSync(d, 0o755);
+            fs.writeFileSync(f, JSON.stringify({ v: 1, at: i + 1, texts: {}, link: 'done', none: {} })); fs.utimesSync(f, 1.8e9 + x[1], 1.8e9 + x[1]);
+            h.take(() => true); got.push(h.link && h.link.at);
+        });
+        ok(same(got, [1, 2, 3]), 'the texts of two folders: the one written last counts: ' + JSON.stringify(got));
+    }
+
     // the way: offered, asked for, handed over, gone
     const LONG = Object.assign(LIST(), { units: [[18, '0F26E8', 'ok'], [64, '0F2640', 'ok']], list: [[18, '140110', 9], [64, '80402F', 40]], cleared: null }), SAID = (x) => ({ status: 200, json: Object.assign({ ok: true, v: 1, stored: 'new', texts: {} }, x) }), PACK = (b) => ({ status: 200, body: b });
     const shm = (w, f) => path.join(w.shm, 'cat-clusters-faults', f), data = (w, f) => path.join(w.dir, f), types = { 18: '0F26E8', 64: '0F2640' }, keys = ['18:140110', '64:80402F', '18:999999'];

@@ -440,7 +440,7 @@ class TripRecorder {
     /**
      * What the page shows: { started, on, autoStart, rec: 'off'|'wait'|'rec'|'error', why, full, trip: null|{ id,
      * startUtc, secs }, gps: 'ok'|'none'|'unknown', watch: null|'hung'|'skipped' (the GPS watch breaker: the developer
-     * line), store: { bytes, cap, trips, segs, unsentSegs, unsentBytes, lostSegs, lastSentAt }, up: { state, host, url,
+     * line), store: { bytes, cap, trips, segs, unsentSegs, unsentBytes, lostSegs, erasedTrips, erasedSegs, lastSentAt }, up: { state, host, url,
      * paired, why, code, sent, total, http, lastAt, nextMs }, wifi: null | { state, saved, can } (shared/wifi_seek.js) }. A new object each time. Never a coordinate, a key or a
      * header. Never throws.
      */
@@ -462,14 +462,14 @@ class TripRecorder {
                 gps: this._gps(t),
                 watch: this.sig.newHung ? 'hung' : this.newSkipped ? 'skipped' : null,
                 store: { bytes: st.bytes, cap: st.cap, trips: st.trips, segs: st.segs, unsentSegs: st.unsentSegs, unsentBytes: st.unsentBytes,
-                    lostSegs: st.lostSegs, lastSentAt: st.lastSentAt },
+                    lostSegs: st.lostSegs, erasedTrips: st.erasedTrips || 0, erasedSegs: st.erasedSegs || 0, lastSentAt: st.lastSentAt },
                 up: this._upView(),
                 wifi: this._wifiView(),
             };
         } catch (e) {
             this._err('view', e);
             return { started: false, on: false, autoStart: true, rec: 'off', why: null, full: false, trip: null, gps: 'unknown', watch: null,
-                store: { bytes: 0, cap: 0, trips: 0, segs: 0, unsentSegs: 0, unsentBytes: 0, lostSegs: 0, lastSentAt: null }, up: this._upNone(), wifi: null };
+                store: { bytes: 0, cap: 0, trips: 0, segs: 0, unsentSegs: 0, unsentBytes: 0, lostSegs: 0, erasedTrips: 0, erasedSegs: 0, lastSentAt: null }, up: this._upNone(), wifi: null };
         }
     }
 

@@ -29,7 +29,8 @@
  * An average (sec) is over the time on the road, a sleep of the head unit inside it too (/proc/uptime: _sleepWatch).
  * view(): { on, started, broken, pos: { state, src, hz, q, ageS, hdg, retried, joined, still }, data: { src, set,
  * serial, built, got, checked, ageDays, rows, countries, attr, lic, note, loadMB }, dl: { state, why, up, checked,
- * nextMs, canCheck }, countries: [{ cc, mode, dflt, mobile, legal, rows }] (all 56), counts }: never a coordinate, a
+ * nextMs, canCheck }, countries: [{ cc, mode, dflt, mobile, legal, rows }] (all 56), counts, law (0.46.0: true while the car is
+ * in a country whose law forbids them; which one is not said) }: never a coordinate, a
  * key k or the car's country. data.src: 'server' | 'base' | 'loading' | 'none' (paired, no base) | 'nokey' (no base
  * because no accepted key, below); dl.state: 'off' | 'noserver' | 'pairing' | 'refused' | 'busy' | 'due' | 'wait' | 'ok'.
  *
@@ -649,13 +650,13 @@ class Cams {
         const t = this.mono();
         const sp = this._speedNow(t);
         const still = sp === null || sp < SPEED_HOLD_KMH;
-        const none = (state) => ({ state, src: null, hz: { nav: 0, gnss: 0 }, q: null, ageS: null, hdg: null, retried: false, joined: false, still });
+        const none = (state) => ({ state, src: null, hz: { nav: 0, gnss: 0 }, q: null, ageS: null, hdg: null, retried: false, joined: false, why: null, still });
         // no accepted key (0.36): the position is not wanted, so never a fault of it (no card «КАМЕРЫ НЕ РАБОТАЮТ»)
         if (!this._may()) return none('off');
         let p = null;
         try { p = this.position ? this.position.view() : null; } catch (e) { p = null; }
         if (!p) return none(this.on ? 'error' : 'off');
-        return { state: p.state, src: p.src, hz: { nav: p.hz ? p.hz.nav : 0, gnss: p.hz ? p.hz.gnss : 0 }, q: p.q, ageS: p.ageS, hdg: p.hdg, retried: !!p.retried, joined: !!p.joined, still };
+        return { state: p.state, src: p.src, hz: { nav: p.hz ? p.hz.nav : 0, gnss: p.hz ? p.hz.gnss : 0 }, q: p.q, ageS: p.ageS, hdg: p.hdg, retried: !!p.retried, joined: !!p.joined, why: p.why || null, still };
     }
 
     _upView() {
@@ -697,7 +698,12 @@ class Cams {
             const m = this._modeOf(r[0]);
             return { cc: r[0], mode: r[0] === 'IT' && itOff ? 'off' : m.mode, dflt: r[1], mobile: m.mobile, legal: r[3], rows: rows[r[0]] || 0 };
         });
-        return { on: !!this.on, started: !!this.started, broken: !!this.broken, pos: this._posView(), data, dl, countries, counts: this._counts() };
+        return { on: !!this.on, started: !!this.started, broken: !!this.broken, pos: this._posView(), data, dl, countries, counts: this._counts(), law: this._law() };
+    }
+    /** The car is in a country whose law forbids the warnings, and they are off there (cams_countries.js bannedAt: well inside its borders, else false). */
+    _law() {
+        const fix = this.position && this._may() ? this.position.fix() : null, cc = fix && typeof this.C.bannedAt === 'function' ? this.C.bannedAt(fix.lat, fix.lon) : null;
+        return !!cc && this._modeOf(cc).mode === 'off';
     }
 
     /** A country's mode and mobile in force: the live index's, else the base's header; not in the header: off. */

@@ -1,6 +1,6 @@
 'use strict';
 /**
- * when.js - a moment in the page's words: when(p, ms) -> "today at 14:05" (until 0.45.2 inside page_recorder.js, which still has it as its
+ * when.js - a moment in the page's words: when(p, ms) -> "today at 14:05" (until 0.45.3 inside page_recorder.js, which still has it as its
  * own when). For any page of ours: the recorder, the own dashboards, «О приложении». p: the page, for its clock alone.
  * Plain Node 8 (the car's 8.16.2).
  */

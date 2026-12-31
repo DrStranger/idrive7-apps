@@ -46,10 +46,10 @@ function menu() {
 const NEWS = [
     {
         v: '0.46',
-        head: () => L('Faults works undisturbed'),
+        head: () => L('Cat Clusters keeps quiet while Faults works'),
         items: () => [
-            [L('Faults reads and erases without being turned away'), L('With the engine off, Cat Clusters asks the car nothing while Faults works')],
-            [L('Some temperatures and pressures show a dash then, for up to 6 minutes'), L('They come back by themselves; with the engine running nothing changes')],
+            [L('Faults should be turned away less often when it reads and erases'), L('With the engine off, Cat Clusters asks the car nothing while Faults works')],
+            [L('Some temperatures and pressures show a dash then'), L('They come back 6 minutes after the last opening, reading or erasing there, or once the engine starts')],
             [L('The rest is as it was'), L('Not tried in a car yet')],
         ],
         todo: () => [

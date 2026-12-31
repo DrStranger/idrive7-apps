@@ -1,6 +1,6 @@
 'use strict';
 /**
- * atomic.js - a file written whole or not at all, for the app's data folder (until 0.45.2 inside rec_store.js, which still hands both writers on
+ * atomic.js - a file written whole or not at all, for the app's data folder (until 0.45.3 inside rec_store.js, which still hands both writers on
  * as RecStore.writeFileAtomic and RecStore.writeFileAtomicSync): the trip recorder's files, the server link's, the guard's, the own
  * dashboards', the cameras' and the fault list's. No other module of ours is needed for it.
  *

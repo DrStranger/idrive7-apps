@@ -5,7 +5,8 @@
  *   car.json    {"car":"car-3f9a2c"}: the car id, from /etc/machine-id when it can be read (the same id after data/ is
  *               wiped), else random; kept here once made
  *   index.json  {"v":1,"next":124,"sent":40,"lastSentAt":...,"lost":{"segs":0,"bytes":0},"badVer":"0.29.0","fin":[..]}:
- *               a cache, rebuilt from the folders when missing or broken
+ *               a cache, rebuilt from the folders when missing or broken. 0.46.0: lost also has "bad" (refused segments the ring took),
+ *               "trips" (how many trips all of these were of) and "last" (their latest ids, so that one is not counted twice)
  *   tmp/        writes in progress (emptied at start)
  *   q/          closed segments waiting to be sent, NNNNNNNN_<trip>_SSSSSS.csv.gz (rec_format NAME_RE)
  *   bad/        segments the server refused for good (sent again once after an app update)
@@ -40,6 +41,7 @@ const DEFAULT_CAP = 33554432;     // 32 MiB
 const MIN_CAP = 1048576;          // the flash full: the cap goes down to max(MIN_CAP, used - SHRINK)
 const SHRINK = 1048576;
 const RESERVE = 8192;             // car.json, index.json, server.json
+const LAST_LOST = 24;            // trips erased of late: index.json's lost.last
 const MAX_PENDING = 3;
 const CAP_BACK_MS = 600000;       // an ENOSPC's lower cap: back to the full one at the first write this much later
 const MAX_BODY = 16777216;
@@ -57,6 +59,8 @@ function insertByN(list, e) {
 
 const copyEntry = (e) => ({ name: e.name, n: e.n, trip: e.trip, seq: e.seq, bytes: e.bytes, final: e.final });
 const sum = (list) => list.reduce((s, e) => s + e.bytes, 0);
+
+const NONE_LOST = () => ({ segs: 0, bytes: 0, bad: 0, trips: 0, last: [] });
 
 class RecStore {
     /**
@@ -86,7 +90,7 @@ class RecStore {
         this._job = null;
         this._fin = new Set();
         this._lostTrip = new Map();
-        this._index = { sent: 0, lastSentAt: null, lost: { segs: 0, bytes: 0 }, badVer: null };
+        this._index = { sent: 0, lastSentAt: null, lost: NONE_LOST(), badVer: null };
         this._next = 0;
         this._capEff = this.cap;
         this._shrunk = null;      // the cap lowered: { at (this.now()), quota (an EDQUOT: kept) }
@@ -139,7 +143,16 @@ class RecStore {
         this._index.lost.segs++;
         this._index.lost.bytes += isInt(bytes, 0, 1e12) ? bytes : 0;
         if (typeof trip === 'string') this._lostTrip.set(trip, (this._lostTrip.get(trip) || 0) + 1);
+        this._loseTrip(trip);
     }
+    /** How many trips a piece was erased of: each once, over restarts too. */
+    _loseTrip(trip) {
+        const l = this._index.lost;
+        if (typeof trip !== 'string' || l.last.indexOf(trip) >= 0) return;
+        l.trips++;
+        l.last = l.last.concat([trip]).slice(-LAST_LOST);
+    }
+    _loseBad(trip) { this._index.lost.bad++; this._loseTrip(trip); }
 
     _used() { return sum(this._q) + sum(this._bad) + RESERVE; }
 
@@ -258,6 +271,11 @@ class RecStore {
             if (raw.lost && typeof raw.lost === 'object') {
                 if (isInt(raw.lost.segs, 0, 1e12)) this._index.lost.segs += raw.lost.segs;
                 if (isInt(raw.lost.bytes, 0, 1e15)) this._index.lost.bytes += raw.lost.bytes;
+                if (isInt(raw.lost.bad, 0, 1e12)) this._index.lost.bad += raw.lost.bad;
+                // (what was erased before start() read this file: a trip in both counts once)
+                const l = this._index.lost, last = Array.isArray(raw.lost.last) ? raw.lost.last.slice(-LAST_LOST).filter((t) => typeof t === 'string' && F.TRIP_RE.test(t)) : [];
+                if (isInt(raw.lost.trips, 0, 1e12)) l.trips += raw.lost.trips - l.last.filter((t) => last.indexOf(t) >= 0).length;
+                l.last = last.concat(l.last.filter((t) => last.indexOf(t) < 0)).slice(-LAST_LOST);
             }
         }
         if (typeof raw.badVer === 'string' && raw.badVer.length <= 32) r.badVer = raw.badVer;
@@ -397,7 +415,7 @@ class RecStore {
         const have = new Set(this._q.concat(this._bad).map((e) => e.n));
         return JSON.stringify({
             v: 1, next: this._next, sent: this._index.sent, lastSentAt: this._index.lastSentAt,
-            lost: { segs: this._index.lost.segs, bytes: this._index.lost.bytes }, badVer: this._index.badVer,
+            lost: this._index.lost, badVer: this._index.badVer,
             fin: Array.from(this._fin).filter((n) => have.has(n)).sort((a, b) => a - b)
         });
     }
@@ -584,7 +602,7 @@ class RecStore {
             const fromBad = this._bad.length > 0;
             const v = fromBad ? this._bad.shift() : this._q.shift();
             if (!v) return false;
-            if (!fromBad) this._lose(v.trip, v.bytes);
+            if (fromBad) this._loseBad(v.trip); else this._lose(v.trip, v.bytes);
             this._fin.delete(v.n);
             dropped++;
             const r = await call(this.fs, 'unlink', [this._p(fromBad ? 'bad' : 'q', v.name)]);
@@ -600,7 +618,7 @@ class RecStore {
             const fromBad = this._bad.length > 0;
             const v = fromBad ? this._bad.shift() : this._q.shift();
             if (!v) return false;
-            if (!fromBad) this._lose(v.trip, v.bytes);
+            if (fromBad) this._loseBad(v.trip); else this._lose(v.trip, v.bytes);
             this._fin.delete(v.n);
             try { this.fs.unlinkSync(this._p(fromBad ? 'bad' : 'q', v.name)); } catch (e) { if (!e || e.code !== 'ENOENT') this._err('evict', e); }
         }
@@ -776,7 +794,8 @@ class RecStore {
 
     /**
      * stats() -> { state: 'off' | 'starting' | 'ok' | 'error', why: null | 'no_space' | 'write', ready, bytes, cap, capEff,
-     *   segs, trips, unsentSegs, unsentBytes, sentSegs, badSegs, badBytes, lostSegs, lostBytes, lastSentAt, pending, car }
+     *   segs, trips, unsentSegs, unsentBytes, sentSegs, badSegs, badBytes, lostSegs, lostBytes, lastSentAt, pending, car;
+     *   0.46.0: unsentTrips, erasedSegs, erasedTrips (all that went without the server having it, refused ones too, since the last wipe) }
      */
     stats() {
         try {
@@ -789,14 +808,15 @@ class RecStore {
                 segs: all.length, trips: trips.size,
                 unsentSegs: this._q.length, unsentBytes: qb,
                 sentSegs: this._index.sent, badSegs: this._bad.length, badBytes: bb,
-                lostSegs: this._index.lost.segs, lostBytes: this._index.lost.bytes,
+                lostSegs: this._index.lost.segs, lostBytes: this._index.lost.bytes, unsentTrips: new Set(this._q.map((e) => e.trip)).size,
+                erasedSegs: this._index.lost.segs + this._index.lost.bad, erasedTrips: this._index.lost.trips,
                 lastSentAt: this._index.lastSentAt,
                 pending: this._pending.length + (this._job && !this._job.done ? 1 : 0),
                 car: this.car
             };
         } catch (e) {
             return { state: 'error', why: 'write', ready: false, bytes: 0, cap: this.cap, capEff: this.cap, segs: 0, trips: 0, unsentSegs: 0, unsentBytes: 0,
-                sentSegs: 0, badSegs: 0, badBytes: 0, lostSegs: 0, lostBytes: 0, lastSentAt: null, pending: 0, car: null };
+                sentSegs: 0, badSegs: 0, badBytes: 0, lostSegs: 0, lostBytes: 0, unsentTrips: 0, erasedSegs: 0, erasedTrips: 0, lastSentAt: null, pending: 0, car: null };
         }
     }
 
@@ -827,7 +847,7 @@ class RecStore {
                 this._bad = [];
                 this._fin.clear();
                 this._lostTrip.clear();
-                this._index.lost = { segs: 0, bytes: 0 };
+                this._index.lost = NONE_LOST();
                 this._capEff = this.cap;
                 this._shrunk = null;
                 if (this._state === 'error') { this._state = this._isReady ? 'ok' : this._state; this._why = null; }

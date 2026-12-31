@@ -22,7 +22,8 @@
  * ...»; (3) freer than the default otherwise: «switched on at your server»; (4) the default: its why (when there is
  * one); (5) warn with no rows in the base: «no cameras in the base». Freer: off < zone < warn, mobile false < true. An
  * unknown cc: null. A mode that is none of the three, or no mobileInForce: the default's. Never throws.
- * Plain data and two functions: ES2017, nothing required.
+ * bannedAt(lat, lon) (0.46.0): the country whose law forbids the warnings outright (legal 'banned') that the point is well inside of, or null.
+ * Plain data and three functions: ES2017, nothing required.
  */
 const ROWS = [
     // cc, mode, mobile, legal, fetch, ru, en, why ru, why en ('' = no line), lht, grp, ban
@@ -128,4 +129,28 @@ function line(cc, modeInForce, lang, mobileInForce, rows) {
     return out(now === was ? why : '');
 }
 
-module.exports = { ROWS, byCc, line };
+/**
+ * Where the law forbids them outright: a rough shape well inside each border (10 km and more), [lat, lon] by hand from the map. Near a border, and
+ * anywhere else, nothing is said: a camera then is warned of, or not, by the rows of the pack as ever.
+ */
+const BANNED = {
+    DE: [[54.6, 9.2], [54.1, 12.0], [53.9, 13.5], [53.2, 14.0], [52.4, 14.2], [51.4, 14.6], [51.25, 14.5], [50.95, 13.5], [50.65, 12.7], [50.45, 11.9], [49.9, 11.9], [49.3, 12.4], [48.9, 13.0],
+        [48.5, 12.8], [48.1, 12.4], [47.9, 11.9], [47.8, 10.5], [47.8, 9.9], [48.0, 8.9], [48.0, 8.0], [48.6, 8.1], [49.2, 8.5], [49.45, 7.4], [49.65, 6.9], [50.3, 6.6], [50.9, 6.4],
+        [51.6, 6.6], [52.0, 7.1], [52.6, 7.4], [53.3, 7.5]],
+    CH: [[47.3, 7.7], [47.4, 8.6], [47.35, 9.2], [46.95, 9.25], [46.75, 9.85], [46.6, 9.5], [46.7, 8.6], [46.55, 8.3], [46.35, 7.6], [46.3, 7.2], [46.5, 6.75], [46.75, 6.75], [47.0, 7.05], [47.15, 7.3]],
+    TR: [[41.6, 27.2], [41.45, 28.0], [41.2, 28.8], [41.05, 28.6], [41.0, 27.5], [40.95, 26.75], [41.4, 26.9]],
+};
+/** The country of BANNED the point is in, or null. */
+function bannedAt(lat, lon) {
+    if (typeof lat !== 'number' || typeof lon !== 'number') return null;
+    return Object.keys(BANNED).find((cc) => {
+        const p = BANNED[cc];
+        let inside = false;
+        for (let i = 0, j = p.length - 1; i < p.length; j = i++) {
+            if ((p[i][0] > lat) !== (p[j][0] > lat) && lon < (p[j][1] - p[i][1]) * (lat - p[i][0]) / (p[j][0] - p[i][0]) + p[i][1]) inside = !inside;
+        }
+        return inside;
+    }) || null;
+}
+
+module.exports = { ROWS, byCc, line, bannedAt };

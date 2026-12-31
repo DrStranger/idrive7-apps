@@ -249,7 +249,7 @@ function stateOf(p, v, c, route) {
     if (d.src === 'none') return [L('No camera base'), C.amber, dl.why === 'none_yet' ? L('The server has not sent a base yet.') : L('The base comes from your server at the next check.')];
     if (d.src === 'loading') return [L('Loading the base…'), C.dim, L('It takes a few seconds.')];
     const pos = posOf(v);
-    if (pos === 'none' || pos === 'skipped') return [L('No position from the car'), C.amber, L('No warnings without coordinates.')];
+    if (pos === 'none' || pos === 'skipped') return [L('No position from the car'), C.amber, v.pos && v.pos.why === 'full' ? L('No room on the flash: GPS is taken up as soon as there is some.') : L('No warnings without coordinates.')];
     if (c.where === 'hud' && route.r === 'none' && route.why === 'smart') return [L('On: the map has the HUD now'), C.dim, hudWords(p, route, c, v)[0]];
     if (c.where === 'hud' && route.r === 'none') return [L('On, but nowhere on the HUD'), C.amber, hudWords(p, route, c, v)[0]];
     if (nowhere(p, c, route)) return [L('On, but nowhere to show'), C.amber, L('BMW\'s own cluster has none: a theme or the HUD is needed.')];
@@ -279,7 +279,9 @@ function posWords(v, dev) {
         case 'waiting': case 'pending': return [L('Position from the car: waiting'), C.dim, L('connecting to the car…')];
         case 'quiet': return quiet();
         case 'none': return [L('Position from the car: none'), C.amber, L('the car sends no coordinates: no warnings without them')];
-        case 'absent': case 'error': return [L('Position from the car: none'), C.amber, L('the car gives apps no coordinates: no warnings')];
+        case 'error': if (pos.why === 'full') return [L('Position from the car: none'), C.amber, L('no room on the flash: GPS is taken up as soon as there is some')];
+            // falls through
+        case 'absent': return [L('Position from the car: none'), C.amber, L('the car gives apps no coordinates: no warnings')];
         case 'hung': return [L('Position from the car: none'), C.amber, L('the watch hung: restart iDrive (hold the volume button for about 30 s)')];
         case 'skipped': {
             if (pos.joined) {

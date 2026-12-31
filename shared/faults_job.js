@@ -6,7 +6,7 @@
  *
  *   /dev/shm/cat-faults/out.json            Faults writes, we read:   { v, at, scope, units, list, cleared }   (its handoff.js)
  *   POST /api/v1/faults                     the same members, made anew from what was checked here (server/API.md)
- *   /dev/shm/cat-clusters-faults/in.json    we write, Faults reads:   { v, at, texts: { '<address>:<CODE>': { ru, sure, care, by } }, link, none }
+ *   /dev/shm/cat-clusters-faults/in.json    (…-faults-2 while the first is another app's: _place()) we write, Faults reads:   { v, at, texts: { '<address>:<CODE>': { ru, sure, care, by } }, link, none }
  *       link (0.45.1): how it stands with the list of the time `at`: 'off' (no paired server) | 'wait' (not sent yet) | 'late' (the server
  *       did not take it, or the one before it: again later) | 'refused' (it did not take it and never will) | 'done'. none: { '<address>:<CODE>': why the server has no text for it (WHY) }
  *
@@ -41,7 +41,7 @@ const { writeFileAtomic } = require('./atomic');
 const Pack = require('./faults_pack');
 const Plain = require('./plain_file');
 
-const BASE = '/dev/shm', OUT_DIR = 'cat-faults', IN_DIR = 'cat-clusters-faults';
+const BASE = '/dev/shm', OUT_DIR = 'cat-faults', IN_DIR = 'cat-clusters-faults', IN_DIR_2 = 'cat-clusters-faults-2';
 const LOOK_MS = 15000, HOUR = 3600000, DAY = 86400000;
 const MAX_OUT = 65536, MAX_ANSWER = 262144, MAX_TEXTS = 230000, MAX_KEPT = 524288, DEADLINE_MS = 60000;      // bytes; Faults takes 256 KiB
 const FAILS = 6;
@@ -127,7 +127,8 @@ class FaultsJob {
         this.over = false;                                      // stopped: an answer still on its way writes nothing any more
         this.log = o.log || null;
         this.outDir = path.join(base, OUT_DIR);
-        this.inDir = path.join(base, IN_DIR);
+        this.dirs = [IN_DIR, IN_DIR_2].map((d) => path.join(base, d));
+        this.inDir = this.dirs[0];
         this.file = path.join(o.dataDir, 'faults.json');       // { v, done, out, back, more, pack }: the last `at` that is settled, the list that waits, the last answer, the list to ask about again, the pack's tag
         this.done = 0;
         this.out = null;
@@ -184,7 +185,7 @@ class FaultsJob {
         if (isTime(j.done)) this.done = j.done;
         const out = listOf(j.out);
         if (out && out.at !== this.done) this.out = out;
-        if (typeof j.pack === 'string' && Pack.TAG.test(j.pack)) { this.pack = j.pack; this.told = true; }
+        if (typeof j.pack === 'string' && Pack.TAG.test(j.pack)) { this.pack = j.pack; this.told = !this.mute; } else if (j.told === false) this.told = false;
         const held = this.pack && readPlain(this.packFile, Pack.MAX, process.getuid()), h = held && Pack.whole(held);
         if (h && h.tag === this.pack) this.held = h.tag;
         const more = plain(j.more) && isInt(j.more.n, 0, AGAIN.length - 1) ? listOf(j.more.out) : null;
@@ -193,7 +194,7 @@ class FaultsJob {
     }
     /** One write after another, each with what is true when its turn comes. */
     _save() {
-        this.writing = this.writing.then(() => writeFileAtomic(this.file, JSON.stringify({ v: 1, done: this.done, out: this.out, back: this.back, more: this.more && { out: this.more.out, n: this.more.n }, pack: this.pack }), { mode: 0o600 }))
+        this.writing = this.writing.then(() => writeFileAtomic(this.file, JSON.stringify({ v: 1, done: this.done, out: this.out, back: this.back, more: this.more && { out: this.more.out, n: this.more.n }, pack: this.pack, told: this.told ? undefined : false }), { mode: 0o600 }))
             .then((err) => { if (err) this._say('warn', 'not kept: ' + (err.code || 'error')); }, () => { /* never */ });
         return this.writing;
     }
@@ -208,6 +209,7 @@ class FaultsJob {
         try {
             const dir = fs.lstatSync(this.outDir);
             if (!dir.isDirectory() || (dir.mode & 0o022)) return;
+            this._place();
             if (this.owed || (this.handed !== null && !this._there('in.json'))) this._hand();
             if (!this._ready()) {
                 if (this.mute && !this.told && !this.back) return;
@@ -306,8 +308,9 @@ class FaultsJob {
     /* ---------------- the private pack ---------------- */
     /** The server's word: a tag, true (as it is), anything else: none. */
     _offered(tag) {
+        // (true: there is one and it cannot be told which: nothing is said of it, and Faults keeps what it has)
+        if (tag === true) { if (!this.pack) this.told = false; return; }
         this.told = true;
-        if (tag === true) return;
         const now = typeof tag === 'string' && Pack.TAG.test(tag) ? tag : null;
         if (now === this.pack) return;
         this.pack = now;
@@ -352,6 +355,20 @@ class FaultsJob {
         }).then(() => { this.busy = false; }, (e) => { this._say('error', 'the pack: ' + (e && e.stack || e)); this.packUntil = mono() + DAY; this.busy = false; });
     }
 
+    /**
+     * The other app has carried the list and died before it could take its folder away: nobody but it may write there or remove it. Then the second name
+     * until the first one is free again: Faults takes of the two what was written last (its handoff.js).
+     */
+    _place() {
+        const free = (d) => { try { const st = fs.lstatSync(d); return st.isDirectory() && st.uid === process.getuid(); } catch (e) { return e.code === 'ENOENT'; } };
+        const want = free(this.dirs[0]) ? this.dirs[0] : this.dirs[1];
+        if (want === this.inDir) return;
+        if (this.inDir === this.dirs[1]) this.leave();
+        this.inDir = want;
+        this.lies = {};
+        this.owed = this.owed || this.handed !== null;
+        this.handed = null;
+    }
     /** The texts, and how it stands with the rest, into our own folder: made by us, no link, nobody else can write to it. */
     _hand() {
         if (this.over) return undefined;

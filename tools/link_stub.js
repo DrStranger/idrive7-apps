@@ -10,6 +10,7 @@
  *   'mine' | 'back'    let go of: the trip ends, granted.json, holds
  *   'off'              nobody there records: what is held stays
  *   no word            what granted.json says, but not in the first WAIT_MS of this process
+ * A handover that lies there is taken at once (his press «Взять»; l.take = false: he has not pressed) and named in took.hand from then on.
  * then state.json is written, the word is read once more, and only then a row is written: the two apps' words cross in that order on either side.
  */
 const fs = require('fs');
@@ -24,6 +25,8 @@ class LinkStub {
         this.out = new BoxOut(Object.assign({ app: 'cat_link', dir: path.join(o.base, 'cat-link'), name: 'state' }, c));
         this.camsOut = new BoxOut(Object.assign({ app: 'cat_link', dir: path.join(o.base, 'cat-link'), name: 'cams' }, c));
         this.in = new BoxIn(Object.assign({ app: 'cat_clusters', dir: path.join(o.base, 'cat-clusters'), name: 'state', ttl: Infinity }, c));
+        this.hand = new BoxIn(Object.assign({ app: 'cat_clusters', dir: path.join(o.base, 'cat-clusters'), name: 'handover', ttl: 125000 }, c));
+        this.take = true;
         this.mono = o.mono;
         this.asks = { rec: false, cams: false, faults: false };
         this.more = { ready: true, paired: true };           // further members of state.json
@@ -48,9 +51,11 @@ class LinkStub {
         });
     }
     step() {
+        const h0 = this.take ? this.hand.read() : null;
+        if (h0 && h0.state === 'ok' && h0.obj.n !== this.granted.hand) { this.granted.hand = h0.obj.n; this._keep(); }
         this._roles(this.word());
         const h = { rec: !!this.holds.rec, cams: !!this.holds.cams, faults: !!this.holds.faults };
-        this.out.put(Object.assign({ asks: this.asks, holds: h, trip: this.trip }, this.more));
+        this.out.put(Object.assign({ asks: this.asks, holds: h, trip: this.trip }, this.more, { took: Object.assign({ hand: this.granted.hand || null }, this.more.took) }));
         this.camsOut.put(this.cams);
         this._roles(this.word());
         const row = !!this.holds.rec && this.driving;

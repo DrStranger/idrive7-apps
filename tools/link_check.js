@@ -53,7 +53,7 @@ function world(o) {
         return w;
     };
     w.start = () => {
-        w.d.start(Object.assign({ recorder: w.recorder, cams: w.own, show: w.show, up: { view: () => ({ host: 'rec.example.test', paired: true }) }, store: { stats: () => ({ unsentSegs: 3 }), car: 'car-made-up' },
+        w.d.start(Object.assign({ recorder: w.recorder, cams: w.own, show: w.show, up: { view: () => ({ host: 'rec.example.test', paired: true }) }, store: { stats: () => ({ unsentSegs: 41, unsentTrips: 3, erasedTrips: 2, erasedSegs: 7 }), car: 'car-made-up' },
             helper: { scan: () => { w.scans++; return Promise.resolve('ok'); }, mapLog: () => Promise.resolve({ gz: zlib.gzipSync('map'), done: () => { w.mapsDone++; } }) },
             faults: () => { w.jobs++; return (w.job = { busy: false, on: false, start() { this.on = true; }, stop() { this.on = false; }, leave() { this.left = true; } }); },
             logPath: path.join(w.data, 'cat_clusters.log'), trip: () => w.trip, moment: () => w.moment, quiet: () => !!w.quiet, running: () => w.running, fesAge: () => w.fes, speed: () => w.speed }, o.parts));
@@ -135,7 +135,8 @@ function grants() {
     ok(w.d.give() === null && !w.d.any() && w.d.view().why === 'trip', '3 the press with a trip open: kept, nothing goes over yet');
     const hand = JSON.parse(read(path.join(w.shm, 'cat-clusters', 'handover.json')));
     ok(hand.host === 'rec.example.test' && hand.car === 'car-made-up' && hand.settings.recOn === true && hand.settings.units === 'metric' && !/key|code|camsTol/.test(J(hand)), '3 handover.json: the server, whose car, the settings; no key', J(hand));
-    w.run(20); ok(!w.d.any(), '3 ... not in 20 s of that trip');
+    ok(hand.n === w.d.g.hand && hand.port === null && hand.prefix === '' && read(path.join(w.shm, 'cat-clusters', 'handover.json')) !== null, '3 ... and the number of this press; it lies there until it is taken', J(hand));
+    w.run(20); ok(!w.d.any(), '3 ... not in 20 s of that trip'); ok(w.l.granted.hand === hand.n && read(path.join(w.shm, 'cat-clusters', 'handover.json')) === null, '3 ... Cat Link took it up: the file is gone');
     w.trip = false;
     ['notP', 'moving', 'demo', 'trial'].forEach((m) => { w.moment = m; w.run(3); }); ok(!w.d.any(), '3 ... nor after it out of P, in a demo, in a trial'); w.moment = null;
     const seen = []; const set = w.settings.set; w.settings.set = (k, x) => { seen.push([k, x, !!read(path.join(w.data, 'given.json')), w.has()]); set(k, x); };
@@ -146,8 +147,6 @@ function grants() {
     w.settings.set = set;
     w.run(1); ok(w.l.holds.rec && w.l.holds.faults && !w.l.holds.cams && w.d.live(), '3 Cat Link takes them up');
     w.l.driving = true; w.moment = 'notP'; ok(w.l.step().rec, '3 ... and records');
-    ok(read(path.join(w.shm, 'cat-clusters', 'handover.json')) !== null, '3 the handover lies there until it is taken');
-    w.l.more.took = { hand: hand.n }; w.run(1); ok(read(path.join(w.shm, 'cat-clusters', 'handover.json')) === null, '3 ... and goes then');
     // never by a timeout
     w.l.driving = false; w.moment = null; w.l = null; w.run(3600);
     ok(w.d.g.rec && w.has() === '{"rec":"given","cams":"mine","faults":"given"}' && w.v.recOn === false && w.d.view().silent, '3 Cat Link silent for an hour: nothing comes back by itself, the page says that it is silent');
@@ -195,11 +194,11 @@ function grants() {
     if (process.getuid() !== 0) { ok(q.d.give() === 'flash' && !q.d.any() && q.v.recOn, '3 the flash does not take the press: nothing goes over'); }
     fs.chmodSync(q.data, 0o755); q.d.give(); q.run(1); ok(q.d.g.rec && q.d.g.ok, '3 ... it does: given');
     fs.writeFileSync(path.join(q.data, 'given.json'), '{"v":1,"re'); q.mk().start();
-    ok(!q.d.any() && q.v.recOn === false && q.d.view().here && q.lines.some((l) => /not whole/.test(l)), '3 given.json torn: nothing counts as given, and the switch stays off, not two recorders');
+    ok(q.d.g.lost && !q.d.given('cams') && q.v.recOn === false && q.d.view().here && q.lines.some((l) => /not whole/.test(l)), '3 given.json torn: nobody knows, and the switch stays off, not two recorders');
     [['[]'], ['{"v":2,"rec":{"at":1}}'], ['{"v":1,"rec":true,"ok":7,"left":["x"],"shadow":-3}']].forEach((t) => { fs.writeFileSync(path.join(q.data, 'given.json'), t[0]); q.mk(); if (q.d.any() || q.d.g.ok || q.d.g.left.length || q.d.g.shadow) ok(false, '3 given.json ' + t[0]); });
     const z = world().mk().start(); z.link(); z.l.asks = { rec: false, cams: false, faults: false }; z.l.step(); z.d.give(); z.run(5); ok(!z.d.any(), '3 what Cat Link does not ask for stays');
     z.l.asks.rec = z.l.asks.faults = true; z.l.more.paired = false; z.run(2); ok(z.d.g.rec && !z.d.g.faults, '3 the fault list only to a Cat Link that its server knows'); z.l.more.paired = true; z.job.busy = true; z.run(2); ok(!z.d.g.faults, '3 ... and not in the middle of a request'); z.job.busy = false; z.run(2); ok(!!z.d.g.faults, '3 ... then it goes');
-    ok(Object.keys(z.state()).join() === 'v,app,boot,t_mono,t_up,ver,has,trip,demo,ok,shadow,diag,waiting,hand,scan,log,maps' && z.state().waiting === 3, '3 state.json: its members', Object.keys(z.state()).join());
+    ok(Object.keys(z.state()).join() === 'v,app,boot,t_mono,t_up,ver,has,trip,demo,why,ok,shadow,set,diag,waiting,erased,hand,scan,log,maps' && z.state().waiting === 3, '3 state.json: its members', Object.keys(z.state()).join());
 }
 
 /* ---------------- 4. the cameras ---------------- */
@@ -219,7 +218,7 @@ function cameras() {
     const w = world().mk().start(); w.link(); w.d.give(); w.run(3);
     ok(w.d.g.rec && !w.d.g.cams && w.show.cams === w.own && w.d.shadow, '4 the trips are given; the cameras are ours and are compared');
     const drive = () => { w.moment = 'notP'; w.trip = true; for (let i = 0; i < 5; i++) { w.own.st = CAM(300); w.l.cams = Object.assign({ why: null, n: null }, CAM(300)); for (let k = 0; k < 8; k++) { if (k % 4 === 0) { w.l.step(); w.d.tick(); } w.d.compare(); w.go(250); } w.own.st = NO; w.l.cams = Object.assign({ why: null, n: null }, NO); for (let k = 0; k < 28; k++) { if (k % 4 === 0) { w.l.step(); w.d.tick(); } w.d.compare(); w.go(250); } } w.d.drive('end:off'); w.trip = false; w.moment = null; };
-    drive(); drive(); drive(); w.run(2); ok(w.d.g.shadow === 15 && !w.d.g.cams, '4 three drives of five: 15 of 20', String(w.d.g.shadow)); ok(J(w.state().shadow) === '{"n":15,"need":20}' && w.state().ok === true, '4 ... and state.json says so, for Cat Link\'s page', J(w.state().shadow));
+    drive(); drive(); drive(); w.run(2); ok(w.d.g.shadow === 15 && !w.d.g.cams, '4 three drives of five: 15 of 20', String(w.d.g.shadow)); ok(J(w.state().shadow) === '{"n":15,"need":20,"reset":false}' && w.state().ok === true, '4 ... and state.json says so, for Cat Link\'s page', J(w.state().shadow));
     w.mk().start(); w.run(2); ok(w.d.view().shadow === 15, '4 ... kept over a restart'); drive(); ok(!w.d.g.cams && w.d.g.shadow === 20, '4 20: not on the road'); w.run(1);
     ok(w.d.g.cams && w.show.cams === w.d.remote && w.v.camsOn === false && w.v.camsDraw === true && w.show.cfg().on === true && w.rows.camsOn.hidden, '4 ... at the next parking: the source is switched, camsOn false, camsDraw as camsOn was');
     // what the driver sees is the same from either
@@ -312,8 +311,156 @@ async function parts() {
     const j = new Job({ up: u, dataDir: folder(), log, base: shm, mute: true }); for (let i = 0; i < 5; i++) j._look(); ok(!fs.existsSync(inn), '7 mute, not paired: Faults hears nothing'); u.v = { host: 'h', paired: true }; j._hand(); ok(!('pack' in JSON.parse(read(path.join(inn, 'in.json')))), '7 ... paired: no word about the pack before the server\'s'); j._offered(null); j._hand(); ok(JSON.parse(read(path.join(inn, 'in.json'))).pack === null, '7 ... then its word');
 }
 
+/* ---------------- 8. what Cat Link's builders found: no room, old takings, damaged files, what the words carry ---------------- */
+/** A file system without room under one folder: nothing new can be written there, what lies there stays. */
+const noRoom = new Set();
+{
+    const real = { openSync: fs.openSync, writeFileSync: fs.writeFileSync, mkdirSync: fs.mkdirSync, open: fs.open };
+    const full = (f, flags) => typeof f === 'string' && !/^r$/.test(String(flags)) && typeof flags !== 'undefined' && !(typeof flags === 'number' && (flags & 3) === 0) && Array.from(noRoom).some((d) => f.indexOf(d) === 0);
+    const err = (f) => Object.assign(new Error('ENOSPC: no space left on device, open ' + f), { code: 'ENOSPC' });
+    fs.openSync = function (f, flags) { if (full(f, flags)) throw err(f); return real.openSync.apply(fs, arguments); };
+    fs.writeFileSync = function (f) { if (full(f, 'w')) throw err(f); return real.writeFileSync.apply(fs, arguments); };
+    fs.open = function (f, flags) { const cb = arguments[arguments.length - 1]; if (full(f, flags)) { process.nextTick(cb, err(f)); return undefined; } return real.open.apply(fs, arguments); };
+}
+const shmOf = (w) => path.join(w.shm, 'cat-clusters');
+/** Both record: never. Cat Link steps, then the desk, n seconds; how often both wrote or nobody did. */
+function together(w, n) { const c = { both: 0, none: 0, link: 0, ours: 0 }; for (let i = 0; i < n; i++) { w.go(1000); const a = w.l ? w.l.step().rec : false; w.d.tick(); const b = w.v.recOn === true && !w.d.given('rec'); if (a && b) c.both++; if (!a && !b) c.none++; if (a) c.link++; if (b) c.ours++; } return c; }
+const given = () => { const w = world().mk().start(); w.link(); w.d.give(); w.run(3); if (!w.d.g.rec || !w.l.holds.rec) ok(false, '8 (the scene: given and taken up)', w.has()); return w; };
+
+const scenes = {
+    'the memory is full at the taking back'() {
+        const w = given(); w.l.driving = true; w.l.step(); noRoom.add(shmOf(w));
+        const r = w.d.back(), c = together(w, 30);
+        ok(r === 'shm' && c.both === 0 && c.none === 0 && c.link === 30 && w.v.recOn === false, '8.1 /dev/shm full at the taking back: refused, Cat Link goes on alone', J([r, c]));
+        ok(w.d.view().mute === true, '8.1 ... the page knows that our word cannot be written');
+        noRoom.clear(); const c2 = together(w, 30); ok(c2.link === 30 && !c2.both && w.d.g.rec && !w.d.g.going.length, '8.1 ... there is room again: nothing has moved without a press', J(c2));
+        ok(w.d.back() === null && (w.run(2), w.v.recOn === true && !w.d.any()), '8.1 ... and a press then takes it back');
+    },
+    'the memory full while Cat Link lets go'() {
+        const w = given(); w.l.driving = true; w.l.step(); w.d.back(); noRoom.add(shmOf(w)); const c = together(w, 30); noRoom.clear(); const c2 = together(w, 3);
+        ok(!c.both && !c2.both && w.v.recOn === true, '8.1 full right after our word «back»: never both, and ours records', J([c, c2]));
+    },
+    'the flash is full at the taking back'() {
+        const w = given(); w.l.driving = true; w.l.step(); noRoom.add(w.data);
+        const r = w.d.back(), c = together(w, 30);
+        ok(r === 'flash' && !c.both && !c.none && c.link === 30 && w.d.g.rec, '8.1 the flash full at the taking back: refused, Cat Link goes on alone', J([r, c]));
+        w.mk().start(); const c2 = together(w, 20); noRoom.clear(); w.mk().start(); const c3 = together(w, 20);
+        ok(!c2.both && !c3.both && c2.link === 20 && c3.link === 20 && w.d.g.rec, '8.1 ... after a restart, full or not: as before', J([c2, c3]));
+        const x = given(); x.l.driving = true; x.l.step(); x.d.back(); noRoom.add(x.data); const d = together(x, 20); x.mk().start(); const d2 = together(x, 20); noRoom.clear(); x.mk().start(); const d3 = together(x, 20);
+        ok(!d.both && !d2.both && !d3.both && d3.ours === 20 && !x.d.any() && d.ours > 5 && d2.ours > 5, '8.1 full right after the press was kept: it stays taken back over every restart, no role goes back to Cat Link without a press', J([d, d2, d3]));
+    },
+    'no room at the handing over'() {
+        ['shm', 'flash'].forEach((k) => {
+            const w = world().mk().start(); w.link(); w.run(1); noRoom.add(k === 'shm' ? shmOf(w) : w.data); w.l.driving = true;
+            const r = w.d.give(), c = together(w, 20); noRoom.clear(); const c2 = together(w, 20);
+            ok(r === k && c.ours === 20 && !c.both && c2.ours === 20 && !c2.both && !w.d.any(), '8.1 ' + k + ' full at the handing over: refused, ours records, and nothing moves later without a press', J([r, c, c2]));
+        });
+        const w = world().mk().start(); w.link(); w.trip = true; w.d.give(); w.run(3); w.trip = false; noRoom.add(shmOf(w)); w.l.driving = true; const c = together(w, 20); noRoom.clear(); const c2 = together(w, 90);
+        ok(c.ours === 20 && !c.both && !c2.both && c2.none <= 1 && w.d.g.rec, '8.1 full when the moment comes after the press: ours goes on, and it goes over once there is room', J([c, c2]));
+    },
+    'an old taking and a new press'() {
+        const w = given(); w.d.back(); w.run(4); w.l.take = false; const old = w.l.granted.hand;
+        w.d.give(); w.run(20); const n = w.d.g.hand; ok(!w.d.any() && n !== old && w.v.recOn === true && w.d.view().taken === false, '8.2 he took the first offer, not the second: nothing goes over', J([old, n, w.has()]));
+        w.mk().start(); w.run(20); ok(!w.d.any() && w.d.g.hand === n, '8.2 ... nor after a restart of this app');
+        w.run(130); ok(!w.d.any() && w.d.view().late === true && !fs.existsSync(path.join(shmOf(w), 'handover.json')), '8.2 ... the two minutes over: the file is gone, and the page knows it');
+        w.l.take = true; w.d.give(); w.run(3); ok(w.d.g.rec && w.l.granted.hand === w.d.g.hand, '8.2 ... pressed again and taken: given');
+        const x = given(); x.d.back(); x.run(4); x.l.take = false; x.mk().start(); x.run(1); const was = x.l.granted.hand; x.d.give(); x.run(20); ok(x.d.g.hand !== was && !x.d.any(), '8.2 an old taking, this app begun anew, then a press: another number', J([was, x.d.g.hand]));
+    },
+    'given.json is damaged'() {
+        const f = (w) => path.join(w.data, 'given.json');
+        [['torn', '{"v":1,"re'], ['empty', ''], ['not ours', '[]'], ['a role that is none', '{"v":1,"rec":true}']].forEach((t) => {
+            const w = given(); w.l.more.noshadow = true; w.d.back(); w.run(3); w.d.give(); w.run(3); const cams = !!w.d.g.cams;
+            fs.writeFileSync(f(w), t[1]); w.l.driving = true; w.l.step(); w.mk().start(); const c = together(w, 30);
+            ok(cams && !c.both && !c.none && w.d.view().lost === true, '8.3 given.json ' + t[0] + ', all given: Cat Link goes on alone, the page says it', J([c, w.has()]));
+            ok(w.show.cams === w.d.remote || (w.d.given('cams') === false && w.v.camsOn !== false), '8.3 ... and the cameras are drawn from one of the two');
+            ok(w.d.back() === null && (w.run(12), !w.d.any() && w.v.recOn === true && w.v.camsOn === true && w.show.cams === w.own && !w.d.view().lost), '8.3 ... his press sets it right', J([w.has(), w.v]));
+        });
+        const w = given(); w.d.back(); w.run(4); fs.writeFileSync(f(w), '{'); w.l.driving = true; w.mk().start(); const c = together(w, 30); ok(c.ours === 30 && !c.both && w.d.view().lost && w.v.camsOn === true && w.show.cams === w.own, '8.3 damaged with everything here: what Cat Clusters does it goes on doing', J(c));
+        const e = given(); fs.unlinkSync(f(e)); fs.mkdirSync(f(e)); e.l.driving = true; e.l.step(); e.mk().start(); const c2 = together(e, 20); ok(!c2.both && !c2.none && e.d.view().lost, '8.3 not readable at all: the same', J(c2)); fs.rmdirSync(f(e));
+        const n = world().mk().start(); n.run(5); ok(n.d.view() === null && !n.d.g.lost && n.v.recOn, '8.3 no file: nothing was ever given');
+    },
+    'the word that no count is needed comes late'() {
+        const w = world().mk().start(); w.link(); w.d.give(); w.run(3); const before = !!w.d.g.cams; w.l.more.noshadow = true; w.run(3); ok(!before && w.d.g.rec && !!w.d.g.cams, '8.4 noshadow after the press: the cameras go as well', w.has());
+        const x = given(); x.d.back(); x.run(3); x.l.more.noshadow = true; x.run(5); ok(!x.d.any(), '8.4 ... without a press they do not');
+    },
+    'what the word and the handover carry'() {
+        const st = (w) => w.state(), w = world({ parts: { up: { view: () => ({ host: 'rec.example.test', url: 'rec.example.test:8443/trips', paired: true }) } } }).mk().start(); w.link(); w.trip = true; w.run(1);
+        ok(st(w).why === 'trip' && st(w).set === null && J(st(w).shadow) === '{"n":0,"need":20,"reset":false}', '8.6 state.json: why nothing may move, the count', J(st(w)));
+        const whys = ['notP', 'moving', 'demo', 'trial', null].map((m) => { w.trip = false; w.moment = m; w.run(1); return st(w).why; }); ok(J(whys) === '["notP","moving","demo","trial",null]', '8.6 ... each of its words', J(whys));
+        ok(st(w).waiting === 3 && J(st(w).erased) === '{"trips":2,"segs":7}', '8.6 waiting counts trips, not pieces; what had to be erased is said', J([st(w).waiting, st(w).erased]));
+        w.l.take = false; w.d.give(); const h = JSON.parse(read(path.join(shmOf(w), 'handover.json'))); ok(h.host === 'rec.example.test' && h.port === 8443 && h.prefix === '/trips' && h.n === st(w).hand, '8.6 the handover: host, port, path prefix, the number of the press', J(h));
+        w.d.back(); ok(!fs.existsSync(path.join(shmOf(w), 'handover.json')), '8.6 taken back before it was taken: the handover goes at once');
+        w.l.take = true; w.d.give(); w.run(3); ok(J(st(w).set) === J({ camsAvg: w.v.camsAvg }) || (st(w).set && !('recOn' in st(w).set)), '8.6 the camera settings lie in the word from the press on', J(st(w).set));
+        w.settings.set('camsWarn', '20s'); w.settings.set('camsRed', false); w.run(1); ok(st(w).set.camsWarn === '20s' && st(w).set.camsRed === false, '8.6 ... changed here while both compare: Cat Link reads it', J(st(w).set));
+        w.d.give(); const h2 = JSON.parse(read(path.join(shmOf(w), 'handover.json'))); ok(!('recOn' in h2.settings) && h2.settings.camsOn === true, '8.6 a second handover while the trips are given: the silenced switch is not in it', J(h2.settings));
+        w.l.more.noshadow = true; w.l.more.trouble = 'flash'; w.l.more.waiting = 5; w.l.more.dead = true; w.run(3); const v = w.d.view(); ok(v.trouble === 'flash' && v.waiting === 5 && v.dead === true, '8.6 Cat Link\'s own word: what is wrong, trips it has to send, no cameras', J([v.trouble, v.waiting, v.dead]));
+        w.l.more.trouble = '<b>'; w.l.more.waiting = -1; w.l.more.dead = 'x'; w.run(1); const u = w.d.view(); ok(u.trouble === null && u.waiting === 0 && u.dead === false, '8.6 ... and what is none of its words is none', J([u.trouble, u.waiting, u.dead]));
+    },
+    'switched on here while Cat Link records'() {
+        const w = world({ values: { recOn: false } }).mk().start(), r = w.recorder; w.link(); w.l.granted = { rec: true }; w.l.driving = true; w.l.from = -1e9; w.run(3); const alone = w.l.trip;
+        w.settings.set('recOn', true); const first = w.v.recOn === true && !w.d.given('rec'); const c = together(w, 15);
+        ok(alone && !first && !c.both && c.ours > 10, '8.8 the recording switched on here while Cat Link records alone: it lets go first', J([alone, first, c]));
+        const x = world({ values: { recOn: false } }).mk().start(); x.link(); x.run(2); x.settings.set('recOn', true); ok(!x.d.given('rec'), '8.8 ... it holds nothing: ours at once');
+        const y = world({ values: { recOn: false } }).mk().start(); y.settings.set('recOn', true); ok(!y.d.given('rec') && !fs.readdirSync(y.shm).length, '8.8 ... no Cat Link: ours at once, not a file');
+        void r;
+    },
+    'a warning up at the end of a drive'() {
+        const s = new Shadow(0); let t = 0; const both = (a, b, n) => { for (let i = 0; i < n; i++) { s.feed(a, b, t); t += 250; } };
+        for (let i = 0; i < 18; i++) { both(CAM(300), CAM(300), 8); if (i % 6 === 5) s.drive(); both(CAM(200), CAM(200), 8); both(NO, NO, 40); }
+        ok(s.n === 18, '8.9 18 warnings, three of them still up when a drive ends: 18', String(s.n));
+        both(CAM(300), NO, 12); both(NO, NO, 40); ok(s.n === 0 && s.reset === true, '8.9 one that Cat Link missed: from 0, and the word says that it began again'); for (let i = 0; i < 20; i++) { both(CAM(300), CAM(300), 8); both(NO, NO, 40); } ok(s.passed() && s.reset === false, '8.9 ... passed: it says so no more');
+    },
+    'the page says why'() {
+        const P = S('page_link'), words = { give: ['gone', 'notP', 'moving', 'demo', 'trial', 'shm', 'flash'], back: ['notP', 'moving', 'demo', 'trial', 'shm', 'flash'] }, V = { here: true, given: [], back: false, ok: false, why: null, silent: false, starting: false, seenAt: null, holds: {}, shadow: 0, need: 20, noshadow: false, show: null, waits: false, lost: false, taken: false, late: false, mute: false, full: false, waiting: 0, trouble: null, dead: false };
+        const seen = {}; let missing = [];
+        ['give', 'back'].forEach((act) => words[act].forEach((why) => {
+            const asks = []; let run = null; const p = { ask: (q) => asks.push(q), kick() {}, kget: () => true, ctx: { log: { warn() {} } }, label() {}, tx() {}, note() {}, button: (cv, x, y, w, h, t, f) => { run = f; }, link: { view: () => Object.assign({}, V, act === 'back' ? { ok: true, given: ['rec'] } : {}), given: () => act === 'back', give: () => why, back: () => why } };
+            P.block(p, {}, 0, 0, 400, true); run(); asks[0].run(); if (!asks[1] || !asks[1].lines || !asks[1].lines[0]) missing.push(act + ' ' + why); else seen[why] = asks[1].lines[0];
+        }));
+        ok(!missing.length && new Set(Object.keys(seen).map((k) => seen[k])).size === Object.keys(seen).length, '8.7 every refused press is shown with its own reason', J([missing, seen]));
+        const late = P.lines({}, Object.assign({}, V, { ok: true, late: true, waits: true })), wait = P.lines({}, Object.assign({}, V, { ok: true, waits: true })); ok(late.act === 'give' && late.text !== wait.text && /Cat Link/.test(late.note) && /Cat Link/.test(wait.text), '8.7 the offer that ran out is said, with what to do', J([late, wait]));
+    },
+    'the fault list'() {
+        const Job = S('faults_job'), log = { info() {}, warn() {}, error() {}, debug() {} }, up = { v: { host: 'h', paired: true }, view() { return this.v; }, addJob: () => () => {}, nudge() {} }, shm = folder(), data = folder(); fs.mkdirSync(path.join(shm, 'cat-faults'), 0o755);
+        const mk = () => new Job({ up, dataDir: data, log, base: shm, mute: true }), inOf = (n) => { const t = read(path.join(shm, n, 'in.json')); return t && JSON.parse(t); };
+        const j = mk(); j._offered(true); j._hand(); const a = inOf('cat-clusters-faults'); ok(a && !('pack' in a), '8.5 the server\'s «keep what you have» right after a taking back: not a word about the pack, Faults keeps it', J(a));
+        j._offered(null); j._hand(); ok(inOf('cat-clusters-faults').pack === null, '8.5 ... «none» is a word'); j.stop(); if (j.leave) j.leave();
+        // Cat Link is dead and its folder lies there: a folder that this process does not own (here: one that it may not write to, and cannot tell apart by the user)
+        const dir = path.join(shm, 'cat-clusters-faults'); fs.mkdirSync(dir); fs.writeFileSync(path.join(dir, 'in.json'), '{"v":1,"at":1}'); const uid = process.getuid, lst = fs.lstatSync; process.getuid = () => 4242; let k = null;
+        fs.lstatSync = function (p) { const st = lst.apply(fs, arguments); if (String(p).indexOf(dir + '-2') === 0) Object.defineProperty(st, 'uid', { value: 4242 }); return st; };
+        try { k = mk(); k._offered(null); k._look(); k._hand(); } finally { process.getuid = uid; fs.lstatSync = lst; }
+        ok(inOf('cat-clusters-faults-2') !== null && read(path.join(dir, 'in.json')) === '{"v":1,"at":1}', '8.5 the folder a dead Cat Link has left: our courier works beside it, and leaves it alone', J(fs.readdirSync(shm)));
+    },
+    async 'law, erased, room'() {
+        const C = S('cams_countries'), at = (p) => (C.bannedAt ? C.bannedAt(p[0], p[1]) : undefined);
+        const inn = { DE: [[52.52, 13.40], [48.14, 11.58], [50.11, 8.68], [53.55, 9.99], [51.34, 12.37]], CH: [[47.37, 8.54], [46.95, 7.45]], TR: [[41.4, 27.4]] }, out = [[47.80, 13.04], [48.58, 7.75], [47.56, 7.59], [50.78, 6.08], [50.08, 14.44], [48.21, 16.37], [46.2, 6.14], [45.81, 9.08], [46.54, 10.13], [44.8, 20.46], [55.75, 37.62], [49.61, 6.13], [47.14, 9.52], [41.68, 26.56], [0, 0]];
+        const wrong = []; Object.keys(inn).forEach((cc) => inn[cc].forEach((p) => { if (at(p) !== cc) wrong.push([cc, p, at(p)]); })); out.forEach((p) => { if (at(p) !== null) wrong.push(['none', p, at(p)]); }); ok(!wrong.length, '8.10 where the law forbids the warnings: inside it is said, in the towns across the border it is not', J(wrong));
+        // the ring full: what goes unsent is counted, by trips and by pieces, over a restart too, and the page and the word say it
+        const Store = S('rec_store'), dataDir = folder(), log = { info() {}, warn() {}, error() {}, debug() {} }, mk = () => { const s = new Store({ dataDir, version: '1', log, capBytes: 60000, minCapBytes: 4096, shrinkBytes: 0, machineIdPaths: [] }); s.start(); return s; }, crypto = require('crypto');
+        const put = async (s, trip, seq) => { s.add({ meta: { v: 1, trip, seq, final: false, rows: 1 }, body: F.LEAD_COLS.join(',') + '\n' + crypto.randomBytes(6000).toString('hex') + '\n' }); for (let i = 0; i < 200 && s.stats().pending; i++) await wait(5); };
+        let s = mk(); await s.ready; for (let i = 0; i < 16; i++) await put(s, 'trip-made-up-' + Math.floor(i / 4), i % 4); const a = s.stats(); s.flushSync();
+        s = mk(); await s.ready; const b = s.stats(); for (let i = 4; i < 7; i++) await put(s, 'trip-made-up-3', i); const c = s.stats();
+        ok(a.lostSegs > 4 && a.erasedSegs === a.lostSegs && a.erasedTrips === Math.ceil(a.erasedSegs / 4) && a.unsentTrips >= 2, '8.10 the store full: trips and pieces that were erased unsent', J([a.lostSegs, a.erasedSegs, a.erasedTrips, a.unsentTrips]));
+        ok(b.erasedTrips === a.erasedTrips && b.erasedSegs === a.erasedSegs && c.erasedSegs > b.erasedSegs && c.erasedTrips === Math.ceil(c.erasedSegs / 4), '8.10 ... kept over a restart, a trip in both counts once', J([b, c].map((x) => [x.erasedSegs, x.erasedTrips]))); s.flushSync();
+        // the flash full at the start: the GPS is not watched, and is as soon as there is room
+        const Lazy = S('lazy_watch'), LOG = { info() {}, warn() {}, error() {}, debug() {} }, data = folder(), jobs = []; let t = 0, begun = 0;
+        const later = (fn, ms) => { const j = { fn, at: t + ms, unref() {} }; jobs.push(j); return j; }, go = async (ms) => { const end = t + ms; for (;;) { const j = jobs.filter((x) => x.at <= end).sort((x, y) => x.at - y.at)[0]; if (!j) break; jobs.splice(jobs.indexOf(j), 1); t = Math.max(t, j.at); j.fn(); await wait(0); } t = end; };
+        const lz = new Lazy({ hub: { loadConfig: () => ({ fields: ['f'] }), watch: () => { begun++; return Promise.resolve({ shutdown() {} }); }, watches: new Map(), proxies: new Map() }, joins: [], list: [{ name: 'GPS', iface: 'a.b.GPS', inst: '1', handlers: { f() {} } }], breaker: path.join(data, '.w'), version: '1', log: LOG, mono: () => t, setTimeout: later, clearTimeout: (j) => { const i = jobs.indexOf(j); if (i >= 0) jobs.splice(i, 1); } });
+        noRoom.add(data); lz.start(); await go(60000); const st = lz.state('GPS'), why = lz.unwritten; noRoom.clear(); await go(20000); await wait(2);
+        ok(st === 'error' && why === 'full' && begun === 1 && lz.state('GPS') === 'ok' && lz.unwritten === null, '8.12 the flash full for a minute after the start: the reason is known, and the GPS is watched once there is room', J([st, why, begun, lz.state('GPS')])); lz.stop(0);
+        const PC = S('page_cams'), txt = J(PC.posWords({ pos: { state: 'error', why: 'full', hz: {} } }, false)); ok(/room|места/.test(txt), '8.12 ... and «Камеры» says that there is no room', txt);
+        // the build asks an app's own check first
+        const py = 'import sys, os; sys.path.insert(0, sys.argv[1]); import build\nbuild.ROOT = sys.argv[2]\nbuild.own_check("made_up")\nprint("packed")', root = folder(); fs.mkdirSync(path.join(root, 'tools')); const run = () => cp.spawnSync('python3', ['-c', py, path.join(ROOT, 'kit', 'tools'), root], { encoding: 'utf8' });
+        if (cp.spawnSync('python3', ['-V']).status === 0) { const none = run(); fs.writeFileSync(path.join(root, 'tools', 'made_up_names_check.js'), 'process.exit(3)'); const bad_ = run(); fs.writeFileSync(path.join(root, 'tools', 'made_up_names_check.js'), 'process.exit(0)'); const fine = run();
+            ok(/packed/.test(none.stdout) && bad_.status !== 0 && !/packed/.test(bad_.stdout) && /names_check/.test(bad_.stderr) && /packed/.test(fine.stdout), '8.11 build.py: an app\'s own check stops its build; an app without one is built as ever', J([none, bad_, fine].map((x) => [x.status, x.stderr.slice(-200)]))); }
+    },
+};
+async function asked() {
+    for (const name of Object.keys(scenes)) { try { await scenes[name](); } catch (e) { ok(false, '8 ' + name + ' threw', String(e && e.stack || e).split('\n').slice(0, 4).join(' ')); } noRoom.clear(); }
+}
+
 (async () => {
-    const all = [boxes, alone, grants, shadow, cameras, values, serves, parts];
+    const all = [boxes, alone, grants, shadow, cameras, values, serves, parts, asked];
     for (const f of all) { try { await f(); } catch (e) { ok(false, f.name + ' threw', e && e.stack); } }
     cp.spawnSync('chmod', ['-R', 'u+w', TMP]); cp.spawnSync('rm', ['-rf', TMP]);
     console.log(good + ' ok, ' + bad + ' failed');
