@@ -160,7 +160,7 @@ async function make(ctx) {
     const sweepMs = isNum(cfg.reportSweepMs) ? cfg.reportSweepMs : 60000;
     const batch = isNum(cfg.reportBatch) ? cfg.reportBatch : 3;
     const priceMs = isNum(cfg.reportPriceMs) ? cfg.reportPriceMs : 3000;
-    const rs = new RepStore(cfg.data, cfg.now);
+    const rs = new RepStore(cfg.data, cfg.now, log);
     const text = X.make({ tz: cfg.tz, domain: cfg.domain });
     const sum = Sum.make(cfg.tz), sums = cfg.tgSummary === 'off' ? [] : cfg.tgSummary.split(',');
     const failed = new Map();               // 'car/trip' -> { basis, at, n } of a report that failed, n times in a row
@@ -760,19 +760,27 @@ async function make(ctx) {
     async function sweep() {
         const d = await ensureDirs();
         if (!d.rep) return { done: 0, left: 0 };
+        // a car whose index cannot be read now waits, the others do not; an index that did not get to the disk goes there first
+        const cannot = new Set();
+        for (const car of new Set((await rs.cars()).concat(store.list().map((v) => v.car)))) {
+            try { await rs.index(car); if (rs.unsaved.has(car)) await serial(() => rs.saveIndex(car)); } catch (e) {
+                if (!rs.unsaved.has(car)) cannot.add(car);
+                log.warn('report', { car, result: 'error', reason: 'index ' + (e.code || 'error') });
+            }
+        }
         // a press on «Сменил колёса» whose corrections a crash or a full disk cut short
         for (const car of await rs.cars()) {
             try { await serial(() => correctWheels(car)); } catch (e) { log.warn('wheels', { car, result: 'error', reason: e.code || 'error' }); }
         }
         for (const v of store.list()) {
-            if (!v.copy || !(await rs.index(v.car)).trips[v.trip]) continue;
+            if (!v.copy || cannot.has(v.car) || !(await rs.index(v.car)).trips[v.trip]) continue;
             try { await serial(() => (store.copyOf(v.car, v.trip) ? setAside(v.car, v.trip) : null)); } catch (e) { log.warn('report', { car: v.car, trip: v.trip, result: 'error', reason: e.code || 'error' }); }
         }
         const now = cfg.now();
         const older = [], fresh = [], old = [], again = [];
         let bridgeOn = null;
         for (const v of counted()) {
-            if (!readiness(v, now, waitH)) continue;
+            if (cannot.has(v.car) || !readiness(v, now, waitH)) continue;
             const b = basisOf(v);
             const key = v.car + '/' + v.trip;
             const f = failed.get(key);

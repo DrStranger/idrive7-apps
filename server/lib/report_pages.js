@@ -142,6 +142,7 @@ const CAR_MSG = Object.assign({
 const PAPER_MSG = {
     deleted: 'Удалил.',
     nopaper: 'Этого документа уже нет.',
+    broken: 'Файл со списком документов на сервере был испорчен. Он сохранён рядом (папка data/papers, имя кончается на .bad), а здесь то, что удалось собрать заново.',
     norep: CAR_MSG.norep,
     error: MSG.error
 };
@@ -491,7 +492,7 @@ function make(o) {
     /** «Документы» as data; m: ?m=. */
     async function papersData(m) {
         const list = sorted(await o.papers.looks());
-        return { state: await readingData(), totals: totalsOf(list), papers: list.map(paperData), message: msgOf(PAPER_MSG, m) };
+        return { state: await readingData(), totals: totalsOf(list), papers: list.map(paperData), message: msgOf(PAPER_MSG, m || (rs.papBroken ? 'broken' : '')) };
     }
 
     /** «Документы» for the app: the same list with paperApp's members. */

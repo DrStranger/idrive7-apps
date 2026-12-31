@@ -407,6 +407,12 @@ folder at 0500). That holds for `tg/in/up` too: a page of the phone app's paper 
 into `in/up`, the bridge copies it into its own `out/papers` and leaves the original alone (§10 has the bridge read such a
 paper with `in/` and `in/up` at 0500, and the receiver take one with `out/` at 0500).
 
+**What cannot be read is never written over** (0.50.0, `report_io.js readOwn`; `tools/unread_check.js`). A file of his that is about to be changed (`reports/`, `papers/`,
+`faults/`, `cams/in/`) is read by one reader: missing is empty; an errno, a link or one that is too long refuses the change (the car's index: its trips wait, the other cars' go on); a
+broken one is renamed to `<file>.bad`, or `.bad2` ... `.bad99` when that is taken (no earlier copy is replaced), with one line `file_broken { name }`. An index that could not be
+written stays marked and goes to the disk at the next sweep. A broken `reports/<car>/index.json` is made again from the trips that are on the server: a report whose trip is gone
+stays on the disk, but the records no longer count it. The bridge does the same with its own `state.json`, `sent.json` and `prices.json`.
+
 **The bridge is not trusted with the receiver's files** (`report_io.js`). The tg container runs as the same uid with
 `data/tg` writable, so it could put a link, a FIFO or a huge file where the receiver works. So: the receiver's tmp is
 `reports/tmp`, never a folder in `data/tg` (a tmp folder swapped for a link to `..` would make a start-up clean-up wipe
@@ -583,6 +589,8 @@ No trip yet: «Пока нет поездок».
   answer of its own; a photo, a file and a reply to a paper's message go to `papers.js` (before the price, PAPERS.md); a video, a voice message, an audio
   file: «Видео и голос не читаю. Чек пришлите фото, поправку напишите текстом»; a sticker, a location, a service message: nothing; any other text: help. Any other chat: no answer
   at all.
+- `chat.json` that cannot be read, or is broken, at a start (0.50.0): the bridge does nothing and says so in the log once a minute (`tg_file`); not one update is confirmed to
+  Telegram, which keeps them for a day. It goes on by itself once the file can be read. A broken one he lets go of on the site: «Отвязать» or a new code; it is kept as `chat.json.bad`.
 - `unbind_n` grew: `chat.json {chat_id: null}`; queued messages wait (and expire after 24 h).
 - A chat that is out, unbound or replaced by another one, is told so (0.50.0): first the notes about logins (`auth-*`) that wait in the queue, then that
   it is out. The change itself does not wait: what is still to be said is `bye` in `state.json` (the last 5 chats), tried again for a day, dropped when
