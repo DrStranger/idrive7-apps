@@ -25,7 +25,8 @@
  *   await papers.changed()         a cheap look (lstat): is there a papers.json that was not looked at yet
  *   await papers.step()            its new jobs, one by one. Never rejects. In the queue of report_web.js, as pay.step(); so are:
  *   await papers.sweep()             step(), then the fuel papers without a refuel once more. Never rejects
- *   await papers.remove(id)          the owner's «Удалить» -> { code: 'deleted' | 'nopaper' | 'error', table: what it changed there | null }
+ *   await papers.remove(id)          the owner's «Удалить» -> { code: 'deleted' | 'nopaper' | 'error', table: what it changed there | null, left: how many papers its photo still has };
+ *                                    also of a paper from the app that could not be read, by its job's '<n>-1' or the phone's id of the upload
  *   await papers.edit(id, rev, set)  what he typed over a paper in the app (paper.js typed) -> 'saved' | 'changed' (another rev) | { bad: field } |
  *                                    'nopaper'. The same set once more is 'saved', whatever the rev. Rejects when it could not be written
  *   await papers.confirm(ids, revs)  «Всё верно»: what is asked and warned of these papers now is not said again. revs: { id: rev } as he saw them: one that is
@@ -42,6 +43,7 @@
  * A record: { id: '<n>-<k>', n: the photo's job, k: 1.., last: the job it comes from (a correction's is later), car, at, note, files, paper,
  * re: the message it was a reply to, refuel: { odo, lo, t } | null, cut?: the faces of the photo's papers that he deleted one by one, top?: the
  * highest k that the photo's papers ever had, when none has it any more (an id is never given to another paper),
+ * was?: the jobs of the earlier answers about this photo (he may reply to one of them), fwd?: the note came with a photo that he forwarded, so it is not his,
  * up?: the phone's id of the upload it came by, rev?: a number that grows with every change of its values (none: `last`),
  * mine?: { field: what he typed }, mineAt?: { field: when }, asRead?: [the fields of mine that he left as they were read: an answer to a question],
  * table?: what this paper, or his last change of it, changed in the table of the car's state, in words (of a photo with several papers: the first has it),
@@ -89,6 +91,8 @@ const N_MAX = 1e15;
 const NOW_KEEP = 100, NOW_MAX = 3 * 1024 * 1024;        // the photos in tg/in/now.json, and its size (the bridge reads 4 MiB)
 const OK_KEYS = 60, K_MAX = 99;
 const TRIO = ['total', 'litres', 'perL'];
+const WAS_KEEP = 50;            // answers about one photo remembered
+const NOT_THERE = 'Не нашёл у себя этот документ, удалять нечего: возможно, он уже удалён. Проверьте на странице «Документы»';
 const ADDED = '📎 Добавил к тому же документу';        // a photo or a file sent as a reply to a paper (tg/papers.js homeOf)
 const isNum = (v) => typeof v === 'number' && isFinite(v);
 const dotsIn = (rows) => [].concat(...rows.map((r) => [[r.start, r.odo0], [r.end, r.odo1]])).filter((d) => isNum(d[0]) && isNum(d[1])).sort((a, b) => a[0] - b[0]);
@@ -113,7 +117,7 @@ function jobsOf(file, now) {
             named: (raw.length > 0 || of !== null) && raw.every((p) => !!p && typeof p.name === 'string' && PAGE_RE.test(p.name)), count: raw.length,
             k: Number.isInteger(j.k) && j.k >= 1 && j.k <= 99 ? j.k : null,
             n: j.n, root: of === null ? j.n : of, fix: of !== null, more: of !== null && raw.length > 0, del, state: j.state, at: j.at, done: isNum(j.done) ? j.done : j.at,
-            note: Paper.line(j.note, 500), worded: Paper.line(j.note, 500) !== null || j.words === true,
+            note: Paper.line(j.note, 500), fwd: j.fwd === true, worded: (Paper.line(j.note, 500) !== null && j.fwd !== true) || j.words === true,
             say: j.say === true && of === null && !raw.length, text: Paper.line(j.text, 200), line: Paper.line(j.line, 120), notes: list(j.notes, Paper.MAX.papers).map((x) => Paper.line(x, 80)),
             // the intervals that he said: null: none; false: what the bridge gives cannot be believed
             terms: j.say !== true || j.intervals === undefined || j.intervals === null ? null : termsOf(j.intervals),
@@ -190,6 +194,12 @@ function mute(x) {
     const y = Object.assign({}, x);
     delete y.line;
     return y;
+}
+/** The papers of a photo that a reading of it names no more, in words, or null. */
+function goneText(list) {
+    if (!list.length) return null;
+    const names = list.slice(0, 3).map((x) => '«' + Paper.line(x.paper.title || x.paper.seller || Paper.KIND_RU[x.paper.kind], 40) + '»').join(', ') + (list.length > 3 ? ' и ещё ' + (list.length - 3) : '');
+    return (list.length > 1 ? 'Убрал записи ' : 'Убрал запись ') + names + ': при новом чтении на фото не нашлось';
 }
 /** The highest place that a paper of this photo ever had. */
 const topOf = (recs) => recs.reduce((a, x) => Math.max(a, x.k, isNum(x.top) ? x.top : 0), 0);
@@ -350,6 +360,7 @@ function make(o) {
     async function tidy() {
         const { gone } = await rs.papers();
         if (gone.length) for (const f of await rs.pageNames()) if (gone.indexOf(parseInt(f, 10)) >= 0) await rs.dropPage(f);
+        if (gone.length) for (const x of await rs.unread()) if (gone.indexOf(x.n) >= 0 || gone.indexOf(x.of) >= 0) await rs.dropUnread(x.n);     // (those for a paper go with it)
     }
 
     /**
@@ -368,7 +379,7 @@ function make(o) {
         papers.forEach((x) => { if (due.has(x.n) || (known.has(x.n) && papers.some((y) => y.n === x.n && y.mine))) by.set(x.n, (by.get(x.n) || []).concat(x)); });
         const pages = by.size ? await rs.pageNames() : [];
         const next = Array.from(by, ([n, l]) => ({
-            n, last: l.reduce((a, x) => Math.max(a, x.last), 0), pages: pages.filter((f) => parseInt(f, 10) === n).reduce((a, f) => Math.max(a, pageNo(f)), 0), note: l[0].note,
+            n, last: l.reduce((a, x) => Math.max(a, x.last), 0), pages: pages.filter((f) => parseInt(f, 10) === n).reduce((a, f) => Math.max(a, pageNo(f)), 0), note: l[0].note, ...(l[0].fwd ? { fwd: true } : {}),
             list: l.map((x) => ({ k: x.k, paper: Object.assign({}, x.paper, { said: [], doubts: (x.paper.doubts || []).filter((d) => !Paper.has(x.mine, d.field)) }), typed: Object.keys(x.mine || {}) }))
         })).sort((a, b) => due.has(b.n) - due.has(a.n) || b.n - a.n).slice(0, NOW_KEEP);
         while (JSON.stringify(next).length > NOW_MAX) next.pop();
@@ -399,19 +410,22 @@ function make(o) {
 
     /** The records of a job, in the place of its photo's former ones, each fuel paper with its refuel. */
     async function record(j, jobs, mine) {
-        const root = jobs.find((x) => x.n === j.root) || j, first = mine[0] || root, aloud = mine.length ? first.src === 'say' : root.say, own = (f) => parseInt(f, 10) === j.root, have = new Map();
+        const root = jobs.find((x) => x.n === j.root) || j, first = mine[0] || root, aloud = mine.length ? first.src === 'say' : root.say, own = (f) => parseInt(f, 10) === j.root, have = new Map(), as = new Map();       // as: a page of the bridge's -> its name here, when that is another
         // the photo's own pages, those added to it since, and what is here of them already
         const theirs = jobs.filter((x) => x.root === j.root && (x.n === j.root || (x.n <= j.n && x.state === 'read')));
         const names = new Set([].concat(...theirs.map((x) => x.pages), await rs.pageNames()).filter(own));
         for (const f of Array.from(names).sort((a, b) => pageNo(a) - pageNo(b))) {
             const why = await rs.takePage(f);
-            if (why) log.warn('report_papers', { n: j.n, kind: 'page', result: 'skip', why });
-            else have.set(pageNo(f), f);
+            if (why && !why.name) log.warn('report_papers', { n: j.n, kind: 'page', result: 'skip', why });
+            else if (!why) have.set(pageNo(f), f);
+            else { as.set(pageNo(f), why.name); have.set(pageNo(why.name), why.name); log.warn('report_papers', { n: j.n, kind: 'page', result: 'renamed' }); }
         }
-        const files = (p) => { const l = p.pages.map((i) => have.get(i)).filter(Boolean); return l.length ? l : Array.from(have.values()); };
+        const files = (p) => { const l = p.pages.map((i) => as.get(i) || have.get(i)).filter(Boolean); return l.length ? l : Array.from(have.values()); };
+        // every answer about this photo so far, by the job's n: he may reply to an old one
+        const was = mine.length ? Array.from(new Set([].concat(...mine.map((x) => (Array.isArray(x.was) ? x.was : []).concat(x.last))))).filter((n) => isN(n) && n !== j.root).slice(-WAS_KEEP) : undefined;
         const list = paired(j.result.map((paper, i) => ({
             id: null, n: j.root, k: i + 1, last: j.n, car: mine.length ? mine[0].car : null, at: first.at, note: !aloud ? first.note : mine.length ? null : root.notes[i] || null, files: files(paper), paper, re: first.re, refuel: null, cut: mine.length ? mine[0].cut : undefined,
-            up: first.up || undefined, src: aloud ? 'say' : undefined, said: aloud ? (mine.length ? first.said : root.up) || undefined : undefined, line: (j.say && !mine.length && !i && j.line) || undefined, rev: mine.reduce((a, x) => Math.max(a, revOf(x) + 1), cfg.now())
+            up: first.up || undefined, src: aloud ? 'say' : undefined, said: aloud ? (mine.length ? first.said : root.up) || undefined : undefined, fwd: (mine.length ? first.fwd : root.fwd) || undefined, was, line: (j.say && !mine.length && !i && j.line) || undefined, rev: mine.reduce((a, x) => Math.max(a, revOf(x) + 1), cfg.now())
         })), mine);
         // a paper keeps its id through a reading: the app is looking at it. And no other one ever gets it: a phone may still show the one that is gone
         const used = new Set(list.map((x) => x.old && x.old.k));
@@ -427,12 +441,15 @@ function make(o) {
             const told1 = j.fix && j.worded ? x.paper.said : [];
             return wear(x, Object.assign({}, x.paper, { said: [], doubts: (x.paper.doubts || []).filter((d) => told1.indexOf(d.field) < 0) }), own);
         });
+        // one that this reading does not name goes, but never with what he typed: that is nowhere else. (What of the others goes is said)
+        const left = mine.filter((m) => !list.some((x) => x.old === m)), dropped = left.filter((m) => !m.mine);
+        left.filter((m) => m.mine).forEach((m) => { used.add(m.k); recs.push(Object.assign({}, m, { was })); });
         recs.forEach((x) => { if (top > Math.max(...recs.map((y) => y.k))) x.top = Math.min(top, K_MAX); });
-        const h = await history(), was = (await rs.papers()).papers;
-        let papers = was.filter((x) => x.n !== j.root).concat(recs);
+        const h = await history(), before = (await rs.papers()).papers;
+        let papers = before.filter((x) => x.n !== j.root).concat(recs);
         for (const x of recs.filter(able)) papers = await attach(x, papers, h, mine);
         papers = await withCar(papers);
-        const line = await o.table(was, papers), first1 = papers.find((x) => x.n === j.root);
+        const line = [await o.table(before, papers), goneText(dropped)].filter(Boolean).join('\n') || null, first1 = papers.find((x) => x.n === j.root);
         await save(line ? papers.map((x) => (x === first1 ? Object.assign({}, x, { table: line }) : x)) : papers);
     }
 
@@ -448,13 +465,14 @@ function make(o) {
         let words = null, result = 'saved';
         if (j.del) {
             // (the bridge may have forgotten the job of a correction whose answer he replied to, and give its n for the photo's)
-            const of = mine.length ? null : all.papers.find((x) => x.last === j.root), root = of ? of.n : j.root, rest = all.papers.filter((x) => x.n !== root);
+            const of = mine.length ? null : all.papers.find((x) => x.last === j.root || (x.was || []).indexOf(j.root) >= 0), root = of ? of.n : j.root;
+            const there = gone || mine.length > 0 || !!of || jobs.some((x) => x.n === root) || (await rs.pageNames()).some((f) => parseInt(f, 10) === root), rest = all.papers.filter((x) => x.n !== root);
             const line = gone ? null : await o.table(all.papers, rest);
-            if (!gone) await save(rest, [root]);
+            if (!gone && there) await save(rest, [root]);
             await follow();
             await tidy();
-            words = 'Удалил' + (line ? '\n' + line : '');
-            result = 'deleted';
+            words = there ? 'Удалил' + (line ? '\n' + line : '') : NOT_THERE;
+            result = there ? 'deleted' : 'gone';
         } else if (gone) {
             words = 'Этот документ уже удалён. Если он нужен, пришлите фото ещё раз';
             result = 'gone';
@@ -515,7 +533,7 @@ function make(o) {
                 if (r.why) log.warn('report_papers', { result: 'error', reason: r.why });
                 const jobs = jobsOf(r.value, cfg.now());
                 let left = /^E/.test(r.why || '');                      // it may be readable later
-                await uploads(o.handed, jobs);                          // first: the bridge has its copies, ours go
+                await uploads(o.handed, jobs);                          // what was said, and what could not be read
                 for (const j of jobs) {
                     const all = await rs.papers();
                     if (j.state !== 'read' || settled(all, all.done, j)) continue;
@@ -523,6 +541,7 @@ function make(o) {
                     try { await take(j, jobs); await mark(jobs, j.n); } catch (e) { left = true; failure(e, j.n); }
                 }
                 if (jobs.length) await mark(jobs);
+                await uploads(o.handed, jobs);                          // what is filed now: only then ours go
                 open = left;
                 if (!left) lost = false;
             }
@@ -548,22 +567,44 @@ function make(o) {
         } catch (e) { failure(e); }
     }
 
+    /**
+     * A paper from the app that is no record: one that could not be read, or that nobody has read yet. id: '<n>-<k>' by its job, or the phone's own id of the upload
+     * (its row in `waiting`). Not something said, nor a correction that waits: those are about a paper that stands.
+     */
+    async function removeUnread(id, all) {
+        const up = UP_RE.test(id) ? id : null, n = up ? null : parseInt(id, 10), r = await jobs(), is = (x) => (up ? x.up === up : x.n === n);
+        const j = r.list.find(is), kept = (await rs.unread()).find(is), of = j ? j.n : kept ? kept.n : null;
+        if (all.papers.some((x) => x.n === (of || n) || (up && x.up === up)) || (j && (j.say || !j.up || j.state === 'read' || (j.state === 'new' && j.fix)))) return { code: 'nopaper', table: null };
+        if (!of) {
+            if (!r.ok) return { code: 'error', table: null };                      // (it may be there: nothing is said of it now)
+            return { code: up && o.dropUp && await o.dropUp(up) ? 'deleted' : 'nopaper', table: null };
+        }
+        if (all.gone.indexOf(of) < 0) await save(all.papers, [of]);
+        log.info('report_papers', { n: of, kind: 'site', result: 'deleted' });
+        // (as below: it is written down as deleted, a sweep or the next start does the rest)
+        if (j && o.dropUp) await uploads(o.dropUp, j.up);
+        try { await tidy(); await tell(); } catch (e) { failure(e); }
+        return { code: 'deleted', table: null };
+    }
+
     async function remove(id) {
-        let one = null, table = null;
+        let one = null, table = null, left = 0;
         try {
             const all = await rs.papers(), x = all.papers.find((y) => y.id === id);
-            if (!x) return { code: 'nopaper', table };
+            if (!x) return await removeUnread(id, all);
             // the bridge has the whole photo read again for a correction: the others of the photo remember this one
             const rest = all.papers.filter((y) => y !== x).map((y) => (y.n === x.n ? Object.assign({}, mute(y), { cut: (y.cut || []).concat(faceOf(readOf(x))), top: Math.max(topOf([y]), topOf([x])) }) : y)), last = !rest.some((y) => y.n === x.n);
             table = await o.table(all.papers, rest);
             await save(rest, last ? [x.n] : []);
             one = { n: x.n, k: last ? null : x.k };
+            left = x.files.length ? rest.filter((y) => y.n === x.n && y.files.some((f) => x.files.indexOf(f) >= 0)).length : 0;
             log.info('report_papers', { n: x.n, kind: 'site', result: 'deleted' });
         } catch (e) { failure(e); return { code: 'error', table: null }; }
         // it is deleted; what is left of this a sweep or the next start does
         await uploads(o.forget, one);
+        await rs.forgetPaper(id).catch(failure);
         try { await follow(); await tidy(); await tell(); } catch (e) { failure(e); }
-        return { code: 'deleted', table };
+        return { code: 'deleted', table, left };
     }
 
     /* ---------------- looked over in the app ---------------- */
@@ -690,7 +731,15 @@ function make(o) {
         return key !== null && key !== tried;
     }
 
-    return { changed, step, sweep, remove, edit, confirm, recent, paperAt, tell, paid, looks, service, jobs, settled: async (j) => { const all = await rs.papers(); return settled(all, all.done, j); } };
+    /** The papers from the app that could not be read, for the site (report_store.js unread). */
+    async function unread() {
+        const { gone } = await rs.papers();
+        return (await rs.unread()).filter((x) => gone.indexOf(x.n) < 0 && gone.indexOf(x.of) < 0);
+    }
+    /** The numbers of those he deleted. */
+    const goneNow = async () => new Set((await rs.papers()).gone);
+
+    return { goneNow, unread, changed, step, sweep, remove, edit, confirm, recent, paperAt, tell, paid, looks, service, jobs, settled: async (j) => { const all = await rs.papers(); return settled(all, all.done, j); } };
 }
 
 module.exports = { make, jobsOf, odoAt, dotsIn, recordsOf, KEEP, revOf };

@@ -18,6 +18,7 @@ const U = require('./util');
 const G = require('../geo');
 
 const MAX_PAGES = 20;
+const PARTS_MAX = 500;      // the parts of one line, the objects of one section: chain() tries each against each
 
 async function pages(ctx, first) {
     const all = [];
@@ -48,12 +49,25 @@ const pointsOf = (body) => body.split(',').map((p) => p.trim().split(/\s+/).map(
 
 /** WKT in srid 4326 (latitude first) -> its parts [[[lat, lon], ...], ...] (POINT and LINESTRING: one) or null. */
 function wktParts(s) {
-    const t = String(s || '');
-    let m = /^\s*(POINT|LINESTRING)\s*Z?\s*\(([^()]*)\)\s*$/i.exec(t);
-    if (m) { const p = pointsOf(m[2]); return p.length ? [p] : null; }
-    m = /^\s*MULTILINESTRING\s*Z?\s*\(\s*(\([^()]*\)(?:\s*,\s*\([^()]*\))*)\s*\)\s*$/i.exec(t);
+    const t = String(s || '').trim(), at = t.indexOf('(');
+    // cut by hand: a pattern with a run of blanks on both sides of the Z took half a minute of CPU for 200 KB of blanks
+    const m = at > 0 && at <= 40 && t[t.length - 1] === ')' ? /^(MULTILINESTRING|LINESTRING|POINT) ?Z?$/i.exec(t.slice(0, at).trim().replace(/\s+/g, ' ')) : null;
     if (!m) return null;
-    const parts = (m[1].match(/\([^()]*\)/g) || []).map((b) => pointsOf(b.slice(1, -1))).filter((p) => p.length >= 2);
+    const body = t.slice(at + 1, -1);
+    if (m[1].toUpperCase() !== 'MULTILINESTRING') {
+        const p = /[()]/.test(body) ? [] : pointsOf(body);
+        return p.length ? [p] : null;
+    }
+    const cut = body.split(')');
+    if (cut.pop().trim() || !cut.length || cut.length > PARTS_MAX) return null;
+    const parts = [];
+    for (let i = 0; i < cut.length; i++) {
+        let b = cut[i].trim();
+        if (i) { if (b[0] !== ',') return null; b = b.slice(1).trim(); }
+        if (b[0] !== '(' || b.indexOf('(', 1) >= 0) return null;
+        const p = pointsOf(b.slice(1));
+        if (p.length >= 2) parts.push(p);
+    }
     return parts.length ? parts : null;
 }
 
@@ -117,6 +131,7 @@ function parse(raw, ctx) {
             groups.get(key).push({ id: o.id, line });
         });
         groups.forEach((objs) => {
+            if (objs.length > PARTS_MAX) { out.errors += objs.length; return; }
             let rest = objs.slice();
             while (rest.length) {
                 const c = chain(rest.map((x) => x.line), false);

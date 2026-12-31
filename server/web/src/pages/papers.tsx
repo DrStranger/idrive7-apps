@@ -84,8 +84,8 @@ function Pages({ pages }: { pages: Paper['pages'] }) {
   );
 }
 
-/** «Удалить» asks once more in its place; a paper that is gone leaves the list with this button. */
-function Delete({ p, done }: { p: Paper; done: (code: string | null) => void }) {
+/** «Удалить» asks once more in its place (say: with these words); a paper that is gone leaves the list with this button. */
+function Delete({ id, say, done }: { id: string; say: string; done: (code: string | null) => void }) {
   const [ask, setAsk] = useState(false);
   const [busy, setBusy] = useState(false);
   const [fail, setFail] = useState(false);
@@ -94,7 +94,7 @@ function Delete({ p, done }: { p: Paper; done: (code: string | null) => void }) 
     setBusy(true);
     setFail(false);
     try {
-      const code = await postForm('/papers/delete', { id: p.id });
+      const code = await postForm('/papers/delete', { id });
       setFail(code !== 'deleted');
       done(code);
     } catch {
@@ -113,10 +113,7 @@ function Delete({ p, done }: { p: Paper; done: (code: string | null) => void }) 
   }
   return (
     <div role="group" aria-label="Удалить документ" className="border-destructive border-l-2 pl-3.5">
-      <p className="text-sm">
-        {p.src === 'say' ? 'Удалить эту запись?' : 'Удалить этот документ?'}
-        {p.fuel?.refuel ? ' Его цена у заправки тоже пропадёт.' : ''} Вернуть будет нельзя.
-      </p>
+      <p className="text-sm">{say} Вернуть будет нельзя.</p>
       {fail && (
         <p role="alert" className="text-warn mt-1.5 text-sm">
           Не получилось удалить. Обновите страницу и попробуйте ещё раз.
@@ -134,7 +131,7 @@ function Delete({ p, done }: { p: Paper; done: (code: string | null) => void }) 
   );
 }
 
-function PaperRow({ p, many, done }: { p: Paper; many: boolean; done: (code: string | null) => void }) {
+function PaperRow({ p, many, shared, done }: { p: Paper; many: boolean; shared: boolean; done: (code: string | null) => void }) {
   const [open, setOpen] = useState(false);
   const said = p.src === 'say';
   const name = p.seller || p.title || p.label;
@@ -191,7 +188,15 @@ function PaperRow({ p, many, done }: { p: Paper; many: boolean; done: (code: str
             </dl>
             {p.items.length > 0 && <Items items={p.items} />}
             {p.pages.length > 0 && <Pages pages={p.pages} />}
-            <Delete p={p} done={done} />
+            <Delete
+              id={p.id}
+              say={
+                (said ? 'Удалить эту запись?' : 'Удалить этот документ?') +
+                (p.fuel?.refuel ? ' Его цена у заправки тоже пропадёт.' : '') +
+                (shared ? ' Фото останется: на нём есть ещё один документ.' : '')
+              }
+              done={done}
+            />
           </div>
         </CollapsibleContent>
       </Collapsible>
@@ -274,6 +279,8 @@ export default function PapersPage() {
   const year = want !== null && years.includes(want) ? want : years[0];
   const rows = totals.find((t) => t.year === year)?.rows ?? [];
   const many = new Set(papers.map((p) => p.car)).size > 1;
+  // two papers on one photo: it goes with the last of them
+  const shared = (p: Paper) => papers.some((q) => q !== p && q.pages.some((x) => p.pages.some((y) => y.href === x.href)));
   const done = (code: string | null) => {
     setSp(code ? { m: code } : {}, { replace: true });
     reload(true);
@@ -342,12 +349,29 @@ export default function PapersPage() {
             <Section key={year + '-' + month} title={month ? MONTHS[month - 1] : 'Дата неизвестна'} className="mt-10">
               <ul className="-mt-2">
                 {list.map((p) => (
-                  <PaperRow key={p.id} p={p} many={many} done={done} />
+                  <PaperRow key={p.id} p={p} many={many} shared={shared(p)} done={done} />
                 ))}
               </ul>
             </Section>
           ))}
         </>
+      )}
+      {data.unread && (
+        <Section title="Не прочитано" className="mt-10">
+          <p className="text-faint text-sm">Фото из приложения, которые прочитать не вышло. Они лежат здесь, пока вы их не удалите.</p>
+          <ul>
+            {data.unread.map((x) => (
+              <li key={x.id} className="border-hair space-y-4 border-b py-5">
+                <p className="text-sm">
+                  {x.sentText}: {x.why}
+                </p>
+                {x.note && <p className="text-faint text-sm">Вы написали: {x.note}</p>}
+                <Pages pages={x.pages} />
+                <Delete id={x.id} say="Удалить эти фото?" done={done} />
+              </li>
+            ))}
+          </ul>
+        </Section>
       )}
     </>
   );

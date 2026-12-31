@@ -54,6 +54,8 @@ services:
     restart: unless-stopped
     depends_on:
       - receiver
+    networks:
+      - helpers
     # only its own settings: never env_file .env here (no password, no Telegram token)
     environment:
       CAMS_DATA: /data/cams
@@ -94,6 +96,8 @@ services:
     restart: unless-stopped
     depends_on:
       - receiver
+    networks:
+      - helpers
     # only its own settings: never env_file .env here (no password)
     environment:
       TG_DATA: /data/tg
@@ -135,6 +139,8 @@ services:
     restart: unless-stopped
     depends_on:
       - receiver
+    networks:
+      - helpers
     # only its own settings: never env_file .env here (no password, no Telegram token)
     environment:
       CARDATA_DATA: /data/cardata
@@ -166,3 +172,8 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+
+# cams, tg and cardata talk to the outside alone and hand everything over by files: on a network of their own none of them can reach the
+# receiver, which believes what a private neighbour says of the visitor's address (the proxy is one)
+networks:
+  helpers:

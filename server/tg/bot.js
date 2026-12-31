@@ -6,7 +6,8 @@
  *   const B = require('./bot');
  *   const bot = B.make({ token, base: 'https://api.telegram.org', ua: 'catrec-tg/0.31.0' });
  *   const r = await bot.call('getMe', {}, 30000);
- *   // -> { ok, status (HTTP, 0 for a network error), json, retryAfter (s | null), net (an error code | null), ms }
+ *   // -> { ok, status (HTTP, 0 for a network error), json, retryAfter (s | null), net (an error code | null), ms }; an answer over MAX_BODY is not
+ *   //    read: net 'too_big', and first: the number of the first update in it (null: not seen)
  *   const d = await bot.download(file_path, file, maxBytes, 120000);     // getFile's file_path: GET <base>/file/bot<token>/<file_path>
  *   // -> { ok, status, bytes, net ('bad_path', 'too_big', 'cut', an error code | null), ms }; `file` is new, 0600, gone unless ok
  *   bot.close();                       // drops the requests in progress
@@ -63,8 +64,12 @@ function make(o) {
                     let n = 0;
                     res.on('data', (d) => {
                         n += d.length;
-                        if (n > MAX_BODY) { try { req.destroy(); } catch (e) { /* gone */ } finish({ status: res.statusCode, net: 'too_big' }); return; }
                         parts.push(d);
+                        if (n > MAX_BODY) {
+                            const id = /^\s*\{"ok"\s*:\s*true\s*,\s*"result"\s*:\s*\[\s*\{\s*"update_id"\s*:\s*(\d{1,15})\b/.exec(Buffer.concat(parts).toString('latin1', 0, 1000));
+                            try { req.destroy(); } catch (e) { /* gone */ }
+                            finish({ status: res.statusCode, net: 'too_big', first: id ? Number(id[1]) : null });
+                        }
                     });
                     res.on('end', () => {
                         let json = null;

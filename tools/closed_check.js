@@ -93,7 +93,7 @@ async function telegram() {
 }
 const bridge = (dir, tg, queueMs) => TG.start({ env: { TG_DATA: path.join(dir, 'tg'), RECV_TG_TOKEN: TOKEN }, sink: (l) => LOGS.push(l), over: { now: () => NOW, api: tg.url, pollTimeoutS: 1, queueEveryMs: queueMs || 50 } });
 const chatOf = (dir) => (readJ(path.join(dir, 'tg', 'out', 'chat.json')) || {}).chat_id;
-async function bind(srv, dir, tg, chat) {
+async function bind(srv, dir, tg, chat, ms) {
     await RC.formPost(srv, '/tg/code', {});
     // (the page shows the code only while no chat is bound: one of ours in its place)
     const f = path.join(dir, 'tg', 'in', 'control.json'), c = readJ(f), code = String(crypto.randomInt(0, 1e8)).padStart(8, '0');
@@ -101,7 +101,7 @@ async function bind(srv, dir, tg, chat) {
     fs.writeFileSync(f, JSON.stringify(c));
     tg.write(chat, '/start ' + code);
     const n = tg.to(chat).filter((x) => /^Готово/.test(x)).length;
-    return until(() => chatOf(dir) === chat && tg.to(chat).filter((x) => /^Готово/.test(x)).length > n);
+    return until(() => chatOf(dir) === chat && tg.to(chat).filter((x) => /^Готово/.test(x)).length > n, ms);
 }
 
 /* ======================= 1. the chat that goes is told ======================= */
@@ -127,6 +127,18 @@ async function checkFarewell() {
     await bind(srv, dir, tg, 666);
     await sleep(600);
     is([tg.to(111).length, tg.to(666).filter((x) => /другой чат|отвязан/.test(x)).length], [1, 0], '1 the same chat once more: nobody is told that he is out');
+    // the disk takes nothing: the new chat is not bound, so the one that stays must not hear that it is out, and the note about the login is still his
+    await b.close();
+    fs.chmodSync(path.join(dir, 'tg', 'tmp-n'), 0o700);
+    b = bridge(dir, tg, 200);
+    await until(() => b.state.ready);
+    tg.sent.length = 0;
+    fs.chmodSync(path.join(dir, 'tg', 'tmp-n'), 0o500);
+    await bind(srv, dir, tg, 777, 1500);
+    await RC.login(srv, { ip: '198.51.100.67' });
+    await until(() => tg.to(666).length >= 1);
+    is([chatOf(dir), tg.to(777).map((x) => x.slice(0, 22)), tg.to(666).map((x) => x.slice(0, 12)), b.state.state.bye.length], [666, ['Не получилось записать'], ['Вход на сайт'], 0], '1 a chat that cannot be written down is not bound: the bound one is told nothing of it and still hears of a login');
+    fs.chmodSync(path.join(dir, 'tg', 'tmp-n'), 0o700);
     // Telegram does not answer, and the bridge ends meanwhile
     tg.sent.length = 0;
     tg.down = true;

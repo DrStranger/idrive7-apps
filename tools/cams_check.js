@@ -60,6 +60,9 @@
  *  16. A section's heading at its start (S1, Receiver 0.33): the pack bearing of a bent section is that of its first
  *      300 m (start -> end kept for 2-point, corridor, reversed and off-end lines); the car over it (cams_store +
  *      cams_match at 60 km/h) takes it at its start and not when crossing it; with today's start -> end it does neither.
+ *  17. The audit of 0.49: accepted marks without a term, two cars with one id, a car that floods, a mark taken back; a section or
+ *      a latitude the car would refuse the whole pack for; a hide that stays with its camera; a held country with his own
+ *      cameras; a rebuild that failed made again; feeds that lie; blanks, long tables and redirects inside.
  * Node 20 or later. Data in temporary folders, removed at the end. About a minute.
  */
 const fs = require('fs');
@@ -2777,8 +2780,8 @@ async function checkLost() {
     const h2 = st().country_held.HR, sig = st().pub.HR.sig, hr2 = packOf(cams, 'hr').d.n;
     set({ osm: false });
     await pass();
-    ok(st().jobs['scdb:HR'].count === 1 && sig === 'osm' && h2 && h2.count === 49 && h2.prev === 65 && hr2 === 65 && !st().country_held.HR && packOf(cams, 'hr').d.n === 1,
-        '14 L3 a country held whole stays held when another source gets a camera there (49 of 65); a source switched off is not guarded, as before', J([h2, sig, hr2, st().country_held]));
+    ok(st().jobs['scdb:HR'].count === 1 && sig === 'osm,scdb' && h2 && h2.count === 49 && h2.prev === 65 && hr2 === 66 && !st().country_held.HR && packOf(cams, 'hr').d.n === 1,
+        '14 L3 a country held whole stays held when another source gets a camera there (49 of 65: the 65 stay, that camera comes); a source switched off is not guarded, as before', J([h2, sig, hr2, st().country_held]));
     await down();
     // current.json lost: made again from the packs; without them the numbers go on from status.json's
     const c1 = [];
@@ -2842,7 +2845,7 @@ async function checkLost() {
     await down();
     back();
     fs.writeFileSync(out('src', 'scdb', 'RS.json.gz'), 'junk');
-    editStatus((s) => { s.jobs['scdb:RS'].count = 3; });
+    editStatus((s) => { s.jobs['scdb:RS'].count = 3; s.jobs['scdb:RS'].best = 3; });
     scdb([[45.8, 16.0], [45.81, 16.02]]);
     set({}, { accept: [] });
     await up(); await pass(); await pass();
@@ -5502,6 +5505,177 @@ function checkPrivacy(dirs) {
     ok(!bad.length && dirs.length > 0, '13 no user / uid / changeset anywhere in out/ (bases, caches, packs)', bad.join(','));
 }
 
+/* ======================= 17. the audit of 0.49 (server/CAMS.md): what a feed, a full disk or a second car could do ======================= */
+
+const ADAPTER = (id) => require(path.join(ROOT, 'server', 'cams', 'adapters', id));
+
+async function checkAudit() {
+    const DAY_MS = 86400000;
+    const near = (d, lat, lon) => d.lat.some((x, i) => Math.abs(x - lat) < 0.0002 && Math.abs(d.lon[i] - lon) < 0.0002);
+    const RS1 = (o) => Object.assign(settingsFor(['RS'], { sources: { rs_toll: false } }), o || {});
+    const inFile = (dir, f) => JSON.parse(fs.readFileSync(path.join(dir, 'in', f), 'utf8'));
+    const mark = (o) => Object.assign({ id: 'mark-audit1', t: NOW0, lat: 44.5, lon: 20.5, hdg: null, kmh: 50, kind: 'camera' }, o);
+
+    // marks: an accepted one has no term; two cars and one id; a car that floods; what was accepted can be taken back
+    const data = tmpDir(), cams = path.join(data, 'cams');
+    const OV = { RS: camNodes(30) };
+    const ovp = await fakeServer(overpassHandler(OV));
+    writeIn(cams, 'settings.json', RS1());
+    const old = (id, state, o) => Object.assign({ id, car: CAR, t: NOW0 - 400 * DAY_MS, lat: 44.6, lon: 20.6, hdg: null, kmh: 50, kind: 'camera', recv: NOW0 - 400 * DAY_MS, decided: NOW0 - 399 * DAY_MS, state }, o);
+    const rec = (lat, lon) => ({ type: 'fixed', lat, lon, maxspeed: 80, bearing: null, bidir: false, cc: 'RS', unofficial: false, note: '' });
+    writeIn(cams, 'marks.json', { v: 1, marks: [old('mark-kept01', 'accepted', { rec: rec(44.6, 20.6) }), old('mark-hide01', 'accepted', { lat: OV.RS[5].lat, lon: OV.RS[5].lon, kind: 'not_here', hide: 'osm:n960000005' }), old('mark-gone01', 'rejected'), old('mark-gone02', 'returned'),
+        Object.assign(mark({ id: 'mark-same01', lat: 44.5, lon: 20.5 }), { car: 'car-other1', recv: NOW0, state: 'pending' })] });
+    const srv = await receiver(data);
+    let r = await postMarks(srv, { marks: [mark({ id: 'mark-same01', lat: 44.7, lon: 20.7 })] });
+    const ids = () => inFile(cams, 'marks.json').marks;
+    ok(r.status === 201 && ids().map((m) => m.id + ':' + m.state).join(' ') === 'mark-kept01:accepted mark-hide01:accepted mark-same01:pending mark-same01:pending',
+        '17 a mark 400 days old: an accepted camera and a «камеры нет» stay, a rejected and a returned one go', JSON.stringify(ids().map((m) => m.id + ':' + m.state)));
+    const B = await builder(cams, { endpoints: [ovp.base + '/api/interpreter', ovp.base + '/m2/api/interpreter'] });
+    await B.c.pass();
+    ok(near(packOf(cams, 'rs').d, 44.6, 20.6) && packOf(cams, 'rs').d.n === 30, '17 ... and both are in the pack: 30 cameras, one hidden, one of his own', packOf(cams, 'rs').d.n);
+    r = await form(srv, '/cams/mark_accept', { id: 'mark-same01', t: 'fixed', p: '44.5, 20.5', c: 'RS' });
+    ok(msgOf(r) === 'e_mark', '17 two cars, one id: a form without the car decides neither', msgOf(r));
+    r = await form(srv, '/cams/mark_accept', { id: 'mark-same01', car: 'car-other1', t: 'fixed', p: '44.5, 20.5', c: 'RS' });
+    const st2 = ids().filter((m) => m.id === 'mark-same01').map((m) => m.car + ':' + m.state).sort().join(' ');
+    ok(msgOf(r) === 'mark_accepted' && st2 === [CAR + ':pending', 'car-other1:accepted'].sort().join(' '), '17 ... with it: that car\'s mark alone', st2);
+    r = await form(srv, '/cams/mark_accept', { id: 'mark-same01', car: CAR, t: 'fixed', p: '44.7, 20.7', c: 'RS' });
+    await B.c.pass();
+    let d = packOf(cams, 'rs').d;
+    ok(msgOf(r) === 'mark_accepted' && near(d, 44.5, 20.5) && near(d, 44.7, 20.7) && new Set(d.k).size === d.n, '17 ... both accepted: two cameras in the pack, each with its own key', d.n);
+    let pg = await page(srv);
+    ok(/Камеры по отметкам из машины/.test(pg.text) && pg.text.indexOf('name="car" value="car-other1"><input type="hidden" name="id" value="mark-same01"><button>Удалить') >= 0, '17 the page lists the cameras taken from marks, each with «Удалить»');
+    r = await form(srv, '/cams/unhide', { id: 'mark-same01', car: 'car-other1' });
+    await B.c.pass();
+    d = packOf(cams, 'rs').d;
+    ok(msgOf(r) === 'man_undone' && !near(d, 44.5, 20.5) && near(d, 44.7, 20.7), '17 ... «Удалить» takes that one out of the pack, the other car\'s stays', msgOf(r));
+    const fill = (car, n) => Array.from({ length: n }, (x, i) => ({ id: 'fill-' + String(i).padStart(6, '0'), car, t: NOW0, lat: 44.8, lon: 20.4, hdg: null, kmh: 10, kind: 'camera', recv: NOW0, state: 'pending' }));
+    writeIn(cams, 'marks.json', { v: 1, marks: ids().concat(fill('car-other1', 2000)) });
+    r = await postMarks(srv, { marks: [mark({ id: 'mark-mine01' })] });
+    pg = await page(srv);
+    const r2 = await form(srv, '/cams/marks_reject', { car: 'car-other1' });
+    ok(r.status === 201 && /Отклонить все от car-other1 \(2\u00a0000\)/.test(pg.text) && msgOf(r2) === 'mark_all_rejected' && ids().filter((m) => m.state === 'pending').map((m) => m.id).join() === 'mark-mine01',
+        '17 one car filled the 2 000: another car\'s mark is taken all the same, and one button rejects the flood', r.status + ' ' + msgOf(r2));
+
+    // what the car would refuse, and what is not on the earth
+    r = await form(srv, '/cams/manual_add', { t: 'average_section', p: '44.81, 20.45', e: '4.81, 20.45', v: '80', c: 'RS' });
+    ok(msgOf(r) === 'e_far', '17 a section to a point 4 400 km away (a digit lost): the form says so', msgOf(r));
+    const own = (id, lat, lon, o) => Object.assign({ id, type: 'fixed', lat, lon, maxspeed: 60, bearing: null, bidir: false, cc: 'RS', unofficial: false, note: '', at: NOW0 }, o);
+    writeIn(cams, 'manual.json', { v: 1, items: [own('aaaaaaaaaaa1', 44.4, 20.4), own('aaaaaaaaaaa2', 44.81, 20.45, { type: 'average_section', end_lat: 4.81, end_lon: 20.45 })] });
+    await B.c.pass();
+    d = packOf(cams, 'rs').d;
+    pg = await page(srv);
+    ok(d.ok && near(d, 44.4, 20.4) && !d.type.includes('average_section') && ['balkans', 'europe'].every((x) => packOf(cams, x).d.ok) && B.c.state.pack_bad.rs === 1 && /машина не смогла бы прочитать: 1/.test(pg.text),
+        '17 one already kept: left out of every pack, the rest goes to the car, the page names it', d.error || JSON.stringify(B.c.state.pack_bad));
+    await srv.close(); await B.c.close(); await ovp.close();
+    const now = NOW0, bad = OSM.parse({ elements: [AREA, { type: 'node', id: 1, lat: 95, lon: 20, tags: { highway: 'speed_camera' } }, { type: 'node', id: 2, lat: 1e20, lon: 20, tags: { highway: 'speed_camera' } },
+        { type: 'node', id: 3, lat: 44, lon: 20, tags: { highway: 'speed_camera' } },
+        { type: 'relation', id: 4, tags: { type: 'enforcement', enforcement: 'average_speed', maxspeed: '80' }, members: [{ type: 'node', ref: 8, role: 'from', lat: 44, lon: 20 }, { type: 'node', ref: 9, role: 'to', lat: 38, lon: -9 }] }] }, { cc: 'RS', now, fetched: '2026-12-16' });
+    const r0 = bad.records.find((x) => x.id === 'osm:n3');
+    const mg = M.merge([r0, Object.assign({}, r0, { id: 'osm:n5', lat: 95 }), Object.assign({}, r0, { id: 'osm:n6', lat: 1e20 }), Object.assign({}, r0, { id: 'osm:n7', lon: -1e20 })], { today: '2026-12-16' });
+    ok(bad.records.length === 1 && bad.errors === 3 && mg.records.length === 1, '17 a latitude of 95 or 1e20 and a section to Portugal: errors, and none gets through the merge from an old cache (it ran for ever)', bad.records.length + ' ' + bad.errors + ' ' + mg.records.length);
+
+    // a hide goes with the camera, not with the number the feed gave it
+    const row = (id, lat) => ({ id, source: 'pl_canard', ref: id, lat, lon: 20, type: 'fixed', maxspeed: 0, bearing: null, bidir: false, road: null, country: 'PL', edited: null, fetched: '2026-12-16', conf: 0.9 });
+    const hide = { target: 'pl:A', mark: 'mark-x00001', at: 1, from: [50.2, 20], place: { lat: 50.2, lon: 20, type: 'fixed', brg: null } };
+    const hid = (rows, h) => M.merge(rows, { today: '2026-12-16', hides: [h] }).records.filter((x) => x.hidden).map((x) => x.lat).join();
+    const bare = { target: 'pl:A', mark: 'mark-x00001', at: 1, from: [50.2, 20] };
+    ok(hid([row('pl:A', 50.2), row('pl:A-2', 52.1)], hide) === '50.2' && hid([row('pl:A', 52.1), row('pl:A-2', 50.2)], hide) === '50.2' && hid([row('pl:A', 52.1)], hide) === '' && hid([row('pl:A', 52.1), row('pl:A-2', 50.2)], bare) === '' && hid([row('pl:A', 50.2)], bare) === '50.2',
+        '17 a feed that numbers its rows anew: the hidden camera stays hidden at its place, the one that got its number is shown');
+
+    // a held country: his own cameras still go out and away; the old button says that the answer changed; a rebuild that failed is made again
+    const hd = tmpDir(), hc = path.join(hd, 'cams');
+    const OVH = { RS: camNodes(40) }, ovh = await fakeServer(overpassHandler(OVH));
+    writeIn(hc, 'settings.json', RS1());
+    writeIn(hc, 'manual.json', { v: 1, items: [own('aaaaaaaaaaa1', 44.1, 20.1)] });
+    const H = await builder(hc, { endpoints: [ovh.base + '/api/interpreter', ovh.base + '/m2/api/interpreter'] });
+    await H.c.pass();
+    OVH.RS = camNodes(30);
+    writeIn(hc, 'settings.json', RS1({ refresh_n: 1 }));
+    await H.c.pass();
+    const h1 = H.c.state.country_held.RS;
+    writeIn(hc, 'manual.json', { v: 1, items: [own('aaaaaaaaaaa3', 44.2, 20.2)] });
+    H.clock.now += 1000;
+    await H.c.pass();
+    d = packOf(hc, 'rs').d;
+    ok(h1 && h1.count === 30 && h1.prev === 40 && d.n === 41 && near(d, 44.2, 20.2) && !near(d, 44.1, 20.1) && H.c.state.country_held.RS.id === h1.id && packOf(hc, 'europe').d.n === 41,
+        '17 a country held (40 -> 30): the 40 stay, his deleted camera goes, his new one comes, the hold keeps its id', JSON.stringify([h1, d.n, H.c.state.country_held.RS]));
+    OVH.RS = camNodes(29);
+    H.clock.now += 1000;
+    writeIn(hc, 'settings.json', RS1({ refresh_n: 2 }));
+    await H.c.pass();
+    const hs = await receiver(hd);
+    r = await form(hs, '/cams/accept_held', { source: 'osm', cc: 'RS', held: h1.id });
+    const h2 = H.c.state.country_held.RS, r3 = await form(hs, '/cams/accept_held', { source: 'osm', cc: 'RS', held: h2.id });
+    await H.c.pass();
+    d = packOf(hc, 'rs').d;
+    ok(h2.id !== h1.id && msgOf(r) === 'e_held_old' && msgOf(r3) === 'accepted' && d.n === 30 && !H.c.state.country_held.RS && !fs.existsSync(path.join(hc, 'out', 'was', 'osm', 'RS.json.gz')),
+        '17 «Принять новое» of a page opened before a newer answer: told so; the button of now works', [msgOf(r), msgOf(r3), d.n].join(' '));
+    await hs.close();
+    if (process.getuid && process.getuid() === 0) skip('17 a base that cannot be written (root writes anywhere)');
+    else {
+        const db = path.join(hc, 'out', 'db');
+        fs.chmodSync(db, 0o555);
+        writeIn(hc, 'manual.json', { v: 1, items: [own('aaaaaaaaaaa3', 44.2, 20.2), own('aaaaaaaaaaa4', 44.3, 20.3)] });
+        H.clock.now += 1000;
+        await H.c.pass();
+        const e1 = H.c.state.build_err, n1 = packOf(hc, 'rs').d.n;
+        fs.chmodSync(db, 0o755);
+        H.clock.now += 6 * 60000;
+        await H.c.pass();
+        ok(e1 && /^E(ACCES|PERM)$/.test(e1.code) && n1 === 30 && near(packOf(hc, 'rs').d, 44.3, 20.3) && !H.c.state.build_err, '17 a base that could not be written: the page has the reason, and five minutes on his change is built without another one', JSON.stringify([e1, n1]));
+    }
+    await H.c.close(); await ovh.close();
+
+    // feeds that lie: another country's cameras, more and more, fewer and fewer, all of them elsewhere
+    const lu = tmpDir();
+    let pts = [];
+    const feat = (id, lat, lon) => ({ type: 'Feature', properties: { ID: id }, geometry: { type: 'Point', coordinates: [lon, lat] } });
+    const lus = (n, dLat, id0) => Array.from({ length: n }, (x, i) => feat((id0 || 1) + i, 49.55 + (dLat || 0) + Math.floor(i / 20) * 0.003, 6.05 + (i % 20) * 0.006));
+    const lsrv = await fakeServer(() => ({ body: { type: 'FeatureCollection', features: pts } }));
+    writeIn(lu, 'settings.json', settingsFor(['LU'], { sources: { osm: false } }));
+    const L = await builder(lu, { urls: { lu_radar: { geojson: lsrv.base + '/lu' } } });
+    const week = async (list) => { pts = list; L.clock.now += 32 * DAY_MS / 4; await L.c.pass(); return L.c.state.jobs['lu_radar:LU']; };
+    let j = await week(lus(100).concat([feat(900, 44.81, 20.45), feat(901, 48.85, 2.35), feat(902, 16.24172, -61.48463)]));
+    ok(j.count === 101 && packOf(lu, 'lu').d.n === 101, '17 a feed\'s cameras in Belgrade and Paris are not Luxembourg\'s: dropped; one in no country of ours stays', j.count);
+    j = await week(lus(700));
+    const many = j.held;
+    j = await week(lus(100, 0.2, 5000));
+    const moved = j.held;
+    j = await week(lus(100));
+    const back = j.held;
+    const seen = [];
+    for (const n of [85, 72, 61, 52]) { j = await week(lus(n)); seen.push(j.held ? 'held' : j.count); }
+    ok(many && many.count === 700 && many.why === 'many' && moved && moved.why === 'moved' && !back && packOf(lu, 'lu').d.n >= 72 && seen.join() === '85,72,held,held' && j.held.why === 'slow' && j.held.prev === 101,
+        '17 a feed seven times as long, one with all its cameras elsewhere, one that drains by 15 % a week: held; a good one after them is taken', JSON.stringify([many, moved, back, seen, j.held]));
+    await L.c.close(); await lsrv.close();
+
+    // a pattern that hangs, a table too long, a redirect that leads inside
+    const NV = ADAPTER('no_nvdb');
+    const t0 = Date.now();
+    const blank = NV.wkt('POINT' + ' '.repeat(200000) + 'x') === null && NV.wkt('MULTILINESTRING Z (' + ' '.repeat(200000)) === null;
+    const ms = Date.now() - t0;
+    ok(blank && ms < 2000 && JSON.stringify(NV.wktParts(' MULTILINESTRING  Z ( (60 10 1, 60.1 10 1) , (61 10, 61.1 10) ) ')) === '[[[60,10],[60.1,10]],[[61,10],[61.1,10]]]' && JSON.stringify(NV.wkt('POINT(60 10)')) === '[[60,10]]' &&
+        NV.wkt('LINESTRING ((60 10, 61 10))') === null, '17 a line of 200 000 blanks in a WKT: refused at once (it took half a minute), the real forms read as before', ms + ' ms');
+    const caps = [];
+    for (const [id, api] of [['pl_canard', { data: [{ attributes: { format: 'csv', title: 'Dane dotyczące urządzeń rejestrujących w tym ich lokalizacji', download_url: 'https://api.dane.gov.pl/x', created: '2026' } }] }], ['fr_radars', { resources: [{ format: 'csv', url: 'https://www.data.gouv.fr/radars-fixes.csv', last_modified: '2026' }] }]]) {
+        await ADAPTER(id).fetch({ urls: { api: 'https://x.example/' }, get: async (u, o) => { if (u !== 'https://x.example/') caps.push(o.maxBytes); return { buf: Buffer.from(JSON.stringify(api)) }; } });
+    }
+    ok(caps.join() === '4194304,4194304', '17 a CSV feed is cut at 4 MiB (15 MiB of rows ended the builder)', caps.join());
+    const NETM = require(path.join(ROOT, 'server', 'cams', 'net'));
+    const inside = ['127.0.0.1', '10.1.2.3', '172.20.0.1', '192.168.1.1', '169.254.169.254', '100.64.0.1', '0.0.0.0', '::1', 'fd00::1', 'fe80::1', '::ffff:10.0.0.1', '64:ff9b::a00:1', '2002:a00:1::1'], out = ['93.184.216.34', '172.32.0.1', '2606:2800:220:1::1'];
+    let to = '';
+    const rs = await fakeServer(() => ({ status: 302, headers: { location: to }, body: '' }));
+    let vt = 0;
+    const net = NETM.make({ now: () => vt, sleep: async (w) => { vt += w; }, version: '0', allowHttpLocal: true });
+    const codes = [];
+    for (to of ['https://127.0.0.1:1/admin', 'https://localhost:1/x', 'https://[::1]:1/', 'https://receiver:8443/', 'https://2130706433/']) codes.push(await net.request(rs.base + '/r', {}).then(() => 'ok', (e) => e.code));
+    const lk = dns.lookup;
+    const res = (list) => new Promise((done) => { dns.lookup = (n, o, cb) => cb(null, list); NETM.lookupOut('cdn.example', { all: true }, (e, l) => done(e ? e.code : l.length)); dns.lookup = lk; });
+    const named = [await res([{ address: '93.184.216.34', family: 4 }]), await res([{ address: '93.184.216.34', family: 4 }, { address: '10.0.0.5', family: 4 }])];
+    ok(inside.every(NETM.isPrivate) && !out.some(NETM.isPrivate) && codes.every((c) => c === 'bad_host') && named.join() === '1,bad_host', '17 a redirect to this machine or its network, by number or by name: bad_host, nothing is asked there', codes.join() + ' ' + named.join());
+    await rs.close();
+}
+
 /* ======================= main ======================= */
 
 async function main() {
@@ -5536,6 +5710,7 @@ async function main() {
         await checkLost();
         await checkFiles();
         await checkPoibase();
+        await checkAudit();
         checkPrivacy(TMP.filter((d) => fs.existsSync(path.join(d, 'out')) || fs.existsSync(path.join(d, 'cams', 'out'))).map((d) => (fs.existsSync(path.join(d, 'cams')) ? path.join(d, 'cams') : d)).concat([path.join(e2e, 'cams')]));
     } finally {
         TMP.forEach((d) => { try { chmodTree(d); fs.rmSync(d, { recursive: true, force: true }); } catch (e) { /* left */ } });

@@ -32,6 +32,7 @@ const PLACES = [
     [re('papers/(index|marks|cards|uploads|me)\\.json(\\.bad\\d*)?'), 'in', 'papers'],
     [re('papers/up_by\\.json(\\.bad\\d*)?'), 'pass', 'papers'],
     [re('papers/files/\\d{1,15}-\\d{1,2}\\.(jpg|png|webp|gif|pdf)'), 'in', 'pages'],
+    [re('papers/unread/\\d{1,15}(-\\d{1,2}\\.(jpg|pdf)|\\.json)'), 'in', 'pages'],
     [re('reports/(prices_seen|bmw_faults)\\.json'), 'in', 'reports'],
     [re('reports/bmw_faults\\.json\\.bad\\d*'), 'in', 'reports'],
     [re('reports/(bmw_said|bmw_car)\\.json'), 'again', 'reports'],
@@ -145,7 +146,7 @@ async function own(root) {
         if (/\/trip\.json$/.test(x.rel)) n.trips++;
         else if (/\/seg\/\d{6}\.csv\.gz$/.test(x.rel)) n.segs++;
         else if (x.what === 'logs') n.logs++;
-        else if (x.what === 'pages') n.pages++;
+        else if (x.what === 'pages') { if (!/\.json$/.test(x.rel)) n.pages++; }
         else if (x.what === 'faults') n.faults++;
         else if (/\/src\.gz$/.test(x.rel)) n.racebox++;
         else if (/^dash\/[^/]+\/u_[a-z0-9]{6}\.json$/.test(x.rel)) n.dash++;

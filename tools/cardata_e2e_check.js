@@ -152,7 +152,7 @@ async function fakeTelegram() {
             if (!m || m[1] !== TOKEN) return send(404, { ok: false, error_code: 404 });
             const body = JSON.parse(Buffer.concat(parts).toString('utf8') || '{}');
             if (m[2] === 'getMe') return good({ id: 42, is_bot: true, username: 'catrec_test_bot' });
-            if (m[2] === 'getUpdates') { const l = s.updates.filter((u) => u.update_id >= (body.offset || 0)); return l.length ? good(l) : setTimeout(() => good([]), 10); }
+            if (m[2] === 'getUpdates') { s.asked = body.offset || s.asked || 0; const l = s.updates.filter((u) => u.update_id >= s.asked); return l.length ? good(l) : setTimeout(() => good([]), 10); }
             if (m[2] !== 'sendMessage') return good(true);
             const x = { message_id: ++s.mid, date: Math.floor(now() / 1000), chat: { id: body.chat_id, type: 'private' }, text: body.text, silent: body.disable_notification === true };
             s.said.push(x);

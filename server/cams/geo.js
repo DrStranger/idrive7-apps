@@ -38,6 +38,7 @@ function angDiff(a, b) {
 const norm = (b) => ((Math.round(b) % 360) + 360) % 360;
 /** The shortest average-speed section kept (m): shorter ones are a data error or a gantry pair, never a timed stretch. */
 const MIN_SECTION_M = 200;
+const MAX_SECTION_M = 300000;       // longer is a slip or a lie: a car refuses the whole pack over 1000 km (cams_pack.js)
 const r6 = (v) => Math.round(v * 1e6) / 1e6;
 
 /** Length of a polyline [[lat, lon], ...] in metres. */
@@ -70,4 +71,7 @@ function track(aLat, aLon, brg, pLat, pLon) {
     return { along: d * Math.cos(t), cross: d * Math.sin(t) };
 }
 
-module.exports = { dist, bearing, dest, angDiff, norm, r6, lineLen, thin, track, R, MIN_SECTION_M };
+/** A point on the earth (numbers, in range): anything else never gets into a base (merge.js) or a pack. */
+const okPt = (lat, lon) => typeof lat === 'number' && typeof lon === 'number' && lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180;
+
+module.exports = { dist, bearing, dest, angDiff, norm, r6, lineLen, thin, track, R, MIN_SECTION_M, MAX_SECTION_M, okPt };

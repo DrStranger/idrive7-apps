@@ -55,6 +55,8 @@ services:
     restart: unless-stopped
     depends_on:
       - receiver
+    networks:
+      - helpers
     # only its own settings: never env_file .env here (no password, no Telegram token)
     environment:
       CAMS_DATA: /data/cams
@@ -95,6 +97,8 @@ services:
     restart: unless-stopped
     depends_on:
       - receiver
+    networks:
+      - helpers
     # only its own settings: never env_file .env here (no password)
     environment:
       TG_DATA: /data/tg
@@ -136,6 +140,8 @@ services:
     restart: unless-stopped
     depends_on:
       - receiver
+    networks:
+      - helpers
     # only its own settings: never env_file .env here (no password, no Telegram token)
     environment:
       CARDATA_DATA: /data/cardata
@@ -183,11 +189,28 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
+    # it writes its certificates and its config (the two volumes) and nothing else; of root's powers it needs the two low ports alone.
+    # So ./Caddyfile must be readable by everybody (chmod 644), which is what git makes of it
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
     logging:
       driver: json-file
       options:
         max-size: "10m"
         max-file: "3"
+
+# cams, tg and cardata talk to the outside alone and hand everything over by files: on a network of their own none of them can reach the
+# receiver, which believes what a private neighbour says of the visitor's address (the proxy is one)
+networks:
+  helpers:
 
 volumes:
   caddy_data:

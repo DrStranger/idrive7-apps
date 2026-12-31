@@ -15,7 +15,7 @@
  *   4. An album: one job, the pages in order, 3 s after the last one; over ten pages; a caption.
  *   5. Files: a picture as a document, a PDF (count_tokens first, too long), HEIC, zip, a false name, too big, too many pixels, a bad path,
  *      Telegram's troubles.
- *   6. Only the bound chat; a video, a voice message.
+ *   6. Only the bound chat; a video, a voice message; the numbers of messages hold for one chat and one bot only.
  *   7. Crashes: between the job and the offset, after the request went out (tries, bills and the month's money bounded), a full disk (no
  *      request); a papers.json that cannot be read; Telegram switched off: what was deleted and what is old goes all the same.
  *   8. Every HTTP answer: again, retry-after, x-should-retry, told once; what cost nothing goes on for days, a lost answer three times;
@@ -105,7 +105,8 @@ const fill = (head, size) => Buffer.concat([head, Buffer.alloc(Math.max(0, (size
 function jpg(w, h, size) {
     const sof = Buffer.from([0xff, 0xc0, 0, 17, 8, h >> 8, h & 255, w >> 8, w & 255, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]);
     const app = Buffer.concat([Buffer.from([0xff, 0xe1, 0x01, 0x02]), Buffer.alloc(256)]);          // an EXIF block stands before the frame
-    return fill(Buffer.concat([Buffer.from([0xff, 0xd8]), app, Buffer.from([0xff]), sof]), size);    // one fill byte more, as allowed
+    const sos = Buffer.from([0xff, 0xda, 0, 8, 1, 1, 0, 0, 63, 0]);                                  // what follows is the picture
+    return fill(Buffer.concat([Buffer.from([0xff, 0xd8]), app, Buffer.from([0xff]), sof, sos]), size);    // one fill byte more, as allowed
 }
 function png(w, h, size) { const b = Buffer.alloc(33); Buffer.from('\x89PNG\r\n\x1a\n\0\0\0\rIHDR', 'latin1').copy(b); b.writeUInt32BE(w, 16); b.writeUInt32BE(h, 20); return fill(b, size); }
 function gif(w, h) { const b = Buffer.alloc(13); b.write('GIF89a'); b.writeUInt16LE(w, 6); b.writeUInt16LE(h, 8); return fill(b); }
@@ -160,7 +161,8 @@ function fakeTelegram() {
             if (sc) return send(sc.status, { ok: false, error_code: sc.status, description: 'scripted', parameters: sc.retry ? { retry_after: sc.retry } : undefined });
             if (method === 'getMe') return send(200, { ok: true, result: { id: 42, is_bot: true, username: 'catrec_test_bot' } });
             if (method === 'getUpdates') {
-                const list = s.updates.filter((u) => u.update_id >= (body.offset || 0));
+                if (body.offset) s.asked = body.offset;                  // offset 0 gives what was not confirmed yet, as Telegram does
+                const list = s.updates.filter((u) => u.update_id >= (s.asked || 0));
                 return list.length ? send(200, { ok: true, result: list }) : setTimeout(() => send(200, { ok: true, result: [] }), 10);
             }
             if (method === 'getFile') { const x = s.files[body.file_id]; return x ? send(200, { ok: true, result: { file_id: body.file_id, file_path: x.path } }) : send(400, { ok: false, error_code: 400 }); }
@@ -562,6 +564,51 @@ async function checkChat() {
     await s.quiet();
     ok(s.jobs().length === 1 && s.cl.reqs.length === 1, '6 a photo from the owner\'s chat after «Отвязать»: nothing');
     await s.end();
+    await checkNumbers();
+}
+
+/** Telegram numbers the messages of another chat, and of another bot, anew: «удали» there under a number from here is about something else. */
+async function checkNumbers() {
+    const s = await scene(), chatIs = async (id) => {
+        await s.b.close();
+        fs.writeFileSync(path.join(s.out, 'chat.json'), JSON.stringify({ chat_id: id, bound_at: T0, bind_n: 1 }));
+        await s.start();
+    };
+    await s.start();
+    const own = s.photo();
+    await s.settled(1);
+    const m = await s.sent('paper-' + s.last().n);
+    s.doc(Buffer.from('no picture at all'));
+    await s.settled(2);
+    await until(() => isFinite(s.last().mid));
+    const bad = { message_id: s.last().mid }, dels = () => s.jobs().filter((j) => j.del).length;
+    ok(s.jobs().every((j) => /^[0-9a-f]{16}$/.test(j.w)) && s.last().mw === s.last().w && !fs.readFileSync(path.join(s.out, 'papers.json'), 'utf8').includes(String(CHAT)), '6 a job says which chat its numbers are of, not by its id', s.jobs());
+    await chatIs(OTHER);
+    for (const to of [own, m, bad]) s.text('удали', to, OTHER);
+    await s.quiet();
+    ok(dels() === 0 && s.jobs().length === 2, '6 «удали» in another chat, to messages of the same numbers: no paper is meant', s.jobs());
+    // another bot: chat and numbers the same, and the update's too
+    await chatIs(CHAT);
+    await s.b.close();
+    const st = path.join(s.out, 'state.json'), w = readJ(st);
+    fs.writeFileSync(path.join(s.out, 'papers.json'), JSON.stringify(Object.assign(s.disk(), { papers: s.jobs().map((j) => Object.assign(j, { w: 'f'.repeat(16) }, j.mid ? { mw: 'f'.repeat(16) } : {})) })));
+    fs.writeFileSync(st, JSON.stringify(Object.assign({}, w, { bot: '1' })));
+    s.tg.updates.length = 0; s.tg.asked = 0;
+    await s.start();
+    for (const to of [own, bad]) s.text('удали', to);
+    await s.quiet();
+    ok(dels() === 0 && s.tg.of('getUpdates').some((x) => x.body.offset === 0), '6 ... nor under another bot; its updates are read from the first one', s.jobs());
+    // a list from before 0.50.0 has no such mark: it is of the chat that was bound at the update
+    await s.b.close();
+    fs.writeFileSync(path.join(s.out, 'papers.json'), JSON.stringify(Object.assign(s.disk(), { papers: s.jobs().map((j) => { const x = Object.assign({}, j); delete x.w; delete x.mw; return x; }) })));
+    const old = readJ(st);
+    delete old.bot; delete old.old;
+    fs.writeFileSync(st, JSON.stringify(old));
+    await s.start();
+    s.text('удали', own);
+    await until(() => dels() === 1);
+    ok(dels() === 1, '6 ... numbers written before the update still work in the chat that was bound then', s.jobs());
+    await s.end();
 }
 
 /* ---------------- 7. crashes ---------------- */
@@ -641,7 +688,8 @@ async function checkCrash() {
     ok(await until(() => z.last().why === 'tries' && z.tg.said().length) && z.cl.of('read').length === 2 && z.tg.said().join() === T.tries, '7 eight tries that never came back: given up, not one request more', z.last());
     await z.end();
     await checkMoney();
-    for (const how of ['cut', 'locked', 'twice', 'half']) await checkBroken(how);
+    for (const how of ['cut', 'twice', 'half']) await checkBroken(how);
+    await checkLocked();
     await checkAsleep();
 }
 
@@ -680,7 +728,7 @@ async function checkMoney() {
     await s.end();
 }
 
-/** papers.json cannot be read at the start: nothing of it is taken for not there. */
+/** papers.json is broken at the start: nothing of it is taken for not there. */
 async function checkBroken(how) {
     const s = await scene(), f = path.join(s.out, 'papers.json'), bad = f + '.bad', pages = path.join(s.out, 'papers'), t = NOW, n0 = SAID.length;
     await s.start();
@@ -695,7 +743,6 @@ async function checkBroken(how) {
     await s.b.close();
     const names = fs.readdirSync(pages).sort(), text = fs.readFileSync(f, 'utf8');
     if (how === 'cut') fs.writeFileSync(f, text.slice(0, 200));
-    if (how === 'locked') fs.chmodSync(f, 0);
     if (how === 'twice') { fs.writeFileSync(bad, 'an older one'); fs.writeFileSync(f, 'null'); }
     if (how === 'half') { fs.renameSync(f, bad); }                                                      // broken at the start before, and died there
     s.tg.script.sendMessage = Array(3).fill({ status: 500 });                                          // Telegram is not there at first
@@ -710,7 +757,7 @@ async function checkBroken(how) {
     await until(() => s.jobs().length === 1 && s.last().state === 'read' && SAID.slice(n0).indexOf(T.lost) >= 0);
     NOW += 2 * MIN;
     await s.quiet();
-    ok(fs.existsSync(bad) && (how === 'locked' || fs.readFileSync(bad, 'utf8') === { cut: text.slice(0, 200), twice: 'null', half: text }[how]) && names.length === 2 && names.every((x) => fs.existsSync(path.join(pages, x))), '7 ... the old list is kept beside, with its pages', fs.readdirSync(s.out));
+    ok(fs.existsSync(bad) && fs.readFileSync(bad, 'utf8') === { cut: text.slice(0, 200), twice: 'null', half: text }[how] && names.length === 2 && names.every((x) => fs.existsSync(path.join(pages, x))), '7 ... the old list is kept beside, with its pages', fs.readdirSync(s.out));
     ok(SAID.slice(n0).join('|') === T.money + '|' + T.lost && !('lost' in s.disk()) && s.status().month_usd === 6.022, '7 ... he is told once, new photos are read', { said: SAID.slice(n0), st: s.status() });
     // the pages go with their paper, or by their age
     fs.writeFileSync(path.join(s.dir, 'in', 'papers.json'), JSON.stringify({ v: 1, seen: 1, gone: [parseInt(names[0], 10)] }));
@@ -721,7 +768,35 @@ async function checkBroken(how) {
     NOW += 2 * MIN;
     await until(() => !fs.existsSync(path.join(pages, names[1])));
     ok(kept && fs.readdirSync(pages).join() === s.last().pages[0].name, '7 ... they go when he deletes the paper, or after 60 days', fs.readdirSync(pages));
-    if (how === 'locked') fs.chmodSync(bad, 0o600);
+    await s.end();
+    NOW = t;
+}
+
+/** papers.json is whole, only the disk does not give it at the start: nothing is begun anew, renamed or lost; it goes on when it can be read. */
+async function checkLocked() {
+    const s = await scene(), f = path.join(s.out, 'papers.json'), t = NOW, n0 = SAID.length;
+    await s.start();
+    s.photo();
+    await s.settled(1);
+    s.cl.read.push(err(529, 'overloaded_error'));
+    s.photo();
+    await until(() => s.last().why === 'busy');
+    await s.quiet();
+    await s.b.close();
+    const text = fs.readFileSync(f, 'utf8'), pages = fs.readdirSync(path.join(s.out, 'papers')).sort().join(), reqs = s.cl.reqs.length;
+    fs.chmodSync(f, 0);
+    NOW += 61 * DAY;                                                    // (every page is old enough to go, were it one of no job)
+    await s.start();
+    s.photo();
+    await until(() => s.status().on === false && SAID.slice(n0).indexOf(TG.TEXTS.nofile) >= 0);
+    await sleep(300);
+    const shut = [s.status().on, fs.readdirSync(path.join(s.out, 'papers')).sort().join() === pages, fs.existsSync(f + '.bad'), s.cl.reqs.length - reqs];
+    fs.chmodSync(f, 0o600);
+    ok(JSON.stringify(shut) === '[false,true,false,0]' && fs.readFileSync(f, 'utf8') === text, '7 papers.json that cannot be read now: status «off», no page goes, nothing is renamed, written or asked', shut);
+    const back = await until(() => s.status().on === true && s.jobs().length === 2 && s.jobs()[1].state === 'failed');
+    s.photo();
+    ok(back && await until(() => s.jobs().length === 3 && s.last().state === 'read') && SAID.slice(n0).indexOf(TG.TEXTS.nofile) >= 0, '7 ... readable again: the same list goes on without a restart; a photo of meanwhile was not taken, and he was told', s.jobs().map((j) => [j.state, j.why]));
+    ok(SAID.slice(n0).indexOf(T.lost) < 0 && s.jobs()[1].state === 'failed', '7 ... nobody is told that it is broken; a photo of the chat still ends after 14 days', SAID.slice(n0));
     await s.end();
     NOW = t;
 }
@@ -1435,18 +1510,22 @@ async function checkPlace() {
     for (const le of [true, false]) {
         const t = tiff(le), src = photo([jfif, ex(t), seg(0xe1, XMP), seg(0xed, Buffer.from('Photoshop 3.0\0CityCanary'))], Buffer.concat([photo([ex(tiff(le))]), Buffer.from('ftypmp4 +44.8114+020.4590/')]));
         const { x, any } = run(src), at = 2 + jfif.length + 4 + 6, g = x.subarray(at, at + t.length), d = ifd0(g);
-        ok(any && x.length === src.length && d['112'] === 6 && !('8825' in d) && d['8769'] === 120 && d.a000 === 0x01020304 && d.next === 300 && Object.keys(d).length === 5 && zero(g.subarray(160, 222)) && zero(g.subarray(230, 278)),
-            '14 a JPEG (' + (le ? 'II' : 'MM') + '): the place is out of EXIF, the orientation, the other fields and the length stay', d);
-        ok(g.subarray(100, 112).equals(t.subarray(100, 112)) && g.subarray(120, 160).equals(t.subarray(120, 160)) && g.subarray(278).equals(t.subarray(278)), '14 ... nothing else of EXIF is touched');
+        ok(any && x.length === src.length && d['112'] === 6 && !('8825' in d) && d['8769'] === 120 && d['10f'] === 100 && d.next === 0 && Object.keys(d).length === 4 && zero(g.subarray(160)),
+            '14 a JPEG (' + (le ? 'II' : 'MM') + '): the place is out of EXIF with every field and block that is not known, the orientation, the camera, the Exif block and the length stay', d);
+        ok(g.subarray(100, 112).equals(t.subarray(100, 112)) && g.subarray(120, 134).equals(t.subarray(120, 134)), '14 ... what stays is as it was');
         const s = x.toString('latin1'), p0 = at + t.length, frame = src.indexOf(Buffer.from([0xff, 0xc0])), stop = src.indexOf(Buffer.from([0xff, 0xd9]), frame) + 2;
         ok(!/GPS|xmpmeta|Photoshop|CityCanary|44\.8|ftyp/.test(s) && zero(x.subarray(p0 + 4, p0 + 4 + XMP.length)) && x.subarray(frame, stop).equals(src.subarray(frame, stop)) && zero(x.subarray(stop)) && stop < src.length - 100, '14 ... XMP, Photoshop\'s block and what follows the picture are wiped, the picture is the same');
         ok(run(x).x.equals(x), '14 ... a second time changes nothing');
     }
-    const plain = photo([jfif, ex(tiff(true, (u16, u32) => { u16(3, 8); u32(0, 46); }))]);
+    const plain = photo([jfif, ex(tiff(true, (u16, u32, b) => { u16(3, 8); b.fill(0, 46, 100); b.fill(0, 134); }))]);
     ok(run(plain).x.equals(plain) && !run(photo([jfif])).any && !run(gif(5, 5)).any && !run(pdf()).any && !run(Buffer.alloc(0)).any && !run(Buffer.from([0xff, 0xd8])).any, '14 without a place nothing changes; a GIF and a PDF go as they are');
     // blocks that cannot be parsed: wiped whole, never an error, never long
     const spoilt = {
-        'no byte order': (u16, u32, b) => b.write('XX', 0), 'IFD0 past the end': (u16, u32) => u32(0xfffffff0, 4), 'IFD0 of 65535 entries': (u16) => u16(65535, 8), 'the place past the end': (u16, u32) => u32(5000, 54),
+        'no byte order': (u16, u32, b) => b.write('XX', 0), 'IFD0 past the end': (u16, u32) => u32(0xfffffff0, 4), 'IFD0 of 65535 entries': (u16) => u16(65535, 8), 'IFD0 on the header': (u16, u32) => u32(4, 4)
+    };
+    // a place that cannot be parsed does not matter: nothing of it is kept, and the paper is upright
+    const odd1 = {
+        'the place past the end': (u16, u32) => u32(5000, 54),
         'the place at the edge': (u16, u32) => u32(399, 54), 'a place of 60000 entries': (u16) => u16(60000, 160), 'a value past the end': (u16, u32) => u32(395, 194), 'a value of 4 GB': (u16, u32) => u32(0xffffffff, 190),
         'an unknown type': (u16) => u16(99, 188), 'two places': (u16) => u16(0x8825, 34)
     };
@@ -1454,6 +1533,28 @@ async function checkPlace() {
         const t = tiff(true, spoilt[name]), src = photo([ex(t), jfif]), { x, any, ms } = run(src);
         ok(any && zero(x.subarray(6, 12 + t.length)) && x.subarray(12 + t.length).equals(src.subarray(12 + t.length)) && ms < 500, '14 EXIF with ' + name + ': wiped whole, the rest stays', ms);
     });
+    Object.keys(odd1).forEach((name) => {
+        const t = tiff(true, odd1[name]), src = photo([ex(t), jfif]), { x, any, ms } = run(src), g = x.subarray(12, 12 + t.length), d = ifd0(g);
+        ok(any && d['112'] === 6 && !('8825' in d) && zero(g.subarray(160)) && x.subarray(12 + t.length).equals(src.subarray(12 + t.length)) && ms < 500, '14 EXIF with ' + name + ': the place is gone, the orientation stays', d);
+    });
+    // the corners where a phone or a program puts the place besides EXIF's own block
+    const M = Buffer.from('LAT11.1111,LON22.2222'), bare = (b) => !b.includes(M) && !b.includes('LAT11');
+    const list = (es, next) => { const b = Buffer.alloc(6 + 12 * es.length); b.writeUInt16LE(es.length, 0); es.forEach(([tag, type, n, v], i) => { b.writeUInt16LE(tag, 2 + 12 * i); b.writeUInt16LE(type, 4 + 12 * i); b.writeUInt32LE(n, 6 + 12 * i); b.writeUInt32LE(v, 10 + 12 * i); }); b.writeUInt32LE(next || 0, 2 + 12 * es.length); return b; };
+    const T = (...p) => ex(Buffer.concat([Buffer.from('II*\0\x08\0\0\0', 'latin1'), ...p]));
+    const corners = {
+        'content credentials (APP11)': seg(0xeb, Buffer.concat([Buffer.from('JP\0\x01', 'latin1'), M])), 'a comment': seg(0xfe, M), 'a second picture\'s index (APP2)': seg(0xe2, Buffer.concat([Buffer.from('MPF\0'), M])),
+        'XMP inside EXIF': T(list([[700, 1, M.length, 26]]), M), 'a place on the small picture\'s block': T(list([[0x112, 3, 1, 1]], 26), list([[0x8825, 4, 1, 44]]), list([[0x1c, 7, M.length, 62]]), M),
+        'a place on the Exif block': T(list([[0x8769, 4, 1, 26]]), list([[0x8825, 4, 1, 44]]), list([[0x1c, 7, M.length, 62]]), M), 'the maker\'s own block': T(list([[0x8769, 4, 1, 26]]), list([[0x927c, 7, M.length, 44]]), M),
+        'a description': T(list([[0x10e, 2, M.length, 26]]), M), 'a stray byte before XMP': Buffer.concat([jfif, Buffer.from([0]), seg(0xe1, Buffer.concat([XMP, M]))]), 'the small picture of JFIF': seg(0xe0, Buffer.concat([jfif.subarray(4), M]))
+    };
+    Object.keys(corners).forEach((name) => {
+        const src = photo([corners[name], jfif]), { x } = run(src), at = src.indexOf(Buffer.from([0xff, 0xc0]));
+        ok(bare(x) && x.length === src.length && x.subarray(at).equals(src.subarray(at)), '14 the place in ' + name + ': wiped, the picture stays');
+    });
+    const icc = photo([jfif, seg(0xe2, Buffer.from('ICC_PROFILE\0\x01\x01colours')), seg(0xee, Buffer.from('Adobe\0\x64\0\0\0\0\x01', 'latin1'))]);
+    ok(!run(icc).any && run(icc).x.equals(icc), '14 a colour profile and Adobe\'s head stay');
+    const body = [png(640, 480, 33), chunk('IDAT', Buffer.from('data')), chunk('IEND', Buffer.alloc(0))];
+    ok(bare(run(Buffer.concat([body[0], chunk('caBX', M), body[1], body[2]])).x) && run(Buffer.concat([...body, M])).x.equals(Buffer.concat([...body, Buffer.alloc(M.length)])), '14 a PNG: content credentials and what follows its end are wiped');
     const loops = { 'a place that is IFD0 itself': (u16, u32) => u32(8, 54), 'values that lie on IFD0': (u16, u32) => { u32(8, 194); u32(8, 218); }, 'a place that starts inside the pointer to it': (u16, u32) => u32(53, 54), 'IFD0 that follows itself': (u16, u32) => u32(8, 70) };
     Object.keys(loops).forEach((name) => {
         const t = tiff(false, loops[name]), src = photo([ex(t), jfif]), { x, any, ms } = run(src);
@@ -1550,7 +1651,7 @@ const jobOf = (n, more) => Object.assign({
 
 async function checkLocal() {
     const d0 = DIRS.length;
-    try { await localChecks(); } finally { DIRS.slice(d0).forEach(unlock); }            // also when a check throws
+    try { await localChecks(); await keptChecks(); } finally { DIRS.slice(d0).forEach(unlock); }            // also when a check throws
 }
 
 async function localChecks() {
@@ -1933,6 +2034,67 @@ async function localChecks() {
 
 /* ---------------- 16. a paper looked over in the app: his words, more pages (0.42.0) ---------------- */
 
+/** A paper from the app is in no other place: it waits for as long as it takes, and its end can be answered with «удали». */
+async function keptChecks() {
+    const s = await scene(), folder = path.join(s.out, 'papers'), byUp = (id) => s.jobs().find((j) => j.up === id) || {};
+    await s.start();
+    s.cl.read.push(...Array(40).fill(err(529, 'overloaded_error')));
+    const id = hand(s, [jpg(640, 480)]);
+    await until(() => byUp(id).why === 'busy');
+    NOW += 20 * DAY;
+    await until(() => byUp(id).next > NOW);
+    await s.quiet();
+    const long = byUp(id).state;
+    s.cl.read.length = 0;
+    NOW = byUp(id).next + 1;
+    ok(long === 'new' && await until(() => byUp(id).state === 'read'), '15 a paper from the app after 20 days without Claude: it still waits, and is read when he is back', [long, byUp(id)]);
+    // out/papers takes nothing: no fault of the page's
+    fs.chmodSync(folder, 0o500);
+    const id2 = hand(s, [jpg(640, 480)]), u = s.photo(), tries = () => [byUp(id2), s.jobs().find((j) => j.u.indexOf(u.update_id) >= 0) || {}];
+    await until(() => tries().every((j) => j.why === 'disk'));
+    for (let i = 0; i < 12; i++) { NOW += 2 * HOUR; await s.quiet(); }
+    const held = tries().map((j) => [j.state, j.bills]);
+    fs.chmodSync(folder, 0o700);
+    NOW += 2 * HOUR;
+    ok(JSON.stringify(held) === '[["new",0],["new",0]]' && await until(() => tries().every((j) => j.state === 'read')), '15 out/papers takes nothing for a day: both wait, nothing is billed, and they are read when it does', [held, tries()]);
+    // «удали» as an answer to our word that it could not be read
+    s.cl.read.push(msg([]));
+    const k = s.tg.said().length, id3 = hand(s, [jpg(640, 480)]);
+    await until(() => byUp(id3).state === 'failed' && byUp(id3).told === byUp(id3).why && Number.isInteger(byUp(id3).mid));
+    const mid = byUp(id3).mid, n3 = byUp(id3).n;
+    s.text('удали', { message_id: mid });
+    ok(s.tg.said().length === k + 1 && await until(() => s.jobs().some((j) => j.del && j.of === n3)), '15 «удали» as an answer to «не прочитан»: that paper is deleted', s.jobs().slice(-2));
+    await endLocal(s);
+}
+
+/** The caption of a photo that he forwarded is somebody else's; a page added to an old paper gets a number that no page had. */
+async function checkOthers() {
+    const s = await scene(), w = () => s.cl.of('read').pop().body.messages[0].content.pop().text;
+    await s.start();
+    s.photo({ caption: 'пробег 180000', forward_origin: { type: 'user', date: 1 } });
+    await s.settled(1);
+    const w1 = w(), n = s.last().n;
+    ok(s.last().fwd === true && /<forwarded_caption>\nпробег 180000\n<\/forwarded_caption>/.test(w1) && /not the owner's words/.test(w1) && !/owner_note/.test(w1), '11 the caption of a forwarded photo is not given as the owner\'s words', w1);
+    s.photo({ forward_origin: { type: 'user', date: 1 }, caption: 'исправь на 5', reply_to_message: await s.sent('paper-' + n) });
+    await s.settled(2);
+    const w2 = w();
+    ok(s.last().of === n && s.last().fwd === true && /<forwarded_caption>\nисправь на 5\n/.test(w2) && !/owner_correction/.test(w2), '11 ... nor as his correction when it is added to a paper', w2);
+    s.photo({ caption: 'моё' });
+    await s.settled(3);
+    ok(!('fwd' in s.last()) && /<owner_note>\nмоё\n/.test(w()), '11 ... his own caption is as it was');
+    // the job of page two is gone from the list, the receiver knows of two pages
+    await s.b.close();
+    const d = s.disk();
+    d.papers = d.papers.filter((j) => j.of !== n);
+    fs.writeFileSync(path.join(s.out, 'papers.json'), JSON.stringify(d));
+    fs.writeFileSync(path.join(s.dir, 'in', 'now.json'), JSON.stringify({ v: 1, papers: [{ n, last: n, pages: 2, note: null, list: [{ k: 1, paper: Paper.clean({ papers: [FUEL] }, NOW).papers[0], typed: [] }] }] }));
+    await s.start();
+    s.photo({ reply_to_message: await s.sent('paper-' + n) });
+    await until(() => s.jobs().some((j) => j.of === n && j.state === 'read'));
+    ok(s.last().pages[0].name === n + '-3.jpg', '11 a page added to an older paper is numbered above every page that is known', s.last().pages);
+    await s.end();
+}
+
 async function checkLooked() {
     const d0 = DIRS.length;
     try { await lookedChecks(); } finally { DIRS.slice(d0).forEach(unlock); }
@@ -2219,7 +2381,7 @@ async function main() {
     const t0 = Date.now();
     const watchdog = setTimeout(() => { console.log('FAIL papers_bridge_check did not finish in 300 s'); process.exit(1); }, 300000);
     watchdog.unref();
-    const all = [checkParts, checkOff, checkPhoto, checkAlbum, checkFiles, checkChat, checkCrash, checkHttp, checkAnswers, checkLimit, async () => { await checkFix(); await checkBefore(); await checkAdded(); }, checkKeep, checkSecrets, checkPlace, checkLocal, checkLooked, checkSaid];
+    const all = [checkParts, checkOff, checkPhoto, checkAlbum, checkFiles, checkChat, checkCrash, checkHttp, checkAnswers, checkLimit, async () => { await checkFix(); await checkBefore(); await checkAdded(); await checkOthers(); }, checkKeep, checkSecrets, checkPlace, checkLocal, checkLooked, checkSaid];
     try { for (let i = 0; i < all.length; i++) if (want(i + 1)) { NOW = T0; await all[i](); } } finally { rmAll(); }
     ok(!NET_BAD.length, 'the network fuse: nothing but 127.0.0.1', NET_BAD);
     console.log((failed ? 'FAIL' : 'ok') + ' papers_bridge_check: ' + passed + ' passed, ' + failed + ' failed (' + ((Date.now() - t0) / 1000).toFixed(1) + ' s)');

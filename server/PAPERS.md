@@ -55,10 +55,11 @@ All in `.env`; the first three reach only the `tg` container (compose empties `R
   over https and nowhere else. Never a trip, a place, the car's id, the mileage from the trips, the chat id. Telegram has the photo too: he sent it there.
   **A paper from the app is never at Telegram**: its pages go from the phone to this server and from it to Anthropic; only the answer about it is in the chat, when one is bound.
 - **The place of the shot.** A picture sent as a file keeps its metadata, and a phone writes there where it was taken. Claude does not get them, but the request would hold them. So
-  `tg/exif.js` takes out of every picture what can name the place, before a page is stored or sent; the picture itself is untouched. Out go, in a JPEG: the GPS block of EXIF; the whole of XMP, of any
-  other APP1 and of APP13; everything after the end of the picture (a phone's video or second picture). In a PNG: `eXIf` and the text chunks. In a WebP: EXIF and XMP.
-  **What stays**: in a JPEG the rest of EXIF (the orientation, the camera, the time, the maker's own block, which is not looked into; an EXIF block that cannot be
-  parsed goes whole) and the other segments (a colour profile, a comment). A GIF and a **PDF go as they are**, with all their own metadata (author, program, dates). And whatever can be seen in the picture.
+  `tg/exif.js` keeps of every picture what is known to be harmless and wipes the rest, before a page is stored or sent; the picture itself is untouched. In a JPEG stay the picture's own segments, the
+  plain JFIF and Adobe heads, the colour profile, and of EXIF the orientation, the resolution, the camera's name, the time (without its zone) and the exposure. Everything else goes, wherever it hides:
+  the GPS block, the small picture's block, the maker's own, XMP, descriptions and comments, content credentials (C2PA), an index of further pictures, and what follows the end of the picture (a phone's video or
+  second picture). An EXIF block that cannot be parsed goes whole. In a PNG and a WebP the chunks that draw the picture stay, the others go.
+  A GIF and a **PDF go as they are**, with all their own metadata (author, program, dates). And whatever can be seen in the picture.
   The phone app does more before a page leaves the phone: it draws every picture anew as a JPEG of at most 2400 pixels, so nothing of the camera's metadata comes along but the colour space and the
   size (no place, no camera, no time); the bridge's scrub runs over it all the same. A PDF from the app goes as it is too.
 - What Anthropic does with it, by its documentation (December 2026,
@@ -73,7 +74,7 @@ All in `.env`; the first three reach only the `tg` container (compose empties `R
   60 days after the photo came, or with the paper, also while Telegram is switched off (then at the start and every 5 min). A copy of `data/` made before (README «Резервная
   копия») still has a deleted paper. The log has no word, sum, seller or file name of a paper.
 - **A paper is a stranger's text.** The prompt says that nothing printed there is an instruction, the request has no tools, the answer can only be the JSON of the
-  schema, and of that only plausible numbers, known codes and short plain lines (no control characters, no links with a scheme, `www.` or `t.me/`; a bare name such as `shop.eu` can stay) are taken, twice: by the bridge and by
+  schema, and of that only plausible numbers, known codes and short plain lines (no control characters, no links with a scheme, `www.`, `t.me/` or `telegram.me/`, whatever stands right before them; a bare name such as `shop.eu` can stay) are taken, twice: by the bridge and by
   the receiver.
 
 ## Cost
@@ -119,6 +120,12 @@ known: no photo is lost and none is read twice. Only the `file_id` is kept then;
   told to send the next one as a reply too. It is a paper of its own after all when the one replied to was deleted, when nothing of it could be read (`alone`), or when its pages are gone here (60 days, or over 60 papers ago).
 - **«удали»** («удалить», «убери», «delete»; any case, in quotation marks, with a full stop or «!», and with это, его, фото, пожалуйста after it: «Удали!», «удали, пожалуйста»): a job with `del`, no
   request. All papers of that photo go, and what of it is still waiting. It works without a key too. With any other word after it («удали строку про щётки», «удали чек») it is a correction.
+  «Удалил» is said only of what was here: the receiver keeps the numbers of all the answers about a photo (`was` in its record), so a reply to an old one finds the paper after the bridge has forgotten it; else «Не нашёл у себя этот документ, удалять нечего…».
+  «удали» as a reply to «… не прочитан» takes that photo away too (`mid` in the job).
+- **Whose numbers** (0.50.0): `w` in a job says of which bot and chat the numbers in `u` and `pages` are, `mw` the same of `mid` (REPORTS.md «The bridge»). After a new token or a move to another chat a reply is never taken for one to an older paper.
+- **A forwarded photo**: its caption is its author's. The job has `fwd`, the request puts the words between `<forwarded_caption>` and says that they are not the owner's; as an addition to a paper they correct nothing.
+- **What a correction drops.** A reading that names fewer papers of a photo than before takes the others away, and the answer says which («Убрал запись «…»: при новом чтении на фото не нашлось»); one with something that he typed stays, what he typed is nowhere else.
+- **A page's number** goes to no other page: it is counted above every page that either side knows, a job is not cut while its paper has a new one, and a page that comes under the name of another one that we have is kept beside it under the next number.
 - At most 200 jobs wait; past that «Уже много фото ждут чтения, пока больше не беру».
 
 ### From the app
@@ -136,10 +143,11 @@ folder: it writes, renames and removes nothing in it.
   same checks (the first bytes, 7 MB and 8000 pixels for a picture, the place of the shot) and the same name `out/papers/<n>-<i>.<ext>`. A page that is missing, is a link or has
   another size than the manifest says: `gone`, «файл пропал на сервере, отправьте ещё раз». Any other trouble of the disk: `disk`, tried again like a download that failed,
   once said as «Не могу прочитать файл на сервере. Попробую ещё».
-- **Who removes what.** Once the job names all its pages (it has its own copies; the names reach the disk in one write with `bills`) or has ended, the receiver writes the
-  id into `papers/uploads.json` and only then removes the manifest and the pages (`handed`, at every look at `out/papers.json`). Until then the bridge never cuts that job
+- **Who removes what.** The phone deletes its copy at the 201, so the receiver keeps its own until the paper is read or the owner deletes it (0.50.0). When the job is `read` and its records stand in `papers/index.json`, the receiver writes the
+  id into `papers/uploads.json` and only then removes the manifest and the pages (`handed`, before and after the new jobs of every look at `out/papers.json`). When it has failed, the pages go first into `papers/unread/<n>-<i>.<ext>` with `<n>.json` (when, why, his note):
+  «Документы» on the site shows them under «Не прочитано» until he deletes them there, with «удали» in the chat or by the upload's id in the app (APP.md). Until the manifest is gone the bridge never cuts that job
   (`tidy`): a manifest without a job means «never taken», so nothing is taken twice and nothing paid twice, but for a list of the bridge that was lost («A broken list»). A crash on either side leaves files that the next look or sweep
-  removes; pages that no «send» followed go after 24 hours, a manifest the bridge never took after 14 days.
+  removes; pages that no «send» followed go after 24 hours. A paper that the bridge never took stays; words that it never took go after 14 days. His words about a record that was said go as soon as the bridge has the job, as before (VOICE.md).
 - **The bounds.** At most 20 jobs of the app wait (of the 200); the manifests past that stay where they are, and the receiver refuses new papers. The month has one limit for
   the app and the chat, `RECV_CLAUDE_USD`; once it is reached the receiver takes no new paper from the app (by `status.json`), and the phone keeps it until the next month. In the chat the limit is told only when a photo from there waits too.
   His words and added pages from the app count as papers in all of this.
@@ -245,15 +253,16 @@ held against the wordings that the docs give, in memory, and nothing but one wor
 
 - **Bounds.** `bills` (3) of a job and the price in `spent` are saved **before** the request and taken back only by an answer that says it was not billed: a crash loop counts too much, never too little. A try that
   cost nothing never ends a job. `tries` is saved before every try too and held at 6 by every one that comes back: only crashes one after another bring it to 8, the end.
-- **How long.** A job waits up to 14 days, and 35 once he was told of the month's limit, his corrections of that photo too: they are read in the next month. Then «Так и не вышло прочитать…».
+- **How long.** A job waits up to 14 days, and 35 once he was told of the month's limit, his corrections of that photo too: they are read in the next month. Then «Так и не вышло прочитать…». A paper from the app has no such end: it is nowhere else. A folder that takes no page (`disk`) is no try and no fault of the page's.
 - **A rest** (`money`, `account`, `key`, `model`; `limit`: the month's own) uses up no try. The owner is told why once for all that wait; `knows` in a job lists the reasons he was told of, none is said twice for it. A restart ends a rest (new settings), and so does the
   next month for `limit`. A job that was refused for money goes behind the others when the rest is over: a guard, should the refusal be its own after all.
 - Failures are told by the bridge itself, for a day; what was read is answered by the receiver, through the queue. A correction that could not be read gets «Поправку не вышло прочитать, напишите её ещё раз ответом на то же
   сообщение»: the paper itself stands, and a photo sent again would be a second one. When nothing of that photo was ever read, he is asked for the photo again.
-- **A broken list.** An `out/papers.json` that cannot be read at the start becomes `papers.json.bad` (the last one is kept). A new list begins with the month's money from `status.json`; he is told once «Список фото, которые
+- **A list that the disk does not give** (no rights, an I/O error) is no broken one: nothing is taken, written, renamed or removed, `status.json` says `on: false` (so the phone keeps its papers), a photo in the chat gets «не могу сохранить…», and it is tried again every minute.
+- **A broken list.** An `out/papers.json` that is broken at the start becomes `papers.json.bad` (the last one is kept). A new list begins with the month's money from `status.json`; he is told once «Список фото, которые
   ждали чтения, на сервере повреждён. Если я на какое-то не ответил, пришлите его ещё раз». While the `.bad` is there, pages of no job stay until their paper is deleted or 60 days pass.
   The papers of the phone app are not lost with the list: a hand-over that still stands in `in/up` becomes a job of the new list (the phone has no copy any more, so reading
-  again is the safer side). The price: one that the lost list had read already, with the hand-over not removed yet (the receiver does that at its next look, seconds later; longer
+  again is the safer side). The price: one that the lost list had read already, with the hand-over not removed yet (the receiver does that when it has filed the paper, seconds later; longer
   only while it is down), is read and paid a second time, inside `bills` and the month, and filed a second time if the first reading had been filed.
 - «печатает…» while it works. One job at a time, the oldest first.
 
@@ -286,7 +295,7 @@ queue or `sent.json` has it, the job noted as done and told to the bridge (`tg/i
 - **The table of the car's state** (0.43.0, HEALTH.md) is counted from these records. A change of them is compared before and after, and what it changed is said in one line: in the answer in Telegram, in the app's, and in the record (`table`) for the paper's card.
 - **Records of before 0.43.0** stay as they are, not a byte is rewritten, and nothing of them is read again: a request costs money. They have no `until`; he can type it. In a record on the disk `services` has only the works that 0.42.0 knows; when there are others anywhere in the record the whole list is beside each, `works` (`paper.js stored`, `restored`; HEALTH.md «Back to 0.42.0»).
 - **The car**: that of the refuel, else the one that drove last.
-- **`index.json` lost**: made again from the bridge's file, without an answer to photos over a day old. The price of a photo that the bridge has forgotten too stays in `prices.json`, until a new receipt of that refuel takes its place. One that cannot be read now is never written over; a broken one is kept as `index.json.bad`. The file is read up to 32 MiB and never written past 28 (`savePapers`; edits by hand stop at 20): a change that would make it longer is refused and the file on the disk stays.
+- **`index.json` lost**: made again from the bridge's file, without an answer to photos over a day old. The price of a photo that the bridge has forgotten too stays in `prices.json`, until a new receipt of that refuel takes its place. One that cannot be read now is never written over; a broken one is kept as `index.json.bad`, for 60 days (`lib/bad_files.js`; the bridge's broken `papers.json` likewise): a paper that he deletes goes out of it as well, blanks in its place, so that the rest can still be mended. The file is read up to 32 MiB and never written past 28 (`savePapers`; edits by hand stop at 20): a change that would make it longer is refused and the file on the disk stays.
 
 ### What the owner typed
 
@@ -381,6 +390,7 @@ data/tg/in/papers.json           R  { v: 1, seen: n, gone: [n] }                
 data/tg/in/up/<id>-<i>.<jpg|pdf> R  a page of a paper from the phone app, as the phone sent it (0600; the folder 0700); the bridge only reads here
 data/tg/in/now.json              R  { v: 1, papers: [{ n, last, pages, note, list: [{ k, paper, typed: [field] }] }] }     how the papers stand that he changed by hand, or that a correction from the app is under way for; at most 100 photos, 3 MiB
 data/tg/in/up/<id>.json          R  { v: 1, id, at, note, pages: [{ ext, size }], of?, k?, said?, say? }  the manifest, written last: the hand-over. Removed by the receiver, the manifest first. say: { text, at, tz, me, recent, cars, mine }, the only place of his words; said: a correction of a record that was said (then v: 2)
+data/papers/unread/              R  <n>-<i>.<jpg|pdf> and <n>.json { v: 1, n, up, at, why, note, of }: papers from the app that could not be read, until he deletes them
 data/papers/uploads.json         R  { v: 1, ups: [{ id, at, say?, bad?, set? }] }                  the ids whose hand-over was removed: 60 days, at most 2000 (say: true, something said: counted apart); uploads.json.bad: the last broken one
 data/papers/up_by.json           R  { v: 1, by: { id: phone } }                                    whose the papers on their way and those of the last day are (APP.md «Several phones»)
 data/papers/me.json              R  { v, tone, adapt, asked, loose, lines, grown, ids, salt, seen }     how he is talked to and what is remembered of him (VOICE.md); me.json.bad: the last broken one
@@ -407,7 +417,7 @@ The bridge reads `in/up` the same way: a manifest up to 64 KiB with every field 
 
 Behind the login like the rest (API.md):
 
-- `GET /papers`: «Документы», in both looks. `GET /ui/api/papers[?m=<code>]`:
+- `GET /papers`: «Документы», in both looks. `GET /ui/api/papers[?m=<code>]` (and `unread: [{ id, sentText, why, note, pages }]` when there are photos of the app that could not be read; the phone's answer has no such member):
 
 ```
 { state: { on, why: '<words>' | null, month: '1,24 $ из 10 $' | null, seen: the bridge ever ran },      on with a why: photos wait
@@ -419,7 +429,7 @@ Behind the login like the rest (API.md):
 
   `why` is first of all Telegram's own: «Telegram выключен», or «мост Telegram не отвечает» when the bridge's status is over 15 min old; both looks then link to `/tg`.
   The phone app's `GET /api/app/v1/papers` is this answer with more fields (APP.md): `send`, `waiting`, `choices`, and in each paper what looking it over needs; the site's has none of them: it shows a paper with what he typed and without the warnings he confirmed, corrects nothing itself, and a paper from the app is shown here like any other.
-- `GET /ui/papers/<n>-<i>.<ext>`: a page from `papers/files`; `Content-Security-Policy: default-src 'none'; sandbox`, `private, max-age=86400`, a PDF as an attachment.
+- `GET /ui/papers/<n>-<i>.<ext>`: a page from `papers/files`; `Content-Security-Policy: default-src 'none'; sandbox`, `private, no-store`, a PDF as an attachment.
 - `POST /papers/delete` (`id`): the record, its price, and the photos when no other paper of them is left; 303 to `/papers?m=` `deleted`, `nopaper`, `norep` or `error`. Both looks ask first («Вернуть будет нельзя»); the old one does it without a script, in a `<details>`.
 - `GET /ui/api/car` has `service: null | { oil: { dateText, odo, ago, next, left, leftDays, est } | null, last: [{ label, dateText, odo, ago, next, left, leftDays }] }`: ready texts or null (`dateText`: no date on the paper; `left`
   «−150 км»: overdue), `leftDays` a number or null: days till the date of the next one, 0 today, below 0 overdue; `est`: the mileage is by the trips. `GET /ui/api/tg` has `papers`, the same object as `state` above.
@@ -432,7 +442,7 @@ Behind the login like the rest (API.md):
   answer»), else the network's; req: its request id, for Anthropic's support; ms, pages, tries), once at the start for a setting that was not understood (why `setting`, name), `tg_cmd` with kind `paper`, or `other` for a video or a voice.
   An error's own text is never logged: it can quote the request. `tg_faults`: a question about fault codes: result `ok`, `refused`, `bad` (an answer of no use), `lost`, `again` or `error`, `n` codes, `left` those that no page explains; never a code.
 - Receiver: `report_papers` (n, kind `photo`, `correction`, `added`, `site`, `page`, `say` (something said), `edit` (typed in the app) or `ok` (confirmed; n: how many), result `saved`, `deleted`, `gone`, `late`, `empty`, `skip` or `error`, why, reason); for the hand-overs of the app's papers
-  kind `upload` with result `handed` (the bridge has them), `old` (a manifest the bridge never took, removed after 14 days) or `error` (reason); and `app_upload` and `app_paper`, a line a request of the app (APP.md «Never logged»).
+  kind `upload` with result `handed` (filed, or put aside), `old` (taken back by the owner, or something said that the bridge never took, removed after 14 days) or `error` (reason); and `app_upload` and `app_paper`, a line a request of the app (APP.md «Never logged»).
   Never an upload's id, its note or a file's name, on either side, nor a word of what was said or how long it was.
 
 `docker compose logs tg | grep tg_paper` is the place to look when photos wait and the owner sees no reason: for a `status` 400 `code` says it: `workspace` (the key's scope), `retention`, `limit`, `credit`, or the part of our request that was

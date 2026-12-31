@@ -1527,7 +1527,7 @@ const HELPER_BINDS = {
     tg: [['/data/tg', '/data/tg', false]],
     cardata: [['/data/cardata', '/data/cardata', false], ['/data/cardata/in', '/data/cardata/in', true], ['/keys', '/bmw-keys', false]],
 };
-const HELPER_KEYS = ['build', 'command', 'restart', 'depends_on', 'environment', 'volumes', 'read_only', 'tmpfs', 'cap_drop', 'security_opt', 'mem_limit',
+const HELPER_KEYS = ['build', 'command', 'restart', 'depends_on', 'networks', 'environment', 'volumes', 'read_only', 'tmpfs', 'cap_drop', 'security_opt', 'mem_limit',
     'healthcheck', 'stop_grace_period', 'logging'];
 
 /** The problems of helper service h in compose c ([] when it is as §6.1 says). */
@@ -1536,7 +1536,7 @@ function helperProblems(c, h) {
     if (!s) return ['no service ' + h];
     const keys = Object.keys(s);
     const extra = keys.filter((k) => HELPER_KEYS.indexOf(k) < 0), missing = HELPER_KEYS.filter((k) => keys.indexOf(k) < 0);
-    if (extra.length) bad.push('keys not allowed: ' + extra.join(','));        // env_file, ports, expose, networks, privileged, ...
+    if (extra.length) bad.push('keys not allowed: ' + extra.join(','));        // env_file, ports, expose, privileged, ...
     if (missing.length) bad.push('keys missing: ' + missing.join(','));
     const sub = (k) => (s[k] ? s[k].sub.slice().sort().join('|') : '');
     const val = (k) => (s[k] ? s[k].value : '');
@@ -1544,6 +1544,7 @@ function helperProblems(c, h) {
     if (val('command') !== want.command) bad.push('command: ' + val('command'));
     if (val('restart') !== 'unless-stopped') bad.push('restart: ' + val('restart'));
     if (sub('depends_on') !== '- receiver') bad.push('depends_on: ' + sub('depends_on'));
+    if (sub('networks') !== '- helpers' || c.svc.receiver.networks) bad.push('networks: ' + sub('networks'));          // out of the receiver's reach, and it out of theirs
     if (sub('environment') !== want.env.slice().sort().join('|') || val('environment')) bad.push('environment: ' + sub('environment'));
     if (sub('volumes') !== want.volume.slice().sort().join('|') || val('volumes')) bad.push('volumes: ' + sub('volumes'));
     if (val('read_only') !== 'true') bad.push('read_only: ' + val('read_only'));
@@ -1591,7 +1592,7 @@ const WEB_COPIES = [
 const IGNORE_LIST = ['*', '!server/receiver.js', '!server/lib', '!server/cams', '!server/tg', '!server/cardata', '!shared', '!server/web', '!kit/runtime',
     '!apps/cat_clusters/app.json', '!apps/cat_clusters/NOTICE', '!apps/cat_clusters/panel/fonts',
     'shared/cluster_render_client.js',
-    'server/.env', 'server/.env.*', 'server/data', '**/dtc_db.pack', '**/diagnostic-full*.json', '**/ru.idx', '**/node_modules', 'server/web/dist', 'server/web/dev', 'server/web/*.md'];
+    'server/.env', 'server/.env.*', 'server/data', '**/.env', '**/.env.*', '**/keep.json*', '**/look.json', '**/*.bad', '**/dtc_db.pack', '**/diagnostic-full*.json', '**/ru.idx', '**/node_modules', 'server/web/dist', 'server/web/dev', 'server/web/*.md'];
 
 function checkDeployFiles() {
     const SRV = path.join(ROOT, 'server');
@@ -1643,22 +1644,27 @@ function checkDeployFiles() {
     const rdm = read('README.md');
     const nginx = (/```nginx\n([\s\S]*?)```/.exec(rdm) || [])[1] || '';
     // ... and an own nginx needs the same rule by hand; Caddy reads its file at its start only, so the update has one more step
-    ok(/^ {4}client_max_body_size 2m;$/m.test(nginx) && /location = \/api\/app\/v1\/upload\/page \{[^}]*client_max_body_size 16m;[^}]*access_log off;[^}]*proxy_pass http:\/\/127\.0\.0\.1:8080;[^}]*proxy_request_buffering off;[^}]*\}/.test(nginx) &&
+    ok(/^ {4}client_max_body_size 2m;$/m.test(nginx) && /^ {4}access_log off;.*$/m.test(nginx) && /^ {4}error_log \S+ crit;/m.test(nginx) && !/access_log (?!off)/.test(nginx) && /location = \/api\/app\/v1\/upload\/page \{[^}]*client_max_body_size 16m;[^}]*proxy_pass http:\/\/127\.0\.0\.1:8080;[^}]*proxy_request_buffering off;[^}]*\}/.test(nginx) &&
         /0\.40\.0[^\n]*`docker compose restart caddy`/.test(rdm),
-        '15 README: the nginx example has that path with 16 MB, out of its log, passed on unbuffered, 2 MB for the rest; the update to 0.40.0 names the restart of Caddy');
+        '15 README: the nginx example has that path with 16 MB, no address in any of its logs, passed on unbuffered, 2 MB for the rest; the update to 0.40.0 names the restart of Caddy');
     ok(/^\s*header Strict-Transport-Security "max-age=31536000"$/m.test(cfCode) && /^\s*add_header Strict-Transport-Security "max-age=31536000" always;$/m.test(nginx) && !/includeSubDomains/.test(cfCode + nginx),
         '15 HSTS (a year, no includeSubDomains) in the Caddyfile and in the README\'s nginx example too (SEC4)');
     // compose, service by service (not slices of the text: a service moved or added must not hide another's settings)
     const cyText = read('compose.yaml'), cpText = read('compose.proxy.yaml');
     const cy = composeOf(cyText), cp = composeOf(cpText);
-    ok(cy.order.join(',') === 'receiver,cams,tg,cardata,caddy' && cy.top.join(',') === 'name,services,volumes' && !cy.odd.length &&
-        cp.order.join(',') === 'receiver,cams,tg,cardata' && cp.top.join(',') === 'name,services' && !cp.odd.length,
+    ok(cy.order.join(',') === 'receiver,cams,tg,cardata,caddy' && cy.top.join(',') === 'name,services,networks,volumes' && !cy.odd.length &&
+        cp.order.join(',') === 'receiver,cams,tg,cardata' && cp.top.join(',') === 'name,services,networks' && !cp.odd.length,
         '15 compose.yaml: receiver, cams, tg, cardata, caddy; compose.proxy.yaml: receiver, cams, tg, cardata (each file read service by service)',
         cy.order.join(',') + ' / ' + cp.order.join(',') + (cy.odd.length + cp.odd.length ? ' odd: ' + cy.odd.concat(cp.odd).join(' | ') : ''));
     const caddyPart = cy.text.caddy || '', recvPart = cy.text.receiver || '';
     ok(/RECV_DOMAIN: \$\{RECV_DOMAIN:\?/.test(caddyPart) && !/^\s*env_file/m.test(caddyPart) && /"443:443"/.test(caddyPart) && /image: caddy:2-alpine/.test(caddyPart) &&
         cy.svc.caddy && cy.svc.caddy.environment && cy.svc.caddy.environment.sub.length === 1,
         '15 compose.yaml: Caddy gets RECV_DOMAIN (required) and nothing else of .env (R5)');
+    const cs = cy.svc.caddy || {}, cSub = (k) => (cs[k] ? cs[k].sub.join('|') : '');
+    ok(cs.read_only && cs.read_only.value === 'true' && cSub('cap_drop') === '- ALL' && cSub('cap_add') === '- NET_BIND_SERVICE' && cSub('security_opt') === '- no-new-privileges:true' && cs.mem_limit && cs.mem_limit.value === '256m' && !cs.networks,
+        '15 compose.yaml: Caddy is read-only, with no capability but the low ports\', with a bound of memory', caddyPart);
+    ok(/log default \{\s*format filter \{\s*wrap json\s*fields \{\s*request>uri delete\s*request>headers delete\s*\}/.test(cfCode) && !/^\s*log\s*(\{|$)/m.test(cfCode),
+        '15 Caddyfile: no access log, and its own messages without the address of the page and without headers');
     ok(['RECV_TG_TOKEN: ""', 'RECV_CLAUDE_KEY: ""', 'RECV_BMW_CLIENT_ID: ""'].every((l) => cy.svc.receiver.environment.sub.indexOf(l) >= 0 && cp.svc.receiver.environment.sub.indexOf(l) >= 0),
         '15 compose (both files): the receiver\'s environment sets RECV_TG_TOKEN, RECV_CLAUDE_KEY and RECV_BMW_CLIENT_ID empty: env_file .env never gives the bot\'s token, the Claude key or BMW\'s Client ID to the internet-facing process (review S-3)');
     ok(/context: \.\./.test(recvPart) && /dockerfile: server\/Dockerfile/.test(recvPart) && /env_file: \.env/.test(recvPart) && /RECV_TRUST_PROXY: "1"/.test(recvPart) &&
@@ -1811,6 +1817,7 @@ function checkDocker() {
         if (!okVols) bad.push('volumes ' + JSON.stringify(vols));
         if (s.read_only !== true || (s.cap_drop || []).join() !== 'ALL' || (s.security_opt || []).join() !== 'no-new-privileges:true') bad.push('read_only/cap_drop/security_opt');
         if (s.ports || s.expose || s.network_mode || s.privileged) bad.push('ports/expose/network_mode/privileged');
+        if (Object.keys(s.networks || {}).join() !== 'helpers' || 'helpers' in (c.services.receiver.networks || {})) bad.push('networks');
         if (!s.healthcheck || s.healthcheck.disable !== true) bad.push('healthcheck');
         if (JSON.stringify(s.command) !== HELPERS[h].command.replace(/, /g, ',')) bad.push('command ' + JSON.stringify(s.command));
         if (Number(s.mem_limit) !== parseInt(HELPERS[h].mem, 10) * 1024 * 1024) bad.push('mem_limit ' + s.mem_limit);
@@ -1885,6 +1892,7 @@ function checkDocker() {
     fs.writeFileSync(path.join(ctx, 'tools', 'fixtures', 'cams', 'x.json'), '{}');
     fs.writeFileSync(path.join(ctx, 'server', '.env'), 'RECV_UI_PASS=never-in-the-image\n');
     fs.writeFileSync(path.join(ctx, 'server', '.env.bak'), 'RECV_UI_PASS=never-in-the-image\n');
+    ['lib', 'cams', 'tg', 'cardata'].forEach((d) => { ['.env', '.env.old', 'look.json', 'keep.json', 'keep.json.bad', 'x.bad'].forEach((f) => fs.writeFileSync(path.join(ctx, 'server', d, f), 'never-in-the-image\n')); });
     fs.mkdirSync(path.join(ctx, 'server', 'data', 'tg', 'out'), { recursive: true });
     fs.writeFileSync(path.join(ctx, 'server', 'data', 'keys.json'), '{}');
     fs.writeFileSync(path.join(ctx, 'server', 'data', 'tg', 'out', 'chat.json'), '{}');
@@ -1939,6 +1947,7 @@ function checkDocker() {
     if (r2) ok(r2.join(' ') === wantImg.join(' '), '15 the image (the classic builder, DOCKER_BUILDKIT=0): the same, no .env, no data/, no bmw-keys/ (SEC1)', bad(r2).join(' ') || r2.length + ' files');
     fs.unlinkSync(path.join(ctx, '.dockerignore'));
     fs.unlinkSync(path.join(ctx, 'server', 'Dockerfile.dockerignore'));
+    ['lib', 'cams', 'tg', 'cardata'].forEach((d) => { ['.env', '.env.old', 'look.json', 'keep.json', 'keep.json.bad', 'x.bad'].forEach((f) => fs.unlinkSync(path.join(ctx, 'server', d, f))); });          // (in a folder that goes in whole the ignore file alone keeps them out)
     const r3 = build(path.join(ctx, 'server', 'Dockerfile'), true, 'app', 'the Dockerfile with no ignore file');
     if (r3) {
         ok(wantImg.every((f) => r3.indexOf(f) >= 0) && !r3.some((f) => /\.env|\/data\/|bmw-keys|hud\.js|apps\/|tools\/|Dockerfile|\.md$/.test(f)) &&
@@ -2193,8 +2202,10 @@ async function checkLoginCore() {
         check('verify: NFC, a decomposed й set matches a composed one typed', comp !== deco && await P.verify(comp, hn));
 
         check('rules: 11 characters short', P.rules('a'.repeat(11), 'owner') === 'short');
-        check('rules: 12 characters fine', P.rules('a'.repeat(12), 'owner') === null);
-        check('rules: 256 fine, 257 long', P.rules('a'.repeat(256), 'owner') === null && P.rules('a'.repeat(257), 'owner') === 'long');
+        check('rules: 12 characters fine', P.rules('korova-lampa', 'owner') === null);
+        check('rules: what is tried first is refused', ['123456789012', 'password1234', 'aaaaaaaaaaaa', 'qwertyuiop12', 'P@ssw0rd2024!', '1q2w3e4r5t6y', 'abcabcabcabc', '\u043f\u0430\u0440\u043e\u043b\u044c123456', '210987654321'].every((p) => P.rules(p, 'owner') === 'weak'));
+        check('rules: a sentence, words, a random one pass', ['correct horse battery', 'kL9#vQ2x!mZp', 'made-up-pass-1234', '7391-4458-0263'].every((p) => P.rules(p, 'owner') === null));
+        check('rules: 256 fine, 257 long', P.rules('korova-l'.repeat(31) + 'ampa, 12', 'owner') === null && P.rules('a'.repeat(257), 'owner') === 'long');
         check('rules: same as the user refused', P.rules('owner-owner-1', 'owner-owner-1') === 'same_as_user');
         check('rules: control characters refused', P.rules('abcdefghijk\u0007l', 'owner') === 'control');
         check('rules: not a string', P.rules(undefined, 'owner') === 'not_text');
@@ -2569,7 +2580,7 @@ async function checkLoginCore() {
 
         const pc = S.parseCookies('a=1; __Host-cc_sid=abc; a=2;  b = 3 ; junk; =x');
         check('parseCookies: first of a name wins, spaces trimmed, junk skipped', pc.a === '1' && pc['__Host-cc_sid'] === 'abc' && pc.b === '3' && Object.keys(pc).length === 3, pc);
-        check('parseCookies: an over-long header gives nothing', Object.keys(S.parseCookies('a=' + 'x'.repeat(9000))).length === 0 && Object.keys(S.parseCookies(undefined)).length === 0);
+        check('parseCookies: ours are found behind 15 KB of another site\'s of the same domain', S.parseCookies('a=' + 'x'.repeat(15000) + '; cc_sid=' + 'y'.repeat(43)).cc_sid === 'y'.repeat(43) && Object.keys(S.parseCookies(undefined)).length === 0);
 
         check('deviceLabel', S.deviceLabel(UA_IPHONE) === 'iPhone · Safari' &&
             S.deviceLabel('Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36') === 'Mac · Chrome' &&
@@ -2857,7 +2868,52 @@ async function checkLoginCore() {
         let v4 = 0;
         for (let i = 1; i <= 25; i++) if (lw.take('192.0.2.' + (100 + i)) === 0) v4++;
         check('take: no wider bucket for IPv4', v4 === 25);
+        const night = (step, hours, ipOf) => { const end = T + hours * 3600000; let n = 0; for (let i = 0; T < end; i++, T += step) { const ip = ipOf(i); if (!lw.blocked(ip) && !lw.take(ip)) { n++; lw.fail(ip, 'owner', 'n' + i); } } return n; };
+        const wide1 = night(1500, 24, (i) => '2001:db8:dd:' + (i % 65536).toString(16) + '::1');
+        check('take: after 1000 wrong ones a day a /48 has one every 3 min, never none; another /48 goes on', wide1 > 1000 && wide1 < 1500 && lw.take('2001:db8:de:1::1') === 0, wide1);
+        T += 24 * 3600000;
+        check('take: the day after it has its 20 a minute again', night(1500, 0.1, (i) => '2001:db8:dd:' + i.toString(16) + '::1') >= 100);
         check('group: the /48 for IPv6, the address for IPv4', lw.group('2001:db8:aa:7::9') === '2001:db8:aa::/48' && lw.group('192.0.2.9') === '192.0.2.9');
+    }
+
+    /** What anybody can make the receiver write without a key (log.js PACED), and the car's limiter under a flood. */
+    function floodChecks() {
+        const out = [], log = Log.make((l) => out.push(JSON.parse(l))), real = Date.now, Auth = require(path.join(ROOT, 'server', 'lib', 'auth.js'));
+        let t = real();
+        Date.now = () => t;
+        try {
+            for (let i = 0; i < 1000; i++) { t += 10; log.warn('auth_failed', { ip: '198.51.100.7', kind: 'bearer' }); }
+            check('log: 1000 refusals of one address in 10 s are one line', out.length === 1 && out[0].ip === '198.51.100.7', out.length);
+            t += 60000; log.warn('auth_failed', { ip: '198.51.100.7', kind: 'bearer' });
+            check('log: a minute later the count of the others', out.length === 2 && out[1].n === 1000, out.slice(1));
+            for (let i = 0; i < 5000; i++) { t += 10; log.warn('auth_failed', { ip: '198.51.' + (i >> 8) + '.' + (i & 255), kind: 'app' }); }
+            check('log: 5000 addresses in 50 s are at most 30 lines', out.length <= 32, out.length);
+            log.info('segment', { car: 'car-a1b2c3' }); log.warn('login_failed', { ip: '198.51.100.7' }); log.warn('phone_pair', { ip: '198.51.100.7', result: 'closed' });
+            check('log: the other lines are written as before', out.filter((o) => o.ev === 'segment' || o.ev === 'login_failed').length === 2);
+        } finally { Date.now = real; }
+        const lim = new Auth.Limiter({ now: () => t, failWindowMs: 900000, failMax: 3, blockMs: 900000 });
+        ['a', 'b', 'c'].forEach((k) => lim.fail('car', '198.51.100.9', k));
+        const was = lim.blocked('car', '198.51.100.9');
+        for (let i = 0; i < 25000; i++) lim.fail('car', '10.' + (i >> 16) + '.' + ((i >> 8) & 255) + '.' + (i & 255), 'x');
+        check('the car\'s limiter: a flood of addresses does not let a blocked one in', was > 0 && lim.blocked('car', '198.51.100.9') === was && lim.map.size <= 10000, [was, lim.blocked('car', '198.51.100.9')]);
+    }
+
+    /** lib/bad_files.js: what is deleted goes out of the copies that broke, and they go themselves in time. */
+    async function badFileChecks() {
+        const Bad = require(path.join(ROOT, 'server', 'lib', 'bad_files.js')), d = tmpDir(), f = (n) => path.join(d, n), there = () => fs.readdirSync(d).sort().join();
+        const rec = (id, word) => ({ id, paper: { word, items: [{ s: 'a } { "quoted" \\' }] } }), whole = JSON.stringify({ papers: [rec('1-1', 'one'), rec('1-12', 'two'), rec('2-1', 'three')] });
+        fs.writeFileSync(f('index.json'), whole); fs.writeFileSync(f('index.json.bad'), whole.slice(0, -2)); fs.writeFileSync(f('index.json.bad2'), 'nothing of it'); fs.writeFileSync(f('index.json.badly'), whole);
+        const n = await Bad.blank(d, 'index.json', 'id', ['1-1']), left = fs.readFileSync(f('index.json.bad'), 'utf8');
+        check('a broken copy: one record goes, the others and the length stay', n === 1 && left.length === whole.length - 2 && !/one/.test(left) && /two/.test(left) && /three/.test(left), left);
+        check('a broken copy: the rest can still be mended', (() => { try { return JSON.parse(left.replace(/\[ *,/, '[') + ']}').papers.length === 2; } catch (e) { return false; } })());
+        check('a broken copy: the file itself and one of another name are not touched', fs.readFileSync(f('index.json'), 'utf8') === whole && fs.readFileSync(f('index.json.badly'), 'utf8') === whole && fs.readFileSync(f('index.json.bad2'), 'utf8') === 'nothing of it');
+        fs.writeFileSync(f('index.json.bad3'), whole.slice(0, whole.indexOf('one') + 2));
+        await Bad.blank(d, 'index.json', 'id', ['1-1']);
+        check('a copy cut in the middle of that record: what is there of it goes', /^\{"papers":\[ +$/.test(fs.readFileSync(f('index.json.bad3'), 'utf8')));
+        const day = 86400000, a = await Bad.old(d, ['index.json'], Date.now() + 59 * day), b = await Bad.old(d, ['index.json'], Date.now() + 61 * day);
+        check('broken copies go after 60 days', a === 0 && b === 3 && there() === 'index.json,index.json.badly', [a, b, there()]);
+        fs.writeFileSync(f('index.json.bad'), 'x');
+        check('all of them at once', await Bad.drop(d, 'index.json') === 1 && there() === 'index.json,index.json.badly' && await Bad.drop(path.join(d, 'none'), 'index.json') === 0);
     }
 
     async function queueChecks() {
@@ -3203,6 +3259,11 @@ async function checkLoginCore() {
         for (let i = 0; i < 8; i++) { NOW += 1000; await post(sa, spre, { ip: '198.51.100.' + (100 + i), pass: 'Storm-Wrong-' + i }); }
         check('storm: more than stormPerHour failures in an hour -> login_storm once, notified without an IP', count('login_storm') === st0 + 1 &&
             snotes.length === 1 && snotes[0].kind === 'storm' && snotes[0].n === 6 && JSON.stringify(snotes).indexOf('198.51') < 0, snotes);
+        for (let i = 0; i < 40; i++) { NOW += 120000; await post(sa, spre, { ip: '198.51.100.' + (100 + i % 20), pass: 'Storm-Again-' + i }); }
+        check('storm: the next hour is logged, the owner is told once a day', count('login_storm') === st0 + 2 && snotes.length === 1, [count('login_storm') - st0, snotes.length]);
+        NOW += DAY;
+        for (let i = 0; i < 20; i++) { NOW += 1000; await post(sa, spre, { ip: '203.0.113.7', user: '', pass: '' }); }
+        check('storm: empty and refused logins are no guesses, nobody is told', count('login_storm') === st0 + 2 && snotes.length === 1);
         check('storm: no global lock (a new address still logs in)', (await post(sa, spre, { ip: '198.51.100.200', pass: PASS })).status === 303);
 
         // nothing set / a bad file
@@ -3759,6 +3820,8 @@ async function checkLoginCore() {
         await ownerChecks();
         await sessionChecks();
         pureChecks();
+        floodChecks();
+        await badFileChecks();
         await queueChecks();
         await flowChecks();
         await raceChecks();

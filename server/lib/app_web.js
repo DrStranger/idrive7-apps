@@ -72,6 +72,7 @@ const TAKEN = 30, TAKEN_TELL = 10, DAY_MS = 86400000;            // papers delet
 const MARKS = ['done', 'checked', 'interval', 'hide', 'mute', 'undo'];     // of the table of the car's state (health.js), for the log
 const FLY_PHONE = 1, FLY_ALL = 2;                               // pages in flight: a phone sends them one by one
 const UP_IDLE_MS = 60000;                                       // a page whose body stops coming: its socket goes after a minute of silence (cfg.upIdleMs: a test's)
+const UP_WHOLE_MS = 600000;                                     // ... and a slow one that keeps coming has ten minutes: 15 MiB at 26 KB/s (cfg.upWholeMs: a test's)
 const REFUSED_LOG_MS = 60000;
 /** The site's words without the names of the server's settings: who holds the phone may run no server. */
 const plain = (s) => s && s.replace(/ \(RECV_[A-Z_]+\)/g, '').replace(/, проверьте RECV_[A-Z_]+ на сервере/g, ' на сервере');
@@ -357,13 +358,16 @@ async function make(ctx) {
         // app's next tries, or for ever where no proxy closes the other side. Nobody listens for 'timeout', so Node drops the socket and the body's read ends
         req.setTimeout(typeof cfg.upIdleMs === 'number' && cfg.upIdleMs > 0 ? cfg.upIdleMs : UP_IDLE_MS);
         req.once('end', () => { try { req.setTimeout(0); } catch (e) { /* gone */ } });
-        try { return await pageIn(req, res, ip, up, p); } finally {
+        // (the server's own two minutes would cut a slow phone with a bare 400: it waits a little longer than we do, so that our answer goes out)
+        const whole = typeof cfg.upWholeMs === 'number' && cfg.upWholeMs > 0 ? cfg.upWholeMs : UP_WHOLE_MS, done = ctx.patient(whole + 2 * UP_IDLE_MS);
+        try { return await pageIn(req, res, ip, up, p, Date.now() + whole); } finally {
+            done();
             flight--;
             if (flying.get(p.id) > 1) flying.set(p.id, flying.get(p.id) - 1); else flying.delete(p.id);
         }
     }
 
-    async function pageIn(req, res, ip, up, p) {
+    async function pageIn(req, res, ip, up, p, until) {
         const q = new URL(req.url, 'http://receiver').searchParams, id = String(q.get('id') || ''), i = UP_I_RE.test(String(q.get('i'))) ? Number(q.get('i')) : 0;
         const type = Ingest.mediaType(req), ext = Object.prototype.hasOwnProperty.call(UP_TYPES, type) ? UP_TYPES[type] : null;
         const cl = Ingest.contentLength(req), cap = ext === 'pdf' ? Ups.MAX.pdf : Ups.MAX.jpeg;
@@ -381,8 +385,12 @@ async function make(ctx) {
         if (cl === null) return no(411, 'length_required');
         if (!ext) return no(415, 'bad_content_type');
         if (cl > cap) return no(413, 'too_large');
-        const out = await up.page(id, i, ext, cl, (file) => H.saveBody(req, file, cap), () => still(p), p.id);
+        const out = await up.page(id, i, ext, cl, (file) => H.saveBody(req, file, cap, until), () => still(p), p.id);
         if (out.cut) { try { res.destroy(); } catch (e) { /* gone */ } return undefined; }        // cut off on the way: nothing kept, nobody to answer
+        if (out.late) {
+            said(ip, 'page', out, i, cl);
+            return H.apiError(res, out.status, out.error, out.retry, out.after, null, H.closeAfter(req, res));       // (what is still coming is not read)
+        }
         return answer(out, !!out.unread);
     }
 
@@ -515,12 +523,13 @@ async function make(ctx) {
         const r = await d.change.set(j.id, j.rev, j.set);
         return Object.assign({}, r, { more: Object.assign({}, r.field === undefined ? {} : { field: r.field }, r.paper ? { paper: shape(r.paper) } : {}, r.status === 200 ? { health: r.health } : {}) });
     });
-    const paperDelete = paperPost('delete', BODY_MAX, (j) => isPaper(j.id), async (d, j, p) => {
+    /** id: a paper's, or that of an upload that is none (it failed, it waits). left: so many papers of the same photo are still there, and the photo with them. */
+    const paperDelete = paperPost('delete', BODY_MAX, (j) => isPaper(j.id) || (typeof j.id === 'string' && UP_RE.test(j.id)), async (d, j, p) => {
         const wait = takenWait('paper', p.id);
         if (wait) return { status: 429, error: 'too_many_changes', retry: 'backoff', after: wait };
         const r = await d.change.remove(j.id);
         if (r.status === 200) took('paper', p);
-        return Object.assign({}, r, r.status === 200 ? { more: { health: r.health } } : {});
+        return Object.assign({}, r, r.status === 200 ? { more: Object.assign({ health: r.health }, r.left ? { left: r.left } : {}) } : {});
     });
     /** His words about a paper: Claude reads it again. The bounds are those of a «send», and so is the turn: one in flight a phone, two in all. */
     const paperSay = paperPost('say', BODY_MAX * 2, (j) => isPaper(j.id) && typeof j.say === 'string' && UP_RE.test(j.say) && typeof j.text === 'string', async (d, j, p) => {

@@ -70,6 +70,7 @@ const PUB = require('./publish');
 const P = require('../../shared/cams_pack');
 const RST = require('./adapters/rs_toll');
 const FD = require('./files');
+const CO = require('./country');
 
 const VERSION = '0.49.0';
 const gzip = util.promisify(zlib.gzip);
@@ -90,11 +91,16 @@ const RULE_KEEP = 0.7;                  // a new country rule: unguarded only wi
 const JOB_MAX_BYTES = 24 * 1048576;     // a feed's job: all its answers together (pages)
 const KEEP_PACKS = 5;
 const MARKS_VIEW_MAX = 2000;
+const OWED_MS = 5 * 60000;              // a rebuild that failed (the disk full) is made again this long after
+const BEST_MS = 60 * 86400000;          // a source is compared with the most it gave in this time, not only with its last answer
+const GROW = 3, GROW_MIN = 200;         // an answer this many times the last one, and this many cameras more: held
+const SAME_ID_M = 2000, SAME_PLACE_M = 100, SAME_MIN = 0.5;     // a camera of the last answer is still there: its id, or one at its place; under half of them: held
+const HOME_M = 5000;                    // a feed's camera this deep in another country is none of its own (the lines are coarse)
 const REFUSED = Log.allow(['source', 'cc', 'endpoint', 'count', 'prev', 'set', 'serial', 'tries', 'jobs', 'kept']);
 const FILE_FIELDS = { seen: 's', seen_at: 'n', listed: 'n', sig: 's', tried: 's', done: 's', running: 's', file_at: 'n', run_at: 'n', files: 'n', skipped: 'n', labels: 'n', beside: 's', err: 's', dir_err: 's', state: 's',
     used: 'b', stats: 'o', hashes: 'o', rule: 'n' };
 // a job's fields: n a number (times, counts), s a short code, h a held answer, t the tiles (osm.tilesOf checks them)
-const JOB_FIELDS = { last_try: 'n', last_ok: 'n', count: 'n', errors: 'n', fails: 'n', again: 'n', unfinished: 'n', err: 's', held: 'h', tiles: 't' };
+const JOB_FIELDS = { last_try: 'n', last_ok: 'n', count: 'n', best: 'n', best_at: 'n', errors: 'n', fails: 'n', again: 'n', unfinished: 'n', err: 's', held: 'h', tiles: 't' };
 const NUM_MAX = Date.UTC(2100, 0, 1);   // a job's number above it is damage: a Date of it throws in every pass
 const CLOCK_MIN = Date.UTC(2026, 0, 1); // a clock before this program was written is itself the wrong one (mendClock)
 const SERIAL_MAX = 1e8;                 // a pack number taken from status.json or a file name (the receiver reads 9 digits)
@@ -113,6 +119,7 @@ function cleanHeld(h) {
     if (!h || typeof h !== 'object' || typeof h.id !== 'string' || !S.HELD_RE.test(h.id) || !Number.isInteger(h.count) || h.count < 0 || !Number.isInteger(h.prev) || h.prev <= 0 || !isNum(h.at)) return null;
     const out = { id: h.id, count: h.count, prev: h.prev, at: h.at };
     if (typeof h.hash === 'string' && h.hash.length <= 64) out.hash = h.hash;
+    if (typeof h.why === 'string' && h.why.length <= 16) out.why = h.why;
     return out;
 }
 
@@ -136,7 +143,7 @@ function cleanPub(raw) {
     if (raw && typeof raw === 'object') {
         Object.keys(raw).forEach((cc) => {
             const x = raw[cc];
-            if (has(S.BY_CC, cc) && x && typeof x === 'object' && Number.isInteger(x.n) && x.n >= 0 && typeof x.sig === 'string' && x.sig.split(',').every((id) => !id || has(S.SRC, id)) && isNum(x.at)) out[cc] = { n: x.n, sig: x.sig, at: x.at };
+            if (has(S.BY_CC, cc) && x && typeof x === 'object' && Number.isInteger(x.n) && x.n >= 0 && typeof x.sig === 'string' && x.sig.split(',').every((id) => !id || has(S.SRC, id)) && isNum(x.at)) out[cc] = Object.assign({ n: x.n, sig: x.sig, at: x.at }, Number.isInteger(x.own) && x.own >= 0 ? { own: x.own } : {});
         });
     }
     return out;
@@ -145,12 +152,12 @@ function cleanPub(raw) {
 /** The same of a base itself: the records that stay, the sources they came from (not the owner's: no source of the guard). */
 function pubOf(records) {
     const ids = new Set();
-    let n = 0;
+    let n = 0, own = 0;
     records.forEach((r) => {
-        if (typeof r.expires !== 'number') n++;
+        if (typeof r.expires !== 'number') { n++; if (Array.isArray(r.src) && r.src.length && r.src.every((x) => x && x.source === 'own')) own++; }
         (Array.isArray(r.src) ? r.src : []).forEach((x) => { if (x && x.source !== 'own') ids.add(x.source); });
     });
-    return { n, sig: Array.from(ids).join(','), at: 0 };
+    return { n, own, sig: Array.from(ids).join(','), at: 0 };
 }
 
 /** Countries held whole: the id stays the same over a restart, or an «Принять новое» given meanwhile would name no hold. */
@@ -235,7 +242,7 @@ async function start(opts) {
     const net = NET.make({ now: cfg.now, sleep: cfg.sleep, version: VERSION, allowHttpLocal: cfg.allowHttpLocal, timeouts: cfg.timeouts, caps: cfg.caps });
     const st = {
         on: cfg.on, why: cfg.on ? null : 'off', started: cfg.now(), at: 0, pass_at: 0, version: VERSION, jobs: {}, endpoint: null,
-        applied: { refresh_n: null }, warnings: [], rs_toll: null, country_held: {}, pub: {}, errors_dir: null, next_expiry: null, job: null, files: {}, big: null, pack_over: null, country_rule: null,
+        applied: { refresh_n: null }, warnings: [], rs_toll: null, country_held: {}, pub: {}, errors_dir: null, next_expiry: null, job: null, files: {}, big: null, pack_over: null, pack_bad: null, build_err: null, country_rule: null,
         seed: crypto.randomBytes(8).toString('hex')        // the night window's minute per day (kept: review O-5)
     };
     const ovpState = { last: null };
@@ -249,6 +256,7 @@ async function start(opts) {
     const acceptedNow = new Set();   // countries whose held drop the owner just accepted: no country guard on their next build
     const crashedHere = new Set();   // file sources whose set this process found it had died on: not again until a restart
     const ranHere = new Set();       // file sources this process ran (borders.json unread, a cache not written: again once after a restart)
+    let owedAt = 0, openOwed = false, openMend = false;    // a rebuild failed: made again at owedAt; the open bases or packs of this one did
     let inSig = null, ready = false, closing = false, busy = null, timer = null, pulseTimer = null, lastDirLog = 0, lastStatusWrite = 0, first = true, stepping = false, looking = null;
     let statusChain = Promise.resolve();
     const today = () => new Date(cfg.now()).toISOString().slice(0, 10);
@@ -589,17 +597,24 @@ async function start(opts) {
         // a day list (it_bz: lifetimeH) is a new list each time, often empty: never held (review D-8)
         const daily = !!(S.SRC[source] && S.SRC[source].lifetimeH);
         // OpenStreetMap empty where it had cameras: never taken by itself, whatever the count (two mirrors said so)
-        const hold = !force && !daily && ((pn >= 20 && n < 0.7 * pn) || (pn >= 5 && pn < 20 && n === 0) || (source === 'osm' && pn > 0 && n === 0));
+        const few = (pn >= 20 && n < 0.7 * pn) || (pn >= 5 && pn < 20 && n === 0) || (source === 'osm' && pn > 0 && n === 0);
+        // what the last answer alone does not show: less and less each time; far more; as many, but elsewhere
+        if (!(j.best > 0) || !(cfg.now() - j.best_at < BEST_MS)) { j.best = pn; j.best_at = cfg.now(); }
+        let why = force || daily || few ? null : j.best >= 20 && n < 0.7 * j.best ? 'slow' : pn >= 20 && n > GROW * pn && n - pn > GROW_MIN ? 'many' : null;
+        if (!force && !daily && !few && !why && pn >= 20 && await moved(source, cc, res.records)) why = 'moved';
+        const hold = !force && !daily && (few || !!why);
         if (hold) {
             const id = source + '-' + cc.toLowerCase() + '-' + cfg.now();
             await FS.mkdirs(F('held', source));
             await FS.writeGzJson(F('held', source, cc + '.json.gz'), { v: 1, id, source, cc, at: cfg.now(), count: n, prev: pn, records: res.records }, D.tmp);
-            j.held = { id, count: n, prev: pn, at: cfg.now() };
+            j.held = Object.assign({ id, count: n, prev: why === 'slow' ? j.best : pn, at: cfg.now() }, why ? { why } : {});
             log.warn('held', { source, cc, count: n, prev: pn });
             log.info('fetch', { source, cc, status: 'held', ms, bytes, count: n, endpoint });
             return 'held';
         }
         await FS.mkdirs(F('src', source));
+        if (!daily && !force && n < pn) await keepWas(source, cc);
+        if (n >= (j.best || 0) || force) { j.best = n; j.best_at = cfg.now(); }
         const c = { v: 1, source, cc, at: cfg.now(), fetched: today(), feed: res.feedDate || null, count: n, errors: res.errors, dropped: res.dropped, records: res.records };
         await FS.writeGzJson(F('src', source, cc + '.json.gz'), c, D.tmp);
         caches.set(source + '/' + cc, { count: n, at: c.at });
@@ -610,6 +625,55 @@ async function start(opts) {
         j.err = null;
         log.info('fetch', { source, cc, status: 'ok', ms, bytes, count: n, endpoint });
         return 'ok';
+    }
+
+    /** Most cameras of the last answer are not in this one: neither their id near where it was, nor any camera at their place. */
+    async function moved(source, cc, records) {
+        const prev = await cache(source, cc, true);
+        if (!prev) return false;
+        const ids = new Map(), cells = new Map(), key = (i, j) => i * 100000 + j;
+        records.forEach((r) => {
+            ids.set(r.id, r);
+            const k = key(Math.floor(r.lat * 100), Math.floor(r.lon * 100)), l = cells.get(k);
+            if (l) l.push(r); else cells.set(k, [r]);
+        });
+        const near = (r) => {
+            const i = Math.floor(r.lat * 100), j = Math.floor(r.lon * 100);
+            for (let a = i - 1; a <= i + 1; a++) for (let b = j - 1; b <= j + 1; b++) if ((cells.get(key(a, b)) || []).some((x) => G.dist(x.lat, x.lon, r.lat, r.lon) <= SAME_PLACE_M)) return true;
+            return false;
+        };
+        const kept = prev.records.filter((r) => { const x = ids.get(r.id); return (x && G.dist(x.lat, x.lon, r.lat, r.lon) <= SAME_ID_M) || near(r); }).length;
+        return kept < SAME_MIN * prev.records.length;
+    }
+
+    /**
+     * out/was/<source>/<CC>.json.gz: the answer the country's published base was made of, kept when a smaller one takes its
+     * place in out/src, until that base is published (commit). A held country is built of these: his own cameras and
+     * his «камеры нет» reach the car while the drop waits for him.
+     */
+    async function keepWas(source, cc) {
+        const to = F('was', source, cc + '.json.gz');
+        if (await FS.stamp(to)) return;
+        const old = await FS.readGzJson(F('src', source, cc + '.json.gz'));
+        if (!old || !Array.isArray(old.records)) return;
+        await FS.mkdirs(F('was', source));
+        await FS.writeGzJson(to, old, D.tmp);
+    }
+
+    /**
+     * A feed's records less those that lie in another of the countries (HOME_M from its own border), counted as dropped. What
+     * lies in none of them (France's overseas departments) stays. Without borders.json: all as they are.
+     */
+    function atHome(res, cc) {
+        try {
+            const home = (lat, lon) => !S.candidates(lat, lon).some((x) => x !== cc && CO.inside(x, lat, lon)) || CO.inside(cc, lat, lon) || CO.edgeDist(cc, lat, lon, HOME_M) <= HOME_M;
+            const recs = res.records.filter((r) => home(r.lat, r.lon) && (!r.section || (home(r.section.end_lat, r.section.end_lon) && r.section.len_m <= G.MAX_SECTION_M)));
+            res.dropped += res.records.length - recs.length;
+            res.records = recs;
+        } catch (e) {
+            log.warn('cams_state', { name: 'borders', cc, status: LOST });
+        }
+        return res;
     }
 
     /**
@@ -623,16 +687,16 @@ async function start(opts) {
         await pulse();
         if (closing || !ready) return;
         const sig = await inSignature();
-        const moved = sig !== inSig;
-        if (moved) {
+        const changed = sig !== inSig;
+        if (changed) {
             inSig = sig;
             inp = await readIn();
             await promoteAccepted(inp);
         }
         if (files) {
-            if (await filesStep(inp, moved, null, false) || moved) await writeStatus();
-        } else if (moved) {
-            await rebuild(inp);
+            if (await filesStep(inp, changed, null, false).catch(owe) || changed) await writeStatus();
+        } else if (changed) {
+            await rebuild(inp).catch(owe);
             await writeStatus();
         }
     }
@@ -752,7 +816,7 @@ async function start(opts) {
                         return r;
                     }
                 });
-                const res = ad.parse(raw, { now: cfg.now(), fetched, cc: job.cc, lifetimeH: S.SRC[job.source].lifetimeH });
+                const res = atHome(ad.parse(raw, { now: cfg.now(), fetched, cc: job.cc, lifetimeH: S.SRC[job.source].lifetimeH }), job.cc);
                 changed = (await take(job.source, job.cc, res, Date.now() - t0, bytes, NET.host(Object.values(urlsOf(job.source))[0] || ''))) === 'ok';
             }
             j.fails = 0;
@@ -797,8 +861,16 @@ async function start(opts) {
             return r;
         };
         inp.manual.items.forEach((x) => add(fromItem(x, 'man:' + x.id, x.id, x.at)));
-        inp.marks.marks.forEach((m) => { if (m.state === 'accepted' && m.rec && m.kind !== 'not_here') add(fromItem(m.rec, 'own:' + m.id, m.id, m.decided)); });
-        const hides = inp.marks.marks.filter((m) => m.state === 'accepted' && m.kind === 'not_here' && m.hide).map((m) => ({ target: m.hide, mark: m.id, at: m.decided || 0 }));
+        // (two cars may give two marks one id: the later one's record is named by its car too)
+        const used = new Set();
+        inp.marks.marks.forEach((m) => {
+            if (m.state !== 'accepted' || !m.rec || m.kind === 'not_here') return;
+            const ref = used.has(m.id) ? m.id + '.' + sha(m.car).slice(0, 8) : m.id;
+            used.add(m.id);
+            add(fromItem(m.rec, 'own:' + ref, ref, m.decided));
+        });
+        const hides = inp.marks.marks.filter((m) => m.state === 'accepted' && m.kind === 'not_here' && m.hide)
+            .map((m) => Object.assign({ target: m.hide, mark: m.id, car: m.car, at: m.decided || 0, from: [m.lat, m.lon] }, m.hide_at ? { place: m.hide_at } : {}));
         return { byCc, hides };
     }
 
@@ -819,18 +891,27 @@ async function start(opts) {
 
     async function rebuildCountry(cc, inp, own) {
         const eff = inp.eff;
-        const recs = [];
-        const sig = [];
         const on = new Set();
-        for (const id of ['osm', 'rs_toll'].concat(Object.keys(ADAPTERS), FD.ids())) {
+        const all = ['osm', 'rs_toll'].concat(Object.keys(ADAPTERS), FD.ids());
+        for (const id of all) {
             const s = S.SRC[id];
             if (!eff.sources[id] || (s.countries[0] !== '*' && s.countries.indexOf(cc) < 0)) continue;
             if (S.isFile(id) && !fileUse(id, eff)) continue;            // off, gone or too old: its caches stay on disk, unused
             on.add(id);
-            const c = await cache(id, cc, true);
-            if (c) { c.records.forEach((r) => recs.push(r)); sig.push(id); }
         }
-        (own.byCc[cc] || []).forEach((r) => recs.push(r));
+        /** The sources' records and his own. was: of a source that shrank since the published base, what that base was made of (keepWas). */
+        const gather = async (was) => {
+            const x = { recs: [], sig: [], was: 0 };
+            for (const id of on) {
+                const w = was ? await FS.readGzJson(F('was', id, cc + '.json.gz')) : null, old = !!w && Array.isArray(w.records);
+                const c = old ? w : await cache(id, cc, true);
+                if (old) x.was++;
+                if (c) { c.records.forEach((r) => x.recs.push(r)); x.sig.push(id); }
+            }
+            (own.byCc[cc] || []).forEach((r) => x.recs.push(r));
+            return x;
+        };
+        const { recs, sig } = await gather(false);
         const before = await metaOf(cc);
         if (!recs.length && !before) { delete st.country_held[cc]; return false; }      // no base: nothing to hold (a hold read back at the start)
         const seenCc = Object.assign({}, seen[cc] || {});
@@ -839,11 +920,11 @@ async function start(opts) {
         const rest = recs.some((r) => S.isPaid(r.source)) ? recs.filter((r) => !S.isPaid(r.source)) : null;
         recs.length = 0;
         // the country guard counts what stays: a day list's checks (expires) come and go every day (review D-8)
-        const n = m.records.filter((r) => typeof r.expires !== 'number').length;
+        // his own cameras are not counted: he takes them away himself, and one added is no news of the sources
+        const { n, own: mine } = pubOf(m.records);
         // published, but status.json does not say so (lost): the base on disk does
         if (!st.pub[cc] && before) st.pub[cc] = before.pub;
-        const prevPub = st.pub[cc] ? st.pub[cc].n : 0;
-        const sigStr = sig.join(',');
+        const prevPub = st.pub[cc] ? st.pub[cc].n - (st.pub[cc].own !== undefined ? st.pub[cc].own : before && before.pub.own || 0) : 0;
         const accepted = acceptedNow.has(cc) || inp.settings.accept.some((a) => a.source === 'osm' && a.cc === cc && st.country_held[cc] && a.held === st.country_held[cc].id);
         acceptedNow.delete(cc);
         // a source that went away (switched off, its files gone) takes its cameras with it: no guard then. One that came
@@ -851,28 +932,46 @@ async function start(opts) {
         // the country never shrinks by it, however little
         const was = st.pub[cc] ? st.pub[cc].sig.split(',').filter(Boolean) : [];
         const went = was.some((x) => !on.has(x)), unread = was.some((x) => on.has(x) && sig.indexOf(x) < 0);
-        if (((prevPub >= 20 && n < 0.8 * prevPub && !went) || (unread && n < prevPub)) && !accepted) {
-            if (!st.country_held[cc] || st.country_held[cc].count !== n) {
-                st.country_held[cc] = { id: 'country-' + cc.toLowerCase() + '-' + cfg.now(), count: n, prev: prevPub, at: cfg.now() };
-                log.warn('held', { source: 'all', cc, count: n, prev: prevPub });
+        if (((prevPub >= 20 && n - mine < 0.8 * prevPub && !went) || (unread && n - mine < prevPub)) && !accepted) {
+            if (!st.country_held[cc] || st.country_held[cc].count !== n - mine) {
+                st.country_held[cc] = { id: 'country-' + cc.toLowerCase() + '-' + cfg.now(), count: n - mine, prev: prevPub, at: cfg.now() };
+                log.warn('held', { source: 'all', cc, count: n - mine, prev: prevPub });
+            }
+            // the base of the sources as they were, with his own cameras and hides of now (none kept, or one too few: the base stays as it was)
+            const w = unread ? null : await gather(true);
+            if (w && w.was) {
+                const seenW = Object.assign({}, seen[cc] || {});
+                const mw = M.merge(w.recs, { today: today(), seen: seenW, hides: own.hides, twins: true }), pw = pubOf(mw.records);
+                if (pw.n - pw.own >= 0.8 * prevPub) return commit(cc, mw, w.recs.some((r) => S.isPaid(r.source)) ? w.recs.filter((r) => !S.isPaid(r.source)) : null, seenW, w.sig, own, before);
             }
             // the open base stays too; one that is not there yet (the first start of this version) is made of what the sources say now
             if (!await FS.stamp(F('open', cc + '.json.gz'))) await openCountry(cc, rest, seen[cc], own);
             return false;                                   // the base on disk stays as it was
         }
         delete st.country_held[cc];
+        // his yes to a country is one to what each of its sources gives now
+        if (accepted) on.forEach((id) => { const j = st.jobs[id + ':' + cc]; if (j) { j.best = j.count || 0; j.best_at = cfg.now(); } });
+        const changed = await commit(cc, m, rest, seenCc, sig, own, before);
+        for (const id of all) await FS.remove(F('was', id, cc + '.json.gz'));
+        return changed;
+    }
+
+    /** The merged records of a country become its base on disk (out/db, out/open). -> is it another one than before */
+    async function commit(cc, m, rest, seenCc, sig, own, before) {
         await openCountry(cc, rest, seen[cc], own);
         seen[cc] = {};
         m.records.forEach((r) => r.src.forEach((s) => { if (seenCc[s.id]) seen[cc][s.id] = seenCc[s.id]; }));
         const json = JSON.stringify(m.records);
         const hash = sha(json);
         const same = !!before && before.hash === hash;
-        st.pub[cc] = { n, sig: sigStr, at: cfg.now() };
+        const p = pubOf(m.records);
         if (!same) {
             const text = '{"v":1,"cc":' + JSON.stringify(cc) + ',"built":' + JSON.stringify(new Date(cfg.now()).toISOString()) + ',"records":' + json + '}';
             await FS.writeAtomic(F('db', cc + '.json.gz'), await gzip(Buffer.from(text), { level: 6 }), D.tmp);
         }
-        meta.set(cc, { n, hash, pub: st.pub[cc] });
+        // (after the write: what the guard compares with is what is published)
+        st.pub[cc] = { n: p.n, sig: sig.join(','), at: cfg.now(), own: p.own };
+        meta.set(cc, { n: p.n, hash, pub: st.pub[cc] });
         return !same;
     }
 
@@ -890,6 +989,7 @@ async function start(opts) {
             if (old && Array.isArray(old.records) && JSON.stringify(old.records) === JSON.stringify(m.records)) return;
             await FS.writeGzJson(file, { v: 1, cc, built: new Date(cfg.now()).toISOString(), records: m.records }, D.tmp);
         } catch (e) {
+            openOwed = true;
             log.error('cams_write', { name: 'open', cc, code: String(e && e.code || 'error').slice(0, 30) });
         }
     }
@@ -1212,7 +1312,7 @@ async function start(opts) {
         const countries = {};
         const hidden = [];
         const cells = {};
-        const pending = inp.marks.marks.filter((m) => m.state === 'pending').slice(0, MARKS_VIEW_MAX)
+        const pending = inp.marks.marks.filter((m) => m.state === 'pending').slice(-MARKS_VIEW_MAX)
             .map((m) => ({ m, cands: S.candidates(m.lat, m.lon), keyAt: Infinity, keyHit: null, best: 300, near: null }));
         // per source: its records in the bases, those merged with another source's, the cameras it alone brings. A source
         // that only adds (POIbase) is no other source to the rest: their counts are the same with and without it
@@ -1247,7 +1347,7 @@ async function start(opts) {
                 if (lone.size === 1) bySrc[Array.from(lone)[0]].added++;
                 if (r.hidden) {
                     x.hidden++;
-                    if (hidden.length < 500) hidden.push({ id: r.id, cc: c.cc, type: r.type, maxspeed: r.maxspeed, lat: r.lat, lon: r.lon, mark: r.hidden.mark });
+                    if (hidden.length < 500) hidden.push({ id: r.id, cc: c.cc, type: r.type, maxspeed: r.maxspeed, lat: r.lat, lon: r.lon, mark: r.hidden.mark, car: r.hidden.car });
                 }
                 // where each country's cameras are (0.05 degree cells): the receiver's page guesses the country of a place near a border by it
                 const k = Math.floor(r.lat / 0.05) + ':' + Math.floor(r.lon / 0.05);
@@ -1283,6 +1383,7 @@ async function start(opts) {
         let changed = packsMended;
         const built = new Date(nowMs).toISOString();
         const keep = {};
+        const bad = {};         // the rows the car could not read, left out of a set
         const over = {};        // the sets built over the car's cap: not published, the old pack (if any) stays
         const dups = {};
         for (const set of Object.keys(sets).sort()) {
@@ -1296,12 +1397,21 @@ async function start(opts) {
             });
             // no camera twice in a pack (15 m; 30 m across a border), then the self-check counts what is left (0)
             const dd = PUB.dedupe(all);
-            const rows = dd.rows;
+            let rows = dd.rows;
             dups[set] = { removed: dd.removed, xborder: dd.xborder, left: PUB.nearPairs(rows) };
             if (dups[set].left) log.warn('pack_check', { set, n: dups[set].left, removed: dd.removed });
             const cur = current.sets[set];
-            const trial = PUB.pack(set, rows, eff, srcIds, 0, '');
+            let trial = PUB.pack(set, rows, eff, srcIds, 0, '');
             if (cur && cur.content === trial.content) { keep[set] = cur; fresh.add(set); continue; }
+            const rd = PUB.readable(set, rows, eff, srcIds);
+            if (rd.bad || !rd.ok) log.warn('publish', { set, status: 'unreadable', n: rd.bad, count: rows.length });
+            if (!rd.ok) { if (cur) keep[set] = cur; continue; }
+            if (rd.bad) {
+                bad[set] = rd.bad;
+                rows = rd.rows;
+                trial = PUB.pack(set, rows, eff, srcIds, 0, '');
+                if (cur && cur.content === trial.content) { keep[set] = cur; fresh.add(set); continue; }
+            }
             const serial = current.serial + 1;
             const p = PUB.pack(set, rows, eff, srcIds, serial, built);
             const gz = await gzip(Buffer.from(JSON.stringify(p.obj)), { level: 9 });
@@ -1324,9 +1434,11 @@ async function start(opts) {
         // /cams: a refused set says so (the car keeps the old europe pack, without the new cameras); «near the cap» is of
         // the europe pack this pass published or kept unchanged, never of an old one kept because the new one is too big
         st.pack_over = Object.keys(over).length ? over : null;
+        st.pack_bad = Object.keys(bad).length ? bad : null;
         const eu = over.europe ? null : keep.europe;
         st.big = eu && (eu.bytes > PUB.BIG_PACK || eu.count > PUB.BIG_ROWS) ? { bytes: eu.bytes, count: eu.count } : null;
         if (changed) {
+            packsMended = true;             // (until it is on disk: a write that failed is made at the next rebuild)
             await writeView('current', S.OUT_MAX.current, current, F('packs', 'current.json'));
             packsMended = false;
             // the 5 newest files of each set stay, and the one in use always; the others (and the sets that are gone) go
@@ -1365,7 +1477,9 @@ async function start(opts) {
         pending.forEach((p) => {
             const near = p.keyHit || p.near;
             const cc = near ? near.country : S.guessCountry(p.m.lat, p.m.lon);
-            view[p.m.id] = { cc, near: near ? { id: near.id, type: near.type, d: Math.round(G.dist(p.m.lat, p.m.lon, near.lat, near.lon)), lim: near.maxspeed, hidden: !!near.hidden } : null };
+            // the camera's place goes with it into the mark that hides it (not a bought base's: only the id of its record)
+            const at = near && !S.isPaid(near.src[0].source) ? { lat: near.lat, lon: near.lon, brg: typeof near.bearing === 'number' && !near.bidir ? near.bearing : null } : {};
+            view[S.markKey(p.m)] = { cc, near: near ? Object.assign({ id: near.id, type: near.type, d: Math.round(G.dist(p.m.lat, p.m.lon, near.lat, near.lon)), lim: near.maxspeed, hidden: !!near.hidden }, at) : null };
         });
         await writeView('marks_view', S.OUT_MAX.marks_view, { v: 1, at: cfg.now(), marks: view });
         await writeView('cc_grid', S.OUT_MAX.cc_grid, { v: 1, cell: 0.05, cells });
@@ -1381,7 +1495,7 @@ async function start(opts) {
      */
     async function publishOpen(inp, what) {
         const eff = inp.eff, nowMs = cfg.now(), was = JSON.stringify([current.open, current.open_serial]), open = {}, built = new Date(nowMs).toISOString();
-        const had = current.open || {};
+        const had = current.open || {}, mend = openMend;
         let serial = current.open_serial || 0;
         try {
             const sets = PUB.sets(eff, (cc) => what.data.has(cc) || what.unread.has(cc)), bases = new Map();
@@ -1401,7 +1515,10 @@ async function start(opts) {
                 sets[set].forEach((cc) => { const b = bases.get(cc); b.rows.forEach((r) => all.push(r)); b.ids.forEach((x) => ids.add(x)); });
                 if (!sets[set].some((cc) => bases.get(cc).n)) continue;             // only a bought base knows a camera there
                 if (Array.from(ids).some((id) => S.isPaid(id))) throw Object.assign(new Error('a bought source in an open pack'), { code: 'paid' });
-                const rows = PUB.dedupe(all).rows, trial = PUB.pack(set, rows, eff, ids, 0, '');
+                const rd = PUB.readable(set, PUB.dedupe(all).rows, eff, ids), rows = rd.rows;
+                if (rd.bad || !rd.ok) log.warn('publish_open', { set, status: 'unreadable', n: rd.bad, count: rows.length });
+                if (!rd.ok) { if (had[set]) open[set] = had[set]; continue; }
+                const trial = PUB.pack(set, rows, eff, ids, 0, '');
                 // the same as it was; after current.json was lost also an older file of the flagged car's, from before the bought base came
                 const same = [had[set]].concat(spare[set] || []).find((e) => e && e.content === trial.content);
                 if (same && await FS.stamp(F('packs', same.file))) { open[set] = same; continue; }
@@ -1417,14 +1534,17 @@ async function start(opts) {
             current.open = open;
             current.open_serial = serial;
             spare = {};
-            if (JSON.stringify([open, serial]) === was) return;
+            if (JSON.stringify([open, serial]) === was && !mend) return;
+            openMend = true;
             await writeView('current', S.OUT_MAX.current, current, F('packs', 'current.json'));
+            openMend = false;
             const bySet = {}, used = openFiles();
             (await FS.listFiles(F('packs', 'open'))).forEach((f) => { const m = PACK_RE.exec(f); if (m) (bySet[m[1]] || (bySet[m[1]] = [])).push(Number(m[2])); });
             for (const set of Object.keys(bySet)) {
                 for (const n of bySet[set].sort((a, b) => b - a).slice(open[set] ? KEEP_PACKS : 0)) { const file = 'open/' + set + '-' + n + '.json.gz'; if (!used.has(file)) await FS.remove(F('packs', file)); }
             }
         } catch (e) {
+            openOwed = true;
             log.error('publish_open', { status: 'error', code: String(e && e.code || 'error').slice(0, 30) });
         }
     }
@@ -1432,9 +1552,22 @@ async function start(opts) {
     async function rebuild(inp, only) {
         const own = ownRecords(inp);
         const list = only || S.COUNTRIES.map((c) => c.cc);
+        openOwed = false;
         for (const cc of list) await rebuildCountry(cc, inp, own);
         await publishOpen(inp, await publish(inp));
         await FS.writeGzJson(F('seen.json.gz'), { v: 1, cc: seen }, D.tmp);
+        if (openOwed) owe(null);
+        else if (!only) { owedAt = 0; st.build_err = null; }
+    }
+
+    /**
+     * A rebuild that did not get to its end (the disk full): the whole of it again at owedAt, or his change would wait for
+     * the next one, for ever. e: what stopped it (null: only the open bases' part); it is thrown on.
+     */
+    function owe(e) {
+        owedAt = cfg.now() + OWED_MS;
+        st.build_err = { code: String(e && e.code || 'error').slice(0, 30), at: cfg.now() };
+        if (e) throw e;
     }
 
     /* ---------------- the pass ---------------- */
@@ -1454,6 +1587,8 @@ async function start(opts) {
             await FS.remove(F('held', a.source, a.cc + '.json.gz'));
             j.held = null;
             j.count = c.count;
+            j.best = c.count;
+            j.best_at = cfg.now();
             j.last_ok = Math.max(j.last_ok || 0, Math.min(h.at, cfg.now()));
             acceptedNow.add(a.cc);
             log.info('fetch', { source: a.source, cc: a.cc, status: 'accepted', count: c.count });
@@ -1479,6 +1614,7 @@ async function start(opts) {
         let sig = await inSignature();
         let dirty = sig !== inSig;
         inSig = sig;
+        if (owedAt && (cfg.now() >= owedAt || owedAt - cfg.now() > OWED_MS)) dirty = true;
         if (await promoteAccepted(inp)) dirty = true;
         if (st.next_expiry && cfg.now() >= st.next_expiry) dirty = true;
         const filesMoved = await filesStep(inp, dirty || !st.pass_at, null, true);
@@ -1519,7 +1655,7 @@ async function start(opts) {
     /** One pass (never rejects). Passes never overlap: a second call waits for the first. */
     function pass() {
         if (busy) return busy;
-        busy = passBody().catch((e) => { log.error('cams_pass', { code: String(e && e.code || 'error').slice(0, 30), msg: String(e && e.message || e).slice(0, 100) }); })
+        busy = passBody().catch((e) => { try { owe(e); } catch (x) { /* logged here */ } log.error('cams_pass', { code: String(e && e.code || 'error').slice(0, 30), msg: String(e && e.message || e).slice(0, 100) }); if (ready) return writeStatus(); })
             .then(() => { busy = null; });
         return busy;
     }

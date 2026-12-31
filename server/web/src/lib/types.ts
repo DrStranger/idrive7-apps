@@ -515,6 +515,8 @@ export type Papers = {
   totals: { year: number; rows: { kind: string; label: string; sums: string[]; n: number }[] }[];
   /** newest first */
   papers: Paper[];
+  /** photos of the phone app that could not be read; absent: none */
+  unread?: { id: string; sentText: string; why: string; note: string | null; pages: { href: string; pdf: boolean }[] }[];
 };
 
 export type Tg = {
@@ -530,6 +532,9 @@ export type Tg = {
   code?: { code: string; left_min: number; link: string | null } | null;
   burned?: boolean;
   blocked?: boolean;
+  /** what to say when another program reads the bot's messages, and when a group is bound (receiver 0.50.0); absent: neither */
+  conflict?: string;
+  group?: string;
   sent?: { at: number | null; kind: 'test' | 'trip' | 'fuel' | 'price' | 'sum' | 'health' | 'paper' | 'login' | 'storm' | 'lock' | 'open' | 'bmw'; ok: boolean; why: string | null }[];
   /** the state of /ui/api/papers (receiver 0.38.0) */
   papers?: PapersState | null;
@@ -563,6 +568,7 @@ export type Cams = {
   sources: { id: string; ru: string; lic: string; link: string; file: boolean; last: string; count: number; merged: number; added: number; on: boolean }[];
   marks: {
     id: string;
+    car: string;
     when: string;
     kind: string;
     kindRu: string;
@@ -573,9 +579,12 @@ export type Cams = {
     accept: null | { hide: true } | { kinds: { k: string; ru: string }[]; t: string; p: string; v: string; d: string; c: string };
   }[];
   marksTotal: number;
+  marksCars: { car: string; n: number }[];
+  accepted: { id: string; car: string; typeRu: string; maxspeed: number; dir: string; ccRu: string; lat: number; lon: number }[];
+  acceptedTotal: number;
   manual: { id: string; type: string; typeRu: string; unofficial: boolean; maxspeed: number; dir: string; cc: string; ccRu: string; note: string; lat: number; lon: number }[];
   manualTotal: number;
-  hidden: { mark: string; typeRu: string; maxspeed: number; ccRu: string; lat: number; lon: number }[];
+  hidden: { mark: string; car: string; typeRu: string; maxspeed: number; ccRu: string; lat: number; lon: number }[];
   packs: { set: string; serial: number | null; count: number | null; size: string; built: string }[];
   choices: { types: { k: string; ru: string }[]; modes: { mo: string; ru: string }[]; countries: { cc: string; ru: string }[] };
 };

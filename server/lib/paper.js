@@ -117,10 +117,10 @@ const SCHEMA = Object.freeze(obj({
     }
 }));
 
-/** One line, no control or direction characters, no links (https://..., www..., t.me/...); null when nothing is left. */
+/** One line, no control or direction characters, no links (https://..., www..., t.me/..., telegram.me/..., also with a digit or a «_» right before them); null when nothing is left. */
 function line(v, max) {
     if (typeof v !== 'string') return null;
-    const s = v.slice(0, max * 4).replace(/\b[a-z][a-z0-9+.-]{1,15}:\/\/\S*/gi, ' ').replace(/\b(?:www\.|t\.me\/)\S*/gi, ' ').replace(/[\p{C}\p{Z}\s]+/gu, ' ').trim();
+    const s = v.slice(0, max * 4).replace(/[a-z][a-z0-9+.-]{1,15}:\/\/\S*/gi, ' ').replace(/(?<![a-z])(?:www\.|t(?:elegram)?\.me\/)\S*/gi, ' ').replace(/[\p{C}\p{Z}\s]+/gu, ' ').trim();
     if (!s) return null;
     const c = Array.from(s);
     return c.length > max ? c.slice(0, max - 1).join('').trim() + '…' : s;

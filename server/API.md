@@ -238,7 +238,8 @@ degrees (kept to 6 decimals); `hdg` 0..359 or null; `kmh` 0..400; `kind` `camera
 - 400 `bad_marks` (never), `detail` names the field: `marks` (not JSON, no array, 0 or more than 50), `id`, `t`, `lat`,
   `lon`, `hdg`, `kmh`, `kind`, `k`, `trip`.
 - 411 `length_required` (never), 413 `too_large` (never, `Connection: close`), 415 `bad_content_type` (never).
-- 507 `marks_full` (later, 86400): 2 000 marks already wait for the owner's decision.
+- 507 `marks_full` (later, 86400): 2 000 marks already wait for the owner's decision and more than 200 of them are this car's
+  (no car shuts the others out). A mark is named by its car and its `id`: two cars may use one id.
 - 404 `none_yet` (later, 3600) with `RECV_CAMS=off`, and while the server cannot read the marks that it has (0.50.0): nothing is written over them, the car keeps its own.
 - 401 / 403 `pending` / 429 `too_many_failures` / `rate_limited` / 405 (Allow: POST) as above.
 
@@ -321,7 +322,7 @@ while it has a lease, a server and an open trip, whatever its upload state. It i
 |---|---|
 | body | 1 MiB (`RECV_MAX_BODY`); unpacked 16 MiB; 36000 rows, 128 columns, lines ≤ 8 KiB (rec_format) |
 | per car | 4 uploads in flight; 20 requests/s, burst 200 (`rate_limited`); the camera routes, the dashboards and the fault memory count too |
-| camera marks | 16 KiB and 50 marks a request; 2 000 waiting for the owner (`marks_full`) |
+| camera marks | 16 KiB and 50 marks a request; 2 000 waiting for the owner, 200 of a car beyond that (`marks_full`) |
 | the car's fault memory | 64 KiB, 128 units and 1000 entries a reading; 30 new readings in 10 minutes a car; 1500 entries kept |
 | all cars | 32 uploads in flight |
 | unpacking | one body at a time, the segments that a report or a download reads again included; 2 of a car and 8 of all cars there or waiting, then 503 `busy` |
@@ -382,7 +383,7 @@ one. Derived views use each seq's first version; variants are kept and counted.
 
 - `cams/` — the camera base. `cams/in/` is written by the receiver: `settings.json` (the owner's modes, sources,
   decisions), `manual.json` (own records), `marks.json` (the car's marks with the car id, time, place, heading, speed,
-  and the owner's decisions; decided marks older than 180 days are dropped, at most 2 000 waiting). `cams/out/` is
+  and the owner's decisions; rejected and returned marks older than 180 days are dropped, an accepted one is his camera and stays until he takes it back; at most 2 000 waiting). `cams/out/` is
   written by the builder (`cams` container): per-source caches, the merged base per country, the packs (5 newest per
   set), status and summaries for `/cams`. No key, no trip, no password is in `cams/`.
 - `reports/` — the receiver's alone (server/REPORTS.md): per car `index.json`, `<trip>.json` (distance, times, speeds,
@@ -414,11 +415,11 @@ ahead of the moment it came here (since 0.50.0), takes `off_ms` from the nearest
 `fresh` as `0x<hex>`: bare, Excel would read a mask like `00000000000000e5` as a number and lose its bits),
 `/t/<car>/<trip>.gpx`, `/cars` pairing and keys, `/cars/<car>/logs/<file>`, `/cams` the camera base, `/car` the tyres
 and the fuel (0.35.0), `/papers` the receipts and work orders (0.38.0; a page of one: `/ui/papers/<file>`), `/records` the records, `/tg` Telegram, `/dash` the owner's own dashboards (0.44.0). Its POSTs (`/cars/open`, `close`, `approve`, `reject`, `revoke`; `/cams/modes`,
-`sources`, `refresh`, `accept_held`, `manual_add`, `manual_del`, `mark_accept`, `mark_reject`, `unhide`; `/car/wheels` (`car`, `before`), `/car/wheels-undo` (`car`, `set`), `/bmw/connect`, `/bmw/disconnect`, `/bmw/refresh` (no field; back to `/car`), `/papers/delete` (`id`), `/dash/send`, `copy`, `rename`, `delete` (`id`; DASH.md), `/tg/code`,
+`sources`, `refresh`, `accept_held`, `manual_add`, `manual_del`, `mark_accept`, `mark_reject`, `unhide` (each with `car` beside the mark's `id`), `marks_reject` (`car`: all that wait from it); `/car/wheels` (`car`, `before`), `/car/wheels-undo` (`car`, `set`), `/bmw/connect`, `/bmw/disconnect`, `/bmw/refresh` (no field; back to `/car`), `/papers/delete` (`id`), `/dash/send`, `copy`, `rename`, `delete` (`id`; DASH.md), `/tg/code`,
 `unbind`, `test`) must come from the page itself: `Sec-Fetch-Site: same-origin`, or an `Origin` naming this host,
 else 403; a module's form is `application/x-www-form-urlencoded` of at most 4096 bytes (`/dash/save`, a draft from the page: `multipart/form-data` of at most 96 KiB, answered with JSON, DASH.md). Every one also carries the
 session's CSRF token (below), else 403 and nothing is done. Two take and answer JSON alone, at most 4096 bytes, with the token in `x-csrf-token`: `/ui/api/health/mark` and `/ui/api/car/card` (0.45.0), the app's bodies and
-answers (APP.md), `health` with `cars` as its GET has it; another type 415, too long 413, no login 401. `/ui/api/keep/delete` (0.49.0) is such a one too, and `/data/import` takes an archive: «All of it» below. The merged CSV's header is `utc_ms,time,mono_ms,fresh,` then every format-1 column in order, then
+answers (APP.md), `health` with `cars` as its GET has it; no `?car=` while two cars or more are known 422 `bad_value` with `field: "car"`; another type 415, too long 413, no login 401. `/ui/api/keep/delete` (0.49.0) is such a one too, and `/data/import` takes an archive: «All of it» below. The merged CSV's header is `utc_ms,time,mono_ms,fresh,` then every format-1 column in order, then
 later columns sorted by name; `fresh` is re-numbered for that header.
 
 ### Login
@@ -467,11 +468,14 @@ session.
 
 **Login limiter** (its own, apart from the car's): 10 *different* wrong logins from one address (IPv6: its /64) within
 15 min block that address for 15 min, the right password included; at most 10 `POST /login` a minute per address and
-20 per IPv6 /48; a login already found wrong in the last 15 min is refused without checking. `passwd.js --unlock`
-clears the blocks. More than 200 failed logins in an hour are logged (`login_storm`) and told in Telegram; there is no
+20 per IPv6 /48, and after 1000 wrong ones of a /48 in a day one every 3 min till the day is over; a login already found wrong in the last 15 min is refused without checking. `passwd.js --unlock`
+clears the blocks. More than 200 wrong logins in an hour, each held against the password (an empty or a refused one is
+no guess), are logged (`login_storm`) and told in Telegram at most once a day; there is no
 global lock. A new login is told in Telegram too (the device and the time, never the address). The log names the
 events (`login_ok`, `login_failed`, `blocked`, `logout`, `csrf_refused`) with the address, never the password, a
-cookie, a session id, a token or `next`.
+cookie, a session id, a token or `next`. What anybody can cause without a key (`auth_failed`, `csrf_refused`, a refused
+`phone_pair`, the car's `blocked`) is one line a minute per address with the count of the others (`n`), and at most 30 lines a
+minute in all; those past it are one line, `refused_more` (lib/log.js).
 
 ### The new look (same login)
 
@@ -495,7 +499,7 @@ It reads JSON, GET only:
 | `/ui/api/car[?car=][&m=]` | «Состояние»: the tyres at 20 °C against their own habit, the trips' pressures, the fuel level, the current and the closed tanks, `counting`: the old trips still to be counted after an update, `service`: the last works by the papers and when the next are due, or null (its shape: PAPERS.md «Pages and API»; the rest: the top of `lib/car_health.js`), `bmw`: the block «По данным BMW», null on the page of another car than the one that drove last (its shape: CARDATA.md «Pages and API»); without `car`, or with one that has no reports, the car that drove last |
 | `/ui/api/health[?car=]` | «Техсостояние» (0.43.0): what was done to the car and what is due: the app's `GET /api/app/v1/health` (APP.md «The table of the car's state») and `cars`, the cars to choose from. It is only read here; he marks in the phone app. 404 `no_reports`: the reports module is not there |
 | `/ui/api/papers[?m=]` | «Документы»: `state` (is it on, why not, the month's cost), `totals` per year and kind, `papers` newest first with their pages' links, `message` (the shape: PAPERS.md «Pages and API») |
-| `/ui/papers/<n>-<i>.<ext>` | a photo or PDF of a paper: `nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `private, max-age=86400`, a PDF as an attachment; 404 for any other name |
+| `/ui/papers/<n>-<i>.<ext>` | a photo or PDF of a paper: `nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `private, no-store`, a PDF as an attachment; 404 for any other name |
 | `/ui/api/records` | the records |
 | `/ui/api/cams?m=` | «Камеры»: the old page's words (state, «Внимание», the file lines, the footer), every country and source, the marks with what their form offers, the owner's records, the hidden cameras, the packs |
 | `/ui/api/dash[?car=][&m=]`, `/ui/api/dash/<id>[?rev=][&m=]` | «Приборы» (0.44.0): the cars to choose from and the dashboards of one with the state of each; one of them with its document and the checker's answer (DASH.md). 404 with `RECV_DASH=off` |

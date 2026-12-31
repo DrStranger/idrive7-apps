@@ -169,6 +169,8 @@ async function fill(srv) {
     put(dir, 'papers/index.json', { v: 1, seen: N2, done: [], gone: [N1 - 9000], papers: [paperRec(N1, CARS[0]), paperRec(N2, CARS[1], { title: 'Other works', total: 41300, currency: 'RSD' })] });
     put(dir, 'papers/files/' + N1 + '-1.jpg', JPG('one'));
     put(dir, 'papers/files/' + N2 + '-1.jpg', JPG('two'));
+    put(dir, 'papers/unread/' + (N2 + 1) + '-1.jpg', JPG('unread'));                                   // (one that could not be read)
+    put(dir, 'papers/unread/' + (N2 + 1) + '.json', JSON.stringify({ v: 1, n: N2 + 1, up: 'e'.repeat(32), at: N2, why: 'nothing', note: null, of: null }));
     put(dir, 'papers/cards.json', { v: 1, cars: { [CARS[0]]: { n: 1, set: { title: { v: 'Made-up car', at: T0 } }, revs: {}, skip: [], seen: [] } } });
     put(dir, 'papers/me.json', { v: 1, tone: 'dry', adapt: true, asked: 'done', loose: 0, lines: [], grown: null, ids: [], salt: '0123456789abcdef', seen: [] });
     const mark = (id, car, o) => Object.assign({ id, car, t: T0 - DAY, lat: 1.25, lon: 2.25, hdg: null, kmh: 50, kind: 'not_here', recv: T0 - DAY, state: 'accepted' }, o);
@@ -245,7 +247,7 @@ async function checkOut() {
     put(dir, 'notes.txt', 'CANARY-NOTE');
     fs.symlinkSync(path.join(dir, 'auth'), path.join(dir, 'papers', 'link'));
     const st = (await RC.get(A, '/ui/api/keep')).json;
-    is([st.unknown, st.n.trips, st.n.papers, st.n.pages, st.empty, st.cars.map((c) => [c.car, c.trips, c.keys]), st.phones, st.connected], [['notes.txt', 'papers/link'], 5, 2, 2, false, [[CARS[0], 4, 2], [CARS[1], 1, 1]], 1, { telegram: true, bmw: true }], '1 the page: what is there, and the names nobody knows');
+    is([st.unknown, st.n.trips, st.n.papers, st.n.pages, st.empty, st.cars.map((c) => [c.car, c.trips, c.keys]), st.phones, st.connected], [['notes.txt', 'papers/link'], 5, 2, 3, false, [[CARS[0], 4, 2], [CARS[1], 1, 1]], 1, { telegram: true, bmw: true }], '1 the page: what is there, and the names nobody knows');
 
     const r = await download(A), list = untar(r.buf), by = new Map(list.map((x) => [x.rel, x])), m = JSON.parse(list[list.length - 1].body);
     WHOLE = r.buf;
@@ -450,6 +452,18 @@ async function checkCut() {
     B = await start(dir);
     is([some > 0, files(dir, 'cars').size, (await RC.get(B, '/ui/api/keep')).json.empty, fs.existsSync(path.join(dir, 'keep/job.json'))], [true, 0, true, false], '7 a deletion that was cut off is finished by the next start');
     await B.close();
+    // the copies of broken files (report_io.js putAside) go with what they are a copy of
+    const old = ['cams/in/marks.json.bad', 'faults/' + CARS[0] + '.json.bad2', 'papers/index.json.bad', 'papers/index.json.bad12', 'reports/' + CARS[0] + '/index.json.bad', 'reports/bmw_faults.json.bad2'];
+    const more = ['cams/in/manual.json.bad', 'cams/in/settings.json.bad3', 'faults/' + CARS[1] + '.json.bad', 'papers/me.json.bad2', 'tg/out/papers.json.bad', 'tg/out/sent.json.bad2'];
+    const odd = 'cams/in/marks.json.bad-mine', stay = () => old.concat(more, odd).filter((f) => fs.existsSync(path.join(dir, f)));
+    old.concat(more, odd).forEach((f) => put(dir, f, '{'));
+    await J.put(dir, { kind: 'wipe', what: 'car', car: CARS[0] });
+    await J.begin({ root: dir, log: { info() {}, warn() {}, error() {} } });
+    is(stay(), more.concat(odd), '7 a car goes: the copies of broken files that may name it go too, .bad2 and all; nothing else');
+    await J.put(dir, { kind: 'wipe', what: 'all' });
+    await J.begin({ root: dir, log: { info() {}, warn() {}, error() {} } });
+    is(stay(), [odd], '7 everything goes: no copy of a broken file is left');
+    fs.unlinkSync(path.join(dir, odd));
     // an import: the job was written, half of it is in its place
     const In = lib('keep_in');
     await In.take({ root: dir, chunks: (async function* () { yield WHOLE; })(), bytes: null, room: 1e12, keys: false });

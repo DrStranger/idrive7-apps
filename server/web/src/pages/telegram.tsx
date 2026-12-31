@@ -69,6 +69,8 @@ export default function TelegramPage() {
         )}
         {d.on && d.connecting && <Note tone="warn">Мост запущен, но связи с Telegram пока нет. Сообщения ждут в очереди. На сервере: docker compose logs tg</Note>}
         {d.on && d.blocked && <Note tone="warn">Бот заблокирован в чате: разблокируйте его в Telegram.</Note>}
+        {d.on && d.conflict && <Note tone="warn">{d.conflict}</Note>}
+        {d.on && d.group && <Note tone="warn">{d.group}</Note>}
       </div>
 
       <div className="grid gap-8 border-y py-8 lg:grid-cols-[1fr_1.2fr]">

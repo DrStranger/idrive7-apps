@@ -144,14 +144,19 @@ async function start(opts) {
     return srv;
 }
 
-/** How long a request may take to arrive; patient(server)() -> done(): longer while an archive comes in (its reader gives up one that is silent). */
+/**
+ * How long a request may take to arrive; patient(server)(ms) -> done(): longer while an archive comes in (no ms: without a bound) or a page of a paper (its ms).
+ * Node knows one time for all requests, so the readers of these two give up one that is silent themselves.
+ */
 const REQUEST_MS = 120000;
 function patient(server) {
-    return () => {
-        let on = true;
-        server.patients = (server.patients || 0) + 1;
-        server.requestTimeout = 0;
-        return () => { if (on) { on = false; if (!--server.patients) server.requestTimeout = REQUEST_MS; } };
+    const all = server.patients = server.patients || new Set();
+    const set = () => { const l = Array.from(all, (x) => x.ms); server.requestTimeout = l.indexOf(0) >= 0 ? 0 : Math.max(REQUEST_MS, ...l); };
+    return (ms) => {
+        const one = { ms: ms || 0 };
+        all.add(one);
+        set();
+        return () => { if (all.delete(one)) set(); };
     };
 }
 

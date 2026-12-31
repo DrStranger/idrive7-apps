@@ -63,12 +63,12 @@ the code and BMW's link; the owner confirms it at BMW under his own login. Meanw
 - **The login is lost** (`lost`) when BMW refuses a refresh with one of OAuth's words (`invalid_grant`, `invalid_client`, `unauthorized_client`, `invalid_token`, `access_denied`), or with another word of OAuth's five times in a row
   (10 min, 1, 2, 3 h between them). A 4xx without such a word (a proxy's page), or with `temporarily_unavailable`, `server_error`, `slow_down`, is tried again every 3 h and is a loss only when the tokens are two days old. Telegram says it once. Silence, a 5xx, a 429, a page instead of JSON are never a loss: again after 5 s, 30 s, 2, 5, 15 min, then every 30 min (after a 429 as BMW says, 60 s to 6 h).
 - **Another Client ID in `.env`**: the login belonged to the old one, it is forgotten at the start (`ready`, `changed`).
-- **«Отключить BMW»**: the stream is closed, our container of keys deleted at BMW (once, best effort), then the tokens, the VIN and the container's id go from the disk in one write. The ledger stays: BMW's day does not begin
+- **«Отключить BMW»**: the stream is closed, our container of keys deleted at BMW (once, best effort), then the tokens, the VIN and the container's id go from the disk in one write, and every broken copy (`keep.json.bad*`) with them. The ledger stays: BMW's day does not begin
   anew because we forgot. No request is known that takes the grant itself back; the owner deletes the client in BMW's portal.
 
 | state | what it does | `why` |
 |---|---|---|
-| `off` | the pulse alone | `no_id`, `bad_id`, `keys_dir` |
+| `off` | the pulse alone; with `kept: true` (a login of an earlier connection, or a broken copy of one, is still in the keys folder) it looks at the buttons like the others, and «Отключить BMW» takes the login off the disk; BMW is not asked, so the access itself he takes back in BMW's portal | `no_id`, `bad_id`, `keys_dir` |
 | `ready` | waits for «Подключить BMW» | null, `expired`, `denied`, `refused`, `net`, `often`, `changed` |
 | `wait` | the owner has a code to confirm | null |
 | `on` | the start-up calls, the polls, the stream | null, `setup`, `no_car`, `many`, `denied`, `full`, `limit`, `net`, `quota` |
@@ -159,7 +159,7 @@ data/faults/<car>.json        R  the same as the car read it itself, with the un
                                  behind drops nothing of them (0.50.0), a broken one is kept as <file>.bad
 data/dtc/in/                  O  the owner's: dtc_db.pack, diagnostic-full.ru.json («The owner's own texts»); data/dtc/ru.idx is ours, made from them
 bmw-keys/                     mounted into cardata alone, as /keys; not under data/: neither the receiver nor the backup has it
-  keep.json                   C  0600: the tokens, the account's number, the VIN, our container's id, the pending code, the ledgers. keep.json.bad: the last broken one
+  keep.json                   C  0600: the tokens, the account's number, the VIN, our container's id, the pending code, the ledgers. keep.json.bad: a broken one, for 60 days
   tmp/                        C
 ```
 

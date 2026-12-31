@@ -249,7 +249,7 @@ async function checkTiles() {
     const dir = tmpDir();
     const logFrom = LOGS.length;
     // with a build: the public files (publicFile) are on, and a tile must still not be one of them
-    const srv = await R.start({ env: RC.envFor(dir, { RECV_DOMAIN: 'rec.test.example', RECV_TILES_CONTACT: 'ops@example.invalid', RECV_WEB_DIR: fakeDist() }), over: { tilesUrl: url, tilesMaxBytes: 12000, scrypt: RC.SCRYPT_FAST }, sink: (line) => LOGS.push(line) });
+    const srv = await R.start({ env: RC.envFor(dir, { RECV_DOMAIN: 'rec.test.example', RECV_TILES_CONTACT: 'ops@example.invalid', RECV_WEB_DIR: fakeDist() }), over: { tilesUrl: url, tilesMaxBytes: 120000, scrypt: RC.SCRYPT_FAST }, sink: (line) => LOGS.push(line) });
     try {
         let r = await noAuth(srv, '/ui/tiles/1/0/0.png');
         ok(r.status === 303 && /^\/login\?next=/.test(String(r.headers.location)) && stub.seen.length === 0, '11 a tile without a session: 303 to the login page, the provider not asked (the tile proxy is behind the session)', r.status);
@@ -283,12 +283,12 @@ async function checkTiles() {
         const last = stub.seen[stub.seen.length - 1];
         ok(r.status === 200 && r.buf.length === stub.png.length && last.url === '/12/100/555.png' && last.inm === '"t-12-100-555"' && JSON.parse(fs.readFileSync(meta, 'utf8')).exp > Date.now() + 3600000,
             '11 ... expired: asked with If-None-Match, 304, the cached tile given and its time renewed', JSON.stringify(last));
-        // the cap: 12 000 bytes; each tile is 1 KiB and its .json: past the cap the oldest go to 80 %
+        // the cap: 120 000 bytes; each tile is 1 KiB and its .json, 8 KiB of the disk: past the cap the oldest go to 80 %
         for (let i = 0; i < 20; i++) await get(srv, '/ui/tiles/15/' + (1000 + i) + '/2000.png');
         await new Promise((res) => setTimeout(res, 200));
-        const bytes = tileFiles(path.join(dir, 'tiles')).filter((f) => !/[\\/]tmp[\\/]/.test(path.relative(dir, f))).reduce((a, f) => a + fs.statSync(f).size, 0);
-        ok(bytes <= 12000 && bytes > 4000 && fs.existsSync(path.join(dir, 'tiles', '15', '1019', '2000.png')) && !fs.existsSync(path.join(dir, 'tiles', '15', '1000', '2000.png')),
-            '11 the cache never past its cap (12 000 bytes here): the least recently used went, the newest stayed', bytes);
+        const bytes = tileFiles(path.join(dir, 'tiles')).filter((f) => !/[\\/]tmp[\\/]/.test(path.relative(dir, f))).reduce((a, f) => a + Math.ceil(fs.statSync(f).size / 4096) * 4096, 0);
+        ok(bytes <= 120000 && bytes > 40000 && fs.existsSync(path.join(dir, 'tiles', '15', '1019', '2000.png')) && !fs.existsSync(path.join(dir, 'tiles', '15', '1000', '2000.png')),
+            '11 the cache never past its cap (120 000 bytes of the disk here): the least recently used went, the newest stayed', bytes);
         // a 429: no more asking for an hour, the cache still answers
         r = await get(srv, '/ui/tiles/14/777/1.png');
         const n429 = stub.seen.length;
@@ -318,6 +318,23 @@ async function checkTiles() {
         ok(err && err.code === 'config' && re.test(err.message), '11 refused: ' + JSON.stringify(env), err && err.message);
     }
     stub.srv.close();
+    // a provider that drips: never silent, never done. The two places are given back when the whole time is over
+    const drip = http.createServer((req, res) => {
+        res.writeHead(200, { 'content-type': 'image/png' });
+        if (/\/9\.png$/.test(req.url)) { res.end(Buffer.alloc(100, 1)); return; }
+        const t = setInterval(() => res.write('x'), 50);
+        res.on('close', () => clearInterval(t));
+    });
+    await new Promise((res) => drip.listen(0, '127.0.0.1', res));
+    const T = require('../server/lib/tiles');
+    const tl = new T.Tiles({ dir: path.join(tmpDir(), 'tiles'), url: 'http://127.0.0.1:' + drip.address().port + '/{z}/{x}/{y}.png', ua: 'x', maxBytes: 1e6, log: { info() {}, warn() {}, error() {} }, totalMs: 600 });
+    await tl.start();
+    const t0 = Date.now();
+    const got = await Promise.race([Promise.all([tl.get(5, 1, 1), tl.get(5, 2, 2), tl.get(5, 3, 9)]), new Promise((res) => setTimeout(() => res(null), 10000))]);
+    ok(got && got.map((x) => x.status).join() === '502,502,200', '11 two tiles that drip for ever: 502 when their whole time is over, the third gets its place', JSON.stringify(got && got.map((x) => x.status)) + ' ' + (Date.now() - t0) + ' ms');
+    ok(tl.used === 8192 && (await tl.list()).reduce((a, x) => a + x.bytes, 0) === 8192, '11 a tile of 100 bytes and its .json are two blocks of the disk, 8 KB, to the cache\'s bound', String(tl.used));
+    drip.closeAllConnections();
+    drip.close();
 }
 
 /* ---------------- 12. the login page and the page's tokens (Receiver 0.34.0) ---------------- */
@@ -674,8 +691,8 @@ async function main() {
         const lostF = ['faultsNote', 'faultsGone', 'faultsAway', 'faultsNo', 'faultsWait', 'faultsBusy', 'faultsBmw', 'faultsCar', 'faultsOld', 'faultsNow', 'faultsWas', 'faultsOnly', 'faultsSeen', 'faultsClear', 'faultsNone', 'faultsPart', 'faultsPartToo', 'faultsHeard', 'faultsNowNote', 'faultsClaude'].filter((k) => srcFaults.indexOf(LB[k]) < 0);
         ok(!lostF.length && srcCar.indexOf(LB.faultsOwn) > 0 && !/dangerouslySetInnerHTML|innerHTML|method: 'POST'|postForm|act\(/.test(srcFaults), '13 the list of the saved faults says what the old page says, word for word, and has no button that sends anything', lostF.join(' | '));
         ok(/\{data\.bmw\?\.first && <BmwBlock b=\{data\.bmw\} busy=\{busy\} act=\{act\} \/>\}\s*\{data\.car && data\.counting > 0 \?/.test(srcCar) && /\{data\.service\?\.oil && <Oil oil=\{data\.service\.oil\} car=\{data\.car\} \/>\}\s*(?:\{\/\*[^*]*\*\/\}\s*)?\{data\.faults && \(\s*<Section title="Память ошибок">\s*<FaultList d=\{data\.faults\} \/>\s*<\/Section>\s*\)\}\s*\{data\.bmw && !data\.bmw\.first && <BmwBlock /.test(srcCar) &&
-            /data\?\.bmw\?\.busy/.test(srcCar) && /onWay \? 2000 : data\?\.bmw\?\.state === 'on' \? 60000 : undefined/.test(srcCar) && /const DONE = \['undo', 'bmw_connect', 'bmw_disconnect', 'bmw_cancel', 'bmw_refresh', 'bmw_fresh'\];/.test(srcCar),
-        '13 «Состояние» puts the block first when bmw.first, else after the oil and the car\'s own list; reads itself again every 2 s while bmw.busy, every 60 s while connected; the five codes of a press that went through are good news');
+            /data\?\.bmw\?\.busy/.test(srcCar) && /onWay \? 2000 : data\?\.bmw\?\.state === 'on' \? 60000 : undefined/.test(srcCar) && /const DONE = \['undo', 'bmw_connect', 'bmw_disconnect', 'bmw_forget', 'bmw_cancel', 'bmw_refresh', 'bmw_fresh'\];/.test(srcCar),
+        '13 «Состояние» puts the block first when bmw.first, else after the oil and the car\'s own list; reads itself again every 2 s while bmw.busy, every 60 s while connected; the six codes of a press that went through are good news');
 
         /* 6. the old pages */
         r = await get(srv, '/?old=1');

@@ -4,6 +4,19 @@
 #  - Let's Encrypt only ("issuer acme" with no other issuer: no fallback to another CA the car may not trust);
 #  - the chain that ends at ISRG Root X1;
 #  - Caddy's default protocols (TLS 1.2 and 1.3). Never "protocols tls1.3" and never "preferred_chains smallest".
+{
+	# Caddy's own messages (an error of the receiver's, say) would name the page asked for, its ids and places with it: not for a log
+	log default {
+		format filter {
+			wrap json
+			fields {
+				request>uri delete
+				request>headers delete
+			}
+		}
+	}
+}
+
 {$RECV_DOMAIN} {
 	tls {
 		key_type rsa2048

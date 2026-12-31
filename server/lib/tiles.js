@@ -29,7 +29,8 @@ const LOG_FIELDS = ['hits', 'misses', 'renewed', 'fails', 'files', 'mb', 'until_
 const REFUSED = Log.allow(LOG_FIELDS);
 const OSM_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 const MAX_Z = 19;
-const TIMEOUT_MS = 10000;
+const TIMEOUT_MS = 10000;        // of silence
+const TOTAL_MS = 20000;          // of the whole answer
 const BODY_MAX = 1024 * 1024;
 const TTL_DEFAULT = 7 * 86400000;           // the policy's minimum when the provider gives no cache header
 const TTL_MIN = 3600000;                    // a provider's max-age=0 still never makes us ask more than hourly
@@ -60,8 +61,10 @@ function ttlOf(headers, now) {
 }
 
 /** One GET: -> { status, headers, body (Buffer, null past BODY_MAX) }; rejects on a socket error or the time-out. */
-function fetchOnce(url, headers) {
-    return new Promise((resolve, reject) => {
+function fetchOnce(url, headers, totalMs) {
+    return new Promise((ok, no) => {
+        let whole = null;
+        const resolve = (v) => { clearTimeout(whole); ok(v); }, reject = (e) => { clearTimeout(whole); no(e); };
         const lib = url.indexOf('https:') === 0 ? https : http;
         const req = lib.get(url, { headers, timeout: TIMEOUT_MS }, (res) => {
             const parts = [];
@@ -75,10 +78,15 @@ function fetchOnce(url, headers) {
             res.on('error', reject);
             res.on('close', () => { if (over) resolve({ status: res.statusCode, headers: res.headers, body: null }); });
         });
+        // the time-out of the socket is of its silence alone: a tile that drips holds one of the two places for ever
+        whole = setTimeout(() => req.destroy(Object.assign(new Error('timeout'), { code: 'timeout' })), totalMs || TOTAL_MS);
         req.on('timeout', () => req.destroy(Object.assign(new Error('timeout'), { code: 'timeout' })));
         req.on('error', reject);
     });
 }
+
+/** What a file takes on the disk: whole blocks, not its bytes (a tile of the sea is 100 bytes, and its .json too). */
+const BLOCK = 4096, room = (bytes) => Math.ceil(bytes / BLOCK) * BLOCK;
 
 class Tiles {
     /**
@@ -93,6 +101,7 @@ class Tiles {
         this.maxBytes = o.maxBytes;
         this.log = o.log;
         this.now = o.now || Date.now;
+        this.totalMs = o.totalMs || TOTAL_MS;
         this.used = 0;
         this.files = 0;
         this.ready = false;
@@ -131,7 +140,7 @@ class Tiles {
 
     file(z, x, y) { return path.join(this.dir, String(z), String(x), String(y) + '.png'); }
 
-    /** Every cached tile: [{ file, bytes (with its .json), mtime }] (only the z/x/y.png the cache wrote). */
+    /** Every cached tile: [{ file, bytes (on the disk, with its .json), mtime }] (only the z/x/y.png the cache wrote). */
     async list() {
         const out = [];
         const dirs = async (p) => { try { return (await fsp.readdir(p, { withFileTypes: true })).filter((d) => d.isDirectory() && DIGITS.test(d.name)).map((d) => d.name); } catch (e) { return []; } };
@@ -147,7 +156,7 @@ class Tiles {
                         if (!st.isFile()) continue;
                         let meta = 0;
                         try { meta = (await fsp.lstat(f.replace(/\.png$/, '.json'))).size; } catch (e) { meta = 0; }
-                        out.push({ file: f, bytes: st.size + meta, mtime: st.mtimeMs });
+                        out.push({ file: f, bytes: room(st.size) + room(meta), mtime: st.mtimeMs });
                     } catch (e) { /* gone */ }
                 }
             }
@@ -242,7 +251,7 @@ class Tiles {
         if (meta && typeof meta.etag === 'string') headers['if-none-match'] = meta.etag;
         if (meta && typeof meta.lm === 'string') headers['if-modified-since'] = meta.lm;
         let res;
-        try { res = await fetchOnce(url, headers); } catch (e) { this.count.fails++; return { ok: false, status: 502 }; }
+        try { res = await fetchOnce(url, headers, this.totalMs); } catch (e) { this.count.fails++; return { ok: false, status: 502 }; }
         const now = this.now();
         const mf = f.replace(/\.png$/, '.json');
         if (res.status === 304 && meta) {
@@ -267,7 +276,7 @@ class Tiles {
             await Files.writeAtomic(f, res.body, this.tmp);
             await Files.writeAtomic(mf, JSON.stringify(m), this.tmp);
             if (!meta) this.files++;
-            this.used += res.body.length - before + (meta ? 0 : Buffer.byteLength(JSON.stringify(m)));
+            this.used += room(res.body.length) - room(before) + (meta ? 0 : room(Buffer.byteLength(JSON.stringify(m))));
         } catch (e) {
             this.count.fails++;
             this.log.error('tiles_write', { code: e.code || 'error' });

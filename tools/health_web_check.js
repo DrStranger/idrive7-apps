@@ -301,6 +301,9 @@ async function checkApi() {
     await sweep();
     await mark({ do: 'done', row: 'oil', date: '2026-12-10' }, CARB);
     is([rowOf(await table(CARB), 'oil').state !== 'none', rowOf(await table(), 'oil').state, (await table(CARB)).odo.km, Object.keys(readJ(file('papers', 'marks.json')).cars)], [true, 'none', 520, [CARB]], '3 two cars: each its own table and marks');
+    const whose = fs.readFileSync(file('papers', 'marks.json'), 'utf8'), lost = [await app('health/mark', { id: hex(), rev: 0, do: 'done', row: 'battery', date: '2026-12-10' }), await app('car/card', { id: hex(), rev: 0, set: { gear: 'auto' } })];
+    is([lost.map((x) => [x.status, x.json.error, x.json.field, x.json.retry, /Машин/.test(x.json.text)]), fs.readFileSync(file('papers', 'marks.json'), 'utf8') === whose], [Array(2).fill([422, 'bad_value', 'car', 'never', true]), true],
+        '3 ... a mark or a card that names no car is given to none of the two');
 }
 
 /* ======================= 4. the line of a paper's answer ======================= */

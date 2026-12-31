@@ -24,6 +24,8 @@
  *   papers/index.json               { v, seen, done, gone, papers }: the owner's receipts and work orders (report_papers.js); a broken one is
  *                                   kept as index.json.bad. Not under reports/ or cars/: no listing takes this folder for a car
  *   papers/files/<n>-<i>.<ext>      our copies of their pages
+ *   papers/unread/<n>-<i>.<jpg|pdf> the pages of a paper from the phone app that could not be read, by its job's n, and <n>.json { v, n, up, at, why, note, of }: put here
+ *                                   from tg/in/up before the hand-over goes; until he deletes it (report_uploads.js)
  *   papers/marks.json               { v, cars: { <car>: marks } }: what the owner marked in the table of the car's state himself and the reminders
  *                                   that went (health.js cleanMarks); nobody can make it again: a broken one is kept as marks.json.bad (and .bad2, ...: report_io.js readOwn)
  *   papers/cards.json               { v, cars: { <car>: { n, set, revs, skip, seen } } }: what the owner said of the car himself (car_card.js cleanState);
@@ -59,6 +61,7 @@ const fsp = fs.promises;
 const path = require('path');
 const crypto = require('crypto');
 const IO = require('./report_io');
+const Bad = require('./bad_files');
 const Files = require('./files');
 const F = require('./format');
 const Health = require('./car_health');
@@ -79,6 +82,7 @@ const PAGE_MAX = 15 * 1024 * 1024;
 const PAGE_RE = /^(\d{1,15})-\d{1,2}\.(jpg|png|webp|gif|pdf)$/;
 const UP_RE = /^[0-9a-f]{32}$/;          // a paper of the phone app: the id the phone made
 const UP_PAGE_RE = /^([0-9a-f]{32})-(\d{1,2})\.(jpg|pdf)$/, UP_SEND_RE = /^([0-9a-f]{32})\.json$/;
+const UNREAD_RE = /^\d{1,15}(-\d{1,2}\.(jpg|pdf)|\.json)$/;
 const CARS_MAX = 1024 * 1024;
 const UP_SEND_MAX = 64 * 1024;
 /** What the bytes of a page begin with. */
@@ -107,6 +111,7 @@ class RepStore {
         this.queue = path.join(this.tg, 'queue');
         this.pap = path.join(this.root, 'papers');
         this.pages = path.join(this.pap, 'files');
+        this.unreadDir = path.join(this.pap, 'unread');
         this.tgUp = path.join(this.tgIn, 'up');
         this.upSeq = 0;
         this.paps = null;               // papers/index.json (cached; written through)
@@ -118,6 +123,7 @@ class RepStore {
         this.unsaved = new Set();       // the cars whose index is not on the disk as it is here
         this.papBroken = null;          // the name papers/index.json was put aside under, by this process
         this.cleared = false;
+        this.badAt = -Infinity;
     }
 
     /**
@@ -319,13 +325,17 @@ class RepStore {
     }
     year() { return new Date(this.now()).getUTCFullYear(); }
 
-    /** A page of the bridge's into papers/files. -> null, or why there is none ('missing', 'link', 'type', ...). Rejects when it may work later. */
+    /**
+     * A page of the bridge's into papers/files. -> null: it is there under its name; { name }: another page has that name here (the bridge had forgotten it and
+     * counted anew), so this one has the next free one; else why there is none ('missing', 'link', 'type', ...). Rejects when it may work later.
+     */
     async takePage(name) {
         const m = PAGE_RE.exec(name), dir = path.join(this.tgOut, 'papers');
         if (!m) return 'name';
-        if (await IO.has(this.pages, name)) return null;
-        if (!(await IO.realDir(this.tgOut)) || !(await IO.realDir(dir))) return 'missing';
+        const have = await IO.has(this.pages, name);
+        if (!(await IO.realDir(this.tgOut)) || !(await IO.realDir(dir))) return have ? null : 'missing';
         const r = await IO.readFileEx(path.join(dir, name), PAGE_MAX);
+        if (have) return r.why || !MAGIC[m[2]](r.buf) ? null : this.beside(name, r.buf);
         if (r.why && CANNOT.test(r.why)) throw Object.assign(new Error('page: ' + r.why), { code: r.why });
         if (r.why || !MAGIC[m[2]](r.buf)) return r.why || 'type';
         await IO.ensureDir(this.pap);
@@ -333,14 +343,28 @@ class RepStore {
         await IO.writeFile(path.join(this.pages, name), r.buf, this.tmp);
         return null;
     }
+    /** buf is the bridge's page of a name that we have: null when ours is the same, else { name } of the one that is, written now if none was. */
+    async beside(name, buf) {
+        const m = PAGE_RE.exec(name), mine = (await this.pageNames()).filter((f) => parseInt(f, 10) === Number(m[1])), no = (f) => Number(/-(\d+)\./.exec(f)[1]);
+        for (const f of [name].concat(mine.filter((x) => x !== name))) {
+            const r = await IO.readFileEx(path.join(this.pages, f), PAGE_MAX);
+            if (r.why && CANNOT.test(r.why)) return null;                    // (it cannot be compared now: ours stays)
+            if (!r.why && r.buf.equals(buf)) return f === name ? null : { name: f };
+        }
+        const next = Math.max(...mine.map(no)) + 1;
+        if (next > 99) return 'full';
+        const as = m[1] + '-' + next + '.' + m[2];
+        await IO.writeFile(path.join(this.pages, as), buf, this.tmp);
+        return { name: as };
+    }
     /** Our pages, by name. */
     pageNames() {
         return IO.listFiles(this.pages, PAGE_RE).catch(() => []);
     }
     dropPage(name) { return IO.removeFile(this.pages, name); }
-    /** One of our pages, open for reading: { fh, size, ext }, or null. */
+    /** One of our pages, also of a paper that could not be read, open for reading: { fh, size, ext }, or null. */
     async openPage(name) {
-        const m = PAGE_RE.exec(name), fh = m ? await fsp.open(path.join(this.pages, name), IO.READ_FLAGS).catch(() => null) : null;
+        const m = PAGE_RE.exec(name), at = (dir) => fsp.open(path.join(dir, name), IO.READ_FLAGS).catch(() => null), fh = m ? await at(this.pages) || await at(this.unreadDir) : null;
         const st = fh ? await fh.stat().catch(() => null) : null;
         if (st && st.isFile()) return { fh, size: st.size, ext: m[2] };
         if (fh) await fh.close().catch(() => {});
@@ -370,6 +394,17 @@ class RepStore {
         const v = await this.own(path.join(this.pap, 'me.json'), (x) => x.v === 1), me = Me.clean(v, now);
         if (!v && keep) await this.saveMe(me);
         return me;
+    }
+    /** What he had it forget (all: everything) goes out of a me.json that broke, too. Rejects when that cannot be done now. */
+    async forgetMe(ids, all) { await (all ? Bad.drop(this.pap, 'me.json') : Bad.blank(this.pap, 'me.json', 'id', ids)); }
+    /** The same of a paper that he deleted. */
+    async forgetPaper(id) { await Bad.blank(this.pap, 'index.json', 'id', [id]); }
+    /** Broken lists with papers or with what is known of him are kept for 60 days (bad_files.js); looked at once an hour. -> how many went. Never rejects. */
+    async oldBad() {
+        const now = this.now();
+        if (now >= this.badAt && now - this.badAt < 3600000) return 0;
+        this.badAt = now;
+        return Bad.old(this.pap, ['index.json', 'me.json', 'uploads.json', 'up_by.json'], now);
     }
     saveMe(state) { return this.write(path.join(this.pap, 'me.json'), state); }
 
@@ -425,6 +460,42 @@ class RepStore {
         await this.upRemove(id + '.json');
         for (const p of (await this.upList()).pages) if (p.id === id) await this.upRemove(p.name);
         await Files.fsyncDir(this.tgUp);
+    }
+
+    /**
+     * The pages of a hand-over into papers/unread, under the number of the job that could not read them, then what is known of them: { up, at, why, note, of }. The
+     * hand-over itself stays. Again after a crash: the same files once more. -> how many pages there are. Rejects when it cannot be done now.
+     */
+    async upAside(n, info) {
+        const pages = (await this.upList()).pages.filter((p) => p.id === info.up && p.i >= 1 && p.i <= 99);
+        if (!pages.length) return 0;
+        await IO.ensureDir(this.pap);
+        await IO.ensureDir(this.unreadDir);
+        let k = 0;
+        for (const p of pages) {
+            const r = await IO.readFileEx(path.join(this.tgUp, p.name), PAGE_MAX);
+            if (r.why && CANNOT.test(r.why)) throw Object.assign(new Error('page: ' + r.why), { code: r.why });
+            if (r.why) continue;
+            await IO.writeFile(path.join(this.unreadDir, n + '-' + p.i + '.' + p.ext), r.buf, this.tmp);
+            k++;
+        }
+        if (k) await IO.writeJson(path.join(this.unreadDir, n + '.json'), Object.assign({ v: 1, n }, info), this.tmp);
+        return k;
+    }
+    /** What lies there: [{ n, up, at, why, note, of, pages: [name] }], the newest first. A folder that cannot be listed: none. */
+    async unread() {
+        const by = new Map(), str = (v, re) => (typeof v === 'string' && re.test(v) ? v : null);
+        for (const f of await IO.listFiles(this.unreadDir, PAGE_RE).catch(() => [])) { const n = parseInt(f, 10); by.set(n, (by.get(n) || []).concat(f)); }
+        const out = [];
+        for (const [n, pages] of by) {
+            const v = (await IO.readJson(path.join(this.unreadDir, n + '.json'), UP_SEND_MAX)) || {};
+            // (n is the time of its job, give or take: tg/papers.js add)
+            out.push({ n, up: str(v.up, UP_RE), at: isN(v.at) ? v.at : n, why: str(v.why, /^[a-z]{1,12}$/), note: Paper.line(v.note, 500), of: isN(v.of) ? v.of : null, pages });
+        }
+        return out.sort((a, b) => b.n - a.n);
+    }
+    async dropUnread(n) {
+        for (const f of await IO.listFiles(this.unreadDir, UNREAD_RE)) if (parseInt(f, 10) === n) await IO.removeFile(this.unreadDir, f);
     }
 
     /** The cars with reports (folders under reports/). */

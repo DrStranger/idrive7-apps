@@ -7,6 +7,10 @@
  * FIELDS is dropped, and a string field is cut to 120 characters. So no key, Authorization header, request body,
  * coordinate, pairing code, Cookie header, session id or CSRF token ever reaches the log: the names that could carry
  * one are simply not in the list, and NEVER keeps a module from adding them.
+ *
+ * Paced: what anybody can make the receiver write without a key (PACED below) is one line a minute for each event, address and kind, and at
+ * most PACE.most lines a minute of all of them together. What came meanwhile is counted: the next line has `n`, how many more there were
+ * since the last one; those over the bound of all are one line with `n` and no address. So a flood cannot push the other lines out.
  */
 
 const FIELDS = new Set([
@@ -21,6 +25,9 @@ const NEVER = new Set(['key', 'token', 'code', 'chat', 'chat_id', 'pass', 'passw
     // the login page (0.34.0): a session id, its cookie or its CSRF token is a key to the page
     'cookie', 'cookies', 'sid', 'session', 'csrf', 'next']);
 const FREE = new Set(['msg', 'detail', 'reason']);   // free text: cleaned (below)
+/** Event -> the fields that tell one from another. A request's path never: whoever asks chooses it. phone_pair: only the refused ones (they are warnings), blocked: not the login's, which has bounds of its own. */
+const PACED = { auth_failed: ['ip', 'kind'], phone_pair: ['ip', 'result'], csrf_refused: ['ip'], blocked: ['ip', 'kind'] };
+const PACE = { ms: 60000, most: 30 };
 const LEVELS = { info: 1, warn: 2, error: 3 };
 
 /**
@@ -46,7 +53,38 @@ function guard() {
 function make(sink) {
     if (typeof sink !== 'function') guard();
     const out = typeof sink === 'function' ? sink : (line) => { try { process.stdout.write(line); } catch (e) { /* stdout gone */ } };
+    const seen = new Map();              // the paced lines of the last minute: key -> { at, n, lvl, ev, fields }
+    let recent = [], over = 0, overAt = 0, timer = null;
+    /** Once a minute while there is something to say: how many more there were of each, then those over the bound. */
+    function tell() {
+        const now = Date.now();
+        for (const [k, e] of seen) {
+            if (now - e.at < PACE.ms && now >= e.at) continue;
+            if (!e.n) { seen.delete(k); continue; }
+            put(e.lvl, e.ev, Object.assign({}, e.fields, { n: e.n }));
+            e.at = now;
+            e.n = 0;
+        }
+        if (over && !(now - overAt < PACE.ms && now >= overAt)) { put('warn', 'refused_more', { n: over }); over = 0; overAt = now; }
+        if (!seen.size && !over) { clearInterval(timer); timer = null; }
+    }
+    /** -> true: this line is counted, not written. */
+    function paced(lvl, ev, fields) {
+        if (!Object.prototype.hasOwnProperty.call(PACED, ev) || lvl !== 'warn' || !fields || (ev === 'blocked' && fields.kind === 'login')) return false;
+        const now = Date.now(), k = [ev].concat(PACED[ev].map((f) => String(fields[f]).slice(0, 60))).join(' '), was = seen.get(k);
+        if (!timer) { timer = setInterval(() => { try { tell(); } catch (e) { /* never throws */ } }, PACE.ms / 4); if (timer.unref) timer.unref(); }
+        if (was && now >= was.at && now - was.at < PACE.ms) { was.n++; return true; }
+        if (was && was.n) { was.n++; tell(); return true; }
+        recent = recent.filter((t) => now >= t && now - t < PACE.ms);
+        if (recent.length >= PACE.most) { if (!over) overAt = now; over++; return true; }
+        recent.push(now);
+        seen.set(k, { at: now, n: 0, lvl, ev, fields: PACED[ev].reduce((a, f) => Object.assign(a, { [f]: fields[f] }), {}) });
+        return false;
+    }
     function write(lvl, ev, fields) {
+        try { if (!paced(lvl, ev, fields)) put(lvl, ev, fields); } catch (e) { /* never throws */ }
+    }
+    function put(lvl, ev, fields) {
         try {
             const o = { t: new Date().toISOString(), lvl, ev: String(ev).slice(0, 40) };
             if (fields && typeof fields === 'object') {
@@ -84,4 +122,4 @@ function allow(names) {
     return refused;
 }
 
-module.exports = { make, FIELDS, allow, NEVER };
+module.exports = { make, FIELDS, allow, NEVER, PACED, PACE };
