@@ -44,6 +44,7 @@ const PLACES = [
     [re('dash/(' + CAR + '|_)/old/' + DASH + '\\.\\d{1,15}\\.json'), 'in', 'dash'],
     [re('cams/in/(settings|manual|marks)\\.json'), 'in', 'cams'],
     [re('mine\\.json'), 'in', 'keys'],
+    [re('password_set\\.json'), 'private', 'keys'],
     [re('(keys|phones)\\.json'), 'key', 'keys'],
     [re('(keys|phones|mine)\\.json\\.broken-\\d+'), 'private', 'keys'],
     [re('tg/(queue|in/up)/.*'), 'pass', 'tg'],

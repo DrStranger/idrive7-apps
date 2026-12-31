@@ -201,7 +201,9 @@ docker compose up -d --build
 `auth_env_ignored`). Менять пароль — только командой ниже. Саму строку `RECV_UI_PASS` не удаляйте, пока не убедились,
 что 0.34 работает: приёмник 0.33 без неё не запускается, и откат на 0.33 без этой строки оставит машину без приёма
 поездок. Если строку уже удалили — перед откатом впишите её обратно. После отката действует пароль из `.env`, а не
-заданный командой.
+заданный командой. Когда 0.34 или новее работает и пароль вы сменили командой, строку в `.env` лучше оставить пустой
+(`RECV_UI_PASS=`): старому паролю незачем лежать на сервере. Если папка `data/auth` потеряется, старый пароль из `.env`
+сайт уже не откроет (с 0.50.0): страница скажет, что пароль не задан, задайте его командой.
 
 **Сменить пароль** (или задать первый, или если забыли старый). На сервере, в папке `~/dash/server`:
 ```sh
@@ -764,7 +766,7 @@ mkdir -p data/dtc/in && cp dtc_db.pack diagnostic-full.ru.json data/dtc/in/ && s
 |---|---|---|
 | `RECV_DOMAIN` | (required for Caddy) | the domain; Caddy gets its certificate, the page's POSTs are checked against it |
 | `RECV_UI_USER` | `owner` | the page's login, read once: on the first start without `data/auth/owner.json` (README «Пароль»); `passwd.js` takes it too while there is no such file |
-| `RECV_UI_PASS` | (empty) | optional since 0.34.0: read once, on the first start without `data/auth/owner.json`, and stored there as a scrypt hash; ignored afterwards (`auth_env_ignored`). Keep the line until 0.34 is confirmed: receiver 0.33 does not start without it, so put it back before any rollback to 0.33 (which then knows only this password). When set it must have 12+ characters, or the receiver does not start. Empty: set the password with `node server/lib/passwd.js` (README «Пароль») |
+| `RECV_UI_PASS` | (empty) | optional since 0.34.0: read once, on the first start without `data/auth/owner.json`, and stored there as a scrypt hash; ignored afterwards (`auth_env_ignored`), and refused when a password was set by the command and `data/auth/owner.json` is gone (`auth_env_refused`, `data/password_set.json`; since 0.50.0). Keep the line until 0.34 is confirmed: receiver 0.33 does not start without it, so put it back before any rollback to 0.33 (which then knows only this password). When set it must have 12+ characters, or the receiver does not start. Empty: set the password with `node server/lib/passwd.js` (README «Пароль») |
 | `RECV_TZ` | `UTC` | time zone of the dates on the page and in the CSV; Serbia's camera update runs between 03:00 and 05:00 in it; a trip's Telegram message uses it when the car gave no zone |
 | `RECV_MAX_BYTES` | `4294967296` (4 GiB) | how much the trips may take; then 507 (the car keeps its segments). With several cars that have a key and something here each is sure of an equal part of it: a car that has used up its own gets 507 while another still has some of its own left. A car alone has all of it; «Отключить» for a key nobody uses gives its part back |
 | `RECV_MIN_FREE` | `1073741824` (1 GiB) | free disk space to keep; below it 507 and /healthz 503 |

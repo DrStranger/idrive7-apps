@@ -340,6 +340,7 @@ while it has a lease, a server and an open trip, whatever its upload state. It i
 RECV_DATA/keys.json                                    cars, sha256 of each key with its app and version, pending pairings (0600)
 RECV_DATA/mine.json                                    the cars marked «моя машина» (0.49.0); none yet: made at the start, with every car the server knows
 RECV_DATA/auth/owner.json                              the page's login and the password's scrypt hash, its generation (0600)
+RECV_DATA/password_set.json                            a password was set by passwd.js once: the one in .env is not taken any more
 RECV_DATA/auth/sessions.json                           the page's sessions: sha256 of each id, times, a device label (0600)
 RECV_DATA/auth/close.json, closing.json                 only until the receiver has done it: passwd.js asks to end the phones, the chat (and the cars' keys), lib/logins.js
 RECV_DATA/auth/lock                                    only while owner.json is written (passwd.js, a rehash): one writer at a time

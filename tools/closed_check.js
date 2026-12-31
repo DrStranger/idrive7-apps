@@ -13,6 +13,7 @@
  *   4. What a phone that is out left behind is gone, and one phone cannot use up what the others need.
  *   5. A phone's key cannot empty the history in a minute, and the 1001st mark pushes out no work.
  *   6. Who is logged in is shown and the others can be ended; a copy of a replaced cookie ends its session.
+ *   7. The password of .env opens nothing once the command has set another one.
  */
 const fs = require('fs');
 const os = require('os');
@@ -419,8 +420,32 @@ async function checkLogins() {
     await srv.close();
 }
 
+/* ======================= 7. the password of .env ======================= */
+
+async function checkEnv() {
+    const NEW = 'another-made-up-password', wipe = (d) => fs.rmSync(path.join(d, 'auth'), { recursive: true }), mark = (d) => path.join(d, 'password_set.json');
+    const tries = async (d, env) => { const srv = await start(d, env), a = [(await RC.login(srv)).r.status, (await RC.login(srv, { pass: NEW })).r.status, srv.auth.owner.state]; await srv.close(); return a; };
+    const d = tmpDir();
+    is([await tries(d), fs.existsSync(mark(d))], [[303, 401, 'ok'], false], '7 the first start: the password of .env, no mark');
+    wipe(d);
+    is(await tries(d), [303, 401, 'ok'], '7 data/auth gone and no other password was ever set: as before');
+    await passwd(d, ['--stdin'], NEW);
+    is([await tries(d), fs.existsSync(mark(d))], [[401, 303, 'ok'], true], '7 the command sets another one');
+    fs.unlinkSync(path.join(d, 'auth', 'owner.json'));
+    const n = LOGS.length;
+    is([await tries(d), LOGS.slice(n).some((x) => /auth_env_refused/.test(typeof x === 'string' ? x : JSON.stringify(x)))], [[401, 401, 'none'], true], '7 owner.json lost: the old one of .env is refused, the page says that none is set');
+    wipe(d);
+    is(await tries(d), [401, 401, 'none'], '7 ... and with all of data/auth lost');
+    await passwd(d, ['--stdin'], NEW);
+    is(await tries(d), [401, 303, 'ok'], '7 ... the command opens it again');
+    // set by a passwd.js from before the mark
+    fs.unlinkSync(mark(d));
+    await tries(d);
+    ok(fs.existsSync(mark(d)), '7 set before 0.50.0: the first start makes the mark');
+}
+
 (async () => {
-    const only = process.argv.slice(2).filter((x) => /^\d$/.test(x)), all = [checkFarewell, checkClosing, checkKeys, checkLeft, checkTaken, checkLogins];
+    const only = process.argv.slice(2).filter((x) => /^\d$/.test(x)), all = [checkFarewell, checkClosing, checkKeys, checkLeft, checkTaken, checkLogins, checkEnv];
     for (let i = 0; i < all.length; i++) if (!only.length || only.indexOf(String(i + 1)) >= 0) { NOW = T0; await all[i](); }
     const text = LOGS.map((l) => (typeof l === 'string' ? l : JSON.stringify(l))).join('\n');
     ok(!/another-made-up-password|made_up_bot|"chat_id"/.test(text), 'the log has no password and no chat');
