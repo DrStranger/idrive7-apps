@@ -618,9 +618,10 @@ class CamsShow {
 
     /* ---------------- «Показать на приборке» ---------------- */
 
-    /** The five steps (alerts_demo.js opts.steps): [{ id, from, to, note }], the notes made by the same words as a real one. */
+    /** The five steps (alerts_demo.js opts.steps): [{ id, from, to, note }], the notes made by the same words as a real one. The site's
+     *  editor borrows it for an object with lang() alone (server/web/src/dash/car/rig.cjs): km/h then. */
     demoNotes(lang) {
-        const l = lang === 'ru' || lang === 'en' ? lang : this.lang(), us = this._us();
+        const l = lang === 'ru' || lang === 'en' ? lang : this.lang(), us = CamsShow.prototype._us.call(this);
         const P = (o) => Object.assign({ kind: 'point', type: 'fixed', phase: 'ahead', lim: 60, len: 0, avg: null, ticket: false, unofficial: false, dr: 0, warn: 1000, us }, o);
         const n = (g) => { g.shown = g.m; return noteOf(g, l); };
         return [
