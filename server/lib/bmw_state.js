@@ -101,7 +101,7 @@ const fits = (x) => plain(x) && at(x, 'v') === 1;
 
 /**
  * status.json -> { at, state, why, code: { user, link, exp } | null, lost_n, applied: { connect_n, disconnect_n, refresh_n },
- * api: { ok, try, next, every_s, rest, used, hand }, stream: { state, proved, since, msg, odd, next } }, or null: no version 1, no usable
+ * kept (off, and the helper still holds a login of BMW's), api: { ok, try, next, every_s, rest, used, hand }, stream: { state, proved, since, msg, odd, next } }, or null: no version 1, no usable
  * time, a state or a `why` that is none of ours, counters that are none. Everything else has its own empty value.
  */
 function cleanStatus(x, now) {
@@ -126,7 +126,7 @@ function cleanStatus(x, now) {
     const a = plain(at(x, 'api')) ? x.api : {}, s = plain(at(x, 'stream')) ? x.stream : {};
     const past = (v) => between(v, T2020, now + AHEAD), plan = (v) => between(v, T2020, now + 48 * HOUR);
     return {
-        at: when, state, why, code, lost_n: between(at(x, 'lost_n'), 0, LOST_MAX) || 0, applied,
+        at: when, state, why, code, lost_n: between(at(x, 'lost_n'), 0, LOST_MAX) || 0, applied, ...(state === 'off' && why !== 'keys_dir' && at(x, 'kept') === true ? { kept: true } : {}),
         api: {
             ok: past(at(a, 'ok')), try: past(at(a, 'try')), next: plan(at(a, 'next')), every_s: PACES.indexOf(at(a, 'every_s')) < 0 ? PACES[0] : at(a, 'every_s'),
             rest: plan(at(a, 'rest')), used: between(at(a, 'used'), 0, 64) || 0, hand: between(at(a, 'hand'), 0, 3) || 0
@@ -258,7 +258,7 @@ function noteOf(S, isFresh, waits, C, has, now, words) {
     if (S === null) return words.note('none');
     if (!isFresh) return words.note('stale', { at: S.at });
     if (waits !== null) return words.note(now - C.at > LATE_MS ? 'late' : 'pend_' + waits);
-    if (S.state === 'off') return words.note('off_' + S.why);
+    if (S.state === 'off') return words.note(S.kept ? 'off_kept' : 'off_' + S.why);
     if (S.state === 'ready') return words.note(S.why === null ? 'ready' : 'ready_' + S.why);
     if (S.state === 'wait') return words.note(S.code && S.code.link ? 'wait_link' : 'wait_code');
     if (S.state === 'lost') return words.note('lost');
@@ -282,13 +282,13 @@ function view(o, words) {
     }
     return {
         state,
-        first: !(state === 'none' || (state === 'off' && S.why === 'no_id')),
+        first: !(state === 'none' || (state === 'off' && S.why === 'no_id' && !S.kept)),
         busy: isFresh && (waits !== null || state === 'wait' || (state === 'on' && S.why === 'setup')),
         note: noteOf(S, isFresh, waits, o.C, has, now, words),
         code: isFresh && state === 'wait' && S.code ? { code: S.code.user, link: S.code.link, left_min: Math.max(1, Math.ceil((S.code.exp - now) / MIN)) } : null,
         can: {
             connect: idle && (state === 'ready' || state === 'lost'),
-            disconnect: idle && (state === 'wait' || state === 'on' || state === 'lost'),
+            disconnect: idle && (state === 'wait' || state === 'on' || state === 'lost' || (state === 'off' && S.kept === true)),
             refresh: idle && state === 'on' && S.why !== 'limit' && S.why !== 'setup' && S.api.hand > 0 && !(S.api.rest > now)
         },
         faults: null,                               // the list behind the number: report_bmw.js puts it

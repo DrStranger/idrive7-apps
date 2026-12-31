@@ -128,7 +128,7 @@ const logs = (from, ev) => LOGS.slice(from).map((l) => JSON.parse(l)).filter((x)
 function status(o) {
     const x = o || {};
     return {
-        v: 1, at: x.at === undefined ? NOW : x.at, state: x.state || 'on', why: x.why === undefined ? null : x.why, code: x.code === undefined ? null : x.code,
+        ...(x.kept ? { kept: true } : {}), v: 1, at: x.at === undefined ? NOW : x.at, state: x.state || 'on', why: x.why === undefined ? null : x.why, code: x.code === undefined ? null : x.code,
         lost_n: x.lost_n || 0, applied: Object.assign({ connect_n: 0, disconnect_n: 0, refresh_n: 0 }, x.applied),
         api: Object.assign({ ok: NOW - 2 * MIN, try: NOW - 2 * MIN, next: NOW + 34 * MIN, every_s: 2160, rest: null, used: 31, hand: 3 }, x.api),
         stream: Object.assign({ state: 'up', proved: true, since: NOW - 3 * HOUR, msg: NOW - 20 * MIN, next: null }, x.stream)
@@ -576,6 +576,9 @@ async function checkWords() {
     // 5-7: off
     is(await row(status({ state: 'off', why: 'no_id' })), ['off', false, false, note('info', null, 'BMW не подключён. Сервер может между поездками узнавать у BMW, закрыта ли машина, сколько топлива и какое давление в шинах. Как подключить: README, раздел «Данные BMW».'), CAN()],
         '3 off, no Client ID: one quiet line');
+    const heldOff = await row(status({ state: 'off', why: 'no_id', kept: true })), others = [await row(status({ state: 'off', why: 'keys_dir', kept: true })), await row(status({ state: 'ready', kept: true }))];
+    is([heldOff[0], heldOff[1], heldOff[3].tone, heldOff[3].title, heldOff[4], others.map((x) => x[3].title)], ['off', true, 'warn', 'BMW выключен, но вход остался на сервере', CAN(false, true), ['Модуль BMW не может писать в папку bmw-keys', 'BMW ещё не подключён']],
+        '3 off, a login of BMW\'s still on the disk: said, with «Отключить BMW»');
     is(await row(status({ state: 'off', why: 'bad_id' })), ['off', true, false, note('warn', 'Client ID вписан с ошибкой', 'В файле .env на сервере строка RECV_BMW_CLIENT_ID должна быть такой, как её показывает кабинет BMW CarData: буквы, цифры и дефисы, без кавычек и пробелов. Поправьте и выполните docker compose up -d'), CAN()],
         '3 off, a malformed Client ID');
     is(await row(status({ state: 'off', why: 'keys_dir' })), ['off', true, false, note('warn', 'Модуль BMW не может писать в папку bmw-keys', 'На сервере: mkdir -p bmw-keys && sudo chown -R 1000:1000 bmw-keys, затем docker compose restart cardata'), CAN()], '3 off, the keys folder');
@@ -807,6 +810,11 @@ async function checkButtons() {
         s.play(status({ state: x[0], why: x[1], applied: AP }));
         fit.push(await press(x[2]));
     }
+    const before = raw();
+    s.play(status({ state: 'off', why: 'no_id', kept: true, applied: AP }));
+    const forgets = [await press('refresh'), raw() === before, await press('disconnect'), ctl().disconnect_n];
+    fs.writeFileSync(s.ctlFile, before);
+    is(forgets, ['/car?m=bmw_no', true, '/car?m=bmw_forget', 10], '5 off with a login on the disk: «Отключить BMW» is taken, nothing else');
     is(fit.concat([raw() === kept]), ['/car?m=bmw_noid', '/car?m=bmw_noid', '/car?m=bmw_noid', '/car?m=bmw_no', '/car?m=bmw_no', '/car?m=bmw_no', '/car?m=bmw_no', '/car?m=bmw_no', '/car?m=bmw_no', true],
         '5 a state the button does not fit: «Подключить BMW» while off says to set the Client ID (bmw_noid), the rest bmw_no; nothing written');
     const lim = [];

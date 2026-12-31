@@ -294,7 +294,7 @@ const keysOf = (o) => Object.keys(o).sort().join();
 function statusFaults(s, now) {
     const bad = [], msOrNull = (v, hi) => v === null || (isInt(v) && v >= T2020 && v <= now + hi);
     if (!plain(s)) return ['not an object'];
-    if (keysOf(s) !== 'api,applied,at,code,lost_n,state,stream,v,why') bad.push('keys ' + keysOf(s));
+    if (keysOf(s) !== (s.kept === true && s.state === 'off' && s.why !== 'keys_dir' ? 'api,applied,at,code,kept,lost_n,state,stream,v,why' : 'api,applied,at,code,lost_n,state,stream,v,why')) bad.push('keys ' + keysOf(s));
     if (s.v !== 1) bad.push('v');
     if (!(isInt(s.at) && s.at >= T2020 && s.at <= now + 10 * MIN)) bad.push('at');
     if (!own(WHY, s.state)) return bad.concat(['state ' + s.state]);
@@ -787,6 +787,25 @@ async function checkOff() {
     await sleep(20);
     ok(!settled, '3 nothing exits: the process stays and pulses');
     await s.end();
+
+    // no Client ID any more, but the login of an earlier connection is still in the keys folder: it is said, and can be forgotten without BMW
+    const login = JSON.stringify({ v: 1, tok: { access: 'ACCESS-canary-g1-xxxxxxxx', refresh: 'REFRESH-canary-g1-xxxxxxxx', id: ID(1), gcid: GCID, got: T0, exp: T0 + HOUR, api: true, stream: true }, applied: { connect_n: 1, disconnect_n: 0, refresh_n: 0 } });
+    for (const [name, files, id, early] of [['its login', { 'keep.json': login, 'keep.json.bad': login.slice(0, 90) }, '', false], ['its login, the Client ID misspelt', { 'keep.json': login }, 'abc-123', false],
+        ['a broken file of it alone', { 'keep.json': login.slice(0, 90) }, '', false], ['a copy that was set aside', { 'keep.json.bad2': login }, '', false], ['its login, the button pressed while it was down', { 'keep.json': login }, '', true]]) {
+        s = await scene();
+        Object.keys(files).forEach((f) => fs.writeFileSync(path.join(s.keys, f), files[f], { mode: 0o600 }));
+        const held = () => fs.readdirSync(s.keys).filter((f) => /^keep/.test(f)).some((f) => /canary/.test(fs.readFileSync(path.join(s.keys, f), 'utf8')));
+        s.control({ v: 1, at: T0, connect_n: 1, disconnect_n: 0, refresh_n: 0 });
+        if (early) s.press('disconnect');
+        await s.start({ RECV_BMW_CLIENT_ID: id });
+        const said = s.status().kept, there = held();
+        if (!early) s.press('disconnect');
+        await s.run(MIN);
+        st = s.status();
+        is([early || said === true, early || there, st.state, st.kept, st.applied.disconnect_n > 0, held(), s.f.reqs.length, s.S.calls.length, s.lines('cardata_ctl', { kind: 'disconnect', result: 'ok' }).length], [true, true, 'off', undefined, true, false, 0, 0, 1],
+            '3 off with ' + name + ' on the disk: said, and «Отключить BMW» takes it off the disk without a request');
+        await s.end();
+    }
 
     // a Client ID that cannot be one
     for (const [id, name] of [['test-client\r\ncanary-0001', 'with a line break in it'], ['abc-123', 'of 7 characters'], ['test client canary', 'with blanks'], ['x'.repeat(65), 'of 65 characters'], ['test-client-canary-0001"', 'with a quote']]) {
