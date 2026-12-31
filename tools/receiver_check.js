@@ -2891,6 +2891,26 @@ async function checkLoginCore() {
             log.info('segment', { car: 'car-a1b2c3' }); log.warn('login_failed', { ip: '198.51.100.7' }); log.warn('phone_pair', { ip: '198.51.100.7', result: 'closed' });
             check('log: the other lines are written as before', out.filter((o) => o.ev === 'segment' || o.ev === 'login_failed').length === 2);
         } finally { Date.now = real; }
+        // for hours: 30 new addresses a minute, and all that were there ask again
+        const every = global.setInterval, lines = [], when = [];
+        let tick = null;
+        global.setInterval = (f) => { tick = f; return { unref() {} }; };
+        Date.now = () => t;
+        try {
+            const l2 = Log.make((l) => { lines.push(JSON.parse(l)); when.push(t); });
+            for (let m = 0; m < 120; m++) {
+                for (let q = 0; q < 4; q++) {
+                    for (let i = 0; i < (m + 1) * 30; i++) l2.warn('auth_failed', { ip: '2001:db8:' + (i >> 8).toString(16) + ':' + (i & 255).toString(16) + '::1', kind: 'bearer' });
+                    t += 15000;
+                    if (tick) tick();
+                }
+            }
+            const told = lines.reduce((a, l) => a + (l.ev === 'refused_more' ? l.n : l.n || 0) + (l.n ? 0 : 1), 0), asked = 4 * 30 * 120 * 121 / 2;
+            let from = 0, most = 0;
+            when.forEach((x, i) => { while (x - when[from] >= 60000) from++; most = Math.max(most, i - from + 1); });
+            check('log: two hours of more and more addresses are at most 31 lines in any 60 s', when.length > 1000 && most <= 31, [when.length, most]);
+            check('log: ... new ones are still named, and the counts tell of all but the last minutes', lines.slice(-31).some((l) => l.ip && !l.n) && told > asked * 0.95 && told <= asked, [told, asked]);
+        } finally { Date.now = real; global.setInterval = every; }
         const lim = new Auth.Limiter({ now: () => t, failWindowMs: 900000, failMax: 3, blockMs: 900000 });
         ['a', 'b', 'c'].forEach((k) => lim.fail('car', '198.51.100.9', k));
         const was = lim.blocked('car', '198.51.100.9');

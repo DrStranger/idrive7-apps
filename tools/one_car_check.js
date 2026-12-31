@@ -17,6 +17,9 @@ const childProcess = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const crypto = require('crypto');
+const v8 = require('v8');
+const vm = require('vm');
 const zlib = require('zlib');
 const ROOT = path.resolve(__dirname, '..');
 const at = (...p) => path.join(ROOT, ...p);
@@ -112,6 +115,38 @@ async function checkTurn() {
         is([most, read.sort()], [1, [0, 0, 1, 1, 2, 2]], '1 a report and a download beside an upload: one segment unpacked at any moment');
     } else ok(false, '1 a report and a download beside an upload: one segment unpacked at any moment', 'no lib/turn.js');
     await s.close();
+    await checkSlowReader(big);
+}
+
+/** Somebody takes a table or a track and stands still: what waits for him is small, and it is whole when he goes on. */
+async function checkSlowReader(big) {
+    v8.setFlagsFromString('--expose-gc');
+    const gc = vm.runInNewContext('gc'), used = async () => { for (let i = 0; i < 5; i++) { gc(); await sleep(50); } const m = process.memoryUsage(); return m.heapUsed + m.external; };
+    const one = big(A, 'big-slow1', 32600), tr = { car: A, trip: 'big-slow1', extra_cols: Array.from({ length: 125 }, (_, i) => 'c' + i.toString(36)), segs: [{ seq: 0, boot: 'a', mono0: 0, mono1: 3260000, off: NOW, clock: 'ok' }] };
+    const reader = () => {
+        const h = {}, r = { destroyed: false, writableEnded: false, stuck: true, n: 0, hash: crypto.createHash('sha256'), on: (e, f) => { h[e] = f; }, removeListener: (e) => { delete h[e]; }, end: () => { r.writableEnded = true; } };
+        r.write = (x) => { const b = Buffer.from(x); r.n += b.length; r.hash.update(b); return !r.stuck; };
+        r.go = () => { r.stuck = false; if (h.drain) h.drain(); };
+        r.waits = () => !!h.drain;
+        return r;
+    };
+    const csv = async (r) => T.writeCsv(r, tr, async () => one.gz, { tz: 'UTC', unzipMax: 16 * MiB });
+    const free = reader();
+    free.stuck = false;
+    await csv(free);
+    const before = await used(), slow = reader(), done = csv(slow);
+    for (let i = 0; i < 3000 && !slow.waits(); i++) await sleep(20);
+    const held = (await used()) - before;
+    ok(slow.waits() && slow.n < MiB && held < 16 * MiB, '1 a table of 16 MiB whose reader stands still: under 16 MiB wait for him, not the parsed rows', [slow.waits(), slow.n, held]);
+    const turn = require(at('server', 'lib', 'turn.js')).unpacking;
+    is(await Promise.race([turn.run(async () => 'mine'), sleep(5000).then(() => 'waits')]), 'mine', '1 ... and the turn is free for an upload');
+    slow.go();
+    is([await done, slow.writableEnded, slow.n > 16 * MiB, slow.n === free.n, slow.hash.digest('hex') === free.hash.digest('hex')], [true, true, true, true, true], '1 ... he goes on: the same bytes as for one who never stood still');
+    const left = reader(), gone = csv(left);
+    for (let i = 0; i < 3000 && !left.waits(); i++) await sleep(20);
+    left.destroyed = true;
+    left.go();
+    is([await gone, left.writableEnded], [false, false], '1 ... he leaves: it ends there');
 }
 
 /* ---------------- 2. the space ---------------- */
@@ -151,10 +186,29 @@ async function checkSpace() {
     is([f.r.status, f.r.json, f.r.headers['retry-after'], carDoes(f.r)], [507, { ok: false, error: 'storage_full', retry: 'later' }, '3600', 'full'], '2 a car that fills its part is told what a full server says: it keeps its files');
     ok(f.n > 1 && tripsOf(dir, B).length === f.n, '2 ... and what it sent stays', f.n + ' ' + tripsOf(dir, B).length);
     is([(await send(s, A, 'trip-own9', 0)).status, tripsOf(dir, A).length], [201, 6], '2 ... the other car is let in as before, none of its trips is gone');
-    ok(s.store.used < cap * 0.7 && LOGS.some((l) => /storage_full/.test(l) && /"share"/.test(l)), '2 ... about half of the space is still there for it, the log says why', s.store.used / cap);
+    ok(s.store.used >= cap * 0.9 && s.store.used < cap && LOGS.some((l) => /storage_full/.test(l) && /"share"/.test(l)), '2 ... it was let in up to nine tenths; the last tenth is there for the other one, the log says why', s.store.used / cap);
+    const seen = async () => [(await RC.get(s, '/ui/api/trips')).json.disk.over, /Новые поездки не принимаются от: car-two002/.test((await RC.get(s, '/?old=1')).text)];
+    is(await seen(), [[B], true], '2 ... and the site says whose trips are refused');
     const a = await fill(s, A, 'trip-more');
-    ok(a.r.status === 507 && s.store.used >= cap * 0.9 && s.store.used < cap * 1.2, '2 ... and it can use it', [a.n, s.store.used / cap]);
+    ok(a.r.status === 507 && a.n > 0 && s.store.used >= cap && s.store.used < cap * 1.2, '2 ... and it can use it', [a.n, s.store.used / cap]);
     await s.close();
+
+    // the usual two cars: one with a long history, one with a drive or two. Nothing is refused or deleted while there is space
+    for (const on of ['refuse', 'prune']) {
+        const d2 = tmpDir(), first = await start(d2);
+        for (let i = 0; i < 12; i++) await send(first, A, 'trip-hist' + (10 + i), 0);
+        await send(first, B, 'trip-few1', 0);
+        let now = first.store.used;
+        await first.close();
+        const got = [];
+        for (const share of [0.6, 0.7, 0.8]) {
+            const x = await start(d2, { maxBytes: Math.ceil(now / share) }, { RECV_ON_FULL: on });
+            got.push([(await send(x, A, 'trip-next' + share * 100, 0)).status, (await RC.get(x, '/ui/api/trips')).json.disk.over === undefined]);
+            now = x.store.used;
+            await x.close();
+        }
+        is([got, tripsOf(d2, A).length], [Array(3).fill([201, true]), 15], '2 ' + on + ': a car far over its half, 60 to 85 % of the space used: taken, none of its trips goes');
+    }
 
     // one alone
     const dir1 = tmpDir(), one = await start(dir1, { maxBytes: cap }, { RECV_TOKENS: A + ':' + KEY[A] }), o = await fill(one, A, 'trip-fill');

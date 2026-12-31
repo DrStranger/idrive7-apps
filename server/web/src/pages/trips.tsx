@@ -144,6 +144,10 @@ export default function TripsPage() {
           <Note tone="warn" title="Место для поездок кончилось">
             Новые сегменты не принимаются (RECV_MAX_BYTES).
           </Note>
+        ) : d.disk.over?.length ? (
+          <Note tone="warn" title={'Новые поездки не принимаются от: ' + d.disk.over.join(', ')}>
+            Своя часть места занята, остаток придержан для других машин. Удалите старые поездки или увеличьте RECV_MAX_BYTES.
+          </Note>
         ) : pct >= 80 ? (
           <Note tone="warn" title="Место для поездок почти кончилось" />
         ) : null}

@@ -326,6 +326,7 @@ async function make(ctx) {
             return back(res, werr ? 'error' : r.error === 'no_file' ? 'no_file' : 'error');
         }
         const sha = hash.digest('hex');
+        if (o && o.ended && await o.ended()) { await drop(); return o.gone(); }
         try {
             return await serial(() => place(res, tmp, sha, r));
         } finally { await drop(); }

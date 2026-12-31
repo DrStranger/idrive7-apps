@@ -343,6 +343,7 @@ function make(o) {
             const b = await H.readBody(req, BODY_MAX, null);
             if (b.aborted) return undefined;
             if (b.over) return void H.apiError(res, 413, 'too_large', 'never', 0, { maxBody: BODY_MAX }, H.closeAfter(req, res));
+            if (!ctx.api.stays(res, a)) return undefined;
             let j = null;
             try { j = JSON.parse(b.buf.toString('utf8')); } catch (e) { j = null; }
             const c = cleanBody(j);

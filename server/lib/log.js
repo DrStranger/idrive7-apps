@@ -9,7 +9,7 @@
  * one are simply not in the list, and NEVER keeps a module from adding them.
  *
  * Paced: what anybody can make the receiver write without a key (PACED below) is one line a minute for each event, address and kind, and at
- * most PACE.most lines a minute of all of them together. What came meanwhile is counted: the next line has `n`, how many more there were
+ * most PACE.most lines a minute of all of them together, those that say «again, n times» among them (PACE.again at most: the others are for whoever is new). What came meanwhile is counted: the next line has `n`, how many more there were
  * since the last one; those over the bound of all are one line with `n` and no address. So a flood cannot push the other lines out.
  */
 
@@ -27,7 +27,7 @@ const NEVER = new Set(['key', 'token', 'code', 'chat', 'chat_id', 'pass', 'passw
 const FREE = new Set(['msg', 'detail', 'reason']);   // free text: cleaned (below)
 /** Event -> the fields that tell one from another. A request's path never: whoever asks chooses it. phone_pair: only the refused ones (they are warnings), blocked: not the login's, which has bounds of its own. */
 const PACED = { auth_failed: ['ip', 'kind'], phone_pair: ['ip', 'result'], csrf_refused: ['ip'], blocked: ['ip', 'kind'] };
-const PACE = { ms: 60000, most: 30 };
+const PACE = { ms: 60000, most: 30, again: 15 };
 const LEVELS = { info: 1, warn: 2, error: 3 };
 
 /**
@@ -54,13 +54,22 @@ function make(sink) {
     if (typeof sink !== 'function') guard();
     const out = typeof sink === 'function' ? sink : (line) => { try { process.stdout.write(line); } catch (e) { /* stdout gone */ } };
     const seen = new Map();              // the paced lines of the last minute: key -> { at, n, lvl, ev, fields }
-    let recent = [], over = 0, overAt = 0, timer = null;
+    let recent = [], over = 0, overAt = 0, timer = null;     // recent: { at, again } of the paced lines written in the last minute
+    /** Is there room for one more paced line now? Then it is counted as written. */
+    function room(now, again) {
+        recent = recent.filter((x) => now >= x.at && now - x.at < PACE.ms);
+        if (recent.length >= PACE.most || (again && recent.filter((x) => x.again).length >= PACE.again)) return false;
+        recent.push({ at: now, again });
+        return true;
+    }
+    function more(now, n) { if (!over) overAt = now; over += n; }
     /** Once a minute while there is something to say: how many more there were of each, then those over the bound. */
     function tell() {
         const now = Date.now();
         for (const [k, e] of seen) {
             if (now - e.at < PACE.ms && now >= e.at) continue;
             if (!e.n) { seen.delete(k); continue; }
+            if (!room(now, true)) { more(now, e.n); seen.delete(k); continue; }
             put(e.lvl, e.ev, Object.assign({}, e.fields, { n: e.n }));
             e.at = now;
             e.n = 0;
@@ -75,9 +84,7 @@ function make(sink) {
         if (!timer) { timer = setInterval(() => { try { tell(); } catch (e) { /* never throws */ } }, PACE.ms / 4); if (timer.unref) timer.unref(); }
         if (was && now >= was.at && now - was.at < PACE.ms) { was.n++; return true; }
         if (was && was.n) { was.n++; tell(); return true; }
-        recent = recent.filter((t) => now >= t && now - t < PACE.ms);
-        if (recent.length >= PACE.most) { if (!over) overAt = now; over++; return true; }
-        recent.push(now);
+        if (!room(now, false)) { more(now, 1); return true; }
         seen.set(k, { at: now, n: 0, lvl, ev, fields: PACED[ev].reduce((a, f) => Object.assign(a, { [f]: fields[f] }), {}) });
         return false;
     }

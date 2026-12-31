@@ -230,7 +230,7 @@ the trips). A paper read before 0.42.0 has only the latter.
 | `/api/app/v1/paper/say` | `{"id":"…","say":"<32 hex>","text":"…"}` | 201 `{"ok":true}`, 200 `{"ok":true,"known":true}`; 422 `bad_value` with `"field":"text"` (nothing in it, over 500 characters); 404 `no_paper`; and those of «send»: 409 `reading_off`, `month_limit`, 429 `day_limit`, `too_many_waiting`, `busy` |
 | `/api/app/v1/paper/delete` | `{"id":"…"}` | 200 `{"ok":true,"health":…}`, also when it is gone already. Since 0.50.0: with `"left": n` when n other papers of the same photo are still there: say that the photo stays with them; and `id` may be an upload's 32 hex characters (a row of `waiting` without `of`), waiting or failed: the photos go, the row too. Of a list that cannot be read now it is 500 `internal` |
 
-All of them: 400 `bad_request` (not that JSON), 413 `too_large` (`delete` 4 KiB, `say` 8 KiB, `ok` 16 KiB, `set` 256 KiB), 415 `bad_content_type`, 429 `too_many_changes` (over 60 a minute a phone, or, since 0.50.0, over 30 papers deleted by it in 24 hours; backoff, Retry-After), 500 `internal`, 503 `not_ready`.
+All of them: 400 `bad_request` (not that JSON), 413 `too_large` (`delete` 4 KiB, `say` 8 KiB, `ok` 16 KiB, `set` 256 KiB), 415 `bad_content_type`, 429 `too_many_changes` (over 60 a minute a phone, or, since 0.50.0, over 30 papers deleted by it in 24 hours: then with a `text` in Russian to show, for its Retry-After is hours, not a minute; a paper that was gone already does not count; backoff, Retry-After), 500 `internal`, 503 `not_ready`.
 
 - **`set`** has only the fields that change, under the names and in the shapes of `edit`. null: it is not on the paper (not for `kind`, `items`, `services`). Lists are sent whole, at most 60 lines and 16 KiB; in a line only `name` is needed. What counts as his is what he did to the list: a later reading still brings its new lines. `litres` and `perL` are for a
   paper of kind `fuel` only (`kind` may be in the same `set`), a `time` needs a date. Checked as strictly as Claude's answer (`lib/paper.js typed`), and all or nothing.
@@ -358,6 +358,8 @@ As «Reading»; without `car`, or with one that is not there, the car that drove
 
 ### `POST /api/app/v1/health/mark?car=`
 
+Without `?car=` and with two cars or more (since 0.50.0) the change is about the table that this phone got last from `GET health` without `?car=`: what he sees, also when the other car has driven since. Better name the car: `car` stands in every table. `car/card` likewise.
+
 `Authorization: Bearer <key>`, `Content-Type: application/json`, at most 4096 bytes. What he marks himself; it is on the server's disk before the answer.
 
 `id`: 32 lower-case hex, made before the first try and the same in every try. `rev`: of the answer he was looking at. One of `row: "oil"` or `rows: ["pads_front", "pads_rear"]` (at most 4; since 0.45.0 at most 8 for `interval`).
@@ -379,9 +381,9 @@ Answers:
 | 200 | the same with `known: true`, `said: null`: this `id` was taken before, or the mark was undone already. Treat as success |
 | 400 `bad_mark` / 404 `no_row`, `no_paper`, `no_mark` | our bug, or an app newer than the server; `retry: never` |
 | 409 `changed` | with `health`: the same row was marked elsewhere since `rev`. Show the new table, let him look, send again with a **new** `id` |
-| 422 `bad_value` | `field` (`date`, `km`, `months`, `next`, `set`, `on`, `row`; `car`: no `?car=` and the server knows two cars or more, since 0.50.0) and `text` in Russian to show at the field |
+| 422 `bad_value` | `field` (`date`, `km`, `months`, `next`, `set`, `on`, `row`; `car`: no `?car=`, the server knows two cars or more, and this phone has not been given a table without `?car=` since the server's start, or `rev` is ahead of that table, since 0.50.0) and `text` in Russian to show at the field |
 
-And the usual ones: 401, 404 `no_reports` (later: no trips yet, or `?car=` names a car that is not there: a mark never goes to another one), 413 `too_large`, 415 `bad_content_type`, 429 `busy` (backoff; one count with the changes of papers, 60 a minute a phone; since 0.50.0 also over 30 `undo` in 24 hours), 422 `bad_value` with `row` when the car has 1000 marks and none of them may go (a «Больше не спрошу» goes by itself, a work never does), 503 `not_ready`, 500 `internal`. A mark needs
+And the usual ones: 401, 404 `no_reports` (later: no trips yet, or `?car=` names a car that is not there: a mark never goes to another one), 413 `too_large`, 415 `bad_content_type`, 429 `busy` (backoff; one count with the changes of papers, 60 a minute a phone; since 0.50.0 over 30 `undo` in 24 hours is a 429 `bad_value`, backoff, with `field` `do` and a `text` to show: its Retry-After is hours), 422 `bad_value` with `row` when the car has 1000 marks and none of them may go (a «Больше не спрошу» goes by itself, a work never does), 503 `not_ready`, 500 `internal`. A mark needs
 a connection; a try that got no answer is repeated with the same `id`.
 
 ### `POST /api/app/v1/car/card?car=`

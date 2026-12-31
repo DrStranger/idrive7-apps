@@ -282,6 +282,7 @@ async function make(ctx) {
         try {
             const b = await H.readBody(req, MARKS_MAX_BODY, null);
             if (!b.buf) { if (b.over) H.apiError(res, 413, 'too_large', 'never', 0, { maxBody: MARKS_MAX_BODY }, H.closeAfter(req, res)); return; }
+            if (!ctx.api.stays(res, a)) return;
             if (!on) return H.apiError(res, 404, 'none_yet', 'later', 3600);
             let json = null;
             try { json = JSON.parse(b.buf.toString('utf8')); } catch (e) { json = null; }

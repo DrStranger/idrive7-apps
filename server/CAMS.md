@@ -494,6 +494,9 @@ independent source, at most 1.0. A camera gone from every source is gone from th
   that expire (a day list's checks) are not counted. Not when a source of the published base went away (switched off, its
   files gone or too old): its cameras go with it. A source that came lifts no hold (it only adds; up to 0.37.0's review one
   SCDB camera in a country published the held drop by itself).
+- One of his own files (`in/settings.json`, `manual.json`, `marks.json`) that cannot be read or is broken is not an empty one (since 0.50.0): the builder
+  goes on with what it read of it last, and after a restart, when it knows nothing of it yet, builds nothing and leaves the packs as they are until it can be
+  read; one line `cams_in` in the log. A broken one that the receiver has put aside (`.bad`) is gone, and he begins anew.
 - A source that is on and was in the published base, but its cache cannot be read (a damaged disk, a bad restore): the
   country is held at any smaller count, also under 20, until the source's next answer.
 - Before a pack is published it is read as the car reads it (`publish.readable`): a row out of the car's ranges is left out,

@@ -143,6 +143,8 @@ function make(ctx) {
             (store.statfs.free !== null ? ' · свободно на сервере ' + bytes(store.statfs.free) : '') + '</p>';
         if (pct >= 100) b += '<p class="warn">Место для поездок кончилось — новые сегменты не принимаются (RECV_MAX_BYTES).</p>';
         else if (pct >= 80) b += '<p class="warn">Место для поездок почти кончилось.</p>';
+        const over = pct >= 100 || cfg.onFull === 'prune' ? [] : store.over(keys.senders());
+        if (over.length) b += '<p class="warn">Новые поездки не принимаются от: ' + esc(over.join(', ')) + '. Своя часть места занята, остаток придержан для других машин. Удалите старые поездки или увеличьте RECV_MAX_BYTES.</p>';
         if (pend) b += '<p class="warn"><a href="/cars">Ждут подтверждения: ' + pend + '</a></p>';
         if (!trips.length) {
             b += '<p>Поездок пока нет. Подключите машину на странице <a href="/cars">«Машины и сопряжение»</a>.</p>';

@@ -591,7 +591,7 @@ async function make(ctx) {
         if (!complete) return null;
         const basis = basisOf(v);
         const calc = new C.TripCalc();
-        await T.eachSegment(t, (seq) => store.readSegGz(car, trip, seq), cfg.unzipMax, (p, e, off) => { calc.segment(p, e, off); }, true);
+        await T.eachSegment(t, (seq) => store.readSegGz(car, trip, seq), cfg.unzipMax, (p, e, off) => { calc.segment(p, e, off); });
         const res = calc.finish();
         // a segment whose meta.runs was refused (rec_format's meta/runs warning): its rows were searched instead
         if (res.runs_bad.length) log.warn('report_runs', { car, trip, seq: res.runs_bad[0], n: res.runs_bad.length, why: 'meta_runs' });
@@ -932,7 +932,7 @@ async function make(ctx) {
             const paper = await pages.data.appPaper(id);
             return r === 'saved' ? { status: 200, paper, health: paper.table } : Ups.no('changed', { paper });
         }),
-        remove: change(async (id) => { const r = await papers.remove(id); return r.code === 'error' ? Ups.no('internal') : Object.assign({ status: 200, health: r.table }, r.left ? { left: r.left } : {}); }),
+        remove: change(async (id) => { const r = await papers.remove(id); return r.code === 'error' ? Ups.no('internal') : Object.assign({ status: 200, gone: r.code === 'deleted', health: r.table }, r.left ? { left: r.left } : {}); }),
         // how to talk to him and what is remembered (me.js), in the same queue as what is learnt of a thing said; body: undefined to look only
         me: change(async (body) => {
             const now = cfg.now(), was = await rs.readMe(now), r = body === undefined ? { state: was } : Me.change(was, body, now);
@@ -959,15 +959,20 @@ async function make(ctx) {
         return (await table.count((await rs.cars()).indexOf(want) >= 0 ? want : await newestCar())).answer;
     }
     /**
-     * POST .../health/mark (kind 'mark') and .../car/card ('card') -> { status, body } or a refusal as Ups.no. Without a car: the only one; two or more: 422, field car. A car that is named and is not there gets no
-     * other one's marks. (What he says aloud of the intervals comes with the bridge's jobs: report_terms.js.)
+     * POST .../health/mark (kind 'mark') and .../car/card ('card') -> { status, body } or a refusal as Ups.no. Without a car: the only one; two or more: the one whose table was shown to him last (seen: app_web.js
+     * knows it of a phone), when the number he sends can be of it; else 422, field car. A car that is named and is not there gets no other one's marks. (What he says aloud of the intervals comes with the bridge's jobs: report_terms.js.)
      */
-    const change1 = (kind, fn) => async function (want, body) {
+    /** Can what he sends be about this car's table? Its number is never ahead of the table's. */
+    async function canBe(kind, car, body) {
+        const t = (await table.count(car)).answer, n = kind === 'card' ? t.card && t.card.rev : t.rev;
+        return !body || !isNum(body.rev) || body.rev <= n;
+    }
+    const change1 = (kind, fn) => async function (want, body, seen) {
         if (!(await ensureDirs()).rep) return Ups.no('not_ready');
         return serial(async () => {
-            const cars = await rs.cars(), car = want ? (cars.indexOf(want) >= 0 ? want : null) : await newestCar();
-            // (which one, only he knows: the one that drove last may be the other)
-            if (!want && cars.length > 1) return { status: 422, body: { ok: false, error: 'bad_value', retry: 'never', field: 'car', text: 'Машин две или больше: выберите, о какой речь' } };
+            const cars = await rs.cars(), one = want || (cars.length > 1 ? seen : await newestCar()), car = cars.indexOf(one) >= 0 ? one : null;
+            // (which one, only he knows: the one that drove last may be another by now)
+            if (!want && cars.length > 1 && (car === null || !(await canBe(kind, car, body)))) return { status: 422, body: { ok: false, error: 'bad_value', retry: 'never', field: 'car', text: 'Машин две или больше: выберите, о какой речь' } };
             if (car === null) return { status: 404, error: 'no_reports', retry: 'later', after: 3600 };
             try { return await fn(car, body); } catch (e) {
                 log.warn('health', { kind, result: 'error', reason: e.code || 'error' });

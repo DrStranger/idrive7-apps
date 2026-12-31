@@ -63,7 +63,7 @@ async function speedOf(t, readGz, unzipMax) {
             g.mono.push(m); g.kmh.push(v); g.last = v;
         }
         return true;
-    }, true);
+    });
     const res = {};
     Object.keys(out).forEach((k) => {
         const g = out[k];

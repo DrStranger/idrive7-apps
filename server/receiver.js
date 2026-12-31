@@ -308,8 +308,8 @@ async function run(o, had, redo) {
         for (const mod of ctx.mods) if (mod.posts && Object.prototype.hasOwnProperty.call(mod.posts, p)) return mod.posts[p];
         return null;
     }
-    /** The gate of it: this page's own (Origin), with the session's token in a header, and JSON, which no form of another page can send. */
-    async function jsonPost(req, res, s, run) {
+    /** out(): the login has ended meanwhile, and that was the answer. The gate of it: this page's own (Origin), with the session's token in a header, and JSON, which no form of another page can send. */
+    async function jsonPost(req, res, s, run, out) {
         const no = (status, error) => H.sendJson(res, status, { ok: false, error });
         if (!H.sameOrigin(req, cfg.domain) || !auth.csrfOk(s, req.headers, null)) { await H.drain(req, cfg.formBodyMax); return no(403, 'csrf'); }
         if (String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase() !== 'application/json') { await H.drain(req, cfg.formBodyMax); return no(415, 'bad_content_type'); }
@@ -317,6 +317,7 @@ async function run(o, had, redo) {
         if (!b.buf) { if (b.over) H.sendJson(res, 413, { ok: false, error: 'too_large' }, H.closeAfter(req, res)); return undefined; }
         let j = null;
         try { j = JSON.parse(b.buf.toString('utf8')); } catch (e) { j = null; }
+        if (await out()) return undefined;
         return run(req, res, j);
     }
 
@@ -370,6 +371,9 @@ async function run(o, had, redo) {
         s.cookies.forEach((c) => H.appendCookie(res, c));
         H.formToken(res, (html) => L.injectToken(html, s.csrf));
         bySession.set(req, s);
+        // a body may take minutes to come, and the login may have been ended meanwhile: asked again before anything is done
+        const ended = async () => !(await auth.stands(s));
+        const gone = (back, upload) => answer(req, res, auth.unauth({ method: m, path: p, search: url.search, headers: req.headers, state: auth.ready() && auth.owner.gen() !== null ? 'unknown' : 'none', upload, back }));
         if (up) {
             if (!H.sameOrigin(req, cfg.domain)) {
                 await H.drain(req, up.max);
@@ -378,11 +382,12 @@ async function run(o, had, redo) {
             // the new page sends the token as a header; the old page's form as its first part, asked before the file
             const byHeader = auth.csrfOk(s, req.headers, null);
             return up.run(req, res, {
+                ended, gone: () => gone(up.back, true),
                 beforeFile: (fields) => byHeader || auth.csrfOk(s, {}, { get: (k) => (fields && typeof fields[k] === 'string' ? fields[k] : null) })
             });
         }
         const post = m === 'POST' ? findPost(p) : null;
-        if (post) return jsonPost(req, res, s, post);
+        if (post) return jsonPost(req, res, s, post, async () => ((await ended()) ? (await gone(), true) : false));
         if (act) {
             if (!H.sameOrigin(req, cfg.domain)) {
                 await H.drain(req, cfg.formBodyMax);
@@ -399,6 +404,7 @@ async function run(o, had, redo) {
             }
             const form = new URLSearchParams(b.buf.toString('utf8'));
             if (!auth.csrfOk(s, req.headers, form)) return csrfRefused(req, res, ip, act.back);
+            if (await ended()) return gone(act.back);
             form.delete('_csrf');
             return act.run(req, res, form);
         }

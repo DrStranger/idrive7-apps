@@ -19,7 +19,7 @@ const util = require('util');
 const F = require('./format');
 const { unpacking } = require('./turn');
 
-const gunzip = util.promisify(zlib.gunzip);
+const gunzip = util.promisify(zlib.gunzip), deflate = util.promisify(zlib.deflateRaw), inflate = util.promisify(zlib.inflateRaw);
 
 const SERIES_MAX = 4000;        // seconds of one segment in its series, at most (a broken mono_ms never makes a huge array)
 const CELLS_MAX = 16384;        // buckets x numeric columns of one segment: over it a bucket is longer than 1 s (a car's minute of 125 columns: 7500)
@@ -473,26 +473,47 @@ function metaHas(input, k) {
 /**
  * Each primary segment of the trip, parsed (parseSeg), in seq order: fn(parsed, entry, off) per segment. readGz(seq)
  * -> Buffer. A segment that can no longer be read or parsed is skipped. Stops when fn returns false. Each is unpacked
- * in its turn (turn.js). hold: fn is a part of the turn, so nothing else is unpacked while it has the rows; only for
- * an fn that waits for nobody (never one that writes to a client).
+ * in its turn (turn.js), and fn is a part of the turn: nothing else is unpacked while somebody has the rows. So fn waits
+ * for no client; what does it gives back as a function (Spool.sender), which is called when the turn is over and must
+ * keep nothing of the segment. Its answer is then fn's. -> false when it was stopped, else true.
  */
-async function eachSegment(t, readGz, unzipMax, fn, hold) {
+async function eachSegment(t, readGz, unzipMax, fn) {
     for (let i = 0; i < t.segs.length; i++) {
         const e = t.segs[i];
         const off = offFor(t.segs, i);
-        let p = await unpacking.run(async () => {
+        const did = await unpacking.run(async () => {
             let q = null;
             try {
                 const text = await gunzip(await readGz(e.seq), { maxOutputLength: unzipMax });
                 q = parseSeg(text, { maxBytes: unzipMax });
             } catch (err) { q = null; }
             if (!q || !q.ok) return null;
-            return hold ? { go: await fn(q, e, off) } : q;
+            return { go: await fn(q, e, off) };
         });
-        if (!p) continue;
-        const go = hold ? p.go : await fn(p, e, off);
-        p = null;
-        if (go === false) return;
+        if (!did) continue;
+        if ((typeof did.go === 'function' ? await did.go() : did.go) === false) return false;
+    }
+    return true;
+}
+
+const SPOOL_PLAIN = 1048576;
+/**
+ * The text made of one segment, until the client has taken it. He may be slow, or stand still for minutes, and the text is as long as the segment
+ * unpacked: all but its first MiB is packed again, piece by piece, so what waits for him is about as small as the file of the segment.
+ */
+class Spool {
+    constructor() { this.parts = []; this.bytes = 0; }
+    async add(text) {
+        const b = Buffer.from(text), packed = this.bytes + b.length > SPOOL_PLAIN;
+        this.bytes += b.length;
+        this.parts.push({ packed, b: packed ? await deflate(b, { level: 1 }) : b });
+    }
+    /** -> a function that writes it all, one piece unpacked at a time: false once the client is gone. */
+    sender(res) {
+        return async () => {
+            for (let x = this.parts.shift(); x; x = this.parts.shift()) if (!(await write(res, x.packed ? await inflate(x.b) : x.b))) return false;
+            return true;
+        };
     }
 }
 
@@ -513,8 +534,9 @@ async function writeCsv(res, t, readGz, opts) {
     const numCol = dataCols.map((k) => !F.BY_KEY[k] || F.BY_KEY[k].type !== 'text');
     let buf = (excel ? '﻿' : '') + head.join(SEP) + EOL;
     const fileHead = F.LEAD_COLS.concat(dataCols).join(',');
-    let alive = true;
-    await eachSegment(t, readGz, opts.unzipMax, async (p, e, off) => {
+    let alive = await eachSegment(t, readGz, opts.unzipMax, async (p, e, off) => {
+        if (res.destroyed) return false;
+        const out = new Spool();
         const same = p.cols.join(',') === fileHead;
         const map = dataCols.map((k) => p.cols.indexOf(k));           // header column of each merged column, or -1
         const nIn = p.cols.length - F.LEAD_COLS.length;
@@ -538,12 +560,9 @@ async function writeCsv(res, t, readGz, opts) {
                 if (fresh !== '') fresh = '0x' + fresh;
             }
             buf += (utc === null ? '' : String(utc)) + SEP + time + SEP + r[1] + SEP + fresh + SEP + cells.join(SEP) + EOL;
-            if (buf.length >= 65536) {
-                if (!(await write(res, buf))) { alive = false; return false; }
-                buf = '';
-            }
+            if (buf.length >= 65536) { await out.add(buf); buf = ''; }
         }
-        return true;
+        return out.sender(res);
     });
     if (alive && buf) alive = await write(res, buf);
     if (alive) res.end();
@@ -562,8 +581,10 @@ async function writeGpx(res, t, readGz, opts) {
     let buf = '<?xml version="1.0" encoding="UTF-8"?>\n' +
         '<gpx version="1.1" creator="Cat Clusters receiver" xmlns="http://www.topografix.com/GPX/1/1">\n' +
         '<trk><name>' + name + '</name>\n<trkseg>\n';
-    let prevSeq = null, lastLat = null, lastLon = null, alive = true;
-    await eachSegment(t, readGz, opts.unzipMax, async (p, e, off) => {
+    let prevSeq = null, lastLat = null, lastLon = null;
+    let alive = await eachSegment(t, readGz, opts.unzipMax, async (p, e, off) => {
+        if (res.destroyed) return false;
+        const out = new Spool();
         const iLat = p.cols.indexOf(kLat), iLon = p.cols.indexOf(kLon), iAlt = pos ? p.cols.indexOf('alt_m') : -1;
         if (iLat < 0 || iLon < 0) { prevSeq = e.seq; return true; }
         if (prevSeq !== null && e.seq !== prevSeq + 1) buf += '</trkseg>\n<trkseg>\n';
@@ -582,12 +603,9 @@ async function writeGpx(res, t, readGz, opts) {
             const alt = iAlt >= 0 ? F.cellNumber(r[iAlt]) : null;
             buf += '<trkpt lat="' + r[iLat] + '" lon="' + r[iLon] + '">' + (alt !== null ? '<ele>' + r[iAlt] + '</ele>' : '') +
                 (utc !== null ? '<time>' + new Date(utc).toISOString() + '</time>' : '') + '</trkpt>\n';
-            if (buf.length >= 65536) {
-                if (!(await write(res, buf))) { alive = false; return false; }
-                buf = '';
-            }
+            if (buf.length >= 65536) { await out.add(buf); buf = ''; }
         }
-        return true;
+        return out.sender(res);
     });
     if (!alive) return false;
     buf += '</trkseg>\n</trk>\n</gpx>\n';

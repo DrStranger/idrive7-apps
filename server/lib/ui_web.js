@@ -263,8 +263,9 @@ function make(ctx) {
             const d = days.get(day(t.start));
             if (d) { d.km += t.dist_m / 1000; d.n++; }
         });
+        const over = cfg.onFull === 'prune' ? [] : store.over(keys.senders());
         json(res, {
-            disk: { used: store.used, max: cfg.maxBytes, free: store.statfs.free, pct: round(store.used / cfg.maxBytes * 100, 1) },
+            disk: Object.assign({ used: store.used, max: cfg.maxBytes, free: store.statfs.free, pct: round(store.used / cfg.maxBytes * 100, 1) }, over.length ? { over } : {}),
             pending: keys.pendingList().length,
             total: all.filter((t) => !t.copy).length, month: { trips: n30, km: round(km30, 1), moving_ms: ms30 },
             days: Array.from(days, ([k, v]) => ({ day: k, km: round(v.km, 1), n: v.n })),

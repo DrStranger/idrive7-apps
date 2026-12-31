@@ -47,6 +47,9 @@ const pad6 = (n) => String(n).padStart(6, '0');
 const logStamp = (ms) => new Date(ms).toISOString().replace(/[-:.]/g, '');
 const segBase = (seq, variant) => pad6(seq) + (variant ? '~' + variant : '');
 
+/** Of RECV_MAX_BYTES: from here on a car over its equal part waits, so the rest is there for the others (capWhy). */
+const SHARE_FROM = 0.9;
+
 class Store {
     constructor(cfg, log) {
         this.cfg = cfg;
@@ -277,11 +280,13 @@ class Store {
      * Is there no room under RECV_MAX_BYTES for this car? cars: those that may send (keys.js senders()); one that has sent nothing yet
      * does not count. What the others left there (cars without a key) is not shared; the rest is, in equal parts. A car may go over its
      * part, but not into what another has not used of its own: so one alone has all of it, and none can take the place of the others.
-     * less: as if so many bytes of this car were gone. -> null | 'cap' | 'share'.
+     * Only the last tenth of the space is held back like this (SHARE_FROM): before that nobody is refused, and nothing is deleted, for the
+     * sake of a car that may never need its part. less: as if so many bytes of this car were gone. -> null | 'cap' | 'share'.
      */
     capWhy(car, cars, less) {
         const cap = this.cfg.maxBytes, used = this.used - (less || 0);
         if (used >= cap) return 'cap';
+        if (used < cap * SHARE_FROM) return null;
         const by = this.usedBy(), of = (c) => (by.has(c) ? by.get(c).all : 0) - (c === car && less ? less : 0);
         const all = Array.from(new Set((cars || []).filter((c) => of(c) > 0).concat(car)));
         if (all.length < 2) return null;
@@ -289,6 +294,9 @@ class Store {
         if (of(car) < part) return null;
         return used + all.reduce((a, c) => a + (c === car ? 0 : Math.max(0, part - of(c))), 0) >= cap ? 'share' : null;
     }
+
+    /** The cars that are refused for having used up their part (the site says so). cars: capWhy. */
+    over(cars) { return (cars || []).filter((c) => this.capWhy(c, cars) === 'share').sort(); }
 
     /** For an upload of car (cars: capWhy) -> { full: bool, why: null | 'cap' | 'share' | 'disk' }. Warns in the log from 80 % of the cap (once an hour). */
     async full(fresh, car, cars) {
@@ -322,7 +330,7 @@ class Store {
     }
 
     /**
-     * RECV_ON_FULL=prune, for the cap only (capWhy; a full disk is filled by something else, and what we delete may free nothing): the oldest
+     * RECV_ON_FULL=prune, for the cap and the part of a car near it (capWhy; a full disk is filled by something else, and what we delete may free nothing): the oldest
      * trips (by start) of this very car go, except the one it is sending, until there is room for it and a tenth of its trips' bytes is gone.
      * None goes when all of them would not make room. -> how many went.
      */

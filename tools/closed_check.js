@@ -257,6 +257,30 @@ function playBridge(dir) {
     fs.writeFileSync(path.join(dir, 'tg', 'out', 'status.json'), JSON.stringify({ on: true, why: null, at: NOW, chat: false, papers: { on: true, why: null, month_usd: 0, limit_usd: 10, month_n: 0 } }));
 }
 
+/** A form, a JSON and a file of the site that were on their way when the login ended. */
+async function checkHeldForms() {
+    const dir = tmpDir(), srv = await start(dir), one = await RC.login(srv, { ip: '198.51.100.20' }), origin = 'https://rec.example.test';
+    const get = async (who, p) => (await RC.send(srv, { path: p, headers: { cookie: who.cookie } }));
+    const csrf = (s) => (/name="csrf"\s+value="([^"]+)"|name="_csrf" value="([^"]+)"/.exec(s) || []).slice(1).find(Boolean);
+    const tok = csrf((await get(one, '/cars?old=1')).text), h = { cookie: one.cookie, origin, 'sec-fetch-site': 'same-origin', 'x-csrf-token': tok, host: 'rec.example.test' };
+    const form = Object.assign({ 'content-type': 'application/x-www-form-urlencoded' }, h), b = 'BoUnD', file = '--' + b + '\r\ncontent-disposition: form-data; name="file"; filename="a.csv"\r\n\r\nmade up\r\n--' + b + '--\r\n';
+    const good = slow(srv, '/cars/open', form, 'x=1234567');
+    await sleep(100);
+    good.go();
+    is([(await good.answer)[0], srv.keys.windowLeft() > 0], [303, true], '3 the site: a slow form of a login that stands is carried out');
+    await RC.formPost(srv, '/cars/close', {});
+    const held = [slow(srv, '/cars/open', form, 'x=1234567'), slow(srv, '/ui/api/health/mark?car=' + CAR, Object.assign({ 'content-type': 'application/json' }, h), JSON.stringify({ do: 'mute' })),
+        slow(srv, '/racebox/upload', Object.assign({ 'content-type': 'multipart/form-data; boundary=' + b }, h), file), slow(srv, '/dash/save', Object.assign({ 'content-type': 'multipart/form-data; boundary=' + b }, h), file)];
+    await sleep(200);
+    const was = srv.keys.windowLeft();
+    await passwd(dir, ['--logout-all']);
+    await sleep(50);
+    held.forEach((x) => x.go());
+    const got = await Promise.all(held.map((x) => x.answer));
+    is([was, got.map((x) => x[0]), srv.keys.windowLeft()], [0, [401, 401, 401, 401], 0], '3 ... --logout-all while they were on their way: all refused, no pairing is opened');
+    await srv.close();
+}
+
 async function checkKeys() {
     const dir = tmpDir(), srv = await start(dir, { RECV_TG_TOKEN: TOKEN, RECV_CLAUDE_KEY: 'made-up' });
     const car = await pairCar(srv), mine = await phone(srv);
@@ -286,6 +310,16 @@ async function checkKeys() {
     held.go();
     sg.go();
     is([await held.answer, await sg.answer, await ping(srv, car)], [[401, 'bad_token'], [401, 'bad_token'], 401], '3 the same for the car: 401 as for a key that is not known (it keeps its files)');
+    // the other bodies of a car, and the site's
+    for (const [p, body] of [['cams/marks', { marks: [{ id: 'mark-held1', t: NOW, lat: 44.5, lon: 20.5, hdg: 90, kmh: 50, kind: 'camera' }] }], ['faults', { v: 1 }]]) {
+        const k = await pairCar(srv), r = slow(srv, '/api/v1/' + p, Object.assign({ 'x-car-id': CAR }, js, auth(k)), JSON.stringify(body));
+        await sleep(150);
+        await RC.formPost(srv, '/cars/revoke', { car: CAR, fp: sha(k).slice(0, 8) });
+        r.go();
+        is(await r.answer, [401, 'bad_token'], '3 ' + p + ' as well');
+    }
+    ok(!fs.existsSync(path.join(dir, 'cams', 'in', 'marks.json')) && !fs.existsSync(path.join(dir, 'faults', CAR + '.json')), '3 ... nothing of it stored');
+    await checkHeldForms();
     ok(!fs.existsSync(path.join(dir, 'cars', CAR, 'logs')) || !fs.readdirSync(path.join(dir, 'cars', CAR, 'logs')).length, '3 ... nothing stored');
 
     const from = '203.0.113.9', at2 = (p, k) => RC.send(srv, { path: p, headers: k ? auth(k) : {}, ip: from });
@@ -362,14 +396,30 @@ async function checkTaken() {
     fs.writeFileSync(path.join(tg, 'out', 'chat.json'), JSON.stringify({ chat_id: 111, bound_at: 1, bind_n: 1 }));
     const srv = await start(dir), a = await phone(srv, 'made-up phone'), b = await phone(srv, 'b');
     const notes = () => fs.readdirSync(path.join(tg, 'queue')).filter((f) => /^auth-taken/.test(f)).map((f) => readJ(path.join(tg, 'queue', f)).text);
-    for (let i = 0; i < 32; i++) { NOW += 2000; rm.push(await json(srv, 'paper/delete', a.k, { id: (1790000000000 + i) + '-1' })); }
+    // 62 papers as the bridge gives them
+    const Paper = require(at('server', 'lib', 'paper.js')), N0 = T0 - DAY, ids = Array.from({ length: 62 }, (_, i) => (N0 + i * 1000) + '-1'), left = async () => (await app(srv, 'papers', b.k)).json.papers.length;
+    const result = Paper.clean({ papers: [{ kind: 'service', title: 'made up', pages: [1], currency: 'EUR', date: '2026-12-01', total: 10 }] }, T0).papers;
+    fs.mkdirSync(path.join(tg, 'out', 'papers'), { recursive: true });
+    ids.forEach((x) => fs.writeFileSync(path.join(tg, 'out', 'papers', x + '.jpg'), JPG));
+    fs.writeFileSync(path.join(tg, 'out', 'papers.json'), JSON.stringify({ v: 1, spent: {}, papers: ids.map((x, i) => ({ n: N0 + i * 1000, u: [i + 1], mg: null, at: N0, note: null, re: null, of: null, pages: [{ f: 'made-up', kind: 'photo', mid: i + 1, name: x + '.jpg', size: JPG.length }], state: 'read', tries: 1, bills: 1, next: 0, why: null, told: null, result, model: 'made-up', usd: 0, done: N0 })) }));
+    await start.hook.priceLook();
+    is(await left(), 62, '5 62 papers are here');
+    for (let i = 0; i < 40; i++) { NOW += 2000; rm.push(await json(srv, 'paper/delete', a.k, { id: (1690000000000 + i) + '-1' })); }
+    is([rm.filter((r) => r.status === 200).length, notes().length], [40, 0], '5 40 deletions of papers that are gone already: 200 each, and none counts');
+    rm.length = 0;
+    for (let i = 0; i < 32; i++) { NOW += 2000; rm.push(await json(srv, 'paper/delete', a.k, { id: ids[i] })); }
     const last = rm[31];
+    is([await left(), /^За сутки с одного телефона можно удалить 30 документов\. Следующий — через 24 часа/.test(last.json.text)], [32, true], '5 ... 30 papers went, and the refusal has words of its own');
     is([rm.slice(0, 30).every((r) => r.status === 200), rm[30].status, last.json && last.json.error, last.json && last.json.retry, Number(last.headers['retry-after']) > 80000, (await json(srv, 'paper/delete', b.k, { id: '1790000000000-1' })).status],
         [true, 429, 'too_many_changes', 'backoff', true, 200], '5 30 papers deleted by one phone in a day, then it waits; the other phone goes on');
     await until(() => notes().length > 0);
     ok(notes().length === 1 && /made-up phone за сутки удалил документов: 10\. Больше 30/.test(notes()[0]), '5 ... Telegram says so once, at the 10th', notes());
     NOW += DAY;
-    is((await json(srv, 'paper/delete', a.k, { id: '1790000000000-1' })).status, 200, '5 ... a day later it may again');
+    is((await json(srv, 'paper/delete', a.k, { id: ids[30] })).status, 200, '5 ... a day later it may again');
+    // all at once: the count goes by what has begun
+    NOW += DAY;
+    const burst = await Promise.all(ids.slice(31).map((id) => json(srv, 'paper/delete', a.k, { id })));
+    is([burst.filter((r) => r.status === 200).length, burst.filter((r) => r.status === 429).length, await left()], [30, 1, 1], '5 31 deletions sent at once: 30 are done, the last paper stays');
 
     await drive(srv, '20261217-0900-aaa001', NOW - HOUR, [50000, 50004]);
     NOW += MIN;
@@ -381,6 +431,15 @@ async function checkTaken() {
         undo.push([r.status, (await json(srv, 'health/mark', a.k, { id: hex(), rev: r.json.rev, do: 'undo', of: m })).status]);
     }
     ok(undo.slice(0, 30).every((x) => x.join() === '201,201') && undo[30].join() === '201,429', '5 marks: 30 taken back in a day, then 429; to add goes on', undo);
+    const no = await json(srv, 'health/mark', a.k, { id: hex(), rev: (await T()).rev, do: 'undo', of: 'f'.repeat(32) });
+    is([no.status, no.json.error, no.json.retry, /^За сутки с одного телефона можно отменить 30 отметок\. Следующую — через 24 часа/.test(no.json.text), Number(no.headers['retry-after']) > 80000], [429, 'bad_value', 'backoff', true, true], '5 ... in words that the app shows as they are, not «in a minute»');
+    NOW += DAY;
+    const many = [], put = [];
+    for (let i = 0; i < 33; i++) { NOW += 2000; const m = hex(); put.push((await json(srv, 'health/mark', a.k, { id: m, rev: (await T()).rev, do: 'done', row: 'oil', date: '2026-11-01', km: 3000 + i })).status); many.push(m); }
+    NOW += 61000;
+    const rev = (await T()).rev, back = await Promise.all(many.map((of) => json(srv, 'health/mark', a.k, { id: hex(), rev, do: 'undo', of })));
+    const done = back.filter((r) => r.status === 201).length;
+    ok(put.every((x) => x === 201) && done <= 30 && back.some((r) => r.status === 429) && back.every((r) => [201, 409, 429].indexOf(r.status) >= 0), '5 ... 33 at once: no more than 30', back.map((r) => r.status));
     await srv.close();
 
     const mk = (i, o) => Object.assign({ id: String(i).padStart(32, '0'), n: i, at: T0, on: true }, o), oil = (i) => mk(i, { do: 'done', rows: ['oil'], date: '2025-11-01', km: 30000 + i, paper: null, set: null, next: null });

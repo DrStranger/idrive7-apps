@@ -110,7 +110,8 @@ async function make(ctx) {
     const flying = new Map(), refusedAt = new Map();        // phone id -> its pages in flight; a refusal's word -> when it was logged last
     let flight = 0;                                         // pages in flight in all
     const sending = new Set();                              // the phones with a «send» or a «say» in the reports' queue
-    const taken = new Map();                                // kind + phone id -> the times of what it deleted or took back
+    const taken = new Map();                                // kind + phone id -> what it deleted or took back within a day: { at, did } (takes)
+    const seenCar = new Map();                              // phone id -> the car of the table that it got last without naming one
     const changes = new Map();                              // phone id -> the times of its last changes of papers
 
     /** The uploads hear of every change: what a phone that is out left behind goes. */
@@ -476,20 +477,35 @@ async function make(ctx) {
         return 0;
     }
 
-    /** What a phone took away for good within a day, a kind: a key in the wrong hands must not empty the history unseen. -> seconds until one more, 0: now. */
-    function takenWait(kind, id) {
-        const now = cfg.now(), list = (taken.get(kind + id) || []).filter((t) => now - t < DAY_MS && t <= now);
-        taken.set(kind + id, list);
-        return list.length < TAKEN ? 0 : Math.max(1, Math.ceil((list[0] + DAY_MS - now) / 1000));
+    /**
+     * What a phone took away for good within a day, a kind: a key in the wrong hands must not empty the history unseen. -> { wait: seconds until one more } or { end(did) }. The place is taken
+     * before the work begins, so requests sent at once are counted too; end(false) gives it back: nothing went.
+     */
+    function takes(kind, p) {
+        const now = cfg.now(), key = kind + p.id, list = (taken.get(key) || []).filter((x) => now - x.at < DAY_MS && x.at <= now), mine = { at: now, did: false };
+        taken.set(key, list);
+        if (list.length >= TAKEN) return { wait: Math.max(1, Math.ceil((list[0].at + DAY_MS - now) / 1000)) };
+        list.push(mine);
+        return {
+            wait: 0,
+            end(did) {
+                const l = taken.get(key) || [];
+                if (!did) { taken.set(key, l.filter((x) => x !== mine)); return; }
+                mine.did = true;
+                const n = l.filter((x) => x.did).length;
+                if (n !== TAKEN_TELL) return;
+                log.warn('phone_takes', { kind, n });
+                if (ctx.notify) ctx.notify({ kind: 'taken', what: kind, n, max: TAKEN, device: p.name, at: cfg.now() });
+            }
+        };
     }
-    function took(kind, p) {
-        const list = taken.get(kind + p.id) || [];
-        list.push(cfg.now());
-        taken.set(kind + p.id, list);
-        if (list.length !== TAKEN_TELL) return;
-        log.warn('phone_takes', { kind, n: list.length });
-        if (ctx.notify) ctx.notify({ kind: 'taken', what: kind, n: list.length, max: TAKEN, device: p.name, at: cfg.now() });
+    /** run() with a place of the day; did(answer): something went. -> its answer, or null and the seconds in t.wait. */
+    async function taking(t, run, did) {
+        let out = null;
+        try { out = await run(); } finally { t.end(!!out && did(out)); }
+        return out;
     }
+    const inHours = (s) => { const h = Math.max(1, Math.ceil(s / 3600)); return 'через ' + h + ' ' + (h % 10 === 1 && h % 100 !== 11 ? 'час' : h % 10 >= 2 && h % 10 <= 4 && !(h % 100 >= 12 && h % 100 <= 14) ? 'часа' : 'часов'); };
 
     /**
      * A POST of paper/*: the phone, its pace, the JSON; run(data, body, phone) -> { status, error, retry, after, known, n, more: members of the answer }.
@@ -525,10 +541,9 @@ async function make(ctx) {
     });
     /** id: a paper's, or that of an upload that is none (it failed, it waits). left: so many papers of the same photo are still there, and the photo with them. */
     const paperDelete = paperPost('delete', BODY_MAX, (j) => isPaper(j.id) || (typeof j.id === 'string' && UP_RE.test(j.id)), async (d, j, p) => {
-        const wait = takenWait('paper', p.id);
-        if (wait) return { status: 429, error: 'too_many_changes', retry: 'backoff', after: wait };
-        const r = await d.change.remove(j.id);
-        if (r.status === 200) took('paper', p);
+        const t = takes('paper', p);
+        if (t.wait) return { status: 429, error: 'too_many_changes', retry: 'backoff', after: t.wait, more: { text: 'За сутки с одного телефона можно удалить ' + TAKEN + ' документов. Следующий — ' + inHours(t.wait) + ' или на сайте' } };
+        const r = await taking(t, () => d.change.remove(j.id), (x) => x.status === 200 && x.gone);
         return Object.assign({}, r, r.status === 200 ? { more: Object.assign({ health: r.health }, r.left ? { left: r.left } : {}) } : {});
     });
     /** His words about a paper: Claude reads it again. The bounds are those of a «send», and so is the turn: one in flight a phone, two in all. */
@@ -558,9 +573,12 @@ async function make(ctx) {
         if (!stays(res, p)) return undefined;
         let j = null;
         try { j = JSON.parse(b.buf.toString('utf8')); } catch (e) { j = null; }
-        const what = fn === 'carCard' ? 'card' : j && typeof j === 'object' && MARKS.indexOf(j.do) >= 0 ? j.do : null, wait = pace(p.id) || (what === 'undo' ? takenWait('mark', p.id) : 0);
-        const out = wait ? { status: 429, error: 'busy', retry: 'backoff', after: wait } : await r.data[fn](new URL(req.url, 'http://receiver').searchParams.get('car'), j);
-        if (what === 'undo' && out.status === 201) took('mark', p);
+        const what = fn === 'carCard' ? 'card' : j && typeof j === 'object' && MARKS.indexOf(j.do) >= 0 ? j.do : null, wait = pace(p.id), t = wait || what !== 'undo' ? null : takes('mark', p), car = new URL(req.url, 'http://receiver').searchParams.get('car');
+        const run = () => r.data[fn](car, j, seenCar.get(p.id));
+        const out = wait ? { status: 429, error: 'busy', retry: 'backoff', after: wait }
+            // (bad_value: the one refusal whose words the app shows as they are; «busy» would have him try again in a minute)
+            : t && t.wait ? { status: 429, error: 'bad_value', retry: 'backoff', after: t.wait, more: { field: 'do', text: 'За сутки с одного телефона можно отменить ' + TAKEN + ' отметок. Следующую — ' + inHours(t.wait) + ' или на сайте' } }
+                : t ? await taking(t, run, (x) => x.status === 201) : await run();
         const error = out.error || (out.body && out.body.error) || null, f = Object.assign({ ip }, what ? { kind: what } : {});
         if (!error) log.info('app_health', Object.assign(f, { result: out.body.known ? 'known' : 'ok' }));
         else {
@@ -570,7 +588,7 @@ async function make(ctx) {
                 log[out.status >= 500 ? 'error' : 'warn']('app_health', Object.assign(f, { result: out.status >= 500 ? 'error' : 'refused', reason: error }));
             }
         }
-        return out.body ? H.sendJson(res, out.status, out.body) : H.apiError(res, out.status, out.error, out.retry, out.after, null);
+        return out.body ? H.sendJson(res, out.status, out.body) : H.apiError(res, out.status, out.error, out.retry, out.after, out.more || null);
     };
 
     /** How he is talked to and what is remembered of him (me.js). A change is answered with the whole of it anew. */
@@ -626,7 +644,12 @@ async function make(ctx) {
             '/api/app/v1/car': reports((d, url) => d.car(url.searchParams.get('car'), null)),
             '/api/app/v1/faults': reports((d, url) => d.faults(url.searchParams.get('car'))),
             '/api/app/v1/records': reports((d) => d.records()),
-            '/api/app/v1/health': reports((d, url) => d.health(url.searchParams.get('car'))),
+            '/api/app/v1/health': reports(async (d, url, req, res, p) => {
+                const want = url.searchParams.get('car'), t = await d.health(want);
+                // the app sends no car while he has chosen none: what he does then is about the table that he sees (tablePost). Known once it has gone out
+                if (!want) res.on('finish', () => { if (t && t.car) seenCar.set(p.id, t.car); });
+                return t;
+            }),
             '/api/app/v1/health/mark': { POST: tablePost('healthMark') },
             '/api/app/v1/car/card': { POST: tablePost('carCard') },
             '/api/app/v1/papers': reports((d, url, req, res, p) => papers(d, p.id)),

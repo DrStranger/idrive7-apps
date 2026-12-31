@@ -473,9 +473,9 @@ function make(o) {
     }
 
     /** owner.json changed (the CLI): any change forgets the known-wrong logins, a newer unlock clears the blocks. */
-    async function refresh() {
+    async function refresh(force) {
         if (!(await reopen())) return;
-        const ch = await owner.refresh();
+        const ch = await owner.refresh(force);
         if (!ch) return;
         limiter.clearKnown();
         if (ch.unlocked) {
@@ -496,6 +496,13 @@ function make(o) {
         const r = await sessions.check(sid, gen);
         if (r.state === 'ok') return { ok: true, rec: r.rec, csrf: r.rec.csrf, cookies: r.cookies };
         return { ok: false, state: r.state, cookies: [sessions.clearCookie('sid')] };
+    }
+
+    /** Asked once more when a request's body is in (s: what session() gave it): it may have taken minutes, and the login may have been ended meanwhile, here or by the command. */
+    async function stands(s) {
+        await refresh(true);
+        const gen = owner.gen();
+        return ready && gen !== null && sessions.lives(s.csrf, gen);
     }
 
     /** The message the page shows by itself when no password can be checked. */
@@ -685,7 +692,7 @@ function make(o) {
     }
 
     return {
-        open, session, getLogin, postLogin, postLogout, confirm, unauth, csrfOk, tick, close, refresh,
+        open, session, stands, getLogin, postLogin, postLogout, confirm, unauth, csrfOk, tick, close, refresh,
         ready: () => ready,
         logoutAll: () => sessions.dropAll(),
         owner, sessions, limiter, queue, limits: lim, names: nm

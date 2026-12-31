@@ -390,6 +390,12 @@ class Sessions {
         return n;
     }
 
+    /** The session with this CSRF token (a rotation keeps it, a list that was read anew too) is there and has not run out. */
+    lives(csrf, gen) {
+        const now = this._now();
+        for (const r of this.recs) if (tokenEqual(r.csrf, csrf)) return r.gen === gen && !this._expired(r, now);
+        return false;
+    }
     /** [{ ua, created, seen, me }] of the live sessions of gen, the one seen last first (logins.js); me: it is rec. */
     list(gen, rec) {
         const now = this._now();

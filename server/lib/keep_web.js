@@ -117,6 +117,7 @@ async function make(ctx) {
                 if (bad) return shut(422, 'archive', WHY[bad] || WHY.format, { why: bad });
                 return disk ? shut(507, 'no_room', 'На сервере не хватает места для этого архива (или он больше предела RECV_MAX_BYTES).') : shut(500, 'internal', 'Не получилось записать архив на сервере. Ничего не изменилось.');
             }
+            if (o.ended && await o.ended()) { await In.drop(root); return o.gone(); }
             // (a car may have been paired, a trip may have come while it arrived)
             const late = await full();
             if (late) { await In.drop(root); return shut(409, 'not_empty', 'Пока архив загружался, на сервере появилось: ' + late.join(', ') + '. Ничего не изменилось.', { why: late }); }

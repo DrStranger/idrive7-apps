@@ -270,6 +270,7 @@ async function make(ctx) {
         const r = await U.receive(req, { boundary, cap: SAVE_MAX, fileField: 'file', onData: async (b) => { parts.push(b); } });
         if (r.error === 'aborted') return;
         if (r.error) return no(r.error === 'too_big' ? 'too_large' : 'bad_request', null, !req.complete);
+        if (o.ended && await o.ended()) return o.gone();
         const f = r.fields, id = f.id || '', base = f.base === undefined ? '' : f.base, wanted = f.car || '';
         if ((id && !St.ID_RE.test(id)) || !/^(0|[1-9]\d{0,14})$/.test(base) || (wanted && !CAR_RE.test(wanted))) return no('bad_request');
         const text = Buffer.concat(parts).toString('utf8');

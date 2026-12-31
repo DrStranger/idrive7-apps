@@ -34,7 +34,8 @@ export type TripRow = {
 };
 
 export type Trips = {
-  disk: { used: number; max: number; free: number | null; pct: number | null };
+  /** over: the cars that are refused for having used up their part of the space */
+  disk: { used: number; max: number; free: number | null; pct: number | null; over?: string[] };
   pending: number;
   total: number;
   month: { trips: number; km: number | null; moving_ms: number };

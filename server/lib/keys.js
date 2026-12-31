@@ -264,9 +264,9 @@ class Keys {
         return { state: this.unread ? 'unread' : 'unknown' };
     }
 
-    /** The cars that may send: those with a key. */
     /** The key of a lookup is still good: asked again when a body has come in. */
     still(a) { return this.byHash.has(a.sha); }
+    /** The cars that may send: those with a key. */
     senders() { return Array.from(new Set(Array.from(this.byHash.values()).map((h) => h.car))); }
 
     /* ---------------- the pairing window ---------------- */

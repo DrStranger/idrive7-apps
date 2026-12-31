@@ -27,7 +27,9 @@ const R = require(at('server', 'receiver.js'));
 const IO = require(at('server', 'lib', 'report_io.js'));
 const FC = require(at('server', 'lib', 'faults_car.js'));
 const FB = require(at('server', 'lib', 'faults.js'));
+const zlib = require('zlib');
 const TG = require(at('server', 'tg', 'main.js'));
+const CAMS = require(at('server', 'cams', 'main.js'));
 const VERBOSE = process.argv.indexOf('--verbose') >= 0;
 
 let failed = 0, passed = 0;
@@ -147,6 +149,60 @@ async function checkCams() {
     is([where(await add(45)), where(await RC.formPost(srv, '/cams/refresh', {})), (await mark('mark-0003')).status], ['/cams?m=man_added', '/cams?m=refresh', 201], '2 broken: he can go on');
     is([fs.existsSync(f('manual') + '.bad') && fs.readFileSync(f('manual') + '.bad', 'utf8') === broken, all.every((n) => fs.existsSync(f(n) + '.bad')), logged(n1, /file_broken/)], [true, true, 3], '2 ... each is kept beside and said once');
     is(((await RC.get(srv, '/ui/api/cams')).json.message || {}).code, 'e_broken', '2 ... and the page tells of it');
+    await srv.close();
+    await checkBuilder();
+}
+
+/** The builder of the packs beside it: what it cannot read is not empty. */
+async function checkBuilder() {
+    const dir = tmpDir(), cd = path.join(dir, 'cams'), srv = await start(dir), f = (n) => path.join(cd, 'in', n + '.json'), S = require(at('server', 'cams', 'settings.js')), P = require(at('shared', 'cams_pack.js'));
+    for (let i = 0; i < 5; i++) await RC.formPost(srv, '/cams/manual_add', { t: 'fixed', p: (44 + i / 10) + ', 20.5', v: '50', d: '90', c: 'RS' });
+    await RC.send(srv, { method: 'POST', path: '/api/v1/cams/marks', headers: Object.assign({ 'content-type': 'application/json' }, auth(STATIC)), body: JSON.stringify({ marks: [{ id: 'mark-0001', t: NOW, lat: 45.5, lon: 20.5, hdg: 90, kmh: 50, kind: 'camera' }] }) });
+    await RC.formPost(srv, '/cams/mark_accept', { id: 'mark-0001', t: 'fixed', p: '45.5, 20.5', v: '50', d: '90', c: 'RS' });
+    const set = { v: 1, countries: {}, sources: {}, accept: [], refresh_n: 0 };
+    S.COUNTRIES.forEach((c) => { set.countries[c.cc] = { mode: 'warn', mobile: true, fetch: false }; });
+    S.SOURCES.forEach((x) => { set.sources[x.id] = false; });
+    put(f('settings'), set);
+    const rows = () => { const e = ((readJ(path.join(cd, 'out', 'packs', 'current.json')) || {}).sets || {}).rs; return e ? P.decode(JSON.parse(zlib.gunzipSync(fs.readFileSync(path.join(cd, 'out', 'packs', e.file))))).n : 0; };
+    let b = null;
+    const lines = [], open = async () => { if (b) await b.close(); b = await CAMS.start({ env: { RECV_TZ: 'UTC' }, sink: (l) => lines.push(String(l)), over: { now: () => NOW, sleep: async (ms) => { NOW += ms; await sleep(1); }, endpoints: [], dataDir: cd, noTimer: true } }); }, pass = async () => { NOW += MIN; await b.pass(); };
+    await open();
+    await pass();
+    const n0 = rows(), got = [], said = () => lines.filter((l) => /"cams_in"/.test(l) && /"error"/.test(l)).length;
+    for (const n of ['manual', 'marks', 'settings']) {
+        const text = fs.readFileSync(f(n), 'utf8'), s0 = said();
+        fs.chmodSync(f(n), 0);
+        await open();
+        await pass();
+        await pass();
+        const a = [rows(), said() - s0];
+        fs.chmodSync(f(n), 0o600);
+        await pass();
+        a.push(rows());
+        // one comma too many while it runs, and over a restart
+        fs.writeFileSync(f(n), text.replace('{', '{,'));
+        await pass();
+        a.push(rows());
+        await open();
+        await pass();
+        a.push(rows());
+        fs.writeFileSync(f(n), text);
+        await pass();
+        got.push(a.concat(rows()));
+    }
+    is([n0, got], [6, Array(3).fill([6, 1, 6, 6, 6, 6])], '2 the builder: his cameras stay in the pack while manual, marks or settings.json cannot be read or is broken, also over its restart; it is said once');
+    fs.chmodSync(f('marks'), 0);
+    await open();
+    await RC.formPost(srv, '/cams/manual_add', { t: 'fixed', p: '44.9, 20.5', v: '50', d: '90', c: 'RS' });
+    await pass();
+    const waits = rows();
+    fs.chmodSync(f('marks'), 0o600);
+    await pass();
+    is([waits, rows()], [6, 7], '2 ... a change of his meanwhile comes when it can be read again');
+    fs.unlinkSync(f('manual'));
+    await pass();
+    is(rows(), 1, '2 ... a file that is not there is an empty one, as before');
+    await b.close();
     await srv.close();
 }
 

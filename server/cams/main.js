@@ -59,6 +59,7 @@ const crypto = require('crypto');
 const zlib = require('zlib');
 const util = require('util');
 const Log = require('../lib/log');
+const IO = require('../lib/report_io');
 const FS = require('./fsafe');
 const S = require('./settings');
 const G = require('./geo');
@@ -496,11 +497,44 @@ async function start(opts) {
         return v && withRecords ? Object.assign({ records: c.records }, v) : v;
     }
 
+    const IN = {
+        settings: { max: 1048576, clean: S.cleanSettings, fits: (v) => !Array.isArray(v) },
+        manual: { max: 4 * 1048576, clean: S.cleanManual, fits: (v) => Array.isArray(v.items) },
+        marks: { max: 16 * 1048576, clean: S.cleanMarks, fits: (v) => Array.isArray(v.marks) }
+    };
+    const hisLast = {};                 // his files as they were read last
+    let inBad = '';                     // which of them cannot be read now, and why
+
+    /**
+     * His settings, cameras and marks. A file that is there and cannot be read, or is broken, is not an empty one (the receiver mends it or puts it aside):
+     * what was read of it last goes on. Nothing was read of it yet, by this process: null, and nothing is built until it can be.
+     */
     async function readIn() {
-        const settings = S.cleanSettings(await FS.readJson(path.join(D.in, 'settings.json'), 1048576));
-        const manual = S.cleanManual(await FS.readJson(path.join(D.in, 'manual.json'), 4 * 1048576));
-        const marks = S.cleanMarks(await FS.readJson(path.join(D.in, 'marks.json'), 16 * 1048576));
-        return { settings, eff: S.effective(settings), manual, marks };
+        const bad = [];
+        for (const k of Object.keys(IN)) {
+            const r = await IO.readJsonEx(path.join(D.in, k + '.json'), IN[k].max), whole = !r.why && r.value !== null && typeof r.value === 'object' && IN[k].fits(r.value);
+            if (whole || r.why === 'missing') hisLast[k] = IN[k].clean(r.value); else bad.push({ name: k + '.json', code: r.why || 'broken' });
+        }
+        const now = bad.map((x) => x.name + ' ' + x.code).join(', ');
+        if (now !== inBad) {
+            bad.forEach((x) => log.error('cams_in', x));
+            if (!bad.length) log.info('cams_in', { result: 'ok' });
+        }
+        inBad = now;
+        if (Object.keys(IN).some((k) => !hisLast[k])) return null;
+        return { settings: hisLast.settings, eff: S.effective(hisLast.settings), manual: hisLast.manual, marks: hisLast.marks };
+    }
+
+    /** Looks at his files into inp and inSig. -> true: they are others than at the last look, or can be read again. */
+    async function lookIn() {
+        const sig = await inSignature(), was = inBad;
+        if (sig === inSig && !was) return false;
+        const next = await readIn();
+        if (!next) return false;
+        const moved = sig !== inSig || was !== inBad;
+        inSig = sig;
+        inp = next;
+        return moved;
     }
 
     async function inSignature() {
@@ -686,13 +720,8 @@ async function start(opts) {
     async function between(files) {
         await pulse();
         if (closing || !ready) return;
-        const sig = await inSignature();
-        const changed = sig !== inSig;
-        if (changed) {
-            inSig = sig;
-            inp = await readIn();
-            await promoteAccepted(inp);
-        }
+        const changed = await lookIn();
+        if (changed) await promoteAccepted(inp);
         if (files) {
             if (await filesStep(inp, changed, null, false).catch(owe) || changed) await writeStatus();
         } else if (changed) {
@@ -1610,9 +1639,14 @@ async function start(opts) {
         if (!await ensureDirs()) return;
         if (!ready) { await loadState(); ready = true; }
         mendClock();
-        inp = await readIn();
-        let sig = await inSignature();
-        let dirty = sig !== inSig;
+        const was = inBad, sig = await inSignature(), next = await readIn();
+        if (!next) {
+            // his cameras are not known: the packs stay as they are, and the next pass looks again
+            await pulse();
+            return;
+        }
+        inp = next;
+        let dirty = sig !== inSig || was !== inBad;
         inSig = sig;
         if (owedAt && (cfg.now() >= owedAt || owedAt - cfg.now() > OWED_MS)) dirty = true;
         if (await promoteAccepted(inp)) dirty = true;
@@ -1642,9 +1676,7 @@ async function start(opts) {
             if (closing) break;
             // the owner's changes, the job's country, and the file sources' step between the jobs (a set copied during
             // a pass of hours is read now, not after it: tail F1 of 18.12.2026)
-            sig = await inSignature();
-            const moved = sig !== inSig;
-            if (moved) { inSig = sig; inp = await readIn(); }
+            const moved = await lookIn();
             if (await filesStep(inp, moved, changed ? [job.cc] : null, false)) await writeStatus();
         }
         st.pass_at = cfg.now();

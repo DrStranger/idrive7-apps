@@ -722,6 +722,8 @@ async function checkCrashes() {
     await start();
     await look();
     is([index().papers.map((x) => x.id), exists(file('papers', 'index.json.bad')), queue(/^paper-/).length, prices().length, pages().length], [[n + '-1'], true, 0, 1, 1], '5 index.json broken: made again without an answer to an old photo, the broken one is kept');
+    const days = require('../server/lib/bad_files.js').KEEP_MS / DAY, words = (await data()).message, said = 'Копия хранится ' + days + ' дней, потом удаляется';
+    is([JSON.stringify(words).includes(said), (await RC.get(srv, '/papers')).text.includes(said)], [true, true], '5 ... and both pages say for how long');
     const n2 = await send(paper({ title: 'Новый' }));
     ok(!!told(n2), '5 ... the next photo has its answer');
     await srv.close();
