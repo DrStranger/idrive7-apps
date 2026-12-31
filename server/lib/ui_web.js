@@ -391,7 +391,7 @@ function make(ctx) {
             if (Array.isArray(hi)) {
                 for (let i = 0; i < hi.length; i++) {
                     if (!isNum(hi[i])) continue;
-                    const x = Math.min(N - 1, Math.max(0, Math.floor(((sum.series.b0 + i) * 1000 - t0) / span * N)));
+                    const x = Math.min(N - 1, Math.max(0, Math.floor(((sum.series.b0 + i * (sum.series.step || 1)) * 1000 - t0) / span * N)));
                     if (sp[x] === null || hi[i] > sp[x]) sp[x] = hi[i];
                 }
             }

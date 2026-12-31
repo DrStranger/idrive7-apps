@@ -88,10 +88,10 @@ function make(ctx) {
         // from here the slot is ours until done(): a throw (prune's rm refused: EACCES, EPERM, EIO; a statfs that
         // fails) gives it back before the route answers 500, else 4 such uploads would leave the car 429 until a restart
         try {
-            let full = await store.full();
-            if (full.full && cfg.onFull === 'prune') {
-                await store.prune(car + '/' + String(req.headers['x-trip-id'] || ''));
-                full = await store.full(true);
+            let full = await store.full(false, car, keys.senders());
+            if (full.full && full.why !== 'disk' && cfg.onFull === 'prune') {
+                await store.prune(car, String(req.headers['x-trip-id'] || ''), keys.senders());
+                full = await store.full(true, car, keys.senders());
             }
             if (full.full) {
                 lim.done();

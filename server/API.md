@@ -105,7 +105,7 @@ must equal the headers; the data file is written atomically, then its summary, t
 | 422 | `format_unsupported` (X-Rec-Format or the meta's `v` is newer than this server) | later, 86400 | keep |
 | 429 | `rate_limited` (the car's limits) | backoff, Retry-After | wait |
 | 429 | `too_many_failures` (the failure limiter) | backoff, Retry-After | wait |
-| 507 | `storage_full` (`RECV_MAX_BYTES` reached or less than `RECV_MIN_FREE` on the disk) | later, 3600 | keep, state `full` |
+| 507 | `storage_full` (`RECV_MAX_BYTES` reached, since 0.50.0 also this car's part of it, «Limits»; or less than `RECV_MIN_FREE` on the disk) | later, 3600 | keep, state `full` |
 | 500 | `internal` | backoff, 30 | keep |
 | 503 | `shutting_down` (the receiver is stopping) | backoff, 5 | keep |
 | 503 | `busy` (since 0.50.0: two bodies of this car, or eight of all cars, are being unpacked or wait for it) | backoff, 5 | keep |
@@ -319,6 +319,8 @@ while it has a lease, a server and an open trip, whatever its upload state. It i
 | the car's fault memory | 64 KiB, 128 units and 1000 entries a reading; 30 new readings in 10 minutes a car; 1500 entries kept |
 | all cars | 32 uploads in flight |
 | unpacking | one body at a time, the segments that a report or a download reads again included; 2 of a car and 8 of all cars there or waiting, then 503 `busy` |
+| the space | `RECV_MAX_BYTES` for all; with several cars that have a key and something here none can take what another has not used of its equal part, one alone has all of it (since 0.50.0) |
+| a segment's summary | a bucket a second up to 16384 buckets x columns (a car's minute has 7500 at most), longer buckets above; 2000 GPS points of each source |
 | dashboards | 30 a car, 12 of them sent, 20 older versions each; a document 64 KiB, its form 96 KiB (server/DASH.md) |
 | pairing | 30 pending, one per address (IPv6: per /64), 10 new codes per address per 10 min, a code lives 10 min, the window 10 min |
 | variants | 3 per seq |
@@ -337,7 +339,9 @@ RECV_DATA/auth/sessions.json                           the page's sessions: sha2
 RECV_DATA/auth/lock                                    only while owner.json is written (passwd.js, a rehash): one writer at a time
 RECV_DATA/cars/<car>/trips/<trip>/seg/SSSSSS.csv.gz    the segment exactly as uploaded, never changed
 RECV_DATA/cars/<car>/trips/<trip>/seg/SSSSSS.json      its summary: meta, sha, per-column n/min/max/last, distance,
-                                                       1 s min/max series, GPS points (1/s, real samples only), G-G
+                                                       1 s min/max series (`step`: another length of a bucket in s,
+                                                       only in one far longer than a car's), GPS points (1/s, real
+                                                       samples only), G-G
 RECV_DATA/cars/<car>/trips/<trip>/seg/SSSSSS~xxxxxxxx.*  another version of the same seq
 RECV_DATA/cars/<car>/trips/<trip>/trip.json            derived, rebuilt from seg/*.json when missing
 RECV_DATA/cars/<car>/logs/<utc>_<name>.gz              app logs: the newest 400, 60 MB, RECV_LOGS_DAYS

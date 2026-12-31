@@ -4,7 +4,8 @@
  *
  *  - segSummary(parsed): at upload, from one parsed segment, the small summary kept in its seg/SSSSSS.json (API.md
  *    "Storage"): meta, per-column n/min/max/last, distance by the speed, moving time, a 1 s min/max series of every
- *    numeric column, the GPS points (one per second at most, only real samples by the 'fresh' mask), a G-G histogram.
+ *    numeric column (coarser, with its `step` in s, when it would be over CELLS_MAX), the GPS points (one per second
+ *    at most, only real samples by the 'fresh' mask; at most GPS_MAX), a G-G histogram.
  *    The trip page reads only these files, never the rows, so memory stays the same for a 3 h trip as for 3 min.
  *  - tripMerge / tripRebuild: trip.json, the trip's derived summary, updated per segment or rebuilt from the seg/*.json.
  *  - tripView: what the pages show (start, duration, missing segments, the clock).
@@ -20,7 +21,9 @@ const { unpacking } = require('./turn');
 
 const gunzip = util.promisify(zlib.gunzip);
 
-const SERIES_MAX = 4000;        // 1 s buckets in one segment, at most (a broken mono_ms never makes a huge array)
+const SERIES_MAX = 4000;        // seconds of one segment in its series, at most (a broken mono_ms never makes a huge array)
+const CELLS_MAX = 16384;        // buckets x numeric columns of one segment: over it a bucket is longer than 1 s (a car's minute of 125 columns: 7500)
+const GPS_MAX = 2000;           // GPS points of one segment and source: over it every second one goes
 const GG_RANGE = 1.5;           // the G-G grid spans -1.5 .. +1.5 g ...
 const GG_N = 40;                // ... in 40 x 40 cells
 const MOVING_KMH = 3;
@@ -73,7 +76,9 @@ function segSummary(p, info) {
         if (r[0] !== '') { const u = Number(r[0]); if (utc0 === null) utc0 = u; utc1 = u; }
     });
     const b0 = Math.floor(monoMin / 1000);
-    const nb = Math.max(1, Math.min(SERIES_MAX, Math.floor(monoMax / 1000) - b0 + 1));
+    const secs = Math.max(1, Math.min(SERIES_MAX, Math.floor(monoMax / 1000) - b0 + 1));
+    const step = Math.max(1, Math.ceil(secs * kinds.filter((k) => k === 'num' || k === 'auto').length / CELLS_MAX));      // s in a bucket
+    const nb = Math.ceil(secs / step);
     let dist = 0, moving = 0, prevM = null, prevV = null, hasSpeed = false;
     const gps = { pos: [], gnss: [] };
     const gpsM = { pos: 0, gnss: 0 };
@@ -107,7 +112,7 @@ function segSummary(p, info) {
         const r = rows[ri];
         const m = Number(r[1]);
         const b = Math.floor(m / 1000);
-        const bi = Math.min(nb - 1, Math.max(0, b - b0));
+        const bi = Math.min(nb - 1, Math.max(0, Math.floor((b - b0) / step)));
         for (let j = F.LEAD_COLS.length; j < W; j++) {
             const s = r[j];
             if (s === '') continue;
@@ -162,6 +167,7 @@ function segSummary(p, info) {
             }
         }
     }
+    ['pos', 'gnss'].forEach((src) => { while (gps[src].length > GPS_MAX) gps[src] = gps[src].filter((pt, i, a) => i % 2 === 0 || i === a.length - 1); });
     // the series, compact: {v} when every bucket's min is its max, else {lo, hi}
     const c = {};
     Object.keys(ser).forEach((k) => {
@@ -191,7 +197,7 @@ function segSummary(p, info) {
         moving_ms: moving,
         has_speed: hasSpeed,
         gps_m: { pos: Math.round(gpsM.pos * 10) / 10, gnss: Math.round(gpsM.gnss * 10) / 10 },
-        series: { b0, nb, c },
+        series: step > 1 ? { b0, nb, step, c } : { b0, nb, c },
         gps_n: { pos: gps.pos.length, gnss: gps.gnss.length },
         gps,
         gg,

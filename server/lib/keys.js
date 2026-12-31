@@ -222,6 +222,9 @@ class Keys {
         return { state: 'unknown' };
     }
 
+    /** The cars that may send: those with a key. */
+    senders() { return Array.from(new Set(Array.from(this.byHash.values()).map((h) => h.car))); }
+
     /* ---------------- the pairing window ---------------- */
 
     windowLeft() {

@@ -3,11 +3,13 @@
  * one_car_check.js - checks that one car (or one stranger while pairing is open) cannot stop the server for the others (Receiver 0.50.0): the real
  * receiver on 127.0.0.1 over temp folders. Offline; every car, trip and address here is made up.
  *
- *   node tools/one_car_check.js [--verbose]      about 20 s
+ *   node tools/one_car_check.js [--verbose]      about 40 s
  *
  * One line per failed check (every one with --verbose), exit 1 on any failure.
  *   1. One segment unpacked at a time (lib/turn.js): two bodies of 16 MiB unpacked at once do not end a receiver with the container's memory; who
  *      waits, who is told to come back, and that a car's retry then stores the same file.
+ *   2. The space: a segment's summary has a size, one car cannot use up the others' part, one alone has all of it.
+ *   3. RECV_ON_FULL=prune: for the cap only, only trips of the car that sends, none when it would not help.
  */
 const childProcess = require('child_process');
 const fs = require('fs');
@@ -20,6 +22,7 @@ const RC = require(at('tools', 'receiver_check.js'));
 const R = require(at('server', 'receiver.js'));
 const T = require(at('server', 'lib', 'trips.js'));
 const F = require(at('shared', 'rec_format.js'));
+const Svg = require(at('server', 'lib', 'svg.js'));
 const Up = require(at('shared', 'rec_upload.js'));
 const VERBOSE = process.argv.indexOf('--verbose') >= 0;
 
@@ -49,7 +52,7 @@ async function start(dir, over, env) {
 function seg(car, trip, seq, o) {
     const cols = o.cols || ['speed_kmh'], rows = o.rows || Array.from({ length: 20 }, (_, i) => [1000 + seq * 60000 + i * 100, '50.0']);
     const meta = { v: 1, car, trip, seq, n: seq + 1, final: o.final !== false, why: 'end', app: '0.45.0', node: 'v8.16.2', boot: o.boot || trip.replace(/[^0-9a-f]/g, ''), clock: o.clock || 'ok', off_ms: o.off === undefined ? NOW - HOUR : o.off, tz_min: 60, runs: [] };
-    const gz = zlib.gzipSync('#catrec ' + JSON.stringify(meta) + '\nutc_ms,mono_ms,fresh,' + cols.join(',') + '\n' + rows.map((r) => ',' + r[0] + ',1,' + r.slice(1).join(',')).join('\n') + '\n', { level: 9 });
+    const gz = zlib.gzipSync('#catrec ' + JSON.stringify(meta) + '\nutc_ms,mono_ms,fresh,' + cols.join(',') + '\n' + rows.map((r) => ',' + r[0] + ',' + (o.fresh === undefined ? 1 : o.fresh) + ',' + r.slice(1).join(',')).join('\n') + '\n', { level: 9 });
     return { gz, sha: RC.shaHex(gz), meta };
 }
 const send = (srv, car, trip, seq, o) => RC.upload(srv, KEY[car], seg(car, trip, seq, o || {}));
@@ -108,12 +111,101 @@ async function checkTurn() {
     await s.close();
 }
 
+/* ---------------- 2. the space ---------------- */
+
+const NUMS = F.KEYS.filter((k) => F.BY_KEY[k].type !== 'text' && ['speed_kmh', 'lat', 'lon', 'gnss_lat', 'gnss_lon', 'alt_m'].indexOf(k) < 0);
+/** One row a second for n seconds of w later columns with long numbers, a position in each: small packed, large as a summary. */
+function wide(car, trip, n, w) {
+    const cols = ['speed_kmh', 'lat', 'lon'].concat(Array.from({ length: w }, (_, i) => 'x' + i));
+    const cells = (i) => [i === 1777 ? '199.0' : '50.0', (45 + i * 1e-5).toFixed(6), '1.000000'].concat(cols.slice(3).map(() => (i & 1 ? '999999999999999.9' : '-99999999999999.1')));
+    return seg(car, trip, 0, { cols, fresh: '', rows: Array.from({ length: n }, (_, i) => [i * 1000].concat(cells(i))) });
+}
+const sumFile = (dir, car, trip) => path.join(dir, 'cars', car, 'trips', trip, 'seg', '000000.json');
+
+async function checkSpace() {
+    // a car's own minute: 125 columns, a bucket a second, as ever
+    const dirM = tmpDir(), m = await start(dirM), cols = ['speed_kmh'].concat(NUMS);
+    while (cols.length < 125) cols.push('x' + cols.length);
+    const minute = await send(m, A, 'trip-min1', 0, { cols, rows: Array.from({ length: 600 }, (_, i) => [i * 100].concat(cols.map((c, k) => ((i + k) % 90).toFixed((F.BY_KEY[c] || {}).dec || 0)))) });
+    const sm = readJ(sumFile(dirM, A, 'trip-min1')) || { series: {} };
+    is([minute.status, sm.series.nb, 'step' in sm.series, sm.series.c && sm.series.c.speed_kmh.hi.length], [201, 60, false, 60], '2 a car\'s minute of 125 columns: a bucket a second, as before');
+    // an hour in one segment
+    const s0 = wide(A, 'trip-hour', 4000, 122), up = await RC.upload(m, KEY[A], s0), size = fs.statSync(sumFile(dirM, A, 'trip-hour')).size;
+    ok(up.status === 201 && size < 1.2 * MiB, '2 4000 s of 125 columns: stored, its summary under 1.2 MiB', up.status + ' ' + s0.gz.length + ' -> ' + size);
+    const sum = readJ(sumFile(dirM, A, 'trip-hour')), fold = new Svg.Fold(0, 4000000, 1000);
+    fold.addSeries(sum.series, ['speed_kmh']);
+    const d = fold.get('speed_kmh'), holes = Array.from(d.hi).filter((x) => !(x >= 50)).length, cuts = Array.from(d.brk).filter((x, i) => x && i).length;
+    is([sum.stats.speed_kmh.max, Math.max.apply(null, Array.from(d.hi)), holes, cuts], [199, 199, 0, 0], '2 ... the chart is coarser, with its peak and without a hole');
+    const g = sum.gps.pos;
+    ok(g.length > 500 && g.length <= 2000 && g[0][0] === 0 && g[g.length - 1][0] === 3999000 && sum.gps_n.pos === g.length, '2 ... and so is the track, from its first point to its last', [g.length, g[0], g[g.length - 1]]);
+    await m.close();
+
+    // two cars: one sends as long as it is let
+    const dir = tmpDir(), cap = 12 * MiB, s = await start(dir, { maxBytes: cap });
+    for (let i = 0; i < 5; i++) await send(s, A, 'trip-own' + i, 0);
+    const fill = async (srv, car, name) => { let r = null, n = 0; for (; n < 60; n++) { r = await RC.upload(srv, KEY[car], wide(car, name + n, 2000, 60)); if (r.status !== 201) break; } return { r, n }; };
+    const f = await fill(s, B, 'trip-fill');
+    is([f.r.status, f.r.json, f.r.headers['retry-after'], carDoes(f.r)], [507, { ok: false, error: 'storage_full', retry: 'later' }, '3600', 'full'], '2 a car that fills its part is told what a full server says: it keeps its files');
+    ok(f.n > 1 && tripsOf(dir, B).length === f.n, '2 ... and what it sent stays', f.n + ' ' + tripsOf(dir, B).length);
+    is([(await send(s, A, 'trip-own9', 0)).status, tripsOf(dir, A).length], [201, 6], '2 ... the other car is let in as before, none of its trips is gone');
+    ok(s.store.used < cap * 0.7 && LOGS.some((l) => /storage_full/.test(l) && /"share"/.test(l)), '2 ... about half of the space is still there for it, the log says why', s.store.used / cap);
+    const a = await fill(s, A, 'trip-more');
+    ok(a.r.status === 507 && s.store.used >= cap * 0.9 && s.store.used < cap * 1.2, '2 ... and it can use it', [a.n, s.store.used / cap]);
+    await s.close();
+
+    // one alone
+    const dir1 = tmpDir(), one = await start(dir1, { maxBytes: cap }, { RECV_TOKENS: A + ':' + KEY[A] }), o = await fill(one, A, 'trip-fill');
+    ok(o.r.status === 507 && one.store.used >= cap, '2 one car alone has all of it', one.store.used / cap);
+    await one.close();
+    // a car that has a key and never sent anything holds no place
+    const dirN = tmpDir(), idle = await start(dirN, { maxBytes: cap }), n = await fill(idle, A, 'trip-fill');
+    ok(n.r.status === 507 && idle.store.used >= cap, '2 ... also beside one that never sent anything', idle.store.used / cap);
+    await idle.close();
+    // what a car without a key left there is not shared, and none waits for it
+    const two = await start(dir1, { maxBytes: 2 * cap }, { RECV_TOKENS: B + ':' + KEY[B] }), b = await fill(two, B, 'trip-fill');
+    ok(b.r.status === 507 && two.store.used >= 2 * cap, '2 a car whose key is gone keeps its trips and no place', two.store.used / cap);
+    await two.close();
+}
+
+/* ---------------- 3. prune ---------------- */
+
+async function checkPrune() {
+    const cap = 8 * MiB, dir = tmpDir(), s = await start(dir, { maxBytes: cap }, { RECV_ON_FULL: 'prune' });
+    for (let i = 0; i < 20; i++) await send(s, A, 'trip-old' + (10 + i), 0, { off: NOW - (40 - i) * DAY });
+    const mine = tripsOf(dir, A), st = [];
+    for (let i = 0; i < 25; i++) st.push((await RC.upload(s, KEY[B], wide(B, 'trip-b' + (10 + i), 2000, 60))).status);
+    const left = tripsOf(dir, B);
+    is([st.every((x) => x === 201), tripsOf(dir, A)], [true, mine], '3 a car fills the cap: its uploads are taken, not one trip of the other car goes');
+    ok(left.length > 0 && left.length < 25 && left[left.length - 1] === 'trip-b34' && s.store.used <= cap * 1.1, '3 ... its own oldest go', left.join() + ' ' + s.store.used / cap);
+    await s.close();
+
+    // another program fills the disk
+    const dirD = tmpDir(), d = await start(dirD, { minFree: 1000 }, { RECV_ON_FULL: 'prune' });
+    d.store.freeBytes = async () => 5000;
+    for (let i = 0; i < 6; i++) await send(d, A, 'trip-old' + i, 0);
+    d.store.freeBytes = async () => 10;
+    const r = await send(d, A, 'trip-new1', 0);
+    is([r.status, carDoes(r), tripsOf(dirD, A).length], [507, 'full', 6], '3 the disk is full of something else: 507, no trip goes');
+    await d.close();
+
+    // the space is taken by what is not this car's to delete
+    const dirO = tmpDir(), o1 = await start(dirO, {}, { RECV_TOKENS: A + ':' + KEY[A] + ',' + B + ':' + KEY[B] });
+    for (let i = 0; i < 3; i++) await send(o1, B, 'trip-few' + i, 0);
+    const few = o1.store.used;
+    for (let i = 0; i < 6; i++) await RC.upload(o1, KEY[A], wide(A, 'trip-big' + i, 1000, 60));
+    const all = o1.store.used;
+    await o1.close();
+    const o2 = await start(dirO, { maxBytes: all - few }, { RECV_ON_FULL: 'prune' }), no = await send(o2, B, 'trip-few9', 0);
+    is([no.status, tripsOf(dirO, B).length, tripsOf(dirO, A).length], [507, 3, 6], '3 all of its own would not make room: none goes');
+    await o2.close();
+}
+
 async function main() {
     const t0 = Date.now();
     const watchdog = setTimeout(() => { console.log('FAIL one_car_check did not finish in 300 s'); process.exit(1); }, 300000);
     watchdog.unref();
     try {
-        for (const f of [checkTurn]) {
+        for (const f of [checkTurn, checkSpace, checkPrune]) {
             try { await f(); } catch (e) { ok(false, f.name + ' threw', e && e.stack || String(e)); }
         }
     } finally {
