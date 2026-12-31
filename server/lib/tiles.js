@@ -29,7 +29,8 @@ const LOG_FIELDS = ['hits', 'misses', 'renewed', 'fails', 'files', 'mb', 'until_
 const REFUSED = Log.allow(LOG_FIELDS);
 const OSM_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 const MAX_Z = 19;
-const TIMEOUT_MS = 10000;
+const TIMEOUT_MS = 10000;        // of silence
+const TOTAL_MS = 20000;          // of the whole answer
 const BODY_MAX = 1024 * 1024;
 const TTL_DEFAULT = 7 * 86400000;           // the policy's minimum when the provider gives no cache header
 const TTL_MIN = 3600000;                    // a provider's max-age=0 still never makes us ask more than hourly
@@ -60,8 +61,10 @@ function ttlOf(headers, now) {
 }
 
 /** One GET: -> { status, headers, body (Buffer, null past BODY_MAX) }; rejects on a socket error or the time-out. */
-function fetchOnce(url, headers) {
-    return new Promise((resolve, reject) => {
+function fetchOnce(url, headers, totalMs) {
+    return new Promise((ok, no) => {
+        let whole = null;
+        const resolve = (v) => { clearTimeout(whole); ok(v); }, reject = (e) => { clearTimeout(whole); no(e); };
         const lib = url.indexOf('https:') === 0 ? https : http;
         const req = lib.get(url, { headers, timeout: TIMEOUT_MS }, (res) => {
             const parts = [];
@@ -75,6 +78,8 @@ function fetchOnce(url, headers) {
             res.on('error', reject);
             res.on('close', () => { if (over) resolve({ status: res.statusCode, headers: res.headers, body: null }); });
         });
+        // the time-out of the socket is of its silence alone: a tile that drips holds one of the two places for ever
+        whole = setTimeout(() => req.destroy(Object.assign(new Error('timeout'), { code: 'timeout' })), totalMs || TOTAL_MS);
         req.on('timeout', () => req.destroy(Object.assign(new Error('timeout'), { code: 'timeout' })));
         req.on('error', reject);
     });
@@ -93,6 +98,7 @@ class Tiles {
         this.maxBytes = o.maxBytes;
         this.log = o.log;
         this.now = o.now || Date.now;
+        this.totalMs = o.totalMs || TOTAL_MS;
         this.used = 0;
         this.files = 0;
         this.ready = false;
@@ -242,7 +248,7 @@ class Tiles {
         if (meta && typeof meta.etag === 'string') headers['if-none-match'] = meta.etag;
         if (meta && typeof meta.lm === 'string') headers['if-modified-since'] = meta.lm;
         let res;
-        try { res = await fetchOnce(url, headers); } catch (e) { this.count.fails++; return { ok: false, status: 502 }; }
+        try { res = await fetchOnce(url, headers, this.totalMs); } catch (e) { this.count.fails++; return { ok: false, status: 502 }; }
         const now = this.now();
         const mf = f.replace(/\.png$/, '.json');
         if (res.status === 304 && meta) {

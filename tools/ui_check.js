@@ -318,6 +318,22 @@ async function checkTiles() {
         ok(err && err.code === 'config' && re.test(err.message), '11 refused: ' + JSON.stringify(env), err && err.message);
     }
     stub.srv.close();
+    // a provider that drips: never silent, never done. The two places are given back when the whole time is over
+    const drip = http.createServer((req, res) => {
+        res.writeHead(200, { 'content-type': 'image/png' });
+        if (/\/9\.png$/.test(req.url)) { res.end(Buffer.alloc(100, 1)); return; }
+        const t = setInterval(() => res.write('x'), 50);
+        res.on('close', () => clearInterval(t));
+    });
+    await new Promise((res) => drip.listen(0, '127.0.0.1', res));
+    const T = require('../server/lib/tiles');
+    const tl = new T.Tiles({ dir: path.join(tmpDir(), 'tiles'), url: 'http://127.0.0.1:' + drip.address().port + '/{z}/{x}/{y}.png', ua: 'x', maxBytes: 1e6, log: { info() {}, warn() {}, error() {} }, totalMs: 600 });
+    await tl.start();
+    const t0 = Date.now();
+    const got = await Promise.race([Promise.all([tl.get(5, 1, 1), tl.get(5, 2, 2), tl.get(5, 3, 9)]), new Promise((res) => setTimeout(() => res(null), 10000))]);
+    ok(got && got.map((x) => x.status).join() === '502,502,200', '11 two tiles that drip for ever: 502 when their whole time is over, the third gets its place', JSON.stringify(got && got.map((x) => x.status)) + ' ' + (Date.now() - t0) + ' ms');
+    drip.closeAllConnections();
+    drip.close();
 }
 
 /* ---------------- 12. the login page and the page's tokens (Receiver 0.34.0) ---------------- */
