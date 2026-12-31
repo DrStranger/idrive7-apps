@@ -37,9 +37,9 @@
  * than 150 m (else 'parallel' on 2 fixes); along <= -15 m is 'passed' (a section's start: 'sec-in'); a candidate nearer
  * by 50 m on two fixes 'switch'es. Muted: 120 s after 'lost' or 'parallel', but while still ahead (a roundabout, an
  * S-bend) only 1 s, and in the rest of the 120 s captured again only within 15 m of the car's line (a road beside would
- * come and go); 30 s after 'passed'; a zone's approach lost (a stretch's: by the same rule) mutes only its approach ('in' is still taken once the car is inside); a turn of more than 120 deg lifts a mute. A kind switched off
- * or a country no longer warned of (the settings, a new index) ends what is shown of it at once (recheck: no count, no
- * mute).
+ * come and go); 30 s after 'passed'; a zone's approach lost (a stretch's: by the same rule) mutes only its approach ('in'
+ * is still taken once the car is inside); a turn of more than 120 deg lifts a mute. A kind switched off or a country no
+ * longer warned of (the settings, a new index) ends what is shown of it at once (recheck: no count, no mute).
  * Between fixes (tick) along shrinks by the odometer (Vehicle2 integrated on the monotonic clock; a value of 3 km/h or
  * more not renewed for 2 s, or none, stops it); no fix for 2 s: a search once a second at the place dead reckoned from
  * the last fix (heading kept), up to 1 000 m and 120 s; no fix for 120 s or 2 000 m: 'lost-nofix' (no mute). With the very
