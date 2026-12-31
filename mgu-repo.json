@@ -14,6 +14,24 @@
         "sdk": "oap-sdk",
         "output": "dist/{id}@{version}.tgz"
       }
+    },
+    {
+      "id": "cat_link", "kind": "app", "path": "apps/cat_link", "manifest": "app.json", "mguHmi": ["ID7"],
+      "build": {
+        "python": "kit/tools/build.py",
+        "args": ["{id}"],
+        "shared": [
+          "shared/atomic.js", "shared/cams.js", "shared/cams_countries.js", "shared/cams_match.js", "shared/cams_pack.js", "shared/cams_store.js",
+          "shared/car_clock.js", "shared/faults_job.js", "shared/faults_pack.js", "shared/lazy_watch.js", "shared/nav.js", "shared/page_style.js",
+          "shared/plain_file.js", "shared/position.js", "shared/rec_format.js", "shared/rec_roots.js", "shared/rec_signals.js",
+          "shared/rec_store.js", "shared/rec_upload.js", "shared/recorder.js", "shared/sensors.js", "shared/shm_box.js", "shared/signal_hub.js",
+          "shared/tz.js", "shared/wifi_seek.js", "shared/woc_turn.js",
+          "kit/runtime", "kit/platform", "kit/localization",
+          "kit/tools/localize.py", "kit/tools/pack_data.py", "kit/tools/locale-revisions.json", "kit/tools/oapgen"
+        ],
+        "sdk": "oap-sdk",
+        "output": "dist/{id}@{version}.tgz"
+      }
     }
   ],
   "apps": {
