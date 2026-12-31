@@ -186,7 +186,10 @@ docker compose up -d --build
 проходят и так.
 
 **Журнал сервера:** `docker compose logs -f receiver` (сборщик камер — `cams`, Telegram — `tg`, данные BMW — `cardata`). Ключей, паролей,
-токенов, кук, координат, VIN и того, что написано в чеках, в нём нет.
+токенов, кук, координат, VIN и того, что написано в чеках, в нём нет. Есть id машин и поездок (в id поездки её дата и время), и IP-адреса: кто входил и кому отказано. Отказы без ключа и повторы идут не чаще строки в минуту
+с одного адреса, с числом остальных (`n`), и не больше 30 в минуту на всех, поэтому подбор ключей не вытеснит нужные строки. Docker хранит до 30 МБ журнала на контейнер.
+Caddy обращений не записывает, а в его сообщениях об ошибках нет адреса страницы. Со своим прокси за журнал отвечает он: в примере nginx ниже запись обращений выключена, потому что в
+адресах есть id машин, поездок, бумаг и квадраты карты. Если журнал уже вёлся, удалите старые файлы.
 
 ## Пароль
 
@@ -207,7 +210,7 @@ docker compose up -d --build
 ```sh
 docker compose exec receiver node server/lib/passwd.js
 ```
-Команда дважды спросит новый пароль (не короче 12 символов, на экране не виден). Логин остаётся прежним (на новой
+Команда дважды спросит новый пароль (не короче 12 символов, на экране не виден). Пароли, которые подбирают первыми (`123456789012`, `password1234`, ряды клавиш, одно и то же подряд), она не возьмёт; уже заданный пароль продолжает работать. Логин остаётся прежним (на новой
 установке — `RECV_UI_USER` из `.env`, без него `owner`), другой — `--user ИМЯ`. Пароль не попадает ни в журнал, ни в историю команд, ни в `.env`. После смены все входы на всех
 устройствах закрываются за пару секунд — войдите заново.
 
@@ -223,7 +226,7 @@ docker compose exec receiver node server/lib/passwd.js
 
 **Защита от перебора.** 10 разных неверных паролей с одного адреса за 15 минут — этот адрес ждёт 15 минут (страница
 скажет сколько); другие адреса и машина работают как прежде. С IPv6 считается вся сеть /64, и не больше 20 попыток в
-минуту на /48. Против ботнета с тысячами адресов это не спасает: открытые входы работают, а новое устройство может
+минуту на /48, а после 1000 неверных за сутки — одной в 3 минуты. Против ботнета с тысячами адресов это не спасает: открытые входы работают, а новое устройство может
 ждать, пока атака не кончится.
 
 Всё это работает, только если сервер видит настоящие адреса. Если у домена есть AAAA-запись, а IPv6 в Docker не
@@ -735,7 +738,7 @@ mkdir -p data/dtc/in && cp dtc_db.pack diagnostic-full.ru.json data/dtc/in/ && s
 В портале можно отметить для потока хоть все строки: сервер берёт только свои, про остальные считает, какие из них приходят (одни названия, без значений), а строки о месте машины выбрасывает не глядя.
 Если сервер был выключен больше двух недель, BMW забывает вход: придёт сообщение в Telegram, нажмите «Подключить BMW» заново.
 
-**Отключить.** «Состояние» → «Отключить BMW»: сервер забывает вход и убирает свой набор данных у BMW. Совсем убрать: очистите `RECV_BMW_CLIENT_ID` в `.env`, выполните `docker compose up -d` и удалите клиента в кабинете BMW CarData.
+**Отключить.** «Состояние» → «Отключить BMW»: сервер забывает вход и убирает свой набор данных у BMW. Совсем убрать: сначала отключите, потом очистите `RECV_BMW_CLIENT_ID` в `.env`, выполните `docker compose up -d` и удалите клиента в кабинете BMW CarData. Если Client ID очищен раньше, вход остаётся на сервере: «Состояние» скажет об этом, и кнопка «Отключить BMW» удалит его с диска.
 
 **Если что-то не так** (`docker compose logs cardata`):
 - «BMW не выдал код» — Client ID в `.env` не тот, или у него не включены «CarData API» и «CarData Stream»: шаги 1, 2 и 4.
@@ -769,7 +772,7 @@ mkdir -p data/dtc/in && cp dtc_db.pack diagnostic-full.ru.json data/dtc/in/ && s
 | `RECV_CURRENCY` | (empty) | the currency of a refuel's price answered in Telegram without naming one: RSD, EUR, BAM, HUF, RON, BGN, MKD, ALL, CHF, PLN, CZK, GBP, USD, TRY, RUB or UAH. Empty: RSD with `RECV_TZ=Europe/Belgrade`, else EUR. A number that makes no sense in it is tried in the currency of your last answer. Also for a receipt that names no currency (then Claude is told only what is set here) |
 | `RECV_TILES` | `on` | the map under the tracks: OpenStreetMap's tiles through the receiver and its cache (the browser never asks a tile server); `off`: no map, the track alone |
 | `RECV_TILES_CONTACT` | (the site's address) | an e-mail or https address in the tile requests' User-Agent, so the provider can reach you (its policy asks for one) |
-| `RECV_TILES_MAX_MB` | `200` | the tiles' cache on disk (`data/tiles`), MB (10-10000); past it the least recently used go |
+| `RECV_TILES_MAX_MB` | `200` | the tiles' cache on disk (`data/tiles`), MB as the disk counts them, in whole 4 KB blocks (10-10000); past it the least recently used go |
 | `RECV_TILES_URL` | `https://tile.openstreetmap.org/{z}/{x}/{y}.png` | another raster tile provider (https, with `{z}`, `{x}`, `{y}`); mind its terms and attribution |
 | `RECV_DASH` | `on` | «Приборы», your own dashboards for the car (DASH.md); `off`: no page, and the car's requests for them are 404; what was drawn stays in `data/dash`. Read by the receiver |
 | `RECV_TG_TOKEN` | (empty) | the Telegram bot's token from @BotFather; empty: Telegram off. Read by the `tg` container only |
@@ -808,6 +811,8 @@ server {
     ssl_protocols TLSv1.2 TLSv1.3;
     add_header Strict-Transport-Security "max-age=31536000" always;
     client_max_body_size 2m;
+    access_log off;                                    # the addresses name your cars, trips, papers and the map's squares: not for a log
+    error_log /var/log/nginx/rec.error.log crit;       # from "error" down nginx writes the address into this one too
     location / {
         proxy_pass http://127.0.0.1:8080;
         proxy_set_header Host $host;
@@ -825,7 +830,6 @@ server {
     # a page of a paper from the phone app (server/APP.md): a PDF up to 15 MiB
     location = /api/app/v1/upload/page {
         client_max_body_size 16m;
-        access_log off;    # the address names the paper (?id=): not for a log
         proxy_pass http://127.0.0.1:8080;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $remote_addr;

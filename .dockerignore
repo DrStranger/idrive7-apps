@@ -22,6 +22,12 @@ shared/cluster_render_client.js
 server/.env
 server/.env.*
 server/data
+# ... wherever a copy may lie: the folders above go in whole
+**/.env
+**/.env.*
+**/keep.json*
+**/look.json
+**/*.bad
 # BMW's texts of the owner's own (server/CARDATA.md), wherever a copy may lie
 **/dtc_db.pack
 **/diagnostic-full*.json
