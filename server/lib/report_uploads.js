@@ -184,7 +184,7 @@ function make(o) {
 
     const forget = (file) => fsp.unlink(file).catch(() => {});
 
-    async function page(id, i, ext, bytes, read) {
+    async function page(id, i, ext, bytes, read, still) {
         if (await known(id)) return { status: 200, known: true, unread: true };
         let why = await shut(), tmp = null;
         if (!why) {
@@ -199,9 +199,12 @@ function make(o) {
         if (got.aborted) return { cut: true };
         if (got.over) return no('too_large', { unread: true });
         if (got.io) return no('internal', { reason: got.io, unread: true });
+        const out = { status: 401, error: 'bad_token', retry: 'never', after: 0 };
+        if (still && !still()) { await forget(tmp); return out; }
         if (!MAGIC[ext](got.head)) { await forget(tmp); return no('bad_page'); }
         return o.serial(async () => {
             try {
+                if (still && !still()) { await forget(tmp); return out; }
                 // (a «send» of this id may have come meanwhile, and another page of the two in flight)
                 if (await known(id)) { await forget(tmp); return { status: 200, known: true }; }
                 if (crowded(await rs.upList(), id, i, got.bytes)) { await forget(tmp); return no('too_many_waiting'); }

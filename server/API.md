@@ -56,12 +56,16 @@ the 32 raw bytes). The server keeps only that hash.
 at most the cap (1 MiB) before answering, so the car sees the status rather than a reset connection, and the
 keep-alive socket stays usable. A `Content-Length` over the cap is answered at once with 413 and `Connection: close`.
 
+**A key that ends meanwhile.** A key is asked again when the body has come in (since 0.50.0): one that was ended while its body was on the way gets the
+401 of a key that is not known, and nothing is stored or changed.
+
 **Client address.** The address used by the limits is the peer's, or, with `RECV_TRUST_PROXY=1` and a private peer
 (Caddy or nginx on the same host or Docker network), the **rightmost** `X-Forwarded-For` entry: the one our own proxy
 added. Entries a client puts in front of it are ignored.
 
 **Failure limiter.** Per address (kind `bearer`): 20 *different* wrong keys within 10 min block the API for that
-address for 15 min: `429 too_many_failures` (backoff, Retry-After = the seconds left), right keys included. The same
+address for 15 min: `429 too_many_failures` (backoff, Retry-After = the seconds left). A key that is known is not held up by it (since 0.50.0; also one
+that waits for the owner's yes): only wrong ones and requests without one. The same
 stale key asked again and again counts once; a request without a key is not a failure. The web page's login counts
 its own failures apart (below, «Login»), so the car's stale key never locks the owner's phone out of the page (they
 share the hotspot's address), and the other way round. `/api/*` never reads a cookie.
@@ -325,7 +329,7 @@ while it has a lease, a server and an open trip, whatever its upload state. It i
 | dashboards | 30 a car, 12 of them sent, 20 older versions each; a document 64 KiB, its form 96 KiB (server/DASH.md) |
 | pairing | 30 pending, one per address (IPv6: per /64), shared by networks when full, 10 new codes per address per 10 min, a code lives 10 min, the window 10 min |
 | variants | 3 per seq |
-| the phone app (APP.md) | its key reads without a rate limit of its own; 20 different wrong keys from an address block it there for 15 min (kind `app`) |
+| the phone app (APP.md) | its key reads without a rate limit of its own; 20 different wrong keys from an address block it there for 15 min (kind `app`), but not a phone that is in |
 | a paper from the phone app | a page 4 MiB (JPEG) or 15 MiB (one PDF), 10 pages, streamed to the disk; one page in flight a phone, two in all; 30 papers in 24 h for all phones; 20 not read yet; `tg/in/up` 256 MiB and 400 files; free disk `RECV_MIN_FREE` + 512 MiB; read only while the month is under 80 % of `RECV_CLAUDE_USD` (APP.md «Bounds») |
 | the proxy in front | 2 MB a body; 50 MB for `/racebox/upload`, 16 MB for `/api/app/v1/upload/page` (`Caddyfile`, README's nginx example) |
 | Node | headers 20 s, a request 120 s, keep-alive 65 s |

@@ -154,13 +154,12 @@ async function make(ctx) {
 
     /** The phone of a request, or null after the answer. */
     async function who(req, res, ip) {
-        const blocked = limiter.blocked('app', ip);
+        // a phone that is in is never held up by the wrong keys of others behind its address (a carrier's NAT, the car's hotspot); what is no key waits
+        const key = A.bearer(req), p = key && !unread ? bySha.get(sha256hex(key)) : null, blocked = p ? 0 : limiter.blocked('app', ip);
         if (blocked) { await early(req, res, 429, 'too_many_failures', 'backoff', blocked); return null; }
-        const key = A.bearer(req);
         if (key === null) { await early(req, res, 401, 'no_token', 'never', 0); return null; }
         if (unread) { await early(req, res, 503, 'phones_unread', 'backoff', 300); return null; }
-        const p = key ? bySha.get(sha256hex(key)) : null;   // '': an Authorization that is no key at all
-        if (!p) {
+        if (!p) {                                           // ('': an Authorization that is no key at all)
             if (limiter.fail('app', ip, key || String(req.headers.authorization))) log.warn('blocked', { ip, kind: 'app' });
             log.warn('auth_failed', { ip, kind: 'app' });
             await early(req, res, 401, 'bad_token', 'never', 0);
@@ -170,6 +169,17 @@ async function make(ctx) {
         dirty = true;
         if (cfg.now() - savedAt >= USE_SAVE_MS) save().catch(() => {});
         return p;
+    }
+
+    /**
+     * Asked once more when a body is in: a body may take minutes, and he may have pressed «Отключить» meanwhile. True: the phone is still in; else it is
+     * answered as any key that is not.
+     */
+    const still = (p) => bySha.get(p.sha) === p;
+    function stays(res, p) {
+        if (still(p)) return true;
+        H.apiError(res, 401, 'bad_token', 'never', 0);
+        return false;
     }
 
     async function pair(req, res, ip) {
@@ -340,13 +350,13 @@ async function make(ctx) {
         // app's next tries, or for ever where no proxy closes the other side. Nobody listens for 'timeout', so Node drops the socket and the body's read ends
         req.setTimeout(typeof cfg.upIdleMs === 'number' && cfg.upIdleMs > 0 ? cfg.upIdleMs : UP_IDLE_MS);
         req.once('end', () => { try { req.setTimeout(0); } catch (e) { /* gone */ } });
-        try { return await pageIn(req, res, ip, up); } finally {
+        try { return await pageIn(req, res, ip, up, p); } finally {
             flight--;
             if (flying.get(p.id) > 1) flying.set(p.id, flying.get(p.id) - 1); else flying.delete(p.id);
         }
     }
 
-    async function pageIn(req, res, ip, up) {
+    async function pageIn(req, res, ip, up, p) {
         const q = new URL(req.url, 'http://receiver').searchParams, id = String(q.get('id') || ''), i = UP_I_RE.test(String(q.get('i'))) ? Number(q.get('i')) : 0;
         const type = Ingest.mediaType(req), ext = Object.prototype.hasOwnProperty.call(UP_TYPES, type) ? UP_TYPES[type] : null;
         const cl = Ingest.contentLength(req), cap = ext === 'pdf' ? Ups.MAX.pdf : Ups.MAX.jpeg;
@@ -364,7 +374,7 @@ async function make(ctx) {
         if (cl === null) return no(411, 'length_required');
         if (!ext) return no(415, 'bad_content_type');
         if (cl > cap) return no(413, 'too_large');
-        const out = await up.page(id, i, ext, cl, (file) => H.saveBody(req, file, cap));
+        const out = await up.page(id, i, ext, cl, (file) => H.saveBody(req, file, cap), () => still(p));
         if (out.cut) { try { res.destroy(); } catch (e) { /* gone */ } return undefined; }        // cut off on the way: nothing kept, nobody to answer
         return answer(out, !!out.unread);
     }
@@ -378,6 +388,7 @@ async function make(ctx) {
         if (Ingest.mediaType(req) !== 'application/json') return early(req, res, 415, 'bad_content_type', 'never', 0);
         const b = await H.readBody(req, BODY_MAX, null);
         if (!b.buf) { if (b.over) H.apiError(res, 413, 'too_large', 'never', 0, null, H.closeAfter(req, res)); return undefined; }
+        if (!stays(res, p)) return undefined;
         let j = null;
         try { j = JSON.parse(b.buf.toString('utf8')); } catch (e) { j = null; }
         const n = j && Number.isInteger(j.pages) && j.pages >= 1 && j.pages <= Ups.MAX.pages ? j.pages : 0;
@@ -409,6 +420,7 @@ async function make(ctx) {
         if (Ingest.mediaType(req) !== 'application/json') return early(req, res, 415, 'bad_content_type', 'never', 0);
         const b = await H.readBody(req, SAY_BODY, null);
         if (!b.buf) { if (b.over) H.apiError(res, 413, 'too_large', 'never', 0, null, H.closeAfter(req, res)); return undefined; }
+        if (!stays(res, p)) return undefined;
         let j = null;
         try { j = JSON.parse(b.buf.toString('utf8')); } catch (e) { j = null; }       // (its message quotes the text)
         const id = j && typeof j === 'object' && typeof j.id === 'string' && UP_RE.test(j.id) ? j.id : null;
@@ -461,6 +473,7 @@ async function make(ctx) {
         if (Ingest.mediaType(req) !== 'application/json') return early(req, res, 415, 'bad_content_type', 'never', 0);
         const b = await H.readBody(req, cap, null);
         if (!b.buf) { if (b.over) H.apiError(res, 413, 'too_large', 'never', 0, null, H.closeAfter(req, res)); return undefined; }
+        if (!stays(res, p)) return undefined;
         let j = null;
         try { j = JSON.parse(b.buf.toString('utf8')); } catch (e) { j = null; }
         const wait = pace(p.id);
@@ -505,6 +518,7 @@ async function make(ctx) {
         if (Ingest.mediaType(req) !== 'application/json') return early(req, res, 415, 'bad_content_type', 'never', 0);
         const b = await H.readBody(req, BODY_MAX, null);
         if (!b.buf) { if (b.over) H.apiError(res, 413, 'too_large', 'never', 0, null, H.closeAfter(req, res)); return undefined; }
+        if (!stays(res, p)) return undefined;
         let j = null;
         try { j = JSON.parse(b.buf.toString('utf8')); } catch (e) { j = null; }
         const wait = pace(p.id), what = fn === 'carCard' ? 'card' : j && typeof j === 'object' && MARKS.indexOf(j.do) >= 0 ? j.do : null;

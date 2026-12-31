@@ -60,11 +60,11 @@ function make(ctx) {
 
     /** The car's key: -> { car, fp, name (of the app, keys.js) } or null (answered: 401, 403 pending, 429 while blocked). */
     async function authCar(req, res, ip) {
-        const blocked = limiter.blocked('bearer', ip);
+        // a key that is known (one that waits for his yes too) is never held up by the wrong keys of others behind its address
+        const key = A.bearer(req), r = key ? keys.lookup(key, appOf(req.headers['user-agent'])) : { state: 'unknown' };
+        const blocked = r.state === 'unknown' ? limiter.blocked('bearer', ip) : 0;
         if (blocked) { await early(req, res, 429, 'too_many_failures', 'backoff', blocked); return null; }
-        const key = A.bearer(req);
         if (key === null) { await early(req, res, 401, 'no_token', 'later', 1800); return null; }
-        const r = keys.lookup(key, appOf(req.headers['user-agent']));
         if (r.state === 'unknown') {
             if (limiter.fail('bearer', ip, key || String(req.headers.authorization))) log.warn('blocked', { ip, kind: 'bearer' });
             log.warn('auth_failed', { ip, kind: 'bearer' });
@@ -123,6 +123,13 @@ function make(ctx) {
         H.apiError(res, 503, 'busy', 'backoff', 5);
     }
 
+    /** Asked once more when the body is in: «Отключить» may have been pressed while it came. True: go on; else it is answered as a key that is not known. */
+    function stays(res, a) {
+        if (keys.still(a)) return true;
+        H.apiError(res, 401, 'bad_token', 'later', 1800);
+        return false;
+    }
+
     async function segments(req, res, ip) {
         const t0 = Date.now();
         const a = await authCar(req, res, ip);
@@ -154,6 +161,7 @@ function make(ctx) {
 
         /** Unpacked, checked, stored, answered. */
         async function take(b) {
+            if (!stays(res, a)) return undefined;
             let text;
             try {
                 text = await gunzip(b.buf, { maxOutputLength: cfg.unzipMax });
@@ -195,6 +203,7 @@ function make(ctx) {
             if (!b) return;
             if (b.sha !== sha.toLowerCase()) return H.apiError(res, 422, 'bad_checksum', 'never', 0);
             await inTurn(res, car, async () => {
+                if (!stays(res, a)) return undefined;
                 try { await gunzip(b.buf, { maxOutputLength: cfg.unzipMax }); } catch (e) { return H.apiError(res, 422, 'not_gzip', 'never', 0); }
                 const stored = await store.putLog(car, name, b.buf);
                 log.info('app_log', { car, bytes: b.buf.length, name: stored });

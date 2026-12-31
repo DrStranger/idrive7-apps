@@ -9,6 +9,7 @@
  *   1. The chat that is unbound or bound over is told, after the note about the login that did it; also when Telegram is silent then.
  *   2. --logout-all and a new password: the phones, a waiting code and the chat go, the cars' keys only with --cars; with the receiver stopped, with a list
  *      that cannot be written, and who comes in afterwards stays.
+ *   3. The key is asked again when the body is in (phone and car); a good key goes on from an address that wrong keys have blocked.
  */
 const fs = require('fs');
 const os = require('os');
@@ -218,8 +219,67 @@ async function checkClosing() {
     tg.stop();
 }
 
+/* ======================= 3. the key: again after the body, and never blocked by others ======================= */
+
+/** A request whose body waits in the middle until go(): -> { go, answer }. */
+function slow(srv, p, headers, body) {
+    const buf = Buffer.from(body);
+    const req = http.request({ host: '127.0.0.1', port: srv.port, method: 'POST', path: p, headers: Object.assign({ 'content-length': String(buf.length) }, headers) });
+    const answer = new Promise((resolve, reject) => {
+        req.on('response', (r) => { let t = ''; r.on('data', (d) => { t += d; }); r.on('end', () => resolve([r.statusCode, (() => { try { return JSON.parse(t).error || null; } catch (e) { return t; } })()])); });
+        req.on('error', reject);
+    });
+    req.write(buf.subarray(0, 5));
+    return { answer, go: () => req.end(buf.subarray(5)) };
+}
+
+/** The bridge as the receiver sees it, reading papers (no bridge runs here). */
+function playBridge(dir) {
+    fs.mkdirSync(path.join(dir, 'tg', 'out'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'tg', 'out', 'status.json'), JSON.stringify({ on: true, why: null, at: NOW, chat: false, papers: { on: true, why: null, month_usd: 0, limit_usd: 10, month_n: 0 } }));
+}
+
+async function checkKeys() {
+    const dir = tmpDir(), srv = await start(dir, { RECV_TG_TOKEN: TOKEN, RECV_CLAUDE_KEY: 'made-up' });
+    const car = await pairCar(srv), mine = await phone(srv);
+    playBridge(dir);
+    const js = { 'content-type': 'application/json' }, id = 'ab'.repeat(16), jpg = Buffer.concat([Buffer.from([255, 216, 255, 224]), Buffer.alloc(400, 1)]);
+    const posts = [
+        ['paper/delete', js, JSON.stringify({ id: '1790000000000-1' })], ['paper/ok', js, JSON.stringify({ ids: ['1790000000000-1'] })], ['me', js, JSON.stringify({ tone: 'plain' })],
+        ['health/mark', js, JSON.stringify({ do: 'mute', key: 'x' })], ['car/card', js, JSON.stringify({ do: 'x' })], ['say', js, JSON.stringify({ id, text: 'made up', at: T0, tz: 'UTC' })],
+        ['upload/send', js, JSON.stringify({ id, pages: 1 })], ['upload/page?id=' + id + '&i=1', { 'content-type': 'image/jpeg' }, jpg]
+    ];
+    const got = [];
+    for (const [p, h, body] of posts) {
+        const x = await phone(srv), r = slow(srv, '/api/app/v1/' + p, Object.assign({}, h, auth(x.k)), body);
+        await sleep(120);
+        await RC.formPost(srv, '/phones/revoke', { id: x.id });
+        r.go();
+        const a = await r.answer;
+        got.push(p.split('?')[0] + ' ' + a.join(' '));
+    }
+    is(got, posts.map((x) => x[0].split('?')[0] + ' 401 bad_token'), '3 «Отключить» while a body is on its way: 401 as for any key that is not in, nothing done');
+    const up = path.join(dir, 'tg', 'in', 'up');
+    is([fs.existsSync(up) ? fs.readdirSync(up) : [], fs.existsSync(path.join(dir, 'me.json'))], [[], false], '3 ... no page kept, no setting changed');
+    const zlib = require('zlib'), z = zlib.gzipSync('made up'), h = { 'content-type': 'application/gzip', 'x-car-id': CAR, 'x-log-name': 'app.log', 'x-sha256': crypto.createHash('sha256').update(z).digest('hex'), 'user-agent': 'cat-clusters/0.45.2' };
+    const held = slow(srv, '/api/v1/logs', Object.assign({}, h, auth(car)), z), sg = slow(srv, '/api/v1/segments', Object.assign({ 'x-rec-format': '1', 'x-trip-id': '20261216-0900-aaaa01', 'x-seq': '1' }, h, auth(car)), z);
+    await sleep(150);
+    await RC.formPost(srv, '/cars/revoke', { car: CAR, fp: sha(car).slice(0, 8) });
+    held.go();
+    sg.go();
+    is([await held.answer, await sg.answer, await ping(srv, car)], [[401, 'bad_token'], [401, 'bad_token'], 401], '3 the same for the car: 401 as for a key that is not known (it keeps its files)');
+    ok(!fs.existsSync(path.join(dir, 'cars', CAR, 'logs')) || !fs.readdirSync(path.join(dir, 'cars', CAR, 'logs')).length, '3 ... nothing stored');
+
+    const from = '203.0.113.9', at2 = (p, k) => RC.send(srv, { path: p, headers: k ? auth(k) : {}, ip: from });
+    for (let i = 0; i < 21; i++) { await at2('/api/app/v1/ping', 'p'.repeat(30) + i); await at2('/api/v1/ping', 'c'.repeat(30) + i); }
+    const c2 = await pairCar(srv);
+    is([(await at2('/api/app/v1/ping', newKey())).status, (await at2('/api/app/v1/ping')).status, (await at2('/api/v1/ping', newKey())).status, (await at2('/api/app/v1/ping', mine.k)).status, (await at2('/api/v1/ping', c2)).status, (await at2('/api/v1/ping', STATIC)).status],
+        [429, 429, 429, 200, 200, 200], '3 21 wrong keys from an address: wrong ones wait, the phone and the cars there go on');
+    await srv.close();
+}
+
 (async () => {
-    const only = process.argv.slice(2).filter((x) => /^\d$/.test(x)), all = [checkFarewell, checkClosing];
+    const only = process.argv.slice(2).filter((x) => /^\d$/.test(x)), all = [checkFarewell, checkClosing, checkKeys];
     for (let i = 0; i < all.length; i++) if (!only.length || only.indexOf(String(i + 1)) >= 0) { NOW = T0; await all[i](); }
     const text = LOGS.map((l) => (typeof l === 'string' ? l : JSON.stringify(l))).join('\n');
     ok(!/another-made-up-password|made_up_bot|"chat_id"/.test(text), 'the log has no password and no chat');

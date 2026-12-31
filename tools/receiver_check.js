@@ -907,9 +907,10 @@ async function checkLimiter() {
     const ping = (k, ip) => request(srv, { path: '/api/v1/ping', headers: { authorization: 'Bearer ' + k }, ip });
     const r20 = [];
     for (let i = 0; i < 20; i++) r20.push(await ping(newKey(), '10.5.5.5'));
-    const blocked = await ping(TOK, '10.5.5.5');
+    const blocked = await ping(newKey(), '10.5.5.5'), good = await ping(TOK, '10.5.5.5');
+    ok(good.status === 200, '7 ... the right key from that address goes on (0.50.0)', good.status);
     ok(r20.every((x) => x.status === 401) && blocked.status === 429 && blocked.json.error === 'too_many_failures' && blocked.json.retry === 'backoff' &&
-        Number(blocked.headers['retry-after']) > 890 && Number(blocked.headers['retry-after']) <= 900, '7 20 different wrong keys from one address: blocked 15 min, the right key too (429)', blocked.status + ' ' + blocked.headers['retry-after']);
+        Number(blocked.headers['retry-after']) > 890 && Number(blocked.headers['retry-after']) <= 900, '7 20 different wrong keys from one address: blocked 15 min (429)', blocked.status + ' ' + blocked.headers['retry-after']);
     const ui = await login(srv, { ip: '10.5.5.5' });
     ok(ui.r.status === 303 && ui.cookie, '7 the login page from that address still works (the car\'s keys and the login are counted apart)', ui.r.status);
     const otherIp = await ping(TOK, '10.7.7.7');
@@ -918,12 +919,12 @@ async function checkLimiter() {
     for (let i = 0; i < 40; i++) await ping(stale, '10.6.6.6');
     const after = await ping(TOK, '10.6.6.6');
     ok(after.status === 200, '7 one stale key asked 40 times (a car whose code ran out) is never a block', after.status);
-    const spoof = await ping(TOK, '10.5.5.5, 10.8.8.8');
-    const real = await ping(TOK, '1.2.3.4, 10.5.5.5');
-    ok(spoof.status === 200 && real.status === 429, '7 X-Forwarded-For: the rightmost entry counts (what our proxy added), the client\'s own entries do not', spoof.status + ' ' + real.status);
+    const spoof = await ping(newKey(), '10.5.5.5, 10.8.8.8');
+    const real = await ping(newKey(), '1.2.3.4, 10.5.5.5');
+    ok(spoof.status === 401 && real.status === 429, '7 X-Forwarded-For: the rightmost entry counts (what our proxy added), the client\'s own entries do not', spoof.status + ' ' + real.status);
     NOW += 15 * 60000 + 1000;
-    const later = await ping(TOK, '10.5.5.5');
-    ok(later.status === 200, '7 15 min later the block is over', later.status);
+    const later = await ping(newKey(), '10.5.5.5');
+    ok(later.status === 401, '7 15 min later the block is over', later.status);
     NOW = T0;
     // the login page's own limiter (login.js): 10 different wrong passwords from one address block it, the car's API not
     for (let i = 0; i < 10; i++) {

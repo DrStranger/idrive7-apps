@@ -220,7 +220,7 @@ class Keys {
                 hit.entry.name = who.name;
                 if (who.cc) hit.entry.cc = who.cc; else delete hit.entry.cc;
             }
-            return { state: 'ok', car: hit.car, fp: sha.slice(0, 8), static: hit.static, name: hit.entry.name || null };
+            return { state: 'ok', car: hit.car, sha, fp: sha.slice(0, 8), static: hit.static, name: hit.entry.name || null };
         }
         this.expire();
         const p = this.data.pending.find((x) => x.sha === sha);
@@ -229,6 +229,8 @@ class Keys {
     }
 
     /** The cars that may send: those with a key. */
+    /** The key of a lookup is still good: asked again when a body has come in. */
+    still(a) { return this.byHash.has(a.sha); }
     senders() { return Array.from(new Set(Array.from(this.byHash.values()).map((h) => h.car))); }
 
     /* ---------------- the pairing window ---------------- */
