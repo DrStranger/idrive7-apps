@@ -43,14 +43,20 @@ const TOKEN_RE = /^\d{1,20}:[A-Za-z0-9_-]{20,100}$/;
 const BRIEF_RE = /^bmw-(lock|open)-/;
 const QUEUE_RE = /^(trip|fuel|price|paper|sum|test|auth|bmw|health)-[A-Za-z0-9-]{1,110}\.json$/;
 const DAY = 86400000, HOUR = 3600000, MIN = 60000;
+const AUTH_RE = /^auth-[A-Za-z0-9-]{1,110}\.json$/;        // about the login itself: a chat that is unbound hears them first
+const BYE_KEEP = 5;
 const SENT_KEEP = 200;
 const PRICES_KEEP = 50;
 const NO_REFUEL = 'fuel-unknown';       // a price's `re`: a reply, but not known to which refuel (the receiver finds none and says so)
 const FAILS_MAX = 5;
 const IN_MAX = 256 * 1024;
+const NOT_YOU = ' Если это сделали не вы, смените пароль на сервере (README, раздел «Пароль»).';
 const TEXTS = {
     bound: 'Готово. Сюда будут приходить отчёты о поездках. Команды: /status, /last.',
     wrong: 'Код не подошёл или устарел. Получите новый на странице Telegram на своём сервере.',
+    unbound: 'Этот чат отвязан от сервера, больше сюда ничего не придёт.' + NOT_YOU,
+    moved: 'К серверу привязан другой чат, сюда больше ничего не придёт.' + NOT_YOU,
+    closed: 'На сервере закрыли все входы, и этот чат отвязан. Привязать его снова можно на странице Telegram на своём сервере.',
     burned: 'Код больше не действует. Получите новый на странице Telegram на своём сервере.',
     none: 'Пока нет поездок',
     other: 'Видео и голос не читаю. Чек пришлите фото, поправку напишите текстом',
@@ -85,8 +91,9 @@ function start(opts) {
         chat: { chat_id: null, bound_at: null, bind_n: null },
         sent: [],
         prices: [],
-        state: { offset: 0, applied: { bind_n: 0, unbind_n: 0, test_n: 0, forget_n: 0 }, fails_n: 0, fails_for: null },
-        requests: 0, closed: false, badUntil: 0, needMe: true, ready: false
+        state: { offset: 0, applied: { bind_n: 0, unbind_n: 0, test_n: 0, forget_n: 0 }, fails_n: 0, fails_for: null, bye: [] },
+        requests: 0, closed: false, badUntil: 0, needMe: true, ready: false,
+        hold: null              // chat.json was broken and he let go of it: nothing is confirmed until he is bound again (ids of the /start that were tried)
     };
 
     /* ---------------- sleeping that close() cuts short ---------------- */
@@ -146,6 +153,46 @@ function start(opts) {
         return false;
     }
 
+    /**
+     * Before anything is loaded or written: what cannot be read now (an errno) is waited for, a broken file is kept as <name>.bad. A broken chat.json is
+     * waited for too, with nothing asked of Telegram: who the owner is only it knows, and every photo and price taken meanwhile would be confirmed to
+     * Telegram and dropped as a stranger's. The owner lets go of it on the site: «Отвязать», or a new code (then held()). (papers.json: papers.js load() keeps it beside
+     * and tells him.)
+     */
+    async function stateReady() {
+        const at = (name) => path.join(out, name), list = (k) => (v) => Array.isArray(v[k]);
+        const chatFits = (v) => !!v && (isInt(v.chat_id) || v.chat_id === null);
+        let warned = -Infinity;
+        while (!st.closed) {
+            let name = '', reason = '';
+            try {
+                for (const [f, fits] of [['state.json', (v) => !Array.isArray(v)], ['sent.json', list('sent')], ['prices.json', list('prices')]]) {
+                    name = f;
+                    await IO.readOwn(at(f), { fits, log });
+                }
+                name = 'chat.json';
+                const c = await IO.readJsonEx(at(name));
+                if (c.why === 'missing' || (!c.why && chatFits(c.value)) || !token) return true;
+                reason = c.why || 'broken';
+                if (reason === 'broken') {
+                    const s = await IO.readJson(at('state.json')), a = (s && s.applied) || null, ctl = (await readControl()) || {}, b = ctl.bind;
+                    const done = (k) => (a && isInt(a[k]) ? a[k] : null);
+                    if ((done('unbind_n') !== null && isInt(ctl.unbind_n) && ctl.unbind_n > done('unbind_n')) || (b && isInt(b.n) && b.n > (done('bind_n') || 0) && isNum(b.exp) && now() <= b.exp)) {
+                        await IO.readOwn(at(name), { fits: chatFits, log });
+                        st.hold = new Set();
+                        return true;
+                    }
+                }
+            } catch (e) { reason = e.code || 'error'; }
+            if (now() - warned >= MIN) {
+                warned = now();
+                log.error('tg_file', { name, reason, msg: name === 'chat.json' && reason === 'broken' ? 'на сайте: «Отвязать» или новый код' : 'на сервере: sudo chown -R 1000:1000 data' });
+            }
+            await sleep(10000);
+        }
+        return false;
+    }
+
     async function load() {
         const s = await IO.readJson(path.join(out, 'state.json'));
         const ctl = await readControl();
@@ -155,6 +202,8 @@ function start(opts) {
             st.state.applied = { bind_n: isInt(a.bind_n) ? a.bind_n : 0, unbind_n: isInt(a.unbind_n) ? a.unbind_n : 0, test_n: isInt(a.test_n) ? a.test_n : 0, forget_n: isInt(a.forget_n) ? a.forget_n : 0 };
             st.state.fails_n = isInt(s.fails_n) ? s.fails_n : 0;
             st.state.fails_for = isInt(s.fails_for) ? s.fails_for : null;
+            st.state.bye = (Array.isArray(s.bye) ? s.bye : []).filter((b) => b && isInt(b.chat) && isNum(b.at) && Array.isArray(b.say)).slice(-BYE_KEEP)
+                .map((b) => ({ chat: b.chat, at: b.at, say: b.say.filter((x) => x && typeof x.text === 'string' && x.text).map((x) => ({ id: typeof x.id === 'string' ? x.id : null, text: x.text })) }));
         } else if (ctl) {
             if (isInt(ctl.unbind_n)) st.state.applied.unbind_n = ctl.unbind_n;       // a first start: the unbindings before it are history
             // ... and so is «Удалить всё»: the files went with it, what lies here now came after
@@ -184,12 +233,44 @@ function start(opts) {
         return IO.readJson(path.join(inDir, 'answers.json'), IN_MAX);
     }
 
+    /**
+     * What a chat that is not ours any more still has to hear: the notes about logins that wait in the queue (the login that did this is among them), then
+     * that it is out. Written down with the rest of the state and sent by queuePass, so neither a crash nor Telegram's silence swallows it.
+     */
+    async function farewell(chat, text) {
+        const say = [], names = await IO.listFiles(queue, AUTH_RE).catch(() => []);
+        for (const name of names) {
+            const m = await IO.readJson(path.join(queue, name), 64 * 1024);
+            if (m && typeof m.text === 'string' && m.text && isNum(m.created) && now() - m.created <= DAY) say.push({ id: name.slice(0, -5), text: m.text.slice(0, 4096) });
+        }
+        st.state.bye = st.state.bye.concat([{ chat, at: now(), say: say.concat([{ id: null, text }]) }]).slice(-BYE_KEEP);
+        if (await writeState()) for (const x of say) await IO.removeFile(queue, x.id + '.json').catch(() => false);
+    }
+
+    /** -> 0 when nothing of it is left, else the pause as queuePass gives it. */
+    async function sayBye() {
+        while (st.state.bye.length && !st.closed && !bad()) {
+            const b = st.state.bye[0], x = b.say[0], over = !x || now() - b.at > DAY;
+            const r = over ? null : await call('sendMessage', { chat_id: b.chat, text: x.text, link_preview_options: { is_disabled: true } }, 30000);
+            if (r && !r.ok && r.status === 429) return Math.min(HOUR, Math.max(1, r.retryAfter || 5) * 1000);
+            if (r && !r.ok && r.status !== 400 && r.status !== 403) return r.status === 401 ? 0 : -1;
+            if (r && r.ok) b.say.shift();
+            if (r && r.ok && x.id) await recordSent(x.id, true, undefined, undefined);
+            // (blocked there, or no such chat: nobody to tell)
+            if (!r || !r.ok || !b.say.length) { st.state.bye = st.state.bye.filter((y) => y !== b); log.info('tg_bye', { result: r && r.ok ? 'ok' : 'dropped' }); }
+            await writeState();
+        }
+        return 0;
+    }
+
     /** The owner's «Отвязать» (unbind_n grew) and «Проверить» (test_n: nothing here, the test comes through the queue). */
     async function applyControl(ctl) {
         if (!ctl) return;
         const a = st.state.applied;
         let changed = false;
         if (isInt(ctl.unbind_n) && ctl.unbind_n > a.unbind_n) {
+            // (first what it is to be told: after a crash in between it is unbound at the next start)
+            if (st.chat.chat_id !== null) await farewell(st.chat.chat_id, ctl.unbind_why === 'closed' ? TEXTS.closed : TEXTS.unbound);
             a.unbind_n = ctl.unbind_n;
             changed = true;
             if (st.chat.chat_id !== null) {
@@ -294,6 +375,7 @@ function start(opts) {
         const good = /^\d{8}$/.test(code) && isNum(b.exp) && now() <= b.exp &&
             crypto.timingSafeEqual(Buffer.from(sha256(code), 'hex'), Buffer.from(b.code_sha256, 'hex'));
         if (good) {
+            if (st.chat.chat_id !== null && !sameChat(st.chat.chat_id, chatId)) await farewell(st.chat.chat_id, TEXTS.moved);
             st.chat = { chat_id: chatId, bound_at: now(), bind_n: b.n };
             st.state.applied.bind_n = b.n;
             st.state.fails_n = 0;
@@ -422,6 +504,24 @@ function start(opts) {
 
     /* ---------------- the loops ---------------- */
 
+    /**
+     * Before the owner is bound again after a broken chat.json: his /start first, then what he wrote while the bridge did not know him, as his. -> the
+     * updates to go on with, or null: he is not bound yet, so Telegram keeps them. A full batch (100) could hide the /start: then as always.
+     */
+    async function held(list) {
+        for (const u of list) {
+            if (st.chat.chat_id !== null) break;
+            if (st.hold.has(u.update_id) || !u.message || !/^\/start\S*\s+\d/.test(String(u.message.text || '').trim())) continue;
+            st.hold.add(u.update_id);
+            try { await onMessage(u.message, u.update_id); } catch (e) { log.error('tg_msg', { msg: String(e && (e.code || e.message) || e).slice(0, 60) }); }
+        }
+        if (st.chat.chat_id === null && list.length < 100) return null;
+        const tried = st.hold;
+        st.hold = null;
+        list.filter((u) => tried.has(u.update_id)).forEach((u) => { u.message = null; });
+        return list;
+    }
+
     async function pollLoop() {
         let backoff = 5000, webhookDone = false;
         while (!st.closed) {
@@ -432,8 +532,9 @@ function start(opts) {
             if (r.ok && r.json && Array.isArray(r.json.result)) {
                 backoff = 5000;
                 webhookDone = false;
-                const list = r.json.result.filter((u) => u && isInt(u.update_id));
+                let list = r.json.result.filter((u) => u && isInt(u.update_id));
                 if (!list.length) continue;
+                if (st.hold && !(list = await held(list))) { await sleep(2000); continue; }
                 let done = new Map();
                 try { done = await writeFirst(list); } catch (e) { log.error('tg_msg', { msg: String(e && (e.code || e.message) || e).slice(0, 60) }); }
                 list.forEach((u) => { st.state.offset = Math.max(st.state.offset, u.update_id + 1); });
@@ -470,6 +571,8 @@ function start(opts) {
         await applyControl(await readControl());
         if (bad()) return 0;
         if (!(await ensureMe())) return bad() ? 0 : -1;
+        const byes = await sayBye();
+        if (byes !== 0) return byes;
         let names = [];
         try { names = await IO.listFiles(queue, QUEUE_RE); } catch (e) { log.warn('tg_queue', { reason: e.code || 'error' }); return 0; }
         for (const name of names) {
@@ -527,7 +630,7 @@ function start(opts) {
 
     async function main() {
         if (REFUSED.length) log.warn('tg_log', { msg: 'refused log fields: ' + REFUSED.join(',') });
-        if (!(await dirsReady())) return;
+        if (!(await dirsReady()) || !(await stateReady())) return;
         await load();
         await papers.load();
         await faults.load();

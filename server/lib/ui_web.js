@@ -391,7 +391,7 @@ function make(ctx) {
             if (Array.isArray(hi)) {
                 for (let i = 0; i < hi.length; i++) {
                     if (!isNum(hi[i])) continue;
-                    const x = Math.min(N - 1, Math.max(0, Math.floor(((sum.series.b0 + i) * 1000 - t0) / span * N)));
+                    const x = Math.min(N - 1, Math.max(0, Math.floor(((sum.series.b0 + i * (sum.series.step || 1)) * 1000 - t0) / span * N)));
                     if (sp[x] === null || hi[i] > sp[x]) sp[x] = hi[i];
                 }
             }
@@ -429,7 +429,7 @@ function make(ctx) {
         const left = keys.windowLeft();
         const mk = url.searchParams.get('m');
         const MSG = PG.MSG || {};
-        const m = Object.prototype.hasOwnProperty.call(MSG, mk) ? (mk === 'open' && !(left > 0) ? MSG.expired : mk === 'expired' ? null : MSG[mk]) : null;
+        const m = Object.prototype.hasOwnProperty.call(MSG, mk) ? (mk === 'open' && !(left > 0) ? MSG.expired : mk === 'expired' ? null : MSG[mk]) : keys.unread ? MSG.unread : null;
         const list = keys.carsList();
         const onDisk = await store.carsOnDisk();
         onDisk.forEach((c) => { if (!list.some((x) => x.car === c)) list.push({ car: c, added: 0, keys: [] }); });

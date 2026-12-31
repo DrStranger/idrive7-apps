@@ -68,6 +68,7 @@ const OK_BODY = 16 * 1024;                                       // 100 ids with
 const SAY_BODY = 16 * 1024;                                      // 1000 characters, every one written as \uXXXX
 const SET_BODY = 256 * 1024;                                    // 60 lines of two names each, every letter written as \uXXXX
 const CHANGES = 60, CHANGES_MS = 60000;                         // of papers by hand, a phone (cfg.appChanges: a test's)
+const TAKEN = 30, TAKEN_TELL = 10, DAY_MS = 86400000;            // papers deleted (and, counted apart, marks taken back) by a phone in 24 hours; from the 10th on Telegram says so once
 const MARKS = ['done', 'checked', 'interval', 'hide', 'mute', 'undo'];     // of the table of the car's state (health.js), for the log
 const FLY_PHONE = 1, FLY_ALL = 2;                               // pages in flight: a phone sends them one by one
 const UP_IDLE_MS = 60000;                                       // a page whose body stops coming: its socket goes after a minute of silence (cfg.upIdleMs: a test's)
@@ -108,9 +109,15 @@ async function make(ctx) {
     const flying = new Map(), refusedAt = new Map();        // phone id -> its pages in flight; a refusal's word -> when it was logged last
     let flight = 0;                                         // pages in flight in all
     const sending = new Set();                              // the phones with a «send» or a «say» in the reports' queue
+    const taken = new Map();                                // kind + phone id -> the times of what it deleted or took back
     const changes = new Map();                              // phone id -> the times of its last changes of papers
 
-    const index = () => { bySha = new Map(phones.map((p) => [p.sha, p])); };
+    /** The uploads hear of every change: what a phone that is out left behind goes. */
+    const index = () => {
+        bySha = new Map(phones.map((p) => [p.sha, p]));
+        const r = mod('reports');
+        if (r && r.data && r.data.up) r.data.up.phones(unread ? null : phones.map((p) => p.id));
+    };
     /** The list as it is when its turn comes. A write that fails is tried again until one succeeds: a key taken away must not come back after a restart. */
     function save() {
         dirty = true;
@@ -154,13 +161,12 @@ async function make(ctx) {
 
     /** The phone of a request, or null after the answer. */
     async function who(req, res, ip) {
-        const blocked = limiter.blocked('app', ip);
+        // a phone that is in is never held up by the wrong keys of others behind its address (a carrier's NAT, the car's hotspot); what is no key waits
+        const key = A.bearer(req), p = key && !unread ? bySha.get(sha256hex(key)) : null, blocked = p ? 0 : limiter.blocked('app', ip);
         if (blocked) { await early(req, res, 429, 'too_many_failures', 'backoff', blocked); return null; }
-        const key = A.bearer(req);
         if (key === null) { await early(req, res, 401, 'no_token', 'never', 0); return null; }
         if (unread) { await early(req, res, 503, 'phones_unread', 'backoff', 300); return null; }
-        const p = key ? bySha.get(sha256hex(key)) : null;   // '': an Authorization that is no key at all
-        if (!p) {
+        if (!p) {                                           // ('': an Authorization that is no key at all)
             if (limiter.fail('app', ip, key || String(req.headers.authorization))) log.warn('blocked', { ip, kind: 'app' });
             log.warn('auth_failed', { ip, kind: 'app' });
             await early(req, res, 401, 'bad_token', 'never', 0);
@@ -170,6 +176,17 @@ async function make(ctx) {
         dirty = true;
         if (cfg.now() - savedAt >= USE_SAVE_MS) save().catch(() => {});
         return p;
+    }
+
+    /**
+     * Asked once more when a body is in: a body may take minutes, and he may have pressed «Отключить» meanwhile. True: the phone is still in; else it is
+     * answered as any key that is not.
+     */
+    const still = (p) => bySha.get(p.sha) === p;
+    function stays(res, p) {
+        if (still(p)) return true;
+        H.apiError(res, 401, 'bad_token', 'never', 0);
+        return false;
     }
 
     async function pair(req, res, ip) {
@@ -237,19 +254,36 @@ async function make(ctx) {
         return true;
     }
 
+    /** Everybody out, and the code that waits (logins.js). A list that cannot be read is not written over: nobody comes in by it, and it is tried again. */
+    async function closeAll() {
+        if (unread) throw Object.assign(new Error('unread'), { code: 'phones_unread' });
+        const n = phones.length;
+        open = null;
+        turn++;
+        phones = [];
+        index();
+        if (n) log.info('phone_revoke', { result: 'all', n });
+        await saved();
+    }
+    /** The list as it is here is on the disk; rejects when it is not. */
+    async function saved() {
+        if (unread) throw Object.assign(new Error('unread'), { code: 'phones_unread' });
+        await save();
+    }
+
     /** A GET of the app: the phone first, then the site's own function. */
     const get = (run) => ({
         GET: async (req, res, ip) => {
-            if (!(await who(req, res, ip))) return undefined;
-            return run(req, res, new URL(req.url, 'http://receiver'));
+            const p = await who(req, res, ip);
+            return p ? run(req, res, new URL(req.url, 'http://receiver'), p) : undefined;
         }
     });
     const ui = (fn) => get((req, res, url) => mod('ui').data[fn](req, res, url));
     /** The reports' data, or 404 where there is no such module. */
-    const reports = (run) => get(async (req, res, url) => {
+    const reports = (run) => get(async (req, res, url, p) => {
         const r = mod('reports');
         if (!r || !r.data) return H.apiError(res, 404, 'no_reports', 'later', 3600);
-        const out = await run(r.data, url, req, res);
+        const out = await run(r.data, url, req, res, p);
         return out === undefined ? undefined : H.sendJson(res, 200, out);
     });
 
@@ -273,12 +307,12 @@ async function make(ctx) {
      * «Документы» with the photos' addresses of the app, and what only the app has: send: would a new paper be taken now (say: something said); waiting: those
      * handed over that are no paper yet (asked after the papers, with their ids: one is never both a row and a paper).
      */
-    async function papers(d) {
+    async function papers(d, phone) {
         const p = await d.appPapers();
         p.state = Object.assign({}, p.state, { why: plain(p.state.why) });
-        const no = await d.up.state();
+        const no = await d.up.state(phone);
         const why = !no ? null : no.error === 'reading_off' ? p.state.why || SEND_WHY.reading_off : SEND_WHY[no.error] || null;
-        return Object.assign({}, p, { papers: p.papers.map(shape), send: { on: !no, why, max: Ups.MAX, say: !(await d.up.sayState()) }, waiting: await d.up.rows(p.papers) });
+        return Object.assign({}, p, { papers: p.papers.map(shape), send: { on: !no, why, max: Ups.MAX, say: !(await d.up.sayState(phone)) }, waiting: await d.up.rows(p.papers) });
     }
     /** A paper as the app gets it: its photos under the app's own address, without what is only for us. */
     function shape(x) {
@@ -323,13 +357,13 @@ async function make(ctx) {
         // app's next tries, or for ever where no proxy closes the other side. Nobody listens for 'timeout', so Node drops the socket and the body's read ends
         req.setTimeout(typeof cfg.upIdleMs === 'number' && cfg.upIdleMs > 0 ? cfg.upIdleMs : UP_IDLE_MS);
         req.once('end', () => { try { req.setTimeout(0); } catch (e) { /* gone */ } });
-        try { return await pageIn(req, res, ip, up); } finally {
+        try { return await pageIn(req, res, ip, up, p); } finally {
             flight--;
             if (flying.get(p.id) > 1) flying.set(p.id, flying.get(p.id) - 1); else flying.delete(p.id);
         }
     }
 
-    async function pageIn(req, res, ip, up) {
+    async function pageIn(req, res, ip, up, p) {
         const q = new URL(req.url, 'http://receiver').searchParams, id = String(q.get('id') || ''), i = UP_I_RE.test(String(q.get('i'))) ? Number(q.get('i')) : 0;
         const type = Ingest.mediaType(req), ext = Object.prototype.hasOwnProperty.call(UP_TYPES, type) ? UP_TYPES[type] : null;
         const cl = Ingest.contentLength(req), cap = ext === 'pdf' ? Ups.MAX.pdf : Ups.MAX.jpeg;
@@ -347,7 +381,7 @@ async function make(ctx) {
         if (cl === null) return no(411, 'length_required');
         if (!ext) return no(415, 'bad_content_type');
         if (cl > cap) return no(413, 'too_large');
-        const out = await up.page(id, i, ext, cl, (file) => H.saveBody(req, file, cap));
+        const out = await up.page(id, i, ext, cl, (file) => H.saveBody(req, file, cap), () => still(p), p.id);
         if (out.cut) { try { res.destroy(); } catch (e) { /* gone */ } return undefined; }        // cut off on the way: nothing kept, nobody to answer
         return answer(out, !!out.unread);
     }
@@ -361,6 +395,7 @@ async function make(ctx) {
         if (Ingest.mediaType(req) !== 'application/json') return early(req, res, 415, 'bad_content_type', 'never', 0);
         const b = await H.readBody(req, BODY_MAX, null);
         if (!b.buf) { if (b.over) H.apiError(res, 413, 'too_large', 'never', 0, null, H.closeAfter(req, res)); return undefined; }
+        if (!stays(res, p)) return undefined;
         let j = null;
         try { j = JSON.parse(b.buf.toString('utf8')); } catch (e) { j = null; }
         const n = j && Number.isInteger(j.pages) && j.pages >= 1 && j.pages <= Ups.MAX.pages ? j.pages : 0;
@@ -373,7 +408,7 @@ async function make(ctx) {
         else if (sending.size >= FLY_ALL || sending.has(p.id)) out = { status: 429, error: 'busy', retry: 'backoff', after: 5 };
         else {
             sending.add(p.id);
-            try { out = await up.send(j.id, n, Paper.line(j.note, Ups.MAX.note), j.of || null); } finally { sending.delete(p.id); }
+            try { out = await up.send(j.id, n, Paper.line(j.note, Ups.MAX.note), j.of || null, p.id); } finally { sending.delete(p.id); }
         }
         said(ip, 'send', out, n || null, null);
         if (out.status < 300) return H.sendJson(res, out.status, Object.assign({ ok: true, id: j.id }, out.known ? { known: true } : {}));
@@ -392,6 +427,7 @@ async function make(ctx) {
         if (Ingest.mediaType(req) !== 'application/json') return early(req, res, 415, 'bad_content_type', 'never', 0);
         const b = await H.readBody(req, SAY_BODY, null);
         if (!b.buf) { if (b.over) H.apiError(res, 413, 'too_large', 'never', 0, null, H.closeAfter(req, res)); return undefined; }
+        if (!stays(res, p)) return undefined;
         let j = null;
         try { j = JSON.parse(b.buf.toString('utf8')); } catch (e) { j = null; }       // (its message quotes the text)
         const id = j && typeof j === 'object' && typeof j.id === 'string' && UP_RE.test(j.id) ? j.id : null;
@@ -404,7 +440,7 @@ async function make(ctx) {
             else if (sending.size >= FLY_ALL || sending.has(p.id)) out = { status: 429, error: 'busy', retry: 'backoff', after: 5 };
             else {
                 sending.add(p.id);
-                try { out = await up.said(s); } finally { sending.delete(p.id); }
+                try { out = await up.said(s, p.id); } finally { sending.delete(p.id); }
             }
         }
         said(ip, 'say', out, null, null);
@@ -432,6 +468,21 @@ async function make(ctx) {
         return 0;
     }
 
+    /** What a phone took away for good within a day, a kind: a key in the wrong hands must not empty the history unseen. -> seconds until one more, 0: now. */
+    function takenWait(kind, id) {
+        const now = cfg.now(), list = (taken.get(kind + id) || []).filter((t) => now - t < DAY_MS && t <= now);
+        taken.set(kind + id, list);
+        return list.length < TAKEN ? 0 : Math.max(1, Math.ceil((list[0] + DAY_MS - now) / 1000));
+    }
+    function took(kind, p) {
+        const list = taken.get(kind + p.id) || [];
+        list.push(cfg.now());
+        taken.set(kind + p.id, list);
+        if (list.length !== TAKEN_TELL) return;
+        log.warn('phone_takes', { kind, n: list.length });
+        if (ctx.notify) ctx.notify({ kind: 'taken', what: kind, n: list.length, max: TAKEN, device: p.name, at: cfg.now() });
+    }
+
     /**
      * A POST of paper/*: the phone, its pace, the JSON; run(data, body, phone) -> { status, error, retry, after, known, n, more: members of the answer }.
      * check(body): it is a request of this kind at all.
@@ -444,6 +495,7 @@ async function make(ctx) {
         if (Ingest.mediaType(req) !== 'application/json') return early(req, res, 415, 'bad_content_type', 'never', 0);
         const b = await H.readBody(req, cap, null);
         if (!b.buf) { if (b.over) H.apiError(res, 413, 'too_large', 'never', 0, null, H.closeAfter(req, res)); return undefined; }
+        if (!stays(res, p)) return undefined;
         let j = null;
         try { j = JSON.parse(b.buf.toString('utf8')); } catch (e) { j = null; }
         const wait = pace(p.id);
@@ -463,7 +515,13 @@ async function make(ctx) {
         const r = await d.change.set(j.id, j.rev, j.set);
         return Object.assign({}, r, { more: Object.assign({}, r.field === undefined ? {} : { field: r.field }, r.paper ? { paper: shape(r.paper) } : {}, r.status === 200 ? { health: r.health } : {}) });
     });
-    const paperDelete = paperPost('delete', BODY_MAX, (j) => isPaper(j.id), async (d, j) => { const r = await d.change.remove(j.id); return Object.assign({}, r, r.status === 200 ? { more: { health: r.health } } : {}); });
+    const paperDelete = paperPost('delete', BODY_MAX, (j) => isPaper(j.id), async (d, j, p) => {
+        const wait = takenWait('paper', p.id);
+        if (wait) return { status: 429, error: 'too_many_changes', retry: 'backoff', after: wait };
+        const r = await d.change.remove(j.id);
+        if (r.status === 200) took('paper', p);
+        return Object.assign({}, r, r.status === 200 ? { more: { health: r.health } } : {});
+    });
     /** His words about a paper: Claude reads it again. The bounds are those of a «send», and so is the turn: one in flight a phone, two in all. */
     const paperSay = paperPost('say', BODY_MAX * 2, (j) => isPaper(j.id) && typeof j.say === 'string' && UP_RE.test(j.say) && typeof j.text === 'string', async (d, j, p) => {
         if (await d.up.known(j.say)) return { status: 200, known: true };
@@ -471,7 +529,7 @@ async function make(ctx) {
         if (said === null) return Ups.no('bad_value', { more: { field: 'text' } });
         if (sending.size >= FLY_ALL || sending.has(p.id)) return { status: 429, error: 'busy', retry: 'backoff', after: 5 };
         sending.add(p.id);
-        try { return await d.up.say(j.say, said, j.id); } finally { sending.delete(p.id); }
+        try { return await d.up.say(j.say, said, j.id, p.id); } finally { sending.delete(p.id); }
     });
 
     /* ---------------- the table of the car's state ---------------- */
@@ -488,10 +546,12 @@ async function make(ctx) {
         if (Ingest.mediaType(req) !== 'application/json') return early(req, res, 415, 'bad_content_type', 'never', 0);
         const b = await H.readBody(req, BODY_MAX, null);
         if (!b.buf) { if (b.over) H.apiError(res, 413, 'too_large', 'never', 0, null, H.closeAfter(req, res)); return undefined; }
+        if (!stays(res, p)) return undefined;
         let j = null;
         try { j = JSON.parse(b.buf.toString('utf8')); } catch (e) { j = null; }
-        const wait = pace(p.id), what = fn === 'carCard' ? 'card' : j && typeof j === 'object' && MARKS.indexOf(j.do) >= 0 ? j.do : null;
+        const what = fn === 'carCard' ? 'card' : j && typeof j === 'object' && MARKS.indexOf(j.do) >= 0 ? j.do : null, wait = pace(p.id) || (what === 'undo' ? takenWait('mark', p.id) : 0);
         const out = wait ? { status: 429, error: 'busy', retry: 'backoff', after: wait } : await r.data[fn](new URL(req.url, 'http://receiver').searchParams.get('car'), j);
+        if (what === 'undo' && out.status === 201) took('mark', p);
         const error = out.error || (out.body && out.body.error) || null, f = Object.assign({ ip }, what ? { kind: what } : {});
         if (!error) log.info('app_health', Object.assign(f, { result: out.body.known ? 'known' : 'ok' }));
         else {
@@ -560,7 +620,7 @@ async function make(ctx) {
             '/api/app/v1/health': reports((d, url) => d.health(url.searchParams.get('car'))),
             '/api/app/v1/health/mark': { POST: tablePost('healthMark') },
             '/api/app/v1/car/card': { POST: tablePost('carCard') },
-            '/api/app/v1/papers': reports((d) => papers(d)),
+            '/api/app/v1/papers': reports((d, url, req, res, p) => papers(d, p.id)),
             '/api/app/v1/paper': reports((d, url, req, res) => d.page(req, res, String(url.searchParams.get('f') || ''))),
             '/api/app/v1/paper/ok': { POST: paperOk },
             '/api/app/v1/paper/set': { POST: paperSet },
@@ -573,7 +633,7 @@ async function make(ctx) {
         },
         page: (p) => (p === '/ui/api/phones' ? list : null),
         actions: { prefix: '/phones/', back: '/cars', names: ['open', 'close', 'revoke'], run: action },
-        nav: [],
+        nav: [], closeAll, saved,
         async close() {
             await saving;
             clearTimeout(retry);

@@ -135,7 +135,7 @@ async function checkKey() {
         [401, 401, 401, 303, 401], '2 the phone\'s key: nothing of the car\'s API and of the site');
     is([(await api('state', a.k, { method: 'POST', body: '' })).status, (await api('nothing', a.k)).status], [405, 404], '2 no other method, no other path');
     for (let i = 0; i < 20; i++) await api('state', 'k'.repeat(20) + i, { ip: '203.0.113.7' });
-    is([(await api('state', a.k, { ip: '203.0.113.7' })).status, (await api('state', a.k)).status, (await RC.send(srv, { path: '/api/v1/ping', headers: { authorization: 'Bearer ' + TOK }, ip: '203.0.113.7' })).status], [429, 200, 200], '2 guessing keys: that address is blocked, the car there is not');
+    is([(await api('state', 'k'.repeat(30), { ip: '203.0.113.7' })).status, (await api('state', a.k, { ip: '203.0.113.7' })).status, (await RC.send(srv, { path: '/api/v1/ping', headers: { authorization: 'Bearer ' + TOK }, ip: '203.0.113.7' })).status], [429, 200, 200], '2 guessing keys: that address is blocked, but not the phone that is in (0.50.0) nor the car there');
 }
 
 async function checkData() {

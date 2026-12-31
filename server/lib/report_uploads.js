@@ -6,6 +6,7 @@
  *   tg/in/up/<id>-<i>.<jpg|pdf>     a page as the phone sent it; the same (id, i) again replaces it
  *   tg/in/up/<id>.json              the manifest, written last by «send»: with it on the disk the paper is handed over, and the bridge
  *                                   makes a job with `up: <id>` of it. It only reads here: the receiver removes both
+ *   papers/up_by.json               the phone of each id that is here or counts for the day (below)
  *   papers/uploads.json             the ids whose hand-over was removed, for 60 days: a «send» that comes again is answered «known»
  *
  *   const Ups = require('./report_uploads');
@@ -44,6 +45,10 @@
  * and 400 files; nothing new while the disk has less than RECV_MIN_FREE + 512 MiB, while the bridge is not reading, or once the month's
  * Claude money is used up. cfg.upDayMax, saidDayMax, upWaitMax, upRoomBytes, upRoomFiles, upSpare, upKnownMax: the tests' own numbers.
  *
+ * Whose they are (0.50.0): papers/up_by.json has the phone of each id. phones(list) tells who is in: the pages of a phone that was taken off the list and that
+ * no «send» followed go at once, and what it sent counts for nobody's day any more. With several phones each other one keeps a small part of every bound for
+ * itself (PART), so that one of them cannot shut the owner's out; a phone alone has all of it.
+ *
  * Logged: report_papers { kind: 'upload', result: 'handed' | 'old' | 'error', reason }. Never an id, a note or a file's name.
  */
 const fsp = require('fs').promises;
@@ -55,6 +60,8 @@ const MiB = 1024 * 1024, DAY = 86400000;
 /** What one paper may be (the app is told them: `send.max`). */
 const MAX = Object.freeze({ pages: 10, jpeg: 4 * MiB, pdf: 15 * MiB, note: 500 });
 const LIMITS = Object.freeze({ upDayMax: 30, saidDayMax: 60, upWaitMax: 20, upRoomBytes: 256 * MiB, upRoomFiles: 400, upSpare: 512 * MiB, upKnownMax: 2000 });
+/** What stays free for every other phone while it has not used it, at most an equal part of the whole. */
+const PART = Object.freeze({ day: 3, said: 6, wait: 2, bytes: 16 * MiB, files: 20 });
 const ORPHAN_MS = DAY;              // pages that no «send» followed
 const NEVER_MS = 14 * DAY;          // a manifest the bridge never made a job of
 const FAILED_MS = 7 * DAY;          // a row of a paper that could not be read
@@ -87,6 +94,8 @@ function make(o) {
     Object.keys(LIMITS).forEach((k) => { L[k] = isNum(cfg[k]) ? cfg[k] : LIMITS[k]; });
     let open = new Map();               // id -> { at, n, of, k, say }: the manifests on the disk (at: its «send», n: its pages, of: the paper it is for, k: which of that photo's, say: something said, told: when he said it)
     let done = new Map();               // id -> { at, say, bad }: uploads.json
+    let by = new Map(), byKept = true;  // id -> the phone that sent it: up_by.json; byKept false: it is there and could not be read, so it is not written over
+    let inn = null;                     // the ids of the phones on the list; null: not known, then nobody is taken for gone
     let loaded = false, loading = null, warnAt = -Infinity;
 
     const mapOf = (list) => new Map(list.map((x) => [x.id, { at: x.at, say: x.say === true, bad: x.bad === true, set: x.set === true }]));
@@ -106,6 +115,9 @@ function make(o) {
                 try {
                     const ups = await rs.readUps(), files = await rs.upList(), op = new Map();
                     for (const m of files.sends) op.set(m.id, await entry(m, files.pages));
+                    let whose = [];
+                    try { whose = await rs.readUpBy(); } catch (e) { byKept = false; log.warn('report_papers', { kind: 'upload', result: 'error', reason: 'up_by ' + codeOf(e) }); }
+                    whose.forEach(([id, p]) => { if (!by.has(id)) by.set(id, p); });
                     done = mapOf(ups);
                     open = op;
                     loaded = true;
@@ -140,19 +152,52 @@ function make(o) {
         return isNum(p.month_usd) && isNum(p.limit_usd) && p.month_usd >= p.limit_usd ? 'month_limit' : null;
     }
 
+    const gone = (id) => inn !== null && by.has(id) && !inn.has(by.get(id));
+    /** What a bound of `max` must leave to the other phones: each its part, less what it has used of it (used: phone -> n). */
+    function others(max, part, phone, used) {
+        if (!phone || !inn || inn.size < 2) return 0;
+        const each = Math.min(part, Math.floor(max / inn.size));
+        let sum = 0;
+        inn.forEach((p) => { if (p !== phone) sum += Math.max(0, each - (used.get(p) || 0)); });
+        return sum;
+    }
+    const count = (map, id, n) => { const p = by.get(id); if (p) map.set(p, (map.get(p) || 0) + n); };
+    /** This id is this phone's. Written once for a paper, not for every page; a write that fails costs only the count after a restart. */
+    async function whose(id, phone) {
+        if (!phone || by.get(id) === phone) return;
+        by.set(id, phone);
+        await saveBy();
+    }
+    async function saveBy() {
+        if (byKept) await rs.saveUpBy(Array.from(by)).catch((e) => log.warn('report_papers', { kind: 'upload', result: 'error', reason: 'up_by ' + codeOf(e) }));
+    }
+
+    /** The phones that are in (app_web.js, at every change of its list); null: it cannot be read. What the others left without a «send» goes now, or at a later sweep. */
+    function phones(ids) {
+        inn = ids && new Set(ids);
+        return o.serial(async () => { try { if (await load()) await leave((await rs.upList())); } catch (e) { /* the sweep comes to it again */ } });
+    }
+    async function leave(files) {
+        const sent = new Set(files.sends.map((m) => m.id));
+        for (const p of files.pages) if (gone(p.id) && !sent.has(p.id)) await rs.upRemove(p.name);
+    }
+
     /** Seconds until one more «send» is taken, 0: now. Each counts by its own time, whatever became of the paper; what was said counts apart: a talkative day keeps no paper out. */
-    function dayWait(say) {
-        const now = cfg.now(), max = say ? L.saidDayMax : L.upDayMax;
-        const ats = Array.from(open.values()).concat(Array.from(done.values())).filter((x) => !!x.say === !!say && now - x.at < DAY).map((x) => x.at).sort((a, b) => b - a);
+    function dayWait(say, phone) {
+        const now = cfg.now(), all = say ? L.saidDayMax : L.upDayMax, used = new Map();
+        const list = Array.from(open).concat(Array.from(done).filter((x) => !open.has(x[0]))).filter(([id, x]) => !!x.say === !!say && now - x.at < DAY && !gone(id));
+        list.forEach(([id]) => count(used, id, 1));
+        const ats = list.map((x) => x[1].at).sort((a, b) => b - a), max = all - others(all, say ? PART.said : PART.day, phone, used);
         return ats.length < max ? 0 : Math.max(1, Math.ceil((ats[max - 1] + DAY - now) / 1000));
     }
 
-    /** The papers handed over and not read yet: the manifests, and the bridge's new jobs whose manifest is gone. */
-    async function unread() {
-        const { map } = await byUp();
-        let n = open.size;
-        map.forEach((j, id) => { if (j.state === 'new' && !open.has(id)) n++; });
-        return n;
+    /** Are too many papers handed over and not read yet: the manifests, and the bridge's new jobs whose manifest is gone. */
+    async function full(phone) {
+        const { map } = await byUp(), used = new Map(), ids = Array.from(open.keys());
+        map.forEach((j, id) => { if (j.state === 'new' && !open.has(id)) ids.push(id); });
+        const own = ids.filter((id) => !gone(id));
+        own.forEach((id) => count(used, id, 1));
+        return own.length >= L.upWaitMax - others(L.upWaitMax, PART.wait, phone, used);
     }
 
     async function low(fresh) {
@@ -167,29 +212,31 @@ function make(o) {
         return r ? no(r) : null;
     }
     /** What refuses one more paper: the day's count, those still waiting. */
-    async function enough(say) {
-        const wait = dayWait(say);
-        return wait ? no('day_limit', { after: wait }) : (await unread()) >= L.upWaitMax ? no('too_many_waiting') : null;
+    async function enough(say, phone) {
+        const wait = dayWait(say, phone);
+        return wait ? no('day_limit', { after: wait }) : (await full(phone)) ? no('too_many_waiting') : null;
     }
     /** The app asks before it begins: all of it, the disk as it was looked at last. */
-    async function state(say) {
-        return (await shut(say)) || (await enough(say)) || ((await low(false)) ? no('storage_full') : null);
+    async function state(say, phone) {
+        return (await shut(say)) || (await enough(say, phone)) || ((await low(false)) ? no('storage_full') : null);
     }
 
     /** tg/in/up with this page, in the place of the one it replaces, would be over its room. */
-    function crowded(files, id, i, bytes) {
-        const rest = files.pages.filter((p) => !(p.id === id && p.i === i)).concat(files.sends);
-        return rest.reduce((a, f) => a + f.size, bytes) > L.upRoomBytes || rest.length + 1 > L.upRoomFiles;
+    function crowded(files, id, i, bytes, phone) {
+        const room = new Map(), n = new Map(), rest = files.pages.filter((p) => !(p.id === id && p.i === i)).concat(files.sends);
+        rest.forEach((f) => { count(room, f.id, f.size); count(n, f.id, 1); });
+        return rest.reduce((a, f) => a + f.size, bytes) > L.upRoomBytes - others(L.upRoomBytes, PART.bytes, phone, room) || rest.length + 1 > L.upRoomFiles - others(L.upRoomFiles, PART.files, phone, n);
     }
 
     const forget = (file) => fsp.unlink(file).catch(() => {});
 
-    async function page(id, i, ext, bytes, read) {
+    /** still(): the phone is on the list yet; phone: its id. */
+    async function page(id, i, ext, bytes, read, still, phone) {
         if (await known(id)) return { status: 200, known: true, unread: true };
         let why = await shut(), tmp = null;
         if (!why) {
             try {
-                if (crowded(await rs.upList(), id, i, bytes)) why = no('too_many_waiting');
+                if (crowded(await rs.upList(), id, i, bytes, phone)) why = no('too_many_waiting');
                 else if (await low(true)) why = no('storage_full');
                 else tmp = await rs.upTmp();
             } catch (e) { why = no('not_ready', { reason: codeOf(e) }); }
@@ -199,12 +246,16 @@ function make(o) {
         if (got.aborted) return { cut: true };
         if (got.over) return no('too_large', { unread: true });
         if (got.io) return no('internal', { reason: got.io, unread: true });
+        const out = { status: 401, error: 'bad_token', retry: 'never', after: 0 };
+        if (still && !still()) { await forget(tmp); return out; }
         if (!MAGIC[ext](got.head)) { await forget(tmp); return no('bad_page'); }
         return o.serial(async () => {
             try {
+                if (still && !still()) { await forget(tmp); return out; }
                 // (a «send» of this id may have come meanwhile, and another page of the two in flight)
                 if (await known(id)) { await forget(tmp); return { status: 200, known: true }; }
-                if (crowded(await rs.upList(), id, i, got.bytes)) { await forget(tmp); return no('too_many_waiting'); }
+                if (crowded(await rs.upList(), id, i, got.bytes, phone)) { await forget(tmp); return no('too_many_waiting'); }
+                await whose(id, phone);
                 await rs.upPlace(tmp, id, i, ext);
                 return { status: 201 };
             } catch (e) { await forget(tmp); return no('internal', { reason: codeOf(e) }); }
@@ -219,13 +270,13 @@ function make(o) {
         return sum;
     }
 
-    function hand(id, n, note, of) {
+    function hand(id, n, note, of, phone) {
         return o.serial(async () => {
             try {
                 if (await known(id)) return { status: 200, known: true };
                 const to = of === null ? null : o.ready() ? await o.paperAt(of) : null;
                 if (of !== null && !to && o.ready()) return no('no_paper');
-                const why = (await shut()) || (await enough());
+                const why = (await shut()) || (await enough(false, phone));
                 if (why) return why;
                 if (n && to && to.pages + (await adding(to.n)) + n > MAX.pages) return no('paper_full');
                 const files = n ? await rs.upList().catch(() => null) : { pages: [] }, pages = [], missing = [];
@@ -237,6 +288,7 @@ function make(o) {
                 }
                 if (missing.length) return no('no_pages', { missing });
                 if (n > 1 && pages.some((p) => p.ext === 'pdf')) return no('bad_upload');
+                await whose(id, phone);
                 const at = cfg.now(), was = open.get(id);
                 open.set(id, { at, n, of: to && to.n, k: to && to.k });
                 try {
@@ -249,15 +301,16 @@ function make(o) {
             } catch (e) { return no('internal', { reason: codeOf(e) }); }
         });
     }
-    const send = (id, n, note, of) => hand(id, n, note, of || null), say = (id, note, of) => hand(id, 0, note, of);
+    const send = (id, n, note, of, phone) => hand(id, n, note, of || null, phone), say = (id, note, of, phone) => hand(id, 0, note, of, phone);
 
     /** s: me.js sayOf(). at is the hand-over's, by which the day and the waiting are counted; when he said it (it may have waited in the phone for weeks) is say.at. */
-    function said(s) {
+    function said(s, phone) {
         return o.serial(async () => {
             try {
                 if (await known(s.id)) return { status: 200, known: true };
-                const why = (await shut(true)) || (await enough(true)) || ((await low(true)) ? no('storage_full') : null);
+                const why = (await shut(true)) || (await enough(true, phone)) || ((await low(true)) ? no('storage_full') : null);
                 if (why) return why;
+                await whose(s.id, phone);
                 const at = cfg.now(), me = await rs.readMe(at, true), recent = await o.recent(), { cars, mine } = await o.terms.told();
                 open.set(s.id, { at, n: 0, of: null, say: true, told: s.at });
                 try {
@@ -335,6 +388,10 @@ function make(o) {
         for (const id of left) { await rs.upDrop(id); open.delete(id); }
         // pages that no «send» followed
         for (const p of files.pages) if (!here.has(p.id) && !done.has(p.id) && now - p.mtime > ORPHAN_MS) await rs.upRemove(p.name);
+        await leave(files);
+        const live = new Set(files.pages.map((p) => p.id)), had = by.size;
+        for (const id of Array.from(by.keys())) if (!live.has(id) && !open.has(id) && !(done.has(id) && now - done.get(id).at < DAY)) by.delete(id);
+        if (by.size !== had) await saveBy();
         // a manifest the bridge never made a job of
         if (r.ok) {
             const taken = new Set(r.list.map((j) => j.up).filter(Boolean)), never = Array.from(open.keys()).filter((id) => !taken.has(id) && now - open.get(id).at > NEVER_MS);
@@ -406,7 +463,7 @@ function make(o) {
             .map((x) => Object.assign({ id: x.id, state: x.state, text: x.text, sentText: x.sentText, pages: x.pages }, x.of ? { of: x.of } : {}, x.note ? { note: x.note } : {}, x.kind ? { kind: x.kind } : {}, x.written ? { written: true } : {}));
     }
 
-    return { known, state: () => state(false), sayState: () => state(true), page, send, say, said, handed, old, rows, busy, roots, forget: forgetPaper };
+    return { known, state: (phone) => state(false, phone), sayState: (phone) => state(true, phone), phones, page, send, say, said, handed, old, rows, busy, roots, forget: forgetPaper };
 }
 
 module.exports = { make, MAX, LIMITS, no };

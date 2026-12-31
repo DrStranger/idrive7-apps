@@ -16,9 +16,10 @@
  * summary gets one, a trip.json out of step is rebuilt, tmp/ is emptied). One lock per trip, so a car's retry that
  * overlaps its first try cannot race it. Folders 0700, files 0600.
  *
- * Disk: the bytes under cars/ are counted at start and on every write. full() says when RECV_MAX_BYTES is reached or
- * the file system has less than RECV_MIN_FREE left; then the receiver answers 507 and deletes nothing, unless
- * RECV_ON_FULL=prune (prune(): the oldest trips go until 90 % of the cap).
+ * Disk: the bytes under cars/ are counted at start and on every write. full() says when RECV_MAX_BYTES is reached,
+ * or a car has used up its part of it (capWhy), or the file system has less than RECV_MIN_FREE left; then the
+ * receiver answers 507 and deletes nothing, unless
+ * RECV_ON_FULL=prune (prune(): the oldest trips of the car that sends go; for the cap, never for a full disk).
  *
  * Copies: a car may have two apps that record (Cat Clusters and Cat Link), and both may have recorded one drive. T.copies() tells it from the
  * boot and the car's own clock; such a trip's view has `copy`: the id of the trip that is counted instead. It is found from what lies there each
@@ -264,15 +265,41 @@ class Store {
         return this.statfs.free;
     }
 
-    /** -> { full: bool, why: null | 'cap' | 'disk' }. Warns in the log from 80 % of the cap (once an hour). */
-    async full(fresh) {
+    /** Bytes under cars/ by car: Map(car -> { trips, all (its logs too) }). */
+    usedBy() {
+        const out = new Map(), of = (car) => { if (!out.has(car)) out.set(car, { trips: 0, all: 0 }); return out.get(car); };
+        this.index.forEach((e) => { const u = of(e.car), n = e.view.bytes + e.jsonBytes; u.trips += n; u.all += n; });
+        this.logs.forEach((n, car) => { of(car).all += n; });
+        return out;
+    }
+
+    /**
+     * Is there no room under RECV_MAX_BYTES for this car? cars: those that may send (keys.js senders()); one that has sent nothing yet
+     * does not count. What the others left there (cars without a key) is not shared; the rest is, in equal parts. A car may go over its
+     * part, but not into what another has not used of its own: so one alone has all of it, and none can take the place of the others.
+     * less: as if so many bytes of this car were gone. -> null | 'cap' | 'share'.
+     */
+    capWhy(car, cars, less) {
+        const cap = this.cfg.maxBytes, used = this.used - (less || 0);
+        if (used >= cap) return 'cap';
+        const by = this.usedBy(), of = (c) => (by.has(c) ? by.get(c).all : 0) - (c === car && less ? less : 0);
+        const all = Array.from(new Set((cars || []).filter((c) => of(c) > 0).concat(car)));
+        if (all.length < 2) return null;
+        const part = (cap - (used - all.reduce((a, c) => a + of(c), 0))) / all.length;
+        if (of(car) < part) return null;
+        return used + all.reduce((a, c) => a + (c === car ? 0 : Math.max(0, part - of(c))), 0) >= cap ? 'share' : null;
+    }
+
+    /** For an upload of car (cars: capWhy) -> { full: bool, why: null | 'cap' | 'share' | 'disk' }. Warns in the log from 80 % of the cap (once an hour). */
+    async full(fresh, car, cars) {
         const cap = this.cfg.maxBytes;
         const now = this.cfg.now();
         if (this.used >= cap * 0.8 && now - this.warnedAt > 3600000) {
             this.warnedAt = now;
             this.log.warn('disk_warn', { used: this.used, maxBytes: cap, pct: Math.round(this.used / cap * 100) });
         }
-        if (this.used >= cap) return { full: true, why: 'cap' };
+        const why = this.capWhy(car, cars);
+        if (why) return { full: true, why };
         const free = await this.freeBytes(fresh);
         if (free !== null && free < this.cfg.minFree) return { full: true, why: 'disk' };
         return { full: false, why: null };
@@ -295,20 +322,23 @@ class Store {
     }
 
     /**
-     * RECV_ON_FULL=prune: the oldest trips (by start) go, except exceptKey ('car/trip'), until the bytes are under 90 %
-     * of the cap and the disk has RECV_MIN_FREE again. -> how many went.
+     * RECV_ON_FULL=prune, for the cap only (capWhy; a full disk is filled by something else, and what we delete may free nothing): the oldest
+     * trips (by start) of this very car go, except the one it is sending, until there is room for it and a tenth of its trips' bytes is gone.
+     * None goes when all of them would not make room. -> how many went.
      */
-    async prune(exceptKey) {
-        const list = Array.from(this.index.values()).filter((e) => e.car + '/' + e.trip !== exceptKey)
+    async prune(car, exceptTrip, cars) {
+        const list = Array.from(this.index.values()).filter((e) => e.car === car && e.trip !== exceptTrip)
             .sort((a, b) => a.view.sortKey - b.view.sortKey);
-        let n = 0;
+        const size = (e) => e.view.bytes + e.jsonBytes, own = list.reduce((a, e) => a + size(e), 0), most = (this.usedBy().get(car) || { trips: 0 }).trips;
+        if (this.capWhy(car, cars, own)) return 0;
+        let n = 0, freed = 0;
         for (const e of list) {
-            const free = await this.freeBytes(true);
-            if (this.used <= this.cfg.maxBytes * 0.9 && (free === null || free >= this.cfg.minFree)) break;
+            if (freed >= most / 10 && !this.capWhy(car, cars)) break;
             const key = e.car + '/' + e.trip;
             await this.withLock(key, async () => {
                 await fsp.rm(this.tripDir(e.car, e.trip), { recursive: true, force: true });
-                this.used -= e.view.bytes + e.jsonBytes;
+                this.used -= size(e);
+                freed += size(e);
                 this.index.delete(key);
                 this.stale.add(e.car);
             });

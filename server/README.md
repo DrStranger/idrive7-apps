@@ -36,7 +36,7 @@ records.
 - `NOTICE`: the licences of the camera data and whose it is.
 - Tests: `node tools/receiver_check.js`, `node tools/cams_check.js`, `node tools/report_check.js`,
   `node tools/papers_check.js`, `node tools/papers_bridge_check.js`, `node tools/papers_e2e_check.js`, `node tools/health_check.js`, `node tools/health_web_check.js`, `node tools/cardata_check.js`,
-  `node tools/cardata_mqtt_check.js`, `node tools/cardata_web_check.js`, `node tools/dash_web_check.js`, `node tools/keep_check.js`, `node tools/two_apps_check.js`, `node tools/faults_check.js`, `node tools/cardata_e2e_check.js` and `node tools/replay_check.js` from the repo root (Node 20 or later, offline).
+  `node tools/cardata_mqtt_check.js`, `node tools/cardata_web_check.js`, `node tools/dash_web_check.js`, `node tools/keep_check.js`, `node tools/two_apps_check.js`, `node tools/closed_check.js`, `node tools/unread_check.js`, `node tools/one_car_check.js`, `node tools/faults_check.js`, `node tools/cardata_e2e_check.js` and `node tools/replay_check.js` from the repo root (Node 20 or later, offline).
 
 ## Быстрый старт
 
@@ -201,7 +201,9 @@ docker compose up -d --build
 `auth_env_ignored`). Менять пароль — только командой ниже. Саму строку `RECV_UI_PASS` не удаляйте, пока не убедились,
 что 0.34 работает: приёмник 0.33 без неё не запускается, и откат на 0.33 без этой строки оставит машину без приёма
 поездок. Если строку уже удалили — перед откатом впишите её обратно. После отката действует пароль из `.env`, а не
-заданный командой.
+заданный командой. Когда 0.34 или новее работает и пароль вы сменили командой, строку в `.env` лучше оставить пустой
+(`RECV_UI_PASS=`): старому паролю незачем лежать на сервере. Если папка `data/auth` потеряется, старый пароль из `.env`
+сайт уже не откроет (с 0.50.0): страница скажет, что пароль не задан, задайте его командой.
 
 **Сменить пароль** (или задать первый, или если забыли старый). На сервере, в папке `~/dash/server`:
 ```sh
@@ -209,10 +211,18 @@ docker compose exec receiver node server/lib/passwd.js
 ```
 Команда дважды спросит новый пароль (не короче 12 символов, на экране не виден). Логин остаётся прежним (на новой
 установке — `RECV_UI_USER` из `.env`, без него `owner`), другой — `--user ИМЯ`. Пароль не попадает ни в журнал, ни в историю команд, ни в `.env`. После смены все входы на всех
-устройствах закрываются за пару секунд — войдите заново.
+устройствах закрываются за пару секунд — войдите заново. С 0.50.0 вместе с ними отключаются все телефоны с приложением,
+отвязывается чат Telegram и отменяются коды, которые ещё ждут: их мог завести тот, кто знал старый пароль. Команда
+скажет, что закрыла; своё подключите заново («Машины» → «Подключить телефон», страница «Telegram»).
+
+Ключи машин остаются, иначе поездки перестали бы приходить. Команда перечислит их: какая машина, когда подключена и
+когда была на связи. Чужой ключ отключите на «Машинах» или добавьте к команде `--cars`: тогда закроются и все ключи
+машин, а поездки подождут в машине, пока вы не подключите её заново. Ключи из `RECV_TOKENS` живут в `.env`: их команда
+не трогает.
 
 Ещё ключи той же команды:
-- `--logout-all` — закрыть все входы (например, потерялся телефон); пароль остаётся.
+- `--logout-all` — закрыть все входы, отключить телефоны и чат Telegram, как при смене пароля (например, потерялся
+  телефон); пароль остаётся. С `--cars` — и ключи машин. Приёмник остановлен — закроет всё при запуске.
 - `--unlock` — снять блокировку после неверных попыток (сама она снимается через 15 минут).
 - `--status` — логин, когда задан пароль, сколько открыто входов. Сам пароль и хэш не показывает.
 - `--stdin` — пароль одной строкой из скрипта: `docker compose exec -T receiver node server/lib/passwd.js --stdin`.
@@ -235,9 +245,14 @@ docker compose exec receiver node server/lib/passwd.js
 прийти в Caddy с адреса моста Docker `172.x.0.1`, и тогда строка `login_ip_private` после такого входа ничего не
 значит.
 
+**Кто сейчас вошёл** (с 0.50.0). «Машины» → «Входы на сайт»: устройство, когда вошло и когда было на сайте. Кнопка «Закрыть
+остальные» оставляет только ваш вход. Там же списки телефонов и ключей машин.
+
 **Сообщение в Telegram.** Если Telegram подключён («Telegram по шагам»), о каждом новом входе приходит сообщение:
 устройство и время, например «Вход на сайт: iPhone · Safari, 19.12 в 03:15». Адреса в нём нет. Если это были не вы —
-смените пароль командой выше: все чужие входы закроются. Больше 200 неверных попыток за час — тоже сообщение.
+смените пароль командой выше: все чужие входы, телефоны и чат закроются. Если к серверу привязали другой чат или этот
+отвязали, прежний чат получит об этом сообщение (с 0.50.0). И если на сайт пришли со старой копией вашего входа (например, cookie
+украли), этот вход закроется для всех, а вы получите сообщение и просто войдёте заново. Больше 200 неверных попыток за час — тоже сообщение.
 
 Если страница пишет «Пароль ещё не задан» или «Файл пароля повреждён» — задайте пароль той же командой. «Нет доступа
 к файлам пароля» на странице или «не читается» в ответе команды — у `data/auth` не тот владелец (например, после
@@ -751,11 +766,11 @@ mkdir -p data/dtc/in && cp dtc_db.pack diagnostic-full.ru.json data/dtc/in/ && s
 |---|---|---|
 | `RECV_DOMAIN` | (required for Caddy) | the domain; Caddy gets its certificate, the page's POSTs are checked against it |
 | `RECV_UI_USER` | `owner` | the page's login, read once: on the first start without `data/auth/owner.json` (README «Пароль»); `passwd.js` takes it too while there is no such file |
-| `RECV_UI_PASS` | (empty) | optional since 0.34.0: read once, on the first start without `data/auth/owner.json`, and stored there as a scrypt hash; ignored afterwards (`auth_env_ignored`). Keep the line until 0.34 is confirmed: receiver 0.33 does not start without it, so put it back before any rollback to 0.33 (which then knows only this password). When set it must have 12+ characters, or the receiver does not start. Empty: set the password with `node server/lib/passwd.js` (README «Пароль») |
+| `RECV_UI_PASS` | (empty) | optional since 0.34.0: read once, on the first start without `data/auth/owner.json`, and stored there as a scrypt hash; ignored afterwards (`auth_env_ignored`), and refused when a password was set by the command and `data/auth/owner.json` is gone (`auth_env_refused`, `data/password_set.json`; since 0.50.0). Keep the line until 0.34 is confirmed: receiver 0.33 does not start without it, so put it back before any rollback to 0.33 (which then knows only this password). When set it must have 12+ characters, or the receiver does not start. Empty: set the password with `node server/lib/passwd.js` (README «Пароль») |
 | `RECV_TZ` | `UTC` | time zone of the dates on the page and in the CSV; Serbia's camera update runs between 03:00 and 05:00 in it; a trip's Telegram message uses it when the car gave no zone |
-| `RECV_MAX_BYTES` | `4294967296` (4 GiB) | how much the trips may take; then 507 (the car keeps its segments) |
+| `RECV_MAX_BYTES` | `4294967296` (4 GiB) | how much the trips may take; then 507 (the car keeps its segments). With several cars that have a key and something here each is sure of an equal part of it: a car that has used up its own gets 507 while another still has some of its own left. A car alone has all of it; «Отключить» for a key nobody uses gives its part back |
 | `RECV_MIN_FREE` | `1073741824` (1 GiB) | free disk space to keep; below it 507 and /healthz 503 |
-| `RECV_ON_FULL` | `refuse` | `prune`: delete the oldest trips down to 90 % instead of refusing |
+| `RECV_ON_FULL` | `refuse` | `prune`: when `RECV_MAX_BYTES` is reached, delete the oldest trips of the car that is sending, about a tenth of them, instead of refusing. Another car's trips never go, and none goes when the disk itself is full (`RECV_MIN_FREE`): then 507 |
 | `RECV_LOGS_DAYS` | `30` | how many days the car's app logs are kept (1-365); per car at most 400 files and 60 MB in any case, the oldest go first |
 | `RECV_PAIR` | `on` | `off`: no new cars at all. Even `on` pairs only while «Открыть сопряжение» is open |
 | `RECV_CAMS` | `on` | `off`: the camera builder sleeps and makes no request at all, «Камеры» says so, the car gets 404 `none_yet`. Read by the receiver and the `cams` container |
@@ -889,9 +904,12 @@ Never a TLS-1.3-only ("modern") profile: the car's Node 8 has OpenSSL 1.0.2.
   `bmwgroup.com`). The place of the car is never asked, and thrown away if BMW sends it. The app's key reads the block too, with BMW's code while you connect; that code opens nothing without your login at BMW.
 - The phone app (APP.md): each phone has a key of its own, made on the phone and let in by a code from «Машины» (10 minutes, one phone); the server keeps
   only its SHA-256, and «Отключить» ends it at once. The key reads what the site shows and opens nothing else: not the site, not a car's API. Since 0.40.0 it
-  can also add papers (and with them a fuel price and service history), since 0.42.0 correct and delete them, and nothing more: it chooses no file name. A page is
+  can also add papers (and with them a fuel price and service history), since 0.42.0 correct and delete them, since 0.43.0 say something and change how it is talked to, mark works and terms in the table of the car's
+  state and take such marks back, since 0.45.0 fill in the car's card. Nothing else: it chooses no file name. A page is
   streamed to the disk with a cap, taken by its first bytes only, and what a stolen key could do is bounded: 30 papers a day for all phones, 20 not read yet,
-  256 MiB waiting, the month's Claude limit, 60 changes of papers a minute. A paper that it deletes is gone with its photos, but for your backup of `data/`.
+  256 MiB waiting, the month's Claude limit, 60 changes a minute, 30 deleted papers and 30 marks of the table taken back a day; from the 10th on Telegram
+  tells you once. A paper that it deletes is gone with its photos, but for your backup of `data/`: there is no bin, so take one (a deleted paper of the site is
+  gone in the same way).
 - Papers (PAPERS.md): what is sent to Anthropic is the photo or PDF, your words with it, the date and the currency, nothing of the trips;
   the place of the shot is taken out of a JPEG, PNG or WebP first, a PDF goes as it is. A photo is a stranger's file: its type is
   told by its bytes, its size is bounded, it is shown behind the login only, with `nosniff` and

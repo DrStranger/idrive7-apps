@@ -6,7 +6,9 @@
  *
  *   const L = require('./login');
  *   const auth = L.make({ cfg, log, env, notify });   notify(ev): { kind: 'login', device, at } on every new login,
- *                                                      { kind: 'storm', n } on a login storm (never an IP)
+ *                                                      { kind: 'storm', n } on a login storm (never an IP),
+ *                                                      { kind: 'replaced', device, at } when a session ended because an id
+ *                                                      it no longer has came back (session.js)
  *   await auth.open()                                  owner.json (and the migration from .env), sessions.json;
  *                                                      never throws: a data/auth that cannot be used (EACCES on a
  *                                                      folder root owns) is logged (auth_open {reason}) and tried
@@ -395,7 +397,7 @@ function make(o) {
     const log = o.log || silent;
     const lim = limitsOf(cfg);
     const owner = new P.Owner(cfg, log);
-    const sessions = new S.Sessions(cfg, log);
+    const sessions = new S.Sessions(cfg, log, (rec) => notify({ kind: 'replaced', device: rec.ua, at: cfg.now() }));
     const limiter = new LoginLimiter(lim, () => cfg.now());
     const queue = new Queue(lim.queueWaiting);
     const nm = sessions.names;
@@ -660,7 +662,7 @@ function make(o) {
     }
 
     async function close() {
-        if (ready && sessions.dirty) await sessions.save().catch(() => {});
+        if (ready && (sessions.dirty || sessions.unsaved)) await sessions.save().catch(() => {});
     }
 
     return {

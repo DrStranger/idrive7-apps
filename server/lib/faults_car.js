@@ -63,6 +63,8 @@ const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const plain = (x) => typeof x === 'object' && x !== null && !Array.isArray(x);
 const int = Number.isSafeInteger;
 const isUnit = (v) => int(v) && v >= 0 && v <= 255;
+/** Read or written while our clock was ahead of what it says now: the times that it wrote itself still hold. */
+const upTo = (now, times) => Math.max(now, ...times.filter((t) => int(t) && t <= T2100));
 const time = (v, now) => int(v) && v >= T2020 && v <= now + AHEAD;
 const clock = (v) => int(v) && v >= T2020 && v <= T2100;        // of the car's: whatever it says
 const keysAre = (o, names) => { const k = Object.keys(o); return k.length === names.length && names.every((n) => own(o, n)); };
@@ -122,8 +124,8 @@ function whenOf(at, sent, now) {
 
 const empty = (car) => ({ v: 1, car, last: null, ats: [], units: {}, seen: {}, cleared: null });
 
-function cleanMemory(x, car, now) {
-    const M = empty(car);
+function cleanMemory(x, car, clockNow) {
+    const M = empty(car), now = plain(x) && plain(x.last) ? upTo(clockNow, [x.last.got, x.last.t]) : clockNow;
     if (!plain(x) || x.v !== 1 || x.car !== car || !plain(x.last) || !clock(x.last.at) || !time(x.last.got, now) || !(x.last.t === null || time(x.last.t, now)) || !plain(x.units) || !plain(x.seen)) return M;
     const n = (v) => (int(v) && v >= 0 && v <= UNITS_MAX ? v : 0);
     M.last = { at: x.last.at, t: x.last.t, got: x.last.got, scope: x.last.scope === 'all' ? 'all' : 'stored', ok: n(x.last.ok), refused: n(x.last.refused), silent: n(x.last.silent), deaf: (Array.isArray(x.last.deaf) ? x.last.deaf : []).filter(isUnit).slice(0, UNITS_MAX) };
@@ -141,6 +143,20 @@ function cleanMemory(x, car, now) {
     const c = x.cleared;
     if (plain(c) && clock(c.at) && time(c.t, now) && Array.isArray(c.units) && Array.isArray(c.was)) M.cleared = { at: c.at, t: c.t, units: c.units.filter(isUnit).slice(0, UNITS_MAX), was: c.was.filter(keyOk).slice(0, SEEN_MAX), known: c.known === true };
     return M;
+}
+
+/** Our clock was ahead once and is right now (the car's says the same): what the memory has of days to come is of now, and nothing of it goes. */
+function settle(M, now) {
+    if (!M.last || Math.max(M.last.got, M.last.t || 0) <= now + AHEAD) return M;
+    const t = (v) => (v === null ? null : Math.min(v, now)), all = (o, keys) => Object.keys(o).reduce((a, k) => {
+        a[k] = Object.assign({}, o[k]);
+        keys.forEach((n) => { if (n in a[k]) a[k][n] = t(a[k][n]); });
+        return a;
+    }, {});
+    return Object.assign({}, M, {
+        last: Object.assign({}, M.last, { got: t(M.last.got), t: t(M.last.t) }), units: all(M.units, ['at']), seen: all(M.seen, ['first', 'last', 'gone', 'back']),
+        cleared: M.cleared && Object.assign({}, M.cleared, { t: t(M.cleared.t) })
+    });
 }
 
 /** Is this reading older than the last one? By the car's own clock; when that went back, by the true times, if both are known. */
@@ -182,7 +198,7 @@ function take(M0, r, o) {
     // those that are gone make room, the ones gone longest first; then the ones that were seen last the longest ago
     const over = Object.keys(M.seen).length - SEEN_MAX, rank = (e) => (e.gone !== null ? e.gone - T2100 : e.last);
     if (over > 0) Object.keys(M.seen).sort((a, b) => rank(M.seen[a]) - rank(M.seen[b])).slice(0, over).forEach((k) => { delete M.seen[k]; });
-    M.last = Object.assign({ at: r.at, t: sure ? at : null, got: o.got, scope: r.scope }, count, { deaf });
+    M.last = Object.assign({ at: r.at, t: sure ? at : null, got: last ? Math.max(o.got, last.got) : o.got, scope: r.scope }, count, { deaf });
     M.ats = M0.ats.filter((x) => x !== r.at).concat(r.at).slice(-ATS);
     return M;
 }
@@ -197,12 +213,13 @@ function make(o) {
     let unreadAt = -Infinity;                   // when a file that cannot be read was said in the log
     const fileOf = (car) => path.join(dir, car + '.json');
 
-    /** { M, cannot }: cannot: the file is there and cannot be read now, so it is not written over. */
+    /** { M, cannot, broken }: cannot: the file is there and cannot be read now, so it is not written over; broken: put aside before the next is written. */
     async function look(car) {
-        if (typeof car !== 'string' || !F.CAR_RE.test(car)) return { M: null, cannot: false };
+        if (typeof car !== 'string' || !F.CAR_RE.test(car)) return { M: null, cannot: false, broken: false };
         const r = (await IO.realDir(dir)) ? await IO.readJsonEx(fileOf(car), FILE_MAX) : { value: null, why: 'missing' };
         if (r.why && r.why !== 'missing' && !(cfg.now() - unreadAt < 10 * MIN)) { unreadAt = cfg.now(); log.warn('car_faults', { result: 'file', reason: r.why }); }
-        return { M: cleanMemory(r.value, car, cfg.now()), cannot: !!r.why && /^(E[A-Z0-9]+|error)$/.test(r.why) };
+        const M = cleanMemory(r.value, car, cfg.now());
+        return { M, cannot: !!r.why && r.why !== 'missing' && r.why !== 'broken', broken: r.why !== 'missing' && !M.last };
     }
     /** The memory of this car as it told it last, or null: it never did. */
     async function read(car) {
@@ -222,8 +239,8 @@ function make(o) {
 
     /** One reading: -> { stored: 'new' | 'same' | 'older' } | { wait: seconds } | { no: the reason it could not be written }. */
     async function put(car, r, sent) {
-        const got = cfg.now(), { M, cannot } = await look(car);
-        if (cannot) return { no: 'unread' };
+        const got = cfg.now(), was = await look(car), M = sent !== null && Math.abs(got - sent) <= NEAR_MS ? settle(was.M, got) : was.M;
+        if (was.cannot) return { no: 'unread' };
         if (M.ats.indexOf(r.at) >= 0) return { stored: 'same' };
         const t = whenOf(r.at, sent, got);
         if (isOlder(M, r, t)) return { stored: 'older' };
@@ -231,6 +248,7 @@ function make(o) {
         if (times.length >= NEW_MAX) return { wait: Math.max(1, Math.ceil((times[0] + NEW_MS - got) / 1000)) };
         try {
             await IO.ensureDir(dir);
+            if (was.broken) log.error('file_broken', { name: 'faults/' + (await IO.putAside(fileOf(car))) });
             await rs.write(fileOf(car), take(M, r, { t, got }));
         } catch (e) { return { no: e.code || 'error' }; }
         fresh.set(car, times.concat(got));

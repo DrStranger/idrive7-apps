@@ -35,6 +35,10 @@
  * they all work again as soon as the file can be read. Only a parse or bounds failure gives gen() -1. A data/auth that
  * cannot be used at all at start (open() throws) is the same through unusable(); login.js opens it again until it works.
  *
+ * The password of .env is for the first start alone. Once another one was set, RECV_DATA/password_set.json says so (0.50.0), outside data/auth: with that
+ * folder gone (a copy put back without it) the old password of .env must not open the page again, so the state stays 'none' (auth_env_refused) until
+ * passwd.js sets one.
+ *
  * One writer at a time: the CLI's set, logoutAll and unlock and the receiver's rehash each read owner.json and write
  * it back while holding data/auth/lock (open 'wx', a random token inside), so a rehash can never put back a password
  * or a gen the CLI has just replaced (review SEC-1). The CLI waits for the lock up to LOCK.waitMs and breaks one older
@@ -173,6 +177,8 @@ class Owner {
         this.dir = path.join(cfg.data, 'auth');
         this.file = path.join(this.dir, 'owner.json');
         this.tmp = path.join(this.dir, 'tmp');
+        this.setFile = path.join(cfg.data, 'password_set.json');
+        this.closeFile = path.join(this.dir, 'close.json');
         this.lockFile = path.join(this.dir, 'lock');
         this.lockOpt = lockOf(cfg);
         this.rec = null;
@@ -280,6 +286,8 @@ class Owner {
         this.checkedAt = this._now();
         if (this.state === 'ok') {
             if (envPass) this.log.warn('auth_env_ignored', {});
+            // (set by a passwd.js from before 0.50.0, or lost since; after a rehash the file no longer says who set it)
+            if (!(await this._wasSet()) && (this.rec.by === 'cli' || (this.rec.by === 'rehash' && !(envPass && await verify(envPass, this.rec))))) await this._markSet();
             return this.state;
         }
         if (this.state === 'bad') {
@@ -288,6 +296,10 @@ class Owner {
         }
         if (!envPass) {
             this.log.warn('auth_not_set', {});
+            return this.state;
+        }
+        if (await this._wasSet()) {
+            this.log.warn('auth_env_refused', {});
             return this.state;
         }
         if (envPass.length < 12 || envPass.length > 256) {
@@ -364,7 +376,8 @@ class Owner {
      * still the tmp file, fsync, then link() (exclusive: fails on an existing name) or rename(), then the folder's fsync.
      * -> false when exclusive and an owner.json is already there.
      */
-    async _put(rec, exclusive) {
+    async _put(rec, exclusive, to) {
+        const file = to || this.file;
         const tmp = path.join(this.tmp, 'o.' + process.pid + '.' + crypto.randomBytes(4).toString('hex') + '.tmp');
         let fh = null;
         try {
@@ -375,11 +388,11 @@ class Owner {
             await fh.close();
             fh = null;
             if (exclusive) {
-                try { await fsp.link(tmp, this.file); } catch (e) {
+                try { await fsp.link(tmp, file); } catch (e) {
                     if (e && e.code === 'EEXIST') return false;
                     throw e;
                 }
-            } else await fsp.rename(tmp, this.file);
+            } else await fsp.rename(tmp, file);
             await Files.fsyncDir(this.dir);
             return true;
         } finally {
@@ -391,6 +404,15 @@ class Owner {
     /** Writes rec only when no owner.json exists yet. -> true when it wrote. */
     async _create(rec) {
         return this._put(rec, true);
+    }
+
+    /** A password was set by the command once. A mark that cannot be looked at counts as there. */
+    async _wasSet() {
+        try { await fsp.lstat(this.setFile); return true; } catch (e) { return e.code !== 'ENOENT'; }
+    }
+    /** Best effort: the next start makes up for it. */
+    async _markSet() {
+        await this._put({ v: 1, at: this._now() }, false, this.setFile).catch((e) => this.log.warn('auth_set_mark', { reason: String(e && e.code || 'error') }));
     }
 
     /** Replaces owner.json atomically (0600). */
@@ -498,8 +520,19 @@ class Owner {
      * (code 'busy' when another writer kept the lock for LOCK.waitMs)
      */
 
-    /** A new password (rules() checked by the caller too): new salt, new gen (ends every session), and an unlock. */
-    async set(user, pass) {
+    /**
+     * The note for the receiver (logins.js): the phones and the chat go too, with cars the cars' keys. After owner.json and under its lock; one that is not
+     * taken up yet keeps its `cars`. code 'close', why: the errno: the sessions are ended, these are not.
+     */
+    async _askClose(cars) {
+        const was = await Files.readJson(this.closeFile);
+        try { await this._put({ v: 1, at: this._now(), cars: !!cars || !!(was && was.cars === true) }, false, this.closeFile); } catch (e) {
+            throw Object.assign(new Error('close'), { code: 'close', why: String(e && e.code || 'error') });
+        }
+    }
+
+    /** A new password (rules() checked by the caller too): new salt, new gen (ends every session), an unlock; o.cars as in _askClose. */
+    async set(user, pass, o) {
         const why = rules(pass, user);
         if (why) throw Object.assign(new Error(why), { code: why });
         if (!validUser(user)) throw Object.assign(new Error('user'), { code: 'user' });
@@ -511,6 +544,8 @@ class Owner {
             const prev = this.state === 'ok' ? this.rec.gen : 0;
             const rec = Object.assign({ v: 1, user: nfc(user) }, h, { set: now, gen: nextGen(prev, now), unlock: now, by: 'cli' });
             await this.write(rec);
+            await this._markSet();
+            await this._askClose(o && o.cars);
             return rec;
         });
     }
@@ -521,13 +556,14 @@ class Owner {
         if (this.state !== 'ok') throw Object.assign(new Error('not_set'), { code: this.state === 'bad' ? 'bad' : 'not_set' });
     }
 
-    /** Ends every session; the password stays. */
-    async logoutAll() {
+    /** Ends every session, the phones and the chat, with o.cars the cars' keys; the password stays. */
+    async logoutAll(o) {
         await this._needFile();
         return this._locked(async () => {
             await this._needFile();
             const rec = Object.assign({}, this.rec, { gen: nextGen(this.rec.gen, this._now()) });
             await this.write(rec);
+            await this._askClose(o && o.cars);
             return rec;
         });
     }

@@ -7,6 +7,7 @@ import { bytes, dateTime } from '@/lib/format';
 import { useApp } from '@/components/app-shell';
 import { Empty, Failed, Loading, Note, PageHeader, Section } from '@/components/common';
 import { EraseButton } from '@/components/erase';
+import { LoginsSection } from '@/components/logins';
 import { PhonesSection } from '@/components/phones';
 import { Code, Live } from '@/components/viz';
 import { Button } from '@/components/ui/button';
@@ -224,6 +225,7 @@ export default function CarsPage() {
         )}
       </Section>
       <PhonesSection />
+      <LoginsSection />
     </>
   );
 }

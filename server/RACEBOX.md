@@ -122,7 +122,10 @@ CSV, not the VBO. RaceChrono recomputes G from GNSS when it imports VBO.
     racebox/<car>/<id>/info.json      { v, id, car, name, kind, sha256, bytes, uploaded, n, hz, t0, t1, fields, warnings }
     racebox/<car>/<id>/summary.json   { v, series (1 s min/max: speed, G), track (≤ 4000 points), stats }
     racebox/<car>/<id>/match.json     { v, at, trips: [{ trip, basis, start, end, q, boots: { <boot>: model } }], tried, car_series }
-    racebox/tmp/                      uploads on their way (emptied at start)
+    racebox/tmp/                      uploads on their way, and a file's folder until it is whole (emptied at start)
+
+The folder of a file is made in `tmp/` and renamed into its place whole (0.50.0). A folder without a usable `info.json` is on no page: the log names it
+at the start (`racebox_file`), and the same file sent again takes its place. One whose `info.json` cannot be read now is never replaced or deleted: `error`.
 
 Folders 0700, files 0600; JSON through `files.js writeAtomic`. Not counted in `RECV_MAX_BYTES` (the trips' cap); an
 upload is refused when the disk has less than `RECV_MIN_FREE` + 40 MiB free. A pruned trip leaves its RaceBox files:

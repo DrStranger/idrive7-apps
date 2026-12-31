@@ -56,12 +56,16 @@ the 32 raw bytes). The server keeps only that hash.
 at most the cap (1 MiB) before answering, so the car sees the status rather than a reset connection, and the
 keep-alive socket stays usable. A `Content-Length` over the cap is answered at once with 413 and `Connection: close`.
 
+**A key that ends meanwhile.** A key is asked again when the body has come in (since 0.50.0): one that was ended while its body was on the way gets the
+401 of a key that is not known, and nothing is stored or changed.
+
 **Client address.** The address used by the limits is the peer's, or, with `RECV_TRUST_PROXY=1` and a private peer
 (Caddy or nginx on the same host or Docker network), the **rightmost** `X-Forwarded-For` entry: the one our own proxy
 added. Entries a client puts in front of it are ignored.
 
 **Failure limiter.** Per address (kind `bearer`): 20 *different* wrong keys within 10 min block the API for that
-address for 15 min: `429 too_many_failures` (backoff, Retry-After = the seconds left), right keys included. The same
+address for 15 min: `429 too_many_failures` (backoff, Retry-After = the seconds left). A key that is known is not held up by it (since 0.50.0; also one
+that waits for the owner's yes): only wrong ones and requests without one. The same
 stale key asked again and again counts once; a request without a key is not a failure. The web page's login counts
 its own failures apart (below, «Login»), so the car's stale key never locks the owner's phone out of the page (they
 share the hotspot's address), and the other way round. `/api/*` never reads a cookie.
@@ -83,7 +87,7 @@ One closed segment, the file exactly as stored on the car (`NNNNNNNN_<trip>_SSSS
 | `User-Agent` | `cat-clusters/<app version> node/<node version>` or `cat-link/<app version> (cat-clusters/<its version>)` («Two apps in one car»; optional, logged nowhere) |
 
 What the server does, in order: the key; the headers; the car's limits; the disk; the body, read with its cap and
-hashed on the way; the sha; gunzip with a 16 MiB cap; `rec_format.parseSegment`; the meta's `car`, `trip` and `seq`
+hashed on the way; the sha; its turn (one body is unpacked at a time, those of the logs too); gunzip with a 16 MiB cap; `rec_format.parseSegment`; the meta's `car`, `trip` and `seq`
 must equal the headers; the data file is written atomically, then its summary, then the trip's `trip.json`; the answer.
 
 | status | body | retry | the car |
@@ -93,6 +97,7 @@ must equal the headers; the data file is written atomically, then its summary, t
 | 201 | `{"ok":true,"stored":"variant","rows":..,"warnings":[...]}`: the same seq, other bytes, kept as `SSSSSS~<sha8>` | | markSent |
 | 400 | `bad_header` (`detail`: the header, or `content-length` for 0) | never | markBad |
 | 401 | `no_token` / `bad_token` | later, 1800 | pause, state `refused` |
+| 503 | `keys_unread` (0.50.0: `keys.json` is there and cannot be read now, so nobody can say whether the key is good; every request with a car's key, and `/api/v1/pair`) | backoff, 300 | wait |
 | 403 | `wrong_car` (X-Car-Id is not the key's car) | later, 1800 | pause |
 | 403 | `pending` (the key waits for «Принять») | later, 60 | pause |
 | 409 | `too_many_variants` (3 other versions of this seq are kept already) | never | markBad |
@@ -105,9 +110,10 @@ must equal the headers; the data file is written atomically, then its summary, t
 | 422 | `format_unsupported` (X-Rec-Format or the meta's `v` is newer than this server) | later, 86400 | keep |
 | 429 | `rate_limited` (the car's limits) | backoff, Retry-After | wait |
 | 429 | `too_many_failures` (the failure limiter) | backoff, Retry-After | wait |
-| 507 | `storage_full` (`RECV_MAX_BYTES` reached or less than `RECV_MIN_FREE` on the disk) | later, 3600 | keep, state `full` |
+| 507 | `storage_full` (`RECV_MAX_BYTES` reached, since 0.50.0 also this car's part of it, «Limits»; or less than `RECV_MIN_FREE` on the disk) | later, 3600 | keep, state `full` |
 | 500 | `internal` | backoff, 30 | keep |
 | 503 | `shutting_down` (the receiver is stopping) | backoff, 5 | keep |
+| 503 | `busy` (since 0.50.0: two bodies of this car, or eight of all cars, are being unpacked or wait for it) | backoff, 5 | keep |
 | network, TLS, timeout | | backoff 5 to 300 s | keep |
 
 `warnings` are rec_format's: `[{code, col?, n, row?}]`, codes only (`cell`, `meta`, `rows`, `cols`, `crlf`,
@@ -149,7 +155,8 @@ Body, `Content-Type: application/json`, at most 4 KiB:
 Only a request that would make a new code counts against the address: asking while pairing is closed, or for the code
 the key already has, is never limited, so a car that keeps asking gets its code as soon as the owner opens pairing.
 One pairing waits per address (an IPv4 address, an IPv6 /64): a new key from the same address replaces the one it had,
-so whoever polls `/pair` holds one place at most and the owner's car, from another address, still gets its code.
+so whoever polls `/pair` holds one place at most and the owner's car, from another address, still gets its code. When all 30 wait and one network (an IPv4 /24, an IPv6 /48) has at least two more of them than the
+network of a new one, its newest goes and the new one is taken (since 0.50.0); else 429.
 
 Then the car asks `GET /api/v1/ping` every 10 s while its page is open, else every 60 s: 403 `pending` while it waits,
 200 once the owner pressed «Принять», 401 when the code ran out (10 min) or was rejected: pair again, only while the
@@ -179,7 +186,7 @@ the last one; an older app sends the whole file. Headers: `Authorization`, `Cont
   newest 400 files, at most 60 MB in all, none older than `RECV_LOGS_DAYS` (30). The oldest go first, at each new one, at the
   start and once a day; a file with another name is never touched.
 - 400 `bad_header` (`detail`: the header), 401, 403 `wrong_car` / `pending`, 411, 413, 415, 422 `bad_checksum` /
-  `not_gzip`, 429, 507: as for segments.
+  `not_gzip`, 429, 503 `busy`, 507: as for segments.
 
 ## GET /api/v1/cams/index (Bearer)
 
@@ -232,7 +239,7 @@ degrees (kept to 6 decimals); `hdg` 0..359 or null; `kmh` 0..400; `kind` `camera
   `lon`, `hdg`, `kmh`, `kind`, `k`, `trip`.
 - 411 `length_required` (never), 413 `too_large` (never, `Connection: close`), 415 `bad_content_type` (never).
 - 507 `marks_full` (later, 86400): 2 000 marks already wait for the owner's decision.
-- 404 `none_yet` (later, 3600) with `RECV_CAMS=off`.
+- 404 `none_yet` (later, 3600) with `RECV_CAMS=off`, and while the server cannot read the marks that it has (0.50.0): nothing is written over them, the car keeps its own.
 - 401 / 403 `pending` / 429 `too_many_failures` / `rate_limited` / 405 (Allow: POST) as above.
 
 ## GET /api/v1/dash/index?f=1&h=<state>&e=<fault> (Bearer)
@@ -317,11 +324,14 @@ while it has a lease, a server and an open trip, whatever its upload state. It i
 | camera marks | 16 KiB and 50 marks a request; 2 000 waiting for the owner (`marks_full`) |
 | the car's fault memory | 64 KiB, 128 units and 1000 entries a reading; 30 new readings in 10 minutes a car; 1500 entries kept |
 | all cars | 32 uploads in flight |
+| unpacking | one body at a time, the segments that a report or a download reads again included; 2 of a car and 8 of all cars there or waiting, then 503 `busy` |
+| the space | `RECV_MAX_BYTES` for all; with several cars that have a key and something here none can take what another has not used of its equal part, one alone has all of it (since 0.50.0) |
+| a segment's summary | a bucket a second up to 16384 buckets x columns (a car's minute has 7500 at most), longer buckets above; 2000 GPS points of each source |
 | dashboards | 30 a car, 12 of them sent, 20 older versions each; a document 64 KiB, its form 96 KiB (server/DASH.md) |
-| pairing | 30 pending, one per address (IPv6: per /64), 10 new codes per address per 10 min, a code lives 10 min, the window 10 min |
+| pairing | 30 pending, one per address (IPv6: per /64), shared by networks when full, 10 new codes per address per 10 min, a code lives 10 min, the window 10 min |
 | variants | 3 per seq |
-| the phone app (APP.md) | its key reads without a rate limit of its own; 20 different wrong keys from an address block it there for 15 min (kind `app`) |
-| a paper from the phone app | a page 4 MiB (JPEG) or 15 MiB (one PDF), 10 pages, streamed to the disk; one page in flight a phone, two in all; 30 papers in 24 h for all phones; 20 not read yet; `tg/in/up` 256 MiB and 400 files; free disk `RECV_MIN_FREE` + 512 MiB; read only while the month is under 80 % of `RECV_CLAUDE_USD` (APP.md «Bounds») |
+| the phone app (APP.md) | its key reads without a rate limit of its own; 20 different wrong keys from an address block it there for 15 min (kind `app`), but not a phone that is in |
+| a paper from the phone app | a page 4 MiB (JPEG) or 15 MiB (one PDF), 10 pages, streamed to the disk; one page in flight a phone, two in all; 30 papers in 24 h for all phones; 20 not read yet; `tg/in/up` 256 MiB and 400 files, a part of each kept for every other phone (APP.md «Several phones»); free disk `RECV_MIN_FREE` + 512 MiB; read only while the month is under 80 % of `RECV_CLAUDE_USD` (APP.md «Bounds») |
 | the proxy in front | 2 MB a body; 50 MB for `/racebox/upload`, 16 MB for `/api/app/v1/upload/page` (`Caddyfile`, README's nginx example) |
 | Node | headers 20 s, a request 120 s, keep-alive 65 s |
 
@@ -331,11 +341,15 @@ while it has a lease, a server and an open trip, whatever its upload state. It i
 RECV_DATA/keys.json                                    cars, sha256 of each key with its app and version, pending pairings (0600)
 RECV_DATA/mine.json                                    the cars marked «моя машина» (0.49.0); none yet: made at the start, with every car the server knows
 RECV_DATA/auth/owner.json                              the page's login and the password's scrypt hash, its generation (0600)
+RECV_DATA/password_set.json                            a password was set by passwd.js once: the one in .env is not taken any more
 RECV_DATA/auth/sessions.json                           the page's sessions: sha256 of each id, times, a device label (0600)
+RECV_DATA/auth/close.json, closing.json                 only until the receiver has done it: passwd.js asks to end the phones, the chat (and the cars' keys), lib/logins.js
 RECV_DATA/auth/lock                                    only while owner.json is written (passwd.js, a rehash): one writer at a time
 RECV_DATA/cars/<car>/trips/<trip>/seg/SSSSSS.csv.gz    the segment exactly as uploaded, never changed
 RECV_DATA/cars/<car>/trips/<trip>/seg/SSSSSS.json      its summary: meta, sha, per-column n/min/max/last, distance,
-                                                       1 s min/max series, GPS points (1/s, real samples only), G-G
+                                                       1 s min/max series (`step`: another length of a bucket in s,
+                                                       only in one far longer than a car's), GPS points (1/s, real
+                                                       samples only), G-G
 RECV_DATA/cars/<car>/trips/<trip>/seg/SSSSSS~xxxxxxxx.*  another version of the same seq
 RECV_DATA/cars/<car>/trips/<trip>/trip.json            derived, rebuilt from seg/*.json when missing
 RECV_DATA/cars/<car>/logs/<utc>_<name>.gz              app logs: the newest 400, 60 MB, RECV_LOGS_DAYS
@@ -354,6 +368,7 @@ RECV_DATA/cardata/in/                                  the receiver's: how often
 RECV_DATA/cardata/out/, cardata/tmp-c/                 BMW's helper's (cardata container): how the connection is, the car's values with BMW's times, the codes of its fault memory, what car it is (basic.json, 0.45.0); no VIN, no token
 RECV_DATA/papers/marks.json                            what he marked himself in the table of the car's state, and the reminders told (0.43.0, server/HEALTH.md)
 RECV_DATA/papers/cards.json                            what he said of the car itself: make, model, gearbox, … (0.45.0, server/HEALTH.md)
+RECV_DATA/papers/up_by.json                            which phone sent a paper that is on its way or counts for the day
 RECV_DATA/papers/uploads.json                          the ids of the app's papers that were handed to the bridge, 60 days: one sent again is known
 RECV_DATA/dash/<car>/                                  the receiver's: the dashboards the owner drew (drafts, what was sent, older versions, what the car said of them; 0.44.0, server/DASH.md)
 RECV_DATA/faults/<car>.json                            the receiver's: what the car read out of its own fault memory, which units answered, and its last clear (0.46.0, server/CARDATA.md)
@@ -390,8 +405,8 @@ one. Derived views use each seq's first version; variants are kept and counted.
 - `cardata/` — BMW's helper's exchange with the receiver (server/CARDATA.md): `in/control.json` (three counters), `out/status.json` (the state of the connection, its times, BMW's
   code for the owner while he is asked to approve), `out/state.json` (31 values at most, each with BMW's time; never a place). BMW's tokens are in `bmw-keys/`, outside `RECV_DATA`: the receiver cannot read them.
 
-**utc back-fill:** a segment written before the car's clock was set (meta `clock` `unset`) takes `off_ms` from the
-nearest segment (by seq) of the same trip and boot whose clock was set; with none, the trip's time is unknown.
+**utc back-fill:** a segment written before the car's clock was set (meta `clock` `unset`), or by a clock that was more than a day
+ahead of the moment it came here (since 0.50.0), takes `off_ms` from the nearest segment (by seq) of the same trip and boot whose clock was set; with none, the trip's time is unknown.
 
 ## The web page (login page and session cookie, since 0.34.0)
 
@@ -419,6 +434,7 @@ While `RECV_DATA/auth` or a file in it cannot be read (a folder root owns after 
 | `GET /healthz`, `/api/*`, `GET /robots.txt` | public as before (`robots.txt`: `Disallow: /`) |
 | `GET /login?next=` | the form (the site's look when built: `dist/login.html`, no script; else a plain one), and a cookie `__Host-cc_pre` (1 h) with the form's token; with a live session 303 to `next`. `?m=out`, `expired`, `changed` add a line |
 | `POST /login` | `application/x-www-form-urlencoded`, at most 4096 bytes: `user`, `pass`, `_csrf` (the `__Host-cc_pre` cookie's value), `next`; same origin only. Right: 303 to `next` with `__Host-cc_sid`, the pre cookie cleared. Wrong: 401 and the form again; 429 with `Retry-After` when blocked or more than 10 a minute; 403 for a stale form or another site; 503 `Retry-After: 2` when the checks queue is full |
+| `POST /logins/others` | `_csrf` or `x-csrf-token`, same origin (0.50.0): every session but this one ends, 303 to `/cars?m=others`. `GET /ui/api/logins`: `{ message, logins: [{ ua, created, seen, me }] }`, a coarse device, never an address |
 | `POST /logout` | `_csrf` in the form (or `x-csrf-token`), same origin: that session ends, 303 to `/login?m=out` with `Clear-Site-Data: "cache"`; `GET` is 405 |
 | `GET /ui/assets/*`, `/ui/<icon>.svg` (`.png`, `.ico`) | the built page's files and icons, public (the login page needs them; no data) |
 
@@ -427,8 +443,11 @@ While `RECV_DATA/auth` or a file in it cannot be read (a folder root owns after 
 **The session.** `__Host-cc_sid`: 32 random bytes in base64url; `Path=/`, `HttpOnly`, `Secure`, `SameSite=Strict`,
 `Max-Age` the shorter of 30 days and what is left of 90. The server keeps only its SHA-256 (`auth/sessions.json`). A
 visit after 24 h gets a new id on whatever answer it gets (the old one works 120 s more, and each answer to it sets
-the new id again, so one lost answer does not end the session); a visit renews the 30 days;
-after 90 days a new login. A new password (or `passwd.js --logout-all`) ends every session; at most 20 are kept.
+the new id again, so one lost answer does not end the session). A replaced id that comes after its 120 s is a copy of the cookie: since
+0.50.0 it ends that session, for both, with a note in Telegram; the answer is that of an id nobody knows. A visit renews the 30 days;
+after 90 days a new login. A new password (or `passwd.js --logout-all`) ends every session, and since 0.50.0
+every phone, the Telegram chat and the codes that wait, with `--cars` the keys of the cars too (lib/logins.js, within 2 s or before the first
+request of the next start); at most 20 sessions are kept.
 
 **Without a session:**
 

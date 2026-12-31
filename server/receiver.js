@@ -74,10 +74,11 @@ const ACTIONS = new Set(['open', 'close', 'approve', 'reject', 'revoke', 'mine']
  *   tripBox(car, trip, view) -> Promise of HTML for the trip page ('' for none; a throw is logged, the page still shows)
  *   data        { trip, car, papers, records, tg }: the same as data for the new page (reports only; lib/ui_web.js reads it)
  *   features    { car: ['cams.1', ...], phone: [...] }                         what the pings name beside the core's own (features() below)
+ *   before() -> Promise                                                         when all modules are made, before any request is taken
  *   start(), close() -> Promise                                                after listening / before stopping
  * A file that is not there is skipped (a worktree that builds one of them); one that is there and throws stops the start.
  */
-const MODULE_FILES = ['lib/cams_web.js', 'lib/racebox_web.js', 'lib/report_web.js', 'lib/dash_web.js', 'lib/keep_web.js', 'lib/ui_web.js', 'lib/app_web.js'];
+const MODULE_FILES = ['lib/cams_web.js', 'lib/racebox_web.js', 'lib/report_web.js', 'lib/dash_web.js', 'lib/keep_web.js', 'lib/ui_web.js', 'lib/app_web.js', 'lib/logins.js'];
 
 async function loadModules(ctx) {
     for (const f of MODULE_FILES) {
@@ -185,6 +186,7 @@ async function run(o, had, redo) {
     ctx.sessionOf = (req) => bySession.get(req) || null;
     ctx.ownerName = () => (auth.owner && auth.owner.state === 'ok' && auth.owner.rec ? auth.owner.rec.user : null);
     const modApi = await loadModules(ctx);
+    for (const mod of ctx.mods) if (mod.before) await mod.before();
     let inFlight = 0, closing = false, privateNoted = false;
 
     function internal(req, res, e) {
@@ -468,7 +470,7 @@ async function run(o, had, redo) {
     let closed = null;
     /** The modules end what they do and write what they hold. */
     function rest() {
-        const saveUse = Promise.resolve(keys.saving).then(() => (keys.dirtyUse ? keys.save().catch(() => {}) : null));
+        const saveUse = Promise.resolve(keys.saving).then(() => (keys.dirtyUse || keys.unsaved ? keys.save().catch(() => {}) : null));
         const mods = Promise.all(ctx.mods.map((x) => (x.close ? Promise.resolve().then(() => x.close()).catch(() => {}) : null)));
         const sess = Promise.resolve().then(() => auth.close()).catch(() => {});
         return Promise.all([saveUse, mods, sess]);
@@ -543,7 +545,7 @@ function noteMaker(cfg, log) {
     const p2 = (n) => String(n).padStart(2, '0');
     const when = (ms) => { const p = clock.parts(ms); return p2(p.d) + '.' + p2(p.mo) + ' в ' + p2(p.h) + ':' + p2(p.mi); };
     async function note(ev) {
-        const kind = ev && ev.kind === 'storm' ? 'storm' : 'login';
+        const kind = ev && ['storm', 'taken', 'replaced'].indexOf(ev.kind) >= 0 ? ev.kind : 'login';
         try {
             const st = await rs.readTgStatus();
             if (!st || st.on !== true) return;
@@ -553,6 +555,8 @@ function noteMaker(cfg, log) {
             const dev = ev.device && ev.device !== 'unknown' ? String(ev.device).slice(0, 40).toWellFormed() : 'неизвестное устройство';
             const text = kind === 'storm'
                 ? 'Много неверных попыток входа на сайт: больше ' + Math.max(0, Number(ev.n) - 1 || 0) + ' за час. Открытые входы работают. Если пароль простой, смените его на сервере (README, раздел «Пароль»).'
+                : ev.kind === 'replaced' ? 'Вход на сайт закрыт: ' + dev + ', ' + when(isFinite(ev.at) ? ev.at : now) + '. Кто-то открыл сайт со старой копией этого входа. Так бывает, если вы восстановили браузер из копии или добавили сайт на экран «Домой»: просто войдите заново. Если нет, смените пароль на сервере (README, раздел «Пароль»).'
+                : ev.kind === 'taken' ? 'Телефон ' + dev + ' за сутки ' + (ev.what === 'mark' ? 'отменил отметок в «Состоянии»: ' : 'удалил документов: ') + ev.n + '. Больше ' + ev.max + ' в сутки сервер ему не даст. Если это не вы, отключите телефон на странице «Машины».'
                 : ev.kind === 'phone' ? 'Подключён телефон: ' + dev + ', ' + when(isFinite(ev.at) ? ev.at : now) + '. Если это были не вы, отключите его на странице «Машины».'
                 : 'Вход на сайт: ' + dev + ', ' + when(isFinite(ev.at) ? ev.at : now) + '. Если это были не вы, смените пароль на сервере (README, раздел «Пароль»).';
             await rs.enqueue({ id: 'auth-' + kind + '-' + now + '-' + crypto.randomBytes(3).toString('hex'), kind, text, silent: false, created: now });

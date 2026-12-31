@@ -20,6 +20,7 @@ data/cams/
   in/settings.json      R  owner's overrides: { countries: { RS: { mode, mobile, fetch } }, sources: { id: bool }, accept: [{ source, cc, held }], refresh_n }
   in/manual.json        R  own records: { items: [{ id (12 hex), type, lat, lon, end_lat?, end_lon?, maxspeed, bearing, bidir, cc, unofficial, note, at }] }
   in/marks.json         R  the car's marks and the owner's decisions (state pending | accepted | rejected | returned; rec; hide)
+                           (these three: one that cannot be read now refuses every change, a broken one is kept as <file>.bad: REPORTS.md)
   in/paid/<source>/*    O  camera files the owner licensed (written by hand: scp), read by the builder only ("File sources")
   tmp-r/                R  the receiver's tmp
   out/status.json       C  pulse (at, every 5 min, during a job too), job (the one running: key, since, try), jobs per source x country (last_try, last_ok,

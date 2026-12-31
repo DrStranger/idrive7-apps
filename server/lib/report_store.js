@@ -25,7 +25,7 @@
  *                                   kept as index.json.bad. Not under reports/ or cars/: no listing takes this folder for a car
  *   papers/files/<n>-<i>.<ext>      our copies of their pages
  *   papers/marks.json               { v, cars: { <car>: marks } }: what the owner marked in the table of the car's state himself and the reminders
- *                                   that went (health.js cleanMarks); nobody can make it again: a broken one is kept as marks.json.bad
+ *                                   that went (health.js cleanMarks); nobody can make it again: a broken one is kept as marks.json.bad (and .bad2, ...: report_io.js readOwn)
  *   papers/cards.json               { v, cars: { <car>: { n, set, revs, skip, seen } } }: what the owner said of the car himself (car_card.js cleanState);
  *                                   nobody can make it again: a broken one is kept as cards.json.bad
  *   papers/uploads.json             { v, ups: [{ id, at, say? }] }: the papers of the phone app whose hand-over was removed (report_uploads.js),
@@ -91,11 +91,13 @@ const MAGIC = {
 };
 const isNum = (v) => typeof v === 'number' && isFinite(v);
 const isN = (v) => Number.isSafeInteger(v) && v >= 0;
+const byCar = (v) => v.v === 1 && !!v.cars && typeof v.cars === 'object' && !Array.isArray(v.cars);
 
 class RepStore {
-    /** now: the clock (ms), for the years that a car can have. */
-    constructor(dataRoot, now) {
+    /** now: the clock (ms), for the years that a car can have. log: hears of a file that was broken (report_io.js readOwn). */
+    constructor(dataRoot, now, log) {
         this.now = now || Date.now;
+        this.log = log || null;
         this.root = path.resolve(dataRoot);
         this.rep = path.join(this.root, 'reports');
         this.tmp = path.join(this.rep, 'tmp');
@@ -113,6 +115,8 @@ class RepStore {
         this.crd = null;                // papers/cards.json: Map(car -> his values) (cached; written through)
         this.papersMax = { all: LIST_MAX, edit: EDITS_MAX };
         this.idx = new Map();           // car -> index object (cached; written through)
+        this.unsaved = new Set();       // the cars whose index is not on the disk as it is here
+        this.papBroken = null;          // the name papers/index.json was put aside under, by this process
         this.cleared = false;
     }
 
@@ -145,20 +149,24 @@ class RepStore {
         await IO.writeJson(file, obj, this.tmp);
     }
 
+    /** One of his files before it is changed (report_io.js readOwn): the value, or null: none, or a broken one, which is kept beside. Rejects when it cannot be read now. */
+    async own(file, fits) { return (await IO.readOwn(file, { max: OWN_MAX, fits, log: this.log })).value; }
+
     /* ---------------- reports ---------------- */
 
-    /** The car's index (cached). */
+    /** The car's index (cached). Rejects when it is there but cannot be read now: it alone knows the trips that are gone and what was told of them. */
     async index(car) {
         if (this.idx.has(car)) return this.idx.get(car);
-        let ix = await IO.readJson(path.join(this.carDir(car), 'index.json'), OWN_MAX);
-        if (!ix || ix.v !== 1 || !ix.trips || typeof ix.trips !== 'object') ix = { v: 1, trips: {} };
-        this.idx.set(car, ix);
-        return ix;
+        const ix = await this.own(path.join(this.carDir(car), 'index.json'), (v) => v.v === 1 && !!v.trips && typeof v.trips === 'object');
+        if (!this.idx.has(car)) this.idx.set(car, ix || { v: 1, trips: {} });
+        return this.idx.get(car);
     }
 
     async saveIndex(car) {
         const ix = await this.index(car);
+        this.unsaved.add(car);
         await this.write(path.join(this.carDir(car), 'index.json'), ix);
+        this.unsaved.delete(car);
     }
 
     readReport(car, trip) {
@@ -170,8 +178,8 @@ class RepStore {
     async dropReport(car, trip) { if (F.CAR_RE.test(car) && F.TRIP_RE.test(trip)) await fsp.unlink(path.join(this.carDir(car), trip + '.json')).catch(() => {}); }
 
     async tyres(car) {
-        const t = await IO.readJson(path.join(this.carDir(car), 'tyres.json'), OWN_MAX);
-        return t && Array.isArray(t.trips) ? t.trips.filter((h) => h && typeof h.trip === 'string' && isNum(h.sort)) : [];
+        const t = await this.own(path.join(this.carDir(car), 'tyres.json'), (v) => Array.isArray(v.trips));
+        return t ? t.trips.filter((h) => h && typeof h.trip === 'string' && isNum(h.sort)) : [];
     }
     saveTyres(car, list) { return this.write(path.join(this.carDir(car), 'tyres.json'), { v: 1, trips: list }); }
 
@@ -204,17 +212,12 @@ class RepStore {
         return st && st.isFile() ? [st.ino, st.size, st.mtimeMs].join() : null;
     }
     saveHealth(car, rows) { return this.write(path.join(this.carDir(car), 'health.json'), { v: 1, trips: rows }); }
-    /** Keeps a broken health.json aside (one, the last). Never rejects. */
-    async setHealthAside(car) {
-        const f = path.join(this.carDir(car), 'health.json');
-        await fsp.rename(f, f + '.bad').catch(() => {});
-    }
+    /** Keeps a broken health.json aside. Rejects when it stays where it is. */
+    setHealthAside(car) { return IO.putAside(path.join(this.carDir(car), 'health.json')); }
 
     /** The changes of the wheels: { marks, todo: ms | null }. Rejects when the file is there but cannot be read now, as health(). */
     async wheels(car) {
-        const r = await IO.readJsonEx(path.join(this.carDir(car), 'wheels.json'), OWN_MAX);
-        if (r.why && CANNOT.test(r.why)) throw Object.assign(new Error('wheels.json: ' + r.why), { code: r.why });
-        const w = r.value && r.value.v === 1 ? r.value : {};
+        const w = await this.own(path.join(this.carDir(car), 'wheels.json'), (v) => v.v === 1 && Array.isArray(v.marks)) || {};
         return { marks: Health.marks(w.marks), todo: isNum(w.todo) ? w.todo : null };
     }
     saveWheels(car, marks, todo) { return this.write(path.join(this.carDir(car), 'wheels.json'), Object.assign({ v: 1, marks }, isNum(todo) ? { todo } : {})); }
@@ -233,11 +236,8 @@ class RepStore {
     savePrices(car, list) { return this.write(path.join(this.carDir(car), 'prices.json'), { v: 1, prices: list }); }
     /** The same before a change: rejects when the file is there but cannot be read now (nobody can type them all again). */
     async pricesToChange(car) {
-        const f = path.join(this.carDir(car), 'prices.json'), r = await IO.readJsonEx(f, OWN_MAX);
-        if (r.why && CANNOT.test(r.why)) throw Object.assign(new Error('prices.json: ' + r.why), { code: r.why });
-        const good = !!r.value && Array.isArray(r.value.prices);
-        if (!good && r.why !== 'missing') await fsp.rename(f, f + '.bad').catch(() => {});
-        return good ? Price.clean(r.value.prices) : [];
+        const v = await this.own(path.join(this.carDir(car), 'prices.json'), (x) => Array.isArray(x.prices));
+        return v ? Price.clean(v.prices) : [];
     }
     /** The n of the last answer done; null: no such file, or a broken one. Rejects when it cannot be read now. */
     async pricesSeen() {
@@ -255,11 +255,11 @@ class RepStore {
      */
     async papers() {
         if (this.paps) return this.paps;
-        const f = path.join(this.pap, 'index.json'), r = await IO.readJsonEx(f, OWN_MAX), v = r.value;
         // (too long is no broken list: it is all there, and somebody has to look at it)
-        if (r.why && (CANNOT.test(r.why) || r.why === 'too_big')) throw Object.assign(new Error('papers: ' + r.why), { code: r.why });
-        const good = !!v && v.v === 1 && Array.isArray(v.papers), ns = (l) => (good && Array.isArray(l) ? l.filter(isN) : []);
-        if (!good && r.why !== 'missing') await fsp.rename(f, f + '.bad').catch(() => {});
+        const r = await IO.readOwn(path.join(this.pap, 'index.json'), { max: OWN_MAX, fits: (x) => x.v === 1 && Array.isArray(x.papers), log: this.log }), v = r.value;
+        if (this.paps) return this.paps;
+        const good = !!v, ns = (l) => (good && Array.isArray(l) ? l.filter(isN) : []);
+        if (r.aside) this.papBroken = r.aside;
         this.papSize = good ? Buffer.byteLength(JSON.stringify(v)) : 0;
         this.paps = Object.assign({
             seen: good && isN(v.seen) ? v.seen : 0, done: ns(good && v.done), gone: ns(good && v.gone),
@@ -279,11 +279,9 @@ class RepStore {
     /** Map(car -> marks), cached: a car's value is never changed in place. Rejects when the file is there but cannot be read now: a mark written then would be the only one left. */
     async allMarks() {
         if (this.mrk) return this.mrk;
-        const f = path.join(this.pap, 'marks.json'), r = await IO.readJsonEx(f, OWN_MAX), v = r.value;
-        if (r.why && (CANNOT.test(r.why) || r.why === 'too_big')) throw Object.assign(new Error('marks: ' + r.why), { code: r.why });
-        const good = !!v && v.v === 1 && !!v.cars && typeof v.cars === 'object' && !Array.isArray(v.cars);
-        if (!good && r.why !== 'missing') await fsp.rename(f, f + '.bad').catch(() => {});
-        this.mrk = new Map(good ? Object.keys(v.cars).filter((car) => F.CAR_RE.test(car)).map((car) => [car, Table.cleanMarks(v.cars[car])]) : []);
+        const v = await this.own(path.join(this.pap, 'marks.json'), byCar);
+        if (this.mrk) return this.mrk;
+        this.mrk = new Map(v ? Object.keys(v.cars).filter((car) => F.CAR_RE.test(car)).map((car) => [car, Table.cleanMarks(v.cars[car])]) : []);
         return this.mrk;
     }
     /** The owner's marks of a car (health.js); none yet: empty ones. */
@@ -302,11 +300,9 @@ class RepStore {
     /** Map(car -> { n, set, revs, skip, seen }), cached, as allMarks(). Rejects as that does. */
     async allCards() {
         if (this.crd) return this.crd;
-        const f = path.join(this.pap, 'cards.json'), r = await IO.readJsonEx(f, OWN_MAX), v = r.value;
-        if (r.why && (CANNOT.test(r.why) || r.why === 'too_big')) throw Object.assign(new Error('cards: ' + r.why), { code: r.why });
-        const good = !!v && v.v === 1 && !!v.cars && typeof v.cars === 'object' && !Array.isArray(v.cars), year = this.year();
-        if (!good && r.why !== 'missing') await fsp.rename(f, f + '.bad').catch(() => {});
-        this.crd = new Map(good ? Object.keys(v.cars).filter((car) => F.CAR_RE.test(car)).map((car) => [car, Card.cleanState(v.cars[car], year)]) : []);
+        const v = await this.own(path.join(this.pap, 'cards.json'), byCar), year = this.year();
+        if (this.crd) return this.crd;
+        this.crd = new Map(v ? Object.keys(v.cars).filter((car) => F.CAR_RE.test(car)).map((car) => [car, Card.cleanState(v.cars[car], year)]) : []);
         return this.crd;
     }
     /** What the owner said of a car (car_card.js); nothing yet: an empty one, the same object as long as it is. */
@@ -355,12 +351,15 @@ class RepStore {
 
     /** The ids whose hand-over was removed: [{ id, at }]. A broken file is set aside; rejects when it is there but cannot be read now, as papers(). */
     async readUps() {
-        const f = path.join(this.pap, 'uploads.json'), r = await IO.readJsonEx(f, OWN_MAX), v = r.value;
-        if (r.why && CANNOT.test(r.why)) throw Object.assign(new Error('uploads: ' + r.why), { code: r.why });
-        const good = !!v && v.v === 1 && Array.isArray(v.ups);
-        if (!good && r.why !== 'missing') await fsp.rename(f, f + '.bad').catch(() => {});
-        return good ? v.ups.filter((x) => x && typeof x === 'object' && typeof x.id === 'string' && UP_RE.test(x.id) && isN(x.at)).map((x) => Object.assign({ id: x.id, at: x.at }, x.say === true ? { say: true } : {}, x.bad === true ? { bad: true } : {}, x.set === true ? { set: true } : {})) : [];
+        const v = await this.own(path.join(this.pap, 'uploads.json'), (x) => x.v === 1 && Array.isArray(x.ups));
+        return v ? v.ups.filter((x) => x && typeof x === 'object' && typeof x.id === 'string' && UP_RE.test(x.id) && isN(x.at)).map((x) => Object.assign({ id: x.id, at: x.at }, x.say === true ? { say: true } : {}, x.bad === true ? { bad: true } : {}, x.set === true ? { set: true } : {})) : [];
     }
+    /** Which phone sent an id, { id: phone }: only for the bounds and for what a phone leaves behind. A broken file is set aside; rejects when it is there but cannot be read now. */
+    async readUpBy() {
+        const v = await this.own(path.join(this.pap, 'up_by.json'), (x) => x.v === 1 && !!x.by && typeof x.by === 'object');
+        return v ? Object.entries(v.by).filter((x) => UP_RE.test(x[0]) && typeof x[1] === 'string' && /^[0-9a-f]{16}$/.test(x[1])) : [];
+    }
+    saveUpBy(list) { return this.write(path.join(this.pap, 'up_by.json'), { v: 1, by: Object.fromEntries(list) }); }
     saveUps(list) { return this.write(path.join(this.pap, 'uploads.json'), { v: 1, ups: list }); }
 
     /**
@@ -368,11 +367,8 @@ class RepStore {
      * keep: a new one is saved at once (the bridge answers by a copy of it, and what is learnt goes into this one).
      */
     async readMe(now, keep) {
-        const f = path.join(this.pap, 'me.json'), r = await IO.readJsonEx(f), v = r.value;
-        if (r.why && CANNOT.test(r.why)) throw Object.assign(new Error('me: ' + r.why), { code: r.why });
-        const good = !!v && v.v === 1, me = Me.clean(v, now);
-        if (!good && r.why !== 'missing') await fsp.rename(f, f + '.bad').catch(() => {});
-        if (!good && keep) await this.saveMe(me);
+        const v = await this.own(path.join(this.pap, 'me.json'), (x) => x.v === 1), me = Me.clean(v, now);
+        if (!v && keep) await this.saveMe(me);
         return me;
     }
     saveMe(state) { return this.write(path.join(this.pap, 'me.json'), state); }

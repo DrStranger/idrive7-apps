@@ -27,7 +27,7 @@ POST /api/app/v1/pair   {"code":"ABCD-EFGH","key_sha256":"<lower-case hex of the
 
 `RECV_DATA/phones.json` keeps the hash, the name, the version and the times. «Отключить» on the site ends a key at once (a write that
 fails is tried again until it is on the disk); so does `POST /api/app/v1/unpair` from the phone. A new password of
-the site does not end the phones: look at the list when the old one was stolen.
+the site and `passwd.js --logout-all` end all of them, and a code that waits (0.50.0): they answer 401 `bad_token` and are paired again.
 
 ## Reading
 
@@ -129,7 +129,7 @@ page). `Content-Length` is required. `i` is written plainly (`1` to `10`, no lea
 | 5 | the id is known (below) | 200 `{"ok":true,"known":true}` |
 | 6 | the folders or `papers/uploads.json` cannot be used | 503 `not_ready`, backoff 300 |
 | 7 | reading (below) | 409 `reading_off`, later 600 / 409 `month_limit`, later 3600 |
-| 8 | room: `tg/in/up` with this page would be over 256 MiB or 400 files | 429 `too_many_waiting`, backoff 3600 |
+| 8 | room: `tg/in/up` with this page would be over 256 MiB or 400 files, less what is kept for the other phones («Several phones») | 429 `too_many_waiting`, backoff 3600 |
 | 9 | the disk: less free than `RECV_MIN_FREE` + 512 MiB | 507 `storage_full`, later 3600 |
 | 10 | the body, streamed to the disk; cut off on the way: nothing is kept and nothing answered | |
 | 11 | the first bytes: `FF D8 FF` of a JPEG, `%PDF-` at byte 0 of a PDF | 422 `bad_page`, never |
@@ -138,6 +138,11 @@ page). `Content-Length` is required. `i` is written plainly (`1` to `10`, no lea
 From row 3 on a refusal first reads the body away (up to the type's cap; for a type that is not known, up to the JPEG's), inside the slot, so that the
 phone sees the word and not a reset connection. A `busy` for a body over 1 MiB closes the connection instead: no slot is held to read it away. The same
 `(id, i)` once more before «send» replaces the page.
+
+**Several phones** (0.50.0). A phone alone on the list has all of every bound. With more of them each other one keeps a part of it while it has not used it:
+3 papers and 6 things said a day, 2 papers not read yet, 16 MiB and 20 files of the room, at most an equal part of the whole; so one phone cannot shut the
+others out. The words are the same (`day_limit`, `too_many_waiting`). A phone that is taken off the list («Отключить», `unpair`, `--logout-all`) leaves nothing
+behind: its pages that no «send» followed go at once, and what it sent counts no more; a paper that was answered 201 stays and is read.
 
 ### `POST /api/app/v1/upload/send`
 
@@ -225,7 +230,7 @@ the trips). A paper read before 0.42.0 has only the latter.
 | `/api/app/v1/paper/say` | `{"id":"…","say":"<32 hex>","text":"…"}` | 201 `{"ok":true}`, 200 `{"ok":true,"known":true}`; 422 `bad_value` with `"field":"text"` (nothing in it, over 500 characters); 404 `no_paper`; and those of «send»: 409 `reading_off`, `month_limit`, 429 `day_limit`, `too_many_waiting`, `busy` |
 | `/api/app/v1/paper/delete` | `{"id":"…"}` | 200 `{"ok":true,"health":…}`, also when it is gone already |
 
-All of them: 400 `bad_request` (not that JSON), 413 `too_large` (`delete` 4 KiB, `say` 8 KiB, `ok` 16 KiB, `set` 256 KiB), 415 `bad_content_type`, 429 `too_many_changes` (over 60 a minute a phone; backoff), 500 `internal`, 503 `not_ready`.
+All of them: 400 `bad_request` (not that JSON), 413 `too_large` (`delete` 4 KiB, `say` 8 KiB, `ok` 16 KiB, `set` 256 KiB), 415 `bad_content_type`, 429 `too_many_changes` (over 60 a minute a phone, or, since 0.50.0, over 30 papers deleted by it in 24 hours; backoff, Retry-After), 500 `internal`, 503 `not_ready`.
 
 - **`set`** has only the fields that change, under the names and in the shapes of `edit`. null: it is not on the paper (not for `kind`, `items`, `services`). Lists are sent whole, at most 60 lines and 16 KiB; in a line only `name` is needed. What counts as his is what he did to the list: a later reading still brings its new lines. `litres` and `perL` are for a
   paper of kind `fuel` only (`kind` may be in the same `set`), a `time` needs a date. Checked as strictly as Claude's answer (`lib/paper.js typed`), and all or nothing.
@@ -376,7 +381,7 @@ Answers:
 | 409 `changed` | with `health`: the same row was marked elsewhere since `rev`. Show the new table, let him look, send again with a **new** `id` |
 | 422 `bad_value` | `field` (`date`, `km`, `months`, `next`, `set`, `on`, `row`) and `text` in Russian to show at the field |
 
-And the usual ones: 401, 404 `no_reports` (later: no trips yet, or `?car=` names a car that is not there: a mark never goes to another one), 413 `too_large`, 415 `bad_content_type`, 429 `busy` (backoff; one count with the changes of papers, 60 a minute a phone), 503 `not_ready`, 500 `internal`. A mark needs
+And the usual ones: 401, 404 `no_reports` (later: no trips yet, or `?car=` names a car that is not there: a mark never goes to another one), 413 `too_large`, 415 `bad_content_type`, 429 `busy` (backoff; one count with the changes of papers, 60 a minute a phone; since 0.50.0 also over 30 `undo` in 24 hours), 422 `bad_value` with `row` when the car has 1000 marks and none of them may go (a «Больше не спрошу» goes by itself, a work never does), 503 `not_ready`, 500 `internal`. A mark needs
 a connection; a try that got no answer is repeated with the same `id`.
 
 ### `POST /api/app/v1/car/card?car=`

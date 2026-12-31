@@ -96,7 +96,8 @@ const MSG = {
     mine: 'Отмечено: это ваша машина. Камеры из купленных баз она получит при следующей проверке.',
     notmine: 'Отметка «моя машина» снята: камеры из купленных баз этой машине больше не отдаются.',
     failed: 'Не получилось записать на диск. Попробуйте ещё раз.',
-    gone: 'Этого запроса уже нет: код истёк или уже принят.'
+    gone: 'Этого запроса уже нет: код истёк или уже принят.',
+    unread: 'Сервер не может прочитать список ключей (data/keys.json): машины ждут и ничего не теряют, новую подключить нельзя. На сервере: sudo chown -R 1000:1000 data'
 };
 
 function make(ctx) {
@@ -320,8 +321,8 @@ function make(ctx) {
         const pend = keys.pendingList();
         const left = keys.windowLeft();
         // ?m=open is what the page reloads every 10 s while open: once the window ran out it says so, not «открыто»
-        const mk = url.searchParams.get('m');
-        const m = Object.prototype.hasOwnProperty.call(MSG, mk) ? (mk === 'open' && !(left > 0) ? MSG.expired : mk === 'expired' ? null : MSG[mk]) : null;
+        const mk = url.searchParams.get('m'), who = ctx.mods.find((x) => x.name === 'logins') || null, LMSG = Object.assign(Object.create(null), who && who.MSG);
+        const m = mk in LMSG ? LMSG[mk] : Object.prototype.hasOwnProperty.call(MSG, mk) ? (mk === 'open' && !(left > 0) ? MSG.expired : mk === 'expired' ? null : MSG[mk]) : keys.unread ? MSG.unread : null;
         let b = '<h1>Машины и сопряжение</h1>' + (m ? '<p class="box">' + esc(m) + '</p>' : '');
         b += '<h2>Сопряжение</h2>';
         if (cfg.pair === 'off') b += '<p>Сопряжение выключено (RECV_PAIR=off).</p>';
@@ -369,6 +370,12 @@ function make(ctx) {
                 b += '<p>Журналы приложения: ' + logs.slice(0, 5).map((l) => '<a href="/cars/' + esc(c.car) + '/logs/' + esc(l.name) + '">' + esc(l.name) + '</a> (' + bytes(l.bytes) + ')').join(', ') +
                     (logs.length > 5 ? ' и ещё ' + (logs.length - 5) : '') + '</p>';
             }
+        }
+        const logins = who ? who.rows(req) : [];
+        if (logins.length) {
+            b += '<h2>Входы на сайт</h2><div class="wrap"><table><tr><th>Устройство</th><th>Вошёл</th><th>Был на сайте</th></tr>' +
+                logins.map((l) => '<tr><td>' + esc(l.ua === 'unknown' ? 'неизвестное устройство' : l.ua) + (l.me ? ' (это вы)' : '') + '</td><td>' + date(l.created) + '</td><td>' + date(l.seen) + '</td></tr>').join('') + '</table></div>' +
+                (logins.length > 1 ? '<form method="post" action="/logins/others"><button>Закрыть остальные</button></form>' : '');
         }
         const refresh = left > 0 && !pend.length ? '<meta http-equiv="refresh" content="10">' : '';
         H.sendHtml(res, 200, page('Машины и сопряжение', b, refresh));

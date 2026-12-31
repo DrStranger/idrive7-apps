@@ -23,6 +23,7 @@ const Config = require('./config');
 const Log = require('./log');
 const H = require('./http');
 const Ingest = require('./ingest');
+const IO = require('./report_io');
 
 let C = null, loadErr = null;
 try {
@@ -158,6 +159,23 @@ async function make(ctx) {
         return p;
     }
     const readIn = (f, max) => FS.readJson(path.join(D.in, f), max);
+    const FITS = { 'settings.json': (v) => !Array.isArray(v), 'manual.json': (v) => Array.isArray(v.items), 'marks.json': (v) => Array.isArray(v.marks) };
+    let kept = false;                   // a broken one was put aside, by this process
+    /** ... before it is changed (report_io.js readOwn): rejects when it cannot be read now; a broken one is kept beside. */
+    async function ownIn(f, max) {
+        const r = await IO.readOwn(path.join(D.in, f), { max, fits: FITS[f], log });
+        kept = kept || !!r.aside;
+        return r.value;
+    }
+    /** For the page: what is wrong with his files, or ''. */
+    async function trouble() {
+        for (const f of Object.keys(FITS)) {
+            const r = await IO.readJsonEx(path.join(D.in, f), IN_MAX[f.slice(0, -5)]);
+            if (r.why && r.why !== 'missing' && r.why !== 'broken') return 'e_read';
+            if (r.why !== 'missing' && !(r.value && typeof r.value === 'object' && FITS[f](r.value))) return 'e_broken';
+        }
+        return kept ? 'e_broken' : '';
+    }
     async function writeIn(f, obj) {
         if (dirErr) await dirs();
         await FS.writeJson(path.join(D.in, f), obj, D.tmp);
@@ -274,7 +292,9 @@ async function make(ctx) {
                 got.push(c.mark);
             }
             const r = await locked(async () => {
-                const cur = S.cleanMarks(await readIn('marks.json', IN_MAX.marks));
+                let was;
+                try { was = await ownIn('marks.json', IN_MAX.marks); } catch (e) { return { cannot: e.code || 'error' }; }
+                const cur = S.cleanMarks(was);
                 cur.marks = cur.marks.filter((m) => m.state === 'pending' || !(now - (m.decided || m.recv) > DECIDED_KEEP_MS));
                 const have = new Set(cur.marks.filter((m) => m.car === car).map((m) => m.id));
                 const fresh = [];
@@ -288,6 +308,10 @@ async function make(ctx) {
                 }
                 return { stored: fresh.length, dup };
             });
+            if (r.cannot) {                                                 // the car keeps its marks and comes again in an hour
+                log.error('cams_marks', { car, n: got.length, result: 'unread', reason: r.cannot });
+                return H.apiError(res, 404, 'none_yet', 'later', 3600);
+            }
             if (r.full) {
                 log.warn('cams_marks', { car, n: got.length, result: 'marks_full' });
                 return H.apiError(res, 507, 'marks_full', 'later', 86400);
@@ -311,12 +335,12 @@ async function make(ctx) {
         const st = S.cleanSettings(await readIn('settings.json', IN_MAX.settings));
         const manual = S.cleanManual(await readIn('manual.json', IN_MAX.manual));
         const marks = S.cleanMarks(await readIn('marks.json', IN_MAX.marks));
-        return { on, dirErr, status, summary, view, current: cur, settings: st, eff: S.effective(st), manual, marks, now: cfg.now(), tz: cfg.tz };
+        return { on, dirErr, status, summary, view, current: cur, settings: st, eff: S.effective(st), manual, marks, now: cfg.now(), tz: cfg.tz, trouble: await trouble() };
     }
 
     async function pageHandler(req, res, url) {
         const d = await pageData();
-        const m = url.searchParams.get('m') || '';
+        const m = url.searchParams.get('m') || d.trouble;
         H.sendHtml(res, 200, ctx.ui.page('Камеры', C.PG.render(d, m)));
     }
 
@@ -325,7 +349,9 @@ async function make(ctx) {
 
     async function change(file, max, clean, fn) {
         return locked(async () => {
-            const obj = clean(await readIn(file, max));
+            let was;
+            try { was = await ownIn(file, max); } catch (e) { log.error('cams_read', { code: e.code || 'error', name: file }); return 'e_read'; }
+            const obj = clean(was);
             const r = await fn(obj);
             if (/^e_/.test(r)) return r;
             try { await writeIn(file, obj); } catch (e) { log.error('cams_write', { code: e.code || 'error', name: file }); return 'e_write'; }
@@ -434,7 +460,7 @@ async function make(ctx) {
         api: { '/api/v1/cams/index': { GET: apiIndex }, '/api/v1/cams': { GET: apiPack }, '/api/v1/cams/marks': { POST: apiMarks } },
         page: (p) => (p === '/cams' ? pageHandler : null),
         actions: { prefix: '/cams/', names: ACTIONS, run },
-        data: { cams: async (m) => C.PG.data(await pageData(), String(m || '')) },     // the same as data for the new page (lib/ui_web.js)
+        data: { cams: async (m) => { const d = await pageData(); return C.PG.data(d, String(m || d.trouble)); } },     // the same as data for the new page (lib/ui_web.js)
         start: async () => {},
         close: async () => { await chain; }
     };

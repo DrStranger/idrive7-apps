@@ -386,7 +386,7 @@ data/reports/                          the receiver's alone (no other container 
   tmp/                                 tmp of EVERY file the receiver writes here, in data/papers and in data/tg
 data/papers/                           the receiver's alone: index.json, files/ (PAPERS.md «Files»); uploads.json: the papers of the phone app that were handed to the bridge
 data/tg/                               mounted read-write into the tg container
-  in/control.json                      R  { bind: { code_sha256, exp, n }, unbind_n, test_n }
+  in/control.json                      R  { bind: { code_sha256, exp, n }, unbind_n, unbind_why?, test_n }; unbind_why 'closed': by passwd.js (logins.js), not by «Отвязать»
   in/answers.json                      R  { v, at, status, last, help }
   in/papers.json                       R  { v, seen, gone } which papers the receiver has, which the owner deleted
   in/up/<id>-<i>.<jpg|pdf>, <id>.json  R  a paper sent from the phone app: its pages, then the manifest { v, id, at, note, pages } (APP.md, PAPERS.md «From the app»);
@@ -397,7 +397,7 @@ data/tg/                               mounted read-write into the tg container
   out/sent.json                        T  { v, sent: [{ id, at, ok, code?, mid? }] } the last 200; mid: Telegram's number of the message
   out/prices.json                      T  { v, prices: [{ n, at, values, per, cur, re }] } the owner's prices, the newest 50 (above)
   out/papers.json, out/papers/         T  what was read of his photos, and the photos (PAPERS.md); papers.json.bad: the last list that could not be read
-  out/state.json                       T  { offset, applied: { bind_n, unbind_n, test_n }, fails_n, fails_for }
+  out/state.json                       T  { offset, applied: { bind_n, unbind_n, test_n }, fails_n, fails_for, bye }
   tmp-n/                               T's tmp
 ```
 
@@ -406,6 +406,12 @@ the receiver never writes `tg/out`, the bridge never writes `tg/in` (`report_che
 folder at 0500). That holds for `tg/in/up` too: a page of the phone app's paper is streamed into `reports/tmp` and renamed
 into `in/up`, the bridge copies it into its own `out/papers` and leaves the original alone (§10 has the bridge read such a
 paper with `in/` and `in/up` at 0500, and the receiver take one with `out/` at 0500).
+
+**What cannot be read is never written over** (0.50.0, `report_io.js readOwn`; `tools/unread_check.js`). A file of his that is about to be changed (`reports/`, `papers/`,
+`faults/`, `cams/in/`) is read by one reader: missing is empty; an errno, a link or one that is too long refuses the change (the car's index: its trips wait, the other cars' go on); a
+broken one is renamed to `<file>.bad`, or `.bad2` ... `.bad99` when that is taken (no earlier copy is replaced), with one line `file_broken { name }`. An index that could not be
+written stays marked and goes to the disk at the next sweep. A broken `reports/<car>/index.json` is made again from the trips that are on the server: a report whose trip is gone
+stays on the disk, but the records no longer count it. The bridge does the same with its own `state.json`, `sent.json` and `prices.json`.
 
 **The bridge is not trusted with the receiver's files** (`report_io.js`). The tg container runs as the same uid with
 `data/tg` writable, so it could put a link, a FIFO or a huge file where the receiver works. So: the receiver's tmp is
@@ -583,7 +589,13 @@ No trip yet: «Пока нет поездок».
   answer of its own; a photo, a file and a reply to a paper's message go to `papers.js` (before the price, PAPERS.md); a video, a voice message, an audio
   file: «Видео и голос не читаю. Чек пришлите фото, поправку напишите текстом»; a sticker, a location, a service message: nothing; any other text: help. Any other chat: no answer
   at all.
+- `chat.json` that cannot be read, or is broken, at a start (0.50.0): the bridge does nothing and says so in the log once a minute (`tg_file`); not one update is confirmed to
+  Telegram, which keeps them for a day. It goes on by itself once the file can be read. A broken one he lets go of on the site: «Отвязать» or a new code; it is kept as `chat.json.bad`, and
+  what he wrote meanwhile is taken as his once he is bound again (not after a restart in between).
 - `unbind_n` grew: `chat.json {chat_id: null}`; queued messages wait (and expire after 24 h).
+- A chat that is out, unbound or replaced by another one, is told so (0.50.0): first the notes about logins (`auth-*`) that wait in the queue, then that
+  it is out. The change itself does not wait: what is still to be said is `bye` in `state.json` (the last 5 chats), tried again for a day, dropped when
+  Telegram answers 400 or 403. The same chat bound once more hears nothing of it.
 - Sending: `sendMessage` with `link_preview_options: {is_disabled: true}` (else Telegram itself would fetch the trip
   page's address), `disable_notification` from `silent`.
 
@@ -608,7 +620,7 @@ One JSON line per event (`lib/log.js`), the modules' own field names added with 
 `report_runs` (a warning: car, trip, seq of the first segment whose meta.runs was refused, n of them, why
 `meta_runs`), `report_health` (a warning: car, why, n of the rows made again), `report_queue` (car, trip, kind: `fuel`, `sum-week`, `sum-month`, none for a trip's; result, why, silent, removed_n), `report_price` (car, trip, n, result `saved`, `not_a_price`, `no_refuel` or `error`; never the money), `report_sweep`, `report_dir` (with «на сервере: sudo chown -R 1000:1000 data»),
 `report_papers` (PAPERS.md «Logs»), `bmw_action`, `bmw_warn`, `bmw_file` (CARDATA.md «Logs»), `tg_action` (kind, n), `wheels` (car, kind `now`, `before` or `undo`, result, n of the marks). Bridge: `tg_start`, `tg_on`, `tg_api` (method, status, code, ms), `tg_bind` (result, n),
-`tg_unbind`, `tg_cmd` (kind; `price`, `paper`: one came, not which; `other`: a video or a voice), `tg_paper` (PAPERS.md «Logs»), `tg_send` (kind, result, status), `tg_dir`, `tg_file`, `tg_tone` (n: the server's own examples of a tone, VOICE.md).
+`tg_unbind`, `tg_bye` (result), `tg_cmd` (kind; `price`, `paper`: one came, not which; `other`: a video or a voice), `tg_paper` (PAPERS.md «Logs»), `tg_send` (kind, result, status), `tg_dir`, `tg_file`, `tg_tone` (n: the server's own examples of a tone, VOICE.md).
 
 ## Tests
 

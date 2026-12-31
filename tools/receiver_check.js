@@ -907,9 +907,10 @@ async function checkLimiter() {
     const ping = (k, ip) => request(srv, { path: '/api/v1/ping', headers: { authorization: 'Bearer ' + k }, ip });
     const r20 = [];
     for (let i = 0; i < 20; i++) r20.push(await ping(newKey(), '10.5.5.5'));
-    const blocked = await ping(TOK, '10.5.5.5');
+    const blocked = await ping(newKey(), '10.5.5.5'), good = await ping(TOK, '10.5.5.5');
+    ok(good.status === 200, '7 ... the right key from that address goes on (0.50.0)', good.status);
     ok(r20.every((x) => x.status === 401) && blocked.status === 429 && blocked.json.error === 'too_many_failures' && blocked.json.retry === 'backoff' &&
-        Number(blocked.headers['retry-after']) > 890 && Number(blocked.headers['retry-after']) <= 900, '7 20 different wrong keys from one address: blocked 15 min, the right key too (429)', blocked.status + ' ' + blocked.headers['retry-after']);
+        Number(blocked.headers['retry-after']) > 890 && Number(blocked.headers['retry-after']) <= 900, '7 20 different wrong keys from one address: blocked 15 min (429)', blocked.status + ' ' + blocked.headers['retry-after']);
     const ui = await login(srv, { ip: '10.5.5.5' });
     ok(ui.r.status === 303 && ui.cookie, '7 the login page from that address still works (the car\'s keys and the login are counted apart)', ui.r.status);
     const otherIp = await ping(TOK, '10.7.7.7');
@@ -918,12 +919,12 @@ async function checkLimiter() {
     for (let i = 0; i < 40; i++) await ping(stale, '10.6.6.6');
     const after = await ping(TOK, '10.6.6.6');
     ok(after.status === 200, '7 one stale key asked 40 times (a car whose code ran out) is never a block', after.status);
-    const spoof = await ping(TOK, '10.5.5.5, 10.8.8.8');
-    const real = await ping(TOK, '1.2.3.4, 10.5.5.5');
-    ok(spoof.status === 200 && real.status === 429, '7 X-Forwarded-For: the rightmost entry counts (what our proxy added), the client\'s own entries do not', spoof.status + ' ' + real.status);
+    const spoof = await ping(newKey(), '10.5.5.5, 10.8.8.8');
+    const real = await ping(newKey(), '1.2.3.4, 10.5.5.5');
+    ok(spoof.status === 401 && real.status === 429, '7 X-Forwarded-For: the rightmost entry counts (what our proxy added), the client\'s own entries do not', spoof.status + ' ' + real.status);
     NOW += 15 * 60000 + 1000;
-    const later = await ping(TOK, '10.5.5.5');
-    ok(later.status === 200, '7 15 min later the block is over', later.status);
+    const later = await ping(newKey(), '10.5.5.5');
+    ok(later.status === 401, '7 15 min later the block is over', later.status);
     NOW = T0;
     // the login page's own limiter (login.js): 10 different wrong passwords from one address block it, the car's API not
     for (let i = 0; i < 10; i++) {
@@ -942,7 +943,7 @@ async function checkLimiter() {
     // no trusted proxy: X-Forwarded-For is ignored
     const srv2 = await startServer(tmpDir(), { RECV_TOKENS: 'car-cccccc:' + TOK });
     for (let i = 0; i < 20; i++) await request(srv2, { path: '/api/v1/ping', headers: { authorization: 'Bearer ' + newKey() }, ip: '10.10.0.' + i });
-    const direct = await request(srv2, { path: '/api/v1/ping', headers: { authorization: 'Bearer ' + TOK }, ip: '10.11.0.1' });
+    const direct = await request(srv2, { path: '/api/v1/ping', headers: { authorization: 'Bearer ' + newKey() }, ip: '10.11.0.1' });
     ok(direct.status === 429, '7 without RECV_TRUST_PROXY, X-Forwarded-For is ignored (all from the peer address)', direct.status);
     await srv2.close();
     ok(HL.isPrivate('172.18.0.2') && HL.isPrivate('::ffff:10.0.0.1') && HL.isPrivate('fd00::1') && !HL.isPrivate('8.8.8.8') && !HL.isPrivate('172.32.0.1'),
@@ -2612,8 +2613,13 @@ async function checkLoginCore() {
         check('rotation: the old sid still works at +60 s and gets the same new id again, no second rotation',
             c.state === 'ok' && c.cookies.length === 1 && cookieVal(c.cookies, '__Host-cc_sid') === sid2 && c.rec.h === hRot && c.rec.pu === puRot, c.cookies);
         NOW += 61000;
-        check('rotation: the old sid is gone at +121 s', (await ss.check(m.sid, 5)).state === 'unknown');
         check('rotation: the new sid works', (await ss.check(sid2, 5)).state === 'ok');
+        const mG = await ss.mint({ gen: 5 });
+        NOW += 86400000 + 1;
+        const sidG = cookieVal((await ss.check(mG.sid, 5)).cookies, '__Host-cc_sid');
+        SECRETS.add(mG.sid); SECRETS.add(sidG);
+        NOW += 121000;
+        check('rotation: the old sid is gone at +121 s, and its session with it (0.50.0: a copy of the cookie)', (await ss.check(sidG, 5)).state === 'ok' && (await ss.check(mG.sid, 5)).state === 'unknown' && (await ss.check(sidG, 5)).state === 'unknown');
         // a restart inside the 120 s: the new process cannot make sid2 again, so the old id moves on to another id,
         // within the same 120 s (never longer), and only hashes reach sessions.json
         let rs1 = new S.Sessions(cfg, mkLog());
@@ -2637,7 +2643,7 @@ async function checkLoginCore() {
             c.state === 'ok' && rA && rB && rB !== rA && S.TOKEN_RE.test(rB) && cookieVal(again.cookies, '__Host-cc_sid') === rB && c.rec.pu === puR &&
             (await rs1.check(rB, 5)).state === 'ok' && rawR.indexOf(rB) < 0 && rawR.indexOf(S.sha256hex(rB)) >= 0, [rA === rB, c.rec.pu - puR]);
         NOW += 91000;
-        check('rotation across a restart: the old id is gone when the first 120 s end', (await rs1.check(mR.sid, 5)).state === 'unknown' && (await rs1.check(rB, 5)).state === 'ok');
+        check('rotation across a restart: the old id is gone when the first 120 s end', (await rs1.check(rB, 5)).state === 'ok' && (await rs1.check(mR.sid, 5)).state === 'unknown');
         await rs1.drop(rB);
 
         // persistence
@@ -3711,8 +3717,8 @@ async function checkLoginCore() {
             io.getuid = () => 0;
             rcode = await cli(['--stdin'], io);
         } finally { FHP.chown = realChown; }
-        check('CLI as root: the new file is handed to the data folder\'s owner before it becomes owner.json',
-            rcode === 0 && chowns.length === 1 && chowns[0].uid === rst.uid && chowns[0].gid === rst.gid && chowns[0].there === false, [rcode, chowns]);
+        check('CLI as root: the new file is handed to the data folder\'s owner before it becomes owner.json, and so are its mark and the note of what else to close (0.50.0)',
+            rcode === 0 && chowns.length === 3 && chowns[0].uid === rst.uid && chowns[0].gid === rst.gid && chowns[0].there === false, [rcode, chowns]);
         io = cliIo({ stdin: stdinLine(NEWPASS + '\n'), env: { RECV_DATA: rdir } });
         const before2 = chowns.length;
         FHP.chown = function (uid, gid) { chowns.push({ uid, gid }); return realChown.call(this, uid, gid); };
@@ -3963,8 +3969,8 @@ async function checkLoginHttp() {
     NOW += 60000;
     const old60 = await open(srv, '/', lr.cookie);
     NOW += 61000;
-    const old121 = await open(srv, '/', lr.cookie);
     const fresh = await open(srv, '/ui/api/app', '__Host-cc_sid=' + rot);
+    const old121 = await open(srv, '/', lr.cookie);
     ok(r.status === 200 && /^[A-Za-z0-9_-]{43}$/.test(String(rot)) && rot !== lr.sid && old60.status === 200 && old121.status === 303 && fresh.status === 200 && fresh.json.csrf === lr.csrf,
         '18 24 h after the login: a new id on the next answer; the old one still works 60 s later, not 121 s; the CSRF token the same', [r.status, old60.status, old121.status, fresh.status].join(' '));
     ok(sidOf(old60) === rot, '18 ... the answer to the old id 60 s later sets the new id again (review R034-1: the first answer may be lost)', String(sidOf(old60) === rot));

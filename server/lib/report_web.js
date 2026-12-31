@@ -160,7 +160,7 @@ async function make(ctx) {
     const sweepMs = isNum(cfg.reportSweepMs) ? cfg.reportSweepMs : 60000;
     const batch = isNum(cfg.reportBatch) ? cfg.reportBatch : 3;
     const priceMs = isNum(cfg.reportPriceMs) ? cfg.reportPriceMs : 3000;
-    const rs = new RepStore(cfg.data, cfg.now);
+    const rs = new RepStore(cfg.data, cfg.now, log);
     const text = X.make({ tz: cfg.tz, domain: cfg.domain });
     const sum = Sum.make(cfg.tz), sums = cfg.tgSummary === 'off' ? [] : cfg.tgSummary.split(',');
     const failed = new Map();               // 'car/trip' -> { basis, at, n } of a report that failed, n times in a row
@@ -591,7 +591,7 @@ async function make(ctx) {
         if (!complete) return null;
         const basis = basisOf(v);
         const calc = new C.TripCalc();
-        await T.eachSegment(t, (seq) => store.readSegGz(car, trip, seq), cfg.unzipMax, (p, e, off) => { calc.segment(p, e, off); });
+        await T.eachSegment(t, (seq) => store.readSegGz(car, trip, seq), cfg.unzipMax, (p, e, off) => { calc.segment(p, e, off); }, true);
         const res = calc.finish();
         // a segment whose meta.runs was refused (rec_format's meta/runs warning): its rows were searched instead
         if (res.runs_bad.length) log.warn('report_runs', { car, trip, seq: res.runs_bad[0], n: res.runs_bad.length, why: 'meta_runs' });
@@ -760,19 +760,27 @@ async function make(ctx) {
     async function sweep() {
         const d = await ensureDirs();
         if (!d.rep) return { done: 0, left: 0 };
+        // a car whose index cannot be read now waits, the others do not; an index that did not get to the disk goes there first
+        const cannot = new Set();
+        for (const car of new Set((await rs.cars()).concat(store.list().map((v) => v.car)))) {
+            try { await rs.index(car); if (rs.unsaved.has(car)) await serial(() => rs.saveIndex(car)); } catch (e) {
+                if (!rs.unsaved.has(car)) cannot.add(car);
+                log.warn('report', { car, result: 'error', reason: 'index ' + (e.code || 'error') });
+            }
+        }
         // a press on «Сменил колёса» whose corrections a crash or a full disk cut short
         for (const car of await rs.cars()) {
             try { await serial(() => correctWheels(car)); } catch (e) { log.warn('wheels', { car, result: 'error', reason: e.code || 'error' }); }
         }
         for (const v of store.list()) {
-            if (!v.copy || !(await rs.index(v.car)).trips[v.trip]) continue;
+            if (!v.copy || cannot.has(v.car) || !(await rs.index(v.car)).trips[v.trip]) continue;
             try { await serial(() => (store.copyOf(v.car, v.trip) ? setAside(v.car, v.trip) : null)); } catch (e) { log.warn('report', { car: v.car, trip: v.trip, result: 'error', reason: e.code || 'error' }); }
         }
         const now = cfg.now();
         const older = [], fresh = [], old = [], again = [];
         let bridgeOn = null;
         for (const v of counted()) {
-            if (!readiness(v, now, waitH)) continue;
+            if (cannot.has(v.car) || !readiness(v, now, waitH)) continue;
             const b = basisOf(v);
             const key = v.car + '/' + v.trip;
             const f = failed.get(key);
@@ -780,7 +788,9 @@ async function make(ctx) {
             const ix = await rs.index(v.car);
             const e = ix.trips[v.trip];
             const end = isNum(v.end) ? v.end : v.received_last;
-            if (e && sameBasis(e.basis, b)) {
+            // a report from before 0.50.0 of a trip whose clock ran years ahead: it stands before all others (trips.js clockOk)
+            const ahead = e && e.sort > now + DAY && v.sortKey < e.sort;
+            if (e && sameBasis(e.basis, b) && !ahead) {
                 if (e.tg_skip === 'bridge_off' && !e.queued && isNum(end) && now - end <= DAY && d.tg) {
                     if (bridgeOn === null) { const bs = await rs.readTgStatus(); bridgeOn = !!(bs && bs.on === true); }
                     if (bridgeOn) again.push(v);
@@ -990,6 +1000,19 @@ async function make(ctx) {
         return mem && cfg.now() < mem.exp ? mem : null;
     }
 
+    /** Everybody out (logins.js): the chat, which the bridge tells so, and a code that waits. Rejects when it could not be written. */
+    async function closeChat() {
+        const d = await ensureDirs(), chat = await rs.readTgChat();
+        if (!d.tg) { if (chat && isNum(chat.chat_id)) throw Object.assign(new Error('tg'), { code: 'nodir' }); mem = null; return; }
+        const c = await control(), bst = await rs.readTgState(), n = bst && bst.applied && isNum(bst.applied.unbind_n) ? bst.applied.unbind_n : 0;
+        mem = null;
+        c.unbind_n = Math.max(isNum(c.unbind_n) ? c.unbind_n : 0, n) + 1;
+        c.unbind_why = 'closed';
+        c.bind = null;
+        await rs.writeControl(c);
+        log.info('tg_action', { kind: 'closed', n: c.unbind_n });
+    }
+
     async function action(req, res, name) {
         const d = await ensureDirs();
         if (!d.tg) return H.redirect(res, '/tg?m=nodir');
@@ -1011,6 +1034,7 @@ async function make(ctx) {
             }
             if (name === 'unbind') {
                 c.unbind_n = next(c.unbind_n, ap.unbind_n);
+                delete c.unbind_why;
                 await rs.writeControl(c);
                 mem = null;
                 log.info('tg_action', { kind: 'unbind', n: c.unbind_n });
@@ -1059,7 +1083,8 @@ async function make(ctx) {
         nav: [{ href: '/car', label: 'Состояние' }, { href: '/papers', label: 'Документы' }, { href: '/records', label: 'Рекорды' }, { href: '/tg', label: 'Telegram' }],
         tripBox: (car, trip, view) => pages.tripBox(car, trip, view),
         // the same as data for the new page (lib/ui_web.js), and for the phone app (lib/app_web.js); up: the app's alone
-        data: Object.assign({}, pages.data, { page: paperPage, odo, health, healthMark, carCard, carIds: () => rs.cars(), faults: (car) => bmw.faults(car), up: { known: ups.known, state: ups.state, page: ups.page, send: ups.send, say: ups.say, said: ups.said, sayState: ups.sayState, rows: ups.rows }, change: appChange }),
+        data: Object.assign({}, pages.data, { page: paperPage, odo, health, healthMark, carCard, carIds: () => rs.cars(), faults: (car) => bmw.faults(car), up: { known: ups.known, state: ups.state, page: ups.page, send: ups.send, say: ups.say, said: ups.said, sayState: ups.sayState, rows: ups.rows, phones: ups.phones }, change: appChange }),
+        closeChat,
         async start() { schedule(firstMs); schedulePrices(); dtc.refresh(); },
         async close() {
             closed = true;

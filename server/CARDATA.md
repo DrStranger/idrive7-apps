@@ -155,7 +155,8 @@ data/cardata/                 the receiver's folder, mounted into cardata
 data/reports/bmw_said.json    R  what Telegram was told last of each kind, and at which odometer the car was last seen locked, or with nothing open
 data/reports/bmw_car.json     R  { v, mark, car }: which of the cars here is the one that BMW tells of (HEALTH.md «Whose card is BMW's?»)
 data/reports/bmw_faults.json  R  { v, car, at, n, whole, base, seen: { '<address>:<CODE>': { first, last, gone, old?, back?, backs? } } }: since when each entry is there
-data/faults/<car>.json        R  the same as the car read it itself, with the units that answered and the last clear («What the car reads itself»)
+data/faults/<car>.json        R  the same as the car read it itself, with the units that answered and the last clear («What the car reads itself»). Both: a clock of ours that is
+                                 behind drops nothing of them (0.50.0), a broken one is kept as <file>.bad
 data/dtc/in/                  O  the owner's: dtc_db.pack, diagnostic-full.ru.json («The owner's own texts»); data/dtc/ru.idx is ours, made from them
 bmw-keys/                     mounted into cardata alone, as /keys; not under data/: neither the receiver nor the backup has it
   keep.json                   C  0600: the tokens, the account's number, the VIN, our container's id, the pending code, the ledgers. keep.json.bad: the last broken one

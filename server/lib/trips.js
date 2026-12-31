@@ -4,7 +4,8 @@
  *
  *  - segSummary(parsed): at upload, from one parsed segment, the small summary kept in its seg/SSSSSS.json (API.md
  *    "Storage"): meta, per-column n/min/max/last, distance by the speed, moving time, a 1 s min/max series of every
- *    numeric column, the GPS points (one per second at most, only real samples by the 'fresh' mask), a G-G histogram.
+ *    numeric column (coarser, with its `step` in s, when it would be over CELLS_MAX), the GPS points (one per second
+ *    at most, only real samples by the 'fresh' mask; at most GPS_MAX), a G-G histogram.
  *    The trip page reads only these files, never the rows, so memory stays the same for a 3 h trip as for 3 min.
  *  - tripMerge / tripRebuild: trip.json, the trip's derived summary, updated per segment or rebuilt from the seg/*.json.
  *  - tripView: what the pages show (start, duration, missing segments, the clock).
@@ -16,13 +17,17 @@
 const zlib = require('zlib');
 const util = require('util');
 const F = require('./format');
+const { unpacking } = require('./turn');
 
 const gunzip = util.promisify(zlib.gunzip);
 
-const SERIES_MAX = 4000;        // 1 s buckets in one segment, at most (a broken mono_ms never makes a huge array)
+const SERIES_MAX = 4000;        // seconds of one segment in its series, at most (a broken mono_ms never makes a huge array)
+const CELLS_MAX = 16384;        // buckets x numeric columns of one segment: over it a bucket is longer than 1 s (a car's minute of 125 columns: 7500)
+const GPS_MAX = 2000;           // GPS points of one segment and source: over it every second one goes
 const GG_RANGE = 1.5;           // the G-G grid spans -1.5 .. +1.5 g ...
 const GG_N = 40;                // ... in 40 x 40 cells
 const MOVING_KMH = 3;
+const AHEAD_MS = 86400000;       // a start this much later than the receipt is no start (clockOk)
 const GAP_MS = 1000;            // rows further apart than this are a gap for the distance and the moving time
 const MAX_GPS_MPS = 200;        // GPS jumps faster than this are dropped
 
@@ -72,7 +77,9 @@ function segSummary(p, info) {
         if (r[0] !== '') { const u = Number(r[0]); if (utc0 === null) utc0 = u; utc1 = u; }
     });
     const b0 = Math.floor(monoMin / 1000);
-    const nb = Math.max(1, Math.min(SERIES_MAX, Math.floor(monoMax / 1000) - b0 + 1));
+    const secs = Math.max(1, Math.min(SERIES_MAX, Math.floor(monoMax / 1000) - b0 + 1));
+    const step = Math.max(1, Math.ceil(secs * kinds.filter((k) => k === 'num' || k === 'auto').length / CELLS_MAX));      // s in a bucket
+    const nb = Math.ceil(secs / step);
     let dist = 0, moving = 0, prevM = null, prevV = null, hasSpeed = false;
     const gps = { pos: [], gnss: [] };
     const gpsM = { pos: 0, gnss: 0 };
@@ -106,7 +113,7 @@ function segSummary(p, info) {
         const r = rows[ri];
         const m = Number(r[1]);
         const b = Math.floor(m / 1000);
-        const bi = Math.min(nb - 1, Math.max(0, b - b0));
+        const bi = Math.min(nb - 1, Math.max(0, Math.floor((b - b0) / step)));
         for (let j = F.LEAD_COLS.length; j < W; j++) {
             const s = r[j];
             if (s === '') continue;
@@ -161,6 +168,7 @@ function segSummary(p, info) {
             }
         }
     }
+    ['pos', 'gnss'].forEach((src) => { while (gps[src].length > GPS_MAX) gps[src] = gps[src].filter((pt, i, a) => i % 2 === 0 || i === a.length - 1); });
     // the series, compact: {v} when every bucket's min is its max, else {lo, hi}
     const c = {};
     Object.keys(ser).forEach((k) => {
@@ -190,7 +198,7 @@ function segSummary(p, info) {
         moving_ms: moving,
         has_speed: hasSpeed,
         gps_m: { pos: Math.round(gpsM.pos * 10) / 10, gnss: Math.round(gpsM.gnss * 10) / 10 },
-        series: { b0, nb, c },
+        series: step > 1 ? { b0, nb, step, c } : { b0, nb, c },
         gps_n: { pos: gps.pos.length, gnss: gps.gnss.length },
         gps,
         gg,
@@ -274,17 +282,25 @@ function tripRebuild(car, trip, list) {
 }
 
 /**
- * The offset (utc - mono, ms) for segment i of segs (sorted by seq): its own when its clock was set, else the nearest
+ * Was the car's clock set when it wrote this segment? A segment that begins more than a day after it came here was written by a wrong clock,
+ * which is as good as none: a trip of the year 2999 would be the newest for ever.
+ */
+function clockOk(s) {
+    return s.clock === 'ok' && isNum(s.off_ms) && !(isNum(s.mono0) && isNum(s.received) && s.mono0 + s.off_ms > s.received + AHEAD_MS);
+}
+
+/**
+ * The offset (utc - mono, ms) for segment i of segs (sorted by seq): its own when its clock was set (clockOk), else the nearest
  * segment's of the same boot whose clock was set (the earlier one on a tie); null when there is none.
  */
 function offFor(segs, i) {
     const s = segs[i];
     if (!s) return null;
-    if (s.clock === 'ok' && isNum(s.off_ms)) return s.off_ms;
+    if (clockOk(s)) return s.off_ms;
     let best = null, bestD = Infinity;
     for (let j = 0; j < segs.length; j++) {
         const o = segs[j];
-        if (j === i || o.clock !== 'ok' || !isNum(o.off_ms) || o.boot !== s.boot) continue;
+        if (j === i || !clockOk(o) || o.boot !== s.boot) continue;
         const d = Math.abs(o.seq - s.seq);
         if (d < bestD) { bestD = d; best = o.off_ms; }
     }
@@ -312,8 +328,8 @@ function tripView(t) {
     const end = last && isNum(offN) && isNum(last.mono1) ? Math.round(last.mono1 + offN) : null;
     const gpsDist = t.gps_pos > 0 ? t.gps_m.pos : t.gps_m.gnss;
     const by = t.by ? { by: t.by } : {};
-    const allOk = segs.every((s) => s.clock === 'ok');
-    const anyOk = segs.some((s) => s.clock === 'ok');
+    const allOk = segs.every(clockOk);
+    const anyOk = segs.some(clockOk);
     return Object.assign({
         car: t.car, trip: t.trip, start, end,
         duration_ms: first && last && isNum(first.mono0) && isNum(last.mono1) ? Math.max(0, last.mono1 - first.mono0) : 0,
@@ -456,18 +472,25 @@ function metaHas(input, k) {
 
 /**
  * Each primary segment of the trip, parsed (parseSeg), in seq order: fn(parsed, entry, off) per segment. readGz(seq)
- * -> Buffer. A segment that can no longer be read or parsed is skipped. Stops when fn returns false.
+ * -> Buffer. A segment that can no longer be read or parsed is skipped. Stops when fn returns false. Each is unpacked
+ * in its turn (turn.js). hold: fn is a part of the turn, so nothing else is unpacked while it has the rows; only for
+ * an fn that waits for nobody (never one that writes to a client).
  */
-async function eachSegment(t, readGz, unzipMax, fn) {
+async function eachSegment(t, readGz, unzipMax, fn, hold) {
     for (let i = 0; i < t.segs.length; i++) {
         const e = t.segs[i];
-        let p = null;
-        try {
-            const text = await gunzip(await readGz(e.seq), { maxOutputLength: unzipMax });
-            p = parseSeg(text, { maxBytes: unzipMax });
-        } catch (err) { p = null; }
-        if (!p || !p.ok) continue;
-        const go = await fn(p, e, offFor(t.segs, i));
+        const off = offFor(t.segs, i);
+        let p = await unpacking.run(async () => {
+            let q = null;
+            try {
+                const text = await gunzip(await readGz(e.seq), { maxOutputLength: unzipMax });
+                q = parseSeg(text, { maxBytes: unzipMax });
+            } catch (err) { q = null; }
+            if (!q || !q.ok) return null;
+            return hold ? { go: await fn(q, e, off) } : q;
+        });
+        if (!p) continue;
+        const go = hold ? p.go : await fn(p, e, off);
         p = null;
         if (go === false) return;
     }

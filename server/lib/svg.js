@@ -56,11 +56,11 @@ class Fold {
         const want = keys ? keys.filter((k) => series.c[k]) : Object.keys(series.c);
         want.forEach((k) => {
             const c = series.c[k];
-            const lo = c.v || c.lo, hi = c.v || c.hi;
+            const lo = c.v || c.lo, hi = c.v || c.hi, step = series.step || 1;
             if (!Array.isArray(lo) || !Array.isArray(hi)) return;
             for (let i = 0; i < lo.length; i++) {
                 if (typeof lo[i] !== 'number' || typeof hi[i] !== 'number') continue;
-                this.add(k, (series.b0 + i) * 1000, lo[i], hi[i]);
+                for (let s = 0; s < step; s++) this.add(k, (series.b0 + i * step + s) * 1000, lo[i], hi[i]);
             }
         });
     }
