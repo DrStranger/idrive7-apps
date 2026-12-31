@@ -68,6 +68,7 @@ const OK_BODY = 16 * 1024;                                       // 100 ids with
 const SAY_BODY = 16 * 1024;                                      // 1000 characters, every one written as \uXXXX
 const SET_BODY = 256 * 1024;                                    // 60 lines of two names each, every letter written as \uXXXX
 const CHANGES = 60, CHANGES_MS = 60000;                         // of papers by hand, a phone (cfg.appChanges: a test's)
+const TAKEN = 30, TAKEN_TELL = 10, DAY_MS = 86400000;            // papers deleted (and, counted apart, marks taken back) by a phone in 24 hours; from the 10th on Telegram says so once
 const MARKS = ['done', 'checked', 'interval', 'hide', 'mute', 'undo'];     // of the table of the car's state (health.js), for the log
 const FLY_PHONE = 1, FLY_ALL = 2;                               // pages in flight: a phone sends them one by one
 const UP_IDLE_MS = 60000;                                       // a page whose body stops coming: its socket goes after a minute of silence (cfg.upIdleMs: a test's)
@@ -108,6 +109,7 @@ async function make(ctx) {
     const flying = new Map(), refusedAt = new Map();        // phone id -> its pages in flight; a refusal's word -> when it was logged last
     let flight = 0;                                         // pages in flight in all
     const sending = new Set();                              // the phones with a «send» or a «say» in the reports' queue
+    const taken = new Map();                                // kind + phone id -> the times of what it deleted or took back
     const changes = new Map();                              // phone id -> the times of its last changes of papers
 
     /** The uploads hear of every change: what a phone that is out left behind goes. */
@@ -466,6 +468,21 @@ async function make(ctx) {
         return 0;
     }
 
+    /** What a phone took away for good within a day, a kind: a key in the wrong hands must not empty the history unseen. -> seconds until one more, 0: now. */
+    function takenWait(kind, id) {
+        const now = cfg.now(), list = (taken.get(kind + id) || []).filter((t) => now - t < DAY_MS && t <= now);
+        taken.set(kind + id, list);
+        return list.length < TAKEN ? 0 : Math.max(1, Math.ceil((list[0] + DAY_MS - now) / 1000));
+    }
+    function took(kind, p) {
+        const list = taken.get(kind + p.id) || [];
+        list.push(cfg.now());
+        taken.set(kind + p.id, list);
+        if (list.length !== TAKEN_TELL) return;
+        log.warn('phone_takes', { kind, n: list.length });
+        if (ctx.notify) ctx.notify({ kind: 'taken', what: kind, n: list.length, max: TAKEN, device: p.name, at: cfg.now() });
+    }
+
     /**
      * A POST of paper/*: the phone, its pace, the JSON; run(data, body, phone) -> { status, error, retry, after, known, n, more: members of the answer }.
      * check(body): it is a request of this kind at all.
@@ -498,7 +515,13 @@ async function make(ctx) {
         const r = await d.change.set(j.id, j.rev, j.set);
         return Object.assign({}, r, { more: Object.assign({}, r.field === undefined ? {} : { field: r.field }, r.paper ? { paper: shape(r.paper) } : {}, r.status === 200 ? { health: r.health } : {}) });
     });
-    const paperDelete = paperPost('delete', BODY_MAX, (j) => isPaper(j.id), async (d, j) => { const r = await d.change.remove(j.id); return Object.assign({}, r, r.status === 200 ? { more: { health: r.health } } : {}); });
+    const paperDelete = paperPost('delete', BODY_MAX, (j) => isPaper(j.id), async (d, j, p) => {
+        const wait = takenWait('paper', p.id);
+        if (wait) return { status: 429, error: 'too_many_changes', retry: 'backoff', after: wait };
+        const r = await d.change.remove(j.id);
+        if (r.status === 200) took('paper', p);
+        return Object.assign({}, r, r.status === 200 ? { more: { health: r.health } } : {});
+    });
     /** His words about a paper: Claude reads it again. The bounds are those of a «send», and so is the turn: one in flight a phone, two in all. */
     const paperSay = paperPost('say', BODY_MAX * 2, (j) => isPaper(j.id) && typeof j.say === 'string' && UP_RE.test(j.say) && typeof j.text === 'string', async (d, j, p) => {
         if (await d.up.known(j.say)) return { status: 200, known: true };
@@ -526,8 +549,9 @@ async function make(ctx) {
         if (!stays(res, p)) return undefined;
         let j = null;
         try { j = JSON.parse(b.buf.toString('utf8')); } catch (e) { j = null; }
-        const wait = pace(p.id), what = fn === 'carCard' ? 'card' : j && typeof j === 'object' && MARKS.indexOf(j.do) >= 0 ? j.do : null;
+        const what = fn === 'carCard' ? 'card' : j && typeof j === 'object' && MARKS.indexOf(j.do) >= 0 ? j.do : null, wait = pace(p.id) || (what === 'undo' ? takenWait('mark', p.id) : 0);
         const out = wait ? { status: 429, error: 'busy', retry: 'backoff', after: wait } : await r.data[fn](new URL(req.url, 'http://receiver').searchParams.get('car'), j);
+        if (what === 'undo' && out.status === 201) took('mark', p);
         const error = out.error || (out.body && out.body.error) || null, f = Object.assign({ ip }, what ? { kind: what } : {});
         if (!error) log.info('app_health', Object.assign(f, { result: out.body.known ? 'known' : 'ok' }));
         else {

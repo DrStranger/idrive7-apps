@@ -545,7 +545,7 @@ function noteMaker(cfg, log) {
     const p2 = (n) => String(n).padStart(2, '0');
     const when = (ms) => { const p = clock.parts(ms); return p2(p.d) + '.' + p2(p.mo) + ' в ' + p2(p.h) + ':' + p2(p.mi); };
     async function note(ev) {
-        const kind = ev && ev.kind === 'storm' ? 'storm' : 'login';
+        const kind = ev && (ev.kind === 'storm' || ev.kind === 'taken') ? ev.kind : 'login';
         try {
             const st = await rs.readTgStatus();
             if (!st || st.on !== true) return;
@@ -555,6 +555,7 @@ function noteMaker(cfg, log) {
             const dev = ev.device && ev.device !== 'unknown' ? String(ev.device).slice(0, 40).toWellFormed() : 'неизвестное устройство';
             const text = kind === 'storm'
                 ? 'Много неверных попыток входа на сайт: больше ' + Math.max(0, Number(ev.n) - 1 || 0) + ' за час. Открытые входы работают. Если пароль простой, смените его на сервере (README, раздел «Пароль»).'
+                : ev.kind === 'taken' ? 'Телефон ' + dev + ' за сутки ' + (ev.what === 'mark' ? 'отменил отметок в «Состоянии»: ' : 'удалил документов: ') + ev.n + '. Больше ' + ev.max + ' в сутки сервер ему не даст. Если это не вы, отключите телефон на странице «Машины».'
                 : ev.kind === 'phone' ? 'Подключён телефон: ' + dev + ', ' + when(isFinite(ev.at) ? ev.at : now) + '. Если это были не вы, отключите его на странице «Машины».'
                 : 'Вход на сайт: ' + dev + ', ' + when(isFinite(ev.at) ? ev.at : now) + '. Если это были не вы, смените пароль на сервере (README, раздел «Пароль»).';
             await rs.enqueue({ id: 'auth-' + kind + '-' + now + '-' + crypto.randomBytes(3).toString('hex'), kind, text, silent: false, created: now });

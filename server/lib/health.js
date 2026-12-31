@@ -705,6 +705,18 @@ function cleanMarks(v) {
 }
 
 /**
+ * The marks with some more, at most TH.marks: when they are too many the oldest «Больше не спрошу» go (a question may come again), never a work, a term or
+ * «не меняли» that he wrote down: null then, and he is told.
+ */
+function fit(list, more) {
+    const all = list.concat(more), over = all.length - TH.marks;
+    if (over <= 0) return all;
+    const can = list.filter((m) => m.do === 'hide' && !m.rows && m.ask && m.ask.indexOf(NEVER) !== 0).slice(0, over);
+    return can.length < over ? null : all.filter((m) => can.indexOf(m) < 0);
+}
+const FULL_RU = 'Отметок уже ' + TH.marks + ', больше не помещается: отмените лишние';
+
+/**
  * One request of the app. c: { now, T: the table as it is, papers: the ids of the car's papers, again: (marks) => count() with them }.
  * The same id once more is «known» and changes nothing. `rev` is old only for the rows that were marked since: a paper that came meanwhile, or
  * a mark of another row, is no reason to refuse.
@@ -729,7 +741,11 @@ function mark(marks, body, c) {
     const one = get('row'), rows = one !== null ? [one] : get('rows'), x = { id: body.id, n: marks.n + 1, at: c.now, do: what };
     let keep = null;
     if (what === 'hide' && rows === null && like(ASK_RE, get('ask')) && body.ask.indexOf(CHANGED) === 0) return fine(201, null, 'Когда меняли? Откройте строку в таблице и отметьте «сделано» с датой');
-    if (what === 'hide' && rows === null && like(ASK_RE, get('ask'))) return fine(201, seen(Object.assign({}, marks, { list: marks.list.concat([markOf(Object.assign(x, { ask: body.ask }))]).slice(-TH.marks) })), body.ask.indexOf(NEVER) === 0 ? 'Записал: не меняли' : 'Больше не спрошу', { mark: body.id });
+    if (what === 'hide' && rows === null && like(ASK_RE, get('ask'))) {
+        const list = fit(marks.list, [markOf(Object.assign(x, { ask: body.ask }))]);
+        if (!list) return bad('row', FULL_RU);
+        return fine(201, seen(Object.assign({}, marks, { list })), body.ask.indexOf(NEVER) === 0 ? 'Записал: не меняли' : 'Больше не спрошу', { mark: body.id });
+    }
     if (!rowsOk(rows, what === 'interval' ? 8 : 4)) return no(404, 'no_row');
     if (stale(rows)) return no(409, 'changed', { health: c.T.answer });
     x.rows = rows.slice();
@@ -772,7 +788,9 @@ function mark(marks, body, c) {
     const put = [];
     sets.forEach((s) => { for (let i = 0; i < s.rows.length; i += 4) put.push(Object.assign({}, s, { id: partId(x.id, put.length), rows: s.rows.slice(i, i + 4) })); });
     const same = [].concat(...put.map((y) => marks.list.filter((m) => what !== 'done' && what !== 'checked' && m.do === what && m.rows && m.rows.join() === y.rows.join()).slice(0, -4)));
-    const next = seen(Object.assign({}, marks, { list: marks.list.filter((m) => same.indexOf(m) < 0).concat(put.map(markOf)).slice(-TH.marks) })), name = rows.map((r) => Rows.row(r).short).join(', ');
+    const list = fit(marks.list.filter((m) => same.indexOf(m) < 0), put.map(markOf));
+    if (!list) return bad('row', FULL_RU);
+    const next = seen(Object.assign({}, marks, { list })), name = rows.map((r) => Rows.row(r).short).join(', ');
     const said = what === 'hide' ? (x.on ? 'Убрал из таблицы: ' : 'Вернул в таблицу: ') + name : what === 'mute' ? (x.on ? 'Не буду напоминать: ' : 'Буду напоминать: ') + name : what === 'checked' ? 'Записал, проверено: ' + name : null;
     if (said) return fine(201, next, said, { mark: x.id });
     if (what === 'interval') return fine(201, next, rows.length === 1 ? termSaid(x.km === null && x.months === null ? 'Вернул как было: ' : 'Записал: ', rows[0], c.again(next)) : x.km === null && x.months === null ? 'Вернул как было: ' + namesRu(rows) : 'Записал: ' + setRu(x) + (sets.length > 1 ? keep === 'km' ? ', по пробегу как было' : ', по времени как было' : ''), { mark: x.id });

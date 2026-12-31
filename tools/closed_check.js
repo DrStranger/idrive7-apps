@@ -11,15 +11,18 @@
  *      that cannot be written, and who comes in afterwards stays.
  *   3. The key is asked again when the body is in (phone and car); a good key goes on from an address that wrong keys have blocked.
  *   4. What a phone that is out left behind is gone, and one phone cannot use up what the others need.
+ *   5. A phone's key cannot empty the history in a minute, and the 1001st mark pushes out no work.
  */
 const fs = require('fs');
 const os = require('os');
 const http = require('http');
 const path = require('path');
 const crypto = require('crypto');
+const zlib = require('zlib');
 const { Writable, PassThrough } = require('stream');
 const ROOT = path.resolve(__dirname, '..');
 const at = (...p) => path.join(ROOT, ...p);
+const F = require(at('shared', 'rec_format.js'));
 const RC = require(at('tools', 'receiver_check.js'));
 const R = require(at('server', 'receiver.js'));
 const TG = require(at('server', 'tg', 'main.js'));
@@ -46,7 +49,7 @@ const auth = (k) => ({ authorization: 'Bearer ' + k });
 async function start(dir, env, over) {
     return R.start({
         env: RC.envFor(dir, Object.assign({ RECV_MIN_FREE: '0', RECV_TILES: 'off', RECV_DOMAIN: 'rec.example.test', RECV_TRUST_PROXY: '1', RECV_TOKENS: CAR + ':' + STATIC }, env)), sink: (l) => LOGS.push(l),
-        over: Object.assign({ now: () => NOW, scrypt: RC.SCRYPT_FAST, reportFirstMs: 100 * HOUR, reportPriceMs: 100 * HOUR }, over)
+        over: Object.assign({ now: () => NOW, scrypt: RC.SCRYPT_FAST, reportFirstMs: 100 * HOUR, reportPriceMs: 100 * HOUR, reportHook: (h) => { start.hook = h; } }, over)
     });
 }
 /** The CLI as he runs it, in this process: -> { code, out }. */
@@ -262,7 +265,7 @@ async function checkKeys() {
     is(got, posts.map((x) => x[0].split('?')[0] + ' 401 bad_token'), '3 «Отключить» while a body is on its way: 401 as for any key that is not in, nothing done');
     const up = path.join(dir, 'tg', 'in', 'up');
     is([fs.existsSync(up) ? fs.readdirSync(up) : [], fs.existsSync(path.join(dir, 'me.json'))], [[], false], '3 ... no page kept, no setting changed');
-    const zlib = require('zlib'), z = zlib.gzipSync('made up'), h = { 'content-type': 'application/gzip', 'x-car-id': CAR, 'x-log-name': 'app.log', 'x-sha256': crypto.createHash('sha256').update(z).digest('hex'), 'user-agent': 'cat-clusters/0.45.2' };
+    const z = zlib.gzipSync('made up'), h = { 'content-type': 'application/gzip', 'x-car-id': CAR, 'x-log-name': 'app.log', 'x-sha256': crypto.createHash('sha256').update(z).digest('hex'), 'user-agent': 'cat-clusters/0.45.2' };
     const held = slow(srv, '/api/v1/logs', Object.assign({}, h, auth(car)), z), sg = slow(srv, '/api/v1/segments', Object.assign({ 'x-rec-format': '1', 'x-trip-id': '20261216-0900-aaaa01', 'x-seq': '1' }, h, auth(car)), z);
     await sleep(150);
     await RC.formPost(srv, '/cars/revoke', { car: CAR, fp: sha(car).slice(0, 8) });
@@ -319,8 +322,64 @@ async function checkLeft() {
     await srv.close();
 }
 
+/* ======================= 5. what a phone may take away ======================= */
+
+/** A trip of 5 minutes ending at `end`, with a level, a range and an odometer. */
+async function drive(srv, name, end, odo) {
+    const n = 750, mono0 = 7200000, off = end - (mono0 + 300000), rows = [], held = {};
+    const vals = { speed_kmh: (t) => (t < 5 ? t * 10 : 50), range_km: () => 420, fuel_l: () => 35, odo_km: (t) => Math.round(odo[0] + (odo[1] - odo[0]) * Math.min(1, t / 290)) };
+    for (let i = 0; i < n; i++) {
+        const flags = new Array(F.KEYS.length).fill(false);
+        Object.keys(vals).forEach((k) => { const c = F.cell(k, vals[k](i * 0.4)); if (held[k] !== c) { held[k] = c; flags[F.INDEX[k]] = true; } });
+        const m = mono0 + i * 400;
+        rows.push([m + off, m, F.freshHex(flags, F.KEYS.length)].concat(F.KEYS.map((k) => held[k] || '')).join(','));
+    }
+    const meta = {
+        v: 1, car: CAR, trip: name, seq: 0, n: 1, final: true, why: 'end', app: '0.30.0', node: 'v8.16.2', boot: '3f1c2b9a-0000-4000-8000-0000000000b1', clock: 'ok', off_ms: off, tz_min: 60,
+        mono0, mono1: mono0 + (n - 1) * 400, rows: n, cols: F.KEYS.length + 3, upd: {}, lost: 0
+    };
+    const gz = zlib.gzipSync(Buffer.from(F.segmentText(meta, F.KEYS, rows))), r = await RC.upload(srv, STATIC, { gz, sha: sha(gz), meta });
+    if (r.status !== 201) throw new Error('upload ' + r.status + ' ' + r.text);
+}
+
+async function checkTaken() {
+    const dir = tmpDir(), H = require(at('server', 'lib', 'health.js')), rm = [], tg = path.join(dir, 'tg');
+    playBridge(dir);
+    fs.writeFileSync(path.join(tg, 'out', 'chat.json'), JSON.stringify({ chat_id: 111, bound_at: 1, bind_n: 1 }));
+    const srv = await start(dir), a = await phone(srv, 'made-up phone'), b = await phone(srv, 'b');
+    const notes = () => fs.readdirSync(path.join(tg, 'queue')).filter((f) => /^auth-taken/.test(f)).map((f) => readJ(path.join(tg, 'queue', f)).text);
+    for (let i = 0; i < 32; i++) { NOW += 2000; rm.push(await json(srv, 'paper/delete', a.k, { id: (1790000000000 + i) + '-1' })); }
+    const last = rm[31];
+    is([rm.slice(0, 30).every((r) => r.status === 200), rm[30].status, last.json && last.json.error, last.json && last.json.retry, Number(last.headers['retry-after']) > 80000, (await json(srv, 'paper/delete', b.k, { id: '1790000000000-1' })).status],
+        [true, 429, 'too_many_changes', 'backoff', true, 200], '5 30 papers deleted by one phone in a day, then it waits; the other phone goes on');
+    await until(() => notes().length > 0);
+    ok(notes().length === 1 && /made-up phone за сутки удалил документов: 10\. Больше 30/.test(notes()[0]), '5 ... Telegram says so once, at the 10th', notes());
+    NOW += DAY;
+    is((await json(srv, 'paper/delete', a.k, { id: '1790000000000-1' })).status, 200, '5 ... a day later it may again');
+
+    await drive(srv, '20261217-0900-aaa001', NOW - HOUR, [50000, 50004]);
+    NOW += MIN;
+    await start.hook.sweep();
+    const undo = [], T = async () => (await app(srv, 'health', a.k)).json;
+    for (let i = 0; i < 31; i++) {
+        NOW += 4000;
+        const m = hex(), r = await json(srv, 'health/mark', a.k, { id: m, rev: (await T()).rev, do: 'done', row: 'oil', date: '2026-11-1' + i % 10, km: 1000 + i });
+        undo.push([r.status, (await json(srv, 'health/mark', a.k, { id: hex(), rev: r.json.rev, do: 'undo', of: m })).status]);
+    }
+    ok(undo.slice(0, 30).every((x) => x.join() === '201,201') && undo[30].join() === '201,429', '5 marks: 30 taken back in a day, then 429; to add goes on', undo);
+    await srv.close();
+
+    const mk = (i, o) => Object.assign({ id: String(i).padStart(32, '0'), n: i, at: T0, on: true }, o), oil = (i) => mk(i, { do: 'done', rows: ['oil'], date: '2025-11-01', km: 30000 + i, paper: null, set: null, next: null });
+    const asks = (n) => ({ v: 1, n: 1000, list: Array.from({ length: 1000 }, (_, i) => (i < n ? mk(i + 1, { do: 'hide', rows: null, ask: (i + 1) + '-1:oil' }) : oil(i + 1))), seen: [], gone: [], told: [] });
+    const c = { now: T0, T: { answer: { today: '2026-12-16', odo: null, rows: [] }, S: { now: null } }, papers: [], again: () => c.T }, body = { id: hex(), rev: 1000, do: 'hide', ask: '5000-1:oil' };
+    const has = (m) => m && [m.list.length, m.list.filter((x) => x.do === 'done').length];
+    const full = H.mark(asks(0), body, c), one = H.mark(asks(1), body, c), work = H.mark(asks(1), { id: hex(), rev: 1000, do: 'mute', row: 'oil' }, c);
+    is([full.status, full.body.error, /1000/.test(full.body.text), full.marks, has(one.marks), has(work.marks)], [422, 'bad_value', true, null, [1000, 999], [1000, 999]],
+        '5 the 1001st mark: an old «Больше не спрошу» makes room, a work never; without one it is refused in words');
+}
+
 (async () => {
-    const only = process.argv.slice(2).filter((x) => /^\d$/.test(x)), all = [checkFarewell, checkClosing, checkKeys, checkLeft];
+    const only = process.argv.slice(2).filter((x) => /^\d$/.test(x)), all = [checkFarewell, checkClosing, checkKeys, checkLeft, checkTaken];
     for (let i = 0; i < all.length; i++) if (!only.length || only.indexOf(String(i + 1)) >= 0) { NOW = T0; await all[i](); }
     const text = LOGS.map((l) => (typeof l === 'string' ? l : JSON.stringify(l))).join('\n');
     ok(!/another-made-up-password|made_up_bot|"chat_id"/.test(text), 'the log has no password and no chat');

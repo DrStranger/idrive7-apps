@@ -898,9 +898,12 @@ Never a TLS-1.3-only ("modern") profile: the car's Node 8 has OpenSSL 1.0.2.
   `bmwgroup.com`). The place of the car is never asked, and thrown away if BMW sends it. The app's key reads the block too, with BMW's code while you connect; that code opens nothing without your login at BMW.
 - The phone app (APP.md): each phone has a key of its own, made on the phone and let in by a code from «Машины» (10 minutes, one phone); the server keeps
   only its SHA-256, and «Отключить» ends it at once. The key reads what the site shows and opens nothing else: not the site, not a car's API. Since 0.40.0 it
-  can also add papers (and with them a fuel price and service history), since 0.42.0 correct and delete them, and nothing more: it chooses no file name. A page is
+  can also add papers (and with them a fuel price and service history), since 0.42.0 correct and delete them, since 0.43.0 say something and change how it is talked to, mark works and terms in the table of the car's
+  state and take such marks back, since 0.45.0 fill in the car's card. Nothing else: it chooses no file name. A page is
   streamed to the disk with a cap, taken by its first bytes only, and what a stolen key could do is bounded: 30 papers a day for all phones, 20 not read yet,
-  256 MiB waiting, the month's Claude limit, 60 changes of papers a minute. A paper that it deletes is gone with its photos, but for your backup of `data/`.
+  256 MiB waiting, the month's Claude limit, 60 changes a minute, 30 deleted papers and 30 marks of the table taken back a day; from the 10th on Telegram
+  tells you once. A paper that it deletes is gone with its photos, but for your backup of `data/`: there is no bin, so take one (a deleted paper of the site is
+  gone in the same way).
 - Papers (PAPERS.md): what is sent to Anthropic is the photo or PDF, your words with it, the date and the currency, nothing of the trips;
   the place of the shot is taken out of a JPEG, PNG or WebP first, a PDF goes as it is. A photo is a stranger's file: its type is
   told by its bytes, its size is bounded, it is shown behind the login only, with `nosniff` and
