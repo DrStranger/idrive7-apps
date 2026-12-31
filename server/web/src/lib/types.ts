@@ -242,6 +242,8 @@ export type CarHealth = {
   car: string | null;
   /** older trips the server still counts after an update; above 0 the rest is of a part of the history only */
   counting: number;
+  /** what of the lists here lies in the files of their years */
+  older?: string[];
   tyres: {
     wheels: Record<Wheel, WheelHealth>;
     /** the trips with enough minutes at speed, oldest first; tripThere: false when the trip was deleted from the server */
@@ -483,7 +485,7 @@ export type Bmw = {
 };
 
 /** Reading the papers: why, in words, when it is off (on: false) or waits (on: true); month: «1,24 $ из 10 $»; seen: the bridge has told its state. */
-export type PapersState = { on: boolean; why: string | null; month: string | null; seen: boolean };
+export type PapersState = { on: boolean; why: string | null; month: string | null; seen: boolean; /** a group is bound: photos are taken from the app only */ group?: boolean };
 
 /** A receipt, a work order or another paper as Claude read it from a photo (server/PAPERS.md); the sums are ready texts. */
 export type Paper = {
@@ -525,7 +527,7 @@ export type Papers = {
   /** newest first */
   papers: Paper[];
   /** photos of the phone app that could not be read; absent: none */
-  unread?: { id: string; sentText: string; why: string; note: string | null; pages: { href: string; pdf: boolean }[] }[];
+  unread?: { id: string; sentText: string; why: string; note: string | null; pages: { href: string; pdf: boolean }[]; /** words, no photo */ said?: boolean }[];
 };
 
 export type Tg = {
@@ -587,12 +589,13 @@ export type Cams = {
     near: string;
     accept: null | { hide: true } | { kinds: { k: string; ru: string }[]; t: string; p: string; v: string; d: string; c: string };
   }[];
-  marksTotal: number;
+  /** null: they cannot be read now, which is not the same as none */
+  marksTotal: number | null;
   marksCars: { car: string; n: number }[];
   accepted: { id: string; car: string; typeRu: string; maxspeed: number; dir: string; ccRu: string; lat: number; lon: number }[];
   acceptedTotal: number;
   manual: { id: string; type: string; typeRu: string; unofficial: boolean; maxspeed: number; dir: string; cc: string; ccRu: string; note: string; lat: number; lon: number }[];
-  manualTotal: number;
+  manualTotal: number | null;
   hidden: { mark: string; car: string; typeRu: string; maxspeed: number; ccRu: string; lat: number; lon: number }[];
   packs: { set: string; serial: number | null; count: number | null; size: string; built: string }[];
   choices: { types: { k: string; ru: string }[]; modes: { mo: string; ru: string }[]; countries: { cc: string; ru: string }[] };
@@ -651,6 +654,12 @@ export type Keep = {
   why: string[];
   unknown: string[];
   aside: string[];
+  /** what the server put aside of a broken file, each since when; out: it is in no archive */
+  copies: { path: string; name: string; day: string; out: boolean }[];
+  /** the years of his lists that no page counts with any more */
+  older: string[];
+  /** the room for a car's logs */
+  logs: { mb: number; n: number };
   /** files that would go into the archive's folder unread/; checking: not all is looked at yet; text: why there would be no archive at all */
   unread: Unread & { checking: boolean; text: string | null };
   /** what lies in unread/ here: came with an archive */

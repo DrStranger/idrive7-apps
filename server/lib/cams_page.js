@@ -13,6 +13,7 @@ const SV = require('./svg');
 const PG = require('./pages');
 
 const esc = SV.esc;
+const { HELP } = require('./help');
 const TYPE_RU = { fixed: 'камера', red_light: 'красный свет', average_section: 'участок', mobile_zone: 'мобильная зона', zone: 'зона' };
 const MODE_RU = { warn: 'Предупреждать', zone: 'Только зона', off: 'Выключено' };
 const KIND_RU = { camera: 'здесь камера', not_here: 'камеры нет', mobile: 'мобильный пост' };
@@ -44,9 +45,9 @@ const MSG = {
     e_held_old: 'Пока страница была открыта, пришёл другой ответ. Посмотрите новые числа и решите ещё раз.',
     e_far: 'Конец участка дальше 300 км от начала. Проверьте координаты.',
     e_full: 'Слишком много своих записей (5000).',
-    e_write: 'Не удалось записать файл на сервере. Проверьте права: sudo chown -R 1000:1000 data',
-    e_read: 'Ничего не изменено: сервер не может прочитать файл с вашими записями (data/cams/in). Проверьте права: sudo chown -R 1000:1000 data',
-    e_broken: 'Файл с вашими записями камер на сервере испорчен. Он не удалён: после первого изменения лежит рядом, в папке data/cams/in, имя кончается на .bad.',
+    e_write: 'Не удалось записать на сервере. То, что было, цело. ' + HELP.rights,
+    e_read: 'Сервер сейчас не может прочитать ваши отметки, свои камеры или настройки камер. Они не пропали и не удалены, но здесь их не видно, и изменить ничего нельзя. ' + HELP.rights,
+    e_broken: 'Ваши отметки, свои камеры или настройки камер на сервере повреждены, и часть их здесь не видна. Они не удалены: повреждённую копию сервер хранит отдельно, её видно на странице «Данные». ' + HELP.broken,
     e_bad: 'Запрос не понят.'
 };
 const STALE_MS = 15 * 60000;
@@ -68,6 +69,11 @@ const mapLink = (lat, lon) => {
 const num = (v) => (typeof v === 'number' && isFinite(v) ? v : null);
 const ccName = (cc) => (S.BY_CC[cc] ? S.BY_CC[cc].ru : String(cc || '—'));
 const srcName = (id) => (id === 'own' ? 'свои' : S.SRC[id] ? id : String(id));
+/** What a source is, in words: its line in the table (which names the country); the bought ones have many countries. */
+const titleOf = (id, cc) => (id === 'osm' ? 'OpenStreetMap, ' + ccName(cc) : !S.SRC[id] ? ccName(cc) : S.SRC[id].kind === 'file' ? shortOf(S.SRC[id]) + ', ' + ccName(cc) : S.SRC[id].ru);
+const errRu = (code) => (/timeout/.test(code) ? 'источник не ответил вовремя' : /^http_/.test(code) ? 'источник ответил отказом' : code === 'too_big' || code === 'too_dense' ? 'источник прислал слишком много' : code === 'parse' ? 'ответ источника не разобрать' : /^(E|bad_|redirects)/.test(String(code)) ? 'до источника не достучаться' : 'источник не дал данных');
+/** Nothing of this file of his can be shown now: that is not the same as none. */
+const blind = (d, name) => !!d.trouble && d.trouble.files.indexOf(name + '.json') >= 0;
 const dirText = (b, bi) => (bi ? 'оба' : typeof b === 'number' ? b + '°' : '—');
 const fileSrcs = () => S.SOURCES.filter((s) => s.kind === 'file');
 const shortOf = (s) => String(s.short || s.id);
@@ -151,9 +157,9 @@ function model(d, m) {
     // the state line
     const sets = d.current ? d.current.sets : {};
     const main = sets.balkans || sets.rs || sets[Object.keys(sets).sort()[0]];
-    if (!d.on) lines.push({ tone: 'warn', text: 'Камеры выключены: в файле .env на сервере RECV_CAMS=off.' });
-    else if (!st || !(num(st.at) > 0)) lines.push({ tone: 'warn', text: 'Сборщик камер ещё не отвечал. На сервере: docker compose ps cams; docker compose logs cams' });
-    else if (d.now - st.at > STALE_MS) lines.push({ tone: 'warn', text: 'Сборщик камер не отвечает с ' + when(st.at) + '. На сервере: docker compose ps cams; docker compose logs cams' });
+    if (!d.on) lines.push({ tone: 'warn', text: 'Камеры выключены в настройках сервера. Как включить: README, раздел «Камеры».' });
+    else if (!st || !(num(st.at) > 0)) lines.push({ tone: 'warn', text: 'Сборщик камер ещё не отвечал. После первого запуска подождите минуту. ' + HELP.silent });
+    else if (d.now - st.at > STALE_MS) lines.push({ tone: 'warn', text: 'Сборщик камер не отвечает с ' + when(st.at) + '. Камеры в машине работают по прежней базе. ' + HELP.silent });
     else {
         const built = main ? Date.parse(main.built) : NaN;
         lines.push({ tone: '', text: (isFinite(built) ? 'База обновлена ' + when(built) : 'Пакетов ещё нет: сборщик собирает базу') +
@@ -168,7 +174,7 @@ function model(d, m) {
                 (num(job.since) > 0 ? ', с ' + when(job.since) : '') + '.' });
         }
     }
-    if (d.dirErr || (st && st.errors_dir)) lines.push({ tone: 'warn', text: 'Нет записи в data/cams. На сервере: sudo chown -R 1000:1000 data' });
+    if (d.dirErr || (st && st.errors_dir)) lines.push({ tone: 'warn', text: 'Сервер не может писать в папку камер. Прежняя база цела. ' + HELP.rights });
     // the country rule of the camera files changed (status.json country_rule): one line for a few days, nothing to press
     const cr = st && st.country_rule && typeof st.country_rule === 'object' ? st.country_rule : null;
     if (cr && num(cr.at) > 0 && d.now - cr.at < RULE_NOTE_MS) {
@@ -196,12 +202,12 @@ function model(d, m) {
         if (!j || typeof j !== 'object') return;
         const src = String(j.source || ''), cc = String(j.cc || '');
         if (j.held && typeof j.held === 'object' && S.HELD_RE.test(String(j.held.id)) && S.SRC[src] && S.CC_RE.test(cc)) {
-            att.push({ text: 'Источник ' + esc(src === 'osm' ? 'OSM' : src) + ', ' + esc(ccName(cc)) + ': было ' + nf(j.held.prev) + ', пришло ' + nf(j.held.count) + (HELD_RU[j.held.why] || '') + ' — новое не принято.', held: { source: src, cc, held: String(j.held.id) } });
+            att.push({ text: esc(titleOf(src, cc)) + ': было ' + nf(j.held.prev) + ', пришло ' + nf(j.held.count) + (HELD_RU[j.held.why] || '') + ' — новое не принято.', held: { source: src, cc, held: String(j.held.id) } });
         }
-        if (num(j.fails) >= 3) att.push({ text: 'Источник ' + esc(src) + ', ' + esc(ccName(cc)) + ': ошибка ' + nf(j.fails) + ' раз подряд (' + esc(String(j.err || '')) + '). Работает прежняя база.' });
+        if (num(j.fails) >= 3) att.push({ text: esc(titleOf(src, cc)) + ': ' + esc(errRu(j.err)) + ', ' + nf(j.fails) + ' ' + PG.plural(j.fails, 'раз', 'раза', 'раз') + ' подряд. Работает прежняя база, сборщик пробует сам.' });
         if (num(j.unfinished) >= 2 && !(job && job.key === k)) {
-            att.push({ text: 'Источник ' + esc(src === 'osm' ? 'OSM' : src) + ', ' + esc(ccName(cc)) + ': сборщик прерывался на этом задании ' + nf(j.unfinished) + ' ' + PG.plural(j.unfinished, 'раз', 'раза', 'раз') +
-                ' подряд (не хватило памяти или перезапуск). Следующая попытка — в обычный срок. На сервере: docker compose logs cams' });
+            att.push({ text: esc(titleOf(src, cc)) + ': сборщик прерывался на этом задании ' + nf(j.unfinished) + ' ' + PG.plural(j.unfinished, 'раз', 'раза', 'раз') +
+                ' подряд (не хватило памяти или перезапуск). Следующая попытка — в обычный срок. ' + HELP.journal });
         }
     });
     const ch = st && st.country_held && typeof st.country_held === 'object' ? st.country_held : {};
@@ -230,12 +236,11 @@ function model(d, m) {
                 ' и положите на сервер (README, «Купленная база»).' });
         }
         const prev = f.used === true ? 'работает прежняя база' : 'камеры ' + nm + ' не используются';
-        const folder = 'data/cams/in/paid/' + esc(String(s.dir || s.id));
         const x = f.stats && typeof f.stats === 'object' ? f.stats : {};
         const ov = x.over && typeof x.over === 'object' ? x.over : null;
-        if (f.dir_err === 'unsafe_dir') att.push({ text: '' + nm + ': ' + folder + ' — не обычная папка (ссылка?): файлы не читаются.' });
+        if (f.dir_err === 'unsafe_dir') att.push({ text: '' + nm + ': на месте папки с вашими файлами лежит что-то другое, файлы не читаются. Как исправить: README, «Купленная база».' });
         if (f.dir_err === 'unreadable') {
-            att.push({ text: '' + nm + ': сборщику не хватает прав на чтение ' + folder + ' или её файлов: набор не взят, ' + prev + '. На сервере дайте права — README, «Купленная база», шаг 3.' });
+            att.push({ text: '' + nm + ': сборщику не хватает прав на чтение ваших файлов: набор не взят, ' + prev + '. Как исправить: README, «Купленная база», шаг 3.' });
         }
         // the files are gone: what was wrong with them is no news (the line under «Источники» says «файлов нет»)
         if (f.state === 'none') return;
@@ -249,17 +254,17 @@ function model(d, m) {
         if (f.err === 'too_big' && ov && num(ov.max) > 0) {
             if (!cw || !beside) att.push({ text: over(ov, beside) + 'набор не взят, ' + prev + '.' });
         } else if (f.err === 'too_big') att.push({ text: '' + nm + ': файлы не прочитаны (слишком большие): ' + prev + '.' });
-        else if (f.err === 'unreadable') att.push({ text: '' + nm + ': файлы не прочитаны (нет прав на чтение): ' + prev + '. На сервере дайте права — README, «Купленная база», шаг 3.' });
+        else if (f.err === 'unreadable') att.push({ text: '' + nm + ': файлы не прочитаны (нет прав на чтение): ' + prev + '. Как исправить: README, «Купленная база», шаг 3.' });
         else if (f.err === 'not_asc') att.push({ text: '' + nm + ': ни один файл не похож на ' + esc(fmtOf(s)) + ': набор не взят, ' + prev + '.' });
         else if (f.err === 'cut') att.push({ text: '' + nm + ': файл ' + (NAME_OK.test(String(x.cut)) ? esc(x.cut) + ' ' : '') + 'обрезан (недокачан или недокопирован): набор не взят, ' + prev + '. Скопируйте файлы заново (README, «Купленная база»).' });
         else if (f.err === 'crashed') {
-            att.push({ text: '' + nm + ': сборщик прервался, читая этот набор (не хватило памяти?): камеры ' + nm + ' не используются. Ещё одна попытка — на сервере docker compose restart cams; ' +
-                'новый набор файлов сборщик возьмёт сам.' });
+            att.push({ text: '' + nm + ': сборщик прервался, читая этот набор (не хватило памяти?): камеры ' + nm + ' не используются. Новый набор файлов сборщик возьмёт сам, ' +
+                'а как попробовать этот ещё раз: README, «Купленная база».' });
         } else if (f.err === 'write') {
-            att.push({ text: '' + nm + ': набор взят не весь — не удалось записать в data/cams (кончилось место на диске или нет прав). Ещё попытка — через сутки, с новыми файлами ' +
-                'или после docker compose restart cams.' });
+            att.push({ text: '' + nm + ': набор взят не весь — не удалось записать (кончилось место на диске или нет прав). Ещё попытка — через сутки или с новыми файлами. ' +
+                'Быстрее: README, «Купленная база».' });
         } else if (f.err === 'borders') {
-            att.push({ text: '' + nm + ': на сервере повреждён или не найден файл границ стран (server/cams/borders.json): набор не взят, ' + prev + '. Обновите сервер заново (README, «Обновление»).' });
+            att.push({ text: '' + nm + ': на сервере повреждён или не найден файл границ стран: набор не взят, ' + prev + '. Обновите сервер заново (README, «Обновление»).' });
         } else if (typeof f.err === 'string' && f.err) att.push({ text: '' + nm + ': файлы не прочитаны (' + esc(f.err) + '): ' + prev + '.' });
         (Array.isArray(x.not_asc) ? x.not_asc : []).slice(0, 5).forEach((n) => { if (NAME_OK.test(String(n))) att.push({ text: '' + nm + ': файл ' + esc(n) + ' не похож на ' + esc(fmtOf(s)) + ' — пропущен.' }); });
         (Array.isArray(x.too_big) ? x.too_big : []).slice(0, 5).forEach((n) => { if (NAME_OK.test(String(n))) att.push({ text: '' + nm + ': файл ' + esc(n) + ' слишком большой — пропущен.' }); });
@@ -374,9 +379,9 @@ function render(d, m) {
     // 4. the car's marks
     const pending = d.marks.marks.filter((x) => x.state === 'pending').sort((a, b2) => b2.t - a.t);
     b += '<h2 id="mark">Отметки из машины</h2>';
-    if (!pending.length) b += '<p class="muted">Отметок нет. Машина пришлёт их, когда водитель нажмёт кнопку.</p>';
+    if (!pending.length) b += '<p class="muted">' + (blind(d, 'marks') ? 'Отметки сейчас не прочитать, они не пропали.' : 'Отметок нет. Машина пришлёт их, когда водитель нажмёт кнопку.') + '</p>';
     else {
-        b += '<div class="wrap"><table><tr><th>Когда</th><th>Что</th><th>Скорость</th><th>Ближайшая камера</th><th></th><th>Решение</th></tr>';
+        b += '<div class="wrap"><table><tr><th>Когда</th><th>Машина</th><th>Что</th><th>Скорость</th><th>Ближайшая камера</th><th></th><th>Решение</th></tr>';
         pending.slice(0, 200).forEach((x) => {
             const v = seenOf(d, x);
             const near = v && v.near && typeof v.near === 'object' ? v.near : null;
@@ -395,13 +400,14 @@ function render(d, m) {
                     ' курс <input name="d" size="4" value="' + (typeof x.hdg === 'number' ? x.hdg : '') + '"> страна <input name="c" size="2" value="' + (v && S.CC_RE.test(String(v.cc)) ? v.cc : '') +
                     '"> <button>Принять</button></form>';
             }
-            b += '<tr><td>' + esc(when(x.t)) + '</td><td>' + esc(KIND_RU[x.kind]) + '</td><td>' + nf(x.kmh) + ' км/ч</td><td>' + nearText + '</td><td>' + mapLink(x.lat, x.lon) + '</td><td>' + form +
+            b += '<tr><td>' + esc(when(x.t)) + '</td><td>' + esc(x.car) + '</td><td>' + esc(KIND_RU[x.kind]) + '</td><td>' + nf(x.kmh) + ' км/ч</td><td>' + nearText + '</td><td>' + mapLink(x.lat, x.lon) + '</td><td>' + form +
                 ' <form method="post" action="/cams/mark_reject">' + markIn(x) + '<button>Отклонить</button></form></td></tr>';
         });
         b += '</table></div>';
         if (pending.length > 200) b += '<p class="muted">Показаны 200 последних из ' + nf(pending.length) + '.</p>';
         markCars(pending).forEach((c) => {
-            b += '<form method="post" action="/cams/marks_reject"><input type="hidden" name="car" value="' + esc(c.car) + '"><button>Отклонить все от ' + esc(c.car) + ' (' + nf(c.n) + ')</button></form> ';
+            b += '<details><summary>Отклонить все от ' + esc(c.car) + ' (' + nf(c.n) + ')</summary><p>Отклонить ' + nf(c.n) + ' ' + PG.plural(c.n, 'отметку', 'отметки', 'отметок') + ' машины ' + esc(c.car) + '? Вернуть их к решению будет нельзя.</p>' +
+                '<form method="post" action="/cams/marks_reject"><input type="hidden" name="car" value="' + esc(c.car) + '"><button>Да, отклонить ' + nf(c.n) + '</button></form></details>';
         });
     }
 
@@ -416,7 +422,7 @@ function render(d, m) {
                 '"><button>Удалить</button></form></td></tr>';
         });
         b += '</table></div>';
-    } else b += '<p class="muted">Своих записей нет.</p>';
+    } else b += '<p class="muted">' + (blind(d, 'manual') ? 'Свои записи сейчас не прочитать, они не пропали.' : 'Своих записей нет.') + '</p>';
     const taken = markRecs(d);
     if (taken.length) {
         b += '<p>Камеры по отметкам из машины:</p><div class="wrap"><table><tr><th>Тип</th><th>Лимит</th><th>Направление</th><th>Страна</th><th></th><th></th></tr>';
@@ -530,7 +536,7 @@ function data(d, m) {
     const packs = md.names.map((s) => { const e = sets[s]; return { set: s, serial: num(e.serial), count: num(e.count), size: kb(e.bytes), built: when(Date.parse(e.built)) }; });
     return {
         message: md.message, lines: md.lines, attention: md.attention, files: md.files, dups: md.dups, footer: md.footer,
-        countries, sources, marks, marksTotal: pending.length, marksCars: markCars(pending), accepted, acceptedTotal: taken.length, manual, manualTotal: d.manual.items.length, hidden, packs,
+        countries, sources, marks, marksTotal: blind(d, 'marks') ? null : pending.length, marksCars: markCars(pending), accepted, acceptedTotal: taken.length, manual, manualTotal: blind(d, 'manual') ? null : d.manual.items.length, hidden, packs,
         choices: { types: S.TYPES.map((k) => ({ k, ru: TYPE_RU[k] })), modes: S.MODES.map((mo) => ({ mo, ru: MODE_RU[mo] })), countries: S.COUNTRIES.map((c) => ({ cc: c.cc, ru: c.ru })) }
     };
 }

@@ -520,6 +520,7 @@ export default function CarPage() {
         </Section>
       )}
       {data.bmw && !data.bmw.first && <BmwBlock b={data.bmw} busy={busy} act={act} />}
+      {data.older?.map((t) => <p key={t} className="text-faint mt-6 max-w-2xl text-xs">{t}</p>)}
     </div>
   );
 }

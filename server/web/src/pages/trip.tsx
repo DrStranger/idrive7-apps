@@ -36,7 +36,7 @@ function Report({ d }: { d: Trip }) {
   if (r.state !== 'ok') {
     return (
       <Section title="Отчёт">
-        <Note>{r.state === 'computing' ? ((r.counting ?? 0) > 1 ? 'Отчёт ещё не посчитан: он появится, когда до этой поездки дойдёт очередь.' : 'Отчёт считается: он появится здесь через минуту.') : 'Отчёт появится, когда придёт последний сегмент (или через ' + r.waitH + ' ч).'}</Note>
+        <Note>{r.state === 'computing' ? ((r.counting ?? 0) > 1 ? 'Отчёт ещё не посчитан: он появится, когда до этой поездки дойдёт очередь.' : 'Отчёт считается: он появится здесь через минуту.') : 'Отчёт появится, когда придёт конец записи (или через ' + r.waitH + ' ч).'}</Note>
         {r.state === 'computing' && (r.counting ?? 0) > 1 && <Counting n={r.counting} className="mt-2.5" />}
       </Section>
     );
@@ -46,9 +46,9 @@ function Report({ d }: { d: Trip }) {
   return (
     <Section title="Отчёт" sub={r.tg}>
       <div className="mb-8 space-y-2.5 empty:hidden">
-        {r.stale === 'segs' && <Note>Пришли ещё сегменты: отчёт скоро пересчитается.</Note>}
+        {r.stale === 'segs' && <Note>Пришла ещё часть записи: отчёт скоро пересчитается.</Note>}
         {(r.counting ?? 0) > 0 ? <Counting n={r.counting!} /> : r.stale === 'rules' && <Note>Отчёт скоро пересчитается.</Note>}
-        {r.partial && <Note>Часть сегментов не дошла: отчёт по тому, что есть.</Note>}
+        {r.partial && <Note>Часть записи не дошла: отчёт по тому, что есть.</Note>}
         {r.warnings.map((w, i) => (
           <Note key={i} tone="warn">
             {w}
@@ -219,10 +219,10 @@ export default function TripPage() {
 
       <div className="mt-6 space-y-2.5 empty:hidden">
         {!v.timeKnown && <Note tone="warn">Часы машины не были выставлены: время записи неизвестно, на графиках — минуты от начала.</Note>}
-        {v.timeKnown && v.clock === 'partial' && <Note>Часть сегментов записана до того, как машина выставила часы; их время досчитано по соседним.</Note>}
-        {v.missing.length > 0 && <Note tone="warn">Пропущены сегменты {ranges(v.missing)}.</Note>}
-        {v.lost > 0 && <Note tone="warn">Машина потеряла {v.lost} {plural(v.lost, 'сегмент', 'сегмента', 'сегментов')} этой поездки: на флеше кончилось место.</Note>}
-        {v.warn > 0 && <Note>В {v.warn} {plural(v.warn, 'сегменте', 'сегментах', 'сегментах')} были испорченные ячейки — они оставлены пустыми.</Note>}
+        {v.timeKnown && v.clock === 'partial' && <Note>Часть записи сделана до того, как машина выставила часы; их время досчитано по соседним.</Note>}
+        {v.missing.length > 0 && <Note tone="warn">Не хватает минут записи: {ranges(v.missing)}.</Note>}
+        {v.lost > 0 && <Note tone="warn">Машина потеряла {v.lost} {plural(v.lost, 'минуту', 'минуты', 'минут')} этой поездки: на флеше кончилось место.</Note>}
+        {v.warn > 0 && <Note>В {v.warn} {plural(v.warn, 'минуте', 'минутах', 'минутах')} записи были испорченные ячейки — они оставлены пустыми.</Note>}
       </div>
 
       {/* the readout: the trip's main figures, then the rest smaller */}
@@ -331,7 +331,7 @@ export default function TripPage() {
       <Others d={d} ax={ax} />
 
       <p className="text-faint mt-12 font-mono text-[11px]">
-        {d.trip} · {v.segs} {plural(v.segs, 'сегмент', 'сегмента', 'сегментов')}
+        {d.trip} · {v.segs} {plural(v.segs, 'минута', 'минуты', 'минут')}
         {v.variants ? ' · другие версии: ' + v.variants : ''} · {num(v.rows)} {plural(v.rows, 'строка', 'строки', 'строк')} · {bytes(v.bytes)}
         {v.app ? ' · ' + v.by + ' ' + v.app : ''}
         {isNum(v.lost) && v.lost ? ' · потеряно ' + v.lost : ''}
@@ -344,7 +344,7 @@ export default function TripPage() {
           gone="запись поездки, её отчёт, место в рекордах и отметки камер из неё, которые вы не приняли."
           stays={
             <>
-              принятые отметки камер, документы, файлы RaceBox и остальные поездки. Если список поездок или отметок камер на сервере когда-то портился, останется и его отложенная копия, в ней эта поездка может быть названа: копию видно на странице «Данные», удаляется она вместе с машиной.
+              принятые отметки камер, документы, файлы RaceBox и остальные поездки. Если какой-то список на сервере портился, останется и его отложенная копия, в ней эта поездка может быть названа: копию можно удалить на странице «Данные».
               {(d.copy || d.copies.length > 0) && (
                 <span className="mt-3 block text-white">
                   Эту дорогу записали два приложения. Вторая запись{' '}

@@ -42,6 +42,7 @@ const S = require('./svg');
 const IO = require('./report_io');
 const Files = require('./files');
 const R = require('./racebox');
+const { HELP } = require('./help');
 const Y = require('./racebox_sync');
 const M = require('./racebox_merge');
 const U = require('./racebox_upload');
@@ -71,7 +72,7 @@ const MSG = {
     too_big: 'Файл больше 40 МБ.', bad: 'Не похоже на выгрузку RaceBox (CSV или VBO).', no_file: 'Файл не выбран.',
     no_time: 'В файле нет времени GNSS: нечего сверять.', no_car: 'Сначала подключите машину на странице «Машины и сопряжение».',
     which_car: 'Выберите машину.', full: 'Места на диске сервера мало: файл не принят.', many: 'Файлов RaceBox у машины уже ' + FILES_MAX + ': удалите старые.',
-    error: 'Не получилось сохранить файл на сервере. Подробности: docker compose logs receiver', nodir: 'Нет доступа к папке data/racebox на сервере. На сервере: sudo chown -R 1000:1000 data'
+    error: 'Не получилось сохранить файл на сервере. Ваш файл на телефоне или компьютере цел, попробуйте ещё раз. ' + HELP.journal, nodir: 'У сервера нет доступа к папке с файлами RaceBox. Они целы, но новые не сохранить. ' + HELP.rights
 };
 const isNum = (v) => typeof v === 'number' && isFinite(v);
 const esc = S.esc;
@@ -549,7 +550,7 @@ async function make(ctx) {
         } catch (err) {
             await fsp.unlink(tmp).catch(() => {});
             log.error('racebox_merge', { car, rb_id: id, result: 'error', reason: err.code || 'error' });
-            return H.sendHtml(res, 500, ctx.ui.page('Ошибка', '<h1>Не получилось собрать файл</h1><p>Подробности: docker compose logs receiver</p>'));
+            return H.sendHtml(res, 500, ctx.ui.page('Ошибка', '<h1>Не получилось собрать файл</h1><p>Ваша запись цела. Попробуйте ещё раз через минуту. ' + HELP.journal + '</p>'));
         }
         if (!made) { await fsp.unlink(tmp).catch(() => {}); return ctx.ui.notFound(res); }
         let fh = null;

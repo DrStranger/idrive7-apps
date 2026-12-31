@@ -276,7 +276,7 @@ function misfit(b) {
 }
 const NONE = {
     state: 'none', first: false, busy: false,
-    note: { tone: 'info', title: 'Модуль BMW ещё не отвечал', text: 'На сервере: docker compose ps cardata; docker compose logs cardata. Если папок нет: mkdir -p data/cams/in data/tg data/cardata/in bmw-keys && sudo chown -R 1000:1000 data bmw-keys' },
+    note: { tone: 'info', title: 'Модуль BMW ещё не отвечал', text: 'После первого запуска подождите минуту. Как исправить: README, раздел «Часть сервера не отвечает».' },
     code: null, can: { connect: false, disconnect: false, refresh: false }, faults: null, car: null, foot: []
 };
 const CAN = (c, d, r) => ({ connect: !!c, disconnect: !!d, refresh: !!r });
@@ -556,7 +556,7 @@ async function checkWords() {
     fs.mkdirSync(s.out, { recursive: true });
     is([await s.bmw(), logs(s.n0).filter((l) => l.lvl !== 'info')], [NONE, []], '3 ... nor with its folder empty; a helper that never ran is nothing to warn of in the log');
     // 2: silent
-    is(await row(status({ at: NOW - 15 * MIN - 1 }), vals()), ['on', true, false, note('warn', 'Модуль BMW не отвечает с 24.12 18:26', 'Ниже то, что он успел узнать. На сервере: docker compose ps cardata; docker compose logs cardata'), CAN()],
+    is(await row(status({ at: NOW - 15 * MIN - 1 }), vals()), ['on', true, false, note('warn', 'Модуль BMW не отвечает с 24.12 18:26', 'Ниже то, что он успел узнать. Как исправить: README, раздел «Часть сервера не отвечает».'), CAN()],
         '3 a pulse older than 15 minutes: «Модуль BMW не отвечает с …», no button');
     const stale = await s.bmw();
     ok(stale.car && stale.car.tone === 'dim' && stale.car.head === 'Машина закрыта' && !stale.foot.length && stale.code === null, '3 ... the values are still shown, dimmed, without the lines under them', stale.car);
@@ -564,7 +564,7 @@ async function checkWords() {
     is([(await row(status({ at: NOW - 16 * MIN, state: 'off', why: 'no_id' })))[1], (await row(status({ at: NOW - 16 * MIN, state: 'wait', code: { user: CODE, link: LINK, exp: NOW + 4 * MIN } }))).slice(2, 5).map((x) => (x && x.title) || x), (await s.bmw()).code],
         [false, [false, 'Модуль BMW не отвечает с 24.12 18:26', CAN()], null], '3 ... a silent helper that was never set up stays a quiet line; one that showed a code shows none');
     // 3, 4: a press
-    const late = note('warn', 'Модуль BMW не взял запрос', 'Подождите минуту; если ничего не изменится, на сервере: docker compose logs cardata');
+    const late = note('warn', 'Модуль BMW не взял запрос', 'Подождите минуту. Если ничего не изменится: README, раздел «Часть сервера не отвечает».');
     is(await row(status({ state: 'ready' }), null, { connect_n: 1, at: NOW - 30000 }), ['ready', true, true, note('info', null, 'Запрашиваю код у BMW…'), CAN()], '3 a press of «Подключить BMW» not applied yet: «Запрашиваю код у BMW…», busy, no button');
     is(await row(status({ state: 'ready' }), null, { connect_n: 1, at: NOW - 30001 }), ['ready', true, true, late, CAN()], '3 ... not taken after 30 seconds: «Модуль BMW не взял запрос»');
     is(await row(status({ state: 'on', applied: { connect_n: 1 } }), vals(), { connect_n: 1, disconnect_n: 1 }), ['on', true, true, note('info', null, 'Отключаю…'), CAN()], '3 a press of «Отключить BMW»: «Отключаю…»');
@@ -577,20 +577,20 @@ async function checkWords() {
     is(await row(status({ state: 'off', why: 'no_id' })), ['off', false, false, note('info', null, 'BMW не подключён. Сервер может между поездками узнавать у BMW, закрыта ли машина, сколько топлива и какое давление в шинах. Как подключить: README, раздел «Данные BMW».'), CAN()],
         '3 off, no Client ID: one quiet line');
     const heldOff = await row(status({ state: 'off', why: 'no_id', kept: true })), others = [await row(status({ state: 'off', why: 'keys_dir', kept: true })), await row(status({ state: 'ready', kept: true }))];
-    is([heldOff[0], heldOff[1], heldOff[3].tone, heldOff[3].title, heldOff[4], others.map((x) => x[3].title)], ['off', true, 'warn', 'BMW выключен, но вход остался на сервере', CAN(false, true), ['Модуль BMW не может писать в папку bmw-keys', 'BMW ещё не подключён']],
+    is([heldOff[0], heldOff[1], heldOff[3].tone, heldOff[3].title, heldOff[4], others.map((x) => x[3].title)], ['off', true, 'warn', 'BMW выключен, но вход остался на сервере', CAN(false, true), ['Модуль BMW не может сохранить вход', 'BMW ещё не подключён']],
         '3 off, a login of BMW\'s still on the disk: said, with «Отключить BMW»');
-    is(await row(status({ state: 'off', why: 'bad_id' })), ['off', true, false, note('warn', 'Client ID вписан с ошибкой', 'В файле .env на сервере строка RECV_BMW_CLIENT_ID должна быть такой, как её показывает кабинет BMW CarData: буквы, цифры и дефисы, без кавычек и пробелов. Поправьте и выполните docker compose up -d'), CAN()],
+    is(await row(status({ state: 'off', why: 'bad_id' })), ['off', true, false, note('warn', 'Client ID вписан с ошибкой', 'Он должен быть таким, как его показывает кабинет BMW CarData: буквы, цифры и дефисы, без кавычек и пробелов. Как исправить: README, раздел «Данные BMW».'), CAN()],
         '3 off, a malformed Client ID');
-    is(await row(status({ state: 'off', why: 'keys_dir' })), ['off', true, false, note('warn', 'Модуль BMW не может писать в папку bmw-keys', 'На сервере: mkdir -p bmw-keys && sudo chown -R 1000:1000 bmw-keys, затем docker compose restart cardata'), CAN()], '3 off, the keys folder');
+    is(await row(status({ state: 'off', why: 'keys_dir' })), ['off', true, false, note('warn', 'Модуль BMW не может сохранить вход', 'У него нет доступа к своей папке. Как исправить: README, раздел «Нет доступа к файлам».'), CAN()], '3 off, the keys folder');
     // 8-14: ready
     const READY = [
         [null, 'info', 'BMW ещё не подключён', 'Нажмите «Подключить BMW»: сервер получит у BMW код, а вы подтвердите его на сайте BMW под своей учётной записью. Пароль от BMW серверу не нужен.'],
         ['expired', 'warn', 'Код не подтвердили вовремя', 'Он больше не действует. Нажмите «Подключить BMW» и получите новый.'],
         ['denied', 'warn', 'На сайте BMW подключение отклонили', 'Если это вышло случайно, нажмите «Подключить BMW» ещё раз.'],
-        ['refused', 'warn', 'BMW не выдал код', 'Проверьте в кабинете BMW CarData: Client ID в файле .env тот же, что там, и у него включены «CarData API» и «CarData Stream». Потом нажмите «Подключить BMW» ещё раз.'],
+        ['refused', 'warn', 'BMW не выдал код', 'Проверьте в кабинете BMW CarData: Client ID в настройках сервера тот же, что там, и у него включены «CarData API» и «CarData Stream». Потом нажмите «Подключить BMW» ещё раз.'],
         ['net', 'warn', 'BMW сейчас не отвечает', 'Попробуйте через несколько минут.'],
         ['often', 'warn', 'Кодов запрошено слишком много', 'Подождите час и нажмите «Подключить BMW».'],
-        ['changed', 'warn', 'Client ID в .env изменился', 'Прежний вход относился к другому Client ID, сервер его забыл. Нажмите «Подключить BMW».']
+        ['changed', 'warn', 'Client ID в настройках сервера изменился', 'Прежний вход относился к другому Client ID, сервер его забыл. Нажмите «Подключить BMW».']
     ];
     for (const x of READY) is(await row(status({ state: 'ready', why: x[0] })), ['ready', true, false, note(x[1], x[2], x[3]), CAN(1)], '3 ready, ' + x[0] + ': «' + x[2] + '», «Подключить BMW» alone');
     // 15, 16: the code
@@ -663,7 +663,7 @@ async function checkWords() {
     // the words of both warnings' line by the two switches, without a receiver each
     const words = Tx.make({ shortTime: () => '24.12 18:42', domain: '' });
     is([words.warns(true, false, true, true), words.warns(false, true, true, true), words.warns(false, false, true, false), words.warns(false, false, false, false), words.warns(true, false, false, false)],
-        ['Если машина простоит незакрытой 10 минут, сервер напишет в Telegram.', 'Если у машины что-то останется открытым на 10 минут, сервер напишет в Telegram.', 'Предупреждения в Telegram выключены в .env.', 'Предупреждения в Telegram выключены в .env.', NOWHERE],
+        ['Если машина простоит незакрытой 10 минут, сервер напишет в Telegram.', 'Если у машины что-то останется открытым на 10 минут, сервер напишет в Telegram.', 'Предупреждения в Telegram выключены в настройках сервера.', 'Предупреждения в Telegram выключены в настройках сервера.', NOWHERE],
         '3 the warnings\' line by the switches: one of the two, none, nowhere to warn');
     await s.end();
 }
@@ -866,8 +866,8 @@ async function checkButtons() {
         bmw_connect: 'Запросил код у BMW: он появится здесь через несколько секунд.', bmw_cancel: 'Подключение отменено.', bmw_disconnect: 'Отключаю BMW: сервер забудет вход через несколько секунд.',
         bmw_refresh: 'Спрашиваю BMW. Новые данные появятся через несколько секунд.', bmw_fresh: 'Данные уже свежие: BMW спрашивали меньше двух минут назад.',
         bmw_often: 'Кнопка «Обновить» на сегодня израсходована: BMW даёт 50 запросов в сутки. Сервер продолжит опрашивать сам.', bmw_limit: 'Запросы к BMW на сегодня кончились. Сервер спросит сам, когда BMW снова ответит.',
-        bmw_busy: 'Прошлая кнопка ещё выполняется. Подождите несколько секунд.', bmw_no: 'Сейчас так нельзя: обновите страницу.', bmw_noid: 'Сначала впишите RECV_BMW_CLIENT_ID в файл .env на сервере (README, раздел «Данные BMW»).',
-        bmw_down: 'Модуль BMW не отвечает, сейчас это не сделать. На сервере: docker compose ps cardata', bmw_nodir: 'Нет доступа к папке data/cardata на сервере. На сервере: mkdir -p data/cardata/in && sudo chown -R 1000:1000 data'
+        bmw_busy: 'Прошлая кнопка ещё выполняется. Подождите несколько секунд.', bmw_no: 'Сейчас так нельзя: обновите страницу.', bmw_noid: 'Сначала впишите Client ID в настройки сервера: README, раздел «Данные BMW».',
+        bmw_down: 'Модуль BMW не отвечает, сейчас это не сделать. Как исправить: README, раздел «Часть сервера не отвечает».', bmw_nodir: 'У сервера нет доступа к папке с данными BMW. Как исправить: README, раздел «Нет доступа к файлам».'
     };
     const said = {}, old = [];
     for (const m of Object.keys(MSG)) { said[m] = (await s.get('/ui/api/car?m=' + m)).json.message; old.push((await s.get('/car?old=1&m=' + m)).text.indexOf('<p class="box">' + MSG[m].replace(/&/g, '&amp;') + '</p>') > 0); }
@@ -1115,7 +1115,7 @@ async function checkWarn() {
     is(foots, [
         [['bmw-open-o61520.json'], 'skip off', 'queued', 'Если у машины что-то останется открытым на 10 минут, сервер напишет в Telegram.', [3]],
         [['bmw-lock-o61520.json'], 'queued', 'skip off', 'Если машина простоит незакрытой 10 минут, сервер напишет в Telegram.', [3]],
-        [[], 'skip off', 'skip off', 'Предупреждения в Telegram выключены в .env.', []],
+        [[], 'skip off', 'skip off', 'Предупреждения в Telegram выключены в настройках сервера.', []],
         [['bmw-lock-o61520.json', 'bmw-open-o61520.json'], 'queued', 'queued', 'Если машина простоит незакрытой или с чем-то открытым 10 минут, сервер напишет в Telegram.', [2, 2]]
     ], '6 RECV_BMW_WARN_LOCK, RECV_BMW_WARN_OPEN: each off keeps its message and says so under the block; without RECV_DOMAIN a message has no link line');
     const refusals = [];
@@ -1237,7 +1237,7 @@ async function checkAnswers() {
     ok(x.same && JSON.stringify(x.bmw) === JSON.stringify(NONE) && x.st.json.bmw === null && 'bmw' in x.st.json && quiet(x), '7 before the helper ever ran: `bmw` whole in /ui/api/car, /api/app/v1/car the same text, `state.bmw` null', [x.same, x.st.json.bmw]);
     ok(Object.keys(x.site.json).join() === 'message,cars,car,counting,tyres,fuel,service,faults,bmw' && /"service":null,"faults":null,"bmw":\{/.test(x.site.text), '7 ... `bmw` is the last key, after `service`', Object.keys(x.site.json).join());
     const tail = x.old.text.slice(x.old.text.indexOf('<main>'));
-    ok(/<p>Поездок пока нет[^<]*<\/p><p><a href="\/car\/health">Техсостояние<\/a>: [^<]*<\/p><p class="muted">По данным BMW<br>Модуль BMW ещё не отвечал\. На сервере: docker compose ps cardata; docker compose logs cardata\. Если папок нет: mkdir -p data\/cams\/in data\/tg data\/cardata\/in bmw-keys &amp;&amp; sudo chown -R 1000:1000 data bmw-keys<\/p><\/main>/.test(tail) &&
+    ok(/<p>Поездок пока нет[^<]*<\/p><p><a href="\/car\/health">Техсостояние<\/a>: [^<]*<\/p><p class="muted">По данным BMW<br>Модуль BMW ещё не отвечал\. После первого запуска подождите минуту\. Как исправить: README, раздел «Часть сервера не отвечает»\.<\/p><\/main>/.test(tail) &&
         tail.indexOf('<form') < 0 && tail.indexOf('<h2') < 0 && x.old.text.indexOf(REFRESH) < 0 && noScript(x), '7 the old page then: «По данным BMW» as one quiet line at the very bottom, no heading, escaped, no button, no refresh', tail.slice(0, 600));
     // off, never set up
     s.play(status({ state: 'off', why: 'no_id' }), state({}));
@@ -1308,7 +1308,7 @@ async function checkAnswers() {
     // the helper silent
     s.play(status({ at: NOW - HOUR }), vals());
     x = await all();
-    ok(x.same && x.old.text.indexOf(REFRESH) < 0 && main(x).indexOf('<p class="warn">Модуль BMW не отвечает с 24.12 17:42. Ниже то, что он успел узнать. На сервере: docker compose ps cardata; docker compose logs cardata</p>') > 0 && main(x).indexOf('<form') < 0 &&
+    ok(x.same && x.old.text.indexOf(REFRESH) < 0 && main(x).indexOf('<p class="warn">Модуль BMW не отвечает с 24.12 17:42. Ниже то, что он успел узнать. Как исправить: README, раздел «Часть сервера не отвечает».</p>') > 0 && main(x).indexOf('<form') < 0 &&
         main(x).indexOf('<span class="muted">Машина закрыта</span>') > 0 && main(x).indexOf('Поток BMW') < 0, '7 the helper silent: the warning with since when, the values grey, no line under them, no button', main(x).slice(0, 700));
     // the car's own part of the page is as it was
     await drive(s, '20261224-1500-cdw001', NOW - 3 * HOUR);

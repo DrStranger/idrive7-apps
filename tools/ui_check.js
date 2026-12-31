@@ -46,6 +46,7 @@
  *      «Подключить BMW», the press as the container reads it (control.json), the page told to read itself again, the code.
  *      The new page's block is not run: its source has the old page's labels and buttons word for word, posts the three
  *      forms only, and «Состояние» places it and reads itself again as the answer says.
+ *  14. No text that a person reads names a path, a setting or a command (0.50.0, lib/help.js): the part of README that does, and that part is there.
  */
 const fs = require('fs');
 const os = require('os');
@@ -170,7 +171,7 @@ const NO_BUTTON = { connect: false, disconnect: false, refresh: false };
 // `bmw` while the BMW container has never written its status
 const BMW_NONE = {
     state: 'none', first: false, busy: false,
-    note: { tone: 'info', title: 'Модуль BMW ещё не отвечал', text: 'На сервере: docker compose ps cardata; docker compose logs cardata. Если папок нет: mkdir -p data/cams/in data/tg data/cardata/in bmw-keys && sudo chown -R 1000:1000 data bmw-keys' },
+    note: { tone: 'info', title: 'Модуль BMW ещё не отвечал', text: 'После первого запуска подождите минуту. Как исправить: README, раздел «Часть сервера не отвечает».' },
     code: null, can: NO_BUTTON, faults: null, car: null, foot: []
 };
 // ... when it says «ready»: nobody has connected BMW yet
@@ -197,9 +198,9 @@ const BMW_MSG = {
     bmw_limit: 'Запросы к BMW на сегодня кончились. Сервер спросит сам, когда BMW снова ответит.',
     bmw_busy: 'Прошлая кнопка ещё выполняется. Подождите несколько секунд.',
     bmw_no: 'Сейчас так нельзя: обновите страницу.',
-    bmw_noid: 'Сначала впишите RECV_BMW_CLIENT_ID в файл .env на сервере (README, раздел «Данные BMW»).',
-    bmw_down: 'Модуль BMW не отвечает, сейчас это не сделать. На сервере: docker compose ps cardata',
-    bmw_nodir: 'Нет доступа к папке data/cardata на сервере. На сервере: mkdir -p data/cardata/in && sudo chown -R 1000:1000 data'
+    bmw_noid: 'Сначала впишите Client ID в настройки сервера: README, раздел «Данные BMW».',
+    bmw_down: 'Модуль BMW не отвечает, сейчас это не сделать. Как исправить: README, раздел «Часть сервера не отвечает».',
+    bmw_nodir: 'У сервера нет доступа к папке с данными BMW. Как исправить: README, раздел «Нет доступа к файлам».'
 };
 /** The container's status.json as it writes one while nobody is connected (server/CARDATA.md «The files»); over: what differs. */
 const bmwStatus = (over) => Object.assign({
@@ -438,6 +439,32 @@ async function checkLogin() {
     }
 }
 
+/**
+ * What a person reads (pages, messages, the bot): no path on the disk, no name of a setting, no command. Those stand in server/README.md, and a text names its part.
+ * Looked at in the sources: every text with Russian words in it that is no comment and no line of the log.
+ */
+function checkTexts() {
+    const files = [], go = (d, re) => fs.readdirSync(d, { withFileTypes: true }).forEach((e) => { if (e.isDirectory()) { if (!/node_modules|dist|dev/.test(e.name)) go(path.join(d, e.name), re); } else if (re.test(e.name)) files.push(path.join(d, e.name)); });
+    for (const d of ['lib', 'tg', 'cams', 'cardata']) go(path.join(ROOT, 'server', d), /\.js$/);
+    go(path.join(ROOT, 'server', 'web', 'src'), /\.tsx?$/);
+    const bad = [], parts = new Set(), TELL = /RECV_[A-Z]|\.env\b(?!\))|docker|\bsudo\b|chown|chmod|mkdir|npm |bmw-keys|\bdata\/|\.json\b|\.bad\b|сегмент/;
+    // (passwd.js is a command itself, and speaks to somebody at the server's console)
+    files.filter((f) => !/passwd\.js$/.test(f)).concat(path.join(ROOT, 'server', 'receiver.js')).forEach((f) => {
+        const src = fs.readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, ' ')).split('\n');
+        src.forEach((line, i) => {
+            const text = line.replace(/(^|[\s;{}(,])\/\/.*$/, '');
+            (text.match(/README[^«]{0,14}«([^»]+)»/g) || []).forEach((x) => { if (!/' \+/.test(x)) parts.add(/«([^»]+)»/.exec(x)[1]); });
+            if (/log\.(warn|error|info)\(|^const CMD = /.test(text)) return;
+            (text.match(/'(?:[^'\\]|\\.)*'|"[^"]*"|>[^<>{}]*[А-Яа-яЁё][^<>{}]*|^\s*[А-ЯЁа-яё][^'"]*$/g) || []).forEach((x) => { if (/[А-Яа-яЁё]{4}/.test(x) && TELL.test(x) && !/с сегментами, как в/.test(x)) bad.push(path.relative(ROOT, f) + ':' + (i + 1) + ' ' + x.slice(0, 90)); });
+        });
+    });
+    ok(files.length > 100 && !bad.length, '14 no text that a person reads names a path, a setting or a command', bad.slice(0, 8).join(' | '));
+    const H = require(path.join(ROOT, 'server', 'lib', 'help.js')), md = fs.readFileSync(path.join(ROOT, 'server', 'README.md'), 'utf8'), has = (x) => new RegExp('(^#{2,3} |\\*\\*)' + x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'm').test(md);
+    Object.keys(H.PARTS).forEach((k) => parts.add(H.PARTS[k]));
+    const no = Array.from(parts).filter((x) => !has(x));
+    ok(parts.size > 12 && !no.length, '14 every part of README that a text names is there (' + parts.size + ')', no.join(', '));
+}
+
 async function main() {
     const t0 = Date.now();
     const dir = tmpDir();
@@ -547,7 +574,7 @@ async function main() {
         r = await get(srv, '/car?old=1');
         ok(isOld(r) && /<h1>Состояние<\/h1>/.test(r.text) && /<h2>Шины<\/h2>/.test(r.text) && /<h2>Топливо<\/h2>/.test(r.text) && r.text.indexOf('<script') < 0 && /<a href="\/car">Состояние<\/a>/.test(r.text), '6 /car?old=1: the plain page of the same facts, with its entry in the header', r.status + ' ' + r.text.slice(r.text.indexOf('<main>'), r.text.indexOf('<main>') + 300));
         const iFuel = r.text.indexOf('<h2>Топливо</h2>'), iBmw = r.text.indexOf('По данным BMW'), iNote = r.text.indexOf('Модуль BMW ещё не отвечал');
-        ok(isOld(r) && iFuel > 0 && iBmw > iFuel && iNote > iBmw && r.text.indexOf('На сервере: docker compose ps cardata; docker compose logs cardata', iNote) > iNote && r.text.indexOf('<script') < 0,
+        ok(isOld(r) && iFuel > 0 && iBmw > iFuel && iNote > iBmw && r.text.indexOf('Как исправить: README, раздел «Часть сервера не отвечает».', iNote) > iNote && r.text.indexOf('<script') < 0,
             '13 /car?old=1 while the BMW container never answered: «По данным BMW» is on it, under the tyres and the fuel, with «Модуль BMW ещё не отвечал» and what to do; still no script', r.text.slice(iFuel > 0 ? iFuel : 0).slice(-500));
         ok(r.text.indexOf('action="/bmw/') < 0 && r.text.indexOf('http-equiv="refresh"') < 0, '13 ... no button of the block there, and the page does not reload itself', (/<form[^>]*bmw[^>]*>|<meta http-equiv[^>]*>/.exec(r.text) || [''])[0]);
         r = await get(srv, '/ui/api/trip?car=' + CAR + '&trip=' + T1);
@@ -784,7 +811,7 @@ async function main() {
             r = await get(srv2, '/cams');
             ok(isOld(r), '6 ... /cams the old page', r.status);
             r = await get(srv2, '/ui/');
-            ok(r.status === 503 && /Новый вид не собран/.test(r.text) && /npm run build/.test(r.text), '6 ... /ui/ 503 says how to build it', r.status);
+            ok(r.status === 503 && /Новый вид не собран/.test(r.text) && /README, раздел «Часть сервера не отвечает»/.test(r.text), '6 ... /ui/ 503 says where to read how to build it', r.status);
             r = await get(srv2, '/ui/api/trips');
             ok(r.status === 200 && r.json && Array.isArray(r.json.trips), '6 ... the data still answers', r.status);
         } finally {
@@ -795,6 +822,9 @@ async function main() {
 
     /* 11. the map's tiles, against a stub provider */
     await checkTiles();
+
+    /* 14. the texts */
+    checkTexts();
 
     /* 12. the login page and the page's tokens */
     await checkLogin();

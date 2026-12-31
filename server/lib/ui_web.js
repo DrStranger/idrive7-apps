@@ -50,6 +50,7 @@ const T = require('./trips');
 const S = require('./svg');
 const PG = require('./pages');
 const { nameOf } = require('./keys');
+const { HELP } = require('./help');
 const Config = require('./config');
 const Map1 = require('./keep_map');
 const { Tiles, OSM_URL } = require('./tiles');
@@ -170,8 +171,8 @@ function make(ctx) {
 
     function index(req, res) {
         if (!built()) {
-            return H.sendHtml(res, 503, ctx.ui.page('Новый вид', '<h1>Новый вид не собран</h1><p>Соберите его: <code>docker compose up -d --build</code> ' +
-                '(или на машине разработчика <code>npm ci &amp;&amp; npm run build</code> в server/web).</p><p><a href="/">Старые страницы</a> работают как раньше.</p>'));
+            return H.sendHtml(res, 503, ctx.ui.page('Новый вид', '<h1>Новый вид не собран</h1><p>' + HELP.silent + '</p><p>' +
+                '<a href="/">Старые страницы</a> работают как раньше.</p>'));
         }
         return sendFile(res, path.join(dist, 'index.html'), false);
     }
@@ -265,7 +266,7 @@ function make(ctx) {
             const d = days.get(day(t.start));
             if (d) { d.km += t.dist_m / 1000; d.n++; }
         });
-        const over = cfg.onFull === 'prune' ? [] : store.over(keys.senders());
+        const over = store.over(keys.senders());
         json(res, {
             disk: Object.assign({ used: store.used, max: cfg.maxBytes, free: store.statfs.free, pct: round(store.used / cfg.maxBytes * 100, 1) }, over.length ? { over } : {}),
             pending: keys.pendingList().length,

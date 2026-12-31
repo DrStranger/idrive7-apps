@@ -17,7 +17,7 @@ const TYPE_RU: Record<string, string> = { work: 'работа', part: 'дета�
 const link = 'decoration-faint text-white underline underline-offset-4 hover:decoration-white';
 
 /** The state of the reading in words, after a colon. */
-export const readingText = (s: PapersState) => (s.why?.replace(/\.$/, '') || (s.on ? 'читаю фото, которые вы пришлёте боту' : 'чтение выключено')) + (s.month ? '. За месяц ' + s.month : '');
+export const readingText = (s: PapersState) => (s.why?.replace(/\.$/, '') || (s.on ? (s.group ? 'читаю фото из приложения, из группы в Telegram фото не беру' : 'читаю фото, которые вы пришлёте боту') : 'чтение выключено')) + (s.month ? '. За месяц ' + s.month : '');
 
 /** The year and the month a paper stands under: its own date, else the day it was sent. year 0: neither is known. */
 function placeOf(p: Paper): { year: number; month: number } {
@@ -234,8 +234,7 @@ function Setup({ bind }: { bind: boolean }) {
   const steps: ReactNode[] = [
     'Откройте platform.claude.com, на странице Billing пополните баланс (от 5 $) и при желании задайте лимит расходов.',
     'Создайте ключ API (API keys → Create key). Scope — одно рабочее пространство, не Organization.',
-    'В файле .env на сервере допишите строку RECV_CLAUDE_KEY=…',
-    'Перезапустите: docker compose up -d',
+    'Впишите ключ в настройки сервера: README, раздел «Чеки по фото: ключ Claude по шагам».',
     'Пришлите боту в Telegram фото чека или заказ-наряда.',
   ];
   if (bind)
@@ -258,7 +257,6 @@ function Setup({ bind }: { bind: boolean }) {
           </li>
         ))}
       </ol>
-      <p className="text-faint mt-6 text-xs">Подробно — README сервера, «Чеки по фото: ключ Claude по шагам».</p>
     </Section>
   );
 }
@@ -292,7 +290,6 @@ export default function PapersPage() {
         {data.message && <Note tone={m === 'deleted' ? 'ok' : 'warn'}>{data.message}</Note>}
         <Note tone={state.on && state.why ? 'warn' : 'info'}>
           <span className="block first-letter:uppercase">{readingText(state)}</span>
-          {!state.on && !none && state.why?.includes('RECV_CLAUDE_KEY') && <span className="mt-0.5 block">Чтобы читать новые, задайте RECV_CLAUDE_KEY в файле .env на сервере и перезапустите: docker compose up -d</span>}
           {state.why?.includes('Telegram') && (
             <span className="mt-0.5 block">
               Подробности на странице{' '}
@@ -308,7 +305,7 @@ export default function PapersPage() {
         state.on ? (
           <div className="mt-8">
             <Empty title="Документов пока нет">
-              Пришлите боту в Telegram фото чека или заказ-наряда, можно PDF. Бот прочитает дату, сумму, работы и пробег, а цену топлива сам запишет к заправке.
+              {state.group ? 'Сначала привяжите личный чат с ботом вместо группы, потом пришлите ему' : 'Пришлите боту в Telegram'} фото чека или заказ-наряда, можно PDF. Бот прочитает дату, сумму, работы и пробег, а цену топлива сам запишет к заправке.
               {bind && (
                 <>
                   {' '}
@@ -358,16 +355,16 @@ export default function PapersPage() {
       )}
       {data.unread && (
         <Section title="Не прочитано" className="mt-10">
-          <p className="text-faint text-sm">Фото из приложения, которые прочитать не вышло. Они лежат здесь, пока вы их не удалите.</p>
+          <p className="text-faint text-sm">Фото и слова из приложения, из которых не вышло записи. Они лежат здесь, пока вы их не удалите.</p>
           <ul>
             {data.unread.map((x) => (
               <li key={x.id} className="border-hair space-y-4 border-b py-5">
                 <p className="text-sm">
                   {x.sentText}: {x.why}
                 </p>
-                {x.note && <p className="text-faint text-sm">Вы написали: {x.note}</p>}
-                <Pages pages={x.pages} />
-                <Delete id={x.id} say="Удалить эти фото?" done={done} />
+                {x.note && <p className="text-faint text-sm">{x.said ? 'Вы сказали' : 'Вы написали'}: {x.note}</p>}
+                {x.pages.length > 0 && <Pages pages={x.pages} />}
+                <Delete id={x.id} say={x.said ? 'Удалить эти слова?' : 'Удалить эти фото?'} done={done} />
               </li>
             ))}
           </ul>

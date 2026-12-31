@@ -23,6 +23,7 @@ const Log = require('./log');
 const H = require('./http');
 const T = require('./trips');
 const Pages = require('./pages');
+const { HELP } = require('./help');
 const U = require('./racebox_upload');
 const { CAR_RE } = require('./format');
 const { clustersOf } = require('./keys');
@@ -61,7 +62,7 @@ const MSG = {
     e_name: 'Название: от 1 до 24 букв и цифр.',
     e_gone: 'Этих приборов уже нет.',
     e_rev: 'Версий больше нельзя: сделайте копию и отправьте её.',
-    e_storage: 'Не удалось записать: на сервере нет места или нет доступа к папке data/dash.',
+    e_storage: 'Не удалось записать: на сервере нет места или нет доступа к файлам. То, что уже сохранено, цело. ' + HELP.rights,
     e_bad: 'Не получилось. Обновите страницу и попробуйте снова.'
 };
 /** The save's refusals: the status and the words. */
@@ -164,7 +165,7 @@ async function make(ctx) {
     function msgOf(m) { return Object.prototype.hasOwnProperty.call(MSG, m) ? { code: m, tone: /^e_/.test(m) ? 'warn' : 'muted', text: MSG[m] } : null; }
     /** What is wrong with the folder, for the page; null when all is well. */
     function troubleOf(c) {
-        if (S.why === 'EACCES' || S.why === 'EPERM') return 'Нет доступа к папке data/dash. На сервере: sudo chown -R 1000:1000 data';
+        if (S.why === 'EACCES' || S.why === 'EPERM') return 'У сервера нет доступа к вашим приборам. Они не удалены. ' + HELP.rights;
         if (S.why === 'ENOSPC' || S.why === 'EDQUOT') return 'На сервере кончилось место: приборы не сохраняются.';
         if (S.why) return 'Сервер не может записать приборы (' + S.why + ').';
         const lost = c ? Array.from(c.items.values()).filter((d) => (d.sent && d.sent.lost) || c.hurt.has(d.id)) : [];

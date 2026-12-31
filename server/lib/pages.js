@@ -20,6 +20,7 @@ const H = require('./http');
 const T = require('./trips');
 const S = require('./svg');
 const { nameOf } = require('./keys');
+const { HELP } = require('./help');
 
 const esc = S.esc;
 // a recording keeps boost and the air pressure in kPa; every page says bar, as the cluster does (toBar)
@@ -97,8 +98,11 @@ const MSG = {
     notmine: 'Отметка «моя машина» снята: камеры из купленных баз этой машине больше не отдаются.',
     failed: 'Не получилось записать на диск. Попробуйте ещё раз.',
     gone: 'Этого запроса уже нет: код истёк или уже принят.',
-    unread: 'Сервер не может прочитать список ключей (data/keys.json): машины ждут и ничего не теряют, новую подключить нельзя. На сервере: sudo chown -R 1000:1000 data'
+    unread: 'Сервер не может прочитать список ключей. Он не удалён: машины ждут и ничего не теряют, но новую сейчас не подключить. ' + HELP.rights
 };
+
+/** Where the address is typed: the names of the menus of both apps (Cat Clusters, Cat Link). */
+const HOW = 'В Cat Clusters это «Ещё › Самописец › Сервер», в Cat Link строка «Сервер».';
 
 function make(ctx) {
     const { cfg, store, keys } = ctx;
@@ -141,17 +145,17 @@ function make(ctx) {
         const pct = store.used / cfg.maxBytes * 100;
         b += '<p>Диск: ' + bytes(store.used) + ' из ' + bytes(cfg.maxBytes) + ' (' + num(pct, 0) + ' %)' +
             (store.statfs.free !== null ? ' · свободно на сервере ' + bytes(store.statfs.free) : '') + '</p>';
-        if (pct >= 100) b += '<p class="warn">Место для поездок кончилось — новые сегменты не принимаются (RECV_MAX_BYTES).</p>';
+        if (pct >= 100) b += '<p class="warn">Место для поездок кончилось: новые не принимаются. Машина хранит их у себя и пришлёт, когда место появится. Удалите ненужные поездки или дайте серверу больше места. ' + HELP.room + '</p>';
         else if (pct >= 80) b += '<p class="warn">Место для поездок почти кончилось.</p>';
-        const over = pct >= 100 || cfg.onFull === 'prune' ? [] : store.over(keys.senders());
-        if (over.length) b += '<p class="warn">Новые поездки не принимаются от: ' + esc(over.join(', ')) + '. Своя часть места занята, остаток придержан для других машин. Удалите старые поездки или увеличьте RECV_MAX_BYTES.</p>';
+        const over = pct >= 100 ? [] : store.over(keys.senders());
+        if (over.length) b += '<p class="warn">Новые поездки не принимаются от: ' + esc(over.join(', ')) + '. Своя часть места занята, остаток придержан для других машин. Эта машина хранит новые поездки у себя и пришлёт, когда место появится. Удалите ненужные поездки или дайте серверу больше места. ' + HELP.room + '</p>';
         if (pend) b += '<p class="warn"><a href="/cars">Ждут подтверждения: ' + pend + '</a></p>';
         if (!trips.length) {
             b += '<p>Поездок пока нет. Подключите машину на странице <a href="/cars">«Машины и сопряжение»</a>.</p>';
             return H.sendHtml(res, 200, page('Поездки', b));
         }
         b += '<div class="wrap"><table><tr><th>Начало</th>' + (manyCars ? '<th>Машина</th>' : '') +
-            '<th>Длительность</th><th>Км</th><th>Макс. км/ч</th><th>Макс. об/мин</th><th>Наддув, бар</th><th>Масло, °C</th><th>ОЖ, °C</th><th>КПП, °C</th><th>Сегменты</th><th>Размер</th></tr>';
+            '<th>Длительность</th><th>Км</th><th>Макс. км/ч</th><th>Макс. об/мин</th><th>Наддув, бар</th><th>Масло, °C</th><th>ОЖ, °C</th><th>КПП, °C</th><th>Минуты записи</th><th>Размер</th></tr>';
         trips.forEach((t) => {
             const boost = Math.max(t.max.boost_fes_kpa === undefined ? -Infinity : t.max.boost_fes_kpa, t.max.boost_dme_kpa === undefined ? -Infinity : t.max.boost_dme_kpa);
             const segs = t.segs + (t.missing.length ? ' <span class="warn">пропущены ' + esc(ranges(t.missing)) + '</span>' : '') + (t.final ? '' : ' <span class="muted">(не закончена)</span>') + (t.copy ? ' <span class="muted">копия</span>' : '');
@@ -210,7 +214,7 @@ function make(ctx) {
             '<dt>Температуры, макс.</dt><dd>масло ' + temp('oil_temp_c') + ' °C, ОЖ ' + temp('coolant_temp_c') + ' °C, КПП ' + temp('gearbox_oil_temp_c') + ' °C, впуск ' + temp('intake_temp_c') + ' °C</dd>' +
             '<dt>Снаружи</dt><dd>' + num(v.min.ambient_temp_c, 1) + ' … ' + num(v.max.ambient_temp_c, 1) + ' °C</dd>' +
             '<dt>Перегрузки</dt><dd>продольные ' + num(v.min.g_long, 2) + ' … ' + num(v.max.g_long, 2) + ' g, боковые ' + num(v.min.g_lat, 2) + ' … ' + num(v.max.g_lat, 2) + ' g</dd>' +
-            '<dt>Сегменты</dt><dd>' + v.segs + (v.missing.length ? ' <span class="warn">пропущены ' + esc(ranges(v.missing)) + '</span>' : '') +
+            '<dt>Минуты записи</dt><dd>' + v.segs + (v.missing.length ? ' <span class="warn">пропущены ' + esc(ranges(v.missing)) + '</span>' : '') +
             (v.final ? '' : ' <span class="muted">(последний ещё не пришёл)</span>') + (v.variants ? ' · другие версии: ' + v.variants : '') + '</dd>' +
             '<dt>Данные</dt><dd>' + v.rows + ' ' + plural(v.rows, 'строка', 'строки', 'строк') + ', ' + bytes(v.bytes) + (v.app ? ' · ' + nameOf({ name: v.by }) + ' ' + esc(v.app) : '') + '</dd>' +
             '</dl></div>';
@@ -219,9 +223,9 @@ function make(ctx) {
             b += '<p class="box">Копия: эту дорогу записали два приложения. В суммах и рекордах считается <a href="/t/' + esc(car) + '/' + esc(copy) + '">запись подлиннее</a>, поэтому отчёта здесь нет. Сама запись цела.</p>';
         }
         if (!v.timeKnown) b += '<p class="warn">Часы машины не были выставлены: время записи неизвестно, на графиках — минуты от начала.</p>';
-        else if (v.clock === 'partial') b += '<p class="muted">Часть сегментов записана до того, как машина выставила часы; их время досчитано по соседним.</p>';
-        if (v.lost) b += '<p class="warn">Машина потеряла ' + v.lost + ' ' + plural(v.lost, 'сегмент', 'сегмента', 'сегментов') + ' этой поездки: на флеше кончилось место.</p>';
-        if (v.warn) b += '<p class="muted">В ' + v.warn + ' ' + plural(v.warn, 'сегменте', 'сегментах', 'сегментах') + ' были испорченные ячейки — они оставлены пустыми.</p>';
+        else if (v.clock === 'partial') b += '<p class="muted">Часть записи сделана до того, как машина выставила часы; их время досчитано по соседним.</p>';
+        if (v.lost) b += '<p class="warn">Машина потеряла ' + v.lost + ' ' + plural(v.lost, 'минуту', 'минуты', 'минут') + ' этой поездки: на флеше кончилось место.</p>';
+        if (v.warn) b += '<p class="muted">В ' + v.warn + ' ' + plural(v.warn, 'минуте', 'минутах', 'минутах') + ' записи были испорченные ячейки — они оставлены пустыми.</p>';
         // the modules' boxes (server/receiver.js MODULE_FILES): a module that throws is logged, the page still shows
         for (const mod of ctx.mods || []) {
             if (typeof mod.tripBox !== 'function' || (copy && mod.name === 'reports')) continue;
@@ -327,13 +331,13 @@ function make(ctx) {
         const m = mk in LMSG ? LMSG[mk] : Object.prototype.hasOwnProperty.call(MSG, mk) ? (mk === 'open' && !(left > 0) ? MSG.expired : mk === 'expired' ? null : MSG[mk]) : keys.unread ? MSG.unread : null;
         let b = '<h1>Машины и сопряжение</h1>' + (m ? '<p class="box">' + esc(m) + '</p>' : '');
         b += '<h2>Сопряжение</h2>';
-        if (cfg.pair === 'off') b += '<p>Сопряжение выключено (RECV_PAIR=off).</p>';
+        if (cfg.pair === 'off') b += '<p>Подключение новых машин выключено в настройках сервера. ' + HELP.pair + '</p>';
         else if (left > 0) {
-            b += '<p>Сопряжение открыто ещё ' + Math.max(1, Math.ceil(left / 60000)) + ' мин. В машине: «Ещё › Самописец › Сервер» — наберите адрес этого сайта. ' +
+            b += '<p>Сопряжение открыто ещё ' + Math.max(1, Math.ceil(left / 60000)) + ' мин. ' + HOW + ' Наберите адрес этого сайта. ' +
                 'Здесь появится код: сверьте его с кодом на экране машины и нажмите «Принять».</p>' +
                 '<form method="post" action="/cars/close"><button>Закрыть сопряжение</button></form>';
         } else {
-            b += '<p>Чтобы подключить машину, откройте сопряжение, затем в машине: «Ещё › Самописец › Сервер» — наберите адрес этого сайта.</p>' +
+            b += '<p>Чтобы подключить машину, откройте сопряжение и наберите в машине адрес этого сайта. ' + HOW + '</p>' +
                 '<form method="post" action="/cars/open"><button>Открыть сопряжение на 10 минут</button></form>';
         }
         if (pend.length) {
@@ -356,7 +360,7 @@ function make(ctx) {
             if (c.keys.length) {
                 b += '<div class="wrap"><table><tr><th>Ключ</th><th>Добавлен</th><th>Последний раз</th><th>Приложение</th><th></th></tr>';
                 c.keys.forEach((k1) => {
-                    b += '<tr><td><code>' + esc(k1.fp) + '</code></td><td>' + (k1.static ? 'RECV_TOKENS (для проверки)' : date(k1.added)) + '</td><td>' +
+                    b += '<tr><td><code>' + esc(k1.fp) + '</code></td><td>' + (k1.static ? 'из настроек сервера (для проверки)' : date(k1.added)) + '</td><td>' +
                         (k1.used ? date(k1.used) : '—') + '</td><td>' + (k1.app ? nameOf(k1) + ' ' + esc(k1.app) + (k1.cc ? ' <span class="muted">(Cat Clusters ' + esc(k1.cc) + ')</span>' : '') : '—') + '</td><td>' +
                         (k1.static ? '' : '<form method="post" action="/cars/revoke"><input type="hidden" name="car" value="' + esc(c.car) +
                             '"><input type="hidden" name="fp" value="' + esc(k1.fp) + '"><button>Отключить ключ</button></form>') + '</td></tr>';

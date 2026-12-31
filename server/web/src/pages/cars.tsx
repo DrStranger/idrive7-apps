@@ -65,7 +65,7 @@ export default function CarsPage() {
       label="Удалить машину"
       title={'Удалить машину ' + car + '?'}
       gone="все её поездки, журналы, отчёты, документы с фотографиями, карточка и отметки, цены, ошибки, приборы, файлы RaceBox, ключи и все отметки камер из неё, в том числе принятые."
-      stays="другие машины, камеры, которые вы добавили на странице «Камеры», вход на сайт и телефоны, а ещё фото, которые не удалось прочитать («Документы», «Не прочитано»): сервер не знает, какой машины они."
+      stays="другие машины, камеры, которые вы добавили на странице «Камеры», вход на сайт и телефоны, а ещё фото, которые не удалось прочитать («Документы», «Не прочитано»): сервер не знает, какой машины они. Останутся и отложенные повреждённые копии общих списков: каждую можно удалить на странице «Данные»."
       onDone={(left) => { if (left.length) void go('/data'); first.reload(true); live.reload(true); refreshApp(); }}
     />
   );
@@ -102,7 +102,7 @@ export default function CarsPage() {
             )}
           </div>
           <p className="text-muted-foreground mt-3 max-w-md text-sm">
-            {d.pair === 'off' ? 'Сопряжение выключено на сервере (RECV_PAIR=off).' : 'Машина подключается сама, вы только сверяете код.'}
+            {d.pair === 'off' ? 'Подключение новых машин выключено в настройках сервера. Как исправить: README, раздел «Подключение машин выключено».' : 'Машина подключается сама, вы только сверяете код.'}
           </p>
           {d.pair !== 'off' && (
             <div className="mt-5">
@@ -120,7 +120,7 @@ export default function CarsPage() {
         </div>
         {d.pair !== 'off' && (
           <ol className="space-y-4">
-            {['Откройте сопряжение здесь.', 'В машине: «Ещё › Самописец › Сервер» — наберите адрес этого сайта.', 'Сверьте код на экране машины с кодом ниже и нажмите «Принять».'].map((t, i) => (
+            {['Откройте сопряжение здесь.', 'Наберите в машине адрес этого сайта. В Cat Clusters это «Ещё › Самописец › Сервер», в Cat Link строка «Сервер».', 'Сверьте код на экране машины с кодом ниже и нажмите «Принять».'].map((t, i) => (
               <li key={i} className="flex gap-4 text-sm">
                 <span className="fig text-primary w-5 text-[22px]">{i + 1}</span>
                 <span className="text-muted-foreground pt-0.5">{t}</span>
@@ -185,9 +185,9 @@ export default function CarsPage() {
                           <TableCell className="pl-0 font-mono text-[12.5px]">
                             {k.fp}
                             {k.app && <div className="text-faint mt-0.5 font-sans text-[11px] sm:hidden">{k.name} {k.app}</div>}
-                            {k.static && <div className="text-faint mt-0.5 font-sans text-[11px] sm:hidden">RECV_TOKENS, для проверки</div>}
+                            {k.static && <div className="text-faint mt-0.5 font-sans text-[11px] sm:hidden">из настроек, для проверки</div>}
                           </TableCell>
-                          <TableCell className="text-muted-foreground hidden text-[13px] sm:table-cell">{k.static ? 'RECV_TOKENS (для проверки)' : dateTime(k.added)}</TableCell>
+                          <TableCell className="text-muted-foreground hidden text-[13px] sm:table-cell">{k.static ? 'из настроек сервера (для проверки)' : dateTime(k.added)}</TableCell>
                           <TableCell className="font-mono text-[12.5px]">{k.used ? dateTime(k.used) : '—'}</TableCell>
                           <TableCell className="hidden text-[13px] sm:table-cell">
                             {k.app ? k.name + ' ' + k.app : '—'}

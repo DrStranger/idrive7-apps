@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Download, Upload } from 'lucide-react';
+import { Download, Trash2, Upload } from 'lucide-react';
 import { csrfToken, HttpError, post, useData } from '@/lib/api';
 import { bytes, num, plural } from '@/lib/format';
 import type { Keep, Unread } from '@/lib/types';
@@ -85,7 +85,7 @@ function Bring({ d, onDone }: { d: Keep; onDone: () => void }) {
         {a?.ok && a.n && <Note tone="ok">Готово: {num(a.n.trips)} {plural(a.n.trips, 'поездка', 'поездки', 'поездок')}, {num(a.n.papers)} {plural(a.n.papers, 'документ', 'документа', 'документов')}. Отчёты и рекорды сервер посчитает заново: сколько поездок осталось, видно на этой странице.</Note>}
         {a?.ok && !!a.unread && <Note tone="warn">{num(a.unread)} {plural(a.unread, 'файл из архива сервер не может прочитать. Он сохранён', 'файла из архива сервер не может прочитать. Они сохранены', 'файлов из архива сервер не может прочитать. Они сохранены')} отдельно и попадут в следующий архив.</Note>}
         {a?.ok && !a.keys?.cars && <Note>Машину и телефон подключите заново на странице «Машины».</Note>}
-        {other && <Note tone="warn">На прежнем сервере были другие настройки: часовой пояс {other.tz}, валюта {other.currency}. Чтобы вернуть их, откройте на компьютере с сервером файл .env: в нём это строки RECV_TZ и RECV_CURRENCY.</Note>}
+        {other && <Note tone="warn">На прежнем сервере были другие настройки: часовой пояс {other.tz}, валюта {other.currency}. Как вернуть их: README, раздел «Мои настройки после переезда».</Note>}
         {a && !a.ok && <Note tone="warn">{a.text || 'Не получилось. Ничего не изменилось.'}</Note>}
       </div>
     </Section>
@@ -164,6 +164,54 @@ function Take({ keys, known, onStart }: { keys: boolean; known: Unread; onStart:
   );
 }
 
+/** One copy of a broken file, with its day; «Удалить» asks once more, by its name. */
+function Copy({ x, onDone }: { x: Keep['copies'][number]; onDone: () => void }) {
+  const [ask, setAsk] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [fail, setFail] = useState<string | null>(null);
+  async function go() {
+    setBusy(true);
+    setFail(null);
+    try {
+      const r = await post('/ui/api/keep/copy', JSON.stringify({ path: x.path }));
+      const a = (await r.json().catch(() => null)) as { ok?: boolean; text?: string } | null;
+      if ((r.ok && a?.ok) || r.status === 404) onDone();
+      else setFail(a?.text || 'Не получилось удалить. Обновите страницу и попробуйте ещё раз.');
+    } catch (e) {
+      if (!(e instanceof HttpError)) setFail('Нет ответа от сервера. Попробуйте ещё раз.');
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <li className="border-hair border-b py-3 text-sm">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+        <span className="min-w-0 break-words text-white first-letter:uppercase">{x.name}</span>
+        <span className="text-faint">отложен {x.day}</span>
+        {!ask && (
+          <Button variant="ghost" size="sm" className="text-destructive hover:text-destructive ml-auto" onClick={() => setAsk(true)}>
+            <Trash2 /> Удалить
+          </Button>
+        )}
+      </div>
+      {ask && (
+        <div role="group" aria-label="Удалить копию" className="border-destructive mt-2 border-l-2 pl-3.5">
+          <p>Удалить повреждённую копию «{x.name}» от {x.day}? Если в ней было то, чего больше нигде нет, оно пропадёт. Вернуть будет нельзя.</p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button variant="destructive" size="sm" disabled={busy} onClick={() => void go()}>
+              Удалить копию
+            </Button>
+            <Button variant="ghost" size="sm" disabled={busy} autoFocus onClick={() => setAsk(false)}>
+              Отмена
+            </Button>
+          </div>
+        </div>
+      )}
+      {fail && <Note tone="warn" className="mt-2">{fail}</Note>}
+    </li>
+  );
+}
+
 export default function DataPage() {
   const { data: d, error, reload } = useData<Keep>('/ui/api/keep');
   const { refreshApp } = useApp();
@@ -196,7 +244,7 @@ export default function DataPage() {
       {d.last?.undone && <Note tone="warn" className="mb-6 max-w-2xl">Последний архив не подошёл: с ним сервер не смог запуститься. Всё, что из него пришло, убрано. Можно загрузить другой архив.</Note>}
       {d.last && d.last.n > 0 && (
         <Note tone="warn" className="mb-6 max-w-2xl">
-          Удалилось не всё: {num(d.last.n)} {plural(d.last.n, 'файл или папку', 'файла или папки', 'файлов или папок')} сервер не смог убрать или изменить. Обычно у него нет прав на эти файлы. Откройте терминал на компьютере, где работает сервер, перейдите в папку сервера, выполните команду «sudo chown -R 1000:1000 data» и удалите ещё раз. Осталось: {d.names.left.slice(0, 10).join(', ')}{d.names.left.length > 10 || d.last.n > d.last.left.length ? ' и другое' : ''}.
+          Удалилось не всё: {num(d.last.n)} {plural(d.last.n, 'файл или папку', 'файла или папки', 'файлов или папок')} сервер не смог убрать или изменить. Обычно у него нет прав на эти файлы. Как исправить: README, раздел «Нет доступа к файлам». После этого удалите ещё раз. Осталось: {d.names.left.slice(0, 10).join(', ')}{d.names.left.length > 10 || d.last.n > d.last.left.length ? ' и другое' : ''}.
         </Note>
       )}
       <Counting n={d.counting} className="mb-6 max-w-2xl" />
@@ -219,7 +267,7 @@ export default function DataPage() {
         </label>
         {d.unknown.length > 0 && <Note tone="warn" className="mt-4 max-w-2xl">Этих файлов сервер не знает, в архив они не попадут: {d.names.unknown.slice(0, 10).join(', ')}{d.names.unknown.length > 10 ? ' и другие' : ''}.</Note>}
         {d.waiting > 0 && <Note tone="warn" className="mt-4 max-w-2xl">Ещё не прочитано и в архив не попадёт: {num(d.waiting)} {plural(d.waiting, 'документ или сообщение', 'документа или сообщения', 'документов или сообщений')} из приложения и Telegram. Подождите, пока они появятся в «Документах», и скачайте после этого.</Note>}
-        {d.aside.length > 0 && <Note tone="warn" className="mt-4 max-w-2xl">Повреждённые файлы, которые сервер отложил, в архив не попадут: {d.names.aside.slice(0, 10).join(', ')}{d.names.aside.length > 10 ? ' и другие' : ''}. В них может оставаться и то, что вы уже удалили.</Note>}
+        {d.copies.some((x) => x.out) && <Note tone="warn" className="mt-4 max-w-2xl">Повреждённые копии, которые сервер отложил, в архив не попадут. Они перечислены ниже.</Note>}
         {d.unread.text && <Note tone="warn" className="mt-4 max-w-2xl">{d.unread.text}</Note>}
         {d.unread.n > 0 && <UnreadNote u={d.unread} className="mt-4 max-w-2xl" />}
         {d.unread.cut.n > 0 && <Note tone="warn" className="mt-4 max-w-2xl">Записи, которые обрываются на середине: {d.unread.cut.names.slice(0, 10).join(', ')}{d.unread.cut.names.length > 10 ? ' и другие' : ''}. Они попадут в архив как есть, но прочитать из них можно не всё. Если у вас есть копия получше, верните её на сервер до скачивания.</Note>}
@@ -228,6 +276,22 @@ export default function DataPage() {
         {d.broke && <Note tone="warn" className="mt-4 max-w-2xl">Последнее скачивание оборвалось. {d.broke.text}</Note>}
         <Take keys={keys} known={d.unread} onStart={() => setTaking(d)} />
         <p className="text-faint mt-3 max-w-2xl text-xs">Если загрузка оборвалась, скачайте архив ещё раз: неполный другой сервер не примет. Целый ли архив, он проверит сам.</p>
+      </Section>
+
+      {d.copies.length > 0 && (
+        <Section title="Отложенные копии">
+          <p className="text-muted-foreground max-w-2xl text-sm">Эти файлы однажды оказались повреждены. Сервер начал их заново, а повреждённые оставил: в них может быть то, чего больше нигде нет, и то, что вы уже удалили. Сами они не исчезнут. Как достать из них данные: README, раздел «Повреждённый файл».</p>
+          <ul className="mt-4 max-w-2xl">
+            {d.copies.map((x) => (
+              <Copy key={x.path} x={x} onDone={again} />
+            ))}
+          </ul>
+        </Section>
+      )}
+
+      <Section title="Что сервер хранит">
+        <p className="text-muted-foreground max-w-2xl text-sm">Ваши поездки, документы, отметки и записи сервер сам не удаляет: ни по сроку, ни по числу.{d.older.length > 0 ? ' Самые старые строки длинных списков он убирает в архив, и страницы их не считают. В «Скачать всё» они входят: ' + d.older.slice(0, 10).join('; ') + (d.older.length > 10 ? ' и другие' : '') + '.' : ''}</p>
+        <p className="text-muted-foreground mt-3 max-w-2xl text-sm">Журналы программ из машины служебные: для них есть {num(d.logs.mb)} МБ и {num(d.logs.n)} {plural(d.logs.n, 'файл', 'файла', 'файлов')} на машину. Когда это место занято, уходят самые старые журналы.</p>
       </Section>
 
       <Bring d={d} onDone={() => { setGone(false); again(); }} />

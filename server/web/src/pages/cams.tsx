@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router';
 import { ExternalLink, RefreshCw } from 'lucide-react';
 import { postTo, useData } from '@/lib/api';
 import type { Cams } from '@/lib/types';
-import { num } from '@/lib/format';
+import { num, plural } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { Failed, Loading, Note, PageHeader, Section } from '@/components/common';
 import { Button } from '@/components/ui/button';
@@ -161,6 +161,32 @@ function AddRecord({ d, busy, act }: { d: Cams; busy: boolean; act: (path: strin
 
 const GRID = 'lg:grid-cols-[minmax(0,1.3fr)_150px_70px_70px_80px_minmax(0,1.7fr)_70px]';
 
+/** All that waits from one car at one press: asked first, with how many they are. */
+function RejectAll({ car, n, busy, go }: { car: string; n: number; busy: boolean; go: () => void }) {
+  const [ask, setAsk] = useState(false);
+  if (!ask)
+    return (
+      <Button size="sm" variant="ghost" disabled={busy} onClick={() => setAsk(true)}>
+        Отклонить все от {car} ({num(n)})
+      </Button>
+    );
+  return (
+    <div role="group" aria-label={'Отклонить все от ' + car} className="border-destructive border-l-2 pl-3.5">
+      <p className="text-sm">
+        Отклонить {num(n)} {plural(n, 'отметку', 'отметки', 'отметок')} машины {car}? Вернуть их к решению будет нельзя.
+      </p>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <Button size="sm" variant="destructive" disabled={busy} onClick={() => { setAsk(false); go(); }}>
+          Отклонить {num(n)}
+        </Button>
+        <Button size="sm" variant="ghost" autoFocus onClick={() => setAsk(false)}>
+          Отмена
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 export default function CamsPage() {
   const [sp, setSp] = useSearchParams();
   const m = sp.get('m');
@@ -260,11 +286,11 @@ export default function CamsPage() {
         </div>
         <div>
           <div className="label mb-3">Отметок ждут</div>
-          <div className={cn('fig text-[44px] sm:text-[56px]', d.marksTotal > 0 && '!text-warn')}>{d.marksTotal}</div>
+          <div className={cn('fig text-[44px] sm:text-[56px]', (d.marksTotal ?? 0) > 0 && '!text-warn')}>{d.marksTotal ?? '—'}</div>
         </div>
         <div>
           <div className="label mb-3">Своих записей</div>
-          <div className="fig text-[44px] sm:text-[56px]">{d.manualTotal}</div>
+          <div className="fig text-[44px] sm:text-[56px]">{d.manualTotal ?? '—'}</div>
         </div>
       </div>
 
@@ -424,7 +450,7 @@ export default function CamsPage() {
           <div className="mb-6">
             <PointsMap
               points={([] as MapPoint[])
-                .concat(d.marks.map((x) => ({ lat: x.lat, lon: x.lon, kind: 'mark' as const, label: x.when + ' · ' + x.kindRu })))
+                .concat(d.marks.map((x) => ({ lat: x.lat, lon: x.lon, kind: 'mark' as const, label: x.when + ' · ' + x.kindRu + ' · ' + x.car })))
                 .concat(d.manual.map((x) => ({ lat: x.lat, lon: x.lon, kind: 'own' as const, label: x.typeRu + (x.maxspeed ? ' ' + x.maxspeed + ' км/ч' : '') + (x.note ? ' · ' + x.note : '') })))
                 .concat(d.accepted.map((x) => ({ lat: x.lat, lon: x.lon, kind: 'own' as const, label: x.typeRu + (x.maxspeed ? ' ' + x.maxspeed + ' км/ч' : '') })))
                 .concat(d.hidden.map((x) => ({ lat: x.lat, lon: x.lon, kind: 'hidden' as const, label: 'скрыта: ' + x.typeRu })))}
@@ -443,7 +469,7 @@ export default function CamsPage() {
           </div>
         )}
         {!d.marks.length ? (
-          <p className="text-muted-foreground text-sm">Отметок нет. Машина пришлёт их, когда водитель нажмёт кнопку.</p>
+          <p className="text-muted-foreground text-sm">{d.marksTotal === null ? 'Отметки сейчас не прочитать, они не пропали.' : 'Отметок нет. Машина пришлёт их, когда водитель нажмёт кнопку.'}</p>
         ) : (
           <div>
             {d.marks.map((x) => (
@@ -453,6 +479,7 @@ export default function CamsPage() {
                   <span className="text-white">{x.kindRu}</span>
                   <span className="text-faint font-mono text-[12.5px]">{num(x.kmh)} км/ч</span>
                   <span className="text-muted-foreground text-[13px]">ближайшая: {x.near}</span>
+                  <span className="text-faint text-[13px]">машина {x.car}</span>
                   <MapLink lat={x.lat} lon={x.lon} />
                 </div>
                 <div className="mt-3 flex flex-wrap items-end gap-3">
@@ -463,13 +490,11 @@ export default function CamsPage() {
                 </div>
               </div>
             ))}
-            {d.marksTotal > d.marks.length && <p className="text-faint mt-3 text-xs">Показаны {d.marks.length} последних из {num(d.marksTotal)}.</p>}
+            {(d.marksTotal ?? 0) > d.marks.length && <p className="text-faint mt-3 text-xs">Показаны {d.marks.length} последних из {num(d.marksTotal ?? 0)}.</p>}
             {d.marksCars.length > 0 && (
               <div className="mt-4 flex flex-wrap gap-2">
                 {d.marksCars.map((x) => (
-                  <Button key={x.car} size="sm" variant="ghost" disabled={busy} onClick={() => act('marks', '/cams/marks_reject', { car: x.car })}>
-                    Отклонить все от {x.car} ({num(x.n)})
-                  </Button>
+                  <RejectAll key={x.car} car={x.car} n={x.n} busy={busy} go={() => act('marks', '/cams/marks_reject', { car: x.car })} />
                 ))}
               </div>
             )}
@@ -480,7 +505,7 @@ export default function CamsPage() {
       <Section title="Свои записи">
         <div id="man">{here('manual')}</div>
         {!d.manual.length ? (
-          <p className="text-muted-foreground mb-6 text-sm">Своих записей нет.</p>
+          <p className="text-muted-foreground mb-6 text-sm">{d.manualTotal === null ? 'Свои записи сейчас не прочитать, они не пропали.' : 'Своих записей нет.'}</p>
         ) : (
           <div className="mb-6">
             {d.manual.map((x) => (
@@ -499,7 +524,7 @@ export default function CamsPage() {
                 </Button>
               </div>
             ))}
-            {d.manualTotal > d.manual.length && <p className="text-faint mt-3 text-xs">Показаны {d.manual.length} из {num(d.manualTotal)}.</p>}
+            {(d.manualTotal ?? 0) > d.manual.length && <p className="text-faint mt-3 text-xs">Показаны {d.manual.length} из {num(d.manualTotal ?? 0)}.</p>}
           </div>
         )}
         {d.accepted.length > 0 && (

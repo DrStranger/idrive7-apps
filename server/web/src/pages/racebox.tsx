@@ -73,7 +73,7 @@ export default function RaceboxPage() {
       <div className="mb-6 space-y-2.5 empty:hidden">
         {d.message && <Note tone={d.message.tone === 'warn' ? 'warn' : 'ok'}>{d.message.text}</Note>}
         {fail && <Note tone="warn">{fail}</Note>}
-        {d.nodir && <Note tone="warn">Нет доступа к папке data/racebox на сервере. На сервере: sudo chown -R 1000:1000 data</Note>}
+        {d.nodir && <Note tone="warn">У сервера нет доступа к папке с файлами RaceBox. Они целы, но новые не сохранить. Как исправить: README, раздел «Нет доступа к файлам».</Note>}
       </div>
 
       <div className="grid gap-8 border-y py-8 lg:grid-cols-[1.1fr_1fr]">

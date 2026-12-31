@@ -50,6 +50,7 @@ const H = require('./http');
 const Ingest = require('./ingest');
 const Me = require('./me');
 const Paper = require('./paper');
+const { HELP } = require('./help');
 const Ups = require('./report_uploads');
 const { addrBucket, timeOf } = require('./keys');
 
@@ -76,7 +77,7 @@ const UP_IDLE_MS = 60000;                                       // a page whose 
 const UP_WHOLE_MS = 900000;                                     // ... and a slow one that keeps coming has a quarter of an hour, more than the phone gives it (13 minutes): 15 MiB at 18 KB/s (cfg.upWholeMs: a test's)
 const REFUSED_LOG_MS = 60000;
 /** The site's words without the names of the server's settings: who holds the phone may run no server. */
-const plain = (s) => s && s.replace(/ \(RECV_[A-Z_]+\)/g, '').replace(/, проверьте RECV_[A-Z_]+ на сервере/g, ' на сервере');
+const plain = (s) => s && s.replace(/\. Как исправить: README[^.]*\.?$/, '').replace(/(ключ Claude не подошёл)$/, '$1 на сервере');
 /** Why a paper would not be taken now, for the app, to stand after a colon (APP.md; reading_off: the words of `state`). */
 const SEND_WHY = {
     reading_off: 'чтение документов на сервере не настроено',
@@ -92,7 +93,7 @@ const MSG = {
     revoked: 'Телефон отключён: его ключ больше не действует.',
     gone: 'Этого телефона уже нет в списке.',
     full: 'Телефонов уже ' + PHONES_MAX + ': отключите лишний.',
-    unread: 'Сервер не может прочитать свой список телефонов (data/phones.json): телефоны ждут, остальное работает. Нужны права на этот файл и перезапуск.'
+    unread: 'Сервер не может прочитать свой список телефонов. Он не удалён, телефоны ждут, остальное работает. ' + HELP.rights
 };
 const isNum = (v) => typeof v === 'number' && isFinite(v);
 const sha256hex = (s) => crypto.createHash('sha256').update(s).digest('hex');

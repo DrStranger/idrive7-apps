@@ -422,7 +422,7 @@ function make(opts) {
         if (temps.length) lines.push(temps[0].charAt(0).toUpperCase() + temps[0].slice(1) + (temps.length > 1 ? ' · ' + temps.slice(1).join(' · ') : ''));
         (r.warnings || []).forEach((w) => lines.push('⚠ ' + warnText(w)));
         if (!(o2 && o2.fuel === false)) refuelsOf(r).forEach((x) => lines.push(refuelText(x)));
-        if (r.complete === 'partial') lines.push('Часть сегментов не дошла');
+        if (r.complete === 'partial') lines.push('Часть записи не дошла');
         const l = link(r);
         let text = lines.join('\n');
         if (l) {

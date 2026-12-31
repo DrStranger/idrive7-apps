@@ -64,10 +64,10 @@ export default function TelegramPage() {
         {!d.dirOk && <Note tone="warn">{d.nodir}</Note>}
         {d.on && d.stale && (
           <Note tone="warn" title={'Мост Telegram не отвечает' + (d.stale.since ? ' с ' + dateTime(d.stale.since) : '')}>
-            Сообщения ждут в очереди. На сервере: docker compose ps tg; docker compose logs tg
+            Сообщения ждут в очереди. Как исправить: README, раздел «Часть сервера не отвечает».
           </Note>
         )}
-        {d.on && d.connecting && <Note tone="warn">Мост запущен, но связи с Telegram пока нет. Сообщения ждут в очереди. На сервере: docker compose logs tg</Note>}
+        {d.on && d.connecting && <Note tone="warn">Мост запущен, но связи с Telegram пока нет. Сообщения ждут в очереди. Если так долго: README, раздел «Часть сервера не отвечает».</Note>}
         {d.on && d.blocked && <Note tone="warn">Бот заблокирован в чате: разблокируйте его в Telegram.</Note>}
         {d.on && d.conflict && <Note tone="warn">{d.conflict}</Note>}
         {d.on && d.group && <Note tone="warn">{d.group}</Note>}
@@ -83,10 +83,10 @@ export default function TelegramPage() {
           <p className="text-muted-foreground mt-3 max-w-md text-sm">
             {!d.on
               ? d.why === 'bad_token'
-                ? 'Telegram не принял токен: проверьте RECV_TG_TOKEN в файле .env на сервере.'
+                ? 'Telegram не принял токен бота.'
                 : 'Чтобы включить, нужен свой бот.'
               : d.bound
-                ? 'Отчёты приходят в чат ••••' + d.bound.tail + (d.bound.since ? ' с ' + dateTime(d.bound.since).split(' ')[0] : '') + '.'
+                ? (d.group ? 'Отчёты приходят в группу ••••' : 'Отчёты приходят в чат ••••') + d.bound.tail + (d.bound.since ? ' с ' + dateTime(d.bound.since).split(' ')[0] : '') + '.'
                 : 'Чтобы получать отчёты о поездках, привяжите свой чат с ботом.'}
           </p>
           {d.papers && (
@@ -119,7 +119,7 @@ export default function TelegramPage() {
         {!d.on ? (
           <ol className="space-y-4">
             {(d.why === 'bad_token' ? [] : ['Создайте бота у @BotFather и скопируйте его токен.'])
-              .concat(['В файле .env на сервере допишите строку RECV_TG_TOKEN=…', 'Перезапустите: docker compose up -d'])
+              .concat(d.why === 'bad_token' ? ['Впишите верный токен: README, раздел «Токен Telegram».'] : ['Впишите токен в настройки сервера: README, раздел «Telegram по шагам».'])
               .map((t, i) => (
                 <li key={i} className="flex gap-4 text-sm">
                   <span className="fig text-primary w-5 text-[22px]">{i + 1}</span>
