@@ -77,6 +77,7 @@ const ID = /^u_[a-z0-9]{6}$/, SHA = /^[0-9a-f]{64}$/;
 const FILE = /^(u_[a-z0-9]{6})\.(good|new)\.json$/;
 const BADS = 4;                       // refusals remembered of one dashboard
 const KEYS = ['hudLayout', 'inComfort', 'inSport', 'inSportInd', 'inEco', 'inHybrid', 'inElectric'];
+const keysOk = (l) => l.length > 0 && l.every((k) => KEYS.indexOf(k) >= 0);
 // the refusals that say nothing against the file for ever: what drew it may have been at fault, so he may try again
 const RETRY = { link: true, died: true, throw: true, draw: true };
 // the checker's costs (shared/dash/cost.js); its other codes are 'check' for the site and the page
@@ -454,16 +455,16 @@ class UserDash {
     _candidate(it) { return it.fresh || (it.good && this._refused(it, it.good) ? it.good : null); }
 
     /**
-     * He chose dashboard `id` for the setting `key` (hud.js THEME_KEYS). -> { ok: true, trial } or { why }: 'moving', 'notP', 'held',
+     * He chose dashboard `id` for the setting `key` (hud.js THEME_KEYS; 0.47.0: or a list, the one that shows now first, as theme_guard.js). -> { ok: true, trial } or { why }: 'moving', 'notP', 'held',
      * 'notready' (hud.js ownAway: a first time only parked, and only while the cluster is ours), 'refused' (code: why; again() is the
      * way on), 'full' (no room for the breaker), 'none'.
      */
     choose(key, id) {
         try {
-            const it = this.items.get(id);
-            if (!it || KEYS.indexOf(key) < 0) return { why: 'none' };
+            const it = this.items.get(id), keys = [].concat(key);
+            if (!it || !keysOk(keys)) return { why: 'none' };
             const good = this.has(id), f = it.fresh && !this._refused(it, it.fresh) ? it.fresh : null;
-            const now = !!this.hud && this.hud.ctx.settings.get(key) === id;
+            const now = !!this.hud && this.hud.ctx.settings.get(keys[0]) === id;
             const away = f ? (this.hud ? this.hud.ownAway() : 'notready') : null;
             // the version before is good: it shows at once; the newer one has its trial parked, but not the one he turned down
             // unless he presses the dashboard that is up already
@@ -477,7 +478,7 @@ class UserDash {
     again(id, key) {
         try {
             const it = this.items.get(id), f = it && this._candidate(it);
-            if (!f || KEYS.indexOf(key) < 0 || !this.canRetry(id)) return { why: 'none' };
+            if (!f || !keysOk([].concat(key)) || !this.canRetry(id)) return { why: 'none' };
             const away = this.hud ? this.hud.ownAway() : 'notready';
             if (!away && this.dead === f.sha) { this.dead = null; f.proof = null; }          // he asks for it: looked at once more, with the mark
             return away ? { why: away } : this._start(it, f, key, false);
@@ -609,7 +610,11 @@ class UserDash {
     _set(key, id) {
         const s = this.hud && this.hud.ctx.settings;
         if (!s) return;
-        s.set(key, id);
+        const keys = [].concat(key), was = this.quiet;
+        s.set(keys[0], id);
+        // the same for the other drive modes: nothing shown changes
+        this.quiet = true;
+        try { keys.slice(1).forEach((k) => { if (s.get(k) !== id) s.set(k, id); }); } finally { this.quiet = was; }
         if (s.get('on') === false) s.set('on', true);
     }
 

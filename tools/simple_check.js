@@ -19,6 +19,11 @@
  *   13 the presses of the first review: SPORT INDIVIDUAL, a trial over a display that is off, a knob pressed twice, the same setting of both displays, the
  *      chosen theme of a mode, a calibration left, a finger and then the knob, a lost map
  *   14 what the page says and shows: «now» only for what is drawn, the reason in the line of state, Track with its map, the words in Russian, small pictures
+ *   15 what a row says it sets is what gets set, from every place that leads to a pick: the line of state (a theme on trial, taken off, not proved, a loss),
+ *      «Темы сняты» and its three buttons, a trial broken off and tried again, «Приборы», a mode's own list, after «Как раньше», the HUD's list; the hidden
+ *      setting of SPORT INDIVIDUAL is written only where it is named; a refusal is not closed unread; a mode set under the question is kept
+ *   16 his own dashboards (a real user_dash.js): each has its row; the chosen one comes back after a loss, a new one through its trial, a refused one says why
+ *   17 the cameras given to Cat Link and taken back: the card is true each time, nothing of them is set while they are given
  *   12 the ceiling of the new page: 7 views, 18 settings and Maps on cluster's 2
  * One line a check, exit 1 on any failure. Virtual clock; made-up values. Plain Node 8.
  */
@@ -54,7 +59,7 @@ function screen() {
 }
 
 /** Engines, guard, page, controller. */
-process.setMaxListeners(40);
+process.setMaxListeners(99);
 async function world(o) {
     o = o || {};
     const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'simple_check-')), logs = [], log = {};
@@ -65,7 +70,8 @@ async function world(o) {
     const g = new Guard({ dataDir: dir, version: '0.47.0', log, table, sig: () => 'r1' });
     g.open();
     const values = Object.assign({ c_hudLayout: 'track', c_byMode: true, c_inComfort: 'track', c_inSport: 'track', c_inEco: 'track', h_hudLayout: 'daily', h_byMode: false, uiLanguage: 'ru', tankLitres: 50, c_nightDim: 'off' }, o.values);
-    const A = await engine({ values, guard: g, store: o.store }), B = await engine({ hud: true, store: A.store, guard: g }), E = [A, B];
+    const A = await engine({ values, guard: g, store: o.store, dash: o.dash }), B = await engine({ hud: true, store: A.store, guard: g }), E = [A, B];
+    if (o.dash) o.dash.attach(A.h);
     const Page = require(path.join(SHARED, 'page.js')), S = screen(), W = { A, B, g, S, logs, dir, store: A.store, writes: [], builds: 0, cuts: [] };
     W.store.onChange((k) => W.writes.push(k));
     const rb = A.h._rebuild; A.h._rebuild = function () { W.builds++; return rb.apply(this, arguments); };
@@ -82,7 +88,7 @@ async function world(o) {
         onTap: (fn) => { S.d.onTap = fn; }, onBack: (fn) => { S.d.onBack = fn; }, onScroll: (fn) => { S.d.onScroll = fn; }, onFocus: (fn) => { S.d.onFocus = fn; }, onPush: (fn) => { S.d.onPush = fn; } };
     if (S.d.nameFocus) ctx.focus = (k) => S.d.nameFocus(k);
     const p = W.p = new Page(ctx, [{ id: 'cluster', name: 'Cluster', hud: A.h, settings: A.h.ctx.settings }, { id: 'hud', name: 'HUD', hud: B.h, settings: B.h.ctx.settings }], { woc: o.woc || null });
-    p.guard = g; p.simple = o.simple !== false;
+    p.guard = g; p.simple = o.simple !== false; if (o.dash) p.dash = o.dash; if (o.link) { p.link = o.link(A.store); p.cams = o.link.cams(p.link, A.store); }
     W.draw = () => { due = false; loop(); if (due) { due = false; loop(); } if (p.cuts) W.cuts.push(p.top().v + ': ' + p.cutList.join(' | ')); };
     p.start();
     W.draw();
@@ -92,7 +98,7 @@ async function world(o) {
     W.press = async (ms) => { S.press(); await clock.tick(1); W.draw(); if (ms) await W.wait(ms); };
     W.push = (d) => { S.push(d); W.draw(); };
     /** Turn to row k, from wherever the controller is. */
-    W.to = (k) => { W.turn(-40); for (let i = 0; i < 40 && W.at() !== k; i++) W.turn(1); if (W.at() !== k) throw new Error('no way to ' + k + ', at ' + W.at()); };
+    W.to = (k) => { W.turn(-60); for (let i = 0; i < 60 && W.at() !== k; i++) W.turn(1); if (W.at() !== k) throw new Error('no way to ' + k + ', at ' + W.at()); };
     W.vis = async (on) => { p.seen = on; seen.forEach((fn) => fn('MAIN', on)); W.draw(); await clock.tick(5); };
     W.none = () => { W.writes.length = 0; W.builds = 0; };
     W.keys = () => W.writes.slice().sort().join(' ');
@@ -510,6 +516,126 @@ const APP = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps', 'cat_clusters', '
         ok(!no.length, '14 every theme with words has them in Russian', no.join());
         const q = P2.small('hud', ['previews/daily'], { glass: true, fit: [205.04, 88.5] }); ok(!!q && q.exact === true && (q.w === 205 || q.h === 89) && q.w <= 205 && q.h <= 89, '14 a small picture is drawn down to the pixels of its place', J(q)); P2.drop();
         ok(!W.S.errors.length && !clock.thrown.length && !W.cuts.length && !PT.missing().length, '14 no error, nothing cut, no word missing', W.S.errors.concat(clock.thrown, W.cuts.slice(0, 3), PT.missing()).slice(0, 4).join(' // '));
+    });
+    /* ---------------- 15 what is said is what is set ---------------- */
+    const M5 = ['c_hudLayout', 'c_inComfort', 'c_inSport', 'c_inEco', 'c_inSportInd'], four = (v) => ({ c_hudLayout: v, c_inComfort: v, c_inSport: v, c_inEco: v });
+    const walk = async (o) => {
+        // his engine's figures are there: the page asks nothing of its own
+        const W = await world(Object.assign({}, o, { values: Object.assign({ c_badge: 'M135i', engineNm: 450, engineKw: 225, redline: 6500, tankLitres: 50 }, o.values) }));
+        W.turn(1); await W.mode('comfort'); W.five = () => M5.map((k) => W.store.get(k)).join();
+        W.ind = async () => { W.A.h.sportIndSeen = true; W.A.h.driveVariant = 'individual'; await W.mode('sport'); };
+        W.yes = async (ms) => { for (let i = 0; i < 4 && W.p.confirm && W.at() !== 'confirm:yes'; i++) W.turn(1); await W.press(ms || 1000); };
+        W.hit = async (k, ms) => { const t = W.cv.targets.find((q) => q.key === k); if (!t) throw new Error('no target ' + k + ' among ' + W.cv.targets.map((q) => q.key).join(' ')); t.run(); await clock.tick(1); W.draw(); await W.wait(ms || 500); };
+        W.line = async () => { W.p.confirm = null; W.p.stack.length = 1; W.p.top().f = 'cluster'; W.draw(); await W.hit('simple:state'); };
+        return W;
+    };
+    /** After it: every mode has v, SPORT INDIVIDUAL goes with SPORT, and the next pick sets them all again. */
+    const all = async (W, v, what) => {
+        const five = W.five(); W.p.confirm = null; W.p.stack.length = 1; W.p.open({ v: 'simpleThemes' }); W.draw(); W.to('simpleThemes:cruise'); W.none(); await W.press(1000);
+        ok(five === [v, v, v, v, 'same'].join() && W.five() === 'cruise,cruise,cruise,cruise,same', '15 ' + what, five + ' then ' + W.five());
+    };
+    const p15 = (name, fn) => part('15 ' + name, async () => { await fn(); ok(!clock.thrown.length && !PT.missing().length, '15 ' + name + ': no error, no word missing', clock.thrown.concat(PT.missing()).slice(0, 3).join(' // ')); });
+    for (const ind of [false, true]) {
+        const who = ind ? ' (SPORT INDIVIDUAL)' : ' (COMFORT)';
+        await p15('the line' + who, async () => {
+            let W = await walk({ values: four('rally') }); if (ind) await W.ind(); W.none();
+            await W.line(); await W.yes(75000);
+            ok(!W.writes.length && W.A.h.activeName === 'rally', '15 the line «нажмите, чтобы начать пробу»' + who + ': its trial writes nothing', W.keys() + ' ' + W.A.h.activeName);
+            await all(W, 'rally', 'and all modes are alike as before' + who);
+            W = await walk({ values: four('rally') }); if (ind) await W.ind(); W.g._refuse('panel', 'rally', W.g._load('panel', 'rally').fp, 'draw'); await W.wait(500);
+            await W.line(); ok(W.p.top().v === 'simpleThemes', '15 «тема снята, выберите другую»' + who + ' opens «Приборы»', W.p.top().v); W.to('simpleThemes:gt3'); await W.press(1000); await all(W, 'gt3', 'and a pick there sets all' + who);
+            for (const b of ['guard:cluster', 'guard:sure']) {
+                W = await walk({ values: Object.assign({ h_on: false }, four('gt3')) }); if (ind) await W.ind(); W.g._car = () => null; W.g.gone('panel'); await W.wait(1500); await W.line(); await W.hit(b);
+                if (b === 'guard:cluster') { ok(W.p.top().v === 'simpleThemes', '15 a loss' + who + ': «Темы приборов» is «Приборы»', W.p.top().v); W.to('simpleThemes:track'); await W.press(1000); }
+                await all(W, 'track', 'a loss, ' + b + who + ': all modes');
+            }
+            W = await walk({}); if (ind) await W.ind(); W.p.open({ v: 'simpleThemes' }); W.draw(); W.to('simpleThemes:rally'); await W.press(300); await W.yes(3000); W.p.stack.length = 1; W.draw(); W.g.broke('panel', 'rally', 'draw'); W.A.h._rebuild(); await W.wait(500);
+            await W.line(); ok(W.p.top().v === 'guardTrial', '15 a trial that broke' + who + ': the line tells of it', W.p.top().v); await W.hit('gtrial:again');
+            if (!W.p.confirm) { ok(W.p.top().v === 'simpleThemes' && W.p.top().f === 'rally', '15 «Попробовать ещё раз»' + who + ' leads to its row', W.p.top().v + ' ' + W.p.top().f); await W.press(500); }
+            await W.yes(75000); await all(W, 'rally', 'tried again and passed' + who + ': all modes');
+        });
+    }
+    await p15('a mode of its own', async () => {
+        const W = await walk({ values: { c_inSport: 'gt3', h_on: false } }); await W.ind(); await W.wait(65000); W.g._car = () => null; W.g.gone('panel'); await W.wait(1500); await W.line();
+        const said = []; const tx = W.p.button; W.p.button = function (cv, x, y, w, h, t, r, k) { said.push(k + '=' + t); return tx.apply(this, arguments); }; W.draw(); W.p.button = tx;
+        ok(said.some((s) => /^guard:sure=Track · SPORT INDIVIDUAL$/.test(s)), '15 the modes differ: the button «Track» names the mode it is for', said.join()); W.none(); await W.hit('guard:sure', 1000);
+        ok(W.five() === 'track,track,gt3,track,track' && W.keys() === 'c_inSportInd', '15 and sets that one', W.five());
+    });
+    await p15('after «Как раньше»', async () => {
+        const W = await walk({}); await W.ind(); W.p.open({ v: 'main' }); W.draw(); W.p.chooseLayout(W.p.E.cluster, W.p.lookKey(W.p.E.cluster), 'gt3'); await W.wait(500);
+        ok(W.five() === 'track,track,track,track,gt3', '15 the former page sets one mode, as ever', W.five()); W.p.back(); W.p.open({ v: 'simpleThemes' }); W.draw();
+        const said = [], tx = W.p.tx; W.p.tx = function (cv, t) { said.push(String(t)); return tx.apply(this, arguments); }; W.draw(); W.p.tx = tx;
+        ok(said.indexOf(PT.L('changes it for {0}', 'SPORT INDIVIDUAL')) >= 0, '15 back on «Приборы»: it says for which mode', said.slice(0, 8).join('|')); W.to('simpleThemes:cruise'); await W.press(1000); ok(W.five() === 'track,track,track,track,cruise', '15 and sets that one', W.five());
+        W.p.stack.length = 1; W.p.open({ v: 'main' }); W.g.gone('panel'); await W.wait(1500); W.p.open({ v: 'guard' }); W.draw(); W.p.confirm = null; await W.hit('guard:cluster'); ok(W.p.top().v === 'gallery', '15 on the former page «Темы приборов» is its gallery', W.p.top().v);
+    });
+    await p15('out of a calibration', async () => {
+        const W = await walk({ values: { c_inSport: 'gt3' } }); W.p.status.mark('calPrev', { cluster: { hudLayout: 'track', byMode: true } }); W.store.set('c_byMode', false); W.store.set('c_hudLayout', 'grid'); await W.wait(500); W.p.open({ v: 'simpleThemes' }); W.draw();
+        const said = [], tx = W.p.tx; W.p.tx = function (cv, t) { said.push(String(t)); return tx.apply(this, arguments); }; W.draw(); W.p.tx = tx;
+        ok(said.indexOf(PT.L('changes it for {0}', 'COMFORT')) >= 0, '15 in a calibration, the modes differ: the list says which one it is for', said.slice(0, 8).join('|')); W.to('simpleThemes:cruise'); await W.press(1000); ok(W.five() === 'track,cruise,gt3,track,same' && W.store.get('c_byMode') === true, '15 and sets that one', W.five());
+    });
+    await p15('the HUD', async () => {
+        const W = await walk({ values: { h_byMode: true, h_inComfort: 'daily', h_inSport: 'daily', h_inEco: 'daily' } }); W.g.gone('hud'); await W.wait(1500); await W.line(); await W.hit('guard:hud'); ok(W.p.top().v === 'simpleHud', '15 the HUD after a loss: «Виды HUD» is the list «HUD»', W.p.top().v); W.to('simpleHud:cruise'); W.none(); await W.press(1000);
+        ok(W.keys() === 'h_inComfort' && W.B.h.activeName === 'cruise', '15 which names COMFORT and sets it', W.keys() + ' ' + W.B.h.activeName);
+    });
+    await p15('a refusal, a question', async () => {
+        let W = await walk({}); W.lever = 'D'; W.kmh = 60; await W.wait(1500); W.p.open({ v: 'simpleThemes' }); W.draw(); W.to('simpleThemes:rally'); W.none();
+        for (const gap of [0, 100, 200, 350]) { W.p.confirm = null; W.draw(); await clock.tick(500); W.to('simpleThemes:rally'); await W.press(); if (gap) await clock.tick(gap); W.S.press(); await clock.tick(1); const q = W.p.confirm; ok(!!q && q.one === true, '15 a refusal on the road, the knob pressed twice within ' + gap + ' ms: it is still there', !!q); }
+        await W.wait(500); ok(W.at() === 'confirm:yes', '15 then its button has the controller', W.at()); await W.press(); ok(!W.p.confirm && !W.writes.length, '15 and closes it', W.keys());
+        W = await walk({}); W.p.open({ v: 'simpleThemes' }); W.draw(); W.to('simpleThemes:rally'); await W.press(300); W.store.set('c_inSport', 'gt3'); await W.wait(300); await W.yes(75000); ok(W.five() === 'track,rally,gt3,track,same', '15 SPORT set under the question: it is kept', W.five());
+    });
+    /* ---------------- 16 his own dashboards ---------------- */
+    const UserDash = require(path.join(SHARED, 'user_dash.js')), DashCore = require(path.join(SHARED, 'dash')), crypto = require('crypto'), OWN = ['u_aaaaaa', 'u_bbbbbb', 'u_cccccc'];
+    const own = async (o) => {
+        const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'simple_check-own-')), ud = new UserDash({ dataDir: dir, version: '0.47.0', log: { info() {}, warn() {}, error() {}, debug() {} } }); ud.open();
+        for (const id of OWN) { const d = DashCore.blank(id); d.rev = 1; d.name = 'Проба ' + (OWN.indexOf(id) + 1); const body = Buffer.from(J(d)); await ud.take({ id, rev: 1, sha: crypto.createHash('sha256').update(body).digest('hex'), bytes: body.length, name: d.name, need: [] }, body); }
+        await ud.io;
+        const W = await walk(Object.assign({ dash: ud }, o)); W.ud = ud;
+        W.pass = async () => { if (!ud.trial) throw new Error('no trial'); ud.trial.up = UserDash.TRIAL_MS - 100; await W.wait(1500); await ud.io; };
+        W.list = (set) => { W.p.confirm = null; W.p.stack.length = 1; W.p.open(set ? { v: 'simpleThemes', set } : { v: 'simpleThemes' }); W.draw(); };
+        W.rmdir = () => { fs.readdirSync(dir).forEach((f) => { try { fs.unlinkSync(path.join(dir, f)); } catch (e) { try { fs.readdirSync(path.join(dir, f)).forEach((g) => fs.unlinkSync(path.join(dir, f, g))); fs.rmdirSync(path.join(dir, f)); } catch (x) { /* left */ } } }); try { fs.rmdirSync(dir); } catch (e) { /* left */ } };
+        return W;
+    };
+    for (const by of [true, false]) await part('16 own dashboards, by mode ' + by, async () => {
+        const who = by ? ' (modes alike)' : ' (one for all)', KEYS = by ? ALL : 'c_hudLayout', W = await own({ values: { c_byMode: by } });
+        W.list(); W.none(); ok(OWN.every((id) => W.p.top().places.indexOf(id) >= 0), '16 every one has its row on «Приборы»' + who, W.p.top().places.join());
+        W.to('simpleThemes:' + OWN[0]); await W.press(500); ok(!!W.ud.trial && W.ud.trial.id === OWN[0] && !W.writes.length && W.p.top().v === 'ownTrial', '16 a new one pressed: its trial, nothing written' + who, W.p.top().v + ' ' + W.keys()); await W.pass();
+        ok(W.keys() === KEYS && W.A.h.activeName === OWN[0], '16 passed: it is set as a theme of ours would be' + who, W.keys() + ' ' + W.A.h.activeName);
+        W.list(); W.to('simpleThemes:' + OWN[1]); await W.press(500); W.list(); W.to('simpleThemes:' + OWN[0]); W.none(); await W.press(1000); ok(!W.ud.trial && !W.writes.length && W.A.h.activeName === OWN[0], '16 the chosen one pressed in the trial of another: it is back at once' + who, J([!!W.ud.trial, W.keys(), W.A.h.activeName]));
+        W.none(); await W.press(1000); ok(!W.writes.length && !W.builds, '16 the chosen one pressed as it stands: nothing' + who, W.keys() + ' ' + W.builds);
+        W.g.gone('panel'); await W.wait(1500); const down = W.A.h.activeName; W.list(); W.to('simpleThemes:' + OWN[0]); await W.press(1000);
+        ok(down === 'off' && W.A.h.activeName === OWN[0] && !W.g.held('panel'), '16 after a loss, in P: its row brings it back' + who, J([down, W.A.h.activeName, W.g.held('panel')]));
+        W.to('simpleThemes:gt3'); await W.press(1000); W.none(); W.to('simpleThemes:' + OWN[0]); await W.press(1000); ok(W.A.h.activeName === OWN[0] && W.keys() === KEYS && !W.ud.trial, '16 a proved one that is not chosen: set at once' + who, W.keys() + ' ' + W.A.h.activeName);
+        W.lever = 'D'; W.kmh = 60; await W.wait(1500); W.list(); W.none(); W.to('simpleThemes:' + OWN[2]); await W.press(300); ok(!!W.p.confirm && W.p.confirm.one === true && !W.ud.trial && !W.writes.length, '16 a new one on the road: why not, in words' + who, J(W.p.confirm && W.p.confirm.lines));
+        W.lever = 'P'; W.kmh = 0; await W.wait(3000); const it = W.ud.items.get(OWN[2]); W.ud._bad(it, it.fresh, 'json'); await W.wait(500); W.list(); W.to('simpleThemes:' + OWN[2]); await W.press(300); ok(!!W.p.confirm && W.p.confirm.one === true && !W.writes.length, '16 a refused one: why, in words' + who, J(W.p.confirm && W.p.confirm.lines));
+        if (by) { W.list('inSport'); ok(OWN.every((id) => W.p.top().places.indexOf(id) >= 0), '16 they are in a mode\'s own list too'); W.none(); W.to('simpleThemes:inSport:' + OWN[1]); await W.press(500); await W.pass(); ok(W.keys() === 'c_inSport' && W.store.get('c_inSport') === OWN[1], '16 passed there: for that mode alone', W.keys()); }
+        ok(!W.cuts.length && !PT.missing().length && !W.S.errors.length && !clock.thrown.length, '16 nothing cut, no error, no word missing' + who, W.cuts.slice(0, 3).concat(PT.missing(), W.S.errors, clock.thrown).slice(0, 4).join(' // ')); W.ud.close && W.ud.close(); W.rmdir();
+    });
+    await part('16 the line', async () => {
+        const W = await own({}); await W.line(); ok(W.p.top().v === 'simpleThemes' && OWN.indexOf(W.p.top().f) >= 0, '16 «Новые приборы» in the line: to its row on «Приборы»', W.p.top().v + ' ' + W.p.top().f); W.p.stack.length = 1; W.p.open({ v: 'main' }); W.draw(); W.p.openLooks(W.p.E.cluster, OWN[0], true); W.draw(); ok(W.p.top().v === 'gallery' && W.p.top().tab === 'own', '16 on the former page: its gallery'); W.ud.close && W.ud.close(); W.rmdir();
+    });
+    /* ---------------- 17 the cameras and Cat Link ---------------- */
+    await part('17 the cameras given to Cat Link', async () => {
+        const st = { role: 'here', why: '' }, desk = (store) => ({ given: (r) => r === 'cams' && st.role !== 'here', view: () => ({ given: st.role === 'given' ? ['cams'] : [], holds: { cams: true }, silent: st.role === 'silent', back: st.role === 'back', starting: false }),
+            // as link_desk.js: the owner's own switch goes on in another setting
+            give() { st.role = 'given'; if (store.get('camsDraw') === undefined) store.set('camsDraw', store.get('camsOn') !== false); store.set('camsOn', false); }, take() { st.role = 'here'; store.set('camsOn', store.get('camsDraw') !== false); store.set('camsDraw', undefined); } });
+        desk.cams = (link, store) => ({ cams: {}, cfg: () => ({ on: store.get(link.given('cams') ? 'camsDraw' : 'camsOn') !== false, where: store.get('camsWhere') || 'both', tol: 5 }), route: () => ({ r: 'line' }), view: () => ({ link: link.given('cams'), why: st.why, data: { src: 'server', built: '2026-12-20', ageDays: 1, checked: Date.now() }, dl: {}, pos: { state: 'ok', ageS: 1 } }) });
+        const said = (W) => { const l = [], tx = W.p.tx; W.p.tx = function (cv, t) { l.push(String(t)); return tx.apply(this, arguments); }; W.draw(); W.p.tx = tx; return l; }, L = PT.L;
+        for (const where of ['both', 'cluster', 'hud', 'none']) {
+            const W = await world({ link: desk, values: { camsWhere: where === 'none' ? 'both' : where, camsOn: where !== 'none', camsWarn: 500, camsRed: false } }), words = { both: 'dials and HUD', cluster: 'the dials', hud: 'HUD', none: 'are off' }[where], bad = [], was = { on: W.store.get('camsOn'), where: W.store.get('camsWhere'), warn: W.store.get('camsWarn') };
+            const main = (what) => { W.p.stack.length = 1; W.p.confirm = null; W.to('simple:cams'); const l = said(W); if (l.indexOf(where === 'hud' ? 'HUD' : L(words)) < 0) bad.push(what + ': the row says ' + l.filter((x) => /камер|прибор|HUD|выкл/i.test(x)).join('|')); return l; };
+            W.turn(1); const l1 = main('here'); if (l1.indexOf(L('So it is now')) < 0) bad.push('here: no «so it is now»');
+            W.to('simple:cams'); await W.press(); if (!W.p.top().places.some((k) => k === 'warn') || W.p.top().places.indexOf('link') >= 0) bad.push('here: ' + W.p.top().places.join());
+            W.p.link.give(); W.none(); const l2 = main('given'); if (where !== 'none' && l2.indexOf(L('Cat Link decides on the cameras')) < 0) bad.push('given: not said on the card');
+            if (l2.indexOf(L('{0} m', 500)) >= 0) bad.push('given: 500 m on the picture'); W.to('simple:cams'); await W.press(); const pl = W.p.top().places.slice(); if (pl.indexOf('warn') >= 0 || W.at() !== 'simpleCams:link') bad.push('given: ' + pl.join() + ' at ' + W.at());
+            const got = said(W); if (got.indexOf(L('Warn from')) >= 0) bad.push('given: «Предупреждать за» shows');
+            for (const k of ['both', 'cluster', 'hud', 'none']) { W.to('simpleCams:' + k); const l = said(W); if ((k === where) === (l.indexOf(L('Can\'t be changed now')) >= 0)) bad.push('given: ' + k + ' not true'); await W.press(300); W.push('E'); const t = W.cv.targets.find((q) => q.key === 'simpleCams:' + k); t.run(); W.draw(); }
+            if (W.writes.length || W.p.confirm) bad.push('given: wrote ' + W.keys()); W.to('simpleCams:link'); await W.press(300); if (W.p.top().v !== 'cams') bad.push('given: leads to ' + W.p.top().v);
+            if (where === 'both') { st.why = 'off'; main('off there'); if (said(W).indexOf(L('Switched off in Cat Link')) < 0) bad.push('off in Cat Link: not said'); st.why = ''; st.role = 'silent'; if (said(W).every((x) => x.indexOf(L('Cat Link is silent')) < 0)) bad.push('silent: not said'); st.role = 'back'; W.to('simple:cams'); await W.press(); if (W.p.top().places.indexOf('link') < 0) bad.push('letting go: its rows can be pressed'); st.role = 'given'; }
+            W.p.stack.length = 1; W.p.open({ v: 'simpleMore' }); W.draw(); if (W.p.top().places.some((k) => /camsRed/.test(k))) bad.push('given: «Вы меняли» has which cameras');
+            W.p.link.take(); if (W.store.get('camsOn') !== was.on || W.store.get('camsWhere') !== was.where || W.store.get('camsWarn') !== was.warn) bad.push('taken back: another state'); const l3 = main('back'); if (l3.indexOf(L('So it is now')) < 0) bad.push('back: no «so it is now»'); W.to('simple:cams'); await W.press();
+            const next = where === 'hud' ? 'cluster' : 'hud'; W.none(); W.to('simpleCams:' + next); await W.press(300); if (W.store.get('camsWhere') !== next || W.store.get('camsOn') !== true || W.store.get('camsDraw') !== undefined) bad.push('back: a press sets ' + W.keys());
+            ok(!bad.length, '17 here, given, taken back (' + where + '): the card is true, nothing is set meanwhile', bad.join(' // ')); ok(!W.cuts.length && !PT.missing().length && !W.S.errors.length, '17 nothing cut, no word missing (' + where + ')', W.cuts.slice(0, 3).concat(PT.missing(), W.S.errors).slice(0, 3).join(' // '));
+        }
     });
     await part('12 the ceiling', async () => {
         const V = Object.keys(require(path.join(SHARED, 'page_simple.js')).VIEWS);

@@ -34,7 +34,7 @@ const RU = {
     'The map did not take it: try in a minute': 'Карта не приняла выбор: попробуйте через минуту', 'Press: CarPlay starts anew': 'Нажмите: CarPlay перезапустится', 'And {0} more: press': 'И ещё {0}: нажмите',
     // the themes, the drive modes
     'By drive mode': 'По режимам езды', 'one theme for all': 'одна тема на все', '{0} everywhere': 'везде {0}', 'different ones': 'разные', '{0} in all': 'всего {0}', 'changes it for {0}': 'меняется для {0}',
-    'the drive mode is not known yet': 'режим езды ещё не известен', 'Theme for {0}': 'Тема для {0}', 'Set for {0}': 'Стоит для {0}', 'Press to set it': 'Нажмите, чтобы поставить', 'Press: its trial comes first': 'Нажмите: сначала проба',
+    'Theme for {0}': 'Тема для {0}', 'Set for {0}': 'Стоит для {0}', 'Press to set it': 'Нажмите, чтобы поставить', 'Press: its trial comes first': 'Нажмите: сначала проба',
     'Taken off after a failure': 'Снята после сбоя', 'Its own theme for COMFORT, SPORT and ECO PRO': 'Своя тема для COMFORT, SPORT и ECO PRO',
     'A theme for each mode': 'Своя тема в каждом режиме', 'It changes by itself with the mode': 'Меняется сама вместе с режимом', 'One for all now: {0}': 'Сейчас одна на все: {0}', 'On now': 'Включено', 'Off now': 'Выключено',
     'The theme for {0}': 'Тема для режима {0}', 'Press to change it': 'Нажмите, чтобы сменить', 'Switch the top row on first': 'Сначала включите верхнюю строку',
@@ -65,6 +65,8 @@ const RU = {
     'Now': 'Сейчас', 'As set at first': 'Изначально', 'You set this yourself': 'Вы поставили это сами', 'Press: the former page, where it is set': 'Нажмите: прежняя страница, где это меняется',
     '{0} Nm': '{0} Нм', '{0} kW': '{0} кВт', 'Temperature': 'Температура', 'Pressure': 'Давление', 'as the speed': 'как скорость',
     'Torque of the engine': 'Момент мотора', 'Engine power': 'Мощность мотора', 'Theme in {0}': 'Тема для {0}', 'HUD by drive mode': 'HUD по режимам езды', 'HUD colours': 'Цвета HUD', 'On the HUD: {0}': 'На HUD: {0}', 'Boost on the dials': 'Наддув на приборах',
+    'Which and from how far: in Cat Link': 'Какие и за сколько метров: в Cat Link', 'Press: the former page, where it shows': 'Нажмите: прежняя страница, где это видно',
+    'until the drive mode is known': 'пока режим езды не известен',
     'Cameras: fixed and zones': 'Камеры: обычные и зоны', 'Cameras: red light': 'Камеры: светофоры', 'Cameras: sections': 'Камеры: участки', 'Cameras: mobile': 'Камеры: мобильные',
     'Oil warning': 'Предупреждение: масло', 'Coolant warning': 'Предупреждение: ОЖ', 'Boost warning': 'Предупреждение: наддув', 'chosen by you': 'выбраны вами', 'from {0}': 'от {0}',
 };

@@ -57,6 +57,8 @@ const HIDDEN = [
     ['k', ['camsTol'], () => L('Red when over by'), (v) => L('{0} km/h', v), cams], ['k', ['autoStart'], () => L('Start with the car'), yes, car],
 ];
 
+const WHICH = ['camsFixed', 'camsRed', 'camsAvg', 'camsMobile'];
+
 module.exports = (X) => {
     const { cl, hd, isOff } = X;
     /** One setting: { v, def } or null when this car's app has none. */
@@ -66,7 +68,10 @@ module.exports = (X) => {
     }
     function changed(p) {
         const out = [];
+        const theirs = X.camsGiven(p);
         HIDDEN.forEach((q) => {
+            // which cameras: Cat Link's own choice while it has them, ours does nothing then
+            if (theirs && WHICH.indexOf(q[1][0]) >= 0) return;
             const all = q[1].map((k) => one(p, q[0], k)).filter(Boolean);
             if (!all.length || all.every((x) => x.v === undefined || x.v === x.def)) return;
             const say = q[3] === 'theme' ? (v) => (v === 'same' ? p.sameLabel(q[1][0]) : p.themeName(cl(p), v)) : q[3];
@@ -119,9 +124,9 @@ module.exports = (X) => {
     const curHud = (p) => (isOff(hd(p), p) ? 'off' : p.chosen(hd(p)));
     function pickHud(p, name) {
         const e = hd(p);
-        if (name !== 'off') p.chooseLayout(e, p.lookKey(e), name);
+        if (name !== 'off') p.chooseLayout(e, X.keyNow(p, e), name);
         else if (isOff(e, p)) return;
-        else if (p.get(e, 'byMode') === true) p.chooseLayout(e, p.lookKey(e), 'off');
+        else if (X.byMode(p, e)) p.chooseLayout(e, X.keyNow(p, e), 'off');
         else p.setOn(e, false);
     }
     function hudRow(p, name, cur, map) {
@@ -139,9 +144,9 @@ module.exports = (X) => {
     function hudNote(p) {
         const e = hd(p);
         if (X.hudMap(p)) return L('the map is there now, the layout waits');
-        if (p.get(e, 'byMode') !== true) return '';
-        const m = p.modeName(p.lookKey(e));
-        return m ? L('changes it for {0}', m) : L('the drive mode is not known yet');
+        if (!X.byMode(p, e)) return '';
+        const m = p.modeName(X.keyNow(p, e));
+        return m ? L('changes it for {0}', m) : L('until the drive mode is known');
     }
 
     /* ---------------- «Карта телефона», «Камеры» ---------------- */
@@ -177,6 +182,12 @@ module.exports = (X) => {
     function camsRows(p) {
         const cur = X.camsNow(p), not = X.camsWhy(p), cam = (w, x) => X.placePic(p, Object.assign({ kind: 'cam', metres: X.metresOf(p, x) }, on(w)));
         const set = (w) => { if (w === 'none') { p.kset('camsOn', false); return; } p.kset('camsWhere', w); p.kset('camsOn', true); };
+        // Cat Link has them (or is letting go): what is so, and not a row that would set it; the way to all of it first
+        if (X.camsGiven(p)) {
+            const say = not ? not.text : L(cur === 'none' ? 'So it is now' : 'Cat Link decides on the cameras'), tone = not ? not.color : C.live;
+            return [{ key: 'link', label: L('Cat Link decides on the cameras'), chev: true, first: true, run: () => p.open({ v: 'cams' }), look: () => ({ pic: cam(cur), name: L('Cat Link decides on the cameras'), desc: L('Which and from how far: in Cat Link'), foot: not ? not.text : L('Press: the former page, where it shows'), tone: not ? not.color : C.dim }) }]
+                .concat(PLACES.map((w) => placeRow('cam', w, w === cur, { off: true, run: null, look: () => ({ pic: cam(w), name: L(X.WHERE[w]), desc: L(X.CAM_LINE[w]), foot: w === cur ? say : L('Can\'t be changed now'), tone: w === cur ? tone : C.dim }) })));
+        }
         const warn = p.kget('camsWarn'), m = (n) => [n, L('{0} m', n)];
         return PLACES.map((w) => placeRow('cam', w, w === cur, { run: () => { if (w !== cur) set(w); }, look: () => ({ pic: cam(w), name: L(X.WHERE[w]), desc: L(X.CAM_LINE[w]),
             foot: w !== cur ? L('Press to set it') : not ? not.text : L('So it is now'), tone: w !== cur ? C.dim : not ? not.color : C.live }) }))

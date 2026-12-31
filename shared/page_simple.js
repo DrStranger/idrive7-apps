@@ -13,6 +13,7 @@
  *   VIEWS.simpleModes   «По режимам езды»
  *   VIEWS.simpleHud, simpleMap, simpleCams, simpleMore    «HUD», «Карта телефона», «Камеры», «Тонкая настройка»: simple_views.js
  *   scope(p)            what a pick on «Приборы» sets: { all, keys, mode }
+ *   pickKey(p, e), pickMode(p, e), holdKey(p, e, v)    the same for the line of state, «Темы сняты», the trials: page.js asks here while this page is the face
  * A view here has whole: true (it draws its own head and «Назад») and draws rows(); { key, h, label, value, thumb, on, off, sw, chev, amber, run, look }:
  *   run() on a press; look() -> what the right card shows: { pic(x, y, w, h), name, desc, foot, tone } or { name, lines, desc }
  *   { head }: a line of words between the rows, no place. A row with a value has side: { title, cur, options: [[value, words, more]], pic(value), set(value) }:
@@ -24,6 +25,7 @@
  */
 const G = require('./kit/gauges');
 const PT = require('./page_text');
+const PL = require('./page_link');
 const S = require('./page_style');
 const T = require('./simple_text');
 const scene = require('./simple_scene');
@@ -32,6 +34,7 @@ const Pics = require('./simple_pics');
 const L = PT.L, C = S.C;
 const X0 = 20, LW = 770, PX = 804, PW = 776, Y0 = 36, LY = 102, SY = 30, MY = 90, FOOT = 164;
 const DIM = '#66707e', ON = '#212225';            // a row that can't be pressed; the ground of the row in focus
+const CALS = ['grid', 'mapcal', 'wincal', 'bmwdials'];
 const MODES = ['inComfort', 'inSport', 'inEco'], OTHERS = ['inHybrid', 'inElectric', 'inSportInd'];
 
 /* ---------------- what is on ---------------- */
@@ -47,10 +50,17 @@ function themeLine(p, v) {
     return t ? L(t[1]) : p.isOwn(v) ? L('Your own dashboard') : '';
 }
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+/** Whether display e has a theme for each drive mode; one in a calibration: whether it has them again as soon as it is left (page.js uncal()). */
+function byMode(p, e) {
+    const was = CALS.indexOf(p.get(e, 'hudLayout')) >= 0 && p.status ? (p.status.get('calPrev') || {})[e.id] : null;
+    return was && was.byMode !== undefined ? was.byMode === true : p.get(e, 'byMode') === true;
+}
+/** The setting that shows now on display e (a calibration left): its drive mode's, else the one for all. */
+const keyNow = (p, e) => (byMode(p, e) && p.nowKey(e)) || 'hudLayout';
 /** The three modes have one theme, and nothing else has its own: a pick sets them all. */
 function alike(p) {
     const e = cl(p), a = p.get(e, MODES[0]);
-    return p.get(e, 'byMode') === true && MODES.every((k) => p.get(e, k) === a) && OTHERS.every((k) => !p.item(e, k) || p.get(e, k) === 'same');
+    return byMode(p, e) && MODES.every((k) => p.get(e, k) === a) && OTHERS.every((k) => !p.item(e, k) || p.get(e, k) === 'same');
 }
 /**
  * keys: the setting that shows now first, page.js chooseLayout() writes the others beside it without a second redraw of the display. In SPORT INDIVIDUAL
@@ -58,18 +68,34 @@ function alike(p) {
  */
 function scope(p) {
     const e = cl(p);
-    let key = p.lookKey(e);
-    if (p.get(e, 'byMode') !== true) return { all: true, keys: 'hudLayout', mode: '' };
+    let key = keyNow(p, e);
+    if (!byMode(p, e)) return { all: true, keys: 'hudLayout', mode: '' };
     if (!alike(p)) return { all: false, keys: key, mode: p.modeName(key) };
     if (OTHERS.indexOf(key) >= 0) key = 'inSport';
     return { all: true, keys: [key].concat(['hudLayout'].concat(MODES).filter((k) => k !== key)), mode: '' };
 }
+/**
+ * Where a pick on display e goes, for page.js chooseLayout(): on the dials what «Приборы» sets, asked anew as it is written while it is for all; else the
+ * one setting of the drive mode the row was pressed in, whatever the mode is by then. pickMode(): that mode, in words.
+ */
+function pickKey(p, e) {
+    if (e.id !== 'cluster') return keyNow(p, e);
+    const s = scope(p);
+    return s.all ? () => scope(p).keys : s.keys;
+}
+const pickMode = (p, e) => (e.id === 'cluster' ? scope(p).mode : byMode(p, e) ? p.modeName(keyNow(p, e)) : '');
+/** The setting that holds v, chosen on display e: SPORT's where SPORT INDIVIDUAL goes with it, never the word «as in SPORT». */
+function holdKey(p, e, v) {
+    const now = keyNow(p, e), l = [now, 'inSport'].concat(now === 'hudLayout' ? [] : MODES, 'hudLayout');
+    return l.find((k) => p.item(e, k) && p.get(e, k) === (v || p.chosen(e))) || pickKey(p, e);
+}
 function pick(p, name, set) {
     const e = cl(p), s = scope(p);
     if (!set && name === 'off' && (s.all || isOff(e, p))) { if (!isOff(e, p)) p.setOn(e, false); return; }
-    // asked for once a calibration is left (page.js uncal()): the drive modes have their themes back only then
-    p.chooseLayout(e, set || (() => scope(p).keys), name);
+    p.chooseLayout(e, set || pickKey(p, e), name);
 }
+/** The trial of one of his own dashboards that runs on the dials ({ id, name, … }), or null. */
+function ownTrial(p) { try { return (p.dash && p.dash.view().trial) || null; } catch (e) { return null; } }
 /* what the guard has to say of a press on the row that is chosen already */
 const sideOf = (e) => (e && e.hud && e.hud.target === 'hud' ? 'hud' : 'panel');
 const needs = (p, e, v) => (v !== 'off' && v !== 'same' && !p.isOwn(v) && p.guard && p.guardPage ? p.guard.need(sideOf(e), v) : null);
@@ -80,6 +106,10 @@ const needs = (p, e, v) => (v !== 'off' && v !== 'same' && !p.isOwn(v) && p.guar
 function again(p, e, v, now, run) {
     const tr = now && p.guard ? p.guard.trial : null;
     if (tr && tr.t === sideOf(e)) { p.guard.putBack(); return; }
+    const own = now && sideOf(e) === 'panel' ? ownTrial(p) : null;
+    if (own && own.id !== v) { p.dash.back(); return; }
+    // his own dashboard: held, not proved, refused, a newer one that waits, or not up for any other reason
+    if (v !== 'off' && p.isOwn(v)) { const it = p.dashPage.item(p, v); if (own || !it || it.state !== 'good' || it.newer || (p.guard && p.guard.held(sideOf(e))) || (now && notUp(p, e))) run(); return; }
     if (v === 'off' || !p.guard || !p.guardPage || !(needs(p, e, v) || p.guard.held(sideOf(e)))) return;
     run();
 }
@@ -107,7 +137,10 @@ function hudMap(p) {
     const h = alive(hd(p)) && !isOff(hd(p), p) ? hd(p).hud : null, m = h && h.wocHeld === true && typeof h.wocMapNow === 'function' ? h.wocMapNow() : null;
     return !!m && m.now !== 'lost';
 }
-const camsNow = (p) => (p.kget('camsOn') === false ? 'none' : p.kget('camsWhere') || 'both');
+/** The warnings of cameras, by the setting that holds them now: once the app Cat Link has them, another (page_link.js camsKey()). */
+const camsNow = (p) => (p.kget(PL.camsKey(p)) === false ? 'none' : p.kget('camsWhere') || 'both');
+/** Cat Link has the cameras, or is letting go of them: this page then says so and sets nothing of them. */
+const camsGiven = (p) => PL.given(p, 'cams');
 
 /* ---------------- the pictures ---------------- */
 /** The names a theme's picture goes by, best first: the display's own size, then the one it was drawn for. */
@@ -301,15 +334,18 @@ function drawList(p, cv, v, rows, y0, top) {
 /** The ground under the row the controller is on, only while the controller is in use (a finger has no place). */
 const lit = (p, key) => { const d = p.ctx.display; return !!d && d.focusKey === 'tgt:' + key; };
 /**
- * A question over the view: the controller on its button when there is one to press; with two it has no place until it is turned (then the first is «yes»,
+ * A question over the view. One button: the controller is on it a moment later, so a knob pressed twice does not close it unread; with two it has no place until it is turned (then the first is «yes»,
  * as on the former page), so a knob pressed twice never answers what was not read. Afterwards back on the row.
  */
+const READ = 450;
 function focusOf(p, v) {
     const q = p.confirm;
     if (q === (v.q || null)) return;
     v.q = q;
     if (!p.ctx.focus) return;
-    p.ctx.focus(q ? (q.one ? 'confirm:yes' : null) : keyOf(v, at(v)));
+    p.ctx.focus(q ? null : keyOf(v, at(v)));
+    clearTimeout(v.qt); v.qt = null;
+    if (q && q.one) { v.qt = setTimeout(() => { v.qt = null; if (p.confirm === q && p.top() === v && p.ctx.focus) { p.ctx.focus('confirm:yes'); p.kick(); } }, READ); if (v.qt.unref) v.qt.unref(); }
 }
 function head(p, cv, v, title, note) {
     return { key: 'back', draw() {
@@ -384,6 +420,8 @@ function notUp(p, e) {
     const h = e.hud, off = isOff(e, p), v = off ? 'off' : p.chosen(e), hud = e.id === 'hud', am = (t) => ({ foot: t, tone: C.amber }), dim = (t) => ({ foot: t, tone: C.blueHi });
     const tr = p.guard ? p.guard.trial : null;
     if (tr && tr.t === sideOf(e)) return dim(L('A trial of {0} runs now', p.themeName(e, tr.name)));
+    const own = hud ? null : ownTrial(p);
+    if (own) return dim(L('A trial of {0} runs now', own.name));
     if (v === 'off') return null;
     if (h.client && !h.client.ready) return am(L(hud ? 'Not on the HUD: it does not answer yet' : 'Not on the dials: they do not answer yet'));
     const g = guardFoot(p, e), up = h.activeName;
@@ -409,8 +447,8 @@ function camsWhy(p) {
 }
 const hudName = (p, v) => (v === 'off' ? L('As from the factory') : p.themeName(hd(p), v));
 const hudLine = (p, v) => { const t = T.HUDS.find((x) => x[0] === v); return v === 'off' ? L('BMW\'s own HUD, nothing changed') : t ? L(t[1]) : cap(PT.themeTag('hud', v)); };
-/** The metres of the camera on the pictures: his own choice, or about what 15 seconds are in town. */
-const metresOf = (p, x) => { const n = Number(x === undefined ? p.kget('camsWarn') : x); return L('{0} m', n > 0 ? n : 350); };
+/** The metres of the camera on the pictures: his own choice, or about what 15 seconds are in town (Cat Link's own choice of them is not known here). */
+const metresOf = (p, x) => { const n = Number(x !== undefined ? x : camsGiven(p) ? 0 : p.kget('camsWarn')); return L('{0} m', n > 0 ? n : 350); };
 function mainRows(p) {
     const c = cl(p), h = hd(p), m = mapNow(p), cam = camsNow(p), metres = metresOf(p), t = alive(c) ? themeNow(p) : null, s = t ? scope(p) : null;
     const hv = !alive(h) ? null : hudMap(p) ? 'map' : isOff(h, p) ? 'off' : p.chosen(h), hName = (v) => hudName(p, v);
@@ -430,7 +468,7 @@ function mainRows(p) {
         { key: 'cams', h: 90, label: L('Speed cameras ahead'), value: low(cam, 'are off'), chev: true, run: () => p.open({ v: 'simpleCams' }), thumb: (cv, x, y, w, k) => scene.mark(cv, 'cam', cam === 'none' ? 'none' : false, x, y, w, k, metres),
             look: () => {
                 const not = camsWhy(p);
-                return { pic: (cv, x, y, w, k) => scene.place(cv, x, y, w, k, { kind: 'cam', cluster: cam === 'both' || cam === 'cluster', hud: cam === 'both' || cam === 'hud', metres }), name: L(WHERE[cam] || WHERE.both), desc: L(CAM_LINE[cam] || CAM_LINE.both), foot: not ? not.text : L('So it is now'), tone: not ? not.color : C.live };
+                return { pic: (cv, x, y, w, k) => scene.place(cv, x, y, w, k, { kind: 'cam', cluster: cam === 'both' || cam === 'cluster', hud: cam === 'both' || cam === 'hud', metres }), name: L(WHERE[cam] || WHERE.both), desc: L(CAM_LINE[cam] || CAM_LINE.both), foot: not ? not.text : L(camsGiven(p) && cam !== 'none' ? 'Cat Link decides on the cameras' : 'So it is now'), tone: not ? not.color : C.live };
             } },
         Object.assign({ key: 'more', h: 58, label: L('Fine tuning'), chev: true, run: () => p.open({ v: 'simpleMore' }) }, V.moreRow(p)),
         { key: 'old', h: 58, label: L('As before'), value: L('the former page'), chev: true, run: () => p.open({ v: 'main' }), look: () => ({ name: L('The former page'), desc: L('Back here: push left'),
@@ -439,18 +477,26 @@ function mainRows(p) {
 }
 
 /* ---------------- «Приборы» ---------------- */
-/** The themes as the list has them: the order of simple_text.js, any other after, his own dashboard first while it is the chosen one. */
+/** The themes as the list has them: the order of simple_text.js, any other after, his own dashboards last, the chosen one of them first of all. */
 function themes(p, cur) {
     const have = p.looks(cl(p)), known = T.THEMES.map((x) => x[0]);
     const list = known.filter((v) => have.indexOf(v) >= 0 || v === 'stockmap').concat(have.filter((v) => known.indexOf(v) < 0));
-    return p.isOwn(cur) ? [cur].concat(list) : list;
+    return (p.isOwn(cur) ? [cur] : []).concat(list, (p.dashPage ? p.dashPage.ids(p) : []).filter((v) => v !== cur));
+}
+/** His own dashboard pressed: the former gallery's own way (page_dash.js press(): shown, its trial, or why not), a word said in a question of one button. */
+function pressOwn(p, v, name, cur) {
+    const e = cl(p);
+    v.key = v.set || pickKey(p, e);
+    v.tell = (text) => p.ask({ title: themeName(p, name), lines: [text], yes: L('Got it'), one: true, run() {} });
+    p.dashPage.press(p, v, e, name, cur);
 }
 function themeRow(p, v, name, cur) {
     const e = cl(p), on = name === cur, no = name === 'stockmap' && !on && p.stockMap(e) !== true, b = no ? null : needs(p, e, name), mode = v.set ? { mode: v.set } : undefined;
-    const foot = no ? [p.stockMap(e) === false ? L('This version of Cluster renderer can\'t show it') : L('Cluster renderer has not answered yet'), C.amber]
+    const own = name !== 'off' && p.isOwn(name) ? p.dashPage.wordOf(p, name) : null;
+    const foot = own ? own : no ? [p.stockMap(e) === false ? L('This version of Cluster renderer can\'t show it') : L('Cluster renderer has not answered yet'), C.amber]
         : on && !(v.set && b) ? [v.set ? L('Set for {0}', p.modeName(v.set)) : L('On the dials now'), C.live] : name !== 'off' && b === 'refused' ? [L('Taken off after a failure'), C.amber] : [name !== 'off' && b === 'new' ? L('Press: its trial comes first') : L('Press to set it'), C.dim];
-    return { key: name, label: themeName(p, name), on, off: no, thumb: thumbTheme(p, name, mode), run: no ? null : () => { const go = () => pick(p, name, v.set); if (on) again(p, e, name, !v.set, go); else go(); },
-        look: () => Object.assign({ pic: bigTheme(p, name, mode), name: themeName(p, name), desc: themeLine(p, name), foot: foot[0], tone: foot[1] }, on && !v.set ? notUp(p, e) : null) };
+    return { key: name, label: themeName(p, name), on, off: no, thumb: thumbTheme(p, name, mode), run: no ? null : () => { const go = () => (name !== 'off' && p.isOwn(name) ? pressOwn(p, v, name, cur) : pick(p, name, v.set)); if (on) again(p, e, name, !v.set, go); else go(); },
+        look: () => Object.assign({ pic: bigTheme(p, name, mode), name: themeName(p, name), desc: themeLine(p, name), foot: foot[0], tone: foot[1] }, on && !v.set && !own ? notUp(p, e) : null) };
 }
 const curOf = (p, v) => (v.set ? p.get(cl(p), v.set) : themeNow(p));
 function themeRows(p, v) {
@@ -477,23 +523,24 @@ function modeRows(p) {
 }
 
 /* ---------------- the views ---------------- */
-const V = require('./simple_views')({ cl, hd, isOff, alive, cap, mapNow, where, camsNow, camsWhy, hudMap, hudPic, hudName, hudLine, guardFoot, notUp, again, needs, said, metresOf, bigTheme, placePic, WHERE, MAP_LINE, CAM_LINE, DIM: C.dim });
+const V = require('./simple_views')({ cl, hd, isOff, alive, cap, mapNow, where, byMode, keyNow, camsNow, camsGiven, camsWhy, hudMap, hudPic, hudName, hudLine, guardFoot, notUp, again, needs, said, metresOf, bigTheme, placePic, WHERE, MAP_LINE, CAM_LINE, DIM: C.dim });
 /** The pictures go once neither this page nor its question is on the screen. */
 function letGo(p) { setImmediate(() => { if (p.pics && !(p.seen && isSimple(p.top()))) p.pics.drop(); }); }
 const common = {
     whole: true, title: () => '',
     resume(p, v) { go(p, v, v.f); if (p.seen) p._mapPeek(); },
     // a view holds its own pictures alone: the next one reads what it shows (at most a few rows and one large)
-    leave(p, v) { v.side = null; if (p.pics) p.pics.drop(); },
+    leave(p, v) { v.side = null; clearTimeout(v.qt); v.qt = null; if (p.pics) p.pics.drop(); },
     shown(p, v, on) { if (on) p._mapPeek(); else letGo(p); },
 };
 const VIEWS = {
     simple: Object.assign({}, common, { draw(p, cv, v) { const l = stateLine(p, cv, v); drawList(p, cv, v, mainRows(p), MY, l); } }),
     simpleThemes: Object.assign({}, common, {
-        open(p, v) { v.y = 0; go(p, v, curOf(p, v)); },
+        open(p, v) { v.y = 0; go(p, v, v.at || curOf(p, v)); },
         draw(p, cv, v) {
             const rows = themeRows(p, v), s = v.set ? null : scope(p);
-            drawList(p, cv, v, rows, LY, head(p, cv, v, v.set ? L('Theme for {0}', p.modeName(v.set)) : L('Dials'), v.set ? '' : s.all ? L('{0} in all', rows.length - 1) : s.mode ? L('changes it for {0}', s.mode) : L('the drive mode is not known yet')));
+            if (p.seen && p.dashPage && p.dashPage.any(p)) p.dashPage.seen(p);         // the line of state has said it: the new one, what a trial came to
+            drawList(p, cv, v, rows, LY, head(p, cv, v, v.set ? L('Theme for {0}', p.modeName(v.set)) : L('Dials'), v.set ? '' : s.all ? L('{0} in all', rows.length - 1) : s.mode ? L('changes it for {0}', s.mode) : L('until the drive mode is known')));
         },
     }),
     simpleModes: Object.assign({}, common, { open(p, v) { go(p, v, 'byMode'); }, draw(p, cv, v) { drawList(p, cv, v, modeRows(p), LY, head(p, cv, v, L('By drive mode'))); } }),
@@ -502,7 +549,7 @@ const VIEWS = {
 Object.keys(V.VIEWS).forEach((k) => {
     const d = V.VIEWS[k], hook = (fn) => function (p, v, on) { if (fn) fn(p, v, on); if (d.hook) d.hook(p, v); };
     VIEWS[k] = Object.assign({}, common, {
-        open: hook((p, v) => { v.y = 0; const l = d.rows(p, v); go(p, v, (l.find((r) => r.first) || l.find((r) => r.on) || l[0]).key); }), leave: hook(common.leave), resume: hook(common.resume), shown: hook(common.shown),
+        open: hook((p, v) => { v.y = 0; const l = d.rows(p, v); go(p, v, (l.find((r) => r.key === v.at) || l.find((r) => r.first) || l.find((r) => r.on) || l[0]).key); }), leave: hook(common.leave), resume: hook(common.resume), shown: hook(common.shown),
         draw(p, cv, v) { drawList(p, cv, v, d.rows(p, v), LY, head(p, cv, v, d.title(p), d.note ? d.note(p, v) : '')); },
     });
 });
@@ -535,4 +582,4 @@ function start(p) {
     if (ctx.onScroll) ctx.onScroll((dy) => { const v = mine(); if (!v || !v.max) return false; const y = Math.max(0, Math.min(v.max, v.y + dy)), moved = y !== v.y; v.y = y; if (moved) p.kick(); return moved; });
 }
 
-module.exports = { VIEWS, start, scope, alike, pick, mapNow };
+module.exports = { VIEWS, start, scope, alike, pick, pickKey, pickMode, holdKey, mapNow };

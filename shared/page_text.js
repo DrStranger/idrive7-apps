@@ -986,17 +986,8 @@ Object.assign(RU, {
     'Did a setting not get saved? The main screen says so': 'Настройка не сохранилась? Об этом скажет главный экран',
     'The app tries to save it again by itself': 'Приложение само попробует записать её ещё раз',
     'Switch the car on after a night: did your themes come back by themselves?': 'Утром включите машину: темы вернулись сами?',
-    // «Что нового» 0.45.2
-    'a trial\'s demo drive goes on after a BMW message': 'демо-поездка в пробе продолжается после сообщения BMW',
-    'A BMW message stops the demo drive of a trial only for as long as it is up': 'Сообщение BMW останавливает демо-поездку в пробе, только пока оно на экране',
-    'Then the drive goes on with a jump of the speed, and ends with the trial': 'Потом поездка идёт дальше, скорость прыгает; кончается она вместе с пробой',
-    'The drive is over, the theme stays: the trial\'s page says so': 'Поездка закончилась, а тема остаётся: об этом пишет страница пробы',
+    // «Что нового» 0.46.0
     'Not tried in a car yet': 'В машине ещё не проверено',
-    'A short lock of the HUD by BMW no longer breaks off a layout\'s trial': 'Если BMW на миг занимает HUD, проба раскладки больше не прерывается',
-    'The lever out of P ends it as before': 'Рычаг не в P прерывает её, как и раньше',
-    'One trial at a time: picking for the other display breaks the first one off': 'Проба идёт одна: выбор темы на другом экране прерывает первую',
-    'The page says so before you begin': 'Страница предупредит об этом заранее',
-    'Stopped, with the lever in P: begin a trial and stay for its 60 seconds': 'На стоянке, с рычагом в P, начните пробу и постойте 60 секунд',
 });
 Object.assign(RU, {
     'Map': 'Карта',

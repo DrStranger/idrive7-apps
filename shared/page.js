@@ -399,6 +399,21 @@ class Page {
         const k = this.nowKey(e);
         return this.get(e, 'byMode') === true && k ? k : 'hudLayout';
     }
+    /** 0.47.0: he looks at the simple page: it is on and the former one is not open over it («Как раньше»). */
+    simpleFace() { return !!(this.simple && this.simplePage) && !this.stack.some((v) => v.v === 'main'); }
+    /**
+     * Where a pick goes from a place that is no list of themes (page_guard.js, page_dash.js): the former page's key, and on the simple page exactly
+     * what its own list sets (page_simple.js pickKey(): all drive modes while they are alike). pickMode(): the one mode that is for, to be named there.
+     */
+    pickKey(e) { return this.simpleFace() ? this.simplePage.pickKey(this, e) : this.lookKey(e); }
+    pickMode(e) { return this.simpleFace() ? this.simplePage.pickMode(this, e) : ''; }
+    /** The setting that holds the chosen theme v of display e: its trial then writes nothing new. The former page's: lookKey(). */
+    holdKey(e, v) { return this.simpleFace() ? this.simplePage.holdKey(this, e, v) : this.lookKey(e); }
+    /** The list of themes of display e of the page he looks at; v: the one to stand on, own: among his own dashboards. */
+    openLooks(e, v, own) {
+        if (this.simpleFace()) this.open({ v: e.id === 'hud' ? 'simpleHud' : 'simpleThemes', at: v });
+        else this.open(Object.assign({ v: 'gallery', eng: e.id, key: this.lookKey(e), from: 'main' }, own ? { tab: 'own' } : null));
+    }
     /** The looks the arrows go round and the gallery shows (no calibrations): the cluster's begin with BMW's own ("off",
      *  0.38.0: offCard()), then the themes; the HUD's are its layouts alone (its Off is the switch, and a mode's choice). */
     looks(e) {
@@ -465,7 +480,8 @@ class Page {
      * own on the cluster (0.38.0: a look like any other there, so the switch stays on and the arrows lead on). Before
      * cluster-render 0.5.1 the cluster and the HUD share one screen (screen.js; 0.5.1+ shows both and this never
      * asks): while the other one is drawing, ask first; yes takes the screen, Cancel changes nothing.
-     * 0.47.0: key may be a list, the setting that shows now first: the others get the same theme; or what gives it, asked once a calibration is left (page_simple.js).
+     * 0.47.0: key may be a list, the setting that shows now first: the others get the same theme; or what gives it, asked as it is written: once a
+     * calibration is left and the question is answered (page_simple.js).
      */
     chooseLayout(e, key, v, next) {
         const on = v !== 'off' && v !== 'same', turnsOn = on || (v === 'off' && e.id === 'cluster');
@@ -473,9 +489,9 @@ class Page {
             // from a calibration: the display's own keys back first; a pick for the plain theme then goes where the
             // arrows and the gallery write now (the drive mode's own while the theme changes with the drive mode)
             if (CALS.indexOf(v) < 0 && this.uncal(e) && key === 'hudLayout') key = this.lookKey(e);
-            if (typeof key === 'function') key = key();
             // 0.45.1: a theme not proved on this car, or the first after the display went down (page_guard.js)
             if (this.guard && this.guardPage && this.guardPage.choose(this, e, key, v, next)) return;
+            if (typeof key === 'function') key = key();
             const keys = [].concat(key), rest = () => keys.slice(1).forEach((k) => this.set(e, k, v));
             this.set(e, keys[0], v);
             if (this.guard) this.guard.quietly(rest); else rest();

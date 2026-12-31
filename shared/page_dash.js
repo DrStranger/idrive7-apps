@@ -277,9 +277,19 @@ function gallery(p, cv, v, e, cur) {
     const say = v.say && Steady.now() - v.say.at < SAY_MS ? v.say : null;
     serverRow(p, cv, 16, 1568, say ? say.text : null, !!say);
 }
-const sayIn = (p, v, text) => { v.say = { text, at: Steady.now() }; p.kick(); };
+/** v.tell: a view with no line of its own for it (page_simple.js) says it its way. */
+const sayIn = (p, v, text) => { if (v.tell) v.tell(text); else v.say = { text, at: Steady.now() }; p.kick(); };
 
-/** A card pressed: shown, tried for the first time, or why not. */
+/** What its row on the simple page says of it beside «now»: [text, colour], or null. */
+function wordOf(p, id) {
+    const it = itemOf(p, id), t = (viewOf(p) || {}).trial;
+    if (t && t.id === id) return [cap(L('the trial is running')), C.blueHi];
+    if (!it) return null;
+    if (it.state === 'new') return [L('Press: its trial comes first'), C.dim];
+    if (it.state === 'refused') return [cap(whyText(it.code)), C.amber];
+    return it.newer ? [cap(linesOf(it)[0][0]), it.newer === 'refused' ? C.amber : C.dim] : null;
+}
+/** A card pressed: shown, tried for the first time, or why not. (v.key: where it goes, as page.js chooseLayout() has it.) */
 function press(p, v, e, id, cur) {
     const it = itemOf(p, id), t = (viewOf(p) || {}).trial;
     if (!it) return;
@@ -304,7 +314,7 @@ function go(p, v, e, id, again) {
     p._takeScreen(e, id, () => {
         let key = v.key || 'hudLayout';
         if (p.uncal(e) && key === 'hudLayout') key = p.lookKey(e);
-        const r = ask(p, again ? 'again' : 'choose', { why: 'none' }, ...(again ? [id, key] : [key, id]));
+        const to = typeof key === 'function' ? key() : key, r = ask(p, again ? 'again' : 'choose', { why: 'none' }, ...(again ? [id, to] : [to, id]));
         if (r.ok && r.trial) {
             if (v.v === 'ownTrial') { v.at = Steady.now(); v.id = id; } else p.open({ v: 'ownTrial', id, key, at: Steady.now() });
         } else if (r.ok) { if (v.v === 'gallery') p.back(); } else if (r.why === 'refused') sayIn(p, v, '«' + title(p, id) + '» — ' + whyText(r.code));
@@ -378,7 +388,8 @@ const ownAbout = {
 };
 
 /* ---------------- the main screen's lines ---------------- */
-const toOwn = (p) => () => p.open({ v: 'gallery', eng: 'cluster', key: p.lookKey(p.E.cluster), from: 'main', tab: 'own' });
+/** To his own ones; id: the one it is about. */
+const toOwn = (p, id) => () => p.openLooks(p.E.cluster, id, true);
 /** One of them is chosen and can't be up: the car sends no speed, or its file was refused; or a trial failed while nobody looked. */
 function fault(p) {
     const e = p.E.cluster, h = e && e.hud, d = viewOf(p);
@@ -388,21 +399,21 @@ function fault(p) {
     if (id && ask(p, 'has', false, id) !== true && h.activeName && h.activeName !== 'off' && h.activeName !== id) {
         const it = itemOf(p, id), up = p.themeName(e, h.activeName);
         // 0.45.1: a good one that this version of the app draws otherwise: its trial comes by itself at the next stop (user_dash.js _aged)
-        if (it && !it.code && it.state === 'new') return { tone: 'task', text: it.waits ? L('{0} instead of {1}: press it in P for a trial', up, title(p, id)) : L('{0} instead of {1}: its trial begins by itself in P', up, title(p, id)), run: toOwn(p), key: 'own:again' };
-        return { tone: 'fault', text: it && it.code ? L('{0} instead of {1}: {2}', up, title(p, id), reason(it.code)) : L('{0} instead of {1}: the theme did not open', up, title(p, id)), run: toOwn(p), key: 'own:bad' };
+        if (it && !it.code && it.state === 'new') return { tone: 'task', text: it.waits ? L('{0} instead of {1}: press it in P for a trial', up, title(p, id)) : L('{0} instead of {1}: its trial begins by itself in P', up, title(p, id)), run: toOwn(p, id), key: 'own:again' };
+        return { tone: 'fault', text: it && it.code ? L('{0} instead of {1}: {2}', up, title(p, id), reason(it.code)) : L('{0} instead of {1}: the theme did not open', up, title(p, id)), run: toOwn(p, id), key: 'own:bad' };
     }
-    if (d.last && d.last.code && !d.last.seen) return { tone: 'fault', text: L('The trial of {0}: {1}', d.last.name, whyText(d.last.code)), run: toOwn(p), key: 'own:bad' };
+    if (d.last && d.last.code && !d.last.seen) return { tone: 'fault', text: L('The trial of {0}: {1}', d.last.name, whyText(d.last.code)), run: toOwn(p, d.last.id), key: 'own:bad' };
     return null;
 }
 function trial(p) {
     const t = (viewOf(p) || {}).trial;
-    return t ? { tone: 'demo', text: L('Trial of {0} · {1} s left', t.name, secs(t)), run: () => p.open({ v: 'ownTrial', id: t.id, key: t.key || p.lookKey(p.E.cluster), at: Steady.now() }), key: 'own:trial' } : null;
+    return t ? { tone: 'demo', text: L('Trial of {0} · {1} s left', t.name, secs(t)), run: () => p.open({ v: 'ownTrial', id: t.id, key: t.key || p.holdKey(p.E.cluster, t.id), at: Steady.now() }), key: 'own:trial' } : null;
 }
 function news(p) {
     const d = viewOf(p);
-    return d && d.news ? { tone: 'news', text: L('New dashboard: {0}', d.news), run: toOwn(p), key: 'own:news' } : null;
+    return d && d.news ? { tone: 'news', text: L('New dashboard: {0}', d.news), run: toOwn(p, (d.items.find((x) => x.state === 'new' && x.name === d.news) || d.items.find((x) => x.name === d.news) || {}).id), key: 'own:news' } : null;
 }
 /** The names as they came: Latin letters may stay in them (tools/page_check.js). */
 const raw = (p) => itemsOf(p).map((x) => x.name);
 
-module.exports = { VIEWS: { ownTrial, ownAbout }, start, opened, isOwn, any, good, title, picture, head, entry, gallery, fault, trial, news, raw, whyText, decode, scaled, serverLine };
+module.exports = { VIEWS: { ownTrial, ownAbout }, start, opened, isOwn, any, good, title, item: itemOf, ids: (p) => itemsOf(p).map((x) => x.id), press, wordOf, seen: (p) => ask(p, 'seen'), picture, head, entry, gallery, fault, trial, news, raw, whyText, decode, scaled, serverLine };

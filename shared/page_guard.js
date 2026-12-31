@@ -8,7 +8,7 @@
  *                             trial, in P also one of another drive mode
  *   card(p, e)                the line under the theme's name on a display's card: { text, color }, while BMW's own shows in its place, or the theme
  *                             has none of the phone's map yet, with the seconds in P that are left; or null
- *   choose(p, e, key, v)      a theme was picked: true when it goes through here (a trial, or why not now), false: as ever
+ *   choose(p, e, key, v)      (key: as page.js chooseLayout() has it) a theme was picked: true when it goes through here (a trial, or why not now), false: as ever
  *   skip(p, e, v)             the arrows pass over v: taken off, or it needs a trial and the car is not in P
  *   badge(p, e, v)            its word on the gallery's card: { text, color } or null
  *   VIEWS.guard               what happened, what shows now, what to do
@@ -55,7 +55,7 @@ function choose(p, e, key, v, next) {
     if (!need && !held) return false;
     const away = g.parked(), name = p.themeName(e, v);
     const go = () => {
-        const r = g.choose(t, key, v);
+        const r = g.choose(t, typeof key === 'function' ? key() : key, v);
         if (r.ok && r.trial) p.open({ v: 'guardTrial', t, name: v, key, at: Date.now() });
         else if (!r.ok && r.why === 'refused') p.open({ v: 'guardTrial', t, name: v, key, at: 0 });
         else if (!r.ok) tell(p, name, [L(AWAY[r.why] || AWAY.notready) + '.']);
@@ -109,7 +109,7 @@ function line(p) {
         const e = engineOf(p, w), v = d[w].theme, n = nameOf(p, w, v);
         return { tone: 'task', text: d[w].need === 'refused' ? L('The theme {0} is taken off: the cluster went dark with it. Pick another one', n) : d[w].need === 'full' ? L('No room in the car: the theme {0} waits', n)
             : p.guard.parked() === null ? L('The theme {0}: press to begin its trial (60 seconds)', n) : L('The theme {0} comes on after its trial, parked', n),
-            run: () => { if (d[w].need === 'refused') p.open({ v: 'gallery', eng: e.id, key: p.lookKey(e), from: 'main' }); else choose(p, e, p.lookKey(e), v); }, key: 'guard:need' };
+            run: () => { if (d[w].need === 'refused') p.openLooks(e, v); else choose(p, e, p.holdKey(e, v), v); }, key: 'guard:need' };
     }
     if (d.last && d.last.code && d.last.code !== 'left' && !d.last.seen) return { tone: 'fault', text: what(p, d.last.t, d.last.name, d.last.code), run: () => p.open({ v: 'guardTrial', t: d.last.t, name: d.last.name, key: null, at: 0 }), key: 'guard:last' };
     // in P: a theme of another drive mode would keep that mode without it on the road
@@ -145,6 +145,8 @@ const guard = {
     title: () => L('The themes are off'),
     draw(p, cv) {
         const d = viewOf(p) || {}, held = ['panel', 'hud'].filter((t) => d[t] && d[t].held), on = p.live.filter((e) => wants(p, e)), first = sure(p, held.filter((t) => on.indexOf(engineOf(p, t)) >= 0));
+        // the simple page: the drive mode it is for, when it is not for all of them
+        const mode1 = first ? p.pickMode(first.e) : '', sureName = first ? nameOf(p, first.t, first.v) + (mode1 ? ' · ' + mode1 : '') : '';
         const x = held.map((t) => Object.assign({ t }, d[t].held)).filter((h) => !h.other), one = x.filter((h) => h.name);
         const names = one.map((h) => nameOf(p, h.t, h.name)).filter((n, i, all) => all.indexOf(n) === i);
         const code = (x[0] || {}).code, dark = code !== 'link' && code !== 'died' && code !== 'file';
@@ -153,7 +155,7 @@ const guard = {
         const rows = [
             [L('What happened'), happened],
             [L('Now'), held.length ? L('BMW\'s own cluster and HUD show, with the speed and all warnings. They stay until you pick a theme.') : L('Pick a theme as ever.')],
-            [L('What to do'), code === 'car' ? L('It may have been the car itself. Stopped, with the lever in P, pick this theme once more or another one. If it happens again, the theme is taken off.') : (first ? L('Stopped, with the lever in P, press «{0}»: it comes on at once. Themes marked «trial» go through it first.', nameOf(p, first.t, first.v)) : L('Stopped, with the lever in P, pick another theme.')) + ' ' + L('Warnings about the brakes still there after a night? Have a workshop look.')],
+            [L('What to do'), code === 'car' ? L('It may have been the car itself. Stopped, with the lever in P, pick this theme once more or another one. If it happens again, the theme is taken off.') : (first ? L('Stopped, with the lever in P, press «{0}»: it comes on at once. Themes marked «trial» go through it first.', sureName) : L('Stopped, with the lever in P, pick another theme.')) + ' ' + L('Warnings about the brakes still there after a night? Have a workshop look.')],
         ];
         let y = 64;
         rows.forEach((r) => {
@@ -162,8 +164,8 @@ const guard = {
             p.note(cv, X + 28, y + 76, r[1], BW - 56, { lines: 2, color: C.text });
             y += 136;
         });
-        const list = (on.length ? on : p.live).map((e) => [e.id === 'hud' ? L('HUD layouts') : L('Cluster themes'), () => { p.back(); p.open({ v: 'gallery', eng: e.id, key: p.lookKey(e), from: 'main' }); }, 'guard:' + e.id, !first && !!(d[sideOf(e)] || {}).held]);
-        if (first && code !== 'car') list.unshift([nameOf(p, first.t, first.v), () => { p.back(); p.chooseLayout(first.e, p.lookKey(first.e), first.v); }, 'guard:sure', true]);
+        const list = (on.length ? on : p.live).map((e) => [e.id === 'hud' ? L('HUD layouts') : L('Cluster themes'), () => { p.back(); p.openLooks(e); }, 'guard:' + e.id, !first && !!(d[sideOf(e)] || {}).held]);
+        if (first && code !== 'car') list.unshift([sureName, () => { p.back(); p.chooseLayout(first.e, p.pickKey(first.e), first.v); }, 'guard:sure', true]);
         const bw = (BW - 24 * (list.length - 1)) / list.length;
         list.forEach((b, i) => p.button(cv, X + i * (bw + 24), BTN_Y, bw, 64, b[0], b[1], b[2], { primary: b[3] }));
     },
@@ -198,7 +200,11 @@ const guardTrial = {
         if (passed && last.drive) p.note(cv, x, y, L(DRIVE_OVER), w, { lines: 2 });
         p.note(cv, X, 306, passed ? L('Now this theme may be chosen while driving and for each drive mode.') + ((d[v.t] || {}).nomap ? ' ' + L('Without the map: it joins when you stand in P with the phone for a minute and a half.') : '') : held ? L('BMW\'s own cluster and HUD show. Pick another theme.') : bad ? L('The theme is taken off. What was there before is back.') : (up && up !== 'off' && up !== v.name ? L('Now {0} shows.', nameOf(p, v.t, up)) : hud ? L('Now BMW\'s own HUD shows.') : L('Now BMW\'s own cluster shows.')) + ' ' + L('Begin the trial again when parked.'), BW, { lines: 2 });
         if (held) p.button(cv, X, BTN_Y, bw, 64, L('What to do'), () => { p.back(); p.open({ v: 'guard' }); }, 'gtrial:what', { primary: true });
-        else if (!passed) p.button(cv, X, BTN_Y, bw, 64, L('Try once more'), () => { p.back(); choose(p, e, v.key || p.lookKey(e), v.name); }, 'gtrial:again');
+        else if (!passed) p.button(cv, X, BTN_Y, bw, 64, L('Try once more'), () => {
+            p.back();
+            // the simple page: of a trial nobody knows the setting of any more, from its list, which says what a press there sets
+            if (!v.key && p.simpleFace() && p.chosen(e) !== v.name) p.openLooks(e, v.name); else choose(p, e, v.key || p.holdKey(e, v.name), v.name);
+        }, 'gtrial:again');
         p.button(cv, passed ? X : X + bw + 24, BTN_Y, bw, 64, L('Done'), () => p.back(), 'gtrial:done', { primary: !held });
     },
 };
