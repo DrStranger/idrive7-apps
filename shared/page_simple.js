@@ -52,17 +52,36 @@ function alike(p) {
     const e = cl(p), a = p.get(e, MODES[0]);
     return p.get(e, 'byMode') === true && MODES.every((k) => p.get(e, k) === a) && OTHERS.every((k) => !p.item(e, k) || p.get(e, k) === 'same');
 }
-/** keys: the setting that shows now first, page.js chooseLayout() writes the others beside it without a second redraw of the display. */
+/**
+ * keys: the setting that shows now first, page.js chooseLayout() writes the others beside it without a second redraw of the display. In SPORT INDIVIDUAL
+ * (HYBRID, ELECTRIC) with no theme of its own that is SPORT's: the setting that says «as in SPORT» is never written by a pick for all.
+ */
 function scope(p) {
-    const e = cl(p), key = p.lookKey(e);
+    const e = cl(p);
+    let key = p.lookKey(e);
     if (p.get(e, 'byMode') !== true) return { all: true, keys: 'hudLayout', mode: '' };
     if (!alike(p)) return { all: false, keys: key, mode: p.modeName(key) };
+    if (OTHERS.indexOf(key) >= 0) key = 'inSport';
     return { all: true, keys: [key].concat(['hudLayout'].concat(MODES).filter((k) => k !== key)), mode: '' };
 }
 function pick(p, name, set) {
     const e = cl(p), s = scope(p);
     if (!set && name === 'off' && (s.all || isOff(e, p))) { if (!isOff(e, p)) p.setOn(e, false); return; }
-    p.chooseLayout(e, set || s.keys, name);
+    // asked for once a calibration is left (page.js uncal()): the drive modes have their themes back only then
+    p.chooseLayout(e, set || (() => scope(p).keys), name);
+}
+/* what the guard has to say of a press on the row that is chosen already */
+const sideOf = (e) => (e && e.hud && e.hud.target === 'hud' ? 'hud' : 'panel');
+const needs = (p, e, v) => (v !== 'off' && v !== 'same' && !p.isOwn(v) && p.guard && p.guardPage ? p.guard.need(sideOf(e), v) : null);
+/**
+ * A press on the chosen row of display e. A trial that runs there ends (what is chosen comes back), a theme the guard holds or has not proved goes its
+ * way (run). Else nothing: it stands already. now: the row is what shows now (false: the theme of a mode of its own).
+ */
+function again(p, e, v, now, run) {
+    const tr = now && p.guard ? p.guard.trial : null;
+    if (tr && tr.t === sideOf(e)) { p.guard.putBack(); return; }
+    if (v === 'off' || !p.guard || !p.guardPage || !(needs(p, e, v) || (now && p.guard.held(sideOf(e))))) return;
+    run();
 }
 /** Where the phone's map shows: { cluster, hud, lost, known, bmw } (page_map.js's own words for it); bmw: on the dials, but in none of the themes. */
 function mapNow(p) {
@@ -96,26 +115,46 @@ function names(e, v) {
     const h = e.hud, sz = h && h.size, ds = h && h.design, other = sz && ds && (sz[0] !== ds[0] || sz[1] !== ds[1]);
     return other ? [v + '@' + sz[0] + 'x' + sz[1], v] : [v];
 }
+/** The files with picture v, best first: in his words, in all languages, the ones the former page has too (simple_pics.js). */
+const files = (l) => l.reduce((a, n) => a.concat(PT.lang() === 'ru' ? ['simple/' + n + '.ru'] : [], 'simple/' + n, 'previews/' + n), []);
+/** The phone's map is in the themes and on the dials: the picture of a theme with a window for it has it. */
+const mapIn = (p) => { const m = mapNow(p); return m.known && m.cluster && !m.bmw && !m.lost; };
+/**
+ * What of theme v's picture is not as it was taken, as a file's name: Track with the map in it, in miles, Sport and Minimal in the colour of their drive
+ * mode. o: { map, us, mode } where the row says so; else as it is on the display.
+ */
+function varied(p, v, o) {
+    if (v === 'track' && (o && o.map !== undefined ? o.map : !(o && o.us !== undefined) && mapIn(p))) return ['track+map'];
+    if (v === 'track' && (o && o.us !== undefined ? o.us : p.sget('units') === 'us')) return ['track+us'];
+    if (o && ((v === 'sport' && o.mode === 'inSport') || (v === 'minimal' && o.mode === 'inEco')) && p.get(cl(p), 'modeLook') === true) return [v === 'sport' ? 'sport+sport' : 'minimal+eco'];
+    return [];
+}
+/** The box in pixels of the screen, for a small picture drawn down to it. */
+const fitOf = (cv, w, h) => { const k = cv.textScale || 1; return [w * k, h * k]; };
 /** One theme (or layout) in the box, by the picture there is; none: its name. */
-function themePic(p, cv, v, size, x, y, w, h) {
+function themePic(p, cv, v, size, x, y, w, h, vary) {
     const e = cl(p);
     if (v !== 'off' && p.isOwn(v)) { cv.fillRect(x, y, w, h, '#000000'); p.dashPage.picture(p, cv, v, size, x, y, w, h); return; }
-    const o = v === 'off' ? p.offCard(e).pic : v, q = o ? p.pics[size](e.hud ? e.hud.target : 'panel', names(e, o)) : null;
+    const o = v === 'off' ? p.offCard(e).pic : v, q = o ? p.pics[size](e.hud ? e.hud.target : 'panel', files(varied(p, o, vary).concat(names(e, o))), { fit: fitOf(cv, w, h) }) : null;
     if (q) { cv.fillRect(x, y, w, h, '#000000'); fit(cv, q, x, y, w, h); return; }
     if (v === 'off') scene.dials(cv, x, y, w, h);
+    else if (size === 'small' && cv.textWidth(themeName(p, v), 24, { font: 'label', literal: true }) > w - 16) cv.fillRect(x, y, w, h, '#000000');      // its name stands beside it
     else { cv.fillRect(x, y, w, h, '#000000'); p.tx(cv, themeName(p, v), x + w / 2, y + h / 2 + 8, 24, C.dim, { align: 'center', maxW: w - 16 }); }
 }
-function fit(cv, q, x, y, w, h) { const k = Math.min(w / q.w, h / q.h), a = q.w * k, b = q.h * k; cv.image(q.id, x + (w - a) / 2, y + (h - b) / 2, a, b); }
+function fit(cv, q, x, y, w, h) { const k = q.exact ? 1 / (cv.textScale || 1) : Math.min(w / q.w, h / q.h), a = q.w * k, b = q.h * k; cv.image(q.id, x + (w - a) / 2, y + (h - b) / 2, a, b); }
 /** What is on the HUD's glass, over the road. */
 function hudPic(p, cv, v, size, x, y, w, h) {
-    scene.road(cv, x, y, w, h);
+    scene.road(cv, x, y, w, h); cv.fillRect(x, y, w, h, '#05080c48');
     if (v === 'map') { scene.mapGlass(cv, x + w * 0.143, y + h * 0.14, w * 0.713, h * 0.72); return; }
-    const e = hd(p), q = v === 'off' ? null : p.pics[size](e.hud ? e.hud.target : 'hud', names(e, v), true);
-    if (q) fit(cv, q, x + w * 0.1, y + h * 0.08, w * 0.8, h * 0.84);
-    else if (v === 'off') { cv.text('98', x + w * 0.46, y + h * 0.42, h * 0.24, '#ffffff', { font: 'bold', literal: true, align: 'center' }); scene.sign(cv, x + w * 0.62, y + h * 0.335, h * 0.24, true, '100'); }
+    const e = hd(p), q = v === 'off' ? null : p.pics[size](e.hud ? e.hud.target : 'hud', files(names(e, v)), { glass: true, fit: fitOf(cv, w, h) });
+    if (q) fit(cv, q, x, y, w, h);
+    else if (v === 'off') {
+        const b = { font: 'bold', literal: true }, z = Math.min(h * 0.36, w * 0.17), a = cv.textWidth('98', z, b), t = z * 1.05, x0 = x + (w - a - z * 0.25 - t) / 2;
+        cv.text('98', x0, y + h * 0.5 + z * 0.35, z, '#ffffff', b); scene.sign(cv, x0 + a + z * 0.25 + t / 2, y + h * 0.5, t, true, '100');
+    }
 }
-const thumbTheme = (p, v) => (cv, x, y, w, h) => themePic(p, cv, v, 'small', x, y, w, h);
-const bigTheme = (p, v) => (cv, x, y, w, h) => scene.cluster(cv, x, y, w, h, (g, a, b, c, d) => themePic(p, g, v, 'big', a, b, c, d));
+const thumbTheme = (p, v, o) => (cv, x, y, w, h) => themePic(p, cv, v, 'small', x, y, w, h, o);
+const bigTheme = (p, v, o) => (cv, x, y, w, h) => scene.cluster(cv, x, y, w, h, (g, a, b, c, d) => themePic(p, g, v, 'big', a, b, c, d, o));
 
 /* ---------------- the frame ---------------- */
 const isSimple = (v) => !!v && !!VIEWS[v.v];
@@ -214,7 +253,7 @@ function drawSide(p, cv, v, r, yb) {
 function drawList(p, cv, v, rows, y0, top) {
     rows.forEach((r) => { if (r.head) r.h = 36; });
     const yb = YBof(cv), room = yb - y0, fixed = rows.reduce((a, r) => a + (r.h || 0), 0), real = rows.filter((r) => !r.head), heads = (rows.length - real.length) * 36;
-    const fitH = (room - heads) / real.length, rh = Math.min(92, fitH >= 52 ? fitH : room / 7), k = fixed && !heads ? Math.min(1, room / fixed) : 1;
+    const fitH = (room - heads) / real.length, rh = Math.min(92, fitH >= 53 ? fitH : room / 7), k = fixed && !heads ? Math.min(1, room / fixed) : 1;
     let all = 0;
     rows.forEach((r) => { r.y = all; r.hh = r.head ? 36 : r.h ? r.h * k : rh; all += r.hh; });
     const bar = all > room + 1, w = LW - (bar ? 20 : 0), max = Math.max(0, all - room);
@@ -242,11 +281,12 @@ function drawList(p, cv, v, rows, y0, top) {
             const y = y0 + r.y - top0, seen = y >= y0 - 1 && y + r.hh <= yb + 1;
             if (r.head) { if (seen) p.tx(cv, r.head, X0 + 22, y + 27, 22, C.blueHi, { font: 'bold', maxW: w - 40 }); return; }
             const key = keyOf(v, r.key), act = r.side ? () => openSide(p, v, r) : r.run;
-            const run = () => { v.f = r.key; if (!seen) v.show = true; else if (act) act(); p.kick(); };
+            // a finger too: the controller goes on from here, or its next press would be for the row it was left on
+            const run = () => { v.f = r.key; if (p.ctx.focus) p.ctx.focus(key); if (!seen) v.show = true; else if (act) act(); p.kick(); };
             if (!seen) { cv.target(X0, y + r.hh / 2, w, 0, run, key, 12); return; }
             if ((r.chev || r.side) && act) v.right[r.key] = act;
             drawRow(p, cv, r, y, w, r.key === v.f && (!!v.side || lit(p, key)), j === rows.length - 1 || !!rows[j + 1].head || y + r.hh > yb - 2);
-            cv.target(X0 + 4, y + 2, w - 8, r.hh - 5, run, key, 9);
+            cv.target(X0 + 4, y + 0.5, w - 8, r.hh - 1, run, key, 9);            // the whole row takes a finger: 52 px and more
         });
     } finally { cv.target = target; }
     if (bar) {
@@ -260,13 +300,16 @@ function drawList(p, cv, v, rows, y0, top) {
 }
 /** The ground under the row the controller is on, only while the controller is in use (a finger has no place). */
 const lit = (p, key) => { const d = p.ctx.display; return !!d && d.focusKey === 'tgt:' + key; };
-/** A question over the view: the controller on its first button, afterwards back on the row. */
+/**
+ * A question over the view: the controller on its button when there is one to press; with two it has no place until it is turned (then the first is «yes»,
+ * as on the former page), so a knob pressed twice never answers what was not read. Afterwards back on the row.
+ */
 function focusOf(p, v) {
     const q = p.confirm;
     if (q === (v.q || null)) return;
     v.q = q;
     if (!p.ctx.focus) return;
-    p.ctx.focus(q ? 'confirm:yes' : keyOf(v, at(v)));
+    p.ctx.focus(q ? (q.one ? 'confirm:yes' : null) : keyOf(v, at(v)));
 }
 function head(p, cv, v, title, note) {
     return { key: 'back', draw() {
@@ -282,7 +325,12 @@ function head(p, cv, v, title, note) {
 /* ---------------- the line of state ---------------- */
 const SHORT = { fault: 'Something is wrong', task: 'A question for you', news: 'The app was updated', demo: 'A demo is running', wait: 'One moment', map: 'All but the map works', off: 'One moment' };
 const TONE = { fault: C.amber, news: C.blueHi, task: C.amber, demo: C.blueHi, wait: C.blueHi, map: C.amber, ok: C.green, off: C.dim };
-/** One line of page_status.js in the place there is: a quiet one, or a button. Too long for it: short words, the whole text in the card. */
+/** page_status.js's line in the words of this page: what it is, and what he can do. */
+const said = (text) => { const q = T.PLAIN.find((x) => { const t = L(x[0]); return t.toLowerCase() === String(text).toLowerCase(); }); return q ? L(q[1]) : text; };
+/**
+ * One line of page_status.js in the place there is: a quiet one, or a button. What is wrong stands in it, in two lines when it is long. One that leads
+ * nowhere shows its whole words in the card when pressed, by a finger too: never the technical list.
+ */
 function stateLine(p, cv, v) {
     const ph = p.status.phrase({ tasks: true }), m = mapNow(p), quiet = ph.tone === 'ok' || ph.tone === 'off', b = { font: 'bold', literal: true };
     if (ph.task === 'news' && p.seen) p._news('seen');
@@ -295,54 +343,87 @@ function stateLine(p, cv, v) {
             if (t) p.tx(cv, t, X0 + 50 + a, y + 9, 22, C.dim, { maxW: LW - 60 - a });
         } };
     }
-    const lost = ph.tone === 'map' && m.lost, act = lost ? L('Bring it back') : '', full = lost ? L('The phone\'s map is gone') : ph.text;
-    const room = LW - 46 - 44 - (act ? cv.textWidth(act, 24, b) + 24 : 0);
-    const fits = cv.textWidth(full, 22, b) <= room, text = fits ? full : ph.red ? L('BMW\'s warnings are off') : L(SHORT[ph.tone] || SHORT.wait);
-    const run = lost ? () => p.open({ v: 'map' }) : ph.run || (ph.tone === 'fault' && p.aboutPage ? () => p.open({ v: 'about' }) : null);
+    const lost = ph.tone === 'map' && m.lost, act = lost ? L('Bring it back') : '', full = lost ? L('The phone\'s map is gone') : said(ph.text), short = ph.key === 'guard:trial' || ph.key === 'own:trial' ? 'A trial is running' : SHORT[ph.tone] || SHORT.wait;
+    const run = lost ? () => p.open({ v: 'simpleMap' }) : ph.run;
+    const room = LW - 46 - (run ? 44 : 16) - (act ? cv.textWidth(act, 24, b) + 24 : 0);
+    const two = cv.textWidth(full, 22, b) <= room ? null : p.wrap(cv, full, 20, room - 8, 'bold'), text = !two ? full : ph.red ? L('BMW\'s warnings are off') : L(short);
     return { key: 'state', draw() {
         cv.roundRect(X0, SY, LW, 52, 14, S.alpha(tone, 0.12)); cv.strokeRoundRect(X0, SY, LW, 52, 14, 2, S.alpha(tone, 0.85));
         cv.circle(X0 + 26, y, 7, tone);
-        p.tx(cv, text, X0 + 46, y + 9, 26, tone, { font: 'bold', maxW: room, min: 22 });
+        if (two && two.length === 2) two.forEach((t, i) => p.tx(cv, t, X0 + 46, SY + 23 + i * 21, 20, tone, { font: 'bold', maxW: room }));
+        else p.tx(cv, text, X0 + 46, y + 9, 26, tone, { font: 'bold', maxW: room, min: 22 });
         if (run) S.chevron(cv, X0 + LW - 24, y, tone, 9);
         if (act) p.tx(cv, act, X0 + LW - 44, y + 9, 24, tone, { align: 'right', font: 'bold' });
-        cv.target(X0 + 4, SY, LW - 8, 52, () => { v.f = 'state'; if (run) run(); p.kick(); }, keyOf(v, 'state'), 10);
-    }, look: lost ? () => mapLook(p, m) : () => ({ name: L(ph.red ? 'BMW\'s warnings are off' : SHORT[ph.tone] || SHORT.wait), tone, text: ph.text, desc: run ? L('Press to open') : '' }) };
+        cv.target(X0 + 4, SY, LW - 8, 52, () => { v.f = 'state'; if (p.ctx.focus) p.ctx.focus(keyOf(v, 'state')); if (run) run(); p.kick(); }, keyOf(v, 'state'), 10);
+    }, look: lost ? () => mapLook(p, m) : () => ({ name: L(ph.red ? 'BMW\'s warnings are off' : short), tone, text: full, desc: run ? L('Press to open') : '' }) };
 }
 
 /* ---------------- «Главная» ---------------- */
-/** The driver's place with the map (or a camera) where a = { cluster, hud, kind, metres } has it; without it the theme itself, unless its picture has a map in it. */
+/**
+ * The driver's place with the map (or a camera) where a = { cluster, hud, kind, metres } has it: his own theme, with the map in it where there is such a
+ * picture (Track, the ones that are a map), else two dials with the map between; without the map the theme too, unless its picture has a map in it.
+ */
 function placePic(p, a) {
-    const t = alive(cl(p)) ? themeNow(p) : 'off', none = a.cluster || a.plain || ['off', 'bigmap', 'stockmap'].indexOf(t) >= 0 || p.isOwn(t);
-    const o = Object.assign({ kind: 'map' }, a, none ? null : { draw: (cv, x, y, w, h) => themePic(p, cv, t, 'big', x, y, w, h) });
+    const t = alive(cl(p)) ? themeNow(p) : 'off', maps = ['bigmap', 'stockmap'].indexOf(t) >= 0, map = (a.kind || 'map') === 'map' && a.cluster && !a.bmw;
+    const none = a.plain || t === 'off' || p.isOwn(t) || (map ? !maps && t !== 'track' : a.cluster || maps);
+    const o = Object.assign({ kind: 'map' }, a, none ? null : { draw: (cv, x, y, w, h) => themePic(p, cv, t, 'big', x, y, w, h, { map }) });
     return (cv, x, y, w, h) => scene.place(cv, x, y, w, h, o);
 }
 function mapLook(p, m) {
     const w = where(m);
     if (m.lost) return { pic: placePic(p, {}), name: L('No map from the phone'), desc: L('The dials and the HUD work without it'), foot: L('Not back by itself? Connect the phone again'), tone: C.amber };
     const ln = p.mapPage ? p.mapPage.cardLine(p) : null, bad = !m.known || (ln && ln.tone === 'amber');
-    return { pic: placePic(p, { cluster: m.cluster, hud: m.hud, plain: !m.known }), name: m.known ? L(WHERE[w]) : L('No map from the phone'), desc: m.known ? (m.bmw ? L('With BMW\'s own dials only, not in the themes') : L(MAP_LINE[w])) : L('The dials and the HUD work without it'), foot: bad && ln ? cap(ln.text) : L('So it is now'), tone: bad ? C.amber : C.live };
+    return { pic: placePic(p, { cluster: m.cluster, hud: m.hud, bmw: m.bmw, plain: !m.known }), name: m.known ? L(WHERE[w]) : L('No map from the phone'), desc: m.known ? (m.bmw ? L('With BMW\'s own dials only, not in the themes') : L(MAP_LINE[w])) : L('The dials and the HUD work without it'), foot: bad && ln ? cap(said(ln.text)) : L('So it is now'), tone: bad ? C.amber : C.live };
 }
 function guardFoot(p, e) { let g = null; try { g = p.guard && p.guardPage ? p.guardPage.card(p, e) : null; } catch (err) { g = null; } return g ? { foot: cap(g.text), tone: g.color } : null; }
+/**
+ * What shows on display e in place of the chosen thing, in words: { foot, tone }; null: it is there (or BMW's own is what he chose). The guard's word
+ * first, then the engine's own fields, as page_status.js reads them: a green «now» only for what is drawn.
+ */
+function notUp(p, e) {
+    const h = e.hud, off = isOff(e, p), v = off ? 'off' : p.chosen(e), hud = e.id === 'hud', am = (t) => ({ foot: t, tone: C.amber }), dim = (t) => ({ foot: t, tone: C.blueHi });
+    const tr = p.guard ? p.guard.trial : null;
+    if (tr && tr.t === sideOf(e)) return dim(L('A trial of {0} runs now', p.themeName(e, tr.name)));
+    if (v === 'off') return null;
+    if (h.client && !h.client.ready) return am(L(hud ? 'Not on the HUD: it does not answer yet' : 'Not on the dials: they do not answer yet'));
+    const g = guardFoot(p, e), up = h.activeName;
+    if (g) return g;
+    if (h.problem || !up) return am(L('Did not open: BMW\'s own shows'));
+    if (h.fallback && h.fallback.to === up && up !== v) return am(L('Did not open: {0} shows instead', p.themeName(e, up)));
+    if (up === 'off') {
+        if (h.wocHeld) return am(L('The map is gone: BMW\'s own HUD shows'));
+        if (h.screen && h.screen.yielded) return dim(L(hud ? 'The dials have the screen now' : 'The HUD has the screen now'));
+        if (h.claimBy) return dim(L('Taken by {0}: it comes back by itself', cap(String(h.claimBy))));
+        if (h.vehHeld) return dim(L('The car is off: it comes back by itself'));
+        if (!hud && p.stockWaits(e)) return dim(L('Waits for the phone\'s map: BMW\'s own shows'));
+        return am(L(hud ? 'BMW\'s own HUD shows now' : 'BMW\'s own dials show now'));
+    }
+    if (up !== v) return am(L('{0} shows now', p.themeName(e, up)));
+    const at = h.targetState && h.targetState.state;
+    return p.status._waited(e.id, at === 'waiting' || at === 'parked') ? dim(L('Waits for the car\'s screen')) : null;
+}
 /** The cameras' own line while they are chosen and not at work (yet), else null: { text, color }. */
 function camsWhy(p) {
     const ln = p.camsPage && camsNow(p) !== 'none' ? p.camsPage.cardLine(p) : null;
-    return ln && ln.tone !== 'green' ? { text: cap(ln.text), color: ln.tone === 'amber' ? C.amber : C.dim } : null;
+    return ln && ln.tone !== 'green' ? { text: cap(said(ln.text)), color: ln.tone === 'amber' ? C.amber : C.dim } : null;
 }
 const hudName = (p, v) => (v === 'off' ? L('As from the factory') : p.themeName(hd(p), v));
 const hudLine = (p, v) => { const t = T.HUDS.find((x) => x[0] === v); return v === 'off' ? L('BMW\'s own HUD, nothing changed') : t ? L(t[1]) : cap(PT.themeTag('hud', v)); };
+/** The metres of the camera on the pictures: his own choice, or about what 15 seconds are in town. */
+const metresOf = (p, x) => { const n = Number(x === undefined ? p.kget('camsWarn') : x); return L('{0} m', n > 0 ? n : 350); };
 function mainRows(p) {
-    const c = cl(p), h = hd(p), m = mapNow(p), cam = camsNow(p), metres = L('{0} m', 350), t = alive(c) ? themeNow(p) : null, s = t ? scope(p) : null;
+    const c = cl(p), h = hd(p), m = mapNow(p), cam = camsNow(p), metres = metresOf(p), t = alive(c) ? themeNow(p) : null, s = t ? scope(p) : null;
     const hv = !alive(h) ? null : hudMap(p) ? 'map' : isOff(h, p) ? 'off' : p.chosen(h), hName = (v) => hudName(p, v);
     const dead = (name, value) => ({ off: true, value: L(value), look: () => ({ name: L(name), tone: C.amber, text: cap(L(value)) + '. ' + L('Details: As before, More, About') }) });
     return [
         Object.assign({ key: 'cluster', h: 90, label: L('Dials') }, !t ? dead('Dials', 'the dials did not start') : {
             value: themeName(p, t), chev: true, thumb: thumbTheme(p, t), run: () => p.open({ v: 'simpleThemes' }),
-            look: () => Object.assign({ pic: bigTheme(p, t), name: themeName(p, t), desc: themeLine(p, t), foot: s.mode ? L('Now, in {0}', s.mode) : L('On the dials now'), tone: C.live }, guardFoot(p, c)),
+            look: () => Object.assign({ pic: bigTheme(p, t), name: themeName(p, t), desc: themeLine(p, t), foot: s.mode ? L('Now, in {0}', s.mode) : L('On the dials now'), tone: C.live }, notUp(p, c)),
         }),
         Object.assign({ key: 'hud', h: 90, label: 'HUD' }, !hv ? dead('HUD', 'the HUD did not start') : {
             value: hv === 'map' ? L('the phone\'s map') : hName(hv), chev: true, thumb: (cv, x, y, w, k) => hudPic(p, cv, hv, 'small', x, y, w, k), run: () => p.open({ v: 'simpleHud' }),
             look: () => Object.assign({ pic: (cv, x, y, w, k) => hudPic(p, cv, hv, 'big', x, y, w, k), name: hv === 'map' ? L('The phone\'s map') : hName(hv),
-                desc: hv === 'map' ? L('Without the map the HUD shows {0}', hName(p.chosen(h))) : hudLine(p, hv), foot: L('On the HUD now'), tone: C.live }, guardFoot(p, h)),
+                desc: hv === 'map' ? L('Without the map the HUD shows {0}', hName(p.chosen(h))) : hudLine(p, hv), foot: L('On the HUD now'), tone: C.live }, hv === 'map' ? null : notUp(p, h)),
         }),
         { key: 'map', h: 90, label: L('Phone map'), value: m.lost || !m.known ? L('no link') : low(where(m), 'is off'), amber: m.lost || !m.known, chev: true, run: () => p.open({ v: 'simpleMap' }),
             thumb: (cv, x, y, w, k) => scene.mark(cv, 'map', m.lost || !m.known ? 'bad' : where(m) === 'none' ? 'none' : false, x, y, w, k), look: () => mapLook(p, m) },
@@ -365,11 +446,11 @@ function themes(p, cur) {
     return p.isOwn(cur) ? [cur].concat(list) : list;
 }
 function themeRow(p, v, name, cur) {
-    const e = cl(p), on = name === cur, no = name === 'stockmap' && !on && p.stockMap(e) !== true, b = !on && !no && p.guard && p.guardPage ? p.guard.need(e.hud.target === 'hud' ? 'hud' : 'panel', name) : null;
+    const e = cl(p), on = name === cur, no = name === 'stockmap' && !on && p.stockMap(e) !== true, b = no ? null : needs(p, e, name), mode = v.set ? { mode: v.set } : undefined;
     const foot = no ? [p.stockMap(e) === false ? L('This version of Cluster renderer can\'t show it') : L('Cluster renderer has not answered yet'), C.amber]
-        : on ? [v.set ? L('Set for {0}', p.modeName(v.set)) : L('On the dials now'), C.live] : name !== 'off' && b === 'refused' ? [L('Taken off after a failure'), C.amber] : [name !== 'off' && b === 'new' ? L('Press: its trial comes first') : L('Press to set it'), C.dim];
-    return { key: name, label: themeName(p, name), on, off: no, thumb: thumbTheme(p, name), run: no ? null : () => { if (!on || (!v.set && guardFoot(p, e))) pick(p, name, v.set); },
-        look: () => Object.assign({ pic: bigTheme(p, name), name: themeName(p, name), desc: themeLine(p, name), foot: foot[0], tone: foot[1] }, on && !v.set ? guardFoot(p, e) : null) };
+        : on && !(v.set && b) ? [v.set ? L('Set for {0}', p.modeName(v.set)) : L('On the dials now'), C.live] : name !== 'off' && b === 'refused' ? [L('Taken off after a failure'), C.amber] : [name !== 'off' && b === 'new' ? L('Press: its trial comes first') : L('Press to set it'), C.dim];
+    return { key: name, label: themeName(p, name), on, off: no, thumb: thumbTheme(p, name, mode), run: no ? null : () => { const go = () => pick(p, name, v.set); if (on) again(p, e, name, !v.set, go); else go(); },
+        look: () => Object.assign({ pic: bigTheme(p, name, mode), name: themeName(p, name), desc: themeLine(p, name), foot: foot[0], tone: foot[1] }, on && !v.set ? notUp(p, e) : null) };
 }
 const curOf = (p, v) => (v.set ? p.get(cl(p), v.set) : themeNow(p));
 function themeRows(p, v) {
@@ -377,7 +458,7 @@ function themeRows(p, v) {
     if (v.set) return rows;
     const by = p.get(e, 'byMode') === true, sp = p.get(e, by ? 'inSport' : 'hudLayout');
     return [{ key: 'modes', label: L('By drive mode'), value: !by ? L('one theme for all') : alike(p) ? L('{0} everywhere', themeName(p, p.get(e, 'inComfort'))) : L('different ones'), chev: true, run: () => p.open({ v: 'simpleModes' }),
-        look: () => ({ pic: bigTheme(p, sp), name: L('By drive mode'), desc: L('Its own theme for COMFORT, SPORT and ECO PRO'), foot: L('Press to open') }) }].concat(rows);
+        look: () => ({ pic: bigTheme(p, sp, by ? { mode: 'inSport' } : undefined), name: L('By drive mode'), desc: L('Its own theme for COMFORT, SPORT and ECO PRO'), foot: L('Press to open') }) }].concat(rows);
 }
 
 /* ---------------- «По режимам езды» ---------------- */
@@ -388,15 +469,15 @@ function modeRows(p) {
         { key: 'byMode', label: L('A theme for each mode'), sw: by, run: () => p.setByMode(e, !by), look: () => Object.assign({ pic: bigTheme(p, now), name: L('A theme for each mode'), desc: by ? L('It changes by itself with the mode') : L('One for all now: {0}', themeName(p, one)) }, state(by)) },
     ].concat(MODES.map((k) => {
         const v = by ? p.get(e, k) : one, name = p.modeName(k);
-        return { key: k, label: name, value: themeName(p, v), chev: true, off: !by, thumb: thumbTheme(p, v), run: by ? () => p.open({ v: 'simpleThemes', set: k }) : null,
-            look: () => ({ pic: bigTheme(p, v), name: themeName(p, v), desc: L('The theme for {0}', name), foot: by ? L('Press to change it') : L('Switch the top row on first') }) };
+        return { key: k, label: name, value: themeName(p, v), chev: true, off: !by, thumb: thumbTheme(p, v, { mode: k }), run: by ? () => p.open({ v: 'simpleThemes', set: k }) : null,
+            look: () => ({ pic: bigTheme(p, v, { mode: k }), name: themeName(p, v), desc: L('The theme for {0}', name), foot: by ? L('Press to change it') : L('Switch the top row on first') }) };
     }), [
-        { key: 'modeLook', label: L('Theme colour by mode'), sw: tint, run: () => p.set(e, 'modeLook', !tint), look: () => Object.assign({ pic: bigTheme(p, by ? p.get(e, 'inSport') : one), name: L('Theme colour by mode'), desc: L('SPORT is red, ECO PRO light blue') }, state(tint)) },
+        { key: 'modeLook', label: L('Theme colour by mode'), sw: tint, run: () => p.set(e, 'modeLook', !tint), look: () => Object.assign({ pic: bigTheme(p, 'sport', { mode: 'inSport' }), name: L('Theme colour by mode'), desc: L('SPORT is red, ECO PRO light blue') }, state(tint)) },
     ]);
 }
 
 /* ---------------- the views ---------------- */
-const V = require('./simple_views')({ cl, hd, isOff, alive, cap, mapNow, where, camsNow, camsWhy, hudMap, hudPic, hudName, hudLine, guardFoot, bigTheme, placePic, WHERE, MAP_LINE, CAM_LINE, DIM: C.dim });
+const V = require('./simple_views')({ cl, hd, isOff, alive, cap, mapNow, where, camsNow, camsWhy, hudMap, hudPic, hudName, hudLine, guardFoot, notUp, again, needs, said, metresOf, bigTheme, placePic, WHERE, MAP_LINE, CAM_LINE, DIM: C.dim });
 /** The pictures go once neither this page nor its question is on the screen. */
 function letGo(p) { setImmediate(() => { if (p.pics && !(p.seen && isSimple(p.top()))) p.pics.drop(); }); }
 const common = {
@@ -421,7 +502,7 @@ const VIEWS = {
 Object.keys(V.VIEWS).forEach((k) => {
     const d = V.VIEWS[k], hook = (fn) => function (p, v, on) { if (fn) fn(p, v, on); if (d.hook) d.hook(p, v); };
     VIEWS[k] = Object.assign({}, common, {
-        open: hook((p, v) => { v.y = 0; const l = d.rows(p, v); go(p, v, (l.find((r) => r.on) || l[0]).key); }), leave: hook(common.leave), resume: hook(common.resume), shown: hook(common.shown),
+        open: hook((p, v) => { v.y = 0; const l = d.rows(p, v); go(p, v, (l.find((r) => r.first) || l.find((r) => r.on) || l[0]).key); }), leave: hook(common.leave), resume: hook(common.resume), shown: hook(common.shown),
         draw(p, cv, v) { drawList(p, cv, v, d.rows(p, v), LY, head(p, cv, v, d.title(p), d.note ? d.note(p, v) : '')); },
     });
 });

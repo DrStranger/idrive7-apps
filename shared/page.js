@@ -465,7 +465,7 @@ class Page {
      * own on the cluster (0.38.0: a look like any other there, so the switch stays on and the arrows lead on). Before
      * cluster-render 0.5.1 the cluster and the HUD share one screen (screen.js; 0.5.1+ shows both and this never
      * asks): while the other one is drawing, ask first; yes takes the screen, Cancel changes nothing.
-     * 0.47.0: key may be a list, the setting that shows now first: the others get the same theme (page_simple.js).
+     * 0.47.0: key may be a list, the setting that shows now first: the others get the same theme; or what gives it, asked once a calibration is left (page_simple.js).
      */
     chooseLayout(e, key, v, next) {
         const on = v !== 'off' && v !== 'same', turnsOn = on || (v === 'off' && e.id === 'cluster');
@@ -473,6 +473,7 @@ class Page {
             // from a calibration: the display's own keys back first; a pick for the plain theme then goes where the
             // arrows and the gallery write now (the drive mode's own while the theme changes with the drive mode)
             if (CALS.indexOf(v) < 0 && this.uncal(e) && key === 'hudLayout') key = this.lookKey(e);
+            if (typeof key === 'function') key = key();
             // 0.45.1: a theme not proved on this car, or the first after the display went down (page_guard.js)
             if (this.guard && this.guardPage && this.guardPage.choose(this, e, key, v, next)) return;
             const keys = [].concat(key), rest = () => keys.slice(1).forEach((k) => this.set(e, k, v));

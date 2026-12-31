@@ -5,6 +5,7 @@
  *
  *   const db = require('./kit/pack').open(path.join(__dirname, 'dtc_db'));
  *   db.json('sgbd_index.json')            // a whole (small) file, {} when missing
+ *   db.json('previews/track.json', true)  // the same, not kept in memory afterwards
  *   db.get('tables/codes.json', '21F026')   // one key: only the part holding it is read
  *
  * Each file is stored deflated on its own; a big JSON object is split into parts by the first two
@@ -38,7 +39,7 @@ function openPack(file) {
     // index: { files: { name: [offset, length] }, split: { name: true } }; offsets from the data start
     const index = JSON.parse(zlib.inflateRawSync(ibuf).toString('utf8'));
     const base = 12 + ilen, parts = cache();
-    function part(name) {
+    function part(name, once) {
         const hit = parts.get(name);
         if (hit !== undefined) return hit;
         const e = index.files[name];
@@ -47,13 +48,13 @@ function openPack(file) {
         fs.readSync(fd, b, 0, e[1], base + e[0]);
         let v;
         try { v = JSON.parse(zlib.inflateRawSync(b).toString('utf8')); } catch (err) { v = {}; }
-        return parts.set(name, v);
+        return once ? v : parts.set(name, v);
     }
     return {
         packed: true,
         has: (rel) => !!(index.files[rel] || index.split[rel]),
-        json(rel) {
-            if (!index.split[rel]) return part(rel);
+        json(rel, once) {
+            if (!index.split[rel]) return part(rel, once);
             // a split file asked for whole: put its parts back together (avoid for big tables)
             const out = {};
             Object.keys(index.files).filter((n) => n.indexOf(rel + '#') === 0)
@@ -69,12 +70,12 @@ function openPack(file) {
 
 function openFolder(dir) {
     const files = cache();
-    const json = (rel) => {
+    const json = (rel, once) => {
         const hit = files.get(rel);
         if (hit !== undefined) return hit;
         let v;
         try { v = JSON.parse(fs.readFileSync(path.join(dir, rel), 'utf8')); } catch (e) { v = {}; }
-        return files.set(rel, v);
+        return once ? v : files.set(rel, v);
     };
     return {
         packed: false,

@@ -958,4 +958,4 @@ const details = {
 /** The raw reasons drawn in the last frame (English as they came), for tools/page_check.js. */
 function raw(p) { return (p && p._mapRaw) || []; }
 
-module.exports = { VIEWS: { map, mapMore: more, mapRaw: details }, card, cardLine, clusterMap, peek, sync, raw, lost, storeWhy, setPlace, showNote };
+module.exports = { VIEWS: { map, mapMore: more, mapRaw: details }, card, cardLine, clusterMap, peek, sync, raw, lost, storeWhy, setPlace, showNote, askRestart, restartSaid };

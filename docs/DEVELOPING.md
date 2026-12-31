@@ -258,7 +258,13 @@ node tools/page_check.js --guard              # its part of the page alone
 - The map's places go through `page_map.js setPlace()`: Maps on cluster first, `c_mapInTheme` only once that went. Its sockets are held while
   «Карта телефона» shows (`sync()`).
 - `shared/simple_text.js` its words and the order of the themes and layouts; `simple_scene.js` its drawings (the road, a map, a sign: from numbers, no picture);
-  `simple_pics.js` the themes' pictures in a few image ids used again, let go when the page is left or hidden.
+  `simple_pics.js` the themes' pictures in a few image ids used again, let go when the page is left or hidden; a small one is drawn down to the pixels
+  of its place there, since the canvas only leaves pixels out.
+- `panel/simple`, `hud/simple`: where a preview is not what the driver has (`<theme>.ru`, `track+map`, `track+us.ru`, `sport+sport`, `minimal+eco.ru`,
+  `daily@480x240`), only the parts that differ, over the picture named in `over`. `tools/previews.py simple <folder>` makes them out of shots of the
+  bench (made-up values, 21:10 on the clock); `SIMPLE` there has the shots' names. A theme drawn anew needs its `.ru` made again.
+- `notUp(p, e)`: why the chosen theme is not on its display, or null. The green «now» stands only without it: a new reason not to draw belongs there.
+- A question with two buttons gets no place for the controller until it is turned; one with a single button has it at once.
 - The kit's part (`ctx.focus`, `ctx.onFocus`, `ctx.onPush`, `cv.scroll = { touch: true }`; `kit/runtime/mgu.js`): the page keeps its own place. A row out
   of sight is a target of no height. A page that uses none of them behaves as before.
 

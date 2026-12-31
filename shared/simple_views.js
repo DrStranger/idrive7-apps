@@ -70,7 +70,7 @@ module.exports = (X) => {
             const all = q[1].map((k) => one(p, q[0], k)).filter(Boolean);
             if (!all.length || all.every((x) => x.v === undefined || x.v === x.def)) return;
             const say = q[3] === 'theme' ? (v) => (v === 'same' ? p.sameLabel(q[1][0]) : p.themeName(cl(p), v)) : q[3];
-            out.push({ key: 'set:' + q[1][0], label: q[2](), value: say(all[0].v), was: q[1].length > 1 ? null : say(all[0].def), to: q[4], say, item: q[4] ? null : p.sitem(q[1][0]), v: all[0].v });
+            out.push({ key: 'set:' + q[0] + ':' + q[1][0], label: q[2](), value: say(all[0].v), was: q[1].length > 1 ? null : say(all[0].def), to: q[4], say, item: q[4] ? null : p.sitem(q[1][0]), v: all[0].v });
         });
         return out;
     }
@@ -82,7 +82,7 @@ module.exports = (X) => {
         if (o && o.off) return { key, label, value, off: true, look: () => ({ name: title, tone: C.amber, text: o.off, desc: L('Can\'t be changed now') }) };
         return { key, label, value, side: { title, cur, options, pic, set } };
     }
-    const unitsRow = (p) => sideRow('units', L('Units'), L('Units'), [['metric', L('km/h') + ', °C, ' + L('bar')], ['us', 'mph, °F, psi']], p.sget('units'), (x) => p.sset('units', x), () => X.bigTheme(p, 'track'));
+    const unitsRow = (p) => sideRow('units', L('Units'), L('Units'), [['metric', L('km/h') + ', °C, ' + L('bar')], ['us', 'mph, °F, psi']], p.sget('units'), (x) => p.sset('units', x), (x) => X.bigTheme(p, 'track', { us: x === 'us' }));
     /** The model he has or had since the app started; the M135i's where the engine is set as that car's. */
     function badge(p) {
         const e = cl(p), now = p.get(e, 'badge') || 'none';
@@ -110,8 +110,9 @@ module.exports = (X) => {
     }
     function moreRow(p) {
         const list = changed(p), u = unitsRow(p), b = X.alive(cl(p)) ? badge(p) : null;
+        const all = [u].concat(b ? [b] : [], list), more = all.length - 6;
         return { value: list.length ? L('you changed: {0}', list.length) : '',
-            look: () => ({ name: L('Fine tuning'), lines: [u].concat(b ? [b] : [], list).slice(0, 6).map((r) => [r.label, r.value]), desc: L('The rest stands as it was') }) };
+            look: () => ({ name: L('Fine tuning'), lines: all.slice(0, 6).map((r) => [r.label, r.value]), desc: more > 0 ? L('And {0} more: press', more) : L('The rest stands as it was') }) };
     }
 
     /* ---------------- «HUD» ---------------- */
@@ -124,9 +125,9 @@ module.exports = (X) => {
         else p.setOn(e, false);
     }
     function hudRow(p, name, cur, map) {
-        const e = hd(p), is = name === cur, b = !is && name !== 'off' && p.guard && p.guardPage ? p.guard.need('hud', name) : null, g0 = is ? X.guardFoot(p, e) : null;
+        const e = hd(p), is = name === cur, b = is ? null : X.needs(p, e, name), g0 = is && !map ? X.notUp(p, e) : null;
         const foot = is ? (map && name !== 'off' ? [L('Shows once the map is gone'), C.blueHi] : [L('On the HUD now'), C.live]) : b === 'refused' ? [L('Taken off after a failure'), C.amber] : [b === 'new' ? L('Press: its trial comes first') : L('Press to set it'), C.dim];
-        return { key: name, label: X.hudName(p, name), on: is, thumb: (cv, x, y, w, h) => X.hudPic(p, cv, name, 'small', x, y, w, h), run: () => { if (!is || g0) pickHud(p, name); },
+        return { key: name, label: X.hudName(p, name), on: is, thumb: (cv, x, y, w, h) => X.hudPic(p, cv, name, 'small', x, y, w, h), run: () => { const go = () => pickHud(p, name); if (is) X.again(p, e, name, true, go); else go(); },
             look: () => Object.assign({ pic: (cv, x, y, w, h) => X.hudPic(p, cv, name, 'big', x, y, w, h), name: X.hudName(p, name), desc: X.hudLine(p, name), foot: foot[0], tone: foot[1] }, g0) };
     }
     function hudRows(p) {
@@ -149,34 +150,43 @@ module.exports = (X) => {
         const m = X.mapNow(p), M = p.mapPage, cur = m.known ? X.where(m) : null, note = M && p.woc ? M.showNote(p) : L('no link to Maps on cluster'), ln = M ? M.cardLine(p) : null;
         const rows = PLACES.map((w) => {
             const is = w === cur, bmw = is && m.bmw, said = v.showWhy && v.tried === w ? v.showWhy.text : '';
-            const foot = said || note ? [X.cap(said || note), C.amber] : bmw ? [L('Press: in the themes too'), C.blueHi] : is ? (ln && ln.tone === 'amber' ? [X.cap(ln.text), C.amber] : [L('So it is now'), C.live]) : [L('Press to set it'), C.dim];
+            const foot = said || note ? [X.cap(X.said(said || note)), C.amber] : bmw ? [L('Press: in the themes too'), C.blueHi] : is ? (ln && ln.tone === 'amber' ? [X.cap(X.said(ln.text)), C.amber] : [L('So it is now'), C.live]) : [L('Press to set it'), C.dim];
             return placeRow('map', w, is, { off: !!note, run: note ? null : () => { v.tried = w; if (!is || bmw) M.setPlace(p, v, w); },
-                look: () => ({ pic: X.placePic(p, on(w)), name: L(X.WHERE[w]), desc: bmw ? L('With BMW\'s own dials only, not in the themes') : L(X.MAP_LINE[w]), foot: foot[0], tone: foot[1] }) });
+                look: () => ({ pic: X.placePic(p, Object.assign({ bmw }, on(w))), name: L(X.WHERE[w]), desc: bmw ? L('With BMW\'s own dials only, not in the themes') : L(X.MAP_LINE[w]), foot: foot[0], tone: foot[1] }) });
         });
         const when = p.woc ? p.woc.shown('hud_map_when') : null, can = when === 'always' || when === 'route';
         const why = note || (!can ? L('This version of Maps on cluster can\'t do it') : p.woc.can('render').ok ? '' : L('Can\'t be changed now'));
-        rows.push(sideRow('when', L('Map on the HUD'), L('Map on the HUD'), [['always', L('Always')], ['route', L('With a route')]], can ? when : null, (x) => { p.woc.hudWhen(x); p.kick(); },
-            () => (cv, x, y, w, h) => X.hudPic(p, cv, 'map', 'big', x, y, w, h), { off: why && X.cap(why) }));
-        // the map is lost or out of reach: the former page's view has the buttons for it
+        rows.push(sideRow('when', L('Map on the HUD'), L('Map on the HUD'), [['always', L('Always')], ['route', L('With a route')]], can ? when : null, (x) => {
+            // the engine did not take it: said, else the row is as it was and nobody knows why
+            if (!p.woc.hudWhen(x)) p.ask({ title: L('Map on the HUD'), lines: [X.cap(X.said(M ? M.showNote(p) : '') || L('The map did not take it: try in a minute')) + '.'], yes: L('Got it'), one: true, run() {} });
+            p.kick();
+        },
+            () => (cv, x, y, w, h) => X.hudPic(p, cv, 'map', 'big', x, y, w, h), { off: why && X.cap(X.said(why)) }));
+        // the map is lost: the engine's own restart of CarPlay with the former page's question and rules (page_map.js askRestart) where it can be done now;
+        // else, and out of reach, that view, which says what is in the way
         if (m.lost || note) {
-            rows.unshift({ key: 'help', label: m.lost ? L('Bring it back') : L('What is wrong with the map'), amber: true, value: m.lost ? L('no link') : '', chev: true, run: () => p.open({ v: 'map' }),
-                look: () => ({ name: m.lost ? L('No map from the phone') : L('What is wrong with the map'), tone: C.amber, text: [m.lost ? L('Not back by itself? Connect the phone again') : X.cap(note), L('The dials and the HUD work without it')].join('. ') + '.', desc: L('Press to open') }) });
+            const back = m.lost && M && p.woc && p.woc.can('restart').ok, rs = m.lost && M ? M.restartSaid(p) : null, no = m.lost && v.why ? PT.mapWhy(v.why.why, v.why.n) : '';
+            const first = { key: 'help', label: m.lost ? L('Bring it back') : L('What is wrong with the map'), amber: true, first: true, value: m.lost ? L('no link') : '', chev: true, run: () => { if (back) M.askRestart(p, v); else p.open({ v: 'map' }); } };
+            const foot = rs ? [X.cap(rs[0]), rs[2] === 'amber' ? C.amber : C.blueHi] : no ? [X.cap(no), C.amber] : back ? [L('Press: CarPlay starts anew'), C.amber] : [L('Not back by itself? Connect the phone again'), C.amber];
+            first.look = m.lost ? () => ({ pic: X.placePic(p, {}), name: L('No map from the phone'), desc: L('The dials and the HUD work without it'), foot: foot[0], tone: foot[1] })
+                : () => ({ name: L('What is wrong with the map'), tone: C.amber, text: [X.cap(X.said(note)), L('The dials and the HUD work without it')].join('. ') + '.', desc: L('Press to open') });
+            rows.unshift(first);
         }
         return rows;
     }
     function camsRows(p) {
-        const cur = X.camsNow(p), metres = L('{0} m', 350), not = X.camsWhy(p), cam = (w) => X.placePic(p, Object.assign({ kind: 'cam', metres }, on(w)));
+        const cur = X.camsNow(p), not = X.camsWhy(p), cam = (w, x) => X.placePic(p, Object.assign({ kind: 'cam', metres: X.metresOf(p, x) }, on(w)));
         const set = (w) => { if (w === 'none') { p.kset('camsOn', false); return; } p.kset('camsWhere', w); p.kset('camsOn', true); };
         const warn = p.kget('camsWarn'), m = (n) => [n, L('{0} m', n)];
         return PLACES.map((w) => placeRow('cam', w, w === cur, { run: () => { if (w !== cur) set(w); }, look: () => ({ pic: cam(w), name: L(X.WHERE[w]), desc: L(X.CAM_LINE[w]),
             foot: w !== cur ? L('Press to set it') : not ? not.text : L('So it is now'), tone: w !== cur ? C.dim : not ? not.color : C.live }) }))
-            .concat(sideRow('warn', L('Warn from'), L('Warn from'), [['auto', L('15 seconds')], m(300), m(500), m(1000)], warn === undefined || warn === null || warn === 'auto' ? 'auto' : Number(warn), (x) => p.kset('camsWarn', x), () => cam(cur === 'none' ? 'both' : cur)));
+            .concat(sideRow('warn', L('Warn from'), L('Warn from'), [['auto', L('15 seconds')], m(300), m(500), m(1000)], warn === undefined || warn === null || warn === 'auto' ? 'auto' : Number(warn), (x) => p.kset('camsWarn', x), (x) => cam(cur === 'none' ? 'both' : cur, x === 'auto' ? 0 : x)));
     }
 
     const VIEWS = {
         simpleHud: { title: () => 'HUD', note: hudNote, rows: hudRows },
         // the sockets of Maps on cluster are held only while the view shows, as for the former page's (page_map.js sync)
-        simpleMap: { title: () => L('Phone\'s map'), rows: mapRows, hook: (p, v) => { v.showWhy = null; if (p.mapPage) p.mapPage.sync(p); } },
+        simpleMap: { title: () => L('Phone\'s map'), rows: mapRows, hook: (p, v) => { v.showWhy = null; v.why = null; if (p.mapPage) p.mapPage.sync(p); } },
         simpleCams: { title: () => L('Speed cameras ahead'), rows: camsRows },
         simpleMore: { title: () => L('Fine tuning'), rows: moreRows },
     };

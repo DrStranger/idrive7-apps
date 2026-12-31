@@ -23,6 +23,15 @@ const RU = {
     // the line of state
     'The phone\'s map is gone': 'Пропала карта телефона', 'Bring it back': 'Вернуть карту', 'Something is wrong': 'Есть неполадка', 'A question for you': 'Есть вопрос', 'The app was updated': 'Приложение обновлено',
     'A demo is running': 'Идёт показ', 'One moment': 'Подождите немного', 'All but the map works': 'Работает всё, кроме карты', 'BMW\'s warnings are off': 'Предупреждения BMW выключены', 'Press to open': 'Нажмите, чтобы открыть',
+    'A trial is running': 'Идёт проба', 'Put Cluster renderer in from the Store': 'Нет Cluster renderer: поставьте его из Store', 'The HUD did not start: restart iDrive': 'HUD не запустился: перезапустите iDrive', 'The dials did not start: restart iDrive': 'Приборы не запустились: перезапустите iDrive',
+    'The HUD has a fault: restart iDrive': 'На HUD ошибка: перезапустите iDrive', 'The dials have a fault: restart iDrive': 'На приборах ошибка: перезапустите iDrive', 'Some of the car\'s data is stuck: restart iDrive': 'Данные машины зависли: перезапустите iDrive',
+    'The map does not answer yet': 'Карта пока не отвечает', 'No map in the app: update it in the Store': 'Карты нет в приложении: обновите его в Store', 'The map is not running yet': 'Карта ещё не запустилась', 'The cameras need the server: As before, More, Server': 'Нужна привязка: Как раньше, Ещё, Сервер',
+    // what shows in place of the chosen thing
+    'A trial of {0} runs now': 'Сейчас идёт проба: {0}', 'Not on the dials: they do not answer yet': 'Не показана: экран приборов не отвечает', 'Not on the HUD: it does not answer yet': 'Не показан: HUD не отвечает',
+    'Did not open: BMW\'s own shows': 'Не открылась: показаны приборы BMW', 'Did not open: {0} shows instead': 'Не открылась: вместо неё {0}', 'The map is gone: BMW\'s own HUD shows': 'Карта пропала: сейчас HUD от BMW',
+    'The dials have the screen now': 'Экран сейчас у приборов', 'The HUD has the screen now': 'Экран сейчас у HUD', 'Taken by {0}: it comes back by itself': 'Экран занят: {0}. Вернётся сам', 'The car is off: it comes back by itself': 'Машина выключена, вернётся само',
+    'Waits for the phone\'s map: BMW\'s own shows': 'Ждёт карту телефона, пока приборы BMW', 'BMW\'s own dials show now': 'Сейчас показаны приборы BMW', '{0} shows now': 'Сейчас показана {0}', 'Waits for the car\'s screen': 'Ждёт экран машины',
+    'The map did not take it: try in a minute': 'Карта не приняла выбор: попробуйте через минуту', 'Press: CarPlay starts anew': 'Нажмите: CarPlay перезапустится', 'And {0} more: press': 'И ещё {0}: нажмите',
     // the themes, the drive modes
     'By drive mode': 'По режимам езды', 'one theme for all': 'одна тема на все', '{0} everywhere': 'везде {0}', 'different ones': 'разные', '{0} in all': 'всего {0}', 'changes it for {0}': 'меняется для {0}',
     'the drive mode is not known yet': 'режим езды ещё не известен', 'Theme for {0}': 'Тема для {0}', 'Set for {0}': 'Стоит для {0}', 'Press to set it': 'Нажмите, чтобы поставить', 'Press: its trial comes first': 'Нажмите: сначала проба',
@@ -41,7 +50,7 @@ const RU = {
     'While all drive modes have one theme, a pick sets all of them': 'Пока во всех режимах одна тема, выбор ставит её во все', 'Different ones: only the mode the car is in': 'Темы разные: только в том режиме, в котором машина',
     'The former page is whole: the recorder, the server, the HUD\'s position': 'Прежняя страница цела: самописец, сервер, положение HUD', 'Your settings are as they were; the ones you changed are in one list': 'Ваши настройки на месте; те, что вы меняли, одним списком', 'Nothing to set up': 'Настраивать ничего не нужно',
     // the HUD
-    'Turns': 'Повороты', 'The whole route': 'Весь маршрут', 'Before a turn': 'Перед поворотом', 'None': 'Нет', 'the map is there now, the layout waits': 'сейчас там карта, раскладка ждёт',
+    'Turns': 'Повороты', 'The whole route': 'Весь маршрут', 'Before a turn': 'Перед поворотом', 'None': 'Нет', 'the map is there now, the layout waits': 'сейчас там карта, вид вернётся после неё',
     'Shows once the map is gone': 'Появится, когда карты не будет', 'Gear and clock': 'Передача и часы', 'Only what matters now': 'Только то, что важно сейчас', 'Revs, gear, boost': 'Обороты, передача, наддув',
     'Revs and the moment to shift': 'Обороты и момент переключения', 'Revs as a bar, and the mode': 'Обороты полосой и режим', 'Gear and G-forces': 'Передача и перегрузки', 'Boost and its peak': 'Наддув и его пик',
     'Range and average speed': 'Запас хода и средняя скорость', 'Whether the engine is warm': 'Прогрет ли мотор', 'Lamps and the gear': 'Лампы и передача', 'Sensors and music': 'Датчики и музыка',
@@ -61,6 +70,12 @@ const RU = {
 };
 Object.keys(RU).forEach((k) => { if (!Object.prototype.hasOwnProperty.call(PT.RU, k)) PT.RU[k] = RU[k]; });
 
+/** Lines of page_status.js, page_map.js and page_cams.js that name parts of ours or are too long for this page: [their key, what it says here]. */
+const PLAIN = [
+    ['Cluster renderer not found: install it from the Store and restart iDrive', 'Put Cluster renderer in from the Store'], ['HUD did not start: details in More › About', 'The HUD did not start: restart iDrive'], ['Cluster did not start: details in More › About', 'The dials did not start: restart iDrive'],
+    ['Error on the HUD: details in More › About', 'The HUD has a fault: restart iDrive'], ['Error on the cluster: details in More › About', 'The dials have a fault: restart iDrive'], ['Part of the car\'s data is stuck: it comes back after an iDrive restart', 'Some of the car\'s data is stuck: restart iDrive'],
+    ['no link to Maps on cluster', 'The map does not answer yet'], ['the map engine is not installed: update the app in the Store', 'No map in the app: update it in the Store'], ['not running', 'The map is not running yet'], ['on after pairing with the server', 'The cameras need the server: As before, More, Server'],
+];
 /** The cluster's themes as the list has them, each with its line; a theme not named here comes after them. */
 const THEMES = [
     ['track', 'Tyres, temperatures and the map'], ['bigmap', 'The map over the whole display, scales at its sides'], ['stockmap', 'BMW\'s dials, the map between'], ['off', 'BMW\'s own dials, nothing changed'],
@@ -73,4 +88,4 @@ const HUDS = [
     ['track', 'Gear and G-forces'], ['boost', 'Boost and its peak'], ['cruise', 'Range and average speed'], ['warmup', 'Whether the engine is warm'], ['shiftonly', 'Lamps and the gear'], ['vector', 'Sensors and music'], ['minimal', 'Gear and revs'], ['retro', 'Green and amber digits'],
 ];
 
-module.exports = { RU, THEMES, HUDS };
+module.exports = { RU, PLAIN, THEMES, HUDS };

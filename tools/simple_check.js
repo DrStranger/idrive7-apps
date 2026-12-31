@@ -16,6 +16,9 @@
  *   9  «HUD», «Карта телефона», «Камеры», «Тонкая настройка»: every row and choice by the controller, by a finger, what each press writes or sends
  *   10 the files of a made-up 0.45.2 install, byte for byte, after every view was opened and every place stood on (the kit's own Settings)
  *   11 what is hidden: app.json's flags against the views' rows and the pick, the values kept, every changed one listed with its words
+ *   13 the presses of the first review: SPORT INDIVIDUAL, a trial over a display that is off, a knob pressed twice, the same setting of both displays, the
+ *      chosen theme of a mode, a calibration left, a finger and then the knob, a lost map
+ *   14 what the page says and shows: «now» only for what is drawn, the reason in the line of state, Track with its map, the words in Russian, small pictures
  *   12 the ceiling of the new page: 7 views, 18 settings and Maps on cluster's 2
  * One line a check, exit 1 on any failure. Virtual clock; made-up values. Plain Node 8.
  */
@@ -236,12 +239,12 @@ const APP = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps', 'cat_clusters', '
         ok(!!W.p.confirm && !W.p.confirm.one && now === old, '6 in P: the trial\'s question of the former page', now + ' <> ' + old);
         for (let i = 0; i < 4 && W.p.confirm; i++) W.push('W');
         ok(!W.p.confirm && W.p.top().v === 'simpleThemes' && W.at() === 'simpleThemes:rally' && !W.writes.length, '6 left: nothing written, back on the row', W.at() + ' ' + W.keys());
-        await W.press(300); await W.press(1000);
+        await W.press(300); W.turn(1); await W.press(1000);
         ok(!!W.g.trial && W.g.trial.name === 'rally' && W.p.top().v === 'guardTrial' && !W.writes.length, '6 yes: the guard\'s trial runs, nothing is written yet', J([W.p.top(), W.keys()]));
         W.none(); W.g.putBack(); await W.wait(500);
         ok(!W.writes.length && W.A.h.activeName === 'track', '6 put back: nothing written, the theme from before', W.keys() + ' ' + W.A.h.activeName);
         W.push('W'); ok(W.at() === 'simpleThemes:rally', '6 back on the row', W.at());
-        await W.press(300); await W.press(1000); W.none(); await W.wait(75000);
+        await W.press(300); W.turn(1); await W.press(1000); W.none(); await W.wait(75000);
         ok(!W.g.trial && W.keys() === ALL && ALL.split(' ').every((k) => W.store.get(k) === 'rally') && W.A.h.activeName === 'rally', '6 passed after its minute: all the modes have it', W.keys() + ' ' + W.A.h.activeName);
         ok(W.builds <= 1, '6 and nothing is drawn anew mode by mode', W.builds);
         ok(!W.cuts.length && !PT.missing().length, '6 no text is cut, no word missing', W.cuts.slice(0, 3).concat(PT.missing()).join(' // '));
@@ -308,7 +311,7 @@ const APP = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps', 'cat_clusters', '
         await hit('simpleHud:retro'); ok(!!W.p.confirm && W.p.confirm.one === true && !W.writes.length && !W.g.trial, '9 an unproved HUD layout on the road: refused, nothing written', J(W.p.confirm) + W.keys());
         await W.press(300); W.lever = 'P'; W.kmh = 0; await W.wait(1500);
         W.none(); await W.press(500); ok(!!W.p.confirm && !W.p.confirm.one, '9 in P: the trial is offered', J(W.p.confirm));
-        await W.press(1000); ok(!!W.g.trial && W.g.trial.name === 'retro' && !W.writes.length, '9 yes: the trial runs, nothing written yet', J(W.g.trial && W.g.trial.name) + W.keys());
+        W.turn(1); await W.press(1000); ok(!!W.g.trial && W.g.trial.name === 'retro' && !W.writes.length, '9 yes: the trial runs, nothing written yet', J(W.g.trial && W.g.trial.name) + W.keys());
         W.g.putBack(); await W.wait(500);
         // the map
         st.hud = 1; await open('map'); await clock.tick(5);
@@ -340,7 +343,7 @@ const APP = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps', 'cat_clusters', '
         ok(await side('badge', 1) === '' && W.p.top().v === 'badge', '9 «Другая модель»: the former view, nothing written', W.p.top().v); W.push('W'); ok(W.at() === 'simpleMore:badge', '9 back on its row', W.at());
         W.store.set('c_badge', 'M135i'); W.draw(); ok(await side('badge', 1) === 'c_badge' && W.store.get('c_badge') === 'none', '9 «Без шильдика»: c_badge', W.keys());
         ok(await side('badge', 0) === 'c_badge' && W.store.get('c_badge') === 'M135i', '9 and his model is still there to go back to', W.store.get('c_badge'));
-        W.to('simpleMore:set:tankLitres'); await W.press(); ok(W.p.top().v === 'car', '9 a changed one opens the former view', W.p.top().v); W.push('W'); ok(W.at() === 'simpleMore:set:tankLitres', '9 and leads back', W.at());
+        W.to('simpleMore:set:s:tankLitres'); await W.press(); ok(W.p.top().v === 'car', '9 a changed one opens the former view', W.p.top().v); W.push('W'); ok(W.at() === 'simpleMore:set:s:tankLitres', '9 and leads back', W.at());
         W.store.set('tankLitres', 65); W.draw(); W.turn(1); ok(/^simpleMore:/.test(W.at() || ''), '9 put back as it was: its row is gone, the controller has a place', W.at());
         const same = Object.keys(base).filter((k) => J(base[k]) !== J(W.store.values[k])).sort().join(' ');
         ok(same === 'c_badge camsWarn camsWhere h_hudLayout h_inComfort holiday tankLitres units', '9 nothing else has changed in the end', same);
@@ -403,6 +406,102 @@ const APP = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps', 'cat_clusters', '
         ok(Object.keys(views).length >= 9, '11 on the former views', Object.keys(views).join());
         const all = W.cuts.filter((c) => /^simple/.test(c));
         ok(!all.length && !PT.missing().length, '11 their words fit and are Russian', all.slice(0, 5).concat(PT.missing()).join(' // '));
+    });
+    // each in a world of its own: one that fails does not hide the next
+    const first = (name, fn) => part('13 ' + name, async () => {
+        const st = { cluster: 1, hud: 0, when: 'always' }, woc = fakeWoc(st), W = await world({ woc });
+        const home = () => { W.p.confirm = null; for (let i = 0; i < 6 && W.p.stack.length > 1; i++) W.p.back(); W.S.closed.length = 0; W.draw(); }, open = async (k) => { home(); W.to('simple:' + k); await W.press(); };
+        const hit = async (k, ms) => { W.to(k); W.none(); await W.press(ms || 500); };
+        const alike = async (v) => { W.p.confirm = null; ['c_hudLayout', 'c_inComfort', 'c_inSport', 'c_inEco'].forEach((k) => W.store.set(k, v)); W.store.set('c_inSportInd', 'same'); W.store.set('c_byMode', true); W.store.set('c_on', true); await W.wait(1000); };
+        const tap = async (k) => { const t = W.cv.targets.find((q) => q.key === k); W.S.d._touch(1, t.x + t.w / 2, t.y + t.h / 2); W.S.d._touch(3, t.x + t.w / 2, t.y + t.h / 2); await clock.tick(5); W.draw(); };
+        W.turn(1); await W.mode('comfort');
+        await fn({ W, st, woc, home, open, hit, alike, tap });
+        ok(!W.cuts.length && !PT.missing().length, '13 no text is cut, no word missing', W.cuts.slice(0, 5).concat(PT.missing()).join(' // '));
+        ok(!W.S.errors.length && !W.logs.some((l) => /^error|page (open|leave|resume)/.test(l)) && !clock.thrown.length, '13 no error', W.S.errors.concat(W.logs.filter((l) => /^error|page (open|leave|resume)/.test(l)), clock.thrown).slice(0, 2).join(' // '));
+    });
+    await first('SPORT INDIVIDUAL without a theme of its own', async ({ W, st, woc, home, open, hit, alike, tap }) => {
+        W.A.h.sportIndSeen = true; W.A.h.driveVariant = 'individual'; await W.mode('sport');
+        ok(W.p.lookKey(W.p.E.cluster) === 'inSportInd', '13 the car is in SPORT INDIVIDUAL', W.p.lookKey(W.p.E.cluster));
+        await open('cluster'); await hit('simpleThemes:gt3', 1000);
+        ok(W.keys() === ALL && W.store.get('c_inSportInd') === 'same' && W.A.h.activeName === 'gt3', '13 SPORT INDIVIDUAL, modes alike: the four keys, never its own', W.keys() + ' ' + W.store.get('c_inSportInd'));
+        W.A.h.driveVariant = null; await W.mode('comfort'); await hit('simpleThemes:cruise', 1000);
+        ok(W.keys() === ALL, '13 and the next pick sets all of them again', W.keys());
+    });
+    await first('a trial over a display that is switched off', async ({ W, st, woc, home, open, hit, alike, tap }) => {
+        const yes = async () => { for (let i = 0; i < 4 && W.p.confirm && W.at() !== 'confirm:yes'; i++) W.turn(1); await W.press(1000); };
+        await open('cluster'); await hit('simpleThemes:off'); await hit('simpleThemes:rally', 300); await yes();
+        const tried = W.g.trial && W.g.trial.name; W.push('W'); W.none(); W.to('simpleThemes:off'); await W.press(1000); const ended = !W.g.trial; await W.wait(75000);
+        ok(tried === 'rally' && ended && !W.writes.length && W.store.get('c_on') === false && W.A.h.activeName === 'off', '13 the cluster off, a trial running: «Как с завода» ends it, nothing is written', J([tried, ended, W.keys(), W.A.h.activeName]));
+        W.g.putBack(); await alike('track'); await hit('simpleThemes:rally', 300); await yes(); W.push('W'); W.none(); W.to('simpleThemes:track'); await W.press(1000);
+        ok(!W.g.trial && !W.writes.length && W.A.h.activeName === 'track', '13 the chosen theme pressed in a trial: it is back at once', J([!!W.g.trial, W.keys(), W.A.h.activeName]));
+        W.g.putBack(); await open('hud'); await hit('simpleHud:off'); await hit('simpleHud:retro', 300); await yes(); const t2 = W.g.trial && W.g.trial.name; W.push('W'); W.none(); W.to('simpleHud:off'); await W.press(1000); const e2 = !W.g.trial; await W.wait(75000);
+        ok(t2 === 'retro' && e2 && !W.writes.length && W.store.get('h_on') === false, '13 the HUD the same', J([t2, e2, W.keys()]));
+        W.g.putBack(); W.store.set('h_on', true); await W.wait(500);
+    });
+    await first('a knob pressed twice', async ({ W, st, woc, home, open, hit, alike, tap }) => {
+        for (const gap of [0, 120, 250, 900]) { W.p.confirm = null; await open('cluster'); W.to('simpleThemes:rally'); W.none(); await W.press(gap); await W.press(1000); const trial = !!W.g.trial, q = !!W.p.confirm; W.g.putBack(); ok(!trial && !W.writes.length && (q || !gap), '13 the knob pressed twice, ' + gap + ' ms between: no trial, nothing written', J([trial, q, W.keys()])); }
+        ok(!!W.p.confirm && W.at() !== 'confirm:yes', '13 the question waits'); W.turn(1); ok(W.at() === 'confirm:yes', '13 its first turn is on «Начать пробу»', W.at()); W.p.confirm = null; W.draw();
+    });
+    await first("the chosen theme of a mode's own list", async ({ W, st, woc, home, open, hit, alike, tap }) => {
+        await alike('track'); W.store.set('c_inSport', 'rally'); await W.wait(500); W.g.putBack(); W.p.confirm = null; await open('cluster'); W.to('simpleThemes:modes'); await W.press(); W.to('simpleModes:inSport'); await W.press(300);
+        ok(W.at() === 'simpleThemes:inSport:rally', '13 SPORT\'s list opens on its unproved theme', W.at()); W.none(); await W.press(500);
+        ok(!!W.p.confirm && !W.p.confirm.one && !W.writes.length, '13 pressed there: its trial is offered', J(W.p.confirm && W.p.confirm.title)); W.p.confirm = null;
+    });
+    await first('out of a calibration', async ({ W, st, woc, home, open, hit, alike, tap }) => {
+        await alike('track');
+        W.p.status.mark('calPrev', { cluster: { hudLayout: 'track', byMode: true } }); W.store.set('c_byMode', false); W.store.set('c_hudLayout', 'grid'); await W.wait(500); await open('cluster'); await hit('simpleThemes:gt3', 1000);
+        ok(ALL.split(' ').every((k) => W.store.get(k) === 'gt3') && W.store.get('c_byMode') === true, '13 a calibration left by a pick: all the modes that are alike have it', J(ALL.split(' ').map((k) => W.store.get(k))));
+        await alike('track');
+    });
+    await first("both displays' own setting of one name", async ({ W, st, woc, home, open, hit, alike, tap }) => {
+        const more = ['c_showBoost', 'h_showBoost', 'h_hudX', 'camsFixed', 'camsTol', 'autoStart'], was = more.map((k) => W.store.get(k)); more.forEach((k) => { const s = APP.settings.find((x) => x.key === k), v = W.store.get(k); W.store.set(k, s.type === 'bool' ? !s.default : (s.steps || []).concat(v + 1).find((x) => x !== s.default)); }); await clock.tick(5);
+        await open('more'); ok(W.cv.targets.every((t) => !t.h || t.h >= 52), '13 every row in sight is 52 px high or more', Math.min.apply(null, W.cv.targets.filter((t) => t.h).map((t) => t.h))); const pl = W.p.top().places; W.turn(-60); const got = []; for (let i = 0; i < 60; i++) { if (got.indexOf(W.at()) < 0) got.push(W.at()); W.turn(1); }
+        ok(new Set(pl).size === pl.length && pl.length >= 10 && got.length === pl.length, '13 one setting of both displays changed: every row has a place of its own and is reached', got.length + ' of ' + pl.length);
+        const hb = pl.filter((k) => /showBoost$/.test(k)); await hit('simpleMore:' + hb[1]); ok(hb.length === 2 && W.p.top().v === 'hudLook', '13 the HUD\'s opens the HUD\'s view', hb.join() + ' ' + W.p.top().v); more.forEach((k, i) => W.store.set(k, was[i]));
+    });
+    await first('a finger, then the knob', async ({ W, st, woc, home, open, hit, alike, tap }) => {
+        await open('cams'); W.to('simpleCams:none'); await tap('simpleCams:hud');
+        ok(W.store.get('camsWhere') === 'hud' && W.at() === 'simpleCams:hud', '13 a finger on a row: the controller goes on from there', W.at()); W.none(); await W.press();
+        ok(!W.writes.length && W.store.get('camsOn') !== false, '13 and its press is for that row', W.keys());
+        await open('hud'); W.to('simpleHud:daily'); await tap('simpleHud:turns'); ok(W.at() === 'simpleHud:opt:0' && W.p.top().f === 'turns', '13 a finger opens the choices: they have the controller', W.at());
+    });
+    await first('the map is lost', async ({ W, st, woc, home, open, hit, alike, tap }) => {
+        const ph = W.p.status.phrase; W.p.status.phrase = () => ({ tone: 'map', text: 'x' }); st.lost = 1; st.hud = 1; woc.ps = {}; home(); W.draw(); W.turn(-9); ok(W.at() === 'simple:state', '13 a lost map: the line of state is a place', W.at()); await W.press();
+        ok(W.p.top().v === 'simpleMap' && W.at() === 'simpleMap:help', '13 it leads to «Вернуть карту»', W.p.top().v + ' ' + W.at());
+        await W.press(300); ok(!!W.p.confirm && W.p.confirm.title === PT.L('Restart CarPlay?') && !woc.asked, '13 which asks to restart CarPlay, as the former page', J(W.p.confirm && W.p.confirm.title));
+        woc.restart = () => { woc.asked = 1; return { ok: true }; }; await W.press(300); ok(!woc.asked, '13 a second press alone does not', woc.asked); W.turn(1); await W.press(300); ok(woc.asked === 1, '13 yes: it is asked of the engine', woc.asked);
+        st.why = 'moving'; W.draw(); W.to('simpleMap:help'); await W.press(); ok(W.p.top().v === 'map' && !W.p.confirm, '13 where it can\'t be done now: the former view with the reason', W.p.top().v); st.why = null; st.lost = 0; st.hud = 0; W.p.status.phrase = ph; home();
+    });
+    await first('the engine refuses «Карта на HUD»', async ({ W, st, woc, home, open, hit, alike, tap }) => {
+        await open('map'); woc.hudWhen = () => false; W.to('simpleMap:when'); await W.press(); W.turn(1); await W.press(300); ok(!!W.p.confirm && W.p.confirm.one === true, '13 «Карта на HUD» refused: said', J(W.p.confirm && W.p.confirm.lines)); await W.press();
+    });
+    await part('14 what it says and shows', async () => {
+        const st = { cluster: 1, hud: 0, when: 'always' }, W = await world({ woc: fakeWoc(st), values: { c_mapInTheme: true } }), NOW = PT.L('On the dials now'), HNOW = PT.L('On the HUD now');
+        const draw0 = W.p.tx, said = () => { const l = []; W.p.tx = function (cv, t) { l.push(String(t)); return draw0.apply(this, arguments); }; W.draw(); W.p.tx = draw0; return l; };
+        W.turn(1); await W.wait(500); W.to('simple:cluster');
+        ok(said().indexOf(NOW) >= 0, '14 the theme is up: «Сейчас на приборах»');
+        const e = W.A.h, set = (o, k, v) => { const had = Object.getOwnPropertyDescriptor(o, k); Object.defineProperty(o, k, { value: v, configurable: true, writable: true, enumerable: true }); return () => { if (had) Object.defineProperty(o, k, had); else delete o[k]; }; };
+        const bad = [], cases = [['no renderer', () => set(e.client, 'ready', false)], ['a bad layout', () => set(e, 'problem', 'x')], ['another in its place', () => { const a = set(e, 'activeName', 'gt3'), b = set(e, 'fallback', { from: 'track', to: 'gt3' }); return () => { a(); b(); }; }], ['taken', () => { const a = set(e, 'activeName', 'off'), b = set(e, 'claimBy', 'waze'); return () => { a(); b(); }; }],
+            ['the car off', () => { const a = set(e, 'activeName', 'off'), b = set(e, 'vehHeld', true); return () => { a(); b(); }; }], ['nothing up', () => set(e, 'activeName', 'off')]];
+        for (const [what, on] of cases) for (const list of [false, true]) { const undo = on(); if (list) await W.press(); const l = said(); if (l.indexOf(NOW) >= 0) bad.push(what + (list ? ' (list)' : '')); undo(); if (list) W.push('W'); W.draw(); }
+        ok(!bad.length, '14 no green «now» while it is not drawn', bad.join());
+        W.to('simple:hud'); const u = set(W.B.h.client, 'ready', false), hl = said(); u(); ok(hl.indexOf(HNOW) < 0, '14 nor on the HUD'); W.draw(); ok(said().indexOf(HNOW) >= 0, '14 and back once it is');
+        // the line of state: the reason in the line itself; pressed with nowhere to lead: the words in the card
+        const ph = W.p.status.phrase, F = ['Cluster renderer not found: install it from the Store and restart iDrive', 'HUD did not start: details in More › About', 'Error on the cluster: details in More › About', 'Part of the car\'s data is stuck: it comes back after an iDrive restart'], vague = PT.L('Something is wrong'); const poor = [];
+        for (const k of F.map((x) => PT.L(x)).concat(PT.L('{0} instead of {1}: the theme did not open', 'Track', 'Rally'))) { W.p.status.phrase = () => ({ tone: 'fault', text: k }); W.to('simple:cluster'); const l = said(), line = l[0]; if (line === vague || /Опис|О приложении/.test(line)) poor.push(line); const t = W.cv.targets.find((q) => q.key === 'simple:state'); t.run(); W.draw(); if (W.p.top().v !== 'simple' || W.p.top().f !== 'state' || W.at() !== 'simple:state') poor.push('leads to ' + W.p.top().v + ' ' + W.at()); W.p.stack = [W.p.stack[0]]; }
+        W.p.status.phrase = ph; W.draw(); ok(!poor.length, '14 a fault says itself, and pressed shows its words here', poor.join(' | '));
+        // the pictures: Track has its map while it is there; Russian words; small ones drawn down pixel by pixel
+        const Pics = W.p.pics, names = [], sm = Pics.small, bg = Pics.big; ['small', 'big'].forEach((k) => { const f = k === 'small' ? sm : bg; Pics[k] = function (t, n) { names.push(k + ' ' + n[0]); return f.apply(this, arguments); }; });
+        const seen = (k) => { names.length = 0; W.to(k); W.draw(); return names.join(); }, last = () => names.filter((n) => /^big/.test(n)).pop();
+        ok(/small simple\/track\+map\.ru/.test(seen('simple:cluster')) && /big simple\/track\+map\.ru/.test(names.join()), '14 the map on the dials: Track is shown with it', names.join());
+        W.to('simple:map'); await W.press(); seen('simpleMap:both'); const w1 = last(); seen('simpleMap:none'); const w2 = last(); ok(/simple\/track\+map\.ru/.test(w1) && /simple\/track\.ru/.test(w2), '14 «Карта телефона»: his Track with the map, and without it', w1 + ' ' + w2); W.push('W');
+        st.cluster = 0; ok(!/map/.test(seen('simple:cluster')) && /simple\/track\.ru/.test(names.join()), '14 no map on the dials: Track without it, in Russian', names.join()); st.cluster = 1;
+        W.to('simple:more'); await W.press(); W.to('simpleMore:units'); await W.press(); names.length = 0; W.turn(1); W.draw(); ok(/big simple\/track\+us/.test(names.join()), '14 the units: the picture in miles', names.join()); W.push('W'); W.push('W');
+        const T = require(path.join(SHARED, 'theme_load.js')), P2 = new (require(path.join(SHARED, 'simple_pics.js')))(() => {}), no = [], data = require(path.join(SHARED, 'hud_data.js')).of('panel');
+        Object.keys(T.panel).filter((n) => ['bigmap', 'stockmap', 'off'].indexOf(n) < 0 && data.has('previews/' + n + '.json') && !/@|grid|cal$|dials|bmw/.test(n)).forEach((n) => { const p = P2.small('panel', ['simple/' + n + '.ru'], {}); if (!p) no.push(n); });
+        ok(!no.length, '14 every theme with words has them in Russian', no.join());
+        const q = P2.small('hud', ['previews/daily'], { glass: true, fit: [205.04, 88.5] }); ok(!!q && q.exact === true && (q.w === 205 || q.h === 89) && q.w <= 205 && q.h <= 89, '14 a small picture is drawn down to the pixels of its place', J(q)); P2.drop();
+        ok(!W.S.errors.length && !clock.thrown.length && !W.cuts.length && !PT.missing().length, '14 no error, nothing cut, no word missing', W.S.errors.concat(clock.thrown, W.cuts.slice(0, 3), PT.missing()).slice(0, 4).join(' // '));
     });
     await part('12 the ceiling', async () => {
         const V = Object.keys(require(path.join(SHARED, 'page_simple.js')).VIEWS);

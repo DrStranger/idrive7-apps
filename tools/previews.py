@@ -19,6 +19,8 @@ previews.js inflates them.
     uv run -q --with pillow python -I tools/previews.py labels panel 8078 [layout,...]
     # the drawn pictures (DRAWN: nothing of ours to shoot): no bench, no Chrome
     uv run -q --with pillow python -I tools/previews.py drawn
+    # the simple page's own pictures (0.47.0, SIMPLE), out of shots at the displays' own sizes: no bench, no Chrome
+    uv run -q --with pillow python -I tools/previews.py simple <folder of shots>
 
 hud@480x240 (docs/F_SERIES_HUD.md 13): the F-series HUD of an F40 (480x240): the same HUD engine and h_ settings, with
 the bench's HUD at 480x240 (BENCH_HUD=480x240, or the tool switches it with POST /api/bench/hud and back afterwards).
@@ -37,6 +39,12 @@ whatever the bench was set to, mostly mph and °F), and its file says so ("units
 Drawn (0.38.0): bmw_map, the picture of «BMW with the map» (the cluster's choice "off" while the phone's map is on it).
 We draw nothing then, so there is nothing to shoot: bmw_map() below is our own sketch of any cluster with two dials and a
 map between them (no BMW artwork, no photo), saved as the others are, with the same demo values and units.
+
+Simple (0.47.0, shared/simple_pics.js): what the simple page shows of a theme where the picture above is not it: the themes' words in
+Russian, Track with the phone's map in it (both languages), with mph, Sport and Minimal in the colour of SPORT and ECO PRO, Daily with the
+one clock all of them have. Each is a shot of the same made-up values, and only what differs from the picture it stands over is kept
+(<target>/simple/<name>.json: { over, big, small }, z = the deflated RGBA rows,
+alpha 0 where the one under it stays): a third of a picture of its own at most.
 """
 import base64
 import json
@@ -300,6 +308,60 @@ def drawn():
         write(target, {name: {'units': UNITS['units'], 'big': pack(img, sz['big'], 8), 'small': pack(img, sz['small'], 8)}})
 
 
+# the simple page's: name -> (target, the shot's file, the picture it stands over)
+SIMPLE = {t + '.ru': ('panel', 'p_' + t, 'previews/' + t) for t in ('track', 'gt3', 'm', 'mview', 'vector', 'minimal', 'drag', 'rally', 'retro80s', 'cruise', 'dyno', 'ribbon', 'sport')}
+SIMPLE.update({'track+map.ru': ('panel', 'map_track', 'previews/track'), 'track+map': ('panel', 'en_map_track', 'simple/track+map.ru'), 'track+us.ru': ('panel', 'x_us', 'simple/track.ru'),
+               'sport+sport': ('panel', 'm_sport', 'previews/sport'), 'minimal+eco.ru': ('panel', 'm_eco', 'simple/minimal.ru'), 'daily@480x240': ('hud@480x240', 'h_daily', 'previews/daily@480x240'),
+               'bigmap.ru': ('panel', 'map_bigmap', 'previews/bigmap'), 'stockmap.ru': ('panel', 'map_stockmap', 'previews/stockmap')})
+# of the shots for BMW + map and Map only the names and the clock (x, y, w, h in the big picture): the rest stays the preview's
+PARTS = {'stockmap.ru': [(248, 83, 52, 18), (534, 72, 46, 18), (228, 129, 80, 24), (630, 116, 84, 20), (632, 160, 50, 18), (516, 198, 64, 18), (284, 219, 56, 18), (156, 311, 52, 18)],
+         'bigmap.ru': [(242, 74, 54, 18), (532, 62, 54, 18), (222, 121, 82, 26), (634, 108, 88, 18), (638, 153, 50, 18), (514, 192, 66, 20), (280, 214, 56, 18), (608, 273, 40, 18), (154, 311, 54, 18)]}
+
+
+def grown(mask, px):
+    """A mask ('L', 0 | 255) with px more on every side."""
+    return mask.filter(ImageFilter.MaxFilter(2 * px + 1))
+
+
+def simple(folder):
+    """SIMPLE out of the shots in folder (<file>.png, whole displays)."""
+    done = {}
+
+    def picture(engine, name, size):
+        if name in done:
+            return done[name][size]
+        j = json.load(open(os.path.join(ROOT, 'apps', APP, engine, name + '.json'), encoding='utf-8'))[size]
+        return Image.frombytes('RGBA', (j['w'], j['h']), zlib.decompress(base64.b64decode(j['z']))).convert('RGB')
+
+    for name, (target, file, over) in SIMPLE.items():
+        engine, sz, out, ims = ENGINE[target], SIZES[target], {'over': over}, {}
+        src = Image.open(os.path.join(folder, file + '.png')).convert('RGB')
+        for size in ('big', 'small'):
+            was, new = picture(engine, over, size), src.crop(sz['crop']).resize(sz[size], Image.LANCZOS)
+            diff = ImageChops.difference(was, new).split()
+            diff = ImageChops.lighter(ImageChops.lighter(diff[0], diff[1]), diff[2])
+            # what truly differs, with all of its soft edge; the shots' own noise (a colour or two) stays as it was
+            mask = ImageChops.multiply(grown(diff.point(lambda v: 255 if v > 44 else 0), 3), diff.point(lambda v: 255 if v > 9 else 0))
+            if name in PARTS:
+                keep, k = Image.new('L', new.size, 0), new.width / SIZES['panel']['big'][0]
+                for x, y, w, h in PARTS[name]:
+                    keep.paste(255, (int(x * k), int(y * k), int((x + w) * k), int((y + h) * k)))
+                mask = ImageChops.multiply(mask, keep)
+            step = new.point(lambda v: min(255, (v + 16) // 32 * 32) if v > 72 else (v + 4) // 8 * 8)
+            im = ims[size] = Image.composite(step, was, mask)
+            new = Image.composite(im, Image.new('RGB', im.size), mask)
+            new.putalpha(mask)
+            out[size] = {'w': im.width, 'h': im.height, 'z': base64.b64encode(zlib.compress(new.tobytes(), 9)).decode()}
+        done['simple/' + name] = ims
+        dst = os.path.join(ROOT, 'apps', APP, engine, 'simple')
+        os.makedirs(dst, exist_ok=True)
+        with open(os.path.join(dst, name + '.json'), 'w') as f:
+            json.dump(out, f, separators=(',', ':'))
+        if os.environ.get('SIMPLE_PNG'):
+            ims['big'].save(os.path.join(os.environ['SIMPLE_PNG'], name + '.png'))
+        print('%-18s over %-24s %6d + %5d bytes' % (name, over, len(out['big']['z']) * 3 // 4, len(out['small']['z']) * 3 // 4))
+
+
 def has_else(engine, name):
     """Whether a readout of the layout gives its place to another sensor when its own never comes (slots[].else)."""
     try:
@@ -312,11 +374,13 @@ def has_else(engine, name):
 def main():
     if sys.argv[1:] == ['drawn']:
         return drawn()
+    if len(sys.argv) == 3 and sys.argv[1] == 'simple':
+        return simple(sys.argv[2])
     labels = sys.argv[1:2] == ['labels']
     if labels:
         del sys.argv[1]
     if len(sys.argv) not in (3, 4) or sys.argv[1] not in PREFIX:
-        raise SystemExit('usage: previews.py <%s> <bench port> [layout,layout,...], or previews.py drawn' % '|'.join(sorted(PREFIX)))
+        raise SystemExit('usage: previews.py <%s> <bench port> [layout,layout,...], previews.py drawn, or previews.py simple <folder>' % '|'.join(sorted(PREFIX)))
     target, port = sys.argv[1], int(sys.argv[2])
     p, engine, suffix = PREFIX[target], ENGINE[target], SUFFIX.get(target, '')
     spec = json.load(open(os.path.join(ROOT, 'apps', APP, 'app.json')))

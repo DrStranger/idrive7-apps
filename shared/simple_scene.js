@@ -111,11 +111,12 @@ function cluster(cv, x, y, w, h, draw) {
         onCluster(x, y, w, h, (cx, cy, cw, ch) => { bezel(cv, cx, cy, cw, ch); draw(cv, cx, cy, cw, ch); cv.strokeRoundRect(cx, cy, cw, ch, 12, 1, '#ffffff1c'); });
     });
 }
-/** A box in short strokes: a display with nothing on it. */
+/** A box in short strokes, its corners round: a display with nothing on it. */
 function dashed(cv, x, y, w, h, c) {
-    const run = (n, fn) => { for (let a = 0; a < n; a += 12) fn(a, Math.min(6, n - a)); };
-    run(w, (a, l) => { cv.fillRect(x + a, y, l, 1.4, c); cv.fillRect(x + a, y + h, l, 1.4, c); });
-    run(h, (a, l) => { cv.fillRect(x, y + a, 1.4, l, c); cv.fillRect(x + w, y + a, 1.4, l, c); });
+    const r = h * 0.1, run = (n, fn) => { for (let a = r; a < n - r; a += 12) fn(a, Math.min(6, n - r - a)); };
+    run(w, (a, l) => { cv.fillRect(x + a, y, l, 1.4, c); cv.fillRect(x + a, y + h - 1.4, l, 1.4, c); });
+    run(h, (a, l) => { cv.fillRect(x, y + a, 1.4, l, c); cv.fillRect(x + w - 1.4, y + a, 1.4, l, c); });
+    [[x + r, y + r, -75], [x + w - r, y + r, 15], [x + w - r, y + h - r, 105], [x + r, y + h - r, 195]].forEach((q) => cv.arc(q[0], q[1], r - 1.4, r, q[2], q[2] + 60, c));
 }
 function place(cv, x, y, w, h, o) {
     clip(cv, x, y, w, h, () => {
