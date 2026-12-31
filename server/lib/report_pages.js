@@ -274,8 +274,9 @@ function make(o) {
         v.tyres.verdict = said.length ? said.join('. ') : null;
         // bmw: the car between the trips as BMW tells it, with BMW's own times; null for another car than the one that drove last. faults: what the car read
         // out of its own memory, where the block has no list to hold it
-        const bmw = await o.bmw.view(car);
-        return Object.assign({ message: msgOf(CAR_MSG, m), cars, car, counting: car === null ? 0 : await o.leftOf(car) }, v, { service: await serviceData(car).catch(() => null), faults: bmw && bmw.faults ? null : await o.bmw.carOwn(car), bmw });
+        const bmw = await o.bmw.view(car), past = car === null ? {} : await rs.olderOf(car);
+        const older = (past.trips ? [OLDER_TRIPS] : []).concat(past.faults ? [OLDER_FAULTS] : []);
+        return Object.assign(older.length ? { older } : {}, { message: msgOf(CAR_MSG, m), cars, car, counting: car === null ? 0 : await o.leftOf(car) }, v, { service: await serviceData(car).catch(() => null), faults: bmw && bmw.faults ? null : await o.bmw.carOwn(car), bmw });
     }
 
     /**
@@ -391,7 +392,7 @@ function make(o) {
         b += (first ? bmw : '') + (d.car === null ? '<p>Поездок пока нет: давление и расход появятся после первых поездок.</p>' :
             d.counting ? '<p>' + X.COUNTING + d.counting + '.</p>' : tyresHtml(d) + fuelHtml(d));
         // while a button is being done or BMW's code waits, the page reads itself again
-        H.sendHtml(res, 200, ui.page('Состояние', b + (await headHtml(d.car)) + serviceHtml(d.service) + (d.faults ? '<h2>' + esc(BmwText.LABEL.faultsOwn) + '</h2>' + o.bmw.faultsHtml(d.faults) : '') + (first ? '' : bmw), d.bmw && d.bmw.busy ? '<meta http-equiv="refresh" content="5">' : ''));
+        H.sendHtml(res, 200, ui.page('Состояние', b + (await headHtml(d.car)) + serviceHtml(d.service) + (d.faults ? '<h2>' + esc(BmwText.LABEL.faultsOwn) + '</h2>' + o.bmw.faultsHtml(d.faults) : '') + (first ? '' : bmw) + (d.older || []).map((x) => '<p class="muted">' + esc(x) + '</p>').join(''), d.bmw && d.bmw.busy ? '<meta http-equiv="refresh" content="5">' : ''));
     }
 
     /* ---------------- /car/health ---------------- */
@@ -431,10 +432,10 @@ function make(o) {
 
     /* ---------------- /papers ---------------- */
 
-    /** Whether photos are read (app: in the phone app's words), by the bridge's status.json: { on, why: words | null, month: '1,24 $ из 10 $' | null, seen: the bridge ran }; on with a why: they wait. */
     /** A group is bound: what is sent there is not read, only what comes from the app. */
     async function inGroup() { const c = await rs.readTgChat(); return c && Number(c.chat_id) < 0 ? { group: true } : {}; }
 
+    /** Whether photos are read (app: in the phone app's words), by the bridge's status.json: { on, why: words | null, month: '1,24 $ из 10 $' | null, seen: the bridge ran }; on with a why: they wait. */
     async function readingData(app) {
         const st = await rs.readTgStatus(), p = st && st.papers && typeof st.papers === 'object' ? st.papers : null, on = !!(p && st.on === true && p.on === true);
         const quiet = !!st && !(cfg.now() - st.at <= PULSE_STALE_MS);             // (no time in it: the same)
@@ -507,10 +508,10 @@ function make(o) {
     async function papersData(m) {
         const list = sorted(await o.papers.looks());
         const lost = (await o.papers.unread()).map((x) => ({
-            id: x.pages[0].replace(/\.[a-z]+$/, ''), sentText: when(x.at), why: msgOf(Paper.WHY_RU, x.why) || Paper.WHY_RU.answer, note: x.note,
+            id: x.said ? x.n + '-1' : x.pages[0].replace(/\.[a-z]+$/, ''), sentText: when(x.at), why: x.said ? 'Так и не вышло записать' : msgOf(Paper.WHY_RU, x.why) || Paper.WHY_RU.answer, note: x.note, ...(x.said ? { said: true } : {}),
             pages: x.pages.map((f) => ({ href: '/ui/papers/' + f, pdf: /\.pdf$/.test(f) }))
         }));
-        return Object.assign({ state: await readingData(), totals: totalsOf(list), papers: list.map(paperData), message: msgOf(PAPER_MSG, m || (rs.papBroken ? 'broken' : '')) }, lost.length ? { unread: lost } : {});
+        return Object.assign({ state: await readingData(), totals: totalsOf(list), papers: list.map(paperData), message: msgOf(PAPER_MSG, m || (await rs.papAside() ? 'broken' : rs.papFull ? 'full' : '')) }, lost.length ? { unread: lost } : {});
     }
 
     /** «Документы» for the app: the same list with paperApp's members. */
@@ -545,11 +546,11 @@ function make(o) {
                 '<details><summary>Удалить</summary><p>' + (p.src === 'say' ? 'Удалить эту запись?' : 'Удалить этот документ?') + (d.papers.some((q) => q !== p && q.pages.some((x) => p.pages.some((y) => y.href === x.href))) ? ' Фото останется: на нём есть ещё один документ.' : '') + ' Вернуть будет нельзя.</p>' +
                 '<form method="post" action="/papers/delete"><input type="hidden" name="id" value="' + esc(p.id) + '"><button>Да, удалить</button></form></details></div>';
         });
-        if (d.unread) b += '<h2>Не прочитано</h2><p class="muted">Фото из приложения, которые прочитать не вышло. Они лежат здесь, пока вы их не удалите.</p>';
+        if (d.unread) b += '<h2>Не прочитано</h2><p class="muted">Фото и слова из приложения, из которых не вышло записи. Они лежат здесь, пока вы их не удалите.</p>';
         (d.unread || []).forEach((p) => {
-            b += '<div class="box"><p>' + esc(p.sentText + ': ' + p.why) + '</p>' + (p.note ? '<p>Вы написали: ' + esc(p.note) + '</p>' : '') +
+            b += '<div class="box"><p>' + esc(p.sentText + ': ' + p.why) + '</p>' + (p.note ? '<p>' + (p.said ? 'Вы сказали: ' : 'Вы написали: ') + esc(p.note) + '</p>' : '') +
                 '<p>' + p.pages.map((x, i) => '<a href="' + esc(x.href) + '">' + (x.pdf ? 'PDF' : 'Фото') + (p.pages.length > 1 ? ' ' + (i + 1) : '') + '</a>').join(' · ') + '</p>' +
-                '<details><summary>Удалить</summary><p>Удалить эти фото? Вернуть будет нельзя.</p>' +
+                '<details><summary>Удалить</summary><p>Удалить ' + (p.said ? 'эти слова' : 'эти фото') + '? Вернуть будет нельзя.</p>' +
                 '<form method="post" action="/papers/delete"><input type="hidden" name="id" value="' + esc(p.id) + '"><button>Да, удалить</button></form></details></div>';
         });
         H.sendHtml(res, 200, ui.page('Документы', b));

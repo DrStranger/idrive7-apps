@@ -56,6 +56,7 @@ const Paper = require('./paper');
 const Shape = require('./shape');
 const Rows = require('./health_rows');
 const T = require('./fault_table');
+const Older = require('./older');
 const { dateRu } = require('./report_text');
 
 const DAY = 86400000, MIN = 60000, T2020 = 1577836800000, AHEAD = 10 * MIN;
@@ -165,6 +166,18 @@ function merge(L0, got, now) {
     }
     return L;
 }
+
+/**
+ * What a ledger has no more, for the file of its year (older.js): entries that are gone for a month, or of another car (car: the hash of BMW's). -> [{ k, car?, first, last, gone, ... }]
+ * L0, L: { car?, seen }
+ */
+function left(L0, L) {
+    const other = L0.car !== undefined && L0.car !== L.car, own1 = (k) => !other && own(L.seen, k);
+    return Object.keys(L0.seen).filter((k) => !own1(k)).map((k) => Object.assign({ k }, typeof L0.car === 'string' && CAR_RE.test(L0.car) ? { car: L0.car } : {}, L0.seen[k]));
+}
+const olderOf = (rs, log) => ({ year: (e) => (e.gone === null ? e.last : e.gone), key: (e) => [e.k, e.car || '', e.first, e.gone].join(' '), tmp: rs.tmp, log });
+/** One of them, as the car's or BMW's ledger had it. */
+const leftSound = (e) => plain(e) && keyOk(e.k) && wrote(e.first) && wrote(e.last) && (e.gone === null || wrote(e.gone)) && (e.car === undefined || (typeof e.car === 'string' && CAR_RE.test(e.car)));
 
 /** What BMW said and what the car read, as one ledger. M: faults_car.js's memory, or null. */
 function join(L, M, now) {
@@ -390,9 +403,10 @@ function make(o) {
     async function step() {
         const now = cfg.now(), s = await look(now);
         if (s.cannot) return;                                              // it is there and cannot be read now: never written over
-        // BMW was disconnected a month ago: nothing of the car is kept
-        if (s.off && s.L.at !== null && now - s.L.at > GONE_MS) await IO.removeFile(rs.rep, 'bmw_faults.json');
-        else if (s.L !== s.was) {
+        // (BMW disconnected: nothing of this is shown, and it stays: whether it goes is his to say)
+        if (s.L !== s.was) {
+            const past = left(s.was, s.L);
+            if (past.length) await Older.put(rs.rep, 'bmw_faults', past, olderOf(rs, log));
             const count = (L) => Object.keys(L.seen).filter((k) => L.seen[k].gone === null).length;
             if (s.broken) log.error('file_broken', { name: 'reports/' + (await IO.putAside(ledgerFile)) });
             await rs.write(ledgerFile, s.L);
@@ -419,7 +433,7 @@ function make(o) {
     return { view, entries, words, step };
 }
 
-module.exports = { soundFile,
+module.exports = { soundFile, left, olderOf, leftSound,
     cleanList, cleanLedger, settle, cleanWord, cleanSrc, cleanRu, odd, merge, join, why, answer, careOf, entriesOf, askOf, known, none, make, keyOk,
     WHY_RU, OTHER_RU, SERIES_RE, CODE_RE, LIST_MAX, ASK_MAX, SEEN_MAX, FRESH_MS, GONE_MS, MAX
 };

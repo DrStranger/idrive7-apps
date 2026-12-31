@@ -606,7 +606,7 @@ async function checkPages() {
     // a trip not finished yet
     await upload(srv, tripSegs('20261216-1800-pg0003', 120, T0, DRIVE).slice(0, 1));
     r = await get(srv, '/t/' + CAR + '/20261216-1800-pg0003');
-    ok(/Отчёт появится, когда придёт последний сегмент \(или через 6 ч\)/.test(r.text), '5 ... a trip not finished: when the report comes');
+    ok(/Отчёт появится, когда придёт конец записи \(или через 6 ч\)/.test(r.text), '5 ... a trip not finished: when the report comes');
     // escaping: a report file with markup in a text field (written here as a broken file would be)
     const fA = path.join(dir, 'reports', CAR, tripA + '.json');
     const repA = readJ(fA);
@@ -617,18 +617,18 @@ async function checkPages() {
     // /tg in every state
     const out = path.join(dir, 'tg', 'out');
     r = await get(srv, '/tg');
-    ok(/Telegram выключен\. Чтобы включить: создайте бота у @BotFather, впишите его токен в файл \.env на сервере строкой RECV_TG_TOKEN=\.\.\., затем docker compose up -d/.test(r.text) &&
+    ok(/Telegram выключен\. Как включить: README, раздел «Telegram по шагам»/.test(r.text) &&
         r.text.indexOf('/tg/code') < 0, '5 /tg without the bridge: off, how to switch it on');
     fs.writeFileSync(path.join(out, 'status.json'), JSON.stringify({ on: false, why: 'bad_token', at: NOW }));
     r = await get(srv, '/tg');
-    ok(/Telegram не принял токен: проверьте RECV_TG_TOKEN/.test(r.text), '5 /tg: bad_token');
+    ok(/Telegram не принял токен бота\. Как исправить: README, раздел «Токен Telegram»/.test(r.text), '5 /tg: bad_token');
     fs.writeFileSync(path.join(out, 'status.json'), JSON.stringify({ on: true, why: 'connecting', bot: null, at: NOW }));
     r = await get(srv, '/tg');
     ok(/Мост запущен, но связи с Telegram пока нет\. Сообщения ждут в очереди/.test(r.text) && r.text.indexOf('Telegram выключен') < 0 && r.text.indexOf('@BotFather') < 0,
         '5 /tg: the bridge up, Telegram out of reach (connecting): «Мост запущен, но связи с Telegram пока нет», not «выключен, создайте бота» (review O-4)');
     fs.writeFileSync(path.join(out, 'status.json'), JSON.stringify({ on: true, why: null, bot: 'catrec_test_bot', at: NOW - 20 * 60000 }));
     r = await get(srv, '/tg');
-    ok(/Мост Telegram не отвечает с 16\.12\.2026 18:10\. Сообщения ждут в очереди\. На сервере: docker compose ps tg; docker compose logs tg/.test(r.text), '5 /tg: the bridge\'s pulse is 20 min old: not answering', r.text.slice(-700));
+    ok(/Мост Telegram не отвечает с 16\.12\.2026 18:10\. Сообщения ждут в очереди\. Как исправить: README, раздел «Часть сервера не отвечает»/.test(r.text), '5 /tg: the bridge\'s pulse is 20 min old: not answering', r.text.slice(-700));
     fs.writeFileSync(path.join(out, 'status.json'), JSON.stringify({ on: true, why: null, bot: 'catrec_test_bot', at: NOW }));
     r = await get(srv, '/tg');
     ok(r.text.indexOf('не отвечает') < 0 && /<form method="post" action="\/tg\/code">\s*<input type="hidden" name="_csrf" value="[A-Za-z0-9_-]{43}"><button>Получить код<\/button><\/form>/.test(r.text) && /Бот: @catrec_test_bot/.test(r.text),
@@ -815,7 +815,7 @@ async function checkQueue() {
     // the message's variants: unknown time, partial, two cars, no domain, the car's own tz
     const r0 = { car: CAR, trip: 't1', time_known: false, start: null, dist_km: 3.2, duration_ms: 600000, avg_kmh: 30, max_kmh: 60, complete: 'partial', warnings: [], temps: {} };
     const m0 = X.make({ tz: 'UTC' }).message(r0, { multi: true });
-    ok(m0 === CAR + ' · Поездка (время неизвестно) · 3,2 км · 0:10 · Ø 30 км/ч · макс 60\nЧасть сегментов не дошла', '6 the message: two cars (the id first), time unknown, partial, no link without RECV_DOMAIN', m0);
+    ok(m0 === CAR + ' · Поездка (время неизвестно) · 3,2 км · 0:10 · Ø 30 км/ч · макс 60\nЧасть записи не дошла', '6 the message: two cars (the id first), time unknown, partial, no link without RECV_DOMAIN', m0);
     const r1 = Object.assign({}, r0, { time_known: true, start: T0, tz_min: 120, complete: 'final' });
     ok(X.make({ tz: 'UTC' }).message(r1, {}).indexOf('Ср 16.12 19:30') === 0 && X.make({ tz: 'Europe/Belgrade' }).message(Object.assign({}, r1, { tz_min: 0 }), {}).indexOf('Ср 16.12 18:30') === 0,
         '6 the time: the car\'s tz_min of the trip (Greece +120), RECV_TZ when the car says 0');
@@ -2558,7 +2558,8 @@ async function checkHistoryLate() {
     await s2.hook.sweep();
     const ms = Date.now() - t0;
     const hb = readJ(path.join(cd, 'health.json'));
-    ok(hb.trips.length === 1000 && hb.trips[0].trip === rows[1].trip && hb.trips[999].trip === '20261216-1815-hl0100' && ms < 1500, '15 1000 trips behind it: the newest 1000 rows kept, the sweep takes ' + ms + ' ms', ms);
+    const past = [].concat(...fs.readdirSync(cd).filter((f) => /^health\.\d{4}(-\d+)?\.json$/.test(f)).map((f) => readJ(path.join(cd, f)).rows)), both = new Set(past.concat(hb.trips).map((x) => x.trip));
+    ok(hb.trips.length === 900 && hb.trips[899].trip === '20261216-1815-hl0100' && past.length === 101 && both.size === 1001 && rows.every((x) => both.has(x.trip)) && ms < 1500, '15 1000 trips behind it: the oldest move into the files of their years, none is dropped, the sweep takes ' + ms + ' ms', [ms, hb.trips.length, past.length, both.size]);
     const line = LOGS.map((l) => { try { return JSON.parse(l); } catch (e) { return {}; } }).filter((l) => l.ev === 'report' && l.trip === '20261216-1815-hl0100').pop();
     if (line) info('15 the report with 1000 trips of history: ' + line.ms + ' ms');
     const badF = path.join(cd, 'health.json');
@@ -3412,8 +3413,8 @@ function checkWheelsCalc() {
     m = Health.mark(m, T0 + 10 * DAY, 200, sorts);
     const two = Health.mark(m, T0 + 5 * DAY, 300, sorts);
     ok(m.length === 1 && m[0].set === 200 && two.length === 2 && two[0].set === 300 && Health.lastSet(two).set === 300 && Health.mark(two, T0 + 4.5 * DAY, 400, sorts).length === 2, '19 two presses with no trip in between: one mark, the later; with one in between: two', JSON.stringify([m, two]));
-    const odd = Health.marks([null, 5, { at: 'x', set: 1 }, { at: 3, set: NaN }, { at: 2, set: 2 }, { at: 1, set: 1 }].concat(Array.from({ length: 45 }, (x, i) => ({ at: 100 + i, set: 1 }))));
-    ok(odd.length === 40 && odd[39].at === 144 && odd[0].at === 105 && Health.marks('x').length === 0 && Health.marks(undefined).length === 0 && Health.marks([{ at: 2, set: 2 }, null, { at: 1, set: 1, x: 1 }]).map((x) => JSON.stringify(x)).join() === '{"at":1,"set":1},{"at":2,"set":2}', '19 wheels.json: the usable marks only, by place, the newest 40', JSON.stringify(odd[0]));
+    const odd = Health.marks([null, 5, { at: 'x', set: 1 }, { at: 3, set: NaN }, { at: 2, set: 2 }, { at: 1, set: 1 }].concat(Array.from({ length: 205 }, (x, i) => ({ at: 100 + i, set: 1 }))));
+    ok(odd.length === 200 && odd[199].at === 304 && odd[0].at === 105 && Health.marks('x').length === 0 && Health.marks(undefined).length === 0 && Health.marks([{ at: 2, set: 2 }, null, { at: 1, set: 1, x: 1 }]).map((x) => JSON.stringify(x)).join() === '{"at":1,"set":1},{"at":2,"set":2}', '19 wheels.json: the usable marks only, by place, the newest 200 (two a year)', JSON.stringify(odd[0]));
     // a set without sensors
     rows = healthRows(rept(5, { p: 2.4 }).concat(rept(3, { p: {}, n: 0 })));
     ok(Health.view(rows, null, [], T0).tyres.seen === true && Health.view(rows, null, M(5), T0).tyres.seen === false && Health.view(rows.slice(0, 7), null, M(5), T0).tyres.seen === true, '19 three trips on wheels that send no pressure: said so, no more trips promised');

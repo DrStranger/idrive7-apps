@@ -40,8 +40,8 @@ const LIMITS = {
     pairTtlMs: 10 * 60000,      // a code's life
     pendingMax: 30,             // pairings waiting at once (one per address: keys.js)
     variantsMax: 3,             // other versions of one segment kept
-    logsKeep: 400,              // app logs kept per car (two after every trip) ...
-    logsMaxBytes: 60 * MiB,     // ... and their size together (their age: RECV_LOGS_DAYS)
+    logsKeep: 2000,             // app logs of a car (two after every trip) ...
+    logsMaxBytes: 60 * MiB,     // ... and their size together: only when there is no more room the oldest go. The clock has no say in it
     unzipMax: 16 * MiB,         // a segment unpacked
     pairBodyMax: 4096,
     formBodyMax: 4096,
@@ -125,9 +125,8 @@ function load(env, over) {
         currency: cur || (tz === 'Europe/Belgrade' ? 'RSD' : 'EUR'),
         maxBytes: int(e, 'RECV_MAX_BYTES', 4 * GiB, MiB, Number.MAX_SAFE_INTEGER),
         minFree: int(e, 'RECV_MIN_FREE', GiB, 0, Number.MAX_SAFE_INTEGER),
-        onFull: choice(e, 'RECV_ON_FULL', 'refuse', ['refuse', 'prune']),
+        onFull: choice(e, 'RECV_ON_FULL', 'refuse', ['refuse', 'prune']),        // (prune deleted trips by itself until 0.49: it means refuse now, and the log says so)
         tgSummary: choice(e, 'RECV_TG_SUMMARY', 'week,month', ['week,month', 'week', 'month', 'off']),
-        logsDays: int(e, 'RECV_LOGS_DAYS', 30, 1, 365),
         trustProxy: choice(e, 'RECV_TRUST_PROXY', '0', ['0', '1']) === '1',
         maxBody: int(e, 'RECV_MAX_BODY', MiB, 1024, 16 * MiB),
         now: Date.now,

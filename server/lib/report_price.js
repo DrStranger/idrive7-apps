@@ -215,9 +215,9 @@ function make(o) {
             if (j) {
                 msg.rec = { n: a.n, id: hit.id, odo: f.odo, lo: f.lo, t: f.t, litres: r.litres, more: !!r.more, value: j.value, per: j.per, cur: j.cur, at: a.at };
                 const held = match(list, pool).get(f);
-                const next = Price.clean(list.filter((p) => p !== held && p.n !== a.n && p.id !== hit.id).concat([msg.rec])).slice(-KEEP);
+                const next = Price.clean(list.filter((p) => p !== held && p.n !== a.n && p.id !== hit.id).concat([msg.rec]));
                 await rs.savePrices(car, next);
-                all.set(car, next);
+                all.set(car, next.slice(-KEEP));
                 msg.cost = tankCost(r.tank, Price.perLitre(msg.rec));
             }
         }

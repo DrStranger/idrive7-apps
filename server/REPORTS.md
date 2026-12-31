@@ -354,7 +354,7 @@ Only when something is wrong; no data, no warning (never «0 °C»). The constan
 
 `reports/<car>/records.json` is rebuilt from `index.json` at every report: the ten best 0-100 and 80-120 (`ok` only,
 the car's own first: `cmpRuns`) with their conditions, source and trips, the latest 20 runs, the highest speed, the largest lateral `g` (by magnitude), the
-hardest braking (`g_long` min), the longest trip (km). A trip deleted by `RECV_ON_FULL=prune` keeps its lines, marked
+hardest braking (`g_long` min), the longest trip (km). A trip that is not there any more (deleted by a server before 0.50.0 with `RECV_ON_FULL=prune`) keeps its lines, marked
 «поездка удалена» without a link. A report's `records` lists the kinds whose best `ok` run beats every earlier trip's
 in that order (so the first car's own time is a record over older estimates of the search). The pages mark the car's
 own times «машина».
@@ -379,10 +379,10 @@ are being counted after an update: «Сервер считает старые п
 data/reports/                          the receiver's alone (no other container mounts it)
   <car>/index.json                     { v, trips: { <trip>: { basis, at, queued, tg_skip, sort, start, end, runs, ... } }, tg_sum?: { week: '20261214', month: '202611' }, copies?: { <trip>: { basis, queued, tg_* } } }
   <car>/<trip>.json                    the report (below)
-  <car>/health.json                    the car's history (above): the newest 1000 trips; health.json.bad: the last broken one
+  <car>/health.json                    the car's history (above): the newest 1000 trips; those before them in health.<year>.json (KEEP.md); health.json.bad: a broken one
   <car>/wheels.json                    { v, marks: [{ at, set }], todo? }: the owner's «Сменил колёса» (above)
   <car>/records.json, tyres.json, state.json
-  <car>/prices.json                    { v, prices: [record] } what the owner paid (above); prices.json.bad: the last broken one
+  <car>/prices.json                    { v, prices: [record] } what the owner paid (above), the newest 500; those before them in prices.<year>.json (KEEP.md); prices.json.bad: a broken one
   bmw_said.json                        { v, lock, open: { key, at } | null, lost_n, lost_at, sent }: what Telegram was told last of BMW's data (CARDATA.md «The warnings»)
   prices_seen.json                     { v, n } the last answer of out/prices.json that was done
   tmp/                                 tmp of EVERY file the receiver writes here, in data/papers and in data/tg

@@ -23,6 +23,8 @@ const Config = require('./config');
 const Log = require('./log');
 const H = require('./http');
 const Ingest = require('./ingest');
+const { HELP } = require('./help');
+const Bad = require('./bad_files');
 const IO = require('./report_io');
 
 let C = null, loadErr = null;
@@ -36,8 +38,7 @@ const MARKS_MAX_BODY = 16384;
 const MARKS_PER_POST = 50;
 const PENDING_MAX = 2000;
 const PENDING_CAR_MIN = 200;        // over it a car with fewer waiting than this is let in all the same: no car shuts the others out
-const MARKS_MAX = 15000;            // all together (settings.cleanMarks reads 20000): past it the oldest «нет» go first
-const DECIDED_KEEP_MS = 180 * 86400000;     // a rejected or a returned mark; an accepted one is his camera and has no term
+const MARKS_MAX = 15000;            // all together (settings.cleanMarks reads 20000): two a day for twenty years. Then the car keeps its new ones: none goes for another, a rejected one neither
 const MANUAL_MAX = 5000;
 const PACK_MAX = 4 * 1048576;
 const MiB = 1048576;
@@ -132,7 +133,7 @@ async function make(ctx) {
         };
         return {
             name: 'cams', nav, api: { '/api/v1/cams/index': { GET: none }, '/api/v1/cams': { GET: none }, '/api/v1/cams/marks': { POST: none } },
-            page: (p) => (p === '/cams' ? (req, res) => H.sendHtml(res, 200, ctx.ui.page('Камеры', '<h1>Камеры</h1><p class="warn">В образе нет файлов сборщика камер (server/cams/). Пересоберите: docker compose up -d --build</p>')) : null)
+            page: (p) => (p === '/cams' ? (req, res) => H.sendHtml(res, 200, ctx.ui.page('Камеры', '<h1>Камеры</h1><p class="warn">Камеры сейчас не работают: в этой сборке сервера нет нужных файлов. ' + HELP.silent + '</p>')) : null)
         };
     }
     const { S, FS } = C;
@@ -163,21 +164,22 @@ async function make(ctx) {
     }
     const readIn = (f, max) => FS.readJson(path.join(D.in, f), max);
     const FITS = { 'settings.json': (v) => !Array.isArray(v), 'manual.json': (v) => Array.isArray(v.items), 'marks.json': (v) => Array.isArray(v.marks) };
-    let kept = false;                   // a broken one was put aside, by this process
     /** ... before it is changed (report_io.js readOwn): rejects when it cannot be read now; a broken one is kept beside. */
     async function ownIn(f, max) {
         const r = await IO.readOwn(path.join(D.in, f), { max, fits: FITS[f], log });
-        kept = kept || !!r.aside;
         return r.value;
     }
-    /** For the page: what is wrong with his files, or ''. */
+    /** For the page: what is wrong with his files, from the disk: { code: '' | 'e_read' | 'e_broken', files: those of which nothing can be shown now }. A copy beside a good file is a trouble as long as it is there. */
     async function trouble() {
+        const files = [];
+        let code = '';
         for (const f of Object.keys(FITS)) {
             const r = await IO.readJsonEx(path.join(D.in, f), IN_MAX[f.slice(0, -5)]);
-            if (r.why && r.why !== 'missing' && r.why !== 'broken') return 'e_read';
-            if (r.why !== 'missing' && !(r.value && typeof r.value === 'object' && FITS[f](r.value))) return 'e_broken';
+            if (r.why === 'missing' || (!r.why && r.value && typeof r.value === 'object' && FITS[f](r.value))) continue;
+            files.push(f);
+            if (code !== 'e_read') code = !r.why || r.why === 'broken' ? 'e_broken' : 'e_read';
         }
-        return kept ? 'e_broken' : '';
+        return { code: code || ((await Bad.list(D.in, Object.keys(FITS)).catch(() => [])).length ? 'e_broken' : ''), files };
     }
     async function writeIn(f, obj) {
         if (dirErr) await dirs();
@@ -299,18 +301,13 @@ async function make(ctx) {
                 let was;
                 try { was = await ownIn('marks.json', IN_MAX.marks); } catch (e) { return { cannot: e.code || 'error' }; }
                 const cur = S.cleanMarks(was);
-                // an accepted mark is the camera itself (cams/main.js ownRecords), or his «камеры нет»: it stays until he takes it back
-                const no = (m) => m.state === 'rejected' || m.state === 'returned';
-                cur.marks = cur.marks.filter((m) => !(no(m) && now - (m.decided || m.recv) > DECIDED_KEEP_MS));
                 const have = new Set(cur.marks.filter((m) => m.car === car).map((m) => m.id));
                 const fresh = [];
                 let dup = 0;
                 got.forEach((m) => { if (have.has(m.id)) dup++; else { have.add(m.id); fresh.push(m); } });
                 const pending = cur.marks.filter((m) => m.state === 'pending'), mine = pending.filter((m) => m.car === car).length + fresh.length;
                 if (fresh.length && pending.length + fresh.length > PENDING_MAX && mine > PENDING_CAR_MIN) return { full: true };
-                let over = cur.marks.length + fresh.length - MARKS_MAX;
-                if (over > 0) cur.marks = cur.marks.filter((m) => !(over > 0 && no(m) && over--));
-                if (fresh.length && over > 0) return { full: true };
+                if (fresh.length && cur.marks.length + fresh.length > MARKS_MAX) return { full: true };
                 if (fresh.length) {
                     cur.marks = cur.marks.concat(fresh);
                     await writeIn('marks.json', cur);
@@ -349,7 +346,7 @@ async function make(ctx) {
 
     async function pageHandler(req, res, url) {
         const d = await pageData();
-        const m = url.searchParams.get('m') || d.trouble;
+        const m = url.searchParams.get('m') || d.trouble.code;
         H.sendHtml(res, 200, ctx.ui.page('Камеры', C.PG.render(d, m)));
     }
 
@@ -499,7 +496,7 @@ async function make(ctx) {
         api: { '/api/v1/cams/index': { GET: apiIndex }, '/api/v1/cams': { GET: apiPack }, '/api/v1/cams/marks': { POST: apiMarks } },
         page: (p) => (p === '/cams' ? pageHandler : null),
         actions: { prefix: '/cams/', names: ACTIONS, run },
-        data: { cams: async (m) => { const d = await pageData(); return C.PG.data(d, String(m || d.trouble)); } },     // the same as data for the new page (lib/ui_web.js)
+        data: { cams: async (m) => { const d = await pageData(); return C.PG.data(d, String(m || d.trouble.code)); } },     // the same as data for the new page (lib/ui_web.js)
         start: async () => {},
         close: async () => { await chain; }
     };

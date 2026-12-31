@@ -157,7 +157,7 @@ asked for a dashboard. A car with Cat Link has a second key: its requests count 
 ```
 RECV_DATA/dash/<car>/<id>.json             the draft: { v: 1, n, at, doc }
 RECV_DATA/dash/<car>/<id>.sent.json        what was sent: the very bytes the car gets
-RECV_DATA/dash/<car>/old/<id>.<rev>.json   what was sent before, the newest 20
+RECV_DATA/dash/<car>/old/<id>.<rev>.json   what was sent before, all of it (a dashboard has at most 999 revs)
 RECV_DATA/dash/<car>/index.json            { v: 1, asked, h, gone, sent }: what the car said last (of a refused file also why), the ids deleted, and of each sent file its rev, sum, name and time
 RECV_DATA/dash/_/                          drafts of a time when no car was paired
 ```

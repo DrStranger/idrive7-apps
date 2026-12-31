@@ -7,17 +7,20 @@
  *                                    names: { unknown, aside, kept, left }: those lists as the owner reads them (keep_words.js); counting: how many trips the reports still count,
  *                                    unread: { n, list: [{ path, name, text }], cut: { n, names }, checking, text }: files that would go into the archive's unread/ (keep_fit.js), the first hundred; cut: recordings that
  *                                    end in the middle: they go along as they are; checking: not all is looked at yet, ask again;
+ *                                    copies: [{ path, name, day, out }]: what the server put aside of a broken file, each since when; out: it is in no archive;
+ *                                    older: [names of the years of his lists that no page counts with, older.js], logs: { mb, n }: the room for a car's logs,
  *                                    text: why there would be no archive at all, or null; kept: [names in unread/ here],
  *                                    broke: null | { at, text }: why the last archive broke off in the middle (until the next one, or a restart) }
  *   POST /ui/api/keep/export       JSON { pass, keys: true | false }: the password again. -> { ok, path, unread: as above }: where the archive is, once, for a minute. Refused (500 `unreadable`,
  *                                  the text names the file) when something that must be in it cannot be read; 409 `too_many`
  *   GET  /data/export?t=<ticket>   the archive (keep_out.js), as it is read from the disk; keys: with the hashes of the keys. Without a good ticket: 403, a page
  *   POST /data/import[?keys=1]     the archive as the body, application/x-tar, x-csrf-token: into an empty server (keep_in.js). JSON
+ *   POST /ui/api/keep/copy         JSON { path }: one of `copies`, by his press alone: it goes. -> { ok }; 404 when it is not there any more
  *   POST /ui/api/keep/delete       JSON { what: 'all' | 'car' | 'trip', car, trip, pass, word }: the password again and the word УДАЛИТЬ
  *
  * Out, in and away exclude each other and themselves: one at a time (`busy`). An import and a deletion are done by keep_job.js while every module is stopped
  * (ctx.redo); the answer is given when the server runs again. Every refusal: { ok: false, error, text, after? }, text in the owner's words.
- * Logged: keep { kind, what, result, n, bytes, ms, why }; never a name out of an archive, the password, the word.
+ * Logged: keep { kind, what, result, n, bytes, ms, why }; and `name`, the file of this server's own for which there is no archive (README «Повреждённый файл»); never a name out of an archive, the password, the word.
  */
 const H = require('./http');
 const Log = require('./log');
@@ -28,6 +31,9 @@ const In = require('./keep_in');
 const Job = require('./keep_job');
 const IO = require('./report_io');
 const path = require('path');
+const fsp = require('fs').promises;
+const Bad = require('./bad_files');
+const { HELP } = require('./help');
 const crypto = require('crypto');
 const Fit = require('./keep_fit');
 const Words = require('./keep_words');
@@ -35,6 +41,12 @@ const Words = require('./keep_words');
 const REFUSED = Log.allow(['what']);
 const WORD = 'УДАЛИТЬ', MIN = 60000, STUCK_MS = 5 * MIN, LOOK_MS = 1500, TICKET_MS = MIN;
 const obj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+/** One line for each thing: a trip whose list and minutes are all broken is one trip. */
+function once(list) {
+    const by = new Map();
+    list.forEach((x) => { const y = by.get(x.name); if (!y) by.set(x.name, Object.assign({}, x)); else if (y.text.split('; ').indexOf(x.text) < 0) y.text += '; ' + x.text; });
+    return Array.from(by.values());
+}
 const plural = (n, a, b, c) => (n % 10 === 1 && n % 100 !== 11 ? a : n % 10 >= 2 && n % 10 <= 4 && !(n % 100 >= 12 && n % 100 <= 14) ? b : c);
 
 /** Why an archive is not taken (keep_in.js .why): what is wrong, with f for the file it is about, and what to do. */
@@ -77,11 +89,11 @@ const CONFIRM = {
 };
 
 /** Why there is no archive (keep_out.js: an error with `file`). */
-function unreadable(e) {
-    const name = Words.titleOf(e.file), place = ' На сервере это файл data/' + e.file + '.';
-    if (e.code === 'over') return 'Архив не собрать: ' + name + ' занимает больше 8 ГБ, столько в архив не помещается. Скопируйте этот файл с сервера отдельно, уберите его оттуда и попробуйте ещё раз.' + place;
+function unreadable(e, when) {
+    const name = Words.titleOf(e.file, when);
+    if (e.code === 'over') return 'Архив не собрать: ' + name + ' занимает больше 8 ГБ, столько в архив не помещается. Файл цел. ' + HELP.broken;
     const why = e.code === 'broken' ? 'он повреждён' : e.code === 'too_big' ? 'он слишком большой' : e.code === 'link' || e.code === 'not_file' ? 'это не обычный файл' : e.code === 'EACCES' || e.code === 'EPERM' ? 'нет прав' : 'ошибка диска ' + String(e.code || 'error');
-    return 'Архив не собрать: сервер не может прочитать «' + name + '» (' + why + '). Без него архив был бы неполным. ' + (e.code === 'EACCES' || e.code === 'EPERM' ? 'У сервера нет прав на этот файл. Откройте терминал на компьютере, где он работает, перейдите в папку сервера, выполните команду «sudo chown -R 1000:1000 data» и попробуйте ещё раз.' : 'Верните этот файл из резервной копии или уберите его и попробуйте ещё раз.') + place;
+    return 'Архив не собрать: сервер не может прочитать «' + name + '» (' + why + '). Без него архив был бы неполным. ' + 'Ничего не изменилось. ' + (e.code === 'EACCES' || e.code === 'EPERM' ? HELP.rights : HELP.broken);
 }
 
 async function make(ctx) {
@@ -115,11 +127,11 @@ async function make(ctx) {
         if (looking) return looking;
         const t0 = Date.now(), p = (async () => {
             const r = await Out.look({ root, cfg, version: ctx.version, keys: !!withKeys, now: cfg.now(), seen, stop: () => closed, wait: () => counted });
-            return { n: r.unread, list: r.refused.map((x) => ({ path: x.path, name: Words.titleOf(x.path, when), text: asideText(x) })), cut: { n: r.cut.length, names: Words.titles(r.cut, when) }, text: null };
+            return { n: r.unread, list: once(r.refused.map((x) => ({ path: x.path, name: Words.titleOf(x.path, when), text: asideText(x) }))), cut: { n: r.cut.length, names: Words.titles(r.cut, when) }, text: null };
         })();
         looking = p;
         const done = (v) => { found = Object.assign(v, { at: Date.now(), ms: Date.now() - t0 }); looking = null; };
-        p.then(done, (e) => done({ n: 0, list: [], cut: NO_CUT, text: e.file ? unreadable(e) : e.code === 'too_many' ? TOO_MANY : null }));
+        p.then(done, (e) => done({ n: 0, list: [], cut: NO_CUT, text: e.file ? unreadable(e, when) : e.code === 'too_many' ? TOO_MANY : null }));
         return p;
     }
     const day = new Intl.DateTimeFormat('ru-RU', { timeZone: cfg.tz, day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -147,9 +159,14 @@ async function make(ctx) {
         store.index.forEach((x) => { of(x.car).trips++; });
         Object.keys(keys.data.cars).forEach((c) => { of(c).keys = keys.data.cars[c].keys.length; });
         const phones = await IO.readJson(path.join(root, 'phones.json')), chat = await IO.readJson(path.join(root, 'tg', 'out', 'chat.json')), bmw = await IO.readJson(path.join(root, 'cardata', 'out', 'status.json'));
+        const copies = [];
+        for (const rel of o.copies) {
+            const st = await fsp.lstat(path.join(root, rel)).catch(() => null), s = Map1.sideOf(rel);
+            if (st && st.isFile()) copies.push({ path: rel, name: Words.titleOf(rel, when), day: day.format(Bad.since(st)), out: s.side !== 'in' });
+        }
         const last = await Job.last(root), names = { unknown: Words.titles(o.unknown, when), aside: Words.titles(o.aside, when), kept: Words.titles(o.unread, when), left: Words.titles(last ? last.left : [], when) };
         return json(res, 200, {
-            names, counting: await counting(), n, bytes: n.bytes, cars: Array.from(cars.values()), phones: obj(phones) && Array.isArray(phones.phones) ? phones.phones.length : 0, empty: !o.list.length, why: o.list, unknown: o.unknown, aside: o.aside, kept: o.unread, unread: await unread(), waiting: await Map1.waiting(root), last,
+            names, counting: await counting(), n, bytes: n.bytes, cars: Array.from(cars.values()), phones: obj(phones) && Array.isArray(phones.phones) ? phones.phones.length : 0, empty: !o.list.length, why: o.list, unknown: o.unknown, aside: o.aside, copies, older: Words.titles(o.older, when), logs: { mb: Math.round(cfg.logsMaxBytes / 1048576), n: cfg.logsKeep }, kept: o.unread, unread: await unread(), waiting: await Map1.waiting(root), last,
             connected: { telegram: obj(chat) && chat.chat_id !== null && chat.chat_id !== undefined, bmw: obj(bmw) && bmw.state === 'on' }, room: await room(), busy, broke
         });
     }
@@ -171,10 +188,10 @@ async function make(ctx) {
         const withKeys = b.keys === true;
         let what = null;
         try { what = await survey(true, withKeys); } catch (e) {
-            log.warn('keep', { kind: 'export', result: 'refused', why: String(e.code || 'error') });
+            log.warn('keep', { kind: 'export', result: 'refused', why: String(e.code || 'error'), name: e.file });
             if (e.code === 'too_many') return no(res, 409, 'too_many', TOO_MANY);
             if (!e.file) throw e;
-            return no(res, 500, 'unreadable', unreadable(e));
+            return no(res, 500, 'unreadable', unreadable(e, when));
         }
         ticket = { t: crypto.randomBytes(32).toString('base64url'), until: cfg.now() + TICKET_MS, keys: withKeys };
         return json(res, 200, { ok: true, path: '/data/export?t=' + ticket.t, unread: { n: what.n, list: what.list, cut: what.cut } });
@@ -213,8 +230,8 @@ async function make(ctx) {
             log.info('keep', { kind: 'export', result: 'ok', n: r.files, bytes: r.bytes, ms: Date.now() - t0, why: r.unread ? 'unread' : r.unknown ? 'unknown' : r.missing ? 'pages' : null });
         } catch (e) {
             // cut off: the browser says that the download failed, no server takes a half, and the page says why
-            if (e.file || e.code === 'too_many') broke = { at: cfg.now(), text: e.file ? unreadable(e) : TOO_MANY };
-            log.warn('keep', { kind: 'export', result: 'error', why: String(e.code || 'error'), ms: Date.now() - t0 });
+            if (e.file || e.code === 'too_many') broke = { at: cfg.now(), text: e.file ? unreadable(e, when) : TOO_MANY };
+            log.warn('keep', { kind: 'export', result: 'error', why: String(e.code || 'error'), ms: Date.now() - t0, name: e.file });
             res.destroy();
         } finally { busy = null; }
         return undefined;
@@ -238,7 +255,7 @@ async function make(ctx) {
                 const bad = e.code === 'archive' ? String(e.why) : null, disk = e.code === 'disk' || e.code === 'ENOSPC';
                 log.warn('keep', { kind: 'import', result: 'refused', why: bad || String(e.code || 'error'), ms: Date.now() - t0 });
                 if (bad) return shut(422, 'archive', refusal(e), Object.assign({ why: bad }, e.file ? { file: nameOf(e.file) } : {}));
-                return disk ? shut(507, 'no_room', 'На сервере не хватает места для этого архива. Освободите место на диске или увеличьте предел в настройках сервера (RECV_MAX_BYTES в файле .env).') : shut(500, 'internal', 'Не получилось записать архив на сервере. Ничего не изменилось.');
+                return disk ? shut(507, 'no_room', 'На сервере не хватает места для этого архива. Ничего не изменилось. ' + HELP.room) : shut(500, 'internal', 'Не получилось записать архив на сервере. Ничего не изменилось.');
             }
             if (o.ended && await o.ended()) { await In.drop(root); return o.gone(); }
             // (a car may have been paired, a trip may have come while it arrived)
@@ -275,6 +292,21 @@ async function make(ctx) {
         } finally { busy = null; }
     }
 
+    /** One copy of a broken file goes. No other file has such a name, and its place is made of plain folders. */
+    async function dropCopy(req, res, b) {
+        const rel = obj(b) ? b.path : null;
+        if (!Map1.copyAt(rel)) return no(res, 400, 'bad_request', 'Непонятно, что удалить.');
+        if (busy) return no(res, 409, 'busy', BUSY[busy]);
+        const parts = rel.split('/');
+        for (let i = 1; i < parts.length; i++) if (!(await IO.realDir(path.join(root, ...parts.slice(0, i))))) return no(res, 404, 'no_copy', 'Такой копии здесь уже нет.');
+        const file = path.join(root, rel), there = () => fsp.lstat(file).then(() => true, () => false);
+        if (!(await there())) return no(res, 404, 'no_copy', 'Такой копии здесь уже нет.');
+        await fsp.unlink(file).catch(() => {});
+        if (await there()) { log.warn('keep', { kind: 'copy', result: 'left' }); return no(res, 500, 'left', 'Сервер не смог удалить эту копию. ' + HELP.rights); }
+        log.info('keep', { kind: 'copy', result: 'deleted' });
+        return json(res, 200, { ok: true });
+    }
+
     const page = async (req, res) => {
         const n = await Map1.waiting(root), wait = n ? '<p>Ещё не прочитано и в архив не попадёт: ' + n + ' ' + plural(n, 'документ или сообщение', 'документа или сообщения', 'документов или сообщений') + ' из приложения и Telegram.</p>' : '';
         return H.sendHtml(res, 200, ctx.ui.page('Данные', '<h1>Данные</h1><p>Скачать всё одним архивом, загрузить архив и удалить данные можно на новой странице сайта: <a href="/data?old=0">открыть</a>.</p>' + wait));
@@ -284,7 +316,7 @@ async function make(ctx) {
         close: async () => { closed = true; await Promise.resolve(looking).catch(() => {}); },
         page: (p) => (p === '/ui/api/keep' ? state : p === '/data/export' ? download : p === '/data' ? page : null),
         uploads: { prefix: '/data/', names: ['import'], max: 0, run: (req, res, name, o) => upload(req, res, o) },
-        posts: { '/ui/api/keep/delete': remove, '/ui/api/keep/export': ask }         // (no nav: the old pages' header stays as it is)
+        posts: { '/ui/api/keep/copy': dropCopy, '/ui/api/keep/delete': remove, '/ui/api/keep/export': ask }         // (no nav: the old pages' header stays as it is)
     };
 }
 

@@ -39,7 +39,7 @@ needs such a check and its line in KINDS. A field that nobody here knows is let 
 A row that lacks a field which every version has written is filled in when it is read (`paper.js` `sound`): an older file is taken, and no page has to ask whether the field is there.
 
 **No clock in it.** What a file may be never depends on what time it is here: a date is sound from 1970 to 2100 (`shape.js` `CLOCK_MAX`), whoever wrote it and whatever the clock of the reader says, so an archive of a server whose clock was wrong is taken
-and a clock that jumps puts none of the server's own files into `unread/`. A date ahead of now is a matter for the page that shows it. Only the car's logs age by the clock (`RECV_LOGS_DAYS`, 30 days): a clock ten years ahead sweeps them away, as it always did.
+and a clock that jumps puts none of the server's own files into `unread/`. A date ahead of now is a matter for the page that shows it. The car's logs have a room and no age.
 
 | number | the most in an archive | why |
 |---|---|---|
@@ -48,12 +48,12 @@ and a clock that jumps puts none of the server's own files into `unread/`. A dat
 | a dashboard's count | 10^12 | the same |
 | a paper's `rev` | 10^14 | the same; its `n` is that of its `id` |
 | papers | 2000, deleted ones 500 | what the list keeps |
-| rows of the car's history, tyres, prices, remembered refuels and warnings of a car | 1000, 20, 500, 100 each | what `report_shape.js` and `fuel_price.js` keep |
+| rows of the car's history, tyres, prices, remembered refuels and warnings of a car | 1000, 20, 500, 100 each; in a file of a year 5000, such files of a list 100 | what `report_shape.js` and `fuel_price.js` keep |
 | best runs of a car, runs in one report | ten and five of each kind, 300 | the same |
-| what he marked in the table of the car, requests seen, reminders told; wheel changes | 1000, 500, 200; 40 | what `health.js` and `car_health.js` keep |
+| what he marked in the table of the car, requests seen, reminders told; wheel changes | 1000, 500, 200; 200 | what `health.js` and `car_health.js` keep |
 | papers that could not be read, `papers/unread/` | 2000 | `report_store.js` `UNREAD_MAX`: one more stays where it was handed over |
 | his cameras, marks of cameras, bases accepted by hand | 5000, 20 000, 50 | `cams/settings.js` |
-| RaceBox files, dashboards of a car; earlier versions of one; dashboards sent | 300, 30; 40; 30 | the limits of the pages that make them |
+| RaceBox files, dashboards of a car; earlier versions of one; dashboards sent | 300, 30; 999; 30 | the limits of the pages that make them |
 
 **What can be counted is counted.** The bytes of a trip and of its minutes are those of its files, at every start and after an import, whatever `trip.json` says (`RECV_MAX_BYTES` goes by them); its sums, its minutes and their versions have to be those that lie
 there, or it is made again. A minute's SHA-256 is that of the file. When a key was added and last used is never ahead of the clock. A report of a day that has not been yet is not the car's last one, and a trip whose end is later than a day after its last minute
@@ -71,10 +71,10 @@ lists 4, a trip's report 512 KiB, what is known of a paper that could not be rea
 48 for all that the receiver holds at once (the lists, and some 3 KB for each trip): letters (twice as much when one of them is not Latin), lists, objects, values, names, and every new row of names are counted
 (`tools/keep_check.js` section 13 holds that against what Node takes). 5000 trips and 800 papers are some 28 MiB of the 48; the reports of 11 000 trips fit into the 32. Measured in the container with its 256 MB, twenty requests at once for five minutes: the worst that is let in took it to 222 MB (file cache not looked at), a made-up owner of 3000 trips and 300 papers to some 215.
 
-**A page never holds the memory alone.** The pages and routes that open the big lists are made two at a time (`lib/turns.js`, `HEAVY` in `receiver.js`), and the list of the papers, 10 MB when it is full, one at a time; the others wait their turn, and a turn ends when the answer has left, or after 10 s. Node's heap ends at 160 MB and the C library keeps less of what is freed (`server/Dockerfile`): without that a made-up list of 1226 papers of 60 lines each got the server killed at twenty requests at once. Downloads, the map, the car's uploads and its own
-questions do not stand in that line.
+**A page never holds the memory alone.** The pages and routes that open the big lists are made two at a time (`lib/turns.js`, `HEAVY` in `receiver.js`), and the list of the papers, 10 MB when it is full, one at a time; the others wait their turn, and a turn ends when the answer has left, or after 10 s. Node's heap ends at 160 MB and the C library keeps less of what is freed (`server/Dockerfile`): without that a made-up list of 1226 papers of 60 lines each got the server killed at twenty requests at once. The map, the car's uploads and its own
+questions do not stand in that line, and neither do the downloads of a trip: they read a minute piece by piece (`lib/seg_read.js`), some 64 KiB at a time whatever it weighs, and somebody who takes nothing for two minutes is let go.
 
-**`*.bad`**, a broken file of his that the server put aside, with `.bad2` ... `.bad99` (REPORTS.md: the lists of `papers/`; `wheels`, `prices`, `index` and `tyres` of a car; `faults/`, `bmw_faults`; `settings`, `manual`, `marks` of `cams/in/`), stays here: papers and lines that he deleted since may be in it. The page names them (`aside`). A
+**`*.bad`**, a broken file of his that the server put aside, with `.bad2` ... `.bad99` (REPORTS.md: the lists of `papers/`; `wheels`, `prices`, `index` and `tyres` of a car; `faults/`, `bmw_faults`; `settings`, `manual`, `marks` of `cams/in/`), stays here: papers and lines that he deleted since may be in it. The page names each with its day and a button (`copies`, «Nothing of his is dropped»). A
 server that has one is not empty.
 
 **The password.** A session is not enough for all of it in one request: `POST /ui/api/keep/export` `{ pass, keys }` asks for the password as a deletion does and answers with a path that works once, for a minute.
@@ -87,6 +87,19 @@ it), and its deletion leaves those files alone.
 afterwards. `papers/index.json` goes before the photos, so a paper that arrives during the download is in the next archive, whole. `missing`: photos that a paper names and that were not on the disk.
 
 **A new folder or file under `RECV_DATA`** needs its line in `keep_map.js`; `tools/keep_check.js` section 1 fails on one that has none.
+
+## Nothing of his is dropped
+
+The owner's rule: nothing of his goes by a timer, an age, a count or by itself; it goes by his press on a button whose words name it. His: recordings and trips, papers with their photos and his corrections, marks, terms, the card, remembered lines,
+words said, RaceBox sessions, dashboards, camera marks and own cameras, settings, pairings, the car's history, and every copy that the server put aside. Technical: the car's logs, caches, map tiles, reports that are counted, sessions, counters; those have a room, and «Данные» says how much of it the logs have.
+
+**A list that is full** (`lib/older.js`). A list that every page reads has a bound. The rows that no longer fit move into a file of their year beside it, `<base>.<year>.json` `{ v: 1, rows }`, 5000 rows a file, then `<base>.<year>-2.json`: `reports/<car>/health.<year>.json`
+(over 1000 trips), `reports/<car>/prices.<year>.json` (over 500 prices), `faults/<car>.<year>.json` and `reports/bmw_faults.<year>.json` (entries that are gone for a month, or of another car). No page counts with them; «Данные» and «Состояние» say that they are there. They are in the archive, come in with one,
+and go with the trip (its row), the car or everything. A row that is counted again takes the place of its former one. The year's file is written first, the list after it.
+
+**Bounds that refuse** and drop nothing: papers 2000 (some hundred a year for twenty years; a new one waits, and «Документы» says that the list is full), marks of works 1000 a car, wheel changes 200, camera marks 15 000 (two a day; the car keeps its new ones), own cameras 5000, dashboards 30 and 999 sent versions of each, RaceBox files 300, remembered lines 12.
+
+**A copy of a broken file** (`*.bad`, `*.broken`, `keys.json.broken-<ms>`) stays until he deletes it: «Данные» lists each with its day (`copies`) and a button (`POST /ui/api/keep/copy` `{ path }`, which deletes nothing but such a file). «Документы» warns for as long as one of its list lies there.
 
 ## Into an empty server
 
@@ -106,8 +119,7 @@ own papers and prices go, and never past the clock. (So a message that the bridg
 The new server counts the reports again and sends no message about an old trip: 20 s of work, a breath, and on, with a pause after each trip so that the pages stay quick (REPORTS.md). Until it is done «Данные», «Рекорды», «Техсостояние» and the page of a
 trip say that the numbers are not whole yet and how many trips are left (`counting`). 2850 trips took 7 minutes in the 256 MB container on a Mac, the first two of them the pause after a start; no page but «Данные» took over 0.7 s meanwhile. «Данные» counts 25 000 files each time it is opened: 1 to 3 s there, and the recount stands still for it. A small server takes longer.
 
-**A recording that is cut** (a `.csv.gz` or a RaceBox source that ends in the middle) goes along as it is; the page names it before the download (`cut`). A page speaks of files in words (`lib/keep_words.js`: «запись поездки 05.11.2026, 10:00»); the place on the disk is said only
-where he has to go there himself, at the end.
+**A recording that is cut** (a `.csv.gz` or a RaceBox source that ends in the middle) goes along as it is; the page names it before the download (`cut`). A page speaks of files in words (`lib/keep_words.js`: «запись поездки 05.11.2026, 10:00»); no page says a place on the disk, a setting or a command: it names the part of README that does (`lib/help.js`).
 
 ## Away
 
@@ -116,7 +128,7 @@ where he has to go there himself, at the end.
 | | goes | stays |
 |---|---|---|
 | a trip | its folder and report, what lies in `unread/` under its name, its rows in the history, its camera marks that he has not accepted, a message about it that waits | the marks he accepted (they are his cameras, or hide one), without the trip's name; papers, RaceBox files (their match is counted again), a broken copy of the list of trips or of the camera marks, the car's logs, which may name it, a copy of the same drive by the other app, which counts from then on |
-| a car | all of the above for the car, all its camera marks, the accepted too, logs, papers with photos (one shared with another car stays), marks, card, prices, wheels, faults, dashboards, RaceBox files, its keys, its mark «моя машина», what lies in `unread/` under its name, Claude's words about its intervals (`control.json` `forget.cars`, unless another car has the same card); BMW's block, when `reports/bmw_car.json` says it was this car's, or says nothing and there is no other car; the `.bad` files of the papers, marks and cards, whoever they were of | the other cars, his cameras, the phones; a list of papers or marks in `unread/`, and the photos in `papers/unread/` that could not be read: nobody knows whose they are |
+| a car | all of the above for the car, all its camera marks, the accepted too, logs, papers with photos (one shared with another car stays), marks, card, prices, wheels, faults, dashboards, RaceBox files, its keys, its mark «моя машина», what lies in `unread/` under its name, Claude's words about its intervals (`control.json` `forget.cars`, unless another car has the same card); BMW's block, when `reports/bmw_car.json` says it was this car's, or says nothing and there is no other car | the other cars, his cameras, the phones; a list of papers or marks in `unread/`, and the photos in `papers/unread/` that could not be read: nobody knows whose they are |
 | everything | every file of the table above, `unread/` too, both key lists, the queue and the unread papers of the bridge, the bridge's memory (`control.json` `forget`) | the login, the bought bases, BMW's texts, the connections to Telegram and BMW (each has its own «Отключить») an empty `mine.json` (a car paired after it is not marked) and four numbers: how far the bridge's papers and prices were taken, the month's money for Claude, the counters of `control.json`. The first are set back to the clock when they are ahead of it: the numbers do not start again, and papers work |
 
 What cannot be removed or changed (rights, a disk that became read-only) stops nothing: the rest goes, the server starts, the answer's `left` and the page name what stays (`keep/last.json`, until the next job).
@@ -132,9 +144,8 @@ A car's photos go before their entries in the list: a process killed in between 
 «Машины» (`rest` of `/ui/api/cars`) also lists the cars that have no key and no trip any more but something else here, each with its own «Удалить машину». The question before a trip's deletion says when the other app's recording of the
 same drive stays and will count.
 
-The pictures of the map go with each of the three: their names say where he was. So do the copies that were kept of a broken file (`<file>.bad`, `.bad2`, ...; REPORTS.md): with everything all of them, with a car
-those of the lists that may name it, with a trip those of the history and the tyres; with either `sent.json.bad` of the bridge, whose message ids name trips. A broken `reports/<car>/index.json.bad` stays when a trip goes:
-it may be the only list of trips that are gone from the disk; so does `cams/in/marks.json.bad`, which may be all there is of his cameras. The question before the deletion says so.
+The pictures of the map go with each of the three: their names say where he was. The copies that were kept of a broken file (`<file>.bad`, `.bad2`, ...; REPORTS.md) go with everything; with a car those in its own folders. One of a list that holds other things too (all papers, marks, cameras; the car's other trips) stays when a trip or a car goes,
+for it may be all there is of them, and the question before the deletion says so: he deletes it by itself on «Данные». `sent.json.bad` of the bridge, message ids that name trips and nothing else, goes with either.
 
 **Of 0.50.0's other files**: `papers/up_by.json` (which phone sent what) is in no archive, for the phones' ids are this server's own; `password_set.json` belongs to the login and stays, like `auth/`; `cams/out/was/` belongs to the camera base.
 

@@ -130,7 +130,7 @@ echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
 Выключить — `RECV_TILES=off` (останется трек без подложки).
 
 **Свои приборы** (с 0.44.0): на странице «Приборы» можно нарисовать приборы для машины и отправить их кнопкой «Отправить в машину». Машина заберёт их
-сама, когда выйдет на связь; нужно приложение Cat Clusters 0.40.0 или новее. Сервер хранит до 30 приборов на машину и 20 прежних версий каждых, в машину помещается 12.
+сама, когда выйдет на связь; нужно приложение Cat Clusters 0.40.0 или новее. Сервер хранит до 30 приборов на машину и все отправленные версии каждых, в машину помещается 12.
 Выключить — `RECV_DASH=off`: страницы не будет, то, что нарисовано, останется на сервере, а то, что уже в машине, — в машине.
 
 **Вид страниц.** С 0.33.0 сайт показывает новый вид («Приборка»): поездки, рекорды, камеры, RaceBox, машины и Telegram
@@ -142,9 +142,11 @@ echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
 **Скачать всё, переехать, удалить** (с 0.49.0): страница «Данные» (на телефоне — кнопка на странице «Машины»).
 - «Скачать всё» спрашивает пароль сайта и даёт один архив: поездки, документы с фотографиями, карточка и отметки, цены, ошибки, камеры, приборы, файлы RaceBox. В нём нет паролей, токенов, купленных баз камер и
   текстов BMW. Архив не зашифрован, а в нём все места, где вы были: храните его как личный документ.
-  Документы, которые ещё не прочитаны, в архив не попадут: страница скажет, сколько их, подождите. Повреждённые файлы, которые сервер отложил (`*.bad`), тоже: страница их назовёт.
+  Документы, которые ещё не прочитаны, в архив не попадут: страница скажет, сколько их, подождите. Повреждённые копии, которые сервер отложил, тоже: страница «Данные» показывает каждую с датой и с кнопкой «Удалить».
   Файлы, которые сервер не сможет прочитать (оборванные или слишком большие), страница назовёт до скачивания. Они уедут в архиве как есть, отдельно от остального; новый сервер их сохранит (папка `data/unread`), но открывать не станет.
-  Если сервер не может прочитать то, без чего архив неполон, архива не будет, а страница скажет, какой файл мешает.
+  Если сервер не может прочитать то, без чего архив неполон, архива не будет, а страница скажет, что мешает.
+- **Сервер ничего вашего не удаляет сам** (с 0.50.0): ни по сроку, ни по числу. Поездки, документы, отметки, карточка, цены и история машины уходят только по кнопке, которая их называет. Когда длинный список полон, его самые старые
+  строки переходят в файл своего года, их видно на «Данных» и они входят в «Скачать всё». Служебное ограничено местом: журналы программ из машины занимают до 60 МБ и 2000 файлов на машину, потом уходят самые старые.
 - **Переезд.** Поставьте новый сервер по «Быстрому старту», войдите и, пока он пуст, загрузите архив на той же странице. Токен бота, ключ Claude и остальные настройки
   впишите в новый `.env` сами, Telegram и BMW подключите заново, купленные базы камер скопируйте отдельно. Если новый сервер встаёт на прежний адрес, поставьте при скачивании и при загрузке
   галочку про ключи: машину и телефон не придётся подключать заново. Отчёты и рекорды сервер посчитает сам: 3000 поездок примерно за 10–30 минут. Пока он считает, страницы говорят, сколько поездок осталось: до этого рекорды, пробег работ и расход топлива неполные.
@@ -196,8 +198,19 @@ docker compose up -d --build
 - Если отчёты приходят в группу Telegram, они так и будут приходить, но команды, чеки и цены бот теперь берёт только из личного чата. Привяжите его вместо группы.
 - `--logout-all` и смена пароля отключают ещё и телефоны и чат Telegram. Ключи машин остаются.
 - Когда машин несколько, последняя десятая часть места (`RECV_MAX_BYTES`) придержана: машина, занявшая больше своей равной доли, её не получит, и другой есть куда писать. Чьи поездки не принимаются, написано на «Поездках».
+- `RECV_ON_FULL=prune` больше не удаляет поездки. Когда место кончилось, новые не принимаются, как с `refuse`: машина хранит их у себя. Ненужные поездки удаляйте сами.
+- `RECV_LOGS_DAYS` больше ничего не значит: журналы из машины уходят, только когда занято их место.
 
-Если вернуться на 0.49.0, данные останутся на месте. Прежние версии не показывают фото, которые не удалось прочитать (`data/papers/unread`), не принимают архив с такими фото и снова принимают пароль из `.env`, если папка `data/auth` потеряна.
+**Вернуться на 0.48.0.** Сначала сделайте резервную копию (команда выше). Потом:
+```sh
+cd ~/dash && git checkout cfc31d6 && cd server
+docker compose up -d --build
+```
+Сборка снова берёт из сети образ Node и пакеты страницы. Вперёд, на новую версию: `cd ~/dash && git checkout main && git pull && cd server && docker compose up -d --build`.
+Ваши данные останутся на месте, но 0.48.0 снова удаляет сама: журналы из машины старше 30 дней, прежние версии приборов сверх 20, отклонённые отметки камер старше полугода, а новой повреждённой копией списка документов заменяет прежнюю.
+Строки прошлых лет и фото, которые не удалось прочитать, она не показывает, но и не трогает. Камеры из купленных баз снова получит любая подключённая машина.
+
+Прежние версии не показывают фото, которые не удалось прочитать (`data/papers/unread`), не принимают архив с такими фото и снова принимают пароль из `.env`, если папка `data/auth` потеряна.
 
 При переходе на 0.40.0 выполните ещё `docker compose restart caddy`. В `Caddyfile` появилось правило для PDF из
 приложения, а Caddy читает этот файл только при запуске. Без перезапуска PDF больше 2 МБ с телефона не пройдёт; фото
@@ -548,7 +561,7 @@ PDF). Claude прочитает, сервер запишет, бот ответ�
 - «Неточно» у разгона: скорость приходила реже 8 раз в секунду; в рекорды такие не идут.
 - «Машина» у разгона: время замерила сама машина (Cat Clusters 0.31 и новее); в рекордах такие идут первыми. Без
   пометки — разгон нашёл сервер в записи поездки старой версии приложения.
-- После обновления сервер заново считает старые отчёты, по три в минуту, без сообщений (кроме заправок последних 14 дней,
+- Когда меняется сам расчёт, сервер после обновления заново считает старые отчёты, без сообщений (кроме заправок последних 14 дней,
   о которых сообщения ещё не было). Поездка, которая закончится в
   это время, идёт первой; о заправке и давлении в ней отчёт скажет на сайте, когда сервер закончит со старыми. До тех пор
   «Состояние» показывает, сколько поездок осталось.
@@ -646,8 +659,7 @@ VIN сервер просит не переписывать, но на само�
 - «Поправку не вышло прочитать…» — напишите её ещё раз, ответом на то же сообщение. Фото заново не присылайте: без ответа на сообщение будет второй документ.
 - «Этот файл не вышло прочитать, документ остался как был…» — пришлите другой файл, тоже ответом на то же сообщение.
 - «Такой файл не читаю…» — файлом принимаются JPEG, PNG, WebP, GIF и PDF; HEIC с айфона отправьте как обычное фото, не файлом.
-- Фото, которое ждёт, не теряется 14 дней (а если кончился лимит месяца — до 35, чтобы дождаться 1-го числа). Потом бот попросит
-  прислать его ещё раз. Поправили `.env` — `docker compose up -d`, и сервер прочитает его сразу; поправили что-то в консоли
+- Фото, которое ждёт, не теряется: сервер прочитает его, когда сможет, хоть через месяц. Поправили `.env` — `docker compose up -d`, и сервер прочитает его сразу; поправили что-то в консоли
   Claude — попробует сам в течение часа.
   Подробности — `docker compose logs tg`, строки `tg_paper`.
 
@@ -688,7 +700,7 @@ VIN сервер просит не переписывать, но на само�
 - «Сервер ещё не умеет принимать документы…» — обновите сервер («Обновление»).
 - «Файл больше, чем пропускает прокси перед сервером» — после обновления не перезапущен Caddy:
   `docker compose restart caddy`. Если у вас свой nginx — добавьте блок `location = /api/app/v1/upload/page` из примера ниже.
-- Документ долго «Ждёт чтения» — причины те же, что у фото боту (список выше). Сервер пробует сам до 14 дней.
+- Документ долго «Ждёт чтения» — причины те же, что у фото боту (список выше). Сервер пробует сам, пока не прочитает.
 
 ### Сказать вместо чека
 
@@ -697,7 +709,7 @@ VIN сервер просит не переписывать, но на само�
 
 - Речь в текст переводит сам телефон, на сервер приходит только текст. Сервер отдаёт его Claude, проверяет ответ и кладёт запись в «Документы»,
   с пометкой «Сказано». Если сумма или день не ясны, запись будет с вопросом.
-- Ваши слова не хранятся: они лежат в одном файле, пока сервер не сделает запись, и удаляются. В журнале их нет. Чужие имена и всё, что не про машину,
+- Ваши слова лежат в одном файле, пока сервер не сделает запись, и удаляются. Если записи так и не вышло, они остаются на странице «Документы», «Не прочитано», пока вы их не удалите. В журнале их нет. Чужие имена и всё, что не про машину,
   в запись не попадает; редкое имя может проскочить в название, его видно на карточке и можно исправить. Claude хранит присланное столько же, сколько и
   фото чеков («Куда уходят фото»).
 - Тон ответов и то, что сервер о вас помнит, — в приложении: «Ещё». Там же можно всё забыть.
@@ -785,18 +797,6 @@ mkdir -p data/dtc/in && cp dtc_db.pack diagnostic-full.ru.json data/dtc/in/ && s
 - «Модуль BMW не отвечает» — `docker compose ps cardata`, `docker compose logs cardata`.
 - «Нет доступа к папке…» — команда из шага 5.
 
-## Settings (.env)
-
-| variable | default | meaning |
-|---|---|---|
-| `RECV_DOMAIN` | (required for Caddy) | the domain; Caddy gets its certificate, the page's POSTs are checked against it |
-| `RECV_UI_USER` | `owner` | the page's login, read once: on the first start without `data/auth/owner.json` (README «Пароль»); `passwd.js` takes it too while there is no such file |
-| `RECV_UI_PASS` | (empty) | optional since 0.34.0: read once, on the first start without `data/auth/owner.json`, and stored there as a scrypt hash; ignored afterwards (`auth_env_ignored`), and refused when a password was set by the command and `data/auth/owner.json` is gone (`auth_env_refused`, `data/password_set.json`; since 0.50.0). Keep the line until 0.34 is confirmed: receiver 0.33 does not start without it, so put it back before any rollback to 0.33 (which then knows only this password). When set it must have 12+ characters, or the receiver does not start. Empty: set the password with `node server/lib/passwd.js` (README «Пароль») |
-| `RECV_TZ` | `UTC` | time zone of the dates on the page and in the CSV; Serbia's camera update runs between 03:00 and 05:00 in it; a trip's Telegram message uses it when the car gave no zone |
-| `RECV_MAX_BYTES` | `4294967296` (4 GiB) | how much the trips may take; then 507 (the car keeps its segments). With several cars that have a key and something here, the last tenth is held back: from 90 % on a car that has used more than an equal part gets 507 while another still has some of its own left, and «Поездки» names it. Below 90 % nobody is refused. A car alone has all of it; «Отключить» for a key nobody uses gives its part back |
-| `RECV_MIN_FREE` | `1073741824` (1 GiB) | free disk space to keep; below it 507 and /healthz 503 |
-| `RECV_ON_FULL` | `refuse` | `prune`: when `RECV_MAX_BYTES` is reached (for a car over its equal part: 90 % of it), delete the oldest trips of the car that is sending, about a tenth of them, instead of refusing. Another car's trips never go, and none goes when the disk itself is full (`RECV_MIN_FREE`): then 507 |
-| `RECV_LOGS_DAYS` | `30` | how many days the car's app logs are kept (1-365); per car at most 400 files and 60 MB in any case, the oldest go first |
 ## Если что-то не так
 
 Страницы и сообщения называют раздел отсюда. Команды выполняйте на компьютере, где работает сервер, в папке `~/dash/server`.
@@ -861,6 +861,18 @@ docker compose logs --tail 50 tg
 
 Часовой пояс и валюта прежнего сервера лежат в архиве, но сами не применяются. Впишите их в `.env` нового: `RECV_TZ=` и `RECV_CURRENCY=`, потом `docker compose up -d`. Страница «Данные» называет оба значения после загрузки архива.
 
+## Settings (.env)
+
+| variable | default | meaning |
+|---|---|---|
+| `RECV_DOMAIN` | (required for Caddy) | the domain; Caddy gets its certificate, the page's POSTs are checked against it |
+| `RECV_UI_USER` | `owner` | the page's login, read once: on the first start without `data/auth/owner.json` (README «Пароль»); `passwd.js` takes it too while there is no such file |
+| `RECV_UI_PASS` | (empty) | optional since 0.34.0: read once, on the first start without `data/auth/owner.json`, and stored there as a scrypt hash; ignored afterwards (`auth_env_ignored`), and refused when a password was set by the command and `data/auth/owner.json` is gone (`auth_env_refused`, `data/password_set.json`; since 0.50.0). Keep the line until 0.34 is confirmed: receiver 0.33 does not start without it, so put it back before any rollback to 0.33 (which then knows only this password). When set it must have 12+ characters, or the receiver does not start. Empty: set the password with `node server/lib/passwd.js` (README «Пароль») |
+| `RECV_TZ` | `UTC` | time zone of the dates on the page and in the CSV; Serbia's camera update runs between 03:00 and 05:00 in it; a trip's Telegram message uses it when the car gave no zone |
+| `RECV_MAX_BYTES` | `4294967296` (4 GiB) | how much the trips may take; then 507 (the car keeps its segments). With several cars that have a key and something here, the last tenth is held back: from 90 % on a car that has used more than an equal part gets 507 while another still has some of its own left, and «Поездки» names it. Below 90 % nobody is refused. A car alone has all of it; «Отключить» for a key nobody uses gives its part back |
+| `RECV_MIN_FREE` | `1073741824` (1 GiB) | free disk space to keep; below it 507 and /healthz 503 |
+| `RECV_ON_FULL` | `refuse` | when `RECV_MAX_BYTES` is reached (for a car over its equal part: 90 % of it), new trips are refused and the car keeps them. `prune` deleted trips by itself until 0.49; it is taken and means `refuse` |
+| `RECV_LOGS_DAYS` | | nothing any more (0.50.0): the car's app logs go by their room alone, 60 MB and 2000 files a car, the oldest first |
 | `RECV_PAIR` | `on` | `off`: no new cars at all. Even `on` pairs only while «Открыть сопряжение» is open |
 | `RECV_CAMS` | `on` | `off`: the camera builder sleeps and makes no request at all, «Камеры» says so, the car gets 404 `none_yet`. Read by the receiver and the `cams` container |
 | `RECV_CAMS_OVERPASS` | (the built-in list) | your own Overpass mirrors, https only, comma-separated; usually not needed. Read by the `cams` container |

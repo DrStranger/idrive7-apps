@@ -414,7 +414,7 @@ async function checkWork(w) {
     await w.toldOf(TG.TEXTS.bound);
     w.tg.photo(jpg('work-1'));
     await w.toldOf(Told.off);
-    is([await w.papers(), w.cl.reqs.length], [{ state: { on: false, why: 'не задан ключ Claude (RECV_CLAUDE_KEY)', month: null, seen: true }, totals: [], papers: [], message: null }, 0], '1 without a key: said in the chat and on the page, nothing is asked');
+    is([await w.papers(), w.cl.reqs.length], [{ state: { on: false, why: 'не задан ключ Claude. Как исправить: README, раздел «Чеки по фото: ключ Claude по шагам»', month: null, seen: true }, totals: [], papers: [], message: null }, 0], '1 without a key: said in the chat and on the page, nothing is asked');
     await checkTypes(w, 'no key');
     await w.b.close();
     await w.bridgeUp();
@@ -559,7 +559,7 @@ async function checkPump(w) {
     const m3 = w.tg.photo(jpg('work-9'));
     await w.toldOf(Told.key);
     await until(async () => (await w.papers()).state.why, 'why it does not read');
-    is((await w.papers()).state.why, 'ключ Claude не подошёл, проверьте RECV_CLAUDE_KEY на сервере', '2 a key that is refused: the page says why');
+    is((await w.papers()).state.why, 'ключ Claude не подошёл. Как исправить: README, раздел «Чеки по фото: ключ Claude по шагам»', '2 a key that is refused: the page says why');
     await checkTypes(w, 'a refused key');
     w.cl.mode = null;
     await w.again();
@@ -752,7 +752,12 @@ async function checkSaid(w) {
     const no = {};
     for (const [k, t] of [['refused', 'откажи: ' + ODD], ['answer', 'сломай: ' + ODD]]) { const x = await tell(t); const e = await over(x); no[k] = [e.state, e.why, e.bills, (await row(x)).text, (await mine(x)).length]; }
     is(no, { refused: ['failed', 'refused', 1, 'Не вышло это разобрать. Скажи проще: что сделал и сколько вышло', 0], answer: ['failed', 'answer', 2, 'Так и не вышло записать. Скажи ещё раз', 0] }, '7 a refusal, a broken answer: a row in his own tone, no record');
-    is([oddIn(w.dir), oddLogs()], [[], []], '7 ... and not a word of it left');
+    // (nobody has the words but the server: they are on «Документы» until he deletes them there)
+    const heap = ((await w.papers()).unread || []).filter((x) => x.said);
+    await checkTypes(w, 'words that came to nothing');
+    is([heap.map((x) => [x.said, x.note.indexOf(ODD) >= 0]), oddIn(w.dir).every((f) => /^papers\/unread\/\d+\.json$/.test(f)), oddLogs()], [[[true, true], [true, true]], true, []], '7 ... the words of both stay on «Документы», and in no log');
+    for (const x of heap) await RC.formPost(w.srv, '/papers/delete', { id: x.id });
+    is([oddIn(w.dir), ((await w.papers()).unread || []).filter((x) => x.said).length, oddLogs()], [[], 0, []], '7 ... and not a word of it left once he has deleted them');
     const m = await tell('запомни, считаю в евро'), e1 = await over(m), said1 = (await row(m)).text, me = await w.app('me');
     is([e1.why, said1, me.tone, me.lines.map((x) => x.text).length], ['memory', 'Запомнил: Обычная валюта: EUR', 'mate', 1], '7 «запомни»: a row that says so, and a line of its own');
     const x2 = await tell('химчистка 120'), e2 = await over(x2);
@@ -861,8 +866,9 @@ async function checkSaid(w) {
 /** Each field of the papers' types came by. */
 function checkPlaces() {
     const want = [].concat(places(TYPES.Papers, 'Papers'), places(TYPES.Paper, 'Paper'), places(TYPES.PapersState, 'PapersState'), places(TYPES.CarService, 'CarService'), places(TYPES.CarHealth.props.service.type, 'CarHealth.service'), ['Tg.papers=some', 'Tg.sent[].kind=some']);
+    // (a group is bound only from before 0.50.0: report_check.js)
     // (never null here: a car's oil without an oil change is papers_check.js section 9's; a paper has no car only before the first trip)
-    const no = want.filter((x) => !SEEN.has(x) && ['CarService.oil=null', 'Paper.car=null'].indexOf(x) < 0);
+    const no = want.filter((x) => !SEEN.has(x) && ['CarService.oil=null', 'Paper.car=null', 'PapersState.group=some'].indexOf(x) < 0);
     ok(!no.length && want.length > 60, '3 every field of Papers, Paper, PapersState and CarService came with a value, and as null where it may be null (' + want.length + ')', no);
     const kinds = Object.keys(TYPES).length;
     ok(kinds > 25 && misfits({ on: 1, why: null, seen: true, more: 1 }, { name: 'PapersState' }, 'PapersState', new Set()).length === 3, '3 ... and the check itself sees a wrong type, a missing and an unknown field (' + kinds + ' types)');

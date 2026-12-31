@@ -710,16 +710,8 @@ function cleanMarks(v) {
 const kept = Shape.obj({ n: Shape.whole(0, Shape.COUNT.start) }, { list: Shape.list(Shape.obj({ n: Shape.whole(1, Shape.COUNT.start), at: Shape.time }, { said: Shape.time }), TH.marks), seen: Shape.list(Shape.any, TH.ids), gone: Shape.list(Shape.any, TH.ids), told: Shape.list(Shape.obj({ at: Shape.time }), TH.told) });
 const soundFile = (v) => Shape.isObj(v) && v.v === 1 && Shape.dict(kept, 10000, CAR_RE)(v.cars);
 
-/**
- * The marks with some more, at most TH.marks: when they are too many the oldest «Больше не спрошу» go (a question may come again), never a work, a term or
- * «не меняли» that he wrote down: null then, and he is told.
- */
-function fit(list, more) {
-    const all = list.concat(more), over = all.length - TH.marks;
-    if (over <= 0) return all;
-    const can = list.filter((m) => m.do === 'hide' && !m.rows && m.ask && m.ask.indexOf(NEVER) !== 0).slice(0, over);
-    return can.length < over ? null : all.filter((m) => can.indexOf(m) < 0);
-}
+/** The marks with some more, at most TH.marks: he wrote each of them down, so none goes for another. null: they are too many, and he is told. */
+const fit = (list, more) => (list.length + more.length > TH.marks ? null : list.concat(more));
 const FULL_RU = 'Отметок уже ' + TH.marks + ', больше не помещается: отмените лишние';
 
 /**

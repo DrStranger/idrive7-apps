@@ -44,6 +44,8 @@ const Shape = require('./shape');
 const H = require('./http');
 const IO = require('./report_io');
 const Ingest = require('./ingest');
+const Older = require('./older');
+const Faults = require('./faults');
 const { CLOCK_FLOOR_MS } = require('../../shared/rec_format');
 
 const MIN = 60000, DAY = 86400000, T2020 = 1577836800000, AHEAD = 10 * MIN, T2100 = 4102444800000;
@@ -252,7 +254,10 @@ function make(o) {
         try {
             await IO.ensureDir(dir);
             if (was.broken) log.error('file_broken', { name: 'faults/' + (await IO.putAside(fileOf(car))) });
-            await rs.write(fileOf(car), take(M, r, { t, got }));
+            // (what is gone for a month, or did not fit, goes into the file of its year first)
+            const next = take(M, r, { t, got }), past = Faults.left({ seen: M.seen }, next);
+            if (past.length) await Older.put(dir, car, past, Faults.olderOf(rs, log));
+            await rs.write(fileOf(car), next);
         } catch (e) { return { no: e.code || 'error' }; }
         fresh.set(car, times.concat(got));
         return { stored: 'new', loose: t === null };

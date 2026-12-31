@@ -8,13 +8,14 @@
  *   reports/<car>/<trip>.json       one trip's report
  *   reports/<car>/records.json      derived from index.json at every change
  *   reports/<car>/tyres.json        the last 20 trips with tyre data: [{ trip, sort, med, delta }]
+ *   reports/<car>/health.<year>.json   the rows of its trips before those (older.js), which no page counts with
  *   reports/<car>/health.json       the car's history, the newest 1000 trips (car_health.js rowOf): the pressures at 20 °C, the odometer
  *                                   and the fuel level at both ends; a trip deleted from the server keeps its row. Lost or
  *                                   broken: made again from the reports (health() below), the broken one kept as health.json.bad
  *   reports/<car>/wheels.json       { v, marks: [{ at, set }], todo? }: the owner's «Сменил колёса» (car_health.js marks); todo: the reports
  *                                   from this place on are still to be corrected for the last press (report_web.js correctWheels)
  *   reports/<car>/state.json        the state at the end of the car's latest trip (by time)
- *   reports/<car>/prices.json       what the owner paid for the refuels (fuel_price.js: a record); a broken one is kept as prices.json.bad
+ *   reports/<car>/prices.json       what the owner paid for the refuels (fuel_price.js: a record), the newest 500, those before them in prices.<year>.json (older.js); a broken one is kept as prices.json.bad
  *   reports/prices_seen.json        { v, n }: the last answer of tg/out/prices.json that was done (report_price.js)
  *   reports/bmw_said.json           what Telegram was told of the car by BMW's data (report_bmw.js): a file, a folder here would be taken for a car
  *   reports/bmw_car.json            { v, mark, car }: which of the cars is the one that BMW's data is of (report_bmw.js whose())
@@ -31,7 +32,7 @@
  *   papers/cards.json               { v, cars: { <car>: { n, set, revs, skip, seen } } }: what the owner said of the car himself (car_card.js cleanState);
  *                                   nobody can make it again: a broken one is kept as cards.json.bad
  *   papers/uploads.json             { v, ups: [{ id, at, say? }] }: the papers of the phone app whose hand-over was removed (report_uploads.js),
- *                                   60 days, 2000 at most; a broken one is kept as uploads.json.bad. say: it was something said, set: intervals of it were written, bad: they could not be (VOICE.md)
+ *                                   60 days, 2000 at most (the app's words for its ids, nothing of his); a broken one is kept as uploads.json.bad. say: it was something said, set: intervals of it were written, bad: they could not be (VOICE.md)
  *   papers/me.json                  how to talk to the person and the lines that are remembered (me.js, VOICE.md); a broken one is kept as me.json.bad
  *   tg/in/control.json              { bind: { code_sha256, exp, n }, unbind_n, test_n }     the receiver writes ...
  *   tg/in/answers.json              { status, last, help, at }
@@ -62,6 +63,7 @@ const path = require('path');
 const crypto = require('crypto');
 const IO = require('./report_io');
 const Bad = require('./bad_files');
+const Older = require('./older');
 const Files = require('./files');
 const F = require('./format');
 const Health = require('./car_health');
@@ -97,7 +99,7 @@ const MAGIC = {
 };
 const isNum = (v) => typeof v === 'number' && isFinite(v);
 const isN = (v) => Number.isSafeInteger(v) && v >= 0;
-const UNREAD = Shape.obj({ up: Shape.str(32, UP_RE), at: Shape.time }, { why: Shape.opt(Shape.str(12, /^[a-z]{1,12}$/)), note: Shape.opt(Shape.str(4000)), of: Shape.opt(isN) });
+const UNREAD = Shape.obj({ up: Shape.str(32, UP_RE), at: Shape.time }, { why: Shape.opt(Shape.str(12, /^[a-z]{1,12}$/)), note: Shape.opt(Shape.str(4000)), of: Shape.opt(isN), said: Shape.yes });
 /** papers/unread/<n>.json as upAside() writes it (keep_fit.js asks too). */
 const unreadSound = (v, n) => Shape.isObj(v) && v.v === 1 && v.n === n && isN(n) && UNREAD(v);
 const byCar = (v) => v.v === 1 && !!v.cars && typeof v.cars === 'object' && !Array.isArray(v.cars);
@@ -126,9 +128,8 @@ class RepStore {
         this.papersMax = { all: LIST_MAX, edit: EDITS_MAX };
         this.idx = new Map();           // car -> index object (cached; written through)
         this.unsaved = new Set();       // the cars whose index is not on the disk as it is here
-        this.papBroken = null;          // the name papers/index.json was put aside under, by this process
+        this.papFull = false;           // the last paper did not fit into the list any more
         this.cleared = false;
-        this.badAt = -Infinity;
     }
 
     /**
@@ -227,6 +228,23 @@ class RepStore {
         return st && st.isFile() ? [st.ino, st.size, st.mtimeMs].join() : null;
     }
     saveHealth(car, rows) { return this.write(path.join(this.carDir(car), 'health.json'), { v: 1, trips: rows }); }
+    /**
+     * The history with the row of `trip` in it. When it is full its oldest rows move into the file of their year (older.js), a hundred at a time, and a trip from before
+     * all that is kept here goes there at once: nothing is dropped. Rejects before anything of the list went.
+     */
+    async growHealth(car, rows, trip) {
+        const dir = this.carDir(car), past = rows.length > 1 && rows[0].trip === trip && await Older.any(dir, 'health'), n = past ? 1 : rows.length > Health.TH.keep ? rows.length - Health.TH.keep + 100 : 0;
+        const o = this.older();
+        if (n) { await IO.ensureDir(dir); await Older.put(dir, 'health', rows.slice(0, n), o); }
+        await this.saveHealth(car, rows.slice(n));
+    }
+    older() { return { year: (r) => (isNum(r.start) ? r.start : r.sort), key: (r) => r.trip, tmp: this.tmp, log: this.log }; }
+    /** A trip that is no trip of its own any more: its row in the years. */
+    async dropOlder(car, trip) { if (await Older.any(this.carDir(car), 'health')) await Older.drop(this.carDir(car), 'health', (r) => r.trip === trip, this.older()); }
+    /** Which lists of the car have rows in the files of their years: { trips, faults }. */
+    async olderOf(car) {
+        return { trips: await Older.any(this.carDir(car), 'health'), faults: await Older.any(path.join(this.root, 'faults'), car) || await Older.any(this.rep, 'bmw_faults') };
+    }
     /** Keeps a broken health.json aside. Rejects when it stays where it is. */
     setHealthAside(car) { return IO.putAside(path.join(this.carDir(car), 'health.json')); }
 
@@ -248,7 +266,18 @@ class RepStore {
         const p = await IO.readJson(path.join(this.carDir(car), 'prices.json'), OWN_MAX);
         return Price.clean(p && p.prices);
     }
-    savePrices(car, list) { return this.write(path.join(this.carDir(car), 'prices.json'), { v: 1, prices: list }); }
+    /** The oldest of more than Price.KEEP go into the file of their year first (older.js). */
+    async savePrices(car, list) {
+        const dir = this.carDir(car), over = list.length - Price.KEEP;
+        if (over > 0) { await IO.ensureDir(dir); await Older.put(dir, 'prices', list.slice(0, over), this.olderPrices()); }
+        await this.write(path.join(dir, 'prices.json'), { v: 1, prices: over > 0 ? list.slice(over) : list });
+    }
+    olderPrices() { return { year: (p) => (isNum(p.t) ? p.t : p.at), key: (p) => (p.doc ? 'paper ' + p.doc : 'said ' + p.n + ' ' + p.id), tmp: this.tmp, log: this.log }; }
+    /** The prices of papers that he deleted. gone: their numbers. */
+    async forgetPrices(car, gone) {
+        const dir = this.carDir(car);
+        if (gone.length && await Older.any(dir, 'prices')) await Older.drop(dir, 'prices', (p) => typeof p.doc === 'string' && gone.indexOf(parseInt(p.doc, 10)) >= 0, this.olderPrices());
+    }
     /** The same before a change: rejects when the file is there but cannot be read now (nobody can type them all again). */
     async pricesToChange(car) {
         const v = await this.own(path.join(this.carDir(car), 'prices.json'), (x) => Array.isArray(x.prices));
@@ -274,7 +303,6 @@ class RepStore {
         const r = await IO.readOwn(path.join(this.pap, 'index.json'), { max: OWN_MAX, fits: (x) => x.v === 1 && Array.isArray(x.papers), log: this.log }), v = r.value;
         if (this.paps) return this.paps;
         const good = !!v, ns = (l) => (good && Array.isArray(l) ? l.filter(isN) : []);
-        if (r.aside) this.papBroken = r.aside;
         this.papSize = good ? Buffer.byteLength(JSON.stringify(v)) : 0;
         this.paps = Object.assign({
             seen: good && isN(v.seen) ? v.seen : 0, done: ns(good && v.done), gone: ns(good && v.gone),
@@ -285,9 +313,10 @@ class RepStore {
     /** edit: a change by his hand. Rejects 'papers_full' when the list would be too long (one that gets shorter is written always). */
     async savePapers(p, edit) {
         const next = { seen: p.seen, done: p.done, gone: p.gone, papers: p.papers }, all = Object.assign({ v: 1 }, next, { papers: p.papers.map(Paper.stored) }), size = Buffer.byteLength(JSON.stringify(all));
-        if (size > (edit ? this.papersMax.edit : this.papersMax.all) && size >= this.papSize) throw Object.assign(new Error('papers: full'), { code: 'papers_full' });
+        if (size > (edit ? this.papersMax.edit : this.papersMax.all) && size >= this.papSize) { if (!edit) this.papFull = true; throw Object.assign(new Error('papers: full'), { code: 'papers_full' }); }
         await this.write(path.join(this.pap, 'index.json'), all);
         this.paps = next;
+        if (size < this.papSize) this.papFull = false;
         this.papSize = size;
     }
 
@@ -408,13 +437,8 @@ class RepStore {
     async forgetMe(ids, all) { await (all ? Bad.drop(this.pap, 'me.json') : Bad.blank(this.pap, 'me.json', 'id', ids)); }
     /** The same of a paper that he deleted. */
     async forgetPaper(id) { await Bad.blank(this.pap, 'index.json', 'id', [id]); }
-    /** Broken lists with papers or with what is known of him are kept for 60 days (bad_files.js); looked at once an hour. -> how many went. Never rejects. */
-    async oldBad() {
-        const now = this.now();
-        if (now >= this.badAt && now - this.badAt < 3600000) return 0;
-        this.badAt = now;
-        return Bad.old(this.pap, ['index.json', 'me.json', 'uploads.json', 'up_by.json'], now);
-    }
+    /** Does a broken list of papers lie beside the good one? As long as it does «Документы» says so. */
+    async papAside() { return (await Bad.list(this.pap, ['index.json']).catch(() => [])).length > 0; }
     saveMe(state) { return this.write(path.join(this.pap, 'me.json'), state); }
 
     /** tg/in and tg/in/up are real folders: asked before every rename and unlink there. Rejects 'unsafe_dir'. */
@@ -495,15 +519,27 @@ class RepStore {
         if (k) await IO.writeJson(path.join(this.unreadDir, n + '.json'), v, this.tmp);
         return k;
     }
-    /** What lies there: [{ n, up, at, why, note, of, pages: [name] }], the newest first. A folder that cannot be listed: none. */
+    /** The same for something said that nobody could make a record of: note: the words. */
+    async saidAside(n, info) {
+        const v = Object.assign({ v: 1, n }, info);
+        if (!unreadSound(v, n)) throw Object.assign(new Error('unread: not of ours'), { code: 'shape' });
+        await IO.ensureDir(this.pap);
+        await IO.ensureDir(this.unreadDir);
+        const here = new Set((await IO.listFiles(this.unreadDir, UNREAD_RE)).map((f) => parseInt(f, 10)));
+        if (!here.has(n) && here.size >= UNREAD_MAX) throw Object.assign(new Error('unread: full'), { code: 'unread_full' });
+        await IO.writeJson(path.join(this.unreadDir, n + '.json'), v, this.tmp);
+    }
+    /** What lies there: [{ n, up, at, why, note, of, pages: [name], said }], the newest first; said: words without a page, all of them in `note`. A folder that cannot be listed: none. */
     async unread() {
         const by = new Map(), str = (v, re) => (typeof v === 'string' && re.test(v) ? v : null);
-        for (const f of await IO.listFiles(this.unreadDir, PAGE_RE).catch(() => [])) { const n = parseInt(f, 10); by.set(n, (by.get(n) || []).concat(f)); }
+        for (const f of await IO.listFiles(this.unreadDir, UNREAD_RE).catch(() => [])) { const n = parseInt(f, 10); by.set(n, (by.get(n) || []).concat(PAGE_RE.test(f) ? f : [])); }
         const out = [];
         for (const [n, pages] of Array.from(by).sort((a, b) => b[0] - a[0]).slice(0, UNREAD_MAX)) {
             const v = (await IO.readJson(path.join(this.unreadDir, n + '.json'), UP_SEND_MAX)) || {};
             // (n is the time of its job, give or take: tg/papers.js add)
-            out.push({ n, up: str(v.up, UP_RE), at: isN(v.at) ? v.at : n, why: str(v.why, /^[a-z]{1,12}$/), note: Paper.line(v.note, 500), of: isN(v.of) ? v.of : null, pages });
+            const said = v.said === true && !pages.length;
+            if (!pages.length && !said) continue;
+            out.push({ n, up: str(v.up, UP_RE), at: isN(v.at) ? v.at : n, why: str(v.why, /^[a-z]{1,12}$/), note: Paper.line(v.note, said ? 4000 : 500), of: isN(v.of) ? v.of : null, pages, said });
         }
         return out.sort((a, b) => b.n - a.n);
     }

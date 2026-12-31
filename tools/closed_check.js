@@ -11,7 +11,7 @@
  *      that cannot be written, and who comes in afterwards stays.
  *   3. The key is asked again when the body is in (phone and car); a good key goes on from an address that wrong keys have blocked.
  *   4. What a phone that is out left behind is gone, and one phone cannot use up what the others need.
- *   5. A phone's key cannot empty the history in a minute, and the 1001st mark pushes out no work.
+ *   5. A phone's key cannot empty the history in a minute, and the 1001st mark pushes out nothing.
  *   6. Who is logged in is shown and the others can be ended; a copy of a replaced cookie ends its session.
  *   7. The password of .env opens nothing once the command has set another one.
  */
@@ -466,9 +466,9 @@ async function checkTaken() {
     const asks = (n) => ({ v: 1, n: 1000, list: Array.from({ length: 1000 }, (_, i) => (i < n ? mk(i + 1, { do: 'hide', rows: null, ask: (i + 1) + '-1:oil' }) : oil(i + 1))), seen: [], gone: [], told: [] });
     const c = { now: T0, T: { answer: { today: '2026-12-16', odo: null, rows: [] }, S: { now: null } }, papers: [], again: () => c.T }, body = { id: hex(), rev: 1000, do: 'hide', ask: '5000-1:oil' };
     const has = (m) => m && [m.list.length, m.list.filter((x) => x.do === 'done').length];
-    const full = H.mark(asks(0), body, c), one = H.mark(asks(1), body, c), work = H.mark(asks(1), { id: hex(), rev: 1000, do: 'mute', row: 'oil' }, c);
-    is([full.status, full.body.error, /1000/.test(full.body.text), full.marks, has(one.marks), has(work.marks)], [422, 'bad_value', true, null, [1000, 999], [1000, 999]],
-        '5 the 1001st mark: an old «Больше не спрошу» makes room, a work never; without one it is refused in words');
+    const full = H.mark(asks(0), body, c), one = H.mark(asks(1), body, c), work = H.mark(asks(1), { id: hex(), rev: 1000, do: 'mute', row: 'oil' }, c), room = H.mark(Object.assign(asks(1), { list: asks(1).list.slice(1) }), body, c);
+    is([full.status, full.body.error, /1000/.test(full.body.text), full.marks, one.marks, work.marks, has(room.marks)], [422, 'bad_value', true, null, null, null, [1000, 999]],
+        '5 the 1001st mark is refused in words: nothing that he wrote down goes for it, no «Больше не спрошу» either');
 }
 
 /* ======================= 6. the logins of the site ======================= */

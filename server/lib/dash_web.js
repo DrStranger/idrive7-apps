@@ -161,7 +161,7 @@ async function make(ctx) {
             why: null, needApp: null, edited: !!s && s.core !== a.core, sent: s ? { rev: s.rev, at: s.at, bytes: s.bytes } : null
         }, stateOf(c, d, car));
     }
-    const MAX = { all: St.ALL_MAX, sent: St.SENT_MAX, versions: St.OLD_MAX, bytes: S.textMax };
+    const MAX = { all: St.ALL_MAX, sent: St.SENT_MAX, versions: St.REV_MAX, bytes: S.textMax };
     function msgOf(m) { return Object.prototype.hasOwnProperty.call(MSG, m) ? { code: m, tone: /^e_/.test(m) ? 'warn' : 'muted', text: MSG[m] } : null; }
     /** What is wrong with the folder, for the page; null when all is well. */
     function troubleOf(c) {

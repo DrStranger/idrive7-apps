@@ -68,8 +68,7 @@ const MAX = Object.freeze({ pages: 10, jpeg: 4 * MiB, pdf: 15 * MiB, note: 500 }
 const LIMITS = Object.freeze({ upDayMax: 30, saidDayMax: 60, upWaitMax: 20, upRoomBytes: 256 * MiB, upRoomFiles: 400, upSpare: 512 * MiB, upKnownMax: 2000 });
 /** What stays free for every other phone while it has not used it, at most an equal part of the whole. */
 const PART = Object.freeze({ day: 3, said: 6, wait: 2, bytes: 16 * MiB, files: 20 });
-const ORPHAN_MS = DAY;              // pages that no «send» followed
-const NEVER_MS = 14 * DAY;          // words that the bridge never made a job of
+const ORPHAN_MS = DAY;              // pages that no «send» followed: the phone has them yet, and sends them again when they are missing. They go after a day, but only when they take half of the room
 const FAILED_MS = 7 * DAY;          // a row of a paper that could not be read
 const KNOWN_MS = 60 * DAY;
 const ROWS_MAX = 40;
@@ -410,6 +409,17 @@ function make(o) {
         const ids = Array.from(over.keys()), told = ids.filter((id) => open.get(id).say), rest = ids.filter((id) => told.indexOf(id) < 0);
         if (rest.length) await drop(rest, 'handed');
         if (!told.length) return;
+        // something said that came to nothing: the phone has forgotten the words, so they are put aside until he deletes them
+        for (const id of told.slice()) {
+            const j = over.get(id);
+            if (!j.say || j.state !== 'failed' || j.why === 'del' || ANSWERED.indexOf(j.why) >= 0) continue;
+            const v = (await rs.upRead(id)).value, text1 = v && v.say && typeof v.say.text === 'string' ? v.say.text : null;
+            if (text1 === null) continue;
+            try { await rs.saidAside(j.n, { up: id, at: open.get(id).at, why: j.why, note: text1.slice(0, 4000), of: null, said: true }); } catch (e) {
+                log.warn('report_papers', { kind: 'upload', result: 'error', reason: codeOf(e) });
+                told.splice(told.indexOf(id), 1);                        // the hand-over stays where it is
+            }
+        }
         await learn(told.map((id) => over.get(id)).filter((j) => j.say));
         for (const id of told) {
             const j = over.get(id);
@@ -432,16 +442,19 @@ function make(o) {
         const left = files.sends.concat(files.pages).map((f) => f.id).filter((id, i, a) => done.has(id) && a.indexOf(id) === i);
         for (const id of left) { await rs.upDrop(id); open.delete(id); }
         // pages that no «send» followed
-        for (const p of files.pages) if (!here.has(p.id) && !done.has(p.id) && now - p.mtime > ORPHAN_MS) await rs.upRemove(p.name);
+        let room = files.pages.reduce((a, p) => a + p.size, 0), count1 = files.pages.length;
+        for (const p of files.pages.slice().sort((a, b) => a.mtime - b.mtime)) {
+            if (room <= L.upRoomBytes / 2 && count1 <= L.upRoomFiles / 2) break;
+            if (here.has(p.id) || done.has(p.id) || !(now - p.mtime > ORPHAN_MS)) continue;
+            await rs.upRemove(p.name);
+            room -= p.size;
+            count1--;
+        }
         await leave(files);
         const live = new Set(files.pages.map((p) => p.id)), had = by.size;
         for (const id of Array.from(by.keys())) if (!live.has(id) && !open.has(id) && !(done.has(id) && now - done.get(id).at < DAY)) by.delete(id);
         if (by.size !== had) await saveBy();
-        // words that the bridge never made a job of. (Pages stay: there is no other copy of them)
-        if (r.ok) {
-            const taken = new Set(r.list.map((j) => j.up).filter(Boolean)), never = Array.from(open.keys()).filter((id) => !open.get(id).n && !taken.has(id) && now - open.get(id).at > NEVER_MS);
-            if (never.length) await drop(never, 'old');
-        }
+        // (what the bridge never made a job of stays, a paper or words: there is no other copy of it, and it is read once the bridge is there again)
         const keep = listOf(done).filter((x) => now - x.at <= KNOWN_MS);
         if (keep.length !== done.size) {
             await rs.saveUps(keep);

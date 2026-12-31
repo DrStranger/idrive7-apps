@@ -368,7 +368,7 @@ async function checkReceiver() {
     is([(await app('faults')).items.length, readJ(at('tg/in/faults.json')).ask, fs.existsSync(at('reports/bmw_faults.json'))], [0, [], true], '5 BMW disconnected: nothing shown, nothing asked');
     NOW += 31 * DAY;
     await hook.sweep();
-    ok(!fs.existsSync(at('reports/bmw_faults.json')), '5 ... and a month later the ledger is gone');
+    ok(fs.existsSync(at('reports/bmw_faults.json')) && fs.readdirSync(at('reports')).some((f) => /^bmw_faults\.\d{4}\.json$/.test(f)), '5 ... and a month later the ledger is there still: only he deletes it; what the car before it had lies in the file of its year');
     await srv.close();
     await start({ RECV_BMW_SERIES: ' f40 ' });
     play(1);

@@ -139,4 +139,7 @@ function example(cur, litres) {
     return { sum: String(sig(one * (isNum(litres) && litres > 0 ? litres : 40), 2)), litre: S.num(one, one >= 10 ? 0 : 2) + '/л' };
 }
 
-module.exports = { KEEP, soundFile, parse, judge, clean, perLitre, at, money, exact, litre, about, each, example, CURRENCIES: Object.keys(CUR), MAX_LEN, MAX };
+/** One of a price's file for a year (older.js). */
+const sound = (p) => ONE(p) && clean([p]).length === 1;
+
+module.exports = { KEEP, soundFile, sound, parse, judge, clean, perLitre, at, money, exact, litre, about, each, example, CURRENCIES: Object.keys(CUR), MAX_LEN, MAX };

@@ -1,13 +1,15 @@
 'use strict';
 /**
- * bad_files.js - the copies that are kept of a file that broke: <name>.json.bad, and .bad2, .bad3, ... beside it. Such a copy is for somebody who wants to mend
- * the file by hand. What the owner deletes must not live on in it, and one with papers or words in it is not kept for ever.
+ * bad_files.js - the copies that are kept of a file that broke: <name>.json.bad, and .bad2, .bad3, ... beside it. Such a copy may be all there is of what was in the
+ * file, so none goes by itself, by no clock and with nothing else: «Данные» names each with its day and has a button that deletes it (keep_web.js). What the owner deletes
+ * is taken out of it as far as that can be told.
  *
  *   await Bad.drop(dir, name)            every copy of dir/<name> (name: 'me.json') goes. -> how many went. Rejects when one stays
- *   await Bad.blank(dir, name, key, values, stay)      the objects with "<key>": one of these values go out of every copy: blanks in their place, so that the rest,
- *                                        which may be nowhere else, can still be mended. A copy in which such an object cannot be told goes whole (stay: it is
- *                                        left as it is). -> how many were changed or went. Rejects when one cannot be read or written now
- *   await Bad.old(dir, names, now)       the copies of these files that are KEEP_MS old go. -> how many went. Never rejects
+ *   await Bad.blank(dir, name, key, values)      the objects with "<key>": one of these values go out of every copy: blanks in their place, so that the rest,
+ *                                        which may be nowhere else, can still be mended. A copy in which such an object cannot be told is left as it is: with it
+ *                                        all the others would go. -> how many were changed. Rejects when one cannot be read or written now
+ *   await Bad.list(dir, names)           -> [paths] of the copies of these files
+ *   Bad.since(st)                        since when it has been a copy, by its lstat
  *
  * Plain files only, never through a link. Nothing here logs.
  */
@@ -16,7 +18,6 @@ const fsp = fs.promises;
 const path = require('path');
 const IO = require('./report_io');
 
-const KEEP_MS = 60 * 86400000;
 const BAD_RE = /^([A-Za-z0-9._-]{1,80}\.json)\.bad\d{0,3}$/;
 const READ_MAX = 64 * 1024 * 1024;
 
@@ -71,31 +72,22 @@ function wipe(b, name, values) {
     return did;
 }
 
-async function blank(dir, name, key, values, stay) {
+async function blank(dir, name, key, values) {
     let n = 0;
     for (const f of await list(dir, [name])) {
         const r = await IO.readFileEx(f, READ_MAX);
         if (r.why === 'missing') continue;
         if (r.why) throw Object.assign(new Error('broken copy: ' + r.why), { code: r.why });
         const did = wipe(r.buf, key, values);
-        if (did === 'none') continue;
+        if (did !== 'done') continue;
         n++;
-        if (did === 'lost') { if (!stay) await unlink(f); continue; }
         const fh = await fsp.open(f, fs.constants.O_RDWR | (fs.constants.O_NOFOLLOW || 0));       // (as long as it was, in its place)
         try { await fh.write(r.buf, 0, r.buf.length, 0); await fh.sync(); } finally { await fh.close(); }
     }
     return n;
 }
 
-/** Since when it has been a copy: a rename changes the inode's time and not the file's, so the later of the two; one ahead of the clock says nothing. */
-const since = (st, now) => Math.max(st.mtimeMs, st.ctimeMs <= now ? st.ctimeMs : 0);
+/** Since when it has been a copy: a rename changes the inode's time and not the file's. */
+const since = (st) => Math.max(st.mtimeMs, st.ctimeMs);
 
-async function old(dir, names, now) {
-    let n = 0;
-    for (const f of await list(dir, names).catch(() => [])) {
-        try { if (now - since(await fsp.lstat(f), now) > KEEP_MS) n += await unlink(f); } catch (e) { /* the next look */ }
-    }
-    return n;
-}
-
-module.exports = { drop, blank, old, KEEP_MS };
+module.exports = { drop, blank, list, since };

@@ -376,8 +376,17 @@ async function checkReports() {
     await sweep();
     is([fs.readFileSync(f(CAR) + '.bad', 'utf8') === was, trips(CAR), logged(n, /file_broken.*index\.json\.bad/)], [true, 2, 2], '6 broken: kept beside and said, made again from the trips; the papers\' list too');
     const page = (await RC.get(srv, '/ui/api/papers')).json;
-    ok(fs.existsSync(pap + '.bad') && /испорчен/.test(page.message || ''), '6 ... «Документы» tells of it', page.message);
+    ok(fs.existsSync(pap + '.bad') && /повреждён/.test(page.message || ''), '6 ... «Документы» tells of it', page.message);
     await srv.close();
+    // the warning is of the disk, not of this process: a year on and after a restart it is there, and so is the copy; it goes with the copy
+    NOW += 366 * DAY;
+    srv = await start(dir, env);
+    await sweep();
+    const later = (await RC.get(srv, '/ui/api/papers')).json.message, kept = fs.existsSync(pap + '.bad');
+    fs.unlinkSync(pap + '.bad');
+    is([kept, /повреждён/.test(later || ''), (await RC.get(srv, '/ui/api/papers')).json.message], [true, true, null], '6 ... a year later, after a restart, the copy and the warning are there, and the warning goes with the copy');
+    await srv.close();
+    NOW -= 366 * DAY;
     // twice broken: the first copy, which has more, is not lost
     cut(f(CAR));
     srv = await start(dir, env);

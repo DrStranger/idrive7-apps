@@ -7,20 +7,24 @@
  *   titles(list, when)   the same of many, each once: a trip of thirty broken minutes is one line
  */
 const Map1 = require('./keep_map');
+const OLDER = /^(.+)\.(\d{4})(?:-\d{1,2})?\.json$/;
 
 const CARS = { wheels: 'смены колёс', prices: 'цены топлива', index: 'список отчётов о поездках', health: 'история поездок для шин и топлива', tyres: 'давление в шинах', records: 'рекорды', state: 'состояние машины' };
 const FIXED = {
     'papers/index.json': 'список документов', 'papers/marks.json': 'отметки о работах', 'papers/cards.json': 'карточка машины', 'papers/uploads.json': 'список отправленных с телефона документов', 'papers/me.json': 'настройки общения', 'papers/up_by.json': 'список отправленных с телефона документов', 'password_set.json': 'дата последнего пароля',
     'reports/prices_seen.json': 'счётчик цен топлива', 'reports/bmw_faults.json': 'ошибки машины по данным BMW', 'cams/in/settings.json': 'настройки камер', 'cams/in/manual.json': 'ваши камеры', 'cams/in/marks.json': 'отметки о камерах',
+    'tg/out/papers.json': 'список фото из Telegram, которые ждали чтения', 'tg/out/prices.json': 'ответы о ценах из Telegram',
     'mine.json': 'список ваших машин', 'keys.json': 'подключения машин и телефонов', 'phones.json': 'подключения телефонов', 'settings.json': 'настройки сервера', 'MANIFEST.json': 'список файлов архива'
 };
 const FOLDER = { cars: 'поездки и журналы', papers: 'документы', reports: 'отчёты и рекорды', racebox: 'файлы RaceBox', dash: 'приборы', faults: 'ошибки машины', cams: 'камеры', tiles: 'карта', unread: 'отложенные файлы', tg: 'обмен с Telegram', cardata: 'обмен с BMW', keep: 'служебная папка', tmp: 'временные файлы' };
 const clean = (s) => String(s).replace(/[^\x20-\x7e\u0400-\u04ff]/g, '?').slice(0, 100);
 
 function titleOf(path, when) {
-    const s = String(path), rel = (Map1.inner(s) || s).replace(/\/$/, ''), bare = rel.replace(/\.(bad\d*|broken)$|\.broken-\d+$/, ''), of = (car) => (car === '_' ? '' : ' (машина ' + car + ')');
+    const s = String(path), rel = (Map1.inner(s) || s).replace(/\/$/, ''), bare = rel.replace(/\.(bad\d*|broken\d*)$|\.broken-\d+$/, ''), of = (car) => (car === '_' ? '' : ' (машина ' + car + ')');
     const trip = (car, id) => { const t = when ? when(car, id) : null; return (t ? 'поездка ' + t : 'поездка ' + id) + of(car); };
     if (Object.prototype.hasOwnProperty.call(FIXED, bare)) return FIXED[bare];
+    const y = OLDER.exec(bare);
+    if (y) return titleOf(y[1] + '.json') + ', ' + y[2] + ' год';
     let m = /^cars\/([a-z0-9-]+)\/trips\/([A-Za-z0-9-]+)(\/|$)/.exec(bare);
     if (m) return trip(m[1], m[2]);
     if ((m = /^cars\/([a-z0-9-]+)\/logs(\/|$)/.exec(bare))) return 'журнал машины ' + m[1];

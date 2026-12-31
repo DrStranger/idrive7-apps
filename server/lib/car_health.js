@@ -142,7 +142,7 @@ const TH = Object.freeze({
     curKm: 50, curL: 6,     // ... the current one
     series: 200,            // the page's trips ...
     tanks: 24,              // ... and tanks
-    marks: 40,              // changes of the wheels kept in wheels.json
+    marks: 200,             // changes of the wheels in wheels.json (two a year)
     undoMs: 7 * 86400000,   // «Отменить» is offered this long after the button
     before: 10              // trips the button can be put before
 });

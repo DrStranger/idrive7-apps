@@ -184,9 +184,9 @@ the last one; an older app sends the whole file. Headers: `Authorization`, `Cont
 `^[A-Za-z0-9._-]{1,64}$`.
 
 - 201 `{"ok":true,"stored":"20261215T083012345Z_cat_clusters.log.gz"}`; kept as
-  `cars/<car>/logs/<utc>_<name>.gz` (`<utc>`: when it came); the newest five are on `/cars` for download. Kept per car: the
-  newest 400 files, at most 60 MB in all, none older than `RECV_LOGS_DAYS` (30). The oldest go first, at each new one, at the
-  start and once a day; a file with another name is never touched.
+  `cars/<car>/logs/<utc>_<name>.gz` (`<utc>`: when it came); the newest five are on `/cars` for download. Kept per car: 60 MB
+  in at most 2000 files. Only when that room is full the oldest go, at a new one or at the start; no log goes for its age (0.50.0; before:
+  30 days by the server's clock). A file with another name is never touched.
 - 400 `bad_header` (`detail`: the header), 401, 403 `wrong_car` / `pending`, 411, 413, 415, 422 `bad_checksum` /
   `not_gzip`, 429, 503 `busy`, 507: as for segments.
 
@@ -240,7 +240,7 @@ degrees (kept to 6 decimals); `hdg` 0..359 or null; `kmh` 0..400; `kind` `camera
 - 400 `bad_marks` (never), `detail` names the field: `marks` (not JSON, no array, 0 or more than 50), `id`, `t`, `lat`,
   `lon`, `hdg`, `kmh`, `kind`, `k`, `trip`.
 - 411 `length_required` (never), 413 `too_large` (never, `Connection: close`), 415 `bad_content_type` (never).
-- 507 `marks_full` (later, 86400): 2 000 marks already wait for the owner's decision and more than 200 of them are this car's
+- 507 `marks_full` (later, 86400): the list holds 15 000 marks, or 2 000 marks already wait for the owner's decision and more than 200 of them are this car's
   (no car shuts the others out). A mark is named by its car and its `id`: two cars may use one id.
 - 404 `none_yet` (later, 3600) with `RECV_CAMS=off`, and while the server cannot read the marks that it has (0.50.0): nothing is written over them, the car keeps its own.
 - 401 / 403 `pending` / 429 `too_many_failures` / `rate_limited` / 405 (Allow: POST) as above.
@@ -355,7 +355,7 @@ RECV_DATA/cars/<car>/trips/<trip>/seg/SSSSSS.json      its summary: meta, sha, p
                                                        samples only), G-G
 RECV_DATA/cars/<car>/trips/<trip>/seg/SSSSSS~xxxxxxxx.*  another version of the same seq
 RECV_DATA/cars/<car>/trips/<trip>/trip.json            derived, rebuilt from seg/*.json when missing
-RECV_DATA/cars/<car>/logs/<utc>_<name>.gz              app logs: the newest 400, 60 MB, RECV_LOGS_DAYS
+RECV_DATA/cars/<car>/logs/<utc>_<name>.gz              app logs: 60 MB and 2000 files a car, the oldest go when it is full
 RECV_DATA/tmp/                                         writes in progress, emptied at start
 RECV_DATA/cams/in/, cams/tmp-r/                        the receiver's: the owner's camera settings, own records, the car's marks
 RECV_DATA/cams/out/                                    the camera builder's (cams container): caches, the base, the packs, status
@@ -385,7 +385,7 @@ one. Derived views use each seq's first version; variants are kept and counted.
 
 - `cams/` — the camera base. `cams/in/` is written by the receiver: `settings.json` (the owner's modes, sources,
   decisions), `manual.json` (own records), `marks.json` (the car's marks with the car id, time, place, heading, speed,
-  and the owner's decisions; rejected and returned marks older than 180 days are dropped, an accepted one is his camera and stays until he takes it back; at most 2 000 waiting). `cams/out/` is
+  and the owner's decisions; none of them goes by itself, a rejected or a returned one neither; at most 2 000 waiting and 15 000 in all, then the car keeps its new ones). `cams/out/` is
   written by the builder (`cams` container): per-source caches, the merged base per country, the packs (5 newest per
   set), status and summaries for `/cams`. No key, no trip, no password is in `cams/`.
 - `reports/` — the receiver's alone (server/REPORTS.md): per car `index.json`, `<trip>.json` (distance, times, speeds,
@@ -403,7 +403,7 @@ one. Derived views use each seq's first version; variants are kept and counted.
   refused), `out/` (written by the bridge: its status, the bound chat's id, the last 200 sends without their text, `papers.json` and `papers/` with the
   owner's photos and what Claude read there, 60 days). The bot's token and the Claude key are in no file. `in/up/` (written by the receiver): the pages and
   the manifest of a paper sent from the phone app (server/APP.md), as the phone sent them, from «send» until the bridge's job has its own copies or has
-  ended; the bridge reads it and deletes nothing there. Pages that no «send» followed go after 24 hours, a paper the bridge never took after 14 days.
+  ended; the bridge reads it and deletes nothing there. Pages that no «send» followed go after 24 hours when they take half of the room, a paper or words that the bridge never took stay.
   Something said is there too, in his own words and nowhere else, until it is read (server/VOICE.md): leave `tg/in/up` out of a backup.
 - `cardata/` — BMW's helper's exchange with the receiver (server/CARDATA.md): `in/control.json` (three counters), `out/status.json` (the state of the connection, its times, BMW's
   code for the owner while he is asked to approve), `out/state.json` (31 values at most, each with BMW's time; never a place). BMW's tokens are in `bmw-keys/`, outside `RECV_DATA`: the receiver cannot read them.

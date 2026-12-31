@@ -29,6 +29,8 @@
  * The bridge (tg/main.js) has its own memory: control.json `forget` { n, all, ids, cars } tells it what is no more; ids: the sha256 of the
  * ids of messages in tg/out/sent.json (an id has the car and the trip in it, and this file stays); cars: the keys of a car's entries in tg/out/cars.json.
  *
+ * What the server put aside of a broken list (*.bad, *.broken) goes with everything, and with a car what lies in that car's own folders. A copy of a list that holds other
+ * things too, of all papers or marks or of the car's other trips, stays: it may be all there is of them. He deletes it by itself on «Данные» (keep_web.js).
  * unread/ (files that no server can read, KEEP.md) goes with everything; with a car or a trip, what lies under its name there.
  *
  * A trip that goes takes its report, its row in the car's history and its message along. The report of the trip before it is made anew (`calc` 0: the way of an
@@ -44,11 +46,12 @@ const IO = require('./report_io');
 const Files = require('./files');
 const Map1 = require('./keep_map');
 const F = require('./format');
+const Older = require('./older');
 
 const MiB = 1024 * 1024, JSON_MAX = 32 * MiB;
 const CAR_RE = /^[a-z0-9][a-z0-9-]{0,31}$/, TRIP_RE = /^[A-Za-z0-9][A-Za-z0-9-]{5,63}$/;
 const ASKED_RE = /^[0-9a-f]{16}$/;
-const LEFT_MAX = 100;
+const LEFT_MAX = 100, OLDER = new RegExp(Older.RE + '(\\.bad\\d*)?$');
 const shaOf = (s) => crypto.createHash('sha256').update(s).digest('hex');
 const obj = (v) => !!v && typeof v === 'object' && !Array.isArray(v), isN = (v) => Number.isSafeInteger(v) && v >= 0;
 
@@ -86,7 +89,7 @@ function hands(root) {
         return true;
     };
     const h = {
-        root, keep, tmp, at, n, left,
+        root, keep, tmp, at, n, left, go,
         /** null: not there, or no JSON. One that is there and cannot be read is noted: what it names is not removed (until the file itself is). */
         async read(rel) {
             if (!(await way(rel))) return null;
@@ -220,10 +223,10 @@ async function wipeAll(h, now) {
     for (const f of ['answers', 'papers', 'now', 'faults', 'cars']) await h.drop('tg/in/' + f + '.json');
     for (const f of ['prices', 'sent', 'faults', 'cars']) { await h.drop('tg/out/' + f + '.json'); await h.dropBad('tg/out/' + f + '.json'); }
     for (const f of ['papers', 'chat', 'state']) await h.dropBad('tg/out/' + f + '.json');
+    await h.drop('tg/out/.probe.json');
     if (jobs) await h.write('tg/out/papers.json', { v: 1, spent: obj(jobs.spent) ? jobs.spent : {}, papers: [] });
 }
 
-    await h.drop('tg/out/.probe.json');
 /** A list by cars in one file: without this one. */
 async function without(h, rel, car) {
     const v = await h.read(rel);
@@ -258,7 +261,7 @@ async function wipeCar(h, car, asked) {
     await tellBridge(h, false, [], asked);
     // whose is what BMW said? of the car it was last found to be; while that is not known, of the only one there is
     const link = await h.read('reports/bmw_car.json'), whose = obj(link) && typeof link.car === 'string' ? link.car : null;
-    if (whose === null ? !(await others(h, car)).size : whose === car) for (const f of ['bmw_faults', 'bmw_said', 'bmw_car']) { await h.drop('reports/' + f + '.json'); await h.dropBad('reports/' + f + '.json'); }
+    if (whose === null ? !(await others(h, car)).size : whose === car) for (const f of ['bmw_faults', 'bmw_said', 'bmw_car']) { await h.drop('reports/' + f + '.json'); await h.dropBad('reports/' + f + '.json'); if (f === 'bmw_faults') for (const x of await h.names('reports')) if (x.startsWith(f + '.') && OLDER.test(x)) await h.drop('reports/' + x); }
 
     const p = await h.read('papers/index.json');
     if (obj(p) && Array.isArray(p.papers)) {
@@ -276,14 +279,12 @@ async function wipeCar(h, car, asked) {
     }
     await without(h, 'papers/marks.json', car);
     await without(h, 'papers/cards.json', car);
-    for (const f of ['marks', 'cards', 'index']) await h.dropBad('papers/' + f + '.json');
 
     const m = await h.read('cams/in/marks.json');
     if (obj(m) && Array.isArray(m.marks) && m.marks.some((x) => obj(x) && x.car === car)) {
         await h.write('cams/in/marks.json', Object.assign({}, m, { marks: m.marks.filter((x) => !(obj(x) && x.car === car)) }));
         await h.drop('cams/out/marks_view.json');
     }
-    await h.dropBad('cams/in/marks.json');
     const k = await h.read('keys.json');
     if (obj(k) && obj(k.cars)) {
         const cars = Object.assign({}, k.cars), pending = Array.isArray(k.pending) ? k.pending.filter((x) => !(obj(x) && x.car === car)) : [];
@@ -292,12 +293,12 @@ async function wipeCar(h, car, asked) {
     }
     const mine = await h.read('mine.json');
     if (obj(mine) && Array.isArray(mine.cars) && mine.cars.indexOf(car) >= 0) await h.write('mine.json', Object.assign({}, mine, { cars: mine.cars.filter((c) => c !== car) }));
-    for (const f of await h.names('.')) if (/^(keys|mine)\.json\.broken-/.test(f)) await h.drop(f);
     for (const f of ['answers', 'faults', 'cars']) await h.drop('tg/in/' + f + '.json');
     for (const d of ['cars/', 'reports/', 'racebox/', 'dash/']) { await h.drop(d + car); await dropUnread(h, d + car); }
     await dropUnread(h, 'faults/' + car + '.json');
     await h.drop('faults/' + car + '.json');
     await h.dropBad('faults/' + car + '.json');
+    for (const f of await h.names('faults')) if (f.startsWith(car + '.') && OLDER.test(f)) await h.drop('faults/' + f);
     await h.empty('tiles');
 }
 
@@ -313,7 +314,7 @@ async function wipeTrip(h, car, trip) {
         const v = await h.read(dir + f);
         if (obj(v) && Array.isArray(v.trips) && v.trips.some((x) => obj(x) && x.trip === trip)) await h.write(dir + f, Object.assign({}, v, { trips: v.trips.filter((x) => !(obj(x) && x.trip === trip)) }));
     }
-    for (const f of ['health.json', 'tyres.json']) await h.dropBad(dir + f);
+    if (await IO.realDir(h.at('reports', car)) && await Older.any(h.at('reports', car), 'health')) await h.go(dir + 'health.json', () => Older.drop(h.at('reports', car), 'health', (x) => obj(x) && x.trip === trip, { key: (x) => x.trip, year: () => 0, tmp: h.tmp }));
     for (const f of ['records.json', 'state.json']) await h.drop(dir + f);           // made again with the next report
     if (obj(ix) && obj(ix.trips)) {
         const here = new Set(await h.names('cars/' + car + '/trips')), trips = Object.assign({}, ix.trips), sort = (id) => (obj(trips[id]) && Number(trips[id].sort)) || 0;

@@ -2025,7 +2025,7 @@ async function checkApi() {
     const p0 = await apiGet(srvO, '/api/v1/cams?set=rs');
     const m0 = await postMarks(srvO, { marks: [mk({})] });
     const pg = await page(srvO);
-    ok(r.status === 200 && r.json.on === false && r.json.sets.length === 0 && p0.status === 404 && p0.json.error === 'none_yet' && m0.status === 404 && /RECV_CAMS=off/.test(pg.text),
+    ok(r.status === 200 && r.json.on === false && r.json.sets.length === 0 && p0.status === 404 && p0.json.error === 'none_yet' && m0.status === 404 && /Камеры выключены в настройках сервера/.test(pg.text),
         '9 RECV_CAMS=off: index without sets, packs and marks 404 none_yet, the page says so', [r.status, p0.status, m0.status].join(' '));
     await srvO.close();
     let ce = null;
@@ -2148,12 +2148,12 @@ async function checkPage() {
     sm.countries.RS.sources['<b>x</b>'] = 5;
     fs.writeFileSync(path.join(cams, 'out', 'summary.json'), JSON.stringify(sm));
     r = await page(srv);
-    ok(r.text.indexOf('<script>e') < 0 && r.text.indexOf('<img src=x') < 0 && r.text.indexOf('<b>x</b>') < 0 && r.text.indexOf('&lt;img src=x onerror=1&gt;') >= 0 && /ошибка 3 раз подряд/.test(r.text),
+    ok(r.text.indexOf('<script>e') < 0 && r.text.indexOf('<img src=x') < 0 && r.text.indexOf('<b>x</b>') < 0 && r.text.indexOf('&lt;img src=x onerror=1&gt;') >= 0 && /OpenStreetMap, Сербия: источник не дал данных, 3 раза подряд/.test(r.text),
         '10 whatever the builder wrote is escaped (its files are from a less trusted process); errors 3 times in a row shown');
     st.at = srv.clock.now - 20 * 60000;
     fs.writeFileSync(path.join(cams, 'out', 'status.json'), JSON.stringify(st));
     r = await page(srv);
-    ok(/Сборщик камер не отвечает с \d\d\.\d\d \d\d:\d\d\. На сервере: docker compose ps cams; docker compose logs cams/.test(r.text), '10 an old pulse (20 min): «Сборщик камер не отвечает с ...»');
+    ok(/Сборщик камер не отвечает с \d\d\.\d\d \d\d:\d\d\. Камеры в машине работают по прежней базе\. Как исправить: README, раздел «Часть сервера не отвечает»/.test(r.text), '10 an old pulse (20 min): «Сборщик камер не отвечает с ...»');
     fs.writeFileSync(path.join(cams, 'out', 'status.json'), '{broken');
     r = await page(srv);
     ok(r.status === 200 && /Сборщик камер ещё не отвечал/.test(r.text), '10 a broken status.json is a missing one: the page still shows');
@@ -2382,7 +2382,7 @@ async function checkLife() {
         ok(q2.code === 0 && q2.asked === '', '14 ... cut short twice in a row: not again until its term (Croatia: 3 days), however often it restarts', JSON.stringify(q2));
         const srv = await receiver(data);
         const pg = await page(srv);
-        ok(/OSM, Хорватия: сборщик прерывался на этом задании 2 раза подряд/.test(pg.text), '14 ... /cams says the job keeps cutting the builder short');
+        ok(/OpenStreetMap, Хорватия: сборщик прерывался на этом задании 2 раза подряд/.test(pg.text), '14 ... /cams says the job keeps cutting the builder short');
         await srv.close();
         mode = 'ok';
         const q3 = await quiet(T + 4 * 86400000);
@@ -3640,7 +3640,7 @@ async function checkFilesErrors() {
     else {
         const f1 = st().files.scdb, pg1 = await pageNow();
         ok(f1.dir_err === 'unreadable' && f1.state === 'error' && f1.used !== true && cnt() === -1 && pg1.indexOf('SCDB: файлы не прочитаны — см. «Внимание».') >= 0 &&
-            pg1.indexOf('сборщику не хватает прав на чтение data/cams/in/paid/scdb или её файлов: набор не взят, камеры SCDB не используются') >= 0 && pg1.indexOf('в базе 0') < 0,
+            pg1.indexOf('сборщику не хватает прав на чтение ваших файлов: набор не взят, камеры SCDB не используются') >= 0 && pg1.indexOf('в базе 0') < 0,
             '15 B10 the first set with a file the builder may not read: not taken, no «в базе 0», «не хватает прав» with README step 3', JSON.stringify(f1).slice(0, 300));
         fs.chmodSync(path.join(pdir, 'SCDB_Speed_60.asc'), 0o600);
         await pass(); await pass();
@@ -3676,7 +3676,7 @@ async function checkFilesErrors() {
             if (how === 'paid') { fs.renameSync(paid, paid + '.real'); fs.symlinkSync(tgt, paid); } else { fs.renameSync(pdir, pdir + '.real'); fs.symlinkSync(path.join(tgt, 'scdb'), pdir); }
             await pass(); await pass(); await pass();
             const c = outGz(cams, 'src', 'scdb', 'RS.json.gz'), s1 = st().files.scdb, pg = await pageNow();
-            res.push({ how, dir_err: s1.dir_err, used: s1.used, n: cnt(), read777: !!(c && c.records.some((x) => x.id === 'scdb:777')), line: pg.indexOf('data/cams/in/paid/scdb — не обычная папка (ссылка?): файлы не читаются.') >= 0 });
+            res.push({ how, dir_err: s1.dir_err, used: s1.used, n: cnt(), read777: !!(c && c.records.some((x) => x.id === 'scdb:777')), line: pg.indexOf('на месте папки с вашими файлами лежит что-то другое, файлы не читаются.') >= 0 });
             if (how === 'paid') { fs.unlinkSync(paid); fs.renameSync(paid + '.real', paid); } else { fs.unlinkSync(pdir); fs.renameSync(pdir + '.real', pdir); }
         }
         await pass(); await pass();
@@ -3703,7 +3703,7 @@ async function checkFilesErrors() {
         await pass(); await pass(25 * 3600000); await pass();
         const sc = st().files.scdb, euC = packOf(cams, 'europe'), pgC = await pageNow();
         const skipped = { calls, err: sc.err, state: sc.state, used: sc.used, running: sc.running || null, eu: euC && euC.d.n, lic: !!(euC && euC.d.meta.lic.some((l) => l[0] === 'scdb')),
-            line: pgC.indexOf('SCDB: сборщик прервался, читая этот набор (не хватило памяти?): камеры SCDB не используются. Ещё одна попытка — на сервере docker compose restart cams') >= 0,
+            line: pgC.indexOf('SCDB: сборщик прервался, читая этот набор (не хватило памяти?): камеры SCDB не используются. Новый набор файлов сборщик возьмёт сам') >= 0,
             log: B.lines.some((l) => /"ev":"files"[^]*"code":"crashed"/.test(l)) };
         await B.c.close();
         B = await builder(cams, { now: B.clock.now });
@@ -3746,7 +3746,7 @@ async function checkFilesErrors() {
         pL.indexOf('Не взяты: вне 56 стран — 3; плохих строк — 4.') >= 0 && pL.indexOf('страна не определена') < 0 && pL.indexOf('далеко от своих стран') < 0,
         pO.indexOf('SCDB: в наборе больше камер, чем выдержит сборщик (150\u00a0001 при пределе 150\u00a0000): набор не взят, работает прежняя база.') >= 0,
         pC.indexOf('SCDB: в наборе больше камер, чем выдержит сборщик (Польша — 60\u00a0001 при пределе 60\u00a0000): набор не взят, работает прежняя база.') >= 0,
-        pA.indexOf('SCDB: ни один файл не похож на ASC: набор не взят, работает прежняя база.') >= 0 && pU.indexOf('SCDB: файлы не прочитаны (нет прав на чтение): работает прежняя база. На сервере дайте права — README, «Купленная база», шаг 3.') >= 0
+        pA.indexOf('SCDB: ни один файл не похож на ASC: набор не взят, работает прежняя база.') >= 0 && pU.indexOf('SCDB: файлы не прочитаны (нет прав на чтение): работает прежняя база. Как исправить: README, «Купленная база», шаг 3.') >= 0
     ];
     ok(out.every(Boolean), '15 R3 /cams: files found (with their count; read within minutes, also while a pass collects countries: tail F1), no files; the dropped rows named (outside the 56: an old status.json\'s far not named); over the budget (in all, in one country); none like ASC; no read rights',
         JSON.stringify(out) + ' ' + ((pO.match(/SCDB: в наборе[^<]*/) || [''])[0]) + ' ' + ((pC.match(/SCDB: в наборе[^<]*/) || [''])[0]));
@@ -4143,7 +4143,7 @@ async function checkFilesRuleGuards() {
         await B.c.pass();
         const runs2 = B.lines.filter((l) => /"ev":"files"/.test(l) && /"code":"borders"/.test(l)).length;
         Ex = { runs1, runs2, err: sE.files.scdb.err, n: n0(wE.cams), used: sE.files.scdb.used,
-            page: /SCDB: на сервере повреждён или не найден файл границ стран \(server\/cams\/borders\.json\): набор не взят, работает прежняя база\. Обновите сервер заново \(README, «Обновление»\)\./.test(pgE) };
+            page: /SCDB: на сервере повреждён или не найден файл границ стран: набор не взят, работает прежняя база\. Обновите сервер заново \(README, «Обновление»\)\./.test(pgE) };
     } finally { CO.assign = assign0; }
     await B.c.close();
     ok(Ex.runs1 === 1 && Ex.runs2 === 1 && Ex.err === 'borders' && Ex.n === 30 && Ex.used === true && Ex.page,
@@ -4213,7 +4213,7 @@ async function checkFilesRuleCuts() {
         'Montenegro\'s hold of rows that lie in Serbia goes (the rule moved them); country_rule kept HU, one log line (kept 1)', JSON.stringify(A));
     const noteA = (pgA.match(/<p class="muted">Правило стран обновлено: [^<]*<\/p>/) || [''])[0];
     ok(/Пересчитаны без «Принять новое»: Черногория\. Задержанное по старому правилу снято\. Задержанное осталось: Венгрия — в файлах нет большей части прежних камер\.<\/p>$/.test(noteA) &&
-        pgA.indexOf('Источник scdb, Венгрия: было 25, пришло 0 — новое не принято.') >= 0 && pgA.indexOf('Черногория: было') < 0,
+        pgA.indexOf('SCDB, Венгрия: было 25, пришло 0 — новое не принято.') >= 0 && pgA.indexOf('Черногория: было') < 0,
         '15 B22 A /cams: «Задержанное осталось: Венгрия — …» in the rule\'s line, Hungary\'s «Принять новое» still there, Montenegro\'s gone', noteA || pgA.slice(0, 200));
     // B
     const wB = mk();
@@ -4248,7 +4248,7 @@ async function checkFilesRuleCuts() {
         const s2 = outJ(wB.cams, 'status.json');
         Bx = { runs1, runs2: runs - runs1, passErr, files: fl.map((l) => l.status + ':' + (l.code || '') + ':' + (l.why || '')), err1: s1.files.scdb.err, state1: s1.files.scdb.state, rule1: s1.files.scdb.rule,
             hu1: s1.jobs['scdb:HU'] && s1.jobs['scdb:HU'].count, err2: s2.files.scdb.err, rule2: s2.files.scdb.rule, cr2: s2.country_rule, rs: cnt(wB.cams, 'RS'), hu: cnt(wB.cams, 'HU'),
-            page: pgB.indexOf('SCDB: набор взят не весь — не удалось записать в data/cams (кончилось место на диске или нет прав). Ещё попытка — через сутки, с новыми файлами или после docker compose restart cams.') >= 0 };
+            page: pgB.indexOf('SCDB: набор взят не весь — не удалось записать (кончилось место на диске или нет прав). Ещё попытка — через сутки или с новыми файлами.') >= 0 };
     } finally { FSA.writeGzJson = gz0; FD.run = run0; }
     await B.c.close();
     ok(Bx.runs1 === 1 && Bx.passErr === 0 && Bx.files.join() === 'error:write:ENOSPC' && Bx.err1 === 'write' && Bx.state1 === 'error' && Bx.rule1 === undefined && Bx.hu1 === 25 && Bx.page &&
@@ -4439,7 +4439,7 @@ async function checkFilesBuilder() {
     const held = st().jobs['scdb:RS'].held;
     srv.clock.now = B.clock.now;
     pg = (await page(srv)).text;
-    const heldShown = held && /Источник scdb, Сербия: было 33, пришло 12 — новое не принято/.test(pg) && outGz(cams, 'src', 'scdb', 'RS.json.gz').count === 33;
+    const heldShown = held && /SCDB, Сербия: было 33, пришло 12 — новое не принято/.test(pg) && outGz(cams, 'src', 'scdb', 'RS.json.gz').count === 33;
     const fr = await form(srv, '/cams/accept_held', { source: 'scdb', cc: 'RS', held: held ? held.id : 'x' });
     await pass();
     ok(heldShown && msgOf(fr) === 'accepted' && outGz(cams, 'src', 'scdb', 'RS.json.gz').count === 12 && !st().jobs['scdb:RS'].held, '15 B7 a new file with 12 of 33 rows for Serbia: held (the old ones stay), «Принять новое» takes it',
@@ -5123,7 +5123,7 @@ async function checkPoibaseBuilder() {
     const fr = await form(srv, '/cams/accept_held', { source: 'poibase', cc: 'RS', held: held ? held.id : 'x' });
     await pass();
     const nA = packRows(cams).size;
-    ok(held && /Источник poibase, Сербия: было 25, пришло 10 — новое не принято/.test(pgH) && nH === 43 && msgOf(fr) === 'accepted' && nA === 28 && !st().jobs['poibase:RS'].held, '15 Q18 far fewer POIbase points in a new set: held, «Принять новое» takes it', JSON.stringify([held, nH, nA]));
+    ok(held && /POIbase, Сербия: было 25, пришло 10 — новое не принято/.test(pgH) && nH === 43 && msgOf(fr) === 'accepted' && nA === 28 && !st().jobs['poibase:RS'].held, '15 Q18 far fewer POIbase points in a new set: held, «Принять новое» takes it', JSON.stringify([held, nH, nA]));
     const age = [];
     for (const d of [31, 366]) {
         putSet(cams, 'poibase', poiSet(5), B.clock.now, d);
@@ -5528,8 +5528,8 @@ async function checkAudit() {
     const srv = await receiver(data);
     let r = await postMarks(srv, { marks: [mark({ id: 'mark-same01', lat: 44.7, lon: 20.7 })] });
     const ids = () => inFile(cams, 'marks.json').marks;
-    ok(r.status === 201 && ids().map((m) => m.id + ':' + m.state).join(' ') === 'mark-kept01:accepted mark-hide01:accepted mark-same01:pending mark-same01:pending',
-        '17 a mark 400 days old: an accepted camera and a «камеры нет» stay, a rejected and a returned one go', JSON.stringify(ids().map((m) => m.id + ':' + m.state)));
+    ok(r.status === 201 && ids().map((m) => m.id + ':' + m.state).join(' ') === 'mark-kept01:accepted mark-hide01:accepted mark-gone01:rejected mark-gone02:returned mark-same01:pending mark-same01:pending',
+        '17 marks 400 days old: an accepted camera and a «камеры нет» stay, a rejected and a returned one too', JSON.stringify(ids().map((m) => m.id + ':' + m.state)));
     const B = await builder(cams, { endpoints: [ovp.base + '/api/interpreter', ovp.base + '/m2/api/interpreter'] });
     await B.c.pass();
     ok(near(packOf(cams, 'rs').d, 44.6, 20.6) && packOf(cams, 'rs').d.n === 30, '17 ... and both are in the pack: 30 cameras, one hidden, one of his own', packOf(cams, 'rs').d.n);

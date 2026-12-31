@@ -445,6 +445,7 @@ async function run(o, had, redo) {
     server.requestTimeout = REQUEST_MS;
     server.keepAliveTimeout = 65000;
     ctx.patient = patient(server);
+    if (cfg.onFull === 'prune') log.warn('on_full', { msg: 'RECV_ON_FULL=prune deletes nothing any more: when the space is used up new trips are refused, the car keeps them' });
     const live = new Map();                 // the answers under way -> { fin, work: the route's promise }
     const onRequest = (req, res) => {
         inFlight++;
@@ -481,7 +482,6 @@ async function run(o, had, redo) {
     const timer = setInterval(() => {
         keys.maybeSaveUse().catch(() => {});
         store.checkHealth(false).catch(() => {});
-        store.sweepLogs().catch(() => {});
         auth.tick().catch(() => {});
     }, 60000);
     if (timer.unref) timer.unref();

@@ -583,6 +583,7 @@ async function make(ctx) {
         if (!e) return;
         const rows = (await rs.health(car)).rows, tyres = await rs.tyres(car);
         if (rows.some((h) => h.trip === trip)) await rs.saveHealth(car, rows.filter((h) => h.trip !== trip));
+        await rs.dropOlder(car, trip);
         if (tyres.some((h) => h.trip === trip)) await rs.saveTyres(car, tyres.filter((h) => h.trip !== trip));
         const trips = Object.assign({}, ix.trips), sort = (id) => trips[id].sort || 0;
         delete trips[trip];
@@ -633,7 +634,7 @@ async function make(ctx) {
             if (kept.why !== 'missing') await rs.setHealthAside(car);
         }
         const rows = Health.put(kept.rows, Health.rowOf(trip, sort, v.start, v.end, res.health));
-        await rs.saveHealth(car, Health.cut(rows));
+        await rs.growHealth(car, rows, trip);
         const said = Health.walk(rows, undefined, marks).facts, known = historyFrom(ix, car, trip);
         const facts = sort > known ? undefined : said.get(trip);
         const waits = (h) => { const e = ix.trips[h.trip]; return !!(e && e.health_wait); };       // computed before the rows it needed
@@ -844,7 +845,6 @@ async function make(ctx) {
             spent = Date.now() - t1;
         }
         if (!closed) await serial(() => papers.sweep());
-        if (!closed && await rs.oldBad()) log.info('report_papers', { kind: 'broken', result: 'old' });
         await serial(() => fuelNotes(counted()));
         if (!closed) await serial(() => pay.step());
         if (!closed) await serial(() => pay.refresh()).catch((e) => log.warn('report_price', { result: 'error', reason: e.code || 'error' }));

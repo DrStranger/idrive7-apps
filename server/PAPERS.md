@@ -147,7 +147,7 @@ folder: it writes, renames and removes nothing in it.
   id into `papers/uploads.json` and only then removes the manifest and the pages (`handed`, before and after the new jobs of every look at `out/papers.json`). When it has failed, the pages go first into `papers/unread/<n>-<i>.<ext>` with `<n>.json` (when, why, his note):
   «Документы» on the site shows them under «Не прочитано» until he deletes them there, with «удали» in the chat or by the upload's id in the app (APP.md). Until the manifest is gone the bridge never cuts that job
   (`tidy`): a manifest without a job means «never taken», so nothing is taken twice and nothing paid twice, but for a list of the bridge that was lost («A broken list»). A crash on either side leaves files that the next look or sweep
-  removes; pages that no «send» followed go after 24 hours. A paper that the bridge never took stays; words that it never took go after 14 days. His words about a record that was said go as soon as the bridge has the job, as before (VOICE.md).
+  removes; pages that no «send» followed go after 24 hours, and only when they take half of the room. A paper or words that the bridge never took stay. His words about a record that was said go as soon as the bridge has the job, as before (VOICE.md).
 - **The bounds.** At most 20 jobs of the app wait (of the 200); the manifests past that stay where they are, and the receiver refuses new papers. The month has one limit for
   the app and the chat, `RECV_CLAUDE_USD`; once it is reached the receiver takes no new paper from the app (by `status.json`), and the phone keeps it until the next month. In the chat the limit is told only when a photo from there waits too.
   His words and added pages from the app count as papers in all of this.
@@ -253,14 +253,14 @@ held against the wordings that the docs give, in memory, and nothing but one wor
 
 - **Bounds.** `bills` (3) of a job and the price in `spent` are saved **before** the request and taken back only by an answer that says it was not billed: a crash loop counts too much, never too little. A try that
   cost nothing never ends a job. `tries` is saved before every try too and held at 6 by every one that comes back: only crashes one after another bring it to 8, the end.
-- **How long.** A job waits up to 14 days, and 35 once he was told of the month's limit, his corrections of that photo too: they are read in the next month. Then «Так и не вышло прочитать…». A paper from the app has no such end: it is nowhere else. A folder that takes no page (`disk`) is no try and no fault of the page's.
+- **How long.** A job waits for as long as it takes, from the chat, from the app or said: no clock ends it (0.50.0). When 200 wait, or are read and not taken by the receiver yet, a new one is not taken and he is told. A folder that takes no page (`disk`) is no try and no fault of the page's.
 - **A rest** (`money`, `account`, `key`, `model`; `limit`: the month's own) uses up no try. The owner is told why once for all that wait; `knows` in a job lists the reasons he was told of, none is said twice for it. A restart ends a rest (new settings), and so does the
   next month for `limit`. A job that was refused for money goes behind the others when the rest is over: a guard, should the refusal be its own after all.
 - Failures are told by the bridge itself, for a day; what was read is answered by the receiver, through the queue. A correction that could not be read gets «Поправку не вышло прочитать, напишите её ещё раз ответом на то же
   сообщение»: the paper itself stands, and a photo sent again would be a second one. When nothing of that photo was ever read, he is asked for the photo again.
 - **A list that the disk does not give** (no rights, an I/O error) is no broken one: nothing is taken, written, renamed or removed, `status.json` says `on: false` (so the phone keeps its papers), a photo in the chat gets «не могу сохранить…», and it is tried again every minute.
-- **A broken list.** An `out/papers.json` that is broken at the start becomes `papers.json.bad` (the last one is kept). A new list begins with the month's money from `status.json`; he is told once «Список фото, которые
-  ждали чтения, на сервере повреждён. Если я на какое-то не ответил, пришлите его ещё раз». While the `.bad` is there, pages of no job stay until their paper is deleted or 60 days pass.
+- **A broken list.** An `out/papers.json` that is broken at the start becomes `papers.json.bad`, or `.bad2`, ... when there is one: over no older copy. A new list begins with the month's money from `status.json`; he is told once «Список фото, которые
+  ждали чтения, на сервере повреждён. Если я на какое-то не ответил, пришлите его ещё раз». While the `.bad` is there, pages of no job stay until their paper is deleted, or he deletes the broken list on «Данные».
   The papers of the phone app are not lost with the list: a hand-over that still stands in `in/up` becomes a job of the new list (the phone has no copy any more, so reading
   again is the safer side). The price: one that the lost list had read already, with the hand-over not removed yet (the receiver does that when it has filed the paper, seconds later; longer
   only while it is down), is read and paid a second time, inside `bills` and the month, and filed a second time if the first reading had been filed.
@@ -384,16 +384,16 @@ the date: «осталось 14 650 км и 2 дня», «срок сегодн�
 
 ```
 data/tg/out/papers.json          T  { v: 1, spent: { '202612': 1.24 }, papers: [job], lost? }   the newest 60 jobs, up to 200 the receiver has not taken; lost: begun anew, he is still to be told
-data/tg/out/papers.json.bad      T  the last one that could not be read at a start («A broken list»)
-data/tg/out/papers/<n>-<i>.<ext> T  the pages, n the paper's first job, i from 1, ext by the bytes: jpg png webp gif pdf; gone 60 days after they came
+data/tg/out/papers.json.bad      T  one that could not be read at a start («A broken list»), then .bad2, ...: until he deletes it on «Данные»
+data/tg/out/papers/<n>-<i>.<ext> T  the pages, n the paper's first job, i from 1, ext by the bytes: jpg png webp gif pdf; gone 60 days after they came, once the receiver has its own copies
 data/tg/in/papers.json           R  { v: 1, seen: n, gone: [n] }                            taken over; deleted by the owner
 data/tg/in/up/<id>-<i>.<jpg|pdf> R  a page of a paper from the phone app, as the phone sent it (0600; the folder 0700); the bridge only reads here
 data/tg/in/now.json              R  { v: 1, papers: [{ n, last, pages, note, list: [{ k, paper, typed: [field] }] }] }     how the papers stand that he changed by hand, or that a correction from the app is under way for; at most 100 photos, 3 MiB
 data/tg/in/up/<id>.json          R  { v: 1, id, at, note, pages: [{ ext, size }], of?, k?, said?, say? }  the manifest, written last: the hand-over. Removed by the receiver, the manifest first. say: { text, at, tz, me, recent, cars, mine }, the only place of his words; said: a correction of a record that was said (then v: 2)
-data/papers/unread/              R  <n>-<i>.<jpg|pdf> and <n>.json { v: 1, n, up, at, why, note, of }: papers from the app that could not be read, until he deletes them
-data/papers/uploads.json         R  { v: 1, ups: [{ id, at, say?, bad?, set? }] }                  the ids whose hand-over was removed: 60 days, at most 2000 (say: true, something said: counted apart); uploads.json.bad: the last broken one
+data/papers/unread/              R  <n>-<i>.<jpg|pdf> and <n>.json { v: 1, n, up, at, why, note, of, said? }: papers from the app that could not be read, until he deletes them; said: true, no page: words of which no record could be made, in note
+data/papers/uploads.json         R  { v: 1, ups: [{ id, at, say?, bad?, set? }] }                  the ids whose hand-over was removed: 60 days, at most 2000 (say: true, something said: counted apart); uploads.json.bad: a broken one
 data/papers/up_by.json           R  { v: 1, by: { id: phone } }                                    whose the papers on their way and those of the last day are (APP.md «Several phones»)
-data/papers/me.json              R  { v, tone, adapt, asked, loose, lines, grown, ids, salt, seen }     how he is talked to and what is remembered of him (VOICE.md); me.json.bad: the last broken one
+data/papers/me.json              R  { v, tone, adapt, asked, loose, lines, grown, ids, salt, seen }     how he is talked to and what is remembered of him (VOICE.md); me.json.bad: a broken one
 data/tg/out/status.json          T  papers: { on, why: null | 'no_key' | 'key' | 'model' | 'money' | 'limit', month_usd, limit_usd, month_n, say: true }     say: this bridge knows what to do with something said; the receiver takes none without it
 data/tg/in/faults.json           R  { v: 1, series: 'F40' | null, ask: ['<address>:<CODE>'] }: the codes to explain, 60 at most
 data/tg/out/faults.json          T  { v: 1, dict: { '<address>:<CODE>': { at, ru: '…' | null, text, care, src, part?, next? } }, bills, tries, next, why }: 1000 at most, the oldest go
@@ -401,8 +401,8 @@ data/tg/out/faults.json          T  { v: 1, dict: { '<address>:<CODE>': { at, ru
 data/tg/in/cars.json             R  { v: 1, ask: [{ key: '<16 hex>', card: { make, model, series, engine, year, power, turbo, gear, awd, kw } }] }: the cards to ask about; only with RECV_CLAUDE_CARS=on
 data/tg/out/cars.json            T  { v: 1, cars: { <key>: { at, of: { power, gear, awd }, rows: { <row>: { km, months, none, why: 'engine' | 'drive' } } } }, bills, tries, next, why, bad: { <key>: n } }: 500 at most, the oldest go. rows {}: asked, nothing to be believed
                                     status.json also has cars: as faults
-data/papers/index.json           R  { v: 1, seen, done: [n], gone: [n], papers: [record] }  the receiver's alone; index.json.bad: the last broken one
-data/papers/marks.json           R  { v: 1, cars: { <car>: marks } }                       his marks in the table of the car's state (HEALTH.md); marks.json.bad: the last broken one
+data/papers/index.json           R  { v: 1, seen, done: [n], gone: [n], papers: [record] }  the receiver's alone; index.json.bad: a broken one
+data/papers/marks.json           R  { v: 1, cars: { <car>: marks } }                       his marks in the table of the car's state (HEALTH.md); marks.json.bad: a broken one
 data/papers/files/<n>-<i>.<ext>  R  its copies of the pages, until the paper is deleted
 ```
 
@@ -442,7 +442,7 @@ Behind the login like the rest (API.md):
   answer»), else the network's; req: its request id, for Anthropic's support; ms, pages, tries), once at the start for a setting that was not understood (why `setting`, name), `tg_cmd` with kind `paper`, or `other` for a video or a voice.
   An error's own text is never logged: it can quote the request. `tg_faults`: a question about fault codes: result `ok`, `refused`, `bad` (an answer of no use), `lost`, `again` or `error`, `n` codes, `left` those that no page explains; never a code.
 - Receiver: `report_papers` (n, kind `photo`, `correction`, `added`, `site`, `page`, `say` (something said), `edit` (typed in the app) or `ok` (confirmed; n: how many), result `saved`, `deleted`, `gone`, `late`, `empty`, `skip` or `error`, why, reason); for the hand-overs of the app's papers
-  kind `upload` with result `handed` (filed, or put aside), `old` (taken back by the owner, or something said that the bridge never took, removed after 14 days) or `error` (reason); and `app_upload` and `app_paper`, a line a request of the app (APP.md «Never logged»).
+  kind `upload` with result `handed` (filed, or put aside), `old` (taken back by the owner, or a paper that waited) or `error` (reason); and `app_upload` and `app_paper`, a line a request of the app (APP.md «Never logged»).
   Never an upload's id, its note or a file's name, on either side, nor a word of what was said or how long it was.
 
 `docker compose logs tg | grep tg_paper` is the place to look when photos wait and the owner sees no reason: for a `status` 400 `code` says it: `workspace` (the key's scope), `retention`, `limit`, `credit`, or the part of our request that was

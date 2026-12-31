@@ -283,7 +283,7 @@ An empty account, a model that is not there: the paper **is** taken and waits li
 | what | bound |
 |---|---|
 | a JPEG / a PDF / pages / the note / the «send» body | 4 MiB / 15 MiB / 10, a PDF only alone / 500 characters / 4096 bytes; the bridge checks again (7 MB a picture, 8000 pixels a side, 60 000 tokens a PDF) |
-| pages in flight | one a phone, two in all; a body is streamed to the disk, never held in memory. One whose body stops coming for 60 s is cut off (nothing kept, the slot free): a phone's path may die without a word. One that keeps coming has 10 minutes (0.50.0; before: the server's 120 s and a bare 400), then 429 `busy` |
+| pages in flight | one a phone, two in all; a body is streamed to the disk, never held in memory. One whose body stops coming for 60 s is cut off (nothing kept, the slot free): a phone's path may die without a word. One that keeps coming has 15 minutes (0.50.0; before: the server's 120 s and a bare 400), then 429 `busy` |
 | «send», `paper/say` and `say` in flight | one a phone, two in all: each takes a turn in the one queue that also makes the trips' messages |
 | «send» and `paper/say` | 30 in any 24 hours, all phones together; counted from the server's own files, so a restart resets nothing |
 | `say` | 60 in any 24 hours, counted the same way and apart; 1000 characters, 16 KiB |
@@ -291,11 +291,11 @@ An empty account, a model that is not there: the paper **is** taken and waits li
 | changes by hand (`paper/ok`, `set`, `say`, `delete`, `me`, `health/mark`) | 60 a minute a phone; in memory |
 | `tg/in/up` | 256 MiB and 400 files |
 | free disk | `RECV_MIN_FREE` + 512 MiB |
-| pages that no «send» followed / words that the bridge never took | removed after 24 hours / after 14 days; a paper stays until it is read or he deletes it |
+| pages that no «send» followed / papers and words that the bridge never took | the oldest of over 24 hours go when `tg/in/up` is half full (the phone has them yet) / stay until they are read or he deletes them |
 | Claude | 3 billed requests a paper; the month under `RECV_CLAUDE_USD`, one limit for the app and the bot |
 | the list of all papers (`papers/index.json`) | 28 MiB; corrections by hand stop at 20 MiB, so a new paper always has room |
 | a known id / a failed row | 60 days / 7 days |
-| the proxy | 16 MB for `/api/app/v1/upload/page` (`Caddyfile`; an own nginx: README), 2 MB for every other path; 120 s a request, a page 10 minutes |
+| the proxy | 16 MB for `/api/app/v1/upload/page` (`Caddyfile`; an own nginx: README), 2 MB for every other path; 120 s a request, a page 15 minutes |
 
 So a phone's key in the wrong hands can at most: change and delete the papers (the photos with them; only the server's backup brings those back), add 30 a day and 60 things said (to be deleted in the app or on the
 site; nothing in Telegram tells of them), read what is remembered of him and change it, use up the month's limit (a receipt is 3 to 7 cents), fill 256 MiB, and keep the owner's own phone from sending until that phone is taken away on «Машины».

@@ -588,7 +588,7 @@ async function checkMany() {
     await look();
     is([!!told(n7), recOf(n7).files], [true, []], '4 a photo that is gone: the record without it');
 
-    // the newest 2000 records
+    // a full list: the new one waits, none of the old goes for it
     await srv.close();
     const ix = index(), many = Array.from({ length: Papers.KEEP }, (v, i) => ({ id: (i + 1) + '-1', n: i + 1, k: 1, last: i + 1, car: CAR, at: T0 - 90 * DAY, note: null, files: [(i + 1) + '-1.jpg'], paper: wash, re: null, refuel: null }));
     fs.writeFileSync(file('papers', 'index.json'), JSON.stringify(Object.assign(ix, { papers: many })));
@@ -596,7 +596,13 @@ async function checkMany() {
     fs.writeFileSync(file('papers', 'files', '2-1.jpg'), JPG);
     await start();
     const n8 = await send(wash);
-    is([index().papers.length, index().papers[0].id, !!recOf(n8), index().gone, exists(file('papers', 'files', '1-1.jpg')), exists(file('papers', 'files', '2-1.jpg'))], [Papers.KEEP, '2-1', true, [1], false, true], '4 the oldest record goes with its photo');
+    is([index().papers.length, index().papers[0].id, !!recOf(n8), index().gone, exists(file('papers', 'files', '1-1.jpg')), exists(file('papers', 'files', '2-1.jpg'))], [Papers.KEEP, '1-1', false, [], true, true], '4 the list is full: none of it goes');
+    ok(/полон/.test((await data()).message || ''), '4 ... and the page says so', (await data()).message);
+    await srv.close();
+    fs.writeFileSync(file('papers', 'index.json'), JSON.stringify(Object.assign(index(), { papers: index().papers.slice(1) })));
+    await start();
+    await look();
+    is([index().papers.length, !!recOf(n8), (await data()).message], [Papers.KEEP, true, null], '4 ... room is made: it is filed, and the page is quiet');
     await checkCut();
 }
 
@@ -722,8 +728,8 @@ async function checkCrashes() {
     await start();
     await look();
     is([index().papers.map((x) => x.id), exists(file('papers', 'index.json.bad')), queue(/^paper-/).length, prices().length, pages().length], [[n + '-1'], true, 0, 1, 1], '5 index.json broken: made again without an answer to an old photo, the broken one is kept');
-    const days = require('../server/lib/bad_files.js').KEEP_MS / DAY, words = (await data()).message, said = 'Копия хранится ' + days + ' дней, потом удаляется';
-    is([JSON.stringify(words).includes(said), (await RC.get(srv, '/papers')).text.includes(said)], [true, true], '5 ... and both pages say for how long');
+    const words = (await data()).message, said = 'Повреждённая копия лежит, пока вы сами не удалите её на странице «Данные»';
+    is([JSON.stringify(words).includes(said), (await RC.get(srv, '/papers')).text.includes(said)], [true, true], '5 ... and both pages say that it stays');
     const n2 = await send(paper({ title: 'Новый' }));
     ok(!!told(n2), '5 ... the next photo has its answer');
     await srv.close();
@@ -868,9 +874,10 @@ async function checkPage() {
 
     const state = async (st) => { if (st) out('status.json', st); else fs.unlinkSync(file('tg', 'out', 'status.json')); const x = (await data()).state; return [x.on, x.why, x.month, x.seen]; };
     const why = (w, on) => ({ on: true, at: NOW, papers: { on: on !== false, why: w, month_usd: 10.004, limit_usd: 10, month_n: 1 } });
+    const how = '. Как исправить: README, раздел «Чеки по фото: ключ Claude по шагам»';
     is([await state(why('no_key', false)), await state(why('key')), await state(why('model')), await state(why('money')), await state(why('limit')), await state(why('<b>'))], [
-        [false, 'не задан ключ Claude (RECV_CLAUDE_KEY)', null, true], [true, 'ключ Claude не подошёл, проверьте RECV_CLAUDE_KEY на сервере', '10 $ из 10 $', true], [true, 'модель Claude недоступна этому ключу', '10 $ из 10 $', true],
-        [true, 'на счёте Claude кончились деньги или упёрлись в лимит', '10 $ из 10 $', true], [true, 'лимит на этот месяц исчерпан (RECV_CLAUDE_USD)', '10 $ из 10 $', true], [true, null, '10 $ из 10 $', true]
+        [false, 'не задан ключ Claude' + how, null, true], [true, 'ключ Claude не подошёл' + how, '10 $ из 10 $', true], [true, 'модель Claude недоступна этому ключу', '10 $ из 10 $', true],
+        [true, 'на счёте Claude кончились деньги или упёрлись в лимит', '10 $ из 10 $', true], [true, 'лимит на этот месяц исчерпан', '10 $ из 10 $', true], [true, null, '10 $ из 10 $', true]
     ], '8 why no photos are read');
     is([await state({ on: true, at: NOW }), await state({ on: false, why: 'no_token', at: NOW, papers: { on: true, why: null, month_usd: 'x', limit_usd: 10 } }), await state({ on: true, at: NOW, papers: { on: true, why: null, month_usd: -1, limit_usd: {} } }), await state(null)],
         [[false, null, null, true], [false, 'Telegram выключен', null, true], [true, null, null, true], [false, null, null, false]], '8 ... an older bridge, Telegram off, numbers that are none, no bridge at all');
@@ -881,8 +888,7 @@ async function checkPage() {
     ok((await RC.get(srv, '/papers')).text.indexOf('Чтение фото: мост Telegram не отвечает. За месяц 10 $ из 10 $. Подробности на странице <a href="/tg">Telegram</a>.') > 0, '8 ... on the old page too, with the way to «Telegram»');
     // (the new page is not run here: what its source must say)
     const src = fs.readFileSync(path.join(ROOT, 'server', 'web', 'src', 'pages', 'papers.tsx'), 'utf8'), steps = src.slice(src.indexOf('const steps'), src.indexOf('if (bind)'));
-    ok(/Billing пополните баланс \(от 5 \$\)[\s\S]*Create key\)\. Scope — одно рабочее пространство, не Organization[\s\S]*RECV_CLAUDE_KEY=…[\s\S]*docker compose up -d/.test(steps), '8 the steps on the new page name the balance and the scope of the key', steps);
-    ok(/\.why\?\.includes\('RECV_CLAUDE_KEY'\) && <span[^>]*>Чтобы читать новые, задайте RECV_CLAUDE_KEY/.test(src) && src.split('Чтобы читать новые').length === 2, '8 ... and it asks for the key only when that is what is missing');
+    ok(/Billing пополните баланс \(от 5 \$\)[\s\S]*Create key\)\. Scope — одно рабочее пространство, не Organization[\s\S]*README, раздел «Чеки по фото: ключ Claude по шагам»/.test(steps), '8 the steps on the new page name the balance and the scope of the key', steps);
     out('status.json', why('money'));
     out('sent.json', { v: 1, sent: [{ id: 'paper-' + f, at: NOW, ok: true, mid: 9 }] });
     const tg = (await RC.get(srv, '/ui/api/tg')).json;

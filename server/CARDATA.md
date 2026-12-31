@@ -159,7 +159,7 @@ data/faults/<car>.json        R  the same as the car read it itself, with the un
                                  behind drops nothing of them (0.50.0), a broken one is kept as <file>.bad
 data/dtc/in/                  O  the owner's: dtc_db.pack, diagnostic-full.ru.json («The owner's own texts»); data/dtc/ru.idx is ours, made from them
 bmw-keys/                     mounted into cardata alone, as /keys; not under data/: neither the receiver nor the backup has it
-  keep.json                   C  0600: the tokens, the account's number, the VIN, our container's id, the pending code, the ledgers. keep.json.bad: a broken one, for 60 days
+  keep.json                   C  0600: the tokens, the account's number, the VIN, our container's id, the pending code, the ledgers. keep.json.bad: a broken one, until «Отключить BMW»
   tmp/                        C
 ```
 

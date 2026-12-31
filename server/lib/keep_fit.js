@@ -29,6 +29,7 @@ const Price = require('./fuel_price');
 const Faults = require('./faults');
 const CarFaults = require('./faults_car');
 const RaceBox = require('./racebox');
+const Older = require('./older');
 const Dash = require('./dash_store');
 const Cams = require('../cams/sound');
 const { CAR_RE } = require('./format');
@@ -39,8 +40,11 @@ const UPS_MAX = 2000;          // (report_uploads.js upKnownMax)
 /** Files of a kind that their writer keeps no more of: [the path; what its groups say is counted by itself, how many]. The lists of these are in memory, and a page shows each. */
 const COUNTS = [
     [/^racebox\/([^/]+)\/[^/]+\/info\.json$/, 300], [/^dash\/([^/]+)\/u_[a-z0-9]{6}\.json$/, Dash.ALL_MAX], [/^dash\/([^/]+)\/u_[a-z0-9]{6}\.(sent)\.json$/, Dash.ALL_MAX],
-    [/^dash\/([^/]+)\/old\/(u_[a-z0-9]{6})\.\d+\.json$/, 2 * Dash.OLD_MAX], [/^papers\/(unread)\/\d+\.json$/, UNREAD_MAX],           // (what a cut-off «Отправить» left over goes with the next one)
+    [/^dash\/([^/]+)\/old\/(u_[a-z0-9]{6})\.\d+\.json$/, Dash.REV_MAX],
+    [/^papers\/(unread)\/\d+\.json$/, UNREAD_MAX],
+    [new RegExp('^(reports/[^/]+/health|reports/[^/]+/prices|reports/bmw_faults|faults/[^/.]+)' + Older.RE.replace('(', '(?:') + '$'), 100]
 ];
+const OLDER = (s) => new RegExp('^' + s + Older.RE + '$');
 const KiB = 1024, MiB = 1024 * KiB;
 const FILE_MAX = 64 * MiB, HEAVY = 32 * MiB, HELD = 48 * MiB;
 const UPS = S.obj({ v: S.is(1), ups: S.list(S.obj({ id: S.str(32, UP_RE), at: S.whole(0, S.TIME_MAX) }, { say: S.yes, bad: S.yes, set: S.yes }), UPS_MAX) }), MINE = S.obj({ v: S.is(1), cars: S.list(S.str(32, CAR_RE), MINE_MAX) }), SEEN = S.obj({ v: S.is(1), n: S.whole(0, Number.MAX_SAFE_INTEGER) });          // (how far it was: keep_in.js counts it again)
@@ -59,8 +63,11 @@ const KINDS = [
     [/^reports\/[^/]+\/wheels\.json$/, 4 * MiB, true, (v) => Report.wheels(v)], [/^reports\/[^/]+\/prices\.json$/, 4 * MiB, true, (v) => Price.soundFile(v)],
     [/^reports\/([^/]+)\/state\.json$/, 4 * MiB, true, (v, m) => Report.state(v, m[1])], [/^reports\/([^/]+)\/records\.json$/, 4 * MiB, true, (v, m) => Report.records(v, m[1])],
     [/^reports\/[^/]+\/index\.json$/, 32 * MiB, true, (v) => Report.index(v)], [/^reports\/[^/]+\/health\.json$/, 32 * MiB, true, (v) => Report.health(v)], [/^reports\/[^/]+\/tyres\.json$/, 32 * MiB, true, (v) => Report.tyres(v)],
-    [/^reports\/([^/]+)\/([^/]+)\.json$/, 512 * KiB, false, (v, m) => Report.report(v, m[1], m[2])],
-    [/^faults\/([^/]+)\.json$/, 512 * KiB, true, (v, m) => CarFaults.soundFile(v, m[1])],
+    [/^reports\/([^/]+)\/([^/.]+)\.json$/, 512 * KiB, false, (v, m) => Report.report(v, m[1], m[2])],
+    // the years of what did not fit into a list any more (older.js): no page opens one
+    [OLDER('reports/[^/]+/health'), 8 * MiB, false, Older.sound(Report.healthRow)], [OLDER('reports/[^/]+/prices'), 8 * MiB, false, Older.sound(Price.sound)],
+    [OLDER('reports/bmw_faults'), 8 * MiB, false, Older.sound(Faults.leftSound)], [OLDER('faults/[^/.]+'), 8 * MiB, false, Older.sound(Faults.leftSound)],
+    [/^faults\/([^/.]+)\.json$/, 512 * KiB, true, (v, m) => CarFaults.soundFile(v, m[1])],
     [/^racebox\/([^/]+)\/([^/]+)\/info\.json$/, 256 * KiB, true, (v, m) => RaceBox.infoSound(v, m[1], m[2])], [/^racebox\/[^/]+\/[^/]+\/summary\.json$/, 8 * MiB, false, (v) => RaceBox.summarySound(v)],
     [/^dash\/[^/]+\/index\.json$/, 256 * KiB, false, (v) => Dash.soundFile('index', v)], [/^dash\/[^/]+\/(u_[a-z0-9]{6})\.sent\.json$/, 256 * KiB, false, (v, m) => Dash.soundFile('sent', v, m[1])],
     [/^dash\/[^/]+\/(u_[a-z0-9]{6})\.json$/, 256 * KiB, false, (v, m) => Dash.soundFile('draft', v, m[1])], [/^dash\/[^/]+\/old\/(u_[a-z0-9]{6})\.(\d+)\.json$/, 256 * KiB, false, (v, m) => Dash.soundFile('old', v, m[1], Number(m[2]))],

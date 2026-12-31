@@ -1189,7 +1189,6 @@ function start(opts) {
     async function pass() {
         mendClock();
         dropped(null);
-        if (seldom('bad:keep', HOUR)) await Bad.old(keys, ['keep.json'], now());       // a broken one is kept for 60 days
         if (st.dirty && now() - st.dirtyAt >= RETRY_SAVE) { st.dirtyAt = now(); await saveKeep(); }
         const k = st.keep, ctl = await readControl();
         if (ctl) {

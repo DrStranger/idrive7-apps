@@ -50,6 +50,8 @@ const REPORT = S.obj({}, {
 
 const index = (v) => S.isObj(v) && v.v === 1 && INDEX(v);
 const health = (v) => S.isObj(v) && v.v === 1 && S.list(ROW, Health.TH.keep)(v.trips) && Health.clean(v.trips).length === v.trips.length;
+/** A row of the history in a file of its year (older.js). */
+const healthRow = (r) => ROW(r) && Health.clean([r]).length === 1;
 const tyres = (v) => S.isObj(v) && S.list(TYRE, C.TH.tyreHist)(v.trips);
 const state = (v, car) => S.isObj(v) && v.car === car && S.obj({ trip: TRIP }, LAST)(v);
 /** (car_health.js keeps no more than so many changes of the wheels) */
@@ -58,4 +60,4 @@ const wheels = (v) => S.isObj(v) && v.v === 1 && S.list(WHEEL, Health.TH.marks)(
 const records = (v, car) => S.isObj(v) && v.v === 1 && (v.car === undefined || v.car === car) && RECORDS(v);
 const report = (v, car, trip) => S.isObj(v) && v.v === 1 && (v.car === undefined || v.car === car) && (v.trip === undefined || v.trip === trip) && REPORT(v);
 
-module.exports = { RUNS_INDEX, RUNS_INDEX_LAST, index, health, tyres, state, records, wheels, report };
+module.exports = { RUNS_INDEX, RUNS_INDEX_LAST, index, health, healthRow, tyres, state, records, wheels, report };

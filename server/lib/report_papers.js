@@ -76,7 +76,7 @@ const Shape = require('./shape');
 const { PAGE_RE, UP_RE } = require('./report_store');
 
 const HOUR = 3600000, DAY = 86400000;
-const KEEP = 2000;              // records kept
+const KEEP = 2000;              // records in the list (300 papers are a big owner's: a hundred a year for twenty years)
 const GONE_KEEP = 500;          // deleted ones remembered: the bridge forgets its jobs sooner
 const FILE_KEEP = 300;          // jobs looked at in the bridge's file (it keeps under 200)
 const WAIT_DAYS = 30;           // a fuel paper waits this long for its refuel
@@ -354,7 +354,8 @@ function make(o) {
                 const rec = { id: 'paper-' + x.last, odo: x.refuel.odo, lo: x.refuel.lo, t: x.refuel.t, litres: isNum(r.litres) ? r.litres : null, more: !!r.more, value: j.value, per: j.per, cur: j.cur, at: x.at, doc: x.id };
                 next = next.filter((p) => p !== typed).concat([typed ? Object.assign(rec, { typed }) : rec]);
             }
-            next = Price.clean(next);
+            next = Price.clean(next).slice(-Price.KEEP);
+            await rs.forgetPrices(car, gone);
             if (JSON.stringify(next) !== JSON.stringify(was)) await rs.savePrices(car, next);
         }
         stale = false;
@@ -362,13 +363,16 @@ function make(o) {
 
     /* ---------------- the records ---------------- */
 
-    /** Saves the records, the newest KEEP; roots: photos whose last record went; edit: by his hand (report_store.js savePapers). */
+    /**
+     * Saves the records; roots: photos whose last record went; edit: by his hand (report_store.js savePapers). None makes room for another: with KEEP of them a new one
+     * is not filed and waits where it is, with the bridge or handed over, and «Документы» says that the list is full. Rejects 'papers_full'.
+     */
     async function save(papers, roots, edit1) {
-        const all = await rs.papers(), list = papers.slice().sort((a, b) => a.n - b.n || a.k - b.k), kept = list.slice(-KEEP);
-        const cut = list.slice(0, -KEEP).map((x) => x.n).filter((n, i, a) => a.indexOf(n) === i && !kept.some((x) => x.n === n));
+        const all = await rs.papers(), list = papers.slice().sort((a, b) => a.n - b.n || a.k - b.k);
+        if (list.length > KEEP && list.length > all.papers.length) { rs.papFull = true; throw Object.assign(new Error('papers: full'), { code: 'papers_full' }); }
+        if (list.length < all.papers.length) rs.papFull = false;
         stale = true;
-        await rs.savePapers(Object.assign({}, all, { papers: kept, gone: all.gone.concat(roots || [], cut).slice(-GONE_KEEP) }), edit1);
-        if (cut.length) await tidy();
+        await rs.savePapers(Object.assign({}, all, { papers: list, gone: all.gone.concat(roots || []).slice(-GONE_KEEP) }), edit1);
     }
 
     /** The pages of the deleted ones go. Only theirs: with index.json lost, the photos are all that is left. */
@@ -589,7 +593,7 @@ function make(o) {
     async function removeUnread(id, all) {
         const up = UP_RE.test(id) ? id : null, n = up ? null : parseInt(id, 10), r = await jobs(), is = (x) => (up ? x.up === up : x.n === n);
         const j = r.list.find(is), kept = (await rs.unread()).find(is), of = j ? j.n : kept ? kept.n : null;
-        if (all.papers.some((x) => x.n === (of || n) || (up && x.up === up)) || (j && (j.say || !j.up || j.state === 'read' || (j.state === 'new' && j.fix)))) return { code: 'nopaper', table: null };
+        if (all.papers.some((x) => x.n === (of || n) || (up && x.up === up)) || (j && !kept && (j.say || !j.up || j.state === 'read' || (j.state === 'new' && j.fix)))) return { code: 'nopaper', table: null };
         if (!of) {
             if (!r.ok) return { code: 'error', table: null };                      // (it may be there: nothing is said of it now)
             return { code: up && o.dropUp && await o.dropUp(up) ? 'deleted' : 'nopaper', table: null };

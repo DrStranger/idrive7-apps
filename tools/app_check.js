@@ -327,7 +327,7 @@ async function checkReview() {
     await start();
     await drive('g1h2j3k4', NOW, [1000, 1005]);
     const u = await phones();
-    is([(await api('state', a.k)).status, (await pair('ABCD-EFGH', key())).status, u.unread, /phones\.json/.test(u.message), (await RC.formPost(srv, '/phones/open', {})).headers.location, (await phones()).code], [503, 503, true, true, '/cars?m=unread', null], '6 phones.json not readable: the car uploads, the phones are told to wait');
+    is([(await api('state', a.k)).status, (await pair('ABCD-EFGH', key())).status, u.unread, /список телефонов.*README, раздел «Нет доступа к файлам»/.test(u.message) && !/\.json|data\//.test(u.message), (await RC.formPost(srv, '/phones/open', {})).headers.location, (await phones()).code], [503, 503, true, true, '/cars?m=unread', null], '6 phones.json not readable: the car uploads, the phones are told to wait');
     fs.chmodSync(file('phones.json'), 0o600);
     await srv.close();
     is(fs.readFileSync(file('phones.json')).equals(was), true, '6 ... and nothing is written over it');
@@ -750,7 +750,7 @@ async function checkUpMonth() {
     is((await rowsOf(a.k)).map((x) => [x.id, x.state, x.text]), [[id, 'waiting', MONTH]], '7 ... the one taken before waits for the next month, and says so');
     is([(await upSend(a.k, { id, pages: 1 })).status, (await upPage(a.k, id, 1, jpg('again'))).status], [200, 200], '7 ... and a known one is never refused');
     reader({ month_usd: 10, why: 'limit' });
-    is([(await appPapers(a.k)).send.why, (await appPapers(a.k)).state.why, /RECV_CLAUDE_USD/.test((await RC.get(srv, '/ui/api/papers')).json.state.why)], [MONTH, MONTH, true], '7 ... also in `state`; the site goes on naming the setting');
+    is([(await appPapers(a.k)).send.why, (await appPapers(a.k)).state.why, /лимит на этот месяц исчерпан/.test((await RC.get(srv, '/ui/api/papers')).json.state.why)], [MONTH, MONTH, true], '7 ... also in `state`, and on the site');
 }
 
 async function checkUpBridge() {
@@ -843,7 +843,13 @@ async function checkUpOld() {
     const never = await paper(a.k), mine = [never + '-1.jpg', never + '.json'];
     mtime(never + '-1.jpg', NOW - 30 * DAY);
     await start.hook.sweep();
-    is(upDir(), mine.concat([young + '-1.jpg']).sort(), '7 a sweep: a page that no «send» followed goes after 24 hours, a younger one and a sent paper\'s stay');
+    is(upDir(), mine.concat([young + '-1.jpg', orphan + '-1.jpg']).sort(), '7 a sweep: a page that no «send» followed stays while there is room, however old');
+    const more = Array.from({ length: 210 }, () => upId());
+    more.forEach((id, i) => { fs.writeFileSync(upFile(id + '-1.jpg'), 'x'); mtime(id + '-1.jpg', NOW - 25 * HOUR - (i + 1) * MIN); });
+    await start.hook.sweep();
+    const rest = upDir().filter((f) => mine.concat([young + '-1.jpg']).indexOf(f) < 0);
+    is([upDir().length, mine.concat([young + '-1.jpg']).every((f) => upDir().indexOf(f) >= 0), rest.indexOf(more[209] + '-1.jpg'), rest.indexOf(orphan + '-1.jpg') >= 0], [200 + 1, true, -1, true], '7 ... with half of the room taken the oldest of a day go, down to that half; a younger one and a sent paper\'s stay');
+    more.concat(orphan, young).forEach((id) => fs.rmSync(upFile(id + '-1.jpg'), { force: true }));
     NOW = sent + 15 * DAY;
     reader();
     await start.hook.sweep();
@@ -853,16 +859,18 @@ async function checkUpOld() {
     await start.hook.sweep();
     is([no1, upDir(), ups()], [500, mine, []], '7 ... also while the bridge\'s list cannot be read; and then nobody says «deleted» of what may be in it');
     fs.unlinkSync(file('tg', 'out', 'papers.json'));
-    // something said is no paper: that one still goes after 14 days
+    // something said is as good as a paper: there is no other copy of it either
     const spoken = upId();
     fs.writeFileSync(upFile(spoken + '.json'), JSON.stringify({ v: 1, id: spoken, at: NOW - 15 * DAY, note: null, pages: [], say: { text: 'x', at: NOW - 15 * DAY, tz: ZONE } }));
     await start.hook.sweep();
     await start.hook.sweep();
-    const saidGone = upDir().indexOf(spoken + '.json') < 0;
+    const saidThere = upDir().indexOf(spoken + '.json') >= 0;
+    fs.rmSync(upFile(spoken + '.json'));
+    await start.hook.sweep();
     await pp(a.k, 'paper/delete', { id: never });
-    ok(saidGone, '7 something said that the bridge never took goes after 14 days, as before', upDir());
+    ok(saidThere, '7 something said that the bridge never took stays, as a paper does', upDir());
     const again = await upSend(a.k, { id: never, pages: 1 });
-    is([upDir(), ups(), again.status, again.json.known, await rowsOf(a.k)], [[], [spoken, never], 200, true, []], '7 he deletes it: it goes, and its id is still known');
+    is([upDir(), ups(), again.status, again.json.known, await rowsOf(a.k)], [[], [never], 200, true, []], '7 he deletes it: it goes, and its id is still known');
     ok(LOGS.some((l) => /"ev":"report_papers"/.test(l) && /"kind":"upload"/.test(l) && /"result":"old"/.test(l)), '7 ... and the log says so');
     NOW = sent + 60 * DAY;
     await start.hook.sweep();
@@ -1216,6 +1224,11 @@ async function checkSaid() {
     is(Object.keys(ends).map((why) => ends[why]).concat(w1, w2, w3).map((id) => (all.find((x) => x.id === id) || {}).kind || null), ['memory', 'question', 'harm', null, null, null, 'other', null, null], '9 ... what was understood and answered says so (`kind`), what could not be read or waits has none');
     ok(all.every((x) => 'kind' in x === (x.kind !== undefined)) && all.filter((x) => x.pages).every((x) => !('kind' in x)), '9 ... and a document never has one');
     ok(!fs.readdirSync(file('tg', 'queue')).some((x) => /^paper-/.test(x)), '9 ... of all this nothing in Telegram');
+    // the words that came to nothing: the phone has forgotten them, so they lie on the site until he deletes them. Those that were understood are nowhere
+    const heap = (await RC.get(srv, '/ui/api/papers')).json.unread || [], lost = fs.readdirSync(file('papers', 'unread')).map((f) => readJ(file('papers', 'unread', f)));
+    is([lost.map((x) => x.up).sort(), lost.every((x) => x.said === true && typeof x.note === 'string' && x.note.length > 0), heap.filter((x) => x.said).length, heap.every((x) => x.pages.length === 0 && /не вышло записать/.test(x.why))], [[w2, ends.refused, ends.long, ends.answer].sort(), true, 4, true], '9 ... and what nobody could make a record of is on «Документы», word for word');
+    const del1 = await RC.formPost(srv, '/papers/delete', { id: heap[0].id });
+    is([/m=deleted/.test(del1.headers.location), ((await RC.get(srv, '/ui/api/papers')).json.unread || []).length, fs.readdirSync(file('papers', 'unread')).length], [true, 3, 3], '9 ... each goes by his press');
 
     // words about it, in the app: a correction, whose manifest says that no paper is behind it
     const c = sayId();
@@ -1224,7 +1237,7 @@ async function checkSaid() {
     j2.result = PaperLib.clean({ papers: [{ kind: 'service', title: 'Химчистка салона', pages: [], date: '2026-12-13', total: 12000, currency: 'RSD', said: ['total'] }] }, NOW).papers;
     await bridge();
     const p2 = await onePaper(a.k, p.id);
-    is([p2.total, p2.said, p2.note, p2.busy, p2.line, withWords().filter((f) => f.indexOf(w3) < 0 && !/up\//.test(f))], ['12 000 дин', b.id, 'пятно на сиденье', null, null, []], '9 ... corrected: it still names what was said and has its note, the line of the first reading is gone');
+    is([p2.total, p2.said, p2.note, p2.busy, p2.line, withWords().filter((f) => f.indexOf(w3) < 0 && !/up\/|papers\/unread\//.test(f))], ['12 000 дин', b.id, 'пятно на сиденье', null, null, []], '9 ... corrected: it still names what was said and has its note, the line of the first reading is gone');
 
     // a paper is no thing said, and the other way round
     const id = await filed(a.k), f = await onePaper(a.k, id);

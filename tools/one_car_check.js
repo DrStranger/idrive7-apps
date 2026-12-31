@@ -9,7 +9,7 @@
  *   1. One segment unpacked at a time (lib/turn.js): two bodies of 16 MiB unpacked at once do not end a receiver with the container's memory; who
  *      waits, who is told to come back, and that a car's retry then stores the same file.
  *   2. The space: a segment's summary has a size, one car cannot use up the others' part, one alone has all of it.
- *   3. RECV_ON_FULL=prune: for the cap only, only trips of the car that sends, none when it would not help.
+ *   3. RECV_ON_FULL=prune, which deleted trips by itself until 0.49: no trip goes, whatever fills the space.
  *   4. A clock that ran years ahead is no clock: such a trip is not the newest, its report does not hold the car's state.
  *   5. The places of the pairing list are shared by networks.
  */
@@ -228,12 +228,12 @@ async function checkSpace() {
 
 async function checkPrune() {
     const cap = 8 * MiB, dir = tmpDir(), s = await start(dir, { maxBytes: cap }, { RECV_ON_FULL: 'prune' });
+    ok(LOGS.some((l) => /"ev":"on_full"/.test(l)), '3 RECV_ON_FULL=prune: the log says that it deletes nothing any more');
     for (let i = 0; i < 20; i++) await send(s, A, 'trip-old' + (10 + i), 0, { off: NOW - (40 - i) * DAY });
     const mine = tripsOf(dir, A), st = [];
-    for (let i = 0; i < 25; i++) st.push((await RC.upload(s, KEY[B], wide(B, 'trip-b' + (10 + i), 2000, 60))).status);
-    const left = tripsOf(dir, B);
-    is([st.every((x) => x === 201), tripsOf(dir, A)], [true, mine], '3 a car fills the cap: its uploads are taken, not one trip of the other car goes');
-    ok(left.length > 0 && left.length < 25 && left[left.length - 1] === 'trip-b34' && s.store.used <= cap * 1.1, '3 ... its own oldest go', left.join() + ' ' + s.store.used / cap);
+    for (let i = 0; i < 25; i++) st.push(await RC.upload(s, KEY[B], wide(B, 'trip-b' + (10 + i), 2000, 60)));
+    const taken = st.filter((x) => x.status === 201).length, no0 = st[st.length - 1];
+    is([taken > 2 && taken < 25, no0.status, carDoes(no0), tripsOf(dir, A), tripsOf(dir, B).length], [true, 507, 'full', mine, taken], '3 a car fills its part: then it is refused as with «refuse» and keeps its files, and not one trip goes, its own oldest neither');
     await s.close();
 
     // another program fills the disk

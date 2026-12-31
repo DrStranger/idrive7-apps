@@ -360,7 +360,7 @@ async function checkOff() {
     s.doc(pdf());
     await until(() => s.tg.said().length >= 3);
     await s.quiet();
-    ok(s.tg.said().join('|') === [T.off, T.off, T.off].join('|') && /RECV_CLAUDE_KEY/.test(T.off), '2 no key: said so for a photo, once for an album, for a file', s.tg.said());
+    ok(s.tg.said().join('|') === [T.off, T.off, T.off].join('|') && /README, раздел «Чеки по фото/.test(T.off) && !/RECV_/.test(T.off), '2 no key: said so for a photo, once for an album, for a file', s.tg.said());
     ok(!s.jobs().length && !s.tg.of('getFile').length && !s.cl.reqs.length, '2 ... no job, no download, not one request to Claude');
     ok(JSON.stringify(s.status()) === JSON.stringify({ on: false, why: 'no_key', month_usd: 0, limit_usd: 10, month_n: 0, say: true }), '2 ... status.json says no_key', s.status());
     const m = await s.sent('paper-1700000000000');
@@ -743,6 +743,7 @@ async function checkBroken(how) {
     await s.b.close();
     const names = fs.readdirSync(pages).sort(), text = fs.readFileSync(f, 'utf8');
     if (how === 'cut') fs.writeFileSync(f, text.slice(0, 200));
+    const older = bad + '2';
     if (how === 'twice') { fs.writeFileSync(bad, 'an older one'); fs.writeFileSync(f, 'null'); }
     if (how === 'half') { fs.renameSync(f, bad); }                                                      // broken at the start before, and died there
     s.tg.script.sendMessage = Array(3).fill({ status: 500 });                                          // Telegram is not there at first
@@ -757,17 +758,21 @@ async function checkBroken(how) {
     await until(() => s.jobs().length === 1 && s.last().state === 'read' && SAID.slice(n0).indexOf(T.lost) >= 0);
     NOW += 2 * MIN;
     await s.quiet();
-    ok(fs.existsSync(bad) && fs.readFileSync(bad, 'utf8') === { cut: text.slice(0, 200), twice: 'null', half: text }[how] && names.length === 2 && names.every((x) => fs.existsSync(path.join(pages, x))), '7 ... the old list is kept beside, with its pages', fs.readdirSync(s.out));
+    ok(fs.existsSync(bad) && fs.readFileSync(bad, 'utf8') === { cut: text.slice(0, 200), twice: 'an older one', half: text }[how] && (how !== 'twice' || fs.readFileSync(older, 'utf8') === 'null') && names.length === 2 && names.every((x) => fs.existsSync(path.join(pages, x))), '7 ... the old list is kept beside, over no older one, with its pages', fs.readdirSync(s.out));
     ok(SAID.slice(n0).join('|') === T.money + '|' + T.lost && !('lost' in s.disk()) && s.status().month_usd === 6.022, '7 ... he is told once, new photos are read', { said: SAID.slice(n0), st: s.status() });
-    // the pages go with their paper, or by their age
+    // the pages go with their paper, or once he has deleted the broken list on «Данные»; by no age
     fs.writeFileSync(path.join(s.dir, 'in', 'papers.json'), JSON.stringify({ v: 1, seen: 1, gone: [parseInt(names[0], 10)] }));
     NOW += MIN;
     await until(() => !fs.existsSync(path.join(pages, names[0])));
     const kept = fs.existsSync(path.join(pages, names[1])), age = (T0 - 61 * DAY) / 1000;
     fs.utimesSync(path.join(pages, names[1]), age, age);
+    NOW += 400 * DAY;
+    await s.quiet();
+    const aged = fs.existsSync(path.join(pages, names[1])) && fs.existsSync(bad);
+    for (const x of [bad, older]) fs.rmSync(x, { force: true });
     NOW += 2 * MIN;
     await until(() => !fs.existsSync(path.join(pages, names[1])));
-    ok(kept && fs.readdirSync(pages).join() === s.last().pages[0].name, '7 ... they go when he deletes the paper, or after 60 days', fs.readdirSync(pages));
+    ok(kept && aged && fs.readdirSync(pages).join() === s.last().pages[0].name, '7 ... they go when he deletes the paper, or the broken list; a year alone takes none', fs.readdirSync(pages));
     await s.end();
     NOW = t;
 }
@@ -793,10 +798,10 @@ async function checkLocked() {
     const shut = [s.status().on, fs.readdirSync(path.join(s.out, 'papers')).sort().join() === pages, fs.existsSync(f + '.bad'), s.cl.reqs.length - reqs];
     fs.chmodSync(f, 0o600);
     ok(JSON.stringify(shut) === '[false,true,false,0]' && fs.readFileSync(f, 'utf8') === text, '7 papers.json that cannot be read now: status «off», no page goes, nothing is renamed, written or asked', shut);
-    const back = await until(() => s.status().on === true && s.jobs().length === 2 && s.jobs()[1].state === 'failed');
+    const back = await until(() => s.status().on === true && s.jobs().length === 2 && s.jobs()[1].state === 'read');
     s.photo();
     ok(back && await until(() => s.jobs().length === 3 && s.last().state === 'read') && SAID.slice(n0).indexOf(TG.TEXTS.nofile) >= 0, '7 ... readable again: the same list goes on without a restart; a photo of meanwhile was not taken, and he was told', s.jobs().map((j) => [j.state, j.why]));
-    ok(SAID.slice(n0).indexOf(T.lost) < 0 && s.jobs()[1].state === 'failed', '7 ... nobody is told that it is broken; a photo of the chat still ends after 14 days', SAID.slice(n0));
+    ok(SAID.slice(n0).indexOf(T.lost) < 0 && s.jobs()[1].state === 'read', '7 ... nobody is told that it is broken; the photo that waited is read, two months later too', SAID.slice(n0));
     await s.end();
     NOW = t;
 }
@@ -1388,19 +1393,19 @@ async function checkKeep() {
     ok(s.jobs().some((j) => j.n === 503), '12 a number: over the last one and the receiver\'s seen, none that a price has', s.jobs().slice(-1));
     NOW = t;
     await s.end();
-    // a wait of 14 days is the longest
+    // it waits for as long as it takes
     const z = await scene();
     await z.start();
     z.cl.read.push(...Array(400).fill(err(402, 'billing_error')));
     z.photo();
     await until(() => z.tg.said().length === 1);
-    NOW += 14 * DAY;
+    NOW += 400 * DAY;
     await z.quiet();
-    const still = z.last().state;
-    NOW += 1;
-    await until(() => z.last().state === 'failed');
-    await until(() => z.tg.said().length === 2);
-    ok(still === 'new' && z.last().why === 'tries' && z.tg.said()[1] === T.tries && !z.last().tries, '12 a job waits for the money 14 days at most, then it is told', { still, j: z.last() });
+    const still = z.last().state, said = z.tg.said().length;
+    z.cl.read.length = 0;
+    NOW += 2 * HOUR;
+    await until(() => z.last().state === 'read');
+    ok(still === 'new' && said === 1 && z.last().state === 'read', '12 a job waits for the money for as long as it takes, more than a year here, and is read then', { still, said, j: z.last() });
     // a failure is told when Telegram is back, and not after a day
     NOW += HOUR;                                                        // the rest is over
     z.cl.read.length = 0;

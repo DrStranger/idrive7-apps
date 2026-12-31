@@ -18,8 +18,7 @@
  *
  * Disk: the bytes under cars/ are counted at start and on every write. full() says when RECV_MAX_BYTES is reached,
  * or a car has used up its part of it (capWhy), or the file system has less than RECV_MIN_FREE left; then the
- * receiver answers 507 and deletes nothing, unless
- * RECV_ON_FULL=prune (prune(): the oldest trips of the car that sends go; for the cap, never for a full disk).
+ * receiver answers 507 and deletes nothing: only he deletes a trip.
  *
  * Copies: a car may have two apps that record (Cat Clusters and Cat Link), and both may have recorded one drive. T.copies() tells it from the
  * boot and the car's own clock (nearly all of it is in the longer one too); such a trip's view has `copy`: the id of the trip that is counted instead. It is found from what lies there each
@@ -43,8 +42,6 @@ const DIR_MODE = 0o700;
 const FILE_MODE = 0o600;
 const JSON_MAX = 64 * 1024 * 1024;
 
-const DAY = 86400000;
-
 const pad6 = (n) => String(n).padStart(6, '0');
 /** The time in a log's file name: 20261215T083012345Z, so the names sort by it. */
 const logStamp = (ms) => new Date(ms).toISOString().replace(/[-:.]/g, '');
@@ -64,7 +61,6 @@ class Store {
         this.index = new Map();          // 'car/trip' -> { car, trip, view, jsonBytes, spans (trips.js bootSpans) }
         this.stale = new Set();          // cars whose copies are to be found again
         this.logs = new Map();           // car -> bytes of its logs
-        this.logsAt = 0;                 // the last sweepLogs()
         this.used = 0;                   // bytes under cars/
         this.statfs = { at: 0, free: null };
         this.health = { ok: false, why: 'starting', at: 0 };
@@ -160,7 +156,6 @@ class Store {
                 if (r.ok) trips++;
             }
         }
-        this.logsAt = this.cfg.now();
         this.health = { ok: true, why: null, at: this.cfg.now() };
         await this.checkHealth(true);
         return { trips, rebuilt, removed, used: this.used };
@@ -373,33 +368,6 @@ class Store {
         return this.health;
     }
 
-    /**
-     * RECV_ON_FULL=prune, for the cap and the part of a car near it (capWhy; a full disk is filled by something else, and what we delete may free nothing): the oldest
-     * trips (by start) of this very car go, except the one it is sending, until there is room for it and a tenth of its trips' bytes is gone.
-     * None goes when all of them would not make room. -> how many went.
-     */
-    async prune(car, exceptTrip, cars) {
-        const list = Array.from(this.index.values()).filter((e) => e.car === car && e.trip !== exceptTrip)
-            .sort((a, b) => a.view.sortKey - b.view.sortKey);
-        const size = (e) => e.view.bytes + e.jsonBytes, own = list.reduce((a, e) => a + size(e), 0), most = (this.usedBy().get(car) || { trips: 0 }).trips;
-        if (this.capWhy(car, cars, own)) return 0;
-        let n = 0, freed = 0;
-        for (const e of list) {
-            if (freed >= most / 10 && !this.capWhy(car, cars)) break;
-            const key = e.car + '/' + e.trip;
-            await this.withLock(key, async () => {
-                await fsp.rm(this.tripDir(e.car, e.trip), { recursive: true, force: true });
-                this.used -= size(e);
-                freed += size(e);
-                this.index.delete(key);
-                this.stale.add(e.car);
-            });
-            this.log.warn('pruned', { car: e.car, trip: e.trip, bytes: e.view.bytes });
-            if (++n >= 1000) break;
-        }
-        return n;
-    }
-
     /* ---------------- segments ---------------- */
 
     /** The sha256 (hex) of a stored segment: of the file, not what its summary says (it decides whether the car may forget its own). null when it is not there. */
@@ -492,13 +460,6 @@ class Store {
     /** `copy` in the views of the cars where a trip came, grew or went. */
     findCopies() {
         if (!this.stale.size) return;
-    /** The same as a stream, for a download. Only a plain file. */
-    async openSegGz(car, trip, seq) {
-        const file = this.segPath(car, trip, seq, null, 'csv.gz'), fh = await fsp.open(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0)).catch((e) => { if (e.code === 'ENOENT') return null; throw e; });
-        if (!fh) return Buffer.alloc(0);                         // (no segment: it is left out)
-        if (!(await fh.stat()).isFile()) { await fh.close(); return Buffer.alloc(0); }
-        return fh.createReadStream({ highWaterMark: 65536 });
-    }
         const of = new Map();
         this.index.forEach((e) => { if (this.stale.has(e.car)) { if (!of.has(e.car)) of.set(e.car, []); of.get(e.car).push(e); } });
         this.stale.clear();
@@ -531,6 +492,13 @@ class Store {
     }
 
     readSegGz(car, trip, seq) { return Files.read(this.segPath(car, trip, seq, null, 'csv.gz')); }
+    /** The same as a stream, for a download. Only a plain file. */
+    async openSegGz(car, trip, seq) {
+        const file = this.segPath(car, trip, seq, null, 'csv.gz'), fh = await fsp.open(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0)).catch((e) => { if (e.code === 'ENOENT') return null; throw e; });
+        if (!fh) return Buffer.alloc(0);                         // (no segment: it is left out)
+        if (!(await fh.stat()).isFile()) { await fh.close(); return Buffer.alloc(0); }
+        return fh.createReadStream({ highWaterMark: 65536 });
+    }
     readSegSummary(car, trip, seq) { return this.readJson(this.segPath(car, trip, seq, null, 'json')); }
 
     /** The index: every trip's view, newest first. */
@@ -555,8 +523,8 @@ class Store {
     }
 
     /**
-     * What is kept of a car's logs: the newest logsKeep files, logsMaxBytes in all, none over RECV_LOGS_DAYS old by the time in
-     * its name. The oldest go; a file whose name is not a log's stays, and is not counted. Then the bytes are counted again.
+     * What is kept of a car's logs: the newest logsKeep files, logsMaxBytes in all. The oldest go, by the names, and none for its age: a clock
+     * that ran years ahead once took all of them away; a file whose name is not a log's stays, and is not counted. Then the bytes are counted again.
      * Inside withLogs().
      */
     async pruneLogs(car) {
@@ -566,23 +534,15 @@ class Store {
             const st = await fsp.stat(path.join(this.logDir(car), f)).catch(() => null);
             if (st && st.isFile()) files.push({ f, bytes: st.size });
         }
-        const before = logStamp(this.cfg.now() - this.cfg.logsDays * DAY);
         let n = files.length, sum = files.reduce((a, x) => a + x.bytes, 0), kept = 0, gone = 0;
         for (const x of files) {
-            const go = n > this.cfg.logsKeep || sum > this.cfg.logsMaxBytes || x.f < before;
+            const go = n > this.cfg.logsKeep || sum > this.cfg.logsMaxBytes;
             if (go && await fsp.unlink(path.join(this.logDir(car), x.f)).then(() => true, () => false)) gone++; else kept += x.bytes;
             if (go) { n--; sum -= x.bytes; }
         }
         this.used += kept - (this.logs.get(car) || 0);
         this.logs.set(car, kept);
         if (gone) this.log.info('app_logs_pruned', { car, n: gone, bytes: kept });
-    }
-
-    /** Once a day, for a car that sends nothing any more (receiver.js, every minute). */
-    async sweepLogs() {
-        if (this.cfg.now() - this.logsAt < DAY) return;
-        this.logsAt = this.cfg.now();
-        for (const car of await this.carsOnDisk()) await this.withLogs(car, () => this.pruneLogs(car));
     }
 
     /** [{ name, bytes }] newest first. */

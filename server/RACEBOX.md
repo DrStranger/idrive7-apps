@@ -128,7 +128,7 @@ The folder of a file is made in `tmp/` and renamed into its place whole (0.50.0)
 at the start (`racebox_file`), and the same file sent again takes its place. One whose `info.json` cannot be read now is never replaced or deleted: `error`.
 
 Folders 0700, files 0600; JSON through `files.js writeAtomic`. Not counted in `RECV_MAX_BYTES` (the trips' cap); an
-upload is refused when the disk has less than `RECV_MIN_FREE` + 40 MiB free. A pruned trip leaves its RaceBox files:
+upload is refused when the disk has less than `RECV_MIN_FREE` + 40 MiB free. A deleted trip leaves its RaceBox files:
 their match drops it at the next sweep. The same bytes twice for a car is «уже загружен»; the same session for
 another car is that car's own file.
 
