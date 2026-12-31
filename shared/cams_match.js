@@ -33,24 +33,27 @@
  * way); unknown: r in [-8, +25] m ([-25, +8] in left-hand traffic), along down by 2 m at least from the first fix that
  * saw it in that window (2 fixes at least: any fix rate). The nearest by along is captured; a capture holds
  * while |r| <= 60, the angle <= 70, the heading within 90 deg of the one at capture and along <= L + 200 (L: the longer
- * of the lead at capture and now's: hard braking drops nothing; else 'lost' on 2 fixes), and r within 30 m once nearer than 150 m (else 'parallel' on 2 fixes); along <= -15 m is 'passed' (a
- * section's start: 'sec-in'); a candidate nearer by 50 m on two fixes 'switch'es. Muted: 1 s after 'lost' or 'parallel'
- * while still ahead (a roundabout, an S-bend: then captured again by the strict rules), 120 s once not, 30 s after 'passed'; a zone's approach lost mutes only its approach ('in' is still taken once the car is
- * inside); a turn of more than 120 deg lifts a mute. A kind switched off or a country no longer warned of (the
- * settings, a new index) ends what is shown of it at once (recheck: no count, no mute).
+ * of the lead at capture and now's: hard braking drops nothing; else 'lost' on 2 fixes), and r within 30 m once nearer
+ * than 150 m (else 'parallel' on 2 fixes); along <= -15 m is 'passed' (a section's start: 'sec-in'); a candidate nearer
+ * by 50 m on two fixes 'switch'es. Muted: 1 s after 'lost' or 'parallel' while still ahead (a roundabout, an S-bend:
+ * then captured again by the strict rules), 120 s once not, 30 s after 'passed'; a zone's approach lost mutes only its
+ * approach ('in' is still taken once the car is inside); a turn of more than 120 deg lifts a mute. A kind switched off
+ * or a country no longer warned of (the settings, a new index) ends what is shown of it at once (recheck: no count, no
+ * mute).
  * Between fixes (tick) along shrinks by the odometer (Vehicle2 integrated on the monotonic clock; a value of 3 km/h or
  * more not renewed for 2 s, or none, stops it); no fix for 2 s: a search once a second at the place dead reckoned from
  * the last fix (heading kept), up to 1 000 m and 120 s; no fix for 120 s or 2 000 m: 'lost-nofix' (no mute). With the very
  * last fix off the camera's road the capture is 'lost' where the fix before it has the camera 15 m behind (tick).
- * Sections: 'sec-in' (also of a start passed while another camera just before it was held), then the average over the odometer and the time; 'sec-done' within 60 m of the end once it is
- * behind, or 100 m past its length by the odometer with the end behind and no farther than driven since + 200 m (2 fixes:
- * a tunnel, an end point beside the road); 'sec-noend' past 1.5 times its length; 'sec-left' when the distance to the end
- * grows 200 m over its best and over what is left to drive for 60 s. Serbia's unofficial toll sections (unofficial, with a corridor) are never captured: a ticket instead, from the
- * plaza where the car came in to the one where it went out (a plaza passed: nearer than 100 m, at 60 km/h or less at
- * least once while within 50 m of it, then beyond 150 m: slow traffic on the main road beside an interchange's plaza is
- * no passage); another plaza at least 1 km on closes it ('sec-done') and opens the
- * next ('sec-next'); 4 h, 600 km or 30 minutes with neither a fix nor the odometer: 'sec-noend'. Its average shows
- * after 2 km.
+ * Sections: 'sec-in' (also of a start passed while another camera just before it was held), then the average over the
+ * odometer and the time; 'sec-done' within 60 m of the end once it is behind, or 100 m past its length by the odometer
+ * with the end behind and no farther than driven since + 200 m (2 fixes: a tunnel, an end point beside the road);
+ * 'sec-noend' past 1.5 times its length; 'sec-left' when the distance to the end grows 200 m over its best and over what
+ * is left to drive for 60 s. Serbia's unofficial toll sections (unofficial, with a corridor) are never captured: a
+ * ticket instead, from the plaza where the car came in to the one where it went out (a plaza passed: nearer than 100 m,
+ * at 60 km/h or less at least once while within 50 m of it, then beyond 150 m: slow traffic on the main road beside an
+ * interchange's plaza is no passage); another plaza at least 1 km on closes it ('sec-done') and opens the next
+ * ('sec-next'); 4 h, 600 km or 30 minutes with neither a fix nor the odometer: 'sec-noend'. Its average shows after 2
+ * km.
  * Zones (t 4): a stretch with a direction ('ahead' to its start, 'in' with what is left by the odometer since 'in'; out
  * past its length + 50 m; in its first 200 m off it sideways max(60, 0.15 s) or 70 deg from its direction on 2 fixes,
  * after that a sharp turn, more than 60 deg in the last 100 m, or more than 120 deg from its direction: its line is the

@@ -60,11 +60,12 @@
  * A pack 200: Content-Length (at most 2 MiB, the body that long), X-Sha256, the memory check (rss + 2 gz + 64 n + 1 MiB
  * <= 176 MiB), the files, .loading, the scanner on the same Buffer (16 MiB of text, 250 000 rows), its set, at least one
  * country in its header; then it replaces the base in use whole (the built-in one too), once the matcher is free (10
- * minutes at most, but never inside an average-speed section: 'cams: swap waited <s> s'). The rows the car drops itself: a country not in the pack's header, a
- * country off (the live index's modes over the header's), a zone country's non-zone rows, mobile rows where the country
- * forbids them, Italy's mobile rows while the pack's sources name it_bz (South Tyrol's posts of the day: mobile police),
- * and all of Italy while it_bz is named and Italy is «Только зона» on the server (the posts would come as zones: note
- * 'it_bz_zone'). A kind switched off or a country's mode changed ends at once what is shown of it (the matcher's recheck).
+ * minutes at most, but never inside an average-speed section: 'cams: swap waited <s> s'). The rows the car drops itself:
+ * a country not in the pack's header, a country off (the live index's modes over the header's), a zone country's
+ * non-zone rows, mobile rows where the country forbids them, Italy's mobile rows while the pack's sources name it_bz
+ * (South Tyrol's posts of the day: mobile police), and all of Italy while it_bz is named and Italy is «Только зона» on
+ * the server (the posts would come as zones: note 'it_bz_zone'). A kind switched off or a country's mode changed ends at
+ * once what is shown of it (the matcher's recheck).
  * The log ('[cams]' by main.js): the lines of the contract §K.8 only; never a coordinate, a key, the limit or kind of a
  * camera over time, the car's country, an ETag, the key or the server's address. Errors once per 10 minutes per kind.
  * Nothing here throws to a caller, into a timer, a stream or a SOME/IP handler. Plain Node 8 (8.16.2), core modules only.
