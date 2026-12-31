@@ -144,6 +144,12 @@ The original README follows, its app sections changed to this fork's one app.
 
 Pick a theme and a layout on the center screen, or let each follow the SPORT / COMFORT / ECO PRO buttons with a theme for each. The cluster's theme takes the mode's colours by itself: red in SPORT, orange in SPORT PLUS, blue in ECO PRO, its own (white in the M themes, Vector and Dyno) in COMFORT. [Read more](apps/cat_clusters/README.md#off-and-drive-modes)
 
+## Cat Link
+
+<img src="apps/cat_link/icon.png" width="72" align="left" alt="Cat Link icon">
+
+An app of its own (`apps/cat_link`), not in the Store yet: records the trips and sends them to your own server, decides when to warn of a speed camera and carries the fault list, in place of Cat Clusters and only after your press in both. It draws nothing on the instruments or the HUD. How to hand over and how to take everything back: [apps/cat_link/README.md](apps/cat_link/README.md).
+
 ## Faults («Ошибки»)
 
 <img src="apps/cat_faults/icon.png" width="72" align="left" alt="Faults icon">
@@ -254,4 +260,4 @@ These are unofficial apps made by hobbyists. They are not made, approved or supp
 
 ## Licence
 
-MIT. Third-party parts are listed in each app's `NOTICE` (`apps/cat_clusters/NOTICE`, `apps/cat_faults/NOTICE`). The built-in camera base is a database derived from OpenStreetMap and is available under the ODbL 1.0 (NOTICE item 11); the code stays MIT. To work on the apps, see [docs/DEVELOPING.md](docs/DEVELOPING.md).
+MIT. Third-party parts are listed in each app's `NOTICE` (`apps/cat_clusters/NOTICE`, `apps/cat_faults/NOTICE`, `apps/cat_link/NOTICE`). The built-in camera base is a database derived from OpenStreetMap and is available under the ODbL 1.0 (NOTICE item 11); the code stays MIT. To work on the apps, see [docs/DEVELOPING.md](docs/DEVELOPING.md).

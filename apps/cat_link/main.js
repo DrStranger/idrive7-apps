@@ -56,7 +56,7 @@ function make(base) {
                 wants: () => u.up.view().paired === true && (!!rec.trip || u.store.stats().unsentSegs > 0) }));
         });
         part('values', () => { u.values = new (require('./values_in'))({ recorder: rec }); });
-        part('diary', () => { u.diary = new (require('./diary'))({ dataDir, recorder: rec, up: u.up, standing: u.standing }); });
+        part('diary', () => { u.diary = new (require('./diary'))({ dataDir, recorder: rec, up: u.up, store: u.store, standing: u.standing }); });
         const trip = () => !!rec.trip || !!(u.grant.word && u.grant.word.trip === true);
         part('cams', () => {
             const Cams = require('./cams_out'), Memory = require('./memory');
@@ -68,9 +68,9 @@ function make(base) {
             if (on && !u.faults) { u.faults = courier(); u.faults.start(); }
             if (!on && (u.faults || sweep)) { const j = u.faults || courier(); u.faults = null; j.stop(); j.leave(); }
         };
-        const adopt = require('./adopt');
+        const adopt = require('./adopt'), facts = require('./facts');
         // the roles first, by the word that is there: a recorder that starts before it would stand still for nothing, or not stand still
-        u.grant.start({ recorder: rec, wishes: u.wishes, cams: u.cams, faults, paired: () => { const v = u.up.view(); return v.paired === true && v.state !== 'refused'; }, adopt: (h) => adopt(h, { dataDir, settings, recorder: rec, up: u.up }) });
+        u.grant.start({ recorder: rec, wishes: u.wishes, cams: u.cams, faults, tell: () => facts.tell(u), paired: () => { const v = u.up.view(); return v.paired === true && v.state !== 'refused'; }, adopt: (h) => adopt(h, { dataDir, settings, recorder: rec, up: u.up }) });
         rec.start();
         if (u.values) u.values.start();
         const each = setInterval(() => { u.up.agent = agentOf(version, u.neighbour.version); if (u.cams) u.cams.step(); if (u.diary) u.diary.step(); }, 1000);

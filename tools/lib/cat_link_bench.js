@@ -157,7 +157,7 @@ function child() {
     const spec = Object.assign({}, SJ), bg = { log, settings, signals, spec, dataDir: E.data };
     // what is looked at from outside: the recorder's rows, the desk, the grant
     const Rec = require(path.join(SH, 'recorder.js')), IF = require(path.join(SH, 'rec_signals.js')).IF, feed = W.maker(IF);
-    let rows = [], rec = null, desk = null, grant = null, hooks = null, camsOut = null, pageFacts = null;
+    let rows = [], rec = null, desk = null, grant = null, hooks = null, camsOut = null, diary = null;
     const target = (c) => { const g = c ? require(path.join(SH, 'cams_show.js')).targetOf(c.status()) : null; return g ? g.type + ' ' + g.lim : null; };
     const row = Rec.prototype._row;
     Rec.prototype._row = function (t, w) { rows.push(Math.floor(t)); return row.call(this, t, w); };
@@ -188,6 +188,11 @@ function child() {
             G.prototype.start = function (p) { grant = this; return s.call(this, p); };
             const O = path.join(APP, 'cams_out.js');
             if (fs.existsSync(O)) { const C = require(O), open = C.prototype.open; C.prototype.open = function () { camsOut = this; return open.call(this); }; }
+            const B = require(path.join(APP, 'diary.js')), look = B.prototype.step;
+            B.prototype.step = function () { diary = this; return look.call(this); };
+            // a small flash
+            const up = Rec.uplink;
+            if (E.cap) Rec.uplink = function (x) { const l = up.call(this, x); l.store.cap = l.store._capEff = E.cap; return l; };
         });
     } else {
         // (an older Cat Clusters has no desk)
@@ -224,15 +229,17 @@ function child() {
     }
     /** Who warns, and of what at this moment. cc: src, what the driver sees; own: its own service's word. link: how its service runs. */
     const sources = () => {
-        if (kind === 'link') return camsOut ? { mode: camsOut.mode, tgt: target(camsOut.cams), why: camsOut.why(), low: camsOut.low, spent: camsOut.spent === true, faults: grant.now.faults } : null;
+        if (kind === 'link') return camsOut ? { mode: camsOut.mode, tgt: target(camsOut.cams), why: camsOut.why(), low: camsOut.low, faults: grant.now.faults } : null;
         const p = desk && desk.p;
         return p && p.show ? { src: p.show.cams === desk.remote ? 'link' : 'own', shown: target(p.show.cams), own: desk.given('cams') ? null : target(p.cams), n: desk.shadow ? desk.shadow.n : desk.g.shadow, on: settings.get('camsOn') !== false, given: desk.given('cams') } : null;
     };
-    /** What the page would say now. */
+    /** What the page would say now; card: the row «Trips» with its card, and the line's own card. */
+    let card = null;
     const saying = () => {
         if (kind !== 'link') { const v = desk.view(), PL = require(path.join(SH, 'page_link.js')), x = v && PL.lines({ link: desk }, v), y = PL.recLine({ link: desk }); return x ? [x.text, x.note || '', y ? y.text : ''].join(' / ') : ''; }
-        const u = { grant, recorder: rec, up: rec.up, store: rec.store, cams: camsOut, faults: null, diary: null, standing: null }, F = require(path.join(APP, 'facts.js')), w = (pageFacts || F)(u, settings, { sought: false, done: false }), l = require(path.join(APP, 'lines.js')).line(w);
-        const c = require(path.join(APP, 'lines.js')).rows(w, 'main').filter((x) => x.key === 'cams')[0];
+        const u = { grant, recorder: rec, up: rec.up, store: rec.store, cams: camsOut, faults: null, diary, standing: null, clock: { offset: () => 60 } }, F = require(path.join(APP, 'facts.js')), w = F(u, settings, { sought: false, done: false }), l = require(path.join(APP, 'lines.js')).line(w);
+        const R = require(path.join(APP, 'lines.js')).rows(w, 'main'), c = R.filter((x) => x.key === 'cams')[0], t = R.filter((x) => x.key === 'trips')[0];
+        card = t.value + ' / ' + [t.look.name].concat(t.look.desc, t.look.steps, t.look.foot || []).join(' / ') + (l.look ? ' // ' + [l.look.name].concat(l.look.desc, l.look.steps || [], l.look.foot || []).join(' / ') : '');
         return l.text + ' / ' + (l.dim || '') + ' / cameras: ' + (c ? c.value : '');
     };
     const now = { parked: true }, asked = {};
@@ -244,9 +251,10 @@ function child() {
         rows = [];
         if (typeof m.k === 'number') { now.parked = W.speedAt(m.k / 10) === 0; feed(say, m.k, clock.now()); if (hooks) W.UDS.forEach((id) => { const p = hooks.want(id); if (p > 0 && !(vnow() - asked[id] < p)) { asked[id] = vnow(); hooks.put(id, W.uds(id, m.k / 10)); } }); }
         let press = null;
-        if (m.press) press = m.press === 'code' ? rec.pageOpen(true) || null : m.press === 'recOn' ? settings.set('recOn', true) || null : kind === 'link' ? (m.press === 'yes' || m.press === 'no' ? grant.answer(m.press === 'yes') : grant[m.press]()) : desk[m.press]();
+        if (m.set) Object.keys(m.set).forEach((s) => settings.set(s, m.set[s]));
+        if (m.press) press = m.press === 'code' ? rec.pageOpen(true) || null : m.press === 'recOn' ? settings.set('recOn', true) || null : kind === 'link' ? (m.press === 'yes' || m.press === 'no' ? grant.answer(m.press === 'yes') : m.press === 'tell' ? diary.tell() || null : grant[m.press]()) : desk[m.press]();
         clock.tick(m.ms).then(landed).then(() => tell({ did: { rows, trip: rec && rec.trip ? rec.trip.id : null, press, on: !!(rec && rec.on), view: grant ? grant.view() : desk ? desk.view() : null, given: desk ? ['rec', 'cams', 'faults'].filter((r) => desk.g[r]) : null,
-            cams: sources(), say: m.say ? saying() : null, up: rec ? rec.up.view() : null, car: rec ? rec.carId : null, unsent: rec ? rec.store.stats().unsentSegs : 0, lines: lines.splice(0), thrown: clock.thrown.splice(0) } }));
+            cams: sources(), say: m.say ? saying() : null, card: m.say ? card : null, stats: rec ? rec.store.stats() : null, up: rec ? rec.up.view() : null, car: rec ? rec.carId : null, unsent: rec ? rec.store.stats().unsentSegs : 0, lines: lines.splice(0), thrown: clock.thrown.splice(0) } }));
     });
     process.on('disconnect', () => process.reallyExit(0));
     setImmediate(() => setImmediate(() => tell({ up: true })));
@@ -290,7 +298,7 @@ class Bench {
     start(kind, values, root) {
         if (this.srv.port && kind !== 'link') { try { const f = path.join(this.data('cc'), 'rec', 'server.json'), j = JSON.parse(fs.readFileSync(f, 'utf8')); if (j.key === 'k'.repeat(43)) fs.writeFileSync(f, JSON.stringify(Object.assign(j, { paired: false }))); } catch (e) { /* none */ } }
         const name = kind === 'link' ? 'link' : 'cc';
-        const env = { kind, name, root: root || this.root, linkRoot: this.linkRoot, dir: this.dir, shm: this.shm, data: this.data(name), t: this.t, slept: this.slept, srv: this.srv, starts: ++this.starts, values };
+        const env = { kind, name, root: root || this.root, linkRoot: this.linkRoot, dir: this.dir, shm: this.shm, data: this.data(name), t: this.t, slept: this.slept, srv: this.srv, starts: ++this.starts, values, cap: name === 'link' ? this.cap : null };
         const c = cp.fork(__filename, [], { env: Object.assign({}, process.env, { BENCH: JSON.stringify(env) }), execArgv: [], stdio: ['ignore', 'ignore', process.env.BENCH_ERR ? 'inherit' : 'ignore', 'ipc'] });
         const p = { c, wait: null, dead: false };
         this.p[name] = p; this.fz[name] = false;
@@ -300,10 +308,10 @@ class Bench {
         return new Promise((r) => { p.wait = r; });
     }
     _to(name, m) { const p = this.p[name]; if (!p || p.dead || this.fz[name]) return Promise.resolve(null); return new Promise((r) => { p.wait = r; p.c.send(m, (e) => { if (e && p.wait) { p.wait = null; r(null); } }); }); }
-    /** 100 ms (o.ms) in both; o: k (the drive's tick), press { cc | link: name }, die { cc | link: n renames }, first: who goes first (each its turn). */
+    /** 100 ms (o.ms) in both; o: k (the drive's tick), press { cc | link: name }, set { cc | link: { setting: value } }, die { cc | link: n renames }, first: who goes first (each its turn). */
     async step(o) {
         o = o || {};
-        const msg = (n) => ({ say: o.say, t: this.t, slept: this.slept, srv: this.srv, k: o.k, ms: o.ms || STEP, press: o.press && o.press[n], die: o.die && o.die[n] }), out = {};
+        const msg = (n) => ({ say: o.say, t: this.t, slept: this.slept, srv: this.srv, k: o.k, ms: o.ms || STEP, press: o.press && o.press[n], set: o.set && o.set[n], die: o.die && o.die[n] }), out = {};
         for (const n of o.first === 'link' ? ['link', 'cc'] : ['cc', 'link']) out[n] = await this._to(n, msg(n));
         this.t += o.ms || STEP;
         ['cc', 'link'].forEach((n) => { if (out[n]) this.lines[n].push(...out[n].lines); });

@@ -13,7 +13,7 @@
  *   press      nothing moves before «Take over»; then it does, stays on the flash, and comes back after a restart of the head unit
  *   queue      a server that is gone, breaks, refuses, takes: a trip leaves the flash only when the server has said 2xx; its own key, the same car, its own name
  *   back       he takes it back in the middle of a drive: Cat Link ends its trip, Cat Clusters begins
- *   alone      without Cat Clusters: nothing before the answer, nothing after «no», trips after «yes»
+ *   alone      without Cat Clusters: nothing before the answer, nothing after «no», trips after «yes», or after the switch in the settings; the page says at once who records
  *   old        beside a Cat Clusters before 0.46 nothing, also when it was recording already
  *   frozen     stopped in a trip, taken back meanwhile, woken: not one row more
  *   once       one press for one handover: taken back before anything went over, then handed over anew
@@ -21,6 +21,11 @@
  *   mute       Cat Clusters dead or gone: after a minute the page says what nobody does; an update and a night are no silence
  *   left       removed after it had a word for us: the question comes all the same
  *   broken     a recorder that does not load holds nothing
+ *   room       the server takes nothing, and a small flash: the page says that room runs out before anything is erased, then how many pieces of how many trips went and since when, as counted
+ *              by the store, over a restart too; the last trips are sent, and nothing says that all of them were
+ *   late       the two minutes are over: said, with a way that works by the same button over there
+ *   address    a server on another port, under a path: handed over whole
+ *   shm        our word cannot be written: «Take over» says so and takes nothing
  *   other      another car's trips and no server: they get a way out, then comes the car handed over
  * After every tenth of a second of all of them: never rows from both.
  */
@@ -193,6 +198,59 @@ const S = {
         ok(await r.press('link', 'take', true) === null, 'once: taken'); await r.parked(5); ok(r.o.cc.given.join() === 'rec' && r.o.link.view.holds.rec, 'once: now it goes');
         r.one('once'); r.end();
     },
+    async room(o, ok) {
+        const r = new Run(o, ok), day = () => { const d = new Date(Date.UTC(2027, 1, 10, 12) + r.b.t), two = (n) => ('0' + n).slice(-2); return two(d.getUTCDate()) + '.' + two(d.getUTCMonth() + 1); }, page = async () => { await r.step({ say: true, k: 1485 }); return r.o.link.say + ' | ' + r.o.link.card; };
+        const pair = async () => { await r.press('link', 'code', true); await r.idle(30, 500); const p = r.b.asks.filter((a) => a.app === 'link' && a.pair)[0]; if (p) r.b.srv.keys.push(p.pair.key_sha256); await r.idle(60, 500); };
+        await r.b.start(o.kind, V); await r.b.start('link');
+        await r.idle(20); ok(await r.over(), 'room: taken, a server that takes nothing'); await pair(); r.b.srv.seg = 500; await r.drive(0); await r.idle(20);
+        const one = r.o.link.stats; r.b.cap = 8192 + Math.round(one.unsentBytes * 3.4);
+        await r.b.kill('link'); await r.b.start('link'); await r.idle(15);
+        let s = await page(); ok(!/room/i.test(s), 'room: one trip where three and a half have room: not a word', s);
+        await r.drive(0); await r.idle(20); await r.drive(0); await r.idle(20); s = await page();
+        ok(r.o.link.stats.erasedSegs === 0 && /^Room for trips is running out/.test(s) && /erased unsent/.test(s), 'room: three: said before anything is erased', s + JSON.stringify(r.o.link.stats));
+        const all = r.b.files('link'), when = day(); await r.drive(0); await r.idle(20); s = await page();
+        const st = r.o.link.stats, gone = all.filter((n) => r.b.files('link').indexOf(n) < 0), trips1 = new Set(gone.map((n) => n.split('_')[1])).size, word = 'Erased unsent, no room: ' + st.erasedSegs + ' piece' + (st.erasedSegs > 1 ? 's' : '') + ', trips: ' + st.erasedTrips + ', since ' + when;
+        ok(gone.length > 0 && st.erasedSegs === gone.length && st.erasedTrips === trips1 && /^Old trips are being erased/.test(s) && s.indexOf(word) > 0, 'room: the fourth: ' + gone.length + ' pieces of ' + trips1 + ' trips went, and the page says so', word + ' / ' + s);
+        const w = JSON.parse(fs.readFileSync(path.join(r.b.shm, 'cat-link', 'state.json'), 'utf8')), ids = new Set(r.b.files('link').map((n) => n.split('_')[1])).size;
+        ok(w.waiting === ids && ids > 1 && r.b.files('link').length > ids, 'room: Cat Clusters hears how many trips wait, not pieces', w.waiting + ' of ' + ids);
+        r.b.sleep(30 * 3600000); await r.b.reboot(); r.b.cap = null; await r.b.start(o.kind, V); await r.b.start('link'); await r.idle(15); s = await page();
+        ok(/^Some trips were erased unsent/.test(s) && s.indexOf(word) > 0, 'room: after a restart, with room again: still said, with the same day', s);
+        await r.press('link', 'tell', true); await r.idle(5); s = await page(); ok(!/^Some trips/.test(s) && s.indexOf(word) > 0, 'room: he has read it: the row goes on saying it', s);
+        r.b.srv.seg = 201; await r.idle(900, 500); s = await page();
+        ok(r.o.link.unsent === 0 && r.o.link.up.paired && /^the rest is sent/.test(r.o.link.card) && !/all sent|All trips/i.test(s) && s.indexOf(word) > 0, 'room: all that was left is sent, and nothing says that all was', s);
+        await r.b.kill('link'); await r.b.start('link'); await r.idle(15); s = await page(); ok(!/^Some trips/.test(s) && s.indexOf(word) > 0, 'room: read once is read, after a start too', s);
+        r.one('room'); r.end();
+    },
+    async late(o, ok) {
+        const r = new Run(o, ok), say = async () => { await r.step({ say: true, k: 1485 }); return r.o.link.say + ' | ' + r.o.link.card; };
+        r.b.srv.net = false;
+        await r.b.start(o.kind, V); await r.b.start('link'); await r.idle(20); await r.parked(4);
+        const a = await r.press('cc', 'give', true); await r.parked(130); const s = await say();
+        ok(a === null && r.o.link.view.offer === false && /^The time ran out/.test(s) && /Hand over to Cat Link there once more/.test(s) && !/Record here again/.test(s), 'late: two minutes and more, nobody took it: said, and what to press', s);
+        const late = await r.press('link', 'take', true), b = await r.press('cc', 'give', true); await r.parked(2); const t = await r.press('link', 'take', true); await r.parked(5);
+        ok(late === 'gone' && b === null && t === null && r.o.cc.given.join() === 'rec' && r.o.link.view.holds.rec, 'late: by the same button over there, without taking anything back: it goes', [late, b, t, r.o.cc.given.join()].join());
+        // the role goes home in the way of the base; a number is never one of before
+        await r.press('cc', 'back', true); await r.parked(5); await r.press('cc', 'give', true); await r.parked(20); ok(!r.o.cc.given.length && r.o.link.view.asked === false, 'late: an old «Take over» answers no new hand-over', r.o.cc.given.join());
+        r.one('late'); r.end();
+    },
+    async address(o, ok) {
+        const r = new Run(o, ok), f = (n) => { const j = JSON.parse(fs.readFileSync(path.join(r.b.data(n), 'rec', 'server.json'), 'utf8')); return j; };
+        r.b.srv.net = false; const theirs = Object.assign(f('cc'), { port: 8443, prefix: '/cars/mine' }); fs.writeFileSync(path.join(r.b.data('cc'), 'rec', 'server.json'), JSON.stringify(theirs));
+        await r.b.start(o.kind, V); await r.b.start('link'); await r.idle(20); ok(await r.over(), 'address: handed over, taken');
+        const x = f('link'); ok(x.host === theirs.host && x.port === 8443 && x.prefix === '/cars/mine' && x.key !== theirs.key, 'address: the port and the path came with it, the key is its own', [x.host, x.port, x.prefix].join());
+        await r.press('cc', 'give', true); await r.parked(2); await r.press('link', 'take', true); await r.parked(5); ok(f('link').key === x.key, 'address: taken once more: the same server, the same key');
+        r.end();
+    },
+    async shm(o, ok) {
+        const r = new Run(o, ok), d = path.join(r.b.shm, 'cat-link'), f = path.join(d, 'state.json');
+        r.b.srv.net = false;
+        await r.b.start(o.kind, V); await r.b.start('link'); await r.idle(20); await r.parked(4); const a = await r.press('cc', 'give', true);
+        fs.unlinkSync(f); fs.mkdirSync(f); fs.writeFileSync(path.join(f, 'x'), 'x');
+        const no = await r.press('link', 'take', true); ok(a === null && no === 'shm' && !fs.existsSync(path.join(r.b.data('link'), 'handed.json')), 'shm: our word is not written: «Take over» says so and takes nothing', no);
+        await r.parked(8); await r.step({ say: true, k: 1485 }); await r.press('cc', 'give', true); ok(r.o.link.view.mute === true && !r.o.cc.given.length, 'shm: and nothing has gone over', r.o.link.say);
+        fs.unlinkSync(path.join(f, 'x')); fs.rmdirSync(f); await r.parked(3); const b = await r.press('cc', 'give', true); await r.parked(2); const t = await r.press('link', 'take', true); await r.parked(5);
+        ok(b === null && t === null && r.o.cc.given.join() === 'rec', 'shm: once it is written again: taken', [b, t].join()); r.one('shm'); r.end();
+    },
     /** Handed over to a Cat Link that he then removed; another one is installed. */
     async anew(o, ok) {
         const r = new Run(o, ok);
@@ -305,9 +363,14 @@ const S = {
         r.b.srv.net = false;
         await r.b.start('link'); await r.idle(5); await r.drive(0);
         ok(r.rows.link === 0 && r.o.link.view.question === true, 'alone: a whole drive, unasked: not a row, and the question stands', r.rows.link);
-        ok(await r.press('link', 'no') === true, 'alone: «no»'); await r.drive(0, 40);
+        const none = /^No server set \/ trips are not recorded/, says = async (t) => { await r.step({ say: true }); ok(none.test(r.o.link.say) && /^not recorded/.test(r.o.link.card), 'alone: ' + t, r.o.link.say + ' ' + r.o.link.card); };
+        await says('and the page says that nobody records');
+        ok(await r.press('link', 'no') === true, 'alone: «no»'); await says('the same after it'); await r.drive(0, 40);
         ok(r.rows.link === 0 && r.o.link.view.question === false, 'alone: nothing after it, and he is not asked again', r.rows.link);
-        await r.idle(130, 500); await r.press('link', 'recOn'); await r.idle(130, 500);
+        await r.b.reboot(); await r.b.start('link'); await r.idle(1); await says('and a second after a restart of the head unit');
+        // he changes his mind in the settings, before it is known who else is here
+        await r.press('link', 'recOn', true); await r.idle(65, 500); await r.step({ say: true });
+        ok(r.o.link.view.holds.rec === true && /the trips wait in the car/.test(r.o.link.say), 'alone: the switch in the settings is a «yes»', r.o.link.say); r.rows.link = 0; await r.drive(0, 40); ok(r.rows.link > 100, 'alone: and it records', r.rows.link);
         r.end();
         const y = new Run(o, ok);
         y.b.srv.net = false;
@@ -373,15 +436,28 @@ const MUTANTS = [
     ['grant.js', '', '', '', 'left'],
     ['grant.js', '', '', '', 'broken'],
     ['grant.js', '', '', '', 'other'],
+    ['grant.js', '', '', '', 'shm'],
+    ['grant.js', '', '', '', 'address'],
+    ['grant.js', '', '', '', 'late'],
+    ['grant.js', '', '', '', 'room'],
     ['grant.js', '', '', '', 'hands'],
     ['grant.js', '', '', '', 'night'],
     ['grant.js', '', '', '', 'car'],
+    ['grant.js', '', '', '', 'count'],
+    ['diary.js', 'the count goes down', 'l.segs += more;', 'l.segs = s.erasedSegs;', 'count'],
     ['grant.js', 'asks before the press', "asks: { rec: ask,", 'asks: { rec: true,', 'press'],
-    ['grant.js', 'takes the switch of a giver', 'const has = this.word ? this.word.has[x[0]] : null;', 'return; const has = null;', 'press'],
-    ['grant.js', 'believes an old offer', "settings[x[1]] = has === 'mine'; else", '; else', 'hands'],
-    ['grant.js', 'takes what he has taken back', 'if (this.word && this.word.ok === false) return null;', '', 'again'],
     ['grant.js', 'given without a press', '&& this._kept()) {', ') {', 'anew'],
-    ['grant.js', 'an ask for ever', 'if (!over) return;', 'return;', 'once'],
+    ['grant.js', 'an ask for ever', "return n !== null && !!w && isInt(w.hand)", 'return false && isInt(w.hand)', 'once'],
+    ['grant.js', 'taken, and Cat Clusters could not hear of it', "if (!this._speak()) return 'shm';", '', 'shm'],
+    ['grant.js', 'the switch after a «no» does nothing', 'if (this.answer(true)) this.wish = false;', '', 'alone'],
+    ['grant.js', 'the port left out', "(isInt(o.port) && o.port !== 443 ? ':' + o.port : '')", "''", 'address'],
+    ['grant.js', 'pieces said for trips', 'waiting: t.waiting || 0', 'waiting: this.parts.recorder.store.stats().unsentSegs', 'room'],
+    ['adopt.js', 'a new key at each hand-over', 'addressOf(there) !== h.host', 'there.host !== h.host', 'address'],
+    ['facts.js', 'waits for a server file that nobody reads', 'u.up._started === true && ', '', 'alone'],
+    ['facts.js', 'erased in silence', 'w.erased = l.segs > 0 ?', 'w.erased = false ?', 'room'],
+    ['facts.js', 'no word before it', 'st.bytes >= LOW * st.capEff', 'false', 'room'],
+    ['diary.js', 'the day of the loss forgotten', "lost: this.lost }", '}', 'room'],
+    ['lines.js', 'the old way after the two minutes', "L('give2')", "L('retake')", 'late'],
     ['grant.js', 'holds what nobody does', 'this._can(r) && ', '', 'broken'],
     ['grant.js', 'a word that binds for ever', "else if (kind === 'none') { this.word = null; this.age = null; }", '', 'left'],
     ['facts.js', 'silence is no news', 'const mute = !w.alone && g.silent > SILENT_MS;', 'const mute = false;', 'mute'],
@@ -438,21 +514,31 @@ const U = {
         ok(lib.adopt(h, x) === true && rec.store.car === 'car-aaaaaa' && did[did.length - 1] === 'key', 'car: they are gone: this car, and a new key', did.join());
         rm(d);
     },
-    /** The switches of an offer made while Cat Clusters had given the work away; its word tells whose they are. */
+    /** The switches handed over. */
     hands(o, ok) {
         const lib = parts(o.linkRoot || ROOT), d = fs.mkdtempSync(path.join(os.tmpdir(), 'catlink-u-')), c = { m: 1e6, u: 1e6 }, k = { mono: () => c.m, uptime: () => c.u, boot: () => 'b' };
         const cc = (name) => new lib.box.BoxOut(Object.assign({ app: 'cat_clusters', dir: path.join(d, 'cat-clusters'), name }, k)), word = cc('state'), hand = cc('handover'), got = [];
         let n = 6;
-        const take = (has, ok1, sw) => {
+        const vals = { recOn: 'mine', camsOn: 'mine' };
+        const take = (sw) => {
             c.m += 2000; c.u += 2000;
-            const g = new lib.Grant(Object.assign({ dataDir: d, version: '0.1.0', settings: { get: () => undefined, onChange() {} }, neighbour: { kind: 'new', version: '0.46.0', look: () => 'new' }, base: d, timers: false }, k));
-            const w = { has: { rec: has, cams: has, faults: 'mine' }, hand: ++n }; if (ok1 !== undefined) w.ok = ok1;
-            word.put(w); hand.put({ n, host: 'rec.example.test', car: 'car-aaaaaa', settings: { recOn: sw, camsOn: sw } });
+            const g = new lib.Grant(Object.assign({ dataDir: d, version: '0.1.0', settings: { get: (k) => vals[k], set: (k, v) => { vals[k] = v; }, item: () => ({ type: 'bool' }), onChange() {} }, neighbour: { kind: 'new', version: '0.46.0', look: () => 'new' }, base: d, timers: false }, k));
+            word.put({ has: { rec: 'mine', cams: 'mine', faults: 'mine' }, ok: true, hand: ++n }); hand.put({ n, host: 'rec.example.test', port: null, prefix: '', car: 'car-aaaaaa', settings: sw });
             g.start({ adopt: () => false }); const r = g.take(); got.push(r === null ? JSON.stringify([g.handed.settings.recOn, g.handed.settings.camsOn]) : r); g.stop();
         };
-        take('mine', true, false); take('mine', undefined, false); take('off', true, true); take('mine', false, true); take('given', true, false);
-        ok(got.join(' ') === '[true,true] [true,true] [false,false] gone [null,null]', 'hands: on when it was working there, off when he had it off, nothing taken back is taken, and what stands here stays when it was ours already', got.join(' '));
+        // (link_desk.js _handover(): the switch of a role that is given is left out)
+        take({ recOn: true, camsOn: true }); take({ recOn: false, camsOn: true }); take({ camsOn: false }); take({});
+        ok(got.join(' ') === '[true,true] [false,true] [null,false] [null,null]', 'hands: the switches as handed over; one that is not said stays as it stands here', got.join(' '));
         rm(d);
+    },
+    /** The count of what was erased: never down, though the store could not write its own before it was killed. */
+    count(o, ok) {
+        const Diary = parts(o.linkRoot || ROOT).Diary, d = fs.mkdtempSync(path.join(os.tmpdir(), 'catlink-u-')), c = { m: 1e6, w: Date.UTC(2027, 1, 10) }, s = { ready: false, erasedSegs: 0, erasedTrips: 0 };
+        const start = () => new Diary({ dataDir: d, store: { stats: () => s }, recorder: { trip: null }, up: { view: () => ({}) }, standing: null, mono: () => c.m, now: () => c.w });
+        let b = start(); const go = (segs, trips, ready) => { s.erasedSegs = segs; s.erasedTrips = trips; s.ready = ready !== false; c.m += 1000; c.w += 1000; b.step(); return [b.lost.segs, b.lost.trips].join('/'); };
+        const got = [go(0, 0, false), go(0, 0), go(4, 2)], since = b.lost.since; b = start(); got.push(go(0, 0, false), go(0, 0), go(3, 1)); b = start(); got.push(go(3, 1));
+        ok(got.join(' ') === '0/0 0/0 4/2 4/2 4/2 7/3 7/3' && b.lost.since === since && since === Date.UTC(2027, 1, 10) + 3000, 'count: killed before the store could write its count: ours goes on from where it was, by the first day', got.join(' '));
+        rm(d); fs.mkdirSync(d); c.w = 5e8; b = start(); go(0, 0); go(2, 1); ok(b.lost.segs === 2 && b.lost.since === null, 'count: the car does not know the time yet: no day is made up', b.lost.since); rm(d);
     },
     /** What stands beside us, by the Store's list. */
     async store(o, ok) {
@@ -512,7 +598,7 @@ function parts(tree) {
         return old.call(this, req, parent, a, b);
     };
     const r = (n) => require(path.join(APP, n + '.js'));
-    const out = { box: require(path.join(SH, 'shm_box.js')), IF: require(path.join(SH, 'rec_signals.js')).IF, ValuesIn: r('values_in'), adopt: r('adopt'), Neighbour: r('neighbour'), Grant: r('grant'), Standing: r('standing') };
+    const out = { box: require(path.join(SH, 'shm_box.js')), IF: require(path.join(SH, 'rec_signals.js')).IF, ValuesIn: r('values_in'), adopt: r('adopt'), Neighbour: r('neighbour'), Grant: r('grant'), Diary: r('diary'), Standing: r('standing') };
     Module._resolveFilename = old;
     return out;
 }

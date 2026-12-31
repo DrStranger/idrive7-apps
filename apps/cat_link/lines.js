@@ -29,13 +29,22 @@ const list = (w, a) => (w.canSeek ? a : []);
 
 /* ---------------- short answers ---------------- */
 
-const WHY = { trip: ['moveTrip', 'moveTripV', 'moveTrip1', 'moveTrip2'], notP: ['moveP', 'movePV', 'moveP1', 'moveNow'], demo: ['moveDemo', 'moveDemoV', 'moveDemo1', 'moveNow'], trial: ['moveTrial', 'moveTrialV', 'moveTrial1', 'moveNow'] };
-const why = (w) => WHY[w.why] || WHY.trip;
+const WHY = { trip: ['moveTrip', 'moveTripV', 'moveTrip1', 'moveTrip2'], notP: ['moveP', 'movePV', 'moveP1', 'moveNow'], demo: ['moveDemo', 'moveDemoV', 'moveDemo1', 'moveNow'], trial: ['moveTrial', 'moveTrialV', 'moveTrial1', 'moveNow'],
+    soon: ['moveSoon', 'moveSoonV', 'moveSoon1', 'moveNow'] };
+WHY.moving = WHY.notP;
+const why = (w) => WHY[w.why];
 const own = (w) => w.own;
 const codeless = (w) => !w.paired || w.prob === 'refused' || w.prob === 'off';
 const at = (w, ms, bare) => (w.off === null || !ms ? null : T.whenText(ms, w.now, w.off, w.clock === '12h', bare));
 const far = (w, km) => (w.units === 'us' ? L('mi', Math.round(km * 0.6214)) : L('km', Math.round(km)));
-const kept = (w) => (w.wait ? L('keptN', w.wait) : w.recOn ? L('keptNew') : L('keptNone'));
+/** Where some was erased, or refused, not a word says that all of it is on the server: the same line in other words. */
+const all = (w, k) => L(w.erased || w.kept ? k + 'L' : k);
+const erased = (w) => { const e = w.erased, t = L(e.trips ? 'erased' : 'erased0', N('pieces', e.segs), e.trips); return e.since && w.off !== null ? L('since', t, dayOf(w, e.since)) : t; };
+/** The trips from before the hand-over, by Cat Clusters' word (k: how it is said that it still sends some); null: nothing to say of them. */
+const before = (w, k) => (w.old === null ? null : w.old ? L(k, w.old) : w.oldLost ? (w.oldLost.trips ? L('oldLost', w.oldLost.trips) : L('oldLost0', w.oldLost.segs)) : null);
+/** The button over there would be refused at this moment: why. */
+const noNow = (w) => (w.no ? L('no_' + w.no) : null);
+const kept = (w) => (w.wait ? L('keptN', w.wait) : w.recOn ? L('keptNew') : all(w, 'keptNone'));
 const writes = (w) => (!w.recOn ? kept(w) : w.wait ? L('writesN', w.wait) : L('writes'));
 const lastSeen = (w) => { const t = at(w, w.seen); return t ? L('lastSeen', t) : w.seen ? L('seenOnce') : L('neverSeen'); };
 const dayOf = (w, ms) => (ms ? T.whenText(ms, ms + 9 * 86400000, w.off || 0, false, true) : null);
@@ -61,16 +70,26 @@ const PROB = {
     days: (w) => ({ text: L('lost', N('days', w.days)), val: L('vLost'), look: lostLook(w) }),
     refused: (w) => ({ text: own(w) ? L('camsDead') : L('refused'), val: L('vRefused'), look: card(['server', 'bad'], L('refused'), own(w) ? L('noCams') : null, writes(w), C.live, { steps: [L('again1'), L('again2')], acts: [again(w, true)] }) }),
     off: (w) => ({ text: own(w) ? L('camsDead') : L('cut'), val: L('vOff'), look: card(['server', 'none'], L('cut'), own(w) ? L('noCams') : null, kept(w), C.live, { steps: [L('again1'), L('again2')], acts: [again(w, true)] }) }),
-    ring: (w) => ({ text: L('ring'), trips: L('ringV'), look: card(['trips', 'bad'], L('room'), L('ring1'), L('waiting', w.wait), C.amber, { steps: [L('lost1')].concat(w.canSeek ? [L('net3')] : []), acts: list(w, [net(w, true)]) }) }),
-    stop: (w) => ({ text: L('stop'), trips: L('tOff'), look: card(['trips', 'bad'], L('stop'), L('stop1'), w.wait ? L('waiting', w.wait) : null, C.amber, { steps: [L('lost1')].concat(w.canSeek ? [L('net3')] : []), acts: list(w, [net(w, true)]) }) }),
+    ring: (w) => ({ text: L('ring'), trips: lostV(w), look: roomLook(w, ['trips', 'bad'], L('room'), [L('ring1'), erased(w)]) }),
+    // before it happens
+    low: (w) => ({ text: L('low'), trips: L('tWait', w.wait), small: ['trips', 'wait', w.wait], look: roomLook(w, ['trips', 'wait', w.wait], L('low'), L('low1')) }),
+    // it happened, and there is room again: until he has said that he read it
+    gone: (w) => ({ text: L('gone'), trips: lostV(w), look: card(['trips', 'bad'], L('gone'), [erased(w), L('gone2')], w.wait ? L('waiting', w.wait) : null, C.amber, { acts: [parked(w, 'seen', L('gotIt'), true)] }) }),
+    stop: (w) => ({ text: L('stop'), trips: L('tOff'), look: roomLook(w, ['trips', 'bad'], L('stop'), L('stop1')) }),
+    // our word is not written: Cat Clusters hears nothing, and we may not hear it
+    shm: (w) => ({ text: own(w) && w.camsOn ? L('camsDead') : L('shm'), look: card(['apps', w.holds && w.recOn ? 'mute2' : 'mute'], L('shm'), L('shm1'), w.holds && w.recOn ? L('writes') : null, C.live, { steps: [L('shm2'), L('shm3')] }) }),
     write: (w) => ({ text: L('stop'), trips: L('tOff'), look: card(['trips', 'bad'], L('stop'), L('write1'), w.wait ? L('waiting', w.wait) : null, C.amber, { steps: [L('write2'), L('write3')] }) }),
     silent: (w) => ({ text: L('camsDead'), look: w.gone ? card(['place', 'none'], L('cNeedN'), L('cNeed1'), w.recOn ? L('writes') : null, C.live, { steps: [L('getCC')] })
         : card(['apps', w.recOn ? 'mute2' : 'mute'], L('silent'), L('silent1'), w.recOn ? L('writes') : null, C.live, { steps: [L('how1'), L('noCC')] }) }),
     // the recording is Cat Clusters', and nobody records
     mute: (w) => ({ text: L('stop'), trips: L('tOff'), look: card(['apps', 'mute'], L('silent'), L('mute1'), w.wait ? L('waiting', w.wait) : null, C.amber, { steps: [L('how1'), L('noCC')] }) }),
     lost: (w) => ({ text: L('stop'), trips: L('tOff'), look: card(['apps', 'gone'], L('goneN'), L('gone1'), w.wait ? L('waiting', w.wait) : null, C.amber, { steps: [L('inServer'), L('retake'), L('regive')] }) }),
-    late: (w) => ({ text: L('lateN'), look: card(['apps', w.ccOff ? 'off2' : 'on2'], L('lateN'), w.ccOff ? L('tCCoffN') : L('late1'), w.wait ? L('waiting', w.wait) : null, C.blueHi, { steps: [L('inServer'), L('retake'), L('regive')] }) }),
+    late: (w) => ({ text: L('lateN'), look: card(['apps', w.ccOff ? 'off2' : 'on2'], L('lateN'), w.ccOff ? L('tCCoffN') : L('late1'), noNow(w) || (w.wait ? L('waiting', w.wait) : null), C.blueHi, { steps: [L('inServer'), L('give2'), L('take2')] }) }),
 };
+const lostV = (w) => (w.erased.trips ? L('ringN', w.erased.trips) : L('ringV'));
+/** Room runs out, or has: what makes some. Without a server the first thing is one. */
+const roomLook = (w, pic, name, desc) => (w.host ? card(pic, name, desc, w.wait ? L('waiting', w.wait) : null, C.amber, { steps: [L('lost1')].concat(w.canSeek ? [L('net3')] : []), acts: list(w, [net(w, true)]) })
+    : card(pic, name, desc, w.wait ? L('waiting', w.wait) : null, C.amber, { steps: [L('needOwn1')], acts: [addr(w, L('type'), true)] }));
 /** An old Cat Clusters: before anything was handed over, and put back after it. */
 const oldLook = (w) => (w.lost ? card(['apps', 'old'], L('old'), [L('down1'), L('down2')], w.wait ? L('waiting', w.wait) : null, C.amber, { steps: [L('down3'), L('down4')] })
     : card(['apps', 'old'], L('oldFirst'), L('old1'), L('oldFoot'), C.live, { steps: [L('old2'), L('how2')] }));
@@ -83,35 +102,37 @@ const ccLook = () => card(['place', 'none'], L('camsDead'), L('cOffIn'), L('cOff
 
 function line(w) {
     const p = w.phase, btn = (tone, text, look, act, go) => ({ tone, text, act: act || L('whatDo'), go: go || null, look }), say = (tone, text, dim) => ({ tone, text, dim: dim || null });
-    const moves = w.other ? L('otherDim') : w.why ? L(why(w)[0]) : L('already');
+    const moves = w.other ? L('otherDim') : w.low ? L('lowDim') : w.why ? L(why(w)[0]) : L('already');
     if (p === 'broken') return say(C.amber, L('broken'), L('brokenDim'));
     if (p === 'old') return btn(C.amber, w.lost ? L('stop') : L('old'), oldLook(w));
-    if (w.prob) { const x = PROB[w.prob](w); return btn(w.prob === 'late' ? C.blueHi : C.amber, x.text, w.seek && w.prob !== 'refused' && w.prob !== 'off' && w.prob !== 'write' && ['silent', 'mute', 'lost', 'late'].indexOf(w.prob) < 0 ? seekLook(w) : x.look); }
+    if (w.prob) { const x = PROB[w.prob](w); return btn(w.prob === 'late' ? C.blueHi : C.amber, x.text, w.seek && w.prob !== 'refused' && w.prob !== 'off' && w.prob !== 'write' && ['silent', 'mute', 'lost', 'late', 'shm', 'gone'].indexOf(w.prob) < 0 ? seekLook(w) : x.look); }
     if (p === 'unknown') return say(C.dim, L('looking'), L('lookingDim'));
     if (p === 'fresh') return say(C.dim, L('notLinked'), w.ccOff ? L('tripsNot') : L('ccWrites'));
     if (p === 'alone') return say(C.dim, L('noServer'), w.recOn ? L('tripsWait') : L('tripsNot'));
     if (p === 'offer') return btn(C.blueHi, L('offer'), takeLook(w), L('take'), w.drive ? null : 'take');
     if (p === 'other') return say(C.blueHi, L('other'), L('otherDim'));
-    if (w.drive && (p === 'opening' || p === 'code')) return own(w) ? say(C.amber, L('codeLeft'), L('codeDead')) : say(C.blueHi, L('codeLeft'), L('codeAtPark'));
+    if (w.drive && (p === 'opening' || p === 'code')) return own(w) ? say(C.amber, L('codeLeft'), L('codeDead')) : say(C.blueHi, L('codeLeft'), w.low ? L('lowDim') : L('codeAtPark'));
     if (p === 'opening' && !w.net) return btn(C.amber, L('noNet'), w.seek ? seekLook(w) : noNetLook(w));
     if (p === 'opening' && w.trouble) return btn(C.amber, L(AWAY[w.trouble][0]), away(w));
     if (p === 'opening') return own(w) ? say(C.amber, L('codeLeft'), L('codeDead')) : say(C.blueHi, L('codeLeft'), moves);
     if (p === 'code') return say(C.blueHi, L('acceptCode'), moves);
-    if (p === 'back') return w.wait ? say(C.blueHi, L('waiting', w.wait), w.ccOff ? L('newNot') : L('newByCC')) : say(C.green, L('sentAll'), w.ccOff ? L('tripsNot') : L('mayGo'));
+    if (p === 'back') return w.wait ? say(C.blueHi, L('waiting', w.wait), w.ccOff ? L('newNot') : L('newByCC')) : w.kept ? say(C.amber, L('keptBy', w.kept), L('keptByDim')) : say(C.green, all(w, 'sentAll'), w.ccOff ? L('tripsNot') : L('mayGo'));
     if (dead(w) && w.cams === 'cc' && !codeless(w)) return btn(C.amber, L('camsDead'), ccLook());
     if (dead(w)) return say(C.amber, L('camsDead'), L(camWhy(w)[0]));
     if (w.done) return say(C.green, L('ready'), moves);
     if (w.why) return say(C.green, L('works'), moves);
     if (!w.recOn) return say(C.dim, L('recOff'), w.wait ? L('newNot') : L('tripsNot'));
-    if (w.rec) return say(C.red, L('recording'), w.wait ? L('more', w.wait) : L('restSent'));
+    if (w.rec) return say(C.red, L('recording'), w.wait ? L('more', w.wait) : all(w, 'restSent'));
     if (w.wait) return w.trouble ? btn(C.amber, L(AWAY[w.trouble][0]), away(w)) : say(C.blueHi, L('waiting', w.wait), L('whenNet'));
-    return say(C.green, L('works'), w.old ? L('oldBy') : L('allSent'));
+    if (w.kept) return say(C.amber, L('keptBy', w.kept), L('keptByDim'));
+    return say(C.green, L('works'), before(w, 'oldBy') || all(w, 'allSent'));
 }
 const noNetLook = (w) => card(['server', 'bad'], L('noNet'), null, L('netFoot'), C.live, { steps: [L('net1'), L('net2')].concat(w.canSeek ? [L('net3')] : []), acts: list(w, [net(w, true)]) });
 const takeLook = (w) => ({ list: L('takes'), lines: [['takes1', w.offerHost === false ? 'takes1n' : 'takes1v'], ['takes2', 'takes2v'], ['takes3', 'takes3v'], ['takes4', 'takes4v'], ['takes5', 'takes5v']].map((x) => [L(x[0]), L(x[1])]), desc: null, acts: [parked(w, 'take', L('take'), true)] });
 
 /** Not a word about removing it, where nothing lies here. */
 function keep(w) {
+    if (!w.wait && w.kept) return L('keepKept', w.kept);
     if (!w.wait) return w.rec && w.prob !== 'write' && w.prob !== 'stop' ? L('keepRec') : null;
     return w.phase === 'back' ? L('keep0', w.wait) : L('keep', w.wait);
 }
@@ -124,50 +145,63 @@ function serverRow(w) {
     const p = w.phase, R = (value, m, look, amber) => row('server', L('server'), value, ['server', m], look, { amber: !!amber });
     if (p === 'broken') return R(L('vNone'), 'none', card(['server', 'none'], L('broken'), L('broken1')));
     if (w.seek && (w.mine || p === 'back')) return R(w.seek === 'go' ? L('vSeek') : L('vNotFound'), w.seek === 'go' ? 'wait' : 'bad', seekLook(w), w.seek !== 'go');
-    // no room left: the row says why nothing goes away (LOST_DAYS of facts.js)
-    if ((w.prob === 'ring' || w.prob === 'stop') && !w.net && w.days >= 2) return R(L('vLost'), 'bad', lostLook(w), true);
-    if (w.prob && PROB[w.prob](w).val) return R(PROB[w.prob](w).val, w.prob === 'off' ? 'none' : 'bad', PROB[w.prob](w).look, true);
     if (p === 'alone') return R(L('vUnset'), 'none', card(['server', 'none'], L('noServer'), L('needOwn'), null, null, { acts: [addr(w, L('type'), true)] }));
+    // no room left: the row says why nothing goes away (LOST_DAYS of facts.js)
+    if (['ring', 'low', 'stop'].indexOf(w.prob) >= 0 && !w.net && w.days >= 2) return R(L('vLost'), 'bad', lostLook(w), true);
+    if (w.prob && PROB[w.prob](w).val) return R(PROB[w.prob](w).val, w.prob === 'off' ? 'none' : 'bad', PROB[w.prob](w).look, true);
     if (p === 'old') return R(L('vNone'), 'none', oldLook(w));
-    if (p === 'unknown' || p === 'fresh' || p === 'offer') return R(L('vNone'), 'none', card(['server', 'none'], L('how'), null, null, null, { steps: [L('how1'), w.path ? L('how2path') : L('how2'), L('how3')], acts: [addr(w, L('typeSelf'))] }));
+    if (p === 'unknown') return R(L('unk'), 'wait', card(['server', 'wait'], L('looking'), L('unk1'), L('unkF')));
+    if (p === 'fresh' || p === 'offer') return R(L('vNone'), 'none', card(['server', 'none'], L('how'), null, noNow(w), C.blueHi, { steps: [L('how1'), w.path ? L('how2path') : L('how2'), L('how3')], acts: [addr(w, L('typeSelf'))] }));
     if (p === 'other') return R(L('vWaitNet'), 'wait', card(['server', 'wait'], L('other'), [L('tOther1'), L('tOther2')], L('nothing'), C.dim, { acts: list(w, [net(w)]) }));
     if (w.drive && (p === 'opening' || p === 'code')) return R(L('vCodePark'), 'wait', card(['server', 'wait'], L('codeLeft'), L('codePark'), L('notLost'), C.live));
     if (p === 'opening' && !w.net) return R(L('vNoNet'), 'bad', noNetLook(w), true);
     if (p === 'opening' && w.trouble) return R(L('vTrouble'), 'bad', away(w), true);
     if (p === 'opening') return R(L('vCode'), 'wait', card(['address', w.host], L('phone'), null, L('later'), C.live, { steps: [L('phone1'), L('phone2'), L('phone3')] }));
     if (p === 'code') { const c = w.code.slice(0, 3) + ' ' + w.code.slice(3); return R(L('vCodeIs', c), 'wait', card(['code', c], L('acceptCode'), null, L('codeWait'), C.blueHi, { steps: [L('code1'), L('code2')] })); }
-    if (w.done) return R(L('vOk'), 'ok', card(['server', 'ok'], L('ready'), [w.why ? L('done1') : L('done1b')].concat(w.alone ? [] : [w.old ? L('done2') : L('done2b')]), L('doneFoot'), C.live));
+    if (w.done) return R(L('vOk'), 'ok', card(['server', 'ok'], L('ready'), [w.why ? L('done1') : L('done1b')].concat(w.alone ? [] : [before(w, 'done2') || (w.old === 0 ? L('done2b') : null)].filter((x) => x)), L('doneFoot'), C.live));
     if (w.trouble && w.wait) return R(L('vTrouble'), 'bad', away(w), true);
     if (w.wait && !w.net) return R(L('vWaitNet'), 'wait', card(['server', 'wait'], L('noNetNow'), lastSeen(w), L('goSelf'), C.blueHi, { acts: list(w, [net(w)]) }));
-    return R(L('vOk'), 'ok', card(['server', 'ok'], L('linked'), lastSeen(w), w.old ? L('done2') : w.wait ? L('waiting', w.wait) : L('allSentF'), w.old || w.wait ? C.blueHi : C.live));
+    return R(L('vOk'), 'ok', card(['server', 'ok'], L('linked'), lastSeen(w), before(w, 'done2') || (w.wait ? L('waiting', w.wait) : all(w, 'allSentF')), w.old || w.wait ? C.blueHi : C.live));
 }
+/** What was erased unsent, and that room runs out, is said beside whatever else the row says. */
 function tripsRow(w) {
+    const r = tripsOf(w), l = r.look;
+    if (w.erased && ['ring', 'gone'].indexOf(w.prob) < 0) l.desc.push(erased(w));
+    if (w.low && ['ring', 'gone', 'low'].indexOf(w.prob) < 0) l.desc.push(L('low2'));
+    return r;
+}
+function tripsOf(w) {
     const p = w.phase, R = (value, m, name, desc, foot, tone, acts, amber) => { const pic = ['trips', m, w.wait]; return row('trips', L('trips'), value, pic, card(pic, name, desc, foot, tone, { acts: acts || [] }), { amber: !!amber }); };
     const goes = codeless(w) ? L(w.prob || w.last ? 'tGoCode2' : 'tGoCode') : w.trouble ? L(AWAY[w.trouble][0]) : L('tGo'), go = codeless(w) || w.net ? [] : list(w, [net(w)]);
     const waits = (desc, foot) => R(L('tWait', w.wait), 'wait', L('waiting', w.wait), desc, foot, C.amber, go);
     if (p === 'broken') return R(L('tOff'), 'none', L('broken'), L('broken1'));
     if (w.lost) return w.wait ? waits(goes, L('tOnly')) : R(L('tOff'), 'bad', L('stop'), L('down1'), null, C.dim, null, true);
-    if (w.prob && PROB[w.prob](w).trips) return row('trips', L('trips'), PROB[w.prob](w).trips, ['trips', 'bad'], PROB[w.prob](w).look, { amber: true });
+    if (w.prob && PROB[w.prob](w).trips) return row('trips', L('trips'), PROB[w.prob](w).trips, PROB[w.prob](w).small || ['trips', 'bad'], PROB[w.prob](w).look, { amber: true });
     if (w.other) return R(L('tOtherV'), 'none', L('other'), [L('tOther1'), L('tOther2')], L('nothing'));
     if (w.ccOff && !(p === 'back' && w.wait)) return R(L('tOff'), 'none', L('tCCoffN'), L('tCCoff1'), w.why ? L(why(w)[0]) : null);
-    if (p === 'unknown' || p === 'fresh' || p === 'offer' || p === 'old') return R(L('tCC'), 'none', L('tCCn'), L('tCC1'), p === 'old' ? L('tCCu') : L('tCCf'));
+    if (p === 'unknown') return w.holds && w.recOn ? R(L('tOurs'), 'wait0', L('tOursN')) : R(L('unk'), 'none', L('unkN'), L('unk1'), L('unkF'));
+    if (p === 'fresh' || p === 'offer' || p === 'old') return R(L('tCC'), 'none', L('tCCn'), L('tCC1'), p === 'old' ? L('tCCu') : L('tCCf'));
     if (w.why) return R(L(why(w)[1]), 'none', L('moves'), [L(why(w)[2]), L(why(w)[3])], L('nothing'));
-    if (p === 'back') return w.wait ? waits(goes, L('tKeep0')) : R(L('tSent'), 'ok', L('waiting', 0), L('tZero1'), L('tZero'), C.live);
+    const refused = () => R(L('keptV', w.kept), 'bad', L('keptBy', w.kept), [L('kept1'), L('kept2')], L('tOnly'), C.amber, null, true);
+    if (p === 'back') return w.wait ? waits(goes, L('tKeep0')) : w.kept ? refused() : R(all(w, 'tSent'), 'ok', L('waiting', 0), L('tZero1'), L('tZero'), C.live);
     if (w.rec) { const km = far(w, w.km || 0); return R(L('tRec', km), 'rec', L('recording'), L('tRecLine', km, N('mins', Math.floor((w.secs || 0) / 60))), codeless(w) ? L('tRecFootNo') : L('tRecFoot')); }
     if (w.wait) return waits(w.recOn ? goes : L('tNotNew'), L('tOnly'));
-    if (!w.recOn) return R(L('tOff'), 'none', L('recOff'), L('tOff1'), L('keptNone'));
+    if (w.kept) return refused();
+    if (!w.recOn) return R(L('tOff'), 'none', L('recOff'), L('tOff1'), w.alone && w.first ? L('tNone') : all(w, 'keptNone'));
     if (codeless(w) && !w.last) return R(L('tOurs'), 'wait0', L('tOursN'), p === 'alone' ? L('tOurs1') : L('tOurs2'), L('tNone'));
-    if (w.first) return R(L('tNew'), 'none', L('tNewN'), L('tNew1'), w.alone ? null : w.old ? L('tOld') : L('tOld0'), w.old ? C.blueHi : C.live);
+    if (w.first) return R(L('tNew'), 'none', L('tNewN'), L('tNew1'), w.alone ? null : before(w, 'tOld') || (w.old === 0 ? L('tOld0') : null), w.old ? C.blueHi : w.oldLost ? C.amber : C.live);
     const last = w.last ? at(w, w.last.at, true) : null;
-    return R(L('tSent'), 'ok', L('tSentN'), last ? L('tLast', last, far(w, w.last.km)) : L('tLastBare'), w.alone ? null : L('tRemove'));
+    return R(all(w, 'tSent'), 'ok', all(w, 'tSentN'), last ? L('tLast', last, far(w, w.last.km)) : L('tLastBare'), w.alone ? null : L('tRemove'));
 }
 function camsRow(w) {
     const p = w.phase, cc = ['place', 'both'], off = ['place', 'none'], R = (value, crossed, look, more) => row('cams', L('cams'), value, crossed === null ? ['count', w.shadow ? w.shadow.n : null] : ['mark', crossed], look, Object.assign({ view: 'cams' }, more)), still = L('cUntil'), fine = L('cFine');
     if (p === 'broken') return R(L('cDead'), true, card(off, L('broken'), L('broken1')), { view: null });
+    if (p === 'unknown') return R(L('unk'), null, card(cc, L('unkC'), L('unk1'), L('unkF')), { view: null });
     if (w.alone) return R(L('cNeed'), true, card(off, L('cNeedN'), L('cNeed1'), L('cNeedF')), { view: null });
     if (w.lost) return R(L('cDead'), true, oldLook(w), { amber: true, view: null });
     if (w.prob === 'mute' || (w.prob === 'silent' && !own(w)) || (w.prob === 'lost' && w.theirCams === 'given')) return R(L('cDead'), true, PROB[w.prob](w).look, { amber: true, view: null });
     if (!w.mine) return R(p === 'back' ? L('cBackV') : L('cCC'), false, card(cc, L('cCCn'), L('cCC1'), p === 'back' ? L('cBackF') : L('cCCf')), { view: null });
+    if (w.prob === 'shm' && own(w) && w.camsOn) return R(L('cDead'), true, PROB.shm(w).look, { amber: true });
     if (w.prob === 'silent') return R(L('cDead'), true, PROB.silent(w).look, { amber: true });
     if (dead(w) && w.cams === 'cc' && !codeless(w)) return R(L('cDead'), true, ccLook(), { amber: true });
     if (dead(w)) return R(L('cDead'), true, card(off, L('camsDead'), codeless(w) ? L('cDead1') : L(camWhy(w)[1]), codeless(w) ? L('cDeadF') : w.cams === 'part' ? null : L('cSelf'), C.amber), { amber: true });
@@ -175,7 +209,6 @@ function camsRow(w) {
     if (w.law) return R(L('cLawV'), true, card(off, L('cLaw'), L('cLaw1'), L('cLawF')));
     if (own(w)) return R(L('cOnV'), false, card(cc, L('cOnN'), L('cOn1'), w.base && w.base.at ? L('cOnF', dayOf(w, w.base.at)) : L('cOnF0'), C.live));
     if (!w.paired && w.prob === null) return R(L('cCodeV'), false, card(cc, L('cCCn'), L('cCode1'), fine, C.live));
-    if (w.stuck) return R(L('cCC'), false, card(cc, L('cCCn'), [L('cStuck1'), L('cStuck2')], fine, C.live));
     if (w.nosh) return R(L('cAlongV'), false, card(cc, L('cCCn'), w.why ? L('cAlong') : L('cAlongP'), fine, C.live));
     if (w.cams || w.prob === 'refused' || w.prob === 'off') { const y = camWhy(w); return R(L('cHold', L(y[0])), false, card(cc, L('cHoldN', L(y[0])), [still, L(y[1])], fine, C.live)); }
     const s = w.shadow;
@@ -184,6 +217,7 @@ function camsRow(w) {
 function faultsRow(w) {
     const p = w.phase, R = (value, m, name, desc, foot, tone) => row('faults', L('faults'), value, ['faults', m], card(['faults', m], name, desc, foot, tone)), read = L('fRead');
     if (p === 'broken') return R(L('cBackV'), 'none', L('broken'), L('broken1'));
+    if (p === 'unknown') return R(L('unk'), 'none', L('unkFl'), read, L('unkF'));
     if (!w.mine && p !== 'alone') return R(p === 'back' ? L('cBackV') : L('cCC'), 'none', L('fCC'), read, p === 'back' ? L('fBackF') : L('fCCf'));
     if (p === 'alone') return R(L('fServerV'), 'none', L('fCode'), read, L('fServerF'));
     if (w.prob === 'refused' || w.prob === 'off') return R(L('fWaitCode'), 'wait', L('fWaitCodeN'), L('fWaitCode1'), L('fFree'), C.live);
@@ -238,11 +272,11 @@ const title = (w, v) => (v === 'cams' ? [L('cams'), own(w) ? L('cvOurs') : L('cv
 /** The recording is Cat Clusters', not ours: our being off stops no trip. */
 const byCC = (w) => !w.mine && !w.alone;
 const ASK = {
-    rec: () => ({ title: L('qRec'), lines: [L('qRec1'), L('qRec2'), L('qRec3')], yes: L('qRecY'), no: L('qRecN') }),
+    rec: (w, unkept) => ({ title: L('qRec'), lines: [L('qRec1'), L('qRec2'), unkept ? L('tookFlash') : L('qRec3')], yes: L('qRecY'), no: L('qRecN') }),
     again: (w) => ({ title: L('qAgain'), lines: [L('qAgain1'), L('qAgain2')].concat(own(w) ? [L('qAgain3')] : []), yes: L('qAgainY'), no: L('cancel') }),
     off: (w) => ({ title: L('qOff'), lines: [w.wait ? L('qOff1', w.wait) : byCC(w) ? L('qOff1c') : L('qOff1b')].concat(own(w) ? [L('qOff2')] : []), yes: L('qOffY'), no: L('cancel'), calm: true }),
     auto: (w) => ({ title: L('qAuto'), lines: [L('qAuto1'), own(w) ? L('qAuto2') : !byCC(w) ? L('qAuto2b') : w.wait ? L('qAuto2w', w.wait) : L('qAuto2c')], yes: L('qAutoY'), no: L('cancel'), calm: true }),
 };
-const ask = (what, w) => ASK[what](w);
+const ask = (what, w, unkept) => ASK[what](w, unkept);
 
 module.exports = { line, rows, keep, title, ask, options, NEED };

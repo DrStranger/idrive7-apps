@@ -40,14 +40,22 @@ function mutants() {
         ['no word that the time ran out', 'facts.js', "&& th.ok ? 'late'", "&& false ? 'late'"],
         ['the switch over there not minded', 'facts.js', "w.ccOff = theirs &&", 'w.ccOff = false &&'],
         ['the server\'s file not read counts as none', 'facts.js', 'const reading = !!up.state &&', 'const reading = false &&'],
-        ['a stop that is over still promised', 'facts.js', 'w.stuck = w.nosh &&', 'w.stuck = false &&'],
+        ['alone, its server\'s file waited for by nobody', 'facts.js', 'u.up._started === true && ', ''],
+        ['pieces erased and not a word', 'facts.js', 'w.erased = l.segs > 0 ?', 'w.erased = false ?'],
+        ['room runs out and not a word', 'facts.js', 'st.bytes >= LOW * st.capEff', 'false'],
+        ['refused by the server and «all sent»', 'facts.js', 'w.kept = st.ready ? keptOf(st) : 0', 'w.kept = 0'],
+        ['the law of the country not minded', 'facts.js', 'got(() => c.law(), false)', 'false'],
+        ['the count begun anew not told', 'lines.js', "s && s.reset ? L('cCmp2')", "false ? L('cCmp2')"],
+        ['the button that would be refused', 'facts.js', "w.no = !w.mine &&", 'w.no = null && !w.mine &&'],
+        ['read without «Понятно»', 'page.js', "else if (id === 'seen') { this._try('tell', () => u.diary.tell());", "else if (id === 'seen') {"],
+        ['his answer lost in silence', 'page.js', "this.unkept = this._try('answer'", "this._try('answer'"],
         ['ты', 'words.js', 'Откройте Cat Clusters', 'Открой Cat Clusters'],
     ];
     let bad = 0;
     M.forEach((m) => {
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cat_link_mut-'));
         ['kit', 'shared', 'tools'].forEach((d) => fs.symlinkSync(path.join(ROOT, d), path.join(dir, d)));
-        fs.mkdirSync(path.join(dir, 'apps')); fs.cpSync ? fs.cpSync(path.join(ROOT, 'apps', 'cat_link'), path.join(dir, 'apps', 'cat_link'), { recursive: true }) : cp.execFileSync('cp', ['-R', path.join(ROOT, 'apps', 'cat_link'), path.join(dir, 'apps', 'cat_link')]);
+        fs.mkdirSync(path.join(dir, 'apps')); cp.execFileSync('cp', ['-R', path.join(ROOT, 'apps', 'cat_link'), path.join(dir, 'apps', 'cat_link')]);
         const f = path.join(dir, 'apps', 'cat_link', m[1]), src = fs.readFileSync(f, 'utf8'), out = src.replace(m[2], m[3]);
         let saw = false, hint = 'does not apply';
         if (out !== src) {
@@ -63,7 +71,7 @@ function mutants() {
 }
 if (has('--mutants')) mutants();
 
-const T = require('./lib/cat_link_stand'), { STATES, S, fresh, taken, alone, shadow, NOW } = require('./lib/cat_link_states');
+const T = require('./lib/cat_link_stand'), { STATES, S, LOST, fresh, taken, alone, shadow, NOW } = require('./lib/cat_link_states');
 const words = require(path.join(T.APP, 'words.js'));
 let good = 0, bad = 0;
 const ok = (c, name, more) => { if (c) { good++; if (has('-v')) console.log('ok   ' + name); } else { bad++; console.log('FAIL ' + name + (more ? '   ' + more : '')); } };
@@ -112,7 +120,7 @@ function draws(lang, soft) {
             if (/example\.com|\d{3} \d{3}/.test(all)) f.road.push(s.name + ': an address or a code');
             if (!soft) w.targets().filter((x) => /^act:/.test(x.key)).forEach((x) => { const a = (w.page.at0().look || w.page.at0()).acts; if (a && a[+x.key.slice(4)].id !== 'base') f.road.push(s.name + ': ' + x.key); });
         }
-        if (main && s.w.wait && s.w.phase !== 'broken' && !/Cat Link/.test(all.split('\n').filter((x) => /удал|remove|delete|Удал/i.test(x)).join())) f.keep.push(s.name);
+        if (main && (s.w.wait || s.w.kept) && s.w.phase !== 'broken' && !/Cat Link/.test(all.split('\n').filter((x) => /удал|remove|delete/i.test(x)).join())) f.keep.push(s.name);
         if (main && s.w.own && s.w.camsOn && s.w.phase !== 'old' && (s.w.cams === 'base' || s.w.cams === 'pos' || !s.w.paired) && !/не предупрежд|GPS|not warn|silent|no (camera )?warn/i.test(w.page.line.text + ' ' + (w.page.line.dim || ''))) f.dead.push(s.name + ': ' + w.page.line.text + ' / ' + w.page.line.dim);
         if (main && w.page.line.act && !(w.page.line.look && (w.page.line.look.name || w.page.line.look.list))) f.line.push(s.name);
         if (png && !soft && lang === (arg('lang') || 'ru')) w.png(path.join(png, s.name + '.png'));
@@ -202,6 +210,10 @@ async function presses() {
     let heard = 0; w.page.u.diary.heard = () => { heard++; };
     w.show(fresh({ phase: 'unknown' }), {}); w.facts = S({ wait: 1, net: false }); w.draw(); ok(w.page.st.done === false && heard === 0, 'started anew, paired long ago: not «ready», and no contact is noted', heard);
     w.show(taken({ phase: 'code', code: '428913' }), {}); w.facts = shadow(null, { faults: null }); w.draw(); ok(w.page.st.done === true && heard === 1, 'a code accepted while he looks: «ready», noted once', heard);
+    w.show(S({ prob: 'gone', erased: LOST }), {}); await w.tap('line'); await w.tap('act:0'); ok(did(w) === 'tell', 'some were erased: «Got it» notes that he has read it', did(w));
+    w.show(S({ prob: 'gone', erased: LOST, drive: true }), {}); w.page.run('seen'); ok(did(w) === '', 'not on the move', did(w));
+    w.takes = 'shm'; w.show(fresh({ phase: 'offer', offerHost: true }), {}); await w.tap('line'); ok(w.page.msg && /iDrive/.test(w.page.msg.text), 'Cat Clusters could not hear of it: it says so', w.page.msg && w.page.msg.text); w.takes = null;
+    w.answers = false; w.show(alone({ question: true }), {}); await w.tap('yes'); w.draw(); ok(w.page.ask && w.seen.some((t) => /нажмите ещё раз|press again/.test(t.s)), 'his answer is not kept: the question stays and says why'); w.answers = true; await w.tap('yes'); w.show(alone({ question: true }), {}); ok(!w.seen.some((t) => /нажмите ещё раз|press again/.test(t.s)), 'kept the next time: not a word of it');
     ok(!w.bad.length, 'no error in the log', w.bad.slice(0, 2).join('; '));
 }
 
@@ -224,15 +236,15 @@ function offers() {
 /** What the page says is what is so: Cat Clusters' word and our own state in, the lines out. */
 function truths() {
     const facts = require(path.join(ROOT, 'apps', 'cat_link', 'facts.js')), M = require(path.join(ROOT, 'apps', 'cat_link', 'lines.js'));
-    const none = { rec: false, cams: false, faults: false }, all = { rec: true, cams: true, faults: true }, mine = { rec: 'mine', cams: 'mine', faults: 'mine' }, theirs = { rec: 'given', cams: 'given', faults: 'given' }, th = { trip: false, demo: false, ok: false, waiting: 0, why: null, shadow: null };
+    const none = { rec: false, cams: false, faults: false }, all = { rec: true, cams: true, faults: true }, mine = { rec: 'mine', cams: 'mine', faults: 'mine' }, theirs = { rec: 'given', cams: 'given', faults: 'given' }, th = { ok: false, waiting: 0, erased: { trips: 0, segs: 0 }, why: null, shadow: null };
     const at = (view, more) => {
         const o = Object.assign({ up: { state: 'idle', paired: true, host: 'rec.example.com' }, ready: true, cams: null, set: {} }, more), vals = Object.assign({ recOn: true, camsOn: true, units: 'metric', clock: '24h', camsWarn: 'auto', uiLanguage: 'ru' }, o.set);
         const w = facts({ grant: { view: () => Object.assign({ neighbour: 'new', version: '0.46.0', offer: false, taken: false, question: false, holds: none, has: mine, silent: 500, lost: false, asked: false, alone: null, was: false, theirs: th }, view), offer: () => null },
-            up: { _ready: o.ready }, recorder: { view: () => ({ store: {}, up: o.up, trip: null }) }, store: { list: () => o.wait || [] }, cams: o.cams, standing: { parked: () => true } }, { get: (k) => vals[k] }, {});
+            up: { _started: o.started !== false, _ready: o.ready }, recorder: { view: () => ({ store: {}, up: o.up, trip: null, rec: 'wait' }) }, store: { list: () => o.wait || [], stats: () => Object.assign({ ready: true, trips: 0, unsentTrips: 0, bytes: 0, capEff: 32e6, erasedSegs: 0, erasedTrips: 0 }, o.st) }, diary: o.diary || null, clock: { offset: () => 60 }, cams: o.cams, standing: { parked: () => true } }, { get: (k) => vals[k] }, {});
         const l = M.line(w), r = M.rows(w, 'main'), v = (k) => r.filter((x) => x.key === k)[0].value;
         return { w, line: l.text + (l.dim ? ' / ' + l.dim : ''), look: l.look ? [l.look.name].concat(l.look.desc, l.look.steps).join(' / ') : '', trips: v('trips'), cams: v('cams'), card: (k) => { const c = r.filter((x) => x.key === k)[0].look; return [c.name].concat(c.desc, c.steps, c.foot).join(' / '); } };
     };
-    const NEW = { up: { state: 'none', paired: false, host: null } }, got = { asked: true, was: true, holds: all, has: theirs }, cam = (o) => Object.assign({ why: () => null, view: () => null, low: false, spent: false }, o);
+    const NEW = { up: { state: 'none', paired: false, host: null } }, got = { asked: true, was: true, holds: all, has: theirs }, cam = (o) => Object.assign({ why: () => null, view: () => null, law: () => false, low: false }, o);
     let s = at({}, NEW); ok(/^Пока не подключён \/ поездки пишет Cat Clusters$/.test(s.line) && /«Ещё», «Сервер», «Передать в Cat Link»/.test(s.card('server')), 'true: nothing handed over: who records, and where the button is', s.line + ' ' + s.card('server'));
     s = at({ version: '0.47.0' }, NEW); ok(/Нажмите там «Передать в Cat Link»/.test(s.card('server')), 'true: from 0.47 on it is on the first page there', s.card('server'));
     s = at({ silent: 61000 }, NEW); ok(/^Поездки не пишутся/.test(s.line) && s.trips === 'не пишутся' && s.cams === 'не предупреждают' && /молчит/.test(s.look), 'true: Cat Clusters is silent and the recording is its own: nobody records, nobody warns', s.line + s.trips + s.cams);
@@ -244,18 +256,47 @@ function truths() {
     s = at(Object.assign({ silent: 61000 }, got, { holds: { rec: true, cams: false, faults: true }, has: { rec: 'given', cams: 'off', faults: 'given' } })); ok(!/Камеры не/.test(s.line), 'true: not when he has them off', s.line);
     s = at(Object.assign({}, got, { neighbour: 'none', has: null, silent: 90000 })); ok(/^Камеры не предупреждают/.test(s.line) && /Поставьте Cat Clusters из Store/.test(s.look), 'true: removed: what to install', s.line + s.look);
     s = at({ lost: true, has: theirs }, NEW); ok(/^Поездки не пишутся/.test(s.line) && s.trips === 'не пишутся' && s.cams === 'не предупреждают' && /Записывать снова здесь/.test(s.look), 'true: given to a Cat Link that is gone: nobody records, and the way out', s.line + s.trips + s.cams + s.look);
-    s = at({ theirs: Object.assign({}, th, { ok: true }) }, NEW); ok(/^Время вышло/.test(s.line) && /Записывать снова здесь/.test(s.look) && s.trips === 'пишет Cat Clusters', 'true: the two minutes are over: how to begin anew', s.line + s.look);
+    s = at({ theirs: Object.assign({}, th, { ok: true }) }, NEW); ok(/^Время вышло/.test(s.line) && /Ещё раз нажмите там «Передать в Cat Link»/.test(s.look) && !/Записывать снова/.test(s.look) && s.trips === 'пишет Cat Clusters', 'true: the two minutes are over: how to begin anew', s.line + s.look);
     s = at({ has: { rec: 'off', cams: 'mine', faults: 'mine' } }, NEW); ok(/поездки не пишутся$/.test(s.line) && s.trips === 'не пишутся', 'true: the switch over there is off: nobody records', s.line + ' ' + s.trips);
     s = at({ was: true, has: { rec: 'off', cams: 'mine', faults: 'mine' } }, { wait: [{ trip: 'a' }] }); ok(/новые поездки не пишутся$/.test(s.line), 'true: also after it was taken back, with trips that wait', s.line);
     s = at(Object.assign({}, got, { has: { rec: 'given', cams: 'off', faults: 'given' } }), { cams: cam() }); ok(/^Камеры не предупреждают/.test(s.line) && /выключены/.test(s.look) && s.cams === 'не предупреждают', 'true: ours, and off over there: nothing is drawn', s.line + s.look);
     s = at(Object.assign({}, got, { holds: { rec: true, cams: false, faults: true } })); ok(/^Камеры не предупреждают \/ не запустились$/.test(s.line), 'true: given to us, and our camera service did not start', s.line);
     const half = Object.assign({}, got, { holds: { rec: true, cams: false, faults: true }, has: { rec: 'given', cams: 'mine', faults: 'given' } });
     s = at(half, { cams: cam({ low: true }) }); ok(s.cams === 'на стоянке', 'true: little memory: they go over at the next stop', s.cams);
-    s = at(half, { cams: cam({ low: true, spent: true }) }); ok(s.cams === 'пока в Cat Clusters' && /верните запись и передайте заново/.test(s.card('cams')) && /работают/.test(s.card('cams')), 'true: that stop is over and they did not: no promise, what helps, and that the warnings go on', s.cams + s.card('cams'));
     s = at(got, { ready: false, up: { state: 'none', paired: false, host: null } }); ok(s.w.phase === 'unknown' && !/отключ/.test(s.line), 'true: just started, the server\'s file not read: not «disconnected»', s.line);
     s = at(got, NEW); ok(/^Камеры не предупреждают|отключ/.test(s.line) && s.w.prob === 'off', 'true: read, and there is none: disconnected', s.line);
     s = at({ taken: true }, { up: { state: 'pairing', paired: false, host: 'rec.example.com', code: '428913' } }); ok(s.w.phase === 'code' && /поездки другой машины/.test(s.line), 'true: another car\'s trips need a code of their own', s.line);
     ok(M.keep(S({ rec: true, prob: 'write' })) === null && M.keep(S({ rec: true })) !== null, 'true: a trip that the memory does not take: not «recording, do not remove»', M.keep(S({ rec: true, prob: 'write' })));
+    // alone: nobody but us, and the recorder never started what reads the server's file (the real parts: cat_link_check.js alone)
+    const solo = { neighbour: 'none', has: null, theirs: null }, never = Object.assign({ ready: false, started: false, set: { recOn: false } }, { up: NEW.up });
+    s = at(Object.assign({}, solo, { question: true }), never); ok(/^Сервер не задан \/ поездки не пишутся$/.test(s.line) && s.trips === 'не пишутся', 'true: alone, under the question: nobody records, at once', s.line + s.trips);
+    s = at(Object.assign({}, solo, { alone: false }), never); ok(/поездки не пишутся$/.test(s.line) && M.rows(s.w, 'set')[0].sw === false && !M.rows(s.w, 'set')[0].grey, 'true: alone, after «no»: the switch is there to be pressed', s.line);
+    s = at(Object.assign({}, solo, { neighbour: 'unknown', alone: false }), never); ok(/поездки не пишутся$/.test(s.line), 'true: and in the first moments after a restart', s.line);
+    s = at(Object.assign({}, solo, { neighbour: 'unknown' }), never); ok(/^Минутку/.test(s.line) && s.trips === 'пока не известно' && s.cams === 'пока не известно', 'true: not known who is here: no row says that Cat Clusters does it', s.trips + s.cams);
+    // by the store's own count
+    const lost = { bytes: 30e6, erasedSegs: 7, erasedTrips: 2, trips: 5, unsentTrips: 5 }, five = [1, 2, 3, 4, 5].map((n) => ({ trip: 't' + n })), book = (told) => ({ lost: { segs: 7, trips: 2, since: Date.now() - 3 * 86400000, told } });
+    s = at(got, { cams: cam(), st: lost, wait: five, diary: book(0) }); ok(/^Старые поездки стираются/.test(s.line) && s.trips === 'стёрто: 2' && /7 частей, поездок: 2, с \d\d\.\d\d/.test(s.look), 'true: the oldest are being erased: how many pieces of how many trips, since when', s.line + s.trips + s.look);
+    s = at(got, { cams: cam(), st: Object.assign({}, lost, { bytes: 1e6 }), wait: five, diary: book(5) }); ok(/^Часть поездок стёрта/.test(s.line) && s.trips === 'стёрто: 2', 'true: room again: still said, until he has read it', s.line);
+    s = at(got, { cams: cam(), st: Object.assign({}, lost, { bytes: 0, trips: 0, unsentTrips: 0 }), diary: book(7) }); ok(/остальное отправлено$/.test(s.line) && s.trips === 'остальные отправлены' && /7 частей/.test(s.card('trips')) && !/Все поездки/.test(s.card('trips')), 'true: read: the row goes on saying it, and nothing says that all was sent', s.line + s.card('trips'));
+    s = at({ was: true }, { st: Object.assign({}, lost, { bytes: 0, trips: 0, unsentTrips: 0 }), diary: book(7) }); ok(/7 частей/.test(s.card('trips')) && !/всё отправлено/i.test(s.line), 'true: taken back: said too', s.line + s.card('trips'));
+    s = at(got, { cams: cam(), st: { bytes: 26e6, trips: 5, unsentTrips: 5 }, wait: five }); ok(/^Место для поездок кончается/.test(s.line) && /сотрутся без отправки/.test(s.look), 'true: room runs out: said before anything is erased', s.line + s.look);
+    s = at(got, { cams: cam(), st: { bytes: 25e6, trips: 5, unsentTrips: 5 }, wait: five }); ok(!/Место/.test(s.line), 'true: not under four fifths', s.line);
+    s = at(Object.assign({}, solo, { alone: true, asked: false, holds: { rec: true } }), Object.assign({}, never, { set: { recOn: true }, st: { bytes: 26e6, trips: 5, unsentTrips: 5 }, wait: five })); ok(/^Место для поездок кончается/.test(s.line) && /адрес своего сервера/.test(s.look), 'true: alone without a server: said as well, and what makes room', s.line + s.look);
+    s = at(got, { cams: cam(), st: { trips: 2, unsentTrips: 0 } }); ok(/^Сервер не принял поездок: 2/.test(s.line) && s.trips === 'не приняты: 2' && /Не удаляйте/.test(M.keep(s.w)), 'true: refused by the server and still here: said, not «all sent»', s.line + s.trips);
+    s = at({ was: true }, { st: { trips: 2, unsentTrips: 0 } }); ok(!/можно удалить/.test(s.line), 'true: nor «can be removed»', s.line);
+    // Cat Clusters' own word
+    const waits = (o) => at({ asked: true, was: true, theirs: Object.assign({}, th, { ok: true }, o) });
+    ok(['trip', 'notP', 'moving', 'demo', 'trial', null].map((y) => waits({ why: y }).trips).join() === 'после этой поездки,на стоянке, в P,на стоянке, в P,после демо,после пробы темы,сейчас перейдут', 'true: why the recording is not here yet, as Cat Clusters says it', ['trip', null].map((y) => waits({ why: y }).trips).join());
+    s = at({ asked: true, was: true, has: null, theirs: null, ours: all }, { cams: cam({ why: () => 'base' }) }); ok(s.w.why === null && s.trips === 'новых пока нет' && /^Камеры не предупреждают/.test(s.line), 'true: a restart, no word yet, ours by our flash: not «the recording is about to move»', s.line + s.trips);
+    s = at(half, { cams: cam() }); ok(s.cams === 'сверяю', 'true: no count said: none shown', s.cams);
+    s = at(Object.assign({}, half, { theirs: Object.assign({}, th, { ok: true, shadow: { n: 7, need: 20, reset: false } }) }), { cams: cam() }); ok(s.cams === 'сверяю, 7 из 20' && /перейдут сами/.test(s.card('cams')), 'true: «7 of 20»', s.cams);
+    s = at(Object.assign({}, half, { theirs: Object.assign({}, th, { ok: true, shadow: { n: 2, need: 20, reset: true } }) }), { cams: cam() }); ok(s.cams === 'сверяю, 2 из 20' && /счёт начат заново/.test(s.card('cams')), 'true: the count begun anew', s.card('cams'));
+    s = at(Object.assign({}, half, { theirs: Object.assign({}, th, { ok: true, waiting: 2 }) }), { cams: cam() }); ok(/старые поездки досылает Cat Clusters: 2$/.test(s.line), 'true: its old trips, counted in trips', s.line);
+    s = at(Object.assign({}, half, { theirs: Object.assign({}, th, { ok: true, erased: { trips: 2, segs: 5 } }) }), { cams: cam() }); ok(/стёр без отправки поездок: 2/.test(s.line), 'true: what it had to erase of them', s.line);
+    s = at(got, { cams: cam({ law: () => true }) }); ok(s.cams === 'здесь запрещены' && !/не предупреждают/.test(s.line), 'true: a country whose law forbids them', s.cams + s.line);
+    s = at({ theirs: Object.assign({}, th, { why: 'notP' }) }, NEW); ok(/рычаг в P/.test(s.card('server')), 'true: the button over there would be refused now: why', s.card('server'));
+    s = at({ theirs: Object.assign({}, th, { why: 'trip' }) }, NEW); ok(!/рычаг|поездки не/.test(s.card('server')), 'true: a trip alone does not refuse it', s.card('server'));
+    s = at(Object.assign({ mute: true }, got), { cams: cam() }); ok(/^Камеры не предупреждают/.test(s.line) && /Память iDrive/.test(s.look), 'true: our word is not written: nobody hears of our cameras', s.line + s.look);
     // the questions
     const q = (what, w) => M.ask(what, w).lines.join(' '), B = require('./lib/cat_link_states').back;
     ok(!/не пишутся/.test(q('auto', B())) && !/будут ждать/.test(q('off', B())), 'true: taken back: no question says that our being off stops the trips', q('auto', B()) + q('off', B()));

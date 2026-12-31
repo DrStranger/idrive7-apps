@@ -25,7 +25,7 @@ class Turn {
     look() {
         fs.stat(this.file, (err, st) => {
             if (err) { this.turn = null; return; }
-            const at = st.mtime.getTime(), old = Date.now() - at > STALE_MS;
+            const at = st.mtime.getTime(), old = Math.abs(Date.now() - at) > STALE_MS;
             fs.readFile(this.file, 'utf8', (e, txt) => { try { this.turn = e || old ? null : turnOf(JSON.parse(txt), at); } catch (x) { this.turn = null; } });
         });
     }

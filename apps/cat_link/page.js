@@ -11,6 +11,7 @@
  */
 const G = require('./kit/gauges');
 const themes = require('./kit/themes');
+const Steady = require('./kit/steady');
 const S = require('./page_style');
 const P = require('./pictures');
 const M = require('./lines');
@@ -33,6 +34,7 @@ class Page {
         this.ask = null;                     // the question on top: { what, q }
         this.msg = null;                     // { text, until }: in the card, instead of its foot
         this.st = { sought: false, done: false }; this.coded = false;       // coded: a code was asked for while he looked
+        this.unkept = false;                 // his answer did not reach the flash
         this.phase = null; this.seq = 0; this.on = false;
         this.w = null; this.rows = []; this.line = null; this.YB = 566;
         this.cuts = 0; this.cutList = [];
@@ -103,7 +105,7 @@ class Page {
         this.coded = !w.paired && (this.coded || w.phase === 'opening' || w.phase === 'code');
         return w;
     }
-    say(key) { this.msg = { text: L(key), until: Date.now() + MSG_MS }; this.kick(); }
+    say(key) { this.msg = { text: L(key), until: Steady.now() + MSG_MS }; this.kick(); }
     into(side, i) { this.side = side; this.at = side === 'opt' ? 'opt:' + i : 'act:' + i; this.put(this.at); this.kick(); }
     /** A press on a row, or on the line. */
     press(key) {
@@ -132,7 +134,8 @@ class Page {
         this.ask = null;
         // the car may have driven off since it was asked
         if (w.drive && PARKED.indexOf(what) >= 0) yes = false;
-        if (what === 'rec') this._try('answer', () => u.grant.answer(yes));
+        // (the flash did not take it: the question stays, and says why)
+        if (what === 'rec') this.unkept = this._try('answer', () => u.grant.answer(yes)) !== true;
         else if (yes && what === 'auto') this.set('autoStart', false);
         else if (yes && what === 'off') { this._try('forget', () => u.recorder.forget()); this.stack.length = 1; this.stack[0].f = 'line'; }
         else if (yes && what === 'again') {
@@ -153,9 +156,10 @@ class Page {
         if (w.drive && id !== 'base') { this.kick(); return; }
         if (id === 'take') {
             const no = this._try('take', () => u.grant.take());
-            if (no) this.say(no === 'flash' ? 'tookFlash' : 'tookGone'); else this.stack[0].f = 'server';
+            if (no) this.say({ flash: 'tookFlash', shm: 'tookShm' }[no] || 'tookGone'); else this.stack[0].f = 'server';
         } else if (id === 'addr') this.type();
         else if (id === 'again' || id === 'off') { this.w = w; this.question(id); return; }
+        else if (id === 'seen') { this._try('tell', () => u.diary.tell()); this.stack[0].f = 'trips'; }
         else if (id === 'net') { this.st.sought = true; this._try('wifiNow', () => u.recorder.wifiNow()); }
         else if (id === 'base') { const c = u.cams && u.cams.cams, a = c ? this._try('checkNow', () => c.checkNow()) : 'off'; if (a !== 'ok') this.say(a === 'wait' || a === 'busy' ? 'baseWait' : 'baseIdle'); }
         this.put(this.top().f); this.kick();
@@ -194,10 +198,10 @@ class Page {
         // the offer comes while he looks at «how to»: the hand goes to «Взять», which waits two minutes only
         if (w.phase === 'offer' && this.phase !== 'offer' && this.phase !== null) { this.stack[0].f = 'line'; if (v.v === 'main') { this.side = null; this.put('line'); } }
         this.phase = w.phase;
-        if (w.question && !this.ask) { this.ask = { what: 'rec', q: M.ask('rec', w) }; this.put('yes'); } else if (this.ask && this.ask.what === 'rec' && !w.question) this.ask = null;
+        if (w.question && !this.ask) { this.ask = { what: 'rec', q: M.ask('rec', w, this.unkept) }; this.put('yes'); } else if (this.ask && this.ask.what === 'rec' && !w.question) this.ask = null;
         this.line = v.v === 'main' ? M.line(w) : null;
         this.rows = M.rows(w, v.v);
-        if (this.msg && Date.now() > this.msg.until) this.msg = null;
+        if (this.msg && Steady.now() > this.msg.until) this.msg = null;
         const r0 = this.at0();
         if (this.side && !(r0 && (this.side === 'opt' ? r0.side : r0.look && r0.look.acts.some((a) => !a.grey)))) { this.side = null; this.put(v.f); }
         this.ringed = own;

@@ -45,6 +45,8 @@ tools/            bake_fonts.py re-bakes each target's fonts from tools/fonts-sr
                   `--tree`: of another checkout),
                   user_dash_check.js the own dashboards in the car (below; its last step runs user_dash_e2e.js),
                   faults_clear_check.js, faults_app_check.js, faults_job_check.js and faults_e2e_check.js the app Faults (below),
+                  cat_link_check.js, cat_link_cams_check.js, cat_link_page_check.js, cat_link_life_check.js, cat_link_server_check.js
+                  and cat_link_names_check.js the app Cat Link (below; the last is run by every build of it),
                   diag_quiet_check.js that Cat Clusters keeps off the diagnostic link while Faults works (below),
                   fallback_check.js (a layout that can't be drawn, below) and es2017_check.js (every file the car runs: ES2017, Node 8)
 scripts/          deploy.sh pushes layout files to the car over SSH
@@ -105,8 +107,9 @@ reads goes in that list too; `node kit/tools/test_hmi_language.js --build` build
 tool leaves an app of the same number as it is. So Faults has an entry of its own (`components`) that names the few files
 of `shared/` it uses, and is left out of `apps` (`exclude`); a file it starts to use goes in `app.json` and in that entry,
 and a change of one it uses, `kit/runtime` included, needs a new number. An edit of an entry offers its apps as well and
-needs their new numbers, for `apps` those of every app it lists, `exclude` included: `cat_link` is there before the app
-is. Before a push this check fails for each app that changed and has no higher number:
+needs their new numbers, for `apps` those of every app it lists, `exclude` included. Cat Link (`cat_link`) has an entry of
+the same kind: a file of `shared/` that it starts to use goes in its `app.json` and in that entry, and a change of one it
+uses needs a new number of Cat Link too. Before a push this check fails for each app that changed and has no higher number:
 
 ```sh
 python3 tools/store_list_check.py --since <the last push>   # each list against what the build reads; whom the push offers
@@ -329,8 +332,8 @@ rec_e2e_check then runs the receiver in a child process of `RECV_NODE` (a Node 2
 
 ## Cat Link (0.46.0)
 
-A coming app (id `cat_link`) that records the trips, decides on the speed cameras and carries the fault list, so that Cat Clusters only draws. It does not exist yet. Cat Clusters' half
-is here and rests until it does: without a folder `/dev/shm/cat-link` nothing of it reads, writes or says anything but one `lstat` a second (two, with the one for Faults).
+An app of its own (`apps/cat_link`, id `cat_link`) that records the trips, decides on the speed cameras and carries the fault list, so that Cat Clusters only draws. Not in the Store yet. Cat Clusters' half
+is in `shared/link_desk.js` and rests until the app is there: without a folder `/dev/shm/cat-link` nothing of it reads, writes or says anything but one `lstat` a second (two, with the one for Faults).
 
 - **Who does what is a grant on the flash** (`shared/link_desk.js`, `<data>/given.json`), never a guess about who is alive. Three roles: `rec`, `cams`, `faults`. There: the owner's press, then parked, no trip,
   no trial, no demo. Back: his press alone, parked, no trial, no demo. No timeout moves a role. Whether Cat Link is silent only changes what the pages say.
@@ -416,6 +419,23 @@ node tools/link_rule_check.js                 # who begins: 3000 lives beside th
 node tools/link_life_check.js [--n=500] [--seed=1000] [--one=SEED -v]     # two processes, random starts, kills, freezes, sleeps, presses, lies in /dev/shm
 node tools/planted_check.js [--only=words]    # a pipe, links, folders, /dev/zero, 50 MB at every name in the open folders, before the start and while running
 node tools/said_check.js         # a plain file with a wrong word: dated ahead or behind, numbers nobody can draw, 5,000 names beside a real claim on the HUD
+```
+
+**The app's own files** (`apps/cat_link/`, `main.js` names each): `grant.js` its half of the bargain, `neighbour.js` which Cat Clusters stands beside it, `adopt.js` what is handed over, into its places, `values_in.js`, `wishes.js`, `standing.js`,
+`turn.js`, `cams_out.js` and `memory.js` the cameras, `diary.js` what the page says of the trips, `facts.js` what is so, `lines.js` what is said of it, `words.js`, `pictures.js`, `page.js`. The recorder, the store, the uploader, the cameras and the courier are the 26 files of
+`shared/` that its `app.json` lists. It draws nothing on the cluster or the HUD and sends nothing on the diagnostic link: `tools/cat_link_names_check.js` stops the build of a Cat Link that could (`kit/tools/build.py` runs `tools/<app>_names_check.js` of any app that has one).
+
+- **What had to be erased is said.** `rec_store.js` counts pieces and trips; `diary.js` keeps the day of the first and never counts down (a store killed with the flash full has not written its count). The first line says it until «Понятно», the row «Поездки» for good, and before it happens, from 80 % of the store's limit on, that room runs out. Trips that the server has refused lie in the car and are said too.
+- **Cat Clusters' word is taken, not guessed**: `why`, `shadow`, `waiting`, `erased`, `set`, `ok` and `hand` of its `state.json`. A press «Взять» is over when `hand` is a larger number, or the same with `ok: false`.
+- Two choices written down: after a restart of the head unit with a silent Cat Clusters it begins to record by its own flash after 10 s (rule 2); beside a Cat Clusters put back to 0.45 it records nothing, and its page says how to mend it.
+
+```sh
+node tools/cat_link_check.js [--fast] [--only=room] [--mutants]     # beside the whole Cat Clusters: two processes on one made-up clock (tools/lib/cat_link_bench.js, cat_link_world.js)
+node tools/cat_link_cams_check.js [--fast] [--mutants]              # the cameras of both on one drive
+node tools/cat_link_page_check.js [--png=DIR] [--mutants]           # the page in every state (tools/lib/cat_link_states.js, cat_link_stand.js), both languages, controller and finger
+node tools/cat_link_life_check.js [--n=60] [--seed=1]               # random lives: kills, hangs, sleeps, restarts, presses
+RECV_ROOT=<tree> node tools/cat_link_server_check.js                # both apps on the real receiver
+node tools/cat_link_names_check.js [--list]                         # what may never be in the package; --list: the files of shared/ for mgu-repo.json
 ```
 
 **Files where every app can write** (`/dev/shm`): only through `kit/runtime/plain_file.js` (`shared/plain_file.js` for the files of `shared/`), never `fs.readFile` or `fs.writeFile`. A pipe planted at such a name would stop the main

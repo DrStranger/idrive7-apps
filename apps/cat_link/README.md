@@ -15,15 +15,15 @@
 
 Если поездка уже идёт, её допишет Cat Clusters, а следующую начнёт Cat Link. Вернуть всё можно там же, в Cat Clusters: «Записывать снова здесь».
 
-Не успели за две минуты или поставили Cat Link заново: в Cat Clusters нажмите «Записывать снова здесь», потом ещё раз «Передать в Cat Link», а здесь «Взять». Одно нажатие «Взять» действует на одну передачу.
+Не успели за две минуты: ещё раз нажмите «Передать в Cat Link», а здесь «Взять». Поставили Cat Link заново: в Cat Clusters сначала нажмите «Записывать снова здесь», потом передайте ещё раз. Одно нажатие «Взять» действует на одну передачу.
 
-Рядом с Cat Clusters старше 0.46 Cat Link ничего не пишет и просит его обновить. Без Cat Clusters он сначала спросит: «Записывать поездки?». Пока вы не ответили, ничего не пишется.
+Рядом с Cat Clusters старше 0.46 Cat Link ничего не пишет и просит его обновить, даже если дела уже были переданы. Без Cat Clusters он сначала спросит: «Записывать поездки?». Пока вы не ответили, ничего не пишется. Передумать можно в «Настройках», первая строка.
 
 ## Что и когда переходит
 
 - **Поездки**: сразу после нажатия «Взять», если машина стоит и поездка закончена.
 - **Ошибки**: когда вы приняли код.
-- **Камеры**: последними и сами. Сначала Cat Link сверяется с Cat Clusters: 20 предупреждений подряд должны совпасть и прийти не позже чем через полсекунды. Потом, на ближайшей стоянке, камеры переходят. Пока идёт сверка, предупреждает Cat Clusters. Если в машине мало свободной памяти, сверки нет: камеры перейдут на первой же стоянке. Если памяти стало мало уже после передачи, камеры останутся в Cat Clusters и будут предупреждать как прежде, а страница скажет, что сделать.
+- **Камеры**: последними и сами. Сначала Cat Link сверяется с Cat Clusters: 20 предупреждений подряд должны совпасть и прийти не позже чем через полсекунды. Потом, на ближайшей стоянке, камеры переходят. Пока идёт сверка, предупреждает Cat Clusters. Если в машине мало свободной памяти, сверки нет: камеры перейдут на первой же стоянке. То же, если памяти стало мало уже после передачи. Там, где закон запрещает предупреждать о камерах, страница так и говорит: «здесь запрещены».
 
 База камер приходит с вашего сервера по ключу машины. Без сервера и без принятого кода камер в Cat Link нет.
 
@@ -34,6 +34,10 @@
 ## Где лежит путь
 
 Поездка, в ней и координаты, лежит в памяти машины, в папке самого Cat Link, пока сервер не подтвердит, что принял её. Уходит она только на ваш сервер. **Не удаляйте Cat Link, пока на странице написано «Ждёт отправки»**: вместе с ним пропадут неотправленные поездки.
+
+## Если место кончается
+
+Для поездок, которые ждут отправки, есть 32 МБ. Когда занято четыре пятых, страница предупредит: «Место для поездок кончается». Если сети так и не будет, самые старые поездки сотрутся, чтобы записались новые. Молча это не происходит: в строке «Поездки» написано, сколько частей и скольких поездок стёрто и с какого дня. Память машины могут занять и другие приложения; тогда место кончится раньше, без предупреждения, но счёт стёртого всё равно будет.
 
 ## In English
 
@@ -46,17 +50,19 @@ Records the trips and sends them to your server, decides when to warn of a speed
 
 A trip that is under way is finished by Cat Clusters; Cat Link begins with the next one. To take everything back, use Cat Clusters: "Record here again", in the same place.
 
-Too late for the two minutes, or Cat Link installed anew: press "Record here again" in Cat Clusters, then "Hand over to Cat Link" once more, and "Take over" here. One "Take over" counts for one handover.
+Too late for the two minutes: press "Hand over to Cat Link" once more, and "Take over" here. Cat Link installed anew: press "Record here again" in Cat Clusters first, then hand over once more. One "Take over" counts for one handover.
 
-Beside a Cat Clusters older than 0.46 Cat Link records nothing and asks you to update it. Without Cat Clusters it asks first, and records nothing until you answer.
+Beside a Cat Clusters older than 0.46 Cat Link records nothing and asks you to update it, also when it had been handed over. Without Cat Clusters it asks first, and records nothing until you answer. You can change your mind in "Settings", first row.
 
 A trip, with its positions, stays in the car's memory, in Cat Link's own folder, until the server has confirmed it. It goes to your server only. **Do not remove Cat Link while its page says "Waiting to be sent"**: the unsent trips would go with it.
+
+The trips that wait have 32 MB. At four fifths the page says "Room for trips is running out". Without a network the oldest are then erased, so that new ones can be kept, and never in silence: the row "Trips" says how many pieces of how many trips went, and since which day. Other apps may fill the car's memory too; then room ends sooner and without that warning, but what was erased is counted all the same.
 
 ## What goes over, and when
 
 - **The trips**: right after "Take over", with the car parked and the trip finished.
 - **The faults**: once you have accepted the code.
-- **The cameras**: last, and by themselves. Cat Link first compares itself with Cat Clusters: 20 warnings in a row must be the same and no more than half a second late. Then they go over at the next stop. Until then Cat Clusters warns. With little free memory in the car there is no comparison: they go over at the first stop. If the memory ran short only after the handover, the cameras stay with Cat Clusters, which goes on warning, and the page says what helps.
+- **The cameras**: last, and by themselves. Cat Link first compares itself with Cat Clusters: 20 warnings in a row must be the same and no more than half a second late. Then they go over at the next stop. Until then Cat Clusters warns. With little free memory in the car there is no comparison: they go over at the first stop. The same when the memory runs short only after the handover. Where the law forbids camera warnings, the page says so.
 
 The camera list comes from your server, by the car's key. Without a server and an accepted code Cat Link has no cameras.
 
@@ -65,7 +71,8 @@ The first line of the page says whether all is well; if not, "What to do" is bes
 ## For developers
 
 - Who does what, and by which files: [docs/DEVELOPING.md](../../docs/DEVELOPING.md), "Cat Link". Our side is `grant.js`.
-- Before each build: `node tools/cat_link_names_check.js`. It refuses anything that could draw, command the map or ask a unit of the car.
+- Every build runs `tools/cat_link_names_check.js` first. It refuses anything that could draw, command the map, ask a unit of the car or start another program.
+- What the Store builds it from is its entry in `mgu-repo.json`; `python3 tools/store_list_check.py cat_link` holds that list to what the build reads.
 - Two real apps on one made-up drive: `node tools/cat_link_check.js`; random lives: `node tools/cat_link_life_check.js`; the real receiver: `node tools/cat_link_server_check.js`.
 - The cameras of both on one drive: `node tools/cat_link_cams_check.js`; the page in every state: `node tools/cat_link_page_check.js --png=<folder>`.
 - What changed: [CHANGELOG.md](CHANGELOG.md).

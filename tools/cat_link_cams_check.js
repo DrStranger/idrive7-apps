@@ -10,12 +10,14 @@
  *   same      side by side: the same warnings, in the same order, at most LATE ms apart; Cat Clusters alone is seen; after 20 at the next parking they go over by
  *             themselves; then the driver sees the same as before; back by the press
  *   little    under 150 MB: no comparison on the road; the press hands them over at the next parking without a count
- *   short     enough memory at the press and little afterwards: they stay there, and the page says why and what helps
+ *   short     enough memory at the press and little afterwards: Cat Clusters goes by our noshadow, and they go over at the next stop all the same
+ *   alike     while Cat Clusters warns, its switches are ours: what he changes there is compared in the same way
  *   lost      ours, and Cat Clusters has them as switched off (its given.json is gone): the page says that nobody warns
  *   dead      ours, and Cat Link is killed, hangs, is told «who are you?»: nothing is shown, both pages say so, and it goes on when it is back
  *   asks      without a key, without a base, switched off: never asked for, so Cat Clusters goes on
  *   file      cams.json has no place and no country in it, for others to read
  *   memory    what counts as little, and what is not known
+ *   law       where the law forbids them: said as that while they are ours, and no reason against the hand-over
  * After every tenth of a second: never two sources, that is Cat Link's roles and Cat Clusters' own service at once.
  */
 const fs = require('fs');
@@ -104,12 +106,22 @@ const S = {
     },
     async short(o, ok) {
         const r = new Run(o, ok);
-        await r.start(); ok(await r.take(), 'short: handed over with 800 MB free'); r.b.memory(120); ok(await r.pair(), 'short: then 120 MB'); await r.parked(130);
+        await r.start(); ok(await r.take(), 'short: handed over with 800 MB free'); r.b.memory(120); ok(await r.pair(), 'short: then 120 MB'); await r.parked(20);
         const s = await r.say();
-        ok(!r.o.cc.cams.given && r.o.cc.cams.src === 'own', 'short: Cat Clusters goes on warning', JSON.stringify(r.o.cc.cams));
-        ok(r.o.link.cams.spent === true && /cameras: with Cat Clusters$/.test(s.link), 'short: a whole look for nothing, and the page promises no parking', s.link);
-        r.b.memory(800); await r.parked(5); ok(r.o.link.cams.mode === 'compared' && r.o.link.cams.spent === false, 'short: memory again: compared', JSON.stringify(r.o.link.cams));
+        ok(r.o.cc.cams.given && r.o.link.cams.mode === 'held' && /cameras: on$/.test(s.link), 'short: they go over parked, without a count', JSON.stringify([r.o.cc.cams, r.o.link.cams]) + s.link);
+        r.fresh(); await r.drive(0); ok(names(r.seen.shown).indexOf('fixed 60, fixed 70, fixed 80') >= 0, 'short: and are shown', names(r.seen.shown));
         r.one('short'); r.end();
+    },
+    async alike(o, ok) {
+        const r = new Run(o, ok), sw = () => { const j = JSON.parse(fs.readFileSync(path.join(r.b.data('link'), 'settings.json'), 'utf8')); return [j.camsOn, j.camsRed, j.camsWarn].join(); };
+        await r.start(); ok(await r.take() && await r.pair(), 'alike: handed over, taken, paired'); const was = sw();
+        await r.step({ k: 1485, set: { cc: { camsRed: false, camsWarn: 1000 } } }); await r.parked(3);
+        ok(was === 'true,true,auto' && sw() === 'true,false,1000', 'alike: changed there while both decide: changed here too', was + ' ' + sw());
+        r.fresh(); await r.drive(0); await r.parked(5); const off = r.seen.own.map((x, i) => (r.seen.link[i] ? Math.abs(r.seen.link[i][1] - x[1]) : 1e9));
+        ok(r.seen.own.length > 3 && Math.max(...off) <= LATE && r.o.cc.cams.n >= r.seen.own.length, 'alike: and the same warnings at the same time', names(r.seen.own) + ' / ' + names(r.seen.link) + ' ' + r.o.cc.cams.n);
+        await r.step({ k: 1485, set: { cc: { camsOn: false } } }); await r.parked(3); ok(sw() === 'false,false,1000' && r.o.link.cams.mode === 'none', 'alike: switched off there: nothing is compared', sw() + r.o.link.cams.mode);
+        await r.step({ k: 1485, set: { cc: { camsOn: true } } }); await r.parked(3); ok(r.o.link.cams.mode === 'compared', 'alike: and on again', r.o.link.cams.mode);
+        r.one('alike'); r.end();
     },
     async lost(o, ok) {
         const r = new Run(o, ok);
@@ -130,7 +142,7 @@ const S = {
         await r.drive(130); await r.parked(5);
         // the server knows us no more
         r.b.srv.keys.length = 1; await r.parked(30); await r.drive(0); await r.parked(120); s = await r.say();
-        ok(r.o.link.cams.why === 'base' && /camera|warn/i.test(s.link), 'dead: refused: no base, and our page says that the cameras are silent', JSON.stringify(r.o.link.cams) + ' ' + s.link + JSON.stringify(r.o.link.up));
+        ok(r.o.link.cams.why === 'base' && /camera|warn/i.test(s.link) && /warns of no cameras|cannot save|no cameras/i.test(s.cc), 'dead: refused: no base, and both pages say that the cameras are silent', JSON.stringify(r.o.link.cams) + ' ' + s.link + s.cc + JSON.stringify(r.o.link.up));
         r.one('dead'); r.end();
     },
     async asks(o, ok) {
@@ -168,8 +180,25 @@ const S = {
     },
 };
 
+/** cams_out.js beside a service that says where the car is; Cat Clusters' own reader (shared/cams_remote.js) reads what it writes. */
+S.law = (o, ok) => {
+    const Module = require('module'), res = Module._resolveFilename, SH = path.join(ROOT, 'shared');
+    Module._resolveFilename = function (q, p, x, y) { return res.call(this, q === './shm_box' ? path.join(SH, 'shm_box.js') : q, p, x, y); };
+    const Out = require(path.join(o.linkRoot || ROOT, 'apps', 'cat_link', 'cams_out.js')); Module._resolveFilename = res;
+    const Remote = require(path.join(SH, 'cams_remote.js')), d = fs.mkdtempSync(path.join(os.tmpdir(), 'catlink-m-')), c = { m: 1e6 }, k = { mono: () => c.m, uptime: () => c.m, boot: () => 'b' };
+    let law = true, may = false;
+    const svc = { start() {}, stop() {}, onStatus: () => () => {}, status: () => ({ cam: null, sec: null }), view: () => ({ law, data: { src: 'server' }, pos: { state: 'ok' }, counts: {} }) };
+    const x = new Out(Object.assign({ base: d, make: () => svc, settings: { get: () => true }, up: { view: () => ({ paired: true, state: 'idle' }) }, trip: () => false, memory: { low: () => false, short: () => false, none: () => false, free: () => 800 }, grant: { asking: () => true, may: () => may } }, k));
+    const r = new Remote(Object.assign({ base: d, speed: () => 0 }, k)), got = [], look = () => { c.m += 2000; x.step(); x._put(); got.push(r.view().why + ' ' + r.ready() + ' ' + x.ready()); };
+    look(); may = true; look(); law = false; look(); x.stop();
+    ok(got.join() === 'null true true,law false true,null true true', 'law: compared, it stops nothing; ours, Cat Clusters hears why nothing is warned of; past the border it is over', got.join());
+    const rmd = (p) => { fs.readdirSync(p).forEach((n) => { const q = path.join(p, n); if (fs.lstatSync(q).isDirectory()) rmd(q); else fs.unlinkSync(q); }); fs.rmdirSync(p); }; rmd(d);
+};
+
 const MUTANTS = [
-    ['cams_out.js', 'a look for nothing kept quiet', 'this.spent = true;', '', 'short'],
+    ['cams_out.js', 'the law kept quiet', "this.mode === 'held' && this.law() ? 'law' :", '', 'law'],
+    ['grant.js', 'its switches not minded', "if (plain(w.set))", 'if (false)', 'alike'],
+    ['grant.js', 'low memory said of the press alone', 'noshadow: !!cams && cams.low === true', 'noshadow: false', 'short'],
     ['facts.js', 'off over there kept quiet', "w.cams = w.own && w.theirCams === 'off' ? 'cc' :", 'w.cams =', 'lost'],
     ['cams_out.js', 'compared at any memory', "if (!this.low) return 'compared';", "return 'compared';", 'little'],
     ['cams_out.js', 'a look on the road', '&& this.o.standing.parked() && !this.o.trip()', '', 'little'],

@@ -6,10 +6,11 @@
  * thrown away when it is not, for only that gives its memory back. It runs
  *   held           the cameras are ours: always
  *   compared       asked for, paired, camsOn, memory enough: Cat Clusters warns, and compares what we would have said (shared/cams_shadow.js)
- *   a short look   too little memory for that (memory.js): only parked, without a trip, LOOK_MS long, so that Cat Clusters sees we are ready and gives them at once
+ *   a short look   too little memory for that (memory.js): only parked, without a trip, LOOK_MS long, so that Cat Clusters sees we are ready and gives them at once,
+ *                  whether memory was short at his press or only later (noshadow)
  *
  * cams.json: { cam, sec, why, n }. cam and sec as cams.js status() gives them, without the country (it would tell where the car is). why: null | 'off' (camsOn) |
- * 'base' (none: no accepted key, or not here yet) | 'pos' (not known where the car is). Written on a change, GAP_MS apart at least, and once a second.
+ * 'base' (none: no accepted key, or not here yet) | 'pos' (not known where the car is) | 'law' (ours, and the law of this country forbids the warnings). Written on a change, GAP_MS apart at least, and once a second.
  *
  *   const c = new CamsOut({ hub, settings, dataDir, version, log, up, grant, standing, turn, trip, memory });
  *   c.step()  once a second      c.roles()  the word has changed      c.ready()      c.why()      c.view()  cams.js view() or null      c.mode      c.stop()
@@ -34,7 +35,7 @@ class CamsOut {
         this.position = null;
         this.said = ''; this.at = -Infinity; this.timer = null; this.beat = null;
         this.lookFrom = null; this.lookNext = -Infinity;
-        this.low = false; this.spent = false;       // spent: a whole look went by and Cat Clusters did not give them
+        this.low = false;
         this.by = null; this.count = null; this.stopped = false;
     }
     _say(level, text) { try { if (this.log) this.log[level]('cams: ' + text); } catch (e) { /* a log never stops anything */ } }
@@ -58,7 +59,6 @@ class CamsOut {
     _want() {
         const g = this.o.grant, m = this.o.memory;
         this.low = this.mode !== 'compared' && m.low();
-        if (!this.low) this.spent = false;
         if (g.may('cams')) return 'held';
         if (!g.asking() || !this._on() || !this._paired()) return 'none';
         if (this.mode === 'compared') return m.short() ? 'none' : 'compared';
@@ -68,11 +68,8 @@ class CamsOut {
     /** Both bases in memory for two minutes at most, standing, then ten minutes nothing. */
     _look(m) {
         const t = this.mono(), n = this.o.grant.g ? this.o.grant.g.asked : null, still = !!this.o.standing && this.o.standing.parked() && !this.o.trip();
-        if (n !== this.by) { this.by = n; this.spent = false; this.lookNext = -Infinity; }        // handed over anew
-        if (this.lookFrom !== null && (!still || m.none() || t - this.lookFrom >= LOOK_MS)) {
-            if (still && !m.none() && this.ready()) this.spent = true;
-            this.lookFrom = null; this.lookNext = t + LOOK_AGAIN_MS;
-        }
+        if (n !== this.by) { this.by = n; this.lookNext = -Infinity; }        // handed over anew
+        if (this.lookFrom !== null && (!still || m.none() || t - this.lookFrom >= LOOK_MS)) { this.lookFrom = null; this.lookNext = t + LOOK_AGAIN_MS; }
         if (this.lookFrom === null && still && !m.none() && t >= this.lookNext) this.lookFrom = t;
         return this.lookFrom !== null;
     }
@@ -130,6 +127,8 @@ class CamsOut {
     }
     /** To be asked for: Cat Clusters looks for the same in cams.json. */
     ready() { return !!this.cams && this.why() === null; }
+    /** The car is in a country whose law forbids the warnings. */
+    law() { const v = this.view(); return !!v && v.law === true; }
     view() { return this.cams ? this._try('view', () => this.cams.view(), null) : null; }
 
     /** A change: now, or when the last one is GAP_MS old. */
@@ -144,7 +143,7 @@ class CamsOut {
         const c = this.cams;
         if (!c) return;
         this._try('write', () => {
-            const s = c.status(), v = c.view(), o = { cam: bare(s.cam), sec: bare(s.sec), why: this.why(), n: v.counts }, key = JSON.stringify([o.cam, o.sec, o.why]);
+            const s = c.status(), v = c.view(), o = { cam: bare(s.cam), sec: bare(s.sec), why: this.mode === 'held' && this.law() ? 'law' : this.why(), n: v.counts }, key = JSON.stringify([o.cam, o.sec, o.why]);
             // the beat comes when nothing has been written for a while
             if (change ? key === this.said : this.mono() - this.at < BEAT_MS - GAP_MS && key === this.said) return;
             if (this.box.put(o)) { this.said = key; this.at = this.mono(); }

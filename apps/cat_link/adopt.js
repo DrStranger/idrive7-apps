@@ -9,6 +9,7 @@
  * another key. One that is there for the same address and car stays.
  *
  *   adopt(handed, { dataDir, settings, recorder, up, log }) -> true: all in place; false: not yet, to be called again. Throws nothing of its own.
+ *   adopt.settle(settings, { key: value })      those that exist here, with values that they may have; each only when it differs
  * Plain Node 8 (the car's 8.16.2).
  */
 const fs = require('fs');
@@ -35,20 +36,29 @@ function carOf(car, dir, rec) {
     return now === null ? 'same' : 'new';
 }
 
-module.exports = function adopt(h, o) {
+function settle(settings, o) {
+    Object.keys(o).forEach((k) => {
+        const it = settings.item(k), v = o[k];
+        if (!it || settings.get(k) === v) return;
+        if (it.type === 'bool' ? typeof v === 'boolean' : it.type === 'choice' && it.options.some((x) => x[0] === v)) settings.set(k, v);
+    });
+}
+/** The address in server.json, as handed over: the usual port is not said. */
+const addressOf = (j) => j.host + (typeof j.port === 'number' && j.port !== 443 ? ':' + j.port : '') + (j.prefix || '');
+
+function adopt(h, o) {
     const dir = path.join(o.dataDir, 'rec'), car = carOf(h.car, dir, o.recorder);
     if (car === 'wait') {
         if (h.host && o.up && o.recorder.store.car && !json(path.join(dir, 'server.json')) && !o.up.view().host) o.recorder.setHost(h.host);
         return false;
     }
-    Object.keys(h.settings).forEach((k) => {
-        const it = o.settings.item(k), v = h.settings[k];
-        if (!it || o.settings.get(k) === v) return;
-        if (it.type === 'bool' ? typeof v === 'boolean' : it.type === 'choice' && it.options.some((x) => x[0] === v)) o.settings.set(k, v);
-    });
+    settle(o.settings, h.settings);
     if (h.host && o.up) {
         const there = json(path.join(dir, 'server.json'));
-        if (!there || there.host !== h.host) o.recorder.setHost(h.host); else if (car === 'new') o.recorder.reconnect();
+        if (!there || addressOf(there) !== h.host) o.recorder.setHost(h.host); else if (car === 'new') o.recorder.reconnect();
     }
     return true;
-};
+}
+
+module.exports = adopt;
+module.exports.settle = settle;
