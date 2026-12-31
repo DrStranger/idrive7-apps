@@ -20,17 +20,30 @@ const rec = require('./kit/record');
 const BIG = 0x48600000, SMALL = 0x48600001;              // clear of previews.js's ids (0x485.....)
 const REST_MS = 150, NOTHING = Buffer.alloc(4);
 
-/** File `name`'s picture of that size: { w, h, px }, a simple/ one laid over the one it names; null: none. The file's text (100 KB) is not kept. */
+/**
+ * File `name`'s picture of that size: { w, h, px }; null: none. A simple/ one is laid over the one it names: { over, take, big: { w, h, z, p }, small },
+ * take = [file, x, y, w, h], a part out of another one first; red: what is blue there turned red first; half a byte for a pixel, 0 = what is under it stays, 1.. = the colour of p. small may
+ * name the file whose small one is as good. The file's text (100 KB) is not kept.
+ */
 function read(dir, name, size) {
-    const all = hudData.of(dir).has(name + '.json') ? hudData.of(dir).json(name + '.json', true) : null, p = all && all[size], n = p && p.z ? p.w * p.h * 4 : 0;
-    if (!n) return null;
+    const all = hudData.of(dir).has(name + '.json') ? hudData.of(dir).json(name + '.json', true) : null, p = all && all[size];
+    if (typeof p === 'string') return read(dir, p, size);
+    if (!p || !p.z) return null;
+    const n = p.w * p.h, len = p.p ? Math.ceil(n / 2) : n * 4;
     // one piece as long as the picture: nothing to put together, half as much thrown away
-    const px = zlib.inflateSync(Buffer.from(p.z, 'base64'), { chunkSize: n + 64 });
-    if (px.length !== n) return null;
-    if (!all.over) return { w: p.w, h: p.h, px };
-    const under = read(dir, all.over, size);
-    if (!under || under.px.length !== n) return null;
-    for (let k = 0; k < n; k += 4) if (px[k + 3]) { under.px[k] = px[k]; under.px[k + 1] = px[k + 1]; under.px[k + 2] = px[k + 2]; }
+    const px = zlib.inflateSync(Buffer.from(p.z, 'base64'), { chunkSize: len + 64 });
+    if (px.length !== len) return null;
+    if (!p.p) return { w: p.w, h: p.h, px };
+    const under = read(dir, all.over, size) || (size === 'small' ? read(dir, all.over.replace(/^simple\/(.*)\.ru$/, 'previews/$1'), size) : null), t = size === 'big' && all.take;
+    if (!under || under.px.length !== n * 4) return null;
+    const out = under.px, part = t ? read(dir, t[0], size) : null, c = Buffer.from('000000' + p.p, 'hex');
+    if (t && (!part || part.px.length !== n * 4)) return null;
+    if (all.red) for (let k = 0; k < n * 4; k += 4) { const r = out[k], b = out[k + 2]; if (b > r + 24) { out[k] = b; out[k + 1] = Math.min(r, out[k + 1]); out[k + 2] = r; } }
+    if (t) for (let y = t[2]; y < t[2] + t[4]; y++) part.px.copy(out, (y * p.w + t[1]) * 4, (y * p.w + t[1]) * 4, (y * p.w + t[1] + t[3]) * 4);
+    for (let i = 0; i < n; i++) {
+        const v = i & 1 ? px[i >> 1] & 15 : px[i >> 1] >> 4;
+        if (v) { out[i * 4] = c[v * 3]; out[i * 4 + 1] = c[v * 3 + 1]; out[i * 4 + 2] = c[v * 3 + 2]; }
+    }
     return under;
 }
 /** Down to w x h, each pixel the mean of what it covers. */
