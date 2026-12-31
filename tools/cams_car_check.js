@@ -82,6 +82,8 @@
  *      pack.json.gz and pack.json deleted, data/cams/refused, still off at the next start, a new pairing or a 200
  *      ends it. D a 500, no answer, a 429, a 401 / 403 without the server's code: nothing dropped. E 403 pending: no key,
  *      the flash stays. F a pack.json write running at the refusal does not put it back.
+ *  21. (0.45.3) What the hunt for defects found: A a roundabout, an S-bend: the camera after it is taken again and passed (a
+ *      U-turn's, one the car turned away from: not); hard braking, a zone's too, drops nothing.
  * Node 8 or later; ES2017 and core modules only (it runs under node:8.16.2 too: TEST_PKI_DIR for the certificates).
  */
 const cp = require('child_process');
@@ -2943,6 +2945,45 @@ function checkRouteCams() {
     ok(v.counts.routeDrop >= 1 && /route-drop/.test(drop.ev) && drop.x.cams.matcher.counts.routeDrop === v.counts.routeDrop, '19 R11 a route-drop through Cams: view().counts.routeDrop ' + v.counts.routeDrop, drop.ev + ' ' + J(v.counts));
 }
 
+/* ---------------- 21. (0.45.3) what the hunt for defects found ---------------- */
+
+/** The metres before the camera at sc at which it was last shown ahead (null: never). */
+function lastAhead(r, sc) { const a = r.samples.filter((x) => x.cam && x.cam.phase === 'ahead' && x.s <= sc); return a.length ? Math.round(sc - a[a.length - 1].s) : null; }
+/** v0 to v1 km/h at a m/s2, in steps of 50 ms. */
+function braking(v0, v1, a) { const out = []; for (let v = v0 / 3.6; v > v1 / 3.6; v -= a * 0.05) out.push(line(v * 0.05, v * 3.6)); return out; }
+
+function checkBends() {
+    // A: the heading swings off the road for a moment: the camera behind the bend is taken again and passed
+    const bends = [];
+    const one = (what, segs, tail, d, v, hz) => {
+        const p = path2(segs.concat([line(tail, v)])), sc = p.len - tail + d, c = onPath(p, sc);
+        const r = drive2(storeOf([cam(c.x, c.y, { bearing: Math.round(c.h) % 360, maxspeed: v })]), p, { navHz: hz });
+        const last = lastAhead(r, sc);
+        if (last === null || last > (hz === 1 ? 25 : 20) || !/passed$/.test(names(r))) bends.push(what + ' ' + d + ' m, ' + hz + ' Hz: last at ' + last + ' m, ' + evStr(r));
+    };
+    const arc = (deg, R, kmh) => ({ arc: Math.abs(deg) * D2R * R, R, dir: Math.sign(deg), kmh });
+    [[60, 5], [100, 5], [150, 5], [200, 5], [150, 1], [200, 1]].forEach((x) => one('a roundabout straight on', [line(1000, 50), line(20, 30), arc(50, 15, 25), arc(-100, 20, 25), arc(50, 15, 25)], 600, x[0], 50, x[1]));
+    [[20, 50], [30, 120], [45, 120]].forEach((x) => one('an S-bend of ' + x[0] + ' deg', [line(1000, 80), arc(-x[0], 150, 70), arc(2 * x[0], 150, 70), arc(-x[0], 150, 70)], 800, x[1], 80, 5));
+    ok(!bends.length, '21 A a camera behind a roundabout (60-200 m) or an S-bend (R 150): taken again, shown to the last 20 m (25 at one fix a second), passed', bends.join(' | '));
+    // ... but not one the car has left: a turn off 120 m before it, a U-turn, a road that bears off
+    const away = drive2(storeOf([cam(1500, 0, { bearing: 90 })]), path2([line(1380, 50), turnArc(90), line(1500, 50)]));
+    const back = drive2(storeOf([cam(1500, 0, { bearing: 90 })]), path2([line(1300, 50), { turn: 180 }, line(1200, 50)]));
+    const fork = drive2(storeOf([cam(1500, 0, { bearing: 90 })]), path2([line(1200, 50), arc(30, 200, 50), line(900, 50)]));
+    ok(names(away) === 'acquire lost' && names(back) === 'acquire lost' && /^acquire (lost|parallel)$/.test(names(fork)), '21 A a turn off 120 m before the camera, a U-turn, a road that bears off by 30 deg 300 m before it: lost once, not taken again',
+        [away, back, fork].map(evStr).join(' | '));
+    // braking: the lead of the speed now is no reason to drop what was announced
+    const br = [];
+    [[160, 40, 7], [180, 60, 6], [200, 40, 5.5]].forEach((x) => {
+        const L = Math.min(1000, x[0] / 3.6 * 15), sc = 3000;
+        const p = path2([line(sc - L + x[0] / 3.6, x[0])].concat(braking(x[0], x[1], x[2]), [line(L + 300, x[1])]));
+        const r = drive2(storeOf([cam(sc, -4, { bearing: 90, maxspeed: 80 })]), p, { navHz: 5 });
+        if (names(r) !== 'acquire passed') br.push(x.join('/') + ': ' + evStr(r));
+        const z = drive2(storeOf([cam(sc, 0, { type: 'zone', bearing: 90, len: 500, country: 'FR', maxspeed: 80 })]), p, { mode: FRZ, navHz: 5 });
+        if (!/^zone-ahead zone-in/.test(names(z))) br.push('zone ' + x.join('/') + ': ' + evStr(z));
+    });
+    ok(!br.length, '21 A braking 160 to 40, 180 to 60, 200 to 40 km/h right after the warning: a camera and a zone stay ahead to the end', br.join(' | '));
+}
+
 /* ---------------- main ---------------- */
 
 async function main() {
@@ -2963,6 +3004,7 @@ async function main() {
         checkReviewMatch();
         checkRouteGate();
         checkRouteCams();
+        checkBends();
         PKI = testPki.make({ host: HOST });
         if (!PKI) ok(false, '10 the certificates (tools/lib/test_pki.js): ' + testPki.why + ' (TEST_PKI_DIR=DIR made by node tools/lib/test_pki.js --out DIR)');
         else {

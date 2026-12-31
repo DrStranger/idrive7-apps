@@ -31,10 +31,10 @@
  * clamp(v * 15 s, 300, 1000) m, else the number), the direction known: |r| <= 30 m and the angle <= 45 deg (bi: either
  * way); unknown: r in [-8, +25] m ([-25, +8] in left-hand traffic), along down by 2 m at least from the first fix that
  * saw it in that window (2 fixes at least: any fix rate). The nearest by along is captured; a capture holds
- * while |r| <= 60, the angle <= 70, the heading within 90 deg of the one at capture and along <= L + 200 (else 'lost'
- * on 2 fixes), and r within 30 m once nearer than 150 m (else 'parallel' on 2 fixes); along <= -15 m is 'passed' (a
- * section's start: 'sec-in'); a candidate nearer by 50 m on two fixes 'switch'es. Muted: 120 s after 'lost' or
- * 'parallel', 30 s after 'passed'; a zone's approach lost mutes only its approach ('in' is still taken once the car is
+ * while |r| <= 60, the angle <= 70, the heading within 90 deg of the one at capture and along <= L + 200 (L: the longer
+ * of the lead at capture and now's: hard braking drops nothing; else 'lost' on 2 fixes), and r within 30 m once nearer than 150 m (else 'parallel' on 2 fixes); along <= -15 m is 'passed' (a
+ * section's start: 'sec-in'); a candidate nearer by 50 m on two fixes 'switch'es. Muted: 1 s after 'lost' or 'parallel'
+ * while still ahead (a roundabout, an S-bend: then captured again by the strict rules), 120 s once not, 30 s after 'passed'; a zone's approach lost mutes only its approach ('in' is still taken once the car is
  * inside); a turn of more than 120 deg lifts a mute. A kind switched off or a country no longer warned of (the
  * settings, a new index) ends what is shown of it at once (recheck: no count, no mute).
  * Between fixes (tick) along shrinks by the odometer (Vehicle2 integrated on the monotonic clock; a value of 3 km/h or
@@ -80,7 +80,7 @@
 const C = Object.freeze({
     BAND_E5: 1000, M_E5: 1.11195, LEAD_S: 15, LEAD_MIN: 300, LEAD_MAX: 1000, ACQ_KMH: 10, X_ACQ: 30, X_UNK_L: -8, X_UNK_R: 25,
     BRG_ACQ: 45, UNK_STEP_M: 2, X_KEEP: 60, BRG_KEEP: 70, TURN_LOST: 90, NEAR_M: 150, X_NEAR: 30, MISS_N: 2, PASS_M: -15,
-    SWITCH_M: 50, SWITCH_N: 2, MUTE_LOST_MS: 120000, MUTE_PASS_MS: 30000, MUTE_TURN: 120, PASSED_MS: 1500, TICK_MS: 200,
+    SWITCH_M: 50, SWITCH_N: 2, MUTE_LOST_MS: 120000, MUTE_AHEAD_MS: 1000, MUTE_PASS_MS: 30000, MUTE_TURN: 120, PASSED_MS: 1500, TICK_MS: 200,
     DR_STALE_MS: 2000, DR_EVERY_MS: 1000, DR_SEARCH_M: 1000, DR_MAX_M: 2000, DR_MAX_MS: 120000, KEEP_LOST_M: 200,
     SEC_END_R: 60, SEC_MAX_F: 1.5, SEC_AWAY_MS: 60000, SEC_AWAY_M: 200, SEC_AVG_MIN_MS: 5000, SEC_AVG_MIN_M: 100, SEC_DONE_MS: 5000,
     ZONE_X_IN: 40, ZONE_X_OUT: 60, ZONE_BRG: 45, ZONE_BRG_OUT: 70, CIRCLE_OUT_M: 50, ZONE_CHECK_M: 200, ZONE_TURN_M: 100, ZONE_TURN: 60,
@@ -518,12 +518,18 @@ class Matcher {
         const off = this._brgOff(L.row, g.hp);
         // held while either the arc or the tangent puts it on the road: the bend ahead may turn the other way (an S)
         const x = Math.min(Math.abs(g.r), Math.abs(g.cross));
-        const lost = x > C.X_KEEP || (off !== null && off > C.BRG_KEEP) || turned > C.TURN_LOST || g.along > this.lead(t) + C.KEEP_LOST_M;
+        const lost = x > C.X_KEEP || (off !== null && off > C.BRG_KEEP) || turned > C.TURN_LOST || g.along > this._hold(L, t);
         const par = !lost && g.along >= 0 && g.along <= C.NEAR_M && x > C.X_NEAR;
         if (lost) { L.miss++; L.near = 0; } else if (par) { L.near++; L.miss = 0; } else { L.miss = 0; L.near = 0; }
-        if (L.near >= C.MISS_N) { this._ev('parallel', L, g.along); this.counts.parallel++; this._mute(L.k, t, C.MUTE_LOST_MS, h); this.lock = null; return; }
-        if (L.miss >= C.MISS_N) { this._ev('lost', L, g.along); this.counts.lost++; this._mute(L.k, t, C.MUTE_LOST_MS, h); this.lock = null; }
+        // still ahead (a roundabout or an S-bend swings the heading off the road for a moment): out for a second only, then
+        // the rules of a new capture say whether it is on the car's road after all
+        const mute = g.along > 0 ? C.MUTE_AHEAD_MS : C.MUTE_LOST_MS;
+        if (L.near >= C.MISS_N) { this._ev('parallel', L, g.along); this.counts.parallel++; this._mute(L.k, t, mute, h); this.lock = null; return; }
+        if (L.miss >= C.MISS_N) { this._ev('lost', L, g.along); this.counts.lost++; this._mute(L.k, t, mute, h); this.lock = null; }
     }
+
+    /** How far ahead a capture (or a zone's approach) x is held: the lead it was taken with, or now's if longer (braking shortens that one), + 200 m. */
+    _hold(x, t) { return Math.max(x.warn || 0, this.lead(t)) + C.KEEP_LOST_M; }
 
     _pass(t, byDr) {
         const L = this.lock;
@@ -713,7 +719,7 @@ class Matcher {
             if (Math.abs(g.bend) > C.CURV_MAX_M) return;                         // past the bend we trust: held (as a stretch)
             let e = null;
             if (Math.abs(g.r) < R) e = g.along - Math.sqrt(R * R - g.r * g.r);
-            if (e === null || e < 0 || e > this.lead(t) + C.KEEP_LOST_M) Z.miss++; else { Z.miss = 0; Z.m = e; }
+            if (e === null || e < 0 || e > this._hold(Z, t)) Z.miss++; else { Z.miss = 0; Z.m = e; }
             if (Z.miss >= C.MISS_N) this._zoneLost(Z, t, h, e === null ? 0 : e);
             return;
         }
@@ -727,7 +733,7 @@ class Matcher {
             } else {
                 Z.m = g.along;
                 const off = this._brgOff(Z.row, g.hp);
-                const bad = Math.abs(g.r) > C.X_KEEP || (off !== null && off > C.ZONE_BRG_OUT) || g.along > this.lead(t) + C.KEEP_LOST_M;
+                const bad = Math.abs(g.r) > C.X_KEEP || (off !== null && off > C.ZONE_BRG_OUT) || g.along > this._hold(Z, t);
                 if (bad) Z.miss++; else Z.miss = 0;
                 if (Z.miss >= C.MISS_N) this._zoneLost(Z, t, h, g.along);
                 return;
