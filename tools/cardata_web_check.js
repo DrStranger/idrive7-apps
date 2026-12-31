@@ -755,6 +755,12 @@ async function checkCar() {
     const older = await s.get('/ui/api/car?car=' + CAR), newer = await s.get('/ui/api/car?car=' + CAR2), page = await s.get('/car?old=1&car=' + CAR), page2 = await s.get('/car?old=1&car=' + CAR2);
     ok(older.json.car === CAR && older.json.bmw === null && 'bmw' in older.json && newer.json.bmw && newer.json.bmw.state === 'on' && page.text.indexOf('По данным BMW') < 0 && page2.text.indexOf('<h2>По данным BMW</h2>') > 0,
         '4 the page of the other, older car: `bmw` null and no block; BMW\'s car is the one that drove last', [older.json.car, older.json.bmw]);
+    // ... unless it is known which one BMW tells of: then that one, whoever drove last
+    const mark = 'cd'.repeat(8);
+    fs.writeFileSync(path.join(s.out, 'basic.json'), JSON.stringify({ v: 1, at: t, next: NOW + 100 * DAY, car: mark, card: { make: 'BMW', model: 'made-up', series: 'X', engine: null, year: 2020, kw: null, power: null, gear: null, turbo: null, awd: null } }));
+    fs.writeFileSync(s.file('reports', 'bmw_car.json'), JSON.stringify({ v: 1, mark, car: CAR }));
+    const its = await s.get('/ui/api/car?car=' + CAR), other = await s.get('/ui/api/car?car=' + CAR2), last = await s.get('/ui/api/car');
+    is([!!its.json.bmw, other.json.bmw, last.json.car, last.json.bmw], [true, null, CAR2, null], '4 ... BMW\'s car known by the odometer: its data is on that car\'s page, not on that of the one that drove last');
     await s.end();
 }
 
