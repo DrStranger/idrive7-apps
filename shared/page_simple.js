@@ -80,7 +80,7 @@ const needs = (p, e, v) => (v !== 'off' && v !== 'same' && !p.isOwn(v) && p.guar
 function again(p, e, v, now, run) {
     const tr = now && p.guard ? p.guard.trial : null;
     if (tr && tr.t === sideOf(e)) { p.guard.putBack(); return; }
-    if (v === 'off' || !p.guard || !p.guardPage || !(needs(p, e, v) || (now && p.guard.held(sideOf(e))))) return;
+    if (v === 'off' || !p.guard || !p.guardPage || !(needs(p, e, v) || p.guard.held(sideOf(e)))) return;
     run();
 }
 /** Where the phone's map shows: { cluster, hud, lost, known, bmw } (page_map.js's own words for it); bmw: on the dials, but in none of the themes. */

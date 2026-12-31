@@ -434,9 +434,16 @@ const APP = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps', 'cat_clusters', '
         ok(tried === 'rally' && ended && !W.writes.length && W.store.get('c_on') === false && W.A.h.activeName === 'off', '13 the cluster off, a trial running: «Как с завода» ends it, nothing is written', J([tried, ended, W.keys(), W.A.h.activeName]));
         W.g.putBack(); await alike('track'); await hit('simpleThemes:rally', 300); await yes(); W.push('W'); W.none(); W.to('simpleThemes:track'); await W.press(1000);
         ok(!W.g.trial && !W.writes.length && W.A.h.activeName === 'track', '13 the chosen theme pressed in a trial: it is back at once', J([!!W.g.trial, W.keys(), W.A.h.activeName]));
-        W.g.putBack(); await open('hud'); await hit('simpleHud:off'); await hit('simpleHud:retro', 300); await yes(); const t2 = W.g.trial && W.g.trial.name; W.push('W'); W.none(); W.to('simpleHud:off'); await W.press(1000); const e2 = !W.g.trial; await W.wait(75000);
+    });
+    await first('the same on the HUD', async ({ W, open, hit }) => {
+        const yes = async () => { for (let i = 0; i < 4 && W.p.confirm && W.at() !== 'confirm:yes'; i++) W.turn(1); await W.press(1000); };
+        await open('hud'); await hit('simpleHud:off'); await hit('simpleHud:retro', 300); await yes(); const t2 = W.g.trial && W.g.trial.name; W.push('W'); W.none(); W.to('simpleHud:off'); await W.press(1000); const e2 = !W.g.trial; await W.wait(75000);
         ok(t2 === 'retro' && e2 && !W.writes.length && W.store.get('h_on') === false, '13 the HUD the same', J([t2, e2, W.keys()]));
-        W.g.putBack(); W.store.set('h_on', true); await W.wait(500);
+    });
+    await first('a mode\'s own list after a loss', async ({ W, open }) => {
+        await open('cluster'); W.to('simpleThemes:modes'); await W.press(); W.to('simpleModes:inComfort'); await W.press(300); W.g.gone('panel'); await W.wait(1500);
+        const held = W.g.held('panel'), at = W.at(); W.none(); await W.press(1000);
+        ok(held && at === 'simpleThemes:inComfort:track' && !W.g.held('panel') && W.A.h.activeName === 'track' && !W.writes.length, '13 after a loss, in P: the chosen theme pressed in COMFORT\'s list comes back', J([held, at, W.g.held('panel'), W.A.h.activeName, W.keys()]));
     });
     await first('a knob pressed twice', async ({ W, st, woc, home, open, hit, alike, tap }) => {
         for (const gap of [0, 120, 250, 900]) { W.p.confirm = null; await open('cluster'); W.to('simpleThemes:rally'); W.none(); await W.press(gap); await W.press(1000); const trial = !!W.g.trial, q = !!W.p.confirm; W.g.putBack(); ok(!trial && !W.writes.length && (q || !gap), '13 the knob pressed twice, ' + gap + ' ms between: no trial, nothing written', J([trial, q, W.keys()])); }
