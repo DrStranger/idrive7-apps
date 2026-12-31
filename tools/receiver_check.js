@@ -1603,7 +1603,7 @@ function checkDeployFiles() {
     const copies = imgPart.split('\n').filter((l) => /^COPY /.test(l));
     const webCopies = webPart.split('\n').filter((l) => /^COPY /.test(l));
     ok(/^ARG NODE_IMAGE=node:24-alpine$/m.test(df) && /^FROM \$\{NODE_IMAGE\} AS web$/m.test(webPart) && at > 0 && copies.join('\n') === IMAGE_COPIES.join('\n') &&
-        !copies.some((l) => /\sserver\/?\s|\s\.\s|\s\.\/?\s|\sshared\/?\s/.test(l + ' ')) && /^USER node$/m.test(imgPart) && /HEALTHCHECK[\s\S]*\/healthz/.test(imgPart) && /CMD \["node", "server\/receiver\.js"\]/.test(imgPart),
+        !copies.some((l) => /\sserver\/?\s|\s\.\s|\s\.\/?\s|\sshared\/?\s/.test(l + ' ')) && /^USER node$/m.test(imgPart) && /HEALTHCHECK[\s\S]*\/healthz/.test(imgPart) && /^CMD \["node", (?:"--[\w-]+=\d+", )*"server\/receiver\.js"\]$/m.test(imgPart),
         '15 Dockerfile: node:24-alpine (ARG NODE_IMAGE); the image\'s COPY lines: server/receiver.js, server/lib/, server/cams/, server/tg/, server/cardata/, shared/rec_format.js, shared/runs.js, shared/cams_pack.js, shared/faults_pack.js, shared/dash/ and the web page\'s dist/ from its build stage, never the whole server/ or shared/ folder (SEC1); USER node, HEALTHCHECK /healthz, the receiver by default',
         copies.join(' | '));
     ok(webCopies.join('\n') === WEB_COPIES.join('\n') && /^RUN npm ci /m.test(webPart) && /^RUN NODE_OPTIONS=--max-old-space-size=512 npm run build$/m.test(webPart) && !/NODE_ENV/.test(webPart) && /^ENV NODE_ENV=production$/m.test(imgPart),
