@@ -5,7 +5,7 @@
  *   car.json    {"car":"car-3f9a2c"}: the car id, from /etc/machine-id when it can be read (the same id after data/ is
  *               wiped), else random; kept here once made
  *   index.json  {"v":1,"next":124,"sent":40,"lastSentAt":...,"lost":{"segs":0,"bytes":0},"badVer":"0.29.0","fin":[..]}:
- *               a cache, rebuilt from the folders when missing or broken. 0.46.0: lost also has "bad" (refused segments the ring took),
+ *               a cache, rebuilt from the folders when missing or broken. 0.46.0: once something was lost, lost also has "bad" (refused segments the ring took),
  *               "trips" (how many trips all of these were of) and "last" (their latest ids, so that one is not counted twice)
  *   tmp/        writes in progress (emptied at start)
  *   q/          closed segments waiting to be sent, NNNNNNNN_<trip>_SSSSSS.csv.gz (rec_format NAME_RE)
@@ -412,10 +412,10 @@ class RecStore {
     /* ---------------- index.json ---------------- */
 
     _indexJson() {
-        const have = new Set(this._q.concat(this._bad).map((e) => e.n));
+        const have = new Set(this._q.concat(this._bad).map((e) => e.n)), l = this._index.lost;
         return JSON.stringify({
             v: 1, next: this._next, sent: this._index.sent, lastSentAt: this._index.lastSentAt,
-            lost: this._index.lost, badVer: this._index.badVer,
+            lost: l.trips || l.bad ? l : { segs: l.segs, bytes: l.bytes }, badVer: this._index.badVer,
             fin: Array.from(this._fin).filter((n) => have.has(n)).sort((a, b) => a - b)
         });
     }
