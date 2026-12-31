@@ -1285,9 +1285,9 @@ function mainChecks(w, s, state) {
 
 /** What the spec says a view shows (Russian words, checked on the Russian run). */
 const EXPECT = {
-    // 0.45.2: the newest notes: what a BMW message does to a trial's drive, the theme stays, not tried yet, one trial at a time; what to do parked
-    news: [/^ЧТО ДЕЛАТЬ$/, /^Сообщение BMW останавливает демо-поездку в пробе, только пока оно на экране$/, /^Потом поездка идёт дальше, скорость прыгает; кончается она вместе с пробой$/, /^Поездка закончилась, а тема остаётся: об этом пишет страница пробы$/, /^В машине ещё не проверено$/,
-        /^Если BMW на миг занимает HUD, проба раскладки больше не прерывается$/, /^Рычаг не в P прерывает её, как и раньше$/, /^Проба идёт одна: выбор темы на другом экране прерывает первую$/, /^Страница предупредит об этом заранее$/, /^На стоянке, с рычагом в P, начните пробу и постойте 60 секунд$/],
+    // 0.45.3: the newest notes: the themes over a switch-on and a night, the cameras, mph, a setting not saved; what to look at
+    news: [/^ЧТО ДЕЛАТЬ$/, /^Включение машины и ночная стоянка больше не снимают темы$/, /^Раньше приложение могло принять это за сбой приборов$/, /^Камера не пропадает с экрана на кольце, в повороте и при резком торможении$/, /^Средняя скорость на участке учитывает и долгую остановку$/,
+        /^Лимит и скорость у камер — в милях, если вы выбрали мили$/, /^Выбрать можно здесь: «Ещё» › «Машина и единицы»$/, /^Настройка не сохранилась\? Об этом скажет главный экран$/, /^Приложение само попробует записать её ещё раз$/, /^Утром включите машину: темы вернулись сами\?$/],
     more: [/^Что нового$/, /Темы по режимам/, /Датчики в темах/, /Вид приборов/, /Вид HUD/, /HUD: положение/, /Предупреждения и лампы/, /G-метр/, /Машина и единицы/, /(^| )Демо( |$)/, /Самописец/, /^Сервер$/, /^О приложении$/],
     p1: [/Менять тему с режимом езды/, /COMFORT/, /SPORT/, /ECO PRO/],
     p3: [/Шильдик/, /Сама карта — в карточке «Карта» на главном экране\./, /Ночью темнее/, /Показывать наддув/, /Предупреждения BMW внутри темы/, /Не закрывать нижнюю полосу BMW/, /Праздничное оформление/],
@@ -2087,7 +2087,7 @@ function appJson() {
     ok(ul && ul.type === 'choice' && ul.default === 'auto' && JSON.stringify((ul.options || []).map((o) => o[0])) === '["auto","ru","en"]', 'app.json: uiLanguage (auto, ru, en; auto)', JSON.stringify(ul));
     const main = (APP_JSON.screens || []).find((x) => x.name === 'MAIN');
     ok(main && JSON.stringify(main.buttons) === JSON.stringify([['BTN_SETTINGS', 'All settings']]), 'app.json: the MAIN screen has only BTN_SETTINGS "All settings"', JSON.stringify(main && main.buttons));
-    ok(APP_JSON.version === '0.45.2', 'app.json: version 0.45.2', APP_JSON.version);
+    ok(APP_JSON.version === '0.45.3', 'app.json: version 0.45.3', APP_JSON.version);
     const shared = APP_JSON.shared || [];
     const want = ['page_text.js', 'page_status.js', 'page_views.js', 'pick_sheet.js', 'alerts_demo.js', 'page_recorder.js',
         'rec_format.js', 'rec_store.js', 'rec_signals.js', 'recorder.js', 'rec_upload.js', 'rec_roots.js', 'woc_ctl.js', 'page_map.js',
@@ -4067,8 +4067,8 @@ async function newsChecks() {
         try { return NW.NEWS.map((n) => ({ v: n.v, head: n.head(), items: n.items(), todo: n.todo() })); } finally { i18n.forceLanguage('en'); }
     };
     // N9a the notes: newest first, the newest is app.json's version (or the next one's, written before app.json is raised),
-    // KEEP 3 (0.45.2, 0.45.1, 0.45), each 1-5 lines and at most 2 to do
-    await sub('the notes newest first, the newest of app.json\'s version, KEEP 3 (0.45.2, 0.45.1, 0.45; no 0.44), 1-5 lines and 0-2 to do each, in en and ru', (name) => {
+    // KEEP 3 (0.45.3, 0.45.2, 0.45.1), each 1-5 lines and at most 2 to do
+    await sub('the notes newest first, the newest of app.json\'s version, KEEP 3 (0.45.3, 0.45.2, 0.45.1; no 0.45), 1-5 lines and 0-2 to do each, in en and ru', (name) => {
         const bad = [];
         NW.NEWS.forEach((n, i) => { if (i && NW.cmp(NW.NEWS[i - 1].v, n.v) <= 0) bad.push('order ' + NW.NEWS[i - 1].v + ' ' + n.v); });
         const mm = (v) => String(v).split('.').slice(0, 2).join('.');
@@ -4076,7 +4076,7 @@ async function newsChecks() {
         if (mm(latest) === next) info('«Что нового»', latest + ' is written, app.json is still ' + APP_JSON.version + ': raise it with the release');
         else if (mm(latest) !== mm(APP_JSON.version)) bad.push('newest ' + latest + ' for app.json ' + APP_JSON.version);
         if (NW.KEEP !== 3 || NW.NEWS.length > NW.KEEP) bad.push(NW.NEWS.length + ' versions, KEEP ' + NW.KEEP + ' (3: this one and the 2 before it)');
-        if (J(NW.NEWS.map((n) => n.v)) !== J(['0.45.2', '0.45.1', '0.45'])) bad.push('the versions ' + NW.NEWS.map((n) => n.v).join(' ') + ' (0.45.2 0.45.1 0.45)');
+        if (J(NW.NEWS.map((n) => n.v)) !== J(['0.45.3', '0.45.2', '0.45.1'])) bad.push('the versions ' + NW.NEWS.map((n) => n.v).join(' ') + ' (0.45.3 0.45.2 0.45.1)');
         ['ru', 'en'].forEach((lang) => {
             notesIn(lang).forEach((n) => {
                 if (!(n.items.length >= 1 && n.items.length <= 5)) bad.push(lang + ' ' + n.v + ' ' + n.items.length + ' lines');
@@ -4108,16 +4108,12 @@ async function newsChecks() {
     });
     // N9d (0.36) the notes for the driver: no menu path into a developer's view (they are behind the hidden mode), in any
     // version's notes, «ЧТО ДЕЛАТЬ» included
-    await sub('the notes for the driver: no «Проверки», «Подробности для разработчика», «Разработчик», «Общее», «Сигналы», «Калибровка» or «Bluetooth» in any version\'s notes; what 0.45 to 0.45.2 must say', (name) => {
+    await sub('the notes for the driver: no «Проверки», «Подробности для разработчика», «Разработчик», «Общее», «Сигналы», «Калибровка» or «Bluetooth» in any version\'s notes; what 0.45.1 to 0.45.3 must say', (name) => {
         const bad = [], src = fs.readFileSync(path.join(SHARED, 'page_news.js'), 'utf8');
         const DEV = ['Checks', 'Developer details', 'Developer', 'General', 'Signals', 'Calibration', 'Bluetooth'];
         (src.match(/\bmenu\(([^)]*)\)/g) || []).forEach((m) => DEV.forEach((k) => { if (m.indexOf("'" + k + "'") >= 0) bad.push('menu ' + k + ': ' + m); }));
         const ru = notesIn('ru'), all = (n) => [n.head].concat(...n.items, n.todo);
         ru.forEach((n) => all(n).forEach((t) => { if (/«(Проверки|Подробности для разработчика|Разработчик|Общее|Сигналы|Калибровка)»|сфотографируйте/.test(t)) bad.push(n.v + ': ' + t); }));
-        // 0.45: the modes' colours and where they go off, the new Map, every theme; what to press parked, and Faults that installs now
-        const c = ru.find((x) => x.v === '0.45');
-        if (!c || c.items.length !== 3 || c.todo.length !== 2) bad.push('0.45: ' + (c ? c.items.length + ' lines, ' + c.todo.length + ' to do' : 'none'));
-        else if (!/SPORT .*SPORT PLUS .*ECO PRO/.test(c.items[0][0]) || !/«Темы по режимам»$/.test(c.items[0][1]) || !/^Тема «Карта» новая/.test(c.items[1][0]) || !/^На стоянке/.test(c.todo[0]) || !/«Ошибки»/.test(c.todo[1])) bad.push('0.45, what: ' + all(c).join(' / '));
         // 0.45.1: which theme and what it did, that it is not tried yet, the trial parked, no coming back by itself, the workshop; no cause named
         const f = ru.find((x) => x.v === '0.45.1');
         if (!f || f.items.length !== 4 || f.todo.length !== 2) bad.push('0.45.1: ' + (f ? f.items.length + ' lines, ' + f.todo.length + ' to do' : 'none'));
@@ -4129,6 +4125,10 @@ async function newsChecks() {
         const g = ru.find((x) => x.v === '0.45.2');
         if (!g || g.items.length !== 4 || g.todo.length !== 1) bad.push('0.45.2: ' + (g ? g.items.length + ' lines, ' + g.todo.length + ' to do' : 'none'));
         else if (!/^Сообщение BMW .*демо-поездку/.test(g.items[0][0]) || !/скорость прыгает/.test(g.items[0][1]) || !/тема остаётся/.test(g.items[1][0]) || !/ещё не проверено/.test(g.items[1][1]) || !/HUD/.test(g.items[2][0]) || !/прерывает первую$/.test(g.items[3][0]) || !/с рычагом в P/.test(g.todo[0])) bad.push('0.45.2, what: ' + all(g).join(' / '));
+        // 0.45.3: the themes over a switch-on, the cameras, mph and where it is chosen, a setting not saved; one thing to look at
+        const h = ru.find((x) => x.v === '0.45.3');
+        if (!h || h.items.length !== 4 || h.todo.length !== 1) bad.push('0.45.3: ' + (h ? h.items.length + ' lines, ' + h.todo.length + ' to do' : 'none'));
+        else if (!/не снимают темы$/.test(h.items[0][0]) || !/^Камера не пропадает/.test(h.items[1][0]) || !/«Машина и единицы»$/.test(h.items[2][1]) || !/главный экран$/.test(h.items[3][0]) || !/^Утром/.test(h.todo[0])) bad.push('0.45.3, what: ' + all(h).join(' / '));
         ok(!bad.length, name, bad.join(' | '));
     });
     // N10 never on the cluster or the HUD: only page.js loads page_news.js; the engines' files name none of it

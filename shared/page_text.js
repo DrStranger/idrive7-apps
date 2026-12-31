@@ -952,7 +952,17 @@ Object.assign(RU, {
     'Song on the map': 'Музыка на карте',
     'Smooth the map': 'Сглаживать карту',
     'Cluster renderer can\'t smooth it just now': 'Cluster renderer сейчас не может её сгладить',
-    'Nothing to set up': 'Настраивать ничего не нужно',
+    // «Что нового» 0.45.3
+    'themes stay after a switch-on, cameras no longer get lost': 'темы не пропадают при включении, камеры не теряются',
+    'Switching the car on or a night\'s sleep no longer takes the themes off': 'Включение машины и ночная стоянка больше не снимают темы',
+    'Before, the app could take that for a failure of the displays': 'Раньше приложение могло принять это за сбой приборов',
+    'A camera stays on the display at a roundabout, in a bend and under hard braking': 'Камера не пропадает с экрана на кольце, в повороте и при резком торможении',
+    'The average speed on a section counts a long rest too': 'Средняя скорость на участке учитывает и долгую остановку',
+    'Limits and speeds of the cameras are in mph if you chose mph': 'Лимит и скорость у камер — в милях, если вы выбрали мили',
+    'You choose it here: {0}': 'Выбрать можно здесь: {0}',
+    'Did a setting not get saved? The main screen says so': 'Настройка не сохранилась? Об этом скажет главный экран',
+    'The app tries to save it again by itself': 'Приложение само попробует записать её ещё раз',
+    'Switch the car on after a night: did your themes come back by themselves?': 'Утром включите машину: темы вернулись сами?',
     // «Что нового» 0.45.2
     'a trial\'s demo drive goes on after a BMW message': 'демо-поездка в пробе продолжается после сообщения BMW',
     'A BMW message stops the demo drive of a trial only for as long as it is up': 'Сообщение BMW останавливает демо-поездку в пробе, только пока оно на экране',
@@ -976,15 +986,6 @@ Object.assign(RU, {
     'Until you pick a theme, parked. It comes back by itself only if iDrive went down too, and once': 'Пока вы не выберете тему на стоянке. Сама она вернётся один раз: если упал и iDrive',
     'Stopped, with the lever in P: connect the phone, pick a theme and wait 60 seconds': 'На стоянке, с рычагом в P, подключите телефон, выберите тему и подождите 60 секунд',
     'Warnings about the brakes or the assistants still there after a night? Have a workshop look': 'Предупреждения о тормозах или помощниках не пропали за ночь? Заезжайте в сервис',
-    // «Что нового» 0.45
-    'the themes follow the drive mode, and a new {0}': 'темы меняются с режимом езды, новая «{0}»',
-    'SPORT turns the themes red, SPORT PLUS orange, ECO PRO blue, at once': 'В SPORT темы сразу краснеют, в SPORT PLUS оранжевые, в ECO PRO синие',
-    'The {0} theme is new: the phone\'s map up to the edge, the numbers on it': 'Тема «{0}» новая: карта телефона до самого края, цифры прямо на ней',
-    'On the cluster card: its arrows or its picture': 'На карточке приборов: стрелки или картинка',
-    'Every theme gone over: larger figures, words in your language, low fuel in amber': 'Все темы поправлены: цифры крупнее, подписи по-русски, мало бензина — жёлтым',
-    'Parked: press SPORT, then ECO PRO. Do the colours change?': 'На стоянке нажмите SPORT, потом ECO PRO. Цвета меняются?',
-    'Install Faults in the Store: now it fits': 'Поставьте «Ошибки» в Store: теперь они встанут',
-    'It goes off here: {0}': 'Выключить можно здесь: {0}',
 });
 Object.assign(RU, {
     'Map': 'Карта',
