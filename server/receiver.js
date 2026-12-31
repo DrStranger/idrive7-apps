@@ -42,7 +42,7 @@ const T = require('./lib/trips');
 const { RepStore } = require('./lib/report_store');
 const Job = require('./lib/keep_job');
 
-const VERSION = '0.49.0';
+const VERSION = '0.50.0';
 const TRIP_PATH = /^\/t\/([a-z0-9][a-z0-9-]{0,31})\/([A-Za-z0-9][A-Za-z0-9-]{5,63})(\.csv|\.gpx)?$/;
 const LOG_PATH = /^\/cars\/([a-z0-9][a-z0-9-]{0,31})\/logs\/([A-Za-z0-9._-]{1,100})$/;
 const API = {

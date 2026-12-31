@@ -72,7 +72,7 @@ const RST = require('./adapters/rs_toll');
 const FD = require('./files');
 const CO = require('./country');
 
-const VERSION = '0.49.0';
+const VERSION = '0.50.0';
 const gzip = util.promisify(zlib.gzip);
 const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
 const ADAPTERS = {};

@@ -12,6 +12,7 @@ Receiver 0.46.0 adds what the car reads out of its own fault memory (`/api/v1/fa
 and, only where the owner has switched it on, `/api/v1/faults/pack` (CARDATA.md «The private pack»).
 Receiver 0.49.0 knows Cat Link beside Cat Clusters («Two apps in one car»), names what it has in the ping (`features`) and gives the cameras of a bought base
 only to a car marked «моя машина» (`/api/v1/cams`). No answer lost a field or a status; a car that was paired before the update gets what it got.
+Receiver 0.50.0 bounds what one key, one address or one stranger can take from the others. New for a car are only 503 `busy` and `keys_unread` and a 507 for its part of the space, all with words it knows.
 
 ## Two apps in one car
 

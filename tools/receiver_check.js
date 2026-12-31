@@ -3287,8 +3287,11 @@ async function checkLoginCore() {
         const ra2 = await mkAuth(rdir, {}, { scrypt: { N: 1024, r: 8, p: 2 } });
         const g0 = ra2.owner.gen();
         const rr = await login(ra2, { pass: PASS });
-        await sleep(50);
-        const jr = JSON.parse(await fsp.readFile(path.join(rdir, 'auth', 'owner.json'), 'utf8'));
+        let jr = null;                                                 // (written after the answer: a busy machine takes its time)
+        for (let i = 0; i < 200 && !(jr && jr.p === 2); i++) {
+            await sleep(50);
+            jr = JSON.parse(await fsp.readFile(path.join(rdir, 'auth', 'owner.json'), 'utf8'));
+        }
         SECRETS.add(jr.hash); SECRETS.add(jr.salt);
         check('rehash after a good login: p=2, same gen', rr.r.status === 303 && jr.p === 2 && jr.gen === g0 && jr.by === 'rehash');
         NOW += 2001;

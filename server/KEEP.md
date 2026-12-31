@@ -50,7 +50,9 @@ The new server counts the reports again (minutes) and sends no message about an 
 | a car | all of the above for the car, logs, papers with photos (one shared with another car stays), marks, card, prices, wheels, faults, dashboards, RaceBox files, its keys, its mark «моя машина»; BMW's block, when it was this car's | the other cars, his cameras, the phones |
 | everything | every file of the table above, both key lists, the queue and the unread papers of the bridge, the bridge's memory (`control.json` `forget`) | the login, the bought bases, BMW's texts, the connections to Telegram and BMW (each has its own «Отключить») an empty `mine.json` (a car paired after it is not marked) and four numbers: how far the bridge's papers and prices were taken, the month's money for Claude, the counters of `control.json` |
 
-The pictures of the map go with each of the three: their names say where he was.
+The pictures of the map go with each of the three: their names say where he was. So do the copies that were kept of a broken file (`<file>.bad`, `.bad2`, ...; REPORTS.md): with everything all of them but
+the bridge's `chat.json.bad` and `state.json.bad`, with a car those of the lists that may name it, with a trip those of the history and the tyres. A broken `reports/<car>/index.json.bad` stays when a trip goes:
+it may be the only list of trips that are gone from the disk.
 
 **Out of its reach**, and the page says so: archives and backups made earlier, messages in Telegram, what the car and the phone hold (the car sends an unsent trip again),
 the accounts at BMW, Telegram and Claude, Docker's logs, a key in `RECV_TOKENS`.

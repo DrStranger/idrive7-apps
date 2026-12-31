@@ -691,7 +691,7 @@ async function checkApp(w) {
     // no chat bound: read all the same, the row becomes the paper, nothing is said
     await RC.formPost(w.srv, '/tg/unbind', {});
     await until(() => (readJ(w.file('tg', 'out', 'chat.json')) || {}).chat_id === null, 'the chat is unbound');
-    await sleep(200);
+    await until(() => w.tg.said.some((x) => /^Этот чат отвязан от сервера/.test(x.text)), 'the chat is told so');       // the last thing it hears
     const said = w.tg.said.length, p4 = jpg('shot-77'), id4 = await w.upload([p4]), j4 = await w.jobOf(id4);
     await until(async () => (await w.app('papers')).papers.some((x) => x.id === j4.n + '-1'), 'the app\'s paper without a chat');
     await until(() => told().seen >= j4.n && !up().length, 'the bridge is told of it');
@@ -1004,6 +1004,7 @@ async function checkKills() {
     const M = sheets.length, S = things.length;
     const all = () => jobs().length >= N + M + S && !things.some((x) => inUp().indexOf(x.id + '.json') >= 0) && jobs().every((j) => (j.state === 'read' ? index().some((x) => x.n === j.n) && (!!j.up || sent().indexOf('paper-' + j.n) >= 0) : j.state === 'failed' && j.told === j.why));
     await until(all, 'every photo is read and answered', 40000);
+    await until(() => !inUp().length, 'the hand-overs are gone');
     await sleep(300);
     const by = msgs.map((m) => jobs().filter((j) => j.pages.length && j.pages[0].mid === m.message_id)), done = by.filter((l) => l.length === 1 && l[0].state === 'read').map((l) => l[0]);
     const mine = sheets.map((x) => jobs().filter((j) => j.up === x.id)), filed = sheets.filter((x, i) => mine[i].length === 1 && mine[i][0].state === 'read');

@@ -579,7 +579,7 @@ No trip yet: «Пока нет поездок».
 - A report whose message was skipped as `bridge_off` gets it after all once the bridge is on and a chat is bound, while
   the trip is younger than a day (each sweep looks; quietly while there is no chat).
 - With a token: `getMe` (the bot's name for the page), then `getUpdates` long polling (`timeout` 50 s, messages only,
-  the offset in `state.json`, saved before the batch is handled; at most 20 at once, and when the answer is still over 4 MiB, half as many, down to
+  the offset in `state.json`, saved before the batch is handled; at most 20 at once (100 while a broken `chat.json` keeps everything unconfirmed, below), and when the answer is still over 4 MiB, half as many, down to
   one, which is then passed over with a log line: a stranger's long messages must not hide the owner's) and, every 5 s, the queue in name order.
 - Its pulse: `status.json` `at` every 5 min; `/tg` says «Мост Telegram не отвечает с …» once it is 15 min old.
 - The next offset is the last `update_id` of the batch + 1, **also when that is lower**: after a week of silence Telegram may number the updates anew.
@@ -602,7 +602,7 @@ No trip yet: «Пока нет поездок».
 - `unbind_n` grew: `chat.json {chat_id: null}`, applied only once that is written (tried at each look at `control.json`, nothing but its farewell is sent meanwhile); queued messages wait (and expire after 24 h).
 - A chat that is out, unbound or replaced by another one, is told so (0.50.0): first the notes about logins (`auth-*`) that wait in the queue, then that
   it is out. The change itself does not wait: what is still to be said is `bye` in `state.json` (the last 5 chats), tried again for a day, dropped when
-  Telegram answers 400 or 403. The same chat bound once more hears nothing of it.
+  Telegram answers 400 or 403. The same chat bound once more hears nothing of it. A binding that cannot be written to `chat.json` is refused, and the farewell taken back.
 - Sending: `sendMessage` with `link_preview_options: {is_disabled: true}` (else Telegram itself would fetch the trip
   page's address), `disable_notification` from `silent`.
 
