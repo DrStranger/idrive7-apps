@@ -148,7 +148,7 @@ class Waze {
         this._refresh();
     }
     /** The last line speaks of now, not of before _expect(). */
-    _since() { return (this.lineAt > this.since.at + STRICT_SINCE_MS && this.lineAt <= Date.now() + STRICT_SINCE_MS) || mono() - this.since.mono >= STRICT_WAIT_MS; }
+    _since() { return this.lineAt > this.since.at + STRICT_SINCE_MS || mono() - this.since.mono >= STRICT_WAIT_MS; }
 
     /** hud.js, after the service's hello: whether it hosts from layers (host_layers 1). */
     hosting(on) {
