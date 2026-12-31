@@ -327,7 +327,7 @@ node tools/runs_check.js         # the timer on synthetic drives (rates, bursts,
                                  # samples, sleeps, the wall clock moved)
 node tools/sig_check.js          # every sig line and limit, the lazy group and its breaker; I3 / I6: main.js itself
                                  # with both engines, the timer and the probe on a 23-minute test drive
-node kit/tools/test_settings.js  # the kit's settings store: torn, empty and missing files, a full disk, the write order
+node kit/tools/test_settings.js  # the kit's settings store: torn, empty and missing files, a full disk, the write order and the tries again
 ```
 
 ## Layouts

@@ -1739,6 +1739,9 @@ async function states(lang) {
         // 0.36: a fault points to «О приложении»; Light or VSM hung: the car's data stuck (amber, after the faults)
         { state: 'HUD problem, the words', o: {}, set: (w) => { const h = eng(w, 'hud'); h.problem = 'layouts/daily.json is not valid JSON (x)'; h._status(); }, expect: L && [/^Ошибка на HUD — подробности: «Ещё» › «О приложении»$/] },
         { state: 'car data stuck', o: { sig: fakeSigProbe({ ns: { Light: 'hung', VSM: 'ok' } }).sig }, expect: L && [/^Часть данных машины зависла — вернётся после перезапуска iDrive$/], tone: '#f0a830' },
+        // 0.45.3: the flash full, the kit's store could not write (mgu.js unsaved): said, and gone once it could
+        { state: 'settings not saved', o: {}, set: (w) => { w.store.unsaved = true; }, expect: [L ? /^Настройки не сохранились: после перезапуска вернутся прежние$/ : /^The settings were not saved: the old ones come back after a restart$/], tone: '#f0a830' },
+        { state: 'settings saved again', o: {}, set: (w) => { w.store.unsaved = false; }, expect: L && [/Всё работает/], absent: /не сохранились|not saved/ },
         { state: 'car data skipped, not stuck', o: { sig: fakeSigProbe({ ns: { Light: 'skipped', VSM: 'ok' } }).sig }, expect: L && [/Всё работает/], absent: /зависла|stuck/ },
         // 0.38: a theme without a window is no fault (the map in the themes is the default now): the line of state stays well,
         // the map's card says it in grey

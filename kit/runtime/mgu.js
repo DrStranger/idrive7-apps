@@ -86,7 +86,8 @@ process.on('exit', (code) => fileLog(code ? 'FATAL' : 'INFO', 'exit code ' + cod
 /**
  * The app's settings, kept in data/settings.json. Every write (set(), the theme move, the "reset" marks) goes through
  * Settings.save: settings.json.tmp, fsync, close, rename, so a power cut mid-write leaves the old file or the new one,
- * never half; a write that fails leaves the file as it was and says so once per new error. settings.json.bak is the
+ * never half; a write that fails (the flash full) leaves the file as it was, says so once per new error and is tried again
+ * every 30 s until it goes through; unsaved is true meanwhile (the page says it). settings.json.bak is the
  * last good copy: written at the start from a good settings.json that differs from it, and after a set() with the same
  * text, at most once in 10 min. At the start a settings.json that is gone (with a good .bak), or torn (not JSON, empty,
  * a list, null) comes back from the .bak; a torn one is kept as settings.json.torn; with no good .bak the defaults hold
@@ -107,6 +108,7 @@ class Settings {
         this.restored = null;
         this.bakAt = 0;                  // when set() last wrote the .bak (Date.now())
         this.saveErr = {};               // file -> the last write error's message (one warning per new one)
+        this.again = null;               // the timer of the next try while settings.json could not be written
         for (const s of this.schema) this.values[s.key] = s.default;
         const saved = this._load();      // values from settings.json or its .bak: written back as a saved file is
         // one-time move of saved settings to the new default theme (M Tricolour); later choices are kept
@@ -221,9 +223,30 @@ class Settings {
     /** settings.json with the values now (Settings.save): true when written (this.diskText then holds it). */
     _saveMain() {
         const text = JSON.stringify(this.values, null, 1);
-        if (!this._save(this.file, text)) return false;
+        if (!this._save(this.file, text)) { this._later(); return false; }
         this.diskText = text;
         return true;
+    }
+
+    /** What is set now is not on the flash: the last write of settings.json failed. */
+    get unsaved() { return !!this.saveErr[this.file]; }
+
+    /** settings.json could not be written: once more in 30 s, the values as they are then. */
+    _later() {
+        if (this.again || typeof setTimeout !== 'function') return;
+        this.again = setTimeout(() => {
+            this.again = null;
+            if (!this.unsaved || !this._saveMain()) return;          // (a set() went through meanwhile; _saveMain asks for the next try itself)
+            this._copy();
+            log.info('settings save: settings.json: written now');
+        }, 30000);
+        if (this.again && typeof this.again.unref === 'function') this.again.unref();
+    }
+
+    /** The last good copy follows, the same text, at most once in 10 min (or after the clock went back). */
+    _copy() {
+        const now = Date.now();
+        if (!(now >= this.bakAt && now - this.bakAt < 600000) && this._save(this.file + '.bak', this.diskText)) { this.bakAt = now; this.bakText = this.diskText; }
     }
 
     /** Settings.save with one warning per new error: true when written. */
@@ -241,11 +264,7 @@ class Settings {
     get(key) { return this.values[key]; }
     set(key, value) {
         this.values[key] = value;
-        if (this._saveMain()) {
-            // the last good copy follows, the same text, at most once in 10 min (or after the clock went back)
-            const now = Date.now();
-            if (!(now >= this.bakAt && now - this.bakAt < 600000) && this._save(this.file + '.bak', this.diskText)) { this.bakAt = now; this.bakText = this.diskText; }
-        }
+        if (this._saveMain()) this._copy();
         this.listeners.forEach((fn) => { try { fn(key, value); } catch (e) { log.error(e); } });
     }
     onChange(fn) { this.listeners.push(fn); }
