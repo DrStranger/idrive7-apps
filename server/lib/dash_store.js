@@ -27,6 +27,7 @@
 const fsp = require('fs').promises;
 const path = require('path');
 const crypto = require('crypto');
+const Shape = require('./shape');
 const { CAR_RE } = require('./format');
 
 const ID_RE = /^u_[a-z0-9]{6}$/;
@@ -91,6 +92,19 @@ function about(doc) {
         thumb: typeof doc.thumb === 'string' && doc.thumb.length <= THUMB_MAX && THUMB_RE.test(doc.thumb) ? doc.thumb : null,
         need: Array.isArray(doc.need) ? doc.need.filter((x) => typeof x === 'string' && /^[A-Za-z0-9_]{1,24}$/.test(x)).slice(0, 16) : []
     };
+}
+
+/** A draft's number goes up with every save, and one that is lost begins again at the seconds of the clock: an archive's may be no further up than this, so that there are always more. */
+const DRAFT_START = 1e12;
+const INDEX = Shape.obj({}, {
+    asked: Shape.opt(Shape.time), gone: Shape.dict(Shape.obj({}, { rev: Shape.whole(0, REV_MAX), at: Shape.time }), 10000), sent: Shape.dict(Shape.obj({ rev: Shape.whole(0, REV_MAX) }, { bytes: Shape.whole(0, FILE_MAX), at: Shape.time }), 10000)
+});
+/** Is this a file of ours (keep_fit.js)? what: 'index' | 'draft' | 'sent' | 'old', each as it is read back by loadCar(), loadDraft() and loadSent(). */
+function soundFile(what, v, id, rev) {
+    if (!isObj(v)) return false;
+    if (what === 'index') return v.v === 1 && INDEX(v);
+    if (what === 'draft') return isInt(v.n, 1, DRAFT_START) && isObj(v.doc) && !sane(v.doc) && (v.at === undefined || isInt(v.at, 1, 1e15));
+    return !sane(v) && v.id === id && isInt(v.rev, 1, REV_MAX) && (what !== 'old' || v.rev === rev);
 }
 
 class DashStore {
@@ -598,4 +612,4 @@ function parseHave(s) {
     return out;
 }
 
-module.exports = { DashStore, sane, parse, about, parseHave, cleanHave, ID_RE, NOCAR, ALL_MAX, SENT_MAX, OLD_MAX, REV_MAX, DEPTH_MAX, VALUES_MAX };
+module.exports = { soundFile, DashStore, sane, parse, about, parseHave, cleanHave, ID_RE, NOCAR, ALL_MAX, SENT_MAX, OLD_MAX, REV_MAX, DEPTH_MAX, VALUES_MAX };

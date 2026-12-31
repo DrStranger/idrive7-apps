@@ -15,7 +15,9 @@
  * finds it there takes the import back: no start does it twice. (A power cut in those seconds does the same: he sends the archive again.)
  *
  * A file or a folder that cannot be removed or written (rights, a disk gone read-only) stops no deletion and no start: the rest goes, and what stays is
- * named in keep/last.json, for the page. The job is over with that; it is not tried again by itself, for by then new things may lie there.
+ * named in keep/last.json, for the page. The job is over with that; it is not tried again by itself, for by then new things may lie there. The same with what is
+ * none of ours: a folder in the place of a file goes and the file is written; a list that is a link or a folder is not believed, and named; and nothing is reached through a
+ * folder that is a link (cars/<car>/trips on another disk): what lies behind it is not touched, and the link is named.
  *   last(root)                      -> { v, at, kind, what, left: [names], n: how many, undone: an import was taken back by a later start } | null
  *
  * «Удалить всё» leaves: the login (auth/), what he bought and BMW's texts (cams/in/paid, cams/out, dtc/), the connections to Telegram and to BMW with what those two
@@ -46,8 +48,7 @@ const F = require('./format');
 const MiB = 1024 * 1024, JSON_MAX = 32 * MiB;
 const CAR_RE = /^[a-z0-9][a-z0-9-]{0,31}$/, TRIP_RE = /^[A-Za-z0-9][A-Za-z0-9-]{5,63}$/;
 const ASKED_RE = /^[0-9a-f]{16}$/;
-/** Of one thing that cannot be removed or written now: said, and the rest goes on. */
-const STUCK = new Set(['EACCES', 'EPERM', 'EROFS', 'EBUSY', 'ENOTEMPTY', 'EIO', 'ENOSPC', 'EDQUOT', 'unsafe_dir']), LEFT_MAX = 100;
+const LEFT_MAX = 100;
 const shaOf = (s) => crypto.createHash('sha256').update(s).digest('hex');
 const obj = (v) => !!v && typeof v === 'object' && !Array.isArray(v), isN = (v) => Number.isSafeInteger(v) && v >= 0;
 
@@ -60,26 +61,54 @@ function fits(j) {
 async function put(root, job) {
     const j = Object.assign({ v: 1 }, job), keep = path.join(path.resolve(root), 'keep'), tmp = path.join(keep, 'tmp');
     if (!fits(j)) throw Object.assign(new Error('bad job'), { code: 'bad_job' });
-    await IO.clearTmp(tmp);
+    await room(keep);
     await IO.writeJson(path.join(keep, 'job.json'), j, tmp);
+}
+
+/** keep/ and keep/tmp/ are real folders, whatever lay there: nobody but the server puts anything into them. */
+async function room(keep) {
+    const may = (d) => fsp.access(d, fs.constants.R_OK | fs.constants.W_OK | fs.constants.X_OK).then(() => true, () => false);
+    for (const d of [keep, path.join(keep, 'tmp')]) {
+        await Files.ownFolder(d);
+        if (!(await may(d))) await fsp.chmod(d, 0o700).catch(() => {});
+        if (!(await may(d))) { await Files.setAside(d); await Files.ownFolder(d); }
+    }
+    await IO.clearTmp(path.join(keep, 'tmp'));
 }
 
 function hands(root) {
     const keep = path.join(root, 'keep'), tmp = path.join(keep, 'tmp'), at = (...p) => path.join(root, ...p), n = { files: 0, bytes: 0 }, touched = new Set(), left = new Set();
-    /** -> false when it could not be done, which is noted. */
-    const go = async (rel, fn) => { try { await fn(); } catch (e) { if (!STUCK.has(e.code)) throw e; left.add(rel); return false; } left.delete(rel); return true; };
+    /** -> false when it could not be done, which is noted. (Whatever the disk says: an error without a code is one of ours) */
+    const go = async (rel, fn) => { try { await fn(); } catch (e) { if (typeof e.code !== 'string') throw e; left.add(rel); return false; } left.delete(rel); return true; };
+    /** Is the way there made of real folders? A link in it is noted: nothing behind it is his only here. */
+    const way = async (rel) => {
+        const parts = rel.split('/');
+        for (let i = 1; i < parts.length; i++) {
+            const dir = parts.slice(0, i).join('/'), st = await fsp.lstat(at(dir)).catch(() => null);
+            if (!st) return true;
+            if (st.isSymbolicLink()) { left.add(dir); return false; }
+        }
+        return true;
+    };
     const h = {
         root, keep, tmp, at, n, left,
         /** null: not there, or no JSON. One that is there and cannot be read is noted: what it names is not removed (until the file itself is). */
         async read(rel) {
+            if (!(await way(rel))) return null;
             const r = await IO.readJsonEx(at(rel), JSON_MAX);
-            if (STUCK.has(r.why) || r.why === 'too_big') left.add(rel);
+            if (r.why && ['missing', 'broken', 'ENOTDIR'].indexOf(r.why) < 0) left.add(rel);
             return r.value !== null && typeof r.value === 'object' ? r.value : null;
         },
-        write: (rel, v) => go(rel, async () => { await IO.ensureDir(path.dirname(at(rel))); await IO.writeJson(at(rel), v, tmp); }),
+        async write(rel, v) {
+            if (!(await way(rel))) return false;
+            const st = await fsp.lstat(at(rel)).catch(() => null);
+            if (st && !st.isFile()) await h.drop(rel);                // (a folder, a link: no list of ours)
+            return go(rel, async () => { await IO.ensureDir(path.dirname(at(rel))); await IO.writeJson(at(rel), v, tmp); });
+        },
         /** A file or a whole folder; never what a link points to. */
         async drop(rel) {
             let st = null, list = [];
+            if (!(await way(rel))) return;
             try { st = await fsp.lstat(at(rel)); } catch (e) { if (e.code !== 'ENOENT' && e.code !== 'ENOTDIR') await go(rel, () => { throw e; }); return; }
             if (st.isDirectory()) {
                 if (!(await go(rel, async () => { list = await fsp.readdir(at(rel)); }))) return;
@@ -96,13 +125,16 @@ function hands(root) {
         },
         /** What is in a folder; the folder stays (a container may have it mounted). */
         async empty(rel) {
-            if (!(await IO.realDir(at(rel)))) return;
-            for (const f of await h.names(rel)) await h.drop(rel + '/' + f);
+            const st = (await way(rel)) ? await fsp.lstat(at(rel)).catch(() => null) : null;
+            if (!st) return;
+            if (st.isSymbolicLink()) left.add(rel); else if (!st.isDirectory()) await h.drop(rel);
+            else for (const f of await h.names(rel)) await h.drop(rel + '/' + f);
         },
         /** What went is gone on the disk too, before the job is. */
         async sync() { for (const d of touched) await Files.fsyncDir(d); touched.clear(); },
         async names(rel) {
             let list = [];
+            if (!(await way(rel + '/x'))) return list;
             try { if (await IO.realDir(at(rel))) list = await fsp.readdir(at(rel)); } catch (e) { await go(rel, () => { throw e; }); }
             return list;
         },
@@ -176,6 +208,7 @@ async function wipeAll(h, now) {
 
     for (const d of ['cars', 'faults', 'racebox', 'dash', 'tiles', 'tmp', 'tg/queue', 'tg/in/up', 'tg/out/papers']) await h.empty(d);
     await h.drop('unread');
+    for (const d of ['papers', 'reports']) if (!(await IO.realDir(h.at(d)))) await h.empty(d);        // (a file or a link in the place of the folder)
     for (const f of await h.names('papers')) if (!(seen && f === 'index.json')) await h.drop('papers/' + f);
     for (const f of await h.names('reports')) if (!(n && f === 'prices_seen.json')) await h.drop('reports/' + f);
     for (const f of await h.names('.')) if (/^(keys|phones|mine)\.json/.test(f)) await h.drop(f);
@@ -307,35 +340,48 @@ async function begin({ root, log, now }) {
     const h = hands(path.resolve(root)), jobFile = path.join(h.keep, 'job.json'), clock = now || Date.now;
     if (!(await IO.realDir(h.keep))) return null;
     const r = await IO.readJsonEx(jobFile, MiB), j = r.value;
-    const clean = async () => { for (const d of ['in', 'aside', 'tmp']) await Files.removeTree(path.join(h.keep, d)); };
+    // (nothing reads what lies here; what cannot be removed now is there for the next start)
+    const clean = async () => { for (const d of ['in', 'aside', 'tmp']) await Files.removeTree(path.join(h.keep, d)).catch((e) => log.warn('keep', { kind: 'clean', result: 'left', why: String(e.code || 'error') })); };
+    /** The job is over. One that cannot be removed would be done again at every start, over what came since: so it is emptied then, and if not even that, nothing starts. */
+    const over = async () => {
+        const gone = (e) => { if (e.code !== 'ENOENT') throw e; };
+        await fsp.unlink(jobFile).catch(gone).catch(async () => { await fsp.chmod(h.keep, 0o700).catch(() => {}); await Files.removeTree(jobFile); }).catch(() => fsp.writeFile(jobFile, ''));
+        await Files.fsyncDir(h.keep);
+    };
+    /** Whatever goes wrong with one job, it ends, and the server comes up. */
+    const whole = async (fn, about) => {
+        try { await fn(); } catch (e) {
+            h.left.add(about);
+            log.error('keep', { kind: j.kind, what: j.what, result: 'error', why: String(e.code || e.message || 'error').slice(0, 60) });
+        }
+    };
     if (r.why === 'missing' || !fits(j)) {
         // an upload that was cut off with the server; a job nobody can read is none
-        if (r.why !== 'missing') { log.error('keep', { result: 'error', why: 'job' }); await fsp.unlink(jobFile).catch(() => {}); }
+        if (r.why !== 'missing') { log.error('keep', { result: 'error', why: 'job' }); await over().catch(() => {}); }
         await clean();
         return null;
     }
-    await IO.clearTmp(h.tmp);
+    await room(h.keep);
     const out = { kind: j.kind, what: j.what || null, car: j.car || null, trip: j.trip || null };
     if (j.kind === 'wipe') {
-        if (j.what === 'all') await wipeAll(h, clock()); else if (j.what === 'car') await wipeCar(h, j.car, (Array.isArray(j.asked) ? j.asked : []).filter((x) => ASKED_RE.test(x))); else await wipeTrip(h, j.car, j.trip);
+        const about = j.what === 'all' ? 'cars' : 'cars/' + j.car + (j.what === 'trip' ? '/trips/' + j.trip : '');
+        await whole(async () => { if (j.what === 'all') await wipeAll(h, clock()); else if (j.what === 'car') await wipeCar(h, j.car, (Array.isArray(j.asked) ? j.asked : []).filter((x) => ASKED_RE.test(x))); else await wipeTrip(h, j.car, j.trip); }, about);
         await h.sync();
         await h.tell({ kind: 'wipe', what: j.what });
         await clean();
-        await fsp.unlink(jobFile);
-        await Files.fsyncDir(h.keep);
+        await over();
         log[h.left.size ? 'warn' : 'info']('keep', { kind: 'wipe', what: j.what, car: j.car, trip: j.trip, result: h.left.size ? 'left' : 'ok', n: h.n.files, bytes: h.n.bytes });
         return Object.assign(out, { gone: h.n.files, bytes: h.n.bytes, left: Array.from(h.left).slice(0, LEFT_MAX), undo: null, done: async () => {} });
     }
     const moves = [], finish = async () => {
         // (this must not fail quietly: a job with `tried` that lies on would take away what came since)
-        await fsp.unlink(jobFile);
-        await Files.fsyncDir(h.keep);
+        await over();
         await clean();
     };
     const undo = async (why, later) => {
         await back(moves);
         // (some of it may have been put in place before a crash: this server was empty, so all that is his came with the archive)
-        await wipeAll(h, clock());
+        await whole(() => wipeAll(h, clock()), 'cars');
         await h.sync();
         await h.tell({ kind: 'import', what: null, undone: !!later });
         await finish();
@@ -350,7 +396,10 @@ async function begin({ root, log, now }) {
             log.warn('keep', { kind: 'import', result: 'refused', why: 'not_empty' });
             return Object.assign(out, { failed: 'not_empty', why, undo: null, done: async () => {} });
         }
-        await IO.writeJson(jobFile, { v: 1, kind: 'import' }, h.tmp);
+        try { await IO.writeJson(jobFile, { v: 1, kind: 'import' }, h.tmp); } catch (e) {
+            await finish();
+            return Object.assign(out, { failed: e.code || 'error', undo: null, done: async () => {} });
+        }
     }
     await h.tell({});
     if (await IO.realDir(path.join(h.keep, 'in'))) {
@@ -359,7 +408,11 @@ async function begin({ root, log, now }) {
             return Object.assign(out, { failed: e.code || 'error', undo: null, done: async () => {} });
         }
     }
-    await IO.writeJson(jobFile, Object.assign({}, j, { tried: 1 }), h.tmp);
+    try { await IO.writeJson(jobFile, Object.assign({}, j, { tried: 1 }), h.tmp); } catch (e) {
+        // (without that mark an import that kills the server would do so for ever)
+        await undo(e.code || 'error');
+        return Object.assign(out, { failed: e.code || 'error', undo: null, done: async () => {} });
+    }
     return Object.assign(out, { undo, done: async () => { await finish(); log.info('keep', { kind: 'import', result: 'ok', n: moves.length }); } });
 }
 

@@ -9,6 +9,7 @@
  *   const Files = require('./files');                       // from cams/ or tg/: require('../lib/files')
  *   await Files.clearTmp(tmpDir);                           // at start: makes it, empties it
  *   await Files.writeAtomic(file, data, tmpDir);            // rejects on failure; the tmp file is removed
+ *   await Files.folderAt(dir), ownFolder(dir), setAside(p), renameOver(tmp, file)   the right thing in a place where something odd lies: that is put aside, never removed
  *   await Files.readJson(file)                              // -> the object, or null (missing, unreadable, broken)
  *   await Files.removeTree(dir)                            // a folder or a file with all in it, or nothing there; one after the other
  *
@@ -30,6 +31,37 @@ async function mkdirs(dir) {
 async function fsyncDir(dir) {
     let fh = null;
     try { fh = await fsp.open(dir, 'r'); await fh.sync(); } catch (e) { /* best effort */ } finally { if (fh) await fh.close().catch(() => {}); }
+}
+
+/** What lies where something else has to be is put aside beside it, under a name that no part of the server reads («Данные» counts it as an unknown one). -> that name */
+async function setAside(p) {
+    const to = p + '.odd-' + Date.now() + '-' + (++k);
+    await fsp.rename(p, to);
+    return path.basename(to);
+}
+/** dir is a real folder afterwards, no link: for what belongs to the server alone. -> as folderAt() */
+async function ownFolder(dir) {
+    const st = await fsp.lstat(dir).catch((e) => { if (e.code === 'ENOENT') return null; throw e; });
+    if (st && st.isDirectory()) return null;
+    const to = st ? await setAside(dir) : null;
+    await mkdirs(dir);
+    return to;
+}
+/** tmp in the place of file; a folder that lies there does not stop it. */
+async function renameOver(tmp, file) {
+    try { await fsp.rename(tmp, file); } catch (e) {
+        if (['EISDIR', 'ENOTEMPTY', 'EEXIST'].indexOf(e.code) < 0 || !(await fsp.lstat(file).then((st) => st.isDirectory(), () => false))) throw e;
+        await setAside(file);
+        await fsp.rename(tmp, file);
+    }
+}
+/** dir is a folder afterwards, or a link to one. -> the name under which what lay there was put aside, or null */
+async function folderAt(dir) {
+    const st = await fsp.stat(dir).catch((e) => { if (e.code === 'ENOENT' || e.code === 'ELOOP') return null; throw e; });
+    if (st && st.isDirectory()) return null;
+    const to = st || (await fsp.lstat(dir).then(() => true, () => false)) ? await setAside(dir) : null;
+    await mkdirs(dir);
+    return to;
 }
 
 /** tmpDir/<random>.tmp 'wx' 0600 -> write -> fsync -> close -> rename to file -> fsync its folder. */
@@ -84,4 +116,4 @@ async function clearTmp(tmpDir) {
     for (const f of await fsp.readdir(tmpDir)) await fsp.rm(path.join(tmpDir, f), { recursive: true, force: true }).catch(() => {});
 }
 
-module.exports = { mkdirs, fsyncDir, writeAtomic, readJson, clearTmp, removeTree, DIR_MODE, FILE_MODE };
+module.exports = { setAside, ownFolder, renameOver, folderAt, mkdirs, fsyncDir, writeAtomic, readJson, clearTmp, removeTree, DIR_MODE, FILE_MODE };

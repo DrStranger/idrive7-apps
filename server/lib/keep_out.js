@@ -34,6 +34,7 @@ const Map1 = require('./keep_map');
 const F = require('./format');
 const Tar = require('./keep_tar');
 const Fit = require('./keep_fit');
+const { hashesOf } = require('./keys');
 
 const FORMAT = 'catkeep-export', V = 1, PIECE = 64 * 1024, MiB = 1024 * 1024, JSON_MAX = 32 * MiB;
 /** An archive holds at most so many files, and its list so many bytes: what the import takes (keep_in.js). */
@@ -44,12 +45,12 @@ const NO_TRIP = /^(index|health|tyres|records|state|wheels|prices)\.json$/;
 const obj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 
 const unread = (file, code) => Object.assign(new Error('cannot be read: ' + file), { code, file });
-/** A JSON that the archive must have. -> the object; null: there is none. fits(v): is it one of ours? */
+/** A JSON that the archive must have. -> the object; null: there is none. fits(v): is it one of ours? One that is too deep to be written again is none. */
 async function must(root, rel, max, fits) {
-    const r = await IO.readJsonEx(path.join(root, rel), max);
+    const r = await IO.readFileEx(path.join(root, rel), max), v = r.buf ? Fit.parse(r.buf) : null;
     if (r.why === 'missing') return null;
-    if (r.why || !obj(r.value) || !fits(r.value)) throw unread(rel, r.why || 'broken');
-    return r.value;
+    if (r.why || !obj(v) || !fits(v)) throw unread(rel, r.why || 'broken');
+    return v;
 }
 const hasTrips = (v) => obj(v.trips), hasRows = (v) => Array.isArray(v.trips), hasMarks = (v) => Array.isArray(v.marks);
 const MARKS = 'cams/in/marks.json', MARKS_MAX = 16 * MiB, PAPERS = 'papers/index.json';
@@ -106,9 +107,9 @@ async function history(root, car) {
 }
 
 /** keys.json of the archive: the hashes of the cars' and the phones' keys, nothing that waits. */
-async function keysOf(root) {
+async function keysOf(root, now) {
     const k = await must(root, 'keys.json', 4 * MiB, (v) => obj(v.cars)), p = await must(root, 'phones.json', 4 * MiB, (v) => Array.isArray(v.phones));
-    return { v: 1, cars: k ? k.cars : {}, phones: p ? p.phones : [] };
+    return Object.assign({ v: 1 }, hashesOf({ cars: k ? k.cars : {}, phones: p ? p.phones : [] }, now));
 }
 
 async function write(o) {
@@ -132,6 +133,7 @@ async function write(o) {
 
     /* ---- would a server take it, and where does it go? ---- */
 
+    const now = o.now || Date.now();
     const scale = new Fit.Scale(), low = new Set(), there = (rel) => fsp.lstat(path.join(root, rel)).then(() => true, () => false);
     let listless = false;                                 // the papers' list goes to unread/, and the photos after it
     const small = (rel) => rel.toLowerCase();
@@ -158,29 +160,27 @@ async function write(o) {
         return { to, why };
     }
 
-    async function bytes(rel, buf) {
+    /** What this module made itself, or the papers' list. value: the same, parsed. */
+    async function bytes(rel, buf, value) {
         const own = rel === 'settings.json' || rel === 'keys.json';
-        const { to, why } = await aim(rel, false, async () => { const one = scale.on(rel, buf.length); one.add(buf); return one.end(); });
-        if (why && own) throw unread(rel, 'too_big');
+        const { to, why } = await aim(rel, false, async () => { const one = scale.on(rel, buf.length); one.add(buf); return one.end(value, now); });
+        // (marks that are no marks: openMarks() cannot know what in them names a record of a base that he bought)
+        if (why && (own || (rel === MARKS && (why.why === 'content' || why.rule === 'deep')))) throw unread(rel, why.why === 'content' || why.rule === 'deep' ? 'broken' : 'too_big');
         if (dry) return row(to, buf.length, NONE, why);
         await o.out(Tar.header(to, buf.length, o.now));
         await o.out(buf);
         await o.out(Tar.pad(buf.length));
         return row(to, buf.length, crypto.createHash('sha256').update(buf).digest('hex'), why);
     }
-    const json = (rel, v) => bytes(rel, Buffer.from(JSON.stringify(v)));
+    const json = (rel, v) => bytes(rel, Buffer.from(JSON.stringify(v)), v);
+
+    function headOf(rel, to, size, at) {
+        try { return Tar.header(to, size, at); } catch (e) { throw unread(rel, e.code === 'size' ? 'over' : e.code || 'error'); }
+    }
 
     /** A file as it lies. The size is that of the open file: one put in its place meanwhile is another file. */
     async function file(rel, twin) {
         if (o.stop && o.stop()) throw Object.assign(new Error('stopped'), { code: 'stopped' });
-        if (dry && !/\.json$/.test(rel)) {
-            const st = await fsp.lstat(path.join(root, rel)).catch((e) => { if (e.code === 'ENOENT') return null; throw unread(rel, e.code || 'error'); });
-            if (!st) { r.gone++; return; }
-            pages.delete(rel);
-            const x = await aim(rel, twin, async () => scale.on(rel, st.size).why);
-            row(x.to, st.size, NONE, x.why);
-            return;
-        }
         let fh = null;
         try { fh = await fsp.open(path.join(root, rel), IO.READ_FLAGS); } catch (e) { if (e.code === 'ENOENT') { r.gone++; return; } throw unread(rel, e.code || 'error'); }
         pages.delete(rel);
@@ -197,16 +197,22 @@ async function write(o) {
                 }
             };
             const { to, why } = await aim(rel, twin, async () => {
-                const one = scale.on(rel, st.size), parts = [], keep = Fit.opens(rel);
+                const one = scale.on(rel, st.size), parts = [];
                 if (one.why || !one.json) return one.why;
-                await read((b) => { if (one.add(b)) return false; if (keep) parts.push(Buffer.from(b)); return true; });
+                await read((b) => { if (one.add(b)) return false; parts.push(Buffer.from(b)); return true; });
                 if (one.why) return one.why;
-                if (keep) { let v = null; try { v = JSON.parse(Buffer.concat(parts).toString('utf8')); } catch (e) { v = null; } if (!Fit.fits(rel, v)) return { why: 'content' }; }
-                return one.end();
+                return one.end(Fit.parse(parts.length === 1 ? parts.pop() : Buffer.concat(parts.splice(0))), now);
             });
-            if (dry) { row(to, st.size, NONE, why); return; }
+            // (a head that no tar can have: longer than its length can say, or its name)
+            const head = headOf(rel, to, st.size, st.mtimeMs);
+            if (dry) {
+                // the first and the last of it are read, so that a disk that gives neither is known before the archive is promised
+                if (why || !/\.json$/.test(rel)) for (const at of new Set([0, Math.max(0, st.size - 1)])) if (st.size) await fh.read(piece, 0, 1, at).catch((e) => { throw unread(rel, e.code || 'error'); });
+                row(to, st.size, NONE, why);
+                return;
+            }
             const sum = crypto.createHash('sha256');
-            await o.out(Tar.header(to, st.size, st.mtimeMs));
+            await o.out(head);
             await read((b) => { sum.update(b); return o.out(b); });
             await o.out(Tar.pad(st.size));
             row(to, st.size, sum.digest('hex'), why);
@@ -224,29 +230,41 @@ async function write(o) {
         const sum = o.seen ? crypto.createHash('sha256') : null, sizes = [];
         if (sum) for (const f of list) { const st = await fsp.lstat(path.join(root, dir, f)).catch(() => null); sizes.push(st ? st.size : 0); sum.update([f, st && st.ino, st && st.size, st && st.mtimeMs, st && st.ctimeMs].join() + ';'); }
         const key = sum && !twin ? sum.digest('base64') : null;
-        if (key) o.now1.set(dir, key);
-        if (key && o.seen.get(dir) === key) { list.forEach((f, i) => row(dir + '/' + f, sizes[i], NONE)); return; }
+        const had = key ? o.seen.get(dir) : null, held = scale.held;
+        if (had && had.key === key && held + had.held <= Fit.HELD) {
+            scale.held += had.held;
+            o.now1.set(dir, had);
+            list.forEach((f, i) => row(dir + '/' + f, sizes[i], NONE));
+            return;
+        }
         for (const f of list) await file(dir + '/' + f, twin);
-        if (key && r.unread !== was) o.now1.delete(dir);
+        if (key && r.unread === was) o.now1.set(dir, { key, held: scale.held - held });
     }
 
     // the papers' list first, whole and as it lies: what it names was on the disk before it
     const ix = await IO.readFileEx(path.join(root, PAPERS), JSON_MAX), LIST = PAPERS;
     if (ix.why === 'too_big') await file(LIST); else if (ix.buf) {
-        let v = null;
-        try { v = JSON.parse(ix.buf.toString('utf8')); } catch (e) { v = null; }
-        if (!obj(v) || !Array.isArray(v.papers)) throw unread(LIST, 'broken');
-        const papers = v.papers;
-        n.papers = papers.length;
+        const v = Fit.parse(ix.buf);
+        // (one that is too deep to be parsed at all goes to unread/: bytes() below)
+        if (v !== undefined && (!obj(v) || !Array.isArray(v.papers))) throw unread(LIST, 'broken');
+        const papers = v ? v.papers : [];
         papers.forEach((p) => (obj(p) && Array.isArray(p.files) ? p.files : []).forEach((f) => { if (typeof f === 'string' && Map1.taken('papers/files/' + f)) pages.add('papers/files/' + f); }));
-        await bytes(LIST, ix.buf);
+        await bytes(LIST, ix.buf, v);
+        if (!listless) n.papers = papers.length;
         ix.buf = null;
     } else if (ix.why !== 'missing') throw unread(LIST, ix.why);
 
     const cars = new Set();
     const isTrip = (rel) => /^cars\/[^/]+\/trips\/[^/]+\/$/.test(rel) && Map1.taken(rel + 'trip.json'), trips = [];
     // the trips' folders are only noted here, not listed: a list of every minute of every year would be the one thing that grows
-    for await (const x of Map1.walk(root, (rel) => { if (!isTrip(rel)) return false; trips.push(rel.slice(0, -1)); return true; })) {
+    const folder = (rel) => {
+        if (isTrip(rel)) { trips.push(rel.slice(0, -1)); return true; }
+        // (a folder where a file of his is expected: that file is gone, and he should hear of it)
+        const was = Map1.sideOf(rel.slice(0, -1));
+        if (was && was.side === 'in' && !/^unread\//.test(rel)) throw unread(rel.slice(0, -1), 'not_file');
+        return false;
+    };
+    for await (const x of Map1.walk(root, folder)) {
         while (trips.length) await trip(trips.shift());
         if (x.why) throw unread(x.rel, x.why);      // better no archive than one with a hole
         if (x.side === null) { r.unknown++; continue; }
@@ -260,7 +278,7 @@ async function write(o) {
     for (const car of cars) for (const x of await history(root, car)) if (x.value) await json(x.rel, x.value); else await file(x.rel);
     r.missing = pages.size;
     await json('settings.json', { v: 1, server: o.version, tz: o.cfg.tz, currency: o.cfg.currency });
-    if (o.keys) await json('keys.json', await keysOf(root));
+    if (o.keys) await json('keys.json', await keysOf(root, now));
     if (dry) return r;
     const head = JSON.stringify({ format: FORMAT, v: V, made: new Date(o.now).toISOString(), server: o.version, n, unknown: r.unknown, missing: r.missing, waiting: r.waiting, unread: r.unread });
     // (a file a line, each written as it is: with many years in it this list is the biggest thing in memory)

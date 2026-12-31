@@ -20,6 +20,7 @@
  * has no n: { id: 'paper-<n>', odo, lo, t, litres, more, value, per: 'l', cur, at, doc: the paper's id, typed?: the answer it replaced }.
  */
 const S = require('./svg');
+const Shape = require('./shape');
 
 /** [the signs and words of a currency, its Russian short form, a litre's plausible price from .. to (at most four times)]. */
 const CUR = {
@@ -100,6 +101,10 @@ function clean(list) {
         .sort((a, b) => (a.t || 0) - (b.t || 0));
 }
 
+/** reports/<car>/prices.json as report_store.js writes it: nothing in it that clean() would drop, each with the numbers and times that its price goes by. */
+const ONE = Shape.obj({}, { id: Shape.str(64), n: Shape.whole(0, 1e15 - 1), at: Shape.time, t: Shape.opt(Shape.time), odo: Shape.opt(Shape.num), lo: Shape.opt(Shape.num), litres: Shape.opt(Shape.num), value: Shape.num });
+const soundFile = (v) => Shape.isObj(v) && v.v === 1 && Shape.list(ONE, 20000)(v.prices) && clean(v.prices).length === v.prices.length;
+
 function perLitre(p) {
     if (!p || !isNum(p.value) || !(p.value > 0)) return null;
     if (p.per === 'l') return p.value;
@@ -133,4 +138,4 @@ function example(cur, litres) {
     return { sum: String(sig(one * (isNum(litres) && litres > 0 ? litres : 40), 2)), litre: S.num(one, one >= 10 ? 0 : 2) + '/л' };
 }
 
-module.exports = { parse, judge, clean, perLitre, at, money, exact, litre, about, each, example, CURRENCIES: Object.keys(CUR), MAX_LEN, MAX };
+module.exports = { soundFile, parse, judge, clean, perLitre, at, money, exact, litre, about, each, example, CURRENCIES: Object.keys(CUR), MAX_LEN, MAX };

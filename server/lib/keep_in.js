@@ -22,14 +22,13 @@ const crypto = require('crypto');
 const { StringDecoder } = require('string_decoder');
 const IO = require('./report_io');
 const Files = require('./files');
-const F = require('./format');
-const { whoseKey } = require('./keys');
+const { hashesOf } = require('./keys');
 const Map1 = require('./keep_map');
 const Tar = require('./keep_tar');
 const Out = require('./keep_out');
 const Fit = require('./keep_fit');
 
-const MiB = 1024 * 1024, SHA_RE = /^[0-9a-f]{64}$/, IDLE_MS = 60000;
+const MiB = 1024 * 1024, IDLE_MS = 60000;
 const OWN = ['settings.json', 'keys.json', 'MANIFEST.json'];
 const obj = (v) => !!v && typeof v === 'object' && !Array.isArray(v), isN = (v) => Number.isSafeInteger(v) && v >= 0;
 const no = (why, more) => Tar.refuse(why, more);
@@ -45,21 +44,6 @@ async function* paced(chunks, idleMs) {
         if (r.done) return;
         yield r.value;
     }
-}
-
-/** keys.json of an archive as the two files of the server; what is not a hash of a key is left out. */
-function keysFrom(v) {
-    const cars = {}, phones = [], seen = new Set(), time = (x) => (isN(x) ? x : 0), app = (x) => (typeof x === 'string' && /^[0-9.]{1,16}$/.test(x) ? x : null);
-    const fresh = (sha) => typeof sha === 'string' && SHA_RE.test(sha) && !seen.has(sha) && !!seen.add(sha);
-    Object.keys(obj(v) && obj(v.cars) ? v.cars : {}).slice(0, 1000).forEach((car) => {
-        const c = v.cars[car];
-        if (!F.CAR_RE.test(car) || !obj(c) || !Array.isArray(c.keys)) return;
-        cars[car] = { added: time(c.added), keys: c.keys.slice(0, 100).filter((k) => obj(k) && fresh(k.sha)).map((k) => Object.assign({ sha: k.sha, added: time(k.added), used: isN(k.used) ? k.used : null, app: app(k.app) }, whoseKey(k))) };
-    });
-    (obj(v) && Array.isArray(v.phones) ? v.phones : []).slice(0, 100).forEach((p) => {
-        if (obj(p) && /^[0-9a-f]{16}$/.test(p.id) && typeof p.name === 'string' && fresh(p.sha)) phones.push({ id: p.id, sha: p.sha, name: p.name.slice(0, 40), app: app(p.app), added: time(p.added), used: isN(p.used) ? p.used : null });
-    });
-    return { cars, phones };
 }
 
 /** fsync and close, a few files at once: a disk writes four in the time of one. The first failure is thrown by the next add() or by end(). */
@@ -114,11 +98,11 @@ async function take(o) {
     const root = path.resolve(o.root), keep = path.join(root, 'keep'), into = path.join(keep, 'in'), idle = o.idleMs || IDLE_MS;
     // have: by the name in small letters (a disk may not tell them apart) -> { rel, size, sum: the sha256 as 32 letters, named } (with 200 000 files this is the biggest thing in memory)
     const have = new Map(), dirs = new Set(), small = {};
-    let bytes = 0, list = false, at = null;
+    let bytes = 0, list = false, at = null, odd = null;
     const scale = new Fit.Scale(), now = (o.now || Date.now)();
     const flush = flusher();
     if (o.bytes !== null && o.bytes !== undefined && o.bytes > o.room) throw Object.assign(new Error('no room'), { code: 'disk' });
-    await IO.ensureDir(keep);
+    await Files.ownFolder(keep);
     await Files.removeTree(into);
     await Files.mkdirs(into);
     try {
@@ -130,17 +114,15 @@ async function take(o) {
             if (!mine && !Map1.taken(x.rel)) throw no('name');
             const low = x.rel.toLowerCase();
             if (have.has(low)) throw no('twice');
-            const one = scale.on(x.rel, x.size), last = x.rel === 'MANIFEST.json';
+            const one = scale.on(x.rel, x.size), last = x.rel === 'MANIFEST.json', parts = [];
             if (last ? x.size > Out.LIST_MAX + MiB : one.why) throw no('big', last ? { rule: 'size', max: Out.LIST_MAX + MiB } : one.why);
             if (have.size > Out.FILES_MAX || (!last && have.size === Out.FILES_MAX)) throw no('big', { rule: 'count', max: Out.FILES_MAX, file: null });
             if (bytes + x.size > o.room) throw Object.assign(new Error('no room'), { code: 'disk' });
             bytes += x.size;
             if (last) { await compare(tar.body, have); list = true; continue; }
-            const sum = crypto.createHash('sha256'), look = (b) => { sum.update(b); if (one.add(b)) throw no('big', one.why); };
+            const sum = crypto.createHash('sha256'), look = (b) => { sum.update(b); if (one.add(b)) throw no(one.why.why, one.why); if (one.json) parts.push(Buffer.from(b)); };
             if (mine) {
-                const parts = [];
-                for await (const b of tar.body) { look(b); parts.push(Buffer.from(b)); }
-                try { small[x.rel] = JSON.parse(Buffer.concat(parts).toString('utf8')); } catch (e) { throw no('format'); }
+                for await (const b of tar.body) look(b);
             } else {
                 const file = path.join(into, x.rel), dir = path.dirname(file);
                 if (!dirs.has(dir)) { await Files.mkdirs(dir); dirs.add(dir); }
@@ -155,17 +137,20 @@ async function take(o) {
                 } finally { if (!whole) await fh.close().catch(() => {}); }
                 await flush.add(fh);
             }
-            if (one.end()) throw no('big', one.why);
+            // what the receiver will open has to be what its own writer could have written (keep_fit.js)
+            const v = one.json ? Fit.parse(parts.length === 1 ? parts.pop() : Buffer.concat(parts.splice(0))) : null;
+            if (mine && !obj(v)) throw no('format');
+            // (said only when the list agrees: a file that broke on its way here is that first)
+            if (one.end(v, now)) { if (one.why.why !== 'content') throw no(one.why.why, one.why); odd = odd || x.rel; }
+            if (mine) small[x.rel] = v;
             have.set(low, { rel: low === x.rel ? low : x.rel, size: x.size, sum: sum.digest('latin1'), named: false });
         }
         at = null;
         await flush.end();
         if (!list) throw no('format');
-        // what a start of the receiver opens unasked has to be what it says: a trip, a file of RaceBox
-        for (const { rel } of have.values()) {
-            if (Fit.opens(rel) && !Fit.fits(rel, await IO.readJson(path.join(into, rel), Fit.FILE_MAX))) throw no('content', { file: rel });
-        }
-        const keys = o.keys ? keysFrom(small['keys.json']) : { cars: {}, phones: [] }, tmp = path.join(keep, 'tmp');
+        if (odd) throw no('content', { file: odd });
+        const keys = o.keys ? hashesOf(small['keys.json'], now) : { cars: {}, phones: [] }, tmp = path.join(keep, 'tmp');
+        await Files.ownFolder(tmp);
         await IO.clearTmp(tmp);
         if (Object.keys(keys.cars).length) await IO.writeJson(path.join(into, 'keys.json'), { v: 1, cars: keys.cars, pending: [] }, tmp);
         if (keys.phones.length) await IO.writeJson(path.join(into, 'phones.json'), { v: 1, phones: keys.phones }, tmp);
@@ -194,14 +179,14 @@ async function take(o) {
 const Merge = {
     async papers(root, into, tmp, now, prices) {
         const rel = path.join('papers', 'index.json'), was = await IO.readJson(path.join(root, rel), 32 * MiB), had = await IO.readJson(path.join(into, rel), 32 * MiB), own = (v) => Math.min(isN(v) ? v : 0, now);
-        const list = (v, k) => (obj(v) && Array.isArray(v[k]) ? v[k] : []), top = (l) => l.reduce((a, n) => (isN(n) && n <= now && n > a ? n : a), 0);
+        const list = (v, k) => (obj(v) && Array.isArray(v[k]) ? v[k] : []), nums = [], top = (l) => l.reduce((a, n) => (isN(n) && n <= now && n > a ? n : a), 0);
         if (obj(had) || (obj(was) && (isN(was.seen) || Array.isArray(was.gone)))) {
-            const base = obj(had) ? had : { v: 1, seen: 0, done: [], gone: [], papers: [] }, borne = top([].concat(list(base, 'done'), list(base, 'gone'), ...list(base, 'papers').map((x) => (obj(x) ? [x.n, x.last] : []))));
+            const base = obj(had) ? had : { v: 1, seen: 0, done: [], gone: [], papers: [] }, borne = Math.max(top(list(base, 'done')), top(list(base, 'gone')), top(list(base, 'papers').map((x) => x.n)), top(list(base, 'papers').map((x) => x.last)));
             const seen = Math.max(obj(was) ? own(was.seen) : 0, isN(base.seen) ? Math.min(base.seen, borne) : 0), here = new Set(list(base, 'papers').map((x) => obj(x) && x.n));
             const before = list(was, 'gone').filter(isN), all = before.length ? Array.from(new Set(before.concat(list(base, 'gone').filter(isN)))).filter((x) => !here.has(x)).slice(-500) : base.gone;
             if (obj(had) ? seen !== base.seen || before.length : seen || before.length) { await Files.mkdirs(path.join(into, 'papers')); await IO.writeJson(path.join(into, rel), Object.assign({}, base, { seen, gone: all }), tmp); }
         }
-        const p = path.join('reports', 'prices_seen.json'), a = await IO.readJson(path.join(root, p)), b = await IO.readJson(path.join(into, p)), nums = [];
+        const p = path.join('reports', 'prices_seen.json'), a = await IO.readJson(path.join(root, p)), b = await IO.readJson(path.join(into, p));
         if (!obj(a) && !obj(b)) return;
         for (const f of prices) list(await IO.readJson(path.join(into, f), 32 * MiB), 'prices').forEach((x) => nums.push(obj(x) ? x.n : null));
         const n = Math.max(obj(a) ? own(a.n) : 0, obj(b) && isN(b.n) ? Math.min(b.n, top(nums)) : 0);
@@ -212,4 +197,4 @@ const Merge = {
 /** An archive that was taken and is not wanted after all. */
 const drop = (root) => Files.removeTree(path.join(path.resolve(root), 'keep', 'in'));
 
-module.exports = { take, drop, keysFrom };
+module.exports = { take, drop };

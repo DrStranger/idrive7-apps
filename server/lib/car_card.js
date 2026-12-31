@@ -21,6 +21,9 @@
  * A word that is not sure says nothing: «M Sport» is no sporty engine, «Steptronic» is no kind of gearbox.
  */
 
+const Shape = require('./shape');
+const { CAR_RE } = require('./format');
+
 const MEMBERS = Object.freeze(['make', 'model', 'series', 'engine', 'year', 'power', 'turbo', 'gear', 'awd', 'kw']);
 const WORDS = Object.freeze({ make: 24, model: 40, series: 16, engine: 24 });
 const POWER = Object.freeze({ petrol: 'бензин', diesel: 'дизель', hybrid: 'гибрид', electric: 'электро' });
@@ -210,8 +213,8 @@ const like = (v) => typeof v === 'string' && ID_RE.test(v);
 
 function cleanState(raw, year) {
     const set = clean(own(raw, 'set'), year), revs = {}, l = own(raw, 'seen'), s = own(raw, 'skip'), r = own(raw, 'revs');
-    MEMBERS.forEach((k) => { if (set[k] === null) delete set[k]; const n = own(r, k); if (whole(n, 1, 1e9)) revs[k] = n; });
-    return { n: Object.values(revs).reduce((a, x) => Math.max(a, x), whole(own(raw, 'n'), 0, 1e9) ? raw.n : 0), set, revs, skip: Array.isArray(s) ? ASKS.map((a) => a.k).filter((k) => s.indexOf(k) >= 0) : [], seen: (Array.isArray(l) ? l : []).slice(-IDS).filter(like) };
+    MEMBERS.forEach((k) => { if (set[k] === null) delete set[k]; const n = own(r, k); if (whole(n, 1, Shape.COUNT.max)) revs[k] = n; });
+    return { n: Object.values(revs).reduce((a, x) => Math.max(a, x), whole(own(raw, 'n'), 0, Shape.COUNT.max) ? raw.n : 0), set, revs, skip: Array.isArray(s) ? ASKS.map((a) => a.k).filter((k) => s.indexOf(k) >= 0) : [], seen: (Array.isArray(l) ? l : []).slice(-IDS).filter(like) };
 }
 
 /** How a value is said: «автомат», «полный привод», «BMW». */
@@ -222,10 +225,13 @@ function told(k, v) {
     if (k === 'awd') return v ? 'полный привод' : 'привод на одну ось';
     return k === 'kw' ? hp(v) + ' л. с.' : String(v);
 }
+/** papers/cards.json as report_store.js writes it, each car's changes counted no further than an archive may bring them (shape.js COUNT). */
+const kept = Shape.obj({ n: Shape.whole(0, Shape.COUNT.start), set: Shape.isObj }, { revs: Shape.dict(Shape.whole(1, Shape.COUNT.start), 100), skip: Shape.list(Shape.str(64), 100), seen: Shape.list(Shape.any, IDS) });
+const soundFile = (v) => Shape.isObj(v) && v.v === 1 && Shape.dict(kept, 10000, CAR_RE)(v.cars);
 function change(state, body, c) {
     const no = (status, error, more) => ({ status, body: Object.assign({ ok: false, error, retry: 'never' }, more || {}), state: null });
     const set = own(body, 'set'), skip = own(body, 'skip'), rev = own(body, 'rev'), names = isObj(set) ? Object.keys(set) : [], asked = typeof skip === 'string' && ASKS.some((a) => a.k === skip);
-    if (!like(own(body, 'id')) || !whole(rev, 0, 1e9) || (set !== undefined && !isObj(set)) || (skip !== undefined && !asked) || (!names.length && !asked) || names.some((k) => MEMBERS.indexOf(k) < 0)) return no(400, 'bad_card');
+    if (!like(own(body, 'id')) || !whole(rev, 0, Shape.COUNT.max) || (set !== undefined && !isObj(set)) || (skip !== undefined && !asked) || (!names.length && !asked) || names.some((k) => MEMBERS.indexOf(k) < 0)) return no(400, 'bad_card');
     const fine = (status, next, said, more) => ({ status, body: Object.assign({ ok: true, rev: (next || state).n, said }, more || {}, { health: c.again(next || state) }), state: next });
     if (state.seen.indexOf(body.id) >= 0) return fine(200, null, null, { known: true });
     const put = {};
@@ -257,4 +263,4 @@ function forClaude(c) {
     return out.model !== null || out.engine !== null ? out : null;
 }
 
-module.exports = { MEMBERS, POWER, GEAR, SPORTY_KW, hasVin, clean, ofBasic, proved, make, known, shape, cleanState, change, forClaude };
+module.exports = { soundFile, MEMBERS, POWER, GEAR, SPORTY_KW, hasVin, clean, ofBasic, proved, make, known, shape, cleanState, change, forClaude };

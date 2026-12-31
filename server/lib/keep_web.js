@@ -47,6 +47,7 @@ const size = (n) => (n >= 1048576 ? Math.floor(n / 1048576) + ' МБ' : Math.flo
 /** A name out of an archive, for a page: short, and nothing in it that is no letter. */
 const nameOf = (s) => (typeof s === 'string' && s ? ': ' + s.replace(/[^\x20-\x7e\u0400-\u04ff]/g, '?').slice(0, 160) : '');
 function tooBig(f, e) {
+    if (e.rule === 'deep') return 'Файл в архиве не открыть: в нём списки вложены друг в друга больше ' + e.max + ' раз' + f + '.';
     if (e.rule === 'count') return 'В архиве больше ' + e.max / 1000 + ' 000 файлов.';
     if (e.rule === 'held') return 'Списки в архиве вместе слишком большие: серверу не хватит на них памяти. Он остановился на файле' + f.slice(1) + '.';
     return e.rule === 'heavy' ? 'Файл в архиве слишком большой: чтобы открыть его, серверу не хватит памяти' + f + '.' : 'Файл в архиве слишком большой, такой может быть не больше ' + size(e.max || Fit.FILE_MAX) + f + '.';
@@ -55,10 +56,11 @@ const refusal = (e) => (Object.prototype.hasOwnProperty.call(WHY, e.why) ? WHY[e
 
 /** Why a file goes into the archive's unread/ (keep_out.js refused), in his words. */
 function asideText(x) {
-    const again = /^cars\//.test(x.path) && /\.json$/.test(x.path) && x.why !== 'twice' ? '. Новый сервер сделает его заново из записи поездки' : '';
+    const papers = x.path === 'papers/index.json' ? ', вместе с ним в отдельную папку уйдут и фотографии документов' : '';
+    const again = /^cars\//.test(x.path) && /\.json$/.test(x.path) && x.why !== 'twice' ? '. Новый сервер сделает его заново из записи поездки' : papers;
     if (x.why === 'twice') return 'рядом есть файл или поездка с таким же именем, только большими буквами';
-    if (x.why === 'content') return 'повреждён' + again;
-    if (x.path === 'papers/index.json') return 'список документов слишком большой, вместе с ним в отдельную папку уйдут и фотографии документов';
+    if (x.why === 'content' || x.rule === 'deep') return 'повреждён: сервер таких не пишет' + again;
+    if (papers) return 'список документов слишком большой' + papers;
     return (x.rule === 'size' ? 'слишком большой, сервер открывает такие до ' + size(x.max) : 'слишком большой, чтобы открыть его в памяти сервера') + again;
 }
 
@@ -71,6 +73,7 @@ const CONFIRM = {
 
 /** Why there is no archive (keep_out.js: an error with `file`). */
 function unreadable(e) {
+    if (e.code === 'over') return 'Архив не собрать: файл data/' + e.file + ' больше 8 ГБ, а такие в архив не помещаются. Скопируйте его с сервера отдельно, уберите из папки data и попробуйте ещё раз.';
     const why = e.code === 'broken' ? 'он повреждён' : e.code === 'too_big' ? 'он слишком большой' : e.code === 'link' || e.code === 'not_file' ? 'это не обычный файл' : 'ошибка ' + String(e.code || 'error');
     return 'Архив не собрать: сервер не может прочитать data/' + e.file + ' (' + why + '). Без него архив был бы неполным. ' + (e.code === 'EACCES' || e.code === 'EPERM' ? 'У сервера нет прав на этот файл. Откройте терминал на компьютере, где он работает, перейдите в папку сервера, выполните команду «sudo chown -R 1000:1000 data» и попробуйте ещё раз.' : 'Верните этот файл из резервной копии или уберите его из папки data и попробуйте ещё раз.');
 }

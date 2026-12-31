@@ -193,6 +193,8 @@ async function make(ctx) {
     /** The trips that count: every one but the copies. */
     // (F.isTrip: a trip with the name of one of the car's own files, from before they were refused, has no report: it would lie on that file)
     const counted = () => store.list().filter((v) => !v.copy && F.isTrip(v.trip));
+    /** When a trip was, for what is the last one. One whose time is ahead of the clock (the car's was wrong) is not: it would be the last for good. */
+    const whenOf = (e) => { const s = (e && e.sort) || 0; return s > cfg.now() + DAY ? 0 : s; };
     const manyCars = () => new Set(store.list().map((v) => v.car)).size > 1;
 
     /* ---------------- Telegram: the queue and the answers ---------------- */
@@ -214,7 +216,7 @@ async function make(ctx) {
     async function newestCar() {
         let car = null, at = -Infinity;
         for (const c of await rs.cars()) {
-            const ix = await rs.index(c), last = Object.keys(ix.trips).reduce((a, id) => Math.max(a, ix.trips[id].sort || 0), 0);
+            const ix = await rs.index(c), last = Object.keys(ix.trips).reduce((a, id) => Math.max(a, whenOf(ix.trips[id])), 0);
             if (last > at) { at = last; car = c; }
         }
         return car;
@@ -410,7 +412,7 @@ async function make(ctx) {
             const ix = await rs.index(car);
             Object.keys(ix.trips).forEach((trip) => {
                 const e = ix.trips[trip];
-                if (!latest || (e.sort || 0) > latest.sort) latest = { car, trip, sort: e.sort || 0 };
+                if (!latest || whenOf(e) > latest.sort) latest = { car, trip, sort: whenOf(e) };
             });
         }
         const lastRep = latest ? await rs.readReport(latest.car, latest.trip) : null;
@@ -707,7 +709,7 @@ async function make(ctx) {
         };
         await rs.saveTyres(car, hist);
         await rs.saveRecords(car, recordsOf(car, { trips: Object.assign({}, ix.trips, { [trip]: entry }) }, now));
-        const latest = Object.keys(ix.trips).every((id) => id === trip || !((ix.trips[id].sort || 0) > sort));
+        const latest = Object.keys(ix.trips).every((id) => id === trip || !(whenOf(ix.trips[id]) > sort));
         if (latest) await rs.saveState(car, Object.assign({ car, trip }, report.state_end));
         // last, in memory too: the entry marks the trip done, and what is not written by then never would be
         ix.trips[trip] = entry;

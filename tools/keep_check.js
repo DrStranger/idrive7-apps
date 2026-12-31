@@ -29,6 +29,10 @@
  *  13. The biggest archive that is let in: the process lives through every page, in a heap of 256 MB. What the weight says of a JSON against what it takes.
  *  14. A car's deletion that is killed leaves no photo without its paper; what came between the last look and the stop is not written over; the cars that «Данные» counts can be
  *      deleted one by one; the other app's recording of a trip is named; the bridge forgets one car's intervals.
+ *  15. A file that no writer of this server could have written is not let in, by name, and goes out in unread/, named before the download. The bytes of a trip are counted, the
+ *      times of a key and of a report are none ahead of the clock.
+ *  16. A folder for a file, a file for a folder, a link, no right: every start comes up, every deletion ends and none goes through a link; an archive that cannot be whole is
+ *      refused before its first byte.
  */
 const fs = require('fs');
 const os = require('os');
@@ -44,6 +48,7 @@ const RC = require(path.join(__dirname, 'receiver_check.js'));
 const Paper = require(path.join(ROOT, 'server', 'lib', 'paper.js'));
 const Uploader = require(path.join(ROOT, 'shared', 'rec_upload.js')), RecStore = require(path.join(ROOT, 'shared', 'rec_store.js'));
 const lib = (f) => require(path.join(ROOT, 'server', 'lib', f + '.js'));
+const Core = require(path.join(ROOT, 'shared', 'dash'));
 const VERBOSE = process.argv.indexOf('--verbose') >= 0;
 
 let failed = 0, passed = 0;
@@ -85,6 +90,8 @@ async function start(dir, over, env) {
     srv.dir = dir;
     return srv;
 }
+/** All the bytes of a folder's files. */
+const sizeOf = (d) => fs.readdirSync(d).reduce((n, f) => n + fs.statSync(path.join(d, f)).size, 0);
 const sweeps = async (srv, n) => { for (let i = 0; i < (n || 3); i++) { NOW += MIN; await hooks.get(srv.dir).sweep(); } };
 
 /* ---------------- what a used server has ---------------- */
@@ -143,6 +150,7 @@ const KEPT = Object.keys(PRIVATE).filter((f) => f !== 'tg/out/state.json');
 const TOLD = { basis: { n: 1, calc: 1 }, queued: { at: T0 - 200 * DAY, id: 'trip-made-up' } };
 const N1 = T0 - 3 * DAY, N2 = N1 + 5000, MANUAL = { v: 1, items: [{ id: 'a1b2c3d4e5f6', type: 'fixed', lat: 1.5, lon: 2.5, maxspeed: 80, bearing: null, bidir: false, cc: 'RS', unofficial: false, note: 'made up', at: 5 }] };
 
+const dash = (id, rev) => Object.assign(Core.blank(id), { name: 'Made up', id, rev });
 /** Two cars with trips, logs, papers, faults, prices, dashboards; a phone; the private things. -> what the checks need to know */
 async function fill(srv) {
     const dir = srv.dir, k = { car: [], phone: null, trips: [] };
@@ -173,7 +181,7 @@ async function fill(srv) {
     const h = readJ(path.join(dir, 'reports', CARS[0], 'health.json'));
     h.trips.unshift(Object.assign({}, h.trips[0], { trip: '20260101-1000-gone01', sort: T0 - 300 * DAY, start: T0 - 300 * DAY, end: T0 - 300 * DAY + HOUR }));
     put(dir, 'reports/' + CARS[0] + '/health.json', h);
-    put(dir, 'reports/' + CARS[0] + '/wheels.json', { v: 1, marks: [{ at: T0 - 200 * DAY, id: 'w1' }] });
+    put(dir, 'reports/' + CARS[0] + '/wheels.json', { v: 1, marks: [{ at: T0 - 200 * DAY, set: 1 }] });
     put(dir, 'reports/' + CARS[0] + '/prices.json', { v: 1, prices: [{ id: 'price-1', odo: 1100, lo: 1090, t: T0 - 2 * DAY, litres: 21, more: false, value: 1.5, per: 'l', cur: 'EUR', at: T0 - DAY, n: 7 }] });
     put(dir, 'reports/prices_seen.json', { v: 1, n: 7 });
     put(dir, 'reports/bmw_faults.json', { v: 1, car: '0123456789abcdef', at: T0 - DAY, n: 1, whole: true, base: T0 - 9 * DAY, seen: { '41:480A11': { first: T0 - 5 * DAY, last: T0 - DAY, gone: null } } });
@@ -187,8 +195,8 @@ async function fill(srv) {
     put(dir, 'cams/in/marks.json', { v: 1, marks: [mark('m-1', CARS[0], { trip: k.trips[2], hide: 'scdb:CANARY-RECORD', k: 1234567891 }), mark('m-2', CARS[1], { hide: 'osm:777', k: 1234567892 }), mark('m-3', CARS[1], { state: 'pending', k: 1234567893 })] });
     put(dir, 'cams/in/manual.json', MANUAL);
     put(dir, 'cams/in/settings.json', { v: 1, countries: { RS: { mode: 'all' } }, sources: {}, accept: [], refresh_n: 2, at: 4 });
-    put(dir, 'dash/' + CARS[0] + '/u_abc123.json', { made: 'up' });
-    put(dir, 'dash/' + CARS[0] + '/old/u_abc123.1.json', { made: 'up, before' });
+    put(dir, 'dash/' + CARS[0] + '/u_abc123.json', { v: 1, n: 5, at: T0 - DAY, doc: dash('u_abc123', 1) });
+    put(dir, 'dash/' + CARS[0] + '/old/u_abc123.1.json', dash('u_abc123', 1));
     put(dir, 'racebox/' + CARS[1] + '/rb20261215T090000-0a0b0c/info.json', { v: 1, id: 'rb20261215T090000-0a0b0c', name: 'made-up.csv', kind: 'csv', bytes: 10, t0: T0 - DAY, t1: T0 - DAY + MIN, n: 0 });
     put(dir, 'racebox/' + CARS[1] + '/rb20261215T090000-0a0b0c/src.gz', zlib.gzipSync('made up'));
     put(dir, 'racebox/' + CARS[1] + '/rb20261215T090000-0a0b0c/summary.json', { v: 1, stats: {} });
@@ -419,7 +427,7 @@ async function checkHarm() {
     const B = await start(tmpDir(), { keepIdleMs: 400 }), dir = B.dir, out = path.join(path.dirname(dir), 'keep-check-outside-' + process.pid), was = JSON.stringify(Array.from(files(dir)));
     const good = untar(WHOLE).filter((x) => x.rel !== 'MANIFEST.json').map((x) => ({ rel: x.rel, body: x.body })), a = { rel: 'papers/me.json', body: '{"v":1}' }, tr = good.find((x) => /trip\.json$/.test(x.rel));
     const bad = (rel) => tarOf([a, { rel, body: 'x' }]), trip = (f) => tarOf([{ rel: tr.rel, body: JSON.stringify(f(JSON.parse(tr.body))) }]);
-    const heavy = '[' + '[],'.repeat(1.7e6) + '[]]', part = '[' + '[],'.repeat(9e5) + '[]]', seg0 = 'cars/a/trips/20261216-1000-heavy1/seg/000000';
+    const heavy = '[' + '[],'.repeat(1.2e6) + '[]]', part = '[' + '[],'.repeat(4.5e5) + '[]]', seg0 = 'cars/a/trips/20261216-1000-heavy1/seg/000000';
     const cases = [
         ['a path that climbs out', bad('../keep-check-outside-' + process.pid), 'name'], ['... in the middle', bad('papers/files/../../../x'), 'name'], ['an absolute path', bad(out), 'name'], ['a backslash', bad('papers\\x'), 'name'],
         ['the password\'s file', bad('auth/owner.json'), 'name'], ['the keys\' file under its own name on the disk', bad('phones.json'), 'name'], ['a bought base', bad('cams/in/paid/scdb/a.csv'), 'name'], ['a file for the bridge', bad('tg/queue/trip-a.json'), 'name'], ['a trip called like the car\'s prices', bad('cars/a/trips/prices/trip.json'), 'name'], ['... its wheels', bad('cars/a/trips/wheels/seg/000000.csv.gz'), 'name'], ['... its history', bad('cars/a/trips/health/trip.json'), 'name'], ['... its records, in capitals', bad('cars/a/trips/RECORDS/trip.json'), 'name'], ['a report that would lie on the prices', bad('reports/a/Prices.json'), 'name'], ['a broken file that was put aside', bad('papers/index.json.bad'), 'name'], ['the import\'s own folder', bad('keep/job.json'), 'name'],
@@ -434,7 +442,7 @@ async function checkHarm() {
         ['a trip of another name', trip((t) => Object.assign(t, { trip: '20261216-1000-another' })), 'content'], ['a minute that is a path', trip((t) => { t.segs[0].seq = '../../../../auth/x'; return t; }), 'content'], ['a trip without its parts', trip((t) => { delete t.gps_m; return t; }), 'content'],
         ['a file of RaceBox that is none', tarOf([{ rel: 'racebox/a/rb20261215T090000-0a0b0c/info.json', body: '{"v":1,"id":"rb20261215T090000-0a0b0c","t0":{}}' }]), 'content'],
         ['a minute whose summary would fill the memory (5 MB of brackets), in a trip without a trip.json', tarOf([{ rel: seg0 + '.csv.gz', body: 'x' }, { rel: seg0 + '.json', body: heavy }]), 'big'], ['such a trip.json', tarOf([{ rel: 'cars/a/trips/20261216-1000-heavy1/trip.json', body: heavy }]), 'big'],
-        ['such lists, each of them small enough', tarOf(['papers/index.json', 'faults/a.json', 'mine.json', 'reports/a/index.json'].map((rel) => ({ rel, body: part }))), 'big']
+        ['such lists, each of them small enough', tarOf([['papers/index.json', '"papers":[]'], ['papers/cards.json', '"cars":{}'], ['papers/marks.json', '"cars":{}'], ['cams/in/manual.json', '"items":[]']].map(([rel, x]) => ({ rel, body: '{"v":1,' + x + ',"pad":' + part + '}' }))), 'big']
     ];
     for (const [name, buf, why] of cases) {
         const r = await bring(B, buf);
@@ -796,7 +804,8 @@ async function checkTake() {
     if (!root) {
         const seg = Array.from(files(dir, 'cars').keys()).find((f) => /\.csv\.gz$/.test(f));
         fs.chmodSync(path.join(dir, seg), 0);
-        is([await RC.get(S, await wayTo(S)).then(() => 'whole', () => 'cut off'), ((await RC.get(S, '/ui/api/keep')).json.broke || { text: '' }).text.includes('data/' + seg)], ['cut off', true], '10 a minute of a trip that cannot be read: the same');
+        const q = await ask(S);
+        is([q.status, q.json.error, q.json.path, (q.json.text || '').includes('data/' + seg + ' (ошибка EACCES)')], [500, 'unreadable', undefined, true], '10 a minute of a trip that cannot be read: refused before the first byte, with its name');
         fs.chmodSync(path.join(dir, seg), 0o600);
     }
     await S.close();
@@ -819,23 +828,23 @@ async function swift() {
 
 async function checkFit() {
     let S = await start(tmpDir());
-    const k = await fill(S), base = S.dir, M = lib('keep_map'), C0 = CARS[0], trip = 'cars/' + C0 + '/trips/' + k.trips[1], rep = 'reports/' + C0 + '/', rb = 'racebox/' + CARS[1] + '/rb20261215T090000-0a0b0c/', TJ = trip + '/trip.json', INFO = rb + 'info.json';
+    const k = await fill(S), base = S.dir, M = lib('keep_map'), C0 = CARS[0], trip = 'cars/' + C0 + '/trips/' + k.trips[1], rep = 'reports/' + C0 + '/', rb = 'racebox/' + CARS[1] + '/rb20261215T090000-0a0b0c/', TJ = trip + '/trip.json', INFO = rb + 'info.json', NO_MINUTE = 'a summary without its minute';
     const all = (...f) => (d) => f.forEach((x) => x(d)), photos = ['papers/files/' + N1 + '-1.jpg', 'papers/files/' + N2 + '-1.jpg'];
     // [what, the damage on the disk, what goes to unread/, while the server runs (else before it starts)]
     const cases = [
         ['nothing', () => {}, []],
         ['a trip.json cut while the server runs', cutOff(TJ), [TJ], true], ['... before it starts, which mends it', cutOff(TJ), []], ['an empty trip.json', (d) => put(d, TJ, ''), [TJ], true], ['a trip.json of another trip', change(TJ, (v) => { v.trip = 'another'; }), [TJ], true],
-        ['a trip.json with a word for a number', change(TJ, (v) => { v.max.speed_kmh = 'fast'; }), [TJ], true], ['no trip.json', (d) => fs.unlinkSync(path.join(d, TJ)), [], true], ['a trip.json of 9 MB', pad(TJ, 9), [TJ], true], ['a trip.json that is brackets', (d) => put(d, TJ, '[' + '[],'.repeat(1.7e6) + '[]]'), [TJ], true],
+        ['a trip.json with a word for a number', change(TJ, (v) => { v.max.speed_kmh = 'fast'; }), [TJ], true], ['no trip.json', (d) => fs.unlinkSync(path.join(d, TJ)), [], true], ['a trip.json of 9 MB', pad(TJ, 9), [TJ], true], ['a trip.json that is brackets', (d) => put(d, TJ, '[' + '[],'.repeat(1.2e6) + '[]]'), [TJ], true],
         ['a RaceBox file with parts of a millisecond', change(INFO, (v) => { v.t0 += 0.457; v.t1 += 0.457; }), []], ['its info.json cut', cutOff(INFO), [INFO]], ['... without its end', change(INFO, (v) => { delete v.t1; }), [INFO]], ['... at no time', change(INFO, (v) => { v.t0 = 1e300; }), [INFO]], ['no info.json', (d) => fs.unlinkSync(path.join(d, INFO)), []],
-        ['a minute\'s summary of 3 MB', pad(trip + '/seg/000001.json', 3), [trip + '/seg/000001.json'], true], ['... that is brackets', (d) => put(d, trip + '/seg/000001.json', '[' + '[],'.repeat(6e5) + '[]]'), [], true], ['... cut', cutOff(trip + '/seg/000001.json'), [], true], ['a summary without its minute', (d) => fs.unlinkSync(path.join(d, trip, 'seg/000001.csv.gz')), [], true],
-        ['mine.json cut', cutOff('mine.json'), []], ['the cards cut', cutOff('papers/cards.json'), [], true], ['the prices cut', cutOff(rep + 'prices.json'), [], true], ['the wheels cut', cutOff(rep + 'wheels.json'), [], true], ['the faults cut', cutOff('faults/' + C0 + '.json'), []], ['the cameras\' settings cut', cutOff('cams/in/settings.json'), []],
-        ['his cameras cut', cutOff('cams/in/manual.json'), []], ['BMW\'s faults cut', cutOff('reports/bmw_faults.json'), []], ['how he is talked to, cut', cutOff('papers/me.json'), [], true], ['his marks cut', all((d) => put(d, 'papers/marks.json', { v: 1, cars: { [C0]: { n: 1, list: [] } } }), cutOff('papers/marks.json')), [], true], ['how far the prices were taken, cut', cutOff('reports/prices_seen.json'), []],
-        ['a dashboard cut', cutOff('dash/' + C0 + '/u_abc123.json'), []], ['a broken dashboard put aside, 1 MB', (d) => put(d, 'dash/' + C0 + '/u_abc124.json.broken', PAD(1)), []], ['the report of a trip that is gone, cut', cutOff(rep + GONE + '.json'), []], ['... of 5 MB', pad(rep + GONE + '.json', 5), [rep + GONE + '.json']],
+        ['a minute\'s summary of 3 MB', pad(trip + '/seg/000001.json', 3), [trip + '/seg/000001.json'], true], ['... that is brackets', (d) => put(d, trip + '/seg/000001.json', '[' + '[],'.repeat(6e5) + '[]]'), [trip + '/seg/000001.json'], true], ['... cut', cutOff(trip + '/seg/000001.json'), [trip + '/seg/000001.json'], true], [NO_MINUTE, (d) => fs.unlinkSync(path.join(d, trip, 'seg/000001.csv.gz')), [], true],
+        ['mine.json cut', cutOff('mine.json'), []], ['the cards cut', cutOff('papers/cards.json'), ['papers/cards.json'], true], ['the prices cut', cutOff(rep + 'prices.json'), [rep + 'prices.json'], true], ['the wheels cut', cutOff(rep + 'wheels.json'), [rep + 'wheels.json'], true], ['the faults cut', cutOff('faults/' + C0 + '.json'), ['faults/' + C0 + '.json']], ['the cameras\' settings cut', cutOff('cams/in/settings.json'), ['cams/in/settings.json']],
+        ['his cameras cut', cutOff('cams/in/manual.json'), ['cams/in/manual.json']], ['BMW\'s faults cut', cutOff('reports/bmw_faults.json'), ['reports/bmw_faults.json']], ['how he is talked to, cut', cutOff('papers/me.json'), ['papers/me.json'], true], ['his marks cut', all((d) => put(d, 'papers/marks.json', { v: 1, cars: { [C0]: { n: 1, list: [] } } }), cutOff('papers/marks.json')), ['papers/marks.json'], true], ['how far the prices were taken, cut', cutOff('reports/prices_seen.json'), []],
+        ['a dashboard cut', cutOff('dash/' + C0 + '/u_abc123.json'), []], ['a broken dashboard put aside, 1 MB', (d) => put(d, 'dash/' + C0 + '/u_abc124.json.broken', PAD(1)), []], ['the report of a trip that is gone, cut', cutOff(rep + GONE + '.json'), [rep + GONE + '.json']], ['... of 5 MB', pad(rep + GONE + '.json', 5), [rep + GONE + '.json']],
         ['a trip\'s folder with nothing in it', (d) => fs.mkdirSync(path.join(d, 'cars', C0, 'trips/20261201-1000-empty1'), { recursive: true }), []],
         ['the cards of 9 MB', pad('papers/cards.json', 9), ['papers/cards.json']], ['the faults of a car, 1 MB', pad('faults/' + C0 + '.json', 1), ['faults/' + C0 + '.json']], ['a dashboard of 300 KB', pad('dash/' + C0 + '/u_abc123.json', 0.3), ['dash/' + C0 + '/u_abc123.json'], true],
         ['camera marks that fill the memory', change('cams/in/marks.json', (v) => { v.marks = v.marks.concat(new Array(1.2e6).fill({})); }), ['cams/in/marks.json']], ['a log of 65 MB', (d) => { const f = path.join(d, 'cars', C0, 'logs', fs.readdirSync(path.join(d, 'cars', C0, 'logs'))[0]); fs.truncateSync(f, 65 * 1048576); }, null],
         ['the papers\' list of 29 MB', pad('papers/index.json', 29), ['papers/index.json']], ['... of 33 MB', pad('papers/index.json', 33), ['papers/index.json']],
-        ['many lists, each small enough, together too much', all(pad('papers/cards.json', 7.5, true), pad('cams/in/manual.json', 3.9, true), pad(rep + 'wheels.json', 3.9, true), pad(rep + 'prices.json', 3.9, true)), [rep + 'wheels.json']],
+        ['many lists, each small enough, together too much', all(pad('papers/cards.json', 5, true), pad('cams/in/manual.json', 3, true), pad(rep + 'wheels.json', 3.9, true), pad(rep + 'prices.json', 3, true)), [rep + 'wheels.json']],
         ['a broken trip.json where one lies in unread/ already', all((d) => put(d, 'unread/' + TJ, 'the one before'), cutOff(TJ)), [TJ], true]
     ];
     const one = async ([name, harm, want, later]) => {
@@ -857,10 +866,12 @@ async function checkFit() {
         if (into.status !== 200) { await A1.close(); await B1.close(); return; }
         // nothing is lost: each of his files is where it was, or in unread/, with the same bytes (the marks are rewritten for the archive; a start makes a summary, a trip.json and that number when they are not there; it goes only as far as the prices that can be read)
         const there = new Set(now.values()), his = Array.from(was).filter(([f]) => { const s = M.sideOf(f); return s && s.side === 'in' && f !== 'cams/in/marks.json' && f !== 'papers/uploads.json' && !/^dash\/[^/]+\/index/.test(f); });
-        is(his.filter(([, h]) => !there.has(h)).map(([f]) => f).filter((f) => !/\.(bad|broken-\d+)$/.test(f) && !(f === 'reports/prices_seen.json' && /prices/.test(name))), [], '11 ' + name + ': every file of his is on it, byte for byte');
+        is(his.filter(([, h]) => !there.has(h)).map(([f]) => f).filter((f) => !/\.(bad|broken-\d+)$/.test(f) && !(f === 'reports/prices_seen.json' && /prices/.test(name)) && !(f === TJ && name === NO_MINUTE)), [], '11 ' + name + ': every file of his is on it, byte for byte');
         is(paths.filter((f) => !Array.from(now.keys()).some((y) => y === 'unread/' + f || y === 'unread/2/' + f)), [], '11 ' + name + ': those that it cannot read in unread/');
         is((await RC.get(B1, '/ui/api/trips')).json.total, (await RC.get(A1, '/ui/api/trips')).json.total, '11 ' + name + ': all trips are there');
         if (/papers' list/.test(name)) is([photos.filter((f) => now.has('unread/' + f)).length, m.missing], [2, 0], '11 ' + name + ': and the photos beside their list, where no sweep takes them for strays');
+        // (that trip.json tells of a minute that is not there: the new server counts it again)
+        if (name === NO_MINUTE) { const v = readJ(path.join(B1.dir, TJ)), b = sizeOf(path.join(B1.dir, trip, 'seg')); is([v.segs.map((x) => x.seq), v.bytes], [[0, 2], b], '11 ' + name + ': its trip.json has the minutes that there are, and their size'); }
         if (paths.length) {
             const sb = (await RC.get(B1, '/ui/api/keep')).json, again = await download(B1), D1 = await start(fresh()), third = await bring(D1, again.buf);
             is([sb.empty, sb.kept.length > 0, third.status, Array.from(files(D1.dir, 'unread')).join('|') === Array.from(files(B1.dir, 'unread')).join('|')], [false, true, 200, true], '11 ' + name + ': that server names them, and gives them on to the next');
@@ -901,7 +912,7 @@ async function checkFit() {
     const B = await start(tmpDir()), good = untar(WHOLE).filter((x) => x.rel !== 'MANIFEST.json').map((x) => ({ rel: x.rel, body: x.body })), swap = (rel, body) => tarOf(good.map((x) => (x.rel === rel ? { rel, body } : x))), a = { rel: 'papers/me.json', body: '{"v":1}' };
     const tj = good.find((x) => /trip\.json$/.test(x.rel)).rel, sj = tj.replace('trip.json', 'seg/000000.json');
     for (const [name, buf, file, word] of [
-        ['a trip that is none', swap(tj, '{}'), tj, /прочитать/], ['a file of its kind that is too big', swap(sj, '{"pad":"' + PAD(3) + '"}'), sj, /не больше 2 МБ/], ['one that fills the memory', swap(tj, '[' + '[],'.repeat(1.7e6) + '[]]'), tj, /памят/], ['a name nobody knows', tarOf([a, { rel: 'notes/x.txt', body: 'x' }]), 'notes/x.txt', /не знает/],
+        ['a trip that is none', swap(tj, '{}'), tj, /прочитать/], ['a file of its kind that is too big', swap(sj, '{"pad":"' + PAD(3) + '"}'), sj, /не больше 2 МБ/], ['one that fills the memory', swap(tj, '[' + '[],'.repeat(1.2e6) + '[]]'), tj, /памят/], ['a name nobody knows', tarOf([a, { rel: 'notes/x.txt', body: 'x' }]), 'notes/x.txt', /не знает/],
         ['a link', tarOf([a, { rel: 'papers/index.json', type: '2', link: 'x' }]), 'papers/index.json', /ссылка/], ['twice', tarOf([a, a]), a.rel, /дважды/], ['cut', WHOLE.subarray(0, 1000), null, /ещё раз/], ['a file the list does not have', tarOf([a, good[0]], { manifest: (m) => Object.assign(m, { files: m.files.slice(0, 1) }) }), good[0].rel, /Список/],
         ['another sum', tarOf([a], { manifest: (m) => { m.files[0].sha256 = sha('x'); return m; } }), a.rel, /повреждён/]]) {
         const r = await bring(B, buf);
@@ -917,13 +928,13 @@ async function checkFit() {
 
 async function checkNumbers() {
     const huge = Number.MAX_SAFE_INTEGER, rec = (n) => Object.assign(paperRec(N1, CARS[0]), { n, last: n, id: n + '-1', files: [] }), price = (n) => ({ v: 1, prices: [{ id: 'price-1', odo: 1100, lo: 1090, t: T0 - 2 * DAY, litres: 21, more: false, value: 1.5, per: 'l', cur: 'EUR', at: T0 - DAY, n }] });
-    const cases = [['nothing', null], ['1', { seen: 1, n: 1 }], ['the highest number there is', { seen: huge, n: huge }], ['a day ahead of the clock', { seen: T0 + 30 * DAY, n: T0 + 30 * DAY }], ['the highest there is, and a paper and a price that say so too', { seen: huge, n: huge, papers: [rec(huge)], price: price(huge), done: [huge], gone: [huge] }]];
+    const cases = [['nothing', null], ['1', { seen: 1, n: 1 }], ['the highest number there is', { seen: huge, n: huge }], ['a day ahead of the clock', { seen: T0 + 30 * DAY, n: T0 + 30 * DAY }], ['a month ahead of the clock, and a paper and a price that say so too', { seen: T0 + 30 * DAY, n: T0 + 30 * DAY, papers: [rec(T0 + 30 * DAY)], price: price(T0 + 30 * DAY), done: [T0 + 30 * DAY], gone: [T0 + 30 * DAY] }], ['the highest there is, and a paper that says so too', { seen: huge, n: huge, papers: [rec(huge)], no: true }], ['the highest there is, and a deleted paper that says so too', { seen: huge, n: huge, gone: [huge], no: true }]];
     for (const [name, c] of cases) {
         const dir = tmpDir(), P = await start(dir);
         if (c) {
             const list = [{ rel: 'papers/index.json', body: JSON.stringify({ v: 1, seen: c.seen, done: c.done || [], gone: c.gone || [], papers: c.papers || [] }) }, { rel: 'reports/prices_seen.json', body: JSON.stringify({ v: 1, n: c.n }) }].concat(c.price ? [{ rel: 'reports/' + CARS[0] + '/prices.json', body: JSON.stringify(c.price) }] : []);
             const r = await bring(P, tarOf(list));
-            is(r.status, 200, '12 an archive that says it is as far as ' + name);
+            is([r.status, r.json.why, r.json.file], c.no ? [422, 'content', 'papers/index.json'] : [200, undefined, undefined], '12 an archive that says it is as far as ' + name + (c.no ? ': no server gives such a number, it is not let in' : ''));
         }
         /** The bridge reads one more paper and one more price: does the server take them over? */
         const takes = async () => {
@@ -959,10 +970,18 @@ async function checkNumbers() {
 
 async function checkHeavy() {
     const Fit = lib('keep_fit'), probe = path.join(tmpDir(), 'probe.js');
-    fs.writeFileSync(probe, "const F=require(" + JSON.stringify(path.join(ROOT, 'server/lib/keep_fit.js')) + "),n=1e6,rep=(f,n)=>Array.from({length:n},(_,i)=>f(i)).join(',');const S={lists:()=>'['+'[],'.repeat(n)+'[]]',objects:()=>'['+'{},'.repeat(n)+'{}]',numbers:()=>'['+'1,'.repeat(3*n)+'1]',names:()=>'{'+rep(i=>'\"k'+i+'\":1',n/2)+'}',text:()=>'{\"a\":\"'+'x'.repeat(2e7)+'\"}',wide:()=>'{\"a\":\"'+'x'.repeat(2e7)+'\\u0436\"}',escaped:()=>'{\"a\":\"'+'x'.repeat(2e7)+'\\\\u0436\"}',words:()=>'['+rep(i=>'\"'+i.toString(36)+'\"',n)+']'};const b=Buffer.from(S[process.argv[2]]());const used=()=>{gc();gc();const u=process.memoryUsage();return u.heapUsed+u.external};const m=used();globalThis.kept=(()=>{const t=b.toString('utf8');return [t,JSON.parse(t)]})();const got=used()-m;console.log(JSON.stringify([F.weightOf(b),got]))");
-    for (const s of ['lists', 'objects', 'numbers', 'names', 'text', 'wide', 'escaped', 'words']) {
+    fs.writeFileSync(probe, "const F=require(" + JSON.stringify(path.join(ROOT, 'server/lib/keep_fit.js')) + "),n=1e6,rep=(f,n)=>Array.from({length:n},(_,i)=>f(i)).join(',');const S={lists:()=>'['+'[],'.repeat(n)+'[]]',objects:()=>'['+'{},'.repeat(n)+'{}]',numbers:()=>'['+'1,'.repeat(3*n)+'1]',names:()=>'{'+rep(i=>'\"k'+i+'\":1',n/2)+'}',text:()=>'{\"a\":\"'+'x'.repeat(2e7)+'\"}',wide:()=>'{\"a\":\"'+'x'.repeat(2e7)+'\\u0436\"}',escaped:()=>'{\"a\":\"'+'x'.repeat(2e7)+'\\\\u0436\"}',words:()=>'['+rep(i=>'\"'+i.toString(36)+'\"',n)+']',unlike:()=>'['+rep(i=>'{\"a'+i.toString(36)+'\":0}',n/4)+']',mixed:()=>'['+rep(i=>'{'+Array.from({length:18},(_,k)=>k).filter(k=>i>>k&1).map(k=>'\"n'+k+'\":1.5').join(',')+'}',131072)+']',trips:()=>'{'+rep(i=>'\"2025-'+i+'\":{\"basis\":{\"segs\":5,\"last\":4,\"final\":true},\"at\":1796803'+i+'00,\"sort\":17968'+i+'900000,\"complete\":\"final\",\"dist_km\":4.1,\"drive_ms\":297600,\"g\":null,\"runs\":[],\"n\":0}',20000)+'}'};const b=Buffer.from(S[process.argv[2]]());const used=()=>{gc();gc();const u=process.memoryUsage();return u.heapUsed+u.external};const m=used();globalThis.kept=(()=>{const t=b.toString('utf8');return [t,JSON.parse(t)]})();const got=used()-m;console.log(JSON.stringify([F.weightOf(b),got]))");
+    for (const s of ['lists', 'objects', 'numbers', 'names', 'text', 'wide', 'escaped', 'words', 'unlike', 'mixed', 'trips']) {
         const [w, got] = JSON.parse(spawnSync(process.execPath, ['--expose-gc', probe, s], { encoding: 'utf8' }).stdout);
-        ok(w >= 0.99 * got && w < 3.5 * got, '13 what a JSON of ' + s + ' weighs is what it takes or more, and not many times that', [w, got]);
+        ok(w >= 0.99 * got && w < 3 * got, '13 what a JSON of ' + s + ' weighs is what it takes or more, and not many times that', [w, got]);
+    }
+    // some thousands of trips and hundreds of papers are far from any limit
+    {
+        const Tr = lib('trips'), t = JSON.parse(untar(WHOLE).find((x) => /trip\.json$/.test(x.rel)).body), ix = JSON.parse(untar(WHOLE).find((x) => /reports\/[^/]+\/index\.json$/.test(x.rel)).body), e = Object.values(ix.trips)[0], trips = {};
+        for (let i = 0; i < 5000; i++) trips['20250101-1000-' + (100000 + i)] = Object.assign({}, e, { sort: T0 - i, start: T0 - i, runs: [] });
+        const w = [Fit.weightOf(Buffer.from(JSON.stringify(Object.assign({}, ix, { trips })))), 5000 * Tr.heldBy(Tr.listView(t), Tr.bootSpans(t.segs)), Fit.weightOf(Buffer.from(JSON.stringify({ v: 1, papers: Array.from({ length: 800 }, (_, i) => paperRec(N1 + i, CARS[0])) })))].map((x) => x / 1048576);
+        ok(w[0] < Fit.HEAVY / 1048576 / 2 && w[0] + w[1] + w[2] < Fit.HELD / 1048576 * 0.75, '13 5000 trips and 800 papers are far from any limit', w);
+        if (VERBOSE) console.log('     MiB: the reports of 5000 trips, the trips themselves, 800 papers: ' + w.map((x) => x.toFixed(1)).join(', '));
     }
     const good = untar(WHOLE).filter((x) => x.rel !== 'MANIFEST.json').map((x) => ({ rel: x.rel, body: x.body })), t = 'cars/' + CARS[0] + '/trips/' + K.trips[1], rep = 'reports/' + CARS[0] + '/';
     const wide = (rel, mb) => { const f = good.find((x) => x.rel === rel); return { rel, body: '{"pad":"' + PAD(mb) + '\u0436",' + JSON.stringify(JSON.parse(f.body)).slice(1) }; };
@@ -974,9 +993,7 @@ async function checkHeavy() {
         await B.close();
     }
     // as much of everything as is let in at all
-    const papers = JSON.parse(good.find((x) => x.rel === 'papers/index.json').body);
-    papers.papers[0].note = PAD(7.9) + '\u0436';
-    const list = [wide(t + '/trip.json', 7.9)].concat([0, 1, 2].map((n) => wide(seg(n), 1.9)), [wide(rep + GONE + '.json', 3.9), wide(rep + 'index.json', 4), wide('papers/cards.json', 3), wide('faults/' + CARS[0] + '.json', 0.4), { rel: 'papers/index.json', body: JSON.stringify(papers) }]), tar = make(list), dir = tmpDir();
+    const list = [wide(t + '/trip.json', 3.9)].concat([0, 1, 2].map((n) => wide(seg(n), 1.9)), [wide(rep + GONE + '.json', 0.45), wide(rep + 'index.json', 3), wide('papers/cards.json', 3), wide('faults/' + CARS[0] + '.json', 0.4), wide('papers/index.json', 5)]), tar = make(list), dir = tmpDir();
     let c = await child(dir, '--serve', 256), s = await RC.login({ port: c.port });
     const answer = await new Promise((resolve) => { const q = http.request({ host: '127.0.0.1', port: c.port, method: 'POST', path: '/data/import', headers: { cookie: s.cookie, 'x-csrf-token': s.csrf, 'content-type': 'application/x-tar', 'content-length': tar.length, 'sec-fetch-site': 'same-origin' } }, (r) => { let x = ''; r.on('data', (d) => { x += d; }); r.on('end', () => resolve([r.statusCode, x.slice(0, 300)])); }); q.on('error', (e) => resolve([e.code])); q.end(tar); });
     is(answer[0], 200, '13 an archive with the biggest files that are let in' + (answer[0] === 200 ? '' : ': ' + answer[1]));
@@ -990,6 +1007,198 @@ async function checkHeavy() {
         if (run === 2 || rss === null) break;
         c = await child(dir, '--serve', 256);
         s = await RC.login({ port: c.port });
+    }
+}
+
+/* ---------------- 15, 16: nothing that no writer writes, nothing believed that can be counted, nothing on the disk that stops a start ---------------- */
+
+const DEEP = (v) => JSON.stringify(v).replace(/^\{/, '{"x":' + '['.repeat(20000) + ']'.repeat(20000) + ',');
+const TOP = Number.MAX_SAFE_INTEGER;
+
+/** A file that this server's own writers could not have written is not let in, and an archive of ours carries it in unread/ and says so before the download. */
+async function checkWriters() {
+    let S = await start(tmpDir());
+    const k = await fill(S), base = S.dir, C = CARS[0], T = 'cars/' + C + '/trips/' + k.trips[1], rep = 'reports/' + C + '/', rb = 'racebox/' + CARS[1] + '/rb20261215T090000-0a0b0c/';
+    put(base, 'papers/marks.json', { v: 1, cars: { [C]: { n: 3, list: [], seen: [], gone: [], told: [] } } });
+    const list = (await start(base).then(async (x) => { const y = untar((await download(x, '?keys=1')).buf); await x.close(); return y; })).filter((x) => x.rel !== 'MANIFEST.json').map((x) => ({ rel: x.rel, body: x.body }));
+    const get = (rel) => JSON.parse(list.find((x) => x.rel === rel).body);
+    const set = (rel, fn) => { const v = get(rel), w = fn(v); return typeof w === 'string' ? w : JSON.stringify(w && typeof w === 'object' ? w : v); };
+    const names = (n, v) => { const o = {}; for (let i = 0; i < n; i++) o['a' + i] = v; return o; };
+    const P = 'papers/index.json', one = (o) => (v) => { Object.assign(v.papers[0], o); }, read = (o) => (v) => { Object.assign(v.papers[0].paper, o); };
+    const odd = [
+        ['a minute with 4000 columns', T + '/seg/000000.json', (v) => { v.series.c = names(4000, { v: [1] }); }],
+        ['a minute whose name of the app is 100 000 letters', T + '/seg/000001.json', (v) => { v.meta.app = PAD(0.1); }],
+        ['a minute with a clock that no uploader sends', T + '/seg/000002.json', (v) => { v.meta.off_ms = TOP; }],
+        ['a trip.json whose app is 100 000 letters', T + '/trip.json', (v) => { v.app = PAD(0.1); }], ['... with 20 000 names in max', T + '/trip.json', (v) => { Object.assign(v.max, names(20000, 1)); }],
+        ['... in min', T + '/trip.json', (v) => { Object.assign(v.min, names(20000, 1)); }], ['... with a minute at no time', T + '/trip.json', (v) => { v.segs[0].off_ms = TOP; }], ['... at a day long before cars', T + '/trip.json', (v) => { v.segs[0].off_ms = -1e16; }],
+        ['papers of another version', P, (v) => { v.v = 2; }], ['... of none', P, (v) => { delete v.v; }], ['a paper on the day "x"', P, read({ date: 'x' })], ['... that came before all time', P, one({ at: -1e18 })], ['... whose title is a number', P, read({ title: 5 })],
+        ['... whose n is not that of its id', P, one({ n: N1 + 1 })], ['... whose rev is the highest number there is', P, one({ rev: TOP })], ['... half a rev', P, one({ rev: 0.5 })], ['200 000 papers that are bare ones', P, (v) => { v.papers = new Array(200000).fill(1); }], ['papers in 20 000 lists', P, DEEP],
+        ['the cards\' count at its end', 'papers/cards.json', (v) => { v.cars[C].n = 1e9; }], ['the marks\' count at its end', 'papers/marks.json', (v) => { v.cars[C].n = 1e9; }], ['the presses of «Обновить сейчас» at their end', 'cams/in/settings.json', (v) => { v.refresh_n = 1e9; }],
+        ['a dashboard\'s count at its end', 'dash/' + C + '/u_abc123.json', (v) => { v.n = 1e15; }], ['warnings of RaceBox that are half a one', rb + 'info.json', (v) => { v.warnings = 0.5; }],
+        ['a report\'s index in 20 000 lists', rep + 'index.json', DEEP], ['wheels that say no day', rep + 'wheels.json', (v) => { delete v.marks[0].at; }], ['faults of a day that has not been', 'faults/' + C + '.json', (v) => { v.last.got = T0 + 400 * DAY; }]
+    ];
+    // in: not let in, with its name; nothing changed
+    const B = await start(tmpDir());
+    for (const [name, rel, fn] of odd) {
+        const body = set(rel, fn), r = await bring(B, tarOf(list.map((x) => (x.rel === rel ? { rel, body } : x))));
+        is([r.status, r.json && r.json.why === 'content' || (r.json && /вложены/.test(r.json.text)), r.json && r.json.file, (await RC.get(B, '/ui/api/keep')).json.empty], [422, true, rel, true], '15 ' + name + ': not let in, by name');
+        if (r.status === 200) await remove(B, { what: 'all' });
+    }
+    // out: beside the others, said before the download, and a new server takes the archive. (a file once in each round)
+    for (let left = odd.filter((x) => x[1] !== rep + 'index.json'), round = 1; left.length; round++) {
+        const now = [], dir = tmpDir();
+        left = left.filter((x) => (now.some((y) => y[1] === x[1] || (/^papers\/index/.test(y[1]) && /^papers\/index/.test(x[1]))) ? true : !now.push(x)));
+        fs.cpSync(base, dir, { recursive: true });
+        const A = await start(dir), N = await start(tmpDir());
+        for (const [, rel, fn] of now) { fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.writeFileSync(path.join(dir, rel), set(rel, fn)); }
+        const q = await ask(A), said = q.json && q.json.unread ? q.json.unread.list.map((x) => x.path).sort() : null, want = now.map((x) => x[1]).sort();
+        is([q.status, said], [200, want], '15 out, round ' + round + ': each of ' + want.length + ' files that nobody wrote is named before the download');
+        const x = q.status === 200 ? await RC.get(A, q.json.path) : null, r = x ? await bring(N, x.buf) : {};
+        is([r.status, want.filter((f) => !fs.existsSync(path.join(N.dir, 'unread', f)))], [200, []], '15 ... and the archive is taken, with them in unread/');
+        for (const w of ['trips', 'papers', 'records', 'racebox', 'cars', 'dash', 'keep', 'health?car=' + C]) { const y = await RC.get(N, '/ui/api/' + w).then((z) => z.status, (e) => e.code); if (y !== 200) ok(false, '15 ... the page ' + w + ' works there', y); }
+        await A.close();
+        await N.close();
+    }
+    // and what its writers do write is let in, the odd forms of it too: a paper that he corrected as it is kept for the server before, a dashboard with any number in it
+    {
+        const dir = tmpDir(), d = dash('u_abc777', 1), p = Object.assign(paperRec(N1, C), { rev: T0, mineAt: { services: T0, until: T0 }, asRead: [] });
+        fs.cpSync(base, dir, { recursive: true });
+        p.read = p.paper;
+        p.paper = Object.assign({}, p.paper, { services: ['wash', 'vignette'], until: '2027-10-10' });
+        p.mine = { services: ['wash', 'vignette'], until: '2027-10-10', total: null };
+        put(dir, P, { v: 1, seen: N2, done: [], gone: [], papers: [Paper.stored(p), paperRec(N2, CARS[1])] });
+        d.x = [1e300, -1e300];
+        put(dir, 'dash/' + C + '/u_abc777.json', { v: 1, n: 1, at: T0, doc: d });
+        const A = await start(dir), N = await start(tmpDir()), q = await ask(A), r = await bring(N, (await RC.get(A, q.json.path)).buf);
+        is([q.json.unread && q.json.unread.n, r.status, readJ(path.join(N.dir, P)).papers[0].mine.works, (await RC.get(N, '/ui/api/papers')).status], [0, 200, ['wash', 'vignette'], 200], '15 a paper with what he corrected and a dashboard with huge numbers are ours');
+        await A.close();
+        await N.close();
+    }
+    // what is looked into for the archive goes nowhere else: refused, by name
+    S = await start(base);
+    for (const f of ['cams/in/marks.json', rep + 'index.json']) {
+        const was = fs.readFileSync(path.join(base, f));
+        fs.writeFileSync(path.join(base, f), DEEP(JSON.parse(was)));
+        const m = await ask(S);
+        is([m.status, m.json && m.json.error, !!m.json && m.json.text.includes('data/' + f)], [500, 'unreadable', true], '15 ' + f + ' in 20 000 lists: no archive, and why');
+        fs.writeFileSync(path.join(base, f), was);
+    }
+    await S.close();
+
+    // the bytes of a trip are counted, whatever is said
+    for (const bytes of [TOP, 1e15, 0]) {
+        const dir = tmpDir(), D = await start(dir), rel = 'cars/' + C + '/trips/' + k.trips[1] + '/trip.json', r = await bring(D, tarOf(list.map((x) => (x.rel === rel ? { rel, body: set(rel, (v) => { v.bytes = bytes; v.segs[0].bytes = bytes; }) } : x))), '?keys=1');
+        const real = () => sizeOf(path.join(dir, T, 'seg')), t = () => { const v = readJ(path.join(dir, rel)) || { segs: [] }; return [v.bytes, v.segs.reduce((a, x) => a + x.bytes, 0)]; };
+        is([r.status, t()], [200, [real(), real()]], '15 a trip that says it has ' + bytes + ' bytes: they are counted from its files');
+        is(await drive(D, C, k.car[0], '20261216-1100-more1', T0 - 5 * HOUR, [2000, 2040], 30).then(() => 'taken', (e) => e.message), 'taken', '15 ... and the car can go on sending');
+        await D.close();
+        const v = readJ(path.join(dir, rel));
+        v.bytes = bytes; v.segs[0].bytes = bytes;
+        put(dir, rel, v);
+        const E = await start(dir);
+        is([t(), await drive(E, C, k.car[0], '20261216-1200-more2', T0 - 4 * HOUR, [2040, 2080], 30).then(() => 'taken', (e) => e.message)], [[real(), real()], 'taken'], '15 ... at a start too');
+        await E.close();
+    }
+    // when a key was used last is not ahead of the clock
+    {
+        const D = await start(tmpDir()), r = await bring(D, tarOf(list.map((x) => (x.rel === 'keys.json' ? { rel: x.rel, body: set(x.rel, (v) => { Object.keys(v.cars).forEach((c) => v.cars[c].keys.forEach((y) => { y.used = TOP; y.added = 9e15; })); v.phones.forEach((y) => { y.used = TOP; }); }) } : x))), '?keys=1');
+        const ways = ['/ui/api/dash?car=' + C, '/ui/api/cars', '/ui/api/phones', '/cars?old=1'], st = [];
+        for (const w of ways) st.push(await RC.get(D, w).then((x) => x.status, (e) => e.code));
+        is([r.status, st], [200, [200, 200, 200, 200]], '15 keys used in a time that is none: they are let in without it, and every page works');
+        await D.close();
+        const E = await start(D.dir);
+        is(await RC.get(E, '/cars?old=1').then((x) => x.status), 200, '15 ... after a start too');
+        await E.close();
+    }
+    // a trip whose report is of a day that has not been is not the last one for good
+    {
+        const D = await start(tmpDir()), rel = rep + 'index.json', r = await bring(D, tarOf(list.map((x) => (x.rel === rel ? { rel, body: set(rel, (v) => { Object.keys(v.trips).forEach((t) => { v.trips[t].sort = T0 + 400 * DAY; }); }) } : x))), '?keys=1');
+        await drive(D, C, k.car[0], '20261216-1300-after1', T0 - 3 * HOUR, [2080, 2120], 30);
+        await sweeps(D, 5);
+        is([r.status, (readJ(path.join(D.dir, rep + 'state.json')) || {}).trip], [200, '20261216-1300-after1'], '15 reports of days that have not been: the trip that comes next is the car\'s last one');
+        await D.close();
+    }
+    await B.close();
+}
+
+/** Nothing that lies on the disk stops a start, or leaves a job that cannot end; an export that cannot be whole is refused before its first byte. */
+async function checkDisk() {
+    const root = process.getuid && process.getuid() === 0;
+    let S = await start(tmpDir());
+    const k = await fill(S), base = S.dir, C = CARS[0], T = 'cars/' + C + '/trips/' + k.trips[1], rep = 'reports/' + C + '/', J = lib('keep_job');
+    put(base, 'papers/marks.json', { v: 1, cars: { [C]: { n: 3, list: [] } } });
+    S = await start(base);
+    await S.close();
+    put(base, 'tg/in/control.json', { v: 1, bind_n: 1 });
+    const wrongs = {
+        'a folder': (f) => { fs.rmSync(f, { recursive: true, force: true }); fs.mkdirSync(path.join(f, 'x'), { recursive: true }); fs.writeFileSync(path.join(f, 'x/y'), 'z'); },
+        'a file': (f) => { fs.rmSync(f, { recursive: true, force: true }); fs.writeFileSync(f, 'x'); },
+        'a link to nothing': (f) => { fs.rmSync(f, { recursive: true, force: true }); fs.symlinkSync('/nowhere/at-all', f); },
+        'no right to it': (f) => fs.chmodSync(f, 0)
+    };
+    const FILES = ['papers/index.json', 'papers/cards.json', 'papers/marks.json', 'papers/me.json', 'reports/prices_seen.json', 'reports/bmw_faults.json', 'reports/bmw_car.json', rep + 'index.json', rep + 'prices.json', rep + 'wheels.json', 'faults/' + C + '.json', 'cams/in/marks.json', 'cams/in/settings.json', 'tg/in/control.json', T + '/trip.json', T + '/seg/000001.json', T + '/seg/000001.csv.gz', 'mine.json'];
+    const FOLDERS = ['papers', 'papers/files', 'reports', 'reports/' + C, 'faults', 'racebox', 'dash', 'dash/' + C, 'cars/' + C + '/trips', 'cars/' + C + '/logs', T, T + '/seg', 'unread', 'keep', 'keep/tmp', 'tmp', 'tg/in', 'tg/queue'];
+    const cases = [];
+    for (const f of FILES) for (const w of Object.keys(wrongs)) if (w !== 'a file' && !(root && /right/.test(w))) cases.push([f, w]);
+    for (const f of FOLDERS) for (const w of ['a file', 'a link to nothing']) cases.push([f, w]);
+    const jobs = [null, { kind: 'wipe', what: 'all' }, { kind: 'wipe', what: 'car', car: C }, { kind: 'wipe', what: 'trip', car: C, trip: k.trips[1] }], bad = [];
+    let n = 0;
+    const loosen = (d) => { try { const s = fs.lstatSync(d); if (s.isSymbolicLink()) return; fs.chmodSync(d, 0o700); if (s.isDirectory()) fs.readdirSync(d).forEach((x) => loosen(path.join(d, x))); } catch (e) { /* gone */ } };
+    const one = async ([f, w]) => {
+        for (const job of jobs) {
+            const dir = tmpDir(), at = path.join(dir, f), what = f + ' is ' + w + ', ' + (job ? 'a deletion of ' + (job.what === 'all' ? 'everything' : 'the ' + job.what) : 'no job');
+            fs.cpSync(base, dir, { recursive: true });
+            // (the job was written, and then the disk went odd: keep/ itself has none then)
+            if (job && !/^keep/.test(f)) await J.put(dir, job);
+            fs.mkdirSync(path.dirname(at), { recursive: true });
+            wrongs[w](at);
+            n++;
+            for (const turn of ['the start', 'the next start']) {
+                const x = await start(dir).catch((e) => e);
+                if (x instanceof Error) { bad.push(what + ': ' + turn + ' fails, ' + (x.code || x.message)); break; }
+                if (fs.existsSync(path.join(dir, 'keep/job.json'))) bad.push(what + ': ' + turn + ' leaves the job');
+                const p = await RC.get(x, '/ui/api/trips').then((y) => y.status, (e) => e.code), q = await RC.get(x, '/ui/api/keep').then((y) => y.status, (e) => e.code);
+                if (p !== 200 || q !== 200) bad.push(what + ': the pages say ' + p + ', ' + q);
+                if (turn === 'the start' && !job) { const r = await remove(x, { what: 'all' }); if (r.status !== 200) bad.push(what + ': «Удалить всё» says ' + r.status + ' ' + r.text.slice(0, 80)); }
+                await x.close();
+            }
+            loosen(dir);
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    };
+    await Promise.all([0, 1, 2, 3].map(async () => { while (cases.length) await one(cases.shift()); }));
+    is(bad, [], '16 ' + n + ' odd folders: a file, a folder, a link, no right where something else is expected, with a deletion waiting and without: every start comes up, every job ends');
+
+    // a trip's folder that is a link: what lies behind it is not ours to delete
+    {
+        const dir = tmpDir(), far = tmpDir(), P = path.join(dir, 'cars', C, 'trips');
+        fs.cpSync(base, dir, { recursive: true });
+        fs.renameSync(P, path.join(far, 'trips'));
+        fs.symlinkSync(path.join(far, 'trips'), P);
+        const x = await start(dir), was = JSON.stringify(Array.from(files(far)));
+        const r = await remove(x, { what: 'trip', car: C, trip: k.trips[1] });
+        is([JSON.stringify(Array.from(files(far))) === was, r.status === 200 ? r.json.left : ['cars/' + C + '/trips']], [true, ['cars/' + C + '/trips']], '16 a trip is not deleted through a link, and the link is named');
+        await x.close();
+        const y = await start(dir);
+        ok(JSON.stringify(Array.from(files(far))) === was, '16 ... not by the next start either');
+        await y.close();
+    }
+
+    // an export that cannot be whole: refused with the password, before the first byte
+    const log = (d) => { const l = path.join('cars', C, 'logs'); return l + '/' + fs.readdirSync(path.join(d, l))[0]; }, photo = 'papers/files/' + N1 + '-1.jpg', gz = T + '/seg/000001.csv.gz';
+    for (const [name, rel, harm, word] of [
+        ['a minute that is a folder', () => gz, wrongs['a folder'], /повреждён|ошибка|файл/], ['a minute without the right to read', () => gz, wrongs['no right to it'], /EACCES/], ['a photo without the right to read', () => photo, wrongs['no right to it'], /EACCES/],
+        ['a photo that is a folder', () => photo, wrongs['a folder'], /[а-я]/], ['a log of 9 GB', log, (f) => fs.truncateSync(f, 9 * 1024 ** 3), /больше 8 ГБ.*Скопируйте/]
+    ]) {
+        if (root && /right/.test(name)) continue;
+        const dir = tmpDir();
+        fs.cpSync(base, dir, { recursive: true });
+        const x = await start(dir), f = rel(dir);
+        harm(path.join(dir, f));
+        const q = await ask(x);
+        is([q.status, q.json && q.json.path, !!(q.json && q.json.text) && q.json.text.includes('data/' + f) && word.test(q.json.text)], [500, undefined, true], '16 ' + name + ': no archive is begun, the answer names it and says what to do' + (q.json && q.json.text ? '' : ' (' + q.text.slice(0, 100) + ')'));
+        await x.close();
+        loosen(dir);
     }
 }
 
@@ -1160,7 +1369,7 @@ async function main() {
     if (process.argv.indexOf('--kill') > 0) return kill(process.argv[process.argv.indexOf('--kill') + 1], Number(process.argv[process.argv.indexOf('--kill') + 2]));
     for (const x of ['--serve', '--die']) if (process.argv.indexOf(x) > 0) return serve(process.argv[process.argv.indexOf(x) + 1], x === '--die');
     const t0 = Date.now(), b = process.argv.indexOf('--big');
-    const parts = b > 0 ? [() => big(Number(process.argv[b + 1]) || 1000)] : [checkOut, checkIn, checkWhole, checkHarm, checkWho, checkAway, checkStuck, checkCut, checkDeath, checkPing, checkBridge, checkNames, checkTake, checkReadme, swift, checkFit, checkNumbers, checkHeavy, checkSingly];
+    const parts = b > 0 ? [() => big(Number(process.argv[b + 1]) || 1000)] : [checkOut, checkIn, checkWhole, checkHarm, checkWho, checkAway, checkStuck, checkCut, checkDeath, checkPing, checkBridge, checkNames, checkTake, checkReadme, swift, checkFit, checkNumbers, checkHeavy, checkSingly, checkWriters, checkDisk];
     const only = process.argv.indexOf('--only') > 0 ? process.argv[process.argv.indexOf('--only') + 1].split(',') : null;          // (names of these functions; most need checkOut before them)
     for (const f of only ? parts.filter((x) => only.indexOf(x.name) >= 0 || x === swift) : parts) {
         try { await f(); } catch (e) { ok(false, (f.name || 'big') + ' could not go on', e && e.stack || e); }

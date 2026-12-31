@@ -27,20 +27,39 @@ are those under `RECV_DATA`. It is read from the disk while it is sent; neither 
 **Not in it:** `auth/`; `cams/in/paid` and the other bought files, `cams/out` (bases and the packs made of them); `dtc/` (BMW's texts); `tg/` (the chat, the queue,
 the photos not read yet, Claude's dictionary of codes and its answers about service intervals: the new server asks Claude again, for money, and the words may differ) and `cardata/` (BMW's account); `tiles/`, `tmp/`, the reports, records and states that are
 counted from the trips; anything in `.env` and `bmw-keys/`. A file that no line of `keep_map.js` knows is not taken either: `unknown` counts them, the page names them.
-A folder or a file that cannot be read breaks the download off: half an archive must not look like a whole one. So does one that the archive has to understand and cannot (cut, too long, a link):
-`papers/index.json` (one that is only too long goes to `unread/`), `index.json`, `health.json`, `tyres.json` and `state.json` of `reports/<car>/`, `cams/in/marks.json`, and with the keys `keys.json` and `phones.json`. They are tried before the first byte: `POST
+A folder or a file that cannot be read gives no archive: half of one must not look like a whole one. The same for a folder or a link where a file of his is expected, for a file over 8 GB (a tar cannot say its length: copy it by hand
+and take it out of `data`), and for one that the archive has to understand and cannot (cut, too long, a link, lists in lists without end):
+`papers/index.json` (one that is only too long goes to `unread/`), `index.json`, `health.json`, `tyres.json` and `state.json` of `reports/<car>/`, `cams/in/marks.json`, and with the keys `keys.json` and `phones.json`. Every file is opened and tried before the first byte: `POST
 /ui/api/keep/export` answers 500 `unreadable` with the file's name, and 409 `too_many` when there are more than 200 000 files. What breaks later cuts the download off, and the page says which file it was (`broke`, until the next download or a restart).
 
-**What no server would read: `unread/`.** The download judges every file with the same function as the import (`keep_fit.js`). One that the import would refuse (a `trip.json` that is cut, an `info.json` without its times, a
+**Whose word it is what a file may be.** An archive brings nothing that this server's own writers could not have written. Every module that writes a JSON says itself what it writes and reads back, with the bounds that it holds anyway
+(`tripSound` and `segSound` of `trips.js`, where a minute's header goes through the uploader's own `parseMeta`; `soundFile` of `report_papers.js`, `health.js`, `car_card.js`, `fuel_price.js`, `faults.js`, `faults_car.js`, `dash_store.js`;
+`infoSound`, `summarySound` of `racebox.js`; `cams/sound.js`; `report_shape.js` for the reports), built from the few words of `lib/shape.js`; `keep_fit.js` only asks them. A new JSON
+needs such a check and its line in KINDS. A field that nobody here knows is let through: a newer version wrote it, and nothing reads it. A number has to be one that can be counted on, and lists lie in at most 100 lists.
+
+| number | the most in an archive | why |
+|---|---|---|
+| columns of a minute | 128, of a whole trip 512 | the uploader's own; a trip with more keeps the first 512 in its sums |
+| the count of the marks, of the cards, of «Обновить сейчас» | 100 000 000 | each goes up by one with a press and stops at 1 000 000 000: one at its end would take no more |
+| a dashboard's count | 10^12 | the same |
+| a paper's `rev` | 10^14 | the same; its `n` is that of its `id` |
+| papers | 2000, deleted ones 500 | what the list keeps |
+
+**What can be counted is counted.** The bytes of a trip and of its minutes are those of its files, at every start and after an import, whatever `trip.json` says (`RECV_MAX_BYTES` goes by them); its sums, its minutes and their versions have to be those that lie
+there, or it is made again. A minute's SHA-256 is that of the file. When a key was added and last used is never ahead of the clock. A report of a day that has not been yet is not the car's last one, and a trip whose end is later than a day after its last minute
+came has no time.
+
+**What no server would read: `unread/`.** The download judges every file with the same function as the import (`keep_fit.js`). One that the import would refuse (any JSON that is cut, an `info.json` without its times, a
 list that is too long, names that differ only in capitals) neither breaks the archive nor is dropped: it travels under `unread/<its path>` as plain bytes, `why` in its line of the list says the reason (`big`, `content`, `twice`,
 `list`), and the page names it before the download. The new server puts it into `RECV_DATA/unread/` and never opens it; the page names it there, and it is in the next archive too (a second one of the same path under
 `unread/2/`). To use such a file, mend it by hand and put it in its place while the server is stopped. If `papers/index.json` itself is one, its photos go along (`list`): without their list the new server would take them for
 strays and sweep them away. A server that has something in `unread/` is not empty.
 The page looks through the files in the background when it is opened (trips that have not changed only once), and once more with the password.
 
-**The biggest file of each kind** (`keep_fit.js` KINDS): `trip.json` 8 MiB, a minute's summary 2, `papers/index.json` 8, `me.json` 1, the other lists of the papers 8, `index.json`, `health.json` and `tyres.json` of a car 32, its other
-lists and a report 4, `faults/` 512 KiB, a RaceBox `info.json` 256 KiB and `summary.json` 8 MiB, a dashboard 256 KiB, his cameras 4 MiB, his marks 16, anything that is no JSON 64. Also at most 64 MiB of memory for one JSON, and
-64 for all that the receiver holds at once: letters (twice as much when one of them is not Latin), lists, objects, values and names are counted. That is some 17 000 papers, or a `trip.json` of 25 000 minutes with room to spare.
+**The biggest file of each kind** (`keep_fit.js` KINDS): `trip.json` 4 MiB, a minute's summary 2, `papers/index.json` 8, `me.json` 1, the other lists of the papers 8, `index.json`, `health.json` and `tyres.json` of a car 32, its other
+lists 4, a trip's report 512 KiB, `prices_seen.json` 4 KiB, `bmw_faults.json` and `mine.json` 256 KiB, `faults/` 512 KiB, a RaceBox `info.json` 256 KiB and `summary.json` 8 MiB, a dashboard 256 KiB, his cameras 4 MiB, his marks 16, anything that is no JSON 64. Also at most 32 MiB of memory for one JSON, and
+48 for all that the receiver holds at once (the lists, and some 3 KB for each trip): letters (twice as much when one of them is not Latin), lists, objects, values, names, and every new row of names are counted
+(`tools/keep_check.js` section 13 holds that against what Node takes). 5000 trips and 800 papers are some 28 MiB of the 48; the reports of 11 000 trips fit into the 32. Measured in the container with its 256 MB: the worst that is let in takes some 210 MB, 3000 trips and 600 papers 140.
 
 **`*.bad`**, a broken file of his that the server put aside (`papers/*.json.bad`, `prices.json.bad`, `wheels.json.bad`), stays here: papers and lines that he deleted since may be in it. The page names them (`aside`). A
 server that has one is not empty.
@@ -61,7 +80,7 @@ afterwards. `papers/index.json` goes before the photos, so a paper that arrives 
 `POST /data/import`, the archive as the body. Refused unless the server is empty: no trip, paper, key, mark, card, camera or setting of his own; the answer says what there is.
 It is unpacked into `RECV_DATA/keep/in/` while it arrives. Refused, and `keep/in/` removed: a name that is not in the list above, a path that climbs, a link or
 a folder, a name twice (capitals or not), a file over what its kind can be, over 200 000 files, more than there is room for, a minute of silence, a size or a sha256 that is not
-the list's, a file missing on either side, a `trip.json` or a RaceBox `info.json` the server could not work with, a JSON that would fill the memory. The answer says which file it was, what is wrong and what to do. `unread/` is neither opened nor judged.
+the list's, a file missing on either side, a JSON that no server of ours could have written, one that would fill the memory. The answer says which file it was, what is wrong and what to do. `unread/` is neither opened nor judged.
 Only then is `keep/job.json` written and the modules stop, everything is moved to its place, and they start on it. If
 they cannot, all of it is taken back. If the process dies on it, the next start does the same (`tried` in `keep/job.json`) and the page says that the archive did not fit; a power cut in those seconds looks
 the same: send it again. Keys come in only when he ticks it too.
@@ -85,6 +104,11 @@ The new server counts the reports again (minutes) and sends no message about an 
 
 What cannot be removed or changed (rights, a disk that became read-only) stops nothing: the rest goes, the server starts, the answer's `left` and the page name what stays (`keep/last.json`, until the next job).
 It is not tried again by itself, for new things may lie there by then: put the rights right and press again.
+Nothing is removed through a link: where `cars/<car>/trips` or another folder on the way is one, what lies behind it stays, and the link is named.
+
+**Odd things on the disk.** A folder where the server writes a file, a file or a dead link where it needs a folder, stops no start and no job. Where a deletion or an import meets one, it goes and the file is written; where the store meets one at
+its start or when it writes (trips, keys, dashboards, `tmp/`, `cars/`), it is put aside beside itself as `<name>.odd-<ms>`, which the page names as unknown; a list of the papers or the reports is left as it is, and the log says so. A trip that cannot be read is logged and left out until it can be. `keep/` and `keep/tmp/` are the server's alone and are made anew. A job ends whatever happens in it: an error nobody expected is in the log and in
+`keep/last.json`, and an import that cannot say on the disk that it was tried is taken back.
 
 A car's photos go before their entries in the list: a process killed in between finds them named and goes on.
 

@@ -32,12 +32,15 @@ const util = require('util');
 const crypto = require('crypto');
 const F = require('./format');
 const T = require('./trips');
+const IO = require('./report_io');
+const Files = require('./files');
 
 const gunzip = util.promisify(zlib.gunzip);
 const SEG_FILE_RE = /^(\d{6})(?:~([0-9a-f]{8}))?\.(csv\.gz|json)$/;
 const LOG_FILE_RE = /^(\d{8}T\d{9}Z)_([A-Za-z0-9._-]{1,64})\.gz$/;
 const DIR_MODE = 0o700;
 const FILE_MODE = 0o600;
+const JSON_MAX = 64 * 1024 * 1024;
 
 const DAY = 86400000;
 
@@ -96,7 +99,7 @@ class Store {
             await fh.close();
             fh = null;
             if (this.cfg.hooks && this.cfg.hooks.afterTmpWrite) await this.cfg.hooks.afterTmpWrite(tmp, file);
-            await fsp.rename(tmp, file);
+            await Files.renameOver(tmp, file);
             await this.fsyncDir(path.dirname(file));
         } catch (e) {
             if (fh) await fh.close().catch(() => {});
@@ -119,13 +122,16 @@ class Store {
 
     /**
      * Folders, a write test (refuses to start when RECV_DATA cannot be written: Error .code 'config'), tmp/ emptied,
-     * every trip scanned: missing summaries made again, trip.json rebuilt when out of step, the bytes counted.
+     * every trip scanned: missing summaries made again, trip.json rebuilt when out of step, the bytes counted. No single thing that lies there stops it:
+     * a file or a dead link in the place of tmp/ or cars/ is put aside (files.js setAside), a trip that cannot be read is logged and left out.
      */
     async open() {
         try {
             await this.mkdirs(this.root);
-            await this.mkdirs(this.tmp);
-            await this.mkdirs(this.cars);
+            for (const dir of [this.tmp, this.cars]) {
+                const aside = await Files.folderAt(dir);
+                if (aside) this.log.error('odd_place', { name: path.basename(dir), result: aside });
+            }
             await this.probe();
         } catch (e) {
             const err = new Error('RECV_DATA (' + this.root + ') is not writable for the receiver (uid ' +
@@ -144,7 +150,7 @@ class Store {
             await this.withLogs(car, () => this.pruneLogs(car));
             for (const trip of await this.ls(path.join(this.cars, car, 'trips'))) {
                 if (!F.TRIP_RE.test(trip)) continue;
-                const r = await this.scanTrip(car, trip);
+                const r = await this.scanTrip(car, trip).catch((e) => { this.log.error('trip_scan', { car, trip, code: e.code || 'error' }); return { ok: false, rebuilt: false }; });
                 if (r.rebuilt) rebuilt++;
                 if (r.ok) trips++;
             }
@@ -166,46 +172,66 @@ class Store {
         try { await fh.writeFile('ok'); await fh.sync(); } finally { await fh.close().catch(() => {}); await fsp.unlink(f).catch(() => {}); }
     }
 
-    /** One trip at start: summaries made for segments without one, trip.json rebuilt when out of step. */
+    /**
+     * One trip at start: summaries made for segments without one, trip.json rebuilt when it does not name what lies there, or when its sums are not those of its
+     * minutes. The bytes are those of the files, whatever trip.json says: RECV_MAX_BYTES is held against them.
+     */
     async scanTrip(car, trip) {
-        const dir = this.segDir(car, trip);
-        const files = await this.ls(dir);
-        const gz = new Map(), js = new Set();
-        for (const f of files) {
-            const m = SEG_FILE_RE.exec(f);
-            if (!m) continue;
-            const base = m[1] + (m[2] ? '~' + m[2] : '');
-            if (m[3] === 'json') js.add(base); else gz.set(base, { seq: Number(m[1]), variant: m[2] || null });
+        const dir = this.segDir(car, trip), sizes = new Map(), names = (await this.ls(dir)).filter((f) => SEG_FILE_RE.test(f)), gz = new Map();
+        for (let i = 0; i < names.length; i += 32) {
+            await Promise.all(names.slice(i, i + 32).map(async (f) => { const st = await fsp.lstat(path.join(dir, f)).catch(() => null); if (st && st.isFile()) sizes.set(f, st.size); }));
         }
+        for (const f of sizes.keys()) { const m = SEG_FILE_RE.exec(f); if (m[3] !== 'json') gz.set(m[1] + (m[2] ? '~' + m[2] : ''), { seq: Number(m[1]), variant: m[2] || null }); }
         let made = 0;
         for (const [base, g] of gz) {
-            if (js.has(base)) continue;
-            if (await this.remakeSummary(car, trip, g.seq, g.variant)) { js.add(base); made++; }
+            if (sizes.has(base + '.json')) continue;
+            const json = await this.remakeSummary(car, trip, g.seq, g.variant);
+            if (json) { sizes.set(base + '.json', json); made++; }
         }
-        let t = await this.readJson(path.join(this.tripDir(car, trip), 'trip.json'));
-        const primary = Array.from(js).filter((b) => b.indexOf('~') < 0).length;
-        const variants = js.size - primary;
-        const ok = t && t.v === 1 && t.car === car && t.trip === trip && Array.isArray(t.segs) && t.segs.length === primary &&
-            t.segs.reduce((a, s) => a + (s.variants || 0), 0) === variants && t.gps_m && typeof t.gps_m === 'object';
-        let rebuilt = false;
+        // what each minute takes, its other versions with it
+        const real = new Map();
+        for (const [base, g] of gz) {
+            if (!sizes.has(base + '.json')) continue;
+            const x = real.get(g.seq) || { bytes: 0, gz: 0, variants: 0, main: false }, one = sizes.get(base + '.csv.gz');
+            x.bytes += one + sizes.get(base + '.json');
+            if (g.variant) x.variants++; else { x.main = true; x.gz = one; }
+            real.set(g.seq, x);
+        }
+        const mains = Array.from(real.values()).filter((x) => x.main).length, tripFile = path.join(this.tripDir(car, trip), 'trip.json');
+        let t = await this.readJson(tripFile), rebuilt = false;
+        const sum = (k) => t.segs.reduce((a, s) => a + (s[k] || 0), 0);
+        const ok = T.tripSound(t, car, trip) && t.segs.length === mains && t.segs.every((s) => { const x = real.get(s.seq); return !!x && x.main && x.variants === (s.variants || 0); }) &&
+            t.rows === sum('rows') && t.moving_ms === sum('moving_ms') && Math.abs(t.dist_m - sum('dist_m')) < 1 + t.segs.length * 0.06;
         if (!ok) {
-            if (!js.size) return { ok: false, rebuilt: false };
+            if (!mains) return { ok: false, rebuilt: false };
             t = await this.rebuildTrip(car, trip);
             rebuilt = true;
         }
         if (!t) return { ok: false, rebuilt };
-        const st = await fsp.stat(path.join(this.tripDir(car, trip), 'trip.json')).catch(() => null);
+        if (this.countBytes(t, real, Array.from(sizes.values()).reduce((a, n) => a + n, 0))) await this.writeAtomic(tripFile, JSON.stringify(t)).catch((e) => { this.log.warn('trip_scan', { car, trip, code: e.code || 'error' }); });
+        const st = await fsp.stat(tripFile).catch(() => null);
         const jsonBytes = st ? st.size : 0;
         this.used += t.bytes + jsonBytes;
         this.enter(car, trip, t, jsonBytes);
         return { ok: true, rebuilt: rebuilt || made > 0 };
     }
 
-    async readJson(file) {
-        try { return JSON.parse(await fsp.readFile(file, 'utf8')); } catch (e) { return null; }
+    /** The bytes of a trip (all: every file of it, one without its other half too) and of its minutes as they lie there. -> true when t said something else. */
+    countBytes(t, real, all) {
+        let other = false;
+        t.segs.forEach((s) => {
+            const x = real.get(s.seq);
+            if (!x) return;
+            if (s.bytes !== x.bytes || s.gz !== x.gz) { s.bytes = x.bytes; s.gz = x.gz; other = true; }
+        });
+        if (t.bytes !== all) { t.bytes = all; other = true; }
+        return other;
     }
 
-    /** A segment's summary made again from its .csv.gz (after a crash between the two writes). */
+    /** null: not there, or no JSON. Never waits for a pipe, never follows a link. */
+    readJson(file) { return IO.readJsonEx(file, JSON_MAX).then((r) => r.value); }
+
+    /** A segment's summary made again from its .csv.gz (after a crash between the two writes). -> its bytes, 0: it could not be. */
     async remakeSummary(car, trip, seq, variant) {
         const file = this.segPath(car, trip, seq, variant, 'csv.gz');
         try {
@@ -213,36 +239,44 @@ class Store {
             const st = await fsp.stat(file);
             const text = await gunzip(buf, { maxOutputLength: this.cfg.unzipMax });
             const p = F.parseSegment(text, { maxBytes: this.cfg.unzipMax });
-            if (!p.ok) { this.log.warn('seg_unreadable', { car, trip, seq, code: p.error }); return false; }
+            if (!p.ok) { this.log.warn('seg_unreadable', { car, trip, seq, code: p.error }); return 0; }
             const sum = T.segSummary(p, {
                 seq, variant, sha: crypto.createHash('sha256').update(buf).digest('hex'), bytes: buf.length, received: Math.round(st.mtimeMs)
             });
-            await this.writeAtomic(this.segPath(car, trip, seq, variant, 'json'), JSON.stringify(sum));
+            const json = JSON.stringify(sum);
+            await this.writeAtomic(this.segPath(car, trip, seq, variant, 'json'), json);
             this.log.info('seg_summary_made', { car, trip, seq });
-            return true;
+            return Buffer.byteLength(json);
         } catch (e) {
             this.log.warn('seg_unreadable', { car, trip, seq, code: e.code || 'error' });
-            return false;
+            return 0;
         }
     }
 
-    /** trip.json from every seg/*.json. -> the trip object or null. */
+    /** trip.json from every seg/*.json. -> the trip object or null. Each is opened, added and let go: a trip may have thousands. */
     async rebuildTrip(car, trip) {
         const dir = this.segDir(car, trip);
-        const list = [];
+        const t = T.emptyTrip(car, trip), others = [];
         for (const f of await this.ls(dir)) {
             const m = SEG_FILE_RE.exec(f);
             if (!m || m[3] !== 'json') continue;
-            const sum = await this.readJson(path.join(dir, f));
-            if (!sum || sum.v !== 1 || sum.seq !== Number(m[1])) continue;
+            let sum = await this.readJson(path.join(dir, f));
+            // (one that is none of ours is made again from the minute itself)
+            if (!T.segSound(sum, Number(m[1]), m[2] || null)) {
+                if (!(await this.remakeSummary(car, trip, Number(m[1]), m[2] || null))) continue;
+                sum = await this.readJson(path.join(dir, f));
+                if (!sum) continue;
+            }
             const gzSt = await fsp.stat(path.join(dir, f.replace(/\.json$/, '.csv.gz'))).catch(() => null);
             const jsSt = await fsp.stat(path.join(dir, f)).catch(() => null);
             if (!gzSt) continue;
-            list.push({ sum: this.slim(sum), bytes: gzSt.size + (jsSt ? jsSt.size : 0) });
+            const bytes = gzSt.size + (jsSt ? jsSt.size : 0);
+            if (sum.variant) others.push([sum.seq, bytes]); else T.tripMerge(t, sum, bytes);
         }
-        if (!list.length) return null;
-        const t = T.tripRebuild(car, trip, list);
-        await this.writeAtomic(path.join(this.tripDir(car, trip), 'trip.json'), JSON.stringify(t));
+        if (!t.segs.length && !others.length) return null;
+        others.forEach(([seq, bytes]) => T.tripVariant(t, seq, bytes));
+        // (it is right in memory too: a disk that takes no writing now stops nobody, and the next start makes it again)
+        await this.writeAtomic(path.join(this.tripDir(car, trip), 'trip.json'), JSON.stringify(t)).catch((e) => { this.log.warn('trip_scan', { car, trip, code: e.code || 'error' }); });
         this.log.info('trip_rebuilt', { car, trip, segs: t.segs.length });
         return t;
     }
@@ -320,10 +354,8 @@ class Store {
 
     /* ---------------- segments ---------------- */
 
-    /** The sha256 (hex) of a stored segment: from its summary, else from the file. null when it is not there. */
+    /** The sha256 (hex) of a stored segment: of the file, not what its summary says (it decides whether the car may forget its own). null when it is not there. */
     async storedSha(car, trip, seq, variant) {
-        const sum = await this.readJson(this.segPath(car, trip, seq, variant, 'json'));
-        if (sum && typeof sum.sha === 'string') return sum.sha;
         try { return crypto.createHash('sha256').update(await fsp.readFile(this.segPath(car, trip, seq, variant, 'csv.gz'))).digest('hex'); } catch (e) { return null; }
     }
 
@@ -404,7 +436,7 @@ class Store {
     }
 
     enter(car, trip, t, jsonBytes) {
-        this.index.set(car + '/' + trip, { car, trip, view: T.tripView(t), jsonBytes, spans: T.bootSpans(t.segs) });
+        this.index.set(car + '/' + trip, { car, trip, view: T.listView(t), jsonBytes, spans: T.bootSpans(t.segs) });
         this.stale.add(car);
     }
 

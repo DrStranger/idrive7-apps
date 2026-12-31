@@ -50,7 +50,7 @@ const Ingest = require('./ingest');
 const Me = require('./me');
 const Paper = require('./paper');
 const Ups = require('./report_uploads');
-const { addrBucket } = require('./keys');
+const { addrBucket, timeOf } = require('./keys');
 
 const CODE_MS = 10 * 60000;
 const ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';           // none that look alike
@@ -142,8 +142,9 @@ async function make(ctx) {
             log.error('phones_broken', { name: unread ? null : path.basename(aside) });
             return;
         }
+        const time = timeOf(cfg.now());
         phones = d.phones.filter((p) => p && ID_RE.test(p.id) && SHA_RE.test(p.sha)).slice(0, PHONES_MAX).map((p) => ({
-            id: p.id, sha: p.sha, name: nameOf(p.name), app: APP_RE.test(p.app) ? p.app : null, added: isNum(p.added) ? p.added : 0, used: isNum(p.used) ? p.used : null
+            id: p.id, sha: p.sha, name: nameOf(p.name), app: APP_RE.test(p.app) ? p.app : null, added: time(p.added) || 0, used: time(p.used)
         }));
     }
     await load();

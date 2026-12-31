@@ -114,6 +114,8 @@ function cleanList(x, now) {
 
 const empty = () => ({ v: 1, car: null, at: null, n: null, whole: false, base: false, seen: {} });
 
+/** reports/bmw_faults.json as it is written: one that cleanLedger() takes for a new one is none. */
+const soundFile = (v, now) => cleanLedger(v, now).car !== null;
 function cleanLedger(x, now) {
     const L = empty();
     if (!plain(x) || x.v !== 1 || typeof x.car !== 'string' || !CAR_RE.test(x.car) || !time(x.at, now) || !int(x.n) || !plain(x.seen)) return L;
@@ -407,7 +409,7 @@ function make(o) {
     return { view, entries, words, step };
 }
 
-module.exports = {
+module.exports = { soundFile,
     cleanList, cleanLedger, cleanWord, cleanSrc, cleanRu, odd, merge, join, why, answer, careOf, entriesOf, askOf, known, none, make, keyOk,
     WHY_RU, OTHER_RU, SERIES_RE, CODE_RE, LIST_MAX, ASK_MAX, SEEN_MAX, FRESH_MS, GONE_MS, MAX
 };

@@ -53,6 +53,24 @@ function clustersOf(keys) {
     return said.length ? said.reduce((a, x) => (x.used > a.used ? x : a)).v : null;
 }
 
+/** When a key came or was heard last, from a file: a time that this server's clock has had, else null (one ahead of it would stay «the last» for good, and the pages make dates of it). */
+const timeOf = (now) => (v) => (typeof v === 'number' && v >= 0 && v <= now + 86400000 ? v : null);
+/** keys.json of an archive (server/KEEP.md), both ways -> { cars, phones }: what is the hash of a key and what belongs to it, nothing else; no time of it is ahead of the clock. */
+function hashesOf(v, now) {
+    const obj = (x) => !!x && typeof x === 'object' && !Array.isArray(x), t = timeOf(now), time = (x) => { const y = t(x); return y === null ? null : Math.min(y, now); };
+    const cars = {}, phones = [], seen = new Set(), app = (x) => (typeof x === 'string' && APP_RE.test(x) ? x : null);
+    const fresh = (sha) => typeof sha === 'string' && SHA_RE.test(sha) && !seen.has(sha) && !!seen.add(sha);
+    Object.keys(obj(v) && obj(v.cars) ? v.cars : {}).slice(0, 1000).forEach((car) => {
+        const c = v.cars[car];
+        if (!F.CAR_RE.test(car) || !obj(c) || !Array.isArray(c.keys)) return;
+        cars[car] = { added: time(c.added) || 0, keys: c.keys.slice(0, 100).filter((k) => obj(k) && fresh(k.sha)).map((k) => Object.assign({ sha: k.sha, added: time(k.added) || 0, used: time(k.used), app: app(k.app) }, whoseKey(k))) };
+    });
+    (obj(v) && Array.isArray(v.phones) ? v.phones : []).slice(0, 100).forEach((p) => {
+        if (obj(p) && /^[0-9a-f]{16}$/.test(p.id) && typeof p.name === 'string' && fresh(p.sha)) phones.push({ id: p.id, sha: p.sha, name: p.name.slice(0, 40), app: app(p.app), added: time(p.added) || 0, used: time(p.used) });
+    });
+    return { cars, phones };
+}
+
 const sha256hex = (s) => crypto.createHash('sha256').update(s).digest('hex');
 
 /** A client address as pairing counts it: an IPv4 (also IPv4-mapped) as it is, an IPv6 by its /64 (a host has one). */
@@ -148,14 +166,14 @@ class Keys {
 
     /** Only well-formed entries survive a load. */
     clean(d) {
-        const out = { v: 1, cars: {}, pending: [] };
+        const out = { v: 1, cars: {}, pending: [] }, time = timeOf(this.cfg.now());
         Object.keys(d.cars).forEach((car) => {
             const c = d.cars[car];
             if (!F.CAR_RE.test(car) || !c || !Array.isArray(c.keys)) return;
             out.cars[car] = {
-                added: Number(c.added) || 0,
+                added: time(c.added) || 0,
                 keys: c.keys.filter((k) => k && SHA_RE.test(k.sha)).map((k) => Object.assign({
-                    sha: k.sha, added: Number(k.added) || 0, used: typeof k.used === 'number' ? k.used : null, app: APP_RE.test(k.app) ? k.app : null
+                    sha: k.sha, added: time(k.added) || 0, used: time(k.used), app: APP_RE.test(k.app) ? k.app : null
                 }, whoseKey(k)))
             };
         });
@@ -358,4 +376,4 @@ class Keys {
     }
 }
 
-module.exports = { Keys, sha256hex, addrBucket, appOf, whoseKey, nameOf, clustersOf, SHA_RE, APP_RE, ID_RE };
+module.exports = { timeOf, hashesOf, MINE_MAX, Keys, sha256hex, addrBucket, appOf, whoseKey, nameOf, clustersOf, SHA_RE, APP_RE, ID_RE };

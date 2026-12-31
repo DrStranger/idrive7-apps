@@ -34,6 +34,8 @@ const Intervals = require('./intervals');
 const Card = require('./car_card');
 const Price = require('./fuel_price');
 const { thousands, plural, dateRu } = require('./report_text');
+const Shape = require('./shape');
+const { CAR_RE } = require('./format');
 
 const TH = Object.freeze({
     soonKm: 1000, soonDays: 30,           // «скоро»
@@ -685,7 +687,7 @@ function termSaid(head, id, T) {
 /** One mark as it is kept, or null. */
 function markOf(m) {
     const id = own(m, 'id'), what = own(m, 'do'), n = own(m, 'n'), get = (k) => { const v = own(m, k); return v === undefined ? null : v; };
-    if (!like(ID_RE, id) || DO.indexOf(what) < 0 || !whole(n, 1, 1e9) || !isNum(own(m, 'at'))) return null;
+    if (!like(ID_RE, id) || DO.indexOf(what) < 0 || !whole(n, 1, Shape.COUNT.max) || !isNum(own(m, 'at'))) return null;
     const x = { id, n, at: m.at, do: what, rows: rowsOk(own(m, 'rows')) ? m.rows.slice() : null };
     if (what === 'hide' && x.rows === null) return like(ASK_RE, own(m, 'ask')) ? Object.assign(x, { ask: m.ask, on: true }) : null;
     if (x.rows === null) return null;
@@ -698,11 +700,15 @@ function markOf(m) {
 
 function cleanMarks(v) {
     const list = (k, max) => { const l = own(v, k); return Array.isArray(l) ? l.slice(-max) : []; }, ids = (k) => list(k, TH.ids).filter((x) => like(ID_RE, x));
-    const out = { v: 1, n: whole(own(v, 'n'), 0, 1e9) ? v.n : 0, list: list('list', TH.marks).map(markOf).filter(Boolean), seen: ids('seen'), gone: ids('gone') };
+    const out = { v: 1, n: whole(own(v, 'n'), 0, Shape.COUNT.max) ? v.n : 0, list: list('list', TH.marks).map(markOf).filter(Boolean), seen: ids('seen'), gone: ids('gone') };
     out.told = list('told', TH.told).filter((t) => t && Rows.row(own(t, 'row')) && ['soon', 'due'].indexOf(own(t, 'level')) >= 0 && isNum(own(t, 'at'))).map((t) => Object.assign({ row: t.row, level: t.level, km: isNum(own(t, 'km')) ? t.km : null, day: isNum(own(t, 'day')) ? t.day : null, last: isNum(own(t, 'last')) ? t.last : null, which: like(/^[a-z+]{1,60}$/, own(t, 'which')) ? t.which : null, at: t.at, no: isNum(own(t, 'no')) ? t.no : null }, like(/^\d{1,6}\/\d{1,3}$/, own(t, 'every')) ? { every: t.every } : {}, own(t, 'lost') === true ? { lost: true } : {}));
     out.n = out.list.reduce((a, m) => Math.max(a, m.n), out.n);
     return out;
 }
+
+/** papers/marks.json as report_store.js writes it, each car's marks counted no further than an archive may bring them (shape.js COUNT). */
+const kept = Shape.obj({ n: Shape.whole(0, Shape.COUNT.start) }, { list: Shape.list(Shape.obj({ n: Shape.whole(1, Shape.COUNT.start), at: Shape.time }, { said: Shape.time }), TH.marks), seen: Shape.list(Shape.any, TH.ids), gone: Shape.list(Shape.any, TH.ids), told: Shape.list(Shape.obj({ at: Shape.time }), TH.told) });
+const soundFile = (v) => Shape.isObj(v) && v.v === 1 && Shape.dict(kept, 10000, CAR_RE)(v.cars);
 
 /**
  * One request of the app. c: { now, T: the table as it is, papers: the ids of the car's papers, again: (marks) => count() with them }.
@@ -712,7 +718,7 @@ function cleanMarks(v) {
 function mark(marks, body, c) {
     const no = (status, error, more) => ({ status, body: Object.assign({ ok: false, error, retry: 'never' }, more || {}), marks: null }), bad = (field, text) => no(422, 'bad_value', { field, text });
     const get = (k) => { const v = own(body, k); return v === undefined ? null : v; }, what = get('do'), today = dayNo(c.T.answer.today);
-    if (!body || typeof body !== 'object' || Array.isArray(body) || !like(ID_RE, get('id')) || !whole(get('rev'), 0, 1e9) || (what !== 'undo' && DO.indexOf(what) < 0)) return no(400, 'bad_mark');
+    if (!body || typeof body !== 'object' || Array.isArray(body) || !like(ID_RE, get('id')) || !whole(get('rev'), 0, Shape.COUNT.max) || (what !== 'undo' && DO.indexOf(what) < 0)) return no(400, 'bad_mark');
     const fine = (status, next, said, more) => { const T = next ? c.again(next) : c.T; return { status, body: Object.assign({ ok: true, rev: (next || marks).n, said }, more || {}, { health: T.answer }), marks: next }; };
     if (marks.seen.indexOf(body.id) >= 0) return fine(200, null, null, { known: true });
     const seen = (m) => Object.assign({}, m, { n: marks.n + 1, seen: marks.seen.concat([body.id]).slice(-TH.ids) });
@@ -823,4 +829,4 @@ function sheet(T, o) {
     return out.length > 1 ? out.join('\n') : null;
 }
 
-module.exports = { count, changed, remind, undelivered, mark, intervals, together, cleanMarks, sheet, TH, dayNo, dayStr, addMonths, agoRu };
+module.exports = { soundFile, count, changed, remind, undelivered, mark, intervals, together, cleanMarks, sheet, TH, dayNo, dayStr, addMonths, agoRu };

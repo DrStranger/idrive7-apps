@@ -122,6 +122,8 @@ function whenOf(at, sent, now) {
 
 const empty = (car) => ({ v: 1, car, last: null, ats: [], units: {}, seen: {}, cleared: null });
 
+/** faults/<car>.json as it is written: one that cleanMemory() takes for a new one is none. */
+const soundFile = (v, car, now) => cleanMemory(v, car, now).last !== null;
 function cleanMemory(x, car, now) {
     const M = empty(car);
     if (!plain(x) || x.v !== 1 || x.car !== car || !plain(x.last) || !clock(x.last.at) || !time(x.last.got, now) || !(x.last.t === null || time(x.last.t, now)) || !plain(x.units) || !plain(x.seen)) return M;
@@ -355,4 +357,4 @@ function make(o) {
 
 const packOn = (env) => String((env && env.RECV_FAULT_PACK) || '').trim().toLowerCase() === 'on';
 
-module.exports = { packOn, PACKS_MAX, TYPES_MAX, cleanBody, whenOf, cleanMemory, take, isOlder, inMemory, stands, make, SEEN_MAX, GONE_MS, ANSWER_MAX, NEW_MAX, NEW_MS, WORDS_MAX };
+module.exports = { soundFile, packOn, PACKS_MAX, TYPES_MAX, cleanBody, whenOf, cleanMemory, take, isOlder, inMemory, stands, make, SEEN_MAX, GONE_MS, ANSWER_MAX, NEW_MAX, NEW_MS, WORDS_MAX };
