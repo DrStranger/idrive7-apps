@@ -124,7 +124,7 @@ module.exports = (X) => {
     const curHud = (p) => (isOff(hd(p), p) ? 'off' : p.chosen(hd(p)));
     function pickHud(p, name) {
         const e = hd(p);
-        if (name !== 'off') p.chooseLayout(e, X.keyNow(p, e), name);
+        if (name !== 'off') { const by = X.byMode(p, e), key = X.keyNow(p, e); X.turnsOn(p, e, name, by ? p.modeName(key) : null, (more) => p.chooseLayout(e, key, name, undefined, more)); }
         else if (isOff(e, p)) return;
         else if (X.byMode(p, e)) p.chooseLayout(e, X.keyNow(p, e), 'off');
         else p.setOn(e, false);
@@ -181,7 +181,9 @@ module.exports = (X) => {
     }
     function camsRows(p) {
         const cur = X.camsNow(p), not = X.camsWhy(p), cam = (w, x) => X.placePic(p, Object.assign({ kind: 'cam', metres: X.metresOf(p, x) }, on(w)));
-        const set = (w) => { if (w === 'none') { p.kset('camsOn', false); return; } p.kset('camsWhere', w); p.kset('camsOn', true); };
+        // asked at the press: the row may have been drawn before Cat Link got them
+        const mine = () => { if (X.camsGiven(p)) p.ask({ title: L('Speed cameras ahead'), lines: [L('Cat Link decides on the cameras') + '.', L('Which and from how far: in Cat Link') + '.'], yes: L('Got it'), one: true, run() {} }); return !X.camsGiven(p); };
+        const set = (w) => { if (!mine()) return; if (w === 'none') { p.kset('camsOn', false); return; } p.kset('camsWhere', w); p.kset('camsOn', true); };
         // Cat Link has them (or is letting go): what is so, and not a row that would set it; the way to all of it first
         if (X.camsGiven(p)) {
             const say = not ? not.text : L(cur === 'none' ? 'So it is now' : 'Cat Link decides on the cameras'), tone = not ? not.color : C.live;
@@ -191,7 +193,7 @@ module.exports = (X) => {
         const warn = p.kget('camsWarn'), m = (n) => [n, L('{0} m', n)];
         return PLACES.map((w) => placeRow('cam', w, w === cur, { run: () => { if (w !== cur) set(w); }, look: () => ({ pic: cam(w), name: L(X.WHERE[w]), desc: L(X.CAM_LINE[w]),
             foot: w !== cur ? L('Press to set it') : not ? not.text : L('So it is now'), tone: w !== cur ? C.dim : not ? not.color : C.live }) }))
-            .concat(sideRow('warn', L('Warn from'), L('Warn from'), [['auto', L('15 seconds')], m(300), m(500), m(1000)], warn === undefined || warn === null || warn === 'auto' ? 'auto' : Number(warn), (x) => p.kset('camsWarn', x), (x) => cam(cur === 'none' ? 'both' : cur, x === 'auto' ? 0 : x)));
+            .concat(sideRow('warn', L('Warn from'), L('Warn from'), [['auto', L('15 seconds')], m(300), m(500), m(1000)], warn === undefined || warn === null || warn === 'auto' ? 'auto' : Number(warn), (x) => { if (mine()) p.kset('camsWarn', x); }, (x) => cam(cur === 'none' ? 'both' : cur, x === 'auto' ? 0 : x)));
     }
 
     const VIEWS = {

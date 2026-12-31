@@ -95,7 +95,22 @@ function holdKey(p, e, v) {
 function pick(p, name, set) {
     const e = cl(p), s = scope(p);
     if (!set && name === 'off' && (s.all || isOff(e, p))) { if (!isOff(e, p)) p.setOn(e, false); return; }
-    p.chooseLayout(e, set || pickKey(p, e), name);
+    turnsOn(p, e, name, set ? p.modeName(set) : s.all ? null : s.mode, (more) => p.chooseLayout(e, set || pickKey(p, e), name, undefined, more));
+}
+/**
+ * go(more): a pick whose row names one drive mode (mode: its name, '' not known yet, null: the pick is for all). While display e is switched off such a
+ * pick switches it on for every mode (page.js chooseLayout(): a theme turns its display on), which the row does not say: it is asked first, or stands in
+ * the question of the trial (more: that line). Where the guard refuses nothing comes on: its own word alone.
+ */
+function turnsOn(p, e, name, mode, go) {
+    if (mode === null || !isOff(e, p)) { go(); return; }
+    const hud = e.id === 'hud', g = p.guard && p.guardPage ? p.guard : null, own = name !== 'off' && p.isOwn(name) ? p.dashPage.item(p, name) : null;
+    const line = hud ? (mode ? L('The HUD is switched off now. It will come on in every drive mode, not in {0} alone.', mode) : L('The HUD is switched off now. It will come on in every drive mode.'))
+        : name === 'off' ? L('The themes are switched off now. They will come on, and in {0} BMW\'s own dials stay.', mode)
+            : mode ? L('The themes are switched off now. They will come on in every drive mode, not in {0} alone.', mode) : L('The themes are switched off now. They will come on in every drive mode.');
+    const says = own ? own.state === 'refused' || (own.state === 'new' && e.hud.ownAway() !== null) : name !== 'off' && !!g && (!!needs(p, e, name) || (g.held(sideOf(e)) && g.parked() !== null));
+    if (says) { go([line]); return; }
+    p.ask({ title: hud ? p.themeName(e, name) : themeName(p, name), lines: [line], yes: L('Switch on'), no: L('Cancel'), run: () => go() });
 }
 /** The trial of one of his own dashboards that runs on the dials ({ id, name, … }), or null. */
 function ownTrial(p) { try { return (p.dash && p.dash.view().trial) || null; } catch (e) { return null; } }
@@ -445,7 +460,10 @@ function notUp(p, e) {
 }
 /** The cameras' own line while they are chosen and not at work (yet), else null: { text, color }. */
 function camsWhy(p) {
+    // Cat Link holds them and says that it can warn of none (0.46.0): never a green «it decides»
+    const lk = camsNow(p) !== 'none' && camsGiven(p) ? PL.viewOf(p) : null;
     const ln = p.camsPage && camsNow(p) !== 'none' ? p.camsPage.cardLine(p) : null;
+    if (lk && lk.dead && !(ln && ln.tone === 'amber')) return { text: L('Cat Link warns of no cameras'), color: C.amber };
     return ln && ln.tone !== 'green' ? { text: cap(said(ln.text)), color: ln.tone === 'amber' ? C.amber : C.dim } : null;
 }
 const hudName = (p, v) => (v === 'off' ? L('As from the factory') : p.themeName(hd(p), v));
@@ -491,7 +509,7 @@ function pressOwn(p, v, name, cur) {
     const e = cl(p);
     v.key = v.set || pickKey(p, e);
     v.tell = (text) => p.ask({ title: themeName(p, name), lines: [text], yes: L('Got it'), one: true, run() {} });
-    p.dashPage.press(p, v, e, name, cur);
+    turnsOn(p, e, name, v.set ? p.modeName(v.set) : scope(p).all ? null : scope(p).mode, () => p.dashPage.press(p, v, e, name, cur));
 }
 function themeRow(p, v, name, cur) {
     const e = cl(p), on = name === cur, no = name === 'stockmap' && !on && p.stockMap(e) !== true, b = no ? null : needs(p, e, name), mode = v.set ? { mode: v.set } : undefined;
@@ -526,7 +544,7 @@ function modeRows(p) {
 }
 
 /* ---------------- the views ---------------- */
-const V = require('./simple_views')({ cl, hd, isOff, alive, cap, mapNow, where, byMode, keyNow, camsNow, camsGiven, camsWhy, hudMap, hudPic, hudName, hudLine, guardFoot, notUp, again, needs, said, metresOf, bigTheme, placePic, WHERE, MAP_LINE, CAM_LINE, DIM: C.dim });
+const V = require('./simple_views')({ cl, hd, isOff, alive, cap, mapNow, where, byMode, keyNow, camsNow, camsGiven, camsWhy, hudMap, hudPic, hudName, hudLine, guardFoot, notUp, again, needs, turnsOn, said, metresOf, bigTheme, placePic, WHERE, MAP_LINE, CAM_LINE, DIM: C.dim });
 /** The pictures go once neither this page nor its question is on the screen. */
 function letGo(p) { setImmediate(() => { if (p.pics && !(p.seen && isSimple(p.top()))) p.pics.drop(); }); }
 const common = {

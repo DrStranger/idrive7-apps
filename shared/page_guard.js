@@ -47,8 +47,8 @@ const AWAY = {
 };
 
 /* ---------------- a pick ---------------- */
-/** next: the arrows ask, the other button goes on to the next one. */
-function choose(p, e, key, v, next) {
+/** next: the arrows ask, the other button goes on to the next one. more: what else the trial brings, in words (page_simple.js). */
+function choose(p, e, key, v, next, more) {
     const g = p.guard, t = sideOf(e);
     if (!g || !e.hud || v === 'off' || v === 'same' || CALS.indexOf(v) >= 0 || p.isOwn(v)) return false;
     const need = g.need(t, v), held = viewOf(p)[t].held;
@@ -68,7 +68,7 @@ function choose(p, e, key, v, next) {
             : need === 'full' ? L('No room in the car') + '.' : L('This theme has not been proved in this car yet.');
     if (away || need === 'full') { tell(p, name, [first].concat(away ? [L(away === 'moving' ? AWAY.moving : AWAY.notP) + '.'] : [])); return true; }
     p.ask({
-        title: name, lines: [first, L('Its trial lasts 60 seconds, parked. If the displays go dark, BMW\'s own come back.')].concat(noPhone(e, v) ? [L('First open the map on the phone in CarPlay: it is tried with the theme.')] : [], ends(p, t)),
+        title: name, lines: [first, L('Its trial lasts 60 seconds, parked. If the displays go dark, BMW\'s own come back.')].concat(noPhone(e, v) ? [L('First open the map on the phone in CarPlay: it is tried with the theme.')] : [], ends(p, t), more || []),
         yes: need === 'refused' ? L('Try once more') : L('Start the trial'), no: next ? L('Next theme') : L('Cancel'), onNo: next, run: go,
     });
     return true;

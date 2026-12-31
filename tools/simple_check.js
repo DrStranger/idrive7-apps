@@ -23,7 +23,9 @@
  *      «Темы сняты» and its three buttons, a trial broken off and tried again, «Приборы», a mode's own list, after «Как раньше», the HUD's list; the hidden
  *      setting of SPORT INDIVIDUAL is written only where it is named; a refusal is not closed unread; a mode set under the question is kept
  *   16 his own dashboards (a real user_dash.js): each has its row; the chosen one comes back after a loss, a new one through its trial, a refused one says why
- *   17 the cameras given to Cat Link and taken back: the card is true each time, nothing of them is set while they are given
+ *   17 the cameras given to Cat Link and taken back: the card is true each time, nothing of them is set while they are given, nor by a row drawn before
+ *   18 a pick for one drive mode while its display is switched off: the question (or the trial's) says that every mode comes on; for all of them none is asked
+ *   19 the page's own pictures: nothing of the picture under them shows through, and their colours are the display's
  *   12 the ceiling of the new page: 7 views, 18 settings and Maps on cluster's 2
  * One line a check, exit 1 on any failure. Virtual clock; made-up values. Plain Node 8.
  */
@@ -645,6 +647,54 @@ const APP = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps', 'cat_clusters', '
             const next = where === 'hud' ? 'cluster' : 'hud'; W.none(); W.to('simpleCams:' + next); await W.press(300); if (W.store.get('camsWhere') !== next || W.store.get('camsOn') !== true || W.store.get('camsDraw') !== undefined) bad.push('back: a press sets ' + W.keys());
             ok(!bad.length, '17 here, given, taken back (' + where + '): the card is true, nothing is set meanwhile', bad.join(' // ')); ok(!W.cuts.length && !PT.missing().length && !W.S.errors.length, '17 nothing cut, no word missing (' + where + ')', W.cuts.slice(0, 3).concat(PT.missing(), W.S.errors).slice(0, 3).join(' // '));
         }
+        // a row drawn before the grant, pressed after it and before the page has drawn again
+        for (const [row, opt] of [['hud'], ['none'], ['cluster'], ['warn', 1], ['warn', 3]]) for (const role of ['given', 'back']) {
+            st.role = 'here'; const W = await world({ link: desk, values: { camsWhere: 'both', camsOn: true, camsWarn: 500 } }); W.to('simple:cams'); await W.press(); W.to('simpleCams:' + row); if (opt !== undefined) { await W.press(); W.to('simpleCams:opt:' + opt); }
+            W.p.link.give(); st.role = role; W.none(); W.S.press(); const own = W.writes.filter((k) => k !== 'camsOn' || W.store.get('camsOn') !== false), q = W.p.confirm; await clock.tick(1); W.draw();
+            ok(!own.length && W.store.get('camsOn') === false && W.store.get('camsWhere') === 'both' && W.store.get('camsWarn') === 500 && !!q && q.one === true && q.lines[0] === L('Cat Link decides on the cameras') + '.', '17 «' + row + (opt === undefined ? '' : ' ' + opt) + '» pressed right after the grant (' + role + '): nothing is written, and it is said', W.keys() + ' ' + J(q && q.lines));
+            ok(!W.cuts.length && !PT.missing().length, '17 the words of it whole', W.cuts.concat(PT.missing()).join());
+        }
+        // Cat Link holds them and can warn of none: no green «it decides»
+        { st.role = 'here'; const W = await world({ link: desk }); W.p.link.give(); const v = W.p.link.view; W.p.link.view = () => Object.assign(v(), { dead: true }); W.to('simple:cams'); const l = said(W); ok(l.indexOf(L('Cat Link warns of no cameras')) >= 0 && l.indexOf(L('Cat Link decides on the cameras')) < 0, '17 Cat Link says that it warns of none: the card says so', l.slice(-4).join('|')); }
+    });
+    /* ---------------- 18 a pick for one mode while the display is switched off ---------------- */
+    await part('18 switched off', async () => {
+        const L = PT.L, diff = { c_on: false, c_inSport: 'gt3', h_on: false, h_byMode: true, h_inComfort: 'daily', h_inSport: 'sport', h_inEco: 'daily' };
+        const at = async (o, list, row) => { const W = await walk({ values: Object.assign({}, diff, o) }); W.p.open(list); W.draw(); W.to(list.v + ':' + (list.set ? list.set + ':' : '') + row); W.none(); return W; }, says = (W, m) => W.p.confirm && W.p.confirm.lines.join(' ').indexOf(L('The themes are switched off now. They will come on in every drive mode, not in {0} alone.', m)) >= 0;
+        for (const kmh of [0, 60]) for (const [list, row, key, mode] of [[{ v: 'simpleThemes', set: 'inSport' }, 'cruise', 'c_inSport', 'SPORT'], [{ v: 'simpleThemes' }, 'cruise', 'c_inComfort', 'COMFORT']]) {
+            const W = await at({}, list, row), who = ' (' + (list.set || 'Приборы') + ', ' + kmh + ' km/h)'; W.lever = kmh ? 'D' : 'P'; W.kmh = kmh; await W.wait(1500); W.none(); await W.press(500);
+            ok(says(W, mode) && !W.writes.length && W.store.get('c_on') === false && W.A.h.activeName === 'off', '18 one mode: the question says that all of them come on, nothing is written yet' + who, J(W.p.confirm && W.p.confirm.lines) + W.keys());
+            W.p.back(); W.draw(); ok(!W.p.confirm && !W.writes.length, '18 «Отмена»: nothing' + who, W.keys());
+            W.to(list.v + ':' + (list.set ? list.set + ':' : '') + row); await W.press(500); W.turn(1); await W.press(1000);
+            ok(W.keys() === key + ' c_on' && W.store.get('c_on') === true && W.A.h.activeName === (list.set ? 'track' : 'cruise'), '18 «Включить»: that mode\'s theme, and the displays' + who, W.keys() + ' ' + W.A.h.activeName);
+            ok(!W.cuts.length && !PT.missing().length && !W.S.errors.length, '18 the words whole' + who, W.cuts.concat(PT.missing(), W.S.errors).join(' // '));
+        }
+        let W = await at({}, { v: 'simpleThemes', set: 'inSport' }, 'rally'); await W.press(500); const one = says(W, 'SPORT') && W.p.confirm.yes === L('Start the trial'); await W.yes(75000);
+        ok(one && W.keys() === 'c_inSport c_on' && W.store.get('c_inSport') === 'rally', '18 one that needs its trial: said in the question of the trial, one question', W.keys() + ' ' + J(W.p.confirm));
+        W = await at({}, { v: 'simpleThemes', set: 'inSport' }, 'rally'); W.lever = 'D'; W.kmh = 60; await W.wait(1500); W.none(); await W.press(500); ok(!!W.p.confirm && W.p.confirm.one === true && !says(W, 'SPORT') && !W.writes.length, '18 and on the road: the guard\'s refusal alone', J(W.p.confirm && W.p.confirm.lines));
+        W = await at({}, { v: 'simpleThemes', set: 'inSport' }, 'off'); await W.press(500); ok(!!W.p.confirm && W.p.confirm.lines[0] === L('The themes are switched off now. They will come on, and in {0} BMW\'s own dials stay.', 'SPORT'), '18 «Как с завода» for one mode', J(W.p.confirm && W.p.confirm.lines)); W.turn(1); await W.press(500); ok(W.keys() === 'c_inSport c_on', '18 and yes', W.keys());
+        W = await at({}, { v: 'simpleHud' }, 'cruise'); await W.press(500); ok(!!W.p.confirm && W.p.confirm.lines[0] === L('The HUD is switched off now. It will come on in every drive mode, not in {0} alone.', 'COMFORT') && !W.writes.length, '18 the HUD by mode the same', J(W.p.confirm && W.p.confirm.lines)); W.turn(1); await W.press(1000); ok(W.keys() === 'h_inComfort h_on' && W.B.h.activeName === 'cruise', '18 and yes', W.keys() + ' ' + W.B.h.activeName);
+        W = await at({ c_inSport: 'track' }, { v: 'simpleThemes' }, 'cruise'); await W.press(1000); ok(!W.p.confirm && W.keys() === ALL + ' c_on', '18 the modes alike, a pick for all: no question, as ever', W.keys() + J(W.p.confirm));
+        W = await at({ c_byMode: false }, { v: 'simpleThemes' }, 'cruise'); await W.press(1000); ok(!W.p.confirm && W.keys() === 'c_hudLayout c_on', '18 one theme for all: no question', W.keys() + J(W.p.confirm));
+        W = await at({ c_on: true }, { v: 'simpleThemes', set: 'inSport' }, 'cruise'); await W.press(1000); ok(!W.p.confirm && W.keys() === 'c_inSport', '18 the displays on: no question', W.keys() + J(W.p.confirm));
+        ok(!clock.thrown.length && !PT.missing().length, '18 no error, no word missing', clock.thrown.concat(PT.missing()).slice(0, 3).join(' // '));
+    });
+    /* ---------------- 19 the pictures ---------------- */
+    await part('19 the pictures', async () => {
+        const rec = kitReq('record'), Pics = require(path.join(SHARED, 'simple_pics.js')), set = rec.setImage; let last = null;
+        rec.setImage = function (id, w, h, px) { if (w > 1) last = { w, h, px: Buffer.from(px) }; return set.apply(this, arguments); };
+        const big = (n) => { const P = new Pics(() => {}); last = null; P.big('panel', ['simple/' + n], {}); P.drop(); return last; }, px = (q, x, y) => Array.from(q.px.slice((y * q.w + x) * 4, (y * q.w + x) * 4 + 3));
+        /** The most that a pixel of the box is off its first one. */
+        const flat = (q, x0, y0, x1, y1) => { const a = px(q, x0, y0); let m = 0; for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) px(q, x, y).forEach((v, i) => { m = Math.max(m, Math.abs(v - a[i])); }); return m; };
+        for (const [n, x] of [['track+map.ru', 366], ['track+map', 352]]) {
+            const q = big(n), lake = px(q, 340, 100), m = flat(q, x, 73, 590, 84);
+            ok(m <= 8, '19 ' + n + ': nothing of an older word after the map\'s heading', m);
+            ok(lake[2] > lake[0] + 36, '19 ' + n + ': the lake is blue', lake.join());
+        }
+        const t = big('track+map.ru'), s = big('sport+sport'), r = px(s, 175, 260); ok(flat(t, 142, 195, 300, 206) <= 8, '19 track+map.ru: nor after «ЭТА ПОЕЗДКА»', flat(t, 142, 195, 300, 206));
+        ok(r[0] > 150 && r[1] < 0.55 * r[0] && r[2] < 0.55 * r[0], '19 sport+sport: the lit part of the left scale is red', r.join());
+        let blue = 0; for (let y = 308; y < 330; y++) for (let x = 60; x < 130; x++) { const c = px(s, x, y); if (c[2] > c[0] + 24) blue++; } ok(!blue, '19 sport+sport: no blue at the clock', blue);
+        rec.setImage = set;
     });
     await part('12 the ceiling', async () => {
         const V = Object.keys(require(path.join(SHARED, 'page_simple.js')).VIEWS);

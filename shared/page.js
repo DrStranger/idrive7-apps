@@ -481,16 +481,16 @@ class Page {
      * cluster-render 0.5.1 the cluster and the HUD share one screen (screen.js; 0.5.1+ shows both and this never
      * asks): while the other one is drawing, ask first; yes takes the screen, Cancel changes nothing.
      * 0.47.0: key may be a list, the setting that shows now first: the others get the same theme; or what gives it, asked as it is written: once a
-     * calibration is left and the question is answered (page_simple.js).
+     * calibration is left and the question is answered (page_simple.js). more: a line for the question of its trial.
      */
-    chooseLayout(e, key, v, next) {
+    chooseLayout(e, key, v, next, more) {
         const on = v !== 'off' && v !== 'same', turnsOn = on || (v === 'off' && e.id === 'cluster');
         this._takeScreen(e, on ? v : null, () => {
             // from a calibration: the display's own keys back first; a pick for the plain theme then goes where the
             // arrows and the gallery write now (the drive mode's own while the theme changes with the drive mode)
             if (CALS.indexOf(v) < 0 && this.uncal(e) && key === 'hudLayout') key = this.lookKey(e);
             // 0.45.1: a theme not proved on this car, or the first after the display went down (page_guard.js)
-            if (this.guard && this.guardPage && this.guardPage.choose(this, e, key, v, next)) return;
+            if (this.guard && this.guardPage && this.guardPage.choose(this, e, key, v, next, more)) return;
             if (typeof key === 'function') key = key();
             const keys = [].concat(key), rest = () => keys.slice(1).forEach((k) => this.set(e, k, v));
             this.set(e, keys[0], v);
