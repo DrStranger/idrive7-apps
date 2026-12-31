@@ -361,6 +361,15 @@ class RepStore {
         if (!good && r.why !== 'missing') await fsp.rename(f, f + '.bad').catch(() => {});
         return good ? v.ups.filter((x) => x && typeof x === 'object' && typeof x.id === 'string' && UP_RE.test(x.id) && isN(x.at)).map((x) => Object.assign({ id: x.id, at: x.at }, x.say === true ? { say: true } : {}, x.bad === true ? { bad: true } : {}, x.set === true ? { set: true } : {})) : [];
     }
+    /** Which phone sent an id, { id: phone }: only for the bounds and for what a phone leaves behind. A broken file is set aside; rejects when it is there but cannot be read now. */
+    async readUpBy() {
+        const f = path.join(this.pap, 'up_by.json'), r = await IO.readJsonEx(f, OWN_MAX), v = r.value;
+        if (r.why && CANNOT.test(r.why)) throw Object.assign(new Error('up_by: ' + r.why), { code: r.why });
+        const good = !!v && v.v === 1 && !!v.by && typeof v.by === 'object';
+        if (!good && r.why !== 'missing') await fsp.rename(f, f + '.bad').catch(() => {});
+        return good ? Object.entries(v.by).filter((x) => UP_RE.test(x[0]) && typeof x[1] === 'string' && /^[0-9a-f]{16}$/.test(x[1])) : [];
+    }
+    saveUpBy(list) { return this.write(path.join(this.pap, 'up_by.json'), { v: 1, by: Object.fromEntries(list) }); }
     saveUps(list) { return this.write(path.join(this.pap, 'uploads.json'), { v: 1, ups: list }); }
 
     /**

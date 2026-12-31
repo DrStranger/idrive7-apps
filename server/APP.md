@@ -129,7 +129,7 @@ page). `Content-Length` is required. `i` is written plainly (`1` to `10`, no lea
 | 5 | the id is known (below) | 200 `{"ok":true,"known":true}` |
 | 6 | the folders or `papers/uploads.json` cannot be used | 503 `not_ready`, backoff 300 |
 | 7 | reading (below) | 409 `reading_off`, later 600 / 409 `month_limit`, later 3600 |
-| 8 | room: `tg/in/up` with this page would be over 256 MiB or 400 files | 429 `too_many_waiting`, backoff 3600 |
+| 8 | room: `tg/in/up` with this page would be over 256 MiB or 400 files, less what is kept for the other phones («Several phones») | 429 `too_many_waiting`, backoff 3600 |
 | 9 | the disk: less free than `RECV_MIN_FREE` + 512 MiB | 507 `storage_full`, later 3600 |
 | 10 | the body, streamed to the disk; cut off on the way: nothing is kept and nothing answered | |
 | 11 | the first bytes: `FF D8 FF` of a JPEG, `%PDF-` at byte 0 of a PDF | 422 `bad_page`, never |
@@ -138,6 +138,11 @@ page). `Content-Length` is required. `i` is written plainly (`1` to `10`, no lea
 From row 3 on a refusal first reads the body away (up to the type's cap; for a type that is not known, up to the JPEG's), inside the slot, so that the
 phone sees the word and not a reset connection. A `busy` for a body over 1 MiB closes the connection instead: no slot is held to read it away. The same
 `(id, i)` once more before «send» replaces the page.
+
+**Several phones** (0.50.0). A phone alone on the list has all of every bound. With more of them each other one keeps a part of it while it has not used it:
+3 papers and 6 things said a day, 2 papers not read yet, 16 MiB and 20 files of the room, at most an equal part of the whole; so one phone cannot shut the
+others out. The words are the same (`day_limit`, `too_many_waiting`). A phone that is taken off the list («Отключить», `unpair`, `--logout-all`) leaves nothing
+behind: its pages that no «send» followed go at once, and what it sent counts no more; a paper that was answered 201 stays and is read.
 
 ### `POST /api/app/v1/upload/send`
 

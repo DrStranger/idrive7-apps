@@ -110,7 +110,12 @@ async function make(ctx) {
     const sending = new Set();                              // the phones with a «send» or a «say» in the reports' queue
     const changes = new Map();                              // phone id -> the times of its last changes of papers
 
-    const index = () => { bySha = new Map(phones.map((p) => [p.sha, p])); };
+    /** The uploads hear of every change: what a phone that is out left behind goes. */
+    const index = () => {
+        bySha = new Map(phones.map((p) => [p.sha, p]));
+        const r = mod('reports');
+        if (r && r.data && r.data.up) r.data.up.phones(unread ? null : phones.map((p) => p.id));
+    };
     /** The list as it is when its turn comes. A write that fails is tried again until one succeeds: a key taken away must not come back after a restart. */
     function save() {
         dirty = true;
@@ -267,16 +272,16 @@ async function make(ctx) {
     /** A GET of the app: the phone first, then the site's own function. */
     const get = (run) => ({
         GET: async (req, res, ip) => {
-            if (!(await who(req, res, ip))) return undefined;
-            return run(req, res, new URL(req.url, 'http://receiver'));
+            const p = await who(req, res, ip);
+            return p ? run(req, res, new URL(req.url, 'http://receiver'), p) : undefined;
         }
     });
     const ui = (fn) => get((req, res, url) => mod('ui').data[fn](req, res, url));
     /** The reports' data, or 404 where there is no such module. */
-    const reports = (run) => get(async (req, res, url) => {
+    const reports = (run) => get(async (req, res, url, p) => {
         const r = mod('reports');
         if (!r || !r.data) return H.apiError(res, 404, 'no_reports', 'later', 3600);
-        const out = await run(r.data, url, req, res);
+        const out = await run(r.data, url, req, res, p);
         return out === undefined ? undefined : H.sendJson(res, 200, out);
     });
 
@@ -300,12 +305,12 @@ async function make(ctx) {
      * «Документы» with the photos' addresses of the app, and what only the app has: send: would a new paper be taken now (say: something said); waiting: those
      * handed over that are no paper yet (asked after the papers, with their ids: one is never both a row and a paper).
      */
-    async function papers(d) {
+    async function papers(d, phone) {
         const p = await d.appPapers();
         p.state = Object.assign({}, p.state, { why: plain(p.state.why) });
-        const no = await d.up.state();
+        const no = await d.up.state(phone);
         const why = !no ? null : no.error === 'reading_off' ? p.state.why || SEND_WHY.reading_off : SEND_WHY[no.error] || null;
-        return Object.assign({}, p, { papers: p.papers.map(shape), send: { on: !no, why, max: Ups.MAX, say: !(await d.up.sayState()) }, waiting: await d.up.rows(p.papers) });
+        return Object.assign({}, p, { papers: p.papers.map(shape), send: { on: !no, why, max: Ups.MAX, say: !(await d.up.sayState(phone)) }, waiting: await d.up.rows(p.papers) });
     }
     /** A paper as the app gets it: its photos under the app's own address, without what is only for us. */
     function shape(x) {
@@ -374,7 +379,7 @@ async function make(ctx) {
         if (cl === null) return no(411, 'length_required');
         if (!ext) return no(415, 'bad_content_type');
         if (cl > cap) return no(413, 'too_large');
-        const out = await up.page(id, i, ext, cl, (file) => H.saveBody(req, file, cap), () => still(p));
+        const out = await up.page(id, i, ext, cl, (file) => H.saveBody(req, file, cap), () => still(p), p.id);
         if (out.cut) { try { res.destroy(); } catch (e) { /* gone */ } return undefined; }        // cut off on the way: nothing kept, nobody to answer
         return answer(out, !!out.unread);
     }
@@ -401,7 +406,7 @@ async function make(ctx) {
         else if (sending.size >= FLY_ALL || sending.has(p.id)) out = { status: 429, error: 'busy', retry: 'backoff', after: 5 };
         else {
             sending.add(p.id);
-            try { out = await up.send(j.id, n, Paper.line(j.note, Ups.MAX.note), j.of || null); } finally { sending.delete(p.id); }
+            try { out = await up.send(j.id, n, Paper.line(j.note, Ups.MAX.note), j.of || null, p.id); } finally { sending.delete(p.id); }
         }
         said(ip, 'send', out, n || null, null);
         if (out.status < 300) return H.sendJson(res, out.status, Object.assign({ ok: true, id: j.id }, out.known ? { known: true } : {}));
@@ -433,7 +438,7 @@ async function make(ctx) {
             else if (sending.size >= FLY_ALL || sending.has(p.id)) out = { status: 429, error: 'busy', retry: 'backoff', after: 5 };
             else {
                 sending.add(p.id);
-                try { out = await up.said(s); } finally { sending.delete(p.id); }
+                try { out = await up.said(s, p.id); } finally { sending.delete(p.id); }
             }
         }
         said(ip, 'say', out, null, null);
@@ -501,7 +506,7 @@ async function make(ctx) {
         if (said === null) return Ups.no('bad_value', { more: { field: 'text' } });
         if (sending.size >= FLY_ALL || sending.has(p.id)) return { status: 429, error: 'busy', retry: 'backoff', after: 5 };
         sending.add(p.id);
-        try { return await d.up.say(j.say, said, j.id); } finally { sending.delete(p.id); }
+        try { return await d.up.say(j.say, said, j.id, p.id); } finally { sending.delete(p.id); }
     });
 
     /* ---------------- the table of the car's state ---------------- */
@@ -591,7 +596,7 @@ async function make(ctx) {
             '/api/app/v1/health': reports((d, url) => d.health(url.searchParams.get('car'))),
             '/api/app/v1/health/mark': { POST: tablePost('healthMark') },
             '/api/app/v1/car/card': { POST: tablePost('carCard') },
-            '/api/app/v1/papers': reports((d) => papers(d)),
+            '/api/app/v1/papers': reports((d, url, req, res, p) => papers(d, p.id)),
             '/api/app/v1/paper': reports((d, url, req, res) => d.page(req, res, String(url.searchParams.get('f') || ''))),
             '/api/app/v1/paper/ok': { POST: paperOk },
             '/api/app/v1/paper/set': { POST: paperSet },

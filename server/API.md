@@ -330,7 +330,7 @@ while it has a lease, a server and an open trip, whatever its upload state. It i
 | pairing | 30 pending, one per address (IPv6: per /64), shared by networks when full, 10 new codes per address per 10 min, a code lives 10 min, the window 10 min |
 | variants | 3 per seq |
 | the phone app (APP.md) | its key reads without a rate limit of its own; 20 different wrong keys from an address block it there for 15 min (kind `app`), but not a phone that is in |
-| a paper from the phone app | a page 4 MiB (JPEG) or 15 MiB (one PDF), 10 pages, streamed to the disk; one page in flight a phone, two in all; 30 papers in 24 h for all phones; 20 not read yet; `tg/in/up` 256 MiB and 400 files; free disk `RECV_MIN_FREE` + 512 MiB; read only while the month is under 80 % of `RECV_CLAUDE_USD` (APP.md «Bounds») |
+| a paper from the phone app | a page 4 MiB (JPEG) or 15 MiB (one PDF), 10 pages, streamed to the disk; one page in flight a phone, two in all; 30 papers in 24 h for all phones; 20 not read yet; `tg/in/up` 256 MiB and 400 files, a part of each kept for every other phone (APP.md «Several phones»); free disk `RECV_MIN_FREE` + 512 MiB; read only while the month is under 80 % of `RECV_CLAUDE_USD` (APP.md «Bounds») |
 | the proxy in front | 2 MB a body; 50 MB for `/racebox/upload`, 16 MB for `/api/app/v1/upload/page` (`Caddyfile`, README's nginx example) |
 | Node | headers 20 s, a request 120 s, keep-alive 65 s |
 
@@ -366,6 +366,7 @@ RECV_DATA/cardata/in/                                  the receiver's: how often
 RECV_DATA/cardata/out/, cardata/tmp-c/                 BMW's helper's (cardata container): how the connection is, the car's values with BMW's times, the codes of its fault memory, what car it is (basic.json, 0.45.0); no VIN, no token
 RECV_DATA/papers/marks.json                            what he marked himself in the table of the car's state, and the reminders told (0.43.0, server/HEALTH.md)
 RECV_DATA/papers/cards.json                            what he said of the car itself: make, model, gearbox, … (0.45.0, server/HEALTH.md)
+RECV_DATA/papers/up_by.json                            which phone sent a paper that is on its way or counts for the day
 RECV_DATA/papers/uploads.json                          the ids of the app's papers that were handed to the bridge, 60 days: one sent again is known
 RECV_DATA/dash/<car>/                                  the receiver's: the dashboards the owner drew (drafts, what was sent, older versions, what the car said of them; 0.44.0, server/DASH.md)
 RECV_DATA/faults/<car>.json                            the receiver's: what the car read out of its own fault memory, which units answered, and its last clear (0.46.0, server/CARDATA.md)

@@ -10,6 +10,7 @@
  *   2. --logout-all and a new password: the phones, a waiting code and the chat go, the cars' keys only with --cars; with the receiver stopped, with a list
  *      that cannot be written, and who comes in afterwards stays.
  *   3. The key is asked again when the body is in (phone and car); a good key goes on from an address that wrong keys have blocked.
+ *   4. What a phone that is out left behind is gone, and one phone cannot use up what the others need.
  */
 const fs = require('fs');
 const os = require('os');
@@ -278,8 +279,48 @@ async function checkKeys() {
     await srv.close();
 }
 
+/* ======================= 4. a phone that is out leaves nothing behind ======================= */
+
+const JPG = Buffer.concat([Buffer.from([255, 216, 255, 224]), Buffer.alloc(400, 1)]);
+const hex = () => crypto.randomBytes(16).toString('hex');
+const pageOf = async (srv, k, id, i) => { const r = await RC.send(srv, { method: 'POST', path: '/api/app/v1/upload/page?id=' + id + '&i=' + i, headers: Object.assign({ 'content-type': 'image/jpeg' }, auth(k)), body: JPG }); return r.status + (r.json && r.json.error ? ' ' + r.json.error : ''); };
+async function paperOf(srv, k) {
+    const id = hex(), p = await pageOf(srv, k, id, 1), r = p === '201' ? await json(srv, 'upload/send', k, { id, pages: 1 }) : null;
+    return r ? r.status + (r.json.error ? ' ' + r.json.error : '') : p;
+}
+const until429 = async (f) => { let n = 0, r = ''; for (; n < 60; n++) { r = await f(n); if (r !== '201') break; } return [n, r]; };
+
+async function checkLeft() {
+    const dir = tmpDir(), up = path.join(dir, 'tg', 'in', 'up'), files = () => fs.readdirSync(up).length;
+    playBridge(dir);
+    let srv = await start(dir, {}, { upRoomFiles: 60, upDayMax: 12, upWaitMax: 100 });
+    const a = await phone(srv, 'a'), one = hex();
+    is(await until429((n) => pageOf(srv, a.k, n < 10 ? one : one.slice(1) + n % 10, n % 10 + 1)).then(() => files() >= 10), true, '4 a phone alone sends pages');
+    const b = await phone(srv, 'b');
+    let k = 0, id = hex();
+    const got = await until429(() => { if (k === 10) { k = 0; id = hex(); } return pageOf(srv, a.k, id, ++k); });
+    const at1 = files();
+    is([got[1], at1, await pageOf(srv, b.k, hex(), 1)], ['429 too_many_waiting', 40, '201'], '4 with a second one on the list it may fill the room up to the part of the other one');
+    // over a restart it is still known whose they are
+    await srv.close();
+    srv = await start(dir, {}, { upRoomFiles: 60, upDayMax: 12, upWaitMax: 100 });
+    playBridge(dir);
+    await RC.formPost(srv, '/phones/revoke', { id: a.id });
+    await until(() => files() === 1);
+    is(files(), 1, '4 «Отключить»: its pages without a «send» are gone, the other phone\'s page is there');
+
+    const c = await phone(srv, 'c'), day = await until429(() => paperOf(srv, c.k));
+    is([day, (await app(srv, 'papers', c.k)).json.send.on, (await app(srv, 'papers', b.k)).json.send.on, await paperOf(srv, b.k)], [[9, '429 day_limit'], false, true, '201'], '4 the day: one phone takes 9 of 12, 3 are the other one\'s');
+    const kept = files();
+    await RC.formPost(srv, '/phones/revoke', { id: c.id });
+    await sleep(150);
+    const stayed = files(), r = await until429(() => paperOf(srv, b.k));
+    is([kept - stayed, r], [1, [11, '429 day_limit']], '4 it is taken off: what it had handed over stays (only the page of the refused one goes), and the other one has its whole day');
+    await srv.close();
+}
+
 (async () => {
-    const only = process.argv.slice(2).filter((x) => /^\d$/.test(x)), all = [checkFarewell, checkClosing, checkKeys];
+    const only = process.argv.slice(2).filter((x) => /^\d$/.test(x)), all = [checkFarewell, checkClosing, checkKeys, checkLeft];
     for (let i = 0; i < all.length; i++) if (!only.length || only.indexOf(String(i + 1)) >= 0) { NOW = T0; await all[i](); }
     const text = LOGS.map((l) => (typeof l === 'string' ? l : JSON.stringify(l))).join('\n');
     ok(!/another-made-up-password|made_up_bot|"chat_id"/.test(text), 'the log has no password and no chat');

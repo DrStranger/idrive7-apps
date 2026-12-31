@@ -30,6 +30,7 @@ const PLACES = [
     [re('cars/' + CAR + '/trips/' + TRIP + '/seg/\\d{6}(~[0-9a-f]{8})?\\.(csv\\.gz|json)'), 'in', 'trips'],
     [re('cars/' + CAR + '/logs/\\d{8}T\\d{9}Z_[A-Za-z0-9._-]{1,64}\\.gz'), 'in', 'logs'],
     [re('papers/(index|marks|cards|uploads|me)\\.json(\\.bad)?'), 'in', 'papers'],
+    [re('papers/up_by\\.json(\\.bad)?'), 'pass', 'papers'],
     [re('papers/files/\\d{1,15}-\\d{1,2}\\.(jpg|png|webp|gif|pdf)'), 'in', 'pages'],
     [re('reports/(prices_seen|bmw_faults)\\.json'), 'in', 'reports'],
     [re('reports/(bmw_said|bmw_car)\\.json'), 'again', 'reports'],
