@@ -57,7 +57,7 @@ const Rows = require('./health_rows');
 const T = require('./fault_table');
 const { dateRu } = require('./report_text');
 
-const DAY = 86400000, MIN = 60000, T2020 = 1577836800000, AHEAD = 10 * MIN;
+const DAY = 86400000, MIN = 60000, T2020 = 1577836800000, T2100 = 4102444800000, AHEAD = 10 * MIN;
 const FRESH_MS = 7 * DAY, GONE_MS = 30 * DAY;
 const LIST_MAX = 300, SEEN_MAX = 900, ASK_MAX = 60, SRC_MAX = 3;
 const STALE_MS = 15 * MIN;                      // the bridge pulses every 5 min (bmw_state.js STALE_MS)
@@ -114,15 +114,17 @@ function cleanList(x, now) {
 
 const empty = () => ({ v: 1, car: null, at: null, n: null, whole: false, base: false, seen: {} });
 
-function cleanLedger(x, now) {
-    const L = empty();
+function cleanLedger(x, clockNow) {
+    // written while our clock was ahead of what it says now: its own times hold; ahead by more than a day it was wrong then, and they are of now
+    const ahead = plain(x) && int(x.at) && x.at > clockNow + AHEAD && x.at < T2100, now = ahead ? x.at : clockNow, L = empty();
     if (!plain(x) || x.v !== 1 || typeof x.car !== 'string' || !CAR_RE.test(x.car) || !time(x.at, now) || !int(x.n) || !plain(x.seen)) return L;
-    Object.assign(L, { car: x.car, at: x.at, n: x.n, whole: x.whole === true, base: x.base === true });
+    const put = (t) => (ahead && x.at - clockNow > DAY ? Math.min(t, clockNow) : t);
+    Object.assign(L, { car: x.car, at: put(x.at), n: x.n, whole: x.whole === true, base: x.base === true });
     Object.keys(x.seen).slice(0, SEEN_MAX).forEach((k) => {
         const e = x.seen[k];
         if (!keyOk(k) || !plain(e) || !time(e.first, now) || !time(e.last, now) || !(e.gone === null || time(e.gone, now))) return;
-        L.seen[k] = Object.assign({ first: e.first, last: e.last, gone: e.gone }, e.old === true ? { old: true } : {},
-            time(e.back, now) ? { back: e.back, backs: int(e.backs) && e.backs > 0 && e.backs < 10000 ? e.backs : 1 } : {});
+        L.seen[k] = Object.assign({ first: put(e.first), last: put(e.last), gone: e.gone === null ? null : put(e.gone) }, e.old === true ? { old: true } : {},
+            time(e.back, now) ? { back: put(e.back), backs: int(e.backs) && e.backs > 0 && e.backs < 10000 ? e.backs : 1 } : {});
     });
     return L;
 }
@@ -325,7 +327,7 @@ function make(o) {
         const f = await IO.readJsonEx(ledgerFile, MAX.ledger);
         if (f.why && f.why !== 'missing') o.trouble('faults_ledger', f.why);
         const was = cleanLedger(f.value, now);
-        return { got, was, L: merge(was, got, now), off: r.why === 'missing', cannot: !!f.why && CANNOT.test(f.why) };
+        return { got, was, L: merge(was, got, now), off: r.why === 'missing', cannot: !!f.why && f.why !== 'missing' && f.why !== 'broken', broken: f.why !== 'missing' && was.at === null };
     }
 
     async function dictOf() {
@@ -383,6 +385,7 @@ function make(o) {
         if (s.off && s.L.at !== null && now - s.L.at > GONE_MS) await IO.removeFile(rs.rep, 'bmw_faults.json');
         else if (s.L !== s.was) {
             const count = (L) => Object.keys(L.seen).filter((k) => L.seen[k].gone === null).length;
+            if (s.broken) log.error('file_broken', { name: 'reports/' + (await IO.putAside(ledgerFile)) });
             await rs.write(ledgerFile, s.L);
             log.info('bmw_faults', { result: s.L.whole ? 'ok' : 'cut', n: count(s.L), left: Object.keys(s.L.seen).length - count(s.L) });
         }
