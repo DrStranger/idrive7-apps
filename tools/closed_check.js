@@ -12,6 +12,7 @@
  *   3. The key is asked again when the body is in (phone and car); a good key goes on from an address that wrong keys have blocked.
  *   4. What a phone that is out left behind is gone, and one phone cannot use up what the others need.
  *   5. A phone's key cannot empty the history in a minute, and the 1001st mark pushes out no work.
+ *   6. Who is logged in is shown and the others can be ended; a copy of a replaced cookie ends its session.
  */
 const fs = require('fs');
 const os = require('os');
@@ -378,8 +379,48 @@ async function checkTaken() {
         '5 the 1001st mark: an old «Больше не спрошу» makes room, a work never; without one it is refused in words');
 }
 
+/* ======================= 6. the logins of the site ======================= */
+
+async function checkLogins() {
+    const dir = tmpDir(), nm = (srv) => srv.auth.names.sid, notes = () => fs.readdirSync(path.join(dir, 'tg', 'queue')).filter((f) => /^auth-replaced/.test(f)).map((f) => readJ(path.join(dir, 'tg', 'queue', f)).text);
+    playBridge(dir);
+    fs.writeFileSync(path.join(dir, 'tg', 'out', 'chat.json'), JSON.stringify({ chat_id: 111, bound_at: 1, bind_n: 1 }));
+    let srv = await start(dir);
+    const go = async (c, p) => { const r = await RC.send(srv, { path: p || '/ui/api/logins', headers: { cookie: c.v } }), s = RC.setCookie(r, nm(srv)); if (s) c.v = nm(srv) + '=' + s; return r; };
+    const mine = await RC.login(srv), other = await RC.login(srv, { ua: 'Mozilla/5.0 (Windows NT 10.0) OPR/99', ip: '198.51.100.66' }), me = { v: mine.cookie }, him = { v: other.cookie };
+    const l = (await go(me)).json;
+    is([l.message, l.logins.map((x) => [x.ua, x.me]).sort(), Object.keys(l.logins[0])], [null, [['Mac · Safari', true], ['Windows · Opera', false]], ['ua', 'created', 'seen', 'me']], '6 GET /ui/api/logins: both devices, which one is his, no address');
+    const old = (await go(me, '/cars?old=1')).text;
+    ok(/Windows · Opera/.test(old) && /Mac · Safari \(это вы\)/.test(old) && /action="\/logins\/others"/.test(old), '6 the plain page shows them too');
+    const post = (csrf) => RC.send(srv, { method: 'POST', path: '/logins/others', body: '', headers: Object.assign({ cookie: me.v, origin: 'http://127.0.0.1:' + srv.port, 'sec-fetch-site': 'same-origin' }, csrf ? { 'x-csrf-token': csrf } : {}) });
+    is([(await post(null)).status, (await go(him)).status], [403, 200], '6 without the token of the page nothing ends');
+    const r = await post(mine.csrf);
+    is([r.status, r.headers.location, (await go(me)).json.logins.length, (await go(him)).status], [303, '/cars?m=others', 1, 401], '6 «Закрыть остальные»: his own stays, the other one is out');
+
+    // his cookie was copied; the copy is used first after 24 h
+    const copy = { v: me.v };
+    NOW += 25 * HOUR;
+    is([(await go(copy)).status, copy.v !== me.v], [200, true], '6 the copy comes first and gets the new id');
+    NOW += 60000;
+    const early = { v: me.v };
+    is((await go(early)).status, 200, '6 within 120 s the replaced id works (answers that were on their way)');
+    NOW += HOUR;
+    await srv.close();
+    srv = await start(dir);
+    const back = await go(me, '/cars');
+    is([back.status, back.headers.location, (await go(copy)).status], [303, '/login?next=%2Fcars', 401], '6 later, over a restart too: his browser logs in as today, and the copy is out');
+    await until(() => notes().length > 0);
+    ok(notes().length === 1 && /Mac · Safari/.test(notes()[0]) && /старой копией/.test(notes()[0]) && LOGS.some((x) => /session_replaced/.test(typeof x === 'string' ? x : JSON.stringify(x))), '6 ... Telegram and the log say so', notes());
+    // three months of a well-behaved browser
+    const c = { v: (await RC.login(srv)).cookie };
+    let good = 0;
+    for (let d = 0; d < 80; d++) { NOW += 25 * HOUR; if ((await go(c)).status === 200) good++; }
+    is([good, notes().length], [80, 1], '6 one browser alone: 80 new ids, never out, no word');
+    await srv.close();
+}
+
 (async () => {
-    const only = process.argv.slice(2).filter((x) => /^\d$/.test(x)), all = [checkFarewell, checkClosing, checkKeys, checkLeft, checkTaken];
+    const only = process.argv.slice(2).filter((x) => /^\d$/.test(x)), all = [checkFarewell, checkClosing, checkKeys, checkLeft, checkTaken, checkLogins];
     for (let i = 0; i < all.length; i++) if (!only.length || only.indexOf(String(i + 1)) >= 0) { NOW = T0; await all[i](); }
     const text = LOGS.map((l) => (typeof l === 'string' ? l : JSON.stringify(l))).join('\n');
     ok(!/another-made-up-password|made_up_bot|"chat_id"/.test(text), 'the log has no password and no chat');

@@ -174,6 +174,9 @@ export type Phones = {
   phones: { id: string; name: string; app: string | null; added: number; used: number | null }[];
 };
 
+/** Who is logged in on the site (server/lib/logins.js); me: this browser. */
+export type Logins = { message: string | null; logins: { ua: string; created: number; seen: number; me: boolean }[] };
+
 export type Mark = { v: number | null; trip: string | null; tripThere: boolean; at: number | null } | null;
 
 export type Records = {

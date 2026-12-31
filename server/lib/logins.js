@@ -14,11 +14,16 @@
  * stay in the car until he pairs it again. RECV_TOKENS are in .env and no business of this.
  *
  * Looked for before the first request is taken and every LOOK_MS then: as fast as a session notices a new gen.
+ *
+ * And the list of who is in on the site, for «Машины»: GET /ui/api/logins -> { message, logins: [{ ua, created, seen, me }] } (a coarse device, session.js
+ * deviceLabel; no address, no id), POST /logins/others: every session but this one ends. The phones and the cars have lists of their own there.
  */
 const fsp = require('fs').promises;
 const path = require('path');
 const Files = require('./files');
+const H = require('./http');
 
+const MSG = { others: 'Остальные входы закрыты.', othersfail: 'Входы закрыты, но на диск это не записалось: после перезапуска сервера они могут ожить. Освободите место и нажмите ещё раз.' };
 const LOOK_MS = 2000, AGAIN_MS = 30000;
 
 async function make(ctx) {
@@ -72,8 +77,25 @@ async function make(ctx) {
         return running;
     }
 
+    const who = (req) => { const s = ctx.sessionOf(req); return s && s.rec; };
+    const rows = (req) => ctx.auth.sessions.list(ctx.auth.owner.gen(), who(req));
+    function list(req, res, url) {
+        const m = url.searchParams.get('m');
+        return H.sendJson(res, 200, { message: Object.prototype.hasOwnProperty.call(MSG, m) ? MSG[m] : null, logins: rows(req) });
+    }
+    async function others(req, res) {
+        const rec = who(req);
+        let n = 0, m = 'others';
+        if (rec) { try { n = await ctx.auth.sessions.dropOthers(rec); } catch (e) { m = 'othersfail'; } }
+        log.info('logout', { result: 'others', n });
+        return H.redirect(res, '/cars?m=' + m);
+    }
+
     return {
         name: 'logins',
+        rows, MSG,
+        page: (p) => (p === '/ui/api/logins' ? list : null),
+        actions: { prefix: '/logins/', back: '/cars', names: ['others'], run: others },
         before: look,
         async start() {
             const next = () => { timer = setTimeout(() => look().then(() => { if (!stopped) next(); }), LOOK_MS); timer.unref(); };

@@ -432,6 +432,7 @@ While `RECV_DATA/auth` or a file in it cannot be read (a folder root owns after 
 | `GET /healthz`, `/api/*`, `GET /robots.txt` | public as before (`robots.txt`: `Disallow: /`) |
 | `GET /login?next=` | the form (the site's look when built: `dist/login.html`, no script; else a plain one), and a cookie `__Host-cc_pre` (1 h) with the form's token; with a live session 303 to `next`. `?m=out`, `expired`, `changed` add a line |
 | `POST /login` | `application/x-www-form-urlencoded`, at most 4096 bytes: `user`, `pass`, `_csrf` (the `__Host-cc_pre` cookie's value), `next`; same origin only. Right: 303 to `next` with `__Host-cc_sid`, the pre cookie cleared. Wrong: 401 and the form again; 429 with `Retry-After` when blocked or more than 10 a minute; 403 for a stale form or another site; 503 `Retry-After: 2` when the checks queue is full |
+| `POST /logins/others` | `_csrf` or `x-csrf-token`, same origin (0.50.0): every session but this one ends, 303 to `/cars?m=others`. `GET /ui/api/logins`: `{ message, logins: [{ ua, created, seen, me }] }`, a coarse device, never an address |
 | `POST /logout` | `_csrf` in the form (or `x-csrf-token`), same origin: that session ends, 303 to `/login?m=out` with `Clear-Site-Data: "cache"`; `GET` is 405 |
 | `GET /ui/assets/*`, `/ui/<icon>.svg` (`.png`, `.ico`) | the built page's files and icons, public (the login page needs them; no data) |
 
@@ -440,7 +441,8 @@ While `RECV_DATA/auth` or a file in it cannot be read (a folder root owns after 
 **The session.** `__Host-cc_sid`: 32 random bytes in base64url; `Path=/`, `HttpOnly`, `Secure`, `SameSite=Strict`,
 `Max-Age` the shorter of 30 days and what is left of 90. The server keeps only its SHA-256 (`auth/sessions.json`). A
 visit after 24 h gets a new id on whatever answer it gets (the old one works 120 s more, and each answer to it sets
-the new id again, so one lost answer does not end the session); a visit renews the 30 days;
+the new id again, so one lost answer does not end the session). A replaced id that comes after its 120 s is a copy of the cookie: since
+0.50.0 it ends that session, for both, with a note in Telegram; the answer is that of an id nobody knows. A visit renews the 30 days;
 after 90 days a new login. A new password (or `passwd.js --logout-all`) ends every session, and since 0.50.0
 every phone, the Telegram chat and the codes that wait, with `--cars` the keys of the cars too (lib/logins.js, within 2 s or before the first
 request of the next start); at most 20 sessions are kept.
