@@ -85,7 +85,8 @@
  *  21. (0.45.3) What the hunt for defects found: A a roundabout, an S-bend: the camera after it is taken again and passed (a
  *      U-turn's, one the car turned away from: not); hard braking, a zone's too, drops nothing. B a rest with the head
  *      unit asleep inside a section and on a toll road is in the average, a clock set is not, a night ends the ticket.
- *      C the cameras off and on: no ticket kept.
+ *      C the cameras off and on: no ticket kept. D a section's end passed in a tunnel or beside its point: over; one that
+ *      leads away from its end first, or a new base inside it: its card stays; left by an exit: over as before.
  * Node 8 or later; ES2017 and core modules only (it runs under node:8.16.2 too: TEST_PKI_DIR for the certificates).
  */
 const cp = require('child_process');
@@ -3038,6 +3039,40 @@ function checkSleep() {
     ok(had > 100 && z.sec() === null && z.x.cams.matcher.ticket === null, '21 C the cameras off for 3 km inside a toll ticket and on again: no ticket, no average of the time alone', J([had, z.sec()]));
 }
 
+function checkSections() {
+    const sect = (x, y, ex, ey, len, o) => { const e = toLL(ex, ey); return cam(x, y, Object.assign({ type: 'average_section', bearing: 90, maxspeed: 100, section: { end_lat: r6(e[0]), end_lon: r6(e[1]), len_m: len } }, o || {})); };
+    const inTo = (r) => { const a = r.samples.filter((x) => x.sec && x.sec.phase === 'in'); return a.length ? a[a.length - 1].s : null; };
+    // D: the end is at 6 000 m
+    const v = 30, at6 = 1000 + 6000 / v * 1000, p = path2([line(11000, v * 3.6)]);
+    const ends = [['no fix for 4 s at the end', 0, [[at6 - 2000, at6 + 2000]]], ['a 2 km tunnel over the end', 0, [[at6 - 34000, at6 + 33000]]], ['its point 65 m off the road', 65, []], ['its point 100 m off the road', -100, []]].map((x) => {
+        const r = drive2(storeOf([sect(1000, 0, 6000, x[1], 5000)]), p, { gaps: x[2] });
+        return [x[0], names(r), Math.round(inTo(r) - 6000)];
+    });
+    ok(ends.every((x, i) => x[1] === 'acquire sec-in sec-done' && x[2] <= (i === 1 ? 1000 : 150)), '21 D a section whose end was passed without a fix or beside its point: over at the next fixes, or 150 m on (its card stood for 2 km)', J(ends));
+    // its length too short by 20 % (a straight line), the end ahead all along: in to its end
+    let r = drive2(storeOf([sect(1000, 0, 6000, 0, 4000)]), p);
+    ok(names(r) === 'acquire sec-in sec-done' && Math.abs(inTo(r) - 6000) < 30, '21 D a length given 20 % too short: the card stays to the end point', evStr(r) + ' ' + inTo(r));
+    // round a valley: first 90 deg away from its end
+    const seg = [line(1000, 80), turnArc(-90, 60), line(2500, 80), { arc: 471, R: 300, dir: 1, kmh: 80 }, line(1500, 80), { arc: 471, R: 300, dir: 1, kmh: 80 }, line(2500, 80), turnArc(-90, 60), line(1000, 80)];
+    const pv = path2(seg), ev = onPath(pv, pv.len - 500);
+    r = drive2(storeOf([sect(500, 0, ev.x, ev.y, Math.round(pv.len - 1000))]), pv);
+    ok(names(r) === 'acquire sec-in sec-done' && Math.abs(inTo(r) - (pv.len - 500)) < 30, '21 D a section round a valley, first away from its end: in to its end', evStr(r));
+    // left by an exit 2 km into 10: over 60 s after the car is farther off than what is left
+    r = drive2(storeOf([sect(1000, 0, 11000, 0, 10000)]), path2([line(3000, 100), turnArc(90), line(6000, 60)]));
+    const left = first(r, 'sec-left');
+    ok(names(r) === 'acquire sec-in sec-left' && left.s < 3000 + 2850, '21 D a section left by an exit: over 2.8 km on, where it was before', evStr(r) + ' at ' + (left && Math.round(left.s)));
+    // a new base 1 km into a section 20 km long, 11 minutes of it left: taken after its end
+    const recs = [sect(1000, 0, 21000, 0, 20000)];
+    const x = mkCams({ base: baseOf(recs) });
+    x.cams.start();
+    driveCams(x, path2([line(2000, 100)]));
+    x.cams._offer(storeOf(recs), 'server');
+    const sm = driveCams(x, path2([line(19500, 100)], 90, 2000, 0));
+    const lastIn = sm.filter((q) => q.st.sec && q.st.sec.phase === 'in').pop();
+    ok(lastIn && Math.abs(2000 + lastIn.s - 21000) < 30 && x.cams.src === 'server' && x.log.lines.filter((l) => /swap waited/.test(l)).length === 1, '21 D a new base inside a section of over 10 minutes: the card stays to its end, then the swap',
+        J([lastIn && Math.round(lastIn.s), x.cams.src]) + x.log.lines.filter((l) => /swap/.test(l)).join());
+}
+
 /* ---------------- main ---------------- */
 
 async function main() {
@@ -3060,6 +3095,7 @@ async function main() {
         checkRouteCams();
         checkBends();
         checkSleep();
+        checkSections();
         PKI = testPki.make({ host: HOST });
         if (!PKI) ok(false, '10 the certificates (tools/lib/test_pki.js): ' + testPki.why + ' (TEST_PKI_DIR=DIR made by node tools/lib/test_pki.js --out DIR)');
         else {

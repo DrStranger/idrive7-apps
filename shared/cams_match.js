@@ -42,8 +42,9 @@
  * more not renewed for 2 s, or none, stops it); no fix for 2 s: a search once a second at the place dead reckoned from
  * the last fix (heading kept), up to 1 000 m; no fix for 120 s or 2 000 m: 'lost-nofix'.
  * Sections: 'sec-in', then the average over the odometer and the time; 'sec-done' within 60 m of the end once it is
- * behind; 'sec-noend' past 1.5 times its length; 'sec-left' when the distance to the end grows 200 m over its best for
- * 60 s. Serbia's unofficial toll sections (unofficial, with a corridor) are never captured: a ticket instead, from the
+ * behind, or 100 m past its length by the odometer with the end behind and no farther than driven since + 200 m (2 fixes:
+ * a tunnel, an end point beside the road); 'sec-noend' past 1.5 times its length; 'sec-left' when the distance to the end
+ * grows 200 m over its best and over what is left to drive for 60 s. Serbia's unofficial toll sections (unofficial, with a corridor) are never captured: a ticket instead, from the
  * plaza where the car came in to the one where it went out (a plaza passed: nearer than 100 m, at 60 km/h or less at
  * least once while within 50 m of it, then beyond 150 m: slow traffic on the main road beside an interchange's plaza is
  * no passage); another plaza at least 1 km on closes it ('sec-done') and opens the
@@ -83,7 +84,7 @@ const C = Object.freeze({
     BRG_ACQ: 45, UNK_STEP_M: 2, X_KEEP: 60, BRG_KEEP: 70, TURN_LOST: 90, NEAR_M: 150, X_NEAR: 30, MISS_N: 2, PASS_M: -15,
     SWITCH_M: 50, SWITCH_N: 2, MUTE_LOST_MS: 120000, MUTE_AHEAD_MS: 1000, MUTE_PASS_MS: 30000, MUTE_TURN: 120, PASSED_MS: 1500, TICK_MS: 200,
     DR_STALE_MS: 2000, DR_EVERY_MS: 1000, DR_SEARCH_M: 1000, DR_MAX_M: 2000, DR_MAX_MS: 120000, KEEP_LOST_M: 200,
-    SEC_END_R: 60, SEC_MAX_F: 1.5, SEC_AWAY_MS: 60000, SEC_AWAY_M: 200, SEC_AVG_MIN_MS: 5000, SEC_AVG_MIN_M: 100, SEC_DONE_MS: 5000,
+    SEC_END_R: 60, SEC_PAST_M: 100, SEC_PAST_D: 200, SEC_MAX_F: 1.5, SEC_AWAY_MS: 60000, SEC_AWAY_M: 200, SEC_AVG_MIN_MS: 5000, SEC_AVG_MIN_M: 100, SEC_DONE_MS: 5000,
     ZONE_X_IN: 40, ZONE_X_OUT: 60, ZONE_BRG: 45, ZONE_BRG_OUT: 70, CIRCLE_OUT_M: 50, ZONE_CHECK_M: 200, ZONE_TURN_M: 100, ZONE_TURN: 60,
     ZONE_BRG_FAR: 120, ZONE_BAND_M: 100,
     CURV_W: 300, CURV_MIN_W: 150, CURV_MIN: 1 / 6000, CURV_MAX: 1 / 150, CURV_HOLD_MS: 3000, CURV_MAX_M: 90, CURV_STEADY: 0.5,
@@ -560,7 +561,7 @@ class Matcher {
             row: L.row, k: L.k, t0: t, odo0: odo, lim: L.lim, cc: L.cc, len: si >= 0 ? s.sec.len[si] : 0,
             endLa: si >= 0 ? s.sec.endLat[si] : s.lat[L.row], endLo: si >= 0 ? s.sec.endLon[si] : s.lon[L.row],
             unofficial: si >= 0 ? !!(s.sec.flags[si] & 1) : false,
-            corridor: si >= 0 && s.sec.corr[si] >= 0 ? String(s.corr[s.sec.corr[si]]) : null, best: Infinity, worseSince: null, lastD: Infinity,
+            corridor: si >= 0 && s.sec.corr[si] >= 0 ? String(s.corr[s.sec.corr[si]]) : null, best: Infinity, worseSince: null, lastD: Infinity, over: 0,
         };
         this.counts.sections++;
         this._ev('sec-in', L, 0);
@@ -572,10 +573,21 @@ class Matcher {
         const S = this.sec;
         const d = this._dist(S.endLa, S.endLo, la, lo);
         S.lastD = d;
-        if (d < S.best) { S.best = d; S.worseSince = null; } else if (d > S.best + C.SEC_AWAY_M) { if (S.worseSince === null) S.worseSince = t; } else S.worseSince = null;
+        const past = S.len > 0 ? odo - S.odo0 - S.len : null;          // metres driven past its length
+        // away: farther than it was, and than what is left to drive (a road round a valley leads away from its end first)
+        const away = d > S.best + C.SEC_AWAY_M && (past === null || d > C.SEC_AWAY_M - past);
+        if (d < S.best) S.best = d;
+        if (!away) S.worseSince = null; else if (S.worseSince === null) S.worseSince = t;
         if (h !== null && d <= C.SEC_END_R) {
             const g = this._geo(S.endLa, S.endLo, la, lo, h, {});
             if (g.along < 0) { this._secEnd('sec-done', t, odo); return; }
+        }
+        // the end not seen from within 60 m (no fix there, or its point off the road): over once its length is driven, the
+        // end is behind, and no farther than what was driven since; on 2 fixes
+        if (h !== null) {
+            const over = past !== null && past > C.SEC_PAST_M && d <= past + C.SEC_PAST_D && this._geo(S.endLa, S.endLo, la, lo, h, {}).along < 0;
+            S.over = over ? S.over + 1 : 0;
+            if (S.over >= C.MISS_N) { this._secEnd('sec-done', t, odo); return; }
         }
         if (S.len > 0 && odo - S.odo0 > C.SEC_MAX_F * S.len) { this._secEnd('sec-noend', t, odo); return; }
         if (S.worseSince !== null && t - S.worseSince > C.SEC_AWAY_MS) this._secEnd('sec-left', t, odo);

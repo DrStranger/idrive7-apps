@@ -60,7 +60,7 @@
  * A pack 200: Content-Length (at most 2 MiB, the body that long), X-Sha256, the memory check (rss + 2 gz + 64 n + 1 MiB
  * <= 176 MiB), the files, .loading, the scanner on the same Buffer (16 MiB of text, 250 000 rows), its set, at least one
  * country in its header; then it replaces the base in use whole (the built-in one too), once the matcher is free (10
- * minutes at most: 'cams: swap waited <s> s'). The rows the car drops itself: a country not in the pack's header, a
+ * minutes at most, but never inside an average-speed section: 'cams: swap waited <s> s'). The rows the car drops itself: a country not in the pack's header, a
  * country off (the live index's modes over the header's), a zone country's non-zone rows, mobile rows where the country
  * forbids them, Italy's mobile rows while the pack's sources name it_bz (South Tyrol's posts of the day: mobile police),
  * and all of Italy while it_bz is named and Italy is «Только зона» on the server (the posts would come as zones: note
@@ -1011,7 +1011,7 @@ class Cams {
             Math.round((st.gz || 0) / 1024) + ' KB, loaded in ' + Math.round(st.ms || 0) + ' ms (' + (st.turns || 0) + ' turns, longest ' + Math.round(st.longestMs || 0) + ' ms)');
     }
 
-    /** A new base: now when the matcher is free, else once it is (10 minutes at most). */
+    /** A new base: now when the matcher is free, else once it is (10 minutes at most, a section waited out). */
     _offer(store, src) {
         if (!this.keyed) return;                // unpaired or refused meanwhile: not taken (0.36)
         const t = this.mono();
@@ -1023,7 +1023,8 @@ class Cams {
         const p = this.pending;
         if (!p) return;
         const waited = t - p.since;
-        if (this.matcher.busy(t) && waited < SWAP_MAX_MS) return;
+        // inside a section as long as it takes: its card would go with the old base (it ends by its own rules)
+        if (this.matcher.busy(t) && (waited < SWAP_MAX_MS || this.matcher.sec)) return;
         this.pending = null;
         this._swap(p.store, p.src, waited);
     }
