@@ -45,6 +45,7 @@ const QUEUE_RE = /^(trip|fuel|price|paper|sum|test|auth|bmw|health)-[A-Za-z0-9-]
 const DAY = 86400000, HOUR = 3600000, MIN = 60000;
 const AUTH_RE = /^auth-[A-Za-z0-9-]{1,110}\.json$/;        // about the login itself: a chat that is unbound hears them first
 const BYE_KEEP = 5;
+const BYE_TEXT = 1000;                  // letters of a note about a login (they have some 500): five times fifty of them in state.json stay under the 1 MiB that is read back
 const SENT_KEEP = 200;
 const PRICES_KEEP = 50;
 const NO_REFUEL = 'fuel-unknown';       // a price's `re`: a reply, but not known to which refuel (the receiver finds none and says so)
@@ -287,7 +288,7 @@ function start(opts) {
         const say = [], names = await IO.listFiles(queue, AUTH_RE).catch(() => []);
         for (const name of names) {
             const m = await IO.readJson(path.join(queue, name), 64 * 1024);
-            if (m && typeof m.text === 'string' && m.text && isNum(m.created) && now() - m.created <= DAY) say.push({ id: name.slice(0, -5), text: m.text.slice(0, 4096) });
+            if (m && typeof m.text === 'string' && m.text && isNum(m.created) && now() - m.created <= DAY) say.push({ id: name.slice(0, -5), text: m.text.slice(0, BYE_TEXT) });
         }
         const bye = { chat, at: now(), say: say.concat([{ id: null, text }]) };
         st.state.bye = st.state.bye.concat([bye]).slice(-BYE_KEEP);

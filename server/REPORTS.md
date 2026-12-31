@@ -603,7 +603,7 @@ No trip yet: «Пока нет поездок».
   what he wrote meanwhile is taken as his once he is bound again (not after a restart in between).
 - `unbind_n` grew: `chat.json {chat_id: null}`, applied only once that is written (tried at each look at `control.json`, nothing but its farewell is sent meanwhile); queued messages wait (and expire after 24 h).
 - A chat that is out, unbound or replaced by another one, is told so (0.50.0): first the notes about logins (`auth-*`) that wait in the queue, then that
-  it is out. The change itself does not wait: what is still to be said is `bye` in `state.json` (the last 5 chats), tried again for a day, dropped when
+  it is out. The change itself does not wait: what is still to be said is `bye` in `state.json` (the last 5 chats, a note at most 1000 letters), tried again for a day, dropped when
   Telegram answers 400 or 403. The same chat bound once more hears nothing of it. A binding that cannot be written to `chat.json` is refused, and the farewell taken back.
 - Sending: `sendMessage` with `link_preview_options: {is_disabled: true}` (else Telegram itself would fetch the trip
   page's address), `disable_notification` from `silent`.

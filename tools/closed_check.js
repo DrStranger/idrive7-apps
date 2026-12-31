@@ -69,7 +69,7 @@ async function phone(srv, name) {
     return { k, status: r.status, id: r.json && r.json.id };
 }
 
-/** A Bot API of our own: what was sent to whom; down: it answers 502. */
+/** A Bot API of our own: what was sent to whom; down: it answers 502 (a RegExp: but to such texts). */
 async function telegram() {
     const s = { sent: [], up: [], n: 0, down: false };
     s.sv = http.createServer((q, r) => {
@@ -80,7 +80,7 @@ async function telegram() {
             const out = (x) => { r.setHeader('content-type', 'application/json'); r.end(JSON.stringify({ ok: true, result: x })); };
             if (m === 'getMe') return out({ id: 1, username: 'made_up_bot' });
             if (m === 'getUpdates') { const l = s.up.filter((u) => u.update_id >= (j.offset || 0)); return l.length ? out(l) : setTimeout(() => out([]), 50); }
-            if (m === 'sendMessage') { if (s.down) { r.statusCode = 502; return r.end('{}'); } s.sent.push(j); return out({ message_id: s.sent.length }); }
+            if (m === 'sendMessage') { if (s.down === true || (s.down && !s.down.test(j.text))) { r.statusCode = 502; return r.end('{}'); } s.sent.push(j); return out({ message_id: s.sent.length }); }
             return out(true);
         });
     });
@@ -151,6 +151,26 @@ async function checkFarewell() {
     await until(() => tg.to(666).length >= 1);
     await sleep(200);
     ok(tg.to(666).length === 1 && /отвязан/.test(tg.to(666)[0]) && !readJ(path.join(dir, 'tg', 'out', 'state.json')).bye.length, '1 ... and sent once by the next bridge', tg.sent);
+    await b.close();
+    // what waits for the chats that are out has a bound, also when Telegram is silent for long and every note is as long as a message may be
+    b = bridge(dir, tg);
+    await until(() => b.state.ready);
+    tg.down = /^Готово/;
+    for (let i = 0; i < 7; i++) {
+        for (let k = 0; k < 50; k++) fs.writeFileSync(path.join(dir, 'tg', 'queue', 'auth-login-' + NOW + '-' + i + 'x' + k + '.json'), JSON.stringify({ id: 'auth-login-' + NOW + '-' + i + 'x' + k, kind: 'login', text: '\u0416'.repeat(4096), silent: false, created: NOW }));
+        await RC.formPost(srv, '/tg/code', {});
+        const f = path.join(dir, 'tg', 'in', 'control.json'), c = readJ(f), code = String(crypto.randomInt(0, 1e8)).padStart(8, '0');
+        c.bind.code_sha256 = sha(code);
+        fs.writeFileSync(f, JSON.stringify(c));
+        tg.write(900 + i, '/start ' + code);
+        if (!(await until(() => chatOf(dir) === 900 + i))) break;
+    }
+    await b.close();
+    const st = path.join(dir, 'tg', 'out', 'state.json'), size = fs.statSync(st).size, waits = readJ(st).bye;
+    is([chatOf(dir), waits.length, waits.every((x) => x.say.length === 51), size < 1048576], [906, 5, true, true], '1 seven chats in a row, Telegram silent, fifty notes each: five wait, and the file can be read back (' + size + ' bytes)');
+    b = bridge(dir, tg);
+    ok(await until(() => b.state.ready, 5000), '1 ... by the next bridge too');
+    tg.down = false;
     await b.close();
     await srv.close();
     tg.stop();
