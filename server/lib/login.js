@@ -662,7 +662,7 @@ function make(o) {
     }
 
     async function close() {
-        if (ready && sessions.dirty) await sessions.save().catch(() => {});
+        if (ready && (sessions.dirty || sessions.unsaved)) await sessions.save().catch(() => {});
     }
 
     return {

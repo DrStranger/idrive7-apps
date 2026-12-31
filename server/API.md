@@ -97,6 +97,7 @@ must equal the headers; the data file is written atomically, then its summary, t
 | 201 | `{"ok":true,"stored":"variant","rows":..,"warnings":[...]}`: the same seq, other bytes, kept as `SSSSSS~<sha8>` | | markSent |
 | 400 | `bad_header` (`detail`: the header, or `content-length` for 0) | never | markBad |
 | 401 | `no_token` / `bad_token` | later, 1800 | pause, state `refused` |
+| 503 | `keys_unread` (0.50.0: `keys.json` is there and cannot be read now, so nobody can say whether the key is good; every request with a car's key, and `/api/v1/pair`) | backoff, 300 | wait |
 | 403 | `wrong_car` (X-Car-Id is not the key's car) | later, 1800 | pause |
 | 403 | `pending` (the key waits for «Принять») | later, 60 | pause |
 | 409 | `too_many_variants` (3 other versions of this seq are kept already) | never | markBad |
@@ -238,7 +239,7 @@ degrees (kept to 6 decimals); `hdg` 0..359 or null; `kmh` 0..400; `kind` `camera
   `lon`, `hdg`, `kmh`, `kind`, `k`, `trip`.
 - 411 `length_required` (never), 413 `too_large` (never, `Connection: close`), 415 `bad_content_type` (never).
 - 507 `marks_full` (later, 86400): 2 000 marks already wait for the owner's decision.
-- 404 `none_yet` (later, 3600) with `RECV_CAMS=off`.
+- 404 `none_yet` (later, 3600) with `RECV_CAMS=off`, and while the server cannot read the marks that it has (0.50.0): nothing is written over them, the car keeps its own.
 - 401 / 403 `pending` / 429 `too_many_failures` / `rate_limited` / 405 (Allow: POST) as above.
 
 ## GET /api/v1/dash/index?f=1&h=<state>&e=<fault> (Bearer)

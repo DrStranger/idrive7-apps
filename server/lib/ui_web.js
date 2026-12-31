@@ -429,7 +429,7 @@ function make(ctx) {
         const left = keys.windowLeft();
         const mk = url.searchParams.get('m');
         const MSG = PG.MSG || {};
-        const m = Object.prototype.hasOwnProperty.call(MSG, mk) ? (mk === 'open' && !(left > 0) ? MSG.expired : mk === 'expired' ? null : MSG[mk]) : null;
+        const m = Object.prototype.hasOwnProperty.call(MSG, mk) ? (mk === 'open' && !(left > 0) ? MSG.expired : mk === 'expired' ? null : MSG[mk]) : keys.unread ? MSG.unread : null;
         const list = keys.carsList();
         const onDisk = await store.carsOnDisk();
         onDisk.forEach((c) => { if (!list.some((x) => x.car === c)) list.push({ car: c, added: 0, keys: [] }); });

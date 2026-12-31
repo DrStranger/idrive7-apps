@@ -65,6 +65,7 @@ function make(ctx) {
         const blocked = r.state === 'unknown' ? limiter.blocked('bearer', ip) : 0;
         if (blocked) { await early(req, res, 429, 'too_many_failures', 'backoff', blocked); return null; }
         if (key === null) { await early(req, res, 401, 'no_token', 'later', 1800); return null; }
+        if (r.state === 'unread') { await early(req, res, 503, 'keys_unread', 'backoff', 300); return null; }
         if (r.state === 'unknown') {
             if (limiter.fail('bearer', ip, key || String(req.headers.authorization))) log.warn('blocked', { ip, kind: 'bearer' });
             log.warn('auth_failed', { ip, kind: 'bearer' });

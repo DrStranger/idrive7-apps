@@ -85,31 +85,57 @@ class Keys {
         this.window = 0;                  // pairing open until (ms), 0 closed
         this.saving = Promise.resolve();
         this.dirtyUse = false;
+        this.unsaved = false;             // a change is not on the disk: tried again every minute and at the stop, else a key that was taken away works again
+        this.unread = null;               // why keys.json, which is there, cannot be read: no unknown key is judged and nothing is written over it
+        this.shut = false;                // closeAll(cars) came while it could not be read
         this.savedAt = 0;
         this.pairCalls = new Map();       // address bucket -> [at, ...]
         this.mine = new Set();            // the cars with the flag «моя машина»
         this.mineDirty = false;           // ... that are not on the disk yet
+        this.mineWaits = false;           // ... that are to be found once keys.json can be read (loadMine)
     }
 
-    /** Reads keys.json; a broken one is set aside as keys.json.broken-<ms> (the cars then pair again). */
     async load() {
-        const file = this.store.keysPath();
-        const fsp = require('fs').promises;
+        await this.read();
+        await this.loadMine();
+        return this;
+    }
+
+    /**
+     * keys.json into the memory. Only a file that is not there is an empty list; a broken one is set aside as keys.json.broken-<ms> (the cars then pair
+     * again). One that cannot be read, or not be set aside, stays as it is: `unread`, and maybeSaveUse() asks again every minute. -> it was read
+     */
+    async read() {
+        const file = this.store.keysPath(), fsp = require('fs').promises, was = this.unread;
+        const cannot = (e) => {
+            this.unread = String(e && e.code || 'error');
+            if (this.unread !== was) this.log.error('keys_unread', { reason: this.unread });
+            this.reindex();
+            return false;
+        };
         let raw = null;
-        try { raw = await fsp.readFile(file, 'utf8'); } catch (e) { raw = null; }
+        try { raw = await fsp.readFile(file, 'utf8'); } catch (e) { if (!e || e.code !== 'ENOENT') return cannot(e); }
         if (raw !== null) {
             let d = null;
             try { d = JSON.parse(raw); } catch (e) { d = null; }
             if (d && d.v === 1 && d.cars && typeof d.cars === 'object' && Array.isArray(d.pending)) this.data = this.clean(d);
             else {
                 const aside = file + '.broken-' + this.cfg.now();
-                await fsp.rename(file, aside).catch(() => {});
+                try { await fsp.rename(file, aside); } catch (e) { return cannot(e); }
                 this.log.error('keys_broken', { name: path.basename(aside) });
             }
         }
+        this.unread = null;
         this.reindex();
-        await this.loadMine();
-        return this;
+        if (was) this.log.info('keys_unread', { result: 'ok' });
+        return true;
+    }
+
+    /** keys.json could not be read at the start: once more. */
+    async readAgain() {
+        if (!(await this.read())) return;
+        if (this.mineWaits) await this.loadMine();
+        if (this.shut) { this.shut = false; await this.closeAll(true); }
     }
 
     minePath() { return path.join(this.store.root, 'mine.json'); }
@@ -121,6 +147,8 @@ class Keys {
         try { raw = await fsp.readFile(file, 'utf8'); } catch (e) {
             if (e.code !== 'ENOENT') { this.log.error('mine_broken', { code: e.code || 'error' }); return; }
         }
+        this.mineWaits = raw === null && !!this.unread;                 // (which cars it knows is not known yet)
+        if (this.mineWaits) return;
         if (raw === null) {
             const known = this.carsList().map((c) => c.car).concat(await this.store.carsOnDisk());
             this.mine = new Set(known);
@@ -181,18 +209,25 @@ class Keys {
         });
     }
 
-    /** keys.json written atomically, one write at a time. */
+    /** keys.json written atomically, one write at a time, as it is when its turn comes. One that fails stays `unsaved`. */
     save() {
-        const next = this.saving.then(() => this.store.writeAtomic(this.store.keysPath(), JSON.stringify(this.data)));
-        this.saving = next.catch((e) => { this.log.error('keys_save', { code: e.code || 'error' }); });
+        if (this.unread) return Promise.reject(Object.assign(new Error('keys.json is not read'), { code: 'keys_unread' }));
+        this.unsaved = true;
         this.savedAt = this.cfg.now();
-        this.dirtyUse = false;
+        const next = this.saving.then(() => {
+            this.unsaved = false;
+            this.dirtyUse = false;
+            return this.store.writeAtomic(this.store.keysPath(), JSON.stringify(this.data));
+        });
+        this.saving = next.catch((e) => { this.unsaved = true; this.log.error('keys_save', { code: e.code || 'error' }); });
         return next;
     }
 
-    /** Saves the keys' last-used times when they changed and the last save is 5 min old (called every minute). */
+    /** Every minute: what is not on the disk yet, and the keys' last-used times when they changed and the last save is 5 min old. */
     maybeSaveUse() {
+        if (this.unread) return this.readAgain().catch(() => {});
         if (this.mineDirty) this.saveMine().catch(() => {});
+        if (this.unsaved) return this.save().catch(() => {});
         if (this.dirtyUse && this.cfg.now() - this.savedAt >= 5 * 60000) return this.save().catch(() => {});
         return Promise.resolve();
     }
@@ -205,7 +240,8 @@ class Keys {
     }
 
     /**
-     * The key from a Bearer header -> { state: 'ok', car, fp, static } | { state: 'pending', car } | { state: 'unknown' }.
+     * The key from a Bearer header -> { state: 'ok', car, fp, static } | { state: 'pending', car } | { state: 'unknown' } | { state: 'unread' }: nobody
+     * can say now, keys.json cannot be read.
      * 'ok' also marks the key used. who: the app that asks (appOf its User-Agent) or null: the version a key was paired
      * with is soon an old one, and «Приборы» has to know what this car can draw. name: of the key's app, when it is known.
      */
@@ -225,7 +261,7 @@ class Keys {
         this.expire();
         const p = this.data.pending.find((x) => x.sha === sha);
         if (p) return { state: 'pending', car: p.car };
-        return { state: 'unknown' };
+        return { state: this.unread ? 'unread' : 'unknown' };
     }
 
     /** The cars that may send: those with a key. */
@@ -279,6 +315,7 @@ class Keys {
             if (known.car === req.car) return { status: 200, body: { ok: true, approved: true } };
             return { status: 403, body: { ok: false, error: 'wrong_car', retry: 'later' }, retryAfter: 1800 };
         }
+        if (this.unread) return { status: 503, body: { ok: false, error: 'keys_unread', retry: 'backoff' }, retryAfter: 300 };
         const changed = this.expire();
         const same = this.data.pending.find((p) => p.sha === req.sha);
         if (same) {
@@ -373,6 +410,7 @@ class Keys {
     async closeAll(cars) {
         this.closeWindow();
         if (!cars) return;
+        if (this.unread) { this.shut = true; await this.save(); }           // (rejects; it is done as soon as the list can be read)
         const n = Object.keys(this.data.cars).reduce((a, c) => a + this.data.cars[c].keys.length, 0);
         Object.keys(this.data.cars).forEach((c) => { this.data.cars[c].keys = []; });
         this.data.pending = [];

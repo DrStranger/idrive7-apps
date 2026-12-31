@@ -96,7 +96,8 @@ const MSG = {
     mine: 'Отмечено: это ваша машина. Камеры из купленных баз она получит при следующей проверке.',
     notmine: 'Отметка «моя машина» снята: камеры из купленных баз этой машине больше не отдаются.',
     failed: 'Не получилось записать на диск. Попробуйте ещё раз.',
-    gone: 'Этого запроса уже нет: код истёк или уже принят.'
+    gone: 'Этого запроса уже нет: код истёк или уже принят.',
+    unread: 'Сервер не может прочитать список ключей (data/keys.json): машины ждут и ничего не теряют, новую подключить нельзя. На сервере: sudo chown -R 1000:1000 data'
 };
 
 function make(ctx) {
@@ -321,7 +322,7 @@ function make(ctx) {
         const left = keys.windowLeft();
         // ?m=open is what the page reloads every 10 s while open: once the window ran out it says so, not «открыто»
         const mk = url.searchParams.get('m'), who = ctx.mods.find((x) => x.name === 'logins') || null, LMSG = Object.assign(Object.create(null), who && who.MSG);
-        const m = mk in LMSG ? LMSG[mk] : Object.prototype.hasOwnProperty.call(MSG, mk) ? (mk === 'open' && !(left > 0) ? MSG.expired : mk === 'expired' ? null : MSG[mk]) : null;
+        const m = mk in LMSG ? LMSG[mk] : Object.prototype.hasOwnProperty.call(MSG, mk) ? (mk === 'open' && !(left > 0) ? MSG.expired : mk === 'expired' ? null : MSG[mk]) : keys.unread ? MSG.unread : null;
         let b = '<h1>Машины и сопряжение</h1>' + (m ? '<p class="box">' + esc(m) + '</p>' : '');
         b += '<h2>Сопряжение</h2>';
         if (cfg.pair === 'off') b += '<p>Сопряжение выключено (RECV_PAIR=off).</p>';

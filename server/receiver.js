@@ -470,7 +470,7 @@ async function run(o, had, redo) {
     let closed = null;
     /** The modules end what they do and write what they hold. */
     function rest() {
-        const saveUse = Promise.resolve(keys.saving).then(() => (keys.dirtyUse ? keys.save().catch(() => {}) : null));
+        const saveUse = Promise.resolve(keys.saving).then(() => (keys.dirtyUse || keys.unsaved ? keys.save().catch(() => {}) : null));
         const mods = Promise.all(ctx.mods.map((x) => (x.close ? Promise.resolve().then(() => x.close()).catch(() => {}) : null)));
         const sess = Promise.resolve().then(() => auth.close()).catch(() => {});
         return Promise.all([saveUse, mods, sess]);

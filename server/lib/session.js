@@ -141,6 +141,7 @@ class Sessions {
         this.saving = Promise.resolve();
         this.loadFailed = false;      // a load() that did not go through: save() refuses (sessions_save {code: 'not_loaded'})
         this.dirty = false;
+        this.unsaved = false;         // a change is not on the disk: tried again every minute and at the stop, else a session that ended lives again
         this.savedAt = 0;
         this.rotKey = crypto.randomBytes(32);   // memory only: the ids rotations give (_rotated)
     }
@@ -206,25 +207,27 @@ class Sessions {
      * load() that did not go through (code 'not_loaded': the file is left as it is).
      */
     save() {
+        this.unsaved = true;
         const next = this.saving.then(async () => {
+            this.unsaved = false;
+            this.dirty = false;
             if (this.loadFailed) throw Object.assign(new Error('not loaded'), { code: 'not_loaded' });
             await Files.mkdirs(this.tmp);
             const list = Array.from(this.recs).map((r) => ({ h: r.h, ph: r.ph, pu: r.pu, csrf: r.csrf, gen: r.gen, created: r.created, seen: r.seen, rot: r.rot, ua: r.ua, old: r.old }));
             await Files.writeAtomic(this.file, JSON.stringify({ v: 1, list }), this.tmp);
         });
-        this.saving = next.catch((e) => { this.log.error('sessions_save', { code: String(e && e.code || 'error') }); });
+        this.saving = next.catch((e) => { this.unsaved = true; this.log.error('sessions_save', { code: String(e && e.code || 'error') }); });
         this.savedAt = this._now();
-        this.dirty = false;
         return next;
     }
 
     async _saveQuiet() {
-        try { await this.save(); } catch (e) { /* logged by save(); the session still works in memory */ }
+        try { await this.save(); } catch (e) { /* logged by save(), tried again (maybeSave); the session still works in memory */ }
     }
 
-    /** The last-seen times, when they changed and the last save is 10 min old (called every minute). */
+    /** Every minute: what could not be written, and the last-seen times when they changed and the last save is 10 min old. */
     maybeSave() {
-        if (this.dirty && this._now() - this.savedAt >= this.life.flushMs) return this._saveQuiet();
+        if (this.unsaved || (this.dirty && this._now() - this.savedAt >= this.life.flushMs)) return this._saveQuiet();
         return Promise.resolve();
     }
 
