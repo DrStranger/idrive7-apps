@@ -188,7 +188,7 @@ async function run(o, had, redo) {
     ctx.sessionOf = (req) => bySession.get(req) || null;
     ctx.ownerName = () => (auth.owner && auth.owner.state === 'ok' && auth.owner.rec ? auth.owner.rec.user : null);
     const modApi = await loadModules(ctx);
-    const turns = new Turns(cfg.turns || 2, 30000);
+    const turns = new Turns(cfg.turns || 2, 10000);
     let inFlight = 0, closing = false, privateNoted = false;
 
     function internal(req, res, e) {

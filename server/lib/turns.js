@@ -3,7 +3,7 @@
  * turns.js - only a few big answers are in memory at a time. One page of a trip with every column, or of a long list of documents, takes tens
  * of megabytes while it is made, and the container has 256: twenty at once are made two by two, and the others wait their turn.
  *
- *   const turns = new Turns(2, 30000);
+ *   const turns = new Turns(2, 10000);
  *   if (await turns.take(res)) ... make the answer          // false: the client went while it waited, nothing to answer
  *
  * The turn is given back by itself when the answer has left or its client has gone, and after `most` ms at the latest: somebody who reads his

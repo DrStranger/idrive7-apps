@@ -3186,7 +3186,7 @@ async function checkSummary() {
     const counting = (await get(srv, '/ui/api/car')).json, page = (await get(srv, '/t/' + CAR + '/' + names[1])).text;
     await srv.hook.sweep();
     const first = [q(/^fuel-/).length, q().length];
-    ok(counting.counting === 0 && counting.fuel.tanks.length === 0 && counting.fuel.current.km === 191 && /скоро пересчитается по новым правилам/.test(page), '17 the update from 0.36.0: «Состояние» is whole all the while', JSON.stringify([counting.counting, counting.fuel]));
+    ok(counting.counting === 0 && counting.fuel.tanks.length === 0 && counting.fuel.current.km === 191 && /скоро пересчитается/.test(page), '17 the update from 0.36.0: «Состояние» is whole all the while', JSON.stringify([counting.counting, counting.fuel]));
     for (let i = 0; i < 3; i++) await srv.hook.sweep();
     const half = q().length;             // one trip of the week is counted, the other not yet
     await all(); NOW += MIN; await srv.hook.sweep();

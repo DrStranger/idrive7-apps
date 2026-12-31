@@ -50,8 +50,8 @@ and a clock that jumps puts none of the server's own files into `unread/`. A dat
 | papers | 2000, deleted ones 500 | what the list keeps |
 | rows of the car's history, tyres, prices, remembered refuels and warnings of a car | 1000, 20, 500, 100 each | what `report_shape.js` and `fuel_price.js` keep |
 | best runs of a car, runs in one report | ten and five of each kind, 300 | the same |
-| marks, intervals and old marks; wheel changes | 1000, 500, 200; 40 | the same |
-| his cameras, marks of cameras, countries | 20 000, 5000, 50 | `cams/sound.js` |
+| what he marked in the table of the car, requests seen, reminders told; wheel changes | 1000, 500, 200; 40 | what `health.js` and `car_health.js` keep |
+| his cameras, marks of cameras, bases accepted by hand | 5000, 20 000, 50 | `cams/settings.js` |
 | RaceBox files, dashboards of a car; earlier versions of one; dashboards sent | 300, 30; 40; 30 | the limits of the pages that make them |
 
 **What can be counted is counted.** The bytes of a trip and of its minutes are those of its files, at every start and after an import, whatever `trip.json` says (`RECV_MAX_BYTES` goes by them); its sums, its minutes and their versions have to be those that lie
@@ -70,7 +70,7 @@ lists 4, a trip's report 512 KiB, `prices_seen.json` 4 KiB, `bmw_faults.json` an
 48 for all that the receiver holds at once (the lists, and some 3 KB for each trip): letters (twice as much when one of them is not Latin), lists, objects, values, names, and every new row of names are counted
 (`tools/keep_check.js` section 13 holds that against what Node takes). 5000 trips and 800 papers are some 28 MiB of the 48; the reports of 11 000 trips fit into the 32. Measured in the container with its 256 MB: the worst that is let in takes some 210 MB, 3000 trips and 600 papers 140.
 
-**A page never holds the memory alone.** The pages and routes that open the big lists are made two at a time (`lib/turns.js`, `HEAVY` in `receiver.js`), the others wait their turn; a turn ends when the answer has left, or after 30 s. Downloads, the map, the car's uploads and its own
+**A page never holds the memory alone.** The pages and routes that open the big lists are made two at a time (`lib/turns.js`, `HEAVY` in `receiver.js`), the others wait their turn; a turn ends when the answer has left, or after 10 s. Downloads, the map, the car's uploads and its own
 questions do not stand in that line.
 
 **`*.bad`**, a broken file of his that the server put aside (`papers/*.json.bad`, `prices.json.bad`, `wheels.json.bad`), stays here: papers and lines that he deleted since may be in it. The page names them (`aside`). A
