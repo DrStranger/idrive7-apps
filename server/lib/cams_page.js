@@ -25,6 +25,8 @@ const MSG = {
     man_deleted: 'Запись удалена.',
     mark_accepted: 'Отметка принята.',
     mark_rejected: 'Отметка отклонена.',
+    mark_all_rejected: 'Все отметки этой машины отклонены.',
+    man_undone: 'Камера по отметке убрана. В пакетах её не будет после следующего прохода сборщика.',
     unhidden: 'Камера возвращена.',
     e_cc: 'Неизвестная страна. Выберите страну из списка.',
     e_cc_pick: 'Место у границы нескольких стран: выберите страну из списка.',
@@ -39,6 +41,8 @@ const MSG = {
     e_mark: 'Такой отметки нет или она уже решена.',
     e_near: 'Рядом с отметкой нет камеры из базы: скрывать нечего.',
     e_held: 'Задержанного ответа нет.',
+    e_held_old: 'Пока страница была открыта, пришёл другой ответ. Посмотрите новые числа и решите ещё раз.',
+    e_far: 'Конец участка дальше 300 км от начала. Проверьте координаты.',
     e_full: 'Слишком много своих записей (5000).',
     e_write: 'Не удалось записать файл на сервере. Проверьте права: sudo chown -R 1000:1000 data',
     e_bad: 'Запрос не понят.'
@@ -180,12 +184,17 @@ function model(d, m) {
 
     // 1. attention
     const att = [];
+    const be = st && st.build_err && typeof st.build_err === 'object' ? st.build_err : null;
+    if (be) att.push({ text: 'Собрать базу камер не вышло (' + (be.code === 'ENOSPC' ? 'на диске нет места' : esc(String(be.code || 'error').slice(0, 30))) + ', ' + when(num(be.at)) + '). Работает прежняя, сборщик попробует ещё раз сам.' });
+    const pb = st && st.pack_bad && typeof st.pack_bad === 'object' ? st.pack_bad : {};
+    const pbn = Object.keys(pb).reduce((n, k) => Math.max(n, num(pb[k]) || 0), 0);
+    if (pbn > 0) att.push({ text: 'В пакеты не вошли записи, которые машина не смогла бы прочитать: ' + nf(pbn) + '. Чаще всего это участок с опечаткой в координатах конца: проверьте свои записи.' });
     Object.keys(jobs).sort().forEach((k) => {
         const j = jobs[k];
         if (!j || typeof j !== 'object') return;
         const src = String(j.source || ''), cc = String(j.cc || '');
         if (j.held && typeof j.held === 'object' && S.HELD_RE.test(String(j.held.id)) && S.SRC[src] && S.CC_RE.test(cc)) {
-            att.push({ text: 'Источник ' + esc(src === 'osm' ? 'OSM' : src) + ', ' + esc(ccName(cc)) + ': было ' + nf(j.held.prev) + ', пришло ' + nf(j.held.count) + ' — новое не принято.', held: { source: src, cc, held: String(j.held.id) } });
+            att.push({ text: 'Источник ' + esc(src === 'osm' ? 'OSM' : src) + ', ' + esc(ccName(cc)) + ': было ' + nf(j.held.prev) + ', пришло ' + nf(j.held.count) + (HELD_RU[j.held.why] || '') + ' — новое не принято.', held: { source: src, cc, held: String(j.held.id) } });
         }
         if (num(j.fails) >= 3) att.push({ text: 'Источник ' + esc(src) + ', ' + esc(ccName(cc)) + ': ошибка ' + nf(j.fails) + ' раз подряд (' + esc(String(j.err || '')) + '). Работает прежняя база.' });
         if (num(j.unfinished) >= 2 && !(job && job.key === k)) {
@@ -293,6 +302,23 @@ function model(d, m) {
     return { message, lines, attention: att, files, dups, footer, names, ctx: { when, day, age, st, sum, sc, sets, stFiles, eff, mg } };
 }
 
+/** Why an answer with enough cameras is held (cams/main.js take). */
+const HELD_RU = { moved: ', но почти все камеры на других местах', many: ', во много раз больше', slow: '; за последние недели их становилось всё меньше' };
+
+/** The mark a form is about: its id and its car (an id is unique for its car only). */
+const markIn = (x) => (x.car ? '<input type="hidden" name="car" value="' + esc(x.car) + '">' : '') + '<input type="hidden" name="id" value="' + esc(x.id) + '">';
+/** The cars with two marks waiting or more: [{ car, n }], for «Отклонить все». */
+function markCars(pending) {
+    const n = new Map();
+    pending.forEach((x) => n.set(x.car, (n.get(x.car) || 0) + 1));
+    return Array.from(n.keys()).sort().filter((car) => n.get(car) > 1).map((car) => ({ car, n: n.get(car) }));
+}
+/** The cameras he added by accepting a mark («здесь камера», «мобильный пост»), the newest first. */
+const markRecs = (d) => d.marks.marks.filter((x) => x.state === 'accepted' && x.rec && x.kind !== 'not_here').sort((a, b) => (b.decided || 0) - (a.decided || 0));
+
+/** What the builder saw at a mark (out/marks_view.json), or null. */
+const seenOf = (d, x) => { const v = d.view[S.markKey(x)]; return v && typeof v === 'object' ? v : null; };
+
 /** «Принять новое»: the form of a held answer. */
 function heldForm(h) {
     return '<form method="post" action="/cams/accept_held"><input type="hidden" name="source" value="' + esc(h.source) + '"><input type="hidden" name="cc" value="' + esc(h.cc) + '">' +
@@ -350,28 +376,31 @@ function render(d, m) {
     else {
         b += '<div class="wrap"><table><tr><th>Когда</th><th>Что</th><th>Скорость</th><th>Ближайшая камера</th><th></th><th>Решение</th></tr>';
         pending.slice(0, 200).forEach((x) => {
-            const v = d.view[x.id] && typeof d.view[x.id] === 'object' ? d.view[x.id] : null;
+            const v = seenOf(d, x);
             const near = v && v.near && typeof v.near === 'object' ? v.near : null;
             const nearText = near ? esc(TYPE_RU[near.type] || String(near.type)) + (num(near.lim) ? ' ' + nf(near.lim) + ' км/ч' : '') + ', ' + nf(near.d) + ' м' : (v ? 'нет в 300 м' : 'сборщик ещё не смотрел');
             let form = '';
             if (x.kind === 'not_here') {
-                form = near ? '<form method="post" action="/cams/mark_accept"><input type="hidden" name="id" value="' + esc(x.id) + '"><button>Принять: скрыть камеру</button></form>' : '';
+                form = near ? '<form method="post" action="/cams/mark_accept">' + markIn(x) + '<button>Принять: скрыть камеру</button></form>' : '';
             } else {
                 // the driver presses after passing: the point goes back along the course by 2 s at the speed
                 const back = typeof x.hdg === 'number' && x.kmh > 0 ? G.dest(x.lat, x.lon, (x.hdg + 180) % 360, x.kmh / 3.6 * 2) : [x.lat, x.lon];
                 const type = x.kind === 'mobile' ? 'mobile_zone' : 'fixed';
                 const kinds = x.kind === 'mobile' ? ['mobile_zone', 'zone'] : ['fixed', 'red_light', 'mobile_zone', 'zone'];
-                form = '<form method="post" action="/cams/mark_accept"><input type="hidden" name="id" value="' + esc(x.id) + '">' +
+                form = '<form method="post" action="/cams/mark_accept">' + markIn(x) +
                     '<select name="t">' + kinds.map((k) => '<option value="' + k + '"' + (k === type ? ' selected' : '') + '>' + TYPE_RU[k] + '</option>').join('') + '</select> ' +
                     '<input name="p" size="22" value="' + back[0].toFixed(6) + ', ' + back[1].toFixed(6) + '"> лимит <input name="v" size="3" value="' + (near && num(near.lim) ? esc(near.lim) : '') + '">' +
                     ' курс <input name="d" size="4" value="' + (typeof x.hdg === 'number' ? x.hdg : '') + '"> страна <input name="c" size="2" value="' + (v && S.CC_RE.test(String(v.cc)) ? v.cc : '') +
                     '"> <button>Принять</button></form>';
             }
             b += '<tr><td>' + esc(when(x.t)) + '</td><td>' + esc(KIND_RU[x.kind]) + '</td><td>' + nf(x.kmh) + ' км/ч</td><td>' + nearText + '</td><td>' + mapLink(x.lat, x.lon) + '</td><td>' + form +
-                ' <form method="post" action="/cams/mark_reject"><input type="hidden" name="id" value="' + esc(x.id) + '"><button>Отклонить</button></form></td></tr>';
+                ' <form method="post" action="/cams/mark_reject">' + markIn(x) + '<button>Отклонить</button></form></td></tr>';
         });
         b += '</table></div>';
         if (pending.length > 200) b += '<p class="muted">Показаны 200 последних из ' + nf(pending.length) + '.</p>';
+        markCars(pending).forEach((c) => {
+            b += '<form method="post" action="/cams/marks_reject"><input type="hidden" name="car" value="' + esc(c.car) + '"><button>Отклонить все от ' + esc(c.car) + ' (' + nf(c.n) + ')</button></form> ';
+        });
     }
 
     // 5. own records
@@ -386,6 +415,16 @@ function render(d, m) {
         });
         b += '</table></div>';
     } else b += '<p class="muted">Своих записей нет.</p>';
+    const taken = markRecs(d);
+    if (taken.length) {
+        b += '<p>Камеры по отметкам из машины:</p><div class="wrap"><table><tr><th>Тип</th><th>Лимит</th><th>Направление</th><th>Страна</th><th></th><th></th></tr>';
+        taken.slice(0, 500).forEach((x) => {
+            b += '<tr><td>' + esc(TYPE_RU[x.rec.type]) + '</td><td>' + (x.rec.maxspeed ? nf(x.rec.maxspeed) + ' км/ч' : '—') + '</td><td>' + esc(dirText(x.rec.bearing, x.rec.bidir)) + '</td><td>' + esc(ccName(x.rec.cc)) + '</td><td>' +
+                mapLink(x.rec.lat, x.rec.lon) + '</td><td><form method="post" action="/cams/unhide">' + markIn(x) + '<button>Удалить</button></form></td></tr>';
+        });
+        b += '</table></div>';
+        if (taken.length > 500) b += '<p class="muted">Показаны 500 последних из ' + nf(taken.length) + '.</p>';
+    }
     b += '<form method="post" action="/cams/manual_add" class="box" style="display:block"><b>Добавить</b><br>' +
         '<select name="t">' + S.TYPES.map((k) => '<option value="' + k + '">' + TYPE_RU[k] + '</option>').join('') + '</select> ' +
         'место <input name="p" size="22" placeholder="44.81234, 20.45678"> конец участка <input name="e" size="22" placeholder="только для участка"><br>' +
@@ -402,7 +441,7 @@ function render(d, m) {
         hidden.slice(0, 200).forEach((x) => {
             if (!x || typeof x !== 'object' || !S.MARK_RE.test(String(x.mark)) || !(num(x.lat) !== null && num(x.lon) !== null)) return;
             b += '<tr><td>' + esc(TYPE_RU[x.type] || String(x.type)) + '</td><td>' + (num(x.maxspeed) ? nf(x.maxspeed) + ' км/ч' : '—') + '</td><td>' + esc(ccName(x.cc)) + '</td><td>' + mapLink(x.lat, x.lon) +
-                '</td><td><form method="post" action="/cams/unhide"><input type="hidden" name="id" value="' + esc(x.mark) + '"><button>Вернуть</button></form></td></tr>';
+                '</td><td><form method="post" action="/cams/unhide">' + markIn({ id: x.mark, car: S.CAR_RE.test(String(x.car)) ? x.car : '' }) + '<button>Вернуть</button></form></td></tr>';
         });
         b += '</table></div>';
     }
@@ -456,7 +495,7 @@ function data(d, m) {
     });
     const pending = d.marks.marks.filter((x) => x.state === 'pending').sort((a, b2) => b2.t - a.t);
     const marks = pending.slice(0, 200).map((x) => {
-        const v = d.view[x.id] && typeof d.view[x.id] === 'object' ? d.view[x.id] : null;
+        const v = seenOf(d, x);
         const near = v && v.near && typeof v.near === 'object' ? v.near : null;
         let accept = null;
         if (x.kind === 'not_here') accept = near ? { hide: true } : null;
@@ -470,7 +509,7 @@ function data(d, m) {
             };
         }
         return {
-            id: x.id, when: when(x.t), kind: x.kind, kindRu: KIND_RU[x.kind] || x.kind, kmh: num(x.kmh), lat: x.lat, lon: x.lon,
+            id: x.id, car: x.car, when: when(x.t), kind: x.kind, kindRu: KIND_RU[x.kind] || x.kind, kmh: num(x.kmh), lat: x.lat, lon: x.lon,
             near: near ? (TYPE_RU[near.type] || String(near.type)) + (num(near.lim) ? ' ' + nf(near.lim) + ' км/ч' : '') + ', ' + nf(near.d) + ' м' : (v ? 'нет в 300 м' : 'сборщик ещё не смотрел'),
             accept
         };
@@ -479,13 +518,17 @@ function data(d, m) {
         id: x.id, type: x.type, typeRu: TYPE_RU[x.type] || x.type, unofficial: !!x.unofficial, maxspeed: x.maxspeed || 0, dir: dirText(x.bearing, x.bidir),
         cc: x.cc, ccRu: ccName(x.cc), note: x.note || '', lat: x.lat, lon: x.lon
     }));
+    const taken = markRecs(d);
+    const accepted = taken.slice(0, 500).map((x) => ({
+        id: x.id, car: x.car, typeRu: TYPE_RU[x.rec.type] || x.rec.type, maxspeed: x.rec.maxspeed || 0, dir: dirText(x.rec.bearing, x.rec.bidir), ccRu: ccName(x.rec.cc), lat: x.rec.lat, lon: x.rec.lon
+    }));
     const hidden = (Array.isArray(sum.hidden) ? sum.hidden : []).slice(0, 200)
         .filter((x) => x && typeof x === 'object' && S.MARK_RE.test(String(x.mark)) && num(x.lat) !== null && num(x.lon) !== null)
-        .map((x) => ({ mark: x.mark, typeRu: TYPE_RU[x.type] || String(x.type), maxspeed: num(x.maxspeed) || 0, ccRu: ccName(x.cc), lat: x.lat, lon: x.lon }));
+        .map((x) => ({ mark: x.mark, car: S.CAR_RE.test(String(x.car)) ? x.car : '', typeRu: TYPE_RU[x.type] || String(x.type), maxspeed: num(x.maxspeed) || 0, ccRu: ccName(x.cc), lat: x.lat, lon: x.lon }));
     const packs = md.names.map((s) => { const e = sets[s]; return { set: s, serial: num(e.serial), count: num(e.count), size: kb(e.bytes), built: when(Date.parse(e.built)) }; });
     return {
         message: md.message, lines: md.lines, attention: md.attention, files: md.files, dups: md.dups, footer: md.footer,
-        countries, sources, marks, marksTotal: pending.length, manual, manualTotal: d.manual.items.length, hidden, packs,
+        countries, sources, marks, marksTotal: pending.length, marksCars: markCars(pending), accepted, acceptedTotal: taken.length, manual, manualTotal: d.manual.items.length, hidden, packs,
         choices: { types: S.TYPES.map((k) => ({ k, ru: TYPE_RU[k] })), modes: S.MODES.map((mo) => ({ mo, ru: MODE_RU[mo] })), countries: S.COUNTRIES.map((c) => ({ cc: c.cc, ru: c.ru })) }
     };
 }

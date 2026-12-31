@@ -231,7 +231,8 @@ degrees (kept to 6 decimals); `hdg` 0..359 or null; `kmh` 0..400; `kind` `camera
 - 400 `bad_marks` (never), `detail` names the field: `marks` (not JSON, no array, 0 or more than 50), `id`, `t`, `lat`,
   `lon`, `hdg`, `kmh`, `kind`, `k`, `trip`.
 - 411 `length_required` (never), 413 `too_large` (never, `Connection: close`), 415 `bad_content_type` (never).
-- 507 `marks_full` (later, 86400): 2 000 marks already wait for the owner's decision.
+- 507 `marks_full` (later, 86400): 2 000 marks already wait for the owner's decision and more than 200 of them are this car's
+  (no car shuts the others out). A mark is named by its car and its `id`: two cars may use one id.
 - 404 `none_yet` (later, 3600) with `RECV_CAMS=off`.
 - 401 / 403 `pending` / 429 `too_many_failures` / `rate_limited` / 405 (Allow: POST) as above.
 
@@ -314,7 +315,7 @@ while it has a lease, a server and an open trip, whatever its upload state. It i
 |---|---|
 | body | 1 MiB (`RECV_MAX_BODY`); unpacked 16 MiB; 36000 rows, 128 columns, lines ≤ 8 KiB (rec_format) |
 | per car | 4 uploads in flight; 20 requests/s, burst 200 (`rate_limited`); the camera routes, the dashboards and the fault memory count too |
-| camera marks | 16 KiB and 50 marks a request; 2 000 waiting for the owner (`marks_full`) |
+| camera marks | 16 KiB and 50 marks a request; 2 000 waiting for the owner, 200 of a car beyond that (`marks_full`) |
 | the car's fault memory | 64 KiB, 128 units and 1000 entries a reading; 30 new readings in 10 minutes a car; 1500 entries kept |
 | all cars | 32 uploads in flight |
 | dashboards | 30 a car, 12 of them sent, 20 older versions each; a document 64 KiB, its form 96 KiB (server/DASH.md) |
@@ -367,7 +368,7 @@ one. Derived views use each seq's first version; variants are kept and counted.
 
 - `cams/` — the camera base. `cams/in/` is written by the receiver: `settings.json` (the owner's modes, sources,
   decisions), `manual.json` (own records), `marks.json` (the car's marks with the car id, time, place, heading, speed,
-  and the owner's decisions; decided marks older than 180 days are dropped, at most 2 000 waiting). `cams/out/` is
+  and the owner's decisions; rejected and returned marks older than 180 days are dropped, an accepted one is his camera and stays until he takes it back; at most 2 000 waiting). `cams/out/` is
   written by the builder (`cams` container): per-source caches, the merged base per country, the packs (5 newest per
   set), status and summaries for `/cams`. No key, no trip, no password is in `cams/`.
 - `reports/` — the receiver's alone (server/REPORTS.md): per car `index.json`, `<trip>.json` (distance, times, speeds,
@@ -399,7 +400,7 @@ nearest segment (by seq) of the same trip and boot whose clock was set; with non
 `fresh` as `0x<hex>`: bare, Excel would read a mask like `00000000000000e5` as a number and lose its bits),
 `/t/<car>/<trip>.gpx`, `/cars` pairing and keys, `/cars/<car>/logs/<file>`, `/cams` the camera base, `/car` the tyres
 and the fuel (0.35.0), `/papers` the receipts and work orders (0.38.0; a page of one: `/ui/papers/<file>`), `/records` the records, `/tg` Telegram, `/dash` the owner's own dashboards (0.44.0). Its POSTs (`/cars/open`, `close`, `approve`, `reject`, `revoke`; `/cams/modes`,
-`sources`, `refresh`, `accept_held`, `manual_add`, `manual_del`, `mark_accept`, `mark_reject`, `unhide`; `/car/wheels` (`car`, `before`), `/car/wheels-undo` (`car`, `set`), `/bmw/connect`, `/bmw/disconnect`, `/bmw/refresh` (no field; back to `/car`), `/papers/delete` (`id`), `/dash/send`, `copy`, `rename`, `delete` (`id`; DASH.md), `/tg/code`,
+`sources`, `refresh`, `accept_held`, `manual_add`, `manual_del`, `mark_accept`, `mark_reject`, `unhide` (each with `car` beside the mark's `id`), `marks_reject` (`car`: all that wait from it); `/car/wheels` (`car`, `before`), `/car/wheels-undo` (`car`, `set`), `/bmw/connect`, `/bmw/disconnect`, `/bmw/refresh` (no field; back to `/car`), `/papers/delete` (`id`), `/dash/send`, `copy`, `rename`, `delete` (`id`; DASH.md), `/tg/code`,
 `unbind`, `test`) must come from the page itself: `Sec-Fetch-Site: same-origin`, or an `Origin` naming this host,
 else 403; a module's form is `application/x-www-form-urlencoded` of at most 4096 bytes (`/dash/save`, a draft from the page: `multipart/form-data` of at most 96 KiB, answered with JSON, DASH.md). Every one also carries the
 session's CSRF token (below), else 403 and nothing is done. Two take and answer JSON alone, at most 4096 bytes, with the token in `x-csrf-token`: `/ui/api/health/mark` and `/ui/api/car/card` (0.45.0), the app's bodies and

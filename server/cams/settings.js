@@ -12,7 +12,9 @@
  *   in/settings.json { v, countries: { RS: { mode, mobile, fetch } }, sources: { osm: true }, accept: [{source, cc, held}],
  *                      refresh_n, at }                                                              (owner's overrides)
  *   in/manual.json   { v, items: [{ id, type, lat, lon, end_lat?, end_lon?, maxspeed, bearing, bidir, cc, unofficial, note, at }] }
- *   in/marks.json    { v, marks: [{ id, car, t, lat, lon, hdg, kmh, kind, k?, trip?, recv, state, decided?, rec?, hide? }] }
+ *   in/marks.json    { v, marks: [{ id, car, t, lat, lon, hdg, kmh, kind, k?, trip?, recv, state, decided?, rec?, hide?, hide_at? }] }
+ *                    (an id is unique for its car only: a mark is named by both, markKey; hide_at: the place, type and
+ *                    direction of the camera hidden, so that a feed that numbers its rows anew does not move the hide)
  */
 const COUNTRIES = require('./countries.json').countries;
 const SOURCES = require('./sources.json').sources;
@@ -174,8 +176,19 @@ function cleanMark(x) {
         if (r) { delete r.id; m.rec = r; }
     }
     if (typeof x.hide === 'string' && x.hide.length <= 80 && /^[a-z_]{2,12}:[A-Za-z0-9:._-]{1,64}$/.test(x.hide)) m.hide = x.hide;
+    const p = m.hide ? cleanPlace(x.hide_at) : null;
+    if (p) m.hide_at = p;
     return m;
 }
+
+/** Where a hidden camera stands: { lat, lon, type, brg (0..359 or null) }, or null. */
+function cleanPlace(x) {
+    if (!x || typeof x !== 'object' || !okLat(x.lat) || !okLon(x.lon) || TYPES.indexOf(x.type) < 0) return null;
+    return { lat: r6(x.lat), lon: r6(x.lon), type: x.type, brg: Number.isInteger(x.brg) && x.brg >= 0 && x.brg <= 359 ? x.brg : null };
+}
+
+/** The name of a mark among those of all cars (out/marks_view.json): its id is the car's own word. */
+const markKey = (m) => m.car + ':' + m.id;
 
 function cleanMarks(raw) {
     const marks = raw && Array.isArray(raw.marks) ? raw.marks : [];
@@ -203,5 +216,5 @@ const isDayList = (source) => !!(SRC[source] && SRC[source].lifetimeH);
 module.exports = {
     OUT_MAX,
     COUNTRIES, SOURCES, BY_CC, SRC, MODES, TYPES, KINDS, BALKANS, CC_RE, SRC_RE, HELD_RE, MAN_RE, MARK_RE, CAR_RE, TRIP_RE, SET_RE,
-    ROLE_RANK, ADD_RANK, cleanSettings, effective, guessCountry, candidates, countryByGrid, parsePoint, cleanManual, cleanManualItem, cleanMarks, cleanMark, rank, role, isFile, isPaid, isAddOnly, isDayList, r6
+    ROLE_RANK, ADD_RANK, cleanSettings, effective, guessCountry, candidates, countryByGrid, parsePoint, cleanManual, cleanManualItem, cleanMarks, cleanMark, cleanPlace, markKey, rank, role, isFile, isPaid, isAddOnly, isDayList, r6
 };

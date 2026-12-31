@@ -299,6 +299,28 @@ function pack(set, rowList, eff, srcIds, serial, built) {
     return { obj, content: contentOf(obj) };
 }
 
+/**
+ * The pack read as the car reads it (P.decode): one value out of its range and the car refuses the whole pack, in every
+ * country. -> { rows: those the car reads (the very list when all are), bad: how many it would not, ok: false when the
+ * pack is refused and no row is to blame }
+ */
+function readable(set, rowList, eff, srcIds) {
+    const reads = (list) => P.decode(pack(set, list, eff, srcIds, 0, '').obj).ok;
+    if (reads(rowList)) return { rows: rowList, bad: 0, ok: true };
+    if (!reads([])) return { rows: rowList, bad: 0, ok: false };
+    const bad = new Set();
+    const look = (list) => {
+        if (reads(list)) return;
+        if (list.length === 1) { bad.add(list[0]); return; }
+        const half = list.length >> 1;
+        look(list.slice(0, half));
+        look(list.slice(half));
+    };
+    look(rowList);
+    const rest = rowList.filter((r) => !bad.has(r));
+    return { rows: rest, bad: bad.size, ok: bad.size > 0 && reads(rest) };
+}
+
 const etag = (serial, gz) => '"' + serial + '-' + crypto.createHash('sha256').update(gz).digest('hex').slice(0, 8) + '"';
 
-module.exports = { zones, rows, packBearing, keep, dayCheck, rankOf, dedupe, nearPairs, sets, ccHeader, attribution, pack, contentOf, etag, zoneLen, frac, MAX_PACK, BIG_PACK, BIG_ROWS, NEAR_M, XBORDER_M };
+module.exports = { zones, rows, packBearing, keep, dayCheck, rankOf, dedupe, nearPairs, sets, ccHeader, attribution, pack, readable, contentOf, etag, zoneLen, frac, MAX_PACK, BIG_PACK, BIG_ROWS, NEAR_M, XBORDER_M };

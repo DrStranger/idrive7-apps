@@ -565,6 +565,7 @@ export type Cams = {
   sources: { id: string; ru: string; lic: string; link: string; file: boolean; last: string; count: number; merged: number; added: number; on: boolean }[];
   marks: {
     id: string;
+    car: string;
     when: string;
     kind: string;
     kindRu: string;
@@ -575,9 +576,12 @@ export type Cams = {
     accept: null | { hide: true } | { kinds: { k: string; ru: string }[]; t: string; p: string; v: string; d: string; c: string };
   }[];
   marksTotal: number;
+  marksCars: { car: string; n: number }[];
+  accepted: { id: string; car: string; typeRu: string; maxspeed: number; dir: string; ccRu: string; lat: number; lon: number }[];
+  acceptedTotal: number;
   manual: { id: string; type: string; typeRu: string; unofficial: boolean; maxspeed: number; dir: string; cc: string; ccRu: string; note: string; lat: number; lon: number }[];
   manualTotal: number;
-  hidden: { mark: string; typeRu: string; maxspeed: number; ccRu: string; lat: number; lon: number }[];
+  hidden: { mark: string; car: string; typeRu: string; maxspeed: number; ccRu: string; lat: number; lon: number }[];
   packs: { set: string; serial: number | null; count: number | null; size: string; built: string }[];
   choices: { types: { k: string; ru: string }[]; modes: { mo: string; ru: string }[]; countries: { cc: string; ru: string }[] };
 };
