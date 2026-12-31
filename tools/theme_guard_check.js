@@ -713,11 +713,11 @@ T[16] = async () => {
     const both = (C) => C.up() === 'track' && C.hup() === 'sport' && !Object.keys(C.g.no).length && !C.g.held('panel') && !C.g.held('hud');
     // he leaves, the car sleeps, the cluster with it: our layers are down by then, and nobody tells us that the display service went
     const sleep = async (C) => { C.eng = 0; C.state(12); await C.wait(2000); C.state(3); await C.wait(8000); C.S.dark = 1e12; C.S.fall('the car sleeps'); await C.wait(60000); };
-    for (const [how, late] of [['7', 0], ['7', 1000], ['7', 4000], ['8, 10', 500], ['8, 10', 3000]]) {
+    for (const [how, late] of [['7', 0], ['7', 1000], ['7', 4000], ['8, 10', 500], ['8, 10', 3000], ['10', 1500]]) {
         const C = await car({ display: new Named(), first: 90000 }), got = [];
         for (let day = 0; day < 2; day++) {
             await sleep(C);
-            if (how === '7') C.state(7); else { C.state(8); await C.wait(1500); C.eng = 800; C.state(10); }
+            if (how === '7') C.state(7); else { if (how !== '10') { C.state(8); await C.wait(1500); } C.eng = 800; C.state(10); }
             await C.wait(late); C.S.backAt = 0; C.eng = 800; await C.wait(3000);
             if (how === '7') { C.state(8); await C.wait(500); C.state(10); }
             await C.drive(30000); got.push([C.up(), C.hup()]); await C.park(1000);
@@ -815,7 +815,7 @@ T[20] = async () => {
     }
     { const C = await car({ table: tab, display: new Named(), first: 65000, lever: 'D', kmh: 60 }); refuse(refs(C, 'panel').slice(-1)[0]); await C.wait(5000); ok(C.up() === 'track' && C.g.need('panel', 'track') === null && !C.g.held('panel'), '20 a small layer of a theme that is no trial: it stays, as before', J([C.up(), C.g.view()])); C.stop(0); }
     { const C = await car({ table: tab, display: new Named(), first: 65000 }); await C.choose('panel', 'mview', 1500); refuse(refs(C, 'panel')[0]); await C.wait(1000); const a = C.up(); C.S.fall('mview'); await C.wait(30000);
-        ok(a === 'track' && C.up() === 'off' && C.hup() === 'off' && C.g.held('panel') && C.g.held('hud') && C.g.need('panel', 'mview') === 'refused' && C.g.need('panel', 'track') === null && /mview taken down 1 s ago/.test(C.logs.join()), '20 a layer refused, and the display goes a second after that trial came down: a loss, by the theme that was tried', J([a, C.up(), C.g.view(), C.logs.filter((l) => /went away/.test(l))])); C.stop(0); }
+        ok(a === 'track' && C.up() === 'off' && C.hup() === 'off' && C.g.held('panel') && C.g.held('hud') && C.g.need('panel', 'mview') === 'refused' && C.g.need('panel', 'track') === null && C.logs.some((l) => /went away.*; refused: panel mview$/.test(l)), '20 a layer refused, and the display goes a second after that trial came down: a loss, by the theme that was tried', J([a, C.up(), C.g.view(), C.logs.filter((l) => /went away/.test(l))])); C.stop(0); }
 };
 
 /** Every row in a process of its own, four at a time. */
