@@ -43,6 +43,7 @@
  */
 const fs = require('fs');
 const path = require('path');
+const Plain = require('./plain_file');
 
 const WARM_OIL = 80;           // °C
 const COLD_LIMIT = 4500;       // rpm at 30 °C oil (Redline's petrol default)
@@ -51,7 +52,7 @@ const PROVE_DROP = 250;        // rpm under the warm maximum, with the oil cold:
 const PEAK_HOLD_MS = 15000;
 const GRADE_FROM = 1500;       // rpm under the shift point below which a shift is CRUISE
 const SHARE_FILE = path.join(process.env.REDLINE_SHARE_DIR || '/dev/shm/redline', 'shift.json');
-const SHARE_FRESH_MS = 3000;
+const SHARE_FRESH_MS = 3000, SHARE_MAX = 65536;
 const SHARE_READ_MS = 500;     // read the file at most this often
 const isNum = (v) => typeof v === 'number' && isFinite(v);
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -83,7 +84,7 @@ class ShiftScore {
         if (now - this.shareRead >= SHARE_READ_MS) {
             this.shareRead = now;
             try {
-                const j = JSON.parse(fs.readFileSync(SHARE_FILE, 'utf8'));
+                const j = Plain.parse(Plain.read(SHARE_FILE, SHARE_MAX, { folder: true }).buf);      // (every app can write there)
                 this.share = j && j.v === 1 && isNum(j.t) ? j : null;
                 const l = this.share && this.share.lastShift;
                 if (l && isNum(l.at) && isNum(l.rpm) && typeof l.verdict === 'string' && graded(l.verdict)) this.shareLast = l;

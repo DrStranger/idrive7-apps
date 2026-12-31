@@ -48,6 +48,7 @@
     "previews.js",
     "sensors.js",
     "diag_quiet.js",
+    "plain_file.js",
     "shm_box.js",
     "link_desk.js",
     "values_out.js",

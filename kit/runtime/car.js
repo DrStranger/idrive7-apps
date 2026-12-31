@@ -11,6 +11,7 @@
  *   car.speedInfo() -> { v, age, a, gapMs } of the car's own speed samples (never demo): the last valid km/h, ms since
  *                      the last sample, the slope in km/h per s over at least SLOPE_MS (null without one), the median gap
  *                      between samples lately (null before a few); null before the first valid sample
+ *   car.current('speed' | 'rpm') -> false once the service it came from went away: the number is what that one left behind
  *   car.speedStale()-> true while the speed has stopped coming (none for STALE_MS after a moving one) and the rpm still
  *                      comes: the number on the cluster is old then (DEV_GUIDE 8.1: never a frozen speed)
  *
@@ -284,6 +285,16 @@ class Car {
     speedStale() {
         const now = mono();
         return this.lastSpeed >= MOVING_KMH && this.speedSampleAt > 0 && now - this.speedSampleAt > STALE_MS && now - (this.rpmSampleAt || -1e9) < RPM_FRESH_MS;
+    }
+
+    /**
+     * The last speed or rpm (k) came from a service that has not gone away since. A car that stands sends nothing new for minutes, so age alone says
+     * nothing; but a service that stopped leaves its last number behind, and that one is of no moment any more, also once the service is back,
+     * until it sends a new one. Known only as far as the head unit tells that a service went.
+     */
+    current(k) {
+        const s = this.subs.find((x) => x.iface === SIGNALS[k][0]), at = k === 'speed' ? this.speedSampleAt : this.rpmSampleAt;
+        return !s || typeof s.lostAt !== 'number' || s.lostAt < at;
     }
 
     /** Has the car answered: a value arrived, or a signal's provider is available. */

@@ -489,6 +489,7 @@ const CAL_DROP_KMH = 5;                  // 0.36.0: a calibration layout is drop
 // claim, and says it is on so that app hands the HUD back at the car's switch-off. The claim id is still HUD
 // Widgets' (the app the HUD engine was before Cat Clusters); it only names our files in /dev/shm/mgu-hud.
 const { HudClaim } = require('./kit/hud_claim');
+const Plain = require('./plain_file');             // files in /dev/shm, where every app can write
 const CLAIM_ID = 'idrive_hud_widgets';
 const CLAIM_MS = 1000;
 
@@ -1077,6 +1078,7 @@ class HudApp {
         // cluster-render 0.5.1+ gives the panel its own scene id, so the cluster and the HUD can show at once; null until
         // its status says (sceneIdsOf), false while they share one (older versions, or a panel fallen back after the guard)
         this.scenesApart = null;
+        this.standSkips = new Plain.Skips((code, n) => this.log.warn('HUD claim: ' + (code ? 'the word that we are here is not written: ' + code : 'the word that we are here is written again, ' + n + ' left out')));
         this.claimBy = null;             // the id of another kit app holding the HUD now (hud_claim), we step aside
         this.testAt = null;              // the shift-light test's start (Date.now()), while it runs
         this.nightOn = false;            // the layout was built with the night colours (nightDim)
@@ -2400,7 +2402,7 @@ class HudApp {
             this._rebuild();
         }
         const want = this._chosenName();
-        HudClaim.standing(CLAIM_ID, !!(want && want !== 'off'));
+        this.standSkips.did(HudClaim.standing(CLAIM_ID, !!(want && want !== 'off')));
         this._wocCheck();                               // 0.34 smart HUD: the fallback, every second (waze.js onHud is the quick way)
     }
     /** 0.34 smart HUD (hud_auto.js): Maps on cluster's HUD map has the HUD for a route, or comes in 3 s. HUD engine only. */

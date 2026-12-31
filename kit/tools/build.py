@@ -793,7 +793,7 @@ def build(app_id, language='en'):
     json.dump(meta, open(os.path.join(stage, 'meta.json'), 'w', encoding='utf-8', newline='\n'), indent=1)
 
     room_on_the_unit(src, pkg['oapAppSettings']['maxDiskUsage'])
-    under_the_ceiling(app_id, src)
+    under_the_ceiling(app_id, src, language)
 
     # --- archives ---
     os.makedirs(DIST, exist_ok=True)
@@ -832,8 +832,9 @@ def room_on_the_unit(src, limit):
                          'leave it out for the default 20 MiB.' % (limit / 1048576, need / 1048576))
 
 
-def under_the_ceiling(app_id, src):
+def under_the_ceiling(app_id, src, language='en'):
     """Stops the build of an app that grew past its numbers in tools/ceiling.json (tools/ceiling_check.js: views, settings, bytes).
+    The bytes are the default build's, which is the one that ships; a build in another language is held to the views and the settings only.
     The Store's own build on the car has no tools/ folder: what it builds has passed here before the release."""
     top, check = os.path.join(ROOT, 'tools', 'ceiling.json'), os.path.join(ROOT, 'tools', 'ceiling_check.js')
     if not (os.path.exists(top) and os.path.exists(check)):
@@ -841,7 +842,10 @@ def under_the_ceiling(app_id, src):
     with open(top, encoding='utf-8') as f:
         if app_id not in json.load(f):
             return
-    if subprocess.call(['node', check, src]) != 0:
+    node = shutil.which('node')
+    if not node:
+        raise SystemExit('no node on the PATH: %s has a ceiling, and Node 8 or later counts its package (tools/ceiling_check.js)' % app_id)
+    if subprocess.call([node, check, src] + ([] if language == 'en' else ['--language=' + language])) != 0:
         raise SystemExit(app_id + ' is over its ceiling: take something out, or raise tools/ceiling.json and say why in the commit')
 
 

@@ -16,10 +16,12 @@
  * is anybody's word, and whoever reads it takes only the members he knows, of the kind and size that they should be.
  *
  * Every app of the car can read such a file as well: never a key, a coordinate, a name or a text of BMW's.
- * Written: <dir> 0755 of this process's own user, .<name>.<pid>.tmp, 0644, rename. Never throws. Plain Node 8 (the car's 8.16.2).
+ * Written: <dir> 0755 of this process's own user, .<name>.<pid>.tmp, 0644, rename (plain_file.js: whatever another app has put at one of these names,
+ * nothing waits and nothing is written through it; that write is left out). Never throws. Plain Node 8 (the car's 8.16.2).
  */
 const fs0 = require('fs');
 const path = require('path');
+const Plain = require('./plain_file');
 
 const V = 1, MAX = 16384, FUTURE_MS = 1000;
 const isNum = (x) => typeof x === 'number' && isFinite(x);
@@ -52,36 +54,14 @@ class BoxOut {
         this.file = path.join(o.dir, o.name + '.json');
         this.tmp = path.join(o.dir, '.' + o.name + '.' + process.pid + '.tmp');
         this.mono = o.mono || hrMono; this.uptime = o.uptime || readUptime; this.boot = o.boot || readBoot;
-        this.err = null;
-    }
-    /** Our own folder, made when it is not there; throws { code: 'foreign' } when it is somebody else's. */
-    _dir() {
-        let st = null;
-        try { st = fs0.lstatSync(this.dir); } catch (e) { if (e.code !== 'ENOENT') throw e; }
-        if (!st) { fs0.mkdirSync(this.dir, 0o755); st = fs0.lstatSync(this.dir); }
-        if (!st.isDirectory() || st.uid !== process.getuid()) { const e = new Error('foreign'); e.code = 'foreign'; throw e; }
-        if ((st.mode & 0o777) !== 0o755) fs0.chmodSync(this.dir, 0o755);
+        this.skips = new Plain.Skips((code, n) => { if (this.log) this.log.warn('link: ' + this.name + (code ? ' not written: ' + code : ' written again, ' + n + ' left out')); });
     }
     put(fields) {
         const up = this.uptime();
         return this.raw(this.file, JSON.stringify(Object.assign({ v: V, app: this.app, boot: this.boot(), t_mono: Math.round(this.mono()), t_up: up === null ? null : Math.round(up) }, fields)));
     }
     /** Any bytes into a file of our folder, whole or not at all. */
-    raw(file, bytes) {
-        try {
-            this._dir();
-            fs0.writeFileSync(this.tmp, bytes, { mode: 0o644 });
-            fs0.chmodSync(this.tmp, 0o644);                        // whatever the process's umask is
-            fs0.renameSync(this.tmp, file);
-            this.err = null;
-            return true;
-        } catch (e) {
-            const code = String((e && e.code) || 'error');
-            if (code !== this.err) { this.err = code; try { if (this.log) this.log.warn('link: ' + this.name + ' not written: ' + code); } catch (x) { /* no log */ } }
-            try { fs0.unlinkSync(this.tmp); } catch (x) { /* none */ }
-            return false;
-        }
-    }
+    raw(file, bytes) { return this.skips.did(Plain.folder(this.dir, 0o755) || Plain.write(file, this.tmp, bytes, 0o644)); }
     remove() { try { fs0.unlinkSync(this.file); } catch (e) { /* none */ } }
 }
 
@@ -94,24 +74,15 @@ class BoxIn {
         this.key = null; this.last = null; this.bad = null; this.uid = null;
     }
     _open(dir) {
-        let fd = null;
-        try {
-            const C = fs0.constants;
-            fd = fs0.openSync(this.file, C.O_RDONLY | (C.O_NOFOLLOW || 0) | (C.O_NONBLOCK || 0));
-            const st = fs0.fstatSync(fd);
-            if (!st.isFile() || st.uid !== dir.uid) return 'foreign';
-            if (st.size > this.max) return 'big';
-            const b = Buffer.alloc(st.size);
-            let at = 0;
-            while (at < b.length) { const n = fs0.readSync(fd, b, at, b.length - at, at); if (!n) break; at += n; }
-            const o = JSON.parse(b.slice(0, at).toString('utf8'));
-            if (!o || typeof o !== 'object' || Array.isArray(o)) return 'broken';
-            if (o.v !== V) return 'version';
-            if (!isNum(o.t_mono) || !(o.t_up === null || isNum(o.t_up))) return 'broken';
-            if (o.app !== this.app || typeof o.boot !== 'string' || o.boot !== this.boot()) return 'other';
-            this.last = o; this.uid = st.uid;
-            return null;
-        } catch (e) { return e && e.code === 'ELOOP' ? 'foreign' : 'broken'; } finally { if (fd !== null) try { fs0.closeSync(fd); } catch (e) { /* closed */ } }
+        const r = Plain.read(this.file, this.max, { uid: dir.uid });
+        if (!r.buf) return r.why === 'link' || r.why === 'notfile' || r.why === 'foreign' ? 'foreign' : r.why === 'big' ? 'big' : 'broken';
+        const o = Plain.parse(r.buf);
+        if (!o || typeof o !== 'object' || Array.isArray(o)) return 'broken';
+        if (o.v !== V) return 'version';
+        if (!isNum(o.t_mono) || !(o.t_up === null || isNum(o.t_up))) return 'broken';
+        if (o.app !== this.app || typeof o.boot !== 'string' || o.boot !== this.boot()) return 'other';
+        this.last = o; this.uid = dir.uid;
+        return null;
     }
     read() {
         const none = (state) => ({ state, obj: null, age: null, same: false, uid: null });

@@ -53,9 +53,11 @@ const fs = require('fs');
 const net = require('net');
 const path = require('path');
 const { turnOf } = require('./woc_turn');
+const Plain = require('./plain_file');
 
 const STATUS_PATH = '/run/waze-on-cluster/status.json';
 const CONTROL_PATH = '/dev/shm/waze-on-cluster/ctl.sock';
+const STATUS_MAX = 262144;
 const POLL_MS = 1000;
 const STALE_MS = 10000;          // a "showing" status file older than this: the render hangs (a steady line keeps its time)
 const RETRY_MS = 5000;           // between two sends (busy, error, or waiting for the status to show the switch)
@@ -233,9 +235,10 @@ class Waze {
             if (err) { this.turn = null; return this._update(null); }
             this.lineAt = st.mtime.getTime();
             const old = Date.now() - this.lineAt > STALE_MS;
-            fs.readFile(this.statusPath, 'utf8', (e, txt) => {
+            // (not readFile: a pipe there would hold one of Node's four disk threads for ever, one more at every poll)
+            Plain.readLater(this.statusPath, STATUS_MAX, (r) => {
                 let s = null;
-                try { if (!e) { const j = JSON.parse(txt); s = Waze._statusOf(j); this.turn = old ? null : turnOf(j, st.mtime.getTime()); } } catch (x) { s = null; }
+                try { if (r.buf) { const j = JSON.parse(r.buf.toString('utf8')); s = Waze._statusOf(j); this.turn = old ? null : turnOf(j, st.mtime.getTime()); } } catch (x) { s = null; }
                 // the file there: the render runs; a steady line keeps its old time, only "showing" must be fresh
                 if (s && old && s.state === 'showing') s = null;
                 if (!s) this.turn = null;

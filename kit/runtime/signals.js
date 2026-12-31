@@ -13,10 +13,12 @@
  *       statusEngineSpeed2: (v) => rpm = v.actualValueRPMEngineCrankshaft,
  *   });
  *   sub.available  // true once the provider (the car) answers
+ *   sub.lostAt     // when the provider went away last (steady clock, ms), null: never. A value older than that is what it left behind
  */
 const fs = require('fs');
 const path = require('path');
 
+const mono = () => { const t = process.hrtime(); return t[0] * 1000 + t[1] / 1e6; };
 let someip = null;
 try { someip = require('someip'); } catch (e) { /* host preview / not installed */ }
 
@@ -51,7 +53,7 @@ function loadConfig(iface) {
  * fields a car may not notify (BMW's x_call only ever reads TPMS, it never subscribes).
  */
 async function watch(iface, instance, handlers, log, opts) {
-    const res = { iface, available: false, proxy: null, error: null, shutdown: () => Promise.resolve() };
+    const res = { iface, available: false, lostAt: null, proxy: null, error: null, shutdown: () => Promise.resolve() };
     if (!someip) { res.error = 'someip native module not available'; return res; }
     try {
         const cfg = loadConfig(iface);
@@ -65,7 +67,7 @@ async function watch(iface, instance, handlers, log, opts) {
             }
         });
         await nativeTick(() => {
-            try { return p.subscribeToAvailability((a) => { res.available = !!a; if (a) setImmediate(fetchAll); }); } catch (e) { return null; /* older binding */ }
+            try { return p.subscribeToAvailability((a) => { if (!a && res.available) res.lostAt = mono(); res.available = !!a; if (a) setImmediate(fetchAll); }); } catch (e) { return null; /* older binding */ }
         });
         for (const f of fields) {
             try {

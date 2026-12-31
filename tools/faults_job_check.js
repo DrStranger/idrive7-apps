@@ -455,7 +455,7 @@ async function pack() {
 function walls() {
     const text = fs.readFileSync(path.join(SHARED, 'faults_job.js'), 'utf8'), hand = fs.readFileSync(path.join(APP, 'handoff.js'), 'utf8');
     const req = (t) => (t.match(/require\('([^']+)'\)/g) || []).map((x) => x.slice(9, -2)).sort();
-    ok(same(req(text), ['./atomic', './faults_pack', 'fs', 'path']) && same(req(fs.readFileSync(path.join(SHARED, 'faults_pack.js'), 'utf8')), ['crypto', 'zlib']), 'the carrier requires files and the atomic write, no transport', req(text));
+    ok(same(req(text), ['./atomic', './faults_pack', './plain_file', 'fs', 'path']) && same(req(fs.readFileSync(path.join(SHARED, '..', 'kit', 'runtime', 'plain_file.js'), 'utf8')), ['fs', 'path']) && same(req(fs.readFileSync(path.join(SHARED, 'faults_pack.js'), 'utf8')), ['crypto', 'zlib']), 'the carrier requires files and the atomic write, no transport', req(text));
     ok(same(req(hand), ['./files', './kept_pack', './mono', 'fs', 'path']) && same(req(fs.readFileSync(path.join(APP, 'kept_pack.js'), 'utf8')), ['./fault_table', './faults_pack', './files', 'fs', 'path']), 'nor does the other side', req(hand));
     ok(!/child_process|eval\(|new Function|InternalTasu|UDS|\b14 ?FF/i.test(text.replace(/\/\*[\s\S]*?\*\//g, '')), 'and nothing in it runs or sends to the car');
     const spec = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps', 'cat_clusters', 'app.json'), 'utf8')), main = fs.readFileSync(path.join(ROOT, 'apps', 'cat_clusters', 'main.js'), 'utf8');

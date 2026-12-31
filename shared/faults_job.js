@@ -39,6 +39,7 @@ const fs = require('fs');
 const path = require('path');
 const { writeFileAtomic } = require('./atomic');
 const Pack = require('./faults_pack');
+const Plain = require('./plain_file');
 
 const BASE = '/dev/shm', OUT_DIR = 'cat-faults', IN_DIR = 'cat-clusters-faults';
 const LOOK_MS = 15000, HOUR = 3600000, DAY = 86400000;
@@ -106,18 +107,15 @@ function noneOf(j, list, texts) {
 
 /** The bytes of a plain file of this owner, or null: a link, not a file, somebody else's, empty, over max. */
 function readPlain(file, max, uid) {
-    let fd = null;
-    try {
-        fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0) | (fs.constants.O_NONBLOCK || 0));
-        const st = fs.fstatSync(fd);
-        if (!st.isFile() || st.uid !== uid || st.size < 2 || st.size > max) return null;
-        const b = Buffer.alloc(st.size);
-        let at = 0;
-        while (at < b.length) { const n = fs.readSync(fd, b, at, b.length - at, at); if (!n) break; at += n; }
-        return b.slice(0, at);
-    } catch (e) { return null; } finally { if (fd !== null) try { fs.closeSync(fd); } catch (e) { /* closed */ } }
+    const b = Plain.read(file, max, { uid }).buf;
+    return b && b.length > 1 ? b : null;
 }
-const parse = (b) => { try { return JSON.parse(b.toString('utf8')); } catch (e) { return null; } };
+const parse = Plain.parse;
+
+/** Which plain file of ours stands at that name, or ''. */
+function stampOf(file) {
+    try { const st = fs.lstatSync(file); return st.isFile() && st.uid === process.getuid() ? [st.ino, st.size, st.mtime.getTime()].join(':') : ''; } catch (e) { return ''; }
+}
 
 class FaultsJob {
     /** o: { up (rec_upload.js), dataDir (the app's), log; base (tests: instead of /dev/shm) } */
@@ -138,6 +136,9 @@ class FaultsJob {
         this.late = false;                                      // the server did not take the list that waits
         this.off = 0;                                           // looks in a row without a paired server
         this.handed = null;
+        this.lies = {};                                         // what we have put into our folder: name -> its stamp
+        this.owed = false;                                      // the last word could not be put there: again at the next look
+        this.skips = new Plain.Skips((code, n) => this._say('warn', code ? 'not handed on: ' + code : 'handed on again, ' + n + ' left out'));
         this.pack = null;                                       // the tag of the pack that the server offers
         this.packFile = path.join(o.dataDir, 'faults_pack.bin');
         this.held = null;                                       // the tag of the pack in that file
@@ -207,6 +208,7 @@ class FaultsJob {
         try {
             const dir = fs.lstatSync(this.outDir);
             if (!dir.isDirectory() || (dir.mode & 0o022)) return;
+            if (this.owed || (this.handed !== null && !this._there('in.json'))) this._hand();
             if (!this._ready()) {
                 if (this.mute && !this.told && !this.back) return;
                 // (right after a start the link has not read yet which server it has)
@@ -323,8 +325,7 @@ class FaultsJob {
         this.theirs = plain(j) && j.v === 1 ? (typeof j.tag === 'string' && Pack.TAG.test(j.tag) ? j.tag : null) : undefined;
         if (!this.held) return;
         if (this.theirs === this.held) { this._dropPack(); return; }
-        const file = path.join(this.inDir, 'pack.bin');
-        if (this.theirs === undefined || this.held !== this.pack || fs.existsSync(file)) return;
+        if (this.theirs === undefined || this.held !== this.pack || this._there('pack.bin')) return;
         const bytes = readPlain(this.packFile, Pack.MAX, process.getuid());
         if (!bytes || !Pack.whole(bytes)) { this._dropPack(); return; }
         this._hand();
@@ -354,6 +355,7 @@ class FaultsJob {
     /** The texts, and how it stands with the rest, into our own folder: made by us, no link, nobody else can write to it. */
     _hand() {
         if (this.over) return undefined;
+        this.owed = true;
         try {
             const back = this.back || { at: this.done, texts: {}, none: {} }, link = this.off > 1 ? 'off' : this.out ? (this.late ? 'late' : 'wait') : back.refused ? 'refused' : 'done';
             const text = JSON.stringify({ v: 1, at: this.out ? this.out.at : back.at, texts: back.texts, link, none: back.none, pack: this.told ? this.pack : undefined });
@@ -361,21 +363,24 @@ class FaultsJob {
             try { st = fs.lstatSync(this.inDir); } catch (e) { st = null; }
             if (!st) { fs.mkdirSync(this.inDir, 0o755); fs.chmodSync(this.inDir, 0o755); st = fs.lstatSync(this.inDir); }
             if (!st.isDirectory() || st.uid !== process.getuid() || (st.mode & 0o022)) return this._once('the folder for the texts is not ours');
-            if (text === this.handed && fs.existsSync(path.join(this.inDir, 'in.json'))) return undefined;
-            this._put('in.json', text);
-            this.handed = text;
+            if (text === this.handed && this._there('in.json')) this.owed = false;
+            else if (this._put('in.json', text)) { this.handed = text; this.owed = false; }
         } catch (e) { this._once('the texts are not handed on: ' + (e.code || 'error')); }
         return undefined;
     }
-    /** (After _hand(), which has looked whose folder it is.) */
+    /** Is what we put there still there? After a new start: is there a plain file of ours? */
+    _there(name) {
+        const now = stampOf(path.join(this.inDir, name));
+        return !!now && (!this.lies[name] || this.lies[name] === now);
+    }
+    /** (After _hand(), which has looked whose folder it is.) -> written */
     _put(name, bytes) {
-        if (this.over) return;
-        const st = fs.lstatSync(this.inDir), file = path.join(this.inDir, name), tmp = file + '.tmp';
-        if (!st.isDirectory() || st.uid !== process.getuid() || (st.mode & 0o022)) return;
-        try { fs.unlinkSync(tmp); } catch (e) { /* none there */ }
-        fs.writeFileSync(tmp, bytes, { flag: 'wx', mode: 0o644 });
-        fs.chmodSync(tmp, 0o644);                                  // whatever the process's umask is
-        fs.renameSync(tmp, file);
+        if (this.over) return false;
+        const st = fs.lstatSync(this.inDir), file = path.join(this.inDir, name);
+        if (!st.isDirectory() || st.uid !== process.getuid() || (st.mode & 0o022)) return false;
+        const done = this.skips.did(Plain.write(file, file + '.tmp', bytes, 0o644));
+        this.lies[name] = done ? stampOf(file) : null;
+        return done;
     }
 }
 

@@ -503,7 +503,7 @@ function faultsRequires() {
 const TESTS = ['tools/rec_check.js', 'tools/upload_check.js', 'tools/rec_e2e_check.js', 'tools/lib/test_pki.js', 'tools/es2017_check.js',
     'tools/runs_check.js', 'tools/sig_check.js', 'kit/tools/test_settings.js', 'tools/map_check.js', 'tools/cams_car_check.js', 'tools/cams_show_check.js',
     'tools/gball_check.js', 'tools/hud_auto_check.js', 'tools/page_style_check.js', 'tools/mirror_helper_check.js', 'tools/smooth_check.js', 'tools/faults_clear_check.js', 'tools/faults_app_check.js', 'tools/faults_job_check.js',
-    'tools/link_check.js', 'tools/link_life_check.js', 'tools/link_stub.js', 'tools/ceiling_check.js', 'tools/lib/fake_car.js', 'tools/lib/faults_stand.js'].map((f) => path.join(ROOT, f));
+    'tools/link_check.js', 'tools/link_life_check.js', 'tools/link_stub.js', 'tools/ceiling_check.js', 'tools/planted_check.js', 'tools/lib/fake_car.js', 'tools/lib/faults_stand.js'].map((f) => path.join(ROOT, f));
 /** 0.35: the root helper's files (Store tool cat-clusters-mirror, run by the car's /usr/bin/node): its component.json list. */
 function helperFiles() {
     const dir = path.join(ROOT, 'tools', 'carplay-mirror');

@@ -14,6 +14,8 @@
  *      the readouts come back; with the engine running they never stop; hud.js without the module asks as before.
  *   4. The recorder's put(id, v, t), the log's path and the name in the User-Agent.
  *   5. The modules that moved are one and the same for their old and their new users, and pull in no recorder, no Waze.
+ *   6. A service of the car that went away while the car was parked: the zeros it left behind hold nothing, once it is back it is asked anew
+ *      (the real signals.js on a stand-in for BMW's native module, signal_hub.js, car.js and the rule).
  * The clock is virtual. Everything here is made up. Plain Node 8 (the car's 8.16.2) or later.
  */
 const fs = require('fs');
@@ -420,12 +422,58 @@ async function moved() {
     ok(A.writeFileAtomicSync(f, 'three', { mode: 0o600, fs: bad }) && fs.readFileSync(f, 'utf8') === 'two' && fs.readdirSync(d).join() === 'a.json', 'a write that fails leaves the old file whole');
 }
 
+/* ---------------- 6. zeros that a service left behind ---------------- */
+async function gone() {
+    const load = Module._load, readFile = fs.readFileSync, prox = {}, values = { statusCarSpeed2: { speedVehicleCentreOfGravity: 0 }, statusEngineSpeed2: { actualValueRPMEngineCrankshaft: 0 } };
+    const native = { buildProxy: (cfg) => { const p = { subs: {}, avail: [], up: false, init: () => Promise.resolve(), shutdown() {}, isAvailable: () => p.up,
+        getValue: (f) => (p.up && values[f] && native.getters ? Promise.resolve(values[f]) : Promise.reject(new Error('no'))), subscribe: (o) => { p.subs[o.name] = o.onReceive; return Promise.resolve(); },
+        subscribeToAvailability: (fn) => { p.avail.push(fn); fn(p.up); }, go(up) { p.up = up; p.avail.forEach((fn) => fn(up)); } }; prox[cfg.iface] = p; return Promise.resolve(p); }, getters: true };
+    Module._load = function (r, parent, m) { return r === 'someip' ? native : load.call(this, r, parent, m); };
+    fs.readFileSync = function (f, o) {
+        const m = /(someipdefs|someipInterfaces)[\\/](.+)\.json$/.exec(String(f));
+        return m ? JSON.stringify({ iface: m[2], fields: { statusCarSpeed2: { getter: true }, statusEngineSpeed2: { getter: true } } }) : readFile.apply(fs, arguments);
+    };
+    const file = path.join(KIT, 'signals.js'), was = require.cache[file];
+    delete require.cache[file];
+    try {
+        const signals = require(file), Hub = mod('signal_hub'), CarMod = require(path.join(KIT, 'car.js')), Car = CarMod.Car || CarMod, DiagQuiet = mod('diag_quiet'), log = fakeLog();
+        const mk = async (sig) => {
+            Object.keys(prox).forEach((k) => { delete prox[k]; });
+            const ctx = { log, signals: sig, settings: { get: () => undefined, onChange() {} }, spec: { signals: {} } }, car = new Car(ctx, ['rpm', 'speed']), base = folder('gone');
+            fs.mkdirSync(path.join(base, 'cat-faults'));
+            const c = { car, q: new DiagQuiet({ car: () => car, log, base }), V: null, E: null };
+            await T.tick(200);
+            c.V = prox['de_bmw_infotainment_vehicle_Vehicle2']; c.E = prox['de_bmw_infotainment_vehicle_CDS'];
+            c.held = () => { c.q.heard([0x59, 2, 0xFF]); return c.q.held(); };
+            return c;
+        };
+        for (const w of [['signals.js alone', () => signals], ['through the hub', () => new Hub(signals, log)]]) {
+            const c = await mk(w[1]());
+            native.getters = true;
+            c.V.go(true); c.E.go(true); await T.tick(200);
+            ok(c.held(), w[0] + ': both services there, the car parked: held');
+            await T.tick(20 * 60000);
+            ok(c.held(), w[0] + ': ... also after 20 min in which nothing changed and so nothing was sent');
+            c.V.go(false); await T.tick(1000);
+            const a = c.held(); c.E.go(false); await T.tick(1000); const b = c.held();
+            ok(!a && !b && c.car.live.speed === 0 && c.car.live.rpm === 0, w[0] + ': the speed\'s service went, then the rpm\'s: the zeros are still there and hold nothing', JSON.stringify([a, b]));
+            native.getters = false; c.V.go(true); c.E.go(true); await T.tick(5000);
+            ok(!c.held(), w[0] + ': both back and nothing said yet: not held');
+            c.V.subs.statusCarSpeed2({ speedVehicleCentreOfGravity: 0 }); const half = c.held(); c.E.subs.statusEngineSpeed2({ actualValueRPMEngineCrankshaft: 0 });
+            ok(!half && c.held(), w[0] + ': ... held again with a new zero of each', JSON.stringify(half));
+            native.getters = true; c.V.go(false); c.E.go(false); await T.tick(100); c.V.go(true); c.E.go(true); await T.tick(200);
+            ok(c.held(), w[0] + ': a service that restarts and answers when it is asked: held at once');
+        }
+    } finally { Module._load = load; fs.readFileSync = readFile; if (was) require.cache[file] = was; else delete require.cache[file]; }
+}
+
 (async () => {
     await part('the rule alone', rule);
     await part('the link', link);
     await part('the engine beside Faults', whole);
     await part('the options', options);
     await part('what moved', moved);
+    await part('a service that went away', gone);
     console.log(passed + ' ok, ' + failed + ' failed');
     process.exit(failed ? 1 : 0);
 })();

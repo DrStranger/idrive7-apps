@@ -18,13 +18,16 @@
  * A claim that was already there when we started is not acted on (it is old news).
  *
  *   dir: /dev/shm/bimmer-lab (0777: the two sides may run as different users); env SCREEN_DIR on the Mac bench.
+ * Every app may write there: plain_file.js reads and writes, and what is no plain file counts as none.
  * Plain Node 8 (the car's 8.16.2).
  */
 const fs = require('fs');
 const path = require('path');
+const Plain = require('./plain_file');
 
 const DIR = '/dev/shm/bimmer-lab';
 const BEAT_MS = 2000;
+const FILE_MAX = 4096;
 const FRESH_MS = 7000;           // the other side's file older than this: it isn't running
 const NAMES = { cluster: 'The cluster theme', hud: 'The HUD' };   // what the other side is called on the page and in the log
 
@@ -44,6 +47,7 @@ class Screen {
         this.isOn = isOn;
         this.onChange = onChange || (() => {});
         this.apart = apart || (() => false);
+        this.skips = new Plain.Skips((code, n) => log.warn('screen: ' + (code ? 'cannot write ' + this.dir + ' (' + (code === 'notdir' ? code : Plain.text()) + ')' : 'written again, ' + n + ' left out')));
         this.claimAt = 0;
         this.seen = null;            // the other app's last claim we know about (null: not read yet)
         this.peer = null;            // its last file: { on, claim, at } or null
@@ -82,8 +86,8 @@ class Screen {
         let p = null;
         try {
             const f = path.join(this.dir, this.other + '.json');
-            const st = fs.statSync(f);
-            if (Date.now() - st.mtime.getTime() < FRESH_MS) p = JSON.parse(fs.readFileSync(f, 'utf8'));
+            const st = fs.lstatSync(f);
+            if (Date.now() - st.mtime.getTime() < FRESH_MS) p = Plain.parse(Plain.read(f, FILE_MAX, { folder: true }).buf);
         } catch (e) { p = null; }
         this.peer = p && typeof p === 'object' ? { on: p.on === true, claim: Number(p.claim) || 0, apart: p.apart === true } : null;
         const claim = this.peer ? this.peer.claim : 0;
@@ -103,15 +107,10 @@ class Screen {
     }
 
     _write(on) {
-        try {
-            try { fs.mkdirSync(this.dir); fs.chmodSync(this.dir, 0o777); } catch (e) { /* there already */ }
-            const f = path.join(this.dir, this.me + '.json'), tmp = f + '.' + process.pid + '.tmp';
-            fs.writeFileSync(tmp, JSON.stringify({ on: on === true, claim: this.claimAt, at: Date.now(), apart: this.apart() === true }));
-            try { fs.chmodSync(tmp, 0o666); } catch (e) { /* best effort */ }
-            fs.renameSync(tmp, f);
-        } catch (e) {
-            if (!this.warned) { this.warned = true; this.log.warn('screen: cannot write ' + this.dir + ' (' + e.message + ')'); }
-        }
+        const f = path.join(this.dir, this.me + '.json');
+        const no = Plain.folder(this.dir, 0o777, { any: true });             // (whatever else is wrong with the folder, the write says)
+        this.skips.did(no === 'notdir' ? no : Plain.write(f, f + '.' + process.pid + '.tmp',
+            JSON.stringify({ on: on === true, claim: this.claimAt, at: Date.now(), apart: this.apart() === true }), 0o666));
     }
 
     _setYield(on) {

@@ -79,6 +79,7 @@ class LinkDesk {
         this.since = this.mono();        // when the roles last changed, or this app began
         this.shadow = null; this.job = null; this.timer = null; this.shadowTimer = null;
         this.handN = null; this.handEnd = 0;
+        this.handOwed = null; this.gzOwed = null;       // what could not be written (another app has put something at its name): again each second
         this.scan = null; this.scanAt = null; this.busy = false;
         this.served = {}; this.retry = 0; this.on = false;
     }
@@ -258,8 +259,10 @@ class LinkDesk {
         HANDED.forEach((k) => { const x = this._get(k); if (typeof x === 'string' || typeof x === 'number' || typeof x === 'boolean') settings[k] = x; });
         this.handN = (this.handN || Math.floor(this.mono() / 1000) % 1e8) + 1;
         this.handEnd = this.mono() + HAND_MS;
-        this.hand.put({ n: this.handN, host: (v && v.host) || null, car: (this.p.recorder && this.p.recorder.carId) || (this.p.store && this.p.store.car) || null, settings });
+        this._hand({ n: this.handN, host: (v && v.host) || null, car: (this.p.recorder && this.p.recorder.carId) || (this.p.store && this.p.store.car) || null, settings });
     }
+
+    _hand(fields) { this.handOwed = this.hand.put(fields) ? null : fields; }
 
     /* ---------------- back ---------------- */
 
@@ -363,7 +366,9 @@ class LinkDesk {
     /** The map log is Cat Link's to bring while it asks for it: our own uploader then has none (main.js). */
     mapsTheirs() { return this.live() && this.word.maps !== null; }
     _serve(w) {
-        if (this.handEnd !== Infinity && this.handN !== null && (this.mono() >= this.handEnd || (w && w.took.hand === this.handN))) { this.hand.remove(); this.handEnd = Infinity; }
+        if (this.handEnd !== Infinity && this.handN !== null && (this.mono() >= this.handEnd || (w && w.took.hand === this.handN))) { this.hand.remove(); this.handEnd = Infinity; this.handOwed = null; }
+        if (this.handOwed) this._hand(this.handOwed);
+        if (this.gzOwed) this.gzOwed();
         ['log', 'maps'].forEach((k) => {
             const s = this.served[k];
             if (!s || !((w && w.took[k] === s.n) || this.mono() - s.at >= SERVE_MS)) return;
@@ -386,10 +391,15 @@ class LinkDesk {
     _bring(k, n, get) {
         this.busy = true;
         get().then((m) => {
-            this.busy = false;
-            const good = m && Buffer.isBuffer(m.gz) && m.gz.length > 0 && this.out.raw(this._gz(k), m.gz);
-            this.served[k] = { n, bytes: good ? m.gz.length : 0, at: good ? this.mono() : Infinity, done: good ? m.done : null };
-        }).catch((e) => { this.busy = false; this.served[k] = { n, bytes: 0, at: Infinity }; this._say('warn', k + ' not brought: ' + (e && e.code || 'error')); });
+            const there = !!m && Buffer.isBuffer(m.gz) && m.gz.length > 0, till = this.mono() + SERVE_MS;
+            this.gzOwed = () => {
+                const good = there && this.out.raw(this._gz(k), m.gz);
+                if (there && !good && this.live() && this.mono() < till) return;          // not said to be there before it is
+                this.gzOwed = null; this.busy = false;
+                this.served[k] = { n, bytes: good ? m.gz.length : 0, at: good ? this.mono() : Infinity, done: good ? m.done : null };
+            };
+            this.gzOwed();
+        }).catch((e) => { this.busy = false; this.gzOwed = null; this.served[k] = { n, bytes: 0, at: Infinity }; this._say('warn', k + ' not brought: ' + (e && e.code || 'error')); });
     }
     /**
      * Our own log since the last one taken, whole lines, small enough for the server: the uploader's names (rec_upload.js _logPart), <log>.send before the

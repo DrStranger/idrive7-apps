@@ -45,6 +45,21 @@ with tempfile.TemporaryDirectory() as d:
     ok('maxDiskUsage' in refused(d, need - 1) and refused(d, need) == '', 'the border: one byte less is refused, just enough is not')
     ok(refused(d, 20971520) == '', 'the default limit takes it')
 
+# the ceiling (tools/ceiling_check.js) needs Node: without one the build stops with one line, not with a traceback
+path = os.environ.get('PATH', '')
+try:
+    os.environ['PATH'] = ''
+    said = ''
+    try:
+        build.under_the_ceiling('cat_clusters', ROOT)
+    except SystemExit as e:
+        said = str(e)
+    except Exception as e:                                       # noqa: BLE001
+        said = 'a traceback: %r' % e
+    ok('no node on the PATH' in said and '\n' not in said, 'no node on the PATH: one plain line (%s)' % said)
+finally:
+    os.environ['PATH'] = path
+
 for p in sorted(glob.glob(os.path.join(ROOT, 'apps', '*', 'app.json'))):
     with open(p, encoding='utf-8') as f:
         spec = json.load(f)

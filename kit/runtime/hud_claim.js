@@ -14,6 +14,9 @@
  *   - Where /dev/shm/mgu-hud cannot be written, nothing counts as a new start (thisBoot() is true): nothing is
  *     handed back for want of a claim file.
  *
+ *   - Every app can write there, so plain_file.js reads and writes: a pipe, a link, a folder in a file's place is no claim,
+ *     and a folder of more than DIR_MAX bytes (hundreds of names) holds none.
+ *
  *   const claim = new HudClaim(id, log)
  *   claim.hold(on)                    take the HUD (true) or give it back
  *   claim.thisBoot()                  this app held the HUD since the head unit started (or that cannot be told)
@@ -23,32 +26,26 @@
  */
 const fs = require('fs');
 const path = require('path');
+const Plain = require('./plain_file');
 
-/** Write a file whole or not at all: a temp file renamed over it (a reader or a power cut never sees half). */
-function writeWhole(file, text) {
-    const tmp = file + '.' + process.pid + '.tmp';
-    fs.writeFileSync(tmp, text);
-    fs.renameSync(tmp, file);
-}
+/** Write a file whole or not at all: a temp file renamed over it (a reader or a power cut never sees half). -> null or the code */
+const writeWhole = (file, text) => folder() || Plain.write(file, file + '.' + process.pid + '.tmp', text, 0o644);
 
 const DIR = process.env.MGU_HUD_CLAIMS || '/dev/shm/mgu-hud';
-const TOUCH_MS = 2000, FRESH_MS = 6000;
+const TOUCH_MS = 2000, FRESH_MS = 6000, FILE_MAX = 4096, DIR_MAX = 8192;
 const STANDING = '.standing';
 
 /*
- * The claims' folder, made if it is not there (Node 8: no recursive mkdir; /dev/shm is there). Every app writes in
- * it, each as its own user, so it is opened as /tmp is (1777, sticky: anyone writes, only a file's owner removes
- * it); mkdir's mode alone would lose the group and other write to the umask. Only the app that made the folder can
- * open it: the others' chmod fails, and once tried it is not tried again until the folder is made anew.
+ * The claims' folder, made if it is not there. Every app writes in it, each as its own user, so it is opened as /tmp is
+ * (1777, sticky: anyone writes, only a file's owner removes it); only the app that made the folder can open it. A link
+ * in its place is no folder. -> null or the code
  */
-let opened = false;
-function folder() {
-    let made = false;
-    try { fs.mkdirSync(DIR); made = true; } catch (e) { if (e.code !== 'EEXIST') throw e; }
-    if (opened && !made) return;
-    opened = true;
-    try { fs.chmodSync(DIR, 0o1777); } catch (e) { /* another app's folder: it opens it */ }
+const folder = () => Plain.folder(DIR, 0o1777, { any: true });
+/** The names in it; none when it is a link, or full of hundreds. */
+function namesIn() {
+    try { const st = fs.lstatSync(DIR); return st.isDirectory() && st.size <= DIR_MAX ? fs.readdirSync(DIR) : []; } catch (e) { return []; }
 }
+const readIn = (name) => Plain.parse(Plain.read(path.join(DIR, name), FILE_MAX, { folder: true }).buf) || {};
 
 class HudClaim {
     constructor(id, log) {
@@ -56,7 +53,7 @@ class HudClaim {
         this.log = log;
         this.file = path.join(DIR, id);
         this.timer = null;
-        this.failed = false;
+        this.skips = new Plain.Skips((code, n) => { if (log) log.warn('HUD claim: ' + (code ? 'not written: ' + code : 'written again, ' + n + ' left out')); });
     }
 
     hold(on) {
@@ -68,7 +65,7 @@ class HudClaim {
         } else {
             clearInterval(this.timer);
             this.timer = null;
-            try { writeWhole(this.file, JSON.stringify({ held: false, at: Date.now() }) + '\n'); } catch (e) { /* tmpfs gone */ }
+            this.skips.did(writeWhole(this.file, JSON.stringify({ held: false, at: Date.now() }) + '\n'));
         }
     }
 
@@ -76,48 +73,28 @@ class HudClaim {
     // written tells nothing: as the same start
     thisBoot() {
         if (fs.existsSync(this.file)) return true;
-        try { folder(); if (!fs.statSync(DIR).isDirectory()) return true; fs.accessSync(DIR, fs.constants.W_OK); return false; } catch (e) { return true; }
+        try { if (folder()) return true; fs.accessSync(DIR, fs.constants.W_OK); return false; } catch (e) { return true; }
     }
 
-    _touch() {
-        try {
-            folder();
-            writeWhole(this.file, JSON.stringify({ held: true, at: Date.now() }) + '\n');
-            this.failed = false;
-        } catch (e) {
-            if (!this.failed && this.log) this.log.warn('HUD claim: ' + e.message);
-            this.failed = true;
-        }
-    }
+    _touch() { this.skips.did(writeWhole(this.file, JSON.stringify({ held: true, at: Date.now() }) + '\n')); }
 
     static others(id) {
-        let names = [];
-        try { names = fs.readdirSync(DIR); } catch (e) { return []; }
         const now = Date.now();
-        return names.filter((n) => {
+        return namesIn().filter((n) => {
             if (n === id || n.endsWith(STANDING) || n.endsWith('.tmp')) return false;     // .tmp: a claim being written
             try {
-                const f = path.join(DIR, n);
-                return now - fs.statSync(f).mtimeMs < FRESH_MS && JSON.parse(fs.readFileSync(f, 'utf8')).held === true;
+                return now - fs.lstatSync(path.join(DIR, n)).mtimeMs < FRESH_MS && readIn(n).held === true;
             } catch (e) { return false; }
         });
     }
 
+    /** -> null, or the code when it had to be written and was not */
     static standing(id, on) {
-        const f = path.join(DIR, id + STANDING);
-        try {
-            if (JSON.parse(fs.readFileSync(f, 'utf8')).on === !!on) return;
-        } catch (e) { /* not written yet */ }
-        try { folder(); writeWhole(f, JSON.stringify({ on: !!on }) + '\n'); } catch (e) { /* tmpfs gone */ }
+        return readIn(id + STANDING).on === !!on ? null : writeWhole(path.join(DIR, id + STANDING), JSON.stringify({ on: !!on }) + '\n');
     }
 
     static standingOn(id) {
-        let names = [];
-        try { names = fs.readdirSync(DIR); } catch (e) { return false; }
-        return names.some((n) => {
-            if (!n.endsWith(STANDING) || n === id + STANDING) return false;
-            try { return JSON.parse(fs.readFileSync(path.join(DIR, n), 'utf8')).on === true; } catch (e) { return false; }
-        });
+        return namesIn().some((n) => n.endsWith(STANDING) && n !== id + STANDING && readIn(n).on === true);
     }
 }
 

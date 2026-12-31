@@ -285,6 +285,15 @@ async function serves() {
     w.mk().start(); w.l.more.took = { log: 10 }; fs.writeFileSync(lf, 'after\n'); w.run(2); await wait(60); w.run(1); ok(read(lf) === 'after\n', '6 begun anew beside a wish that was served before: nothing is brought, nothing deleted'); w.l.more.took = {};
     ok(!w.d.mapsTheirs(), '6 the map log is our uploader\'s'); w.l.more.maps = 1; w.run(1); await wait(20); w.run(1); ok(w.d.mapsTheirs() && fs.existsSync(path.join(w.shm, 'cat-clusters', 'maps.gz')) && w.mapsDone === 0, '6 ... until Cat Link asks for it'); w.l.more.took = { maps: 1 }; w.run(2); ok(w.mapsDone === 1, '6 the helper hears that it is kept only then');
     w.l.more.took = { log: 10 }; ['', '.1', '.send'].forEach((x) => { try { fs.unlinkSync(lf + x); } catch (e) { /* none */ } }); w.l.more.log = 11; w.run(1); await wait(20); w.run(1); ok(w.state().log.n === 11 && w.state().log.bytes === 0, '6 no log: 0 bytes, no throw');
+    // another app has put something that can't be taken away at the temporary name: nothing is lost, nothing is said to be there, and it goes on when it can
+    const cc = path.join(w.shm, 'cat-clusters'), block = (n) => { const d = path.join(cc, '.' + n + '.' + process.pid + '.tmp'); fs.mkdirSync(d); fs.writeFileSync(path.join(d, 'x'), 'x'); return () => { fs.unlinkSync(path.join(d, 'x')); fs.rmdirSync(d); }; };
+    fs.writeFileSync(lf, 'kept\n'); w.l.more.took = {}; w.l.more.log = 12; w.trip = true; w.run(1); w.trip = false;
+    const free = block('state'), n0 = w.lines.length; w.run(1); await wait(120); w.run(4); const none = !fs.existsSync(gz); free(); w.run(1);
+    ok(none && fs.existsSync(gz) && w.state().log && w.state().log.n === 12 && w.state().log.bytes === fs.statSync(gz).size && zlib.gunzipSync(fs.readFileSync(gz)).toString() === 'kept\n', '6 the log can\'t be put there: again each second, and there once it can', J([none, w.state().log]));
+    ok(w.lines.slice(n0).filter((l) => /state not written: ENOTEMPTY/.test(l)).length === 1 && w.lines.slice(n0).some((l) => /state written again, \d+ left out/.test(l)), '6 ... said once, with how many were left out', J(w.lines.slice(n0)));
+    const y = world().mk().start(); y.link(); y.run(1); fs.mkdirSync(path.join(y.shm, 'cat-clusters', '.handover.' + process.pid + '.tmp')); const hf = path.join(y.shm, 'cat-clusters', '.handover.' + process.pid + '.tmp', 'x'); fs.writeFileSync(hf, 'x');
+    y.d.give(); y.run(3); const before = read(path.join(y.shm, 'cat-clusters', 'handover.json')); fs.unlinkSync(hf); fs.rmdirSync(path.dirname(hf)); y.run(1); const after = read(path.join(y.shm, 'cat-clusters', 'handover.json'));
+    ok(before === null && after && JSON.parse(after).host === 'rec.example.test', '6 the handover can\'t be put there: again each second, and there once it can', J([before, after]));
 }
 
 /* ---------------- 7. the real parts stand still ---------------- */

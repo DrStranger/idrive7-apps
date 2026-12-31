@@ -30,7 +30,7 @@
  * The writer: the folder (CAT_HUD_EXTRAS_DIR for the tests, else /dev/shm/cat-clusters) made 0755 and checked before
  * each write: a folder (not a link) of this process's own user, its mode put back to 0755 (the app's umask may be 077);
  * another user's folder or no folder: nothing written, the code for the page, one log line. A write goes to
- * .<pid>.tmp in that folder, chmod 0644 (Maps on cluster runs as another user), then renamed over the file. At most
+ * .<pid>.tmp in that folder (plain_file.js: never through what another app has put there), chmod 0644 (Maps on cluster runs as another user), then renamed over the file. At most
  * once in 500 ms (a change in between waits for its end: the last one is written); while a camera shows, written again
  * every 1000 ms (a new t_mono: a rewrite up to 500 ms late still finds the file within its 1500 ms; a missed one does
  * not, and the camera leaves the HUD until the next write); the camera gone, one write with cam '' and then nothing (a
@@ -40,6 +40,7 @@
  * Plain Node 8 (the car's 8.16.2), core modules only.
  */
 const path = require('path');
+const Plain = require('./plain_file');
 
 const DIR = '/dev/shm/cat-clusters';
 const FILE = 'hud_extras.json';
@@ -91,6 +92,7 @@ class HudExtras {
         this.err = null;           // the last code, null: fine
         this.logged = Object.create(null);
         this.writes = 0;           // writes done (the tests and the budgets)
+        this.skipped = 0;          // writes left out since the app began
     }
 
     code() { return this.err; }
@@ -136,33 +138,14 @@ class HudExtras {
 
     _exists() { try { this.fs.lstatSync(this.file); return true; } catch (e) { return false; } }
 
-    /** The folder ours and a folder: made 0755 if missing; else the code why not. */
-    _dirOk() {
-        const fs = this.fs;
-        try { fs.mkdirSync(this.dir, 0o755); } catch (e) { if (!e || e.code !== 'EEXIST') return e && e.code || 'error'; }
-        let st;
-        try { st = fs.lstatSync(this.dir); } catch (e) { return e && e.code || 'error'; }
-        if (!st || typeof st.isDirectory !== 'function' || !st.isDirectory() || (typeof st.isSymbolicLink === 'function' && st.isSymbolicLink())) return 'notdir';
-        if (this.uid !== null && st.uid !== this.uid) return 'foreign';
-        try { if (((st.mode | 0) & 0o777) !== 0o755) fs.chmodSync(this.dir, 0o755); } catch (e) { return e && e.code || 'error'; }
-        return null;
-    }
-
     _write(fields, now) {
-        const why = this._dirOk();
+        const why = Plain.folder(this.dir, 0o755, { fs: this.fs, uid: this.uid });      // a folder, no link, ours: made 0755 if missing
         if (why) { this._fail(why); return; }
         const tmp = path.join(this.dir, '.' + this.pid + '.tmp');
         this.seq = (this.seq + 1) % 2147483648;
         const buf = bytes(fields, Math.floor(now), this.seq);
-        try {
-            this.fs.writeFileSync(tmp, buf);
-            this.fs.chmodSync(tmp, 0o644);
-            this.fs.renameSync(tmp, this.file);
-        } catch (e) {
-            try { this.fs.unlinkSync(tmp); } catch (x) { /* not there */ }
-            this._fail(e && e.code || 'error');
-            return;
-        }
+        const bad = Plain.write(this.file, tmp, buf, 0o644, { fs: this.fs });
+        if (bad) { this._fail(bad); return; }
         this.err = null;
         this.wrote = Object.assign({}, fields);
         this.at = now;
@@ -171,6 +154,7 @@ class HudExtras {
 
     _fail(code) {
         this.err = String(code || 'error');
+        this.skipped++;
         const t = this.mono();
         const last = this.logged[this.err];
         if (last !== undefined && t >= last && t - last < LOG_EVERY_MS) return;

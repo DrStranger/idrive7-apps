@@ -61,6 +61,7 @@
 const fs = require('fs');
 const net = require('net');
 const Waze = require('./waze');
+const Plain = require('./plain_file');
 
 const PATHS = {
     ctl: '/dev/shm/waze-on-cluster/ctl.sock',
@@ -416,15 +417,13 @@ class WocCtl {
         try {
             fs.stat(this.paths.patch, (e) => {
                 const inst = !e;
-                fs.readFile(this.paths.pending, 'utf8', (e2, txt) => {
-                    if (e2) { done(null, inst); return; }
-                    let m = null;
-                    try { m = JSON.parse(txt); } catch (x) { m = null; }
+                Plain.readLater(this.paths.pending, MAX_LINE, (r) => {
+                    const m = Plain.parse(r.buf);
                     if (!m || typeof m !== 'object') { done(null, inst); return; }
                     const mk = { action: str(m.action, 16), reason: str(m.reason, 120) };
                     if (typeof m.boot !== 'string' || !m.boot) { done(mk, inst); return; }       // no boot: in effect
                     fs.readFile(this.paths.boot, 'utf8', (e3, b) => done(!e3 && String(b).trim() === m.boot.trim() ? mk : null, inst));
-                });
+                }, { folder: true });
             });
         } catch (e) { done(null, null); }
     }

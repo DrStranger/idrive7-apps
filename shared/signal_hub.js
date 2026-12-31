@@ -15,7 +15,7 @@
  * watch: the first watch of an (interface, instance) waits for the rest of the turn (setImmediate): both engines'
  * Cars are made one after the other in one go, so their fields meet in ONE real signals.watch. Every value goes to
  * every watcher of that field, each in its own try: a handler that throws is logged once and the others still get
- * the value. pollMs: the smallest of the watchers'. Each watcher's object reads available / proxy / error live from
+ * the value. pollMs: the smallest of the watchers'. Each watcher's object reads available / lostAt / proxy / error live from
  * the real one (Car.carPresent() looks at available). A watch that comes after the start shares the same proxy:
  * fields new to it are subscribed on that proxy (signals.on), and its fields with a getter are read once for it
  * (the others got those values already). shutdown() counts: the real subscription goes with the last watcher (the
@@ -70,6 +70,7 @@ class SignalHub {
         sub.result = {
             iface,
             get available() { return !!(e.res && e.res.available); },
+            get lostAt() { return e.res && typeof e.res.lostAt === 'number' ? e.res.lostAt : null; },
             get proxy() { return e.res ? e.res.proxy : null; },
             get error() { return e.res ? e.res.error : null; },
             shutdown: () => this._release(e, sub),
