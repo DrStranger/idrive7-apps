@@ -589,11 +589,12 @@ async function checkApp(w) {
     w.cl.mode = 'hold';
     const id = await w.upload([p1, p2], 'NoteCanary из приложения\nи вторая строка'), j = await w.jobOf(id);
     await until(() => w.cl.reads().length === reads + 1, 'the request of the app\'s paper');
-    await until(() => !up().length, 'the hand-over goes once the bridge has its copies');
-    is([j.u, j.pages.map((p) => [p.f, p.mid, p.kind]), j.at, j.note, w.ups(), (await w.app('papers')).waiting], [[], [[null, null, 'photo'], [null, null, 'photo']], at, 'NoteCanary из приложения и вторая строка', [id], [{ id, state: 'waiting', text: null, sentText: when(at), pages: 2 }]],
-        '6 two pages and «send»: one job of the bridge with no message of Telegram behind it; the hand-over goes, its id is kept; the app has a row');
+    await until(() => w.jobs().find((x) => x.up === id).pages.every((p) => p.name), 'the bridge has its copies');
+    const ours = [id + '-1.jpg', id + '-2.jpg', id + '.json'];
+    is([j.u, j.pages.map((p) => [p.f, p.mid, p.kind]), j.at, j.note, w.ups(), (await w.app('papers')).waiting], [[], [[null, null, 'photo'], [null, null, 'photo']], at, 'NoteCanary из приложения и вторая строка', [], [{ id, state: 'waiting', text: null, sentText: when(at), pages: 2 }]],
+        '6 two pages and «send»: one job of the bridge with no message of Telegram behind it; the app has a row');
     const twice = [await w.send(id, 2, null), await w.page(id, 1, jpg('toll-9'))];
-    is([twice.map((r) => [r.status, r.json]), jobsOf(id).length, up()], [[[200, { ok: true, id, known: true }], [200, { ok: true, known: true }]], 1, []], '6 ... «send» and a page once more: known, nothing new');
+    is([twice.map((r) => [r.status, r.json]), jobsOf(id).length, up()], [[[200, { ok: true, id, known: true }], [200, { ok: true, known: true }]], 1, ours], '6 ... «send» and a page once more: known, nothing new; our copy stands until the paper is read');
     w.cl.mode = null;
     await w.again();
     const a = await w.done(id), n = a.n, q = w.cl.reads()[reads + 1], names = [n + '-1.jpg', n + '-2.jpg'], card = 'SellerCanary Putevi';
@@ -637,9 +638,8 @@ async function checkApp(w) {
     w.cl.mode = 'hold';
     const reads1 = w.cl.reads().length, say1 = upId(), r1 = await w.post('say', { id: pid, say: say1, text: 'пробег 9000 заново' });
     await until(() => w.cl.reads().length === reads1 + 1, 'the request of his words');
-    await until(() => !up().length, 'the hand-over of his words goes too');
     const hold = await of();
-    is([r1.status, r1.json, hold.busy, (await w.app('papers')).waiting, up()], [201, { ok: true }, 'Перечитываю', [], []], '6 his words: taken, the paper says that it is being read again');
+    is([r1.status, r1.json, hold.busy, (await w.app('papers')).waiting, up()], [201, { ok: true }, 'Перечитываю', [], [say1 + '.json']], '6 his words: taken, the paper says that it is being read again');
     w.cl.mode = null;
     await w.again();
     const c = await w.done(say1), qc = w.cl.reads().pop(), now1 = await of();
@@ -673,11 +673,20 @@ async function checkApp(w) {
     // a picture that the bridge refuses: said in the chat with the app's words, a row that says why
     const huge = jpg('huge-1'), asked = w.cl.reqs.length, at3 = NOW;
     huge.writeUInt16BE(9000, 9);
-    const id3 = await w.upload([huge]), words = 'слишком большая картинка';
+    const id3 = await w.upload([huge], 'снято издалека'), words = 'слишком большая картинка';
     await w.toldOf('Документ из приложения не прочитан: ' + words);
     await until(() => !up().length, 'the hand-over of a paper that failed goes too');
     is([jobsOf(id3).map((x) => [x.state, x.why, x.bills]), (await w.app('papers')).waiting, w.cl.reqs.length - asked, w.ups().indexOf(id3) >= 0], [[['failed', 'pixels', 0]], [{ id: id3, state: 'failed', text: words, sentText: when(at3), pages: 1 }], 0, true],
         '6 a picture of 9000 pixels: not asked, said in the chat with the app\'s words, the row says why');
+    const lost = (await w.get('/ui/api/papers')).json.unread, n3 = jobsOf(id3)[0].n;
+    is([lost, (await appReq(w.srv.port, w.key, 'GET', 'paper?f=' + n3 + '-1.jpg')).buf.equals(huge)], [[{ id: n3 + '-1', sentText: when(at3), why: words, note: 'снято издалека', pages: [{ href: '/ui/papers/' + n3 + '-1.jpg', pdf: false }] }], true], '6 ... and the picture itself is on the site until he deletes it');
+    // another one, without words; the app deletes it by its own id
+    const id5 = await w.upload([huge]), unread = async () => ((await w.get('/ui/api/papers')).json.unread || []).length;
+    await until(async () => await unread() === 2, 'the second one');
+    await checkTypes(w, 'papers that could not be read');
+    const n5 = jobsOf(id5)[0].n, gone5 = await w.post('delete', { id: id5 });
+    await until(() => { NOW += MIN; return !jobsOf(id5).length && !pile().some((x) => x.indexOf(n5 + '-') === 0); }, 'the bridge forgets it');
+    is([gone5.status, await unread(), list(w.file('papers', 'unread')).filter((x) => parseInt(x, 10) === n5), told().gone.indexOf(n5) >= 0], [200, 1, [], true], '6 ... one that could not be read deleted in the app by the upload\'s id: it is gone on both sides');
 
     // no chat bound: read all the same, the row becomes the paper, nothing is said
     await RC.formPost(w.srv, '/tg/unbind', {});

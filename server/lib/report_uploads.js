@@ -60,7 +60,7 @@ const MiB = 1024 * 1024, DAY = 86400000;
 const MAX = Object.freeze({ pages: 10, jpeg: 4 * MiB, pdf: 15 * MiB, note: 500 });
 const LIMITS = Object.freeze({ upDayMax: 30, saidDayMax: 60, upWaitMax: 20, upRoomBytes: 256 * MiB, upRoomFiles: 400, upSpare: 512 * MiB, upKnownMax: 2000 });
 const ORPHAN_MS = DAY;              // pages that no «send» followed
-const NEVER_MS = 14 * DAY;          // something said that the bridge never made a job of
+const NEVER_MS = 14 * DAY;          // words that the bridge never made a job of
 const FAILED_MS = 7 * DAY;          // a row of a paper that could not be read
 const KNOWN_MS = 60 * DAY;
 const ROWS_MAX = 40;
@@ -89,7 +89,7 @@ function make(o) {
     const { cfg, log, rs, store, text } = o;
     const L = {};
     Object.keys(LIMITS).forEach((k) => { L[k] = isNum(cfg[k]) ? cfg[k] : LIMITS[k]; });
-    let open = new Map();               // id -> { at, n, of, k, say }: the manifests on the disk (at: its «send», n: its pages, of: the paper it is for, k: which of that photo's, say: something said, told: when he said it)
+    let open = new Map();               // id -> { at, n, of, k, say }: the manifests on the disk (at: its «send», n: its pages, of: the paper it is for, k: which of that photo's, aloud: about a record that was said, say: something said, told: when he said it)
     let done = new Map();               // id -> { at, say, bad }: uploads.json
     let loaded = false, loading = null, warnAt = -Infinity;
 
@@ -98,7 +98,7 @@ function make(o) {
     /** What a manifest says of its paper; one that cannot be read counts by its file's time (the bridge makes a failed job of it). */
     async function entry(m, pages) {
         const v = (await rs.upRead(m.id)).value, good = !!v && typeof v === 'object' && isNum(v.at) && v.at > 0 && Array.isArray(v.pages);
-        return good ? { at: v.at, n: Math.min(v.pages.length, MAX.pages), of: Number.isSafeInteger(v.of) ? v.of : null, k: v.k, say: !!v.say, told: v.say && isNum(v.say.at) ? v.say.at : null } : { at: Math.round(m.mtime), n: Math.min(pages.filter((p) => p.id === m.id).length, MAX.pages), of: null };
+        return good ? { at: v.at, n: Math.min(v.pages.length, MAX.pages), of: Number.isSafeInteger(v.of) ? v.of : null, k: v.k, aloud: v.said === true, say: !!v.say, told: v.say && isNum(v.say.at) ? v.say.at : null } : { at: Math.round(m.mtime), n: Math.min(pages.filter((p) => p.id === m.id).length, MAX.pages), of: null };
     }
 
     /** Both lists as the disk has them. -> false while the folders or uploads.json cannot be used (said at most once a minute). */
@@ -244,7 +244,7 @@ function make(o) {
                 if (missing.length) return no('no_pages', { missing });
                 if (n > 1 && pages.some((p) => p.ext === 'pdf')) return no('bad_upload');
                 const at = cfg.now(), was = open.get(id);
-                open.set(id, { at, n, of: to && to.n, k: to && to.k });
+                open.set(id, { at, n, of: to && to.n, k: to && to.k, aloud: !!to && !!to.said });
                 try {
                     // (the bridge reads how the paper stands when it comes to the job: that is there first)
                     if (to) await o.tell();
@@ -321,12 +321,16 @@ function make(o) {
         if (!(await load())) return;
         const over = new Map();
         for (const j of jobs) {
-            if (!j.up || !open.has(j.up) || over.has(j.up) || j.state === 'new') continue;
+            if (!j.up || !open.has(j.up) || over.has(j.up)) continue;
+            const mine = open.get(j.up);
+            // (his words about a record that was said are kept in no second place: they go as soon as the bridge has them, VOICE.md)
+            if (mine.aloud && !mine.n && j.named) { over.set(j.up, j); continue; }
+            if (j.state === 'new') continue;
             // read is not filed yet: ours go when the records stand on the disk
             if (j.state === 'read' && !j.say && !(await o.settled(j))) continue;
             // it could not be read, and the phone has forgotten it: its pages are put aside first, until he deletes them
             if (j.state === 'failed' && !j.say && j.why !== 'del' && !(await o.gone()).has(j.n)) {
-                try { await rs.upAside(j.n, { up: j.up, at: open.get(j.up).at, why: j.why, note: j.note, of: j.fix ? j.root : null }); } catch (e) {
+                try { await rs.upAside(j.n, { up: j.up, at: mine.at, why: j.why, note: mine.aloud ? null : j.note, of: j.fix ? j.root : null }); } catch (e) {
                     log.warn('report_papers', { kind: 'upload', result: 'error', reason: codeOf(e) });
                     continue;                                            // the hand-over stays where it is
                 }
@@ -359,9 +363,9 @@ function make(o) {
         for (const id of left) { await rs.upDrop(id); open.delete(id); }
         // pages that no «send» followed
         for (const p of files.pages) if (!here.has(p.id) && !done.has(p.id) && now - p.mtime > ORPHAN_MS) await rs.upRemove(p.name);
-        // something said that the bridge never made a job of. (A paper stays: there is no other copy of it)
+        // words that the bridge never made a job of. (Pages stay: there is no other copy of them)
         if (r.ok) {
-            const taken = new Set(r.list.map((j) => j.up).filter(Boolean)), never = Array.from(open.keys()).filter((id) => open.get(id).say && !taken.has(id) && now - open.get(id).at > NEVER_MS);
+            const taken = new Set(r.list.map((j) => j.up).filter(Boolean)), never = Array.from(open.keys()).filter((id) => !open.get(id).n && !taken.has(id) && now - open.get(id).at > NEVER_MS);
             if (never.length) await drop(never, 'old');
         }
         const keep = listOf(done).filter((x) => now - x.at <= KNOWN_MS);

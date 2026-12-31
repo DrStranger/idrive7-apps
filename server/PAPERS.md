@@ -145,7 +145,7 @@ folder: it writes, renames and removes nothing in it.
   id into `papers/uploads.json` and only then removes the manifest and the pages (`handed`, before and after the new jobs of every look at `out/papers.json`). When it has failed, the pages go first into `papers/unread/<n>-<i>.<ext>` with `<n>.json` (when, why, his note):
   «Документы» on the site shows them under «Не прочитано» until he deletes them there, with «удали» in the chat or by the upload's id in the app (APP.md). Until the manifest is gone the bridge never cuts that job
   (`tidy`): a manifest without a job means «never taken», so nothing is taken twice and nothing paid twice, but for a list of the bridge that was lost («A broken list»). A crash on either side leaves files that the next look or sweep
-  removes; pages that no «send» followed go after 24 hours. A paper that the bridge never took stays; something said that it never took goes after 14 days.
+  removes; pages that no «send» followed go after 24 hours. A paper that the bridge never took stays; words that it never took go after 14 days. His words about a record that was said go as soon as the bridge has the job, as before (VOICE.md).
 - **The bounds.** At most 20 jobs of the app wait (of the 200); the manifests past that stay where they are, and the receiver refuses new papers. The month has one limit for
   the app and the chat, `RECV_CLAUDE_USD`; once it is reached the receiver takes no new paper from the app (by `status.json`), and the phone keeps it until the next month. In the chat the limit is told only when a photo from there waits too.
   His words and added pages from the app count as papers in all of this.

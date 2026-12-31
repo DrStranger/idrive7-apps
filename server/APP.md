@@ -286,7 +286,7 @@ An empty account, a model that is not there: the paper **is** taken and waits li
 | changes by hand (`paper/ok`, `set`, `say`, `delete`, `me`, `health/mark`) | 60 a minute a phone; in memory |
 | `tg/in/up` | 256 MiB and 400 files |
 | free disk | `RECV_MIN_FREE` + 512 MiB |
-| pages that no «send» followed / something said that the bridge never took | removed after 24 hours / after 14 days; a paper stays until it is read or he deletes it |
+| pages that no «send» followed / words that the bridge never took | removed after 24 hours / after 14 days; a paper stays until it is read or he deletes it |
 | Claude | 3 billed requests a paper; the month under `RECV_CLAUDE_USD`, one limit for the app and the bot |
 | the list of all papers (`papers/index.json`) | 28 MiB; corrections by hand stop at 20 MiB, so a new paper always has room |
 | a known id / a failed row | 60 days / 7 days |

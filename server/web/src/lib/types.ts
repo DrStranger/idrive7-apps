@@ -513,7 +513,7 @@ export type Papers = {
   /** newest first */
   papers: Paper[];
   /** photos of the phone app that could not be read; absent: none */
-  unread?: { id: string; sentText: string; why: string; note: string | null; pages: Paper['pages'] }[];
+  unread?: { id: string; sentText: string; why: string; note: string | null; pages: { href: string; pdf: boolean }[] }[];
 };
 
 export type Tg = {
