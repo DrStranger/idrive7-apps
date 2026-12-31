@@ -171,6 +171,7 @@ const S = {
         await r.idle(20); await r.parked(4); ok(r.o.link.view.offer === false && await r.press('link', 'take', true) === 'gone', 'press: nothing to take before he hands over');
         ok(await r.press('cc', 'give', true) === null, 'press: parked, no trip: handed over');
         await r.parked(30);
+        ok(JSON.parse(fs.readFileSync(path.join(r.b.shm, 'cat-link', 'state.json'), 'utf8')).asks.rec === false, 'press: and we do not ask for it');
         ok(r.o.link.view.offer === true && !r.o.cc.given.length && !r.o.link.view.holds.rec, 'press: half a minute later, nobody has pressed here: nothing has moved', r.o.cc.given.join());
         ok(await r.press('link', 'take', true) === null, 'press: «Take over»'); await r.parked(5);
         ok(r.o.cc.given.join() === 'rec' && r.o.link.view.holds.rec === true && r.o.link.view.offer === false, 'press: now the recording is here, within 5 s');
@@ -452,9 +453,9 @@ const MUTANTS = [
     ['grant.js', 'the switch after a «no» does nothing', 'if (this.answer(true)) this.wish = false;', '', 'alone'],
     ['grant.js', 'the port left out', "(isInt(o.port) && o.port !== 443 ? ':' + o.port : '')", "''", 'address'],
     ['grant.js', 'pieces said for trips', 'waiting: t.waiting || 0', 'waiting: this.parts.recorder.store.stats().unsentSegs', 'room'],
-    ['adopt.js', 'a new key at each hand-over', 'addressOf(there) !== h.host', 'there.host !== h.host', 'address'],
+    ['grant.js', 'the path left out', "(typeof o.prefix === 'string' ? o.prefix : '')", "''", 'address'],
     ['facts.js', 'waits for a server file that nobody reads', 'u.up._started === true && ', '', 'alone'],
-    ['facts.js', 'erased in silence', 'w.erased = l.segs > 0 ?', 'w.erased = false ?', 'room'],
+    ['diary.js', 'erased in silence', 'l.segs += more; l.trips += trips;', '', 'room'],
     ['facts.js', 'no word before it', 'st.bytes >= LOW * st.capEff', 'false', 'room'],
     ['diary.js', 'the day of the loss forgotten', "lost: this.lost }", '}', 'room'],
     ['lines.js', 'the old way after the two minutes', "L('give2')", "L('retake')", 'late'],
