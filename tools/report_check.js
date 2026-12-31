@@ -1599,7 +1599,7 @@ async function checkOneWriter() {
     // ... and a paper from the phone app, handed over as the receiver does it (report_uploads.js): the bridge reads it out of tg/in/up and
     // has Claude read it, with both folders read-only; no chat is bound
     const d2 = tmpDir(), tg2 = path.join(d2, 'tg'), upDir = path.join(tg2, 'in', 'up'), upId = 'ab'.repeat(16);
-    const shot = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, 900 >> 8, 900 & 255, 1200 >> 8, 1200 & 255, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]), crypto.randomBytes(3000)]);
+    const shot = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, 900 >> 8, 900 & 255, 1200 >> 8, 1200 & 255, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1, 0xff, 0xda, 0, 8, 1, 1, 0, 0, 63, 0]), crypto.randomBytes(3000).map((x) => (x === 0xff ? 0 : x)), Buffer.from([0xff, 0xd9])]);
     const claude = { reads: 0, server: null };
     claude.server = http.createServer((req, res) => {
         const parts = [];
