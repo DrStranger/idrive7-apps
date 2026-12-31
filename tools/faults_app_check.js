@@ -15,6 +15,7 @@
  *   7. the hand-off: what is written, what is believed of what comes back, and that none of it can send anything
  *   8. every page in both languages: sizes, glyphs, nothing cut, nothing over another, targets
  *   9. app.json      10. a car that is not awake, units that were not heard, a head unit that stands still
+ *   11. what comes or goes while the page is open: the ignition, a defect, the clock, another app, a unit's type
  * The gate and the bytes of a clear, condition by condition: tools/faults_clear_check.js. Exit 1 on any failure.
  */
 const fs = require('fs');
@@ -169,12 +170,12 @@ function look(w, name, o) {
         eq(w.car.sent.length, 6, 'open for 20 minutes: nothing is polled');
         ok(w.has(/^Так было сегодня в \d\d:\d\d\. Что сейчас, неизвестно\.$/) && sums(w, 2, 4, true) && !w.has(/есть сейчас|сейчас нет|сейчас$/), 'and the list has become one of before', w.all());
         await w.tap('read', 6000);
-        eq(w.car.sent.slice(6), READ, 'Check again: one read, the types are known');
+        eq(w.car.sent.slice(6), READ.concat(IDENT), 'Check again: one read, and the types anew: a unit may have been replaced');
         await w.closePage();
         await w.run(20 * 60000);
-        eq(w.car.sent.length, 7, 'closed again: nothing');
+        eq(w.car.sent.length, 12, 'closed again: nothing');
         await w.openPage(6000);
-        eq(w.car.sent.slice(7), READ, 'opened again: read again by itself');
+        eq(w.car.sent.slice(12), READ, 'opened again: read again by itself, the types are known');
         /* moving */
         w.car.speed = 40;
         await w.run(1500);
@@ -491,7 +492,7 @@ function look(w, name, o) {
         ok(w.has(/^Есть 2 неисправности сейчас$/) && !w.targets().length && w.has(/Здесь только список/), 'without the touch page: the list and no button at all', w.all());
         w.car.sent.length = 0;
         await w.clicks.BTN_READ(); await w.run(6000);
-        eq(w.car.sent, READ, 'the bar\'s button reads');
+        eq(w.car.sent, READ.concat(IDENT), 'the bar\'s button reads');
         const first = w.all();
         ok(w.has(/^Страница 1 из 3$/), 'the pages are counted', w.all());
         w.clicks.BTN_PAGE(); await w.run(300);
@@ -681,12 +682,14 @@ function look(w, name, o) {
         const said = {};
         for (const [x, re] of [
             [{ link: 'off', at: 0 }, /^Расшифровки нет: сервер не привязан$/], [{ link: 'wait' }, /^Расшифровка придёт, когда у машины будет интернет$/], [{ link: 'late' }, /^Сервер пока не дал расшифровку, спрошу ещё раз$/], [{ link: 'refused' }, /^Сервер не принял этот список$/],
-            [{ link: 'refused', at: at - 1 }, /^Расшифровка придёт, когда у машины будет интернет$/], [{ link: 'refused', none: { '99:E1A2B3': 'bmw' } }, /^Этого кода нет и у BMW$/],
+            [{ link: 'refused', at: at - 1 }, /^Расшифровки нет: их приносит Cat Clusters$/], [{ link: 'refused', none: { '99:E1A2B3': 'bmw' } }, /^Этого кода нет и у BMW$/],
             [{ link: 'done', none: { '99:E1A2B3': 'soon' } }, /^Сервер ищет, что это значит$/], [{ link: 'done', none: { '99:E1A2B3': 'held' } }, /^Расшифровка придёт позже$/], [{ link: 'done', none: { '99:E1A2B3': 'many' } }, /^У BMW для этого кода несколько описаний$/],
             [{ link: 'done', none: { '99:E1A2B3': 'server' } }, /^Твой сервер не знает этого кода$/], [{ link: 'done' }, /^Твой сервер не знает этого кода$/], [{ link: 'done', none: { '99:E1A2B3': 'erase' } }, /^Твой сервер не знает этого кода$/],
-            [{ link: 'done', at: at - 1 }, /^Расшифровка придёт, когда у машины будет интернет$/], [{ link: 'done', none: { '99:E1A2B3': 'bmw' } }, /^Этого кода нет и у BMW$/], [{ link: 'off', at: 0, none: { '99:E1A2B3': 'bmw' } }, /^Этого кода нет и у BMW$/],
+            [{ link: 'done', at: at - 1 }, /^Расшифровки нет: их приносит Cat Clusters$/], [{ link: 'done', none: { '99:E1A2B3': 'bmw' } }, /^Этого кода нет и у BMW$/], [{ link: 'off', at: 0, none: { '99:E1A2B3': 'bmw' } }, /^Этого кода нет и у BMW$/],
         ]) { put(x); await w.run(4000); ok(w.has(re), 'the way is ' + JSON.stringify(x), w.all()); said[w.seen.map((t) => t.s).find((s) => re.test(s))] = true; }
-        eq(Object.keys(said).length, 9, 'nine different sentences');
+        eq(Object.keys(said).length, 10, 'ten different sentences (a word on an older list only, long after ours: nobody is there any more)');
+        w.model.handoff.opened(); put({ link: 'done', at: at - 1 }); await w.run(4000);
+        ok(w.has(/^Расшифровка придёт, когда у машины будет интернет$/), 'a word on an older list only, ours put out just now: it is on its way', w.all());
         put({ link: 'off', at: 0 }); await w.run(4000); await w.tap('e:99:E1A2B3', 300);
         ok(w.has(/Привяжи его в Cat Clusters: «Ещё», «Сервер»\./), 'not linked: and where to do it', w.all());
         put({ link: 'done', texts: { '99:E1A2B3': { ru: 'Выдуманный текст', sure: 'known', care: null, by: 'bmw' } } }); await w.run(4000);
@@ -939,6 +942,16 @@ function look(w, name, o) {
             await w4.tap('tolist');
             ok(w4.model.trouble === null || w4.model.shown, 'the list is still there');
             await w4.tap('read', 9000); look(w4, 'ignition_list', L);
+            // after a clear: gone, back, still there, not known, and a new one: five cards side by side
+            const wf = await opened({ lang });
+            wf.car.units.get(DSC).back = { '480A12': 0x28, FFFF02: 0xAF }; wf.car.onSend = (s) => { if (/ 14 /.test(s)) wf.car.units.get(BDC).read = 'silent'; };
+            await wf.tap('clear', 500); await hold(wf, 2100, 60000); look(wf, 'result_new', L);
+            const o = wf.model.result.out;
+            ok([o.gone, o.back, o.fresh || [], o.kept, o.unsure].every((l) => l.length), 'all five of them (' + lang + ')', o);
+            wf.car.speed = 50; await wf.run(1500); look(wf, 'result_new_before', L); wf.car.speed = 0; await wf.run(1500);
+            await wf.tap('tolist'); await wf.tap('more'); await wf.tap('history'); look(wf, 'history_new', L); await wf.tap('h:1'); look(wf, 'history_clear_new', L);
+            const wk = await opened({ lang, units: units() }); await wk.closePage(); await wk.run(3600000); await wk.openPage(9000); await wk.run(3 * 60000); wk.car.refuse = 'APP_REQUEST_TEMPORARILY_NOT_ACCEPTED';
+            await wk.tap('clear', 30000); look(wk, 'confirm_link', L);
             const w5 = await opened({ lang, path: 'soft' }); look(w5, 'list', { lang, path: 'soft' });
             const w6 = await opened({ lang, path: 'soft', units: [] }); look(w6, 'ignition', { lang, path: 'soft' });
             /* long names, many units, long texts */
@@ -1179,6 +1192,133 @@ function look(w, name, o) {
         eq(errors(w), [], 'no errors in the log');
     }
     part('10. not awake, not heard, standing still', b);
+
+    /* ---------------- 11. what comes or goes while the page is open ---------------- */
+    b = mark();
+    {
+        const X = require(path.join(APP, 'text.js')), says = (w, name, ...a) => w.texts().join(' ').indexOf(X.L(name, ...a).split('{')[0]) >= 0;
+        const reads = (w) => w.car.sent.filter((s) => /^DF 19/.test(s)).length;
+        const off = () => clean().map((u) => Object.assign(u, { read: 'silent' })), on = (w) => { w.car.units.forEach((u) => { u.read = 'ok'; }); w.car.speed = 0; w.car.rpm = 0; w.car.state = 7; };
+        /* the ignition: the page asks for it, and reads when it is on, but does not ask a sleeping car again and again */
+        for (const [name, o, act] of [['nobody answered', {}, null], ['the button was pressed with no speed known', { speed: null, rpm: null }, 'read']]) {
+            const w = await start(Object.assign({ units: off(), state: 5 }, o)); await w.openPage(9000); if (act) await w.tap(act, 9000);
+            const n = reads(w); await w.run(20 * 60000);
+            eq([reads(w) - n, says(w, 'ignition')], [0, true], name + ', the ignition stays off for 20 minutes: not one request more');
+            w.car.state = 3; await w.run(60000); w.car.state = 5; await w.run(60000);
+            eq(reads(w) - n, 0, '... nor when a door makes the car change its state');
+            on(w); await w.run(15000);
+            eq([reads(w) - n, says(w, 'ignition'), w.tick()], [1, false, true], '... it comes on: read by itself, once, and the answer is there');
+            await w.run(4 * 60000); eq(reads(w) - n, 1, '... and that was all');
+        }
+        {
+            const w = await start({ units: off(), state: 5 }); await w.openPage(9000); const n = reads(w);
+            w.car.state = 7; await w.run(20 * 60000);
+            eq([reads(w) - n, says(w, 'ignition')], [1, true], 'the ignition is on and still nobody answers: one more read, not a row of them');
+            w.car.state = 10; await w.run(1500); w.car.speed = 40; await w.run(3000);
+            ok(says(w, 'movingNote') && reads(w) - n <= 2, 'it drives off: says that it will check when the car stands', w.all());
+            w.car.units.forEach((u) => { u.read = 'ok'; }); w.car.speed = 0; await w.run(9000);
+            ok(w.tick() && !says(w, 'ignition'), '... and does', w.all());
+            const w2 = await start({ units: off(), state: 5 }); await w2.openPage(9000); await w2.closePage(); w2.car.sent.length = 0; on(w2); await w2.run(20 * 60000);
+            eq(w2.car.log.length && w2.car.sent.length, 0, 'the page closed meanwhile: nothing is sent');
+        }
+        /* the question that waits for the ignition goes on by itself, and with a list of its own */
+        const old = async (o) => { const w = await opened(o); await w.closePage(); await w.run(3600000); return w; };
+        {
+            const w = await old(); w.car.state = 5; w.car.speed = null; w.car.rpm = null; await w.openPage(3000); await w.tap('clear', 5000);
+            ok(says(w, 'no_speed') && !w.target('hold'), 'asked with the ignition off: it says to switch it on', w.all());
+            w.car.sent.length = 0; await w.run(60000); eq(w.car.sent, [], 'nothing is asked while it is off');
+            w.car.speed = 0; w.car.rpm = 0; w.car.state = 7; await w.run(12000);
+            ok(!says(w, 'no_speed') && !!w.target('hold') && says(w, 'saved'), 'it is on: the question is asked anew, its list read and saved', w.all());
+            eq([reads(w), writes(w.car.sent)], [1, []], '... with one read, and nothing that writes');
+            await w.run(4 * 60000); ok(!w.target('hold') && !!w.target('again'), 'and it goes stale as any other', w.all());
+            const m = await old(); await m.openPage(9000); m.car.speed = 5; m.car.sent.length = 0;
+            m.model.shown = Object.assign({}, m.model.shown, { old: true }); m.page.ask('all'); await m.run(3000);
+            ok(says(m, 'no_moving') && !m.target('hold') && !m.car.sent.length, 'asked while it rolls: stop first', m.all());
+            m.car.speed = 0; await m.run(12000); ok(!!m.target('hold') && !writes(m.car.sent).length, 'it stands: the question is back, nothing written', m.all());
+            const b2 = await old(); await b2.openPage(9000); await b2.run(3 * 60000); b2.car.refuse = 'APP_REQUEST_TEMPORARILY_NOT_ACCEPTED'; await b2.tap('clear', 30000);
+            const s = b2.car.log.length; await b2.run(60000);
+            ok(says(b2, 'no_link') && !!b2.target('again') && b2.car.log.length === s, 'the transport is busy: it says so, has the button to try again, and does not go on by itself', b2.all());
+            b2.car.refuse = null; if (b2.target('again')) await b2.tap('again', 12000); ok(!!b2.target('hold'), '... which does', b2.all());
+        }
+        /* the unit's own word on an entry that is opened is what the page says, and what the question warns of */
+        for (const [was, now] of [[0x28, 0x2F], [0x2F, 0x28]]) {
+            const w = await opened({ units: clean().map((u) => (u.a === DSC ? { a: DSC, type: '0A0B29', dtcs: { FFFF01: was }, records: { FFFF01: { counters: [1, 7], record: [1, 2] } } } : u)) }), last = w.model.real.last();
+            w.car.units.get(DSC).dtcs.FFFF01 = now; await w.run(20000);
+            if (was === 0x28) await w.tap('past', 300);
+            await w.tap('e:41:FFFF01', 3000);
+            eq([says(w, 'whatNow'), says(w, 'whatWas')], [now === 0x2F, now === 0x28], 'an entry of 0x' + was.toString(16) + ' that its unit now gives as 0x' + now.toString(16) + ': the page says what the unit says');
+            await w.tap('master', 300); await w.tap('clear', 1000);
+            eq([!!w.target('hold'), says(w, 'danger', X.L('ofBrakes'))], [true, now === 0x2F], '... and the question warns of the brakes only when it is there');
+            ok(w.model.real.last() === last && last.list[0].st === was, '... the read that a clear goes by is as it was read');
+            await w.tap('back'); await w.tap('back'); if (w.target('back')) await w.tap('back');
+            ok(w.has(now === 0x2F ? /^Есть 1 неисправность сейчас$/ : NONE_NOW) && w.tick() === (now === 0x28), '... and so does the first page', w.all());
+            const o = await opened({ units: clean().map((u) => (u.a === DSC ? { a: DSC, type: '0A0B29', dtcs: { FFFF01: was }, records: { FFFF01: { counters: [1, 7], record: [1, 2] } } } : u)) });
+            o.car.speed = 20; await o.run(1500); o.car.speed = 0; await o.run(1500); o.car.units.get(DSC).dtcs.FFFF01 = now;
+            if (was === 0x28) await o.tap('past', 300);
+            await o.tap('e:41:FFFF01', 3000);
+            ok(!says(o, 'whatNow') && !says(o, 'whatWas') && o.model.shown.list[0].st === was, 'in a list of before it stays what it was at that check', o.all());
+        }
+        /* a new defect after a clear is not «done» */
+        for (const [a, where] of [[DSC, 'the same unit'], [EPS, 'another unit']]) {
+            const w = await opened({ units: clean().map((u) => (u.a === DSC ? { a: DSC, dtcs: { FFFF01: 0x28 }, back: a === DSC ? { FFFF02: 0xAF } : {} } : u)) });
+            if (a !== DSC) w.car.onSend = (s) => { if (/ 14 /.test(s)) w.car.units.get(a).dtcs = { FFFF02: 0x2F }; };
+            await w.tap('clear', 500); await hold(w, 2100, a === DSC ? 60000 : 100); if (a !== DSC) { w.car.units.get(a).back = { FFFF02: 0x2F }; w.car.units.get(a).dtcs = { FFFF02: 0x2F }; await w.run(60000); }
+            ok(w.model.result && w.model.result.out.back.length === 0 && says(w, 'backNote') && w.texts().indexOf(X.L('done')) < 0, 'another code is there right after the clear, in ' + where + ': said, and not «Готово»', w.all());
+            await w.tap('tolist'); await w.tap('more'); await w.tap('history'); await w.tap('h:1');
+            ok(says(w, 'backNoteThen'), '... the history says it too', w.all());
+        }
+        {
+            const w = await opened({ units: clean().map((u) => (u.a === DSC ? { a: DSC, dtcs: { FFFF01: 0x28 }, back: { FFFF02: 0x28 } } : u)) });
+            await w.tap('clear', 500); await hold(w, 2100, 60000);
+            ok(w.texts().indexOf(X.L('done')) >= 0 && !says(w, 'backNote'), 'another code that is not there now: no alarm', w.all());
+        }
+        /* «erased a short time ago»: not after a refusal, and whatever the clock does */
+        {
+            const w = await opened({ units: clean().map((u) => (u.a === DME ? { a: DME, dtcs: { A1B2C3: 0x28 }, clear: 0x22, session: 0x12 } : u)) });
+            await w.tap('past', 300); await w.tap('e:18:A1B2C3', 2000); await w.tap('master', 200); await w.tap('clear', 500); await hold(w, 2100, 60000);
+            ok(w.model.result.run.sent > 0 && !w.model.result.run.done.length, 'the engine refuses the clear sent to it alone'); await w.tap('tolist', 500);
+            ok(!says(w, 'erasedLine') && w.has(NONE_NOW) && w.tick(), '... then nothing was erased, and the first page does not say so', w.all());
+        }
+        for (const [ms, name] of [[0, 'the clock stands right'], [3 * 3600000, 'the clock is set 3 h ahead'], [3 * 365 * 86400000, 'the clock is set 3 years ahead'], [-3600000, 'the clock is set an hour back']]) {
+            const w = await opened({ units: clean().map((u) => (u.a === DME ? { a: DME, dtcs: { A1B2C3: 0x28 } } : u)) });
+            await w.tap('clear', 500); await hold(w, 2100, 60000); await w.tap('tolist', 500);
+            T.setWall(ms); await w.run(1000); await w.tap('read', 9000);
+            ok(w.has(new RegExp('^' + X.L('erased') + '$')) && !w.has(NONE_NOW), name + ' after a clear: a minute later it is still «erased», not «no defects»', w.all());
+            await w.tap('more'); await w.tap('history'); ok(!w.has(/^Неисправностей не было$/), '... in the history too', w.all()); await w.tap('back'); await w.tap('back');
+            await w.run(31 * 60000); await w.tap('read', 9000);
+            ok(w.has(NONE_NOW) && w.tick(), '... and half an hour later it is «no defects»', w.all());
+            T.setWall(0);
+        }
+        /* an entry whose question the transport turned away */
+        {
+            const w = await opened({ units: clean().map((u) => (u.a === DME ? { a: DME, type: '0A0B12', dtcs: { FFFF01: 0x2F }, records: { FFFF01: { counters: [1, 7], record: [1, 2, 3] } } } : u)) });
+            w.car.refuse = 'APP_REQUEST_REJECTED'; await w.tap('e:18:FFFF01', 500); await w.tap('master', 500);
+            const n = w.car.log.length; await w.run(60000);
+            ok(w.car.log.length - n >= 3 && w.car.log.length - n <= 5, 'the transport turns an entry\'s question away for a minute: asked again every 15 s, no faster', w.car.log.length - n);
+            w.car.refuse = null; await w.run(16000);
+            ok(w.has(/^01 07$/) && w.has(/^01 02 03$/), '... and it is answered when the transport is free', w.all());
+        }
+        /* the example, closed while it loads */
+        {
+            const w = await start({ units: clean(), speed: null }); await w.openPage(3000); await w.tap('example', 300); await w.closePage(); await w.run(20000); w.car.speed = 0; await w.run(3600000);
+            w.car.sent.length = 0; await w.openPage(9000);
+            ok(w.model.demo === null && reads(w) === 1 && w.tick(), 'the page closed while the example loads: the next time it is the car', w.all());
+            const k = await start({ units: clean(), speed: null }); await k.openPage(3000); await k.tap('example', 300); await k.closePage(); await k.openPage(9000);
+            ok(k.model.demo !== null && !k.car.sent.length, 'closed and opened at once: the example goes on', k.all());
+        }
+        /* a unit was replaced */
+        {
+            const d = dirs(), w = await opened(Object.assign({ units: clean([{ a: BDC, type: '0A0B40', dtcs: { FFFFF1: 0x2F } }]) }, d)), type = (v) => v.model.shown.units.find((u) => u.a === BDC).type;
+            w.car.units.get(BDC).type = '0A0B41'; await w.tap('read', 9000); eq(type(w), '0A0B41', '«Check again»: the type of the unit that is there now');
+            w.car.units.get(BDC).ident = 'silent'; await w.tap('read', 9000); eq(type(w), '0A0B41', '... one that does not say it: the kept one stays');
+            w.car.units.get(BDC).ident = 'ok'; w.car.units.get(BDC).type = '0A0B42'; w.car.sent.length = 0;
+            const v = await world(Object.assign({ lang: 'ru', car: w.car }, d)); await v.openPage(9000);
+            eq([type(v), w.car.sent], ['0A0B42', READ.concat('40 22 F1 50')], 'a new run of the app asks once by itself');
+            await v.closePage(); w.car.sent.length = 0; await v.openPage(9000); eq(w.car.sent, READ, '... once');
+            eq([w, v].map((q) => errors(q).length), [0, 0], 'no errors in the log');
+        }
+    }
+    part('11. what comes or goes while the page is open', b);
     console.log(passed + ' ok, ' + failed + ' failed');
     process.exit(failed ? 1 : 0);
 })().catch((e) => { console.log('FAIL the check itself: ' + (e && e.stack || e)); process.exit(1); });

@@ -27,8 +27,14 @@ const NOW_MS = 5 * 60000;
 const SETTLE_MS = 1500;
 /** A unit checks some things only while driving, so an empty list this soon after a clear is not yet «no defects». */
 const ERASED_MS = 30 * 60000;
-/** Reasons of link.js that pass by themselves: nothing was sent. */
-const LATER = ['page', 'busy', 'speed', 'moving', 'asleep'];
+/** Reasons of link.js that pass by themselves: nothing was sent. 'link' (another app had the transport): asked again no sooner than LINK_MS after it. */
+const LATER = ['page', 'busy', 'speed', 'moving', 'asleep', 'link'], LINK_MS = 15000;
+/** Reasons why a read gave no list that end when the driver switches the ignition on: it is read again by itself then. */
+const TILL_ON = ['nobody', 'speed', 'asleep'];
+/** Ready to drive (condition.js); the units get so many beats to wake up after the ignition came on. */
+const READY = 10, WAKE_BEATS = 3;
+/** What is in the way of an open question and goes by itself: when it is gone the question is asked anew, with a new read. */
+const PASSES = ['speed', 'moving', 'asleep'];
 /** Times before this app was made are of a clock that nobody had set yet. */
 const CLOCK_OK_MS = Date.UTC(2026, 11, 1);
 const wait = (ms) => new Promise((res) => setTimeout(res, ms));
@@ -43,9 +49,12 @@ class Model {
         this.heard = 0;
         this.trouble = null;
         this.want = false;
+        this.until = null;                       // car.turns() of a read that nobody answered: the next one waits for the ignition to come on
+        this.onAt = null;                        // the beat at which it was seen on since
         this.asked = null;
         this.progress = null;
         this.result = null;
+        this.monos = new Map();                  // of this run's reads and clears: their time (at) -> the same on the clock that nobody sets
         this.entries = new Map();
         this.timer = null;
         this.beat = 0;
@@ -62,6 +71,7 @@ class Model {
     /* ---------------- the page opens and closes ---------------- */
     opened() {
         this.want = true;
+        this.until = null;
         this.trouble = null;
         this.from = this.beat;
         this.handoff.opened();
@@ -91,17 +101,32 @@ class Model {
     }
     /**
      * Once a second while the page is open: the car's speed and rpm (no request to a unit), new texts, the first read (it
-     * waits a moment for the car's state, which a read keeps). A car that was locked and left is not asked anything.
+     * waits a moment for the car's state, which a read keeps), another one when the last gave nothing for want of the
+     * ignition and it is on now (_on()), and an open question again when what was in its way is gone. A car that was locked
+     * and left is not asked anything.
      */
     tick() {
         this.beat++;
         if (!this.busy) this._age(false);
         if (this.link.asleep()) this.changed();
         else this.car.refresh().then(() => {
-            if (this.want && !this.demo && !this.busy && this.screen.front() && this.car.standing() === true && (this.car.state() !== null || this.beat - this.from > 3)) this.read();
+            const q = this.asked, may = !this.demo && !this.busy && this.screen.front() && this.car.standing() === true;
+            if (may && q) { if (PASSES.indexOf(q.trouble) >= 0 && this.link.why() === null) this.ask(q.target); } else if (this._on() && may && this.want && (this.car.state() !== null || this.beat - this.from > 3)) this.read();
             this.changed();
         });
         if (this.beat % 3 === 1 && this.handoff.take((k) => this._asked(k))) this.changed();
+    }
+    /**
+     * May it read by itself? After a read that nobody answered not again and again: once the ignition has come on since (and
+     * the units had a moment), or the car has driven.
+     */
+    _on() {
+        if (this.until === null) return true;
+        if (this.car.standing() === false) { this.until = null; return true; }
+        const s = this.car.state();
+        if ((s !== ON && s !== READY) || this.car.turns() === this.until) { this.onAt = null; return false; }
+        if (this.onAt === null) this.onAt = this.beat;
+        return this.beat - this.onAt >= WAKE_BEATS;
     }
     /** Is '<address>:<CODE>' an entry that this app has read? */
     _asked(k) {
@@ -115,10 +140,25 @@ class Model {
         const newest = this.history.items.find((i) => i.k !== 'clear');
         return this.handoff.why(x.a + ':' + x.code, newest ? newest.at : 0);
     }
-    /** Was the list r read so soon after a clear that the units may not have checked everything again? */
+    /**
+     * Was the list r read so soon after a clear that the units may not have checked everything again? The car's clock may have
+     * been set in between (it is wrong after a flat battery): within this run of the app a clock that nobody sets counts, else
+     * the history's order says which came first.
+     */
     erased(r) {
         if (this.demo) return this.demo.erased;
-        return this.history.items.some((i) => i.k === 'clear' && r.at >= i.at && r.at - i.at < ERASED_MS);
+        const items = this.history.items, own = items.findIndex((x) => x.k !== 'clear' && x.at === r.at), m = r.mono === undefined ? this.monos.get(r.at) : r.mono;
+        return items.some((i, n) => {
+            if (i.k !== 'clear' || !this._wiped(i)) return false;
+            const c = this.monos.get(i.at), d = r.at - i.at;
+            if (m !== undefined && c !== undefined) return m >= c && m - c < ERASED_MS;
+            return own >= 0 ? n > own && d < ERASED_MS : d >= 0 && d < ERASED_MS;
+        });
+    }
+    /** May this clear of the history have erased anything: a unit confirmed it, nobody can say it of one, or it was cut off? One that every unit refused has not. */
+    _wiped(i) {
+        const c = this.history.cleared;
+        return !!i.open || i.gone.length + i.back.length + i.unsure.length + i.unread.length > 0 || (!!c && c.at === i.at);
     }
     /** Since when the reads in a row have had this entry, when that is longer than an hour before the list on the page; else null. */
     since(x) {
@@ -145,17 +185,26 @@ class Model {
     /** Why the Read button does nothing now, or null. */
     cannotRead() { return this.busy ? 'busy' : this.demo ? null : this.car.standing() === false ? 'moving' : null; }
 
-    async read(as) {
+    /** as: what busy says meanwhile; pressed: the driver asked for it with the button: the units' types are asked again too. */
+    async read(as, pressed) {
         if (this.busy) return false;
-        const demo = this.demo;
+        const demo = this.demo, turns = this.car.turns();
         this.want = false;
+        this.until = null;
         this.busy = as || 'reading';
         this.heard = 0;
         this.changed();
-        const r = await this.engine().read({ scope: this.settings.get('scope'), known: this.history.known(), onUnit: (n) => { this.heard = n; this.changed(); } });
+        const r = await this.engine().read({ scope: this.settings.get('scope'), known: this.history.known(), types: !!pressed, onUnit: (n) => { this.heard = n; this.changed(); } });
         this.busy = null;
         if (this.demo !== demo) { this.changed(); return false; }
-        if (r.ok) this._good(r.read); else { this.trouble = r.why; this._age(true); }
+        if (r.ok) this._good(r.read);
+        else {
+            this.trouble = r.why;
+            this._age(true);
+            if (!demo && TILL_ON.indexOf(r.why) >= 0 && this.screen.front()) { this.want = true; this.onAt = null; this.until = r.why === 'speed' ? null : turns; }
+        }
+        // the page was closed while the example was loading
+        if (demo && !this.screen.front()) this.endDemo();
         this.changed();
         return r.ok;
     }
@@ -164,6 +213,7 @@ class Model {
         this.shown = read;
         this.entries.clear();
         if (this.demo) return;
+        this.monos.set(read.at, read.mono);
         this.history.addRead(read);
         this.handoff.publish(read, this.history.cleared);
         this._know();
@@ -172,11 +222,17 @@ class Model {
     /** What the unit kept about an entry: { state: 'asking' | 'done', r }. Asked once per list; what was not allowed to be asked, again when it is. */
     entry(a, code) {
         const k = a + ':' + code, have = this.entries.get(k);
-        if (have && !(have.r && LATER.indexOf(have.r.why) >= 0 && this.link.why() === null && !this.busy)) return have;
-        const x = { state: 'asking', r: null };
+        if (have && !(have.r && LATER.indexOf(have.r.why) >= 0 && this.link.why() === null && !this.busy && (have.r.why !== 'link' || mono() - have.mono > LINK_MS))) return have;
+        const x = { state: 'asking', r: null, mono: 0 };
         this.entries.set(k, x);
-        this.engine().entry(a, code).then((r) => { x.state = 'done'; x.r = r; this.changed(); });
+        this.engine().entry(a, code).then((r) => { x.state = 'done'; x.r = r; x.mono = mono(); if (this.entries.get(k) === x) this._status(a, code, r); this.changed(); });
         return x;
+    }
+    /** The unit has just said how the entry stands: the list on the page says the same. A list of before keeps what was true then. */
+    _status(a, code, r) {
+        const s = this.shown;
+        if (!r.ok || r.st === null || !s || s.old || !s.list.some((e) => e.a === a && e.code === code && e.st !== r.st)) return;
+        this.shown = Object.assign({}, s, { list: s.list.map((e) => (e.a === a && e.code === code ? Object.assign({}, e, { st: r.st }) : e)) });
     }
 
     /* ---------------- clearing ---------------- */
@@ -242,7 +298,7 @@ class Model {
             const r = await e.read({ scope: before.scope, known: this.history.known(), onUnit: (n) => { this.heard = n; this.changed(); } });
             after = r.ok ? r.read : null;
             out = outcome(before, run, after);
-            if (!demo) this.history.addClear(run, out);
+            if (!demo) { this.monos.set(run.at, mono()); this.history.addClear(run, out); }
             // no new list: the one on the page is of before the clear
             if (after) this._good(after); else this._age(true);
         }
@@ -268,6 +324,7 @@ class Model {
         this.shown = this.keep.shown; this.trouble = this.keep.trouble;
         this.entries.clear();
         this.want = this.screen.front();
+        this.until = null;
         this.changed();
     }
 }

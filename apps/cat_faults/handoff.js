@@ -131,14 +131,16 @@ class Handoff {
 
     /**
      * Why the entry k has no text now. at: the time of the newest list. 'wait' | 'late' | 'refused' | 'soon' | 'held' | 'off' | 'nobody' (no word
-     * of Cat Clusters: it is not there, or older than 0.45.1) | 'bmw' | 'many' | 'server'.
+     * of Cat Clusters: it is not there, or older than 0.45.1; or its last word is of an older list: it was there once, for
+     * it looks every 15 s) | 'bmw' | 'many' | 'server'.
      */
     why(k, at) {
         const l = this.link, none = l && has(l.none, k) ? l.none[k] : null;
         if (none === 'bmw' || none === 'many') return none;
         if (!l) return mono() - this.since < LOOK_MS ? 'wait' : 'nobody';
-        if (l.state === 'off' || l.state === 'late') return l.state;
-        if (l.state === 'wait' || l.at < at) return 'wait';
+        if (l.state === 'off') return 'off';
+        if (l.at < at) return mono() - this.since < LOOK_MS ? 'wait' : 'nobody';
+        if (l.state === 'late' || l.state === 'wait') return l.state;
         return l.state === 'refused' ? 'refused' : none || 'server';
     }
 

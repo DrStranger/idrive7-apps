@@ -6,6 +6,8 @@
  *   gone    entries that are not there any more, in units that confirmed the clear with 54 AND answered the new read
  *   back    entries of such units that are in the new read again, as they stand there: bit 0 of st says whether the fault
  *           is there now or was only written down again
+ *   fresh   entries of the new read that are there now and were not in the list before, in whatever unit: a clear with one of
+ *           them is not «done»
  *   kept    [{ a, why, nrc, n }] units whose entries are still there, and why:
  *             'refused'    the unit refused (nrc: its reason)
  *             'silent'     it did not answer the clear
@@ -18,11 +20,12 @@
  *   checked there was a read after it
  */
 function outcome(before, run, after) {
-    const out = { gone: [], back: [], kept: [], unsure: [], unread: [], checked: !!after };
+    const out = { gone: [], back: [], fresh: [], kept: [], unsure: [], unread: [], checked: !!after };
     const now = new Map(), seen = new Set(), had = new Set(before.units.filter((u) => u.how === 'ok').map((u) => u.a));
     if (after) {
         after.units.forEach((u) => { if (u.how === 'ok') seen.add(u.a); });
         after.list.forEach((x) => { now.set(x.a + ':' + x.code, x); });
+        out.fresh = after.list.filter((x) => x.st & 1 && !before.list.some((y) => y.a === x.a && y.code === x.code));
     }
     Object.keys(run.units).map(Number).sort((x, y) => x - y).forEach((a) => {
         const list = before.list.filter((x) => x.a === a), u = run.units[a], say = (to, why, nrc) => to.push({ a, why, nrc: nrc === undefined ? null : nrc, n: list.length });

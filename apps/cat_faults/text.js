@@ -194,10 +194,12 @@ const W = {
     checking: ['Checking: reading again', 'Проверяю: читаю заново'],
     // the result
     done: ['Done', 'Готово'],
+    freshTitle: ['Something new', 'Есть новое'],
     halted: ['Stopped', 'Остановлено'],
     notChecked: ['Not checked', 'Не проверено'],
     nothingDone: ['Nothing erased', 'Не стёрлось'],
     gone: ['Erased', 'Стёрто'],
+    fresh: ['New', 'Новое'],
     cameBack: ['Came back at once', 'Вернулось сразу'],
     kept: ['Not erased', 'Не стёрлось'],
     goneNote: ['The unit confirmed it, and the new list does not have them.', 'Блок подтвердил, и в новом списке их нет.'],
@@ -243,6 +245,7 @@ const W = {
     hClear: ['Erased: every unit', 'Стирание: все блоки'],
     hClearUnit: ['Erased: {0}', 'Стирание: {0}'],
     hSums: ['cleared {0} · came back {1} · not cleared {2}', 'стёрто {0} · вернулось {1} · осталось {2}'],
+    hFresh: ['new {0}', 'новых {0}'],
     hUnsure: ['not confirmed {0}', 'не подтверждено {0}'],
     hStopped: ['stopped', 'остановлен'],
     // the settings
