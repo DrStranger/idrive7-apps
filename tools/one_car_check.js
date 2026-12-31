@@ -10,6 +10,7 @@
  *      waits, who is told to come back, and that a car's retry then stores the same file.
  *   2. The space: a segment's summary has a size, one car cannot use up the others' part, one alone has all of it.
  *   3. RECV_ON_FULL=prune: for the cap only, only trips of the car that sends, none when it would not help.
+ *   4. A clock that ran years ahead is no clock: such a trip is not the newest, its report does not hold the car's state.
  */
 const childProcess = require('child_process');
 const fs = require('fs');
@@ -200,12 +201,62 @@ async function checkPrune() {
     await o2.close();
 }
 
+/* ---------------- 4. a clock that ran ahead ---------------- */
+
+async function checkClock() {
+    const dir = tmpDir(), s = await start(dir), cols = ['speed_kmh', 'odo_km', 'fuel_l'];
+    const rows = (odo, fuel) => Array.from({ length: 600 }, (_, i) => [i * 100, '50.0', String(odo), String(fuel)]);
+    const view = (trip) => s.store.list().find((v) => v.trip === trip) || {}, val = (x) => (x && x.v !== undefined ? x.v : x);
+    const state = (car) => { const x = readJ(path.join(dir, 'reports', car, 'state.json')) || {}; return [x.trip, val(x.odo_km), val(x.fuel_l)]; };
+    await send(s, A, 'trip-day1', 0, { cols, rows: rows(5000, 30), off: NOW - 2 * HOUR });
+    await s.sweep();
+    NOW += HOUR;
+    const w = await send(s, A, 'trip-2999', 0, { cols, rows: rows(5010, 29), off: Date.UTC(2999, 0, 1) }), v = view('trip-2999');
+    await s.sweep();
+    is([w.status, v.timeKnown, v.start, v.end, v.clock, v.sortKey], [201, false, null, null, 'unset', NOW], '4 a trip of the year 2999: stored, its time unknown, its place by when it came');
+    NOW += DAY;
+    await send(s, A, 'trip-day2', 0, { cols, rows: rows(5400, 11), off: NOW - HOUR });
+    await s.sweep();
+    is([s.store.list().map((x) => x.trip), state(A)], [['trip-day2', 'trip-2999', 'trip-day1'], ['trip-day2', 5400, 11]], '4 ... the next trip is the newest, the car\'s state is its');
+    // a car's clock may be some hours off; it was put right in the middle of a trip
+    await send(s, B, 'trip-near', 0, { off: NOW + DAY - MIN });
+    ok(view('trip-near').timeKnown === true && view('trip-near').start === NOW + DAY - MIN + 1000, '4 less than a day ahead is still the car\'s word', view('trip-near'));
+    await send(s, B, 'trip-mend', 0, { off: Date.UTC(2099, 0, 1), final: false });
+    await send(s, B, 'trip-mend', 1, { off: NOW - HOUR });
+    const x = view('trip-mend');
+    is([x.start, x.clock], [NOW - HOUR + 1000, 'partial'], '4 a clock put right in the trip: its start by the right one');
+    await s.close();
+    const ix = () => (readJ(path.join(dir, 'reports', A, 'index.json')) || { trips: {} }).trips;
+    ok(ix()['trip-2999'] && ix()['trip-2999'].sort < NOW + DAY, '4 the reports go by the same time', ix()['trip-2999']);
+
+    // what an older receiver left: the report of such a trip stands at its year (here: a server that was in that year too, its receipt put right after)
+    const now = NOW;
+    NOW = Date.UTC(2999, 0, 2);
+    const s2 = await start(dir);
+    await send(s2, A, 'trip-3000', 0, { cols, rows: rows(5420, 9), off: NOW - HOUR });
+    await s2.sweep();
+    await s2.close();
+    const was = [state(A)[0], ix()['trip-3000'].sort > now + DAY], tf = path.join(dir, 'cars', A, 'trips', 'trip-3000', 'trip.json'), t = readJ(tf);
+    NOW = now + HOUR;
+    t.received_first = t.received_last = NOW;
+    t.segs[0].received = NOW;
+    fs.writeFileSync(tf, JSON.stringify(t));
+    const s3 = await start(dir);
+    await s3.sweep();
+    const healed = ix()['trip-3000'].sort;
+    NOW += DAY;
+    await send(s3, A, 'trip-day3', 0, { cols, rows: rows(5500, 40), off: NOW - HOUR });
+    await s3.sweep();
+    is([was, healed, state(A)], [['trip-3000', true], NOW - DAY, ['trip-day3', 5500, 40]], '4 a report of before that stands at its year is made again, the next trip is the newest');
+    await s3.close();
+}
+
 async function main() {
     const t0 = Date.now();
     const watchdog = setTimeout(() => { console.log('FAIL one_car_check did not finish in 300 s'); process.exit(1); }, 300000);
     watchdog.unref();
     try {
-        for (const f of [checkTurn, checkSpace, checkPrune]) {
+        for (const f of [checkTurn, checkSpace, checkPrune, checkClock]) {
             try { await f(); } catch (e) { ok(false, f.name + ' threw', e && e.stack || String(e)); }
         }
     } finally {

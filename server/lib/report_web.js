@@ -780,7 +780,9 @@ async function make(ctx) {
             const ix = await rs.index(v.car);
             const e = ix.trips[v.trip];
             const end = isNum(v.end) ? v.end : v.received_last;
-            if (e && sameBasis(e.basis, b)) {
+            // a report from before 0.50.0 of a trip whose clock ran years ahead: it stands before all others (trips.js clockOk)
+            const ahead = e && e.sort > now + DAY && v.sortKey < e.sort;
+            if (e && sameBasis(e.basis, b) && !ahead) {
                 if (e.tg_skip === 'bridge_off' && !e.queued && isNum(end) && now - end <= DAY && d.tg) {
                     if (bridgeOn === null) { const bs = await rs.readTgStatus(); bridgeOn = !!(bs && bs.on === true); }
                     if (bridgeOn) again.push(v);

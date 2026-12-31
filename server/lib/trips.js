@@ -27,6 +27,7 @@ const GPS_MAX = 2000;           // GPS points of one segment and source: over it
 const GG_RANGE = 1.5;           // the G-G grid spans -1.5 .. +1.5 g ...
 const GG_N = 40;                // ... in 40 x 40 cells
 const MOVING_KMH = 3;
+const AHEAD_MS = 86400000;       // a start this much later than the receipt is no start (clockOk)
 const GAP_MS = 1000;            // rows further apart than this are a gap for the distance and the moving time
 const MAX_GPS_MPS = 200;        // GPS jumps faster than this are dropped
 
@@ -281,17 +282,25 @@ function tripRebuild(car, trip, list) {
 }
 
 /**
- * The offset (utc - mono, ms) for segment i of segs (sorted by seq): its own when its clock was set, else the nearest
+ * Was the car's clock set when it wrote this segment? A segment that begins more than a day after it came here was written by a wrong clock,
+ * which is as good as none: a trip of the year 2999 would be the newest for ever.
+ */
+function clockOk(s) {
+    return s.clock === 'ok' && isNum(s.off_ms) && !(isNum(s.mono0) && isNum(s.received) && s.mono0 + s.off_ms > s.received + AHEAD_MS);
+}
+
+/**
+ * The offset (utc - mono, ms) for segment i of segs (sorted by seq): its own when its clock was set (clockOk), else the nearest
  * segment's of the same boot whose clock was set (the earlier one on a tie); null when there is none.
  */
 function offFor(segs, i) {
     const s = segs[i];
     if (!s) return null;
-    if (s.clock === 'ok' && isNum(s.off_ms)) return s.off_ms;
+    if (clockOk(s)) return s.off_ms;
     let best = null, bestD = Infinity;
     for (let j = 0; j < segs.length; j++) {
         const o = segs[j];
-        if (j === i || o.clock !== 'ok' || !isNum(o.off_ms) || o.boot !== s.boot) continue;
+        if (j === i || !clockOk(o) || o.boot !== s.boot) continue;
         const d = Math.abs(o.seq - s.seq);
         if (d < bestD) { bestD = d; best = o.off_ms; }
     }
@@ -319,8 +328,8 @@ function tripView(t) {
     const end = last && isNum(offN) && isNum(last.mono1) ? Math.round(last.mono1 + offN) : null;
     const gpsDist = t.gps_pos > 0 ? t.gps_m.pos : t.gps_m.gnss;
     const by = t.by ? { by: t.by } : {};
-    const allOk = segs.every((s) => s.clock === 'ok');
-    const anyOk = segs.some((s) => s.clock === 'ok');
+    const allOk = segs.every(clockOk);
+    const anyOk = segs.some(clockOk);
     return Object.assign({
         car: t.car, trip: t.trip, start, end,
         duration_ms: first && last && isNum(first.mono0) && isNum(last.mono1) ? Math.max(0, last.mono1 - first.mono0) : 0,

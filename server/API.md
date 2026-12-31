@@ -396,8 +396,8 @@ one. Derived views use each seq's first version; variants are kept and counted.
 - `cardata/` — BMW's helper's exchange with the receiver (server/CARDATA.md): `in/control.json` (three counters), `out/status.json` (the state of the connection, its times, BMW's
   code for the owner while he is asked to approve), `out/state.json` (31 values at most, each with BMW's time; never a place). BMW's tokens are in `bmw-keys/`, outside `RECV_DATA`: the receiver cannot read them.
 
-**utc back-fill:** a segment written before the car's clock was set (meta `clock` `unset`) takes `off_ms` from the
-nearest segment (by seq) of the same trip and boot whose clock was set; with none, the trip's time is unknown.
+**utc back-fill:** a segment written before the car's clock was set (meta `clock` `unset`), or by a clock that was more than a day
+ahead of the moment it came here (since 0.50.0), takes `off_ms` from the nearest segment (by seq) of the same trip and boot whose clock was set; with none, the trip's time is unknown.
 
 ## The web page (login page and session cookie, since 0.34.0)
 
