@@ -152,6 +152,45 @@ function start(opts) {
         return false;
     }
 
+    /**
+     * Before anything is loaded or written: what cannot be read now (an errno) is waited for, a broken file is kept as <name>.bad. A broken chat.json is
+     * waited for too, with nothing asked of Telegram: who the owner is only it knows, and every photo and price taken meanwhile would be confirmed to
+     * Telegram and dropped as a stranger's. The owner lets go of it on the site: «Отвязать», or a new code. (papers.json: papers.js load() keeps it beside
+     * and tells him.)
+     */
+    async function stateReady() {
+        const at = (name) => path.join(out, name), list = (k) => (v) => Array.isArray(v[k]);
+        const chatFits = (v) => !!v && (isInt(v.chat_id) || v.chat_id === null);
+        let warned = -Infinity;
+        while (!st.closed) {
+            let name = '', reason = '';
+            try {
+                for (const [f, fits] of [['state.json', (v) => !Array.isArray(v)], ['sent.json', list('sent')], ['prices.json', list('prices')]]) {
+                    name = f;
+                    await IO.readOwn(at(f), { fits, log });
+                }
+                name = 'chat.json';
+                const c = await IO.readJsonEx(at(name));
+                if (c.why === 'missing' || (!c.why && chatFits(c.value)) || !token) return true;
+                reason = c.why || 'broken';
+                if (reason === 'broken') {
+                    const s = await IO.readJson(at('state.json')), a = (s && s.applied) || null, ctl = (await readControl()) || {}, b = ctl.bind;
+                    const done = (k) => (a && isInt(a[k]) ? a[k] : null);
+                    if ((done('unbind_n') !== null && isInt(ctl.unbind_n) && ctl.unbind_n > done('unbind_n')) || (b && isInt(b.n) && b.n > (done('bind_n') || 0) && isNum(b.exp) && now() <= b.exp)) {
+                        await IO.readOwn(at(name), { fits: chatFits, log });
+                        return true;
+                    }
+                }
+            } catch (e) { reason = e.code || 'error'; }
+            if (now() - warned >= MIN) {
+                warned = now();
+                log.error('tg_file', { name, reason, msg: name === 'chat.json' && reason === 'broken' ? 'на сайте: «Отвязать» или новый код' : 'на сервере: sudo chown -R 1000:1000 data' });
+            }
+            await sleep(10000);
+        }
+        return false;
+    }
+
     async function load() {
         const s = await IO.readJson(path.join(out, 'state.json'));
         const ctl = await readControl();
@@ -570,7 +609,7 @@ function start(opts) {
 
     async function main() {
         if (REFUSED.length) log.warn('tg_log', { msg: 'refused log fields: ' + REFUSED.join(',') });
-        if (!(await dirsReady())) return;
+        if (!(await dirsReady()) || !(await stateReady())) return;
         await load();
         await papers.load();
         await faults.load();
