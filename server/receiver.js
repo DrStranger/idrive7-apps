@@ -119,7 +119,7 @@ async function start(opts) {
     let cur = null, turn = Promise.resolve();
     /** The job, then the modules. An import they cannot start on is taken back: nothing of it stays. -> the job's result or null */
     async function rise(had) {
-        const job = await Job.begin({ root: cfg.data, log });
+        const job = await Job.begin({ root: cfg.data, log, now: cfg.now });
         try { cur = await run(o, had, redo); } catch (e) {
             if (!job || !job.undo || /^(config|EADDRINUSE|EACCES)$/.test(String(e && e.code))) throw e;
             if (had) had.removeAllListeners('request');         // (it may have got as far as answering)

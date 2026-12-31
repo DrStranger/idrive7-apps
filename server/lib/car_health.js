@@ -182,8 +182,9 @@ function rowOf(trip, sort, start, end, h) {
 }
 
 /** What is usable of a health.json, by sort (then by trip). */
+const isTime = (v) => v === undefined || v === null || (isNum(v) && Math.abs(v) <= 8.64e15);        // (what a date can be)
 function clean(rows) {
-    return (Array.isArray(rows) ? rows : []).filter((r) => r && typeof r === 'object' && typeof r.trip === 'string' && isNum(r.sort))
+    return (Array.isArray(rows) ? rows : []).filter((r) => r && typeof r === 'object' && typeof r.trip === 'string' && isNum(r.sort) && isTime(r.sort) && isTime(r.start) && isTime(r.end))
         .sort((a, b) => a.sort - b.sort || (a.trip < b.trip ? -1 : a.trip > b.trip ? 1 : 0));
 }
 

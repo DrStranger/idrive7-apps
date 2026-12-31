@@ -205,7 +205,8 @@ function start(opts) {
         if (f && typeof f === 'object' && isInt(f.n) && f.n > a.forget_n) {
             const ids = new Set(Array.isArray(f.ids) ? f.ids : []);
             st.sent = f.all === true ? [] : st.sent.filter((x) => !ids.has(sha256(x.id)));
-            if (!(await writeSent())) return;                              // nothing is forgotten until it is forgotten on the disk: again at the next look
+            const known = (Array.isArray(f.cars) ? f.cars : []).filter((k) => /^[0-9a-f]{16}$/.test(k)).slice(0, 100);
+            if (!(await writeSent()) || (known.length && f.all !== true && !(await cars.forget(known)))) return;                              // nothing is forgotten until it is forgotten on the disk: again at the next look
             if (f.all === true) {
                 st.prices = [];
                 if (!(await writePrices(st.prices)) || !(await papers.forget()) || !(await faults.forget()) || !(await cars.forget())) return;

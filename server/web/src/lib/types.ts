@@ -143,6 +143,8 @@ export type Trip = {
   report: Report | null;
   /** the trip counted instead of this one, or null */
   copy: string | null;
+  /** the same drive by the other app, not counted because this one is */
+  copies: string[];
   racebox: RbHit[];
   files: { csv: string; excel: string; gpx: string | null };
 };
@@ -162,6 +164,8 @@ export type Cars = {
     logs: { name: string; bytes: number; href: string }[];
     logsMore: number;
   }[];
+  /** cars without a key and a trip, of which something else lies here */
+  rest: string[];
 };
 
 /** The phone app's phones and the code that waits for one (server/lib/app_web.js); left: ms. */
@@ -620,6 +624,7 @@ export type RbFile = {
 };
 
 /** /ui/api/keep: what there is to take along, bring in or delete (server/lib/keep_web.js). */
+export type Unread = { n: number; list: { path: string; text: string }[] };
 export type Keep = {
   n: { trips: number; segs: number; logs: number; papers: number; pages: number; faults: number; racebox: number; dash: number; files: number; bytes: number };
   bytes: number;
@@ -629,6 +634,10 @@ export type Keep = {
   why: string[];
   unknown: string[];
   aside: string[];
+  /** files that would go into the archive's folder unread/; checking: not all is looked at yet; text: why there would be no archive at all */
+  unread: Unread & { checking: boolean; text: string | null };
+  /** what lies in unread/ here: came with an archive */
+  kept: string[];
   waiting: number;
   last: { at: number; kind: 'wipe' | 'import'; what: 'all' | 'car' | 'trip' | null; left: string[]; n: number; undone?: boolean } | null;
   connected: { telegram: boolean; bmw: boolean };

@@ -71,7 +71,8 @@ function cleanSettings(raw) {
     (Array.isArray(o.accept) ? o.accept : []).slice(-50).forEach((a) => {
         if (a && SRC[a.source] && (CC_RE.test(a.cc) || a.cc === '*') && HELD_RE.test(String(a.held))) out.accept.push({ source: a.source, cc: a.cc, held: a.held });
     });
-    if (Number.isInteger(o.refresh_n) && o.refresh_n >= 0) out.refresh_n = o.refresh_n;
+    // (counted up by his own presses: one near the end of the numbers came from elsewhere, and no press would ever be more)
+    if (Number.isInteger(o.refresh_n) && o.refresh_n >= 0 && o.refresh_n <= 1e9) out.refresh_n = o.refresh_n;
     return out;
 }
 

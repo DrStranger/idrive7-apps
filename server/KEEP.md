@@ -1,8 +1,8 @@
 # Everything out, in and away
 
 The page «Данные» (`/data`, `server/web/src/pages/data.tsx`) and the button «Удалить» on a trip and on a car. Files: `lib/keep_web.js` (the
-routes), `keep_map.js` (which file is whose: the one list), `keep_tar.js` (the container), `keep_out.js`, `keep_in.js`, `keep_job.js` (what
-changes under the whole of `RECV_DATA`). Only behind the owner's login; no key of a car or of a phone opens any of it.
+routes), `keep_map.js` (which file is whose: the one list), `keep_tar.js` (the container), `keep_out.js`, `keep_in.js`, `keep_fit.js` (would
+a server take this file: the one judge for both ways), `keep_job.js` (what changes under the whole of `RECV_DATA`). Only behind the owner's login; no key of a car or of a phone opens any of it.
 
 ## The archive: `catkeep-export` 1
 
@@ -15,20 +15,32 @@ are those under `RECV_DATA`. It is read from the disk while it is sent; neither 
 | `papers/index.json`, `files/*`, `marks.json`, `cards.json`, `me.json` | the papers and their photos, what he marked, the car's card and intervals, how he is talked to |
 | `reports/<car>/prices.json`, `wheels.json`; `reports/prices_seen.json` | the prices, the wheel changes |
 | `faults/<car>.json`, `reports/bmw_faults.json` | his ledger of the car's faults: codes and dates, not BMW's words for them |
-| `cams/in/settings.json`, `manual.json`, `marks.json` | his cameras. The name of a record in a bought base is taken out of a mark (`hide`, and `k`, from which it can be found; `k` also where the mark does not say whose it was), the mark stays |
+| `cams/in/settings.json`, `manual.json`, `marks.json` | his cameras. The name of a record in a bought base is taken out of a mark (`hide`, and `k`, from which it can be found; `k` also where the mark does not say whose it was), the mark stays. What follows on the new server: a mark «камеры нет» on a record of a bought base no longer hides that record. If you put the same base in again, that camera is back on the map and in the car until you mark it once more |
 | `dash/**`, `racebox/<car>/<id>/info.json`, `src.gz`, `summary.json` | his dashboards with their earlier versions, the RaceBox files |
 | `reports/<car>/index.json` and, only of trips that are no longer there, their reports and rows of `health.json` and `tyres.json` | what cannot be counted again. A trip is gone when it is not under `cars/`, also when a lost `index.json` does not name it. The entries of the other trips say that they are to be counted anew |
 | `mine.json` | the cars marked «моя машина»: it comes along without the keys too |
 | `settings.json` | `{ v, server, tz, currency }`: to compare with the new server, never applied |
 | `keys.json` | only when he ticked it: the SHA-256 of the cars' and the phones' keys; of a car's key also its app, version and times |
-| `MANIFEST.json` | the last file: `{ format, v, made, server, n, unknown, missing, waiting, files: [{ path, size, sha256 }] }`, a line up to `"files":[`, a line for each file, a line `]}`: it is read line by line |
+| `unread/**` | files of the kinds above that no server would read, byte for byte (below) |
+| `MANIFEST.json` | the last file: `{ format, v, made, server, n, unknown, missing, waiting, unread, files: [{ path, size, sha256, why? }] }`, a line up to `"files":[`, a line for each file, a line `]}`: it is read line by line |
 
 **Not in it:** `auth/`; `cams/in/paid` and the other bought files, `cams/out` (bases and the packs made of them); `dtc/` (BMW's texts); `tg/` (the chat, the queue,
-the photos not read yet, Claude's dictionary of codes) and `cardata/` (BMW's account); `tiles/`, `tmp/`, the reports, records and states that are
+the photos not read yet, Claude's dictionary of codes and its answers about service intervals: the new server asks Claude again, for money, and the words may differ) and `cardata/` (BMW's account); `tiles/`, `tmp/`, the reports, records and states that are
 counted from the trips; anything in `.env` and `bmw-keys/`. A file that no line of `keep_map.js` knows is not taken either: `unknown` counts them, the page names them.
 A folder or a file that cannot be read breaks the download off: half an archive must not look like a whole one. So does one that the archive has to understand and cannot (cut, too long, a link):
-`papers/index.json` (one that is only too long goes as it lies), `index.json`, `health.json`, `tyres.json` and `state.json` of `reports/<car>/`, `cams/in/marks.json`, and with the keys `keys.json` and `phones.json`. They are tried before the first byte: `POST
-/ui/api/keep/export` answers 500 `unreadable` with the file's name. What breaks later cuts the download off, and the page says which file it was (`broke`, until the next download or a restart).
+`papers/index.json` (one that is only too long goes to `unread/`), `index.json`, `health.json`, `tyres.json` and `state.json` of `reports/<car>/`, `cams/in/marks.json`, and with the keys `keys.json` and `phones.json`. They are tried before the first byte: `POST
+/ui/api/keep/export` answers 500 `unreadable` with the file's name, and 409 `too_many` when there are more than 200 000 files. What breaks later cuts the download off, and the page says which file it was (`broke`, until the next download or a restart).
+
+**What no server would read: `unread/`.** The download judges every file with the same function as the import (`keep_fit.js`). One that the import would refuse (a `trip.json` that is cut, an `info.json` without its times, a
+list that is too long, names that differ only in capitals) neither breaks the archive nor is dropped: it travels under `unread/<its path>` as plain bytes, `why` in its line of the list says the reason (`big`, `content`, `twice`,
+`list`), and the page names it before the download. The new server puts it into `RECV_DATA/unread/` and never opens it; the page names it there, and it is in the next archive too (a second one of the same path under
+`unread/2/`). To use such a file, mend it by hand and put it in its place while the server is stopped. If `papers/index.json` itself is one, its photos go along (`list`): without their list the new server would take them for
+strays and sweep them away. A server that has something in `unread/` is not empty.
+The page looks through the files in the background when it is opened (trips that have not changed only once), and once more with the password.
+
+**The biggest file of each kind** (`keep_fit.js` KINDS): `trip.json` 8 MiB, a minute's summary 2, `papers/index.json` 8, `me.json` 1, the other lists of the papers 8, `index.json`, `health.json` and `tyres.json` of a car 32, its other
+lists and a report 4, `faults/` 512 KiB, a RaceBox `info.json` 256 KiB and `summary.json` 8 MiB, a dashboard 256 KiB, his cameras 4 MiB, his marks 16, anything that is no JSON 64. Also at most 64 MiB of memory for one JSON, and
+64 for all that the receiver holds at once: letters (twice as much when one of them is not Latin), lists, objects, values and names are counted. That is some 17 000 papers, or a `trip.json` of 25 000 minutes with room to spare.
 
 **`*.bad`**, a broken file of his that the server put aside (`papers/*.json.bad`, `prices.json.bad`, `wheels.json.bad`), stays here: papers and lines that he deleted since may be in it. The page names them (`aside`). A
 server that has one is not empty.
@@ -48,11 +60,16 @@ afterwards. `papers/index.json` goes before the photos, so a paper that arrives 
 
 `POST /data/import`, the archive as the body. Refused unless the server is empty: no trip, paper, key, mark, card, camera or setting of his own; the answer says what there is.
 It is unpacked into `RECV_DATA/keep/in/` while it arrives. Refused, and `keep/in/` removed: a name that is not in the list above, a path that climbs, a link or
-a folder, a name twice (capitals or not), a file over 64 MiB, over 200 000 files, more than there is room for, a minute of silence, a size or a sha256 that is not
-the list's, a file missing on either side, a `trip.json` the server could not work with, a JSON that would fill the memory (`keep_in.js` HEAVY, HELD: counted by its brackets, commas and colons, 64 MiB for one,
-96 MiB for all that the receiver may hold at once; a `trip.json` of 25 000 minutes comes to about 35). Only then is `keep/job.json` written and the modules stop, everything is moved to its place, and they start on it. If
+a folder, a name twice (capitals or not), a file over what its kind can be, over 200 000 files, more than there is room for, a minute of silence, a size or a sha256 that is not
+the list's, a file missing on either side, a `trip.json` or a RaceBox `info.json` the server could not work with, a JSON that would fill the memory. The answer says which file it was, what is wrong and what to do. `unread/` is neither opened nor judged.
+Only then is `keep/job.json` written and the modules stop, everything is moved to its place, and they start on it. If
 they cannot, all of it is taken back. If the process dies on it, the next start does the same (`tried` in `keep/job.json`) and the page says that the archive did not fit; a power cut in those seconds looks
 the same: send it again. Keys come in only when he ticks it too.
+
+Just before anything is put in its place, with the modules stopped, the server is looked at once more: a car approved or a paper sent in those seconds stays, and the archive is refused as for any server that is not empty.
+
+**Numbers are not believed.** `seen` of `papers/index.json` and `n` of `prices_seen.json` say up to which message the bridge's papers and prices were taken; everything below is passed over for good. From an archive they count only as far as its
+own papers and prices go, and never past the clock. (So a message that the bridge of this same server sends once more may be taken twice rather than never.)
 
 The new server counts the reports again (minutes) and sends no message about an old trip.
 
@@ -62,12 +79,17 @@ The new server counts the reports again (minutes) and sends no message about an 
 
 | | goes | stays |
 |---|---|---|
-| a trip | its folder and report, its rows in the history, its camera marks that he has not accepted, a message about it that waits | the marks he accepted (they are his cameras, or hide one), without the trip's name; papers, RaceBox files (their match is counted again), the car's logs, which may name it, a copy of the same drive by the other app, which counts from then on |
-| a car | all of the above for the car, all its camera marks, the accepted too, logs, papers with photos (one shared with another car stays), marks, card, prices, wheels, faults, dashboards, RaceBox files, its keys, its mark «моя машина»; BMW's block, when `reports/bmw_car.json` says it was this car's, or says nothing and there is no other car; the `.bad` files of the papers, marks and cards, whoever they were of | the other cars, his cameras, the phones |
-| everything | every file of the table above, both key lists, the queue and the unread papers of the bridge, the bridge's memory (`control.json` `forget`) | the login, the bought bases, BMW's texts, the connections to Telegram and BMW (each has its own «Отключить») an empty `mine.json` (a car paired after it is not marked) and four numbers: how far the bridge's papers and prices were taken, the month's money for Claude, the counters of `control.json` |
+| a trip | its folder and report, what lies in `unread/` under its name, its rows in the history, its camera marks that he has not accepted, a message about it that waits | the marks he accepted (they are his cameras, or hide one), without the trip's name; papers, RaceBox files (their match is counted again), the car's logs, which may name it, a copy of the same drive by the other app, which counts from then on |
+| a car | all of the above for the car, all its camera marks, the accepted too, logs, papers with photos (one shared with another car stays), marks, card, prices, wheels, faults, dashboards, RaceBox files, its keys, its mark «моя машина», what lies in `unread/` under its name, Claude's words about its intervals (`control.json` `forget.cars`, unless another car has the same card); BMW's block, when `reports/bmw_car.json` says it was this car's, or says nothing and there is no other car; the `.bad` files of the papers, marks and cards, whoever they were of | the other cars, his cameras, the phones; a list of papers or marks in `unread/`: nobody can read whose it is |
+| everything | every file of the table above, `unread/` too, both key lists, the queue and the unread papers of the bridge, the bridge's memory (`control.json` `forget`) | the login, the bought bases, BMW's texts, the connections to Telegram and BMW (each has its own «Отключить») an empty `mine.json` (a car paired after it is not marked) and four numbers: how far the bridge's papers and prices were taken, the month's money for Claude, the counters of `control.json`. The first are set back to the clock when they are ahead of it: the numbers do not start again, and papers work |
 
 What cannot be removed or changed (rights, a disk that became read-only) stops nothing: the rest goes, the server starts, the answer's `left` and the page name what stays (`keep/last.json`, until the next job).
 It is not tried again by itself, for new things may lie there by then: put the rights right and press again.
+
+A car's photos go before their entries in the list: a process killed in between finds them named and goes on.
+
+«Машины» (`rest` of `/ui/api/cars`) also lists the cars that have no key and no trip any more but something else here, each with its own «Удалить машину». The question before a trip's deletion says when the other app's recording of the
+same drive stays and will count.
 
 The pictures of the map go with each of the three: their names say where he was.
 
@@ -82,4 +104,4 @@ it twice is doing it once.
 
 ## Checks
 
-`node tools/keep_check.js` (about 40 s); `node tools/keep_check.js --big 1000`: a 1 GB archive out of one process and into another, their highest resident memory.
+`node tools/keep_check.js` (about 4 minutes); `node tools/keep_check.js --big 1000`: a 1 GB archive out of one process and into another, their highest resident memory.

@@ -4,8 +4,14 @@
  * under RECV_DATA, then settings.json, keys.json when he ticked it, and MANIFEST.json as the last file with the sha256 and the size of each.
  *
  *   await write({ root, cfg, version, keys, out, now })  -> { files, bytes, unknown, gone: files that went while it ran, missing: photos that a paper names and that are
- *                                                                 not in the archive, waiting: papers not read yet, keep_map.js }
+ *                                                                 not in the archive, waiting: papers not read yet, keep_map.js, unread: how many no server would read, refused: [{ path, why, rule, max }],
+ *                                                                 the first of them }
  *     out: async (Buffer) => void: the next piece, settled when more may come; it rejects when nobody listens any more
+ *   await look({ root, cfg, version, keys, now, seen, stop, most })     (most: another FILES_MAX, for a check) the same without the archive, before its first byte: rejects when it would, and says what write() says. Every JSON is judged, nothing else is
+ *                                                                 opened. seen: a Map kept for the next look (a trip that did not change is not read again); stop(): true: given up (code 'stopped')
+ *
+ * keep_fit.js judges every file as the import will. One that would be refused does not make the archive useless and is not left out in silence: it goes as plain bytes to
+ * unread/<its path> (its line in the list has `why`), where no server opens it; so do the photos of papers whose list goes there, for a server without the list throws them away.
  *
  * What goes in is keep_map.js's word and nobody else's. One piece of one file is held at a time (a trip is read under no lock: a segment never
  * changes once it is there, trip.json is read first, so a minute that arrives meanwhile makes the archive's trip.json at most one behind its
@@ -13,8 +19,6 @@
  * only, in the archive without a line). A folder or a
  * file that cannot be read breaks the archive off: without its MANIFEST.json no server takes it. So does one that the archive must understand and cannot
  * (broken, too long, a link): the papers' list, the index and the history of the reports, the camera marks, the keys. Such an error has `file` and `code`.
- *
- *   await look(root, keys)      before the first byte is sent: rejects with that error when a folder or one of those files cannot be read now
  *
  * The files of 'part' are made for the archive (history()): what the trips in it cannot give again.
  *   index.json     the entries of the trips that are here, their `calc` 0: the new server makes each report anew as after an update, without
@@ -29,10 +33,12 @@ const IO = require('./report_io');
 const Map1 = require('./keep_map');
 const F = require('./format');
 const Tar = require('./keep_tar');
+const Fit = require('./keep_fit');
 
 const FORMAT = 'catkeep-export', V = 1, PIECE = 64 * 1024, MiB = 1024 * 1024, JSON_MAX = 32 * MiB;
 /** An archive holds at most so many files, and its list so many bytes: what the import takes (keep_in.js). */
-const FILES_MAX = 200000, LIST_MAX = 40 * MiB;
+const FILES_MAX = 200000, LIST_MAX = 40 * MiB, NAMES_MAX = 100;
+const NONE = '0'.repeat(64);
 /** The files of reports/<car>/ that are no trip's report. */
 const NO_TRIP = /^(index|health|tyres|records|state|wheels|prices)\.json$/;
 const obj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -105,77 +111,128 @@ async function keysOf(root) {
     return { v: 1, cars: k ? k.cars : {}, phones: p ? p.phones : [] };
 }
 
-/** (one after the other, nothing of them is kept. The papers' list may be too long to be understood: then it goes as it lies) */
-async function look(o, withKeys) {
-    const root = path.resolve(o), cars = new Set();
-    for await (const x of Map1.walk(root)) {
-        if (x.why) throw unread(x.rel, x.why);
-        if (x.side === 'part') cars.add(x.rel.split('/')[1]);
-    }
-    await must(root, PAPERS, JSON_MAX, (v) => Array.isArray(v.papers)).catch((e) => { if (e.code !== 'too_big') throw e; });
-    await must(root, MARKS, MARKS_MAX, hasMarks);
-    for (const car of cars) await history(root, car);
-    if (withKeys) await keysOf(root);
-}
-
 async function write(o) {
-    const root = path.resolve(o.root), rows = [], r = { files: 0, bytes: 0, unknown: 0, gone: 0, missing: 0, waiting: await Map1.waiting(root) }, pages = new Set();
+    const root = path.resolve(o.root), rows = [], r = { files: 0, bytes: 0, unknown: 0, gone: 0, missing: 0, waiting: await Map1.waiting(root), unread: 0, refused: [] }, pages = new Set(), dry = !!o.dry;
     let listBytes = 0;
     const piece = Buffer.allocUnsafeSlow(PIECE);          // one for all: a new one each time lay about by the hundred megabytes until V8 looked
     const n = { trips: 0, papers: 0, pages: 0, logs: 0 };
     const full = () => Object.assign(new Error('too many files for one archive'), { code: 'too_many' });
 
-    function row(rel, size, sha) {
-        const line = JSON.stringify({ path: rel, size, sha256: sha });
-        listBytes += line.length + (rows.length ? 2 : 0);
-        if (rows.length >= FILES_MAX || listBytes > LIST_MAX) throw full();
-        rows.push(line);
+    /** why: of a file in unread/, for him who opens the archive by hand. */
+    function row(rel, size, sha, why) {
+        const line = JSON.stringify(Object.assign({ path: rel, size, sha256: sha }, why ? { why: why.why } : {}));
+        listBytes += line.length + (r.files ? 2 : 0);
+        if (r.files >= (o.most || FILES_MAX) || listBytes > LIST_MAX) throw full();
+        if (!dry) rows.push(line);
         r.files++;
         r.bytes += size;
+        if (/^unread\//.test(rel)) return;
         if (/\/trip\.json$/.test(rel)) n.trips++; else if (/^papers\/files\//.test(rel)) n.pages++; else if (/\/logs\//.test(rel)) n.logs++;
     }
+
+    /* ---- would a server take it, and where does it go? ---- */
+
+    const scale = new Fit.Scale(), low = new Set(), there = (rel) => fsp.lstat(path.join(root, rel)).then(() => true, () => false);
+    let listless = false;                                 // the papers' list goes to unread/, and the photos after it
+    const small = (rel) => rel.toLowerCase();
+    /** Its place in unread/. (There may be one of that path from the time before, or two whose names differ in capitals only) */
+    async function spot(rel) {
+        const was = Map1.inner(rel) || rel;
+        for (let i = 1; i < 1000; i++) {
+            const to = 'unread/' + (i > 1 ? i + '/' : '') + was;
+            if (!low.has(small(to)) && (to === rel || !(await there(to)))) return to;
+        }
+        throw full();
+    }
+    /** -> { to, why }. minute: a file of a trip's folder, whose names are told apart by the folder; judge: async () => null | { why, rule, max }. */
+    async function aim(rel, twin, judge) {
+        const minute = /^cars\/[^/]+\/trips\//.test(rel);
+        const why = twin || (!minute && low.has(small(rel))) ? { why: 'twice' } : listless && /^papers\/files\//.test(rel) ? { why: 'list' } : await judge();
+        const to = why ? await spot(rel) : rel;
+        if (why || !minute) low.add(small(to));
+        if (why) {
+            r.unread++;
+            if (why.why !== 'list' && r.refused.length < NAMES_MAX) r.refused.push(Object.assign({ path: rel }, why));
+            if (rel === PAPERS) listless = true;
+        }
+        return { to, why };
+    }
+
     async function bytes(rel, buf) {
-        await o.out(Tar.header(rel, buf.length, o.now));
+        const own = rel === 'settings.json' || rel === 'keys.json';
+        const { to, why } = await aim(rel, false, async () => { const one = scale.on(rel, buf.length); one.add(buf); return one.end(); });
+        if (why && own) throw unread(rel, 'too_big');
+        if (dry) return row(to, buf.length, NONE, why);
+        await o.out(Tar.header(to, buf.length, o.now));
         await o.out(buf);
         await o.out(Tar.pad(buf.length));
-        row(rel, buf.length, crypto.createHash('sha256').update(buf).digest('hex'));
+        return row(to, buf.length, crypto.createHash('sha256').update(buf).digest('hex'), why);
     }
     const json = (rel, v) => bytes(rel, Buffer.from(JSON.stringify(v)));
 
     /** A file as it lies. The size is that of the open file: one put in its place meanwhile is another file. */
-    async function file(rel) {
+    async function file(rel, twin) {
+        if (o.stop && o.stop()) throw Object.assign(new Error('stopped'), { code: 'stopped' });
+        if (dry && !/\.json$/.test(rel)) {
+            const st = await fsp.lstat(path.join(root, rel)).catch((e) => { if (e.code === 'ENOENT') return null; throw unread(rel, e.code || 'error'); });
+            if (!st) { r.gone++; return; }
+            pages.delete(rel);
+            const x = await aim(rel, twin, async () => scale.on(rel, st.size).why);
+            row(x.to, st.size, NONE, x.why);
+            return;
+        }
         let fh = null;
         try { fh = await fsp.open(path.join(root, rel), IO.READ_FLAGS); } catch (e) { if (e.code === 'ENOENT') { r.gone++; return; } throw unread(rel, e.code || 'error'); }
         pages.delete(rel);
         try {
-            const st = await fh.stat(), sum = crypto.createHash('sha256');
+            const st = await fh.stat();
             if (!st.isFile()) throw unread(rel, 'not_file');
-            await o.out(Tar.header(rel, st.size, st.mtimeMs));
-            for (let off = 0; off < st.size;) {
-                const got = (await fh.read(piece, 0, Math.min(PIECE, st.size - off), off).catch((e) => { throw unread(rel, e.code || 'error'); })).bytesRead;
-                if (!got) throw unread(rel, 'short');
-                const part = piece.subarray(0, got);
-                sum.update(part);
-                await o.out(part);
-                off += got;
-            }
+            /** All of it, piece by piece. */
+            const read = async (each) => {
+                for (let off = 0; off < st.size;) {
+                    const got = (await fh.read(piece, 0, Math.min(PIECE, st.size - off), off).catch((e) => { throw unread(rel, e.code || 'error'); })).bytesRead;
+                    if (!got) throw unread(rel, 'short');
+                    if (await each(piece.subarray(0, got)) === false) return;
+                    off += got;
+                }
+            };
+            const { to, why } = await aim(rel, twin, async () => {
+                const one = scale.on(rel, st.size), parts = [], keep = Fit.opens(rel);
+                if (one.why || !one.json) return one.why;
+                await read((b) => { if (one.add(b)) return false; if (keep) parts.push(Buffer.from(b)); return true; });
+                if (one.why) return one.why;
+                if (keep) { let v = null; try { v = JSON.parse(Buffer.concat(parts).toString('utf8')); } catch (e) { v = null; } if (!Fit.fits(rel, v)) return { why: 'content' }; }
+                return one.end();
+            });
+            if (dry) { row(to, st.size, NONE, why); return; }
+            const sum = crypto.createHash('sha256');
+            await o.out(Tar.header(to, st.size, st.mtimeMs));
+            await read((b) => { sum.update(b); return o.out(b); });
             await o.out(Tar.pad(st.size));
-            row(rel, st.size, sum.digest('hex'));
+            row(to, st.size, sum.digest('hex'), why);
         } finally { await fh.close().catch(() => {}); }
     }
 
     const names = async (rel) => { try { return (await fsp.readdir(path.join(root, rel))).sort(); } catch (e) { if (e.code === 'ENOENT') return []; throw unread(rel, e.code || 'error'); } };
     /** A trip: trip.json first, then its minutes. */
     async function trip(dir) {
-        const top = await names(dir);
-        if (top.includes('trip.json')) await file(dir + '/trip.json');
+        const top = await names(dir), segs = await names(dir + '/seg'), twin = low.has(small(dir)), was = r.unread;
+        low.add(small(dir));
         for (const f of top) if (f !== 'trip.json' && f !== 'seg') r.unknown++;
-        for (const f of await names(dir + '/seg')) if (Map1.taken(dir + '/seg/' + f)) await file(dir + '/seg/' + f); else r.unknown++;
+        const list = (top.includes('trip.json') ? ['trip.json'] : []).concat(segs.map((f) => 'seg/' + f)).filter((f) => { const ok = Map1.taken(dir + '/' + f); if (!ok) r.unknown++; return ok; });
+        // (a look: the same files as last time, and all of them were good then)
+        const sum = o.seen ? crypto.createHash('sha256') : null, sizes = [];
+        if (sum) for (const f of list) { const st = await fsp.lstat(path.join(root, dir, f)).catch(() => null); sizes.push(st ? st.size : 0); sum.update([f, st && st.ino, st && st.size, st && st.mtimeMs, st && st.ctimeMs].join() + ';'); }
+        const key = sum && !twin ? sum.digest('base64') : null;
+        if (key) o.now1.set(dir, key);
+        if (key && o.seen.get(dir) === key) { list.forEach((f, i) => row(dir + '/' + f, sizes[i], NONE)); return; }
+        for (const f of list) await file(dir + '/' + f, twin);
+        if (key && r.unread !== was) o.now1.delete(dir);
     }
 
     // the papers' list first, whole and as it lies: what it names was on the disk before it
     const ix = await IO.readFileEx(path.join(root, PAPERS), JSON_MAX), LIST = PAPERS;
-    if (ix.buf) {
+    if (ix.why === 'too_big') await file(LIST); else if (ix.buf) {
         let v = null;
         try { v = JSON.parse(ix.buf.toString('utf8')); } catch (e) { v = null; }
         if (!obj(v) || !Array.isArray(v.papers)) throw unread(LIST, 'broken');
@@ -184,7 +241,7 @@ async function write(o) {
         papers.forEach((p) => (obj(p) && Array.isArray(p.files) ? p.files : []).forEach((f) => { if (typeof f === 'string' && Map1.taken('papers/files/' + f)) pages.add('papers/files/' + f); }));
         await bytes(LIST, ix.buf);
         ix.buf = null;
-    } else if (ix.why !== 'missing' && ix.why !== 'too_big') throw unread(LIST, ix.why);
+    } else if (ix.why !== 'missing') throw unread(LIST, ix.why);
 
     const cars = new Set();
     const isTrip = (rel) => /^cars\/[^/]+\/trips\/[^/]+\/$/.test(rel) && Map1.taken(rel + 'trip.json'), trips = [];
@@ -196,7 +253,7 @@ async function write(o) {
         if (x.side === 'part') { cars.add(x.rel.split('/')[1]); continue; }
         if (x.side !== 'in') continue;
         if (x.rel === MARKS) { const v = await must(root, MARKS, MARKS_MAX, hasMarks); if (v) await json(MARKS, openMarks(v)); continue; }
-        if (x.rel === LIST && ix.why !== 'too_big') continue;            // (it is in, or it came just now: the next archive has it)
+        if (x.rel === LIST) continue;            // (it is in, or it came just now: the next archive has it)
         await file(x.rel);
     }
     while (trips.length) await trip(trips.shift());
@@ -204,7 +261,8 @@ async function write(o) {
     r.missing = pages.size;
     await json('settings.json', { v: 1, server: o.version, tz: o.cfg.tz, currency: o.cfg.currency });
     if (o.keys) await json('keys.json', await keysOf(root));
-    const head = JSON.stringify({ format: FORMAT, v: V, made: new Date(o.now).toISOString(), server: o.version, n, unknown: r.unknown, missing: r.missing, waiting: r.waiting });
+    if (dry) return r;
+    const head = JSON.stringify({ format: FORMAT, v: V, made: new Date(o.now).toISOString(), server: o.version, n, unknown: r.unknown, missing: r.missing, waiting: r.waiting, unread: r.unread });
     // (a file a line, each written as it is: with many years in it this list is the biggest thing in memory)
     const first = Buffer.from(head.slice(0, -1) + ',"files":[\n'), last = Buffer.from('\n]}'), size = first.length + listBytes + last.length;
     await o.out(Tar.header('MANIFEST.json', size, o.now));
@@ -213,6 +271,12 @@ async function write(o) {
     await o.out(last);
     await o.out(Tar.pad(size));
     await o.out(Tar.END);
+    return r;
+}
+
+async function look(o) {
+    const seen = o.seen || null, now1 = new Map(), r = await write(Object.assign({}, o, { dry: true, seen, now1, now: o.now || 0, out: null }));
+    if (seen) { seen.clear(); now1.forEach((v, k) => seen.set(k, v)); }
     return r;
 }
 

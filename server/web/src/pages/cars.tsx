@@ -58,6 +58,16 @@ export default function CarsPage() {
   if (first.error && !data) return <Failed error={first.error} retry={() => first.reload()} />;
   if (!data) return <Loading rows={3} />;
   const d = data;
+  const erase = (car: string) => (
+    <EraseButton
+      target={{ what: 'car', car }}
+      label="Удалить машину"
+      title={'Удалить машину ' + car + '?'}
+      gone="все её поездки, журналы, отчёты, документы с фотографиями, карточка и отметки, цены, ошибки, приборы, файлы RaceBox, ключи и все отметки камер из неё, в том числе принятые."
+      stays="другие машины, камеры, которые вы добавили на странице «Камеры», вход на сайт и телефоны."
+      onDone={(left) => { if (left.length) void go('/data'); first.reload(true); live.reload(true); refreshApp(); }}
+    />
+  );
   const mm = Math.floor(left / 60000),
     ss = Math.floor((left % 60000) / 1000);
   return (
@@ -210,20 +220,26 @@ export default function CarsPage() {
                   </div>
                 )}
                 <div className="mt-4 -ml-3">
-                  <EraseButton
-                    target={{ what: 'car', car: c.car }}
-                    label="Удалить машину"
-                    title={'Удалить машину ' + c.car + '?'}
-                    gone="все её поездки, журналы, отчёты, документы с фотографиями, карточка и отметки, цены, ошибки, приборы, файлы RaceBox, ключи и все отметки камер из неё, в том числе принятые."
-                    stays="другие машины, камеры, которые вы добавили на странице «Камеры», вход на сайт и телефоны."
-                    onDone={(left) => { if (left.length) void go('/data'); first.reload(true); live.reload(true); refreshApp(); }}
-                  />
+                  {erase(c.car)}
                 </div>
               </div>
             ))}
           </div>
         )}
       </Section>
+      {d.rest.length > 0 && (
+        <Section title="Другие машины">
+          <p className="text-muted-foreground max-w-2xl text-sm">Они не подключены, и поездок от них нет, но на сервере остались их прежние отчёты, приборы, ошибки или файлы RaceBox.</p>
+          <div className="mt-5 space-y-5">
+            {d.rest.map((car) => (
+              <div key={car}>
+                <div className="fig text-[22px]">{car}</div>
+                <div className="mt-1 -ml-3">{erase(car)}</div>
+              </div>
+            ))}
+          </div>
+        </Section>
+      )}
       <PhonesSection />
     </>
   );

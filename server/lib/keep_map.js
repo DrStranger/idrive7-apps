@@ -15,7 +15,9 @@
  *   taken(rel)       may a file of an archive have this path? (in, part: nothing else)
  *   walk(root)       -> async iterator of { rel, size, side, what } of every plain file; a link, a pipe, or a name nobody knows: side null.
  *                    A folder that is private as a whole is one line ('dtc/', size 0) and is never opened
- *   own(root)        what a server has of its own -> { list: [words], n: { trips, segs, logs, papers, pages, ... , bytes }, cars: [car], unknown: [rel], aside: [rel] }
+ *   inner(rel)       of a file in unread/: the path it had, else null
+ *   cars(root)       -> [car]: every car that something here lies under, a folder or a file with its name. The page «Данные» counts these, «Машины» lists them
+ *   own(root)        what a server has of its own -> { list: [words], n: { trips, segs, logs, papers, pages, ... , bytes }, cars: [car], unknown: [rel], aside: [rel], unread: [rel] }
  *   waiting(root)    -> how many papers and things said were handed over (from the phone, in Telegram) and are not among his papers yet: they are on
  *                    their way through tg/, so in no archive
  * Nothing here writes. Reading goes by report_io.js: no link is followed.
@@ -73,8 +75,17 @@ function folderOf(rel) {
     return /^cams\/in\/\./.test(rel) ? ['cams/in/.*', 'private'] : null;
 }
 
+/**
+ * unread/: his files that no server can read (keep_fit.js), as plain bytes under the paths they had; a second one of a path under unread/2/ and so on.
+ * An archive carries them along and nothing here ever opens one (KEEP.md).
+ */
+const UNREAD_RE = /^unread\/(?:\d{1,3}\/)?(.+)$/;
+function inner(rel) { const m = UNREAD_RE.exec(rel); return m ? m[1] : null; }
+
 function sideOf(rel) {
     if (typeof rel !== 'string' || !rel || rel.length > 255 || /[\u0000-\u001f\\]|(^|\/)\.{1,2}(\/|$)|\/\//.test(rel)) return null;
+    const was = inner(rel), of = was !== null && inner(was) === null ? sideOf(was) : null;
+    if (was !== null) return of && (of.side === 'in' || of.side === 'part') ? { side: 'in', what: 'unread' } : null;
     const f = folderOf(rel);
     if (f) return { side: f[1], what: 'folder' };
     // a trip with the name of one of the car's own files, or a report that would lie on one where a disk does not tell capitals apart
@@ -127,7 +138,7 @@ const FULL = {
 };
 const WORDS = {
     trips: 'поездки', logs: 'журналы машины', papers: 'документы или карточка машины', pages: 'фотографии документов', prices: 'цены или смены колёс', reports: 'отчёты', faults: 'ошибки машины', racebox: 'записи RaceBox', dash: 'свои приборы',
-    cams: 'настройки камер', keys: 'подключённая машина или телефон'
+    cams: 'настройки камер', keys: 'подключённая машина или телефон', unread: 'отложенные файлы, которые сервер не может прочитать'
 };
 
 /** Is there anything of his in this file? One that cannot be read counts: nothing is written over it. */
@@ -142,13 +153,31 @@ async function full(root, x) {
     return !v || typeof v !== 'object' || f(v);
 }
 
+async function cars(root) {
+    const out = new Set(), names = async (rel) => { try { return await fsp.readdir(path.join(root, rel), { withFileTypes: true }); } catch (e) { return []; } };
+    const any = async (rel) => { for (const d of await names(rel)) if (d.isFile() || (d.isDirectory() && await any(rel + '/' + d.name))) return true; return false; };
+    const look = async (at) => {
+        for (const top of ['cars', 'racebox', 'dash', 'reports']) for (const d of await names(at + top)) {
+            if (!d.isDirectory() || !re(CAR).test(d.name) || d.name === 'tmp' || out.has(d.name)) continue;
+            const dir = at + top + '/' + d.name;
+            if (top === 'reports' && !at ? (await names(dir)).some((f) => /^(index|health)\.json$/.test(f.name)) : await any(dir)) out.add(d.name);
+        }
+        for (const d of await names(at + 'faults')) { const m = /^(.+)\.json$/.exec(d.name); if (m && d.isFile() && re(CAR).test(m[1])) out.add(m[1]); }
+    };
+    await look('');
+    for (const d of await names('unread')) if (/^\d{1,3}$/.test(d.name)) await look('unread/' + d.name + '/');
+    await look('unread/');
+    return Array.from(out).sort();
+}
+
 async function own(root) {
-    const n = { trips: 0, segs: 0, logs: 0, papers: 0, pages: 0, faults: 0, racebox: 0, dash: 0, files: 0, bytes: 0 }, whats = new Set(), cars = new Set(), unknown = [], aside = [];
+    const n = { trips: 0, segs: 0, logs: 0, papers: 0, pages: 0, faults: 0, racebox: 0, dash: 0, files: 0, bytes: 0 }, whats = new Set(), unknown = [], aside = [], unread = [];
     for await (const x of walk(root)) {
         if (x.side === null) { if (unknown.length < 100) unknown.push(x.rel); continue; }
         if (x.side === 'aside') { if (aside.length < 100) aside.push(x.rel); whats.add(x.what); continue; }        // (his: an empty server has none)
         if (x.side !== 'in' && x.side !== 'part' && x.side !== 'key') continue;
         if (x.side === 'in') { n.files++; n.bytes += x.size; }
+        if (x.what === 'unread') { if (unread.length < 100) unread.push(x.rel); whats.add(x.what); continue; }
         if (/\/trip\.json$/.test(x.rel)) n.trips++;
         else if (/\/seg\/\d{6}\.csv\.gz$/.test(x.rel)) n.segs++;
         else if (x.what === 'logs') n.logs++;
@@ -158,10 +187,8 @@ async function own(root) {
         else if (/^dash\/[^/]+\/u_[a-z0-9]{6}\.json$/.test(x.rel)) n.dash++;
         else if (x.rel === 'papers/index.json') { const v = await IO.readJson(path.join(root, x.rel), 32 * MiB); n.papers = v && Array.isArray(v.papers) ? v.papers.length : 0; }
         if (x.what === 'dash' ? await full(root, x) : !whats.has(x.what) && await full(root, x)) whats.add(x.what);
-        const c = /^(?:cars|racebox|dash)\/([a-z0-9][^/]*)\//.exec(x.rel) || /^faults\/([^/]+)\.json$/.exec(x.rel) || /^reports\/([^/]+)\/(?:index|health)\.json$/.exec(x.rel);
-        if (c) cars.add(c[1]);
     }
-    return { list: Object.keys(WORDS).filter((w) => whats.has(w)).map((w) => WORDS[w]), n, cars: Array.from(cars).sort(), unknown, aside };
+    return { list: Object.keys(WORDS).filter((w) => whats.has(w)).map((w) => WORDS[w]), n, cars: await cars(path.resolve(root)), unknown, aside, unread };
 }
 
 /** (report_uploads.js: tg/in/up/<id>.json is a hand-over; tg/papers.js: the bridge's jobs; report_papers.js settled(): which of them were taken over) */
@@ -175,4 +202,4 @@ async function waiting(root) {
     return n;
 }
 
-module.exports = { sideOf, taken, walk, own, waiting, PLACES, FOLDERS, WORDS };
+module.exports = { sideOf, taken, inner, walk, cars, own, waiting, PLACES, FOLDERS, WORDS };

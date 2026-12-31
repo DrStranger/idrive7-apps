@@ -428,11 +428,18 @@ function stored(x) {
     const at = listed(x);
     return at.some((k) => x[k].services.some(late)) ? Object.assign({}, x, ...at.map((k) => ({ [k]: Object.assign({}, x[k], { services: x[k].services.filter((c) => !late(c)), works: x[k].services }) }))) : x;
 }
+/** (a file that somebody else has written may have anything in these places; the pages count on lists and objects) */
+function sound(x) {
+    const bad = (p, k) => p[k] !== undefined && !Array.isArray(p[k]), odd = ['paper', 'read', 'mine'].filter((k) => x[k] && typeof x[k] === 'object' && (bad(x[k], 'items') || bad(x[k], 'services'))), refuel = x.refuel === undefined || x.refuel === null || typeof x.refuel === 'object';
+    if (!odd.length && refuel) return x;
+    return Object.assign({}, x, refuel ? {} : { refuel: null }, ...odd.map((k) => ({ [k]: Object.assign({}, x[k], bad(x[k], 'items') ? { items: [] } : {}, bad(x[k], 'services') ? { services: [] } : {}) })));
+}
 /**
  * ... and read again. Under 0.42.0 he may have changed the works that he saw there: `services` is right about those, `works` about the others. What 0.42.0 makes
  * of a record that he corrects there is the reading with the values that it knows: his own last day and works are put back into their places.
  */
-function restored(x) {
+function restored(raw) {
+    const x = sound(raw);
     if (!listed(x).some((k) => has(x[k], 'works'))) return lastDay(x);
     const y = Object.assign({}, x), join = (all, seen) => all.filter((c) => late(c) || seen.indexOf(c) >= 0).concat(seen.filter((c) => all.indexOf(c) < 0));
     listed(x).forEach((k) => {

@@ -1061,7 +1061,7 @@ async function make(ctx) {
         nav: [{ href: '/car', label: 'Состояние' }, { href: '/papers', label: 'Документы' }, { href: '/records', label: 'Рекорды' }, { href: '/tg', label: 'Telegram' }],
         tripBox: (car, trip, view) => pages.tripBox(car, trip, view),
         // the same as data for the new page (lib/ui_web.js), and for the phone app (lib/app_web.js); up: the app's alone
-        data: Object.assign({}, pages.data, { page: paperPage, odo, health, healthMark, carCard, carIds: () => rs.cars(), faults: (car) => bmw.faults(car), up: { known: ups.known, state: ups.state, page: ups.page, send: ups.send, say: ups.say, said: ups.said, sayState: ups.sayState, rows: ups.rows }, change: appChange }),
+        data: Object.assign({}, pages.data, { page: paperPage, odo, health, healthMark, carCard, carIds: () => rs.cars(), askedOf: (car) => table.askedOf(car), faults: (car) => bmw.faults(car), up: { known: ups.known, state: ups.state, page: ups.page, send: ups.send, say: ups.say, said: ups.said, sayState: ups.sayState, rows: ups.rows }, change: appChange }),
         async start() { schedule(firstMs); schedulePrices(); dtc.refresh(); },
         async close() {
             closed = true;

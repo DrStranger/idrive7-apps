@@ -10,6 +10,7 @@
  *   await Files.clearTmp(tmpDir);                           // at start: makes it, empties it
  *   await Files.writeAtomic(file, data, tmpDir);            // rejects on failure; the tmp file is removed
  *   await Files.readJson(file)                              // -> the object, or null (missing, unreadable, broken)
+ *   await Files.removeTree(dir)                            // a folder or a file with all in it, or nothing there; one after the other
  *
  * tmpDir must be on the same file system as file (same bind mount), else rename fails (EXDEV). Node 20 or later.
  */
@@ -50,6 +51,29 @@ async function writeAtomic(file, data, tmpDir) {
     }
 }
 
+/**
+ * fs.rm({ recursive, force }) for a folder of any size: that one opens every folder and removes every file at once, and 200 000 of them are more than the
+ * container's memory. What cannot be removed stops nothing; the first such error is thrown at the end.
+ */
+async function removeTree(dir) {
+    let bad = null;
+    const gone = (e) => { if (e.code !== 'ENOENT') bad = bad || e; };
+    const one = async (p, isDir) => {
+        if (!isDir) return fsp.unlink(p).catch(gone);
+        // (a disk may leave names out of a list from which files go while it is read: then once more)
+        for (let i = 0; ; i++) {
+            const was = bad;
+            try { for await (const d of await fsp.opendir(p)) await one(path.join(p, d.name), d.isDirectory()); } catch (e) { gone(e); }
+            const e = await fsp.rmdir(p).then(() => null, (x) => x);
+            if (!e) return null;
+            if (e.code !== 'ENOTEMPTY' || bad !== was || i > 100) return gone(e);
+        }
+    };
+    const st = await fsp.lstat(dir).catch((e) => { gone(e); return null; });
+    if (st) await one(dir, st.isDirectory());
+    if (bad) throw bad;
+}
+
 async function readJson(file) {
     try { return JSON.parse(await fsp.readFile(file, 'utf8')); } catch (e) { return null; }
 }
@@ -60,4 +84,4 @@ async function clearTmp(tmpDir) {
     for (const f of await fsp.readdir(tmpDir)) await fsp.rm(path.join(tmpDir, f), { recursive: true, force: true }).catch(() => {});
 }
 
-module.exports = { mkdirs, fsyncDir, writeAtomic, readJson, clearTmp, DIR_MODE, FILE_MODE };
+module.exports = { mkdirs, fsyncDir, writeAtomic, readJson, clearTmp, removeTree, DIR_MODE, FILE_MODE };

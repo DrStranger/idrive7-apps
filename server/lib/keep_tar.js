@@ -89,8 +89,8 @@ class Reader {
         const text = (at, n) => { const s = b.subarray(at, at + n), z = s.indexOf(0); return (z < 0 ? s : s.subarray(0, z)).toString('utf8'); };
         const oct = (at, n) => { const s = text(at, n).trim(); if (!/^[0-7]{1,12}$/.test(s)) throw refuse('format'); return parseInt(s, 8); };
         if (oct(148, 8) !== sumOf(b) || text(257, 6).trim() !== 'ustar') throw refuse('format');
-        if (b[156] !== 48 && b[156] !== 0) throw refuse('kind');
         const name = text(0, 100), prefix = text(345, 155);
+        if (b[156] !== 48 && b[156] !== 0) throw refuse('kind', { file: prefix ? prefix + '/' + name : name });
         this.left = oct(124, 12);
         this.padding = (BLOCK - (this.left % BLOCK)) % BLOCK;
         return { rel: prefix ? prefix + '/' + name : name, size: this.left };

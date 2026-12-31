@@ -427,6 +427,12 @@ class Store {
         return (e && e.view.copy) || null;
     }
 
+    /** The trips of the same drive that are not counted because this one is. */
+    copiesOf(car, trip) {
+        this.findCopies();
+        return Array.from(this.index.values()).filter((e) => e.car === car && e.view.copy === trip).map((e) => e.trip);
+    }
+
     /** The trip.json of a trip (rebuilt when missing). null when the trip is not here. */
     async getTrip(car, trip) {
         if (!F.CAR_RE.test(car) || !F.TRIP_RE.test(trip)) return null;

@@ -5,8 +5,10 @@
  * every module, begin() does the job, and the modules start on what is left. A crash or a power cut anywhere: the next start does the job from its
  * beginning, and doing it twice is doing it once.
  *
- *   await put(root, job)            job: { kind: 'import' } (keep_in.js has filled keep/in/) | { kind: 'wipe', what: 'all' | 'car' | 'trip', car, trip }
- *   await begin({ root, log })      before the store opens. -> null, or { kind, what, gone: files, bytes, left: names, undo(), done() }. Rejects when a wipe could not be finished
+ *   await put(root, job)            job: { kind: 'import', look? } (keep_in.js has filled keep/in/) | { kind: 'wipe', what: 'all' | 'car' | 'trip', car, trip, asked? }
+ *                                   look: true: look once more, now that everything stands still, whether the server is empty; asked: under which keys tg/out/cars.json has this car
+ *   await begin({ root, log, now }) before the store opens. -> null, or { kind, what, gone: files, bytes, left: names, undo(), done() }. Rejects when a wipe could not be finished.
+ *                                   failed: the import is not in, nothing of it is left ('not_empty', with why: what there is; else the error)
  *                                   done(): the modules have started on it; undo(): they could not (an import only): everything it brought goes again
  *
  * An import that kills the server while it starts would do so at every start. So `tried` goes into the job before the modules start on it, and a start that
@@ -18,11 +20,14 @@
  *
  * «Удалить всё» leaves: the login (auth/), what he bought and BMW's texts (cams/in/paid, cams/out, dtc/), the connections to Telegram and to BMW with what those two
  * containers keep for them (tg/out/chat.json, state, status; cardata/), say_mate.json, and four numbers that must not begin again: how far the bridge's
- * papers and prices were taken over (papers/index.json, reports/prices_seen.json: `seen`, `n`), the month's money for Claude (tg/out/papers.json `spent`) and the
+ * papers and prices were taken over (papers/index.json, reports/prices_seen.json: `seen`, `n`; never kept above the clock: the bridge numbers by it, and one above it would
+ * let no paper and no price in ever again), the month's money for Claude (tg/out/papers.json `spent`) and the
  * counters of tg/in/control.json. A folder that a container has mounted by itself (cams/in, cardata/in, tg) is emptied and never removed.
  *
- * The bridge (tg/main.js) has its own memory: control.json `forget` { n, all, ids } tells it what is no more; ids: the sha256 of the
- * ids of messages in tg/out/sent.json (an id has the car and the trip in it, and this file stays).
+ * The bridge (tg/main.js) has its own memory: control.json `forget` { n, all, ids, cars } tells it what is no more; ids: the sha256 of the
+ * ids of messages in tg/out/sent.json (an id has the car and the trip in it, and this file stays); cars: the keys of a car's entries in tg/out/cars.json.
+ *
+ * unread/ (files that no server can read, KEEP.md) goes with everything; with a car or a trip, what lies under its name there.
  *
  * A trip that goes takes its report, its row in the car's history and its message along. The report of the trip before it is made anew (`calc` 0: the way of an
  * update, no message is sent again), which corrects those after it (report_web.js correctOthers: a refuel is judged by the trips before), and that of the
@@ -40,6 +45,7 @@ const F = require('./format');
 
 const MiB = 1024 * 1024, JSON_MAX = 32 * MiB;
 const CAR_RE = /^[a-z0-9][a-z0-9-]{0,31}$/, TRIP_RE = /^[A-Za-z0-9][A-Za-z0-9-]{5,63}$/;
+const ASKED_RE = /^[0-9a-f]{16}$/;
 /** Of one thing that cannot be removed or written now: said, and the rest goes on. */
 const STUCK = new Set(['EACCES', 'EPERM', 'EROFS', 'EBUSY', 'ENOTEMPTY', 'EIO', 'ENOSPC', 'EDQUOT', 'unsafe_dir']), LEFT_MAX = 100;
 const shaOf = (s) => crypto.createHash('sha256').update(s).digest('hex');
@@ -141,12 +147,13 @@ async function back(moves) {
 /* ---------------- the deletions ---------------- */
 
 /** tg/in/control.json `forget`: what the bridge must drop from its memory. One that it has not heard yet is not lost. */
-async function tellBridge(h, all, ids) {
+async function tellBridge(h, all, ids, asked) {
     if (!(await IO.realDir(h.at('tg/in')))) return;
     const c = await h.read('tg/in/control.json'), st = await h.read('tg/out/state.json'), done = obj(st) && obj(st.applied) && isN(st.applied.forget_n) ? st.applied.forget_n : 0;
     const was = obj(c) && obj(c.forget) && isN(c.forget.n) ? c.forget : { n: 0, all: false, ids: [] }, open = was.n > done;
-    if (!all && !ids.length) return;
-    const forget = { n: Math.max(was.n, done) + 1, all: !!all || (open && was.all === true), ids: all ? [] : Array.from(new Set((open && Array.isArray(was.ids) ? was.ids : []).concat(ids.map(shaOf)))).slice(-1000) };
+    if (!all && !ids.length && !(asked && asked.length)) return;
+    const cars = all ? [] : Array.from(new Set((open && Array.isArray(was.cars) ? was.cars : []).concat(asked || []))).slice(-100);
+    const forget = { n: Math.max(was.n, done) + 1, all: !!all || (open && was.all === true), ids: all ? [] : Array.from(new Set((open && Array.isArray(was.ids) ? was.ids : []).concat(ids.map(shaOf)))).slice(-1000), cars };
     await h.write('tg/in/control.json', Object.assign({ bind: null, unbind_n: 0, test_n: 0 }, obj(c) ? c : {}, { forget }));
 }
 
@@ -158,16 +165,17 @@ async function dropMessages(h, car, trips) {
     await tellBridge(h, false, (obj(s) && Array.isArray(s.sent) ? s.sent : []).map((x) => (obj(x) && typeof x.id === 'string' ? x.id : '')).filter(about));
 }
 
-async function wipeAll(h) {
+async function wipeAll(h, now) {
     // how far the bridge had come, before its lists go
     const ix = await h.read('papers/index.json'), jobs = await h.read('tg/out/papers.json'), pr = await h.read('tg/out/prices.json'), ps = await h.read('reports/prices_seen.json');
     const top = (list, first) => (Array.isArray(list) ? list : []).reduce((a, x) => Math.max(a, obj(x) && isN(x.n) ? x.n : 0), isN(first) ? first : 0);
-    const seen = top(obj(jobs) && jobs.papers, obj(ix) && ix.seen), n = top(obj(pr) && pr.prices, obj(ps) && ps.n);
+    const seen = Math.min(now, top(obj(jobs) && jobs.papers, obj(ix) && ix.seen)), n = Math.min(now, top(obj(pr) && pr.prices, obj(ps) && ps.n));
     if (await IO.realDir(h.at('tg/in'))) await tellBridge(h, true, []);
     if (seen) await h.write('papers/index.json', { v: 1, seen, done: [], gone: [], papers: [] });
     if (n) await h.write('reports/prices_seen.json', { v: 1, n });
 
     for (const d of ['cars', 'faults', 'racebox', 'dash', 'tiles', 'tmp', 'tg/queue', 'tg/in/up', 'tg/out/papers']) await h.empty(d);
+    await h.drop('unread');
     for (const f of await h.names('papers')) if (!(seen && f === 'index.json')) await h.drop('papers/' + f);
     for (const f of await h.names('reports')) if (!(n && f === 'prices_seen.json')) await h.drop('reports/' + f);
     for (const f of await h.names('.')) if (/^(keys|phones|mine)\.json/.test(f)) await h.drop(f);
@@ -201,10 +209,17 @@ async function others(h, car) {
     return all;
 }
 
-async function wipeCar(h, car) {
+/** What lies in unread/ under this path. */
+async function dropUnread(h, rel) {
+    for (const f of await h.names('unread')) if (/^\d{1,3}$/.test(f)) await h.drop('unread/' + f + '/' + rel);
+    await h.drop('unread/' + rel);
+}
+
+async function wipeCar(h, car, asked) {
     const ix = await h.read('reports/' + car + '/index.json');
     const trips = new Set((await h.names('cars/' + car + '/trips')).concat(obj(ix) && obj(ix.trips) ? Object.keys(ix.trips) : []));
     await dropMessages(h, car, Array.from(trips));
+    await tellBridge(h, false, [], asked);
     // whose is what BMW said? of the car it was last found to be; while that is not known, of the only one there is
     const link = await h.read('reports/bmw_car.json'), whose = obj(link) && typeof link.car === 'string' ? link.car : null;
     if (whose === null ? !(await others(h, car)).size : whose === car) for (const f of ['bmw_faults', 'bmw_said', 'bmw_car']) await h.drop('reports/' + f + '.json');
@@ -215,9 +230,11 @@ async function wipeCar(h, car) {
         // a photo of two papers, one of another car, stays with that one
         const gone = Array.from(new Set(mine.map((x) => x.n))).filter((n) => isN(n) && !rest.some((x) => obj(x) && x.n === n));
         if (mine.length) {
-            await h.write('papers/index.json', Object.assign({}, p, { papers: rest, gone: Array.from(new Set((Array.isArray(p.gone) ? p.gone : []).concat(gone))).slice(-500) }));
+            // (the photos first: cut off between the two, the next start still knows whose they were)
             for (const f of await h.names('papers/files')) if (gone.indexOf(parseInt(f, 10)) >= 0) await h.drop('papers/files/' + f);
             for (const f of await h.names('tg/out/papers')) if (gone.indexOf(parseInt(f, 10)) >= 0) await h.drop('tg/out/papers/' + f);
+            await h.sync();
+            await h.write('papers/index.json', Object.assign({}, p, { papers: rest, gone: Array.from(new Set((Array.isArray(p.gone) ? p.gone : []).concat(gone))).slice(-500) }));
         }
         await h.drop('tg/in/now.json');
     }
@@ -240,7 +257,8 @@ async function wipeCar(h, car) {
     if (obj(mine) && Array.isArray(mine.cars) && mine.cars.indexOf(car) >= 0) await h.write('mine.json', Object.assign({}, mine, { cars: mine.cars.filter((c) => c !== car) }));
     for (const f of await h.names('.')) if (/^(keys|mine)\.json\.broken-/.test(f)) await h.drop(f);
     for (const f of ['answers', 'faults', 'cars']) await h.drop('tg/in/' + f + '.json');
-    for (const d of ['cars/', 'reports/', 'racebox/', 'dash/']) await h.drop(d + car);
+    for (const d of ['cars/', 'reports/', 'racebox/', 'dash/']) { await h.drop(d + car); await dropUnread(h, d + car); }
+    await dropUnread(h, 'faults/' + car + '.json');
     await h.drop('faults/' + car + '.json');
     await h.empty('tiles');
 }
@@ -249,6 +267,8 @@ async function wipeTrip(h, car, trip) {
     const dir = 'reports/' + car + '/', ix = await h.read(dir + 'index.json');
     await dropMessages(h, car, [trip]);
     await h.drop('cars/' + car + '/trips/' + trip);
+    await dropUnread(h, 'cars/' + car + '/trips/' + trip);
+    await dropUnread(h, dir + trip + '.json');
     await h.drop('tg/in/answers.json');                      // (/last: the last trip's message)
     if (F.isTrip(trip)) await h.drop(dir + trip + '.json');
     for (const f of ['health.json', 'tyres.json']) {
@@ -283,11 +303,11 @@ async function wipeTrip(h, car, trip) {
 
 /* ---------------- the start ---------------- */
 
-async function begin({ root, log }) {
-    const h = hands(path.resolve(root)), jobFile = path.join(h.keep, 'job.json');
+async function begin({ root, log, now }) {
+    const h = hands(path.resolve(root)), jobFile = path.join(h.keep, 'job.json'), clock = now || Date.now;
     if (!(await IO.realDir(h.keep))) return null;
     const r = await IO.readJsonEx(jobFile, MiB), j = r.value;
-    const clean = async () => { for (const d of ['in', 'aside', 'tmp']) await fsp.rm(path.join(h.keep, d), { recursive: true, force: true }); };
+    const clean = async () => { for (const d of ['in', 'aside', 'tmp']) await Files.removeTree(path.join(h.keep, d)); };
     if (r.why === 'missing' || !fits(j)) {
         // an upload that was cut off with the server; a job nobody can read is none
         if (r.why !== 'missing') { log.error('keep', { result: 'error', why: 'job' }); await fsp.unlink(jobFile).catch(() => {}); }
@@ -297,7 +317,7 @@ async function begin({ root, log }) {
     await IO.clearTmp(h.tmp);
     const out = { kind: j.kind, what: j.what || null, car: j.car || null, trip: j.trip || null };
     if (j.kind === 'wipe') {
-        if (j.what === 'all') await wipeAll(h); else if (j.what === 'car') await wipeCar(h, j.car); else await wipeTrip(h, j.car, j.trip);
+        if (j.what === 'all') await wipeAll(h, clock()); else if (j.what === 'car') await wipeCar(h, j.car, (Array.isArray(j.asked) ? j.asked : []).filter((x) => ASKED_RE.test(x))); else await wipeTrip(h, j.car, j.trip);
         await h.sync();
         await h.tell({ kind: 'wipe', what: j.what });
         await clean();
@@ -315,13 +335,23 @@ async function begin({ root, log }) {
     const undo = async (why, later) => {
         await back(moves);
         // (some of it may have been put in place before a crash: this server was empty, so all that is his came with the archive)
-        await wipeAll(h);
+        await wipeAll(h, clock());
         await h.sync();
         await h.tell({ kind: 'import', what: null, undone: !!later });
         await finish();
         log.error('keep', { kind: 'import', result: 'undone', why });
     };
     if (j.tried) { await undo('died', true); return null; }
+    if (j.look) {
+        // (a car approved, a trip that came between his last look and the stop: nothing is written over it)
+        const why = (await Map1.own(h.root)).list;
+        if (why.length) {
+            await finish();
+            log.warn('keep', { kind: 'import', result: 'refused', why: 'not_empty' });
+            return Object.assign(out, { failed: 'not_empty', why, undo: null, done: async () => {} });
+        }
+        await IO.writeJson(jobFile, { v: 1, kind: 'import' }, h.tmp);
+    }
     await h.tell({});
     if (await IO.realDir(path.join(h.keep, 'in'))) {
         try { await place(h, moves); } catch (e) {
