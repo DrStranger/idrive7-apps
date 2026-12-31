@@ -62,6 +62,8 @@ module.exports = function make(root) {
         /** For weeks at a time (tools/theme_guard_life_check.js): what repeats faster than 5 times a second does it twice a second. */
         light: false,
         clearAll() { q.clear(); },
+        /** How many timers wait. */
+        pending: () => q.size,
         NOON,
         async tick(ms) {
             const end = now + (ms || 0);

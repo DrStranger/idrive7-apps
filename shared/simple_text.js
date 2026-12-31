@@ -14,7 +14,6 @@ const RU = {
     'On the dials now': 'Сейчас на приборах', 'Now, in {0}': 'Сейчас, в режиме {0}', 'On the HUD now': 'Сейчас на HUD', 'So it is now': 'Сейчас так',
     'the phone\'s map': 'карта телефона', 'The phone\'s map': 'Карта телефона', 'Without the map the HUD shows {0}': 'Когда карты нет, на HUD {0}', 'the dials did not start': 'не запустились', 'the HUD did not start': 'не запустился',
     'Details: As before, More, About': 'Подробности: Как раньше, Ещё, О приложении',
-    'Units and the badge': 'Единицы и шильдик', 'The rest of the settings': 'Остальные настройки', 'They open on the former page for now': 'Пока открываются на прежней странице',
     // where a thing shows
     'Dials and HUD': 'Приборы и HUD', 'Only the dials': 'Только приборы', 'Only the HUD': 'Только HUD', 'Nowhere': 'Нигде',
     'dials and HUD': 'приборы и HUD', 'the dials': 'приборы', 'is off': 'выключена', 'are off': 'выключены', 'no link': 'нет связи',
@@ -37,6 +36,28 @@ const RU = {
     'Speed, sensors and music': 'Скорость, датчики и музыка', 'Only what matters': 'Только главное', 'Calm: the trip and the fuel': 'Спокойная: поездка и расход', 'A thin line of revs': 'Тонкая лента оборотов',
     'An arc of revs and the G-forces': 'Дуга оборотов и перегрузки', 'The acceleration timer': 'Таймер разгона', 'Digits of the eighties': 'Цифры как в восьмидесятых', 'All the sensors at once': 'Все датчики сразу',
     'This version of Cluster renderer can\'t show it': 'Эта версия Cluster renderer её не покажет', 'Cluster renderer has not answered yet': 'Cluster renderer ещё не ответил',
+    // «Что нового» (page_news.js)
+    'a simple first page': 'простая первая страница', 'One list and one large picture: turn to look, press to set': 'Один список и одна большая картинка: поворот смотрит, нажатие ставит', 'The first page': 'Первая страница',
+    'While all drive modes have one theme, a pick sets all of them': 'Пока во всех режимах одна тема, выбор ставит её во все', 'Different ones: only the mode the car is in': 'Темы разные: только в том режиме, в котором машина',
+    'The former page is whole: the recorder, the server, the HUD\'s position': 'Прежняя страница цела: самописец, сервер, положение HUD', 'Your settings are as they were; the ones you changed are in one list': 'Ваши настройки на месте; те, что вы меняли, одним списком', 'Nothing to set up': 'Настраивать ничего не нужно',
+    // the HUD
+    'Turns': 'Повороты', 'The whole route': 'Весь маршрут', 'Before a turn': 'Перед поворотом', 'None': 'Нет', 'the map is there now, the layout waits': 'сейчас там карта, раскладка ждёт',
+    'Shows once the map is gone': 'Появится, когда карты не будет', 'Gear and clock': 'Передача и часы', 'Only what matters now': 'Только то, что важно сейчас', 'Revs, gear, boost': 'Обороты, передача, наддув',
+    'Revs and the moment to shift': 'Обороты и момент переключения', 'Revs as a bar, and the mode': 'Обороты полосой и режим', 'Gear and G-forces': 'Передача и перегрузки', 'Boost and its peak': 'Наддув и его пик',
+    'Range and average speed': 'Запас хода и средняя скорость', 'Whether the engine is warm': 'Прогрет ли мотор', 'Lamps and the gear': 'Лампы и передача', 'Sensors and music': 'Датчики и музыка',
+    'Gear and revs': 'Передача и обороты', 'Green and amber digits': 'Зелёные и янтарные цифры',
+    // the map, the cameras
+    'Phone\'s map': 'Карта телефона', 'With a route': 'Когда есть маршрут', 'With BMW\'s own dials only, not in the themes': 'Только с приборами BMW, в темах её нет', 'Press: in the themes too': 'Нажмите, чтобы включить и в темах',
+    'What is wrong with the map': 'Что с картой', 'Can\'t be changed now': 'Сейчас не изменить', 'This version of Maps on cluster can\'t do it': 'Эта версия «Карт на приборах» так не умеет',
+    '15 seconds': '15 секунд', 'Push left: back to the list': 'Стрелка влево: назад к списку', 'Press the row on the left, then choose here': 'Нажмите строку слева, потом выберите здесь',
+    // the finer settings
+    'Badge on the dials': 'Шильдик на приборах', 'Another model': 'Другая модель', 'Holiday themes': 'Праздничные темы', 'Switched off': 'Выключены', 'By themselves, by the date': 'Сами, по датам', 'New Year': 'Новый год', 'Christmas': 'Рождество',
+    'Thanksgiving Day': 'День благодарения', '4 July': '4 июля', 'Language': 'Язык', 'You changed': 'Вы меняли', 'you changed: {0}': 'вы меняли: {0}', 'The rest stands as it was': 'Остальное стоит, как было',
+    'Now': 'Сейчас', 'As set at first': 'Изначально', 'You set this yourself': 'Вы поставили это сами', 'Press: the former page, where it is set': 'Нажмите: прежняя страница, где это меняется',
+    '{0} Nm': '{0} Нм', '{0} kW': '{0} кВт', 'Temperature': 'Температура', 'Pressure': 'Давление', 'as the speed': 'как скорость',
+    'Torque of the engine': 'Момент мотора', 'Engine power': 'Мощность мотора', 'Theme in {0}': 'Тема для {0}', 'HUD by drive mode': 'HUD по режимам езды', 'HUD colours': 'Цвета HUD', 'On the HUD: {0}': 'На HUD: {0}', 'Boost on the dials': 'Наддув на приборах',
+    'Cameras: fixed and zones': 'Камеры: обычные и зоны', 'Cameras: red light': 'Камеры: светофоры', 'Cameras: sections': 'Камеры: участки', 'Cameras: mobile': 'Камеры: мобильные',
+    'Oil warning': 'Предупреждение: масло', 'Coolant warning': 'Предупреждение: ОЖ', 'Boost warning': 'Предупреждение: наддув', 'chosen by you': 'выбраны вами', 'from {0}': 'от {0}',
 };
 Object.keys(RU).forEach((k) => { if (!Object.prototype.hasOwnProperty.call(PT.RU, k)) PT.RU[k] = RU[k]; });
 
@@ -46,5 +67,10 @@ const THEMES = [
     ['sport', 'Speed and revs at the sides'], ['m', 'The revs as two arcs'], ['mview', 'Round dials, music between'], ['gt3', 'Racing: a big gear'], ['vector', 'Speed, sensors and music'], ['minimal', 'Only what matters'],
     ['cruise', 'Calm: the trip and the fuel'], ['ribbon', 'A thin line of revs'], ['rally', 'An arc of revs and the G-forces'], ['drag', 'The acceleration timer'], ['retro80s', 'Digits of the eighties'], ['dyno', 'All the sensors at once'],
 ];
+/** The HUD's layouts the same way. */
+const HUDS = [
+    ['daily', 'Gear and clock'], ['auto', 'Only what matters now'], ['off', 'BMW\'s own HUD, nothing changed'], ['sport', 'Revs, gear, boost'], ['redline', 'Revs and the moment to shift'], ['mview', 'Revs as a bar, and the mode'],
+    ['track', 'Gear and G-forces'], ['boost', 'Boost and its peak'], ['cruise', 'Range and average speed'], ['warmup', 'Whether the engine is warm'], ['shiftonly', 'Lamps and the gear'], ['vector', 'Sensors and music'], ['minimal', 'Gear and revs'], ['retro', 'Green and amber digits'],
+];
 
-module.exports = { RU, THEMES };
+module.exports = { RU, THEMES, HUDS };

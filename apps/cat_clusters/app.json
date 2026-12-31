@@ -8,7 +8,7 @@
       "description": "Вместе с приложением Store ставит движок карты (Maps on cluster): он меняет CarPlay, чтобы карта телефона шла на приборы. При первой установке нужен один перезапуск iDrive, выключается в «Карте». Темы приборов и раскладки HUD. Приборы: Карта (телефона, шкалы вокруг), GT3, M, M view, Vector (с панелью музыки), Sport, Minimal, Track (шар перегрузок в SPORT и SPORT+), Drag, Rally, Retro 80s, Cruise, Dyno, Ribbon или свои, нарисованные на сайте вашего сервера; HUD: Daily, Auto, Sport, Redline, Minimal, Shift only, Boost, Warm-up, Track, Cruise, Retro, M view или Vector, с подсказками поворотов. Цвет приборов по режиму: SPORT красный, SPORT PLUS оранжевый, ECO PRO голубой. Лампы переключения, наддув, температуры, шины, G-метр, замеры 0-100 и 80-120 в каждой поездке. Камеры на приборах и HUD по базе, которую даёт только ваш сервер и только после привязки машины; где закон запрещает, выключены; с маршрутом — не на дороге, с которой вы сворачиваете. Заменяет Cluster Themes RU и HUD Widgets RU"
     }
   },
-  "version": "0.46.0",
+  "version": "0.47.0",
   "requires": {
     "cluster-render": "0.9.10",
     "cat-clusters-mirror": "0.5.0",
@@ -122,6 +122,7 @@
     "simple_text.js",
     "simple_scene.js",
     "simple_pics.js",
+    "simple_views.js",
     "dash/index.js",
     "dash/sources.js",
     "dash/faces.js",
@@ -766,6 +767,7 @@
       "key": "c_showBoost",
       "label": "Cluster: Show boost",
       "type": "bool",
+      "hidden": true,
       "default": true
     },
     {
@@ -778,6 +780,7 @@
       "key": "c_mapNight",
       "label": "Cluster: Map at night",
       "type": "choice",
+      "hidden": true,
       "default": 100,
       "options": [
         [
@@ -837,12 +840,14 @@
       "key": "c_bmwAlerts",
       "label": "Cluster: BMW warnings as theme notifications",
       "type": "bool",
+      "hidden": true,
       "default": true
     },
     {
       "key": "c_keepStrip",
       "label": "Cluster: Leave BMW's bottom strip clear",
       "type": "bool",
+      "hidden": true,
       "default": false
     },
     {
@@ -856,6 +861,7 @@
       "key": "c_nightDim",
       "label": "Cluster: Night colours",
       "type": "choice",
+      "hidden": true,
       "default": "auto",
       "options": [
         [
@@ -1116,12 +1122,14 @@
       "key": "c_badgeBMW",
       "label": "Cluster: BMW lettering on the badge",
       "type": "bool",
+      "hidden": true,
       "default": true
     },
     {
       "key": "c_gBall",
       "label": "Cluster: G-ball in Track",
       "type": "choice",
+      "hidden": true,
       "default": "sportplus",
       "reset": 1,
       "options": [
@@ -1217,12 +1225,14 @@
       "key": "h_byMode",
       "label": "HUD: Change with SPORT / COMFORT / ECO PRO",
       "type": "bool",
+      "hidden": true,
       "default": false
     },
     {
       "key": "h_inComfort",
       "label": "HUD: In Comfort",
       "type": "choice",
+      "hidden": true,
       "default": "daily",
       "options": [
         [
@@ -1287,6 +1297,7 @@
       "key": "h_inSport",
       "label": "HUD: In Sport",
       "type": "choice",
+      "hidden": true,
       "default": "off",
       "options": [
         [
@@ -1351,6 +1362,7 @@
       "key": "h_inEco",
       "label": "HUD: In Eco Pro",
       "type": "choice",
+      "hidden": true,
       "default": "off",
       "options": [
         [
@@ -1415,6 +1427,7 @@
       "key": "h_hudTheme",
       "label": "HUD: Theme",
       "type": "choice",
+      "hidden": true,
       "default": "auto",
       "options": [
         [
@@ -1439,6 +1452,7 @@
       "key": "h_dayTheme",
       "label": "HUD: Daytime theme for Auto",
       "type": "choice",
+      "hidden": true,
       "default": "classic",
       "options": [
         [
@@ -1455,24 +1469,28 @@
       "key": "h_showClock",
       "label": "HUD: Show clock",
       "type": "bool",
+      "hidden": true,
       "default": true
     },
     {
       "key": "h_showOil",
       "label": "HUD: Show oil temperature",
       "type": "bool",
+      "hidden": true,
       "default": true
     },
     {
       "key": "h_showCoolant",
       "label": "HUD: Show coolant temperature",
       "type": "bool",
+      "hidden": true,
       "default": true
     },
     {
       "key": "h_showBoost",
       "label": "HUD: Show boost",
       "type": "bool",
+      "hidden": true,
       "default": true
     },
     {
@@ -1689,6 +1707,7 @@
       "key": "clock",
       "label": "Clock",
       "type": "choice",
+      "hidden": true,
       "default": "24h",
       "options": [
         [
@@ -1705,6 +1724,7 @@
       "key": "tankLitres",
       "label": "Fuel tank size",
       "type": "number",
+      "hidden": true,
       "unit": "L",
       "default": 65,
       "steps": [
@@ -1795,6 +1815,7 @@
       "key": "engineNm",
       "label": "Engine: peak torque",
       "type": "number",
+      "hidden": true,
       "unit": "Nm",
       "default": 500,
       "steps": [
@@ -1865,6 +1886,7 @@
       "key": "engineKw",
       "label": "Engine: peak power",
       "type": "number",
+      "hidden": true,
       "unit": "kW",
       "default": 285,
       "steps": [
@@ -1955,6 +1977,7 @@
       "key": "redline",
       "label": "Redline (shift light)",
       "type": "number",
+      "hidden": true,
       "unit": "rpm",
       "default": 7000,
       "steps": [
@@ -1969,6 +1992,7 @@
       "key": "shiftBefore",
       "label": "Shift point before redline",
       "type": "number",
+      "hidden": true,
       "unit": "rpm",
       "default": 300,
       "steps": [
@@ -1985,12 +2009,14 @@
       "key": "coldGuard",
       "label": "Cold-engine rev guard",
       "type": "bool",
+      "hidden": true,
       "default": true
     },
     {
       "key": "shiftCue",
       "label": "Shift lights",
       "type": "choice",
+      "hidden": true,
       "default": "countin",
       "options": [
         [
@@ -2007,6 +2033,7 @@
       "key": "smartTemps",
       "label": "Show temperatures only when they matter",
       "type": "bool",
+      "hidden": true,
       "default": true
     },
     {
@@ -2045,6 +2072,7 @@
       "key": "warnOil",
       "label": "Oil temperature warning",
       "type": "number",
+      "hidden": true,
       "unit": "°C",
       "default": 130,
       "steps": [
@@ -2064,6 +2092,7 @@
       "key": "warnCoolant",
       "label": "Coolant temperature warning",
       "type": "number",
+      "hidden": true,
       "unit": "°C",
       "default": 115,
       "steps": [
@@ -2080,6 +2109,7 @@
       "key": "warnBoost",
       "label": "Boost warning",
       "type": "number",
+      "hidden": true,
       "unit": "bar",
       "default": 0,
       "steps": [
@@ -2097,18 +2127,21 @@
       "key": "gFlipLat",
       "label": "G-meter: swap left / right",
       "type": "bool",
+      "hidden": true,
       "default": false
     },
     {
       "key": "gFlipLong",
       "label": "G-meter: brake on top",
       "type": "bool",
+      "hidden": true,
       "default": false
     },
     {
       "key": "gRange",
       "label": "G-meter range",
       "type": "choice",
+      "hidden": true,
       "default": 1.2,
       "options": [
         [
@@ -2137,6 +2170,7 @@
       "key": "gTrail",
       "label": "G-meter trail",
       "type": "choice",
+      "hidden": true,
       "default": 2,
       "options": [
         [
@@ -2161,12 +2195,14 @@
       "key": "autoStart",
       "label": "Start with the car",
       "type": "bool",
+      "hidden": true,
       "default": true
     },
     {
       "key": "recOn",
       "label": "Recorder: record trips",
       "type": "bool",
+      "hidden": true,
       "default": false
     },
     {
@@ -2199,24 +2235,28 @@
       "key": "camsFixed",
       "label": "Speed cameras: fixed and zones",
       "type": "bool",
+      "hidden": true,
       "default": true
     },
     {
       "key": "camsRed",
       "label": "Speed cameras: red light",
       "type": "bool",
+      "hidden": true,
       "default": true
     },
     {
       "key": "camsAvg",
       "label": "Speed cameras: average speed sections",
       "type": "bool",
+      "hidden": true,
       "default": true
     },
     {
       "key": "camsMobile",
       "label": "Speed cameras: mobile camera spots",
       "type": "bool",
+      "hidden": true,
       "default": true
     },
     {
@@ -2247,6 +2287,7 @@
       "key": "camsTol",
       "label": "Speed cameras: red when over by",
       "type": "choice",
+      "hidden": true,
       "default": 5,
       "options": [
         [

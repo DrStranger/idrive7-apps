@@ -1,0 +1,185 @@
+'use strict';
+/**
+ * simple_views.js - four views of the simple page (page_simple.js, 0.47.0): «HUD», «Карта телефона», «Камеры», «Тонкая настройка». Only what their
+ * rows are: page_simple.js draws the list and the card and has the controller; its header says what a row is.
+ *
+ *   require('./simple_views')(X)   X: page_simple.js's own words and pictures -> { VIEWS, moreRow(p) (the main view's row «Тонкая настройка») }
+ *   VIEWS[name] = { title(p), note(p, v), rows(p, v), hook(p, v): when the view is opened, left, shown or hidden }
+ *
+ * Where a press goes: a HUD layout through page.js chooseLayout() (the guard, the trial), the map's places through page_map.js setPlace() (Maps on
+ * cluster first, our own setting only once that went), all the rest through set() / kset(). A setting he changed that has no row here is listed under
+ * «Вы меняли» and opens the former page where it is set. Plain Node 8 (the car's 8.16.2).
+ */
+const PT = require('./page_text');
+const S = require('./page_style');
+const T = require('./simple_text');
+const scene = require('./simple_scene');
+const badges = require('./badges');
+
+const L = PT.L, C = S.C;
+const PLACES = ['both', 'cluster', 'hud', 'none'];
+const on = (w) => ({ cluster: w === 'both' || w === 'cluster', hud: w === 'both' || w === 'hud' });
+const word = (list, v) => { const o = list.find((x) => x[0] === v); return o ? o[1] : String(v); };
+
+/* ---------------- what he changed ---------------- */
+const yes = (v) => (v ? L('On') : L('Off'));
+const temp = (v) => (v > 0 ? v + ' °C' : L('off'));
+const of = (o) => (v) => (o[v] === undefined ? String(v) : L(o[v]));
+const units = (v) => (v === 'c' ? '°C' : v === 'f' ? '°F' : v === 'psi' ? 'psi' : L({ speed: 'as the speed', bar: 'bar', hp: 'hp', kw: 'kW' }[v] || String(v)));
+const cams = { v: 'cams' }, look = { v: 'clusterLook' }, car = { v: 'car' }, alerts = { v: 'alerts' }, g = { v: 'gmeter' }, hud = { v: 'hudLook' };
+/**
+ * [where, keys, words, the value in words (all the keys' values), the former page's view]; where: 'c' the cluster's own, 'h' the HUD's own, 's' both
+ * displays', 'k' the app's. No view (null): the former page has no place for it, its choices are listed here. More than one key: one row for them. The rest of app.json's settings are rows of the simple page, `demo` and `recOn`
+ * (Cat Link's) are never called changed (tools/simple_check.js holds the two lists against app.json).
+ */
+const HIDDEN = [
+    ['s', ['tankLitres'], () => L('Tank'), (v) => L('{0} L', v), car], ['s', ['engineNm'], () => L('Torque of the engine'), (v) => L('{0} Nm', v), car], ['s', ['engineKw'], () => L('Engine power'), (v) => L('{0} kW', v), car],
+    ['s', ['redline'], () => L('Cut-off'), (v) => L('{0} rpm', v), alerts], ['s', ['shiftBefore'], () => L('Light up earlier by'), (v) => (v ? L('{0} rpm', v) : L('at the cut-off')), alerts],
+    ['s', ['shiftCue'], () => L('How they light'), of({ countin: 'early, by how fast the revs climb', rpm: 'as a bar by rpm' }), alerts], ['s', ['coldGuard'], () => L('Protect a cold engine'), yes, alerts],
+    ['s', ['smartTemps'], () => L('Temperatures only when they matter'), yes, alerts], ['s', ['warnOil'], () => L('Oil warning'), temp, alerts], ['s', ['warnCoolant'], () => L('Coolant warning'), temp, alerts],
+    ['s', ['warnBoost'], () => L('Boost warning'), (v) => (v > 0 ? PT.num(v, 1) + ' ' + L('bar') : L('off')), alerts],
+    ['s', ['tempUnits'], () => L('Temperature'), units, null], ['s', ['pressureUnits'], () => L('Pressure'), units, null], ['s', ['powerUnits'], () => L('Power'), units, null],
+    ['s', ['clock'], () => L('Clock'), of({ '24h': '24-hour', '12h': '12-hour' }), car],
+    ['c', ['inHybrid'], () => L('Theme in {0}', 'HYBRID'), 'theme', { v: 'modes', eng: 'cluster' }], ['c', ['inElectric'], () => L('Theme in {0}', 'ELECTRIC'), 'theme', { v: 'modes', eng: 'cluster' }],
+    ['c', ['inSportInd'], () => L('Theme in {0}', 'SPORT INDIVIDUAL'), 'theme', { v: 'modes', eng: 'cluster' }],
+    ['c', ['showBoost'], () => L('Boost on the dials'), yes, look], ['c', ['mapNight'], () => L('Map at night'), (v) => v + ' %', { v: 'map' }],
+    ['c', ['stockEdge'], () => L('Edge of the map'), of({ as: 'under BMW\'s numbers', near: 'under them, a little wider', far: 'under them, a little narrower', clear: 'up to the numbers' }), look],
+    ['c', ['stockMusic'], () => L('Song on the map'), yes, look], ['c', ['stockSmooth'], () => L('Smooth the map'), yes, look], ['c', ['bmwAlerts'], () => L('BMW warnings inside the theme'), yes, look],
+    ['c', ['keepStrip'], () => L('Keep BMW\'s bottom strip clear'), yes, look], ['c', ['cameraNotch'], () => L('Room for the driver camera'), yes, look], ['c', ['nightDim'], () => L('Darker at night'), (v) => yes(v !== 'off'), look],
+    ['c', ['badgeBMW'], () => L('BMW lettering before the model'), yes, { v: 'badge' }], ['c', ['gBall'], () => L('G-ball'), of({ sportplus: 'SPORT and SPORT+', sport: 'any SPORT', always: 'always', never: 'never' }), g],
+    ['s', ['gRange'], () => L('G-ball') + ': ' + L('Scale').toLowerCase(), (v) => PT.num(v, 1) + ' g', g], ['s', ['gTrail'], () => L('G-ball') + ': ' + L('Trail').toLowerCase(), (v) => (v ? L('{0} s', v) : L('off')), g],
+    ['s', ['gFlipLat'], () => L('Swap left and right'), yes, g], ['s', ['gFlipLong'], () => L('Braking on top'), yes, g],
+    ['h', ['byMode', 'inComfort', 'inSport', 'inEco'], () => L('HUD by drive mode'), yes, { v: 'modes', eng: 'hud' }], ['h', ['hudTheme', 'dayTheme'], () => L('HUD colours'), () => L('chosen by you'), hud],
+    ['h', ['showClock'], () => L('On the HUD: {0}', L('Clock').toLowerCase()), yes, hud], ['h', ['showOil'], () => L('On the HUD: {0}', L('Oil').toLowerCase()), yes, hud],
+    ['h', ['showCoolant'], () => L('On the HUD: {0}', L('Coolant').toLowerCase()), yes, hud], ['h', ['showBoost'], () => L('On the HUD: {0}', L('Boost').toLowerCase()), yes, hud],
+    ['h', ['hudX', 'hudY', 'hudScale'], () => L('HUD position'), () => L('moved'), { v: 'position' }],
+    ['k', ['camsFixed'], () => L('Cameras: fixed and zones'), yes, cams], ['k', ['camsRed'], () => L('Cameras: red light'), yes, cams], ['k', ['camsAvg'], () => L('Cameras: sections'), yes, cams], ['k', ['camsMobile'], () => L('Cameras: mobile'), yes, cams],
+    ['k', ['camsTol'], () => L('Red when over by'), (v) => L('{0} km/h', v), cams], ['k', ['autoStart'], () => L('Start with the car'), yes, car],
+];
+
+module.exports = (X) => {
+    const { cl, hd, isOff } = X;
+    /** One setting: { v, def } or null when this car's app has none. */
+    function one(p, w, k) {
+        const e = w === 'c' ? cl(p) : w === 'h' ? hd(p) : w === 's' ? p.any() : null, it = e ? p.item(e, k) : w === 'k' && p.ctx.settings.item ? p.ctx.settings.item(k) : null;
+        return it ? { v: e ? p.get(e, k) : p.kget(k), def: it.default } : null;
+    }
+    function changed(p) {
+        const out = [];
+        HIDDEN.forEach((q) => {
+            const all = q[1].map((k) => one(p, q[0], k)).filter(Boolean);
+            if (!all.length || all.every((x) => x.v === undefined || x.v === x.def)) return;
+            const say = q[3] === 'theme' ? (v) => (v === 'same' ? p.sameLabel(q[1][0]) : p.themeName(cl(p), v)) : q[3];
+            out.push({ key: 'set:' + q[1][0], label: q[2](), value: say(all[0].v), was: q[1].length > 1 ? null : say(all[0].def), to: q[4], say, item: q[4] ? null : p.sitem(q[1][0]), v: all[0].v });
+        });
+        return out;
+    }
+
+    /* ---------------- rows with a value ---------------- */
+    /** o: { off: why it can't be changed now } */
+    function sideRow(key, label, title, options, cur, set, pic, o) {
+        const value = cur === null || cur === undefined ? '' : word(options, cur);
+        if (o && o.off) return { key, label, value, off: true, look: () => ({ name: title, tone: C.amber, text: o.off, desc: L('Can\'t be changed now') }) };
+        return { key, label, value, side: { title, cur, options, pic, set } };
+    }
+    const unitsRow = (p) => sideRow('units', L('Units'), L('Units'), [['metric', L('km/h') + ', °C, ' + L('bar')], ['us', 'mph, °F, psi']], p.sget('units'), (x) => p.sset('units', x), () => X.bigTheme(p, 'track'));
+    /** The model he has or had since the app started; the M135i's where the engine is set as that car's. */
+    function badge(p) {
+        const e = cl(p), now = p.get(e, 'badge') || 'none';
+        if (now !== 'none') p.simpleBadge = now;
+        const model = p.simpleBadge || (p.sget('engineNm') === 450 && p.sget('engineKw') === 225 ? 'M135i' : null);
+        const pic = (v) => {
+            const m = v === 'more' ? now : v, all = X.bigTheme(p, 'mview');
+            // the picture of M view has a badge baked in: his own model over it
+            return (cv, x, y, w, h) => { all(cv, x, y, w, h); scene.onCluster(x, y, w, h, (a, b, cw) => {
+                const k = cw / 888, t = badges.text(m, p.get(e, 'badgeBMW') === true);
+                cv.fillRect(a + 380 * k, b + 29 * k, 128 * k, 19 * k, '#000000');
+                if (t) cv.text(t, a + 444 * k, b + 43 * k, 14 * k, '#aab4c2', { align: 'center', literal: true });
+            }); };
+        };
+        return sideRow('badge', L('Badge on the dials'), L('Badge on the dials'), (model ? [[model, model]] : []).concat([['none', L('No badge')], ['more', L('Another model'), true]]), now,
+            (x) => (x === 'more' ? p.open({ v: 'badge' }) : p.set(e, 'badge', x)), pic);
+    }
+    const holiday = (p) => sideRow('holiday', L('Holiday themes'), L('Holiday themes'), [['off', L('Switched off')], ['auto', L('By themselves, by the date')], ['newyear', L('New Year')], ['xmas', L('Christmas')], ['thanks', L('Thanksgiving Day')], ['july4', L('4 July')]],
+        p.sget('holiday'), (x) => p.sset('holiday', x));
+    const language = (p) => sideRow('language', L('Language'), L('Language'), [['auto', L('As in iDrive')], ['ru', 'Русский'], ['en', 'English']], p.kget('uiLanguage'), (x) => p.kset('uiLanguage', x));
+    function moreRows(p) {
+        const list = changed(p).map((q) => (q.item ? sideRow(q.key, q.label, q.label, q.item.options.map((o) => [o[0], q.say(o[0])]), q.v, (x) => p.sset(q.item.key, x)) : { key: q.key, label: q.label, value: q.value, chev: true, run: () => p.open(Object.assign({}, q.to)),
+            look: () => ({ name: q.label, lines: [[L('Now'), q.value]].concat(q.was === null ? [] : [[L('As set at first'), q.was]], [[L('You set this yourself'), '']]), desc: L('Press: the former page, where it is set') }) }));
+        return [unitsRow(p)].concat(X.alive(cl(p)) ? [badge(p)] : [], [holiday(p), language(p)], list.length ? [{ head: L('You changed') }] : [], list);
+    }
+    function moreRow(p) {
+        const list = changed(p), u = unitsRow(p), b = X.alive(cl(p)) ? badge(p) : null;
+        return { value: list.length ? L('you changed: {0}', list.length) : '',
+            look: () => ({ name: L('Fine tuning'), lines: [u].concat(b ? [b] : [], list).slice(0, 6).map((r) => [r.label, r.value]), desc: L('The rest stands as it was') }) };
+    }
+
+    /* ---------------- «HUD» ---------------- */
+    const curHud = (p) => (isOff(hd(p), p) ? 'off' : p.chosen(hd(p)));
+    function pickHud(p, name) {
+        const e = hd(p);
+        if (name !== 'off') p.chooseLayout(e, p.lookKey(e), name);
+        else if (isOff(e, p)) return;
+        else if (p.get(e, 'byMode') === true) p.chooseLayout(e, p.lookKey(e), 'off');
+        else p.setOn(e, false);
+    }
+    function hudRow(p, name, cur, map) {
+        const e = hd(p), is = name === cur, b = !is && name !== 'off' && p.guard && p.guardPage ? p.guard.need('hud', name) : null, g0 = is ? X.guardFoot(p, e) : null;
+        const foot = is ? (map && name !== 'off' ? [L('Shows once the map is gone'), C.blueHi] : [L('On the HUD now'), C.live]) : b === 'refused' ? [L('Taken off after a failure'), C.amber] : [b === 'new' ? L('Press: its trial comes first') : L('Press to set it'), C.dim];
+        return { key: name, label: X.hudName(p, name), on: is, thumb: (cv, x, y, w, h) => X.hudPic(p, cv, name, 'small', x, y, w, h), run: () => { if (!is || g0) pickHud(p, name); },
+            look: () => Object.assign({ pic: (cv, x, y, w, h) => X.hudPic(p, cv, name, 'big', x, y, w, h), name: X.hudName(p, name), desc: X.hudLine(p, name), foot: foot[0], tone: foot[1] }, g0) };
+    }
+    function hudRows(p) {
+        const e = hd(p), cur = curHud(p), have = p.looks(e).concat('off'), known = T.HUDS.map((x) => x[0]), map = X.hudMap(p);
+        const list = known.filter((v) => have.indexOf(v) >= 0).concat(have.filter((v, i) => known.indexOf(v) < 0 && have.indexOf(v) === i));
+        return [sideRow('turns', L('Turns'), L('Turns'), [['route', L('The whole route')], ['near', L('Before a turn')], ['off', L('None')]], p.get(e, 'navDirections'), (x) => p.set(e, 'navDirections', x))]
+            .concat(list.map((n) => hudRow(p, n, cur, map)));
+    }
+    function hudNote(p) {
+        const e = hd(p);
+        if (X.hudMap(p)) return L('the map is there now, the layout waits');
+        if (p.get(e, 'byMode') !== true) return '';
+        const m = p.modeName(p.lookKey(e));
+        return m ? L('changes it for {0}', m) : L('the drive mode is not known yet');
+    }
+
+    /* ---------------- «Карта телефона», «Камеры» ---------------- */
+    const placeRow = (kind, w, is, o) => Object.assign({ key: w, label: L(X.WHERE[w]), on: is, two: true, thumb: (cv, x, y, tw, th, bg) => scene.pair(cv, kind, on(w), x, y, tw, th, bg) }, o);
+    function mapRows(p, v) {
+        const m = X.mapNow(p), M = p.mapPage, cur = m.known ? X.where(m) : null, note = M && p.woc ? M.showNote(p) : L('no link to Maps on cluster'), ln = M ? M.cardLine(p) : null;
+        const rows = PLACES.map((w) => {
+            const is = w === cur, bmw = is && m.bmw, said = v.showWhy && v.tried === w ? v.showWhy.text : '';
+            const foot = said || note ? [X.cap(said || note), C.amber] : bmw ? [L('Press: in the themes too'), C.blueHi] : is ? (ln && ln.tone === 'amber' ? [X.cap(ln.text), C.amber] : [L('So it is now'), C.live]) : [L('Press to set it'), C.dim];
+            return placeRow('map', w, is, { off: !!note, run: note ? null : () => { v.tried = w; if (!is || bmw) M.setPlace(p, v, w); },
+                look: () => ({ pic: X.placePic(p, on(w)), name: L(X.WHERE[w]), desc: bmw ? L('With BMW\'s own dials only, not in the themes') : L(X.MAP_LINE[w]), foot: foot[0], tone: foot[1] }) });
+        });
+        const when = p.woc ? p.woc.shown('hud_map_when') : null, can = when === 'always' || when === 'route';
+        const why = note || (!can ? L('This version of Maps on cluster can\'t do it') : p.woc.can('render').ok ? '' : L('Can\'t be changed now'));
+        rows.push(sideRow('when', L('Map on the HUD'), L('Map on the HUD'), [['always', L('Always')], ['route', L('With a route')]], can ? when : null, (x) => { p.woc.hudWhen(x); p.kick(); },
+            () => (cv, x, y, w, h) => X.hudPic(p, cv, 'map', 'big', x, y, w, h), { off: why && X.cap(why) }));
+        // the map is lost or out of reach: the former page's view has the buttons for it
+        if (m.lost || note) {
+            rows.unshift({ key: 'help', label: m.lost ? L('Bring it back') : L('What is wrong with the map'), amber: true, value: m.lost ? L('no link') : '', chev: true, run: () => p.open({ v: 'map' }),
+                look: () => ({ name: m.lost ? L('No map from the phone') : L('What is wrong with the map'), tone: C.amber, text: [m.lost ? L('Not back by itself? Connect the phone again') : X.cap(note), L('The dials and the HUD work without it')].join('. ') + '.', desc: L('Press to open') }) });
+        }
+        return rows;
+    }
+    function camsRows(p) {
+        const cur = X.camsNow(p), metres = L('{0} m', 350), not = X.camsWhy(p), cam = (w) => X.placePic(p, Object.assign({ kind: 'cam', metres }, on(w)));
+        const set = (w) => { if (w === 'none') { p.kset('camsOn', false); return; } p.kset('camsWhere', w); p.kset('camsOn', true); };
+        const warn = p.kget('camsWarn'), m = (n) => [n, L('{0} m', n)];
+        return PLACES.map((w) => placeRow('cam', w, w === cur, { run: () => { if (w !== cur) set(w); }, look: () => ({ pic: cam(w), name: L(X.WHERE[w]), desc: L(X.CAM_LINE[w]),
+            foot: w !== cur ? L('Press to set it') : not ? not.text : L('So it is now'), tone: w !== cur ? C.dim : not ? not.color : C.live }) }))
+            .concat(sideRow('warn', L('Warn from'), L('Warn from'), [['auto', L('15 seconds')], m(300), m(500), m(1000)], warn === undefined || warn === null || warn === 'auto' ? 'auto' : Number(warn), (x) => p.kset('camsWarn', x), () => cam(cur === 'none' ? 'both' : cur)));
+    }
+
+    const VIEWS = {
+        simpleHud: { title: () => 'HUD', note: hudNote, rows: hudRows },
+        // the sockets of Maps on cluster are held only while the view shows, as for the former page's (page_map.js sync)
+        simpleMap: { title: () => L('Phone\'s map'), rows: mapRows, hook: (p, v) => { v.showWhy = null; if (p.mapPage) p.mapPage.sync(p); } },
+        simpleCams: { title: () => L('Speed cameras ahead'), rows: camsRows },
+        simpleMore: { title: () => L('Fine tuning'), rows: moreRows },
+    };
+    return { VIEWS, moreRow, changed };
+};
+module.exports.HIDDEN = HIDDEN;

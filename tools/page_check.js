@@ -82,7 +82,7 @@
  * и SPORT+ · шкала 1,2 g»; app.json c_gBall after c_badgeBMW ("reset": 1), "gBall" the cluster's own in main.js, the
  * kit's catalog in Russian (and the cameras' still).
  * 0.34 (newsChecks, «Что нового», shared/page_news.js): the notes newest first, the newest of app.json's version, 3
- * kept (0.45.1: 0.45.1, 0.45, 0.44), 1-5 lines and 0-2 to do each in en and ru, every menu name in them a name the page
+ * kept (0.47.0: 0.47, 0.46, 0.45.3), 1-5 lines and 0-2 to do each in en and ru, every menu name in them a name the page
  * draws; the Russian words of the review (the layout «Авто», no «огни»); the notes for the driver only (no menu path
  * into a developer's view in any version's notes); only page.js loads the file; a new data folder shows no line; an update shows «Обновлено до <v> · Что нового» first (12
  * places, the controller's order with «Камеры»), it opens the view and goes, also at the next start; a visit counts
@@ -1288,9 +1288,8 @@ function mainChecks(w, s, state) {
 
 /** What the spec says a view shows (Russian words, checked on the Russian run). */
 const EXPECT = {
-    // 0.46: the newest notes: quiet while Faults works, what pauses for it, not tried yet; what to do parked
-    news: [/^ЧТО ДЕЛАТЬ$/, /^«Ошибки» должны реже получать отказ, когда читают и стирают$/, /^Мотор заглушен, «Ошибки» работают: Cat Clusters ничего не спрашивает у машины$/, /^Часть температур и давлений при этом пропадает: прочерк$/, /^Вернутся через 6 минут после последнего открытия, чтения или стирания там, а с запуском мотора — сразу$/, /^Если часть поездки потеряется, «Самописец» скажет об этом и почему$/, /^В машине ещё не проверено$/,
-        /^На стоянке, с заглушенным мотором, откройте «Ошибки» и дайте прочитать$/],
+    // 0.47.0: the newest notes: the new first page, what a pick sets, where the former page and the changed settings are
+    news: [/^ЧТО ДЕЛАТЬ$/, /^Один список и одна большая картинка/, /^Пока во всех режимах одна тема, выбор ставит её во все$/, /^Прежняя страница цела/, /^«Как раньше»$/, /^Ваши настройки на месте/, /^«Тонкая настройка»$/, /^Настраивать ничего не нужно$/],
     more: [/^Что нового$/, /Темы по режимам/, /Датчики в темах/, /Вид приборов/, /Вид HUD/, /HUD: положение/, /Предупреждения и лампы/, /G-метр/, /Машина и единицы/, /(^| )Демо( |$)/, /Самописец/, /^Сервер$/, /^О приложении$/],
     p1: [/Менять тему с режимом езды/, /COMFORT/, /SPORT/, /ECO PRO/],
     p3: [/Шильдик/, /Сама карта — в карточке «Карта» на главном экране\./, /Ночью темнее/, /Показывать наддув/, /Предупреждения BMW внутри темы/, /Не закрывать нижнюю полосу BMW/, /Праздничное оформление/],
@@ -2145,7 +2144,7 @@ function appJson() {
     ok(ul && ul.type === 'choice' && ul.default === 'auto' && JSON.stringify((ul.options || []).map((o) => o[0])) === '["auto","ru","en"]', 'app.json: uiLanguage (auto, ru, en; auto)', JSON.stringify(ul));
     const main = (APP_JSON.screens || []).find((x) => x.name === 'MAIN');
     ok(main && JSON.stringify(main.buttons) === JSON.stringify([['BTN_SETTINGS', 'All settings']]), 'app.json: the MAIN screen has only BTN_SETTINGS "All settings"', JSON.stringify(main && main.buttons));
-    ok(APP_JSON.version === '0.46.0', 'app.json: version 0.46.0', APP_JSON.version);
+    ok(APP_JSON.version === '0.47.0', 'app.json: version 0.47.0', APP_JSON.version);
     const shared = APP_JSON.shared || [];
     const want = ['page_text.js', 'page_status.js', 'page_views.js', 'pick_sheet.js', 'alerts_demo.js', 'page_recorder.js',
         'rec_format.js', 'rec_store.js', 'rec_signals.js', 'recorder.js', 'rec_upload.js', 'rec_roots.js', 'woc_ctl.js', 'page_map.js',
@@ -3791,7 +3790,7 @@ async function gBallViews() {
     const T = '0.34.0 G-ball';
     // G-P7 app.json, main.js and the kit's catalog
     const set = APP_JSON.settings, at = set.findIndex((x) => x.key === 'c_gBall');
-    ok(at > 0 && JSON.stringify(set[at]) === JSON.stringify({ key: 'c_gBall', label: 'Cluster: G-ball in Track', type: 'choice', default: 'sportplus', reset: 1,
+    ok(at > 0 && JSON.stringify(set[at]) === JSON.stringify({ key: 'c_gBall', label: 'Cluster: G-ball in Track', type: 'choice', hidden: true, default: 'sportplus', reset: 1,
         options: [['sportplus', 'In SPORT and SPORT+'], ['sport', 'In any SPORT'], ['always', 'Always'], ['never', 'Never']] }) &&
         set[at - 1].key === 'c_badgeBMW' && set[at + 1].key === 'h_on', T + ' G-P7: app.json c_gBall (0.36.0: in SPORT and SPORT+ by default, "reset": 1; in any SPORT, always, never), right after c_badgeBMW',
         JSON.stringify(set[at]));
@@ -3800,7 +3799,7 @@ async function gBallViews() {
     const cat = [['Cluster: G-ball in Track', 'Приборы: шар перегрузок в Track'], ['In SPORT and SPORT+', 'В SPORT и SPORT+'], ['In any SPORT', 'В любом SPORT'], ['Always', 'Всегда'],
         ['Never', 'Никогда']].filter((x) => i18n.t(x[0]) !== x[1]);
     const camWords = [];
-    set.filter((x) => /^cams/.test(x.key) && !x.hidden).forEach((x) => { camWords.push(x.label); (x.options || []).forEach((o) => camWords.push(String(o[1]))); });
+    set.filter((x) => /^cams/.test(x.key)).forEach((x) => { camWords.push(x.label); (x.options || []).forEach((o) => camWords.push(String(o[1]))); });
     const camList = Array.from(new Set(camWords)), camBad = camList.filter((x) => latinLeft(i18n.t(x)) || (i18n.t(x) === x && x !== 'HUD'));
     i18n.forceLanguage('en');
     ok(!cat.length && camList.length === 19 && !camBad.length, T + ' G-P7: the kit\'s catalog (All settings): «Приборы: шар перегрузок в Track», «В SPORT и SPORT+», «В любом SPORT», «Всегда», «Никогда»; the 19 cameras\' labels still Russian',
@@ -4146,8 +4145,8 @@ async function newsChecks() {
         try { return NW.NEWS.map((n) => ({ v: n.v, head: n.head(), items: n.items(), todo: n.todo() })); } finally { i18n.forceLanguage('en'); }
     };
     // N9a the notes: newest first, the newest is app.json's version (or the next one's, written before app.json is raised),
-    // KEEP 3 (0.46, 0.45.3, 0.45.2), each 1-5 lines and at most 2 to do
-    await sub('the notes newest first, the newest of app.json\'s version, KEEP 3 (0.46, 0.45.3, 0.45.2; no 0.45.1), 1-5 lines and 0-2 to do each, in en and ru', (name) => {
+    // KEEP 3 (0.47, 0.46, 0.45.3), each 1-5 lines and at most 2 to do
+    await sub('the notes newest first, the newest of app.json\'s version, KEEP 3 (0.47, 0.46, 0.45.3; no 0.45.2), 1-5 lines and 0-2 to do each, in en and ru', (name) => {
         const bad = [];
         NW.NEWS.forEach((n, i) => { if (i && NW.cmp(NW.NEWS[i - 1].v, n.v) <= 0) bad.push('order ' + NW.NEWS[i - 1].v + ' ' + n.v); });
         const mm = (v) => String(v).split('.').slice(0, 2).join('.');
@@ -4155,7 +4154,7 @@ async function newsChecks() {
         if (mm(latest) === next) info('«Что нового»', latest + ' is written, app.json is still ' + APP_JSON.version + ': raise it with the release');
         else if (mm(latest) !== mm(APP_JSON.version)) bad.push('newest ' + latest + ' for app.json ' + APP_JSON.version);
         if (NW.KEEP !== 3 || NW.NEWS.length > NW.KEEP) bad.push(NW.NEWS.length + ' versions, KEEP ' + NW.KEEP + ' (3: this one and the 2 before it)');
-        if (J(NW.NEWS.map((n) => n.v)) !== J(['0.46', '0.45.3', '0.45.2'])) bad.push('the versions ' + NW.NEWS.map((n) => n.v).join(' ') + ' (0.46 0.45.3 0.45.2)');
+        if (J(NW.NEWS.map((n) => n.v)) !== J(['0.47', '0.46', '0.45.3'])) bad.push('the versions ' + NW.NEWS.map((n) => n.v).join(' ') + ' (0.47 0.46 0.45.3)');
         ['ru', 'en'].forEach((lang) => {
             notesIn(lang).forEach((n) => {
                 if (!(n.items.length >= 1 && n.items.length <= 5)) bad.push(lang + ' ' + n.v + ' ' + n.items.length + ' lines');
@@ -4187,20 +4186,20 @@ async function newsChecks() {
     });
     // N9d (0.36) the notes for the driver: no menu path into a developer's view (they are behind the hidden mode), in any
     // version's notes, «ЧТО ДЕЛАТЬ» included
-    await sub('the notes for the driver: no «Проверки», «Подробности для разработчика», «Разработчик», «Общее», «Сигналы», «Калибровка» or «Bluetooth» in any version\'s notes; what 0.45.2 to 0.46 must say', (name) => {
+    await sub('the notes for the driver: no «Проверки», «Подробности для разработчика», «Разработчик», «Общее», «Сигналы», «Калибровка» or «Bluetooth» in any version\'s notes; what 0.45.3 to 0.47 must say', (name) => {
         const bad = [], src = fs.readFileSync(path.join(SHARED, 'page_news.js'), 'utf8');
         const DEV = ['Checks', 'Developer details', 'Developer', 'General', 'Signals', 'Calibration', 'Bluetooth'];
         (src.match(/\bmenu\(([^)]*)\)/g) || []).forEach((m) => DEV.forEach((k) => { if (m.indexOf("'" + k + "'") >= 0) bad.push('menu ' + k + ': ' + m); }));
         const ru = notesIn('ru'), all = (n) => [n.head].concat(...n.items, n.todo);
         ru.forEach((n) => all(n).forEach((t) => { if (/«(Проверки|Подробности для разработчика|Разработчик|Общее|Сигналы|Калибровка)»|сфотографируйте/.test(t)) bad.push(n.v + ': ' + t); }));
+        // 0.47: one behaviour changed (a pick sets every mode while they are alike), the former page whole and where, the settings kept
+        const c = ru.find((x) => x.v === '0.47');
+        if (!c || c.items.length !== 4 || c.todo.length !== 1) bad.push('0.47: ' + (c ? c.items.length + ' lines, ' + c.todo.length + ' to do' : 'none'));
+        else if (!/во всех режимах одна тема/.test(c.items[1][0]) || !/только в том режиме/.test(c.items[1][1]) || !/^Прежняя страница цела/.test(c.items[2][0]) || c.items[2][1] !== '«Как раньше»' || !/настройки на месте/.test(c.items[3][0])) bad.push('0.47, what: ' + all(c).join(' / '));
         // 0.46: quiet while Faults works (no promise: not tried in a car), what pauses for it and until when; what to do parked
-        const c = ru.find((x) => x.v === '0.46');
-        if (!c || c.items.length !== 4 || c.todo.length !== 1) bad.push('0.46: ' + (c ? c.items.length + ' lines, ' + c.todo.length + ' to do' : 'none'));
-        else if (!/^Cat Clusters молчит, пока работают «Ошибки»$/.test(c.head) || !/^«Ошибки» должны реже получать отказ/.test(c.items[0][0]) || !/^Мотор заглушен/.test(c.items[0][1]) || !/прочерк$/.test(c.items[1][0]) || !/^Вернутся через 6 минут после последнего открытия/.test(c.items[1][1]) || !/^Надписи на приборах и HUD можно сделать русскими или английскими/.test(c.items[2][0]) || !/Машина и единицы» › «Надписи на приборах и HUD»$/.test(c.items[2][1]) || !/ещё не проверено/.test(c.items[3][1]) || !/^На стоянке, с заглушенным мотором/.test(c.todo[0])) bad.push('0.46, what: ' + all(c).join(' / '));
-        // 0.45.2: what stops the drive and what it does then, that the theme stays, not tried yet, one trial at a time
-        const g = ru.find((x) => x.v === '0.45.2');
-        if (!g || g.items.length !== 4 || g.todo.length !== 1) bad.push('0.45.2: ' + (g ? g.items.length + ' lines, ' + g.todo.length + ' to do' : 'none'));
-        else if (!/^Сообщение BMW .*демо-поездку/.test(g.items[0][0]) || !/скорость прыгает/.test(g.items[0][1]) || !/тема остаётся/.test(g.items[1][0]) || !/ещё не проверено/.test(g.items[1][1]) || !/HUD/.test(g.items[2][0]) || !/прерывает первую$/.test(g.items[3][0]) || !/с рычагом в P/.test(g.todo[0])) bad.push('0.45.2, what: ' + all(g).join(' / '));
+        const e = ru.find((x) => x.v === '0.46');
+        if (!e || e.items.length !== 4 || e.todo.length !== 1) bad.push('0.46: ' + (e ? e.items.length + ' lines, ' + e.todo.length + ' to do' : 'none'));
+        else if (!/^Cat Clusters молчит, пока работают «Ошибки»$/.test(e.head) || !/^«Ошибки» должны реже получать отказ/.test(e.items[0][0]) || !/^Мотор заглушен/.test(e.items[0][1]) || !/прочерк$/.test(e.items[1][0]) || !/^Вернутся через 6 минут после последнего открытия/.test(e.items[1][1]) || !/^Надписи на приборах и HUD можно сделать русскими или английскими/.test(e.items[2][0]) || !/Машина и единицы» › «Надписи на приборах и HUD»$/.test(e.items[2][1]) || !/ещё не проверено/.test(e.items[3][1]) || !/^На стоянке, с заглушенным мотором/.test(e.todo[0])) bad.push('0.46, what: ' + all(e).join(' / '));
         // 0.45.3: the themes over a switch-on, the cameras, mph and where it is chosen, a setting not saved; one thing to look at
         const h = ru.find((x) => x.v === '0.45.3');
         if (!h || h.items.length !== 4 || h.todo.length !== 1) bad.push('0.45.3: ' + (h ? h.items.length + ' lines, ' + h.todo.length + ' to do' : 'none'));

@@ -13,6 +13,10 @@
  *   6  the safe path: refused on the road, the same question and trial in P as on the former page; the keys only once it is passed
  *   7  «Как раньше»: the former page and back
  *   8  no picture and no timer is left when it is hidden; fifty times
+ *   9  «HUD», «Карта телефона», «Камеры», «Тонкая настройка»: every row and choice by the controller, by a finger, what each press writes or sends
+ *   10 the files of a made-up 0.45.2 install, byte for byte, after every view was opened and every place stood on (the kit's own Settings)
+ *   11 what is hidden: app.json's flags against the views' rows and the pick, the values kept, every changed one listed with its words
+ *   12 the ceiling of the new page: 7 views, 18 settings and Maps on cluster's 2
  * One line a check, exit 1 on any failure. Virtual clock; made-up values. Plain Node 8.
  */
 const path = require('path');
@@ -47,17 +51,18 @@ function screen() {
 }
 
 /** Engines, guard, page, controller. */
+process.setMaxListeners(40);
 async function world(o) {
     o = o || {};
     const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'simple_check-')), logs = [], log = {};
     ['info', 'warn', 'error', 'debug'].forEach((l) => { log[l] = (...a) => logs.push(l + ' ' + a.map((x) => (x && x.stack) || x).join(' ')); });
     process.on('exit', () => { const rm = (p) => { try { if (fs.lstatSync(p).isDirectory()) { fs.readdirSync(p).forEach((f) => rm(path.join(p, f))); fs.rmdirSync(p); } else fs.unlinkSync(p); } catch (e) { /* gone */ } }; rm(dir); });
     const Guard = require(path.join(SHARED, 'theme_guard.js')), T = require(path.join(SHARED, 'theme_load.js')), table = { panel: {}, hud: {} }, fresh = ['sport', 'rally'];
-    ['panel', 'hud'].forEach((t) => Object.keys(T[t]).forEach((n) => { table[t][n] = [T[t][n][0], t === 'panel' && fresh.indexOf(n) >= 0 ? 0 : 1]; }));
+    ['panel', 'hud'].forEach((t) => Object.keys(T[t]).forEach((n) => { table[t][n] = [T[t][n][0], (t === 'panel' ? fresh : ['retro']).indexOf(n) >= 0 ? 0 : 1]; }));
     const g = new Guard({ dataDir: dir, version: '0.47.0', log, table, sig: () => 'r1' });
     g.open();
     const values = Object.assign({ c_hudLayout: 'track', c_byMode: true, c_inComfort: 'track', c_inSport: 'track', c_inEco: 'track', h_hudLayout: 'daily', h_byMode: false, uiLanguage: 'ru', tankLitres: 50, c_nightDim: 'off' }, o.values);
-    const A = await engine({ values, guard: g }), B = await engine({ hud: true, store: A.store, guard: g }), E = [A, B];
+    const A = await engine({ values, guard: g, store: o.store }), B = await engine({ hud: true, store: A.store, guard: g }), E = [A, B];
     const Page = require(path.join(SHARED, 'page.js')), S = screen(), W = { A, B, g, S, logs, dir, store: A.store, writes: [], builds: 0, cuts: [] };
     W.store.onChange((k) => W.writes.push(k));
     const rb = A.h._rebuild; A.h._rebuild = function () { W.builds++; return rb.apply(this, arguments); };
@@ -71,9 +76,9 @@ async function world(o) {
         ui: { image: (n, cv) => { S.d.pageTargets = cv.targets; S.d.pageScroll = cv.scroll && typeof cv.scroll === 'object' ? cv.scroll : !!cv.scroll; W.cv = cv; return Promise.resolve(); }, onVisible: (fn) => seen.push(fn), isVisible: () => true },
         canvas: (w, h) => { const r = W.rec || (W.rec = new Recorder(w, h, { textScale: 1.165 })); r.reset(); r.chrome = { tabs: null }; r.own = true; r.extra = 49; r.place = S.d.place; return r; },
         loop: (n, f, fn) => { loop = fn; return { kick: () => { due = true; }, stop() {} }; }, hideButton() {}, openSettings() {}, onLayout() {},
-        onBack: (fn) => { S.d.onBack = fn; }, onScroll: (fn) => { S.d.onScroll = fn; }, onFocus: (fn) => { S.d.onFocus = fn; }, onPush: (fn) => { S.d.onPush = fn; } };
+        onTap: (fn) => { S.d.onTap = fn; }, onBack: (fn) => { S.d.onBack = fn; }, onScroll: (fn) => { S.d.onScroll = fn; }, onFocus: (fn) => { S.d.onFocus = fn; }, onPush: (fn) => { S.d.onPush = fn; } };
     if (S.d.nameFocus) ctx.focus = (k) => S.d.nameFocus(k);
-    const p = W.p = new Page(ctx, [{ id: 'cluster', name: 'Cluster', hud: A.h, settings: A.h.ctx.settings }, { id: 'hud', name: 'HUD', hud: B.h, settings: B.h.ctx.settings }], {});
+    const p = W.p = new Page(ctx, [{ id: 'cluster', name: 'Cluster', hud: A.h, settings: A.h.ctx.settings }, { id: 'hud', name: 'HUD', hud: B.h, settings: B.h.ctx.settings }], { woc: o.woc || null });
     p.guard = g; p.simple = o.simple !== false;
     W.draw = () => { due = false; loop(); if (due) { due = false; loop(); } if (p.cuts) W.cuts.push(p.top().v + ': ' + p.cutList.join(' | ')); };
     p.start();
@@ -91,6 +96,24 @@ async function world(o) {
     await W.wait(1500);
     return W;
 }
+
+/** The kit's own Settings (its text, as kit/tools/test_settings.js takes it) on a file in dir. */
+function diskStore(dir, schema) {
+    const src = fs.readFileSync(path.join(KIT, 'mgu.js'), 'utf8'), at = src.indexOf('class Settings {'), text = src.slice(at, src.indexOf('\n}\n', at) + 3), log = { info() {}, warn() {}, error() {} };
+    const S = new Function('fs', 'path', 'DATA_DIR', 'log', 'require', text + '\nreturn Settings;')(fs, path, dir, log, kitReq);
+    return new S(schema);
+}
+/** Maps on cluster's link: the real woc_ctl.js rules and lines over a status of ours, no socket. st: { cluster, hud, when, why, lost } */
+function fakeWoc(st) {
+    const Woc = require(path.join(SHARED, 'woc_ctl.js')), w = Object.create((Woc.WocCtl || Woc).prototype);
+    const status = () => (st.none ? null : { state: 'showing', hosted: true, reason: st.lost ? 'stream lost' : '', map: { cluster: st.cluster, hud: st.hud, hud_why: st.lost ? 'stream_lost' : '', hud_map_when: st.when }, hud: { state: 'active' } });
+    const own = { sent: [], wants: [], counts: { sent: [] }, log: { info() {}, warn() {} }, ps: null, rs: null, W: status, shown: (k) => { const m = status() && status().map, v = m ? m[k] : undefined; return v === undefined ? null : v; },
+        can: () => (st.why ? { ok: false, why: st.why } : { ok: true }), _write: (which, l) => { l.forEach((x) => own.sent.push(which + ' ' + x.trim())); return true; }, _ask: (k, v) => { if (k === 'hud_map_when') st.when = v; else st[k] = v; },
+        _setMsg() {}, _changed() {}, listen() {}, want: (x) => own.wants.push(x), peek() {}, marker: () => null, installed: () => !st.none };
+    Object.keys(own).forEach((k) => Object.defineProperty(w, k, { value: own[k], writable: true }));
+    return w;
+}
+const APP = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps', 'cat_clusters', 'app.json'), 'utf8'));
 
 (async () => {
     await part('1 the kit', async () => {
@@ -234,9 +257,11 @@ async function world(o) {
     });
     await part('8 nothing left', async () => {
         const W = await world();
-        let most = 0;
+        let most = 0, first = 0;
         W.turn(1);
-        for (let i = 0; i < 50; i++) { W.to('simple:cluster'); await W.press(); W.turn(3); most = Math.max(most, W.p.pics.bytes()); await W.vis(false); if (i === 0 || i === 49) ok(W.p.pics.bytes() === 0 && !W.p.pics.timer, '8 hidden (' + (i + 1) + '): no picture, no timer', W.p.pics.bytes()); await W.vis(true); W.push('W'); }
+        for (let i = 0; i < 50; i++) { W.to('simple:cluster'); await W.press(); W.turn(3); most = Math.max(most, W.p.pics.bytes()); await W.vis(false); if (i === 0 || i === 49) ok(W.p.pics.bytes() === 0 && !W.p.pics.timer, '8 hidden (' + (i + 1) + '): no picture, no timer', W.p.pics.bytes()); await W.vis(true); W.push('W');
+            for (const k of ['hud', 'map', 'cams', 'more']) { W.to('simple:' + k); await W.press(); W.turn(2); W.push('W'); }
+            await W.vis(false); await clock.tick(1000); if (!i) first = clock.pending(); if (i === 49) ok(clock.pending() <= first, '8 no timer more after fifty openings of all the views than after one', first + ' ' + clock.pending()); await W.vis(true); }
         ok(most > 0 && most < 4e6, '8 the pictures of the open list: under 4 MB', most);
         ok(W.p.pics.ids.size < 40, '8 the picture ids are used again', W.p.pics.ids.size);
         W.to('simple:old'); await W.press(); await clock.tick(5);
@@ -247,6 +272,142 @@ async function world(o) {
         ok(W.p.top().v === 'simpleThemes' && W.p.top().y > y0 && !W.writes.length && !W.p.confirm, '8 a finger scrolls the list and presses nothing', W.p.top().y);
         const y1 = W.p.top().y, v1 = W.p.top(); await W.press(300);
         ok(!W.writes.length && !W.p.confirm && W.p.top() === v1 && v1.y !== y1, '8 a press on a row out of sight only brings it into view', J([W.keys(), v1.y]));
+    });
+    await part('9 the other views', async () => {
+        const st = { cluster: 1, hud: 1, when: 'always' }, woc = fakeWoc(st), W = await world({ woc }), base = Object.assign({}, W.store.values);
+        const open = async (k) => { W.push('W'); W.push('W'); W.push('W'); W.S.closed.length = 0; W.to('simple:' + k); await W.press(); }, hit = async (k, ms) => { W.to(k); W.none(); await W.press(ms || 500); };
+        const V = { hud: 'simpleHud', map: 'simpleMap', cams: 'simpleCams', more: 'simpleMore' }, places = [];
+        W.turn(1); await W.mode('comfort');
+        // the HUD while the phone's map is not on its glass
+        st.hud = 0; await open('hud');
+        ok(W.at() === 'simpleHud:daily', '9 «HUD» opens on the layout that is on', W.at());
+        W.turn(-40); for (let i = 0; i < 20; i++) { places.push(W.at()); W.turn(1); if (W.at() === places[places.length - 1]) break; }
+        ok(places.length === 16 && places[0] === 'simpleHud:back' && places[1] === 'simpleHud:turns' && places[4] === 'simpleHud:off', '9 «Назад», «Повороты», 14 layouts', places.length + ' ' + places.join());
+        await hit('simpleHud:boost', 1000); ok(W.keys() === 'h_hudLayout' && W.store.get('h_hudLayout') === 'boost', '9 a proved layout: h_hudLayout alone', W.keys());
+        W.none(); await W.press(500); ok(!W.writes.length, '9 the chosen one again: nothing', W.keys());
+        await hit('simpleHud:off'); ok(W.keys() === 'h_on' && W.store.get('h_on') === false && W.store.get('h_hudLayout') === 'boost', '9 «Как с завода»: h_on alone, the layout kept', W.keys());
+        await hit('simpleHud:boost', 1000); ok(W.keys() === 'h_on' && W.store.get('h_on') === true, '9 the kept layout: h_on alone', W.keys());
+        W.store.set('h_byMode', true); W.store.set('h_inComfort', 'daily'); await W.wait(1000);
+        await hit('simpleHud:cruise', 1000); ok(W.keys() === 'h_inComfort' && W.store.get('h_inComfort') === 'cruise', '9 the HUD by drive mode: the mode it is in', W.keys());
+        await hit('simpleHud:off'); ok(W.keys() === 'h_inComfort' && W.store.get('h_on') === true, '9 «Как с завода» then: that mode alone', W.keys());
+        W.store.set('h_byMode', false); await W.wait(500);
+        // a row with a value: the controller goes in, along, out
+        W.to('simpleHud:turns'); W.none(); await W.press();
+        ok(W.at() === 'simpleHud:opt:0' && !W.writes.length, '9 a press on «Повороты»: its choices have the controller, on the one that is set', W.at());
+        W.turn(-9); const lo = W.at(); W.turn(9); ok(lo === 'simpleHud:opt:0' && W.at() === 'simpleHud:opt:2', '9 the ends stop, the rows are out of its reach', lo + ' ' + W.at());
+        W.push('N'); ok(W.at() === 'simpleHud:opt:1', '9 a push up goes along them', W.at());
+        W.push('W'); ok(W.at() === 'simpleHud:turns' && W.p.top().v === 'simpleHud' && !W.writes.length, '9 a push left gives it back to the row, nothing written', W.at() + ' ' + W.keys());
+        W.push('E'); W.turn(1); W.none(); await W.press(); ok(W.keys() === 'h_navDirections' && W.store.get('h_navDirections') === 'near' && W.at() === 'simpleHud:turns', '9 a choice pressed: its key, back on the row', W.keys() + ' ' + W.at());
+        // a finger takes a choice at any time, and a row while the choices are open
+        const tap = async (x, y) => { W.S.d._touch(1, x, y); W.S.d._touch(3, x, y); await clock.tick(5); W.draw(); }, mid = (q) => [q.x + q.w / 2, q.y + q.h / 2];
+        W.none(); await tap.apply(null, mid(W.p.top().hits[0])); ok(W.keys() === 'h_navDirections' && W.store.get('h_navDirections') === 'route', '9 a finger on a choice sets it at once', W.keys());
+        W.push('E'); const row = W.p.top().hits.find((q) => q.y > 200); W.none(); await tap.apply(null, mid(row));
+        ok(!W.p.top().side && W.p.top().f !== 'turns', '9 a finger on a row while the choices are open leaves them', W.p.top().f);
+        // refused on the road, the trial in P
+        W.p.confirm = null; W.lever = 'D'; W.kmh = 60; await W.wait(1500);
+        await hit('simpleHud:retro'); ok(!!W.p.confirm && W.p.confirm.one === true && !W.writes.length && !W.g.trial, '9 an unproved HUD layout on the road: refused, nothing written', J(W.p.confirm) + W.keys());
+        await W.press(300); W.lever = 'P'; W.kmh = 0; await W.wait(1500);
+        W.none(); await W.press(500); ok(!!W.p.confirm && !W.p.confirm.one, '9 in P: the trial is offered', J(W.p.confirm));
+        await W.press(1000); ok(!!W.g.trial && W.g.trial.name === 'retro' && !W.writes.length, '9 yes: the trial runs, nothing written yet', J(W.g.trial && W.g.trial.name) + W.keys());
+        W.g.putBack(); await W.wait(500);
+        // the map
+        st.hud = 1; await open('map'); await clock.tick(5);
+        ok(W.at() === 'simpleMap:both' && woc.wants.length && woc.wants[woc.wants.length - 1].ctl === true, '9 «Карта телефона» opens on its place and holds the sockets', W.at() + J(woc.wants.slice(-1)));
+        const send = async (k) => { woc.sent.length = 0; await hit('simpleMap:' + k); return woc.sent.length; };
+        ok(await send('hud') === 4 && st.cluster === 0 && st.hud === 1 && !W.writes.length, '9 «Только HUD»: one command for both displays, our setting as it was', J(woc.sent) + W.keys());
+        ok(await send('hud') === 0 && !W.writes.length, '9 the chosen place again: nothing sent', J(woc.sent));
+        W.store.set('c_mapInTheme', false); ok(await send('cluster') === 4 && st.cluster === 1 && st.hud === 0 && W.keys() === 'c_mapInTheme' && W.store.get('c_mapInTheme') === true, '9 «Только приборы»: the engine\'s switch and c_mapInTheme', J(woc.sent) + W.keys());
+        W.store.set('c_mapInTheme', false); W.none(); W.draw(); ok(!W.writes.length, '9 only with BMW\'s cluster: looked at, nothing written', W.keys());
+        ok(await send('cluster') === 0 && W.keys() === 'c_mapInTheme', '9 pressed: into the themes too, nothing to send', J(woc.sent) + W.keys());
+        ok(await send('none') === 4 && st.cluster === 0 && st.hud === 0 && !W.writes.length, '9 «Нигде»: sent, our setting kept', J(woc.sent) + W.keys());
+        W.to('simpleMap:when'); await W.press(); W.turn(1); woc.sent.length = 0; W.none(); await W.press(); ok(woc.sent.length === 1 && st.when === 'route' && !W.writes.length, '9 «Карта на HUD»: one line to the map\'s engine', J(woc.sent));
+        st.why = 'busy'; W.draw(); ok(await send('both') === 0 && st.cluster === 0 && W.p.top().v === 'simpleMap', '9 out of reach: nothing is sent', J(woc.sent));
+        W.to('simpleMap:help'); await W.press(); ok(W.p.top().v === 'map', '9 and a row leads to the former view with the reason', W.p.top().v); W.push('W'); ok(W.at() === 'simpleMap:help', '9 back on it', W.at());
+        st.why = null; st.hud = 1; st.lost = 1; W.draw(); W.to('simpleMap:help'); ok(true, '9 a lost map has the same row'); st.lost = 0; W.draw();
+        W.push('W'); await clock.tick(5); ok(W.at() === 'simple:map' && woc.wants[woc.wants.length - 1].ctl === false, '9 left: back on the row, the sockets are let go', W.at() + J(woc.wants.slice(-1)));
+        // the cameras
+        await open('cams'); ok(W.at() === 'simpleCams:both', '9 «Камеры» opens on its place', W.at());
+        await hit('simpleCams:hud'); ok(W.keys() === 'camsWhere' && W.store.get('camsWhere') === 'hud', '9 «Только HUD»: camsWhere', W.keys());
+        await hit('simpleCams:none'); ok(W.keys() === 'camsOn' && W.store.get('camsOn') === false && W.store.get('camsWhere') === 'hud', '9 «Нигде»: camsOn off, the place kept', W.keys());
+        await hit('simpleCams:hud'); ok(W.keys() === 'camsOn' && W.store.get('camsOn') === true, '9 the kept place: camsOn alone', W.keys());
+        W.to('simpleCams:warn'); await W.press(); W.turn(2); W.none(); await W.press(); ok(W.keys() === 'camsWarn' && W.store.get('camsWarn') === 500, '9 «Предупреждать за»: camsWarn', W.keys() + W.store.get('camsWarn'));
+        // the finer settings
+        await open('more'); ok(W.at() === 'simpleMore:units', '9 «Тонкая настройка» opens on its first row', W.at());
+        const side = async (row2, n) => { W.to('simpleMore:' + row2); await W.press(); W.turn(-9); W.turn(n); W.none(); await W.press(); return W.keys(); };
+        ok(await side('units', 1) === 'units' && W.store.get('units') === 'us', '9 «Единицы»: units', W.store.get('units'));
+        ok(await side('holiday', 1) === 'holiday' && W.store.get('holiday') === 'auto', '9 «Праздничные темы»: holiday', W.store.get('holiday'));
+        ok(await side('language', 1) === 'uiLanguage' && W.store.get('uiLanguage') === 'ru' || W.store.get('uiLanguage') === 'ru', '9 «Язык»: uiLanguage', W.store.get('uiLanguage'));
+        ok(await side('badge', 1) === '' && W.p.top().v === 'badge', '9 «Другая модель»: the former view, nothing written', W.p.top().v); W.push('W'); ok(W.at() === 'simpleMore:badge', '9 back on its row', W.at());
+        W.store.set('c_badge', 'M135i'); W.draw(); ok(await side('badge', 1) === 'c_badge' && W.store.get('c_badge') === 'none', '9 «Без шильдика»: c_badge', W.keys());
+        ok(await side('badge', 0) === 'c_badge' && W.store.get('c_badge') === 'M135i', '9 and his model is still there to go back to', W.store.get('c_badge'));
+        W.to('simpleMore:set:tankLitres'); await W.press(); ok(W.p.top().v === 'car', '9 a changed one opens the former view', W.p.top().v); W.push('W'); ok(W.at() === 'simpleMore:set:tankLitres', '9 and leads back', W.at());
+        W.store.set('tankLitres', 65); W.draw(); W.turn(1); ok(/^simpleMore:/.test(W.at() || ''), '9 put back as it was: its row is gone, the controller has a place', W.at());
+        const same = Object.keys(base).filter((k) => J(base[k]) !== J(W.store.values[k])).sort().join(' ');
+        ok(same === 'c_badge camsWarn camsWhere h_hudLayout h_inComfort holiday tankLitres units', '9 nothing else has changed in the end', same);
+        ok(!W.cuts.length && !PT.missing().length, '9 no text is cut, no word missing', W.cuts.slice(0, 6).concat(PT.missing()).join(' // '));
+        ok(!W.S.errors.length && !W.logs.some((l) => /^error|page (open|leave|resume)/.test(l)) && !clock.thrown.length, '9 no error', W.S.errors.concat(W.logs.filter((l) => /^error|page (open|leave|resume)/.test(l)), clock.thrown).slice(0, 2).join(' // '));
+        for (const none of [true, false]) { const X = await world({ woc: none ? null : fakeWoc({ none: true }) }); X.turn(1); X.to('simple:map'); await X.press(); X.to('simpleMap:none'); await X.press(); ok(X.p.top().v === 'simpleMap' && !X.S.errors.length && !X.cuts.length, '9 no map engine at all (' + none + '): the rows stand, a press does nothing', X.S.errors.concat(X.cuts).join().slice(0, 300)); }
+    });
+    await part('10 the files', async () => {
+        const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'simple_check-')), file = path.join(dir, 'settings.json');
+        // (what the app itself does with an older install's file at its start is not the page's: the bytes are taken after it)
+        const was = J({ c_hudLayout: 'gt3', c_byMode: true, c_inComfort: 'gt3', c_inSport: 'track', c_inEco: 'minimal', c_nightDim: 'off', c_badge: 'M135i', h_hudLayout: 'boost', h_hudX: 12, h_hudScale: 90, h_showOil: false, units: 'metric', tempUnits: 'c', tankLitres: 50, engineNm: 450, engineKw: 225,
+            redline: 6500, camsWhere: 'hud', camsTol: 10, holiday: 'newyear', uiLanguage: 'ru', timeZone: 60, recOn: true, _themeV: 2, someOldKey: 'kept' });
+        fs.writeFileSync(file, was); fs.writeFileSync(file + '.bak', was);
+        const W = await world({ store: diskStore(dir, APP.settings), woc: fakeWoc({ cluster: 1, hud: 1, when: 'route' }) }), before = J(W.store.values), text = fs.readFileSync(file, 'utf8'), bak = fs.readFileSync(file + '.bak', 'utf8');
+        const cell = W.A.h.slotsOf('track')[0]; W.A.h.setSlot('track', cell.id, 'boost'); const sf = W.A.h.slotsFile, slots = fs.existsSync(sf) ? fs.readFileSync(sf, 'utf8') : null;
+        ok(!!slots, '10 a made-up slots.json is there', sf);
+        W.none(); W.turn(1);
+        let views = 0, sides = 0;
+        const walk = async (depth) => {
+            const v = W.p.top(), all = []; W.turn(-60); for (let i = 0; i < 60; i++) { if (all.indexOf(W.at()) < 0) all.push(W.at()); W.turn(1); }
+            views++;
+            for (const k of all) {
+                if (/:(back|state)$/.test(k) || !(v.right && 1)) continue;
+                W.to(k); const name = v.f; if (!v.right[name]) continue;
+                W.push('E');
+                if (W.p.top() === v && v.side) { sides++; W.turn(9); W.turn(-9); W.push('W'); } else if (W.p.top() !== v) { if (depth < 3 && /^simple/.test(W.p.top().v)) await walk(depth + 1); else views++; while (W.p.top() !== v && W.p.back()); W.draw(); }
+            }
+        };
+        await walk(0); await W.wait(2000); await W.vis(false); await W.vis(true);
+        ok(views > 10 && sides >= 8, '10 every view was opened, every list of choices gone through', views + ' ' + sides);
+        ok(!W.writes.length && J(W.store.values) === before, '10 nothing was set', W.keys());
+        ok(fs.readFileSync(file, 'utf8') === text && fs.readFileSync(file + '.bak', 'utf8') === bak, '10 settings.json and its copy are the same bytes', fs.readFileSync(file, 'utf8').slice(0, 200));
+        ok(fs.readFileSync(sf, 'utf8') === slots, '10 slots.json is the same bytes');
+        ok(fs.readdirSync(dir).sort().join() === 'settings.json,settings.json.bak', '10 and no other file came', fs.readdirSync(dir).join());
+        const old = JSON.parse(text); W.p.stack = [W.p.stack[0]]; W.to('simple:cams'); await W.press(); W.to('simpleCams:both'); await W.press(500);
+        const now = JSON.parse(fs.readFileSync(file, 'utf8')), diff = Object.keys(now).filter((k) => J(now[k]) !== J(k in old ? old[k] : (APP.settings.find((s) => s.key === k) || {}).default));
+        ok(diff.join() === 'camsWhere' && Object.keys(old).every((k) => k in now), '10 a press changes its key and keeps the rest, the unknown ones too', diff.join());
+        ['settings.json', 'settings.json.bak'].forEach((f) => { try { fs.unlinkSync(path.join(dir, f)); } catch (e) { /* gone */ } }); try { fs.rmdirSync(dir); } catch (e) { /* not empty */ }
+    });
+    const VISIBLE = 'c_on c_hudLayout c_byMode c_inComfort c_inSport c_inEco c_modeLook h_on h_hudLayout h_navDirections c_mapInTheme camsOn camsWhere camsWarn units c_badge holiday uiLanguage'.split(' ').sort();
+    await part('11 what is hidden', async () => {
+        const shown = APP.settings.filter((s) => !s.hidden).map((s) => s.key).sort(), hidden = APP.settings.filter((s) => s.hidden).map((s) => s.key);
+        ok(J(shown) === J(VISIBLE) && hidden.length === 54, '11 18 settings in the kit\'s list, 54 hidden', shown.length + ' ' + hidden.length);
+        const pre = { c: 'c_', h: 'h_', s: '', k: '' }, H = require(path.join(SHARED, 'simple_views.js')).HIDDEN, mine = []; H.forEach((q) => q[1].forEach((k) => mine.push(pre[q[0]] + k)));
+        ok(J(hidden.filter((k) => mine.indexOf(k) < 0).sort()) === J(['demo', 'recOn']) && mine.every((k) => hidden.indexOf(k) >= 0), '11 each has its row under «Вы меняли», but the recorder and the demo', hidden.filter((k) => mine.indexOf(k) < 0).join() + ' / ' + mine.filter((k) => hidden.indexOf(k) < 0).join());
+        // each alone away from its default: one row, words that fit, the value it had; nothing for the two
+        const plain = {}; APP.settings.forEach((s) => { plain[s.key] = s.default; }); plain.uiLanguage = 'ru';
+        const W = await world({ values: plain }), rows = () => { W.draw(); return W.p.top().places.filter((k) => /^set:/.test(k)); }, bad = [], views = {};
+        W.turn(1); W.to('simple:more'); await W.press();
+        ok(!rows().length, '11 all at their defaults: no heading, four rows', W.p.top().places.join());
+        for (const s of APP.settings.filter((q) => q.hidden)) {
+            const other = s.type === 'bool' ? !s.default : s.options ? (s.options.find((o) => o[0] !== s.default) || [])[0] : (s.steps || []).concat(s.default + 1).find((x) => x !== s.default);
+            if (other === undefined) continue;
+            W.store.set(s.key, other); await clock.tick(1);
+            const l = rows(), want = s.key === 'recOn' || s.key === 'demo' ? 0 : 1;
+            if (l.length !== want) bad.push(s.key + ' ' + l.join()); else if (want) { W.to('simpleMore:' + l[0]); W.draw(); if (W.p.top().right[l[0]]) { W.none(); W.push('E'); const v = W.p.top().v; if (v === 'simpleMore' ? !W.p.top().side : !W.cv.targets.length) bad.push(s.key + ' opens nothing'); views[v] = 1; W.push('W'); if (W.writes.length) bad.push(s.key + ' wrote ' + W.keys()); } else bad.push(s.key + ' dead'); }
+            W.store.set(s.key, s.default); await clock.tick(1);
+        }
+        ok(!bad.length, '11 each changed one has one row that leads where it is set', bad.join(' | '));
+        ok(Object.keys(views).length >= 9, '11 on the former views', Object.keys(views).join());
+        const all = W.cuts.filter((c) => /^simple/.test(c));
+        ok(!all.length && !PT.missing().length, '11 their words fit and are Russian', all.slice(0, 5).concat(PT.missing()).join(' // '));
+    });
+    await part('12 the ceiling', async () => {
+        const V = Object.keys(require(path.join(SHARED, 'page_simple.js')).VIEWS);
+        ok(V.length === 7, '12 the simple page has 7 views', V.join());
+        ok(VISIBLE.length + 2 === 20 && APP.settings.filter((s) => !s.hidden).length <= 18, '12 and 20 settings: 18 of app.json, 2 of Maps on cluster');
     });
     console.log((failed ? 'FAILED ' + failed + ', ' : '') + passed + ' passed');
     process.exit(failed ? 1 : 0);

@@ -9,6 +9,7 @@
  *   dials(cv, x, y, w, h)                    BMW's own cluster without a map, by two arcs
  *   cluster(cv, x, y, w, h, draw)            the road, the dash and the cluster in it: draw(cv, x, y, w, h) puts the picture there
  *   place(cv, x, y, w, h, o)                 the driver's place, both displays: o { kind: 'map' | 'cam', cluster, hud, draw }
+ *   pair(cv, kind, { cluster, hud }, x, y, w, h, bg)      both displays as two small boxes, in a row of «Карта» and «Камеры»
  *   sign(cv, x, y, d, dark, n)               mark(cv, kind, off, x, y, w, h)      the small ones of the main screen
  * Plain Node 8 (the car's 8.16.2).
  */
@@ -102,11 +103,12 @@ function bezel(cv, x, y, w, h) {
     const e = Math.max(4, h * 0.045);
     cv.roundRect(x - e, y - e, w + 2 * e, h + 2 * e, h * 0.12, '#050607'); cv.strokeRoundRect(x - e, y - e, w + 2 * e, h + 2 * e, h * 0.12, 1, '#ffffff20');
 }
+/** Where cluster() puts the display in its box: fn(x, y, w, h). */
+function onCluster(x, y, w, h, fn) { const cw = w * 0.94, ch = cw * 3 / 8; fn(x + (w - cw) / 2, y + h - ch - (h - ch) * 0.24, cw, ch); }
 function cluster(cv, x, y, w, h, draw) {
     clip(cv, x, y, w, h, () => {
         road(cv, x, y, w, h * 0.5, 0.40); dash(cv, x, y, w, h, y + h * 0.16);
-        const cw = w * 0.94, ch = cw * 3 / 8, cx = x + (w - cw) / 2, cy = y + h - ch - (h - ch) * 0.24;
-        bezel(cv, cx, cy, cw, ch); draw(cv, cx, cy, cw, ch); cv.strokeRoundRect(cx, cy, cw, ch, 12, 1, '#ffffff1c');
+        onCluster(x, y, w, h, (cx, cy, cw, ch) => { bezel(cv, cx, cy, cw, ch); draw(cv, cx, cy, cw, ch); cv.strokeRoundRect(cx, cy, cw, ch, 12, 1, '#ffffff1c'); });
     });
 }
 /** A box in short strokes: a display with nothing on it. */
@@ -147,5 +149,15 @@ function mark(cv, kind, off, x, y, w, h, metres) {
         else { cv.arc(x + w / 2, y + h / 2, 12, 15, 0, 360, C.off); cv.line(x + w / 2 - 9, y + h / 2 + 9, x + w / 2 + 9, y + h / 2 - 9, 3, C.off); }
     });
 }
+/** Two displays side by side, the cluster and the HUD's glass: the map or a sign on the ones that have it (bg: the ground behind the corners). */
+function pair(cv, kind, a, x, y, w, h, bg) {
+    const g = 6, cw = (w - g) / 2;
+    [a.cluster, a.hud].forEach((on, i) => {
+        const cx = x + i * (cw + g);
+        if (!on) { cv.strokeRoundRect(cx, y, cw, h, 7, 1, '#ffffff1c'); cv.roundRect(cx + cw / 2 - 9, y + h / 2 - 1.5, 18, 3, 1.5, '#4a525d'); return; }
+        clip(cv, cx, y, cw, h, () => { if (kind === 'map') map(cv, cx, y, cw, h); else { cv.fillRect(cx, y, cw, h, '#22303f'); sign(cv, cx + cw / 2, y + h / 2, h * 0.66, false); } });
+        edge(cv, cx, y, cw, h, 7, bg);
+    });
+}
 
-module.exports = { clip, edge, road, map, mapGlass, sign, dials, cluster, place, mark };
+module.exports = { pair, onCluster, clip, edge, road, map, mapGlass, sign, dials, cluster, place, mark };

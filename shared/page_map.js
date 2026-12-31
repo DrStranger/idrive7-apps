@@ -199,7 +199,7 @@ function sync(p) {
     p._mapSyncQ = true;
     setImmediate(() => {
         p._mapSyncQ = false;
-        const top = p.top().v, seen = p.seen !== false, any = seen && (top === 'map' || top === 'mapMore' || top === 'mapRaw');
+        const v = p.top().v, top = v === 'simpleMap' ? 'map' : v, seen = p.seen !== false, any = seen && (top === 'map' || top === 'mapMore' || top === 'mapRaw');
         safe(() => w.want({ ctl: seen && top === 'map', patch: any, view: any, logs: seen && top === 'mapMore' }));
         // 0.36: the Store's updater for the version and «Обновить «Карты на приборах»» (shared/store_link.js)
         if (p.updater) safe(() => p.updater.want(seen && (top === 'mapMore' || top === 'mapRaw')));
@@ -373,6 +373,14 @@ function setCluster(p, v, x) {
     else if (x === 'none') { if (c === 1 && !sendShow(p, 0, h)) notSent(p, v, 'cluster'); }
     else if (c === 1 || sendShow(p, 1, h)) p.set(p.E.cluster, 'mapInTheme', x === 'all');
     else notSent(p, v, 'cluster');
+    p.kick();
+}
+/** 0.47.0, the simple page's places ('both' | 'cluster' | 'hud' | 'none'): both displays in one command, our own setting by setCluster()'s rule. */
+function setPlace(p, v, x) {
+    const c = shown(p, 'cluster'), h = shown(p, 'hud'), wc = x === 'both' || x === 'cluster' ? 1 : 0, wh = x === 'both' || x === 'hud' ? 1 : 0;
+    v.showWhy = null;
+    if (c === null || h === null || !((c === wc && h === wh) || sendShow(p, wc, wh))) notSent(p, v, 'cluster');
+    else if (wc) p.set(p.E.cluster, 'mapInTheme', true);
     p.kick();
 }
 /** «Показывать на HUD» pressed: the HUD's other value, the cluster as it is. */
@@ -950,4 +958,4 @@ const details = {
 /** The raw reasons drawn in the last frame (English as they came), for tools/page_check.js. */
 function raw(p) { return (p && p._mapRaw) || []; }
 
-module.exports = { VIEWS: { map, mapMore: more, mapRaw: details }, card, cardLine, clusterMap, peek, sync, raw, lost, storeWhy };
+module.exports = { VIEWS: { map, mapMore: more, mapRaw: details }, card, cardLine, clusterMap, peek, sync, raw, lost, storeWhy, setPlace, showNote };

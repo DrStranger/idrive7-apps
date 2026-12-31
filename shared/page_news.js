@@ -45,6 +45,19 @@ function menu() {
 // 0.38: they never speak of removing the old map app: only the card on the main screen does, once it is safe (page_status.js)
 const NEWS = [
     {
+        v: '0.47',
+        head: () => L('a simple first page'),
+        items: () => [
+            [L('One list and one large picture: turn to look, press to set'), L('The first page')],
+            [L('While all drive modes have one theme, a pick sets all of them'), L('Different ones: only the mode the car is in')],
+            [L('The former page is whole: the recorder, the server, the HUD\'s position'), menu('As before')],
+            [L('Your settings are as they were; the ones you changed are in one list'), menu('Fine tuning')],
+        ],
+        todo: () => [
+            L('Nothing to set up'),
+        ],
+    },
+    {
         v: '0.46',
         head: () => L('Cat Clusters keeps quiet while Faults works'),
         items: () => [
@@ -68,19 +81,6 @@ const NEWS = [
         ],
         todo: () => [
             L('Switch the car on after a night: did your themes come back by themselves?'),
-        ],
-    },
-    {
-        v: '0.45.2',
-        head: () => L('a trial\'s demo drive goes on after a BMW message'),
-        items: () => [
-            [L('A BMW message stops the demo drive of a trial only for as long as it is up'), L('Then the drive goes on with a jump of the speed, and ends with the trial')],
-            [L('The drive is over, the theme stays: the trial\'s page says so'), L('Not tried in a car yet')],
-            [L('A short lock of the HUD by BMW no longer breaks off a layout\'s trial'), L('The lever out of P ends it as before')],
-            [L('One trial at a time: picking for the other display breaks the first one off'), L('The page says so before you begin')],
-        ],
-        todo: () => [
-            L('Stopped, with the lever in P: begin a trial and stay for its 60 seconds'),
         ],
     },
 ];

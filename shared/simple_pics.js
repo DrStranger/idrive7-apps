@@ -7,7 +7,7 @@
  *   const pics = new Pics(kick);                         // kick(): draw again (a large picture came)
  *   pics.small(target, names, glass) -> { id, w, h }     // names: the first that exists; null: none. glass: black is see-through (a HUD on the road)
  *   pics.big(target, names, glass)   -> { id, w, h }     // the small one while the controller turns: the large one after REST_MS on one row
- *   pics.drop()                                          // the page is left or hidden: no timer, no pixels held
+ *   pics.drop()                                          // the view is left or hidden: no timer, no pixels held
  * Plain Node 8 (the car's 8.16.2).
  */
 const zlib = require('zlib');

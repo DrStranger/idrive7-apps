@@ -249,7 +249,15 @@ node tools/page_check.js --guard              # its part of the page alone
   of keys, the one that shows now first: the others are written under `guard.quietly()`, so the engine draws nothing anew for them.
 - `scope(p)` says what a pick sets: all three modes and the plain theme while the modes have one theme, else the mode the car is in, else (themes by
   mode off) the plain one. «Как с завода» for all is `on` = false, the theme stays stored; for one mode it is that mode's `off`.
-- `shared/simple_text.js` its words and the order of the themes; `simple_scene.js` its drawings (the road, a map, a sign: from numbers, no picture);
+- `shared/simple_views.js` what the rows of «HUD», «Карта телефона», «Камеры» and «Тонкая настройка» are; the list, the card and the controller are
+  `page_simple.js`'s. A row with a value (`side`) lists its choices in the card: a press gives them the controller, a push left or a choice gives it
+  back. What the controller has not got at that moment takes only a finger (`v.hits`, `ctx.onTap`).
+- **Settings**: 18 of app.json have a row here, the other 54 are `"hidden": true` there: in neither of the kit's lists, the value kept and used, the
+  former page sets them. `HIDDEN` in `simple_views.js` names each with its words and the former view; one that is not at its default is listed under
+  «Вы меняли». A new setting goes into one of the two (`simple_check` fails else), and a new row takes the place of another: 7 views, 20 settings.
+- The map's places go through `page_map.js setPlace()`: Maps on cluster first, `c_mapInTheme` only once that went. Its sockets are held while
+  «Карта телефона» shows (`sync()`).
+- `shared/simple_text.js` its words and the order of the themes and layouts; `simple_scene.js` its drawings (the road, a map, a sign: from numbers, no picture);
   `simple_pics.js` the themes' pictures in a few image ids used again, let go when the page is left or hidden.
 - The kit's part (`ctx.focus`, `ctx.onFocus`, `ctx.onPush`, `cv.scroll = { touch: true }`; `kit/runtime/mgu.js`): the page keeps its own place. A row out
   of sight is a target of no height. A page that uses none of them behaves as before.
