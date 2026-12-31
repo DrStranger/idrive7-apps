@@ -557,7 +557,7 @@ class ThemeGuard {
             const why = (g.turn ? 'its apps come back one at a time after the loss before' : null) || (!g.recent && g.car) || (moved ? 'another version of it' : h.size.join() !== g.size ? 'the display has another size' : null);
             if (!o.lost) this.sig = sig;
             const counts = !why && !alone;              // a cluster that restarts, and a renderer that dies, close them all
-            if (counts) s.hits = s.hits.filter((x) => now - x < TWICE_MS).concat([now]);
+            if (counts) s.hits = s.hits.filter((x) => this._gap(x) < TWICE_MS).concat([{ at: now, up: this._uptime() }]);
             const bad = counts && (g.recent || s.hits.length > 1);
             s.look5 = now + SAME_MS;                    // is the display there at all? (_tick)
             this._say(bad ? 'warn' : 'info', 'the renderer went away and came back after ' + secs(now - g.at) + ': ' + t + ': ' + g.name + ' (' + (g.fp || 'own') + ') ' + g.ages + '; ' + (bad ? 'refused' : 'no verdict: ' + (why || (alone ? 'it closed this one alone' : 'the first time in ten minutes'))) + '; app ' + this.version);

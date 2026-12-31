@@ -29,6 +29,7 @@
  *  16  no false verdict (0.45.3), and beside each case the crash most like it, which still is one: a switch-on with the display service late
  *  17  the same: cluster-render lets the apps back one at a time after a loss that was excused; the display goes while
  *      one engine waits for the renderer
+ *  18  the same: a night between two ends of the renderer
  */
 const fs = require('fs');
 const os = require('os');
@@ -768,6 +769,21 @@ T[17] = async () => {
         else { const a = up(), no = C.g.need(side, due), far1 = C.g.need(far, far === 'hud' ? 'sport' : 'track'); await C.park(1000); C.S.heavy = {}; await C.choose(side, due, 65000); ok(a === 'off' && no === 'refused' && up() === due && C.g.need(side, due) === null, what + 'nothing taken before: refused, and a trial in P brings it back', J([a, no, far1, look(C)])); }
         C.stop(0);
     }
+};
+
+/** The head unit asleep: its steady clock stands, /proc/uptime goes on. */
+T[18] = async () => {
+    const H = 3600000, t0 = process.hrtime()[0];
+    const slept = async (o) => { const f = Object.create(fs), z = { ms: 0 }; f.readFileSync = (p, ...a) => (p === '/proc/uptime' ? (process.hrtime()[0] - t0 + 500 + z.ms / 1000).toFixed(2) + ' 0.00\n' : fs.readFileSync(p, ...a)); const C = await car(Object.assign({ fs: f, display: new Named(), first: 90000 }, o)); C.z = z; return C; };
+    const night = async (C, ms) => { C.eng = 0; C.state(12); await C.wait(2000); C.state(3); await C.wait(8000); C.z.ms += ms; await C.wait(1000); C.state(7); C.eng = 800; await C.wait(2000); };
+    for (const [ms, awake, bad] of [[9 * H, 180000, false], [600000, 70000, false], [180000, 180000, true], [9 * H, 5000, true]]) {
+        const C = await slept(); await C.render(2000); const a = C.up(); await C.wait(60000); await night(C, ms); const b = C.up(); await C.wait(awake); await C.render(2000);
+        ok(a === 'track' && b === 'track' && (bad ? C.up() === 'off' && C.g.need('panel', 'track') === 'refused' && C.g.need('hud', 'sport') === 'refused' : C.up() === 'track' && C.hup() === 'sport' && !Object.keys(C.g.no).length) && !C.errors().length,
+            '18 the renderer goes once, the head unit sleeps for ' + ms / 60000 + ' min, it goes again ' + awake / 1000 + ' s after the switch-on: ' + (!bad ? 'not twice in ten minutes' : awake < 60000 ? 'under a theme just put up, refused' : 'twice in ten minutes, refused'), J([a, b, C.up(), C.g.view(), C.logs.filter((l) => /went away/.test(l)).map((l) => l.slice(-160))])); C.stop(0);
+    }
+    { const C = await slept(), now = Date.now; await C.render(2000); await C.wait(60000); Date.now = () => now() + 9 * H; await C.wait(120000); await C.render(2000); Date.now = now; ok(C.up() === 'off' && C.g.need('panel', 'track') === 'refused', '18 the clock set nine hours on is no sleep: twice in ten minutes, refused', J([C.up(), C.g.view()])); C.stop(0); }
+    { // the display goes as he switches off, which is excused; the renderer goes in the morning, two minutes of the steady clock not over
+        const C = await slept(); C.eng = 0; await C.wait(6000); C.S.fall('off'); await C.wait(500); await night(C, 9 * H); const a = C.up(); await C.wait(5000); await C.render(2000); ok(a === 'track' && C.up() === 'off' && C.g.need('panel', 'track') === 'refused', '18 a loss excused last night does not excuse the renderer that goes in the morning', J([a, C.up(), C.g.view(), C.logs.filter((l) => /went away|a moment/.test(l)).map((l) => l.slice(-160))])); C.stop(0); }
 };
 
 /** Every row in a process of its own, four at a time. */
