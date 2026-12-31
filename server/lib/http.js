@@ -126,13 +126,13 @@ function readBody(req, cap, onChunk, drop) {
 }
 
 /**
- * A body of at most cap bytes into the new file `file` ('wx', 0600), never held in memory: the request is read only as fast
+ * A body of at most cap bytes into the new file `file` ('wx', 0600), here by `until` (ms, or none), never held in memory: the request is read only as fast
  * as the disk writes (a page of a paper from the phone app, app_web.js).
  *   -> Promise of { bytes, head } (head: its first 16 bytes; on the disk, fsynced) | { over: true } (more than cap; reading
- *      stopped) | { aborted: true } (cut off on the way) | { io: code } (the file could not be made or written).
+ *      stopped) | { late: true } (past `until`; the same) | { aborted: true } (cut off on the way) | { io: code } (the file could not be made or written).
  * Never rejects. Anything but success leaves no file; the request is never destroyed here, the caller answers.
  */
-async function saveBody(req, file, cap) {
+async function saveBody(req, file, cap, until) {
     let fh = null, n = 0, out = null;
     const head = Buffer.alloc(16);
     try { fh = await fsp.open(file, 'wx', 0o600); } catch (e) { return { io: e.code || 'error' }; }
@@ -140,6 +140,7 @@ async function saveBody(req, file, cap) {
         // (destroyOnReturn: leaving the loop early must not take the socket along: the answer is still to be sent)
         for await (const d of req.iterator({ destroyOnReturn: false })) {
             if (n + d.length > cap) { out = { over: true }; break; }
+            if (until && Date.now() > until) { out = { late: true }; break; }
             if (n < 16) d.copy(head, n, 0, Math.min(d.length, 16 - n));
             n += d.length;
             try {

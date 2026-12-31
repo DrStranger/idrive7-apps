@@ -68,7 +68,7 @@ const UNSAID = 'Так и не вышло записать. Скажите ещ�
 /** A refusal: its status, the retry hint and the seconds of Retry-After (http.js apiError). */
 const NO = Object.freeze({
     not_ready: [503, 'backoff', 300], reading_off: [409, 'later', 600], month_limit: [409, 'later', 3600], day_limit: [429, 'backoff', 3600],
-    too_many_waiting: [429, 'backoff', 3600], storage_full: [507, 'later', 3600], too_large: [413, 'never', 0], bad_page: [422, 'never', 0],
+    too_many_waiting: [429, 'backoff', 3600], storage_full: [507, 'later', 3600], too_large: [413, 'never', 0], bad_page: [422, 'never', 0], busy: [429, 'backoff', 5],
     bad_upload: [400, 'never', 0], bad_say: [422, 'never', 0], no_paper: [404, 'never', 0], changed: [409, 'never', 0], bad_value: [422, 'never', 0], paper_full: [409, 'never', 0], no_pages: [409, 'never', 0], internal: [500, 'backoff', 30]
 });
 /** What a page begins with: the bridge is the judge of the rest (tg/papers.js looksLike). */
@@ -203,6 +203,7 @@ function make(o) {
         return o.serial(async () => {
             try {
                 // (a «send» of this id may have come meanwhile, and another page of the two in flight)
+        if (got.late) return no('busy', { late: true });
                 if (await known(id)) { await forget(tmp); return { status: 200, known: true }; }
                 if (crowded(await rs.upList(), id, i, got.bytes)) { await forget(tmp); return no('too_many_waiting'); }
                 await rs.upPlace(tmp, id, i, ext);
