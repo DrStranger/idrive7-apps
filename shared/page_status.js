@@ -453,7 +453,7 @@ class PageStatus {
         const noWarn = this._alertsOff();
         if (noWarn && !demoNow && !this.parked()) return noWarn;
         // 1a*. 0.45.3: what was set is not on the flash (full: the kit's store tries again by itself, mgu.js unsaved)
-        if (p.ctx.settings && p.ctx.settings.unsaved === true && !demoNow) return { tone: 'fault', text: L('The settings were not saved: the old ones come back after a restart') };
+        if (p.ctx && p.ctx.settings && p.ctx.settings.unsaved === true && !demoNow) return { tone: 'fault', text: L('The settings were not saved: the old ones come back after a restart') };
         // 1a'. 0.38: a theme that can't be drawn and the one drawn instead of it (hud.js fallback); why: «О приложении»
         const other = live.find((e) => e.hud.fallback && e.hud.fallback.from && e.hud.fallback.to);
         if (other) {
