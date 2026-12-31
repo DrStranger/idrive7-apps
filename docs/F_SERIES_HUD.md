@@ -140,7 +140,8 @@ matches layers by them), `scale`, `box`, and adds `size, design, window, bmw, co
 **4.6 One-time reset.** `<data>/hud_size.json` = `{ "seen": ["800x480", "480x240"], "last": "480x240", "reset":
 "<ISO>"|null }`. `_placeMigrate(size)` on every hello size: a key not in `seen` and not the design key, with hudX/hudY/hudScale not 0/0/100: set them through `ctx.settings.set` to 0/0/100 and log `HUD
 position reset to the middle at 100 % (was x -200, y -120, 80 %): first time on a 480x240 HUD, the old place was set
-for 800x480`. Then add the key to `seen` and write. An F40 whose first hello is 800x480 records it, and resets at
+for 800x480`. Then add the key to `seen` and write (tmp, fsync, rename; 0.45.3: only for a new key, and a file that is there but
+unreadable is no first time: the place stays). An F40 whose first hello is 800x480 records it, and resets at
 the first 480x240. Unwritable file: warn once, remember in memory (at most one reset per run).
 
 **4.7 Holiday string and DEMO tag.** `Garland.place(target, shown, opts)` gets `opts.geo` (`this.geo`) and `opts.k`

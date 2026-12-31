@@ -1159,7 +1159,7 @@ class HudApp {
         const m = this.slotPicks[layout] || (this.slotPicks[layout] = {});
         if (sensorId) m[id] = sensorId; else delete m[id];
         if (!Object.keys(m).length) delete this.slotPicks[layout];
-        try { fs.writeFileSync(this.slotsFile, JSON.stringify(this.slotPicks, null, 1)); } catch (e) { this.log.warn('slots: cannot save ' + this.slotsFile + ' (' + e.message + ')'); }
+        try { writeOver(this.slotsFile, JSON.stringify(this.slotPicks, null, 1), true); } catch (e) { this.log.warn('slots: cannot save ' + this.slotsFile + ' (' + e.message + ')'); }
         this.widgets.forEach((x) => { x.last = null; x.instant = undefined; });   // the slot texts paint again on the next tick (and which show the speed)
         if (layout === this.activeName && this.shownW) this._setNeeds(this.shownW);
     }
@@ -1697,44 +1697,44 @@ class HudApp {
     /**
      * The Position settings were chosen for the old size (the F40's x -200, y -120, 80 % worked round the HUD being cut):
      * the first time a HUD size other than the design one is seen, a moved or scaled HUD goes back to the middle at
-     * 100 %, once. <data>/hud_size.json remembers the sizes seen ({ seen, last, reset }); an unwritable file is
-     * remembered in memory (at most one reset per run).
+     * 100 %, once. <data>/hud_size.json remembers the sizes seen ({ seen, last: as it was written, reset }), written only
+     * for a new one (0.45.3: "last" changed twice at every start, the display's first word being the old size); an unwritable
+     * file is remembered in memory (at most one reset per run). A file that is there and says nothing (cut by a power loss) is not a
+     * first time: the place stays, the sizes are noted anew.
      */
     _placeMigrate(size) {
         const key = visible.sizeKey(size), file = path.join(this.ctx.dataDir || '.', 'hud_size.json');
         if (!key) return;
         if (!this.sizeMemo) {
-            let m = null;
-            try { m = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { m = null; }
+            let m = null, there = true;
+            try { m = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { m = null; there = !(e && e.code === 'ENOENT'); }
+            const good = !!m && Array.isArray(m.seen);
+            if (there && !good) { this.placeReset = true; this.log.warn('hud: ' + file + ' is not readable: the HUD\'s place stays as it is'); }
             this.sizeMemo = {
-                seen: m && Array.isArray(m.seen) ? m.seen.filter((x) => typeof x === 'string') : [],
+                seen: good ? m.seen.filter((x) => typeof x === 'string') : [],
                 last: m && typeof m.last === 'string' ? m.last : null,
                 reset: m && typeof m.reset === 'string' ? m.reset : null,
             };
         }
         const m = this.sizeMemo;
-        let changed = m.last !== key;
         m.last = key;
-        if (m.seen.indexOf(key) < 0) {
-            const S = this.ctx.settings, dk = visible.sizeKey(this.design);
-            if (key !== dk && !this.placeReset && S.item('hudX')) {
-                const x = this.setting('hudX') || 0, y = this.setting('hudY') || 0;
-                const sc = S.item('hudScale') ? this.setting('hudScale') : 100;
-                if (x !== 0 || y !== 0 || (isNum(sc) && sc !== 100)) {
-                    this.placeReset = true;
-                    this.log.info('HUD position reset to the middle at 100 % (was x ' + x + ', y ' + y + ', ' + sc + ' %): first time on a ' + key +
-                        ' HUD, the old place was set for ' + dk);
-                    m.reset = new Date().toISOString();
-                    // the layers up now are the old size's and go in a moment: not moved first
-                    this.placeHold = true;
-                    try { S.set('hudX', 0); S.set('hudY', 0); if (S.item('hudScale')) S.set('hudScale', 100); } finally { this.placeHold = false; }
-                }
+        if (m.seen.indexOf(key) >= 0) return;
+        const S = this.ctx.settings, dk = visible.sizeKey(this.design);
+        if (key !== dk && !this.placeReset && S.item('hudX')) {
+            const x = this.setting('hudX') || 0, y = this.setting('hudY') || 0;
+            const sc = S.item('hudScale') ? this.setting('hudScale') : 100;
+            if (x !== 0 || y !== 0 || (isNum(sc) && sc !== 100)) {
+                this.placeReset = true;
+                this.log.info('HUD position reset to the middle at 100 % (was x ' + x + ', y ' + y + ', ' + sc + ' %): first time on a ' + key +
+                    ' HUD, the old place was set for ' + dk);
+                m.reset = new Date().toISOString();
+                // the layers up now are the old size's and go in a moment: not moved first
+                this.placeHold = true;
+                try { S.set('hudX', 0); S.set('hudY', 0); if (S.item('hudScale')) S.set('hudScale', 100); } finally { this.placeHold = false; }
             }
-            m.seen.push(key);
-            changed = true;
         }
-        if (!changed) return;
-        try { fs.writeFileSync(file, JSON.stringify(m)); } catch (e) {
+        m.seen.push(key);
+        try { writeOver(file, JSON.stringify(m), true); } catch (e) {
             if (!this.sizeMemoWarned) { this.sizeMemoWarned = true; this.log.warn('cannot save ' + file + ' (' + e.message + '); the HUD sizes seen are kept until the app stops'); }
         }
     }
@@ -5671,10 +5671,20 @@ function dropTail(s, w, measure) {
 }
 
 function pad2(n) { return n < 10 ? '0' + n : String(n); }
-/** A small file written beside and renamed over (no fsync: it would hold up the warning being drawn); throws what the disk says. */
-function writeOver(file, text) {
+/**
+ * A small file written beside and renamed over; throws what the disk says. sync: on the flash before the rename, so that a power loss
+ * leaves the old file or the new one (a pick, a first time); without it only for what is written while a warning is being drawn.
+ */
+function writeOver(file, text, sync) {
     const tmp = file + '.tmp';
-    try { fs.writeFileSync(tmp, text); fs.renameSync(tmp, file); } catch (e) {
+    try {
+        fs.writeFileSync(tmp, text);
+        if (sync && fs.fsyncSync) {                // (the site's engine keeps its files in memory: none there)
+            const fd = fs.openSync(tmp, 'r+');
+            try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+        }
+        fs.renameSync(tmp, file);
+    } catch (e) {
         try { fs.unlinkSync(tmp); } catch (x) { /* none */ }
         throw e;
     }
