@@ -98,6 +98,21 @@ module.exports = function make(root) {
             cb(err, r);
         };
     });
+    // ... also one read by a descriptor (kit/runtime/plain_file.js readLater: open, fstat, read, close). Told by its flags, a number there: a
+    // stream's ('r') has nobody listening yet when it opens, so it keeps the disk's own time
+    const mine = new Set(), later = { open: fs.open, fstat: fs.fstat, read: fs.read, close: fs.close };
+    Object.keys(later).forEach((k) => {
+        const sync = fs[k + 'Sync'];
+        fs[k] = function (...a) {
+            if (k === 'open' ? typeof a[1] !== 'number' : !mine.has(a[0])) return later[k].apply(fs, a);
+            const cb = a.pop();
+            let r, err = null;
+            if (k === 'close') mine.delete(a[0]);
+            try { r = sync.apply(fs, a); } catch (e) { err = e; }
+            if (k === 'open' && !err) mine.add(r);
+            cb(err, r);
+        };
+    });
     const rmTree = (p) => {
         let st;
         try { st = fs.lstatSync(p); } catch (e) { return; }

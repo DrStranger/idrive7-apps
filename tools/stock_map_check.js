@@ -115,6 +115,12 @@ let line = null;                 // the status line now: { text, at } or null (n
 const stat0 = fs.stat, read0 = fs.readFile;
 const none = () => Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
 fs.stat = function (p, cb) { if (p !== STATUS) return stat0.apply(fs, arguments); const l = line; setImmediate(() => (l ? cb(null, { mtime: new Date(l.at) }) : cb(none()))); };
+// (0.46.0: shared/waze.js reads it through kit/runtime/plain_file.js, by a descriptor: here an object with the line as it was at the open)
+const open0 = fs.open, fstat0 = fs.fstat, fread0 = fs.read, close0 = fs.close, inMemory = (fd) => !!fd && Buffer.isBuffer(fd.status);
+fs.open = function (p, flags, cb) { if (p !== STATUS) return open0.apply(fs, arguments); const l = line; setImmediate(() => (l ? cb(null, { status: Buffer.from(l.text) }) : cb(none()))); };
+fs.fstat = function (fd, cb) { if (!inMemory(fd)) return fstat0.apply(fs, arguments); cb(null, { isFile: () => true, size: fd.status.length }); };
+fs.read = function (fd, b, at, n, pos, cb) { if (!inMemory(fd)) return fread0.apply(fs, arguments); cb(null, fd.status.copy(b, at, pos, pos + n)); };
+fs.close = function (fd, cb) { if (!inMemory(fd)) return close0.apply(fs, arguments); cb(null); };
 fs.readFile = function (p, o, cb) { if (p !== STATUS) return read0.apply(fs, arguments); const l = line, f = cb || o; setImmediate(() => (l ? f(null, l.text) : f(none()))); };
 
 const realResolve = Module._resolveFilename;
