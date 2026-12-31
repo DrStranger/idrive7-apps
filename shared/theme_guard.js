@@ -472,6 +472,9 @@ class ThemeGuard {
         sides.forEach((s) => {
             if (s.hold && s.hold.why === 'lost') { /* an earlier loss holds it: that one's word stands, whatever becomes of this one */ } else if (lost) { const x = bad.find((b) => b[0] === s) || (bad.length ? null : ask.find((b) => b[0] === s)); s.hold = { why: 'lost', name: x ? x[1] : up(s), code, wall, other: !x }; } else if (up(s) && !s.hold) {
                 s.hold = { why: 'wait', kind: 'car', name: s.name, until: now + CAR_MS };
+            } else if (s.hold && s.hold.kind === 'renderer') {
+                // it waited for the renderer's return and that one's verdict (closed): this loss was the verdict, back() knows of nothing any more
+                s.hold = { why: 'wait', kind: 'car', name: s.hold.name, until: now + CAR_MS };
             }
             s.lost = null; s.ask = null;
         });

@@ -27,7 +27,8 @@
  *  12  two kinds of loss: a theme just put up on the road, the renderer gone seconds later and back after a while; one that was up for minutes as
  *      the head unit took everything down, the app too
  *  16  no false verdict (0.45.3), and beside each case the crash most like it, which still is one: a switch-on with the display service late
- *  17  the same: cluster-render lets the apps back one at a time after a loss that was excused
+ *  17  the same: cluster-render lets the apps back one at a time after a loss that was excused; the display goes while
+ *      one engine waits for the renderer
  */
 const fs = require('fs');
 const os = require('os');
@@ -757,6 +758,16 @@ T[17] = async () => {
     { const C = await start(20000); await C.wait(101000); await C.set('h_hudLayout', 'daily', 0); await C.set('h_hudLayout', 'sport', 0); await C.set('c_hudLayout', 'gt3', 0); await C.set('c_hudLayout', 'track', 2000); await turns(C, 3000, 100); ok(C.g.need('panel', 'track') === 'refused' && C.g.need('hud', 'sport') === 'refused', '17 over two minutes after the loss the renderer going is what it was before', look(C)); C.stop(0); }
     { // a loss with a verdict excuses nothing
         const C = await car({ display: new Named(), first: 90000, lever: 'D', kmh: 60 }); C.S.fall('x'); await C.wait(10000); await C.park(2000); await C.set('c_hudLayout', 'gt3', 3000); const up = C.up(); await turns(C, 3000, 100); ok(up === 'gt3' && C.up() === 'off' && C.g.need('panel', 'gt3') === 'refused', '17 after a loss with a verdict nothing is excused', J([up, look(C)])); C.stop(0); }
+    // one engine's connections closed alone under a theme 20 s old, and in those seconds the head unit takes the picture and the display
+    for (const [side, taken, away] of [['hud', true, 12000], ['panel', true, 12000], ['hud', true, 2000], ['hud', false, 12000]]) {
+        const C = await car({ display: new Named(), first: 90000 }), h = side === 'hud' ? C.hud : C.h, far = side === 'hud' ? 'panel' : 'hud', key = side === 'hud' ? 'h_hudLayout' : 'c_hudLayout', due = side === 'hud' ? 'sport' : 'track', up = () => (side === 'hud' ? C.hup() : C.up());
+        await C.set(key, side === 'hud' ? 'daily' : 'gt3', 70000); await C.set(key, due, 20000); shut([h]); C.S.st[side] = 'idle'; await C.wait(3000);
+        if (taken) { C.S.st[far] = 'waiting'; C.S.tell(far, 'waiting', 'taken: by another'); await C.wait(250); } C.S.fall('head unit'); await C.wait(away); const early = (open(h), await C.wait(250), up()); await C.wait(60000);
+        const what = '17 the ' + (side === 'hud' ? 'HUD' : 'cluster') + '\'s connections closed alone, and the display goes meanwhile, ';
+        if (taken) ok(fine(C) && (away > 10000 || early === 'off'), what + 'the picture taken first, back after ' + away / 1000 + ' s: both themes are up again by themselves, not before ten seconds', J([early, look(C)]));
+        else { const a = up(), no = C.g.need(side, due), far1 = C.g.need(far, far === 'hud' ? 'sport' : 'track'); await C.park(1000); C.S.heavy = {}; await C.choose(side, due, 65000); ok(a === 'off' && no === 'refused' && up() === due && C.g.need(side, due) === null, what + 'nothing taken before: refused, and a trial in P brings it back', J([a, no, far1, look(C)])); }
+        C.stop(0);
+    }
 };
 
 /** Every row in a process of its own, four at a time. */
