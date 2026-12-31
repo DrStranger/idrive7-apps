@@ -206,6 +206,9 @@ none does it for the first time on the road, and that one which did it does not 
   been up for a minute. Once in `GRACE_MS` for a theme (`_grace`). A theme younger than a minute under the car's own switching is held, not refused.
   When the head unit took the picture first there is no verdict on an old one, and a young one that had passed comes back once in `GRACE_MS`; the phone's map leaving makes no
   theme young, unless it has another layout for the map (M) and goes up anew.
+- **After a loss without a verdict** cluster-render lets the apps back one at a time and closes our connections for that, up to two minutes later: the first close of
+  each engine is a part of that loss (`_turn`), the second one is judged. Times that a night must not shrink go by `/proc/uptime` (`_gap`): the steady clock stands in a sleep.
+- **A layer that cluster-render refuses** comes as `error` with op `layer`, whatever its kind: the end of a trial, and of a theme that stands on it (hud.js `VITAL`).
 - What a car passed or refused is in `<data>/guard/state.json`, with the fingerprint of the theme: a changed theme is a new one.
 - The page's words are in `shared/page_guard.js`. They say what was seen, and no more.
 

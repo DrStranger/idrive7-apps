@@ -1594,7 +1594,8 @@ class HudApp {
             this.log.warn('refused ' + op + ' on ' + ref + tag + (w ? ' (' + w + ')' : '') + ': ' + reason);
             if (op === 'animate' && w) { this.glide.refused(c); return; }      // the pointers go on without: no harm to the theme
             if (this._ownLayer(ci, ref, reason)) return;
-            if (op === 'effect' && this._vitalGone(ci, ref, reason)) return;
+            // a layer that was never made: cluster-render says "layer" for every kind of it. For a trial that is a verdict, as 'error' above
+            if ((op === 'layer' || op === 'effect') && (this._triedLayer(ci, ref, reason) || this._vitalGone(ci, ref, reason))) return;
             if (!this.refused) this.refused = (w || op) + ': ' + reason;   // the first one, until the next rebuild
             this._statusSoon();
         });
@@ -2294,7 +2295,7 @@ class HudApp {
     guardPassed() {
         if (this._layoutName() === this.activeName && this.widgets.size > 0 && !this.unproven) { this.askedName = this.activeName; this._status(); } else this._rebuild();
     }
-    /** cluster-render can't draw a layer of the theme on trial: that is a verdict, as for an own dashboard (_ownLayer). */
+    /** cluster-render can't draw or refused a layer of the theme on trial: that is a verdict, as for an own dashboard (_ownLayer). */
     _triedLayer(ci, ref, reason) {
         if (!this.guard || !this.widgets.size || this.guard.trialName(this.target) !== this.activeName || !this._widgetOf(ci, ref)) return false;
         this._guard('trial', () => {

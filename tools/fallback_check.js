@@ -634,19 +634,19 @@ const STAGES = {
 
     /* ---------------- 10c. cluster-render can't draw Map's one big layer ---------------- */
     {
-        for (const how of ['refused', 'error']) {
+        for (const [how, op] of [['refused', 'layer'], ['refused', 'effect'], ['error']]) {
             const E = await engine({ values: { c_hudLayout: 'gt3' } }), h = E.h;
             await E.pick('bigmap');
             const x = h.widgets.get('rim'), c = h.clients[x.ci];
-            if (how === 'refused') c._event({ ev: 'error', op: 'effect', ref: x.ref, reason: 'the shader does not compile' });
+            if (how === 'refused') c._event({ ev: 'error', op, ref: x.ref, reason: 'the shader does not compile' });
             else c._event({ ev: 'layer', ref: x.ref, state: 'error', reason: 'the shader does not compile' });
             await clock.tick(200);
             const st = h.fallback;
             ok(drawn(h, 'gt3') && st && st.from === 'bigmap' && /can't draw its "rim"/.test(st.why) && E.store.values.c_hudLayout === 'bigmap' && E.builds.filter((n) => n === 'bigmap').length === 1,
-                '10c Map\'s ring ' + how + ' by cluster-render: the last theme that drew, not a map without scales; the choice stays', J([h.activeName, st, E.builds]).slice(0, 300));
+                '10c Map\'s ring ' + how + (op ? ' (' + op + ')' : '') + ' by cluster-render: the last theme that drew, not a map without scales; the choice stays', J([h.activeName, st, E.builds]).slice(0, 300));
             // a small part refused: as before, only said
             const g = h.widgets.get(Array.from(h.widgets.keys()).find((id) => h.widgets.get(id).w.type !== 'rim'));
-            h.clients[g.ci]._event({ ev: 'error', op: 'effect', ref: g.ref, reason: 'x' }); await clock.tick(200);
+            h.clients[g.ci]._event({ ev: 'error', op: op || 'effect', ref: g.ref, reason: 'x' }); await clock.tick(200);
             ok(drawn(h, 'gt3'), '10c ... another layer refused (' + how + '): the theme stays', h.activeName);
             E.stop();
         }

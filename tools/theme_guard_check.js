@@ -31,6 +31,7 @@
  *      one engine waits for the renderer
  *  18  the same: a night between two ends of the renderer
  *  19  a card that has room again: nothing is drawn anew that is up already
+ *  20  a layer that cluster-render refuses ends a trial
  */
 const fs = require('fs');
 const os = require('os');
@@ -802,6 +803,19 @@ T[19] = async () => {
         const f = mk(); let C = await car({ fs: f, display: new Named(), first: 65000, lever: 'D', kmh: 60 }); f.full.on = true; C = await again(C, 0, { fs: f, lever: 'D', kmh: 60, first: 8000 }); C.g._save(); const a = [C.up(), C.files().join()]; f.full.on = false; await C.wait(34000); const b = C.files().join();
         C.S.status = 'loss guard: cat_clusters: 1 strike(s) of 2'; C = await again(C, undefined, { lever: 'D', kmh: 60 }); await C.wait(20000);
         ok(a[0] === 'track' && a[1] === 'state.json' && b === 'state.json,up.json' && C.up() === 'off' && C.g.need('panel', 'track') === 'refused', '19 ... a theme put up while the card was full has its mark once there is room: the app dies with the display, refused at the start', J([a, b, C.up(), C.g.view()])); C.stop(0); }
+};
+
+T[20] = async () => {
+    const refs = (C, t) => (t === 'hud' ? C.hud : C.h)._layerRefs(), refuse = (x) => x.c._event({ ev: 'error', op: 'layer', ref: x.ref, reason: 'too many layers' });
+    const tab = { panel: TABLE.panel, hud: Object.assign({}, TABLE.hud, { boost: [TABLE.hud.boost[0], 0] }) };
+    for (const [t, name, how] of [['panel', 'mview', 'all'], ['panel', 'mview', 'one'], ['panel', 'mview', 'the last, at second 40'], ['hud', 'boost', 'one']]) {
+        const C = await car({ table: tab, display: new Named(), first: 3000 }), key = t === 'hud' ? 'h_hudLayout' : 'c_hudLayout', was = C.store.get(key); await C.choose(t, name, /40/.test(how) ? 40000 : 0); const all = refs(C, t);
+        (how === 'all' ? all : how === 'one' ? all.slice(0, 1) : all.slice(-1)).forEach(refuse); await C.wait(1000); const tr = C.g.trial, last = C.g.last; await C.wait(130000);
+        ok(all.length > 1 && !tr && last.code === 'draw' && C.g.need(t, name) === 'refused' && C.store.get(key) === was && C.up() === 'track' && C.hup() === 'sport' && !C.g.held(t) && !C.logs.some((l) => /is passed/.test(l)), '20 ' + name + ' on trial (' + t + '), refused by cluster-render: ' + how + ' of its layers: not passed, the theme from before is up', J([all.length, last, C.up(), C.hup(), C.g.view()])); ok(!C.errors().filter((l) => !/ broke: /.test(l)).length, '20 ... no other error in the log', J(C.errors())); C.stop(0);
+    }
+    { const C = await car({ table: tab, display: new Named(), first: 65000, lever: 'D', kmh: 60 }); refuse(refs(C, 'panel').slice(-1)[0]); await C.wait(5000); ok(C.up() === 'track' && C.g.need('panel', 'track') === null && !C.g.held('panel'), '20 a small layer of a theme that is no trial: it stays, as before', J([C.up(), C.g.view()])); C.stop(0); }
+    { const C = await car({ table: tab, display: new Named(), first: 65000 }); await C.choose('panel', 'mview', 1500); refuse(refs(C, 'panel')[0]); await C.wait(1000); const a = C.up(); C.S.fall('mview'); await C.wait(30000);
+        ok(a === 'track' && C.up() === 'off' && C.hup() === 'off' && C.g.held('panel') && C.g.held('hud') && C.g.need('panel', 'mview') === 'refused' && C.g.need('panel', 'track') === null && /mview taken down 1 s ago/.test(C.logs.join()), '20 a layer refused, and the display goes a second after that trial came down: a loss, by the theme that was tried', J([a, C.up(), C.g.view(), C.logs.filter((l) => /went away/.test(l))])); C.stop(0); }
 };
 
 /** Every row in a process of its own, four at a time. */
