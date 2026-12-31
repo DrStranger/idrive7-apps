@@ -5,6 +5,9 @@
  */
 const G = require('../geo');
 
+/** A CSV feed's cap (the real ones are some hundred KB): its rows take far more memory than its bytes, and no parse budget counts them. */
+const CSV_MAX = 4 * 1048576;
+
 /* windows-1250, 0x80..0xFF (0 where the code page has no character) */
 const CP1250 = [
     0x20AC, 0, 0x201A, 0, 0x201E, 0x2026, 0x2020, 0x2021, 0, 0x2030, 0x0160, 0x2039, 0x015A, 0x0164, 0x017D, 0x0179,
@@ -108,4 +111,4 @@ function json(buf) {
     try { return JSON.parse(buf.toString('utf8')); } catch (e) { throw Object.assign(new Error('bad json'), { code: 'bad_json' }); }
 }
 
-module.exports = { cp1250, text, splitLine, lines, num, okPt, rec, section, geoLine, geoPoint, officialConf, json };
+module.exports = { CSV_MAX, cp1250, text, splitLine, lines, num, okPt, rec, section, geoLine, geoPoint, officialConf, json };

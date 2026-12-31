@@ -34,7 +34,7 @@ async function fetch(ctx) {
     const api = U.json((await ctx.get(ctx.urls.api, { accept: 'application/json' })).buf);
     const res = pick(api, ctx.allowLocal);
     if (!res) throw Object.assign(new Error('no resource'), { code: 'no_resource' });
-    const csv = (await ctx.get(res.url, { accept: 'text/csv,*/*' })).buf;
+    const csv = (await ctx.get(res.url, { accept: 'text/csv,*/*', maxBytes: U.CSV_MAX })).buf;
     return { csv, created: res.created };
 }
 
