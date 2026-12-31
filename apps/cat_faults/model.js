@@ -143,7 +143,7 @@ class Model {
     /**
      * Was the list r read so soon after a clear that the units may not have checked everything again? The car's clock may have
      * been set in between (it is wrong after a flat battery): within this run of the app a clock that nobody sets counts, else
-     * the history's order says which came first.
+     * the history's order says which came first; of a clear dated far after the read nobody knows how long ago it was.
      */
     erased(r) {
         if (this.demo) return this.demo.erased;
@@ -152,7 +152,7 @@ class Model {
             if (i.k !== 'clear' || !this._wiped(i)) return false;
             const c = this.monos.get(i.at), d = r.at - i.at;
             if (m !== undefined && c !== undefined) return m >= c && m - c < ERASED_MS;
-            return own >= 0 ? n > own && d < ERASED_MS : d >= 0 && d < ERASED_MS;
+            return own >= 0 ? n > own && Math.abs(d) < ERASED_MS : d >= 0 && d < ERASED_MS;
         });
     }
     /** May this clear of the history have erased anything: a unit confirmed it, nobody can say it of one, or it was cut off? One that every unit refused has not. */
@@ -291,6 +291,8 @@ class Model {
         });
         let after = null, out = null;
         if (run.sent) {
+            // before the read that follows: this clock never stands still, and erased() asks which came first
+            if (!demo) this.monos.set(run.at, mono());
             this.busy = 'checking';
             this.heard = 0;
             this.changed();
@@ -298,7 +300,7 @@ class Model {
             const r = await e.read({ scope: before.scope, known: this.history.known(), onUnit: (n) => { this.heard = n; this.changed(); } });
             after = r.ok ? r.read : null;
             out = outcome(before, run, after);
-            if (!demo) { this.monos.set(run.at, mono()); this.history.addClear(run, out); }
+            if (!demo) this.history.addClear(run, out);
             // no new list: the one on the page is of before the clear
             if (after) this._good(after); else this._age(true);
         }

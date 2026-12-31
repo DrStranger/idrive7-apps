@@ -22,6 +22,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { world, T, ROOT, APP, KIT, SPEC, i18n } = require('./lib/faults_stand');
+T.creep(true);
 
 const VERBOSE = process.argv.indexOf('--verbose') >= 0, PNG = process.argv.indexOf('--png') >= 0 ? process.argv[process.argv.indexOf('--png') + 1] : null;
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'faults_app_check-'));
@@ -1294,6 +1295,15 @@ function look(w, name, o) {
             await w.tap('more'); await w.tap('history'); ok(!w.has(/^Неисправностей не было$/), '... in the history too', w.all()); await w.tap('back'); await w.tap('back');
             await w.run(31 * 60000); await w.tap('read', 9000);
             ok(w.has(NONE_NOW) && w.tick(), '... and half an hour later it is «no defects»', w.all());
+            T.setWall(0);
+        }
+        { // the app starts again in between: its steady clock knows nothing of that clear any more
+            const d = dirs(); T.setWall(3 * 365 * 86400000);
+            const w = await opened(Object.assign({}, d, { units: clean().map((u) => (u.a === DME ? { a: DME, dtcs: { A1B2C3: 0x28 } } : u)) }));
+            await w.tap('clear', 500); await hold(w, 2100, 60000); await w.tap('tolist', 500); ok(w.has(new RegExp('^' + X.L('erased') + '$')) && !w.has(NONE_NOW) && !w.tick(), 'a clear just now, seen on the first page at once: «erased», without a second read', w.all());
+            await w.closePage(); T.setWall(2 * 3600000);
+            const v = await world(Object.assign({ lang: 'ru', car: w.car }, d)); await v.openPage(9000);
+            ok(v.has(NONE_NOW) && v.tick() && !v.has(new RegExp('^' + X.L('erased') + '$')), '... made with the clock three years ahead, the clock put right and the app started again: not «erased a short time ago» for three years', v.all());
             T.setWall(0);
         }
         /* an entry whose question the transport turned away */
