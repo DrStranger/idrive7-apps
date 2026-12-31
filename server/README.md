@@ -36,7 +36,7 @@ records.
 - `NOTICE`: the licences of the camera data and whose it is.
 - Tests: `node tools/receiver_check.js`, `node tools/cams_check.js`, `node tools/report_check.js`,
   `node tools/papers_check.js`, `node tools/papers_bridge_check.js`, `node tools/papers_e2e_check.js`, `node tools/health_check.js`, `node tools/health_web_check.js`, `node tools/cardata_check.js`,
-  `node tools/cardata_mqtt_check.js`, `node tools/cardata_web_check.js`, `node tools/dash_web_check.js`, `node tools/keep_check.js`, `node tools/two_apps_check.js`, `node tools/closed_check.js`, `node tools/one_car_check.js`, `node tools/faults_check.js`, `node tools/cardata_e2e_check.js` and `node tools/replay_check.js` from the repo root (Node 20 or later, offline).
+  `node tools/cardata_mqtt_check.js`, `node tools/cardata_web_check.js`, `node tools/dash_web_check.js`, `node tools/keep_check.js`, `node tools/two_apps_check.js`, `node tools/closed_check.js`, `node tools/unread_check.js`, `node tools/one_car_check.js`, `node tools/faults_check.js`, `node tools/cardata_e2e_check.js` and `node tools/replay_check.js` from the repo root (Node 20 or later, offline).
 
 ## Быстрый старт
 
