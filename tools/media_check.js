@@ -259,8 +259,9 @@ const title = (t) => run({ firstLineText: t, firstLineType: 'TITLE', secondLineT
 {
     const h = engine();
     const now0 = Date.now;
+    const steady = require(path.join(SHARED, 'steady.js')), age0 = steady.now;     // the ages go by it (0.46.0): the same made-up clock
     let t = 1000000;
-    Date.now = () => t;
+    Date.now = steady.now = () => t;
     const timers = [];
     const st = global.setTimeout;
     global.setTimeout = (fn, ms) => { timers.push(fn); return 0; };
@@ -273,7 +274,7 @@ const title = (t) => run({ firstLineText: t, firstLineType: 'TITLE', secondLineT
         check(first === 1 && timers.length === 2, 'the CarPlay item is read again at a new song (meta or progress trackId), at most every 2 s', first + ', ' + timers.length + ' reads asked');
         h.item = item('Song 3', 'Band', 'The Album');
         timers.forEach((fn) => fn());
-    } finally { Date.now = now0; global.setTimeout = st; }
+    } finally { Date.now = now0; steady.now = age0; global.setTimeout = st; }
     setImmediate(() => setImmediate(() => {
         ok([h.media.title, h.media.artist, h.mediaShape], ['Song 3', 'Band'], 'the read item\'s title shows');
         // a cover's bytes in the item: parsed fast, the raw list never logged

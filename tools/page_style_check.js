@@ -268,8 +268,9 @@ function partD6(D, A) {
         'D7 page_dev: the mode on only for checks.json "dev" of this version (0.35.0\'s is off: a new version starts off); open() opens «dev» only then', J([r, on.opened]));
     // the door, on a clock of its own
     const now0 = Date.now;
+    const steady = require(path.join(SHARED, 'steady.js')), age0 = steady.now;     // the ages go by it (0.46.0): the same made-up clock
     let t = 1000000;
-    Date.now = () => t;
+    Date.now = steady.now = () => t;
     const presses = (p, n, gap) => { const out = []; for (let i = 0; i < n; i++) { out.push(D.door(p)); t += gap; } return out; };
     try {
         const p1 = mk(null), four = presses(p1, 4, 300);
@@ -288,7 +289,7 @@ function partD6(D, A) {
         const q2 = p1.asked[1] || {};
         ok(p1.asked.length === 2 && /off/i.test(String(q2.lines)) && (q2.run && (q2.run(), true)) && !p1.data.dev && !D.devOn(p1),
             'D11 the door while on asks to turn it off; yes: "dev" gone, the mode off', J([p1.asked.length, q2.lines, p1.data]));
-    } finally { Date.now = now0; }
+    } finally { Date.now = now0; steady.now = age0; }
 }
 
 /* ---------------- E. app.json ---------------- */

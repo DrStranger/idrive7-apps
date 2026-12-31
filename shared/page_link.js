@@ -29,9 +29,9 @@ function recLine(p) {
         return v && v.lost && p.kget('recOn') !== true ? { text: L('Not known who records: More › Server'), short: L('not known who records'), warn: true } : null;
     }
     const v = viewOf(p);
-    if (v && v.back && v.mute) return { text: L('iDrive\'s memory is full: the recording waits'), short: L('iDrive\'s memory is full'), warn: true };
-    // (no room for our word is no room for Cat Link's: it may well record and cannot say so)
-    if (v && v.silent && v.mute) return { text: L('iDrive\'s memory is full: Cat Link is not heard'), short: L('iDrive\'s memory is full'), warn: true };
+    if (v && v.back && v.mute) return { text: L('iDrive\'s memory takes no data: the recording waits'), short: L('iDrive\'s memory takes no data'), warn: true };
+    // (no room for our word is no room for Cat Link's: it may record and cannot say so; or something lies at our name, and it does not)
+    if (v && v.silent && v.mute) return { text: L('iDrive\'s memory takes no data: trips may not be recorded'), short: L('iDrive\'s memory takes no data'), warn: true };
     if (!v || v.silent) return { text: L('Cat Link is silent: no trips recorded'), short: L('Cat Link is silent'), warn: true };
     if (v.back) return { text: L('Cat Link is letting go…'), short: L('Cat Link is letting go…'), warn: false };
     if (v.starting) return { text: L('Waiting for Cat Link'), short: L('Waiting for Cat Link'), warn: false };
@@ -49,13 +49,13 @@ const REFUSED = {
     trip: () => L('The car is on a trip. Do it after the drive, parked.'), moving: () => L('The car moves. Do it parked, with the lever in P.'), notP: () => L('Put the lever in P first.'),
     demo: SHOW.demo, trial: SHOW.trial, gone: () => L('Cat Link does not answer. Open it and try again.'),
     flash: () => L('There is no room on the flash to write this down. Free some and try again.'),
-    shm: () => L('iDrive\'s memory is full, and Cat Link cannot be told. Restart iDrive (hold the volume button for about 30 s) and try again.'),
+    shm: () => L('iDrive\'s memory takes no data, and Cat Link cannot be told. Restart iDrive (hold the volume button for about 30 s) and try again.'),
 };
 const FULL = () => L('No room to write it down: trying again');
 /** { text, warn, note, act: 'give' | 'back' | null } */
 function lines(p, v) {
     if (v.lost) return { text: L('Not known who records'), warn: true, act: 'back', note: L('The note on it is damaged. Nothing moves until you press.') };
-    if (v.mute && (v.back || v.ok || v.given.length)) return { text: L('iDrive\'s memory is full'), warn: true, act: v.back ? null : 'back', note: L('Nothing goes over. Restart iDrive.') };
+    if (v.mute && (v.back || v.ok || v.given.length)) return { text: L('iDrive\'s memory takes no data'), warn: true, act: v.back ? null : 'back', note: v.silent ? L('Trips may not be recorded. Restart iDrive.') : L('Nothing goes over. Restart iDrive.') };
     if (v.back) return { text: L('Cat Link is letting go…'), note: L('It ends its trip, then Cat Clusters records.'), act: null };
     if (v.silent) return { text: L('Cat Link is silent'), warn: true, act: 'back',
         note: (v.given.indexOf('rec') >= 0 ? L('No trips are recorded.') : L('Look whether it runs.')) + (v.seenAt ? ' ' + L('Last seen {0}', when(p, v.seenAt)) : '') };
