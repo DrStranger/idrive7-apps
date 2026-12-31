@@ -27,6 +27,7 @@
  *  12  two kinds of loss: a theme just put up on the road, the renderer gone seconds later and back after a while; one that was up for minutes as
  *      the head unit took everything down, the app too
  *  16  no false verdict (0.45.3), and beside each case the crash most like it, which still is one: a switch-on with the display service late
+ *  17  the same: cluster-render lets the apps back one at a time after a loss that was excused
  */
 const fs = require('fs');
 const os = require('os');
@@ -730,6 +731,32 @@ T[16] = async () => {
         const C = await car({ display: new Named(), first: 90000 }); await sleep(C); C.S.backAt = 0; await C.wait(500); C.state(7); C.eng = 800; await C.wait(250); const st = C.S.st.panel; C.S.dark = 8000; C.S.fall('at once'); await C.wait(30000);
         ok(st === 'acquiring' && C.up() === 'off' && C.g.held('panel') && C.g.held('hud'), '16 ... the display goes while our picture is only on its way: a loss', J([st, C.up(), C.g.view()])); C.stop(0);
     }
+};
+
+/** After a loss cluster-render closes all connections but the first app's as the display is back, and lets the apps in one at a time. */
+T[17] = async () => {
+    const shut = (hs) => [].concat.apply([], hs.map((h) => h.clients)).forEach((c) => { c.sock = null; c.ready = false; c.connected = false; c.emit('disconnected'); }), open = (h) => h.clients.forEach((c) => c._open());
+    const turns = async (C, a, b) => { shut([C.h, C.hud]); await C.wait(a); open(C.h); await C.wait(b); open(C.hud); await C.wait(1000); };
+    // the start of the engine takes the display for `dark`, the themes up for minutes: excused
+    const start = async (dark, o) => { const C = await car(Object.assign({ display: new Named(), first: 300000, rpm: 0 }, o)); C.S.dark = dark; C.state(8); await C.wait(1000); C.S.fall('the engine starts'); C.eng = 800; await C.wait(500); C.state(10); await C.wait(dark); return C; };
+    const fine = (C) => C.up() === 'track' && C.hup() === 'sport' && !Object.keys(C.g.no).length && !C.g.held('panel') && !C.g.held('hud'), look = (C) => J([C.up(), C.hup(), C.g.view(), C.logs.filter((l) => /went away/.test(l)).map((l) => l.slice(-220))]);
+    for (const [dark, a, b] of [[8000, 12000, 12000], [20000, 12000, 12000], [20000, 200, 30000], [90000, 30000, 30000]]) {
+        const C = await start(dark); await turns(C, a, b); await C.drive(60000);
+        ok(fine(C) && !C.errors().length, '17 the engine\'s start takes the display for ' + dark / 1000 + ' s, then our connections are closed for their turn, ' + (a + b) / 1000 + ' s: both themes are back, nothing refused', look(C)); C.stop(0);
+    }
+    { // the car says a moment later that it had switched off
+        const C = await car({ display: new Named(), first: 65000 }); C.eng = 0; await C.wait(6000); C.S.dark = 30000; C.S.fall('off'); await C.wait(3000); C.state(3); await C.wait(5000); C.state(7); C.eng = 800; await C.wait(23000); await turns(C, 5000, 5000); await C.wait(5000);
+        ok(fine(C), '17 ... the same after a loss that the car explained 3 s later', look(C)); C.stop(0);
+    }
+    { // the crash like it: the renderer goes under the theme that has just come back, and goes again
+        const C = await start(20000); await turns(C, 3000, 100); await C.wait(5000); const a = fine(C); await C.render(2000); ok(a && C.up() === 'off' && C.hup() === 'off' && C.g.need('panel', 'track') === 'refused' && C.g.need('hud', 'sport') === 'refused', '17 the renderer goes once more within the two minutes: that is no turn, refused', look(C)); C.stop(0);
+    }
+    { const C = await start(20000); C.S.heavy = { track: 1500 }; C.S.dark = 8000; await turns(C, 3000, 100); await C.wait(60000); ok(C.S.restarts === 2 && C.up() === 'off' && C.hup() === 'off' && C.g.need('panel', 'track') === 'refused', '17 the cluster goes under the theme as it is back from its turn: refused', J([C.S.fell, look(C)])); C.stop(0); }
+    { const C = await start(20000, { lever: 'P' }); await C.set('c_hudLayout', 'gt3', 3000); await turns(C, 3000, 100); ok(C.up() === 'off' && C.g.need('panel', 'gt3') === 'refused' && C.g.need('hud', 'sport') === null && C.hup() === 'sport', '17 another theme picked since the loss, the renderer goes 3 s later: that one is refused, the one from before is not', look(C)); C.stop(0); }
+    { const C = await start(20000, { lever: 'P' }); await C.choose('panel', 'mview', 3000); const tr = C.g.trialName('panel'); await turns(C, 3000, 100); ok(tr === 'mview' && C.g.need('panel', 'mview') === 'refused' && C.up() === 'off', '17 one on trial has no excuse here either', look(C)); C.stop(0); }
+    { const C = await start(20000); await C.wait(101000); await C.set('h_hudLayout', 'daily', 0); await C.set('h_hudLayout', 'sport', 0); await C.set('c_hudLayout', 'gt3', 0); await C.set('c_hudLayout', 'track', 2000); await turns(C, 3000, 100); ok(C.g.need('panel', 'track') === 'refused' && C.g.need('hud', 'sport') === 'refused', '17 over two minutes after the loss the renderer going is what it was before', look(C)); C.stop(0); }
+    { // a loss with a verdict excuses nothing
+        const C = await car({ display: new Named(), first: 90000, lever: 'D', kmh: 60 }); C.S.fall('x'); await C.wait(10000); await C.park(2000); await C.set('c_hudLayout', 'gt3', 3000); const up = C.up(); await turns(C, 3000, 100); ok(up === 'gt3' && C.up() === 'off' && C.g.need('panel', 'gt3') === 'refused', '17 after a loss with a verdict nothing is excused', J([up, look(C)])); C.stop(0); }
 };
 
 /** Every row in a process of its own, four at a time. */
