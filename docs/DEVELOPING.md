@@ -252,7 +252,9 @@ node tools/page_check.js --guard              # its part of the page alone
   asked as it is written), `p.pickMode(e)` (the one mode it is for, to be named), `p.holdKey(e, v)` (the setting that holds the chosen theme: its trial writes
   nothing new), `p.openLooks(e, v)` (its list of themes). On the former page they are `lookKey()` and the gallery, as ever: a new way to a pick uses them. «Как с завода» for all is `on` = false, the theme stays stored; for one mode it is that mode's `off`.
 - His own dashboards go through `page_dash.js press()`, never `chooseLayout()`: a write of the same id is what brings one back after a loss. `v.tell` says its refusals.
-- The cameras: by `page_link.js camsKey()`; while Cat Link has them (`given()`) the rows show what is so and no press writes.
+- The cameras: by `page_link.js camsKey()`; while Cat Link has them (`given()`) the rows show what is so and no press writes: asked at the press, for a row may have been drawn before the grant.
+- A theme picked turns its display on (`page.js chooseLayout()`), in every drive mode. Where the row names one mode only, `turnsOn()` asks first while the display is
+  switched off, or adds the line to the question of the trial.
 - `shared/simple_views.js` what the rows of «HUD», «Карта телефона», «Камеры» and «Тонкая настройка» are; the list, the card and the controller are
   `page_simple.js`'s. A row with a value (`side`) lists its choices in the card: a press gives them the controller, a push left or a choice gives it
   back. What the controller has not got at that moment takes only a finger (`v.hits`, `ctx.onTap`).
@@ -265,11 +267,11 @@ node tools/page_check.js --guard              # its part of the page alone
   `simple_pics.js` the themes' pictures in a few image ids used again, let go when the page is left or hidden; a small one is drawn down to the pixels
   of its place there, since the canvas only leaves pixels out.
 - `panel/simple`, `hud/simple`: where a preview is not what the driver has (`<theme>.ru`, `track+map`, `track+us.ru`, `sport+sport`, `minimal+eco.ru`,
-  `daily@480x240`), only the parts that differ, over the picture named in `over`. In a few colours (`COLOURS`, `MOST`), and a small one only where
-  it looks other than the preview's: 59 KB in all. `tools/previews.py simple <folder>` makes them out of shots of the
+  `daily@480x240`), only the parts that differ, over the picture named in `over`, in all of their colours (0, 0, 1: the one under it shows). A small
+  one only where it looks other than the preview's. 190 KB in all, packed. Not fewer colours to save bytes: old words showed through beside the new ones. `tools/previews.py simple <folder>` makes them out of shots of the
   bench (made-up values, 21:10 on the clock); `SIMPLE` there has the shots' names. A theme drawn anew needs its `.ru` made again.
 - **A picture's file** (`previews/`, `simple/`): `previews` have the colours (`c`) and each pixel's number among them (`z`), which `shared/preview_px.js` puts
-  together: nothing is lost and it is a fifth shorter than deflated RGBA, base64 and all. The parts in `simple/` are 4 bits a pixel over it (`p`, `simple_pics.js`).
+  together: nothing is lost and it is a fifth shorter than deflated RGBA, base64 and all. The parts in `simple/` are written the same way (`simple_pics.js` lays them over).
 - `notUp(p, e)`: why the chosen theme is not on its display, or null. The green «now» stands only without it: a new reason not to draw belongs there.
 - A question with two buttons gets no place for the controller until it is turned; one with a single button has it 450 ms later, so a second press does not close it unread.
 - The kit's part (`ctx.focus`, `ctx.onFocus`, `ctx.onPush`, `cv.scroll = { touch: true }`; `kit/runtime/mgu.js`): the page keeps its own place. A row out
