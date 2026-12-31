@@ -53,6 +53,7 @@
  * Log lines: 'dash: ' and an event, counts and codes; never a dashboard's name or a word of it. Nothing here throws to a caller but load(),
  * whose throw is the engine's way to know. Plain Node 8 (the car's 8.16.2).
  */
+const Steady = require('./steady');
 const crypto = require('crypto');
 const path = require('path');
 const Atomic = require('./atomic');
@@ -230,7 +231,7 @@ class UserDash {
             if (f) {
                 this._say('error', 'the app died under a dashboard: not drawn again');
                 this._bad(it, f, 'died');
-                this.last = { id: it.id, name: f.name, code: 'died', at: Date.now() };
+                this.last = { id: it.id, name: f.name, code: 'died', at: Steady.now() };
                 // the refusal first, then the mark: cut in between, it is refused once more
                 if (this._saveSync()) return;
             }
@@ -419,7 +420,7 @@ class UserDash {
         if (t) this._over();
         this._bad(it, f, code);
         this._say('warn', (t ? 'the trial failed: ' : 'a good one is refused: ') + code);
-        this.last = { id, name: f.name, code, at: Date.now() };
+        this.last = { id, name: f.name, code, at: Steady.now() };
         // the refusal is on the card before the mark goes; a card that takes nothing keeps the mark, and the next start refuses it
         this._save().then((err) => { if (!err && this.mark === f.sha) this._markOff(); });
         this._changed();
@@ -589,7 +590,7 @@ class UserDash {
                 .then((err) => { if (err) this._say('warn', 'a passed one stays new on the card: ' + (err.code || err.message)); });
         } else this._save();
         this._say('info', 'the trial is passed');
-        this.last = { id: t.id, name: t.file.name, code: null, at: Date.now(), drive: t.demo };
+        this.last = { id: t.id, name: t.file.name, code: null, at: Steady.now(), drive: t.demo };
         // now it is the choice; the engine keeps what is up, or builds the theme that is due (hud.js ownPassed)
         this.quiet = true;
         try { if (t.key) this._set(t.key, t.id); } finally { this.quiet = false; }

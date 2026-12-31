@@ -27,6 +27,7 @@
  *
  * Plain Node 8 (the car's 8.16.2).
  */
+const Steady = require('./steady');
 const hudText = require('./hud_text');
 const visible = require('./visible');
 
@@ -262,7 +263,7 @@ class DemoShow {
         this.listeners = [];
         // the stand-in: everything as the car, but data() and the samples follow the script while the show plays
         const self = this, f = Object.create(car);
-        f.data = function () { return self.on ? self.frame(Date.now()) : car.data(); };
+        f.data = function () { return self.on ? self.frame(Steady.now()) : car.data(); };
         f.onSample = function (fn, reset) {
             self.listeners.push({ fn, reset });
             car.onSample((d, t) => { if (!self.on) fn(d, t); }, reset);
@@ -278,7 +279,7 @@ class DemoShow {
     standing() { return !this.real.moving(START_KMH); }
     playing() { return this.on; }
     /** ms left, or 0 */
-    left() { return this.on ? Math.max(0, SHOW_MS - (Date.now() - this.t0)) : 0; }
+    left() { return this.on ? Math.max(0, SHOW_MS - (Steady.now() - this.t0)) : 0; }
 
     frame(now) { return frameAt(clamp(now - this.t0, 0, SHOW_MS), this.plan, this.hooks.warnOil()); }
 
@@ -289,10 +290,10 @@ class DemoShow {
         this.plan = plan(this.hooks.redline(), this.hooks.shiftPoint());
         this.hooks.begin();
         // the script's first 4 s are idle: start 0.7 s before the first pull so something happens at once
-        this.t0 = Date.now() - clamp(Math.max(START_MS, Number(at) || 0), 0, SHOW_MS - 1000); this.on = true; this.last = null;
+        this.t0 = Steady.now() - clamp(Math.max(START_MS, Number(at) || 0), 0, SHOW_MS - 1000); this.on = true; this.last = null;
         this._reset();
         this.modes = this.hooks.modes() || [];
-        this.modeAt = this._modeAt(Date.now() - this.t0);
+        this.modeAt = this._modeAt(Steady.now() - this.t0);
         this.hooks.drive(this.modeAt, false);
         if (!this.on) return false;          // the layout made for it failed, and that stopped the show
         this.log.info('demo show: playing (' + SHOW_MS / 1000 + ' s' + (this.modes.length ? ', drive mode ' + this.modes.join(' > ') : '') + ')');
@@ -315,7 +316,7 @@ class DemoShow {
     _reset() { this.listeners.forEach((l) => { try { if (l.reset) l.reset(); } catch (e) { this.log.warn('demo show reset: ' + e); } }); }
 
     _tick() {
-        const now = Date.now(), ms = now - this.t0;
+        const now = Steady.now(), ms = now - this.t0;
         // the real car moving ends it at once (it would hide the car's own speed and gear)
         if (this.real.moving(STOP_KMH)) return this.stop('the car moved');
         if (ms >= SHOW_MS) return this.stop('the end');

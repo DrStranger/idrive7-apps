@@ -46,6 +46,7 @@
  * tyres' card waits for one, hud.js _tyreTick), asked without starting anything.
  * BmwAlerts.ccNote(n, nm, more): a Check Control notification (the real path's and the demo's).
  */
+const Steady = require('./steady');
 
 const LASTING = [275];                         // numbers known to stay listed after their pop-up
 const LASTING_MS = 12000;
@@ -133,7 +134,7 @@ class BmwAlerts {
         this.lastingTimers = {};   // number -> timer: a lasting number's LASTING_MS
         this.names = {};           // number -> { name, red }: the cluster's own text for it
         this.asked = {};           // numbers whose names were listened for since the app started
-        this.t0 = Date.now();
+        this.t0 = Steady.now();
         this.last = null;          // the last real warning (see the top)
         this.lastTimer = null;     // running: "last" was written less than LAST_MS ago
         this.lastDue = false;      // a newer one waits for that timer
@@ -252,7 +253,7 @@ class BmwAlerts {
         if (fresh.some((n) => !this.names[n] && !this.asked[n])) this._readNames();
         if (this.ccShow.join() !== was) this.log.info('check control shown: ' + (this.ccShow.join(', ') || 'none'));
         if (fresh.length && this._on()) this._realCame('a real BMW message');
-        const late = Date.now() - this.t0 >= NAMES_GRACE_MS;
+        const late = Steady.now() - this.t0 >= NAMES_GRACE_MS;
         const real = this.ccShow.find((n) => fresh.indexOf(n) >= 0 && (this.lasting.indexOf(n) < 0 || (late && LASTING.indexOf(n) < 0)));
         if (real !== undefined) this._came('cc', real);
     }
@@ -283,7 +284,7 @@ class BmwAlerts {
      *  disturbed other apps and the cluster at wake-up, Fault Scanner's notes: never kept on). */
     _readNames() {
         if (this.namesStop || !this.o.readNames || !this._on()) return;
-        const wait = NAMES_GRACE_MS - (Date.now() - this.t0);
+        const wait = NAMES_GRACE_MS - (Steady.now() - this.t0);
         if (wait > 0) {          // the car is waking up: later, if a number without a name is still listed then
             if (!this.graceTimer) this.graceTimer = setTimeout(() => { this.graceTimer = null; if (this.listed.some((n) => !this.names[n] && !this.asked[n])) this._readNames(); }, wait);
             return;
@@ -335,11 +336,11 @@ class BmwAlerts {
         const key = (x) => (x ? x.kind + '|' + x.head + '|' + x.title : '');
         if (key(w) === key(this.assistOn)) {
             // the same warning for ASSIST_MAX_MS: a stuck value, not a moment of danger; hidden until it changes
-            if (w && this.assistShow && Date.now() - this.assistAt > ASSIST_MAX_MS) { this.assistShow = null; this.log.warn('BMW warning on for ' + ASSIST_MAX_MS / 1000 + ' s: hidden until it changes'); }
+            if (w && this.assistShow && Steady.now() - this.assistAt > ASSIST_MAX_MS) { this.assistShow = null; this.log.warn('BMW warning on for ' + ASSIST_MAX_MS / 1000 + ' s: hidden until it changes'); }
             return;
         }
         this.assistOn = w;
-        this.assistAt = Date.now();
+        this.assistAt = Steady.now();
         if (w) {
             const sym = symbolName((v.warnBrakeCoordinator || {}).symbolWBK);   // Latin: the page's font may lack Cyrillic
             this.assistLast = w.kind + (w.kind === 'collision' && sym ? ' ' + sym : '') + ' at ' + new Date().toTimeString().slice(0, 8);

@@ -59,6 +59,7 @@
  * cluster's engine (ctx.ownDash) and the page; the job that fetches them from his server (shared/dash_job.js) goes on the
  * recorder's link after the cameras' (docs/DEVELOPING.md «Own dashboards»).
  */
+const Steady = require('./steady');
 const fs = require('fs');
 const path = require('path');
 const mgu = require('./kit/mgu');
@@ -570,7 +571,7 @@ function startEngines(base) {
     }
     // the list of the car's fault memory, when the app Faults has read it, to the same server (shared/faults_job.js)
     // (0.46.0: through link_desk.js, below, which stops it once Cat Link carries the list)
-    const faultsJob = () => (link && link.up ? new (require('./faults_job'))({ up: link.up, dataDir: base.dataDir, log: base.log }) : null);
+    const faultsJob = (mute) => (link && link.up ? new (require('./faults_job'))({ up: link.up, dataDir: base.dataDir, log: base.log, mute: mute === true }) : null);
     if (link && link.up && !desk) {
         try { faultsJob().start(); } catch (err) { base.log.error('faults: the job failed to start: ' + (err && err.stack || err)); }
     }
@@ -604,7 +605,7 @@ function startEngines(base) {
             },
             quiet: () => engines.some((en) => !!en.hud && !!en.hud.diagQuiet && en.hud.diagQuiet.on),
             running: () => { const c = real(); return !!c && c.live.rpm > 300 && steady() - c.rpmSampleAt < 2000; },
-            fesAge: () => { const h = eng(); return h && h.boostFesAt ? Date.now() - h.boostFesAt : Infinity; },
+            fesAge: () => { const h = eng(); return h && h.boostFesAt ? Steady.now() - h.boostFesAt : Infinity; },
             speed: () => { const c = real(); return c && typeof c.live.speed === 'number' && !(c.speedStale && c.speedStale()) ? c.live.speed : null; },
         });
     }

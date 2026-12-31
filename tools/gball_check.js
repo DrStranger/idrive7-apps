@@ -381,6 +381,7 @@ const shownWords = (E) => { const t = texts(E, MUSIC()); return Object.keys(t).f
 
 async function partC() {
     Date.now = () => T;
+    try { require(path.join(SHARED, 'steady.js')).now = () => T; } catch (e) { /* a tree before 0.46.0 has none */ }     // the engine's ages go by the same virtual clock
     // C1 COMFORT with "in SPORT" (the default): the ball built hidden, its words empty, the music / trip drawn
     let E = await engine({});
     let h = E.h;

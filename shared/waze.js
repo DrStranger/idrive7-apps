@@ -49,6 +49,7 @@
  * Nov 7 2026, and 0.14.12 with cluster-render 0.8.11 (PROTOCOL.md, map_feed.cpp, main.cpp), read Nov 24 2026.
  * Plain Node 8 (the car's 8.16.2).
  */
+const Steady = require('./steady');
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
@@ -199,7 +200,7 @@ class Waze {
         if (s.state === 'showing' || s.state === 'starting') {
             if (!this.host) return { text: 'Moving the map into the theme', up: false, ok: true, code: 'moving' };
             if (this.host.state !== 'live') return Waze._waiting(this.host.reason);
-            if (this.unhostedSince && Date.now() - this.unhostedSince >= OLD_WAZE_MS) return { text: 'Update Maps on cluster to show its map in the theme', up: false, ok: false, code: 'updateWaze' };
+            if (this.unhostedSince && Steady.now() - this.unhostedSince >= OLD_WAZE_MS) return { text: 'Update Maps on cluster to show its map in the theme', up: false, ok: false, code: 'updateWaze' };
             return { text: 'Moving the map into the theme', up: false, ok: true, code: 'moving' };
         }
         return this._stateInfo(s);
@@ -316,7 +317,7 @@ class Waze {
 
     /** Works out "up" and the page's text again; onChange() when either changed. */
     _refresh() {
-        const s = this.st, now = Date.now();
+        const s = this.st, now = Steady.now();
         let up;
         if (this.hostMode) {
             const live = !!(this.host && this.host.state === 'live');
@@ -353,7 +354,7 @@ class Waze {
 
     _sync() {
         const s = this.st;
-        if (this.sending || Date.now() < this.nextTry || !s) return;
+        if (this.sending || Steady.now() < this.nextTry || !s) return;
         if (s.state === 'unsupported' || s.state === 'off') return;
         if (this.wanted && s.target !== 'panel' && this.hostMode === false) this._send('panel');
         else if (!this.wanted && this.moved && s.target === 'panel') this._send('map');
@@ -361,7 +362,7 @@ class Waze {
 
     _send(target) {
         this.sending = true;
-        this.nextTry = Date.now() + RETRY_MS;
+        this.nextTry = Steady.now() + RETRY_MS;
         let answer = '', done = false;
         const sock = net.connect(this.controlPath);
         const finish = (problem) => {
@@ -376,7 +377,7 @@ class Waze {
                 if (target === 'panel' && this.st && this.st.target !== 'panel') {
                     this.ignored++;
                     if (this.ignored >= IGNORED_SENDS) {
-                        this.nextTry = Date.now() + IGNORED_RETRY_MS;
+                        this.nextTry = Steady.now() + IGNORED_RETRY_MS;
                         if (this.ignored === IGNORED_SENDS) this.log.warn('waze: "start panel" taken ' + IGNORED_SENDS + ' times and the map never moved: this Waze on Cluster no longer takes it (0.10.10 and newer) and this cluster-render cannot host the map (0.8.2 and newer can); asking again every ' + IGNORED_RETRY_MS / 60000 + ' min');
                         this._changed();
                         return;

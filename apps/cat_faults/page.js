@@ -24,6 +24,7 @@ const S = require('./page_style');
 const T = require('./text');
 const M = require('./meaning');
 const { statusWord } = require('./link');
+const mono = require('./mono');
 
 const { C, SZ, X, X1, BW } = S, { L, N } = T;
 const W = 1600, H = 520, TOP = 48, LX = 16, LW = 256;
@@ -54,7 +55,7 @@ class Page {
         this.area = null;                 // the list on the page now: { key, y0, y1, max }
         this.button2s = null;             // where the button to hold is, while it is there: { x, y, w, h, hold }
         this.finger = null;               // the finger on the page: { x, y, on: on that button, drag }
-        this.tapped = 0;                  // when that button was only tapped
+        this.tapped = -1e9;               // (mono) when that button was only tapped
         this.focusWas = null;
         this.cuts = 0; this.cutList = [];
         this.own = false;
@@ -114,7 +115,7 @@ class Page {
             else if (f.on && b) {
                 const full = b.hold.level() === 1;
                 b.hold.up();
-                if (!this.settle() && !full) { this.tapped = Date.now(); this.kick(); setTimeout(() => this.kick(), 3100); }
+                if (!this.settle() && !full) { this.tapped = mono(); this.kick(); setTimeout(() => this.kick(), 3100); }
             }
             if (f.drag) return true;
         }
@@ -151,7 +152,7 @@ class Page {
 
     /* ---------------- views ---------------- */
     top() { return this.stack[this.stack.length - 1]; }
-    open(v) { this.stack.push(v); if (v.key) this.scroll[v.key] = 0; this.tapped = 0; this.kick(); }
+    open(v) { this.stack.push(v); if (v.key) this.scroll[v.key] = 0; this.tapped = -1e9; this.kick(); }
     back() {
         const v = this.top(), m = this.m;
         if (m.busy === 'clearing' || m.busy === 'checking') return true;       // the clear goes on: its own Stop ends it
@@ -664,7 +665,7 @@ class Page {
         cv.roundRect(x, y, w, h, 18, S.alpha(C.red, armed ? 0.22 : 0.08));
         if (level > 0) { cv.clip(x, y, Math.max(1, w * level), h); cv.roundRect(x, y, w, h, 18, S.alpha(C.red, 0.55)); cv.noclip(); }
         cv.strokeRoundRect(x, y, w, h, 18, 2, C.red);
-        const tap = !level && !armed && Date.now() - this.tapped < 3000;
+        const tap = !level && !armed && mono() - this.tapped < 3000;
         this.tx(cv, L(level === 1 ? 'letGo' : level > 0 ? 'holding' : armed ? 'pressAgain' : tap ? 'tapHint' : 'hold'), x + w / 2, y + h / 2 + 9, 26, level > 0.45 ? '#ffffff' : C.red, { align: 'center', font: 'bold', maxW: w - 40 });
         this.button2s = { x, y, w, h, hold };
         // the kit calls this for a tap too: only the controller's press counts, a finger has to hold (touch())

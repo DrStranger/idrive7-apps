@@ -51,6 +51,7 @@
  * MapSeen: main.js's watch for "the map has shown", for the hours the page is not open.
  * Plain Node 8 (the car's 8.16.2).
  */
+const Steady = require('./steady');
 const fs = require('fs');
 const path = require('path');
 const PT = require('./page_text');
@@ -411,7 +412,7 @@ class PageStatus {
         return { tone: 'fault', red: true, text: L('BMW\'s warnings are off in the themes: they are not seen under a theme'), run: () => this.p.open({ v: 'clusterLook' }), key: 'alertsOff' };
     }
     _socketThere(h) {
-        const now = Date.now();
+        const now = Steady.now();
         if (now - this.sockAt > 2000) {
             this.sockAt = now;
             try { this.sockThere = !h.socketPath || fs.existsSync(h.socketPath); } catch (e) { this.sockThere = true; }
@@ -426,8 +427,8 @@ class PageStatus {
     }
     _waited(key, on) {
         if (!on) { delete this.waitSince[key]; return false; }
-        if (!this.waitSince[key]) this.waitSince[key] = Date.now();
-        return Date.now() - this.waitSince[key] >= DEBOUNCE_MS;
+        if (!this.waitSince[key]) this.waitSince[key] = Steady.now();
+        return Steady.now() - this.waitSince[key] >= DEBOUNCE_MS;
     }
 
     phrase(opts) {

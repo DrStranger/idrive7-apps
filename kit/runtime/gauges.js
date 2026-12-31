@@ -34,6 +34,7 @@
  * show the real value. g.smooth = false turns it off; a number sets the response (default 16:
  * ~0.3 s to settle). Apps can use smooth(key, value) for their own drawings.
  */
+const Steady = require('./steady');
 const { mix, ramp, withAlpha } = require('./canvas');
 const { makeLayer, dropLayer } = require('./record');
 const { getLanguage, t: localizeLabel } = require('./i18n');
@@ -52,7 +53,7 @@ const springs = new Map();
 function smooth(key, target, w) {
     if (!isNum(target)) { springs.delete(key); return target; }
     w = w || 16;
-    const now = Date.now();
+    const now = Steady.now();
     let s = springs.get(key);
     if (!s || now - s.t > 500) { springs.set(key, { x: target, v: 0, t: now }); return target; }
     let dt = (now - s.t) / 1000;
@@ -73,7 +74,7 @@ function smooth(key, target, w) {
  */
 const holds = new Map();
 function hold(key, value, ms) {
-    const now = Date.now(), h = holds.get(key);
+    const now = Steady.now(), h = holds.get(key);
     if (!isNum(value)) { holds.delete(key); return value; }
     if (h && now - h.t < (ms || 200) && now >= h.t) return h.v;
     holds.set(key, { v: value, t: now });
@@ -832,11 +833,11 @@ function button(cv, t, x, y, w, h, label, run, opts) {
     let o = opts || {};
     if (!cv.own) return 0;              // elsewhere the HMI's bar has the button
     if (o.confirm && run) {
-        const key = o.key || label, act = run, live = () => armed.has(key) && Date.now() - armed.get(key) < 5000;
+        const key = o.key || label, act = run, live = () => armed.has(key) && Steady.now() - armed.get(key) < 5000;
         if (live()) { label = 'Confirm'; o = Object.assign({}, o, { color: t.crit, primary: true }); }
         run = () => {
             if (live()) { armed.delete(key); if (onArmed) onArmed(); return act(); }
-            armed.set(key, Date.now());
+            armed.set(key, Steady.now());
             if (onArmed) { onArmed(); setTimeout(onArmed, 5050); }
             return null;
         };

@@ -516,7 +516,9 @@ async function course() {
 
 /* ---------------- 8. the engines (Track) ---------------- */
 const engOf = (w, id) => { const e = w.engines.find((x) => x.id === id); return e && e.hud; };
-function paint(h) { h.widgets.forEach((x) => { try { h._update(x, Date.now(), false); } catch (e) { /* the check below sees it */ } }); }
+let steady = Date;                 // the engine's own clock for ages (0.46.0): the wall clock is set apart from it above
+try { steady = require(path.join(SHARED, 'steady.js')); } catch (e) { /* a tree before 0.46.0 has none */ }
+function paint(h) { h.widgets.forEach((x) => { try { h._update(x, steady.now(), false); } catch (e) { /* the check below sees it */ } }); }
 const txt = (x) => String(x && x.last || '').split('|')[0];
 /** The engine's own 50 ms tick (hud.js start() makes it; the check's world doesn't start the engines): stop() ends it. */
 function ticking(h) {
@@ -621,7 +623,7 @@ async function engines() {
     const repaint = () => {
         let got = null;
         c.text.drawText = function (bw, bh, str, o) { got = str + ' @' + o.font; return draw.apply(this, arguments); };
-        try { tw.last = null; tw.lastPaint = 0; c._update(tw, Date.now(), true); } finally { c.text.drawText = draw; }
+        try { tw.last = null; tw.lastPaint = 0; c._update(tw, steady.now(), true); } finally { c.text.drawText = draw; }
         return got;
     };
     const cut = repaint();

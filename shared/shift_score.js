@@ -42,6 +42,7 @@
  * when either changes. feed(rpm, red, oil, moving) with each value; now(rpm, red) -> { rpm, proven, warm } for
  * engineMax.
  */
+const Steady = require('./steady');
 const fs = require('fs');
 const path = require('path');
 const Plain = require('./plain_file');
@@ -69,14 +70,16 @@ const graded = (v) => v !== 'CRUISE' && v !== 'AUTO';
  */
 function shareOf(j, top) {
     const no = (x) => x === undefined || x === null, within = (x, a, b) => isNum(x) && x >= a && x <= b;
-    const gear = (g) => no(g) || (typeof g === 'number' ? within(g, 0, GEAR_MAX) : typeof g === 'string' && g.length <= 2);
+    const gear = (g) => no(g) || (typeof g === 'number' ? within(g, 0, GEAR_MAX) && Math.floor(g) === g : typeof g === 'string' && g.length <= 2);
     if (!j || typeof j !== 'object' || j.v !== 1 || !isNum(j.t)) return null;
     if (!no(j.shiftNow) && j.shiftNow !== 0 && !within(j.shiftNow, POINT_MIN, top)) return null;
     if (!no(j.leadMs) && !within(j.leadMs, 0, LEAD_MAX)) return null;
     const l = j.lastShift;
     if (no(l)) return j;
     if (typeof l !== 'object' || !(no(l.at) || isNum(l.at)) || !(no(l.rpm) || within(l.rpm, 0, 9999)) || !gear(l.from) || !gear(l.to)) return null;
-    return no(l.verdict) || (typeof l.verdict === 'string' && l.verdict.length <= TEXT_MAX) ? j : null;
+    // (a word that every object answers to, "toString", is no verdict: the colours are looked up by it)
+    if (!no(l.verdict) && (typeof l.verdict !== 'string' || l.verdict.length > TEXT_MAX || l.verdict in {})) return null;
+    return isNum(l.rpm) ? Object.assign({}, j, { lastShift: Object.assign({}, l, { rpm: Math.round(l.rpm) }) }) : j;
 }
 
 class ShiftScore {
@@ -124,7 +127,7 @@ class ShiftScore {
     }
 
     /** The last shift is of this moment: told in full colour. (Redline's has a time of its own: not one still to come, by a clock set back.) */
-    isNew(now) { const l = this.last; return !!l && Math.abs(now - l.at) < NEW_MS; }
+    isNew() { const l = this.last; return !!l && Math.abs((l === this.own ? Steady : Date).now() - l.at) < NEW_MS; }
 
     _normal() { const o = this.opts(); return Math.max(2500, o.redline - o.shiftBefore); }
 
@@ -163,7 +166,7 @@ class ShiftScore {
         if (!win.length) return;
         const rpm = Math.max.apply(null, win.map((r) => r[1]));
         if (!(rpm > 2500)) return;
-        this.lastAt = Date.now();
+        this.lastAt = Steady.now();
         const sp = this._ownPoint(this.car.data().oil), mode = this.opts().mode;
         const v = mode === 'D' || mode === 'S' ? 'AUTO' : rpm < sp.rpm - GRADE_FROM ? 'CRUISE' : this.verdict(rpm, sp.rpm, sp.cold);
         const shift = { at: this.lastAt, from, to, rpm: Math.round(rpm), target: sp.rpm, verdict: v };
@@ -176,7 +179,7 @@ class ShiftScore {
         const r = this.recent;
         r.push([t, d.rpm, d.speed]);
         while (r.length && t - r[0][0] > 1200) r.shift();
-        const now = Date.now();
+        const now = Steady.now();
         if (d.rpm >= this.peak || now - this.peakT > PEAK_HOLD_MS) { this.peak = d.rpm; this.peakT = now; }
         const lim = d.rpm >= this.opts().redline - 60;
         if (lim && !this.onLimiter) this.limiterHits++;

@@ -58,6 +58,7 @@
  * The log never carries a position, a street or a destination (patchd's and the render's reasons carry none).
  * Plain Node 8 (the car's 8.16.2), ES2017, core modules only.
  */
+const Steady = require('./steady');
 const fs = require('fs');
 const net = require('net');
 const Waze = require('./waze');
@@ -746,7 +747,7 @@ class WocCtl {
         const lg = this.lg;
         if (lg.err) return { err: lg.err, asked: lg.at };
         if (!lg.st) return lg.sock ? { connecting: true, asked: lg.at } : null;
-        if (!lg.sock && Date.now() - lg.st.at > T.LOGS_URL_MS) return null;
+        if (!lg.sock && Steady.now() - lg.st.at > T.LOGS_URL_MS) return null;
         return Object.assign({ asked: lg.at, held: !!lg.sock }, lg.st);
     }
     _logsOpen() {
@@ -790,7 +791,7 @@ class WocCtl {
         // the address carries the service's token: shown on the screen for the phone, never logged
         const url = typeof j.url === 'string' && /^http:\/\/[0-9.]{7,15}(:\d{1,5})?\/[0-9a-f]{0,64}\/?$/.test(j.url) ? j.url : null;
         const st = { url, saving: j.saving === true, error: str(j.error, 24) || null, saved: str(j.saved, 64) || null, n: list.length,
-            size: first && num(first.size) !== null ? first.size : null, at: Date.now() };
+            size: first && num(first.size) !== null ? first.size : null, at: Steady.now() };
         if (st.saved && st.saved !== lg.savedSeen && !st.saving) { lg.savedSeen = st.saved; this.log.info('map: logs saved (' + (st.size !== null ? Math.round(st.size / 1024) + ' KB' : '?') + ')'); }
         if (st.error && !st.saving && (!lg.st || lg.st.error !== st.error)) this.log.info('map: logs not saved (' + st.error + ')');
         lg.st = st;

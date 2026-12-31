@@ -17,6 +17,7 @@
  * The words on a card are short («не подошла»), the reason is on the next line and in the question a press opens. Nothing here decides
  * whether a dashboard may be shown: it asks user_dash.js and says what that answered. Plain Node 8 (the car's 8.16.2).
  */
+const Steady = require('./steady');
 const zlib = require('zlib');
 const PT = require('./page_text');
 const S = require('./page_style');
@@ -273,16 +274,16 @@ function gallery(p, cv, v, e, cur) {
         lines.slice(0, 2).forEach((l, k) => p.tx(cv, l[0], x + cw / 2, y + 142 + k * 23, 20, l[1], { align: 'center', maxW: cw - 16 }));
         cv.target(x, y, cw, ch, () => press(p, v, e, it.id, cur), 'own:' + it.id, 16);
     });
-    const say = v.say && Date.now() - v.say.at < SAY_MS ? v.say : null;
+    const say = v.say && Steady.now() - v.say.at < SAY_MS ? v.say : null;
     serverRow(p, cv, 16, 1568, say ? say.text : null, !!say);
 }
-const sayIn = (p, v, text) => { v.say = { text, at: Date.now() }; p.kick(); };
+const sayIn = (p, v, text) => { v.say = { text, at: Steady.now() }; p.kick(); };
 
 /** A card pressed: shown, tried for the first time, or why not. */
 function press(p, v, e, id, cur) {
     const it = itemOf(p, id), t = (viewOf(p) || {}).trial;
     if (!it) return;
-    if (t && t.id === id) { p.open({ v: 'ownTrial', id, key: v.key, at: Date.now() }); return; }
+    if (t && t.id === id) { p.open({ v: 'ownTrial', id, key: v.key, at: Steady.now() }); return; }
     if (it.state === 'refused' || (it.newer === 'refused' && cur === id)) { refused(p, v, e, it); return; }
     const stops = it.state === 'new' || (it.newer === 'new' && (!it.waits || cur === id)) ? ends(p) : [];      // only what begins a trial
     if (stops.length && e.hud.ownAway() === null) { p.ask({ title: it.name, lines: stops, yes: L('Start the trial'), no: L('Cancel'), run: () => go(p, v, e, id, false) }); return; }
@@ -305,7 +306,7 @@ function go(p, v, e, id, again) {
         if (p.uncal(e) && key === 'hudLayout') key = p.lookKey(e);
         const r = ask(p, again ? 'again' : 'choose', { why: 'none' }, ...(again ? [id, key] : [key, id]));
         if (r.ok && r.trial) {
-            if (v.v === 'ownTrial') { v.at = Date.now(); v.id = id; } else p.open({ v: 'ownTrial', id, key, at: Date.now() });
+            if (v.v === 'ownTrial') { v.at = Steady.now(); v.id = id; } else p.open({ v: 'ownTrial', id, key, at: Steady.now() });
         } else if (r.ok) { if (v.v === 'gallery') p.back(); } else if (r.why === 'refused') sayIn(p, v, '«' + title(p, id) + '» — ' + whyText(r.code));
         else sayIn(p, v, L(AWAY[r.why] || AWAY.notready));
         p.kick();
@@ -323,7 +324,7 @@ const ownTrial = {
     title: () => L('Trial: 60 seconds'),
     draw(p, cv, v) {
         const d = viewOf(p) || {}, t = d.trial, e = p.E.cluster;
-        if (t) { v.id = t.id; v.at = v.at || Date.now(); }
+        if (t) { v.id = t.id; v.at = v.at || Steady.now(); }
         const id = v.id, last = !t && d.last && d.last.id === id && d.last.at >= (v.at || 0) ? d.last : null;
         const name = t ? t.name : last ? last.name : title(p, id);
         const pw = 507, x = X + pw + 40, w = X1 - x;
@@ -347,7 +348,7 @@ const ownTrial = {
         if (last && !bad && last.drive) p.note(cv, x, y, L('The demo drive is over, the dashboard stays on the cluster'), w, { lines: 2 });
         const more = !last ? L('Nothing changed: the dashboard waits in «{0}».', L('Your own')) : bad ? L('What was on the cluster before is back.') : L('Now it may be chosen while driving and for each drive mode.');
         p.note(cv, X, 306, more, BW, { lines: 2 });
-        const say = v.say && Date.now() - v.say.at < SAY_MS ? v.say : null;
+        const say = v.say && Steady.now() - v.say.at < SAY_MS ? v.say : null;
         if (say) p.note(cv, X, 400, say.text, BW, { lines: 2, color: C.amber });
         const bw = (BW - 24) / 2;
         if (retry) p.button(cv, X, BTN_Y, bw, 64, L('Try once more'), () => go(p, v, e, id, bad), 'trial:again', { primary: true });
@@ -395,7 +396,7 @@ function fault(p) {
 }
 function trial(p) {
     const t = (viewOf(p) || {}).trial;
-    return t ? { tone: 'demo', text: L('Trial of {0} · {1} s left', t.name, secs(t)), run: () => p.open({ v: 'ownTrial', id: t.id, key: t.key || p.lookKey(p.E.cluster), at: Date.now() }), key: 'own:trial' } : null;
+    return t ? { tone: 'demo', text: L('Trial of {0} · {1} s left', t.name, secs(t)), run: () => p.open({ v: 'ownTrial', id: t.id, key: t.key || p.lookKey(p.E.cluster), at: Steady.now() }), key: 'own:trial' } : null;
 }
 function news(p) {
     const d = viewOf(p);

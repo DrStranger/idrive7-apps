@@ -22,6 +22,7 @@
  * data().stage = the selector position 'P' / 'R' / 'N' / 'D' (gearbox signal), else undefined.
  * data().condition = BMW's vehicle state number ('condition' group; 10 = drive-ready), else undefined.
  */
+const Steady = require('./steady');
 const Sim = require('./sim');
 // a clock the head unit's GPS time fixes never move (Date.now() jumps both ways when the time is set)
 const mono = () => { const t = process.hrtime(); return t[0] * 1000 + t[1] / 1e6; };
@@ -131,7 +132,7 @@ class Car {
         };
         const put = (k, v, tick) => {
             if (v === null || v === undefined || (typeof v === 'number' && !isFinite(v))) return;
-            this.live[k] = v; this.lastCar = Date.now();
+            this.live[k] = v; this.lastCar = Steady.now();
             if (k === 'speed') {
                 const t = mono();
                 this.lastSpeed = v; this.lastSpeedAt = t;
@@ -155,7 +156,7 @@ class Car {
         const putRaw = (k, scale, raw, tick) => {
             if (!isInvalid(scale, raw)) return put(k, sc(scale, raw), tick);
             invalid[k] = (invalid[k] || 0) + 1;
-            this.live[k] = null; this.lastCar = Date.now();
+            this.live[k] = null; this.lastCar = Steady.now();
             if (k === 'speed') { this.guessed = undefined; this.speedHist.length = 0; }    // no slope across an unknown speed
             if (tick && !this.demoActive) this._emit(this.live, this.lastCar);
         };
@@ -233,16 +234,16 @@ class Car {
         // a parked car sends nothing new for minutes (fields are notified on change), so "no data for
         // a while" doesn't mean "no car": once a signal's provider is there, stay on live data
         this.subs = [];
-        this.t0 = Date.now();
+        this.t0 = Steady.now();
         Object.keys(watches).forEach((iface) => ctx.signals.watch(iface, inst[iface] || '1', watches[iface], this.log, pollMs[iface] ? { pollMs: pollMs[iface] } : undefined)
             .then((s) => { this.subs.push(s); this.log.info('signal ' + iface.split('.').pop() + (s.error ? ' error: ' + s.error : ' subscribed')); }));
 
         // demo feed (20 Hz) - also keeps the sim warm so switching is seamless. On a busy or
         // slow CPU the timer fires late; replay every missed 50 ms step (up to 3 s) with its own
         // timestamp, so timers, dyno and brake maths see the same data on any machine.
-        let simT = Date.now();
+        let simT = Steady.now();
         setInterval(() => {
-            const now = Date.now();
+            const now = Steady.now();
             if (now - simT > 3000) simT = now - 3000;
             const d = this._wantDemo();
             if (d !== this.demoActive) { this.demoActive = d; this.log.info(d ? 'demo data on' : 'live car data'); this.listeners.forEach((l) => l.reset && l.reset()); }
@@ -306,7 +307,7 @@ class Car {
         // speed while driving, not even at the next red light. Set it again (parked) to bring the demo back.
         if (m !== this.demoMode) { this.demoMode = m; this.drove = false; }
         if (this.live.speed > 5) this.drove = true;
-        return (m === 'on' && !this.drove) || (m !== 'off' && m !== 'on' && !this.carPresent() && Date.now() - this.t0 > 5000);
+        return (m === 'on' && !this.drove) || (m !== 'off' && m !== 'on' && !this.carPresent() && Steady.now() - this.t0 > 5000);
     }
 
     data() {

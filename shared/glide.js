@@ -36,6 +36,7 @@
  *
  * Plain Node 8 (the car's 8.16.2). No BMW and no cluster-render code: PROTOCOL.md's messages only.
  */
+const Steady = require('./steady');
 const RUN_MIN_MS = 45, RUN_MAX_MS = 100;       // how long a run takes
 const GAP_MS = 30;                             // between two runs of one uniform, at least
 const STEP_MS = 33;                            // without animations: a uniform this often while something moves
@@ -80,7 +81,7 @@ class Glide {
         this.xs.forEach((x) => { if (TYPES[x.w.type] >= kind) any = true; });
         if (!any) return;
         const wait = now >= this.ranAt ? GAP_MS - (now - this.ranAt) : 0;
-        const go = () => { this.soon = this.late = null; this.ranAt = Date.now(); this.hud._guard('pointers', () => this.hud._pointersNow()); };
+        const go = () => { this.soon = this.late = null; this.ranAt = Steady.now(); this.hud._guard('pointers', () => this.hud._pointersNow()); };
         if (wait > 0) this.late = setTimeout(go, wait); else this.soon = setImmediate(go);
     }
 
@@ -162,7 +163,7 @@ class Glide {
         if (this.moving.size && !this.timer) this.timer = setTimeout(() => { this.timer = null; this.hud._guard('pointers', () => this._run()); }, STEP_MS);
     }
     _run() {
-        const now = Date.now();
+        const now = Steady.now();
         Array.from(this.moving).forEach((p) => { if (p.x.glide[p.name] === p && this._up(p.x)) this._step(p, now); else this.moving.delete(p); });
     }
 
@@ -171,7 +172,7 @@ class Glide {
         if (c.noGlide) return;
         c.noGlide = true;
         c.once('disconnected', () => { c.noGlide = false; });
-        const now = Date.now();
+        const now = Steady.now();
         this.xs.forEach((x) => { if ((x.c.base || x.c) === c && this._up(x)) Object.keys(x.glide).forEach((k) => { if (x.glide[k].anim) this._step(x.glide[k], now); }); });
     }
 }

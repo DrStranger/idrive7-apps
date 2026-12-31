@@ -18,6 +18,7 @@
  * is a real RHMI state rendered by the head unit's own HMI; graphics are PNGs
  * the app draws (canvas.js) and hands to the HMI as resources.
  */
+const Steady = require('./steady');
 const fs = require('fs');
 const path = require('path');
 const { OnlineApp, logging } = require('oap-sdk');
@@ -431,24 +432,24 @@ class Ui {
             // pushed again - that is most of a frame's cost. Re-sent every 5 s anyway, and after the
             // screen is opened again (_setVisible), in case the HMI dropped it.
             const px = Buffer.isBuffer(frame) ? null : Buffer.from(frame.d.buffer, frame.d.byteOffset, frame.d.length);
-            if (px && st.shown && st.lastPx && Date.now() - st.lastPush < 5000 && px.equals(st.lastPx)) return;
+            if (px && st.shown && st.lastPx && Steady.now() - st.lastPush < 5000 && px.equals(st.lastPx)) return;
             const rb = this.rhmi.getResourceBundle();
             // per-run file names: the HMI keeps state per resource path, so
             // names reused from an earlier run of the app get rejected
             const file = path.join(RHMI_RES, 'dyn_' + RUN_TAG + '_' + name.toLowerCase() + '_' + (st.n++ % 4) + '.png');
-            const t0 = Date.now(), first = !st.shown;
+            const t0 = Steady.now(), first = !st.shown;
             const png = Buffer.isBuffer(frame) ? frame : frame.png();
-            const t1 = Date.now();
+            const t1 = Steady.now();
             fs.writeFileSync(file + '.tmp', png);
             fs.renameSync(file + '.tmp', file);
-            if (first) log.info('image ' + name + ': png written ' + (Date.now() - t0) + ' ms');
+            if (first) log.info('image ' + name + ': png written ' + (Steady.now() - t0) + ' ms');
             await rb.createResourceHandles([file]);
             const handle = rb.getResourceHandle(file);
             if (first) log.info('image ' + name + ': handle ' + JSON.stringify(handle));
             await c.setValue(0, cell || 'Graphic', handle, 'Asset');
-            this.timing.png += t1 - t0; this.timing.push += Date.now() - t1;       // for the loop's log line
-            if (px) { st.lastPx = Buffer.from(px); st.lastPush = Date.now(); }       // a copy: the canvas may be drawn on again
-            if (first) { st.shown = true; log.info('image ' + name + ': shown after ' + (Date.now() - t0) + ' ms'); }
+            this.timing.png += t1 - t0; this.timing.push += Steady.now() - t1;       // for the loop's log line
+            if (px) { st.lastPx = Buffer.from(px); st.lastPush = Steady.now(); }       // a copy: the canvas may be drawn on again
+            if (first) { st.shown = true; log.info('image ' + name + ': shown after ' + (Steady.now() - t0) + ' ms'); }
             // keep the image on screen and the one before it (the HMI may still show it while it
             // loads this one); release anything older
             st.live = st.live.filter((f) => f !== file).concat([file]);
@@ -573,17 +574,17 @@ class Widget {
         const run = async (frame) => {
             if (!this.comp) return;
             const px = Buffer.from(frame.d.buffer, frame.d.byteOffset, frame.d.length);
-            if (st.lastPx && Date.now() - st.lastPush < 5000 && px.equals(st.lastPx)) return;
+            if (st.lastPx && Steady.now() - st.lastPush < 5000 && px.equals(st.lastPx)) return;
             const rb = this.comp.getResourceBundle();
             const file = path.join(RHMI_RES, 'dyn_' + RUN_TAG + '_w' + spawnId + '_' + (st.n++ % 4) + '.png');
-            const t0 = Date.now(), png = frame.png(), t1 = Date.now();
+            const t0 = Steady.now(), png = frame.png(), t1 = Steady.now();
             fs.writeFileSync(file + '.tmp', png);
             fs.renameSync(file + '.tmp', file);
             await rb.createResourceHandles([file]);
             await this.comp.setValue(Number(spawnId), cell, rb.getResourceHandle(file), 'Asset');
-            this.timing.png += t1 - t0; this.timing.push += Date.now() - t1;
-            if (!st.lastPush) log.info('widget ' + spawnId + ': first image in ' + (Date.now() - t0) + ' ms');
-            st.lastPx = Buffer.from(px); st.lastPush = Date.now();
+            this.timing.png += t1 - t0; this.timing.push += Steady.now() - t1;
+            if (!st.lastPush) log.info('widget ' + spawnId + ': first image in ' + (Steady.now() - t0) + ' ms');
+            st.lastPx = Buffer.from(px); st.lastPush = Steady.now();
             st.live = st.live.filter((f) => f !== file).concat([file]);
             while (st.live.length > 2) rb.destroyResourceHandles([st.live.shift()]).catch(() => {});
         };
@@ -822,11 +823,11 @@ async function runInner(impl) {
                 timer = null;
                 if (!on || running) return;
                 running = true;
-                const t0 = Date.now();
+                const t0 = Steady.now();
                 lastStart = mono();
                 try { await fn(); } catch (e) { log.error('loop ' + stateName, e); }
                 running = false;
-                const dt = Date.now() - t0;
+                const dt = Steady.now() - t0;
                 frames++; spent += dt;
                 // software frames allocate image and PNG buffers; Node 8 frees them lazily, which lets
                 // memory float up to the platform's limit (the app is then killed). Collect regularly.

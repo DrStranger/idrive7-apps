@@ -21,7 +21,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), 
 # asked for in a try, and the app has its own answer without it: (the file that asks, the one it asks for)
 DOES_WITHOUT = {'cat_faults': {('car_clock.js', './rec_format')},
                 # in the package the kit lies in ./kit, asked for first; the other place is the repository's
-                'cat_clusters': {('plain_file.js', '../kit/runtime/plain_file')}}
+                'cat_clusters': {('plain_file.js', '../kit/runtime/plain_file'), ('steady.js', '../kit/runtime/steady')}}
 # run in the copy: the build under Python's audit events, every repository file or folder it opens or lists on stderr
 AUDIT = '''
 import os, runpy, sys

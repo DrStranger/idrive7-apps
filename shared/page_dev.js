@@ -36,6 +36,7 @@
  *                    address or a position (the lines carry none).
  * Plain Node 8 (the car's 8.16.2).
  */
+const Steady = require('./steady');
 const PT = require('./page_text');
 const S = require('./page_style');
 
@@ -63,7 +64,7 @@ function setDev(p, on) {
 }
 /** A press of «О приложении»'s version row: the fifth within 4 s asks (on, or off while on); fewer do nothing. */
 function door(p) {
-    const now = Date.now();
+    const now = Steady.now();
     const list = (p._devDoor || []).filter((t) => now - t >= 0 && now - t < DOOR_MS);
     list.push(now);
     p._devDoor = list;
@@ -119,7 +120,7 @@ const dev = {
         ]);
         const dw = 300;
         p.button(cv, X1 - dw, 62, dw, 56, L('Write to the log'), () => dump(p), 'dev:dump', { size: 22 });
-        const msg = p._devDumped && Date.now() - p._devDumped.at < DUMP_NOTE_MS ? p._devDumped : null;
+        const msg = p._devDumped && Steady.now() - p._devDumped.at < DUMP_NOTE_MS ? p._devDumped : null;
         if (msg) p.tx(cv, L('Lines written to the log: {0}', msg.n), X1 - dw - 16, 98, 20, C.live, { align: 'right', maxW: 360, min: 20 });
         if (tab === 'sig') { signalsTab(p, cv, bottom); return; }
         if (tab === 'cal') { calTab(p, cv); return; }
@@ -302,7 +303,7 @@ function signalsTab(p, cv, bottom) {
 /* ---------------- «Записать в журнал» ---------------- */
 /** Every line of «Общее» and «Сигналы» into the app's log once ("dev dump: …"); at most once in 5 s. */
 function dump(p) {
-    const now = Date.now();
+    const now = Steady.now();
     if (p._devDumped && now - p._devDumped.at >= 0 && now - p._devDumped.at < DUMP_GAP_MS) { p.kick(); return; }
     const out = [];
     try {
