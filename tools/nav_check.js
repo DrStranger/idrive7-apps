@@ -120,7 +120,8 @@ ok(Nav.fromWoc(st('right', { turn_age_ms: -1 }), NOW, NOW) === null, 'fromWoc: t
 ok(!!Nav.fromWoc(st('right', { turn_age_ms: 2999 }), NOW, NOW) && Nav.fromWoc(st('right', { turn_age_ms: 3000 }), NOW, NOW) === null, 'fromWoc: 2999 ms old shown, 3000 ms not (Redline\'s STALE_MS)');
 ok(Nav.fromWoc(st('right', { turn_age_ms: 1600 }), NOW, NOW - 1500) === null && !!Nav.fromWoc(st('right', { turn_age_ms: 1400 }), NOW, NOW - 1500),
     'fromWoc: the status file\'s own age counts (written 1.5 s ago: 1.6 s old there is too old)');
-ok(!!Nav.fromWoc(st('right', { turn_age_ms: 100 }), NOW, NOW + 5000), 'fromWoc: a file time ahead of now (the clock set back) adds nothing');
+ok(Nav.fromWoc(st('right', { turn_age_ms: 100 }), NOW, NOW + 5000) === null && !!Nav.fromWoc(st('right', { turn_age_ms: 100 }), NOW, NOW + 2000),
+    'fromWoc: a file time ahead of now (the clock set back) counts as one as far behind: 5 s no turn, 2 s a turn (0.46.0)');
 ok(Nav.fromWoc(st('right', { turn_age_ms: 'x' }), NOW, NOW) === null && Nav.fromWoc(st('right', { turn_age_ms: null }), NOW, NOW) === null, 'fromWoc: an age that is no number: no turn');
 const t0 = Nav.fromWoc(st('right', { turn_age_ms: 700 }), NOW, NOW - 200);
 ok(t0 && t0.t === NOW - 900, 'fromWoc: t is when it was last confirmed (now less both ages)', t0 && t0.t);
@@ -932,7 +933,7 @@ function withWall(ms, fn) { const real = Date.now; Date.now = () => ms; try { re
     ok(r && r.kind === 'left' && r.str === '300 m' && r.exact === false && r.m === 300 && r.step === 50 && r.age === 540 && r.exitDeg === null && r.angle === null && r.side === null &&
         r.state === null && r.src === 'carplay' && r.next === null, 'routeOf v1 (0.19): left 300 m: m 300, step 50, age 40 + the file\'s 500 ms, nothing of format 2', J(r));
     r = Nav.routeOf(Object.assign({}, v1, { turn: 'roundabout', turn_exit_deg: 270 }), AT - 50);
-    ok(r && r.kind === 'roundabout' && r.exitDeg === -90 && r.age === 40, 'routeOf v1: a roundabout\'s exit 270 as -90; a clock behind the file: no negative age', J(r));
+    ok(r && r.kind === 'roundabout' && r.exitDeg === -90 && r.age === 90, 'routeOf v1: a roundabout\'s exit 270 as -90; a clock 50 ms behind the file: those count as age, never negative (0.46.0)', J(r));
     const deg = [[180, 180], [-180, 180], [181, -179], [359, -1], [720, 0], [-360, 0], [721, null], [-361, null], [NaN, null], ['90', null], [null, null]];
     const dbad = deg.filter((x) => { const q = Nav.routeOf(Object.assign({}, v1, { turn: 'roundabout', turn_exit_deg: x[0] }), AT); return (q && q.exitDeg) !== x[1]; });
     ok(!dbad.length, 'routeOf: exit degrees as -179..180, none outside -360..720 or not a number', J(dbad));

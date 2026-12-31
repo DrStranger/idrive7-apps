@@ -618,7 +618,7 @@ function wocDist(t) {
 }
 /**
  * Maps on cluster's turn (its status fields, the file's write time at: ms) as this file's object, or null: none, a
- * kind it doesn't name ("none", "", -1), or STALE_MS old by now (turn_age_ms plus the file's own age). A kind newer than
+ * kind it doesn't name ("none", "", -1), or STALE_MS old by now (turn_age_ms plus how far the file's time is from now). A kind newer than
  * this list is the "follow the route" dot, never a guessed arrow. src 'woc', via: whose turn it was (carplay, aa, bmw).
  */
 function fromWoc(st, now, at) {
