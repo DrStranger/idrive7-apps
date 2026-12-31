@@ -12,15 +12,16 @@
  *  - bootSpans / copies: which trips of a car are the same drive recorded twice.
  *  - offFor: the utc back-fill (a segment written before the car's clock was set takes its offset from the nearest
  *    segment of the same trip and boot whose clock was set).
- *  - writeCsv / writeGpx: the whole trip, streamed segment by segment.
+ *  - writeCsv / writeGpx: the whole trip, streamed; no minute of it is ever in memory whole (seg_read.js).
  */
 const zlib = require('zlib');
 const util = require('util');
 const F = require('./format');
-const { unpacking } = require('./turn');
+const { unpacking, downloads } = require('./turn');
+const Seg = require('./seg_read');
 const S = require('./shape');
 
-const gunzip = util.promisify(zlib.gunzip), deflate = util.promisify(zlib.deflateRaw), inflate = util.promisify(zlib.inflateRaw);
+const gunzip = util.promisify(zlib.gunzip);
 
 const SERIES_MAX = 4000;        // seconds of one segment in its series, at most (a broken mono_ms never makes a huge array)
 const CELLS_MAX = 16384;        // buckets x numeric columns of one segment: over it a bucket is longer than 1 s (a car's minute of 125 columns: 7500)
@@ -519,12 +520,14 @@ function tzClock(tz) {
 
 /* ---------------- streaming ---------------- */
 
-/** Writes text, waiting for 'drain' when the socket's buffer is full. False once the client is gone. */
+const READ_IDLE_MS = 120000;            // somebody who takes nothing of his download for so long is gone
+/** Writes text, waiting for 'drain' when the socket's buffer is full. False once the client is gone, or has read nothing for READ_IDLE_MS (his download then breaks off). */
 function write(res, text) {
     if (res.destroyed || res.writableEnded) return Promise.resolve(false);
     if (res.write(text)) return Promise.resolve(true);
     return new Promise((resolve) => {
-        const done = (v) => { res.removeListener('drain', onDrain); res.removeListener('close', onClose); resolve(v); };
+        const timer = setTimeout(() => { res.destroy(); done(false); }, READ_IDLE_MS);
+        const done = (v) => { clearTimeout(timer); res.removeListener('drain', onDrain); res.removeListener('close', onClose); resolve(v); };
         const onDrain = () => done(true);
         const onClose = () => done(false);
         res.on('drain', onDrain);
@@ -564,8 +567,7 @@ function metaHas(input, k) {
  * Each primary segment of the trip, parsed (parseSeg), in seq order: fn(parsed, entry, off) per segment. readGz(seq)
  * -> Buffer. A segment that can no longer be read or parsed is skipped. Stops when fn returns false. Each is unpacked
  * in its turn (turn.js), and fn is a part of the turn: nothing else is unpacked while somebody has the rows. So fn waits
- * for no client; what does it gives back as a function (Spool.sender), which is called when the turn is over and must
- * keep nothing of the segment. Its answer is then fn's. -> false when it was stopped, else true.
+ * for no client: a download goes by eachPiece(). -> false when it was stopped, else true.
  */
 async function eachSegment(t, readGz, unzipMax, fn) {
     for (let i = 0; i < t.segs.length; i++) {
@@ -580,31 +582,25 @@ async function eachSegment(t, readGz, unzipMax, fn) {
             if (!q || !q.ok) return null;
             return { go: await fn(q, e, off) };
         });
-        if (!did) continue;
-        if ((typeof did.go === 'function' ? await did.go() : did.go) === false) return false;
+        if (did && did.go === false) return false;
     }
     return true;
 }
 
-const SPOOL_PLAIN = 1048576;
 /**
- * The text made of one segment, until the client has taken it. He may be slow, or stand still for minutes, and the text is as long as the segment
- * unpacked: all but its first MiB is packed again, piece by piece, so what waits for him is about as small as the file of the segment.
+ * The same for a download, which takes as long as its reader does: textOf(piece, entry, off, first) makes the text of some rows after the others (seg_read.js) and is no
+ * async function; send(text) is waited for with nothing else in memory. So what it holds is small whatever a minute weighs. They go one at a time, a minute of each in turn (turn.js Gate). openGz(seq) -> a readable of its file, or a Buffer. Each segment is read to its end before the first of
+ * its rows goes out: one that is damaged is left out whole, as above. A disk that cannot be read now throws: the answer breaks off, it never only looks whole.
  */
-class Spool {
-    constructor() { this.parts = []; this.bytes = 0; }
-    async add(text) {
-        const b = Buffer.from(text), packed = this.bytes + b.length > SPOOL_PLAIN;
-        this.bytes += b.length;
-        this.parts.push({ packed, b: packed ? await deflate(b, { level: 1 }) : b });
+async function eachPiece(t, openGz, unzipMax, textOf, send) {
+    for (let i = 0; i < t.segs.length; i++) {
+        const e = t.segs[i], off = offFor(t.segs, i);
+        let first = true;
+        const go = (p) => { const text = textOf(p, e, off, first); first = false; return text ? downloads.slow(send(text)) : undefined; };
+        await downloads.take();
+        try { if (await Seg.whole(await openGz(e.seq), unzipMax) && !(await Seg.pieces(await openGz(e.seq), unzipMax, go))) return false; } finally { downloads.give(); }
     }
-    /** -> a function that writes it all, one piece unpacked at a time: false once the client is gone. */
-    sender(res) {
-        return async () => {
-            for (let x = this.parts.shift(); x; x = this.parts.shift()) if (!(await write(res, x.packed ? await inflate(x.b) : x.b))) return false;
-            return true;
-        };
-    }
+    return true;
 }
 
 /**
@@ -614,7 +610,7 @@ class Spool {
  * commas, a UTF-8 BOM, CRLF, and 'fresh' as 0x<hex> (bare, Excel reads 00000000000000e5 as 0E+5 and an all-digit
  * mask as a number: the bits would be lost; int(s, 16) and Excel's HEX2BIN take the 0x form).
  */
-async function writeCsv(res, t, readGz, opts) {
+async function writeCsv(res, t, openGz, opts) {
     const excel = !!opts.excel;
     const clock = tzClock(opts.tz);
     const SEP = excel ? ';' : ',';
@@ -622,11 +618,10 @@ async function writeCsv(res, t, readGz, opts) {
     const dataCols = F.KEYS.concat(t.extra_cols || []);
     const head = ['utc_ms', 'time', 'mono_ms', 'fresh'].concat(dataCols);
     const numCol = dataCols.map((k) => !F.BY_KEY[k] || F.BY_KEY[k].type !== 'text');
-    let buf = (excel ? '﻿' : '') + head.join(SEP) + EOL;
     const fileHead = F.LEAD_COLS.concat(dataCols).join(',');
-    let alive = await eachSegment(t, readGz, opts.unzipMax, async (p, e, off) => {
-        if (res.destroyed) return false;
-        const out = new Spool();
+    if (!(await write(res, (excel ? '﻿' : '') + head.join(SEP) + EOL))) return false;
+    const alive = await eachPiece(t, openGz, opts.unzipMax, (p, e, off) => {
+        let buf = '';
         const same = p.cols.join(',') === fileHead;
         const map = dataCols.map((k) => p.cols.indexOf(k));           // header column of each merged column, or -1
         const nIn = p.cols.length - F.LEAD_COLS.length;
@@ -650,11 +645,9 @@ async function writeCsv(res, t, readGz, opts) {
                 if (fresh !== '') fresh = '0x' + fresh;
             }
             buf += (utc === null ? '' : String(utc)) + SEP + time + SEP + r[1] + SEP + fresh + SEP + cells.join(SEP) + EOL;
-            if (buf.length >= 65536) { await out.add(buf); buf = ''; }
         }
-        return out.sender(res);
-    });
-    if (alive && buf) alive = await write(res, buf);
+        return buf;
+    }, (text) => write(res, text));
     if (alive) res.end();
     return alive;
 }
@@ -664,20 +657,20 @@ async function writeCsv(res, t, readGz, opts) {
  * row whose 'fresh' bit says the position really came then (a segment without the mask: when it changed); a new
  * <trkseg> after a missing segment.
  */
-async function writeGpx(res, t, readGz, opts) {
+async function writeGpx(res, t, openGz, opts) {
     const pos = t.gps_pos > 0;
     const kLat = pos ? 'lat' : 'gnss_lat', kLon = pos ? 'lon' : 'gnss_lon';
     const name = String(t.car) + ' ' + String(t.trip);
-    let buf = '<?xml version="1.0" encoding="UTF-8"?>\n' +
+    const top = '<?xml version="1.0" encoding="UTF-8"?>\n' +
         '<gpx version="1.1" creator="Cat Clusters receiver" xmlns="http://www.topografix.com/GPX/1/1">\n' +
         '<trk><name>' + name + '</name>\n<trkseg>\n';
     let prevSeq = null, lastLat = null, lastLon = null;
-    let alive = await eachSegment(t, readGz, opts.unzipMax, async (p, e, off) => {
-        if (res.destroyed) return false;
-        const out = new Spool();
+    if (!(await write(res, top))) return false;
+    const alive = await eachPiece(t, openGz, opts.unzipMax, (p, e, off, first) => {
+        let buf = '';
         const iLat = p.cols.indexOf(kLat), iLon = p.cols.indexOf(kLon), iAlt = pos ? p.cols.indexOf('alt_m') : -1;
-        if (iLat < 0 || iLon < 0) { prevSeq = e.seq; return true; }
-        if (prevSeq !== null && e.seq !== prevSeq + 1) buf += '</trkseg>\n<trkseg>\n';
+        if (iLat < 0 || iLon < 0) { prevSeq = e.seq; return ''; }
+        if (first && prevSeq !== null && e.seq !== prevSeq + 1) buf += '</trkseg>\n<trkseg>\n';
         prevSeq = e.seq;
         const bLat = iLat - F.LEAD_COLS.length, bLon = iLon - F.LEAD_COLS.length;
         for (let ri = 0; ri < p.rows.length; ri++) {
@@ -693,15 +686,12 @@ async function writeGpx(res, t, readGz, opts) {
             const alt = iAlt >= 0 ? F.cellNumber(r[iAlt]) : null;
             buf += '<trkpt lat="' + r[iLat] + '" lon="' + r[iLon] + '">' + (alt !== null ? '<ele>' + r[iAlt] + '</ele>' : '') +
                 (utc !== null ? '<time>' + new Date(utc).toISOString() + '</time>' : '') + '</trkpt>\n';
-            if (buf.length >= 65536) { await out.add(buf); buf = ''; }
         }
-        return out.sender(res);
-    });
-    if (!alive) return false;
-    buf += '</trkseg>\n</trk>\n</gpx>\n';
-    alive = await write(res, buf);
-    if (alive) res.end();
-    return alive;
+        return buf;
+    }, (text) => write(res, text));
+    if (!alive || !(await write(res, '</trkseg>\n</trk>\n</gpx>\n'))) return false;
+    res.end();
+    return true;
 }
 
 module.exports = {

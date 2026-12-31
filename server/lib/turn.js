@@ -40,5 +40,30 @@ class Turn {
     }
 }
 
+/**
+ * One at a time for the downloads of trips, a minute of one after a minute of another (trips.js eachPiece). Each holds little (seg_read.js), but what twenty of them
+ * let go of between their steps is freed late, and was half of the container. Whoever waits for a slow reader gives the place back meanwhile.
+ *   await gate.take(); ... gate.give();        await gate.slow(promise): what it gives; over SLOW_MS the place is given back until it is there
+ */
+const SLOW_MS = 500;
+class Gate {
+    constructor() { this.busy = false; this.line = []; }
+    take() {
+        if (this.busy) return new Promise((resolve) => { this.line.push(resolve); });
+        this.busy = true;
+        return Promise.resolve();
+    }
+    give() { const next = this.line.shift(); if (next) next(); else this.busy = false; }
+    async slow(p) {
+        let timer = null, late = false;
+        const wait = new Promise((resolve) => { timer = setTimeout(() => { late = true; resolve(); }, SLOW_MS); });
+        await Promise.race([p, wait]);
+        clearTimeout(timer);
+        if (!late) return p;
+        this.give();
+        try { return await p; } finally { await this.take(); }
+    }
+}
+
 /** The memory is the process's, so the turn is too. */
-module.exports = { Turn, unpacking: new Turn() };
+module.exports = { Turn, unpacking: new Turn(), Gate, downloads: new Gate() };

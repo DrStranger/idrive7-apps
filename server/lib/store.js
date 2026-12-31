@@ -492,6 +492,13 @@ class Store {
     /** `copy` in the views of the cars where a trip came, grew or went. */
     findCopies() {
         if (!this.stale.size) return;
+    /** The same as a stream, for a download. Only a plain file. */
+    async openSegGz(car, trip, seq) {
+        const file = this.segPath(car, trip, seq, null, 'csv.gz'), fh = await fsp.open(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0)).catch((e) => { if (e.code === 'ENOENT') return null; throw e; });
+        if (!fh) return Buffer.alloc(0);                         // (no segment: it is left out)
+        if (!(await fh.stat()).isFile()) { await fh.close(); return Buffer.alloc(0); }
+        return fh.createReadStream({ highWaterMark: 65536 });
+    }
         const of = new Map();
         this.index.forEach((e) => { if (this.stale.has(e.car)) { if (!of.has(e.car)) of.set(e.car, []); of.get(e.car).push(e); } });
         this.stale.clear();

@@ -288,7 +288,7 @@ function make(ctx) {
             'content-type': 'text/csv; charset=utf-8',
             'content-disposition': 'attachment; filename="' + car + '_' + tripId + (excel ? '_excel' : '') + '.csv"'
         }));
-        await T.writeCsv(res, t, (seq) => store.readSegGz(car, tripId, seq), { excel, tz: cfg.tz, unzipMax: cfg.unzipMax });
+        await T.writeCsv(res, t, (seq) => store.openSegGz(car, tripId, seq), { excel, tz: cfg.tz, unzipMax: cfg.unzipMax });
     }
 
     async function gpx(req, res, car, tripId) {
@@ -298,7 +298,7 @@ function make(ctx) {
             'content-type': 'application/gpx+xml; charset=utf-8',
             'content-disposition': 'attachment; filename="' + car + '_' + tripId + '.gpx"'
         }));
-        await T.writeGpx(res, t, (seq) => store.readSegGz(car, tripId, seq), { unzipMax: cfg.unzipMax });
+        await T.writeGpx(res, t, (seq) => store.openSegGz(car, tripId, seq), { unzipMax: cfg.unzipMax });
     }
 
     function logFile(req, res, car, name) {

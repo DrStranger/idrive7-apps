@@ -578,7 +578,8 @@ async function make(ctx) {
         const e = files.get(car) && files.get(car).get(id);
         if (!e) return false;
         if (!e.match || e.match.stale) await matchFile(car, id).catch(() => {});
-        const p = await readSrc(car, id);
+        // (a session whose recording is not here, in an archive or on the disk: there is no such file, as for the recording itself)
+        const p = await readSrc(car, id).catch((err) => { if (err.code === 'ENOENT' || err.code === 'unsafe_file') return { ok: false }; throw err; });
         if (!p.ok) return false;
         const plan = [];
         for (const x of (files.get(car).get(id).match || { trips: [] }).trips) {
