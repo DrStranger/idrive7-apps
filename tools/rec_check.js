@@ -2814,6 +2814,20 @@ async function checkLazy() {
             '24 ... logged once at 30 s (both pending, the queue held); view().watch hung (the developer line)', X.log.lines.filter((l) => /pending|held/.test(l)).join(' | '));
         X.rec.stop();
         ok(fs.existsSync(mark), '24 ... the breaker stays (the watch never settled)');
+        // 0.45.3: the app ended while they are being subscribed. An ordinary end (0) takes its own file along; one 10 s later, an error's (1)
+        // and one in a run that skipped them leave it
+        const ends = [];
+        for (const e of [[1000, 0], [12000, 0], [1000, 1], [1000, undefined]]) {
+            const de = newDir(), Z = await mkRec({ behave: { [IF.POS]: 'never' }, fifo: true, store: fakeStore(de) }), f = path.join(de, '.newwatch'), there = fs.existsSync(f);
+            Z.drive(e[0], 50);
+            await settle(20);
+            Z.rec.stop(e[1]);
+            ends.push(there && fs.existsSync(f));
+        }
+        const Zs = await mkRec({ behave: { [IF.POS]: 'never' }, fifo: true, store: fakeStore(d) });
+        Zs.rec.stop(0);
+        ends.push(fs.existsSync(mark));
+        ok(JSON.stringify(ends) === '[false,true,true,true,true]', '24 ... ended (0) within 10 s of the breaker: gone with it; later, by an error, without a code, or in a run that skipped: it stays', JSON.stringify(ends));
         // the next start: the breaker is there, so Positioning and GPSData are not watched; hub.call answers
         const Y = await mkRec({ behave: { [IF.POS]: 'never' }, fifo: true, store: fakeStore(d) });
         Y.drive(35000, 50);

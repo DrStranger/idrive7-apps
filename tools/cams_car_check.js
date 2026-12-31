@@ -404,7 +404,7 @@ function checkStatic() {
     const main = fs.readFileSync(path.join(APP, 'main.js'), 'utf8');
     const at = (s) => main.indexOf(s);
     ok(at('new Cams(') > at('new TripRecorder(') && at('new Cams(') > at('new Position(') && at('new Cams(') < at('new SigProbe(') && at('cams.start()') > at('en.hud.start()') &&
-        at('cams.start()') > at('recorder.start()') && /cm\.stop\(\)/.test(main) && /page\.cams = cams/.test(main) && /en\.hud\.cams = cams/.test(main),
+        at('cams.start()') > at('recorder.start()') && /cm\.stop\(code\)/.test(main) && /page\.cams = cams/.test(main) && /en\.hud\.cams = cams/.test(main),
         '1 main.js: Cams after the recorder and the position, before the probe; started after the engines and the recorder; stopped at the exit; the page and the engines get it');
     // the built-in base (step D): kit/tools/pack_data.py splits a JSON object over 32 KiB by the first two letters of
     // its keys only when every key has two or more; the pack has v n t c q k, so cams.pack keeps it whole
@@ -1730,6 +1730,29 @@ async function checkFiles(srv) {
     x5.cams.start();
     await waitFor(() => !x5.cams.loading && !x5.cams.serverLoading, 8000);
     ok(seen && !fs.existsSync(path.join(x5dir, 'cams', '.loading')) && x5.cams.view().data.src === 'server', '11 .loading there during the load\'s turns, gone after it');
+    // 0.45.3: the app ended during those turns: an ordinary end (0) takes .loading along and the next start loads the pack; an error's exit
+    // (1) or none at all (a kill) leaves it: that pack stays out. An ordinary end after a crash was found leaves the mark too
+    const big = srvPack(20000, 26), ends = [];
+    for (const code of [0, 1, undefined]) {
+        const ed = tmpDir('ended'), ec = path.join(ed, 'cams');
+        fs.mkdirSync(ec);
+        fs.writeFileSync(path.join(ec, 'pack.json.gz'), big.gz); fs.writeFileSync(path.join(ec, 'pack.json'), PJ(big));
+        const e1 = mkCams({ dataDir: ed, base: baseRS() });
+        let during = false;
+        const real = e1.cams._scan;
+        e1.cams._scan = function (src, o, cb) { real.call(this, src, o, () => {}); setImmediate(() => { during = this.serverLoading && fs.existsSync(path.join(ec, '.loading')); this.stop(code); }); };
+        e1.cams.start();
+        await waitFor(() => e1.cams.stopped, 8000);
+        const left = fs.existsSync(path.join(ec, '.loading'));
+        const e2 = mkCams({ dataDir: ed, base: baseRS() });
+        e2.cams.start();
+        await waitFor(() => !e2.cams.loading && !e2.cams.serverLoading, 8000);
+        ends.push([during, left, e2.cams.view().data.src]);
+        e2.cams.stop(0);
+        ends[ends.length - 1].push(fs.existsSync(path.join(ec, '.loading')));
+    }
+    ok(J(ends) === J([[true, false, 'server', false], [true, true, 'base', true], [true, true, 'base', true]]),
+        '11 ended while the pack is read: an ordinary end leaves no .loading and the next start has the pack; an error\'s exit or a kill keeps it out', J(ends));
     h = await camsLink(srv, { base: baseRS(), start: false, prep: (s) => { s.packs = { europe: pk }; } });
     fs.mkdirSync(path.join(h.dir, 'cams'));
     fs.writeFileSync(path.join(h.dir, 'cams', 'pack.json.gz'), pk.gz); fs.writeFileSync(path.join(h.dir, 'cams', 'pack.json'), PJ(pk, { checked: Date.UTC(2026, 11, 16) }));
@@ -1862,6 +1885,24 @@ async function checkPosition() {
     pe.pos.want(true);
     await advance(pe, 20000);
     ok(p.pos.view().state === 'absent' && pe.pos.view().state === 'error', '12 neither interface in the unit\'s config: absent; both failing: error', p.pos.view().state + ' ' + pe.pos.view().state);
+    // 0.45.3: the app ended while the two are being subscribed (16 s after the start): an ordinary end (0) takes the breaker along, the next
+    // start watches; an error's exit, a kill and an end 10 s later leave it
+    const ends = [];
+    for (const e of [[16000, 0], [28000, 0], [16000, 1], [16000, undefined]]) {
+        const a = mkPos({ behave: { [IF.POS]: 'never' } });
+        a.pos.want(true);
+        await advance(a, e[0]);
+        const file = path.join(a.dataDir, '.cams-poswatch'), there = fs.existsSync(file);
+        a.pos.stop(e[1]);
+        const b = mkPos({ dataDir: a.dataDir });
+        b.pos.want(true);
+        ends.push([there, fs.existsSync(file), b.pos.view().state]);
+        b.pos.stop(0);
+    }
+    const mainText = fs.readFileSync(path.join(__dirname, '..', 'apps', 'cat_clusters', 'main.js'), 'utf8');
+    ok(J(ends) === J([[true, false, 'waiting'], [true, true, 'skipped'], [true, true, 'skipped'], [true, true, 'skipped']]) &&
+        ['ps', 'sig', 'rec', 'cm'].every((n) => mainText.indexOf("process.on('exit', (code) => { try { " + n + '.stop(code); }') >= 0),
+        '12 ended while the watches are being made: an ordinary end leaves no breaker (main.js hands every stop the exit code); later, an error or a kill: skipped next time', J(ends));
     // hung: the breaker stays; the next start (any version) skips
     p = mkPos({ behave: { [IF.POS]: 'never' } });
     p.pos.want(true);

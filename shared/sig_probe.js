@@ -10,7 +10,7 @@
  *                       is timed by mono (process.hrtime), now is taken for the tests' sake and not needed yet;
  *                       modeName(raw) (0.36.0, main.js: hud.js driveModeLabel): the drive mode row shows the raw value
  *                       and the name the app gives it ("3 = SPORT INDIVIDUAL")
- *   probe.start()       the timers and the lazy group (lazy_watch.js); probe.stop() (the process's exit: the trip's summary)
+ *   probe.start()       the timers and the lazy group (lazy_watch.js); probe.stop(code) (the process's exit: the trip's summary)
  *   probe.drive(ev)     hud.js _trip's DriveSpan event ('start' | 'end:off' | 'end:sleep' | 'end:idle'), from both engines
  *   probe.rows()        [{ key, label, n, last, state }]: SigProbe.ROWS in order; state 'data' | 'absent' | 'waiting' |
  *                       'skipped' | 'hung' | 'none'; last: at most 40 characters, null without a value
@@ -402,7 +402,7 @@ class SigProbe {
     }
 
     /** The process's exit: a trip still open gets its summary; the timers go. Twice is once. */
-    stop() {
+    stop(code) {
         if (this.stopped) return;
         this.stopped = true;
         try {
@@ -412,7 +412,7 @@ class SigProbe {
         this.timers = [];
         if (this.acc.timer) { try { this.clearTimeout(this.acc.timer); } catch (e) { /* gone */ } this.acc.timer = null; }
         if (this.stab && this.stab.timer) { try { this.clearTimeout(this.stab.timer); } catch (e) { /* gone */ } this.stab.timer = null; }
-        if (this.lazy) { try { this.lazy.stop(); } catch (e) { /* gone */ } }
+        if (this.lazy) { try { this.lazy.stop(code); } catch (e) { /* gone */ } }
     }
 
     /** The tab's rows (see the top). */

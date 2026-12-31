@@ -20,7 +20,7 @@
  *   cams.checkNow() -> 'ok' | 'wait' | 'busy' | 'off'   «Обновить базу сейчас»: the job due now, at most once in 60 s
  *   cams.retryPos()                         «Проверить снова»: position.retry()
  *   cams.lastShown() -> { k, t } | null     the camera last shown (in memory only: never shown, never logged)
- *   cams.stop()
+ *   cams.stop(code)   the process's end, its exit code: an ordinary one (0) during a load takes .loading away (0.45.3)
  *
  * status(): { v: 1, seq (+1 on every change of a field but speed), on (camsOn, started, a base loaded, a fix within
  * 5 s), cam: null | { kind, phase, m, warn, len, drS, lim, q, dir, unofficial, cc }, sec: null | { phase, avg, lim,
@@ -284,10 +284,12 @@ class Cams {
 
     lastShown() { return this.shown ? { k: this.shown.k, t: this.shown.t } : null; }
 
-    stop() {
+    stop(code) {
         if (this.stopped) return;
         this.stopped = true;
         try {
+            // ended while a base was read, not by it: a kill or an error's exit leaves the mark
+            if (code === 0 && this.serverLoading) this._unmarkLoading();
             this._jobOff();
             this._stopTick();
             if (this.statusTimer) { this.clearTimeout(this.statusTimer); this.statusTimer = null; }

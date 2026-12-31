@@ -9,7 +9,7 @@
  *                                           // never throws, touches no disk (without store + uplink: made as uplink() does)
  *   en.hud.recHooks = rec.hooks();          // { want(id), put(id, v), poll(poller) }: hud.js _startDme
  *   rec.start();                            // after the engines' start
- *   process.on('exit', () => rec.stop());   // the open segment, written synchronously
+ *   process.on('exit', (code) => rec.stop(code));   // the open segment, written synchronously
  *   rec.view(); rec.onChange(fn);           // the page (shared/page_recorder.js; the shape: view() below)
  *   rec.setHost(text); rec.forget(); rec.reconnect(); rec.sendNow(); rec.wipe(); rec.pageOpen(bool); rec.carId; rec.store
  *   rec.addRun(run);                        // a finished run (shared/runs.js, main.js runs.onRun): meta.runs
@@ -50,7 +50,9 @@
  * that never settled holds kit/runtime/signals.js's one native queue: the engine units, nav, the warnings watch, until
  * the app restarts): they are not watched in that run (view().watch 'skipped', gps 'none'); turning recording off or
  * on then removes it (tried again at the next start), as does another app version. A watch queued and not settled
- * after 30 s: view().watch 'hung' (the developer line says what waits).
+ * after 30 s: view().watch 'hung' (the developer line says what waits). An ordinary end (stop(0)) up to MARK_END_MS after
+ * it was written takes this run's own file away: the app was ended while they were being subscribed, nothing hung
+ * (0.45.3); a kill, an error's exit and a later end leave it (lazy_watch.js has the same rule).
  * The cameras' breaker (0.33.0, shared/position.js: <data>/.cams-poswatch, the same kind of file for the same two
  * interfaces): when the recorder's own is not there and that one has this version, they are not watched either (a hang
  * of theirs must not come back through the recorder); turning recording off or on then removes it too.
@@ -104,6 +106,7 @@ const COLS = F.LEAD_COLS.length + F.COLUMNS.length;
 const UP_STATES = ['none', 'noserver', 'offline', 'hotspot', 'notrouted', 'clock', 'dns', 'tls', 'pairing', 'refused', 'sending', 'idle', 'retry', 'full'];
 const HOST_WHY = ['latin', 'format', 'https', 'none'];
 const NEW_MARK = '.newwatch';     // the GPS watch breaker in data/rec (see the top)
+const MARK_END_MS = 10000;        // lazy_watch.js END_MS
 const CAMS_MARK = '.cams-poswatch';   // the cameras' GPS watch breaker in data/ (shared/position.js)
 /** The recorder's own pace of each engine-unit value (rec_format COLUMNS: uds / pace); 0: it never asks. */
 const PACE = {};
@@ -232,12 +235,13 @@ class TripRecorder {
         this.gpsWas = null;
         this.turnFn = null;               // setTurnSource: the route's next turn (the turn columns)
         this.newSkipped = false;          // the breaker: Positioning and GPSData not watched this run
+        this.markAt = null;               // mono ms this run wrote its own breaker
         this.camsSkip = false;            // ... because of the cameras' breaker (<data>/.cams-poswatch)
         this.sig = new RecSignals({
             hub: this.hub, log: this.log, mono: this.mono, now: this.now, active: () => this.on,
             err: (kind, e) => this._err(kind, e), setTimeout: this.setTimeout, clearTimeout: this.clearTimeout,
             onLost: (iface, t) => this._lost(iface, t), onBack: (iface) => { delete this.prov[iface]; },
-            newQueue: () => this._mark(true), newDone: () => { this._mark(false); this._changed(); }, newHung: () => this._changed(),
+            newQueue: () => { if (this._mark(true)) this.markAt = this.mono(); }, newDone: () => { this._mark(false); this._changed(); }, newHung: () => this._changed(),
         });
         this._hooks = Object.freeze({
             want: (id) => { try { return this._want(id); } catch (e) { this._err('want', e); return 0; } },
@@ -338,10 +342,11 @@ class TripRecorder {
         } catch (e) { this._err('start', e); }
     }
 
-    /** At the process's exit: the open trip's segment (final, 'exit') and everything waiting, written synchronously. */
-    stop() {
+    /** At the process's exit: the open trip's segment (final, 'exit') and everything waiting, written synchronously; code: its exit code (the breaker, see the top). */
+    stop(code) {
         if (this.stopped || this.broken) return;
         this.stopped = true;
+        try { if (code === 0 && this.markAt !== null && !this.sig.newHung && this.mono() - this.markAt < MARK_END_MS) this._mark(false); } catch (e) { this._err('stop', e); }
         try {
             if (this.timer) { this.clearTimeout(this.timer); this.timer = null; }
             if (this.chTimer) { this.clearTimeout(this.chTimer); this.chTimer = null; }

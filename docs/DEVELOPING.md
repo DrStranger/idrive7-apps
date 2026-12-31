@@ -314,7 +314,8 @@ left out and never stops the engines.
 - `shared/sig_probe.js` (SigProbe) with `shared/lazy_watch.js` (LazyWatch): a field is watched only when
   `hub.loadConfig(iface)` has it. The new `_optional` interfaces (Light, VehicleStabilizationManagement) are watched
   15 s after `start()` and after every watch the hub began has settled, with the breaker `data/.sig-newwatch` (the app
-  version) written before they are queued and removed once they settle: an init that never ends is left out on the
+  version) written before they are queued and removed once they settle, or when the app ends in the ordinary way
+  (exit code 0) within 10 s of it: an init that never ends is left out on the
   next starts until the page's «Проверить снова» or another version; a breaker that cannot be written keeps them out
   of that start too. The engines hand it their drives (`hud.js`
   `_trip` -> `onDrive`); the page's developer details show `rows()` in the «Сигналы» tab. Its log lines start with
