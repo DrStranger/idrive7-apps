@@ -49,7 +49,7 @@ scripts/          deploy.sh pushes layout files to the car over SSH
 docs/             DEVELOPING.md (this), F_SERIES_HUD.md (the 480x240 HUD), CONTROL.md (how «Карта» talks to Maps on
                   cluster: its sockets, the exact bytes, what is never sent)
 docs/images/      the screenshots and GIFs in the READMEs, taken from the bench
-mgu-repo.json     tells the Store how to build the apps
+mgu-repo.json     tells the Store how to build the apps, and which files each one is made of (below, "Whom a push offers")
 ```
 
 ## Build
@@ -95,6 +95,18 @@ the setting `uiLanguage` (As in iDrive / Русский / English) fixes one ove
 script, so `kit/localization` is in that list; an English build without `kit/localization/hmi-locales` stops (the Store
 then builds again from the whole repository) rather than make a package that stays English. A new folder the build
 reads goes in that list too; `node kit/tools/test_hmi_language.js --build` builds in a copy holding only those paths.
+
+**Whom a push offers:** the Store offers an installed app again, under the same number, when a file of its folder, of its
+`build.shared` or its build script has changed, or its own entry in `mgu-repo.json`. And it does so in vain: its deploy
+tool leaves an app of the same number as it is. So Faults has an entry of its own (`components`) that names the few files
+of `shared/` it uses, and is left out of `apps` (`exclude`); a file it starts to use goes in `app.json` and in that entry,
+and a change of one it uses, `kit/runtime` included, needs a new number. An edit of an entry offers its apps as well and
+needs their new numbers, for `apps` those of every app it lists, `exclude` included: `cat_link` is there before the app
+is. Before a push this check fails for each app that changed and has no higher number:
+
+```sh
+python3 tools/store_list_check.py --since <the last push>   # each list against what the build reads; whom the push offers
+```
 
 **Letters:** the kit's `label` and `bold` atlases (`kit/runtime/fonts/`) have Cyrillic and the page's other characters
 (« » № − ›; the arrows ← ↑ → ↓ in them are empty boxes from the original bake: don't use them, draw shapes). After
