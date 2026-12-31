@@ -189,6 +189,8 @@ none does it for the first time on the road, and that one which did it does not 
 - **Without it nothing of ours is drawn**: an engine is not made when the guard did not start.
 - **The sign of a restart is the display service going** (`unavailable` on a target that had been there). The connections stay open then, for
   seconds, and are closed by the renderer later; a closed connection alone is the renderer, not the cluster.
+- **`idle` hides it**: of a target that nobody has content for cluster-render says `idle`, also while the display service is away, and
+  `unavailable` as soon as somebody wants it. So `unavailable` after `idle` is a service not there yet, as at a switch-on (hud.js, `displayUp`).
 - **Which themes need no trial** is `shared/theme_load.js`, made by `tools/theme_load.js` from what the engine really sends. Run it after any
   change of a theme or a shader and commit the table (`theme_guard_check` fails on a stale one). A "yes" is a theme of its list RAN whose
   shaders are those that ran on a car; a theme that has run since gets its line there (`--srcs`).

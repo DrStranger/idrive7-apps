@@ -26,6 +26,7 @@
  *      speed, the settings key of the car's own drive mode; a slot behind other content, a message that stays listed, a theme that fails as the drive begins
  *  12  two kinds of loss: a theme just put up on the road, the renderer gone seconds later and back after a while; one that was up for minutes as
  *      the head unit took everything down, the app too
+ *  16  no false verdict (0.45.3), and beside each case the crash most like it, which still is one: a switch-on with the display service late
  */
 const fs = require('fs');
 const os = require('os');
@@ -73,6 +74,31 @@ class Display {
             this.set(t, 'shown');
             const v = this.heavy[x.name], ms = typeof v === 'function' ? v(h) : v;          // a function: heavy with the map in, say
             if (ms !== undefined && now - x.at >= ms) { this.fall(t + ' ' + x.name); return; }
+        }
+    }
+}
+
+/** The same, but it names a target as cluster-render does: one that nobody has content for is 'lingering' for 3 s and then 'idle', also while the
+ *  display service is away; one that somebody has content for is 'unavailable' then, also when it is asked for only now. */
+class Named extends Display {
+    constructor(heavy) { super(heavy); this.since = { panel: 0, hud: 0 }; }
+    wants(t) { const h = this.engines[t]; return !!h && h.client.ready && !h.client.quarantined && h._layerRefs().some((r) => r.c.ready); }
+    dark1() { ['panel', 'hud'].map((t) => [t, this.wants(t)]).forEach((x) => { this.t[x[0]] = null; this.set(x[0], x[1] ? 'unavailable' : 'idle', x[1] ? 'display service not available' : ''); }); }
+    fall(why) { this.up = false; this.restarts++; this.fell.push(why); this.backAt = Date.now() + this.dark; this.dark1(); }
+    step() {
+        const now = Date.now();
+        if (!this.up && now >= this.backAt) this.up = true;
+        if (!this.up) { this.dark1(); return; }
+        for (const t of ['panel', 'hud']) {
+            const h = this.engines[t], x = this.t[t];
+            if (!this.wants(t)) {
+                this.t[t] = null;
+                if (this.st[t] === 'shown') { this.since[t] = now; this.set(t, 'lingering'); } else if (this.st[t] !== 'lingering' || now - this.since[t] >= 3000) this.set(t, 'idle');
+                continue;
+            }
+            if (!x || x.name !== h.activeName) { this.t[t] = { name: h.activeName, at: now }; if (this.st[t] !== 'shown' && this.st[t] !== 'lingering') this.set(t, 'acquiring'); continue; }
+            this.set(t, 'shown');
+            if (this.heavy[x.name] !== undefined && now - x.at >= this.heavy[x.name]) { this.fall(t + ' ' + x.name); return; }
         }
     }
 }
@@ -674,6 +700,35 @@ T[15] = async () => {
         const k = C.h.demo.hooks, o = k.drive; let once = false; k.drive = (m, f) => { if (!once) { once = true; C.g.broke('panel', 'gt3', 'throw'); } return o(m, f); };
         if (begun) cc(C, 0); else await C.choose('panel', 'gt3', 0); await C.wait(1000); const d = C.h.demoPlaying(); let fed = 0; C.h.demo.listeners.push({ fn: () => { fed++; } }); await C.wait(2000);
         ok(once && !C.g.trial && !d && fed === 0 && C.g.need('panel', 'gt3') === 'refused' && !C.errors().length, '15 a theme that fails as its drive ' + (begun ? 'goes on' : 'begins') + ': refused, no drive left without a trial, no error', J([once, !!C.g.trial, d, fed, C.errors()])); C.stop(0);
+    }
+};
+
+/** What is no crash of a theme, and the crash that looks most like it. */
+T[16] = async () => {
+    const both = (C) => C.up() === 'track' && C.hup() === 'sport' && !Object.keys(C.g.no).length && !C.g.held('panel') && !C.g.held('hud');
+    // he leaves, the car sleeps, the cluster with it: our layers are down by then, and nobody tells us that the display service went
+    const sleep = async (C) => { C.eng = 0; C.state(12); await C.wait(2000); C.state(3); await C.wait(8000); C.S.dark = 1e12; C.S.fall('the car sleeps'); await C.wait(60000); };
+    for (const [how, late] of [['7', 0], ['7', 1000], ['7', 4000], ['8, 10', 500], ['8, 10', 3000]]) {
+        const C = await car({ display: new Named(), first: 90000 }), got = [];
+        for (let day = 0; day < 2; day++) {
+            await sleep(C);
+            if (how === '7') C.state(7); else { C.state(8); await C.wait(1500); C.eng = 800; C.state(10); }
+            await C.wait(late); C.S.backAt = 0; C.eng = 800; await C.wait(3000);
+            if (how === '7') { C.state(8); await C.wait(500); C.state(10); }
+            await C.drive(30000); got.push([C.up(), C.hup()]); await C.park(1000);
+        }
+        ok(both(C) && got.every((x) => J(x) === J(['track', 'sport'])) && !Object.keys(C.g.doubt).length && !C.errors().length, '16 two mornings, the display service ' + late / 1000 + ' s after the car says ' + how + ': both themes are there, nothing held or refused', J([got, C.g.view(), C.logs.filter((l) => /went away/.test(l))]));
+        C.stop(0);
+    }
+    { // the same morning, the display service late, and a theme that takes the cluster down 1.5 s after it is seen
+        const C = await car({ display: new Named(), first: 90000 }); await C.set('c_hudLayout', 'gt3', 70000); await sleep(C); C.S.heavy = { gt3: 1500 }; C.S.restarts = 0; C.S.dark = 8000;
+        C.state(7); await C.wait(1000); C.S.backAt = 0; C.eng = 800; await C.wait(30000); const a = [C.S.restarts, C.up(), C.hup(), C.g.held('panel')]; await C.drive(60000);
+        ok(J(a) === J([1, 'off', 'off', true]) && C.S.restarts === 1 && C.up() === 'off', '16 ... a theme that takes the cluster down as it is first seen that morning: one restart, BMW\'s own until a press', J([a, C.S.fell, C.g.view()]));
+        await C.park(1000); await C.choose('panel', 'gt3', 5000); ok(C.S.restarts === 2 && C.g.need('panel', 'gt3') === 'refused', '16 ... and after his press, again: refused', J([C.S.fell, C.g.view()])); C.stop(0);
+    }
+    { // it takes it down before it was ever said to be shown
+        const C = await car({ display: new Named(), first: 90000 }); await sleep(C); C.S.backAt = 0; await C.wait(500); C.state(7); C.eng = 800; await C.wait(250); const st = C.S.st.panel; C.S.dark = 8000; C.S.fall('at once'); await C.wait(30000);
+        ok(st === 'acquiring' && C.up() === 'off' && C.g.held('panel') && C.g.held('hud'), '16 ... the display goes while our picture is only on its way: a loss', J([st, C.up(), C.g.view()])); C.stop(0);
     }
 };
 

@@ -1577,13 +1577,14 @@ class HudApp {
             this.targetState = { state, holder, reason };
             this.log.info('target ' + name + tag + ' ' + state + (holder ? ' (holder ' + holder + ')' : '') + (reason ? ': ' + reason : ''));
             // 0.45.1: the cluster restarts and takes its display service along, our connections stay open: 'unavailable' after anything
-            // that needs the service. At our start the service may be late: 'unavailable' then is no loss
+            // that needs the service. At our start the service may be late: 'unavailable' then is no loss. Nor is it after 'idle' (0.45.3):
+            // nobody had content there, and of a service that goes meanwhile we hear nothing (at a switch-off our layers are down)
             if (state === 'waiting' && /^taken/.test(String(reason || ''))) this.takenAt = this._mono();
             if (state === 'unavailable') {
                 const was = this.displayUp;
                 this.displayUp = false;
                 if (was && this.guard) this.guard.gone(this.target);
-            } else if (state !== 'idle') this.displayUp = true;
+            } else this.displayUp = state !== 'idle';
             this._statusSoon();
         });
         c.on('refused', (op, ref, reason) => {
