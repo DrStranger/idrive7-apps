@@ -64,7 +64,7 @@ function child(kind, dir) {
                 const a = row();
                 if (c.mono >= s.next) { s.d.tick(); if (env.cam !== undefined) s.d.compare(); s.next = c.mono + 1000; }
                 const v = s.d.view();
-                return { rec: a, own: s.camsOn(), remote: s.show.cams !== s.own, given: ['rec', 'cams', 'faults'].filter((r) => s.d.g[r]), was, press, said: !!v && (v.silent || v.starting || v.back), v };
+                return { rec: a, own: s.camsOn(), remote: s.show.cams !== s.own, given: ['rec', 'cams', 'faults'].filter((r) => s.d.g[r]), at: Math.max.apply(null, ['rec', 'cams', 'faults'].map((r) => (s.d.g[r] ? s.d.g[r].at : 0))), was, press, said: !!v && (v.silent || v.starting || v.back), v };
             },
         };
     }
@@ -87,7 +87,7 @@ async function life(seed, tmp, verbose) {
     [dir, shm, path.join(dir, 'cc'), path.join(dir, 'link')].forEach((d) => fs.mkdirSync(d));
     const c = { mono: 1e6, up: 1e6, wall: Date.UTC(2026, 11, 30), boot: 'b1' }, env = { driving: false, moment: null, cam: false };
     const P = { cc: null, link: null }, hung = { cc: 0, link: 0 }, bad = [], n = { grants: 0, backs: 0, silent: 0, rows: 0, linkRows: 0, kills: 0 };
-    let boots = 1, pressed = false, back = null, wantBack = null, installed = false, lies = 0, before = [], lost = 0, born = false, diedBack = false, pend = false;
+    let boots = 1, pressed = false, back = null, wantBack = null, installed = false, lies = 0, before = [], lost = 0, born = false, diedBack = false, pend = false, asked = 0;
     const trail = [];
     const say = (t) => { trail.push(((c.mono - 1e6) / 1000) + ' ' + t); if (verbose) console.log(trail[trail.length - 1]); };
     const start = (k) => { if (P[k]) return; P[k] = cp.fork(__filename, ['--child=' + k, '--dir=' + dir], { stdio: ['ignore', 'ignore', 'inherit', 'ipc'], env: Object.assign({}, process.env, { LINK_SHARED: SHARED }) }); hung[k] = 0; if (k === 'cc') { born = true; back = null; } say('start ' + k); };
@@ -140,7 +140,7 @@ async function life(seed, tmp, verbose) {
             if (k === 'cc' && press) { more.press = press; say('press ' + press); }
             if (die === k) more.die = 1 + Math.floor(R() * 6);
             got[k] = await ask(k, more);
-            if (!got[k] && more.press) { if (more.press === 'give') pressed = true; else diedBack = true; }        // it may have been kept before the death
+            if (!got[k] && more.press) { if (more.press === 'give') pressed = true; else { diedBack = true; asked = c.wall; } }        // it may have been kept before the death
             if (got[k] && got[k].err) bad.push('threw: ' + got[k].err.split('\n').slice(0, 3).join(' '));
         }
         const cc = got.cc, l = got.link;
@@ -156,8 +156,9 @@ async function life(seed, tmp, verbose) {
             const new_ = cc.given.filter((r) => before.indexOf(r) < 0), gone = before.filter((r) => cc.given.indexOf(r) < 0);
             if (new_.length) { n.grants++; say('given ' + new_); if (!pressed) bad.push('4 given without a press'); if (!born && (env.driving || env.moment)) bad.push('4 given while ' + (env.driving ? 'driving' : env.moment)); }
             if (born && pend) wantBack = c.mono;            // his press was before the death: it is finished now
-            if (press === 'give' && cc.press === null || !cc.given.length) pend = false;
-            if (press === 'back' && cc.press === null && before.length) { pend = true; back = c.mono; wantBack = c.mono; n.backs++; pressed = false; }
+            // over when all is home, or when something was given after it; a press to hand over in between ends it not: Cat Link is still letting go, that goes on first
+            if (!cc.given.length || cc.at > asked) pend = false;
+            if (press === 'back' && cc.press === null && before.length) { pend = true; asked = c.wall; back = c.mono; wantBack = c.mono; n.backs++; pressed = false; }
             if (gone.length && !(born && diedBack) && !(wantBack !== null && c.mono - wantBack <= 12000)) bad.push('4 back without a press: ' + gone);
             before = cc.given;
             if (born && diedBack && !before.length) { wantBack = c.mono; pressed = false; }
