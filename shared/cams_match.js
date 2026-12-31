@@ -35,9 +35,9 @@
  * while |r| <= 60, the angle <= 70, the heading within 90 deg of the one at capture and along <= L + 200 (L: the longer
  * of the lead at capture and now's: hard braking drops nothing; else 'lost' on 2 fixes), and r within 30 m once nearer
  * than 150 m (else 'parallel' on 2 fixes); along <= -15 m is 'passed' (a section's start: 'sec-in'); a candidate nearer
- * by 50 m on two fixes 'switch'es. Muted: 1 s after 'lost' or 'parallel' while still ahead (a roundabout, an S-bend:
- * then captured again by the strict rules), 120 s once not, 30 s after 'passed'; a zone's approach lost mutes only its
- * approach ('in' is still taken once the car is inside); a turn of more than 120 deg lifts a mute. A kind switched off
+ * by 50 m on two fixes 'switch'es. Muted: 120 s after 'lost' or 'parallel', but while still ahead (a roundabout, an
+ * S-bend) only 1 s, and in the rest of the 120 s captured again only within 15 m of the car's line (a road beside would
+ * come and go); 30 s after 'passed'; a zone's approach lost (a stretch's: by the same rule) mutes only its approach ('in' is still taken once the car is inside); a turn of more than 120 deg lifts a mute. A kind switched off
  * or a country no longer warned of (the settings, a new index) ends what is shown of it at once (recheck: no count, no
  * mute).
  * Between fixes (tick) along shrinks by the odometer (Vehicle2 integrated on the monotonic clock; a value of 3 km/h or
@@ -84,7 +84,7 @@
  */
 
 const C = Object.freeze({
-    BAND_E5: 1000, M_E5: 1.11195, LEAD_S: 15, LEAD_MIN: 300, LEAD_MAX: 1000, ACQ_KMH: 10, X_ACQ: 30, X_UNK_L: -8, X_UNK_R: 25,
+    BAND_E5: 1000, M_E5: 1.11195, LEAD_S: 15, LEAD_MIN: 300, LEAD_MAX: 1000, ACQ_KMH: 10, X_ACQ: 30, X_AGAIN: 15, X_UNK_L: -8, X_UNK_R: 25,
     BRG_ACQ: 45, UNK_STEP_M: 2, X_KEEP: 60, BRG_KEEP: 70, TURN_LOST: 90, NEAR_M: 150, X_NEAR: 30, MISS_N: 2, PASS_M: -15,
     SWITCH_M: 50, SWITCH_N: 2, MUTE_LOST_MS: 120000, MUTE_AHEAD_MS: 1000, MUTE_PASS_MS: 30000, MUTE_TURN: 120, PASSED_MS: 1500, TICK_MS: 200,
     DR_STALE_MS: 2000, DR_EVERY_MS: 1000, DR_SEARCH_M: 1000, DR_MAX_M: 2000, DR_MAX_MS: 120000, KEEP_LOST_M: 200,
@@ -148,7 +148,7 @@ class Matcher {
         this.near = new Map();    // plaza index -> { reached, slow }
         this.zone = null;
         this.mob = null;
-        this.mute = new Map();    // k -> { until, h, soft (a zone's approach only) }
+        this.mute = new Map();    // k -> { until, h, soft (a zone's approach only), back (mono ms: from then on taken again, but only within X_AGAIN) }
         this.events = [];
         this.counts = { warned: 0, kinds: { fixed: 0, red: 0, section: 0, zone: 0, mobile: 0 }, passed: 0, lost: 0, parallel: 0, sections: 0, routeDrop: 0 };
         this.route = null;        // setRoute's turn, read at the next fix
@@ -435,11 +435,11 @@ class Matcher {
             if (Z && (t0 === 3 || t0 === 4)) continue;
             if (!this._allowed(t0, s.c[i])) continue;
             const k = s.k[i];
-            const mu = this.mute.get(k);
-            if (mu && !(mu.soft && t0 === 4)) continue;
+            const mu = this.mute.get(k), again = !!mu && t >= mu.back;
+            if (mu && !again && !(mu.soft && t0 === 4)) continue;
             if (this.lock && this.lock.row === i) continue;
             if (t0 === 3) { if (!this.mob) mBest = this._mobCand(i, la, lo, h, mBest, g); continue; }
-            if (t0 === 4) { if (!this.zone) zBest = this._zoneCand(i, la, lo, h, L, zBest, g, !!mu); continue; }
+            if (t0 === 4) { if (!this.zone) zBest = this._zoneCand(i, la, lo, h, L, zBest, g, !!mu && !again, again); continue; }
             if (h === null) continue;
             if (t0 === 2) {
                 const si = s.secOf(i);
@@ -450,6 +450,7 @@ class Matcher {
             if (g.along < 0 || g.along > L) continue;
             if (Math.abs(g.bend) > C.CURV_MAX_M) continue;
             if (gating && this._gate(i)) continue;                  // past the route's turn, on the road the car leaves
+            if (again && Math.abs(g.r) > C.X_AGAIN) continue;
             const off = this._brgOff(i, g.hp);
             if (off === null) {
                 const lht = this.lht(s.c[i]);
@@ -478,11 +479,11 @@ class Matcher {
                 const t0 = s.t[i];
                 if (t0 === 3 ? !!this.mob : !!this.zone) continue;
                 if (!this._allowed(t0, s.c[i])) continue;
-                const mu = this.mute.get(s.k[i]);
-                if (mu && !(mu.soft && t0 === 4)) continue;
+                const mu = this.mute.get(s.k[i]), again = !!mu && t >= mu.back;
+                if (mu && !again && !(mu.soft && t0 === 4)) continue;
                 if (this._dist(s.lat[i], s.lon[i], la, lo) > (t0 === 4 && s.brg[i] >= 0 ? s.len[i] : s.len[i] / 2 + 60) + L + C.ZONE_BAND_M) continue;
                 if (t0 === 3) mBest = this._mobCand(i, la, lo, h, mBest, g);
-                else zBest = this._zoneCand(i, la, lo, h, L, zBest, g, !!mu);
+                else zBest = this._zoneCand(i, la, lo, h, L, zBest, g, !!mu && !again, again);
             }
         }
         if (bRow >= 0) this.beside = { row: bRow, along: bAlong, h };
@@ -547,10 +548,10 @@ class Matcher {
         if (lost) { L.miss++; L.near = 0; } else if (par) { L.near++; L.miss = 0; } else { L.miss = 0; L.near = 0; }
         if (!lost) L.sure = { along: g.along, odo };             // the last fix that had it on the road
         // still ahead (a roundabout or an S-bend swings the heading off the road for a moment): out for a second only, then
-        // the rules of a new capture say whether it is on the car's road after all
-        const mute = g.along > 0 ? C.MUTE_AHEAD_MS : C.MUTE_LOST_MS;
-        if (L.near >= C.MISS_N) { this._ev('parallel', L, g.along); this.counts.parallel++; this._mute(L.k, t, mute, h); this.lock = null; return; }
-        if (L.miss >= C.MISS_N) { this._ev('lost', L, g.along); this.counts.lost++; this._mute(L.k, t, mute, h); this.lock = null; }
+        // a new capture, on a narrower strip, says whether it is on the car's road after all
+        const back = g.along > 0;
+        if (L.near >= C.MISS_N) { this._ev('parallel', L, g.along); this.counts.parallel++; this._mute(L.k, t, C.MUTE_LOST_MS, h, false, back); this.lock = null; return; }
+        if (L.miss >= C.MISS_N) { this._ev('lost', L, g.along); this.counts.lost++; this._mute(L.k, t, C.MUTE_LOST_MS, h, false, back); this.lock = null; }
     }
 
     /** How far ahead a capture (or a zone's approach) x is held: the lead it was taken with, or now's if longer (braking shortens that one), + 200 m. */
@@ -719,8 +720,8 @@ class Matcher {
 
     /* ---------------- zones and mobile spots ---------------- */
 
-    /** A zone row as a candidate: { row, phase, m, circle } nearer than best (an 'in' before any 'ahead'); inOnly: its approach muted. */
-    _zoneCand(i, la, lo, h, L, best, g, inOnly) {
+    /** A zone row as a candidate: { row, phase, m, circle } nearer than best (an 'in' before any 'ahead'); inOnly: its approach muted; again: it was dropped a moment ago, X_AGAIN. */
+    _zoneCand(i, la, lo, h, L, best, g, inOnly, again) {
         const s = this.store;
         const R = s.len[i] / 2;
         let c = null;
@@ -730,7 +731,7 @@ class Matcher {
             if (Math.abs(g.bend) > C.CURV_MAX_M) return best;
             const off = this._brgOff(i, g.hp);
             if (off === null || off > C.ZONE_BRG) return best;
-            if (g.along >= 0 && g.along <= L && Math.abs(g.r) <= C.X_ACQ) { if (!inOnly) c = { row: i, phase: 'ahead', m: g.along, circle: false }; }
+            if (g.along >= 0 && g.along <= L && Math.abs(g.r) <= C.X_ACQ) { if (!inOnly && !(again && Math.abs(g.r) > C.X_AGAIN)) c = { row: i, phase: 'ahead', m: g.along, circle: false }; }
             else if (g.along < 0 && -g.along <= s.len[i] && Math.abs(g.r) <= Math.max(C.ZONE_X_IN, 0.1 * -g.along)) c = { row: i, phase: 'in', m: -g.along, circle: false };
         } else {
             const d = this._dist(s.lat[i], s.lon[i], la, lo);
@@ -816,11 +817,11 @@ class Matcher {
         if (Z.miss >= C.MISS_N) { this._ev('zone-out', Z, sIn); this.zone = null; }
     }
 
-    /** A zone's approach lost: dropped, its approach muted 120 s ('in' is still taken once the car is inside, M-1). */
+    /** A zone's approach lost: dropped, its approach muted ('in' is still taken once the car is inside, M-1); a stretch still ahead as a camera is (_keep). */
     _zoneLost(Z, t, h, x) {
         this._ev('lost', Z, x);
         this.counts.lost++;
-        this._mute(Z.k, t, C.MUTE_LOST_MS, h, true);
+        this._mute(Z.k, t, C.MUTE_LOST_MS, h, true, !Z.circle && x > 0);
         this.zone = null;
     }
 
@@ -1039,10 +1040,11 @@ class Matcher {
 
     /* ---------------- mutes, events ---------------- */
 
-    _mute(k, t, ms, h, soft) {
+    /** back: after MUTE_AHEAD_MS it may be taken again within X_AGAIN of the car's line; the rest of ms keeps a road beside from coming and going. */
+    _mute(k, t, ms, h, soft, back) {
         const was = this.mute.get(k);
         if (soft && was && !was.soft && t < was.until) return;               // a full mute stays
-        this.mute.set(k, { until: t + ms, h, soft: !!soft });
+        this.mute.set(k, { until: t + ms, h, soft: !!soft, back: back ? t + C.MUTE_AHEAD_MS : Infinity });
     }
 
     _unmute(t, h) {

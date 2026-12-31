@@ -719,7 +719,7 @@ function drive2(st, pth, o) {
             nextFix += navMs;
             if (!gap) {
                 const n = opt.noise || 0;
-                const ll = toLL(pos.x + n * Math.sin(t / 377), pos.y + n * Math.cos(t / 291));
+                const ll = toLL(pos.x + n * Math.sin(t / 377), pos.y + n * Math.cos(t / 291) + (opt.aside ? opt.aside(t) : 0));
                 let h = pos.h;
                 if (opt.hnoise) h += opt.hnoise * Math.sin(t / 1300);
                 if (opt.hq) h = Math.round(h);
@@ -3000,17 +3000,30 @@ function braking(v0, v1, a) { const out = []; for (let v = v0 / 3.6; v > v1 / 3.
 
 function checkBends() {
     // A: the heading swings off the road for a moment: the camera behind the bend is taken again and passed
-    const bends = [];
+    const bends = [], zones = [];
     const one = (what, segs, tail, d, v, hz) => {
         const p = path2(segs.concat([line(tail, v)])), sc = p.len - tail + d, c = onPath(p, sc);
         const r = drive2(storeOf([cam(c.x, c.y, { bearing: Math.round(c.h) % 360, maxspeed: v })]), p, { navHz: hz });
         const last = lastAhead(r, sc);
         if (last === null || last > (hz === 1 ? 25 : 20) || !/passed$/.test(names(r))) bends.push(what + ' ' + d + ' m, ' + hz + ' Hz: last at ' + last + ' m, ' + evStr(r));
+        // a zone's approach (all that some countries get) by the same rule
+        const z = drive2(storeOf([cam(c.x, c.y, { type: 'zone', bearing: Math.round(c.h) % 360, len: 300, country: 'FR', maxspeed: v })]), p, { mode: FRZ, navHz: hz });
+        const at = lastAhead(z, sc);
+        if (at === null || at > (hz === 1 ? 25 : 20) || !/zone-ahead zone-in zone-out$/.test(names(z))) zones.push(what + ' ' + d + ' m, ' + hz + ' Hz: last at ' + at + ' m, ' + evStr(z));
     };
     const arc = (deg, R, kmh) => ({ arc: Math.abs(deg) * D2R * R, R, dir: Math.sign(deg), kmh });
     [[60, 5], [100, 5], [150, 5], [200, 5], [150, 1], [200, 1]].forEach((x) => one('a roundabout straight on', [line(1000, 50), line(20, 30), arc(50, 15, 25), arc(-100, 20, 25), arc(50, 15, 25)], 600, x[0], 50, x[1]));
     [[20, 50], [30, 120], [45, 120]].forEach((x) => one('an S-bend of ' + x[0] + ' deg', [line(1000, 80), arc(-x[0], 150, 70), arc(2 * x[0], 150, 70), arc(-x[0], 150, 70)], 800, x[1], 80, 5));
     ok(!bends.length, '21 A a camera behind a roundabout (60-200 m) or an S-bend (R 150): taken again, shown to the last 20 m (25 at one fix a second), passed', bends.join(' | '));
+    ok(!zones.length, '21 A ... a zone in its place: its approach is taken again and shown to its start', zones.join(' | '));
+    // a road close beside the camera's, the position swinging by up to 5 m over tens of seconds: the card does not come and go
+    const come = [];
+    [12, 20, 50, 130].forEach((v) => [24, 27, 31, 33].forEach((off) => ['fixed', 'zone'].forEach((type) => {
+        const r = drive2(storeOf([cam(1700, off, { type, bearing: 90, maxspeed: 50, len: type === 'zone' ? 300 : 0, country: type === 'zone' ? 'FR' : 'RS' })]), path2([line(2100, v)]),
+            { navHz: 5, mode: FRZ, aside: (t) => 4 * Math.sin(t / 1900) + 1.6 * Math.sin(t / 430) });
+        come.push([v, off, type, names(r).split(' ').filter((e) => e === 'acquire' || e === 'zone-ahead').length]);
+    })));
+    ok(come.every((x) => x[3] === 1), '21 A a camera or a zone on a road 24-33 m aside, at 12-130 km/h: announced once in one pass', J(come.filter((x) => x[3] !== 1)));
     // ... but not one the car has left: a turn off 120 m before it, a U-turn, a road that bears off
     const away = drive2(storeOf([cam(1500, 0, { bearing: 90 })]), path2([line(1380, 50), turnArc(90), line(1500, 50)]));
     const back = drive2(storeOf([cam(1500, 0, { bearing: 90 })]), path2([line(1300, 50), { turn: 180 }, line(1200, 50)]));
