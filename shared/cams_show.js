@@ -35,7 +35,8 @@
  * The rules (CONTRACT-CAMS §3.3, §V.2, SHOW §3.2-§3.6, §4.1-§4.4):
  * - One target at a time: a camera or the start of a section ahead, else a section inside, else a zone, else a mobile
  *   spot. 'passed' and a section's 'done' show nothing. None while the cameras are off, in P (the car's own lever), while
- *   any demo plays. A Serbian toll ticket only while its average is over the limit (amber or red).
+ *   any demo plays. A Serbian toll ticket only while its average is over the limit (amber or red): under it a zone or a
+ *   mobile spot shows.
  * - Distances in steps, to the nearest: under 500 m to 10 m (at least 10), to 1000 m to 50 m, to 9950 m to 100 m
  *   (1,0-9,9 km), then whole km. For one target the shown distance only goes down (a jump up of 2 steps or more that
  *   holds for a second starts it again: a U-turn, a position fix; one noisy fix never raises it). A target is its kind,
@@ -44,6 +45,7 @@
  * - The tone by the true speed (Vehicle2: status().speed; a section inside by its average): n, then a from limit + 1,
  *   r from limit + «Красный при превышении на» + 1; back to a at limit + tolerance, to n at the limit. A new target
  *   starts at n; no limit or no speed: n.
+ * - The words, the sign and the average in mph with «Units» at mph (a 30 mph road is 48 in the pack), the tone by km/h.
  * - Where: «Показывать на» both, cluster (no HUD, no file) or HUD (no box, no map head).
  * - The card «КАМЕРЫ НЕ РАБОТАЮТ» (8 s, once a drive): no target, the cameras on and on the cluster, a drive open with
  *   60 s at 20 km/h or more, and no position from the car (none, absent, error, hung, skipped and not joined) or no base.
@@ -81,6 +83,12 @@ const SHOW_MS = 27000;
 const isNum = (v) => typeof v === 'number' && isFinite(v);
 const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
 function hrMono() { const t = process.hrtime(); return t[0] * 1000 + t[1] / 1e6; }
+
+const MI_KM = 1.609344;
+/** A speed of v km/h as shown: whole km/h, or mph with «Units» at mph (us); the tone's rules stay in km/h. */
+const spd = (v, us) => Math.round(us ? v / MI_KM : v);
+/** How much faster than the limit, by the numbers shown («+0» in mph is none). */
+const overOf = (v, lim, us) => Math.max(0, spd(v, us) - spd(lim, us));
 
 /* ---------------- the rules ---------------- */
 
@@ -125,7 +133,7 @@ const W = {
         fixed: 'КАМЕРА СКОРОСТИ', red_light: 'КАМЕРА НА СВЕТОФОРЕ', avg: 'СРЕДНЯЯ СКОРОСТЬ', mobile: 'МОБИЛЬНЫЕ КАМЕРЫ', zone: 'ЗОНА КОНТРОЛЯ',
         left: (d) => 'ещё ' + d, inZone: 'в зоне контроля', mobileIn: 'здесь их часто ставят',
         starts: 'Начало участка', toGo: (d) => 'Осталось ' + d, ticket: 'По билету · неофициально',
-        noLimit: (v) => 'Лимит неизвестен · скорость ' + v, noSpeed: 'Скорость неизвестна', speed: (v) => 'Скорость ' + v + ' км/ч',
+        noLimit: (v) => 'Лимит неизвестен · скорость ' + v, noSpeed: 'Скорость неизвестна', speed: (v, us) => 'Скорость ' + v + (us ? ' mph' : ' км/ч'),
         unofficial: ' · неофициально', estimate: ' · оценка',
         fault: 'КАМЕРЫ НЕ РАБОТАЮТ', noPos: 'нет позиции', noBase: 'нет базы', faultSub: 'Подробно: «Камеры» в Cat Clusters',
         short: { fixed: 'Камера', red_light: 'Светофор', avg: 'Средняя скорость', mobile: 'Мобильная', zone: 'Зона контроля' },
@@ -134,7 +142,7 @@ const W = {
         fixed: 'SPEED CAMERA', red_light: 'RED LIGHT CAMERA', avg: 'AVERAGE SPEED', mobile: 'MOBILE CAMERAS', zone: 'ENFORCEMENT ZONE',
         left: (d) => d + ' to go', inZone: 'in the zone', mobileIn: 'often set up here',
         starts: 'Section starts', toGo: (d) => d + ' to go', ticket: 'By the ticket · unofficial',
-        noLimit: (v) => 'Limit unknown · speed ' + v, noSpeed: 'Speed unknown', speed: (v) => 'Speed ' + v + ' km/h',
+        noLimit: (v) => 'Limit unknown · speed ' + v, noSpeed: 'Speed unknown', speed: (v, us) => 'Speed ' + v + (us ? ' mph' : ' km/h'),
         unofficial: ' · unofficial', estimate: ' · estimate',
         fault: 'CAMERAS NOT WORKING', noPos: 'no position', noBase: 'no base', faultSub: 'Details: Cameras in Cat Clusters',
         short: { fixed: 'Speed camera', red_light: 'Red light', avg: 'Average speed', mobile: 'Mobile camera', zone: 'Enforcement zone' },
@@ -156,7 +164,7 @@ function blockOf(g, w, tail) {
     const b = { icon: iconOf(g), form: 'dist', big: '', unit: '', line: '', sub: '', byAvg: g.kind === 'avg' && g.phase === 'inside' };
     const what = headOf(g, w.short), left = isNum(g.shown) ? w.left(dist(g.shown, 'en')) : '';
     if (g.phase === 'ahead' && isNum(g.shown)) { const p = parts(dist(g.shown, 'en')); b.big = p[0]; b.unit = p[1]; b.line = what + tail; } else if (b.byAvg) {
-        b.form = 'avg'; b.big = isNum(g.avg) ? String(Math.round(g.avg)) : '--'; b.line = g.ticket ? w.ticket : (left || what) + tail;
+        b.form = 'avg'; b.big = isNum(g.avg) ? String(spd(g.avg, g.us)) : '--'; b.line = g.ticket ? w.ticket : (left || what) + tail;
     } else { b.form = 'words'; b.big = what; b.line = g.type === 'mobile_zone' ? w.mobileIn + tail : left ? left + tail : tail.replace(/^ · /, ''); }
     return b;
 }
@@ -165,34 +173,34 @@ function noteOf(g, lang) {
     const w = W[lang] || W.en;
     let title;
     if (g.phase === 'ahead') title = dist(g.shown, lang);
-    else if (g.kind === 'avg') title = 'Ø ' + (isNum(g.avg) ? Math.round(g.avg) : '--');
+    else if (g.kind === 'avg') title = 'Ø ' + (isNum(g.avg) ? spd(g.avg, g.us) : '--');
     else if (g.type === 'mobile_zone') title = w.mobileIn;
     else title = isNum(g.shown) ? w.left(dist(g.shown, lang)) : w.inZone;
-    const v = isNum(g.speed) ? Math.round(g.speed) : null;
+    const v = isNum(g.speed) ? spd(g.speed, g.us) : null;
     let sub = null, tail = true;
     if (g.ticket) { sub = w.ticket; tail = false; } else if (g.kind === 'avg' && g.phase === 'ahead') sub = g.len > 0 ? w.starts + ' · ' + len(g.len, lang) : w.starts;
     else if (g.kind === 'avg' && isNum(g.shown)) sub = w.toGo(dist(g.shown, lang));
     else if (!(g.lim > 0) && v !== null) sub = w.noLimit(v);
     else if (v === null) sub = w.noSpeed;
-    else if (g.code !== 'n') sub = w.speed(v) + ' · +' + Math.max(0, v - g.lim);
-    else sub = w.speed(v);
+    else if (g.code !== 'n' && !(g.us && !overOf(g.speed, g.lim, true))) sub = w.speed(v, g.us) + ' · +' + overOf(g.speed, g.lim, g.us);
+    else sub = w.speed(v, g.us);
     const more = tail ? g.unofficial ? w.unofficial : g.dr >= 3 ? w.estimate : '' : '';
     sub += more;
     let bar = 0;
     if (g.phase === 'ahead' && g.warn > 0 && isNum(g.m)) bar = clamp01(g.m / g.warn);
     else if (g.phase === 'inside' && g.len > 0 && isNum(g.m)) bar = clamp01(g.m / g.len);
-    return { kind: 'cam', red: g.code === 'r', tone: g.code === 'n' ? 'cam' : '', head: headOf(g, w), title, sub, sign: g.lim > 0 ? g.lim : 0,
+    return { kind: 'cam', red: g.code === 'r', tone: g.code === 'n' ? 'cam' : '', head: headOf(g, w), title, sub, sign: g.lim > 0 ? spd(g.lim, g.us) : 0,
         bar: Math.round(bar * 50) / 50, code: g.code, ahead: g.phase === 'ahead', dist: isNum(g.shown) ? dist(g.shown, 'en') : '', id: g.id || 0, block: blockOf(g, w, more) };
 }
 /** The map head (Track): Latin capitals, the head font's characters only. */
 function headLine(g) {
     const D = (v) => dist(v, 'en').toUpperCase();
-    const L = g.lim > 0 ? ' ' + g.lim : '';
+    const lim = g.lim > 0 ? spd(g.lim, g.us) : 0, L = lim ? ' ' + lim : '';
     if (g.kind === 'point') return (g.type === 'red_light' ? 'RED LIGHT' : 'CAMERA') + L + ' · ' + D(g.shown);
     if (g.kind === 'avg' && g.phase === 'ahead') return 'AVG' + L + ' · ' + D(g.shown);
     if (g.kind === 'avg') {
-        const a = isNum(g.avg) ? String(Math.round(g.avg)) : '--';
-        return 'AVG ' + a + (g.lim > 0 ? ' / ' + g.lim : '') + ' · ' + (g.ticket ? 'TICKET' : isNum(g.shown) ? D(g.shown) : '--');
+        const a = isNum(g.avg) ? String(spd(g.avg, g.us)) : '--';
+        return 'AVG ' + a + (lim ? ' / ' + lim : '') + ' · ' + (g.ticket ? 'TICKET' : isNum(g.shown) ? D(g.shown) : '--');
     }
     const word = g.type === 'mobile_zone' ? 'MOBILE' : 'ZONE';
     return word + L + (isNum(g.shown) ? ' · ' + D(g.shown) : '');
@@ -200,10 +208,10 @@ function headLine(g) {
 /** Our own HUD's picture (cam_draw.js pill()). */
 function pillOf(g) {
     const sp = (v) => parts(dist(v, 'en'));
-    const over = g.code !== 'n' && g.lim > 0 && isNum(g.v) ? '+' + Math.max(0, Math.round(g.v) - g.lim) : '';
-    const p = { lim: g.lim > 0 ? g.lim : 0, icon: iconOf(g), l1: '', u1: '', l2: '', over: '', code: g.code, urgent: g.phase === 'ahead' && isNum(g.shown) && g.shown <= URGENT_M };
+    const over = g.code !== 'n' && g.lim > 0 && isNum(g.v) && !(g.us && !overOf(g.v, g.lim, true)) ? '+' + overOf(g.v, g.lim, g.us) : '';
+    const p = { lim: g.lim > 0 ? spd(g.lim, g.us) : 0, icon: iconOf(g), l1: '', u1: '', l2: '', over: '', code: g.code, urgent: g.phase === 'ahead' && isNum(g.shown) && g.shown <= URGENT_M };
     if (g.kind === 'avg' && g.phase === 'inside') {
-        p.l1 = isNum(g.avg) ? String(Math.round(g.avg)) : '--'; p.u1 = 'km/h';
+        p.l1 = isNum(g.avg) ? String(spd(g.avg, g.us)) : '--'; p.u1 = g.us ? 'mph' : 'km/h';
         p.l2 = g.ticket || !isNum(g.shown) ? 'AVG' : 'AVG ' + dist(g.shown, 'en');
     } else {
         if (isNum(g.shown)) { const s = sp(g.shown); p.l1 = s[0]; p.u1 = s[1]; }
@@ -212,7 +220,7 @@ function pillOf(g) {
     }
     return p;
 }
-/** The file's camera (hud_extras.js). */
+/** The file's camera (hud_extras.js): km/h whatever the units (CONTROL.md). */
 function fieldsOf(g) {
     const cam = g.kind === 'point' ? 'point' : g.kind === 'avg' ? (g.phase === 'ahead' ? 'avg_ahead' : 'avg') : (g.phase === 'ahead' ? 'zone_ahead' : 'zone');
     return { cam, cam_type: g.type, cam_lim: g.lim > 0 ? g.lim : 0, cam_m: isNum(g.shown) && !g.ticket ? g.shown : 0, cam_avg: cam === 'avg' && isNum(g.avg) ? Math.round(g.avg) : 0,
@@ -229,7 +237,9 @@ function targetOf(st) {
         return Object.assign(base(c), { kind: c.kind === 'section' ? 'avg' : 'point', type: c.kind === 'section' ? 'average_section' : c.kind === 'red' ? 'red_light' : 'fixed',
             phase: 'ahead', m: isNum(c.m) ? c.m : null, warn: isNum(c.warn) ? c.warn : 0, len: c.kind === 'section' && isNum(c.len) ? c.len : 0, avg: null, ticket: false, byAvg: false });
     }
-    if (s && s.phase === 'in') {
+    // a toll ticket not over its limit shows nothing (§3.3), so it stands in the way of no zone and no mobile spot either
+    const quiet = !!(s && s.ticket && !(isNum(s.lim) && s.lim > 0 && isNum(s.avg) && s.avg > s.lim));
+    if (s && s.phase === 'in' && !(quiet && c && ((c.kind === 'zone' && (c.phase === 'ahead' || c.phase === 'in')) || (c.kind === 'mobile' && c.phase === 'in')))) {
         return Object.assign(base(s), { kind: 'avg', type: 'average_section', phase: 'inside', m: s.ticket || !isNum(s.left) ? null : s.left, warn: 0,
             len: s.ticket || !isNum(s.len) ? 0 : s.len, avg: isNum(s.avg) ? s.avg : null, ticket: !!s.ticket, byAvg: true, unofficial: !!s.unofficial, dr: c && isNum(c.drS) ? c.drS : 0 });
     }
@@ -308,6 +318,9 @@ class CamsShow {
         return { on: g('camsOn') !== false, where, tol: g('camsTol') !== undefined && g('camsTol') !== null && TOLS.indexOf(tn) >= 0 ? tn : 5 };
     }
     lang() { try { return this.PT && typeof this.PT.lang === 'function' ? this.PT.lang() : 'en'; } catch (e) { return 'en'; } }
+
+    /** «Units» at mph, °F, psi, hp: the limit, the speed and the average in mph (the pack holds km/h). */
+    _us() { try { return !!this.settings && typeof this.settings.get === 'function' && this.settings.get('units') === 'us'; } catch (e) { return false; } }
 
     /** The cluster's box (see the top). */
     note(t, peek) {
@@ -448,6 +461,7 @@ class CamsShow {
                 } else { cur.upAt = null; cur.shown = Math.min(cur.shown, s); }
                 raw.shown = cur.shown;
             } else raw.shown = null;
+            raw.us = this._us();
             raw.speed = st && isNum(st.speed) ? st.speed : null;
             raw.v = raw.byAvg ? raw.avg : raw.speed;
             cur.code = tone(cur.code, raw.v, raw.lim, c.tol);
@@ -604,10 +618,11 @@ class CamsShow {
 
     /* ---------------- «Показать на приборке» ---------------- */
 
-    /** The five steps (alerts_demo.js opts.steps): [{ id, from, to, note }], the notes made by the same words as a real one. */
+    /** The five steps (alerts_demo.js opts.steps): [{ id, from, to, note }], the notes made by the same words as a real one. The site's
+     *  editor borrows it for an object with lang() alone (server/web/src/dash/car/rig.cjs): km/h then. */
     demoNotes(lang) {
-        const l = lang === 'ru' || lang === 'en' ? lang : this.lang();
-        const P = (o) => Object.assign({ kind: 'point', type: 'fixed', phase: 'ahead', lim: 60, len: 0, avg: null, ticket: false, unofficial: false, dr: 0, warn: 1000 }, o);
+        const l = lang === 'ru' || lang === 'en' ? lang : this.lang(), us = CamsShow.prototype._us.call(this);
+        const P = (o) => Object.assign({ kind: 'point', type: 'fixed', phase: 'ahead', lim: 60, len: 0, avg: null, ticket: false, unofficial: false, dr: 0, warn: 1000, us }, o);
         const n = (g) => { g.shown = g.m; return noteOf(g, l); };
         return [
             { id: 'point', from: 0, to: 4500, note: n(P({ m: 350, speed: 56, code: 'n' })) },

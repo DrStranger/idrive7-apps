@@ -1571,6 +1571,7 @@ Object.assign(RU, {
     'Error on the HUD: details in More › About': 'Ошибка на HUD — подробности: «Ещё» › «О приложении»',
     'Error on the cluster: details in More › About': 'Ошибка на приборах — подробности: «Ещё» › «О приложении»',
     'Part of the car\'s data is stuck: it comes back after an iDrive restart': 'Часть данных машины зависла — вернётся после перезапуска iDrive',
+    'The settings were not saved: the old ones come back after a restart': 'Настройки не сохранились: после перезапуска вернутся прежние',
     // «О приложении»
     'What runs, where the log goes, every setting as a list.': 'Что работает, куда уходит журнал, все настройки списком.',
     'developer mode': 'режим разработчика',

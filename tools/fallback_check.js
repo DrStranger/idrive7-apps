@@ -11,7 +11,7 @@
  * 0.39.0: the Map theme with a part of it missing or broken (9), and without a map (10: no map engine, no phone, the map
  * off in the themes); the developer's test over BMW's dials (11, calibration.js DialsTest): what is sent, by what
  * cluster-render says it takes, and every way it ends; Map's window open only while the map is in it (10b, waze.js strict());
- * its one big layer refused (10c); the driver camera (10d). One line per check ("ok", "FAIL"), exit 1 on any failure. Node 8
+ * its one big layer refused (10c); the driver camera (10d). 0.45.3: the readouts' picks and the HUD sizes seen, the power gone in the middle of a write (12). One line per check ("ok", "FAIL"), exit 1 on any failure. Node 8
  * or later.
  */
 const fs = require('fs');
@@ -177,7 +177,8 @@ ClusterRender.prototype._write = function () {};
 const CDS = 'de.bmw.infotainment.vehicle.CDS', V2 = 'de.bmw.infotainment.vehicle.Vehicle2', VI = 'de.bmw.infrastructure.VehicleInformation';
 const VC = 'de.bmw.infrastructure.VehicleCondition', FES = 'de.bmw.infotainment.drivingexcitement.FES';
 
-/** An engine as main.js makes it. o: { hud, values, files: { 'ribbon.json': text or object }, clock }. builds: the names built. */
+const putFile = fs.writeFileSync;         // a file that was there before the start: not one of the engine's writes (12)
+/** An engine as main.js makes it. o: { hud, values, files: { 'ribbon.json': text or object }, data: { 'slots.json': text }, dir (of one before), clock }. builds: the names built. */
 async function engine(o) {
     o = o || {};
     const e = o.hud ? ENGINES.hud : ENGINES.cluster, p = e.prefix;
@@ -189,8 +190,9 @@ async function engine(o) {
     const all = APP_JSON.config || {}, config = {};
     Object.keys(all).forEach((k) => { if (!ENGINES[k]) config[k] = all[k]; });
     Object.assign(config, o.hud ? all.hud : all.cluster);
-    const dir = fs.mkdtempSync(path.join(TMP, 'data', 'e'));
-    fs.mkdirSync(path.join(dir, 'layouts'));
+    const dir = o.dir || fs.mkdtempSync(path.join(TMP, 'data', 'e'));
+    if (!o.dir) fs.mkdirSync(path.join(dir, 'layouts'));
+    Object.keys(o.data || {}).forEach((n) => putFile(path.join(dir, n), o.data[n]));
     const file = (name, body) => {
         const f = path.join(dir, 'layouts', name);
         if (body === null) { try { fs.unlinkSync(f); } catch (x) { /* none */ } } else fs.writeFileSync(f, typeof body === 'string' ? body : J(body));
@@ -634,19 +636,19 @@ const STAGES = {
 
     /* ---------------- 10c. cluster-render can't draw Map's one big layer ---------------- */
     {
-        for (const how of ['refused', 'error']) {
+        for (const [how, op] of [['refused', 'layer'], ['refused', 'effect'], ['error']]) {
             const E = await engine({ values: { c_hudLayout: 'gt3' } }), h = E.h;
             await E.pick('bigmap');
             const x = h.widgets.get('rim'), c = h.clients[x.ci];
-            if (how === 'refused') c._event({ ev: 'error', op: 'effect', ref: x.ref, reason: 'the shader does not compile' });
+            if (how === 'refused') c._event({ ev: 'error', op, ref: x.ref, reason: 'the shader does not compile' });
             else c._event({ ev: 'layer', ref: x.ref, state: 'error', reason: 'the shader does not compile' });
             await clock.tick(200);
             const st = h.fallback;
             ok(drawn(h, 'gt3') && st && st.from === 'bigmap' && /can't draw its "rim"/.test(st.why) && E.store.values.c_hudLayout === 'bigmap' && E.builds.filter((n) => n === 'bigmap').length === 1,
-                '10c Map\'s ring ' + how + ' by cluster-render: the last theme that drew, not a map without scales; the choice stays', J([h.activeName, st, E.builds]).slice(0, 300));
+                '10c Map\'s ring ' + how + (op ? ' (' + op + ')' : '') + ' by cluster-render: the last theme that drew, not a map without scales; the choice stays', J([h.activeName, st, E.builds]).slice(0, 300));
             // a small part refused: as before, only said
             const g = h.widgets.get(Array.from(h.widgets.keys()).find((id) => h.widgets.get(id).w.type !== 'rim'));
-            h.clients[g.ci]._event({ ev: 'error', op: 'effect', ref: g.ref, reason: 'x' }); await clock.tick(200);
+            h.clients[g.ci]._event({ ev: 'error', op: op || 'effect', ref: g.ref, reason: 'x' }); await clock.tick(200);
             ok(drawn(h, 'gt3'), '10c ... another layer refused (' + how + '): the theme stays', h.activeName);
             E.stop();
         }
@@ -787,6 +789,77 @@ const STAGES = {
         const H = await engine({ hud: true });
         ok(H.h.dials === null, '11 the HUD: no such test');
         H.stop();
+    }
+
+    /* ---- 12. slots.json and hud_size.json: the power goes in the middle of a write (0.45.3) ---- */
+    {
+        // what the flash holds under `name` halfway through every write, and in which order the disk was asked
+        const spy = (name) => {
+            const w = fs.writeFileSync, sy = fs.fsyncSync, mv = fs.renameSync, S = { halves: [], order: [] };
+            fs.writeFileSync = function (p, d) {
+                if (typeof p !== 'string' || path.basename(p).indexOf(name) !== 0) return w.apply(fs, arguments);
+                w.call(fs, p, String(d).slice(0, String(d).length >> 1));
+                const real = path.join(path.dirname(p), name);
+                S.halves.push(fs.existsSync(real) ? fs.readFileSync(real, 'utf8') : null); S.order.push('write');
+                return w.apply(fs, arguments);
+            };
+            fs.fsyncSync = function () { S.order.push('fsync'); return sy.apply(fs, arguments); };
+            fs.renameSync = function (a, b) { if (path.basename(b) === name) S.order.push('rename'); return mv.apply(fs, arguments); };
+            S.off = () => { fs.writeFileSync = w; fs.fsyncSync = sy; fs.renameSync = mv; };
+            return S;
+        };
+        const read = (E, n) => { try { return fs.readFileSync(path.join(E.dir, n), 'utf8'); } catch (e) { return null; } };
+        const picks = J({ drag: { x: 'oilTemp' }, sport: { y: 'coolant' } });
+        const A = await engine({ data: { 'slots.json': picks } }), slot = A.h.slotsOf('track')[0].id;
+        let s = spy('slots.json');
+        A.h.setSlot('track', slot, 'coolant');
+        s.off();
+        ok(J(s.halves) === J([picks]) && J(s.order) === J(['write', 'fsync', 'rename']), '12 a readout picked, the power gone halfway: the picks of before are on the flash (tmp, fsync, rename)', J([s.halves, s.order]));
+        A.stop();
+        const A2 = await engine({ dir: A.dir });
+        ok(A2.h.slotPicks.track[slot] === 'coolant' && A2.h.slotPicks.drag.x === 'oilTemp' && !read(A, 'slots.json.tmp'), '12 ... and the whole write: the new pick beside the old ones at the next start', J(A2.h.slotPicks));
+        // a flash that takes no more: the old file whole, no tmp, one line, the pick shown for now
+        const wr = fs.writeFileSync, held = read(A, 'slots.json');
+        fs.writeFileSync = function (p) { if (/slots\.json/.test(String(p))) { fs.closeSync(fs.openSync(p, 'w')); throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' }); } return wr.apply(fs, arguments); };
+        try { A2.h.setSlot('track', slot, 'boost'); } finally { fs.writeFileSync = wr; }
+        ok(read(A, 'slots.json') === held && !fs.existsSync(path.join(A.dir, 'slots.json.tmp')) && A2.logs.filter((l) => /^warn slots: cannot save/.test(l)).length === 1, '12 the flash full: the old picks stay in the file', J(read(A, 'slots.json')));
+        A2.stop();
+
+        // the HUD: cluster-render's first word is the old size, the real one comes seconds later, at every start
+        const place = { h_hudX: -40, h_hudY: 10, h_hudScale: 90 }, MIDDLE = J([0, 0, 100]), HIS = J([-40, 10, 90]);
+        const at = (E) => J([E.store.get('h_hudX'), E.store.get('h_hudY'), E.store.get('h_hudScale')]);
+        const begin = async (o) => {
+            HUD_SIZE = '800x480';
+            const E = await engine(Object.assign({ hud: true, values: place }, o));
+            HUD_SIZE = '480x240';
+            E.h.clients.forEach((c) => hello(c));
+            await clock.tick(3000);
+            return E;
+        };
+        const seen = J({ seen: ['800x480', '480x240'], last: '480x240', reset: null });
+        s = spy('hud_size.json');
+        const H1 = await begin({ data: { 'hud_size.json': seen } });
+        s.off();
+        ok(s.order.indexOf('write') < 0 && read(H1, 'hud_size.json') === seen && at(H1) === HIS && J(H1.h.size) === J([480, 240]), '12 the HUD, an ordinary start: both sizes known, nothing written, the place stays', J([s.order, at(H1), H1.h.size]));
+        H1.stop();
+        // cut by 0.45.2 or before: there, and empty or half
+        for (const torn of ['', seen.slice(0, 20)]) {
+            const H2 = await begin({ data: { 'hud_size.json': torn } });
+            const memo = JSON.parse(read(H2, 'hud_size.json') || '{}');
+            ok(at(H2) === HIS && J(memo.seen) === J(['800x480', '480x240']) && memo.reset === null, '12 hud_size.json ' + (torn ? 'half' : 'empty') + ': the place stays, the sizes noted anew', J([at(H2), memo]));
+            H2.stop();
+        }
+        // a real first time (no file): to the middle, once; the notes written whole
+        s = spy('hud_size.json');
+        const H3 = await begin({});
+        s.off();
+        ok(at(H3) === MIDDLE && J(s.order) === J(['write', 'fsync', 'rename', 'write', 'fsync', 'rename']) && s.halves[0] === null && J(JSON.parse(s.halves[1]).seen) === J(['800x480']) && !!JSON.parse(read(H3, 'hud_size.json')).reset,
+            '12 a size never seen (no file): the HUD back to the middle, each note written beside and renamed', J([at(H3), s.halves, s.order]));
+        H3.stop();
+        const H4 = await begin({ dir: H3.dir });
+        ok(at(H4) === HIS, '12 ... once: a place chosen after it stays at the next start', at(H4));
+        H4.stop();
+        HUD_SIZE = '480x240';
     }
 
     ok(!thrown.length, 'no timer threw', thrown.slice(0, 2).join(' | '));

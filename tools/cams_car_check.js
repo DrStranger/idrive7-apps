@@ -82,6 +82,13 @@
  *      pack.json.gz and pack.json deleted, data/cams/refused, still off at the next start, a new pairing or a 200
  *      ends it. D a 500, no answer, a 429, a 401 / 403 without the server's code: nothing dropped. E 403 pending: no key,
  *      the flash stays. F a pack.json write running at the refusal does not put it back.
+ *  21. (0.45.3) What the hunt for defects found: A a roundabout, an S-bend: the camera after it is taken again and passed (a
+ *      U-turn's, one the car turned away from: not); hard braking, a zone's too, drops nothing. B a rest with the head
+ *      unit asleep inside a section and on a toll road is in the average, a clock set is not, a night ends the ticket.
+ *      C the cameras off and on: no ticket kept. D a section's end passed in a tunnel or beside its point: over; one that
+ *      leads away from its end first, or a new base inside it: its card stays; left by an exit: over as before. E a camera
+ *      just before a section's start: the section is entered all the same. F a jam in a tunnel of over 120 s: the camera
+ *      after it is warned of; the last fix before a gap beside the road: the card ends at the camera.
  * Node 8 or later; ES2017 and core modules only (it runs under node:8.16.2 too: TEST_PKI_DIR for the certificates).
  */
 const cp = require('child_process');
@@ -397,7 +404,7 @@ function checkStatic() {
     const main = fs.readFileSync(path.join(APP, 'main.js'), 'utf8');
     const at = (s) => main.indexOf(s);
     ok(at('new Cams(') > at('new TripRecorder(') && at('new Cams(') > at('new Position(') && at('new Cams(') < at('new SigProbe(') && at('cams.start()') > at('en.hud.start()') &&
-        at('cams.start()') > at('recorder.start()') && /cm\.stop\(\)/.test(main) && /page\.cams = cams/.test(main) && /en\.hud\.cams = cams/.test(main),
+        at('cams.start()') > at('recorder.start()') && /cm\.stop\(code\)/.test(main) && /page\.cams = cams/.test(main) && /en\.hud\.cams = cams/.test(main),
         '1 main.js: Cams after the recorder and the position, before the probe; started after the engines and the recorder; stopped at the exit; the page and the engines get it');
     // the built-in base (step D): kit/tools/pack_data.py splits a JSON object over 32 KiB by the first two letters of
     // its keys only when every key has two or more; the pack has v n t c q k, so cams.pack keeps it whole
@@ -1144,7 +1151,7 @@ function mkCams(o) {
     const hub = fakeHub(), pos = x.pos === undefined ? fakePos() : x.pos, settings = fakeSettings(x.values);
     const up = x.up === undefined ? fakeUp() : x.up;
     const cams = new Cams({ hub, settings, dataDir: x.dataDir === undefined ? tmpDir('cams') : x.dataDir, appDir: x.realPack ? APP : '/the/app', version: x.version || '0.33.0', log, position: pos,
-        uplink: up, countries: CC, setTimeout: c.setTimeout, clearTimeout: c.clearTimeout, now: c.now, mono: c.monoFn, fs: x.fs, pid: x.pid, route: x.route,
+        uplink: up, countries: CC, setTimeout: c.setTimeout, clearTimeout: c.clearTimeout, now: c.now, mono: c.monoFn, uptime: x.uptime || (() => c.mono / 1000), fs: x.fs, pid: x.pid, route: x.route,
         memoryUsage: x.mem || (() => ({ rss: 64 * MIB, heapUsed: 0, external: 0 })),        // this process holds every pack: the car's rss is another
         packOpen: x.realPack ? undefined : x.packOpen || (x.base ? () => ({ has: () => true, json: () => x.base }) : () => ({ has: () => false, json: () => ({}) })) });
     return { cams, c, log, hub, pos, settings, up };
@@ -1723,6 +1730,29 @@ async function checkFiles(srv) {
     x5.cams.start();
     await waitFor(() => !x5.cams.loading && !x5.cams.serverLoading, 8000);
     ok(seen && !fs.existsSync(path.join(x5dir, 'cams', '.loading')) && x5.cams.view().data.src === 'server', '11 .loading there during the load\'s turns, gone after it');
+    // 0.45.3: the app ended during those turns: an ordinary end (0) takes .loading along and the next start loads the pack; an error's exit
+    // (1) or none at all (a kill) leaves it: that pack stays out. An ordinary end after a crash was found leaves the mark too
+    const big = srvPack(20000, 26), ends = [];
+    for (const code of [0, 1, undefined]) {
+        const ed = tmpDir('ended'), ec = path.join(ed, 'cams');
+        fs.mkdirSync(ec);
+        fs.writeFileSync(path.join(ec, 'pack.json.gz'), big.gz); fs.writeFileSync(path.join(ec, 'pack.json'), PJ(big));
+        const e1 = mkCams({ dataDir: ed, base: baseRS() });
+        let during = false;
+        const real = e1.cams._scan;
+        e1.cams._scan = function (src, o, cb) { real.call(this, src, o, () => {}); setImmediate(() => { during = this.serverLoading && fs.existsSync(path.join(ec, '.loading')); this.stop(code); }); };
+        e1.cams.start();
+        await waitFor(() => e1.cams.stopped, 8000);
+        const left = fs.existsSync(path.join(ec, '.loading'));
+        const e2 = mkCams({ dataDir: ed, base: baseRS() });
+        e2.cams.start();
+        await waitFor(() => !e2.cams.loading && !e2.cams.serverLoading, 8000);
+        ends.push([during, left, e2.cams.view().data.src]);
+        e2.cams.stop(0);
+        ends[ends.length - 1].push(fs.existsSync(path.join(ec, '.loading')));
+    }
+    ok(J(ends) === J([[true, false, 'server', false], [true, true, 'base', true], [true, true, 'base', true]]),
+        '11 ended while the pack is read: an ordinary end leaves no .loading and the next start has the pack; an error\'s exit or a kill keeps it out', J(ends));
     h = await camsLink(srv, { base: baseRS(), start: false, prep: (s) => { s.packs = { europe: pk }; } });
     fs.mkdirSync(path.join(h.dir, 'cams'));
     fs.writeFileSync(path.join(h.dir, 'cams', 'pack.json.gz'), pk.gz); fs.writeFileSync(path.join(h.dir, 'cams', 'pack.json'), PJ(pk, { checked: Date.UTC(2026, 11, 16) }));
@@ -1855,6 +1885,24 @@ async function checkPosition() {
     pe.pos.want(true);
     await advance(pe, 20000);
     ok(p.pos.view().state === 'absent' && pe.pos.view().state === 'error', '12 neither interface in the unit\'s config: absent; both failing: error', p.pos.view().state + ' ' + pe.pos.view().state);
+    // 0.45.3: the app ended while the two are being subscribed (16 s after the start): an ordinary end (0) takes the breaker along, the next
+    // start watches; an error's exit, a kill and an end 10 s later leave it
+    const ends = [];
+    for (const e of [[16000, 0], [28000, 0], [16000, 1], [16000, undefined]]) {
+        const a = mkPos({ behave: { [IF.POS]: 'never' } });
+        a.pos.want(true);
+        await advance(a, e[0]);
+        const file = path.join(a.dataDir, '.cams-poswatch'), there = fs.existsSync(file);
+        a.pos.stop(e[1]);
+        const b = mkPos({ dataDir: a.dataDir });
+        b.pos.want(true);
+        ends.push([there, fs.existsSync(file), b.pos.view().state]);
+        b.pos.stop(0);
+    }
+    const mainText = fs.readFileSync(path.join(__dirname, '..', 'apps', 'cat_clusters', 'main.js'), 'utf8');
+    ok(J(ends) === J([[true, false, 'waiting'], [true, true, 'skipped'], [true, true, 'skipped'], [true, true, 'skipped']]) &&
+        ['ps', 'sig', 'rec', 'cm'].every((n) => mainText.indexOf("process.on('exit', (code) => { try { " + n + '.stop(code); }') >= 0),
+        '12 ended while the watches are being made: an ordinary end leaves no breaker (main.js hands every stop the exit code); later, an error or a kill: skipped next time', J(ends));
     // hung: the breaker stays; the next start (any version) skips
     p = mkPos({ behave: { [IF.POS]: 'never' } });
     p.pos.want(true);
@@ -2943,6 +2991,167 @@ function checkRouteCams() {
     ok(v.counts.routeDrop >= 1 && /route-drop/.test(drop.ev) && drop.x.cams.matcher.counts.routeDrop === v.counts.routeDrop, '19 R11 a route-drop through Cams: view().counts.routeDrop ' + v.counts.routeDrop, drop.ev + ' ' + J(v.counts));
 }
 
+/* ---------------- 21. (0.45.3) what the hunt for defects found ---------------- */
+
+/** The metres before the camera at sc at which it was last shown ahead (null: never). */
+function lastAhead(r, sc) { const a = r.samples.filter((x) => x.cam && x.cam.phase === 'ahead' && x.s <= sc); return a.length ? Math.round(sc - a[a.length - 1].s) : null; }
+/** v0 to v1 km/h at a m/s2, in steps of 50 ms. */
+function braking(v0, v1, a) { const out = []; for (let v = v0 / 3.6; v > v1 / 3.6; v -= a * 0.05) out.push(line(v * 0.05, v * 3.6)); return out; }
+
+function checkBends() {
+    // A: the heading swings off the road for a moment: the camera behind the bend is taken again and passed
+    const bends = [];
+    const one = (what, segs, tail, d, v, hz) => {
+        const p = path2(segs.concat([line(tail, v)])), sc = p.len - tail + d, c = onPath(p, sc);
+        const r = drive2(storeOf([cam(c.x, c.y, { bearing: Math.round(c.h) % 360, maxspeed: v })]), p, { navHz: hz });
+        const last = lastAhead(r, sc);
+        if (last === null || last > (hz === 1 ? 25 : 20) || !/passed$/.test(names(r))) bends.push(what + ' ' + d + ' m, ' + hz + ' Hz: last at ' + last + ' m, ' + evStr(r));
+    };
+    const arc = (deg, R, kmh) => ({ arc: Math.abs(deg) * D2R * R, R, dir: Math.sign(deg), kmh });
+    [[60, 5], [100, 5], [150, 5], [200, 5], [150, 1], [200, 1]].forEach((x) => one('a roundabout straight on', [line(1000, 50), line(20, 30), arc(50, 15, 25), arc(-100, 20, 25), arc(50, 15, 25)], 600, x[0], 50, x[1]));
+    [[20, 50], [30, 120], [45, 120]].forEach((x) => one('an S-bend of ' + x[0] + ' deg', [line(1000, 80), arc(-x[0], 150, 70), arc(2 * x[0], 150, 70), arc(-x[0], 150, 70)], 800, x[1], 80, 5));
+    ok(!bends.length, '21 A a camera behind a roundabout (60-200 m) or an S-bend (R 150): taken again, shown to the last 20 m (25 at one fix a second), passed', bends.join(' | '));
+    // ... but not one the car has left: a turn off 120 m before it, a U-turn, a road that bears off
+    const away = drive2(storeOf([cam(1500, 0, { bearing: 90 })]), path2([line(1380, 50), turnArc(90), line(1500, 50)]));
+    const back = drive2(storeOf([cam(1500, 0, { bearing: 90 })]), path2([line(1300, 50), { turn: 180 }, line(1200, 50)]));
+    const fork = drive2(storeOf([cam(1500, 0, { bearing: 90 })]), path2([line(1200, 50), arc(30, 200, 50), line(900, 50)]));
+    ok(names(away) === 'acquire lost' && names(back) === 'acquire lost' && /^acquire (lost|parallel)$/.test(names(fork)), '21 A a turn off 120 m before the camera, a U-turn, a road that bears off by 30 deg 300 m before it: lost once, not taken again',
+        [away, back, fork].map(evStr).join(' | '));
+    // braking: the lead of the speed now is no reason to drop what was announced
+    const br = [];
+    [[160, 40, 7], [180, 60, 6], [200, 40, 5.5]].forEach((x) => {
+        const L = Math.min(1000, x[0] / 3.6 * 15), sc = 3000;
+        const p = path2([line(sc - L + x[0] / 3.6, x[0])].concat(braking(x[0], x[1], x[2]), [line(L + 300, x[1])]));
+        const r = drive2(storeOf([cam(sc, -4, { bearing: 90, maxspeed: 80 })]), p, { navHz: 5 });
+        if (names(r) !== 'acquire passed') br.push(x.join('/') + ': ' + evStr(r));
+        const z = drive2(storeOf([cam(sc, 0, { type: 'zone', bearing: 90, len: 500, country: 'FR', maxspeed: 80 })]), p, { mode: FRZ, navHz: 5 });
+        if (!/^zone-ahead zone-in/.test(names(z))) br.push('zone ' + x.join('/') + ': ' + evStr(z));
+    });
+    ok(!br.length, '21 A braking 160 to 40, 180 to 60, 200 to 40 km/h right after the warning: a camera and a zone stay ahead to the end', br.join(' | '));
+}
+
+/** A car that can sleep: mkCams with /proc/uptime; sleep(ms): the wall clock and the uptime go on, mono stands; kmh of the sec slot by the clock. */
+function sleeper(recs) {
+    const c = vclock(), z = { slept: 0 };
+    const x = mkCams({ base: baseOf(recs), clock: c, uptime: () => (c.mono + z.slept) / 1000 + 500 });
+    x.cams.start();
+    z.x = x;
+    z.now = () => c.mono + z.slept;
+    z.sleep = (ms) => { c.wall += ms; z.slept += ms; };
+    z.sec = () => x.cams.status().sec;
+    z.ev = () => x.cams.matcher.events.map((e) => e.e).join(' ');
+    return z;
+}
+function checkSleep() {
+    const e1 = toLL(31000, 0), sect = () => cam(1000, 0, { type: 'average_section', bearing: 90, maxspeed: 130, section: { end_lat: r6(e1[0]), end_lon: r6(e1[1]), len_m: 30000 } });
+    // 10 km at 120, 40 min of rest, 15 km at 170 km/h: how (z) the rest goes
+    const go = (rest) => {
+        const z = sleeper([sect()]);
+        driveCams(z.x, path2([line(1020, 120)]));
+        const t0 = z.now();
+        driveCams(z.x, path2([line(10000, 120), { stop: 30000 }], 90, 1020, 0));
+        rest(z);
+        driveCams(z.x, path2([line(15000, 170)], 90, 11020, 0));
+        return { avg: z.sec() && z.sec().avg, own: Math.round(25000 / ((z.now() - t0) / 1000) * 3.6), since: z.sec() && z.sec().sinceS };
+    };
+    const M40 = 2400000;
+    const awake = go((z) => driveCams(z.x, path2([{ stop: M40 }], 90, 11020, 0))), asleep = go((z) => z.sleep(M40)), set = go((z) => { z.x.c.wall += M40; }), back = go((z) => { z.x.c.wall -= M40; });
+    ok([awake, asleep].every((r) => r.avg !== null && Math.abs(r.avg - r.own) <= 1 && r.own < 40), '21 B 40 minutes of rest inside a section, the head unit awake or asleep: the average is the car\'s own', J([awake, asleep]));
+    ok([set, back].every((r) => r.avg !== null && Math.abs(r.avg - r.own) <= 2 && r.own > 100), '21 B ... the clock set 40 minutes on or back inside it (no sleep by /proc/uptime): nothing added', J([set, back]));
+    // a toll ticket: a rest counts and ends nothing (awake it does not either); a night does
+    const toll = (ms) => {
+        const z = sleeper([]);
+        z.x.cams.store = ticketStore(); z.x.cams.matcher.setStore(z.x.cams.store); z.x.cams._modes();
+        driveCams(z.x, path2([line(1300, 40), { turn: 90 }, line(300, 60), { turn: -90 }, line(3000, 135)], 90, 0, 300));
+        const T = z.x.cams.matcher.ticket, a = z.sec();
+        z.sleep(ms);
+        driveCams(z.x, path2([line(3000, 135)], 90, 4300, 0));
+        return { t0: T && T.t0, a: a && a.avg, b: z.sec() && z.sec().avg, ev: z.ev() };
+    };
+    const rest = toll(3600000), night = toll(9 * 3600000);
+    ok(rest.a > 100 && rest.b > 0 && rest.b < 10 && rest.ev === 'sec-in' && night.b === null && night.ev === 'sec-in sec-noend', '21 B a toll ticket: an hour asleep is in its average, a night asleep ends it (4 h)', J([rest, night]));
+    // C: off and on: no odometer meanwhile
+    const z = sleeper([]);
+    z.x.cams.store = ticketStore(); z.x.cams.matcher.setStore(z.x.cams.store); z.x.cams._modes();
+    driveCams(z.x, path2([line(1300, 40), { turn: 90 }, line(300, 60), { turn: -90 }, line(3000, 145)], 90, 0, 300));
+    const had = z.sec() && z.sec().avg;
+    z.x.settings.set('camsOn', false);
+    driveCams(z.x, path2([line(3000, 145)], 90, 4300, 0));
+    z.x.settings.set('camsOn', true);
+    driveCams(z.x, path2([line(3000, 145)], 90, 7300, 0));
+    ok(had > 100 && z.sec() === null && z.x.cams.matcher.ticket === null, '21 C the cameras off for 3 km inside a toll ticket and on again: no ticket, no average of the time alone', J([had, z.sec()]));
+}
+
+function checkSections() {
+    const sect = (x, y, ex, ey, len, o) => { const e = toLL(ex, ey); return cam(x, y, Object.assign({ type: 'average_section', bearing: 90, maxspeed: 100, section: { end_lat: r6(e[0]), end_lon: r6(e[1]), len_m: len } }, o || {})); };
+    const inTo = (r) => { const a = r.samples.filter((x) => x.sec && x.sec.phase === 'in'); return a.length ? a[a.length - 1].s : null; };
+    // D: the end is at 6 000 m
+    const v = 30, at6 = 1000 + 6000 / v * 1000, p = path2([line(11000, v * 3.6)]);
+    const ends = [['no fix for 4 s at the end', 0, [[at6 - 2000, at6 + 2000]]], ['a 2 km tunnel over the end', 0, [[at6 - 34000, at6 + 33000]]], ['its point 65 m off the road', 65, []], ['its point 100 m off the road', -100, []]].map((x) => {
+        const r = drive2(storeOf([sect(1000, 0, 6000, x[1], 5000)]), p, { gaps: x[2] });
+        return [x[0], names(r), Math.round(inTo(r) - 6000)];
+    });
+    ok(ends.every((x, i) => x[1] === 'acquire sec-in sec-done' && x[2] <= (i === 1 ? 1000 : 150)), '21 D a section whose end was passed without a fix or beside its point: over at the next fixes, or 150 m on (its card stood for 2 km)', J(ends));
+    // its length too short by 20 % (a straight line), the end ahead all along: in to its end
+    let r = drive2(storeOf([sect(1000, 0, 6000, 0, 4000)]), p);
+    ok(names(r) === 'acquire sec-in sec-done' && Math.abs(inTo(r) - 6000) < 30, '21 D a length given 20 % too short: the card stays to the end point', evStr(r) + ' ' + inTo(r));
+    // round a valley: first 90 deg away from its end
+    const seg = [line(1000, 80), turnArc(-90, 60), line(2500, 80), { arc: 471, R: 300, dir: 1, kmh: 80 }, line(1500, 80), { arc: 471, R: 300, dir: 1, kmh: 80 }, line(2500, 80), turnArc(-90, 60), line(1000, 80)];
+    const pv = path2(seg), ev = onPath(pv, pv.len - 500);
+    r = drive2(storeOf([sect(500, 0, ev.x, ev.y, Math.round(pv.len - 1000))]), pv);
+    ok(names(r) === 'acquire sec-in sec-done' && Math.abs(inTo(r) - (pv.len - 500)) < 30, '21 D a section round a valley, first away from its end: in to its end', evStr(r));
+    // left by an exit 2 km into 10: over 60 s after the car is farther off than what is left
+    r = drive2(storeOf([sect(1000, 0, 11000, 0, 10000)]), path2([line(3000, 100), turnArc(90), line(6000, 60)]));
+    const left = first(r, 'sec-left');
+    ok(names(r) === 'acquire sec-in sec-left' && left.s < 3000 + 2850, '21 D a section left by an exit: over 2.8 km on, where it was before', evStr(r) + ' at ' + (left && Math.round(left.s)));
+    // E: another camera held as the start is passed
+    const pairs = [];
+    [[3, true, 5], [10, true, 5], [18, true, 5], [10, true, 1], [10, false, 3]].forEach((x) => {
+        const q = drive2(storeOf([cam(1000, 0, { bearing: 90, bidir: x[1] }), sect(1000 + x[0], 0, 6000, 0, 5000 - x[0])]), path2([line(7000, 110)]), { navHz: x[2] });
+        const i = first(q, 'sec-in');
+        if (names(q).replace('acquire passed acquire', 'acquire passed') !== 'acquire passed sec-in sec-done' || i.s > 1000 + x[0] + 60) pairs.push(x.join('/') + ': ' + evStr(q));
+    });
+    ok(!pairs.length, '21 E a camera (both ways or not) 3-18 m before a section\'s start: passed, the section entered within 60 m, done', pairs.join(' | '));
+    r = drive2(storeOf([cam(1000, 0, { bearing: 90, bidir: true }), sect(1040, 0, 6000, 0, 4960)]), path2([line(1005, 50), turnArc(90), line(2000, 50)]), { navHz: 5 });
+    const r2 = drive2(storeOf([cam(1000, 0, { bearing: 90, bidir: true }), sect(1010, 45, 6000, 45, 5000)]), path2([line(3000, 80)]), { navHz: 5 });
+    ok(!/sec-in/.test(names(r) + names(r2)), '21 E a turn off between the two, a start on a road 45 m aside: not entered', evStr(r) + ' | ' + evStr(r2));
+    // a new base 1 km into a section 20 km long, 11 minutes of it left: taken after its end
+    const recs = [sect(1000, 0, 21000, 0, 20000)];
+    const x = mkCams({ base: baseOf(recs) });
+    x.cams.start();
+    driveCams(x, path2([line(2000, 100)]));
+    x.cams._offer(storeOf(recs), 'server');
+    const sm = driveCams(x, path2([line(19500, 100)], 90, 2000, 0));
+    const lastIn = sm.filter((q) => q.st.sec && q.st.sec.phase === 'in').pop();
+    ok(lastIn && Math.abs(2000 + lastIn.s - 21000) < 30 && x.cams.src === 'server' && x.log.lines.filter((l) => /swap waited/.test(l)).length === 1, '21 D a new base inside a section of over 10 minutes: the card stays to its end, then the swap',
+        J([lastIn && Math.round(lastIn.s), x.cams.src]) + x.log.lines.filter((l) => /swap/.test(l)).join());
+}
+
+function checkGaps() {
+    // F: no fix from 1 000 to 1 800 m, the camera 200 m after that
+    const jam = [22, 18, 12].map((v) => {
+        const p = path2([line(1000, 60), line(750, v), line(1500, 60)]), t0 = 1000 + 60000, t1 = t0 + 750 / v * 3600 + 3000;
+        const r = drive2(storeOf([cam(2000, -4, { bearing: 90 })]), p, { gaps: [[t0, t1]] });
+        const up = r.samples.filter((x) => x.t >= t1 && x.s <= 2000 && x.cam && x.cam.phase === 'ahead').length / 3;
+        return [v, Math.round((t1 - t0) / 1000), Math.round(up), evStr(r)];
+    });
+    ok(jam.every((x) => x[1] > 120 && x[2] >= 10 && /passed/.test(x[3])), '21 F over 120 s without a fix in an 800 m tunnel: the camera 200 m after it is warned of for 10 s and passed', J(jam));
+    // the last fix before a gap of 3 km: 70 m aside, or its heading 80 deg off; at 1 330 m, the camera at 1 500
+    const aside = [[70, 0], [0, 80], [0, 0]].map((x) => {
+        const m = new Matcher({ store: storeOf([cam(1500, -4, { bearing: 90 })]), mode: () => 'warn', mobileOk: () => true, lht: () => false });
+        let gone = null;
+        for (let t = 1000, s = 0; s < 4000; t += 100, s += 2.5) {
+            m.speed(90, t);
+            if (s <= 1330 && s % 25 === 5) { const bad = s === 1330, ll = toLL(s, bad ? x[0] : 0); m.fix({ t, lat: ll[0], lon: ll[1], hdg: 90 + (bad ? x[1] : 0), hdgSrc: 'nav' }); }
+            if (t % 200 === 0 && m.busy(t)) m.tick(t);
+            if (m.state(t).cam && m.state(t).cam.phase === 'ahead') gone = s;
+        }
+        return [Math.round(gone - 1500), m.events.map((e) => e.e).join(' '), m.counts.passed];
+    });
+    ok(aside.every((x, i) => x[0] >= 0 && x[0] <= 25 && x[1] === (i === 2 ? 'acquire passed' : 'acquire lost') && x[2] === (i === 2 ? 1 : 0)),
+        '21 F the last fix before a tunnel 70 m aside or turned 80 deg: the card ends at the camera (no pass counted), as with a good one', J(aside));
+}
+
 /* ---------------- main ---------------- */
 
 async function main() {
@@ -2963,6 +3172,10 @@ async function main() {
         checkReviewMatch();
         checkRouteGate();
         checkRouteCams();
+        checkBends();
+        checkSleep();
+        checkSections();
+        checkGaps();
         PKI = testPki.make({ host: HOST });
         if (!PKI) ok(false, '10 the certificates (tools/lib/test_pki.js): ' + testPki.why + ' (TEST_PKI_DIR=DIR made by node tools/lib/test_pki.js --out DIR)');
         else {

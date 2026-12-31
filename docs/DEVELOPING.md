@@ -189,6 +189,8 @@ none does it for the first time on the road, and that one which did it does not 
 - **Without it nothing of ours is drawn**: an engine is not made when the guard did not start.
 - **The sign of a restart is the display service going** (`unavailable` on a target that had been there). The connections stay open then, for
   seconds, and are closed by the renderer later; a closed connection alone is the renderer, not the cluster.
+- **`idle` hides it**: of a target that nobody has content for cluster-render says `idle`, also while the display service is away, and
+  `unavailable` as soon as somebody wants it. So `unavailable` after `idle` is a service not there yet, as at a switch-on (hud.js, `displayUp`).
 - **Which themes need no trial** is `shared/theme_load.js`, made by `tools/theme_load.js` from what the engine really sends. Run it after any
   change of a theme or a shader and commit the table (`theme_guard_check` fails on a stale one). A "yes" is a theme of its list RAN whose
   shaders are those that ran on a car; a theme that has run since gets its line there (`--srcs`).
@@ -204,6 +206,9 @@ none does it for the first time on the road, and that one which did it does not 
   been up for a minute. Once in `GRACE_MS` for a theme (`_grace`). A theme younger than a minute under the car's own switching is held, not refused.
   When the head unit took the picture first there is no verdict on an old one, and a young one that had passed comes back once in `GRACE_MS`; the phone's map leaving makes no
   theme young, unless it has another layout for the map (M) and goes up anew.
+- **After a loss without a verdict** cluster-render lets the apps back one at a time and closes our connections for that, up to two minutes later: the first close of
+  each engine is a part of that loss (`_turn`), the second one is judged. Times that a night must not shrink go by `/proc/uptime` (`_gap`): the steady clock stands in a sleep.
+- **A layer that cluster-render refuses** comes as `error` with op `layer`, whatever its kind: the end of a trial, and of a theme that stands on it (hud.js `VITAL`).
 - What a car passed or refused is in `<data>/guard/state.json`, with the fingerprint of the theme: a changed theme is a new one.
 - The page's words are in `shared/page_guard.js`. They say what was seen, and no more.
 
@@ -309,7 +314,8 @@ left out and never stops the engines.
 - `shared/sig_probe.js` (SigProbe) with `shared/lazy_watch.js` (LazyWatch): a field is watched only when
   `hub.loadConfig(iface)` has it. The new `_optional` interfaces (Light, VehicleStabilizationManagement) are watched
   15 s after `start()` and after every watch the hub began has settled, with the breaker `data/.sig-newwatch` (the app
-  version) written before they are queued and removed once they settle: an init that never ends is left out on the
+  version) written before they are queued and removed once they settle, or when the app ends in the ordinary way
+  (exit code 0) within 10 s of it: an init that never ends is left out on the
   next starts until the page's «Проверить снова» or another version; a breaker that cannot be written keeps them out
   of that start too. The engines hand it their drives (`hud.js`
   `_trip` -> `onDrive`); the page's developer details show `rows()` in the «Сигналы» tab. Its log lines start with
@@ -321,7 +327,7 @@ node tools/runs_check.js         # the timer on synthetic drives (rates, bursts,
                                  # samples, sleeps, the wall clock moved)
 node tools/sig_check.js          # every sig line and limit, the lazy group and its breaker; I3 / I6: main.js itself
                                  # with both engines, the timer and the probe on a 23-minute test drive
-node kit/tools/test_settings.js  # the kit's settings store: torn, empty and missing files, a full disk, the write order
+node kit/tools/test_settings.js  # the kit's settings store: torn, empty and missing files, a full disk, the write order and the tries again
 ```
 
 ## Layouts

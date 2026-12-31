@@ -48,7 +48,8 @@
  *
  * The renderer alone going away (its sockets close) restarts no cluster. It counts within WINDOW_MS of a change, or twice in TWICE_MS; not
  * when it came back as another version (an update), when only one engine's connections closed (whatever restarts closes them all), or, for a
- * theme older than that, when the car switched. The verdict waits for its return; until then nothing is sent again.
+ * theme older than that, when the car switched; nor the first time in TURN_MS after a loss without a verdict (_turn). The verdict waits for its
+ * return; until then nothing is sent again.
  *
  * On the card, <data>/guard/: state.json { v, hold, no, ok, doubt, parts, calm }, written whole and synced at a loss before anything else is
  * done; up.json, the theme put up less than LIVED_MS ago. Found at the start, the app died there: with a strike of cluster-render's against us
@@ -84,6 +85,7 @@ const GRACE_MS = 7 * 86400000;        // a theme has the benefit of the doubt on
 const CLOCK = 1.7e12;                 // the head unit's clock is set: before it no time is known
 const BARE_MS = 20000;                // a theme is up this long in P, without what it never had here, before that joins it (may)
 const WITH_MS = 30000;                // ... and in a trial it has that for this long
+const TURN_MS = 120000;               // this long after an excused loss cluster-render may close our connections, to let the apps back one at a time
 const FRESH_MS = 5000;                // a sign that the car is on, not older
 const TICK_MS = 250, WATCH_MS = 1000, RETRY_MS = 30000, FILE_MS = 5000;
 const CURRENT = '/var/opt/cluster-render/current';      // the installed version: a link, another one after an update
@@ -119,7 +121,7 @@ class ThemeGuard {
         this.marks = {};                 // t -> { name, fp, trial }, as up.json has it
         this.trial = null;               // { t, key, name, fp, at, up, dark, demo, plate }
         this.last = null;                // what the last trial came to: { t, name, code (null: passed, 'left'), at, seen }
-        this.incident = null;            // the last loss: { at, soft, undo }
+        this.incident = null;            // the last loss: { at, up, soft, undo, was: { t: the theme up then }, free: no verdict stands, turn: { t: _turn had it } }
         this.soft = null;                // { at, ok }: the last verdict while it may still be taken back at a start (FIRM_MS)
         this.sig = null;
         this.quiet = false;              // a choice being written by us
@@ -391,6 +393,10 @@ class ThemeGuard {
         if (h.vstate.hold() || mono() - h.ownHoldAt < HOLD_MS) return 'the car switched';
         return h.vstate.state === undefined && !this._runs() ? 'no sign that the car is on' : null;
     }
+    /** Seconds since the head unit started, its sleep included, or null (no such file: a bench). The steady clock stands while it sleeps. */
+    _uptime() { try { const v = parseFloat(String(this.fs.readFileSync('/proc/uptime', 'utf8'))); return isNum(v) && v >= 0 ? v : null; } catch (e) { return null; } }
+    /** ms since x { at, up }, a sleep included. */
+    _gap(x) { const up = this._uptime(), ms = mono() - x.at; return isNum(up) && isNum(x.up) ? Math.max(ms, (up - x.up) * 1000) : ms; }
     /** The engine runs or the car moves, by samples not older than FRESH_MS. */
     _runs() {
         const h = SIDES.map((t) => this.side[t].h).find(Boolean), car = h && h.demo && h.demo.real, now = mono();
@@ -466,11 +472,16 @@ class ThemeGuard {
         sides.forEach((s) => {
             if (s.hold && s.hold.why === 'lost') { /* an earlier loss holds it: that one's word stands, whatever becomes of this one */ } else if (lost) { const x = bad.find((b) => b[0] === s) || (bad.length ? null : ask.find((b) => b[0] === s)); s.hold = { why: 'lost', name: x ? x[1] : up(s), code, wall, other: !x }; } else if (up(s) && !s.hold) {
                 s.hold = { why: 'wait', kind: 'car', name: s.name, until: now + CAR_MS };
+            } else if (s.hold && s.hold.kind === 'renderer') {
+                // it waited for the renderer's return and that one's verdict (closed): this loss was the verdict, back() knows of nothing any more
+                s.hold = { why: 'wait', kind: 'car', name: s.hold.name, until: now + CAR_MS };
             }
             s.lost = null; s.ask = null;
         });
         if (lost) this._alarm();
-        this.incident = { at: now, wall, soft: lost && !shut && !young && !this._runs() ? now + SOFT_MS : 0, undo };
+        const was = {};
+        sides.forEach((s) => { if (up(s)) was[s.t] = s.name; });
+        this.incident = { at: now, up: this._uptime(), wall, was, free: !lost, turn: {}, soft: lost && !shut && !young && !this._runs() ? now + SOFT_MS : 0, undo };
         this._say('warn', what + ': ' + facts + '; ' + (bad.length ? 'refused: ' + bad.map(label).join(', ') : lost ? car + ', a doubt: ' + ask.map(label).join(', ') + ' until a press in P' : 'no verdict: ' + car));
         const ownBad = bad.filter((x) => OWN.test(x[1]));
         bad.forEach((x) => this._refuse(x[0].t, x[1], x[2], 'lost', wall));
@@ -515,10 +526,20 @@ class ThemeGuard {
             if (!s.name || !h.guardUp() || s.hold) return;
             this._look(s, now);
             const recent = now - this._changedAt(s) < WINDOW_MS || this.trialName(t) === s.name || OWN.test(s.name);        // an own one: at the first loss, however old
-            s.lost = { at: now, name: s.name, fp: s.fp, recent, size: h.size.join(), car: this._car(), ages: 'put up ' + secs(now - s.putAt) + ' ago, recoloured ' + secs(now - s.lookAt) + ', map ' + (s.map ? 'in' : 'out') + ' ' + secs(now - s.mapAt) };
+            s.lost = { at: now, name: s.name, fp: s.fp, recent, size: h.size.join(), car: this._car(), turn: this._turn(s), ages: 'put up ' + secs(now - s.putAt) + ' ago, recoloured ' + secs(now - s.lookAt) + ', map ' + (s.map ? 'in' : 'out') + ' ' + secs(now - s.mapAt) };
             // its layers would be sent again by themselves as the renderer comes back
             if (recent) { s.hold = { why: 'wait', kind: 'renderer', name: s.name, until: Infinity }; h.guardDown(); this._clock(); this._changed(); }
         });
+    }
+    /**
+     * After a loss cluster-render closes every connection but the first app's as the display is back, and lets the apps in one at a time. Of a loss
+     * that was excused this is a part: once for each engine, and only of the theme that was up then. One on trial has no excuse here either.
+     */
+    _turn(s) {
+        const i = this.incident;
+        if (!i || !i.free || i.turn[s.t] || i.was[s.t] !== s.name || this._gap(i) > TURN_MS || this.trialName(s.t) === s.name || (s.t === 'panel' && this._ownTrial() === s.name)) return false;
+        i.turn[s.t] = true;
+        return true;
     }
     /** ... and is there again. Before the engine draws. */
     back(t) {
@@ -533,10 +554,10 @@ class ThemeGuard {
             const moved = was !== null && sig !== was;
             if (!g) { if (!o.lost) this.sig = sig; return; }
             const alone = !!(o.h && o.h.client.ready && Math.abs(o.closedAt - g.at) > SAME_MS);
-            const why = (!g.recent && g.car) || (moved ? 'another version of it' : h.size.join() !== g.size ? 'the display has another size' : null);
+            const why = (g.turn ? 'its apps come back one at a time after the loss before' : null) || (!g.recent && g.car) || (moved ? 'another version of it' : h.size.join() !== g.size ? 'the display has another size' : null);
             if (!o.lost) this.sig = sig;
             const counts = !why && !alone;              // a cluster that restarts, and a renderer that dies, close them all
-            if (counts) s.hits = s.hits.filter((x) => now - x < TWICE_MS).concat([now]);
+            if (counts) s.hits = s.hits.filter((x) => this._gap(x) < TWICE_MS).concat([{ at: now, up: this._uptime() }]);
             const bad = counts && (g.recent || s.hits.length > 1);
             s.look5 = now + SAME_MS;                    // is the display there at all? (_tick)
             this._say(bad ? 'warn' : 'info', 'the renderer went away and came back after ' + secs(now - g.at) + ': ' + t + ': ' + g.name + ' (' + (g.fp || 'own') + ') ' + g.ages + '; ' + (bad ? 'refused' : 'no verdict: ' + (why || (alone ? 'it closed this one alone' : 'the first time in ten minutes'))) + '; app ' + this.version);
@@ -561,7 +582,7 @@ class ThemeGuard {
         this._safe('the car', () => {
             const i = this.incident, s = this.side[t], now = mono();
             if (!i || !i.soft || !s || !s.h || !s.h.vstate.hold() || now > i.soft) return;
-            i.soft = 0; i.firm = 0; this.soft = null;
+            i.soft = 0; i.firm = 0; i.free = true; this.soft = null;
             this.no = i.undo.no; this.ok = i.undo.ok; this.parts = i.undo.parts;
             SIDES.forEach((x) => { const h = this.side[x].hold; if (h && h.why === 'lost' && h.wall === i.wall) this.side[x].hold = { why: 'wait', kind: 'car', name: h.name, until: now + CAR_MS }; });
             if (this.last && this.last.code === 'lost') this.last.code = 'left';
@@ -742,8 +763,15 @@ class ThemeGuard {
         if (i && i.firm && now > i.firm) { i.firm = 0; this.soft = null; this._save(); }
         if (i && i.soft && now > i.soft) { i.soft = 0; i.undo.own.forEach((id) => this._safe('own', () => this.side.panel.h._ownBroke(id, 'link'))); this._changed(); }
         if (this.unsaved && now - this.triedAt > RETRY_MS && !this._save()) {
-            SIDES.forEach((t) => { const m = this.marks[t]; if (m && (this.no[t + ':' + m.name] || this.side[t].name !== m.name)) this._markOff(t); });
-            this._redraw();
+            SIDES.forEach((t) => {
+                const s = this.side[t], m = this.marks[t];
+                if (m && (this.no[t + ':' + m.name] || s.name !== m.name)) this._markOff(t);
+                // up since the card was full, and its mark never got there
+                else if (!m && s.name && s.fp && !s.lived.has(s.name + s.fp)) this._markOn(t, { name: s.name, fp: s.fp, trial: false, again: s.died === s.name });
+            });
+            // drawn anew only where something else may be up now ('full' is over): taking the same theme down and up again is a blink on the road
+            SIDES.filter((t) => this.side[t].h && this._safe('what is due', () => this.side[t].h.guardDue(), true)).forEach((t) => this._redraw(t));
+            this._changed();
         }
         SIDES.forEach((t) => {
             const s = this.side[t], h = s.h;

@@ -324,7 +324,7 @@ function startEngines(base) {
             LazyWatch: require('./lazy_watch'), RecSignals: require('./rec_signals'), parked });
         if (position.broken) { base.log.error('[cams] the position service failed to start'); position = null; } else {
             const ps = position;
-            process.on('exit', () => { try { ps.stop(); } catch (err) { /* exiting anyway */ } });
+            process.on('exit', (code) => { try { ps.stop(code); } catch (err) { /* exiting anyway */ } });
         }
     } catch (err) {
         base.log.error('[cams] the position service failed to start: ' + (err && err.stack || err));
@@ -440,7 +440,7 @@ function startEngines(base) {
         try {
             probe.start();
             const sig = probe;
-            process.on('exit', () => { try { sig.stop(); } catch (err) { /* exiting anyway */ } });
+            process.on('exit', (code) => { try { sig.stop(code); } catch (err) { /* exiting anyway */ } });
         } catch (err) {
             base.log.error('[sig] signal probe failed to start: ' + (err && err.stack || err));
             // onDrive stays (the cameras' display): its call to the probe goes quiet by itself
@@ -508,7 +508,7 @@ function startEngines(base) {
         try {
             recorder.start();
             const rec = recorder;
-            process.on('exit', () => { try { rec.stop(); } catch (err) { /* exiting anyway */ } });
+            process.on('exit', (code) => { try { rec.stop(code); } catch (err) { /* exiting anyway */ } });
         } catch (err) {
             base.log.error('[rec] recorder failed to start: ' + (err && err.stack || err));
             engines.forEach((en) => { if (en.hud) en.hud.recHooks = null; });
@@ -534,7 +534,7 @@ function startEngines(base) {
         try {
             cams.start();
             const cm = cams;
-            process.on('exit', () => { try { cm.stop(); } catch (err) { /* exiting anyway */ } });
+            process.on('exit', (code) => { try { cm.stop(code); } catch (err) { /* exiting anyway */ } });
         } catch (err) {
             base.log.error('[cams] the camera service failed to start: ' + (err && err.stack || err));
             if (camsShow) camsShow.cams = null;

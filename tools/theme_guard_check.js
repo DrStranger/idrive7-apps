@@ -26,6 +26,12 @@
  *      speed, the settings key of the car's own drive mode; a slot behind other content, a message that stays listed, a theme that fails as the drive begins
  *  12  two kinds of loss: a theme just put up on the road, the renderer gone seconds later and back after a while; one that was up for minutes as
  *      the head unit took everything down, the app too
+ *  16  no false verdict (0.45.3), and beside each case the crash most like it, which still is one: a switch-on with the display service late
+ *  17  the same: cluster-render lets the apps back one at a time after a loss that was excused; the display goes while
+ *      one engine waits for the renderer
+ *  18  the same: a night between two ends of the renderer
+ *  19  a card that has room again: nothing is drawn anew that is up already
+ *  20  a layer that cluster-render refuses ends a trial
  */
 const fs = require('fs');
 const os = require('os');
@@ -73,6 +79,31 @@ class Display {
             this.set(t, 'shown');
             const v = this.heavy[x.name], ms = typeof v === 'function' ? v(h) : v;          // a function: heavy with the map in, say
             if (ms !== undefined && now - x.at >= ms) { this.fall(t + ' ' + x.name); return; }
+        }
+    }
+}
+
+/** The same, but it names a target as cluster-render does: one that nobody has content for is 'lingering' for 3 s and then 'idle', also while the
+ *  display service is away; one that somebody has content for is 'unavailable' then, also when it is asked for only now. */
+class Named extends Display {
+    constructor(heavy) { super(heavy); this.since = { panel: 0, hud: 0 }; }
+    wants(t) { const h = this.engines[t]; return !!h && h.client.ready && !h.client.quarantined && h._layerRefs().some((r) => r.c.ready); }
+    dark1() { ['panel', 'hud'].map((t) => [t, this.wants(t)]).forEach((x) => { this.t[x[0]] = null; this.set(x[0], x[1] ? 'unavailable' : 'idle', x[1] ? 'display service not available' : ''); }); }
+    fall(why) { this.up = false; this.restarts++; this.fell.push(why); this.backAt = Date.now() + this.dark; this.dark1(); }
+    step() {
+        const now = Date.now();
+        if (!this.up && now >= this.backAt) this.up = true;
+        if (!this.up) { this.dark1(); return; }
+        for (const t of ['panel', 'hud']) {
+            const h = this.engines[t], x = this.t[t];
+            if (!this.wants(t)) {
+                this.t[t] = null;
+                if (this.st[t] === 'shown') { this.since[t] = now; this.set(t, 'lingering'); } else if (this.st[t] !== 'lingering' || now - this.since[t] >= 3000) this.set(t, 'idle');
+                continue;
+            }
+            if (!x || x.name !== h.activeName) { this.t[t] = { name: h.activeName, at: now }; if (this.st[t] !== 'shown' && this.st[t] !== 'lingering') this.set(t, 'acquiring'); continue; }
+            this.set(t, 'shown');
+            if (this.heavy[x.name] !== undefined && now - x.at >= this.heavy[x.name]) { this.fall(t + ' ' + x.name); return; }
         }
     }
 }
@@ -675,6 +706,116 @@ T[15] = async () => {
         if (begun) cc(C, 0); else await C.choose('panel', 'gt3', 0); await C.wait(1000); const d = C.h.demoPlaying(); let fed = 0; C.h.demo.listeners.push({ fn: () => { fed++; } }); await C.wait(2000);
         ok(once && !C.g.trial && !d && fed === 0 && C.g.need('panel', 'gt3') === 'refused' && !C.errors().length, '15 a theme that fails as its drive ' + (begun ? 'goes on' : 'begins') + ': refused, no drive left without a trial, no error', J([once, !!C.g.trial, d, fed, C.errors()])); C.stop(0);
     }
+};
+
+/** What is no crash of a theme, and the crash that looks most like it. */
+T[16] = async () => {
+    const both = (C) => C.up() === 'track' && C.hup() === 'sport' && !Object.keys(C.g.no).length && !C.g.held('panel') && !C.g.held('hud');
+    // he leaves, the car sleeps, the cluster with it: our layers are down by then, and nobody tells us that the display service went
+    const sleep = async (C) => { C.eng = 0; C.state(12); await C.wait(2000); C.state(3); await C.wait(8000); C.S.dark = 1e12; C.S.fall('the car sleeps'); await C.wait(60000); };
+    for (const [how, late] of [['7', 0], ['7', 1000], ['7', 4000], ['8, 10', 500], ['8, 10', 3000], ['10', 1500]]) {
+        const C = await car({ display: new Named(), first: 90000 }), got = [];
+        for (let day = 0; day < 2; day++) {
+            await sleep(C);
+            if (how === '7') C.state(7); else { if (how !== '10') { C.state(8); await C.wait(1500); } C.eng = 800; C.state(10); }
+            await C.wait(late); C.S.backAt = 0; C.eng = 800; await C.wait(3000);
+            if (how === '7') { C.state(8); await C.wait(500); C.state(10); }
+            await C.drive(30000); got.push([C.up(), C.hup()]); await C.park(1000);
+        }
+        ok(both(C) && got.every((x) => J(x) === J(['track', 'sport'])) && !Object.keys(C.g.doubt).length && !C.errors().length, '16 two mornings, the display service ' + late / 1000 + ' s after the car says ' + how + ': both themes are there, nothing held or refused', J([got, C.g.view(), C.logs.filter((l) => /went away/.test(l))]));
+        C.stop(0);
+    }
+    { // the same morning, the display service late, and a theme that takes the cluster down 1.5 s after it is seen
+        const C = await car({ display: new Named(), first: 90000 }); await C.set('c_hudLayout', 'gt3', 70000); await sleep(C); C.S.heavy = { gt3: 1500 }; C.S.restarts = 0; C.S.dark = 8000;
+        C.state(7); await C.wait(1000); C.S.backAt = 0; C.eng = 800; await C.wait(30000); const a = [C.S.restarts, C.up(), C.hup(), C.g.held('panel')]; await C.drive(60000);
+        ok(J(a) === J([1, 'off', 'off', true]) && C.S.restarts === 1 && C.up() === 'off', '16 ... a theme that takes the cluster down as it is first seen that morning: one restart, BMW\'s own until a press', J([a, C.S.fell, C.g.view()]));
+        await C.park(1000); await C.choose('panel', 'gt3', 5000); ok(C.S.restarts === 2 && C.g.need('panel', 'gt3') === 'refused', '16 ... and after his press, again: refused', J([C.S.fell, C.g.view()])); C.stop(0);
+    }
+    { // it takes it down before it was ever said to be shown
+        const C = await car({ display: new Named(), first: 90000 }); await sleep(C); C.S.backAt = 0; await C.wait(500); C.state(7); C.eng = 800; await C.wait(250); const st = C.S.st.panel; C.S.dark = 8000; C.S.fall('at once'); await C.wait(30000);
+        ok(st === 'acquiring' && C.up() === 'off' && C.g.held('panel') && C.g.held('hud'), '16 ... the display goes while our picture is only on its way: a loss', J([st, C.up(), C.g.view()])); C.stop(0);
+    }
+};
+
+/** After a loss cluster-render closes all connections but the first app's as the display is back, and lets the apps in one at a time. */
+T[17] = async () => {
+    const shut = (hs) => [].concat.apply([], hs.map((h) => h.clients)).forEach((c) => { c.sock = null; c.ready = false; c.connected = false; c.emit('disconnected'); }), open = (h) => h.clients.forEach((c) => c._open());
+    const turns = async (C, a, b) => { shut([C.h, C.hud]); await C.wait(a); open(C.h); await C.wait(b); open(C.hud); await C.wait(1000); };
+    // the start of the engine takes the display for `dark`, the themes up for minutes: excused
+    const start = async (dark, o) => { const C = await car(Object.assign({ display: new Named(), first: 300000, rpm: 0 }, o)); C.S.dark = dark; C.state(8); await C.wait(1000); C.S.fall('the engine starts'); C.eng = 800; await C.wait(500); C.state(10); await C.wait(dark); return C; };
+    const fine = (C) => C.up() === 'track' && C.hup() === 'sport' && !Object.keys(C.g.no).length && !C.g.held('panel') && !C.g.held('hud'), look = (C) => J([C.up(), C.hup(), C.g.view(), C.logs.filter((l) => /went away/.test(l)).map((l) => l.slice(-220))]);
+    for (const [dark, a, b] of [[8000, 12000, 12000], [20000, 12000, 12000], [20000, 200, 30000], [90000, 30000, 30000]]) {
+        const C = await start(dark); await turns(C, a, b); await C.drive(60000);
+        ok(fine(C) && !C.errors().length, '17 the engine\'s start takes the display for ' + dark / 1000 + ' s, then our connections are closed for their turn, ' + (a + b) / 1000 + ' s: both themes are back, nothing refused', look(C)); C.stop(0);
+    }
+    { // the car says a moment later that it had switched off
+        const C = await car({ display: new Named(), first: 65000 }); C.eng = 0; await C.wait(6000); C.S.dark = 30000; C.S.fall('off'); await C.wait(3000); C.state(3); await C.wait(5000); C.state(7); C.eng = 800; await C.wait(23000); await turns(C, 5000, 5000); await C.wait(5000);
+        ok(fine(C), '17 ... the same after a loss that the car explained 3 s later', look(C)); C.stop(0);
+    }
+    { // the crash like it: the renderer goes under the theme that has just come back, and goes again
+        const C = await start(20000); await turns(C, 3000, 100); await C.wait(5000); const a = fine(C); await C.render(2000); ok(a && C.up() === 'off' && C.hup() === 'off' && C.g.need('panel', 'track') === 'refused' && C.g.need('hud', 'sport') === 'refused', '17 the renderer goes once more within the two minutes: that is no turn, refused', look(C)); C.stop(0);
+    }
+    { const C = await start(20000); C.S.heavy = { track: 1500 }; C.S.dark = 8000; await turns(C, 3000, 100); await C.wait(60000); ok(C.S.restarts === 2 && C.up() === 'off' && C.hup() === 'off' && C.g.need('panel', 'track') === 'refused', '17 the cluster goes under the theme as it is back from its turn: refused', J([C.S.fell, look(C)])); C.stop(0); }
+    { const C = await start(20000, { lever: 'P' }); await C.set('c_hudLayout', 'gt3', 3000); await turns(C, 3000, 100); ok(C.up() === 'off' && C.g.need('panel', 'gt3') === 'refused' && C.g.need('hud', 'sport') === null && C.hup() === 'sport', '17 another theme picked since the loss, the renderer goes 3 s later: that one is refused, the one from before is not', look(C)); C.stop(0); }
+    { const C = await start(20000, { lever: 'P' }); await C.choose('panel', 'mview', 3000); const tr = C.g.trialName('panel'); await turns(C, 3000, 100); ok(tr === 'mview' && C.g.need('panel', 'mview') === 'refused' && C.up() === 'off', '17 one on trial has no excuse here either', look(C)); C.stop(0); }
+    { const C = await start(20000); await C.wait(101000); await C.set('h_hudLayout', 'daily', 0); await C.set('h_hudLayout', 'sport', 0); await C.set('c_hudLayout', 'gt3', 0); await C.set('c_hudLayout', 'track', 2000); await turns(C, 3000, 100); ok(C.g.need('panel', 'track') === 'refused' && C.g.need('hud', 'sport') === 'refused', '17 over two minutes after the loss the renderer going is what it was before', look(C)); C.stop(0); }
+    { // a loss with a verdict excuses nothing
+        const C = await car({ display: new Named(), first: 90000, lever: 'D', kmh: 60 }); C.S.fall('x'); await C.wait(10000); await C.park(2000); await C.set('c_hudLayout', 'gt3', 3000); const up = C.up(); await turns(C, 3000, 100); ok(up === 'gt3' && C.up() === 'off' && C.g.need('panel', 'gt3') === 'refused', '17 after a loss with a verdict nothing is excused', J([up, look(C)])); C.stop(0); }
+    // one engine's connections closed alone under a theme 20 s old, and in those seconds the head unit takes the picture and the display
+    for (const [side, taken, away] of [['hud', true, 12000], ['panel', true, 12000], ['hud', true, 2000], ['hud', false, 12000]]) {
+        const C = await car({ display: new Named(), first: 90000 }), h = side === 'hud' ? C.hud : C.h, far = side === 'hud' ? 'panel' : 'hud', key = side === 'hud' ? 'h_hudLayout' : 'c_hudLayout', due = side === 'hud' ? 'sport' : 'track', up = () => (side === 'hud' ? C.hup() : C.up());
+        await C.set(key, side === 'hud' ? 'daily' : 'gt3', 70000); await C.set(key, due, 20000); shut([h]); C.S.st[side] = 'idle'; await C.wait(3000);
+        if (taken) { C.S.st[far] = 'waiting'; C.S.tell(far, 'waiting', 'taken: by another'); await C.wait(250); } C.S.fall('head unit'); await C.wait(away); const early = (open(h), await C.wait(250), up()); await C.wait(60000);
+        const what = '17 the ' + (side === 'hud' ? 'HUD' : 'cluster') + '\'s connections closed alone, and the display goes meanwhile, ';
+        if (taken) ok(fine(C) && (away > 10000 || early === 'off'), what + 'the picture taken first, back after ' + away / 1000 + ' s: both themes are up again by themselves, not before ten seconds', J([early, look(C)]));
+        else { const a = up(), no = C.g.need(side, due), far1 = C.g.need(far, far === 'hud' ? 'sport' : 'track'); await C.park(1000); C.S.heavy = {}; await C.choose(side, due, 65000); ok(a === 'off' && no === 'refused' && up() === due && C.g.need(side, due) === null, what + 'nothing taken before: refused, and a trial in P brings it back', J([a, no, far1, look(C)])); }
+        C.stop(0);
+    }
+};
+
+/** The head unit asleep: its steady clock stands, /proc/uptime goes on. */
+T[18] = async () => {
+    const H = 3600000, t0 = process.hrtime()[0];
+    const slept = async (o) => { const f = Object.create(fs), z = { ms: 0 }; f.readFileSync = (p, ...a) => (p === '/proc/uptime' ? (process.hrtime()[0] - t0 + 500 + z.ms / 1000).toFixed(2) + ' 0.00\n' : fs.readFileSync(p, ...a)); const C = await car(Object.assign({ fs: f, display: new Named(), first: 90000 }, o)); C.z = z; return C; };
+    const night = async (C, ms) => { C.eng = 0; C.state(12); await C.wait(2000); C.state(3); await C.wait(8000); C.z.ms += ms; await C.wait(1000); C.state(7); C.eng = 800; await C.wait(2000); };
+    for (const [ms, awake, bad] of [[9 * H, 180000, false], [600000, 70000, false], [180000, 180000, true], [9 * H, 5000, true]]) {
+        const C = await slept(); await C.render(2000); const a = C.up(); await C.wait(60000); await night(C, ms); const b = C.up(); await C.wait(awake); await C.render(2000);
+        ok(a === 'track' && b === 'track' && (bad ? C.up() === 'off' && C.g.need('panel', 'track') === 'refused' && C.g.need('hud', 'sport') === 'refused' : C.up() === 'track' && C.hup() === 'sport' && !Object.keys(C.g.no).length) && !C.errors().length,
+            '18 the renderer goes once, the head unit sleeps for ' + ms / 60000 + ' min, it goes again ' + awake / 1000 + ' s after the switch-on: ' + (!bad ? 'not twice in ten minutes' : awake < 60000 ? 'under a theme just put up, refused' : 'twice in ten minutes, refused'), J([a, b, C.up(), C.g.view(), C.logs.filter((l) => /went away/.test(l)).map((l) => l.slice(-160))])); C.stop(0);
+    }
+    { const C = await slept(), now = Date.now; await C.render(2000); await C.wait(60000); Date.now = () => now() + 9 * H; await C.wait(120000); await C.render(2000); Date.now = now; ok(C.up() === 'off' && C.g.need('panel', 'track') === 'refused', '18 the clock set nine hours on is no sleep: twice in ten minutes, refused', J([C.up(), C.g.view()])); C.stop(0); }
+    { // the display goes as he switches off, which is excused; the renderer goes in the morning, two minutes of the steady clock not over
+        const C = await slept(); C.eng = 0; await C.wait(6000); C.S.fall('off'); await C.wait(500); await night(C, 9 * H); const a = C.up(); await C.wait(5000); await C.render(2000); ok(a === 'track' && C.up() === 'off' && C.g.need('panel', 'track') === 'refused', '18 a loss excused last night does not excuse the renderer that goes in the morning', J([a, C.up(), C.g.view(), C.logs.filter((l) => /went away|a moment/.test(l)).map((l) => l.slice(-160))])); C.stop(0); }
+};
+
+T[19] = async () => {
+    const mk = () => { const f = Object.create(fs), st = { on: false }; ['open', 'write', 'mkdir'].forEach((k) => { f[k + 'Sync'] = (...a) => { if (st.on && (k !== 'open' || !/^r$|^undefined$/.test(String(a[1])))) throw Object.assign(new Error('no space'), { code: 'ENOSPC' }); return fs[k + 'Sync'](...a); }; }); f.full = st; return f; };
+    const watch = (C) => { const out = []; [C.h, C.hud].forEach((h) => { const d = h._takeDown; h._takeDown = function () { if (this.widgets.size) out.push(this.target + ' ' + this.activeName); return d.call(this); }; }); return out; };
+    { const f = mk(), C = await car({ fs: f, display: new Named(), first: 20000, values: { c_hudLayout: 'gt3' } }), downs = watch(C); await C.drive(20000); f.full.on = true; await C.wait(45000); const un = C.g.unsaved; f.full.on = false; await C.wait(60000);
+        ok(un && !C.g.unsaved && C.up() === 'gt3' && C.hup() === 'sport' && !downs.length && C.state0().ok['panel:gt3'] && !C.errors().length, '19 room on the card again, at 60 km/h: written, and neither display is taken down for it', J([un, C.g.unsaved, downs, C.state0()])); C.stop(0); }
+    { // the HUD waits for room, the cluster does not
+        const f = mk(); let C = await car({ fs: f, display: new Named(), first: 65000 }); f.full.on = true; await C.set('h_hudLayout', 'daily', 3000); await C.drive(1000); const downs = watch(C), a = [C.up(), C.hup(), C.g.need('hud', 'daily')]; f.full.on = false; await C.wait(35000);
+        ok(a[0] === 'track' && a[1] !== 'daily' && a[2] === 'full' && C.up() === 'track' && C.hup() === 'daily' && downs.indexOf('panel track') < 0, '19 ... a HUD theme that had to wait for room is up then, the cluster is left alone', J([a, C.up(), C.hup(), downs])); C.stop(0); }
+    { // the display goes while the card is full
+        const f = mk(), C = await car({ fs: f, display: new Named(), first: 65000, lever: 'D', kmh: 60 }); await C.set('c_hudLayout', 'gt3', 200); f.full.on = true; C.S.fall('x'); await C.wait(20000); const a = C.up(); f.full.on = false; await C.wait(60000);
+        ok(a === 'off' && C.up() === 'off' && C.hup() === 'off' && C.S.restarts === 1 && C.state0().no['panel:gt3'] && C.files().join() === 'state.json', '19 ... the display went under a theme while the card was full: refused still, and written down', J([a, C.up(), C.state0(), C.files()])); C.stop(0); }
+    { // up since the card was full, without its mark: the mark is made up for, and the app that dies with the display under it says so
+        const f = mk(); let C = await car({ fs: f, display: new Named(), first: 65000, lever: 'D', kmh: 60 }); f.full.on = true; C = await again(C, 0, { fs: f, lever: 'D', kmh: 60, first: 8000 }); C.g._save(); const a = [C.up(), C.files().join()]; f.full.on = false; await C.wait(34000); const b = C.files().join();
+        C.S.status = 'loss guard: cat_clusters: 1 strike(s) of 2'; C = await again(C, undefined, { lever: 'D', kmh: 60 }); await C.wait(20000);
+        ok(a[0] === 'track' && a[1] === 'state.json' && b === 'state.json,up.json' && C.up() === 'off' && C.g.need('panel', 'track') === 'refused', '19 ... a theme put up while the card was full has its mark once there is room: the app dies with the display, refused at the start', J([a, b, C.up(), C.g.view()])); C.stop(0); }
+};
+
+T[20] = async () => {
+    const refs = (C, t) => (t === 'hud' ? C.hud : C.h)._layerRefs(), refuse = (x) => x.c._event({ ev: 'error', op: 'layer', ref: x.ref, reason: 'too many layers' });
+    const tab = { panel: TABLE.panel, hud: Object.assign({}, TABLE.hud, { boost: [TABLE.hud.boost[0], 0] }) };
+    for (const [t, name, how] of [['panel', 'mview', 'all'], ['panel', 'mview', 'one'], ['panel', 'mview', 'the last, at second 40'], ['hud', 'boost', 'one']]) {
+        const C = await car({ table: tab, display: new Named(), first: 3000 }), key = t === 'hud' ? 'h_hudLayout' : 'c_hudLayout', was = C.store.get(key); await C.choose(t, name, /40/.test(how) ? 40000 : 0); const all = refs(C, t);
+        (how === 'all' ? all : how === 'one' ? all.slice(0, 1) : all.slice(-1)).forEach(refuse); await C.wait(1000); const tr = C.g.trial, last = C.g.last; await C.wait(130000);
+        ok(all.length > 1 && !tr && last.code === 'draw' && C.g.need(t, name) === 'refused' && C.store.get(key) === was && C.up() === 'track' && C.hup() === 'sport' && !C.g.held(t) && !C.logs.some((l) => /is passed/.test(l)), '20 ' + name + ' on trial (' + t + '), refused by cluster-render: ' + how + ' of its layers: not passed, the theme from before is up', J([all.length, last, C.up(), C.hup(), C.g.view()])); ok(!C.errors().filter((l) => !/ broke: /.test(l)).length, '20 ... no other error in the log', J(C.errors())); C.stop(0);
+    }
+    { const C = await car({ table: tab, display: new Named(), first: 65000, lever: 'D', kmh: 60 }); refuse(refs(C, 'panel').slice(-1)[0]); await C.wait(5000); ok(C.up() === 'track' && C.g.need('panel', 'track') === null && !C.g.held('panel'), '20 a small layer of a theme that is no trial: it stays, as before', J([C.up(), C.g.view()])); C.stop(0); }
+    { const C = await car({ table: tab, display: new Named(), first: 65000 }); await C.choose('panel', 'mview', 1500); refuse(refs(C, 'panel')[0]); await C.wait(1000); const a = C.up(); C.S.fall('mview'); await C.wait(30000);
+        ok(a === 'track' && C.up() === 'off' && C.hup() === 'off' && C.g.held('panel') && C.g.held('hud') && C.g.need('panel', 'mview') === 'refused' && C.g.need('panel', 'track') === null && C.logs.some((l) => /went away.*; refused: panel mview$/.test(l)), '20 a layer refused, and the display goes a second after that trial came down: a loss, by the theme that was tried', J([a, C.up(), C.g.view(), C.logs.filter((l) => /went away/.test(l))])); C.stop(0); }
 };
 
 /** Every row in a process of its own, four at a time. */
