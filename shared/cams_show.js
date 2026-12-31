@@ -35,7 +35,8 @@
  * The rules (CONTRACT-CAMS §3.3, §V.2, SHOW §3.2-§3.6, §4.1-§4.4):
  * - One target at a time: a camera or the start of a section ahead, else a section inside, else a zone, else a mobile
  *   spot. 'passed' and a section's 'done' show nothing. None while the cameras are off, in P (the car's own lever), while
- *   any demo plays. A Serbian toll ticket only while its average is over the limit (amber or red).
+ *   any demo plays. A Serbian toll ticket only while its average is over the limit (amber or red): under it a zone or a
+ *   mobile spot shows.
  * - Distances in steps, to the nearest: under 500 m to 10 m (at least 10), to 1000 m to 50 m, to 9950 m to 100 m
  *   (1,0-9,9 km), then whole km. For one target the shown distance only goes down (a jump up of 2 steps or more that
  *   holds for a second starts it again: a U-turn, a position fix; one noisy fix never raises it). A target is its kind,
@@ -229,7 +230,9 @@ function targetOf(st) {
         return Object.assign(base(c), { kind: c.kind === 'section' ? 'avg' : 'point', type: c.kind === 'section' ? 'average_section' : c.kind === 'red' ? 'red_light' : 'fixed',
             phase: 'ahead', m: isNum(c.m) ? c.m : null, warn: isNum(c.warn) ? c.warn : 0, len: c.kind === 'section' && isNum(c.len) ? c.len : 0, avg: null, ticket: false, byAvg: false });
     }
-    if (s && s.phase === 'in') {
+    // a toll ticket not over its limit shows nothing (§3.3), so it stands in the way of no zone and no mobile spot either
+    const quiet = !!(s && s.ticket && !(isNum(s.lim) && s.lim > 0 && isNum(s.avg) && s.avg > s.lim));
+    if (s && s.phase === 'in' && !(quiet && c && ((c.kind === 'zone' && (c.phase === 'ahead' || c.phase === 'in')) || (c.kind === 'mobile' && c.phase === 'in')))) {
         return Object.assign(base(s), { kind: 'avg', type: 'average_section', phase: 'inside', m: s.ticket || !isNum(s.left) ? null : s.left, warn: 0,
             len: s.ticket || !isNum(s.len) ? 0 : s.len, avg: isNum(s.avg) ? s.avg : null, ticket: !!s.ticket, byAvg: true, unofficial: !!s.unofficial, dr: c && isNum(c.drS) ? c.drS : 0 });
     }

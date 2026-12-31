@@ -239,6 +239,15 @@ async function modelChecks() {
     ok(tn === null && tnHead === null && tnFile === null, '1 a toll ticket under the limit: nothing anywhere (SV17)', J([tn, tnHead, tnFile]));
     ok(ta && ta.title === 'Ø 133' && ta.sub === 'По билету · неофициально' && ta.code === 'a' && tk.show.mapHead() === 'AVG 133 / 130 · TICKET',
         '1 a toll ticket over it: «Ø 133», «По билету · неофициально», amber; the map head «AVG 133 / 130 · TICKET»', J(ta) + ' ' + tk.show.mapHead());
+    // 0.45.3: under it, it hides no mobile spot and no zone; over it, it comes first as before; the camera ahead before both
+    const under = [];
+    for (const x of [[{ kind: 'mobile', phase: 'in', m: null, len: 1000 }, 'МОБИЛЬНЫЕ КАМЕРЫ'], [{ kind: 'zone', phase: 'in', m: 900, len: 2000 }, 'ЗОНА КОНТРОЛЯ'], [{ kind: 'zone', phase: 'ahead', m: 300, len: 2000 }, 'ЗОНА КОНТРОЛЯ'],
+        [{ m: 300 }, 'КАМЕРА СКОРОСТИ']]) {
+        const mt = model(), heads = [];
+        for (const avg of [118, 130, 133]) { const nn = await noteAfter(mt, camSt({ cam: x[0], sec: ticket(avg).sec })); heads.push(nn ? nn.head : 'none'); }
+        if (J(heads) !== J([x[1], x[1], x[0].kind ? 'СРЕДНЯЯ СКОРОСТЬ' : x[1]])) under.push(J(x[0]) + ' -> ' + heads.join(', '));
+    }
+    ok(!under.length, '1 a toll ticket under its limit (118, 130 of 130) hides no mobile spot and no zone; over it (133) the ticket; a camera ahead before it', under.join('; '));
     // 'passed' and 'done': nothing (SV1)
     const ps = model();
     const pn = await noteAfter(ps, camSt({ cam: { phase: 'passed', m: null } }));
