@@ -290,7 +290,7 @@ async function nothing() {
         ok(!(await w.turn()) && !w.job.out && !fs.existsSync(w.job.file) && !fs.existsSync(path.dirname(w.in)) && !w.logs.length, 'no paired server (' + JSON.stringify(view) + '): not looked at, nothing written');
         ok(w.other.take(() => true) === false && w.other.why('18:140110', T0) === 'wait', '... and nothing is said yet: right after a start nobody knows');
         w.job._look();
-        ok(!(await w.turn()) && !w.job.out && !fs.existsSync(w.job.file) && !w.logs.length && fs.readFileSync(w.in, 'utf8') === '{"v":1,"at":0,"texts":{},"link":"off","none":{},"pack":null}', 'still none 15 s later: the other app is told so, the list is not looked at', w.logs);
+        ok(!(await w.turn()) && !w.job.out && !fs.existsSync(w.job.file) && !w.logs.length && fs.readFileSync(w.in, 'utf8').replace(/,"n":\d+}$/, '}') === '{"v":1,"at":0,"texts":{},"link":"off","none":{},"pack":null}', 'still none 15 s later: the other app is told so, the list is not looked at', w.logs);
         ok(w.other.take(() => true) && w.other.why('18:140110', T0) === 'off', '... and says that no server is linked');
         w.view = { host: 'rec.test', paired: true }; w.job._look(); w.answers.push(OK());
         w.other.take(() => true); ok(w.other.why('18:140110', T0) === 'wait', 'paired later: on its way');
@@ -393,6 +393,14 @@ async function pack() {
             h.take(() => true); got.push(h.link && h.link.at);
         });
         ok(same(got, [1, 2, 3]), 'the texts of two folders: the one written last counts: ' + JSON.stringify(got));
+        // the clock set back by an hour between two writes: the number inside tells, not the time of the file
+        const back = [];
+        [['cat-clusters-faults', 400, 11], ['cat-clusters-faults-2', -3200, 12], ['cat-clusters-faults', -3000, 13]].forEach((x, i) => {
+            const f = path.join(two, x[0], 'in.json');
+            fs.writeFileSync(f, JSON.stringify({ v: 1, at: 10 + i, texts: {}, link: 'done', none: {}, n: x[2] })); fs.utimesSync(f, 1.8e9 + x[1], 1.8e9 + x[1]);
+            h.take(() => true); back.push(h.link && h.link.at);
+        });
+        ok(same(back, [10, 11, 12]), '... also when the clock was set back in between: ' + JSON.stringify(back));
     }
 
     // the way: offered, asked for, handed over, gone

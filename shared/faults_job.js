@@ -6,7 +6,8 @@
  *
  *   /dev/shm/cat-faults/out.json            Faults writes, we read:   { v, at, scope, units, list, cleared }   (its handoff.js)
  *   POST /api/v1/faults                     the same members, made anew from what was checked here (server/API.md)
- *   /dev/shm/cat-clusters-faults/in.json    (…-faults-2 while the first is another app's: _place()) we write, Faults reads:   { v, at, texts: { '<address>:<CODE>': { ru, sure, care, by } }, link, none }
+ *   /dev/shm/cat-clusters-faults/in.json    (…-faults-2 while the first is another app's: _place()) we write, Faults reads:   { v, at, texts: { '<address>:<CODE>': { ru, sure, care, by } }, link, none,
+ *                                          n: when it was written, by the head unit's steady clock, one for every app: of two folders Faults takes the later }
  *       link (0.45.1): how it stands with the list of the time `at`: 'off' (no paired server) | 'wait' (not sent yet) | 'late' (the server
  *       did not take it, or the one before it: again later) | 'refused' (it did not take it and never will) | 'done'. none: { '<address>:<CODE>': why the server has no text for it (WHY) }
  *
@@ -116,6 +117,9 @@ const parse = Plain.parse;
 function stampOf(file) {
     try { const st = fs.lstatSync(file); return st.isFile() && st.uid === process.getuid() ? [st.ino, st.size, st.mtime.getTime()].join(':') : ''; } catch (e) { return ''; }
 }
+
+/** The head unit's steady clock, ms: the same for every process, and nobody sets it. */
+function steady() { const t = process.hrtime(); return Math.round(t[0] * 1000 + t[1] / 1e6); }
 
 class FaultsJob {
     /** o: { up (rec_upload.js), dataDir (the app's), log; base (tests: instead of /dev/shm) } */
@@ -381,7 +385,7 @@ class FaultsJob {
             if (!st) { fs.mkdirSync(this.inDir, 0o755); fs.chmodSync(this.inDir, 0o755); st = fs.lstatSync(this.inDir); }
             if (!st.isDirectory() || st.uid !== process.getuid() || (st.mode & 0o022)) return this._once('the folder for the texts is not ours');
             if (text === this.handed && this._there('in.json')) this.owed = false;
-            else if (this._put('in.json', text)) { this.handed = text; this.owed = false; }
+            else if (this._put('in.json', text.slice(0, -1) + ',"n":' + steady() + '}')) { this.handed = text; this.owed = false; }
         } catch (e) { this._once('the texts are not handed on: ' + (e.code || 'error')); }
         return undefined;
     }

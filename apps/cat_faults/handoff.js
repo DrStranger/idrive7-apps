@@ -189,7 +189,9 @@ class Handoff {
         try {
             const there = [this.in, this.in2].map((d) => { try { const s = fs.lstatSync(d); return s.isDirectory() && !(s.mode & 0o002) ? { d, s, t: fs.lstatSync(path.join(d, 'in.json')).mtime.getTime() } : null; } catch (e) { return null; } }).filter(Boolean);
             if (!there.length) return false;
-            const one = there.length > 1 && there[1].t >= there[0].t ? there[1] : there[0], dir = one.s;
+            // (of the two the one written last, by the number in it; the time of a file goes by a clock that GPS sets. One without a number is an older version's)
+            if (there.length > 1) there.forEach((q) => { const y = readJson(path.join(q.d, 'in.json'), MAX_IN, q.s.uid); q.n = plain(y) && typeof y.n === 'number' ? y.n : null; });
+            const both = there.length > 1 && there[0].n !== null && there[1].n !== null, one = there.length > 1 && (both ? there[1].n >= there[0].n : there[1].t >= there[0].t) ? there[1] : there[0], dir = one.s;
             this.from = one.d;
             const file = path.join(this.from, 'in.json'), st = fs.lstatSync(file), stamp = [st.ino, st.size, st.mtime.getTime()].join(':');
             if (stamp === this.stamp) return this._packs(null, dir);
