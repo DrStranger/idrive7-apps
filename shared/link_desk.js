@@ -181,7 +181,7 @@ class LinkDesk {
                 if (!this.wants[r] || this.g[r]) return;
                 let no = this.may(r);
                 if (!no && r === 'faults' && this.g.lost && !this.work[r] && this.mono() - this.began <= SETTLE_MS) no = 'lost';
-                if (!no && !this.work[r] && this.up && show) no = 'show';        // (nothing comes back in a demo or a trial)
+                if (!no && !this.work[r] && this.up && show && this.g.home.indexOf(r) >= 0) no = 'show';        // (nothing that was given comes back in a demo or a trial)
                 if (no === 'lost') this.work[r] = false; else if (no) { this.wait[r] = no; if (!waited) this._rest(r); } else if (!this.work[r]) this._begin(r, waited);
             });
             const now = Object.keys(this.wait);

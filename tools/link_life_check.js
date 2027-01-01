@@ -164,7 +164,7 @@ async function life(seed, tmp, verbose) {
             if (cc.own && cc.remote) bad.push('2 two sources of cameras');
             if (!cc.own && !cc.remote) bad.push('2 no source of cameras');
             if (press === 'give' && cc.press === null) pressed = true;
-            if (wantBack !== null && before.length && (env.moment === 'demo' || env.moment === 'trial')) { wantBack += STEP; if (back !== null) back += STEP; }       // it waits for the end
+            if (wantBack !== null && (before.length || cc.v && cc.v.wait && cc.v.wait.rec === 'show') && (env.moment === 'demo' || env.moment === 'trial')) { wantBack += STEP; if (back !== null) back += STEP; }       // it waits for the end
             const new_ = cc.given.filter((r) => before.indexOf(r) < 0), gone = before.filter((r) => cc.given.indexOf(r) < 0);
             if (new_.length) { n.grants++; say('given ' + new_); if (!pressed) bad.push('4 given without a press'); if (!born && (env.driving || env.moment)) bad.push('4 given while ' + (env.driving ? 'driving' : env.moment)); }
             if (born && pend) wantBack = c.mono;            // his press was before the death: it is finished now
