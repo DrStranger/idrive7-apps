@@ -905,8 +905,9 @@ async function checkTexts() {
     await d.refresh();
     is([d.state(), await see(d, '24:ABC003')], [{ on: true, why: null, n: 0 }, ['l ' + EN.c1]], '8 no Russian file: BMW\'s own English');
     // half a file, a file of somebody else's: off with a code, and it works again when the file is right
+    // (no two of one length after each other: a disk may give two files written within some milliseconds one time, and a file of the same length and time is not read again)
     const ru = JSON.stringify(RUS), whole = PACK1();
-    const badRu = { cut: [ru.slice(0, 60), ru.slice(0, -1), '{', '', ' '], shape: ['[1]', '{"a":5}', '{"a" "b"}', '{"a":"b"}x', '{"a":"b",}', '{"a":"b";"c":"d"}', 'x', '{"a":{"b":"c"}}', '{"' + 'y'.repeat(200000) + '":"b"}'] };
+    const badRu = { cut: [ru.slice(0, 60), ru.slice(0, -1), '{', '', ' '], shape: ['[1]', '{"a":5}', '{"a":"b"}x', '{"a" "b"}', '{"a":"b",}', '{"a":"b";"c":"d"}', 'x', '{"a":{"b":"c"}}', '{"' + 'y'.repeat(200000) + '":"b"}'] };
     for (const w of Object.keys(badRu)) for (const v of badRu[w]) {
         now += HOUR;
         fs.writeFileSync(rf, v);
