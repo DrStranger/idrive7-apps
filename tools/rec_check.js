@@ -1029,6 +1029,22 @@ async function checkStartup() {
     s.add(mkSeg('t0123456789ab', 5, 3));
     await idle(s);
     ok(s.list().map((e) => e.n).join() === '5,9,10', '10 the counter goes on from the highest n on disk', s.list().map((e) => e.n).join());
+
+    // (round 6.2: the last run died between the rename into q/ and the sync of q/. A loss of power takes that name back, and the copy is all there is)
+    for (const left of [true, false]) {
+        const d2 = newDir(), r2 = path.join(d2, 'rec'), shm = path.join(d2, 'shm'), T = 't0123456789cd', g = mkSeg(T, 0, 5);
+        const s1 = new RecStore({ dataDir: d2, version: '0.29.0', machineIdPaths: [], pid: 4344, openDirs: [shm, path.join(r2, 'open')] });
+        await s1.start();
+        if (left) { s1.tripOpen(T, 1802219000000); s1.keep(T, 0, () => g.meta, g.body.split('\n').slice(1, -1)); await idle(s1); }
+        const copy = path.join(shm, T + '_0.open'), name = F.segmentName(7, T, 0);
+        if (left) fs.writeFileSync(path.join(r2, 'q', name), zlib.gzipSync(F.metaLine(Object.assign({}, g.meta, { n: 7, car: 'car-000001' })) + '\n' + g.body));
+        const had = fs.existsSync(copy), w2 = Object.assign(Object.create(fs), wrapFs({})), s2 = new RecStore({ dataDir: d2, version: '0.29.0', machineIdPaths: [], pid: 4345, fs: w2, openDirs: [shm, path.join(r2, 'open')] });
+        await s2.start(); await idle(s2);
+        const op = w2.ops, at = op.findIndex((o) => o.m === 'opened' && o.args[0] === path.join(r2, 'q')), sync = at < 0 ? -1 : op.findIndex((o, i) => i > at && o.m === 'fsync' && o.args[0] === op[at].args[1]);
+        const gone = op.findIndex((o) => /^unlink/.test(o.m) && o.args[0] === copy), count = op.findIndex((o) => o.m === 'opened' && /\/lost\.[ab]$/.test(String(o.args[0])));
+        if (left) ok(had && s2.list().length === 1 && !fs.existsSync(copy) && sync >= 0 && sync < gone && sync < count, '10 a piece of the last run lies in q/: q/ is synced before its copy goes and before its trip is done', JSON.stringify([had, s2.list().length, fs.existsSync(copy), sync, gone, count]));
+        else ok(sync < 0, '10 the last run left nothing open: no sync of q/ more at the start', JSON.stringify([sync]));
+    }
 }
 
 /* ---------------- 11 / 12. killed or exiting in the middle of a write (child processes) ---------------- */

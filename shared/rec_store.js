@@ -339,6 +339,8 @@ class RecStore {
     /** What the last run left: pieces that were counted and are there after all, copies of pieces that are not in q/, trips that did not end. */
     async _takeUp() {
         const L = this.ledger, here = new Map(), copies = this.open.list(), boot = this._boot();
+        // (it may have died between a rename into q/ or an erasing there and the sync: what is seen in q/ has to last before a copy, a mark or a count goes by it)
+        if (copies.length || L.d.open.length || L.d.going.length) await syncDir(this.fs, this._p('q'));
         this._q.concat(this._bad).forEach((e) => here.set(keyOf(e.trip, e.seq), e));
         // (an older version has counted more than this file knows)
         const more = this._index.lost - L.d.all.segs;

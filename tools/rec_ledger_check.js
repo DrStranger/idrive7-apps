@@ -79,10 +79,10 @@ class Disk {
                 if (typeof a[4] !== 'number') h.pos = at + b.length;
                 return b.length;
             }
-            case 'fsync': { const h = this.fds.get(a[0]); if (!h) throw err('EBADF'); if (h.f.dir) this.log = this.log.filter((x) => x.at !== h.p); else h.f.safe = h.f.data; return undefined; }
+            case 'fsync': { const h = this.fds.get(a[0]); if (!h) throw err('EBADF'); if (h.f.dir) this.log = this.log.filter((x) => x.at !== h.p && x.from !== h.p); else h.f.safe = h.f.data; return undefined; }
             case 'ftruncate': { const h = this.fds.get(a[0]); h.f.data = h.f.data.slice(0, a[1]); return undefined; }
             case 'close': this.fds.delete(a[0]); return undefined;
-            case 'rename': { const f = this.get(p); const to = this.sets(a[1], f), from = this.gone(p); this.change({ at: path.dirname(a[1]), now: () => { from.now(); to.now(); }, undo: () => { to.undo(); from.undo(); } }); return undefined; }
+            case 'rename': { const f = this.get(p); const to = this.sets(a[1], f), from = this.gone(p); this.change({ at: path.dirname(a[1]), from: path.dirname(p), now: () => { from.now(); to.now(); }, undo: () => { to.undo(); from.undo(); } }); return undefined; }
             case 'unlink': this.get(p); this.change(this.gone(p)); return undefined;
             case 'mkdir': if (this.names.has(p)) throw err('EEXIST'); this.get(path.dirname(p)); this.change(this.sets(p, { dir: true, mode: a[1] || 0o755, ino: this.next++ })); return undefined;
             case 'chmod': this.get(p).mode = a[1]; return undefined;
