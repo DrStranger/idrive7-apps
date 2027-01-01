@@ -433,7 +433,8 @@ function make(ctx) {
         const left = keys.windowLeft();
         const mk = url.searchParams.get('m');
         const MSG = PG.MSG || {};
-        const m = Object.prototype.hasOwnProperty.call(MSG, mk) ? (mk === 'open' && !(left > 0) ? MSG.expired : mk === 'expired' ? null : MSG[mk]) : keys.unread ? MSG.unread : null;
+        // (the list that cannot be read is told for as long as it is so, whatever he presses)
+        const m = keys.unread ? MSG.unread : Object.prototype.hasOwnProperty.call(MSG, mk) ? (mk === 'open' && !(left > 0) ? MSG.expired : mk === 'expired' || mk === 'unread' ? null : MSG[mk]) : null;
         const list = keys.carsList();
         const onDisk = await store.carsOnDisk();
         onDisk.forEach((c) => { if (!list.some((x) => x.car === c)) list.push({ car: c, added: 0, keys: [] }); });
@@ -450,7 +451,7 @@ function make(ctx) {
         // (cars with a history, dashboards or RaceBox files only: they too can be deleted there)
         const rest = (await Map1.cars(store.root)).filter((c) => !list.some((x) => x.car === c));
         json(res, {
-            message: m, pair: cfg.pair === 'off' ? 'off' : 'on', left: left > 0 ? left : 0,
+            message: m, warn: !!m && (!!keys.unread || mk === 'failed' || mk === 'gone'), pair: cfg.pair === 'off' ? 'off' : 'on', left: left > 0 ? left : 0,
             pending: keys.pendingList().map((p) => ({ id: p.id, code: p.code, car: p.car, app: p.app || null, name: nameOf(p), ip: p.ip || null, at: p.at })),
             cars: out, rest
         });

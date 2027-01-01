@@ -328,8 +328,8 @@ function make(ctx) {
         const left = keys.windowLeft();
         // ?m=open is what the page reloads every 10 s while open: once the window ran out it says so, not «открыто»
         const mk = url.searchParams.get('m'), who = ctx.mods.find((x) => x.name === 'logins') || null, LMSG = Object.assign(Object.create(null), who && who.MSG);
-        const m = mk in LMSG ? LMSG[mk] : Object.prototype.hasOwnProperty.call(MSG, mk) ? (mk === 'open' && !(left > 0) ? MSG.expired : mk === 'expired' ? null : MSG[mk]) : keys.unread ? MSG.unread : null;
-        let b = '<h1>Машины и сопряжение</h1>' + (m ? '<p class="box">' + esc(m) + '</p>' : '');
+        const m = mk in LMSG ? LMSG[mk] : Object.prototype.hasOwnProperty.call(MSG, mk) ? (mk === 'open' && !(left > 0) ? MSG.expired : mk === 'expired' || mk === 'unread' ? null : MSG[mk]) : null;
+        let b = '<h1>Машины и сопряжение</h1>' + (keys.unread ? '<p class="box warn">' + esc(MSG.unread) + '</p>' : '') + (m ? '<p class="box' + (mk === 'failed' || mk === 'gone' ? ' warn' : '') + '">' + esc(m) + '</p>' : '');
         b += '<h2>Сопряжение</h2>';
         if (cfg.pair === 'off') b += '<p>Подключение новых машин выключено в настройках сервера. ' + HELP.pair + '</p>';
         else if (left > 0) {

@@ -79,7 +79,7 @@ export default function CarsPage() {
           <Button asChild variant="outline" className="h-11 w-full"><Link to="/data"><Database /> Данные: скачать, перенести, удалить</Link></Button>
         </div>} />
       <div className="mb-6 space-y-2.5 empty:hidden">
-        {message && <Note tone="ok">{message}</Note>}
+        {message && <Note tone={first.data?.warn ? 'warn' : 'ok'}>{message}</Note>}
         {fail && <Note tone="warn">{fail}</Note>}
       </div>
 

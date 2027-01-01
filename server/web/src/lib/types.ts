@@ -156,6 +156,8 @@ export type TripMore = { t0: number; t1: number; cols: number; others: Chart[]; 
 
 export type Cars = {
   message: string | null;
+  /** ... which says that something went wrong */
+  warn: boolean;
   pair: 'on' | 'off';
   left: number;
   pending: { id: string; code: string; car: string; app: string | null; name: string; ip: string | null; at: number }[];

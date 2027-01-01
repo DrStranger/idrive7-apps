@@ -239,12 +239,17 @@ async function checkKeys() {
     is([p.status, p.json && p.json.error, p.json && p.json.retry, p.headers['retry-after'], await ping(srv, STATIC)], [503, 'keys_unread', 'backoff', '300', 200], '3 keys.json cannot be read: a car is asked to wait, not told that its key is bad; a key of .env goes on');
     await RC.formPost(srv, '/cars/open', {});
     const q = await RC.send(srv, { method: 'POST', path: '/api/v1/pair', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ car: 'car-two002', key_sha256: sha('x'), app: '0.45.2' }) });
-    is([q.status, q.json && q.json.error, /не может прочитать список ключей/.test((await RC.get(srv, '/ui/api/cars')).json.message || ''), logged(n0, /keys_unread/), fs.existsSync(mine)], [503, 'keys_unread', true, 1, false], '3 ... nobody new, the page and the log say so, «моя машина» waits');
+    const said = (await RC.get(srv, '/ui/api/cars')).json;
+    is([q.status, q.json && q.json.error, /не может прочитать список ключей/.test(said.message || ''), logged(n0, /keys_unread/), fs.existsSync(mine)], [503, 'keys_unread', true, 1, false], '3 ... nobody new, the page and the log say so, «моя машина» waits');
+    const press = (await RC.get(srv, '/ui/api/cars?m=open')).json, old = (await RC.get(srv, '/cars?old=1&m=open')).text;
+    is([said.warn, press.warn, press.message === said.message, /<p class="box warn">Сервер не может прочитать список ключей/.test(old)], [true, true, true, true], '3 ... as a warning and not as a success, and a press on a button does not take it away');
     await srv.keys.closeAll(true).catch(() => {});
     fs.chmodSync(f, 0o600);
     is(fs.readFileSync(f, 'utf8') === text, true, '3 ... not a byte of it is changed');
     await srv.keys.maybeSaveUse();
     is([srv.keys.unread, await ping(srv, b), fs.existsSync(mine)], [null, 401, true], '3 readable again: read without a restart, and «everybody out» of meanwhile is done');
+    const fine = (await RC.get(srv, '/ui/api/cars')).json;
+    is([fine.message, fine.warn], [null, false], '3 ... and the warning goes with its cause');
     await srv.close();
 }
 
