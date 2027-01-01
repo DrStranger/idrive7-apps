@@ -39,7 +39,8 @@ const Module = require('module'), fs = require('fs');
 let failed = 0, passed = 0;
 function ok(cond, what, why) { if (cond) { passed++; console.log('ok   ' + what + (VERBOSE && why ? ': ' + why : '')); } else { failed++; console.log('FAIL ' + what + (why !== undefined ? ': ' + String(why).slice(0, 700) : '')); } return !!cond; }
 const ONLY = (process.argv.find((a) => /^--only=/.test(a)) || '').slice(7).split(',').filter(Boolean);
-async function part(name, fn) { if (ONLY.length && ONLY.indexOf(name.split(/[ ,]/)[0]) < 0) return; try { await fn(); } catch (e) { ok(false, name, e && e.stack || e); } }
+// (the worlds of the part before stop ticking: with a hundred of them every step took ten times as long)
+async function part(name, fn) { if (ONLY.length && ONLY.indexOf(name.split(/[ ,]/)[0]) < 0) return; clock.clearAll(); try { await fn(); } catch (e) { ok(false, name, e && e.stack || e); } }
 
 const V2 = 'de.bmw.infotainment.vehicle.Vehicle2', CDS = 'de.bmw.infotainment.vehicle.CDS';
 const kitReq = (f) => require(path.join(KIT, f));
