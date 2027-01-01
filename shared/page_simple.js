@@ -18,7 +18,7 @@
  *   aim(…)              every question of a pick does what it said, or is asked anew
  * A view here has whole: true (it draws its own head and «Назад») and draws rows(); { key, h, label, value, thumb, on, off, sw, chev, amber, run, look }:
  *   run() on a press; look() -> what the right card shows: { pic(x, y, w, h), name, desc, foot, tone } or { name, lines, desc }
- *   { head }: a line of words between the rows, no place. A row with a value has side: { title, cur, options: [[value, words, more]], pic(value), set(value) }:
+ *   { head }: a line of words between the rows, no place. A row with a value has side: { title, cur, options: [[value, words, more]], pic(value), note(value), set(value) }:
  *   the card then lists its choices. A press on the row gives them the controller (v.side: { key: the row, f: the choice }), a push left or a choice gives
  *   it back. What the controller has not got at the moment (the choices, or then the rows) only a finger takes: v.hits, ctx.onTap.
  *
@@ -28,6 +28,7 @@
 const G = require('./kit/gauges');
 const PT = require('./page_text');
 const PL = require('./page_link');
+const words = require('./hud_words');
 const S = require('./page_style');
 const T = require('./simple_text');
 const scene = require('./simple_scene');
@@ -44,6 +45,7 @@ const cl = (p) => p.E.cluster, hd = (p) => p.E.hud;
 const alive = (e) => !!(e && e.hud);
 const isOff = (e, p) => p.get(e, 'on') === false;
 /** The theme on the cluster by his choice, 'off' while the display is switched off. */
+const MAPS = ['bigmap', 'stockmap'];        // the themes that are a map: the only words in their pictures are the phone's, not ours
 const themeNow = (p) => (isOff(cl(p), p) ? 'off' : p.chosen(cl(p)));
 const themeName = (p, v) => (v === 'off' ? L('As from the factory') : p.themeName(cl(p), v));
 function themeLine(p, v) {
@@ -214,16 +216,18 @@ function names(e, v) {
     const h = e.hud, sz = h && h.size, ds = h && h.design, other = sz && ds && (sz[0] !== ds[0] || sz[1] !== ds[1]);
     return other ? [v + '@' + sz[0] + 'x' + sz[1], v] : [v];
 }
-/** The files with picture v, best first: in his words, in all languages, the ones the former page has too (simple_pics.js). */
-const files = (l) => l.reduce((a, n) => a.concat(PT.lang() === 'ru' ? ['simple/' + n + '.ru'] : [], 'simple/' + n, 'previews/' + n), []);
+/** The language of our words on a display ('panel' | 'hud'), as hud_words.js decides it there: 'ru' or 'en'. as: with the labels' setting so. */
+const wordsOn = (p, target, as) => (words.on({ target, setting: (k) => as || p.sget(k) }) === 'ru' ? 'ru' : 'en');
+/** The files with the pictures l, best first: with Russian words (ru), without any of a language, the ones the former page has too (simple_pics.js). */
+const files = (l, ru) => l.reduce((a, n) => a.concat(ru ? 'simple/' + n + '.ru' : [], 'simple/' + n, ru ? 'previews/' + n + '.ru' : [], 'previews/' + n), []);
 /** The phone's map is in the themes and on the dials: the picture of a theme with a window for it has it. */
 const mapIn = (p) => { const m = mapNow(p); return m.known && m.cluster && !m.bmw && !m.lost; };
 /**
  * What of theme v's picture is not as it was taken, as a file's name: Track with the map in it, in miles, Sport and Minimal in the colour of their drive
- * mode. o: { map, us, mode } where the row says so; else as it is on the display.
+ * mode. o: { map, us, mode, words (the labels' setting) } where the row says so; else as it is on the display.
  */
 function varied(p, v, o) {
-    if (v === 'track' && (o && o.map !== undefined ? o.map : !(o && o.us !== undefined) && mapIn(p))) return ['track+map'];
+    if (v === 'track' && (o && o.map !== undefined ? o.map : !(o && (o.us !== undefined || o.words)) && mapIn(p))) return ['track+map'];
     if (v === 'track' && (o && o.us !== undefined ? o.us : p.sget('units') === 'us')) return ['track+us'];
     if (o && ((v === 'sport' && o.mode === 'inSport') || (v === 'minimal' && o.mode === 'inEco')) && p.get(cl(p), 'modeLook') === true) return [v === 'sport' ? 'sport+sport' : 'minimal+eco'];
     return [];
@@ -234,7 +238,8 @@ const fitOf = (cv, w, h) => { const k = cv.textScale || 1; return [w * k, h * k]
 function themePic(p, cv, v, size, x, y, w, h, vary) {
     const e = cl(p);
     if (v !== 'off' && p.isOwn(v)) { cv.fillRect(x, y, w, h, '#000000'); p.dashPage.picture(p, cv, v, size, x, y, w, h); return; }
-    const o = v === 'off' ? p.offCard(e).pic : v, q = o ? p.pics[size](e.hud ? e.hud.target : 'panel', files(varied(p, o, vary).concat(names(e, o))), { fit: fitOf(cv, w, h) }) : null;
+    const o = v === 'off' ? p.offCard(e).pic : v, t = e.hud ? e.hud.target : 'panel', ru = MAPS.indexOf(o) >= 0 ? PT.lang() === 'ru' : wordsOn(p, t, vary && vary.words) === 'ru';
+    const q = o ? p.pics[size](t, files(varied(p, o, vary).concat(names(e, o)), ru), { fit: fitOf(cv, w, h) }) : null;
     if (q) { cv.fillRect(x, y, w, h, '#000000'); fit(cv, q, x, y, w, h); return; }
     if (v === 'off') scene.dials(cv, x, y, w, h);
     else if (size === 'small' && cv.textWidth(themeName(p, v), 24, { font: 'label', literal: true }) > w - 16) cv.fillRect(x, y, w, h, '#000000');      // its name stands beside it
@@ -245,7 +250,7 @@ function fit(cv, q, x, y, w, h) { const k = q.exact ? 1 / (cv.textScale || 1) : 
 function hudPic(p, cv, v, size, x, y, w, h) {
     scene.road(cv, x, y, w, h); cv.fillRect(x, y, w, h, '#05080c48');
     if (v === 'map') { scene.mapGlass(cv, x + w * 0.143, y + h * 0.14, w * 0.713, h * 0.72); return; }
-    const e = hd(p), q = v === 'off' ? null : p.pics[size](e.hud ? e.hud.target : 'hud', files(names(e, v)), { glass: true, fit: fitOf(cv, w, h) });
+    const e = hd(p), t = e.hud ? e.hud.target : 'hud', q = v === 'off' ? null : p.pics[size](t, files(names(e, v), wordsOn(p, t) === 'ru'), { glass: true, fit: fitOf(cv, w, h) });
     if (q) fit(cv, q, x, y, w, h);
     else if (v === 'off') {
         const b = { font: 'bold', literal: true }, z = Math.min(h * 0.36, w * 0.17), a = cv.textWidth('98', z, b), t = z * 1.05, x0 = x + (w - a - z * 0.25 - t) / 2;
@@ -330,13 +335,14 @@ function drawLook(p, cv, q, yb) {
 /** The choices of a row in the same card, a picture over them when there is one. */
 function drawSide(p, cv, v, r, yb) {
     const q = r.side, h = yb - Y0, n = q.options.length, open = !!v.side, x = PX + 12, w = PW - 24;
-    const i = open ? Number(v.side.f.slice(4)) : Math.max(0, q.options.findIndex((o) => o[0] === q.cur)), pic = q.pic ? q.pic(q.options[i][0]) : null, rh = pic ? 58 : Math.min(66, (h - 90) / n);
+    const i = open ? Number(v.side.f.slice(4)) : Math.max(0, q.options.findIndex((o) => o[0] === q.cur)), pic = q.pic ? q.pic(q.options[i][0]) : null, rh = pic ? 58 : Math.min(66, (h - 90) / n), nh = q.note ? 40 : 0;
     let y = Y0 + 78;
     cv.roundRect(PX, Y0, PW, h, 16, C.card); cv.strokeRoundRect(PX, Y0, PW, h, 16, 1, C.edge);
     if (pic) {
-        const ph = h - 32 - rh * n;
+        const ph = h - 32 - rh * n - nh;
         pic(cv, PX + 10, Y0 + 10, PW - 20, ph); scene.edge(cv, PX + 10, Y0 + 10, PW - 20, ph, 10, C.card);
-        y = Y0 + 22 + ph;
+        y = Y0 + 22 + ph + nh;
+        if (nh) p.tx(cv, q.note(q.options[i][0]), PX + 28, y - 10, 24, C.text, { maxW: PW - 56 });
     } else { p.tx(cv, q.title, PX + 28, Y0 + 50, 28, '#ffffff', { font: 'bold', maxW: PW - 56 }); cv.fillRect(PX + 28, Y0 + 72, PW - 56, 1, C.edge); }
     q.options.forEach((o, j) => {
         const yy = y + j * rh, m = yy + rh / 2, on = o[0] === q.cur, k = 'opt:' + j;
@@ -464,7 +470,7 @@ function stateLine(p, cv, v) {
  * picture (Track, the ones that are a map), else two dials with the map between; without the map the theme too, unless its picture has a map in it.
  */
 function placePic(p, a) {
-    const t = alive(cl(p)) ? themeNow(p) : 'off', maps = ['bigmap', 'stockmap'].indexOf(t) >= 0, map = (a.kind || 'map') === 'map' && a.cluster && !a.bmw;
+    const t = alive(cl(p)) ? themeNow(p) : 'off', maps = MAPS.indexOf(t) >= 0, map = (a.kind || 'map') === 'map' && a.cluster && !a.bmw;
     const none = a.plain || t === 'off' || p.isOwn(t) || (map ? !maps && t !== 'track' : a.cluster || maps);
     const o = Object.assign({ kind: 'map' }, a, none ? null : { draw: (cv, x, y, w, h) => themePic(p, cv, t, 'big', x, y, w, h, { map }) });
     return (cv, x, y, w, h) => scene.place(cv, x, y, w, h, o);
@@ -512,7 +518,7 @@ function camsWhy(p) {
 const hudName = (p, v) => (v === 'off' ? L('As from the factory') : p.themeName(hd(p), v));
 const hudLine = (p, v) => { const t = T.HUDS.find((x) => x[0] === v); return v === 'off' ? L('BMW\'s own HUD, nothing changed') : t ? L(t[1]) : cap(PT.themeTag('hud', v)); };
 /** The metres of the camera on the pictures: his own choice, or about what 15 seconds are in town (Cat Link's own choice of them is not known here). */
-const metresOf = (p, x) => { const n = Number(x !== undefined ? x : camsGiven(p) ? 0 : p.kget('camsWarn')); return L('{0} m', n > 0 ? n : 350); };
+const metresOf = (p, x) => { const n = Number(x !== undefined ? x : camsGiven(p) ? 0 : p.kget('camsWarn')); return (n > 0 ? n : 350) + (wordsOn(p, 'panel') === 'ru' ? ' м' : ' m'); };
 function mainRows(p) {
     const c = cl(p), h = hd(p), m = mapNow(p), cam = camsNow(p), metres = metresOf(p), t = alive(c) ? themeNow(p) : null, s = t ? scope(p) : null;
     const why = camsWhy(p), deaf = !!why && why.color === C.amber;          // nobody warns of them, and that is no choice of his

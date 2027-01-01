@@ -2,6 +2,9 @@
 /**
  * preview_px.js - a theme's picture out of its file (<target>/previews/<layout>.json, tools/previews.py), for previews.js, simple_pics.js, the bench and
  * the checks. Nothing of the kit in it. Plain Node 8 (the car's 8.16.2).
+ *
+ *   pixels(p)            the picture's rows
+ *   pixels.lay(px, q)    the same rows with the other pixels of the picture's Russian version (<layout>.ru.json, previews.js) put in; true when they fit
  */
 const zlib = require('zlib');
 
@@ -21,4 +24,13 @@ function pixels(p) {
     return px;
 }
 
-module.exports = pixels;
+/** q: { w, h, m, c }: m = a bit a pixel (lowest first) that is set where the pixel is another one, c = those pixels' RGB in turn, both deflated. */
+function lay(px, q) {
+    if (!q || !q.m || !q.c) return false;
+    const m = zlib.inflateSync(Buffer.from(q.m, 'base64')), c = zlib.inflateSync(Buffer.from(q.c, 'base64')), n = px.length / 4;
+    if (q.w * q.h !== n || m.length !== Math.ceil(n / 8)) return false;
+    for (let i = 0, at = 0; i < n; i++) if (m[i >> 3] & (1 << (i & 7))) { px[i * 4] = c[at++]; px[i * 4 + 1] = c[at++]; px[i * 4 + 2] = c[at++]; }
+    return true;
+}
+
+module.exports = Object.assign(pixels, { lay });

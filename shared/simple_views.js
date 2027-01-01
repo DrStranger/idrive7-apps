@@ -82,11 +82,11 @@ module.exports = (X) => {
     }
 
     /* ---------------- rows with a value ---------------- */
-    /** o: { off: why it can't be changed now } */
+    /** o: { off: why it can't be changed now, note(value): a line under the picture } */
     function sideRow(key, label, title, options, cur, set, pic, o) {
         const value = cur === null || cur === undefined ? '' : word(options, cur);
         if (o && o.off) return { key, label, value, off: true, look: () => ({ name: title, tone: C.amber, text: o.off, desc: L('Can\'t be changed now') }) };
-        return { key, label, value, side: { title, cur, options, pic, set } };
+        return { key, label, value, side: { title, cur, options, pic, set, note: o && o.note } };
     }
     const unitsRow = (p) => sideRow('units', L('Units'), L('Units'), [['metric', L('km/h') + ', °C, ' + L('bar')], ['us', 'mph, °F, psi']], p.sget('units'), (x) => p.sset('units', x), (x) => X.bigTheme(p, 'track', { us: x === 'us' }));
     /** The model he has or had since the app started; the M135i's where the engine is set as that car's. */
@@ -109,10 +109,13 @@ module.exports = (X) => {
     const holiday = (p) => sideRow('holiday', L('Holiday themes'), L('Holiday themes'), [['off', L('Switched off')], ['auto', L('By themselves, by the date')], ['newyear', L('New Year')], ['xmas', L('Christmas')], ['thanks', L('Thanksgiving Day')], ['july4', L('4 July')]],
         p.sget('holiday'), (x) => p.sset('holiday', x));
     const language = (p) => sideRow('language', L('Language'), L('Language'), [['auto', L('As in iDrive')], ['ru', 'Русский'], ['en', 'English']], p.kget('uiLanguage'), (x) => p.kset('uiLanguage', x));
+    /** What 0.46.0 draws on the two displays with the setting so (hud_words.js): as the page, the HUD stays in English. */
+    const spoken = (v) => L(v === 'ru' || (v !== 'en' && PT.lang() === 'ru') ? (v === 'ru' ? 'Dials and HUD: words in Russian' : 'Dials: words in Russian, HUD: in English') : v === 'en' ? 'Dials and HUD: words in English' : 'Words in English, some warnings in Russian');
+    const labels = (p) => sideRow('labels', L('Labels on the displays'), L('Labels on the displays'), [['auto', L('Same as the page')], ['ru', 'Русский'], ['en', 'English']], p.sget('labelLang') || 'auto', (x) => p.sset('labelLang', x), (x) => X.bigTheme(p, 'track', { words: x }), { note: spoken });
     function moreRows(p) {
         const list = changed(p).map((q) => (q.item ? sideRow(q.key, q.label, q.label, q.item.options.map((o) => [o[0], q.say(o[0])]), q.v, (x) => p.sset(q.item.key, x)) : { key: q.key, label: q.label, value: q.value, chev: true, run: () => p.open(Object.assign({}, q.to)),
             look: () => ({ name: q.label, lines: [[L('Now'), q.value]].concat(q.was === null ? [] : [[L('As set at first'), q.was]], [[L('You set this yourself'), '']]), desc: L('Press: the former page, where it is set') }) }));
-        return [unitsRow(p)].concat(X.alive(cl(p)) ? [badge(p)] : [], [holiday(p), language(p)], list.length ? [{ head: L('You changed') }] : [], list);
+        return [unitsRow(p)].concat(X.alive(cl(p)) ? [badge(p)] : [], [holiday(p), language(p)], p.sitem('labelLang') ? [labels(p)] : [], list.length ? [{ head: L('You changed') }] : [], list);
     }
     function moreRow(p) {
         const list = changed(p), u = unitsRow(p), b = X.alive(cl(p)) ? badge(p) : null;

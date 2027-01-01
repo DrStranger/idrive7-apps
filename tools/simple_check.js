@@ -27,7 +27,8 @@
  *   18 a pick for one drive mode while its display is switched off: the question (or the trial's) says that every mode comes on; for all of them none is asked
  *   19 the page's own pictures: nothing of the picture under them shows through, and their colours are the display's
  *   20 a question does what it said: each one with the drive mode, the themes' switch, another mode's theme, a trial, Cat Link's role or the car changed while it is up
- *   12 the ceiling of the new page: 7 views, 18 settings and Maps on cluster's 2
+ *   21 the language of the labels (0.46.0): its row, and each picture, large and small, in the words that the engines will draw (hud_words.js on)
+ *   12 the ceiling of the new page: 7 views, 19 settings and Maps on cluster's 2
  * One line a check, exit 1 on any failure. Virtual clock; made-up values. Plain Node 8.
  */
 const path = require('path');
@@ -353,6 +354,7 @@ const APP = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps', 'cat_clusters', '
         ok(await side('units', 1) === 'units' && W.store.get('units') === 'us', '9 «Единицы»: units', W.store.get('units'));
         ok(await side('holiday', 1) === 'holiday' && W.store.get('holiday') === 'auto', '9 «Праздничные темы»: holiday', W.store.get('holiday'));
         ok(await side('language', 1) === 'uiLanguage' && W.store.get('uiLanguage') === 'ru' || W.store.get('uiLanguage') === 'ru', '9 «Язык»: uiLanguage', W.store.get('uiLanguage'));
+        ok(await side('labels', 1) === 'labelLang' && W.store.get('labelLang') === 'ru' && await side('labels', 0) === 'labelLang' && W.store.get('labelLang') === 'auto', '9 «Надписи на приборах и HUD»: labelLang', W.store.get('labelLang'));
         ok(await side('badge', 1) === '' && W.p.top().v === 'badge', '9 «Другая модель»: the former view, nothing written', W.p.top().v); W.push('W'); ok(W.at() === 'simpleMore:badge', '9 back on its row', W.at());
         W.store.set('c_badge', 'M135i'); W.draw(); ok(await side('badge', 1) === 'c_badge' && W.store.get('c_badge') === 'none', '9 «Без шильдика»: c_badge', W.keys());
         ok(await side('badge', 0) === 'c_badge' && W.store.get('c_badge') === 'M135i', '9 and his model is still there to go back to', W.store.get('c_badge'));
@@ -396,17 +398,17 @@ const APP = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps', 'cat_clusters', '
         ok(diff.join() === 'camsWhere' && Object.keys(old).every((k) => k in now), '10 a press changes its key and keeps the rest, the unknown ones too', diff.join());
         ['settings.json', 'settings.json.bak'].forEach((f) => { try { fs.unlinkSync(path.join(dir, f)); } catch (e) { /* gone */ } }); try { fs.rmdirSync(dir); } catch (e) { /* not empty */ }
     });
-    const VISIBLE = 'c_on c_hudLayout c_byMode c_inComfort c_inSport c_inEco c_modeLook h_on h_hudLayout h_navDirections c_mapInTheme camsOn camsWhere camsWarn units c_badge holiday uiLanguage'.split(' ').sort();
+    const VISIBLE = 'c_on c_hudLayout c_byMode c_inComfort c_inSport c_inEco c_modeLook h_on h_hudLayout h_navDirections c_mapInTheme camsOn camsWhere camsWarn units c_badge holiday uiLanguage labelLang'.split(' ').sort();
     await part('11 what is hidden', async () => {
         const shown = APP.settings.filter((s) => !s.hidden).map((s) => s.key).sort(), hidden = APP.settings.filter((s) => s.hidden).map((s) => s.key);
-        ok(J(shown) === J(VISIBLE) && hidden.length === 54, '11 18 settings in the kit\'s list, 54 hidden', shown.length + ' ' + hidden.length);
+        ok(J(shown) === J(VISIBLE) && hidden.length === 54, '11 19 settings in the kit\'s list, 54 hidden', shown.length + ' ' + hidden.length);
         const pre = { c: 'c_', h: 'h_', s: '', k: '' }, H = require(path.join(SHARED, 'simple_views.js')).HIDDEN, mine = []; H.forEach((q) => q[1].forEach((k) => mine.push(pre[q[0]] + k)));
         ok(J(hidden.filter((k) => mine.indexOf(k) < 0).sort()) === J(['demo', 'recOn']) && mine.every((k) => hidden.indexOf(k) >= 0), '11 each has its row under «Вы меняли», but the recorder and the demo', hidden.filter((k) => mine.indexOf(k) < 0).join() + ' / ' + mine.filter((k) => hidden.indexOf(k) < 0).join());
         // each alone away from its default: one row, words that fit, the value it had; nothing for the two
         const plain = {}; APP.settings.forEach((s) => { plain[s.key] = s.default; }); plain.uiLanguage = 'ru';
         const W = await world({ values: plain }), rows = () => { W.draw(); return W.p.top().places.filter((k) => /^set:/.test(k)); }, bad = [], views = {};
         W.turn(1); W.to('simple:more'); await W.press();
-        ok(!rows().length, '11 all at their defaults: no heading, four rows', W.p.top().places.join());
+        ok(!rows().length, '11 all at their defaults: no heading, its own rows alone', W.p.top().places.join());
         for (const s of APP.settings.filter((q) => q.hidden)) {
             const other = s.type === 'bool' ? !s.default : s.options ? (s.options.find((o) => o[0] !== s.default) || [])[0] : (s.steps || []).concat(s.default + 1).find((x) => x !== s.default);
             if (other === undefined) continue;
@@ -630,12 +632,14 @@ const APP = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps', 'cat_clusters', '
         const W = await own({}); await W.line(); ok(W.p.top().v === 'simpleThemes' && OWN.indexOf(W.p.top().f) >= 0, '16 «Новые приборы» in the line: to its row on «Приборы»', W.p.top().v + ' ' + W.p.top().f); W.p.stack.length = 1; W.p.open({ v: 'main' }); W.draw(); W.p.openLooks(W.p.E.cluster, OWN[0], true); W.draw(); ok(W.p.top().v === 'gallery' && W.p.top().tab === 'own', '16 on the former page: its gallery'); W.ud.close && W.ud.close(); W.rmdir();
     });
     /* ---------------- 17 the cameras and Cat Link ---------------- */
+    /** The texts of the page as it is drawn. */
+    const said = (W) => { const l = [], tx = W.p.tx; W.p.tx = function (cv, t) { l.push(String(t)); return tx.apply(this, arguments); }; W.draw(); W.p.tx = tx; return l; };
     await part('17 the cameras given to Cat Link', async () => {
         const st = { role: 'here', why: '' }, desk = (store) => ({ given: (r) => r === 'cams' && st.role !== 'here', drawn: () => st.role !== 'here', view: () => Object.assign({ given: st.role === 'given' || st.role === 'silent' ? ['cams'] : [], home: st.role === 'back' ? ['cams'] : [], wait: st.role === 'back' ? { cams: 'letgo' } : {}, off: {}, holds: { rec: false, cams: st.role !== 'silent', faults: false }, here: st.role !== 'silent', silent: st.role === 'silent', back: st.role === 'back', starting: false }, st.more),
             // as link_desk.js: the owner's own switch goes on in another setting
             give() { st.role = 'given'; st.more = undefined; if (store.get('camsDraw') === undefined) store.set('camsDraw', store.get('camsOn') !== false); store.set('camsOn', false); }, take() { st.role = 'here'; st.more = undefined; store.set('camsOn', store.get('camsDraw') !== false); store.set('camsDraw', undefined); } });
         desk.cams = (link, store) => ({ cams: {}, cfg: () => ({ on: store.get(link.given('cams') ? 'camsDraw' : 'camsOn') !== false, where: store.get('camsWhere') || 'both', tol: 5 }), route: () => ({ r: 'line' }), view: () => ({ link: link.given('cams'), fresh: true, why: st.why, data: { src: 'server', built: '2026-12-20', ageDays: 1, checked: Date.now() }, dl: {}, pos: { state: 'ok', ageS: 1 } }) });
-        const said = (W) => { const l = [], tx = W.p.tx; W.p.tx = function (cv, t) { l.push(String(t)); return tx.apply(this, arguments); }; W.draw(); W.p.tx = tx; return l; }, L = PT.L;
+        const L = PT.L;
         for (const where of ['both', 'cluster', 'hud', 'none']) {
             const W = await world({ link: desk, values: { camsWhere: where === 'none' ? 'both' : where, camsOn: where !== 'none', camsWarn: 500, camsRed: false } }), words = { both: 'dials and HUD', cluster: 'the dials', hud: 'HUD', none: 'are off' }[where], bad = [], was = { on: W.store.get('camsOn'), where: W.store.get('camsWhere'), warn: W.store.get('camsWarn') };
             const main = (what) => { W.p.stack.length = 1; W.p.confirm = null; W.to('simple:cams'); const l = said(W); if (l.indexOf(where === 'hud' ? 'HUD' : L(words)) < 0) bad.push(what + ': the row says ' + l.filter((x) => /камер|прибор|HUD|выкл/i.test(x)).join('|')); return l; };
@@ -721,6 +725,45 @@ const APP = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps', 'cat_clusters', '
         ok(r[0] > 150 && r[1] < 0.55 * r[0] && r[2] < 0.55 * r[0], '19 sport+sport: the lit part of the left scale is red', r.join());
         let blue = 0; for (let y = 308; y < 330; y++) for (let x = 60; x < 130; x++) { const c = px(s, x, y); if (c[2] > c[0] + 24) blue++; } ok(!blue, '19 sport+sport: no blue at the clock', blue);
         rec.setImage = set;
+    });
+    /* ---------------- 21 the language of the labels ---------------- */
+    await part('21 the labels', async () => {
+        const L = PT.L, rec = kitReq('record'), Pics = require(path.join(SHARED, 'simple_pics.js')), HW = require(path.join(SHARED, 'hud_words.js')), i18n = kitReq('i18n'), apps = path.join(ROOT, 'apps', 'cat_clusters'), seen = [], small = Pics.prototype.small, big = Pics.prototype.big;
+        const file = (t, n) => { const f = path.join(apps, t, n + '.json'); return fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : {}; }, memo = {}, of = (t, n) => memo[t + n] || (memo[t + n] = file(t, n));
+        /** The file a picture came from: the first of its names that has that size. */
+        const from = (t, list, size) => list.find((n) => { const p = of(t, n)[size]; return p && (p.z || p.m); });
+        Pics.prototype.small = function (t, n, o) { seen.push({ t, n, size: 'small' }); return small.call(this, t, n, o); }; Pics.prototype.big = function (t, n, o) { seen.push({ t, n, size: 'big' }); return big.call(this, t, n, o); };
+        /** Whether a picture of that name and size has other words in Russian. */
+        const ruOf = (t, n, size) => { const b = n.replace(/^(simple|previews)\//, '').replace(/\.ru$/, ''); return ['simple/' + b + '.ru', 'previews/' + b + '.ru'].some((x) => { const p = of(t, x)[size]; return p && (p.z || p.m); }); };
+        try {
+            for (const lang of ['ru', 'en']) for (const set of ['auto', 'ru', 'en']) {
+                i18n.forceLanguage(lang); const who = ' (page ' + lang + ', labels ' + set + ')', bad = [], count = { panel: 0, hud: 0, ru: 0 };
+                const W = await world({ woc: fakeWoc({ cluster: 1, hud: 0, when: 'always' }), values: { uiLanguage: lang, labelLang: set, c_modeLook: true, camsOn: true, camsWhere: 'both' } }), want = { panel: HW.on(W.A.h) === 'ru', hud: HW.on(W.B.h) === 'ru' };
+                ok(want.panel === (set === 'auto' ? lang === 'ru' : set === 'ru') && want.hud === (set === 'ru'), '21 what the engines draw' + who, J(want));
+                const look = (where) => { seen.splice(0).forEach((q) => { const n = from(q.t, q.n, q.size), map = /(bigmap|stockmap)/.test(n || ''), ru = /\.ru$/.test(n || ''), must = map ? lang === 'ru' : want[q.t]; count[q.t]++; if (ru) count.ru++; if (n && ru !== (must && ruOf(q.t, n, q.size))) bad.push(where + ' ' + q.t + ' ' + q.size + ' ' + n); }); };
+                const metres = [], tx = Recorder.prototype.text; Recorder.prototype.text = function (t) { if (/^350 ./.test(t)) metres.push(t); return tx.apply(this, arguments); };
+                const walk = async () => { for (let i = 0; i < 40; i++) { const was = W.at(); W.turn(1); await clock.tick(200); W.draw(); if (W.at() === was) break; } };
+                seen.length = 0; W.turn(-9); await walk(); look('main');
+                for (const v of [{ v: 'simpleThemes' }, { v: 'simpleThemes', set: 'inSport' }, { v: 'simpleThemes', set: 'inEco' }, { v: 'simpleModes' }, { v: 'simpleHud' }, { v: 'simpleMap' }, { v: 'simpleCams' }, { v: 'simpleMore' }]) { W.p.stack = [{ v: 'simple' }]; W.p.open(v); W.draw(); W.turn(-60); await walk(); look(v.v + (v.set || '')); }
+                W.store.set('units', 'us'); W.p.stack = [{ v: 'simple' }]; W.p.open({ v: 'simpleThemes' }); W.draw(); await walk(); look('us'); W.store.set('units', 'metric');
+                Recorder.prototype.text = tx;
+                ok(!bad.length && count.panel > 40 && count.hud > 20 && (want.panel || set === 'ru' || lang === 'ru' ? count.ru > 0 : !count.ru), '21 every picture, large and small, has the words that will be drawn' + who, bad.slice(0, 6).join(' // ') + ' ' + J(count));
+                const m = want.panel ? '350 м' : '350 m'; ok(metres.length > 3 && metres.every((t) => t === m), '21 the metres of a camera too' + who, Array.from(new Set(metres)).join());
+                // the row
+                W.p.stack = [{ v: 'simple' }]; W.p.open({ v: 'simpleMore' }); W.draw(); W.to('simpleMore:labels'); W.none(); const head = said(W); await W.press(); const lines = [];
+                W.turn(-9); for (let i = 0; i < 3; i++) { seen.length = 0; await clock.tick(200); W.draw(); await clock.tick(200); W.draw(); const q = seen[seen.length - 1], n = q && from(q.t, q.n, q.size); lines.push((/\.ru$/.test(n || '') ? 'ru ' : 'en ') + said(W).find((t) => /(Dials|Words|Приборы:|Приборы и|Слова) ?/.test(t) && /(words|Words|слова|Слова)/.test(t))); W.turn(1); }
+                const say = (k) => L(k), auto = lang === 'ru' ? 'ru ' + say('Dials: words in Russian, HUD: in English') : 'en ' + say('Words in English, some warnings in Russian');
+                ok(J(lines) === J([auto, 'ru ' + say('Dials and HUD: words in Russian'), 'en ' + say('Dials and HUD: words in English')]), '21 each choice says what it does and shows it' + who, J(lines));
+                ok(head.indexOf(L('Labels on the displays')) >= 0 && head.indexOf(set === 'auto' ? L('Same as the page') : set === 'ru' ? 'Русский' : 'English') >= 0 && !W.writes.length, '21 its row says what is set, looking writes nothing' + who, W.keys());
+                W.turn(-9); W.turn(set === 'en' ? 1 : 2); await W.press(); ok(W.keys() === 'labelLang' && W.store.get('labelLang') === (set === 'en' ? 'ru' : 'en'), '21 a choice writes that setting alone' + who, W.keys()); seen.length = 0; W.draw(); await clock.tick(400); W.draw(); want.panel = HW.on(W.A.h) === 'ru'; look('after');
+                ok(!bad.length && !W.cuts.length && !PT.missing().length && !W.S.errors.length && !clock.thrown.length, '21 and the pictures follow at once, no word cut or missing' + who, bad.concat(W.cuts, PT.missing(), W.S.errors, clock.thrown).slice(0, 4).join(' // '));
+            }
+        } finally { Pics.prototype.small = small; Pics.prototype.big = big; i18n.forceLanguage('ru'); }
+        // and what is put together is that picture: Russian words over the English one, nothing else
+        const set = rec.setImage; let last = null; rec.setImage = function (id, w, h, px) { if (w > 1) last = { w, h, px: Buffer.from(px) }; return set.apply(this, arguments); };
+        const one = (t, n, size) => { const P = new Pics(() => {}); last = null; P[size](t, [n], {}); P.drop(); return last; }, P0 = require(path.join(SHARED, 'previews.js')), off = [];
+        for (const t of ['panel', 'hud']) for (const f of fs.readdirSync(path.join(apps, t, 'previews')).filter((x) => /\.ru\.json$/.test(x))) for (const size of ['big', 'small']) { const n = f.replace('.ru.json', ''), a = one(t, 'previews/' + n + '.ru', size); last = null; P0.get(n, size, t, 'ru'); const b = last, e = one(t, 'previews/' + n, size); if (!a || !b || !a.px.equals(b.px) || a.px.equals(e.px)) off.push(t + ' ' + n + ' ' + size); }
+        rec.setImage = set; ok(!off.length, '21 the former page\'s Russian pictures are the same here', off.join());
     });
     /* ---------------- 20 a question does what it said, whatever changes while it is up ---------------- */
     await part('20 a question does what it said', async () => {
@@ -819,7 +862,7 @@ const APP = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps', 'cat_clusters', '
     await part('12 the ceiling', async () => {
         const V = Object.keys(require(path.join(SHARED, 'page_simple.js')).VIEWS);
         ok(V.length === 7, '12 the simple page has 7 views', V.join());
-        ok(VISIBLE.length + 2 === 20 && APP.settings.filter((s) => !s.hidden).length <= 18, '12 and 20 settings: 18 of app.json, 2 of Maps on cluster');
+        ok(VISIBLE.length + 2 === 21 && APP.settings.filter((s) => !s.hidden).length <= 19, '12 and 21 settings: 19 of app.json, 2 of Maps on cluster');
     });
     console.log((failed ? 'FAILED ' + failed + ', ' : '') + passed + ' passed');
     process.exit(failed ? 1 : 0);

@@ -42,7 +42,7 @@ We draw nothing then, so there is nothing to shoot: bmw_map() below is our own s
 map between them (no BMW artwork, no photo), saved as the others are, with the same demo values and units.
 
 Simple (0.47.0, shared/simple_pics.js): what the simple page shows of a theme where the picture above is not it: the themes' words in
-Russian, Track with the phone's map in it (both languages), with mph, Sport and Minimal in the colour of SPORT and ECO PRO, Daily with the
+Russian, Track with the phone's map in it and with mph, Sport and Minimal in the colour of SPORT and ECO PRO (where they have words: in both languages), Daily with the
 one clock all of them have. Each is a shot of the same made-up values, and only what differs from the picture it stands over is kept, in all of its
 colours (<target>/simple/<name>.json: { over, big: { w, h, c, z } }, written as the previews are, STAYS = the one under it shows there). small only where it
 looks other than the preview's small one: words cannot be read in it. What the reader puts together is the shot as pack() has it, no colour channel more
@@ -332,17 +332,17 @@ def drawn():
 
 # the simple page's: name -> (target, the shot's file, the picture it stands over)
 SIMPLE = {t + '.ru': ('panel', 'p_' + t, 'previews/' + t) for t in ('track', 'gt3', 'm', 'mview', 'vector', 'minimal', 'drag', 'rally', 'retro80s', 'cruise', 'dyno', 'ribbon', 'sport')}
-SIMPLE.update({'track+map.ru': ('panel', 'map_track', 'simple/track.ru'), 'track+map': ('panel', 'en_map_track', 'previews/track'), 'track+us.ru': ('panel', 'x_us', 'simple/track.ru'),
-               'sport+sport': ('panel', 'm_sport', 'previews/sport'), 'minimal+eco.ru': ('panel', 'm_eco', 'simple/minimal.ru'), 'daily@480x240': ('hud@480x240', 'h_daily', 'previews/daily@480x240'),
+SIMPLE.update({'track+map.ru': ('panel', 'map_track', 'simple/track.ru'), 'track+map': ('panel', 'en_map_track', 'previews/track'), 'track+us.ru': ('panel', 'x_us', 'simple/track.ru'), 'track+us': ('panel', 'en_us', 'previews/track'),
+               'sport+sport': ('panel', 'm_sport', 'previews/sport'), 'minimal+eco.ru': ('panel', 'm_eco', 'simple/minimal.ru'), 'minimal+eco': ('panel', 'en_eco', 'previews/minimal'), 'daily@480x240': ('hud@480x240', 'h_daily', 'previews/daily@480x240'),
                'bigmap.ru': ('panel', 'map_bigmap', 'previews/bigmap'), 'stockmap.ru': ('panel', 'map_stockmap', 'previews/stockmap')})
 # of the shots for BMW + map and Map only the names and the clock (x, y, w, h in the big picture): the rest stays the preview's
 PARTS = {'stockmap.ru': [(248, 83, 52, 18), (534, 72, 46, 18), (228, 129, 80, 24), (630, 116, 84, 20), (632, 160, 50, 18), (516, 198, 64, 18), (284, 219, 56, 18), (156, 311, 52, 18)],
          'bigmap.ru': [(242, 74, 54, 18), (532, 62, 54, 18), (222, 121, 82, 26), (634, 108, 88, 18), (638, 153, 50, 18), (514, 192, 66, 20), (280, 214, 56, 18), (608, 273, 40, 18), (154, 311, 54, 18)]}
 
 
-SMALL = {'track+map.ru': 1, 'track+map': 'simple/track+map.ru', 'sport+sport': 1, 'minimal+eco.ru': 1, 'daily@480x240': 1}
-# parts of a shot left out, the picture under it stays: the song, and the clock of the English shot
-LEAVE = {'track+us.ru': (58, 189, 258, 116), 'track+map': (58, 189, 258, 144)}
+SMALL = {'track+map.ru', 'track+map', 'track+us.ru', 'track+us', 'sport+sport', 'minimal+eco.ru', 'minimal+eco', 'daily@480x240'}
+# parts of a shot left out, the picture under it stays: the song, and the clock of an English shot
+LEAVE = {'track+us.ru': (58, 189, 258, 116), 'track+map': (58, 189, 258, 144), 'track+us': (58, 189, 258, 144), 'minimal+eco': (76, 302, 60, 31)}
 STAYS = (0, 0, 1)       # no colour of a picture here (steps of 8, on the HUD 2): simple_pics.js leaves what is under it
 CLOSE = 8               # one step of the cluster's pictures: the shots' own noise, not kept
 EXACT = {'sport+sport'}  # its colour is another all over: there one step shows, as a violet patch in the red
@@ -366,9 +366,7 @@ def simple(folder):
         engine, sz, out = ENGINE[target], SIZES[target], {'over': over}
         src = Image.open(os.path.join(folder, file + '.png')).convert('RGB').crop(sz['crop'])
         for size in ('big', 'small'):
-            if size == 'small' and SMALL.get(name) != 1:
-                if name in SMALL:
-                    out['small'] = SMALL[name]
+            if size == 'small' and name not in SMALL:
                 continue
             # the small one stands over a preview's: a Russian picture has none of its own
             under = over if size == 'big' else re.sub(r'^simple/(.*)\.ru$', r'previews/\1', over)

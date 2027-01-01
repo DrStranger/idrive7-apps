@@ -22,11 +22,12 @@ const REST_MS = 150, NOTHING = Buffer.alloc(4);
 
 /**
  * File `name`'s picture of that size: { w, h, px }; null: none. Written as preview_px.js reads it; a simple/ one is laid over the one it names in `over`:
- * where it has the colour 0, 0, 1 the one under it shows. small may name the file whose small one is as good. The file's text (100 KB) is not kept.
+ * where it has the colour 0, 0, 1 the one under it shows. previews/<layout>.ru (0.46.0) is the picture without .ru with Russian words in it. The
+ * file's text (100 KB) is not kept.
  */
 function read(dir, name, size) {
     const all = hudData.of(dir).has(name + '.json') ? hudData.of(dir).json(name + '.json', true) : null, p = all && all[size];
-    if (typeof p === 'string') return read(dir, p, size);
+    if (p && p.m) { const q = read(dir, name.replace(/\.ru$/, ''), size); return q && pixels.lay(q.px, p) ? q : null; }
     if (!p || !p.z) return null;
     const px = pixels(p);
     if (!px || !all.over) return px && { w: p.w, h: p.h, px };
