@@ -69,6 +69,10 @@ function viewOf(p) {
 const num = (x) => (typeof x === 'number' && isFinite(x) ? x : 0);
 const storeOf = (v) => (v && v.store && typeof v.store === 'object' ? v.store : {});
 const upOf = (v) => (v && v.up && typeof v.up === 'object' ? v.up : {});
+/** Why the flash does not take what waits in memory, whether he records or not: 'no_space' | 'write' | null. */
+const errOf = (v) => storeOf(v).err || (v.rec === 'error' ? v.why || 'write' : null);
+/** So many pieces wait in memory because of it: nothing else has them. */
+const heldOf = (v) => (errOf(v) ? num(storeOf(v).pending) : 0);
 const hostOf = (v) => { const h = upOf(v).host; return typeof h === 'string' && h ? h : ''; };
 const recOn = (p) => p.kget('recOn') === true;
 
@@ -112,9 +116,11 @@ function recLine(p, v) {
 }
 /** The upload's line (design 8.3 table, R6): { text, warn }. */
 function upLine(p, v) {
-    const up = upOf(v), st = storeOf(v), host = hostOf(v);
+    const up = upOf(v), st = storeOf(v), host = hostOf(v), wait = heldOf(v);
+    // (what waits in memory for the flash is not in the uploader's queue: it is neither sent nor on the flash, also while the recording is off)
+    const held = wait > 0 ? { text: PT.N(wait, '{0} piece is not on the flash yet', '{0} pieces are not on the flash yet'), warn: true } : null;
     switch (up.state) {
-        case 'noserver': return { text: L('No server set: the trips wait on the flash'), warn: false };
+        case 'noserver': return held || { text: L('No server set: the trips wait on the flash'), warn: false };
         case 'offline': return { text: L('No internet: sending when it comes'), warn: false };
         case 'hotspot': return { text: L('Hotspot not found: Store › Wi-Fi › Search'), warn: true };
         case 'notrouted': return { text: L('Internet is there, but not for Cat Clusters: update it in the Store'), warn: true };
@@ -131,8 +137,8 @@ function upLine(p, v) {
         case 'sending': return { text: L('Sending… {0} of {1}', num(up.sent), num(up.total)), warn: false };
         case 'retry': return { text: up.http ? L('Server error {0}: trying again later', up.http) : L('The server does not answer: trying again later'), warn: true };
         case 'idle': {
-            // the queue is empty: when the last one went, if ever. What waits in memory for the flash is not in it
-            if (v.rec === 'error' && num(st.pending) > 0) return { text: PT.N(num(st.pending), '{0} piece is not on the flash yet', '{0} pieces are not on the flash yet'), warn: true };
+            // the queue is empty: when the last one went, if ever
+            if (held) return held;
             const at = when(p, st.lastSentAt || up.lastAt);
             return { text: at ? L('All sent · {0}', at) : L('Nothing to send'), warn: false };
         }
@@ -148,9 +154,9 @@ function roomLine(p, v) {
 }
 /** What waits in memory, for the flash does not take it: how much, and what he can do; or ''. */
 function heldLine(v) {
-    const n = num(storeOf(v).pending);
-    if (v.rec !== 'error' || !(n > 0)) return '';
-    return v.why === 'no_space' ? PT.N(n, '{0} piece waits for room. Remove an app you do not need in the Store.', '{0} pieces wait for room. Remove an app you do not need in the Store.')
+    const n = heldOf(v);
+    if (!(n > 0)) return '';
+    return errOf(v) === 'no_space' ? PT.N(n, '{0} piece waits for room. Remove an app you do not need in the Store.', '{0} pieces wait for room. Remove an app you do not need in the Store.')
         : PT.N(n, '{0} piece is not written yet: trying again.', '{0} pieces are not written yet: trying again.');
 }
 /* ---------------- the view ---------------- */

@@ -429,6 +429,44 @@ const scenes = {
         ok(s.n === 18, '8.9 18 warnings, three of them still up when a drive ends: 18', String(s.n));
         both(CAM(300), NO, 12); both(NO, NO, 40); ok(s.n === 0 && s.reset === true, '8.9 one that Cat Link missed: from 0, and the word says that it began again'); for (let i = 0; i < 20; i++) { both(CAM(300), CAM(300), 8); both(NO, NO, 40); } ok(s.passed() && s.reset === false, '8.9 ... passed: it says so no more');
     },
+    // round 6.2: on 'off' Cat Link changes nothing, and it may not have heard yet that he has taken the recording back
+    'taken back, and switched off here before Cat Link has let go'() {
+        const P = S('page_link'), pOf = (w) => ({ link: w.d, kget: (k) => w.v[k], clock: null, label() {}, ctx: { log: { warn() {} } } }), lie = /can record the trips|Not recording/;
+        const said = (w) => { const p = pOf(w), v = w.d.view(), x = v ? P.lines(p, v) : null, y = P.recLine(p); return { main: P.main(p), srv: x ? x.text + ' | ' + x.note : null, rec: y ? y.text : 'Not recording' }; };
+        ['closed', 'hung', 'closed, and this app begins anew', 'hung, and it holds it after a start of its own'].forEach((how) => {
+            const w = given(), l = w.l; w.l = null; w.run(8);
+            const back = w.d.back(); w.run(12); const ours = w.v.recOn === true && !w.d.any(); w.settings.set('recOn', false); w.run(5);
+            if (/anew/.test(how)) { w.mk().start(); w.run(5); }
+            const word = w.has(); if (/^closed|start/.test(how)) w.link(); else w.l = l;
+            w.l.driving = true; const c = together(w, 60), s = said(w); w.l = null; w.run(3); w.mk().start(); w.link(); w.l.driving = true; const c2 = together(w, 60);
+            ok(back === null && ours && JSON.parse(word).rec === 'back' && !c.ours && c.link <= 1 && !c2.link && !c2.ours && !w.l.holds.rec && JSON.parse(w.has()).rec === 'off', '8.14 taken back while Cat Link is ' + how + ', ours begins, switched off here: Cat Link comes back and lets go, and the day after it records nothing either', J([back, ours, word, c, c2, w.has()]));
+            ok(s.main === null && /^Cat Link is installed/.test(s.srv) && s.rec === 'Not recording', '8.14 ... and the pages say that nobody records', J(s));
+        });
+        // its own note of it cannot be written: on 'back' it lets go, and on 'off' its flash would count
+        const w = given(); w.l.driving = false; noRoom.add(w.linkData); w.d.back(); w.run(5); w.settings.set('recOn', false); w.l.driving = true; const c = together(w, 60), c1 = together(w, 60);
+        ok(c.link <= 2 && !c1.link && !c1.ours && JSON.parse(w.has()).rec === 'back', '8.14 Cat Link has no room to note that it has let go: our word stays «back», and it records nothing', J([c, c1, w.has()]));
+        noRoom.clear(); const c3 = together(w, 30); ok(!c3.link && !c3.ours, '8.14 ... nor once there is room', J(c3));
+        // put off while it comes back, and our word does not get out
+        const x = given(); x.l.driving = true; x.l.step(); x.d.back(); noRoom.add(shmOf(x)); try { fs.unlinkSync(path.join(shmOf(x), 'state.json')); } catch (e) { /* as it lies */ } const l = x.l; x.l = null; x.run(8); x.d.recPut(false); x.run(20); const s = said(x);
+        ok(x.d.view() && x.d.view().still === true && s.rec === 'Cat Link may still record the trips' && s.main !== null && !lie.test(J(s)), '8.14 our word cannot be written and he puts it off: every page says that Cat Link may go on', J([s, x.d.view()]));
+        noRoom.clear(); x.l = l; const d = together(x, 30), e = said(x); ok(d.link <= 2 && !d.both && !d.ours && !x.l.holds.rec && e.rec === 'Not recording' && e.main === null, '8.14 ... there is room: it lets go, and the word is gone', J([d, e]));
+        // given anew: it is Cat Link's again, with no word left of the time before
+        const y = given(), yl = y.l; y.l = null; y.run(8); y.d.back(); y.run(12); y.settings.set('recOn', false); y.run(2); const left = J(y.d.g.left); y.l = yl; y.run(4); y.d.give(); y.run(4); y.l.driving = true; const g = together(y, 20);
+        ok(/rec/.test(left) && !!y.d.g.rec && y.d.g.left.indexOf('rec') < 0 && g.link === 20 && !g.both, '8.14 handed over again: it is Cat Link\'s', J([left, y.d.g, g]));
+        // (the flash took the taking back, and nothing since: that ours has begun is owed, and a refused press does not make that undone)
+        ['back', 'give'].forEach((press) => {
+            const q = given(); q.d.back(); noRoom.add(q.data); q.run(4); q.settings.set('recOn', false); const no = q.d[press](); noRoom.clear(); q.run(15); q.mk().start(); q.run(5);
+            ok(no === 'flash' && q.v.recOn === false && !q.d.g.home.length, '8.14 switched off while the flash is full, and the press «' + press + '» is refused: the day after it is off all the same', J([no, q.v.recOn, q.d.g]));
+        });
+        const z = given(); noRoom.add(z.data); z.d.back(); noRoom.clear(); ok(!z.d.g.left.length && !!z.d.g.rec, '8.14 a refused taking back leaves no trace', J(z.d.g));
+    },
+    'Cat Link was here first, alone, and the recording is off here'() {
+        const P = S('page_link'), w = world({ values: { recOn: false } }).mk().start(); w.link(); w.l.granted = { rec: true }; w.l.from = -1e9; w.l.driving = true; const c = together(w, 20), p = { link: w.d, kget: (k) => w.v[k], clock: null, label() {}, ctx: { log: { warn() {} } } }, x = P.lines(p, w.d.view()), y = P.recLine(p);
+        ok(c.link >= 19 && !c.ours && /^Cat Link records the trips$/.test(x.text) && !/can record/.test(x.note) && x.act === 'give' && y && y.text === 'Cat Link records the trips' && !y.warn && P.main(p) === null, '8.14 by its own word it records: «Сервер» and «Самописец» say so, the main screen has nothing to warn of', J([c, x, y, P.main(p)]));
+        const how = (m) => { Object.assign(w.l.more, { trouble: null }, m); w.run(2); const a = P.lines(p, w.d.view()), b = P.recLine(p); return [a.text, a.note, b && b.text, P.main(p)]; }, full = how({ trouble: 'flash' }); w.l.tell = true; w.l.on.rec = false; const put = how({}); w.l.on.rec = true; how({});
+        ok(full[0] === 'Cat Link cannot save the trips' && full[1] === 'Look into Cat Link.' && full[2] === full[0] && full[3] === null && /installed/.test(put[0]) && put[2] === null && put[3] === null, '8.14 ... it cannot save them, its own switch is off: that is what the pages say', J([full, put]));
+        w.l.granted = {}; w.run(3); const x2 = P.lines(p, w.d.view()); ok(/installed/.test(x2.text) && /can record/.test(x2.note) && P.recLine(p) === null, '8.14 ... and when it does not, that it can', J(x2));
+    },
     'the page says why'() {
         const P = S('page_link'), words = { give: ['gone', 'notP', 'moving', 'demo', 'trial', 'shm', 'flash'], back: ['notP', 'moving', 'demo', 'trial', 'shm', 'flash'] }, V = { here: true, given: [], back: false, ok: false, why: null, silent: false, starting: false, seenAt: null, holds: {}, shadow: 0, need: 20, noshadow: false, show: null, waits: false, lost: false, taken: false, late: false, mute: false, full: false, waiting: 0, trouble: null, dead: false };
         const seen = {}; let missing = [];

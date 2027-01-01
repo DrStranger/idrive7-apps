@@ -7,7 +7,7 @@
  *   viewOf(p)          the desk's view, or null       given(p, role)      Cat Link has it, or ours waits for its leave       theirs(p, role)     Cat Link has it
  *   camsKey(p)         the setting that switches the camera warnings on this page: 'camsOn', once given 'camsDraw' (link_desk.js drawn())
  *   recOn(p)           his switch of the recording as the page shows it, also while it comes back          recPut(p, on)   his press on it
- *   recLine(p)         { text, short, warn, kept: they are kept, only not sent } while the recording is given or waits, else null
+ *   recLine(p)         { text, short, warn, kept: they are kept, only not sent, its: it is off here, and Cat Link records all the same } while the recording is given or waits, or Cat Link does it, else null
  *   camsLine(p)        the same for the cameras; null while nothing is wrong there
  *   main(p)            the main screen's line: what he handed over (or waits here for it) is not done, or cannot be told; else null
  *   lostLine(st)       what was lost of the trips, by its reasons (rec_store.js stats().lost), or ''
@@ -36,13 +36,23 @@ const off = (v, r) => !!(v.off && v.off[r]);
 const cannot = (v) => v.trouble === 'flash' || v.trouble === 'store', stuck = (v) => v.trouble === 'key' || v.trouble === 'server';
 /** Given, and it does not say that it does it, for longer than a beginning takes. */
 const dumb = (v, r) => v.silent && !v.holds[r];
+/** Nothing of it is given, and by its own word Cat Link records: it was here first and alone, or it has not let go yet. */
+const byItself = (v) => v.here && !has(v, 'rec') && v.holds.rec && !off(v, 'rec');
+/** It records: how well, by its own word. */
+const does = (v) => (cannot(v) ? { text: L('Cat Link cannot save the trips'), short: L('Cat Link cannot save'), warn: true } : stuck(v) ? { text: L('Cat Link cannot send the trips'), short: L('Cat Link cannot send'), warn: true, kept: true }
+    : { text: L('Cat Link records the trips'), short: L('Cat Link records'), warn: false });
+const ENDS = () => ({ text: L('Cat Link is letting go…'), short: L('Cat Link is letting go…'), warn: false });
 function recLine(p) {
     const v = p && p.link ? viewOf(p) : null;
     // the word on who records is damaged: here and on «Сервер» the same
     if (v && v.lost) return { text: L('Not known who records: More › Server'), short: L('not known who records'), warn: true };
-    if (!given(p, 'rec')) return null;
+    const held = given(p, 'rec'), why = v && (v.wait || {}).rec;
+    // (off here, by his switch or put off while it comes back. Our word may not have got out: then Cat Link goes by the one before)
+    if (v && !recOn(p) && byItself(v)) return Object.assign(v.still && why === 'letgo' ? ENDS() : does(v), { its: true });
+    if (v && v.still && v.maybe && (v.mute || why === 'shm')) return { text: L('Cat Link may still record the trips'), short: L('Cat Link may still record'), warn: true };
+    if (!held) return null;
     if (!v) return { text: L('Cat Link is silent: trips may not be recorded'), short: L('Cat Link is silent'), warn: true };
-    if (!has(v, 'rec')) return v.still ? null : waiting(v, 'rec');        // (he has put it off while it comes back: off it is)
+    if (!has(v, 'rec')) return v.still ? null : waiting(v, 'rec');
     // (no room for our word is no room for Cat Link's: it may record and cannot say so; or something lies at our name, and it does not)
     if (dumb(v, 'rec') && v.mute) return { text: L('iDrive\'s memory takes no data: trips may not be recorded'), short: L('iDrive\'s memory takes no data'), warn: true };
     if (v.here && off(v, 'rec')) return { text: L('The recording is switched off in Cat Link'), short: L('switched off in Cat Link'), warn: true };
@@ -52,9 +62,7 @@ function recLine(p) {
     // (no word is no proof of anything: it may run and only its word may fail; with its cameras' file there it does run)
     if (dumb(v, 'rec')) return { text: v.sees ? L('Cat Link does not say whether it records') : L('Cat Link is silent: trips may not be recorded'), short: v.sees ? L('Cat Link does not say') : L('Cat Link is silent'), warn: true };
     if (!v.holds.rec) return { text: L('Waiting for Cat Link'), short: L('Waiting for Cat Link'), warn: false };
-    if (cannot(v)) return { text: L('Cat Link cannot save the trips'), short: L('Cat Link cannot save'), warn: true };
-    if (stuck(v)) return { text: L('Cat Link cannot send the trips'), short: L('Cat Link cannot send'), warn: true, kept: true };
-    return { text: L('Cat Link records the trips'), short: L('Cat Link records'), warn: false };
+    return does(v);
 }
 /** Ours does not begin yet, and why (link_desk.js may()). */
 const MEMORY = {
@@ -67,7 +75,7 @@ function waiting(v, role) {
     if (v.mute || why === 'shm') return { text: MEMORY[role](v), short: L('iDrive\'s memory takes no data'), warn: true };
     if (why === 'flash') return { text: FLASH[role](), short: L('no room on the flash'), warn: true };
     // (only what was given is let go of; else ours asks for its leave, and that takes seconds)
-    return (v.home || []).indexOf(role) >= 0 ? { text: L('Cat Link is letting go…'), short: L('Cat Link is letting go…'), warn: false } : { text: L('Waiting for Cat Link'), short: L('Waiting for Cat Link'), warn: false };
+    return (v.home || []).indexOf(role) >= 0 ? ENDS() : { text: L('Waiting for Cat Link'), short: L('Waiting for Cat Link'), warn: false };
 }
 function camsLine(p) {
     const v = p && p.link && given(p, 'cams') ? viewOf(p) : null;
@@ -81,10 +89,10 @@ function camsLine(p) {
 function main(p) {
     const v = p && p.link ? viewOf(p) : null;
     if (!v) return null;
-    const r = recLine(p), c = camsLine(p), rec = r && ((r.warn && !r.kept) || (!has(v, 'rec') && v.long)) ? r : null;
+    const r = recLine(p), c = camsLine(p), rec = r && !r.its && ((r.warn && !r.kept) || (!has(v, 'rec') && v.long)) ? r : null;
     if (rec && c && has(v, 'rec') && has(v, 'cams') && v.silent && !v.here && !v.mute && !v.sees) return L('Cat Link is silent: no camera warnings, trips may not be recorded');
     if (rec || c) return (rec || c).text;
-    return r && r.kept ? L('Cat Link cannot send the trips: look into it') : null;
+    return r && r.kept && !r.its ? L('Cat Link cannot send the trips: look into it') : null;
 }
 /** Each reason in its own words (rec_keep.js). */
 function lostLine(l, p) {
@@ -118,11 +126,12 @@ function lines(p, v) {
     const rec = has(v, 'rec'), cams = has(v, 'cams'), any = v.given.length > 0, wait = v.wait || {}, role = wait.rec ? 'rec' : wait.cams ? 'cams' : 'faults';
     if (v.lost) return { text: L('Not known who records'), warn: true, act: 'back', note: L('The note on it is damaged. Nothing moves until you press.') };
     if (v.mute && (v.back || v.ok || any)) return { text: L('iDrive\'s memory takes no data'), warn: true, act: any || !v.back ? 'back' : null,
-        note: (rec && !v.holds.rec) || v.maybe ? L('Trips may not be recorded. Restart iDrive.') : wait.rec ? L('The recording waits. Restart iDrive.')
+        note: v.still && v.maybe ? L('Cat Link may still record. Restart iDrive.') : (rec && !v.holds.rec) || v.maybe ? L('Trips may not be recorded. Restart iDrive.') : wait.rec ? L('The recording waits. Restart iDrive.')
             : !v.warns && (wait.cams || (cams && !v.holds.cams)) ? L('No camera warnings. Restart iDrive.') : L('Nothing goes over. Restart iDrive.') };
     if (v.back && (!any || wait.rec)) {
-        const w = waiting(v, role);
-        return { text: w.text, warn: w.warn, act: any ? 'back' : null, note: w.warn ? (wait[role] === 'shm' ? L('Restart iDrive.') : FULL()) : (v.home || []).indexOf(role) >= 0 && !(role === 'rec' && v.still) ? THEN[role]() : L('This takes a few seconds.') };
+        // (he has put it off while it comes back: it does not wait for anything)
+        const w = (role === 'rec' && v.still && (recLine(p) || (wait.rec === 'flash' ? { text: FULL(), warn: true } : null))) || waiting(v, role);
+        return { text: w.text, warn: w.warn, act: any ? 'back' : null, note: w.warn ? (wait[role] === 'shm' ? L('Restart iDrive.') : role === 'rec' && v.still ? L('Not recording') : FULL()) : (v.home || []).indexOf(role) >= 0 && !(role === 'rec' && v.still) ? THEN[role]() : L('This takes a few seconds.') };
     }
     const r = rec ? recLine(p) : null, c = cams ? camsLine(p) : null, look = L('Look into Cat Link.'), seen = v.seenAt ? ' ' + L('Last seen {0}', when(p, v.seenAt)) : '';
     if (any && v.silent && !v.here && !v.sees) return { text: L('Cat Link is silent'), warn: true, act: 'back', note: (rec ? L('Trips may not be recorded.') : L('Look whether it runs.')) + seen };
@@ -137,6 +146,7 @@ function lines(p, v) {
     if (v.ok && !v.taken) return { text: L('Open Cat Link and press "Take"'), note: v.full ? FULL() : L('You have two minutes for it.'), act: 'back' };
     if (v.ok && !v.here) return { text: L('Waiting for Cat Link'), note: L('It has taken this up. Open it if it is closed.'), act: 'back' };
     if (v.ok) return { text: L('Handing over to Cat Link'), note: v.full ? FULL() : v.why && WHY[v.why] ? WHY[v.why]() : L('Waiting for Cat Link'), act: 'back' };
+    if (byItself(v)) { const d = does(v); return { text: d.text, warn: d.warn, note: d.warn ? look : L('It can take the faults and the cameras too.'), act: 'give' }; }
     return { text: L('Cat Link is installed'), note: L('It can record the trips in place of Cat Clusters.'), act: 'give' };
 }
 function ask(p, v, act) {
@@ -160,7 +170,7 @@ function block(p, cv, x, y, w, stopped) {
     const ln = lines(p, v), wait = SHOW[v.show] && (ln.act === 'give' || (ln.act && v.given.length)) ? SHOW[v.show]() : null;
     p.label(cv, x, y, 'CAT LINK', w);
     p.tx(cv, ln.text, x, y + 36, 24, ln.warn ? C.amber : C.text, { font: 'bold', maxW: w });
-    if (ln.act) p.button(cv, x, y + 48, w, 60, ln.act === 'give' ? L('Hand over to Cat Link') : L('Record here again'), () => { if (stopped) ask(p, v, ln.act); p.kick(); }, 'srv:link', { disabled: !stopped || !!wait, primary: !!ln.warn });
+    if (ln.act) p.button(cv, x, y + 48, w, 60, ln.act === 'give' ? L('Hand over to Cat Link') : L('Record here again'), () => { if (stopped) ask(p, v, ln.act); p.kick(); }, 'srv:link', { disabled: !stopped || !!wait, primary: !!ln.warn && ln.act === 'back' });
     p.note(cv, x, y + (ln.act ? 134 : 66), wait || ln.note, w, { lines: 1 });
     return true;
 }

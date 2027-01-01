@@ -949,6 +949,22 @@ async function checkErrors() {
         const back = decode(encode(full)); ok(RS.MAX_PENDING === MAX_PENDING && OPEN_MAX === MAX_PENDING + 2 && back && back.open.length === OPEN_MAX && back.going.length === 12 && REASONS.every((r) => back.n[r].p === 1e9), '9 the count at its fullest: every trip that may wait in memory has its mark, and all of it fits the file');
         ok(one.length === SIZE && two.length === SIZE && decode(two).n.room.p === 2 && decode(half) === null && decode(Buffer.from(String(two).replace('"p":2', '"p":9'))) === null && decode(Buffer.alloc(0)) === null, '9 the count: whole, or none');
     }
+    // round 6.2, R3: one of the count's two files refuses its writes for a while: it is owed until both hold the same, and the good one is not worn for it
+    for (const sync of [false, true]) for (const i of [0, 1]) {
+        const { Ledger } = require(path.join(SHARED, 'rec_keep.js')), d = newDir(), files = ['a', 'b'].map((x) => path.join(d, x)), w = Object.create(fs), st = { sick: null, seen: [] }, T = '9 the count, file ' + (i + 1) + ' of two sick' + (sync ? ', at the exit' : '');
+        const hit = (f, how) => { const k = files.indexOf(f); if (k < 0) return null; if (st.sick === k) return noSpace('EIO'); st.seen.push((k === i ? 'the sick one ' : 'the good one ') + how); return null; };
+        w.openSync = (f, ...x) => { const e = x[0] === 'r+' ? hit(f, 'in place') : null; if (e) throw e; return fs.openSync(f, ...x); };
+        w.open = (f, ...x) => { const e = x[0] === 'r+' ? hit(f, 'in place') : null; if (e) return x[x.length - 1](e); return fs.open(f, ...x); };
+        w.renameSync = (f, to) => { const e = hit(to, 'anew'); if (e) throw e; return fs.renameSync(f, to); };
+        w.rename = (f, to, cb) => { const e = hit(to, 'anew'); if (e) return cb(e); return fs.rename(f, to, cb); };
+        const l = new Ledger({ fs: w, files }).load(), save = async () => { st.seen = []; const r = sync ? l.saveSync() : await l.save(); return [r, l.owed, st.seen.join()]; }, lose = (n) => l.add('room', 't0123456789a' + n, 10), same = () => fs.readFileSync(files[0]).equals(fs.readFileSync(files[1]));
+        await l.make(); lose(1); const well = await save(), eq0 = same();
+        st.sick = i; lose(2); const ill = await save(), again = await save(), s1 = l.d.s; lose(3); const more = await save(), s2 = l.d.s; st.sick = null; const back = await save(), s3 = l.d.s, eq1 = same(), rest = l.owed;
+        ok(well[0] === true && well[1] === false && eq0 && ill[0] === true && ill[1] === true, T + ': the count lies in the other one, and this one is owed', JSON.stringify([well, ill]));
+        ok(again[0] === true && again[1] === true && again[2] === '' && s2 === s1 + 1 && more[2] === 'the good one anew', T + ': tried again, the good one is left alone; a new loss goes into it by a whole new file', JSON.stringify([again, s1, s2, more]));
+        ok(back[2] === 'the sick one in place' && s3 === s2 && eq1 && !rest, T + ': it works again: it alone is written, and both hold the same', JSON.stringify([back, s2, s3]));
+        fs.writeFileSync(files[1 - i], 'torn'); ok(new Ledger({ fs, files }).load().d.n.room.p === 3, T + ': then the other one is torn, and nothing is forgotten');
+    }
     {
         // review 3 of Cat Link, finding 3: a refused piece that cannot be moved aside was deleted
         const d = newDir(), rec = path.join(d, 'rec'), st = { move: 'EACCES' }, s = await opened(d, { fs: mkFs(st) });
@@ -2616,9 +2632,15 @@ async function checkView() {
     const X = await mkRec({ values: { recOn: false } });
     const keys = (o) => Object.keys(o).sort().join();
     const v0 = X.rec.view();
-    ok(keys(v0) === 'autoStart,full,gps,on,rec,started,store,tight,trip,up,watch,why,wifi' && v0.wifi === null && keys(v0.store) === 'badSegs,bytes,cap,erasedSegs,erasedTrips,lastSentAt,lost,lostSegs,pending,segs,trips,unsentBytes,unsentSegs,used' &&
+    ok(keys(v0) === 'autoStart,full,gps,on,rec,started,store,tight,trip,up,watch,why,wifi' && v0.wifi === null && keys(v0.store) === 'badSegs,bytes,cap,erasedSegs,erasedTrips,err,lastSentAt,lost,lostSegs,pending,segs,trips,unsentBytes,unsentSegs,used' &&
         keys(v0.up) === 'code,host,http,lastAt,nextMs,paired,sent,state,total,url,why', '22 view(): the fields the page reads (recorder.js view()), nothing else', JSON.stringify(v0));
     ok(v0.started === true && v0.on === false && v0.rec === 'off' && v0.trip === null && v0.gps === 'unknown' && v0.up.state === 'noserver' && v0.why === null, '22 off: rec off');
+    {
+        // round 6.2: the flash takes nothing, and he switches the recording off: what waits in memory is said all the same, and why
+        const st = X.rec.store.stats, said = (o) => { X.rec.store.stats = () => Object.assign(st.call(X.rec.store), o); const v = X.rec.view(); X.rec.store.stats = st; return [v.rec, v.why, v.store.err, v.store.pending]; };
+        ok(v0.store.err === null && JSON.stringify([said({ state: 'error', why: 'no_space', pending: 4 }), said({ state: 'error', why: 'write', pending: 1 }), said({ state: 'ok', why: null, pending: 1 })]) === '[["off",null,"no_space",4],["off",null,"write",1],["off",null,null,1]]',
+            '22 switched off: store.err has the reason why the flash takes nothing', JSON.stringify([said({ state: 'error', why: 'no_space', pending: 4 }), said({ state: 'error', why: 'write', pending: 1 })]));
+    }
     // never on, no data/rec: the uploader has not started, and there is no server.json to have a server in
     const upWas = X.up.v;
     X.up.v = { state: 'sending', host: 'rec.example.org', sent: 1, total: 2 };

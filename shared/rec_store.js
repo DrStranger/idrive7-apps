@@ -166,7 +166,9 @@ class RecStore {
      */
     async _letGo(why, o) {
         this._count(why, o);
-        if (await this.ledger.save()) { this._changed(); return true; }
+        const kept = await this.ledger.save();
+        if (this.ledger.owed) this._owe();
+        if (kept) { this._changed(); return true; }
         this._uncount(why, o);
         this._owe();
         return false;

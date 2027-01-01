@@ -16,7 +16,9 @@
  *   3  nobody records on a drive, or nobody decides on the cameras, for more than 15 s, though he wants it: the main screen says so, and so does the page
  *   4  after the last trouble, both awake: within 30 s what he wants is done by one of them
  *   5  no page says for certain that no trips are recorded, or that nobody warns of cameras, for more than 3 s while somebody does (6.5 s while Cat Link cannot write its next word: the last one counts for 5)
+ *      and while Cat Link records and says so itself, none says that it could, or that nothing is recorded
  *   6  his last press on a switch is what the page shows, and what holds, through a handover, a taking back and every restart in between
+ *   7  once he has taken the recording back, Cat Link records nothing until he hands it over again: also when it was closed, hung or without room then, and he has switched the recording off here since
  * Half of the lives are with a Cat Link that does not say that its own switch is off (every one before the contract of round 6).
  * Node 20 and Node 8.16.2 (there: the stand-in).
  */
@@ -91,12 +93,12 @@ const PL = require(path.join(SHARED, 'page_link.js'));
 /**
  * One step: { t, ms, drives, safe (parked, no demo), calm (ms since the last trouble), sleepy: cc has just begun or woken, say: words known,
  *   cc: null (dead, hung) | { rows: [mono], works: { rec, cams, faults }, wants: { rec, cams } (his own switches), given: [roles], did: { give | back: null (done) | why not }, main: the main screen's word or null, page: its page's },
- *       his: { rec, cams } as the pages show his switches (rec null: no switch), set: { recOn?, camsOn? } his presses on them in this step, dirty: something of it does not lie on the flash yet }
- *   link: null | { rows, works, took: he took the offer now, seen: its word of the cameras lies there, warns: and says what it would warn of (compared: the driver sees it while ours waits) } }
+ *       says: what «Сервер» and «Самописец» say of who records while nothing of it is given, his: { rec, cams } as the pages show his switches (rec null: no switch), set: { recOn?, camsOn? } his presses on them in this step, dirty: something of it does not lie on the flash yet }
+ *   told: Cat Link's own word, no older than 3 s, is that it records,   link: null | { rows, works, took: he took the offer now, seen: its word of the cameras lies there, warns: and says what it would warn of (compared: the driver sees it while ours waits) } }
  */
 function Judge() {
     const since = {}, out = [], lasts = (k, on, t, ms) => { if (!on) { delete since[k]; return 0; } if (since[k] === undefined) since[k] = t - ms; return t - since[k]; };
-    let may = false, back = false, had = [], up = 0, maybe = false, said = false, both = null, before = '', dirty = false;
+    let may = false, back = false, gone = false, had = [], up = 0, maybe = false, said = false, both = null, before = '', dirty = false;
     const his = { rec: null, cams: null };
     return (s) => {
         out.length = 0;
@@ -114,6 +116,7 @@ function Judge() {
             if (came.length && !may) out.push('2 over without a press: ' + came);
             if (came.length && !s.safe && !s.started) out.push('2 over on the move or in a demo: ' + came);
             if (went.length && !back) out.push('2 back without a press: ' + went);
+            if (went.indexOf('rec') >= 0) gone = true; else if (c.given.indexOf('rec') >= 0) gone = false;
             had = c.given;
             if (!had.length && back && !maybe) back = false;
         }
@@ -134,6 +137,9 @@ function Judge() {
         if (lasts('norecWord', stood(NO_TRIPS) && !!((c && c.rows.length) || (l && l.rows.length)), s.t, s.ms) > late) out.push('5 rows are written, and the pages say: ' + words);
         if (lasts('nocamWord', stood(NO_CAMS) && !!((c && c.works.cams) || (l && l.works.cams && l.seen)), s.t, s.ms) > late) out.push('5 somebody decides on the cameras, and the pages say: ' + words);
         before = words;
+        if (lasts('canWord', !!c && NOBODY.test(c.says || '') && !!l && l.rows.length > 0 && s.told, s.t, s.ms) > late) out.push('5 Cat Link records and says so, and the pages say: ' + c.says);
+        // 7: (after the last trouble it has a few seconds to hear our word)
+        if (lasts('goesOn', gone && up > 5000 && !!l && l.rows.length > 0 && s.calm > 5000, s.t, s.ms) > 5000) out.push('7 he has taken the recording back, and Cat Link records all the same');
         // 6: his presses. (one in a process that died with it unwritten may hold or not: then what the next start shows counts)
         if (s.dead && (dirty || s.pressed)) his.rec = his.cams = null;
         if (c && c.his) {
@@ -151,13 +157,15 @@ function Judge() {
         return out.slice();
     };
 }
-const NO_TRIPS = /no trips recorded|the recording waits|does not record|recording is switched off/, NO_CAMS = /no camera warnings|warns of no cameras|cameras are switched off/;
+const NO_TRIPS = /no trips recorded|the recording waits|does not record|recording is switched off/, NO_CAMS = /no camera warnings|warns of no cameras|cameras are switched off/, NOBODY = /can record the trips|Not recording/;
 /** The words of the pages, from what the desk says of itself. */
 function words(view, kget) {
     const given = (r) => !!view && (view.given.indexOf(r) >= 0 || (view.wait || {})[r] !== undefined), p = { link: { view: () => view, given }, kget, clock: null, ctx: { log: { warn() {} } } };
     p.link.drawn = () => given('cams');
     const main = PL.main ? PL.main(p) : null, x = view ? PL.lines(p, view) : null, y = PL.recLine(p), z = PL.camsLine ? PL.camsLine(p) : null;
-    return { main, page: [x && (x.warn || view.back) ? x.text : null, y && (y.warn || (view && view.back)) ? y.text : null, z && z.warn ? z.text : null].filter((q) => q).join(' / ') || null };
+    // (page_recorder.js recLine: no word of this page's, and the recording is off)
+    const says = [x && !x.warn ? x.text + '. ' + x.note : null, y ? y.text : PL.recOn(p) ? null : 'Not recording'].filter((q) => q).join(' / ');
+    return { main, says, page: [x && (x.warn || view.back) ? x.text : null, y && (y.warn || (view && view.back)) ? y.text : null, z && z.warn ? z.text : null].filter((q) => q).join(' / ') || null };
 }
 
 /* ---------------- what happens: the same for both kinds ---------------- */
@@ -167,7 +175,7 @@ async function life(seed, real, verbose) {
     const R = rng(seed * 2654435761), pick = (a) => a[Math.floor(R() * a.length)], W = real ? new Real(R, seed) : new Stub(R, seed), judge = Judge(), trail = [], n = { steps: 0, drives: 0, gives: 0, takes: 0, backs: 0, over: 0, home: 0, kills: 0, faults: 0, silent: 0, switches: 0, waits: 0, rows: 0, linkRows: 0, refused: 0, sets: 0 };
     const say = (t) => { trail.push((W.t / 1000).toFixed(1) + ' ' + t); if (verbose) console.log(trail[trail.length - 1]); };
     const alone = R() < 0.3, fine = W.MS === 100 ? 5 : 1, total = (real ? 260 : 420) * fine, dead = { cc: 0, link: 0 }, hung = { cc: 0, link: 0 }, k = seed % 3 === 0 ? 0.6 : seed % 3 === 1 ? 1.3 : 2.2;
-    let offer = 0, fails = [], driving = 0, rest = 10, calmAt = 0, moment = null, cc0 = -1e9, was = [], bad = [], first = { cc: false, link: false };
+    let offer = 0, putOff = 0, heard = { at: -1e9, n: null, rec: false }, fails = [], driving = 0, rest = 10, calmAt = 0, moment = null, cc0 = -1e9, was = [], bad = [], first = { cc: false, link: false };
     const trouble = (t) => { calmAt = W.t; say(t); };
     await W.open(alone);
     const start = async (k) => { await W.start(k); dead[k] = 0; if (k === 'cc') { cc0 = W.t; first.cc = true; } trouble('start ' + k); };
@@ -190,13 +198,24 @@ async function life(seed, real, verbose) {
         else if (q < 0.264 && !driving) { await W.reboot(); first = { cc: false, link: false }; dead.cc = W.t + R() * 12000; dead.link = W.t + R() * 12000; hung.cc = hung.link = 0; trouble('the head unit restarts'); }
         else if (q < 0.28) { W.wall += pick([-3600000, 3600000, 86400000, -3000, 1e9]); n.sets++; say('the clock is set'); }
         else if (q < 0.295 && !real && !driving) { moment = moment ? null : pick(['demo', 'trial', 'notP']); say('moment ' + moment); calmAt = W.t; }
+        // (now and then he takes it back while Cat Link is closed or hung, or its flash takes nothing, and soon after switches the recording off here)
+        if (o.press.cc === 'back' && !driving && was.indexOf('rec') >= 0 && R() < 0.4) {
+            const way = pick(['kill', 'hang', 'flash']);
+            if (way === 'kill' && W.up('link')) { await W.kill('link'); n.kills++; dead.link = W.t + 2000 + R() * 40000; trouble('kill link'); } else if (way === 'hang' && W.up('link') && !hung.link) { hung.link = (3 + Math.floor(R() * 40)) * fine; W.freeze('link', true); trouble('link hangs'); }
+            else if (way === 'flash') { fails.push({ re: '/link/[.]?granted[.]json', code: 'ENOSPC', till: W.t + 2000 + R() * 30000 }); n.faults++; trouble('fails: granted.json'); }
+            putOff = W.t + 1000 + R() * 25000;
+        }
+        if (putOff && W.t >= putOff && !o.press.cc && !o.set.cc && W.up('cc') && !hung.cc) { putOff = 0; if (was.indexOf('rec') < 0) { o.set.cc = { 'page:recOn': false }; n.switches++; n.putOff = (n.putOff || 0) + 1; say('cc ' + JSON.stringify(o.set.cc)); } }
         if (driving) moment = null;
         const hadRec = was.indexOf('rec') >= 0, s = await W.step(Object.assign(o, { driving: driving > 0, moment: driving ? 'moving' : moment, fails, first: R() < 0.5 ? 'cc' : 'link' }));
         n.steps++;
         for (const k of ['cc', 'link']) if (o.die[k] && !W.up(k)) { n.kills++; trouble(k + ' died in a write'); }
         if (o.press.cc) { const r = s.cc ? s.cc.did[o.press.cc] : 'dead'; say(o.press.cc + ': ' + r); if (r === null) n[o.press.cc + 's']++; else n.refused++; if (r === null && o.press.cc === 'give' && R() < 0.8) offer = W.t + 1000 + R() * 8000; calmAt = W.t; if (!s.cc && !hung.cc) s.lostPress = o.press.cc; }
         if (o.press.link === 'take' && s.link && s.link.took) { n.takes++; say('taken'); }
-        Object.assign(s, { t: W.t, ms: W.MS, hadRec, dead: !W.up('cc'), pressed: !!(o.press.cc || o.set.cc), turns: real, drives: driving > 0, safe: !driving && !moment, calm: fails.length || hung.cc || hung.link || !W.up('cc') || !W.up('link') ? 0 : W.t - calmAt, sleepy: W.t - cc0 < 1000, started: first.cc });
+        // (what Cat Link says of itself, as it lies there: one that cannot write its word may be anything)
+        let word = null; try { word = JSON.parse(fs.readFileSync(path.join(W.shm || W.b.shm, 'cat-link', 'state.json'), 'utf8')); } catch (e) { word = null; }
+        if (!word) heard = { at: -1e9, n: null, rec: false }; else if (word.t_mono !== heard.n) heard = { at: W.t, n: word.t_mono, rec: !!(word.holds && word.holds.rec) };
+        Object.assign(s, { told: heard.rec && W.t - heard.at < 3000, t: W.t, ms: W.MS, hadRec, dead: !W.up('cc'), pressed: !!(o.press.cc || o.set.cc), turns: real, drives: driving > 0, safe: !driving && !moment, calm: fails.length || hung.cc || hung.link || !W.up('cc') || !W.up('link') ? 0 : W.t - calmAt, sleepy: W.t - cc0 < 1000, started: first.cc });
         if (s.cc) { first.cc = false; if (s.cc.given.length > was.length) { n.over++; say('over: ' + s.cc.given); } else if (s.cc.given.length < was.length) { n.home++; say('home'); } was = s.cc.given; if (s.cc.main) n.silent++; if (s.cc.view && s.cc.view.back) n.waits++; n.rows += s.cc.rows.length; }
         if (s.link) n.linkRows += s.link.rows.length;
         bad = judge(s).concat(s.threw || []);
@@ -280,8 +299,8 @@ class Stub {
         if (o.press.cc) did[o.press.cc] = d[o.press.cc]();
         if (m >= a.next) { d.tick(); a.next = m + 1000; }
         const v = d.view(), w = words(v, (k) => a.settings.get(k)), home = (d.g.home || []), cams = a.settings.get('camsOn') !== false && !d.given('cams');
-        return { rows, works: { rec: on(), cams: cams && a.show.cams === a.show.own, faults: a.job }, wants: { rec: a.settings.get('recOn') === true || home.indexOf('rec') >= 0, cams: a.settings.get('camsOn') !== false || home.indexOf('cams') >= 0 },
-            given: ROLES.filter((r) => d.g[r]), did, main: w.main, page: w.page, view: v, his: shownOf(d, get), set: his, dirty: a.settings.unsaved === true || d.owes !== null };
+        return { rows, works: { rec: on(), cams: cams && a.show.cams === a.show.own, faults: a.job }, wants: { rec: a.settings.get('recOn') === true || (home.indexOf('rec') >= 0 && d.g.still !== true), cams: a.settings.get('camsOn') !== false || home.indexOf('cams') >= 0 },
+            given: ROLES.filter((r) => d.g[r]), did, main: w.main, page: w.page, says: w.says, view: v, his: shownOf(d, get), set: his, dirty: a.settings.unsaved === true || d.owes !== null };
     }
     _link(l, o) {
         const set = o.set.link || {}; if (set.recOn !== undefined) l.on.rec = set.recOn; if (set.camsOn !== undefined) l.on.cams = set.camsOn;
@@ -346,9 +365,9 @@ class Real {
             out.link = { rows: s.link.rows, works: { rec: s.link.on, cams: !!c && c.mode === 'held' && c.why !== 'off', faults: !!c && c.faults }, took: press.link === 'take' && s.link.press === null, seen: false };
         }
         if (s.cc) {
-            const v = s.cc.view, w = words(v, () => undefined), did = {}, wait = (v && v.wait) || {}, c = s.cc.cams || {};
+            const v = s.cc.view, w = words(v, (k) => (k === 'recOn' ? s.cc.on : undefined)), did = {}, wait = (v && v.wait) || {}, c = s.cc.cams || {};
             if (press.cc) did[press.cc] = s.cc.press;
-            out.cc = { rows: s.cc.rows, works: { rec: s.cc.on, cams: c.src === 'own' && c.on && !c.given, faults: s.cc.given.indexOf('faults') < 0 && !wait.faults && !(v && v.lost) }, wants: { rec: s.cc.on || wait.rec !== undefined, cams: (c.on && !c.given) || wait.cams !== undefined }, given: s.cc.given, did, main: w.main, page: w.page, view: v, his: (v && v.his) || null, set: {}, listed: false };
+            out.cc = { rows: s.cc.rows, works: { rec: s.cc.on, cams: c.src === 'own' && c.on && !c.given, faults: s.cc.given.indexOf('faults') < 0 && !wait.faults && !(v && v.lost) }, wants: { rec: s.cc.on || (wait.rec !== undefined && !(v && v.still)), cams: (c.on && !c.given) || wait.cams !== undefined }, given: s.cc.given, did, main: w.main, page: w.page, says: w.says, view: v, his: (v && v.his) || null, set: {}, listed: false };
             Object.keys(o.set.cc || {}).forEach((x) => { if (x.indexOf('page:') === 0) out.cc.set[x.slice(5)] = o.set.cc[x]; else out.cc.listed = true; });
         }
         return out;

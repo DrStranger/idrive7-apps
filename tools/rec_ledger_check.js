@@ -12,6 +12,7 @@
  * though there is room (the pieces', the index', one of the ledger's two files, bad/); /dev/shm full; index.json or one ledger file torn; a server that takes, refuses or is away.
  * Since round 6.1 also: a second death, or a loss of power, at any file operation of a start, while what the life before left is taken up; in one life of ten 9 to 13 short trips one
  * after the other on a full flash, so that each piece that waits in memory is a trip of its own; in one of ten the app's own room (capBytes) small enough to end.
+ * Since round 6.2, in one life of ten: one of the count's two files refuses its writes while pieces are lost, works again, and some seconds later the other one is torn.
  * At the end: room, one more start, and then, for every piece ever made, one of: on the server, in the queue (or refused and kept), or counted with its true reason:
  *   room    its file left the flash without a 2xx, and only after a write had failed for room, or with the app's own room used up     full, write    it never came to lie there, for that reason
  *   end     its trip was cut off by a death or a loss of power and the end is missing             gap    the same with at most 10 s missing
@@ -113,7 +114,7 @@ async function life(seed, verbose) {
     let shm = real ? new Real(path.join(shmAt, 's0')) : new Disk(Infinity), boots = 1, shmFull = false;
     flash.op('mkdir', ['/data', 0o700]); shm.op('mkdir', ['/shm', 0o755]);
     const made = new Map(), server = new Map(), left = new Map(), unheard = new Set(), whole = new Set(), trail = [], bad = [], n = { trips: 0, pieces: 0, kills: 0, cuts: 0, ends: 0, sent: 0, refused: 0, erased: 0, full: 0, torn: 0, again: 0, short: 0, capped: 0, counted: 0, missing: 0 };
-    const many = seed % 10 === 3, cap = seed % 10 === 7 ? (8 + Math.floor(R() * 30)) * BLOCK : Infinity;
+    const many = seed % 10 === 3, sick = seed % 10 === 5, cap = seed % 10 === 7 ? (8 + Math.floor(R() * 30)) * BLOCK : Infinity;
     let biggest = 2 * BLOCK;     // (a piece takes one block or two; the one that room was made for may never have got to the flash: the app died)
     /** What the app keeps for the server, in whole blocks; of that: refused. */
     const held = (only) => { let b = 0; flash.names.forEach((f, p) => { if (!f.dir && (only || /^\/data\/rec\/(q|bad)\/.*gz$/).test(p)) { const k = blocks(f.data.length) * BLOCK; b += k; biggest = Math.max(biggest, k); } }); return b; };
@@ -219,6 +220,7 @@ async function life(seed, verbose) {
         }
     };
     const room = (full) => { if (real) { if (full) flash.full(); else flash.free(1e9); } else flash.other = full ? flash.size - (flash.used() - flash.other) : 0; };
+    const tear = (f) => { try { const was = flash.op('readFile', [REC + '/' + f]), fd = flash.op('open', [REC + '/' + f, 'r+']); flash.op('write', [fd, Buffer.alloc(Math.min(was.length, 1 + Math.floor(R() * 3000)), 120), 0, undefined, 0]); flash.op('fsync', [fd]); flash.op('close', [fd]); say(f + ' torn'); n.torn++; } catch (e) { /* none, or no room */ } };
     await start();
     const rounds = 14 + Math.floor(R() * 14);
     for (let i = 0; i < rounds && !bad.length; i++) {
@@ -240,7 +242,7 @@ async function life(seed, verbose) {
         else if (x < 0.77) { const on = R() < 0.6; if (on) { n.full++; } room(on); if (on && R() < 0.5) { if (real) flash.free(10 + Math.floor(R() * 30)); else flash.other -= 10 + Math.floor(R() * 30); } say(on ? 'the flash full' : 'room again'); await step(40000 + R() * 90000); }
         else if (x < 0.84) { const f = pick([{ re: /\/tmp\//, code: 'EIO' }, { re: /\/tmp\//, code: 'EIO' }, { re: /index\.json/, code: 'ENOSPC' }, { re: /lost\.a/, code: 'EIO' }, { re: /lost\.b/, code: 'EIO' }, { re: /\/bad\//, code: 'EACCES', op: 'rename' }]); fails = R() < 0.3 ? [] : [f]; say(fails.length ? 'fails: ' + f.re : 'nothing fails'); await step(20000 + R() * 150000); }
         else if (x < 0.87) { shmFull = !shmFull; say('/dev/shm ' + (shmFull ? 'full' : 'has room')); }
-        else if (x < 0.90) { if (A) await died('at any moment'); const f = pick(['index.json', 'lost.a', 'lost.b'].filter((q) => !fails.some((y) => /lost/.test(String(y.re)) && q !== 'index.json'))); try { const was = flash.op('readFile', [REC + '/' + f]), fd = flash.op('open', [REC + '/' + f, 'r+']); flash.op('write', [fd, Buffer.alloc(Math.min(was.length, 1 + Math.floor(R() * 3000)), 120), 0, undefined, 0]); flash.op('fsync', [fd]); flash.op('close', [fd]); say(f + ' torn'); n.torn++; } catch (e) { /* none, or no room */ } }
+        else if (x < 0.90) { if (A) await died('at any moment'); tear(pick(['index.json', 'lost.a', 'lost.b'].filter((q) => !fails.some((y) => /lost/.test(String(y.re)) && q !== 'index.json')))); }
         else if (x < 0.93) { refuse = R() < 0.5; say(refuse ? 'the server refuses' : 'the server takes'); }
         else { net = !net; say(net ? 'internet' : 'no internet'); }
         // (now and then, so that much waits when the room ends)
@@ -248,6 +250,18 @@ async function life(seed, verbose) {
         // the app's own room: never more than that, but for what the server refused and what of it will not fit beside that
         if (cap < Infinity && held() > cap && held(/^\/data\/rec\/bad\/.*gz$/) + biggest <= cap && !fails.length) bad.push('the app holds ' + held() + ' bytes, and its room is ' + cap);
         shm.names.forEach((f, p) => { if (p.indexOf(SHM) === 0 && (f.mode & 0o077)) bad.push('others can read ' + p + ': ' + f.mode.toString(8)); });
+    }
+    // round 6.2: one of the two files of the count refuses its writes while pieces are lost, works again, and later the other one is torn, now and then in a start that the power cuts
+    for (let k = sick ? 1 + Math.floor(R() * 2) : 0; k > 0 && !bad.length; k--) {
+        const f = pick(['lost.a', 'lost.b']), other = f === 'lost.a' ? 'lost.b' : 'lost.a';
+        fails = [{ re: f === 'lost.a' ? /lost\.a/ : /lost\.b/, code: pick(['EIO', 'EIO', 'EACCES']) }]; say('fails: ' + f);
+        if (!A) await start(); shmFull = R() < 0.3; net = false; drive = true; n.trips++; await step(70000 + R() * 60000); room(true); say('the flash full'); await step(70000 + R() * 130000); drive = false; await step(5000 + R() * 125000);
+        if (R() < 0.3) { if (A) await died('at any moment'); await start(); }
+        fails = []; if (R() < 0.6) room(false); say('nothing fails'); await step(6000 + R() * 20000);
+        if (A) { if (R() < 0.4) { say('the app ends'); const a = A; a.rec.stop(0); await wait(); a.dead = true; a.close(); A = null; n.ends++; } else if (R() < 0.5) await died('at any moment'); else await cut(); }
+        tear(other); n.sick = (n.sick || 0) + 1; if (R() < 0.3) await cut();
+        if (R() < 0.5) { await start(1 + Math.floor(R() * 60)); if (!A || R() < 0.5) await cut(); }
+        if (!A) await start(); await step(R() * 60000);
     }
     // the end: room, everything well, the car off, one more start
     fails = []; shmFull = false; room(false); refuse = false; net = false; drive = false;

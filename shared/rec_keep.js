@@ -5,8 +5,9 @@
  *
  * Ledger: <rec>/lost.a and lost.b, SIZE bytes each from the day they are made, written over in place one after the other (a full flash refuses a new file, not
  * the bytes of one that is there), and a third copy beside the open pieces in /dev/shm, for a death of the app while the flash takes nothing. Each has a number
- * that grows and a checksum: the whole one with the largest number counts, so a write torn by a power cut leaves the one before. Not written: the store
- * tries again until it is. In it, since he last cleared the line:
+ * that grows and a checksum: the whole one with the largest number counts, so a write torn by a power cut leaves the one before. What either of the two did not
+ * take is owed: the store tries that file again until both hold the same, for the other may be torn tomorrow. The one that is behind is written first, and the only
+ * good one never in place while there is room to write it anew. In it, since he last cleared the line:
  *   n       reason -> { p: pieces, t: trips, last: { trip: pieces } }, the reasons kept apart:
  *             room   erased, for the flash had no room for the next piece        full   not written at all: no room
  *             write  not written though there was room (a write error)           end    the end of a trip, lost at a sudden death or power cut
@@ -86,7 +87,9 @@ class Ledger {
     constructor(o) {
         this.fs = o.fs; this.files = o.files; this.third = o.third || (() => null); this.pid = o.pid;
         this.d = empty(); this.loaded = false; this.found = false;
-        this.owed = false;               // what is counted here does not lie on the flash yet
+        this.at = [null, null];          // the number that lies in each of the two, null: none, or torn
+        this.buf = null;                 // what was written last
+        this.owed = false;               // what is counted here does not lie in both of them yet
         this.busy = null; this.again = null;
     }
     load() {
@@ -94,7 +97,7 @@ class Ledger {
         this.loaded = true;
         const now = this.d, third = this.third(false);
         let best = null;
-        this.files.concat(third ? [third] : []).forEach((f) => { let d = null; try { d = decode(this.fs.readFileSync(f)); } catch (e) { d = null; } if (d && (!best || d.s > best.s)) best = d; });
+        this.files.concat(third ? [third] : []).forEach((f, i) => { let d = null; try { d = decode(this.fs.readFileSync(f)); } catch (e) { d = null; } if (i < 2) this.at[i] = d ? d.s : null; if (d && (!best || d.s > best.s)) best = d; });
         this.found = !!best;
         if (best) {
             // (what was counted before this read)
@@ -104,27 +107,33 @@ class Ledger {
         }
         return this;
     }
-    /** The next number and the copy in /dev/shm -> { buf, i: whose turn of the two on the flash it is, there }. */
+    /** The next number and the copy in /dev/shm -> { buf, s, there }. Nothing new, and one of the two did not take the last: the same again, for that one alone. */
     _next() {
         const d = this.d, third = this.third(true);
-        d.s++;
-        const buf = encode(d);
+        if (!this.owed || !this.buf || !encode(d).equals(this.buf)) { d.s++; this.buf = encode(d); }
+        const buf = this.buf;
         // (/dev/shm full: a new file is refused, the bytes of the one that is there are not)
-        return { buf, i: d.s % 2, there: !!third && (writeFileAtomicSync(third, buf, { fs: this.fs, pid: this.pid }) === null || this._overSync(third, buf)) };
+        return { buf, s: d.s, there: !!third && (writeFileAtomicSync(third, buf, { fs: this.fs, pid: this.pid }) === null || this._overSync(third, buf)) };
     }
+    /** Those of the two that do not hold the number s: the one that is further behind first, then by turns. */
+    _turn(s) { const i = this._behind(0) ? 0 : this._behind(1) ? 1 : s % 2; return [i, 1 - i].filter((k) => this.at[k] !== s); }
+    _behind(i) { const a = this.at[i], b = this.at[1 - i]; return b !== null && (a === null || a < b); }
+    /** r: true: it is written, false: not touched, null: who knows. */
+    _put(i, s, r) { this.at[i] = r ? s : r === null ? null : this.at[i]; }
+    _done(s, there) { this.owed = this.at[0] !== this.d.s || this.at[1] !== this.d.s; return this.at.indexOf(s) >= 0 || there; }
     /** At the first start: both files at their full size, for a full flash refuses a new one later. */
     async make() {
-        for (let i = 0; i < 2; i++) { const st = await call(this.fs, 'stat', [this.files[i]]); if (st.err ? st.err.code === 'ENOENT' : st.val.size !== SIZE) { const e = await writeFileAtomic(this.files[i], encode(this.d), { fs: this.fs, pid: this.pid }); if (e) this.owed = true; } }
+        for (let i = 0; i < 2; i++) { const st = await call(this.fs, 'stat', [this.files[i]]); if (st.err ? st.err.code === 'ENOENT' : st.val.size !== SIZE) { const e = await writeFileAtomic(this.files[i], encode(this.d), { fs: this.fs, pid: this.pid }); this._put(i, this.d.s, e ? false : true); if (e) this.owed = true; } }
     }
     /** -> Promise of true when it lies on the flash, or else in /dev/shm. One write at a time; what changed meanwhile goes with one more. */
     save() {
         if (!this.loaded) return Promise.resolve(false);
         if (this.busy) { if (!this.again) this.again = this.busy.then(() => { this.again = null; return this.save(); }); return this.again; }
         const n = this._next(), run = async () => {
-            const one = await this._over(this.files[n.i], n.buf), ok = await this._over(this.files[1 - n.i], n.buf) || one;
-            this.owed = !ok;
+            // (the other one holds less: a new file in the place of this one, for a write in place that is cut short would be the end of both)
+            for (const i of this._turn(n.s)) this._put(i, n.s, (this._behind(1 - i) && await writeFileAtomic(this.files[i], n.buf, { fs: this.fs, pid: this.pid }) === null) || await this._over(this.files[i], n.buf));
             this.busy = null;
-            return ok || n.there;
+            return this._done(n.s, n.there);
         };
         this.busy = run().then(null, () => { this.busy = null; this.owed = true; return n.there; });
         return this.busy;
@@ -132,24 +141,24 @@ class Ledger {
     async _over(file, buf) {
         const o = await call(this.fs, 'open', [file, 'r+']);
         // none yet: made once, at its full size
-        if (o.err) return o.err.code === 'ENOENT' && await writeFileAtomic(file, buf, { fs: this.fs, pid: this.pid }) === null;
+        if (o.err) return o.err.code !== 'ENOENT' ? false : await writeFileAtomic(file, buf, { fs: this.fs, pid: this.pid }) === null || null;
         let at = 0, err = null;
         while (!err && at < buf.length) { const w = await call(this.fs, 'write', [o.val, buf, at, buf.length - at, at]); err = w.err || (w.val > 0 ? null : new Error('short')); at += w.val || 0; }
         if (!err) err = (await call(this.fs, 'fsync', [o.val])).err;
         const c = await call(this.fs, 'close', [o.val]);
-        return !err && !c.err;
+        return (!err && !c.err) || null;
     }
     /** At the exit. */
     saveSync() {
         if (!this.loaded) return false;
-        const n = this._next(), one = this._overSync(this.files[n.i], n.buf), ok = this._overSync(this.files[1 - n.i], n.buf) || one;
-        this.owed = !ok;
-        return ok || n.there;
+        const n = this._next();
+        for (const i of this._turn(n.s)) this._put(i, n.s, (this._behind(1 - i) && writeFileAtomicSync(this.files[i], n.buf, { fs: this.fs, pid: this.pid }) === null) || this._overSync(this.files[i], n.buf));
+        return this._done(n.s, n.there);
     }
     _overSync(file, buf) {
-        let fd = null;
+        let fd = null, open = false;
         try {
-            fd = this.fs.openSync(file, 'r+');
+            fd = this.fs.openSync(file, 'r+'); open = true;
             let at = 0;
             while (at < buf.length) { const n = this.fs.writeSync(fd, buf, at, buf.length - at, at); if (!(n > 0)) throw new Error('short'); at += n; }
             this.fs.fsyncSync(fd);
@@ -158,7 +167,7 @@ class Ledger {
             return true;
         } catch (e) {
             if (fd !== null) { try { this.fs.closeSync(fd); } catch (x) { /* failing */ } }
-            return fd === null && !!e && e.code === 'ENOENT' && writeFileAtomicSync(file, buf, { fs: this.fs, pid: this.pid }) === null;
+            return open ? null : !e || e.code !== 'ENOENT' ? false : writeFileAtomicSync(file, buf, { fs: this.fs, pid: this.pid }) === null || null;
         }
     }
 

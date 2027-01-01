@@ -448,7 +448,8 @@ class TripRecorder {
     /**
      * What the page shows: { started, on, autoStart, rec: 'off'|'wait'|'rec'|'error', why, full, tight (null|'flash'|'cap': for which room it erases), trip: null|{ id,
      * startUtc, secs }, gps: 'ok'|'none'|'unknown', watch: null|'hung'|'skipped' (the GPS watch breaker: the developer
-     * line), store: { bytes, used, cap, trips, segs, unsentSegs, unsentBytes, lostSegs, badSegs, pending, erasedTrips, erasedSegs, lost, lastSentAt }, up: { state, host, url,
+     * line), store: { bytes, used, cap, trips, segs, unsentSegs, unsentBytes, lostSegs, badSegs, pending, err (null|'no_space'|'write': the flash does not take what waits, also
+     * while the recording is off), erasedTrips, erasedSegs, lost, lastSentAt }, up: { state, host, url,
      * paired, why, code, sent, total, http, lastAt, nextMs }, wifi: null | { state, saved, can } (shared/wifi_seek.js) }. A new object each time. Never a coordinate, a key or a
      * header. Never throws.
      */
@@ -470,14 +471,14 @@ class TripRecorder {
                 gps: this._gps(t),
                 watch: this.sig.newHung ? 'hung' : this.newSkipped ? 'skipped' : null,
                 store: { bytes: st.bytes, used: st.used || 0, cap: st.cap, trips: st.trips, segs: st.segs, unsentSegs: st.unsentSegs, unsentBytes: st.unsentBytes,
-                    lostSegs: st.lostSegs, badSegs: st.badSegs || 0, pending: st.pending || 0, erasedTrips: st.erasedTrips || 0, erasedSegs: st.erasedSegs || 0, lost: st.lost || null, lastSentAt: st.lastSentAt },
+                    lostSegs: st.lostSegs, badSegs: st.badSegs || 0, pending: st.pending || 0, err: st.state === 'error' ? (st.why === 'no_space' ? 'no_space' : 'write') : null, erasedTrips: st.erasedTrips || 0, erasedSegs: st.erasedSegs || 0, lost: st.lost || null, lastSentAt: st.lastSentAt },
                 up: this._upView(),
                 wifi: this._wifiView(),
             };
         } catch (e) {
             this._err('view', e);
             return { started: false, on: false, autoStart: true, rec: 'off', why: null, full: false, tight: null, trip: null, gps: 'unknown', watch: null,
-                store: { bytes: 0, used: 0, cap: 0, trips: 0, segs: 0, unsentSegs: 0, unsentBytes: 0, lostSegs: 0, badSegs: 0, pending: 0, erasedTrips: 0, erasedSegs: 0, lost: null, lastSentAt: null }, up: this._upNone(), wifi: null };
+                store: { bytes: 0, used: 0, cap: 0, trips: 0, segs: 0, unsentSegs: 0, unsentBytes: 0, lostSegs: 0, badSegs: 0, pending: 0, err: null, erasedTrips: 0, erasedSegs: 0, lost: null, lastSentAt: null }, up: this._upNone(), wifi: null };
         }
     }
 
