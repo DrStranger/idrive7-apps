@@ -5825,8 +5825,8 @@ async function packageLists() {
     // is 60 to 100, a font 20 to 60. Raise them only knowing what for. 0.45.0: down from 5400 and 5350, though the drive modes, the map themes' scales and the
     // Russian words came: the cluster themes' pictures in steps of 8 a colour are half of what they were, and the package is about 4950 and 4910
     // 0.46.0: up by 200 for the themes' pictures with Russian words (190, only the pixels that differ); the package was 5255 and 5211
-    // 0.47.0: down again to 5100 and 5050, though the simple page came with pictures of its own (130): the pictures are written as colours and their numbers
-    // (shared/preview_px.js), and the package is about 4950 and 4915
+    // 0.47.0: down again to 5100 and 5050, though the simple page came with pictures of its own (150): the pictures are written as colours and their numbers
+    // (shared/preview_px.js), and the package was 4990 and 4959
     const LIMIT = { mgu: 5100, tgz: 5050 }, tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'page_check-package-'));
     const make = ['import os, sys', 'sys.dont_write_bytecode = True', 'root, tmp = sys.argv[1], sys.argv[2]', 'sys.path.insert(0, os.path.join(root, "kit", "tools"))', 'import build',
         'build.DIST, build.SDK = os.path.join(tmp, "dist"), os.path.join(tmp, "sdk")', 'os.makedirs(build.SDK)',
