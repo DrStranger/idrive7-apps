@@ -37,7 +37,9 @@ class LinkStub {
         this.trip = false; this.trips = 0;
         this.driving = false;
         this.on = { rec: true, cams: true };                 // its own two switches
-        this.tell = false;                                   // it says that they are off (state.json off): the contract since round 6
+        this.tell = false;                                   // it says that they are off (state.json off): the contract since round 6. Cat Link of before says it of the cameras alone (cams.json why)
+        this.seen = false;                                   // its word of the cameras lies there
+        this.always = true;                                  // ... also while nobody has asked for it (link_rule_check.js: not)
     }
     /** He records there without Cat Clusters. */
     grant(r) { return this._keep({ [r]: true }); }
@@ -66,7 +68,9 @@ class LinkStub {
         this._roles(this.word());
         const h = { rec: !!this.holds.rec, cams: !!this.holds.cams, faults: !!this.holds.faults };
         this.out.put(Object.assign({ asks: this.asks, holds: h, trip: this.trip }, this.tell ? { off: { rec: !this.on.rec, cams: !this.on.cams } } : {}, this.more, { took: Object.assign({ hand: this.granted.hand || null }, this.more.took) }));
-        this.camsOut.put(this.cams);
+        // (its camera service runs while it has the cameras, or to be compared once he has taken the offer there)
+        if (this.holds.cams || this.always || (this.asks.cams && this.on.cams && !!this.granted.hand)) this.seen = this.camsOut.put(Object.assign({}, this.cams, this.holds.cams && !this.on.cams ? { why: 'off' } : {}));
+        else { this.seen = false; try { this.camsOut.remove(); } catch (e) { /* as it lies */ } }
         this._roles(this.word());
         const row = !!this.holds.rec && this.on.rec && this.driving;
         if (row && !this.trip) { this.trip = true; this.trips++; }

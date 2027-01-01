@@ -1526,6 +1526,12 @@ function recStates(L) {
         st('no space', (v) => { v.rec = 'error'; v.why = 'no_space'; }, on, [/^Не могу записать: нет места$/]),
         st('flash error', (v) => { v.rec = 'error'; v.why = 'write'; }, on, [/^Не могу записать: ошибка флеша$/]),
         st('the ring full', (v) => { v.rec = 'rec'; v.full = true; v.trip = { id: 't0123456789ab', secs: 5 }; }, on, [/^Флеш заполнен — стираю старые неотправленные поездки$/]),
+        // round 6.1: this app's own room (finding 10), and what waits in memory for the flash (finding 11)
+        st('the room for trips used up', (v) => { v.rec = 'rec'; v.full = true; v.tight = 'cap'; v.trip = { id: 't0123456789ab', secs: 5 }; Object.assign(v.store, { cap: 38 * 1048576, used: 38 * 1048576 }); Object.assign(v.up, { state: 'noserver', host: null, paired: false }); }, on, [/^Место для поездок кончилось: стираю старые/, /сотрутся старые\.$/]),
+        st('little room for trips', (v) => { v.rec = 'wait'; Object.assign(v.store, { cap: 38 * 1048576, used: 31 * 1048576 }); Object.assign(v.up, { state: 'offline', paired: true }); }, on, [/^Для поездок осталось 7,0 МБ\. Отправьте их, иначе сотрутся старые\.$/]),
+        st('little room, all of it refused', (v) => { v.rec = 'wait'; Object.assign(v.store, { cap: 38 * 1048576, used: 31 * 1048576, unsentSegs: 0, badSegs: 600 }); v.up.state = 'idle'; }, on, [/^Для поездок осталось 7,0 МБ\. Место освободит «Стереть всё»\.$/, /^Сервер не принял 600 частей/]),
+        st('ten pieces wait for room', (v) => { v.rec = 'error'; v.why = 'no_space'; Object.assign(v.store, { bytes: 0, trips: 0, segs: 0, unsentSegs: 0, pending: 10 }); v.up.state = 'idle'; }, on, [/^Не могу записать: нет места$/, /^10 частей ещё не на флеше$/, /^10 частей ждут места\. Удалите в Store ненужное приложение\.$/]),
+        st('one piece not written', (v) => { v.rec = 'error'; v.why = 'write'; Object.assign(v.store, { pending: 1 }); v.up.state = 'idle'; }, on, [/^Не могу записать: ошибка флеша$/, /^1 часть ещё не на флеше$/, /^1 часть ещё не записана: пробую снова\.$/]),
         st('erased unsent', (v) => { v.rec = 'wait'; lose(v, { room: { p: 7, t: 2 } }); }, on, [/^Стёрто без отправки, не было места: 7 частей, поездок: 2$/]),
         st('lost for the other reasons', (v) => { v.rec = 'wait'; v.store.badSegs = 2; lose(v, { full: { p: 1, t: 1 }, write: { p: 2, t: 1 } }); }, on, [/^Не записано, не было места: 1 часть, поездок: 1\. /, /ошибка флешки: 2( |$)/, /^Сервер не принял 2 части: они остаются здесь$/]),
         st('cut off', (v) => { v.rec = 'wait'; lose(v, { end: { p: 0, t: 1 }, gap: { p: 0, t: 2 } }); v.store.lost.ends = [Date.now() - 3600000]; }, on, [/^Запись оборвалась: нет конца поездки, начало/, /нескольких секунд,( поездок: 2)?$/, /поездок: 2$/]),
@@ -2149,11 +2155,11 @@ function appJson() {
     // 0.29.0, the trip recorder «Самописец»: off by default (GPS privacy), its folder, the upload, the two GPS interfaces
     const ro = by('recOn');
     ok(ro && ro.type === 'bool' && ro.default === false && ro.label === 'Recorder: record trips', 'app.json: recOn (bool, off by default: GPS privacy), "Recorder: record trips"', JSON.stringify(ro));
-    ok(APP_JSON.internet === true && APP_JSON.maxDiskUsage === 67108864, 'app.json: "internet": true (mguInternet) and maxDiskUsage 64 MiB (the 32 MiB ring fits)',
+    ok(APP_JSON.internet === true && APP_JSON.maxDiskUsage === 67108864, 'app.json: "internet": true (mguInternet) and maxDiskUsage 64 MiB (the trips\' room is worked out from it at the build: pack_room_check.py)',
         JSON.stringify([APP_JSON.internet, APP_JSON.maxDiskUsage]));
     const rc = (APP_JSON.config || {}).recorder || {};
     ok(rc.capBytes === 33554432 && rc.segmentMs === 60000 && rc.idleEndMs === 120000 && rc.upBytesPerMin === 8388608 && rc.upBurstBytes === 8388608 && rc.publicDns === true,
-        'app.json: config.recorder (ring 32 MiB, 60 s segments, 120 s idle end, 8 MiB/min upload with an 8 MiB burst, public DNS fallback on)', JSON.stringify(rc));
+        'app.json: config.recorder (at least 32 MiB for what is not sent, 60 s segments, 120 s idle end, 8 MiB/min upload with an 8 MiB burst, public DNS fallback on)', JSON.stringify(rc));
     const sig = APP_JSON.signals || {};
     const pos = sig['de.bmw.infotainment.navigation.positioning.Positioning'], gps = sig['de.bmw.infotainment.GPSData'];
     ok(pos && pos._optional && pos._instances === 'Main_Instance' && pos.currentLocation === 'rs' && gps && gps._optional && gps.GPSPositionCAN === 'rs' &&
@@ -2394,6 +2400,10 @@ async function recorderPage() {
         ].concat(REC_UP.map((u) => ['up ' + u[0], (v) => { v.up.state = u[0]; if (u[0] === 'retry') v.up.http = 502; if (u[0] === 'noserver') v.up.host = null; if (u[0] === 'idle') v.store.lastSentAt = at(15, 11, 5); },
             on, u[1], ['hotspot', 'notrouted', 'dns', 'tls', 'refused', 'full', 'retry'].indexOf(u[0]) >= 0]), [
             ['idle, never sent', (v) => { v.up.state = 'idle'; v.up.lastAt = null; v.store.lastSentAt = null; v.store.unsentSegs = 0; }, on, 'Нечего отправлять', false],
+            // round 6.1, finding 11: nothing is "all sent" while pieces wait in memory for room
+            ['idle, and ten pieces wait for room', (v) => { v.rec = 'error'; v.why = 'no_space'; v.up.state = 'idle'; v.store.pending = 10; v.store.lastSentAt = at(15, 11, 5); }, on, '10 частей ещё не на флеше', true, /Всё отправлено|Нечего отправлять/],
+            ['four fifths of the room', (v) => { Object.assign(v.store, { cap: 1000 * 1048576, used: 800 * 1048576 }); v.up.state = 'offline'; }, on, /^Для поездок осталось 200,0 МБ\./, true],
+            ['under four fifths of it', (v) => { Object.assign(v.store, { cap: 1000 * 1048576, used: 799 * 1048576 }); v.up.state = 'offline'; }, on, null, false, /Для поездок осталось/],
             ['idle, today', (v) => { v.up.state = 'idle'; v.store.lastSentAt = at(15, 11, 5); }, on, 'Всё отправлено · сегодня в 14:05', false],
             ['retry without a status', (v) => { v.up.state = 'retry'; v.up.http = null; }, on, 'Сервер не отвечает — повторю позже', true],
             ['pairing off on the server', (v) => { Object.assign(v.up, { state: 'pairing', code: null, why: 'off' }); }, on, 'Сервер не принимает новые машины', true, null, 'server'],
@@ -5309,56 +5319,69 @@ async function guardBoth() { for (const lang of ['ru', 'en']) { try { await guar
 /* ---------------- 0.46.0: what Cat Link does in this app's place (page_link.js) ---------------- */
 async function linkPages(lang) {
     const T = lang + ' 0.46.0 Cat Link: ', none = { rec: false, cams: false, faults: false }, all = { rec: true, cams: true, faults: true };
-    const base = { here: true, given: [], back: false, ok: false, why: null, silent: false, starting: false, seenAt: Date.now() - 3600000, holds: none, shadow: 0, need: 20, noshadow: false, waits: false, lost: false, taken: false, late: false, mute: false, full: false, waiting: 0, trouble: null, dead: false, off: none, wait: {}, long: false };
+    const base = { here: true, given: [], back: false, ok: false, why: null, silent: false, starting: false, seenAt: Date.now() - 3600000, holds: none, shadow: 0, need: 20, noshadow: false, waits: false, lost: false, taken: false, late: false, mute: false, full: false, waiting: 0, trouble: null, dead: false, off: none, wait: {}, long: false, home: [], still: false, maybe: false, idle: false, sees: false, warns: false };
     const RF = ['rec', 'faults'], ALL = ['rec', 'cams', 'faults'];
     // [state, the view, the button, what «Сервер» says, «Самописец»'s line, the main screen's line (none: it must be quiet)]
     const STATES = [
         ['installed', {}, 'give', /^Cat Link установлен$/, /^Не пишет$/], ['handing over', { ok: true, waits: true, taken: true }, 'back', /^Жду Cat Link$/, /^Не пишет$/],
         ['offered', { ok: true, waits: true }, 'back', /^Откройте Cat Link и нажмите «Взять»$/, /^Не пишет$/], ['offered too long ago', { ok: true, waits: true, late: true }, 'give', /^Две минуты прошли$/, /^Не пишет$/],
-        ['its word is damaged', { lost: true }, 'back', /^Неизвестно, кто пишет поездки$/, /^Неизвестно, кто пишет: Ещё › Сервер$/], ['the memory full', { ok: true, given: RF, holds: { rec: true, cams: false, faults: true }, mute: true }, 'back', /^Память iDrive не принимает данные$/], ['the memory full, not a word of Cat Link', { ok: true, here: false, given: RF, silent: true, mute: true }, 'back', /^Память iDrive не принимает данные$/, /^Память iDrive не принимает данные: поездки могут не писаться$/], ['letting go, the memory full', { given: RF, back: true, holds: all, mute: true }, null, /^Память iDrive не принимает данные$/, /^Память iDrive не принимает данные: запись ждёт$/],
+        ['its word is damaged', { lost: true }, 'back', /^Неизвестно, кто пишет поездки$/, /^Неизвестно, кто пишет: Ещё › Сервер$/], ['the memory full', { ok: true, given: RF, holds: { rec: true, cams: false, faults: true }, mute: true }, 'back', /^Память iDrive не принимает данные$/], ['the memory full, not a word of Cat Link', { ok: true, here: false, given: RF, silent: true, mute: true }, 'back', /^Память iDrive не принимает данные$/, /^Память iDrive не принимает данные: поездки могут не писаться$/], ['letting go, the memory full', { home: RF, back: true, holds: all, mute: true, maybe: true, wait: { rec: 'shm', faults: 'shm' } }, null, /^Поездки могут не писаться\. Перезапустите iDrive\.$/, /^Память iDrive не принимает данные: поездки могут не писаться$/, /^Память iDrive не принимает данные: поездки могут не писаться$/],
+        ['nothing given, the memory full', { back: true, mute: true, wait: { rec: 'shm', cams: 'shm' } }, null, /^Запись ждёт\. Перезапустите iDrive\.$/, /^Память iDrive не принимает данные: запись ждёт$/, /^Память iDrive не принимает данные: запись ждёт$/],
+        // round 6.1, finding 3: what waits is the cameras, and the recording is Cat Link's
+        ['the cameras alone wait, the memory full', { ok: true, given: RF, holds: { rec: true, cams: false, faults: true }, back: true, mute: true, wait: { cams: 'shm' } }, 'back', /^Камер нет\. Перезапустите iDrive\.$/, /^Поездки пишет Cat Link$/, /^Память iDrive не принимает данные: камер нет$/],
+        ['the cameras alone wait for its leave', { ok: true, given: RF, holds: { rec: true, cams: false, faults: true }, back: true, wait: { cams: 'letgo' } }, 'back', /^Поездки пишет Cat Link$/, /^Поездки пишет Cat Link$/],
+        ['ours asks for its leave', { back: true, wait: { rec: 'letgo' } }, null, /^Это несколько секунд\.$/, /^Жду Cat Link$/],
+        ['put off while it comes back', { home: RF, still: true, back: true, holds: all, wait: { rec: 'letgo' } }, null, /^Cat Link заканчивает…$/, /^Не пишет$/],
+        // finding 1: its switch is off, and it does not say so; finding 5: its word alone cannot be written
+        ['a drive, and no trip is open', { ok: true, given: ALL, holds: all, idle: true }, 'back', /^Cat Link не пишет поездки$/, /^Cat Link не пишет поездки$/, /^Cat Link не пишет поездки$/],
+        ['it does not say, and its cameras warn', { ok: true, here: false, given: ALL, silent: true, starting: true, sees: true, warns: true }, 'back', /^Cat Link не сообщает, пишет ли поездки$/, /^Cat Link не сообщает, пишет ли поездки$/, /^Cat Link не сообщает, пишет ли поездки$/],
+        ['it writes no word of the cameras', { ok: true, given: ALL, holds: all, dead: true, sees: false }, 'back', /^Cat Link не предупреждает о камерах$/, /^Поездки пишет Cat Link$/, /^Cat Link не предупреждает о камерах$/],
         ['no room for the note', { ok: true, waits: true, taken: true, full: true }, 'back', /^Нет места, чтобы записать: пробую ещё раз$/], ['it cannot save', { ok: true, given: ALL, holds: all, trouble: 'flash' }, 'back', /^Cat Link не может сохранить поездки$/, /^Cat Link не может сохранить поездки$/], ['its cameras are dead', { ok: true, given: ALL, holds: all, dead: true }, 'back', /^Cat Link не предупреждает о камерах$/], ['trips wait there', { ok: true, given: ALL, holds: all, waiting: 5 }, 'back', /^Камеры тоже у него\. Ждёт отправки: 5 поездок$/],
         ['... after the drive', { ok: true, why: 'trip', taken: true }, 'back', /^Передам после поездки, на стоянке$/], ['... in P', { ok: true, why: 'notP', taken: true }, 'back', /^Передам на стоянке, с рычагом в P$/], ['... after the demo', { ok: true, why: 'demo', taken: true }, 'back', /^Передам после демо$/], ['... after the trial', { ok: true, why: 'trial', taken: true }, 'back', /^Передам после пробы темы$/],
         ['given', { ok: true, given: RF, holds: { rec: true, cams: false, faults: true } }, 'back', /^Поездки пишет Cat Link$/, /^Поездки пишет Cat Link$/], ['comparing', { ok: true, given: RF, holds: { rec: true, cams: false, faults: true }, shadow: 17 }, 'back', /^Камеры: сверяю, 17 из 20$/],
         ['all given', { ok: true, given: ALL, holds: all }, 'back', /^Камеры тоже у него\.$/, /^Поездки пишет Cat Link$/], ['just given', { ok: true, given: ALL, starting: true }, 'back', /^Жду Cat Link$/, /^Жду Cat Link$/],
-        ['silent', { here: false, given: ALL, silent: true, starting: true }, 'back', /^Поездки не пишутся\. Был на связи /, /^Cat Link молчит: поездки не пишутся$/], ['silent, not seen', { here: false, given: ALL, silent: true, starting: true, seenAt: null }, 'back', /^Поездки не пишутся\.$/, /^Cat Link молчит/], ['letting go', { given: RF, back: true, holds: all }, null, /^Он закроет поездку, дальше пишет Cat Clusters\.$/, /^Cat Link заканчивает…$/],
-        ['letting go for ever', { given: [], back: true, long: true, wait: { rec: 'letgo' } }, null, /^Cat Link заканчивает…$/, /^Cat Link заканчивает…$/, /^Cat Link заканчивает…$/],
-        ['no room for the taking back', { given: [], back: true, wait: { rec: 'flash' } }, null, /^На флешке нет места: запись ждёт$/, /^На флешке нет места: запись ждёт$/, /^На флешке нет места: запись ждёт$/],
+        ['silent', { here: false, given: ALL, silent: true, starting: true }, 'back', /^Поездки могут не писаться\. Был на связи /, /^Cat Link молчит: поездки могут не писаться$/], ['silent, not seen', { here: false, given: ALL, silent: true, starting: true, seenAt: null }, 'back', /^Поездки могут не писаться\.$/, /^Cat Link молчит/], ['letting go', { home: RF, back: true, holds: all, wait: { rec: 'letgo' } }, null, /^Он закроет поездку, дальше пишет Cat Clusters\.$/, /^Cat Link заканчивает…$/],
+        ['letting go for ever', { home: RF, back: true, long: true, wait: { rec: 'letgo' } }, null, /^Cat Link заканчивает…$/, /^Cat Link заканчивает…$/, /^Cat Link заканчивает…$/],
+        ['no room for the taking back', { home: RF, back: true, wait: { rec: 'flash' } }, null, /^На флешке нет места: запись ждёт$/, /^На флешке нет места: запись ждёт$/, /^На флешке нет места: запись ждёт$/],
         ['its recording is off', { ok: true, given: ALL, holds: all, off: { rec: true } }, 'back', /^Запись выключена в Cat Link$/, /^Запись выключена в Cat Link$/, /^Запись выключена в Cat Link$/],
         ['its cameras are off', { ok: true, given: ALL, holds: all, off: { cams: true } }, 'back', /^Камеры выключены в Cat Link$/, /^Поездки пишет Cat Link$/, /^Камеры выключены в Cat Link$/],
         ['it has no room for the role', { ok: true, given: RF, silent: true, trouble: 'flash' }, 'back', /^У Cat Link нет места: поездки не пишутся$/, /^У Cat Link нет места: поездки не пишутся$/, /^У Cat Link нет места: поездки не пишутся$/],
         ['it does not take it up', { ok: true, given: RF, silent: true }, 'back', /^Cat Link не пишет поездки$/, /^Cat Link не пишет поездки$/, /^Cat Link не пишет поездки$/],
-        ['it cannot send', { ok: true, given: ALL, holds: all, trouble: 'server' }, 'back', /^Поездки пишет Cat Link$/, /^Поездки пишет Cat Link$/, /^Cat Link не может отправить поездки: загляните в него$/],
+        ['it cannot send', { ok: true, given: ALL, holds: all, trouble: 'server' }, 'back', /^Cat Link не может отправить поездки$/, /^Cat Link не может отправить поездки$/, /^Cat Link не может отправить поездки: загляните в него$/],
         ['taken, then closed', { ok: true, here: false, taken: true }, 'back', /^Жду Cat Link$/, /^Не пишет$/], ['the offer over, Cat Link closed', { ok: true, here: false, late: true }, 'give', /^Две минуты прошли$/, /^Не пишет$/],
     ];
-    const MAIN = { 'its word is damaged': /^Неизвестно, кто пишет: Ещё › Сервер$/, 'the memory full, not a word of Cat Link': /^Память iDrive не принимает данные: поездки могут не писаться$/, 'letting go, the memory full': /^Память iDrive не принимает данные: запись ждёт$/, 'it cannot save': /^Cat Link не может сохранить поездки$/, 'its cameras are dead': /^Cat Link не предупреждает о камерах$/,
-        silent: /^Cat Link молчит: ни поездок, ни камер$/, 'silent, not seen': /^Cat Link молчит: ни поездок, ни камер$/ };
+    const MAIN = { 'its word is damaged': /^Неизвестно, кто пишет: Ещё › Сервер$/, 'the memory full, not a word of Cat Link': /^Память iDrive не принимает данные: поездки могут не писаться$/, 'it cannot save': /^Cat Link не может сохранить поездки$/, 'its cameras are dead': /^Cat Link не предупреждает о камерах$/,
+        silent: /^Cat Link молчит: камер нет, поездки могут не писаться$/, 'silent, not seen': /^Cat Link молчит: камер нет, поездки могут не писаться$/ };
     const all_ = STATES.map((c) => c[5]).concat(Object.keys(MAIN).map((k) => MAIN[k]));
     for (const hud of ['480x240']) for (const c of STATES) {
-        const calls = [], v = Object.assign({}, base, c[1]), gave = (r) => v.given.indexOf(r) >= 0;
-        const w = await makeWorld({ name: lang + ' link ' + c[0], lang, hud, values: { recOn: false, camsOn: !gave('cams'), camsDraw: gave('cams') ? true : undefined } });
-        w.page.link = { view: () => v, given: gave, give() { calls.push('give'); return null; }, back() { calls.push('back'); return null; } };
-        if (v.back && !v.given.length) w.page.link.given = (r) => !!v.wait[r];
-        if (gave('cams')) {
-            const Remote = require(path.join(SHARED, 'cams_remote.js')), r = new Remote({ base: path.join(w.dir, 'none'), speed: () => 0 }), rv = r.view(), ok_ = !v.silent && !v.starting;
-            w.cams.show.givenFn = () => true;
-            w.cams.show.source({ status: () => r.status(), view: () => (ok_ ? Object.assign({}, rv, { pos: { state: 'ok', joined: false } }) : rv), checkNow: () => 'off', retryPos: () => false });
+        const calls = [], v = Object.assign({}, base, c[1]), gave = (r) => v.given.indexOf(r) >= 0, away = gave('cams') || !!v.wait.cams;
+        if (gave('cams') && v.here && !v.silent && !v.starting && c[1].sees === undefined) { v.sees = true; v.warns = !v.dead && !v.off.cams; }
+        const w = await makeWorld({ name: lang + ' link ' + c[0], lang, hud, values: { recOn: false, camsOn: !gave('cams'), camsDraw: away ? true : undefined } });
+        w.page.link = { view: () => v, given: gave, give() { calls.push('give'); return null; }, back() { calls.push('back'); return null; }, drawn: () => away, recPut(on) { calls.push('recPut ' + on); v.still = !on; } };
+        if (v.back) w.page.link.given = (r) => gave(r) || !!v.wait[r];
+        if (away) {
+            const Remote = require(path.join(SHARED, 'cams_remote.js')), r = new Remote({ base: path.join(w.dir, 'none'), speed: () => 0 }), rv = r.view();
+            w.cams.show.givenFn = w.cams.show.drawnFn = () => true;
+            w.cams.show.source({ status: () => r.status(), view: () => (v.sees ? Object.assign({}, rv, { fresh: true, why: null, pos: { state: 'ok', joined: false } }) : rv), checkNow: () => 'off', retryPos: () => false });
         }
         let s = await goMain(w); checkFrame(s, { view: 'main', state: 'link ' + c[0] });
         const line = c[5] || MAIN[c[0]];
         if (lang === 'ru') ok(line ? s.has(line) : !all_.some((x) => x && s.has(x)), T + c[0] + ': the main screen ' + (line ? 'says ' + line : 'is quiet'), clip(s.all.join(' / '), 300));
         if (lang === 'ru' && v.dead) ok(!s.has(/включены · их ведёт Cat Link/) && s.all.filter((t) => /^Cat Link не предупреждает о камерах$/.test(t)).length >= 2, T + c[0] + ': the card «Камеры» too', clip(s.all.join(' / '), 400));
+        if (lang === 'ru' && v.wait.cams) { const m = v.mute ? /^Память iDrive не принимает данные: камер нет$/ : /^жду Cat Link$/; ok(s.all.filter((t) => m.test(t)).length === (v.mute && !v.wait.rec ? 2 : 1) && !s.has(/^(включены|вкл\.) · /), T + c[0] + ': the card «Камеры» waits, and says why', clip(s.all.join(' / '), 400)); }
         s = await open(w, 'more'); checkFrame(s, { view: 'more', state: 'link ' + c[0] });
-        if (lang === 'ru') ok(s.has(/^Cat Link молчит$/) === (!!v.silent && !v.mute && !v.here), T + c[0] + ': «Ещё» ' + (v.silent && !v.mute ? 'says' : 'does not say') + ' that it is silent');
+        if (lang === 'ru') ok(s.has(/^Cat Link молчит$/) === (!!v.silent && !v.mute && !v.here && !v.sees) && s.has(/^Cat Link не сообщает$/) === !!(v.silent && v.sees && !v.holds.rec), T + c[0] + ': «Ещё» ' + (v.silent && !v.mute ? 'says' : 'does not say') + ' that it is silent');
         s = await open(w, 'p11'); checkFrame(s, { view: 'p11', state: 'link ' + c[0] });
         if (lang === 'ru' && c[4]) ok(s.has(c[4]), T + c[0] + ': «Самописец»: ' + c[4], clip(s.all.join(' / '), 300));
         if (gave('rec')) ok(s.keys.indexOf('set:recOn') < 0 || !s.has(/^(Вкл|On)$/), T + c[0] + ': no switch of the recording here');
+        else if (v.home.indexOf('rec') >= 0) { const was = !v.still; await pressKey(w, s, 'set:recOn'); ok(calls.splice(0).join() === 'recPut ' + !was && v.still === was && w.store.get('recOn') === false, T + c[0] + ': the switch of the recording is his while it comes back', String(v.still)); v.still = !was; }
         s = await open(w, 'server'); checkFrame(s, { view: 'server', state: 'link ' + c[0], link: true });
         if (lang === 'ru') ok(s.has(/^CAT LINK$/) && s.has(c[3]) && !s.has(/^ЧТО ОН ДАЁТ$/), T + c[0] + ': «Сервер»: ' + c[3], clip(s.all.join(' / '), 400));
         const n = s.keys.indexOf('srv:link');
         ok((n >= 0) === !!c[2], T + c[0] + ': ' + (c[2] ? 'one button' : 'no button'), s.keys.join(' '));
         if (c[2]) {
             let q = await pressKey(w, s, 'srv:link'); checkFrame(q, { view: 'confirm_link', state: 'link ' + c[0] });
-            ok(!calls.length && !!w.page.confirm, T + c[0] + ': asked first'); q = await pressKey(w, q, 'confirm:no'); ok(!calls.length, T + c[0] + ': «Отмена» does nothing');
+            ok(!calls.length && !!w.page.confirm, T + c[0] + ': asked first'); if (c[2] === 'give' && lang === 'ru') ok(q.has(/^Сейчас запись здесь выключена\. Cat Link будет записывать поездки\.$/), T + c[0] + ': the recording is off here, and the question says what the press makes of it', clip(q.all.join(' / '), 400)); q = await pressKey(w, q, 'confirm:no'); ok(!calls.length, T + c[0] + ': «Отмена» does nothing');
             q = await pressKey(w, q, 'srv:link'); await pressKey(w, q, 'confirm:yes'); ok(calls.join() === c[2], T + c[0] + ': the press: ' + c[2], calls.join());
         }
         s = await open(w, 'cams'); checkFrame(s, { view: 'cams', state: 'link ' + c[0] });
@@ -5367,10 +5390,10 @@ async function linkPages(lang) {
     }
     // Cat Link's cameras switched off, or forbidden by law
     for (const c of [['off', /^выключены в Cat Link$/, /^Выключены в Cat Link$/], ['law', /^здесь молчат: закон запрещает$/, /^Здесь их запрещает закон$/]]) {
-        const x = await makeWorld({ name: lang + ' link cams ' + c[0], lang, hud: '480x240', values: { recOn: false, camsOn: false, camsDraw: true } }), v = Object.assign({}, base, { ok: true, given: ALL, holds: all });
-        x.page.link = { view: () => v, given: () => true, give() {}, back() {} };
+        const x = await makeWorld({ name: lang + ' link cams ' + c[0], lang, hud: '480x240', values: { recOn: false, camsOn: false, camsDraw: true } }), v = Object.assign({}, base, { ok: true, given: ALL, holds: all, sees: true, off: Object.assign({}, none, { cams: c[0] === 'off' }) });
+        x.page.link = { view: () => v, given: () => true, drawn: () => true, give() {}, back() {} };
         const Remote = require(path.join(SHARED, 'cams_remote.js')), r = new Remote({ base: path.join(x.dir, 'none'), speed: () => 0 }); r._read = () => ({ got: { cam: null, sec: null, why: c[0] }, age: 0 });
-        x.cams.show.givenFn = () => true; x.cams.show.source(r);
+        x.cams.show.givenFn = x.cams.show.drawnFn = () => true; x.cams.show.source(r);
         let f = await goMain(x); checkFrame(f, { view: 'main', state: 'link cams ' + c[0] }); if (lang === 'ru') ok(f.has(c[1]), T + 'cameras ' + c[0] + ': the card says so', clip(f.all.join(' / '), 300));
         f = await open(x, 'cams'); checkFrame(f, { view: 'cams', state: 'link cams ' + c[0] }); if (lang === 'ru') ok(f.has(c[2]) && !f.has(/^Предупреждают$/), T + 'cameras ' + c[0] + ': «Камеры» says so', clip(f.all.join(' / '), 300));
     }

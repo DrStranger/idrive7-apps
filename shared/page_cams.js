@@ -68,10 +68,14 @@ function showOf(p) { return p && p.cams ? p.cams : null; }
 /** 0.46.0: Cat Link decides on the cameras (cams_remote.js) and something is wrong there: its words; null: all well, or they are ours. */
 function linkWords(p, v) {
     if (!v || !v.link) return null;
-    const w = PL.viewOf(p);
-    if (w && w.back && !w.starting) { const c = PL.camsLine(p); if (c) return { card: c.text, text: c.text, note: L('Look into More › Server.'), warn: true }; }
-    if (!w || w.silent || (v.pos && v.pos.state === 'absent' && !w.starting && !w.holds.cams)) return { card: L('Cat Link is silent: no camera warnings'), text: L('Cat Link is silent'), note: L('No camera warnings. Take them back: More › Server'), warn: true };
-    if (w.starting || w.back) return { card: L('waiting for Cat Link'), text: L('Waiting for Cat Link'), note: L('It decides on the cameras now.'), warn: false };
+    const w = PL.viewOf(p), c = w ? PL.camsLine(p) : null, say = (note) => ({ card: c.text, text: c.text, note, warn: c.warn }), its = !!w && w.given.indexOf('cams') >= 0;
+    const waits = { card: L('waiting for Cat Link'), text: L('Waiting for Cat Link'), note: its ? L('It decides on the cameras now.') : L('This takes a few seconds.'), warn: false };
+    // (ours waits for its leave: why, and until then what Cat Link still says is shown)
+    if (w && !its && !w.warns) return c ? say(L('Look into More › Server.')) : waits;
+    if (!w || (w.silent && !w.holds.cams && !w.sees)) return c && (w.mute || w.here) ? say(w.mute ? L('Look into More › Server.') : L('Look into Cat Link.'))
+        : { card: L('Cat Link is silent: no camera warnings'), text: L('Cat Link is silent'), note: L('No camera warnings. Take them back: More › Server'), warn: true };
+    // (no file of the cameras: it begins, or it cannot write one)
+    if (!v.fresh) return w.dead ? say(L('Look into Cat Link.')) : waits;
     if (v.why === 'off' || (w.here && (w.off || {}).cams)) return { card: L('switched off in Cat Link'), text: L('Switched off in Cat Link'), note: L('No camera warnings until you turn them on there.'), warn: false };
     // (it holds them and can warn of none: its own word, whatever its last file of the cameras says)
     if (w.dead && v.why !== 'law' && v.data.src !== 'none' && v.pos.state !== 'absent') return { card: L('Cat Link warns of no cameras'), text: L('Cat Link warns of no cameras'), note: L('Look into Cat Link.'), warn: true };
@@ -156,7 +160,8 @@ function cardLine(p) {
     if (d.src === 'none') return { text: L('no camera base'), tone: 'amber' };
     if (d.src === 'loading') return { text: L('loading the base…'), tone: 'grey' };
     const pos = posOf(v);
-    if (pos === 'none' || pos === 'skipped') return { text: L('no position from the car'), tone: 'amber' };
+    // (no room for GPS's own file: it was not asked for, the car is not to blame)
+    if (pos === 'none' || pos === 'skipped') return { text: v.pos && v.pos.why === 'full' ? L('no room on the flash') : L('no position from the car'), tone: 'amber' };
     if (c.where === 'hud') {
         const r = routeOf(p);
         // 0.34 smart HUD: the seconds before Maps on cluster's map (or under it): not a fault, grey

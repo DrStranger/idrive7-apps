@@ -131,31 +131,49 @@ function upLine(p, v) {
         case 'sending': return { text: L('Sending… {0} of {1}', num(up.sent), num(up.total)), warn: false };
         case 'retry': return { text: up.http ? L('Server error {0}: trying again later', up.http) : L('The server does not answer: trying again later'), warn: true };
         case 'idle': {
-            // the queue is empty: when the last one went, if ever
+            // the queue is empty: when the last one went, if ever. What waits in memory for the flash is not in it
+            if (v.rec === 'error' && num(st.pending) > 0) return { text: PT.N(num(st.pending), '{0} piece is not on the flash yet', '{0} pieces are not on the flash yet'), warn: true };
             const at = when(p, st.lastSentAt || up.lastAt);
             return { text: at ? L('All sent · {0}', at) : L('Nothing to send'), warn: false };
         }
         default: return { text: L('Sending is not available'), warn: false };
     }
 }
+/** What the trips may take of this app's room (rec_store.js capBytes), from four fifths of it on: how much is left and what he can do, or ''. */
+function roomLine(p, v) {
+    const st = storeOf(v), up = upOf(v), cap = num(st.cap), used = num(st.used);
+    const help = () => (num(st.unsentSegs) === 0 ? L('"Erase all" makes room.') : up.state === 'noserver' || up.state === 'refused' || !up.paired ? L('Connect a server, or the oldest ones go.') : L('Send them, or the oldest ones go.'));
+    if (v.full && v.tight === 'cap') return L('The room for trips is used up: erasing the oldest unsent ones.') + ' ' + help();
+    return !v.full && cap > 0 && used >= cap * 0.8 ? L('Room for {0} MB of trips is left.', mb(Math.max(0, cap - used))) + ' ' + help() : '';
+}
+/** What waits in memory, for the flash does not take it: how much, and what he can do; or ''. */
+function heldLine(v) {
+    const n = num(storeOf(v).pending);
+    if (v.rec !== 'error' || !(n > 0)) return '';
+    return v.why === 'no_space' ? PT.N(n, '{0} piece waits for room. Remove an app you do not need in the Store.', '{0} pieces wait for room. Remove an app you do not need in the Store.')
+        : PT.N(n, '{0} piece is not written yet: trying again.', '{0} pieces are not written yet: trying again.');
+}
 /* ---------------- the view ---------------- */
 const rec = {
     title: () => L('Recorder'),
     hint: () => L('Records the sensors and GPS of every drive and sends them to your server when iDrive has internet.'),
     draw(p, cv, v) {
-        const view = viewOf(p), st = storeOf(view), up = upOf(view), on = recOn(p), there = !!(p.rec && view);
+        const view = viewOf(p), st = storeOf(view), up = upOf(view), on = PL.recOn(p), there = !!(p.rec && view);
         // left: what is recorded and kept
         p.label(cv, X, 78, L('RECORDING'), CW);
-        // 0.46.0: given to Cat Link, there is nothing to switch here: the row opens «Сервер», where it is taken back
-        let y = PL.given(p, 'rec') ? p.pickRow(cv, X, 92, CW, L('Record trips'), 'Cat Link', () => SV && SV.open(p), 'set:recOn')
-            : p.toggleRow(cv, X, 92, CW, L('Record trips'), on, () => p.kset('recOn', !on), 'set:recOn');
+        // 0.46.0: given to Cat Link, there is nothing to switch here: the row opens «Сервер», where it is taken back. Ours that only waits for its leave has its switch
+        let y = PL.theirs(p, 'rec') ? p.pickRow(cv, X, 92, CW, L('Record trips'), 'Cat Link', () => SV && SV.open(p), 'set:recOn')
+            : p.toggleRow(cv, X, 92, CW, L('Record trips'), on, () => PL.recPut(p, !on), 'set:recOn');
         const rl = recLine(p, view);
         p.tx(cv, rl.text, X, y + 30, 24, rl.warn ? C.amber : C.text, { font: 'bold', maxW: CW });
         y += 46;
         const lost = there ? PL.lostLine(st.lost, p) : '';
         if (there) {
             y = p.note(cv, X, y + 10, L('On the flash: {0} MB · {1}', mb(st.bytes), trips(st.trips)), CW, { lines: 2 });
-            if (view.full) y = p.note(cv, X, y + 6, L('The flash is full: erasing the oldest unsent trips'), CW, { color: C.amber, lines: 2 });
+            const held = heldLine(view), room0 = roomLine(p, view);
+            if (held) y = p.note(cv, X, y + 6, held, CW, { color: C.amber, lines: 3 });
+            if (view.full && view.tight !== 'cap') y = p.note(cv, X, y + 6, L('The flash is full: erasing the oldest unsent trips'), CW, { color: C.amber, lines: 2 });
+            if (room0) y = p.note(cv, X, y + 6, room0, CW, { color: C.amber, lines: 3 });
             // (0.46.0) what is lost is never lost in silence, and what the server refused is kept: rec_store.js counts, this only says it
             if (num(st.badSegs) > 0) y = p.note(cv, X, y + 6, PT.N(num(st.badSegs), 'The server refused {0} piece: it stays here', 'The server refused {0} pieces: they stay here'), CW, { lines: 2 });
             if (lost) y = p.note(cv, X, y + 6, lost, CW, { color: C.amber, lines: 6 });

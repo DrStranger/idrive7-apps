@@ -93,8 +93,8 @@ function tileState(p) {
     const v = p && p.rec ? viewOf(p) : null;
     if (!v) return { text: L('not available'), warn: true };
     const lk = PL.viewOf(p);
-    if (lk && lk.here) { const r = PL.recLine(p); if (r && r.warn) return { text: r.short, warn: true }; }
-    if (lk && lk.silent) return { text: lk.mute ? L('iDrive\'s memory takes no data') : L('Cat Link is silent'), warn: true };
+    if (lk) { const r = PL.recLine(p); if (r && r.warn) return { text: r.short, warn: true }; }
+    if (lk && lk.silent) return { text: lk.mute ? L('iDrive\'s memory takes no data') : lk.here || lk.sees ? L('Cat Link does not take it up') : L('Cat Link is silent'), warn: true };
     const up = upOf(v);
     if (!hostOf(v) || up.state === 'noserver') return { text: L('not set'), warn: false };
     if (refusedOf(p, up)) return { text: L('did not accept the car'), warn: true };

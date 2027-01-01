@@ -263,6 +263,7 @@ class CamsShow {
         const o = opts && typeof opts === 'object' ? opts : {};
         this.cams = o.cams || null;
         this.givenFn = typeof o.given === 'function' ? o.given : null;
+        this.drawnFn = typeof o.drawn === 'function' ? o.drawn : this.givenFn;      // camsDraw is the switch, not camsOn (shared/link_desk.js)
         this.settings = o.settings || null;
         this.log = o.log && typeof o.log === 'object' ? o.log : null;
         this.extras = o.extras || null;
@@ -312,6 +313,7 @@ class CamsShow {
 
     service() { return this.cams; }
     _given() { try { return this.givenFn ? this.givenFn() === true : false; } catch (e) { return false; } }
+    _drawn() { try { return this.drawnFn ? this.drawnFn() === true : false; } catch (e) { return false; } }
     /** 0.46.0: another service decides from now on, cams.js or cams_remote.js (shared/link_desk.js): parked, with no drive open and nothing shown. */
     source(cams) {
         this.cams = cams;
@@ -328,7 +330,7 @@ class CamsShow {
         const g = (k) => { try { return this.settings && typeof this.settings.get === 'function' ? this.settings.get(k) : undefined; } catch (e) { return undefined; } };
         const where = WHERE.indexOf(g('camsWhere')) >= 0 ? g('camsWhere') : 'both';
         const tn = Number(g('camsTol'));
-        return { on: g(this._given() ? 'camsDraw' : 'camsOn') !== false, where, tol: g('camsTol') !== undefined && g('camsTol') !== null && TOLS.indexOf(tn) >= 0 ? tn : 5 };
+        return { on: g(this._drawn() ? 'camsDraw' : 'camsOn') !== false, where, tol: g('camsTol') !== undefined && g('camsTol') !== null && TOLS.indexOf(tn) >= 0 ? tn : 5 };
     }
     /** The setting of the labels ("labelLang", hud_words.js): 'ru', 'en', or '' as the page. */
     fixed() { try { const v = this.settings && typeof this.settings.get === 'function' ? this.settings.get('labelLang') : ''; return v === 'ru' || v === 'en' ? v : ''; } catch (e) { return ''; } }

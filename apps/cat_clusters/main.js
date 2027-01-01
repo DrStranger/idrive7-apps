@@ -376,7 +376,7 @@ function startEngines(base) {
     try {
         const CamsShow = require('./cams_show');
         const eng = (i) => (engines[i] && engines[i].hud) || null;
-        camsShow = new CamsShow({ cams, settings: base.settings, given: given('cams'), log: tagged(base.log, '[cams]'), extras: hudExtras, hooks: {
+        camsShow = new CamsShow({ cams, settings: base.settings, given: given('cams'), drawn: () => !!desk && desk.drawn(), log: tagged(base.log, '[cams]'), extras: hudExtras, hooks: {
             // the real car's lever (never the drive demo's), any demo playing (no camera then), Maps on cluster's
             // status (the cluster's waze.js), whether our own HUD's directions window can carry it
             stage: () => { const h = eng(0) || eng(1); return h && h.demo && h.demo.real && h.demo.real.live ? h.demo.real.live.stage : undefined; },

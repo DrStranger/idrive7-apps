@@ -5,7 +5,7 @@
  *
  *   const r = new CamsRemote({ speed: () => km/h | null });
  *   r.status()   { v, seq, on, cam, sec, speed } of /dev/shm/cat-link/cams.json, made anew member by member; without a fresh one no camera
- *   r.fresh()    a file of the last TTL_MS is there; r.ready(): and Cat Link has a base and a position
+ *   r.fresh()    a file of the last TTL_MS is there; r.ready(): and Cat Link has a base and a position; r.seen(): { why } of it, or null
  *
  * cams.json: the head of shm_box.js and { cam, sec, why, n }: cam and sec as cams.js status() gives them, without cc; why: null | 'pos' | 'base' |
  * 'off' | 'law'; n: the counts of cams.js view(). Written on a change (at most 4 times a second) and at least once a second, so silence is a
@@ -64,6 +64,7 @@ class CamsRemote {
     }
     fresh() { return !!this._read(); }
     ready() { const r = this._read(); return !!r && r.got.why === null; }
+    seen() { const r = this._read(); return r ? { why: r.got.why } : null; }
     status() {
         const r = this._read(), key = r ? JSON.stringify([r.got.cam, r.got.sec]) : '';
         if (key !== this.was) { this.was = key; this.seq++; }
@@ -78,7 +79,7 @@ class CamsRemote {
     /** What cams_show.js and the page ask of cams.js view(). */
     view() {
         const r = this._read(), why = r ? r.got.why : 'pos';
-        return { on: true, started: true, broken: false, link: true, why, pos: { state: why === 'pos' ? 'absent' : 'ok', joined: false }, data: { src: why === 'base' ? 'none' : 'link', rows: 0, countries: 0 },
+        return { on: true, started: true, broken: false, link: true, fresh: !!r, why, pos: { state: why === 'pos' ? 'absent' : 'ok', joined: false }, data: { src: why === 'base' ? 'none' : 'link', rows: 0, countries: 0 },
             dl: { state: 'off', why: null, canCheck: false }, countries: [], counts: this.counts };
     }
     checkNow() { return 'off'; }
