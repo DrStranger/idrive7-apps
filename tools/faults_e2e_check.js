@@ -354,7 +354,8 @@ async function main() {
         ok(/Есть 2 неисправности сейчас/.test(page) && !(await x.car.errors()).length, '5 the app does without a server');
         eq([x.s.posts.length, x.c.job.out, fs.existsSync(inn(x))], [0, null, false], '5 not paired: the list is not even looked at');
         x.c.job._look();
-        eq([x.s.posts.length, x.c.job.out, JSON.parse(fs.readFileSync(inn(x), 'utf8'))], [0, null, { v: 1, at: 0, texts: {}, link: 'off', none: {}, pack: null }], '5 ... and still not paired: the app is told so, and nothing else');
+        const told = JSON.parse(fs.readFileSync(inn(x), 'utf8')), n = told.n; delete told.n;      // (n: the steady clock at the writing)
+        eq([x.s.posts.length, x.c.job.out, Number.isInteger(n) && n > 0, told], [0, null, true, { v: 1, at: 0, texts: {}, link: 'off', none: {}, pack: null }], '5 ... and still not paired: the app is told so, and nothing else');
         const w2 = await x.car.old('99:E1A2B3');
         ok(/Объяснения нет: сервер не подключён/.test(w2.list) && /Подключите его в Cat Clusters/.test(w2.page), '5 ... and its page says so, and where to link it', w2);
         const s = x.s.srv, text = async () => (await RC.get(s, '/cars')).text;
