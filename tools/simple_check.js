@@ -83,8 +83,8 @@ async function world(o) {
     const rb = A.h._rebuild; A.h._rebuild = function () { W.builds++; return rb.apply(this, arguments); };
     const st = { panel: 'idle', hud: 'idle' };
     const step = () => E.forEach((e, i) => { const t = i ? 'hud' : 'panel', h = e.h, on = h._layerRefs().some((r) => r.c.ready), now = on ? (st[t] === 'idle' ? 'acquiring' : 'shown') : 'idle'; if (now !== st[t]) { st[t] = now; h.clients.forEach((c) => { if (c.ready) c._event({ ev: 'target', target: t, state: now, reason: '' }); }); } });
-    W.lever = 'P'; W.kmh = 0;
-    W.wait = async (ms) => { for (let t = 0; t < ms; t += 250) { E.forEach((e) => { e.h.demo.real.live.stage = W.lever; e.signals.feed(V2, 'statusCarSpeed2', { speedVehicleCentreOfGravity: Math.round(W.kmh / 0.015625) }); e.signals.feed(CDS, 'statusEngineSpeed2', { actualValueRPMEngineCrankshaft: 800 }); }); step(); await clock.tick(250); W.draw(); } };
+    W.lever = 'P'; W.kmh = 0; W.rpm = 800;
+    W.wait = async (ms) => { for (let t = 0; t < ms; t += 250) { E.forEach((e) => { e.h.demo.real.live.stage = W.lever; e.signals.feed(V2, 'statusCarSpeed2', { speedVehicleCentreOfGravity: Math.round(W.kmh / 0.015625) }); e.signals.feed(CDS, 'statusEngineSpeed2', { actualValueRPMEngineCrankshaft: W.rpm }); }); step(); await clock.tick(250); W.draw(); } };
     W.mode = async (m) => { E.forEach((e) => { e.h.driveMode = m; if (e.h._layoutName() !== e.h.activeName) e.h._rebuild(); }); await W.wait(500); };
     let loop = () => {}, due = false, seen = [];
     const ctx = { settings: A.store, log, dataDir: dir, spec: { version: '0.47.0' }, signals: A.signals, display: S.d, theme: () => ({}),
@@ -777,7 +777,7 @@ const APP = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps', 'cat_clusters', '
         const CL = { v: 'simpleThemes' }, HU = { v: 'simpleHud' }, OWN3 = { v: 'simpleThemes', set: 'inSport' };
         /** In a world with values o: the row of a list pressed, the question up; what(W) changes, and he answers yes. */
         const ask = async (o, list, row, make) => {
-            const W = make ? await make(Object.assign({}, diff, o)) : await walk({ values: Object.assign({}, diff, o) }); if (o.mode !== undefined) await W.mode(o.mode);
+            const W = make ? await make(Object.assign({}, diff, o)) : await walk({ values: Object.assign({}, diff, o) }); if (o.mode !== undefined) await W.mode(o.mode); if (o.rpm !== undefined) { W.rpm = o.rpm; await W.wait(6000); }
             W.p.open(Object.assign({}, list)); W.draw(); W.to(list.v + ':' + (list.set ? list.set + ':' : '') + row); W.none(); await W.press(500); W.lines = () => (W.p.confirm ? W.p.confirm.lines : []); W.says = (t) => W.lines().indexOf(t) >= 0; W.was = W.p.confirm; W.at0 = J(W.lines()); return W;
         };
         const unread = [];
@@ -794,8 +794,8 @@ const APP = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps', 'cat_clusters', '
         // one drive mode named, the display off: that mode, and the display on, whatever the mode is by then
         for (const [side, list, row, key, K, say, rest] of [['the dials', CL, 'cruise', 'c_', 'c_inComfort', off, 'true,true,track,cruise,gt3,track,same'], ['the HUD', HU, 'cruise', 'h_', 'h_inComfort', hoff, 'true,true,daily,cruise,sport,daily']]) {
             const o = { [key + 'on']: false }, hud = key === 'h_';
-            for (const [what, fn, wrote] of [['the mode is SPORT by then', mode('sport'), 'on'], ['the mode is ECO PRO by then', mode('eco'), 'on'], ['the mode is not known by then', mode(null), 'on'], ['switched on elsewhere meanwhile', set(key + 'on', true), '']]) {
-                const W = await ask(o, list, row), s0 = W.says(say('COMFORT')); await then(W, fn);
+            for (const [what, fn, wrote, rpm] of [['the mode is SPORT by then', mode('sport'), 'on'], ['the mode is ECO PRO by then', mode('eco'), 'on'], ['the mode is not known by then', mode(null), 'on'], ['the engine stopped by then', (w) => { w.rpm = 0; }, 'on'], ['the engine started by then', (w) => { w.rpm = 900; }, 'on', 0], ['switched on elsewhere meanwhile', set(key + 'on', true), '']]) {
+                const W = await ask(rpm === 0 ? Object.assign({ rpm }, o) : o, list, row), s0 = W.says(say('COMFORT')); await then(W, fn);
                 ok(s0 && W.up && !W.p.confirm && look(W, hud) === rest && W.keys() === K + (wrote ? ' ' + key + 'on' : ''), '20 ' + side + ' off, «not in COMFORT alone», ' + what + ': COMFORT\'s theme and no other', W.at0 + ' ' + look(W, hud) + ' ' + W.keys() + J(W.lines())); clean(W, side + ', ' + what);
             }
             const B = await ask(o, list, row); await then(B, set(key + 'byMode', false));
@@ -809,6 +809,7 @@ const APP = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps', 'cat_clusters', '
             const hud = key === 'h_', S3 = key + 'inSport', was3 = diff[S3];
             let W = await ask({}, list, row), s0 = W.says(only('COMFORT')); await then(W, mode('sport')); await over(W);
             ok(s0 && W.up && W.keys() === K && W.store.get(K) === row && W.store.get(S3) === was3, '20 ' + side + ', a trial «for COMFORT only», the mode is SPORT by then: COMFORT\'s theme and no other', W.at0 + W.keys() + ' ' + look(W, hud)); clean(W, side + ', a trial');
+            for (const [what, rpm] of [['the engine started by then', 0], ['the engine stopped by then', 900]]) { W = await ask({ rpm }, list, row); await then(W, (w) => { w.rpm = rpm ? 0 : 900; }); await over(W); ok(W.up && W.keys() === K && W.store.get(K) === row, '20 ' + side + ', a trial, ' + what + ': what it said', W.keys() + J(W.lines())); clean(W, side + ', a trial, ' + what); }
             W = await ask({}, list, row); await then(W, set(key + 'on', false));
             ok(!W.g.trial && !W.writes.length && W.says(say('COMFORT')) && W.says(LATE), '20 ' + side + ' switched off elsewhere under the question of a trial: asked anew, with what comes on', J(W.lines())); await W.yes(500); await over(W); ok(W.keys() === K + ' ' + key + 'on', '20 and yes does it', W.keys()); clean(W, side + ', switched off');
             W = await ask({}, list, row); W.lever = 'D'; W.kmh = 40; await then(W, async () => {}); ok(!W.g.trial && !W.writes.length && !!W.p.confirm && W.p.confirm.one === true, '20 ' + side + ', he drives off under the question: why not, nothing is begun', J(W.lines())); clean(W, side + ', driving');
