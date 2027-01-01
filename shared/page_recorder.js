@@ -152,14 +152,18 @@ const rec = {
         const rl = recLine(p, view);
         p.tx(cv, rl.text, X, y + 30, 24, rl.warn ? C.amber : C.text, { font: 'bold', maxW: CW });
         y += 46;
+        const lost = there ? PL.lostLine(st.lost, p) : '';
         if (there) {
-            y = p.note(cv, X, y + 10, L('On the flash: {0} of {1} MB · {2}', mb(st.bytes), mb(st.cap), trips(st.trips)), CW, { lines: 2 });
+            y = p.note(cv, X, y + 10, L('On the flash: {0} MB · {1}', mb(st.bytes), trips(st.trips)), CW, { lines: 2 });
             if (view.full) y = p.note(cv, X, y + 6, L('The flash is full: erasing the oldest unsent trips'), CW, { color: C.amber, lines: 2 });
-            // (0.46.0) what went without being sent is never gone in silence: since the last «Стереть всё» (until 0.45.3 the trips were not counted)
-            if (num(st.erasedSegs) > 0) y = p.note(cv, X, y + 6, PT.N(num(st.erasedSegs), 'Erased unsent, no room: {0} piece', 'Erased unsent, no room: {0} pieces') + (num(st.erasedTrips) > 0 ? L(', trips: {0}', num(st.erasedTrips)) : ''), CW, { color: C.amber, lines: 2 });
+            // (0.46.0) what is lost is never lost in silence, and what the server refused is kept: rec_store.js counts, this only says it
+            if (num(st.badSegs) > 0) y = p.note(cv, X, y + 6, PT.N(num(st.badSegs), 'The server refused {0} piece: it stays here', 'The server refused {0} pieces: they stay here'), CW, { lines: 2 });
+            if (lost) y = p.note(cv, X, y + 6, lost, CW, { color: C.amber, lines: 6 });
             const auto = p.sitem('autoStart') ? p.sget('autoStart') !== false : view.autoStart !== false;
-            if (on && !auto) y = p.note(cv, X, y + 6, L('Records only while Cat Clusters is open: turn on "Start with the car"'), CW, { color: C.amber, lines: 2 });
-            if (view.gps === 'none') p.note(cv, X, y + 6, L('No GPS from the car: recording without it'), CW, { lines: 2 });
+            // (the two below make room for the line of what is lost, until he has read it)
+            const room = y < BTN_Y - 110;
+            if (on && !auto && room) y = p.note(cv, X, y + 6, L('Records only while Cat Clusters is open: turn on "Start with the car"'), CW, { color: C.amber, lines: 2 });
+            if (view.gps === 'none' && y < BTN_Y - 70) p.note(cv, X, y + 6, L('No GPS from the car: recording without it'), CW, { lines: 2 });
         }
         // right: where it goes; the server itself is «Сервер»'s (0.36): its line here, a press opens it
         p.label(cv, XR, 78, L('SENDING'), CW);
@@ -181,6 +185,8 @@ const rec = {
             yes: L('Erase'), no: L('Cancel'),
             run: () => { later(p, 'wipe').then(() => p.kick()); },
         }), 'rec:wipe', { disabled: !there || segs <= 0 });
+        // he has read what was lost: the line goes, and comes back with the next loss (also when nothing is stored)
+        if (lost) p.button(cv, X + 312, BTN_Y, CW - 312, 64, L('Got it'), () => { later(p, 'clearLost').then(() => p.kick()); }, 'rec:read', {});
     },
 };
 

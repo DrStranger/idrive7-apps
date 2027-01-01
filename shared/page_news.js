@@ -50,7 +50,7 @@ const NEWS = [
         items: () => [
             [L('Faults should be turned away less often when it reads and erases'), L('With the engine off, Cat Clusters asks the car nothing while Faults works')],
             [L('Some temperatures and pressures show a dash then'), L('They come back 6 minutes after the last opening, reading or erasing there, or once the engine starts')],
-            [L('The rest is as it was'), L('Not tried in a car yet')],
+            [L('If a part of a trip is lost, Recorder says so and why'), L('Not tried in a car yet')],
         ],
         todo: () => [
             L('Parked, with the engine off: open Faults and let it read'),

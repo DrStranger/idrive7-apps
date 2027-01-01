@@ -707,6 +707,7 @@ function fakeRecorder(set) {
         wifiNow() { r.calls.push(['wifiNow']); Object.assign(r.v.wifi, { state: 'seeking', can: false }); return true; },
         reconnect() { r.calls.push(['reconnect']); Object.assign(r.v.up, { state: 'pairing', code: null, paired: false }); return Promise.resolve(); },
         wipe() { r.calls.push(['wipe']); Object.assign(r.v.store, { bytes: 0, trips: 0, segs: 0, unsentSegs: 0, unsentBytes: 0, lostSegs: 0 }); return Promise.resolve({ ok: true, error: null }); },
+        clearLost() { r.calls.push(['clearLost']); r.v.store.lost = null; return Promise.resolve(true); },
         pageOpen(on) { r.calls.push(['pageOpen', on]); },
         onChange(fn) { r.listeners.push(fn); return () => { r.listeners = r.listeners.filter((x) => x !== fn); }; },
     };
@@ -1288,7 +1289,7 @@ function mainChecks(w, s, state) {
 /** What the spec says a view shows (Russian words, checked on the Russian run). */
 const EXPECT = {
     // 0.46: the newest notes: quiet while Faults works, what pauses for it, not tried yet; what to do parked
-    news: [/^ЧТО ДЕЛАТЬ$/, /^«Ошибки» должны реже получать отказ, когда читают и стирают$/, /^Мотор заглушен, «Ошибки» работают: Cat Clusters ничего не спрашивает у машины$/, /^Часть температур и давлений при этом пропадает: прочерк$/, /^Вернутся через 6 минут после последнего открытия, чтения или стирания там, а с запуском мотора — сразу$/, /^Остальное как было$/, /^В машине ещё не проверено$/,
+    news: [/^ЧТО ДЕЛАТЬ$/, /^«Ошибки» должны реже получать отказ, когда читают и стирают$/, /^Мотор заглушен, «Ошибки» работают: Cat Clusters ничего не спрашивает у машины$/, /^Часть температур и давлений при этом пропадает: прочерк$/, /^Вернутся через 6 минут после последнего открытия, чтения или стирания там, а с запуском мотора — сразу$/, /^Если часть поездки потеряется, «Самописец» скажет об этом и почему$/, /^В машине ещё не проверено$/,
         /^На стоянке, с заглушенным мотором, откройте «Ошибки» и дайте прочитать$/],
     more: [/^Что нового$/, /Темы по режимам/, /Датчики в темах/, /Вид приборов/, /Вид HUD/, /HUD: положение/, /Предупреждения и лампы/, /G-метр/, /Машина и единицы/, /(^| )Демо( |$)/, /Самописец/, /^Сервер$/, /^О приложении$/],
     p1: [/Менять тему с режимом езды/, /COMFORT/, /SPORT/, /ECO PRO/],
@@ -1304,7 +1305,7 @@ const EXPECT = {
     // (0.38: the map engine, a row of its own, and the last warning of BMW's)
     about: [/^Cat Clusters \d+\.\d+\.\d+$/, /^ЧТО РАБОТАЕТ$/, /^Приборы: /, /^HUD: /, /^Cluster renderer: /, /^Движок карты: /, /^Предупреждени[ея] BMW/, /^Все настройки списком$/, /^ЖУРНАЛ$/, /^ДАННЫЕ$/,
         /^Камеры: участники OpenStreetMap, лицензия ODbL\./],
-    p11: [/ЗАПИСЬ/, /ОТПРАВКА/, /Записывать поездки/, /^Сервер$/, /^привязан$/, /Отправить сейчас/, /Стереть всё/, /На флеше: 4,2 из 32,0 МБ · 3 поездки/,
+    p11: [/ЗАПИСЬ/, /ОТПРАВКА/, /Записывать поездки/, /^Сервер$/, /^привязан$/, /Отправить сейчас/, /Стереть всё/, /На флеше: 4,2 МБ · 3 поездки/,
         /Пишет датчики и GPS каждой поездки/],
     confirm_wipe: [/^Стереть все поездки на флеше\?$/, /4,2 МБ, 3 поездки\. Что уже на сервере, там и останется\./, /^Стереть$/, /^Отмена$/],
     // B3 (0.36): «Сервер»
@@ -1525,13 +1526,16 @@ function recStates(L) {
         st('no space', (v) => { v.rec = 'error'; v.why = 'no_space'; }, on, [/^Не могу записать: нет места$/]),
         st('flash error', (v) => { v.rec = 'error'; v.why = 'write'; }, on, [/^Не могу записать: ошибка флеша$/]),
         st('the ring full', (v) => { v.rec = 'rec'; v.full = true; v.trip = { id: 't0123456789ab', secs: 5 }; }, on, [/^Флеш заполнен — стираю старые неотправленные поездки$/]),
-        st('erased unsent', (v) => { v.rec = 'wait'; Object.assign(v.store, { erasedTrips: 2, erasedSegs: 7 }); }, on, [/^Стёрто без отправки, не было места: 7 частей, поездок: 2$/]),
-        st('erased unsent before 0.46', (v) => { v.rec = 'wait'; Object.assign(v.store, { erasedTrips: 0, erasedSegs: 1 }); }, on, [/^Стёрто без отправки, не было места: 1 часть$/]),
+        st('erased unsent', (v) => { v.rec = 'wait'; lose(v, { room: { p: 7, t: 2 } }); }, on, [/^Стёрто без отправки, не было места: 7 частей, поездок: 2$/]),
+        st('lost for the other reasons', (v) => { v.rec = 'wait'; v.store.badSegs = 2; lose(v, { full: { p: 1, t: 1 }, write: { p: 2, t: 1 } }); }, on, [/^Не записано, не было места: 1 часть, поездок: 1\. /, /ошибка флешки: 2( |$)/, /^Сервер не принял 2 части: они остаются здесь$/]),
+        st('cut off', (v) => { v.rec = 'wait'; lose(v, { end: { p: 0, t: 1 }, gap: { p: 0, t: 2 } }); v.store.lost.ends = [Date.now() - 3600000]; }, on, [/^Запись оборвалась: нет конца поездки, начало/, /нескольких секунд,( поездок: 2)?$/, /поездок: 2$/]),
+        st('lost before this was counted', (v) => { v.rec = 'wait'; Object.assign(v.store, { bytes: 0, trips: 0, segs: 0 }); lose(v, { old: { p: 1, t: 0 } }); }, on, [/^Потеряно раньше: 1 часть$/]),
+        st('lost in every way', (v) => { v.rec = 'rec'; v.full = true; v.gps = 'none'; v.autoStart = false; v.store.badSegs = 21; v.trip = { id: 't0123456789ab', secs: 61 }; lose(v, { room: { p: 1234, t: 567 }, full: { p: 89, t: 12 }, write: { p: 21, t: 11 }, end: { p: 0, t: 13 }, gap: { p: 0, t: 14 }, old: { p: 321, t: 0 } }); v.store.lost.ends = [Date.now() - 30 * 86400000]; }, on, [/^Стёрто без отправки/, /321 часть$/]),
         st('autoStart off', (v) => { v.rec = 'wait'; v.autoStart = false; }, { recOn: true, autoStart: false }, [/Пишет, только пока Cat Clusters открыт: включите «Запускать вместе с машиной»/]),
         st('no GPS', (v) => { v.rec = 'wait'; v.gps = 'none'; }, on, [/^GPS от машины не приходит — пишу без него$/]),
         st('everything at once', (v) => { v.rec = 'rec'; v.full = true; v.gps = 'none'; v.autoStart = false; v.trip = { id: 't0123456789ab', secs: 61 }; Object.assign(v.store, { trips: 1, segs: 1, erasedTrips: 21, erasedSegs: 345 }); Object.assign(v.up, { state: 'pairing', code: '482193', paired: false }); },
             { recOn: true, autoStart: false }, [/^Пишет · 1:01$/, /Флеш заполнен/, /Пишет, только пока Cat Clusters открыт/, /GPS от машины не приходит/, /^ждёт подтверждения · код 482 193$/, /· 1 поездка$/]),
-        st('the flash empty', (v) => { Object.assign(v.store, { bytes: 0, trips: 0, segs: 0, unsentSegs: 0, lastSentAt: null }); v.up.state = 'idle'; v.up.lastAt = null; }, on, [/На флеше: 0,0 из 32,0 МБ · 0 поездок/, /^Нечего отправлять$/]),
+        st('the flash empty', (v) => { Object.assign(v.store, { bytes: 0, trips: 0, segs: 0, unsentSegs: 0, lastSentAt: null }); v.up.state = 'idle'; v.up.lastAt = null; }, on, [/На флеше: 0,0 МБ · 0 поездок/, /^Нечего отправлять$/]),
         st('retry, no answer', (v) => { Object.assign(v.up, { state: 'retry', http: null }); }, on, [/^Сервер не отвечает — повторю позже$/]),
         st('refused', (v) => { v.up.state = 'refused'; v.up.http = 401; }, on, [/^Сервер не принял машину$/, /^не принял машину$/]),
         st('no recorder', null, on, [/^Самописец не запустился$/, /^Отправка недоступна$/, /^недоступен$/], { o: { values: on, recorder: null } }),
@@ -2340,8 +2344,8 @@ async function recorderPage() {
             ['no space', (v) => { v.rec = 'error'; v.why = 'no_space'; }, on, 'Не могу записать: нет места', true],
             ['flash error', (v) => { v.rec = 'error'; v.why = 'write'; }, on, 'Не могу записать: ошибка флеша', true],
             ['off', (v) => { v.rec = 'wait'; }, {}, 'Не пишет', false],
-            ['one trip', (v) => { v.store.trips = 1; }, on, 'На флеше: 4,2 из 32,0 МБ · 1 поездка', false],
-            ['five trips', (v) => { v.store.trips = 5; }, on, 'На флеше: 4,2 из 32,0 МБ · 5 поездок', false],
+            ['one trip', (v) => { v.store.trips = 1; }, on, 'На флеше: 4,2 МБ · 1 поездка', false],
+            ['five trips', (v) => { v.store.trips = 5; }, on, 'На флеше: 4,2 МБ · 5 поездок', false],
             ['the ring full', (v) => { v.full = true; }, on, 'Флеш заполнен — стираю старые неотправленные поездки', true],
             ['autoStart off', null, { recOn: true, autoStart: false }, /^Пишет, только пока Cat Clusters открыт:/, true],
             ['autoStart off, recording off', null, { autoStart: false }, null, false, /Пишет, только пока/],
@@ -2484,7 +2488,20 @@ async function recorderPage() {
             s = await pressKey(w, s, 'confirm:yes');
             await flush();
             s = await frame(w);
-            ok(recCalls(w, n) === 'wipe' && s.keys.indexOf('rec:wipe') < 0 && s.has(/На флеше: 0,0 из 32,0 МБ · 0 поездок/), T + ': «Стереть» calls rec.wipe() once; then nothing to erase', recCalls(w, n));
+            ok(recCalls(w, n) === 'wipe' && s.keys.indexOf('rec:wipe') < 0 && s.has(/На флеше: 0,0 МБ · 0 поездок/), T + ': «Стереть» calls rec.wipe() once; then nothing to erase', recCalls(w, n));
+        }
+        // ---- what was lost: the main screen says so until he has read it; the button is there also with nothing stored ----
+        {
+            const w = await mk('lost', (v) => { Object.assign(v.store, { bytes: 0, trips: 0, segs: 0, unsentSegs: 0 }); lose(v, { room: { p: 7, t: 2 } }); });
+            let s = await goMain(w);
+            ok(s.has(/^Часть поездки потеряна: «Ещё» › «Самописец»$/), 'a loss: the main screen says it', clip(s.all.join(' / '), 300));
+            s = await open(w, 'p11');
+            const n = w.rec.calls.length, t = s.has(/^Стёрто без отправки, не было места: 7 частей, поездок: 2$/);
+            ok(t && s.keys.indexOf('rec:wipe') < 0 && s.keys.indexOf('rec:read') >= 0, T + ': nothing stored, a loss to read: «Понятно» can be pressed, «Стереть всё» not', s.keys.join(' '));
+            s = await pressKey(w, s, 'rec:read'); await flush(); s = await frame(w);
+            ok(recCalls(w, n) === 'clearLost' && s.keys.indexOf('rec:read') < 0 && !s.has(/Стёрто/), T + ': «Понятно»: the line and its button are gone', recCalls(w, n));
+            s = await goMain(w); ok(!s.has(/потеряна/), '... and the main screen\'s line too');
+            w.rec.v.store.lost = { ends: [], end: { p: 1, t: 1 } }; s = await goMain(w); ok(s.has(/^Часть поездки потеряна/), '... the next loss brings it back');
         }
         // ---- «Отключить» asked first; the address row types a new one ----
         {
@@ -2772,8 +2789,8 @@ async function recorderDocs() {
     // 0.36: pairing is told in «Сервер»'s paragraph (the server's rows left «Самописец»); «ОТПРАВКА» points there
     const bullet = (/\*\*«Сервер» \(Server[^\n]*/.exec(app) || [''])[0], send = (/\*\*«ОТПРАВКА»\*\*[^\n]*/.exec(app) || [''])[0];
     const iOpen = bullet.indexOf('«Открыть сопряжение»'), iCode = bullet.indexOf('6-digit code'), iOk = bullet.indexOf('«Принять»');
-    ok(/«На флеше: \d+,\d из 32,0 МБ · \d+ поезд/.test(app) && !/из 32 МБ/.test(app) && iOpen > 0 && iOpen < iCode && iCode < iOk && /«Сервер ›»/.test(send),
-        'docs: the app README quotes the flash line as the page draws it (32,0 МБ) and pairing in its order in «Сервер» (0.36): open pairing, then the code, then «Принять»; «ОТПРАВКА» points to «Сервер ›» (UI6)', [iOpen, iCode, iOk, /«Сервер ›»/.test(send)].join(' '));
+    ok(/«На флеше: \d+,\d МБ · \d+ поезд/.test(app) && !/из 32/.test(app) && iOpen > 0 && iOpen < iCode && iCode < iOk && /«Сервер ›»/.test(send),
+        'docs: the app README quotes the flash line as the page draws it and pairing in its order in «Сервер» (0.36): open pairing, then the code, then «Принять»; «ОТПРАВКА» points to «Сервер ›» (UI6)', [iOpen, iCode, iOk, /«Сервер ›»/.test(send)].join(' '));
     const recPart = readme.slice(readme.indexOf('## Trip recorder'), readme.indexOf('## Install'));
     ok(/public DNS/.test(recPart) && /publicDns/.test(recPart) && !/Nothing is sent anywhere else/.test(recPart),
         'docs: README names the one other thing that leaves the car (the server\'s name to public DNS, publicDns) (UI6)');
@@ -3390,10 +3407,10 @@ async function camsViews2(lang) {
         ['waiting', pos({ state: 'waiting' }), null, R ? /^ждём позицию от машины$/ : /^waiting for the car's position$/, 'grey'],
         ['quiet, no fix yet', pos({ state: 'quiet', ageS: null }), null, R ? /^ждём позицию от машины$/ : /^waiting for the car's position$/, 'grey'],
         // O-1: fixes came on the move and the car stands now (it may send none standing): not «ждём», the base's line
-        ['quiet, standing', pos({ state: 'quiet', ageS: 40, still: true }), null, R ? new RegExp('^вкл\\. · база с сервера от ' + day(now() - 26 * 3600000).replace('.', '\\.') + '$') : /^on · base from the server of \d\d\.\d\d$/, 'green'],
+        ['quiet, standing', pos({ state: 'quiet', ageS: 40, still: true }), null, R ? new RegExp('^вкл\\. · база с сервера от ' + day(now() - 26 * 3600000).replace('.', '\\.') + '(\\.\\d{4})?$') : /^on · base from the server of \d\d\.\d\d(\.\d{4})?$/, 'green'],
         ['built-in base', (v) => { v.data.src = 'base'; v.data.built = '2026-12-16T21:21:00Z'; }, null, R ? /^вкл\. · встроенная база: Сербия и соседи$/ : /^on · built-in base: Serbia and neighbours$/, 'green'],
-        ['old base', (v) => { v.data.ageDays = 8; v.data.checked = now() - 8 * 86400000; }, null, R ? new RegExp('^вкл\\. · база с сервера не обновлялась с ' + day(now() - 8 * 86400000).replace('.', '\\.') + '$') : /^on · server base not updated since \d\d\.\d\d$/, 'amber'],
-        ['the server\'s base', null, null, R ? new RegExp('^вкл\\. · база с сервера от ' + day(now() - 26 * 3600000).replace('.', '\\.') + '$') : /^on · base from the server of \d\d\.\d\d$/, 'green'],
+        ['old base', (v) => { v.data.ageDays = 8; v.data.checked = now() - 8 * 86400000; }, null, R ? new RegExp('^вкл\\. · база с сервера не обновлялась с ' + day(now() - 8 * 86400000).replace('.', '\\.') + '(\\.\\d{4})?$') : /^on · server base not updated since \d\d\.\d\d(\.\d{4})?$/, 'amber'],
+        ['the server\'s base', null, null, R ? new RegExp('^вкл\\. · база с сервера от ' + day(now() - 26 * 3600000).replace('.', '\\.') + '(\\.\\d{4})?$') : /^on · base from the server of \d\d\.\d\d(\.\d{4})?$/, 'green'],
     ];
     for (const c of CARD) {
         const where = lang + ' main [cams card: ' + c[0] + ']';
@@ -3464,6 +3481,8 @@ async function camsViews2(lang) {
         ['update: server_old', dl({ state: 'wait', why: 'server_old' }), [R ? / · сервер без камер: обновите его$/ : /the server has no cameras/]],
         ['update: no_set', dl({ state: 'wait', why: 'no_set' }), [R ? / · на сервере нет нужного набора$/ : /no set for the car/]],
         ['update: too_big', dl({ state: 'wait', why: 'too_big' }), [R ? / · база с сервера больше 2 МБ — не беру$/ : /over 2 MB/]],
+        // (the flash full at the start: no GPS until there is room)
+        ['position: no room', pos({ state: 'error', why: 'full' }), [R ? /на флешке нет места: GPS подключится, как только оно появится/ : /no room on the flash: GPS is taken up as soon as there is some/, R ? /^На флешке нет места: GPS подключится, как только оно появится\.$/ : /^No room on the flash: GPS is taken up as soon as there is some\.$/]],
         ['update: bad_sha', dl({ state: 'wait', why: 'bad_sha' }), [R ? / · база пришла с ошибкой, повторю через час$/ : /came broken/]],
         ['update: not_gzip', dl({ state: 'wait', why: 'not_gzip' }), [R ? / · база пришла с ошибкой, повторю через час$/ : /came broken/]],
         ['update: bad_pack', dl({ state: 'wait', why: 'bad_pack:cc' }), [R ? / · база с сервера не читается: обновите Cat Clusters$/ : /cannot read the server's base/]],
@@ -5250,9 +5269,9 @@ async function guardBoth() { for (const lang of ['ru', 'en']) { try { await guar
 /* ---------------- 0.46.0: what Cat Link does in this app's place (page_link.js) ---------------- */
 async function linkPages(lang) {
     const T = lang + ' 0.46.0 Cat Link: ', none = { rec: false, cams: false, faults: false }, all = { rec: true, cams: true, faults: true };
-    const base = { here: true, given: [], back: false, ok: false, why: null, silent: false, starting: false, seenAt: Date.now() - 3600000, holds: none, shadow: 0, need: 20, noshadow: false, waits: false, lost: false, taken: false, late: false, mute: false, full: false, waiting: 0, trouble: null, dead: false };
+    const base = { here: true, given: [], back: false, ok: false, why: null, silent: false, starting: false, seenAt: Date.now() - 3600000, holds: none, shadow: 0, need: 20, noshadow: false, waits: false, lost: false, taken: false, late: false, mute: false, full: false, waiting: 0, trouble: null, dead: false, off: none, wait: {}, long: false };
     const RF = ['rec', 'faults'], ALL = ['rec', 'cams', 'faults'];
-    // [state, the view, the button, what «Сервер» says, «Самописец»'s line]
+    // [state, the view, the button, what «Сервер» says, «Самописец»'s line, the main screen's line (none: it must be quiet)]
     const STATES = [
         ['installed', {}, 'give', /^Cat Link установлен$/, /^Не пишет$/], ['handing over', { ok: true, waits: true, taken: true }, 'back', /^Жду Cat Link$/, /^Не пишет$/],
         ['offered', { ok: true, waits: true }, 'back', /^Откройте Cat Link и нажмите «Взять»$/, /^Не пишет$/], ['offered too long ago', { ok: true, waits: true, late: true }, 'give', /^Две минуты прошли$/, /^Не пишет$/],
@@ -5262,19 +5281,34 @@ async function linkPages(lang) {
         ['given', { ok: true, given: RF, holds: { rec: true, cams: false, faults: true } }, 'back', /^Поездки пишет Cat Link$/, /^Поездки пишет Cat Link$/], ['comparing', { ok: true, given: RF, holds: { rec: true, cams: false, faults: true }, shadow: 17 }, 'back', /^Камеры: сверяю, 17 из 20$/],
         ['all given', { ok: true, given: ALL, holds: all }, 'back', /^Камеры тоже у него\.$/, /^Поездки пишет Cat Link$/], ['just given', { ok: true, given: ALL, starting: true }, 'back', /^Жду Cat Link$/, /^Жду Cat Link$/],
         ['silent', { here: false, given: ALL, silent: true, starting: true }, 'back', /^Поездки не пишутся\. Был на связи /, /^Cat Link молчит: поездки не пишутся$/], ['silent, not seen', { here: false, given: ALL, silent: true, starting: true, seenAt: null }, 'back', /^Поездки не пишутся\.$/, /^Cat Link молчит/], ['letting go', { given: RF, back: true, holds: all }, null, /^Он закроет поездку, дальше пишет Cat Clusters\.$/, /^Cat Link заканчивает…$/],
+        ['letting go for ever', { given: [], back: true, long: true, wait: { rec: 'letgo' } }, null, /^Cat Link заканчивает…$/, /^Cat Link заканчивает…$/, /^Cat Link заканчивает…$/],
+        ['no room for the taking back', { given: [], back: true, wait: { rec: 'flash' } }, null, /^На флешке нет места: запись ждёт$/, /^На флешке нет места: запись ждёт$/, /^На флешке нет места: запись ждёт$/],
+        ['its recording is off', { ok: true, given: ALL, holds: all, off: { rec: true } }, 'back', /^Запись выключена в Cat Link$/, /^Запись выключена в Cat Link$/, /^Запись выключена в Cat Link$/],
+        ['its cameras are off', { ok: true, given: ALL, holds: all, off: { cams: true } }, 'back', /^Камеры выключены в Cat Link$/, /^Поездки пишет Cat Link$/, /^Камеры выключены в Cat Link$/],
+        ['it has no room for the role', { ok: true, given: RF, silent: true, trouble: 'flash' }, 'back', /^У Cat Link нет места: поездки не пишутся$/, /^У Cat Link нет места: поездки не пишутся$/, /^У Cat Link нет места: поездки не пишутся$/],
+        ['it does not take it up', { ok: true, given: RF, silent: true }, 'back', /^Cat Link не пишет поездки$/, /^Cat Link не пишет поездки$/, /^Cat Link не пишет поездки$/],
+        ['it cannot send', { ok: true, given: ALL, holds: all, trouble: 'server' }, 'back', /^Поездки пишет Cat Link$/, /^Поездки пишет Cat Link$/, /^Cat Link не может отправить поездки: загляните в него$/],
+        ['taken, then closed', { ok: true, here: false, taken: true }, 'back', /^Жду Cat Link$/, /^Не пишет$/], ['the offer over, Cat Link closed', { ok: true, here: false, late: true }, 'give', /^Две минуты прошли$/, /^Не пишет$/],
     ];
+    const MAIN = { 'its word is damaged': /^Неизвестно, кто пишет: Ещё › Сервер$/, 'the memory full, not a word of Cat Link': /^Память iDrive не принимает данные: поездки могут не писаться$/, 'letting go, the memory full': /^Память iDrive не принимает данные: запись ждёт$/, 'it cannot save': /^Cat Link не может сохранить поездки$/, 'its cameras are dead': /^Cat Link не предупреждает о камерах$/,
+        silent: /^Cat Link молчит: ни поездок, ни камер$/, 'silent, not seen': /^Cat Link молчит: ни поездок, ни камер$/ };
+    const all_ = STATES.map((c) => c[5]).concat(Object.keys(MAIN).map((k) => MAIN[k]));
     for (const hud of ['480x240']) for (const c of STATES) {
         const calls = [], v = Object.assign({}, base, c[1]), gave = (r) => v.given.indexOf(r) >= 0;
         const w = await makeWorld({ name: lang + ' link ' + c[0], lang, hud, values: { recOn: false, camsOn: !gave('cams'), camsDraw: gave('cams') ? true : undefined } });
         w.page.link = { view: () => v, given: gave, give() { calls.push('give'); return null; }, back() { calls.push('back'); return null; } };
+        if (v.back && !v.given.length) w.page.link.given = (r) => !!v.wait[r];
         if (gave('cams')) {
             const Remote = require(path.join(SHARED, 'cams_remote.js')), r = new Remote({ base: path.join(w.dir, 'none'), speed: () => 0 }), rv = r.view(), ok_ = !v.silent && !v.starting;
             w.cams.show.givenFn = () => true;
             w.cams.show.source({ status: () => r.status(), view: () => (ok_ ? Object.assign({}, rv, { pos: { state: 'ok', joined: false } }) : rv), checkNow: () => 'off', retryPos: () => false });
         }
         let s = await goMain(w); checkFrame(s, { view: 'main', state: 'link ' + c[0] });
+        const line = c[5] || MAIN[c[0]];
+        if (lang === 'ru') ok(line ? s.has(line) : !all_.some((x) => x && s.has(x)), T + c[0] + ': the main screen ' + (line ? 'says ' + line : 'is quiet'), clip(s.all.join(' / '), 300));
+        if (lang === 'ru' && v.dead) ok(!s.has(/включены · их ведёт Cat Link/) && s.all.filter((t) => /^Cat Link не предупреждает о камерах$/.test(t)).length >= 2, T + c[0] + ': the card «Камеры» too', clip(s.all.join(' / '), 400));
         s = await open(w, 'more'); checkFrame(s, { view: 'more', state: 'link ' + c[0] });
-        if (lang === 'ru') ok(s.has(/^Cat Link молчит$/) === (!!v.silent && !v.mute), T + c[0] + ': «Ещё» ' + (v.silent && !v.mute ? 'says' : 'does not say') + ' that it is silent');
+        if (lang === 'ru') ok(s.has(/^Cat Link молчит$/) === (!!v.silent && !v.mute && !v.here), T + c[0] + ': «Ещё» ' + (v.silent && !v.mute ? 'says' : 'does not say') + ' that it is silent');
         s = await open(w, 'p11'); checkFrame(s, { view: 'p11', state: 'link ' + c[0] });
         if (lang === 'ru' && c[4]) ok(s.has(c[4]), T + c[0] + ': «Самописец»: ' + c[4], clip(s.all.join(' / '), 300));
         if (gave('rec')) ok(s.keys.indexOf('set:recOn') < 0 || !s.has(/^(Вкл|On)$/), T + c[0] + ': no switch of the recording here');
@@ -5319,6 +5353,7 @@ async function linkPages(lang) {
     w.engines.forEach((e) => { e.hud._moving = () => true; });
     const s = await open(w, 'server'); ok(s.keys.indexOf('srv:link') < 0, T + 'on the move: no press', s.keys.join(' '));
 }
+const lose = (v, l) => { v.store.lost = Object.assign({ ends: [], segs: 1, trips: 1 }, l); };
 async function linkBoth() { for (const lang of ['ru', 'en']) { try { await linkPages(lang); } catch (e) { fail('0.46.0 Cat Link ' + lang, e.stack.split('\n').slice(0, 4).join(' | ')); } } }
 
 async function main() {

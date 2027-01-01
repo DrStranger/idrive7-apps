@@ -69,9 +69,12 @@ function showOf(p) { return p && p.cams ? p.cams : null; }
 function linkWords(p, v) {
     if (!v || !v.link) return null;
     const w = PL.viewOf(p);
+    if (w && w.back && !w.starting) { const c = PL.camsLine(p); if (c) return { card: c.text, text: c.text, note: L('Look into More › Server.'), warn: true }; }
     if (!w || w.silent || (v.pos && v.pos.state === 'absent' && !w.starting && !w.holds.cams)) return { card: L('Cat Link is silent: no camera warnings'), text: L('Cat Link is silent'), note: L('No camera warnings. Take them back: More › Server'), warn: true };
     if (w.starting || w.back) return { card: L('waiting for Cat Link'), text: L('Waiting for Cat Link'), note: L('It decides on the cameras now.'), warn: false };
-    if (v.why === 'off') return { card: L('switched off in Cat Link'), text: L('Switched off in Cat Link'), note: L('No camera warnings until you turn them on there.'), warn: false };
+    if (v.why === 'off' || (w.here && (w.off || {}).cams)) return { card: L('switched off in Cat Link'), text: L('Switched off in Cat Link'), note: L('No camera warnings until you turn them on there.'), warn: false };
+    // (it holds them and can warn of none: its own word, whatever its last file of the cameras says)
+    if (w.dead && v.why !== 'law' && v.data.src !== 'none' && v.pos.state !== 'absent') return { card: L('Cat Link warns of no cameras'), text: L('Cat Link warns of no cameras'), note: L('Look into Cat Link.'), warn: true };
     if (v.why === 'law') return { card: L('no warnings here: the law forbids them'), text: L('The law forbids them here'), note: L('Cat Link warns again in another country.'), warn: false };
     if (v.data.src === 'none') return { card: L('no camera base'), text: L('No camera base'), note: L('Look into Cat Link.'), warn: true };
     if (v.pos.state === 'absent') return { card: L('no position from the car'), text: L('No position from the car'), note: L('Look into Cat Link.'), warn: true };

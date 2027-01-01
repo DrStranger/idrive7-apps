@@ -425,6 +425,7 @@ class PageStatus {
         if (!sig || typeof sig.newState !== 'function') return false;
         try { const ns = sig.newState() || {}; return ns.Light === 'hung' || ns.VSM === 'hung'; } catch (e) { return false; }
     }
+    _lost() { try { const v = this.p.rec ? this.p.rec.view() : null; return !!(v && v.store && PL.lostLine(v.store.lost, this.p)); } catch (e) { return false; } }
     _waited(key, on) {
         if (!on) { delete this.waitSince[key]; return false; }
         if (!this.waitSince[key]) this.waitSince[key] = Steady.now();
@@ -454,8 +455,13 @@ class PageStatus {
         // 0.38: BMW's warnings off in the themes, on the road: before all that may stay up (4a: the car standing)
         const noWarn = this._alertsOff();
         if (noWarn && !demoNow && !this.parked()) return noWarn;
+        // 0.46.0: what he handed to Cat Link is not done, or ours waits for its leave: nobody records or warns, and why (page_link.js)
+        const srv = demoNow ? null : PL.main(p);
+        if (srv) return { tone: 'fault', text: srv, run: () => p.open({ v: 'server' }), key: 'link' };
         // 1a*. 0.45.3: what was set is not on the flash (full: the kit's store tries again by itself, mgu.js unsaved)
         if (p.ctx && p.ctx.settings && p.ctx.settings.unsaved === true && !demoNow) return { tone: 'fault', text: L('The settings were not saved: the old ones come back after a restart') };
+        // 0.46.0: a part of a trip is lost and he has not read it yet (rec_keep.js; «Самописец» says what and why, and has the button)
+        if (!demoNow && this._lost()) return { tone: 'fault', text: L('A part of a trip is lost: More › Recorder'), run: () => p.open({ v: 'rec' }), key: 'lost' };
         // 1a'. 0.38: a theme that can't be drawn and the one drawn instead of it (hud.js fallback); why: «О приложении»
         const other = live.find((e) => e.hud.fallback && e.hud.fallback.from && e.hud.fallback.to);
         if (other) {
