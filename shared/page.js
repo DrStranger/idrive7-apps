@@ -403,12 +403,14 @@ class Page {
     simpleFace() { return !!(this.simple && this.simplePage) && !this.stack.some((v) => v.v === 'main'); }
     /**
      * Where a pick goes from a place that is no list of themes (page_guard.js, page_dash.js): the former page's key, and on the simple page exactly
-     * what its own list sets (page_simple.js pickKey(): all drive modes while they are alike). pickMode(): the one mode that is for, to be named there.
+     * what its own list sets (page_simple.js pickKey(): all drive modes while they are alike; v: the theme). pickMode(): the one mode that is for, to be named there.
      */
-    pickKey(e) { return this.simpleFace() ? this.simplePage.pickKey(this, e) : this.lookKey(e); }
+    pickKey(e, v) { return this.simpleFace() ? this.simplePage.pickKey(this, e, v) : this.lookKey(e); }
     pickMode(e) { return this.simpleFace() ? this.simplePage.pickMode(this, e) : ''; }
-    /** The setting that holds the chosen theme v of display e: its trial then writes nothing new. The former page's: lookKey(). */
-    holdKey(e, v) { return this.simpleFace() ? this.simplePage.holdKey(this, e, v) : this.lookKey(e); }
+    /** The setting (k: this one) that holds the chosen theme v of display e: its trial then writes nothing new. The former page's: lookKey(). */
+    holdKey(e, v, k) { return this.simpleFace() ? this.simplePage.holdKey(this, e, v, k) : k || this.lookKey(e); }
+    /** The key of a trial that runs, as the guard (or user_dash.js) has it, for the trial's view: «Попробовать ещё раз» there sets what the trial would have, or it is asked anew. */
+    trialKey(e, key, v) { return key && this.simpleFace() ? this.simplePage.trialKey(this, e, key, v) : key; }
     /** The list of themes of display e of the page he looks at; v: the one to stand on, own: among his own dashboards. */
     openLooks(e, v, own) {
         if (this.simpleFace()) this.open({ v: e.id === 'hud' ? 'simpleHud' : 'simpleThemes', at: v });
@@ -481,7 +483,7 @@ class Page {
      * cluster-render 0.5.1 the cluster and the HUD share one screen (screen.js; 0.5.1+ shows both and this never
      * asks): while the other one is drawing, ask first; yes takes the screen, Cancel changes nothing.
      * 0.47.0: key may be a list, the setting that shows now first: the others get the same theme; or what gives it, asked as it is written: once a
-     * calibration is left and the question is answered (page_simple.js). more: a line for the question of its trial.
+     * calibration is left and the question is answered; null: what was asked is not so any more, and has been asked anew (page_simple.js aim()). more: a line for the question of its trial.
      */
     chooseLayout(e, key, v, next, more) {
         const on = v !== 'off' && v !== 'same', turnsOn = on || (v === 'off' && e.id === 'cluster');
@@ -492,6 +494,7 @@ class Page {
             // 0.45.1: a theme not proved on this car, or the first after the display went down (page_guard.js)
             if (this.guard && this.guardPage && this.guardPage.choose(this, e, key, v, next, more)) return;
             if (typeof key === 'function') key = key();
+            if (key === null) return;
             const keys = [].concat(key), rest = () => keys.slice(1).forEach((k) => this.set(e, k, v));
             this.set(e, keys[0], v);
             if (this.guard) this.guard.quietly(rest); else rest();

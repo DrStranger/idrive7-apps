@@ -289,22 +289,22 @@ function wordOf(p, id) {
     if (it.state === 'refused') return [cap(whyText(it.code)), C.amber];
     return it.newer ? [cap(linesOf(it)[0][0]), it.newer === 'refused' ? C.amber : C.dim] : null;
 }
-/** A card pressed: shown, tried for the first time, or why not. (v.key: where it goes, as page.js chooseLayout() has it.) */
-function press(p, v, e, id, cur) {
+/** A card pressed: shown, tried for the first time, or why not. (v.key: where it goes, as page.js chooseLayout() has it; more: a line for its question, page_simple.js.) */
+function press(p, v, e, id, cur, more) {
     const it = itemOf(p, id), t = (viewOf(p) || {}).trial;
     if (!it) return;
     if (t && t.id === id) { p.open({ v: 'ownTrial', id, key: v.key, at: Steady.now() }); return; }
-    if (it.state === 'refused' || (it.newer === 'refused' && cur === id)) { refused(p, v, e, it); return; }
+    if (it.state === 'refused' || (it.newer === 'refused' && cur === id)) { refused(p, v, e, it, more); return; }
     const stops = it.state === 'new' || (it.newer === 'new' && (!it.waits || cur === id)) ? ends(p) : [];      // only what begins a trial
-    if (stops.length && e.hud.ownAway() === null) { p.ask({ title: it.name, lines: stops, yes: L('Start the trial'), no: L('Cancel'), run: () => go(p, v, e, id, false) }); return; }
+    if (stops.length && e.hud.ownAway() === null) { p.ask({ title: it.name, lines: stops.concat(more || []), yes: L('Start the trial'), no: L('Cancel'), run: () => go(p, v, e, id, false) }); return; }
     go(p, v, e, id, false);
 }
 /** A layout of the HUD is on trial: this one would end it (page_guard.js). */
 const ends = (p) => (p.guardPage ? p.guardPage.ends(p, 'panel') : []);
-function refused(p, v, e, it) {
+function refused(p, v, e, it, more) {
     if (ask(p, 'canRetry', false, it.id) !== true) { sayIn(p, v, '«' + it.name + '» — ' + whyText(it.code)); return; }
     p.ask({
-        title: it.name, lines: [cap(whyText(it.code)) + '.', L('It may not be to blame. The trial lasts 60 seconds, parked.')].concat(ends(p)),
+        title: it.name, lines: [cap(whyText(it.code)) + '.', L('It may not be to blame. The trial lasts 60 seconds, parked.')].concat(ends(p), more || []),
         yes: L('Try once more'), no: L('Cancel'), run: () => go(p, v, e, it.id, true),
     });
 }
@@ -314,7 +314,9 @@ function go(p, v, e, id, again) {
     p._takeScreen(e, id, () => {
         let key = v.key || 'hudLayout';
         if (p.uncal(e) && key === 'hudLayout') key = p.lookKey(e);
-        const to = typeof key === 'function' ? key() : key, r = ask(p, again ? 'again' : 'choose', { why: 'none' }, ...(again ? [id, to] : [to, id]));
+        const to = typeof key === 'function' ? key() : key;
+        if (to === null) return;
+        const r = ask(p, again ? 'again' : 'choose', { why: 'none' }, ...(again ? [id, to] : [to, id]));
         if (r.ok && r.trial) {
             if (v.v === 'ownTrial') { v.at = Steady.now(); v.id = id; } else p.open({ v: 'ownTrial', id, key, at: Steady.now() });
         } else if (r.ok) { if (v.v === 'gallery') p.back(); } else if (r.why === 'refused') sayIn(p, v, '«' + title(p, id) + '» — ' + whyText(r.code));
@@ -407,7 +409,7 @@ function fault(p) {
 }
 function trial(p) {
     const t = (viewOf(p) || {}).trial;
-    return t ? { tone: 'demo', text: L('Trial of {0} · {1} s left', t.name, secs(t)), run: () => p.open({ v: 'ownTrial', id: t.id, key: t.key || p.holdKey(p.E.cluster, t.id), at: Steady.now() }), key: 'own:trial' } : null;
+    return t ? { tone: 'demo', text: L('Trial of {0} · {1} s left', t.name, secs(t)), run: () => p.open({ v: 'ownTrial', id: t.id, key: t.key ? p.trialKey(p.E.cluster, t.key, t.id) : p.holdKey(p.E.cluster, t.id), at: Steady.now() }), key: 'own:trial' } : null;
 }
 function news(p) {
     const d = viewOf(p);

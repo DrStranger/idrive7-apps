@@ -50,6 +50,9 @@ const RU = {
     'While all drive modes have one theme, a pick sets all of them': 'Пока во всех режимах одна тема, выбор ставит её во все', 'Different ones: only the mode the car is in': 'Темы разные: только в том режиме, в котором машина',
     'The former page is whole: the recorder, the server, the HUD\'s position': 'Прежняя страница цела: самописец, сервер, положение HUD', 'Your settings are as they were; the ones you changed are in one list': 'Ваши настройки на месте; те, что вы меняли, одним списком', 'Nothing to set up': 'Настраивать ничего не нужно',
     'The themes are switched off now. They will come on in every drive mode, not in {0} alone.': 'Темы сейчас выключены. Они включатся во всех режимах езды, не только в {0}.', 'The themes are switched off now. They will come on in every drive mode.': 'Темы сейчас выключены. Они включатся во всех режимах езды.',
+    'Something has changed meanwhile, so once more.': 'Пока вы решали, кое-что изменилось. Спросим ещё раз.', 'For every drive mode.': 'Для всех режимов езды.', 'Set it': 'Поставить',
+    'For {0} only: the other drive modes stay as they are.': 'Только для {0}: в других режимах всё останется как есть.',
+    'Only until the drive mode is known: the drive modes stay as they are.': 'Только пока режим езды не известен: в самих режимах всё останется как есть.',
     'The themes are switched off now. They will come on, and in {0} BMW\'s own dials stay.': 'Темы сейчас выключены. Они включатся, а в {0} останутся приборы BMW.',
     'The HUD is switched off now. It will come on in every drive mode, not in {0} alone.': 'HUD сейчас выключен. Он включится во всех режимах езды, не только в {0}.', 'The HUD is switched off now. It will come on in every drive mode.': 'HUD сейчас выключен. Он включится во всех режимах езды.', 'Switch on': 'Включить',
     // the HUD

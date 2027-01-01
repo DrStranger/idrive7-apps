@@ -13,7 +13,9 @@
  *   VIEWS.simpleModes   «По режимам езды»
  *   VIEWS.simpleHud, simpleMap, simpleCams, simpleMore    «HUD», «Карта телефона», «Камеры», «Тонкая настройка»: simple_views.js
  *   scope(p)            what a pick on «Приборы» sets: { all, keys, mode }
- *   pickKey(p, e), pickMode(p, e), holdKey(p, e, v)    the same for the line of state, «Темы сняты», the trials: page.js asks here while this page is the face
+ *   pickKey(p, e, v), pickMode(p, e), holdKey(p, e, v, k), retry(p, e, key, v)    the same for the line of state, «Темы сняты», the trials: page.js asks here while
+ *                       this page is the face
+ *   aim(…)              every question of a pick does what it said, or is asked anew
  * A view here has whole: true (it draws its own head and «Назад») and draws rows(); { key, h, label, value, thumb, on, off, sw, chev, amber, run, look }:
  *   run() on a press; look() -> what the right card shows: { pic(x, y, w, h), name, desc, foot, tone } or { name, lines, desc }
  *   { head }: a line of words between the rows, no place. A row with a value has side: { title, cur, options: [[value, words, more]], pic(value), set(value) }:
@@ -74,43 +76,88 @@ function scope(p) {
     if (OTHERS.indexOf(key) >= 0) key = 'inSport';
     return { all: true, keys: [key].concat(['hudLayout'].concat(MODES).filter((k) => k !== key)), mode: '' };
 }
-/**
- * Where a pick on display e goes, for page.js chooseLayout(): on the dials what «Приборы» sets, asked anew as it is written while it is for all; else the
- * one setting of the drive mode the row was pressed in, whatever the mode is by then. pickMode(): that mode in words, or that it is not known yet.
- */
-function pickKey(p, e) {
-    if (e.id !== 'cluster') return keyNow(p, e);
-    const s = scope(p);
-    return s.all ? () => scope(p).keys : s.keys;
+/** The same on either display; the HUD's drive modes are never set together. */
+function scopeOf(p, e) {
+    if (e.id === 'cluster') return scope(p);
+    const by = byMode(p, e), k = keyNow(p, e);
+    return { all: !by, keys: k, mode: by ? p.modeName(k) : '' };
 }
-const pickMode = (p, e) => {
-    const s = e.id === 'cluster' ? scope(p) : { all: !byMode(p, e), mode: byMode(p, e) ? p.modeName(keyNow(p, e)) : '' };
-    return s.all ? '' : s.mode || L('until the drive mode is known');
-};
-/** The setting that holds v, chosen on display e: SPORT's where SPORT INDIVIDUAL goes with it, never the word «as in SPORT». */
-function holdKey(p, e, v) {
-    const now = keyNow(p, e), l = [now, 'inSport'].concat(now === 'hudLayout' ? [] : MODES, 'hudLayout');
-    return l.find((k) => p.item(e, k) && p.get(e, k) === (v || p.chosen(e))) || pickKey(p, e);
-}
-function pick(p, name, set) {
-    const e = cl(p), s = scope(p);
-    if (!set && name === 'off' && (s.all || isOff(e, p))) { if (!isOff(e, p)) p.setOn(e, false); return; }
-    turnsOn(p, e, name, set ? p.modeName(set) : s.all ? null : s.mode, (more) => p.chooseLayout(e, set || pickKey(p, e), name, undefined, more));
+/** A row drawn for s still says what a press on it would set now (one mode stays that mode, whatever the mode is). */
+const stillSo = (s, now) => s.all === now.all && (s.all || (s.keys === 'hudLayout') === (now.keys === 'hudLayout'));
+/** The setting of the one drive mode that scope s is for; '' for all of them. */
+const oneOf = (s) => (s.all ? '' : s.keys);
+/** v begins a trial when it is picked, and that ends one which runs on the other display: in the words of the question (page_guard.js ends()), or ''. */
+function breaks(p, e, v) {
+    const own = v !== 'off' && p.isOwn(v) ? p.dashPage.item(p, v) : null;
+    return p.guardPage && (own ? own.state !== 'good' || own.newer === 'new' : needs(p, e, v)) ? p.guardPage.ends(p, sideOf(e)).join(' ') : '';
 }
 /**
- * go(more): a pick whose row names one drive mode (mode: its name, '' not known yet, null: the pick is for all). While display e is switched off such a
- * pick switches it on for every mode (page.js chooseLayout(): a theme turns its display on), which the row does not say: it is asked first, or stands in
- * the question of the trial (more: that line). Where the guard refuses nothing comes on: its own word alone.
+ * A QUESTION DOES WHAT IT SAID. What a pick of v on display e sets, fixed as it is asked, for page.js chooseLayout(), page_guard.js and page_dash.js, which ask for it as it is
+ * written: after the answer, and much may have changed by then. one: the setting of the one drive mode that was named ('hudLayout': the mode is not known yet), '' for all of them; list: it
+ * is that mode's own list. -> the settings, or null when it would be something else than was said; anew() has asked again then (turnsOn() late).
+ *   for all: one of the modes has a theme of its own now, and no word spoke of it
+ *   for one: that one, whatever the mode is now; but the mode is known now and was not, or there is one theme for all now
+ *   it was on and is off now: a pick for one mode would switch it on for every mode; or a trial runs now that this one would end
  */
-function turnsOn(p, e, name, mode, go) {
-    if (mode === null || !isOff(e, p)) { go(); return; }
-    const hud = e.id === 'hud', g = p.guard && p.guardPage ? p.guard : null, own = name !== 'off' && p.isOwn(name) ? p.dashPage.item(p, name) : null;
+function aim(p, e, v, one, list, anew) {
+    const lit = !isOff(e, p), ends = breaks(p, e, v);
+    const f = () => {
+        const s = scopeOf(p, e), by = byMode(p, e), b = breaks(p, e, v);
+        const other = !one ? !s.all : !list && (!by || (one === 'hudLayout' && keyNow(p, e) !== one));
+        if (other || (one && lit && isOff(e, p)) || (b && b !== ends)) { anew(); return null; }
+        return one || s.keys;
+    };
+    f.one = one;
+    return f;
+}
+const pickOn = (p, e, v, set, late) => (e.id === 'hud' ? V.pickHud : pick)(p, v, set, null, late);
+/** Where a pick of v on display e goes, as its list would have it. pickMode(): that one mode in words, or that it is not known yet; '' for all. */
+const pickKey = (p, e, v) => aim(p, e, v, oneOf(scopeOf(p, e)), false, () => pickOn(p, e, v, undefined, true));
+const pickMode = (p, e) => { const s = scopeOf(p, e); return s.all ? '' : s.mode || L('until the drive mode is known'); };
+/**
+ * The setting (k: this one) that holds v, chosen on display e and not shown yet: SPORT's where SPORT INDIVIDUAL goes with it, never the word «as in SPORT». Nothing is set by it; when it
+ * holds another by then, or the display is off, nothing is begun, and the line of state says what is so.
+ */
+function holdKey(p, e, v, k) {
+    const now = keyNow(p, e), name = v || p.chosen(e), lit = !isOff(e, p), l = k ? [k] : [now, 'inSport'].concat(now === 'hudLayout' ? [] : MODES, 'hudLayout');
+    const one = l.find((x) => p.item(e, x) && p.get(e, x) === name);
+    if (!one) return pickKey(p, e, name);
+    const f = () => { if (p.get(e, one) === name && !(lit && isOff(e, p))) return one; p.kick(); return null; };
+    f.one = one;
+    return f;
+}
+/** A trial begun once more, for what it was begun for (key: its view's, or as the guard has it), as that is now: asked anew. */
+function retry(p, e, key, v) {
+    const one = typeof key === 'function' ? key.one : typeof key === 'string' && (key !== 'hudLayout' || byMode(p, e)) ? key : '';
+    if (one && p.get(e, one) === v) p.guardPage.choose(p, e, holdKey(p, e, v, one), v);
+    else { const set = one && one !== 'hudLayout' ? one : undefined; pickOn(p, e, v, set, !set && oneOf(scopeOf(p, e)) !== one); }
+}
+/** The key for the view of a trial that runs (key: as the guard or user_dash.js has it: a list is for all of them). */
+const trialKey = (p, e, key, v) => { const one = Array.isArray(key) ? '' : key === 'hudLayout' && !byMode(p, e) ? '' : key; return aim(p, e, v, one, !!one && one !== 'hudLayout', () => { p.back(); p.openLooks(e, v); }); };
+/** set: a mode's own list; s: the scope the row was drawn for; late: the question before this one was overtaken. */
+function pick(p, name, set, s, late) {
+    const e = cl(p), now = scope(p), one = set || oneOf(s || now);
+    if (!set && s && !stillSo(s, now)) { p.kick(); return; }          // the row says another thing in a moment: to be pressed then
+    if (!set && name === 'off' && (!one || isOff(e, p))) { if (!isOff(e, p)) p.setOn(e, false); return; }
+    const key = aim(p, e, name, one, !!set, () => pick(p, name, set, null, true));
+    turnsOn(p, e, name, one, (more) => p.chooseLayout(e, key, name, undefined, more), late);
+}
+/**
+ * go(more): a pick whose row names one drive mode (one: its setting, 'hudLayout': not known yet, '': the pick is for all); more: that it is for this mode alone, for the question of a
+ * trial. While display e is switched off such a pick switches it on for every mode (page.js chooseLayout(): a theme turns its display on), which the row does not say: it is asked
+ * first, or stands in the question of the trial. Where the guard refuses nothing comes on: its own word alone. late: what the question before this one said is not so any more: it is
+ * asked whatever it is, and says that.
+ */
+function turnsOn(p, e, name, one, go, late) {
+    const mode = one ? p.modeName(one) : '', anew = late ? [L('Something has changed meanwhile, so once more.')] : [];
+    const only = !one ? anew.concat(late ? L('For every drive mode.') : []) : anew.concat(mode ? L('For {0} only: the other drive modes stay as they are.', mode) : L('Only until the drive mode is known: the drive modes stay as they are.'));
+    const hud = e.id === 'hud', off = !!one && isOff(e, p), g = p.guard && p.guardPage ? p.guard : null, own = name !== 'off' && p.isOwn(name) ? p.dashPage.item(p, name) : null;
     const line = hud ? (mode ? L('The HUD is switched off now. It will come on in every drive mode, not in {0} alone.', mode) : L('The HUD is switched off now. It will come on in every drive mode.'))
         : name === 'off' ? L('The themes are switched off now. They will come on, and in {0} BMW\'s own dials stay.', mode)
             : mode ? L('The themes are switched off now. They will come on in every drive mode, not in {0} alone.', mode) : L('The themes are switched off now. They will come on in every drive mode.');
     const says = own ? own.state === 'refused' || (own.state === 'new' && e.hud.ownAway() !== null) : name !== 'off' && !!g && (!!needs(p, e, name) || (g.held(sideOf(e)) && g.parked() !== null));
-    if (says) { go([line]); return; }
-    p.ask({ title: hud ? p.themeName(e, name) : themeName(p, name), lines: [line], yes: L('Switch on'), no: L('Cancel'), run: () => go() });
+    if (says || (!off && !late)) { go(off ? anew.concat(line) : only); return; }
+    p.ask({ title: hud ? p.themeName(e, name) : themeName(p, name), lines: off ? anew.concat(line) : only, yes: off ? L('Switch on') : L('Set it'), no: L('Cancel'), run: () => go(only) });
 }
 /** The trial of one of his own dashboards that runs on the dials ({ id, name, … }), or null. */
 function ownTrial(p) { try { return (p.dash && p.dash.view().trial) || null; } catch (e) { return null; } }
@@ -505,23 +552,25 @@ function themes(p, cur) {
     return (p.isOwn(cur) ? [cur] : []).concat(list, (p.dashPage ? p.dashPage.ids(p) : []).filter((v) => v !== cur));
 }
 /** His own dashboard pressed: the former gallery's own way (page_dash.js press(): shown, its trial, or why not), a word said in a question of one button. */
-function pressOwn(p, v, name, cur) {
-    const e = cl(p);
-    v.key = v.set || pickKey(p, e);
+function pressOwn(p, v, name, cur, s, late) {
+    const e = cl(p), now = scope(p), one = v.set || oneOf(s || now);
+    if (!v.set && s && !stillSo(s, now)) { p.kick(); return; }
+    // the trial's own view has it too: from there back to the list, which says what a press there sets
+    v.key = aim(p, e, name, one, !!v.set, () => { if (p.top() === v) pressOwn(p, v, name, curOf(p, v), null, true); else { p.back(); p.openLooks(e, name); } });
     v.tell = (text) => p.ask({ title: themeName(p, name), lines: [text], yes: L('Got it'), one: true, run() {} });
-    turnsOn(p, e, name, v.set ? p.modeName(v.set) : scope(p).all ? null : scope(p).mode, () => p.dashPage.press(p, v, e, name, cur));
+    turnsOn(p, e, name, one, (more) => p.dashPage.press(p, v, e, name, cur, more), late);
 }
-function themeRow(p, v, name, cur) {
+function themeRow(p, v, name, cur, s) {
     const e = cl(p), on = name === cur, no = name === 'stockmap' && !on && p.stockMap(e) !== true, b = no ? null : needs(p, e, name), mode = v.set ? { mode: v.set } : undefined;
     const own = name !== 'off' && p.isOwn(name) ? p.dashPage.wordOf(p, name) : null;
     const foot = own ? own : no ? [p.stockMap(e) === false ? L('This version of Cluster renderer can\'t show it') : L('Cluster renderer has not answered yet'), C.amber]
         : on && !(v.set && b) ? [v.set ? L('Set for {0}', p.modeName(v.set)) : L('On the dials now'), C.live] : name !== 'off' && b === 'refused' ? [L('Taken off after a failure'), C.amber] : [name !== 'off' && b === 'new' ? L('Press: its trial comes first') : L('Press to set it'), C.dim];
-    return { key: name, label: themeName(p, name), on, off: no, thumb: thumbTheme(p, name, mode), run: no ? null : () => { const go = () => (name !== 'off' && p.isOwn(name) ? pressOwn(p, v, name, cur) : pick(p, name, v.set)); if (on) again(p, e, name, !v.set, go); else go(); },
+    return { key: name, label: themeName(p, name), on, off: no, thumb: thumbTheme(p, name, mode), run: no ? null : () => { const go = () => (name !== 'off' && p.isOwn(name) ? pressOwn(p, v, name, cur, s) : pick(p, name, v.set, s)); if (on) again(p, e, name, !v.set, go); else go(); },
         look: () => Object.assign({ pic: bigTheme(p, name, mode), name: themeName(p, name), desc: themeLine(p, name), foot: foot[0], tone: foot[1] }, on && !v.set && !own ? notUp(p, e) : null) };
 }
 const curOf = (p, v) => (v.set ? p.get(cl(p), v.set) : themeNow(p));
 function themeRows(p, v) {
-    const e = cl(p), cur = curOf(p, v), rows = themes(p, cur).map((n) => themeRow(p, v, n, cur));
+    const e = cl(p), cur = curOf(p, v), s = v.set ? null : scope(p), rows = themes(p, cur).map((n) => themeRow(p, v, n, cur, s));
     if (v.set) return rows;
     const by = p.get(e, 'byMode') === true, sp = p.get(e, by ? 'inSport' : 'hudLayout');
     return [{ key: 'modes', label: L('By drive mode'), value: !by ? L('one theme for all') : alike(p) ? L('{0} everywhere', themeName(p, p.get(e, 'inComfort'))) : L('different ones'), chev: true, run: () => p.open({ v: 'simpleModes' }),
@@ -544,7 +593,7 @@ function modeRows(p) {
 }
 
 /* ---------------- the views ---------------- */
-const V = require('./simple_views')({ cl, hd, isOff, alive, cap, mapNow, where, byMode, keyNow, camsNow, camsGiven, camsWhy, hudMap, hudPic, hudName, hudLine, guardFoot, notUp, again, needs, turnsOn, said, metresOf, bigTheme, placePic, WHERE, MAP_LINE, CAM_LINE, DIM: C.dim });
+const V = require('./simple_views')({ cl, hd, isOff, alive, cap, mapNow, where, scopeOf, stillSo, oneOf, aim, camsNow, camsGiven, camsWhy, hudMap, hudPic, hudName, hudLine, guardFoot, notUp, again, needs, turnsOn, said, metresOf, bigTheme, placePic, WHERE, MAP_LINE, CAM_LINE, DIM: C.dim });
 /** The pictures go once neither this page nor its question is on the screen. */
 function letGo(p) { setImmediate(() => { if (p.pics && !(p.seen && isSimple(p.top()))) p.pics.drop(); }); }
 const common = {
@@ -603,4 +652,4 @@ function start(p) {
     if (ctx.onScroll) ctx.onScroll((dy) => { const v = mine(); if (!v || !v.max) return false; const y = Math.max(0, Math.min(v.max, v.y + dy)), moved = y !== v.y; v.y = y; if (moved) p.kick(); return moved; });
 }
 
-module.exports = { VIEWS, start, scope, alike, pick, pickKey, pickMode, holdKey, mapNow };
+module.exports = { VIEWS, start, scope, alike, pick, pickKey, pickMode, holdKey, retry, trialKey, mapNow };

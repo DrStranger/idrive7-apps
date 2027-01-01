@@ -149,19 +149,23 @@ function lines(p, v) {
     if (byItself(v)) { const d = does(v); return { text: d.text, warn: d.warn, note: d.warn ? look : L('It can take the faults and the cameras too.'), act: 'give' }; }
     return { text: L('Cat Link is installed'), note: L('It can record the trips in place of Cat Clusters.'), act: 'give' };
 }
-function ask(p, v, act) {
+/** What the question of either press says, by what is so at v. */
+const asked = (p, v, act) => (act !== 'give' ? [L('Cat Clusters records the trips, warns of cameras and carries the faults again. Cat Link sends what it still has.')]
+    : [v.noshadow ? L('It takes the trips, the faults and the cameras. One button here takes it all back.') : L('It takes the trips and the faults; the cameras later, once both warn alike. One button here takes it all back.'),
+        L('Then open Cat Link and press "Take": you have two minutes for it.')].concat(recOn(p) || has(v, 'rec') ? [] : [L('The recording is off here now. Cat Link will record the trips.')]));
+function ask(p, drawn, act) {
+    const v = viewOf(p) || drawn, lines = asked(p, v, act);
     const run = () => {
+        // the press would do another thing than these words by now (Cat Link's own switch, the recording here): asked anew
+        const now = viewOf(p);
+        if (now && asked(p, now, act).join() !== lines.join()) { ask(p, now, act); return; }
         let no = null;
         try { no = p.link[act](); } catch (e) { p.ctx.log.warn('page: link ' + act + ': ' + (e && e.message || e)); }
         if (no) p.ask({ title: act === 'give' ? L('Nothing was handed over') : L('Nothing was taken back'), lines: [(REFUSED[no] || REFUSED.notP)()], yes: L('Got it'), one: true, run() {} });
         p.kick();
     };
-    if (act === 'give') p.ask({ title: L('Hand over to Cat Link?'), yes: L('Hand over'), no: L('Cancel'), run,
-        lines: [v.noshadow ? L('It takes the trips, the faults and the cameras. One button here takes it all back.')
-            : L('It takes the trips and the faults; the cameras later, once both warn alike. One button here takes it all back.'),
-        L('Then open Cat Link and press "Take": you have two minutes for it.')].concat(recOn(p) || has(v, 'rec') ? [] : [L('The recording is off here now. Cat Link will record the trips.')]) });
-    else p.ask({ title: L('Record here again?'), yes: L('Record here'), no: L('Cancel'), run,
-        lines: [L('Cat Clusters records the trips, warns of cameras and carries the faults again. Cat Link sends what it still has.')] });
+    if (act === 'give') p.ask({ title: L('Hand over to Cat Link?'), yes: L('Hand over'), no: L('Cancel'), run, lines });
+    else p.ask({ title: L('Record here again?'), yes: L('Record here'), no: L('Cancel'), run, lines });
 }
 function block(p, cv, x, y, w, stopped) {
     const v = viewOf(p);

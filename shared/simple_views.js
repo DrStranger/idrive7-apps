@@ -122,31 +122,31 @@ module.exports = (X) => {
 
     /* ---------------- «HUD» ---------------- */
     const curHud = (p) => (isOff(hd(p), p) ? 'off' : p.chosen(hd(p)));
-    function pickHud(p, name) {
-        const e = hd(p);
-        if (name !== 'off') { const by = X.byMode(p, e), key = X.keyNow(p, e); X.turnsOn(p, e, name, by ? p.modeName(key) : null, (more) => p.chooseLayout(e, key, name, undefined, more)); }
-        else if (isOff(e, p)) return;
-        else if (X.byMode(p, e)) p.chooseLayout(e, X.keyNow(p, e), 'off');
-        else p.setOn(e, false);
+    /** set, s, late: as page_simple.js pick(). */
+    function pickHud(p, name, set, s, late) {
+        const e = hd(p), now = X.scopeOf(p, e), one = set || X.oneOf(s || now);
+        if (!set && s && !X.stillSo(s, now)) { p.kick(); return; }
+        if (name === 'off' && (isOff(e, p) || !one)) { if (!isOff(e, p)) p.setOn(e, false); return; }
+        const key = X.aim(p, e, name, one, !!set, () => pickHud(p, name, set, null, true));
+        X.turnsOn(p, e, name, one, (more) => p.chooseLayout(e, key, name, undefined, more), late);
     }
-    function hudRow(p, name, cur, map) {
+    function hudRow(p, name, cur, map, s) {
         const e = hd(p), is = name === cur, b = is ? null : X.needs(p, e, name), g0 = is && !map ? X.notUp(p, e) : null;
         const foot = is ? (map && name !== 'off' ? [L('Shows once the map is gone'), C.blueHi] : [L('On the HUD now'), C.live]) : b === 'refused' ? [L('Taken off after a failure'), C.amber] : [b === 'new' ? L('Press: its trial comes first') : L('Press to set it'), C.dim];
-        return { key: name, label: X.hudName(p, name), on: is, thumb: (cv, x, y, w, h) => X.hudPic(p, cv, name, 'small', x, y, w, h), run: () => { const go = () => pickHud(p, name); if (is) X.again(p, e, name, true, go); else go(); },
+        return { key: name, label: X.hudName(p, name), on: is, thumb: (cv, x, y, w, h) => X.hudPic(p, cv, name, 'small', x, y, w, h), run: () => { const go = () => pickHud(p, name, undefined, s); if (is) X.again(p, e, name, true, go); else go(); },
             look: () => Object.assign({ pic: (cv, x, y, w, h) => X.hudPic(p, cv, name, 'big', x, y, w, h), name: X.hudName(p, name), desc: X.hudLine(p, name), foot: foot[0], tone: foot[1] }, g0) };
     }
     function hudRows(p) {
-        const e = hd(p), cur = curHud(p), have = p.looks(e).concat('off'), known = T.HUDS.map((x) => x[0]), map = X.hudMap(p);
+        const e = hd(p), s = X.scopeOf(p, e), cur = curHud(p), have = p.looks(e).concat('off'), known = T.HUDS.map((x) => x[0]), map = X.hudMap(p);
         const list = known.filter((v) => have.indexOf(v) >= 0).concat(have.filter((v, i) => known.indexOf(v) < 0 && have.indexOf(v) === i));
         return [sideRow('turns', L('Turns'), L('Turns'), [['route', L('The whole route')], ['near', L('Before a turn')], ['off', L('None')]], p.get(e, 'navDirections'), (x) => p.set(e, 'navDirections', x))]
-            .concat(list.map((n) => hudRow(p, n, cur, map)));
+            .concat(list.map((n) => hudRow(p, n, cur, map, s)));
     }
     function hudNote(p) {
         const e = hd(p);
         if (X.hudMap(p)) return L('the map is there now, the layout waits');
-        if (!X.byMode(p, e)) return '';
-        const m = p.modeName(X.keyNow(p, e));
-        return m ? L('changes it for {0}', m) : L('until the drive mode is known');
+        const s = X.scopeOf(p, e);
+        return s.all ? '' : s.mode ? L('changes it for {0}', s.mode) : L('until the drive mode is known');
     }
 
     /* ---------------- «Карта телефона», «Камеры» ---------------- */
@@ -203,6 +203,6 @@ module.exports = (X) => {
         simpleCams: { title: () => L('Speed cameras ahead'), rows: camsRows },
         simpleMore: { title: () => L('Fine tuning'), rows: moreRows },
     };
-    return { VIEWS, moreRow, changed };
+    return { VIEWS, moreRow, changed, pickHud };
 };
 module.exports.HIDDEN = HIDDEN;

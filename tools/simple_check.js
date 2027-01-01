@@ -3,7 +3,7 @@
  * simple_check.js - the simple page (shared/page_simple.js, 0.47.0) driven by the controller alone: the real page over the real engines of the cluster
  * and the HUD (tools/dash_engine.js), the real guard (shared/theme_guard.js) and the kit's real display.js.
  *
- *   node tools/simple_check.js [--root=another tree] [--verbose]
+ *   node tools/simple_check.js [--root=another tree] [--verbose] [--only=15,20: these parts alone]
  *
  *   1  the kit: a page names its place, hears of a move, takes a push; a list only a finger scrolls; nothing of it for a page that asks for none
  *   2  an image drawn after a quad reaches the renderer (kit/runtime/renderd.js nativeOps)
@@ -26,6 +26,7 @@
  *   17 the cameras given to Cat Link and taken back: the card is true each time, nothing of them is set while they are given, nor by a row drawn before
  *   18 a pick for one drive mode while its display is switched off: the question (or the trial's) says that every mode comes on; for all of them none is asked
  *   19 the page's own pictures: nothing of the picture under them shows through, and their colours are the display's
+ *   20 a question does what it said: each one with the drive mode, the themes' switch, another mode's theme, a trial, Cat Link's role or the car changed while it is up
  *   12 the ceiling of the new page: 7 views, 18 settings and Maps on cluster's 2
  * One line a check, exit 1 on any failure. Virtual clock; made-up values. Plain Node 8.
  */
@@ -36,13 +37,15 @@ const { clock, engine, SHARED, ROOT } = DE, KIT = path.join(ROOT, 'kit', 'runtim
 const Module = require('module'), fs = require('fs');
 let failed = 0, passed = 0;
 function ok(cond, what, why) { if (cond) { passed++; console.log('ok   ' + what + (VERBOSE && why ? ': ' + why : '')); } else { failed++; console.log('FAIL ' + what + (why !== undefined ? ': ' + String(why).slice(0, 700) : '')); } return !!cond; }
-async function part(name, fn) { try { await fn(); } catch (e) { ok(false, name, e && e.stack || e); } }
+const ONLY = (process.argv.find((a) => /^--only=/.test(a)) || '').slice(7).split(',').filter(Boolean);
+async function part(name, fn) { if (ONLY.length && ONLY.indexOf(name.split(/[ ,]/)[0]) < 0) return; try { await fn(); } catch (e) { ok(false, name, e && e.stack || e); } }
 
 const V2 = 'de.bmw.infotainment.vehicle.Vehicle2', CDS = 'de.bmw.infotainment.vehicle.CDS';
 const kitReq = (f) => require(path.join(KIT, f));
 const { Display } = kitReq('display'), { Recorder } = kitReq('record');
 kitReq('i18n').forceLanguage('ru');
 const PT = require(path.join(SHARED, 'page_text.js'));
+require(path.join(SHARED, 'simple_text.js'));          // its words are there from here on
 
 /** The kit's display with the screen its own (as with the car's renderer and touch), without a renderer. */
 function screen() {
@@ -592,7 +595,7 @@ const APP = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps', 'cat_clusters', '
         let W = await walk({}); W.lever = 'D'; W.kmh = 60; await W.wait(1500); W.p.open({ v: 'simpleThemes' }); W.draw(); W.to('simpleThemes:rally'); W.none();
         for (const gap of [0, 100, 200, 350]) { W.p.confirm = null; W.draw(); await clock.tick(500); W.to('simpleThemes:rally'); await W.press(); if (gap) await clock.tick(gap); W.S.press(); await clock.tick(1); const q = W.p.confirm; ok(!!q && q.one === true, '15 a refusal on the road, the knob pressed twice within ' + gap + ' ms: it is still there', !!q); }
         await W.wait(500); ok(W.at() === 'confirm:yes', '15 then its button has the controller', W.at()); await W.press(); ok(!W.p.confirm && !W.writes.length, '15 and closes it', W.keys());
-        W = await walk({}); W.p.open({ v: 'simpleThemes' }); W.draw(); W.to('simpleThemes:rally'); await W.press(300); W.store.set('c_inSport', 'gt3'); await W.wait(300); await W.yes(75000); ok(W.five() === 'track,rally,gt3,track,same', '15 SPORT set under the question: it is kept', W.five());
+        W = await walk({}); W.p.open({ v: 'simpleThemes' }); W.draw(); W.to('simpleThemes:rally'); await W.press(300); W.store.set('c_inSport', 'gt3'); await W.wait(300); await W.yes(75000); await W.yes(75000); ok(W.five() === 'track,rally,gt3,track,same', '15 SPORT set under the question, yes to that and to the one asked anew: it is kept', W.five());
     });
     /* ---------------- 16 his own dashboards ---------------- */
     const UserDash = require(path.join(SHARED, 'user_dash.js')), DashCore = require(path.join(SHARED, 'dash')), crypto = require('crypto'), OWN = ['u_aaaaaa', 'u_bbbbbb', 'u_cccccc'];
@@ -626,7 +629,7 @@ const APP = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps', 'cat_clusters', '
     });
     /* ---------------- 17 the cameras and Cat Link ---------------- */
     await part('17 the cameras given to Cat Link', async () => {
-        const st = { role: 'here', why: '' }, desk = (store) => ({ given: (r) => r === 'cams' && st.role !== 'here', view: () => ({ given: st.role === 'given' ? ['cams'] : [], holds: { cams: true }, silent: st.role === 'silent', back: st.role === 'back', starting: false }),
+        const st = { role: 'here', why: '' }, desk = (store) => ({ given: (r) => r === 'cams' && st.role !== 'here', drawn: () => st.role !== 'here', view: () => ({ given: st.role === 'given' ? ['cams'] : [], holds: { cams: true }, silent: st.role === 'silent', back: st.role === 'back', starting: false }),
             // as link_desk.js: the owner's own switch goes on in another setting
             give() { st.role = 'given'; if (store.get('camsDraw') === undefined) store.set('camsDraw', store.get('camsOn') !== false); store.set('camsOn', false); }, take() { st.role = 'here'; store.set('camsOn', store.get('camsDraw') !== false); store.set('camsDraw', undefined); } });
         desk.cams = (link, store) => ({ cams: {}, cfg: () => ({ on: store.get(link.given('cams') ? 'camsDraw' : 'camsOn') !== false, where: store.get('camsWhere') || 'both', tol: 5 }), route: () => ({ r: 'line' }), view: () => ({ link: link.given('cams'), why: st.why, data: { src: 'server', built: '2026-12-20', ageDays: 1, checked: Date.now() }, dl: {}, pos: { state: 'ok', ageS: 1 } }) });
@@ -695,6 +698,100 @@ const APP = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps', 'cat_clusters', '
         ok(r[0] > 150 && r[1] < 0.55 * r[0] && r[2] < 0.55 * r[0], '19 sport+sport: the lit part of the left scale is red', r.join());
         let blue = 0; for (let y = 308; y < 330; y++) for (let x = 60; x < 130; x++) { const c = px(s, x, y); if (c[2] > c[0] + 24) blue++; } ok(!blue, '19 sport+sport: no blue at the clock', blue);
         rec.setImage = set;
+    });
+    /* ---------------- 20 a question does what it said, whatever changes while it is up ---------------- */
+    await part('20 a question does what it said', async () => {
+        const L = PT.L, diff = { c_inSport: 'gt3', h_byMode: true, h_inComfort: 'daily', h_inSport: 'sport', h_inEco: 'daily' }, LATE = L('Something has changed meanwhile, so once more.');
+        const only = (m) => L('For {0} only: the other drive modes stay as they are.', m), off = (m) => L('The themes are switched off now. They will come on in every drive mode, not in {0} alone.', m), hoff = (m) => L('The HUD is switched off now. It will come on in every drive mode, not in {0} alone.', m);
+        const CL = { v: 'simpleThemes' }, HU = { v: 'simpleHud' }, OWN3 = { v: 'simpleThemes', set: 'inSport' };
+        /** In a world with values o: the row of a list pressed, the question up; what(W) changes, and he answers yes. */
+        const ask = async (o, list, row, make) => {
+            const W = make ? await make(Object.assign({}, diff, o)) : await walk({ values: Object.assign({}, diff, o) }); if (o.mode !== undefined) await W.mode(o.mode);
+            W.p.open(Object.assign({}, list)); W.draw(); W.to(list.v + ':' + (list.set ? list.set + ':' : '') + row); W.none(); await W.press(500); W.lines = () => (W.p.confirm ? W.p.confirm.lines : []); W.says = (t) => W.lines().indexOf(t) >= 0; W.was = W.p.confirm; W.at0 = J(W.lines()); return W;
+        };
+        const then = async (W, what) => { await what(W); await W.wait(600); W.up = W.p.confirm === W.was; W.none(); await W.yes(1000); };
+        // the trial passes: its last moment alone is waited for
+        const over = async (W) => { if (W.g.trial) W.g.trial.up = 59900; await W.wait(1500); };
+        const set = (k, v) => (W) => W.store.set(k, v), mode = (m) => (W) => W.mode(m), SIX = ['c_on', 'c_byMode', 'c_hudLayout', 'c_inComfort', 'c_inSport', 'c_inEco', 'c_inSportInd'], look = (W, hud) => SIX.filter((k) => !hud || k !== 'c_inSportInd').map((k) => W.store.get(hud ? k.replace('c_', 'h_') : k)).join();
+        const clean = (W, what) => ok(!W.cuts.length && !PT.missing().length && !W.S.errors.length && !clock.thrown.length, '20 ' + what + ': the words whole, no error', W.cuts.slice(0, 3).concat(PT.missing(), W.S.errors, clock.thrown).slice(0, 4).join(' // '));
+        // one drive mode named, the display off: that mode, and the display on, whatever the mode is by then
+        for (const [side, list, row, key, K, say, rest] of [['the dials', CL, 'cruise', 'c_', 'c_inComfort', off, 'true,true,track,cruise,gt3,track,same'], ['the HUD', HU, 'cruise', 'h_', 'h_inComfort', hoff, 'true,true,daily,cruise,sport,daily']]) {
+            const o = { [key + 'on']: false }, hud = key === 'h_';
+            for (const [what, fn, wrote] of [['the mode is SPORT by then', mode('sport'), 'on'], ['the mode is ECO PRO by then', mode('eco'), 'on'], ['the mode is not known by then', mode(null), 'on'], ['switched on elsewhere meanwhile', set(key + 'on', true), '']]) {
+                const W = await ask(o, list, row), s0 = W.says(say('COMFORT')); await then(W, fn);
+                ok(s0 && W.up && !W.p.confirm && look(W, hud) === rest && W.keys() === K + (wrote ? ' ' + key + 'on' : ''), '20 ' + side + ' off, «not in COMFORT alone», ' + what + ': COMFORT\'s theme and no other', W.at0 + ' ' + look(W, hud) + ' ' + W.keys() + J(W.lines())); clean(W, side + ', ' + what);
+            }
+            const B = await ask(o, list, row); await then(B, set(key + 'byMode', false));
+            ok(!B.writes.length && B.says(LATE) && B.says(L('For every drive mode.')) && B.p.confirm.yes === L('Set it'), '20 ' + side + ' off, one theme for all set elsewhere meanwhile: asked anew, nothing is written', B.keys() + J(B.lines())); await B.yes(500);
+            ok(B.keys() === key + 'hudLayout ' + key + 'on' && !B.p.confirm, '20 and yes to that sets it for all', B.keys()); clean(B, side + ', one for all');
+            const U = await ask(Object.assign({ mode: null }, o), list, row), un = U.lines()[0] === L(hud ? 'The HUD is switched off now. It will come on in every drive mode.' : 'The themes are switched off now. They will come on in every drive mode.'); await then(U, mode('sport'));
+            ok(un && !U.writes.length && U.says(LATE) && U.says(say('SPORT')), '20 ' + side + ', the mode not known at the question and known at the answer: asked anew for that mode', U.at0 + J(U.lines()) + U.keys()); await U.yes(1000); ok(U.keys() === key + 'inSport ' + key + 'on', '20 and yes sets that one', U.keys()); clean(U, side + ', not known');
+        }
+        // one drive mode named, a theme that needs its trial
+        for (const [side, list, row, key, K, say] of [['the dials', CL, 'rally', 'c_', 'c_inComfort', off], ['the HUD', HU, 'retro', 'h_', 'h_inComfort', hoff]]) {
+            const hud = key === 'h_', S3 = key + 'inSport', was3 = diff[S3];
+            let W = await ask({}, list, row), s0 = W.says(only('COMFORT')); await then(W, mode('sport')); await over(W);
+            ok(s0 && W.up && W.keys() === K && W.store.get(K) === row && W.store.get(S3) === was3, '20 ' + side + ', a trial «for COMFORT only», the mode is SPORT by then: COMFORT\'s theme and no other', W.at0 + W.keys() + ' ' + look(W, hud)); clean(W, side + ', a trial');
+            W = await ask({}, list, row); await then(W, set(key + 'on', false));
+            ok(!W.g.trial && !W.writes.length && W.says(say('COMFORT')) && W.says(LATE), '20 ' + side + ' switched off elsewhere under the question of a trial: asked anew, with what comes on', J(W.lines())); await W.yes(500); await over(W); ok(W.keys() === K + ' ' + key + 'on', '20 and yes does it', W.keys()); clean(W, side + ', switched off');
+            W = await ask({}, list, row); W.lever = 'D'; W.kmh = 40; await then(W, async () => {}); ok(!W.g.trial && !W.writes.length && !!W.p.confirm && W.p.confirm.one === true, '20 ' + side + ', he drives off under the question: why not, nothing is begun', J(W.lines())); clean(W, side + ', driving');
+            W = await ask({}, list, row); await then(W, (x) => x.g.choose(hud ? 'panel' : 'hud', hud ? 'c_hudLayout' : 'h_hudLayout', hud ? 'sport' : 'retro')); const other = W.g.trial && W.g.trial.t;
+            ok(other === (hud ? 'panel' : 'hud') && W.lines().some((l) => l.indexOf(L('The trial of {0} is still running: it breaks off and has to be begun again.', '#').split('#')[1]) >= 0) && W.says(LATE) && !W.writes.length, '20 ' + side + ', a trial began on the other display meanwhile: asked anew, and it is said that it breaks off', J([other, W.lines()])); await W.yes(1000); ok(!!W.g.trial && W.g.trial.name === row, '20 and yes begins this one', J(W.g.trial && W.g.trial.name)); clean(W, side + ', two trials');
+            W = await ask({ mode: null }, list, row); s0 = W.says(L('Only until the drive mode is known: the drive modes stay as they are.')); await then(W, mode('eco')); ok(s0 && !W.g.trial && W.says(only('ECO PRO')), '20 ' + side + ', a trial before the mode is known: asked anew when it is', W.at0 + J(W.lines())); clean(W, side + ', a trial, not known');
+        }
+        // for all of them
+        {
+            const o = { c_inSport: 'track' };
+            let W = await ask(o, CL, 'rally'); await then(W, mode('sport')); await over(W); ok(W.at0.indexOf(only('SPORT')) < 0 && look(W) === 'true,true,rally,rally,rally,rally,same', '20 a trial for all of them, the mode changes: all of them', look(W));
+            W = await ask(o, CL, 'rally'); await then(W, set('c_inSport', 'gt3')); ok(!W.g.trial && !W.writes.length && W.says(LATE) && W.says(only('COMFORT')), '20 a trial for all, SPORT gets its own meanwhile: asked anew, for COMFORT alone', J(W.lines())); await W.yes(500); await over(W); ok(look(W) === 'true,true,track,rally,gt3,track,same', '20 and SPORT\'s is kept', look(W)); clean(W, 'for all');
+            W = await ask(o, CL, 'rally'); await then(W, set('c_on', false)); await over(W); ok(look(W) === 'true,true,rally,rally,rally,rally,same', '20 a trial for all, switched off elsewhere meanwhile: the theme he asked for comes on, for all', look(W));
+            W = await ask(o, CL, 'rally'); await then(W, async () => {}); await W.wait(20000); W.store.set('c_inSport', 'gt3'); await over(W); ok(W.store.get('c_inSport') === 'gt3' && W.store.get('c_inComfort') === 'track' && !W.g.trial, '20 SPORT gets its own in the trial itself: the trial is over, nothing of it is overwritten', look(W));
+        }
+        // a mode's own list: that mode, whatever happens
+        for (const [what, fn, keys] of [['the mode', mode('eco'), 'c_inSport c_on'], ['switched on elsewhere', set('c_on', true), 'c_inSport'], ['ECO PRO set elsewhere', set('c_inEco', 'gt3'), 'c_inSport c_on']]) { const W = await ask({ c_on: false }, OWN3, 'cruise'); await then(W, fn); ok(W.up && W.keys() === keys && W.store.get('c_inSport') === 'cruise', '20 SPORT\'s own list, ' + what + ' changes: SPORT\'s theme alone', W.keys()); }
+        { const W = await ask({}, OWN3, 'rally'), s0 = W.says(only('SPORT')); await then(W, set('c_on', false)); ok(s0 && !W.g.trial && W.says(off('SPORT')), '20 SPORT\'s own list, a trial, switched off elsewhere: asked anew', J(W.lines())); await W.yes(500); await over(W); ok(W.keys() === 'c_inSport c_on', '20 and yes', W.keys()); clean(W, 'SPORT\'s own list'); }
+        // what the line of state asks: nothing is set by it, a theme set elsewhere meanwhile is not overwritten
+        for (const [what, o, key] of [['the theme that waits', { c_inComfort: 'rally' }, 'c_inComfort'], ['another mode\'s theme that waits', { c_inSport: 'rally' }, 'c_inSport']]) {
+            let W = await walk({ values: Object.assign({}, diff, o) }); await W.line(); const q = !!W.p.confirm && W.p.confirm.yes === L('Start the trial'); W.store.set(key, 'gt3'); await W.wait(600); W.none(); await W.yes(500); await over(W);
+            ok(q && !W.writes.length && W.store.get(key) === 'gt3' && !W.g.trial, '20 the line of state, ' + what + ', another set for it meanwhile: nothing is begun, it is kept', W.keys() + ' ' + look(W));
+            W = await walk({ values: Object.assign({}, diff, o) }); await W.line(); await W.mode('eco'); W.none(); await W.yes(500); await over(W); ok(W.store.get(key) === 'rally' && look(W) === 'true,true,track,' + (key === 'c_inComfort' ? 'rally,gt3' : 'track,rally') + ',track,same', '20 the same, the mode changes: its trial, no setting changes', look(W)); clean(W, 'the line of state, ' + what);
+        }
+        // «Попробовать ещё раз», the modes made different since the trial; the button of «Темы сняты», the mode changed before the page has drawn again
+        {
+            let W = await walk({}); W.p.open({ v: 'simpleThemes' }); W.draw(); W.to('simpleThemes:rally'); await W.press(300); await W.yes(3000); W.g.broke('panel', 'rally', 'draw'); W.A.h._rebuild(); await W.wait(500); const v = W.p.top().v; W.store.set('c_inSport', 'gt3'); await W.wait(500); W.none(); await W.hit('gtrial:again');
+            ok(v === 'guardTrial' && !!W.p.confirm && W.p.confirm.lines.indexOf(only('COMFORT')) >= 0 && !W.writes.length, '20 «Попробовать ещё раз» after SPORT got its own: it says for which one', J(W.p.confirm && W.p.confirm.lines)); await W.yes(500); await over(W); ok(look(W) === 'true,true,track,rally,gt3,track,same', '20 and sets that one', look(W)); clean(W, '«Попробовать ещё раз»');
+            W = await walk({}); W.p.open({ v: 'simpleThemes' }); W.draw(); W.to('simpleThemes:rally'); await W.press(300); await W.yes(3000); W.p.stack.length = 1; W.draw(); await W.hit('simple:state'); const v2 = W.p.top().v; W.g.broke('panel', 'rally', 'draw'); W.A.h._rebuild(); await W.wait(500); W.store.set('c_inSport', 'gt3'); await W.wait(500); W.none(); await W.hit('gtrial:again'); await W.yes(500); await over(W);
+            ok(v2 === 'guardTrial' && look(W) === 'true,true,track,rally,gt3,track,same', '20 the same from the line of state', v2 + ' ' + look(W));
+            W = await walk({ values: { c_inComfort: 'gt3', c_inSport: 'cruise', h_on: false } }); await W.wait(65000); W.g._car = () => null; W.g.gone('panel'); await W.wait(1500); await W.line(); const t = W.cv.targets.find((q) => q.key === 'guard:sure'); W.none(); W.A.h.driveMode = 'sport'; W.B.h.driveMode = 'sport'; t.run(); const none = !W.writes.length; W.draw();
+            ok(none && W.p.top().v === 'guard', '20 «Track · COMFORT» pressed as the mode changes: nothing, the button names the new one', W.keys()); W.none(); await W.hit('guard:sure', 1000); ok(W.keys() === 'c_inSport' && W.store.get('c_inSport') === 'track', '20 and sets that', W.keys());
+        }
+        // a row pressed before the page has drawn again
+        {
+            const row = async (o, list, k) => { const W = await walk({ values: Object.assign({}, diff, o) }); W.p.open(list); W.draw(); W.to(list.v + ':' + k); W.none(); return W.cv.targets.find((q) => q.key === list.v + ':' + k) && W; }, run = (W, list, k) => W.cv.targets.find((q) => q.key === list.v + ':' + k).run();
+            let W = await row({}, CL, 'cruise'); W.A.h.driveMode = 'sport'; run(W, CL, 'cruise'); await W.wait(500); ok(W.keys() === 'c_inComfort', '20 a row drawn «меняется для COMFORT», pressed as the mode changes: COMFORT\'s', W.keys());
+            W = await row({}, HU, 'cruise'); W.B.h.driveMode = 'sport'; run(W, HU, 'cruise'); await W.wait(500); ok(W.keys() === 'h_inComfort', '20 the HUD\'s row the same', W.keys());
+            W = await row({ c_inSport: 'track' }, CL, 'cruise'); W.store.set('c_inSport', 'gt3'); W.none(); run(W, CL, 'cruise'); const q = W.writes.length; W.draw(); ok(!q && !W.p.confirm, '20 a row drawn for all of them, pressed as SPORT gets its own: nothing, the list says so first', W.keys());
+        }
+        // his own dashboards
+        {
+            const fails = (W, id) => { const it = W.ud.items.get(id); W.ud._bad(it, it.fresh, 'draw'); }, done = (W) => { W.ud.close && W.ud.close(); W.rmdir(); }, mk = (o) => own({ values: o });
+            let W = await ask({ c_on: false }, CL, OWN[2], async (o) => { const w = await mk(o); fails(w, OWN[2]); await w.wait(300); return w; }); const retry = !!W.was && W.was.yes === L('Try once more');
+            ok(retry && W.says(off('COMFORT')), '20 his own dashboard that failed once, the themes off: its question says that they come on everywhere', J(W.was)); await then(W, mode('sport')); ok(!!W.ud.trial, '20 and yes begins its trial', J(W.lines())); await W.pass(); ok(W.keys() === 'c_inComfort c_on', '20 passed in another mode: COMFORT\'s, and no other', W.keys()); clean(W, 'his own'); done(W);
+            W = await ask({ c_inSport: 'track' }, CL, OWN[2], async (o) => { const w = await mk(o); fails(w, OWN[2]); await w.wait(300); return w; }); await then(W, set('c_inSport', 'gt3')); ok(!W.ud.trial && W.says(LATE) && W.says(only('COMFORT')), '20 his own for all, SPORT gets its own meanwhile: asked anew', J(W.lines())); await W.yes(500); await W.pass(); ok(look(W) === 'true,true,track,' + OWN[2] + ',gt3,track,same', '20 and SPORT\'s is kept', look(W)); clean(W, 'his own for all'); done(W);
+            W = await own({ values: diff }); W.g.choose('hud', 'h_inComfort', 'retro'); await W.wait(500); W.list(); W.to('simpleThemes:' + OWN[0]); W.none(); await W.press(500); W.was = W.p.confirm; W.lines = () => (W.p.confirm ? W.p.confirm.lines : []); W.says = (t) => W.lines().indexOf(t) >= 0; ok(!!W.was && W.says(only('COMFORT')), '20 a new one while the HUD\'s trial runs: its question names the mode', J(W.lines())); await then(W, mode('sport')); await W.pass(); ok(W.keys() === 'c_inComfort', '20 and yes: COMFORT\'s', W.keys()); done(W);
+        }
+        // Cat Link: what is handed over is what the question said
+        {
+            const PL = require(path.join(SHARED, 'page_link.js')), st = {}, sent = [], desk = () => ({ given: () => false, drawn: () => false, view: () => Object.assign({ given: [], holds: {}, off: {}, wait: {}, home: [], here: true, noshadow: false, warns: true }, st), give: () => { if (st.no) return st.no; sent.push(st.noshadow ? 'all' : 'some'); return null; }, back: () => { if (st.no) return st.no; sent.push('back'); return null; } });
+            desk.cams = (link, store) => ({ cams: {}, cfg: () => ({ on: store.get('camsOn') !== false, where: 'both', tol: 5 }), route: () => ({ r: 'line' }), view: () => null });
+            const block = async (o) => { Object.keys(st).forEach((k) => delete st[k]); Object.assign(st, o); sent.length = 0; const W = await world({ link: desk, values: { recOn: true } }); W.p.stack.length = 1; W.p.open({ v: 'simpleMore' }); W.draw(); const cv = W.p.ctx.canvas(1600, 600); cv.targets.length = 0; PL.block(W.p, cv, 800, 78, 400, true); const t = cv.targets.find((q) => q.key === 'srv:link'); t.run(); W.draw(); return W; }, q = (W) => (W.p.confirm ? W.p.confirm.lines.join(' ') : ''), yes = async (W) => { const c = W.p.confirm; W.p.confirm = null; c.run(); W.draw(); await clock.tick(1); };
+            let W = await block({}), a = q(W); st.noshadow = true; await yes(W); ok(a.indexOf(L('It takes the trips and the faults; the cameras later, once both warn alike. One button here takes it all back.')) === 0 && !sent.length && q(W).indexOf(L('It takes the trips, the faults and the cameras. One button here takes it all back.')) === 0, '20 «Передать в Cat Link?», the cameras go at once by then: asked anew, nothing is handed over', a + ' // ' + q(W)); await yes(W); ok(sent.join() === 'all' && !W.p.confirm, '20 and yes', sent.join());
+            W = await block({}); W.store.set('recOn', false); await yes(W); ok(!sent.length && q(W).indexOf(L('The recording is off here now. Cat Link will record the trips.')) > 0, '20 the recording switched off here meanwhile: asked anew, with that', q(W)); await yes(W); ok(sent.join() === 'some', '20 and yes', sent.join());
+            for (const no of ['trip', 'moving', 'notP', 'gone', 'demo', 'trial']) { W = await block({}); st.no = no; await yes(W); ok(!sent.length && !!W.p.confirm && W.p.confirm.one === true && W.p.confirm.title === L('Nothing was handed over'), '20 handing over, by then «' + no + '»: why not', J(W.p.confirm && W.p.confirm.lines)); }
+            W = await block({ given: ['rec'], holds: { rec: true } }); st.given = ['rec', 'cams', 'faults']; await yes(W); ok(sent.join() === 'back', '20 «Записывать снова здесь?», Cat Link took the cameras meanwhile: all of it comes back, as it said', sent.join()); W = await block({ given: ['rec'], holds: { rec: true } }); st.no = 'moving'; await yes(W); ok(!sent.length && W.p.confirm.title === L('Nothing was taken back'), '20 taking back on the road: why not', J(W.p.confirm && W.p.confirm.lines));
+        }
+        // the restart of CarPlay: every rule again at the answer
+        { const m = { cluster: 1, hud: 1, when: 'always', lost: 1 }, woc = fakeWoc(m), W = await world({ woc }); woc.ps = {}; W.p.open({ v: 'simpleMap' }); W.draw(); W.to('simpleMap:help'); await W.press(300); const q = W.p.confirm && W.p.confirm.title; woc.restart = () => (m.why ? { ok: false, why: m.why } : (m.asked = 1, { ok: true })); m.why = 'moving'; W.turn(1); await W.press(300); ok(q === L('Restart CarPlay?') && !m.asked && !W.p.confirm, '20 «Перезапустить CarPlay?», he drives off: nothing is sent', J([q, m.asked])); }
     });
     await part('12 the ceiling', async () => {
         const V = Object.keys(require(path.join(SHARED, 'page_simple.js')).VIEWS);
