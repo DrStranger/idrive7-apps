@@ -257,8 +257,10 @@ async function life(seed, verbose) {
         fails = [{ re: f === 'lost.a' ? /lost\.a/ : /lost\.b/, code: pick(['EIO', 'EIO', 'EACCES']) }]; say('fails: ' + f);
         if (!A) await start(); shmFull = R() < 0.3; net = false; drive = true; n.trips++; await step(70000 + R() * 60000); room(true); say('the flash full'); await step(70000 + R() * 130000); drive = false; await step(5000 + R() * 125000);
         if (R() < 0.3) { if (A) await died('at any moment'); await start(); }
-        fails = []; if (R() < 0.6) room(false); say('nothing fails'); await step(6000 + R() * 20000);
-        if (A) { if (R() < 0.4) { say('the app ends'); const a = A; a.rec.stop(0); await wait(); a.dead = true; a.close(); A = null; n.ends++; } else if (R() < 0.5) await died('at any moment'); else await cut(); }
+        fails = []; if (R() < 0.6) room(false); say('nothing fails'); if (!A) { await start(); say('the app starts'); }
+        // (it needs one look at the file that works again, 5 s at most: one that died before it has the count in the other alone, and two bad files at once are no case of ours)
+        const a = A; await step(6000 + R() * 20000); if (!a || A !== a) continue;
+        if (R() < 0.4) { say('the app ends'); a.rec.stop(0); await wait(); a.dead = true; a.close(); A = null; n.ends++; } else if (R() < 0.5) await died('at any moment'); else await cut();
         tear(other); n.sick = (n.sick || 0) + 1; if (R() < 0.3) await cut();
         if (R() < 0.5) { await start(1 + Math.floor(R() * 60)); if (!A || R() < 0.5) await cut(); }
         if (!A) await start(); await step(R() * 60000);

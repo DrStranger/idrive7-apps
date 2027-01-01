@@ -48,7 +48,7 @@ function recLine(p) {
     if (v && v.lost) return { text: L('Not known who records: More › Server'), short: L('not known who records'), warn: true };
     const held = given(p, 'rec'), why = v && (v.wait || {}).rec;
     // (off here, by his switch or put off while it comes back. Our word may not have got out: then Cat Link goes by the one before)
-    if (v && !recOn(p) && byItself(v)) return Object.assign(v.still && why === 'letgo' ? ENDS() : does(v), { its: true });
+    if (v && byItself(v) && !recOn(p)) return Object.assign(v.still && why === 'letgo' ? ENDS() : does(v), { its: true });
     if (v && v.still && v.maybe && (v.mute || why === 'shm')) return { text: L('Cat Link may still record the trips'), short: L('Cat Link may still record'), warn: true };
     if (!held) return null;
     if (!v) return { text: L('Cat Link is silent: trips may not be recorded'), short: L('Cat Link is silent'), warn: true };
