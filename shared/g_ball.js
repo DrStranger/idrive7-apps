@@ -85,18 +85,20 @@ class Corners {
 }
 
 /** 0.92 -> «0,92 g» (the cluster's Russian, as the run card's «4,93 с»). */
-function gText(v) { return v.toFixed(2).replace('.', ',') + ' g'; }
+function gText(v, lang) { const s = v.toFixed(2); return (lang === 'en' ? s : s.replace('.', ',')) + ' g'; }
 
 // this drive's peaks, as the page names them (page_text.js «Рекорды этой поездки»: «Разгон», «Торможение», «Пик»)
 const LABEL = Object.freeze({ lat: 'Пик вбок', acc: 'Пик разгона', brk: 'Пик торможения' });
+const LABEL_EN = Object.freeze({ lat: 'Side peak', acc: 'Launch peak', brk: 'Braking peak' });
 
-function word(key, best, corners) {
+/** lang: 'en' (the setting "labelLang", hud_words.js fixed), else Russian. */
+function word(key, best, corners, lang) {
     try {
-        if (key === 'corner') return corners && corners.last && isNum(corners.last.peak) ? gText(corners.last.peak) : '—';
+        if (key === 'corner') return corners && corners.last && isNum(corners.last.peak) ? gText(corners.last.peak, lang) : '—';
         if (!Object.prototype.hasOwnProperty.call(LABEL, key)) return '';
         const b = best || {};
         const v = key === 'lat' ? Math.max(b.left || 0, b.right || 0) : key === 'acc' ? b.accel : b.brake;
-        return LABEL[key] + ' ' + (isNum(v) && v >= SHOW_MIN ? gText(v) : '—');
+        return (lang === 'en' ? LABEL_EN : LABEL)[key] + ' ' + (isNum(v) && v >= SHOW_MIN ? gText(v, lang) : '—');
     } catch (e) { return ''; }
 }
 

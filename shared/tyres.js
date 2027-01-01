@@ -44,6 +44,7 @@ const hudFmt = (bar, psi) => (psi ? String(Math.round(bar * 14.5038)) : bar.toFi
 const AMBER = [255, 176, 0, 255];
 const CORNERS = ['FL', 'FR', 'RL', 'RR'];
 const NAMES = { FL: 'Передняя левая', FR: 'Передняя правая', RL: 'Задняя левая', RR: 'Задняя правая' };
+const NAMES_EN = { FL: 'Front left', FR: 'Front right', RL: 'Rear left', RR: 'Rear right' };
 const LOG_MAX = 20;
 const isNum = (v) => typeof v === 'number' && isFinite(v);
 
@@ -159,6 +160,7 @@ class Watch {
         k.done = true;
         k.note = { kind: 'tyres', red: worst.def >= RED_AT, head: 'ШИНЫ', title: 'Давление ниже нормы',
             sub: NAMES[worst.c] + ': ' + fmt(worst.p, o.psi) + ' из ' + fmt(worst.tgt, o.psi) + (o.psi ? ' psi' : ' бар'),
+            en: { head: 'TYRES', title: 'Pressure below target', sub: NAMES_EN[worst.c] + ': ' + hudFmt(worst.p, o.psi) + ' of ' + hudFmt(worst.tgt, o.psi) + (o.psi ? ' psi' : ' bar') },
             // 0.34.0: the HUD's Auto layout says it in Latin, a dot for the decimal, as the HUD's numbers (hud_auto.js)
             hud: 'TYRE ' + worst.c + ' ' + hudFmt(worst.p, o.psi) + '/' + hudFmt(worst.tgt, o.psi) };
         this.log.info('tyre card: ' + worst.c + ' ' + worst.p.toFixed(2) + ' of ' + worst.tgt.toFixed(2) + ' bar (' + worst.def.toFixed(2) + ' under, at 20 C or as it is)');

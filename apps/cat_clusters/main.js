@@ -96,6 +96,7 @@ const ORDER = ['cluster', 'hud'];   // the page's order; the cluster also starts
 const SHARED = ['units', 'tempUnits', 'pressureUnits', 'powerUnits', 'clock', 'tankLitres', 'engineNm', 'engineKw', 'redline',
     'shiftBefore', 'coldGuard', 'shiftCue', 'smartTemps', 'holiday', 'warnOil', 'warnCoolant', 'warnBoost', 'gFlipLat',
     'gFlipLong', 'gRange', 'gTrail', 'autoStart', 'demo',
+    'labelLang',      // 0.46.0: the language of the words on both displays (shared/hud_words.js fixed)
     // 0.33.0, the speed cameras (shared/cams.js, shared/cams_show.js; hud.js rebuilds nothing on them)
     'camsOn', 'camsWhere', 'camsFixed', 'camsRed', 'camsAvg', 'camsMobile', 'camsWarn', 'camsTol'];
 

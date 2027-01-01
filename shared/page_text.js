@@ -318,6 +318,10 @@ const RU = {
     'Start with the car': 'Запускать вместе с машиной',
     'Page language': 'Язык страницы',
     'As in iDrive': 'Как в iDrive',
+    'Labels on the displays': 'Надписи на приборах и HUD',
+    'Same as the page': 'Как у страницы',
+    'The themes\' words are English; warnings and some notes are in Russian.': 'На приборах слова сейчас русские, на HUD английские.',
+    'Names of BMW\'s own messages stay in the car\'s language.': 'Названия сообщений BMW остаются на языке машины.',
     'UNITS AND TIME': 'ЕДИНИЦЫ И ВРЕМЯ',
     'Speed': 'Скорость',
     'Units': 'Единицы',
@@ -961,6 +965,7 @@ Object.assign(RU, {
     'Some temperatures and pressures show a dash then': 'Часть температур и давлений при этом пропадает: прочерк',
     'They come back 6 minutes after the last opening, reading or erasing there, or once the engine starts': 'Вернутся через 6 минут после последнего открытия, чтения или стирания там, а с запуском мотора — сразу',
     'If a part of a trip is lost, Recorder says so and why': 'Если часть поездки потеряется, «Самописец» скажет об этом и почему',
+    'The words on the cluster and the HUD can be in Russian or in English, whatever the page speaks': 'Надписи на приборах и HUD можно сделать русскими или английскими, а страницу оставить как есть',
     'Parked, with the engine off: open Faults and let it read': 'На стоянке, с заглушенным мотором, откройте «Ошибки» и дайте прочитать',
     // «Что нового» 0.45.3
     'themes stay after a switch-on, cameras no longer get lost': 'темы не пропадают при включении, камеры не теряются',

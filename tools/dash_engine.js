@@ -173,12 +173,12 @@ module.exports = function make(root) {
     };
     const crc = require(path.join(SHARED, 'cluster_render_client.js')), ClusterRender = crc.ClusterRender || crc;
     const HELLO = { ev: 'hello', proto: 1, backend: 'id7', targets: 'map:1088x480,panel:1920x720,hud:480x240', repeat: 1, host_layers: 1, host_hide: 1, canvas: 1, values: 1, text: 1, cutout: 1, render_state: 1 };
-    let sink = null;
+    let sink = null, hello = null;
     ClusterRender.prototype._open = function () {
         if (this.closed || this.sock) return;
         this.sock = { write: (m) => { if (sink) sink(this, m); return true; }, destroy() {}, end() {}, on() {}, once() {}, removeAllListeners() {}, setNoDelay() {} };
         this.connected = true;
-        real.setImmediate(() => this._event(Object.assign({}, HELLO)));
+        real.setImmediate(() => this._event(Object.assign({}, HELLO, hello)));
     };
 
     /** The cluster engine as main.js makes it (see the top); hud: the HUD's instead. */
@@ -197,6 +197,7 @@ module.exports = function make(root) {
         const signals = fakeSignals(), logs = [], log = {};
         ['info', 'warn', 'error', 'debug'].forEach((l) => { log[l] = (...a) => logs.push(l + ' ' + a.join(' ')); });
         sink = o.sent || null;
+        hello = o.hello || null;            // what cluster-render's hello says otherwise (another size of the HUD)
         const h = new HudApp({ log, settings, signals, spec: Object.assign({}, APP_JSON, { id: e.hello, config }), dataDir: dir, clock: o.clock || null, runs: null, ownDash: o.dash || null, guard: o.guard || null });
         if (o.guard) o.guard.attach(o.hud ? 'hud' : 'panel', h);
         if (h.drive) h.drive.uptime = () => (now - NOON) / 1000 + 1000;

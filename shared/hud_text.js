@@ -270,6 +270,8 @@ function make(dir, data) {
 
     /** A baked font file, decoded; null when there is no such file. */
     function readFile(name) {
+        // 0.46.0: Russian words on the HUD (hud_words.js, the setting "labelLang"): its folder has no Cyrillic, the cluster's has
+        if (dir === 'hud' && /^ru_/.test(name)) return of('panel').fontFile(name);
         const metrics = data.json('fonts/' + name + '.json');
         if (!metrics || !metrics.glyphs || !metrics.alpha) return null;
         const alpha = Buffer.from(metrics.alpha, 'base64');
@@ -419,7 +421,7 @@ function make(dir, data) {
         return out;
     }
 
-    return { drawText, mask, tint, measure, fold, loadFont, capHeight, minPx, isBaked, parseName };
+    return { dir, fontFile: readFile, drawText, mask, tint, measure, fold, loadFont, capHeight, minPx, isBaked, parseName };
 }
 
 const made = Object.create(null);

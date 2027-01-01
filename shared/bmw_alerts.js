@@ -73,21 +73,31 @@ const WBK_TEXT = {
     CROSSTRAFFIC_RIGHT: 'Поперечное движение справа', GIVE_WAY_SIGN: 'Уступите дорогу', STOP_SIGN: 'Знак «Стоп»', TRAFFIC_LIGHT: 'Светофор',
     NO_ENTRY_VEHICULAR_TRAFFIC_SIGN: 'Въезд запрещён',
 };
+// ... and in English (0.46.0, the setting "labelLang": hud_words.js noteIn takes a note's .en or .ru)
+const WBK_EN = {
+    PERSON_MIDDLE_NEAR: 'Pedestrian ahead', PERSON_MIDDLE_FAR: 'Pedestrian ahead', PERSON_LEFT: 'Pedestrian on the left', PERSON_RIGHT: 'Pedestrian on the right',
+    PERSON_MIDDLE_RIGHT: 'Pedestrian ahead, right', PERSON_MIDDLE_LEFT: 'Pedestrian ahead, left', PERSON_LEFT_RIGHT: 'Pedestrians left and right',
+    PERSON_LEFT_RIGHT_MIDDLE: 'Pedestrians ahead', ANIMAL_LEFT: 'Animal on the left', ANIMAL_RIGHT: 'Animal on the right',
+    COLLISION_WARNING_VEHICLE: 'Vehicle ahead', OBJECT_WARNING: 'Obstacle ahead', CROSSTRAFFIC_LEFT: 'Cross traffic, left',
+    CROSSTRAFFIC_RIGHT: 'Cross traffic, right', GIVE_WAY_SIGN: 'Give way', STOP_SIGN: 'Stop sign', TRAFFIC_LIGHT: 'Traffic light',
+    NO_ENTRY_VEHICULAR_TRAFFIC_SIGN: 'No entry',
+};
 const symbolName = (s) => (typeof s === 'number' ? WBK_SYMBOLS[s] : String(s || ''));
 
-/** The red warning in functionalLibraryData now, { kind, head, title, sub }, or null for none. */
+/** The red warning in functionalLibraryData now, { kind, head, title, sub, en: { head, title, sub } }, or null for none. */
 function assistWarning(v) {
     if (!v || typeof v !== 'object') return null;
     const wbk = v.warnBrakeCoordinator || {};
     const sym = symbolName(wbk.symbolWBK);
-    const what = WBK_TEXT[sym] || 'Опасность впереди';
-    if (is(wbk.modeWBK, 'LDM_WBK_MODE_WARNING', 2)) return { kind: 'collision', head: 'ОПАСНОСТЬ СТОЛКНОВЕНИЯ', title: what, sub: 'Тормозите' };
-    if (is(wbk.modeWBK, 'LDM_WBK_MODE_PREWARNING', 1)) return { kind: 'collision', head: 'ВНИМАНИЕ', title: what, sub: '' };
+    const what = WBK_TEXT[sym] || 'Опасность впереди', whatEn = WBK_EN[sym] || 'Danger ahead';
+    const assist = (title, en) => ({ kind: 'assist', head: 'АССИСТЕНТ ВОЖДЕНИЯ', title, sub: '', en: { head: 'DRIVING ASSISTANT', title: en, sub: '' } });
+    if (is(wbk.modeWBK, 'LDM_WBK_MODE_WARNING', 2)) return { kind: 'collision', head: 'ОПАСНОСТЬ СТОЛКНОВЕНИЯ', title: what, sub: 'Тормозите', en: { head: 'COLLISION WARNING', title: whatEn, sub: 'Brake' } };
+    if (is(wbk.modeWBK, 'LDM_WBK_MODE_PREWARNING', 1)) return { kind: 'collision', head: 'ВНИМАНИЕ', title: what, sub: '', en: { head: 'ATTENTION', title: whatEn, sub: '' } };
     // a symbol without a warning mode (a sign the camera read, say) is no collision warning
     const sta = v.trafficJamAssist || {};
-    if (is(sta.steeringWheel, 'LDM_STW_RED', 8)) return { kind: 'assist', head: 'АССИСТЕНТ ВОЖДЕНИЯ', title: 'Возьмите руль', sub: '' };
-    if (is(sta.staESA, 'LDM_ESA_WARNING_ON', 1)) return { kind: 'assist', head: 'АССИСТЕНТ ВОЖДЕНИЯ', title: 'Помощь при уклонении', sub: '' };
-    if (is(v.ldmSymColor, 'LDM_CRITICAL', 4)) return { kind: 'assist', head: 'АССИСТЕНТ ВОЖДЕНИЯ', title: 'Возьмите управление', sub: '' };
+    if (is(sta.steeringWheel, 'LDM_STW_RED', 8)) return assist('Возьмите руль', 'Take the wheel');
+    if (is(sta.staESA, 'LDM_ESA_WARNING_ON', 1)) return assist('Помощь при уклонении', 'Evasion aid');
+    if (is(v.ldmSymColor, 'LDM_CRITICAL', 4)) return assist('Возьмите управление', 'Take over');
     return null;
 }
 
@@ -107,13 +117,15 @@ const redColor = (c) => c === 'RED' || c === 1 || c === 'ROT';
 /**
  * A Check Control notification: n the message's number (null: none known, the demo's), nm its name { name, red } or
  * null, more how many other messages are listed. Without a name: "Message N" and where to read it; a name without a
- * number (the demo) says where to read it too, so no number of BMW's is made up.
+ * number (the demo) says where to read it too, so no number of BMW's is made up. The car's own name of a message stays as the car says it,
+ * nm.en is the demo's alone.
  */
 function ccNote(n, nm, more) {
     const num = listedNumber(n);
     const tail = more > 0 ? ' · ещё ' + more : '';
     return { kind: 'cc', red: !!(nm && nm.red), head: 'CHECK CONTROL', title: nm ? nm.name : 'Сообщение BMW' + (num ? ' №' + n : ''),
-        sub: (nm && num ? '№' + n : 'Подробности в iDrive: Мой автомобиль') + tail };
+        sub: (nm && num ? '№' + n : 'Подробности в iDrive: Мой автомобиль') + tail,
+        en: { title: nm ? nm.en || nm.name : 'BMW message' + (num ? ' No. ' + n : ''), sub: (nm && num ? 'No. ' + n : 'Details in iDrive: My vehicle') + (more > 0 ? ' · ' + more + ' more' : '') } };
 }
 
 /** The store's "last" as kept, or null for anything not its shape (an older file has none). */

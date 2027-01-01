@@ -29,6 +29,7 @@ tools/            bake_fonts.py re-bakes each target's fonts from tools/fonts-sr
                   hud_fit_check.js checks the HUD layouts at 800x480 and 480x240 (docs/F_SERIES_HUD.md),
                   page_check.js checks the centre-screen page in English and Russian (below),
                   words_check.js draws the cluster themes' words in Russian and measures each in its box (below),
+                  labels_check.js (0.46.0) has every word on both displays in the language of the setting `labelLang`,
                   mode_look_check.js the drive modes' colours: at once, no layer made again, and back as it was,
                   mode_roles_check.js what they are worth on each theme (contrast by day and night, the red zone, low
                   fuel), dials_check.js the same for the dials a shader draws,
@@ -91,7 +92,9 @@ list, the kit's All settings) go through the kit's catalog: `kit/runtime/locales
 `kit/localization/hmi-locales/` (ru: `RUSSISCH` -> `ru`, `ru_RU` HMI bundles) and follows the head unit's display
 language (`kit/runtime/hmi-language.js`, SOME/IP `HMIContext`; the log says `HMI display language RUSSISCH -> ru`);
 the setting `uiLanguage` (As in iDrive / Русский / English) fixes one over it. A language change redraws the page
-(`ctx.onLayout`). The build checks that every catalog character is in the packaged atlases, and not as an empty box
+(`ctx.onLayout`). What the engines draw on the cluster and the HUD goes by the setting `labelLang` (`shared/hud_words.js` `fixed()`): `auto`
+keeps the mix there was before 0.46.0, `ru` and `en` put every word of ours into that language (`tools/labels_check.js`; the page's pictures
+with Russian words: `tools/previews.py labels`). The build checks that every catalog character is in the packaged atlases, and not as an empty box
 (`check_catalog_glyphs`). The Store downloads only the app's folder, `mgu-repo.json`'s `apps.build.shared` and the
 script, so `kit/localization` is in that list; an English build without `kit/localization/hmi-locales` stops (the Store
 then builds again from the whole repository) rather than make a package that stays English. A new folder the build

@@ -2284,6 +2284,26 @@
       ]
     },
     {
+      "key": "labelLang",
+      "label": "Labels on the displays",
+      "type": "choice",
+      "default": "auto",
+      "options": [
+        [
+          "auto",
+          "Same as the page"
+        ],
+        [
+          "ru",
+          "Русский"
+        ],
+        [
+          "en",
+          "English"
+        ]
+      ]
+    },
+    {
       "key": "demo",
       "label": "Demo data",
       "type": "choice",

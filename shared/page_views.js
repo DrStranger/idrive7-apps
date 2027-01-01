@@ -459,8 +459,8 @@ const position = {
         cv.roundRect(bx, by, bw, bh, 10, '#000000');
         // the layout's box centre (target px), its scale and the move applied: a target point P shows at c + s (P - c) + t
         const b = pi.box, cx = b.w ? b.x + b.w / 2 : W / 2, cy = b.h ? b.y + b.h / 2 : H / 2, s = pi.scale;
-        const sized = shown !== 'off' && other && previews.get(shown + '@' + key, 'full', hud.target);
-        const pic = sized || (shown !== 'off' && (!other || pi.source === 'fit') && previews.get(shown, 'full', hud.target));
+        const words = p.sget('labelLang'), sized = shown !== 'off' && other && previews.get(shown + '@' + key, 'full', hud.target, words);
+        const pic = sized || (shown !== 'off' && (!other || pi.source === 'fit') && previews.get(shown, 'full', hud.target, words));
         const plan = other && !sized && pi.source === 'fit' && hud.fitPlan;
         if (pic) {
             // the picture is the whole HUD (the design one for a fitted layout, mapped through the fit: P = o + k u),
@@ -737,6 +737,15 @@ const car = {
         if (p.ctx.settings.item && p.ctx.settings.item('uiLanguage')) {
             const ul = p.kget('uiLanguage'), list = [['auto', L('As in iDrive')], ['ru', 'Русский'], ['en', 'English']], o = list.find((x) => x[0] === ul);
             y = p.pickRow(cv, X, y, cw, L('Page language'), o ? o[1] : String(ul), () => p.pick({ title: L('Page language'), options: list, value: ul, set: (x) => p.kset('uiLanguage', x) }), 'set:uiLanguage');
+        }
+        if (p.sitem('labelLang')) {
+            // 0.46.0: the words that the themes, the warnings' box and the cameras draw on both displays (hud_words.js fixed)
+            const v = p.sget('labelLang'), list = [['auto', L('Same as the page')], ['ru', 'Русский'], ['en', 'English']], o = list.find((x) => x[0] === v) || list[0];
+            const row = y;
+            y = p.pickRow(cv, X, y, cw, L('Labels on the displays'), o[1], () => p.pick({ title: L('Labels on the displays'), options: list, value: o[0], set: (x) => p.sset('labelLang', x) }), 'set:labelLang');
+            // with the F40's question open there is no room under the row: beside it
+            const under = y + 18 <= 540;
+            p.note(cv, (under ? X : rx) + 4, under ? y + 18 : row + 28, o[0] === 'auto' ? L('The themes\' words are English; warnings and some notes are in Russian.') : L('Names of BMW\'s own messages stay in the car\'s language.'), cw - 8, { lines: 2 });
         }
         // right: units and the clock (0.30.0: one units row for speed, temperature, pressure and power; the time itself
         // is the car's, shared/car_clock.js: no time zone to pick)

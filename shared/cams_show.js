@@ -137,6 +137,7 @@ const W = {
         unofficial: ' · неофициально', estimate: ' · оценка',
         fault: 'КАМЕРЫ НЕ РАБОТАЮТ', noPos: 'нет позиции', noBase: 'нет базы', faultSub: 'Подробно: «Камеры» в Cat Clusters', linkSub: 'Подробно: в Cat Link',
         short: { fixed: 'Камера', red_light: 'Светофор', avg: 'Средняя скорость', mobile: 'Мобильная', zone: 'Зона контроля' },
+        pill: { avg: 'СРЕДН.', mobile: 'МОБИЛЬНАЯ', zone: 'ЗОНА' },
     },
     en: {
         fixed: 'SPEED CAMERA', red_light: 'RED LIGHT CAMERA', avg: 'AVERAGE SPEED', mobile: 'MOBILE CAMERAS', zone: 'ENFORCEMENT ZONE',
@@ -146,6 +147,7 @@ const W = {
         unofficial: ' · unofficial', estimate: ' · estimate',
         fault: 'CAMERAS NOT WORKING', noPos: 'no position', noBase: 'no base', faultSub: 'Details: Cameras in Cat Clusters', linkSub: 'Details: in Cat Link',
         short: { fixed: 'Speed camera', red_light: 'Red light', avg: 'Average speed', mobile: 'Mobile camera', zone: 'Enforcement zone' },
+        pill: { avg: 'AVG', mobile: 'MOBILE', zone: 'ZONE' },
     },
 };
 
@@ -205,18 +207,19 @@ function headLine(g) {
     const word = g.type === 'mobile_zone' ? 'MOBILE' : 'ZONE';
     return word + L + (isNum(g.shown) ? ' · ' + D(g.shown) : '');
 }
-/** Our own HUD's picture (cam_draw.js pill()). */
-function pillOf(g) {
+/** Our own HUD's picture (cam_draw.js pill()); lang: 'ru' only with the labels set to Russian (the HUD is in English by itself). */
+function pillOf(g, lang) {
+    const w = (W[lang] || W.en).pill;
     const sp = (v) => parts(dist(v, 'en'));
     const over = g.code !== 'n' && g.lim > 0 && isNum(g.v) && !(g.us && !overOf(g.v, g.lim, true)) ? '+' + overOf(g.v, g.lim, g.us) : '';
     const p = { lim: g.lim > 0 ? spd(g.lim, g.us) : 0, icon: iconOf(g), l1: '', u1: '', l2: '', over: '', code: g.code, urgent: g.phase === 'ahead' && isNum(g.shown) && g.shown <= URGENT_M };
     if (g.kind === 'avg' && g.phase === 'inside') {
         p.l1 = isNum(g.avg) ? String(spd(g.avg, g.us)) : '--'; p.u1 = g.us ? 'mph' : 'km/h';
-        p.l2 = g.ticket || !isNum(g.shown) ? 'AVG' : 'AVG ' + dist(g.shown, 'en');
+        p.l2 = g.ticket || !isNum(g.shown) ? w.avg : w.avg + ' ' + dist(g.shown, 'en');
     } else {
         if (isNum(g.shown)) { const s = sp(g.shown); p.l1 = s[0]; p.u1 = s[1]; }
         if (g.kind === 'point') p.over = over;
-        else { p.l2 = g.kind === 'avg' ? 'AVG' : g.type === 'mobile_zone' ? 'MOBILE' : 'ZONE'; if (g.phase === 'inside') p.over = over; }
+        else { p.l2 = g.kind === 'avg' ? w.avg : g.type === 'mobile_zone' ? w.mobile : w.zone; if (g.phase === 'inside') p.over = over; }
     }
     return p;
 }
@@ -327,7 +330,10 @@ class CamsShow {
         const tn = Number(g('camsTol'));
         return { on: g(this._given() ? 'camsDraw' : 'camsOn') !== false, where, tol: g('camsTol') !== undefined && g('camsTol') !== null && TOLS.indexOf(tn) >= 0 ? tn : 5 };
     }
-    lang() { try { return this.PT && typeof this.PT.lang === 'function' ? this.PT.lang() : 'en'; } catch (e) { return 'en'; } }
+    /** The setting of the labels ("labelLang", hud_words.js): 'ru', 'en', or '' as the page. */
+    fixed() { try { const v = this.settings && typeof this.settings.get === 'function' ? this.settings.get('labelLang') : ''; return v === 'ru' || v === 'en' ? v : ''; } catch (e) { return ''; } }
+    /** The language of the camera's card: the labels' own, else the page's. */
+    lang() { const own = typeof this.fixed === 'function' ? this.fixed() : ''; if (own) return own; try { return this.PT && typeof this.PT.lang === 'function' ? this.PT.lang() : 'en'; } catch (e) { return 'en'; } }
 
     /** «Units» at mph, °F, psi, hp: the limit, the speed and the average in mph (the pack holds km/h). */
     _us() { try { return !!this.settings && typeof this.settings.get === 'function' && this.settings.get('units') === 'us'; } catch (e) { return false; } }
@@ -362,7 +368,7 @@ class CamsShow {
         try {
             const m = this._model();
             if (!m.g || m.where === 'cluster' || this._route(false).r !== 'own') return null;
-            return pillOf(m.g);
+            return pillOf(m.g, this.fixed());
         } catch (e) { this._err('pill', e); return null; }
     }
     fields() {
@@ -633,7 +639,9 @@ class CamsShow {
     demoNotes(lang) {
         const l = lang === 'ru' || lang === 'en' ? lang : this.lang(), us = CamsShow.prototype._us.call(this);
         const P = (o) => Object.assign({ kind: 'point', type: 'fixed', phase: 'ahead', lim: 60, len: 0, avg: null, ticket: false, unofficial: false, dr: 0, warn: 1000, us }, o);
-        const n = (g) => { g.shown = g.m; return noteOf(g, l); };
+        // each note in both languages too: the labels' setting may be changed while the show runs (hud_words.js noteIn)
+        const own = (x) => ({ head: x.head, title: x.title, sub: x.sub, block: x.block });
+        const n = (g) => { g.shown = g.m; return Object.assign(noteOf(g, l), { ru: own(noteOf(g, 'ru')), en: own(noteOf(g, 'en')) }); };
         return [
             { id: 'point', from: 0, to: 4500, note: n(P({ m: 350, speed: 56, code: 'n' })) },
             { id: 'amber', from: 5500, to: 10000, note: n(P({ m: 200, speed: 64, code: 'a' })) },

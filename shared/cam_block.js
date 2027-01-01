@@ -26,6 +26,7 @@
  *
  * Plain Node 8 (the car's 8.16.2).
  */
+const hudWords = require('./hud_words');
 const camDraw = require('./cam_draw');
 const { shade } = require('./hud_text');
 const { Canvas } = require('./kit/canvas');
@@ -65,7 +66,7 @@ class CamBlock {
     _note() {
         const h = this.h, a = h.alerts, up = a ? a.now(!!(h.stock && h.stock.unseen())) : null;
         const n = !a ? null : up && up.kind === 'cam' ? up : a.raised().red ? null : a._cam(true);
-        return n && n.block ? n : null;
+        return n && n.block ? hudWords.noteIn(h, n) : null;
     }
     _day() { return (this.h.stock && this.h.stock.day) || null; }
     _tones() {

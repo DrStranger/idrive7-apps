@@ -762,7 +762,8 @@ class Page {
         const other = !!(sz && ds && (sz[0] !== ds[0] || sz[1] !== ds[1])) && name !== 'off' && name !== 'same';
         const target = hud ? hud.target : e.id === 'cluster' ? 'panel' : 'hud';
         const pic = name === 'off' ? this.offCard(e).pic : name === 'same' ? null : name;
-        const p = pic && ((other && previews.get(pic + '@' + sz[0] + 'x' + sz[1], size, target)) || previews.get(pic, size, target));
+        const words = this.sget('labelLang');          // 0.46.0: with the words that the displays will have
+        const p = pic && ((other && previews.get(pic + '@' + sz[0] + 'x' + sz[1], size, target, words)) || previews.get(pic, size, target, words));
         if (p) {
             const a = p.w / p.h, b = w / h;
             if (Math.abs(a - b) / b < 0.01) cv.image(p.id, x, y, w, h);

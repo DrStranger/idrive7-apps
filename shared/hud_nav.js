@@ -519,8 +519,9 @@ function drawNav(cv, m, opts) {
     // the street only without lanes or "then" (they don't all fit)
     // "then" (the turn close behind): the second line, in the street's place; with lanes there, a small arrow after
     // the distance instead
+    const then = opts && opts.lang === 'ru' ? 'затем' : 'then';        // the labels' language (hud_words.js fixed)
     const th = m.then || null, thLine = th && !nL, thGap = th ? gapText(th.gap, unit, m.uk) : '';
-    const thW = thLine ? cv.textWidth('then', THEN_T, ROPTS) + 4 + THEN_A + (thGap ? 4 + cv.textWidth(thGap, THEN_T, ROPTS) : 0) : 0;
+    const thW = thLine ? cv.textWidth(then, THEN_T, ROPTS) + 4 + THEN_A + (thGap ? 4 + cv.textWidth(thGap, THEN_T, ROPTS) : 0) : 0;
     // the street: one line when it fits, else two a size smaller (2026-11-11: "On your left: 32..." was cut short)
     const roadS = !nL && !th && m.road ? foldText(m.road) : '';
     const big = !!roadS && cv.textWidth(roadS, ROAD, ROPTS) <= textMax;
@@ -553,7 +554,7 @@ function drawNav(cv, m, opts) {
     if (two) roadLines.forEach((l, i) => cv.text(l, x, (dist ? 50 : 36) + i * 17, ROAD2, withAlpha(col, 0.85), ROPTS));
     else if (road) cv.text(road, x, dist ? 60 : 46, roadSize, withAlpha(col, 0.85), ROPTS);
     if (thLine) {
-        const y = dist ? 60 : 46, tx = x + cv.text('then', x, y, THEN_T, withAlpha(col, 0.85), ROPTS) + 4;
+        const y = dist ? 60 : 46, tx = x + cv.text(then, x, y, THEN_T, withAlpha(col, 0.85), ROPTS) + 4;
         drawArrow(cv, th, tx + THEN_A / 2, y - 7, THEN_S, col, dim);
         if (thGap) cv.text(thGap, tx + THEN_A + 4, y, THEN_T, withAlpha(col, 0.85), ROPTS);
         out.then = { x: tx, w: THEN_A };
@@ -576,7 +577,7 @@ function navKey(m, opts) {
     if (!m) return '';
     const L = m.lanes ? m.lanes.lanes.map((l) => (l.hi ? '*' : '') + (l.follows || [l.follow]).join('+') + '/' + l.others.join('+') + '/' + l.info).join(',') + '|' + (m.lanes.markers || []).join(',') + '|' + m.lanes.rec : '';
     const T = m.then ? [m.then.kind, m.then.dir, m.then.geom, m.then.exit, m.then.exitAngle, m.then.side, m.then.flag, m.then.stop, gapText(m.then.gap, m.unit, m.uk)].join('/') : '';
-    return [m.kind, m.dir, m.geom, m.exit, m.exitAngle, m.side, m.flag, m.stop, m.dist, m.unit, m.road, L, T, colorOf(opts).join(','), opts && opts.align,
+    return [m.kind, m.dir, m.geom, m.exit, m.exitAngle, m.side, m.flag, m.stop, m.dist, m.unit, m.road, L, T && opts && opts.lang === 'ru' ? T + '/ru' : T, colorOf(opts).join(','), opts && opts.align,
         opts && Array.isArray(opts.plate) ? opts.plate.join(',') : ''].join('|');
 }
 

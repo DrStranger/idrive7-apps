@@ -559,7 +559,7 @@ const TYRE_CORNERS = ['FL', 'FR', 'RL', 'RR'];
 // the HUD's place (the page's Position tab): settings that move / scale the layers already there, no rebuild
 const PLACE_KEYS = ['hudX', 'hudY', 'hudScale'];
 // settings that only change what a text shows (the next tick paints it), no rebuild
-const LIVE_KEYS = ['warnOil', 'warnCoolant', 'warnBoost', 'badge', 'badgeBMW', 'gFlipLat', 'gFlipLong', 'gRange', 'gTrail', 'engineNm', 'engineKw'];
+const LIVE_KEYS = ['warnOil', 'warnCoolant', 'warnBoost', 'badge', 'badgeBMW', 'gFlipLat', 'gFlipLong', 'gRange', 'gTrail', 'engineNm', 'engineKw', 'labelLang'];
 // g (after cauliflowermossgrape's G-Force, MIT, idea only): a sample over G_BAD is a bad reading, not a corner;
 // the rest are averaged over G_AVG_MS so kerbs and potholes don't throw the dot about
 const G_BAD = 3;
@@ -1108,7 +1108,7 @@ class HudApp {
                 if (typeof this.ownDash.picked === 'function') this._guard('own dashboard', () => this.ownDash.picked(key));
             }
             if (PLACE_KEYS.indexOf(key) >= 0) { if (!this.placeHold) this._guard('place', () => this._place()); }
-            else if (LIVE_KEYS.indexOf(key) >= 0) this.widgets.forEach((x) => { x.last = null; });
+            else if (LIVE_KEYS.indexOf(key) >= 0) this.widgets.forEach((x) => { x.last = null; x.nextCheck = 0; });
             else if (key === 'autoStart') { /* read by main.js at the next start only */ }
             else if (typeof key === 'string' && key.indexOf('cams') === 0) { /* 0.33.0: the cameras' model reads them (cams_show.js): no rebuild */ }
             else if (key === 'stockEdge' || key === 'stockSmooth') { if (this.stock) this.stock.moved(); }      // 0.41.0: the outline moves (0.44.0: the map is enlarged smoothly or not), nothing is made anew
@@ -3654,7 +3654,7 @@ class HudApp {
         }
         if (tok.indexOf('tyreP:') === 0) { const v = this._tyre('p', tok.slice(6)); return isNum(v) ? (usP ? fix(v * 14.5038, 0) : fix(v, 1)) : '--'; }
         if (tok.indexOf('tyreT:') === 0) { const v = this._tyre('t', tok.slice(6)); return isNum(v) ? String(Math.round(usT ? v * 9 / 5 + 32 : v)) : '--'; }
-        if (tok.indexOf('gBall:') === 0) { const GB = gBallLib(); return this.gCorners && GB ? GB.word(tok.slice(6), this.gBest, this.gCorners) : ''; }   // 0.34.0: Track's G-ball box
+        if (tok.indexOf('gBall:') === 0) { const GB = gBallLib(); return this.gCorners && GB ? GB.word(tok.slice(6), this.gBest, this.gCorners, hudWords.fixed(this)) : ''; }   // 0.34.0: Track's G-ball box
         switch (tok) {
             case 'u:pressure': return usP ? 'psi' : 'bar';
             case 'intake': { const v = this._raw('intake'); return fix(isNum(v) ? (usT ? v * 9 / 5 + 32 : v) : v, 0); }
@@ -3686,7 +3686,7 @@ class HudApp {
             case 'holiday': return this.theme.greeting || '';
             // the theme's notification for a BMW warning (bmw_alerts.js): its header, title and line under it
             case 'alertHead': case 'alertTitle': case 'alertSub': {
-                const n = this._boxNote();
+                const n = hudWords.noteIn(this, this._boxNote());
                 return n ? n[tok === 'alertHead' ? 'head' : tok === 'alertTitle' ? 'title' : 'sub'] : '';
             }
             case 'camDist': { const l = this._limitNow(); return l ? l.dist : ''; }      // 0.39.0: beside the "limit" sign
@@ -5160,7 +5160,7 @@ class HudApp {
             if (w.camTone) role = this.camBlock ? this.camBlock.tone(role) : this._camTone(role);      // the speed over a camera's limit
             x.role = role;                            // for _relook: the colour it stands in now
             const ru = s && !sign && hudWords.on(this);      // 0.45.0: the theme's own words in Russian (hud_words.js)
-            const key = s + '|' + role + (sign ? '|' + sign + '|' + (this.nightOn ? 1 : 0) : '') + (day ? '|day' : '') + (ru ? '|ru' : '');
+            const key = s + '|' + role + (sign ? '|' + sign + '|' + (this.nightOn ? 1 : 0) : '') + (day ? '|day' : '') + (ru ? '|' + ru : '');
             if (!force && key === x.last) return;
             x.last = key; x.lastPaint = now;
             if (sign) { this._blitDiff(x, this._camTitle(w, s, role, sign)); return; }
@@ -5168,8 +5168,9 @@ class HudApp {
             // longer value than its default, a long Check Control name) or has a character the font lacks (Retro's
             // seven-segment digits have no letters, + or °), on the same baseline
             let font = w.font, offsetY = 0;
-            const pad = haloRoom(w), room = w.w - 2 * pad, said = ru ? hudWords.said(this, w.text) : null;
-            if (said) { const f = hudWords.fit(this.text, w, said, room); s = f.s; font = f.font; offsetY = f.offsetY; }     // it fits as it is: nothing below touches it
+            const pad = haloRoom(w), room = w.w - 2 * pad, said = ru ? hudWords.said(this, w.text, ru) : null;
+            if (said && ru === 'en') s = said[0];
+            else if (said) { const f = hudWords.fit(this.text, w, said, room); s = f.s; font = f.font; offsetY = f.offsetY; }     // it fits as it is: nothing below touches it
             if (w.dropTail) s = dropTail(s, w, (t) => this.text.measure(t, font, w.spacing));
             const has = (n) => { const g = this.text.loadFont(n).metrics.glyphs; return s.split('').every((ch) => ch === ' ' || g[ch]); };
             if (w.fit && (this.text.measure(s, font, w.spacing) > room || !has(font))) {
@@ -5220,7 +5221,7 @@ class HudApp {
                 tone = VERDICT[this.score.last.verdict] || this.theme.fg;
                 fresh = this.score.isNew();
             }
-            const key = s + '|' + tone + '|' + fresh;
+            const key = s + '|' + tone + '|' + fresh + (hudWords.fixed(this) === 'ru' ? '|ru' : '');
             if (!force && key === x.last) return;
             x.last = key; x.lastPaint = now;
             this._blitDiff(x, this._paintBadge(w, s, tone, fresh));
@@ -5511,7 +5512,7 @@ class HudApp {
         }
         const day = x.w.shadow && this.stock ? this.stock.day : null;
         const opts = { color: day ? day.color : color(this.theme, x.w.color || 'fg'), align: x.w.align === 'left' ? 'left' : 'right',
-            plate: x.w.plate === true ? color(this.theme, 'bg').slice(0, 3).concat([217]) : null, unitPx: x.w.unitPx };
+            plate: x.w.plate === true ? color(this.theme, 'bg').slice(0, 3).concat([217]) : null, unitPx: x.w.unitPx, lang: hudWords.fixed(this) };
         // 0.33.0: the speed camera in our own HUD's window (cams_show.js pill: only while its route is 'own'): a turn closer
         // than 300 m first, then a camera ahead within 300 m, then a turn, then the camera
         const cam = this.target === 'hud' && up && this.cams && typeof this.cams.pill === 'function' ? this.cams.pill() : null;
@@ -5548,6 +5549,9 @@ class HudApp {
 
     /** A rounded tag: fill in the tone colour (bright for a fresh grade), text centred on it. Empty text: nothing. */
     _paintBadge(w, s, tone, fresh) {
+        // the HUD's grade and cold note, and DEMO, by the setting alone: without it they are in English on any page
+        const ru = s && hudWords.fixed(this) === 'ru' ? hudWords.said(this, w.text) : null, fit = ru ? hudWords.fit(this.text, w, ru, w.w - 8) : null, face = fit ? fit.font : w.font;
+        if (fit) s = fit.s;
         const W = w.w, H = w.h, buf = Buffer.alloc(W * H * 4, 0);
         if (!s) return buf;
         const r = Math.min(6, H / 2), fillA = fresh ? 0.45 : 0.2;
@@ -5561,9 +5565,9 @@ class HudApp {
                 buf[o] = tone[0]; buf[o + 1] = tone[1]; buf[o + 2] = tone[2]; buf[o + 3] = Math.round(255 * fillA * cov);
             }
         }
-        const font = this.text.loadFont(w.font);
+        const font = this.text.loadFont(face);
         const ty = Math.round((H - font.metrics.cellHeight) / 2);
-        const m = this.text.mask(W, H, s, { font: w.font, align: 'center', spacing: w.spacing, offsetY: ty });
+        const m = this.text.mask(W, H, s, { font: face, align: 'center', spacing: w.spacing, offsetY: ty });
         const tc = fresh ? this.theme.fg : tone;
         for (let i = 0; i < m.length; i++) {
             if (!m[i]) continue;

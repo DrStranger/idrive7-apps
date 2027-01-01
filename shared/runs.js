@@ -85,6 +85,7 @@ const RAW_NONE = 65535;
 const TARGET = Object.freeze({ '0-100': RUN.TO['0-100'], '80-120': RUN.TO['80-120'], '0-60mph': US_KMH });
 const MIN_S = Object.freeze({ '0-100': RUN.MIN_S['0-100'], '80-120': RUN.MIN_S['80-120'], '0-60mph': RUN.MIN_S['0-100'] });
 const HEAD = Object.freeze({ '0-100': 'РАЗГОН 0-100', '80-120': 'РАЗГОН 80-120', '0-60mph': 'РАЗГОН 0-60 MPH' });
+const HEAD_EN = Object.freeze({ '0-100': '0-100 RUN', '80-120': '80-120 RUN', '0-60mph': '0-60 MPH RUN' });
 const HUD_KIND = Object.freeze({ '0-100': '0-100', '80-120': '80-120', '0-60mph': '0-60' });
 const MODE_WORD = Object.freeze({ sport: 'SPORT', comfort: 'COMFORT', eco: 'ECO PRO' });
 const QUIET = { info() {}, warn() {}, error() {}, debug() {} };
@@ -235,17 +236,20 @@ class Runs {
         if (this.timer) { try { this.clearTimeout(this.timer); } catch (e) { /* gone */ } this.timer = null; }
     }
 
-    /** The card's words in the cluster's warnings box (bmw_alerts.js own): { kind: 'run', red, tone, head, title, sub }. */
+    /** The card's words in the cluster's warnings box (bmw_alerts.js own): { kind: 'run', red, tone, head, title, sub, en: the last three in English }. */
     static noteRu(c) {
         if (!c || !HEAD[c.k] || !isNum(c.t)) return null;
         const sec = (t) => (t < 10 ? t.toFixed(2) : t.toFixed(1)).replace('.', ',') + ' с';
-        const w = MODE_WORD[c.bucket];
+        const secEn = (t) => (t < 10 ? t.toFixed(2) : t.toFixed(1)) + ' s';
+        const w = MODE_WORD[c.bucket], best = (s) => (w ? s + ' in ' + w : s);
+        const subEn = c.q !== 'ok' ? 'Not exact: the speed comes too seldom' : c.best === 'new' ? best('New best') + (isNum(c.prev) ? ' · was ' + secEn(c.prev) : '')
+            : c.best === 'first' ? best('First run') : best('Best') + (isNum(c.prev) ? ': ' + secEn(c.prev) : '');
         let sub;
         if (c.q !== 'ok') sub = 'Неточно: скорость приходит редко';
         else if (c.best === 'new') sub = (w ? 'Рекорд в ' + w : 'Рекорд') + (isNum(c.prev) ? ' · было ' + sec(c.prev) : '');
         else if (c.best === 'first') sub = w ? 'Первый замер в ' + w : 'Первый замер';
         else sub = (w ? 'Лучший в ' + w : 'Лучший') + (isNum(c.prev) ? ': ' + sec(c.prev) : '');
-        return { kind: 'run', red: false, tone: c.q === 'ok' && c.best === 'new' ? 'record' : 'run', head: HEAD[c.k], title: sec(c.t), sub };
+        return { kind: 'run', red: false, tone: c.q === 'ok' && c.best === 'new' ? 'record' : 'run', head: HEAD[c.k], title: sec(c.t), sub, en: { head: HEAD_EN[c.k], title: secEn(c.t), sub: subEn } };
     }
 
     /** The card's line on the HUD ("0-100 4.93 · NEW BEST"), '' for none. */

@@ -15,6 +15,8 @@ previews.js inflates them.
     # only the layouts named (ids, comma-separated): only their pictures are shot and written, the rest stay as they are
     python3 -I tools/previews.py hud 8078 auto
     python3 -I tools/previews.py hud@480x240 8078 auto
+    # ... with Russian words (0.46.0), what differs alone: <layout>.ru.json beside the picture, which stays as it is
+    uv run -q --with pillow python -I tools/previews.py labels panel 8078 [layout,...]
     # the drawn pictures (DRAWN: nothing of ours to shoot): no bench, no Chrome
     uv run -q --with pillow python -I tools/previews.py drawn
 
@@ -46,7 +48,7 @@ import time
 import urllib.request
 import zlib
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 APP = 'cat_clusters'
@@ -63,7 +65,7 @@ SKIP = {'off', 'grid', 'mapcal', 'wincal', 'bmwdials'}           # calibration l
 # the units every picture shows (the app's shared settings, no engine prefix): km/h, °C and bar, as the car is set
 UNITS = {'units': 'metric', 'tempUnits': 'speed', 'pressureUnits': 'speed', 'powerUnits': 'speed'}
 # ... and the language of the themes' own words (0.45.0: they follow the page's): one picture for both languages, in English
-LANG = {'uiLanguage': 'en'}
+LANG = {'uiLanguage': 'en', 'labelLang': 'en'}
 # the values every picture shows: 3rd gear at 4200 rpm, 98 km/h, warm engine, a little boost, braking into a left turn
 SIGNALS = {'rpm': 4200, 'speed': 98, 'gear': 3, 'oil': 95, 'coolant': 90, 'boost': 1.1, 'torque': 290,
            'fuelL': 38, 'range': 310, 'ambient': 18, 'tyreP': 2.4, 'tyreT': 30, 'gLat': 0.42, 'gLong': -0.3,
@@ -146,6 +148,36 @@ def pack(img, size, step=1):
         im = im.point(lambda v: min(255, (v + step // 2) // step * step))
     im = im.convert('RGBA')
     return {'w': size[0], 'h': size[1], 'z': base64.b64encode(zlib.compress(im.tobytes(), 9)).decode()}
+
+
+def unpack(p):
+    return Image.frombytes('RGBA', (p['w'], p['h']), zlib.decompress(base64.b64decode(p['z'])))
+
+
+def russian(engine, name, en, ru):
+    """The picture of `name` in Russian, as what differs from the packed English one: where the two fresh shots differ (the words) the Russian
+    shot's pixels, where they do not the picture as it is. { big, small[, full]: { w, h, m, c } } (shared/previews.js), m: a bit a pixel, lowest
+    first, set where a pixel is other; c: those pixels' RGB in turn, on the HUD in steps of 16 (black is black; the cluster's are in 8 already).
+    None when there is no word of ours in the picture."""
+    kept = json.load(open(os.path.join(ROOT, 'apps', APP, engine, 'previews', name + '.json')))
+    deflated = lambda b: base64.b64encode(zlib.compress(bytes(b), 9)).decode()
+    out, words = {}, 0
+    for k in en:
+        old, a, b = unpack(kept[k]).convert('RGB'), unpack(en[k]).convert('RGB'), unpack(ru[k]).convert('RGB')
+        near = ImageChops.difference(a, b).convert('L').point(lambda v: 255 if v > 12 else 0).filter(ImageFilter.MaxFilter(5)).tobytes()
+        if engine == 'hud':
+            b = b.point(lambda v: min(255, (v + 8) // 16 * 16))
+        was, now = old.tobytes(), b.tobytes()
+        bits, colours = bytearray((len(near) + 7) // 8), bytearray()
+        for i, n in enumerate(near):
+            if n and was[i * 3:i * 3 + 3] != now[i * 3:i * 3 + 3]:
+                bits[i >> 3] |= 1 << (i & 7)
+                colours += now[i * 3:i * 3 + 3]
+        words += len(colours)
+        drift = ImageChops.difference(old, a).convert('L').point(lambda v: 255 if v > 60 else 0).histogram()[255]
+        out[k] = {'w': kept[k]['w'], 'h': kept[k]['h'], 'm': deflated(bits), 'c': deflated(colours)}
+        print('    %s %s: %d of %d px are other words; %d px of the English shot are not as in the kept picture' % (name, k, len(colours) // 3, len(near), drift))
+    return out if words else None
 
 
 def write(engine, out):
@@ -280,6 +312,9 @@ def has_else(engine, name):
 def main():
     if sys.argv[1:] == ['drawn']:
         return drawn()
+    labels = sys.argv[1:2] == ['labels']
+    if labels:
+        del sys.argv[1]
     if len(sys.argv) not in (3, 4) or sys.argv[1] not in PREFIX:
         raise SystemExit('usage: previews.py <%s> <bench port> [layout,layout,...], or previews.py drawn' % '|'.join(sorted(PREFIX)))
     target, port = sys.argv[1], int(sys.argv[2])
@@ -347,6 +382,11 @@ def main():
                 waited = True
             png = os.path.join(raw, name + '.png')
             shot(port, sz['src'], engine, png, phone, under)
+            if labels:
+                post(port, '/setting', {'key': 'labelLang', 'value': 'ru'})
+                time.sleep(3)
+                shot(port, sz['src'], engine, png[:-4] + '.ru.png', phone, under)
+                post(port, '/setting', {'key': 'labelLang', 'value': 'en'})
             if phone:
                 post(port, '/api/toggles', {'map': False, 'night': False})
             whole = Image.open(png).convert('RGB')
@@ -355,6 +395,16 @@ def main():
             out[name + suffix] = {'units': UNITS['units'], 'big': pack(img, sz['big'], step), 'small': pack(img, sz['small'], step)}
             if 'full' in sz:         # the whole HUD, the layout unmoved (the page's Position tab)
                 out[name + suffix]['full'] = pack(whole, sz['full'])
+            if labels:
+                fresh = out.pop(name + suffix)
+                there = Image.open(png[:-4] + '.ru.png').convert('RGB')
+                other = {'big': pack(there.crop(sz['crop']), sz['big'], step), 'small': pack(there.crop(sz['crop']), sz['small'], step)}
+                if 'full' in sz:
+                    other['full'] = pack(there, sz['full'])
+                words = russian(engine, name + suffix, {k: fresh[k] for k in other}, other)
+                if words:
+                    out[name + suffix + '.ru'] = words          # a picture with no word of ours in it (figures alone) needs none
+                continue
             print('  %s: %s' % (name + suffix, ', '.join('%s %d KB' % (k, len(v['z']) // 1024) for k, v in out[name + suffix].items() if k != 'units')))
     finally:
         if was:

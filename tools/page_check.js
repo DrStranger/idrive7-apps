@@ -1914,6 +1914,46 @@ async function languageSwitch() {
     i18n.forceLanguage(null);
 }
 
+/* ---------------- 0.46.0: the language of the words on the displays ---------------- */
+
+async function labelSwitch() {
+    for (const q of [{ lang: 'ru', row: 'Надписи на приборах и HUD', same: 'Как у страницы', note: /слова сейчас русские, на HUD английские/, fixed: /остаются на языке машины/ },
+        { lang: 'en', row: 'Labels on the displays', same: 'Same as the page', note: /words are English; warnings and some notes/, fixed: /stay in the car's language/ }]) {
+        i18n.forceLanguage(null);
+        const w = await makeWorld({ name: 'labels', lang: q.lang });
+        if (!w.page) return;
+        let s = await open(w, 'p8');
+        const say = (x) => clip(x.texts.map((t) => t.s).join(' / ')), all = (x) => x.texts.map((t) => t.s).join(' ');
+        const i = s.keys.indexOf('set:labelLang');
+        ok(i > 0 && s.keys[i - 1] === 'set:uiLanguage' && s.texts.some((t) => t.s === q.row) && s.texts.some((t) => t.s === q.same) && q.note.test(all(s)),
+            q.lang + ' the labels: the row right under the page\'s language, "' + q.same + '" at first, and what that means', s.keys.join(' ') + ' | ' + say(s));
+        if (i < 0) continue;
+        s = await pressKey(w, s, 'set:labelLang');
+        ok([q.same, 'Русский', 'English'].every((x) => s.texts.some((t) => t.s === x)), q.lang + ' the labels: the list has its three choices', say(s));
+        checkFrame(s, { view: 'p8', state: 'labels pick' });
+        const other = q.lang === 'ru' ? 'English' : 'Русский', k0 = i18n.getLanguage();
+        s = await press(w, s, other);
+        s = await open(w, 'p8');
+        ok(w.store.get('labelLang') === (q.lang === 'ru' ? 'en' : 'ru') && i18n.getLanguage() === k0 && s.texts.some((t) => t.s === other) && q.fixed.test(all(s)) && !q.note.test(all(s)),
+            q.lang + ' the labels: a press on ' + other + ' is kept and shown, the page stays in its language', w.store.get('labelLang') + ' ' + i18n.getLanguage() + ' ' + say(s));
+        checkFrame(s, { view: 'p8', state: 'labels ' + other });
+        const f = await open(await makeWorld({ name: 'labels F40', lang: q.lang, hud: '480x240' }), 'p8'), at = (x) => f.texts.filter((t) => x.test(t.s)).map((t) => t.y);
+        const line = f.texts.map((t) => t.s).join(' ').match(q.note), low = Math.max.apply(null, f.texts.map((t) => t.y));
+        ok(at(/F40/).length && line && low <= 556, q.lang + ' the labels: with the F40\'s question open the sentence is whole on the page too', 'lowest text at ' + low + ', F40 ' + at(/F40/).length + ', ' + !!line);
+    }
+    // the themes' pictures have the words that will be drawn: Russian ones only when chosen, else the same picture as before
+    const previews = require(path.join(SHARED, 'previews.js')), miss = [], same = [];
+    ['panel', 'hud'].forEach((t) => fs.readdirSync(path.join(APP, t, 'previews')).filter((f) => !/\.ru\.json$/.test(f) && !/^(bmw_map|stockmap)/.test(f)).forEach((f) => {
+        const n = f.slice(0, -5), size = t === 'hud' ? 'full' : 'big', a = previews.get(n, size, t), b = previews.get(n, size, t, 'en'), c = previews.get(n, size, t, 'ru');
+        // a picture of figures alone has no word of ours: nothing to put into Russian (tools/previews.py labels wrote none)
+        const bare = t === 'hud' ? /^(daily|auto|sport|minimal|shiftonly|mview)(@|$)/.test(n) : n === 'bigmap';
+        if (fs.existsSync(path.join(APP, t, 'previews', n + '.ru.json')) === bare) miss.push(t + '/' + n);
+        if (!a || a.id !== b.id || a.id === c.id || a.w !== c.w || a.h !== c.h) same.push(t + '/' + n);
+    }));
+    ok(!miss.length && !same.length, 'the labels: every theme\'s picture has one with Russian words, and no other choice changes the picture', miss.concat(same).join(' '));
+    i18n.forceLanguage(null);
+}
+
 /* ---------------- check 10: the dictionary ---------------- */
 
 function dictionary(PT) {
@@ -4139,8 +4179,8 @@ async function newsChecks() {
         ru.forEach((n) => all(n).forEach((t) => { if (/«(Проверки|Подробности для разработчика|Разработчик|Общее|Сигналы|Калибровка)»|сфотографируйте/.test(t)) bad.push(n.v + ': ' + t); }));
         // 0.46: quiet while Faults works (no promise: not tried in a car), what pauses for it and until when; what to do parked
         const c = ru.find((x) => x.v === '0.46');
-        if (!c || c.items.length !== 3 || c.todo.length !== 1) bad.push('0.46: ' + (c ? c.items.length + ' lines, ' + c.todo.length + ' to do' : 'none'));
-        else if (!/^Cat Clusters молчит, пока работают «Ошибки»$/.test(c.head) || !/^«Ошибки» должны реже получать отказ/.test(c.items[0][0]) || !/^Мотор заглушен/.test(c.items[0][1]) || !/прочерк$/.test(c.items[1][0]) || !/^Вернутся через 6 минут после последнего открытия/.test(c.items[1][1]) || !/ещё не проверено/.test(c.items[2][1]) || !/^На стоянке, с заглушенным мотором/.test(c.todo[0])) bad.push('0.46, what: ' + all(c).join(' / '));
+        if (!c || c.items.length !== 4 || c.todo.length !== 1) bad.push('0.46: ' + (c ? c.items.length + ' lines, ' + c.todo.length + ' to do' : 'none'));
+        else if (!/^Cat Clusters молчит, пока работают «Ошибки»$/.test(c.head) || !/^«Ошибки» должны реже получать отказ/.test(c.items[0][0]) || !/^Мотор заглушен/.test(c.items[0][1]) || !/прочерк$/.test(c.items[1][0]) || !/^Вернутся через 6 минут после последнего открытия/.test(c.items[1][1]) || !/^Надписи на приборах и HUD можно сделать русскими или английскими/.test(c.items[2][0]) || !/Машина и единицы» › «Надписи на приборах и HUD»$/.test(c.items[2][1]) || !/ещё не проверено/.test(c.items[3][1]) || !/^На стоянке, с заглушенным мотором/.test(c.todo[0])) bad.push('0.46, what: ' + all(c).join(' / '));
         // 0.45.2: what stops the drive and what it does then, that the theme stays, not tried yet, one trial at a time
         const g = ru.find((x) => x.v === '0.45.2');
         if (!g || g.items.length !== 4 || g.todo.length !== 1) bad.push('0.45.2: ' + (g ? g.items.length + ' lines, ' + g.todo.length + ' to do' : 'none'));
@@ -5384,6 +5424,7 @@ async function main() {
     try { await migration(); } catch (e) { fail('check 11', e.stack.split('\n').slice(0, 3).join(' | ')); }
     try { await calibrationKeys(); } catch (e) { fail('calibration', e.stack.split('\n').slice(0, 3).join(' | ')); }
     try { await languageSwitch(); } catch (e) { fail('the page language', e.stack.split('\n').slice(0, 3).join(' | ')); }
+    try { await labelSwitch(); } catch (e) { fail('the labels', e.stack.split('\n').slice(0, 3).join(' | ')); }
     try { await demoButtons(); } catch (e) { fail('Демо', e.stack.split('\n').slice(0, 3).join(' | ')); }
     try { await recorderPage(); } catch (e) { fail('Самописец', e.stack.split('\n').slice(0, 3).join(' | ')); }
     try { await recorderDocs(); } catch (e) { fail('Самописец docs', e.stack.split('\n').slice(0, 3).join(' | ')); }
@@ -5748,8 +5789,9 @@ async function packageLists() {
     // PK6 (0.41.0): the package as the Store makes it, in a folder of its own, with a stand-in of BMW's SDK (it is not in the repository and weighs next to
     // nothing). The limits are ours: a car downloads this at every update, so what makes it grow is to be seen. 0.40.0 was 5279 and 5236; a picture of a theme
     // is 60 to 100, a font 20 to 60. Raise them only knowing what for. 0.45.0: down from 5400 and 5350, though the drive modes, the map themes' scales and the
-    // Russian words came: the cluster themes' pictures in steps of 8 a colour are half of what they were, and the package is about 4950 and 4910
-    const LIMIT = { mgu: 5100, tgz: 5050 }, tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'page_check-package-'));
+    // Russian words came: the cluster themes' pictures in steps of 8 a colour are half of what they were, and the package is about 4950 and 4910.
+    // 0.46.0: up from 5100 and 5050: the themes' pictures with Russian words (190, only the pixels that differ); the package is 5255 and 5211
+    const LIMIT = { mgu: 5300, tgz: 5250 }, tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'page_check-package-'));
     const make = ['import os, sys', 'sys.dont_write_bytecode = True', 'root, tmp = sys.argv[1], sys.argv[2]', 'sys.path.insert(0, os.path.join(root, "kit", "tools"))', 'import build',
         'build.DIST, build.SDK = os.path.join(tmp, "dist"), os.path.join(tmp, "sdk")', 'os.makedirs(build.SDK)',
         'open(os.path.join(build.SDK, "index.js"), "w").write("\\n")', 'open(os.path.join(build.SDK, "package.json"), "w").write("{\\"name\\":\\"oap-sdk\\",\\"version\\":\\"24.0.0\\"}")',

@@ -50,6 +50,7 @@ const NEWS = [
         items: () => [
             [L('Faults should be turned away less often when it reads and erases'), L('With the engine off, Cat Clusters asks the car nothing while Faults works')],
             [L('Some temperatures and pressures show a dash then'), L('They come back 6 minutes after the last opening, reading or erasing there, or once the engine starts')],
+            [L('The words on the cluster and the HUD can be in Russian or in English, whatever the page speaks'), menu('More', 'Car and units', 'Labels on the displays')],
             [L('If a part of a trip is lost, Recorder says so and why'), L('Not tried in a car yet')],
         ],
         todo: () => [

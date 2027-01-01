@@ -70,8 +70,8 @@ const SCRIPT = [
     ['wheel', 29500, 34000, { trafficJamAssist: { steeringWheel: 'LDM_STW_RED' } }],
     ['evade', 35500, 40000, { trafficJamAssist: { staESA: 'LDM_ESA_WARNING_ON' } }],
     ['takeover', 41500, 46000, { ldmSymColor: 'LDM_CRITICAL' }],
-    ['ccAmber', 47500, 52500, { cc: { name: 'Давление в шинах', red: false }, more: 0 }],
-    ['ccRed', 52500, 58000, { cc: { name: 'Давление масла двигателя', red: true }, more: 1 }],
+    ['ccAmber', 47500, 52500, { cc: { name: 'Давление в шинах', en: 'Tyre pressure', red: false }, more: 0 }],
+    ['ccRed', 52500, 58000, { cc: { name: 'Давление масла двигателя', en: 'Engine oil pressure', red: true }, more: 1 }],
 ];
 const SHOW_MS = 59000;
 
