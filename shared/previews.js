@@ -11,6 +11,7 @@
  * (hud_words.js): { big, small[, full]: { w, h, m, c } }, m = a bit a pixel (lowest first) that is set where the pixel is another one, c = those
  * pixels' RGB in turn, both deflated: only the words differ, so it takes little room.
  */
+const zlib = require('zlib');
 const hudData = require('./hud_data');
 const rec = require('./kit/record');
 const pixels = require('./preview_px');
