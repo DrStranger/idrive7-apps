@@ -11,6 +11,7 @@
  *   rec.start();                            // after the engines' start
  *   process.on('exit', (code) => rec.stop(code));   // the open segment, written synchronously
  *   rec.view(); rec.onChange(fn);           // the page (shared/page_recorder.js; the shape: view() below)
+ *   rec.clearLost();                        // 0.46.0: he has read what was lost
  *   rec.setHost(text); rec.forget(); rec.reconnect(); rec.sendNow(); rec.wipe(); rec.pageOpen(bool); rec.carId; rec.store
  *   rec.addRun(run);                        // a finished run (shared/runs.js, main.js runs.onRun): meta.runs
  *   rec.setTurnSource(fn);                  // 0.36: fn() -> the route's next turn (waze.js turnNow()) or null, read each
@@ -68,6 +69,9 @@
  * warning. Its m0 may lie in an earlier segment of the same boot: the receiver matches runs by mono_ms. Off, or no trip
  * open: nothing is kept. addRun never throws, writes nothing, and is quick.
  *
+ * A trip that is cut off (0.46.0): the store is told of a trip's start (a mark on the flash), and every KEEP_MS the open segment's rows go to a file of ours in
+ * /dev/shm (rec_store.js keep(), rec_keep.js): a death of the app takes the last seconds, a loss of power the last minute at most, and both are counted.
+ *
  * Privacy: no coordinate, place name, server key, server.json or request header ever reaches a log line, the view or
  * the page; the log gets shapes and counts (rec_signals.js), and process.versions once.
  * Every handler, hook and timer body sits in a try: an uncaught throw ends the app, and on the car that wipes data/.
@@ -101,6 +105,7 @@ const RATES_MS = 60000;
 const CPU_MS = 600000;
 const LOG_EVERY_MS = 600000;
 const SEEK_MS = 1000;             // the Wi-Fi search hears how the car stands (0.37)
+const KEEP_MS = 3000;             // the open piece's rows go where a death of this app leaves them (rec_store.js keep)
 const CHANGE_MS = 1000;           // onChange at most once a second
 const COLS = F.LEAD_COLS.length + F.COLUMNS.length;
 const UP_STATES = ['none', 'noserver', 'offline', 'hotspot', 'notrouted', 'clock', 'dns', 'tls', 'pairing', 'refused', 'sending', 'idle', 'retry', 'full'];
@@ -154,7 +159,7 @@ class TripRecorder {
             const version = typeof spec.version === 'string' && /^[0-9A-Za-z.+-]{1,32}$/.test(spec.version) ? spec.version : '0';
             const cfg = (spec.config && spec.config.recorder) || {};
             const cap = intIn(cfg.capBytes, RecStore.MIN_CAP, 1e10) || RecStore.DEFAULT_CAP;
-            const store = o.store || new RecStore({ dataDir: dataDir || '.', capBytes: cap, version, log, fs: o.fs });
+            const store = o.store || new RecStore({ dataDir: dataDir || '.', capBytes: cap, version, log, fs: o.fs, id: typeof spec.id === 'string' ? spec.id : undefined });
             out.store = store;
             // no data folder: nothing is ever written, so nothing to send either (server.json would land in the cwd)
             if (typeof o.Uploader === 'function' && diskOk) {
@@ -226,7 +231,6 @@ class TripRecorder {
         this.jump = null;                 // the jump watch: { off, tick, upVal, upMono, upWall, upAt }
         this.prov = {};                   // a trip provider gone: iface -> { lostAt, cut, done }
         this.provCutAt = -Infinity;
-        this.lostMark = 0;                // the store's lostSegs at the trip's start (view().full)
         this.storeOn = false;
         this.poller = null;               // hud.js's DidPoller (hooks.poll): woken at each trip's start
         this.listeners = [];
@@ -416,6 +420,11 @@ class TripRecorder {
         } catch (e) { this._err('sendNow', e); }
     }
 
+    /** «Понятно» under the line of what was lost. -> Promise of true when that is kept. */
+    clearLost() {
+        try { if (typeof this.store.clearLost !== 'function') return Promise.resolve(false); return Promise.resolve(this.store.clearLost()).then((ok) => { this._changed(); return ok === true; }, (e) => { this._err('clearLost', e); return false; }); } catch (e) { this._err('clearLost', e); return Promise.resolve(false); }
+    }
+
     /** «Стереть всё»: the open segment's rows are dropped (the trip goes on), then everything on the flash. */
     wipe() {
         try {
@@ -423,7 +432,6 @@ class TripRecorder {
             this.sig.takeUpd();
             if (!this.storeOn) return Promise.resolve({ ok: true, error: null });      // nothing on the flash
             return Promise.resolve(this.store.wipe()).then((r) => {
-                this.lostMark = 0;
                 this._changed();
                 return r && typeof r === 'object' ? { ok: r.ok === true, error: r.ok === true ? null : r.error || 'write' } : { ok: false, error: 'write' };
             }, (e) => { this._err('wipe', e); return { ok: false, error: 'write' }; });
@@ -440,7 +448,7 @@ class TripRecorder {
     /**
      * What the page shows: { started, on, autoStart, rec: 'off'|'wait'|'rec'|'error', why, full, trip: null|{ id,
      * startUtc, secs }, gps: 'ok'|'none'|'unknown', watch: null|'hung'|'skipped' (the GPS watch breaker: the developer
-     * line), store: { bytes, cap, trips, segs, unsentSegs, unsentBytes, lostSegs, erasedTrips, erasedSegs, lastSentAt }, up: { state, host, url,
+     * line), store: { bytes, cap, trips, segs, unsentSegs, unsentBytes, lostSegs, badSegs, pending, erasedTrips, erasedSegs, lost, lastSentAt }, up: { state, host, url,
      * paired, why, code, sent, total, http, lastAt, nextMs }, wifi: null | { state, saved, can } (shared/wifi_seek.js) }. A new object each time. Never a coordinate, a key or a
      * header. Never throws.
      */
@@ -449,7 +457,6 @@ class TripRecorder {
             const st = this.store.stats();
             const on = !!this.on && !this.broken;
             const rec = !on ? 'off' : st.state === 'error' ? 'error' : this.trip ? 'rec' : 'wait';
-            if (st.lostSegs < this.lostMark) this.lostMark = st.lostSegs;
             const t = this.mono();
             return {
                 started: !this.broken,
@@ -457,19 +464,19 @@ class TripRecorder {
                 autoStart: this._setting('autoStart') !== false,
                 rec,
                 why: rec === 'error' ? (st.why === 'no_space' ? 'no_space' : 'write') : null,
-                full: st.lostSegs > this.lostMark,
+                full: st.full === true,
                 trip: this.trip ? { id: this.trip.id, startUtc: this.trip.startUtc, secs: Math.max(0, Math.floor((t - this.trip.startMono) / 1000)) } : null,
                 gps: this._gps(t),
                 watch: this.sig.newHung ? 'hung' : this.newSkipped ? 'skipped' : null,
                 store: { bytes: st.bytes, cap: st.cap, trips: st.trips, segs: st.segs, unsentSegs: st.unsentSegs, unsentBytes: st.unsentBytes,
-                    lostSegs: st.lostSegs, erasedTrips: st.erasedTrips || 0, erasedSegs: st.erasedSegs || 0, lastSentAt: st.lastSentAt },
+                    lostSegs: st.lostSegs, badSegs: st.badSegs || 0, pending: st.pending || 0, erasedTrips: st.erasedTrips || 0, erasedSegs: st.erasedSegs || 0, lost: st.lost || null, lastSentAt: st.lastSentAt },
                 up: this._upView(),
                 wifi: this._wifiView(),
             };
         } catch (e) {
             this._err('view', e);
             return { started: false, on: false, autoStart: true, rec: 'off', why: null, full: false, trip: null, gps: 'unknown', watch: null,
-                store: { bytes: 0, cap: 0, trips: 0, segs: 0, unsentSegs: 0, unsentBytes: 0, lostSegs: 0, erasedTrips: 0, erasedSegs: 0, lastSentAt: null }, up: this._upNone(), wifi: null };
+                store: { bytes: 0, cap: 0, trips: 0, segs: 0, unsentSegs: 0, unsentBytes: 0, lostSegs: 0, badSegs: 0, pending: 0, erasedTrips: 0, erasedSegs: 0, lost: null, lastSentAt: null }, up: this._upNone(), wifi: null };
         }
     }
 
@@ -524,7 +531,6 @@ class TripRecorder {
         this.jump = null;
         this.prov = {};
         this.sig.avail = {};
-        this.lostMark = this._lostSegs();
         if (runtime) { this.sig.clearAll(); this.sig.takeUpd(); this._replay('on'); }
         this._arm();
         this.sig.watchNew();
@@ -571,8 +577,6 @@ class TripRecorder {
         this.prov = {};
         try { if (this.seek) this.seek.leave(); } catch (e) { this._err('seek', e); }
     }
-
-    _lostSegs() { try { return this.store.stats().lostSegs || 0; } catch (e) { return 0; } }
 
     /* ---------------- the GPS watch breaker ---------------- */
 
@@ -787,7 +791,7 @@ class TripRecorder {
         try { hex = String(this.random(6)); } catch (e) { hex = ''; }
         const id = F.tripId(wall, clockOk, hex);
         this.trip = { id, seq: 0, startMono: t, startUtc: clockOk ? Math.round(wall) : null, offSince: null, segs: 0 };
-        this.lostMark = this._lostSegs();
+        this._tell('tripOpen', id, this.trip.startUtc);
         // (the fresh bits and update counts are not cleared here: they started again at the last tick without a trip)
         this.sig.takeMinute();
         this.ratesAt = t;
@@ -805,7 +809,7 @@ class TripRecorder {
         // the trip's last segment says final, and a segment is never empty: one row at the end when a cut just closed one
         if (!this.seg) this._row(t, wall);
         const s = this._closeSeg(why, true);
-        if (s) this._add(s);
+        if (s) this._add(s); else this._tell('tripNone', trip.id);
         this._say('info', 'rec: trip ' + trip.id + ' ended (' + why + '), ' + trip.segs + ' segment' + (trip.segs === 1 ? '' : 's') + ', ' +
             Math.round((t - trip.startMono) / 1000) + ' s');
         this.trip = null;
@@ -818,7 +822,7 @@ class TripRecorder {
     _openSeg(t, wall) {
         const clockOk = isNum(wall) && wall >= F.CLOCK_FLOOR_MS;
         this.seg = { seq: this.trip.seq++, mono0: null, mono1: null, off: clockOk ? Math.round(wall - Math.floor(t)) : null,
-            clock: clockOk ? 'ok' : 'unset', tz: this._tzMin(wall), lines: [] };
+            clock: clockOk ? 'ok' : 'unset', tz: this._tzMin(wall), lines: [], kept: t };
         return this.seg;
     }
 
@@ -831,11 +835,31 @@ class TripRecorder {
         seg.lines.push(F.rowLine(seg.off === null ? null : m + seg.off, m, this.sig.takeFresh(), this.sig.cell));
         if (seg.mono0 === null) seg.mono0 = m;
         seg.mono1 = m;
+        if (t - seg.kept >= KEEP_MS) this._keep(t);
+    }
+
+    /** The open piece's rows so far to where a death of this app leaves them. */
+    _keep(t) {
+        const seg = this.seg;
+        if (!seg || !seg.lines.length || !this.trip) return;
+        seg.kept = t;
+        this._tell('keep', this.trip.id, seg.seq, () => Object.assign(this._meta(seg), { final: false }), seg.lines);
+    }
+    /** The store's own half of it (none in a store of a check). */
+    _tell(what) {
+        try { if (this.storeOn && typeof this.store[what] === 'function') this.store[what].apply(this.store, Array.prototype.slice.call(arguments, 1)); } catch (e) { this._err(what, e); }
+    }
+    /** What is known of a segment while it is open. */
+    _meta(seg) {
+        return { v: F.VERSION, trip: this.trip.id, seq: seg.seq, app: this.version, node: process.version, boot: this.boot,
+            clock: seg.clock, off_ms: seg.off, tz_min: seg.tz, mono0: seg.mono0, cols: COLS };
     }
 
     /** The open segment as { meta, body } for the store (null for none or no row); it is closed. */
     _closeSeg(why, final) {
         const seg = this.seg;
+        // (also the rows since the last time: a closed piece waits for the flash, and its copy must be whole)
+        if (seg && seg.lines.length && this.trip) this._keep(seg.kept);
         this.seg = null;
         if (!seg || !seg.lines.length || !this.trip) return null;
         const h0 = process.hrtime();

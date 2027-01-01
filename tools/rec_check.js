@@ -18,9 +18,8 @@
  *      markSent (deleted: no sent/) / markBad (bad/, queued again after an app update); index.json; frozen metas.
  *   7. Atomic writes: tmp 'wx' 0600 -> fsync -> close -> rename, one at a time, in order, 3 waiting at most;
  *      writeFileAtomic(Sync) leaves 0600 over an old 0644 file and no tmp behind.
- *   8. The ring: never over the cap, refused segments before unsent ones, oldest first, lost counted per trip.
- *   9. The flash full (ENOSPC / EDQUOT: smaller cap, one more try, then 'no_space'; after an ENOSPC the cap comes back
- *      10 minutes on, an EDQUOT keeps it) and other write errors ('write').
+ *   8. No limit of ours erases; no room: the oldest unsent piece, one at a time, counted; refused ones never.
+ *   9. Erasing that does not help, other write errors, a count that cannot be kept, a refused piece that cannot be moved, folders that cannot be made.
  *  10. Startup: tmp/ emptied, junk dropped, the counter, stale tmp siblings of other processes.
  *  11. A process killed (SIGKILL) at each step of a write: q/ never holds a partial file; tmp/ is emptied at the next
  *      start.
@@ -734,7 +733,7 @@ async function checkAtomic() {
         '7 index.json: a hidden tmp sibling (wx, 0600) -> fsync -> rename; never opened in place');
     ok(ls(path.join(rec, 'tmp')).length === 0 && ls(rec).filter((n) => /\.tmp$/.test(n)).length === 0, '7 no tmp file left behind');
 
-    // one write at a time, in order; three wait at most, a fourth drops the oldest
+    // one write at a time, in order; ten wait at most, then the oldest is let go of, counted
     const hold = [];
     let busy = 0, maxBusy = 0;
     const w2 = wrapFs({
@@ -753,10 +752,10 @@ async function checkAtomic() {
     const log = quietLog();
     const s2 = new RecStore({ dataDir: d2, fs: w2, version: '0.29.0', machineIdPaths: [], log });
     await s2.start();
-    for (let i = 0; i < 6; i++) s2.add(mkSeg('t00000000000a', i, 10));
+    for (let i = 0; i < 13; i++) s2.add(mkSeg('t00000000000a', i, 10));
     await waitFor(() => hold.length === 1);
-    ok(s2.stats().pending === 4 && s2.stats().lostSegs === 2, '7 one write in progress, three waiting; the 4th and 5th drop the oldest waiting ones (lost 2)', JSON.stringify(s2.stats()));
-    ok(log.lines.some((x) => /writer is behind/.test(x)), '7 dropping a waiting segment is logged');
+    ok(s2.stats().pending === 11 && s2.stats().lostSegs === 2 && s2.stats().lost.write.p === 2, '7 one write in progress, ten waiting; two more: the oldest waiting ones are let go of and counted (2)', JSON.stringify(s2.stats()));
+    ok(log.lines.some((x) => /let go of: the flash does not take it/.test(x)), '7 that is logged');
     for (let k = 0; k < 20 && (hold.length || s2.stats().pending); k++) {
         await waitFor(() => hold.length > 0 || s2.stats().pending === 0, 500);
         while (hold.length) hold.shift()();
@@ -764,9 +763,9 @@ async function checkAtomic() {
     }
     await idle(s2);
     const seqs = s2.list().map((e) => e.seq);
-    ok(seqs.join() === '0,3,4,5' && maxBusy === 1, '7 written in order, one at a time (seq ' + seqs.join() + ', at most ' + maxBusy + ' open)');
+    ok(seqs.join() === '0,3,4,5,6,7,8,9,10,11,12' && maxBusy === 1, '7 written in order, one at a time (seq ' + seqs.join() + ', at most ' + maxBusy + ' open)');
     const lostIn = s2.list().map((e) => gunzipParse(path.join(d2, 'rec', 'q', e.name)).meta.lost);
-    ok(lostIn.join() === '0,2,2,2', '7 later segments of the trip carry lost 2', lostIn.join());
+    ok(/^0(,2){10}$/.test(lostIn.join()), '7 later segments of the trip carry lost 2', lostIn.join());
     await idle(s2);
 
     // writeFileAtomic / Sync
@@ -800,189 +799,150 @@ function du(rec) {
     return total;
 }
 
+const noSpace = (code) => Object.assign(new Error(code || 'ENOSPC'), { code: code || 'ENOSPC' });
+/** A flash of `bytes` for the pieces: a write into tmp/ that goes over them fails as on a real one. What lies there is written over in place as ever. */
+function smallFlash(rec, lim) {
+    return wrapFs({ write: (args, real, w) => (/\/tmp\/\d{8}_/.test(String(w.fdPath[args[0]])) && du(rec) + args[3] > lim.bytes ? args[args.length - 1](noSpace()) : real.apply(null, args)) });
+}
+const settled = async (s) => { for (let k = 0; k < 400 && s.stats().pending && s.stats().state === 'ok'; k++) await sleep(5); await sleep(20); };
+const opened = async (d, o) => { const s = new RecStore(Object.assign({ dataDir: d, version: '0.29.0', machineIdPaths: [], retryMs: 20 }, o)); await s.start(); return s; };
+
 async function checkRing() {
-    const d = newDir();
-    const rec = path.join(d, 'rec');
-    const CAP = 120 * 1024;
-    let worst = 0;
-    const w = wrapFs({
-        write: (args, real) => {
-            const cb = args[args.length - 1];
-            return real.apply(null, args.slice(0, -1).concat([(err, n) => { worst = Math.max(worst, du(rec) + RecStore.RESERVE); cb(err, n); }]));
-        },
-        rename: (args, real) => {
-            const cb = args[args.length - 1];
-            return real.apply(null, args.slice(0, -1).concat([(err) => { worst = Math.max(worst, du(rec) + RecStore.RESERVE); cb(err); }]));
-        }
-    });
-    const s = new RecStore({ dataDir: d, fs: w, capBytes: CAP, version: '0.29.0', machineIdPaths: [] });
-    await s.start();
-    // a few segments, then two of them refused
-    for (let i = 0; i < 4; i++) s.add(mkSeg('tAAAAAAAAAAAA', i, 120, null, 100 + i));
+    {
+        // nothing goes by a limit of ours
+        const d = newDir(), rec = path.join(d, 'rec');
+        let s = await opened(d, { capBytes: 30 * 1024 });
+        for (let i = 0; i < 24; i++) s.add(mkSeg('tAAAAAAAAAAAA', i, 120, null, 100 + i)), await idle(s);
+        ok(s.list().length === 24 && du(rec) > 400 * 1024 && s.stats().lostSegs === 0 && s.stats().full === false, '8 far over capBytes with room on the flash: nothing is erased', String(du(rec)));
+        s = await opened(d, { capBytes: 4096 });
+        ok(s.list().length === 24 && s.stats().lostSegs === 0, '8 ... nor at the next start');
+    }
+    const d = newDir(), rec = path.join(d, 'rec'), lim = { bytes: 1e9 };
+    let s = await opened(d, { fs: smallFlash(rec, lim) });
+    for (let i = 0; i < 6; i++) s.add(mkSeg('tAAAAAAAAAAAA', i, 120, null, 100 + i));
     await idle(s);
     const first = s.list();
-    const size = first[0].bytes;
     await s.markBad(first[1].name, 'x');
     await s.markBad(first[2].name, 'x');
-    ok(size > 8000 && size < 30000, '8 test segments are about ' + Math.round(size / 1024) + ' KB of gzip');
+    lim.bytes = du(rec) + 2000;
     const gone = [];
-    let prev = new Set(s.list().concat(ls(path.join(rec, 'bad')).map((n) => ({ name: n }))).map((e) => e.name));
-    let lostBBefore = -1;
-    for (let i = 0; i < 20; i++) {
-        if (i === 19) lostBBefore = gone.filter((n) => F.parseName(n).trip === 'tBBBBBBBBBBBB').length;
+    let prev = first.map((e) => e.name);
+    for (let i = 0; i < 6; i++) {
         s.add(mkSeg('tBBBBBBBBBBBB', i, 120, null, 200 + i));
         await idle(s);
-        const nowSet = new Set(s.list().map((e) => e.name).concat(ls(path.join(rec, 'bad'))));
-        prev.forEach((n) => { if (!nowSet.has(n)) gone.push(n); });
-        prev = nowSet;
-        worst = Math.max(worst, du(rec) + RecStore.RESERVE);
+        const now = s.list().map((e) => e.name).concat(ls(path.join(rec, 'bad')));
+        gone.push(prev.filter((n) => now.indexOf(n) < 0));
+        prev = now;
     }
-    ok(worst <= CAP, '8 data/rec never goes over the cap at any write step (worst ' + worst + ' of ' + CAP + ')');
-    const order = gone.slice(0, 4).map((n) => F.parseName(n));
-    ok(gone.length >= 4 && gone[0] === first[1].name && gone[1] === first[2].name && gone[2] === first[0].name && gone[3] === first[3].name,
-        '8 eviction: the refused segments first (oldest first), then the oldest unsent', JSON.stringify(order));
-    const later = gone.slice(2).map((n) => F.parseName(n).n);
-    ok(later.every((n, i) => i === 0 || n > later[i - 1]), '8 unsent segments go oldest first');
-    const st = s.stats();
-    ok(st.lostSegs === gone.length - 2 && st.lostBytes > 0 && st.badSegs === 0, '8 lost counts only unsent segments the ring dropped (' + st.lostSegs + '), not refused ones', JSON.stringify(st));
-    const metas = s.list().map((e) => gunzipParse(path.join(rec, 'q', e.name)).meta);
-    const lastB = metas.filter((m) => m.trip === 'tBBBBBBBBBBBB').pop();
-    ok(lastB && lostBBefore > 0 && lastB.lost === lostBBefore, '8 a trip\'s next segment says how many of it the ring dropped before it (' + (lastB && lastB.lost) + ')');
-    ok(s.stats().state === 'ok', '8 state stays ok while the ring turns');
+    // (made-up pieces differ by a few bytes: now and then one more must go)
+    const all = [].concat.apply([], gone), ns = all.map((n) => F.parseName(n).n);
+    ok(gone.every((g) => g.length <= 2) && all.length >= 5 && all.length <= 8 && ns.every((n, i) => i === 0 || n > ns[i - 1]), '8 no room: for each piece the oldest unsent one goes, no more than is needed', JSON.stringify(gone.map((g) => g.length)));
+    ok(ls(path.join(rec, 'bad')).length === 2 && s.stats().badSegs === 2, '8 what the server refused is never erased');
+    let st = s.stats();
+    ok(st.lost.room.p === all.length && st.lostSegs === all.length && st.lostBytes > 0 && st.lost.room.t === new Set(all.map((n) => F.parseName(n).trip)).size && st.state === 'ok' && st.full === true, '8 each is counted, as erased for room, and the state is ok', JSON.stringify(st.lost));
+    const lastB = gunzipParse(path.join(rec, 'q', s.list().pop().name)).meta, lostB = all.filter((n) => F.parseName(n).trip === 'tBBBBBBBBBBBB').length;
+    ok(lastB.trip === 'tBBBBBBBBBBBB' && lostB >= 2 && (lastB.lost === lostB || lastB.lost === lostB - gone[5].length), '8 a trip\'s next segment says how many of it were lost before it (' + lastB.lost + ')');
+    const s2 = await opened(d);
+    ok(s2.stats().lost.room.p === all.length && s2.stats().lostSegs === all.length, '8 the count is there at the next start');
+    lim.bytes = 1e9;
+    const before = s.list().length;
+    s.add(mkSeg('tBBBBBBBBBBBB', 6, 120, null, 206));
     await idle(s);
-    // a restart with a smaller cap trims to it
-    const s2 = new RecStore({ dataDir: d, capBytes: 50 * 1024, version: '0.29.0', machineIdPaths: [] });
-    await s2.start();
-    await idle(s2);
-    ok(du(rec) + RecStore.RESERVE <= 50 * 1024 && s2.list().length >= 1, '8 a restart with a smaller cap trims to it', String(du(rec)));
-    // a segment bigger than the cap: dropped, error no_space, counted
-    const d3 = newDir();
-    const s3 = new RecStore({ dataDir: d3, capBytes: 12 * 1024, version: '0.29.0', machineIdPaths: [] });
-    await s3.start();
-    s3.add(mkSeg('tCCCCCCCCCCCC', 0, 120));
-    await idle(s3);
-    ok(s3.list().length === 0 && s3.stats().state === 'error' && s3.stats().why === 'no_space' && s3.stats().lostSegs === 1 && ls(path.join(d3, 'rec', 'tmp')).length === 0,
-        '8 a segment bigger than the cap is dropped: error no_space, lost 1', JSON.stringify(s3.stats()));
-    s3.add(mkSeg('tCCCCCCCCCCCC', 1, 2));
-    await idle(s3);
-    ok(s3.list().length === 1 && s3.stats().state === 'ok' && s3.stats().why === null, '8 the next segment that fits clears the error');
+    ok(s.list().length === before + 1 && s.stats().full === false && s.stats().lostSegs === all.length, '8 room again: nothing more is erased, and «erasing» is not said any more');
+    {
+        // review 3 of Cat Link, finding 4: one piece of 7 KB without room cost 20 of 40
+        const d3 = newDir(), plan = [], w3 = wrapFs({ write: (args, real, w) => { if (/\/tmp\/\d{8}_/.test(String(w.fdPath[args[0]])) && plan.length) { const c = plan.shift(); if (c) { args[args.length - 1](noSpace(c)); return undefined; } } return real.apply(null, args); } });
+        const s3 = await opened(d3, { fs: w3 });
+        for (let i = 0; i < 40; i++) { s3.add(mkSeg('tCCCCCCCCCCCC', i, 120, null, 300 + i)); await idle(s3); }
+        plan.push('ENOSPC');
+        s3.add(mkSeg('tCCCCCCCCCCCC', 40, 40, null, 340)); await idle(s3);
+        ok(s3.stats().lostSegs === 1 && s3.list().length === 40, '8 one write without room: one piece goes, not twenty', JSON.stringify(s3.stats().lost.room));
+        plan.push('EDQUOT');
+        s3.add(mkSeg('tCCCCCCCCCCCC', 41, 40, null, 341)); await idle(s3);
+        ok(s3.stats().lostSegs === 2, '8 ... a quota is the same');
+    }
 }
 
-/* ---------------- 9. the flash full and other errors ---------------- */
+/* ---------------- 9. the flash takes nothing, and other errors ---------------- */
 
 async function checkErrors() {
-    const fail = (code) => Object.assign(new Error(code), { code });
-    const mkFs = (plan) => wrapFs({
-        write: (args, real, w) => {
-            const tmpFd = /\/tmp\/\d{8}_/.test(String(w.fdPath[args[0]]));
-            if (tmpFd && plan.length) {
-                const code = plan.shift();
-                if (code) { args[args.length - 1](fail(code)); return undefined; }
-            }
-            return real.apply(null, args);
-        }
+    const mkFs = (st) => wrapFs({
+        write: (args, real, w) => (st.code && /\/tmp\/\d{8}_/.test(String(w.fdPath[args[0]])) ? args[args.length - 1](noSpace(st.code)) : real.apply(null, args)),
+        rename: (args, real) => (st.move && /\/bad\//.test(String(args[1])) ? args[args.length - 1](noSpace(st.move)) : real.apply(null, args)),
+        open: (args, real) => (st.count && /\/lost\.[ab]$|\.lost\.[ab]\./.test(String(args[0])) ? args[args.length - 1](noSpace('EIO')) : real.apply(null, args)),
     });
     {
-        const d = newDir();
-        const plan = [];
-        const log = quietLog();
-        const s = new RecStore({ dataDir: d, fs: mkFs(plan), capBytes: 200 * 1024, minCapBytes: 30 * 1024, shrinkBytes: 20 * 1024, version: '0.29.0', machineIdPaths: [], log });
-        await s.start();
-        for (let i = 0; i < 6; i++) s.add(mkSeg('tAAAAAAAAAAAA', i, 120, null, 300 + i));
-        await idle(s);
-        const before = s.stats();
-        plan.push('ENOSPC');
-        s.add(mkSeg('tAAAAAAAAAAAA', 6, 120, null, 306));
-        await idle(s);
-        const after = s.stats();
-        const wantCap = Math.min(200 * 1024, Math.max(30 * 1024, before.bytes + RecStore.RESERVE - 20 * 1024));
-        ok(after.capEff === wantCap && after.state === 'ok' && s.list().some((e) => e.seq === 6) && after.bytes + RecStore.RESERVE <= wantCap && after.lostSegs > 0,
-            '9 ENOSPC: the cap drops to max(min, used - 1 MiB), room is made, the write is tried once more and lands', JSON.stringify([before.bytes, wantCap, after]));
-        ok(log.lines.some((x) => /the flash is full \(ENOSPC\)/.test(x)) && ls(path.join(d, 'rec', 'tmp')).length === 0, '9 ... logged; no tmp left');
-        plan.push('EDQUOT', 'ENOSPC');
-        const lost0 = s.stats().lostSegs;
-        s.add(mkSeg('tAAAAAAAAAAAA', 7, 120, null, 307));
-        await idle(s);
-        ok(s.stats().state === 'error' && s.stats().why === 'no_space' && !s.list().some((e) => e.seq === 7) && s.stats().lostSegs >= lost0 + 1 && ls(path.join(d, 'rec', 'tmp')).length === 0,
-            '9 EDQUOT then ENOSPC again: error no_space, the segment counted lost, no tmp left', JSON.stringify(s.stats()));
-        s.add(mkSeg('tAAAAAAAAAAAA', 8, 10));
-        await idle(s);
-        ok(s.stats().state === 'ok' && s.stats().why === null && s.list().some((e) => e.seq === 8), '9 the next good write clears the error');
+        const d = newDir(), rec = path.join(d, 'rec'), st = {}, log = quietLog(), s = await opened(d, { fs: mkFs(st), log });
+        for (let i = 0; i < 20; i++) { s.add(mkSeg('tAAAAAAAAAAAA', i, 120, null, 300 + i)); await idle(s); }
+        st.code = 'ENOSPC';
+        s.add(mkSeg('tAAAAAAAAAAAA', 20, 120, null, 320));
+        await settled(s); await sleep(200);
+        const a = s.stats();
+        ok(a.state === 'error' && a.why === 'no_space' && a.pending === 1 && a.lost.room.p <= 2 && a.lost.full.p === 0, '9 erasing does not help: two at most go for it, the new piece waits', JSON.stringify(a.lost));
+        for (let i = 21; i < 24; i++) s.add(mkSeg('tAAAAAAAAAAAA', i, 120, null, 300 + i));
+        await sleep(150);
+        ok(s.stats().lostSegs === a.lostSegs && s.stats().pending === 4, '9 ... and none for the next ones', JSON.stringify(s.stats().lost));
+        st.code = null; await idle(s);
+        ok(s.stats().state === 'ok' && s.list().length === 20 - a.lostSegs + 4 && s.stats().lostSegs === a.lostSegs && ls(path.join(rec, 'tmp')).length === 0, '9 ... room again: all that waited is written, in its order, without a new piece', JSON.stringify(s.stats().lost));
+        ok(s.list().map((e) => e.seq).slice(-4).join() === '20,21,22,23' && log.lines.some((x) => /the flash is full/.test(x)), '9 ... and it was logged');
     }
     {
-        // CAR5: one ENOSPC (another app filled the partition for a moment): the lower cap comes back 10 min on, so
-        // the ring does not go on erasing unsent trips for days; an EDQUOT (a fixed quota) keeps it low
-        const d = newDir();
-        const plan = [];
-        const log = quietLog();
-        let T = NOW0;
-        const s = new RecStore({ dataDir: d, fs: mkFs(plan), capBytes: 200 * 1024, minCapBytes: 30 * 1024, shrinkBytes: 20 * 1024, version: '0.29.0', machineIdPaths: [], log, now: () => T });
-        await s.start();
-        for (let i = 0; i < 6; i++) s.add(mkSeg('tBBBBBBBBBBBB', i, 120, null, 400 + i));
-        await idle(s);
-        plan.push('ENOSPC');
-        s.add(mkSeg('tBBBBBBBBBBBB', 6, 120, null, 406));
-        await idle(s);
-        const low = s.stats().capEff;
-        T += 5 * 60000;
-        s.add(mkSeg('tBBBBBBBBBBBB', 7, 120, null, 407));
-        await idle(s);
-        const at5 = s.stats().capEff;
-        T += 5 * 60000;
-        s.add(mkSeg('tBBBBBBBBBBBB', 8, 120, null, 408));
-        await idle(s);
-        const back = s.stats();
-        for (let i = 9; i < 12; i++) { T += 60000; s.add(mkSeg('tBBBBBBBBBBBB', i, 120, null, 400 + i)); }
-        await idle(s);
-        const after = s.stats();
-        ok(low < 200 * 1024 && at5 === low && back.capEff === 200 * 1024 && after.capEff === 200 * 1024 && after.lostSegs === back.lostSegs &&
-            log.lines.some((x) => /the cap is back to 200 KB/.test(x)),
-            '9 one ENOSPC: the lower cap stays 10 min, then is back at the next write; nothing more erased after that (CAR5)', JSON.stringify([low, at5, back.capEff, back.lostSegs, after.lostSegs]));
-        plan.push('ENOSPC');
-        T += 60000;
-        s.add(mkSeg('tBBBBBBBBBBBB', 12, 120, null, 412));
-        await idle(s);
-        ok(s.stats().capEff < 200 * 1024 && s.list().some((e) => e.seq === 12), '9 ... the next ENOSPC lowers it again', String(s.stats().capEff));
-        plan.push('EDQUOT');
-        T += 60000;
-        s.add(mkSeg('tBBBBBBBBBBBB', 13, 120, null, 413));
-        await idle(s);
-        const q = s.stats().capEff;
-        T += 3600000;
-        s.add(mkSeg('tBBBBBBBBBBBB', 14, 120, null, 414));
-        await idle(s);
-        ok(q < 200 * 1024 && s.stats().capEff === q, '9 ... an EDQUOT (a fixed quota) keeps it low', JSON.stringify([q, s.stats().capEff]));
+        const d = newDir(), st = { code: 'EIO' }, s = await opened(d, { fs: mkFs(st), retryMs: 400 });
+        s.add(mkSeg('tAAAAAAAAAAAA', 0, 10)); await settled(s);
+        ok(s.stats().state === 'error' && s.stats().why === 'write' && s.stats().lostSegs === 0 && s.stats().pending === 1 && ls(path.join(d, 'rec', 'tmp')).length === 0, '9 another write error (EIO): error write, the piece waits, no tmp left', JSON.stringify(s.stats()));
+        st.code = null; await idle(s);
+        ok(s.list().length === 1 && s.stats().state === 'ok' && s.stats().why === null, '9 ... and is written by itself a moment later');
+        st.code = 'EIO';
+        for (let i = 1; i < 15; i++) s.add(mkSeg('tAAAAAAAAAAAA', i, 10));
+        await sleep(150);
+        const a = s.stats();
+        ok(a.lost.write.p >= 3 && a.lost.write.p <= 4 && a.lost.room.p === 0 && a.lost.full.p === 0 && s.list().length === 1, '9 ... for long: what memory does not hold is counted as a write error, not as no room, and nothing is erased', JSON.stringify(a.lost));
+        st.code = null; await idle(s);
+        ok(s.list().length + s.stats().lostSegs === 15, '9 ... every piece is there or counted', JSON.stringify([s.list().length, s.stats().lostSegs]));
     }
     {
-        const d = newDir();
-        const plan = ['EIO'];
-        const s = new RecStore({ dataDir: d, fs: mkFs(plan), version: '0.29.0', machineIdPaths: [] });
-        await s.start();
-        s.add(mkSeg('tAAAAAAAAAAAA', 0, 10));
-        await idle(s);
-        ok(s.stats().state === 'error' && s.stats().why === 'write' && s.stats().lostSegs === 1 && s.list().length === 0 && ls(path.join(d, 'rec', 'tmp')).length === 0,
-            '9 another write error (EIO): error write, no retry, lost 1, no tmp left', JSON.stringify(s.stats()));
+        // the count first, then the piece
+        const d = newDir(), rec = path.join(d, 'rec'), lim = { bytes: 1e9 }, st = {}, base = smallFlash(rec, lim), open = base.open;
+        base.open = (...args) => (st.count && /lost\.[ab]/.test(String(args[0])) ? args[args.length - 1](noSpace('EIO')) : open.apply(base, args));
+        const s = await opened(d, { fs: base });
+        for (let i = 0; i < 5; i++) { s.add(mkSeg('tAAAAAAAAAAAA', i, 120, null, 300 + i)); await idle(s); }
+        lim.bytes = du(rec); st.count = true;
+        s.add(mkSeg('tAAAAAAAAAAAA', 5, 120, null, 305)); await sleep(150);
+        ok(s.list().length === 5 && s.stats().lostSegs === 0 && s.stats().pending === 1, '9 the count cannot be kept: nothing is erased, the new piece waits', JSON.stringify(s.stats().lost));
+        st.count = false; for (let k = 0; k < 100 && s.stats().pending; k++) await sleep(10);
+        ok(s.stats().pending === 0 && s.stats().lost.room.p <= 2 && s.stats().lost.room.p >= 1 && s.list().length === 6 - s.stats().lost.room.p, '9 ... it can: the oldest goes, the new one is there', JSON.stringify(s.stats().lost));
+        // erased while it was on its way, and the server says that it has it
+        const v = s.list()[0], p = s.stats().lostSegs; s.add(mkSeg('tAAAAAAAAAAAA', 6, 120, null, 306)); await idle(s);
+        ok(s.stats().lostSegs === p + 1 && !s.list().some((e) => e.name === v.name) && await s.markSent(v.name) === true && s.stats().lostSegs === p && s.stats().sentSegs === 1, '9 erased while it was being sent, and the server has it: no loss', JSON.stringify(s.stats().lost));
+        ok(await s.clearLost() === true && s.stats().erasedSegs === 0 && s.stats().lost.room.p === 0 && s.stats().lostSegs === p, '9 he has read it: the line is clear, the sum stays');
+        const s2 = await opened(d); ok(s2.stats().erasedSegs === 0 && s2.stats().lostSegs === p, '9 ... over a restart as well');
+        s2.flushSync(null);
+    }
+    {
+        // review 3 of Cat Link, finding 3: a refused piece that cannot be moved aside was deleted
+        const d = newDir(), rec = path.join(d, 'rec'), st = { move: 'EACCES' }, s = await opened(d, { fs: mkFs(st) });
+        s.add(mkSeg('tAAAAAAAAAAAA', 0, 10)); s.add(mkSeg('tAAAAAAAAAAAA', 1, 10)); await idle(s);
+        const n0 = s.list()[0].name; ok(await s.markBad(n0, 'x') === false && ls(path.join(rec, 'q')).indexOf(n0) >= 0 && s.list().length === 1 && s.stats().badSegs === 1 && s.stats().lostSegs === 0, '9 a refused piece that cannot be moved to bad/ stays, marked as refused', JSON.stringify(s.stats()));
+        await waitFor(() => /refused/.test(fs.readFileSync(path.join(rec, 'index.json'), 'utf8')), 3000); const s2 = await opened(d, { fs: mkFs(st) }); ok(s2.list().length === 1 && s2.stats().badSegs === 1, '9 ... and is not sent again after a start', JSON.stringify([s2.list(), s2.stats().badSegs, fs.readFileSync(path.join(rec, 'index.json'), 'utf8')]));
+        const s3 = await opened(d, { version: '0.30.0' }); ok(s3.list().length === 2 && s3.stats().badSegs === 0, '9 ... but after an update');
     }
     {
         const d = newDir();
         const w = wrapFs({
-            fsync: (args, real, ww) => /\/tmp\/\d{8}_/.test(String(ww.fdPath[args[0]])) ? args[args.length - 1](fail('EIO')) : real.apply(null, args),
-            rename: (args, real) => /\/tmp\/\d{8}_/.test(String(args[0])) && /_000001\./.test(String(args[0])) ? args[args.length - 1](fail('EXDEV')) : real.apply(null, args)
+            fsync: (args, real, ww) => /\/tmp\/\d{8}_/.test(String(ww.fdPath[args[0]])) ? args[args.length - 1](noSpace('EIO')) : real.apply(null, args),
         });
-        const s = new RecStore({ dataDir: d, fs: w, version: '0.29.0', machineIdPaths: [] });
-        await s.start();
+        const s = await opened(d, { fs: w, retryMs: 2000 });
         s.add(mkSeg('tAAAAAAAAAAAA', 0, 10));
-        await idle(s);
+        await settled(s);
         ok(s.stats().why === 'write' && ls(path.join(d, 'rec', 'q')).length === 0 && ls(path.join(d, 'rec', 'tmp')).length === 0, '9 a failed fsync: nothing renamed into q/, tmp removed');
     }
     {
         const d = newDir();
-        const w = wrapFs({ mkdir: (args) => { args[args.length - 1](fail('EACCES')); } });
-        const s = new RecStore({ dataDir: d, fs: w, version: '0.29.0', machineIdPaths: [] });
-        await s.start();
+        const w = wrapFs({ mkdir: (args) => { args[args.length - 1](noSpace('EACCES')); } });
+        const s = await opened(d, { fs: w });
         ok(s.stats().state === 'error' && s.stats().why === 'write' && s.stats().ready === true, '9 folders that cannot be made: ready anyway, error write');
         s.add(mkSeg('tAAAAAAAAAAAA', 0, 10));
-        await idle(s);
+        await settled(s);
         ok(s.stats().state === 'error' && s.list().length === 0, '9 ... writes fail quietly');
     }
 }
@@ -1365,7 +1325,7 @@ function fakeStore(dir) {
     s.add = (seg) => { s.added.push(seg); return true; };
     s.flushSync = (seg) => { if (seg) s.flushed.push(seg); return { written: seg ? 1 : 0, error: null }; };
     s.stats = () => ({ state: s.state, why: s.why, ready: true, bytes: 4096, cap: 33554432, capEff: 33554432, segs: s.added.length, trips: 1, unsentSegs: s.added.length,
-        unsentBytes: 4096, sentSegs: 0, badSegs: 0, badBytes: 0, lostSegs: s.lost, lostBytes: 0, lastSentAt: null, pending: 0, car: s.car });
+        unsentBytes: 4096, sentSegs: 0, badSegs: 0, badBytes: 0, full: s.full === true, lostSegs: s.lost, lostBytes: 0, lastSentAt: null, pending: 0, car: s.car });
     s.wipe = () => { s.wipes++; s.lost = 0; return Promise.resolve({ ok: true, error: null }); };
     s.onChange = (fn) => { s.fns.push(fn); return noop; };
     s.onQueue = () => noop;
@@ -2625,7 +2585,7 @@ async function checkView() {
     const X = await mkRec({ values: { recOn: false } });
     const keys = (o) => Object.keys(o).sort().join();
     const v0 = X.rec.view();
-    ok(keys(v0) === 'autoStart,full,gps,on,rec,started,store,trip,up,watch,why,wifi' && v0.wifi === null && keys(v0.store) === 'bytes,cap,erasedSegs,erasedTrips,lastSentAt,lostSegs,segs,trips,unsentBytes,unsentSegs' &&
+    ok(keys(v0) === 'autoStart,full,gps,on,rec,started,store,trip,up,watch,why,wifi' && v0.wifi === null && keys(v0.store) === 'badSegs,bytes,cap,erasedSegs,erasedTrips,lastSentAt,lost,lostSegs,pending,segs,trips,unsentBytes,unsentSegs' &&
         keys(v0.up) === 'code,host,http,lastAt,nextMs,paired,sent,state,total,url,why', '22 view(): the fields the page reads (recorder.js view()), nothing else', JSON.stringify(v0));
     ok(v0.started === true && v0.on === false && v0.rec === 'off' && v0.trip === null && v0.gps === 'unknown' && v0.up.state === 'noserver' && v0.why === null, '22 off: rec off');
     // never on, no data/rec: the uploader has not started, and there is no server.json to have a server in
@@ -2651,8 +2611,8 @@ async function checkView() {
     ok(v2.rec === 'rec' && v2.trip && v2.trip.id === X.rec.trip.id && v2.trip.secs === 64 && v2.trip.startUtc > NOW0 && v2.store.unsentSegs === 1,
         '22 a trip: rec, its id, start (UTC) and seconds', JSON.stringify(v2.trip));
     ok(fired >= 60 && fired <= 67, '22 onChange about once a second while a trip runs, never more', String(fired));
-    X.store.lost = 2;
-    ok(X.rec.view().full === true, '22 full: the ring dropped unsent segments since the trip started');
+    X.store.full = true;
+    ok(X.rec.view().full === true, '22 full: the last write had to erase'); X.store.full = false;
     X.store.state = 'error'; X.store.why = 'no_space';
     const ve = X.rec.view();
     ok(ve.rec === 'error' && ve.why === 'no_space', '22 the store\'s error: rec error, why no_space');

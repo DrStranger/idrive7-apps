@@ -84,6 +84,13 @@ const PARTS = [
     { id: 'shm_box.js reads', sub: 'cat-link', reads: true, names: () => ['state.json'], put: (d) => box(d, 'cat_link', 'state', { good: 1 }),
         make(d) { const { BoxIn } = S('shm_box'), b = new BoxIn({ app: 'cat_link', dir: path.join(d, 'cat-link'), name: 'state', ttl: 1e9 }); let r = null;
             return { turn: () => { r = b.read(); }, state: () => !!r && r.state === 'ok' && r.obj.good === 1 }; } },
+    { id: 'rec_keep.js writes', sub: 'cat-clusters-open', names: () => ['t0123456789ab_0.open'],
+        make(d) { const { OpenPieces } = S('rec_keep'), x = new OpenPieces({ fs, dirs: [path.join(d, 'cat-clusters-open')] }), rows = []; let n = 0;
+            return { turn: () => { rows.push('1,' + (++n) + ',0,made-up-' + n); x.put('t0123456789ab_0', () => ({ v: 1 }), rows); }, state: () => isPlain(path.join(d, 'cat-clusters-open', 't0123456789ab_0.open'), new RegExp('made-up-' + n + '\\n$')) && (fs.statSync(path.join(d, 'cat-clusters-open')).mode & 0o077) === 0 }; } },
+    { id: 'rec_keep.js reads', sub: 'cat-clusters-open', reads: true, names: () => ['t0123456789ab_0.open'],
+        put: (d) => { const F = S('rec_format'); fs.writeFileSync(path.join(d, 'cat-clusters-open', 't0123456789ab_0.open'), '#open {"v":1}\n' + F.segmentBody(F.KEYS, ['1,2,0'])); },
+        make(d) { const { OpenPieces } = S('rec_keep'), x = new OpenPieces({ fs, dirs: [path.join(d, 'cat-clusters-open')] }); let got = [];
+            return { turn: () => { got = x.list(); }, state: () => got.length === 1 && got[0].rows === 1 }; } },
     { id: 'cams_remote.js reads', sub: 'cat-link', reads: true, names: () => ['cams.json'], put: (d) => box(d, 'cat_link', 'cams', { cam: null, sec: null, why: null, n: null }),
         make(d) { const R = S('cams_remote'), r = new R({ base: d, speed: () => 50 }); let ok = false;
             return { turn: () => { ok = r.ready(); r.status(); }, state: () => ok }; } },

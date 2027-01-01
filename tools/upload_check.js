@@ -1048,7 +1048,7 @@ async function checkRealStore(srv) {
     await waitFor(() => fs.readdirSync(path.join(h.recDir, 'bad')).length === 1);
     ok(fs.readdirSync(path.join(h.recDir, 'bad')).length === 1 && h.store.stats().badSegs === 1, 'real store: refused for good -> bad/');
     await waitFor(() => fs.readdirSync(h.recDir).sort().join() === 'bad,car.json,index.json,q,server.json,tmp');
-    ok(fs.readdirSync(h.recDir).sort().join() === 'bad,car.json,index.json,q,server.json,tmp', 'real store: server.json beside the store\'s files', fs.readdirSync(h.recDir).sort().join());
+    ok(fs.readdirSync(h.recDir).sort().join() === 'bad,car.json,index.json,lost.a,lost.b,q,server.json,tmp', 'real store: server.json beside the store\'s files', fs.readdirSync(h.recDir).sort().join());
     h.up.stop();
 }
 
