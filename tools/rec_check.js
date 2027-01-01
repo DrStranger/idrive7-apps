@@ -920,6 +920,12 @@ async function checkErrors() {
         s2.flushSync(null);
     }
     {
+        // the count is a file of one size; one that a loss of power left half old and half new is no count, though it may read as one
+        const { Ledger, encode, decode, SIZE } = require(path.join(SHARED, 'rec_keep.js')), l = new Ledger({ fs, files: ['a', 'b'] });
+        l.add('room', 't0123456789ab', 10); const one = encode(l.d); l.add('room', 't0123456789ab', 10); const two = encode(l.d), half = Buffer.concat([two.slice(0, 40), one.slice(40)]);
+        ok(one.length === SIZE && two.length === SIZE && decode(two).n.room.p === 2 && decode(half) === null && decode(Buffer.from(String(two).replace('"p":2', '"p":9'))) === null && decode(Buffer.alloc(0)) === null, '9 the count: whole, or none');
+    }
+    {
         // review 3 of Cat Link, finding 3: a refused piece that cannot be moved aside was deleted
         const d = newDir(), rec = path.join(d, 'rec'), st = { move: 'EACCES' }, s = await opened(d, { fs: mkFs(st) });
         s.add(mkSeg('tAAAAAAAAAAAA', 0, 10)); s.add(mkSeg('tAAAAAAAAAAAA', 1, 10)); await idle(s);
