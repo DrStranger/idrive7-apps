@@ -1,4 +1,4 @@
 {
-  "cat_clusters": { "views": 24, "settings": 59, "bytes": 9140000, "set": { "version": "0.46.0", "bytes": 9120290 },
+  "cat_clusters": { "views": 24, "settings": 59, "bytes": 9140000, "set": { "version": "0.46.0", "bytes": 9120658 },
     "why": "raised by 40,000 in 0.46.0: rec_keep.js (the count of what was lost and the piece being recorded, kept over a death and a loss of power), one rule in link_desk.js for who begins, and the words for both on the pages. Then by 220,000 and by one setting: the language of the words on the displays, which the owner asked for, its English and Russian words, and the themes' pictures with Russian words (27 of them, only the pixels that differ). Then by 20,000: the room for trips has a bound that is said before it is reached, a second death while the pieces of the last run are taken up loses none, and the pages say what Cat Link does not do" }
 }

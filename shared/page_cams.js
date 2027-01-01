@@ -490,8 +490,9 @@ function demoBlock(p, cv, x, y, w) {
  */
 function rightColumn(p, cv, v, c, route, vv) {
     if (v.link) {
-        const y = lines(p, cv, XR, 56 + 24, [L('Cat Link decides on the cameras')], 24, C.text, CW, { font: 'bold' }) - 24;
-        lines(p, cv, XR, y + 8 + 22, fitLines(p, cv, L('The base, the countries, which cameras and from where on: in Cat Link. Cat Clusters shows them.'), 22, CW, 3), 22, C.dim, CW);
+        const w = PL.viewOf(p), its = !w || w.given.indexOf('cams') >= 0;     // (else ours waits for its leave)
+        const y = lines(p, cv, XR, 56 + 24, [its ? L('Cat Link decides on the cameras') : L('The cameras will be here')], 24, C.text, CW, { font: 'bold' }) - 24;
+        lines(p, cv, XR, y + 8 + 22, fitLines(p, cv, its ? L('The base, the countries, which cameras and from where on: in Cat Link. Cat Clusters shows them.') : L('Their settings come with them.'), 22, CW, 3), 22, C.dim, CW);
         p.pickRow(cv, XR, y + 124, CW, L('Server'), serverLine(p), SV && typeof SV.open === 'function' ? () => { safe(() => SV.open(p), false); } : null, 'cams:server', RH, { color: C.text });
         return;
     }

@@ -1949,6 +1949,8 @@ Object.assign(RU, {
     'Wait for the end of the theme\'s trial.': 'Дождитесь конца пробы темы.',
     'on · Cat Link decides': 'включены · их ведёт Cat Link',
     'Cat Link decides on the cameras': 'Камеры ведёт Cat Link',
+    'The cameras will be here': 'Камеры будут здесь',
+    'Their settings come with them.': 'Настройки появятся вместе с ними.',
     'The base, the countries, which cameras and from where on: in Cat Link. Cat Clusters shows them.': 'База, страны, виды камер и расстояние настраиваются в нём. Здесь их только показывают.',
 });
 

@@ -5385,6 +5385,7 @@ async function linkPages(lang) {
             q = await pressKey(w, q, 'srv:link'); await pressKey(w, q, 'confirm:yes'); ok(calls.join() === c[2], T + c[0] + ': the press: ' + c[2], calls.join());
         }
         s = await open(w, 'cams'); checkFrame(s, { view: 'cams', state: 'link ' + c[0] });
+        if (lang === 'ru' && away) ok(s.has(/^Камеры ведёт Cat Link$/) === gave('cams') && s.has(/^Камеры будут здесь$/) === !gave('cams'), T + c[0] + ': «Камеры» says whose they are', clip(s.all.join(' / '), 400));
         if (gave('cams')) ok(s.keys.join(' ').indexOf('set:camsWarn') < 0 && s.keys.indexOf('set:camsFixed') < 0 && s.keys.indexOf('set:camsTol') >= 0, T + c[0] + ': «Камеры»: how they are shown is set here, which ones is not', s.keys.join(' '));
         if (gave('cams')) { const k = w.store.get('camsOn'); await pressKey(w, s, 'set:camsOn'); ok(w.store.get('camsDraw') === false && w.store.get('camsOn') === k, T + c[0] + ': the switch is camsDraw\'s'); }
     }
