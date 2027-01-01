@@ -2,7 +2,7 @@
 
 Newest first. Dates are when the build was pushed.
 
-## Dec 31 2026
+## Jan 2 2027
 
 - **Cat Clusters 0.47.0: «Просто», a new first page.** Nothing to set up; your settings stay as they are, and nothing is written until you press something. cluster-render stays 0.9.10.
   - **One list, one large picture.** Six rows: «Приборы», «HUD», «Карта», «Камеры», «Тонкая настройка», «Как раньше». Turning the controller only looks, a press sets; the picture on the right shows what the row under the controller is. The controller goes through everything by turning; a push left goes back to the row you came from. A finger works everywhere too.
@@ -28,6 +28,9 @@ Newest first. Dates are when the build was pushed.
   - Not checked on a car yet.
   - Checks, 0 failed: `simple_check` 510, `labels_check` 360, `theme_guard_check` 330, `link_check` 237, `diag_quiet_check` 91, `planted_check` 738, page_check 1339.
 - **Faults 0.2.3.** Only files that it shares with Cat Clusters are renewed; the number is there because the Store installs nothing under an unchanged one. For the owner: «Обновлены только файлы, общие с Cat Clusters. В самих «Ошибках» ничего не изменилось, делать вам ничего не нужно».
+
+## Jan 1 2027
+
 - **Cat Clusters 0.46.0: it keeps quiet while «Ошибки» works, and the ground for a second app.** Nothing to set up; cluster-render stays 0.9.10. No theme's drawing changed and no camera warning; one new setting, which at its default changes nothing.
   - **The words on the displays have a language of their own**: «Ещё › Машина и единицы › Надписи на приборах и HUD», «Как у страницы» / «Русский» / «English»: every word Cat Clusters draws on the cluster, on the HUD and in the cameras' card, at once, whatever the page speaks. Names of BMW's own messages, units and drive modes stay. «Как у страницы» is how it was before: on a Russian page the cluster in Russian and the HUD in English. The themes' pictures on the page follow «Русский» and «English»; the package is 190 KiB larger for it.
   - **Quiet for «Ошибки».** The car's diagnostic link takes one request at a time and turns the next one away. Parked with the engine off, Cat Clusters now asks the car nothing for 6 minutes after the app «Ошибки» was last opened, read or erased, nor for 40 seconds after an answer to its reading or clearing. The temperatures and pressures that come over that link alone go to a dash after 10 to 20 seconds meanwhile; those the car also sends by another way show that value. With the engine running nothing changed: there «Ошибки» only reads, and clears nothing. Nor did it at a Start-Stop halt, the lever out of P.
@@ -46,6 +49,9 @@ Newest first. Dates are when the build was pushed.
   - Checks, 0 failed: `link_check` 237, `link_rule_check` 3000 made-up lives beside a stand-in and 600 beside the real Cat Link, `link_life_check` 500, `rec_ledger_check` 1000 lives of a recorder, `rec_check` 423, `clock_check` 65, `diag_quiet_check` 91, `planted_check` 738, `said_check` 30, `theme_guard_check` 330, `cams_car_check` 326, `cams_show_check` 116, `stock_map_check` 72, `cams_map_check` 38, `words_check` 110, `labels_check` (new) 360, page_check 1339.
 - **Faults 0.2.2.** Files that it shares with Cat Clusters are renewed; it also finds the explanations when they come by a second way (after Cat Link was removed or stopped), and its page no longer goes by the clock that GPS sets. Reading and erasing are as they were. For the owner: «Обновлены общие с Cat Clusters файлы и приём расшифровок от него. Чтение и стирание прежние, делать вам ничего не нужно».
   - Checks, 0 failed: `faults_app_check` 693, `faults_clear_check` 414, `faults_job_check` 276, `faults_e2e_check` 106.
+
+## Dec 31 2026
+
 - **Cat Clusters 0.45.3: repairs found on the bench.** Nothing to set up; cluster-render stays 0.9.10. No theme's drawing changed, so nothing that has passed its trial is asked for another. Nothing new is shown on the road but one line about settings, on the central screen.
   - **The themes stay after an ordinary switch-on.** When the display service came back a little later than the car woke, the guard took that for a restart of the cluster: both themes came off, and the second time in seven days each needed a new trial. The same for two restarts of cluster-render a night apart (they counted as «twice in ten minutes»), and for the seconds in which the drawing apps are let back one by one after a loss that no theme is blamed for. A display that goes dark under a theme takes it off as before.
   - **A display no longer stays empty for good** when its connection closed under a theme younger than a minute and the display went in the same seconds. When the full flash has room again, both displays are no longer taken down and built anew while driving. A drawing that cluster-render refuses ends a trial; before, the trial passed without it.
