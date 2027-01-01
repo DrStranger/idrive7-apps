@@ -114,7 +114,7 @@ async function life(seed, verbose) {
     flash.op('mkdir', ['/data', 0o700]); shm.op('mkdir', ['/shm', 0o755]);
     const made = new Map(), server = new Map(), left = new Map(), unheard = new Set(), whole = new Set(), trail = [], bad = [], n = { trips: 0, pieces: 0, kills: 0, cuts: 0, ends: 0, sent: 0, refused: 0, erased: 0, full: 0, torn: 0, again: 0, short: 0, capped: 0, counted: 0, missing: 0 };
     const many = seed % 10 === 3, cap = seed % 10 === 7 ? (8 + Math.floor(R() * 30)) * BLOCK : Infinity;
-    let biggest = 0;
+    let biggest = 2 * BLOCK;     // (a piece takes one block or two; the one that room was made for may never have got to the flash: the app died)
     /** What the app keeps for the server, in whole blocks; of that: refused. */
     const held = (only) => { let b = 0; flash.names.forEach((f, p) => { if (!f.dir && (only || /^\/data\/rec\/(q|bad)\/.*gz$/).test(p)) { const k = blocks(f.data.length) * BLOCK; b += k; biggest = Math.max(biggest, k); } }); return b; };
     let t = 1e6, wall = Date.UTC(2027, 1, 10), A = null, fails = [], noroom = 0, kills = [], worst = 0, drive = false, net = true, refuse = false, beat = 0;
@@ -141,6 +141,8 @@ async function life(seed, verbose) {
             if (k === 'close') fdOf.delete(args[0]);
             return r;
         };
+        // (a dead program holds no file: an open one keeps the room of a real file system)
+        a.close = () => { if (real) fdOf.forEach((h, fd) => { try { fs.closeSync(fd); } catch (e) { /* so be it */ } }); fdOf.clear(); };
         const o = {};
         ['open', 'write', 'fsync', 'ftruncate', 'close', 'rename', 'unlink', 'mkdir', 'chmod', 'readdir', 'stat', 'lstat', 'readFile'].forEach((k) => {
             o[k + 'Sync'] = (...x) => run(k, x);
@@ -194,8 +196,8 @@ async function life(seed, verbose) {
         await wait();
         if (A && A.dead) await died('at a file operation');
     };
-    const died = async (why) => { if (!A) return; A.dead = true; A = null; if (!real) { flash.fds.clear(); shm.fds.clear(); } n.kills++; kills.push(t); say('the app dies ' + why); };
-    const cut = async () => { if (A) { A.dead = true; A = null; } for (let i = 0; i < 4; i++) await idle(); flash.cut(R); shm = real ? new Real(path.join(shmAt, 's' + boots)) : new Disk(Infinity); shm.op('mkdir', ['/shm', 0o755]); boots++; n.cuts++; t += 20000; say('the power goes'); };
+    const died = async (why) => { if (!A) return; A.dead = true; A.close(); A = null; if (!real) { flash.fds.clear(); shm.fds.clear(); } n.kills++; kills.push(t); say('the app dies ' + why); };
+    const cut = async () => { if (A) { A.dead = true; A.close(); A = null; } for (let i = 0; i < 4; i++) await idle(); flash.cut(R); shm = real ? new Real(path.join(shmAt, 's' + boots)) : new Disk(Infinity); shm.op('mkdir', ['/shm', 0o755]); boots++; n.cuts++; t += 20000; say('the power goes'); };
     /** The server's side: what it took is known to us, whatever the app hears of it. */
     const send = async () => {
         if (!A || !net) return;
@@ -234,7 +236,7 @@ async function life(seed, verbose) {
         else if (x < 0.53) { if (A) A.left = 1 + Math.floor(R() * 60); await step(70000 + R() * 60000); }
         else if (x < 0.60) { await step(R() * 50000); if (A) await died('at any moment'); }
         else if (x < 0.66) { if (A) A.left = 1 + Math.floor(R() * 60); await step(R() * 130000); await cut(); drive = R() < 0.5; }
-        else if (x < 0.69) { if (A) { say('the app ends'); const a = A; a.rec.stop(0); await wait(); a.dead = true; A = null; n.ends++; } }
+        else if (x < 0.69) { if (A) { say('the app ends'); const a = A; a.rec.stop(0); await wait(); a.dead = true; a.close(); A = null; n.ends++; } }
         else if (x < 0.77) { const on = R() < 0.6; if (on) { n.full++; } room(on); if (on && R() < 0.5) { if (real) flash.free(10 + Math.floor(R() * 30)); else flash.other -= 10 + Math.floor(R() * 30); } say(on ? 'the flash full' : 'room again'); await step(40000 + R() * 90000); }
         else if (x < 0.84) { const f = pick([{ re: /\/tmp\//, code: 'EIO' }, { re: /\/tmp\//, code: 'EIO' }, { re: /index\.json/, code: 'ENOSPC' }, { re: /lost\.a/, code: 'EIO' }, { re: /lost\.b/, code: 'EIO' }, { re: /\/bad\//, code: 'EACCES', op: 'rename' }]); fails = R() < 0.3 ? [] : [f]; say(fails.length ? 'fails: ' + f.re : 'nothing fails'); await step(20000 + R() * 150000); }
         else if (x < 0.87) { shmFull = !shmFull; say('/dev/shm ' + (shmFull ? 'full' : 'has room')); }
@@ -251,7 +253,7 @@ async function life(seed, verbose) {
     fails = []; shmFull = false; room(false); refuse = false; net = false; drive = false;
     if (!A) await start();
     await step(150000); if (!A) await start(); await step(30000);
-    if (A) { A.rec.stop(0); A.dead = true; A = null; }
+    if (A) { A.rec.stop(0); A.dead = true; A.close(); A = null; }
     for (let i = 0; i < 6; i++) await idle();
     await start(); await step(20000);
     /* ---------------- the reckoning ---------------- */
@@ -298,7 +300,7 @@ async function life(seed, verbose) {
     if (lost.old.p) bad.push('counted as from before: ' + lost.old.p);
     // what it calls cut off is: a piece of that trip is not there, or not whole, or the last of it does not say that it was the last
     ended.forEach((t2) => { if (!Array.from(made.values()).some((p) => { const g = here.get(p.trip + '_' + p.seq) || server.get(p.trip + '_' + p.seq); return p.trip === t2 && (!g || g.rows < p.rows.length); }) && whole.has(t2)) bad.push('trip ' + t2 + ' is whole, and it says that its end is missing'); });
-    A.dead = true;
+    A.dead = true; A.close();
     if (real) { const rm = (p) => { if (fs.statSync(p).isDirectory()) { fs.readdirSync(p).forEach((x) => rm(path.join(p, x))); fs.rmdirSync(p); } else fs.unlinkSync(p); }; rm(flash.top); rm(shmAt); }
     if (verbose) console.log(JSON.stringify({ miss, erased: Array.from(erased), lost, worst, L }));
     return { seed, bad, n, trail, worst };
