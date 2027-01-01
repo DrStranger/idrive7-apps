@@ -404,6 +404,25 @@ const scenes = {
         const y = world({ values: { recOn: false } }).mk().start(); y.settings.set('recOn', true); ok(!y.d.given('rec') && !fs.readdirSync(y.shm).length, '8.8 ... no Cat Link: ours at once, not a file');
         void r;
     },
+    'one rule for who begins'() {
+        // switched on here while /dev/shm takes no word of ours and Cat Link records by itself: ours waits, over a restart too, and says so
+        const w = world({ values: { recOn: false } }).mk().start(); w.link(); w.l.granted = { rec: true }; w.l.from = -1e9; w.l.driving = true; w.run(3); noRoom.add(shmOf(w));
+        w.settings.set('recOn', true); const a = together(w, 30), v = w.d.view(); w.mk().start(); const b = together(w, 30), kept = JSON.parse(read(path.join(w.data, 'given.json')) || '{}');
+        ok(!a.both && !a.ours && a.link === 30 && v.wait.rec === 'shm' && !b.both && !b.ours && b.link === 30 && kept.wait.indexOf('rec') >= 0, '9 no word of ours can be written: nothing of ours begins, not after a restart either, and that is kept', J([a, b, kept.wait]));
+        noRoom.clear(); const c = together(w, 15); ok(!c.both && c.ours >= 12 && !JSON.parse(read(path.join(w.data, 'given.json'))).wait.length, '9 ... it can: Cat Link lets go, then ours', J(c));
+        // the same after a hang of Cat Link: its word is old, and it goes on by our last one
+        const h = world({ values: { recOn: false } }).mk().start(); h.link(); h.l.granted = { rec: true }; h.l.from = -1e9; h.run(3); const l = h.l; h.l = null; h.run(8); noRoom.add(shmOf(h)); h.settings.set('recOn', true); h.run(2); h.l = l; h.l.driving = true; const e = together(h, 20); noRoom.clear();
+        ok(!e.both && !e.ours && e.link === 20, '9 Cat Link silent for 8 s, no word of ours: it counts as holding the trips', J(e));
+        // taken back, settings.json cannot be written, and the app starts anew
+        const s = given(); s.settings.unsaved = true; const disk = { recOn: false, camsOn: s.v.camsOn }; s.d.back(); s.run(3); const on = s.v.recOn === true, home = s.d.g.home.length; s.settings.unsaved = false; Object.assign(s.v, disk); s.mk().start(); s.run(4);
+        ok(on && home === 1 && s.v.recOn === true && !s.d.any() && !s.d.g.home.length, '9 the switch was not kept when the app ended: the next start puts it on again', J([on, home, s.v, s.d.g.home]));
+        const f = given(); f.settings.unsaved = true; f.d.back(); f.run(3); f.settings.set('recOn', false); f.run(1); ok(f.v.recOn === false && !f.d.g.home.length, '9 ... switched off by him meanwhile: off it stays', J(f.d.g));
+        // a process that wakes looks before its first row
+        const g = world().mk().start(); g.run(2); const was = g.d.given('rec'); noRoom.add(g.shm); try { fs.mkdirSync(path.join(g.shm, 'cat-link')); } catch (x) { /* there */ } g.go(30000); g.d.glance(); ok(!was && g.d.given('rec') && g.d.view().wait.rec === 'shm', '9 a hang, and Cat Link came meanwhile, and no word of ours can be written: looked at before the next row'); noRoom.clear();
+        // the offer goes by our own record
+        const o = world().mk().start(); o.link(); o.l.take = false; o.d.give(); o.run(2); o.l = null; o.run(150); ok(o.d.view() && o.d.view().late === true && !o.d.view().here, '9 Cat Link closed right after the press: the two minutes are over all the same');
+        const t = world().mk().start(); t.link(); t.trip = true; t.d.give(); t.run(3); t.l = null; t.run(200); ok(t.d.view().taken === true && t.d.view().late === false && !t.d.view().here && t.d.g.took === t.d.g.hand, '9 ... taken, then closed: that is remembered');
+    },
     'a warning up at the end of a drive'() {
         const s = new Shadow(0); let t = 0; const both = (a, b, n) => { for (let i = 0; i < n; i++) { s.feed(a, b, t); t += 250; } };
         for (let i = 0; i < 18; i++) { both(CAM(300), CAM(300), 8); if (i % 6 === 5) s.drive(); both(CAM(200), CAM(200), 8); both(NO, NO, 40); }

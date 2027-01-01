@@ -94,6 +94,7 @@ class LinkDesk {
         this.wants = {};                 // role -> his switch, as it was seen last
         this.wait = {};                  // role -> why it does not begin: 'letgo' | 'shm' | 'flash' | 'show' (a demo or a trial) | 'lost'
         this.waitAt = null;              // mono ms since when something waits
+        this.none = {};                  // role -> mono ms since when nobody does it, here or there, whatever the reasons were
         this.told = {};                  // role -> mono ms since when our word, read back, says 'back' or 'mine'; what it said before this start does not count (Cat Link may have taken us for removed)
         this.word = null;                // what Cat Link says now, null: nothing fresh
         this.seenAt = null;              // Date.now() of its last fresh word
@@ -167,6 +168,8 @@ class LinkDesk {
         if (this.inside) return;
         this.inside = true;
         this._try('roles', () => {
+            // (by what ran until now: a role that begins and goes over in the same look has not been done)
+            ROLES.forEach((r) => { if (this.work[r] || (this.g[r] ? !!this.word && this.word.holds[r] : !this.wants[r])) delete this.none[r]; else if (this.none[r] === undefined) this.none[r] = this.mono(); });
             if (this.g.home.length) this._homeDone();
             ROLES.forEach((r) => { this.wants[r] = this._wants(r); if ((!this.wants[r] || this.g[r]) && this.work[r]) this.work[r] = false; });
             this._hear();
@@ -554,9 +557,9 @@ class LinkDesk {
         const given = ROLES.filter((r) => this.g[r]), here = !!this.word, waits = Object.keys(this.wait), back = waits.length > 0;
         if (!here && !given.length && !this.g.ok && !back && !this.g.lost) return null;
         const w = this.word, taken = this.g.hand !== null && (this.g.took === this.g.hand || (!!w && w.took.hand === this.g.hand));
-        const doing = given.every((r) => w && w.holds[r]), sinceWait = back ? this.mono() - this.waitAt : 0;
-        return { here, given, back, ok: this.g.ok !== null, why: here ? this.why() : null, silent: given.length > 0 && !back && !doing && this.mono() - this.since > SETTLE_MS, starting: !doing && !back,
-            wait: Object.assign({}, this.wait), long: sinceWait > SETTLE_MS || this.g.home.some((r) => !this.work[r]), off: w ? w.off : three(null, () => false),
+        const doing = given.every((r) => w && w.holds[r]), sinceWait = back ? this.mono() - this.waitAt : 0, idle = ROLES.some((r) => this.none[r] !== undefined && this.mono() - this.none[r] > SETTLE_MS);
+        return { here, given, back, ok: this.g.ok !== null, why: here ? this.why() : null, silent: given.length > 0 && !back && !doing && (this.mono() - this.since > SETTLE_MS || idle), starting: !doing && !back,
+            wait: Object.assign({}, this.wait), long: sinceWait > SETTLE_MS || idle || this.g.home.some((r) => !this.work[r]), off: w ? w.off : three(null, () => false),
             seenAt: this.seenAt, holds: this.word ? this.word.holds : three(null, () => false), shadow: this._same(), need: NEED, noshadow: !!(this.word && this.word.noshadow),
             show: this._show(), waits: given.length < 3 && this.g.ok !== null, lost: this.g.lost, taken, late: this.g.ok !== null && !taken && !given.length && (this.handEnd === Infinity || this.mono() >= this.handEnd),
             mute: this.mute, full: this.mono() < this.retry || this.owes !== null, waiting: w ? w.waiting : 0, trouble: w ? w.trouble : null, dead: !!w && w.dead && w.holds.cams };
