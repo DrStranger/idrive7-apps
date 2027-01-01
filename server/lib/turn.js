@@ -20,6 +20,8 @@ const { Turns } = require('./turns');
 const BIG = 4 * 1024 * 1024;
 /** Is this gzip file so long unpacked? By its own word, in its last four bytes. */
 const big = (gz) => !!gz && gz.length >= 18 && gz.readUInt32LE(gz.length - 4) > BIG;
+/** ... and is that word true? A file made of several gzip files one after the other says the length of its last one only. The car never writes one. */
+const honest = (gz, text) => gz.length >= 18 && gz.readUInt32LE(gz.length - 4) === text.length;
 
 /** The memory is the process's, so the room is too. */
 const memory = new Turns(2, 10000);
@@ -81,4 +83,4 @@ class Gate {
 }
 
 /** The memory is the process's, so the turn is too. */
-module.exports = { Turn, unpacking: new Turn(), Gate, downloads: new Gate(), memory, roomy, big };
+module.exports = { Turn, unpacking: new Turn(), Gate, downloads: new Gate(), memory, roomy, big, honest };

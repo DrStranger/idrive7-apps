@@ -145,6 +145,13 @@ async function checkCells() {
     is([(await answer(RC.upload(srv, KEY[A], seg(A, 'trip-cells2', 0, {})))).status, tripsOf(dir, A)], [201, ['trip-cells2']], '1 ... and its next trip is taken');
     srv.stop();
 
+    // the same file as two gzip files one after the other: its last word is the length of the last one only, so it would have been parsed beside a page
+    const two = seg(A, 'trip-cells5', 0, {}), text = zlib.gunzipSync(two.gz), k = text.lastIndexOf(10, text.length - 2) + 1, gz = Buffer.concat([zlib.gzipSync(text.subarray(0, k)), zlib.gzipSync(text.subarray(k))]);
+    const sT = await start(tmpDir()), no2 = await RC.upload(sT, KEY[A], { gz, sha: RC.shaHex(gz), meta: two.meta }), seen = [];
+    await T.eachSegment({ segs: [{ seq: 0 }, { seq: 1 }] }, async (q) => (q ? two.gz : gz), 16 * MiB, (p) => { seen.push(p.rows.length); });
+    is([zlib.gunzipSync(gz).equals(text), no2.status, no2.json.error, carDoes(no2), seen.length], [true, 422, 'not_gzip', 'never', 1], '1 a file whose last word is not its length is refused, and a stored one is left out of the report');
+    await sT.close();
+
     // such minutes on the disk, as the receivers before took them: with their summaries, and without (they are made again at a start)
     const old = tmpDir(), plain = (trip) => seg(A, trip, 2, { off: T0 - HOUR }), bytes = new Map(), segDir = (trip) => path.join(old, 'cars', A, 'trips', trip, 'seg');
     for (const trip of ['trip-cells3', 'trip-cells4']) {

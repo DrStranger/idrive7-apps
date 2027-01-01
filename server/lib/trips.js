@@ -17,7 +17,7 @@
 const zlib = require('zlib');
 const util = require('util');
 const F = require('./format');
-const { unpacking, downloads, big, roomy } = require('./turn');
+const { unpacking, downloads, big, roomy, honest } = require('./turn');
 const Seg = require('./seg_read');
 const S = require('./shape');
 
@@ -598,7 +598,7 @@ async function eachSegment(t, readGz, unzipMax, fn) {
             let q = null;
             try {
                 const text = await gunzip(gz, { maxOutputLength: unzipMax });
-                q = parseSeg(text, { maxBytes: unzipMax });
+                q = honest(gz, text) ? parseSeg(text, { maxBytes: unzipMax }) : null;
             } catch (err) { q = null; }
             if (!q || !q.ok) return null;
             return { go: await fn(q, e, off) };

@@ -45,15 +45,16 @@ async function speedOf(t, readGz, unzipMax) {
     const out = {};
     let n = 0;
     let held = null;                    // the last row with a speed or without: the one after it says whether it ends its segment
+    let at = null;                      // the boot that the last speeds went to
     const put = (x, end) => {
         if (!x || x.v === null) return;
         const g = x.g, m = x.m;
         if (!x.first && !end && (x.fresh === '' ? x.v === g.last : !F.freshHas(x.fresh, x.bit))) return;
         if (g.mono.length && m <= g.mono[g.mono.length - 1]) return;
-        g.mono.push(m); g.kmh.push(x.v); g.last = x.v; n++;
+        g.mono.push(m); g.kmh.push(x.v); g.last = x.v; n++; at = g;
     };
     await T.eachPart(t, readGz, unzipMax, (p, e, off, first) => {
-        if (n >= SPEEDS_MAX) { held.g.cut = true; return false; }
+        if (n >= SPEEDS_MAX) { at.cut = true; return false; }
         if (first) { put(held, true); held = null; }
         const iv = p.cols.indexOf('speed_kmh');
         if (iv < 0) return true;

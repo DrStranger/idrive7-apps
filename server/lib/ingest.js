@@ -17,7 +17,7 @@ const F = require('./format');
 const T = require('./trips');
 const H = require('./http');
 const A = require('./auth');
-const { unpacking, big } = require('./turn');
+const { unpacking, big, honest } = require('./turn');
 const { Keys, appOf } = require('./keys');
 
 const gunzip = util.promisify(zlib.gunzip);
@@ -169,6 +169,7 @@ function make(ctx) {
                 if (e && e.code === 'ERR_BUFFER_TOO_LARGE') return refuse(422, 'bad_csv', 'never', 0, { detail: 'too_big' });
                 return refuse(422, 'not_gzip', 'never', 0);
             }
+            if (!honest(b.buf, text)) return refuse(422, 'not_gzip', 'never', 0);
             let p = T.parseWhole(text, { maxBytes: cfg.unzipMax });
             text = null;
             if (!p.ok) {
