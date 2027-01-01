@@ -260,7 +260,7 @@ class DashStore {
             const sent = files.has(id + '.sent.json') ? await this.loadSent(c, id, isObj(rec[id]) ? rec[id] : null) : null;
             const draft = await this.loadDraft(c, id, sent);
             if (draft) { c.items.set(id, { id, draft, sent }); continue; }
-            // neither the draft nor what was sent can be read: nothing is left to show or to send
+            // neither the draft nor anything that was sent can be read: nothing is left to show or to send
             if (files.has(id + '.sent.json')) await this.putAway(this.file(car, id, 'sent'));
             c.hurt.delete(id);
         }
@@ -268,7 +268,12 @@ class DashStore {
         for (const id of Object.keys(rec)) {
             if (!ID_RE.test(id) || !isObj(rec[id]) || !isInt(rec[id].rev, 1, REV_MAX) || files.has(id + '.sent.json')) continue;
             c.floor.set(id, Math.max(c.floor.get(id) || 0, rec[id].rev));
-            if (Array.from(files).some((f) => f.indexOf(id + '.') === 0)) continue;
+            if (Array.from(files).some((f) => f.indexOf(id + '.') === 0)) {
+                // (no delete: its files broke. What he sent before them is there)
+                const draft = await this.fromOld(c, id);
+                if (draft) { c.items.set(id, { id, draft, sent: null }); c.dirty = true; }
+                continue;
+            }
             await this.wipe(car, id).catch(() => {});
             c.gone.set(id, { rev: rec[id].rev, at: this.now() });
             c.dirty = true;
@@ -308,12 +313,24 @@ class DashStore {
             await this.putAway(f);
             this.log.error('dash_broken', { car: c.car, kind: 'draft' });
         }
-        if (!sent || sent.lost) return null;
+        if (!sent || sent.lost) return this.fromOld(c, id);
         // no draft, but what was sent is whole: that is the draft. Its number is one no open tab can have
         const b = await this.read(this.file(c.car, id, 'sent')), doc = JSON.parse(b.buf.toString('utf8'));
+        return this.newDraft(c, id, doc, b.buf);
+    }
+    async newDraft(c, id, doc, text) {
         const n = Math.floor(this.now() / 1000), at = this.now();
-        await this.write(f, JSON.stringify({ v: 1, n, at, doc })).catch(() => {});
-        return this.draftOf(doc, n, at, b.buf);
+        await this.write(this.file(c.car, id), JSON.stringify({ v: 1, n, at, doc })).catch(() => {});
+        return this.draftOf(doc, n, at, text);
+    }
+    /** Neither its draft nor what was sent last can be read: the newest good one of those sent before is the draft, or null. */
+    async fromOld(c, id) {
+        const re = new RegExp('^' + id + '\\.(\\d{1,3})\\.json$'), list = await fsp.readdir(path.join(this.dir, c.car, 'old')).catch((e) => { if (e.code === 'ENOENT' || e.code === 'ENOTDIR') return []; throw e; });
+        for (const rev of list.map((f) => re.exec(f)).filter(Boolean).map((m) => Number(m[1])).sort((a, b) => b - a)) {
+            const b = await this.read(this.oldFile(c.car, id, rev)), p = b.buf ? parse(b.buf.toString('utf8')) : {};
+            if (p.doc && p.doc.id === id) return this.newDraft(c, id, p.doc, b.buf);
+        }
+        return null;
     }
 
     /* ---------------- finding ---------------- */

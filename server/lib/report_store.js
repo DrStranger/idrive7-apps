@@ -25,7 +25,7 @@
  *   papers/index.json               { v, seen, done, gone, papers }: the owner's receipts and work orders (report_papers.js); a broken one is
  *                                   kept as index.json.bad. Not under reports/ or cars/: no listing takes this folder for a car
  *   papers/files/<n>-<i>.<ext>      our copies of their pages
- *   papers/unread/<n>-<i>.<jpg|pdf> the pages of a paper from the phone app that could not be read, by its job's n, and <n>.json { v, n, up, at, why, note, of }: put here
+ *   papers/unread/<n>-<i>.<jpg|pdf|...> the pages of a paper that could not be read, by its job's n, and <n>.json { v, n, up (one from the phone app), at, why, note, of }: put here
  *                                   from tg/in/up before the hand-over goes; until he deletes it (report_uploads.js)
  *   papers/marks.json               { v, cars: { <car>: marks } }: what the owner marked in the table of the car's state himself and the reminders
  *                                   that went (health.js cleanMarks); nobody can make it again: a broken one is kept as marks.json.bad (and .bad2, ...: report_io.js readOwn)
@@ -85,7 +85,7 @@ const PAGE_MAX = 15 * 1024 * 1024;
 const PAGE_RE = /^(\d{1,15})-\d{1,2}\.(jpg|png|webp|gif|pdf)$/;
 const UP_RE = /^[0-9a-f]{32}$/;          // a paper of the phone app: the id the phone made
 const UP_PAGE_RE = /^([0-9a-f]{32})-(\d{1,2})\.(jpg|pdf)$/, UP_SEND_RE = /^([0-9a-f]{32})\.json$/;
-const UNREAD_RE = /^\d{1,15}(-\d{1,2}\.(jpg|pdf)|\.json)$/;
+const UNREAD_RE = /^\d{1,15}(-\d{1,2}\.(jpg|png|webp|gif|pdf)|\.json)$/;
 const UNREAD_MAX = 2000;        // papers that could not be read and lie here until he deletes them (as many as the list of the others holds): one more stays where it was handed over
 const CARS_MAX = 1024 * 1024;
 const UP_SEND_MAX = 64 * 1024;
@@ -99,8 +99,8 @@ const MAGIC = {
 };
 const isNum = (v) => typeof v === 'number' && isFinite(v);
 const isN = (v) => Number.isSafeInteger(v) && v >= 0;
-const UNREAD = Shape.obj({ up: Shape.str(32, UP_RE), at: Shape.time }, { why: Shape.opt(Shape.str(12, /^[a-z]{1,12}$/)), note: Shape.opt(Shape.str(4000)), of: Shape.opt(isN), said: Shape.yes });
-/** papers/unread/<n>.json as upAside() writes it (keep_fit.js asks too). */
+const UNREAD = Shape.obj({ at: Shape.time }, { up: Shape.opt(Shape.str(32, UP_RE)), why: Shape.opt(Shape.str(12, /^[a-z]{1,12}$/)), note: Shape.opt(Shape.str(4000)), of: Shape.opt(isN), said: Shape.yes });
+/** papers/unread/<n>.json as upAside(), chatAside() and saidAside() write it (keep_fit.js asks too). */
 const unreadSound = (v, n) => Shape.isObj(v) && v.v === 1 && v.n === n && isN(n) && UNREAD(v);
 const byCar = (v) => v.v === 1 && !!v.cars && typeof v.cars === 'object' && !Array.isArray(v.cars);
 
@@ -266,17 +266,22 @@ class RepStore {
         const p = await IO.readJson(path.join(this.carDir(car), 'prices.json'), OWN_MAX);
         return Price.clean(p && p.prices);
     }
-    /** The oldest of more than Price.KEEP go into the file of their year first (older.js). */
-    async savePrices(car, list) {
-        const dir = this.carDir(car), over = list.length - Price.KEEP;
-        if (over > 0) { await IO.ensureDir(dir); await Older.put(dir, 'prices', list.slice(0, over), this.olderPrices()); }
-        await this.write(path.join(dir, 'prices.json'), { v: 1, prices: over > 0 ? list.slice(over) : list });
+    /** The oldest of more than Price.KEEP go into the file of their year first (older.js). was: what the list holds now: the same again is not written. */
+    async savePrices(car, list, was) {
+        const dir = this.carDir(car), over = Math.max(0, list.length - Price.KEEP), rest = list.slice(over);
+        if (over) { await IO.ensureDir(dir); await Older.put(dir, 'prices', list.slice(0, over), this.olderPrices()); }
+        if (!was || JSON.stringify(rest) !== JSON.stringify(was)) await this.write(path.join(dir, 'prices.json'), { v: 1, prices: rest });
     }
-    olderPrices() { return { year: (p) => (isNum(p.t) ? p.t : p.at), key: (p) => (p.doc ? 'paper ' + p.doc : 'said ' + p.n + ' ' + p.id), tmp: this.tmp, log: this.log }; }
-    /** The prices of papers that he deleted. gone: their numbers. */
+    olderPrices() {
+        return {
+            year: (p) => (isNum(p.t) ? p.t : p.at), key: (p) => (p.doc ? 'paper ' + p.doc : 'said ' + p.n + ' ' + p.id), tmp: this.tmp, log: this.log,
+            merge: (old, p) => (old.typed && !p.typed ? Object.assign({}, p, { typed: old.typed }) : p)          // (the price he had typed lies inside the paper's)
+        };
+    }
+    /** The prices of papers that he deleted, in the years: what he had typed before the paper came stands there again. gone: their numbers. */
     async forgetPrices(car, gone) {
-        const dir = this.carDir(car);
-        if (gone.length && await Older.any(dir, 'prices')) await Older.drop(dir, 'prices', (p) => typeof p.doc === 'string' && gone.indexOf(parseInt(p.doc, 10)) >= 0, this.olderPrices());
+        const dir = this.carDir(car), its = (p) => typeof p.doc === 'string' && gone.indexOf(parseInt(p.doc, 10)) >= 0;
+        if (gone.length && await Older.any(dir, 'prices')) await Older.change(dir, 'prices', (p) => (its(p) ? p.typed || null : p), this.olderPrices());
     }
     /** The same before a change: rejects when the file is there but cannot be read now (nobody can type them all again). */
     async pricesToChange(car) {
@@ -500,36 +505,45 @@ class RepStore {
      * hand-over itself stays. Again after a crash: the same files once more. -> how many pages there are. Rejects when it cannot be done now.
      */
     async upAside(n, info) {
-        const pages = (await this.upList()).pages.filter((p) => p.id === info.up && p.i >= 1 && p.i <= 99);
+        return this.aside(n, info, (await this.upList()).pages.filter((p) => p.id === info.up && p.i >= 1 && p.i <= 99).map((p) => ({ from: path.join(this.tgUp, p.name), to: n + '-' + p.i + '.' + p.ext })));
+    }
+    /** The same for a photo from the chat, whose pages lie at the bridge. names: those of its job. */
+    async chatAside(n, info, names) {
+        const dir = path.join(this.tgOut, 'papers'), real = await IO.realDir(this.tgOut) && await IO.realDir(dir);
+        return this.aside(n, info, real ? names.filter((f) => PAGE_RE.test(f)).map((f) => ({ from: path.join(dir, f), to: n + f.slice(f.indexOf('-')) })) : []);
+    }
+    async aside(n, info, pages) {
         if (!pages.length) return 0;
         const v = Object.assign({ v: 1, n }, info);
         if (!unreadSound(v, n)) throw Object.assign(new Error('unread: not of ours'), { code: 'shape' });
         await IO.ensureDir(this.pap);
         await IO.ensureDir(this.unreadDir);
-        const here = new Set((await IO.listFiles(this.unreadDir, UNREAD_RE)).map((f) => parseInt(f, 10)));
+        const here = await this.unreadHas();
         if (!here.has(n) && here.size >= UNREAD_MAX) throw Object.assign(new Error('unread: full'), { code: 'unread_full' });
         let k = 0;
         for (const p of pages) {
-            const r = await IO.readFileEx(path.join(this.tgUp, p.name), PAGE_MAX);
+            const r = await IO.readFileEx(p.from, PAGE_MAX);
             if (r.why && CANNOT.test(r.why)) throw Object.assign(new Error('page: ' + r.why), { code: r.why });
             if (r.why) continue;
-            await IO.writeFile(path.join(this.unreadDir, n + '-' + p.i + '.' + p.ext), r.buf, this.tmp);
+            await IO.writeFile(path.join(this.unreadDir, p.to), r.buf, this.tmp);
             k++;
         }
         if (k) await IO.writeJson(path.join(this.unreadDir, n + '.json'), v, this.tmp);
         return k;
     }
+    /** The numbers of what lies there. all: only those that were put there to the end (their .json is the last). Rejects when the folder cannot be listed. */
+    async unreadHas(all) { return new Set((await IO.listFiles(this.unreadDir, UNREAD_RE)).filter((f) => !all || /\.json$/.test(f)).map((f) => parseInt(f, 10))); }
     /** The same for something said that nobody could make a record of: note: the words. */
     async saidAside(n, info) {
         const v = Object.assign({ v: 1, n }, info);
         if (!unreadSound(v, n)) throw Object.assign(new Error('unread: not of ours'), { code: 'shape' });
         await IO.ensureDir(this.pap);
         await IO.ensureDir(this.unreadDir);
-        const here = new Set((await IO.listFiles(this.unreadDir, UNREAD_RE)).map((f) => parseInt(f, 10)));
+        const here = await this.unreadHas();
         if (!here.has(n) && here.size >= UNREAD_MAX) throw Object.assign(new Error('unread: full'), { code: 'unread_full' });
         await IO.writeJson(path.join(this.unreadDir, n + '.json'), v, this.tmp);
     }
-    /** What lies there: [{ n, up, at, why, note, of, pages: [name], said }], the newest first; said: words without a page, all of them in `note`. A folder that cannot be listed: none. */
+    /** What lies there: [{ n, up, at, why, note, of, pages: [name], said }], the newest first; up null: from the chat; said: words without a page, all of them in `note`. A folder that cannot be listed: none. */
     async unread() {
         const by = new Map(), str = (v, re) => (typeof v === 'string' && re.test(v) ? v : null);
         for (const f of await IO.listFiles(this.unreadDir, UNREAD_RE).catch(() => [])) { const n = parseInt(f, 10); by.set(n, (by.get(n) || []).concat(PAGE_RE.test(f) ? f : [])); }
@@ -585,6 +599,7 @@ class RepStore {
         return (await IO.realDir(this.tgOut)) ? IO.readJsonEx(path.join(this.tgOut, 'papers.json'), PAPERS_MAX) : { value: null, why: 'missing' };
     }
     tellPapers(o) { return IO.writeJson(path.join(this.tgIn, 'papers.json'), o, this.tmp); }
+    tellPrices(o) { return IO.writeJson(path.join(this.tgIn, 'prices.json'), o, this.tmp); }
     tellNow(o) { return IO.writeJson(path.join(this.tgIn, 'now.json'), o, this.tmp); }
     toldNow() { return IO.has(this.tgIn, 'now.json'); }
     async readControl() {

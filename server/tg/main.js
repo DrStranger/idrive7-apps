@@ -17,7 +17,7 @@
  * How often a work is due on a car that no rule of ours knows is tg/cars.js's (server/PAPERS.md «Intervals for a car»).
  *
  * Files (one writer each, CONTRACT §3.3): it writes only tg/out/* (through its tmp tg/tmp-n) and deletes the files of
- * tg/queue/ it sent or refused; it reads tg/in/control.json, tg/in/answers.json, tg/in/papers.json, tg/in/faults.json, tg/in/cars.json, the queue, and the papers
+ * tg/queue/ it sent or refused; it reads tg/in/control.json, tg/in/answers.json, tg/in/papers.json, tg/in/prices.json, tg/in/faults.json, tg/in/cars.json, the queue, and the papers
  * sent from the phone app, which the receiver hands over in tg/in/up/ (read, never changed or removed here: tg/papers.js).
  * tg/say_mate.json, when the server's owner has put one there: his own examples of the tone with swearing (server/VOICE.md), read at the start.
  * The token and the Claude key live in this process's memory only: never in a log line, a file, an error text or a message.
@@ -47,7 +47,8 @@ const AUTH_RE = /^auth-[A-Za-z0-9-]{1,110}\.json$/;        // about the login it
 const BYE_KEEP = 5;
 const BYE_TEXT = 1000;                  // letters of a note about a login (they have some 500): five times fifty of them in state.json stay under the 1 MiB that is read back
 const SENT_KEEP = 200;
-const PRICES_KEEP = 500;            // (his answers: the receiver takes each within the minute, this is for one that is away)
+const PRICES_KEEP = 500;            // (his answers: the receiver takes each within the minute, this is for one that is away. Only those that it has taken make room)
+const FULL = 'full';
 const NO_REFUEL = 'fuel-unknown';       // a price's `re`: a reply, but not known to which refuel (the receiver finds none and says so)
 const FAILS_MAX = 5;                    // wrong codes of one chat; its own tries only, so a stranger cannot take the owner's
 const FAILS_ALL = 300;                  // ... of all chats together, for one code of 100 million
@@ -69,6 +70,7 @@ const TEXTS = {
     none: 'Пока нет поездок',
     other: 'Видео и голос не читаю. Чек пришлите фото, поправку напишите текстом',
     nofile: 'Не получилось записать, попробуйте ещё раз',
+    full: 'Уже ' + PRICES_KEEP + ' ответов с ценами ждут записи, больше пока не беру. Этот не записан, пришлите его позже',
     help: '/status — запас, пробег и шины на последнем выключении; /last — последняя поездка; на сообщение о заправке можно ответить ценой: суммой или за литр; ' +
         'пришлите фото чека или заказ-наряда — прочитаю и запишу; ответом на мой ответ можно поправить или добавить фото и PDF'
 };
@@ -501,14 +503,19 @@ function start(opts) {
     /**
      * A price for the receiver. n only grows, by the clock when the file was lost: the receiver does each n once; u: the update it came in,
      * which Telegram gives again when we died before its offset was saved; at: when he wrote it, by Telegram's clock, but not before what
-     * we had sent him by then (the messages' numbers say so), whatever the two clocks think. -> written
+     * we had sent him by then (the messages' numbers say so), whatever the two clocks think. -> written, or FULL: so many wait
+     * for the receiver (in/prices.json `seen`: how far it has come) that none of them may go for this one
      */
     async function takePrice(p, m, u) {
         if (st.prices.some((x) => x.u === u)) return true;
         const n = Math.max(st.prices.reduce((a, x) => Math.max(a, x.n), 0) + 1, now());
         const seen = isInt(m.message_id) ? st.sent.filter((s) => isInt(s.mid) && here(s.w) && s.mid < m.message_id && isNum(s.at)).map((s) => s.at) : [];
         const at = isInt(m.date) && m.date > 0 ? Math.min(now(), Math.max.apply(null, [m.date * 1000 + 999].concat(seen))) : now();
-        const list = st.prices.concat([{ n, u, at, values: p.values, per: p.per, cur: p.cur, re: repliedTo(m) }]).slice(-PRICES_KEEP);
+        let over = st.prices.length + 1 - PRICES_KEEP;
+        const f = over > 0 && (await IO.realDir(inDir)) ? await IO.readJson(path.join(inDir, 'prices.json'), IN_MAX) : null, seen1 = f && isInt(f.seen) ? f.seen : 0;
+        const kept = st.prices.filter((x) => !(over > 0 && x.n <= seen1 && over--));
+        if (over > 0) return FULL;
+        const list = kept.concat([{ n, u, at, values: p.values, per: p.per, cur: p.cur, re: repliedTo(m) }]);
         if (!(await writePrices(list))) return false;
         st.prices = list;
         return true;
@@ -530,7 +537,7 @@ function start(opts) {
 
     /**
      * The bound owner's papers and prices of a batch, before its offset is saved: a command may be lost by a crash, these may not.
-     * -> Map(update_id -> what papers.take said, or true for a price) of those dealt with
+     * -> Map(update_id -> what papers.take said, or true or FULL for a price) of those dealt with
      */
     async function writeFirst(list) {
         const done = new Map();
@@ -550,7 +557,7 @@ function start(opts) {
     /** taken: it is written down already (writeFirst). */
     async function onMessage(m, u, taken) {
         if (!m || !m.chat || !(isInt(m.chat.id))) return;
-        const paper = taken ? taken !== true : papers.about(m);
+        const paper = taken ? taken !== true && taken !== FULL : papers.about(m);
         const other = !paper && ['video', 'video_note', 'voice', 'audio'].some((k) => m[k]);       // he may think that it was taken
         if (!paper && !other && typeof m.text !== 'string') return;
         const chatId = m.chat.id;
@@ -576,7 +583,8 @@ function start(opts) {
         const price = Price.parse(m.text);
         if (price) {
             log.info('tg_cmd', { kind: 'price' });
-            if (!taken && !(await takePrice(price, m, u))) await reply(chatId, TEXTS.nofile);
+            const r = taken || await takePrice(price, m, u);
+            if (r !== true) await reply(chatId, r === FULL ? TEXTS.full : TEXTS.nofile);
             return;                                                        // the receiver answers, in a few seconds
         }
         const c = /^\/([a-z]+)(?:@[A-Za-z0-9_]+)?(?:\s|$)/i.exec(textIn);

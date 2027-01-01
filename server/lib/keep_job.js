@@ -220,7 +220,7 @@ async function wipeAll(h, now) {
     // (only these three: beside them lie the bases he bought)
     for (const f of ['settings', 'manual', 'marks']) { await h.drop('cams/in/' + f + '.json'); await h.dropBad('cams/in/' + f + '.json'); }
     await h.drop('cams/out/marks_view.json');
-    for (const f of ['answers', 'papers', 'now', 'faults', 'cars']) await h.drop('tg/in/' + f + '.json');
+    for (const f of ['answers', 'papers', 'now', 'prices', 'faults', 'cars']) await h.drop('tg/in/' + f + '.json');
     for (const f of ['prices', 'sent', 'faults', 'cars']) { await h.drop('tg/out/' + f + '.json'); await h.dropBad('tg/out/' + f + '.json'); }
     for (const f of ['papers', 'chat', 'state']) await h.dropBad('tg/out/' + f + '.json');
     await h.drop('tg/out/.probe.json');

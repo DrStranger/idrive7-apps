@@ -3414,7 +3414,7 @@ function checkWheelsCalc() {
     const two = Health.mark(m, T0 + 5 * DAY, 300, sorts);
     ok(m.length === 1 && m[0].set === 200 && two.length === 2 && two[0].set === 300 && Health.lastSet(two).set === 300 && Health.mark(two, T0 + 4.5 * DAY, 400, sorts).length === 2, '19 two presses with no trip in between: one mark, the later; with one in between: two', JSON.stringify([m, two]));
     const odd = Health.marks([null, 5, { at: 'x', set: 1 }, { at: 3, set: NaN }, { at: 2, set: 2 }, { at: 1, set: 1 }].concat(Array.from({ length: 205 }, (x, i) => ({ at: 100 + i, set: 1 }))));
-    ok(odd.length === 200 && odd[199].at === 304 && odd[0].at === 105 && Health.marks('x').length === 0 && Health.marks(undefined).length === 0 && Health.marks([{ at: 2, set: 2 }, null, { at: 1, set: 1, x: 1 }]).map((x) => JSON.stringify(x)).join() === '{"at":1,"set":1},{"at":2,"set":2}', '19 wheels.json: the usable marks only, by place, the newest 200 (two a year)', JSON.stringify(odd[0]));
+    ok(odd.length === 207 && odd[206].at === 304 && odd[0].at === 1 && Health.marks('x').length === 0 && Health.marks(undefined).length === 0 && Health.marks([{ at: 2, set: 2 }, null, { at: 1, set: 1, x: 1 }]).map((x) => JSON.stringify(x)).join() === '{"at":1,"set":1},{"at":2,"set":2}', '19 wheels.json: the usable marks only, by place, each of them: he made them all', JSON.stringify(odd[0]));
     // a set without sensors
     rows = healthRows(rept(5, { p: 2.4 }).concat(rept(3, { p: {}, n: 0 })));
     ok(Health.view(rows, null, [], T0).tyres.seen === true && Health.view(rows, null, M(5), T0).tyres.seen === false && Health.view(rows.slice(0, 7), null, M(5), T0).tyres.seen === true, '19 three trips on wheels that send no pressure: said so, no more trips promised');
@@ -3466,6 +3466,12 @@ async function checkWheels() {
     ok(bad.join('|') === ['car=' + CAR + '&m=notrip', 'car=' + CAR + '&m=notrip', 'm=nocar', 'm=nocar', 'car=' + CAR + '&m=nomark'].map((s) => '303 /car?' + s).join('|') && r.status === 403 && /<a href="\/car">Назад<\/a>/.test(r.text) && r2.status === 403 && x.wheels() === null,
         '19 a trip or a car that is not there, nothing to take back, another site, no token: refused, no file', bad.join('|') + [r.status, r2.status]);
     ok((await x.data('?m=notrip')).message === P.CAR_MSG.notrip && (await x.data('?m=__proto__')).message === null && (await get(x.srv, '/car?m=notrip')).text.indexOf('<p class="box">' + P.CAR_MSG.notrip) > 0, '19 ... with its message on both pages, an unknown code with none');
+    // the list is full: none goes for a new one
+    const full = path.join(x.dir, 'reports', CAR, 'wheels.json'), marks = Array.from({ length: Health.TH.marks }, (_, i) => ({ at: T0 - (900 - i) * DAY, set: T0 - (900 - i) * DAY }));
+    fs.writeFileSync(full, JSON.stringify({ v: 1, marks }));
+    const no = await x.press();
+    ok(no === '303 /car?car=' + CAR + '&m=wheelsfull' && JSON.stringify(x.wheels().marks) === JSON.stringify(marks) && /Не отмечено/.test((await x.data('?m=wheelsfull')).message), '19 200 changes there: one more is refused in words, none of them goes', no);
+    fs.unlinkSync(full);
     // before the first trip on the new set
     NOW += HOUR;
     let a = await x.press({ before: x.name(6) });

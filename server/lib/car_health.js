@@ -202,11 +202,11 @@ const qualified = (r) => isNum(r.n) && r.n >= TH.minRows && !!r.p20 && WHEELS.so
 
 /* ---------------- the changes of the wheels ---------------- */
 
-/** What is usable of wheels.json's marks, by place; one a place, the newest TH.marks places. */
+/** What is usable of wheels.json's marks, by place; one a place. More than TH.marks are refused where one is added (report_web.js): he made each of them. */
 function cleanMarks(list) {
     const by = new Map();
     (Array.isArray(list) ? list : []).forEach((m) => { if (m && isNum(m.at) && isNum(m.set)) by.set(m.at, { at: m.at, set: m.set }); });
-    return Array.from(by.values()).sort((a, b) => a.at - b.at).slice(-TH.marks);
+    return Array.from(by.values()).sort((a, b) => a.at - b.at);
 }
 
 /**

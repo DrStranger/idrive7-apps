@@ -37,6 +37,7 @@ const { HELP } = require('./help');
 const crypto = require('crypto');
 const Fit = require('./keep_fit');
 const Words = require('./keep_words');
+const { memory } = require('./turn');
 
 const REFUSED = Log.allow(['what']);
 const WORD = 'УДАЛИТЬ', MIN = 60000, STUCK_MS = 5 * MIN, LOOK_MS = 1500, TICKET_MS = MIN;
@@ -154,6 +155,9 @@ async function make(ctx) {
     }
 
     async function state(req, res) {
+        // (the look needs a place in memory of its own: it is waited for before this answer takes one)
+        const look = await unread();
+        if (!(await memory.take(res))) return undefined;
         const o = await count(), n = o.n, cars = new Map(o.cars.map((c) => [c, { car: c, trips: 0, keys: 0 }]));
         const of = (c) => { if (!cars.has(c)) cars.set(c, { car: c, trips: 0, keys: 0 }); return cars.get(c); };
         store.index.forEach((x) => { of(x.car).trips++; });
@@ -166,7 +170,7 @@ async function make(ctx) {
         }
         const last = await Job.last(root), names = { unknown: Words.titles(o.unknown, when), aside: Words.titles(o.aside, when), kept: Words.titles(o.unread, when), left: Words.titles(last ? last.left : [], when) };
         return json(res, 200, {
-            names, counting: await counting(), n, bytes: n.bytes, cars: Array.from(cars.values()), phones: obj(phones) && Array.isArray(phones.phones) ? phones.phones.length : 0, empty: !o.list.length, why: o.list, unknown: o.unknown, aside: o.aside, copies, older: Words.titles(o.older, when), logs: { mb: Math.round(cfg.logsMaxBytes / 1048576), n: cfg.logsKeep }, kept: o.unread, unread: await unread(), waiting: await Map1.waiting(root), last,
+            names, counting: await counting(), n, bytes: n.bytes, cars: Array.from(cars.values()), phones: obj(phones) && Array.isArray(phones.phones) ? phones.phones.length : 0, empty: !o.list.length, why: o.list, unknown: o.unknown, aside: o.aside, copies, older: Words.titles(o.older, when), logs: { mb: Math.round(cfg.logsMaxBytes / 1048576), n: cfg.logsKeep }, kept: o.unread, unread: look, waiting: await Map1.waiting(root), last,
             connected: { telegram: obj(chat) && chat.chat_id !== null && chat.chat_id !== undefined, bmw: obj(bmw) && bmw.state === 'on' }, room: await room(), busy, broke
         });
     }

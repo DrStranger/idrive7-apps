@@ -16,7 +16,7 @@ const util = require('util');
 const F = require('./format');
 const H = require('./http');
 const A = require('./auth');
-const { unpacking } = require('./turn');
+const { unpacking, big } = require('./turn');
 const { Keys, appOf } = require('./keys');
 
 const gunzip = util.promisify(zlib.gunzip);
@@ -113,8 +113,8 @@ function make(ctx) {
     }
 
     /** fn() in its turn, or 503 busy: the car keeps the file and comes again (its backoff). */
-    async function inTurn(res, car, fn) {
-        const p = unpacking.upload(car, { perCar: cfg.unpackPerCar, most: cfg.unpackMost }, fn);
+    async function inTurn(res, car, gz, fn) {
+        const p = unpacking.upload(car, { perCar: cfg.unpackPerCar, most: cfg.unpackMost }, fn, big(gz));
         if (p) return p;
         log.warn('busy', { car, kind: 'upload' });
         H.apiError(res, 503, 'busy', 'backoff', 5);
@@ -153,7 +153,7 @@ function make(ctx) {
             const b = await body(req, res);
             if (!b) { log.info('segment', { car, trip, seq, result: 'aborted' }); return; }
             if (b.sha !== sha.toLowerCase()) return refuse(422, 'bad_checksum', 'never', 0);
-            await inTurn(res, car, () => take(b));
+            await inTurn(res, car, b.buf, () => take(b));
         } finally {
             lim.done();
         }
@@ -201,7 +201,7 @@ function make(ctx) {
             const b = await body(req, res);
             if (!b) return;
             if (b.sha !== sha.toLowerCase()) return H.apiError(res, 422, 'bad_checksum', 'never', 0);
-            await inTurn(res, car, async () => {
+            await inTurn(res, car, b.buf, async () => {
                 if (!stays(res, a)) return undefined;
                 try { await gunzip(b.buf, { maxOutputLength: cfg.unzipMax }); } catch (e) { return H.apiError(res, 422, 'not_gzip', 'never', 0); }
                 const stored = await store.putLog(car, name, b.buf);

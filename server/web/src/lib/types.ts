@@ -526,7 +526,7 @@ export type Papers = {
   totals: { year: number; rows: { kind: string; label: string; sums: string[]; n: number }[] }[];
   /** newest first */
   papers: Paper[];
-  /** photos of the phone app that could not be read; absent: none */
+  /** photos and words that came to nothing; absent: none */
   unread?: { id: string; sentText: string; why: string; note: string | null; pages: { href: string; pdf: boolean }[]; /** words, no photo */ said?: boolean }[];
 };
 

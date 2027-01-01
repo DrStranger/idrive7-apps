@@ -42,6 +42,7 @@ const T = require('./lib/trips');
 const { RepStore } = require('./lib/report_store');
 const Job = require('./lib/keep_job');
 const { Turns } = require('./lib/turns');
+const { memory } = require('./lib/turn');
 
 const VERSION = '0.50.0';
 const TRIP_PATH = /^\/t\/([a-z0-9][a-z0-9-]{0,31})\/([A-Za-z0-9][A-Za-z0-9-]{5,63})(\.csv|\.gpx)?$/;
@@ -52,7 +53,7 @@ const API = {
     '/api/v1/pair': 'POST',
     '/api/v1/ping': 'GET'
 };
-// the answers that are made from whole lists or whole trips, in memory: a few at a time (lib/turns.js). Not a file, a download, the map or the car
+// the answers that are made from whole lists or whole trips, in memory: two at a time, one while somebody unpacks (lib/turns.js, lib/turn.js memory). Not a file, a download, the map or the car; «Данные» takes its place itself (lib/keep_web.js)
 const HEAVY = /^\/(ui\/api\/(?!keep$|phones$).*|api\/app\/v1\/(state|trips|trip|thumbs|car|faults|records|health|papers)|t\/[^/.]+\/[^/.]+|car|car\/health|papers|records|racebox|racebox\/[^/.]+|cams)?$/;
 const ACTIONS = new Set(['open', 'close', 'approve', 'reject', 'revoke', 'mine']);
 
@@ -195,9 +196,9 @@ async function run(o, had, redo) {
     ctx.ownerName = () => (auth.owner && auth.owner.state === 'ok' && auth.owner.rec ? auth.owner.rec.user : null);
     const modApi = await loadModules(ctx);
     for (const mod of ctx.mods) if (mod.before) await mod.before();
-    const turns = new Turns(cfg.turns || 2, 10000), papers = new Turns(1, 10000);
+    const papers = new Turns(1, 10000);
     // (the list of the papers is the biggest answer there is, 10 MB when it is full: one of these at a time, and another heavy one beside it)
-    const turn = async (p, res) => !HEAVY.test(p) || ((!/\/papers$/.test(p) || await papers.take(res)) && await turns.take(res));
+    const turn = async (p, res) => !HEAVY.test(p) || ((!/\/papers$/.test(p) || await papers.take(res)) && await memory.take(res));
     let inFlight = 0, closing = false, privateNoted = false;
 
     function internal(req, res, e) {

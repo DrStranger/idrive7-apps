@@ -98,6 +98,7 @@ function make(o) {
     const { cfg, log, rs, text } = o;
     let done = null;                    // the last answer done (prices_seen.json); null: not read yet
     let lost = false;                   // ... it was not there: the old answers in the file are no news
+    let told = null;                    // what the bridge knows of `done` (tg/in/prices.json)
     let tried = null;                   // the prices.json looked at last ...
     let open = false;                   // ... and something in it could not be done: the next sweep tries again
 
@@ -250,6 +251,8 @@ function make(o) {
                     await rs.savePricesSeen(a.n);
                     done = a.n;
                 }
+                // (the bridge lets go of none that it does not know to be done)
+                if (done !== told) { await rs.tellPrices({ v: 1, seen: done }); told = done; }
             }
             open = lost = false;
         } catch (e) {

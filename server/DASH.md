@@ -169,7 +169,7 @@ cut leaves, by the order of the writes:
 - «Удалить»: the sent file first, then the draft, then the older ones, then the record. Cut in between, it is gone for the car and either still a draft here or gone altogether. Nothing is
   written before the files are away, so a full disk can be emptied from the page.
 - A sent file that is damaged: the car's list still names it as it was, so the car keeps its copy; the file itself is a 404 until «Отправить» is pressed again, and the page says so.
-- A draft that is damaged: what was sent becomes the draft again. A damaged file is set aside as `<name>.broken`.
+- A draft that is damaged: what was sent becomes the draft again; when that is damaged too, the newest good one of `old/`. A damaged file is set aside as `<name>.broken`.
 
 A backup is a copy of the folder, made at any time. One dashboard comes back by itself when its files are put into the folder and the receiver is restarted, also a deleted one. A server restored from an older one never repeats a `rev`: it goes on above the one the car reports.
 

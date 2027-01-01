@@ -114,8 +114,61 @@ async function checkTurn() {
         turns.run = run;
         is([most, read.sort()], [1, [0, 0, 1, 1, 2, 2]], '1 a report and a download beside an upload: one segment unpacked at any moment');
     } else ok(false, '1 a report and a download beside an upload: one segment unpacked at any moment', 'no lib/turn.js');
+    await checkRoom(s);
     await s.close();
     await checkSlowReader(big);
+}
+
+/** One bound for all that takes much memory: a minute that somebody unpacks, a minute of a download, the heavy answers, «Данные» among them. */
+async function checkRoom(s) {
+    const Turn = require(at('server', 'lib', 'turn.js')), Seg = require(at('server', 'lib', 'seg_read.js')), hold = () => { let go = null; const p = new Promise((r) => { go = r; }); return { p, go }; };
+    const now = async (p) => { let done = false; p.then(() => { done = true; }); await sleep(700); return done ? 'goes on' : 'waits'; };
+    const page = (p) => RC.get(s, p).then((r) => r.status), TRIP = '/ui/api/trip?car=' + A + '&trip=trip-turn1', KEEP = '/ui/api/keep';
+    // a minute is unpacked and a page is being made: everybody else waits, «Данные» and a download too
+    const unpack = hold(), made = hold(), real = s.store.getTrip;
+    const busy = Turn.unpacking.run(() => unpack.p);
+    let held = 0;
+    s.store.getTrip = async function (c, t) { if (!held++) await made.p; return real.call(this, c, t); };
+    const one = page(TRIP);
+    for (let i = 0; i < 100 && !held; i++) await sleep(20);
+    const keep = page(KEEP), load = Turn.downloads.take();
+    is([await now(keep), await now(load)], ['waits', 'waits'], '1 while a minute is unpacked and one page made, «Данные» waits, and a download\'s minute');
+    unpack.go();
+    await busy;
+    is([await now(load), await now(keep)], ['goes on', 'waits'], '1 ... then the download\'s minute goes first, and the page after it');
+    Turn.downloads.give();
+    is([await now(keep), await now(one)], ['goes on', 'waits'], '1 ... without a minute two answers are made at once');
+    made.go();
+    is([await keep, await one], [200, 200], '1 ... and each is given');
+    s.store.getTrip = real;
+    // a minute far longer than a car's: nothing beside it, and nobody who came later before it
+    const res = new (require('events').EventEmitter)(), last = hold(), order = [];
+    await Turn.memory.take(res);
+    const alone = Turn.unpacking.run(async () => { order.push(Turn.memory.free); await last.p; }, Turn.big(zlib.gzipSync(Buffer.alloc(5 * MiB)))), after = page(KEEP).then(() => order.push('page'));
+    await sleep(100);
+    res.emit('finish');
+    await sleep(700);
+    last.go();
+    await Promise.all([alone, after]);
+    is([order, Turn.big(zlib.gzipSync(Buffer.alloc(3 * MiB))), Turn.big(Buffer.alloc(5))], [[0, 'page'], false, false], '1 a minute of more than 4 MiB has the room for itself');
+    // all of it at once: downloads, pages with «Данные», the recount, uploads
+    const cols = Array.from({ length: 60 }, (_, i) => 'c' + i.toString(36));
+    for (let i = 0; i < 6; i++) await send(s, B, 'mix-aaaa1', i, { cols, final: i === 5, rows: Array.from({ length: 2500 }, (_, j) => [1000 + i * 60000 + j * 20].concat(cols.map((_, k) => (j * 7 + k) % 90 + 100))) });
+    NOW += HOUR;
+    const Fm = require(at('server', 'lib', 'format.js')), was = { parse: Fm.parseSegment, whole: Seg.whole, pieces: Seg.pieces }, room = Turn.memory || { busy: false, free: 2 };
+    let minutes = 0, most = 0, loose = 0, n = 0;
+    const seen = (fn) => async function (...a) { minutes++; most = Math.max(most, minutes); if (!room.busy) loose++; try { return await fn.apply(this, a); } finally { minutes--; } };
+    Fm.parseSegment = function (...a) { if (!room.busy) loose++; n++; return was.parse.apply(this, a); };
+    Seg.whole = seen(was.whole);
+    Seg.pieces = seen(was.pieces);
+    const pages = [KEEP, '/ui/api/trips', '/ui/api/papers', '/ui/api/car?car=' + B, '/ui/api/trip?car=' + B + '&trip=mix-aaaa1', '/ui/api/records'], ends = [];
+    const lanes = Array.from({ length: 20 }, async (_, i) => { for (let k = 0; k < 4; k++) ends.push(await page(i < 8 ? '/t/' + B + '/mix-aaaa1.csv' + (i % 2 ? '?excel=1' : '') : pages[(i + k) % pages.length])); });
+    const all = Promise.all(lanes.concat(s.sweep(3), send(s, A, 'mix-bbbb1', 0).then((r) => ends.push(r.status))));
+    const over = await Promise.race([all.then(() => true), sleep(120000).then(() => false)]);
+    Fm.parseSegment = was.parse;
+    Object.assign(Seg, { whole: was.whole, pieces: was.pieces });
+    is([over, ends.length, ends.filter((x) => x !== 200 && x !== 201)], [true, 81, []], '1 twenty at once, downloads and pages with «Данные», beside a recount and an upload: each gets its answer');
+    ok(n >= 7 && most === 1 && loose === 0 && room.free === 2 && !room.busy, '1 ... one minute unpacked at any moment, each with its place in the room, and every place is given back', [n, most, loose, room.free, room.busy]);
 }
 
 /** Somebody takes a table or a track and stands still: what waits for him is small, and it is whole when he goes on. */

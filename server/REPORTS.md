@@ -193,7 +193,7 @@ is not counted: better twice than never. The reports keep what they say; only th
 
 **Another set of wheels** (0.37.0). A winter set, or a new tyre, set 0.2 lower would be «Шины ниже ... пора подкачать» or a
 puncture: the owner says so with «Сменил колёса» on «Состояние», and each wheel's habit starts anew.
-`reports/<car>/wheels.json`: `{ v: 1, marks: [{ at, set }], todo? }`, by place, the newest 40.
+`reports/<car>/wheels.json`: `{ v: 1, marks: [{ at, set }], todo? }`, by place, 200 at most: one more is refused, and the page says so.
 
 - `at` (ms) is the place in the history: a trip with `sort` >= `at` was driven on the other set. «Сейчас, после последней
   поездки»: the moment of the press; so a trip driven before it and sent later is still on the old set. «Перед поездкой ...»:
@@ -289,7 +289,7 @@ number, a currency or none, «за литр» or not, and nothing else in the me
 before.
 
 1. **The bridge** keeps Telegram's number of each message it sent (`mid` in `sent.json`), so it knows what a reply is about, and
-   appends `{ n, u, at, values, per, cur, re }` to `out/prices.json` (the newest 500, 50 before 0.50.0): `n` only grows (the last one + 1, at least the
+   appends `{ n, u, at, values, per, cur, re }` to `out/prices.json` (500, 50 before 0.50.0; only those that the receiver has done, `in/prices.json`, make room, and when none has, a new one is refused and he is told): `n` only grows (the last one + 1, at least the
    time in ms, so also when the file was lost), `values`: how the number may be read (`1.629` is 1629 or 1,629), `per`: `'l'` or null, `cur`
    or null, `at`: when he wrote it (Telegram's time, but not before the messages that were sent to him by then), `u`: the update it came in, `re`: the id of the `fuel-` or `price-` message replied to; null: no reply, or one to a
    trip's message or a summary; `fuel-unknown`: a reply to a message that it has no number of (sent before 0.37.0, or over 200 ago) and whose
@@ -309,7 +309,7 @@ before.
    examples of that currency's size, and what was known before stays.
 5. **The record** in `reports/<car>/prices.json`: `{ n, id, odo, lo, t, litres, more, value, per, cur, at }`: the refuel's place and time as in
    `tg_fuel`, its litres, the answer. The litres are looked at again at every sweep (`refresh`): the gauge was still climbing when the message
-   went, or a trip from before the pump came after the answer; what the answer said stays said. One per refuel: a later answer replaces it. The newest 500. Kept when the
+   went, or a trip from before the pump came after the answer; what the answer said stays said. One per refuel: a later answer replaces it. The newest 500, those before them by years (KEEP.md): a paper's row there has the price he had typed in it too, and gives it back when he deletes the paper. Kept when the
    trips go: nobody can type them again, so a file that cannot be read now is never written over, and a broken one is kept
    as `prices.json.bad`.
 
@@ -390,7 +390,8 @@ data/papers/                           the receiver's alone: index.json, files/ 
 data/tg/                               mounted read-write into the tg container
   in/control.json                      R  { bind: { code_sha256, exp, n }, unbind_n, unbind_why?, test_n }; unbind_why 'closed': by passwd.js (logins.js), not by «Отвязать»
   in/answers.json                      R  { v, at, status, last, help }
-  in/papers.json                       R  { v, seen, gone } which papers the receiver has, which the owner deleted
+  in/papers.json                       R  { v, seen, gone, kept? } which papers the receiver has, which the owner deleted, which could not be read and lie in papers/unread
+  in/prices.json                       R  { v, seen } the last of out/prices.json that is done
   in/up/<id>-<i>.<jpg|pdf>, <id>.json  R  a paper sent from the phone app: its pages, then the manifest { v, id, at, note, pages } (APP.md, PAPERS.md «From the app»);
                                           the bridge reads it and deletes nothing there, the receiver removes it once the bridge's job has the pages
   queue/<id>.json                      R creates, T deletes   { id, kind: 'trip' | 'fuel' | 'sum' | 'test' | 'bmw' | ..., text, silent, created }

@@ -140,6 +140,7 @@ const MSG = {
 /** /car after a button (?m=): the wheels', and those of the block «По данным BMW» (bmw_text.js MSG: bmw_connect, bmw_busy, ...). */
 const CAR_MSG = Object.assign({
     wheels: 'Готово, отмечено.',
+    wheelsfull: 'Не отмечено: смен колёс уже ' + Health.TH.marks + ', больше сервер не хранит. Все прежние отметки на месте.',
     undo: 'Отметка снята, давление считаю как раньше.',
     notrip: 'Такой поездки нет. Обновите страницу и выберите ещё раз.',
     nomark: 'Этой отметки уже нет.',
@@ -546,9 +547,9 @@ function make(o) {
                 '<details><summary>Удалить</summary><p>' + (p.src === 'say' ? 'Удалить эту запись?' : 'Удалить этот документ?') + (d.papers.some((q) => q !== p && q.pages.some((x) => p.pages.some((y) => y.href === x.href))) ? ' Фото останется: на нём есть ещё один документ.' : '') + ' Вернуть будет нельзя.</p>' +
                 '<form method="post" action="/papers/delete"><input type="hidden" name="id" value="' + esc(p.id) + '"><button>Да, удалить</button></form></details></div>';
         });
-        if (d.unread) b += '<h2>Не прочитано</h2><p class="muted">Фото и слова из приложения, из которых не вышло записи. Они лежат здесь, пока вы их не удалите.</p>';
+        if (d.unread) b += '<h2>Не прочитано</h2><p class="muted">Фото и слова, из которых не вышло записи. Они лежат здесь, пока вы их не удалите.</p>';
         (d.unread || []).forEach((p) => {
-            b += '<div class="box"><p>' + esc(p.sentText + ': ' + p.why) + '</p>' + (p.note ? '<p>' + (p.said ? 'Вы сказали: ' : 'Вы написали: ') + esc(p.note) + '</p>' : '') +
+            b += '<div class="box"><p>' + esc(p.sentText + ': ' + p.why) + '</p>' + (p.note ? '<p>' + (p.said ? 'Ваши слова: ' : 'Вы написали: ') + esc(p.note) + '</p>' : '') +
                 '<p>' + p.pages.map((x, i) => '<a href="' + esc(x.href) + '">' + (x.pdf ? 'PDF' : 'Фото') + (p.pages.length > 1 ? ' ' + (i + 1) : '') + '</a>').join(' · ') + '</p>' +
                 '<details><summary>Удалить</summary><p>Удалить ' + (p.said ? 'эти слова' : 'эти фото') + '? Вернуть будет нельзя.</p>' +
                 '<form method="post" action="/papers/delete"><input type="hidden" name="id" value="' + esc(p.id) + '"><button>Да, удалить</button></form></details></div>';

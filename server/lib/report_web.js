@@ -894,6 +894,7 @@ async function make(ctx) {
         const w = await rs.wheels(car), last = before ? Health.lastSet(w.marks) : null;
         const moved = last !== null && last.at > at && now - last.set <= Health.TH.undoMs ? last : null;
         const marks = Health.mark(w.marks.filter((m) => m !== moved), at, now, sorts);
+        if (marks.length > Health.TH.marks && marks.length > w.marks.length) return 'wheelsfull';
         await rs.saveWheels(car, marks, w.todo === null ? at : Math.min(at, w.todo));
         log.info('wheels', { car, kind: before ? 'before' : 'now', result: 'ok', n: marks.length });
         return 'wheels';

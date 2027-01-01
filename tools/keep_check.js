@@ -1748,7 +1748,9 @@ async function checkNew() {
     BADS.forEach(([f]) => put(dir, f, '{"v":1,"x":"CANARY-BROKEN'));
 
     is(Object.keys(NEWS).filter((f) => { const s = M.sideOf(f); return !s || s.side !== NEWS[f][0]; }).concat(BADS.filter(([f, side]) => { const s = M.sideOf(f); return !s || s.side !== side; }).map((x) => x[0]), Object.keys(PASSING).filter((f) => (M.sideOf(f) || {}).side !== PASSING[f])), [], '23 each new file has its side');
-    is(['papers/index.json.bad-mine', 'papers/unread/x.sh', 'papers/unread/5-1.png', 'papers/up_by.txt', 'password_set.json.bak'].map((f) => M.sideOf(f)), [null, null, null, null, null], '23 ... and nothing else has one by it');
+    is(['papers/index.json.bad-mine', 'papers/unread/x.sh', 'papers/unread/5-1.svg', 'papers/up_by.txt', 'password_set.json.bak'].map((f) => M.sideOf(f)), [null, null, null, null, null], '23 ... and nothing else has one by it');
+    const chat = { v: 1, n: 5, up: null, at: NOW, why: 'nothing', note: 'слова', of: null }, US = require(path.join(ROOT, 'server/lib/report_store.js')).unreadSound;
+    is([(M.sideOf('papers/unread/5-1.png') || {}).side, (M.sideOf('tg/in/prices.json') || {}).side, US(chat, 5), US(Object.assign({}, chat, { up: 'x' }), 5), US(chat, 6)], ['in', 'pass', true, false, false], '23 ... a photo from the chat that could not be read has: any kind of picture, and no id of an upload');
     S = await start(dir);
     const st = await settled(S), all = Array.from(files(dir).keys());
     is(all.filter((f) => M.sideOf(f) === null).concat(st.unknown), [], '23 nothing of it is unknown to the page');

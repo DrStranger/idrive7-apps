@@ -198,7 +198,7 @@ docker compose up -d --build
 - Если отчёты приходят в группу Telegram, они так и будут приходить, но команды, чеки и цены бот теперь берёт только из личного чата. Привяжите его вместо группы.
 - `--logout-all` и смена пароля отключают ещё и телефоны и чат Telegram. Ключи машин остаются.
 - Когда машин несколько, последняя десятая часть места (`RECV_MAX_BYTES`) придержана: машина, занявшая больше своей равной доли, её не получит, и другой есть куда писать. Чьи поездки не принимаются, написано на «Поездках».
-- `RECV_ON_FULL=prune` больше не удаляет поездки. Когда место кончилось, новые не принимаются, как с `refuse`: машина хранит их у себя. Ненужные поездки удаляйте сами.
+- `RECV_ON_FULL=prune` больше не удаляет поездки. Когда место кончилось, новые не принимаются, как с `refuse`: машина хранит их у себя, пока у неё есть место (несколько часов езды). Ненужные поездки удаляйте сами.
 - `RECV_LOGS_DAYS` больше ничего не значит: журналы из машины уходят, только когда занято их место.
 
 **Вернуться на 0.48.0.** Сначала сделайте резервную копию (команда выше). Потом:
@@ -207,7 +207,9 @@ cd ~/dash && git checkout cfc31d6 && cd server
 docker compose up -d --build
 ```
 Сборка снова берёт из сети образ Node и пакеты страницы. Вперёд, на новую версию: `cd ~/dash && git checkout main && git pull && cd server && docker compose up -d --build`.
-Ваши данные останутся на месте, но 0.48.0 снова удаляет сама: журналы из машины старше 30 дней, прежние версии приборов сверх 20, отклонённые отметки камер старше полугода, а новой повреждённой копией списка документов заменяет прежнюю.
+Если в `.env` стоит `RECV_ON_FULL=prune`, впишите `refuse` до возврата: 0.48.0 удаляет старые поездки, когда место кончилось.
+Ваши данные останутся на месте, но 0.48.0 снова удаляет сама: журналы из машины старше 30 дней, ошибки, которых нет больше месяца (а после отключения BMW через 30 дней весь список ошибок по данным BMW), фото и слова, не прочитанные за две недели,
+прежние версии приборов сверх 20, отклонённые отметки камер старше полугода, смены колёс сверх 40, цены сверх 500, строки истории машины сверх тысячи поездок, отметки о работах сверх тысячи, документы сверх 2000, а новой повреждённой копией списка документов заменяет прежнюю.
 Строки прошлых лет и фото, которые не удалось прочитать, она не показывает, но и не трогает. Камеры из купленных баз снова получит любая подключённая машина.
 
 Прежние версии не показывают фото, которые не удалось прочитать (`data/papers/unread`), не принимают архив с такими фото и снова принимают пароль из `.env`, если папка `data/auth` потеряна.
@@ -831,7 +833,7 @@ mkdir -p data/cams/in data/tg data/cardata/in bmw-keys && sudo chown -R 1000:100
 
 ### Мало места
 
-Место для поездок задаёт строка `RECV_MAX_BYTES` в `.env` (байты, 4 ГБ, если не менять), а `RECV_MIN_FREE` — сколько диска не трогать. Поездки при нехватке не пропадают: машина хранит их у себя и присылает, когда место появится.
+Место для поездок задаёт строка `RECV_MAX_BYTES` в `.env` (байты, 4 ГБ, если не менять), а `RECV_MIN_FREE` — сколько диска не трогать. При нехватке машина хранит новые поездки у себя и присылает, когда место появится, но места в ней только на несколько часов езды (32 МБ): потом самые старые из ещё не отправленных пропадут. Не откладывайте.
 Удалите ненужные поездки на их страницах или увеличьте число, если диск позволяет (`df -h .`), например `RECV_MAX_BYTES=8589934592` — это 8 ГБ. Потом `docker compose up -d`.
 
 ### Часть сервера не отвечает
@@ -872,7 +874,7 @@ docker compose logs --tail 50 tg
 | `RECV_TZ` | `UTC` | time zone of the dates on the page and in the CSV; Serbia's camera update runs between 03:00 and 05:00 in it; a trip's Telegram message uses it when the car gave no zone |
 | `RECV_MAX_BYTES` | `4294967296` (4 GiB) | how much the trips may take; then 507 (the car keeps its segments). With several cars that have a key and something here, the last tenth is held back: from 90 % on a car that has used more than an equal part gets 507 while another still has some of its own left, and «Поездки» names it. Below 90 % nobody is refused. A car alone has all of it; «Отключить» for a key nobody uses gives its part back |
 | `RECV_MIN_FREE` | `1073741824` (1 GiB) | free disk space to keep; below it 507 and /healthz 503 |
-| `RECV_ON_FULL` | `refuse` | when `RECV_MAX_BYTES` is reached (for a car over its equal part: 90 % of it), new trips are refused and the car keeps them. `prune` deleted trips by itself until 0.49; it is taken and means `refuse` |
+| `RECV_ON_FULL` | `refuse` | when `RECV_MAX_BYTES` is reached (for a car over its equal part: 90 % of it), new trips are refused and the car keeps them as long as they fit into its 32 MiB, then its oldest go. `prune` deleted trips by itself until 0.49; it is taken and means `refuse` |
 | `RECV_LOGS_DAYS` | | nothing any more (0.50.0): the car's app logs go by their room alone, 60 MB and 2000 files a car, the oldest first |
 | `RECV_PAIR` | `on` | `off`: no new cars at all. Even `on` pairs only while «Открыть сопряжение» is open |
 | `RECV_CAMS` | `on` | `off`: the camera builder sleeps and makes no request at all, «Камеры» says so, the car gets 404 `none_yet`. Read by the receiver and the `cams` container |

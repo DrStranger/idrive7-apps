@@ -230,6 +230,7 @@ function make(o) {
     let begun = false, lost = false;    // lost: index.json was not there: the old jobs in the file are no news
     let stale = true;                   // the prices are to be looked over
     let told = null, toldNow = null;    // tg/in/papers.json and tg/in/now.json as written last
+    let kept = [];                      // the failed ones from the chat that lie in papers/unread, for the bridge (aside)
     let memo = null;                    // jobs(): { key, v } of the papers.json read last
 
     /* ---------------- the car's history ---------------- */
@@ -343,6 +344,7 @@ function make(o) {
         const alone = (p) => { const n = parseInt(p.doc, 10); return !!p.doc && gone.indexOf(n) < 0 && !papers.some((x) => x.n === n); };
         for (const [car, { pool }] of h) {
             const mine = papers.filter((x) => x.refuel && x.car === car).sort((a, b) => saidAt(a) - saidAt(b));
+            await rs.forgetPrices(car, gone);
             if (!mine.length && !(await rs.prices(car)).some((p) => p.doc)) continue;
             const was = await rs.pricesToChange(car), by = holders(papers, h);
             let next = was.map((p) => (p.doc && !alone(p) ? p.typed : p)).filter(Boolean);
@@ -354,9 +356,7 @@ function make(o) {
                 const rec = { id: 'paper-' + x.last, odo: x.refuel.odo, lo: x.refuel.lo, t: x.refuel.t, litres: isNum(r.litres) ? r.litres : null, more: !!r.more, value: j.value, per: j.per, cur: j.cur, at: x.at, doc: x.id };
                 next = next.filter((p) => p !== typed).concat([typed ? Object.assign(rec, { typed }) : rec]);
             }
-            next = Price.clean(next).slice(-Price.KEEP);
-            await rs.forgetPrices(car, gone);
-            if (JSON.stringify(next) !== JSON.stringify(was)) await rs.savePrices(car, next);
+            await rs.savePrices(car, Price.clean(next), was);            // (the oldest of too many go into their years)
         }
         stale = false;
     }
@@ -387,9 +387,9 @@ function make(o) {
      * that he changed by hand (while the bridge knows them), or that a correction from the app is under way for: the former result of the next reading.
      */
     async function tell() {
-        const { seen, gone, papers } = await rs.papers(), s = JSON.stringify([seen, gone]);
-        if (s !== told && (seen || gone.length)) {
-            await rs.tellPapers({ v: 1, seen, gone });
+        const { seen, gone, papers } = await rs.papers(), s = JSON.stringify([seen, gone, kept]);
+        if (s !== told && (seen || gone.length || kept.length)) {
+            await rs.tellPapers(Object.assign({ v: 1, seen, gone }, kept.length ? { kept } : {}));
             told = s;
         }
         const theirs = await jobs(), list = theirs.list, known = new Set(list.map((j) => j.root)), due = new Set(list.filter((j) => j.fix && j.up && j.state === 'new').map((j) => j.root).concat(o.roots ? o.roots() : []));
@@ -537,6 +537,31 @@ function make(o) {
         return v;
     }
 
+    /**
+     * What came by the chat and could not be read goes into papers/unread as the app's does (report_uploads.js handed), his words with it: it lies there until he
+     * deletes it, and only then may the bridge let go of its own (`kept` of in/papers.json). One that was read in the end is the paper's. -> all were done
+     */
+    async function aside(jobs) {
+        const { papers, gone } = await rs.papers(), is = (n) => papers.some((x) => x.n === n), list = jobs.filter((j) => j.state === 'failed' && !j.up && !j.say && !j.del), safe = [];
+        let all = true;
+        const have = await rs.unreadHas(true);
+        for (const j of list) {
+            if (gone.indexOf(j.n) >= 0 || gone.indexOf(j.root) >= 0) continue;
+            try {
+                if (!is(j.n) && !have.has(j.n)) {
+                    const info = { up: null, at: j.at, why: j.why, note: j.note, of: j.fix ? j.root : null };
+                    if (!(await rs.chatAside(j.n, info, j.pages)) && j.note) await rs.saidAside(j.n, Object.assign(info, { said: true }));
+                } else if (is(j.n) && have.has(j.n)) {
+                    const mine = await rs.pageNames(), x = (await rs.unread()).find((y) => y.n === j.n);
+                    if (!x || x.pages.every((f) => mine.indexOf(f) >= 0)) await rs.dropUnread(j.n);
+                }
+                safe.push(j.n);
+            } catch (e) { all = false; failure(e, j.n); }
+        }
+        kept = safe;
+        return all;
+    }
+
     async function step() {
         if (!o.ready()) return;
         const key = await rs.lookTgPapers(), look = key !== null && (key !== tried || open);
@@ -561,6 +586,7 @@ function make(o) {
                 }
                 if (jobs.length) await mark(jobs);
                 await uploads(o.handed, jobs);                          // what is filed now: only then ours go
+                if (!r.why && !(await aside(jobs))) left = true;
                 open = left;
                 if (!left) lost = false;
             }
@@ -601,7 +627,7 @@ function make(o) {
         if (all.gone.indexOf(of) < 0) await save(all.papers, [of]);
         log.info('report_papers', { n: of, kind: 'site', result: 'deleted' });
         // (as below: it is written down as deleted, a sweep or the next start does the rest)
-        if (j && o.dropUp) await uploads(o.dropUp, j.up);
+        if (j && j.up && o.dropUp) await uploads(o.dropUp, j.up);
         try { await tidy(); await tell(); } catch (e) { failure(e); }
         return { code: 'deleted', table: null };
     }
@@ -750,7 +776,7 @@ function make(o) {
         return key !== null && key !== tried;
     }
 
-    /** The papers from the app that could not be read, for the site (report_store.js unread). */
+    /** The papers that could not be read, for the site (report_store.js unread). */
     async function unread() {
         const { gone } = await rs.papers();
         return (await rs.unread()).filter((x) => gone.indexOf(x.n) < 0 && gone.indexOf(x.of) < 0);

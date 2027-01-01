@@ -355,14 +355,14 @@ export default function PapersPage() {
       )}
       {data.unread && (
         <Section title="Не прочитано" className="mt-10">
-          <p className="text-faint text-sm">Фото и слова из приложения, из которых не вышло записи. Они лежат здесь, пока вы их не удалите.</p>
+          <p className="text-faint text-sm">Фото и слова, из которых не вышло записи. Они лежат здесь, пока вы их не удалите.</p>
           <ul>
             {data.unread.map((x) => (
               <li key={x.id} className="border-hair space-y-4 border-b py-5">
                 <p className="text-sm">
                   {x.sentText}: {x.why}
                 </p>
-                {x.note && <p className="text-faint text-sm">{x.said ? 'Вы сказали' : 'Вы написали'}: {x.note}</p>}
+                {x.note && <p className="text-faint text-sm">{x.said ? 'Ваши слова' : 'Вы написали'}: {x.note}</p>}
                 {x.pages.length > 0 && <Pages pages={x.pages} />}
                 <Delete id={x.id} say={x.said ? 'Удалить эти слова?' : 'Удалить эти фото?'} done={done} />
               </li>

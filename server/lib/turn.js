@@ -10,21 +10,35 @@
  * One car alone, however fast it sends, so never takes the place of another.
  *
  * No turn may be taken inside a turn: it would wait for itself.
+ *
+ * Whoever unpacks has a place of the room that the heavy answers share too (`memory`, turns.js): a minute of an upload or a recount, a minute of a download, a big list
+ * that «Данные» looks through: one of them at any moment, and one heavy answer beside it. A minute that is parsed from more than BIG (a car's own has 1 MB) has the room for itself.
  */
+const { Turns } = require('./turns');
+
+const BIG = 4 * 1024 * 1024;
+/** Is this gzip file so long unpacked? By its own word, in its last four bytes. */
+const big = (gz) => !!gz && gz.length >= 18 && gz.readUInt32LE(gz.length - 4) > BIG;
+
+/** The memory is the process's, so the room is too. */
+const memory = new Turns(2, 10000);
+/** fn() with a minute's place in it. all: with the whole room. */
+async function roomy(fn, all) { const back = await memory.minute(all); try { return await fn(); } finally { back(); } }
+
 class Turn {
     constructor() {
         this.tail = Promise.resolve();
         this.cars = new Map();          // car -> its uploads here
         this.n = 0;                     // ... of all cars
     }
-    /** fn() when everybody before is done. -> what it gives, its rejection too. */
-    run(fn) {
-        const p = this.tail.then(fn);
+    /** fn() when everybody before is done; all: with nothing big beside it (big). -> what it gives, its rejection too. */
+    run(fn, all) {
+        const p = this.tail.then(() => roomy(fn, all));
         this.tail = p.then(() => {}, () => {});
         return p;
     }
     /** An upload's fn(), or null: too many wait. lim: { perCar, most }. */
-    upload(car, lim, fn) {
+    upload(car, lim, fn, all) {
         const mine = this.cars.get(car) || 0;
         if (mine >= lim.perCar || this.n >= lim.most) return null;
         this.cars.set(car, mine + 1);
@@ -34,7 +48,7 @@ class Turn {
             if (left) this.cars.set(car, left); else this.cars.delete(car);
             this.n--;
         };
-        const p = this.run(fn);
+        const p = this.run(fn, all);
         p.then(over, over);
         return p;
     }
@@ -47,13 +61,13 @@ class Turn {
  */
 const SLOW_MS = 500;
 class Gate {
-    constructor() { this.busy = false; this.line = []; }
-    take() {
-        if (this.busy) return new Promise((resolve) => { this.line.push(resolve); });
+    constructor() { this.busy = false; this.line = []; this.back = null; }
+    async take() {
+        if (this.busy) await new Promise((resolve) => { this.line.push(resolve); });
         this.busy = true;
-        return Promise.resolve();
+        this.back = await memory.minute();
     }
-    give() { const next = this.line.shift(); if (next) next(); else this.busy = false; }
+    give() { this.back(); const next = this.line.shift(); if (next) next(); else this.busy = false; }
     async slow(p) {
         let timer = null, late = false;
         const wait = new Promise((resolve) => { timer = setTimeout(() => { late = true; resolve(); }, SLOW_MS); });
@@ -66,4 +80,4 @@ class Gate {
 }
 
 /** The memory is the process's, so the turn is too. */
-module.exports = { Turn, unpacking: new Turn(), Gate, downloads: new Gate() };
+module.exports = { Turn, unpacking: new Turn(), Gate, downloads: new Gate(), memory, roomy, big };

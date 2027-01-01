@@ -1382,6 +1382,61 @@ async function checkSpoken() {
 
 /* ======================= 10. without papers ======================= */
 
+/** The prices of the years, and what came by the chat and could not be read. */
+async function checkYears() {
+    await begin();
+    await first();
+    await sweep();
+    const year = (y) => { const v = readJ(file('reports', CAR, 'prices.' + y + '.json')); return v ? v.rows : []; }, put = (name, o) => fs.writeFileSync(file('reports', CAR, name), JSON.stringify(o));
+    const typed = (i, d) => ({ id: 'fuel-old-' + i, odo: 10 + i, lo: 5 + i, t: T0 - d * DAY, litres: 21, more: false, value: 1.4, per: 'l', cur: 'EUR', at: T0 - d * DAY, n: i + 1 });
+    put('prices.json', { v: 1, prices: Array.from({ length: 500 }, (_, i) => typed(i, 3000 - i)) });
+    NOW = T0 - 70 * MIN;
+    const a = await send(fuel());
+    NOW = T0;
+    await pumpB();
+    await sweep();
+    await sweep();
+    is([prices().length, prices().filter((p) => p.doc).length, year(2018).map((p) => p.id)], [500, 1, ['fuel-old-0']], '10 the receipt that brings the 501st price: the oldest he typed lies in the file of its year');
+    // the receipt's row moved to a year, with the price that he had typed before it in it
+    const own = typed(7000, 2000), row = Object.assign({}, prices().find((p) => p.doc), { t: T0 - 2000 * DAY, typed: own }), gone = () => year(2021).map((p) => (p.doc ? 'paper' : 'typed') + ' ' + p.value);
+    put('prices.2021.json', { v: 1, rows: [row] });
+    put('prices.json', { v: 1, prices: [typed(1, 50)] });
+    srv.hook && await again();
+    const r = await RC.formPost(srv, '/papers/delete', { id: a + '-1' });
+    await sweep();
+    is([r.headers.location, gone(), prices().length], ['/papers?m=deleted', ['typed 1.4'], 1], '10 he deletes it: its price goes, and the one he had typed stands there again, though the list has no paper any more');
+    // a row that takes the place of one with a typed price keeps it
+    const RS1 = new RS.RepStore(dir, () => NOW, null), p1 = Object.assign({}, row, { doc: '5-1', value: 2 });
+    put('prices.2021.json', { v: 1, rows: [p1] });
+    await RS1.savePrices(CAR, [Object.assign({}, p1, { typed: undefined, value: 3 })].concat(Array.from({ length: 500 }, (_, i) => typed(i, 900 - i))));
+    is(year(2021).map((p) => [p.value, p.typed && p.typed.value]), [[3, 1.4]], '10 ... the same paper\'s price put there again keeps the typed one inside');
+
+    // from the chat: a photo with words, words for a correction, a photo that was read in the end
+    await begin();
+    const heap = () => (exists(file('papers', 'unread')) ? fs.readdirSync(file('papers', 'unread')).sort() : []), list = async () => (await data()).unread || [];
+    const n = job({ state: 'failed', why: 'nothing', note: 'слова к фото', files: ['png', 'jpg'] }), fix = job({ state: 'failed', why: 'tries', of: n, note: 'итого 5000' }), up = job({ state: 'failed', why: 'nothing', files: [] });
+    await look();
+    is([heap(), seen().kept], [[n + '-1.png', n + '-2.jpg', n + '.json', fix + '.json'], [n, fix, up]], '10 a photo from the chat that could not be read lies under «Не прочитано», a correction that came to nothing too; the bridge is told');
+    const l = await list(), x = l.find((y) => y.id === n + '-1'), pic = await RC.get(srv, '/ui/papers/' + n + '-1.png');
+    is([l.length, x.note, x.why, x.pages.length, pic.status, l.find((y) => y.said).note, /Не прочитано.*слова к фото/s.test((await RC.get(srv, '/papers')).text)], [2, 'слова к фото', Paper.WHY_RU.nothing, 2, 200, 'итого 5000', true], '10 ... the page shows both, with his words');
+    jobs = jobs.filter((j) => j.n !== n && j.n !== fix);
+    out('papers.json', { v: 1, spent: {}, papers: jobs });
+    NOW += 4000 * DAY;
+    await sweep();
+    await again();
+    await sweep();
+    is(heap().length, 4, '10 ... ten years later too, when the bridge has forgotten them');
+    await RC.formPost(srv, '/papers/delete', { id: n + '-1' });
+    is([heap(), (await list()).length], [[], 0], '10 ... he deletes it: it goes, and the words about it');
+    const late = job({ state: 'failed', why: 'tries', at: NOW });
+    await look();
+    const was = heap();
+    job({ of: late, pages: [], note: 'прочитай', result: [fuel()], at: NOW });
+    await look();
+    await look();
+    is([was, heap(), (await data()).papers.length, pages().filter((f) => parseInt(f, 10) === late)], [[late + '-1.jpg', late + '.json'], [], 1, [late + '-1.jpg']], '10 ... one that is read after all is a paper with its photo, and lies there no more');
+}
+
 async function checkNone() {
     await begin();
     out('status.json', { on: true, at: NOW });
@@ -1408,7 +1463,7 @@ async function main() {
     const t0 = Date.now(), want = (n) => !ONLY || ONLY.has(n);
     setTimeout(() => { console.log('FAIL papers_check did not finish in 300 s'); process.exit(1); }, 300000).unref();
     try {
-        const parts = [checkParts, checkRefuel, checkPrice, async () => { await checkMany(); await checkAdded(); }, checkCrashes, checkHostile, checkRoute, checkPage, checkService, checkNone, checkLooked, checkSpoken];
+        const parts = [checkParts, checkRefuel, checkPrice, async () => { await checkMany(); await checkAdded(); }, checkCrashes, checkHostile, checkRoute, checkPage, checkService, async () => { await checkNone(); await checkYears(); }, checkLooked, checkSpoken];
         for (let i = 0; i < parts.length; i++) if (want(i + 1)) await parts[i]();
         if (!ONLY) checkLogs();
         if (srv) await srv.close();

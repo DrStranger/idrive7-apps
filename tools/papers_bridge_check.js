@@ -691,6 +691,7 @@ async function checkCrash() {
     for (const how of ['cut', 'twice', 'half']) await checkBroken(how);
     await checkLocked();
     await checkAsleep();
+    await checkOnly();
 }
 
 /** What a restart cuts off stays counted in the month's money, and stops it at the limit. */
@@ -829,6 +830,43 @@ async function checkAsleep() {
     fs.writeFileSync(path.join(s.dir, 'in', 'papers.json'), JSON.stringify({ v: 1, seen: ns[2], gone: [ns[1]] }));
     await until(() => s.jobs().length === 2);
     ok(s.jobs().map((j) => j.n).join() === ns[0] + ',' + ns[2] && await until(() => fs.readdirSync(pages).join() === ns[2] + '-1.jpg') && s.tg.reqs.length === reqs, '7 ... what he deletes on the site goes with the next pulse, not one request', s.jobs().map((j) => j.n));
+    await s.end();
+    NOW = t;
+}
+
+/** What could not be read goes only once the receiver keeps it; a price that no other may make room for is refused. */
+async function checkOnly() {
+    const is = (got, want, name) => ok(JSON.stringify(got) === JSON.stringify(want), name, got);
+    let s = await scene();
+    const t = NOW, pages = path.join(s.out, 'papers'), tell = (o) => fs.writeFileSync(path.join(s.dir, 'in', 'papers.json'), JSON.stringify(Object.assign({ v: 1, gone: [] }, o)));
+    await s.start();
+    s.cl.read.push(msg([]));
+    s.photo({ caption: 'слова к фото' });
+    await until(() => s.last().state === 'failed' && s.last().told);
+    const n = s.last().n, there = () => [s.jobs().filter((j) => j.n === n).map((j) => j.note).join(), fs.readdirSync(pages).filter((f) => parseInt(f, 10) === n).length];
+    tell({ seen: n });
+    NOW += 400 * DAY;
+    await s.quiet();
+    NOW += 10 * MIN;
+    await s.quiet();
+    await sleep(200);
+    is(there(), ['слова к фото', 1], '7 a photo that could not be read, and the receiver has not said that it keeps it: there a year later, his words too');
+    tell({ seen: n, kept: [n] });
+    NOW += 10 * MIN;
+    ok(await until(() => there()[1] === 0), '7 ... once it lies there, the bridge\'s own goes', there());
+    await s.end();
+    NOW = t;
+    s = await scene();
+    const n0 = SAID.length, file = path.join(s.out, 'prices.json'), prices = () => (readJ(file) || { prices: [] }).prices;
+    fs.writeFileSync(file, JSON.stringify({ v: 1, prices: Array.from({ length: 500 }, (_, i) => ({ n: NOW - 1000 + i, u: i + 1, at: NOW, values: [5000 + i], per: null, cur: null, re: null })) }));
+    await s.start();
+    s.text('6001');
+    await until(() => SAID.slice(n0).some((x) => /ответов с ценами ждут записи/.test(x)));
+    is([prices().length, prices()[0].values, prices()[499].values, SAID.slice(n0).filter((x) => /Этот не записан/.test(x)).length], [500, [5000], [5499], 1], '7 500 prices that the receiver has not taken: the next one is refused in words, none goes for it');
+    fs.writeFileSync(path.join(s.dir, 'in', 'prices.json'), JSON.stringify({ v: 1, seen: NOW - 999 }));
+    s.text('6002');
+    await until(() => prices()[499].values[0] === 6002);
+    is([prices().length, prices()[0].values, prices()[499].values], [500, [5001], [6002]], '7 ... one that it has taken makes room');
     await s.end();
     NOW = t;
 }

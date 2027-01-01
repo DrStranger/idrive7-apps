@@ -27,16 +27,42 @@ function headers(extra) {
     return Object.assign({}, SECURITY, extra || {});
 }
 
+const PIECE = 300000;            // (over 256 KB each goes back to the system as soon as it is sent: MALLOC_MMAP_THRESHOLD_ in server/Dockerfile)
+/**
+ * JSON.stringify(v) as UTF-8, byte for byte, in pieces: the entries of its lists one after another. In one string the full list of papers, 10 MB, takes 40 MB beside them.
+ */
+function jsonPieces(v) {
+    const out = [], none = (x) => x === undefined || typeof x === 'function' || typeof x === 'symbol';
+    let s = '';
+    const put = (x) => { s += x; if (s.length >= PIECE) { out.push(Buffer.from(s)); s = ''; } };
+    const walk = (x, deep) => {
+        if (deep > 1 || !x || typeof x !== 'object' || typeof x.toJSON === 'function') return put(JSON.stringify(x));
+        if (Array.isArray(x)) {
+            put('[');
+            for (let i = 0; i < x.length; i++) { if (i) put(','); walk(none(x[i]) ? null : x[i], deep + 1); }
+            return put(']');
+        }
+        put('{');
+        Object.keys(x).filter((k) => !none(x[k])).forEach((k, i) => { put((i ? ',' : '') + JSON.stringify(k) + ':'); walk(x[k], deep + 1); });
+        put('}');
+    };
+    walk(v, 0);
+    if (s || !out.length) out.push(Buffer.from(s));
+    return out;
+}
+
 /** A JSON answer. Never throws; a second answer to the same request is dropped. */
 function sendJson(res, status, obj, extra) {
     try {
         if (res.headersSent || res.writableEnded) return;
-        const body = JSON.stringify(obj);
+        const body = jsonPieces(obj);
         res.writeHead(status, headers(Object.assign({
             'content-type': 'application/json; charset=utf-8',
-            'content-length': Buffer.byteLength(body)
+            'content-length': body.reduce((n, b) => n + b.length, 0)
         }, extra || {})));
-        res.end(body);
+        const last = body.pop();
+        body.forEach((b) => res.write(b));
+        res.end(last);
     } catch (e) { try { res.destroy(); } catch (e2) { /* gone */ } }
 }
 
@@ -236,4 +262,4 @@ function sameOrigin(req, domain) {
     return yes;
 }
 
-module.exports = { SECURITY, headers, sendJson, apiError, sendHtml, redirect, readBody, saveBody, drain, closeAfter, isPrivate, clientIp, sameOrigin, formToken, appendCookie };
+module.exports = { SECURITY, headers, jsonPieces, sendJson, apiError, sendHtml, redirect, readBody, saveBody, drain, closeAfter, isPrivate, clientIp, sameOrigin, formToken, appendCookie };

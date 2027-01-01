@@ -17,7 +17,7 @@
 const zlib = require('zlib');
 const util = require('util');
 const F = require('./format');
-const { unpacking, downloads } = require('./turn');
+const { unpacking, downloads, big } = require('./turn');
 const Seg = require('./seg_read');
 const S = require('./shape');
 
@@ -573,15 +573,17 @@ async function eachSegment(t, readGz, unzipMax, fn) {
     for (let i = 0; i < t.segs.length; i++) {
         const e = t.segs[i];
         const off = offFor(t.segs, i);
+        const gz = await Promise.resolve(e.seq).then(readGz).catch(() => null);
+        if (!gz) continue;
         const did = await unpacking.run(async () => {
             let q = null;
             try {
-                const text = await gunzip(await readGz(e.seq), { maxOutputLength: unzipMax });
+                const text = await gunzip(gz, { maxOutputLength: unzipMax });
                 q = parseSeg(text, { maxBytes: unzipMax });
             } catch (err) { q = null; }
             if (!q || !q.ok) return null;
             return { go: await fn(q, e, off) };
-        });
+        }, big(gz));
         if (did && did.go === false) return false;
     }
     return true;

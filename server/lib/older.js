@@ -6,8 +6,10 @@
  *
  *   await put(dir, base, rows, o)     the rows into their years: o.year(row) -> ms, o.key(row) -> text: a row with the key of one that is there takes its place;
  *                                     o.tmp: the folder for the write, o.log. Rejects when a file cannot be read or written now: the caller then drops nothing.
+ *                                     o.merge(old, row): the row that stands there from now on, when one of its key was there.
  *                                     The archive first, the list after it: a crash between the two leaves the rows in both, and the next time they fall together
  *   await drop(dir, base, fits, o)    the rows that fit go (his press) -> how many
+ *   await change(dir, base, to, o)    each row as to(row) gives it; null: it goes
  *   await count(dir, base)            -> how many rows lie there; a file that cannot be read says nothing.   await any(dir, base): is there such a file?
  *   sound(check)                      -> (value) => is it such a file, each row good by check (keep_fit.js)
  *   RE                                what is behind the base in such a name (years more than sixty, or a hundred parts, no server has: keep_fit.js)
@@ -35,6 +37,7 @@ async function put(dir, base, rows, o) {
     const all = new Map(rows.map((r) => [o.key(r), yearOf(o.year(r))]));
     for (const f of await files(dir, base)) {
         const y = named(base).exec(f)[1], had = await read(path.join(dir, f), o), rest = had.filter((r) => { const now = all.get(o.key(r)); return now === undefined || now === y; });
+        if (o.merge) had.forEach((r) => { const k = o.key(r), more = by.get(all.get(k)); if (more) more.set(k, o.merge(r, more.get(k))); });
         if (rest.length < had.length) await IO.writeJson(path.join(dir, f), { v: 1, rows: rest }, o.tmp);
     }
     for (const [year, more] of by) {
@@ -67,6 +70,13 @@ async function drop(dir, base, gone, o) {
     return n;
 }
 
+async function change(dir, base, to, o) {
+    for (const f of await files(dir, base)) {
+        const had = await read(path.join(dir, f), o), now = had.map(to).filter(Boolean);
+        if (JSON.stringify(now) !== JSON.stringify(had)) await IO.writeJson(path.join(dir, f), { v: 1, rows: now }, o.tmp);
+    }
+}
+
 async function count(dir, base) {
     let n = 0;
     for (const f of await files(dir, base).catch(() => [])) { const v = await IO.readJson(path.join(dir, f), MAX); if (fits(v)) n += v.rows.length; }
@@ -77,4 +87,4 @@ const any = async (dir, base) => (await files(dir, base).catch(() => [])).length
 
 const sound = (check) => (v) => fits(v) && v.rows.length <= ROWS && v.rows.every((r) => check(r));
 
-module.exports = { put, drop, count, any, sound, RE, ROWS };
+module.exports = { put, drop, change, count, any, sound, RE, ROWS };

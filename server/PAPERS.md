@@ -147,7 +147,8 @@ folder: it writes, renames and removes nothing in it.
   id into `papers/uploads.json` and only then removes the manifest and the pages (`handed`, before and after the new jobs of every look at `out/papers.json`). When it has failed, the pages go first into `papers/unread/<n>-<i>.<ext>` with `<n>.json` (when, why, his note):
   «Документы» on the site shows them under «Не прочитано» until he deletes them there, with «удали» in the chat or by the upload's id in the app (APP.md). Until the manifest is gone the bridge never cuts that job
   (`tidy`): a manifest without a job means «never taken», so nothing is taken twice and nothing paid twice, but for a list of the bridge that was lost («A broken list»). A crash on either side leaves files that the next look or sweep
-  removes; pages that no «send» followed go after 24 hours, and only when they take half of the room. A paper or words that the bridge never took stay. His words about a record that was said go as soon as the bridge has the job, as before (VOICE.md).
+  removes. A photo from the chat that could not be read, and a correction of his that came to nothing, go there too (`report_papers.js aside`), with his words: `up` is null, and the bridge keeps its own until `in/papers.json` `kept` names the job. One that is read
+  after all is the paper's, and its copy goes; pages that no «send» followed go after 24 hours, and only when they take half of the room. A paper or words that the bridge never took stay. His words about a record that was said go as soon as the bridge has the job, as before (VOICE.md).
 - **The bounds.** At most 20 jobs of the app wait (of the 200); the manifests past that stay where they are, and the receiver refuses new papers. The month has one limit for
   the app and the chat, `RECV_CLAUDE_USD`; once it is reached the receiver takes no new paper from the app (by `status.json`), and the phone keeps it until the next month. In the chat the limit is told only when a photo from there waits too.
   His words and added pages from the app count as papers in all of this.
@@ -383,14 +384,14 @@ the date: «осталось 14 650 км и 2 дня», «срок сегодн�
 ## Files
 
 ```
-data/tg/out/papers.json          T  { v: 1, spent: { '202612': 1.24 }, papers: [job], lost? }   the newest 60 jobs, up to 200 the receiver has not taken; lost: begun anew, he is still to be told
+data/tg/out/papers.json          T  { v: 1, spent: { '202612': 1.24 }, papers: [job], lost? }   the newest 60 jobs, up to 200 the receiver has not taken or not put into papers/unread; lost: begun anew, he is still to be told
 data/tg/out/papers.json.bad      T  one that could not be read at a start («A broken list»), then .bad2, ...: until he deletes it on «Данные»
-data/tg/out/papers/<n>-<i>.<ext> T  the pages, n the paper's first job, i from 1, ext by the bytes: jpg png webp gif pdf; gone 60 days after they came, once the receiver has its own copies
-data/tg/in/papers.json           R  { v: 1, seen: n, gone: [n] }                            taken over; deleted by the owner
+data/tg/out/papers/<n>-<i>.<ext> T  the pages, n the paper's first job, i from 1, ext by the bytes: jpg png webp gif pdf; gone 60 days after they came, once the receiver has its own copies (of a failed one: in papers/unread)
+data/tg/in/papers.json           R  { v: 1, seen: n, gone: [n], kept?: [n] }                taken over; deleted by the owner; could not be read, and lie in papers/unread
 data/tg/in/up/<id>-<i>.<jpg|pdf> R  a page of a paper from the phone app, as the phone sent it (0600; the folder 0700); the bridge only reads here
 data/tg/in/now.json              R  { v: 1, papers: [{ n, last, pages, note, list: [{ k, paper, typed: [field] }] }] }     how the papers stand that he changed by hand, or that a correction from the app is under way for; at most 100 photos, 3 MiB
 data/tg/in/up/<id>.json          R  { v: 1, id, at, note, pages: [{ ext, size }], of?, k?, said?, say? }  the manifest, written last: the hand-over. Removed by the receiver, the manifest first. say: { text, at, tz, me, recent, cars, mine }, the only place of his words; said: a correction of a record that was said (then v: 2)
-data/papers/unread/              R  <n>-<i>.<jpg|pdf> and <n>.json { v: 1, n, up, at, why, note, of, said? }: papers from the app that could not be read, until he deletes them; said: true, no page: words of which no record could be made, in note
+data/papers/unread/              R  <n>-<i>.<ext> and <n>.json { v: 1, n, up (null: from the chat), at, why, note, of, said? }: papers that could not be read, until he deletes them; said: true, no page: words of which no record could be made, in note
 data/papers/uploads.json         R  { v: 1, ups: [{ id, at, say?, bad?, set? }] }                  the ids whose hand-over was removed: 60 days, at most 2000 (say: true, something said: counted apart); uploads.json.bad: a broken one
 data/papers/up_by.json           R  { v: 1, by: { id: phone } }                                    whose the papers on their way and those of the last day are (APP.md «Several phones»)
 data/papers/me.json              R  { v, tone, adapt, asked, loose, lines, grown, ids, salt, seen }     how he is talked to and what is remembered of him (VOICE.md); me.json.bad: a broken one
@@ -417,7 +418,7 @@ The bridge reads `in/up` the same way: a manifest up to 64 KiB with every field 
 
 Behind the login like the rest (API.md):
 
-- `GET /papers`: «Документы», in both looks. `GET /ui/api/papers[?m=<code>]` (and `unread: [{ id, sentText, why, note, pages }]` when there are photos of the app that could not be read; the phone's answer has no such member):
+- `GET /papers`: «Документы», in both looks. `GET /ui/api/papers[?m=<code>]` (and `unread: [{ id, sentText, why, note, pages }]` when there are photos or words that came to nothing; the phone's answer has no such member):
 
 ```
 { state: { on, why: '<words>' | null, month: '1,24 $ из 10 $' | null, seen: the bridge ever ran },      on with a why: photos wait

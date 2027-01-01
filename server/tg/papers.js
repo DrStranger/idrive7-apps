@@ -17,7 +17,7 @@
  *                                            on the disk before ask() goes; its { usd } replaces it. -> what ask() gave, or null: nothing was asked
  *
  * Files under dir (data/tg): out/papers.json { v, spent: { 'YYYYMM': dollars }, papers: [job, ...], lost? } and the pages out/papers/<n>-<i>.<ext>
- * are ours alone; in/papers.json { v, seen, gone } is the receiver's. A job: { n, u: [update_id], mg, at, note, re, of, k?, del?, up?, pages: [{ f, kind,
+ * are ours alone; in/papers.json { v, seen, gone, kept: [n of failed ones that lie in its papers/unread] } is the receiver's. A job: { n, u: [update_id], mg, at, note, re, of, k?, del?, up?, pages: [{ f, kind,
  * mid, name, size }], state: 'new' | 'read' | 'failed', tries, bills, next, why, told, knows?, result, model, usd, done }. lost: papers.json could
  * not be read at a start and was begun anew (the old one is papers.json.bad, .bad2, ...), and he is still to be told.
  *   - n only grows; `of`: the job a reply belongs to: a text corrects it (his words in `note`), a photo or a file is added to it (`pages`, named
@@ -164,7 +164,7 @@ function make(o) {
     const out = path.join(o.dir, 'out'), tmp = path.join(o.dir, 'tmp-n'), inDir = path.join(o.dir, 'in'), folder = path.join(out, 'papers');
     const upDir = path.join(inDir, 'up');
     const main = path.join(out, 'papers.json'), broken = async () => (await Bad.list(out, ['papers.json']).catch(() => [])).length > 0;
-    let jobs = [], spent = {}, seen = 0, gone = new Set();
+    let jobs = [], spent = {}, seen = 0, gone = new Set(), safe = new Set();
     let rest = set.key && !set.keyOk ? { why: 'key', until: Infinity } : { why: null, until: 0 };        // until a restart at the longest
     let busy = null, dirty = false, tellAt = 0, refused = null, lost = false;
     let loaded = false, loading = null;     // out/papers.json was read, or there is none: until then nothing is taken, written or removed
@@ -313,7 +313,9 @@ function make(o) {
     }
 
     /** Those that wait, and those that were read and are not among his papers yet. */
-    const many = () => jobs.filter((j) => j.state === 'new' || (j.state === 'read' && j.n > seen)).length >= KEEP_MAX;
+    /** One from the chat that could not be read, and the receiver has not said that it keeps it: his photo and his words are nowhere else. */
+    const only = (j) => j.state === 'failed' && !j.up && !j.say && !j.del && !safe.has(j.n) && (!!j.note || j.pages.some((p) => p.name));
+    const many = () => jobs.filter((j) => j.state === 'new' || (j.state === 'read' && j.n > seen) || only(j)).length >= KEEP_MAX;
 
     async function take(m, u) {
         if (!(await load())) return null;
@@ -428,11 +430,12 @@ function make(o) {
         return ok ? { bytes: r.buf.length } : { wait: 0, why: 'disk' };
     }
 
-    /** What the receiver says was deleted, and how far it has come. */
+    /** What the receiver says was deleted, how far it has come, and which of the failed ones from the chat lie there until he deletes them. */
     async function heed() {
         const f = (await IO.realDir(inDir)) ? await IO.readJson(path.join(inDir, 'papers.json')) : null;
         if (f && isInt(f.seen) && f.seen > 0) seen = f.seen;
         if (f && Array.isArray(f.gone)) gone = new Set(f.gone);
+        if (f) safe = new Set(Array.isArray(f.kept) ? f.kept : []);
     }
 
     /** How a paper stands at the receiver (in/now.json), every field looked at again: { last, pages, note, all: the k of each, ks, list, typed: of those that can be used } or null. */
@@ -743,11 +746,11 @@ function make(o) {
             && !jobs.some((x) => x.state === 'new' && paperOf(x) === paperOf(j));
         const cut = (max, may) => { for (const j of jobs.slice()) if (jobs.length > max && idle(j) && may(j)) jobs = jobs.filter((x) => x !== j); };
         jobs = jobs.filter((j) => (!gone.has(j.n) && !gone.has(j.of)) || (j.del && j.n > seen) || kept(j));       // «удали» itself until it is answered
-        cut(KEEP, (j) => j.n <= seen);
-        cut(KEEP_MAX, (j) => j.n <= seen || j.state === 'failed');               // (one that was read and that the receiver has not got yet is nowhere else: take() stops before there are too many)
+        cut(KEEP, (j) => j.n <= seen && !only(j));
+        cut(KEEP_MAX, (j) => (j.n <= seen || j.state === 'failed') && !only(j));               // (one that was read and that the receiver has not got yet is nowhere else: take() stops before there are too many)
         let changed = jobs.length !== before;
         jobs.forEach((j) => {
-            if (j.n <= seen && now() - j.at > FILES_DAYS * DAY && idle(j)) j.pages.forEach((p) => { if (p.name) { p.name = null; changed = true; } });
+            if (j.n <= seen && now() - j.at > FILES_DAYS * DAY && idle(j) && !only(j)) j.pages.forEach((p) => { if (p.name) { p.name = null; changed = true; } });
         });
         // of something said: what the receiver has learnt goes with the manifest, the words for him once nobody shows them any more
         jobs.forEach((j) => {

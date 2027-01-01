@@ -811,6 +811,21 @@ async function damaged() {
         is([(await s.save({ id, base: 2, doc: docOf({ x: 77 }) })).status, (await s.save({ id, base: c.n, doc: docOf({ x: 77 }) })).status], [409, 200], s.what + ': a tab that was open before is told');
         await s.end();
     }
+    // both broken: the newest good version of those sent before is the draft, whatever he does with the broken copies
+    for (const live of [true, false]) {
+        s = await hurt('the draft and the sent file, ' + (live ? 'found at the start' : 'put aside by a server of before'), (f) => {
+            fs.mkdirSync(f('old'), { recursive: true });
+            for (const rev of [1, 2]) fs.writeFileSync(f('old/' + id + '.' + rev + '.json'), rev === 2 ? 'x' : fs.readFileSync(f(id + '.sent.json')));
+            for (const n of [id + '.json', id + '.sent.json']) { fs.writeFileSync(f(n), 'x'); if (!live) fs.renameSync(f(n), f(n + '.broken')); }
+        });
+        const c = await s.card(id);
+        is([c && c.name, ls(path.join(s.root, CAR, 'old')).length], ['Ночная', 2], s.what + ': an older good one is the draft');
+        await s.end();
+        ls(path.join(s.root, CAR)).filter((f) => /\.broken\d*$/.test(f)).forEach((f) => fs.unlinkSync(path.join(s.root, CAR, f)));
+        await s.start();
+        is([(await s.card(id) || {}).name, ls(path.join(s.root, CAR, 'old')).length], ['Ночная', 2], s.what + ': the broken copies deleted, started again: it is there, and what was sent before');
+        await s.end();
+    }
     s = await hurt('index.json gone', (f) => fs.unlinkSync(f('index.json')));
     is([(await s.ask()).json.items.length, (await s.card(id)).sent.rev], [2, 1], s.what + ': made again from the files');
     await s.end();
