@@ -156,9 +156,9 @@ const asked = (p, v, act) => (act !== 'give' ? [L('Cat Clusters records the trip
 function ask(p, drawn, act) {
     const v = viewOf(p) || drawn, lines = asked(p, v, act);
     const run = () => {
-        // the press would do another thing than these words by now (Cat Link's own switch, the recording here): asked anew
+        // the press would do another thing than these words by now (Cat Link's own switch, the recording here): asked anew, the controller on no button of it
         const now = viewOf(p);
-        if (now && asked(p, now, act).join() !== lines.join()) { ask(p, now, act); return; }
+        if (now && asked(p, now, act).join() !== lines.join()) { ask(p, now, act); if (p.ctx.focus) p.ctx.focus('srv:link'); return; }
         let no = null;
         try { no = p.link[act](); } catch (e) { p.ctx.log.warn('page: link ' + act + ': ' + (e && e.message || e)); }
         if (no) p.ask({ title: act === 'give' ? L('Nothing was handed over') : L('Nothing was taken back'), lines: [(REFUSED[no] || REFUSED.notP)()], yes: L('Got it'), one: true, run() {} });

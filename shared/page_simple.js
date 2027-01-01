@@ -407,15 +407,16 @@ function drawList(p, cv, v, rows, y0, top) {
 const lit = (p, key) => { const d = p.ctx.display; return !!d && d.focusKey === 'tgt:' + key; };
 /**
  * A question over the view. One button: the controller is on it a moment later, so a knob pressed twice does not close it unread; with two it has no place until it is turned (then the first is «yes»,
- * as on the former page), so a knob pressed twice never answers what was not read. Afterwards back on the row.
+ * as on the former page), so a knob pressed twice never answers what was not read. So it is with a question that comes in place of the one he has answered: its place is the row
+ * under it, which cannot be pressed now, and not the button of the same name that he was on. Afterwards back on the row.
  */
 const READ = 450;
 function focusOf(p, v) {
-    const q = p.confirm;
-    if (q === (v.q || null)) return;
+    const q = p.confirm, was = v.q || null;
+    if (q === was) return;
     v.q = q;
     if (!p.ctx.focus) return;
-    p.ctx.focus(q ? null : keyOf(v, at(v)));
+    p.ctx.focus(q && !was ? null : keyOf(v, at(v)));
     clearTimeout(v.qt); v.qt = null;
     if (q && q.one) { v.qt = setTimeout(() => { v.qt = null; if (p.confirm === q && p.top() === v && p.ctx.focus) { p.ctx.focus('confirm:yes'); p.kick(); } }, READ); if (v.qt.unref) v.qt.unref(); }
 }
