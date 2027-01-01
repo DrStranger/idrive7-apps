@@ -329,8 +329,8 @@ class RecStore {
         // (an older version has counted more than this file knows)
         const more = this._index.lost - L.d.all.segs;
         if (more > 0) L.add('old', null, Math.max(0, this._index.bytes - L.d.all.bytes), more);
-        const back = {};
-        L.d.going.forEach((g) => { back[g[0]] = true; if (here.has(g[0]) || copies.some((c) => c.key === g[0] && c.closed)) L.take(g[1], g[0].slice(0, g[0].lastIndexOf('_')), 0); });
+        const back = {}, known = {};     // known: a piece that an earlier start has counted, and of which a part was there
+        L.d.going.forEach((g) => { back[g[0]] = true; if (g[2] === 1) { known[g[0]] = true; return; } if (here.has(g[0]) || copies.some((c) => c.key === g[0] && c.closed)) L.take(g[1], g[0].slice(0, g[0].lastIndexOf('_')), 0); });
         L.d.going = [];
         const mine = copies.filter((c) => {
             // (a trip without a mark is whole, and the server may have it: a copy that a loss of power has brought back. Without a ledger nobody knows: then it is taken up)
@@ -339,8 +339,7 @@ class RecStore {
             if (here.has(c.key) && c.closed && c.meta.final === true) L.close(c.trip);
             return false;
         });
-        mine.forEach((c) => { if (!L.mark(c.trip)) L.open(c.trip, typeof c.meta.off_ms === 'number' && typeof c.meta.mono0 === 'number' ? Math.round(c.meta.off_ms + c.meta.mono0) : null, boot); if (back[c.key] && !c.closed) L.mark(c.trip).told = 'part'; });      // (counted at the exit, and only a part of it is here: that is kept, and the count stands)
-        const known = {};                // a piece that an earlier start has counted, and of which a part was there
+        mine.forEach((c) => { if (!L.mark(c.trip)) L.open(c.trip, typeof c.meta.off_ms === 'number' && typeof c.meta.mono0 === 'number' ? Math.round(c.meta.off_ms + c.meta.mono0) : null, boot); if (known[c.key] || (back[c.key] && !c.closed)) L.mark(c.trip).told = 'part'; });      // (counted at the exit, and only a part of it is here: that is kept, and the count stands)
         for (const m of L.d.open.slice()) {
             if (m.trip === this._trip) continue;
             const of = mine.filter((c) => c.trip === m.trip), last = of[of.length - 1];
@@ -869,7 +868,7 @@ class RecStore {
         } catch (e) {
             clean();
             // (one that was counted at the exit before is not counted again)
-            if (it.counted) this.ledger.going(keyOf(it.trip, it.seq), noRoom(e) ? 'full' : 'write'); else this._count(noRoom(e) ? 'full' : 'write', { trip: it.trip, seq: it.seq, bytes: 0 });
+            if (it.counted) this.ledger.going(keyOf(it.trip, it.seq), noRoom(e) ? 'full' : 'write', true); else this._count(noRoom(e) ? 'full' : 'write', { trip: it.trip, seq: it.seq, bytes: 0 });
             this._whole(it);
             this._state = 'error';
             this._why = noRoom(e) ? 'no_space' : 'write';

@@ -137,7 +137,7 @@ async function life(seed, real, verbose) {
         if (rest > 0 && --rest === 0) { driving = (30 + Math.floor(R() * 40)) * fine; n.drives++; say('drives'); } else if (driving > 0 && --driving === 0) { rest = (12 + Math.floor(R() * 40)) * fine; say('stands'); }
         // a few seeds are rough, the others have time to settle
         const q = x * k * fine;
-        if (offer && W.t >= offer && W.up('link') && !hung.link) { o.press.link = 'take'; offer = 0; } else if (q < 0.05) o.press.cc = 'give'; else if (q < 0.08) o.press.link = pick(['take', 'take', 'take', 'yes']);
+        if (offer && W.t >= offer && W.up('link') && !hung.link) { o.press.link = 'take'; offer = 0; } else if (!driving && !moment && x > 1 - 0.06 / fine) o.press.cc = was.length ? 'back' : 'give'; else if (q < 0.05) o.press.cc = 'give'; else if (q < 0.08) o.press.link = pick(['take', 'take', 'take', 'yes']);
         else if (q < 0.13) o.press.cc = 'back';
         else if (q < 0.16) { const k = pick(['cc', 'link']), key = pick(['recOn', 'recOn', 'camsOn']); o.set[k] = { [key]: R() < 0.6 }; n.switches++; say(k + ' ' + JSON.stringify(o.set[k])); if (k === 'link') calmAt = W.t; }
         else if (q < 0.20) { const c = 1 + Math.floor(R() * (R() < 0.3 ? 3 : 1)), all = R() < 0.15 ? SHM.slice(0, 1).concat(['cat-link/']) : []; for (let j = 0; j < c; j++) all.push(pick(SHM.concat(FILES))); const till = W.t + 1000 + R() * 69000, code = pick(['ENOSPC', 'ENOSPC', 'EIO']); all.forEach((re) => fails.push({ re, code, till })); n.faults++; trouble('fails (' + code + '): ' + all); }

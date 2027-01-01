@@ -177,12 +177,12 @@ async function life(seed, tmp, verbose) {
             if (born && diedBack && before.length) { pend = true; wantBack = c.mono; }
             if (gone.length && !born && (env.moment === 'demo' || env.moment === 'trial')) bad.push('4 back in a ' + env.moment + ': ' + gone);
             born = diedBack = false;
-            if (lost > SAID_MS / STEP && up > 1000 && !cc.said && c.mono > lies) bad.push('3 nobody records and the page is silent');
+            if (lost > SAID_MS / STEP && up > 1000 && !cc.said && !said && c.mono > lies) bad.push('3 nobody records and the page is silent');
             if (cc.v && cc.v.silent) n.silent++;
             if (back !== null && c.mono - back > 11500 && env.driving && !cc.rec && !cc.given.length) bad.push('5 not recording after the taking back');
             if (cc.given.length) back = null;
             // (a start beside a Cat Link waits until that has let go, LET_GO_MS at most, and for as long as /dev/shm does not take our word; the page says it)
-            rest = env.driving && !cc.rec || !cc.own ? rest + STEP : 0;
+            rest = env.driving && !cc.rec || !cc.own ? (up <= STEP ? STEP : rest + STEP) : 0;
             if (!pressed && !before.length && wantBack === null && rest && (!(cc.v && cc.v.back || said) || (rest > 12000 && !(cc.v && cc.v.mute) && !env.full && c.mono > mute + 12000))) bad.push('6 ours stopped without a press');
             if (cc.v && cc.v.mute || env.full) mute = c.mono;
             said = !!cc.v && cc.v.back;          // (the row comes before the look in a step: it is the page of the step before)

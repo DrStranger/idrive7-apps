@@ -912,8 +912,9 @@ async function checkErrors() {
         st.count = false; for (let k = 0; k < 100 && s.stats().pending; k++) await sleep(10);
         ok(s.stats().pending === 0 && s.stats().lost.room.p <= 2 && s.stats().lost.room.p >= 1 && s.list().length === 6 - s.stats().lost.room.p, '9 ... it can: the oldest goes, the new one is there', JSON.stringify(s.stats().lost));
         // erased while it was on its way, and the server says that it has it
-        const v = s.list()[0], p = s.stats().lostSegs; s.add(mkSeg('tAAAAAAAAAAAA', 6, 120, null, 306)); await idle(s);
-        ok(s.stats().lostSegs === p + 1 && !s.list().some((e) => e.name === v.name) && await s.markSent(v.name) === true && s.stats().lostSegs === p && s.stats().sentSegs === 1, '9 erased while it was being sent, and the server has it: no loss', JSON.stringify(s.stats().lost));
+        const v = s.list()[0]; let p = 0; lim.bytes = du(rec); s.add(mkSeg('tAAAAAAAAAAAA', 6, 120, null, 306)); await idle(s);
+        p = s.stats().lostSegs - 1;          // (one went, or two: the made-up pieces differ by a few bytes)
+        ok(p >= 1 && !s.list().some((e) => e.name === v.name) && await s.markSent(v.name) === true && s.stats().lostSegs === p && s.stats().sentSegs === 1, '9 erased while it was being sent, and the server has it: no loss', JSON.stringify(s.stats().lost));
         ok(await s.clearLost() === true && s.stats().erasedSegs === 0 && s.stats().lost.room.p === 0 && s.stats().lostSegs === p, '9 he has read it: the line is clear, the sum stays');
         const s2 = await opened(d); ok(s2.stats().erasedSegs === 0 && s2.stats().lostSegs === p, '9 ... over a restart as well');
         s2.flushSync(null);

@@ -17,7 +17,7 @@
  *   open    the trips under way or not yet whole on the flash: [{ trip, utc, boot, bare: no copy of the piece being recorded can be kept, hold: [[seq,
  *           why, 1: it was the last, 1: it is counted already]] the closed pieces that wait because a write failed, told: the reason that is counted for it already,
  *           'part': a piece of it is counted, of which a part came to light }]
- *   going   [[key, reason]] counted, and perhaps still there (the count is written before the piece goes): the next start looks, and takes back what is
+ *   going   [[key, reason, 1: only a part of it is there, and the count stands]] counted, and perhaps still there (the count is written before the piece goes): the next start looks, and takes back what is
  *
  * OpenPieces: a file for each piece that is not in q/ yet, <trip>_<seq>.open: '#open {meta}', the header, the rows as they come, '#end {meta}' once closed.
  * In /dev/shm/<app>-open, 0700 and ours, each file 0600: a trip has positions, and every app of the car can read /dev/shm. Where that takes nothing, in
@@ -179,7 +179,7 @@ class Ledger {
         this.d.all.segs = Math.max(0, this.d.all.segs - n);
         this.d.all.bytes = Math.max(0, this.d.all.bytes - num(bytes));
     }
-    going(key, why) { this.d.going = this.d.going.concat([[key, why]]).slice(-GOING_MAX); }
+    going(key, why, part) { this.d.going = this.d.going.concat([part ? [key, why, 1] : [key, why]]).slice(-GOING_MAX); }
     gone(key) { this.d.going = this.d.going.filter((x) => x[0] !== key); }
 
     /* the trips under way */

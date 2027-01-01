@@ -16,7 +16,7 @@
  *   1  the role is ours by what lies on the flash, and
  *   2  our word saying so ('back' or 'mine') lies in state.json and was read back from there, where Cat Link may be in the car (its folder is there, or he has handed
  *      something over once, or a start before had to wait for it), and
- *   3  Cat Link has let go: a word of its own, later than ours, says that it does not hold the role; or it is silent, and ours has lain there for GLANCE_MS (it reads
+ *   3  Cat Link has let go: a word of its own, later than ours, says that it does not hold the role; or it is silent, or its last word says so, and ours has lain there for GLANCE_MS (it reads
  *      ours before every row, however long it has slept); or it says on and on that it holds it, and ours has lain there for LET_GO_MS.
  * While the answer is no, ours stands still, the reason is in wait[role] (and, where no word of ours can be written, on the flash: g.wait), and the pages say it.
  * What runs already goes on without 3, for its word lies there. Where no Cat Link has ever been, the answer is yes and nothing is written.
@@ -157,7 +157,7 @@ class LinkDesk {
         if (this.work[r] || !this.near) return null;
         const ago = this.mono() - told;
         if (this.word && this.wordAt > told && !this.word.holds[r]) return null;
-        return ago >= (this.word ? LET_GO_MS : GLANCE_MS) ? null : 'letgo';
+        return ago >= (this.word && this.word.holds[r] ? LET_GO_MS : GLANCE_MS) ? null : 'letgo';
     }
     /**
      * Every role by the rule: our word first, as it must be for it, read back; then what may begin begins and what may not stands still; then our word as it is now.
