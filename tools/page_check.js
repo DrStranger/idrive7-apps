@@ -4199,11 +4199,11 @@ async function newsChecks() {
         // 0.46: quiet while Faults works (no promise: not tried in a car), what pauses for it and until when; what to do parked
         const e = ru.find((x) => x.v === '0.46');
         if (!e || e.items.length !== 4 || e.todo.length !== 1) bad.push('0.46: ' + (e ? e.items.length + ' lines, ' + e.todo.length + ' to do' : 'none'));
-        else if (!/^Cat Clusters молчит, пока работают «Ошибки»$/.test(e.head) || !/^«Ошибки» должны реже получать отказ/.test(e.items[0][0]) || !/^Мотор заглушен/.test(e.items[0][1]) || !/прочерк$/.test(e.items[1][0]) || !/^Вернутся через 6 минут после последнего открытия/.test(e.items[1][1]) || !/^Надписи на приборах и HUD можно сделать русскими или английскими/.test(e.items[2][0]) || !/Машина и единицы» › «Надписи на приборах и HUD»$/.test(e.items[2][1]) || !/ещё не проверено/.test(e.items[3][1]) || !/^На стоянке, с заглушенным мотором/.test(e.todo[0])) bad.push('0.46, what: ' + all(e).join(' / '));
+        else if (!/^Cat Clusters молчит, пока работают «Ошибки»$/.test(e.head) || !/^«Ошибки» должны реже получать отказ/.test(e.items[0][0]) || !/^Мотор заглушен/.test(e.items[0][1]) || !/прочерк$/.test(e.items[1][0]) || !/^Вернутся через 6 минут после последнего открытия/.test(e.items[1][1]) || !/^Надписи на приборах и HUD можно сделать русскими или английскими/.test(e.items[2][0]) || e.items[2][1] !== '«Тонкая настройка» › «Надписи на приборах и HUD»' || !/ещё не проверено/.test(e.items[3][1]) || !/^На стоянке, с заглушенным мотором/.test(e.todo[0])) bad.push('0.46, what: ' + all(e).join(' / '));
         // 0.45.3: the themes over a switch-on, the cameras, mph and where it is chosen, a setting not saved; one thing to look at
         const h = ru.find((x) => x.v === '0.45.3');
         if (!h || h.items.length !== 4 || h.todo.length !== 1) bad.push('0.45.3: ' + (h ? h.items.length + ' lines, ' + h.todo.length + ' to do' : 'none'));
-        else if (!/не снимают темы$/.test(h.items[0][0]) || !/^Камера не пропадает/.test(h.items[1][0]) || !/«Машина и единицы»$/.test(h.items[2][1]) || !/главный экран$/.test(h.items[3][0]) || !/^Утром/.test(h.todo[0])) bad.push('0.45.3, what: ' + all(h).join(' / '));
+        else if (!/не снимают темы$/.test(h.items[0][0]) || !/^Камера не пропадает/.test(h.items[1][0]) || !/«Тонкая настройка» › «Единицы»$/.test(h.items[2][1]) || !/главный экран$/.test(h.items[3][0]) || !/^Утром/.test(h.todo[0])) bad.push('0.45.3, what: ' + all(h).join(' / '));
         ok(!bad.length, name, bad.join(' | '));
     });
     // N10 never on the cluster or the HUD: only page.js loads page_news.js; the engines' files name none of it

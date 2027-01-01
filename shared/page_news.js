@@ -35,7 +35,7 @@ const GAP_MS = 600000;            // a visit counts only 10 min after the last o
 const KEEP = 3;                   // versions in the view: this one and the 2 before it
 const VER = /^\d{1,3}(\.\d{1,3}){1,2}$/;
 
-/** Menu names as the page writes them: «Ещё» › «Вид приборов» in Russian, More › Cluster look in English. */
+/** Menu names as the page writes them: «Ещё» › «Вид приборов» in Russian, More › Cluster look in English. 0.47.0: from the first page, the simple one. */
 function menu() {
     const q = PT.lang() === 'ru' ? (s) => '«' + s + '»' : (s) => s;
     return Array.prototype.map.call(arguments, (k) => q(L(k))).join(' › ');
@@ -63,7 +63,7 @@ const NEWS = [
         items: () => [
             [L('Faults should be turned away less often when it reads and erases'), L('With the engine off, Cat Clusters asks the car nothing while Faults works')],
             [L('Some temperatures and pressures show a dash then'), L('They come back 6 minutes after the last opening, reading or erasing there, or once the engine starts')],
-            [L('The words on the cluster and the HUD can be in Russian or in English, whatever the page speaks'), menu('More', 'Car and units', 'Labels on the displays')],
+            [L('The words on the cluster and the HUD can be in Russian or in English, whatever the page speaks'), menu('Fine tuning', 'Labels on the displays')],
             [L('If a part of a trip is lost, Recorder says so and why'), L('Not tried in a car yet')],
         ],
         todo: () => [
@@ -76,7 +76,7 @@ const NEWS = [
         items: () => [
             [L('Switching the car on or a night\'s sleep no longer takes the themes off'), L('Before, the app could take that for a failure of the displays')],
             [L('A camera stays on the display at a roundabout, in a bend and under hard braking'), L('The average speed on a section counts a long rest too')],
-            [L('Limits and speeds of the cameras are in mph if you chose mph'), L('You choose it here: {0}', menu('More', 'Car and units'))],
+            [L('Limits and speeds of the cameras are in mph if you chose mph'), L('You choose it here: {0}', menu('Fine tuning', 'Units'))],
             [L('Did a setting not get saved? The main screen says so'), L('The app tries to save it again by itself')],
         ],
         todo: () => [
@@ -205,7 +205,7 @@ function pill(p, cv, x1, y, h) {
 
 const news = {
     title: () => L('What\'s new'),
-    hint: (p) => L('Installed: {0}. This page is always in {1}.', (p.ctx.spec && p.ctx.spec.version) || NEWS[0].v, menu('More')),
+    hint: (p) => L('Installed: {0}. This page is always in {1}.', (p.ctx.spec && p.ctx.spec.version) || NEWS[0].v, menu('As before', 'More')),
     open(p, v) { if (!v.ver) v.ver = NEWS[0].v; opened(p); },
     draw(p, cv, v) {
         const list = NEWS.slice(0, KEEP);
