@@ -105,6 +105,8 @@ async function world(o) {
     /** Turn to row k, from wherever the controller is. */
     W.to = (k) => { W.turn(-60); for (let i = 0; i < 60 && W.at() !== k; i++) W.turn(1); if (W.at() !== k) throw new Error('no way to ' + k + ', at ' + W.at()); };
     W.vis = async (on) => { p.seen = on; seen.forEach((fn) => fn('MAIN', on)); W.draw(); await clock.tick(5); };
+    /** A target run as it is drawn, wherever the controller is. */
+    W.hit1 = async (k) => { const t = W.cv.targets.find((q) => q.key === k); if (!t) throw new Error('no target ' + k); t.run(); await clock.tick(1); W.draw(); };
     W.none = () => { W.writes.length = 0; W.builds = 0; };
     W.keys = () => W.writes.slice().sort().join(' ');
     await W.wait(1500);
@@ -629,10 +631,10 @@ const APP = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps', 'cat_clusters', '
     });
     /* ---------------- 17 the cameras and Cat Link ---------------- */
     await part('17 the cameras given to Cat Link', async () => {
-        const st = { role: 'here', why: '' }, desk = (store) => ({ given: (r) => r === 'cams' && st.role !== 'here', drawn: () => st.role !== 'here', view: () => ({ given: st.role === 'given' ? ['cams'] : [], holds: { cams: true }, silent: st.role === 'silent', back: st.role === 'back', starting: false }),
+        const st = { role: 'here', why: '' }, desk = (store) => ({ given: (r) => r === 'cams' && st.role !== 'here', drawn: () => st.role !== 'here', view: () => Object.assign({ given: st.role === 'given' || st.role === 'silent' ? ['cams'] : [], home: st.role === 'back' ? ['cams'] : [], wait: st.role === 'back' ? { cams: 'letgo' } : {}, off: {}, holds: { rec: false, cams: st.role !== 'silent', faults: false }, here: st.role !== 'silent', silent: st.role === 'silent', back: st.role === 'back', starting: false }, st.more),
             // as link_desk.js: the owner's own switch goes on in another setting
-            give() { st.role = 'given'; if (store.get('camsDraw') === undefined) store.set('camsDraw', store.get('camsOn') !== false); store.set('camsOn', false); }, take() { st.role = 'here'; store.set('camsOn', store.get('camsDraw') !== false); store.set('camsDraw', undefined); } });
-        desk.cams = (link, store) => ({ cams: {}, cfg: () => ({ on: store.get(link.given('cams') ? 'camsDraw' : 'camsOn') !== false, where: store.get('camsWhere') || 'both', tol: 5 }), route: () => ({ r: 'line' }), view: () => ({ link: link.given('cams'), why: st.why, data: { src: 'server', built: '2026-12-20', ageDays: 1, checked: Date.now() }, dl: {}, pos: { state: 'ok', ageS: 1 } }) });
+            give() { st.role = 'given'; st.more = undefined; if (store.get('camsDraw') === undefined) store.set('camsDraw', store.get('camsOn') !== false); store.set('camsOn', false); }, take() { st.role = 'here'; st.more = undefined; store.set('camsOn', store.get('camsDraw') !== false); store.set('camsDraw', undefined); } });
+        desk.cams = (link, store) => ({ cams: {}, cfg: () => ({ on: store.get(link.given('cams') ? 'camsDraw' : 'camsOn') !== false, where: store.get('camsWhere') || 'both', tol: 5 }), route: () => ({ r: 'line' }), view: () => ({ link: link.given('cams'), fresh: true, why: st.why, data: { src: 'server', built: '2026-12-20', ageDays: 1, checked: Date.now() }, dl: {}, pos: { state: 'ok', ageS: 1 } }) });
         const said = (W) => { const l = [], tx = W.p.tx; W.p.tx = function (cv, t) { l.push(String(t)); return tx.apply(this, arguments); }; W.draw(); W.p.tx = tx; return l; }, L = PT.L;
         for (const where of ['both', 'cluster', 'hud', 'none']) {
             const W = await world({ link: desk, values: { camsWhere: where === 'none' ? 'both' : where, camsOn: where !== 'none', camsWarn: 500, camsRed: false } }), words = { both: 'dials and HUD', cluster: 'the dials', hud: 'HUD', none: 'are off' }[where], bad = [], was = { on: W.store.get('camsOn'), where: W.store.get('camsWhere'), warn: W.store.get('camsWarn') };
@@ -654,11 +656,32 @@ const APP = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps', 'cat_clusters', '
         for (const [row, opt] of [['hud'], ['none'], ['cluster'], ['warn', 1], ['warn', 3]]) for (const role of ['given', 'back']) {
             st.role = 'here'; const W = await world({ link: desk, values: { camsWhere: 'both', camsOn: true, camsWarn: 500 } }); W.to('simple:cams'); await W.press(); W.to('simpleCams:' + row); if (opt !== undefined) { await W.press(); W.to('simpleCams:opt:' + opt); }
             W.p.link.give(); st.role = role; W.none(); W.S.press(); const own = W.writes.filter((k) => k !== 'camsOn' || W.store.get('camsOn') !== false), q = W.p.confirm; await clock.tick(1); W.draw();
-            ok(!own.length && W.store.get('camsOn') === false && W.store.get('camsWhere') === 'both' && W.store.get('camsWarn') === 500 && !!q && q.one === true && q.lines[0] === L('Cat Link decides on the cameras') + '.', '17 «' + row + (opt === undefined ? '' : ' ' + opt) + '» pressed right after the grant (' + role + '): nothing is written, and it is said', W.keys() + ' ' + J(q && q.lines));
+            ok(!own.length && W.store.get('camsOn') === false && W.store.get('camsWhere') === 'both' && W.store.get('camsWarn') === 500 && !!q && q.one === true && q.lines[0] === L(role === 'given' ? 'Cat Link decides on the cameras' : 'The cameras will be here') + '.', '17 «' + row + (opt === undefined ? '' : ' ' + opt) + '» pressed right after the grant (' + role + '): nothing is written, and it is said', W.keys() + ' ' + J(q && q.lines));
             ok(!W.cuts.length && !PT.missing().length, '17 the words of it whole', W.cuts.concat(PT.missing()).join());
         }
-        // Cat Link holds them and can warn of none: no green «it decides»
-        { st.role = 'here'; const W = await world({ link: desk }); W.p.link.give(); const v = W.p.link.view; W.p.link.view = () => Object.assign(v(), { dead: true }); W.to('simple:cams'); const l = said(W); ok(l.indexOf(L('Cat Link warns of no cameras')) >= 0 && l.indexOf(L('Cat Link decides on the cameras')) < 0, '17 Cat Link says that it warns of none: the card says so', l.slice(-4).join('|')); }
+        // what 0.46.0 says on its main screen and on its cameras' card, in each trouble: the simple page says the same, or leads there
+        const T = require(path.join(SHARED, 'simple_text.js')), PL = require(path.join(SHARED, 'page_link.js')), cap = (t) => t.charAt(0).toUpperCase() + t.slice(1), plain = (t) => { const q = T.PLAIN.find((x) => L(x[0]).toLowerCase() === t.toLowerCase()); return q ? L(q[1]) : t; };
+        for (const lang of ['ru', 'en']) {
+            kitReq('i18n').forceLanguage(lang); const bad = [], lines = {};
+            for (const [what, role, more, why, tone] of [['well', 'given', {}, '', 'green'], ['it warns of none', 'given', { dead: true }, '', 'amber'], ['switched off there', 'given', { off: { cams: true } }, 'off', 'grey'], ['the law', 'given', { dead: true }, 'law', 'grey'], ['silent', 'silent', {}, '', 'amber'],
+                ['no memory', 'given', { mute: true, silent: true, holds: {} }, '', 'amber'], ['coming back', 'back', {}, '', 'grey'], ['coming back, it warns on', 'back', { warns: true }, '', 'green'], ['coming back, long', 'back', { long: true }, '', 'grey'], ['coming back, no room', 'back', { wait: { cams: 'flash' } }, '', 'amber'], ['coming back, no memory', 'back', { wait: { cams: 'shm' } }, '', 'amber'],
+                ['the recording off there', 'given', { given: ['rec', 'cams'], off: { rec: true } }, '', 'green'], ['it has no room', 'given', { given: ['rec', 'cams'], trouble: 'flash' }, '', 'green'], ['it does not record', 'given', { given: ['rec', 'cams'], idle: true }, '', 'green'], ['it cannot send', 'given', { given: ['rec', 'cams'], holds: { rec: true, cams: true }, trouble: 'server' }, '', 'green'],
+                ['all silent', 'silent', { given: ['rec', 'cams'] }, '', 'amber'], ['not known who', 'given', { lost: true }, '', 'green'], ['the recording waits', 'back', { home: ['rec', 'cams'], wait: { rec: 'flash', cams: 'flash' } }, '', 'amber']]) {
+                st.role = 'here'; st.why = ''; st.more = undefined; const W = await world({ link: desk, values: { camsWhere: 'both', camsOn: true, recOn: false, uiLanguage: lang } }); W.p.link.give(); st.role = role; st.more = more; st.why = why;
+                W.p.link.given = (r) => (r === 'cams' ? true : r === 'rec' ? W.p.link.view().given.concat(W.p.link.view().home).indexOf('rec') >= 0 : false); const card = W.p.camsPage.cardLine(W.p), main = PL.main(W.p), v = W.p.link.view();
+                W.to('simple:cams'); const l = said(W), its = v.given.indexOf('cams') >= 0, who = L(its ? 'Cat Link decides on the cameras' : 'The cameras will be here'), foot = card.tone === 'green' ? who : cap(plain(card.text)); if (card.tone !== tone) bad.push(what + ': the card is ' + card.tone);
+                if (l.indexOf(foot) < 0 || (card.tone !== 'green' && l.indexOf(who) >= 0)) bad.push(what + ': the card says ' + l.slice(-4).join('|') + ', not ' + foot);
+                if (main ? l.indexOf(plain(main)) < 0 : l.some((t) => /Cat Link (молчит|не |is silent|does|cannot)/.test(t) && t !== foot)) bad.push(what + ': the line says ' + l[0] + ', not ' + main); lines[main || '-'] = 1;
+                if (main) { await W.hit1('simple:state'); if (W.p.top().v !== 'server') bad.push(what + ': the line leads to ' + W.p.top().v); W.p.back(); W.draw(); }
+                W.to('simple:cams'); await W.press(); W.to('simpleCams:link'); const m = said(W); if (m.indexOf(who) < 0 || m.indexOf(L(its ? 'The cameras will be here' : 'Cat Link decides on the cameras')) >= 0) bad.push(what + ': the list is headed ' + m.slice(0, 6).join('|'));
+                if (card.tone !== 'green' && m.indexOf(foot) < 0) bad.push(what + ': the list does not say ' + foot); W.S.press(); await clock.tick(1); W.draw(); if (W.p.top().v !== 'cams') bad.push(what + ': the list leads to ' + W.p.top().v);
+                if (W.writes.some((k) => /^cams/.test(k) && k !== 'camsOn' && k !== 'camsDraw') || W.cuts.length || W.S.errors.length) bad.push(what + ': ' + W.keys() + ' ' + W.cuts.concat(W.S.errors).slice(0, 2).join(' // '));
+            }
+            ok(!bad.length && Object.keys(lines).length >= 12, '17 what 0.46.0 says of the trips and the cameras that nobody has is said here too, and each line leads there (' + lang + ')', bad.join(' // ') + ' ' + Object.keys(lines).length);
+        }
+        kitReq('i18n').forceLanguage('ru'); st.more = undefined; st.why = ''; st.role = 'here';
+        { const W = await world({}); W.p.rec = { view: () => ({ store: { lost: { room: { p: 2, t: 1 } } } }) }; W.draw(); const l = said(W); await W.hit1('simple:state'); ok(l.indexOf(L('A part of a trip is lost: press to read which')) >= 0 && W.p.top().v === 'rec', '17 a part of a trip is lost: the line says so, pressed it is the recorder\'s page', l[0] + ' ' + W.p.top().v); }
+        { const W = await world({}); W.p.camsPage.cardLine = () => ({ tone: 'amber', text: L('no position from the car') }); const col = [], tx = W.p.tx; W.p.tx = function (cv, t, x, y, z, c) { col.push(t + '=' + c); return tx.apply(this, arguments); }; W.draw(); W.p.tx = tx; const C = require(path.join(SHARED, 'page_style.js')).C; ok(col.indexOf(L('dials and HUD') + '=' + C.amber) >= 0, '17 nobody warns of cameras and it is no choice of his: their row is amber, wherever the controller is', col.filter((x) => x.indexOf(L('dials and HUD')) === 0).join()); }
     });
     /* ---------------- 18 a pick for one mode while the display is switched off ---------------- */
     await part('18 switched off', async () => {

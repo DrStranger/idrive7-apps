@@ -204,8 +204,9 @@ function hudMap(p) {
 }
 /** The warnings of cameras, by the setting that holds them now: once the app Cat Link has them, another (page_link.js camsKey()). */
 const camsNow = (p) => (p.kget(PL.camsKey(p)) === false ? 'none' : p.kget('camsWhere') || 'both');
-/** Cat Link has the cameras, or is letting go of them: this page then says so and sets nothing of them. */
+/** Cat Link has the cameras, or is letting go of them: this page then says so and sets nothing of them. whose(): which of the two, as 0.46.0's own page says it (page_cams.js). */
 const camsGiven = (p) => PL.given(p, 'cams');
+const whose = (p) => L(PL.theirs(p, 'cams') ? 'Cat Link decides on the cameras' : 'The cameras will be here');
 
 /* ---------------- the pictures ---------------- */
 /** The names a theme's picture goes by, best first: the display's own size, then the one it was drawn for. */
@@ -439,9 +440,7 @@ function stateLine(p, cv, v) {
     if (quiet) {
         return { key: null, draw() {
             cv.circle(X0 + 10, y, 7, tone);
-            const a = p.tx(cv, ph.text, X0 + 30, y + 9, 26, C.text, { font: 'bold', maxW: LW - 40 });
-            const t = ph.tone === 'ok' && typeof p.linkLine === 'function' ? p.linkLine() : '';      // what Cat Link does, once it is there
-            if (t) p.tx(cv, t, X0 + 50 + a, y + 9, 22, C.dim, { maxW: LW - 60 - a });
+            p.tx(cv, ph.text, X0 + 30, y + 9, 26, C.text, { font: 'bold', maxW: LW - 40 });
         } };
     }
     const lost = ph.tone === 'map' && m.lost, act = lost ? L('Bring it back') : '', full = lost ? L('The phone\'s map is gone') : said(ph.text), short = ph.key === 'guard:trial' || ph.key === 'own:trial' ? 'A trial is running' : SHORT[ph.tone] || SHORT.wait;
@@ -505,12 +504,9 @@ function notUp(p, e) {
     const at = h.targetState && h.targetState.state;
     return p.status._waited(e.id, at === 'waiting' || at === 'parked') ? dim(L('Waits for the car\'s screen')) : null;
 }
-/** The cameras' own line while they are chosen and not at work (yet), else null: { text, color }. */
+/** The cameras' own line while they are chosen and not at work (yet), else null: { text, color }: the former page's card (page_cams.js cardLine(), Cat Link's troubles with them too). */
 function camsWhy(p) {
-    // Cat Link holds them and says that it can warn of none (0.46.0): never a green «it decides»
-    const lk = camsNow(p) !== 'none' && camsGiven(p) ? PL.viewOf(p) : null;
     const ln = p.camsPage && camsNow(p) !== 'none' ? p.camsPage.cardLine(p) : null;
-    if (lk && lk.dead && !(ln && ln.tone === 'amber')) return { text: L('Cat Link warns of no cameras'), color: C.amber };
     return ln && ln.tone !== 'green' ? { text: cap(said(ln.text)), color: ln.tone === 'amber' ? C.amber : C.dim } : null;
 }
 const hudName = (p, v) => (v === 'off' ? L('As from the factory') : p.themeName(hd(p), v));
@@ -519,6 +515,7 @@ const hudLine = (p, v) => { const t = T.HUDS.find((x) => x[0] === v); return v =
 const metresOf = (p, x) => { const n = Number(x !== undefined ? x : camsGiven(p) ? 0 : p.kget('camsWarn')); return L('{0} m', n > 0 ? n : 350); };
 function mainRows(p) {
     const c = cl(p), h = hd(p), m = mapNow(p), cam = camsNow(p), metres = metresOf(p), t = alive(c) ? themeNow(p) : null, s = t ? scope(p) : null;
+    const why = camsWhy(p), deaf = !!why && why.color === C.amber;          // nobody warns of them, and that is no choice of his
     const hv = !alive(h) ? null : hudMap(p) ? 'map' : isOff(h, p) ? 'off' : p.chosen(h), hName = (v) => hudName(p, v);
     const dead = (name, value) => ({ off: true, value: L(value), look: () => ({ name: L(name), tone: C.amber, text: cap(L(value)) + '. ' + L('Details: As before, More, About') }) });
     return [
@@ -533,11 +530,9 @@ function mainRows(p) {
         }),
         { key: 'map', h: 90, label: L('Phone map'), value: m.lost || !m.known ? L('no link') : low(where(m), 'is off'), amber: m.lost || !m.known, chev: true, run: () => p.open({ v: 'simpleMap' }),
             thumb: (cv, x, y, w, k) => scene.mark(cv, 'map', m.lost || !m.known ? 'bad' : where(m) === 'none' ? 'none' : false, x, y, w, k), look: () => mapLook(p, m) },
-        { key: 'cams', h: 90, label: L('Speed cameras ahead'), value: low(cam, 'are off'), chev: true, run: () => p.open({ v: 'simpleCams' }), thumb: (cv, x, y, w, k) => scene.mark(cv, 'cam', cam === 'none' ? 'none' : false, x, y, w, k, metres),
-            look: () => {
-                const not = camsWhy(p);
-                return { pic: (cv, x, y, w, k) => scene.place(cv, x, y, w, k, { kind: 'cam', cluster: cam === 'both' || cam === 'cluster', hud: cam === 'both' || cam === 'hud', metres }), name: L(WHERE[cam] || WHERE.both), desc: L(CAM_LINE[cam] || CAM_LINE.both), foot: not ? not.text : L(camsGiven(p) && cam !== 'none' ? 'Cat Link decides on the cameras' : 'So it is now'), tone: not ? not.color : C.live };
-            } },
+        { key: 'cams', h: 90, label: L('Speed cameras ahead'), value: low(cam, 'are off'), amber: deaf, chev: true, run: () => p.open({ v: 'simpleCams' }), thumb: (cv, x, y, w, k) => scene.mark(cv, 'cam', cam === 'none' ? 'none' : deaf ? 'bad' : false, x, y, w, k, metres),
+            look: () => ({ pic: (cv, x, y, w, k) => scene.place(cv, x, y, w, k, { kind: 'cam', cluster: cam === 'both' || cam === 'cluster', hud: cam === 'both' || cam === 'hud', metres }), name: L(WHERE[cam] || WHERE.both), desc: L(CAM_LINE[cam] || CAM_LINE.both),
+                foot: why ? why.text : camsGiven(p) && cam !== 'none' ? whose(p) : L('So it is now'), tone: why ? why.color : C.live }) },
         Object.assign({ key: 'more', h: 58, label: L('Fine tuning'), chev: true, run: () => p.open({ v: 'simpleMore' }) }, V.moreRow(p)),
         { key: 'old', h: 58, label: L('As before'), value: L('the former page'), chev: true, run: () => p.open({ v: 'main' }), look: () => ({ name: L('The former page'), desc: L('Back here: push left'),
             lines: ['Nothing was taken away', 'Every setting is in its place', 'The recorder and the server are there', 'The HUD\'s position is there too'].map((x) => [L(x), '']) }) },
@@ -593,7 +588,7 @@ function modeRows(p) {
 }
 
 /* ---------------- the views ---------------- */
-const V = require('./simple_views')({ cl, hd, isOff, alive, cap, mapNow, where, scopeOf, stillSo, oneOf, aim, camsNow, camsGiven, camsWhy, hudMap, hudPic, hudName, hudLine, guardFoot, notUp, again, needs, turnsOn, said, metresOf, bigTheme, placePic, WHERE, MAP_LINE, CAM_LINE, DIM: C.dim });
+const V = require('./simple_views')({ cl, hd, isOff, alive, cap, mapNow, where, scopeOf, stillSo, oneOf, aim, camsNow, camsGiven, whose, camsWhy, hudMap, hudPic, hudName, hudLine, guardFoot, notUp, again, needs, turnsOn, said, metresOf, bigTheme, placePic, WHERE, MAP_LINE, CAM_LINE, DIM: C.dim });
 /** The pictures go once neither this page nor its question is on the screen. */
 function letGo(p) { setImmediate(() => { if (p.pics && !(p.seen && isSimple(p.top()))) p.pics.drop(); }); }
 const common = {

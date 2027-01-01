@@ -15,6 +15,7 @@ const S = require('./page_style');
 const T = require('./simple_text');
 const scene = require('./simple_scene');
 const badges = require('./badges');
+const PL = require('./page_link');
 
 const L = PT.L, C = S.C;
 const PLACES = ['both', 'cluster', 'hud', 'none'];
@@ -182,12 +183,13 @@ module.exports = (X) => {
     function camsRows(p) {
         const cur = X.camsNow(p), not = X.camsWhy(p), cam = (w, x) => X.placePic(p, Object.assign({ kind: 'cam', metres: X.metresOf(p, x) }, on(w)));
         // asked at the press: the row may have been drawn before Cat Link got them
-        const mine = () => { if (X.camsGiven(p)) p.ask({ title: L('Speed cameras ahead'), lines: [L('Cat Link decides on the cameras') + '.', L('Which and from how far: in Cat Link') + '.'], yes: L('Got it'), one: true, run() {} }); return !X.camsGiven(p); };
+        const theirs = () => PL.theirs(p, 'cams'), more = () => (theirs() ? L('Which and from how far: in Cat Link') : not && not.color === C.amber ? '' : L('This takes a few seconds.').replace(/\.$/, ''));
+        const mine = () => { if (X.camsGiven(p)) p.ask({ title: L('Speed cameras ahead'), lines: [X.whose(p), more()].filter(Boolean).map((t) => t + '.'), yes: L('Got it'), one: true, run() {} }); return !X.camsGiven(p); };
         const set = (w) => { if (!mine()) return; if (w === 'none') { p.kset('camsOn', false); return; } p.kset('camsWhere', w); p.kset('camsOn', true); };
         // Cat Link has them (or is letting go): what is so, and not a row that would set it; the way to all of it first
         if (X.camsGiven(p)) {
-            const say = not ? not.text : L(cur === 'none' ? 'So it is now' : 'Cat Link decides on the cameras'), tone = not ? not.color : C.live;
-            return [{ key: 'link', label: L('Cat Link decides on the cameras'), chev: true, first: true, run: () => p.open({ v: 'cams' }), look: () => ({ pic: cam(cur), name: L('Cat Link decides on the cameras'), desc: L('Which and from how far: in Cat Link'), foot: not ? not.text : L('Press: the former page, where it shows'), tone: not ? not.color : C.dim }) }]
+            const say = not ? not.text : cur === 'none' ? L('So it is now') : X.whose(p), tone = not ? not.color : C.live;
+            return [{ key: 'link', label: X.whose(p), amber: !!not && not.color === C.amber, chev: true, first: true, run: () => p.open({ v: 'cams' }), look: () => ({ pic: cam(cur), name: X.whose(p), desc: more(), foot: not ? not.text : L('Press: the former page, where it shows'), tone: not ? not.color : C.dim }) }]
                 .concat(PLACES.map((w) => placeRow('cam', w, w === cur, { off: true, run: null, look: () => ({ pic: cam(w), name: L(X.WHERE[w]), desc: L(X.CAM_LINE[w]), foot: w === cur ? say : L('Can\'t be changed now'), tone: w === cur ? tone : C.dim }) })));
         }
         const warn = p.kget('camsWarn'), m = (n) => [n, L('{0} m', n)];

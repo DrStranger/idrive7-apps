@@ -23,6 +23,7 @@ const RU = {
     // the line of state
     'The phone\'s map is gone': 'Пропала карта телефона', 'Bring it back': 'Вернуть карту', 'Something is wrong': 'Есть неполадка', 'A question for you': 'Есть вопрос', 'The app was updated': 'Приложение обновлено',
     'A demo is running': 'Идёт показ', 'One moment': 'Подождите немного', 'All but the map works': 'Работает всё, кроме карты', 'BMW\'s warnings are off': 'Предупреждения BMW выключены', 'Press to open': 'Нажмите, чтобы открыть',
+    'A part of a trip is lost: press to read which': 'Часть поездки потеряна: нажмите, чтобы узнать какая', 'Not known who records the trips: press': 'Неизвестно, кто пишет поездки: нажмите',
     'A trial is running': 'Идёт проба', 'Put Cluster renderer in from the Store': 'Нет Cluster renderer: поставьте его из Store', 'The HUD did not start: restart iDrive': 'HUD не запустился: перезапустите iDrive', 'The dials did not start: restart iDrive': 'Приборы не запустились: перезапустите iDrive',
     'The HUD has a fault: restart iDrive': 'На HUD ошибка: перезапустите iDrive', 'The dials have a fault: restart iDrive': 'На приборах ошибка: перезапустите iDrive', 'Some of the car\'s data is stuck: restart iDrive': 'Данные машины зависли: перезапустите iDrive',
     'The map does not answer yet': 'Карта пока не отвечает', 'No map in the app: update it in the Store': 'Карты нет в приложении: обновите его в Store', 'The map is not running yet': 'Карта ещё не запустилась', 'The cameras need the server: As before, More, Server': 'Нужна привязка: Как раньше, Ещё, Сервер',
@@ -82,6 +83,7 @@ Object.keys(RU).forEach((k) => { if (!Object.prototype.hasOwnProperty.call(PT.RU
 const PLAIN = [
     ['Cluster renderer not found: install it from the Store and restart iDrive', 'Put Cluster renderer in from the Store'], ['HUD did not start: details in More › About', 'The HUD did not start: restart iDrive'], ['Cluster did not start: details in More › About', 'The dials did not start: restart iDrive'],
     ['Error on the HUD: details in More › About', 'The HUD has a fault: restart iDrive'], ['Error on the cluster: details in More › About', 'The dials have a fault: restart iDrive'], ['Part of the car\'s data is stuck: it comes back after an iDrive restart', 'Some of the car\'s data is stuck: restart iDrive'],
+    ['A part of a trip is lost: More › Recorder', 'A part of a trip is lost: press to read which'], ['Not known who records: More › Server', 'Not known who records the trips: press'],
     ['no link to Maps on cluster', 'The map does not answer yet'], ['the map engine is not installed: update the app in the Store', 'No map in the app: update it in the Store'], ['not running', 'The map is not running yet'], ['on after pairing with the server', 'The cameras need the server: As before, More, Server'],
 ];
 /** The cluster's themes as the list has them, each with its line; a theme not named here comes after them. */
