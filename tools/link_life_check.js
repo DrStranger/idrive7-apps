@@ -15,7 +15,8 @@
  *   4  a role goes over only after the owner's press, parked, with no trip, demo or trial, and comes back only after his press, never in a demo or a trial
  *   5  he takes it back, parked: within LET_GO_MS and a second (a demo or a trial that begins meanwhile not counted) Cat Clusters records, whatever lies
  *      in /dev/shm
- *   6  while he has never pressed, Cat Clusters records every drive and its own cameras warn, whatever lies in /dev/shm
+ *   6  while he has never pressed, Cat Clusters records every drive and its own cameras warn, whatever lies in /dev/shm; a start beside a Cat Link may wait for
+ *      12 s, and for as long as /dev/shm takes no word of ours, and the page says so
  * Node 20 and Node 8.16.2. ROOT=<tree>: the shared/ of another tree (without link_desk.js the check fails at once).
  */
 const fs = require('fs');
@@ -67,6 +68,7 @@ function child(kind, dir) {
                 if (m.press) press = s.d[m.press]();
                 const was = JSON.stringify(s.d.g);
                 // (the desk looks once a second, the recorder writes ten rows in it: a row first, then the look, is the worse order)
+                if (s.d.glance) s.d.glance();
                 const row = () => { s.trip = s.recOn() && env.driving; return s.trip; };
                 const a = row();
                 if (c.mono >= s.next) { s.d.tick(); if (env.cam !== undefined) s.d.compare(); s.next = c.mono + 1000; }
@@ -94,7 +96,7 @@ async function life(seed, tmp, verbose) {
     [dir, shm, path.join(dir, 'cc'), path.join(dir, 'link')].forEach((d) => fs.mkdirSync(d));
     const c = { mono: 1e6, up: 1e6, wall: Date.UTC(2026, 11, 30), boot: 'b1' }, env = { driving: false, moment: null, cam: false };
     const P = { cc: null, link: null }, hung = { cc: 0, link: 0 }, bad = [], n = { grants: 0, backs: 0, silent: 0, rows: 0, linkRows: 0, kills: 0, full: 0 };
-    let boots = 1, pressed = false, back = null, wantBack = null, installed = false, lies = 0, before = [], lost = 0, up = 0, born = false, diedBack = false, pend = false, asked = 0;
+    let boots = 1, pressed = false, back = null, wantBack = null, installed = false, lies = 0, before = [], lost = 0, up = 0, born = false, diedBack = false, pend = false, asked = 0, rest = 0, mute = -1e9, said = false;
     const trail = [];
     const say = (t) => { trail.push(((c.mono - 1e6) / 1000) + ' ' + t); if (verbose) console.log(trail[trail.length - 1]); };
     const start = (k) => { if (P[k]) return; P[k] = cp.fork(__filename, ['--child=' + k, '--dir=' + dir], { stdio: ['ignore', 'ignore', 'inherit', 'ipc'], env: Object.assign({}, process.env, { LINK_SHARED: SHARED }) }); hung[k] = 0; if (k === 'cc') { born = true; back = null; } say('start ' + k); };
@@ -179,7 +181,11 @@ async function life(seed, tmp, verbose) {
             if (cc.v && cc.v.silent) n.silent++;
             if (back !== null && c.mono - back > 11500 && env.driving && !cc.rec && !cc.given.length) bad.push('5 not recording after the taking back');
             if (cc.given.length) back = null;
-            if (!pressed && !before.length && wantBack === null && (env.driving && !cc.rec || !cc.own)) bad.push('6 ours stopped without a press');
+            // (a start beside a Cat Link waits until that has let go, LET_GO_MS at most, and for as long as /dev/shm does not take our word; the page says it)
+            rest = env.driving && !cc.rec || !cc.own ? rest + STEP : 0;
+            if (!pressed && !before.length && wantBack === null && rest && (!(cc.v && cc.v.back || said) || (rest > 12000 && !(cc.v && cc.v.mute) && !env.full && c.mono > mute + 12000))) bad.push('6 ours stopped without a press');
+            if (cc.v && cc.v.mute || env.full) mute = c.mono;
+            said = !!cc.v && cc.v.back;          // (the row comes before the look in a step: it is the page of the step before)
         }
         if (bad.length) break;
     }

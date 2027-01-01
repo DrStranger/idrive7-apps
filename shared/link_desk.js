@@ -9,17 +9,27 @@
  *   there    the owner's press here (give()), then for each role: Cat Link asks for it and has taken up this very press (took.hand), the car is parked, no trip is open, no trial and no demo runs;
  *            the cameras also only after cams_shadow.js has counted 20 warnings the same. given.json is written, ours stops, and only then does
  *            state.json say 'given': Cat Link begins at that word and not before
- *   back     the owner's press alone (back()), parked, no trial, no demo. Cat Link holds it: state.json says 'back', and ours begins once Cat Link says that it has let go
- *            of it. It says nothing (dead, hung, removed), or does not let go in LET_GO_MS: ours begins all the same
- * A role moves only when the flash has taken it and our word can be read. The flash full, or /dev/shm: the press says so ('flash', 'shm') and nothing
- * moves, for a Cat Link that is awake would go on by our last word, and there would be two recorders.
- * Cat Link looks at our last word before it writes a row, so one that wakes up after such a taking back stops by itself.
+ *   back     the owner's press alone (back()), parked, no trial, no demo: on the flash the role is ours, and our word says 'back' until ours begins
+ *
+ * MAY(role) IS THE ONE RULE OF WHO BEGINS. The recorder, the cameras' decider and the courier of the fault list begin here only by it, whatever the reason is: a start
+ * of the app, his press on a switch, a taking back, a hand-over that did not come about. It says yes when
+ *   1  the role is ours by what lies on the flash, and
+ *   2  our word saying so ('back' or 'mine') lies in state.json and was read back from there, where Cat Link may be in the car (its folder is there, or he has handed
+ *      something over once, or a start before had to wait for it), and
+ *   3  Cat Link has let go: a word of its own, later than ours, says that it does not hold the role; or it is silent, and ours has lain there for GLANCE_MS (it reads
+ *      ours before every row, however long it has slept); or it says on and on that it holds it, and ours has lain there for LET_GO_MS.
+ * While the answer is no, ours stands still, the reason is in wait[role] (and, where no word of ours can be written, on the flash: g.wait), and the pages say it.
+ * What runs already goes on without 3, for its word lies there. Where no Cat Link has ever been, the answer is yes and nothing is written.
+ *
+ * Nothing is forgotten before what follows from it is kept: a press back stays in given.json (home) until the switches that lay off are on again in settings.json, and a
+ * restart does what is left. The two minutes of a hand-over go by our own record of the press and of its being taken (took), not by Cat Link being awake.
  * A damaged given.json (no file is another thing: nothing was ever given): nobody knows any more, and nothing moves until he presses. What works here
- * goes on, what Cat Link says that it holds counts as given, the page says it (lost).
+ * goes on, what our last word or Cat Link says that it holds counts as given, the page says it (lost).
  *
  *   const d = new LinkDesk({ dataDir, version, log, settings });
  *   d.given(role)          asked by recorder.js, cams.js and cams_show.js: ours stands still
  *   d.hooks(recorder's)    the engine unit's hooks for hud.js: the recorder's and values_out.js together
+ *   d.glance()             before each row of the recorder (main.js): one that wakes from a hang looks first
  *   d.open()               before anything records: our word stands in state.json first
  *   d.start(parts)         { recorder, up, store, cams, show, runs, helper, faults() -> a new FaultsJob, moment() -> why not now | null, trip(), quiet(),
  *                          running(), fesAge(), speed(), logPath }
@@ -38,8 +48,8 @@ const ValuesOut = require('./values_out');
 const CamsRemote = require('./cams_remote');
 
 const ROLES = ['rec', 'cams', 'faults'];
-const TICK_MS = 1000, SHADOW_MS = 250, TTL_MS = 5000, LET_GO_MS = 10000, SETTLE_MS = 15000;
-const HAND_MS = 120000, SCAN_EVERY_MS = 30000, SERVE_MS = 600000, RETRY_MS = 60000;
+const TICK_MS = 1000, SHADOW_MS = 250, TTL_MS = 5000, LET_GO_MS = 10000, GLANCE_MS = 2000, SETTLE_MS = 12000;
+const HAND_MS = 120000, SCAN_EVERY_MS = 30000, SERVE_MS = 600000, RETRY_MS = 60000, OWES_MS = 5000;
 const LOG_MAX = 786432, GZ_MAX = 307200, NEED = 20;
 /** The camera settings that Cat Link also hears of while both decide side by side (state.json set). */
 const CAMS_SET = ['camsFixed', 'camsRed', 'camsAvg', 'camsMobile', 'camsWarn'];
@@ -57,7 +67,7 @@ const three = (o, f) => { const out = {}; ROLES.forEach((r) => { out[r] = f(plai
 function wordOf(o) {
     const yes = (v) => v === true, n = (v) => (isInt(v) ? v : null), took = plain(o.took) ? o.took : {};
     return { ready: o.ready === true, paired: o.paired === true, noshadow: o.noshadow === true, trip: o.trip === true, asks: three(o.asks, yes), holds: three(o.holds, yes),
-        waiting: count(o.waiting), trouble: TROUBLES.indexOf(o.trouble) >= 0 ? o.trouble : null, dead: yes(o.dead), scan: n(o.scan), log: n(o.log), maps: n(o.maps), took: { hand: n(took.hand), log: n(took.log), maps: n(took.maps) } };
+        waiting: count(o.waiting), trouble: TROUBLES.indexOf(o.trouble) >= 0 ? o.trouble : null, dead: yes(o.dead), off: three(o.off, yes), scan: n(o.scan), log: n(o.log), maps: n(o.maps), took: { hand: n(took.hand), log: n(took.log), maps: n(took.maps) } };
 }
 
 class LinkDesk {
@@ -73,22 +83,26 @@ class LinkDesk {
         const mine = (name) => new BoxOut(Object.assign({ app: 'cat_clusters', dir: path.join(this.base, 'cat-clusters'), name, log: this.log }, clocks));
         this.out = mine('state'); this.hand = mine('handover');
         this.in = new BoxIn(Object.assign({ app: 'cat_link', dir: path.join(this.base, 'cat-link'), name: 'state', ttl: TTL_MS }, clocks));
+        this.own = new BoxIn(Object.assign({ app: 'cat_clusters', dir: path.join(this.base, 'cat-clusters'), name: 'state', ttl: Infinity }, clocks));      // our own word, as it lies there
         this.mono = this.out.mono;
         this.p = {};
         this.values = new ValuesOut({ out: mine('values'), live: () => this.live(), trip: () => this.word.trip, running: () => this._ask('running', false), fesAge: () => this._ask('fesAge', 0) });
         this.remote = new CamsRemote(Object.assign({ base: o.base, speed: () => this._ask('speed', null) }, clocks));
         this.g = this._load();
-        this.coming = [];                // roles whose work begins in a moment: our word says so already
-        this.letGo = {};                 // role -> mono ms: taken back, Cat Link still holds it; ours begins then at the latest
+        this.kept = this._copy();        // given.json as it lies on the flash
+        this.work = {};                  // role -> it runs here
+        this.wants = {};                 // role -> his switch, as it was seen last
+        this.wait = {};                  // role -> why it does not begin: 'letgo' | 'shm' | 'flash' | 'show' (a demo or a trial) | 'lost'
+        this.waitAt = null;              // mono ms since when something waits
+        this.told = {};                  // role -> mono ms since when our word, read back, says 'back' or 'mine'; what it said before this start does not count (Cat Link may have taken us for removed)
         this.word = null;                // what Cat Link says now, null: nothing fresh
         this.seenAt = null;              // Date.now() of its last fresh word
         this.since = this.began = this.mono();        // when the roles last changed, or this app began; when it began
         this.shadow = null; this.job = null; this.timer = null; this.shadowTimer = null;
         this.handEnd = 0;
-        this.said = {};                  // role -> what the last word that was written says of it
         this.mute = false;               // our word cannot be written
         this.owes = null;                // mono ms at which given.json is written again: it was not
-        this.recOn = this._get('recOn') === true; this.homing = false;
+        this.inside = false; this.up = false;              // in the middle of a look at the roles; started
         this.handOwed = null; this.gzOwed = null;       // what could not be written (another app has put something at its name): again each second
         this.scan = null; this.scanAt = null; this.busy = false;
         this.served = {}; this.retry = 0; this.on = false;
@@ -101,7 +115,7 @@ class LinkDesk {
 
     /* ---------------- the grant on the flash ---------------- */
 
-    /** { v, ok: null | 'shadow' | 'all' (the owner's press), hand: the number of that press, lost: the file was damaged, rec, cams, faults: { at } | null, left: [roles taken back unanswered], going: [roles Cat Link has yet to let go of], home: [roles taken back whose switches are not on again yet], shadow: n, reset: it went back to 0 } */
+    /** { v, ok: null | 'shadow' | 'all' (the owner's press), hand: the number of that press, took: the number that Cat Link has taken up, lost: the file was damaged, rec, cams, faults: { at } | null, home: [roles taken back that have not begun yet, or whose switches do not lie in settings.json yet], wait: [roles that wait for our word to be written], shadow: n, reset: it went back to 0 } */
     _load() {
         let j = null, raw = null, lost = false;
         try { raw = fs.readFileSync(this.file, 'utf8'); } catch (e) { if (e.code !== 'ENOENT') { lost = true; this._say('warn', 'given.json is not readable: ' + e.code); } }
@@ -110,25 +124,87 @@ class LinkDesk {
             if (!plain(j) || j.v !== 1 || ROLES.some((r) => j[r] !== undefined && j[r] !== null && !plain(j[r]))) { j = null; lost = true; this._say('warn', 'given.json is not whole: nothing moves until he presses'); }
         }
         const list = (x) => (Array.isArray(x) ? ROLES.filter((r) => x.indexOf(r) >= 0) : []);
-        const g = { v: 1, ok: j && (j.ok === 'shadow' || j.ok === 'all') ? j.ok : null, left: list(j && j.left), going: list(j && j.going), home: list(j && j.home),
-            shadow: j && isInt(j.shadow) ? j.shadow : 0, reset: !!(j && j.reset === true), hand: j && isInt(j.hand) ? j.hand : null, lost: lost || !!(j && j.lost === true) };
+        const g = { v: 1, ok: j && (j.ok === 'shadow' || j.ok === 'all') ? j.ok : null, home: list(j && j.home), wait: list(j && j.wait),
+            shadow: j && isInt(j.shadow) ? j.shadow : 0, reset: !!(j && j.reset === true), hand: j && isInt(j.hand) ? j.hand : null, took: j && isInt(j.took) ? j.took : null, lost: lost || !!(j && j.lost === true) };
         ROLES.forEach((r) => { g[r] = j && plain(j[r]) ? { at: typeof j[r].at === 'number' ? j[r].at : 0 } : null; });
         return g;
     }
     _save() {
         const err = writeFileAtomicSync(this.file, JSON.stringify(this.g));
         if (err && this.owes === null) this._say('warn', 'given.json not written: ' + (err.code || 'error'));
-        this.owes = err ? this.mono() + RETRY_MS : null;
+        this.owes = err ? this.mono() + OWES_MS : null;
+        if (!err) this.kept = this._copy();
         return !err;
     }
-    given(role) { if (role === 'rec') this._first(); return !!this.g[role] || this.letGo[role] !== undefined; }
-    /** The recording switched on here: Cat Link may record by itself (he said yes there). Then it lets go first. */
-    _first() {
-        const on = this._get('recOn') === true, was = this.recOn;
-        this.recOn = on;
-        if (!on || was || this.homing || this.g.rec || this.letGo.rec !== undefined || !this._there('cat-link')) return;
-        this._try('first', () => { if (this._look() && this.word.holds.rec) { this.letGo.rec = this.mono() + LET_GO_MS; this._speak(); } });
+    _copy() { return JSON.parse(JSON.stringify(this.g)); }
+    /** Cat Link has it, or ours may not begin: ours stands still. */
+    given(role) {
+        // (his press on a switch: looked at before the part that asks here begins)
+        if (!this.inside && this.up && this._wants(role) !== this.wants[role]) this._try('switch', () => this._roles());
+        return !!this.g[role] || (this._wants(role) && !this.work[role]);
     }
+    /** Whether this role is to run here, were it ours: his switch, or a taking back that is not done yet. */
+    _wants(r) { return r === 'faults' ? true : (this.g.home.indexOf(r) >= 0 && !this.work[r]) || (r === 'rec' ? this._get('recOn') === true : this._get('camsOn') !== false); }
+    /** Cat Link may be in this car. */
+    _near(r) { return this.near || this.g.hand !== null || this.g.lost || this.g.wait.indexOf(r) >= 0; }
+
+    /** THE RULE (see the top) -> null: this app may do it now; else why not. */
+    may(r) {
+        if (this.g[r] || !this.kept || this.kept[r]) return this.g[r] ? 'given' : 'flash';
+        if (!this._near(r)) return null;
+        const told = this.told[r];
+        if (told === undefined) return 'shm';
+        if (this.work[r] || !this.near) return null;
+        const ago = this.mono() - told;
+        if (this.word && this.wordAt > told && !this.word.holds[r]) return null;
+        return ago >= (this.word ? LET_GO_MS : GLANCE_MS) ? null : 'letgo';
+    }
+    /**
+     * Every role by the rule: our word first, as it must be for it, read back; then what may begin begins and what may not stands still; then our word as it is now.
+     * The only place where a role of ours begins.
+     */
+    _roles() {
+        if (this.inside) return;
+        this.inside = true;
+        this._try('roles', () => {
+            if (this.g.home.length) this._homeDone();
+            ROLES.forEach((r) => { this.wants[r] = this._wants(r); if ((!this.wants[r] || this.g[r]) && this.work[r]) this.work[r] = false; });
+            this._hear();
+            this._speak();
+            const was = Object.keys(this.wait).length, show = this._show(), before = JSON.stringify(this.g.wait);
+            ROLES.forEach((r) => {
+                const waited = this.wait[r] !== undefined;
+                delete this.wait[r];
+                if (!this.wants[r] || this.g[r]) return;
+                let no = this.may(r);
+                if (!no && r === 'faults' && this.g.lost && !this.work[r] && this.mono() - this.began <= SETTLE_MS) no = 'lost';
+                if (!no && !this.work[r] && this.up && show) no = 'show';        // (nothing comes back in a demo or a trial)
+                if (no === 'lost') this.work[r] = false; else if (no) { this.wait[r] = no; if (!waited) this._rest(r); } else if (!this.work[r]) this._begin(r, waited);
+            });
+            const now = Object.keys(this.wait);
+            if (now.length && !was) this.waitAt = this.mono(); else if (!now.length) this.waitAt = null;
+            // what cannot be told waits over a restart too
+            this.g.wait = now.filter((r) => this.wait[r] === 'shm');
+            if (JSON.stringify(this.g.wait) !== before) this._save();
+            if (this.g.home.length) this._homeDone();
+            this._rows();
+            this._speak();
+        });
+        this.inside = false;
+    }
+    /** Ours stands still and waits. */
+    _rest(r) {
+        const had = this.work[r] === true;
+        this.work[r] = false;
+        if (r === 'faults') this._faults(false); else { if (r === 'cams') this._source(true); if (had || this.up) this._changed(r); }
+    }
+    /** What a taking back was to do is done once the role runs and its switch lies in settings.json. A switch that he has put off meanwhile is his. */
+    _homeDone() {
+        const left = this.g.home.filter((r) => !this.work[r] || (r !== 'faults' && this.settings.unsaved === true && (r === 'rec' ? this._get('recOn') === true : this._get('camsOn') !== false)));
+        if (left.length !== this.g.home.length) { this.g.home = left; this._save(); }
+    }
+    /** Before a row of a trip: this process may have been stopped for a while, and the roles are looked at only once a second. */
+    glance() { if (this.up && !this.inside && this.mono() - this.lookAt > GLANCE_MS) this.tick(); }
     any() { return ROLES.some((r) => this.given(r)); }
     /** Cat Link records and says so: only then is a value asked for it. */
     live() { return !!this.g.rec && !!this.word && this.word.holds.rec; }
@@ -140,23 +216,20 @@ class LinkDesk {
 
     /* ---------------- the start ---------------- */
 
-    /** Before anything records. A role taken back while Cat Link was silent, and it is here again and holds it: it lets go first (LET_GO_MS). */
+    /** Before anything records: what lies on the flash, then the rule. */
     open() {
         this._try('open', () => {
+            this._look();
+            // (damaged: what our last word says was given is given; camsDraw is there only while the cameras are)
+            if (this.g.lost) {
+                const o = this._said();
+                ROLES.forEach((r) => { if (o && o.has[r] === 'given') this.g[r] = { at: 0 }; });
+                if (this._get('camsOn') === false && this._get('camsDraw') !== undefined) this.g.cams = this.g.cams || { at: 0 };
+            }
             // a crash between the two writes of a grant, or a hand on the switch under an older version: the flash's word counts
             if (this.g.rec) this._set('recOn', false);
-            // (damaged: camsDraw is there only while the cameras are given)
-            if (this.g.lost && !this.g.cams && this._get('camsOn') === false && this._get('camsDraw') !== undefined) this.g.cams = { at: 0 };
             if (this.g.cams) this._silence('cams');
-            // ... or one in the middle of a taking back
-            if (this.g.home.length) { this.g.home.forEach((r) => { if (!this.g[r]) this._switch(r); }); this.g.home = []; this._save(); }
-            // ... or while Cat Link was letting go: his press counts, it gets its time anew
-            this.g.going.forEach((r) => { if (this.g[r]) this.letGo[r] = this.mono() + LET_GO_MS; });
-            // (our word first, then a look, as in _home)
-            this._look();
-            this._speak();
-            if (this.g.left.length && this._look()) this.g.left.forEach((r) => { if (!this.g[r] && this.word.holds[r]) this.letGo[r] = this.mono() + LET_GO_MS; });
-            this._speak();
+            this._roles();
             if (this.any()) this._rows();
         });
         return this;
@@ -164,8 +237,10 @@ class LinkDesk {
     start(parts) {
         this.p = parts || {};
         this._try('start', () => {
+            this.up = true;
             if (this.given('cams')) this._source(true);
-            if (!this.given('faults') && !this.g.lost) this._faults(true);
+            if (this.work.faults) this._faults(true, this.mutes === true);
+            ROLES.forEach((r) => { if (this.wait[r]) this._rest(r); });
         });
         if (this.timers && !this.timer) {
             this.timer = setInterval(() => this.tick(), TICK_MS);
@@ -178,24 +253,29 @@ class LinkDesk {
 
     _there(dir) { try { return fs.lstatSync(path.join(this.base, dir)).isDirectory(); } catch (e) { return false; } }
     _look() {
+        this.lookAt = this.mono();
         const link = this._there('cat-link'), r = link ? this.in.read() : null;
-        this.on = link || this.any() || this.g.ok !== null || this.g.lost || this.g.left.length > 0 || this._there('cat-faults');
+        this.near = link;
+        this.on = link || ROLES.some((x) => !!this.g[x] || this.wait[x] !== undefined) || this.g.ok !== null || this.g.hand !== null || this.g.lost || this.g.wait.length > 0 || this._there('cat-faults');
         this.word = r && r.state === 'ok' ? wordOf(r.obj) : null;
-        if (this.word) { this.seenAt = this.now() - Math.max(0, r.age); this.heard = this.mono() - r.age; }
+        if (this.word) { this.seenAt = this.now() - Math.max(0, r.age); this.wordAt = r.obj.t_mono; }
         return this.word;
+    }
+    /** Our own word as it lies there now, or null: none, torn, of another start, in somebody else's folder. */
+    _said() {
+        const r = this.own.read();
+        return r.obj && plain(r.obj.has) && (typeof process.getuid !== 'function' || r.uid === process.getuid()) ? r.obj : null;
     }
     tick() {
         this._try('tick', () => {
             const w = this._look();
             if (this.owes !== null && this.mono() >= this.owes) this._save();
             if (this.g.lost) this._found(w);
-            const home = this._show() ? [] : Object.keys(this.letGo).filter((r) => !w || !w.holds[r] || this.mono() >= this.letGo[r]);
-            this._home(home, true);
+            this._roles();
             // BMW's own list keeps both rows: a press there may not lie on the flash, where an older version would go by it
             if (this.g.rec) this._set('recOn', false);
             if (this.g.cams) this._set('camsOn', false);
-            // (only a word written well after ours was out: a Cat Link that has just begun holds nothing yet, and has not read us)
-            if (this.g.left.length && w && !ROLES.some((r) => w.holds[r]) && this.heard - this.since > 2000) { this.g.left = []; this._save(); }
+            if (this.g.ok && w && this.g.took !== this.g.hand && this.g.hand !== null && w.took.hand === this.g.hand) { this.g.took = this.g.hand; this._save(); }
             if (this.g.ok && w && w.ready && this.mono() >= this.retry && this.why() === null) ROLES.forEach((r) => { if (this._due(r, w)) this._give(r); });
             this._shadowRun(w);
             this._serve(w);
@@ -204,10 +284,9 @@ class LinkDesk {
         });
     }
 
-    /** given.json was damaged: what Cat Link says that it holds, and nobody does here, counts as given. The fault list waits for that word. */
+    /** given.json was damaged: what Cat Link says that it holds, and nobody does here, counts as given. The fault list waits for that word (_roles()). */
     _found(w) {
         ROLES.forEach((r) => { if (w && w.holds[r] && !this.given(r) && this._has(r) === 'off') { this.g[r] = { at: 0 }; this.since = this.mono(); this._silence(r); this._save(); } });
-        if (!this.job && !this.given('faults') && this.mono() - this.began > SETTLE_MS) this._faults(true);
     }
 
     /* ---------------- there ---------------- */
@@ -222,7 +301,7 @@ class LinkDesk {
     _show() { const m = this._ask('moment', null); return m === 'demo' || m === 'trial' ? m : null; }
     _due(r, w) {
         // (an ask answers one press: Cat Link says which one it has taken up)
-        if (this.given(r) || !w.asks[r] || Object.keys(this.letGo).length || this.g.hand === null || w.took.hand !== this.g.hand) return false;
+        if (this.g[r] || !w.asks[r] || Object.keys(this.wait).length || this.g.hand === null || w.took.hand !== this.g.hand) return false;
         if (r === 'faults') return w.paired && !(this.job && this.job.busy);
         if (r === 'rec') return true;
         if (this._get('camsOn') === false || !this.remote.ready()) return false;
@@ -231,20 +310,22 @@ class LinkDesk {
     _give(r) {
         // nobody would hear it: then nothing is given; nor when the moment passed meanwhile (this process may have been frozen)
         if (!this._speak() || this.why() !== null) return;
-        this.g[r] = { at: this.now() };
-        if (!this._save()) { this.g[r] = null; this.retry = this.mono() + RETRY_MS; return; }
+        const home = this.g.home;
+        this.g[r] = { at: this.now() }; this.g.home = home.filter((x) => x !== r);
+        if (!this._save()) { this.g[r] = null; this.g.home = home; this.owes = null; this.retry = this.mono() + RETRY_MS; return; }
         this.since = this.mono();
-        const was = this._get('recOn') === true;
+        const on = this._wants(r);
         this._silence(r);
-        if (!this._speak()) { this._undo(r, was); return; }
+        if (!this._speak()) { this._undo(r, on); return; }
         this._say('info', r + ' given to Cat Link');
     }
-    /** Our word was not written after all: Cat Link has not heard of it, and nobody would work. */
-    _undo(r, recOn) {
+    /** Our word was not written after all: Cat Link has not heard of it, and nobody would work. It is ours again, by the rule. */
+    _undo(r, on) {
         this.g[r] = null;
+        if (on && this.g.home.indexOf(r) < 0) this.g.home.push(r);
         this._save();
         this.retry = this.mono() + RETRY_MS;
-        this._begin(r, r !== 'rec' || recOn);
+        this._roles();
     }
     /** «Все настройки» has a row for each of the two switches: a given one is not there to be pressed (BMW's own list can't drop a row: given() holds there). */
     _rows() {
@@ -253,8 +334,9 @@ class LinkDesk {
             if (it && this.given(x[1])) it.hidden = true; else if (it && it.hidden) delete it.hidden;
         });
     }
-    /** Ours stands still. */
+    /** Ours stands still: given. */
     _silence(r) {
+        this.work[r] = false;
         if (r === 'rec') this._set('recOn', false);
         else if (r === 'cams') {
             // camsOn: what an older version reads; what the owner has set of the drawing goes on in camsDraw
@@ -291,7 +373,7 @@ class LinkDesk {
         const was = Object.assign({}, this.g);
         this.g.ok = this.word.noshadow ? 'all' : 'shadow';
         this.g.hand = Math.max(this.g.hand || 0, Math.floor(this.now() / 1000) % 1e8) + 1;       // (never one that was there before)
-        this.g.lost = false;
+        this.g.lost = false; this.g.took = null;
         if (!this._save()) { this.g = was; this.owes = null; return 'flash'; }
         this.retry = 0;
         this._try('handover', () => this._handover());
@@ -316,65 +398,34 @@ class LinkDesk {
 
     /* ---------------- back ---------------- */
 
-    /** The press «Записывать снова здесь»: everything that was given. */
+    /** The press «Записывать снова здесь»: everything that was given. From here on it is ours on the flash; each role begins by the rule. */
     back() {
         const m = this._ask('moment', 'notP');
-        const roles = ROLES.filter((r) => this.g[r] || this.g.lost), was = Object.assign({}, this.g), waited = Object.assign({}, this.letGo);
+        const roles = ROLES.filter((r) => this.g[r] || this.g.lost), was = this._copy();
         if (m && (roles.length || !this._show())) return m;             // (nothing given yet: only the press before is taken back)
         this._look();
-        const held = roles.filter((r) => this.word && this.word.holds[r]);
-        this.g.ok = null;
-        // his press first, whole: from here on every start of this app goes on with it
-        roles.forEach((r) => { if (!this.g[r]) this.g[r] = { at: 0 }; });
-        this.g.going = roles;
-        this.g.lost = false;
+        // (Cat Link must hear of it: one that is awake would go on by our last word)
+        if (roles.length && !this._speak()) return 'shm';
+        this.g.ok = null; this.g.took = null; this.g.lost = false;
+        this.g.shadow = 0; this.g.reset = false;
+        roles.forEach((r) => { this.g[r] = null; });
+        this.g.home = ROLES.filter((r) => roles.indexOf(r) >= 0 || this.g.home.indexOf(r) >= 0);
         if (!this._save()) { this.g = was; this.owes = null; return 'flash'; }
-        const time = () => roles.forEach((r) => { this.letGo[r] = this.mono() + LET_GO_MS; });
-        time();
-        if (roles.length && !this._speak()) { this.g = was; this.letGo = waited; this._save(); return 'shm'; }
-        time();                          // its time runs from our word
+        this.shadow = null;
+        this.since = this.mono();
         this._handOff();
         this._say('info', 'the owner takes back: ' + (roles.join(', ') || 'nothing was given'));
-        this._home(roles.filter((r) => held.indexOf(r) < 0));
-        this._speak();
+        this._roles();
         return null;
     }
-    /**
-     * Ours begins again, once a word that says 'back' or 'mine' lies there: the flash, then our word, then a look whether Cat Link has just taken it up (it
-     * says that it holds a role, and only then looks at our word: one of the two always sees the other), then the work. now: not looked at again, it had
-     * its time. The flash full here takes nothing from his press: it lies there since back() (going), and the next start goes on with it.
-     */
-    _home(roles, now) {
-        roles = roles.filter((r) => this.said[r] === 'back' || this.said[r] === 'mine');
-        if (!roles.length) return;
-        const held = roles.filter((r) => !this.word || this.word.holds[r]), due = roles.concat(this.g.home).filter((r) => this.g[r] || this.g.home.indexOf(r) >= 0);
-        roles.forEach((r) => { this.g[r] = null; delete this.letGo[r]; if (held.indexOf(r) >= 0 && this.g.left.indexOf(r) < 0) this.g.left.push(r); });
-        if (this.g.ok === null) { this.g.shadow = 0; this.g.reset = false; this.shadow = null; }
-        this.g.home = due;               // whose switches are still to be put back, also after a death
-        this.g.going = this.g.going.filter((r) => roles.indexOf(r) < 0);
-        this._save();
-        this.since = this.mono();
-        this.coming = roles;
-        this._speak();
-        this.coming = [];
-        if (!now && this._look()) {
-            const late = roles.filter((r) => this.word.holds[r]);
-            late.forEach((r) => { this.letGo[r] = this.mono() + LET_GO_MS; if (this.g.left.indexOf(r) < 0) this.g.left.push(r); });
-            roles = roles.filter((r) => late.indexOf(r) < 0);
-        }
-        roles.forEach((r) => {
-            this._begin(r, due.indexOf(r) >= 0);
-            this._say('info', r + ' is ours again' + (held.indexOf(r) >= 0 ? ', Cat Link did not let go of it' : ''));
-        });
-        this.g.home = due.filter((r) => roles.indexOf(r) < 0);
-        this._save();
-    }
-    _begin(r, on) {
-        this.homing = true;
-        if (r === 'rec') this.values.drop(); else if (r === 'cams') this._source(false); else this._faults(true, true);
-        if (on) this._switch(r);
-        this._changed(r);
-        this.homing = false;
+    /** The work of a role begins. Called by _roles() alone, when the rule has said yes. */
+    _begin(r, waited) {
+        const home = this.g.home.indexOf(r) >= 0;
+        this.work[r] = true;
+        if (r === 'faults') { this.mutes = home; if (this.up) this._faults(true, home || waited); return; }
+        if (r === 'cams') this._source(false); else if (home || waited) this.values.drop();
+        if (home) this._switch(r);
+        if (home || waited) { this._changed(r); this._say('info', r + ' is ours again'); }
     }
     /** The switches as they are when a role is ours: he has asked for the recording; the cameras as he left them on our page (camsOn first: a death between the two loses nothing). */
     _switch(r) {
@@ -385,23 +436,27 @@ class LinkDesk {
     /* ---------------- our word ---------------- */
 
     _has(r) {
-        if (this.letGo[r] !== undefined) return 'back';
         if (this.g[r]) return 'given';
-        if (this.coming.indexOf(r) >= 0) return 'mine';
-        if (r === 'faults') return this.job ? 'mine' : 'off';
-        return (r === 'rec' ? this._get('recOn') === true : this._get('camsOn') !== false) ? 'mine' : 'off';
+        if (r === 'faults' && (this.work[r] ? this.up && !this.job : this.g.lost && !this.wait[r])) return 'off';
+        return !this._wants(r) ? 'off' : this.work[r] ? 'mine' : 'back';
     }
     _speak() {
         if (!this.on) return false;
         const st = this.p.store, s = st && typeof st.stats === 'function' ? this._try('store', () => st.stats()) : null, n = (k) => (s && s[k]) || 0;
         const has = { rec: this._has('rec'), cams: this._has('cams'), faults: this._has('faults') }, set = {};
+        ROLES.forEach((r) => { if (has[r] !== 'back' && has[r] !== 'mine') delete this.told[r]; });
         CAMS_SET.forEach((k) => { const x = this._get(k); if (typeof x === 'string' || typeof x === 'number' || typeof x === 'boolean') set[k] = x; });
         const done = this.out.put({ ver: this.version, has, trip: this._ask('trip', false) === true, demo: this._show() !== null, why: typeof this.p.moment === 'function' ? this.why() : null, ok: this.g.ok !== null,
             shadow: { n: this._same(), need: NEED, reset: this.shadow ? this.shadow.reset : this.g.reset }, set: this.g.ok !== null ? set : null, diag: this._ask('quiet', false) === true ? 'quiet' : 'busy',
             waiting: n('unsentTrips'), erased: { trips: n('erasedTrips'), segs: n('erasedSegs') }, hand: this.g.hand, scan: this.scan, log: this.served.log || null, maps: this.served.maps || null });
-        if (done) this.said = has;
         this.mute = !done;
+        this._hear();
         return done;
+    }
+    /** What our word says as it lies there, not as it was to be written. */
+    _hear() {
+        const o = this.on ? this._said() : null;
+        ROLES.forEach((r) => { const x = o ? o.has[r] : null; if (x !== 'back' && x !== 'mine') delete this.told[r]; else if (this.told[r] === undefined) this.told[r] = Math.max(o.t_mono, this.began); });
     }
 
     /* ---------------- the cameras side by side ---------------- */
@@ -492,22 +547,24 @@ class LinkDesk {
 
     /**
      * null while Cat Link has never been here; else { here (a fresh word of it now), given: [roles], back (it still holds what was taken back), ok (the owner's press), why (why
-     * not now), silent (given, and nobody does it), lost (given.json was damaged), taken (Cat Link has taken this press up), late (it
-     * has not, and the two minutes are over), mute (our word cannot be written: nothing moves), full (nor the flash), waiting, trouble, dead (Cat Link's own word: trips it has yet to send; what is wrong; it warns of no camera), seenAt (Date.now() of its last word, null: not since this start), shadow, need, noshadow, show (a demo or a trial: no press counts now) }.
+     * not now), silent (given, and nobody does it), lost (given.json was damaged), taken (Cat Link has taken this press up, by our own record), wait (role -> why it does not begin here), long (that is worth a word on the main screen: after his press back, or for longer than it should take), off (role -> Cat Link's own
+     * switch of it is off), late (it has not, and the two minutes are over), mute (our word cannot be written: nothing moves), full (nor the flash), waiting, trouble, dead (Cat Link's own word: trips it has yet to send; what is wrong; it warns of no camera), seenAt (Date.now() of its last word, null: not since this start), shadow, need, noshadow, show (a demo or a trial: no press counts now) }.
      */
     view() {
-        const given = ROLES.filter((r) => this.g[r]), here = !!this.word, back = Object.keys(this.letGo).length > 0;
+        const given = ROLES.filter((r) => this.g[r]), here = !!this.word, waits = Object.keys(this.wait), back = waits.length > 0;
         if (!here && !given.length && !this.g.ok && !back && !this.g.lost) return null;
-        const w = this.word, taken = !!w && this.g.hand !== null && w.took.hand === this.g.hand;
-        const doing = given.every((r) => this.word && this.word.holds[r]);
+        const w = this.word, taken = this.g.hand !== null && (this.g.took === this.g.hand || (!!w && w.took.hand === this.g.hand));
+        const doing = given.every((r) => w && w.holds[r]), sinceWait = back ? this.mono() - this.waitAt : 0;
         return { here, given, back, ok: this.g.ok !== null, why: here ? this.why() : null, silent: given.length > 0 && !back && !doing && this.mono() - this.since > SETTLE_MS, starting: !doing && !back,
+            wait: Object.assign({}, this.wait), long: sinceWait > SETTLE_MS || this.g.home.some((r) => !this.work[r]), off: w ? w.off : three(null, () => false),
             seenAt: this.seenAt, holds: this.word ? this.word.holds : three(null, () => false), shadow: this._same(), need: NEED, noshadow: !!(this.word && this.word.noshadow),
-            show: this._show(), waits: given.length < 3 && this.g.ok !== null, lost: this.g.lost, taken, late: this.g.ok !== null && here && !taken && !given.length && (this.handEnd === Infinity || this.mono() >= this.handEnd),
-            mute: this.mute, full: this.mono() < this.retry, waiting: w ? w.waiting : 0, trouble: w ? w.trouble : null, dead: !!w && w.dead && w.holds.cams };
+            show: this._show(), waits: given.length < 3 && this.g.ok !== null, lost: this.g.lost, taken, late: this.g.ok !== null && !taken && !given.length && (this.handEnd === Infinity || this.mono() >= this.handEnd),
+            mute: this.mute, full: this.mono() < this.retry || this.owes !== null, waiting: w ? w.waiting : 0, trouble: w ? w.trouble : null, dead: !!w && w.dead && w.holds.cams };
     }
 }
 
 LinkDesk.ROLES = ROLES;
 LinkDesk.TTL_MS = TTL_MS;
 LinkDesk.LET_GO_MS = LET_GO_MS;
+LinkDesk.GLANCE_MS = GLANCE_MS;
 module.exports = LinkDesk;

@@ -36,15 +36,25 @@ class LinkStub {
         this.cams = { cam: null, sec: null, why: null, n: null };
         this.trip = false; this.trips = 0;
         this.driving = false;
+        this.on = { rec: true, cams: true };                 // its own two switches
+        this.tell = false;                                   // it says that they are off (state.json off): the contract since round 6
     }
-    _keep() { fs.writeFileSync(this.file + '.tmp', JSON.stringify(this.granted)); fs.renameSync(this.file + '.tmp', this.file); }
+    /** He records there without Cat Clusters. */
+    grant(r) { return this._keep({ [r]: true }); }
+    /** -> true when it lies on its flash: what does not is not so. */
+    _keep(change) {
+        const now = Object.assign({}, this.granted, change);
+        try { fs.writeFileSync(this.file + '.tmp', JSON.stringify(now)); fs.renameSync(this.file + '.tmp', this.file); } catch (e) { return false; }
+        this.granted = now;
+        return true;
+    }
     word() { const r = this.in.read(); return r.obj && r.obj.has && typeof r.obj.has === 'object' ? r.obj.has : null; }
     _roles(w) {
         ROLES.forEach((r) => {
             const said = w ? w[r] : null;
-            if (said === 'given') { if (!this.granted[r]) { this.granted[r] = true; this._keep(); } this.holds[r] = true; } else if (said === 'mine' || said === 'back') {
+            if (said === 'given') this.holds[r] = !!this.granted[r] || this._keep({ [r]: true }); else if (said === 'mine' || said === 'back') {
                 if (r === 'rec') this.trip = false;
-                if (this.granted[r]) { this.granted[r] = false; this._keep(); }
+                if (this.granted[r]) this._keep({ [r]: false });
                 this.holds[r] = false;
             } else if (!w) this.holds[r] = !!this.granted[r] && this.mono() - this.from >= WAIT_MS;
             else this.holds[r] = !!this.granted[r];
@@ -52,13 +62,13 @@ class LinkStub {
     }
     step() {
         const h0 = this.take ? this.hand.read() : null;
-        if (h0 && h0.state === 'ok' && h0.obj.n !== this.granted.hand) { this.granted.hand = h0.obj.n; this._keep(); }
+        if (h0 && h0.state === 'ok' && h0.obj.n !== this.granted.hand) this._keep({ hand: h0.obj.n });
         this._roles(this.word());
         const h = { rec: !!this.holds.rec, cams: !!this.holds.cams, faults: !!this.holds.faults };
-        this.out.put(Object.assign({ asks: this.asks, holds: h, trip: this.trip }, this.more, { took: Object.assign({ hand: this.granted.hand || null }, this.more.took) }));
+        this.out.put(Object.assign({ asks: this.asks, holds: h, trip: this.trip }, this.tell ? { off: { rec: !this.on.rec, cams: !this.on.cams } } : {}, this.more, { took: Object.assign({ hand: this.granted.hand || null }, this.more.took) }));
         this.camsOut.put(this.cams);
         this._roles(this.word());
-        const row = !!this.holds.rec && this.driving;
+        const row = !!this.holds.rec && this.on.rec && this.driving;
         if (row && !this.trip) { this.trip = true; this.trips++; }
         if (!row) this.trip = false;
         return { rec: row, holds: this.holds };

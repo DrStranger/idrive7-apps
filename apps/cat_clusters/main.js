@@ -293,6 +293,8 @@ function startEngines(base) {
             link = TripRecorder.uplink({ dataDir: base.dataDir, spec: base.spec, log: tagged(base.log, '[rec]'), Uploader, tripOpen: () => !!(recorder && recorder.trip) });
         }
         recorder = new TripRecorder({ hub, settings: base.settings, log: tagged(base.log, '[rec]'), dataDir: base.dataDir, spec: base.spec, Uploader, clock, given: given('rec'),
+            // a row is written by this timer: whose the recording is, is looked at first (link_desk.js glance(): after a hang)
+            setTimeout: desk ? (fn, ms) => setTimeout(() => { desk.glance(); fn(); }, ms) : undefined,
             store: link && link.store ? link.store : undefined, uplink: link && link.up ? link.up : undefined });
         if (recorder.broken) {
             // its constructor caught and logged why; the page then shows «не запустился»

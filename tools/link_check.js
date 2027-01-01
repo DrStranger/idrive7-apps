@@ -122,7 +122,8 @@ function alone() {
     ok(!x.d.any() && x.has() === '{"rec":"mine","cams":"mine","faults":"mine"}' && !x.sets.length && x.job.on && x.scans === 0 && fs.readdirSync(path.join(x.shm, 'cat-clusters')).join() === 'state.json' && !fs.readdirSync(x.data).length,
         '2 a hostile file that asks for and holds everything: nothing goes over, no scan, no log, without the owner\'s press');
     const y = world(); const b2 = new BoxOut(Object.assign({ app: 'cat_link', dir: path.join(y.shm, 'cat-link'), name: 'state' }, y.clocks)); b2.put({ ready: true, asks: all, holds: all });
-    y.mk().start(); ok(!y.d.any() && y.has() === '{"rec":"mine","cams":"mine","faults":"mine"}', '2 ... nor when it lies there before the app starts');
+    y.mk().start(); const w0 = y.d.given('rec'); let sec = 0; while (y.d.any() && sec < 60) { y.go(1000); b2.put({ ready: true, asks: all, holds: all }); y.d.tick(); sec++; }
+    ok(w0 && sec === Desk.LET_GO_MS / 1000 && y.has() === '{"rec":"mine","cams":"mine","faults":"mine"}' && !y.sets.length, '2 ... when it lies there before the app starts, and says on and on that it holds all: ours has waited ' + sec + ' s, no more');
 }
 
 /* ---------------- 3. the grant ---------------- */
@@ -152,50 +153,49 @@ function grants() {
     ok(w.d.g.rec && w.has() === '{"rec":"given","cams":"mine","faults":"given"}' && w.v.recOn === false && w.d.view().silent, '3 Cat Link silent for an hour: nothing comes back by itself, the page says that it is silent');
     // a second door
     w.settings.set('recOn', true); ok(w.d.given('rec'), '3 the switch pressed in BMW\'s list: it is given all the same'); w.run(1); ok(w.v.recOn === false, '3 ... and a second later the flash says off again: an older version would go by it');
-    w.mk().start(); ok(w.d.given('rec') && w.v.recOn === false && w.jobs === 1, '3 after a restart as before, the switch false again, no second job for the fault list');
+    w.mk().start(); ok(w.d.given('rec') && w.v.recOn === false && w.jobs === 1, '3 after a restart as before, the switch false again, no second job for the fault list'); w.run(3); ok(w.has() === '{"rec":"given","cams":"mine","faults":"given"}', '3 ... and the cameras, which were not given, 2 s after our word, for a Cat Link that is silent', w.has());
     // back
     w.moment = 'notP'; ok(w.d.back() === 'notP' && w.d.given('rec'), '3 back: not while the lever is out of P');
     ['demo', 'trial'].forEach((m) => { w.moment = m; const r = w.d.back(), v = w.d.view(); ok(r === m && w.d.given('rec') && w.v.recOn === false && v.show === m, '3 back: not in a ' + m + ', and the page is told why', String(r)); }); w.moment = null; ok(w.d.view().show === null, '3 ... over: nothing in the way');
-    ok(w.d.back() === null && !w.d.any() && w.v.recOn === true && w.has() === '{"rec":"mine","cams":"mine","faults":"mine"}' && w.job.on && !w.rows.recOn.hidden, '3 back, Cat Link silent: ours at once', w.has());
-    ok(J(w.d.g.left) === '["rec","faults"]', '3 ... and it is kept that it never let go', J(w.d.g));
+    ok(w.d.back() === null && w.d.given('rec') && w.v.recOn === false && J(w.d.g.home) === '["rec","faults"]' && w.has() === '{"rec":"back","cams":"mine","faults":"back"}', '3 back, Cat Link silent: first our word, and on the flash what is still to be done', J([w.d.g, w.has()]));
+    w.run(2); ok(!w.d.any() && w.v.recOn === true && w.has() === '{"rec":"mine","cams":"mine","faults":"mine"}' && w.job.on && !w.rows.recOn.hidden, '3 ... then ours, 2 s after our word', w.has());
     // ... and it wakes up: its flash says that it holds the trips, our word says that it does not
-    w.link(); w.l.driving = true; ok(!w.l.step().rec && !w.l.granted.rec, '3 ... a Cat Link that wakes up after that writes no row'); w.d.tick(); ok(w.d.g.left.length === 2, '3 ... its first word may be older than its look at ours: still kept'); w.run(4); ok(!w.d.g.left.length, '3 ... and once it says so, having heard us, it is forgotten');
+    w.link(); w.l.driving = true; ok(!w.l.step().rec && !w.l.granted.rec, '3 ... a Cat Link that wakes up after that writes no row'); w.run(4); ok(!w.d.any() && !w.d.g.home.length, '3 ... and nothing of ours stops');
     // back with Cat Link alive
     w.l.driving = false; w.d.give(); w.run(2); w.l.driving = true; w.l.step(); ok(w.l.trip && w.d.g.rec, '3 given again; it has a trip open');
     ok(w.d.back() === null && w.has() === '{"rec":"back","cams":"mine","faults":"back"}' && w.d.given('rec') && w.v.recOn === false, '3 back while it holds: first our word, ours still rests');
-    const before = w.v.recOn; w.l.step(); ok(before === false && !w.l.trip && !w.l.holds.rec, '3 ... it ends its trip and lets go'); w.d.tick(); ok(w.v.recOn === true && !w.d.any() && !w.d.g.left.length, '3 ... then ours begins');
+    const before = w.v.recOn; w.go(1000); w.l.step(); ok(before === false && !w.l.trip && !w.l.holds.rec, '3 ... it ends its trip and lets go'); w.d.tick(); ok(w.v.recOn === true && !w.d.any(), '3 ... then ours begins');
     // a demo begins between the press and Cat Link's letting go
     const dm = world().mk().start(); dm.link(); dm.d.give(); dm.run(2); dm.d.back(); dm.moment = 'demo'; dm.run(15); ok(!dm.l.holds.rec && dm.d.given('rec') && dm.v.recOn === false && dm.state().has.rec === 'back', '3 a demo begins while it lets go: nothing comes back in it'); dm.moment = null; dm.run(1); ok(!dm.d.any() && dm.v.recOn === true, '3 ... and all of it right after');
     const un = world().mk().start(); un.link(); un.trip = true; un.d.give(); un.trip = false; un.moment = 'demo'; ok(un.d.back() === null && un.d.g.ok === null, '3 nothing given yet: the press before can be taken back in a demo too');
-    // Cat Link takes a role up at the very moment of the taking back, then the head unit restarts: his press counts, the switches are on again
-    const sw = world().mk().start(); sw.link(); sw.d.give(); sw.run(2); sw.l.holds = {}; sw.l.granted = {}; const hold = Object.assign({}, sw.d.word.holds), lk = sw.d._look.bind(sw.d); let looks = 0;
-    sw.d._look = () => { lk(); if (sw.d.word) sw.d.word.holds = looks++ ? Object.assign({}, hold) : { rec: false, cams: false, faults: false }; return sw.d.word; };
-    ok(sw.d.back() === null && sw.has() === '{"rec":"back","cams":"mine","faults":"back"}' && sw.v.recOn === false, '3 taken up as he takes it back: it lets go first', sw.has());
-    sw.c.boot = 'boot-2'; sw.l = null; sw.mk().start(); ok(sw.v.recOn === true && !sw.d.any(), '3 ... a restart meanwhile: ours records', J(sw.d.g));
+    // Cat Link takes a role up at the very moment of the taking back: a word of it that is older than ours proves nothing; then the head unit restarts: his press counts
+    const sw = world().mk().start(); sw.link(); sw.d.give(); sw.run(2); sw.l.holds = {}; sw.l.out.put({ ready: true, paired: true, asks: {}, holds: {}, trip: false });
+    ok(sw.d.back() === null && sw.has() === '{"rec":"back","cams":"mine","faults":"back"}' && sw.v.recOn === false, '3 a word of Cat Link from before ours says that it holds nothing: ours waits for one from after', sw.has());
+    sw.c.boot = 'boot-2'; sw.l = null; fs.readdirSync(sw.shm).forEach((n) => cp.spawnSync('rm', ['-rf', path.join(sw.shm, n)])); sw.mk().start(); ok(sw.v.recOn === true && !sw.d.any(), '3 ... a restart of the head unit meanwhile: ours records', J(sw.d.g));
     // this process frozen in the middle of a step: the time to let go runs from our word, and a moment that has passed gives nothing
     const fz = world().mk().start(), freeze = (n, then) => { const p = fz.d.out.put.bind(fz.d.out); fz.d.out.put = (x) => { if (--n === 0) { fz.go(22000); then(); } return p(x); }; }; fz.link(); fz.trip = true; fz.d.give(); fz.trip = false; freeze(1, () => { fz.moment = 'moving'; }); fz.d.tick(); ok(!fz.d.any() && fz.has().indexOf('given') < 0, '3 frozen on the way to a grant, then on the road: nothing is given', fz.has());
     fz.moment = null; fz.run(2); ok(fz.d.g.rec && fz.d.word.holds.rec, '3 ... parked again: given'); freeze(1, () => fz.l.out.put({ ready: true, paired: true, asks: fz.l.asks, holds: fz.l.holds, trip: true })); fz.d.back(); fz.d.tick(); ok(fz.d.given('rec') && fz.has().indexOf('"rec":"back"') > 0, '3 frozen in the taking back: Cat Link still gets its time to hear it', fz.has());
     // his own «off» after that is his: a Cat Link that still holds at the next start does not turn the recording on
-    const ow = world().mk().start(); ow.d.g.left = ['rec']; ow.d._save(); ow.link(); ow.l.granted = { rec: true }; ow.settings.set('recOn', false); ow.l.from = -1e9; ow.l._roles(null); ow.l.out.put({ ready: true, paired: true, asks: {}, holds: { rec: true }, trip: true }); ow.mk().start(); const had = ow.d.given('rec'); ow.run(12); ok(had && !ow.d.any() && ow.v.recOn === false, '3 switched off by him, Cat Link still holding at the start: off it stays', J([had, ow.v.recOn]));
+    const ow = world().mk().start(); ow.link(); ow.l.granted = { rec: true }; ow.settings.set('recOn', false); ow.l.from = -1e9; ow.l._roles(null); ow.l.out.put({ ready: true, paired: true, asks: {}, holds: { rec: true }, trip: true }); ow.mk().start(); const had = ow.d.given('rec'); ow.run(12); ok(!had && !ow.d.any() && ow.v.recOn === false, '3 switched off by him, Cat Link still holding at the start: off it stays', J([had, ow.v.recOn]));
     // the app dies while Cat Link lets go: the press is not lost
-    const m = world().mk().start(); m.link(); m.d.give(); m.run(2); m.d.back(); ok(m.d.given('rec') && m.d.g.going.length === 2, '3 a death while Cat Link lets go: the press lies on the flash');
-    m.l = null; m.go(6000); m.mk().start(); ok(!m.d.any() && m.v.recOn && !m.d.g.going.length && !m.d.g.home.length, '3 ... the next start finishes it', J(m.d.g));
+    const m = world().mk().start(); m.link(); m.d.give(); m.run(2); m.d.back(); ok(m.d.given('rec') && m.d.g.home.length === 2, '3 a death while Cat Link lets go: the press lies on the flash');
+    m.l = null; m.go(6000); m.mk().start(); m.run(3); ok(!m.d.any() && m.v.recOn && !m.d.g.home.length, '3 ... the next start finishes it', J(m.d.g));
     // it does not let go
     w.l.driving = false; w.run(1); w.d.give(); w.run(2); const box = w.l.out, lie = { ready: true, asks: {}, holds: { rec: true, cams: true, faults: true } }; w.l = null; w.d.back();
     let s = 0; while (w.d.any() && s < 60) { w.go(1000); box.put(lie); w.d.tick(); s++; } ok(s === Desk.LET_GO_MS / 1000 && w.v.recOn, '3 it says that it holds on: ours begins after ' + s + ' s all the same');
     // restart after such a taking back
-    w.go(1000); box.put(lie); w.mk().start(); ok(w.d.given('rec') && w.has() === '{"rec":"back","cams":"mine","faults":"back"}', '3 ... the app starts anew while it still says so: it gets its 10 s'); s = 0; while (w.d.any() && s < 60) { w.go(1000); box.put(lie); w.d.tick(); s++; }
-    ok(s === 10 && !w.d.any(), '3 ... and no more', String(s));
+    w.go(1000); box.put(lie); w.mk().start(); ok(w.d.given('rec') && w.has() === '{"rec":"back","cams":"back","faults":"back"}', '3 ... the app starts anew while it still says so: it gets its 10 s', w.has()); s = 0; while (w.d.any() && s < 60) { w.go(1000); box.put(lie); w.d.tick(); s++; }
+    ok(s === 10 && !w.d.any() && w.v.recOn, '3 ... and no more', String(s));
     // the flash
     // the power goes in the middle of the taking back: the flash says ours, the switch still says off
-    const p = world().mk().start(); p.link(); p.d.give(); p.run(2); p.l = null; p.run(6); const keep = p.settings.set; p.settings.set = () => { throw new Error('dead'); }; p.d._save = (function (f) { return function () { if (!this.g.home.length) return true; return f.call(this); }; })(p.d._save); p.d.back(); p.settings.set = keep;
-    ok(p.v.recOn === false && !JSON.parse(read(path.join(p.data, 'given.json'))).rec, '3 the power goes in the middle of a taking back'); p.mk().start(); ok(p.v.recOn === true && !p.d.any() && !p.d.g.home.length, '3 ... the next start finishes it: ours records');
+    const p = world().mk().start(); p.link(); p.d.give(); p.run(2); p.l = null; p.run(6); const keep = p.settings.set; p.settings.set = () => { throw new Error('dead'); }; p.d.back(); p.settings.set = keep;
+    ok(p.v.recOn === false && !JSON.parse(read(path.join(p.data, 'given.json'))).rec, '3 the power goes in the middle of a taking back'); p.mk().start(); p.run(3); ok(p.v.recOn === true && !p.d.any() && !p.d.g.home.length, '3 ... the next start finishes it: ours records');
     const q = world().mk().start(); q.link(); q.run(1); fs.chmodSync(q.data, 0o555);
     if (process.getuid() !== 0) { ok(q.d.give() === 'flash' && !q.d.any() && q.v.recOn, '3 the flash does not take the press: nothing goes over'); }
     fs.chmodSync(q.data, 0o755); q.d.give(); q.run(1); ok(q.d.g.rec && q.d.g.ok, '3 ... it does: given');
     fs.writeFileSync(path.join(q.data, 'given.json'), '{"v":1,"re'); q.mk().start();
-    ok(q.d.g.lost && !q.d.given('cams') && q.v.recOn === false && q.d.view().here && q.lines.some((l) => /not whole/.test(l)), '3 given.json torn: nobody knows, and the switch stays off, not two recorders');
-    [['[]'], ['{"v":2,"rec":{"at":1}}'], ['{"v":1,"rec":true,"ok":7,"left":["x"],"shadow":-3}']].forEach((t) => { fs.writeFileSync(path.join(q.data, 'given.json'), t[0]); q.mk(); if (q.d.any() || q.d.g.ok || q.d.g.left.length || q.d.g.shadow) ok(false, '3 given.json ' + t[0]); });
+    ok(q.d.g.lost && !q.d.g.cams && q.v.recOn === false && q.d.view().here && q.lines.some((l) => /not whole/.test(l)), '3 given.json torn: nobody knows, and the switch stays off, not two recorders');
+    [['[]'], ['{"v":2,"rec":{"at":1}}'], ['{"v":1,"rec":true,"ok":7,"left":["x"],"shadow":-3}']].forEach((t) => { fs.writeFileSync(path.join(q.data, 'given.json'), t[0]); cp.spawnSync('rm', ['-rf', path.join(q.shm, 'cat-clusters')]); q.mk(); if (q.d.g.rec || q.d.g.cams || q.d.g.faults || q.d.g.ok || q.d.g.home.length || q.d.g.shadow) ok(false, '3 given.json ' + t[0]); });
     const z = world().mk().start(); z.link(); z.l.asks = { rec: false, cams: false, faults: false }; z.l.step(); z.d.give(); z.run(5); ok(!z.d.any(), '3 what Cat Link does not ask for stays');
     z.l.asks.rec = z.l.asks.faults = true; z.l.more.paired = false; z.run(2); ok(z.d.g.rec && !z.d.g.faults, '3 the fault list only to a Cat Link that its server knows'); z.l.more.paired = true; z.job.busy = true; z.run(2); ok(!z.d.g.faults, '3 ... and not in the middle of a request'); z.job.busy = false; z.run(2); ok(!!z.d.g.faults, '3 ... then it goes');
     ok(Object.keys(z.state()).join() === 'v,app,boot,t_mono,t_up,ver,has,trip,demo,why,ok,shadow,set,diag,waiting,erased,hand,scan,log,maps' && z.state().waiting === 3, '3 state.json: its members', Object.keys(z.state()).join());
@@ -266,7 +266,7 @@ async function values() {
     e.running = false; e.link(); e.d.give(); e.run(3); const w0 = woken; e.l.trip = false; e.l.driving = true; e.run(3); const w1 = woken; e.running = true; e.run(30); const w2 = woken; e.l.driving = false; e.running = false; e.run(3); e.l.driving = true; e.run(3); ok(w0 === 0 && w1 === 1 && w2 === 1 && woken === 2, '5 given: woken once as each trip of Cat Link begins', J([w0, w1, w2, woken]));
     const { DidPoller } = require(path.join(KIT, 'dids.js')), g = world().mk().start(); let pt = 1e6, asked = 0, got = 0, asleep = true; const rd = { raws: {}, key: (q) => q.ecu + q.did, read: (q) => { asked++; rd.raws[rd.key(q)] = { silent: asleep }; return Promise.resolve(asleep ? null : 42); } }, p = new DidPoller(rd, { info() {}, warn() {} }, {}), hk = g.d.hooks({ want: () => 0, put() {}, poll() {} }); hk.poll(p);
     p.add({ key: a, list: [{ ecu: 0x12, did: '4000' }], everyMs: 5000, want: () => false, also: () => hk.want(a), put: () => { got++; } }); Object.assign(p.unit(0x12), { miss: 9, slowTries: 6, gone: true }); asleep = false; g.link(); g.d.give(); g.run(2); g.l.driving = true; g.running = true; for (let i = 0; i < 60; i++) { pt += 1000; g.run(1); if (p.due(pt)) await p.step(pt); } ok(got > 3, '5 a unit given up while it slept answers again on the next trip that Cat Link records', got + ' of ' + asked);
-    w.l = null; w.run(6); ok(ids.every((x) => v.want(x) === 0), '5 Cat Link silent: nothing is asked for it'); w.d.back(); ok(!fs.existsSync(f) && !Object.keys(v.vals).length, '5 back: the file goes');
+    w.l = null; w.run(6); ok(ids.every((x) => v.want(x) === 0), '5 Cat Link silent: nothing is asked for it'); w.d.back(); w.run(3); ok(!fs.existsSync(f) && !Object.keys(v.vals).length, '5 back: the file goes');
 }
 
 /* ---------------- 6. what Cat Link asks for ---------------- */
@@ -333,7 +333,7 @@ const scenes = {
         const r = w.d.back(), c = together(w, 30);
         ok(r === 'shm' && c.both === 0 && c.none === 0 && c.link === 30 && w.v.recOn === false, '8.1 /dev/shm full at the taking back: refused, Cat Link goes on alone', J([r, c]));
         ok(w.d.view().mute === true, '8.1 ... the page knows that our word cannot be written');
-        noRoom.clear(); const c2 = together(w, 30); ok(c2.link === 30 && !c2.both && w.d.g.rec && !w.d.g.going.length, '8.1 ... there is room again: nothing has moved without a press', J(c2));
+        noRoom.clear(); const c2 = together(w, 30); ok(c2.link === 30 && !c2.both && w.d.g.rec && !w.d.g.home.length, '8.1 ... there is room again: nothing has moved without a press', J(c2));
         ok(w.d.back() === null && (w.run(2), w.v.recOn === true && !w.d.any()), '8.1 ... and a press then takes it back');
     },
     'the memory full while Cat Link lets go'() {
@@ -400,7 +400,7 @@ const scenes = {
         const w = world({ values: { recOn: false } }).mk().start(), r = w.recorder; w.link(); w.l.granted = { rec: true }; w.l.driving = true; w.l.from = -1e9; w.run(3); const alone = w.l.trip;
         w.settings.set('recOn', true); const first = w.v.recOn === true && !w.d.given('rec'); const c = together(w, 15);
         ok(alone && !first && !c.both && c.ours > 10, '8.8 the recording switched on here while Cat Link records alone: it lets go first', J([alone, first, c]));
-        const x = world({ values: { recOn: false } }).mk().start(); x.link(); x.run(2); x.settings.set('recOn', true); ok(!x.d.given('rec'), '8.8 ... it holds nothing: ours at once');
+        const x = world({ values: { recOn: false } }).mk().start(); x.link(); x.run(2); x.settings.set('recOn', true); const wt = x.d.given('rec'), c3 = together(x, 4); ok(wt && x.d.view() && !c3.both && c3.ours >= 3, '8.8 ... it holds nothing: ours once it has said so after our word, 1 s', J([wt, c3]));
         const y = world({ values: { recOn: false } }).mk().start(); y.settings.set('recOn', true); ok(!y.d.given('rec') && !fs.readdirSync(y.shm).length, '8.8 ... no Cat Link: ours at once, not a file');
         void r;
     },
@@ -435,12 +435,15 @@ const scenes = {
         const C = S('cams_countries'), at = (p) => (C.bannedAt ? C.bannedAt(p[0], p[1]) : undefined);
         const inn = { DE: [[52.52, 13.40], [48.14, 11.58], [50.11, 8.68], [53.55, 9.99], [51.34, 12.37]], CH: [[47.37, 8.54], [46.95, 7.45]], TR: [[41.4, 27.4]] }, out = [[47.80, 13.04], [48.58, 7.75], [47.56, 7.59], [50.78, 6.08], [50.08, 14.44], [48.21, 16.37], [46.2, 6.14], [45.81, 9.08], [46.54, 10.13], [44.8, 20.46], [55.75, 37.62], [49.61, 6.13], [47.14, 9.52], [41.68, 26.56], [0, 0]];
         const wrong = []; Object.keys(inn).forEach((cc) => inn[cc].forEach((p) => { if (at(p) !== cc) wrong.push([cc, p, at(p)]); })); out.forEach((p) => { if (at(p) !== null) wrong.push(['none', p, at(p)]); }); ok(!wrong.length, '8.10 where the law forbids the warnings: inside it is said, in the towns across the border it is not', J(wrong));
-        // the ring full: what goes unsent is counted, by trips and by pieces, over a restart too, and the page and the word say it
-        const Store = S('rec_store'), dataDir = folder(), log = { info() {}, warn() {}, error() {}, debug() {} }, mk = () => { const s = new Store({ dataDir, version: '1', log, capBytes: 60000, minCapBytes: 4096, shrinkBytes: 0, machineIdPaths: [] }); s.start(); return s; }, crypto = require('crypto');
+        // (a flash of 8 pieces' room: the real errors of a full one)
+        const Tight = Object.create(fs), room = () => { let n = 0; ['q', 'tmp'].forEach((d) => { try { n += fs.readdirSync(path.join(dataDir, 'rec', d)).length; } catch (e) { /* none yet */ } }); return n < 9; };
+        Tight.write = (fd, b, o, l, at, cb) => (at === null && !room() ? setImmediate(() => cb(Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' }))) : fs.write(fd, b, o, l, at, cb));
+        // no room: what goes unsent is counted, by trips and by pieces, over a restart too, and the page and the word say it
+        const Store = S('rec_store'), dataDir = folder(), log = { info() {}, warn() {}, error() {}, debug() {} }, mk = () => { const s = new Store({ dataDir, version: '1', log, fs: Tight, machineIdPaths: [] }); s.start(); return s; }, crypto = require('crypto');
         const put = async (s, trip, seq) => { s.add({ meta: { v: 1, trip, seq, final: false, rows: 1 }, body: F.LEAD_COLS.join(',') + '\n' + crypto.randomBytes(6000).toString('hex') + '\n' }); for (let i = 0; i < 200 && s.stats().pending; i++) await wait(5); };
         let s = mk(); await s.ready; for (let i = 0; i < 16; i++) await put(s, 'trip-made-up-' + Math.floor(i / 4), i % 4); const a = s.stats(); s.flushSync();
         s = mk(); await s.ready; const b = s.stats(); for (let i = 4; i < 7; i++) await put(s, 'trip-made-up-3', i); const c = s.stats();
-        ok(a.lostSegs > 4 && a.erasedSegs === a.lostSegs && a.erasedTrips === Math.ceil(a.erasedSegs / 4) && a.unsentTrips >= 2, '8.10 the store full: trips and pieces that were erased unsent', J([a.lostSegs, a.erasedSegs, a.erasedTrips, a.unsentTrips]));
+        ok(a.lostSegs > 4 && a.erasedSegs === a.lostSegs && a.erasedTrips === Math.ceil(a.erasedSegs / 4) && a.unsentTrips >= 2, '8.10 no room: trips and pieces that were erased unsent', J([a.lostSegs, a.erasedSegs, a.erasedTrips, a.unsentTrips]));
         ok(b.erasedTrips === a.erasedTrips && b.erasedSegs === a.erasedSegs && c.erasedSegs > b.erasedSegs && c.erasedTrips === Math.ceil(c.erasedSegs / 4), '8.10 ... kept over a restart, a trip in both counts once', J([b, c].map((x) => [x.erasedSegs, x.erasedTrips]))); s.flushSync();
         // the flash full at the start: the GPS is not watched, and is as soon as there is room
         const Lazy = S('lazy_watch'), LOG = { info() {}, warn() {}, error() {}, debug() {} }, data = folder(), jobs = []; let t = 0, begun = 0;
