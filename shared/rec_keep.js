@@ -20,6 +20,8 @@
  *   going   [[key, reason, 1: only a part of it is there, and the count stands]] counted, and perhaps still there (the count is written before the piece goes): the next start looks, and takes back what is
  *
  * OpenPieces: a file for each piece that is not in q/ yet, <trip>_<seq>.open: '#open {meta}', the header, the rows as they come, '#end {meta}' once closed.
+ * One that a start has closed for the last run has `cut` in that meta, the reason why rows of it are missing (never in the piece itself): should the count of it lie nowhere yet
+ * when this run ends too, the next start counts by that.
  * In /dev/shm/<app>-open, 0700 and ours, each file 0600: a trip has positions, and every app of the car can read /dev/shm. Where that takes nothing, in
  * <rec>/open on the flash, without fsync. A folder that is somebody else's or a link is not used.
  *
@@ -30,7 +32,10 @@ const crypto = require('crypto');
 const F = require('./rec_format');
 const { writeFileAtomic, writeFileAtomicSync, call, isInt } = require('./atomic');
 
-const SIZE = 4096, LAST = 12, ENDS = 3, OPEN_MAX = 8, GOING_MAX = 12;
+const SIZE = 4096, LAST = 12, ENDS = 3, GOING_MAX = 12;
+// the marks of trips: as many as closed pieces may wait in memory (rec_store.js MAX_PENDING, each may be a trip of its own), the one being recorded and the one let go of.
+// All of them, with the names this app gives (20 letters) and every reason, fit SIZE (rec_check.js 9)
+const MAX_PENDING = 10, OPEN_MAX = MAX_PENDING + 2;
 const REASONS = ['room', 'full', 'write', 'end', 'gap', 'old'];
 const plain = (o) => !!o && typeof o === 'object' && !Array.isArray(o);
 const num = (v) => (isInt(v, 0, 1e12) ? v : 0);
@@ -104,7 +109,8 @@ class Ledger {
         const d = this.d, third = this.third(true);
         d.s++;
         const buf = encode(d);
-        return { buf, i: d.s % 2, there: !!third && writeFileAtomicSync(third, buf, { fs: this.fs, pid: this.pid }) === null };
+        // (/dev/shm full: a new file is refused, the bytes of the one that is there are not)
+        return { buf, i: d.s % 2, there: !!third && (writeFileAtomicSync(third, buf, { fs: this.fs, pid: this.pid }) === null || this._overSync(third, buf)) };
     }
     /** At the first start: both files at their full size, for a full flash refuses a new one later. */
     async make() {
@@ -283,8 +289,8 @@ class OpenPieces {
         }
         return false;
     }
-    /** One of list(): it is this run's now, and its meta is whole. */
-    own(c) { this.at[c.key] = { file: c.file, n: c.rows, size: c.size, closed: c.closed }; if (!c.closed) this.close(c.key, c.meta); }
+    /** One of list(): it is this run's now. Its meta becomes whole by close() or whole(), once what is missing of it is counted. */
+    own(c) { this.at[c.key] = { file: c.file, n: c.rows, size: c.size, closed: c.closed }; }
     /** -> the folder on the flash when it lay there: its name must be gone for good (syncDir) before the server may have the piece. */
     drop(key) {
         const files = this.at[key] ? [this.at[key].file] : this.dirs.map((d) => path.join(d, key + '.open'));
@@ -297,7 +303,7 @@ class OpenPieces {
         Object.keys(this.at).forEach((k) => this.drop(k));
         this.dirs.forEach((d) => { if (!this._folder(d, false)) return; try { this.fs.readdirSync(d).filter((n) => /\.open$/.test(n)).forEach((n) => { try { this.fs.unlinkSync(path.join(d, n)); } catch (e) { /* so be it */ } }); } catch (e) { /* none */ } });
     }
-    /** What lies there from before: [{ key, trip, seq, meta, body, closed }], oldest first; the longer of two. A file that is none of ours is left. */
+    /** What lies there from before: [{ key, trip, seq, meta, body, closed, cut }], oldest first; the longer of two. A file that is none of ours is left. */
     list() {
         const out = {};
         this.dirs.forEach((dir) => {
@@ -326,8 +332,10 @@ class OpenPieces {
         const rows = lines.slice(2, end >= 0 ? end : undefined), last = rows.length ? Number(rows[rows.length - 1].split(',')[1]) : NaN;
         if (!plain(meta) || !(last >= 0)) return null;
         if (!closed) Object.assign(meta, { rows: rows.length, mono1: last });
-        return { meta, body: F.segmentBody(F.KEYS, rows), rows: rows.length, closed, size: text.lastIndexOf('\n') + 1 };
+        const cut = closed && (meta.cut === 'gap' || meta.cut === 'end') ? meta.cut : null;
+        delete meta.cut;
+        return { meta, body: F.segmentBody(F.KEYS, rows), rows: rows.length, closed, cut, size: text.lastIndexOf('\n') + 1 };
     }
 }
 
-module.exports = { Ledger, OpenPieces, keyOf, REASONS, SIZE, decode, encode };
+module.exports = { Ledger, OpenPieces, keyOf, REASONS, SIZE, MAX_PENDING, OPEN_MAX, decode, encode };

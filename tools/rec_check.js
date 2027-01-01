@@ -809,13 +809,32 @@ const opened = async (d, o) => { const s = new RecStore(Object.assign({ dataDir:
 
 async function checkRing() {
     {
-        // nothing goes by a limit of ours
-        const d = newDir(), rec = path.join(d, 'rec');
-        let s = await opened(d, { capBytes: 30 * 1024 });
+        // the app's own room (app.json maxDiskUsage; round 6.1, finding 10): nothing goes before it is used up, then as on a full flash
+        const d = newDir(), rec = path.join(d, 'rec'), B = 4096, room = (n) => Math.ceil(n / B) * B, on = () => ['q', 'bad'].reduce((n, k) => n + ls(path.join(rec, k)).reduce((m, x) => m + room(fs.statSync(path.join(rec, k, x)).size), 0), 0);
+        let s = await opened(d, { capBytes: 1e9 });
         for (let i = 0; i < 24; i++) s.add(mkSeg('tAAAAAAAAAAAA', i, 120, null, 100 + i)), await idle(s);
-        ok(s.list().length === 24 && du(rec) > 400 * 1024 && s.stats().lostSegs === 0 && s.stats().full === false, '8 far over capBytes with room on the flash: nothing is erased', String(du(rec)));
-        s = await opened(d, { capBytes: 4096 });
+        ok(s.list().length === 24 && s.stats().used === on() && s.stats().lostSegs === 0 && s.stats().full === false && s.stats().tight === null, '8 room enough: nothing is erased, and stats().used is what lies there in whole blocks', JSON.stringify([s.stats().used, on()]));
+        const one = on() / 24, cap = on() + Math.round(one / 2);
+        s = await opened(d, { capBytes: cap });
         ok(s.list().length === 24 && s.stats().lostSegs === 0, '8 ... nor at the next start');
+        await s.markBad(s.list()[0].name, 'x');
+        const over = [], went = [];
+        for (let i = 24; i < 32; i++) { const was = s.list().map((e) => e.name); s.add(mkSeg('tAAAAAAAAAAAA', i, 120, null, 100 + i)); await idle(s); const now = s.list().map((e) => e.name); went.push(was.filter((x) => now.indexOf(x) < 0)); over.push(on() > cap); }
+        const st = s.stats(), all = [].concat.apply([], went).map((x) => F.parseName(x).n);
+        ok(!over.some(Boolean) && went.every((g) => g.length <= 2) && all.length >= 7 && all.length <= 10 && all.every((n, i) => n === i + 1), '8 the app\'s own room is used up: for each piece the oldest unsent one goes, no more than is needed, and never over it', JSON.stringify([over, went.map((g) => g.length)]));
+        ok(st.lost.room.p === all.length && st.lostSegs === all.length && st.state === 'ok' && st.full === true && st.tight === 'cap' && ls(path.join(rec, 'bad')).length === 1, '8 ... each is counted, the state is ok, it says which room it was, and the refused piece stays', JSON.stringify([st.lost, st.tight]));
+        const x = s.list()[0].name; await s.markSent(x); await s.markSent(s.list()[0].name); s.add(mkSeg('tAAAAAAAAAAAA', 32, 120, null, 132)); await idle(s);
+        ok(s.stats().lostSegs === all.length && s.stats().tight === null, '8 ... sent, so there is room again: nothing more goes');
+        // at the exit it is the same
+        s.flushSync(mkSeg('tAAAAAAAAAAAA', 33, 120, null, 133)); s.flushSync(mkSeg('tAAAAAAAAAAAA', 34, 120, null, 134));
+        ok(on() <= cap && s.list().slice(-2).map((e) => e.seq).join() === '33,34' && s.stats().lostSegs > all.length && s.stats().lostSegs <= all.length + 3, '8 ... the same at the exit', JSON.stringify([on(), cap, s.stats().lostSegs - all.length]));
+        // refused pieces alone are more than that: erasing does not help, so nothing goes and the new one is written
+        const d2 = newDir(); s = await opened(d2, { capBytes: 1e9 });
+        for (let i = 0; i < 6; i++) { s.add(mkSeg('tAAAAAAAAAAAA', i, 120, null, 100 + i)); await idle(s); }
+        for (const e of s.list().slice(0, 5)) await s.markBad(e.name, 'x');
+        s = await opened(d2, { capBytes: Math.round(one * 4) });
+        s.add(mkSeg('tAAAAAAAAAAAA', 6, 120, null, 106)); await idle(s);
+        ok(s.list().length === 2 && s.stats().badSegs === 5 && s.stats().lostSegs === 0 && s.stats().state === 'ok' && s.stats().tight === null, '8 refused pieces alone fill it: nothing is erased, and the new piece is written', JSON.stringify(s.stats().lost));
     }
     const d = newDir(), rec = path.join(d, 'rec'), lim = { bytes: 1e9 };
     let s = await opened(d, { fs: smallFlash(rec, lim) });
@@ -923,6 +942,11 @@ async function checkErrors() {
         // the count is a file of one size; one that a loss of power left half old and half new is no count, though it may read as one
         const { Ledger, encode, decode, SIZE } = require(path.join(SHARED, 'rec_keep.js')), l = new Ledger({ fs, files: ['a', 'b'] });
         l.add('room', 't0123456789ab', 10); const one = encode(l.d); l.add('room', 't0123456789ab', 10); const two = encode(l.d), half = Buffer.concat([two.slice(0, 40), one.slice(40)]);
+        // round 6.1: as many marks as trips may wait in memory at once, each with its piece, everything else at its fullest: still one file
+        const { MAX_PENDING, OPEN_MAX, REASONS } = require(path.join(SHARED, 'rec_keep.js')), RS = require(path.join(SHARED, 'rec_store.js')), full = new Ledger({ fs, files: ['a', 'b'] }).d, nm = (i) => '20261215-0830' + ('0' + i).slice(-2) + '-3f9a';
+        REASONS.forEach((r) => { full.n[r] = { p: 1e9, t: 1e9, last: {} }; for (let i = 0; i < 12; i++) full.n[r].last[nm(i)] = 999999; }); full.s = 9e9; full.all = { segs: 1e9, bytes: 1e12 }; full.ends = [1, 2, 3].map(() => 1.8e12);
+        for (let i = 0; i < OPEN_MAX; i++) { full.open.push({ trip: nm(i), utc: 1.8e12, boot: '01234567-89ab-cdef-0123-456789abcdef', bare: false, hold: i ? [[999999, 'write', 1, 1]] : Array.from({ length: OPEN_MAX }, (_, k) => [999999 - k, 'write', 0, 1]), told: 'write' }); full.going.push([nm(i) + '_999999', 'write', 1]); }
+        const back = decode(encode(full)); ok(RS.MAX_PENDING === MAX_PENDING && OPEN_MAX === MAX_PENDING + 2 && back && back.open.length === OPEN_MAX && back.going.length === 12 && REASONS.every((r) => back.n[r].p === 1e9), '9 the count at its fullest: every trip that may wait in memory has its mark, and all of it fits the file');
         ok(one.length === SIZE && two.length === SIZE && decode(two).n.room.p === 2 && decode(half) === null && decode(Buffer.from(String(two).replace('"p":2', '"p":9'))) === null && decode(Buffer.alloc(0)) === null, '9 the count: whole, or none');
     }
     {
@@ -2592,7 +2616,7 @@ async function checkView() {
     const X = await mkRec({ values: { recOn: false } });
     const keys = (o) => Object.keys(o).sort().join();
     const v0 = X.rec.view();
-    ok(keys(v0) === 'autoStart,full,gps,on,rec,started,store,trip,up,watch,why,wifi' && v0.wifi === null && keys(v0.store) === 'badSegs,bytes,cap,erasedSegs,erasedTrips,lastSentAt,lost,lostSegs,pending,segs,trips,unsentBytes,unsentSegs' &&
+    ok(keys(v0) === 'autoStart,full,gps,on,rec,started,store,tight,trip,up,watch,why,wifi' && v0.wifi === null && keys(v0.store) === 'badSegs,bytes,cap,erasedSegs,erasedTrips,lastSentAt,lost,lostSegs,pending,segs,trips,unsentBytes,unsentSegs,used' &&
         keys(v0.up) === 'code,host,http,lastAt,nextMs,paired,sent,state,total,url,why', '22 view(): the fields the page reads (recorder.js view()), nothing else', JSON.stringify(v0));
     ok(v0.started === true && v0.on === false && v0.rec === 'off' && v0.trip === null && v0.gps === 'unknown' && v0.up.state === 'noserver' && v0.why === null, '22 off: rec off');
     // never on, no data/rec: the uploader has not started, and there is no server.json to have a server in

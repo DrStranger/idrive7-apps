@@ -802,6 +802,7 @@ def build(app_id, language='en'):
         meta['optional'] = optional
     json.dump(meta, open(os.path.join(stage, 'meta.json'), 'w', encoding='utf-8', newline='\n'), indent=1)
 
+    give_the_trips_room(src, spec, pkg['oapAppSettings']['maxDiskUsage'])
     room_on_the_unit(src, pkg['oapAppSettings']['maxDiskUsage'])
     under_the_ceiling(app_id, src, language)
 
@@ -820,6 +821,7 @@ def build(app_id, language='en'):
 
 DISK_BLOCK = 4096                       # a file takes whole blocks of the unit's flash
 DISK_UNIT = 1 << 20                     # what the unit itself writes beside the package (its own copy of the screens, the app's data)
+DISK_REST = 6 << 20                     # what Cat Clusters keeps beside its package and the trips: the cameras, the fault texts, his dashboards, the logs, the settings
 
 
 def disk_needed(src):
@@ -839,6 +841,30 @@ def room_on_the_unit(src, limit):
         raise SystemExit('maxDiskUsage %.1f MiB is too small: the unit needs %.1f MiB for this package (twice the package, an '
                          'update lies beside the version it replaces, and 1 MiB each of its own). Raise it in app.json, or '
                          'leave it out for the default 20 MiB.' % (limit / 1048576, need / 1048576))
+
+
+def room_for_trips(src, limit, least):
+    """How much the trip recorder may keep unsent (config.recorder.capBytes), bytes: what "maxDiskUsage" leaves beside the package (disk_needed) and the
+    app's other files, in whole MiB. The unit says nothing when an app goes over its limit, so the app has to know it. Never less than app.json says:
+    the versions before this one lived with that."""
+    return max(least, (limit - disk_needed(src) - DISK_REST) >> 20 << 20)
+
+
+def give_the_trips_room(src, spec, limit):
+    """Writes room_for_trips() into the package's own copies of app.json. -> bytes, or None for an app without a recorder."""
+    least = ((spec.get('config') or {}).get('recorder') or {}).get('capBytes')
+    if not isinstance(least, int):
+        return None
+    room = room_for_trips(src, limit, least)
+    for f in (os.path.join(src, 'javascript', 'kit', 'app-spec.json'), os.path.join(src, 'config', 'base.json')):
+        with open(f, encoding='utf-8') as file:
+            text = file.read()
+        if text.count('"capBytes": %d' % least) != 1:
+            raise SystemExit('%s: capBytes is not in it once' % f)
+        with open(f, 'w', encoding='utf-8', newline='\n') as file:
+            file.write(text.replace('"capBytes": %d' % least, '"capBytes": %d' % room))
+    print('  trips not sent yet: up to %d MiB of the app\'s %d' % (room >> 20, limit >> 20))
+    return room
 
 
 def own_check(app_id):

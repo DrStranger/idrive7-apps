@@ -10,8 +10,10 @@
  * In a life, at random: drives, deaths of the app at any file operation (/dev/shm stays), losses of power between any two (what was not synced is torn or gone, the names since the last
  * sync of their folder are as they were or not, in order, /dev/shm is empty), ordinary ends; the flash filled by another program to the last block, emptied again; writes that fail
  * though there is room (the pieces', the index', one of the ledger's two files, bad/); /dev/shm full; index.json or one ledger file torn; a server that takes, refuses or is away.
+ * Since round 6.1 also: a second death, or a loss of power, at any file operation of a start, while what the life before left is taken up; in one life of ten 9 to 13 short trips one
+ * after the other on a full flash, so that each piece that waits in memory is a trip of its own; in one of ten the app's own room (capBytes) small enough to end.
  * At the end: room, one more start, and then, for every piece ever made, one of: on the server, in the queue (or refused and kept), or counted with its true reason:
- *   room    its file left the flash without a 2xx, and only after a write had failed for room     full, write    it never came to lie there, for that reason
+ *   room    its file left the flash without a 2xx, and only after a write had failed for room, or with the app's own room used up     full, write    it never came to lie there, for that reason
  *   end     its trip was cut off by a death or a loss of power and the end is missing             gap    the same with at most 10 s missing
  * and the count says no more than that. Besides: after a death with /dev/shm awake at most 10 s are missing; no piece twice, no torn piece; what is in /dev/shm is 0600 in 0700.
  * Node 20 and Node 8.16.2.
@@ -110,7 +112,11 @@ async function life(seed, verbose) {
     const flash = real ? new Real(path.join(real, 'f' + seed)) : new Disk(1200 + Math.floor(R() * 400)), shmAt = real ? fs.mkdtempSync(path.join(os.tmpdir(), 'ledger-')) : null;
     let shm = real ? new Real(path.join(shmAt, 's0')) : new Disk(Infinity), boots = 1, shmFull = false;
     flash.op('mkdir', ['/data', 0o700]); shm.op('mkdir', ['/shm', 0o755]);
-    const made = new Map(), server = new Map(), left = new Map(), unheard = new Set(), whole = new Set(), trail = [], bad = [], n = { trips: 0, pieces: 0, kills: 0, cuts: 0, ends: 0, sent: 0, refused: 0, erased: 0, full: 0, torn: 0, counted: 0, missing: 0 };
+    const made = new Map(), server = new Map(), left = new Map(), unheard = new Set(), whole = new Set(), trail = [], bad = [], n = { trips: 0, pieces: 0, kills: 0, cuts: 0, ends: 0, sent: 0, refused: 0, erased: 0, full: 0, torn: 0, again: 0, short: 0, capped: 0, counted: 0, missing: 0 };
+    const many = seed % 10 === 3, cap = seed % 10 === 7 ? (8 + Math.floor(R() * 30)) * BLOCK : Infinity;
+    let biggest = 0;
+    /** What the app keeps for the server, in whole blocks; of that: refused. */
+    const held = (only) => { let b = 0; flash.names.forEach((f, p) => { if (!f.dir && (only || /^\/data\/rec\/(q|bad)\/.*gz$/).test(p)) { const k = blocks(f.data.length) * BLOCK; b += k; biggest = Math.max(biggest, k); } }); return b; };
     let t = 1e6, wall = Date.UTC(2027, 1, 10), A = null, fails = [], noroom = 0, kills = [], worst = 0, drive = false, net = true, refuse = false, beat = 0;
     const say = (x) => { trail.push(((t - 1e6) / 1000).toFixed(1) + ' ' + x); if (verbose) console.log(trail[trail.length - 1]); };
     /** The disks as the app sees them: what fails, when it dies. */
@@ -126,10 +132,11 @@ async function life(seed, verbose) {
                 if (k === 'write' && d === shm && shmFull) throw err('ENOSPC');
             }
             const call = h && real ? args : h ? [h.fd].concat(args.slice(1)) : args;
-            let r, rows = null;
+            let r, rows = null, was = 0;
+            if (k === 'unlink' && /\/q\/.*gz$/.test(args[0]) && cap < Infinity) was = held();
             if (k === 'unlink' && /\/q\/.*gz$/.test(args[0])) { try { rows = zlib.gunzipSync(d.op('readFile', [args[0]])).toString('utf8').trim().split('\n').length - 2; } catch (e) { rows = null; } }
             try { r = d.op(k, call); } catch (e) { if (e.code === 'ENOSPC' && d === flash) noroom++; throw e; }
-            if (k === 'unlink' && /\/q\/.*gz$/.test(args[0])) left.set(path.basename(args[0]), { rows, room: noroom, times: (left.get(path.basename(args[0])) || { times: 0 }).times + 1 });
+            if (k === 'unlink' && /\/q\/.*gz$/.test(args[0])) left.set(path.basename(args[0]), { rows, room: noroom, was, times: (left.get(path.basename(args[0])) || { times: 0 }).times + 1 });
             if (k === 'open') { const fd = real ? r : ++a.fd; fdOf.set(fd, { d, p: args[0], fd: r }); return fd; }
             if (k === 'close') fdOf.delete(args[0]);
             return r;
@@ -143,17 +150,19 @@ async function life(seed, verbose) {
         return o;
     };
     /** The app starts: the real recorder with its real store; the car's state is ours. */
-    const start = async () => {
-        const a = { dead: false, left: 0, fd: 1e6 * (boots + n.kills), timers: [], up: true };
+    const start = async (dies) => {
+        const a = { dead: false, left: dies || 0, fd: 1e6 * (boots + n.kills), timers: [], up: true };
         const boot = 'b' + boots, disk = view(a), sf = global.setTimeout;
         a.set = (fn, ms) => { const x = { at: t + ms, fn: () => { if (!a.dead) fn(); }, unref() { return this; } }; a.timers.push(x); return x; };
         const base = Box.base, rb = Box.readBoot; process.env.CAT_LINK_SHM = '/shm';
         a.link = Recorder.uplink({ dataDir: '/data', spec: { id: 'cat_clusters', version: '0.46.0' }, log: verbose ? { info() {}, warn: say, error: say } : null, fs: disk });
         void base; void rb;
+        if (cap < Infinity) a.link.store.cap = cap;
         a.link.store.boot = boot; a.link.store.machineIdPaths = [];
         let r = 7 + n.kills * 31 + boots; a.link.store.randomHex = () => '00ab12';
         a.rec = new Recorder({ hub: null, settings: { get: (k) => (k === 'recOn' ? true : undefined), onChange() {} }, log: null, dataDir: '/data', spec: { id: 'cat_clusters', version: '0.46.0' }, store: a.link.store, uplink: { view: () => null }, fs: disk,
             now: () => wall + t, mono: () => t, uptime: () => t / 1000, bootId: () => boot, random: () => { r = (r * 48271) % 2147483647; return ('00000000000' + (r * 16777).toString(16)).slice(-12); }, setTimeout: a.set, clearTimeout: (x) => { const i = a.timers.indexOf(x); if (i >= 0) a.timers.splice(i, 1); } });
+        if (a.dead) { A = a; await died('in the first moments of its start'); return; }
         if (a.rec.broken) throw new Error('the recorder did not start');
         a.rec._carOn = () => drive; a.rec._offState = () => false; a.rec._msaHold = () => false;
         const end = a.rec._endTrip; a.rec._endTrip = function (...x) { const id = this.trip && this.trip.id, r2 = end.apply(this, x); if (id && !a.dead) whole.add(id); return r2; };
@@ -165,6 +174,7 @@ async function life(seed, verbose) {
         global.setTimeout = sf;
         A = a;
         await wait();
+        if (a.dead) { n.again++; await died('while it takes up what the life before left'); }
     };
     const idle = () => new Promise((res) => setImmediate(res));
     const wait = async () => { const a = A, sf = global.setTimeout; global.setTimeout = a ? a.set : sf; for (let i = 0; i < 400; i++) { await idle(); if (!a || a.dead) break; const s = a.link.store; if (i > 12 && s._isReady && !s._job && !s._idx.saving && !(s.ledger && s.ledger.busy)) break; } global.setTimeout = sf; };
@@ -211,7 +221,15 @@ async function life(seed, verbose) {
     const rounds = 14 + Math.floor(R() * 14);
     for (let i = 0; i < rounds && !bad.length; i++) {
         const x = R();
+        // (the life before is taken up by several that die on it, now and then with the power)
+        while (!A && R() < 0.35) { say('the app starts'); await start(1 + Math.floor(R() * 110)); if (!A && R() < 0.3) await cut(); }
         if (!A) { await start(); say('the app starts'); }
+        if (many && i === 2) {
+            net = true; refuse = false; fails = []; for (let j = 0; j < 30 && A && A.link.store.list().length; j++) await send();
+            room(true); say('the flash full, and many short trips');
+            for (let j = 9 + Math.floor(R() * 5); j > 0 && A; j--) { n.trips++; n.short++; drive = true; await step(3000 + R() * 20000); drive = false; await step(125000); }
+            net = false; if (A && R() < 0.5) await died('with all of them in memory'); continue;
+        }
         if (x < 0.45) { drive = !drive; if (drive) n.trips++; say(drive ? 'drives' : 'stands'); await step(drive ? 60000 + R() * 200000 : 125000); }
         else if (x < 0.53) { if (A) A.left = 1 + Math.floor(R() * 60); await step(70000 + R() * 60000); }
         else if (x < 0.60) { await step(R() * 50000); if (A) await died('at any moment'); }
@@ -224,7 +242,9 @@ async function life(seed, verbose) {
         else if (x < 0.93) { refuse = R() < 0.5; say(refuse ? 'the server refuses' : 'the server takes'); }
         else { net = !net; say(net ? 'internet' : 'no internet'); }
         // (now and then, so that much waits when the room ends)
-        if (R() < 0.3) await send();
+        if (R() < (cap < Infinity ? 0.08 : 0.3)) await send();
+        // the app's own room: never more than that, but for what the server refused and what of it will not fit beside that
+        if (cap < Infinity && held() > cap && held(/^\/data\/rec\/bad\/.*gz$/) + biggest <= cap && !fails.length) bad.push('the app holds ' + held() + ' bytes, and its room is ' + cap);
         shm.names.forEach((f, p) => { if (p.indexOf(SHM) === 0 && (f.mode & 0o077)) bad.push('others can read ' + p + ': ' + f.mode.toString(8)); });
     }
     // the end: room, everything well, the car off, one more start
@@ -238,7 +258,7 @@ async function life(seed, verbose) {
     const st = A.link.store, s = st.stats(), here = new Map(), no = { p: 0, t: 0 }, lost = s.lost || { room: { p: s.erasedSegs || s.lostSegs || 0, t: 0 }, full: no, write: no, end: no, gap: no, old: no }, L = st.ledger ? st.ledger.d.n : {}, names = (r) => (L[r] ? Object.keys(L[r].last) : []);
     flash.names.forEach((f, p) => { const m = /\/(q|bad)\/(.+\.gz)$/.exec(p); if (!m) return; const q = F.parseName(m[2]), k = q.trip + '_' + q.seq; let txt = ''; try { txt = zlib.gunzipSync(f.data).toString('utf8'); } catch (e) { bad.push('a torn file ' + p); } if (here.has(k)) bad.push('piece ' + k + ' lies there twice'); here.set(k, { rows: txt.trim().split('\n').length - 2, n: m[2] }); });
     const ended = new Set(names('end')), gapped = new Set(names('gap')), miss = [], erased = new Set(); let twice = 0;
-    left.forEach((v, name) => { const q = F.parseName(name), k = q.trip + '_' + q.seq; if (server.has(k)) twice += unheard.has(k) ? 1 : v.times - 1; if (!server.has(k) && !here.has(k)) { erased.add(k); if (!v.room) bad.push(k + ' erased though no write had failed for room'); } });
+    left.forEach((v, name) => { const q = F.parseName(name), k = q.trip + '_' + q.seq; if (server.has(k)) twice += unheard.has(k) ? 1 : v.times - 1; if (!server.has(k) && !here.has(k)) { erased.add(k); if (v.was + biggest > cap) n.capped++; else if (!v.room) bad.push(k + ' erased though no write had failed for room' + (cap < Infinity ? ', and there was room for more: ' + v.was + ' of ' + cap : '')); } });
     made.forEach((p, k) => {
         const got = here.get(k) || server.get(k);
         if (!got) { miss.push(k); return; }
@@ -258,12 +278,17 @@ async function life(seed, verbose) {
     const went = new Map(); left.forEach((v, name) => { const q = F.parseName(name); went.set(q.trip + '_' + q.seq, v); });
     const part = (t2) => Array.from(made.values()).filter((p) => { const g = here.get(p.trip + '_' + p.seq) || server.get(p.trip + '_' + p.seq) || went.get(p.trip + '_' + p.seq); return p.trip === t2 && !!g && g.rows < p.rows.length; }).length;
     miss.filter((k) => !erased.has(k)).forEach((k) => { const p = made.get(k); (per[p.trip] = per[p.trip] || []).push(p); });
+    // (the count keeps the names of the last 12 trips of each reason: of those before them only the numbers)
+    const dropped = (r, q) => lost[r][q] - (q === 't' ? names(r).length : names(r).reduce((m, t2) => m + of(r, t2), 0));
+    let noName = dropped('full', 'p') + dropped('write', 'p'), noEnd = dropped('end', 't') + dropped('gap', 't');
     Object.keys(per).forEach((t2) => {
         const open = per[t2].sort((a, b) => a.seq - b.seq), c = of('full', t2) + of('write', t2), rest = open.slice(c);
         if (!rest.length || ended.has(t2)) return;
         // (the mark of a trip takes a moment to reach the flash: one that was cut off in its first second)
         if (Array.from(made.values()).filter((p) => p.trip === t2).reduce((q, p) => q + p.rows.length, 0) <= 10) return;
         if (gapped.has(t2) && rest.length === 1 && rest[0].rows.length <= 100) return;
+        if (rest.length <= noName) { noName -= rest.length; return; }
+        if (noEnd > 0) { noEnd--; return; }
         bad.push('never written, of trip ' + t2 + ': ' + open.map((p) => p.seq + ' (' + p.rows.length + ')').join() + ', counted ' + c + (gapped.has(t2) ? ' and a few seconds' : ''));
     });
     ['full', 'write'].forEach((r) => Object.keys(L[r] ? L[r].last : {}).forEach((t2) => { if (of('full', t2) + of('write', t2) > (per[t2] || []).length + part(t2)) bad.push('counted as never written, of trip ' + t2 + ': ' + (of('full', t2) + of('write', t2)) + ', and ' + (per[t2] || []).length + ' are not there'); }));
@@ -291,7 +316,7 @@ process.on('exit', () => { if (!done) { console.log('FAIL it ended before its en
         if (r.bad.length) { const k = r.bad[0].replace(/[0-9]{8}-[0-9a-f-]+_?\d*|\d+/g, 'N').slice(0, 80); kinds[k] = (kinds[k] || 0) + 1; if (++failed <= 5) console.log('     life ' + r.seed + ': ' + r.bad.slice(0, 4).join('; ').slice(0, 700) + '\n       ' + r.trail.slice(-16).join('\n       ')); }
     }
     console.log((failed ? 'FAIL ' : 'ok   ') + count + ' lives' + (process.env.LEDGER_DIR ? ' on a real small file system' : '') + ': every piece is on the server, waiting, or counted with its true reason: ' + failed + ' with a failure' + (failed ? ' ' + JSON.stringify(kinds) : ''));
-    const lived = count < 50 || (sum.trips > count && sum.kills > count && sum.cuts > count / 4 && sum.erased > count / 20 && sum.sent > count && sum.refused > count / 20);
+    const lived = count < 50 || (sum.trips > count && sum.kills > count && sum.cuts > count / 4 && sum.erased > count / 20 && sum.sent > count && sum.refused > count / 20 && sum.again > count / 20 && sum.short > count / 2 && sum.capped > count / 20);
     console.log((lived ? 'ok   ' : 'FAIL ') + 'they were lives: ' + JSON.stringify(sum) + ', the longest piece of a trip missing from a kept piece: ' + worst + ' ms');
     failed += lived ? 0 : 1;
     console.log(failed + ' failed');

@@ -19,15 +19,19 @@
  *
  * Writes: one at a time, in order: gzip -> tmp/<name>.<pid> opened 'wx' 0600 -> write -> fsync -> close -> rename into q/ -> fsync q/ -> its copy
  * (rec_keep.js) goes. A write that failed stays here with its copy and is tried again every RETRY_MS and at the next piece; at most MAX_PENDING closed
- * ones wait in memory, then the oldest is let go of (reason 'full' or 'write', by what the write said).
+ * ones wait in memory, then the oldest is let go of (reason 'full' or 'write', by what the write said). The ledger has a mark for each of their trips.
  * No room (ENOSPC / EDQUOT), and only then: the oldest unsent piece of q/ is let go of (reason 'room'), one, and the write tried again, and so on until what
  * was freed is what this write needs; if it still fails, erasing does not help (another program takes the room), and the next FUTILE pieces do not erase.
- * Nothing else erases: no limit of ours, no age, no count. A piece the server refused is never erased; one that cannot be moved to bad/ stays in q/, marked.
+ * The app's own room (app.json "maxDiskUsage") ends as well, and the car says nothing when it does: capBytes, which the build makes as large as that leaves beside the
+ * package and the app's other files (kit/tools/build.py room_for_trips). A piece that would go over it is treated as one for which the flash has no room: the oldest
+ * unsent one goes, one at a time, by the same way and with the same count, until it fits; stats().tight says which room it was. Refused pieces are not erased for it, and where
+ * they alone fill it nothing is. Nothing else erases: no age, no count. A piece the server refused is never erased; one that cannot be moved to bad/ stays in q/, marked.
  * The state is error 'no_space' or 'write' until a write succeeds.
- * (Until 0.45.3 data/rec was held under capBytes, 32 MiB, by erasing, and a full flash lowered that limit by 1 MiB for 10 minutes.)
+ * (Until 0.45.3 capBytes was 32 MiB, and a full flash lowered it by 1 MiB for 10 minutes; what went was not said.)
  *
  * The next start: a piece whose copy is there and that is not in q/ is taken up. A trip that was under way (the ledger's mark) and did not end is said: with
- * its copy only the last seconds are missing (reason 'gap'), without it the end of the trip (reason 'end').
+ * its copy only the last seconds are missing (reason 'gap'), without it the end of the trip (reason 'end'). The count first, then the copy is closed, with the reason in it
+ * (`cut`), and until a piece that was taken up lies in q/ the ledger has it in `hold`: this start may be cut off too, at any step.
  * At exit flushSync() writes the open segment, the waiting ones and the one being written, synchronously, under the
  * same names (a write cut by the exit leaves no partial file and no second copy).
  * car.json, index.json (and the uploader's server.json) are written by atomic.js: a hidden tmp next to the file,
@@ -46,11 +50,10 @@ const F = require('./rec_format');
 const Box = require('./shm_box');
 const { writeFileAtomic, writeFileAtomicSync, TMP_SIBLING_RE, isInt, codeErr, call, writeAll, writeAllSync, syncDir, syncDirSync } = require('./atomic');
 
-const { Ledger, OpenPieces, keyOf } = require('./rec_keep');
+const { Ledger, OpenPieces, keyOf, MAX_PENDING } = require('./rec_keep');
 
-const DEFAULT_CAP = 33554432;     // 32 MiB, stats().cap: a number for the log and the developer's line; nothing is erased by it (0.46.0)
+const DEFAULT_CAP = 33554432;     // 32 MiB: where the build has not worked it out
 const MIN_CAP = 1048576;
-const MAX_PENDING = 10;           // closed pieces that wait for the flash in memory: ten minutes of a drive
 const RETRY_MS = 5000;            // a write that failed, and a count that could not be kept: again
 const FUTILE = 10;                // erasing did not help: this many pieces do not erase for themselves
 const BLOCK = 4096;
@@ -76,7 +79,7 @@ const noRoom = (e) => !!e && (e.code === 'ENOSPC' || e.code === 'EDQUOT');
 class RecStore {
     /**
      * opts: dataDir (the app's data folder; the store lives in <dataDir>/rec) or dir (the rec folder itself),
-     * capBytes (32 MiB), version (the app's, for bad/), log ({ info, warn, error }), id (the app's id: the open piece is kept in /dev/shm/<id>-open; without it
+     * capBytes (the room for q/ and bad/, whole blocks; 32 MiB), version (the app's, for bad/), log ({ info, warn, error }), id (the app's id: the open piece is kept in /dev/shm/<id>-open; without it
      * no piece is); tests only: fs, zlib, now, machineIdPaths, randomHex(bytes), pid, boot, openDirs, retryMs. Touches no disk.
      */
     constructor(opts) {
@@ -108,7 +111,8 @@ class RecStore {
         this.ledger = new Ledger({ fs: this.fs, files: [path.join(this.dir, 'lost.a'), path.join(this.dir, 'lost.b')], pid: this.pid, third: (make) => { const d = this.open.first(make); return d && path.join(d, 'lost'); } });
         this._trip = null;        // the trip under way
         this._futile = 0;
-        this._tight = false;      // the last write had to erase
+        this._tight = null;       // 'flash' | 'cap': the last write of the trip under way had to erase, and for which room
+        this._tail = [];          // copies of pieces that lie in q/, and the count of what is missing of them lies nowhere yet
         this._again = null;       // the timer of what is tried again
         this._next = 0;
         this._state = 'off';
@@ -190,7 +194,7 @@ class RecStore {
         this._again = setTimeout(() => {
             this._again = null;
             try {
-                if (this.ledger.owed) this.ledger.save().then(() => { if (this.ledger.owed) this._owe(); });
+                if (this.ledger.owed || this._tail.length) this.ledger.save().then((ok) => { if (ok) this._tail.splice(0).forEach((k) => this.open.drop(k)); if (this.ledger.owed || this._tail.length) this._owe(); });
                 this._cover();
                 if (this._idx.owed) this._saveIndex();
                 this._pump();
@@ -204,11 +208,12 @@ class RecStore {
     /** A trip begins: a mark on the flash, so that one cut off by a loss of power is missed. */
     tripOpen(trip, utc) {
         this._trip = trip;
+        this._tight = null;
         this.ledger.open(trip, utc, this._boot());
         this._keepLedger();
     }
     /** It ended without a piece left to write. */
-    tripNone(trip) { if (this._trip === trip) this._trip = null; if (this.ledger.close(trip)) this._keepLedger(); }
+    tripNone(trip) { if (this._trip === trip) this._trip = null; this._tight = null; if (this.ledger.close(trip)) this._keepLedger(); }
     /** The rows of the open piece so far (head(): its meta as it was opened): where a death of this app leaves them. Quick and at once. */
     keep(trip, seq, head, lines) {
         if (!this.open.dirs.length) return false;
@@ -217,13 +222,13 @@ class RecStore {
         return this._openOk;
     }
     /**
-     * Every closed piece that waits has its copy too, as soon as one can be written. While writes fail, the mark of each trip names the pieces that wait (hold): should all
-     * of it end now, the next start knows which of them are nowhere, and why.
+     * Every closed piece that waits has its copy too, as soon as one can be written. While writes fail, and for what the last run left, the mark of each trip names the pieces
+     * that wait (hold): should all of it end now, the next start knows which of them are nowhere, and why.
      */
     _cover() {
         const all = (this._job && !this._job.done ? [this._job] : []).concat(this._pending), ill = this._state === 'error', hold = {};
-        if (this.open.dirs.length) all.forEach((j) => { const k = keyOf(j.trip, j.seq); if (!this.open.full(k)) this.open.whole(k, j.meta, j.body); });
-        if (ill) all.forEach((j) => { (hold[j.trip] = hold[j.trip] || []).push([j.seq, j.why || (this._why === 'no_space' ? 'full' : 'write'), j.final ? 1 : 0, j.counted ? 1 : 0]); });
+        if (this.open.dirs.length) all.forEach((j) => { const k = keyOf(j.trip, j.seq); if (!this.open.full(k)) this.open.whole(k, this._endMeta(j), j.body); });
+        all.filter((j) => ill || j.taken).forEach((j) => { (hold[j.trip] = hold[j.trip] || []).push([j.seq, j.why || (this._why === 'no_space' ? 'full' : 'write'), j.final ? 1 : 0, j.counted ? 1 : 0]); });
         let other = false;
         this.ledger.d.open.forEach((m) => {
             const bare = m.trip === this._trip ? this._openOk === false : m.bare, h = hold[m.trip] || [];
@@ -234,8 +239,15 @@ class RecStore {
     }
     _keepLedger() { if (this.ledger.loaded) this.ledger.save().then(() => { if (this.ledger.owed) this._owe(); }); }
     _boot() { try { return typeof this.boot === 'function' ? this.boot() : typeof this.boot === 'string' ? this.boot : Box.readBoot(); } catch (e) { return ''; } }
-    /** The last piece of a trip lies in q/, or is counted. -> true when the ledger changed. */
-    _whole(job) { return job.final === true && this.ledger.close(job.trip); }
+    /** What the copy of a closed piece says of it: its meta, and what is missing of it (rec_keep.js). */
+    _endMeta(j) { return j.cut ? Object.assign({}, j.meta, { cut: j.cut }) : j.meta; }
+    /** This piece lies in q/, or is counted: its trip waits for it no more, and after the last one the trip is done. -> true when the ledger changed. */
+    _whole(job) {
+        if (job.final === true) return this.ledger.close(job.trip);
+        const m = this.ledger.mark(job.trip), n = m ? m.hold.length : 0;
+        if (n) m.hold = m.hold.filter((h) => h[0] !== job.seq);
+        return n > 0 && m.hold.length !== n;
+    }
 
     /**
      * «Понятно» under the line of what was lost: he has read it. The sum stays for the developer's line; the next loss brings the line back. -> Promise of true
@@ -335,6 +347,7 @@ class RecStore {
         const mine = copies.filter((c) => {
             // (a trip without a mark is whole, and the server may have it: a copy that a loss of power has brought back. Without a ledger nobody knows: then it is taken up)
             if (!here.has(c.key) && (L.mark(c.trip) || back[c.key] || !L.found)) return c.trip !== this._trip;
+            if (c.cut && L.mark(c.trip)) this._tell(L.mark(c.trip), c.cut, true);      // (it got to q/, and the count of what is missing of it did not get to the flash)
             this.open.drop(c.key);
             if (here.has(c.key) && c.closed && c.meta.final === true) L.close(c.trip);
             return false;
@@ -348,26 +361,34 @@ class RecStore {
             const nowhere = m.hold.filter((h) => h[3] !== 1 && !here.has(keyOf(m.trip, h[0])) && !back[keyOf(m.trip, h[0])] && !of.some((c) => c.seq === h[0] && c.closed));
             nowhere.forEach((h) => { L.add(h[1], m.trip, 0); back[keyOf(m.trip, h[0])] = true; });
             const end = m.hold.some((h) => h[2] === 1);
-            m.hold = [];
-            if (last && last.closed && last.meta.final === true) continue;
+            // (what was whole then waits again, and so does the part of a counted one: should this run end before it lies in q/, and /dev/shm with it, the next one knows of it, and of the count)
+            of.forEach((c) => { if (back[c.key] && !c.closed) known[c.key] = true; });
+            m.hold = of.filter((c) => c.closed || known[c.key]).map((c) => { const h = m.hold.find((x) => x[0] === c.seq); return [c.seq, h ? h[1] : 'write', c.meta.final === true || (end && c === last) ? 1 : 0, known[c.key] ? 1 : 0]; });
+            // (a start that was cut off itself had closed this copy: what is missing of the piece is counted, unless that start got so far)
+            if (last && last.closed && last.meta.final === true) { if (last.cut) this._tell(m, last.cut, true); continue; }
             // (the trip had ended, and each of its pieces is known)
             if (end) { if (last) { last.meta.final = true; delete last.meta.why; m.told = 'part'; } else L.close(m.trip); continue; }
             if (!last && await this._ended(m.trip)) { L.close(m.trip); continue; }
             const why = this.open.dirs.length && m.boot === boot && !m.bare ? 'gap' : 'end';
-            if (m.told !== why && m.told !== 'end' && !(m.told === 'part' && last)) {
-                if (m.told && m.told !== 'part') L.take(m.told, m.trip, 0, 0);
-                if (why === 'end') L.end(m.trip, m.utc); else L.add(why, m.trip, 0, 0);
-                m.told = why;
-            }
+            this._tell(m, why, !!last);
             // (its mark stays until that piece lies in q/)
-            if (last) { last.meta.final = true; delete last.meta.why; } else L.close(m.trip);
+            if (last) { last.meta.final = true; delete last.meta.why; last.cut = why; } else L.close(m.trip);
         }
         const jobs = [];
-        const whole = {};
-        mine.forEach((c) => { whole[c.key] = c.closed; this.open.own(c); });
-        mine.forEach((c) => { if (this._validSeg(c)) jobs.push(Object.assign(this._job0(c), { counted: known[c.key] === true || (!!back[c.key] && !whole[c.key]) })); else { this._err('copy', null, 'a copy that is no piece'); this.open.drop(c.key); L.close(c.trip); } });
+        // (the count first, then the copies that say that they are whole)
+        const kept = !mine.length || await L.save();
+        mine.forEach((c) => { this.open.own(c); if (!c.closed && kept) this.open.close(c.key, this._endMeta(c)); });
+        mine.forEach((c) => { if (this._validSeg(c)) jobs.push(Object.assign(this._job0(c), { taken: true, cut: c.cut, counted: known[c.key] === true })); else { this._err('copy', null, 'a copy that is no piece'); this.open.drop(c.key); L.close(c.trip); } });
         this._pending = jobs.concat(this._pending);
         if (jobs.length) this._say('info', 'rec store: ' + jobs.length + ' piece' + (jobs.length === 1 ? '' : 's') + ' of the last run taken up');
+    }
+    /** What is missing of a trip that was cut off is counted: once, and the larger reason in the place of the smaller. has: a piece of it is here. */
+    _tell(m, why, has) {
+        const L = this.ledger;
+        if (m.told === why || m.told === 'end' || (m.told === 'part' && has)) return;
+        if (m.told && m.told !== 'part') L.take(m.told, m.trip, 0, 0);
+        if (why === 'end') L.end(m.trip, m.utc); else L.add(why, m.trip, 0, 0);
+        m.told = why;
     }
     /** The last piece of this trip on the flash says that it was the last. */
     async _ended(trip) {
@@ -600,7 +621,7 @@ class RecStore {
             if (!this._validSeg(seg)) { this._err('add', null, 'a malformed segment refused'); return false; }
             if (seg.meta.final === true && this._trip === seg.meta.trip) this._trip = null;
             this.open.close(keyOf(seg.meta.trip, seg.meta.seq), seg.meta);
-            if (this._pending.length >= MAX_PENDING) this._over();
+            while (this._pending.length >= MAX_PENDING) this._over();
             if (this._futile > 0) this._futile--;
             this._pending.push(this._job0(seg));
             this._openOk = true;              // (of the next piece nothing is known yet)
@@ -609,7 +630,7 @@ class RecStore {
             return true;
         } catch (e) { this._err('add', e); return false; }
     }
-    _job0(seg) { return { meta: seg.meta, body: seg.body, trip: seg.meta.trip, seq: seg.meta.seq, final: seg.meta.final === true, gen: this._gen, superseded: false, done: false, n: null, name: null, text: null, gz: null, tmp: null, freed: 0, why: null }; }
+    _job0(seg) { return { meta: seg.meta, body: seg.body, trip: seg.meta.trip, seq: seg.meta.seq, final: seg.meta.final === true, gen: this._gen, superseded: false, done: false, n: null, name: null, text: null, gz: null, tmp: null, freed: 0, why: null, cut: null }; }
     /** More wait than memory is to hold: the oldest goes. Its copy stays until the count lies somewhere. */
     _over() {
         const old = this._pending.shift();
@@ -617,8 +638,9 @@ class RecStore {
         const go = () => (old.counted ? Promise.resolve(true) : this._letGo(old.why || 'write', { trip: old.trip, seq: old.seq, bytes: old.gz ? old.gz.length : 0 })).then((ok) => {
             if (this._aborted(old)) return;
             if (!ok) { const t = setTimeout(go, this.retryMs); if (t && t.unref) t.unref(); return; }
-            this.open.drop(keyOf(old.trip, old.seq));
-            if (this._whole(old)) this._keepLedger();
+            const flash = this.open.drop(keyOf(old.trip, old.seq)), done = () => { if (this._whole(old)) this._keepLedger(); };
+            // (on the flash its name goes for good before the next start forgets that it is counted)
+            if (flash) syncDir(this.fs, flash).then(done, done); else done();
         });
         go();
     }
@@ -646,6 +668,7 @@ class RecStore {
                 if (ok || this._aborted(job)) { this._pump(); return; }
                 // it stays, with its copy, and the order with it
                 this._pending.unshift(job);
+                while (this._pending.length > MAX_PENDING) this._over();
                 this._cover();
                 this._owe();
             });
@@ -693,40 +716,48 @@ class RecStore {
             if (gz.err || !Buffer.isBuffer(gz.val)) { job.why = 'write'; this._fail('write', 'gzip', gz.err); return false; }
             job.gz = gz.val;
         }
-        let err = await this._writeFile(job), erased = false;
+        let erased = null;
+        while (this._capped(job.gz.length) && !this._aborted(job)) { if (!await this._erase(job, 'cap')) break; erased = 'cap'; }
+        if (this._aborted(job)) return false;
+        job.freed = 0;
+        let err = await this._writeFile(job);
         const need = blocks(job.gz.length) + 2 * BLOCK;
         while (noRoom(err) && !this._futile && job.freed < need && this._q.length && !this._aborted(job)) {
-            if (!await this._erase(job)) break;
-            erased = true;
+            if (!await this._erase(job, 'flash')) break;
+            erased = 'flash';
             err = await this._writeFile(job);
         }
         if (this._aborted(job)) return false;
         if (err) {
             if (noRoom(err) && job.freed >= need) this._futile = FUTILE;
             job.why = noRoom(err) ? 'full' : 'write';
-            this._tight = this._tight && noRoom(err);
+            if (!noRoom(err)) this._tight = null;
             this._fail(noRoom(err) ? 'no_space' : 'write', noRoom(err) ? 'no_space' : 'write', err);
             return false;
         }
         insertByN(this._q, { name: job.name, n: job.n, trip: job.trip, seq: job.seq, bytes: job.gz.length, final: job.final });
         if (job.final) this._fin.add(job.n);
-        this._tight = erased;
+        this._tight = job.final && !this._trip && !this._pending.length ? null : erased;         // (the trip has ended: nothing is erased any more)
         this._futile = 0;
         this._state = 'ok';
         this._why = null;
-        if (this._whole(job)) { await this.ledger.save(); if (this.ledger.owed) this._owe(); }
-        const copyOn = this.open.drop(keyOf(job.trip, job.seq));
-        if (copyOn) await syncDir(this.fs, copyOn);
+        const key = keyOf(job.trip, job.seq), kept = !this._whole(job) || await this.ledger.save();
+        if (this.ledger.owed) this._owe();
+        if (!kept && job.cut) { this._tail.push(key); this._owe(); } else { const copyOn = this.open.drop(key); if (copyOn) await syncDir(this.fs, copyOn); }
         this._saveIndex();
         this._emitQueue();
         this._changed();
         return true;
     }
 
-    /** No room: the oldest unsent piece goes. -> false: none went. */
-    async _erase(job) {
+    /** What q/ and bad/ take of the flash. */
+    _used() { return this._q.concat(this._bad).reduce((s, e) => s + blocks(e.bytes), 0); }
+    /** A piece of so many bytes goes over the app's own room, and erasing what is not sent yet makes it fit. */
+    _capped(bytes) { const n = blocks(bytes); return this._q.length > 0 && this._used() + n > this.cap && this._bad.reduce((s, e) => s + blocks(e.bytes), 0) + n <= this.cap; }
+    /** No room (why: 'flash' | 'cap'): the oldest unsent piece goes. -> false: none went. */
+    async _erase(job, why) {
         const v = this._q[0], o = { trip: v.trip, seq: v.seq, bytes: v.bytes };
-        this._err('no_space', null, 'the flash is full: the oldest unsent piece goes');
+        this._err('no_space', null, (why === 'cap' ? 'the room of this app is used up' : 'the flash is full') + ': the oldest unsent piece goes');
         if (!await this._letGo('room', o)) return false;
         const i = this._q.indexOf(v);
         if (i < 0) { this._uncount('room', o); this._keepLedger(); this._saveIndex(); return true; }        // (sent meanwhile)
@@ -741,11 +772,13 @@ class RecStore {
             return false;
         }
         await syncDir(this.fs, this._p('q'));
+        // (a file system that needs a new block for a write in place had none for the count before: there is one now)
+        if (this.ledger.owed) { await this.ledger.save(); if (this.ledger.owed) this._owe(); }
         this._late.set(v.name, o);
         if (this._late.size > 32) this._late.delete(this._late.keys().next().value);
         this._fin.delete(v.n);
         job.freed += blocks(v.bytes);
-        this._tight = true;
+        this._tight = why;
         this._saveIndex();
         this._changed();
         return true;
@@ -845,18 +878,21 @@ class RecStore {
                     return null;
                 } catch (e) { clean(); return e || codeErr('EIO'); }
             };
-            let err = once();
-            const need = blocks(gz.length) + 2 * BLOCK;
-            while (noRoom(err) && !this._futile && (it.freed || 0) < need && this._q.length) {
-                const v = this._q[0];
-                if (!this._letGoSync('room', { trip: v.trip, seq: v.seq, bytes: v.bytes })) break;
-                try { fs.unlinkSync(this._p('q', v.name)); } catch (e) { if (!e || e.code !== 'ENOENT') { this._uncount('room', { trip: v.trip, seq: v.seq, bytes: v.bytes }); break; } }
+            const erase = () => {
+                const v = this._q[0], o = { trip: v.trip, seq: v.seq, bytes: v.bytes };
+                if (!this._letGoSync('room', o)) return false;
+                try { fs.unlinkSync(this._p('q', v.name)); } catch (e) { if (!e || e.code !== 'ENOENT') { this._uncount('room', o); return false; } }
                 syncDirSync(fs, this._p('q'));
                 this._q.shift();
                 this._fin.delete(v.n);
                 it.freed = (it.freed || 0) + blocks(v.bytes);
-                err = once();
-            }
+                return true;
+            };
+            while (this._capped(gz.length) && erase()) { /* the next one */ }
+            it.freed = 0;
+            let err = once();
+            const need = blocks(gz.length) + 2 * BLOCK;
+            while (noRoom(err) && !this._futile && it.freed < need && this._q.length && erase()) err = once();
             if (err) throw err;
             // the async write's own tmp file, if the exit caught it half way
             if (it.tmp) { try { fs.unlinkSync(it.tmp); } catch (e) { /* not there */ } it.tmp = null; }
@@ -973,7 +1009,8 @@ class RecStore {
      * stats() -> { state: 'off' | 'starting' | 'ok' | 'error', why: null | 'no_space' | 'write', ready, bytes, cap, capEff,
      *   segs, trips, unsentSegs, unsentBytes, sentSegs, badSegs, badBytes, lostSegs, lostBytes, lastSentAt, pending, car;
      *   0.46.0: unsentTrips; erasedSegs, erasedTrips (all that was lost since he last cleared the line, each trip once), lost: { room, full, write, end, gap, old: { p, t }, ends: [utc ms] }
-     *   (rec_keep.js view()), full (the last write had to erase) }. lostSegs: the sum, until «Стереть всё»
+     *   (rec_keep.js view()), full (the last write of the trip under way had to erase), tight (null | 'flash' | 'cap': for which room), used (the blocks of q/ and bad/, of cap) }.
+     *   lostSegs: the sum, until «Стереть всё»
      */
     stats() {
         try {
@@ -982,7 +1019,7 @@ class RecStore {
             const qb = sum(this._q), bb = sum(this._bad), l = this.ledger.view();
             return {
                 state: this._state, why: this._why, ready: this._isReady,
-                bytes: qb + bb, cap: this.cap, capEff: this.cap, full: this._tight,
+                bytes: qb + bb, used: this._used(), cap: this.cap, capEff: this.cap, full: this._tight !== null, tight: this._tight,
                 segs: all.length, trips: trips.size,
                 unsentSegs: this._q.length, unsentBytes: qb,
                 sentSegs: this._index.sent, badSegs: this._bad.length, badBytes: bb,
@@ -993,8 +1030,8 @@ class RecStore {
                 car: this.car
             };
         } catch (e) {
-            return { state: 'error', why: 'write', ready: false, bytes: 0, cap: this.cap, capEff: this.cap, segs: 0, trips: 0, unsentSegs: 0, unsentBytes: 0,
-                sentSegs: 0, badSegs: 0, badBytes: 0, lostSegs: 0, lostBytes: 0, unsentTrips: 0, erasedSegs: 0, erasedTrips: 0, lost: null, full: false, lastSentAt: null, pending: 0, car: null };
+            return { state: 'error', why: 'write', ready: false, bytes: 0, used: 0, cap: this.cap, capEff: this.cap, segs: 0, trips: 0, unsentSegs: 0, unsentBytes: 0,
+                sentSegs: 0, badSegs: 0, badBytes: 0, lostSegs: 0, lostBytes: 0, unsentTrips: 0, erasedSegs: 0, erasedTrips: 0, lost: null, full: false, tight: null, lastSentAt: null, pending: 0, car: null };
         }
     }
 
@@ -1029,7 +1066,8 @@ class RecStore {
                 this.open.dropAll();
                 this.ledger.clear(true);
                 this.ledger.d.open = this.ledger.d.open.filter((m) => m.trip === this._trip);
-                this._tight = false;
+                this._tight = null;
+                this._tail = [];
                 this._futile = 0;
                 await this.ledger.save();
                 if (this.ledger.owed) this._owe();

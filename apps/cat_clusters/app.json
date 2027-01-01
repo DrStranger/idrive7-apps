@@ -2434,7 +2434,7 @@
       ]
     },
     "recorder": {
-      "comment": "The trip recorder (shared/recorder.js), on with the setting recOn (off by default). capBytes: no limit any more since 0.46.0 (nothing is erased by it), segmentMs: one file per this much driving, idleEndMs: a trip ends after this long with the car off. Upload (shared/rec_upload.js): upBytesPerMin and upBurstBytes, a token bucket; publicDns: false never asks 1.1.1.1 / 9.9.9.9 for the server's address when the hotspot's DNS does not answer.",
+      "comment": "The trip recorder (shared/recorder.js), on with the setting recOn (off by default). capBytes: the least room for the trips that are not sent yet; the build makes it as large as maxDiskUsage leaves (kit/tools/build.py room_for_trips), and beyond it the oldest unsent piece goes, counted and told, segmentMs: one file per this much driving, idleEndMs: a trip ends after this long with the car off. Upload (shared/rec_upload.js): upBytesPerMin and upBurstBytes, a token bucket; publicDns: false never asks 1.1.1.1 / 9.9.9.9 for the server's address when the hotspot's DNS does not answer.",
       "capBytes": 33554432,
       "segmentMs": 60000,
       "idleEndMs": 120000,

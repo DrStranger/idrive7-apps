@@ -45,6 +45,20 @@ with tempfile.TemporaryDirectory() as d:
     ok('maxDiskUsage' in refused(d, need - 1) and refused(d, need) == '', 'the border: one byte less is refused, just enough is not')
     ok(refused(d, 20971520) == '', 'the default limit takes it')
 
+    # the trips' room: what the limit leaves beside the package and the rest, whole MiB, never under app.json's number; it goes into the package's own copies
+    room, rest = build.room_for_trips, build.DISK_REST
+    ok(room(d, need + rest + 40 * MIB + 5, 32 * MIB) == 40 * MIB and room(d, need + rest + 40 * MIB - 1, 32 * MIB) == 39 * MIB and room(d, need + rest + 3 * MIB, 32 * MIB) == 32 * MIB,
+       'the room for trips: what maxDiskUsage leaves, in whole MiB, and never less than before')
+    for f in ('javascript/kit/app-spec.json', 'config/base.json'):
+        os.makedirs(os.path.dirname(os.path.join(d, f)))
+        with open(os.path.join(d, f), 'w') as out:
+            json.dump({'config': {'recorder': {'capBytes': 32 * MIB, 'segmentMs': 60000}}}, out, indent=1)
+    limit = build.disk_needed(d) + rest + 37 * MIB
+    got = build.give_the_trips_room(d, {'config': {'recorder': {'capBytes': 32 * MIB}}}, limit)
+    wrote = [json.load(open(os.path.join(d, f)))['config']['recorder']['capBytes'] for f in ('javascript/kit/app-spec.json', 'config/base.json')]
+    ok(got == 37 * MIB and wrote == [got, got] and build.disk_needed(d) + rest + got <= limit, 'the build writes it into the package, and all of it together stays under the limit: %s' % wrote)
+    ok(build.give_the_trips_room(d, {'config': {}}, limit) is None, 'an app without a recorder has none')
+
 # the ceiling (tools/ceiling_check.js) needs Node: without one the build stops with one line, not with a traceback
 path = os.environ.get('PATH', '')
 try:
