@@ -1,4 +1,4 @@
 {
-  "cat_clusters": { "views": 31, "settings": 19, "bytes": 8480000, "set": { "version": "0.47.0", "bytes": 8474747 },
+  "cat_clusters": { "views": 31, "settings": 19, "bytes": 8480000, "set": { "version": "0.47.0", "bytes": 8476990 },
     "why": "down from 9,140,000 in 0.47.0: the themes' pictures are written down in a shorter way. Seven views more: the simple page. 40 settings with a row less: they are set on the former page, and the language of the words on the displays has a row on the new one" }
 }
