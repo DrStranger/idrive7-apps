@@ -56,41 +56,23 @@ const F64 = ['utc', 'lat', 'lon'];
 const F32 = ['alt', 'kmh', 'hdg', 'gx', 'gy', 'gz', 'rx', 'ry', 'rz', 'sats', 'lap'];
 
 /**
- * The samples as they are read: in blocks of BLOCK, joined into one typed array per field at trim(), one field at a
- * time (a growing array that doubles would hold up to three times the samples at once: 3 h at 25 Hz is 18 MB).
+ * The samples as they are read, each field in an array of the most that is read: the system gives its memory only as it is filled. (Blocks that were joined at the
+ * end stood beside their copy: 50 MB for 4 h at 25 Hz, twice what the samples are.)
  */
-const BLOCK = 32768;
 class Samples {
     constructor() {
         this.n = 0;
-        this.blocks = [];
-        this.cur = null;
-        this.k = BLOCK;
+        F64.forEach((f) => { this[f] = new Float64Array(MAX_ROWS); });
+        F32.forEach((f) => { this[f] = new Float32Array(MAX_ROWS); });
     }
     /** Appends a sample (o: { utc, lat, ... }, missing keys NaN). */
     push(o) {
-        if (this.k === BLOCK) {
-            const b = {};
-            F64.forEach((f) => { b[f] = new Float64Array(BLOCK).fill(NaN); });
-            F32.forEach((f) => { b[f] = new Float32Array(BLOCK).fill(NaN); });
-            this.blocks.push(b);
-            this.cur = b;
-            this.k = 0;
-        }
-        const b = this.cur, i = this.k++;
-        this.n++;
-        for (const f of F64) if (o[f] !== undefined) b[f][i] = o[f];
-        for (const f of F32) if (o[f] !== undefined) b[f][i] = o[f];
+        const i = this.n++;
+        for (const f of F64) this[f][i] = o[f] === undefined ? NaN : o[f];
+        for (const f of F32) this[f][i] = o[f] === undefined ? NaN : o[f];
     }
     trim() {
-        const n = this.n;
-        F64.concat(F32).forEach((f) => {
-            const a = F64.indexOf(f) >= 0 ? new Float64Array(n) : new Float32Array(n);
-            let off = 0;
-            this.blocks.forEach((b) => { const take = Math.min(BLOCK, n - off); a.set(take === BLOCK ? b[f] : b[f].subarray(0, take), off); off += take; b[f] = null; });
-            this[f] = a;
-        });
-        this.blocks = []; this.cur = null;
+        F64.concat(F32).forEach((f) => { this[f] = this[f].subarray(0, this.n); });
         return this;
     }
 }

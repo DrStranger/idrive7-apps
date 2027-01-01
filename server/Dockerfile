@@ -52,7 +52,8 @@ EXPOSE 8080
 # the receiver's; compose turns it off for cams, tg and cardata (they listen on nothing)
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
   CMD wget -q -O /dev/null http://127.0.0.1:8080/healthz || exit 1
-# the receiver has 256 MB (compose.yaml). Node by itself lets its heap grow to all of that before it clears up, and the C library keeps what big answers
-# leave behind: with a full list of papers and twenty requests at once the kernel ended it. Measured in server/KEEP.md
+# the receiver has 256 MB (compose.yaml). Node by itself lets its heap grow to all of that before it clears up: with a full list of papers and twenty
+# requests at once the kernel ended it. Measured in server/KEEP.md. The two MALLOC settings are glibc's, for an image built on Debian (NODE_IMAGE), where big
+# answers leave their memory with the C library; Alpine's musl does not know them and gives back what is over 128 KB by itself
 ENV MALLOC_ARENA_MAX=2 MALLOC_MMAP_THRESHOLD_=262144
-CMD ["node", "--max-old-space-size=160", "--max-semi-space-size=8", "server/receiver.js"]
+CMD ["node", "--max-old-space-size=112", "--max-semi-space-size=4", "server/receiver.js"]

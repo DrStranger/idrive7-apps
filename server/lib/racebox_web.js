@@ -66,7 +66,8 @@ const Q_RU = { ok: 'совпало', low: 'неточно', clock: 'по час�
 const WHY_RU = {
     r: 'скорости совпали хуже обычного', short: 'мало движения', laps: 'круги похожи: сдвиг может быть на целый круг',
     margin: 'сдвиг найден неуверенно', still: 'машина стояла — сверять нечего, взяты часы машины',
-    no_match: 'скорости не совпали: файл не от этой поездки?', no_overlap: 'нет общего времени', no_data: 'нет скорости в записи'
+    no_match: 'скорости не совпали: файл не от этой поездки?', no_overlap: 'нет общего времени', no_data: 'нет скорости в записи',
+    cut: 'в поездке больше миллиона записей скорости: сверено только её начало'
 };
 const MSG = {
     ok: 'Файл принят.', dup: 'Этот файл уже загружен.', deleted: 'Файл удалён.', rematched: 'Сверка сделана заново.',
@@ -186,7 +187,7 @@ async function make(ctx) {
         if (!p.ok) throw Object.assign(new Error('src unreadable'), { code: p.error || 'bad' });
         const rb = p.rb;
         const trips = [], tried = {};
-        const carPts = [];                                  // [utc, kmh] of the car on the file's time, for the chart
+        const chart = seriesOf(rb.utc[0], rb.utc[rb.n - 1]); // the car's speed on the file's time
         for (const v of nearTrips(car, e.info.t0, e.info.t1)) {
             tried[v.trip] = basisOf(v);
             const t = await store.getTrip(car, v.trip);
@@ -194,17 +195,19 @@ async function make(ctx) {
             const sp = await M.speedOf(t, (seq) => store.readSegGz(car, v.trip, seq), cfg.unzipMax);
             const boots = {};
             let best = null;
-            Object.keys(sp).forEach((boot) => {
+            for (const boot of Object.keys(sp)) {
+                await new Promise((go) => { setImmediate(go); });         // (a made-up trip may have hundreds, each some tenths of a second: the site goes on between them)
                 const m = Y.syncBoot(rb, sp[boot]);
-                if (m.why === 'no_overlap' || m.why === 'no_data') return;
+                if (sp[boot].cut) m.why = 'cut';
+                if (m.why === 'no_overlap' || m.why === 'no_data') continue;
                 boots[boot] = m;
                 if (!best || rank(m.q) > rank(best.q)) best = m;
-                if (M.usable(m)) for (let i = 0; i < sp[boot].n; i += 5) carPts.push([Y.toUtc(m, sp[boot].mono[i]), sp[boot].kmh[i]]);
-            });
+                if (M.usable(m)) for (let i = 0; i < sp[boot].n; i += 5) chart.add(Y.toUtc(m, sp[boot].mono[i]), sp[boot].kmh[i]);
+            }
             if (!best) continue;
             trips.push({ trip: v.trip, basis: basisOf(v), start: v.start, end: v.end, q: best.q, boots });
         }
-        const match = { v: Y.V, at: cfg.now(), trips, tried, car_series: seriesOf(carPts, rb.utc[0], rb.utc[rb.n - 1]) };
+        const match = { v: Y.V, at: cfg.now(), trips, tried, car_series: chart.out() };
         await IO.writeJson(path.join(dirOf(car, id), 'match.json'), match, tmpDir);
         put(car, id, e.info, match);
         log.info('racebox_match', { car, rb_id: id, matched: trips.length, q: trips.map((x) => x.q).join(',') || 'none' });
@@ -212,17 +215,21 @@ async function make(ctx) {
     }
     const rank = (q) => ({ ok: 3, low: 2, clock: 1, bad: 0 })[q] || 0;
 
-    /** The car's speed on the file's time as 1 s min/max (svg.Fold's series), from [utc, kmh] points. */
-    function seriesOf(pts, t0, t1) {
+    /** The car's speed on the file's time as 1 s min/max (svg.Fold's series). add(utc, kmh): a point, for a trip may have a million; out(): the series. */
+    function seriesOf(t0, t1) {
         const b0 = Math.floor(t0 / 1000), n = Math.max(0, Math.min(6 * 3600, Math.floor(t1 / 1000) - b0 + 1));
         const lo = new Array(n).fill(null), hi = new Array(n).fill(null);
-        pts.forEach(([u, k]) => {
-            const i = Math.floor(u / 1000) - b0;
-            if (i < 0 || i >= n) return;
-            if (lo[i] === null || k < lo[i]) lo[i] = Math.round(k * 10) / 10;
-            if (hi[i] === null || k > hi[i]) hi[i] = Math.round(k * 10) / 10;
-        });
-        return { b0, c: pts.length ? { car_kmh: { lo, hi } } : {} };
+        let any = false;
+        return {
+            add(u, k) {
+                const i = Math.floor(u / 1000) - b0;
+                any = true;
+                if (i < 0 || i >= n) return;
+                if (lo[i] === null || k < lo[i]) lo[i] = Math.round(k * 10) / 10;
+                if (hi[i] === null || k > hi[i]) hi[i] = Math.round(k * 10) / 10;
+            },
+            out: () => ({ b0, c: any ? { car_kmh: { lo, hi } } : {} })
+        };
     }
 
     /** Is the match out of date: another sync version, or the trips around the file came, changed or went. */

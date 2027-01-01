@@ -1033,7 +1033,7 @@ async function checkHeavy() {
     }
     // as much of everything as is let in at all
     const list = [wide(t + '/trip.json', 3.9)].concat([0, 1, 2].map((n) => wide(seg(n), 1.9)), [wide(rep + GONE + '.json', 0.45), wide(rep + 'index.json', 3), wide('papers/cards.json', 3), wide('faults/' + CARS[0] + '.json', 0.4), wide('papers/index.json', 5)]), tar = make(list), dir = tmpDir();
-    let c = await child(dir, '--serve', 256), s = await RC.login({ port: c.port });
+    let c = await child(dir), s = await RC.login({ port: c.port });
     const answer = await new Promise((resolve) => { const q = http.request({ host: '127.0.0.1', port: c.port, method: 'POST', path: '/data/import', headers: { cookie: s.cookie, 'x-csrf-token': s.csrf, 'content-type': 'application/x-tar', 'content-length': tar.length, 'sec-fetch-site': 'same-origin' } }, (r) => { let x = ''; r.on('data', (d) => { x += d; }); r.on('end', () => resolve([r.statusCode, x.slice(0, 300)])); }); q.on('error', (e) => resolve([e.code])); q.end(tar); });
     is(answer[0], 200, '13 an archive with the biggest files that are let in' + (answer[0] === 200 ? '' : ': ' + answer[1]));
     const q = '?car=' + CARS[0], ways = ['trips', 'trip' + q + '&trip=' + K.trips[1], 'trip' + q + '&trip=' + K.trips[1] + '&more=1', 'thumbs' + q + '&trips=' + K.trips.join(','), 'car' + q, 'health' + q, 'papers', 'records', 'racebox', 'cars', 'cams', 'dash', 'tg', 'keep'].map((p) => '/ui/api/' + p).concat('/t/' + CARS[0] + '/' + K.trips[1] + '?old=1', '/papers?old=1', '/car?old=1');
@@ -1041,10 +1041,10 @@ async function checkHeavy() {
         const bad = [];
         for (let i = 0; i < 2; i++) for (const p of ways) { const r = await RC.send({ port: c.port }, { path: p, headers: { cookie: s.cookie } }).then((x) => x.status, (e) => e.code); if (r !== 200) bad.push([p, r]); }
         const rss = c.dead() ? null : await c.stop();
-        ok(!bad.length && rss !== null, '13 the process lives through every page after it' + (run === 2 ? ', after a restart too' : '') + ' (heap 256 MB; ' + rss + ' MB resident at the most)', bad);
+        ok(!bad.length && rss !== null, '13 the process lives through every page after it' + (run === 2 ? ', after a restart too' : '') + ' (heap ' + HEAP + ' MB; ' + rss + ' MB resident at the most)', bad);
         if (VERBOSE) console.log('     resident at the most: ' + rss + ' MB');
         if (run === 2 || rss === null) break;
-        c = await child(dir, '--serve', 256);
+        c = await child(dir);
         s = await RC.login({ port: c.port });
     }
 }
@@ -1994,9 +1994,10 @@ async function checkCopies() {
     NOW = T0;
 }
 
-/** A server of its own process: its port, then its highest resident memory when it is asked to stop. */
-async function child(dir, arg, heap) {
-    const p = spawn(process.execPath, ['--max-old-space-size=' + (heap || 160), __filename, arg || '--serve', dir], { stdio: ['pipe', 'pipe', 'inherit'] });
+/** A server of its own process, its heap the image's (server/Dockerfile): its port, then its highest resident memory when it is asked to stop. */
+const HEAP = Number((/CMD \["node", "--max-old-space-size=(\d+)"/.exec(fs.readFileSync(path.join(ROOT, 'server', 'Dockerfile'), 'utf8')) || [0, 0])[1]);
+async function child(dir, arg) {
+    const p = spawn(process.execPath, ['--max-old-space-size=' + HEAP, __filename, arg || '--serve', dir], { stdio: ['pipe', 'pipe', 'inherit'] });
     let text = '', port = null;
     const lines = [];
     await new Promise((resolve, reject) => { p.stdout.on('data', (x) => { text += x; const l = text.split('\n'); text = l.pop(); lines.push(...l); if (port === null && lines[0]) { port = Number(lines[0]); resolve(); } }); p.on('exit', (c) => reject(new Error('exit ' + c))); });
@@ -2039,7 +2040,7 @@ async function big(mb) {
         fs.createReadStream(tar).pipe(q);
     });
     const t3 = Date.now(), rssIn = await b.stop(), x = files(src, 'cars'), y = files(dst, 'cars');
-    console.log('archive ' + Math.round(size / 1048576) + ' MB, ' + x.size + ' files; out: ' + rssOut + ' MB resident at the most, ' + (t1 - t0) / 1000 + ' s; in: ' + rssIn + ' MB, ' + (t3 - t2) / 1000 + ' s; heap limit 160 MB, node ' + process.version);
+    console.log('archive ' + Math.round(size / 1048576) + ' MB, ' + x.size + ' files; out: ' + rssOut + ' MB resident at the most, ' + (t1 - t0) / 1000 + ' s; in: ' + rssIn + ' MB, ' + (t3 - t2) / 1000 + ' s; heap limit ' + HEAP + ' MB, node ' + process.version);
     ok(ans[0] === 200, 'big: it came in', ans);
     ok(x.size === y.size && Array.from(x).every(([f, h]) => y.get(f) === h), 'big: every file with the same sha256', [x.size, y.size]);
     ok(rssOut < 256 && rssIn < 256, 'big: both under the container\'s 256 MB', [rssOut, rssIn]);

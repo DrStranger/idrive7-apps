@@ -27,7 +27,7 @@ function headers(extra) {
     return Object.assign({}, SECURITY, extra || {});
 }
 
-const PIECE = 300000;            // (over 256 KB each goes back to the system as soon as it is sent: MALLOC_MMAP_THRESHOLD_ in server/Dockerfile)
+const PIECE = 300000;            // (over 256 KB each goes back to the system as soon as it is sent: by musl itself, by glibc with MALLOC_MMAP_THRESHOLD_ in server/Dockerfile)
 /**
  * JSON.stringify(v) as UTF-8, byte for byte, in pieces: the entries of its lists one after another. In one string the full list of papers, 10 MB, takes 40 MB beside them.
  */
