@@ -536,12 +536,31 @@ function write(res, text) {
 }
 
 /**
+ * rec_format parseSegment of a whole minute, but for one of more than MINUTE_CELLS cells, rows x columns, which is refused as too_big before it is parsed. A cell takes some
+ * 32 bytes once it is, so the 4.6 million that 36000 rows of 128 columns are would fill the server's whole heap (server/Dockerfile) and end it, however small the file. A
+ * car's own minute has 77 000 at the most. A stored one with more stays where it is: no report counts it, a download gives it piece by piece (eachPiece).
+ */
+const MINUTE_CELLS = 1e6;
+function parseWhole(text, opts) {
+    return cellsOf(text) > MINUTE_CELLS ? { ok: false, error: 'too_big', errors: [{ code: 'too_big' }], warnings: [], meta: null, cols: [], rows: [] } : F.parseSegment(text, opts);
+}
+/** Rows x columns of a minute's bytes, by its header. 0 for more rows or columns than the format has: the parser says that itself, and makes no cells of them. */
+function cellsOf(text) {
+    if (!Buffer.isBuffer(text)) return 0;
+    const meta = text.indexOf(10), head = meta < 0 ? -1 : text.indexOf(10, meta + 1);
+    let cols = 1, rows = 0;
+    for (let i = meta + 1; i < head; i++) if (text[i] === 44) cols++;
+    for (let i = head; i >= 0 && i < text.length - 1; i = text.indexOf(10, i + 1)) rows++;
+    return rows > F.DEFAULTS.maxRows || cols > F.DEFAULTS.maxCols ? 0 : rows * cols;
+}
+
+/**
  * rec_format parseSegment, plus runsSent: whether the meta line itself held "runs" (a list or not). Cat Clusters 0.31
  * and later always write it, an empty list too; older apps never: their segments get the report's own search of the
  * runs (report_calc.js). cleanMeta gives runs [] either way, so this looks at the line as sent. Never throws.
  */
 function parseSeg(input, opts) {
-    const p = F.parseSegment(input, opts);
+    const p = parseWhole(input, opts);
     if (p && p.ok) p.runsSent = metaHas(input, 'runs');
     return p;
 }
@@ -713,5 +732,5 @@ async function writeGpx(res, t, openGz, opts) {
 
 module.exports = {
     segSummary, emptyTrip, tripMerge, tripVariant, offFor, missing, tripView, listView, bootSpans, tripSound, segSound, heldBy, NAMES_MAX, namesOf, fitNames, copies, tzClock, haversine,
-    validLatLon, writeCsv, writeGpx, eachSegment, eachPart, parseSeg, GG_N, GG_RANGE, write
+    validLatLon, writeCsv, writeGpx, eachSegment, eachPart, parseSeg, parseWhole, MINUTE_CELLS, GG_N, GG_RANGE, write
 };

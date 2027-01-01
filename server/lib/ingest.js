@@ -5,7 +5,7 @@
  *
  * A segment, in order: the key (Bearer), the headers, the car's limits, the disk, then the body read with its cap and
  * hashed on the way, the sha checked, then in its turn (turn.js: one at a time, 503 busy when too many wait) gunzip
- * (16 MiB cap), rec_format.parseSegment, the meta's car / trip / seq against the headers, stored (store.js: data,
+ * (16 MiB cap), rec_format.parseSegment (trips.js parseWhole: a million cells at the most), the meta's car / trip / seq against the headers, stored (store.js: data,
  * summary, trip.json), answered. Every error is JSON with the car's retry
  * hint; an error found before the body is read still reads (and drops) a body within the cap first, so the car sees
  * the status instead of a reset connection.
@@ -14,6 +14,7 @@ const crypto = require('crypto');
 const zlib = require('zlib');
 const util = require('util');
 const F = require('./format');
+const T = require('./trips');
 const H = require('./http');
 const A = require('./auth');
 const { unpacking, big } = require('./turn');
@@ -168,7 +169,7 @@ function make(ctx) {
                 if (e && e.code === 'ERR_BUFFER_TOO_LARGE') return refuse(422, 'bad_csv', 'never', 0, { detail: 'too_big' });
                 return refuse(422, 'not_gzip', 'never', 0);
             }
-            const p = F.parseSegment(text, { maxBytes: cfg.unzipMax });
+            let p = T.parseWhole(text, { maxBytes: cfg.unzipMax });
             text = null;
             if (!p.ok) {
                 if (p.error === 'format_unsupported') return refuse(422, 'format_unsupported', 'later', 86400);
@@ -179,9 +180,11 @@ function make(ctx) {
                 return refuse(422, 'bad_csv', 'never', 0, extra);
             }
             if (p.meta.car !== car || p.meta.trip !== trip || p.meta.seq !== seq) return refuse(422, 'bad_csv', 'never', 0, { detail: 'meta_mismatch' });
-            const r = await store.putSegment({ car, trip, seq, sha: b.sha, buf: b.buf, parsed: p, by: a.name });
+            const rows = p.rows.length, one = { car, trip, seq, sha: b.sha, buf: b.buf, parsed: p, by: a.name };
+            p = null;                                // (the store lets the rows go once it has their summary: they are most of the memory)
+            const r = await store.putSegment(one);
             if (r.stored === 'too_many_variants') return refuse(409, 'too_many_variants', 'never', 0);
-            log.info('segment', { car, trip, seq, bytes: b.buf.length, rows: p.rows.length, result: r.stored, ms: Date.now() - t0, warnings: (r.warnings || []).length });
+            log.info('segment', { car, trip, seq, bytes: b.buf.length, rows, result: r.stored, ms: Date.now() - t0, warnings: (r.warnings || []).length });
             if (r.stored === 'duplicate') return H.sendJson(res, 200, { ok: true, stored: 'duplicate' });
             return H.sendJson(res, 201, { ok: true, stored: r.stored, rows: r.rows, warnings: r.warnings || [] });
         }

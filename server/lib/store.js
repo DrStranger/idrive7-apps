@@ -238,7 +238,7 @@ class Store {
             const buf = await Files.read(file);
             const st = await fsp.stat(file);
             const text = await gunzip(buf, { maxOutputLength: this.cfg.unzipMax });
-            const p = F.parseSegment(text, { maxBytes: this.cfg.unzipMax });
+            const p = T.parseWhole(text, { maxBytes: this.cfg.unzipMax });
             if (!p.ok) { this.log.warn('seg_unreadable', { car, trip, seq, code: p.error }); return 0; }
             const sum = T.segSummary(p, {
                 seq, variant, sha: crypto.createHash('sha256').update(buf).digest('hex'), bytes: buf.length, received: Math.round(st.mtimeMs)
@@ -380,7 +380,7 @@ class Store {
     }
 
     /**
-     * Stores one checked segment: { car, trip, seq, sha (hex), buf (the gzip bytes as uploaded), parsed, by (the app of the key, or none) }.
+     * Stores one checked segment: { car, trip, seq, sha (hex), buf (the gzip bytes as uploaded), parsed (taken out of it), by (the app of the key, or none) }.
      * -> { stored: 'new' | 'duplicate' | 'variant' | 'too_many_variants', rows, warnings }. Under the trip's lock.
      */
     putSegment(s) {
@@ -409,6 +409,7 @@ class Store {
             const received = this.cfg.now();
             const tripFile = path.join(this.tripDir(s.car, s.trip), 'trip.json');
             let sum = T.segSummary(s.parsed, { seq: s.seq, variant, sha: s.sha, bytes: s.buf.length, received, by: s.by }), t = await this.readJson(tripFile);
+            s.parsed = null;                         // (a summary that is made again below parses a minute anew: never two in memory)
             if (!t || t.v !== 1 || !Array.isArray(t.segs)) t = null;
             if (!variant) sum = T.fitNames(sum, (t && t.n) || {});
             const json = JSON.stringify(sum);

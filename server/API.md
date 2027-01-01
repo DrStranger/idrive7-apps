@@ -89,7 +89,7 @@ One closed segment, the file exactly as stored on the car (`NNNNNNNN_<trip>_SSSS
 | `User-Agent` | `cat-clusters/<app version> node/<node version>` or `cat-link/<app version> (cat-clusters/<its version>)` («Two apps in one car»; optional, logged nowhere) |
 
 What the server does, in order: the key; the headers; the car's limits; the disk; the body, read with its cap and
-hashed on the way; the sha; its turn (one body is unpacked at a time, those of the logs too); gunzip with a 16 MiB cap; `rec_format.parseSegment`; the meta's `car`, `trip` and `seq`
+hashed on the way; the sha; its turn (one body is unpacked at a time, those of the logs too); gunzip with a 16 MiB cap; the cells counted, at most a million; `rec_format.parseSegment`; the meta's `car`, `trip` and `seq`
 must equal the headers; the data file is written atomically, then its summary, then the trip's `trip.json`; the answer.
 
 | status | body | retry | the car |
@@ -108,7 +108,7 @@ must equal the headers; the data file is written atomically, then its summary, t
 | 415 | `bad_content_type` | never | markBad |
 | 422 | `bad_checksum` | never | markBad |
 | 422 | `not_gzip` | never | markBad |
-| 422 | `bad_csv` (`detail`: rec_format's error code, `meta_mismatch`, or `too_big` over 16 MiB unpacked; `line`, `field`) | never | markBad |
+| 422 | `bad_csv` (`detail`: rec_format's error code, `meta_mismatch`, or `too_big` over 16 MiB unpacked or, since 0.50.0, over a million cells, rows x columns; `line`, `field`) | never | markBad |
 | 422 | `format_unsupported` (X-Rec-Format or the meta's `v` is newer than this server) | later, 86400 | keep |
 | 429 | `rate_limited` (the car's limits) | backoff, Retry-After | wait |
 | 429 | `too_many_failures` (the failure limiter) | backoff, Retry-After | wait |
@@ -322,7 +322,7 @@ while it has a lease, a server and an open trip, whatever its upload state. It i
 
 | what | default |
 |---|---|
-| body | 1 MiB (`RECV_MAX_BODY`); unpacked 16 MiB; 36000 rows, 128 columns, lines ≤ 8 KiB (rec_format) |
+| body | 1 MiB (`RECV_MAX_BODY`); unpacked 16 MiB; 36000 rows, 128 columns, lines ≤ 8 KiB (rec_format); since 0.50.0 a million cells, rows x columns (a car's minute has 77 000 at the most). A stored segment with more stays: the trip's table has it, the reports leave it out, and a summary of it that is missing is not made (`lib/trips.js` `parseWhole`) |
 | per car | 4 uploads in flight; 20 requests/s, burst 200 (`rate_limited`); the camera routes, the dashboards and the fault memory count too |
 | camera marks | 16 KiB and 50 marks a request; 2 000 waiting for the owner, 200 of a car beyond that (`marks_full`) |
 | the car's fault memory | 64 KiB, 128 units and 1000 entries a reading; 30 new readings in 10 minutes a car; 1500 entries kept |

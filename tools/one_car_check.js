@@ -3,11 +3,12 @@
  * one_car_check.js - checks that one car (or one stranger while pairing is open) cannot stop the server for the others (Receiver 0.50.0): the real
  * receiver on 127.0.0.1 over temp folders. Offline; every car, trip and address here is made up.
  *
- *   node tools/one_car_check.js [--verbose]      about 40 s
+ *   node tools/one_car_check.js [--verbose]      about 70 s
  *
  * One line per failed check (every one with --verbose), exit 1 on any failure.
- *   1. One segment unpacked at a time (lib/turn.js): two bodies of 16 MiB unpacked at once do not end a receiver with the container's memory; who
- *      waits, who is told to come back, and that a car's retry then stores the same file.
+ *   1. One segment unpacked at a time (lib/turn.js): two bodies of 16 MiB unpacked at once do not end a receiver with the image's heap; who
+ *      waits, who is told to come back, and that a car's retry then stores the same file. A minute of very many cells is refused before it is parsed
+ *      (lib/trips.js parseWhole), and those that an older receiver took do not end the server either: they stay, and a download gives them whole.
  *   2. The space: a segment's summary has a size, one car cannot use up the others' part, one alone has all of it.
  *   3. RECV_ON_FULL=prune, which deleted trips by itself until 0.49: no trip goes, whatever fills the space.
  *   4. A clock that ran years ahead is no clock: such a trip is not the newest, its report does not hold the car's state.
@@ -68,21 +69,29 @@ const carDoes = (r) => Up.classify(r.status, r.json, null);
 
 /* ---------------- 1. one at a time ---------------- */
 
-async function checkTurn() {
-    // the memory: a child with the heap the container's 256 MB give (about 259 MB in the image)
-    const cols = Array.from({ length: 125 }, (_, i) => 'c' + i.toString(36)), line = (i) => [i * 100].concat(cols.map((_, k) => (i * 7 + k) % 90 + 100));
-    const big = (car, trip, n) => seg(car, trip, 0, { cols, rows: Array.from({ length: n }, (_, i) => line(i)) });
-    const dir = tmpDir();
-    const code = 'require(' + JSON.stringify(at('server', 'receiver.js')) + ').start({env:process.env,over:{reportFirstMs:1e9}}).then(s=>console.log("PORT "+s.port))';
-    const child = childProcess.spawn(process.execPath, ['--max-old-space-size=256', '-e', code], { env: Object.assign({ PATH: process.env.PATH }, RC.envFor(dir, Object.assign({ RECV_MIN_FREE: '0', RECV_TILES: 'off' }, TOKENS))), stdio: ['ignore', 'pipe', 'ignore'] });
+/** A receiver in a process of its own with the image's heap (server/Dockerfile): whatever is let in has to fit into that one. heap: another one. -> { port, end(), stop() } */
+const HEAP = (/"--max-old-space-size=\d+", "--max-semi-space-size=\d+"/.exec(fs.readFileSync(at('server', 'Dockerfile'), 'utf8')) || [''])[0].split(/[", ]+/).filter(Boolean);
+async function own(dir, over, heap) {
+    const code = 'require(' + JSON.stringify(at('server', 'receiver.js')) + ').start({env:process.env,over:' + JSON.stringify(over) + '}).then(s=>console.log("PORT "+s.port))';
+    const child = childProcess.spawn(process.execPath, (heap || HEAP).concat('-e', code), { env: Object.assign({ PATH: process.env.PATH }, RC.envFor(dir, Object.assign({ RECV_MIN_FREE: '0', RECV_TILES: 'off' }, TOKENS))), stdio: ['ignore', 'pipe', 'ignore'] });
     let out = '', gone = null;
     child.stdout.on('data', (d) => { out += d; });
     child.on('exit', (c, s) => { gone = s || String(c); });
-    for (let i = 0; i < 600 && !/PORT \d+/.test(out) && !gone; i++) await sleep(100);
-    const srv = { port: Number((/PORT (\d+)/.exec(out) || [])[1]) }, up = (s) => RC.upload(srv, KEY[s.meta.car], s).then((r) => r.status, (e) => e.code || 'error');
-    const two = await Promise.all([big(A, 'big-aaaa1', 32600), big(A, 'big-aaaa2', 32600)].map(up));
-    ok(two.join() === '201,201' && gone === null, '1 two bodies of 16 MiB unpacked at once: both stored, the receiver lives', two.join() + ' gone ' + gone);
-    child.kill('SIGKILL');
+    for (let i = 0; i < 1200 && !/PORT \d+/.test(out) && !gone; i++) await sleep(100);
+    return { port: Number((/PORT (\d+)/.exec(out) || [])[1]) || 1, end: () => gone, stop: () => child.kill('SIGKILL') };
+}
+const answer = (p) => p.then((r) => r, (e) => ({ status: e.code || 'error', json: null, text: '' }));
+
+async function checkTurn() {
+    const cols = Array.from({ length: 125 }, (_, i) => 'c' + i.toString(36)), line = (i) => [i * 100].concat(cols.map((_, k) => (i * 7 + k) % 90 + 100));
+    const big = (car, trip, n) => seg(car, trip, 0, { cols, rows: Array.from({ length: n }, (_, i) => line(i)) });
+    // 24 columns of numbers longer than any real one: as much text as a body may unpack to, nearly as many cells as a minute may have, and a summary that is made twice, each
+    // time out of the rows. They have to fit in two thirds of the image's heap: the rest is for the lists
+    const long = cols.slice(0, 24), full = (trip) => seg(A, trip, 0, { cols: long, rows: Array.from({ length: 36000 }, (_, i) => [i * 100].concat(long.map((_, k) => '12345678901234' + ((i * 7 + k) % 90 + 100)))) });
+    const part = HEAP.map((x) => x.replace(/(old-space-size=)(\d+)/, (_, n, mb) => n + Math.min(80, mb))), srv = await own(tmpDir(), { reportFirstMs: 1e9 }, part);
+    const two = await Promise.all(['big-aaaa1', 'big-aaaa2'].map((t) => answer(RC.upload(srv, KEY[A], full(t))).then((r) => r.status)));
+    ok(HEAP.length === 2 && two.join() === '201,201' && srv.end() === null, '1 two bodies of 16 MiB unpacked at once (' + part.join(' ') + '): both stored, the receiver lives', two.join() + ' gone ' + srv.end());
+    srv.stop();
 
     // who waits and who comes again: the store is held, so the first upload stays in its turn
     const dirQ = tmpDir(), s = await start(dirQ), real = s.store.putSegment;
@@ -116,7 +125,47 @@ async function checkTurn() {
     } else ok(false, '1 a report and a download beside an upload: one segment unpacked at any moment', 'no lib/turn.js');
     await checkRoom(s);
     await s.close();
+    await checkCells();
     await checkSlowReader(big);
+}
+
+/** One minute of very many cells: a small file, all within the format's own bounds, whose rows alone would fill the server's heap. */
+async function checkCells() {
+    const names = (n) => ['speed_kmh'].concat(Array.from({ length: n - 4 }, (_, i) => 'c' + i.toString(36)));
+    const minute = (trip, q, rows, width, o) => seg(A, trip, q, Object.assign({ cols: names(width), final: false, rows: Array.from({ length: rows }, (_, i) => [q * 60000 + Math.floor(i * 59900 / rows)].concat(names(width).map((_, k) => (k ? '123' : '0.0')))) }, o));
+    // the bound itself: rows x columns; what the format refuses already is said as before, and a car's fullest minute is far below
+    const says = (rows, width) => { const p = (T.parseWhole || F.parseSegment)(zlib.gunzipSync(minute('trip-cells0', 0, rows, width).gz), { maxBytes: 16 * MiB }); return p.ok ? p.rows.length * p.cols.length : p.error; };
+    is([says(600, 128), says(10000, 100), says(10001, 100), says(36000, 27), says(36000, 28), says(36001, 28), says(9000, 129)], [76800, 1000000, 'too_big', 972000, 'too_big', 'too_many_rows', 'too_many_cols'],
+        '1 a minute may have a million cells; more rows or columns than the format has are refused by their own name');
+    // three sent by a car, one after the other, as it sends them
+    const dir = tmpDir(), srv = await own(dir, { reportFirstMs: 1e9 }), got = [];
+    for (let q = 0; q < 3; q++) { const r = await answer(RC.upload(srv, KEY[A], minute('trip-cells1', q, 36000, 110))); got.push([r.status, r.json, r.json ? carDoes(r) : null]); }
+    const no = [422, { ok: false, error: 'bad_csv', retry: 'never', detail: 'too_big' }, 'never'];
+    is([got, srv.end()], [[no, no, no], null], '1 three minutes of 4 million cells by a car\'s key, under the image\'s heap: refused for good, the receiver lives');
+    is([(await answer(RC.upload(srv, KEY[A], seg(A, 'trip-cells2', 0, {})))).status, tripsOf(dir, A)], [201, ['trip-cells2']], '1 ... and its next trip is taken');
+    srv.stop();
+
+    // such minutes on the disk, as the receivers before took them: with their summaries, and without (they are made again at a start)
+    const old = tmpDir(), plain = (trip) => seg(A, trip, 2, { off: T0 - HOUR }), bytes = new Map(), segDir = (trip) => path.join(old, 'cars', A, 'trips', trip, 'seg');
+    for (const trip of ['trip-cells3', 'trip-cells4']) {
+        fs.mkdirSync(segDir(trip), { recursive: true });
+        for (const g of [0, 1].map((q) => minute(trip, q, 36000, 110, { off: T0 - HOUR })).concat(plain(trip))) {
+            const base = path.join(segDir(trip), '00000' + g.meta.seq), p = F.parseSegment(zlib.gunzipSync(g.gz), { maxBytes: 16 * MiB });
+            fs.writeFileSync(base + '.csv.gz', g.gz);
+            bytes.set(base + '.csv.gz', g.sha);
+            if (trip === 'trip-cells3') fs.writeFileSync(base + '.json', JSON.stringify(T.segSummary(p, { seq: g.meta.seq, variant: null, sha: g.sha, bytes: g.gz.length, received: T0 })));
+        }
+    }
+    const s2 = await own(old, { reportFirstMs: 100, reportSweepMs: 200 }), report = path.join(old, 'reports', A, 'trip-cells3.json');
+    for (let i = 0; i < 600 && !s2.end() && !fs.existsSync(report); i++) await sleep(100);
+    await sleep(1000);
+    is([s2.port > 1, s2.end(), fs.existsSync(report), tripsOf(old, A)], [true, null, true, ['trip-cells3', 'trip-cells4']], '1 such minutes that lie there, with summaries and without: the receiver starts, makes the report, and lives');
+    const pages = [], sizes = [];
+    for (const p of ['/ui/api/trips', '/ui/api/keep', '/ui/api/trip?car=' + A + '&trip=trip-cells3', '/ui/api/trip?car=' + A + '&trip=trip-cells4', '/t/' + A + '/trip-cells3?old=1']) pages.push((await answer(RC.get(s2, p))).status);
+    for (const t of ['trip-cells3', 'trip-cells4']) { const r = await answer(RC.get(s2, '/t/' + A + '/' + t + '.csv')); pages.push(r.status); sizes.push(r.text.split('\n').length - 2); }
+    is([pages, sizes[0], s2.end()], [[200, 200, 200, 200, 200, 200, 200], 72020, null], '1 ... every page comes, and the table has all rows of those minutes');
+    is(Array.from(bytes).filter(([f, sha]) => { try { return RC.shaHex(fs.readFileSync(f)) !== sha; } catch (e) { return true; } }).length, 0, '1 ... and each minute lies there as it was');
+    s2.stop();
 }
 
 /** One bound for all that takes much memory: a minute that somebody unpacks, a minute of a download, the heavy answers, «Данные» among them. */
@@ -450,7 +499,7 @@ async function checkPairing() {
 
 async function main() {
     const t0 = Date.now();
-    const watchdog = setTimeout(() => { console.log('FAIL one_car_check did not finish in 300 s'); process.exit(1); }, 300000);
+    const watchdog = setTimeout(() => { console.log('FAIL one_car_check did not finish in 600 s'); process.exit(1); }, 600000);
     watchdog.unref();
     try {
         for (const f of [checkTurn, checkSpace, checkPrune, checkClock, checkPairing]) {
