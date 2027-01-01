@@ -141,6 +141,16 @@ async function checkRoom(s) {
     made.go();
     is([await keep, await one], [200, 200], '1 ... and each is given');
     s.store.getTrip = real;
+    // «Данные» counts every file of the server, seconds on a big one: the other pages do not wait for that
+    const Files = require(at('server', 'lib', 'keep_map.js')), own = Files.own, files = hold();
+    Files.own = async (...a) => { await files.p; return own(...a); };
+    const two = [page(KEEP), page(KEEP)];
+    await sleep(2000);
+    const other = page('/ui/api/trips');
+    is(await now(other), 'goes on', '1 «Данные», asked twice, counts the files: another page is made meanwhile');
+    files.go();
+    is([await two[0], await two[1], await other], [200, 200, 200], '1 ... and «Данные» comes when they are counted');
+    Files.own = own;
     // a minute far longer than a car's: nothing beside it, and nobody who came later before it
     const res = new (require('events').EventEmitter)(), last = hold(), order = [];
     await Turn.memory.take(res);

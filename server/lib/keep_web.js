@@ -155,9 +155,8 @@ async function make(ctx) {
     }
 
     async function state(req, res) {
-        // (the look needs a place in memory of its own: it is waited for before this answer takes one)
+        // (the look has a place in memory of its own, and counting thousands of files takes seconds: this answer takes its place after both, and holds up nobody meanwhile)
         const look = await unread();
-        if (!(await memory.take(res))) return undefined;
         const o = await count(), n = o.n, cars = new Map(o.cars.map((c) => [c, { car: c, trips: 0, keys: 0 }]));
         const of = (c) => { if (!cars.has(c)) cars.set(c, { car: c, trips: 0, keys: 0 }); return cars.get(c); };
         store.index.forEach((x) => { of(x.car).trips++; });
@@ -168,10 +167,12 @@ async function make(ctx) {
             const st = await fsp.lstat(path.join(root, rel)).catch(() => null), s = Map1.sideOf(rel);
             if (st && st.isFile()) copies.push({ path: rel, name: Words.titleOf(rel, when), day: day.format(Bad.since(st)), out: s.side !== 'in' });
         }
-        const last = await Job.last(root), names = { unknown: Words.titles(o.unknown, when), aside: Words.titles(o.aside, when), kept: Words.titles(o.unread, when), left: Words.titles(last ? last.left : [], when) };
+        const last = await Job.last(root), left = await counting(), waiting = await Map1.waiting(root), free = await room();
+        if (!(await memory.take(res))) return undefined;
+        const names = { unknown: Words.titles(o.unknown, when), aside: Words.titles(o.aside, when), kept: Words.titles(o.unread, when), left: Words.titles(last ? last.left : [], when) };
         return json(res, 200, {
-            names, counting: await counting(), n, bytes: n.bytes, cars: Array.from(cars.values()), phones: obj(phones) && Array.isArray(phones.phones) ? phones.phones.length : 0, empty: !o.list.length, why: o.list, unknown: o.unknown, aside: o.aside, copies, older: Words.titles(o.older, when), logs: { mb: Math.round(cfg.logsMaxBytes / 1048576), n: cfg.logsKeep }, kept: o.unread, unread: look, waiting: await Map1.waiting(root), last,
-            connected: { telegram: obj(chat) && chat.chat_id !== null && chat.chat_id !== undefined, bmw: obj(bmw) && bmw.state === 'on' }, room: await room(), busy, broke
+            names, counting: left, n, bytes: n.bytes, cars: Array.from(cars.values()), phones: obj(phones) && Array.isArray(phones.phones) ? phones.phones.length : 0, empty: !o.list.length, why: o.list, unknown: o.unknown, aside: o.aside, copies, older: Words.titles(o.older, when), logs: { mb: Math.round(cfg.logsMaxBytes / 1048576), n: cfg.logsKeep }, kept: o.unread, unread: look, waiting, last,
+            connected: { telegram: obj(chat) && chat.chat_id !== null && chat.chat_id !== undefined, bmw: obj(bmw) && bmw.state === 'on' }, room: free, busy, broke
         });
     }
 
