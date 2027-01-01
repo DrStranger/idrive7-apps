@@ -13,6 +13,7 @@
  *
  * Whoever unpacks has a place of the room that the heavy answers share too (`memory`, turns.js): a minute of an upload or a recount, a minute of a download, a big list
  * that «Данные» looks through: one of them at any moment, and one heavy answer beside it. A minute that is parsed from more than BIG (a car's own has 1 MB) has the room for itself.
+ * RaceBox's work (racebox_web.js serial) holds a place from its start to its end (`hold`), and reads its minutes piece by piece (trips.js eachPart).
  */
 const { Turns } = require('./turns');
 

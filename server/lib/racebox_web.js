@@ -45,6 +45,7 @@ const R = require('./racebox');
 const { HELP } = require('./help');
 const Y = require('./racebox_sync');
 const M = require('./racebox_merge');
+const { memory } = require('./turn');
 const U = require('./racebox_upload');
 
 const LOG_FIELDS = ['rb_id', 'q', 'boots', 'samples', 'hz', 'matched', 'left'];
@@ -95,9 +96,9 @@ async function make(ctx) {
 
     if (REFUSED.length) log.warn('racebox_log', { msg: 'refused log fields: ' + REFUSED.join(',') });
 
-    /** Runs fn after the work before it (parse, match): -> its promise. */
+    /** Runs fn after the work before it (parse, match, a merged file), with a place of the one room for what takes memory: -> its promise. */
     function serial(fn) {
-        const p = chain.then(fn, fn);
+        const held = () => memory.hold(fn), p = chain.then(held, held);
         chain = p.catch(() => {});
         return p;
     }

@@ -327,7 +327,7 @@ while it has a lease, a server and an open trip, whatever its upload state. It i
 | camera marks | 16 KiB and 50 marks a request; 2 000 waiting for the owner, 200 of a car beyond that (`marks_full`) |
 | the car's fault memory | 64 KiB, 128 units and 1000 entries a reading; 30 new readings in 10 minutes a car; 1500 entries kept |
 | all cars | 32 uploads in flight |
-| unpacking | one body at a time, the segments that a report or a download reads again included, and one big answer beside it (else two, `lib/turn.js` `memory`); 2 of a car and 8 of all cars there or waiting, then 503 `busy` |
+| unpacking | one body at a time, the segments that a report or a download reads again included, and one big answer or the work on a RaceBox file beside it (else two of these, `lib/turn.js` `memory`); 2 of a car and 8 of all cars there or waiting, then 503 `busy` |
 | the space | `RECV_MAX_BYTES` for all; with several cars that have a key and something here the last tenth is not for one that has used more than its equal part while another has some of its own left; below 90 % nobody is refused, and one alone has all of it (since 0.50.0) |
 | a segment's summary | a bucket a second up to 16384 buckets x columns (a car's minute has 7500 at most), longer buckets above; 2000 GPS points of each source |
 | dashboards | 30 a car, 12 of them sent, 20 older versions each; a document 64 KiB, its form 96 KiB (server/DASH.md) |

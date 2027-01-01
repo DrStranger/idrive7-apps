@@ -17,7 +17,7 @@
 const zlib = require('zlib');
 const util = require('util');
 const F = require('./format');
-const { unpacking, downloads, big } = require('./turn');
+const { unpacking, downloads, big, roomy } = require('./turn');
 const Seg = require('./seg_read');
 const S = require('./shape');
 
@@ -606,6 +606,21 @@ async function eachPiece(t, openGz, unzipMax, textOf, send) {
 }
 
 /**
+ * The same for the work on a RaceBox file (racebox_merge.js), which writes to the disk and waits for no reader: fn(piece, entry, off, first) per piece, and its promise
+ * is waited for; false ends it. A minute's place for each segment (turn.js). One that can no longer be read or parsed is skipped, as in eachSegment().
+ * -> false when it was stopped, else true.
+ */
+async function eachPart(t, readGz, unzipMax, fn) {
+    for (let i = 0; i < t.segs.length; i++) {
+        const e = t.segs[i], off = offFor(t.segs, i), gz = await Promise.resolve(e.seq).then(readGz).catch(() => null);
+        let first = true;
+        const go = (p) => { const f = first; first = false; return fn(p, e, off, f); };
+        if (gz && !(await roomy(async () => !(await Seg.whole(gz, unzipMax)) || Seg.pieces(gz, unzipMax, go)))) return false;
+    }
+    return true;
+}
+
+/**
  * The merged CSV of a trip: header utc_ms,time,mono_ms,fresh, then every format-1 column in order, then the trip's
  * later (unknown) columns sorted by name. utc_ms is back-filled (offFor); time is the local time in RECV_TZ; 'fresh'
  * is the car's mask, re-numbered for this header when a segment's own header differs. excel: ';' separators, decimal
@@ -698,5 +713,5 @@ async function writeGpx(res, t, openGz, opts) {
 
 module.exports = {
     segSummary, emptyTrip, tripMerge, tripVariant, offFor, missing, tripView, listView, bootSpans, tripSound, segSound, heldBy, NAMES_MAX, namesOf, fitNames, copies, tzClock, haversine,
-    validLatLon, writeCsv, writeGpx, eachSegment, parseSeg, GG_N, GG_RANGE, write
+    validLatLon, writeCsv, writeGpx, eachSegment, eachPart, parseSeg, GG_N, GG_RANGE, write
 };

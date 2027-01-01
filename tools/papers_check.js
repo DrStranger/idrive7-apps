@@ -1428,6 +1428,22 @@ async function checkYears() {
     is(heap().length, 4, '10 ... ten years later too, when the bridge has forgotten them');
     await RC.formPost(srv, '/papers/delete', { id: n + '-1' });
     is([heap(), (await list()).length], [[], 0], '10 ... he deletes it: it goes, and the words about it');
+    // a correction that he typed in the phone's app (no page), and the bridge could not do it
+    const paper = job({ result: [fuel()], at: NOW });
+    await look();
+    const sent = 'ab'.repeat(16), hand = file('tg', 'in', 'up', sent + '.json'), typed2 = (o) => { const k = job(Object.assign({ state: 'failed', of: paper, k: 1, u: [], up: sent, note: 'итого 7000', at: NOW }, o)); return k; };
+    fs.mkdirSync(path.dirname(hand), { recursive: true });
+    fs.writeFileSync(hand, JSON.stringify({ v: 1, id: sent, at: NOW, of: paper, k: 1, note: 'итого 7000', pages: [] }));
+    await again();
+    const app = typed2({ why: 'tries' });
+    for (let i = 0; i < 2; i++) { await look(); await sweep(); }
+    const lies = readJ(file('papers', 'unread', app + '.json')), seenApp = (await list()).find((y) => y.said);
+    is([heap(), lies && [lies.note, lies.up, lies.said], exists(hand), seenApp && seenApp.note], [[app + '.json'], ['итого 7000', sent, true], false, 'итого 7000'], '10 words typed in the app that came to nothing lie there too, and only then the hand-over goes');
+    await RC.formPost(srv, '/papers/delete', { id: app + '-1' });
+    await again();
+    await sweep();
+    is([heap(), index().papers.length], [[], 1], '10 ... he deletes them: they do not come back, and the paper stays');
+    await RC.formPost(srv, '/papers/delete', { id: paper + '-1' });
     const late = job({ state: 'failed', why: 'tries', at: NOW });
     await look();
     const was = heap();

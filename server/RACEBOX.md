@@ -57,7 +57,9 @@ Limits: 40 MiB a file (Caddy lets `/racebox/upload` through up to 50 MB, every o
 README has the same `location`), 4 h of samples (more is cut, with a warning), lines of 4 KiB, 200 lines of extended
 header, 300 files a car. Measured (`racebox_check` §5): a 4 h session at 25 Hz (37 MB CSV) with a 4 h trip, by a receiver
 under a 96 MB heap: upload and match 2.8 s, the merged CSV 2.0 s (47 MB), the process at most ~200 MB (its container
-has 256 MB). Parse, match and the making of a merged file run one at a time (`serial`); a merged file is written to
+has 256 MB). Parse, match and the making of a merged file run one at a time (`serial`), each with one of the two
+places of the server's room for what takes memory (`lib/turn.js` `memory`, KEEP.md): one page or one minute of a trip
+beside it, no more. The trip's minutes are read piece by piece (`trips.js eachPart`). A merged file is written to
 `racebox/tmp` first and sent from there outside the queue, so a slow or stalled download holds nothing but its file
 (and its socket goes after 2 min without reading). The upload itself must arrive within the receiver's
 `requestTimeout` (120 s, for every request): 40 MiB needs ~3 Mbit/s; from a phone on a slow uplink, use Wi-Fi.

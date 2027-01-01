@@ -397,9 +397,11 @@ function make(o) {
             if (j.state === 'new') continue;
             // read is not filed yet: ours go when the records stand on the disk
             if (j.state === 'read' && !j.say && !(await o.settled(j))) continue;
-            // it could not be read, and the phone has forgotten it: its pages are put aside first, until he deletes them
+            // it could not be read, and the phone has forgotten it: its pages and his words are put aside first, until he deletes them
             if (j.state === 'failed' && !j.say && j.why !== 'del' && !(await o.gone()).has(j.n)) {
-                try { await rs.upAside(j.n, { up: j.up, at: mine.at, why: j.why, note: mine.aloud ? null : j.note, of: j.fix ? j.root : null }); } catch (e) {
+                const info = { up: j.up, at: mine.at, why: j.why, note: mine.aloud ? null : j.note, of: j.fix ? j.root : null };
+                // (a correction that he typed has no page: his words lie there alone then, as those from the chat do)
+                try { if (!(await rs.upAside(j.n, info)) && info.note) await rs.saidAside(j.n, Object.assign(info, { said: true })); } catch (e) {
                     log.warn('report_papers', { kind: 'upload', result: 'error', reason: codeOf(e) });
                     continue;                                            // the hand-over stays where it is
                 }

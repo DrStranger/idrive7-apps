@@ -302,7 +302,7 @@ site; nothing in Telegram tells of them), read what is remembered of him and cha
 «Отключить» ends the key at once; what the phone handed over before is still read.
 
 On the disk (`lib/report_uploads.js`, `lib/report_store.js`): `tg/in/up/<id>-<i>.<jpg|pdf>` and, written last by «send», the manifest `tg/in/up/<id>.json`; the bridge
-only reads there. The receiver removes both once the paper is filed, or has failed and its pages lie in `papers/unread`, after it wrote the id into `papers/uploads.json`. More: PAPERS.md «From the app».
+only reads there. The receiver removes both once the paper is filed, or has failed and its pages, or the words of a typed correction, lie in `papers/unread`, after it wrote the id into `papers/uploads.json`. More: PAPERS.md «From the app».
 
 ## The table of the car's state
 

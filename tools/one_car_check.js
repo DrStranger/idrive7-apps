@@ -161,23 +161,61 @@ async function checkRoom(s) {
     last.go();
     await Promise.all([alone, after]);
     is([order, Turn.big(zlib.gzipSync(Buffer.alloc(3 * MiB))), Turn.big(Buffer.alloc(5))], [[0, 'page'], false, false], '1 a minute of more than 4 MiB has the room for itself');
-    // all of it at once: downloads, pages with «Данные», the recount, uploads
-    const cols = Array.from({ length: 60 }, (_, i) => 'c' + i.toString(36));
-    for (let i = 0; i < 6; i++) await send(s, B, 'mix-aaaa1', i, { cols, final: i === 5, rows: Array.from({ length: 2500 }, (_, j) => [1000 + i * 60000 + j * 20].concat(cols.map((_, k) => (j * 7 + k) % 90 + 100))) });
+    // a RaceBox session over a trip: its work has a place from its start to its end, and the trip's minutes are read beside it
+    const cols = ['speed_kmh', 'rpm'].concat(Array.from({ length: 59 }, (_, i) => 'c' + i.toString(36))), t0 = NOW - HOUR + 1000;
+    for (let i = 0; i < 6; i++) await send(s, B, 'mix-aaaa1', i, { cols, final: i === 5, rows: Array.from({ length: 2500 }, (_, j) => [1000 + i * 60000 + j * 20].concat(cols.map((_, k) => (k ? (j * 7 + k) % 90 + 100 : '0.0')))) });
     NOW += HOUR;
+    const Rb = require(at('server', 'lib', 'racebox.js')), edge = '----rb', session = 'Record,Time,Latitude,Longitude,Altitude,Speed,GForceX,GForceY,GForceZ\n' + Array.from({ length: 7500 }, (_, i) => (i + 1) + ',' + new Date(t0 + i * 40).toISOString() + ',1.5000000,2.0000000,12.0,0.00,0.010,0.020,1.000').join('\n') + '\n';
+    const form = (h, v) => '--' + edge + '\r\nContent-Disposition: form-data; ' + h + '\r\n\r\n' + v + '\r\n', owner = await RC.sessionOf(s), his = { cookie: owner.cookie, 'x-csrf-token': owner.csrf, 'sec-fetch-site': 'same-origin' };
+    const sent = await RC.request(s, { method: 'POST', path: '/racebox/upload', body: form('name="car"', B) + form('name="file"; filename="a.csv"', session) + '--' + edge + '--\r\n', headers: Object.assign({ 'content-type': 'multipart/form-data; boundary=' + edge }, his) });
+    const RB = String(sent.headers.location).split('?')[0], parse = Rb.parse, reads = hold(), whole = hold();
+    let reading = 0;
+    Rb.parse = async (...a) => { reading++; await reads.p; return parse(...a); };
+    s.store.getTrip = async function (c, t) { await whole.p; return real.call(this, c, t); };
+    const merged = RC.get(s, RB + '.csv');
+    for (let i = 0; i < 100 && !reading; i++) await sleep(20);
+    const first = page(TRIP);
+    await sleep(300);
+    const second = page(KEEP);
+    is([reading, await now(second), await now(first)], [1, 'waits', 'waits'], '1 while a RaceBox file is made and one page, the next page waits');
+    // ... a minute that wants the whole room stands back until the RaceBox file is done, and keeps nobody else: for the file needs minutes itself
+    const fat = hold();
+    let fatIn = null;
+    const fatDone = Turn.unpacking.run(async () => { fatIn = Turn.memory.free; await fat.p; }, true);
+    whole.go();
+    is([await first, await second, fatIn], [200, 200, null], '1 ... then it comes, and a minute that wants the whole room waits for the RaceBox file');
+    s.store.getTrip = real;
+    const plain = Turn.downloads.take(), third = (async () => { await sleep(300); return page(KEEP); })();
+    is([await now(plain), await now(third)], ['goes on', 'waits'], '1 ... a plain minute goes on beside it, and the page after that one');
+    Turn.downloads.give();
+    is([await now(third), reading], ['goes on', 1], '1 ... the page comes');
+    reads.go();
+    const file1 = await Promise.race([merged, sleep(60000)]), line1 = file1 ? file1.text.split('\n') : [];
+    is([file1 && file1.status, line1.length, /,0\.0,1\d\d$/.test(line1[5000])], [200, 7502, true], '1 ... the RaceBox file comes whole, with the car\'s numbers out of its minutes');
+    Rb.parse = parse;
+    const later = page(KEEP);
+    is([await now(later), fatIn], ['waits', 0], '1 ... and now that minute has the room for itself');
+    fat.go();
+    await fatDone;
+    is([await later, Turn.memory.free, Turn.memory.held], [200, 2, false], '1 ... and every place is given back');
+    // all of it at once: downloads, RaceBox files, an export, pages with «Данные», the recount, uploads
     const Fm = require(at('server', 'lib', 'format.js')), was = { parse: Fm.parseSegment, whole: Seg.whole, pieces: Seg.pieces }, room = Turn.memory || { busy: false, free: 2 };
-    let minutes = 0, most = 0, loose = 0, n = 0;
+    let minutes = 0, most = 0, loose = 0, n = 0, files1 = 0, alone1 = 0;
+    Rb.parse = async (...a) => { files1++; if (!room.held) alone1++; return parse(...a); };
     const seen = (fn) => async function (...a) { minutes++; most = Math.max(most, minutes); if (!room.busy) loose++; try { return await fn.apply(this, a); } finally { minutes--; } };
     Fm.parseSegment = function (...a) { if (!room.busy) loose++; n++; return was.parse.apply(this, a); };
     Seg.whole = seen(was.whole);
     Seg.pieces = seen(was.pieces);
     const pages = [KEEP, '/ui/api/trips', '/ui/api/papers', '/ui/api/car?car=' + B, '/ui/api/trip?car=' + B + '&trip=mix-aaaa1', '/ui/api/records'], ends = [];
-    const lanes = Array.from({ length: 20 }, async (_, i) => { for (let k = 0; k < 4; k++) ends.push(await page(i < 8 ? '/t/' + B + '/mix-aaaa1.csv' + (i % 2 ? '?excel=1' : '') : pages[(i + k) % pages.length])); });
+    const out1 = async () => { const r = await RC.request(s, { method: 'POST', path: '/ui/api/keep/export', body: JSON.stringify({ pass: RC.PASS, keys: false }), headers: Object.assign({ 'content-type': 'application/json' }, his) }); return r.status === 200 ? page(r.json.path) : r.status; };
+    const lanes = Array.from({ length: 20 }, async (_, i) => { for (let k = 0; k < 4; k++) ends.push(await (i === 19 ? out1() : page(i < 5 ? '/t/' + B + '/mix-aaaa1.csv' + (i % 2 ? '?excel=1' : '') : i < 10 ? RB + ['.csv', '.vbo', '.csv?f=openlap'][i % 3] : pages[(i + k) % pages.length]))); });
     const all = Promise.all(lanes.concat(s.sweep(3), send(s, A, 'mix-bbbb1', 0).then((r) => ends.push(r.status))));
     const over = await Promise.race([all.then(() => true), sleep(120000).then(() => false)]);
     Fm.parseSegment = was.parse;
+    Rb.parse = parse;
     Object.assign(Seg, { whole: was.whole, pieces: was.pieces });
-    is([over, ends.length, ends.filter((x) => x !== 200 && x !== 201)], [true, 81, []], '1 twenty at once, downloads and pages with «Данные», beside a recount and an upload: each gets its answer');
+    is([over, ends.length, ends.filter((x) => x !== 200 && x !== 201)], [true, 81, []], '1 twenty at once, downloads, RaceBox files, an export and pages with «Данные», beside a recount and an upload: each gets its answer');
+    is([files1, alone1], [20, 0], '1 ... each RaceBox file is made with a place of its own in the room');
     ok(n >= 7 && most === 1 && loose === 0 && room.free === 2 && !room.busy, '1 ... one minute unpacked at any moment, each with its place in the room, and every place is given back', [n, most, loose, room.free, room.busy]);
 }
 
