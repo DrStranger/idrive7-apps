@@ -729,7 +729,7 @@ const APP = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps', 'cat_clusters', '
     /* ---------------- 21 the language of the labels ---------------- */
     await part('21 the labels', async () => {
         const L = PT.L, rec = kitReq('record'), Pics = require(path.join(SHARED, 'simple_pics.js')), HW = require(path.join(SHARED, 'hud_words.js')), i18n = kitReq('i18n'), apps = path.join(ROOT, 'apps', 'cat_clusters'), seen = [], small = Pics.prototype.small, big = Pics.prototype.big;
-        const file = (t, n) => { const f = path.join(apps, t, n + '.json'); return fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : {}; }, memo = {}, of = (t, n) => memo[t + n] || (memo[t + n] = file(t, n));
+        const mute = new Set(); const file = (t, n) => { const f = path.join(apps, t, n + '.json'); return fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : {}; }, memo = {}, of = (t, n) => memo[t + n] || (memo[t + n] = file(t, n));
         /** The file a picture came from: the first of its names that has that size. */
         const from = (t, list, size) => list.find((n) => { const p = of(t, n)[size]; return p && (p.z || p.m); });
         Pics.prototype.small = function (t, n, o) { seen.push({ t, n, size: 'small' }); return small.call(this, t, n, o); }; Pics.prototype.big = function (t, n, o) { seen.push({ t, n, size: 'big' }); return big.call(this, t, n, o); };
@@ -740,14 +740,14 @@ const APP = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps', 'cat_clusters', '
                 i18n.forceLanguage(lang); const who = ' (page ' + lang + ', labels ' + set + ')', bad = [], count = { panel: 0, hud: 0, ru: 0 };
                 const W = await world({ woc: fakeWoc({ cluster: 1, hud: 0, when: 'always' }), values: { uiLanguage: lang, labelLang: set, c_modeLook: true, camsOn: true, camsWhere: 'both' } }), want = { panel: HW.on(W.A.h) === 'ru', hud: HW.on(W.B.h) === 'ru' };
                 ok(want.panel === (set === 'auto' ? lang === 'ru' : set === 'ru') && want.hud === (set === 'ru'), '21 what the engines draw' + who, J(want));
-                const look = (where) => { seen.splice(0).forEach((q) => { const n = from(q.t, q.n, q.size), map = /(bigmap|stockmap)/.test(n || ''), ru = /\.ru$/.test(n || ''), must = map ? lang === 'ru' : want[q.t]; count[q.t]++; if (ru) count.ru++; if (n && ru !== (must && ruOf(q.t, n, q.size))) bad.push(where + ' ' + q.t + ' ' + q.size + ' ' + n); }); };
+                const look = (where) => { seen.splice(0).forEach((q) => { const n = from(q.t, q.n, q.size), map = /(bigmap|stockmap)/.test(n || ''), ru = /\.ru$/.test(n || ''), must = map ? lang === 'ru' : want[q.t]; count[q.t]++; if (ru) count.ru++; if (n && must && !ruOf(q.t, n, q.size)) mute.add(q.t + ' ' + q.size + ' ' + n); if (n && ru !== (must && ruOf(q.t, n, q.size))) bad.push(where + ' ' + q.t + ' ' + q.size + ' ' + n); }); };
                 const metres = [], tx = Recorder.prototype.text; Recorder.prototype.text = function (t) { if (/^350 ./.test(t)) metres.push(t); return tx.apply(this, arguments); };
                 const walk = async () => { for (let i = 0; i < 40; i++) { const was = W.at(); W.turn(1); await clock.tick(200); W.draw(); if (W.at() === was) break; } };
                 seen.length = 0; W.turn(-9); await walk(); look('main');
                 for (const v of [{ v: 'simpleThemes' }, { v: 'simpleThemes', set: 'inSport' }, { v: 'simpleThemes', set: 'inEco' }, { v: 'simpleModes' }, { v: 'simpleHud' }, { v: 'simpleMap' }, { v: 'simpleCams' }, { v: 'simpleMore' }]) { W.p.stack = [{ v: 'simple' }]; W.p.open(v); W.draw(); W.turn(-60); await walk(); look(v.v + (v.set || '')); }
-                W.store.set('units', 'us'); W.p.stack = [{ v: 'simple' }]; W.p.open({ v: 'simpleThemes' }); W.draw(); await walk(); look('us'); W.store.set('units', 'metric');
+                W.store.set('units', 'us'); W.p.stack = [{ v: 'simple' }]; W.p.open({ v: 'simpleThemes' }); W.draw(); await walk(); W.p.stack = [{ v: 'simple' }]; W.p.open({ v: 'simpleMore' }); W.draw(); W.to('simpleMore:units'); await W.press(); W.draw(); const miles = from('panel', seen[seen.length - 1].n, 'big'); look('us'); W.store.set('units', 'metric');
                 Recorder.prototype.text = tx;
-                ok(!bad.length && count.panel > 40 && count.hud > 20 && (want.panel || set === 'ru' || lang === 'ru' ? count.ru > 0 : !count.ru), '21 every picture, large and small, has the words that will be drawn' + who, bad.slice(0, 6).join(' // ') + ' ' + J(count));
+                ok(miles === 'simple/track+us' + (want.panel ? '.ru' : '') && !bad.length && count.panel > 40 && count.hud > 20 && (want.panel || set === 'ru' || lang === 'ru' ? count.ru > 0 : !count.ru), '21 every picture, large and small, has the words that will be drawn' + who, miles + ' ' + bad.slice(0, 6).join(' // ') + ' ' + J(count));
                 const m = want.panel ? '350 м' : '350 m'; ok(metres.length > 3 && metres.every((t) => t === m), '21 the metres of a camera too' + who, Array.from(new Set(metres)).join());
                 // the row
                 W.p.stack = [{ v: 'simple' }]; W.p.open({ v: 'simpleMore' }); W.draw(); W.to('simpleMore:labels'); W.none(); const head = said(W); await W.press(); const lines = [];
@@ -759,6 +759,11 @@ const APP = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps', 'cat_clusters', '
                 ok(!bad.length && !W.cuts.length && !PT.missing().length && !W.S.errors.length && !clock.thrown.length, '21 and the pictures follow at once, no word cut or missing' + who, bad.concat(W.cuts, PT.missing(), W.S.errors, clock.thrown).slice(0, 4).join(' // '));
             }
         } finally { Pics.prototype.small = small; Pics.prototype.big = big; i18n.forceLanguage('ru'); }
+        // the only ones with no Russian version: figures alone, or words that are the same in both; on the small maps nothing but the phone's names, too small to read
+        {
+            const none = ['auto', 'minimal', 'mview', 'shiftonly', 'sport'].map((n) => 'previews/' + n + '@480x240').concat('simple/daily@480x240').reduce((a, n) => a.concat('hud big ' + n, 'hud small ' + n), ['panel big previews/bmw_map', 'panel small previews/bmw_map', 'panel big simple/sport+sport', 'panel small simple/sport+sport', 'panel small previews/bigmap', 'panel small previews/stockmap']);
+            const now = Array.from(mute); ok(now.length === none.length && now.every((n) => none.indexOf(n) >= 0), '21 no picture lacks its Russian words', now.filter((n) => none.indexOf(n) < 0).join() + ' ' + now.length + ' of ' + none.length);
+        }
         // and what is put together is that picture: Russian words over the English one, nothing else
         const set = rec.setImage; let last = null; rec.setImage = function (id, w, h, px) { if (w > 1) last = { w, h, px: Buffer.from(px) }; return set.apply(this, arguments); };
         const one = (t, n, size) => { const P = new Pics(() => {}); last = null; P[size](t, [n], {}); P.drop(); return last; }, P0 = require(path.join(SHARED, 'previews.js')), off = [];
@@ -851,6 +856,13 @@ const APP = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps', 'cat_clusters', '
             ok(retry && W.says(off('COMFORT')), '20 his own dashboard that failed once, the themes off: its question says that they come on everywhere', J(W.was)); await then(W, mode('sport')); ok(!!W.ud.trial, '20 and yes begins its trial', J(W.lines())); await W.pass(); ok(W.keys() === 'c_inComfort c_on', '20 passed in another mode: COMFORT\'s, and no other', W.keys()); clean(W, 'his own'); done(W);
             W = await ask({ c_inSport: 'track' }, CL, OWN[2], async (o) => { const w = await mk(o); fails(w, OWN[2]); await w.wait(300); return w; }); await then(W, set('c_inSport', 'gt3')); ok(!W.ud.trial && W.says(LATE) && W.says(only('COMFORT')), '20 his own for all, SPORT gets its own meanwhile: asked anew', J(W.lines())); await W.yes(500); await W.pass(); ok(look(W) === 'true,true,track,' + OWN[2] + ',gt3,track,same', '20 and SPORT\'s is kept', look(W)); clean(W, 'his own for all'); done(W);
             W = await own({ values: diff }); W.g.choose('hud', 'h_inComfort', 'retro'); await W.wait(500); W.list(); W.to('simpleThemes:' + OWN[0]); W.none(); await W.press(500); W.was = W.p.confirm; W.lines = () => (W.p.confirm ? W.p.confirm.lines : []); W.says = (t) => W.lines().indexOf(t) >= 0; ok(!!W.was && W.says(only('COMFORT')), '20 a new one while the HUD\'s trial runs: its question names the mode', J(W.lines())); await then(W, mode('sport')); await W.pass(); ok(W.keys() === 'c_inComfort', '20 and yes: COMFORT\'s', W.keys()); done(W);
+            // «Попробовать ещё раз» under his own one's trial, as the line of state opened it: what it was begun for, as that is now
+            for (const [what, fn, all] of [['SPORT got its own since', set('c_inSport', 'gt3'), false], ['the mode is another', mode('sport'), true]]) {
+                W = await own({ values: { c_inSport: 'track' } }); W.list(); W.to('simpleThemes:' + OWN[1]); await W.press(1000); if (W.p.confirm) await W.yes(1000); const ran = !!W.ud.trial && Array.isArray(W.ud.trial.key); W.p.stack.length = 1; W.draw(); await W.hit('simple:state'); const v = W.p.top().v;
+                W.ud.broke(OWN[1], 'link'); await W.ud.io; await W.wait(500); await fn(W); await W.wait(500); W.none(); await W.hit('trial:again', 1000); const began = !!W.ud.trial, at = W.p.top().v;
+                if (all) { await W.pass(); ok(ran && v === 'ownTrial' && began && look(W) === 'true,true,' + OWN[1] + ',' + OWN[1] + ',' + OWN[1] + ',' + OWN[1] + ',same', '20 his own once more, for all of them, ' + what + ': all of them', J([ran, v, began, look(W)])); } else ok(ran && v === 'ownTrial' && !began && !W.writes.length && at === 'simpleThemes', '20 his own once more, ' + what + ': nothing is begun, its row in the list says for which one', J([ran, v, began, at, W.keys()]));
+                done(W);
+            }
         }
         // Cat Link: what is handed over is what the question said
         {
