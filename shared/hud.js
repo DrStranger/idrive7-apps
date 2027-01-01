@@ -1108,7 +1108,7 @@ class HudApp {
                 if (typeof this.ownDash.picked === 'function') this._guard('own dashboard', () => this.ownDash.picked(key));
             }
             if (PLACE_KEYS.indexOf(key) >= 0) { if (!this.placeHold) this._guard('place', () => this._place()); }
-            else if (LIVE_KEYS.indexOf(key) >= 0) this.widgets.forEach((x) => { x.last = null; x.nextCheck = 0; });
+            else if (LIVE_KEYS.indexOf(key) >= 0) this.widgets.forEach((x) => { x.last = null; if (key === 'labelLang') x.nextCheck = 0; });
             else if (key === 'autoStart') { /* read by main.js at the next start only */ }
             else if (typeof key === 'string' && key.indexOf('cams') === 0) { /* 0.33.0: the cameras' model reads them (cams_show.js): no rebuild */ }
             else if (key === 'stockEdge' || key === 'stockSmooth') { if (this.stock) this.stock.moved(); }      // 0.41.0: the outline moves (0.44.0: the map is enlarged smoothly or not), nothing is made anew

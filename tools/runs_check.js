@@ -746,7 +746,8 @@ function rubbish() {
     const n1 = Runs.noteRu({ k: '0-100', t: 4.93, q: 'ok', best: 'new', prev: 5.02, bucket: 'sport' });
     const n2 = Runs.noteRu({ k: '80-120', t: 12.3, q: 'ok', best: 'no', prev: 11.97, bucket: 'eco' });
     const n3 = Runs.noteRu({ k: '0-60mph', t: 5.1, q: 'ok', best: 'first', prev: null, bucket: 'other' });
-    ok(J(n1) === J({ kind: 'run', red: false, tone: 'record', head: 'РАЗГОН 0-100', title: '4,93 с', sub: 'Рекорд в SPORT · было 5,02 с' }) &&
+    ok(J(n1) === J({ kind: 'run', red: false, tone: 'record', head: 'РАЗГОН 0-100', title: '4,93 с', sub: 'Рекорд в SPORT · было 5,02 с',
+        en: { head: '0-100 RUN', title: '4.93 s', sub: 'New best in SPORT · was 5.02 s' } }) &&
         n2.title === '12,3 с' && n2.sub === 'Лучший в ECO PRO: 12,0 с' && n2.tone === 'run' && n2.head === 'РАЗГОН 80-120' &&
         n3.sub === 'Первый замер' && n3.head === 'РАЗГОН 0-60 MPH' && n3.tone === 'run' &&
         Runs.hudText({ k: '0-100', t: 4.93, q: 'ok', best: 'no', prev: 4.81 }) === '0-100 4.93 · BEST 4.81',

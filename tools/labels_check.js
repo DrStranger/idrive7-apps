@@ -326,6 +326,10 @@ const again = async (h, ms) => { h.widgets.forEach((x) => { x.last = null; x.nex
         const words = (r, l) => r.length > 3 && !r.some((s) => wrong(s, l)), same = (a, b) => a.filter((s) => /[A-ZА-Я]{3}/.test(s)).sort().join() === b.filter((s) => /[A-ZА-Я]{3}/.test(s)).sort().join();
         ok(words(turns[0], 'ru') && words(turns[1], 'en') && words(turns[2], 'ru') && same(first, turns[3]) && !builds && !made, '5 ' + target + ', the page in ' + page + ': a press changes the words within 0.3 s, nothing built, no layer made; back to "as the page": as it was',
             J([builds, made, turns.map((r) => r.slice(0, 6)), first.slice(0, 6)]));
+        // ... and no other setting's press got quicker with it: a warning limit is looked at when its turn comes, as before
+        const due = () => J(Array.from(h.widgets.values()).map((x) => x.nextCheck)), d0 = due();
+        E.store.set('warnCoolant', 117);
+        ok(d0 === due() && d0.length > 20, '5 ' + target + ', the page in ' + page + ': the other live settings are taken up when they were');
         // the themes off and on, a theme for a drive mode
         const p = hud ? 'h_' : 'c_';
         await E.set(SETTING, 'ru', 300); await E.set(p + 'on', false, 500); await E.set(SETTING, 'en', 300);

@@ -220,7 +220,8 @@ async function checkControl() {
     await settle(60100); ok(b.rec.reads === 1, '2: after the minute: read once, the number still listed');
     await settle(8100); b.cc(ccMsg(0)); b.cc(ccMsg(12)); ok(b.rec.reads === 1, '2: no name came: not asked again');
     const c = alertsWith({ enabled: () => false }); c.t0 = Date.now() - 61000; c.cc(ccMsg(7)); ok(c.rec.reads === 0, '2: the setting off: the cluster is not asked for names');
-    ok(same(BmwAlerts.ccNote(40, null, 0), { kind: 'cc', red: false, head: 'CHECK CONTROL', title: 'Сообщение BMW №40', sub: 'Подробности в iDrive: Мой автомобиль' })
+    ok(same(BmwAlerts.ccNote(40, null, 0), { kind: 'cc', red: false, head: 'CHECK CONTROL', title: 'Сообщение BMW №40', sub: 'Подробности в iDrive: Мой автомобиль',
+        en: { title: 'BMW message No. 40', sub: 'Details in iDrive: My vehicle' } })
         && same(BmwAlerts.ccNote(null, { name: 'Давление в шинах', red: false }, 2).sub, 'Подробности в iDrive: Мой автомобиль · ещё 2')
         && BmwAlerts.ccNote(null, null, 0).title === 'Сообщение BMW', '2: ccNote: a number without a name, a name without a number (no made-up number)');
     a.stop(); b.stop(); c.stop();
