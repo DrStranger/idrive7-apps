@@ -17,7 +17,7 @@ const RU = {
     // where a thing shows
     'Dials and HUD': 'Приборы и HUD', 'Only the dials': 'Только приборы', 'Only the HUD': 'Только HUD', 'Nowhere': 'Нигде',
     'dials and HUD': 'приборы и HUD', 'the dials': 'приборы', 'is off': 'выключена', 'are off': 'выключены', 'no link': 'нет связи',
-    'The phone\'s map on both displays': 'Карта с телефона на обоих экранах', 'The HUD keeps its layout': 'На HUD останется раскладка', 'The themes go without a map': 'На приборах темы без карты', 'The map is on the phone only': 'Карта только на телефоне',
+    'The phone\'s map on both displays': 'Карта с телефона на обоих экранах', 'The HUD keeps its layout': 'На HUD останется раскладка', 'The themes go without a map': 'На приборах темы без карты', 'The map is on the phone only': 'Карта только на телефоне', 'You chose both displays': 'Вы выбрали оба экрана',
     'The sign and the metres on both displays': 'Знак и метры на обоих экранах', 'Nothing will show on the HUD': 'На HUD ничего не появится', 'Nothing will show on the dials': 'На приборах ничего не появится', 'No warning of cameras': 'О камерах не предупреждать',
     'No map from the phone': 'Нет карты телефона', 'The dials and the HUD work without it': 'Приборы и HUD работают без неё', 'Not back by itself? Connect the phone again': 'Не вернулась сама? Переподключите телефон', '{0} m': '{0} м',
     // the line of state

@@ -156,12 +156,14 @@ module.exports = (X) => {
     /* ---------------- «Карта телефона», «Камеры» ---------------- */
     const placeRow = (kind, w, is, o) => Object.assign({ key: w, label: L(X.WHERE[w]), on: is, two: true, thumb: (cv, x, y, tw, th, bg) => scene.pair(cv, kind, on(w), x, y, tw, th, bg) }, o);
     function mapRows(p, v) {
-        const m = X.mapNow(p), M = p.mapPage, cur = m.known ? X.where(m) : null, note = M && p.woc ? M.showNote(p) : L('no link to Maps on cluster'), ln = M ? M.cardLine(p) : null;
+        const m = X.mapNow(p), M = p.mapPage, cur = m.known ? X.where(m) : null, note = M && p.woc ? M.showNote(p) : L('no link to Maps on cluster'), s = X.mapSeen(p, m), none = X.noWindow(p);
         const rows = PLACES.map((w) => {
             const is = w === cur, bmw = is && m.bmw, said = v.showWhy && v.tried === w ? v.showWhy.text : '';
-            const foot = said || note ? [X.cap(X.said(said || note)), C.amber] : bmw ? [L('Press: in the themes too'), C.blueHi] : is ? (ln && ln.tone === 'amber' ? [X.cap(X.said(ln.text)), C.amber] : [L('So it is now'), C.live]) : [L('Press to set it'), C.dim];
+            const foot = said || note ? [X.cap(X.said(said || note)), C.amber] : bmw ? [L('Press: in the themes too'), C.blueHi] : is ? [s.foot, s.tone] : [L('Press to set it'), C.dim];
             return placeRow('map', w, is, { off: !!note, run: note ? null : () => { v.tried = w; if (!is || bmw) M.setPlace(p, v, w); },
-                look: () => ({ pic: X.placePic(p, Object.assign({ bmw }, on(w))), name: L(X.WHERE[w]), desc: bmw ? L('With BMW\'s own dials only, not in the themes') : L(X.MAP_LINE[w]), foot: foot[0], tone: foot[1] }) });
+                // where it is set now: as it is seen; another place: as it would be, and a theme without a window for the map stays without it
+                look: () => ({ pic: X.placePic(p, bmw ? Object.assign({ bmw }, on(w)) : is ? s.at : { cluster: on(w).cluster && !none, hud: on(w).hud }), name: L(X.WHERE[w]),
+                    desc: bmw ? L('With BMW\'s own dials only, not in the themes') : is ? s.desc : on(w).cluster && none ? none : L(X.MAP_LINE[w]), foot: foot[0], tone: foot[1] }) });
         });
         const when = p.woc ? p.woc.shown('hud_map_when') : null, can = when === 'always' || when === 'route';
         const why = note || (!can ? L('This version of Maps on cluster can\'t do it') : p.woc.can('render').ok ? '' : L('Can\'t be changed now'));

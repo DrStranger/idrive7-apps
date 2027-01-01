@@ -14,6 +14,7 @@
  *                              (hud_why '?', never green), under a theme meant for BMW's cluster only, the theme's window
  *                              waiting or none (both with how the HUD's does), on the HUD alone, no map from the phone,
  *                              the HUD's fault with the cluster off, waze.js's own
+ *   shownAt(p)                 0.47.0, for the simple page: where the phone's map is seen now: { cluster, hud } (cardLine's own green)
  *   clusterMap(p)              0.38, for page.js: the phone's map is on for the cluster: true | false | null (not known)
  *   VIEWS.map                  «Карта»: left, the state, «Вернуть карту на HUD» (the phone's map lost), «Включить карту» /
  *                              «Обновить карту», «Перезапустить iDrive», «Показывать на приборах» (0.38: in the themes and on
@@ -121,6 +122,11 @@ function notInstalled(p) {
 }
 
 /* ---------------- the card's line (C.6.1) ---------------- */
+/** Where the phone's map is seen now: on the cluster (0.38: in the theme that has it, or on BMW's while no theme of ours covers it), on the HUD. */
+function shownAt(p) {
+    const W = Wof(p), m = W && W.map ? W.map : {}, th = themeNow(p);
+    return { cluster: m.cluster === 1 && W.state === 'showing' && (W.hosted ? !!th : !th), hud: m.hud === 1 && (m.hud_why === '' || m.hud_why === 'shared') };
+}
 function cardLine(p) {
     const w = wocOf(p), W = Wof(p), ps = w ? w.ps : null;
     const M = w ? safe(() => w.marker(), null) : null, inst = w ? safe(() => w.installed(), null) : null;
@@ -142,10 +148,9 @@ function cardLine(p) {
         return { text: l === 'hud' ? L('the phone\'s map is lost: press Restore the HUD map or reconnect the phone') : L('the phone\'s map is lost: press Restore the map or reconnect the phone'), tone: 'amber' };
     }
     if (W.state === 'frozen') return { text: L('the picture froze: reconnect the phone'), tone: 'amber' };
-    // 0.38: green only where the map is seen: in the theme that has it, or on BMW's cluster while no theme of ours covers it
-    const th = themeNow(p) || '', hudUp = m.hud === 1 && (m.hud_why === '' || m.hud_why === 'shared');
-    const clusterUp = m.cluster === 1 && W.state === 'showing' && (W.hosted ? !!th : !th);
-    if (clusterUp) {
+    // 0.38: green only where the map is seen
+    const th = themeNow(p) || '', at = shownAt(p), hudUp = at.hud;
+    if (at.cluster) {
         const q = /[^ -~]/.test(th) ? '«' + th + '»' : th;       // 0.39.0: a theme whose name is a word: «в теме «Карта»», on the card «Карта»
         let t = !W.hosted ? L('on BMW\'s cluster') : m.mirror && m.mirror.source === 'mirror' ? L('a copy of CarPlay in the {0} theme', q) : L('in the {0} theme', q);
         // '?': the engine does not say how the HUD's does, so nothing of it in a green line («Карта» has it, in grey)
@@ -958,4 +963,4 @@ const details = {
 /** The raw reasons drawn in the last frame (English as they came), for tools/page_check.js. */
 function raw(p) { return (p && p._mapRaw) || []; }
 
-module.exports = { VIEWS: { map, mapMore: more, mapRaw: details }, card, cardLine, clusterMap, peek, sync, raw, lost, storeWhy, setPlace, showNote, askRestart, restartSaid };
+module.exports = { VIEWS: { map, mapMore: more, mapRaw: details }, card, cardLine, shownAt, clusterMap, peek, sync, raw, lost, storeWhy, setPlace, showNote, askRestart, restartSaid };

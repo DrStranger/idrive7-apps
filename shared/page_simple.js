@@ -180,10 +180,13 @@ function again(p, e, v, now, run) {
     if (v === 'off' || !p.guard || !p.guardPage || !(needs(p, e, v) || p.guard.held(sideOf(e)))) return;
     run();
 }
-/** Where the phone's map shows: { cluster, hud, lost, known, bmw } (page_map.js's own words for it); bmw: on the dials, but in none of the themes. */
+/**
+ * Where the phone's map is set to show: { cluster, hud, lost, known, bmw, live } (page_map.js's own words for it); bmw: on the dials, but in none of the themes; live: the phone's
+ * picture of it is there. Where it is seen: mapSeen().
+ */
 function mapNow(p) {
     const m = p.mapPage, W = p.woc ? p.woc.W() : null;
-    const out = { cluster: false, hud: false, lost: false, known: false, bmw: false };
+    const out = { cluster: false, hud: false, lost: false, known: false, bmw: false, live: false };
     if (!m || !p.woc) return out;
     const c = p.clusterMap(), h = p.woc.shown('hud');
     out.known = c !== null && (h === 0 || h === 1);
@@ -191,6 +194,7 @@ function mapNow(p) {
     out.bmw = c === true && p.get(cl(p), 'mapInTheme') !== true;
     out.hud = h === 1;
     out.lost = !!m.lost(W);
+    out.live = !!W && W.state === 'showing';
     return out;
 }
 const where = (a) => (a.cluster ? (a.hud ? 'both' : 'cluster') : a.hud ? 'hud' : 'none');
@@ -220,8 +224,8 @@ function names(e, v) {
 const wordsOn = (p, target, as) => (words.on({ target, setting: (k) => as || p.sget(k) }) === 'ru' ? 'ru' : 'en');
 /** The files with the pictures l, best first: with Russian words (ru), without any of a language, the ones the former page has too (simple_pics.js). */
 const files = (l, ru) => l.reduce((a, n) => a.concat(ru ? 'simple/' + n + '.ru' : [], 'simple/' + n, ru ? 'previews/' + n + '.ru' : [], 'previews/' + n), []);
-/** The phone's map is in the themes and on the dials: the picture of a theme with a window for it has it. */
-const mapIn = (p) => { const m = mapNow(p); return m.known && m.cluster && !m.bmw && !m.lost; };
+/** The phone's map is in the themes and on the dials, and the phone sends it: the picture of a theme with a window for it has it. */
+const mapIn = (p) => { const m = mapNow(p); return m.known && m.cluster && !m.bmw && !m.lost && m.live; };
 /**
  * What of theme v's picture is not as it was taken, as a file's name: Track with the map in it, in miles, Sport and Minimal in the colour of their drive
  * mode. o: { map, us, mode, words (the labels' setting) } where the row says so; else as it is on the display.
@@ -476,11 +480,29 @@ function placePic(p, a) {
     const o = Object.assign({ kind: 'map' }, a, none ? null : { draw: (cv, x, y, w, h) => themePic(p, cv, t, 'big', x, y, w, h, { map }) });
     return (cv, x, y, w, h) => scene.place(cv, x, y, w, h, o);
 }
+/** The theme that is up on the dials has no window for the map: that, in the former page's words; else ''. */
+function noWindow(p) {
+    const e = cl(p), h = alive(e) ? e.hud : null;
+    return h && h.activeName && h.activeName !== 'off' && !h.mapLayout ? cap(PT.wazeText('noWindow', p.themeName(e, h.activeName))) : '';
+}
+/**
+ * The map where it is set to show (m: mapNow()), as it is now: { at: { cluster, hud } (where it is seen), desc, foot, tone }. A green «So it is now» only when it is seen in every one
+ * of those places (or in no theme, as he set it); else the former page's own line of it: a fault in amber, what is none (the theme has no window for it, the phone sends
+ * none, no route) in blue.
+ */
+function mapSeen(p, m) {
+    const M = p.mapPage, ln = M ? M.cardLine(p) : null, s = M ? M.shownAt(p) : {}, at = { cluster: m.cluster && !!s.cluster, hud: m.hud && !!s.hud }, h = alive(cl(p)) ? cl(p).hud : null, w = where(m);
+    const bad = !m.known || !!(ln && ln.tone === 'amber'), off = !!ln && ln.text === L('turned off'), byChoice = m.bmw && !!h && !!h.activeName && h.activeName !== 'off';
+    const now = !bad && (w === 'none' ? !ln || off : (!m.cluster || at.cluster || byChoice) && (!m.hud || at.hud));
+    // pressed a moment ago, and the map's engine has not said yet that it is on
+    const foot = now || !ln ? L('So it is now') : off && w !== 'none' ? L('One moment') : cap(said(ln.text));
+    return { at, desc: L(w === 'both' && !now ? 'You chose both displays' : MAP_LINE[w]), foot, tone: bad ? C.amber : now ? C.live : C.blueHi };
+}
 function mapLook(p, m) {
     const w = where(m);
     if (m.lost) return { pic: placePic(p, {}), name: L('No map from the phone'), desc: L('The dials and the HUD work without it'), foot: L('Not back by itself? Connect the phone again'), tone: C.amber };
-    const ln = p.mapPage ? p.mapPage.cardLine(p) : null, bad = !m.known || (ln && ln.tone === 'amber');
-    return { pic: placePic(p, { cluster: m.cluster, hud: m.hud, bmw: m.bmw, plain: !m.known }), name: m.known ? L(WHERE[w]) : L('No map from the phone'), desc: m.known ? (m.bmw ? L('With BMW\'s own dials only, not in the themes') : L(MAP_LINE[w])) : L('The dials and the HUD work without it'), foot: bad && ln ? cap(said(ln.text)) : L('So it is now'), tone: bad ? C.amber : C.live };
+    const s = mapSeen(p, m);
+    return { pic: placePic(p, Object.assign({ bmw: m.bmw, plain: !m.known }, s.at)), name: m.known ? L(WHERE[w]) : L('No map from the phone'), desc: m.known ? (m.bmw ? L('With BMW\'s own dials only, not in the themes') : s.desc) : L('The dials and the HUD work without it'), foot: s.foot, tone: s.tone };
 }
 function guardFoot(p, e) { let g = null; try { g = p.guard && p.guardPage ? p.guardPage.card(p, e) : null; } catch (err) { g = null; } return g ? { foot: cap(g.text), tone: g.color } : null; }
 /**
@@ -595,7 +617,7 @@ function modeRows(p) {
 }
 
 /* ---------------- the views ---------------- */
-const V = require('./simple_views')({ cl, hd, isOff, alive, cap, mapNow, where, scopeOf, stillSo, oneOf, aim, camsNow, camsGiven, whose, camsWhy, hudMap, hudPic, hudName, hudLine, guardFoot, notUp, again, needs, turnsOn, said, metresOf, bigTheme, placePic, WHERE, MAP_LINE, CAM_LINE, DIM: C.dim });
+const V = require('./simple_views')({ cl, hd, isOff, alive, cap, mapNow, where, scopeOf, stillSo, oneOf, aim, camsNow, camsGiven, whose, camsWhy, hudMap, hudPic, hudName, hudLine, guardFoot, notUp, again, needs, turnsOn, said, metresOf, bigTheme, placePic, mapSeen, noWindow, WHERE, MAP_LINE, CAM_LINE, DIM: C.dim });
 /** The pictures go once neither this page nor its question is on the screen. */
 function letGo(p) { setImmediate(() => { if (p.pics && !(p.seen && isSimple(p.top()))) p.pics.drop(); }); }
 const common = {

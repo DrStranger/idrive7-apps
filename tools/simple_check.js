@@ -28,6 +28,8 @@
  *   19 the page's own pictures: nothing of the picture under them shows through, and their colours are the display's
  *   20 a question does what it said: each one with the drive mode, the themes' switch, another mode's theme, a trial, Cat Link's role or the car changed while it is up
  *   21 the language of the labels (0.46.0): its row, and each picture, large and small, in the words that the engines will draw (hud_words.js on)
+ *   22 the phone's map: «So it is now», and a map in the picture, only where it is seen; else the former page's line of it (no window in the theme, no map from the
+ *      phone, no route), on the card and in the list, in both languages
  *   12 the ceiling of the new page: 7 views, 19 settings and Maps on cluster's 2
  * One line a check, exit 1 on any failure. Virtual clock; made-up values. Plain Node 8.
  */
@@ -121,10 +123,10 @@ function diskStore(dir, schema) {
     const S = new Function('fs', 'path', 'DATA_DIR', 'log', 'require', text + '\nreturn Settings;')(fs, path, dir, log, kitReq);
     return new S(schema);
 }
-/** Maps on cluster's link: the real woc_ctl.js rules and lines over a status of ours, no socket. st: { cluster, hud, when, why, lost } */
+/** Maps on cluster's link: the real woc_ctl.js rules and lines over a status of ours, no socket. st: { cluster, hud, when, why, lost, state, hosted, hudWhy, hudState } */
 function fakeWoc(st) {
     const Woc = require(path.join(SHARED, 'woc_ctl.js')), w = Object.create((Woc.WocCtl || Woc).prototype);
-    const status = () => (st.none ? null : { state: 'showing', hosted: true, reason: st.lost ? 'stream lost' : '', map: { cluster: st.cluster, hud: st.hud, hud_why: st.lost ? 'stream_lost' : '', hud_map_when: st.when }, hud: { state: 'active' } });
+    const status = () => (st.none ? null : { state: st.state || 'showing', hosted: st.hosted !== false, reason: st.lost ? 'stream lost' : '', map: { cluster: st.cluster, hud: st.hud, hud_why: st.lost ? 'stream_lost' : st.hudWhy || '', hud_map_when: st.when }, hud: { state: st.hudState || 'active' } });
     const own = { sent: [], wants: [], counts: { sent: [] }, log: { info() {}, warn() {} }, ps: null, rs: null, W: status, shown: (k) => { const m = status() && status().map, v = m ? m[k] : undefined; return v === undefined ? null : v; },
         can: () => (st.why ? { ok: false, why: st.why } : { ok: true }), _write: (which, l) => { l.forEach((x) => own.sent.push(which + ' ' + x.trim())); return true; }, _ask: (k, v) => { if (k === 'hud_map_when') st.when = v; else st[k] = v; },
         _setMsg() {}, _changed() {}, listen() {}, want: (x) => own.wants.push(x), peek() {}, marker: () => null, installed: () => !st.none };
@@ -879,6 +881,58 @@ const APP = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps', 'cat_clusters', '
         ok(!unread.length && again >= 15, '20 a question after a question: the knob pressed twice neither answers it unread nor closes it', again + ' ' + unread.slice(0, 4).join(' // '));
         // the restart of CarPlay: every rule again at the answer
         { const m = { cluster: 1, hud: 1, when: 'always', lost: 1 }, woc = fakeWoc(m), W = await world({ woc }); woc.ps = {}; W.p.open({ v: 'simpleMap' }); W.draw(); W.to('simpleMap:help'); await W.press(300); const q = W.p.confirm && W.p.confirm.title; woc.restart = () => (m.why ? { ok: false, why: m.why } : (m.asked = 1, { ok: true })); m.why = 'moving'; W.turn(1); await W.press(300); ok(q === L('Restart CarPlay?') && !m.asked && !W.p.confirm, '20 «Перезапустить CarPlay?», he drives off: nothing is sent', J([q, m.asked])); }
+    });
+    await part('22 the map as it is seen', async () => {
+        const L = PT.L, C = require(path.join(SHARED, 'page_style.js')).C, scene = require(path.join(SHARED, 'simple_scene.js')), i18n = kitReq('i18n'), cap = (t) => t.charAt(0).toUpperCase() + t.slice(1), place = scene.place, drawn = [];
+        scene.place = function (cv, x, y, w, h, o) { drawn.push(o); return place.apply(this, arguments); };
+        try {
+            for (const lang of ['ru', 'en']) {
+                i18n.forceLanguage(lang); const who = ' (' + lang + ')', st = { cluster: 1, hud: 0, when: 'always' }, W = await world({ woc: fakeWoc(st), values: { uiLanguage: lang, c_byMode: false, c_mapInTheme: true } }), p = W.p, h = W.A.h, names = [], bg = p.pics.big;
+                p.pics.big = function (t, n) { names.push(n[0]); return bg.apply(this, arguments); };
+                const said = () => { const l = [], tx = p.tx; drawn.length = names.length = 0; p.tx = function (cv, t, x, y, z, c) { l.push([String(t), c]); return tx.apply(this, arguments); }; W.draw(); p.tx = tx; return l; };
+                const up = () => !!h.activeName && h.activeName !== 'off', bad = [], count = { now: 0, not: 0 }, now = L('So it is now');
+                /** The card and the list with the map's engine and the dials as they are: what stands in the foot, in which colour, and where the picture has a map. seen: [dials, HUD]; line: what is said instead of «now». */
+                const look = async (what, seen, line) => {
+                    const at = (where, l) => {
+                        const foot = l.slice(-1)[0], text = l.map((x) => x[0]).join(' / '), o = drawn[drawn.length - 1] || {}, is = [!!o.cluster, !!o.hud], tell = (t) => bad.push(what + ', ' + where + ': ' + t + ': ' + text.slice(-160));
+                        if (line === null) { count.now++; if (foot[0] !== now || foot[1] !== C.live) tell('not «now»'); } else { count.not++; if (l.some((x) => x[0] === now)) tell('a «now»'); if (foot[0].indexOf(cap(line)) !== 0 && text.replace(/ \/ /g, ' ').indexOf(cap(line)) < 0) tell('not «' + line + '»'); if (foot[1] === C.live) tell('green'); }
+                        if (J(is) !== J(seen)) tell('the picture ' + J(is)); if (o.draw && names.length && /track\+map/.test(names[names.length - 1]) !== seen[0]) tell(names[names.length - 1]);
+                        if (!seen[0] && l.some((x) => x[0] === L('The phone\'s map on both displays'))) tell('on both');
+                    };
+                    p.stack = [{ v: 'simple' }]; W.draw(); W.turn(1); W.to('simple:map'); at('the card', said());
+                    const own = p.get(p.E.cluster, 'mapInTheme') === true || !st.cluster; await W.press(); W.to('simpleMap:' + (st.cluster ? (st.hud ? 'both' : 'cluster') : st.hud ? 'hud' : 'none')); if (own) at('the list', said()); W.push('W');
+                };
+                W.turn(1);
+                // it is there
+                await look('in the theme', [true, false], null); st.hud = 1; await look('on both', [true, true], null); st.cluster = 0; st.state = 'off'; await look('on the HUD', [false, true], null); st.hud = 0; await look('nowhere', [false, false], null);
+                // the phone sends none
+                for (const state of ['idle', 'starting']) for (const hud of [0, 1]) { Object.assign(st, { state, hosted: false, cluster: 1, hud, hudWhy: hud ? 'no_phone_stream' : '' }); await look('no map from the phone, ' + state + hud, [false, false], L('no map from the phone: start the navigation in CarPlay')); }
+                W.to('simple:cluster'); const pic = () => { said(); return names.join(); }, idle = pic(); Object.assign(st, { state: 'showing', hosted: true, hud: 0, hudWhy: '' }); W.draw(); const there = pic();
+                ok(!/track\+map/.test(idle) && /simple\/track/.test(idle) && /track\+map/.test(there), '22 Track on the dials has the map in its picture only while the phone sends it' + who, idle + ' | ' + there);
+                // the HUD's: with a route alone, and what is in its way
+                for (const why of ['no_route', 'route_wait', 'route_soon']) { Object.assign(st, { cluster: 0, hud: 1, state: 'off', when: 'route', hudWhy: why }); await look('HUD alone, ' + why, [false, false], L('on the HUD: {0}', PT.hudWhy(why))); Object.assign(st, { cluster: 1, state: 'showing' }); await look('both, ' + why, [true, false], L('{0} · on the HUD: {1}', L('in the {0} theme', 'Track'), PT.hudWhy(why))); }
+                for (const why of ['slot_foreign', 'no_renderer']) { Object.assign(st, { cluster: 0, hud: 1, state: 'off', hudWhy: why }); await look('HUD alone, ' + why, [false, false], L('on the HUD: {0}', PT.hudWhy(why))); }
+                Object.assign(st, { cluster: 0, hud: 1, state: 'off', hudWhy: '?' }); await look('HUD, not confirmed', [false, false], L('on the HUD, not confirmed')); Object.assign(st, { state: 'unsupported', hud: 0, hudWhy: '' }); await look('not supported', [false, false], L('not supported on this car'));
+                // pressed just now: the map's engine still says that it is off
+                { const sh = p.woc.shown; p.woc.shown = (k) => (k === 'cluster' ? 1 : sh.call(p.woc, k)); Object.assign(st, { cluster: 0, state: 'off' }); p.stack = [{ v: 'simple' }]; W.draw(); W.turn(1); W.to('simple:map'); const l = said(); if (l.slice(-1)[0][0] !== L('One moment') || drawn[drawn.length - 1].cluster) bad.push('pressed just now: ' + l.slice(-1)[0][0]); p.woc.shown = sh; }
+                // set for BMW's own dials alone: none in the themes is how he set it; with his dials up and no map from the phone it is not
+                Object.assign(st, { cluster: 1, hud: 0, state: 'showing', hosted: false, when: 'always' }); W.store.set('c_mapInTheme', false); await W.wait(500); await look('BMW\'s dials only, a theme is up', [false, false], null);
+                W.store.set('c_on', false); await W.wait(500); await look('BMW\'s dials only, they are up', [true, false], null); st.state = 'idle'; await look('BMW\'s dials only, they are up, none from the phone', [false, false], L('no map from the phone: start the navigation in CarPlay'));
+                W.store.set('c_on', true); W.store.set('c_mapInTheme', true); st.state = 'showing'; await W.wait(500);
+                // every theme there is: one without a window for the map says so, and what a press would do says it before
+                const T = require(path.join(SHARED, 'theme_load.js')), noWin = [], win = [];
+                for (const n of p.looks(p.E.cluster).filter((x) => x !== 'off' && x !== 'stockmap' && T.panel[x] && !(p.guard.need('panel', x)))) {
+                    W.store.set('c_hudLayout', n); await W.wait(750); if (!up() || h.activeName !== n) { bad.push(n + ' is not up: ' + h.activeName); continue; }
+                    const line = L('the {0} theme has no window for the map', p.themeName(p.E.cluster, n)); (h.mapLayout ? win : noWin).push(n); if (h.mapLayout) continue;
+                    Object.assign(st, { cluster: 1, hosted: false, hud: 0 }); await look(n, [false, false], line); if (n !== 'minimal') continue;
+                    st.hud = 1; await look(n + ' and the HUD', [false, true], line); st.state = 'idle'; st.hud = 0; await look(n + ', none from the phone', [false, false], line); st.state = 'showing';
+                    st.cluster = 0; p.stack = [{ v: 'simple' }]; p.open({ v: 'simpleMap' }); W.draw(); for (const k of ['cluster', 'both']) { W.to('simpleMap:' + k); const l = said().map((x) => x[0]), o = drawn[drawn.length - 1]; if (l.indexOf(cap(line)) < 0 || o.cluster || !!o.hud !== (k === 'both')) bad.push(n + ', before the press of ' + k + ': ' + l.slice(-3).join(' / ')); }
+                }
+                ok(noWin.length >= 5 && win.length >= 2 && ['minimal', 'dyno', 'ribbon', 'drag', 'retro80s'].every((n) => noWin.indexOf(n) >= 0), '22 the themes without a window for the map were all looked at' + who, noWin.join() + ' | ' + win.join());
+                ok(!bad.length && count.now >= 10 && count.not >= 30, '22 the map\'s card and list say and show what is seen now' + who, bad.length + ' ' + J(count) + ' ' + bad.slice(0, 5).join(' // '));
+                ok(!W.S.errors.length && !clock.thrown.length && !W.cuts.length && !PT.missing().length, '22 no error, nothing cut, no word missing' + who, W.S.errors.concat(clock.thrown, W.cuts.slice(0, 3), PT.missing()).slice(0, 4).join(' // '));
+            }
+        } finally { scene.place = place; i18n.forceLanguage('ru'); }
     });
     await part('12 the ceiling', async () => {
         const V = Object.keys(require(path.join(SHARED, 'page_simple.js')).VIEWS);
