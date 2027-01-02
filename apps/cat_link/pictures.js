@@ -99,11 +99,11 @@ function mark(cv, off, x, y, w, h, r) {
 const APPS = {
     give: ['draws', 'ready', 1, 0, C.blueHi, 1], on: ['drawsOnly', 'records', 0, 1, C.live, 1], off: ['drawsOnly', 'recOff', 0, 0, '#5b6675', 1],
     gone: ['drawsOnly', 'noneHere', 1, 2, C.amber, 0], on2: ['records', 'ready', 1, 0, '#5b6675', 1], off2: ['recOff', 'ready', 0, 0, '#5b6675', 1], mute2: ['silent', 'records', 2, 1, C.amber, 0],
-    old: ['oldVer', 'waits', 2, 0, C.amber, 0], mute: ['silent', 'waits', 2, 1, C.amber, 0], wait: ['thisTrip', 'nextTrip', 1, 1, C.blueHi, 1],
+    old: ['oldVer', 'waits', 2, 0, C.amber, 0], mute: ['silent', 'waits', 2, 1, C.amber, 0], mute3: ['silent', 'recOff', 2, 0, C.amber, 0], back: ['ready', 'ready', 1, 1, '#5b6675', 0], unk: ['unknown', 'unknown', 0, 0, '#5b6675', 0], wait: ['thisTrip', 'nextTrip', 1, 1, C.blueHi, 1],
 };
 const SAID = {
     draws: ['draws and records', 'рисует и пишет'], ready: ['ready', 'готов'], drawsOnly: ['draws', 'рисует'], records: ['records', 'пишет'], recOff: ['recording off', 'запись выключена'],
-    noneHere: ['records nothing', 'не пишет'], oldVer: ['old version', 'старая версия'], waits: ['waits', 'ждёт'], silent: ['silent', 'молчит'], thisTrip: ['records this trip', 'пишет эту поездку'], nextTrip: ['does the next', 'запишет следующую'],
+    noneHere: ['records nothing', 'не пишет'], oldVer: ['old version', 'старая версия'], waits: ['waits', 'ждёт'], silent: ['silent', 'молчит'], unknown: ['not known yet', 'пока не известно'], thisTrip: ['records this trip', 'пишет эту поездку'], nextTrip: ['does the next', 'запишет следующую'],
 };
 const one = (t, k) => { const ax = 3 * (t[1] - t[0]), bx = 3 * (t[2] - t[1]) - ax, cx = t[3] - t[0] - ax - bx; return ((cx * k + bx) * k + ax) * k + t[0]; };
 /** The way of a trip in units of its height: two curves. */

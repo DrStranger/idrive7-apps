@@ -37,7 +37,9 @@
 
 ## Если место кончается
 
-Для поездок, которые ждут отправки, есть 32 МБ. Когда занято четыре пятых, страница предупредит: «Место для поездок кончается». Если сети так и не будет, самые старые поездки сотрутся, чтобы записались новые. Молча это не происходит: в строке «Поездки» написано, сколько частей и скольких поездок стёрто и с какого дня. Память машины могут занять и другие приложения; тогда место кончится раньше, без предупреждения, но счёт стёртого всё равно будет.
+Для поездок, которые ждут отправки, есть около 40 МБ. Когда занято четыре пятых, страница предупредит: «Место для поездок кончается», и скажет, сколько осталось. Если сети так и не будет, самые старые поездки сотрутся, чтобы записались новые. Молча это не происходит: в строке «Поездки» написано, чего не хватает и почему, пока вы не нажмёте «Понятно». Память машины могут занять и другие приложения; тогда место кончится раньше, без предупреждения, но потерянное всё равно будет посчитано.
+
+Если места нет совсем, Cat Link не возьмёт запись: поездки пишет Cat Clusters, как раньше, а страница скажет, что делать. Появится место, и запись перейдёт сама.
 
 ## In English
 
@@ -56,7 +58,9 @@ Beside a Cat Clusters older than 0.46 Cat Link records nothing and asks you to u
 
 A trip, with its positions, stays in the car's memory, in Cat Link's own folder, until the server has confirmed it. It goes to your server only. **Do not remove Cat Link while its page says "Waiting to be sent"**: the unsent trips would go with it.
 
-The trips that wait have 32 MB. At four fifths the page says "Room for trips is running out". Without a network the oldest are then erased, so that new ones can be kept, and never in silence: the row "Trips" says how many pieces of how many trips went, and since which day. Other apps may fill the car's memory too; then room ends sooner and without that warning, but what was erased is counted all the same.
+The trips that wait have about 40 MB. At four fifths the page says "Room for trips is running out" and how much is left. Without a network the oldest are then erased, so that new ones can be kept, and never in silence: the row "Trips" says what is missing and why, until you press "Got it". Other apps may fill the car's memory too; then room ends sooner and without that warning, but what was lost is counted all the same.
+
+With no room at all Cat Link does not take the recording: Cat Clusters goes on with it, and the page says what to do. Once there is room the recording moves by itself.
 
 ## What goes over, and when
 

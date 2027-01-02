@@ -1,11 +1,11 @@
 'use strict';
 /**
  * diary.js - what the page says of the trips that the recorder does not keep: how far this one is, how far and when the last one was, when the server was last heard,
- * and its address, so that «Подключить заново» finds it after «Отключить». Kept in data/diary.json: { v, at, km, seen, host, lost }. Kilometres are the speed by the time;
- * no place is written here. And since when pieces of trips had to be erased unsent (how many, shared/rec_store.js counts), and how many of them he has been told of.
+ * and its address, so that «Подключить заново» finds it after «Отключить». Kept in data/diary.json: { v, at, km, seen, host, lost, since, once }. Kilometres are the speed by
+ * the time; no place is written here. And since when something of the trips is lost: what and how much, shared/rec_store.js counts.
  *
  *   d.step()  once a second      d.now()  { km, secs } | null      d.last  { at, km } | null      d.seen  ms | null      d.host
- *   d.lost  { segs, trips, since: ms | null, told: how many pieces he has said «Понятно» to, seen: [the store's own two counts] }      d.tell()  he has said it
+ *   d.since  ms of the first loss that the store counts now, null: none, or not known      d.once  he has read one and said «Понятно»      d.tell()  he says it
  * Never throws. Plain Node 8 (the car's 8.16.2).
  */
 const fs = require('fs');
@@ -27,9 +27,8 @@ class Diary {
         this.last = num(j.at, 1, 1e14) !== null && num(j.km, 0, 1e5) !== null ? { at: j.at, km: j.km } : null;
         this.seen = num(j.seen, 1, 1e14);
         this.host = typeof j.host === 'string' && j.host.length < 300 ? j.host : null;
-        const l = j.lost && typeof j.lost === 'object' ? j.lost : {}, n = (v) => num(v, 0, 1e9) || 0;
-        this.lost = { segs: n(l.segs), trips: n(l.trips), since: num(l.since, SET, 1e14), told: n(l.told), seen: Array.isArray(l.seen) ? [n(l.seen[0]), n(l.seen[1])] : [0, 0] };
-        this.none = !j.v;                    // no diary: pieces that are lost already went at a time nobody knows
+        this.lost = j.lost === true; this.since = this.lost ? num(j.since, SET, 1e14) : null; this.once = j.once === true;
+        this.none = !j.v;                    // no diary: what is lost already went at a time nobody knows
         this.trip = null; this.km = 0; this.at = null; this.wrote = -Infinity; this.dirty = false;
     }
     step() {
@@ -45,21 +44,20 @@ class Diary {
             const ok = u.paired === true ? num(u.lastAt, 1, 1e14) : null;
             if (ok !== null && ok !== this.seen) { this.seen = ok; this.dirty = true; }
             this._erased();
-            if (this.dirty && t - this.wrote >= KEEP_MS) { this.wrote = t; if (!writeFileAtomicSync(this.file, JSON.stringify({ v: 1, at: this.last && this.last.at, km: this.last && this.last.km, seen: this.seen, host: this.host, lost: this.lost }))) this.dirty = false; }
+            if (this.dirty && t - this.wrote >= KEEP_MS) { this.wrote = t; if (!writeFileAtomicSync(this.file, JSON.stringify({ v: 1, at: this.last && this.last.at, km: this.last && this.last.km, seen: this.seen, host: this.host, lost: this.lost, since: this.since, once: this.once }))) this.dirty = false; }
         } catch (e) { /* the page says less */ }
     }
-    /** What the store has counted since the last look, once it has read its own file. That may say less than before: killed with the flash full, it could not write it. Ours never goes down. */
+    /** The store has begun to count a loss, or he has cleared it. */
     _erased() {
-        const s = this.o.store ? this.o.store.stats() : null, l = this.lost;
+        const s = this.o.store ? this.o.store.stats() : null, now = this.clock();
         if (!s || !s.ready) return;
-        const more = Math.max(0, s.erasedSegs - l.seen[0]), trips = Math.max(0, s.erasedTrips - l.seen[1]), now = this.clock(), none = this.none;
+        const any = s.erasedSegs > 0 || s.erasedTrips > 0, none = this.none;
         this.none = false;
-        if (s.erasedSegs === l.seen[0] && s.erasedTrips === l.seen[1]) return;
-        if (more && !l.segs && !none) l.since = now >= SET ? now : null;
-        l.segs += more; l.trips += trips; l.seen = [s.erasedSegs, s.erasedTrips];
+        if (any === this.lost) return;
+        this.lost = any; this.since = any && !none && now >= SET ? now : null;
         this.dirty = true; this.wrote = -Infinity;
     }
-    tell() { this.lost.told = this.lost.segs; this.dirty = true; this.wrote = -Infinity; }
+    tell() { this.once = true; this.dirty = true; this.wrote = -Infinity; }
     /** The server has answered just now (a code accepted). */
     heard() { this.seen = this.clock(); this.dirty = true; }
     now() { return this.trip === null ? null : { km: this.km }; }

@@ -7,9 +7,10 @@
  *   - the Store's list of what is installed: one question on the updater's socket, no request;
  *   - the beat of its two displays (/dev/shm/bimmer-lab, shared/screen.js, every 2 s) while no word for us comes. A 0.46 speaks once a second as soon as
  *     our folder is there.
- * 'none' only by the Store's list, or, without an updater, after NONE_MS with neither a word nor a beat.
+ * 'none' only by the Store's list, or, without an updater, after NONE_MS with neither a word nor a beat. The list is asked for once in ten minutes: a word, or a beat,
+ * that came later than its answer is newer than the list, which is then asked for again and binds nobody until it has answered.
  *
- *   const n = new Neighbour({ log, version });   n.look(word, age) -> kind      n.kind   n.version
+ *   const n = new Neighbour({ log, version });   n.look(word, age) -> kind      n.kind   n.version      n.seen()  when it last gave a sign of life, or our start (mono ms)
  * Never throws. Plain Node 8 (the car's 8.16.2).
  */
 const fs = require('fs');
@@ -41,8 +42,11 @@ class Neighbour {
         this.from = this.mono();
         this.keys = {}; this.beatAt = null; this.muteAt = null;
         this.store = null;                   // { installed: version | null } once the updater has said it
+        this.storeAt = -Infinity;            // when that was
+        this.wordAt = -Infinity;             // when its last word was written, by our clock
         this.askAt = null; this.asking = false;
     }
+    seen() { return Math.max(this.from, this.beatAt === null ? this.from : this.beatAt, this.wordAt); }
     _beats() {
         ['cluster', 'hud'].forEach((n) => {
             let k = null;
@@ -59,20 +63,23 @@ class Neighbour {
             const beats = this.beatAt !== null && t - this.beatAt < BEAT_MS, speaks = !!word && age !== null && age < MUTE_MS;
             if (!beats || speaks) this.muteAt = null; else if (this.muteAt === null) { this.muteAt = t; if (this.askAt !== null) this.askAt = Math.min(this.askAt, t - ASK_MS); }
             const mute = this.muteAt !== null && t - this.muteAt >= HELD_MS;
-            this._ask(t);
-            const s = this.store, had = word && typeof word.ver === 'string' ? word.ver.slice(0, 16) : null;
+            if (word && age !== null && age >= 0) this.wordAt = Math.max(this.wordAt, t - age); else if (!word) this.wordAt = -Infinity;
+            // (its word, or its beat, is newer than the list: installed since)
+            const late = !!this.store && !this.store.installed && Math.max(this.wordAt, this.beatAt === null ? -Infinity : this.beatAt) > this.storeAt;
+            this._ask(t, late && !speaks);
+            const s = late ? null : this.store, had = word && typeof word.ver === 'string' ? word.ver.slice(0, 16) : null;
             this.version = speaks ? had : s ? s.installed : had;
             if (speaks) this.kind = older(had) === true ? 'old' : 'new';
             else if (mute || (s && older(s.installed) === true)) this.kind = 'old';
             else if (s ? s.installed : word) this.kind = 'new';
             else if (s) this.kind = 'none';
-            else this.kind = t - this.from >= NONE_MS && !beats ? 'none' : 'unknown';
+            else this.kind = t - Math.max(this.from, late ? this.beatAt : this.from) >= NONE_MS && !beats ? 'none' : 'unknown';
         } catch (e) { /* as it was */ }
         return this.kind;
     }
     /** One line of the updater: is Cat Clusters installed, and which. Nothing is ever asked of it but its list. */
-    _ask(t) {
-        if (this.asking || (this.askAt !== null && t - this.askAt < (this.store || t - this.from > ASK_MS ? ASK_MS : SOON_MS))) return;
+    _ask(t, soon) {
+        if (this.asking || (this.askAt !== null && t - this.askAt < (!soon && (this.store || t - this.from > ASK_MS) ? ASK_MS : SOON_MS))) return;
         this.askAt = t; this.asking = true;
         let buf = '', sock = null, timer = null;
         const end = (list) => {
@@ -83,6 +90,7 @@ class Neighbour {
             if (!list) return;
             const rows = list.filter((c) => c && typeof c === 'object' && c.id === 'cat_clusters').map((c) => c.installed).filter((v) => typeof v === 'string' && v);
             this.store = { installed: rows.length ? rows[0].slice(0, 16) : null };
+            this.storeAt = this.mono();
         };
         timer = setTimeout(() => end(null), ANSWER_MS);
         if (timer.unref) timer.unref();

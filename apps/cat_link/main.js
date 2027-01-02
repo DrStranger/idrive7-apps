@@ -9,13 +9,14 @@
  *   values_in.js  the engine units' values and the runs       wishes.js    its helper's Wi-Fi scan, its log and the map's, for us
  *   standing.js   parked, by our own eyes                     turn.js      the route's next turn
  *   cams_out.js   the speed cameras: decided here, drawn by Cat Clusters            memory.js    is there room for a second camera base
- *   diary.js      how far a trip was, when the server was last heard
+ *   diary.js      how far a trip was, when the server was last heard, since when something of the trips is lost
  *   page.js       the page: facts.js what is so, lines.js what is said of it, words.js, pictures.js
  * The recorder, its store and the uploader are Cat Clusters' own files (shared/). Every part starts by itself: a broken one stops no other.
  */
 const path = require('path');
 const mgu = require('./kit/mgu');
 
+const KEPT_S = 10;
 let made = null;
 const tagged = (log, tag) => ['error', 'warn', 'info', 'debug'].reduce((o, l) => { o[l] = (...a) => (log[l] || log.info).apply(log, [tag].concat(a)); return o; }, {});
 
@@ -24,7 +25,7 @@ const agentOf = (ours, theirs) => 'cat-link/' + ours + (/^[0-9.]{1,16}$/.test(th
 
 function make(base) {
     if (made) return made;
-    const u = made = { grant: null, neighbour: null, recorder: null, up: null, store: null, clock: null, standing: null, values: null, wishes: null, turn: null, cams: null, faults: null, diary: null, version: base.spec.version };
+    const u = made = { grant: null, neighbour: null, recorder: null, up: null, store: null, clock: null, standing: null, values: null, wishes: null, turn: null, cams: null, faults: null, diary: null, unkept: false, version: base.spec.version };
     const { dataDir, settings, spec } = base, version = spec.version, log = tagged(base.log, '[rec]');
     const part = (name, fn) => { try { fn(); } catch (e) { base.log.error(name + ' failed to start: ' + (e && e.stack || e)); } };
 
@@ -37,8 +38,8 @@ function make(base) {
         const Recorder = require('./recorder'), Uploader = require('./rec_upload');
         const link = Recorder.uplink({ dataDir, spec, log, Uploader, tripOpen: () => !!(u.recorder && u.recorder.trip), logPath: path.join(dataDir, 'cat_link.log'), agent: agentOf(version, null) });
         const rec = new Recorder({ hub, settings, log, dataDir, spec, Uploader, clock: u.clock, store: link.store, uplink: link.up, given: () => !u.grant.may('rec'),
-            // a row is written by this timer: whose the recording is, is looked at first
-            setTimeout: (fn, ms) => setTimeout(() => { u.grant.glance(); fn(); }, ms) });
+            // a row is written by this timer: whose the recording is, is looked at first; that a trip has begun or ended is said at once
+            setTimeout: (fn, ms) => setTimeout(() => { u.grant.glance(); fn(); u.grant.told(); }, ms) });
         if (rec.broken || !link.up) throw new Error('no recorder');
         u.recorder = rec; u.up = link.up; u.store = link.store;
     });
@@ -68,12 +69,15 @@ function make(base) {
             if (on && !u.faults) { u.faults = courier(); u.faults.start(); }
             if (!on && (u.faults || sweep)) { const j = u.faults || courier(); u.faults = null; j.stop(); j.leave(); }
         };
-        const adopt = require('./adopt'), facts = require('./facts');
+        const adopt = require('./adopt'), facts = require('./facts'), places = { dataDir, settings, recorder: rec, up: u.up };
+        // the address, the key and the pairing as they are in memory: do they lie on the flash? Twice not: the page says so
+        let n = 0, no = 0;
+        u.kept = () => { adopt.ground(dataDir); const ok = adopt.kept(places); no = ok ? 0 : no + 1; u.unkept = no > 1; return ok; };
         // the roles first, by the word that is there: a recorder that starts before it would stand still for nothing, or not stand still
-        u.grant.start({ recorder: rec, wishes: u.wishes, cams: u.cams, faults, tell: () => facts.tell(u), paired: () => { const v = u.up.view(); return v.paired === true && v.state !== 'refused'; }, adopt: (h) => adopt(h, { dataDir, settings, recorder: rec, up: u.up }) });
+        u.grant.start({ recorder: rec, wishes: u.wishes, cams: u.cams, faults, tell: () => facts.tell(u), paired: () => { const v = u.up.view(); return v.paired === true && v.state !== 'refused'; }, adopt: (h) => adopt(h, places), ground: () => adopt.ground(dataDir) });
         rec.start();
         if (u.values) u.values.start();
-        const each = setInterval(() => { u.up.agent = agentOf(version, u.neighbour.version); if (u.cams) u.cams.step(); if (u.diary) u.diary.step(); }, 1000);
+        const each = setInterval(() => { u.up.agent = agentOf(version, u.neighbour.version); if (u.cams) u.cams.step(); if (u.diary) u.diary.step(); if (++n % KEPT_S === 0) part('server.json', () => u.kept()); }, 1000);
         if (each.unref) each.unref();
         u.up.agent = agentOf(version, u.neighbour.version);
     } else u.grant.start({});            // nothing is held then: Cat Clusters says that nobody records

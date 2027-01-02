@@ -1,28 +1,32 @@
 'use strict';
 /**
- * facts.js - what is so, now, in one plain object: all that lines.js needs to say it. Read from the parts of main.js; nothing is decided or changed here. The checks
- * make these objects by hand, one for each state.
+ * facts.js - what is so, now, in one plain object: all that lines.js and its cards and pictures say comes from here. Read from the parts of main.js; nothing is decided
+ * or changed here. The checks make these objects by hand, one for each state.
  *
  *   facts(u, settings, page) -> w       page: { sought (a search was pressed here), done (a code was accepted while the page was open), demo }
  *
+ * w.by      who records, and nothing else on the page says it: 'us' | 'cc' (Cat Clusters says so, or an old one lives) | 'ccoff' (its own switch is off) | 'ccsoon' (it is its
+ *           again and has not begun) | 'quiet' (its, and it is silent) | 'none' (given or left to us, and not held) | 'unknown'.      w.recs: and trips are being recorded
  * w.phase   'broken' | 'old' (Cat Clusters before 0.46) | 'unknown' | 'fresh' | 'offer' | 'other' (taken, another car's trips go first) | 'opening' (no code yet) | 'code' |
  *           'live' | 'back' (taken back) | 'alone' (no Cat Clusters, no server)
  *           w.other beside 'opening' and 'code': those trips are the reason for the code
- * w.prob    null | 'refused' | 'off' | 'stop' | 'write' | 'days' | 'silent' (Cat Clusters, which draws the cameras), and of the recording itself: 'mute' (it is
- *           Cat Clusters', and that is silent) | 'lost' (given to a Cat Link that was removed: nobody records) | 'late' (handed over there, not taken here in time)
- *           'low' (room for what waits runs out) | 'ring' (it has, the oldest is erased) | 'gone' (some was erased, and he has not said «Понятно» yet) |
- *           'shm' (/dev/shm takes nothing of ours: Cat Clusters hears nothing)
- * w.erased  { segs, trips, since } erased unsent, or null: said in every state        w.kept  trips that the server has refused, still here
- * w.why     why the recording is not here yet, by Cat Clusters' word: 'trip' | 'notP' | 'moving' | 'demo' | 'trial' | 'soon' (nothing is in the way); null: it is
+ * w.prob    null | 'refused' | 'off' | 'stop' (our flash has no room) | 'write' (or refuses) | 'days' | 'silent' (Cat Clusters, which draws the cameras), and of the recording
+ *           itself: 'full' (it cannot become ours, for our flash takes nothing: w.flash 'room' | 'write') | 'mute' (it is Cat Clusters', and that is silent) |
+ *           'lost' (given to a Cat Link that was removed: nobody records) | 'late' (handed over there, not taken here in time) | 'low' (room for what waits runs out) |
+ *           'ring' (it has, the oldest is erased) | 'gone' (something is lost, and he has not said «Понятно» yet) | 'shm' (/dev/shm takes nothing of ours: Cat Clusters hears nothing)
+ * w.ill     'stop' | 'write': our flash, whatever else is wrong; null      w.key 'refused' | 'off': the server, the same
+ * w.erased  what is lost of the trips, by its reasons, as the store counts it (shared/rec_keep.js), with since: said in every state; null: nothing      w.once  there was, and he has read it
+ * w.held    pieces that wait in memory because the flash does not take them      w.left  MB of room for trips, from four fifths on, else null      w.kept  trips that the server has refused, still here
+ * w.why     why the recording is not here yet, by Cat Clusters' word: 'trip' | 'notP' | 'moving' | 'demo' | 'trial' | 'soon' (nothing is in the way), or 'room' (our flash); null: it is
  * w.no      the button over there would be refused now, for that reason
- * w.ccOff   nobody records there: Cat Clusters' own switch is off
+ * w.unkept  the server's address is not on the flash      w.unsaved  nor are the settings      w.mute  Cat Clusters has said nothing for longer than SILENT_MS
  *
  *   facts.tell(u) -> { waiting, trouble, dead }: for Cat Clusters' pages
  * Never throws: what cannot be read is as if it were not there. Plain Node 8 (the car's 8.16.2).
  */
 const NO_NET = ['offline', 'hotspot', 'notrouted'], AWAY = { dns: 'dns', tls: 'tls', clock: 'clock', full: 'full' };
 const SEEK_GO = ['seeking', 'joining'], SEEK_NO = ['notfound', 'joinfail', 'noscan', 'nouplink', 'off', 'nosaved', 'nohelper', 'starting'];
-const DAY = 86400000, LOST_DAYS = 2, SILENT_MS = 60000, LOW = 0.8;
+const DAY = 86400000, LOST_DAYS = 2, SILENT_MS = 60000, LOW = 0.8, MB = 1048576;
 const KEYS = ['recOn', 'camsOn', 'camsFixed', 'camsRed', 'camsAvg', 'camsMobile', 'camsWarn', 'units', 'clock', 'uiLanguage', 'autoStart'];
 const got = (fn, none) => { try { const v = fn(); return v === undefined ? none : v; } catch (e) { return none; } };
 
@@ -32,15 +36,20 @@ function landsOf(v) {
     v.countries.forEach((c) => { if (c.mode !== 'off') { o.on++; if (c.rows < 100) o.few++; } else if (c.legal === 'banned') o.law++; else o.off++; });
     return o;
 }
-/** The trips that wait, each once: the one that is open now apart. */
+/** The trips that wait, each once, on the flash or still in memory: the one that is open now apart. */
 function waitingOf(u, open) {
-    const ids = {};
-    u.store.list().forEach((e) => { if (e.trip !== open) ids[e.trip] = true; });
+    const ids = {}, s = u.store, held = [].concat(s._pending || [], s._job && !s._job.done ? [s._job] : []);
+    s.list().concat(held).forEach((e) => { if (e.trip !== open) ids[e.trip] = true; });
     return Object.keys(ids).length;
 }
 const tripOf = (u) => { const t = u.recorder && u.recorder.trip; return t ? t.id : null; };
 /** Nothing of theirs waits any more: the server refused them all, and they lie here. */
 const keptOf = (st) => Math.max(0, st.trips - st.unsentTrips);
+/** What is lost, by its reasons; since: the day of the first, when it is known. */
+function lostOf(l, d) {
+    if (!l || !['room', 'full', 'write', 'end', 'gap', 'old'].some((k) => l[k] && (l[k].p > 0 || l[k].t > 0))) return null;
+    return { room: l.room, full: l.full, write: l.write, end: { t: l.end.t, at: l.ends && l.ends.length ? l.ends[l.ends.length - 1] : null }, gap: l.gap, old: l.old, segs: l.segs, trips: l.trips, since: d.since || null };
+}
 /** Ours, on, and none can be warned of (where the law forbids it, nothing is wrong). */
 const deadOf = (u) => u.cams !== null && ['base', 'pos'].indexOf(u.cams.why()) >= 0 && !u.cams.law();
 
@@ -55,42 +64,50 @@ function facts(u, settings, page) {
     w.drive = !got(() => u.standing.parked(), false);
     w.holds = !!g.holds.rec;
     // (after a restart, no word yet: ours by our flash, and it begins in some seconds)
-    const soon = !!g.ours && !g.has && !w.holds && g.ours.rec === true;
+    const soon = !!g.ours && !g.has && !w.holds && g.ours.rec === true && g.neighbour !== 'old';
     w.own = !!g.holds.cams || (soon && g.ours.cams === true) || !!(w.holds && g.has && g.has.cams === 'given');      // (given and not held: our camera service did not start)
     w.rec = !!(r.trip && w.holds);
     w.km = w.rec && d.now && d.now() ? d.now().km : null; w.secs = w.rec ? r.trip.secs : null;
     w.wait = got(() => waitingOf(u, r.trip ? r.trip.id : null), 0);
+    w.held = st.state === 'error' ? st.pending || 0 : 0;
     w.last = d.last || null;
     w.kept = st.ready ? keptOf(st) : 0;
-    const l = d.lost || { segs: st.erasedSegs || 0, trips: st.erasedTrips || 0 };
-    w.erased = l.segs > 0 ? { segs: l.segs, trips: l.trips, since: d.lost ? d.lost.since : null } : null;
+    w.erased = lostOf(st.lost, d); w.once = d.once === true;
     w.seen = d.seen || got(() => r.store.lastSentAt, null) || null;
-    w.old = g.theirs ? th.waiting : null; w.oldLost = th.erased && th.erased.segs > 0 ? th.erased : null;       // of the trips before: Cat Clusters'
+    w.old = g.theirs ? th.waiting : null; w.oldLost = th.erased && (th.erased.segs > 0 || th.erased.trips > 0) ? th.erased : null;       // of the trips before: Cat Clusters'
     w.path = /^0\.46(\.|$)/.test(g.version || '');              // where the button is over there
-    w.host = up.url || up.host || null; w.lastHost = d.host || null;
+    w.host = up.url || up.host || (g.taken && g.host) || null; w.lastHost = d.host || null;
     w.code = up.code || null;
     w.paired = up.paired === true && up.state !== 'refused' && !!up.host;
-    // (after a start, before it is known who is here: what he answered the last time)
-    w.alone = (g.neighbour === 'none' || (g.neighbour === 'unknown' && !g.has)) && !g.offer && (g.alone !== null || g.question);
+    w.unkept = u.unkept === true; w.unsaved = settings.unsaved === true;
+    // (after a start, before it is known who is here: what he answered the last time; what was handed over and is held was no answer of his to that question)
+    w.alone = (g.neighbour === 'none' || (g.neighbour === 'unknown' && !g.has)) && !g.offer && !(g.was && w.holds) && (g.alone !== null || g.question);
     // alone, the switch is on once his «yes» lies on the flash
-    w.recOn = w.recOn === true && !(w.alone && g.alone !== true);
+    const wished = w.recOn === true;
+    w.recOn = wished && (w.holds || !(w.alone && g.alone !== true));
     w.question = !!g.question; w.offerHost = g.offer ? !!got(() => u.grant.offer().host, null) : null;
 
     /* where he is on the way */
-    const taken = g.asked || w.holds;
-    // pressed once more over there, and all of it is here already: nothing to take, and what is wrong must be read
-    const offer = g.offer && !(g.asked && w.holds);
+    w.other = g.taken === true && g.stuck === 'car';
+    // (taken, and not all of it in its place yet: as if it were)
+    const taken = g.asked || w.holds || (g.taken && !w.other), silent = g.silent > SILENT_MS;
+    // what we hold already is not handed over once more: what is wrong must be read
+    const offer = g.offer && !w.holds;
     const reading = !!up.state && got(() => u.up._started === true && u.up._ready === false, false);      // the server's file is being read: not «disconnected» (not started: nobody will read it)
-    w.other = g.taken === true;
-    w.phase = g.neighbour === 'old' ? 'old' : offer ? 'offer' : g.taken ? (!w.host || w.paired || up.state === 'refused' ? 'other' : w.code ? 'code' : 'opening') : reading && (taken || w.alone) ? 'unknown' : w.alone && !w.host ? 'alone' : taken || w.alone ? (w.paired || up.state === 'refused' || !w.host ? 'live' : w.code ? 'code' : 'opening')
-        : g.was ? 'back' : g.neighbour === 'unknown' && !g.has ? 'unknown' : 'fresh';
+    const code = () => (w.paired || up.state === 'refused' || !w.host ? null : w.code ? 'code' : 'opening');
+    w.phase = g.neighbour === 'old' ? 'old' : offer ? 'offer' : w.other ? code() || 'other' : reading && (taken || w.alone) ? 'unknown' : w.alone && !w.host ? 'alone' : taken || w.alone ? code() || 'live'
+        : !g.has && (g.neighbour === 'unknown' || (g.neighbour === 'new' && !silent)) && !g.was ? 'unknown' : g.was ? 'back' : 'fresh';
     w.was = !!g.was; w.lost = w.phase === 'old' && (g.was || w.holds);
     w.mine = ['opening', 'code', 'live'].indexOf(w.phase) >= 0;
-    const theirs = ['fresh', 'back', 'other'].indexOf(w.phase) >= 0 || (w.mine && !w.holds && !w.alone && !soon);      // Cat Clusters has the recording
-    w.ccOff = theirs && !!g.has && g.has.rec === 'off';
-    const mute = !w.alone && g.silent > SILENT_MS;
+
+    /* who records: by the word, our flash and the silence */
+    const has = g.has ? g.has.rec : null;
+    w.by = w.holds || soon ? 'us' : w.alone || w.lost || has === 'given' ? 'none' : silent ? (w.phase === 'old' && g.mute ? 'unknown' : 'quiet') : w.phase === 'old' || has === 'mine' ? 'cc' : { off: 'ccoff', back: 'ccsoon' }[has] || 'unknown';
+    w.recs = w.by === 'us' ? w.recOn && st.state !== 'error' : w.by === 'cc';
+    const theirs = !w.alone && w.by !== 'us' && w.phase !== 'old' && w.phase !== 'unknown';
+    w.mute = silent && !w.alone; w.flash = g.full || null;
     w.gone = g.neighbour === 'none' && !w.alone;
-    w.why = w.mine && !w.holds && !w.alone && !soon ? th.why || 'soon' : null;
+    w.why = w.mine && !w.alone && w.by !== 'us' ? (w.flash ? 'room' : th.why || 'soon') : null;
     w.no = !w.mine && ['notP', 'moving', 'demo', 'trial'].indexOf(th.why) >= 0 ? th.why : null;
     w.done = !!p.done && w.paired && !w.other; w.first = !w.last && w.wait === 0 && !w.erased;
 
@@ -105,18 +122,21 @@ function facts(u, settings, page) {
     /* what is wrong */
     const days = w.seen ? Math.floor((now - w.seen) / DAY) : 0;
     w.days = days;
-    // the store's own limit: lower for a while when the flash itself was full
-    const works = w.mine || w.phase === 'alone', low = works && w.holds && st.capEff > 0 && st.bytes >= LOW * st.capEff && w.wait > 0;
+    // the room of this app for trips, and what is left of it
+    const works = w.mine || w.phase === 'alone', ours = works && w.holds, used = st.used || st.bytes || 0, ill = st.state === 'error' && (w.held > 0 || (ours && w.recOn));
+    w.low = ours && st.cap > 0 && used >= LOW * st.cap && w.wait > 0;
+    w.left = w.low ? Math.floor(Math.max(0, st.cap - used) / MB) : null;
     // (the code or the offer comes first: until then the row «Поездки» alone says it)
     const calm = ['old', 'offer', 'other', 'opening', 'code', 'unknown'].indexOf(w.phase) < 0, draws = w.own ? w.camsOn : !g.has || g.has.cams !== 'off';
-    w.low = low;
+    w.ill = ill ? (st.why === 'no_space' ? 'stop' : 'write') : null;
+    w.key = w.mine && up.state === 'refused' ? 'refused' : w.mine && taken && !w.host && !w.alone ? 'off' : null;
     w.prob = [
         [g.mute === true && !w.alone && (w.mine || w.phase === 'fresh' || w.phase === 'back'), 'shm'],
-        [theirs && g.lost, 'lost'], [theirs && mute, 'mute'], [(w.phase === 'fresh' || w.phase === 'back') && th.ok, 'late'],
-        [w.mine && up.state === 'refused', 'refused'], [w.mine && taken && !w.host && !w.alone, 'off'],
-        [works && w.holds && r.rec === 'error', r.why === 'no_space' ? 'stop' : 'write'], [low && w.erased, 'ring'],
-        [w.mine && mute && draws, 'silent'],
-        [calm && l.segs > (d.lost ? d.lost.told : 0), 'gone'], [calm && low, 'low'],
+        [w.flash !== null && w.by !== 'us' && w.by !== 'quiet' && (w.mine || w.other || has === 'given' || (w.alone && wished)), 'full'],
+        [theirs && g.lost, 'lost'], [(theirs || w.phase === 'old') && w.by === 'quiet', 'mute'], [(w.phase === 'fresh' || w.phase === 'back') && th.ok, 'late'],
+        [w.ill !== null, w.ill], [w.key !== null, w.key], [ours && w.recs && st.full === true, 'ring'],
+        [w.mine && !w.alone && silent && draws, 'silent'],
+        [calm && w.erased !== null, 'gone'], [calm && w.low, 'low'],
         [w.mine && w.paired && w.wait > 0 && days >= LOST_DAYS, 'days'],
     ].reduce((is, x) => is || (x[0] ? x[1] : null), null);
 

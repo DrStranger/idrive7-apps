@@ -20,6 +20,7 @@
     "recorder.js",
     "rec_format.js",
     "rec_store.js",
+    "rec_keep.js",
     "rec_signals.js",
     "rec_upload.js",
     "rec_roots.js",

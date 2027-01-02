@@ -118,7 +118,7 @@ class Page {
         if (r.go) { this.run(r.go); return; }
         if (r.sw !== undefined) { this.flip(r); return; }
         if (r.view) { this.stack.push({ v: r.view, f: null }); this.put(null); this.kick(); return; }
-        if (r.side) { this.into('opt', Math.max(0, M.options(r.side).list.findIndex((x) => x[0] === this.w[r.side]))); return; }
+        if (r.side) { this.into('opt', Math.max(0, M.options(r.side, this.w).list.findIndex((x) => x[0] === this.w[r.side]))); return; }
         const i = ((r.look && r.look.acts) || []).findIndex((a) => !a.grey);
         if (i >= 0) this.into('acts', i); else this.kick();
     }
@@ -159,7 +159,11 @@ class Page {
             if (no) this.say({ flash: 'tookFlash', shm: 'tookShm' }[no] || 'tookGone'); else this.stack[0].f = 'server';
         } else if (id === 'addr') this.type();
         else if (id === 'again' || id === 'off') { this.w = w; this.question(id); return; }
-        else if (id === 'seen') { this._try('tell', () => u.diary.tell()); this.stack[0].f = 'trips'; }
+        else if (id === 'seen') {
+            // (the count goes only when that lies on the flash: else the line stays, and the press says why)
+            this.stack[0].f = 'trips';
+            Promise.resolve(this._try('clearLost', () => u.recorder.clearLost())).then((kept) => { if (kept === true) this._try('tell', () => u.diary.tell()); else this.say('gotNo'); this.kick(); }, () => this.say('gotNo'));
+        }
         else if (id === 'net') { this.st.sought = true; this._try('wifiNow', () => u.recorder.wifiNow()); }
         else if (id === 'base') { const c = u.cams && u.cams.cams, a = c ? this._try('checkNow', () => c.checkNow()) : 'off'; if (a !== 'ok') this.say(a === 'wait' || a === 'busy' ? 'baseWait' : 'baseIdle'); }
         this.put(this.top().f); this.kick();
@@ -173,8 +177,9 @@ class Page {
             (e) => { this._try('keyboard', () => ctx.log.error('page: keyboard', e)); if (n === this.seq) this.say('keyboard'); });
     }
     host(text) {
+        const u = this.u;
         if (this.look().drive) { this.say('typeParked'); return; }          // typed while standing, sent on the move
-        Promise.resolve(this._try('setHost', () => this.u.recorder.setHost(text))).then((r) => { if (!r || r.ok !== true) this.say((r && TYPED[r.why]) || 'typeNo'); else this.kick(); }, () => this.say('typeNo'));
+        Promise.resolve(this._try('setHost', () => u.recorder.setHost(text))).then((r) => { if (!r || r.ok !== true) this.say((r && TYPED[r.why]) || 'typeNo'); else { this._try('kept', () => { if (u.kept) u.kept(); }); this.kick(); } }, () => this.say('typeNo'));
     }
 
     /* ---------------- the picture ---------------- */
@@ -301,7 +306,7 @@ class Page {
     }
     /** The choices of a row with a value, in the same card. */
     options(cv, k) {
-        const o = M.options(k), cur = o.list.findIndex((q) => q[0] === this.w[k]), x = PX + 12, w = PW - 24, rh = o.pic ? 58 : 66, PH = this.YB - Y0, ph = PH - 20 - rh * o.list.length - 12;
+        const o = M.options(k, this.w), cur = o.list.findIndex((q) => q[0] === this.w[k]), x = PX + 12, w = PW - 24, rh = o.pic ? 58 : 66, PH = this.YB - Y0, ph = PH - 20 - rh * o.list.length - 12;
         let y = Y0 + 78;
         this.frame(cv);
         if (o.pic) { P.draw(cv, o.pic, PX + 10, Y0 + 10, PW - 20, ph, 10); y = Y0 + 22 + ph; } else { this.tx(cv, o.title, PX + 28, Y0 + 50, 28, '#ffffff', { font: 'bold', maxW: PW - 56 }); cv.fillRect(PX + 28, Y0 + 72, PW - 56, 1, C.edge); }
