@@ -36,7 +36,8 @@ async function life(seed, verbose) {
     let k = null, calm = 0, wrote = 0, taken = false, late = 0, files = [], dead = { cc: 0, link: 0 };
     const now = { cc: null, link: null };
     // the ledger: rows made, by trip; pieces that the server took
-    const made = {}, sent = {}, seen = {};
+    const made = {}, sent = {};
+    let whose = '';
     let trip = null, full = false;
     const book = (s, asks) => { if (s.link) { if (s.link.trip) trip = s.link.trip; if (s.link.rows.length && trip) made[trip] = (made[trip] || 0) + s.link.rows.length; } asks.forEach((a) => { if (a.app === 'link' && a.trip && a.rows !== null && a.st < 300) sent[a.trip + '|' + a.seq] = [a.trip, a.rows]; }); };
     try {
@@ -77,9 +78,11 @@ async function life(seed, verbose) {
             const alone = lasts('gone', !!s.cc && s.cc.given.length > 0 && !s.link), mute = lasts('mute', !!l && !!c && c.src === 'link' && l.mode === 'held' && l.why !== null && !!s.cc);
             if (alone > SAID_MS && s.cc.say !== null) { did.mute++; if (!/silent|letting go|waiting for/i.test(s.cc.say)) bad.push('Cat Link is gone, and the page says: ' + s.cc.say); }
             if (mute > SAID_MS && s.link.say !== null) { did.mute++; if (!/no (camera )?warn|not warn|silent/i.test(s.link.say)) bad.push('the cameras are silent, and the page says: ' + s.link.say); }
+            // (a role that has just come or gone: what is written shows with the next rows)
+            const role = s.cc && s.link ? s.cc.given.indexOf('rec') + ' ' + s.link.view.holds.rec : whose; if (role !== whose) { whose = role; lasts('none', false); }
             const none = lasts('none', !!s.cc && !!s.link && k !== null && k > 300 && k < 1100 && !rows('cc') && !rows('link'));
             if (none > 12000 && s.link.say !== null) {
-                const given = s.cc.given.indexOf('rec') >= 0, L = s.link.say + ' | ' + s.link.card; seen.none = 1; did.none = (did.none || 0) + 1;
+                const given = s.cc.given.indexOf('rec') >= 0, L = s.link.say + ' | ' + s.link.card; did.none = (did.none || 0) + 1;
                 if (!/not recorded|No trips are|not known|[Cc]hecking|goes back|is silent/.test(L)) bad.push('nobody writes, and Cat Link\'s page says: ' + L);
                 if (given && !/does not record|not record|No room|silent|letting go|waiting for/i.test(String(s.cc.say))) bad.push('nobody writes, and Cat Clusters\' page says: ' + s.cc.say);
             }

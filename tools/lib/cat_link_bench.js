@@ -278,7 +278,7 @@ class Bench {
         this.shm = path.join(this.dir, 'shm'); mk(this.shm);
         this.t = 0; this.slept = 0; this.boots = 0; this.starts = 0;
         this.srv = { net: true, seg: 201, retry: 'backoff', keys: [crypto.createHash('sha256').update('k'.repeat(43)).digest('hex')] };
-        this.asks = []; this.lines = { cc: [], link: [] }; this.p = {}; this.fz = {};
+        this.asks = []; this.lines = { cc: [], link: [] }; this.p = {}; this.fz = {}; this.room = {};
         this._boot();
         // two apps read one machine-id; the copies are apart so that a check can make them differ
         ['cc', 'link'].forEach((n) => { mk(this.data(n)); fs.writeFileSync(path.join(this.dir, 'mid-' + n), '3e5a1c0f9d8b4a6e8f7c6b5a4d3c2b1a\n'); fs.writeFileSync(path.join(this.data(n), 'uplink.json'), JSON.stringify({ ip: '192.0.2.7', dns: ['192.0.2.1'] })); });
@@ -306,7 +306,7 @@ class Bench {
         const env = { kind, name, root: root || this.root, linkRoot: this.linkRoot, dir: this.dir, shm: this.shm, data: this.data(name), t: this.t, slept: this.slept, srv: this.srv, starts: ++this.starts, values, cap: name === 'link' ? this.cap : null };
         const c = cp.fork(__filename, [], { env: Object.assign({}, process.env, { BENCH: JSON.stringify(env) }), execArgv: [], stdio: ['ignore', 'ignore', process.env.BENCH_ERR ? 'inherit' : 'ignore', 'ipc'] });
         const p = { c, wait: null, dead: false };
-        this.p[name] = p; this.fz[name] = false;
+        this.p[name] = p; this.fz[name] = false; delete this.room[name];
         c.on('message', (m) => { if (m.ask) { this.asks.push(m.ask); return; } const w = p.wait; p.wait = null; if (w) w(m.did || m); });
         const gone = () => { p.dead = true; if (this.p[name] === p) delete this.p[name]; const w = p.wait; p.wait = null; if (w) w(null); };
         c.on('exit', gone); c.on('error', gone);
@@ -316,8 +316,10 @@ class Bench {
     /** 100 ms (o.ms) in both; o: k (the drive's tick), press { cc | link: name }, set { cc | link: { setting: value } }, die { cc | link: n renames }, full { cc | link: room for n writes more, null: again }, first: who goes first (each its turn). */
     async step(o) {
         o = o || {};
-        const msg = (n) => ({ say: o.say, t: this.t, slept: this.slept, srv: this.srv, k: o.k, ms: o.ms || STEP, press: o.press && o.press[n], set: o.set && o.set[n], die: o.die && o.die[n], full: o.full ? o.full[n] : undefined }), out = {};
-        for (const n of o.first === 'link' ? ['link', 'cc'] : ['cc', 'link']) out[n] = await this._to(n, msg(n));
+        const msg = (n) => ({ say: o.say, t: this.t, slept: this.slept, srv: this.srv, k: o.k, ms: o.ms || STEP, press: o.press && o.press[n], set: o.set && o.set[n], die: o.die && o.die[n], full: this.room[n] }), out = {};
+        // (one that hangs hears nothing: what its flash takes is told when it is awake)
+        ['cc', 'link'].forEach((n) => { if (o.full && o.full[n] !== undefined) this.room[n] = o.full[n]; });
+        for (const n of o.first === 'link' ? ['link', 'cc'] : ['cc', 'link']) { const m = msg(n); if (!this.fz[n]) delete this.room[n]; out[n] = await this._to(n, m); }
         this.t += o.ms || STEP;
         ['cc', 'link'].forEach((n) => { if (out[n]) this.lines[n].push(...out[n].lines); });
         return out;
