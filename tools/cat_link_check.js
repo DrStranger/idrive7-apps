@@ -246,16 +246,18 @@ const S = {
     },
     /** The flash takes so many writes after «Take over», and then none: whatever lies there by then, never both, never neither without a word on both pages; with room again all of it moves. */
     async flash(o, ok) {
-        const bad = [], sum = { held: 0, here: 0, nobody: 0 }, most = o.linkRoot && !process.env.LINK_ROOT ? 12 : 26;
+        const bad = [], sum = { held: 0, here: 0, nobody: 0 }, most = 26;
         let n = 0;
         for (; n < most; n++) {
             const r = new Run(o, ok), say = async () => { await r.step({ say: true, k: 1485 }); return [r.o.link.say + ' | ' + r.o.link.card, String(r.o.cc.say)]; };
+            const wrote = (f) => { try { return JSON.parse(fs.readFileSync(path.join(r.b.data('link'), f), 'utf8')).rec === true; } catch (e) { return false; } };
             r.b.srv.net = false;
             await r.b.start(o.kind, V); await r.b.start('link'); await r.idle(20, 500); await r.parked(3); await r.press('cc', 'give', true);
             await r.step({ k: 1485, press: { link: 'take' }, full: { link: n } }); await r.parked(20); await r.idle(60, 500);
             const p = await say(), held = r.o.link.view.holds.rec, given = r.o.cc.given.indexOf('rec') >= 0, word = JSON.parse(fs.readFileSync(path.join(r.b.shm, 'cat-link', 'state.json'), 'utf8')), all = JSON.stringify(r.o.link.view);
             sum[held ? 'held' : given ? 'nobody' : 'here']++;
             if (held && !given) bad.push(n + ': both');
+            if (held && !wrote('granted.json')) bad.push(n + ': held, and that does not lie there');
             if (!held && given && !(/^Trips are not recorded/.test(p[0]) && /no room in the car/i.test(p[0]) && /no room|not recorded|does not record/i.test(p[1]))) bad.push(n + ': nobody records, and the pages say: ' + p.join(' // '));
             if (!held && !given && !(word.trouble === 'flash' || r.o.link.view.offer) ) bad.push(n + ': not taken, and no word of it: ' + word.trouble + ' ' + all);
             if (!held && !given && !r.o.link.view.offer && !(/Cat Clusters records/.test(p[0]) && /no room in the car/i.test(p[0]))) bad.push(n + ': Cat Clusters goes on, and the page says: ' + p[0]);
@@ -269,7 +271,17 @@ const S = {
             r.end();
         }
         ok(!bad.length, 'flash: full after 0 to ' + (most - 1) + ' writes of a taking: one records, or both pages say that nobody does; with room again it goes over', bad.slice(0, 3).join('\n       ') + ' (' + bad.length + ')');
-        ok(sum.here > 0 && (sum.held > 0 || most < 26), 'flash: ' + JSON.stringify(sum));
+        ok(sum.here > 0 && sum.held > 0, 'flash: ' + JSON.stringify(sum));
+        // taken in a drive, and full before its end, when the recording would go over: it stays over there for as long as that lasts
+        const r = new Run(o, ok), say = async () => { await r.step({ say: true, k: 1485 }); return r.o.link.say + ' | ' + r.o.link.card + ' // ' + r.o.cc.say; };
+        r.b.srv.net = false;
+        await r.b.start(o.kind, V); await r.b.start('link'); await r.idle(20, 500); await r.stand(5); ok(await r.handed(), 'flash: taken, the trip open');
+        await r.step({ k: 5, full: { link: 0 } }); await r.drive(1); await r.idle(150, 500); await r.parked(5);
+        const a = await say(); r.rows.cc = r.rows.link = 0;
+        ok(!r.o.cc.given.length && !r.o.link.view.holds.rec && /Cat Clusters records/.test(a) && /no room in the car/i.test(a), 'flash: full before the end of that drive: Cat Clusters goes on, and the page says why', a);
+        await r.drive(0); await r.idle(150, 500); ok(r.rows.cc > 1000 && !r.rows.link, 'flash: and it records the next drive', JSON.stringify(r.rows));
+        await r.step({ k: 1485, full: { link: null } }); await r.parked(20); await r.idle(70, 500); await r.parked(5);
+        ok(r.o.link.view.holds.rec === true && r.o.cc.given.indexOf('rec') >= 0 && !r.both, 'flash: room again: it goes over without a press', JSON.stringify(r.o.link.view)); r.end();
     },
     /** A death at each rename of a taking: nothing was marked done that does not lie there, and the next start puts the rest in its place. */
     async deaths(o, ok) {

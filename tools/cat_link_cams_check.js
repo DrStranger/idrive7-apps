@@ -150,8 +150,11 @@ const S = {
         await r.start(); await r.take(); await r.drive(0); await r.parked(5);
         const st = () => JSON.parse(fs.readFileSync(path.join(r.b.shm, 'cat-link', 'state.json'), 'utf8')), there = () => fs.existsSync(path.join(r.b.shm, 'cat-link', 'cams.json'));
         ok(st().asks.cams === false && st().asks.faults === false && !there() && r.o.link.cams.mode === 'none', 'asks: no key: no base here, neither the cameras nor the faults are asked for', JSON.stringify(st().asks));
-        const c = r.b.srv.cams; r.b.srv.cams = null; await r.pair(); await r.parked(5);
-        ok(st().asks.cams === false && st().asks.faults === true && r.o.link.cams.why === 'base', 'asks: paired, and the server has no base: the faults only', JSON.stringify(st().asks) + r.o.link.cams.why);
+        const c = r.b.srv.cams; r.b.srv.cams = null; await r.pair();
+        // (an ask stands for some seconds after a write to the flash, not for good: each word is looked at)
+        let cams = 0, faults = 0;
+        for (let i = 0; i < 90; i++) { await r.parked(1); const a = st().asks, h = st().holds; if (a.cams) cams++; if (a.faults || h.faults) faults++; }
+        ok(!cams && faults > 0 && r.o.link.cams.why === 'base', 'asks: paired, and the server has no base: the faults only', JSON.stringify([cams, faults]) + r.o.link.cams.why);
         r.b.srv.cams = c; r.end();
         const x = new Run(o, ok);
         await x.start({ camsOn: false }); await x.take(); await x.pair(); await x.drive(0, 60);
