@@ -66,12 +66,16 @@ function child() {
     // the car's own files, and a disk that answers at once and in order
     const map = (p) => (typeof p !== 'string' ? p : p.indexOf('/dev/shm') === 0 ? E.shm + p.slice(8) : p === '/etc/machine-id' ? path.join(E.dir, 'mid-' + E.name) : p === '/proc/sys/kernel/random/boot_id' ? path.join(E.dir, 'boot') : p);
     let left = 0;                        // so many renames to live
+    // room on its flash for so many writes more, then ENOSPC (its log is the bench's own)
+    let room = Infinity;
+    const writes = (k, a) => typeof a[0] === 'string' && a[0].indexOf(E.data) === 0 && !/\.log$/.test(a[0]) && (/^(writeFile|appendFile|mkdir)/.test(k) || (/^open/.test(k) && /[wax+]/.test(String(a[1] || 'r'))));
     Object.keys(fs).forEach((k) => {
         if (typeof fs[k] !== 'function' || /^[A-Z_]/.test(k) || k === 'watch') return;
         const f = fs[k];
         fs[k] = function (...a) {
             if (a[0] === '/proc/uptime' && /^readFile/.test(k)) { const v = (upMs() / 1000).toFixed(2) + ' 1.00\n'; if (k === 'readFileSync') return v; return a[a.length - 1](null, v); }
             a[0] = map(a[0]);
+            if (room !== Infinity && writes(k, a) && --room < 0) { room = -1; const e = Object.assign(new Error('ENOSPC: no space left on device, ' + k), { code: 'ENOSPC' }), cb = a[a.length - 1]; if (/Sync$/.test(k) || typeof cb !== 'function') throw e; cb(e); return undefined; }
             if (/^rename/.test(k)) { a[1] = map(a[1]); if (left > 0 && --left === 0) process.kill(process.pid, 'SIGKILL'); }
             return f.apply(this, a);
         };
@@ -93,6 +97,7 @@ function child() {
             return s;
         };
     }
+    const rowsOf = (b) => zlib.gunzipSync(b).toString().split('\n').filter((x) => x && x[0] !== '#').length - 1;
     const textOf = (b) => { try { return zlib.gunzipSync(b).toString(); } catch (e) { return ''; } };
     const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
     require('dns').Resolver = class { setServers() {} resolve4(h, o, cb) { cb = cb || o; if (srv.net === false) setImmediate(() => cb(Object.assign(new Error('x'), { code: 'ETIMEOUT' }))); else setImmediate(() => cb(null, ['192.0.2.9'])); } cancel() {} };
@@ -135,7 +140,7 @@ function child() {
             }
             let meta = null;
             if (/\/segments$/.test(p)) { try { meta = JSON.parse(zlib.gunzipSync(b).toString().split('\n')[0].replace(/^#\s*/, '')); } catch (e) { meta = null; } }
-            tell({ ask: { app: E.name, path: p, st, ua: h['User-Agent'], car: h['X-Car-Id'] || null, log: h['X-Log-Name'] || null, text: h['X-Log-Name'] ? textOf(b) : null, key, trip: h['X-Trip'] || (meta && meta.trip) || null, seq: h['X-Seq'] || (meta && meta.seq), pair: /\/pair$/.test(p) ? JSON.parse(String(b)) : null } });
+            tell({ ask: { app: E.name, path: p, st, ua: h['User-Agent'], car: h['X-Car-Id'] || null, log: h['X-Log-Name'] || null, text: h['X-Log-Name'] ? textOf(b) : null, key, trip: h['X-Trip-Id'] || (meta && meta.trip) || null, seq: h['X-Seq'] || (meta && meta.seq), rows: /\/segments$/.test(p) ? rowsOf(b) : null, pair: /\/pair$/.test(p) ? JSON.parse(String(b)) : null } });
             const s = new EE();
             s._secureEstablished = true;
             setImmediate(() => { q.emit('socket', s); const r = new EE(); r.statusCode = st; r.headers = head; r.complete = true; q.emit('response', r); setImmediate(() => { r.emit('data', pack ? (st === 200 ? pack : Buffer.alloc(0)) : Buffer.from(JSON.stringify(j))); r.emit('end'); r.emit('close'); }); });
@@ -236,7 +241,7 @@ function child() {
     /** What the page would say now; card: the row «Trips» with its card, and the line's own card. */
     let card = null;
     const saying = () => {
-        if (kind !== 'link') { const v = desk.view(), PL = require(path.join(SH, 'page_link.js')), x = v && PL.lines({ link: desk }, v), y = PL.recLine({ link: desk }); return x ? [x.text, x.note || '', y ? y.text : ''].join(' / ') : ''; }
+        if (kind !== 'link') { const v = desk.view(), PL = require(path.join(SH, 'page_link.js')), pg = { link: desk, kget: (k) => settings.get(k) }, x = v && PL.lines(pg, v), y = PL.recLine(pg); return x ? [x.text, x.note || '', y ? y.text : ''].join(' / ') : ''; }
         const u = { grant, recorder: rec, up: rec.up, store: rec.store, cams: camsOut, faults: null, diary, standing: null, clock: { offset: () => 60 } }, F = require(path.join(APP, 'facts.js')), w = F(u, settings, { sought: false, done: false }), l = require(path.join(APP, 'lines.js')).line(w);
         const R = require(path.join(APP, 'lines.js')).rows(w, 'main'), c = R.filter((x) => x.key === 'cams')[0], t = R.filter((x) => x.key === 'trips')[0];
         card = t.value + ' / ' + [t.look.name].concat(t.look.desc, t.look.steps, t.look.foot || []).join(' / ') + (l.look ? ' // ' + [l.look.name].concat(l.look.desc, l.look.steps || [], l.look.foot || []).join(' / ') : '');
@@ -246,13 +251,13 @@ function child() {
     const say = (i, f, v) => (hs[i + '|' + f] || []).forEach((h) => { try { h(v); } catch (e) { clock.thrown.push(String(e && e.stack)); } });
     process.on('message', (m) => {
         if (m.exit) { process.emit('exit', 0); process.reallyExit(0); }
-        srv = m.srv; slept = m.slept; left = m.die || 0;
+        srv = m.srv; slept = m.slept; left = m.die || 0; if (m.full !== undefined) room = m.full === null ? Infinity : m.full;
         if (clock.now() !== clock.NOON + m.t) clock.at(clock.NOON + m.t);         // it hung: its timers come late, once each
         rows = [];
         if (typeof m.k === 'number') { now.parked = W.speedAt(m.k / 10) === 0; feed(say, m.k, clock.now()); if (hooks) W.UDS.forEach((id) => { const p = hooks.want(id); if (p > 0 && !(vnow() - asked[id] < p)) { asked[id] = vnow(); hooks.put(id, W.uds(id, m.k / 10)); } }); }
         let press = null;
         if (m.set) Object.keys(m.set).forEach((s) => settings.set(s, m.set[s]));
-        if (m.press) press = m.press === 'code' ? rec.pageOpen(true) || null : m.press === 'recOn' ? settings.set('recOn', true) || null : kind === 'link' ? (m.press === 'yes' || m.press === 'no' ? grant.answer(m.press === 'yes') : m.press === 'tell' ? diary.tell() || null : grant[m.press]()) : desk[m.press]();
+        if (m.press) press = m.press === 'code' ? rec.pageOpen(true) || null : m.press === 'recOn' ? settings.set('recOn', true) || null : kind === 'link' ? (m.press === 'yes' || m.press === 'no' ? grant.answer(m.press === 'yes') : m.press === 'tell' ? rec.clearLost().then((y) => { if (y) diary.tell(); }) && null : grant[m.press]()) : desk[m.press]();
         clock.tick(m.ms).then(landed).then(() => tell({ did: { rows, trip: rec && rec.trip ? rec.trip.id : null, press, on: !!(rec && rec.on), view: grant ? grant.view() : desk ? desk.view() : null, given: desk ? ['rec', 'cams', 'faults'].filter((r) => desk.g[r]) : null,
             cams: sources(), say: m.say ? saying() : null, card: m.say ? card : null, stats: rec ? rec.store.stats() : null, up: rec ? rec.up.view() : null, car: rec ? rec.carId : null, unsent: rec ? rec.store.stats().unsentSegs : 0, lines: lines.splice(0), thrown: clock.thrown.splice(0) } }));
     });
@@ -308,10 +313,10 @@ class Bench {
         return new Promise((r) => { p.wait = r; });
     }
     _to(name, m) { const p = this.p[name]; if (!p || p.dead || this.fz[name]) return Promise.resolve(null); return new Promise((r) => { p.wait = r; p.c.send(m, (e) => { if (e && p.wait) { p.wait = null; r(null); } }); }); }
-    /** 100 ms (o.ms) in both; o: k (the drive's tick), press { cc | link: name }, set { cc | link: { setting: value } }, die { cc | link: n renames }, first: who goes first (each its turn). */
+    /** 100 ms (o.ms) in both; o: k (the drive's tick), press { cc | link: name }, set { cc | link: { setting: value } }, die { cc | link: n renames }, full { cc | link: room for n writes more, null: again }, first: who goes first (each its turn). */
     async step(o) {
         o = o || {};
-        const msg = (n) => ({ say: o.say, t: this.t, slept: this.slept, srv: this.srv, k: o.k, ms: o.ms || STEP, press: o.press && o.press[n], set: o.set && o.set[n], die: o.die && o.die[n] }), out = {};
+        const msg = (n) => ({ say: o.say, t: this.t, slept: this.slept, srv: this.srv, k: o.k, ms: o.ms || STEP, press: o.press && o.press[n], set: o.set && o.set[n], die: o.die && o.die[n], full: o.full ? o.full[n] : undefined }), out = {};
         for (const n of o.first === 'link' ? ['link', 'cc'] : ['cc', 'link']) out[n] = await this._to(n, msg(n));
         this.t += o.ms || STEP;
         ['cc', 'link'].forEach((n) => { if (out[n]) this.lines[n].push(...out[n].lines); });

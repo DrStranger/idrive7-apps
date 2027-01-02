@@ -9,7 +9,8 @@
  * app.json: no signal of the diagnostic link, no shared file of those below. The code: every require is a plain './name' of a file that is there and listed, followed to
  * the end through shared/ and the kit's own files; none of the names is reached, none stands in the app's own code. No listed file is left unused. Of Node's own modules
  * only those of BUILTIN: none that starts a program or a thread, or runs a text as code (child_process, cluster, worker_threads, vm, ...); no path but './name'.
- * Then the same with each of the names put in, one way after the other: each must be refused.
+ * Then the same with each of the names put in, one way after the other: each must be refused. It reads the code and does not run it: it keeps an honest hand from a mistake.
+ * A name that is made while the app runs (['a', 'b'].join('_') as a path of a socket) it does not see.
  */
 const fs = require('fs');
 const path = require('path');
@@ -33,19 +34,22 @@ const LOAD = /function load\(name\) \{ try \{ return require\(name\); \} catch \
 
 /** The code in its parts, comments left out: { k: 'str' (v: what it says) | 'tpl' (a template with something put in) | 're' | 'id' | 'num' | 'p' (one sign), v }. */
 function parts(t) {
-    const out = [], esc = { n: '\n', r: '\r', t: '\t', b: '\b', f: '\f', v: '\v', 0: '\0', '\n': '' };
+    const out = [], open = [], esc = { n: '\n', r: '\r', t: '\t', b: '\b', f: '\f', v: '\v', 0: '\0', '\n': '' };
     let i = 0;
+    // what stands in a template's ${...} is code like any other
+    const hole = (from) => { let n = 1, j = from; for (; j < t.length && n; j++) { if (t[j] === '{') n++; else if (t[j] === '}') n--; else if (/['"`]/.test(t[j])) { const q = t[j]; for (j++; j < t.length && t[j] !== q; j++) if (t[j] === '\\') j++; } } return t.slice(from, j - 1); };
     const str = (q) => {
         let v = '', holes = false;
+        const inner = [];
         for (i++; i < t.length && t[i] !== q; i++) {
-            if (t[i] === '$' && t[i + 1] === '{' && q === '`') holes = true;
+            if (t[i] === '$' && t[i + 1] === '{' && q === '`') { const code = hole(i + 2); holes = true; inner.push({ k: 'p', v: ';' }, ...parts(code), { k: 'p', v: ';' }); i += code.length + 2; continue; }
             if (t[i] !== '\\') { v += t[i]; continue; }
             i++;
             const m = /^(?:x([0-9a-f]{2})|u([0-9a-f]{4})|u\{([0-9a-f]+)\})/i.exec(t.slice(i, i + 12));
             if (m) { v += String.fromCodePoint(parseInt(m[1] || m[2] || m[3], 16)); i += m[0].length - 1; } else v += esc[t[i]] === undefined ? t[i] : esc[t[i]];
         }
         i++;
-        out.push({ k: holes ? 'tpl' : 'str', v });
+        out.push({ k: holes ? 'tpl' : 'str', v }, ...inner);
     };
     while (i < t.length) {
         const c = t[i], last = out[out.length - 1];
@@ -56,11 +60,15 @@ function parts(t) {
         else if (c === '"' || c === "'" || c === '`') str(c);
         else if (/[A-Za-z_$\\]/.test(c)) { const m = /^(?:[\w$]|\\u\{[0-9a-fA-F]+\}|\\u[0-9a-fA-F]{4}|\\)+/.exec(t.slice(i, i + 400))[0]; out.push({ k: 'id', v: m }); i += m.length; }
         else if (/\d/.test(c)) { const m = /^[\w.]+/.exec(t.slice(i, i + 80))[0]; out.push({ k: 'num', v: m }); i += m.length; }
-        else if (c === '/' && (!last || (last.k === 'p' && !/[)\]}]/.test(last.v)) || (last.k === 'id' && /^(return|typeof|case|in|of|delete|void|throw|else|do)$/.test(last.v)))) {
+        else if (c === '/' && (!last || (last.k === 'p' && !/[)\]}]/.test(last.v)) || last.ctl || (last.k === 'id' && /^(return|typeof|case|in|of|delete|void|throw|else|do)$/.test(last.v)))) {
             let set = false, j = i + 1;
             for (; j < t.length && t[j] !== '\n' && (set || t[j] !== '/'); j++) { if (t[j] === '\\') j++; else if (t[j] === '[') set = true; else if (t[j] === ']') set = false; }
             out.push({ k: 're', v: t.slice(i, j + 1) }); i = j + 1;
-        } else { out.push({ k: 'p', v: c }); i++; }
+        } else {
+            // (after `if (...)` a stroke begins a regular expression, after another `)` it divides)
+            if (c === '(') open.push(!!last && last.k === 'id' && /^(if|while|for|with)$/.test(last.v));
+            out.push({ k: 'p', v: c, ctl: c === ')' && open.pop() === true }); i++;
+        }
     }
     // 'a' + 'b' is one word
     for (let j = 1; j < out.length - 1; j++) if (out[j].v === '+' && out[j].k === 'p' && out[j - 1].k === 'str' && out[j + 1].k === 'str') { out[j - 1] = { k: 'str', v: out[j - 1].v + out[j + 1].v }; out.splice(j, 2); j--; }
@@ -77,6 +85,12 @@ function asks(t) {
             if (!its && !((x.v === 'constructor' || x.v === '_load') && x.k === 'id' && call) && !(x.v === 'module' && x.k === 'id' && p[i + 1] && p[i + 1].v === '.' && p[i + 2] && p[i + 2].v === 'exports')) out.push({ odd: x.v });
         }
         if (x.k === 'str' && x.v === 'require') out.push({ odd: "'require'" });
+        if (x.k === 'id' && x.v.indexOf('\\') >= 0) out.push({ odd: x.v + ', a name in letters by number' });
+        // the module's own wrapper, Node's process by a key that is made up, and what reads a thing by its name
+        const key = p[i + 1] && p[i + 1].v === '[' && p[i + 1].k === 'p';
+        if (x.k === 'id' && x.v === 'arguments' && key) out.push({ odd: 'arguments[...]' });
+        if (x.k === 'id' && x.v === 'process' && key && !(p[i + 2] && p[i + 2].k === 'str' && p[i + 3] && p[i + 3].v === ']')) out.push({ odd: 'process[...]' });
+        if (x.k === 'id' && /^(Reflect|getOwnPropertyDescriptors?)$/.test(x.v)) out.push({ odd: x.v });
         if (x.k !== 'id' || (x.v !== 'require' && !(helper && x.v === 'load')) || (x.v === 'load' && p[i - 1] && p[i - 1].v === '.')) return;
         const a = p[i + 1], b = p[i + 2], c = p[i + 3];
         out.push({ name: a && a.v === '(' && b && b.k === 'str' && c && c.v === ')' && !(p[i - 1] && p[i - 1].v === '.') ? b.v : null });
@@ -158,6 +172,8 @@ no('the drawing engine\'s socket', (o) => { o.own['turn.js'] += "\nrequire('net'
     no(x[1], (o) => { o.own['main.js'] += '\n' + x[0] + ';\n'; });
     no(x[1] + ', in a shared file', (o) => { o.shared = { 'atomic.js': fs.readFileSync(path.join(ROOT, 'shared', 'atomic.js'), 'utf8') + '\n' + x[0] + ';\n' }; });
 });
+[["const q = `${require('./kit/diag')}`", 'a require in a template'], ["arguments[1]('./kit/diag')", "the module's own wrapper"], ["arguments[1](['child', 'process'].join('_')).fork('x')", 'and a name joined for it'], ['requ\\u0069re(\'./kit/diag\')', 'require with a letter by number'],
+    ["if (1) /'/.test('x'); require('./kit/diag'); //'", 'a require behind a regular expression after if (...)'], ["Object.getOwnPropertyDescriptor(Object.getPrototypeOf(() => 1), 'const' + 'ructor').value('return pro' + 'cess')()", 'a text run as code, by a descriptor'], ["const k = 'bind'; process[k + 'ing']('spawn_sync')", 'process by a key put together'], ["Reflect.get(process, 'mainModule')", 'Reflect']].forEach((x) => no(x[1], (o) => { o.own['main.js'] += '\n' + x[0] + ';\n'; }));
 no('a shared file that nobody lists', (o) => { o.spec.shared = o.spec.shared.filter((f) => f !== 'atomic.js'); });
 console.log(bad ? '\n' + bad + ' failed' : '\nall ok');
 process.exit(bad ? 1 : 0);

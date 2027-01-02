@@ -25,6 +25,8 @@
  *              by the store, over a restart too; the last trips are sent, and nothing says that all of them were
  *   late       the two minutes are over: said, with a way that works by the same button over there
  *   address    a server on another port, under a path: handed over whole
+ *   flash      the flash is full after so many writes of a taking: Cat Clusters goes on, or both pages say that nobody records; with room again all of it moves; the trip after it lies there whole
+ *   deaths     at each write of a taking: nothing is marked done that does not lie there, and the next start goes on
  *   shm        our word cannot be written: «Take over» says so and takes nothing
  *   other      another car's trips and no server: they get a way out, then comes the car handed over
  * After every tenth of a second of all of them: never rows from both.
@@ -211,15 +213,15 @@ const S = {
         ok(r.o.link.stats.erasedSegs === 0 && /^Room for trips is running out/.test(s) && /erased unsent/.test(s), 'room: three: said before anything is erased', s + JSON.stringify(r.o.link.stats));
         const all = r.b.files('link'), when = day(); await r.drive(0); await r.idle(20); s = await page();
         const st = r.o.link.stats, gone = all.filter((n) => r.b.files('link').indexOf(n) < 0), trips1 = new Set(gone.map((n) => n.split('_')[1])).size, word = 'Erased unsent, no room: ' + st.erasedSegs + ' piece' + (st.erasedSegs > 1 ? 's' : '') + ', trips: ' + st.erasedTrips + ', since ' + when;
-        ok(gone.length > 0 && st.erasedSegs === gone.length && st.erasedTrips === trips1 && /^Old trips are being erased/.test(s) && s.indexOf(word) > 0, 'room: the fourth: ' + gone.length + ' pieces of ' + trips1 + ' trips went, and the page says so', word + ' / ' + s);
+        ok(gone.length > 0 && st.erasedSegs === gone.length && st.erasedTrips === trips1 && /^Some trips were erased unsent/.test(s) && /Room left for trips: 0 MB/.test(s) && !/There is room again/.test(s) && s.indexOf(word) > 0, 'room: the fourth: ' + gone.length + ' pieces of ' + trips1 + ' trips went, and the page says so', word + ' / ' + s);
         const w = JSON.parse(fs.readFileSync(path.join(r.b.shm, 'cat-link', 'state.json'), 'utf8')), ids = new Set(r.b.files('link').map((n) => n.split('_')[1])).size;
         ok(w.waiting === ids && ids > 1 && r.b.files('link').length > ids, 'room: Cat Clusters hears how many trips wait, not pieces', w.waiting + ' of ' + ids);
         r.b.sleep(30 * 3600000); await r.b.reboot(); r.b.cap = null; await r.b.start(o.kind, V); await r.b.start('link'); await r.idle(15); s = await page();
         ok(/^Some trips were erased unsent/.test(s) && s.indexOf(word) > 0, 'room: after a restart, with room again: still said, with the same day', s);
-        await r.press('link', 'tell', true); await r.idle(5); s = await page(); ok(!/^Some trips/.test(s) && s.indexOf(word) > 0, 'room: he has read it: the row goes on saying it', s);
+        await r.press('link', 'tell', true); await r.idle(5); s = await page(); ok(!/^Some trips/.test(s) && s.indexOf('Erased') < 0 && r.o.link.stats.erasedSegs === 0, 'room: he has read it: the line goes', s);
         r.b.srv.seg = 201; await r.idle(900, 500); s = await page();
-        ok(r.o.link.unsent === 0 && r.o.link.up.paired && /^the rest is sent/.test(r.o.link.card) && !/all sent|All trips/i.test(s) && s.indexOf(word) > 0, 'room: all that was left is sent, and nothing says that all was', s);
-        await r.b.kill('link'); await r.b.start('link'); await r.idle(15); s = await page(); ok(!/^Some trips/.test(s) && s.indexOf(word) > 0, 'room: read once is read, after a start too', s);
+        ok(r.o.link.unsent === 0 && r.o.link.up.paired && /^the rest is sent/.test(r.o.link.card) && !/all sent|All trips/i.test(s), 'room: all that was left is sent, and nothing says that all was', s);
+        await r.b.kill('link'); await r.b.start('link'); await r.idle(15); s = await page(); ok(!/^Some trips/.test(s) && !/all sent|All trips/i.test(s), 'room: read once is read, after a start too, and «all» is not said either', s);
         r.one('room'); r.end();
     },
     async late(o, ok) {
@@ -242,6 +244,55 @@ const S = {
         await r.press('cc', 'give', true); await r.parked(2); await r.press('link', 'take', true); await r.parked(5); ok(f('link').key === x.key, 'address: taken once more: the same server, the same key');
         r.end();
     },
+    /** The flash takes so many writes after «Take over», and then none: whatever lies there by then, never both, never neither without a word on both pages; with room again all of it moves. */
+    async flash(o, ok) {
+        const bad = [], sum = { held: 0, here: 0, nobody: 0 }, most = o.linkRoot && !process.env.LINK_ROOT ? 12 : 26;
+        let n = 0;
+        for (; n < most; n++) {
+            const r = new Run(o, ok), say = async () => { await r.step({ say: true, k: 1485 }); return [r.o.link.say + ' | ' + r.o.link.card, String(r.o.cc.say)]; };
+            r.b.srv.net = false;
+            await r.b.start(o.kind, V); await r.b.start('link'); await r.idle(20, 500); await r.parked(3); await r.press('cc', 'give', true);
+            await r.step({ k: 1485, press: { link: 'take' }, full: { link: n } }); await r.parked(20); await r.idle(60, 500);
+            const p = await say(), held = r.o.link.view.holds.rec, given = r.o.cc.given.indexOf('rec') >= 0, word = JSON.parse(fs.readFileSync(path.join(r.b.shm, 'cat-link', 'state.json'), 'utf8')), all = JSON.stringify(r.o.link.view);
+            sum[held ? 'held' : given ? 'nobody' : 'here']++;
+            if (held && !given) bad.push(n + ': both');
+            if (!held && given && !(/^Trips are not recorded/.test(p[0]) && /no room in the car/i.test(p[0]) && /no room|not recorded|does not record/i.test(p[1]))) bad.push(n + ': nobody records, and the pages say: ' + p.join(' // '));
+            if (!held && !given && !(word.trouble === 'flash' || r.o.link.view.offer) ) bad.push(n + ': not taken, and no word of it: ' + word.trouble + ' ' + all);
+            if (!held && !given && !r.o.link.view.offer && !(/Cat Clusters records/.test(p[0]) && /no room in the car/i.test(p[0]))) bad.push(n + ': Cat Clusters goes on, and the page says: ' + p[0]);
+            if (held && /is about to move|not recorded/.test(p[0])) bad.push(n + ': held, and the page says: ' + p[0]);
+            await r.step({ k: 1485, full: { link: null } }); await r.parked(5); if (r.o.link.view.offer) await r.press('link', 'take', true); await r.idle(140, 500); await r.parked(5); const q = await say();
+            const j = (f) => { try { return JSON.parse(fs.readFileSync(path.join(r.b.data('link'), f), 'utf8')); } catch (e) { return {}; } };
+            if (!r.o.link.view.offer && (r.o.link.view.taken || r.o.link.view.was)) { if (!(r.o.link.view.holds.rec && r.o.cc.given.indexOf('rec') >= 0 && j('handed.json').done === true && j('granted.json').rec === true && j('rec/server.json').host === 'rec.example.test')) bad.push(n + ': room again, and not taken: ' + JSON.stringify(r.o.link.view) + ' ' + q[0]); } else if (r.o.cc.given.length) bad.push(n + ': given, and never taken');
+            // ... and the next trip lies there whole: the store makes its folders at a start alone, and the flash may have been full just then
+            if (r.o.link.view.holds.rec) { r.rows.link = 0; await r.drive(0, 10); await r.drive(W.OFF - 3); await r.idle(140, 500); const kept = r.b.segs('link').reduce((t, x) => t + x.rows.length, 0); if (!r.rows.link || kept < r.rows.link) bad.push(n + ': ' + r.rows.link + ' rows written, ' + kept + ' lie there'); sum.drives = (sum.drives || 0) + 1; }
+            if (r.both) bad.push(n + ': rows from both');
+            r.end();
+        }
+        ok(!bad.length, 'flash: full after 0 to ' + (most - 1) + ' writes of a taking: one records, or both pages say that nobody does; with room again it goes over', bad.slice(0, 3).join('\n       ') + ' (' + bad.length + ')');
+        ok(sum.here > 0 && (sum.held > 0 || most < 26), 'flash: ' + JSON.stringify(sum));
+    },
+    /** A death at each rename of a taking: nothing was marked done that does not lie there, and the next start puts the rest in its place. */
+    async deaths(o, ok) {
+        const bad = [], sum = { died: 0 };
+        for (let n = 1; n <= 14; n++) {
+            const r = new Run(o, ok), dir = r.b.data('link'), j = (f) => { try { return JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')); } catch (e) { return {}; } };
+            r.b.srv.net = false;
+            await r.b.start(o.kind, V); await r.b.start('link'); await r.idle(20, 500); await r.parked(3); await r.press('cc', 'give', true);
+            await r.step({ k: 1485, press: { link: 'take' }, die: { link: n } });
+            for (let i = 0; i < 20 && r.b.p.link; i++) await r.step({ k: 1485 });
+            if (!r.b.p.link) {
+                sum.died++;
+                const h = j('handed.json'); if (h.done === true && (j('rec/server.json').host !== 'rec.example.test' || j('granted.json').asked !== h.n || j('settings.json').recOn !== true)) bad.push(n + ': done, and not all of it is there');
+                await r.b.start('link');
+            }
+            await r.parked(20); await r.idle(20, 500); await r.parked(3);
+            const h = j('handed.json'), v = r.o.link.view;
+            if (h.v ? !(h.done === true && v.holds.rec && j('rec/server.json').host === 'rec.example.test' && j('settings.json').recOn === true && !r.o.cc.trip) : !v.offer) bad.push(n + ': ' + JSON.stringify([h.done, v.holds, v.offer, j('rec/server.json').host]));
+            if (r.both) bad.push(n + ': rows from both');
+            r.end();
+        }
+        ok(!bad.length && sum.died > 5, 'deaths: at each write of a taking: the address, the settings and the role are there after the next start', JSON.stringify(sum) + ' ' + bad.slice(0, 4).join('\n       '));
+    },
     async shm(o, ok) {
         const r = new Run(o, ok), d = path.join(r.b.shm, 'cat-link'), f = path.join(d, 'state.json');
         r.b.srv.net = false;
@@ -261,7 +312,7 @@ const S = {
         await r.b.remove('link'); await r.parked(20); r.b.home('link'); await r.b.start('link'); await r.parked(20); r.rows.link = 0; await r.drive(0, 60);
         ok(r.o.link.view.holds.rec === false && !r.o.link.trip && r.rows.link === 0 && r.o.link.view.lost === true, 'anew: what was given to the one that is gone is not this one\'s: no press, no row', JSON.stringify(r.o.link.view.holds) + r.rows.link);
         await r.step({ k: 600, say: true }); ok(/^Trips are not recorded/.test(r.o.link.say), 'anew: and our page says that nobody records', r.o.link.say);
-        await r.drive(145); await r.idle(20); if (o.kind === 'cc') { await r.step({ say: true }); ok(/silent|letting go|waiting for/i.test(r.o.cc.say), 'anew: Cat Clusters says it too', r.o.cc.say); }
+        await r.drive(145); await r.idle(20); if (o.kind === 'cc') { await r.step({ say: true }); ok(/silent|letting go|waiting for|switched off in Cat Link/i.test(r.o.cc.say), 'anew: Cat Clusters says it too', r.o.cc.say); }
         const back = await r.press('cc', 'back', true); await r.parked(4); const give = await r.press('cc', 'give', true); await r.parked(2); const take = await r.press('link', 'take', true); await r.parked(5);
         ok(back === null && give === null && take === null && r.o.link.view.holds.rec === true, 'anew: the way that our page names: taken back, handed over, taken: it is ours', [back, give, take].join());
         r.rows.link = 0; await r.drive(0, 20); ok(r.rows.link > 100, 'anew: and it records', r.rows.link);
@@ -441,32 +492,41 @@ const MUTANTS = [
     ['grant.js', '', '', '', 'address'],
     ['grant.js', '', '', '', 'late'],
     ['grant.js', '', '', '', 'room'],
+    ['grant.js', '', '', '', 'flash'],
+    ['grant.js', '', '', '', 'deaths'],
     ['grant.js', '', '', '', 'hands'],
+    ['adopt.js', 'done with the address still on its way', "return t.no ? null : ask(t, () => o.recorder.setHost(host));", "ask(t, () => o.recorder.setHost(host)); return null;", 'deaths'],
+    ['adopt.js', 'no folder made after the first start', "if (!fs.existsSync(d)) mkdir(d);", '', 'flash'],
     ['grant.js', '', '', '', 'night'],
     ['grant.js', '', '', '', 'car'],
     ['grant.js', '', '', '', 'count'],
-    ['diary.js', 'the count goes down', 'l.segs += more;', 'l.segs = s.erasedSegs;', 'count'],
-    ['grant.js', 'asks before the press', "asks: { rec: ask,", 'asks: { rec: true,', 'press'],
-    ['grant.js', 'given without a press', '&& this._kept()) {', ') {', 'anew'],
+    ['diary.js', 'no day of the first loss', 'since: this.since, ', '', 'count'],
+    ['grant.js', 'asks before the press', 'asks: this._asks(paired)', 'asks: { rec: true, cams: true, faults: true }', 'press'],
+    ['grant.js', 'given without a press', '&& this._kept() && this._take(', '&& this._take(', 'anew'],
+    ['grant.js', 'held though the flash refused', 'this.g = was; this.owed = owed;\n        return false;', 'return true;', 'flash'],
+    ['grant.js', 'asked for without a proof', 'if (a.proof !== null && t - a.proof < ASK_MS) return true;', 'return true;', 'flash'],
+    ['adopt.js', 'in its place before all of it lies there', "(o.settings.unsaved === true ? 'flash' : true)", 'true', 'car'],
+    ['adopt.js', 'the address believed to be there', "const at = h.host && o.up ? hostOf(h.host, o, s.host) : null;", "const at = h.host && o.up && hostOf(h.host, o, s.host) && false ? 'soon' : null;", 'car'],
+    ['adopt.js', 'the pairing that is only in memory', '    up._save();\n    return false;', '    return true;', 'car'],
     ['grant.js', 'an ask for ever', "return n !== null && !!w && isInt(w.hand)", 'return false && isInt(w.hand)', 'once'],
     ['grant.js', 'taken, and Cat Clusters could not hear of it', "if (!this._speak()) return 'shm';", '', 'shm'],
-    ['grant.js', 'the switch after a «no» does nothing', 'if (this.answer(true)) this.wish = false;', '', 'alone'],
+    ['grant.js', 'the switch after a «no» does nothing', 'if (this._take({ alone: true })) this._say(', 'if (false) this._say(', 'alone'],
     ['grant.js', 'the port left out', "(isInt(o.port) && o.port !== 443 ? ':' + o.port : '')", "''", 'address'],
     ['grant.js', 'pieces said for trips', 'waiting: t.waiting || 0', 'waiting: this.parts.recorder.store.stats().unsentSegs', 'room'],
     ['grant.js', 'the path left out', "(typeof o.prefix === 'string' ? o.prefix : '')", "''", 'address'],
     ['facts.js', 'waits for a server file that nobody reads', 'u.up._started === true && ', '', 'alone'],
-    ['diary.js', 'erased in silence', 'l.segs += more; l.trips += trips;', '', 'room'],
-    ['facts.js', 'no word before it', 'st.bytes >= LOW * st.capEff', 'false', 'room'],
-    ['diary.js', 'the day of the loss forgotten', "lost: this.lost }", '}', 'room'],
+    ['facts.js', 'erased in silence', 'w.erased = lostOf(st.lost, d)', 'w.erased = null', 'room'],
+    ['facts.js', 'no word before it', 'used >= LOW * st.cap', 'false', 'room'],
+    ['facts.js', 'read, and «all sent»', 'w.once = d.once === true', 'w.once = false', 'room'],
     ['lines.js', 'the old way after the two minutes', "L('give2')", "L('retake')", 'late'],
     ['grant.js', 'holds what nobody does', 'this._can(r) && ', '', 'broken'],
     ['grant.js', 'a word that binds for ever', "else if (kind === 'none') { this.word = null; this.age = null; }", '', 'left'],
-    ['facts.js', 'silence is no news', 'const mute = !w.alone && g.silent > SILENT_MS;', 'const mute = false;', 'mute'],
+    ['facts.js', 'silence is no news', 'silent = g.silent > SILENT_MS;', 'silent = false;', 'mute'],
     ['main.js', "Cat Clusters' log left there", "u.up.setExtraLog('cat_clusters.log', () => w.wantLog());", '', 'queue'],
-    ['adopt.js', 'no way out for old trips', "if (h.host && o.up &&", 'if (false &&', 'other'],
+    ['adopt.js', 'no way out for old trips', "no === 'car' && h.host && o.up", 'false && o.up', 'other'],
     ['grant.js', 'goes by its own flash, not by the word', "if (said === 'mine' || said === 'back') {", 'if (false) {', 'back'],
     ['grant.js', 'no look before a row', 'glance() {', 'glance() { return;', 'frozen'],
-    ['grant.js', 'records unasked', 'this.g.alone !== true) return;', 'false) return;', 'alone'],
+    ['grant.js', 'records unasked', 'this._aloneNow() && this.g.alone === true && this._take({ rec: true })', 'this._aloneNow() && this._take({ rec: true })', 'alone'],
     ['grant.js', 'does not mind an old Cat Clusters', 'const yes = !this.old &&', 'const yes =', 'old'],
     ['neighbour.js', 'does not hear the beat', 'this.beatAt = this.mono();', '', 'old'],
     ['main.js', 'the recorder is not held', "given: () => !u.grant.may('rec')", 'given: () => false', 'trips'],
@@ -474,7 +534,7 @@ const MUTANTS = [
     ['main.js', 'the log under another name', "logPath: path.join(dataDir, 'cat_link.log'),", '', 'queue'],
     ['main.js', 'no turn, no values', 'if (u.values) u.values.start();', '', 'trips'],
     ['values_in.js', 'any value, however old', 'age >= UDS_STALE[id]', 'false', 'night'],
-    ['adopt.js', 'its own car', "const store = rec.store, file", "return 'same'; const store = rec.store, file", 'car'],
+    ['adopt.js', 'its own car', 'const rec = o.recorder, store', 'return null; const rec = o.recorder, store', 'car'],
 ];
 
 /** Without processes: one part each. */
@@ -493,26 +553,41 @@ const U = {
         ok(got.length === 2, 'night: the evening\'s value after a night is none', JSON.stringify(got));
         rm(d);
     },
-    /** Another car's id: only once nothing waits under the old one. */
-    car(o, ok) {
-        const lib = parts(o.linkRoot || ROOT), d = fs.mkdtempSync(path.join(os.tmpdir(), 'catlink-u-')), dir = path.join(d, 'rec');
+    /** To its places: another car's id only once nothing waits under the old one, and true only when all of it can be read back from the flash. */
+    async car(o, ok) {
+        const lib = parts(o.linkRoot || ROOT), d = fs.mkdtempSync(path.join(os.tmpdir(), 'catlink-u-')), dir = path.join(d, 'rec'), file = path.join(dir, 'server.json');
         const vals = { recOn: false }, it = { recOn: { type: 'bool' }, units: { type: 'choice', options: [['us'], ['metric']] } }, did = [];
-        const rec = { storeOn: false, trip: null, store: { car: null, n: 0, stats() { return { unsentSegs: this.n, pending: 0 }; } }, setHost: (h) => did.push('host ' + h), reconnect: () => did.push('key') };
-        const x = { dataDir: d, settings: { get: (k) => vals[k], set: (k, v) => { vals[k] = v; }, item: (k) => it[k] }, recorder: rec, up: {} }, h = { car: 'car-aaaaaa', host: 'rec.example.test', settings: { recOn: true, units: 'x', theme: 'gt3' } };
-        ok(lib.adopt(h, x) === true && idOf(dir) === 'car-aaaaaa', 'car: the id handed over lies there before the store starts');
+        const put = (j) => { if (!fs.existsSync(dir)) fs.mkdirSync(dir); fs.writeFileSync(file, JSON.stringify(j)); }, sj = () => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { return null; } };
+        // the uploader: writes a moment later, or the flash refuses
+        let takes = true, keys = 0, mem = null;
+        const save = (j) => { mem = j; if (takes) put(j); return takes; }, tick = () => new Promise((r) => setImmediate(r));
+        const rec = { storeOn: false, trip: null, store: { car: null, n: 0, stats() { return { unsentSegs: this.n, pending: 0 }; } }, setHost: (h) => { did.push('host ' + h); return tick().then(() => ({ ok: save({ host: h, key: 'k' + (++keys), paired: false }), why: 'write' })).then((r) => (r.ok ? { ok: true } : null)); }, reconnect: () => { did.push('key'); return tick().then(() => { save({ host: mem ? mem.host : sj().host, key: 'k' + (++keys), paired: false }); return { ok: true }; }); } };
+        const set = { get: (k) => vals[k], set: (k, v) => { vals[k] = v; }, item: (k) => it[k], unsaved: false }, x = () => ({ dataDir: d, settings: set, recorder: rec, up: { view: () => ({ host: mem && mem.host, url: mem && mem.host }) } }), h = { n: 7, car: 'car-aaaaaa', host: 'rec.example.test', settings: { recOn: true, units: 'x', theme: 'gt3' } };
+        let y = x(), r = lib.adopt(h, y);
+        ok(r === 'soon' && idOf(dir) === 'car-aaaaaa', 'car: the id handed over lies there before the store starts; the address is on its way', r);
         ok(JSON.stringify(vals) === '{"recOn":true}', 'car: only settings that exist, with values that they may have', JSON.stringify(vals));
-        try { fs.mkdirSync(dir); } catch (e) { /* there */ }
-        fs.writeFileSync(path.join(dir, 'server.json'), JSON.stringify({ host: 'rec.example.test' }));
-        lib.adopt(h, x);
-        ok(did.join() === 'host rec.example.test', 'car: done twice does it once', did.join());
-        rec.storeOn = true; rec.store.car = 'car-bbbbbb'; rec.store.n = 2;
-        ok(lib.adopt(h, x) === false && rec.store.car === 'car-bbbbbb', 'car: trips of another car still wait: not yet');
-        fs.unlinkSync(path.join(dir, 'server.json')); did.length = 0; x.up = { view: () => ({ host: null }) };
-        ok(lib.adopt(h, x) === false && rec.store.car === 'car-bbbbbb' && did.join() === 'host rec.example.test', 'car: they wait and there is no server: the address first, under their own id', did.join());
-        fs.writeFileSync(path.join(dir, 'server.json'), JSON.stringify({ host: 'other.example.test' })); did.length = 0; lib.adopt(h, x);
+        await tick(); await tick(); set.unsaved = true; r = lib.adopt(h, y); set.unsaved = false;
+        ok(r === 'flash', 'car: the settings do not lie on the flash: not in its place yet', r);
+        ok(lib.adopt(h, y) === true && sj().host === 'rec.example.test', 'car: all of it lies there', JSON.stringify(sj()));
+        lib.adopt(h, y); lib.adopt(h, x()); ok(did.join() === 'host rec.example.test', 'car: done twice does it once', did.join());
+        // the flash refuses the server's file, for some seconds
+        fs.unlinkSync(file); takes = false; did.length = 0; y = x(); const said = {};
+        for (let i = 0; i < 30; i++) { said[lib.adopt(h, y)] = 1; await tick(); await tick(); }
+        ok(!said.true && said.flash && did.length > 1 && did.length < 12, 'car: the server\'s file is refused: never «in its place», and asked for again now and then', Object.keys(said).join() + ' ' + did.length);
+        takes = true; for (let i = 0; i < 9 && r !== true; i++) { r = lib.adopt(h, y); await tick(); await tick(); } ok(r === true && sj().host === 'rec.example.test', 'car: until it is taken', r);
+        rec.storeOn = true; rec.store.car = 'car-bbbbbb'; rec.store.n = 2; r = lib.adopt(h, x());
+        ok(r === 'car' && rec.store.car === 'car-bbbbbb', 'car: trips of another car still wait: not yet', r);
+        fs.unlinkSync(file); did.length = 0; mem = null; r = lib.adopt(h, x());
+        ok(r === 'car' && rec.store.car === 'car-bbbbbb' && did.join() === 'host rec.example.test', 'car: they wait and there is no server: the address first, under their own id', did.join());
+        await tick(); await tick(); save({ host: 'other.example.test', key: 'k', paired: true }); did.length = 0; lib.adopt(h, x());
         ok(!did.length, 'car: a server of theirs stays', did.join());
-        rec.store.n = 0; fs.writeFileSync(path.join(dir, 'server.json'), JSON.stringify({ host: 'rec.example.test' }));
-        ok(lib.adopt(h, x) === true && rec.store.car === 'car-aaaaaa' && did[did.length - 1] === 'key', 'car: they are gone: this car, and a new key', did.join());
+        rec.store.n = 0; save({ host: 'rec.example.test', key: 'old', paired: true }); fs.writeFileSync(path.join(dir, 'car.json'), '{"car":"car-bbbbbb"}'); y = x(); r = lib.adopt(h, y);
+        ok(r === 'soon' && did.join() === 'key' && idOf(dir) === 'car-bbbbbb', 'car: they are gone: first the key that the server knows as the other car\'s goes', did.join() + ' ' + idOf(dir));
+        await tick(); await tick(); r = lib.adopt(h, y); await tick(); await tick();
+        ok(lib.adopt(h, y) === true && idOf(dir) === 'car-aaaaaa' && rec.store.car === 'car-aaaaaa' && sj().key !== 'old' && sj().paired === false, 'car: then the car', r + ' ' + idOf(dir) + ' ' + JSON.stringify(sj()));
+        // what the uploader goes by and the file are compared, and the file is written once more
+        let saves = 0; const up = { _ready: true, _cfg: { host: 'rec.example.test', key: 'kk', paired: true }, _save: () => { saves++; put(up._cfg); } };
+        ok(lib.adopt.kept({ dataDir: d, up }) === false && saves === 1 && lib.adopt.kept({ dataDir: d, up }) === true && saves === 1, 'car: a pairing that did not reach the file is written again', saves);
         rm(d);
     },
     /** The switches handed over. */
@@ -532,14 +607,15 @@ const U = {
         ok(got.join(' ') === '[true,true] [false,true] [null,false] [null,null]', 'hands: the switches as handed over; one that is not said stays as it stands here', got.join(' '));
         rm(d);
     },
-    /** The count of what was erased: never down, though the store could not write its own before it was killed. */
+    /** Since when something is lost (how much, the store counts itself), and that he has read it. */
     count(o, ok) {
         const Diary = parts(o.linkRoot || ROOT).Diary, d = fs.mkdtempSync(path.join(os.tmpdir(), 'catlink-u-')), c = { m: 1e6, w: Date.UTC(2027, 1, 10) }, s = { ready: false, erasedSegs: 0, erasedTrips: 0 };
         const start = () => new Diary({ dataDir: d, store: { stats: () => s }, recorder: { trip: null }, up: { view: () => ({}) }, standing: null, mono: () => c.m, now: () => c.w });
-        let b = start(); const go = (segs, trips, ready) => { s.erasedSegs = segs; s.erasedTrips = trips; s.ready = ready !== false; c.m += 1000; c.w += 1000; b.step(); return [b.lost.segs, b.lost.trips].join('/'); };
-        const got = [go(0, 0, false), go(0, 0), go(4, 2)], since = b.lost.since; b = start(); got.push(go(0, 0, false), go(0, 0), go(3, 1)); b = start(); got.push(go(3, 1));
-        ok(got.join(' ') === '0/0 0/0 4/2 4/2 4/2 7/3 7/3' && b.lost.since === since && since === Date.UTC(2027, 1, 10) + 3000, 'count: killed before the store could write its count: ours goes on from where it was, by the first day', got.join(' '));
-        rm(d); fs.mkdirSync(d); c.w = 5e8; b = start(); go(0, 0); go(2, 1); ok(b.lost.segs === 2 && b.lost.since === null, 'count: the car does not know the time yet: no day is made up', b.lost.since); rm(d);
+        let b = start(); const go = (segs, trips, ready) => { s.erasedSegs = segs; s.erasedTrips = trips; s.ready = ready !== false; c.m += 1000; c.w += 1000; b.step(); return b.since === null ? '-' : String((b.since - Date.UTC(2027, 1, 10)) / 1000); };
+        const got = [go(0, 0, false), go(0, 0), go(4, 2), go(5, 2)]; b = start(); got.push(go(0, 0, false), go(5, 2)); b.tell(); got.push(go(0, 0)); b = start(); got.push(go(0, 0, false), go(0, 0), go(0, 1));
+        ok(got.join(' ') === '- - 3 3 3 3 - - - 10' && b.once === true, 'count: the day of the first loss stays over a restart, goes when he has read it, and comes with the next one', got.join(' ') + ' ' + b.once);
+        rm(d); fs.mkdirSync(d); c.w = 5e8; b = start(); go(0, 0); go(2, 1); ok(b.since === null, 'count: the car does not know the time yet: no day is made up', b.since);
+        rm(d); fs.mkdirSync(d); c.w = Date.UTC(2027, 1, 10); b = start(); go(2, 1); ok(b.since === null, 'count: no diary, and the loss is older than it: no day is made up', b.since); rm(d);
     },
     /** What stands beside us, by the Store's list. */
     async store(o, ok) {

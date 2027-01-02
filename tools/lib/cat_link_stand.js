@@ -112,7 +112,7 @@ function world(o) {
         return r;
     };
     const did = (name, back) => (...a) => { w.did.push([name].concat(a)); return typeof back === 'function' ? back(...a) : back; };
-    const u = { grant: { take: did('take', () => w.takes || null), answer: did('answer', () => w.answers !== false) }, recorder: { wifiNow: did('wifiNow', true), reconnect: did('reconnect'), forget: did('forget'), pageOpen: did('pageOpen'), setHost: did('setHost', (t) => Promise.resolve(w.hosts || { ok: true, why: null, t }) ) },
+    const u = { grant: { take: did('take', () => w.takes || null), answer: did('answer', () => w.answers !== false) }, recorder: { wifiNow: did('wifiNow', true), reconnect: did('reconnect'), clearLost: did('clearLost', () => Promise.resolve(w.keeps !== false)), forget: did('forget'), pageOpen: did('pageOpen'), setHost: did('setHost', (t) => Promise.resolve(w.hosts || { ok: true, why: null, t }) ) },
         cams: { cams: { checkNow: did('checkNow', () => w.checks || 'ok') } }, diary: { heard() {}, tell: did('tell') } };
     w.kicks = 0;
     const ctx = { ui, settings, log, display: d, theme, canvas: (a, b) => d.canvas(a, b), onLayout: (fn) => d.onLayout(fn), hideButton: (id) => d.hideButton(id), onBack: (fn) => { d.onBack = fn; },
