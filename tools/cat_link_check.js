@@ -324,7 +324,7 @@ const S = {
         await r.b.remove('link'); await r.parked(20); r.b.home('link'); await r.b.start('link'); await r.parked(20); r.rows.link = 0; await r.drive(0, 60);
         ok(r.o.link.view.holds.rec === false && !r.o.link.trip && r.rows.link === 0 && r.o.link.view.lost === true, 'anew: what was given to the one that is gone is not this one\'s: no press, no row', JSON.stringify(r.o.link.view.holds) + r.rows.link);
         await r.step({ k: 600, say: true }); ok(/^Trips are not recorded/.test(r.o.link.say), 'anew: and our page says that nobody records', r.o.link.say);
-        await r.drive(145); await r.idle(20); if (o.kind === 'cc') { await r.step({ say: true }); ok(/silent|letting go|waiting for|switched off in Cat Link/i.test(r.o.cc.say), 'anew: Cat Clusters says it too', r.o.cc.say); }
+        await r.drive(145); await r.idle(20); if (o.kind === 'cc') { await r.step({ say: true }); ok(/silent|letting go|waiting for|Cat Link does not record/i.test(r.o.cc.say) && !/switched off/.test(r.o.cc.say), 'anew: Cat Clusters says it too, and not that he switched it off', r.o.cc.say); }
         const back = await r.press('cc', 'back', true); await r.parked(4); const give = await r.press('cc', 'give', true); await r.parked(2); const take = await r.press('link', 'take', true); await r.parked(5);
         ok(back === null && give === null && take === null && r.o.link.view.holds.rec === true, 'anew: the way that our page names: taken back, handed over, taken: it is ours', [back, give, take].join());
         r.rows.link = 0; await r.drive(0, 20); ok(r.rows.link > 100, 'anew: and it records', r.rows.link);

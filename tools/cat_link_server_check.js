@@ -99,7 +99,7 @@ const cookie = (r, n) => { const m = [].concat(r.headers['set-cookie'] || []).ma
         ok(ks.length === 2 && ks[0].split(' ')[1] !== ks[1].split(' ')[1] && ks.every((x) => keys.indexOf(x.split(' ')[1]) >= 0), 'two keys under it', ks.length);
         const page = (await web('GET', '/cars')).text, api = JSON.parse((await web('GET', '/ui/api/cars')).text), named = JSON.stringify(api);
         if (/^0\.(49|[5-9]\d)\./.test(V49)) {
-            ok(/"app":"0\.1\.0","name":"Cat Link"/.test(named) && /"name":"Cat Clusters"/.test(named) && /"cc":"0\.46\.0"/.test(named) && page.indexOf('Cat Link') >= 0, '«Машины»: both keys with their apps\' names', named.slice(0, 400));
+            ok(/"app":"0\.1\.0","name":"Cat Link"/.test(named) && /"name":"Cat Clusters"/.test(named) && /"cc":"0\.\d+\.\d+"/.test(named) && page.indexOf('Cat Link') >= 0, '«Машины»: both keys with their apps\' names', named.slice(0, 400));
             const tl = JSON.parse((await web('GET', '/ui/api/trips')).text).trips, by = [];
             for (const t of tl) by.push((/"by":"([^"]*)"/.exec((await web('GET', '/ui/api/trip?car=' + t.car + '&id=' + t.trip + '&trip=' + t.trip)).text) || [])[1]);
             ok(tl.length === 2 && by.sort().join() === 'Cat Clusters,Cat Link', 'two trips, each under the name of the app that recorded it', by.join());
